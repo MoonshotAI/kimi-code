@@ -98,6 +98,7 @@ export interface ClosingChecks {
 export interface RecordData {
   readonly calls?: readonly ActionCall[];
   readonly checks?: readonly CheckSource[];
+  readonly desktopCommands?: number;
   readonly desktopShutdown?: readonly DesktopShutdown[];
   readonly desktopCleanup?: DesktopCleanup;
   readonly expectsDesktopCleanup?: true;

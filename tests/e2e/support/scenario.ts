@@ -63,6 +63,7 @@ import { attachMetric } from './metrics';
 import { checkPastedImage } from './pasted-image';
 import type { DesktopShutdown } from './desktop-shutdown';
 import { WindowsDesktop, WINDOWS_CLEANUP } from './windows-desktop';
+import { HeldCommand, type HeldExit } from './held-command';
 import { CLEANUP_ERROR, CLOSING_TITLE, DEFINED_AT, EXCLUSIONS, fullRequests, plainValue, RECORD_DATA, requestSummaries, scenarioLocation, SELF_TEST, type ActionCall, type CheckSource, type ClosingChecks, type DiskChange, type RecordData, type SelfTestTarget, type SourceLocation, type StepRequests } from './record-data';
 import { keepsRecordings, PRODUCT_LOG, recordMode, type Recording, type RecordingStart } from './replay';
 import { REBUILD_COVERAGE, rebuildCoverage, uncomparedRebuilds, type Rebuild } from './rebuilds';
@@ -719,7 +720,8 @@ class ScenarioSession {
   private readonly variant: Variant | undefined;
   private readonly desktopShutdown: DesktopShutdown[] = [];
   private windowsDesktop: WindowsDesktop | undefined;
-  private readonly holds = new Set<string>();
+  private readonly holds = new Map<string, HeldCommand | undefined>();
+  private desktopCommands = 0;
   private readonly declared = new Map<string, string | undefined>();
   private home: TestHome | undefined;
   private model: FakeModel | undefined;
@@ -1401,38 +1403,56 @@ class ScenarioSession {
 
   private async shutdownProblems(driver: SurfaceDriver<Surface>, quit: () => Promise<void>): Promise<string[]> {
     const problems: string[] = [];
+    const processProblem = (...messages: string[]) => {
+      if (messages.length) this.checks.add('process');
+      problems.push(...messages);
+    };
+    const background: HeldExit[] = [];
     let running: readonly ProcessEntry[] = [];
     try {
       const capture = driver === this.driver ? this.windowsDesktop?.listing(this.launches, 'before-close') : undefined;
-      running = await childProcessTree(driver.processId(), capture);
+      running = await childProcessTree(driver.processId(), (table, tree) => {
+        capture?.(table, tree);
+        if (driver !== this.driver) return;
+        for (const command of this.holds.values()) {
+          try {
+            command?.capture(table);
+          } catch (error) {
+            processProblem(problemOf(error));
+          }
+        }
+      });
     } catch (error) {
-      problems.push(`The product's processes could not be listed before it closed:\n${problemOf(error)}`);
+      processProblem(`The product's processes could not be listed before it closed:\n${problemOf(error)}`);
+    }
+    if (driver === this.driver && driver.processExit !== undefined) {
+      for (const command of this.holds.values()) void command?.releaseOnExit(driver.processExit);
     }
     try {
       await quit();
     } catch (error) {
       problems.push(`The product did not shut down cleanly:\n${problemOf(error)}`);
     }
-    if (driver === this.driver) problems.push(...(await this.releaseHolds()));
+    const held = driver === this.driver && driver.processId() === undefined
+      ? this.releaseHolds(background)
+      : undefined;
     if (driver.processId() === undefined) {
       try {
         const windows = driver === this.driver ? this.windowsDesktop : undefined;
         const left = await stopLeftoverProcesses(running, windows?.observeExit(this.launches, 'after-exit'));
-        if (left !== undefined) {
-          this.checks.add('process');
-          problems.push(`The product exited but left processes it had started still running: ${left}`);
-        }
+        if (left !== undefined) processProblem(`The product exited but left processes it had started still running: ${left}`);
       } catch (error) {
-        problems.push(`The processes the product had started could not be checked after it exited:\n${problemOf(error)}`);
+        processProblem(`The processes the product had started could not be checked after it exited:\n${problemOf(error)}`);
       }
     }
+    if (held) processProblem(...(await held));
     const shutdown = await driver.finishShutdown?.();
+    if (background.length && !shutdown) processProblem('Missing Desktop shutdown evidence for a background command.');
     if (shutdown) {
-      this.desktopShutdown.push(shutdown.evidence);
-      if (shutdown.problem) {
-        this.checks.add('process');
-        problems.push(shutdown.problem);
-      }
+      this.desktopShutdown.push(background.length ? { ...shutdown.evidence, background } : shutdown.evidence);
+      if (shutdown.problem) processProblem(shutdown.problem);
+      if (background.length && shutdown.evidence.context === 'pending') processProblem('Playwright did not finish closing after background release.');
+      if (background.length && shutdown.evidence.pipesReleasedMs !== null) processProblem('Closing a held background command required forced pipe release.');
     }
     try {
       const violations = await driver.networkViolations();
@@ -1448,14 +1468,20 @@ class ScenarioSession {
     return problems;
   }
 
-  private async releaseHolds(): Promise<string[]> {
+  private async releaseHolds(background?: HeldExit[]): Promise<string[]> {
     const problems: string[] = [];
     if (!this.home) return problems;
-    for (const key of this.holds) {
+    for (const [key, command] of this.holds) {
       const path = join(this.home.workspace, key);
       try {
-        if ((await readIfPresent(path)) !== '') problems.push(`The background command's hold file ${key} was changed or removed before shutdown.`);
-        await rm(path, { force: true });
+        if (command) {
+          const result = await command.collect(LEFTOVER_AFTER_KILL_MS);
+          background?.push(result.evidence);
+          problems.push(...result.problems);
+        } else {
+          if ((await readIfPresent(path)) !== '') problems.push(`The background command's hold file ${key} was changed or removed before shutdown.`);
+          await rm(path, { force: true });
+        }
         this.declared.set(key, undefined);
         this.holds.delete(key);
       } catch (error) {
@@ -1474,8 +1500,11 @@ class ScenarioSession {
     } catch (error) {
       problems.push(`The product's processes could not be listed before it was killed:\n${problemOf(error)}`);
     }
-    await driver.kill();
-    if (driver === this.driver) problems.push(...(await this.releaseHolds()));
+    try {
+      await driver.kill();
+    } finally {
+      if (driver === this.driver) problems.push(...(await this.releaseHolds()));
+    }
     try {
       const windows = driver === this.driver ? this.windowsDesktop : undefined;
       const left = await stopLeftoverProcesses(running, { timeoutMs: LEFTOVER_AFTER_KILL_MS, ...windows?.observeExit(this.launches, 'after-kill') });
@@ -1521,9 +1550,16 @@ class ScenarioSession {
         ),
       holdUntilShutdown: async (path) => {
         const key = workspaceKey(path);
-        await writeFile(join(root, key), '', { flag: 'wx' });
-        this.holds.add(key);
-        this.declared.set(key, contentDigest(''));
+        const file = join(root, key);
+        const command = this.surface === 'desktop' ? new HeldCommand(file) : undefined;
+        if (command) {
+          await command.create();
+          this.desktopCommands++;
+        } else {
+          await writeFile(file, '', { flag: 'wx' });
+        }
+        this.holds.set(key, command);
+        this.declared.set(key, contentDigest(command ? command.marker + '\n' : ''));
       },
       expectFile: (path, content) =>
         base.step(
@@ -1662,6 +1698,7 @@ class ScenarioSession {
       },
       disk,
       closing: this.closing,
+      ...(this.desktopCommands ? { desktopCommands: this.desktopCommands } : {}),
       ...(this.desktopShutdown.length ? { desktopShutdown: this.desktopShutdown } : {}),
       ...(this.windowsDesktop ? { expectsDesktopCleanup: true } : {}),
       recordings: this.kept,

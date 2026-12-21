@@ -78,6 +78,13 @@ selfTest('waitIdle', {
     'returns once a command has finished, even though it left a process running in the background': {
       workspace: {
         'linger.sh': `here=$PWD
+if [ -s hold ] && [ "$#" -eq 0 ]; then
+  IFS= read -r owner < hold || exit 1
+  exec sh "$0" "$owner"
+fi
+if [ "$#" -eq 1 ]; then
+  trap 'code=$?; if [ -f hold ]; then code=1; fi; printf "%s %s\\n" "$1" "$code" > hold.exit' EXIT
+fi
 for tick in $(seq 1 300); do
   [ -d "$here" ] && [ -f hold ] || exit 0
   if [ ! -f answer ] && [ -s challenge ] && IFS= read -r token < challenge; then
