@@ -5,6 +5,7 @@ import {
 	dispatchEvent,
 	type Element,
 	EMPTY_RECT,
+	hostOf,
 	layoutSymbol,
 	nearestTopLayerOf,
 	type Rect,
@@ -15,7 +16,23 @@ import { type PointerButton, type PointerEventInit, TuiCancelEvent, TuiPointerEv
 import { Dialog } from "./dialog.ts";
 import { scrollViewComponentOf } from "./legacy-bridge.ts";
 import { Popover } from "./popover.ts";
-import { type ScrollAxis, type ScrollbarGeometry, scrollbarGeometry, scrollForThumb } from "./scrollbar.ts";
+import {
+	isScrollableElement,
+	type ScrollableElement,
+	type ScrollAxis,
+	type ScrollbarGeometry,
+	scrollbarGeometry,
+	scrollForThumb,
+} from "./scrollbar.ts";
+import {
+	pointerDragSymbol,
+	pointerPressSymbol,
+	pointerReleaseSymbol,
+	TextArea,
+	TextControl,
+	userScrollSymbol,
+	wheelScrollSymbol,
+} from "./text-control.ts";
 
 /** A pointer event as the host reads it from the terminal, at a cell of the document. */
 export interface PointerInput {
@@ -77,7 +94,7 @@ function hitWithin(element: Element, rect: Rect, x: number, y: number): Element 
 	let over = hit;
 	// A view draws its bars after all that is inside it, so the outermost thumb on the cell is on top.
 	for (let at: Element | null = hit; at; at = at === element ? null : at.parent) {
-		if (at instanceof ScrollView && thumbCovers(at, x, y)) over = at;
+		if ((at instanceof ScrollView || at instanceof TextArea) && thumbCovers(at, x, y)) over = at;
 	}
 	return over;
 }
@@ -86,14 +103,14 @@ function hitWithin(element: Element, rect: Rect, x: number, y: number): Element 
  * Whether the view's thin bar along `axis` draws its thumb, and no track, over its last column or row, as it has no
  * border on that side.
  */
-function thumbOverContent(view: ScrollView, axis: ScrollAxis): boolean {
+function thumbOverContent(view: ScrollableElement, axis: ScrollAxis): boolean {
 	const { style } = view[layoutSymbol];
 	const borders = bordersOf(style);
 	return style.scrollbarWidth === "thin" && (axis === "x" ? borders.bottom : borders.right) === 0;
 }
 
 /** Whether a thumb the view draws over its content is on the cell. */
-function thumbCovers(view: ScrollView, x: number, y: number): boolean {
+function thumbCovers(view: ScrollableElement, x: number, y: number): boolean {
 	const rect = view.getBoundingClientRect();
 	return SCROLL_AXES.some((axis) => {
 		const geometry = thumbOverContent(view, axis) ? scrollbarGeometry(view, rect, axis) : undefined;
@@ -156,7 +173,17 @@ export class DocumentPointer {
 				readonly cancelled: boolean;
 		  }
 		| undefined;
-	private dragged: { readonly view: ScrollView; readonly axis: ScrollAxis; readonly grabOffset: number } | undefined;
+	private dragged: { readonly view: ScrollableElement; readonly axis: ScrollAxis; readonly grabOffset: number } | undefined;
+	private editing: TextControl | undefined;
+	private lastPress:
+		| {
+				readonly target: Element;
+				readonly time: number;
+				readonly x: number;
+				readonly y: number;
+				readonly count: number;
+		  }
+		| undefined;
 	private lastClick:
 		| {
 				readonly target: Element;
@@ -224,6 +251,22 @@ export class DocumentPointer {
 				const outside = layer !== undefined && onBackdrop(layer, input);
 				if (allowed && input.button === "left" && !outside) {
 					focusOnPress(this.document, target, layer);
+					if (target instanceof TextControl) {
+						hostOf(target)?.clearPageSelection?.();
+						const count = this.pressCount(target, input);
+						target[pointerPressSymbol](input.x, input.y, input.shift, count);
+						this.editing = target;
+						this.pressed = {
+							target,
+							layer,
+							button: "left",
+							onBackdrop: false,
+							selects: false,
+							cancelled: true,
+						};
+						route = "document";
+						break;
+					}
 				}
 				const selects = allowed && input.button === "left" && layer instanceof Dialog;
 				this.pressed = { target, layer, button: input.button, onBackdrop: outside, selects, cancelled: !allowed };
@@ -248,6 +291,8 @@ export class DocumentPointer {
 				else if (layer || deltaX !== 0) {
 					scrollByWheel(this.document, target, layer, deltaX, deltaY);
 					route = "document";
+				} else if (scrollNativeVerticalInFlow(this.document, target, deltaY)) {
+					route = "document";
 				}
 				break;
 			}
@@ -262,6 +307,7 @@ export class DocumentPointer {
 	 */
 	afterFrame(): void {
 		if (this.lastClick && !this.lastClick.target.isConnected) this.lastClick = undefined;
+		if (this.lastPress && !this.lastPress.target.isConnected) this.lastPress = undefined;
 		this.updateHover();
 	}
 
@@ -328,9 +374,13 @@ export class DocumentPointer {
 		const over = hit?.element.isConnected ? hit.element : this.document.root;
 		const init = this.init(input);
 		if (!ends) {
+			if (this.editing?.isConnected && (input.type === "drag" || input.type === "move")) {
+				this.editing[pointerDragSymbol](input.x, input.y);
+			}
 			dispatchEvent(over, new TuiPointerEvent("pointermove", init, { cancelable: true }), true);
 			return route;
 		}
+		if (this.editing?.isConnected) this.editing[pointerReleaseSymbol]();
 		dispatchEvent(over, new TuiPointerEvent("pointerup", init, { cancelable: true }), true);
 		this.endGesture();
 		// As in a browser, a dialog that closes on a click outside it closes when the press and the release were both on
@@ -356,7 +406,9 @@ export class DocumentPointer {
 	}
 
 	private startScrollbarDrag(target: Element, input: PointerInput): boolean {
-		if (input.button !== "left" || !(target instanceof ScrollView)) return false;
+		if (input.button !== "left" || !(target instanceof ScrollView || target instanceof TextArea) || !isScrollableElement(target)) {
+			return false;
+		}
 		const rect = target.getBoundingClientRect();
 		for (const axis of SCROLL_AXES) {
 			const geometry = scrollbarGeometry(target, rect, axis);
@@ -379,6 +431,7 @@ export class DocumentPointer {
 		const geometry = scrollbarGeometry(view, view.getBoundingClientRect(), axis);
 		if (!geometry) return;
 		if (axis === "x") view.scrollLeft = scrollForThumb(geometry, x, grabOffset);
+		else if (view instanceof TextArea) view[userScrollSymbol](scrollForThumb(geometry, y, grabOffset));
 		else view.scrollTop = scrollForThumb(geometry, y, grabOffset);
 	}
 
@@ -388,6 +441,7 @@ export class DocumentPointer {
 			this.document.root[layoutSymbol].extras?.host?.requestRender();
 		}
 		this.dragged = undefined;
+		this.editing = undefined;
 		this.pressed = undefined;
 	}
 
@@ -402,6 +456,20 @@ export class DocumentPointer {
 			if (!element.closeOnOutsideClick) continue;
 			if (dispatchEvent(element, new TuiCancelEvent("outside"), false)) element.close();
 		}
+	}
+
+	private pressCount(target: Element, input: PointerInput): number {
+		const now = Date.now();
+		const last = this.lastPress;
+		const repeated =
+			last !== undefined &&
+			last.target === target &&
+			now - last.time <= DOUBLE_CLICK_MS &&
+			last.y === input.y &&
+			Math.abs(last.x - input.x) <= 1;
+		const count = repeated ? (last.count % 3) + 1 : 1;
+		this.lastPress = { target, time: now, x: input.x, y: input.y, count };
+		return count;
 	}
 
 	private clickCount(target: Element, input: PointerInput): number {
@@ -485,7 +553,10 @@ export function scrollByWheel(
 ): boolean {
 	const page = document.scrollingElement;
 	for (let element: Element | null = target; element; element = element.parent) {
-		if (element instanceof ScrollView) {
+		if (element instanceof TextArea) {
+			if (deltaX === 0 && element[wheelScrollSymbol](deltaY)) return true;
+			if (element.style.overscrollBehavior === "contain") return false;
+		} else if (element instanceof ScrollView) {
 			if (scrollOnce(element, deltaX, deltaY)) return true;
 			if (element === page) return false;
 			const contains = element.style.overscrollBehavior === "contain";
@@ -497,6 +568,24 @@ export function scrollByWheel(
 	// still, even from a popover shown over the dialog.
 	if (!page || topLayerRects(document).some((rect) => rect.modal)) return false;
 	return scrollOnce(page, deltaX, deltaY);
+}
+
+/** Handles vertical wheel over native TextArea or non-bridged DOM ScrollViews outside the top layer. */
+function scrollNativeVerticalInFlow(document: TuiDocument, target: Element, deltaY: number): boolean {
+	const page = document.scrollingElement;
+	for (let element: Element | null = target; element; element = element.parent) {
+		if (element instanceof TextArea) {
+			if (element[wheelScrollSymbol](deltaY)) return true;
+			if (element.style.overscrollBehavior === "contain") return true;
+		} else if (element instanceof ScrollView && !scrollViewComponentOf(element)) {
+			if (scrollOnce(element, 0, deltaY)) return true;
+			if (element === page || element.style.overscrollBehavior === "contain") return true;
+		} else if (element === page) {
+			return false;
+		}
+	}
+	if (!page || scrollViewComponentOf(page) || topLayerRects(document).some((rect) => rect.modal)) return false;
+	return scrollOnce(page, 0, deltaY);
 }
 
 /** Scrolls the view by as much of a turn of the wheel as it can, and returns whether it scrolled. */

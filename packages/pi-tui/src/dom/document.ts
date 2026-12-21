@@ -43,8 +43,9 @@ import {
 	screenRect,
 	withStandaloneLayout,
 } from "./layout.ts";
-import { cellLine, paintScrollbars } from "./scrollbar.ts";
+import { cellLine, isScrollableElement, paintScrollbars } from "./scrollbar.ts";
 import { inDocumentFrame, TextSweep, textSweepSymbol, withTemporaryText } from "./text.ts";
+import { TextArea, TextControl } from "./text-control.ts";
 
 export interface DocumentHost {
 	requestRender(): void;
@@ -322,7 +323,16 @@ function paintElement(element: Element, rect: Rect, clip: Rect, bound: Rect, fra
 			if (cells.cursorColumn !== null) context.setHardwareCursor(cells.cursorColumn, y);
 		}
 	} else if (shows) {
+		const { style } = element[layoutSymbol];
+		const { buffer } = frame;
+		const { opacity = 1 } = style;
+		const covered = opacity < 1 ? coveredCells(buffer, clip) : undefined;
+		if (element instanceof TextControl) paintBorder(style, rect, clip, buffer);
 		canvasHooksOf(element)?.paint(paintContext(rect, clip, frame));
+		if (element instanceof TextArea && isScrollableElement(element)) {
+			paintScrollbars(element, rect, clip, buffer, element[scrollMetricsSymbol].dragged);
+		}
+		if (covered) fadeOver(buffer, covered, Math.max(0, opacity));
 	}
 }
 
