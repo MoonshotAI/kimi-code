@@ -464,12 +464,12 @@
           <h1>WebContentsView 图层堆叠现状与 WindowViewStack 重构方案</h1>
         </div>
         <div class="row-wrap">
-          <span class="stat-chip">改造前：<strong style="color:var(--error)">4 个文件各自改 children + 前端菜单未抬升</strong></span>
-          <span class="stat-chip">改造后：<strong style="color:var(--success)">WindowViewStack 单一权威 + 离屏驻留解耦</strong></span>
+          <span class="stat-chip">改造前：<strong style="color:var(--error)">4 个文件各自改 children + 菜单/Tooltip 未抬升</strong></span>
+          <span class="stat-chip">改造后：<strong style="color:var(--success)">WindowViewStack 单一权威 + 保焦点浮层抬升</strong></span>
         </div>
       </div>
       <p class="text-sm muted">
-        主窗口里只有 <strong>4 类 <code class="font-mono">WebContentsView</code></strong>（主界面 <code class="font-mono">hostView</code>、内嵌网页 <code class="font-mono">pageView</code>、控屏蒙层 <code class="font-mono">controlView</code>、原生浮层 <code class="font-mono">overlayView</code>）。此前 4 个模块加上隐藏窗口 <code class="font-mono">backgroundWindow</code> 各自直接调用 <code class="font-mono">contentView.addChildView / removeChildView</code> 抢下标，且前端应用内菜单 / 二级子菜单未触发 <code class="font-mono">hostView</code> 抬升，导致两类真实遮挡故障。
+        主窗口里只有 <strong>4 类 <code class="font-mono">WebContentsView</code></strong>（主界面 <code class="font-mono">hostView</code>、内嵌网页 <code class="font-mono">pageView</code>、控屏蒙层 <code class="font-mono">controlView</code>、原生浮层 <code class="font-mono">overlayView</code>）。此前 4 个模块加上隐藏窗口 <code class="font-mono">backgroundWindow</code> 各自直接调用 <code class="font-mono">contentView.addChildView / removeChildView</code> 抢下标，且前端应用内菜单、二级子菜单、Tooltip 与悬停卡片未触发 <code class="font-mono">hostView</code> 抬升，导致三类真实遮挡故障。
       </p>
     </header>
 
@@ -528,7 +528,13 @@
                       Markdown 表格选区
                     </div>
                   </div>
-                  <div class="text-xs font-mono muted">main-window.ts</div>
+                  <div style="display:flex;flex-direction:column;gap:4px;">
+                    <div style="border:1px solid #cbd5e1;background:#ffffff;border-radius:6px;padding:3px 5px;font-size:9.5px;display:flex;align-items:center;gap:3px;">
+                      <span class="muted">test</span>
+                      <span style="background:#dbeafe;color:#1d4ed8;border-radius:3px;padding:0 4px;font-weight:700;">Image: Google</span>
+                    </div>
+                    <div class="text-xs font-mono muted">main-window.ts</div>
+                  </div>
                 </div>
                 <!-- 右侧浏览器容器 -->
                 <div style="width:63%;height:100%;padding:8px;display:flex;flex-direction:column;gap:6px;">
@@ -553,6 +559,18 @@
                     <div style="font-weight:700;color:#1d4ed8;padding:2px 4px;border-bottom:1px solid #e2e8f0;margin-bottom:2px;">二级子菜单 (跨栏)</div>
                     <div style="padding:2px 4px;">· TSV / Markdown</div>
                     <div style="padding:2px 4px;">· CSV / JSON</div>
+                  </div>
+                </div>
+
+                <!-- 跨分栏线的浏览器引用预览 Tooltip（画在 hostView body 上） -->
+                <div id="host-tooltip" class="hidden" style="position:absolute;left:36px;top:64px;width:146px;border-radius:8px;border:2px solid #0f172a;background:#18181b;color:#f8fafc;box-shadow:0 12px 24px rgba(15,23,42,0.34);padding:6px 7px;font-size:10px;pointer-events:none;">
+                  <div class="row-between" style="font-weight:700;margin-bottom:2px;">
+                    <span>Image: Google</span>
+                    <span style="color:#93c5fd;font-size:9.5px;">#mention-tip</span>
+                  </div>
+                  <div style="color:#a1a1aa;font-size:9px;margin-bottom:4px;">https://www.google.com/</div>
+                  <div style="border-radius:4px;background:#ffffff;color:#0f172a;padding:5px 6px;text-align:center;font-weight:700;font-size:10.5px;">
+                    <span style="color:#2563eb">G</span><span style="color:#dc2626">o</span><span style="color:#d97706">o</span><span style="color:#2563eb">g</span><span style="color:#059669">l</span><span style="color:#dc2626">e</span> 截图预览 (跨栏)
                   </div>
                 </div>
 
@@ -679,7 +697,7 @@
     <section class="card compare-section" style="padding:18px 20px;display:flex;flex-direction:column;gap:14px;">
       <div>
         <h2>改造前后总览：从「4 个模块手算下标抢位置」收拢为「WindowViewStack 单一图层管家」</h2>
-        <p class="text-xs muted" style="margin-top:3px">纯 TypeScript 基于 Electron 跨平台 <code class="font-mono">View</code> 接口实现，macOS / Windows / Linux 行为完全一致，并由 1,848 组合的真实 Electron 乘积 E2E 守护。</p>
+        <p class="text-xs muted" style="margin-top:3px">纯 TypeScript 基于 Electron 跨平台 <code class="font-mono">View</code> 接口实现，macOS / Windows / Linux 行为完全一致，并由 2,376 组合的真实 Electron 乘积 E2E 守护。</p>
       </div>
       <div class="compare-grid">
         <div class="compare-box">
@@ -690,17 +708,19 @@
           <ul>
             <li><strong style="color:var(--foreground)">借调截图时下标算成 -1（Bug A）：</strong>网页临时借去 <code class="font-mono">backgroundWindow</code> 截图时，<code class="font-mono">browser-control</code> 找不到网页，直接把控屏蒙层追加到最顶层盖死原生菜单。</li>
             <li><strong style="color:var(--foreground)">应用内二级子菜单被网页挡住（Bug B）：</strong>消息流表格右键「复制为…」等 DOM 菜单未触发 <code class="font-mono">hostView</code> 抬升，越过分栏线后被右侧网页视图吞掉。</li>
+            <li><strong style="color:var(--foreground)">跨分栏 Tooltip / 悬停卡片被网页截断（Bug C）：</strong>输入框 <code class="font-mono">Image: Google</code> 预览卡与各类 <code class="font-mono">TooltipBubble</code> 留在底层 <code class="font-mono">hostView</code>，右半截被网页垂直切掉。</li>
             <li><strong style="color:var(--foreground)">每次弹菜单硬拆重装：</strong><code class="font-mono">browser-overlay.ts</code> 4 处 <code class="font-mono">removeChildView + addChildView</code> 抢顶层，易闪烁丢焦点。</li>
           </ul>
         </div>
         <div class="compare-box">
           <div class="row-between text-xs">
-            <span style="font-weight:700;color:var(--success)">改造后（WindowViewStack + 独立驻留）</span>
+            <span style="font-weight:700;color:var(--success)">改造后（WindowViewStack + 保焦点浮层抬升）</span>
             <span class="muted">固定槽位 + LIS 最小移动</span>
           </div>
           <ul>
             <li><strong style="color:var(--foreground)">唯一顺序入口：</strong>业务模块只向 <code class="font-mono">WindowViewStack</code> 声明槽位（<code class="font-mono">host / pages / control / overlay</code>），静态守卫禁止外部直接改 <code class="font-mono">contentView</code>。</li>
             <li><strong style="color:var(--foreground)">DOM 菜单与二级子菜单自动抬升：</strong><code class="font-mono">menuStack</code> 区分应用内 DOM 菜单（<code class="font-mono">inAppMenuOpen</code>）与原生浮层菜单，跨栏子菜单自动将 <code class="font-mono">hostView</code> 升至网页上方。</li>
+            <li><strong style="color:var(--foreground)">Tooltip / 悬停卡片保焦点抬升：</strong>独立 <code class="font-mono">tooltipStack</code>（不触发 <code class="font-mono">anyMenuOpen</code> 自抑制）以 <code class="font-mono">preserveFocus: true</code> 抬升 <code class="font-mono">hostView</code>，不抢网页输入焦点。</li>
             <li><strong style="color:var(--foreground)">0 拆装 + 离屏驻留解耦：</strong><code class="font-mono">overlayView</code> 稳居顶层槽位不再拆装；<code class="font-mono">backgroundWindow</code> 独立为 <code class="font-mono">browser-page-residency.ts</code>。</li>
           </ul>
         </div>
@@ -813,15 +833,15 @@
             }
           },
           {
-            label: '修复后：inAppMenuOpen 自动将 hostView 升至网页上方，透明洞继续露出网页',
-            stepKicker: '新架构 · 弹窗 / 应用内菜单 / 二级子菜单抬升模式',
-            stepTitle: 'inAppMenuOpen 自动抬升 hostView：跨栏二级子菜单浮在网页上方，透明洞继续露出底下网页',
+            label: '修复后：inAppMenuOpen 以 preserveFocus 抬升 hostView，透明洞继续露出网页',
+            stepKicker: '新架构 · 弹窗 / 菜单 / 子菜单 / Tooltip 抬升模式',
+            stepTitle: '浮层与弹窗按需抬升 hostView：跨栏菜单与 Tooltip 浮在网页上方，且不抢网页焦点',
             stepSeverity: '清晰稳固',
             stepSeverityTone: 'success',
-            detail: 'menuStack 独立统计应用内 DOM 菜单（排除原生 overlay 菜单）；任意菜单或二级子菜单打开时，WindowViewStack 仅移动 hostView 1 次升至 children[2]，而原生 overlayView 依然稳居最顶层。',
-            badge: '重构后（菜单/子菜单/弹窗激活）· pages → control → hostView → overlay',
-            codeLoc: 'menuStack.ts + browserHostOcclusion.ts',
-            code: `// 仅应用内 DOM 菜单（含多级子菜单）计入 inAppMenuOpen，原生 overlay 菜单不触发：\nexport function isBrowserHostOccluded(state): boolean {\n  return state.interruptiveOverlayOpen || state.inAppMenuOpen || state.hasGlobalFeedbackTarget;\n}`,
+            detail: 'menuStack 与独立 tooltipStack 通过 preserveFocus: true 将 hostView 升至 children[2]，不抢网页输入焦点；#app 透明洞继续透出底下网页，原生 overlayView 稳居最顶层。',
+            badge: '重构后（菜单/子菜单/Tooltip/弹窗激活）· pages → control → hostView → overlay',
+            codeLoc: 'tooltipStack.ts + browserHostOcclusion.ts',
+            code: `export function isBrowserHostFloatingOccluded(state): boolean {\n  return state.inAppMenuOpen || state.inAppTooltipOpen; // preserveFocus: true\n}`,
             mainStack: ['page', 'control', 'host', 'overlay'],
             nursery: [],
             hole: true,
@@ -831,17 +851,76 @@
             conflict: [],
             thrash: false,
             flags: {
-              'inAppMenuOpen': 'true（父菜单+子菜单引用计数）',
+              '非模态浮层抬升': 'inAppMenuOpen || inAppTooltipOpen',
               'hostView 层级': 'children[2]（网页与蒙层之上）',
-              '#app 透明挖洞': '保留（背后网页正常可见）',
-              '原生 overlay 菜单': '不误触发 hostView 抬升'
+              'preserveFocus': 'true（不抢网页输入框焦点）',
+              '原生 overlay 菜单': '稳居顶层且不误触发抬升'
+            }
+          }
+        ]
+      },
+      {
+        id: 'bug-tooltip',
+        tab: '3. 故障 C：跨栏 Tooltip 预览卡被网页截断',
+        kicker: 'Bug C · Tooltip 与悬停卡片未纳入层级关系',
+        title: '输入框「Image: Google」预览 Tooltip 画在底层 hostView，跨过分栏线后右半截被网页垂直切掉',
+        severity: '真实遮挡故障',
+        severityTone: 'error',
+        summary: 'mentionTooltip (#mention-tip)、TooltipBubble、代码块/链接提示与会话悬停卡片均挂在 hostView 的 document.body 上。因为 Tooltip 不能混入 anyMenuOpen（否则会触发 Tooltip 自抑制关闭），且悬停不能抢夺网页焦点，此前未纳入遮挡栈，跨过分栏线即被右侧 pageView 截断。',
+        steps: [
+          {
+            label: '故障现场（旧）：悬停「Image: Google」，深色预览卡越过分栏线被右侧网页切掉',
+            detail: '看左下角弹出的深色 #mention-tip 预览卡：虽然挂在 document.body 逃出了 #app 挖洞遮罩，但 hostView 仍在 children[0]，跨过分栏线的右半截被 children[1] 的网页直接盖死！',
+            badge: 'Bug C 故障现场 · Tooltip 未触发抬升，跨分栏预览卡被右侧网页垂直截断',
+            codeLoc: '旧 mentionTooltip.ts & TooltipBubble.vue',
+            code: `// #mention-tip / TooltipBubble 挂在 document.body，但未纳入层级协调：\ntip.classList.add('positioned'); // hostView 仍留在 children[0]！\n// 且 TooltipBubble 监听 if (anyMenuOpen.value) close()，不能直接塞进 menuStack`,
+            mainStack: ['host', 'page', 'control', 'overlay'],
+            nursery: [],
+            hole: true,
+            modal: false,
+            submenu: false,
+            tooltip: true,
+            tooltipConflict: true,
+            conflict: ['host', 'page'],
+            thrash: false,
+            flags: {
+              'Tooltip 绘制层': 'hostView (children[0])',
+              '右侧网页所在层': 'pageView (children[1])',
+              '能否混用 anyMenuOpen': '否（会导致 Tooltip 自抑制）',
+              '用户看到的后果': '跨栏预览卡右半截被网页切掉'
+            }
+          },
+          {
+            label: '修复后：独立 tooltipStack + preserveFocus 抬升 hostView，不自抑制、不抢网页焦点',
+            stepKicker: '新架构 · 独立 tooltipStack + preserveFocus 保焦点抬升',
+            stepTitle: 'inAppTooltipOpen 自动抬升 hostView：跨栏预览卡完整浮在网页上方，且不打断网页输入焦点',
+            stepSeverity: '清晰稳固',
+            stepSeverityTone: 'success',
+            detail: '新增独立于 anyMenuOpen 的 tooltipStack 接入全仓 Tooltip 与悬停卡片，并通过 floatingOccluded (preserveFocus: true) 抬升 hostView：既不触发自抑制，也不抢走右侧网页输入框焦点，更不闪烁设备仿真拖拽手柄。',
+            badge: 'Bug C 修复后 · tooltipStack + preserveFocus 抬升 hostView 至网页上方',
+            codeLoc: 'tooltipStack.ts + browser-view.ts',
+            code: `// 独立于 anyMenuOpen，且以 preserveFocus=true 抬升 hostView，零 focus() 抢夺：\nreleaseTooltipSurface = registerTooltipSurface();\nbrowserSetOccluded(browserId, true, /* preserveFocus */ true);`,
+            mainStack: ['page', 'control', 'host', 'overlay'],
+            nursery: [],
+            hole: true,
+            modal: false,
+            submenu: false,
+            tooltip: true,
+            tooltipConflict: false,
+            conflict: [],
+            thrash: false,
+            flags: {
+              'inAppTooltipOpen': 'true（anyMenuOpen 保持 false）',
+              'hostView 层级': 'children[2]（完整浮在网页上方）',
+              '网页输入框焦点': '保持不变（preserveFocus: true）',
+              '仿真缩放手柄': '不卸载、零闪烁'
             }
           }
         ]
       },
       {
         id: 'thrash-overlay',
-        tab: '3. 历史包袱：弹菜单反复拆装 + 5 变量猜驻留',
+        tab: '4. 历史包袱：弹菜单反复拆装 + 5 变量猜驻留',
         kicker: '架构腐化 · 互不信任的防御补丁',
         title: '每次显示原生菜单都 remove + add 硬拆重装，2,835 行 browser-view 混杂离屏借调',
         severity: '闪烁与维护噩梦',
@@ -872,7 +951,7 @@
       },
       {
         id: 'solution',
-        tab: '4. 重构方案：WindowViewStack 单一图层管家',
+        tab: '5. 重构方案：WindowViewStack 单一图层管家',
         kicker: '新架构 · 声明式四层槽位 + LIS 最小移动',
         title: '收回所有直接操作权：WindowViewStack 统一排层 + browser-page-residency 独立管理后台窗口',
         severity: '清晰稳固',
@@ -896,15 +975,15 @@
               'contentView 写入口': '仅 WindowViewStack 1 处',
               'overlay 拆装次数': '0 次（稳居顶层槽位）',
               '离屏驻留状态机': 'browser-page-residency.ts',
-              '真实 Electron E2E': '1,848 组合 10.7s 全绿'
+              '真实 Electron E2E': '2,376 组合 15.5s 全绿'
             }
           },
           {
-            label: '模式二（弹窗 / 应用内菜单 / 二级子菜单激活）：写死 pages < control < host < overlay',
-            detail: '只需 stack.setOccluded(true)，LIS 算法仅移动 hostView 1 次，弹窗和跨分栏二级子菜单浮在网页上方，而原生 overlayView 依然稳坐最顶层！',
-            badge: '重构后（菜单/子菜单/弹窗激活）· pages → control → hostView → overlay',
+            label: '模式二（弹窗 / 菜单 / 子菜单 / Tooltip 激活）：写死 pages < control < host < overlay',
+            detail: '只需 stack.setOccluded(true)，LIS 算法仅移动 hostView 1 次；非模态菜单与 Tooltip 开启 preserveFocus 不抢网页输入焦点，原生 overlayView 依然稳坐最顶层！',
+            badge: '重构后（菜单/子菜单/Tooltip/弹窗激活）· pages → control → hostView → overlay',
             codeLoc: 'window-view-stack.ts + browserHostOcclusion.ts',
-            code: `stack.setControlView(controlView, page.contents);\nstack.setOverlayView(overlayView); // 永远最顶层，0 拆装\nstack.setOccluded(occluded);       // LIS 仅移动 hostView 1 次`,
+            code: `stack.setControlView(controlView, page.contents);\nstack.setOverlayView(overlayView); // 永远最顶层，0 拆装\nstack.setOccluded(occluded);       // LIS 仅移动 hostView 1 次（浮层 preserveFocus）`,
             mainStack: ['page', 'control', 'host', 'overlay'],
             nursery: [],
             hole: true,
@@ -915,7 +994,7 @@
             flags: {
               '全局 WeakSet 补丁': '已彻底删除',
               '切换遮挡原生调用': '仅移动 hostView 1 次',
-              '覆盖菜单类型': '模态框 + 右键菜单 + 多级子菜单',
+              '覆盖浮层类型': '模态框 + 多级菜单 + Tooltip/悬停卡',
               '架构越权守卫': '静态测试禁止外部改 children'
             }
           }
@@ -924,7 +1003,7 @@
     ];
 
     const LAYER_META = {
-      host: { name: 'hostView', role: '前端主界面 (含 DOM 菜单/弹窗)', file: 'main-window.ts', colorVar: 'var(--chart-1)' },
+      host: { name: 'hostView', role: '前端主界面 (含菜单/Tooltip/弹窗)', file: 'main-window.ts', colorVar: 'var(--chart-1)' },
       page: { name: 'pageView', role: '内嵌网页视图', file: 'browser-view.ts', colorVar: 'var(--chart-2)' },
       control: { name: 'controlView', role: 'Agent 控屏蒙层', file: 'browser-control.ts', colorVar: 'var(--chart-3)' },
       overlay: { name: 'overlayView', role: '原生下拉菜单 / 批注弹窗', file: 'browser-overlay.ts', colorVar: 'var(--chart-4)' }
@@ -1020,6 +1099,7 @@
       const hostModal = document.getElementById('host-modal');
       const hostSubmenu = document.getElementById('host-submenu');
       const hostSubmenuChild = document.getElementById('host-submenu-child');
+      const hostTooltip = document.getElementById('host-tooltip');
 
       if (step.hole) {
         hostEl.classList.add('surface-host-hole');
@@ -1037,12 +1117,20 @@
       }
       hostModal.classList.toggle('hidden', !step.modal);
       hostSubmenu.classList.toggle('hidden', !step.submenu);
+      hostTooltip.classList.toggle('hidden', !step.tooltip);
       if (step.submenuConflict) {
         hostSubmenuChild.style.borderColor = 'var(--error)';
         hostSubmenuChild.style.boxShadow = '0 0 0 2px var(--error), 0 8px 18px rgba(220,38,38,0.25)';
       } else {
         hostSubmenuChild.style.borderColor = '#2563eb';
         hostSubmenuChild.style.boxShadow = '0 10px 22px rgba(15,23,42,0.22)';
+      }
+      if (step.tooltipConflict) {
+        hostTooltip.style.borderColor = 'var(--error)';
+        hostTooltip.style.boxShadow = '0 0 0 2px var(--error), 0 10px 22px rgba(220,38,38,0.28)';
+      } else {
+        hostTooltip.style.borderColor = '#2563eb';
+        hostTooltip.style.boxShadow = '0 12px 24px rgba(15,23,42,0.34)';
       }
 
       const nurseryCap = document.getElementById('nursery-caption');
