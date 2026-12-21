@@ -81,6 +81,8 @@ Hook 命令始终在运行 Kimi Code 的机器上执行，工作目录是当前�
 
 具体事件还会附带额外字段（如工具名称、命令内容），见 [事件一览](#事件一览)。所有字段名使用下划线命名（snake_case）。
 
+由 Agent 触发的事件（如 `PreToolUse`、`PostToolUse`、`TurnStarted`、`Stop`）还会附带 `agent_id`：main agent 为 `"main"`，subagent 触发时为该 subagent 自身的 ID。每个 Agent 的 `turn_id` 和 `step` 独立计数，同一 `session_id` 下并发运行时可通过 `agent_id` 区分。会话级事件（`SessionStart`、`SessionEnd`、`SessionHeartbeat`、`SubagentStart`、`SubagentStop`）不包含 `agent_id`。
+
 ## 返回值
 
 脚本结束后，CLI 根据退出码判断 hook 的意图：

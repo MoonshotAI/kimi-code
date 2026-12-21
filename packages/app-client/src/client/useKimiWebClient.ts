@@ -1,19 +1,15 @@
 
-import { computed, h, ref, watch, watchEffect, type Component } from 'vue';
-import { formatDuration as formatTaskDuration } from '@moonshot-ai/app-core/lib';
+import { computed, h, watch, watchEffect, type Component } from 'vue';
 import { getClientApi } from './api';
-import { recoverConnection } from './connectionRecovery';
 import { t } from './deps';
 import { notifySessionDeleted, notifySessionDestroyed, notifyWorkspaceDestroyed } from './sessionLifecycle';
 import { traceKeyEvent } from '../lib/trace';
 import { dismissToastByKey, nextToastKey, onToast, toast, toastReplaceRevision } from './toast';
 import { planAdminBatchToast, undoBatchDirectionOf, type AdminBatchToastPlan } from './adminBatchToast';
 import type { ToastOptions } from '@moonshot-ai/app-ui';
-import { consumeDraftPromotionOnSessionChange, getDraftPromotion } from './draftPromotion';
+import { getDraftPromotion } from './draftPromotion';
 import {
-  DaemonApiError,
   isBusinessMembershipRevokedCode,
-  isDaemonApiError,
   MANAGED_KIMI_CODE_PROVIDER_ID,
   type AppSessionWorktree,
   type AppWorkspace,
@@ -26,94 +22,65 @@ import {
 } from '@moonshot-ai/app-core/lib';
 import type { ConnectIssue } from '@moonshot-ai/app-core/lib';
 import { notifyPluginsShelfEvent, openArchivedSettings, openModelPicker, track } from '../contracts';
-import { basename, filterListedSessions, isDesktop, logWarn, workspaceRootKey } from '@moonshot-ai/app-core/lib';
-import { insertSessionByRecency, sessionDisplayStatus } from '@moonshot-ai/app-core/lib';
+import { isDesktop, logWarn, workspaceRootKey } from '@moonshot-ai/app-core/lib';
 import {
   classifySessionEnvironment,
-  sessionEnvironmentTag,
-  sessionWorktreeBlocksSend,
-  sessionWorktreeHoldsPrompts,
   type SessionEnvironmentKind,
 } from '@moonshot-ai/app-core/lib';
 import { buildApprovalBlock } from '@moonshot-ai/app-core/client';
-import { ackThinkingPending, foldDaemonThinkingLevel, thinkingLevelToConfig, thinkingLevelToPersist } from '@moonshot-ai/app-core/lib';
 import { permissionModeFromConfig } from '@moonshot-ai/app-core/lib';
 import { clearTurnFileHistorySession } from './turnFileHistory';
-import { ackSwarmPending, foldDaemonSwarmMode } from '@moonshot-ai/app-core/lib';
-import { ackTowerPending, foldDaemonTowerMode } from '@moonshot-ai/app-core/lib';
-import {
-  effectiveThinkingLevel,
-  matchEffortSwitchRule,
-  matchModelSwitchRule,
-  resolveModelSwitchHint,
-  resolveModelSwitchWarning,
-  upstreamModelIdFromConfigModels,
-  type ModelSwitchAction,
-  type ModelSwitchRule,
-} from '@moonshot-ai/app-core/lib';
-import { detect as detectKimiLocale } from '@moonshot-ai/app-i18n';
 import { modelSwitchConfirmStore } from '../stores/modelSwitchConfirm';
-import { effortSwitchStore } from '../stores/effortSwitch';
-import { ackPlanPending, foldDaemonPlanMode } from '@moonshot-ai/app-core/lib';
 import {
   composerSessionScope,
   draftSnapshotStorageKey,
   draftStorageKey,
-  followUiPreferences,
-  loadOnboarded,
   safeGetJson,
   safeGetString,
   safeRemove,
-  saveOnboarded,
   STORAGE_KEYS,
-  UI_PREFERENCE_KEYS,
 } from '@moonshot-ai/app-core/lib';
 import { liveComposerEditorFor } from '@moonshot-ai/app-composer/runtime';
 import { createPromptPrediction } from './promptPrediction';
-import { sessionTasksToAppTasks, subagentDisplayName } from '@moonshot-ai/app-core/client';
+import { subagentDisplayName } from '@moonshot-ai/app-core/client';
+import { sessionPlansOf } from '@moonshot-ai/app-core/client';
 import {
-  conversationTurnError,
-  conversationTurnRetry,
-  createConversationProjector,
-  pendingPromptTurn,
-  sessionPlansOf,
-} from '@moonshot-ai/app-core/client';
-import {
-  findPromptMessage,
-  openingItem,
   turnResult,
-  undoableOpener,
   type CompactionItem,
   type ConversationContinuation,
-  type ConversationLoadError,
   type ConversationNotice,
   type ConversationTurn,
-  type ConversationTurnHeader,
-  type ModelContextSnapshot,
 } from '@moonshot-ai/app-core/conversation';
-import { useAppearance, useHostProfile, useSessionMentions, useSidebarTabs } from '@moonshot-ai/app-core/composables';
+import { useAppearance, useSidebarTabs } from '@moonshot-ai/app-core/composables';
 import { shouldNotifyCompletion } from '../composables/useNotification';
-import { settleDraftInputHistory } from '../composables/useInputHistory';
 import { notificationsStore } from '../stores/notifications';
 import { promptAttachmentToTurnAttachment, queuedContentAttachment } from './attachmentsToContent';
-import { useModelProviderState, type PersistSessionProfilePatch } from './useModelProviderState';
-import { useSideChat } from './useSideChat';
-import { useTaskClock } from './useTaskClock';
 import { useTaskOutputStream } from './useTaskOutputStream';
 import type { ManagedMembership } from './types';
-import { createConversationPool, type ConversationEntry } from '../composables/useConversations';
+import { setConversationHooks, useConversations, type ConversationEntry } from '../composables/useConversations';
+import { useMainConversation } from '../composables/useMainConversation';
+import { useOptimisticPrompts } from '../composables/useOptimisticPrompts';
+import { useMainTranscript } from '../composables/useMainTranscript';
+import { useSessionActivity } from '../composables/useSessionActivity';
+import { useChatGate, useModelProvider } from '../composables/useModelProvider';
+import { useConversationStatus } from '../composables/useConversationStatus';
+import { useSessionRoute, useSessionSelection } from '../composables/useSessionSelection';
+import { useSideChat } from '../composables/useSideChat';
+import { useTaskViews } from '../composables/useTaskViews';
+import { usePromptPipeline } from '../composables/usePromptPipeline';
+import { useSessionActions } from '../composables/useSessionActions';
+import { useSessionWorktreeSync } from '../composables/useSessionWorktreeSync';
+import { useModelSwitching } from '../composables/useModelSwitching';
 import { useDebugContextOverlay } from '../composables/useDebugContextOverlay';
 import { createWorkspaceBoot } from './boot';
-import { createSessionRoute } from './sessionRoute';
-import { createSessionSelection } from './sessionSelection';
 import { sessionReadScope, workspaceReadScope } from './observationScope';
-import { createSessionActions } from './sessionActions';
-import { usePromptPipeline } from './usePromptPipeline';
 import { createChatMcpAutoOpen } from '../composables/chatMcpAuthorization';
 import { useConfirmDialog } from '../composables/useConfirmDialog';
 import { useGoalActions } from '../composables/useGoalActions';
 import { usePinnedOrdering } from '../composables/usePinnedOrdering';
 import { useSessionInfo } from '../composables/useSessionInfo';
+import { useSessionMutations } from '../composables/useSessionMutations';
+import { useMainAgentState } from '../composables/useMainAgentState';
 import { useWarningActions } from '../composables/useWarningActions';
 import { useWorkspaceFiles } from '../composables/useWorkspaceFiles';
 import { useWorkspaceTrustActions } from '../composables/useWorkspaceTrustActions';
@@ -125,18 +92,20 @@ import { useWorkspaceViews } from '../composables/useWorkspaceViews';
 import { useFlatSessions } from '../composables/useFlatSessions';
 import { useWorkspaceRecency } from '../composables/useWorkspaceRecency';
 import { useSessionViews } from '../composables/useSessionViews';
+import { useSidebarSessionLists } from '../composables/useSidebarSessionLists';
+import { useSessionMentionSearch } from '../composables/useSessionMentionSearch';
+import { usePageEvents } from '../composables/usePageEvents';
+import { useOnboarding } from '../composables/useOnboarding';
+import { useDocumentBaseTitle } from '../composables/useDocumentBaseTitle';
+import { useSessionHost } from '../composables/useSessionHost';
+import { useSessionProfile } from '../composables/useSessionProfile';
 import { toastWithManage, useWorktreeManageDialogs } from '../composables/useWorktreeManageDialogs';
 import { persistComposerDraftSnapshot } from '../lib/composerDraftLifecycle';
 import { configureWorkspaceHooks } from '../lib/workspaceHooks';
 import { workspaceModeActions } from '../lib/workspaceModeActions';
-import { closeSessionBusyWindow, openSessionBusyWindow } from '../lib/perfTracking';
-import { waitForSessionExecution, type SessionExecutionState } from '../lib/sessionExecutionReadiness';
-import { sessionMentionCandidates as buildSessionMentionCandidates, sessionMentionTitle, type SessionMentionCandidate } from '../lib/sessionReferences';
 import { useSessionAdmin } from './useSessionAdmin';
-import { useBrowserTabTitle } from '../composables/useBrowserTabTitle';
-import { useDocumentTitle } from '../composables/useDocumentTitle';
 import { sessionsStore } from '../stores/sessions';
-import { sessionListStore, setSessionListHooks, FLAT_SESSIONS_PAGE_SIZE } from '../stores/sessionList';
+import { sessionListStore, setSessionListHooks } from '../stores/sessionList';
 import { workspacesStore } from '../stores/workspaces';
 import { approvalsStore } from '../stores/approvals';
 import { filesStore } from '../stores/files';
@@ -150,7 +119,6 @@ import { hostsStore, setHostsHooks } from '../stores/hosts';
 import { tasksStore } from '../stores/tasks';
 import { agentStatesStore } from '../stores/agentStates';
 import { authStore, setAuthHooks } from '../stores/auth';
-import { computeGateVerdict, mapDaemonAuthError, AUTH_MODEL_NOT_RESOLVED_CODE, type ChatGateInput, type ChatGateVerdict } from '../lib/chatGate';
 import { permissionsStore } from '../stores/permissions';
 import { promptStore } from '../stores/prompt';
 import {
@@ -168,27 +136,20 @@ import { composerAttachmentStore } from '../lib/composerAttachmentStore';
 import { formatTime, sessionViewsStore } from '../stores/sessionViews';
 
 const MAIN_AGENT_ID = 'main';
-const SESSION_NOT_FOUND_CODE = 40401;
 
 const appearance = useAppearance();
 import type {
-  AppAgentState,
-  AppAgentUsage,
   AppEvent,
   AppApprovalRequest,
   AppCatalogProvider,
   AppConfig,
   AppGoal,
-  AppMessage,
   AppModel,
   AppProvider,
   AppQuestionRequest,
   AppSession,
   SessionPlan,
   AppSkill,
-  AppTask,
-  AppTurnError,
-  AppTurnRetry,
   ApprovalDecision,
   KimiEventHandlers,
   KimiEventMeta,
@@ -206,20 +167,14 @@ import {
   type KimiClientState,
 } from '@moonshot-ai/app-core/api';
 
-import { buildSwarmGroups, countSwarmMembers, swarmMembersByToolCall } from '@moonshot-ai/app-core/client';
-import type { SwarmGroup, SwarmMember } from '@moonshot-ai/app-core/client';
+import { countSwarmMembers } from '@moonshot-ai/app-core/client';
 import type {
-  ActivityState,
   ActivationBadges,
   ApprovalBlock,
-  ChatTurn,
   ConnectionState,
-  ConversationStatus,
   PermissionMode,
   QueuedPromptView,
   Session,
-  TaskItem,
-  TaskState,
   TodoView,
   UIQuestion,
   Workspace,
@@ -242,78 +197,63 @@ export type {
   PromptAttachment,
 } from './types';
 
-function setSessions(next: AppSession[]): void {
-  sessionsStore().setSessions(next);
-}
-function updateSession(id: string, update: (session: AppSession) => AppSession): void {
-  sessionsStore().setSessions(sessionsStore().sessions.map((s) => (s.id === id ? update(s) : s)));
-}
-function upsertSessionSorted(session: AppSession): void {
-  sessionsStore().setSessions(insertSessionByRecency(sessionsStore().sessions, session));
-}
-function appendSession(session: AppSession): void {
-  sessionsStore().setSessions([...sessionsStore().sessions, session]);
-}
-function removeSession(id: string): void {
-  sessionsStore().setSessions(sessionsStore().sessions.filter((s) => s.id !== id));
-}
+const { setSessions, removeSession } = sessionsStore();
+const { setActiveSessionId, scheduleSessionRowRefresh } = useSessionMutations();
+const {
+  applyMainAgentState,
+  applyMainAgentUsage,
+  observeNewSessionAgentState,
+} = useMainAgentState();
+const { chatHostId, isLocalManagedSession } = useSessionHost();
+const { persistSessionProfile } = useSessionProfile();
+const {
+  mainConversations,
+  auxiliaryConversations,
+  mainConversationProjector,
+  failConversations,
+  hasPendingLocalWork,
+} = useConversations();
+const {
+  mainConversationOf,
+  mainTurnsOf,
+  mainTurnRunning,
+  mainCompacting,
+  isMainCompactingOrStarting,
+  activeMainConversation,
+  sessionExecutionState,
+  awaitSessionExecutionState,
+  openerPromptId,
+  observeActiveMainConversation,
+  observeDebugContext,
+} = useMainConversation();
+const {
+  promptIdOf,
+  pruneEchoedPrompts: pruneEchoedOptimisticPrompts,
+  pruneSettledOptimisticPrompts,
+  keepQueuedOptimisticPrompts,
+} = useOptimisticPrompts();
+const { turns, activeModelContext, getFileUrl, getSessionMediaUrl } = useMainTranscript();
+const {
+  inFlight,
+  isStartingFirstPrompt,
+  turnActive,
+  activeTurnError,
+  activeTurnRetry,
+  activeTurnEnd,
+  working,
+  activity,
+  observeSessionBusyWindow,
+} = useSessionActivity();
+const {
+  chatGateVerdict,
+  ensureChatReady,
+  sendFailureVerdict,
+  dismissSendFailureVerdict,
+} = useChatGate();
 
-function clearActiveUnread(): void {
-  const active = sessionsStore().activeSessionId;
-  if (
-    active &&
-    sessionViewsStore().unreadBySession[active] &&
-    typeof document !== 'undefined' &&
-    document.visibilityState === 'visible'
-  ) {
-    sessionViewsStore().clearAutomaticUnread(active);
-  }
-}
-
-function onUnreadStorageChange(event: StorageEvent): void {
-  if (event.key === STORAGE_KEYS.unread || event.key === STORAGE_KEYS.manualUnread) {
-    sessionViewsStore().reloadUnread();
-    clearActiveUnread();
-  }
-}
-
-function onDocumentVisibilityChange(): void {
-  if (document.visibilityState !== 'visible') return;
-  clearActiveUnread();
-  recoverConnection();
-}
-
-function listenToPageEvents(): () => void {
-  const hasWindow = typeof window !== 'undefined';
-  const hasDocument = typeof document !== 'undefined';
-  if (hasWindow) {
-    window.addEventListener('storage', onUnreadStorageChange);
-    window.addEventListener('focus', recoverConnection);
-    window.addEventListener('online', recoverConnection);
-    window.addEventListener('pageshow', recoverConnection);
-  }
-  if (hasDocument) document.addEventListener('visibilitychange', onDocumentVisibilityChange);
-  return () => {
-    if (hasWindow) {
-      window.removeEventListener('storage', onUnreadStorageChange);
-      window.removeEventListener('focus', recoverConnection);
-      window.removeEventListener('online', recoverConnection);
-      window.removeEventListener('pageshow', recoverConnection);
-    }
-    if (hasDocument) document.removeEventListener('visibilitychange', onDocumentVisibilityChange);
-  };
-}
-
-function setActiveSessionId(id: string | undefined): void {
-  sessionReadScope.activate(id);
-  consumeDraftPromotionOnSessionChange(id);
-  settleDraftInputHistory(id, {
-    workspaceId: activeWorkspaceId.value ?? undefined,
-    starting: promptStore().isStartingFirstPrompt,
-  });
-  if (id === undefined) permissionsStore().enterDraft();
-  sessionsStore().setActiveSessionId(id);
-}
+const { listenToPageEvents } = usePageEvents();
+const { onboarded, setOnboarded, followOnboarding } = useOnboarding();
+const { documentBaseTitle } = useDocumentBaseTitle();
 
 const { refresh: refreshSessionInfo } = useSessionInfo();
 const { pushOperationFailure, refreshSessionWarnings } = useWarningActions();
@@ -327,24 +267,11 @@ const {
   activeWorkspaceId,
   visibleWorkspace,
   mergedWorkspaces,
-  workspacesView,
-  workspaceById,
-  visibleWorkspaceIds,
 } = useWorkspaceViews();
 const { reconcileOrder, observeWorkspaceRecency } = useWorkspaceRecency();
-const {
-  sessionsForView,
-  flatSessionsAll,
-  unpinnedFlatSessionsAll: sidebarFlatSessionsAll,
-  pendingBySession,
-  isMainTurnActive,
-  recentSessionsForWorkspace: recentSessionRows,
-} = useSessionViews();
-const {
-  ensureFlatSessions,
-  loadMoreFlatSessions: loadMoreFlatSessionPages,
-  ensureSidebarFlatSessions: ensureSidebarFlatSessionPages,
-} = useFlatSessions();
+const { sessionsForView, isMainTurnActive } = useSessionViews();
+const { observeSessionWorktrees } = useSessionWorktreeSync();
+const { ensureFlatSessions } = useFlatSessions();
 const { unpinSession, unpinSessions, unpinWorkspace } = usePinnedOrdering();
 
 function forgetSession(sessionId: string): void {
@@ -395,174 +322,6 @@ function forgetSession(sessionId: string): void {
 
 const connectIssue = computed<ConnectIssue | null>(() => authStore().connectIssue);
 
-const MAIN_AGENT_STATE_WAIT_MS = 3000;
-
-function whenSessionStatusSettled(sessionId: string): Promise<void> {
-  if (sessionRuntimeStore().sessionStatusSettledBySession[sessionId] === true) return Promise.resolve();
-  return new Promise((resolve) => {
-    const finish = (): void => {
-      clearTimeout(timer);
-      stop();
-      resolve();
-    };
-    const timer = setTimeout(finish, MAIN_AGENT_STATE_WAIT_MS);
-    const stop = watch(
-      () => sessionRuntimeStore().sessionStatusSettledBySession[sessionId] === true,
-      (settled) => {
-        if (settled) finish();
-      },
-    );
-  });
-}
-
-function applyMainAgentState(sessionId: string, state: AppAgentState): void {
-  if (state.model !== undefined && state.model !== '' && sessionRuntimeStore().unavailableModelBySession?.[sessionId] !== undefined) {
-    const nextUnavailable = { ...sessionRuntimeStore().unavailableModelBySession };
-    delete nextUnavailable[sessionId];
-    sessionRuntimeStore().unavailableModelBySession = nextUnavailable;
-  }
-  foldDaemonPlanMode(modeStore(), sessionId, state.planMode);
-  foldDaemonSwarmMode(modeStore(), sessionId, state.swarmMode);
-  foldDaemonTowerMode(modeStore(), sessionId, state.towerMode);
-  modeStore().saveTowerModeToStorage();
-  if (sessionRuntimeStore().peekRuntime(sessionId)?.pendingModel === undefined) {
-    const model = state.model ?? '';
-    updateSession(sessionId, (s) => (s.model === model ? s : { ...s, model }));
-  }
-  if (state.thinking !== undefined) {
-    foldDaemonThinkingLevel(modeStore(), sessionId, state.thinking as ThinkingLevel);
-  } else if (modeStore().pendingThinkingBySession[sessionId] === undefined) {
-    delete modeStore().thinkingBySession[sessionId];
-  }
-  if (state.permissionMode !== undefined) {
-    permissionsStore().foldDaemonMode(sessionId, state.permissionMode);
-  }
-  markSessionStatusSettled(sessionId);
-}
-
-function resyncMainAgentState(sessionId: string): void {
-  const state = agentStatesStore().stateOf(sessionId, MAIN_AGENT_ID);
-  if (state !== undefined) applyMainAgentState(sessionId, state);
-}
-
-function applyMainAgentUsage(sessionId: string, usage: AppAgentUsage): void {
-  const contextLimit = usage.contextLimit ?? 0;
-  updateSession(sessionId, (s) =>
-    s.usage.contextTokens === usage.contextTokens && s.usage.contextLimit === contextLimit
-      ? s
-      : { ...s, usage: { ...s.usage, contextTokens: usage.contextTokens, contextLimit } },
-  );
-}
-
-interface ProfileWriteTokens {
-  model: number | undefined;
-  thinking: number | undefined;
-  swarm: number | undefined;
-  tower: number | undefined;
-  plan: number | undefined;
-  permission: number | undefined;
-}
-
-function persistSessionProfile(
-  patch: PersistSessionProfilePatch,
-  sessionId?: string,
-  preserveDraftThinking = false,
-): Promise<boolean> {
-  const sid = sessionId ?? sessionsStore().activeSessionId;
-  if (!sid) return Promise.resolve(false);
-  const tokens: ProfileWriteTokens = {
-    model: patch.model !== undefined ? sessionRuntimeStore().peekRuntime(sid)?.pendingModel : undefined,
-    thinking: patch.thinking !== undefined ? modeStore().pendingThinkingBySession[sid] : undefined,
-    swarm: patch.swarmMode !== undefined ? modeStore().pendingSwarmBySession[sid] : undefined,
-    tower: patch.towerMode !== undefined ? modeStore().pendingTowerBySession[sid] : undefined,
-    plan: patch.planMode !== undefined ? modeStore().pendingPlanBySession[sid] : undefined,
-    permission:
-      patch.permissionMode !== undefined && permissionsStore().explicit[sid] === patch.permissionMode
-        ? permissionsStore().explicitSeqFor(sid)
-        : undefined,
-  };
-  const chainMap = sessionRuntimeStore().profileWriteChainBySid;
-  const prev = chainMap.get(sid) ?? Promise.resolve(true);
-  const teardownGen = permissionsStore().sessionTeardownGenFor(sid);
-  permissionsStore().noteSubmitPrepStart(sid);
-  const run = prev.then(async (prevOk) => {
-    if (permissionsStore().sessionTeardownGenFor(sid) !== teardownGen) return false;
-    return (await writeSessionProfile(sid, patch, tokens, preserveDraftThinking)) && prevOk;
-  });
-  chainMap.set(sid, run);
-  return run.then((ok) => {
-    if (chainMap.get(sid) === run) chainMap.delete(sid);
-    permissionsStore().noteSubmitPrepEnd(sid);
-    return ok;
-  });
-}
-
-async function writeSessionProfile(
-  sid: string,
-  patch: PersistSessionProfilePatch,
-  tokens: ProfileWriteTokens,
-  preserveDraftThinking: boolean,
-): Promise<boolean> {
-  let ok = true;
-  try {
-    const updated = await getClientApi().updateSession(sid, patch);
-    if (updated.agent !== undefined) agentStatesStore().applySettings(sid, MAIN_AGENT_ID, updated.agent);
-  } catch (err) {
-    ok = false;
-    pushOperationFailure('persistSessionProfile', err, { sessionId: sid });
-  }
-  sessionRuntimeStore().ackModelPending(sid, tokens.model);
-  ackThinkingPending(modeStore(), sid, tokens.thinking);
-  ackSwarmPending(modeStore(), sid, tokens.swarm);
-  ackTowerPending(modeStore(), sid, tokens.tower);
-  ackPlanPending(modeStore(), sid, tokens.plan);
-  permissionsStore().settleExplicit(sid, tokens.permission, ok);
-  if (!ok || !preserveDraftThinking) resyncMainAgentState(sid);
-  return ok;
-}
-
-async function whenSessionProfileSettled(sid: string): Promise<boolean> {
-  if (chatHostId(sid) === undefined && authStore().switchingWorkspaceKey !== null) {
-    await authStore().waitForWorkspaceSwitch();
-    if (authStore().businessMembershipRevokedOpen) return false;
-  }
-  let ok = true;
-  for (;;) {
-    const tail = sessionRuntimeStore().profileWriteChainBySid.get(sid);
-    if (tail === undefined) return ok;
-    ok = (await tail) && ok;
-    if (sessionRuntimeStore().profileWriteChainBySid.get(sid) === tail) return ok;
-  }
-}
-
-function readInjectedOnboarded(): boolean {
-  if (typeof window === 'undefined') return false;
-  return new URLSearchParams(window.location.search).get('kimi_onboarded') === '1';
-}
-const injectedOnboarded = readInjectedOnboarded();
-const onboarded = ref<boolean>(injectedOnboarded || loadOnboarded());
-function reloadOnboarded(): void {
-  onboarded.value = injectedOnboarded || loadOnboarded();
-}
-function setOnboarded(done: boolean): void {
-  onboarded.value = done;
-  saveOnboarded(done);
-  if (done) {
-    (window as { kimiDesktop?: { setOnboarded?: () => void } }).kimiDesktop?.setOnboarded?.();
-  }
-}
-
-function hasPendingLocalWork(sessionId: string): boolean {
-  return (
-    promptStore().inFlightBySession[sessionId] === true ||
-    (promptStore().queuedBySession[sessionId] ?? []).length > 0 ||
-    (promptStore().queueBySession[sessionId] ?? []).length > 0 ||
-    promptStore().pendingCompactionBySession[sessionId] !== undefined ||
-    (promptStore().optimisticMessagesBySession[sessionId] ?? []).length > 0 ||
-    promptStore().hasHeldFirstPrompt(sessionId)
-  );
-}
-
 function hasEmptyPromptPredictionInput(sessionId: string): boolean {
   const editor = liveComposerEditorFor(composerSessionScope(sessionId));
   if (editor !== undefined) {
@@ -592,6 +351,7 @@ function canUsePromptPrediction(sessionId: string): boolean {
 
 const promptPredictionController = createPromptPrediction({
   api: getClientApi,
+  activeSessionId: () => sessionsStore().activeSessionId,
   isActiveSession: (sessionId) => sessionId === sessionsStore().activeSessionId,
   canPredict: canUsePromptPrediction,
   hasEmptyInput: hasEmptyPromptPredictionInput,
@@ -606,31 +366,11 @@ function conversationConnection(): ReturnType<typeof getEventConn> {
   return getEventConn();
 }
 
-function reportConversationLoadFailure(entry: ConversationEntry, error: ConversationLoadError): void {
-  pushOperationFailure(
-    'loadConversation',
-    new DaemonApiError({ code: error.code, msg: error.msg, requestId: '' }),
-    { sessionId: entry.sessionId },
-  );
-}
-
-function failConversations(sessionId: string, code: number, msg: string): void {
-  if (code === SESSION_NOT_FOUND_CODE) {
-    void sessionListStore().applySessionDeletedLocally(sessionId);
-    return;
-  }
-  mainConversations.failSession(sessionId, { code, msg });
-  auxiliaryConversations.failSession(sessionId, { code, msg });
-}
-
 const { showDebugContext } = useDebugContextOverlay();
 
-const auxiliaryConversations = createConversationPool({
-  api: getClientApi,
+setConversationHooks({
   connection: conversationConnection,
-  debugContext: () => showDebugContext.value,
-  maxParked: 6,
-  listener: {
+  auxiliary: {
     onChange: (entry) => sideChat.pruneEchoedMessages(entry.sessionId, entry.agentId),
     onTurnEnded: (entry, turn) => {
       if (isBusinessMembershipRevokedCode(turn.error?.provider_error_code) && isLocalManagedSession(entry.sessionId)) {
@@ -647,17 +387,7 @@ const auxiliaryConversations = createConversationPool({
       }
     },
   },
-});
-
-const mainConversationProjector = createConversationProjector();
-
-const mainConversations = createConversationPool({
-  api: getClientApi,
-  connection: conversationConnection,
-  debugContext: () => showDebugContext.value,
-  maxParked: 3,
-  retain: (entry) => hasPendingLocalWork(entry.sessionId),
-  listener: {
+  main: {
     onPage: onMainPage,
     onTurnStarted: onMainTurnStarted,
     onTurnEnded: onMainTurnEnded,
@@ -668,45 +398,8 @@ const mainConversations = createConversationPool({
     },
     onChange: (entry) => observeMainRating(entry.sessionId),
     onNotice: (entry, notice) => onMainNotice(entry.sessionId, notice),
-    onLoadFailed: reportConversationLoadFailure,
-  },
-  onEvicted: (entry) => {
-    mainConversationProjector.forget(entry.sessionId);
-    agentStatesStore().forgetAgent(entry.sessionId, entry.agentId);
   },
 });
-
-function mainConversationOf(sessionId: string): ConversationEntry | undefined {
-  return mainConversations.getEntry(sessionId, MAIN_AGENT_ID);
-}
-
-function mainTurnsOf(sessionId: string): readonly ConversationTurn[] {
-  return mainConversationOf(sessionId)?.view.turns ?? [];
-}
-
-function mainTurnRunning(sessionId: string): boolean {
-  return mainAgentRunning(sessionId) || latestMainAgentTurnRunning(sessionId);
-}
-
-function mainAgentRunning(sessionId: string): boolean {
-  const state = agentStatesStore().stateOf(sessionId, MAIN_AGENT_ID);
-  if (state === undefined) return sessionsStore().sessions.find((session) => session.id === sessionId)?.mainTurnActive === true;
-  return state.status === 'running';
-}
-
-function latestMainAgentTurnRunning(sessionId: string): boolean {
-  const entry = mainConversationOf(sessionId);
-  const _trackedVersion = entry?.version.value;
-  if (entry?.loaded !== true || entry.loadError !== undefined) return false;
-  return entry.view.turns.findLast((turn) => turn.kind === 'agent')?.status === 'running';
-}
-
-function mainCompacting(sessionId: string): boolean {
-  return agentStatesStore().stateOf(sessionId, MAIN_AGENT_ID)?.compacting === true;
-}
-
-const isMainCompactingOrStarting = (sessionId: string): boolean =>
-  mainCompacting(sessionId) || promptStore().isCompactStarting(sessionId);
 
 function observeMainCompaction(sessionId: string): void {
   if (!mainCompacting(sessionId)) return;
@@ -752,75 +445,6 @@ function latestCompactionOf(turns: readonly ConversationTurn[]): { key: string; 
     if (item !== undefined) return { key: `${turn.turn_id}\u0000${item.item_id}`, item };
   }
   return undefined;
-}
-
-function activeMainConversation(): ConversationEntry | null {
-  const sid = sessionsStore().activeSessionId;
-  if (!sid) return null;
-  const entry = mainConversationOf(sid);
-  const _trackedVersion = entry?.version.value;
-  return entry !== undefined && entry.loaded ? entry : null;
-}
-
-function awaitedInteractionIds(turn: ConversationTurn | undefined): string[] {
-  return (turn?.items ?? []).flatMap((item) =>
-    item.type === 'tool_call' && item.stage === 'awaiting_approval' && item.interaction_id !== undefined
-      ? [item.interaction_id]
-      : [],
-  );
-}
-
-function sessionExecutionState(sessionId: string): SessionExecutionState {
-  const entry = mainConversationOf(sessionId);
-  const _trackedVersion = entry?.version.value;
-  if (connection.value !== 'connected' || entry?.loaded !== true) {
-    return { turnId: null, status: 'unknown' };
-  }
-  const turn = entry.view.turns.at(-1);
-  const turnId = turn?.turn_id ?? null;
-  if (!mainTurnRunning(sessionId)) return { turnId, status: 'idle' };
-  const awaited = awaitedInteractionIds(turn);
-  if (awaited.length > 0) {
-    const resolving = awaited.every((interactionId) => approvalsStore().isApprovalAnswered(sessionId, interactionId));
-    return resolving ? { turnId, status: 'paused', resolving } : { turnId, status: 'paused' };
-  }
-  return { turnId, status: 'running' };
-}
-
-function mainWaitForCallId(sessionId: string): string | undefined {
-  const tail = mainTurnsOf(sessionId).at(-1);
-  if (tail?.status !== 'running') return undefined;
-  const wait = tail.items.findLast(
-    (item) => item.type === 'tool_call' && item.name === 'WaitFor' && item.status === 'running' && item.input !== undefined,
-  );
-  return wait?.item_id;
-}
-
-function mainWaitForWaiting(sessionId: string): boolean {
-  return mainWaitForCallId(sessionId) !== undefined;
-}
-
-function openerPromptId(turn: ConversationTurn | undefined): string | undefined {
-  const opener = turn === undefined ? undefined : openingItem(turn);
-  return opener?.type === 'user_message' && opener.placement === 'opener' ? opener.prompt_ids[0] : undefined;
-}
-
-function mainPromptIdToAbort(sessionId: string): string | undefined {
-  const tail = mainTurnsOf(sessionId).at(-1);
-  if (tail?.status === 'running') return openerPromptId(tail);
-  if (isMainCompactingOrStarting(sessionId)) return undefined;
-  const queued = new Set((promptStore().queueBySession[sessionId] ?? []).map((input) => input.promptId));
-  const pending = unechoedOptimisticMessages(sessionId).findLast((message) => {
-    const promptId = promptIdOf(message);
-    return promptId !== undefined && !queued.has(promptId);
-  });
-  return pending === undefined ? undefined : promptIdOf(pending);
-}
-
-let optimisticMsgSeq = 0;
-function nextOptimisticMsgId(): string {
-  optimisticMsgSeq += 1;
-  return `msg_opt_${Date.now().toString(36)}_${optimisticMsgSeq}`;
 }
 
 function applyEvent(event: ReturnType<typeof toAppEvent>, sessionId: string): void {
@@ -932,11 +556,6 @@ function processEvent(appEvent: AppEvent, meta: KimiEventMeta): void {
   ) {
     scheduleSessionRowRefresh(meta.sessionId);
   }
-}
-
-function markSessionStatusSettled(sid: string): void {
-  if (sessionRuntimeStore().sessionStatusSettledBySession[sid] === true) return;
-  sessionRuntimeStore().sessionStatusSettledBySession = { ...sessionRuntimeStore().sessionStatusSettledBySession, [sid]: true };
 }
 
 function applySessionWorkBaseline(
@@ -1388,49 +1007,7 @@ export function connectEventsIfNeeded(): void {
   if (showDebugContext.value) getEventConn()?.setDebugContext(true);
 }
 
-watch(showDebugContext, (enabled) => {
-  mainConversations.replaceWithNextPage();
-  auxiliaryConversations.replaceWithNextPage();
-  getEventConn()?.setDebugContext(enabled);
-});
-
-function hasLoadedMessages(sessionId: string): boolean {
-  return mainConversationOf(sessionId)?.loaded === true;
-}
-
-function whenMainConversationLoaded(sessionId: string): Promise<void> {
-  const entry = mainConversationOf(sessionId);
-  return entry === undefined ? Promise.resolve() : mainConversations.whenLoaded(entry);
-}
-
-function mergeSessionRowDurable(sessionId: string, row: Partial<AppSession>, before: AppSession | undefined): void {
-  updateSession(sessionId, (s) => ({
-    ...s,
-    title: s.title === before?.title ? (row.title ?? s.title) : s.title,
-    archived: row.archived ?? s.archived,
-    archivedAt: row.archivedAt ?? s.archivedAt,
-    updatedAt:
-      row.updatedAt !== undefined && row.updatedAt > s.updatedAt ? row.updatedAt : s.updatedAt,
-    lastPrompt: s.lastPrompt === before?.lastPrompt ? (row.lastPrompt ?? s.lastPrompt) : s.lastPrompt,
-    messageCount: row.messageCount ?? s.messageCount,
-  }));
-}
-
-const sessionRowRefreshBySession = new Map<string, Promise<void>>();
-
-function scheduleSessionRowRefresh(sessionId: string): void {
-  if (sessionRowRefreshBySession.has(sessionId)) return;
-  const task = (async () => {
-    try {
-      const before = sessionsStore().sessions.find((s) => s.id === sessionId);
-      const row: Partial<AppSession> | undefined = await getClientApi().getSession(sessionId);
-      if (row != null) mergeSessionRowDurable(sessionId, row, before);
-    } catch {} finally {
-      sessionRowRefreshBySession.delete(sessionId);
-    }
-  })();
-  sessionRowRefreshBySession.set(sessionId, task);
-}
+observeDebugContext();
 
 function toUiQuestion(q: AppQuestionRequest): UIQuestion {
   return {
@@ -1452,118 +1029,6 @@ function toUiQuestion(q: AppQuestionRequest): UIQuestion {
       otherLabel: qi.otherLabel,
       otherDescription: qi.otherDescription,
     })),
-  };
-}
-
-const bashCommandIndex = computed<Map<string, string>>(() => {
-  const conversation = activeMainConversation();
-  const index = new Map<string, string>();
-  if (conversation === null) return index;
-  for (const turn of conversation.view.turns) {
-    for (const item of turn.items) {
-      if (item.type !== 'tool_call' || (item.name !== 'Bash' && item.name !== 'bash')) continue;
-      const input = item.input as { command?: unknown } | undefined;
-      if (typeof input?.command !== 'string') continue;
-      if (item.task_id !== undefined) index.set(item.task_id, input.command);
-    }
-  }
-  return index;
-});
-
-function findBashCommandForTask(task: AppTask): string | undefined {
-  return bashCommandIndex.value.get(task.id);
-}
-
-const agentPromptIndex = computed<Map<string, string | string[]>>(() => {
-  const conversation = activeMainConversation();
-  const index = new Map<string, string | string[]>();
-  if (conversation === null) return index;
-  for (const turn of conversation.view.turns) {
-    for (const item of turn.items) {
-      if (item.type !== 'tool_call') continue;
-      const input = item.input as { prompt?: unknown; items?: unknown } | undefined;
-      const prompt = typeof input?.prompt === 'string' ? input.prompt : undefined;
-      if (prompt && !index.has(item.item_id)) index.set(item.item_id, prompt);
-      const items = input?.items;
-      if (!prompt && Array.isArray(items) && !index.has(item.item_id)) {
-        const texts = items.filter((entry): entry is string => typeof entry === 'string');
-        if (texts.length > 0) index.set(item.item_id, texts);
-      }
-    }
-  }
-  return index;
-});
-
-function findSubagentPromptForTask(task: AppTask): string | undefined {
-  if (!task.parentToolCallId) return undefined;
-  const entry = agentPromptIndex.value.get(task.parentToolCallId);
-  if (Array.isArray(entry)) {
-    return task.swarmIndex !== undefined ? entry[task.swarmIndex] : undefined;
-  }
-  return entry;
-}
-
-function toUiTask(task: AppTask): TaskItem {
-  let state: TaskState;
-  if (task.status === 'running') {
-    state = 'run';
-  } else if (task.status === 'completed') {
-    state = 'done';
-  } else if (task.status === 'cancelled') {
-    state = 'cancelled';
-  } else {
-    state = 'fail';
-  }
-
-  let timing = '';
-  let durationMs: number | undefined;
-  if (task.status === 'running' && task.startedAt) {
-    durationMs = Date.now() - new Date(task.startedAt).getTime();
-    const elapsed = Math.round(durationMs / 1000);
-    const m = Math.floor(elapsed / 60);
-    const s = elapsed % 60;
-    timing = t('tasks.timingRunning', { time: `${m}:${String(s).padStart(2, '0')}` });
-  } else if (task.completedAt && task.startedAt) {
-    durationMs = new Date(task.completedAt).getTime() - new Date(task.startedAt).getTime();
-    timing = t('tasks.timingDone', {
-      time: formatTaskDuration(durationMs, {
-        h: t('status.timeUnitHour'),
-        m: t('status.timeUnitMinute'),
-        s: t('status.timeUnitSecond'),
-      }),
-    });
-  } else {
-    timing = task.status;
-  }
-
-  const output: string[] | undefined =
-    task.outputLines && task.outputLines.length > 0 ? task.outputLines : undefined;
-
-  const command = task.command ?? findBashCommandForTask(task);
-  const meta =
-    task.kind === 'bash' && command
-      ? `$ ${command}`
-      : task.kind === 'subagent'
-        ? (findSubagentPromptForTask(task) ?? task.subagentType)
-        : undefined;
-
-  return {
-    id: task.id,
-    agentId: task.agentId,
-    name: task.description,
-    kind: task.kind,
-    state,
-    timing,
-    durationMs,
-    meta,
-    output,
-    runInBackground: task.runInBackground,
-    parentToolCallId: task.parentToolCallId,
-    swarmIndex: task.swarmIndex,
-    completedAt: task.completedAt,
-    createdAt: task.createdAt,
-    model: task.model,
-    thinkingEffort: task.thinkingEffort,
   };
 }
 
@@ -1610,48 +1075,16 @@ const skillsLoaded = computed<boolean>(() => {
   return wid ? modelProvider.skillsFetchedByWorkspace.value[wid] === true : false;
 });
 
-const inFlight = computed<boolean>(() => {
-  const sid = sessionsStore().activeSessionId;
-  if (!sid) return false;
-  return promptStore().inFlightBySession[sid] ?? false;
-});
+const sideChat = useSideChat();
 
-const isStartingFirstPrompt = computed<boolean>(() => promptStore().isStartingFirstPrompt);
-const sideChat = useSideChat({
-  api: getClientApi,
-  conversations: auxiliaryConversations,
-  pushOperationFailure,
-  nextOptimisticMsgId,
-  resolveThinkingForPrompt: (sessionId, modelId) =>
-    modelProvider.resolveThinkingForPrompt(sessionId, modelId),
-  mapSendAuthFailure,
-  ensureSideChatReady,
-  onSideChatClosed: (sessionId, agentId) => {
-    const approvals = approvalsStore();
-    for (const approval of approvalsStore().approvalsBySession[sessionId] ?? []) {
-      if (approval.agentId === agentId) approvals.removePendingApproval(sessionId, approval.approvalId);
-    }
-    for (const question of approvalsStore().questionsBySession[sessionId] ?? []) {
-      if (question.agentId === agentId) approvals.removePendingQuestion(sessionId, question.questionId);
-    }
-  },
-});
-
-const activeAppTasks = computed<AppTask[]>(() => {
-  const sid = sessionsStore().activeSessionId;
-  if (!sid) return [];
-  const hiddenBtwAgentIds = new Set(
-    (sideChat.sideChatTargetBySession.value[sid] ?? []).map((target) => target.agentId),
-  );
-  const hidesBtwRow = (agentId: string | undefined): boolean =>
-    agentId !== undefined &&
-    (hiddenBtwAgentIds.has(agentId) || sideChat.isClosedSideChatAgent(sid, agentId));
-  return sessionTasksToAppTasks(tasksStore().tasksOf(sid, 'main'), sid).filter(
-    (task) => !hidesBtwRow(task.agentId ?? task.id),
-  );
-});
-
-const taskClock = useTaskClock(activeAppTasks);
+const {
+  activeAppTasks,
+  tasks,
+  swarms,
+  swarmMembersByToolCallId,
+  findBashCommandForTask,
+  taskClock,
+} = useTaskViews();
 const taskOutputStream = useTaskOutputStream({
   connection: () => {
     connectEventsIfNeeded();
@@ -1659,168 +1092,11 @@ const taskOutputStream = useTaskOutputStream({
   },
 });
 
-const turnActive = computed<boolean>(() => {
-  const sid = sessionsStore().activeSessionId;
-  if (!sid) return false;
-  return mainTurnRunning(sid);
-});
+observeSessionBusyWindow();
 
-const activeTurnError = computed<AppTurnError | undefined>(() => {
-  const conversation = activeMainConversation();
-  if (conversation === null) return undefined;
-  return conversationTurnError(conversation.view.turns.at(-1));
-});
+observeNewSessionAgentState();
 
-const activeTurnRetry = computed<AppTurnRetry | undefined>(() => {
-  const conversation = activeMainConversation();
-  return conversation === null ? undefined : conversationTurnRetry(conversation.view.turns.at(-1));
-});
-
-const activeTurnEnd = computed<Pick<ConversationTurnHeader, 'outcome' | 'end_reason'> | undefined>(() => {
-  const last = activeMainConversation()?.view.turns.at(-1);
-  return last?.status === 'ended' ? last : undefined;
-});
-
-const getFileUrlById = (fileId: string): string => getClientApi().getFileUrl(fileId);
-const getSessionMediaUrl = (sessionId: string, fileId: string): string =>
-  getClientApi().getSessionMediaUrl(sessionId, fileId);
-function promptIdOf(message: AppMessage): string | undefined {
-  const promptId = message.metadata?.['kimiWeb.promptId'];
-  return typeof promptId === 'string' ? promptId : undefined;
-}
-
-function unechoedOptimisticMessages(sid: string): AppMessage[] {
-  const optimistic = promptStore().optimisticMessagesBySession[sid] ?? [];
-  if (optimistic.length === 0) return optimistic;
-  const entry = mainConversationOf(sid);
-  const _trackedVersion = entry?.version.value;
-  const turns = entry?.view.turns ?? [];
-  return optimistic.filter((message) => {
-    const promptId = promptIdOf(message);
-    return promptId === undefined || findPromptMessage(turns, promptId) === undefined;
-  });
-}
-
-function pruneEchoedPrompts(sid: string): void {
-  const unechoed = unechoedOptimisticMessages(sid);
-  if (unechoed.length !== (promptStore().optimisticMessagesBySession[sid]?.length ?? 0)) {
-    promptStore().setOptimisticMessages(sid, unechoed);
-  }
-}
-
-function pendingTranscriptOptimisticMessages(sid: string): AppMessage[] {
-  const unechoed = unechoedOptimisticMessages(sid);
-  if (unechoed.length === 0) return unechoed;
-  const listed = new Set((promptStore().queueBySession[sid] ?? []).map((input) => input.promptId));
-  const latestByPromptId = new Map<string, number>();
-  unechoed.forEach((message, index) => {
-    const promptId = promptIdOf(message);
-    if (promptId !== undefined) latestByPromptId.set(promptId, index);
-  });
-  return unechoed.filter((message, index) => {
-    const promptId = promptIdOf(message);
-    if (promptId === undefined) return true;
-    if (latestByPromptId.get(promptId) !== index) return false;
-    if (listed.has(promptId) || isAwaitingServerQueue(message)) return message.metadata?.['kimiWeb.steered'] === true;
-    return true;
-  });
-}
-
-function isAwaitingServerQueue(message: AppMessage): boolean {
-  return message.metadata?.['kimiWeb.queued'] === true && message.metadata?.['kimiWeb.dequeued'] !== true;
-}
-
-function isUnlaunchedAcceptedSteer(message: AppMessage): boolean {
-  return message.metadata?.['kimiWeb.steered'] === true && message.metadata?.['kimiWeb.steerPhase'] === 'accepted';
-}
-
-function pruneSettledOptimisticPrompts(sid: string): void {
-  if (promptStore().inFlightBySession[sid] === true) return;
-  if (mainTurnRunning(sid) || mainCompacting(sid) || promptStore().pendingCompactionBySession[sid] !== undefined) return;
-  const current = promptStore().optimisticMessagesBySession[sid] ?? [];
-  if (current.length === 0) return;
-  const queued = new Set((promptStore().queueBySession[sid] ?? []).map((input) => input.promptId));
-  const turns = mainTurnsOf(sid);
-  const remaining = current.filter((message) => {
-    const promptId = promptIdOf(message);
-    if (promptId === undefined) return false;
-    if (queued.has(promptId) || isAwaitingServerQueue(message) || isUnlaunchedAcceptedSteer(message)) return true;
-    return findPromptMessage(turns, promptId) !== undefined;
-  });
-  if (remaining.length !== current.length) promptStore().setOptimisticMessages(sid, remaining);
-}
-
-const turns = computed<ChatTurn[]>(() => {
-  const sid = sessionsStore().activeSessionId;
-  if (!sid) return [];
-  const conversation = activeMainConversation();
-  if (conversation === null) return [];
-  const options = {
-    sessionId: sid,
-    getFileUrl: getFileUrlById,
-    getSessionMediaUrl,
-    swarmMode: modeStore().swarmModeBySession[sid] ?? false,
-    debugContext: showDebugContext.value,
-  };
-  const base = mainConversationProjector(conversation.view.turns, options);
-  const held = promptStore().heldFirstPromptBySession[sid];
-  const unechoed = pendingTranscriptOptimisticMessages(sid);
-  const uncovered = held === undefined ? unechoed : [held, ...unechoed];
-  if (uncovered.length === 0) return base;
-  const startNo = base.filter((turn) => turn.role !== 'compaction').length + 1;
-  return [...base, ...uncovered.map((msg, index) => pendingPromptTurn(msg, startNo + index, options))];
-});
-
-const activeModelContext = computed<ModelContextSnapshot | undefined>(() =>
-  showDebugContext.value ? activeMainConversation()?.view.modelContext : undefined,
-);
-
-const promptPending = computed<boolean>(() => {
-  const sid = sessionsStore().activeSessionId;
-  return sid !== undefined && unechoedOptimisticMessages(sid).length > 0;
-});
-
-const continuePending = computed<boolean>(() => {
-  const sid = sessionsStore().activeSessionId;
-  return sid !== undefined && promptStore().isContinueTurnStarting(sid);
-});
-
-const working = computed<boolean>(() => {
-  if (inFlight.value || turnActive.value || promptPending.value || continuePending.value) return true;
-  const sid = sessionsStore().activeSessionId;
-  return sid !== undefined && (latestMainAgentTurnRunning(sid) || isMainCompactingOrStarting(sid));
-});
-
-watch(
-  [() => sessionsStore().activeSessionId, working],
-  ([sid, isWorking]) => {
-    if (sid !== undefined && isWorking) openSessionBusyWindow(sid);
-    else closeSessionBusyWindow();
-  },
-);
-
-watch(
-  () => sessionsStore().sessions.map((s) => s.id),
-  (ids, previous) => {
-    const known = new Set(previous);
-    for (const id of ids) {
-      if (known.has(id)) continue;
-      resyncMainAgentState(id);
-      const usage = agentStatesStore().usageOf(id, MAIN_AGENT_ID);
-      if (usage !== undefined) applyMainAgentUsage(id, usage);
-    }
-  },
-);
-
-watch(
-  () => sessionsStore().activeSessionId,
-  (sid, prevSid) => {
-    sessionReadScope.activate(sid);
-    if (sid) mainConversations.activate(sid, MAIN_AGENT_ID);
-    if (prevSid !== undefined && prevSid !== sid) mainConversations.deactivate(prevSid, MAIN_AGENT_ID);
-  },
-  { immediate: true },
-);
+observeActiveMainConversation();
 
 function observeMainRating(sessionId: string): void {
   const last = mainTurnsOf(sessionId).findLast((turn) => turn.kind === 'agent');
@@ -1836,6 +1112,11 @@ function turnPhasesOf(entry: ConversationEntry): Map<string, 'running' | 'settle
     turnPhasesByEntry.set(entry, phases);
   }
   return phases;
+}
+
+function pruneEchoedPrompts(sid: string): void {
+  if (promptStore().hasHeldFirstPrompt(sid)) promptPipeline.syncWorktreeHold(sid);
+  pruneEchoedOptimisticPrompts(sid);
 }
 
 function onMainPage(entry: ConversationEntry, previous: readonly ConversationTurn[], initial: boolean): void {
@@ -1859,6 +1140,11 @@ function onMainPage(entry: ConversationEntry, previous: readonly ConversationTur
     else if (fresh) settleMainTurnEnd(entry, turn);
     else phases.set(turn.turn_id, 'settled');
   }
+  const tail = entry.view.turns.findLast((turn) => turn.kind === 'agent');
+  if (tail !== undefined) {
+    if (tail.status === 'running') promptPredictionController.handleTurnStarted(sessionId);
+    else promptPredictionController.reduceTurnEnded(sessionId, tail);
+  }
   if (
     initial ||
     mainTurnRunning(sessionId) ||
@@ -1869,18 +1155,13 @@ function onMainPage(entry: ConversationEntry, previous: readonly ConversationTur
     pruneEchoedPrompts(sessionId);
     return;
   }
-  const queued = new Set((promptStore().queueBySession[sessionId] ?? []).map((input) => input.promptId));
-  const current = promptStore().optimisticMessagesBySession[sessionId] ?? [];
-  const retained = current.filter((message) => {
-    const promptId = promptIdOf(message);
-    return promptId !== undefined && (queued.has(promptId) || isAwaitingServerQueue(message) || isUnlaunchedAcceptedSteer(message));
-  });
-  promptStore().setOptimisticMessages(sessionId, retained);
+  keepQueuedOptimisticPrompts(sessionId);
   promptPipeline.resumeQueueIfIdle(sessionId);
 }
 
 function onMainTurnsRemoved(entry: ConversationEntry, turnIds: readonly string[]): void {
   promptStore().settleContinueTurnStart(entry.sessionId);
+  promptPredictionController.handleTurnsRemoved(entry.sessionId, turnIds);
   const phases = turnPhasesOf(entry);
   for (const turnId of turnIds) phases.delete(turnId);
   clearTurnFileHistorySession(entry.sessionId);
@@ -1903,6 +1184,7 @@ function settleMainTurnEnd(entry: ConversationEntry, turn: ConversationTurn): vo
   turnPhasesOf(entry).set(turn.turn_id, 'settled');
   pruneEchoedPrompts(sessionId);
   promptPipeline.resumeQueueIfIdle(sessionId);
+  promptPredictionController.reduceTurnEnded(sessionId, turn);
   if (isBusinessMembershipRevokedCode(turn.error?.provider_error_code) && isLocalManagedSession(sessionId)) {
     void authStore().handleBusinessMembershipRevoked();
   }
@@ -1912,20 +1194,8 @@ function settleMainTurnEnd(entry: ConversationEntry, turn: ConversationTurn): vo
     firstTurn: turn.ordinal === 0,
     promptId: openerPromptId(turn),
     ratingTurnId: turn.turn_id,
-    predictionSourceId: turn.turn_id,
-    predictionTurnId: turn.ordinal,
     continuation: turn.continuation,
   });
-}
-
-function isLocalManagedSession(sessionId: string): boolean {
-  if (!authStore().signedIn || chatHostId(sessionId) !== undefined) return false;
-  const session = sessionsStore().sessions.find((row) => row.id === sessionId);
-  const store = modelsStore();
-  const modelId = session?.model ?? store.defaultModel;
-  if (!modelId) return false;
-  const entry = store.models.find((m) => m.id === modelId || m.model === modelId);
-  return entry?.provider === MANAGED_KIMI_CODE_PROVIDER_ID;
 }
 
 function hasActiveLocalManagedWork(): boolean {
@@ -1997,33 +1267,6 @@ function onMainNotice(sessionId: string, notice: ConversationNotice): void {
   }
   warningsStore().pushWarning({ severity: notice.level, title: t('warnings.noteLabel'), message: notice.title });
 }
-const tasks = computed<TaskItem[]>(() => {
-  const _trackedTick = taskClock.tick.value;
-  const items = activeAppTasks.value.map(toUiTask);
-  const sid = sessionsStore().activeSessionId;
-  if (sid) {
-    const runtime = sessionRuntimeStore().runtimeFor(sid);
-    let serials = runtime.subagentCardSerials;
-    if (!serials) {
-      serials = new Map();
-      runtime.subagentCardSerials = serials;
-    }
-    const cards = items.filter((item) => item.kind === 'subagent' && item.runInBackground);
-    const unnumbered = cards
-      .filter((item) => !serials.has(item.agentId ?? item.id))
-      .sort((a, b) => (a.createdAt ?? '').localeCompare(b.createdAt ?? ''));
-    let next = serials.size === 0 ? 0 : Math.max(...serials.values()) + 1;
-    for (const item of unnumbered) serials.set(item.agentId ?? item.id, next++);
-    for (const item of cards) item.swarmIndex = serials.get(item.agentId ?? item.id);
-  }
-  return items;
-});
-
-const swarms = computed<SwarmGroup[]>(() => buildSwarmGroups(activeAppTasks.value));
-const swarmMembersByToolCallId = computed<Map<string, SwarmMember[]>>(() =>
-  swarmMembersByToolCall(activeAppTasks.value),
-);
-
 const goal = computed<AppGoal | null>(() => {
   const sid = sessionsStore().activeSessionId;
   if (!sid) return null;
@@ -2058,7 +1301,6 @@ const loadingMoreMessages = computed<boolean>(() => activeMainConversation()?.lo
 const hasMoreMessages = computed<boolean>(() => activeMainConversation()?.view.hasMore === true);
 const loadMoreMessagesError = computed<boolean>(() => activeMainConversation()?.loadOlderError ?? false);
 const serverVersion = computed<string>(() => configStore().serverVersion);
-const webTitle = computed<string>(() => configStore().webTitle);
 const experimentalFlags = computed<Record<string, boolean>>(() => configStore().experimentalFlags);
 const backend = computed<'v1' | 'v2'>(() => configStore().backend);
 const dangerousBypassAuth = computed<boolean>(() => configStore().dangerousBypassAuth);
@@ -2149,80 +1391,8 @@ const pendingApprovals = computed<
   }));
 });
 
-const activity = computed<ActivityState>(() => {
-  const sid = sessionsStore().activeSessionId;
-  if (!sid) return 'idle';
-
-  const approvals = approvalsStore().approvalsBySession[sid] ?? [];
-  if (approvals.length > 0) return 'awaiting-approval';
-
-  const questionList = approvalsStore().questionsBySession[sid] ?? [];
-  if (questionList.length > 0) return 'awaiting-question';
-
-  if (working.value) return 'running';
-
-  return 'idle';
-});
-
-const modelProvider = useModelProviderState({
-  api: getClientApi,
-  pushOperationFailure,
-  persistSessionProfile,
-  whenSessionProfileSettled,
-  savePlanModeToStorage: () => modeStore().savePlanModeToStorage(),
-  saveTowerModeToStorage: () => modeStore().saveTowerModeToStorage(),
-  activity,
-  updateSession,
-  loadConfig: () => configStore().loadConfig(),
-  checkAuth: () => authStore().checkAuth(),
-  mapSendAuthFailure,
-});
-
-const gitInfo = computed<{ branch: string; ahead: number; behind: number } | null>(() => {
-  const sid = sessionsStore().activeSessionId;
-  if (!sid) return null;
-  const gs = filesStore().gitStatusBySession[sid];
-  if (!gs) return null;
-  return { branch: gs.branch, ahead: gs.ahead, behind: gs.behind };
-});
-
-const changes = computed<{ path: string; status: string }[]>(() => {
-  const sid = sessionsStore().activeSessionId;
-  if (!sid) return [];
-  const gs = filesStore().gitStatusBySession[sid];
-  if (!gs) return [];
-  return Object.entries(gs.entries)
-    .map(([path, status]) => ({ path, status }))
-    .sort((a, b) => a.path.localeCompare(b.path));
-});
-
-const status = computed<ConversationStatus>(() => {
-  const activeSession = sessionsStore().sessions.find((s) => s.id === sessionsStore().activeSessionId);
-  const branch =
-    gitInfo.value?.branch ??
-    (activeSession ? activeSession.cwd.split('/').pop() ?? activeSession.cwd : 'main');
-  const unavailable = activeSession !== undefined && sessionRuntimeStore().unavailableModelBySession?.[activeSession.id] !== undefined;
-  const rawModel = unavailable ? '—' : modelsStore().resolveSendModel(activeSession?.model, { includeDraft: activeSession === undefined }) ?? '—';
-
-  const matched =
-    modelProvider.models.value.find((m) => m.id === rawModel) ??
-    modelProvider.models.value.find((m) => m.model === rawModel);
-  const displayModel =
-    matched?.displayName ||
-    matched?.model ||
-    (rawModel.includes('/') ? rawModel.split('/').pop()! : rawModel);
-
-  return {
-    model: displayModel,
-    modelId: matched?.id ?? rawModel,
-    ctxUsed: activeSession?.usage.contextTokens ?? 0,
-    ctxMax: activeSession?.usage.contextLimit ?? 0,
-    permission: permissionsStore().forActive(),
-    branch,
-    cwd: activeSession?.cwd ?? '',
-    isGitRepo: gitInfo.value !== null,
-  };
-});
+const modelProvider = useModelProvider();
+const { gitInfo, changes, status } = useConversationStatus();
 
 const presetCatalogProviders = computed<AppCatalogProvider[]>(() => modelsStore().catalogProviders);
 const presetCatalogState = computed(() => modelsStore().catalogState);
@@ -2238,441 +1408,13 @@ const switchingWorkspaceKey = computed<string | null>(() => authStore().switchin
 const businessMembershipRevokedOpen = computed<boolean>(() => authStore().businessMembershipRevokedOpen);
 const config = computed<AppConfig | null>(() => configStore().config);
 
-function resolveGateChatModel(
-  sessionModel: string | null | undefined,
-  opts?: { includeDraft?: boolean },
-): { chatModel: string | null; chatModelManaged: boolean } {
-  const store = modelsStore();
-  const chatModel = store.resolveSendModel(sessionModel, opts);
-  const entry =
-    chatModel === null
-      ? undefined
-      : store.activeModels.find((m) => m.id === chatModel || m.model === chatModel);
-  return { chatModel, chatModelManaged: entry?.provider === MANAGED_KIMI_CODE_PROVIDER_ID };
-}
-
-function chatHostId(sessionId = sessionsStore().activeSessionId): string | undefined {
-  const session = sessionsStore().sessions.find((row) => row.id === sessionId);
-  const workspaces = workspacesStore();
-  const workspaceId = session === undefined ? activeWorkspaceId.value : workspaces.workspaceIdForSession(session);
-  return session?.hostId ?? (workspaceId === null ? undefined : workspaceById.value.get(workspaceId)?.hostId);
-}
-
-function gateVerdictInput(): ChatGateInput {
-  const activeSession = sessionsStore().activeSessionId
-    ? sessionsStore().sessions.find((s) => s.id === sessionsStore().activeSessionId)
-    : undefined;
-  return {
-    ...resolveGateChatModel(
-      activeSession !== undefined && sessionRuntimeStore().unavailableModelBySession?.[activeSession.id] !== undefined ? null : activeSession?.model,
-      { includeDraft: activeSession === undefined },
-    ),
-    modelsReady: modelsStore().modelsReady,
-    hasModels: modelsStore().hasModels,
-    signedIn: authStore().signedIn,
-    isFree: authStore().isFree,
-  };
-}
-
-function activeSessionModelUnknown(): boolean {
-  const sid = sessionsStore().activeSessionId;
-  if (sid === null || sid === undefined) return false;
-  const row = sessionsStore().sessions.find((s) => s.id === sid);
-  if (row === undefined || row.model !== '') return false;
-  return sessionRuntimeStore().sessionStatusSettledBySession[sid] !== true;
-}
-
-const chatGateVerdict = computed<ChatGateVerdict>(() => {
-  if (chatHostId() !== undefined) return 'ok';
-  const verdict = computeGateVerdict(gateVerdictInput());
-  if (verdict === 'pick-model' && activeSessionModelUnknown()) return 'ok';
-  return verdict;
-});
-
-export type EnsureChatReadyResult = ChatGateVerdict | 'server-auth-required';
-
-const MODEL_SWITCH_COMPACT_TIMEOUT_MS = 10 * 60 * 1000;
-
-let modelSelectSequence = 0;
-const modelSelectGenerationBySession = new Map<string | null | undefined, number>();
-
-function beginModelSelect(sessionId: string | null | undefined): number {
-  modelSelectSequence += 1;
-  modelSelectGenerationBySession.set(sessionId, modelSelectSequence);
-  return modelSelectSequence;
-}
-
-function saveModelSelection(modelId: string): Promise<boolean> {
-  if (chatHostId() !== undefined) return Promise.resolve(false);
-  const model = modelsStore().activeModels.find((m) => m.id === modelId);
-  const level = modeStore().thinking;
-  const thinking =
-    model === undefined || level === undefined
-      ? undefined
-      : thinkingLevelToConfig(thinkingLevelToPersist(model, level));
-  const current = configStore().config;
-  if (
-    current?.defaultModel === modelId &&
-    (thinking === undefined ||
-      (current.thinking?.enabled === thinking.enabled && current.thinking?.effort === thinking.effort))
-  ) {
-    return Promise.resolve(false);
-  }
-  return configStore().updateConfig(thinking === undefined ? { defaultModel: modelId } : { defaultModel: modelId, thinking });
-}
-
-function matchedModelSwitchRuleForActiveSession(
-  modelId: string,
-): { rule: ModelSwitchRule; fromDisplay: string; toDisplay: string; sessionType: 'old' | 'new' } | undefined {
-  const sid = sessionsStore().activeSessionId;
-  const session = sid === null || sid === undefined ? undefined : sessionsStore().sessions.find((s) => s.id === sid);
-  if (sid !== null && sid !== undefined && session === undefined) return undefined;
-  const store = modelsStore();
-  const fromModel = session === undefined ? store.resolveSendModel(undefined, { includeDraft: true }) : session.model;
-  if (fromModel === null || fromModel === modelId) return undefined;
-  const fromEntry = store.activeModels.find((m) => m.id === fromModel);
-  const toEntry = store.activeModels.find((m) => m.id === modelId);
-  if (fromEntry === undefined || toEntry === undefined) return undefined;
-  const configModels = configStore().config?.models;
-  const fromUpstream = upstreamModelIdFromConfigModels(configModels, fromModel);
-  const toUpstream = upstreamModelIdFromConfigModels(configModels, modelId);
-  if (fromUpstream === undefined || toUpstream === undefined) return undefined;
-  const hasConversationHistory =
-    session !== undefined &&
-    (session.lastPrompt !== undefined || session.messageCount > 0 || session.usage.turnCount > 0);
-  const sessionType = hasConversationHistory ? 'old' : 'new';
-  const rule = matchModelSwitchRule(modelSwitchConfirmStore().peek(), fromUpstream, toUpstream, sessionType);
-  if (rule === undefined) return undefined;
-  return {
-    rule,
-    fromDisplay: fromEntry.displayName ?? fromEntry.model,
-    toDisplay: toEntry.displayName ?? toEntry.model,
-    sessionType,
-  };
-}
-
-async function runModelSwitchAction(
-  action: ModelSwitchAction,
-  modelId: string,
-  triggerSid: string | null | undefined,
-  generation: number,
-): Promise<boolean> {
-  const isSuperseded = () =>
-    modelSelectGenerationBySession.get(triggerSid) !== generation || sessionsStore().activeSessionId !== triggerSid;
-  switch (action) {
-    case 'cancel':
-      return false;
-    case 'continue':
-      if (isSuperseded()) return false;
-      return modelProvider.setModel(modelId);
-    case 'compact': {
-      if (triggerSid === null || triggerSid === undefined) {
-        if (isSuperseded()) return false;
-        return modelProvider.setModel(modelId);
-      }
-      const sid = triggerSid;
-      if (isSuperseded()) return false;
-      if (
-        !modelSwitchConfirmStore().hasCompactionWait(sid) &&
-        (mainTurnRunning(sid) ||
-          promptStore().inFlightBySession[sid] === true ||
-          unechoedOptimisticMessages(sid).length > 0 ||
-          (promptStore().queueBySession[sid]?.length ?? 0) > 0 ||
-          promptStore().pendingCompactionBySession[sid] !== undefined ||
-          (promptStore().queuedBySession[sid]?.length ?? 0) > 0)
-      ) {
-        warningsStore().pushWarning({ severity: 'warning', title: t('commands.compactQueue.busy') });
-        return false;
-      }
-      const fromModel = sessionsStore().sessions.find((s) => s.id === sid)?.model;
-      const releaseQueueHold = modelSwitchConfirmStore().holdPromptQueue(sid);
-      try {
-        const request = sessionActions.compact(
-          undefined,
-          modelSwitchConfirmStore().hasCompactionWait(sid)
-            ? undefined
-            : {
-                onRequestRejected: () =>
-                  modelSwitchConfirmStore().noteCompactionSettled(sid, 'request-failed'),
-              },
-        );
-        if (request === undefined) {
-          pushOperationFailure('compact', new Error('compact request was not sent'), {
-            sessionId: sid,
-          });
-          return false;
-        }
-        const outcome = await modelSwitchConfirmStore().waitCompactionSettled(sid, MODEL_SWITCH_COMPACT_TIMEOUT_MS);
-        if (outcome === 'request-failed') return false;
-        if (modelSelectGenerationBySession.get(sid) !== generation) return false;
-        if (outcome === 'completed') {
-          const session = sessionsStore().sessions.find((s) => s.id === sid);
-          if (session === undefined || session.model !== fromModel) return false;
-          if (sessionsStore().activeSessionId === sid) return await modelProvider.setModel(modelId);
-          await modelProvider.setSessionModel(sid, modelId);
-          return false;
-        }
-        pushOperationFailure(
-          'modelSwitch',
-          new Error(`compaction ${outcome}`),
-          { sessionId: sid, message: t('model.switchCompactAborted') },
-        );
-        return false;
-      } finally {
-        releaseQueueHold();
-        promptPipeline.resumeQueueIfIdle(sid);
-      }
-    }
-  }
-}
-
-async function selectModel(modelId: string): Promise<boolean> {
-  const triggerSid = sessionsStore().activeSessionId;
-  const generation = beginModelSelect(triggerSid);
-  const readiness: Promise<unknown>[] = [];
-  if (modelSwitchConfirmStore().needsLoad()) readiness.push(modelSwitchConfirmStore().refresh());
-  if (configStore().config === null) readiness.push(configStore().loadConfig());
-  if (readiness.length > 0) {
-    await Promise.all(readiness);
-    if (modelSelectGenerationBySession.get(triggerSid) !== generation || sessionsStore().activeSessionId !== triggerSid) return false;
-  }
-  const matched = matchedModelSwitchRuleForActiveSession(modelId);
-  if (matched === undefined) return modelProvider.setModel(modelId);
-  const action = await modelSwitchConfirmStore().requestConfirm({
-    fromModel: matched.fromDisplay,
-    toModel: matched.toDisplay,
-    sessionType: matched.sessionType,
-    hint: resolveModelSwitchHint(matched.rule, detectKimiLocale()),
-    warning: resolveModelSwitchWarning(matched.rule, detectKimiLocale()),
-  });
-  return runModelSwitchAction(action, modelId, triggerSid, generation);
-}
-
-function effortModelIdForSession(sessionId: string | null | undefined): string | undefined {
-  const store = modelsStore();
-  const activeSession = sessionId
-    ? sessionsStore().sessions.find((session) => session.id === sessionId)
-    : undefined;
-  const rawModel =
-    activeSession === undefined
-      ? store.draftModel ?? store.activeDefaultModel
-      : activeSession.model || store.activeDefaultModel;
-  if (rawModel === null || rawModel === undefined || rawModel.length === 0) return undefined;
-  return (
-    store.activeModels.find((model) => model.id === rawModel)?.id ??
-    store.activeModels.find((model) => model.model === rawModel)?.id ??
-    rawModel
-  );
-}
-
-let effortSelectGeneration = 0;
-
-async function setThinking(level: ThinkingLevel): Promise<boolean> {
-  effortSelectGeneration += 1;
-  const generation = effortSelectGeneration;
-  const triggerSid = sessionsStore().activeSessionId;
-  const triggerModelId = effortModelIdForSession(triggerSid);
-  const fromThinking = modeStore().thinking;
-  const store = modelsStore();
-  const modelEntry = store.activeModels.find((model) => model.id === triggerModelId);
-  if (modelEntry?.provider !== MANAGED_KIMI_CODE_PROVIDER_ID) {
-    modelProvider.setThinking(level);
-    return true;
-  }
-  const fromEffort = effectiveThinkingLevel(modelEntry, fromThinking);
-  if (fromEffort === level) {
-    modelProvider.setThinking(level);
-    return true;
-  }
-  const isStale = () =>
-    generation !== effortSelectGeneration ||
-    sessionsStore().activeSessionId !== triggerSid ||
-    effortModelIdForSession(triggerSid) !== triggerModelId ||
-    modeStore().thinking !== fromThinking;
-  if (effortSwitchStore().needsLoad()) await effortSwitchStore().refresh();
-  if (isStale()) return false;
-  const activeSession = sessionsStore().sessions.find((session) => session.id === triggerSid);
-  const currentModel = store.activeModels.find((model) => model.id === triggerModelId);
-  if (currentModel?.provider !== MANAGED_KIMI_CODE_PROVIDER_ID) {
-    modelProvider.setThinking(level);
-    return true;
-  }
-  const hasConversationHistory =
-    activeSession !== undefined &&
-    (activeSession.lastPrompt !== undefined || activeSession.messageCount > 0 || activeSession.usage.turnCount > 0);
-  const sessionType = hasConversationHistory ? 'old' : 'new';
-  const rule = matchEffortSwitchRule(effortSwitchStore().peek(), fromEffort, level, sessionType);
-  if (rule === undefined) {
-    modelProvider.setThinking(level);
-    return true;
-  }
-  const action = await effortSwitchStore().requestConfirm({
-    fromEffort,
-    toEffort: level,
-    sessionType,
-    hint: resolveModelSwitchHint(rule, detectKimiLocale()),
-    warning: resolveModelSwitchWarning(rule, detectKimiLocale()),
-  });
-  if (action !== 'continue' || isStale()) return false;
-  modelProvider.setThinking(level);
-  return true;
-}
-
-let ensureChatReadyFlight: { sid: string | undefined; promise: Promise<EnsureChatReadyResult> } | null = null;
-function ensureChatReady(): Promise<EnsureChatReadyResult> {
-  const sid = sessionsStore().activeSessionId;
-  if (ensureChatReadyFlight !== null && ensureChatReadyFlight.sid === sid) {
-    return ensureChatReadyFlight.promise;
-  }
-  const promise = runEnsureChatReady();
-  ensureChatReadyFlight = { sid, promise };
-  return promise.finally(() => {
-    if (ensureChatReadyFlight?.promise === promise) ensureChatReadyFlight = null;
-  });
-}
-
-async function runEnsureChatReady(): Promise<EnsureChatReadyResult> {
-  if (chatHostId() !== undefined) return 'ok';
-  const pendingSid = sessionsStore().activeSessionId;
-  const waitedForWorkspaceSwitch =
-    authStore().switchingWorkspaceKey !== null && (await authStore().waitForWorkspaceSwitch());
-  if (pendingSid !== null && pendingSid !== undefined) {
-    const row = sessionsStore().sessions.find((s) => s.id === pendingSid);
-    if (row !== undefined && row.model === '') await whenSessionStatusSettled(pendingSid);
-  }
-  const early = gateVerdictInput();
-  if (!waitedForWorkspaceSwitch && early.chatModel !== null) {
-    if (early.chatModelManaged && early.signedIn && authStore().managedMembership !== 'member') {
-      await authStore().probeMembership();
-    }
-    const earlyVerdict = computeGateVerdict(gateVerdictInput());
-    if (earlyVerdict === 'ok' || earlyVerdict === 'upgrade') return earlyVerdict;
-  }
-  const [authResult, catalogOk, configOutcome] = await Promise.all([
-    authStore().checkAuth(),
-    modelProvider.loadModels(),
-    configStore().loadConfig(),
-  ]);
-  if (authResult === 'retry' || catalogOk === false || configOutcome === 'failed') return 'ok';
-  if (authResult === 'server-auth-required') return 'server-auth-required';
-  let verdict = computeGateVerdict(gateVerdictInput());
-  if (verdict !== 'upgrade' && verdict !== 'configure-model') return verdict;
-  await authStore().probeMembership();
-  verdict = computeGateVerdict(gateVerdictInput());
-  if (verdict !== 'configure-model') return verdict;
-  const refreshed = await modelProvider.refreshOAuthProviderModels();
-  if (!refreshed.ok) return 'configure-model';
-  return computeGateVerdict(gateVerdictInput());
-}
-
-async function ensureSideChatReady(sid: string): Promise<EnsureChatReadyResult> {
-  if (chatHostId(sid) !== undefined) return 'ok';
-  if (authStore().switchingWorkspaceKey !== null) {
-    await authStore().waitForWorkspaceSwitch();
-  }
-  let verdict: EnsureChatReadyResult;
-  if (sid === sessionsStore().activeSessionId) {
-    verdict = await ensureChatReady();
-  } else {
-    const [authResult, catalogOk, configOutcome] = await Promise.all([
-      authStore().checkAuth(),
-      modelProvider.loadModels(),
-      configStore().loadConfig(),
-    ]);
-    if (authResult === 'retry' || catalogOk === false || configOutcome === 'failed') return 'ok';
-    if (authResult === 'server-auth-required') return 'server-auth-required';
-    const input = gateVerdictInput();
-    Object.assign(
-      input,
-      resolveGateChatModel(sessionsStore().sessions.find((s) => s.id === sid)?.model),
-    );
-    verdict = computeGateVerdict(input);
-  }
-  if (verdict !== 'ok' && verdict !== 'server-auth-required') {
-    sendFailureMapGeneration += 1;
-    sendFailureVerdict.value = { verdict, sessionId: sid };
-  }
-  return verdict;
-}
-
-const sendFailureVerdict = ref<{ verdict: ChatGateVerdict; sessionId?: string } | null>(null);
-let sendFailureMapGeneration = 0;
-function dismissSendFailureVerdict(): void {
-  sendFailureVerdict.value = null;
-}
-
-async function mapSendAuthFailure(err: unknown, sid?: string): Promise<ChatGateVerdict | null> {
-  if (chatHostId(sid) !== undefined) return null;
-  const initial = mapDaemonAuthError(err, { hasModels: modelsStore().hasModels });
-  if (initial === null) return null;
-  const generation = ++sendFailureMapGeneration;
-  let verdict = initial;
-  if (isDaemonApiError(err) && err.code === AUTH_MODEL_NOT_RESOLVED_CODE) {
-    const catalogOk = await modelProvider.loadModels();
-    const configOk = (await configStore().loadConfig()) !== 'failed';
-    const authResult = await authStore().checkAuth();
-    if (catalogOk && !modelsStore().hasModels) {
-      verdict = 'configure-model';
-    } else if (catalogOk && configOk && authResult === 'proceed') {
-      const input = gateVerdictInput();
-      if (sid !== undefined && sid !== sessionsStore().activeSessionId) {
-        Object.assign(
-          input,
-          resolveGateChatModel(sessionsStore().sessions.find((s) => s.id === sid)?.model),
-        );
-      }
-      verdict = computeGateVerdict(input);
-    }
-  }
-  if (generation === sendFailureMapGeneration) {
-    sendFailureVerdict.value = sid === undefined ? { verdict } : { verdict, sessionId: sid };
-  }
-  return verdict;
-}
-
-const SESSION_MENTION_SEARCH_PAGE_SIZE = 50;
-
-function mentionCandidatesFrom(sessions: readonly AppSession[]): SessionMentionCandidate[] {
-  return buildSessionMentionCandidates({
-    sessions,
-    activeSessionId: sessionsStore().activeSessionId,
-    activeWorkspaceId: activeWorkspaceId.value,
-    workspaceName: (id) => workspacesView.value.find((workspace) => workspace.id === id)?.name,
-    formatTime: (iso) => formatTime(t, iso),
-  });
-}
-
-const sessionMentionsAvailable = computed(
-  () => useSessionMentions().sessionMentions.value && visibleWorkspace.value?.hostId === undefined,
-);
-
-const sessionMentionCandidates = computed<SessionMentionCandidate[]>(() => {
-  if (!sessionMentionsAvailable.value) return [];
-  const _trackedClock = sessionViewsStore().sessionTimeClock;
-  return mentionCandidatesFrom(filterListedSessions(sessionsStore().sessions, useHostProfile().visibilityKind.value));
-});
-
-function sessionLinkTitle(sessionId: string): string | undefined {
-  const session = sessionsStore().sessions.find((candidate) => candidate.id === sessionId);
-  return session === undefined ? undefined : sessionMentionTitle(session);
-}
-
-async function loadSessionLinkTitle(sessionId: string): Promise<string | undefined> {
-  try {
-    return sessionMentionTitle(await getClientApi().getSession(sessionId, { background: true }));
-  } catch {
-    return undefined;
-  }
-}
-
-async function searchSessionMentions(query: string, options: { signal: AbortSignal }): Promise<SessionMentionCandidate[]> {
-  if (!sessionMentionsAvailable.value) return [];
-  const page = await getClientApi().listSessions(
-    { query, pageSize: SESSION_MENTION_SEARCH_PAGE_SIZE, hasPrompt: true, localOnly: true },
-    options,
-  );
-  return mentionCandidatesFrom(page.items);
-}
+const {
+  sessionMentionsAvailable,
+  sessionMentionCandidates,
+  searchSessionMentions,
+  sessionLinkTitle,
+  loadSessionLinkTitle,
+} = useSessionMentionSearch();
 
 const activeWorkspaceTrust = computed<boolean | undefined>(() => {
   const store = workspacesStore();
@@ -2759,170 +1501,23 @@ function observeWorkspace(id: string | null): void {
 
 watch(activeWorkspaceId, observeWorkspace, { immediate: true });
 
-const browserTabTitle = useBrowserTabTitle();
-
-const activeSessionTitleForTab = computed<string>(() => {
-  const id = sessionsStore().activeSessionId;
-  if (!id) return '';
-  return (
-    sessionsStore().sessions.find((s) => s.id === id)?.title ??
-    sessionListStore().doneSessions.find((s) => s.id === id)?.title ??
-    ''
-  );
-});
-
-const documentBaseTitle = useDocumentTitle({
-  webTitle,
-  activeWorkspaceRoot: () => visibleWorkspace.value?.root ?? null,
-  activeWorkspaceName: () => visibleWorkspace.value?.name ?? null,
-  activeSessionTitle: activeSessionTitleForTab,
-  segments: browserTabTitle.segments,
-});
-
 const unreadBySession = computed<Record<string, boolean>>(
   () => sessionViewsStore().unreadBySession,
 );
 
-function recentSessionsForWorkspace(workspaceId: string | null, limit = 6): Session[] {
-  return recentSessionRows(workspaceId, limit, sessionListStore().doneSessions);
-}
-
-const flatVisibleCount = ref(FLAT_SESSIONS_PAGE_SIZE);
-
-function flatRowHasStatus(s: Session): boolean {
-  return (
-    sessionDisplayStatus({
-      busy: s.busy,
-      unread: unreadBySession.value[s.id] ?? false,
-      questionCount: pendingBySession.value[s.id]?.questions ?? 0,
-      approvalCount: pendingBySession.value[s.id]?.approvals ?? 0,
-      pendingInteraction: s.pendingInteraction,
-      lastTurnReason: s.lastTurnReason,
-    }) !== 'idle'
-  );
-}
-
-const flatRenderCount = computed<number>(() => {
-  const all = flatSessionsAll.value;
-  let window = flatVisibleCount.value;
-  for (let i = all.length - 1; i >= window; i--) {
-    if (flatRowHasStatus(all[i]!)) {
-      window = i + 1;
-      break;
-    }
-  }
-  return window;
-});
-
-const flatSessions = computed<Session[]>(() =>
-  flatSessionsAll.value.slice(0, flatRenderCount.value),
-);
-
-const flatListHasMore = computed(
-  () =>
-    sessionListStore().flatSessionsHasMore || flatRenderCount.value < flatSessionsAll.value.length,
-);
-
-function loadMoreFlatSessions(): void {
-  flatVisibleCount.value = flatRenderCount.value + FLAT_SESSIONS_PAGE_SIZE;
-  if (
-    flatVisibleCount.value > flatSessionsAll.value.length &&
-    sessionListStore().flatSessionsHasMore
-  ) {
-    void loadMoreFlatSessionPages();
-  }
-}
-
-const sidebarFlatVisibleCount = ref(FLAT_SESSIONS_PAGE_SIZE);
-
-const sidebarFlatRenderCount = computed<number>(() => {
-  const all = sidebarFlatSessionsAll.value;
-  let window = sidebarFlatVisibleCount.value;
-  for (let i = all.length - 1; i >= window; i--) {
-    if (flatRowHasStatus(all[i]!)) {
-      window = i + 1;
-      break;
-    }
-  }
-  return window;
-});
-
-const sidebarFlatSessions = computed<Session[]>(() =>
-  sidebarFlatSessionsAll.value.slice(0, sidebarFlatRenderCount.value),
-);
-
-const sidebarFlatHasMore = computed(
-  () =>
-    sessionListStore().flatSessionsHasMore ||
-    sidebarFlatRenderCount.value < sidebarFlatSessionsAll.value.length,
-);
-
-function ensureSidebarFlatSessions(): Promise<void> {
-  return ensureSidebarFlatSessionPages(sidebarFlatVisibleCount.value);
-}
-
-function loadMoreSidebarFlatSessions(): void {
-  sidebarFlatVisibleCount.value = sidebarFlatRenderCount.value + FLAT_SESSIONS_PAGE_SIZE;
-  if (
-    sidebarFlatVisibleCount.value > sidebarFlatSessionsAll.value.length &&
-    sessionListStore().flatSessionsHasMore
-  ) {
-    void loadMoreFlatSessionPages({
-      excludePinnedWorkspaces: true,
-      minUnpinnedCount: sidebarFlatVisibleCount.value,
-    });
-  }
-}
-
-const doneVisibleCount = ref(FLAT_SESSIONS_PAGE_SIZE);
-
-const doneSessionsAll = computed<Session[]>(() => {
-  const _trackedClock = sessionViewsStore().sessionTimeClock;
-  return sessionListStore().doneSessions
-    .filter((s) => visibleWorkspaceIds.value.has(workspaceIdForSession(s)))
-    .map((s) => {
-      const workspaceId = workspaceIdForSession(s);
-      const ws = workspaceById.value.get(workspaceId);
-      const live = sessionsStore().sessions.find((p) => p.id === s.id);
-      const updatedAt =
-        live !== undefined && new Date(live.updatedAt).getTime() > new Date(s.updatedAt).getTime()
-          ? live.updatedAt
-          : s.updatedAt;
-      return {
-        id: s.id,
-        title: s.title,
-        time: formatTime(t, updatedAt),
-        busy: live?.busy ?? s.busy,
-        pendingInteraction: live?.pendingInteraction ?? s.pendingInteraction,
-        lastTurnReason: live?.lastTurnReason ?? s.lastTurnReason,
-        lastPrompt: s.lastPrompt,
-        updatedAt,
-        workspaceId,
-        workspaceName: ws?.name,
-        hostId: ws?.hostId,
-        archived: true,
-        cwdLabel: s.cwd ? basename(s.cwd) : '-',
-        pullRequest: s.pullRequest,
-        environment: sessionEnvironmentTag(s),
-      };
-    })
-    .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
-});
-
-const doneSessions = computed<Session[]>(() =>
-  doneSessionsAll.value.slice(0, doneVisibleCount.value),
-);
-
-const doneListHasMore = computed(
-  () => sessionListStore().doneSessionsHasMore || doneVisibleCount.value < doneSessionsAll.value.length,
-);
-
-function loadMoreDoneSessions(): void {
-  doneVisibleCount.value += FLAT_SESSIONS_PAGE_SIZE;
-  if (doneVisibleCount.value > doneSessionsAll.value.length && sessionListStore().doneSessionsHasMore) {
-    void sessionListStore().loadMoreDoneSessions();
-  }
-}
+const {
+  recentSessionsForWorkspace,
+  flatSessions,
+  flatSessionsHasMore,
+  loadMoreFlatSessions,
+  sidebarFlatSessions,
+  sidebarFlatSessionsHasMore,
+  ensureSidebarFlatSessions,
+  loadMoreSidebarFlatSessions,
+  doneSessions,
+  doneSessionsHasMore,
+  loadMoreDoneSessions,
+} = useSidebarSessionLists();
 
 const activeSessionArchived = computed<boolean>(() => {
   const id = sessionsStore().activeSessionId;
@@ -2930,40 +1525,20 @@ const activeSessionArchived = computed<boolean>(() => {
   return sessionsStore().sessions.find((s) => s.id === id)?.archived === true;
 });
 
-const mainUndoTarget = (sessionId: string, turnId?: string): { turnId: string; text: string } | null => {
-  const turns = mainTurnsOf(sessionId);
-  const turn = turnId === undefined
-    ? turns.findLast((candidate) => undoableOpener(candidate) !== undefined)
-    : turns.find((candidate) => candidate.turn_id === turnId);
-  const opener = turn === undefined ? undefined : undoableOpener(turn);
-  return turn === undefined || opener === undefined ? null : { turnId: turn.turn_id, text: opener.text };
-};
-
-const sessionSelection = createSessionSelection({
-  modelProvider,
-  hasLoadedMessages,
-  whenMainConversationLoaded,
-  prefetchMainConversation: (sessionId) => {
-    mainConversations.prefetch(sessionId, MAIN_AGENT_ID);
-  },
-  markSessionStatusSettled,
-  appendSession,
-  setActiveSessionId,
-  writeSessionUrl: (sessionId, mode) => sessionRoute.writeSessionUrl(sessionId, mode),
-});
-
-const sessionRoute = createSessionRoute({
-  selectSession: sessionSelection.selectSession,
-  fetchSessionIntoList: sessionSelection.fetchSessionIntoList,
-  setActiveSessionId,
-  beginNavigation: sessionSelection.beginNavigation,
-  isCurrentNavigation: sessionSelection.isCurrentNavigation,
-});
+const { selectSession, openSessionLink, refreshSessionSidecars } = useSessionSelection();
+const {
+  openDraft,
+  leaveToDraft,
+  leaveSession,
+  openSessionAdmin,
+  closeSessionAdmin,
+  bindSessionRoute,
+} = useSessionRoute();
 
 const workspaceNavigation: WorkspaceNavigation = {
-  selectSession: (sid, opts) => sessionSelection.selectSession(sid, opts),
-  openDraft: sessionRoute.openDraft,
-  leaveToDraft: sessionRoute.leaveToDraft,
+  selectSession: (sid, opts) => selectSession(sid, opts),
+  openDraft,
+  leaveToDraft,
 };
 const { openWorkspace, openWorkspaceDraft, openNewSessionDraft, openMostRecentWorkspaceByRoot } =
   useWorkspaceNavigation(workspaceNavigation);
@@ -2979,75 +1554,9 @@ const { addWorkspaceByPath, createWorkspace, saveWorkspace, setWorkspacePrimary,
   navigation: workspaceNavigation,
 });
 
-const promptPipeline = usePromptPipeline({
-  sideChat,
-  modelProvider,
-  activity,
-  nextOptimisticMsgId,
-  persistSessionProfile,
-  whenSessionProfileSettled,
-  mapSendAuthFailure,
-  isMainTurnRunning: mainTurnRunning,
-  hasUnechoedPrompt: (sessionId) => unechoedOptimisticMessages(sessionId).length > 0,
-  transcriptHasPrompt: (sessionId, promptId) => findPromptMessage(mainTurnsOf(sessionId), promptId) !== undefined,
-  isCompacting: isMainCompactingOrStarting,
-  isQueueHeld: (sessionId) => modelSwitchConfirmStore().holdsPromptQueue(sessionId),
-  isMainWaitForWaiting: mainWaitForWaiting,
-  promptIdToAbort: mainPromptIdToAbort,
-  lastAgentTurnId: (sessionId) => mainTurnsOf(sessionId).findLast((turn) => turn.kind === 'agent')?.turn_id,
-  selectSession: sessionSelection.selectSession,
-  upsertSessionSorted,
-  watchDraftEntry: sessionRoute.watchDraftEntry,
-});
+const promptPipeline = usePromptPipeline();
 
-watch(
-  () =>
-    sessionsStore().sessions
-      .filter((session) => sessionWorktreeHoldsPrompts(session) || sessionWorktreeBlocksSend(session))
-      .map((session) => session.id)
-      .join('\n'),
-  (next, previous) => {
-    const stillGated = new Set(next === '' ? [] : next.split('\n'));
-    for (const id of previous === '' ? [] : previous.split('\n')) {
-      if (stillGated.has(id)) continue;
-      promptPipeline.syncWorktreeHold(id);
-      reloadSessionDirectoryViews(id);
-    }
-  },
-);
-
-watch(
-  () =>
-    sessionsStore().sessions.flatMap((session) => {
-      const held = session.worktree?.heldPrompt;
-      return held === undefined ? [] : [`${session.id} ${held.promptId} ${held.failure === undefined ? 'held' : 'failed'}`];
-    }),
-  (next, previous = []) => {
-    const changed = new Set([...next, ...previous].filter((entry) => !next.includes(entry) || !previous.includes(entry)));
-    for (const id of new Set([...changed].map((entry) => entry.split(' ')[0]!))) promptPipeline.syncWorktreeHold(id);
-  },
-  { immediate: true },
-);
-
-function reloadSessionDirectoryViews(id: string): void {
-  if (!sessionsStore().sessions.some((session) => session.id === id)) return;
-  const readOptions = id === sessionsStore().activeSessionId
-    ? sessionReadScope.options(id)
-    : sessionReadScope.offscreenOptions(id);
-  filesStore().clearSessionFileTree(id);
-  void loadGitStatus(id, readOptions);
-  void refreshSessionInfo(id, readOptions);
-}
-
-watch(
-  () => new Map(sessionsStore().sessions.map((session) => [session.id, session.cwd])),
-  (next, previous) => {
-    for (const [id, cwd] of next) {
-      const before = previous.get(id);
-      if (before !== undefined && before !== cwd) reloadSessionDirectoryViews(id);
-    }
-  },
-);
+observeSessionWorktrees();
 
 const activeSessionWorktree = computed<AppSession['worktree']>(
   () => sessionsStore().sessions.find((session) => session.id === sessionsStore().activeSessionId)?.worktree,
@@ -3057,26 +1566,20 @@ const activeSessionEnvironment = computed<SessionEnvironmentKind>(() =>
   classifySessionEnvironment({ worktree: activeSessionWorktree.value }),
 );
 
-const sessionActions = createSessionActions({
-  mainUndoTarget,
-  updateSession,
-  selectSession: sessionSelection.selectSession,
-  upsertSessionSorted,
-  promptBacklog: promptPipeline.promptBacklog,
-  isCompactionRunning: (sessionId) => isMainCompactingOrStarting(sessionId),
-});
+const sessionActions = useSessionActions();
+const { selectModel, saveModelSelection, setSessionModel, setThinking } = useModelSwitching();
 
 const workspaceBoot = createWorkspaceBoot({
   connectEventsIfNeeded,
   modelProvider,
-  bindSessionRoute: sessionRoute.bindSessionRoute,
-  leaveToDraft: sessionRoute.leaveToDraft,
+  bindSessionRoute,
+  leaveToDraft,
   unpinSessions,
-  sessionSelection,
+  sessionSelection: useSessionSelection(),
   resumeObservationReads: () => {
     const sid = sessionsStore().activeSessionId;
     if (sessionReadScope.activate(sid) && sid !== undefined) {
-      sessionSelection.refreshSessionSidecars(sid, {
+      refreshSessionSidecars(sid, {
         skipStatus: sessionRuntimeStore().sessionStatusSettledBySession[sid] === true,
       });
     }
@@ -3121,7 +1624,7 @@ function installStoreHooks(): () => void {
       for (const id of ids) forgetSession(id);
       const activeSessionId = sessionsStore().activeSessionId;
       if (activeSessionId !== undefined && idSet.has(activeSessionId)) {
-        await sessionRoute.leaveSession();
+        await leaveSession();
       }
     },
     onSessionDeletedLocally: async (id) => {
@@ -3130,7 +1633,7 @@ function installStoreHooks(): () => void {
       sessionAdmin.dropSession(id);
       notifySessionDestroyed(id);
       notifySessionDeleted(id);
-      if (sessionsStore().activeSessionId === id) await sessionRoute.leaveSession();
+      if (sessionsStore().activeSessionId === id) await leaveSession();
     },
     notify: warningsStore().pushWarning,
   });
@@ -3382,8 +1885,6 @@ function onMainTurnEnd(
     firstTurn: boolean;
     promptId?: string;
     ratingTurnId?: string;
-    predictionSourceId?: string;
-    predictionTurnId?: number;
     continuation?: ConversationContinuation;
   },
 ): void {
@@ -3422,13 +1923,9 @@ function onMainTurnEnd(
       sessionTitle: sessionsStore().sessions.find((s) => s.id === sid)?.title ?? '',
       promptId: opts.promptId,
       onClick: () => {
-        void sessionSelection.selectSession(sid, { source: 'notification' });
+        void selectSession(sid, { source: 'notification' });
       },
     });
-  }
-
-  if (opts.predictionSourceId !== undefined && opts.predictionTurnId !== undefined && Number.isSafeInteger(opts.predictionTurnId)) {
-    promptPredictionController.handleTurnEnded(sid, opts.predictionSourceId, opts.predictionTurnId, status === 'idle');
   }
 }
 
@@ -3445,7 +1942,7 @@ function onQuestionRequested(sid: string, question: AppQuestionRequest): void {
     questionPreview: preview,
     questionId: question.questionId,
     onClick: () => {
-      void sessionSelection.selectSession(sid, { source: 'notification' });
+      void selectSession(sid, { source: 'notification' });
     },
   });
 }
@@ -3457,7 +1954,7 @@ function onApprovalRequested(sid: string, approval: AppApprovalRequest): void {
     toolName: approval.toolName,
     approvalId: approval.approvalId,
     onClick: () => {
-      void sessionSelection.selectSession(sid, { source: 'notification' });
+      void selectSession(sid, { source: 'notification' });
     },
   });
 }
@@ -3469,8 +1966,7 @@ export function startKimiClient(): () => void {
   for (const key of LEGACY_PREFERENCE_KEYS) safeRemove(key);
   const stopPageEvents = listenToPageEvents();
   const stopObservers = [observeSessionMoves(), observeUnseenWorkspaces(), observeWorkspaceRecency()];
-  if (injectedOnboarded && !loadOnboarded()) saveOnboarded(true);
-  const stopFollowingOnboarded = followUiPreferences([UI_PREFERENCE_KEYS.onboardingCompleted], reloadOnboarded);
+  const stopFollowingOnboarded = followOnboarding();
   const uninstallStoreHooks = installStoreHooks();
   sessionViewsStore().ensureSessionTimeClock();
   const stop = (): void => {
@@ -3511,12 +2007,12 @@ export function useKimiWebClient() {
     activeWorkspaceTrustError,
     activeWorkspaceTrustLoading,
     flatSessions,
-    flatSessionsHasMore: flatListHasMore,
+    flatSessionsHasMore,
     flatSessionsLoadingMore: computed(() => sessionListStore().flatSessionsLoadingMore),
     sidebarFlatSessions,
-    sidebarFlatSessionsHasMore: sidebarFlatHasMore,
+    sidebarFlatSessionsHasMore,
     doneSessions,
-    doneSessionsHasMore: doneListHasMore,
+    doneSessionsHasMore,
     doneSessionsLoadingMore: computed(() => sessionListStore().doneSessionsLoadingMore),
     activeSessionArchived,
     recentSessionsForWorkspace,
@@ -3531,7 +2027,7 @@ export function useKimiWebClient() {
     activeAppTasks,
     findBashCommandForTask,
     auxiliaryConversations,
-    getFileUrl: getFileUrlById,
+    getFileUrl,
     getSessionMediaUrl,
     todos,
     goal,
@@ -3555,16 +2051,8 @@ export function useKimiWebClient() {
       };
       return Object.assign(release, { ready: mainConversations.whenLoaded(entry) });
     },
-    getSessionExecutionState(sessionId: string): SessionExecutionState {
-      return sessionExecutionState(sessionId);
-    },
-    awaitSessionExecutionState(sessionId: string, timeoutMs: number): Promise<SessionExecutionState> {
-      return waitForSessionExecution({
-        read: () => sessionExecutionState(sessionId),
-        turnActive: () => isMainTurnActive(sessionId),
-        timeoutMs,
-      });
-    },
+    getSessionExecutionState: sessionExecutionState,
+    awaitSessionExecutionState,
     connection,
     loading,
     sessionLoading,
@@ -3632,8 +2120,8 @@ export function useKimiWebClient() {
     setOnboarded,
 
     load: workspaceBoot.load,
-    selectSession: sessionSelection.selectSession,
-    openSessionLink: sessionSelection.openSessionLink,
+    selectSession,
+    openSessionLink,
     openSessionAdmin: (workspaceId?: string) => {
       if (workspaceId !== undefined) {
         sessionAdmin.applyFilters({
@@ -3643,9 +2131,9 @@ export function useKimiWebClient() {
           updatedTo: '',
         });
       }
-      sessionRoute.openSessionAdmin();
+      openSessionAdmin();
     },
-    closeSessionAdmin: sessionRoute.closeSessionAdmin,
+    closeSessionAdmin,
 
     sessionAdminItems: computed(() => sessionAdmin.state.items),
     sessionAdminTotal: computed(() => sessionAdmin.state.total),
@@ -3792,10 +2280,7 @@ export function useKimiWebClient() {
     activateSkill: promptPipeline.activateSkill,
     selectModel,
     saveModelSelection,
-    setSessionModel: (sessionId: string, modelId: string, thinking?: ThinkingLevel) => {
-      beginModelSelect(sessionId);
-      return modelProvider.setSessionModel(sessionId, modelId, thinking);
-    },
+    setSessionModel,
     addProvider: modelProvider.addProvider,
     updateProvider: modelProvider.updateProvider,
     getProvider: modelProvider.getProvider,

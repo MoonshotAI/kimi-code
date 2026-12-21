@@ -420,6 +420,7 @@ describe('/api/v1/meta features', () => {
     expect(metaBody.code).toBe(0);
     expect(metaBody.data.capabilities['interactions_list']).toBe(true);
     expect(metaBody.data.capabilities['session_wait']).toBe(true);
+    expect(metaBody.data.capabilities['prompt_submit_ack']).toBe(true);
     const { feedback, ...olderHost } = metaBody.data.capabilities;
     expect(feedback).toBe(true);
     expect(metaCapabilitiesSchema.parse(olderHost)).toEqual(olderHost);

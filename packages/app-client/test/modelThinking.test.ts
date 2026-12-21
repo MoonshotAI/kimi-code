@@ -870,6 +870,44 @@ describe('useModelProviderState thinking on model selection', () => {
     expect(modeStore().thinking).toBe('max');
   });
 
+  it('updates thinking once a target SSH host catalog finishes loading after a switch', async () => {
+    const hostBModel: AppModel = {
+      ...effortAppModel,
+      id: 'provider/remote-model',
+      model: 'remote-model',
+      supportEfforts: ['low', 'high'],
+      defaultEffort: 'high',
+    };
+    initClientApi(createFakeKimiWebApi({
+      deviceApi: () => ({
+        listModels: async () => [hostBModel],
+        getConfig: async () => ({ defaultModel: hostBModel.id }),
+        listProviders: async () => [],
+      }),
+    } as never));
+
+    try {
+      seedClientState({ defaultModel: hostBModel.id });
+      sessionsStore().setSessions([
+        { id: 'session-2', model: hostBModel.id, hostId: 'host-b' },
+      ] as AppSession[]);
+      sessionsStore().setActiveSessionId('session-2');
+      modelsStore().setActiveHost('host-b');
+      modeStore().thinkingBySession = { 'session-2': 'low' };
+      modeStore().thinking = 'ultra';
+      createModelProvider();
+
+      await modelsStore().loadHostCatalog('host-b');
+      await nextTick();
+
+      expect(modeStore().thinking).toBe('low');
+    } finally {
+      modelsStore().setActiveHost(undefined);
+      modelsStore().removeHosts(['host-b']);
+      resetClientApi();
+    }
+  });
+
   it('re-resolves the active session when its daemon level arrives after the switch', async () => {
     seedClientState({
         activeSession: { id: 'session-1', model: effortAppModel.id },

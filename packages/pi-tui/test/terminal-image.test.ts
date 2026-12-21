@@ -6,7 +6,7 @@ import assert from "node:assert";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import { Image, setImageTranscoder } from "../src/components/image.ts";
+import { Image } from "../src/components/image.ts";
 import {
 	cropKittyImageLine,
 	deleteAllKittyImages,
@@ -28,6 +28,7 @@ import {
 	setCapabilities,
 	setCapabilityOverrides,
 	setCellDimensions,
+	setImageTranscoder,
 } from "../src/terminal-image.ts";
 import { visibleWidth } from "../src/utils.ts";
 

@@ -9,6 +9,7 @@ import { Event } from '#/_base/event';
 import { LifecycleScope } from '#/app/scopes';
 import type { IAgentScopeHandle } from '#/_base/di/scope';
 import { IConfigService } from '#/app/config/config';
+import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemetry';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IFlagService } from '#/app/flag/flag';
 import { ILogService } from '#/_base/log/log';
@@ -71,6 +72,7 @@ describe('SessionSubagentService planSpawn and spawn', () => {
   let createdUserTools: IAgentUserToolService;
   let lease: EnvironmentLease;
   let callerBinding: EnvironmentBinding;
+  let telemetryRecords: Array<{ event: string; properties: unknown }>;
 
   function userToolsStub(): IAgentUserToolService {
     return {
@@ -145,12 +147,21 @@ describe('SessionSubagentService planSpawn and spawn', () => {
     acquireEnvironment = vi.fn(() => lease);
     acquireWhenReadyEnvironment = vi.fn(async () => lease);
     callerBinding = { environmentId: 'acp:s1' };
+    telemetryRecords = [];
     caller = {
       id: CALLER_ID,
       kind: LifecycleScope.Agent,
       accessor: {
         get: (serviceId: unknown) => {
           if (serviceId === IAgentLoopService) return profileServiceStub(callerData);
+          if (serviceId === ITelemetryService) {
+            return {
+              ...noopTelemetryService,
+              track2: (event: string, properties: unknown) => {
+                telemetryRecords.push({ event, properties });
+              },
+            };
+          }
           if (serviceId === IAgentPermissionModeService) return callerPermissionMode;
           if (serviceId === IAgentUserToolService) return callerUserTools;
           if (serviceId === IAgentEnvironmentService) {
@@ -711,6 +722,49 @@ describe('SessionSubagentService planSpawn and spawn', () => {
     expect(error.code).toBe(ErrorCodes.CONFIG_INVALID);
     expect(error.message).toContain('Model "provider/bad" is not configured in config.toml.');
     expect(error.message).toContain('comes from [secondary_model.models]');
+    expect(telemetryRecords).toContainEqual({
+      event: 'subagent_spawn_failed',
+      properties: expect.objectContaining({
+        subagent_name: 'coder',
+        parent_agent_id: CALLER_ID,
+        caller_model: 'main-model',
+        bound_model: 'provider/bad',
+        reason: 'model_invalid',
+        error_code: 'config.invalid',
+      }),
+    });
+  });
+
+  it('tracks subagent_spawn_failed when planSpawn rejects an out-of-pool model', async () => {
+    modelIds.add('provider/fast');
+    const svc = service({
+      [SECONDARY_MODEL_SECTION]: { models: { 'provider/fast': 'fast' } },
+    });
+
+    const error = await planSpawnError(svc, {
+      callerAgentId: CALLER_ID,
+      profileName: 'coder',
+      model: 'main-model',
+    });
+
+    expect(error.code).toBe(ErrorCodes.CONFIG_INVALID);
+    expect(telemetryRecords).toEqual([
+      {
+        event: 'subagent_spawn_failed',
+        properties: {
+          subagent_name: 'coder',
+          parent_agent_id: CALLER_ID,
+          caller_model: 'main-model',
+          requested_model: 'main-model',
+          bound_model: undefined,
+          pool_models: 'provider/fast',
+          pool_size: 1,
+          follow_main: false,
+          reason: 'out_of_pool',
+          error_code: 'config.invalid',
+        },
+      },
+    ]);
   });
 
   it('spawn throws before creating anything when the caller environment lease fails', async () => {

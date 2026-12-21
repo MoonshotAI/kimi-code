@@ -5,7 +5,7 @@ import { useI18n } from 'vue-i18n';
 import type { ChatTurn, ConversationStatus, OpenMediaRequest, QueuedPromptView, TaskItem, TurnAttachment, UIQuestion } from '../../types';
 import type { QuestionResponse } from '../../api/types';
 import { useSidebarTabs } from '@moonshot-ai/app-core/composables';
-import { BottomSheet, ChatPane, JumpToBottomPill } from '@moonshot-ai/app-components';
+import { BottomSheet, ChatPane, JumpToBottomPill, TurnFailedCard } from '@moonshot-ai/app-components';
 import { HostNotice, resolveCompactPhase, WorkspaceIcon } from '@moonshot-ai/app-components/support';
 import { hostsStore } from '@moonshot-ai/app-client/stores';
 import { ErrorBoundary } from '@moonshot-ai/app-components';
@@ -39,6 +39,7 @@ import {
 } from '@moonshot-ai/app-core/lib';
 import { osGlobalFailures, resolvedBindingKeys } from '../../composables/useShortcuts';
 import { OpenShortcutSettingsKey } from '../../lib/shortcutSettings';
+import { sortBashTasks } from '../../lib/bashTaskOrder';
 import { reviveQuoteBlockLinks } from '@moonshot-ai/app-composer/model';
 import type { AttachmentEntry } from '@moonshot-ai/app-composer/features/attachment';
 import { FetchTurnFileChangesKey, ModelDisplayKey, ResolveAgentModelKey, ResolveAgentTaskIdKey, ResolveAgentTaskStateKey, ResolveDetachableTaskKey, SubagentEffortKey } from '@moonshot-ai/app-client/contracts';
@@ -388,8 +389,10 @@ function clearComposerAfterDispatch(expectedSnapshot?: ComposerDocumentSnapshot)
 
 const backgroundTasks = computed(() => tasks.value.filter((t) => t.runInBackground === true));
 const bashTasks = computed(() =>
-  backgroundTasks.value.filter(
-    (t) => t.kind === 'bash' || (t.kind === 'tool' && !t.id.startsWith('question-')),
+  sortBashTasks(
+    backgroundTasks.value.filter(
+      (t) => t.kind === 'bash' || (t.kind === 'tool' && !t.id.startsWith('question-')),
+    ),
   ),
 );
 const subagentTasks = computed(() => backgroundTasks.value.filter((t) => t.kind === 'subagent'));
@@ -762,10 +765,17 @@ const interruptedTurnId = computed<string | null>(() => {
 const turnFailed = computed<boolean>(
   () =>
     turnEnd.value?.outcome === 'failed' &&
-    turnEnd.value.end_reason !== 'blocked' &&
     !props.working &&
     !turnActive.value &&
     turns.value.length > 0,
+);
+
+const emptyTurnBlocked = computed<boolean>(
+  () =>
+    turnEnd.value?.outcome === 'failed' &&
+    turnEnd.value.end_reason === 'blocked' &&
+    !props.working &&
+    !turnActive.value,
 );
 
 function handleResumeTurn(): void {
@@ -1031,6 +1041,7 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
               <HostNotice class="empty-host-notice" :host-id="activeHostId" />
               <KimiMascotPeek ref="mascotRef" class="ws-mascot" />
             </div>
+            <TurnFailedCard v-if="emptyTurnBlocked && !starting" class="empty-turn-failed" :error="turnError" />
             <Composer
               ref="emptyComposerRef"
               :interrupt-armed="escInterruptArmed"
@@ -1173,6 +1184,7 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
         :mode="sessionInfoMode"
         :ctx-used="status.ctxUsed"
         :ctx-max="status.ctxMax"
+        :loop-control="client.config?.value?.loopControl"
         :model-id="status.modelId"
         :running="client.activity.value !== 'idle'"
         :has-messages="turns.length > 0 || Boolean(working)"
@@ -1339,6 +1351,11 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
   flex-direction: column;
   position: relative;
 }
+@container (width < 320px) {
+  .con:not(.mobile):not(:has(> .conversation-toc)) .chat-main {
+    --transcript-gutter: 0px;
+  }
+}
 .chat-layout > .session-info-slide-enter-active.is-sidebar,
 .chat-layout > .session-info-slide-leave-active.is-sidebar {
   overflow: hidden;
@@ -1446,6 +1463,14 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
   width: min(304px, 62vw);
 }
 .empty-composer { padding-top: 0; }
+.empty-turn-failed {
+  margin: 0 var(--dock-inline-right, 16px) var(--space-2) var(--dock-inline-left, 16px);
+}
+@media (max-width: 640px) {
+  .empty-turn-failed {
+    margin-inline: var(--dock-inline-left, max(12px, var(--safe-left))) var(--dock-inline-right, max(12px, var(--safe-right)));
+  }
+}
 .empty-host-notice {
   flex: 0 1 auto;
   min-width: 0;

@@ -30,8 +30,14 @@ import type { PermissionMode } from '@moonshot-ai/agent-core-v2/agent/permission
 import type { ScopeRef } from '../channel.js';
 import type { ScopedCaller } from './session.js';
 
-export type PromptLaunchResult = import('@moonshot-ai/agent-core-v2/agent/loop/loop').PromptLaunchResult | undefined;
-export type SteerResult = import('@moonshot-ai/agent-core-v2/agent/loop/loop').SteerResult;
+export type PromptSubmitAck = {
+  readonly prompt_id: string;
+  readonly submitted: true;
+  readonly accepted_as: 'turn' | 'steer' | 'queue';
+  readonly steered?: boolean;
+};
+export type PromptLaunchResult = PromptSubmitAck;
+export type SteerResult = PromptWithSkillsResult;
 export type AgentSteerEntry = {
   readonly role: 'user';
   readonly content: readonly ContentPart[];
@@ -80,10 +86,10 @@ export interface AgentFacade {
     input: readonly ContentPart[];
     promptId?: string;
     rejectIfBusy?: boolean;
-  }): Promise<PromptLaunchResult>;
+  }): Promise<PromptSubmitAck>;
   promptWithSkills(input: PromptWithSkillsInput): Promise<PromptWithSkillsResult>;
   steer(input: { input: readonly ContentPart[]; promptId?: string }): Promise<SteerResult>;
-  activateSkill(input: { name: string; path?: string; args?: string }): Promise<PromptLaunchResult>;
+  activateSkill(input: { name: string; path?: string; args?: string; promptId?: string }): Promise<PromptWithSkillsResult>;
   cancel(input?: { turnId?: number; promptId?: string }): Promise<void>;
   runShellCommand(input: { command: string; commandId?: string }): Promise<ShellCommandResult>;
   cancelShellCommand(input: { commandId: string }): Promise<void>;
@@ -111,7 +117,7 @@ export interface AgentFacade {
 export function createAgentFacade(call: ScopedCaller, scope: ScopeRef): AgentFacade {
   return {
     prompt: (input) =>
-      call(scope, 'agentLoopService', 'submit', [input]) as Promise<PromptLaunchResult>,
+      call(scope, 'agentLoopService', 'submit', [input]) as Promise<PromptSubmitAck>,
     promptWithSkills: (input) =>
       call(scope, 'agentSkillService', 'promptWithSkills', [input]) as Promise<PromptWithSkillsResult>,
     steer: (input) => {
@@ -126,7 +132,7 @@ export function createAgentFacade(call: ScopedCaller, scope: ScopeRef): AgentFac
       return call(scope, 'agentLoopService', 'notifyClient', [entry]) as Promise<SteerResult>;
     },
     activateSkill: (input) =>
-      call(scope, 'agentSkillService', 'activate', [input]) as Promise<PromptLaunchResult>,
+      call(scope, 'agentSkillService', 'activate', [input]) as Promise<PromptWithSkillsResult>,
     cancel: (input) =>
       (input?.promptId === undefined
         ? call(scope, 'agentLoopService', 'cancelFromUser', input?.turnId === undefined ? [] : [input.turnId])

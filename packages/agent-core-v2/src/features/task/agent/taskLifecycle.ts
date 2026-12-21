@@ -7,13 +7,14 @@ import { IEventDispatcher } from '#/state/eventDispatcher';
 
 import { agentTaskInfo } from './handler';
 import { TaskStarted, TaskTerminated } from './taskOps';
-import { createTaskCompletionEntry } from './taskOutput';
+import { createTaskCompletionEntry, INLINE_OUTPUT_BYTES } from './taskOutput';
 import type { AgentTaskInfo } from './types';
 import { IAgentToolExecutorService, type AgentToolExecutionHandler } from '#/agent/toolExecutor/toolExecutor';
 
 export interface AgentTaskNotificationSink {
   notify(entry: UserMessage): void;
   isSuppressed(taskId: string): boolean;
+  isSuppressedOnRestore?(taskId: string): boolean;
   consumeSuppressed(taskId: string): boolean;
 }
 
@@ -50,7 +51,10 @@ export class AgentTaskLifecycleBridge extends Service {
   }
 
   terminated(info: AgentTaskInfo): void {
-    void this.dispatcher.dispatch(new TaskTerminated({ agentId: this.agentId, info }));
+    const terminal = this.notifications?.isSuppressedOnRestore?.(info.taskId)
+      ? { ...info, terminalNotificationSuppressed: true }
+      : info;
+    void this.dispatcher.dispatch(new TaskTerminated({ agentId: this.agentId, info: terminal }));
     this.notifications?.consumeSuppressed(info.taskId);
   }
 
@@ -92,7 +96,7 @@ export class AgentTaskLifecycleBridge extends Service {
     handler: AgentToolExecutionHandler,
     info: AgentTaskInfo,
   ): void {
-    const output = handler.output(info.kind === 'question' ? 16_000 : 0);
+    const output = handler.output(info.kind === 'question' ? 16_000 : INLINE_OUTPUT_BYTES);
     const entry = createTaskCompletionEntry(info, toolCallId, {
       outputPath: output.path,
       outputSizeBytes: output.totalBytes,

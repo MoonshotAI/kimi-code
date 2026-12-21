@@ -39,6 +39,10 @@ export async function textStyle(lines: readonly string[], text: string): Promise
   const terminal = new VirtualTerminal(columns, Math.max(1, lines.length), { matchVisibleWidth: true });
   terminal.write(lines.map((line, y) => `\u001B[${y + 1};1H\u001B[0m${line}`).join(''));
   await terminal.flush();
+  return screenTextStyle(terminal, text);
+}
+
+export function screenTextStyle(terminal: VirtualTerminal, text: string): TextStyle {
   const [first, ...rest] = cellsShowing(terminal, text).map(styleOf);
   const other = rest.find((style) => !isDeepStrictEqual(style, first));
   if (other !== undefined) {

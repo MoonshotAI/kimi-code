@@ -9,7 +9,7 @@ import { abortable } from '#/_base/utils/abort';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IOAuthService } from '#/features/auth/auth';
 
-export const AUTO_REVIEW_CLIENT_CONFIG_NAME = 'auto_review';
+export const AUTO_REVIEW_CLIENT_CONFIG_NAME = 'permission_auto_review';
 export const DEFAULT_AUTO_REVIEW_TIMEOUT_MS = 30000;
 
 const CLOUD_FETCH_TIMEOUT_MS = 2000;

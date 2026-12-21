@@ -16,6 +16,7 @@ import {
 } from "./alt-screen-search.ts";
 import { AltScreenFlashContainer } from "./components/alt-screen-flash.ts";
 import { ScrollView } from "./components/scroll-view.ts";
+import type { PointerRoute } from "./dom/pointer.ts";
 import { getKeybindings } from "./keybindings.ts";
 import { isKeyRelease } from "./keys.ts";
 import {
@@ -85,6 +86,11 @@ export const MAX_CACHED_OFFSCREEN_KITTY_IMAGES = 16;
 const MAX_CACHED_OFFSCREEN_KITTY_TRANSMISSION_BYTES = 32 * 1024 * 1024;
 const MAX_CACHED_OFFSCREEN_KITTY_DECODED_BYTES = 64 * 1024 * 1024;
 const COPY_ERROR_FLASH_DURATION_MS = 5000;
+// Pre-1.22 Windows ConPTY (OpenConsole) flushes SetConsoleMode transitions on an
+// asynchronous RenderThread, which can swallow or overwrite mouse-tracking modes
+// written right after setRawMode(true). Re-asserting idempotently at 50ms and 200ms
+// covers both normal (~16ms frame) and loaded startup windows.
+const WINDOWS_MOUSE_TRACKING_REASSERT_DELAYS_MS = [50, 200] as const;
 
 interface CachedKittyImage {
 	transmissionGeneration: number;
@@ -423,7 +429,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 	private readonly implicitScrollView: ScrollView;
 	private readonly flashes: AltScreenFlashContainer;
 	private readonly modes: AltScreenModes;
-	private imageProtocol: ImageProtocol = null;
+	protected imageProtocol: ImageProtocol = null;
 	private savedCapabilities?: TerminalCapabilities;
 	private readonly uploadedKittyImages = new Map<number, CachedKittyImage>();
 	private selectionDragPointer?: { x: number; y: number };
@@ -446,6 +452,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 	};
 	private refocusMouseGuardUntil?: number;
 	private readonly wheelScroll: WheelScrollAccelerator;
+	private readonly mouseTrackingReassertTimers = new Set<NodeJS.Timeout>();
 	private readonly refocusMouseGuardMs: number;
 	protected readonly searchMatchStyle: (text: string) => string;
 	protected readonly searchCurrentMatchStyle: (text: string) => string;
@@ -564,6 +571,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 	}
 
 	protected override beforeTerminalStart(): void {
+		this.clearMouseTrackingReassertTimers();
 		this.resetTextSelection();
 		this.stopScrollbarHover();
 		this.stopScrollbarDrag();
@@ -582,7 +590,39 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 		this.terminal.write(this.modes.enter());
 	}
 
+	protected override afterTerminalStart(): void {
+		super.afterTerminalStart();
+		this.clearMouseTrackingReassertTimers();
+		if (this.stopped || !this.modes.active) return;
+		const mouseSequence = this.modes.mouseTracking;
+		if (!mouseSequence) return;
+		this.terminal.write(mouseSequence);
+		this.scheduleWindowsMouseTrackingReassert();
+	}
+
+	private clearMouseTrackingReassertTimers(): void {
+		for (const timer of this.mouseTrackingReassertTimers) clearTimeout(timer);
+		this.mouseTrackingReassertTimers.clear();
+	}
+
+	private scheduleWindowsMouseTrackingReassert(): void {
+		this.clearMouseTrackingReassertTimers();
+		if (process.platform !== "win32") return;
+		for (const delayMs of WINDOWS_MOUSE_TRACKING_REASSERT_DELAYS_MS) {
+			let timer: NodeJS.Timeout | undefined;
+			timer = setTimeout(() => {
+				if (timer !== undefined) this.mouseTrackingReassertTimers.delete(timer);
+				if (this.stopped || !this.modes.active) return;
+				const mouseSequence = this.modes.mouseTracking;
+				if (mouseSequence) this.terminal.write(mouseSequence);
+			}, delayMs);
+			timer.unref?.();
+			this.mouseTrackingReassertTimers.add(timer);
+		}
+	}
+
 	protected override beforeTerminalStop(_options: TuiStopOptions): void {
+		this.clearMouseTrackingReassertTimers();
 		this.closeSearch();
 		this.stopSelectionAutoScroll();
 		this.textSelection.stopPressing();
@@ -597,6 +637,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 	}
 
 	protected override afterTerminalStop(options: TuiStopOptions): void {
+		this.clearMouseTrackingReassertTimers();
 		const output = this.modes.leave(options.preserveScreen === true, this.terminal.columns, (width) =>
 			this.resolveFakeCursors(this.render(width)),
 		);
@@ -609,6 +650,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 	}
 
 	protected override getExitRestorePrefix(): string {
+		this.clearMouseTrackingReassertTimers();
 		return this.modes.exitRestorePrefix(super.getExitRestorePrefix());
 	}
 
@@ -696,7 +738,10 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 				}
 				return false;
 			});
-		const imagesNeedRedraw = imageAnchorsNeedRedraw || imageCellsNeedRedraw;
+		return this.imageFrame(screen, fullRedraw, imageAnchorsNeedRedraw || imageCellsNeedRedraw);
+	}
+
+	protected imageFrame(screen: readonly string[], fullRedraw: boolean, imagesNeedRedraw: boolean): ImageFrame {
 		const redrawImages = fullRedraw || imagesNeedRedraw;
 		const hadUploadedKittyImages = this.uploadedKittyImages.size > 0;
 		const preparedKittyScreen =
@@ -988,7 +1033,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 			const wheelDelta =
 				wheelEvent.direction * ((wheelEvent.button & 8) !== 0 ? lines * ALT_WHEEL_SCROLL_MULTIPLIER : lines);
 			const event = this.createMouseEvent("wheel", wheelEvent.button, wheelEvent.x, wheelEvent.y, { wheelDelta });
-			if (this.handleDocumentPointer(event, this.pointerGestureActive())) {
+			if (this.handleDocumentPointer(event, this.pointerGestureActive()) !== "host") {
 				this.stopScrollbarHover();
 				return { consume: true };
 			}
@@ -1207,8 +1252,10 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 					: "drag"
 				: "press";
 		const event = this.createMouseEvent(type, raw.button, raw.x, raw.y);
-		if (this.handleDocumentPointer(event, this.pointerGestureActive())) {
+		const route = this.handleDocumentPointer(event, this.pointerGestureActive());
+		if (route !== "host") {
 			this.stopScrollbarHover();
+			if (route === "selection") this.handleSelectionMouseEvent(raw, false, true);
 			return;
 		}
 
@@ -1324,11 +1371,11 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 	}
 
 	/**
-	 * Lets a host with a document of its own take a pointer event before the components do. Returns whether it took
-	 * it. `hostBusy` tells that a press, a drag or a selection of the components is going on.
+	 * Lets a host with a document of its own take a pointer event before the components do, and returns where the event
+	 * goes then. `hostBusy` tells that a press, a drag or a selection is going on.
 	 */
-	protected handleDocumentPointer(_event: TuiMouseEvent, _hostBusy: boolean): boolean {
-		return false;
+	protected handleDocumentPointer(_event: TuiMouseEvent, _hostBusy: boolean): PointerRoute {
+		return "host";
 	}
 
 	/** Called when the terminal loses focus, so the pointer is no longer over the screen. */
@@ -1524,7 +1571,8 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 		this.selectionDragPointer = undefined;
 	}
 
-	private handleSelectionMouseEvent(event: SgrMouseEvent, overOverlay: boolean): void {
+	/** `inDocument` tells that the document took the event, so a click goes to its elements and to no component. */
+	private handleSelectionMouseEvent(event: SgrMouseEvent, overOverlay: boolean, inDocument = false): void {
 		const button = event.button & 3;
 		if (button !== 0 && !(event.release && button === 3)) return;
 		const selection = this.textSelection;
@@ -1542,7 +1590,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 				this.requestRender();
 				return;
 			}
-			if (release.click) {
+			if (release.click && !inDocument) {
 				const clickEvent = this.createMouseEvent("click", event.button, event.x, event.y, {
 					clickCount: release.clickCount,
 				});

@@ -72,6 +72,7 @@ function makeHost(options?: {
     showStatus: ReturnType<typeof vi.fn>;
     showError: ReturnType<typeof vi.fn>;
     showNotice: ReturnType<typeof vi.fn>;
+    track: ReturnType<typeof vi.fn>;
   };
   return { host };
 }
@@ -225,5 +226,56 @@ describe('handleSecondaryModelCommand', () => {
       'Subagents now follow the primary model.',
       'success',
     );
+    expect(host.track).toHaveBeenCalledWith('secondary_model_config_saved', {
+      follow_main: true,
+      models: '',
+      providers: '',
+      candidate_count: 0,
+      described_model_count: 0,
+      has_rule: false,
+      mode: 'follow',
+      outcome: 'ok',
+    });
+  });
+
+  it('tracks secondary_model_config_saved on single-model save and failure without leaking text', async () => {
+    const { host } = makeHost({
+      secondaryModel: {
+        followMain: true,
+        models: { k2: 'private model note' },
+        rule: 'private rule text',
+      },
+    });
+    await pick(host, 'k2');
+    expect(host.track).toHaveBeenCalledWith('secondary_model_config_saved', {
+      follow_main: false,
+      models: 'k2',
+      providers: '',
+      candidate_count: 1,
+      described_model_count: 1,
+      has_rule: true,
+      mode: 'single',
+      outcome: 'ok',
+    });
+    expect(JSON.stringify(host.track.mock.calls)).not.toContain('private');
+
+    host.track.mockClear();
+    host.mountEditorReplacement.mockClear();
+    host.harness.setConfig.mockRejectedValueOnce(new Error('disk full'));
+    await handleSecondaryModelCommand(host, '');
+    mountedPicker(host).onSelect({ alias: 'cheap' });
+    await vi.waitFor(() => {
+      expect(host.showError).toHaveBeenCalled();
+    });
+    expect(host.track).toHaveBeenCalledWith('secondary_model_config_saved', {
+      follow_main: false,
+      models: 'cheap',
+      providers: '',
+      candidate_count: 1,
+      described_model_count: 0,
+      has_rule: true,
+      mode: 'single',
+      outcome: 'error',
+    });
   });
 });

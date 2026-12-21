@@ -22,7 +22,7 @@ import { memoryOutputStore } from '@moonshot-ai/core/tool/output-store';
 import { ToolExecutor as HandlerToolExecutor } from '@moonshot-ai/core/tool/tool-executor';
 import type { ToolExecutionHandler, ToolOutputStore, ToolPreparation } from '@moonshot-ai/core/tool/types';
 import { AgentTaskRequestService, AgentTaskService } from '#/features/task/agent/taskService';
-import { createTaskCompletionEntry, IAgentTaskOutputService } from '#/features/task/agent/taskOutput';
+import { INLINE_OUTPUT_BYTES, createTaskCompletionEntry, IAgentTaskOutputService } from '#/features/task/agent/taskOutput';
 import { failedToolReturn } from '#/agent/toolExecutor/toolPrepared';
 import type { AgentToolResultData } from '#/agent/toolExecutor/toolResult';
 import {
@@ -282,8 +282,8 @@ export function createTaskChannel(
       }) ?? (() => {});
     },
     createCompletion: async (info, toolCallId) => {
-      const output = handlers.get(info.taskId)?.output(info.kind === 'question' ? 16_000 : 0);
-      const persisted = output === undefined ? await outputs.readTaskOutputSnapshot(info.taskId, 0) : undefined;
+      const output = handlers.get(info.taskId)?.output(info.kind === 'question' ? 16_000 : INLINE_OUTPUT_BYTES);
+      const persisted = output === undefined ? await outputs.readTaskOutputSnapshot(info.taskId, INLINE_OUTPUT_BYTES) : undefined;
       const snapshot = output === undefined
         ? {
             ...(persisted ?? {
@@ -306,7 +306,7 @@ export function createTaskChannel(
       return createTaskCompletionEntry(info, toolCallId, snapshot);
     },
   };
-  const service = new AgentTaskRequestService(toolExecutor, history, outputs);
+  const service = new AgentTaskRequestService(toolExecutor, history, outputs, { history: () => [] } as never, { register: () => ({ dispose: () => {} }) } as never);
   const channel: TaskChannel = {
     service,
     toolExecutor,

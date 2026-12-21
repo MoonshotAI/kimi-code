@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 import { E2E_SURFACES, FEATURE_DIR, featureFiles, readMap, RISKS } from './checks/e2e-feature-map.mjs';
+import { matchesRun } from './nightly-history.mjs';
 import { recordedCases } from './test-infra/journey-history.mjs';
 import { catalogCaseId } from './e2e-catalog.mjs';
 
@@ -12,7 +13,7 @@ const PLATFORM_NAMES = { linux: 'Linux', win32: 'Windows', darwin: 'macOS' };
 const SURFACE_NAMES = { tui: 'TUI', desktop: 'Desktop', web: 'Web', acp: 'ACP' };
 const CELL_STATES = ['covered', 'partial', 'failing', 'not_run', 'not_applicable', 'gap', 'unknown'];
 const CELL_SYMBOLS = { covered: '✅', partial: '🟡', failing: '❌', not_run: '·', not_applicable: '—', gap: '✖', unknown: '?' };
-const CELL_WORDS = { partial: '适用用例有通过，仍有缺报或跳过', failing: '有一晚没过', not_run: '适用用例没有实际执行结果', gap: '还没有金路径场景', unknown: '用例目录缺少对应数据' };
+const CELL_WORDS = { partial: '适用用例有通过，仍有缺报或跳过', failing: '有一晚没过', not_run: '适用用例没有实际执行结果', gap: '还没有金路径场景', unknown: '目录或执行证据不足' };
 const LAYERS = ['e2e', 'lower', 'none'];
 const FAILED = new Set(['failed', 'timedOut', 'interrupted']);
 const LISTED = 30;
@@ -49,7 +50,7 @@ export function loadRunMap(sha, root = resolve(import.meta.dirname, '..')) {
   }
 }
 
-export function featureCoverage({ map, nights, catalog }) {
+export function featureCoverage({ map, nights, catalog, incompleteRun }) {
   const indexed = new Set(map.scenarios.flatMap((scenario) => scenario.features));
   const features = map.features.map(({ feature }) => feature).filter((feature) => feature.flag === undefined);
   const layerOf = (feature) => (indexed.has(feature.id) ? 'e2e' : (feature.tests ?? []).length > 0 ? 'lower' : 'none');
@@ -83,7 +84,8 @@ export function featureCoverage({ map, nights, catalog }) {
     lowerOnly: p0.filter((feature) => layerOf(feature) === 'lower' && feature.blocked === undefined && feature.lowerLayer === undefined).map(({ id, feature }) => ({ id, feature })),
   };
   const lowerLayer = p0.filter((feature) => layerOf(feature) === 'lower' && feature.lowerLayer !== undefined).map(({ id, feature, lowerLayer: reason }) => ({ id, feature, reason }));
-  return { nights: known.length, journeys, features: byRisk, gaps, lowerLayer, metrics: [...featureMetrics(byRisk), ...journeyMetrics(journeys, known.length)] };
+  const diagnostics = incompleteRun ? currentEvidence(map.journeys, incompleteRun) : [];
+  return { nights: known.length, journeys, features: byRisk, gaps, lowerLayer, diagnostics, metrics: [...featureMetrics(byRisk), ...journeyMetrics(journeys, known.length)] };
 }
 
 function selection(journey, surface, platform, byFile) {
@@ -96,9 +98,9 @@ function selection(journey, surface, platform, byFile) {
   return { project, files, ids, missing };
 }
 
-function nightOutcome({ night, byFile, incomplete }, journey, surface, platform, current) {
+function nightOutcome({ night, byFile, incomplete, diagnosticPlan }, journey, surface, platform, current) {
   const runId = night.run?.id;
-  const unknown = { runId, status: 'unknown' };
+  const unknown = { runId, status: 'unknown', reason: 'catalog' };
   const legacy = !byFile && !night.journeyCatalog && night.historicalFiles;
   if (!byFile && !legacy) return unknown;
   const journeys = night.journeyCatalog?.journeys;
@@ -112,18 +114,57 @@ function nightOutcome({ night, byFile, incomplete }, journey, surface, platform,
   if (missing && journeys) return unknown;
   const introducedLater = [...current.ids].filter(id => !ids.has(id)).length;
   const entries = night.results.filter(r => r.platform === platform && (r.repeatEach ?? 1) === 1);
-  if (entries.some(r => r.commit && r.commit !== night.run?.sha)) return unknown;
-  const relevant = entries.flatMap(r => r.cases ?? []).filter(entry => entry?.projectName === project && ids.has(catalogCaseId(entry)));
+  const isTarget = entry => entry?.projectName === project && ids.has(catalogCaseId(entry));
+  const sources = entries.filter(r => r.cases?.some(isTarget));
+  const checkCommit = diagnosticPlan ? sources : entries;
+  if (checkCommit.some(r => (r.commit || diagnosticPlan) && r.commit !== night.run?.sha)) return { ...unknown, reason: 'commit' };
+  if (diagnosticPlan && sources.some(r => !matchesRun(r, night.run, diagnosticPlan.runId !== undefined)
+    || !diagnosticPlan.reports.some(report => report?.source === r.source && report?.platform === platform
+      && report.projects?.includes(project) && report.shard?.current === r.shard?.current && report.shard?.total === r.shard?.total))) {
+    return { ...unknown, reason: 'identity' };
+  }
+  const relevant = sources.flatMap(r => r.cases.filter(isTarget));
   const passed = relevant.filter(entry => entry.status === 'passed').length;
   const skipped = relevant.filter(entry => entry.status === 'skipped').length;
+  const unique = new Set(relevant.map(catalogCaseId)).size;
   let status;
   if (relevant.some(entry => FAILED.has(entry.status))) status = 'failed';
-  else if (incomplete || relevant.length !== new Set(relevant.map(catalogCaseId)).size) status = 'unknown';
+  else if (incomplete || relevant.length !== unique) status = 'unknown';
   else if (!ids.size) status = missing ? 'not_introduced' : 'not_applicable';
   else if (passed === ids.size) status = 'passed';
   else if (legacy) status = 'unknown';
   else status = passed ? 'partial' : 'absent';
-  return { runId, status, expected: ids.size, passed, skipped, introducedLater };
+  const result = { runId, status, expected: ids.size, passed, skipped, introducedLater };
+  if (status !== 'unknown') return result;
+  if (sources.some(r => !matchesRun(r, night.run))) result.reason = 'identity';
+  else if (relevant.length !== unique) result.reason = 'duplicate';
+  else if (legacy) result.reason = 'catalog';
+  else if (!ids.size) result.reason = missing ? 'not_introduced' : 'not_applicable';
+  else if (unique < ids.size) result.reason = 'missing';
+  else if (skipped) result.reason = 'skipped';
+  else if (passed === ids.size) result.reason = 'observed';
+  else result.reason = 'invalid';
+  return result;
+}
+
+function currentEvidence(journeys, { night, catalog }) {
+  if (!catalog || catalog.commit !== night.run.sha || catalog.problems?.length ||
+      (catalog.runId !== undefined && catalog.runId !== String(night.run.id))) return [];
+  const byFile = Object.groupBy(catalog.cases, entry => entry.file);
+  const rows = [];
+  for (const journey of journeys) {
+    if (!journey.golden?.length) continue;
+    for (const surface of journey.surfaces) {
+      for (const platform of PLATFORMS) {
+        const current = selection(journey, surface, platform, byFile);
+        if (!current.ids.size && !current.missing) continue;
+        const outcome = current.missing ? { runId: night.run.id, status: 'unknown', reason: 'catalog' }
+          : nightOutcome({ night, byFile, incomplete: true, diagnosticPlan: catalog }, journey, surface, platform, current);
+        rows.push({ journey: journey.id, surface, platform, ...outcome });
+      }
+    }
+  }
+  return rows;
 }
 
 function cellOf(journey, surface, platform, nights, casesByFile) {
@@ -176,14 +217,27 @@ function listed(items, line) {
   return items.length > LISTED ? [...shown, `- 还有 ${items.length - LISTED} 条，见 \`scorecard.json\` 的 \`featureCoverage\``] : shown;
 }
 
-function scopeNotes(journeys) {
+const reasonNames = {
+  observed: '目标逐项有通过记录，整晚证据不足', missing: '目标缺结果', skipped: '目标有跳过',
+  failed: '目标有失败', duplicate: '目标重复', catalog: '目录无法核实', commit: '提交不符',
+  identity: '运行、尝试或分片不符', invalid: '结果状态不明', not_applicable: '当晚不适用', not_introduced: '当晚未引入',
+};
+
+function scopeNotes(journeys, diagnostics = []) {
   const cells = journeys.flatMap(journey => journey.cells);
   const changed = cells.filter(cell => cell.history?.some(night => night.introducedLater > 0));
   const unknown = cells.filter(cell => cell.history?.some(night => night.status === 'unknown'));
-  if (!changed.length && !unknown.length) return [];
+  const evidence = [...diagnostics, ...unknown.flatMap(cell => cell.history.filter(item => item.status === 'unknown'))];
+  if (!changed.length && !unknown.length && !evidence.length) return [];
+  const detail = Object.entries(Object.groupBy(evidence, item => item.runId)).map(([run, items]) => {
+    const groups = Object.groupBy(items, item => item.reason ?? item.status);
+    const counts = Object.entries(groups).map(([reason, group]) => `${reasonNames[reason]} ${group.length} 格`);
+    return `- 运行 ${run} · ${counts.join('，')}。`;
+  });
   return [
     '',
     ...(changed.length ? [`- ${changed.length} 格的适用集合有变化。新增或当晚不适用的用例不算漏跑，逐晚应跑、通过和跳过数见 scorecard.json 的 history。`] : []),
+    ...(evidence.length ? ['- 以下仅用于定位，不改变缺报判定和覆盖率。逐格明细见 featureCoverage 的 diagnostics（当晚）和 history（历史）。', ...detail] : []),
     ...(unknown.length ? [`- ${unknown.length} 格缺少可核实的历史目录或运行证据，该风险档暂停计算覆盖率。`] : []),
   ];
 }
@@ -197,7 +251,7 @@ export function featureCoverageMarkdown(coverage) {
   const lines = [
     '## 主链路和功能覆盖',
     '',
-    `旅程按各晚提交的目录核对，比较最近 ${coverage.nights} 晚有记录的常规 E2E。✅ 每晚适用用例都通过。🟡 有通过，仍有缺报或跳过。❌ 有失败。· 适用用例没有实际执行结果。— 目录中没有适用用例。✖ 还没有金路径。? 缺少用例目录数据，该风险档暂不算覆盖率。每格依次为 Linux、Windows、macOS，空格表示旅程不经过这个面。`,
+    `旅程按各晚提交的目录核对，比较最近 ${coverage.nights} 晚有记录的常规 E2E。✅ 每晚适用用例都通过。🟡 有通过，仍有缺报或跳过。❌ 有失败。· 适用用例没有实际执行结果。— 目录中没有适用用例。✖ 还没有金路径。? 目录或执行证据不足，该风险档暂不算覆盖率。每格依次为 Linux、Windows、macOS，空格表示旅程不经过这个面。`,
     '',
     `| 旅程 | 档 | ${E2E_SURFACES.map((surface) => SURFACE_NAMES[surface]).join(' | ')} |`,
     `|---|---|${E2E_SURFACES.map(() => '---').join('|')}|`,
@@ -207,7 +261,7 @@ export function featureCoverageMarkdown(coverage) {
       );
       return `| ${journey.id} ${journey.name} | ${journey.risk} | ${cells.join(' | ')} |`;
     }),
-    ...scopeNotes(coverage.journeys),
+    ...scopeNotes(coverage.journeys, coverage.diagnostics),
     ...notes(coverage.journeys),
     '',
     '| 档 | 功能 | 有 E2E | 只在低层测 | 哪层都没测 |',

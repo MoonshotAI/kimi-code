@@ -295,14 +295,16 @@ interface CursorOutput {
 }
 
 function cursorOutput(writes: readonly string[]): CursorOutput {
-	const frame = writes[writes.length - 1] ?? "";
-	const match = /(?:\x1b\[(\d+);(\d+)H)?\x1b\[\?25([hl])\x1b\[\?2026l$/.exec(frame);
-	if (!match) return { row: null, col: null, visible: false };
-	return {
-		row: match[1] === undefined ? null : Number(match[1]),
-		col: match[2] === undefined ? null : Number(match[2]),
-		visible: match[3] === "h",
-	};
+	for (let index = writes.length - 1; index >= 0; index--) {
+		const match = /(?:\x1b\[(\d+);(\d+)H)?\x1b\[\?25([hl])\x1b\[\?2026l$/.exec(writes[index] ?? "");
+		if (!match) continue;
+		return {
+			row: match[1] === undefined ? null : Number(match[1]),
+			col: match[2] === undefined ? null : Number(match[2]),
+			visible: match[3] === "h",
+		};
+	}
+	return { row: null, col: null, visible: false };
 }
 
 function showsOnlyBackground(cell: VirtualTerminalCell): boolean {

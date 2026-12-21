@@ -55,7 +55,7 @@ const emit = defineEmits<{
 
 const panelApi = inject(panelApiKey, undefined);
 
-const { t } = useI18n();
+const { t, locale } = useI18n();
 const { debugModeEnabled, showDebugContext } = useDebugContextOverlay();
 
 const streaming = computed(() => props.live);
@@ -137,7 +137,7 @@ function toggle(): void {
 }
 
 const label = computed(() => {
-  const duration = spanMs.value === undefined ? '' : formatDuration(spanMs.value);
+  const duration = spanMs.value === undefined ? '' : formatDuration(spanMs.value, locale.value);
   return duration ? t('conversation.fold.worked', { duration }) : t('conversation.fold.workedUnknown');
 });
 
@@ -275,6 +275,7 @@ function isRunLive(block: { items: { sourceIndex: number }[] }): boolean {
   display: grid;
   grid-template-rows: minmax(0, 0fr);
   overflow: hidden;
+  position: relative;
   margin-right: calc(-1 * var(--space-1-5));
   transition: grid-template-rows var(--duration-base) var(--ease-out);
 }

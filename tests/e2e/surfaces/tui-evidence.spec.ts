@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-import { lastEntryStopsTheTurn, pinnedProvesSent, rowsSince, taskDetails, worktreeForm, worktreeLayer, worktreePanel } from './tui-evidence';
+import { lastEntryStopsTheTurn, pinnedProvesSent, promptBlockedSince, rowsSince, taskDetails, worktreeForm, worktreeLayer, worktreePanel } from './tui-evidence';
 
 test('starts a new detail block when a terminal redraw repeats the task ID', () => {
   const rows = [
@@ -89,6 +89,24 @@ test('takes the pinned prompt as proof when the earlier prompt was only the star
 test('does not take a pinned prompt cut short for a new message when the earlier one was the same prompt cut short', () => {
   expect(pinnedProvesSent(PINNED_LONG_PROMPT, 'Draft the notes.', LONG_PROMPT)).toBe(true);
   expect(pinnedProvesSent(PINNED_LONG_PROMPT, PINNED_LONG_PROMPT, LONG_PROMPT)).toBe(false);
+});
+
+const BLOCKED = [' ● UserPromptSubmit hook blocked', '', '   Keep the logs.', '   Turn stopped: prompt hook blocked the request.'];
+
+test('recognizes a fresh hook result even if the temporary user echo was never observed', () => {
+  expect(promptBlockedSince(WELCOME, [...WELCOME, ...BLOCKED, ''])).toBe(true);
+  expect(promptBlockedSince(WELCOME, [...WELCOME, ...BLOCKED.slice(0, -1)])).toBe(false);
+  expect(promptBlockedSince(WELCOME, [...WELCOME, ...BLOCKED.slice(2)])).toBe(false);
+  expect(promptBlockedSince(WELCOME, [...WELCOME, BLOCKED[0]!, BLOCKED[3]!])).toBe(false);
+  expect(promptBlockedSince(BLOCKED, BLOCKED.map((row) => row.padEnd(80)))).toBe(false);
+  expect(promptBlockedSince(BLOCKED, [...BLOCKED, ...BLOCKED])).toBe(true);
+  expect(promptBlockedSince([], [...BLOCKED, '', '  Kimi Code now starts in fullscreen by default.', ''])).toBe(true);
+});
+
+test('keeps a quoted hook result and an earlier refusal out of the current turn outcome', () => {
+  expect(promptBlockedSince(WELCOME, [...WELCOME, ' ❯ Quote the notice.', ...BLOCKED])).toBe(false);
+  expect(promptBlockedSince(WELCOME, [...WELCOME, ...BLOCKED, ' ❯ Answer this.', ' ● Still writing.'])).toBe(false);
+  expect(promptBlockedSince(BLOCKED, [...BLOCKED, ' ● A quote follows.', ...BLOCKED.slice(2)])).toBe(false);
 });
 
 test('takes a stopped turn as stopped when the one-time fullscreen notice lands after the stop notice', () => {

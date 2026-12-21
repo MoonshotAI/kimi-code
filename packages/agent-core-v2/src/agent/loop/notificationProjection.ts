@@ -40,9 +40,8 @@ export class AgentNotificationProjection {
     switch (event.type) {
       case 'message.appended': {
         if (event.source !== 'notify' && event.source !== 'remind') return;
-        const promptId = (event.message.attributes as { readonly promptId?: string } | undefined)?.promptId;
-        if (promptId === undefined) return;
-        const state = this.states.get(promptId);
+        if (event.promptId === undefined) return;
+        const state = this.states.get(event.promptId);
         if (state === undefined || state.materialized || state.dropped) return;
         state.materialized = true;
         state.onConsume?.();
