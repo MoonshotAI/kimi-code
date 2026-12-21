@@ -2886,6 +2886,7 @@ key = "${titleOAuthRef.key}"
         type: 'openai',
         baseUrl: 'https://api.example.test/v1',
         registry: 'registry-example-test',
+        displayName: 'Example',
       });
       expect(config.providerRegistries).toEqual({
         'registry-example-test': { url: 'https://registry.example.test/api.json' },
