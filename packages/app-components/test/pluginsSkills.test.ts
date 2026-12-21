@@ -171,6 +171,8 @@ beforeEach(() => {
     skills: [{ name: `${id}-skill`, description: 'Declared skill' }],
     mcpServers: [],
   }));
+  let globalNotesEnabled = true;
+  let globalNotesDeleted = false;
   apiMock.listSkillEntries.mockImplementation(async (query?: AppSkillEntriesQuery) => {
     if (query?.sources?.includes('custom')) {
       if (query.projectId === 'p-1') {
@@ -179,19 +181,23 @@ beforeEach(() => {
           skill({ name: 'docs-notes', description: 'Docs folder', scope: 'project', projectId: 'p-1', projectDir: '/work/docs-site', path: '/work/docs-site/.kimi-code/skills/docs-notes/SKILL.md' }),
         ];
       }
-      return [
-        skill({ name: 'global-notes', description: 'Global only', path: '/Users/me/.kimi-code/skills/global-notes/SKILL.md' }),
-      ];
+      return globalNotesDeleted
+        ? []
+        : [skill({ name: 'global-notes', description: 'Global only', path: '/Users/me/.kimi-code/skills/global-notes/SKILL.md', enabled: globalNotesEnabled })];
     }
     return [
       skill({ name: 'acme-helper', description: 'From Acme', source: 'plugin', toggleable: false, path: '/plugins/acme/skills/acme-helper/SKILL.md', plugin: { id: 'acme', name: 'Acme Tools' } }),
       skill({ name: 'write-goal', description: 'Builtin goal helper', source: 'builtin', toggleable: false }),
     ];
   });
-  apiMock.setSkillEntryEnabled.mockImplementation(async (path: string, enabled: boolean) =>
-    skill({ name: path.includes('project-notes') ? 'project-notes' : 'global-notes', path, enabled }),
-  );
-  apiMock.deleteSkillEntry.mockResolvedValue({ ok: true });
+  apiMock.setSkillEntryEnabled.mockImplementation(async (path: string, enabled: boolean) => {
+    if (path.includes('global-notes')) globalNotesEnabled = enabled;
+    return skill({ name: path.includes('project-notes') ? 'project-notes' : 'global-notes', path, enabled });
+  });
+  apiMock.deleteSkillEntry.mockImplementation(async (path: string) => {
+    if (path.includes('global-notes')) globalNotesDeleted = true;
+    return { ok: true as const };
+  });
   apiMock.listSkillFiles.mockImplementation(async (target: { path?: string; builtin?: string }) =>
     target.builtin !== undefined
       ? [{ path: 'SKILL.md', kind: 'file' }]
@@ -731,6 +737,45 @@ describe('PluginsView skills tab', () => {
     }
     await settle();
     expect(document.querySelector('.ui-tip__bubble')?.textContent).toBe('插件 Acme Tools 里有同名技能，当前生效的是插件版本');
+  });
+
+  it('clears the overridden state of a same-named extra skill after disabling the winning user skill', async () => {
+    const userPath = '/Users/me/.kimi-code/skills/deploy/SKILL.md';
+    const extraPath = '/Users/me/team-skills/deploy/SKILL.md';
+    let userEnabled = true;
+    apiMock.listSkillEntries.mockImplementation(async (query?: AppSkillEntriesQuery) => {
+      if (!query?.sources?.includes('custom')) return [];
+      return [
+        skill({ name: 'deploy', description: 'User deploy', path: userPath, enabled: userEnabled }),
+        skill({
+          name: 'deploy',
+          description: 'Extra deploy',
+          path: extraPath,
+          ...(userEnabled ? { overriddenBy: { source: 'custom' as const, scope: 'global' as const } } : {}),
+        }),
+      ];
+    });
+    apiMock.setSkillEntryEnabled.mockImplementation(async (path: string, enabled: boolean) => {
+      if (path === userPath) userEnabled = enabled;
+      return skill({ name: 'deploy', path, enabled });
+    });
+    await mountView();
+    await openSkillsTab();
+
+    const rowByDesc = (desc: string) =>
+      [...host.querySelectorAll<HTMLElement>('.ext-item')]
+        .find((item) => item.querySelector('.ext-item__desc')?.textContent?.trim() === desc)!;
+    expect(rowByDesc('Extra deploy').querySelector('.ext-status-badge--muted')?.textContent?.trim()).toBe('已被覆盖');
+    expect(rowByDesc('Extra deploy').querySelector<HTMLButtonElement>('[role="switch"]')!.disabled).toBe(true);
+
+    rowByDesc('User deploy').querySelector<HTMLButtonElement>('[role="switch"]')!.click();
+    await settle();
+
+    expect(apiMock.setSkillEntryEnabled).toHaveBeenCalledWith(userPath, false);
+    expect(rowByDesc('Extra deploy').querySelector('.ext-status-badge--muted')).toBeNull();
+    const extraToggle = rowByDesc('Extra deploy').querySelector<HTMLButtonElement>('[role="switch"]')!;
+    expect(extraToggle.disabled).toBe(false);
+    expect(extraToggle.getAttribute('aria-checked')).toBe('true');
   });
 
   it('hides project search for eight or fewer projects, echoes the selected project, and scopes fixed skills to it', async () => {

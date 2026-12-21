@@ -48,7 +48,20 @@ const activeFlows = new Map<string, ActiveFlow>();
 const controllers = new Map<string, AbortController>();
 const openedFlowIds = new Set<string>();
 const openedRuntimeFlowIds = new Map<string, string>();
-let refreshGeneration = 0;
+const scopeGenerations = new Map<string, number>();
+const statusTickets = new Map<string, number>();
+let refreshTicket = 0;
+
+function beginRefresh(scope: string): { generation: number; ticket: number } {
+  const generation = (scopeGenerations.get(scope) ?? 0) + 1;
+  scopeGenerations.set(scope, generation);
+  refreshTicket += 1;
+  return { generation, ticket: refreshTicket };
+}
+
+function isCurrentScope(scope: string, generation: number): boolean {
+  return scopeGenerations.get(scope) === generation;
+}
 
 function flowForRuntime(runtimeName: string): ActiveFlow | undefined {
   for (const flow of activeFlows.values()) {
@@ -113,9 +126,17 @@ function mergeAuthStatus(
   return inspected;
 }
 
-function applyAuthStatuses(statuses: readonly AppMcpAuthStatus[]): void {
-  for (const key of Object.keys(states)) states[key]!.discoveryError = undefined;
+function applyAuthStatuses(
+  statuses: readonly AppMcpAuthStatus[],
+  ticket: number,
+  clearDiscoveryErrors: boolean,
+): void {
+  if (clearDiscoveryErrors) {
+    for (const key of Object.keys(states)) states[key]!.discoveryError = undefined;
+  }
   for (const item of statuses) {
+    if ((statusTickets.get(item.name) ?? 0) >= ticket) continue;
+    statusTickets.set(item.name, ticket);
     const previous = states[item.name];
     const next: McpAuthorizationViewState = {
       ...previous,
@@ -162,15 +183,15 @@ async function inspectPluginAuthorization(pluginId: string): Promise<PluginAutho
 }
 
 async function refresh(pluginId?: string): Promise<void> {
-  const generation = ++refreshGeneration;
+  const scope = pluginId === undefined ? 'all' : `plugin:${pluginId}`;
+  const { generation, ticket } = beginRefresh(scope);
   try {
     const statuses = pluginId === undefined
       ? await getClientApi().getMcpAuthStatuses()
       : (await inspectPluginAuthorization(pluginId)).statuses;
-    if (generation !== refreshGeneration) return;
-    applyAuthStatuses(statuses);
+    applyAuthStatuses(statuses, ticket, isCurrentScope(scope, generation));
   } catch (error) {
-    if (generation === refreshGeneration) throw error;
+    if (isCurrentScope(scope, generation)) throw error;
   }
 }
 
@@ -185,7 +206,7 @@ interface ServerAuthTarget {
 
 async function refreshServers(targets: readonly ServerAuthTarget[]): Promise<void> {
   if (targets.length === 0) return;
-  const generation = ++refreshGeneration;
+  const { generation, ticket } = beginRefresh('servers');
   const api = getClientApi();
   const byCwd = new Map<string | undefined, ServerAuthTarget[]>();
   for (const target of targets) {
@@ -219,8 +240,7 @@ async function refreshServers(targets: readonly ServerAuthTarget[]): Promise<voi
       }
     }),
   );
-  if (generation !== refreshGeneration) return;
-  applyAuthStatuses(merged);
+  applyAuthStatuses(merged, ticket, isCurrentScope('servers', generation));
 }
 
 type AuthorizationPopup = Window | null | undefined;
@@ -568,7 +588,8 @@ export function useMcpAuthorization() {
 }
 
 export function __resetMcpAuthorizationForTests(): void {
-  refreshGeneration += 1;
+  scopeGenerations.clear();
+  statusTickets.clear();
   for (const controller of controllers.values()) controller.abort();
   operations.clear();
   activeFlows.clear();

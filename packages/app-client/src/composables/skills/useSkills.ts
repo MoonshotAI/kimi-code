@@ -23,6 +23,8 @@ export function useSkills(options?: { locale?: MaybeRefOrGetter<string> }) {
   const { entries, busy, rowErrors } = list;
 
   const visibleEntries = useEnabledPluginEntries(entries);
+  let loadedProjectId: string | null = null;
+  let hasLoaded = false;
 
   const groups = computed(() => {
     const managedPluginIds = new Set(
@@ -41,20 +43,26 @@ export function useSkills(options?: { locale?: MaybeRefOrGetter<string> }) {
   });
 
   async function refresh(projectId: string | null): Promise<void> {
-    await list.runRefresh(async () => {
-      const api = getClientApi();
-      const customQuery: AppSkillEntriesQuery = projectId === null
-        ? { sources: ['custom'], scopes: ['global'] }
-        : { sources: ['custom'], scopes: ['project'], projectId };
-      const [custom, fixed] = await Promise.all([
-        api.listSkillEntries(customQuery),
-        api.listSkillEntries({
-          sources: ['plugin', 'builtin'],
-          ...(projectId === null ? {} : { projectId }),
-        }),
-      ]);
-      return [...custom, ...fixed.filter((entry) => !custom.some((existing) => sameSkill(existing, entry)))];
-    });
+    await list.runRefresh(
+      async () => {
+        const api = getClientApi();
+        const customQuery: AppSkillEntriesQuery = projectId === null
+          ? { sources: ['custom'], scopes: ['global'] }
+          : { sources: ['custom'], scopes: ['project'], projectId };
+        const [custom, fixed] = await Promise.all([
+          api.listSkillEntries(customQuery),
+          api.listSkillEntries({
+            sources: ['plugin', 'builtin'],
+            ...(projectId === null ? {} : { projectId }),
+          }),
+        ]);
+        return [...custom, ...fixed.filter((entry) => !custom.some((existing) => sameSkill(existing, entry)))];
+      },
+      () => {
+        loadedProjectId = projectId;
+        hasLoaded = true;
+      },
+    );
   }
 
   async function setEnabled(entry: AppSkillEntry, enabled: boolean): Promise<boolean> {
@@ -67,6 +75,7 @@ export function useSkills(options?: { locale?: MaybeRefOrGetter<string> }) {
       entries.value = entries.value.map((item) =>
         item.path === path && sameSkill(item, entry) ? { ...item, name: updated.name, description: updated.description, enabled: updated.enabled } : item,
       );
+      if (hasLoaded) await refresh(loadedProjectId);
       return true;
     } catch (err) {
       rowErrors[path] = extensionListErrorMessage(err);
@@ -84,6 +93,7 @@ export function useSkills(options?: { locale?: MaybeRefOrGetter<string> }) {
     try {
       await getClientApi().deleteSkillEntry(path);
       entries.value = entries.value.filter((item) => item.path !== path);
+      if (hasLoaded) await refresh(loadedProjectId);
       return true;
     } catch (err) {
       rowErrors[path] = extensionListErrorMessage(err);

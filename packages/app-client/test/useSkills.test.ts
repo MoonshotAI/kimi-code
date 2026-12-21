@@ -116,9 +116,16 @@ describe('useSkills', () => {
   });
 
   it('toggles a custom skill by path and updates the entry in place', async () => {
-    apiMock.setSkillEntryEnabled.mockResolvedValue(
-      skillEntry({ name: 'notes', path: '/skills/notes/SKILL.md', enabled: false }),
+    let enabled = true;
+    apiMock.listSkillEntries.mockImplementation(async (query?: AppSkillEntriesQuery) =>
+      query?.sources?.includes('custom')
+        ? [skillEntry({ name: 'notes', path: '/skills/notes/SKILL.md', scope: query.scopes?.[0] ?? 'global', enabled })]
+        : [],
     );
+    apiMock.setSkillEntryEnabled.mockImplementation(async (path: string, next: boolean) => {
+      enabled = next;
+      return skillEntry({ name: 'notes', path, enabled: next });
+    });
     const skills = useSkills();
     await skills.refresh(null);
 

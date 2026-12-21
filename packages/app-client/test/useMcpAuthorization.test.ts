@@ -547,6 +547,62 @@ describe('useMcpAuthorization', () => {
     expect(auth.states[target.runtimeName]?.status).toBe('oauth-authorized');
   });
 
+  it('applies inspected statuses for every plugin when plugin refreshes run concurrently', async () => {
+    apiMock.getPluginInfo.mockImplementation(async (pluginId: string) => ({
+      skills: [],
+      mcpServers: [{
+        name: 'mcp',
+        runtimeName: `plugin-${pluginId}:mcp`,
+        enabled: true,
+        transport: 'http',
+      }],
+    }));
+    const vercelInspect = deferred<unknown>();
+    apiMock.inspectMcpAuthStatuses.mockImplementation(async (locators: { pluginId: string }[]) => {
+      const pluginId = locators[0]!.pluginId;
+      if (pluginId === 'vercel') return vercelInspect.promise;
+      return [{ name: `plugin-${pluginId}:mcp`, authStatus: 'oauth-required' }];
+    });
+    const auth = useMcpAuthorization();
+
+    const vercelRefresh = auth.refresh('vercel');
+    const supabaseRefresh = auth.refresh('supabase');
+    await supabaseRefresh;
+    vercelInspect.resolve([{ name: 'plugin-vercel:mcp', authStatus: 'oauth-required' }]);
+    await vercelRefresh;
+
+    expect(auth.states['plugin-vercel:mcp']?.status).toBe('oauth-required');
+    expect(auth.states['plugin-supabase:mcp']?.status).toBe('oauth-required');
+  });
+
+  it('keeps plugin refresh results when a custom-server refresh runs concurrently', async () => {
+    apiMock.getPluginInfo.mockResolvedValue({
+      skills: [],
+      mcpServers: [{ name: 'mcp', runtimeName: 'plugin-vercel:mcp', enabled: true, transport: 'http' }],
+    });
+    const pluginInspect = deferred<unknown>();
+    apiMock.inspectMcpAuthStatuses.mockImplementation(async (locators: { source: string }[]) =>
+      locators[0]?.source === 'plugin'
+        ? pluginInspect.promise
+        : [{ name: 'linear', authStatus: 'oauth-required' }],
+    );
+    const auth = useMcpAuthorization();
+
+    const pluginRefresh = auth.refresh('vercel');
+    const serversRefresh = auth.refreshServers([{
+      name: 'linear',
+      stateKey: 'global:linear',
+      transport: 'http',
+      enabled: true,
+    }]);
+    await serversRefresh;
+    pluginInspect.resolve([{ name: 'plugin-vercel:mcp', authStatus: 'oauth-required' }]);
+    await pluginRefresh;
+
+    expect(auth.states['plugin-vercel:mcp']?.status).toBe('oauth-required');
+    expect(auth.states['global:linear']?.status).toBe('oauth-required');
+  });
+
   it('refreshes plugin details with targeted required and authorized states without starting authorization', async () => {
     apiMock.getPluginInfo.mockResolvedValue({
       skills: [],
