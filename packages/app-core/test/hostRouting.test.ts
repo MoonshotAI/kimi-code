@@ -58,7 +58,6 @@ function client(workspaces: AppWorkspace[], overrides: Record<string, unknown> =
       listMcpEntries: vi.fn(async () => []),
       readMcpEntry: vi.fn(async () => ({})),
       parseMcpEntries: vi.fn(async () => ({ servers: [], errors: [] })),
-      testMcpEntry: vi.fn(async () => ({ status: 'connected', message: '' })),
       saveMcpEntries: vi.fn(async () => []),
       setMcpEntryEnabled: vi.fn(async () => ({})),
       deleteMcpEntry: vi.fn(async () => ({ ok: true as const })),
@@ -159,7 +158,6 @@ describe('HostRouter', () => {
     await api.listMcpEntries({ sources: ['custom'], scopes: ['global'] });
     await api.readMcpEntry({ scope: 'global' }, 'pg');
     await api.parseMcpEntries('{}');
-    await api.testMcpEntry({ name: 'pg', entry: { command: 'npx' } });
     await api.saveMcpEntries({ scope: 'global' }, 'create', [{ name: 'pg', entry: { command: 'npx' } }]);
     await api.setMcpEntryEnabled({ scope: 'global' }, 'pg', false);
     await api.deleteMcpEntry({ scope: 'global' }, 'pg');
@@ -171,7 +169,7 @@ describe('HostRouter', () => {
     await api.putHost('dev', { host: 'dev' });
     await api.testHost({ host: 'dev' });
 
-    for (const method of ['listModels', 'readHostFileContent', 'uploadFile', 'getPluginInfo', 'listSkillEntries', 'setSkillEntryEnabled', 'deleteSkillEntry', 'listMcpEntries', 'readMcpEntry', 'parseMcpEntries', 'testMcpEntry', 'saveMcpEntries', 'setMcpEntryEnabled', 'deleteMcpEntry', 'listCapabilities', 'getAuth', 'getUserInfo', 'getUsage', 'setConfig', 'putHost', 'testHost'] as const) {
+    for (const method of ['listModels', 'readHostFileContent', 'uploadFile', 'getPluginInfo', 'listSkillEntries', 'setSkillEntryEnabled', 'deleteSkillEntry', 'listMcpEntries', 'readMcpEntry', 'parseMcpEntries', 'saveMcpEntries', 'setMcpEntryEnabled', 'deleteMcpEntry', 'listCapabilities', 'getAuth', 'getUserInfo', 'getUsage', 'setConfig', 'putHost', 'testHost'] as const) {
       expect(local.api[method]).toHaveBeenCalledTimes(1);
       expect(remote.api[method]).not.toHaveBeenCalled();
     }

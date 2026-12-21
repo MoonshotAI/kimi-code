@@ -99,7 +99,6 @@ const ROUTES = {
   listMcpEntries: 'local',
   readMcpEntry: 'local',
   parseMcpEntries: 'local',
-  testMcpEntry: 'local',
   saveMcpEntries: 'local',
   setMcpEntryEnabled: 'local',
   deleteMcpEntry: 'local',

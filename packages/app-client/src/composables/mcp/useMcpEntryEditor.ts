@@ -18,7 +18,7 @@ export interface McpEditorSubmitError {
 
 export interface McpEditorFailure {
   readonly detail: string;
-  readonly reason: 'invalid_config' | 'network_or_timeout' | 'other';
+  readonly reason: 'invalid_config' | 'other';
   readonly transport?: string;
   readonly error?: unknown;
 }
@@ -218,26 +218,9 @@ export function useMcpEntryEditor(options: {
       const currentEntry = toValue(options.entry);
       const mode: 'create' | 'update' = currentEntry !== null ? 'update' : 'create';
       const target = currentEntry === null ? { scope: 'global' as const } : mcpTargetOf(currentEntry);
-      const projectId = target.scope === 'project' ? target.projectId : undefined;
       const servers = result.servers.map((server) => ({ name: server.name, entry: server.entry }));
       const transport = result.servers[0]?.transport;
       pendingTransport = transport;
-      const api = getClientApi();
-      for (const server of servers) {
-        const { enabled: _enabled, ...probeEntry } = server.entry;
-        const tested = await api.testMcpEntry(
-          {
-            name: server.name,
-            entry: probeEntry,
-            ...(projectId === undefined ? {} : { projectId }),
-          },
-          { signal: controller.signal },
-        );
-        if (controller.signal.aborted) return false;
-        if (tested.status === 'failed') {
-          return fail(`${server.name}: ${tested.message}`, { reason: 'network_or_timeout', transport });
-        }
-      }
 
       return await saveNow({ target, servers }, mode, false, controller, transport);
     } catch (error) {

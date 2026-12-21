@@ -66,7 +66,6 @@ const apiMock = {
   listMcpEntries: vi.fn(),
   readMcpEntry: vi.fn(),
   parseMcpEntries: vi.fn(),
-  testMcpEntry: vi.fn(),
   saveMcpEntries: vi.fn(),
   setMcpEntryEnabled: vi.fn(),
   deleteMcpEntry: vi.fn(),
@@ -284,7 +283,6 @@ beforeEach(() => {
     const servers = Object.entries(parsed.mcpServers).map(([name, value]) => ({ name, transport: 'stdio' as const, entry: value }));
     return { servers, errors: [] };
   });
-  apiMock.testMcpEntry.mockResolvedValue({ status: 'connected', message: 'ok', toolCount: 2 });
   apiMock.saveMcpEntries.mockResolvedValue([entry({ name: 'pg' })]);
 
   host = document.createElement('div');
@@ -577,9 +575,8 @@ describe('PluginsView MCP tab', () => {
     expect(group('plugin')?.textContent).toContain('supabase');
   });
 
-  it('validates JSON on save, rejects type sse, and saves after a needs-auth test passes', async () => {
+  it('validates JSON on save, rejects type sse, and saves without probing the connection', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    apiMock.testMcpEntry.mockResolvedValue({ status: 'needs-auth', message: 'OAuth required' });
     await mountView();
     await openMcpTab();
 
@@ -595,7 +592,7 @@ describe('PluginsView MCP tab', () => {
     await settle();
     expect(dialog()!.textContent).toContain(invalidConfigMessage);
     expect(dialogButton('保存').disabled).toBe(true);
-    expect(apiMock.testMcpEntry).not.toHaveBeenCalled();
+    expect(apiMock.saveMcpEntries).not.toHaveBeenCalled();
 
     await typeJson('{"mcpServers":{"legacy":{"type":"sse","url":"https://example.com/sse"}}}');
     expect(dialog()!.textContent).not.toContain(invalidConfigMessage);
@@ -613,10 +610,6 @@ describe('PluginsView MCP tab', () => {
     await vi.advanceTimersByTimeAsync(10);
     await settle();
 
-    expect(apiMock.testMcpEntry).toHaveBeenCalledWith(
-      { name: 'docs', entry: { command: 'npx', args: ['-y', '@example/docs'] } },
-      expect.objectContaining({ signal: expect.any(AbortSignal) }),
-    );
     expect(apiMock.saveMcpEntries).toHaveBeenCalledWith(
       { scope: 'global' },
       'create',
@@ -629,9 +622,8 @@ describe('PluginsView MCP tab', () => {
     expect(fakes.track).toHaveBeenCalledWith('plugin_manage_custom_add_finished', { object_type: 'mcp', source_type: 'stdio', outcome: 'ok' });
   });
 
-  it('keeps the dialog open and does not save when the connection test fails', async () => {
+  it('saves an unreachable server directly without a connection test', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    apiMock.testMcpEntry.mockResolvedValue({ status: 'failed', message: 'connect ECONNREFUSED 127.0.0.1:9999' });
     await mountView();
     await openMcpTab();
     await openAddMcpDialog();
@@ -642,23 +634,22 @@ describe('PluginsView MCP tab', () => {
     await vi.advanceTimersByTimeAsync(10);
     await settle();
 
-    expect(dialog()).not.toBeNull();
-    expect(dialog()!.textContent).toContain('connect ECONNREFUSED');
-    expect(dialog()!.textContent).toContain('复制错误详情');
-    expect(apiMock.saveMcpEntries).not.toHaveBeenCalled();
+    expect(apiMock.saveMcpEntries).toHaveBeenCalledWith(
+      { scope: 'global' },
+      'create',
+      [{ name: 'down', entry: { url: 'http://127.0.0.1:9999/mcp' } }],
+      undefined,
+    );
+    expect(dialog()).toBeNull();
+    expect(fakes.toast).toHaveBeenCalledWith(expect.objectContaining({ variant: 'success', title: '已保存' }));
   });
 
-  it('aborts an in-flight test when cancelling and never saves', async () => {
+  it('closes without reporting success when cancelled while saving', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    let aborted = false;
-    apiMock.testMcpEntry.mockImplementation((_input: unknown, options?: { signal?: AbortSignal }) =>
-      new Promise((_resolve, reject) => {
-        options?.signal?.addEventListener('abort', () => {
-          aborted = true;
-          reject(new DOMException('Aborted', 'AbortError'));
-        });
-      }),
-    );
+    let finishSave!: () => void;
+    apiMock.saveMcpEntries.mockImplementationOnce(() => new Promise((resolve) => {
+      finishSave = () => resolve([]);
+    }));
     await mountView();
     await openMcpTab();
     await openAddMcpDialog();
@@ -673,10 +664,12 @@ describe('PluginsView MCP tab', () => {
 
     dialogButton('取消').click();
     await settle();
-
-    expect(aborted).toBe(true);
     expect(dialog()).toBeNull();
-    expect(apiMock.saveMcpEntries).not.toHaveBeenCalled();
+
+    finishSave();
+    await settle();
+    expect(fakes.toast).not.toHaveBeenCalledWith(expect.objectContaining({ title: '已保存' }));
+    expect(fakes.track).not.toHaveBeenCalledWith('plugin_manage_custom_add_finished', expect.objectContaining({ outcome: 'ok' }));
   });
 
   it('asks to overwrite on a same-name global conflict and keeps the input when cancelled', async () => {
@@ -710,7 +703,6 @@ describe('PluginsView MCP tab', () => {
     const confirm = () => [...document.body.querySelectorAll<HTMLElement>('[role="dialog"]')]
       .find((item) => item.textContent?.includes('覆盖同名 MCP 服务器'));
     expect(confirm()?.textContent).toContain('pg');
-    expect(apiMock.testMcpEntry).toHaveBeenCalledTimes(1);
 
     [...confirm()!.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent?.trim() === '取消')!.click();
     await settle();
@@ -766,10 +758,6 @@ describe('PluginsView MCP tab', () => {
     await vi.advanceTimersByTimeAsync(10);
     await settle();
 
-    expect(apiMock.testMcpEntry).toHaveBeenCalledWith(
-      expect.objectContaining({ name: 'proj-pg', projectId: 'p-1' }),
-      expect.anything(),
-    );
     expect(apiMock.saveMcpEntries).toHaveBeenCalledWith(
       { scope: 'project', projectId: 'p-1' },
       'update',
@@ -779,7 +767,7 @@ describe('PluginsView MCP tab', () => {
     expect(dialog()).toBeNull();
   });
 
-  it('probes a disabled server without its enabled flag while keeping it disabled on save', async () => {
+  it('keeps a disabled server disabled on save', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     apiMock.listMcpEntries.mockImplementation(async (query?: AppMcpEntriesQuery) =>
       query?.sources?.includes('custom') ? [entry({ name: 'pg', enabled: false })] : [],
@@ -800,8 +788,6 @@ describe('PluginsView MCP tab', () => {
     await vi.advanceTimersByTimeAsync(20);
     await settle();
 
-    const testedEntry = apiMock.testMcpEntry.mock.calls[0]?.[0]?.entry as Record<string, unknown>;
-    expect(testedEntry.enabled).not.toBe(false);
     expect(apiMock.saveMcpEntries).toHaveBeenCalledWith(
       { scope: 'global' },
       'update',
@@ -810,7 +796,7 @@ describe('PluginsView MCP tab', () => {
     );
   });
 
-  it('does not test or save when cancelled while save-time validation is still running', async () => {
+  it('does not save when cancelled while save-time validation is still running', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     let finishParse!: (value: unknown) => void;
     await mountView();
@@ -831,7 +817,6 @@ describe('PluginsView MCP tab', () => {
     await vi.advanceTimersByTimeAsync(50);
     await settle();
 
-    expect(apiMock.testMcpEntry).not.toHaveBeenCalled();
     expect(apiMock.saveMcpEntries).not.toHaveBeenCalled();
   });
 

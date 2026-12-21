@@ -171,7 +171,6 @@ export default {
     overwriteConfirmAction: 'Overwrite',
     overridden: 'Overridden',
     overriddenByManaged: 'Your organization defines an MCP server with the same name. The managed version is active',
-    testFailed: 'Connection test failed. Nothing was saved',
     copyErrorDetails: 'Copy error details',
     copied: 'Copied',
     saved: 'Saved',

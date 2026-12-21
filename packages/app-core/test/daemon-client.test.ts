@@ -965,7 +965,6 @@ describe('DaemonKimiWebApi MCP entries', () => {
     const request = vi.fn()
       .mockResolvedValueOnce(envelope({ name: 'pg', scope: 'project', config_path: '/repo/.mcp.json', entry: config }))
       .mockResolvedValueOnce(envelope({ servers: [{ name: 'pg', transport: 'stdio', entry: config }], errors: [{ server: 'pg', code: 'unsupported-type', field: 'type', message: 'no sse' }] }))
-      .mockResolvedValueOnce(envelope({ status: 'needs-auth', message: 'OAuth required', tool_count: 3 }))
       .mockResolvedValueOnce(envelope({ servers: [wireEntry] }))
       .mockResolvedValueOnce(envelope({ ...wireEntry, enabled: false }))
       .mockResolvedValueOnce(envelope({ servers: [wireEntry] }));
@@ -973,11 +972,9 @@ describe('DaemonKimiWebApi MCP entries', () => {
     const firstTrace = tracedRequests.length;
     const api = createApi();
     const target = { scope: 'project' as const, projectId: 'p-1' };
-    const controller = new AbortController();
 
     const content = await api.readMcpEntry(target, 'pg');
     const parsed = await api.parseMcpEntries('{"mcpServers":{}}');
-    const tested = await api.testMcpEntry({ name: 'pg', entry: config, projectId: 'p-1' }, { signal: controller.signal });
     const saved = await api.saveMcpEntries(target, 'update', [{ name: 'pg', entry: config }]);
     const toggled = await api.setMcpEntryEnabled(target, 'pg', false);
     await api.saveMcpEntries({ scope: 'global' }, 'create', [{ name: 'pg', entry: config }], { overwrite: true });
@@ -986,30 +983,15 @@ describe('DaemonKimiWebApi MCP entries', () => {
     expect(calls).toEqual([
       { url: 'http://daemon.test/api/v1/mcp/entries:read', body: { target: { scope: 'project', project_id: 'p-1' }, name: 'pg' } },
       { url: 'http://daemon.test/api/v1/mcp/entries:parse', body: { text: '{"mcpServers":{}}' } },
-      { url: 'http://daemon.test/api/v1/mcp/entries:test', body: { name: 'pg', entry: config, project_id: 'p-1' } },
       { url: 'http://daemon.test/api/v1/mcp/entries:save', body: { target: { scope: 'project', project_id: 'p-1' }, mode: 'update', servers: [{ name: 'pg', entry: config }] } },
       { url: 'http://daemon.test/api/v1/mcp/entries:set-enabled', body: { target: { scope: 'project', project_id: 'p-1' }, name: 'pg', enabled: false } },
       { url: 'http://daemon.test/api/v1/mcp/entries:save', body: { target: { scope: 'global' }, mode: 'create', servers: [{ name: 'pg', entry: config }], overwrite: true } },
     ]);
     expect(content).toEqual({ name: 'pg', scope: 'project', configPath: '/repo/.mcp.json', entry: config });
     expect(parsed.errors[0]?.code).toBe('unsupported-type');
-    expect(tested).toEqual({ status: 'needs-auth', message: 'OAuth required', toolCount: 3 });
     expect(saved[0]?.configPath).toBe('/repo/.mcp.json');
     expect(toggled.enabled).toBe(false);
-    expect(tracedRequests.slice(firstTrace, firstTrace + 4).map((item) => item.body)).toEqual([undefined, undefined, undefined, undefined]);
-  });
-
-  it('gives connection tests a timeout budget that covers slow startupTimeoutMs', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new DOMException('signal timed out', 'TimeoutError')));
-    const api = createApi();
-
-    const slow = await api.testMcpEntry({ name: 'slow', entry: { command: 'npx', startupTimeoutMs: 180_000 } })
-      .catch((error: unknown) => error);
-    const standard = await api.testMcpEntry({ name: 'standard', entry: { command: 'npx' } })
-      .catch((error: unknown) => error);
-
-    expect(slow).toMatchObject({ timeoutMs: 195_000 });
-    expect(standard).toMatchObject({ timeoutMs: 120_000 });
+    expect(tracedRequests.slice(firstTrace, firstTrace + 3).map((item) => item.body)).toEqual([undefined, undefined, undefined]);
   });
 });
 

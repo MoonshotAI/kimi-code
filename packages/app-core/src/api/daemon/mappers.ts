@@ -13,7 +13,6 @@ import type {
   AppMcpEditTarget,
   AppMcpEntry,
   AppMcpEntryContent,
-  AppMcpEntryTestResult,
   AppMcpParseResult,
   AppMcpServerLocator,
   AppModel,
@@ -70,7 +69,6 @@ import type {
   WireMcpEditTarget,
   WireMcpEntry,
   WireMcpEntryContent,
-  WireMcpEntryTestResult,
   WireMcpParseResult,
   WireMcpServerLocator,
   WirePluginCapabilities,
@@ -974,14 +972,6 @@ export function toAppMcpParseResult(wire: WireMcpParseResult): AppMcpParseResult
       ...(error.field === undefined ? {} : { field: error.field }),
       message: error.message,
     })),
-  };
-}
-
-export function toAppMcpEntryTestResult(wire: WireMcpEntryTestResult): AppMcpEntryTestResult {
-  return {
-    status: wire.status,
-    message: wire.message,
-    ...(wire.tool_count === undefined ? {} : { toolCount: wire.tool_count }),
   };
 }
 

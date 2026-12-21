@@ -171,7 +171,6 @@ export default {
     overwriteConfirmAction: '覆盖',
     overridden: '已被覆盖',
     overriddenByManaged: '企业策略里有同名 MCP，当前生效的是企业版本',
-    testFailed: '连接测试未通过，配置未保存',
     copyErrorDetails: '复制错误详情',
     copied: '已复制',
     saved: '已保存',
