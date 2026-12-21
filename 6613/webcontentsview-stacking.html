@@ -959,9 +959,9 @@
         summary: '全仓库只有 WindowViewStack 能操作主窗口 win.contentView.children。四个固定槽位写死不变式，并用最长递增子序列（LIS）计算最小移动步数：顺序已匹配时 0 次原生调用，切换遮挡只挪动 hostView 1 个视图。',
         steps: [
           {
-            label: '模式一（平时浏览）：写死 host < pages < control < overlay',
+            label: '模式一（平时浏览 · Bug A 解决后）：写死 host < pages < control < overlay',
             detail: '不管网页何时从 backgroundWindow 归还、控屏蒙层何时创建，顺序永远唯一确定，control 绝无可能越过 overlay。',
-            badge: '重构后（平时状态）· 固定槽位：hostView → pages → control → overlay',
+            badge: '重构后（平时状态 · Bug A 解决后）· hostView → pages → control → overlay',
             codeLoc: 'window-view-stack.ts',
             code: `desiredOrder(): View[] {\n  return this.occluded\n    ? [...this.pages, ...control, ...host, ...overlay]\n    : [...host, ...this.pages, ...control, ...overlay];\n}`,
             mainStack: ['host', 'page', 'control', 'overlay'],
@@ -969,6 +969,7 @@
             hole: true,
             modal: false,
             submenu: false,
+            tooltip: false,
             conflict: [],
             thrash: false,
             flags: {
@@ -979,23 +980,55 @@
             }
           },
           {
-            label: '模式二（弹窗 / 菜单 / 子菜单 / Tooltip 激活）：写死 pages < control < host < overlay',
-            detail: '只需 stack.setOccluded(true)，LIS 算法仅移动 hostView 1 次；非模态菜单与 Tooltip 开启 preserveFocus 不抢网页输入焦点，原生 overlayView 依然稳坐最顶层！',
-            badge: '重构后（菜单/子菜单/Tooltip/弹窗激活）· pages → control → hostView → overlay',
-            codeLoc: 'window-view-stack.ts + browserHostOcclusion.ts',
-            code: `stack.setControlView(controlView, page.contents);\nstack.setOverlayView(overlayView); // 永远最顶层，0 拆装\nstack.setOccluded(occluded);       // LIS 仅移动 hostView 1 次（浮层 preserveFocus）`,
+            label: '模式二（跨栏菜单 / 二级子菜单 / 弹窗激活 · Bug B 解决后）：pages < control < host < overlay',
+            stepKicker: '新架构 · 弹窗 / 应用内菜单 / 二级子菜单抬升模式（Bug B 解决后）',
+            stepTitle: 'inAppMenuOpen 自动抬升 hostView：跨栏二级子菜单完整浮在网页上方，透明洞继续露出底下网页',
+            stepSeverity: 'Bug B 已解决',
+            stepSeverityTone: 'success',
+            detail: '只需 stack.setOccluded(true)，LIS 算法仅移动 hostView 1 次升至 children[2]；跨栏二级子菜单完整浮在网页上方且可正常点击，原生 overlayView 依然稳坐最顶层！',
+            badge: '重构后（菜单/子菜单激活 · Bug B 解决后）· pages → control → hostView → overlay',
+            codeLoc: 'menuStack.ts + window-view-stack.ts',
+            code: `stack.setControlView(controlView, page.contents);\nstack.setOverlayView(overlayView); // 永远最顶层，0 拆装\nstack.setOccluded(occluded);       // LIS 仅移动 hostView 1 次`,
             mainStack: ['page', 'control', 'host', 'overlay'],
             nursery: [],
             hole: true,
-            modal: true,
-            submenu: false,
+            modal: false,
+            submenu: true,
+            submenuConflict: false,
+            tooltip: false,
             conflict: [],
             thrash: false,
             flags: {
               '全局 WeakSet 补丁': '已彻底删除',
               '切换遮挡原生调用': '仅移动 hostView 1 次',
-              '覆盖浮层类型': '模态框 + 多级菜单 + Tooltip/悬停卡',
+              '跨栏二级子菜单': '完整浮于网页上方可点击',
               '架构越权守卫': '静态测试禁止外部改 children'
+            }
+          },
+          {
+            label: '模式三（跨栏 Tooltip / 悬停卡片保焦点抬升 · Bug C 解决后）：preserveFocus 不抢网页焦点',
+            stepKicker: '新架构 · 独立 tooltipStack + preserveFocus 保焦点抬升（Bug C 解决后）',
+            stepTitle: 'inAppTooltipOpen 保焦点抬升 hostView：输入框「Image: Google」预览卡完整跨越分栏线浮在网页之上',
+            stepSeverity: 'Bug C 已解决',
+            stepSeverityTone: 'success',
+            detail: '看左下角深色 #mention-tip 预览卡：随 hostView 升至 children[2] 后完整跨越分栏线浮在绿色网页上方，右半截不再被切掉；同时 anyMenuOpen 保持 false 不触发自抑制，preserveFocus: true 保证右侧网页输入框焦点零丢失、仿真手柄零闪烁。',
+            badge: '重构后（跨栏 Tooltip 激活 · Bug C 解决后）· 预览卡完整浮于网页上方且保留网页焦点',
+            codeLoc: 'tooltipStack.ts + browser-view.ts + main-window.ts',
+            code: `// 1. 独立 tooltipStack：不触发 anyMenuOpen 自抑制\nreleaseTooltipSurface = registerTooltipSurface();\n// 2. preserveFocus: true：只抬升 hostView 至 children[2]，不抢夺/不重置网页输入焦点\nbrowserSetOccluded(browserId, true, /* preserveFocus */ true);`,
+            mainStack: ['page', 'control', 'host', 'overlay'],
+            nursery: [],
+            hole: true,
+            modal: false,
+            submenu: false,
+            tooltip: true,
+            tooltipConflict: false,
+            conflict: [],
+            thrash: false,
+            flags: {
+              '跨栏 Tooltip 画面': '完整浮在网页上方（无截断）',
+              'anyMenuOpen 自抑制': 'false（独立 tooltipStack）',
+              '右侧网页输入焦点': '零打断（preserveFocus: true）',
+              '窗口切出再切回': '仍保留网页焦点'
             }
           }
         ]
@@ -1129,8 +1162,8 @@
         hostTooltip.style.borderColor = 'var(--error)';
         hostTooltip.style.boxShadow = '0 0 0 2px var(--error), 0 10px 22px rgba(220,38,38,0.28)';
       } else {
-        hostTooltip.style.borderColor = '#2563eb';
-        hostTooltip.style.boxShadow = '0 12px 24px rgba(15,23,42,0.34)';
+        hostTooltip.style.borderColor = 'var(--success)';
+        hostTooltip.style.boxShadow = '0 0 0 2px var(--success), 0 12px 26px rgba(5,150,105,0.28)';
       }
 
       const nurseryCap = document.getElementById('nursery-caption');
