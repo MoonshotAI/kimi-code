@@ -53,6 +53,7 @@ import {
 	rootOf,
 	type ScrollHooks,
 	ScrollView,
+	scrollToSymbol,
 	type UserSelect,
 } from "./element.ts";
 import { contentFrame, intersect, intrinsicWidth, layoutDocument, naturalHeight, screenRect } from "./layout.ts";
@@ -188,6 +189,10 @@ class LegacyScrollElement extends ScrollView {
 	}
 
 	override set scrollTop(scrollTop: number) {
+		this.state.scrollTo(scrollTop);
+	}
+
+	override [scrollToSymbol](_scrollLeft: number, scrollTop: number): void {
 		this.state.scrollTo(scrollTop);
 	}
 }

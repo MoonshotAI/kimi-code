@@ -10,7 +10,7 @@ import {
 	type ListenerOptions,
 	type Listeners,
 	removeListener,
-	type TuiEvent,
+	TuiEvent,
 	TuiFocusEvent,
 } from "./events.ts";
 
@@ -1186,6 +1186,12 @@ export class Box extends Element {
 }
 
 export const scrollMetricsSymbol = Symbol("pi-tui.dom.scrollMetrics");
+export const scrollToSymbol = Symbol("pi-tui.dom.scrollTo");
+
+export interface ScrollViewEventMap<TSelf = ScrollView> extends ElementEventMap<TSelf> {
+	/** Sent after scrollTop or scrollLeft changes. Does not bubble. */
+	scroll: TuiEvent<TSelf, TSelf>;
+}
 
 export interface ScrollMetrics {
 	/** The width of the content, padding and border included, as of the last layout. */
@@ -1263,6 +1269,65 @@ export class ScrollView extends Box {
 	};
 	private currentScrollLeft = 0;
 	private currentScrollTop = 0;
+	private emittedScrollLeft = 0;
+	private emittedScrollTop = 0;
+	private stick = false;
+	private followingBottom = false;
+	private hasLaidOut = false;
+	private pendingScrollToBottom = false;
+	private pendingExplicitTop = false;
+
+	/**
+	 * When true, initial layout and subsequent content or viewport growth keep the view pinned to maxScrollTop.
+	 * Scrolling upward pauses bottom-following while leaving stickToBottom true; scrolling back to the bottom or calling
+	 * scrollToBottom() resumes bottom-following.
+	 */
+	get stickToBottom(): boolean {
+		return this.stick;
+	}
+
+	set stickToBottom(stick: boolean) {
+		if (stick === this.stick) return;
+		this.stick = stick;
+		this.followingBottom = stick;
+		if (!stick) {
+			this.pendingScrollToBottom = false;
+			return;
+		}
+		this.pendingExplicitTop = false;
+		if (this.hasLaidOut && !this[layoutSymbol].dirty) {
+			const maxTop = this.maxScrollTop();
+			if (this.currentScrollTop !== maxTop) {
+				this.currentScrollTop = maxTop;
+				invalidateLayout(this)?.requestRender();
+				this.emitScrollIfChanged(this.currentScrollLeft, maxTop);
+				return;
+			}
+		}
+		invalidateLayout(this)?.requestRender();
+	}
+
+	get isAtBottom(): boolean {
+		return this.scrollTop >= Math.max(0, this.scrollHeight - this.clientHeight);
+	}
+
+	scrollToBottom(): void {
+		if (this.stick) this.followingBottom = true;
+		this.pendingExplicitTop = false;
+		if (!this.hasLaidOut || this[layoutSymbol].dirty) {
+			this.pendingScrollToBottom = true;
+			invalidateLayout(this)?.requestRender();
+			return;
+		}
+		const maxTop = this.maxScrollTop();
+		if (this.currentScrollTop !== maxTop) {
+			this.currentScrollTop = maxTop;
+			invalidateLayout(this)?.requestRender();
+			this.emitScrollIfChanged(this.currentScrollLeft, maxTop);
+		} else {
+			hostOf(this)?.requestRender();
+		}
+	}
 
 	/**
 	 * The columns the view is scrolled by from the left edge of its content, as Element.scrollLeft is in a browser: from
@@ -1276,8 +1341,12 @@ export class ScrollView extends Box {
 
 	set scrollLeft(scrollLeft: number) {
 		if (scrollLeft === this.currentScrollLeft) return;
+		const clean = this.hasLaidOut && !this[layoutSymbol].dirty;
 		this.currentScrollLeft = scrollLeft;
 		invalidateLayout(this)?.requestRender();
+		if (clean) {
+			this.emitScrollIfChanged(Math.max(0, Math.min(scrollLeft, this.maxScrollLeft())), this.emittedScrollTop);
+		}
 	}
 
 	get scrollTop(): number {
@@ -1286,9 +1355,56 @@ export class ScrollView extends Box {
 
 	/** Scrolling moves what the view shows over its content, which stays where it was laid out. */
 	set scrollTop(scrollTop: number) {
+		this.pendingScrollToBottom = false;
+		const clean = this.hasLaidOut && !this[layoutSymbol].dirty;
+		if (clean) {
+			if (this.stick) this.followingBottom = scrollTop >= this.maxScrollTop();
+		} else {
+			this.pendingExplicitTop = true;
+		}
 		if (scrollTop === this.currentScrollTop) return;
 		this.currentScrollTop = scrollTop;
 		invalidateLayout(this)?.requestRender();
+		if (clean) {
+			this.emitScrollIfChanged(this.emittedScrollLeft, Math.max(0, Math.min(scrollTop, this.maxScrollTop())));
+		}
+	}
+
+	/** @internal Updates both scroll axes at once so a diagonal wheel or scrollIntoView emits at most one scroll event. */
+	[scrollToSymbol](scrollLeft: number, scrollTop: number): void {
+		this.pendingScrollToBottom = false;
+		const clean = this.hasLaidOut && !this[layoutSymbol].dirty;
+		if (clean) {
+			if (this.stick) this.followingBottom = scrollTop >= this.maxScrollTop();
+		} else if (scrollTop !== this.currentScrollTop) {
+			this.pendingExplicitTop = true;
+		}
+		if (scrollLeft === this.currentScrollLeft && scrollTop === this.currentScrollTop) return;
+		this.currentScrollLeft = scrollLeft;
+		this.currentScrollTop = scrollTop;
+		invalidateLayout(this)?.requestRender();
+		if (clean) {
+			this.emitScrollIfChanged(
+				Math.max(0, Math.min(scrollLeft, this.maxScrollLeft())),
+				Math.max(0, Math.min(scrollTop, this.maxScrollTop())),
+			);
+		}
+	}
+
+	override addEventListener<K extends keyof ScrollViewEventMap<this>>(
+		type: K,
+		listener: (event: ScrollViewEventMap<this>[K]) => void,
+		options?: ListenerOptions,
+	): void {
+		super.addEventListener(type as keyof ElementEventMap<this>, listener as never, options);
+	}
+
+	override removeEventListener<K extends keyof ScrollViewEventMap<this>>(
+		type: K,
+		listener: (event: ScrollViewEventMap<this>[K]) => void,
+		options?: { readonly capture?: boolean },
+	): void {
+		super.removeEventListener(type as keyof ElementEventMap<this>, listener as never, options);
 	}
 
 	/**
@@ -1337,6 +1453,23 @@ export class ScrollView extends Box {
 		return borders.top + borders.bottom;
 	}
 
+	private maxScrollLeft(): number {
+		const metrics = this[scrollMetricsSymbol];
+		return Math.max(0, metrics.contentWidth - metrics.viewportWidth);
+	}
+
+	private maxScrollTop(): number {
+		const metrics = this[scrollMetricsSymbol];
+		return Math.max(0, metrics.contentHeight - metrics.viewportHeight);
+	}
+
+	private emitScrollIfChanged(left: number, top: number): void {
+		if (left === this.emittedScrollLeft && top === this.emittedScrollTop) return;
+		this.emittedScrollLeft = left;
+		this.emittedScrollTop = top;
+		dispatchEvent(this, new TuiEvent("scroll"), false);
+	}
+
 	/** Measures how wide the content and the view are, once the content is laid out, and keeps scrollLeft in range. */
 	private layOutAcross(): void {
 		const node = this[layoutSymbol];
@@ -1357,7 +1490,21 @@ export class ScrollView extends Box {
 		const metrics = this[scrollMetricsSymbol];
 		metrics.contentHeight = contentHeight;
 		metrics.viewportHeight = viewportHeight;
-		this.currentScrollTop = Math.max(0, Math.min(this.currentScrollTop, contentHeight - viewportHeight));
+		this.hasLaidOut = true;
+		const maxTop = Math.max(0, contentHeight - viewportHeight);
+		if (this.pendingScrollToBottom) {
+			this.pendingScrollToBottom = false;
+			this.pendingExplicitTop = false;
+			this.currentScrollTop = maxTop;
+			if (this.stick) this.followingBottom = true;
+		} else if (this.stick && this.followingBottom && !this.pendingExplicitTop) {
+			this.currentScrollTop = maxTop;
+		} else {
+			this.pendingExplicitTop = false;
+			this.currentScrollTop = Math.max(0, Math.min(this.currentScrollTop, maxTop));
+			if (this.stick) this.followingBottom = this.currentScrollTop >= maxTop;
+		}
+		this.emitScrollIfChanged(this.currentScrollLeft, this.currentScrollTop);
 	}
 }
 
@@ -1397,8 +1544,10 @@ export function scrollIntoViewNow(
 			const shownHeight = viewportHeight - insets.top - insets.bottom;
 			const scrollLeft = scrollTarget(inline, parent.scrollLeft, left - insets.left, node.rect.width, shownWidth);
 			const scrollTop = scrollTarget(block, parent.scrollTop, top - insets.top, node.rect.height, shownHeight);
-			parent.scrollLeft = Math.max(0, Math.min(contentWidth - viewportWidth, scrollLeft));
-			parent.scrollTop = Math.max(0, Math.min(contentHeight - viewportHeight, scrollTop));
+			parent[scrollToSymbol](
+				Math.max(0, Math.min(contentWidth - viewportWidth, scrollLeft)),
+				Math.max(0, Math.min(contentHeight - viewportHeight, scrollTop)),
+			);
 			return true;
 		}
 		if (parent[layoutSymbol].rect === EMPTY_RECT) return false;

@@ -14,6 +14,7 @@ export {
 	type ScrollLogicalPosition,
 	type ScrollStyle,
 	ScrollView,
+	type ScrollViewEventMap,
 	type SpanStyle,
 	type TextBlockStyle,
 	type UserSelect,

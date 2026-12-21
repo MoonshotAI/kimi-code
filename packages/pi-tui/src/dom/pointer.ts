@@ -14,6 +14,7 @@ import {
 	type Rect,
 	ScrollView,
 	scrollMetricsSymbol,
+	scrollToSymbol,
 } from "./element.ts";
 import {
 	type PointerButton,
@@ -798,8 +799,7 @@ function scrollOnce(view: ScrollView, deltaX: number, deltaY: number): boolean {
 	const nextLeft = left === scrollLeft ? left : clamp(left, metrics.contentWidth - metrics.viewportWidth);
 	const nextTop = top === scrollTop ? top : clamp(top, metrics.contentHeight - metrics.viewportHeight);
 	if (nextLeft === scrollLeft && nextTop === scrollTop) return false;
-	view.scrollLeft = nextLeft;
-	view.scrollTop = nextTop;
+	view[scrollToSymbol](nextLeft, nextTop);
 	return true;
 }
 
