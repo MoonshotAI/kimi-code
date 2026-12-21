@@ -641,6 +641,7 @@ async function runNativeTurn(
     dispatchNativeEvent(writer, event, stderr, toolStatuses);
   });
   try {
+    await loop.ready();
     const { id } = loop.submit({
       role: 'user',
       content: [{ type: 'text', text: prompt }],

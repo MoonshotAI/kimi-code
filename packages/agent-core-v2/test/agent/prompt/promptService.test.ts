@@ -101,6 +101,7 @@ describe('prompt queue', () => {
 
   async function setup(...inputs: (TestAgentOptions | TestAgentServiceOverride)[]): Promise<void> {
     ctx = await openTestAgent({ model: model() }, ...inputs);
+    await ctx.restorePersisted();
     loop = ctx.get(IAgentLoopService);
   }
 

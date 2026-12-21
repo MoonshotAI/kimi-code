@@ -598,6 +598,7 @@ export async function runPromptSubmission(
         }
       }
       await preparedMedia.materializeToSession(session.accessor.get(ISessionMediaStore));
+      await resolved.prompt.ready();
       const parts = contentToCoreParts(resolvedContent);
       const clientMetadata = body.metadata === undefined ? undefined : [structuredClone(body.metadata)];
       if (body.skills !== undefined) {
