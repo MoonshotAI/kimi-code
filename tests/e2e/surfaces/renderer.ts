@@ -201,6 +201,9 @@ const CHANGES_TREE_OVERLAY = '.cp-tree-frame.is-overlay';
 const CHANGES_OPTIONS = 'Display options';
 const CHANGES_OPTIONS_MENU = '.ctb-display-menu';
 const CHANGES_LAYOUTS = /^Auto by width/;
+const PICK_COMMIT = 'Commit…';
+const COMMIT_CARD = '.ccm';
+const COPY_COMMIT_SHA = 'Copy SHA';
 const SHOW_FILE_TREE = 'Show file tree';
 const WORD_WRAP = 'Word wrap';
 const DETAIL_PANEL_DIVIDER = 'Resize preview panel width';
@@ -443,6 +446,16 @@ function wholly(text: string): RegExp {
 
 function quoted(value: string): string {
   return `"${value.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"`;
+}
+
+function coveredControls(controls: Locator): Promise<string[]> {
+  return controls.evaluateAll((items) =>
+    items
+      .filter((item) => {
+        const box = item.getBoundingClientRect();
+        return !item.contains(item.ownerDocument.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+      })
+      .map((item) => item.getAttribute('aria-label') ?? item.textContent?.trim() ?? ''));
 }
 
 function startingWith(text: string): RegExp {
@@ -1054,33 +1067,17 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
   }
 
   private async expectNarrowChanges(verb: string, panel: Locator): Promise<void> {
-    const divider = panel.getByRole('separator', { name: DETAIL_PANEL_DIVIDER, exact: true });
-    await divider.focus({ timeout: TIMEOUTS.wait });
-    await this.wait('the right panel to shrink to its narrowest width', async () => {
-      if ((await divider.getAttribute('aria-valuenow')) === (await divider.getAttribute('aria-valuemin'))) return true;
-      await this.page.keyboard.press('Shift+ArrowRight');
-      return undefined;
-    });
+    await this.narrowDetailPanel(panel);
     const tree = panel.locator(CHANGES_TREE_OVERLAY);
     await this.wait('the narrow Changes view to show a unified diff without the file tree', async () =>
       (await panel.locator(CHANGES_UNIFIED_ROW).count()) > 0 && (await panel.locator(CHANGES_SPLIT_ROW).count()) === 0 && (await panel.getByRole('complementary', { name: CHANGES_TREE, exact: true }).count()) === 0 ? true : undefined);
 
-    const openTree = async (): Promise<void> => {
-      const menu = await this.openChangesOptions(verb, panel);
-      await this.press(verb, SHOW_FILE_TREE, menu.getByRole('menuitemcheckbox', { name: SHOW_FILE_TREE, exact: true }));
-      await this.wait('the file tree to open over the diff', async () => ((await tree.isVisible()) ? true : undefined));
-    };
+    const openTree = (): Promise<void> => this.openTreeOverlay(verb, panel);
     const treeGone = (how: string): Promise<true> => this.wait(`the file tree to close after ${how}`, async () => ((await tree.count()) === 0 ? true : undefined));
 
     await openTree();
     const menu = await this.openChangesOptions(verb, panel);
-    const covered = await menu.getByRole('menuitemcheckbox').evaluateAll((items) =>
-      items
-        .filter((item) => {
-          const box = item.getBoundingClientRect();
-          return !item.contains(item.ownerDocument.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
-        })
-        .map((item) => item.textContent?.trim() ?? ''));
+    const covered = await coveredControls(menu.getByRole('menuitemcheckbox'));
     if (covered.length > 0) throw new Error(`${verb} found display options covered by the file tree: ${JSON.stringify(covered)}.\n${await this.describe()}`);
     await this.closeChangesOptions(panel);
     if ((await tree.count()) === 0) throw new Error(`${verb} opened and closed the display options, and the file tree closed with them.\n${await this.describe()}`);
@@ -1089,6 +1086,42 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     await openTree();
     await this.press(verb, 'the first file of the tree', tree.locator('button:not([aria-expanded])').first());
     await treeGone('picking a file');
+  }
+
+  async expectCommitButtonsBesideTree(subject: string): Promise<void> {
+    const verb = 'expectCommitButtonsBesideTree()';
+    const panel = await this.openChanges(verb);
+    await this.narrowDetailPanel(panel);
+    await this.press(verb, 'the scope button', panel.locator(CHANGES_SCOPE_BUTTON));
+    await this.press(verb, PICK_COMMIT, this.page.getByRole('menuitemradio', { name: startingWith(PICK_COMMIT) }));
+    await this.press(verb, `the commit ${JSON.stringify(subject)}`, this.page.getByRole('option').filter({ hasText: subject }));
+    const card = panel.locator(COMMIT_CARD);
+    await this.press(verb, 'the commit card', card.getByRole('button', { name: subject, exact: true }));
+    const copy = card.getByRole('button', { name: COPY_COMMIT_SHA, exact: true });
+    await this.wait('the commit card to expand', async () => ((await copy.isVisible()) ? true : undefined));
+    await this.openTreeOverlay(verb, panel);
+    const tree = panel.locator(CHANGES_TREE_OVERLAY);
+    const covered = await coveredControls(card.getByRole('button'));
+    if (covered.length > 0) throw new Error(`${verb} found commit card buttons covered by the file tree: ${JSON.stringify(covered)}.\n${await this.describe()}`);
+    for (const button of await card.getByRole('button').all()) await button.click({ trial: true, timeout: TIMEOUTS.wait });
+    await tree.getByRole('textbox').press('Escape', { timeout: TIMEOUTS.wait });
+    await this.wait('the file tree to close after Esc', async () => ((await tree.count()) === 0 ? true : undefined));
+  }
+
+  private async narrowDetailPanel(panel: Locator): Promise<void> {
+    const divider = panel.getByRole('separator', { name: DETAIL_PANEL_DIVIDER, exact: true });
+    await divider.focus({ timeout: TIMEOUTS.wait });
+    await this.wait('the right panel to shrink to its narrowest width', async () => {
+      if ((await divider.getAttribute('aria-valuenow')) === (await divider.getAttribute('aria-valuemin'))) return true;
+      await this.page.keyboard.press('Shift+ArrowRight');
+      return undefined;
+    });
+  }
+
+  private async openTreeOverlay(verb: string, panel: Locator): Promise<void> {
+    const menu = await this.openChangesOptions(verb, panel);
+    await this.press(verb, SHOW_FILE_TREE, menu.getByRole('menuitemcheckbox', { name: SHOW_FILE_TREE, exact: true }));
+    await this.wait('the file tree to open over the diff', async () => ((await panel.locator(CHANGES_TREE_OVERLAY).isVisible()) ? true : undefined));
   }
 
   private async openChangesOptions(verb: string, panel: Locator): Promise<Locator> {

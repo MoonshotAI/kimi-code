@@ -206,6 +206,7 @@ export const VERBS = {
   expectGitChanges: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_SHOWS_GIT_CHANGES, checksInterface: true },
   selectChangesScope: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_SHOWS_GIT_CHANGES, checksInterface: false },
   expandUnchangedLines: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_SHOWS_GIT_CHANGES, checksInterface: true },
+  expectCommitButtonsBesideTree: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_SHOWS_GIT_CHANGES, checksInterface: true },
   expectChangesLayout: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_SHOWS_GIT_CHANGES, checksInterface: true },
   stopTask: { on: ['tui', 'desktop', 'web'], absentBecause: NO_TASK_STOP_OVER_ACP, checksInterface: false },
   approve: { on: SURFACES, checksInterface: false },
@@ -626,6 +627,7 @@ interface VerbSignatures {
   expectGitChanges(files: GitChanges): Promise<void>;
   selectChangesScope(scope: ChangesScope): Promise<void>;
   expandUnchangedLines(path: string, lines: readonly string[]): Promise<void>;
+  expectCommitButtonsBesideTree(subject: string): Promise<void>;
   expectChangesLayout(width: ChangesWidth): Promise<void>;
   stopTask(description: string): Promise<void>;
   approve(options?: ApproveOptions): Promise<void>;

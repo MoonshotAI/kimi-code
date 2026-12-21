@@ -392,6 +392,10 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().expandUnchangedLines(path, lines);
   }
 
+  expectCommitButtonsBesideTree(subject: string): Promise<void> {
+    return this.window().expectCommitButtonsBesideTree(subject);
+  }
+
   expectChangesLayout(width: ChangesWidth): Promise<void> {
     return this.window().expectChangesLayout(width);
   }

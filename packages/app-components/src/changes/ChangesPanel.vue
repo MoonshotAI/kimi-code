@@ -91,6 +91,7 @@ const TREE_ALLOWANCE = 240;
 const UNIFIED_MIN_WIDTH = 480;
 const SPLIT_MIN_WIDTH = 760;
 const COMPACT_TOOLBAR_WIDTH = 520;
+const TREE_OVERLAY_GAP = 10;
 
 const panelWidth = ref<number | null>(null);
 const treeWidth = ref(TREE_ALLOWANCE);
@@ -98,6 +99,8 @@ const treeOverlayOpen = ref(false);
 const collapsedDirs = ref<ReadonlySet<string>>(new Set());
 const treeFrameRef = ref<InstanceType<typeof FileTreeSidebarFrame>>();
 const treeRef = ref<InstanceType<typeof ChangesFileTree>>();
+const commitCardRef = ref<InstanceType<typeof ChangesCommitMeta>>();
+const treeOverlayTop = ref(0);
 let resizeObserver: ResizeObserver | null = null;
 
 function treeDockable(layout: 'unified' | 'split'): boolean {
@@ -155,6 +158,21 @@ watch(treeOverlayOpen, (open) => {
   document.addEventListener('mousedown', onDocMousedownForTree, true);
   void nextTick(() => treeRef.value?.focusFilter());
 });
+
+function placeTreeOverlay(): void {
+  const list = listEl.value;
+  const card = commitCardRef.value?.$el as HTMLElement | undefined;
+  treeOverlayTop.value = list && card ? Math.max(0, card.offsetTop + card.offsetHeight + TREE_OVERLAY_GAP - list.scrollTop) : 0;
+}
+
+watch([treeOverlayOpen, commitCardRef], ([open, card], _previous, onCleanup) => {
+  if (!open) return;
+  placeTreeOverlay();
+  if (!card || typeof ResizeObserver === 'undefined') return;
+  const observer = new ResizeObserver(placeTreeOverlay);
+  observer.observe(card.$el as HTMLElement);
+  onCleanup(() => { observer.disconnect(); });
+}, { flush: 'post' });
 
 const anyExpanded = computed(() => files.value.some((f) => !store.isFileCollapsed(viewKey.value, f.path)));
 
@@ -353,6 +371,7 @@ function scrollToFile(path: string): void {
 
 let scrollRaf = 0;
 function onListScroll(): void {
+  if (treeOverlayOpen.value) placeTreeOverlay();
   if (scrollRaf) return;
   scrollRaf = requestAnimationFrame(() => {
     scrollRaf = 0;
@@ -705,13 +724,13 @@ onBeforeUnmount(() => {
         <template #icon><Spinner size="md" /></template>
       </EmptyState>
       <template v-else>
-        <div ref="listEl" class="cp-list" @scroll.passive="onListScroll">
+        <div ref="listEl" class="cp-list" :class="{ 'has-tree-overlay': treeOverlayOpen }" @scroll.passive="onListScroll">
           <ChangesCommitMeta
             v-if="scope === 'commit' && selectedCommit"
+            ref="commitCardRef"
             :commit="selectedCommit"
             :repo-url="repoWebUrl"
             @select-commit="onSelectCommit"
-            @expand="treeOverlayOpen = false"
           />
           <EmptyState v-if="files.length === 0" class="cp-empty" :title="emptyCopy[0]" :hint="emptyCopy[1]" />
           <template v-else>
@@ -749,6 +768,7 @@ onBeforeUnmount(() => {
           ref="treeFrameRef"
           class="cp-tree-frame"
           :class="{ 'is-overlay': !treeDocked }"
+          :style="treeDocked ? undefined : { top: `${treeOverlayTop}px` }"
           position="right"
           @update:width="treeWidth = $event"
         >
@@ -909,10 +929,10 @@ onBeforeUnmount(() => {
 }
 .cp-tree-frame.is-overlay {
   position: absolute;
-  top: 0;
   right: 0;
   bottom: 0;
   z-index: 12;
+  height: auto;
   width: min(260px, 82%) !important;
   max-width: none;
   box-shadow: var(--shadow-menu);
@@ -924,6 +944,9 @@ onBeforeUnmount(() => {
   overflow: auto;
   padding-top: 2px;
   padding-bottom: max(12px, var(--pfc-host-h, 0px));
+}
+.cp-list.has-tree-overlay :deep(.ccm-body) {
+  max-height: 20vh;
 }
 .cp-group {
   display: flex;

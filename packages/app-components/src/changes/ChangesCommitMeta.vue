@@ -12,7 +12,6 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   selectCommit: [sha: string];
-  expand: [];
 }>();
 
 const { t, locale } = useI18n();
@@ -45,7 +44,6 @@ const copyShaLabel = computed(() => {
 
 function toggleExpanded(): void {
   expanded.value = !expanded.value;
-  if (expanded.value) emit('expand');
 }
 
 function openCommit(): void {
