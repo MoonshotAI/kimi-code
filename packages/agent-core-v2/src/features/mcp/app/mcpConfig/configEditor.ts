@@ -24,7 +24,7 @@ import { IProjectTrustStore } from '#/project/projectTrust/projectTrustStore';
 
 import { readMcpJson, resolveMcpJsonPaths } from './configLoader';
 import { IMcpConfigStore } from './configStore';
-import { McpJsonFile, type McpJsonFileIo } from './mcpJsonFile';
+import { McpJsonFile, type McpJsonFileIo, type McpJsonSnapshot } from './mcpJsonFile';
 
 export type McpEntrySource = 'custom' | 'plugin' | 'managed';
 export type McpEntryScope = 'global' | 'project';
@@ -380,15 +380,7 @@ export class McpConfigEditor extends Disposable implements IMcpConfigEditor {
       if (target.scope === 'global') {
         await this.writeCreated(this.store.file, 'global', undefined, validated, overwrite);
       } else {
-        const toAdd: typeof validated = [];
-        for (const server of validated) {
-          const defining = overwrite ? await this.findDefiningFile(target.project, server.name) : undefined;
-          if (defining === undefined) toAdd.push(server);
-          else await this.writeCreated(defining, 'project', target.project.id, [server], true);
-        }
-        if (toAdd.length > 0) {
-          await this.writeCreated(this.localFile(target.project), 'project', target.project.id, toAdd, overwrite);
-        }
+        await this.writeProjectCreated(target.project, validated, overwrite);
       }
     } else {
       const [server] = validated as [{ name: string; entry: McpEntryConfig }];
@@ -508,23 +500,77 @@ export class McpConfigEditor extends Disposable implements IMcpConfigEditor {
         ? undefined
         : servers.find((server) => Object.hasOwn(document.rawServers, server.name));
       if (existing !== undefined) {
-        throw new Error2(ErrorCodes.MCP_SERVER_CONFLICT, `MCP server "${existing.name}" already exists`, {
-          details: {
-            conflicts: [
-              {
-                name: existing.name,
-                source: 'custom',
-                scope,
-                configPath: file.path,
-                ...(projectId === undefined ? {} : { projectId }),
-              },
-            ],
-          },
-        });
+        throw createConflictError(existing.name, scope, file.path, projectId);
       }
       const added = Object.fromEntries(servers.map((server) => [server.name, server.entry]));
       await file.write(document, { ...document.rawServers, ...added });
     });
+  }
+
+  private async writeProjectCreated(
+    project: McpConfigProject,
+    servers: readonly { readonly name: string; readonly entry: McpEntryConfig }[],
+    overwrite: boolean,
+  ): Promise<void> {
+    const local = this.localFile(project);
+    const grouped = new Map<McpJsonFile, { name: string; entry: McpEntryConfig }[]>();
+    for (const server of servers) {
+      const file = (overwrite ? await this.findDefiningFile(project, server.name) : undefined) ?? local;
+      const batch = grouped.get(file);
+      if (batch === undefined) grouped.set(file, [server]);
+      else batch.push(server);
+    }
+    const files = [...grouped.keys()].toSorted((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+    const commit = async (): Promise<void> => {
+      const staged: { file: McpJsonFile; snapshot: McpJsonSnapshot; nextServers: Record<string, unknown> }[] = [];
+      for (const file of files) {
+        const snapshot = await file.readSnapshot();
+        const batch = grouped.get(file) ?? [];
+        const existing = overwrite
+          ? undefined
+          : batch.find((server) => Object.hasOwn(snapshot.document.rawServers, server.name));
+        if (existing !== undefined) {
+          throw createConflictError(existing.name, 'project', file.path, project.id);
+        }
+        staged.push({
+          file,
+          snapshot,
+          nextServers: {
+            ...snapshot.document.rawServers,
+            ...Object.fromEntries(batch.map((server) => [server.name, server.entry])),
+          },
+        });
+      }
+      const written: typeof staged = [];
+      try {
+        for (const item of staged) {
+          await item.file.write(item.snapshot.document, item.nextServers);
+          written.push(item);
+        }
+      } catch (error) {
+        const rollbackFailures: string[] = [];
+        for (const item of written.toReversed()) {
+          try {
+            await item.file.restore(item.snapshot);
+          } catch (rollbackError) {
+            rollbackFailures.push(`${item.file.path}: ${describeError(rollbackError)}`);
+          }
+        }
+        if (rollbackFailures.length > 0) {
+          throw new Error2(
+            ErrorCodes.CONFIG_INVALID,
+            `Failed to save MCP servers (${describeError(error)}) and failed to roll back ${rollbackFailures.join('; ')}`,
+            { cause: error },
+          );
+        }
+        throw error;
+      }
+    };
+    const lockFrom = (index: number): Promise<void> => {
+      const file = files[index];
+      return file === undefined ? commit() : file.mutate(() => lockFrom(index + 1));
+    };
+    await lockFrom(0);
   }
 
   private async readProjectLayers(project: McpConfigProject): Promise<{
@@ -602,12 +648,14 @@ export class McpConfigEditor extends Disposable implements IMcpConfigEditor {
 }
 
 function hostFileIo(fs: IHostFileSystem, path: string): McpJsonFileIo {
+  const isNotFound = (error: unknown): boolean =>
+    error instanceof HostFsError && error.code === OsFsErrors.codes.OS_FS_NOT_FOUND;
   return {
     read: async () => {
       try {
         return await fs.readBytes(path);
       } catch (error) {
-        if (error instanceof HostFsError && error.code === OsFsErrors.codes.OS_FS_NOT_FOUND) {
+        if (isNotFound(error)) {
           return undefined;
         }
         throw error;
@@ -628,7 +676,35 @@ function hostFileIo(fs: IHostFileSystem, path: string): McpJsonFileIo {
         throw error;
       }
     },
+    remove: async () => {
+      try {
+        await fs.remove(path);
+      } catch (error) {
+        if (!isNotFound(error)) throw error;
+      }
+    },
   };
+}
+
+function createConflictError(
+  name: string,
+  scope: McpEntryScope,
+  configPath: string,
+  projectId: string | undefined,
+): Error2 {
+  return new Error2(ErrorCodes.MCP_SERVER_CONFLICT, `MCP server "${name}" already exists`, {
+    details: {
+      conflicts: [
+        {
+          name,
+          source: 'custom',
+          scope,
+          configPath,
+          ...(projectId === undefined ? {} : { projectId }),
+        },
+      ],
+    },
+  });
 }
 
 function mergeProjectLayers(layers: {
