@@ -835,12 +835,14 @@ describe("TuiDomScreen pointer events outside the top layer", () => {
 		try {
 			await screen.show(page(column(...lines(2), diagram, ...lines(40, "below"))));
 			const scrolling = screen.tui.document.scrollingElement!;
+			scrolling.scrollTop = 2;
+			await screen.tui.draw();
 
 			await replay(midDiagramPanThenVertical);
-			const topBeforeSwitch = scrolling.scrollTop;
+			assert.strictEqual(scrolling.scrollTop, 2);
 			assert.strictEqual(diagram.scrollLeft, 46);
 			await replay(downwardSwitchChunks);
-			assert.strictEqual(scrolling.scrollTop - topBeforeSwitch, 13);
+			assert.strictEqual(scrolling.scrollTop, 15);
 			assert.strictEqual(diagram.scrollLeft, 45);
 
 			// Scroll back so the diagram is under `at`, pan to its right edge (80) plus trailing momentum, then immediately
@@ -849,13 +851,13 @@ describe("TuiDomScreen pointer events outside the top layer", () => {
 			await screen.tui.draw();
 			time.tick(300);
 			for (let step = 0; step < 50; step++) await replay([[16, [67]]]);
-			assert.strictEqual(diagram.scrollLeft, 80);
+			assert.deepStrictEqual([scrolling.scrollTop, diagram.scrollLeft], [2, 80]);
 			await replay([
 				[16, [65, 67]],
 				[16, [65]],
 				[16, [65, 67]],
 			]);
-			assert.deepStrictEqual([scrolling.scrollTop, diagram.scrollLeft], [5, 80]);
+			assert.deepStrictEqual([scrolling.scrollTop, diagram.scrollLeft], [4, 80]);
 
 			// After a pause, an upward swipe whose first packet is a sideways finger-landing micro-tilt still scrolls up.
 			scrolling.scrollTop = 6;
@@ -873,6 +875,115 @@ describe("TuiDomScreen pointer events outside the top layer", () => {
 				[22, [64]],
 			]);
 			assert.strictEqual(scrolling.scrollTop, 0);
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("rails angled Termy sub-cell horizontal swipes in bounds and against edges without vertical leakage, while switching axes smoothly", async (t) => {
+		const time = clock(t);
+		const screen = new Screen(20, 12);
+		const diagram = new ScrollView();
+		Object.assign(diagram.style, { height: 8, overflowX: "auto", overflowY: "hidden", scrollbarWidth: "none" });
+		for (let index = 0; index < 8; index++) {
+			const line = block(`d${index}-${"x".repeat(297)}`);
+			line.style.width = 300;
+			diagram.append(line);
+		}
+		const at: Cell = [5, 4];
+		const swipeTermy = async (options: {
+			angleDeg: number;
+			speedPtPerSec: number;
+			durationMs?: number;
+			dirX?: -1 | 1;
+			dirY?: -1 | 1;
+		}) => {
+			const { angleDeg, speedPtPerSec, durationMs = 500, dirX = 1, dirY = 1 } = options;
+			const frameMs = 8;
+			const rad = (angleDeg * Math.PI) / 180;
+			const vxPt = Math.cos(rad) * speedPtPerSec * dirX;
+			const vyPt = Math.sin(rad) * speedPtPerSec * dirY;
+			let remX = 0;
+			let remY = 0;
+			const frames = Math.round(durationMs / frameMs);
+			for (let frame = 0; frame < frames; frame++) {
+				time.tick(frameMs);
+				remX += (vxPt * frameMs) / 1000;
+				remY += (vyPt * frameMs) / 1000;
+				const cols = Math.trunc(remX / 8.5);
+				remX -= cols * 8.5;
+				const rows = Math.trunc(remY / 19.0);
+				remY -= rows * 19.0;
+				const packets: string[] = [];
+				const rowButton = rows >= 0 ? 65 : 64;
+				for (let step = 0; step < Math.abs(rows); step++) packets.push(turn(rowButton, at));
+				const colButton = cols >= 0 ? 67 : 66;
+				for (let step = 0; step < Math.abs(cols); step++) packets.push(turn(colButton, at));
+				if (packets.length > 0) await screen.input(...packets);
+			}
+		};
+
+		try {
+			await screen.show(page(column(...lines(10), diagram, ...lines(40, "below"))));
+			const scrolling = screen.tui.document.scrollingElement!;
+			const maxLeft = 280;
+
+			for (const [angleDeg, speedPtPerSec, durationMs] of [
+				[16, 280, 500],
+				[18, 110, 800],
+				[24, 750, 450],
+			] as const) {
+				scrolling.scrollTop = 10;
+				diagram.scrollLeft = 20;
+				await screen.tui.draw();
+				time.tick(300);
+				await swipeTermy({ angleDeg, speedPtPerSec, durationMs });
+				assert.strictEqual(scrolling.scrollTop, 10);
+				assert.ok(diagram.scrollLeft > 20);
+			}
+
+			scrolling.scrollTop = 10;
+			diagram.scrollLeft = maxLeft - 15;
+			await screen.tui.draw();
+			time.tick(300);
+			await swipeTermy({ angleDeg: 15, speedPtPerSec: 360, durationMs: 500 });
+			assert.deepStrictEqual([scrolling.scrollTop, diagram.scrollLeft], [10, maxLeft]);
+
+			scrolling.scrollTop = 10;
+			diagram.scrollLeft = 0;
+			await screen.tui.draw();
+			time.tick(300);
+			await swipeTermy({ angleDeg: 15, speedPtPerSec: 320, durationMs: 500, dirX: -1 });
+			assert.deepStrictEqual([scrolling.scrollTop, diagram.scrollLeft], [10, 0]);
+
+			scrolling.scrollTop = 10;
+			diagram.scrollLeft = 20;
+			await screen.tui.draw();
+			time.tick(300);
+			await swipeTermy({ angleDeg: 12, speedPtPerSec: 320, durationMs: 240 });
+			const leftAfterPan = diagram.scrollLeft;
+			assert.strictEqual(scrolling.scrollTop, 10);
+			time.tick(80);
+			await swipeTermy({ angleDeg: 82, speedPtPerSec: 420, durationMs: 200 });
+			assert.strictEqual(scrolling.scrollTop, 13);
+			assert.strictEqual(diagram.scrollLeft, leftAfterPan);
+
+			scrolling.scrollTop = 10;
+			await screen.tui.draw();
+			time.tick(80);
+			await swipeTermy({ angleDeg: 8, speedPtPerSec: 520, durationMs: 200 });
+			assert.ok(diagram.scrollLeft > leftAfterPan);
+			assert.strictEqual(scrolling.scrollTop, 10);
+
+			scrolling.scrollTop = 10;
+			diagram.scrollLeft = 20;
+			await screen.tui.draw();
+			time.tick(300);
+			await swipeTermy({ angleDeg: 10, speedPtPerSec: 450, durationMs: 200 });
+			assert.strictEqual(scrolling.scrollTop, 10);
+			time.tick(16);
+			await swipeTermy({ angleDeg: 85, speedPtPerSec: 600, durationMs: 200 });
+			assert.strictEqual(scrolling.scrollTop, 15);
 		} finally {
 			screen.stop();
 		}

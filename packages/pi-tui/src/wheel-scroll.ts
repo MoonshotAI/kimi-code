@@ -81,36 +81,64 @@ export class WheelScrollAccelerator {
 	}
 }
 
-const AXIS_DECAY = 0.75;
-// A terminal row is roughly twice as tall as a column is wide.
-const ROW_WEIGHT = 2;
-const VERTICAL_BIAS = 1.4;
+const AXIS_TAU_MS = 75;
+// Terminal cells are roughly 2.2x taller than wide (~19pt by ~8.5pt), weighting row steps on the same scale as columns.
+const ROW_WEIGHT = 2.2;
+const RAIL_RATIO = 2.0;
+const EDGE_HOLD_VX = 1.8;
+const MIN_SWITCH_Y = 3.2;
+const MIN_SWITCH_X = 1.6;
 
 /**
- * Rails wheel events to the dominant axis via bounded per-event geometric decay, because terminals emit single-axis
- * steps with no gesture boundaries. Both axes accumulate before comparison so stray cross-axis jitter is suppressed
- * while a deliberate mid-gesture axis switch overtakes the decayed history without waiting for a pause.
+ * Latches each wheel gesture to its dominant axis with time-decayed physical velocity and 2x rail hysteresis, because
+ * terminals quantize trackpad scroll deltas into single-axis cell steps without gesture phase markers.
  */
 export class WheelAxisLock {
 	private vx = 0;
 	private vy = 0;
+	private axis: "x" | "y" | undefined;
 	private lastTime = Number.NEGATIVE_INFINITY;
 
-	/** Whether to take an event at time `now` (milliseconds) that goes sideways, or up and down. */
-	accepts(sideways: boolean, now: number): boolean {
-		if (now - this.lastTime > GESTURE_GAP_MS) {
+	/** Whether to take a wheel step at `now` (ms) on the sideways or vertical axis. */
+	accepts(sideways: boolean, now: number, hasSidewaysTarget = true, canMoveSideways = true): boolean {
+		if (sideways && !hasSidewaysTarget && (this.axis !== "x" || now - this.lastTime > GESTURE_GAP_MS)) {
+			return false;
+		}
+		const dt = now - this.lastTime;
+		if (dt > GESTURE_GAP_MS) {
 			this.vx = 0;
 			this.vy = 0;
-		} else {
-			this.vx *= AXIS_DECAY;
-			this.vy *= AXIS_DECAY;
+			this.axis = undefined;
+		} else if (dt > 0) {
+			const decay = Math.exp(-dt / AXIS_TAU_MS);
+			this.vx *= decay;
+			this.vy *= decay;
 		}
 		this.lastTime = now;
+
 		if (sideways) {
-			this.vx += 1;
-			return this.vx >= this.vy;
+			const nextVx = this.vx + 1;
+			if (!canMoveSideways && nextVx > EDGE_HOLD_VX) {
+				if (this.axis === "x") this.vy *= EDGE_HOLD_VX / nextVx;
+				this.vx = EDGE_HOLD_VX;
+			} else {
+				this.vx = nextVx;
+			}
+		} else {
+			this.vy += ROW_WEIGHT;
 		}
-		this.vy += ROW_WEIGHT;
-		return this.vy * VERTICAL_BIAS >= this.vx;
+
+		const incoming = sideways ? "x" : "y";
+		if (this.axis === undefined) {
+			this.axis = incoming;
+		} else if (incoming !== this.axis) {
+			const switches =
+				incoming === "y"
+					? this.vy >= MIN_SWITCH_Y && this.vy >= this.vx * RAIL_RATIO
+					: this.vx >= MIN_SWITCH_X && this.vx >= this.vy * RAIL_RATIO;
+			if (!switches) return false;
+			this.axis = incoming;
+		}
+		return sideways ? canMoveSideways : true;
 	}
 }

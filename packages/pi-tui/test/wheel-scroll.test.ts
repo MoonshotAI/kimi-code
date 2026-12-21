@@ -81,7 +81,7 @@ describe("WheelAxisLock", () => {
 		);
 	});
 
-	it("recovers immediately when a vertical swipe starts with a leading sideways packet", () => {
+	it("recovers on the second vertical turn when a vertical swipe starts with a leading sideways packet", () => {
 		const lock = new WheelAxisLock();
 		const turns: [sideways: boolean, time: number][] = [
 			[true, 0],
@@ -92,11 +92,11 @@ describe("WheelAxisLock", () => {
 		];
 		assert.deepStrictEqual(
 			turns.map(([sideways, time]) => lock.accepts(sideways, time)),
-			[true, true, true, false, true],
+			[true, false, true, false, true],
 		);
 	});
 
-	it("absorbs an isolated vertical wobble during a fast sideways pan, and releases on a second consecutive vertical turn", () => {
+	it("absorbs an isolated vertical wobble in bounds or at an edge, and switches on sustained vertical turns", () => {
 		const lock = new WheelAxisLock();
 		let now = 0;
 		for (let step = 0; step < 10; step++) {
@@ -112,12 +112,22 @@ describe("WheelAxisLock", () => {
 			assert.strictEqual(lock.accepts(true, now), true);
 		}
 		assert.strictEqual(lock.accepts(false, (now += 16)), false);
+		assert.strictEqual(lock.accepts(false, (now += 16)), false);
 		assert.strictEqual(lock.accepts(false, (now += 16)), true);
 		assert.strictEqual(lock.accepts(true, (now += 16)), false);
 		assert.strictEqual(lock.accepts(false, (now += 16)), true);
+
+		now += 250;
+		for (let step = 0; step < 10; step++) {
+			now += 16;
+			const canMove = step < 5;
+			assert.strictEqual(lock.accepts(true, now, true, canMove), canMove);
+		}
+		assert.strictEqual(lock.accepts(false, (now += 16), true, true), false);
+		assert.strictEqual(lock.accepts(false, (now += 16), true, true), true);
 	});
 
-	it("switches from vertical scrolling to a fast sideways pan within 50 ms, and immediately after over 200 ms", () => {
+	it("switches from vertical scrolling to a fast sideways pan within ~50 ms, and immediately after over 200 ms", () => {
 		const lock = new WheelAxisLock();
 		let now = 0;
 		for (let step = 0; step < 10; step++) {
@@ -125,13 +135,37 @@ describe("WheelAxisLock", () => {
 			assert.strictEqual(lock.accepts(false, now), true);
 		}
 		now += 50;
-		const sidewaysSwitch = Array.from({ length: 6 }, () => {
+		const sidewaysSwitch = Array.from({ length: 9 }, () => {
 			now += 8;
 			return lock.accepts(true, now);
 		});
-		assert.deepStrictEqual(sidewaysSwitch, [false, false, false, true, true, true]);
+		assert.deepStrictEqual(sidewaysSwitch, [false, false, false, false, false, false, true, true, true]);
 
 		assert.strictEqual(lock.accepts(false, (now += 250)), true);
 		assert.strictEqual(lock.accepts(true, (now += 201)), true);
+	});
+
+	it("preserves vertical momentum before a sideways view slides under the pointer, and holds edge latch across fast angled swipes", () => {
+		const lock = new WheelAxisLock();
+		let now = 0;
+		assert.strictEqual(lock.accepts(false, (now += 16), false, true), true);
+		assert.strictEqual(lock.accepts(true, (now += 16), false, false), false);
+		assert.strictEqual(lock.accepts(false, (now += 16), false, true), true);
+		assert.strictEqual(lock.accepts(true, (now += 16), true, true), false);
+		assert.strictEqual(lock.accepts(true, (now += 16), true, true), false);
+		assert.strictEqual(lock.accepts(false, (now += 16), true, false), true);
+
+		now += 250;
+		assert.strictEqual(lock.accepts(false, (now += 80), true, true), true);
+		assert.strictEqual(lock.accepts(true, (now += 80), true, false), false);
+		assert.strictEqual(lock.accepts(false, (now += 80), true, true), true);
+
+		now += 250;
+		for (let cycle = 0; cycle < 6; cycle++) {
+			for (let col = 0; col < 5; col++) {
+				assert.strictEqual(lock.accepts(true, (now += 12), true, false), false);
+			}
+			assert.strictEqual(lock.accepts(false, (now += 4), true, true), false);
+		}
 	});
 });

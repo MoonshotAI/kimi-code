@@ -1438,19 +1438,23 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 	}
 
 	/**
-	 * Routes sideways wheel gestures and Shift+wheel over sideways views before vertical scrolling. Native sideways
-	 * reports with no remaining travel in `wheel.direction` are dropped before `WheelAxisLock` so trackpad momentum
-	 * against an edge cannot suppress a subsequent vertical swipe, while explicit Shift+wheel stops cleanly at edges.
+	 * Routes sideways wheel steps and Shift+wheel over sideways views before vertical scrolling, feeding edge-clamped
+	 * sideways steps through `WheelAxisLock` because terminals keep emitting trackpad drift against `scrollLeft` bounds.
 	 */
 	private takeWheel(wheel: WheelEvent): boolean {
 		const canScrollSideways = this[canScrollSidewaysSymbol];
 		const scrollSideways = this[scrollSidewaysSymbol];
 		if (!canScrollSideways || !scrollSideways) return wheel.sideways;
-		const shiftTurn = !wheel.sideways && (wheel.button & 4) !== 0 && canScrollSideways.call(this, wheel.x, wheel.y);
-		if (wheel.sideways && !canScrollSideways.call(this, wheel.x, wheel.y, wheel.direction)) return true;
+		const hasSideways = canScrollSideways.call(this, wheel.x, wheel.y);
+		const shiftTurn = !wheel.sideways && (wheel.button & 4) !== 0 && hasSideways;
 		const now = performance.now();
-		if (!shiftTurn && !this.wheelAxisLock.accepts(wheel.sideways, now)) return true;
-		if (!wheel.sideways && !shiftTurn) return false;
+		if (!shiftTurn) {
+			const canMove = wheel.sideways
+				? hasSideways && canScrollSideways.call(this, wheel.x, wheel.y, wheel.direction)
+				: true;
+			if (!this.wheelAxisLock.accepts(wheel.sideways, now, hasSideways, canMove)) return true;
+			if (!wheel.sideways) return false;
+		}
 		// The sideways wheel reports a column of travel at a time, and the wheel up and down a row, which is about as tall
 		// as two columns are wide.
 		const columns = this.sidewaysWheelScroll.next(wheel.direction, now) * (wheel.sideways ? 1 : 2);
