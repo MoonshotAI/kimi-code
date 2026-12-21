@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, afterEach, beforeEach, onTestFinished } from 'vitest';
+import { describe, it, expect, vi, afterEach, beforeAll, beforeEach, onTestFinished } from 'vitest';
 import { text } from 'node:stream/consumers';
 import { InstantiationService } from '@moonshot-ai/agent-core-v2/_base/di/instantiationService';
 import { ServiceCollection } from '@moonshot-ai/agent-core-v2/_base/di/serviceCollection';
@@ -105,6 +105,10 @@ describe('startDesktopServer', () => {
   }
 
   let exitListenersBefore: NodeJS.ExitListener[] = [];
+
+  beforeAll(async () => {
+    await import('../../../src/engine/engine-host');
+  }, 60_000);
 
   function addedExitListeners(): NodeJS.ExitListener[] {
     return process.listeners('exit').filter(listener => !exitListenersBefore.includes(listener));
