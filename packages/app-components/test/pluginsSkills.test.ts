@@ -444,6 +444,7 @@ describe('PluginsView skills tab', () => {
 
     const pluginItems = await openMenu('acme-helper');
     expect(pluginItems.map((item) => item.textContent?.trim())).toEqual(['查看详情', '管理所属插件']);
+    expect(pluginItems.map((item) => item.querySelector('svg') !== null)).toEqual([true, true]);
     pluginItems[1]!.click();
     await settle();
 

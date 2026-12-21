@@ -78,7 +78,7 @@ export function useSkillsPanel(options: {
       items.push({ key: 'delete', label: t('plugins.delete'), icon: 'trash', danger: true, separatorBefore: true });
     }
     if (entry.source === 'plugin' && entry.plugin !== undefined && options.canManagePlugin()?.(entry) !== false) {
-      items.push({ key: 'manage-plugin', label: t('plugins.skills.managePlugin') });
+      items.push({ key: 'manage-plugin', label: t('plugins.skills.managePlugin'), icon: 'plugin' });
     }
     return items;
   }
