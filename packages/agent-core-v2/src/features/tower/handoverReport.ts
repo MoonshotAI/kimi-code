@@ -10,6 +10,7 @@ import type { TowerHandoverState } from './protocol/types';
 
 export const HANDOVER_REPORT_FILE = 'HANDOVER-REPORT.md';
 export const HANDOVER_REPORT_WARNING_CODE = 'tower.handover_report';
+export const HANDOVER_STARTED_WARNING_CODE = 'tower.handover_started';
 export const HANDOVER_REPORT_MARKER = '<!-- handover-report -->';
 
 export type HandoverExitKind = 'human-message' | 'agent-stop' | 'timeout-closing' | 'tower-off';

@@ -1174,6 +1174,12 @@ describe('TowerExecTool', () => {
       expect(registryNames).not.toContain('TowerHandoverStart');
       expect(registryNames).not.toContain('TowerHandoverStop');
 
+      const busWarningCodes: string[] = [];
+      const busSub = agent.get(IEventBus).subscribe((event) => {
+        if (event.type === 'warning' && 'code' in event && typeof event.code === 'string') {
+          busWarningCodes.push(event.code);
+        }
+      });
       const started = await executeTool(execTool, {
         args: {
           code: 'const r = await tower.handover.start({ vision: "Co-op combat polish", boundaries: "Never push", hours: 2 }); console.log(JSON.stringify({ ok: r.ok, out: r.output }));',
@@ -1184,6 +1190,7 @@ describe('TowerExecTool', () => {
       expect(outputText(started)).toContain('"ok":true');
       expect(outputText(started)).not.toContain('disabled by the active tool policy');
       expect((await store.load()).handover?.vision).toBe('Co-op combat polish');
+      expect(busWarningCodes).toContain('tower.handover_started');
 
       const stopped = await executeTool(execTool, {
         args: {
@@ -1191,9 +1198,11 @@ describe('TowerExecTool', () => {
         },
         ...execContext('handover_stop_policy'),
       });
+      busSub.dispose();
       expect(stopped.isError, outputText(stopped)).not.toBe(true);
       expect(outputText(stopped)).toContain('"ok":true');
       expect((await store.load()).handover).toBeUndefined();
+      expect(busWarningCodes).toContain('tower.handover_report');
 
       await policy.setSessionDisabledTools(['TowerHandoverStart']);
       const denied = await executeTool(execTool, {

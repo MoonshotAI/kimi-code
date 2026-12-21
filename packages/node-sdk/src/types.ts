@@ -582,6 +582,11 @@ export interface SessionStatus {
   readonly planMode: boolean;
   readonly swarmMode?: boolean;
   readonly towerMode?: boolean;
+  readonly towerHandover?: {
+    readonly deadlineAt: string;
+    readonly phase: 'running' | 'closing';
+    readonly remainingMinutes: number;
+  };
   readonly loopLifecycleEvents?: boolean;
   readonly contextTokens: number;
   readonly maxContextTokens: number;

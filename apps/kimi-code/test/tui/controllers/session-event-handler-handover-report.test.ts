@@ -7,10 +7,12 @@ import { SessionEventHandler } from '#/tui/controllers/session-event-handler';
 function makeHarness() {
   const appendTranscriptEntry = vi.fn();
   const showStatus = vi.fn();
+  const showNotice = vi.fn();
   const patchLivePane = vi.fn();
   const host = {
     appendTranscriptEntry,
     showStatus,
+    showNotice,
     patchLivePane,
     streamingUI: {
       timeline: { outputEnded: vi.fn() },
@@ -23,7 +25,7 @@ function makeHarness() {
     handleSessionWarning(event: WarningEvent): void;
   };
   Object.defineProperty(handler, 'host', { value: host, writable: true });
-  return { handler, appendTranscriptEntry, showStatus, patchLivePane };
+  return { handler, appendTranscriptEntry, showStatus, showNotice, patchLivePane };
 }
 
 describe('handover structured report session warning rendering', () => {
@@ -53,10 +55,27 @@ describe('handover structured report session warning rendering', () => {
     });
   });
 
+  it('renders handover started warning as persistent notice card instead of warning toast', () => {
+    const { handler, appendTranscriptEntry, showStatus, showNotice } = makeHarness();
+    handler.handleSessionWarning({
+      type: 'warning',
+      code: 'tower.handover_started',
+      message: '截止 2031-01-01T08:00:00.000Z（约 8 小时），主控权限已切到 Never Ask。',
+    });
+
+    expect(showNotice).toHaveBeenCalledWith(
+      '交接模式进行中（Handover active）',
+      '截止 2031-01-01T08:00:00.000Z（约 8 小时），主控权限已切到 Never Ask。',
+    );
+    expect(showStatus).not.toHaveBeenCalled();
+    expect(appendTranscriptEntry).not.toHaveBeenCalled();
+  });
+
   it('keeps ordinary warnings on the status toast path', () => {
-    const { handler, appendTranscriptEntry, showStatus } = makeHarness();
+    const { handler, appendTranscriptEntry, showStatus, showNotice } = makeHarness();
     handler.handleSessionWarning({ type: 'warning', code: 'other', message: 'some warning' });
     expect(showStatus).toHaveBeenCalledWith('Warning: some warning', 'warning');
+    expect(showNotice).not.toHaveBeenCalled();
     expect(appendTranscriptEntry).not.toHaveBeenCalled();
   });
 });

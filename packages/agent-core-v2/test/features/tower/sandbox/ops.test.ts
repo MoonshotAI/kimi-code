@@ -2851,6 +2851,7 @@ describe('handover ops and review gates', () => {
     expect(result.isError).toBe(true);
     expect(currentPermissionMode).toBe('manual');
     expect(await stat(join(repo, '.tower', 'HANDOVER.md')).catch(() => undefined)).toBeUndefined();
+    expect(dispatchedWarnings.some((w) => w.code === 'tower.handover_started')).toBe(false);
   });
 
   it('does not persist handover state when switching to Never Ask fails', async () => {
