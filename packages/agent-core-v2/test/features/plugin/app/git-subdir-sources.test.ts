@@ -1,9 +1,9 @@
 import { execFileSync, spawn } from 'node:child_process';
-import { createServer, type Server } from 'node:http';
 import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
+import { startHttpFixture, type HttpEndpoint } from '@moonshot-ai/testkit/fixtures';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { PluginManager } from '#/features/plugin/app/manager';
@@ -70,14 +70,11 @@ async function writePluginFiles(
   );
 }
 
-async function startGitHttpServer(projectRoot: string): Promise<{
-  readonly server: Server;
-  readonly baseUrl: string;
-}> {
+async function startGitHttpServer(projectRoot: string): Promise<HttpEndpoint> {
   const gitExecPath = execFileSync('git', ['--exec-path'], { encoding: 'utf8' }).trim();
   const backendBin = path.join(gitExecPath, 'git-http-backend');
 
-  const server = createServer((req, res) => {
+  return startHttpFixture((req, res) => {
     const parsed = new URL(req.url ?? '/', 'http://127.0.0.1');
     const child = spawn(backendBin, [], {
       env: {
@@ -120,18 +117,11 @@ async function startGitHttpServer(projectRoot: string): Promise<{
       res.end(output.subarray(sepIndex + sepLen));
     });
   });
-
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const address = server.address();
-  if (address === null || typeof address === 'string') {
-    throw new Error('Failed to bind Git HTTP test server');
-  }
-  return { server, baseUrl: `http://127.0.0.1:${address.port}` };
 }
 
 describe('Git repository and monorepo subdirectory plugin sources', () => {
   const createdDirs: string[] = [];
-  const servers: Server[] = [];
+  const endpoints: HttpEndpoint[] = [];
   let homeDir: string;
 
   async function makeTempDir(prefix: string): Promise<string> {
@@ -147,11 +137,9 @@ describe('Git repository and monorepo subdirectory plugin sources', () => {
   afterEach(async () => {
     vi.restoreAllMocks();
     vi.unstubAllEnvs();
-    while (servers.length > 0) {
-      const server = servers.pop();
-      if (server !== undefined) {
-        await new Promise<void>((resolve) => server.close(() => resolve()));
-      }
+    while (endpoints.length > 0) {
+      const endpoint = endpoints.pop();
+      if (endpoint !== undefined) await endpoint.close();
     }
     while (createdDirs.length > 0) {
       const dir = createdDirs.pop();
@@ -207,12 +195,12 @@ describe('Git repository and monorepo subdirectory plugin sources', () => {
     runGitSync(['checkout', 'main'], workRepoDir);
 
     const gitHttp = await startGitHttpServer(gitRoot);
-    servers.push(gitHttp.server);
+    endpoints.push(gitHttp);
 
     return {
       bareRepoDir,
       workRepoDir,
-      httpBaseUrl: gitHttp.baseUrl,
+      httpBaseUrl: gitHttp.origin,
       initialMainSha,
       slashBranchSha,
     };
@@ -323,14 +311,14 @@ describe('Git repository and monorepo subdirectory plugin sources', () => {
     runGitSync(['push', 'origin', 'main'], workDir);
 
     const gitHttp = await startGitHttpServer(gitRoot);
-    servers.push(gitHttp.server);
+    endpoints.push(gitHttp);
 
     const manager = new PluginManager({ kimiHomeDir: homeDir });
     await expect(
-      manager.install(`${gitHttp.baseUrl}/evil.git#main:packages/escape-subdir`),
+      manager.install(`${gitHttp.origin}/evil.git#main:packages/escape-subdir`),
     ).rejects.toThrow(/escapes source root/);
     await expect(
-      manager.install(`${gitHttp.baseUrl}/evil.git#main:packages/nested-link`),
+      manager.install(`${gitHttp.origin}/evil.git#main:packages/nested-link`),
     ).rejects.toThrow(/escapes source root/);
   });
 
@@ -339,7 +327,7 @@ describe('Git repository and monorepo subdirectory plugin sources', () => {
     const gitRoot = path.dirname(path.dirname(path.dirname(repo.bareRepoDir)));
 
     let httpMode: '401' | 'sso-302' = '401';
-    const gatedHttpServer = createServer((req, res) => {
+    const gatedHttp = await startHttpFixture((req, res) => {
       if (httpMode === '401') {
         res.writeHead(401, { 'content-type': 'text/plain; charset=utf-8' });
         res.end('HTTP Basic: Access denied');
@@ -353,12 +341,7 @@ describe('Git repository and monorepo subdirectory plugin sources', () => {
       res.writeHead(302, { location: '/users/sign_in' });
       res.end();
     });
-    await new Promise<void>((resolve) => gatedHttpServer.listen(0, '127.0.0.1', resolve));
-    servers.push(gatedHttpServer);
-    const gatedAddr = gatedHttpServer.address();
-    if (gatedAddr === null || typeof gatedAddr === 'string') {
-      throw new Error('Failed to bind gated HTTP server');
-    }
+    endpoints.push(gatedHttp);
 
     const sshDir = await makeTempDir('plugin-fake-ssh-');
     const sshLogPath = path.join(sshDir, 'ssh-calls.log');
@@ -386,7 +369,7 @@ describe('Git repository and monorepo subdirectory plugin sources', () => {
     );
 
     vi.stubEnv('GIT_CONFIG_COUNT', '1');
-    vi.stubEnv('GIT_CONFIG_KEY_0', `url.http://127.0.0.1:${gatedAddr.port}/.insteadOf`);
+    vi.stubEnv('GIT_CONFIG_KEY_0', `url.${gatedHttp.origin}/.insteadOf`);
     vi.stubEnv('GIT_CONFIG_VALUE_0', 'https://git.example.com/');
     vi.stubEnv(
       'GIT_SSH_COMMAND',

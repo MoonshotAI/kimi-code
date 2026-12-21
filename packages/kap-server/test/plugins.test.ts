@@ -1,5 +1,4 @@
 import { execFileSync, spawn } from 'node:child_process';
-import { createServer } from 'node:http';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -13,7 +12,7 @@ import {
   OAuthUnauthorizedError,
   resolveKimiCodeOAuthRef,
 } from '@moonshot-ai/kimi-code-account';
-import { removeDirectory, zipArchive } from '@moonshot-ai/testkit/fixtures';
+import { removeDirectory, startHttpFixture, zipArchive } from '@moonshot-ai/testkit/fixtures';
 import { say, startFakeModel } from '@moonshot-ai/testkit/model';
 import {
   createGitHubSource,
@@ -1816,7 +1815,7 @@ describe('server-v2 /api/v1 plugins', () => {
 
     const gitExecPath = execFileSync('git', ['--exec-path'], { encoding: 'utf8' }).trim();
     const backendBin = join(gitExecPath, 'git-http-backend');
-    const gitHttp = createServer((req, res) => {
+    const gitHttp = await startHttpFixture((req, res) => {
       const parsed = new URL(req.url ?? '/', 'http://127.0.0.1');
       const child = spawn(backendBin, [], {
         env: {
@@ -1856,8 +1855,6 @@ describe('server-v2 /api/v1 plugins', () => {
         res.end(output.subarray(sep + sepLen));
       });
     });
-    await new Promise<void>((resolve) => gitHttp.listen(0, '127.0.0.1', resolve));
-    const gitPort = (gitHttp.address() as { port: number }).port;
 
     const model = await startFakeModel();
     model.script(say('Plugin skill received.'));
@@ -1890,7 +1887,7 @@ describe('server-v2 /api/v1 plugins', () => {
       'content-type': 'application/json',
     };
 
-    const gitlabSource = `http://127.0.0.1:${gitPort}/acme/team/plugins/-/tree/feat/board/v2/packages/acme-git-plugin`;
+    const gitlabSource = `${gitHttp.origin}/acme/team/plugins/-/tree/feat/board/v2/packages/acme-git-plugin`;
     try {
       const installResp = (await fetch(`${sessionBase}/api/v1/plugins`, {
         method: 'POST',
@@ -1946,7 +1943,7 @@ describe('server-v2 /api/v1 plugins', () => {
     } finally {
       await sessionServer.close();
       await model.close();
-      await new Promise<void>((resolve) => gitHttp.close(() => resolve()));
+      await gitHttp.close();
       await rm(sessionHome, { recursive: true, force: true });
       await rm(repoRoot, { recursive: true, force: true });
     }
