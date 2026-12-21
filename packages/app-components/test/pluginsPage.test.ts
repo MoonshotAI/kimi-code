@@ -2540,9 +2540,18 @@ describe('PluginsView', () => {
     await settle();
 
     expect(fakes.toast).toHaveBeenCalledWith(
-      expect.objectContaining({ variant: 'danger', title: '授权失败，请稍后重试', message: 'oauth down' }),
+      expect.objectContaining({
+        variant: 'danger',
+        title: '授权失败，请检查 MCP 配置中的认证信息',
+        actions: [expect.objectContaining({ label: '复制错误详情' })],
+      }),
       undefined,
     );
+    const failureToast = fakes.toast.mock.calls.find(([options]) => options.title === '授权失败，请检查 MCP 配置中的认证信息')?.[0];
+    failureToast?.actions?.[0]?.onClick({ dismiss: vi.fn() });
+    await settle();
+    expect(fakes.copyText).toHaveBeenCalledWith('oauth down');
+    expect(fakes.toast).toHaveBeenLastCalledWith(expect.objectContaining({ variant: 'success', title: '已复制' }), undefined);
     expect(host.querySelector('.ext-item__title .ext-status-badge--warning')?.textContent?.trim()).toBe('待授权');
     expect(host.querySelector('.ext-item__actions button')?.textContent?.trim()).toBe('授权');
   });

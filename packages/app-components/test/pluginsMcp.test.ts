@@ -955,7 +955,11 @@ describe('PluginsView MCP tab', () => {
     await settle();
 
     expect(rowByTitle('tools').querySelector('.ext-status-badge--warning')?.textContent).toContain('待授权');
-    expect(fakes.toast).toHaveBeenCalledWith(expect.objectContaining({ variant: 'danger', title: '授权失败，请稍后重试', message: 'oauth down' }));
+    expect(fakes.toast).toHaveBeenCalledWith(expect.objectContaining({
+      variant: 'danger',
+      title: '授权失败，请检查 MCP 配置中的认证信息',
+      actions: [expect.objectContaining({ label: '复制错误详情' })],
+    }));
   });
 
   it('emits the authorization result telemetry after the OAuth flow finishes in the browser', async () => {

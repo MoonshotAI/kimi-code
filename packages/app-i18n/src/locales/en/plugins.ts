@@ -58,7 +58,7 @@ export default {
   resettingAuthorization: 'Cancelling authorization…',
   resetAuthorizationConfirmMessage: 'Cancel authorization for {name}? This removes the OAuth credentials saved on this device. You will need to authorize again to continue',
   openAuthorizationLink: 'Open authorization link',
-  authFailedRetry: 'Authorization failed. Please try again later',
+  authFailedCheckAuth: 'Authorization failed. Check your MCP authentication settings',
   resetAuthFailed: "Couldn't cancel authorization. Please try again later",
   retryAuthorizationStatus: 'Retry loading authorization status',
   configure: 'Configure',

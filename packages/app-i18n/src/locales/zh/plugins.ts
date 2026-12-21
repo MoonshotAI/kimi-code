@@ -58,7 +58,7 @@ export default {
   resettingAuthorization: '正在取消授权…',
   resetAuthorizationConfirmMessage: '确定要取消 {name} 的授权吗？这会清除本机保存的 OAuth 凭据，之后需要重新授权才能继续使用',
   openAuthorizationLink: '打开授权链接',
-  authFailedRetry: '授权失败，请稍后重试',
+  authFailedCheckAuth: '授权失败，请检查 MCP 配置中的认证信息',
   resetAuthFailed: '取消授权失败，请稍后重试',
   retryAuthorizationStatus: '重试加载授权状态',
   configure: '配置',
