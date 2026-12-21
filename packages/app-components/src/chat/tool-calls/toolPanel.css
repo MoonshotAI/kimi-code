@@ -177,11 +177,14 @@
 }
 
 .tl-tail .tl-actions {
+  position: absolute;
+  right: 0;
+  top: 50%;
+  transform: translateY(-50%);
   display: inline-flex;
   align-items: center;
   justify-content: flex-end;
   gap: var(--space-1);
-  flex: none;
   width: 22px;
   opacity: 0;
   pointer-events: none;
@@ -190,6 +193,17 @@
 }
 .tl-tail .tl-actions.is-pair {
   width: 48px;
+}
+.tl-tail > :is(.tl-faint, .tl-chip) {
+  transition: opacity var(--duration-fast) var(--ease-out);
+}
+.tool-line:hover .tl-tail:has(> .tl-actions) > :is(.tl-faint, .tl-chip),
+.tool-line:focus-within .tl-tail:has(> .tl-actions) > :is(.tl-faint, .tl-chip) {
+  opacity: 0;
+}
+.tool-line:hover .tl-tail:has(> .tl-detach),
+.tool-line:focus-within .tl-tail:has(> .tl-detach) {
+  padding-right: 56px;
 }
 .tool-line:hover .tl-tail .tl-actions,
 .tool-line:focus-within .tl-tail .tl-actions {
@@ -237,6 +251,9 @@
 }
 @media (hover: none), (pointer: coarse) {
   .tl-tail .tl-actions {
+    position: static;
+    transform: none;
+    flex: none;
     opacity: 1;
     pointer-events: auto;
   }

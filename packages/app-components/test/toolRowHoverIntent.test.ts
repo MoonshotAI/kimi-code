@@ -168,5 +168,8 @@ describe('tool row hover intent gate', () => {
     const here = dirname(fileURLToPath(import.meta.url));
     const sfc = readFileSync(resolve(here, '../src/chat/tool-calls/ToolDisclosure.vue'), 'utf8');
     expect(sfc).not.toMatch(/\.tool-line:not\(\.open\)\s+\.tl-car\s*\{\s*display:\s*none/);
+    const panelCss = readFileSync(resolve(here, '../src/chat/tool-calls/toolPanel.css'), 'utf8');
+    expect(panelCss).toMatch(/\.tl-tail \.tl-actions\s*\{[^}]*position:\s*absolute;[^}]*right:\s*0;/);
+    expect(panelCss).toContain('.tool-line:hover .tl-tail:has(> .tl-actions) > :is(.tl-faint, .tl-chip)');
   });
 });
