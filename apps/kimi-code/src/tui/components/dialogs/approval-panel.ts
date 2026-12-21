@@ -11,6 +11,7 @@ import {
 } from '@moonshot-ai/pi-tui';
 import {
   Box,
+  type Element,
   Input as DomInput,
   Span,
   spansFromAnsi,
@@ -29,7 +30,7 @@ import type {
   FileContentDisplayBlock,
   PendingApproval,
 } from '#/tui/reverse-rpc/types';
-import { currentTheme } from '#/tui/theme';
+import { currentTheme, type ColorPalette } from '#/tui/theme';
 import { sanitizeShellOutput } from '#/tui/utils/shell-output';
 import { isSettlingClick } from '#/tui/utils/terminal-focus';
 
@@ -528,6 +529,8 @@ interface ApprovalDomElements {
   readonly hint: TextBlock;
   laidOutWidth: number;
   lastTerminalFocused: boolean;
+  renderedPalette: ColorPalette;
+  renderedTerminalBg: string;
 }
 
 export class ApprovalPanelComponent extends DockInputSection<ApprovalDomElements> {
@@ -620,14 +623,7 @@ export class ApprovalPanelComponent extends DockInputSection<ApprovalDomElements
 
     const body = new Box();
     body.style.paddingLeft = 2;
-    for (const block of blocks) {
-      body.append(...buildDisplayBlockElements(block));
-    }
-    if (this.request.data.description && blocks.every((block) => block.type === 'review')) {
-      for (const descLine of this.request.data.description.split('\n')) {
-        body.append(singleLine(descLine, { color: themeColor('textDim') }));
-      }
-    }
+    this.populateDomBody(body);
 
     const foot = new Box();
     Object.assign(foot.style, { borderBottomStyle: 'solid' });
@@ -799,13 +795,36 @@ export class ApprovalPanelComponent extends DockInputSection<ApprovalDomElements
       hint,
       laidOutWidth: 0,
       lastTerminalFocused: this.isTerminalFocused(),
+      renderedPalette: currentTheme.palette,
+      renderedTerminalBg: currentTheme.terminalBackground(),
     };
+  }
+
+  private populateDomBody(body: Box): void {
+    const blocks = this.visibleBlocks();
+    const children: Element[] = [];
+    for (const block of blocks) {
+      children.push(...buildDisplayBlockElements(block));
+    }
+    if (this.request.data.description && blocks.every((block) => block.type === 'review')) {
+      for (const descLine of this.request.data.description.split('\n')) {
+        children.push(singleLine(descLine, { color: themeColor('textDim') }));
+      }
+    }
+    body.replaceChildren(...children);
   }
 
   protected override syncDom(moveFocus: boolean): void {
     const dom = this.dom;
     if (dom === undefined) return;
     this.ensureValidSelection();
+
+    const terminalBg = currentTheme.terminalBackground();
+    if (dom.renderedPalette !== currentTheme.palette || dom.renderedTerminalBg !== terminalBg) {
+      dom.renderedPalette = currentTheme.palette;
+      dom.renderedTerminalBg = terminalBg;
+      this.populateDomBody(dom.body);
+    }
 
     const termFocused = this.isTerminalFocused();
     dom.lastTerminalFocused = termFocused;

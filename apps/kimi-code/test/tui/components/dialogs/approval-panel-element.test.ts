@@ -9,7 +9,8 @@ import {
 } from '#/tui/components/dialogs/approval-panel';
 import type { PendingApproval } from '#/tui/reverse-rpc/types';
 import { currentTheme } from '#/tui/theme';
-import { darkColors } from '#/tui/theme/colors';
+import { darkColors, lightColors } from '#/tui/theme/colors';
+import { documentTheme } from '#/tui/theme/dom-color';
 
 import {
   blurToEditor,
@@ -250,5 +251,50 @@ describe('ApprovalPanelComponent on TuiDomScreen', () => {
     escScreen.vt.sendInput(ESC);
     await settle(escScreen);
     expect(escResponses).toEqual([{ response: 'rejected' }]);
+  });
+
+  it('refreshes diff and file_content syntax colors when the active theme changes while open', async () => {
+    const diffRequest: PendingApproval = {
+      data: {
+        id: 'app-theme-diff',
+        tool_call_id: 'tc-theme-diff',
+        tool_name: 'Edit',
+        action: 'edit',
+        description: '',
+        display: [
+          {
+            type: 'diff',
+            path: 'src/theme-check.ts',
+            old_text: 'const mode = "dark";',
+            new_text: 'const mode = "light";',
+          },
+        ],
+        choices: [{ label: 'Approve once', response: 'approved' }],
+      },
+    };
+    const panel = new ApprovalPanelComponent(diffRequest, vi.fn(), undefined, undefined, {
+      layout: { maxBodyRows: 16 },
+    });
+    const screen = await mountApproval(panel);
+    const domHost = screen.state.ui as TuiDomScreen;
+
+    const findAddedCell = () => {
+      const viewport = screen.vt.getViewport();
+      const rowIdx = viewport.findIndex((r) => r.includes('+ const mode'));
+      const colIdx = viewport[rowIdx]!.indexOf('+');
+      return screen.vt.getCell(colIdx, rowIdx);
+    };
+
+    const darkCell = findAddedCell();
+
+    currentTheme.setPalette(lightColors);
+    currentTheme.setTerminalBackground('#FFFFFF');
+    domHost.document.theme = documentTheme(lightColors);
+    panel.invalidate();
+    domHost.requestRender();
+    await settle(screen);
+
+    const lightCell = findAddedCell();
+    expect(lightCell.fg !== darkCell.fg || lightCell.bg !== darkCell.bg).toBe(true);
   });
 });

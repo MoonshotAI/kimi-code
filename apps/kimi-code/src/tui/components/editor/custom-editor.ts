@@ -240,6 +240,7 @@ export class CustomEditor
   private dom: EditorDomElements | undefined;
   private domPasteCounter = 0;
   private domPasteMarkSeq = 0;
+  private domHistoryDraftPastes: Map<number, string> | undefined;
   private domJumpMode: 'forward' | 'backward' | null = null;
   private syncingDom = false;
   private lastDomKeyEdit: DomKeyEditKind | undefined;
@@ -373,27 +374,66 @@ export class CustomEditor
     return super.getCursor();
   }
 
-  override setText(text: string, options?: { preservePasteRegistry?: boolean }): void {
+  private exitDomHistoryBrowsing(): void {
+    this.domHistoryDraftPastes = undefined;
+    this.internals().exitHistoryBrowsing();
+  }
+
+  private runBaseEditorMutation<T>(
+    mutate: () => T,
+    syncOptions?: {
+      readonly preserveUndo?: boolean;
+      readonly resetPasteCounter?: boolean;
+      readonly shouldSyncDom?: () => boolean;
+    },
+  ): T {
     if (this.isDomActive()) {
       this.syncBaseStateFromDom();
     }
-    super.setText(text, options);
-    if (this.dom !== undefined) {
-      if (!options?.preservePasteRegistry) {
-        this.domPasteCounter = 0;
-      }
-      this.syncDomFromBaseState();
+    const originalOnChange = this.onChange;
+    let notified = false;
+    if (originalOnChange !== undefined) {
+      this.onChange = () => {
+        notified = true;
+      };
     }
+    let result!: T;
+    try {
+      result = mutate();
+      if (this.dom !== undefined && (syncOptions?.shouldSyncDom?.() ?? true)) {
+        if (syncOptions?.resetPasteCounter === true) {
+          this.domPasteCounter = 0;
+        }
+        this.syncDomFromBaseState(
+          syncOptions?.preserveUndo === true ? { preserveUndo: true } : undefined,
+        );
+      }
+    } finally {
+      this.onChange = originalOnChange;
+    }
+    if (notified) {
+      originalOnChange?.(this.getText());
+    }
+    return result;
+  }
+
+  override setText(text: string, options?: { preservePasteRegistry?: boolean }): void {
+    if (!options?.preservePasteRegistry) {
+      this.domHistoryDraftPastes = undefined;
+    }
+    this.runBaseEditorMutation(
+      () => {
+        super.setText(text, options);
+      },
+      { resetPasteCounter: !options?.preservePasteRegistry },
+    );
   }
 
   override clearHistory(): void {
-    if (this.isDomActive()) {
-      this.syncBaseStateFromDom();
-    }
-    super.clearHistory();
-    if (this.dom !== undefined) {
-      this.syncDomFromBaseState();
-    }
+    this.domHistoryDraftPastes = undefined;
+    this.runBaseEditorMutation(() => {
+      super.clearHistory();
+    });
   }
 
   override insertTextAtCursor(text: string): void {
@@ -405,7 +445,7 @@ export class CustomEditor
         .replaceAll('\t', '    ');
       if (normalized.length === 0) return;
       this.cancelAutocompleteActivity();
-      this.internals().exitHistoryBrowsing();
+      this.exitDomHistoryBrowsing();
       this.syncingDom = true;
       try {
         dom.textArea.setRangeText(
@@ -571,7 +611,7 @@ export class CustomEditor
     } finally {
       this.syncingDom = false;
     }
-    this.internals().exitHistoryBrowsing();
+    this.exitDomHistoryBrowsing();
     this.syncBaseStateFromDom();
     this.refreshDomDecorations();
     this.onChange?.(this.getText());
@@ -609,13 +649,12 @@ export class CustomEditor
   }
 
   protected override acceptAutocompleteItem(item: SelectItem): void {
-    if (this.isDomActive()) {
-      this.syncBaseStateFromDom();
-    }
-    super.acceptAutocompleteItem(item);
-    if (this.dom !== undefined) {
-      this.syncDomFromBaseState({ preserveUndo: true });
-    }
+    this.runBaseEditorMutation(
+      () => {
+        super.acceptAutocompleteItem(item);
+      },
+      { preserveUndo: true },
+    );
     this.reopenAutocompleteAfterInput();
   }
 
@@ -950,7 +989,7 @@ export class CustomEditor
     root.addEventListener('click', (event) => {
       if (event.button !== 'left') return;
       this.pasted = undefined;
-      this.internals().exitHistoryBrowsing();
+      this.exitDomHistoryBrowsing();
       this.syncBaseStateFromDom();
       this.refreshDomDecorations();
       if (this.isShowingAutocomplete()) {
@@ -1008,7 +1047,7 @@ export class CustomEditor
     }
 
     this.cancelAutocompleteActivity();
-    internals.exitHistoryBrowsing();
+    this.exitDomHistoryBrowsing();
 
     const emptyPromptBeforePaste =
       this.inputMode === 'prompt' && textArea.value.length === 0;
@@ -1387,7 +1426,7 @@ export class CustomEditor
 
   private afterDomTextEdited(editKind: DomKeyEditKind | undefined): void {
     const internals = this.internals();
-    internals.exitHistoryBrowsing();
+    this.exitDomHistoryBrowsing();
     this.syncBaseStateFromDom(editKind);
     this.refreshDomDecorations();
     this.onChange?.(this.getText());
@@ -1483,12 +1522,34 @@ export class CustomEditor
 
   private navigateDomHistory(direction: 1 | -1): boolean {
     const internals = this.internals();
-    this.syncBaseStateFromDom();
-    const beforeIndex = internals.historyIndex;
-    this.cancelAutocompleteActivity();
-    internals.navigateHistory(direction);
-    if (internals.historyIndex === beforeIndex) return false;
-    this.syncDomFromBaseState();
+    let moved = false;
+    this.runBaseEditorMutation(
+      () => {
+        const beforeIndex = internals.historyIndex;
+        const enteringFromDraft =
+          beforeIndex === -1 && internals.pastes.size > 0
+            ? new Map(internals.pastes)
+            : undefined;
+        this.cancelAutocompleteActivity();
+        internals.navigateHistory(direction);
+        if (internals.historyIndex === beforeIndex) return;
+        moved = true;
+        if (beforeIndex === -1 && internals.historyIndex >= 0) {
+          this.domHistoryDraftPastes = enteringFromDraft;
+          internals.pastes.clear();
+        } else if (internals.historyIndex === -1) {
+          internals.pastes.clear();
+          if (this.domHistoryDraftPastes !== undefined) {
+            for (const [pasteId, content] of this.domHistoryDraftPastes) {
+              internals.pastes.set(pasteId, content);
+            }
+            this.domHistoryDraftPastes = undefined;
+          }
+        }
+      },
+      { shouldSyncDom: () => moved },
+    );
+    if (!moved) return false;
     this.tui.requestRender();
     return true;
   }
@@ -1528,7 +1589,7 @@ export class CustomEditor
     const pos = dom.textArea.selectionEnd;
     if (pos <= 0) return;
     this.cancelAutocompleteActivity();
-    this.internals().exitHistoryBrowsing();
+    this.exitDomHistoryBrowsing();
     this.syncingDom = true;
     try {
       dom.textArea.setRangeText('\n', pos - 1, pos, 'end');
@@ -1545,7 +1606,7 @@ export class CustomEditor
     const dom = this.dom;
     if (dom === undefined) return;
     this.cancelAutocompleteActivity();
-    this.internals().exitHistoryBrowsing();
+    this.exitDomHistoryBrowsing();
     this.syncingDom = true;
     try {
       dom.textArea.setRangeText(
@@ -1582,7 +1643,7 @@ export class CustomEditor
     internals.pasteCounter = 0;
     internals.undoStack.clear();
     internals.lastAction = null;
-    internals.exitHistoryBrowsing();
+    this.exitDomHistoryBrowsing();
     this.refreshDomDecorations();
 
     this.onChange?.('');

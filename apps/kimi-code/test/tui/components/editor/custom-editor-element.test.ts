@@ -699,4 +699,70 @@ describe('CustomEditor native DOM TextArea', () => {
       harness.stop();
     }
   });
+
+  it('preserves folded paste expansions across history browsing and synchronizes completed text before notifying onChange', async () => {
+    const harness = await startDomEditor({ width: 60, height: 18 });
+    try {
+      const { vt, editor } = harness;
+      editor.addToHistory('older command');
+      editor.addToHistory('recent command');
+
+      const observedOnChanges: Array<{ arg: string; text: string; area: string }> = [];
+      editor.onChange = (arg) => {
+        observedOnChanges.push({
+          arg,
+          text: editor.getText(),
+          area: editor[EDITOR_TEXT_AREA]()?.value ?? '',
+        });
+      };
+
+      vt.sendInput('/go');
+      await settle(vt, (s) => s.some((r) => r.includes('/goal')));
+      observedOnChanges.length = 0;
+
+      vt.sendInput('\t');
+      await settle(vt, (s) => s.some((r) => r.includes('/goal ')));
+      expect(observedOnChanges.length).toBeGreaterThan(0);
+      expect(observedOnChanges[0]).toEqual({
+        arg: '/goal ',
+        text: '/goal ',
+        area: '/goal ',
+      });
+
+      editor.setText('');
+      await vt.waitForRender();
+
+      const twelveLines = Array.from({ length: 12 }, (_, idx) => `pasted-line-${String(idx + 1)}`).join('\n');
+      vt.sendInput('prefix ');
+      vt.sendInput(`${PASTE_START}${twelveLines}${PASTE_END}`);
+      await settle(vt, (s) => s.some((r) => r.includes('[paste #1 +12 lines]')));
+      expect(editor.getExpandedText()).toBe(`prefix ${twelveLines}`);
+
+      vt.sendInput('\u001B[A');
+      vt.sendInput('\u001B[A');
+      await settle(vt, (s) => s.some((r) => r.includes('recent command')));
+      expect(editor.getText()).toBe('recent command');
+      expect(editor.getExpandedText()).toBe('recent command');
+
+      vt.sendInput('\u001B[A');
+      await settle(vt, (s) => s.some((r) => r.includes('older command')));
+      expect(editor.getText()).toBe('older command');
+
+      vt.sendInput('\u001B[B');
+      await settle(vt, (s) => s.some((r) => r.includes('recent command')));
+      vt.sendInput('\u001B[B');
+      await settle(vt, (s) => s.some((r) => r.includes('[paste #1 +12 lines]')));
+
+      expect(editor.getText()).toBe('prefix [paste #1 +12 lines]');
+      expect(editor.getExpandedText()).toBe(`prefix ${twelveLines}`);
+
+      const submitted: string[] = [];
+      editor.onSubmit = (value) => submitted.push(value);
+      vt.sendInput('\r');
+      await vt.waitForRender();
+      expect(submitted).toEqual([`prefix ${twelveLines}`]);
+    } finally {
+      harness.stop();
+    }
+  });
 });
