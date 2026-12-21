@@ -106,6 +106,7 @@ export interface IAgentTowerService {
   handoverState?(): TowerHandoverState | undefined;
   syncHandoverState?(handover: TowerHandoverState | undefined): void;
   takeHandoverExitNotice?(): string | undefined;
+  needsHandoverReminderPrep?(): boolean;
   prepareHandoverTurn?(): Promise<void>;
 }
 

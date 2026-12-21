@@ -210,7 +210,7 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
       this.dispatcher.afterRestore('tower', async () => {
         this.migrateRestoredActiveTools();
         await this.reconcileForeignTower();
-        await this.restorePersistedHandoverState();
+        if (this.isActive) await this.restorePersistedHandoverState();
         this.restoreTowerTools();
         if (this.isActive) {
           await this.modeMutex.current?.beforeTowerEnter();
@@ -933,6 +933,16 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
     return notice;
   }
 
+  needsHandoverReminderPrep(): boolean {
+    return (
+      this.agentCtx.agentId === 'main' &&
+      (this.handover !== undefined ||
+        this.handoverExitPersist !== undefined ||
+        this.handoverExitNotice !== undefined ||
+        (this.isActive && this.humanTurnCount !== this.handoverHandledHumanTurnCount))
+    );
+  }
+
   async prepareHandoverTurn(): Promise<void> {
     if (this.agentCtx.agentId !== 'main') return;
     if (this.humanTurnCount !== this.handoverHandledHumanTurnCount) {
@@ -1013,11 +1023,14 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
   }
 
   private async restorePersistedHandoverState(): Promise<void> {
-    if (this.agentCtx.agentId !== 'main') return;
+    if (this.agentCtx.agentId !== 'main' || !this.isActive) return;
     const state = await newTowerStore(this.sessionCtx)
       .load()
       .catch(() => undefined);
-    this.syncHandoverState(state?.handover);
+    const ownsWorkspace =
+      state !== undefined &&
+      (state.sessionId === undefined || state.sessionId === this.sessionCtx.sessionId);
+    this.syncHandoverState(ownsWorkspace ? state.handover : undefined);
   }
 
   private async stopPersistedHandover(reason: string): Promise<void> {
