@@ -1769,6 +1769,38 @@
         ],
         "type": "object"
       },
+      "ErrorRequestBodyTooLarge": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "enum": [
+              41307
+            ],
+            "type": "number"
+          },
+          "data": {
+            "enum": [
+              null
+            ],
+            "nullable": true,
+            "type": "string"
+          },
+          "details": {},
+          "msg": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "msg",
+          "data",
+          "request_id"
+        ],
+        "type": "object"
+      },
       "ErrorSessionBusy": {
         "additionalProperties": false,
         "properties": {
@@ -18815,6 +18847,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/ErrorWorktreeStateInvalid"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorRequestBodyTooLarge"
                     }
                   ]
                 }
@@ -19061,6 +19096,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/ErrorWorktreeStateInvalid"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorRequestBodyTooLarge"
                     }
                   ]
                 }
@@ -19677,6 +19715,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/ErrorWorktreeStateInvalid"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorRequestBodyTooLarge"
                     }
                   ]
                 }
@@ -19759,6 +19800,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/ErrorSessionStale"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorRequestBodyTooLarge"
                     }
                   ]
                 }

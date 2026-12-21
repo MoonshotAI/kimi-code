@@ -100,6 +100,8 @@ const promptParamsSchema = z.object({
 
 const validationDetailsSchema = z.array(z.object({ path: z.string(), message: z.string() }));
 
+export const PROMPT_BODY_MAX_BYTES = 8 * 1024 * 1024;
+
 async function resolveSession(core: Scope, sessionId: string): Promise<ISessionScopeHandle> {
   const session = await resumeSessionById(core.accessor, sessionId);
   if (session === undefined) {
@@ -240,6 +242,7 @@ export function registerPromptsRoutes(app: PromptRouteHost, core: Scope, convers
     [ErrorCode.AUTH_MODEL_NOT_RESOLVED]: {},
     [ErrorCode.ENVIRONMENT_NOT_FOUND]: {},
     [ErrorCode.ENVIRONMENT_UNAVAILABLE]: {},
+    [ErrorCode.REQUEST_BODY_TOO_LARGE]: {},
     ...sessionConflictErrors,
   };
   const submitRoute = defineRoute(
@@ -258,7 +261,7 @@ export function registerPromptsRoutes(app: PromptRouteHost, core: Scope, convers
       await runSubmit(req, reply, req.params.session_id, req.params.prompt_id, req.body, false);
     },
   );
-  app.put(submitRoute.path, submitRoute.options, submitRoute.handler as Parameters<PromptRouteHost['put']>[2]);
+  app.put(submitRoute.path, { ...submitRoute.options, bodyLimit: PROMPT_BODY_MAX_BYTES }, submitRoute.handler as Parameters<PromptRouteHost['put']>[2]);
 
   const legacySubmitRoute = defineRoute(
     {
@@ -277,7 +280,7 @@ export function registerPromptsRoutes(app: PromptRouteHost, core: Scope, convers
       await runSubmit(req, reply, req.params.session_id, req.body.prompt_id, req.body, false, true);
     },
   );
-  app.post(legacySubmitRoute.path, legacySubmitRoute.options, legacySubmitRoute.handler as Parameters<PromptRouteHost['post']>[2]);
+  app.post(legacySubmitRoute.path, { ...legacySubmitRoute.options, bodyLimit: PROMPT_BODY_MAX_BYTES }, legacySubmitRoute.handler as Parameters<PromptRouteHost['post']>[2]);
 
   const directSteerRoute = defineRoute(
     {
@@ -295,7 +298,7 @@ export function registerPromptsRoutes(app: PromptRouteHost, core: Scope, convers
       await runSubmit(req, reply, req.params.session_id, req.body.prompt_id, req.body, true);
     },
   );
-  app.post(directSteerRoute.path, directSteerRoute.options, directSteerRoute.handler as Parameters<PromptRouteHost['post']>[2]);
+  app.post(directSteerRoute.path, { ...directSteerRoute.options, bodyLimit: PROMPT_BODY_MAX_BYTES }, directSteerRoute.handler as Parameters<PromptRouteHost['post']>[2]);
 
   const steerManyRoute = defineRoute(
     {

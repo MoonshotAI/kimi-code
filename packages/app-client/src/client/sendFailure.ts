@@ -1,4 +1,4 @@
-import { isDaemonApiError } from '@moonshot-ai/app-core/api';
+import { isDaemonApiError, REQUEST_BODY_TOO_LARGE_CODE } from '@moonshot-ai/app-core/api';
 import { AUTH_MODEL_NOT_RESOLVED_CODE, type ChatGateVerdict } from '../lib/chatGate';
 import { t } from './deps';
 import { notifySessionOccupied, notifySessionStale } from './sessionOccupancy';
@@ -26,12 +26,22 @@ function isDefaultModelMissing(err: unknown): boolean {
   return typeof (details as { model_id?: unknown }).model_id !== 'string';
 }
 
+function requestBodyLimitBytes(err: unknown): number | undefined {
+  if (!isDaemonApiError(err) || err.code !== REQUEST_BODY_TOO_LARGE_CODE) return undefined;
+  const limit = (err.details as { limit_bytes?: unknown } | null | undefined)?.limit_bytes;
+  return typeof limit === 'number' ? limit : undefined;
+}
+
 function failureCopy(err: unknown): { title?: string; message?: string } {
   if (isDefaultModelMissing(err)) {
     return { title: t('warnings.sendFailedTitle'), message: t('warnings.sendFailedNoDefaultModelMessage') };
   }
   if (err instanceof PromptFailedError) {
     return { title: t('warnings.sendFailedTitle'), message: t('warnings.promptFailedMessage') };
+  }
+  const limitBytes = requestBodyLimitBytes(err);
+  if (limitBytes !== undefined) {
+    return { title: t('warnings.sendFailedTitle'), message: t('warnings.promptTooLargeMessage', { limit: `${Math.round(limitBytes / 1024 / 1024)} MB` }) };
   }
   return {};
 }
