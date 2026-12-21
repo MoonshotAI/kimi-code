@@ -208,6 +208,41 @@ describe('BrowserAutomationController', () => {
     vi.clearAllMocks();
   });
 
+  it('sends the trusted main turn to the renderer through creation, activation and lease checks', async () => {
+    const host = createHost();
+    attachBrowserAutomationWindow(host as never);
+    const base = { protocol: BROWSER_AUTOMATION_PROTOCOL } as const;
+    const caller = { mainTurnNumber: 0 };
+    const created = await runBrowserAutomation({ ...base, operation: 'browser.create_tab', url: 'https://example.com/' }, undefined, 'session', caller);
+    expect(created.ok).toBe(true);
+    const tabId = created.tab!.tabId;
+    const activated = await runBrowserAutomation({ ...base, operation: 'browser.activate_tab', tabId }, undefined, 'session', caller);
+    expect(activated.ok).toBe(true);
+    const closed = await runBrowserAutomation({ ...base, operation: 'browser.close_tab', tabId }, undefined, 'session', caller);
+    expect(closed.ok).toBe(true);
+    const commands = host.webContents.send.mock.calls.map(([, payload]) => payload).filter(payload => payload.command);
+    expect(commands.map(payload => payload.command?.action)).toEqual(expect.arrayContaining(['get_state', 'create_tab', 'activate_tab', 'close_tab']));
+    for (const command of commands) {
+      expect(command).toMatchObject({ sessionId: 'session', mainTurnNumber: 0 });
+      expect(command).not.toHaveProperty('controller');
+    }
+  });
+
+  it('cancels queued renderer work and ignores late replies after a main turn ends', async () => {
+    const host = createHost();
+    attachBrowserAutomationWindow(host as never);
+    const queued = host.holdStateRequests();
+    const stop = new AbortController();
+    const pending = runBrowserAutomation({ protocol: BROWSER_AUTOMATION_PROTOCOL, operation: 'browser.create_tab', url: 'https://example.com/' },
+      stop.signal, 'session', { mainTurnNumber: 3 });
+    await vi.waitFor(() => expect(queued.pending()).toBe(1));
+    stop.abort();
+    queued.settle();
+    await expect(pending).resolves.toMatchObject({ ok: false, error: { code: 'OPERATION_ABORTED' } });
+    expect(host.webContents.send.mock.calls.map(([, request]) => request.command?.action ?? 'cancel')).toEqual(['get_state', 'cancel']);
+    expect(mocks.navigate).not.toHaveBeenCalled();
+  });
+
   it('hands the element target lookup to the activity of that operation', async () => {
     attachBrowserAutomationWindow(createHost() as never);
     const base = { protocol: BROWSER_AUTOMATION_PROTOCOL } as const;

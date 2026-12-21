@@ -38,7 +38,7 @@
     {
       "run": "node scripts/checks/test-doubles.mjs",
       "in": "package.json#scripts.lint",
-      "why": "New tests must script models and fake MCP servers through the shared testkit; this check freezes the legacy doubles at their current use per file so new cases cannot add to them."
+      "why": "Tests use the shared testkit. Reject retired test runners and hand-written external service doubles."
     },
     {
       "run": "node scripts/checks/fixed-waits.mjs",
@@ -106,9 +106,9 @@
       "why": "The guards are code too. Their tests keep a broken guard from silently passing everything."
     },
     {
-      "run": "node --test 'scripts/check-*.test.mjs'",
+      "run": "node --test 'scripts/*.test.mjs'",
       "in": ".github/workflows/ci.yml#jobs.lint",
-      "why": "Discover regression tests next to root check scripts, including the comment checker. A new check test must run without a separate workflow edit."
+      "why": "Discover every top-level script test, including the checkers and release tools. A hand-maintained list missed the Canary provider and macOS installer tests."
     },
     {
       "run": "pnpm run sherif",

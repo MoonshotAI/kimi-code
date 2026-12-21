@@ -1,4 +1,4 @@
-import { findPromptMessage } from '@moonshot-ai/app-core/conversation';
+import { findPromptTurn } from '@moonshot-ai/app-core/conversation';
 import { createPromptPipeline } from '../client/usePromptPipeline';
 import { modelSwitchConfirmStore } from '../stores/modelSwitchConfirm';
 import { sessionsStore } from '../stores/sessions';
@@ -29,7 +29,7 @@ function createSharedPromptPipeline() {
     mapSendAuthFailure,
     isMainTurnRunning: mainTurnRunning,
     hasUnechoedPrompt: (sessionId) => unechoedOptimisticMessages(sessionId).length > 0,
-    transcriptHasPrompt: (sessionId, promptId) => findPromptMessage(mainTurnsOf(sessionId), promptId) !== undefined,
+    transcriptHasPrompt: (sessionId, promptId) => findPromptTurn(mainTurnsOf(sessionId), promptId) !== undefined,
     isCompacting: isMainCompactingOrStarting,
     isQueueHeld: (sessionId) => modelSwitchConfirmStore().holdsPromptQueue(sessionId),
     isMainWaitForWaiting: mainWaitForWaiting,

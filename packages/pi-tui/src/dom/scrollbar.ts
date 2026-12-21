@@ -1,5 +1,5 @@
 import type { ParsedLine } from "./ansi-line.ts";
-import { type CellBuffer, ColorMode, packColor } from "./cell-buffer.ts";
+import { CellAttr, type CellBuffer, ColorMode, cellColor, packColor } from "./cell-buffer.ts";
 import { bordersOf, layoutSymbol, type Rect, type ScrollView, scrollMetricsSymbol } from "./element.ts";
 
 /** Where a ScrollView draws its scroll bar on screen. */
@@ -24,6 +24,7 @@ export function scrollbarGeometry(view: ScrollView, rect: Rect): ScrollbarGeomet
 	const { style } = view[layoutSymbol];
 	if (contentHeight <= viewportHeight || style.scrollbarWidth === "none") return undefined;
 	const borders = bordersOf(style);
+	const thin = style.scrollbarWidth === "thin";
 	const trackHeight = rect.height - borders.top - borders.bottom;
 	if (trackHeight <= 0) return undefined;
 	const thumbHeight = Math.max(
@@ -34,7 +35,7 @@ export function scrollbarGeometry(view: ScrollView, rect: Rect): ScrollbarGeomet
 	const thumbOffset = Math.round((view.scrollTop / maxScrollTop) * (trackHeight - thumbHeight));
 	const trackTop = rect.y + borders.top;
 	return {
-		column: rect.x + rect.width - 1 - borders.right,
+		column: rect.x + rect.width - 1 - (thin ? 0 : borders.right),
 		trackTop,
 		trackHeight,
 		thumbTop: trackTop + thumbOffset,
@@ -51,14 +52,23 @@ export function scrollTopForThumb(geometry: ScrollbarGeometry, pointerY: number,
 	return Math.round((thumbOffset / maxThumbOffset) * geometry.maxScrollTop);
 }
 
+/**
+ * Paints the bar of a view placed at `rect`. A thin bar draws only a bold ┃ thumb, in the border color or, while
+ * dragged, in the default color, on the right border or, without one, over the view's last column.
+ */
 export function paintScrollbar(view: ScrollView, rect: Rect, clip: Rect, buffer: CellBuffer, dragged: boolean): void {
 	const geometry = scrollbarGeometry(view, rect);
 	if (!geometry || geometry.column < clip.x || geometry.column >= clip.x + clip.width) return;
+	const { style } = view[layoutSymbol];
+	const thin = style.scrollbarWidth === "thin";
 	const end = Math.min(geometry.trackTop + geometry.trackHeight, clip.y + clip.height);
 	for (let row = Math.max(geometry.trackTop, clip.y); row < end; row++) {
 		const thumb = row >= geometry.thumbTop && row < geometry.thumbTop + geometry.thumbHeight;
-		const glyph = thumb ? (dragged ? "█" : "┃") : "│";
-		const line = cellLine(glyph, thumb ? THUMB_COLOR : TRACK_COLOR);
+		if (thin && !thumb) continue;
+		const line = thin
+			? cellLine("┃", dragged ? 0 : cellColor(style.borderColor))
+			: cellLine(thumb ? (dragged ? "█" : "┃") : "│", thumb ? THUMB_COLOR : TRACK_COLOR);
+		if (thin) line.attrs[0] = CellAttr.Bold;
 		buffer.writeLine(line, geometry.column, row, clip.x, clip.x + clip.width);
 	}
 }

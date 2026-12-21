@@ -337,6 +337,7 @@ export class Editor implements Component, Focusable {
 	private lastWidth: number = 80;
 	private renderedVisibleLineCount = 1;
 	private renderedAutocompleteHeight = 0;
+	private renderedPaddingX: number | undefined;
 
 	// Vertical scrolling support
 	private scrollOffset: number = 0;
@@ -645,6 +646,7 @@ export class Editor implements Component, Focusable {
 
 		// Store for cursor navigation (must match wrapping width)
 		this.lastWidth = layoutWidth;
+		this.renderedPaddingX = paddingX;
 
 		// Layout the text
 		const layoutLines = this.layoutText(layoutWidth);
@@ -807,6 +809,20 @@ export class Editor implements Component, Focusable {
 		this.exitHistoryBrowsing();
 		if (this.autocompleteState) this.updateAutocomplete();
 		return { handled: true, focus: true };
+	}
+
+	/**
+	 * The cell of the editor as last rendered that shows a position in the text; undefined before the first render, for
+	 * a position outside the text, and while the position is scrolled away.
+	 */
+	cellAt(line: number, col: number): { x: number; y: number } | undefined {
+		const text = this.state.lines[line];
+		if (this.renderedPaddingX === undefined || text === undefined || col < 0 || col > text.length) return undefined;
+		const visualLines = this.buildVisualLineMap(this.lastWidth);
+		const index = this.findVisualLineAt(visualLines, line, col);
+		const row = index - this.scrollOffset;
+		if (row < 0 || row >= this.renderedVisibleLineCount) return undefined;
+		return { x: this.renderedPaddingX + visibleWidth(text.slice(visualLines[index]!.startCol, col)), y: row + 1 };
 	}
 
 	handleInput(data: string): void {

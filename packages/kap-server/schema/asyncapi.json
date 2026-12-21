@@ -2368,6 +2368,13 @@
                   ],
                   "type": "string"
                 },
+                "prompt_ids": {
+                  "items": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
                 "retry": {
                   "$ref": "#/components/schemas/TurnsTurnRetry"
                 },
@@ -2538,6 +2545,13 @@
                       "failed"
                     ],
                     "type": "string"
+                  },
+                  "prompt_ids": {
+                    "items": {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "type": "array"
                   },
                   "retry": {
                     "$ref": "#/components/schemas/TurnsTurnRetry"

@@ -10,6 +10,8 @@
 
 | 场景 | 保障什么 | 来源 | 改动须知 |
 |---|---|---|---|
+| `renamed-project-keeps-its-pinned-conversations` | 项目改名并置顶后重启，按新项目名取消置顶，两个会话各自保留原来的回答 | #6154 功能地图缺口，Desktop 1.7.1 项目菜单 | 契约：项目操作不能改变会话归属或重复发送。现状：置顶状态和名称跨重启保留。造景：两条行程 |
+| `terminal-renames-the-selected-session` | 终端用 /title 改名再读回，重启后按新标题打开原对话，另一会话不受影响 | #6154 功能地图缺口，CLI 2.10.1 会话标题命令 | 契约：标题、列表和实际重开的对话一致。造景：两条路线与不同回答 |
 | `cancelling-an-imported-session-send-restores-the-draft` | 取消向占用中的导入会话发送，草稿只回到原会话。切走再切回，释放后手动提交只发一次 | #6424 | 契约。造景：对照另一会话的空输入框和模型历史 |
 | `desktop-imports-a-busy-cli-session-and-retries-once` | 从侧栏导入 CLI 会话，CLI 再次占用期间不能发送。退出后重试一次，模型收到终端新回答和唯一草稿 | #6424 | 契约。造景：CLI 先离开会话才能导入。导入后重新占用，独立会话不能串入 |
 | `each-session-keeps-its-summary-and-later-replies` | 两个会话各自压缩、补充要求。重启后分别追问，模型只带本会话的摘要和后续问答 | 延伸 #5423 的手动压缩与重开 | 契约。摘要和原回答使用不同文字，核对压缩输入、界面和追问的上下文 |

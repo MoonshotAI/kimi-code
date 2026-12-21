@@ -198,10 +198,21 @@ const allowBatchRender = computed(() => !props.streaming && !historyState);
 const resolvedImages = reactive(new Map<string, string>(imageKey ? imageCache?.get(imageKey, props.text) : undefined));
 const pendingImages = new Set<string>();
 const staleImages = new Set<string>();
-const blobImageUrls = new Map<string, string>();
-provide(MarkdownImageUrlsKey, (src) => blobImageUrls.get(src));
 
 const images = computed(() => imageSources(markdownBody.value));
+
+function isDirectImage(url: string): boolean {
+  return url.startsWith('blob:') || /^data:image\/(?:png|gif|jpe?g|webp|avif|bmp);base64,/i.test(url);
+}
+
+provide(MarkdownImageUrlsKey, (token) => {
+  const index = pendingImageIndex(token);
+  if (index === null) return;
+  const original = images.value[index]?.src;
+  if (!original || !isLocalImageSrc(original)) return;
+  const url = resolvedImages.get(original);
+  if (url && isDirectImage(url)) return { url, path: localImagePath(original) };
+});
 
 function isLocalImageSrc(src: string): boolean {
   return !/^(https?:|data:|blob:)/i.test(src);
@@ -238,7 +249,7 @@ function queueImageResolution(): void {
         resolvedImages.set(src, '');
       })
       .finally(() => {
-        pendingImages.delete(src);
+        if (epoch === imageResolutionEpoch) pendingImages.delete(src);
       });
   }
 }
@@ -255,18 +266,13 @@ watch(resolveImageFn, () => {
 function rewriteImageSrcs(text: string): string {
   const resolveImage = resolveImageFn.value;
   if (!resolveImage) return text;
-  const sub = (src: string): string | null => {
+  const sub = (src: string, index: number): string | null => {
     if (!isLocalImageSrc(src)) return null;
     const resolved = resolvedImages.get(src);
-    const index = images.value.findIndex(image => image.src === src);
     if (resolved === undefined) return pendingImageSrc(index);
-    if (resolved === '') return null;
-    if (resolved.startsWith('blob:')) {
-      const token = `https://example.invalid/blob/${index}/${encodeURIComponent(resolved)}`;
-      blobImageUrls.set(token, resolved);
-      return token;
-    }
-    return resolved;
+    // Raw HTML bypasses the custom Markdown image node and needs its real URL.
+    if (!images.value[index]?.html && isDirectImage(resolved)) return pendingImageSrc(index);
+    return resolved || null;
   };
   return rewriteImageSources(text, images.value, sub);
 }
@@ -283,10 +289,12 @@ historyState?.set(imageSizesKey, imageSizes);
 
 function imageSourceOf(src: string): { key: string; pending: boolean } {
   const index = pendingImageIndex(src);
-  if (index !== null) return { key: images.value[index]?.src ?? src, pending: true };
-  const target = blobImageUrls.get(src) ?? src;
+  if (index !== null) {
+    const key = images.value[index]?.src ?? src;
+    return { key, pending: !resolvedImages.has(key) };
+  }
   for (const [original, resolved] of resolvedImages) {
-    if (resolved === target) return { key: original, pending: false };
+    if (resolved === src) return { key: original, pending: false };
   }
   return { key: src, pending: false };
 }
@@ -639,7 +647,8 @@ interface CodePreview {
   plan: ReturnType<typeof markdownRenderPlan>;
 }
 const codePreviews = shallowRef<CodePreview[]>([]);
-const previewSources = computed(() => props.streaming ? [] : markdownFenceSources(rewriteImageSrcs(markdownBody.value)));
+const displayBody = computed(() => rewriteImageSrcs(markdownBody.value));
+const previewSources = computed(() => props.streaming ? [] : markdownFenceSources(displayBody.value));
 const previewedCode = reactive(new Set<number>());
 let nextPreviewId = 0;
 
@@ -834,7 +843,7 @@ const codeBlockProps = {
   showTooltips: false,
 };
 
-const segments = computed(() => splitDiffFences(rewriteImageSrcs(markdownBody.value)));
+const segments = computed(() => splitDiffFences(displayBody.value));
 
 type DiffRowType = 'add' | 'del' | 'hunk' | 'ctx';
 interface DiffRow {

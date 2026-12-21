@@ -3,6 +3,7 @@ import { WebSocket, type RawData } from 'ws';
 import { TestkitError } from '#/errors';
 import { TIMEOUTS } from '#/fixtures/timeouts';
 import { waitForEvent } from '#/fixtures/wait';
+import type { KapTrace } from '#/kap/trace';
 import { isConversationFrame, turnsFromFrames, type KapFrame, type KapTurn } from '#/kap/frames';
 
 export const WS_BEARER_PROTOCOL_PREFIX = 'kimi-code.bearer.';
@@ -46,20 +47,24 @@ export class KapSocket {
   private readonly opened: Promise<void>;
   private requests = 0;
 
-  private constructor(private readonly socket: WebSocket, private readonly onFrame?: (frame: KapFrame) => void) {
+  private constructor(private readonly socket: WebSocket, private readonly onFrame?: (frame: KapFrame) => void, private readonly trace?: KapTrace) {
     socket.on('message', (data: RawData) => this.onMessage(data));
     socket.on('error', (error: Error) => {
       this.lastError = error;
     });
     this.closed = new Promise((resolve) => {
       socket.once('close', (code: number, reason: Buffer) => {
+        this.trace?.socket('closed');
         this.closeInfo = { code, reason: reason.toString('utf8') };
         this.notify();
         resolve();
       });
     });
     this.opened = new Promise((resolve, reject) => {
-      socket.once('open', () => resolve());
+      socket.once('open', () => {
+        this.trace?.socket('open');
+        resolve();
+      });
       socket.once('error', reject);
       socket.once('unexpected-response', (_request, response) => {
         reject(new TestkitError(`KAP WebSocket upgrade failed with HTTP ${response.statusCode ?? 'unknown'}`));
@@ -69,10 +74,16 @@ export class KapSocket {
     });
   }
 
-  static async connect(url: string, token: string | undefined, onFrame?: (frame: KapFrame) => void): Promise<KapSocket> {
-    const socket = new KapSocket(new WebSocket(url, token === undefined ? [] : [`${WS_BEARER_PROTOCOL_PREFIX}${token}`]), onFrame);
-    await socket.opened;
-    return socket;
+  static async connect(url: string, token: string | undefined, onFrame?: (frame: KapFrame) => void, trace?: KapTrace): Promise<KapSocket> {
+    trace?.socket('connecting');
+    const socket = new KapSocket(new WebSocket(url, token === undefined ? [] : [`${WS_BEARER_PROTOCOL_PREFIX}${token}`]), onFrame, trace);
+    try {
+      await socket.opened;
+      return socket;
+    } catch (error) {
+      trace?.socket('failed');
+      throw error;
+    }
   }
 
   get frames(): readonly KapFrame[] {
@@ -93,6 +104,7 @@ export class KapSocket {
 
   send(frame: Readonly<Record<string, unknown>>): void {
     this.socket.send(JSON.stringify(frame));
+    if (typeof frame['type'] === 'string') this.trace?.frame('sent', { ...frame, type: frame['type'] });
     if (frame['type'] === 'unsubscribe' && typeof frame['request_id'] === 'string') this.unsubscribes.set(frame['request_id'], frame);
   }
 
@@ -184,6 +196,7 @@ export class KapSocket {
       this.notify();
       return;
     }
+    this.trace?.frame('received', frame);
     if (frame.type === 'ping') {
       this.send({ type: 'pong' });
       return;

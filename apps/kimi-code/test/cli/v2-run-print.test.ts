@@ -233,41 +233,60 @@ function makeFakeHarness(toolUpdates = false) {
         rawHistory: () => [],
         data: () => ({ profileName: profileState.profileName }),
         submit: vi.fn(() => {
-          for (const listener of [...eventListeners]) {
-            if (toolUpdates) {
-              const base = {
-                type: 'tool.updated',
-                turnId: 1,
-                toolCallId: 'call-1',
-                taskId: 'task-1',
-                status: 'running',
-                detached: false,
-              };
-              listener({ ...base, fields: { status: 'working' } } as unknown as Event2<any>);
-              listener({ ...base, fields: { status: 'working' } } as unknown as Event2<any>);
-              listener({ ...base, fields: {}, output: { offset: 0, text: 'chunk' } } as unknown as Event2<any>);
+          queueMicrotask(() => {
+            for (const listener of [...eventListeners]) {
+              listener(new CoreLoopEvent({
+                agentId: 'main',
+                event: {
+                  type: 'turn.started',
+                  turnId: 1,
+                  trigger: 'normal',
+                  promptId: 'p1',
+                  promptIds: ['p1'],
+                },
+              }));
+              listener(new CoreLoopEvent({
+                agentId: 'main',
+                event: { type: 'step.started', turnId: 1, step: 1, stepId: 'step-1' },
+              }));
+              if (toolUpdates) {
+                const base = {
+                  type: 'tool.updated',
+                  turnId: 1,
+                  toolCallId: 'call-1',
+                  taskId: 'task-1',
+                  status: 'running',
+                  detached: false,
+                };
+                listener({ ...base, fields: { status: 'working' } } as unknown as Event2<any>);
+                listener({ ...base, fields: { status: 'working' } } as unknown as Event2<any>);
+                listener({ ...base, fields: {}, output: { offset: 0, text: 'chunk' } } as unknown as Event2<any>);
+              }
+              listener(new CoreLoopEvent({
+                agentId: 'main',
+                event: {
+                  type: 'llm.delta.part',
+                  turnId: 1,
+                  step: 1,
+                  block: 0,
+                  part: { type: 'text', text: 'hello world' },
+                },
+              }));
+              listener(new CoreLoopEvent({
+                agentId: 'main',
+                event: {
+                  type: 'turn.ended',
+                  turnId: 1,
+                  promptId: 'p1',
+                  promptIds: ['p1'],
+                  outcome: { type: 'done' },
+                  continuation: 'none',
+                },
+              }));
             }
-            listener(new CoreLoopEvent({
-              agentId: 'main',
-              event: { type: 'step.started', turnId: 1, step: 1, stepId: 'step-1' },
-            }));
-            listener(new CoreLoopEvent({
-              agentId: 'main',
-              event: {
-                type: 'llm.delta.part',
-                turnId: 1,
-                step: 1,
-                block: 0,
-                part: { type: 'text', text: 'hello world' },
-              },
-            }));
-          }
-          return { id: 'p1' };
+          });
+          return { id: 'p1', acceptedAs: 'turn' as const };
         }),
-        waitPrompt: vi.fn(async () => ({
-          id: 1,
-          result: Promise.resolve({ type: 'completed' }),
-        })),
         snapshot: vi.fn(() => ({
           state: 'idle',
           activeTurnId: undefined,
@@ -411,6 +430,10 @@ function makeFakeHarness(toolUpdates = false) {
     ],
   ]);
   const app = fakeScope('app', appServices);
+  const emitCoreEvent = (event: ConstructorParameters<typeof CoreLoopEvent>[0]['event']): void => {
+    const envelope = new CoreLoopEvent({ agentId: 'main', event });
+    for (const listener of [...eventListeners]) listener(envelope);
+  };
   return {
     app,
     agent,
@@ -420,6 +443,7 @@ function makeFakeHarness(toolUpdates = false) {
     appServices,
     profileState,
     planState,
+    emitCoreEvent,
   };
 }
 
@@ -1239,17 +1263,25 @@ describe('runV2Print', () => {
   it('flushes the wire journal when the turn fails', async () => {
     const stdout = writer();
     const stderr = writer();
-    const { app, agentServices } = makeFakeHarness();
+    const { app, agentServices, emitCoreEvent } = makeFakeHarness();
 
     const promptService = agentServices.get(IAgentLoopService) as {
-      waitPrompt: ReturnType<typeof vi.fn>;
+      submit: ReturnType<typeof vi.fn>;
     };
-    promptService.waitPrompt.mockResolvedValueOnce({
-      id: 1,
-      result: Promise.resolve({
-        type: 'failed',
-        error: { code: 'provider.overloaded', message: 'llm request failed' },
-      }),
+    promptService.submit.mockImplementationOnce(() => {
+      queueMicrotask(() => {
+        emitCoreEvent({ type: 'turn.started', turnId: 1, trigger: 'normal', promptId: 'p1', promptIds: ['p1'] });
+        emitCoreEvent({ type: 'step.started', turnId: 1, step: 1, stepId: 'step-1' });
+        emitCoreEvent({
+          type: 'turn.ended',
+          turnId: 1,
+          promptId: 'p1',
+          promptIds: ['p1'],
+          outcome: { type: 'failed', error: { code: 'provider.overloaded', message: 'llm request failed' } },
+          continuation: 'none',
+        });
+      });
+      return { id: 'p1', acceptedAs: 'turn' as const };
     });
 
     mocks.bootstrap.mockReturnValue({ app });
@@ -1268,20 +1300,58 @@ describe('runV2Print', () => {
     expect(disposeOrder).toBeGreaterThan(flushOrder!);
   });
 
+  it('rejects with the hook-blocked message when the turn is blocked at turn.starting after turn.started', async () => {
+    const stdout = writer();
+    const stderr = writer();
+    const { app, agentServices, emitCoreEvent } = makeFakeHarness();
+
+    const promptService = agentServices.get(IAgentLoopService) as {
+      submit: ReturnType<typeof vi.fn>;
+    };
+    promptService.submit.mockImplementationOnce(() => {
+      queueMicrotask(() => {
+        emitCoreEvent({ type: 'turn.started', turnId: 0, trigger: 'normal', promptId: 'p1', promptIds: ['p1'] });
+        emitCoreEvent({
+          type: 'turn.ended',
+          turnId: 0,
+          promptId: 'p1',
+          promptIds: ['p1'],
+          outcome: { type: 'blocked', at: 'turn.starting', cause: { by: 'prompt', reason: 'blocked' } },
+        });
+      });
+      return { id: 'p1', acceptedAs: 'turn' as const };
+    });
+
+    mocks.bootstrap.mockReturnValue({ app });
+    mocks.ensureMainAgent.mockResolvedValue({ agentId: 'main', generation: 1 });
+
+    await expect(runV2Print(opts() as never, '1.2.3-test', { stdout, stderr })).rejects.toThrow(
+      'Prompt hook blocked the request.',
+    );
+  });
+
   it('does not let a wire flush failure mask the turn outcome', async () => {
     const stdout = writer();
     const stderr = writer();
-    const { app, agentServices } = makeFakeHarness();
+    const { app, agentServices, emitCoreEvent } = makeFakeHarness();
 
     const promptService = agentServices.get(IAgentLoopService) as {
-      waitPrompt: ReturnType<typeof vi.fn>;
+      submit: ReturnType<typeof vi.fn>;
     };
-    promptService.waitPrompt.mockResolvedValueOnce({
-      id: 1,
-      result: Promise.resolve({
-        type: 'failed',
-        error: { code: 'provider.overloaded', message: 'llm request failed' },
-      }),
+    promptService.submit.mockImplementationOnce(() => {
+      queueMicrotask(() => {
+        emitCoreEvent({ type: 'turn.started', turnId: 1, trigger: 'normal', promptId: 'p1', promptIds: ['p1'] });
+        emitCoreEvent({ type: 'step.started', turnId: 1, step: 1, stepId: 'step-1' });
+        emitCoreEvent({
+          type: 'turn.ended',
+          turnId: 1,
+          promptId: 'p1',
+          promptIds: ['p1'],
+          outcome: { type: 'failed', error: { code: 'provider.overloaded', message: 'llm request failed' } },
+          continuation: 'none',
+        });
+      });
+      return { id: 'p1', acceptedAs: 'turn' as const };
     });
     const dispatcher = agentServices.get(IEventDispatcher) as {
       flush: ReturnType<typeof vi.fn>;
@@ -1303,7 +1373,7 @@ describe('runV2Print', () => {
   ])('cancels and settles the active turn before flushing on %s', async (signal, exitCode) => {
     const stdout = writer();
     const stderr = writer();
-    const { app, agentServices } = makeFakeHarness();
+    const { app, agentServices, emitCoreEvent } = makeFakeHarness();
 
     const order: string[] = [];
     const loop = agentServices.get(IAgentLoopService) as unknown as {
@@ -1348,17 +1418,11 @@ describe('runV2Print', () => {
     });
 
     const promptService = agentServices.get(IAgentLoopService) as {
-      waitPrompt: ReturnType<typeof vi.fn>;
+      submit: ReturnType<typeof vi.fn>;
       snapshot: ReturnType<typeof vi.fn>;
       cancel: ReturnType<typeof vi.fn>;
     };
-    let settleTurn!: (result: unknown) => void;
-    promptService.waitPrompt.mockResolvedValueOnce({
-      id: 1,
-      result: new Promise((resolve) => {
-        settleTurn = resolve;
-      }),
-    });
+    promptService.submit.mockImplementationOnce(() => ({ id: 'p1', acceptedAs: 'turn' as const }));
     let promptPhase: 'launching' | 'active' | 'empty' = 'launching';
     promptService.snapshot = vi.fn(() => {
       if (promptPhase === 'launching') {
@@ -1424,7 +1488,14 @@ describe('runV2Print', () => {
       await new Promise((resolve) => setTimeout(resolve, 5));
     }
     const onTermination = handlers.get(signal)!;
-    settleTurn({ type: 'cancelled', steps: 0, reason: new Error('aborted') });
+    emitCoreEvent({
+      type: 'turn.ended',
+      turnId: 1,
+      promptId: 'p1',
+      promptIds: ['p1'],
+      outcome: { type: 'aborted', reason: new Error('aborted') },
+      continuation: 'none',
+    });
     const terminationRun = onTermination();
     for (let i = 0; i < 100 && !order.includes('settled'); i++) {
       await new Promise((resolve) => setTimeout(resolve, 5));

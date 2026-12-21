@@ -103,7 +103,6 @@ import { toastWithManage, useWorktreeManageDialogs } from '../composables/useWor
 import { persistComposerDraftSnapshot } from '../lib/composerDraftLifecycle';
 import { configureWorkspaceHooks } from '../lib/workspaceHooks';
 import { workspaceModeActions } from '../lib/workspaceModeActions';
-import { waitForSessionExecution, type SessionExecutionState } from '../lib/sessionExecutionReadiness';
 import { useSessionAdmin } from './useSessionAdmin';
 import { sessionsStore } from '../stores/sessions';
 import { sessionListStore, setSessionListHooks } from '../stores/sessionList';
@@ -222,13 +221,14 @@ const {
   isMainCompactingOrStarting,
   activeMainConversation,
   sessionExecutionState,
+  awaitSessionExecutionState,
   openerPromptId,
   observeActiveMainConversation,
   observeDebugContext,
 } = useMainConversation();
 const {
   promptIdOf,
-  pruneEchoedPrompts,
+  pruneEchoedPrompts: pruneEchoedOptimisticPrompts,
   pruneSettledOptimisticPrompts,
   keepQueuedOptimisticPrompts,
 } = useOptimisticPrompts();
@@ -351,6 +351,7 @@ function canUsePromptPrediction(sessionId: string): boolean {
 
 const promptPredictionController = createPromptPrediction({
   api: getClientApi,
+  activeSessionId: () => sessionsStore().activeSessionId,
   isActiveSession: (sessionId) => sessionId === sessionsStore().activeSessionId,
   canPredict: canUsePromptPrediction,
   hasEmptyInput: hasEmptyPromptPredictionInput,
@@ -1113,6 +1114,11 @@ function turnPhasesOf(entry: ConversationEntry): Map<string, 'running' | 'settle
   return phases;
 }
 
+function pruneEchoedPrompts(sid: string): void {
+  if (promptStore().hasHeldFirstPrompt(sid)) promptPipeline.syncWorktreeHold(sid);
+  pruneEchoedOptimisticPrompts(sid);
+}
+
 function onMainPage(entry: ConversationEntry, previous: readonly ConversationTurn[], initial: boolean): void {
   const sessionId = entry.sessionId;
   settleMainCompaction(entry, initial);
@@ -1134,6 +1140,11 @@ function onMainPage(entry: ConversationEntry, previous: readonly ConversationTur
     else if (fresh) settleMainTurnEnd(entry, turn);
     else phases.set(turn.turn_id, 'settled');
   }
+  const tail = entry.view.turns.findLast((turn) => turn.kind === 'agent');
+  if (tail !== undefined) {
+    if (tail.status === 'running') promptPredictionController.handleTurnStarted(sessionId);
+    else promptPredictionController.reduceTurnEnded(sessionId, tail);
+  }
   if (
     initial ||
     mainTurnRunning(sessionId) ||
@@ -1150,6 +1161,7 @@ function onMainPage(entry: ConversationEntry, previous: readonly ConversationTur
 
 function onMainTurnsRemoved(entry: ConversationEntry, turnIds: readonly string[]): void {
   promptStore().settleContinueTurnStart(entry.sessionId);
+  promptPredictionController.handleTurnsRemoved(entry.sessionId, turnIds);
   const phases = turnPhasesOf(entry);
   for (const turnId of turnIds) phases.delete(turnId);
   clearTurnFileHistorySession(entry.sessionId);
@@ -1172,6 +1184,7 @@ function settleMainTurnEnd(entry: ConversationEntry, turn: ConversationTurn): vo
   turnPhasesOf(entry).set(turn.turn_id, 'settled');
   pruneEchoedPrompts(sessionId);
   promptPipeline.resumeQueueIfIdle(sessionId);
+  promptPredictionController.reduceTurnEnded(sessionId, turn);
   if (isBusinessMembershipRevokedCode(turn.error?.provider_error_code) && isLocalManagedSession(sessionId)) {
     void authStore().handleBusinessMembershipRevoked();
   }
@@ -1181,8 +1194,6 @@ function settleMainTurnEnd(entry: ConversationEntry, turn: ConversationTurn): vo
     firstTurn: turn.ordinal === 0,
     promptId: openerPromptId(turn),
     ratingTurnId: turn.turn_id,
-    predictionSourceId: turn.turn_id,
-    predictionTurnId: turn.ordinal,
     continuation: turn.continuation,
   });
 }
@@ -1874,8 +1885,6 @@ function onMainTurnEnd(
     firstTurn: boolean;
     promptId?: string;
     ratingTurnId?: string;
-    predictionSourceId?: string;
-    predictionTurnId?: number;
     continuation?: ConversationContinuation;
   },
 ): void {
@@ -1917,10 +1926,6 @@ function onMainTurnEnd(
         void selectSession(sid, { source: 'notification' });
       },
     });
-  }
-
-  if (opts.predictionSourceId !== undefined && opts.predictionTurnId !== undefined && Number.isSafeInteger(opts.predictionTurnId)) {
-    promptPredictionController.handleTurnEnded(sid, opts.predictionSourceId, opts.predictionTurnId, status === 'idle');
   }
 }
 
@@ -2046,16 +2051,8 @@ export function useKimiWebClient() {
       };
       return Object.assign(release, { ready: mainConversations.whenLoaded(entry) });
     },
-    getSessionExecutionState(sessionId: string): SessionExecutionState {
-      return sessionExecutionState(sessionId);
-    },
-    awaitSessionExecutionState(sessionId: string, timeoutMs: number): Promise<SessionExecutionState> {
-      return waitForSessionExecution({
-        read: () => sessionExecutionState(sessionId),
-        turnActive: () => isMainTurnActive(sessionId),
-        timeoutMs,
-      });
-    },
+    getSessionExecutionState: sessionExecutionState,
+    awaitSessionExecutionState,
     connection,
     loading,
     sessionLoading,

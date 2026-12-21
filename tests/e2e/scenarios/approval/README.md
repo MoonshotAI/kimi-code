@@ -8,6 +8,7 @@
 
 | 场景 | 保障什么 | 来源 | 改动须知 |
 |---|---|---|---|
+| `terminal-permission-shortcuts` | 在终端用 /yolo 和 /auto 打开选择器。退出时保留旧审批行为，直接确认时按预选模式执行 | #6154 功能地图缺口，CLI 2.10.1 权限命令 | 契约：预选、确认和取消后的实际审批与文件结果。造景：仅清理隔离工作区里的副本 |
 | `approval-shows-the-change-before-it-runs` | 审批卡上看得到 Edit 增删的行，批准之前文件不变 | #5623，迁自旧 Desktop journey | 契约：批准前磁盘不变。造景：文件内容 |
 | `approval-shows-what-will-run` | 审批卡上显示完整的命令和文件路径，长命令不被截断 | 修 bug #5403（ACP 的审批详情不完整） | 契约：命令完整显示。造景：命令只需超过 50 个字符 |
 | `approve-for-session-skips-the-next-ask` | 「本会话批准」后同一条命令不再问，别的命令照问 | #5373 | 契约：只免同一条命令 |

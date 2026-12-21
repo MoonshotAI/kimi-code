@@ -23,6 +23,7 @@ import {
   INTERACTION_TAG_TURN_ID,
   type InteractionTags,
 } from '#/human/interaction/interaction';
+import type { ApprovalResult } from '#/features/interaction/approval';
 import { interactions } from '#/human/interaction/facade';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { IEventDispatcher } from '#/state/eventDispatcher';
@@ -150,21 +151,7 @@ export class AgentToolApprovalService extends Service implements IAgentToolAppro
       [INTERACTION_TAG_TURN_ID]: context.turnId,
       [INTERACTION_TAG_TOOL_CALL_ID]: context.toolCall.id,
     };
-    let response: ApprovalResponse;
-    void this.dispatcher.dispatch(new PermissionApprovalRequested(approvalContext));
-    try {
-      response = await abortable(
-        interactions.request<typeof approvalRequest, ApprovalResponse>({
-          id: approvalRequest.id,
-          kind: 'approval',
-          payload: approvalRequest,
-          tags,
-        }),
-        context.signal,
-      );
-      context.signal.throwIfAborted();
-    } catch (error) {
-      if (isUserCancellation(error)) throw error;
+    const recordError = (error: string): void => {
       this.telemetry.track2('permission_approval_result', {
         turn_id: context.turnId,
         tool_call_id: context.toolCall.id,
@@ -182,10 +169,38 @@ export class AgentToolApprovalService extends Service implements IAgentToolAppro
         new PermissionApprovalResolved({
           ...approvalContext,
           decision: 'error',
-          error: error instanceof Error ? error.message : String(error),
+          error,
         }),
       );
+    };
+
+    let response: ApprovalResult;
+    void this.dispatcher.dispatch(new PermissionApprovalRequested(approvalContext));
+    try {
+      response = await abortable(
+        interactions.request<typeof approvalRequest, ApprovalResult>({
+          id: approvalRequest.id,
+          kind: 'approval',
+          payload: approvalRequest,
+          tags,
+        }),
+        context.signal,
+      );
+      context.signal.throwIfAborted();
+    } catch (error) {
+      if (isUserCancellation(error)) throw error;
+      recordError(error instanceof Error ? error.message : String(error));
       throw error;
+    }
+
+    // Only actual decisions may update permission rules or reach a policy's approval callback.
+    if (response.decision === 'error') {
+      recordError(response.error);
+      const message = `Tool "${name}" was not run because approval failed.`;
+      return {
+        kind: 'deny',
+        result: result.resolveApprovalError?.() ?? denyToolExecution(this.formatDenyMessage(message)),
+      };
     }
 
     const sessionApprovalRule =
