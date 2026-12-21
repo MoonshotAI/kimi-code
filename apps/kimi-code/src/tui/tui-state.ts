@@ -148,7 +148,7 @@ export class TuiLayoutShell {
         if (ui instanceof TuiDomScreen) ui.document.theme = documentTheme(currentTheme.palette);
         state.transcriptContainer.syncAfterLayout();
         const stickyChanged = fullscreenView.updateStickyMessage();
-        const dockOverflowChanged = consumeDockOverflowChange(state);
+        const dockOverflowChanged = consumeDockOverflowChange(state, this.footerWrap);
         if (stickyChanged || dockOverflowChanged) ui.requestRender();
       });
       return;
@@ -390,11 +390,32 @@ export function isBlockingPromptPending(state: Pick<TUIState, 'livePane' | 'acti
 function consumeDockOverflowChange(
   state: Pick<
     TUIState,
-    'notifyPanel' | 'queuePane' | 'btwPanelContainer' | 'surveyContainer' | 'editorContainer' | 'editorSlot'
+    | 'activityContainer'
+    | 'activitySpinner'
+    | 'notifyPanel'
+    | 'queuePane'
+    | 'btwPanelContainer'
+    | 'surveyContainer'
+    | 'editorContainer'
+    | 'editorSlot'
+    | 'footer'
   >,
+  footerWrap: Container,
 ): boolean {
   let changed = state.notifyPanel.consumeOverflowChange();
   if (state.queuePane.consumeOverflowChange()) changed = true;
+  if (state.footer.consumeLayoutChange()) changed = true;
+  for (const child of footerWrap.children) {
+    if (child !== state.footer && consumesLayoutChange(child) && child.consumeLayoutChange()) {
+      changed = true;
+    }
+  }
+  for (const child of state.activityContainer.children) {
+    if (consumesLayoutChange(child) && child.consumeLayoutChange()) changed = true;
+  }
+  if (state.activitySpinner !== null && state.activitySpinner.instance.consumeLayoutChange()) {
+    changed = true;
+  }
   for (const child of state.btwPanelContainer.children) {
     if (child instanceof BtwPanelComponent && child.consumeOverflowChange()) changed = true;
   }
