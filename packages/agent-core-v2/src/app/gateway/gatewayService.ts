@@ -44,6 +44,7 @@ export class RestGateway implements IRestGateway {
     input: string,
   ): Promise<{ readonly turn_id: number } | undefined> {
     const loop = this.agent(sessionId, agentId).accessor.get(IAgentLoopService);
+    await loop.ready();
     const { id } = loop.submit({
       role: 'user',
       content: [{ type: 'text', text: input }],
