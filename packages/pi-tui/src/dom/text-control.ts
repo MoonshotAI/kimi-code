@@ -1278,7 +1278,7 @@ export abstract class TextControl extends Element {
 		const bounds = logicalLineBounds(this.rawValue, offset);
 		if (offset === bounds.end && bounds.end < this.rawValue.length) return bounds.end + 1;
 		const lineSlice = this.rawValue.slice(bounds.start, bounds.end);
-		const rel = findWordForward(lineSlice, offset - bounds.start, this.wordNavOptions(bounds.start));
+		const rel = findWordForward(lineSlice, offset - bounds.start, this.wordNavOptions(offset));
 		return this.snapOffset(bounds.start + rel, 1);
 	}
 
@@ -1537,7 +1537,8 @@ export abstract class TextControl extends Element {
 		return offsetInLayout(layout, visualRow, visualCol, this.markList);
 	}
 
-	protected ensureCaretVisible(emitScrollEvent = true): void {
+	protected ensureCaretVisible(emitScrollEvent = true, fromLayout = false): void {
+		this.pendingCaretReveal = !fromLayout;
 		const insets = insetsOf(this[layoutSymbol].style);
 		const metrics = this[scrollMetricsSymbol];
 		const innerWidth = metrics.viewportWidth - insets.left - insets.right;
@@ -1548,11 +1549,9 @@ export abstract class TextControl extends Element {
 		if (this.isSingleLine()) {
 			this.currentScrollTop = 0;
 			if (innerWidth <= 0) {
-				this.pendingCaretReveal = true;
 				this.currentScrollLeft = 0;
 				return;
 			}
-			this.pendingCaretReveal = false;
 			const totalWidth = layout.rows[0]?.width ?? 0;
 			if (totalWidth < innerWidth) {
 				this.currentScrollLeft = 0;
@@ -1584,10 +1583,8 @@ export abstract class TextControl extends Element {
 
 		this.currentScrollLeft = 0;
 		if (innerHeight <= 0) {
-			this.pendingCaretReveal = true;
 			return;
 		}
-		this.pendingCaretReveal = false;
 		let nextTop = this.currentScrollTop;
 		if (pos.line < nextTop) nextTop = pos.line;
 		else if (pos.line >= nextTop + innerHeight) nextTop = pos.line - innerHeight + 1;
@@ -1661,7 +1658,9 @@ export abstract class TextControl extends Element {
 			metrics.viewportHeight = rect.height;
 			metrics.contentWidth = insets.left + (layout.rows[0]?.width ?? 0) + insets.right;
 			metrics.contentHeight = insets.top + 1 + insets.bottom;
-			this.ensureCaretVisible();
+			if (this.pendingCaretReveal) {
+				this.ensureCaretVisible(false, true);
+			}
 			return;
 		}
 
@@ -1685,7 +1684,7 @@ export abstract class TextControl extends Element {
 		metrics.contentWidth = insets.left + layout.maxLineWidth + insets.right;
 		metrics.contentHeight = insets.top + layout.rows.length + insets.bottom;
 		if (this.pendingCaretReveal) {
-			this.ensureCaretVisible(false);
+			this.ensureCaretVisible(false, true);
 		}
 		const maxScrollTop = Math.max(0, metrics.contentHeight - metrics.viewportHeight);
 		this.currentScrollTop = Math.max(0, Math.min(this.currentScrollTop, maxScrollTop));

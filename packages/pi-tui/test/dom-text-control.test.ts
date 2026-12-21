@@ -330,4 +330,37 @@ describe("DOM Input and TextArea", () => {
 		assert.strictEqual(unpadded.scrollTop, 0);
 		assert.strictEqual(Object.isFrozen(unpadded.marks), true);
 	});
+
+	it("bases forward word navigation on cursor offset after atomic marks and reveals caret after scrollbar reflow", () => {
+		const env = createTestEnv(40, 4, { showHardwareCursor: false });
+		const marked = new TextArea();
+		marked.value = "[P] one two three";
+		marked.addMark({ start: 0, end: 3, atomic: true });
+		env.document.root.append(marked);
+		marked.focus();
+		marked.setSelectionRange(7, 7);
+		env.sendKey(marked, "\x1b[1;5C");
+		assert.strictEqual(marked.selectionStart, 11);
+		assert.strictEqual(marked.selectionEnd, 11);
+		marked.setSelectionRange(7, 7);
+		env.sendKey(marked, "\x1bd");
+		assert.strictEqual(marked.value, "[P] one three");
+
+		const reflowEnv = createTestEnv(4, 10, { showHardwareCursor: false });
+		const reflow = new TextArea();
+		reflowEnv.document.root.append(reflow);
+		reflow.focus();
+		reflow.value = "a".repeat(30);
+		reflowEnv.render();
+		assert.notStrictEqual(reflowEnv.cursor(), null);
+
+		reflowEnv.sendKey(reflow, "b");
+		reflowEnv.render();
+		assert.ok(reflow.scrollTop >= 6, `expected scrollTop >= 6 after scrollbar reflow, got ${reflow.scrollTop}`);
+		assert.notStrictEqual(reflowEnv.cursor(), null);
+
+		reflow.scrollTop = 2;
+		reflowEnv.render();
+		assert.strictEqual(reflow.scrollTop, 2);
+	});
 });

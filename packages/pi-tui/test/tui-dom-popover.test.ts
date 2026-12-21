@@ -324,4 +324,29 @@ describe("TuiDomScreen top layer", () => {
 		assert.strictEqual(tui.document.activeElement, null);
 		tui.stop();
 	});
+
+	it("routes focused search component handleInput paste into the native search Input", async () => {
+		const tui = new TestTui(48, 12);
+		const mounted = new Mounted();
+		mounted.box.append(new TextBlock("alpha beta! gamma"));
+		tui.host.addChild(mounted);
+		await tui.start();
+		await tui.draw();
+
+		tui.host.openSearch();
+		await tui.draw();
+		const focused = tui.host.getFocusedComponent();
+		assert.ok(focused?.handleInput);
+		focused.handleInput("\x1b[200~beta\x1b[201~");
+		await tui.flush();
+		assert.ok(tui.document.activeElement instanceof Input);
+		assert.strictEqual(tui.document.activeElement.value, "beta");
+		assert.ok((await tui.draw()).some((row) => row.includes("│ beta")));
+
+		tui.terminal.sendInput("!");
+		await tui.flush();
+		assert.strictEqual(tui.document.activeElement.value, "beta!");
+		assert.ok((await tui.draw()).some((row) => row.includes("│ beta!")));
+		tui.stop();
+	});
 });

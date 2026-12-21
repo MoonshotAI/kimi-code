@@ -547,6 +547,13 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		return new ElementSearchIndex(this.document, () => this.contentLayouts);
 	}
 
+	protected override updateSearchQuery(query: string): void {
+		if (this.searchBox && this.searchBox.input.value !== query) {
+			this.searchBox.setQuery(query);
+		}
+		super.updateSearchQuery(query);
+	}
+
 	/**
 	 * @internal Shows the search box in the document's top layer using a native DOM Input while keeping its entry in
 	 * the legacy overlay stack so legacy overlay focus handoffs stay coordinated.
@@ -560,6 +567,14 @@ export class TuiDomScreen extends AltScreenTuiBase {
 			},
 			(event, part) => this.pressSearchBox(actions, event, part),
 		);
+		const originalHandleInput = component.handleInput.bind(component);
+		component.handleInput = (data: string): void => {
+			if (this.searchBox === box) {
+				if (!box.input.isFocused) box.focusInput();
+				if (this.dispatchKeyboardInput(data)) return;
+			}
+			originalHandleInput(data);
+		};
 		component.rendersBox = false;
 		this.searchBox = box;
 		this.searchComponent = component;
@@ -581,6 +596,7 @@ export class TuiDomScreen extends AltScreenTuiBase {
 			},
 			isFocused: () => box.input.isFocused,
 			hide: () => {
+				component.handleInput = originalHandleInput;
 				if (this.searchBox === box) {
 					this.searchBox = undefined;
 					this.searchComponent = undefined;
