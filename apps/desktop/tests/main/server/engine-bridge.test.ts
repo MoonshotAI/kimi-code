@@ -177,9 +177,8 @@ describe('engine host bridge', () => {
 
   it('reports how long the engine event loop was blocked', async () => {
     const { main } = await connect();
-    await new Promise((resolve) => setTimeout(resolve, 60));
 
-    await expect(main.engine.request('eventLoopDelay', [])).resolves.toEqual({ p99Ms: expect.any(Number), maxMs: expect.any(Number) });
+    await expect.poll(() => main.engine.request('eventLoopDelay', [])).toEqual({ p99Ms: expect.any(Number), maxMs: expect.any(Number) });
   });
 
   it('lets a subagent use the browser in the turn it has just started', async () => {
