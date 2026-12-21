@@ -67,7 +67,6 @@ import { createChatMcpAutoOpen } from '../composables/chatMcpAuthorization';
 import { useConfirmDialog } from '../composables/useConfirmDialog';
 import { useGoalActions } from '../composables/useGoalActions';
 import { usePinnedOrdering } from '../composables/usePinnedOrdering';
-import { useSessionInfo } from '../composables/useSessionInfo';
 import { useSessionMutations } from '../composables/useSessionMutations';
 import { useMainAgentState } from '../composables/useMainAgentState';
 import { useWarningActions } from '../composables/useWarningActions';
@@ -243,8 +242,7 @@ const { listenToPageEvents } = usePageEvents();
 const { onboarded, setOnboarded, followOnboarding } = useOnboarding();
 const { documentBaseTitle } = useDocumentBaseTitle();
 
-const { refresh: refreshSessionInfo } = useSessionInfo();
-const { pushOperationFailure, refreshSessionWarnings } = useWarningActions();
+const { pushOperationFailure } = useWarningActions();
 const { loadGitStatus, refreshFileTree, observeSessionMoves, resolveImageUrl } = useWorkspaceFiles();
 const {
   ensureWorkspaceTrust: requestWorkspaceTrust,
