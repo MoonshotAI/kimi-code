@@ -10,7 +10,6 @@ let handlers: KimiEventHandlers | undefined;
 const connectEvents = vi.fn<KimiWebApi['connectEvents']>();
 
 beforeEach(() => {
-  vi.stubGlobal('WebSocket', class {});
   const fallback = createFakeKimiWebApi();
   connectEvents.mockImplementation((next) => {
     handlers = next;
@@ -25,7 +24,6 @@ afterEach(() => {
   setEventConn(null);
   handlers = undefined;
   resetClientApi();
-  vi.unstubAllGlobals();
   vi.clearAllMocks();
 });
 
