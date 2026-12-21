@@ -61,6 +61,7 @@ function attemptState(attempt: ActivityItem): Map<string, unknown> | undefined {
               :mobile="mobile"
               :started-at="attempt.startedAt"
               :duration-ms="attempt.durationMs"
+              nested
             />
             <ToolCall
               v-else
