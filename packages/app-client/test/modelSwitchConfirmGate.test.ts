@@ -938,7 +938,7 @@ describe('effort switch confirm gate', () => {
     const remoteModels = [
       { id: 'remote/k3', provider: 'managed:kimi-code', model: 'remote/k3', displayName: 'Remote K3', capabilities: ['thinking'], supportEfforts: ['low', 'high', 'max'], defaultEffort: 'high', maxContextSize: 1048576 },
     ];
-    clientApiMock.deviceApi = vi.fn((hostId: string) => ({
+    clientApiMock.deviceApi = vi.fn(() => ({
       ...clientApiMock,
       listModels: async () => remoteModels,
       getConfig: async () => ({ models: { 'remote/k3': { provider: 'managed:kimi-code', model: 'remote-k3' } } }),

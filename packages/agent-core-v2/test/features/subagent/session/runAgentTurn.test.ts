@@ -770,11 +770,11 @@ describe('runAgentTurn partial output', () => {
       { kind: 'prompt', prompt: 'find it' },
       { signal },
     );
-    events.emit(promptTurnStarted(7));
     events.emit(delta(6, 'text from another turn'));
     launched.resolve(turn);
     const run = await runPromise;
 
+    events.emit(promptTurnStarted(7));
     events.emit(stepStarted(7, 'step-1'));
     events.emit(thinking(7, 'hidden reasoning'));
     events.emit(thinking(7, 'redacted reasoning', true));

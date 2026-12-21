@@ -538,7 +538,7 @@ describe('FullCompaction', () => {
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: { ...CATALOGUED_MODEL_CAPABILITIES, maxContextSize: maxContextTokens },
     });
-    const readBigTool: ExecutableTool<{ path: string }> = {
+    const readBigTool = stubNativeTool<{ path: string }>({
       name: 'ReadBig',
       description: 'Read a large test payload.',
       parameters: {
@@ -547,11 +547,8 @@ describe('FullCompaction', () => {
         required: ['path'],
         additionalProperties: false,
       },
-      resolveExecution: () => ({
-        approvalRule: 'ReadBig',
-        execute: async () => ({ output: largeToolOutput }),
-      }),
-    };
+      execute: () => ({ output: largeToolOutput }),
+    });
     ctx.get(IAgentToolRegistryService).register(readBigTool);
 
     model().script(

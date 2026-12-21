@@ -45,10 +45,10 @@ export async function runAgentTurn(
 ): Promise<AgentRunHandle> {
   options.signal.throwIfAborted();
   const loop = target.accessor.get(IAgentLoopService);
-  await loop.ready();
-  options.signal.throwIfAborted();
   const bus = target.accessor.get(IEventBus);
   if (request.kind === 'retry') {
+    await loop.ready();
+    options.signal.throwIfAborted();
     const output = collectLoopOutput(bus, options.onReady);
     const completion = watchRunCompletion(target, options.signal, {
       retry: () => loop.retry(),
@@ -100,6 +100,8 @@ export async function runAgentTurn(
     }
   });
   try {
+    await loop.ready();
+    options.signal.throwIfAborted();
     promptId = loop.submit({
       role: 'user',
       content: [{ type: 'text', text: request.prompt }],

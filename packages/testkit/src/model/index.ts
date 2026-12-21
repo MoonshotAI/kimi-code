@@ -35,6 +35,7 @@ export {
   say,
   streamError,
   think,
+  thinkRedacted,
   thinkSigned,
   unitsOf,
   withResponseId,

@@ -1,5 +1,10 @@
 export const MODEL_SWITCH_CONFIRM_CONFIG_NAME = 'model_switch_confirm';
 
+export interface ModelSwitchConfirmConfig {
+  enable: boolean;
+  rules: ModelSwitchRule[];
+}
+
 export interface ModelSwitchLocalizedString {
   en?: string;
   zh?: string;
@@ -14,11 +19,6 @@ export interface ModelSwitchRule {
   model_id?: string | string[];
   hint?: ModelSwitchLocalizedString;
   warning?: ModelSwitchLocalizedString;
-}
-
-export interface ModelSwitchConfirmConfig {
-  enable: boolean;
-  rules: ModelSwitchRule[];
 }
 
 export type ModelSwitchAction = 'compact' | 'continue' | 'cancel';

@@ -27,23 +27,21 @@ interface ModelSwitchConfirmConfig {
 
 const modelIdListSchema = z.union([z.string(), z.array(z.string()).min(1)]);
 
-const modelSwitchRuleSchema = z.object({
+const switchRuleEndpointsSchema = z.object({
   from: modelIdListSchema,
   to: modelIdListSchema,
+});
+
+const effortSwitchDescriptionSchema = z.object({
+  en: z.string().optional(),
+  zh: z.string().optional(),
+});
+
+const modelSwitchRuleSchema = switchRuleEndpointsSchema.extend({
   session_type: z.enum(['old', 'new', 'all']),
   model_id: modelIdListSchema.optional(),
-  hint: z
-    .object({
-      en: z.string().optional(),
-      zh: z.string().optional(),
-    })
-    .optional(),
-  warning: z
-    .object({
-      en: z.string().optional(),
-      zh: z.string().optional(),
-    })
-    .optional(),
+  hint: effortSwitchDescriptionSchema.optional(),
+  warning: effortSwitchDescriptionSchema.optional(),
 });
 
 const modelSwitchConfirmConfigSchema = z.unknown().transform((raw): ModelSwitchConfirmConfig => {
@@ -69,11 +67,6 @@ interface EffortSwitchConfig {
   };
   confirm: ModelSwitchConfirmConfig;
 }
-
-const effortSwitchDescriptionSchema = z.object({
-  en: z.string().optional(),
-  zh: z.string().optional(),
-});
 
 function parseEffortDescriptions(raw: unknown): EffortSwitchConfig['descriptions'] {
   if (typeof raw !== 'object' || raw === null) return { enable: false, items: {} };

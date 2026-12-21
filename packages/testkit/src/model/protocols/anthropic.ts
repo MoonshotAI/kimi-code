@@ -51,6 +51,7 @@ export const anthropicCodec: ProtocolCodec = {
     const content = step.parts.map((part) => {
       if (part.type === 'text') return { type: 'text', text: part.text };
       if (part.type === 'think') return { type: 'thinking', thinking: part.text, signature: part.signature ?? '' };
+      if (part.type === 'redacted_think') return { type: 'redacted_thinking', data: part.data };
       const id = context.callId(callIndex, part.call);
       callIndex += 1;
       return { type: 'tool_use', id, name: part.call.name, input: objectArguments(part.call, 'anthropic') };
@@ -102,6 +103,11 @@ function eventsOf(emission: Emission, index: number): string {
         emission.signature === undefined
           ? ''
           : event('content_block_delta', { type: 'content_block_delta', index, delta: { type: 'signature_delta', signature: emission.signature } }),
+        event('content_block_stop', { type: 'content_block_stop', index }),
+      ].join('');
+    case 'redacted_think':
+      return [
+        event('content_block_start', { type: 'content_block_start', index, content_block: { type: 'redacted_thinking', data: emission.data } }),
         event('content_block_stop', { type: 'content_block_stop', index }),
       ].join('');
     case 'call-start':
