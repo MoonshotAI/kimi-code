@@ -472,4 +472,134 @@ describe('Git repository and subdirectory plugin sources end-to-end', () => {
       manifest: { version: '2.0.0' },
     });
   });
+
+  it('automatically falls back from HTTPS to non-interactive SSH when self-hosted GitLab rejects HTTPS with 401 or SSO 302 redirect', async () => {
+    const repo = await setupMonorepoGitFixture();
+    const gitRoot = path.dirname(path.dirname(path.dirname(repo.bareRepoDir)));
+
+    let httpMode: '401' | 'sso-302' = '401';
+    const gatedHttpServer = createServer((req, res) => {
+      if (httpMode === '401') {
+        res.writeHead(401, {
+          'www-authenticate': 'Basic realm="Self-Hosted Git"',
+          'content-type': 'text/plain; charset=utf-8',
+        });
+        res.end('HTTP Basic: Access denied');
+        return;
+      }
+      if ((req.url ?? '').startsWith('/users/sign_in')) {
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+        res.end('<!doctype html><html><body>Sign in via SSO</body></html>');
+        return;
+      }
+      res.writeHead(302, { location: '/users/sign_in' });
+      res.end();
+    });
+    await new Promise<void>((resolve) => gatedHttpServer.listen(0, '127.0.0.1', resolve));
+    servers.push(gatedHttpServer);
+    const gatedAddr = gatedHttpServer.address();
+    if (gatedAddr === null || typeof gatedAddr === 'string') {
+      throw new Error('Failed to bind gated HTTP server');
+    }
+
+    const sshDir = await makeTempDir('plugin-fake-ssh-');
+    const sshLogPath = path.join(sshDir, 'ssh-calls.log');
+    const fakeSshScript = path.join(sshDir, 'fake-ssh.mjs');
+    await writeFile(
+      fakeSshScript,
+      [
+        "import { spawn } from 'node:child_process';",
+        "import { appendFileSync } from 'node:fs';",
+        "import path from 'node:path';",
+        'const [rootDir, logPath, ...sshArgs] = process.argv.slice(2);',
+        'const remoteCmd = sshArgs.at(-1) ?? "";',
+        'const userHost = sshArgs.at(-2) ?? "";',
+        'appendFileSync(logPath, `${userHost} :: ${remoteCmd}\\n`, "utf8");',
+        'if (process.env.FAKE_SSH_DENY === "1") {',
+        '  process.stderr.write(`${userHost}: Permission denied (publickey).\\n`);',
+        '  process.exit(255);',
+        '}',
+        'const match = /[\'"]([^\'"]+)[\'"]/.exec(remoteCmd);',
+        'const relRepo = (match ? match[1] : remoteCmd.split(/\\s+/).at(-1) ?? "").replace(/^\\/+/, "");',
+        'const repoDir = path.join(rootDir, relRepo);',
+        'const child = spawn("git-upload-pack", [repoDir], { stdio: "inherit" });',
+        'child.on("exit", (code) => process.exit(code ?? 1));',
+      ].join('\n'),
+      'utf8',
+    );
+
+    vi.stubEnv('GIT_CONFIG_COUNT', '1');
+    vi.stubEnv(
+      'GIT_CONFIG_KEY_0',
+      `url.http://127.0.0.1:${gatedAddr.port}/.insteadOf`,
+    );
+    vi.stubEnv('GIT_CONFIG_VALUE_0', 'https://git.example.com/');
+    vi.stubEnv(
+      'GIT_SSH_COMMAND',
+      `${JSON.stringify(process.execPath)} ${JSON.stringify(fakeSshScript)} ${JSON.stringify(gitRoot)} ${JSON.stringify(sshLogPath)}`,
+    );
+
+    const manager = new PluginManager({ kimiHomeDir: homeDir });
+    await manager.load();
+
+    const browserSubdirUrl =
+      'https://git.example.com/acme/team/plugins/-/tree/main/packages/acme-board';
+
+    const inspected = await manager.inspect(browserSubdirUrl, {
+      expectedPluginId: 'acme-board',
+    });
+    expect(inspected.skills.map((skill) => skill.name)).toEqual(['board-skill']);
+
+    httpMode = 'sso-302';
+    const installed = await manager.install(browserSubdirUrl);
+    expect(installed).toMatchObject({
+      id: 'acme-board',
+      source: 'git',
+      originalSource: browserSubdirUrl,
+      manifest: { version: '1.0.0' },
+      git: {
+        repoUrl: 'git@git.example.com:acme/team/plugins.git',
+        ref: { kind: 'branch', value: 'main' },
+        subpath: 'packages/acme-board',
+        installedSha: repo.initialMainSha,
+      },
+    });
+
+    const sshCalls = await readFile(sshLogPath, 'utf8');
+    expect(sshCalls).toContain('git@git.example.com ::');
+    expect(sshCalls).toContain('acme/team/plugins.git');
+
+    await writePluginFiles(path.join(repo.workRepoDir, 'packages', 'acme-board'), {
+      id: 'acme-board',
+      version: '1.4.0',
+      skillName: 'board-ssh-upgraded-skill',
+      mcpName: 'board-mcp',
+    });
+    runGitSync(['add', '.'], repo.workRepoDir);
+    runGitSync(['commit', '-m', 'feat: release acme-board 1.4.0 over ssh fallback'], repo.workRepoDir);
+    const nextSha = runGitSync(['rev-parse', 'HEAD'], repo.workRepoDir);
+    runGitSync(['push', 'origin', 'main'], repo.workRepoDir);
+
+    await expect(manager.checkUpdates()).resolves.toEqual([
+      {
+        id: 'acme-board',
+        source: 'git',
+        current: { kind: 'branch', value: 'main' },
+        latest: { kind: 'branch', value: 'main' },
+        displayVersion: nextSha.slice(0, 12),
+        updateAvailable: true,
+      },
+    ]);
+
+    const upgraded = await manager.update('acme-board');
+    expect(upgraded.manifest?.version).toBe('1.4.0');
+    expect(upgraded.git?.repoUrl).toBe('git@git.example.com:acme/team/plugins.git');
+    expect(upgraded.git?.installedSha).toBe(nextSha);
+    expect(upgraded.skills?.map((skill) => skill.name)).toEqual(['board-ssh-upgraded-skill']);
+
+    vi.stubEnv('FAKE_SSH_DENY', '1');
+    await expect(
+      manager.install('https://git.example.com/acme/team/plugins/-/tree/main/packages/acme-chart'),
+    ).rejects.toThrow(/SSH fallback to git@git\.example\.com:acme\/team\/plugins\.git also failed/);
+  });
 });

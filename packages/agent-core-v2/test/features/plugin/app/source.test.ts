@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
-import { disambiguateGitTreeSegments, parseLsRemoteHeadsAndTags } from '#/features/plugin/app/git-resolver';
+import {
+  deriveSshFallbackRepoUrl,
+  disambiguateGitTreeSegments,
+  isHttpsGitFallbackEligibleError,
+  parseLsRemoteHeadsAndTags,
+} from '#/features/plugin/app/git-resolver';
 import { resolveInstallSource } from '#/features/plugin/app/source';
 import { normalizePluginSubpath } from '#/features/plugin/app/subpath';
 
@@ -227,5 +232,82 @@ describe('normalizePluginSubpath and disambiguateGitTreeSegments', () => {
       ref: { kind: 'sha', value: 'abcdef1234567' },
       subpath: 'packages/acme-board',
     });
+  });
+
+  it('derives SSH fallback URLs strictly for clean HTTPS Git repository URLs', () => {
+    expect(deriveSshFallbackRepoUrl('https://git.example.com/acme/plugins.git')).toBe(
+      'git@git.example.com:acme/plugins.git',
+    );
+    expect(deriveSshFallbackRepoUrl('https://git.example.com/acme/platform/team/plugins')).toBe(
+      'git@git.example.com:acme/platform/team/plugins.git',
+    );
+    expect(deriveSshFallbackRepoUrl('https://git.example.com:8443/acme/plugins.git')).toBe(
+      'git@git.example.com:acme/plugins.git',
+    );
+
+    expect(deriveSshFallbackRepoUrl('http://git.example.com/acme/plugins.git')).toBeUndefined();
+    expect(deriveSshFallbackRepoUrl('file:///tmp/acme/plugins.git')).toBeUndefined();
+    expect(deriveSshFallbackRepoUrl('/tmp/acme/plugins.git')).toBeUndefined();
+    expect(deriveSshFallbackRepoUrl('git@git.example.com:acme/plugins.git')).toBeUndefined();
+    expect(deriveSshFallbackRepoUrl('ssh://git@git.example.com/acme/plugins.git')).toBeUndefined();
+    expect(
+      deriveSshFallbackRepoUrl('https://token:secret@git.example.com/acme/plugins.git'),
+    ).toBeUndefined();
+    expect(deriveSshFallbackRepoUrl('https://git.example.com/')).toBeUndefined();
+    expect(deriveSshFallbackRepoUrl('https://git.example.com/.git')).toBeUndefined();
+    expect(deriveSshFallbackRepoUrl('https://git.example.com/-flag/plugins.git')).toBeUndefined();
+  });
+
+  it('classifies non-interactive HTTPS auth and SSO redirect failures without matching 404 or DNS errors', () => {
+    expect(
+      isHttpsGitFallbackEligibleError(
+        new Error(
+          "Git command failed (git ls-remote): fatal: could not read Username for 'https://git.example.com': terminal prompts disabled",
+        ),
+      ),
+    ).toBe(true);
+    expect(
+      isHttpsGitFallbackEligibleError(
+        new Error(
+          "Git command failed (git ls-remote): fatal: Authentication failed for 'https://git.example.com/acme/plugins.git/'",
+        ),
+      ),
+    ).toBe(true);
+    expect(
+      isHttpsGitFallbackEligibleError(
+        new Error(
+          'Git command failed (git ls-remote): fatal: unable to access https://git.example.com/acme/plugins.git/: The requested URL returned error: 302',
+        ),
+      ),
+    ).toBe(true);
+    expect(
+      isHttpsGitFallbackEligibleError(
+        new Error(
+          'Git command failed (git ls-remote): fatal: unable to update url base from redirection:\n  asked for: https://git.example.com/acme/plugins.git/info/refs?service=git-upload-pack\n   redirect: https://git.example.com/users/sign_in',
+        ),
+      ),
+    ).toBe(true);
+    expect(
+      isHttpsGitFallbackEligibleError(
+        new Error(
+          "Git command failed (git ls-remote): warning: redirecting to https://git.example.com/users/sign_in\nfatal: repository 'https://git.example.com/acme/plugins.git/' not valid: is this a git repository?",
+        ),
+      ),
+    ).toBe(true);
+
+    expect(
+      isHttpsGitFallbackEligibleError(
+        new Error(
+          "Git command failed (git ls-remote): remote: Repository not found.\nfatal: repository 'https://git.example.com/acme/missing.git/' not found",
+        ),
+      ),
+    ).toBe(false);
+    expect(
+      isHttpsGitFallbackEligibleError(
+        new Error(
+          "Git command failed (git ls-remote): fatal: unable to access 'https://git.example.com/acme/plugins.git/': Could not resolve host: git.example.com",
+        ),
+      ),
+    ).toBe(false);
   });
 });
