@@ -141,9 +141,7 @@ describe('GitService', () => {
 
       expect(scoped).toEqual(unscoped);
       expect(commandLines(spawn.mock.calls)).toEqual([
-        'git rev-parse --is-inside-work-tree',
-        'git status --porcelain=v1 --branch -z',
-        'git rev-parse --short HEAD',
+        'git status --porcelain=v2 --branch -z',
         'git diff-index -M --numstat HEAD --',
         'git ls-files --others --exclude-standard -z -- :/',
       ]);
@@ -260,15 +258,20 @@ describe('GitService', () => {
       expect(spawn).not.toHaveBeenCalled();
     });
 
-    it('throws FS_GIT_UNAVAILABLE when not a repo', async () => {
-      const notRepo = mkdtempSync(join(tmpdir(), 'not-repo-'));
-      try {
-        await expect(service.status(notRepo)).rejects.toMatchObject({
-          code: ErrorCodes.FS_GIT_UNAVAILABLE,
-        });
-      } finally {
-        rmSync(notRepo, { recursive: true, force: true });
-      }
+    it.each([
+      {
+        where: 'a directory outside any repository',
+        cwd: (): string => {
+          const notRepo = mkdtempSync(join(tmpdir(), 'not-repo-'));
+          onTestFinished(() => rmSync(notRepo, { recursive: true, force: true }));
+          return notRepo;
+        },
+      },
+      { where: 'the .git directory of a repository', cwd: (): string => join(repo, '.git') },
+    ])('throws FS_GIT_UNAVAILABLE for $where', async ({ cwd }) => {
+      await expect(service.status(cwd())).rejects.toMatchObject({
+        code: ErrorCodes.FS_GIT_UNAVAILABLE,
+      });
     });
 
     it('reports the head commit, the upstream and a detached HEAD', async () => {
@@ -280,7 +283,7 @@ describe('GitService', () => {
       writeFileSync(join(repo, 'a.txt'), 'hello\n');
       commitAll('init');
       const branch = git(repo, 'rev-parse', '--abbrev-ref', 'HEAD');
-      const head = git(repo, 'rev-parse', '--short', 'HEAD');
+      const head = git(repo, 'rev-parse', 'HEAD').slice(0, 7);
       await expect(service.status(repo, { includePullRequest: false })).resolves.toMatchObject({
         branch,
         head,
@@ -301,7 +304,7 @@ describe('GitService', () => {
 
       git(repo, 'checkout', '-q', '--detach');
       const detached = await service.status(repo, { includePullRequest: false });
-      expect(detached).toMatchObject({ branch: '', detached: true, head: git(repo, 'rev-parse', '--short', 'HEAD') });
+      expect(detached).toMatchObject({ branch: '', detached: true, head: git(repo, 'rev-parse', 'HEAD').slice(0, 7) });
       expect(detached.upstream).toBeUndefined();
     });
 
@@ -422,9 +425,7 @@ describe('GitService', () => {
         'gh pr view --json number,url,state,isDraft',
         'git diff-index -M --numstat HEAD --',
         'git ls-files --others --exclude-standard -z -- :/',
-        'git rev-parse --is-inside-work-tree',
-        'git rev-parse --short HEAD',
-        'git status --porcelain=v1 --branch -z',
+        'git status --porcelain=v2 --branch -z',
       ]);
       expect(info.status.entries).toEqual(panel.entries);
       expect(info.status.additions).toBe(panel.additions + 1);
