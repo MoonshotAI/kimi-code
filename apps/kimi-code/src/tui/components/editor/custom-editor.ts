@@ -192,6 +192,8 @@ type DomKeyEditKind =
   | { readonly kind: 'printable'; readonly text: string }
   | { readonly kind: 'delete' }
   | { readonly kind: 'yank' }
+  | { readonly kind: 'undo' }
+  | { readonly kind: 'redo' }
   | { readonly kind: 'other' };
 
 const BLOCK_CURSOR = /\u001B\[7m(.*?)\u001B\[0m/u;
@@ -242,6 +244,8 @@ export class CustomEditor
   private domPasteCounter = 0;
   private domPasteMarkSeq = 0;
   private domHistoryDraftPastes: Map<number, string> | undefined;
+  private domHistoryHasUndoCheckpoint = false;
+  private domHistoryRedoGuardDepth: number | null = null;
   private domJumpMode: 'forward' | 'backward' | null = null;
   private syncingDom = false;
   private lastDomKeyEdit: DomKeyEditKind | undefined;
@@ -375,8 +379,12 @@ export class CustomEditor
     return super.getCursor();
   }
 
-  private exitDomHistoryBrowsing(): void {
+  private exitDomHistoryBrowsing(preserveRedoGuard = false): void {
     this.domHistoryDraftPastes = undefined;
+    this.domHistoryHasUndoCheckpoint = false;
+    if (!preserveRedoGuard) {
+      this.domHistoryRedoGuardDepth = null;
+    }
     this.internals().exitHistoryBrowsing();
   }
 
@@ -386,6 +394,7 @@ export class CustomEditor
       readonly preserveUndo?: boolean;
       readonly resetPasteCounter?: boolean;
       readonly shouldSyncDom?: () => boolean;
+      readonly syncDom?: () => void;
     },
   ): T {
     if (this.isDomActive()) {
@@ -405,9 +414,13 @@ export class CustomEditor
         if (syncOptions?.resetPasteCounter === true) {
           this.domPasteCounter = 0;
         }
-        this.syncDomFromBaseState(
-          syncOptions?.preserveUndo === true ? { preserveUndo: true } : undefined,
-        );
+        if (syncOptions?.syncDom !== undefined) {
+          syncOptions.syncDom();
+        } else {
+          this.syncDomFromBaseState(
+            syncOptions?.preserveUndo === true ? { preserveUndo: true } : undefined,
+          );
+        }
       }
     } finally {
       this.onChange = originalOnChange;
@@ -421,7 +434,9 @@ export class CustomEditor
   override setText(text: string, options?: { preservePasteRegistry?: boolean }): void {
     if (!options?.preservePasteRegistry) {
       this.domHistoryDraftPastes = undefined;
+      this.domHistoryHasUndoCheckpoint = false;
     }
+    this.domHistoryRedoGuardDepth = null;
     this.runBaseEditorMutation(
       () => {
         super.setText(text, options);
@@ -435,6 +450,8 @@ export class CustomEditor
 
   override clearHistory(): void {
     this.domHistoryDraftPastes = undefined;
+    this.domHistoryHasUndoCheckpoint = false;
+    this.domHistoryRedoGuardDepth = null;
     this.runBaseEditorMutation(() => {
       super.clearHistory();
     });
@@ -919,7 +936,10 @@ export class CustomEditor
     internals.pasteCounter = this.domPasteCounter;
   }
 
-  private syncDomFromBaseState(options?: { readonly preserveUndo?: boolean }): void {
+  private syncDomFromBaseState(options?: {
+    readonly preserveUndo?: boolean;
+    readonly forceUndoSnapshot?: boolean;
+  }): void {
     const dom = this.dom;
     if (dom === undefined) return;
     const internals = this.internals();
@@ -932,11 +952,14 @@ export class CustomEditor
     this.syncingDom = true;
     try {
       if (options?.preserveUndo === true) {
-        if (dom.textArea.value !== text) {
+        if (options.forceUndoSnapshot === true || dom.textArea.value !== text) {
           dom.textArea.setRangeText(text, 0, dom.textArea.value.length, 'end');
+          this.domHistoryRedoGuardDepth = null;
         }
       } else if (dom.textArea.value !== text) {
         dom.textArea.value = text;
+        this.domHistoryHasUndoCheckpoint = false;
+        this.domHistoryRedoGuardDepth = null;
       } else {
         for (const mark of dom.textArea.marks) {
           if (mark.atomic) dom.textArea.removeMark(mark.id);
@@ -1111,6 +1134,7 @@ export class CustomEditor
     } finally {
       this.syncingDom = false;
     }
+    this.domHistoryRedoGuardDepth = null;
 
     this.syncBaseStateFromDom();
     this.refreshDomDecorations();
@@ -1200,13 +1224,42 @@ export class CustomEditor
     }
 
     if (kb.matches(seq, 'tui.editor.undo')) {
+      event.preventDefault();
       this.onUndo?.();
-      this.lastDomKeyEdit = { kind: 'other' };
+      this.lastDomKeyEdit = { kind: 'undo' };
+      const undone = textArea.undo();
+      if (undone && this.domHistoryRedoGuardDepth !== null) {
+        this.domHistoryRedoGuardDepth += 1;
+      }
+      if (undone && this.lastDomKeyEdit !== undefined) {
+        this.lastDomKeyEdit = undefined;
+        this.exitDomHistoryBrowsing(true);
+        this.syncBaseStateFromDom({ kind: 'undo' });
+        this.refreshDomDecorations();
+      } else {
+        this.lastDomKeyEdit = undefined;
+      }
       return;
     }
 
     if (kb.matches(seq, 'tui.editor.redo')) {
-      this.lastDomKeyEdit = { kind: 'other' };
+      event.preventDefault();
+      if (this.domHistoryRedoGuardDepth !== null) {
+        if (this.domHistoryRedoGuardDepth <= 0) {
+          return;
+        }
+        this.domHistoryRedoGuardDepth -= 1;
+      }
+      this.lastDomKeyEdit = { kind: 'redo' };
+      const redone = textArea.redo();
+      if (redone && this.lastDomKeyEdit !== undefined) {
+        this.lastDomKeyEdit = undefined;
+        this.exitDomHistoryBrowsing(true);
+        this.syncBaseStateFromDom({ kind: 'redo' });
+        this.refreshDomDecorations();
+      } else {
+        this.lastDomKeyEdit = undefined;
+      }
       return;
     }
 
@@ -1467,7 +1520,7 @@ export class CustomEditor
 
   private afterDomTextEdited(editKind: DomKeyEditKind | undefined): void {
     const internals = this.internals();
-    this.exitDomHistoryBrowsing();
+    this.exitDomHistoryBrowsing(editKind?.kind === 'undo' || editKind?.kind === 'redo');
     if (editKind?.kind === 'yank') {
       this.restoreDomPasteMarks();
     }
@@ -1567,9 +1620,10 @@ export class CustomEditor
   private navigateDomHistory(direction: 1 | -1): boolean {
     const internals = this.internals();
     let moved = false;
+    let beforeIndex = -1;
     this.runBaseEditorMutation(
       () => {
-        const beforeIndex = internals.historyIndex;
+        beforeIndex = internals.historyIndex;
         const enteringFromDraft =
           beforeIndex === -1 && internals.pastes.size > 0
             ? new Map(internals.pastes)
@@ -1591,7 +1645,45 @@ export class CustomEditor
           }
         }
       },
-      { shouldSyncDom: () => moved },
+      {
+        shouldSyncDom: () => moved,
+        syncDom: () => {
+          const dom = this.dom;
+          if (dom === undefined) return;
+          if (beforeIndex === -1 && internals.historyIndex >= 0) {
+            this.syncDomFromBaseState({ preserveUndo: true, forceUndoSnapshot: true });
+            this.domHistoryHasUndoCheckpoint = true;
+            return;
+          }
+          if (beforeIndex >= 0 && internals.historyIndex >= 0) {
+            if (this.domHistoryHasUndoCheckpoint) {
+              this.syncingDom = true;
+              try {
+                dom.textArea.undo();
+              } finally {
+                this.syncingDom = false;
+              }
+            }
+            this.syncDomFromBaseState({ preserveUndo: true, forceUndoSnapshot: true });
+            this.domHistoryHasUndoCheckpoint = true;
+            return;
+          }
+          if (this.domHistoryHasUndoCheckpoint) {
+            this.domHistoryHasUndoCheckpoint = false;
+            this.syncingDom = true;
+            try {
+              if (dom.textArea.undo()) {
+                this.domHistoryRedoGuardDepth = 0;
+              }
+            } finally {
+              this.syncingDom = false;
+            }
+            this.refreshDomDecorations();
+            return;
+          }
+          this.syncDomFromBaseState({ preserveUndo: true });
+        },
+      },
     );
     if (!moved) return false;
     this.tui.requestRender();
@@ -1681,6 +1773,7 @@ export class CustomEditor
     } finally {
       this.syncingDom = false;
     }
+    this.domHistoryRedoGuardDepth = null;
     this.domPasteCounter = 0;
     internals.state = { lines: [''], cursorLine: 0, cursorCol: 0 };
     internals.pastes.clear();
