@@ -323,6 +323,7 @@ function handleWith(
     [
       IAgentLoopService,
       {
+        ready: async () => {},
         submit: (input: unknown) => {
           prompts.push(input);
           void Promise.resolve(turn).then((t) => {
@@ -769,6 +770,7 @@ describe('runAgentTurn partial output', () => {
       { kind: 'prompt', prompt: 'find it' },
       { signal },
     );
+    await Promise.resolve();
     events.emit(promptTurnStarted(7));
     events.emit(delta(6, 'text from another turn'));
     launched.resolve(turn);

@@ -937,7 +937,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
 
   async notifyClient(input: LoopNotifyMessage): Promise<SteerResult> {
     this.telemetry.track2('input_steer', { parts: input.content.length });
-    await this.ready();
+    if (!this.released) await this.ready();
     const steerable = this.loop.state.status === 'running';
     const { id, acceptedAs } = steerable ? this.sendNow(input) : this.submit(input);
     this.recordPromptVisibility();

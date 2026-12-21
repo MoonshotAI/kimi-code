@@ -425,6 +425,103 @@ describe('server-v2 /api/v1 prompts', () => {
     }
   });
 
+  it('admits rapid double-send during startup in order with only the follow-up prompt in the WS queue', async () => {
+    let releaseMcp!: () => void;
+    const mcpGate = new Promise<void>((resolve) => { releaseMcp = resolve; });
+    let markInitSeen!: () => void;
+    const initSeen = new Promise<void>((resolve) => { markInitSeen = resolve; });
+    const mcp = await startFakeMcpHttpServer({
+      name: 'slow',
+      tools: [{ name: 'lookup', description: 'Lookup docs', inputSchema: { properties: {} }, reply: 'found' }],
+      intercept: async (request) => {
+        if (!request.rpcMethods.includes('initialize')) return undefined;
+        markInitSeen();
+        await mcpGate;
+        return undefined;
+      },
+    });
+    const model = await startFakeModel();
+    await model.listen();
+    model.script(say('first done'), say('second done'));
+    await writeKimiConfig(home as string, { ...fakeModelConfig(model), defaultPermissionMode: 'yolo' });
+    await writeMcpConfig(join(home as string, 'mcp.json'), { slow: { transport: 'http', url: mcp.url } });
+    await (server as RunningServer).core.accessor.get(IConfigService).reload();
+
+    const id = await createSession(home as string);
+    const ws = new WebSocket(
+      `${base.replace(/^http/, 'ws')}/api/v1/ws`,
+      `${WS_BEARER_PROTOCOL_PREFIX}${bearerToken(server as RunningServer)}`,
+    );
+    const frames: Record<string, any>[] = [];
+    ws.on('message', (raw) => {
+      const text = Array.isArray(raw) ? Buffer.concat(raw).toString('utf8') : Buffer.from(raw as Buffer).toString('utf8');
+      frames.push(JSON.parse(text) as Record<string, any>);
+    });
+    try {
+      await new Promise<void>((resolve, reject) => {
+        ws.once('open', resolve);
+        ws.once('error', reject);
+      });
+      ws.send(JSON.stringify({ type: 'subscribe', request_id: 'sub-double', session_id: id }));
+      await vi.waitFor(() => {
+        expect(frames.some((frame) => frame['request_id'] === 'sub-double' || (frame['type'] === 'queue' && frame['session_id'] === id))).toBe(true);
+      });
+      await initSeen;
+
+      const loop = getLiveSessionById(server!.core.accessor, id)!
+        .accessor.get(IAgentLifecycleService).handleOf('main')!.accessor.get(IAgentLoopService);
+      let prepared = 0;
+      let markBothPrepared!: () => void;
+      const bothPrepared = new Promise<void>((resolve) => { markBothPrepared = resolve; });
+      const originalSetModel = loop.setModel.bind(loop);
+      const setModelSpy = vi.spyOn(loop, 'setModel').mockImplementation(async (alias) => {
+        const result = await originalSetModel(alias);
+        prepared += 1;
+        if (prepared === 2) markBothPrepared();
+        return result;
+      });
+      const submitSpy = vi.spyOn(loop, 'submit');
+
+      const firstPut = call<{ prompt_id: string; accepted_as: string }>('PUT', `/api/v1/sessions/${id}/prompts/p_first`, {
+        content: [{ type: 'text', text: 'first' }],
+        model: loop.getModel(),
+      });
+      const secondPut = call<{ prompt_id: string; accepted_as: string }>('PUT', `/api/v1/sessions/${id}/prompts/p_second`, {
+        content: [{ type: 'text', text: 'second' }],
+        model: loop.getModel(),
+      });
+      try {
+        await bothPrepared;
+        const duringStartup = await call<{ active: unknown; queued: unknown[] }>('GET', `/api/v1/sessions/${id}/prompts`);
+        expect(duringStartup.body.data).toEqual({ active: null, queued: [] });
+        expect(submitSpy).not.toHaveBeenCalled();
+      } finally {
+        releaseMcp();
+      }
+
+      const [firstAck, secondAck] = await Promise.all([firstPut, secondPut]);
+      setModelSpy.mockRestore();
+      submitSpy.mockRestore();
+      expect(firstAck.body.data).toMatchObject({ prompt_id: 'p_first', accepted_as: 'turn' });
+      expect(secondAck.body.data).toMatchObject({ prompt_id: 'p_second', accepted_as: 'queue' });
+      await loop.settled();
+
+      const nonEmptyQueues = frames
+        .filter((frame) => frame['type'] === 'queue' && frame['session_id'] === id)
+        .map((frame) => (frame['inputs'] as { prompt_id: string }[]).map((item) => item.prompt_id))
+        .filter((inputs) => inputs.length > 0);
+      expect(nonEmptyQueues).toEqual([['p_second']]);
+      expect(model.requests('main').map((request) => request.userTextsSinceReply.at(-1))).toEqual(['first', 'second']);
+      model.verify();
+    } finally {
+      releaseMcp();
+      ws.close();
+      await closeSessionById(server!.core.accessor, id);
+      await mcp.close();
+      await model.close();
+    }
+  });
+
   function stubUnreachableModel(): () => void {
     const actual = globalThis.fetch.bind(globalThis);
     const cause = new Error('connect ECONNREFUSED 127.0.0.1:9999');

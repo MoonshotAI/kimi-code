@@ -1642,6 +1642,7 @@ describe('Agent loop', () => {
     expect(agentLoop.cancel()).toBe(true);
     await expect(waitForPrompt(agentLoop, id, 'launched')).resolves.toBeUndefined();
     await expect(waitForPrompt(agentLoop, id, 'settled')).resolves.toMatchObject({ state: 'cancelled' });
+    await agentLoop.ready();
 
     const next = agentLoop.submit({ role: 'user', content: [{ type: 'text', text: nextPrompt }], attributes: { promptId: 'after-startup', origin: { kind: 'user' } } });
     expect(next).toMatchObject({ id: 'after-startup', acceptedAs: 'turn' });
