@@ -12,9 +12,11 @@ import {
 	hostOf,
 	invalidateLayout,
 	layoutSymbol,
+	leaveTopLayerIfRemoved,
 	NO_CHILDREN,
 	type PaintContext,
 	type Rect,
+	rootOf,
 	type SpanStyle,
 	styleChangedSymbol,
 	type TextBlockStyle,
@@ -376,22 +378,29 @@ function appendNodes(container: TextBlock | Span, nodes: readonly InlineNode[]):
 function removeSpan(span: Span): void {
 	const parent = span.parent;
 	if (!(parent instanceof TextBlock || parent instanceof Span)) return;
+	const root = rootOf(parent);
 	const list = parent[contentSymbol].nodes;
 	list.splice(list.indexOf(span), 1);
 	const children = childrenIfRead(parent);
 	children?.splice(children.indexOf(span), 1);
 	span[layoutSymbol].parent = null;
 	relayoutText(parent);
+	leaveTopLayerIfRemoved(root);
 }
 
-function clearNodes(container: TextBlock | Span): void {
+function clearNodes(container: TextBlock | Span): boolean {
 	const list = container[contentSymbol].nodes;
+	let removedSpan = false;
 	for (const node of list) {
-		if (typeof node !== "string") node[layoutSymbol].parent = null;
+		if (typeof node !== "string") {
+			node[layoutSymbol].parent = null;
+			removedSpan = true;
+		}
 	}
 	list.length = 0;
 	const children = childrenIfRead(container);
 	if (children) children.length = 0;
+	return removedSpan;
 }
 
 function append(container: TextBlock | Span, nodes: readonly InlineNode[]): void {
@@ -402,9 +411,11 @@ function append(container: TextBlock | Span, nodes: readonly InlineNode[]): void
 
 function replaceChildren(container: TextBlock | Span, nodes: readonly InlineNode[]): void {
 	assertCanContain(container, nodes);
-	clearNodes(container);
+	const root = rootOf(container);
+	const removedSpan = clearNodes(container);
 	appendNodes(container, nodes);
 	relayoutText(container);
+	if (removedSpan) leaveTopLayerIfRemoved(root);
 }
 
 /**
@@ -413,12 +424,14 @@ function replaceChildren(container: TextBlock | Span, nodes: readonly InlineNode
  */
 export function replaceTextWhileLayingOut(container: TextBlock | Span, nodes: readonly InlineNode[]): void {
 	assertCanContain(container, nodes);
-	clearNodes(container);
+	const root = rootOf(container);
+	const removedSpan = clearNodes(container);
 	appendNodes(container, nodes);
 	const block = blockAround(container);
 	if (!block) return;
 	changed(block[contentSymbol]);
 	invalidateLayout(block);
+	if (removedSpan) leaveTopLayerIfRemoved(root);
 }
 
 /** Moves the children of `from` into `to`, in place of its own, as replaceTextWhileLayingOut() replaces them. */
@@ -429,9 +442,11 @@ export function moveTextWhileLayingOut(from: TextBlock, to: TextBlock): void {
 function setTextContent(container: TextBlock | Span, text: string): void {
 	const list = container[contentSymbol].nodes;
 	if (text === "" ? list.length === 0 : list.length === 1 && list[0] === text) return;
-	clearNodes(container);
+	const root = rootOf(container);
+	const removedSpan = clearNodes(container);
 	appendNodes(container, [text]);
 	relayoutText(container);
+	if (removedSpan) leaveTopLayerIfRemoved(root);
 }
 
 class RowCells implements ParsedLine {
@@ -545,6 +560,58 @@ function textBounds(layout: TextLayout, start: number, end: number): Rect | unde
 		}
 	}
 	return top < 0 ? undefined : { x: left, y: top, width: right - left, height: bottom - top + 1 };
+}
+
+function hasVisibleSpan(nodes: readonly InlineNode[]): boolean {
+	for (const node of nodes) {
+		if (typeof node !== "string" && !node.hidden) return true;
+	}
+	return false;
+}
+
+function deepestSpanAtOffset(nodes: readonly InlineNode[], offset: number): Span | undefined {
+	for (const node of nodes) {
+		if (typeof node === "string" || node.hidden) continue;
+		const span = node[contentSymbol];
+		if (offset >= span.renderedStart && offset < span.renderedEnd) {
+			return deepestSpanAtOffset(span.nodes, offset) ?? node;
+		}
+	}
+	return undefined;
+}
+
+/** The deepest visible Span painted at screen cell (x, y) inside `block` placed at `blockRect`, if any. */
+export function spanAtCell(block: TextBlock, blockRect: Rect, x: number, y: number): Span | undefined {
+	const content = block[contentSymbol];
+	if (blockRect.width <= 0 || blockRect.height <= 0 || !hasVisibleSpan(content.nodes)) return undefined;
+	const lineIndex = y - blockRect.y;
+	const targetCol = x - blockRect.x;
+	if (lineIndex < 0 || lineIndex >= blockRect.height || targetCol < 0 || targetCol >= blockRect.width) {
+		return undefined;
+	}
+	return withTemporaryText(() => {
+		const layout = layOut(content, blockRect.width);
+		if (layout.text === "" || lineIndex >= layout.lines.length) return undefined;
+		const line = layout.lines[lineIndex]!;
+		const text = content.renderedText;
+		const ellipsis = block[layoutSymbol].style.textOverflow === "ellipsis";
+		const cut = ellipsis && line.width > blockRect.width ? blockRect.width - 1 : Number.POSITIVE_INFINITY;
+		let col = 0;
+		for (let index = layout.graphemeIndexAt(line.start); layout.graphemeStart(index) < line.end; index++) {
+			const width = layout.graphemeWidth(index);
+			if (width === 0) continue;
+			const start = layout.graphemeStart(index);
+			const cellWidth = text.charCodeAt(start) === TAB ? TAB_WIDTH : width;
+			if (col + cellWidth > cut) {
+				return cut >= 0 && targetCol === col ? deepestSpanAtOffset(content.nodes, start) : undefined;
+			}
+			if (targetCol >= col && targetCol < col + cellWidth) {
+				return deepestSpanAtOffset(content.nodes, start);
+			}
+			col += width;
+		}
+		return undefined;
+	});
 }
 
 export interface SelectableText {

@@ -371,6 +371,11 @@ export class TuiDomScreen extends AltScreenTuiBase {
 			this.domPasteBuffer += raw;
 			return this.flushDomPasteBuffer();
 		}
+		const normalized = normalizeCapsLockedCtrl(raw);
+		if (matchesKey(normalized, "escape") && !isKeyRelease(normalized) && this.pointer.cancelCapture()) {
+			this.requestImmediateRender();
+			return true;
+		}
 		const initialTarget = this.domKeyboardTarget();
 		if (initialTarget !== undefined && raw.includes(BRACKETED_PASTE_START)) {
 			const startIndex = raw.indexOf(BRACKETED_PASTE_START);
@@ -388,7 +393,6 @@ export class TuiDomScreen extends AltScreenTuiBase {
 
 		// Even when focus is still on an unmigrated legacy component, handle non-modal Escape priority
 		// (clearing active page selection or closing search / closeOnEscape popovers) when autocomplete is closed.
-		const normalized = normalizeCapsLockedCtrl(raw);
 		if (matchesKey(normalized, "escape") && !isKeyRelease(normalized)) {
 			const focused = this.getFocusedComponent();
 			const legacyAutocompleteOpen =
@@ -437,6 +441,10 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		for (const rawToken of splitInputSequences(chunk)) {
 			const token = normalizeCapsLockedCtrl(rawToken);
 			if (isKeyRelease(token)) continue;
+			if (matchesKey(token, "escape") && this.pointer.cancelCapture()) {
+				handledAny = true;
+				continue;
+			}
 			if (
 				matchesKey(token, "escape") &&
 				(this.getFocusedComponent() as { isShowingAutocomplete?: () => boolean } | null)?.isShowingAutocomplete?.() !==
@@ -529,6 +537,9 @@ export class TuiDomScreen extends AltScreenTuiBase {
 			},
 			hostBusy,
 		);
+		if (this.pointer.hasActiveCapture && this.textSelection.pressing) {
+			this.clearTextSelection();
+		}
 		if (
 			route === "document" &&
 			event.type === "press" &&
@@ -598,6 +609,7 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		this.pendingAutoFocus = undefined;
 		this.inDomPaste = false;
 		this.domPasteBuffer = "";
+		this.pointer.leave();
 		super.beforeTerminalStop(options);
 		this.bridge.detach(this.document);
 	}

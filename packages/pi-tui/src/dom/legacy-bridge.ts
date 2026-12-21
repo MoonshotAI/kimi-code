@@ -50,6 +50,7 @@ import {
 	markContainsPolled,
 	type Rect,
 	recountChildren,
+	rootOf,
 	type ScrollHooks,
 	ScrollView,
 	type UserSelect,
@@ -253,8 +254,12 @@ function total(sizes: readonly number[]): number {
 function setChildren(box: Box, nodes: readonly BridgeNode[]): void {
 	const children = ensureChildArray(box);
 	if (children.length === nodes.length && nodes.every((node, index) => children[index] === node.element)) return;
+	let detachedAny = false;
 	for (const child of children) {
-		if (child[layoutSymbol].parent === box) child[layoutSymbol].parent = null;
+		if (child[layoutSymbol].parent === box) {
+			child[layoutSymbol].parent = null;
+			detachedAny = true;
+		}
 	}
 	children.length = 0;
 	for (const node of nodes) {
@@ -265,6 +270,7 @@ function setChildren(box: Box, nodes: readonly BridgeNode[]): void {
 	recountChildren(box);
 	box[layoutSymbol].firstDirtyChild = 0;
 	invalidateLayout(box);
+	if (detachedAny) leaveTopLayerIfRemoved(rootOf(box));
 }
 
 function reparent(element: Element, parent: Box | null): void {

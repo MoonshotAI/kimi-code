@@ -5,14 +5,23 @@ import {
 	dispatchEvent,
 	type Element,
 	EMPTY_RECT,
+	ensureExtras,
 	hostOf,
 	layoutSymbol,
 	nearestTopLayerOf,
+	type PointerCaptureController,
 	type Rect,
 	ScrollView,
 	scrollMetricsSymbol,
 } from "./element.ts";
-import { type PointerButton, type PointerEventInit, TuiCancelEvent, TuiPointerEvent, TuiWheelEvent } from "./events.ts";
+import {
+	type PointerButton,
+	type PointerEventInit,
+	TuiCancelEvent,
+	TuiEvent,
+	TuiPointerEvent,
+	TuiWheelEvent,
+} from "./events.ts";
 import { Dialog } from "./dialog.ts";
 import { scrollViewComponentOf } from "./legacy-bridge.ts";
 import { Popover } from "./popover.ts";
@@ -24,6 +33,7 @@ import {
 	scrollbarGeometry,
 	scrollForThumb,
 } from "./scrollbar.ts";
+import { spanAtCell, TextBlock } from "./text.ts";
 import {
 	pointerDragSymbol,
 	pointerPressSymbol,
@@ -90,7 +100,11 @@ export function hitTest(document: TuiDocument, x: number, y: number): Hit | unde
 
 /** The deepest element at a cell inside the element placed at `rect`, or the element itself. */
 function hitWithin(element: Element, rect: Rect, x: number, y: number): Element {
-	const hit = elementAt(element, rect, rect, rect, x, y)?.element ?? element;
+	const placed = elementAt(element, rect, rect, rect, x, y);
+	let hit = placed?.element ?? element;
+	if (hit instanceof TextBlock && placed) {
+		hit = spanAtCell(hit, placed.rect, x, y) ?? hit;
+	}
 	let over = hit;
 	// A view draws its bars after all that is inside it, so the outermost thumb on the cell is on top.
 	for (let at: Element | null = hit; at; at = at === element ? null : at.parent) {
@@ -154,11 +168,14 @@ export type PointerCover = (x: number, y: number) => Element | undefined;
  * and a release of the main button clicks the closest element around both the pressed element and the released one,
  * unless the pressed element left the document.
  */
-export class DocumentPointer {
+export class DocumentPointer implements PointerCaptureController {
 	private readonly document: TuiDocument;
 	private readonly cover: PointerCover | undefined;
 	private position: { readonly x: number; readonly y: number } | undefined;
 	private hovered: readonly Element[] = [];
+	private captured: Element | undefined;
+	private buttonsDown = 0;
+	private abortedButton: PointerButton | undefined;
 	private pressed:
 		| {
 				readonly target: Element;
@@ -199,6 +216,15 @@ export class DocumentPointer {
 	constructor(document: TuiDocument, cover?: PointerCover) {
 		this.document = document;
 		this.cover = cover;
+		ensureExtras(document.root[layoutSymbol]).pointerCapture = this;
+	}
+
+	get capturedElement(): Element | undefined {
+		return this.captured;
+	}
+
+	get hasActiveCapture(): boolean {
+		return this.captured !== undefined;
 	}
 
 	/** Whether a listener cancelled the click the last event sent, so the host opens no link and clicks no component. */
@@ -211,6 +237,55 @@ export class DocumentPointer {
 		return this.pressed?.cancelled === true;
 	}
 
+	setCapture(element: Element): void {
+		if (this.buttonsDown === 0 || !element.isConnected || this.captured === element) return;
+		if (this.captured !== undefined) {
+			const previous = this.captured;
+			this.captured = undefined;
+			dispatchEvent(previous, new TuiEvent("lostpointercapture"), true);
+			if (this.buttonsDown === 0 || !element.isConnected) {
+				this.updateHover();
+				return;
+			}
+		}
+		this.captured = element;
+		if (this.editing && this.editing !== element) this.editing = undefined;
+		this.updateHover();
+	}
+
+	releaseCapture(element: Element): void {
+		if (this.captured !== element) return;
+		this.captured = undefined;
+		dispatchEvent(element, new TuiEvent("lostpointercapture"), true);
+		this.updateHover();
+	}
+
+	/**
+	 * Cancels an active pointer capture and its press gesture without firing pointerup or click, as terminal Escape
+	 * cancels an in-flight drag.
+	 */
+	cancelCapture(): boolean {
+		const element = this.captured;
+		if (!element) return false;
+		this.abortedButton = this.pressed?.button;
+		this.captured = undefined;
+		this.buttonsDown = 0;
+		this.endGesture();
+		dispatchEvent(element, new TuiEvent("lostpointercapture"), true);
+		this.updateHover();
+		return true;
+	}
+
+	handleRemovedFromDocument(): void {
+		const element = this.captured;
+		if (!element || element.isConnected) return;
+		this.captured = undefined;
+		this.buttonsDown = 0;
+		this.endGesture();
+		dispatchEvent(element, new TuiEvent("lostpointercapture"), true);
+		this.updateHover();
+	}
+
 	/**
 	 * Takes a pointer event, sends it to the elements, and returns where it goes then. The document takes one over the
 	 * top layer, a press on the scroll bar of a view, one other than the wheel that goes on with a press that started
@@ -221,16 +296,44 @@ export class DocumentPointer {
 	handle(input: PointerInput, hostBusy: boolean): PointerRoute {
 		this.position = { x: input.x, y: input.y };
 		this.cancelledClick = false;
+		if (this.abortedButton !== undefined) {
+			if (input.type === "press" || input.type === "move") {
+				this.abortedButton = undefined;
+			} else if (input.type === "drag") {
+				this.updateHover();
+				return "document";
+			} else if (input.type === "release") {
+				if (input.button === this.abortedButton || input.button === "none") {
+					this.abortedButton = undefined;
+				}
+				this.buttonsDown = 0;
+				this.updateHover();
+				return "document";
+			}
+		}
 		// A second press of the held button means its release never came, so the press starts over.
-		if (input.type === "press" && this.pressed?.button === input.button) this.endGesture();
+		if (input.type === "press" && this.pressed?.button === input.button) {
+			const staleCapture = this.captured;
+			this.captured = undefined;
+			this.endGesture();
+			if (staleCapture) dispatchEvent(staleCapture, new TuiEvent("lostpointercapture"), true);
+		}
+		if (input.type === "press") {
+			this.buttonsDown = BUTTON_BITS[input.button];
+		} else if (input.type === "drag") {
+			this.buttonsDown = BUTTON_BITS[input.button] || this.buttonsDown;
+		} else if (input.type === "move" && !this.pressed && !this.captured) {
+			this.buttonsDown = 0;
+		}
 		if (input.type === "wheel") {
 			// As in Chrome, the wheel scrolls what is under the pointer while a button is held, and ends a scroll bar drag.
 			if (this.dragged) this.endGesture();
-		} else if (this.dragged || this.pressed) {
+		} else if (this.dragged || this.pressed || this.captured) {
 			const route = this.continueGesture(input, this.hitAt(input.x, input.y));
 			this.updateHover();
 			return route;
 		}
+		if (input.type === "release") this.buttonsDown = 0;
 		// While a press the document took selects text, the host is busy with that selection, and the wheel stays here.
 		if (hostBusy && !this.pressed) {
 			this.updateHover();
@@ -239,6 +342,7 @@ export class DocumentPointer {
 		const hit = this.hitAt(input.x, input.y);
 		if (input.type === "press") this.closeOutside(hit, input.x, input.y);
 		if (!hit?.element.isConnected) {
+			if (input.type === "press") this.buttonsDown = 0;
 			this.updateHover();
 			return "host";
 		}
@@ -248,6 +352,22 @@ export class DocumentPointer {
 		switch (input.type) {
 			case "press": {
 				const allowed = dispatchEvent(target, new TuiPointerEvent("pointerdown", init, { cancelable: true }), true);
+				if (this.captured !== undefined) {
+					const outside = layer !== undefined && onBackdrop(layer, input);
+					if (allowed && input.button === "left" && !outside) {
+						focusOnPress(this.document, target, layer);
+					}
+					this.pressed = {
+						target: this.captured,
+						layer: nearestTopLayerOf(this.captured),
+						button: input.button,
+						onBackdrop: false,
+						selects: false,
+						cancelled: true,
+					};
+					route = "document";
+					break;
+				}
 				// The host draws no scroll bar of an element, so the document drags those outside the top layer too.
 				if (allowed && this.startScrollbarDrag(target, input)) {
 					route = "document";
@@ -347,7 +467,14 @@ export class DocumentPointer {
 
 	/** Forgets the pointer when it leaves the terminal, and ends whatever it was doing. */
 	leave(): void {
+		if (this.captured) {
+			const captured = this.captured;
+			this.captured = undefined;
+			dispatchEvent(captured, new TuiEvent("lostpointercapture"), true);
+		}
 		this.position = undefined;
+		this.buttonsDown = 0;
+		this.abortedButton = undefined;
 		this.endGesture();
 		this.updateHover();
 	}
@@ -362,32 +489,62 @@ export class DocumentPointer {
 
 	private continueGesture(input: PointerInput, hit: Hit | undefined): PointerRoute {
 		if (this.dragged) {
-			if (input.type === "release") this.endGesture();
-			else if (input.type === "drag" || input.type === "move") this.dragTo(input.x, input.y);
+			if (input.type === "release") {
+				this.buttonsDown = 0;
+				this.endGesture();
+			} else if (input.type === "drag" || input.type === "move") {
+				this.dragTo(input.x, input.y);
+			}
 			return "document";
 		}
-		const pressed = this.pressed!;
-		const route: PointerRoute = pressed.layer
-			? pressed.selects
-				? "selection"
-				: "document"
-			: pressed.cancelled
+		const pressed = this.pressed;
+		const capturedAtStart = this.captured;
+		const route: PointerRoute =
+			capturedAtStart !== undefined
 				? "document"
-				: "host";
+				: pressed?.layer
+					? pressed.selects
+						? "selection"
+						: "document"
+					: pressed?.cancelled
+						? "document"
+						: "host";
 		// As in a browser, pressing and releasing another button while this one is held only moves the pointer on.
-		const ends = input.type === "release" && (input.button === pressed.button || input.button === "none");
-		const over = hit?.element.isConnected ? hit.element : this.document.root;
+		const ends =
+			input.type === "release" &&
+			(pressed === undefined || input.button === pressed.button || input.button === "none");
+		if (ends) this.buttonsDown = 0;
+		const over =
+			capturedAtStart && capturedAtStart.isConnected
+				? capturedAtStart
+				: hit?.element.isConnected
+					? hit.element
+					: this.document.root;
 		const init = this.init(input);
 		if (!ends) {
-			if (this.editing?.isConnected && (input.type === "drag" || input.type === "move")) {
+			if (!capturedAtStart && this.editing?.isConnected && (input.type === "drag" || input.type === "move")) {
 				this.editing[pointerDragSymbol](input.x, input.y);
 			}
 			dispatchEvent(over, new TuiPointerEvent("pointermove", init, { cancelable: true }), true);
-			return route;
+			return this.captured !== undefined ? "document" : route;
 		}
-		if (this.editing?.isConnected) this.editing[pointerReleaseSymbol]();
+		if (!capturedAtStart && this.editing?.isConnected) this.editing[pointerReleaseSymbol]();
 		dispatchEvent(over, new TuiPointerEvent("pointerup", init, { cancelable: true }), true);
+		if (this.captured !== undefined) {
+			const released = this.captured;
+			this.captured = undefined;
+			dispatchEvent(released, new TuiEvent("lostpointercapture"), true);
+		}
 		this.endGesture();
+		if (capturedAtStart !== undefined) {
+			if (pressed?.button === "left" && capturedAtStart.isConnected) {
+				const detail = this.clickCount(capturedAtStart, input);
+				const click = new TuiPointerEvent("click", { ...init, detail }, { cancelable: true });
+				this.cancelledClick = !dispatchEvent(capturedAtStart, click, true);
+			}
+			return "document";
+		}
+		if (!pressed) return route;
 		// As in a browser, a dialog that closes on a click outside it closes when the press and the release were both on
 		// its backdrop, and not after a drag from inside it.
 		const { layer } = pressed;
@@ -506,13 +663,19 @@ export class DocumentPointer {
 
 	/**
 	 * Sends pointerleave to the elements the pointer left, the innermost first, and pointerenter to those it entered,
-	 * the outermost first, as a browser does, whether the pointer moved or what is under it did.
+	 * the outermost first, as a browser does, whether the pointer moved or what is under it did. While an element holds
+	 * pointer capture, the hovered chain stays locked to that element and its ancestors.
 	 */
 	private updateHover(): void {
 		const { position } = this;
-		const hit = position ? this.hitAt(position.x, position.y) : undefined;
+		const leaf =
+			this.captured && this.captured.isConnected
+				? this.captured
+				: position
+					? (this.hitAt(position.x, position.y)?.element ?? null)
+					: null;
 		const next: Element[] = [];
-		for (let element: Element | null = hit?.element ?? null; element; element = element.parent) next.push(element);
+		for (let element: Element | null = leaf; element; element = element.parent) next.push(element);
 		next.reverse();
 		const previous = this.hovered;
 		let common = 0;

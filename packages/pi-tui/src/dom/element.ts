@@ -224,6 +224,13 @@ export const NO_DIRTY_CHILD = 0x3fffffff;
 
 export const NO_CHILDREN: readonly Element[] = Object.freeze([]);
 
+export interface PointerCaptureController {
+	readonly capturedElement: Element | undefined;
+	setCapture(element: Element): void;
+	releaseCapture(element: Element): void;
+	handleRemovedFromDocument(): void;
+}
+
 export class LayoutExtras {
 	/** Replaces the flex item style with a legacy stack entry, which components may change while they render. */
 	sizing: StackSizing | undefined = undefined;
@@ -260,6 +267,8 @@ export class LayoutExtras {
 	topLayer: Element[] | undefined = undefined;
 	/** On a document root: the element that currently holds keyboard focus. */
 	activeElement: Element | null = null;
+	/** On a document root: the pointer state machine that owns pointer capture for this document. */
+	pointerCapture: PointerCaptureController | undefined = undefined;
 	/** On a document root: the last scrollIntoView() call on an element that was not laid out yet. */
 	scrollRequest:
 		| { readonly element: Element; readonly block: ScrollLogicalPosition; readonly inline: ScrollLogicalPosition }
@@ -657,9 +666,10 @@ export function restoreFocusSnapshot(root: Element, saved: SavedFocus): void {
 	if (remainingModal) (findInitialFocus(remainingModal, false) ?? remainingModal).focus();
 }
 
-/** Takes the elements that are no longer in the document out of its top layer, after a removal from it. */
+/** Takes the elements that are no longer in the document out of its top layer, focus, and pointer capture. */
 export function leaveTopLayerIfRemoved(root: Element): void {
-	const stack = root[layoutSymbol].extras?.topLayer;
+	const extras = root[layoutSymbol].extras;
+	const stack = extras?.topLayer;
 	if (stack && stack.length > 0) {
 		for (const element of stack.slice()) {
 			if (rootOf(element) === root) continue;
@@ -671,8 +681,9 @@ export function leaveTopLayerIfRemoved(root: Element): void {
 			hooks.leaveTopLayer();
 		}
 	}
-	const active = root[layoutSymbol].extras?.activeElement ?? null;
+	const active = extras?.activeElement ?? null;
 	if (active !== null && !canFocusElement(active)) clearActiveElement(root, true);
+	extras?.pointerCapture?.handleRemovedFromDocument();
 }
 
 /** Sends the event to the target and its ancestors; returns false when a listener cancelled it. */
@@ -994,6 +1005,25 @@ export abstract class Element {
 		const root = rootOf(this);
 		if (root[layoutSymbol].extras?.activeElement !== this) return;
 		clearActiveElement(root, true);
+	}
+
+	/**
+	 * Redirects subsequent pointer events of an active press to this element until release, Escape, terminal blur, or
+	 * removal. Unlike a browser, Escape and focus loss release capture because terminals can drop release packets, and
+	 * unmounting dispatches lostpointercapture on the removed element itself rather than on document.
+	 */
+	setPointerCapture(): void {
+		if (!this.isConnected) throw new Error("Cannot set pointer capture on a disconnected element");
+		rootOf(this)[layoutSymbol].extras?.pointerCapture?.setCapture(this);
+	}
+
+	releasePointerCapture(): void {
+		if (!this.isConnected) return;
+		rootOf(this)[layoutSymbol].extras?.pointerCapture?.releaseCapture(this);
+	}
+
+	hasPointerCapture(): boolean {
+		return rootOf(this)[layoutSymbol].extras?.pointerCapture?.capturedElement === this;
 	}
 
 	remove(): void {

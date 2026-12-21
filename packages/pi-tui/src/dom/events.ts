@@ -202,6 +202,7 @@ export interface ElementEventMap<TSelf = Element> {
 	pointermove: TuiPointerEvent<TSelf>;
 	pointerenter: TuiPointerEvent<TSelf>;
 	pointerleave: TuiPointerEvent<TSelf>;
+	lostpointercapture: TuiEvent<TSelf, TSelf>;
 	wheel: TuiWheelEvent<TSelf>;
 	keydown: TuiKeyboardEvent<TSelf>;
 	paste: TuiPasteEvent<TSelf>;
