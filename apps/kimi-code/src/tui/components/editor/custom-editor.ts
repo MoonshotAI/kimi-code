@@ -388,6 +388,35 @@ export class CustomEditor
     this.internals().exitHistoryBrowsing();
   }
 
+  private restoreDomHistoryDraftPastes(): void {
+    const internals = this.internals();
+    internals.pastes.clear();
+    if (this.domHistoryDraftPastes !== undefined) {
+      for (const [pasteId, content] of this.domHistoryDraftPastes) {
+        internals.pastes.set(pasteId, content);
+      }
+      this.domHistoryDraftPastes = undefined;
+    }
+  }
+
+  private restoreDomFromHistoryCheckpoint(): void {
+    if (this.domHistoryHasUndoCheckpoint && this.dom !== undefined) {
+      this.domHistoryHasUndoCheckpoint = false;
+      this.syncingDom = true;
+      try {
+        if (this.dom.textArea.undo()) {
+          this.domHistoryRedoGuardDepth = 0;
+        }
+      } finally {
+        this.syncingDom = false;
+      }
+      this.refreshDomDecorations();
+      return;
+    }
+    this.domHistoryHasUndoCheckpoint = false;
+    this.syncDomFromBaseState({ preserveUndo: true });
+  }
+
   private runBaseEditorMutation<T>(
     mutate: () => T,
     syncOptions?: {
@@ -432,13 +461,15 @@ export class CustomEditor
   }
 
   override setText(text: string, options?: { preservePasteRegistry?: boolean }): void {
-    if (!options?.preservePasteRegistry) {
-      this.domHistoryDraftPastes = undefined;
-      this.domHistoryHasUndoCheckpoint = false;
-    }
+    this.domHistoryHasUndoCheckpoint = false;
     this.domHistoryRedoGuardDepth = null;
     this.runBaseEditorMutation(
       () => {
+        if (options?.preservePasteRegistry && this.domHistoryDraftPastes !== undefined) {
+          this.restoreDomHistoryDraftPastes();
+        } else if (!options?.preservePasteRegistry) {
+          this.domHistoryDraftPastes = undefined;
+        }
         super.setText(text, options);
       },
       {
@@ -449,12 +480,28 @@ export class CustomEditor
   }
 
   override clearHistory(): void {
-    this.domHistoryDraftPastes = undefined;
-    this.domHistoryHasUndoCheckpoint = false;
-    this.domHistoryRedoGuardDepth = null;
-    this.runBaseEditorMutation(() => {
-      super.clearHistory();
-    });
+    const internals = this.internals();
+    let restoredFromHistory = false;
+    this.runBaseEditorMutation(
+      () => {
+        restoredFromHistory = internals.historyIndex !== -1;
+        if (restoredFromHistory) {
+          this.restoreDomHistoryDraftPastes();
+        } else {
+          this.domHistoryDraftPastes = undefined;
+        }
+        super.clearHistory();
+      },
+      {
+        shouldSyncDom: () => restoredFromHistory,
+        syncDom: () => {
+          this.restoreDomFromHistoryCheckpoint();
+        },
+      },
+    );
+    if (!restoredFromHistory) {
+      this.domHistoryHasUndoCheckpoint = false;
+    }
   }
 
   override insertTextAtCursor(text: string): void {
@@ -1636,13 +1683,7 @@ export class CustomEditor
           this.domHistoryDraftPastes = enteringFromDraft;
           internals.pastes.clear();
         } else if (internals.historyIndex === -1) {
-          internals.pastes.clear();
-          if (this.domHistoryDraftPastes !== undefined) {
-            for (const [pasteId, content] of this.domHistoryDraftPastes) {
-              internals.pastes.set(pasteId, content);
-            }
-            this.domHistoryDraftPastes = undefined;
-          }
+          this.restoreDomHistoryDraftPastes();
         }
       },
       {
@@ -1668,20 +1709,7 @@ export class CustomEditor
             this.domHistoryHasUndoCheckpoint = true;
             return;
           }
-          if (this.domHistoryHasUndoCheckpoint) {
-            this.domHistoryHasUndoCheckpoint = false;
-            this.syncingDom = true;
-            try {
-              if (dom.textArea.undo()) {
-                this.domHistoryRedoGuardDepth = 0;
-              }
-            } finally {
-              this.syncingDom = false;
-            }
-            this.refreshDomDecorations();
-            return;
-          }
-          this.syncDomFromBaseState({ preserveUndo: true });
+          this.restoreDomFromHistoryCheckpoint();
         },
       },
     );

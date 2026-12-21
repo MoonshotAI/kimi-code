@@ -777,6 +777,19 @@ describe('CustomEditor native DOM TextArea', () => {
       expect(editor.getText()).toBe('prefix [paste #1 +12 lines]');
       expect(editor.getExpandedText()).toBe(`prefix ${twelveLines}`);
 
+      vt.sendInput('\u001B[A');
+      await settle(vt, (s) => s.some((r) => r.includes('recent command')));
+      editor.clearHistory();
+      await settle(vt, (s) => s.some((r) => r.includes('[paste #1 +12 lines]')));
+      expect(editor.getText()).toBe('prefix [paste #1 +12 lines]');
+      expect(editor.getExpandedText()).toBe(`prefix ${twelveLines}`);
+      vt.sendInput('\u001Bz');
+      await settle(vt, (s) => !s.some((r) => r.includes('[paste #1 +12 lines]')));
+      expect(editor.getText()).toBe('prefix ');
+      vt.sendInput('\u001BZ');
+      await settle(vt, (s) => s.some((r) => r.includes('[paste #1 +12 lines]')));
+      expect(editor.getExpandedText()).toBe(`prefix ${twelveLines}`);
+
       editor.setText('');
       await settle(vt, (s) => !s.some((r) => r.includes('[paste #1 +12 lines]')));
       expect(editor.getText()).toBe('');
