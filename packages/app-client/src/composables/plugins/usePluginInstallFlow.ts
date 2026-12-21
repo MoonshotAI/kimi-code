@@ -4,6 +4,7 @@ import {
   canReinstallBrokenPlugin,
   isCapabilityRepairNeeded,
   isMembershipCreditPlugin,
+  type PluginInstallConflict,
   type PluginViewModel,
   type useCodeMembership,
   type usePlugins,
@@ -19,26 +20,39 @@ import {
   type PluginInstallGateType,
 } from './pluginsTelemetry';
 import { showRetryToast, showSuccessToast } from './retryToast';
-import { formatPluginVersion } from './pluginPresentation';
+import { buildPluginOverwriteComparison, formatPluginVersion } from './pluginPresentation';
 
 export function usePluginInstallFlow(options: {
   row: Ref<PluginViewModel>;
   installDisabled: ComputedRef<boolean>;
   installBusy: ComputedRef<boolean>;
   running: ComputedRef<boolean>;
-  plugins: Pick<ReturnType<typeof usePlugins>, 'state' | 'installRow' | 'lastErrorFor'>;
+  plugins: Pick<ReturnType<typeof usePlugins>, 'state' | 'installRow' | 'lastErrorFor' | 'lastConflictFor' | 'installedRows'>;
   authorizePlugin: ReturnType<typeof useMcpAuthorization>['authorizePlugin'];
   membership: ReturnType<typeof useCodeMembership>;
   onInstalled: (row: PluginViewModel) => void;
 }) {
   const { row, installDisabled, installBusy, running, authorizePlugin, membership, onInstalled } = options;
   const { t } = useKimiI18n();
-  const { state, installRow, lastErrorFor } = options.plugins;
+  const { state, installRow, lastErrorFor, lastConflictFor, installedRows } = options.plugins;
   const { signedIn, hasCodeMembership, refreshMembership, openLogin } = membership;
 
   const creditConfirmOpen = ref(false);
   const creditProbePending = ref(false);
   const stopProcessesConfirmOpen = ref(false);
+  const pendingOverwrite = ref<PluginInstallConflict | null>(null);
+  const overwriteComparison = computed(() =>
+    pendingOverwrite.value === null
+      ? undefined
+      : buildPluginOverwriteComparison(
+          pendingOverwrite.value,
+          {
+            kind: 'marketplace',
+            ...(row.value.iconUrl === undefined ? {} : { iconUrl: row.value.iconUrl }),
+          },
+          installedRows.value,
+        ),
+  );
   let resolveStopProcesses: ((confirmed: boolean) => void) | undefined;
   let disposed = false;
 
@@ -158,13 +172,21 @@ export function usePluginInstallFlow(options: {
     openCreditGate();
   }
 
-  async function install(): Promise<void> {
+  async function install(overwrite = false): Promise<void> {
     const firstInstall = row.value.installedPlugin === undefined;
     const reinstalling = canReinstallBrokenPlugin(row.value);
     const repairing = !reinstalling && isCapabilityRepairNeeded(row.value);
     const isCu = row.value.capability?.id === 'kimi-cu' || row.value.catalogEntry?.capabilityId === 'kimi-cu';
-    const result = await installRow(row.value, { confirmStopProcesses });
+    const result = await installRow(row.value, {
+      confirmStopProcesses,
+      ...(overwrite ? { overwrite: true } : {}),
+    });
     const errorKey = row.value.catalogEntry?.capabilityId ?? row.value.catalogEntry?.id ?? row.value.installId;
+    if (result === 'conflict') {
+      pendingOverwrite.value = lastConflictFor(errorKey) ?? null;
+      return;
+    }
+    pendingOverwrite.value = null;
     const clearInlineError = (): void => {
       if (row.value.catalogEntry !== undefined) state.rowErrors[row.value.catalogEntry.id] = undefined;
       state.rowErrors[row.value.installId] = undefined;
@@ -220,6 +242,15 @@ export function usePluginInstallFlow(options: {
     await authorizePlugin(installed.id);
   }
 
+  async function confirmOverwrite(): Promise<void> {
+    if (pendingOverwrite.value === null || installBusy.value || running.value) return;
+    await install(true);
+  }
+
+  function cancelOverwrite(): void {
+    pendingOverwrite.value = null;
+  }
+
   return {
     creditConfirmOpen,
     creditProbePending,
@@ -230,5 +261,9 @@ export function usePluginInstallFlow(options: {
     stopProcessesConfirmOpen,
     stopProcessesConfirmCopy,
     finishStopProcessesConfirmation,
+    overwriteDialogOpen: computed(() => pendingOverwrite.value !== null),
+    overwriteComparison,
+    confirmOverwrite,
+    cancelOverwrite,
   };
 }

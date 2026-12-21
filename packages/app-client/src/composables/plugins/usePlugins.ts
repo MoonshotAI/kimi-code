@@ -14,7 +14,7 @@ import type {
 
 export type PluginRowAction = 'install' | 'remove' | 'toggle';
 
-export type PluginInstallResult = 'installed' | 'failed' | 'cancelled';
+export type PluginInstallResult = 'installed' | 'failed' | 'cancelled' | 'conflict';
 
 export const CUSTOM_INSTALL_ROW_ID = '__custom__';
 
@@ -107,6 +107,7 @@ const state = reactive<PluginsShelfState>({
 const settleListeners = new Set<(capabilityId: string) => void>();
 const capabilityReconcileErrors = new Set<string>();
 const lastRowErrors = new Map<string, unknown>();
+const lastInstallConflicts = new Map<string, PluginInstallConflict>();
 let settleTimeoutMs = 180_000;
 let settleReadSliceMs = 5_000;
 let pendingForceRefresh = false;
@@ -121,6 +122,7 @@ export function __setSettleTimersForTests(input: { timeoutMs: number; sliceMs: n
 export function __resetPluginsForTests(): void {
   settleListeners.clear();
   capabilityReconcileErrors.clear();
+  lastInstallConflicts.clear();
   settleTimeoutMs = 180_000;
   settleReadSliceMs = 5_000;
   pendingForceRefresh = false;
@@ -386,6 +388,7 @@ async function run(
   state.busy[key] = true;
   capabilityReconcileErrors.delete(id);
   lastRowErrors.delete(id);
+  lastInstallConflicts.delete(id);
   state.rowErrors[id] = undefined;
   let failed = false;
   try {
@@ -863,6 +866,7 @@ async function loadPluginCapabilities(
 
 interface PluginInstallOptions {
   confirmStopProcesses?: () => Promise<boolean>;
+  overwrite?: boolean;
 }
 
 async function installEntry(
@@ -874,16 +878,27 @@ async function installEntry(
   if (currentEntry.capabilityId !== undefined) {
     return setupCapability(currentEntry.capabilityId, options);
   }
+  let result: PluginInstallResult = 'failed';
   const completed = await run(currentEntry.id, 'install', async () => {
-    applyInstalledLocally(
-      await getClientApi().installPlugin({
-        marketplaceId: currentEntry.id,
-        expectedVersion: currentEntry.version,
-        expectedSha256: currentEntry.sha256sum,
-      }),
-    );
+    const input = {
+      marketplaceId: currentEntry.id,
+      expectedVersion: currentEntry.version,
+      expectedSha256: currentEntry.sha256sum,
+    };
+    try {
+      const installed = options?.overwrite === true
+        ? await getClientApi().installPlugin(input, { overwrite: true })
+        : await getClientApi().installPlugin(input);
+      applyInstalledLocally(installed);
+      result = 'installed';
+    } catch (error) {
+      const conflict = pluginInstallConflict(error);
+      if (conflict === undefined) throw error;
+      lastInstallConflicts.set(currentEntry.id, conflict);
+      result = 'conflict';
+    }
   });
-  return completed ? 'installed' : 'failed';
+  return completed ? result : 'failed';
 }
 
 async function setupCapability(
@@ -1083,6 +1098,7 @@ export function usePlugins(options: { locale?: MaybeRefOrGetter<string> } = {}) 
       return installedName === undefined ? { status: 'failed' } : { status: 'installed', displayName: installedName };
     },
     lastErrorFor: (id: string) => lastRowErrors.get(id),
+    lastConflictFor: (id: string) => lastInstallConflicts.get(id),
     setupCapability,
     remove: async (id: string) => {
       const capability = state.capabilities.find(

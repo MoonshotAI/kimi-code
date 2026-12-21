@@ -45,9 +45,13 @@ export interface PluginOverwriteComparison {
   existing: PluginOverwriteSide;
 }
 
+export type PluginOverwriteIncoming =
+  | { readonly kind: 'custom'; readonly source: string }
+  | { readonly kind: 'marketplace'; readonly iconUrl?: string };
+
 export function buildPluginOverwriteComparison(
   conflict: PluginInstallConflict,
-  source: string,
+  incoming: PluginOverwriteIncoming,
   installedRows: readonly PluginViewModel[],
 ): PluginOverwriteComparison {
   const existingRow = installedRows.find((row) => row.installedPlugin?.id === conflict.pluginId);
@@ -55,7 +59,8 @@ export function buildPluginOverwriteComparison(
     incoming: {
       name: conflict.incomingDisplayName ?? conflict.displayName,
       version: conflict.incomingVersion,
-      source: classifyPluginSourceType(source),
+      source: incoming.kind === 'marketplace' ? 'marketplace' : classifyPluginSourceType(incoming.source),
+      ...(incoming.kind === 'marketplace' && incoming.iconUrl !== undefined ? { iconUrl: incoming.iconUrl } : {}),
     },
     existing: {
       name: existingRow?.displayName ?? conflict.displayName,

@@ -30,6 +30,7 @@ import { useAnchoredMenu } from '../composables/useAnchoredMenu';
 import ConfirmDialog from '../dialogs/ConfirmDialog.vue';
 import EnableSwitch from './EnableSwitch.vue';
 import ItemIcon from './ItemIcon.vue';
+import PluginOverwriteDialog from './PluginOverwriteDialog.vue';
 import './pluginsMenu.css';
 import './pluginsRow.css';
 
@@ -132,6 +133,10 @@ const {
   stopProcessesConfirmOpen,
   stopProcessesConfirmCopy,
   finishStopProcessesConfirmation,
+  overwriteDialogOpen,
+  overwriteComparison,
+  confirmOverwrite,
+  cancelOverwrite,
 } = usePluginInstallFlow({
   row: toRef(props, 'row'),
   installDisabled,
@@ -426,6 +431,13 @@ async function removePlugin(): Promise<void> {
       @update:open="removeConfirmOpen = $event"
       @confirm="removePlugin"
       @cancel="cancelRemove"
+    />
+    <PluginOverwriteDialog
+      :open="overwriteDialogOpen"
+      :comparison="overwriteComparison"
+      :busy="installBusy || running"
+      @confirm="confirmOverwrite"
+      @cancel="cancelOverwrite"
     />
   </div>
 </template>

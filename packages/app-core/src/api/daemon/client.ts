@@ -1334,13 +1334,15 @@ export class DaemonKimiWebApi implements KimiWebApi {
     input: string | { marketplaceId: string; expectedVersion?: string; expectedSha256?: string },
     options?: { overwrite?: boolean },
   ): Promise<AppPluginSummary> {
+    const overwrite = options?.overwrite === true ? { overwrite: true } : {};
     const body: Record<string, unknown> =
       typeof input === 'string'
-        ? { source: input, ...(options?.overwrite === true ? { overwrite: true } : {}) }
+        ? { source: input, ...overwrite }
         : {
             marketplace_id: input.marketplaceId,
             ...(input.expectedVersion === undefined ? {} : { expected_version: input.expectedVersion }),
             ...(input.expectedSha256 === undefined ? {} : { expected_sha256: input.expectedSha256 }),
+            ...overwrite,
           };
     const data = await this.http.post<WirePluginSummary>(
       '/plugins',

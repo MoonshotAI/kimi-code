@@ -665,6 +665,52 @@ describe('usePlugins', () => {
     expect(apiMock.installPlugin).toHaveBeenLastCalledWith('https://example.test/team-kit.zip', { overwrite: true });
   });
 
+  it('returns conflict for a marketplace install over a same-id custom plugin and retries with overwrite', async () => {
+    apiMock.listPluginMarketplace.mockResolvedValue([entryVercel]);
+    apiMock.listPlugins.mockResolvedValue([
+      { id: 'vercel-plugin', displayName: 'My Vercel', version: '1.0.0', enabled: true, origin: 'custom' },
+    ]);
+    apiMock.installPlugin
+      .mockRejectedValueOnce(new DaemonApiError({
+        code: 40947,
+        msg: 'Plugin "vercel-plugin" is already installed',
+        requestId: 'req-conflict-market',
+        details: {
+          plugin_id: 'vercel-plugin',
+          display_name: 'My Vercel',
+          incoming_display_name: 'Vercel',
+          incoming_version: '2.0.0',
+        },
+      }))
+      .mockResolvedValueOnce({ id: 'vercel-plugin', origin: 'marketplace', catalogId: 'vercel-plugin', version: '2.0.0' });
+    const { marketplaceRows, installRow, lastConflictFor, refresh } = usePlugins();
+    await refresh();
+    const row = marketplaceRows.value.find((item) => item.id === entryVercel.id)!;
+
+    await expect(installRow(row)).resolves.toBe('conflict');
+    expect(lastConflictFor(entryVercel.id)).toEqual({
+      pluginId: 'vercel-plugin',
+      displayName: 'My Vercel',
+      incomingDisplayName: 'Vercel',
+      incomingVersion: '2.0.0',
+    });
+    expect(apiMock.installPlugin).toHaveBeenLastCalledWith({
+      marketplaceId: entryVercel.id,
+      expectedVersion: entryVercel.version,
+      expectedSha256: entryVercel.sha256sum,
+    });
+
+    await expect(installRow(row, { overwrite: true })).resolves.toBe('installed');
+    expect(apiMock.installPlugin).toHaveBeenLastCalledWith(
+      {
+        marketplaceId: entryVercel.id,
+        expectedVersion: entryVercel.version,
+        expectedSha256: entryVercel.sha256sum,
+      },
+      { overwrite: true },
+    );
+  });
+
   it('a toggle re-syncs only the installed list (no catalog fetch, no re-detect)', async () => {
     apiMock.listPlugins.mockResolvedValue([{ id: 'vercel-plugin', enabled: true }]);
     apiMock.setPluginEnabled.mockResolvedValue({ ok: true });

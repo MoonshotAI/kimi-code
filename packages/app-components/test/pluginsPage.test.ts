@@ -273,6 +273,7 @@ function makePlugins(rows: PluginViewModel[]): ReturnType<typeof usePlugins> {
       return { status: 'installed' as const, displayName: 'Custom plugin' };
     }),
     lastErrorFor: vi.fn(() => undefined),
+    lastConflictFor: vi.fn(() => undefined),
     setupCapability: vi.fn(async () => 'installed' as const),
     remove: vi.fn(async () => {}),
     setEnabled: vi.fn(async () => {}),
@@ -1278,6 +1279,50 @@ describe('PluginsView', () => {
     expect(plugins.installSource).toHaveBeenLastCalledWith('https://example.test/team-kit.zip', { overwrite: true });
     expect(confirm()).toBeUndefined();
     expect(customDialog()).toBeNull();
+  });
+
+  it('asks to overwrite when installing a marketplace plugin over a same-id custom plugin', async () => {
+    rowData.push(
+      row('team-kit', {
+        installedPlugin: installed('team-kit', 'custom', { displayName: 'Team Kit Custom', version: '0.1.3' }),
+        official: false,
+        displayName: 'Team Kit Custom',
+      }),
+      row('team-kit', {
+        installId: 'team-kit',
+        catalogEntry: entry('team-kit', 'Team Kit', { version: '0.1.1' }),
+        displayName: 'Team Kit',
+      }),
+    );
+    await mountPanel('zh');
+    vi.mocked(plugins.installRow)
+      .mockResolvedValueOnce('conflict' as never)
+      .mockResolvedValueOnce('installed');
+    vi.mocked(plugins.lastConflictFor).mockReturnValue({
+      pluginId: 'team-kit',
+      displayName: 'Team Kit Custom',
+      incomingDisplayName: 'Team Kit',
+      incomingVersion: '0.1.1',
+    });
+
+    quickInstallButton().click();
+    await settle();
+
+    const confirm = [...document.body.querySelectorAll<HTMLElement>('[role="dialog"]')]
+      .find((item) => item.textContent?.includes('安装同名插件'));
+    expect(confirm?.textContent).toContain('v0.1.1｜来自市场');
+    expect(confirm?.textContent).toContain('Team Kit Custom');
+    expect(confirm?.textContent).toContain('v0.1.3｜自定义');
+
+    [...confirm!.querySelectorAll<HTMLButtonElement>('button')]
+      .find((item) => item.textContent?.trim() === '替换')!
+      .click();
+    await settle();
+
+    expect(plugins.installRow).toHaveBeenLastCalledWith(
+      expect.objectContaining({ installId: 'team-kit' }),
+      expect.objectContaining({ overwrite: true }),
+    );
   });
 
   it('keeps custom install errors in the modal as a short message', async () => {
