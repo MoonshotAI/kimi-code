@@ -2468,6 +2468,48 @@ describe('useWorkspaceState — snapshot prompt recovery', () => {
     useConfirmDialog().settle(false);
   });
 
+  function submitAwareActivity() {
+    return computed(() => (promptStore().inFlightBySession.sess_1 === true ? 'running' : 'idle'));
+  }
+
+  it('shows an idle send bubble in the transcript before the submit is acknowledged', async () => {
+    let acknowledge!: () => void;
+    apiMock.submitPrompt.mockImplementationOnce(
+      (_sid: string, input: PromptSubmission) => new Promise<PromptSubmitResult>((resolve) => {
+        acknowledge = () => resolve({ promptId: input.promptId!, userMessageId: input.promptId!, acceptedAs: 'turn' });
+      }),
+    );
+    const ws = createWorkspaceRig(createState(), promptDeps({ activity: submitAwareActivity() }));
+    const send = ws.sendPrompt(ws.createPromptEnvelope({ text: 'hello' }));
+    await vi.waitFor(() => expect(apiMock.submitPrompt).toHaveBeenCalledOnce());
+
+    expect(promptStore().optimisticMessagesBySession.sess_1).toMatchObject([
+      { content: [{ type: 'text', text: 'hello' }], metadata: { 'kimiWeb.queued': undefined } },
+    ]);
+
+    acknowledge();
+    expect(await send).toBe('ok');
+  });
+
+  it('holds a send into a running turn as queued before the submit is acknowledged', async () => {
+    let acknowledge!: () => void;
+    apiMock.submitPrompt.mockImplementationOnce(
+      (_sid: string, input: PromptSubmission) => new Promise<PromptSubmitResult>((resolve) => {
+        acknowledge = () => resolve({ promptId: input.promptId!, userMessageId: input.promptId!, acceptedAs: 'queue' });
+      }),
+    );
+    const ws = createWorkspaceRig(createState(), promptDeps({ activity: submitAwareActivity(), isMainTurnRunning: () => true }));
+    const send = ws.sendPrompt(ws.createPromptEnvelope({ text: 'next' }));
+    await vi.waitFor(() => expect(apiMock.submitPrompt).toHaveBeenCalledOnce());
+
+    expect(promptStore().optimisticMessagesBySession.sess_1).toMatchObject([
+      { metadata: { 'kimiWeb.queued': true } },
+    ]);
+
+    acknowledge();
+    expect(await send).toBe('queued');
+  });
+
   it('keeps an occupied send bubble visible until the user cancels', async () => {
     let rejectSubmit!: (err: unknown) => void;
     apiMock.submitPrompt.mockImplementationOnce(
