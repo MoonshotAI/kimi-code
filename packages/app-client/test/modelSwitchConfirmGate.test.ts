@@ -913,6 +913,47 @@ describe('effort switch confirm gate', () => {
     expect(unmatched.client.thinking.value).toBe('max');
   });
 
+  it('matches effort confirmation rules by upstream model_id on an SSH host', async () => {
+    const gate = await freshGate({
+      effortConfig: {
+        ...EFFORT_CLOUD_CONFIG,
+        confirm: {
+          enable: true,
+          rules: [
+            {
+              from: '*',
+              to: '*',
+              session_type: 'all',
+              model_id: 'remote-k3',
+              hint: { en: 'Remote K3 only.' },
+            },
+          ],
+        },
+      },
+    });
+    activateSession(gate, { model: 'remote/k3' });
+    useEffortModels(gate, 'kimi-code');
+    await gate.client.setThinking('high');
+
+    const remoteModels = [
+      { id: 'remote/k3', provider: 'managed:kimi-code', model: 'remote/k3', displayName: 'Remote K3', capabilities: ['thinking'], supportEfforts: ['low', 'high', 'max'], defaultEffort: 'high', maxContextSize: 1048576 },
+    ];
+    clientApiMock.deviceApi = vi.fn((hostId: string) => ({
+      ...clientApiMock,
+      listModels: async () => remoteModels,
+      getConfig: async () => ({ models: { 'remote/k3': { provider: 'managed:kimi-code', model: 'remote-k3' } } }),
+      listProviders: async () => [],
+    }));
+    await gate.models.loadHostCatalog('host-1');
+    gate.models.setActiveHost('host-1');
+
+    const pending = gate.client.setThinking('max');
+    expect(gate.effort.pending).toMatchObject({ hint: 'Remote K3 only.' });
+    gate.effort.settle('continue');
+    await expect(pending).resolves.toBe(true);
+    expect(gate.client.thinking.value).toBe('max');
+  });
+
   it('discards an effort selection when the session changes while config is loading', async () => {
     const gate = await freshGate({ effortConfig: undefined });
     activateSession(gate);
