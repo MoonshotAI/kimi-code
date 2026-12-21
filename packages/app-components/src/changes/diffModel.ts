@@ -29,13 +29,20 @@ export interface HiddenContextGap {
   expanded?: boolean;
 }
 
+export type HunkStaging = 'staged' | 'part' | 'unstaged';
+
+export interface StagingPatches {
+  staged: readonly DiffViewLine[];
+  unstaged: readonly DiffViewLine[];
+}
+
 export interface ChangeHunk {
   id: string;
   oldStart: number;
   newStart: number;
   header: string;
   lines: DiffViewLine[];
-  staged?: boolean;
+  staging?: HunkStaging;
   gapBefore?: HiddenContextGap;
 }
 
@@ -58,54 +65,67 @@ export function parseHunkHeader(text: string): { oldStart: number; newStart: num
   };
 }
 
-function changedSignature(lines: readonly DiffViewLine[]): string {
-  return lines
-    .filter((line) => line.type === 'add' || line.type === 'del')
-    .map((line) => `${line.type === 'add' ? '+' : '-'}${line.text}`)
-    .join('\n');
-}
-
-function oldLineSpan(lines: readonly DiffViewLine[], fallbackStart: number): [number, number] {
-  let min = Number.POSITIVE_INFINITY;
-  let max = Number.NEGATIVE_INFINITY;
+function forEachPatchLine(
+  lines: readonly DiffViewLine[],
+  visit: (line: DiffViewLine, newPosition: number) => void,
+): void {
+  let newPosition = 0;
   for (const line of lines) {
-    if (line.oldNo === undefined) continue;
-    if (line.oldNo < min) min = line.oldNo;
-    if (line.oldNo > max) max = line.oldNo;
-  }
-  if (!Number.isFinite(min)) return [fallbackStart, fallbackStart];
-  return [min, max];
-}
-
-function markStagedHunks(hunks: ChangeHunk[], stagedLines: readonly DiffViewLine[] | undefined): void {
-  if (!stagedLines || stagedLines.length === 0) return;
-  const stagedHunks: Array<{ sig: string; min: number; max: number }> = [];
-  let stagedOldStart = 0;
-  let current: DiffViewLine[] = [];
-  const flushStaged = (): void => {
-    const sig = changedSignature(current);
-    if (sig.length > 0) {
-      const [min, max] = oldLineSpan(current, stagedOldStart);
-      stagedHunks.push({ sig, min, max });
-    }
-    current = [];
-  };
-  for (const line of stagedLines) {
     if (line.type === 'hunk') {
-      flushStaged();
-      stagedOldStart = parseHunkHeader(line.text)?.oldStart ?? 0;
+      const start = parseHunkHeader(line.text)?.newStart;
+      if (start !== undefined) newPosition = start;
       continue;
     }
-    current.push(line);
+    if (line.newNo !== undefined) newPosition = line.newNo;
+    visit(line, newPosition);
   }
-  flushStaged();
+}
+
+function markHunkStaging(hunks: ChangeHunk[], patches: StagingPatches | undefined): void {
+  if (!patches) return;
+  const stagedDels = new Set<number>();
+  const stagedAdds = new Set<number>();
+  forEachPatchLine(patches.staged, (line) => {
+    if (line.type === 'del' && line.oldNo !== undefined) stagedDels.add(line.oldNo);
+    else if (line.type === 'add' && line.newNo !== undefined) stagedAdds.add(line.newNo);
+  });
+  const unstagedAdds = new Set<number>();
+  const droppedStagedAt: number[] = [];
+  forEachPatchLine(patches.unstaged, (line, newPosition) => {
+    if (line.type === 'add' && line.newNo !== undefined) unstagedAdds.add(line.newNo);
+    else if (line.type === 'del' && line.oldNo !== undefined && stagedAdds.has(line.oldNo)) droppedStagedAt.push(newPosition);
+  });
 
   for (const hunk of hunks) {
-    const sig = changedSignature(hunk.lines);
-    if (sig.length === 0) continue;
-    const [min, max] = oldLineSpan(hunk.lines, hunk.oldStart);
-    const matched = stagedHunks.some((s) => s.sig === sig && s.min <= max && min <= s.max);
-    if (matched) hunk.staged = true;
+    let staged = false;
+    let unstaged = false;
+    let changed = false;
+    let minNew = Number.POSITIVE_INFINITY;
+    let maxNew = Number.NEGATIVE_INFINITY;
+    for (const line of hunk.lines) {
+      if (line.newNo !== undefined) {
+        minNew = Math.min(minNew, line.newNo);
+        maxNew = Math.max(maxNew, line.newNo);
+      }
+      if (line.type === 'del') {
+        changed = true;
+        if (line.oldNo !== undefined && stagedDels.has(line.oldNo)) staged = true;
+        else unstaged = true;
+      } else if (line.type === 'add') {
+        changed = true;
+        if (line.newNo !== undefined && unstagedAdds.has(line.newNo)) unstaged = true;
+        else staged = true;
+      } else if (line.type === 'context' && line.oldNo !== undefined && stagedDels.has(line.oldNo)) {
+        staged = true;
+        unstaged = true;
+      }
+    }
+    if (!changed) continue;
+    if (droppedStagedAt.some((position) => position + 1 >= minNew && position <= maxNew)) {
+      staged = true;
+      unstaged = true;
+    }
+    hunk.staging = staged && unstaged ? 'part' : staged ? 'staged' : 'unstaged';
   }
 }
 
@@ -146,11 +166,11 @@ function foldWholeFileLines(lines: readonly DiffViewLine[]): ChangeHunk[] {
   return hunks;
 }
 
-export function buildHunks(lines: readonly DiffViewLine[], stagedLines?: readonly DiffViewLine[]): ChangeHunk[] {
+export function buildHunks(lines: readonly DiffViewLine[], staging?: StagingPatches): ChangeHunk[] {
   const hasMarkers = lines.some((line) => line.type === 'hunk');
   if (!hasMarkers) {
     const folded = foldWholeFileLines(lines);
-    markStagedHunks(folded, stagedLines);
+    markHunkStaging(folded, staging);
     return folded;
   }
 
@@ -182,7 +202,7 @@ export function buildHunks(lines: readonly DiffViewLine[], stagedLines?: readonl
     current.push(line);
   }
   flush();
-  markStagedHunks(hunks, stagedLines);
+  markHunkStaging(hunks, staging);
   return hunks;
 }
 

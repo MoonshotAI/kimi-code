@@ -258,6 +258,7 @@ export function parsePorcelainV2(stdout: string, pathPrefix = ''): ParsedPorcela
   let detached = false;
   let hasConflicts = false;
   const files: GitFileChange[] = [];
+  const stagedDeletions = new Map<string, GitFileChange>();
 
   for (let i = 0; i < records.length; i++) {
     const record = records[i]!;
@@ -284,8 +285,14 @@ export function parsePorcelainV2(stdout: string, pathPrefix = ''): ParsedPorcela
     const tag = record.charAt(0);
     if (tag === '!') continue;
     if (tag === '?') {
+      const path = stripPrefix(record.slice(2), pathPrefix);
+      const removed = stagedDeletions.get(path);
+      if (removed !== undefined) {
+        removed.worktree_status = 'untracked';
+        continue;
+      }
       files.push({
-        path: stripPrefix(record.slice(2), pathPrefix),
+        path,
         index_status: 'unchanged',
         worktree_status: 'untracked',
       });
@@ -304,12 +311,14 @@ export function parsePorcelainV2(stdout: string, pathPrefix = ''): ParsedPorcela
           i++;
         }
       }
-      files.push({
+      const file: GitFileChange = {
         path,
         index_status: statusCode(xy.charAt(0)),
         worktree_status: statusCode(xy.charAt(1)),
         ...(renamed_from !== undefined ? { renamed_from } : {}),
-      });
+      };
+      if (file.index_status === 'deleted') stagedDeletions.set(path, file);
+      files.push(file);
       continue;
     }
     if (tag === 'u') {

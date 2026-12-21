@@ -119,7 +119,8 @@ function statsOf(
     stats = file.uncommittedStats;
   }
   if (stats === undefined) {
-    const hasDetailed = file.stagedStats !== undefined || file.unstagedStats !== undefined;
+    const recreated = file.indexStatus === 'deleted' && file.worktreeStatus === 'untracked';
+    const hasDetailed = !recreated && (file.stagedStats !== undefined || file.unstagedStats !== undefined);
     return {
       additions: hasDetailed ? 0 : null,
       deletions: hasDetailed ? 0 : null,
@@ -145,6 +146,8 @@ function summarizeGitFile(file: GitFileChange, scope: ChangesPanelScope): Change
     status = statusFromCode(file.worktreeStatus);
   } else if (scope === 'staged' || scope === 'commit' || scope === 'branch') {
     status = statusFromCode(file.indexStatus);
+  } else if (file.indexStatus === 'deleted' && file.worktreeStatus === 'untracked') {
+    status = 'modified';
   } else {
     const code = file.worktreeStatus !== 'unchanged' ? file.worktreeStatus : file.indexStatus;
     status = statusFromCode(code);
@@ -448,23 +451,29 @@ export function useChanges() {
         if (signal.aborted) return;
         emptyFile = file !== null && file.size === 0;
       }
-      let stagedLines;
+      let stagingPatches;
       if (gitScope === 'uncommitted' && opts?.partlyStaged) {
-        const staged = await api.getFileDiff(
-          sessionId,
-          path,
-          { root: opts?.root, scope: 'staged', originalPath: opts?.originalPath },
-          { signal },
-        ).catch(() => null);
+        const [staged, unstaged] = await Promise.all(
+          (['staged', 'unstaged'] as const).map((side) =>
+            api.getFileDiff(
+              sessionId,
+              path,
+              { root: opts.root, scope: side, contextLines: 0, originalPath: opts.originalPath },
+              { signal },
+            ).catch(() => null),
+          ),
+        );
         if (signal.aborted) return;
-        if (staged) stagedLines = parseDiff(staged.diff);
+        if (staged && unstaged && !staged.truncated && !unstaged.truncated) {
+          stagingPatches = { staged: parseDiff(staged.diff), unstaged: parseDiff(unstaged.diff) };
+        }
       }
       finishDiff({
         lines,
         binary: result.binary,
         truncated: result.truncated,
         emptyFile,
-        stagedLines,
+        stagingPatches,
         contextLines: opts?.contextLines,
       });
     } catch (error) {

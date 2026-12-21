@@ -23,7 +23,7 @@ export interface ChangesFileDiffState {
   emptyFile?: boolean;
   unavailable?: TurnDiffUnavailable;
   error?: string;
-  stagedLines?: DiffViewLine[];
+  stagingPatches?: { staged: DiffViewLine[]; unstaged: DiffViewLine[] };
   contextLines?: number;
 }
 

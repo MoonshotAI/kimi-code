@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed, ref, toRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Badge, Icon, IconButton, Skeleton, Spinner } from '@moonshot-ai/app-ui';
+import { Badge, Icon, IconButton, Skeleton, Spinner, Tooltip } from '@moonshot-ai/app-ui';
 import type { ChangeFileSummary } from '@moonshot-ai/app-client/composables';
 import type { ChangesFileDiffState } from '@moonshot-ai/app-client/stores';
-import { buildHunks, fileStatsFromDiff, type ChangeHunk, type DiffLayout } from './diffModel';
+import { buildHunks, fileStatsFromDiff, type ChangeHunk, type DiffLayout, type HunkStaging } from './diffModel';
 import ChangesDiffLines, { type DiffCommentTarget } from './ChangesDiffLines.vue';
 import { useDiffHighlighter } from './useDiffHighlighter';
 
@@ -17,12 +17,12 @@ const props = withDefaults(
     wrap: boolean;
     wordHighlight: boolean;
     hideWhitespace: boolean;
-    showStagedBadges?: boolean;
+    stagingScope?: 'uncommitted' | 'staged' | 'unstaged' | null;
     current?: boolean;
     commentTarget?: DiffCommentTarget | null;
     commentDraft?: string;
   }>(),
-  { diff: undefined, showStagedBadges: false, current: false, commentTarget: null, commentDraft: '' },
+  { diff: undefined, stagingScope: null, current: false, commentTarget: null, commentDraft: '' },
 );
 
 const emit = defineEmits<{
@@ -81,13 +81,37 @@ const { tokensFor } = useDiffHighlighter(toRef(props.file, 'path'), rawLines);
 
 const expandedGaps = ref<Record<string, true>>({});
 const hunks = computed<ChangeHunk[]>(() => {
-  const built = buildHunks(rawLines.value, props.diff?.stagedLines);
+  const built = buildHunks(rawLines.value, props.diff?.stagingPatches);
   return built.map((hunk) =>
     hunk.gapBefore && expandedGaps.value[hunk.id]
       ? { ...hunk, gapBefore: { ...hunk.gapBefore, expanded: true } }
       : hunk,
   );
 });
+
+const stagingBadge = computed(() => {
+  if (props.stagingScope === null || props.file.status === 'conflicted') return null;
+  if (props.file.stagedState === 'part') {
+    const tooltip = props.stagingScope === 'staged'
+      ? t('diff.partlyStagedInStaged')
+      : props.stagingScope === 'unstaged' ? t('diff.partlyStagedInUnstaged') : undefined;
+    return { variant: 'warning' as const, label: t('diff.partlyStaged'), tooltip };
+  }
+  if (props.file.stagedState === 'all' && props.stagingScope === 'uncommitted') {
+    return { variant: 'success' as const, label: t('diff.staged'), tooltip: undefined };
+  }
+  return null;
+});
+
+const HUNK_STAGING_LABEL: Record<HunkStaging, string> = {
+  staged: 'diff.hunkStaged',
+  part: 'diff.hunkPartlyStaged',
+  unstaged: 'diff.hunkUnstaged',
+};
+
+function hunkStaging(hunk: ChangeHunk): HunkStaging | null {
+  return props.stagingScope === 'uncommitted' ? hunk.staging ?? null : null;
+}
 
 const stats = computed(() => {
   if (props.file.additions !== null && props.file.deletions !== null) {
@@ -150,8 +174,9 @@ function gapLabel(count: number): string {
         <span v-if="stats.deletions > 0" class="cfc-del">−{{ stats.deletions }}</span>
       </span>
       <span v-else-if="expanded && diff?.loading" class="cfc-wait">{{ t('diff.counting') }}</span>
-      <Badge v-if="showStagedBadges && file.stagedState === 'part'" size="sm" variant="warning" class="cfc-pill">{{ t('diff.partlyStaged') }}</Badge>
-      <Badge v-else-if="showStagedBadges && file.stagedState === 'all'" size="sm" variant="success" class="cfc-pill">{{ t('diff.staged') }}</Badge>
+      <Tooltip v-if="stagingBadge" :text="stagingBadge.tooltip">
+        <Badge size="sm" :variant="stagingBadge.variant" class="cfc-pill cfc-staging">{{ stagingBadge.label }}</Badge>
+      </Tooltip>
       <Badge v-if="file.generated && !file.binary" size="sm" variant="neutral" class="cfc-pill">{{ t('diff.generated') }}</Badge>
       <span class="cfc-sp" />
       <span class="cfc-actions">
@@ -187,7 +212,7 @@ function gapLabel(count: number): string {
       </div>
       <template v-else>
         <div v-for="(hunk, hi) in hunks" :key="hunk.id" class="cfc-hunk">
-          <div class="cfc-hh" :class="{ 'is-staged': showStagedBadges && hunk.staged }">
+          <div class="cfc-hh" :class="hunkStaging(hunk) ? `is-${hunkStaging(hunk)}` : undefined">
             <button
               v-if="omittedBefore(hi) > 0"
               type="button"
@@ -199,9 +224,9 @@ function gapLabel(count: number): string {
             </button>
             <span v-else class="cfc-range">{{ isNewFile && hi === 0 ? t('diff.newFile') : `@@ ${hunk.oldStart}` }}</span>
             <span class="cfc-ctx">{{ hunk.header }}</span>
-            <span v-if="showStagedBadges && hunk.staged" class="cfc-hstaged">
-              <Icon name="check" size="sm" />
-              {{ t('diff.staged') }}
+            <span v-if="hunkStaging(hunk)" class="cfc-hstaging">
+              <Icon v-if="hunkStaging(hunk) === 'staged'" name="check" size="sm" />
+              {{ t(HUNK_STAGING_LABEL[hunkStaging(hunk)!]) }}
             </span>
           </div>
           <ChangesDiffLines
@@ -413,6 +438,11 @@ function gapLabel(count: number): string {
 .cfc-hh.is-staged {
   background: color-mix(in srgb, var(--color-success-soft) 60%, var(--color-bg));
 }
+.cfc-hh.is-part {
+  background: color-mix(in srgb, var(--color-warning-soft) 60%, var(--color-bg));
+}
+.is-staged .cfc-hstaging { color: var(--color-success); }
+.is-part .cfc-hstaging { color: var(--color-warning); }
 .cfc-exp {
   display: inline-flex;
   align-items: center;
@@ -445,11 +475,11 @@ function gapLabel(count: number): string {
   min-width: 0;
   flex: 1;
 }
-.cfc-hstaged {
+.cfc-hstaging {
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  color: var(--color-success);
+  margin-left: auto;
   font-weight: var(--weight-medium);
   flex: none;
 }

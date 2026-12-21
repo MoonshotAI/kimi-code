@@ -248,6 +248,18 @@ describe('ChangesPanel', () => {
     expect(picked.querySelectorAll('[data-icon="check"]')).toHaveLength(1);
   });
 
+  it('counts staged files in the footer only in the Uncommitted scope', async () => {
+    const el = mountPanel();
+    await flush();
+    const footer = (): string => el.querySelector('.cp-dock')!.textContent!.replace(/\s+/g, ' ').trim();
+    expect(footer()).toBe('2 files · 1 staged');
+    el.querySelector<HTMLButtonElement>('.chdr-scope')!.click();
+    await flush();
+    [...document.querySelectorAll<HTMLButtonElement>('.csm .csm-row')].find((row) => row.querySelector('.csm-label')?.textContent === 'Unstaged')!.click();
+    await flush();
+    expect(footer()).toBe('2 files');
+  });
+
   it('describes the last turn as the agent’s work', async () => {
     apiMock.getTurnFileChanges.mockResolvedValue([]);
     const el = mountPanel();

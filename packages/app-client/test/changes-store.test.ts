@@ -211,13 +211,15 @@ describe('changesStore and useChanges', () => {
     expect(changesStore().viewOf(key).status?.branch).toBe('newer');
   });
 
-  it('loads scoped git diffs and companion staged hunks for partly staged files', async () => {
+  it('loads scoped git diffs and the staged and unstaged patches of partly staged files', async () => {
     apiMock.getGitStatus.mockResolvedValue(baseStatus());
     apiMock.getFileDiff.mockImplementation(async (_sid, path, input) => ({
       path,
       diff: input?.scope === 'staged'
         ? '@@ -1 +1 @@\n-old\n+staged\n'
-        : '@@ -1 +1,3 @@\n-old\n+staged\n+unstaged1\n+unstaged2\n',
+        : input?.scope === 'unstaged'
+          ? '@@ -1,0 +2,2 @@\n+unstaged1\n+unstaged2\n'
+          : '@@ -1 +1,3 @@\n-old\n+staged\n+unstaged1\n+unstaged2\n',
       truncated: false,
     }));
     const { loadChanges, loadChangeDiff } = useChanges();
@@ -228,13 +230,37 @@ describe('changesStore and useChanges', () => {
     const token = changesScopeId(changesStore().viewOf(key));
     const diff = changesStore().diffOf(changesStore().diffCacheKey(key, token, 'src/a.ts'))!;
     expect(diff.lines.filter((l) => l.type === 'add')).toHaveLength(3);
-    expect(diff.stagedLines?.filter((l) => l.type === 'add')).toHaveLength(1);
-    expect(apiMock.getFileDiff).toHaveBeenCalledWith(
-      's1',
-      'src/a.ts',
-      { root: '/repo', scope: 'staged', originalPath: undefined },
-      expect.anything(),
-    );
+    expect(diff.stagingPatches?.staged.filter((l) => l.type === 'add')).toHaveLength(1);
+    expect(diff.stagingPatches?.unstaged.filter((l) => l.type === 'add').map((l) => l.newNo)).toEqual([2, 3]);
+    for (const scope of ['staged', 'unstaged']) {
+      expect(apiMock.getFileDiff).toHaveBeenCalledWith(
+        's1',
+        'src/a.ts',
+        { root: '/repo', scope, contextLines: 0, originalPath: undefined },
+        expect.anything(),
+      );
+    }
+  });
+
+  it('shows a staged deletion recreated in the worktree as one modified file', async () => {
+    apiMock.getGitStatus.mockResolvedValue(baseStatus({
+      files: [{
+        path: 'src/back.ts',
+        indexStatus: 'deleted',
+        worktreeStatus: 'untracked',
+        stagedStats: { additions: 0, deletions: 10 },
+        unstagedStats: { additions: 10, deletions: 0 },
+        uncommittedStats: { additions: 1, deletions: 1 },
+      }],
+    }));
+    const { loadChanges, changeFilesOf, selectScope } = useChanges();
+    const key = changesViewKey('s1', '/repo');
+    await loadChanges('s1', { root: '/repo' });
+    expect(changeFilesOf(key)).toMatchObject([{ status: 'modified', stagedState: 'part', additions: 1, deletions: 1 }]);
+    await selectScope('s1', 'staged', { root: '/repo' });
+    expect(changeFilesOf(key)).toMatchObject([{ status: 'deleted', additions: 0, deletions: 10 }]);
+    await selectScope('s1', 'unstaged', { root: '/repo' });
+    expect(changeFilesOf(key)).toMatchObject([{ status: 'added', additions: 10, deletions: 0 }]);
   });
 
   it('rebuilds last-turn diffs from file history snapshots and handles binary or unrecorded turns', async () => {

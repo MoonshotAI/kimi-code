@@ -302,7 +302,7 @@ function requestFileDiff(file: ChangeFileSummary, force = false, contextLines?: 
     turnNumber: file.turnNumber,
     binary: file.binary,
     oversize: file.oversize,
-    partlyStaged: scope.value === 'uncommitted' && file.stagedState === 'part',
+    partlyStaged: scope.value === 'uncommitted' && file.stagedState === 'part' && file.status !== 'conflicted',
     contextLines: contextLines ?? expandedCtx,
     force,
   });
@@ -579,6 +579,10 @@ const stagedFilesCount = computed(() =>
   (gitStatus.value?.files ?? []).filter((f) => f.indexStatus !== 'unchanged' && f.indexStatus !== 'untracked').length,
 );
 const localCommitsCount = computed(() => (gitStatus.value?.commits ?? []).filter((c) => c.local).length);
+const stagingScope = computed(() => {
+  const current = scope.value;
+  return current === 'uncommitted' || current === 'staged' || current === 'unstaged' ? current : null;
+});
 const showDock = computed(() =>
   files.value.length > 0 &&
   (scope.value === 'uncommitted' || scope.value === 'unstaged' || scope.value === 'turn' || scope.value === 'branch'),
@@ -716,7 +720,7 @@ onBeforeUnmount(() => {
                 :wrap="prefs.wrap"
                 :word-highlight="prefs.wordHighlight"
                 :hide-whitespace="prefs.hideWhitespace"
-                :show-staged-badges="scope === 'uncommitted'"
+                :staging-scope="stagingScope"
                 :current="currentPath === file.path"
                 :comment-target="commentTargetFor(file.path)"
                 :comment-draft="commentDraft"
@@ -754,7 +758,7 @@ onBeforeUnmount(() => {
     <div v-if="showDock" class="cp-dock">
       <template v-if="scope === 'uncommitted' || scope === 'unstaged'">
         <b>{{ t(files.length === 1 ? 'diff.fileCountOne' : 'diff.fileCountOther', { number: files.length }) }}</b>
-        <span v-if="stagedFilesCount > 0"> · {{ t('diff.stagedCountSuffix', { number: stagedFilesCount }) }}</span>
+        <span v-if="scope === 'uncommitted' && stagedFilesCount > 0"> · {{ t('diff.stagedCountSuffix', { number: stagedFilesCount }) }}</span>
       </template>
       <template v-else-if="scope === 'turn'">
         <b>{{ view?.turnNumber ? t('diff.turnLabel', { number: view.turnNumber }) : t('diff.scopeTurn') }}</b>

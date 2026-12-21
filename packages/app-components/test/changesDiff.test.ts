@@ -47,29 +47,79 @@ function mount(component: unknown, props: Record<string, unknown>): HTMLDivEleme
 }
 
 describe('changes diffModel', () => {
-  it('splits git patches into hunks and marks hunks that match the staged patch', () => {
-    const uncommitted = parseDiff([
-      '@@ -10,3 +10,4 @@ function alpha()',
-      ' ctx',
-      '-old',
-      '+staged',
-      '+unstaged',
-      '@@ -40,2 +41,2 @@ function beta()',
-      '-x',
-      '+y',
-    ].join('\n'));
-    const staged = parseDiff([
-      '@@ -10,2 +10,3 @@ function alpha()',
-      '-old',
-      '+staged',
-      '+unstaged',
-    ].join('\n'));
+  it('splits git patches into hunks and labels none of them without staging patches', () => {
+    const hunks = buildHunks(parseDiff('@@ -10,2 +10,2 @@ function alpha()\n-old\n+new\n ctx\n@@ -40 +40 @@ function beta()\n-x\n+y\n'));
+    expect(hunks).toMatchObject([
+      { oldStart: 10, newStart: 10, header: 'function alpha()' },
+      { oldStart: 40, newStart: 40, header: 'function beta()' },
+    ]);
+    expect(hunks.map((hunk) => hunk.staging)).toEqual([undefined, undefined]);
+  });
 
-    const hunks = buildHunks(uncommitted, staged);
-    expect(hunks).toHaveLength(2);
-    expect(hunks[0]).toMatchObject({ oldStart: 10, newStart: 10, header: 'function alpha()', staged: true });
-    expect(hunks[1]).toMatchObject({ oldStart: 40, newStart: 41, header: 'function beta()' });
-    expect(hunks[1]!.staged).toBeUndefined();
+  describe('hunk staging labels', () => {
+    const REWRITE_1 = '@@ -1 +1 @@\n-line 1\n+staged\n';
+    const cases: Array<{ name: string; uncommitted: string; staged: string; unstaged: string; expected: string[] }> = [
+      {
+        name: 'fully staged and fully unstaged hunks',
+        uncommitted: '@@ -1,2 +1,2 @@\n-line 1\n+staged\n line 2\n@@ -29,2 +29,2 @@\n line 29\n-line 30\n+unstaged\n',
+        staged: REWRITE_1,
+        unstaged: '@@ -30 +30 @@\n-line 30\n+unstaged\n',
+        expected: ['staged', 'unstaged'],
+      },
+      {
+        name: 'a hunk that mixes staged and unstaged lines',
+        uncommitted: '@@ -1,3 +1,3 @@\n-line 1\n+staged\n line 2\n-line 3\n+unstaged\n',
+        staged: REWRITE_1,
+        unstaged: '@@ -3 +3 @@\n-line 3\n+unstaged\n',
+        expected: ['part'],
+      },
+      {
+        name: 'a staged line edited again in the worktree',
+        uncommitted: '@@ -1,2 +1,2 @@\n-line 1\n+edited again\n line 2\n',
+        staged: REWRITE_1,
+        unstaged: '@@ -1 +1 @@\n-staged\n+edited again\n',
+        expected: ['part'],
+      },
+      {
+        name: 'a partially staged new file',
+        uncommitted: '@@ -0,0 +1,2 @@\n+staged\n+unstaged\n',
+        staged: '@@ -0,0 +1 @@\n+staged\n',
+        unstaged: '@@ -1,0 +2 @@\n+unstaged\n',
+        expected: ['part'],
+      },
+      {
+        name: 'a new file whose staged line was dropped again in the worktree',
+        uncommitted: '@@ -0,0 +1 @@\n+staged\n',
+        staged: '@@ -0,0 +1,2 @@\n+staged\n+dropped\n',
+        unstaged: '@@ -2 +1,0 @@\n-dropped\n',
+        expected: ['part'],
+      },
+      {
+        name: 'a staged deletion recreated in the worktree',
+        uncommitted: '@@ -1,2 +1,3 @@\n line 1\n line 2\n+recreated\n',
+        staged: '@@ -1,2 +0,0 @@\n-line 1\n-line 2\n',
+        unstaged: '@@ -0,0 +1,3 @@\n+line 1\n+line 2\n+recreated\n',
+        expected: ['part'],
+      },
+      {
+        name: 'a staged rename with unstaged content edits',
+        uncommitted: 'similarity index 90%\nrename from a.txt\nrename to b.txt\n@@ -4 +4 @@\n-line 4\n+unstaged\n',
+        staged: 'similarity index 100%\nrename from a.txt\nrename to b.txt\n',
+        unstaged: '@@ -4 +4 @@\n-line 4\n+unstaged\n',
+        expected: ['unstaged'],
+      },
+      {
+        name: 'identical edits of which only the first is staged',
+        uncommitted: '@@ -1,2 +1,2 @@\n ctx\n-old\n+new\n@@ -100,2 +100,2 @@\n ctx\n-old\n+new\n',
+        staged: '@@ -2 +2 @@\n-old\n+new\n',
+        unstaged: '@@ -101 +101 @@\n-old\n+new\n',
+        expected: ['staged', 'unstaged'],
+      },
+    ];
+    it.each(cases)('labels $name', ({ uncommitted, staged, unstaged, expected }) => {
+      const hunks = buildHunks(parseDiff(uncommitted), { staged: parseDiff(staged), unstaged: parseDiff(unstaged) });
+      expect(hunks.map((hunk) => hunk.staging)).toEqual(expected);
+    });
   });
 
   it('folds whole-file snapshot diffs into context hunks with expandable gaps', () => {
@@ -155,14 +205,6 @@ describe('ChangesDiffLines and ChangesFileCard', () => {
     expect(rows).toHaveLength(2);
     rows[1]!.querySelector<HTMLButtonElement>('.cdl-plus')!.click();
     expect(startComment).toHaveBeenCalledWith({ hunkId: hunk.id, line: 10, side: 'new' });
-  });
-
-  it('matches only the staged location when identical edits appear in multiple hunks', () => {
-    const uncommitted = parseDiff('@@ -1,2 +1,2 @@\n ctx\n-old\n+new\n@@ -100,2 +100,2 @@\n ctx\n-old\n+new\n');
-    const staged = parseDiff('@@ -1,2 +1,2 @@\n ctx\n-old\n+new\n');
-    const hunks = buildHunks(uncommitted, staged);
-    expect(hunks[0]!.staged).toBe(true);
-    expect(hunks[1]!.staged).toBeUndefined();
   });
 
   it('keeps an open comment anchored to its line across layout switches and supports old-side split comments', async () => {
@@ -266,7 +308,7 @@ describe('ChangesDiffLines and ChangesFileCard', () => {
       wrap: false,
       wordHighlight: true,
       hideWhitespace: false,
-      showStagedBadges: true,
+      stagingScope: 'uncommitted',
       onLoadDiff: loadDiff,
     });
     await nextTick();
@@ -275,5 +317,33 @@ describe('ChangesDiffLines and ChangesFileCard', () => {
     expect(el.textContent).toContain('+12');
     expect(el.querySelector('.cfc-dir')?.textContent).toBe('packages/app/');
     expect(el.querySelector('.cfc-link')).toBeNull();
+  });
+
+  it('badges partially staged files in every working-tree scope and labels every hunk only in Uncommitted', async () => {
+    const file: ChangeFileSummary = { path: 'src/a.ts', status: 'modified', stagedState: 'part', additions: 2, deletions: 2, generated: false };
+    const diff = {
+      lines: parseDiff('@@ -1,3 +1,3 @@\n-a\n+A\n b\n-c\n+C\n@@ -20 +20 @@\n-d\n+D\n@@ -40 +40 @@\n-e\n+E\n'),
+      loading: false,
+      stagingPatches: {
+        staged: parseDiff('@@ -1 +1 @@\n-a\n+A\n@@ -20 +20 @@\n-d\n+D\n'),
+        unstaged: parseDiff('@@ -3 +3 @@\n-c\n+C\n@@ -40 +40 @@\n-e\n+E\n'),
+      },
+    };
+    const mountIn = async (stagingScope: 'uncommitted' | 'staged' | 'unstaged' | null, overrides: Partial<ChangeFileSummary> = {}) => {
+      app?.unmount();
+      host?.remove();
+      const el = mount(ChangesFileCard, { file: { ...file, ...overrides }, expanded: true, layout: 'unified', wrap: false, wordHighlight: true, hideWhitespace: false, stagingScope, diff });
+      await nextTick();
+      return {
+        badge: el.querySelector('.cfc-staging')?.textContent?.trim(),
+        hunks: [...el.querySelectorAll('.cfc-hstaging')].map((label) => label.textContent?.trim()),
+      };
+    };
+    expect(await mountIn('uncommitted')).toEqual({ badge: 'Partially staged', hunks: ['Partially staged', 'Staged', 'Unstaged'] });
+    expect(await mountIn('staged')).toEqual({ badge: 'Partially staged', hunks: [] });
+    expect(await mountIn('unstaged')).toEqual({ badge: 'Partially staged', hunks: [] });
+    expect(await mountIn(null)).toEqual({ badge: undefined, hunks: [] });
+    expect(await mountIn('staged', { stagedState: 'all' })).toMatchObject({ badge: undefined });
+    expect(await mountIn('uncommitted', { status: 'conflicted' })).toMatchObject({ badge: undefined });
   });
 });
