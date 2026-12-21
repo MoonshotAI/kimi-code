@@ -42,6 +42,7 @@ import {
   showText,
   singleLine,
   span,
+  splitAnsiPrefixUnselectable,
 } from './dialog-elements';
 import {
   DockInputSection,
@@ -217,33 +218,6 @@ function reviewDetail(detail: string, contentWidth: number, dim: (text: string) 
     shown[last] = `${truncateToWidth(shown[last] ?? '', width - 1, '')}…`;
   }
   return shown.map((line) => dim(line));
-}
-
-function splitAnsiPrefixUnselectable(
-  nodes: readonly (Span | string)[],
-  prefixChars: number,
-): (Span | string)[] {
-  if (prefixChars <= 0) return [...nodes];
-  const out: (Span | string)[] = [];
-  let remaining = prefixChars;
-  for (const node of nodes) {
-    const text = typeof node === 'string' ? node : node.textContent;
-    const baseStyle = typeof node === 'string' ? {} : { ...node.style };
-    if (remaining <= 0) {
-      out.push(node);
-      continue;
-    }
-    if (text.length <= remaining) {
-      out.push(span(text, { ...baseStyle, userSelect: 'none' }));
-      remaining -= text.length;
-      continue;
-    }
-    out.push(span(text.slice(0, remaining), { ...baseStyle, userSelect: 'none' }));
-    const rest = text.slice(remaining);
-    out.push(typeof node === 'string' ? rest : span(rest, baseStyle));
-    remaining = 0;
-  }
-  return out;
 }
 
 function buildDisplayBlockElements(block: DisplayBlock): Box[] {

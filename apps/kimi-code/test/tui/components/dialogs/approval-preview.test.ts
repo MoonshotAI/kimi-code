@@ -1,4 +1,4 @@
-import { TuiAltScreen, type Terminal } from '@moonshot-ai/pi-tui';
+import { TuiAltScreen, TuiDomScreen, type Terminal } from '@moonshot-ai/pi-tui';
 import { VirtualTerminal } from '@moonshot-ai/pi-tui/testing';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -6,6 +6,8 @@ import {
   ApprovalPreviewViewer,
   type ApprovalPreviewBlock,
 } from '#/tui/components/dialogs/approval-preview';
+import { currentTheme } from '#/tui/theme';
+import { documentTheme } from '#/tui/theme/dom-color';
 const ANSI_SGR = /\[[0-9;]*m/g;
 function strip(text: string): string {
   return text.replaceAll(ANSI_SGR, '');
@@ -177,6 +179,9 @@ describe('ApprovalPreviewViewer', () => {
         return true;
       },
     });
+    if (ui instanceof TuiDomScreen) {
+      ui.document.theme = documentTheme(currentTheme.palette);
+    }
     const content = Array.from({ length: 40 }, (_, i) => `preview-line-${String(i + 1)}`).join('\n');
     const viewer = new ApprovalPreviewViewer(
       {
@@ -190,6 +195,10 @@ describe('ApprovalPreviewViewer', () => {
     );
     ui.setLayoutRoot(viewer);
     ui.start();
+    if (ui instanceof TuiDomScreen) {
+      vt.sendInput('\u001B]11;rgb:1818/1818/1818\u0007');
+      vt.sendInput('\u001B[?1;2c');
+    }
     ui.setFocus(viewer);
     await vt.waitForRender();
     const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 500);
@@ -215,13 +224,22 @@ describe('ApprovalPreviewViewer', () => {
 
       const footerLine = screen.at(-1)!;
       const cancelCol = footerLine.indexOf('cancel') + 2;
+      const idleCancelBg = vt.getCell(cancelCol - 1, 11).bg;
       vt.sendInput(`\u001B[<35;${String(cancelCol)};12M`);
       await vt.waitForRender();
-      expect(viewer.render(90).at(-1)).toContain('\u001B[4m');
+      if (ui instanceof TuiDomScreen) {
+        expect(vt.getCell(cancelCol - 1, 11).bg).not.toBe(idleCancelBg);
+      } else {
+        expect(viewer.render(90).at(-1)).toContain('\u001B[4m');
+      }
 
       vt.sendInput('\u001B[<35;10;5M');
       await vt.waitForRender();
-      expect(viewer.render(90).at(-1)).not.toContain('\u001B[4m');
+      if (ui instanceof TuiDomScreen) {
+        expect(vt.getCell(cancelCol - 1, 11).bg).toBe(idleCancelBg);
+      } else {
+        expect(viewer.render(90).at(-1)).not.toContain('\u001B[4m');
+      }
 
       vt.sendInput(`\u001B[<0;${String(cancelCol)};12M`);
       vt.sendInput(`\u001B[<0;${String(cancelCol)};12m`);
