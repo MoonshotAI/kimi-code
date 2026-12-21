@@ -17,7 +17,7 @@ const mocks = vi.hoisted(() => {
     })),
     getMainWindow: vi.fn((): unknown => null),
     readDescendantProcesses: vi.fn(async (): Promise<unknown[]> => []),
-    getAppMetrics: vi.fn(() => [
+    getAppMetrics: vi.fn((): Array<{ type: string; name?: string; pid: number; cpu: { percentCPUUsage: number }; memory: { workingSetSize: number } }> => [
       { type: 'Browser', pid: 1, cpu: { percentCPUUsage: 1 }, memory: { workingSetSize: 100_000 } },
       { type: 'Tab', pid: 77, cpu: { percentCPUUsage: 2 }, memory: { workingSetSize: 300 * 1024 } },
       { type: 'Tab', pid: 78, cpu: { percentCPUUsage: 2 }, memory: { workingSetSize: 100 * 1024 } },
