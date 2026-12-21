@@ -81,24 +81,36 @@ export class WheelScrollAccelerator {
 	}
 }
 
+const AXIS_DECAY = 0.75;
+// A terminal row is roughly twice as tall as a column is wide.
+const ROW_WEIGHT = 2;
+const VERTICAL_BIAS = 1.4;
+
 /**
- * Keeps a run of wheel events to the axis the first one went along. Terminals report each step of the wheel along one
- * axis, with nothing that tells where a gesture starts or ends, so a swipe up or down that is not quite straight sends
- * a few sideways events among the others, which would jerk a view that scrolls sideways under the pointer. The lock
- * drops those, and decides again on the first event after a pause that ends a gesture for WheelScrollAccelerator too.
- * The host asks it only about the events that can scroll: those up and down, and the sideways ones over a view that
- * can scroll sideways. It drops a sideways event over anything else without asking, so that such an event neither
- * sets the axis of a run nor keeps it.
+ * Rails wheel events to the dominant axis via bounded per-event geometric decay, because terminals emit single-axis
+ * steps with no gesture boundaries. Both axes accumulate before comparison so stray cross-axis jitter is suppressed
+ * while a deliberate mid-gesture axis switch overtakes the decayed history without waiting for a pause.
  */
 export class WheelAxisLock {
-	private sideways = false;
+	private vx = 0;
+	private vy = 0;
 	private lastTime = Number.NEGATIVE_INFINITY;
 
 	/** Whether to take an event at time `now` (milliseconds) that goes sideways, or up and down. */
 	accepts(sideways: boolean, now: number): boolean {
-		if (now - this.lastTime > GESTURE_GAP_MS) this.sideways = sideways;
-		else if (sideways !== this.sideways) return false;
+		if (now - this.lastTime > GESTURE_GAP_MS) {
+			this.vx = 0;
+			this.vy = 0;
+		} else {
+			this.vx *= AXIS_DECAY;
+			this.vy *= AXIS_DECAY;
+		}
 		this.lastTime = now;
-		return true;
+		if (sideways) {
+			this.vx += 1;
+			return this.vx >= this.vy;
+		}
+		this.vy += ROW_WEIGHT;
+		return this.vy * VERTICAL_BIAS >= this.vx;
 	}
 }

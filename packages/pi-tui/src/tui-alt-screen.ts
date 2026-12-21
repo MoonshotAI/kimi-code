@@ -1438,23 +1438,19 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 	}
 
 	/**
-	 * Takes the wheel events that do not scroll up and down, and returns whether it took this one. Over a view of its
-	 * document that can scroll sideways, at an edge or not, TuiDomScreen scrolls sideways with the sideways wheel, and
-	 * with the wheel with Shift held, as other terminal apps do, since terminals report that wheel as it is. It also
-	 * keeps each run of events to the axis the first one went along, and takes the others to drop them. Elsewhere, as on
-	 * the other hosts, nothing scrolls sideways: it drops the sideways wheel, which leaves the axis of the run as it was,
-	 * and the wheel with Shift held scrolls up and down as it does without Shift.
+	 * Routes sideways wheel gestures and Shift+wheel over sideways views before vertical scrolling. Native sideways
+	 * reports with no remaining travel in `wheel.direction` are dropped before `WheelAxisLock` so trackpad momentum
+	 * against an edge cannot suppress a subsequent vertical swipe, while explicit Shift+wheel stops cleanly at edges.
 	 */
 	private takeWheel(wheel: WheelEvent): boolean {
 		const canScrollSideways = this[canScrollSidewaysSymbol];
 		const scrollSideways = this[scrollSidewaysSymbol];
 		if (!canScrollSideways || !scrollSideways) return wheel.sideways;
-		const turnsSideways = wheel.sideways || (wheel.button & 4) !== 0;
-		const sideways = turnsSideways && canScrollSideways.call(this, wheel.x, wheel.y);
-		if (wheel.sideways && !sideways) return true;
+		const shiftTurn = !wheel.sideways && (wheel.button & 4) !== 0 && canScrollSideways.call(this, wheel.x, wheel.y);
+		if (wheel.sideways && !canScrollSideways.call(this, wheel.x, wheel.y, wheel.direction)) return true;
 		const now = performance.now();
-		if (!this.wheelAxisLock.accepts(sideways, now)) return true;
-		if (!sideways) return false;
+		if (!shiftTurn && !this.wheelAxisLock.accepts(wheel.sideways, now)) return true;
+		if (!wheel.sideways && !shiftTurn) return false;
 		// The sideways wheel reports a column of travel at a time, and the wheel up and down a row, which is about as tall
 		// as two columns are wide.
 		const columns = this.sidewaysWheelScroll.next(wheel.direction, now) * (wheel.sideways ? 1 : 2);
@@ -1493,10 +1489,10 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 	}
 
 	/**
-	 * @internal Whether the cell is over a view of the document that can scroll sideways, at an edge or not. Only
-	 * TuiDomScreen has it.
+	 * @internal Whether the cell is over a view of the document that can scroll sideways, and still has room in
+	 * `direction` when given. Only TuiDomScreen has it.
 	 */
-	[canScrollSidewaysSymbol]?(x: number, y: number): boolean;
+	[canScrollSidewaysSymbol]?(x: number, y: number, direction?: -1 | 1): boolean;
 
 	/**
 	 * @internal Scrolls the document sideways by a turn of the wheel `deltaX` columns across, at the cell of `event`, and

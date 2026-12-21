@@ -585,8 +585,8 @@ describe("The wheel on TuiDomScreen", () => {
 		tui.stop();
 	});
 
-	it("keeps a run of turns to the way the first one went, until the wheel rests", async (t) => {
-		const sideways = strip(30);
+	it("keeps a dominant run of turns steady against stray cross-axis wobble, and breaks out on sustained vertical intent", async (t) => {
+		const sideways = strip(40);
 		const rows = Array.from({ length: 10 }, (_, index) => (index === 3 ? sideways : text(`row ${index}`)));
 		const outer = scrollView({ flexGrow: 1, flexBasis: 0, scrollbarWidth: "none" }, ...rows);
 		const { tui, wheel, pause } = await screenWith(t, {}, outer);
@@ -600,8 +600,60 @@ describe("The wheel on TuiDomScreen", () => {
 		for (const button of [64, 64, 67]) await wheel(button, 1, 1);
 		assert.deepStrictEqual([outer.scrollTop, sideways.scrollLeft], [2, 0]);
 		pause(250);
-		for (const button of [67, 65, 67]) await wheel(button, 1, 1);
-		assert.deepStrictEqual([outer.scrollTop, sideways.scrollLeft], [2, 2]);
+		for (const button of [...Array<number>(10).fill(67), 65, 67]) await wheel(button, 1, 1);
+		assert.deepStrictEqual([outer.scrollTop, sideways.scrollLeft], [2, 11]);
+		pause(250);
+		for (const button of [...Array<number>(10).fill(67), 65, 65]) await wheel(button, 1, 1);
+		assert.deepStrictEqual([outer.scrollTop, sideways.scrollLeft], [3, 21]);
+		tui.stop();
+	});
+
+	it("drops sideways momentum once a view hits its edge so the next vertical turn scrolls at once, and chains nested views unless contained", async (t) => {
+		const inner = scrollView(
+			{ height: 1, overflowX: "auto", scrollbarWidth: "none" },
+			...Array.from({ length: 3 }, (_, index) => text(`${index}${"i".repeat(12)}`, { width: 13 })),
+		);
+		const wide = scrollView(
+			{ height: 2, overflowX: "auto", overflowY: "hidden", scrollbarWidth: "none" },
+			inner,
+			text("w".repeat(16), { width: 16 }),
+		);
+		const rows = Array.from({ length: 10 }, (_, index) => (index === 1 ? wide : text(`row ${index}`)));
+		const outer = scrollView({ flexGrow: 1, flexBasis: 0, scrollbarWidth: "none" }, ...rows);
+		const { tui, wheel, pause } = await screenWith(t, {}, outer);
+
+		// Inner (max 3) scrolls to its right edge, then chains into wide (max 6) up to wide's right edge.
+		for (let step = 0; step < 20; step++) await wheel(67, 1, 1);
+		assert.deepStrictEqual([inner.scrollLeft, wide.scrollLeft, outer.scrollTop], [3, 6, 0]);
+		// Without pausing, a vertical turn right after the edge momentum tail scrolls on the very first report.
+		await wheel(65, 1, 1);
+		assert.deepStrictEqual([inner.scrollLeft, wide.scrollLeft, inner.scrollTop], [3, 6, 1]);
+
+		// When inner contains overscroll at its left edge, sideways momentum stops at inner without chaining or locking out vertical turns.
+		pause(250);
+		inner.style.overscrollBehavior = "contain";
+		for (let step = 0; step < 15; step++) await wheel(66, 1, 1);
+		assert.deepStrictEqual([inner.scrollLeft, wide.scrollLeft], [0, 6]);
+		await wheel(65, 1, 1);
+		assert.deepStrictEqual([inner.scrollLeft, wide.scrollLeft, inner.scrollTop], [0, 6, 2]);
+		tui.stop();
+	});
+
+	it("treats Shift and the wheel over a sideways view as explicit sideways scrolling even right after vertical scrolling", async (t) => {
+		const sideways = strip(14);
+		const rows = Array.from({ length: 10 }, (_, index) => (index === 2 ? sideways : text(`row ${index}`)));
+		const outer = scrollView({ flexGrow: 1, flexBasis: 0, scrollbarWidth: "none" }, ...rows);
+		const { tui, wheel } = await screenWith(t, {}, outer);
+
+		// Scroll down one row so sideways sits under (1, 1), then press Shift+wheel within 16 ms.
+		await wheel(65, 1, 1);
+		await wheel(69, 1, 1);
+		await wheel(69, 1, 1);
+		await wheel(69, 1, 1);
+		assert.deepStrictEqual([outer.scrollTop, sideways.scrollLeft], [1, 4]);
+		// Releasing Shift at the edge immediately scrolls vertically on the next turn.
+		await wheel(65, 1, 1);
+		assert.deepStrictEqual([outer.scrollTop, sideways.scrollLeft], [2, 4]);
 		tui.stop();
 	});
 

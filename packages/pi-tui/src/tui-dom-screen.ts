@@ -226,11 +226,11 @@ export class TuiDomScreen extends AltScreenTuiBase {
 	}
 
 	/**
-	 * @internal Whether a pointer event at the cell goes to a view of the document that can scroll sideways, at an edge
-	 * or not, rather than to what the host draws over the views there.
+	 * @internal Whether a pointer event at the cell goes to a view of the document that can scroll sideways, and still
+	 * has room in `direction` when given, rather than to what the host draws over the views there.
 	 */
-	override [canScrollSidewaysSymbol](x: number, y: number): boolean {
-		return this.pointer.canScrollSidewaysAt(x, y + this.contentOffset);
+	override [canScrollSidewaysSymbol](x: number, y: number, direction?: -1 | 1): boolean {
+		return this.pointer.canScrollSidewaysAt(x, y + this.contentOffset, direction);
 	}
 
 	/** @internal Sends a turn of the wheel `deltaX` columns sideways to the document, which scrolls what is under it. */

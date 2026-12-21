@@ -261,16 +261,29 @@ export class DocumentPointer {
 	}
 
 	/**
-	 * Whether the element a pointer event at a cell goes to is in a view that can scroll sideways, at an edge or not:
-	 * one whose overflowX is "auto" and whose content is wider than it. The views looked at are those around the element
-	 * up to the element of the top layer it is in, or up to the root, so that none under what the host draws over the
-	 * rest of the document counts.
+	 * Whether the target at a cell lies inside an ancestor ScrollView (up to its top-layer root and stopping at
+	 * overscroll containment) that scrolls sideways, and still has room in `direction` when given.
 	 */
-	canScrollSidewaysAt(x: number, y: number): boolean {
+	canScrollSidewaysAt(x: number, y: number, direction?: -1 | 1): boolean {
 		const hit = this.hitAt(x, y);
 		for (let element = hit?.element ?? null; element; element = element === hit?.layer ? null : element.parent) {
-			if (element instanceof ScrollView && element.style.overflowX === "auto") {
-				if (element.scrollWidth > element.clientWidth) return true;
+			if (element instanceof ScrollView) {
+				if (element.style.overflowX === "auto" && element.scrollWidth > element.clientWidth) {
+					if (
+						direction === undefined ||
+						(direction < 0
+							? element.scrollLeft > 0
+							: element.scrollLeft < element.scrollWidth - element.clientWidth)
+					) {
+						return true;
+					}
+				}
+				if (
+					element.style.overscrollBehavior === "contain" ||
+					scrollViewComponentOf(element)?.overscroll === "contain"
+				) {
+					return false;
+				}
 			}
 		}
 		return false;

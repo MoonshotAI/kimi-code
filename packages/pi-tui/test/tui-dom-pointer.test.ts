@@ -767,6 +767,117 @@ describe("TuiDomScreen pointer events outside the top layer", () => {
 		}
 	});
 
+	it("scrolls the transcript vertically right after a trackpad sideways pan over a wide diagram, whether parked mid-diagram or against its edge", async (t) => {
+		const time = clock(t);
+		const screen = new Screen(20, 12);
+		const diagram = new ScrollView();
+		Object.assign(diagram.style, { height: 8, overflowX: "auto", overflowY: "hidden", scrollbarWidth: "none" });
+		for (let index = 0; index < 8; index++) {
+			const line = block(`d${index}-${"x".repeat(97)}`);
+			line.style.width = 100;
+			diagram.append(line);
+		}
+		const at: Cell = [5, 4];
+		const replay = async (chunks: readonly (readonly [dtMs: number, buttons: readonly number[]])[]) => {
+			for (const [dtMs, buttons] of chunks) {
+				time.tick(dtMs);
+				await screen.input(...buttons.map((button) => turn(button, at)));
+			}
+		};
+		// Real macOS trackpad gesture: 536 ms rightward pan (46 cols, parked mid-diagram < maxLeft 80), followed 133 ms
+		// later (< 200 ms) by a downward swipe carrying opposite-direction sideways drift packets.
+		const midDiagramPanThenVertical: readonly (readonly [number, readonly number[]])[] = [
+			[1050, [67]],
+			[17, [67]],
+			[23, [65, 67, 67]],
+			[14, [67, 67, 67]],
+			[19, [65, 67, 67]],
+			[15, [67, 67, 67]],
+			[16, [67, 67, 67]],
+			[16, [67, 67, 67]],
+			[17, [67, 67]],
+			[16, [65, 67, 67]],
+			[17, [67]],
+			[18, [67]],
+			[16, [67, 67]],
+			[16, [67]],
+			[17, [67, 67]],
+			[16, [67]],
+			[17, [67]],
+			[17, [67, 67]],
+			[15, [67]],
+			[17, [67, 67]],
+			[17, [67]],
+			[16, [67]],
+			[17, [67]],
+			[16, [67]],
+			[18, [67]],
+			[33, [67]],
+			[16, [67]],
+			[17, [67]],
+			[37, [67]],
+			[29, [67]],
+		];
+		const downwardSwitchChunks: readonly (readonly [number, readonly number[]])[] = [
+			[133, [65, 66]],
+			[17, [65, 65, 65, 66]],
+			[18, [65]],
+			[18, [65, 66]],
+			[14, [65]],
+			[59, [65]],
+			[34, [65]],
+			[50, [65]],
+			[33, [65]],
+			[67, [65]],
+			[67, [65]],
+			[83, [65]],
+		];
+		try {
+			await screen.show(page(column(...lines(2), diagram, ...lines(40, "below"))));
+			const scrolling = screen.tui.document.scrollingElement!;
+
+			await replay(midDiagramPanThenVertical);
+			const topBeforeSwitch = scrolling.scrollTop;
+			assert.strictEqual(diagram.scrollLeft, 46);
+			await replay(downwardSwitchChunks);
+			assert.strictEqual(scrolling.scrollTop - topBeforeSwitch, 13);
+			assert.strictEqual(diagram.scrollLeft, 45);
+
+			// Scroll back so the diagram is under `at`, pan to its right edge (80) plus trailing momentum, then immediately
+			// swipe down with slight rightward drift.
+			scrolling.scrollTop = 2;
+			await screen.tui.draw();
+			time.tick(300);
+			for (let step = 0; step < 50; step++) await replay([[16, [67]]]);
+			assert.strictEqual(diagram.scrollLeft, 80);
+			await replay([
+				[16, [65, 67]],
+				[16, [65]],
+				[16, [65, 67]],
+			]);
+			assert.deepStrictEqual([scrolling.scrollTop, diagram.scrollLeft], [5, 80]);
+
+			// After a pause, an upward swipe whose first packet is a sideways finger-landing micro-tilt still scrolls up.
+			scrolling.scrollTop = 6;
+			diagram.scrollLeft = 40;
+			await screen.tui.draw();
+			await replay([
+				[805, [67]],
+				[8, [64, 67]],
+				[16, [64]],
+				[21, [64, 67]],
+				[17, [64]],
+				[18, [64, 67]],
+				[33, [64]],
+				[11, [67]],
+				[22, [64]],
+			]);
+			assert.strictEqual(scrolling.scrollTop, 0);
+		} finally {
+			screen.stop();
+		}
+	});
+
 	it("takes the wheel with Shift held over a legacy overlay as a turn up or down, though a view under the overlay scrolls sideways", async (t) => {
 		const time = clock(t);
 		const screen = new Screen(20, 6);
