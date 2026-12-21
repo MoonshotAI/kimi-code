@@ -161,9 +161,14 @@
 | Kitty 可打印字符 | `utils/printable-key.ts` → `printableChar` / `isPrintableChar`（含 guard） |
 | 选中指针 / 当前项标记 | `constant/symbols.ts` → `SELECT_POINTER` / `CURRENT_MARK` |
 
-新列表组件**必须复用 `SearchableList`**（光标 / 搜索 / 翻页），并手工对齐本文件第 3–8 节的布局、键位、文案。
+new列表组件**必须复用 `SearchableList`**（光标 / 搜索 / 翻页），并手工对齐本文件第 3–8 节的布局、键位、文案。
 
-## 11. 新增 / 改造 dialog 自查清单
+## 11. DOM 全屏交互补充约定（`TuiDomScreen`）
+
+- **悬停仅高亮列表的视口边缘夹紧**：在 `hover` 仅渲染高亮底色、单击才切换选中项的可滚动列表（`ScrollView`）中，滚轮与拖拽滚动条按原生规律更新 `scrollTop`。选中项仍在可见窗口 `[firstVisible, lastVisible]` 内时保持原选中项不变；选中项滚出视口顶部时自动夹紧至 `firstVisible`，滚出视口底部时自动夹紧至 `lastVisible`，使 `Enter` 与 `↑/↓` 始终作用于屏幕可见项。
+- **跨工作区窗格焦点切换快捷键**：主工作区内多个非模态并列窗格或窄屏切换标签（如主会话与 `/btw`）统一以 `Ctrl+\` 作为焦点往返主快捷键（hint 固定展示 `Ctrl+\`），并同时绑定同键位的 `Alt+\` 作为 Windows + VS Code 集成终端下的对称备用键。模态弹窗内部无文本补全冲突时仍用 `Tab` / `Shift+Tab`。
+
+## 12. 新增 / 改造 dialog 自查清单
 
 - [ ] 头部按第 3 节：顶部一条 `─`、标题（+`(type to search)` 后缀）、hint、空行、`Search:` 行、列表、底部一条 `─`；标题下**无**内层 `─`。
 - [ ] hint 整行 `textMuted`，**不**做键位高亮；键位首字母大写、描述词小写、` · ` 分隔。
