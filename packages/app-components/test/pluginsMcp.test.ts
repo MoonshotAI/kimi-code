@@ -53,6 +53,7 @@ import PluginsView from '../src/plugins/PluginsView.vue';
 const apiMock = {
   listPluginMarketplace: vi.fn(),
   listPlugins: vi.fn(),
+  installPlugin: vi.fn(),
   listCapabilities: vi.fn(),
   getPluginInfo: vi.fn(),
   getMcpAuthStatuses: vi.fn(),
@@ -533,6 +534,47 @@ describe('PluginsView MCP tab', () => {
     await settle();
 
     expect(host.querySelector('.ext-page-tab[aria-selected="true"]')?.textContent?.trim()).toBe('市场');
+  });
+
+  it('opens the MCP tab after installing a marketplace plugin that provides MCP servers', async () => {
+    apiMock.listPluginMarketplace.mockResolvedValue([
+      {
+        id: 'supabase',
+        tier: 'curated',
+        displayName: 'Supabase',
+        version: '1.0.0',
+        source: 'https://example.test/supabase.zip',
+      },
+    ]);
+    apiMock.listPlugins.mockResolvedValue([]);
+    apiMock.installPlugin.mockImplementation(async () => {
+      const summary = { ...pluginSummary('supabase', 'Supabase'), catalogId: 'supabase' };
+      apiMock.listPlugins.mockResolvedValue([summary]);
+      apiMock.listMcpEntries.mockImplementation(async (query?: AppMcpEntriesQuery) =>
+        query?.sources?.includes('custom')
+          ? []
+          : [entry({
+              name: 'plugin-supabase:supabase',
+              source: 'plugin',
+              transport: 'http',
+              summary: 'https://mcp.example.com/supabase',
+              editable: false,
+              plugin: { id: 'supabase', name: 'Supabase' },
+            })],
+      );
+      return summary;
+    });
+    await mountView();
+
+    host.querySelector<HTMLButtonElement>('[data-plugin-row="supabase"]')!
+      .closest('.ext-item')!
+      .querySelector<HTMLButtonElement>('.plugin-actions__quick-install')!
+      .click();
+    await settle();
+
+    expect(host.querySelector('.ext-page-tab[aria-selected="true"]')?.textContent?.trim()).toBe('已安装');
+    expect(host.querySelector('.ext-kind-tab[aria-selected="true"]')?.textContent?.trim()).toBe('MCP');
+    expect(group('plugin')?.textContent).toContain('supabase');
   });
 
   it('validates JSON on save, rejects type sse, and saves after a needs-auth test passes', async () => {

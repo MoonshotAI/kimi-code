@@ -188,6 +188,11 @@ export function usePluginsPageData(options: {
     trackPluginManageTabSwitched('secondary', tab === 'plugins' ? 'plugin' : tab === 'skills' ? 'skill' : 'mcp');
   }
 
+  function showInstalledTab(tab: InstalledKindTab): void {
+    topTab.value = 'installed';
+    installedTab.value = tab;
+  }
+
   return {
     topTab,
     installedTab,
@@ -198,6 +203,7 @@ export function usePluginsPageData(options: {
     refreshing,
     selectTopTab,
     selectInstalledTab,
+    showInstalledTab,
     onRefresh,
     refreshMcpList,
   };

@@ -21,6 +21,7 @@ import {
   usePluginDetails,
   usePluginRowStates,
   showSuccessToast,
+  shouldOpenMcpAfterInstall,
   usePluginsPageData,
   type InstalledKindTab,
   usePluginsSearch,
@@ -111,6 +112,7 @@ const {
   refreshing,
   selectTopTab,
   selectInstalledTab,
+  showInstalledTab,
   onRefresh,
   refreshMcpList,
 } = usePluginsPageData({
@@ -282,6 +284,13 @@ function onPluginAdded(name: string): void {
   if (topTab.value !== 'installed') selectTopTab('installed');
   showSuccessToast(t('plugins.installSucceeded', { name }));
 }
+
+function onPluginInstalledInView(row: PluginViewModel): void {
+  onPluginInstalled(row);
+  if (topTab.value !== 'marketplace' || !shouldOpenMcpAfterInstall(row, state.installed)) return;
+  clearDetails();
+  showInstalledTab('mcp');
+}
 </script>
 
 <template>
@@ -324,7 +333,7 @@ function onPluginAdded(name: string): void {
             :row="selectedRow"
             :source-view="topTab"
             :cu-permission-waiting="cuPermissionWaiting"
-            @installed="onPluginInstalled"
+            @installed="onPluginInstalledInView"
             @open-webbridge-guide="openWebBridgeGuide('detail')"
             @request-cu-permissions="guides.requestCuPermissionsFromDetail"
           />
@@ -468,7 +477,7 @@ function onPluginAdded(name: string): void {
               :catalog-unavailable="state.catalogError !== null || state.capabilitiesLoadFailed"
               :attention-for="attentionFor"
               @details="openPluginDetails"
-              @installed="onPluginInstalled"
+              @installed="onPluginInstalledInView"
             />
             <InstalledPlugins
               v-else

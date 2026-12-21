@@ -1,3 +1,4 @@
+import type { AppPluginSummary } from '@moonshot-ai/app-core/api';
 import type { PluginInstallConflict, PluginViewModel } from './usePlugins';
 import { classifyPluginSourceType, pluginOriginOf, type PluginSourceType } from './pluginsTelemetry';
 
@@ -82,4 +83,16 @@ export function formatPluginOverwriteMeta(side: PluginOverwriteSide, t: Translat
   })();
   if (side.version === undefined || side.version === '') return source;
   return t('plugins.addPluginOverwriteVersionSource', { version: formatPluginVersion(side.version), source });
+}
+
+export function shouldOpenMcpAfterInstall(
+  row: PluginViewModel,
+  installed: readonly AppPluginSummary[],
+): boolean {
+  const entry = row.catalogEntry;
+  if (entry === undefined || entry.capabilityId !== undefined) return false;
+  const plugin = row.installedPlugin ??
+    installed.find((item) => item.catalogId === entry.id) ??
+    installed.find((item) => item.id === entry.id);
+  return (plugin?.mcpServerCount ?? 0) > 0;
 }
