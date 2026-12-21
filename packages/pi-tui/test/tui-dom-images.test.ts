@@ -424,7 +424,10 @@ describe("TuiDomScreen images", () => {
 		assert.ok(pair.alt.terminal.getViewport().some((line) => line.includes("[Image:")));
 		await pair.step("scroll to the raw image", (side) => side.fixture.transcript.scrollToStart());
 		await pair.step("scroll the raw image away", (side) => side.fixture.transcript.scrollBy(1));
-		assert.ok(pair.alt.terminal.writes.at(-1)?.includes("\x1b[2J"));
+		const lastFrame = pair.alt.terminal.writes.findLast(
+			(write) => write.startsWith("\x1b[?2026h") && write.endsWith("\x1b[?2026l"),
+		);
+		assert.ok(lastFrame?.includes("\x1b[2J"));
 		await pair.step("scroll the raw image back", (side) => side.fixture.transcript.scrollBy(-1));
 		await pair.step("resize", (side) => side.terminal.resize(COLUMNS + 4, ROWS + 2));
 		await pair.stop();
