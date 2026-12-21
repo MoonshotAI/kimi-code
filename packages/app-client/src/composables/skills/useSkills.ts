@@ -20,11 +20,10 @@ function sameSkill(a: AppSkillEntry, b: AppSkillEntry): boolean {
 export function useSkills(options?: { locale?: MaybeRefOrGetter<string> }) {
   const { state: pluginsState } = usePlugins({ locale: options?.locale });
   const list = useExtensionList<AppSkillEntry>();
-  const { entries, busy, rowErrors } = list;
+  const { entries, loaded, busy, rowErrors } = list;
 
   const visibleEntries = useEnabledPluginEntries(entries);
-  let loadedProjectId: string | null = null;
-  let hasLoaded = false;
+  let loadedProjectId: string | null | undefined;
 
   const groups = computed(() => {
     const managedPluginIds = new Set(
@@ -60,7 +59,11 @@ export function useSkills(options?: { locale?: MaybeRefOrGetter<string> }) {
       },
       () => {
         loadedProjectId = projectId;
-        hasLoaded = true;
+      },
+      () => {
+        if (loadedProjectId === projectId) return;
+        entries.value = [];
+        loaded.value = false;
       },
     );
   }
@@ -75,7 +78,7 @@ export function useSkills(options?: { locale?: MaybeRefOrGetter<string> }) {
       entries.value = entries.value.map((item) =>
         item.path === path && sameSkill(item, entry) ? { ...item, name: updated.name, description: updated.description, enabled: updated.enabled } : item,
       );
-      if (hasLoaded) await refresh(loadedProjectId);
+      if (loaded.value) await refresh(loadedProjectId ?? null);
       return true;
     } catch (err) {
       rowErrors[path] = extensionListErrorMessage(err);
@@ -93,7 +96,7 @@ export function useSkills(options?: { locale?: MaybeRefOrGetter<string> }) {
     try {
       await getClientApi().deleteSkillEntry(path);
       entries.value = entries.value.filter((item) => item.path !== path);
-      if (hasLoaded) await refresh(loadedProjectId);
+      if (loaded.value) await refresh(loadedProjectId ?? null);
       return true;
     } catch (err) {
       rowErrors[path] = extensionListErrorMessage(err);

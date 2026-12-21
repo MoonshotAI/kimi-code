@@ -5,7 +5,7 @@ import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { IconResolverKey } from '@moonshot-ai/app-ui';
 import { RevealInFolderKey, setProductTracker } from '@moonshot-ai/app-client/contracts';
 import { getIcon, type IconName } from '@moonshot-ai/app-ui/icons';
-import type { AppPluginSummary, AppSkillEntriesQuery, AppSkillEntry } from '@moonshot-ai/app-core/api';
+import { DaemonApiError, type AppPluginSummary, type AppSkillEntriesQuery, type AppSkillEntry } from '@moonshot-ai/app-core/api';
 import { initClientApi, onToast, resetClientApi, setKimiClientDeps } from '@moonshot-ai/app-client/client';
 import { createFakeKimiWebApi } from '@moonshot-ai/app-client/testing';
 import { resolveSkillMarkdownLink, skillDirectoryOf, usePlugins, __resetPluginsForTests } from '@moonshot-ai/app-client/composables';
@@ -390,6 +390,38 @@ describe('PluginsView skills tab', () => {
 
     expect(group('plugin')?.textContent).toContain('acme-helper');
     expect(group('builtin')?.textContent).toContain('write-goal');
+  });
+
+  it('shows an error state instead of stale global skills when switching to a project whose skills fail to load', async () => {
+    await mountView();
+    await openSkillsTab();
+    expect(rowByTitle('global-notes')).toBeDefined();
+
+    const defaultList = apiMock.listSkillEntries.getMockImplementation()!;
+    apiMock.listSkillEntries.mockImplementation(async (query?: AppSkillEntriesQuery) => {
+      if (query?.projectId === 'p-1') {
+        throw new DaemonApiError({ code: 40001, msg: 'Invalid frontmatter in /work/kimi-code/.kimi-code/skills/notes/SKILL.md', requestId: 'req-9' });
+      }
+      return defaultList(query);
+    });
+
+    host.querySelector<HTMLButtonElement>('.ext-scope__trigger')!.click();
+    await settle();
+    [...document.body.querySelectorAll<HTMLElement>('.ext-scope__menu .ui-menu-item')][1]!.click();
+    await settle();
+    [...document.body.querySelectorAll<HTMLElement>('.ext-scope__submenu .ui-menu-item')][0]!.click();
+    await settle();
+
+    expect(host.querySelector('.ext-item__name')).toBeNull();
+    expect(host.querySelector('.ext-load-error__raw-text')?.textContent).toContain('Invalid frontmatter in /work/kimi-code/.kimi-code/skills/notes/SKILL.md');
+
+    apiMock.listSkillEntries.mockImplementation(defaultList);
+    [...host.querySelectorAll<HTMLButtonElement>('.ext-load-error button')]
+      .find((button) => button.textContent?.trim() === '重试')!
+      .click();
+    await settle();
+
+    expect(rowByTitle('project-notes')).toBeDefined();
   });
 
   it('keeps skills and MCP project scopes independent', async () => {
