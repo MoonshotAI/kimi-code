@@ -1,4 +1,4 @@
-import { diffWordsWithSpace } from 'diff';
+import { diffArrays, diffWordsWithSpace } from 'diff';
 import type { DiffViewLine } from '@moonshot-ai/app-core/client/types';
 
 export type DiffLayout = 'unified' | 'split';
@@ -206,8 +206,8 @@ export function buildHunks(lines: readonly DiffViewLine[], staging?: StagingPatc
   return hunks;
 }
 
-export function isWhitespaceOnlyChange(oldText: string, newText: string): boolean {
-  return oldText.replace(/\s+/g, '') === newText.replace(/\s+/g, '') && oldText !== newText;
+function withoutWhitespace(text: string): string {
+  return text.replace(/\s+/g, '');
 }
 
 type PairedBlock =
@@ -246,14 +246,15 @@ export function filterHunkLines(lines: readonly DiffViewLine[], hideWhitespace: 
       continue;
     }
     const { dels, adds } = block;
-    const pairCount = Math.min(dels.length, adds.length);
-    for (let k = 0; k < pairCount; k++) {
-      if (!isWhitespaceOnlyChange(dels[k]!.text, adds[k]!.text)) {
-        out.push(dels[k]!, adds[k]!);
+    let oldIndex = 0;
+    let newIndex = 0;
+    for (const part of diffArrays(dels.map((line) => withoutWhitespace(line.text)), adds.map((line) => withoutWhitespace(line.text)))) {
+      for (let k = 0; k < part.value.length; k++) {
+        if (part.removed) out.push(dels[oldIndex++]!);
+        else if (part.added) out.push(adds[newIndex++]!);
+        else out.push({ type: 'context', text: adds[newIndex]!.text, oldNo: dels[oldIndex++]!.oldNo, newNo: adds[newIndex++]!.newNo });
       }
     }
-    for (let k = pairCount; k < dels.length; k++) out.push(dels[k]!);
-    for (let k = pairCount; k < adds.length; k++) out.push(adds[k]!);
   }
   return out;
 }

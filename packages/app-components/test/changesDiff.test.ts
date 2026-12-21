@@ -165,10 +165,28 @@ describe('changes diffModel', () => {
     expect(marks?.oldMarks?.map(([start, end]) => oldText.slice(start, end)).join('')).toContain('inspect diffs inline');
   });
 
-  it('filters whitespace-only edit pairs when requested', () => {
+  it('turns whitespace-only edits into context lines the way git diff -w does', () => {
     const lines = parseDiff('@@ -1,2 +1,2 @@\n-  a();\n+    a();\n-real\n+changed\n');
-    const filtered = filterHunkLines(lines, true);
-    expect(filtered.map((l) => l.text)).toEqual(['real', 'changed']);
+    expect(filterHunkLines(lines, true)).toEqual([
+      { type: 'context', text: '    a();', oldNo: 1, newNo: 1 },
+      { type: 'del', text: 'real', oldNo: 2 },
+      { type: 'add', text: 'changed', newNo: 2 },
+    ]);
+
+    const wrapped = parseDiff('@@ -1,2 +1,4 @@\n-a();\n-b();\n+if (x) {\n+  a();\n+  b();\n+}\n');
+    expect(filterHunkLines(wrapped, true).map((l) => [l.type, l.text, l.oldNo, l.newNo])).toEqual([
+      ['add', 'if (x) {', undefined, 1],
+      ['context', '  a();', 1, 2],
+      ['context', '  b();', 2, 3],
+      ['add', '}', undefined, 4],
+    ]);
+    const hunk = buildHunks(wrapped)[0]!;
+    expect(buildSplitRows(hunk, { wordHighlight: true, hideWhitespace: true }).map((row) => [row.left?.kind ?? null, row.right?.kind ?? null])).toEqual([
+      [null, 'add'],
+      ['context', 'context'],
+      ['context', 'context'],
+      [null, 'add'],
+    ]);
   });
 
   it('splits syntax tokens across word-mark boundaries', () => {
@@ -247,6 +265,8 @@ describe('ChangesDiffLines and ChangesFileCard', () => {
   it('offers context expansion between git patch hunks and shows binary and timeout states', async () => {
     const expandContext = vi.fn();
     const loadDiff = vi.fn();
+    const patch = (line: number, signature: string): string =>
+      `@@ -${line - 3},7 +${line - 3},7 @@ ${signature}\n c1\n c2\n c3\n-old\n+new\n c4\n c5\n c6\n`;
     const file: ChangeFileSummary = { path: 'src/a.ts', status: 'modified', stagedState: 'none', additions: 2, deletions: 2, generated: false };
     const el = mount(ChangesFileCard, {
       file,
@@ -255,15 +275,24 @@ describe('ChangesDiffLines and ChangesFileCard', () => {
       wrap: false,
       wordHighlight: true,
       hideWhitespace: false,
-      diff: { lines: parseDiff('@@ -10,1 +10,1 @@\n-a\n+b\n@@ -50,1 +50,1 @@\n-c\n+d\n'), loading: false },
+      diff: { lines: parseDiff(`${patch(10, 'first()')}${patch(50, 'second()')}`), loading: false },
       onExpandContext: expandContext,
     });
     await nextTick();
     const expandButtons = el.querySelectorAll<HTMLButtonElement>('.cfc-exp');
     expect(expandButtons.length).toBe(2);
-    expect(expandButtons[1]!.textContent).toContain('39');
+    expect([...expandButtons].map((button) => button.textContent?.trim())).toEqual(['6 unchanged lines', '33 unchanged lines']);
+    expandButtons[0]!.click();
+    expect(expandContext).toHaveBeenLastCalledWith(9);
     expandButtons[1]!.click();
-    expect(expandContext).toHaveBeenCalledWith(39);
+    expect(expandContext).toHaveBeenLastCalledWith(20);
+    expect(el.textContent).not.toContain('@@');
+    expect(el.textContent).not.toContain('second()');
+    vi.useFakeTimers();
+    for (const clientX of [5, 6]) expandButtons[1]!.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX, clientY: 5 }));
+    await vi.advanceTimersByTimeAsync(400);
+    vi.useRealTimers();
+    expect(document.querySelector('.ui-tip__bubble')?.textContent).toContain('second()');
 
     const binHost = mount(ChangesFileCard, {
       file: { path: 'dist/bun.lockb', status: 'modified', stagedState: 'none', additions: null, deletions: null, binary: true, generated: true },
@@ -289,6 +318,29 @@ describe('ChangesDiffLines and ChangesFileCard', () => {
     });
     await nextTick();
     expect(timeoutHost.textContent).toContain('Diff unavailable');
+  });
+
+  it('shows no hunk header when nothing is hidden above the change', async () => {
+    const card = async (status: ChangeFileSummary['status'], patch: string): Promise<HTMLElement> => {
+      app?.unmount();
+      host?.remove();
+      const el = mount(ChangesFileCard, {
+        file: { path: 'src/a.ts', status, stagedState: 'none', additions: 1, deletions: 0, generated: false },
+        expanded: true,
+        layout: 'unified',
+        wrap: false,
+        wordHighlight: true,
+        hideWhitespace: false,
+        diff: { lines: parseDiff(patch), loading: false },
+      });
+      await nextTick();
+      return el;
+    };
+    const added = await card('added', '@@ -0,0 +1 @@\n+new\n');
+    expect(added.querySelector('.cfc-hh')).toBeNull();
+    expect(added.textContent).not.toContain('New file');
+    expect((await card('modified', '@@ -1,2 +1,3 @@\n+new\n a\n b\n')).querySelector('.cfc-hh')).toBeNull();
+    expect((await card('modified', '@@ -5,2 +5,3 @@\n a\n+new\n b\n')).querySelector('.cfc-exp')?.textContent).toContain('4 unchanged lines');
   });
 
   it('loads expanded generated files directly without an extra reveal step', async () => {

@@ -39,6 +39,9 @@ const emit = defineEmits<{
 
 const { t } = useI18n();
 
+const DEFAULT_CONTEXT_LINES = 3;
+const MAX_CONTEXT_LINES = 2000;
+
 const STATUS_GLYPH: Record<ChangeFileSummary['status'], string> = {
   modified: 'M',
   added: 'A',
@@ -121,8 +124,6 @@ const stats = computed(() => {
   return null;
 });
 
-const isNewFile = computed(() => props.file.status === 'added' && hunks.value[0]?.oldStart === 0);
-
 function omittedBefore(index: number): number {
   const hunk = hunks.value[index];
   if (!hunk) return 0;
@@ -137,13 +138,18 @@ function omittedBefore(index: number): number {
   return Math.max(0, hunk.oldStart - prevEnd - 1);
 }
 
+const contextRadius = computed(() => props.diff?.contextLines ?? DEFAULT_CONTEXT_LINES);
+const canRevealContext = computed(() => contextRadius.value < MAX_CONTEXT_LINES);
+
 function expandGap(hunk: ChangeHunk, index: number): void {
   if (hunk.gapBefore) {
     expandedGaps.value = { ...expandedGaps.value, [hunk.id]: true };
     return;
   }
   const omitted = omittedBefore(index);
-  if (omitted > 0) emit('expandContext', omitted);
+  if (omitted > 0 && canRevealContext.value) {
+    emit('expandContext', Math.min(MAX_CONTEXT_LINES, contextRadius.value + (index === 0 ? omitted : Math.ceil(omitted / 2))));
+  }
 }
 
 function gapLabel(count: number): string {
@@ -169,6 +175,7 @@ function gapLabel(count: number): string {
         <span class="cfc-name">{{ baseName }}</span>
       </button>
       <span v-if="renamedFromBase" class="cfc-from" :title="t('diff.renamedFrom', { path: file.originalPath })"><Icon class="cfc-from-icon" name="arrow-left" size="sm" /><span class="cfc-from-name">{{ renamedFromBase }}</span></span>
+      <span class="cfc-sp" />
       <span v-if="stats" class="cfc-cnt">
         <span v-if="stats.additions > 0" class="cfc-add">+{{ stats.additions }}</span>
         <span v-if="stats.deletions > 0" class="cfc-del">−{{ stats.deletions }}</span>
@@ -178,7 +185,6 @@ function gapLabel(count: number): string {
         <Badge size="sm" :variant="stagingBadge.variant" class="cfc-pill cfc-staging">{{ stagingBadge.label }}</Badge>
       </Tooltip>
       <Badge v-if="file.generated && !file.binary" size="sm" variant="neutral" class="cfc-pill">{{ t('diff.generated') }}</Badge>
-      <span class="cfc-sp" />
       <span class="cfc-actions">
         <Spinner v-if="diff?.refreshing" size="sm" class="cfc-refresh-spinner" />
         <IconButton size="sm" :label="t('diff.openInTab')" :tooltip="t('diff.openInTab')" @click.stop="emit('openTab')">
@@ -212,18 +218,18 @@ function gapLabel(count: number): string {
       </div>
       <template v-else>
         <div v-for="(hunk, hi) in hunks" :key="hunk.id" class="cfc-hunk">
-          <div class="cfc-hh" :class="hunkStaging(hunk) ? `is-${hunkStaging(hunk)}` : undefined">
-            <button
-              v-if="omittedBefore(hi) > 0"
-              type="button"
-              class="cfc-exp"
-              @click="expandGap(hunk, hi)"
-            >
-              <Icon name="expand" size="sm" />
-              <span>{{ gapLabel(omittedBefore(hi)) }}</span>
-            </button>
-            <span v-else class="cfc-range">{{ isNewFile && hi === 0 ? t('diff.newFile') : `@@ ${hunk.oldStart}` }}</span>
-            <span class="cfc-ctx">{{ hunk.header }}</span>
+          <div v-if="omittedBefore(hi) > 0 || hunkStaging(hunk)" class="cfc-hh" :class="hunkStaging(hunk) ? `is-${hunkStaging(hunk)}` : undefined">
+            <Tooltip v-if="omittedBefore(hi) > 0" :text="hunk.header">
+              <button
+                type="button"
+                class="cfc-exp"
+                :disabled="!hunk.gapBefore && !canRevealContext"
+                @click="expandGap(hunk, hi)"
+              >
+                <Icon name="expand" size="sm" />
+                <span>{{ gapLabel(omittedBefore(hi)) }}</span>
+              </button>
+            </Tooltip>
             <span v-if="hunkStaging(hunk)" class="cfc-hstaging">
               <Icon v-if="hunkStaging(hunk) === 'staged'" name="check" size="sm" />
               {{ t(HUNK_STAGING_LABEL[hunkStaging(hunk)!]) }}
@@ -268,7 +274,6 @@ function gapLabel(count: number): string {
   top: 0;
   z-index: 4;
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   min-height: 38px;
@@ -337,12 +342,16 @@ function gapLabel(count: number): string {
   white-space: nowrap;
   direction: rtl;
   min-width: 0;
+  flex: 0 1000 auto;
 }
 .cfc-dir bdi {
   direction: ltr;
 }
 .cfc-name {
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-weight: var(--weight-medium);
   white-space: nowrap;
 }
@@ -353,7 +362,7 @@ function gapLabel(count: number): string {
   font-size: var(--text-xs);
   color: var(--color-text-faint);
   min-width: 0;
-  flex: 0 2 auto;
+  flex: 0 1000 auto;
 }
 .cfc-from-icon {
   flex: none;
@@ -374,6 +383,8 @@ function gapLabel(count: number): string {
 .cfc-add { color: var(--color-diff-add-fg); }
 .cfc-del { color: var(--color-diff-del-fg); }
 .cfc-wait {
+  flex: none;
+  white-space: nowrap;
   color: var(--color-text-faint);
   font-size: var(--text-xs);
 }
@@ -381,6 +392,10 @@ function gapLabel(count: number): string {
   flex: none;
 }
 .cfc-sp { flex: 1 0 0; }
+@container (max-width: 380px) {
+  .cfc-dir,
+  .cfc-from { display: none; }
+}
 .cfc-actions {
   display: inline-flex;
   align-items: center;
@@ -458,22 +473,12 @@ function gapLabel(count: number): string {
   cursor: pointer;
   flex: none;
 }
-.cfc-exp:hover {
+.cfc-exp:disabled {
+  color: var(--color-text-faint);
+  cursor: default;
+}
+.cfc-exp:hover:not(:disabled) {
   background: var(--color-hover);
-}
-.cfc-range {
-  padding: 0 10px;
-  flex: none;
-  font-variant-numeric: tabular-nums;
-}
-.cfc-ctx {
-  font-family: var(--font-mono);
-  font-size: 11.5px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  min-width: 0;
-  flex: 1;
 }
 .cfc-hstaging {
   display: inline-flex;
