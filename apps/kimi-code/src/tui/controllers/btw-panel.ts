@@ -1,4 +1,4 @@
-import { Spacer } from '@moonshot-ai/pi-tui';
+import { isViewportTUI, Spacer, TuiDomScreen } from '@moonshot-ai/pi-tui';
 import type {
   Event,
   KimiHarness,
@@ -6,10 +6,17 @@ import type {
   TurnEndedEvent,
 } from '@moonshot-ai/kimi-code-sdk';
 
-import { NO_ACTIVE_SESSION_MESSAGE } from '../constant/kimi-tui';
+import { LLM_NOT_SET_MESSAGE, NO_ACTIVE_SESSION_MESSAGE } from '../constant/kimi-tui';
+import {
+  isBtwWideViewport,
+  type BtwDomWorkbench,
+  type BtwFocusTarget,
+} from '../components/panes/btw-dom-workbench';
 import { BtwPanelComponent } from '../components/panes/btw-panel';
 import { formatErrorMessage } from '../utils/event-payload';
 import { formatHookResultPlain } from '../utils/hook-result-format';
+import { extractInlineSkillActivations } from '../utils/inline-skill-tokens';
+import { hasUnavailableSessionModel } from '../utils/model-switch';
 import { createMarkdownTheme } from '../theme/pi-tui-theme';
 import type { InlineSkillActivation, PreparedSkillActivations } from '../types';
 import { MEDIA_INGESTION_SUBMIT_WAIT_MS } from '../constant/media';
@@ -28,6 +35,9 @@ export interface BtwPanelHost {
   state: TUIState;
   session: Session | undefined;
   readonly harness: KimiHarness;
+  readonly skillCommandMap?: ReadonlyMap<string, string>;
+  readonly skillVariantPathForCommand?: (commandName: string, tokenStart: number) => string | undefined;
+  readonly defaultSkillPathForCommand?: (commandName: string) => string | undefined;
 
   showError(msg: string): void;
   validateMediaCapabilities(extraction: ExtractionResult): boolean;
@@ -44,6 +54,7 @@ export class BtwPanelController {
     | undefined;
   private readonly panelsByAgentId = new Map<string, BtwPanelComponent>();
   private readonly cancelledAgentIds = new Set<string>();
+  private boundWorkbench: BtwDomWorkbench | undefined;
 
   constructor(
     private readonly host: BtwPanelHost,
@@ -65,18 +76,54 @@ export class BtwPanelController {
       onClose: () => {
         this.closeOrCancel();
       },
-      onPrompt: (prompt, inlineSkillActivations) => {
-        this.promptAgent(agentId, prompt, panel, inlineSkillActivations);
+      onPrompt: (prompt, activations) => {
+        this.promptAgent(agentId, prompt, panel, activations);
       },
     });
     this.active = { agentId, panel };
     this.panelsByAgentId.set(agentId, panel);
+
+    const workbench = this.domWorkbench();
+    if (workbench !== undefined) {
+      this.host.state.btwPanelContainer.clear();
+      this.host.state.editor.connectedAbove = false;
+      const hasQuestion = initialPrompt.trim().length > 0;
+      const wide = isBtwWideViewport(
+        this.host.state.ui.terminal.columns || 120,
+        this.host.state.ui.terminal.rows || 30,
+      );
+      const initialFocus: BtwFocusTarget = hasQuestion && wide ? 'main' : 'btw';
+      if (hasQuestion) {
+        panel.submit(initialPrompt, inlineSkillActivations);
+      }
+      workbench.openPanel(panel, initialFocus);
+      return;
+    }
+
     this.mount(panel);
     panel.submit(initialPrompt, inlineSkillActivations);
   }
 
   isActive(): boolean {
     return this.active !== undefined;
+  }
+
+  isDomWorkbenchActive(): boolean {
+    return this.active !== undefined && this.domWorkbench() !== undefined;
+  }
+
+  syncHostLayout(): void {
+    const active = this.active;
+    if (active === undefined) return;
+    const workbench = this.domWorkbench();
+    if (workbench !== undefined) {
+      this.host.state.btwPanelContainer.clear();
+      this.host.state.editor.connectedAbove = false;
+      workbench.openPanel(active.panel, 'main', { preserveTextArea: true });
+      return;
+    }
+    active.panel.setFullscreen(isViewportTUI(this.host.state.ui));
+    this.mount(active.panel);
   }
 
   clear(): void {
@@ -88,6 +135,7 @@ export class BtwPanelController {
     this.panelsByAgentId.clear();
     this.host.state.btwPanelContainer.clear();
     this.host.state.editor.connectedAbove = false;
+    this.host.state.btwWorkbench?.closePanel();
   }
 
   closeOrCancel(): boolean {
@@ -105,11 +153,18 @@ export class BtwPanelController {
     const active = this.active;
     if (active === undefined || !active.panel.isRunning()) return false;
     this.cancelledAgentIds.add(active.agentId);
+    const workbench = this.domWorkbench();
+    if (workbench !== undefined) {
+      active.panel.markInterrupted();
+      workbench.sync();
+      this.host.state.ui.requestRender();
+    }
     void this.cancelAgent(active.agentId);
     return true;
   }
 
   sendUserInput(text: string, inlineSkillActivations?: readonly InlineSkillActivation[]): boolean {
+    if (this.host.state.ui instanceof TuiDomScreen) return false;
     const active = this.active;
     if (active === undefined) return false;
     if (active.panel.isRunning()) {
@@ -123,6 +178,7 @@ export class BtwPanelController {
   }
 
   scroll(direction: 'up' | 'down'): boolean {
+    if (this.host.state.ui instanceof TuiDomScreen) return false;
     const panel = this.active?.panel;
     if (panel === undefined || !panel.scroll(direction)) return false;
     this.host.state.ui.requestRender();
@@ -138,15 +194,15 @@ export class BtwPanelController {
     switch (event.type) {
       case 'assistant.delta':
         panel.appendAnswer(event.delta);
-        this.host.state.ui.requestRender();
+        this.syncDomAndRender();
         return true;
       case 'thinking.delta':
         panel.appendThinking(event.delta);
-        this.host.state.ui.requestRender();
+        this.syncDomAndRender();
         return true;
       case 'hook.result':
         panel.appendAnswer(formatHookResultPlain(event));
-        this.host.state.ui.requestRender();
+        this.syncDomAndRender();
         return true;
       case 'turn.ended':
         this.cancelledAgentIds.delete(event.agentId);
@@ -155,11 +211,65 @@ export class BtwPanelController {
         } else {
           panel.markFailed(formatBtwTurnEnd(event));
         }
-        this.host.state.ui.requestRender();
+        this.syncDomAndRender();
         return true;
       default:
         return true;
     }
+  }
+
+  private domWorkbench(): BtwDomWorkbench | undefined {
+    const { ui, btwWorkbench } = this.host.state;
+    if (!(ui instanceof TuiDomScreen) || btwWorkbench === undefined) return undefined;
+    if (this.boundWorkbench !== btwWorkbench) {
+      this.boundWorkbench = btwWorkbench;
+      btwWorkbench.setCallbacks({
+        onSubmitFollowUp: (prompt) => this.submitDomFollowUp(prompt),
+        onInterruptOrClose: () => {
+          if (!this.cancelRunning()) {
+            this.closeOrCancel();
+          }
+        },
+      });
+    }
+    return btwWorkbench;
+  }
+
+  private submitDomFollowUp(rawText: string): boolean {
+    const active = this.active;
+    if (active === undefined) return false;
+    const trimmed = rawText.trim();
+    if (trimmed.length === 0) return false;
+    if (hasUnavailableSessionModel(this.host)) return false;
+    if (this.host.state.appState.model.trim().length === 0) {
+      this.host.showError(LLM_NOT_SET_MESSAGE);
+      return false;
+    }
+    if (active.panel.isRunning()) {
+      active.panel.addTransientNotice(BTW_BUSY_NOTICE);
+      this.syncDomAndRender();
+      return false;
+    }
+    const skillMap = this.host.skillCommandMap;
+    const activations =
+      skillMap !== undefined && skillMap.size > 0
+        ? extractInlineSkillActivations(trimmed, skillMap, {
+            includeLeading: true,
+            skillVariantPathForCommand: this.host.skillVariantPathForCommand,
+            defaultSkillPathForCommand: this.host.defaultSkillPathForCommand,
+          })
+        : undefined;
+    active.panel.submit(
+      trimmed,
+      activations !== undefined && activations.length > 0 ? activations : undefined,
+    );
+    this.syncDomAndRender();
+    return true;
+  }
+
+  private syncDomAndRender(): void {
+    this.host.state.btwWorkbench?.sync();
+    this.host.state.ui.requestRender();
   }
 
   private mount(panel: BtwPanelComponent): void {
@@ -172,6 +282,14 @@ export class BtwPanelController {
   }
 
   private close(panel: BtwPanelComponent): void {
+    const workbench = this.domWorkbench();
+    if (workbench !== undefined && this.active?.panel === panel) {
+      this.unregister(panel);
+      this.host.state.btwPanelContainer.clear();
+      this.host.state.editor.connectedAbove = false;
+      workbench.closePanel();
+      return;
+    }
     if (!this.host.state.btwPanelContainer.children.includes(panel)) return;
     this.unregister(panel);
     this.host.state.btwPanelContainer.clear();
@@ -208,7 +326,7 @@ export class BtwPanelController {
     const session = this.host.session;
     if (session === undefined) {
       panel.markFailed(NO_ACTIVE_SESSION_MESSAGE);
-      this.host.state.ui.requestRender();
+      this.syncDomAndRender();
       return;
     }
     const send =
@@ -217,7 +335,7 @@ export class BtwPanelController {
         : () => session.prompt(prompt);
     void this.withInteractiveAgent(agentId, send).catch((error: unknown) => {
       panel.markFailed(`Failed to send /btw prompt: ${formatErrorMessage(error)}`);
-      this.host.state.ui.requestRender();
+      this.syncDomAndRender();
     });
   }
 
@@ -238,6 +356,7 @@ export class BtwPanelController {
       if (ingestionWait !== undefined) await ingestionWait;
       if (this.cancelledAgentIds.delete(agentId)) {
         panel.markFailed('Interrupted by user');
+        this.syncDomAndRender();
         return;
       }
       if (
@@ -253,6 +372,7 @@ export class BtwPanelController {
       const input = extraction.hasMedia ? extraction.parts : prompt;
       if (this.cancelledAgentIds.delete(agentId)) {
         panel.markFailed('Interrupted by user');
+        this.syncDomAndRender();
         return;
       }
       if (this.host.session !== session || this.panelsByAgentId.get(agentId) !== panel || !panel.isRunning()) return;

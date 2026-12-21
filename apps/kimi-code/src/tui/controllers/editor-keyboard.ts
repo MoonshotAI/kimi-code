@@ -45,7 +45,8 @@ export interface EditorKeyboardHost {
   requestCancelBeforeTurn?(): void;
 
   handleUserInput(text: string, delivery?: FollowUpDelivery): void;
-  readonly btwPanelController: BtwPanelController;
+  readonly btwPanelController: Omit<BtwPanelController, 'isDomWorkbenchActive'> &
+    Partial<Pick<BtwPanelController, 'isDomWorkbenchActive'>>;
   readonly surveyController: SurveyController;
   readonly streamingUI?: Pick<StreamingUIController, 'hasHeldContinuation'>;
   readonly modelMigration?: ModelMigrationController;
@@ -189,13 +190,17 @@ export class EditorKeyboardController {
         return;
       }
 
-      if (host.btwPanelController.cancelRunning()) {
-        this.clearPendingExit();
-        return;
-      }
-      if (host.btwPanelController.closeOrCancel()) {
-        this.clearPendingExit();
-        return;
+      const domBtwOpen = host.btwPanelController.isDomWorkbenchActive?.() ?? false;
+
+      if (!domBtwOpen) {
+        if (host.btwPanelController.cancelRunning()) {
+          this.clearPendingExit();
+          return;
+        }
+        if (host.btwPanelController.closeOrCancel()) {
+          this.clearPendingExit();
+          return;
+        }
       }
 
       if (
@@ -222,6 +227,17 @@ export class EditorKeyboardController {
 
         this.cancelCurrentStream();
         return;
+      }
+
+      if (domBtwOpen) {
+        if (this.clearEditorTextIfPresent()) {
+          this.clearPendingExit();
+          return;
+        }
+        if (host.btwPanelController.cancelRunning() || host.btwPanelController.closeOrCancel()) {
+          this.clearPendingExit();
+          return;
+        }
       }
 
       if (this.pendingExit?.kind === 'ctrl-c') {
@@ -252,7 +268,8 @@ export class EditorKeyboardController {
         this.clearPendingUndoEsc();
         return;
       }
-      if (host.btwPanelController.closeOrCancel()) {
+      const domBtwOpen = host.btwPanelController.isDomWorkbenchActive?.() ?? false;
+      if (!domBtwOpen && host.btwPanelController.closeOrCancel()) {
         this.clearPendingUndoEsc();
         return;
       }
@@ -267,6 +284,13 @@ export class EditorKeyboardController {
       }
       if (host.state.appState.streamingPhase !== 'idle') {
         this.cancelCurrentStream();
+        this.clearPendingUndoEsc();
+        return;
+      }
+      if (
+        domBtwOpen &&
+        (host.btwPanelController.cancelRunning() || host.btwPanelController.closeOrCancel())
+      ) {
         this.clearPendingUndoEsc();
         return;
       }

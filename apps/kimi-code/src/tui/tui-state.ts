@@ -17,6 +17,7 @@ import { FooterComponent } from './components/chrome/footer';
 import { GutterContainer, UserSelectGutter } from './components/chrome/gutter-container';
 import type { MoonLoader, SpinnerStyle } from './components/chrome/moon-loader';
 import { NotifyPanelComponent } from './components/chrome/notify-panel';
+import { BtwDomWorkbench, DomWorkspaceRoot } from './components/panes/btw-dom-workbench';
 import { BtwPanelComponent } from './components/panes/btw-panel';
 import { QueuePaneComponent } from './components/panes/queue-pane';
 import type { SessionRow, SessionsScope } from './components/dialogs/session-picker';
@@ -89,6 +90,8 @@ export class TuiLayoutShell {
     this.completionMenu = undefined;
     this.imagePreview?.dispose();
     this.imagePreview = undefined;
+    state.btwWorkbench?.dispose();
+    state.btwWorkbench = undefined;
 
     const slotted = editorSlotComponent(state);
     const fullscreen = isViewportTUI(state.ui);
@@ -129,9 +132,24 @@ export class TuiLayoutShell {
       if (this.footerMounted) {
         this.attachFooterToDock(dockContainer, state);
       }
-      const root = new VStack();
-      root.addChild(fullscreenView, { basis: 0, grow: 1, shrink: 1, minSize: 1 });
-      root.addChild(dockContainer, { basis: 'auto', grow: 0, shrink: 1, minSize: 1 });
+      let root: VStack;
+      if (ui instanceof TuiDomScreen) {
+        const workbench = new BtwDomWorkbench(
+          ui,
+          () => state.appState.streamingPhase !== 'idle' || state.appState.isCompacting,
+          () => !state.editorReplacementMounted && !isBlockingPromptPending(state),
+          () => {
+            const target = editorSlotComponent(state) ?? state.editor;
+            ui.setFocus(target);
+          },
+        );
+        state.btwWorkbench = workbench;
+        root = new DomWorkspaceRoot(fullscreenView, dockContainer, workbench);
+      } else {
+        root = new VStack();
+        root.addChild(fullscreenView, { basis: 0, grow: 1, shrink: 1, minSize: 1 });
+        root.addChild(dockContainer, { basis: 'auto', grow: 0, shrink: 1, minSize: 1 });
+      }
       state.transcriptView = fullscreenView;
       state.dockContainer = dockContainer;
       state.editorSlot = editorSlot;
@@ -147,6 +165,7 @@ export class TuiLayoutShell {
       this.disposeLayoutEffect = ui.addLayoutEffect(() => {
         if (ui.getLayoutRoot() !== root) return;
         if (ui instanceof TuiDomScreen) ui.document.theme = documentTheme(currentTheme.palette);
+        state.btwWorkbench?.sync();
         state.transcriptContainer.syncAfterLayout();
         const stickyChanged = fullscreenView.updateStickyMessage();
         const dockOverflowChanged = consumeDockOverflowChange(state, this.footerWrap);
@@ -207,6 +226,7 @@ export interface TUIState {
   queueContainer: Container;
   queuePane: QueuePaneComponent;
   btwPanelContainer: Container;
+  btwWorkbench?: BtwDomWorkbench;
   surveyContainer: Container;
   editorContainer: Container;
   dockContainer: VStack | undefined;
@@ -309,6 +329,7 @@ export function createTUIState(options: KimiTUIOptions): TUIState {
     queueContainer,
     queuePane,
     btwPanelContainer,
+    btwWorkbench: undefined,
     surveyContainer,
     editorContainer,
     dockContainer: undefined,

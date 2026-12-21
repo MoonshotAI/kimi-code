@@ -24,12 +24,20 @@ import { createMarkdownOptions } from '#/tui/utils/markdown-options';
 import { mouseTarget, OverflowScrollView } from '../chrome/dock-section';
 import { Markdown } from '../markdown/markdown';
 
-type BtwPanelPhase = 'running' | 'done' | 'failed';
+export type BtwPanelPhase = 'running' | 'done' | 'failed' | 'interrupted';
 
 const MIN_COLLAPSED_PANEL_LINES = 3;
 const CLOSE_LABEL = 'Esc close';
 
 const paintBorder = (text: string): string => currentTheme.fg('border', text);
+
+export interface BtwTurnView {
+  readonly prompt: string;
+  readonly answer: string;
+  readonly thinking: string;
+  readonly error?: string;
+  readonly phase: BtwPanelPhase;
+}
 
 interface BtwTurn {
   readonly prompt: string;
@@ -219,21 +227,21 @@ export class BtwPanelComponent extends VStack {
 
   appendAnswer(delta: string): void {
     const turn = this.currentTurn();
-    if (turn === undefined) return;
+    if (turn === undefined || turn.phase === 'interrupted') return;
     turn.answer += delta;
     this.contentRevision += 1;
   }
 
   appendThinking(delta: string): void {
     const turn = this.currentTurn();
-    if (turn === undefined) return;
+    if (turn === undefined || turn.phase === 'interrupted') return;
     turn.thinking += delta;
     this.contentRevision += 1;
   }
 
   markDone(resultSummary?: string): void {
     const turn = this.currentTurn();
-    if (turn === undefined) return;
+    if (turn === undefined || turn.phase === 'interrupted') return;
     if (turn.answer.trim().length === 0 && resultSummary !== undefined) {
       turn.answer = resultSummary;
     }
@@ -242,8 +250,21 @@ export class BtwPanelComponent extends VStack {
     this.contentRevision += 1;
   }
 
+  markInterrupted(): boolean {
+    const turn = this.currentTurn();
+    if (turn === undefined || turn.phase !== 'running') return false;
+    turn.error = 'Interrupted by user';
+    this.transientNotices.length = 0;
+    turn.phase = 'interrupted';
+    this.contentRevision += 1;
+    return true;
+  }
+
   markFailed(error: string): void {
     const turn = this.currentTurn();
+    if (turn?.phase === 'interrupted' && error === 'Interrupted by user') {
+      return;
+    }
     if (turn === undefined || turn.phase !== 'running') {
       this.turns.push({
         prompt: '',
@@ -260,6 +281,22 @@ export class BtwPanelComponent extends VStack {
     this.transientNotices.length = 0;
     turn.phase = 'failed';
     this.contentRevision += 1;
+  }
+
+  getTurns(): readonly BtwTurnView[] {
+    return this.turns;
+  }
+
+  getTransientNotices(): readonly string[] {
+    return this.transientNotices;
+  }
+
+  getRevision(): number {
+    return this.contentRevision;
+  }
+
+  getMarkdownTheme(): MarkdownTheme {
+    return this.options.markdownTheme;
   }
 
   consumeOverflowChange(): boolean {

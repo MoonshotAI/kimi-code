@@ -43,6 +43,7 @@ import {
   Key,
   matchesKey,
   Spacer,
+  TuiDomScreen,
 } from '@moonshot-ai/pi-tui';
 
 import { resolveAdditionalDirs, resolveLaunchPaths } from '#/cli/launch-paths';
@@ -1660,6 +1661,7 @@ export class KimiTUI {
 
   private remountLayout(): void {
     this.state.layoutShell.mount(this.state);
+    this.btwPanelController.syncHostLayout();
     applyTranscriptPresentation(this);
     this.state.transcriptContainer.invalidate();
     this.updateQueueDisplay();
@@ -1832,7 +1834,7 @@ export class KimiTUI {
     delivery: FollowUpDelivery = 'default',
   ): Promise<void> {
     if (hasUnavailableSessionModel(this)) return;
-    if (this.btwPanelController.sendUserInput(text)) return;
+    if (!(this.state.ui instanceof TuiDomScreen) && this.btwPanelController.sendUserInput(text)) return;
     if (this.state.appState.model.trim().length === 0) {
       this.showError(LLM_NOT_SET_MESSAGE);
       return;
@@ -1906,7 +1908,7 @@ export class KimiTUI {
     delivery: FollowUpDelivery = 'default',
   ): Promise<void> {
     if (hasUnavailableSessionModel(this)) return;
-    if (this.btwPanelController.sendUserInput(text, activations)) return;
+    if (!(this.state.ui instanceof TuiDomScreen) && this.btwPanelController.sendUserInput(text, activations)) return;
     if (this.state.appState.model.trim().length === 0) {
       this.showError(LLM_NOT_SET_MESSAGE);
       return;
