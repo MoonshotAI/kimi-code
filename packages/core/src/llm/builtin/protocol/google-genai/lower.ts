@@ -276,7 +276,8 @@ function encodeThinking(
   effort: ThinkingEffort,
 ): Record<string, unknown> {
   const normalizedModel = model.toLowerCase();
-  const declaresXHigh = thinking?.supportEfforts?.includes('xhigh') === true;
+  const declaresXHigh =
+    thinking?.supportEfforts?.some((effort) => effort.trim().toLowerCase() === 'xhigh') === true;
   if (declaresXHigh || usesThinkingLevel(normalizedModel)) {
     if (effort === 'off' && normalizedModel.includes('gemini-4')) {
       throw new ThinkingConfigError(
