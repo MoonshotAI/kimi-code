@@ -432,7 +432,7 @@ function projectTurns(
           break;
         }
         case 'reasoning': {
-          if (item.text.length === 0) {
+          if (item.text.trim().length === 0) {
             keepDebugOfHiddenItem(item);
             break;
           }

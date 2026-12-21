@@ -5,6 +5,7 @@ import { useI18n } from 'vue-i18n';
 import { Icon } from '@moonshot-ai/app-ui';
 import { track } from '@moonshot-ai/app-client/contracts';
 import { PinScrollKey } from '@moonshot-ai/app-core/contracts';
+import { summarizeThinking } from '@moonshot-ai/app-core/lib';
 import { useScrollFade } from './useScrollFade';
 import './scrollFade.css';
 
@@ -22,6 +23,10 @@ const props = withDefaults(
 
 const open = useHistoryState('thinking:open', false);
 const { t } = useI18n();
+const title = computed(() => {
+  if (props.streaming) return t('thinking.streaming');
+  return summarizeThinking(props.text) || t('thinking.panelTitle');
+});
 
 watch(
   () => props.streaming,
@@ -80,7 +85,7 @@ function onHeadClick(): void {
       @click="onHeadClick"
     >
       <span class="think-ic" aria-hidden="true"><Icon name="thinking" size="sm" /></span>
-      <span class="think-title">{{ streaming ? t('thinking.streaming') : t('thinking.panelTitle') }}</span>
+      <span class="think-title">{{ title }}</span>
       <Icon class="think-car" name="chevron-right" size="sm" />
     </button>
     <div class="think-body" :class="{ open, instant }" :inert="!open">
@@ -150,8 +155,11 @@ function onHeadClick(): void {
 }
 
 .think-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-weight: var(--weight-regular);
-  flex: none;
 }
 
 .think.streaming .think-head .think-title {

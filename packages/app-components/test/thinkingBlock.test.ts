@@ -164,3 +164,46 @@ describe('ThinkingBlock scroll fade', () => {
     expect(read('../src/chat/scrollFade.css')).not.toContain('overflow-y:');
   });
 });
+
+describe('ThinkingBlock summary title', () => {
+  afterEach(() => {
+    cleanup();
+  });
+
+  it('shows the streaming label while running and a one-line summary once settled', async () => {
+    const projector = createConversationProjector();
+    const live = thinkingBlockOf(
+      [liveTurn([reasoning('r0', '**Checking fork icons**\nLet me search the codebase first.', 'running')])],
+      projector,
+    );
+    const state = shallowRef<Thinking>(live);
+    const { host } = render(ThinkingBlock, () => ({
+      text: state.value.thinking,
+      streaming: state.value.streaming,
+    }), { locale: 'zh' });
+
+    expect(host.querySelector('.think-title')?.textContent).toBe('思考中…');
+
+    state.value = thinkingBlockOf(
+      [
+        {
+          ...liveTurn([reasoning('r0', '**Checking fork icons**\nLet me search the codebase first.', 'ended')]),
+          status: 'ended' as const,
+          outcome: 'completed' as const,
+        },
+      ],
+      projector,
+    );
+    await Promise.resolve();
+    expect(host.querySelector('.think-title')?.textContent).toBe('Checking fork icons');
+  });
+
+  it('drops whitespace-only reasoning items', () => {
+    const projector = createConversationProjector();
+    const projected = projector([liveTurn([reasoning('r0', '   \n  ', 'ended')])], { sessionId: 's' });
+    const hasThinking = projected
+      .flatMap((turn) => turn.blocks ?? [])
+      .some((block) => block.kind === 'thinking');
+    expect(hasThinking).toBe(false);
+  });
+});
