@@ -764,6 +764,25 @@ describe('follow()', () => {
     expect(s.distanceFromBottom()).toBe(0);
   });
 
+  it('keeps its distance to the bottom when content above grows during the follow animation', () => {
+    const s = setup();
+    s.insertRows(12, textRows(1, 120, 'sent'));
+    const startGap = s.distanceFromBottom();
+    s.controller.follow({ smooth: true });
+    s.frame();
+    s.setBlockHeight('r0', 'head', 1800);
+    s.flushResize();
+    expect(s.distanceFromBottom()).toBeLessThanOrEqual(startGap);
+    let last = s.distanceFromBottom();
+    for (let i = 0; i < 40 && s.hasPendingFrame(); i++) {
+      s.frame();
+      expect(s.distanceFromBottom()).toBeLessThanOrEqual(last);
+      last = s.distanceFromBottom();
+    }
+    expect(s.distanceFromBottom()).toBeLessThan(1);
+    expect(s.controller.state.following).toBe(true);
+  });
+
   it('jumps immediately without smooth', () => {
     const s = setup();
     scrollUserTo(s, 500);

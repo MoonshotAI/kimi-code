@@ -184,7 +184,7 @@ function easeOutCubic(progress: number): number {
 }
 
 type Target = { kind: 'row'; key: string } | { kind: AuxKind };
-type Animation = { frame: number };
+type Animation = { frame: number; apply: () => void };
 
 export function createScrollController(adapter: ScrollAdapter, overrides: Partial<ScrollOptions> = {}): ScrollController {
   const options: ScrollOptions = { ...defaultOptions(), ...overrides };
@@ -352,7 +352,9 @@ export function createScrollController(adapter: ScrollAdapter, overrides: Partia
   function correct(reason: ScrollWriteReason): void {
     if (disposed) return;
     if (isUnexpectedScroll(scroller.scrollTop, expectedTop) && !adoptClamp()) handleScroll(true);
-    if (!animation && !dragging && !touching) {
+    if (animation && !dragging && !touching) {
+      animation.apply();
+    } else if (!dragging && !touching) {
       const wasRestoring = restoring;
       restoring = false;
       const top = solve();
@@ -560,14 +562,23 @@ export function createScrollController(adapter: ScrollAdapter, overrides: Partia
 
   function animate(target: () => number | null, done: () => void): void {
     cancelAnimation();
-    const from = scroller.scrollTop;
+    const initial = target();
+    const offset = initial === null ? 0 : scroller.scrollTop - initial;
     const start = options.now();
-    const run: Animation = { frame: 0 };
+    const progressAt = (): number => (options.animationMs > 0 ? Math.min(1, (options.now() - start) / options.animationMs) : 1);
+    const position = (live: number, progress: number): number => (progress >= 1 ? live : live + offset * (1 - easeOutCubic(progress)));
+    const run: Animation = {
+      frame: 0,
+      apply: () => {
+        const live = target();
+        if (live !== null) write(position(live, progressAt()), 'animate');
+      },
+    };
     const tick = (): void => {
       if (animation !== run || disposed) return;
-      const progress = options.animationMs > 0 ? Math.min(1, (options.now() - start) / options.animationMs) : 1;
+      const progress = progressAt();
       const live = target();
-      if (live !== null) write(progress >= 1 ? live : from + (live - from) * easeOutCubic(progress), 'animate');
+      if (live !== null) write(position(live, progress), 'animate');
       if (live === null || progress >= 1) {
         animation = null;
         done();
