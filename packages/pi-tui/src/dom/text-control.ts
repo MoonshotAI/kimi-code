@@ -516,6 +516,13 @@ function hasWhitespaceText(text: string): boolean {
 
 const EMPTY_MARKS: readonly TextAreaMark[] = Object.freeze([]);
 
+interface KilledMark {
+	readonly offset: number;
+	readonly length: number;
+	readonly style?: CharStyle;
+	readonly expandedText?: string;
+}
+
 function finiteInt(value: number, fallback: number): number {
 	if (Number.isNaN(value)) return fallback;
 	if (!Number.isFinite(value)) return value > 0 ? 0x3fffffff : 0;
@@ -554,6 +561,8 @@ export abstract class TextControl extends Element {
 	private readonly undoStack: TextSnapshot[] = [];
 	private readonly redoStack: TextSnapshot[] = [];
 	private readonly killRing = new KillRing();
+	private readonly killRingMarks: (readonly KilledMark[])[] = [];
+	private nextYankedMarkCounter = 0;
 	private lastEditKind: "word" | "kill" | "yank" | "programmatic-range" | null = null;
 	private yankStart = 0;
 	private yankEnd = 0;
@@ -1406,9 +1415,30 @@ export abstract class TextControl extends Element {
 	private killRange(start: number, end: number, prepend: boolean): void {
 		if (start >= end) return;
 		const killed = this.rawValue.slice(start, end);
+		if (!killed) return;
+		const captured: KilledMark[] = [];
+		for (const mark of this.markList) {
+			if (!mark.atomic || mark.start < start || mark.end > end) continue;
+			captured.push({
+				offset: mark.start - start,
+				length: mark.end - mark.start,
+				...(mark.style === undefined ? {} : { style: { ...mark.style } }),
+				...(mark.expandedText === undefined ? {} : { expandedText: mark.expandedText }),
+			});
+		}
 		const accumulate = this.lastEditKind === "kill";
+		const prevLen = accumulate ? (this.killRing.peek()?.length ?? 0) : 0;
 		this.pushUndoSnapshot();
 		this.killRing.push(killed, { prepend, accumulate });
+		if (accumulate && this.killRingMarks.length > 0) {
+			const prev = this.killRingMarks.pop()!;
+			const merged = prepend
+				? [...captured, ...prev.map((m) => ({ ...m, offset: m.offset + killed.length }))]
+				: [...prev, ...captured.map((m) => ({ ...m, offset: m.offset + prevLen }))];
+			this.killRingMarks.push(merged);
+		} else {
+			this.killRingMarks.push(captured);
+		}
 		this.lastEditKind = "kill";
 		this.preferredColumn = null;
 		this.applySplice(start, end, "");
@@ -1417,6 +1447,35 @@ export abstract class TextControl extends Element {
 		this.ensureCaretVisible();
 		invalidateLayout(this)?.requestRender();
 		dispatchEvent(this, new TuiEvent("input"), true);
+	}
+
+	private restoreYankedMarks(insertStart: number, insertedLength: number): void {
+		if (this.isSingleLine()) return;
+		const entryMarks = this.killRingMarks.at(-1);
+		if (!entryMarks || entryMarks.length === 0) return;
+		const nextMarks = [...this.markList];
+		let added = false;
+		for (const item of entryMarks) {
+			if (item.length <= 0 || item.offset < 0 || item.offset + item.length > insertedLength) continue;
+			const start = insertStart + item.offset;
+			const end = start + item.length;
+			if (nextMarks.some((entry) => entry.atomic && entry.start < end && entry.end > start)) continue;
+			nextMarks.push(
+				Object.freeze({
+					id: `yank-mark-${++this.nextYankedMarkCounter}`,
+					start,
+					end,
+					atomic: true,
+					...(item.style === undefined ? {} : { style: { ...item.style } }),
+					...(item.expandedText === undefined ? {} : { expandedText: item.expandedText }),
+				}),
+			);
+			added = true;
+		}
+		if (!added) return;
+		nextMarks.sort((a, b) => a.start - b.start);
+		this.markList = Object.freeze(nextMarks);
+		this.invalidateControlLayout();
 	}
 
 	private yank(): void {
@@ -1428,6 +1487,7 @@ export abstract class TextControl extends Element {
 		const e = this.selectionEnd;
 		this.pushUndoSnapshot();
 		this.applySplice(s, e, clean);
+		this.restoreYankedMarks(s, clean.length);
 		this.yankStart = s;
 		this.yankEnd = s + clean.length;
 		this.anchorOffset = this.yankEnd;
@@ -1443,8 +1503,13 @@ export abstract class TextControl extends Element {
 		if (this.lastEditKind !== "yank" || this.killRing.length <= 1) return;
 		this.pushUndoSnapshot();
 		this.killRing.rotate();
+		if (this.killRingMarks.length > 1) {
+			const lastMarks = this.killRingMarks.pop()!;
+			this.killRingMarks.unshift(lastMarks);
+		}
 		const clean = this.normalizeText(this.killRing.peek() ?? "");
 		this.applySplice(this.yankStart, this.yankEnd, clean);
+		this.restoreYankedMarks(this.yankStart, clean.length);
 		this.yankEnd = this.yankStart + clean.length;
 		this.anchorOffset = this.yankEnd;
 		this.focusOffset = this.yankEnd;

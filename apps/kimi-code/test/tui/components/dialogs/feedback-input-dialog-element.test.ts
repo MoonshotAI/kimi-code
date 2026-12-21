@@ -162,6 +162,13 @@ describe('FeedbackInputDialogComponent on TuiDomScreen', () => {
     await settle(screen);
     expect(screen.vt.getViewport().join('\n')).toContain('[paste #1 +12 lines]');
 
+    screen.vt.sendInput('\u0015');
+    await settle(screen);
+    expect(screen.vt.getViewport().join('\n')).not.toContain('[paste #1 +12 lines]');
+    screen.vt.sendInput('\u0019');
+    await settle(screen);
+    expect(screen.vt.getViewport().join('\n')).toContain('[paste #1 +12 lines]');
+
     const titleY = rows.findIndex((r) => r.includes('Send feedback to Kimi Code'));
     const focusedTitleCell = screen.vt.getCell(4, titleY);
     blurToEditor(screen);

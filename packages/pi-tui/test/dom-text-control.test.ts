@@ -377,5 +377,18 @@ describe("DOM Input and TextArea", () => {
 		inputEnv.render();
 		assert.ok(resizeInput.scrollLeft > 0, `expected Input scrollLeft > 0 after shrinking width, got ${resizeInput.scrollLeft}`);
 		assert.notStrictEqual(inputEnv.cursor(), null);
+
+		const killYankArea = new TextArea();
+		killYankArea.value = "lead [paste #1 +12 lines] tail";
+		killYankArea.addMark({ start: 5, end: 25, atomic: true, expandedText: "FULL_PASTE_BODY" });
+		env.document.root.append(killYankArea);
+		killYankArea.focus();
+		killYankArea.setSelectionRange(killYankArea.value.length, killYankArea.value.length);
+		env.sendKey(killYankArea, "\x15");
+		assert.strictEqual(killYankArea.value, "");
+		assert.strictEqual(killYankArea.marks.length, 0);
+		env.sendKey(killYankArea, "\x19");
+		assert.strictEqual(killYankArea.value, "lead [paste #1 +12 lines] tail");
+		assert.strictEqual(killYankArea.getExpandedValue(), "lead FULL_PASTE_BODY tail");
 	});
 });
