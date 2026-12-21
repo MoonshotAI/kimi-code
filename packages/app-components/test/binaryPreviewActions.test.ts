@@ -42,7 +42,7 @@ function mount(file: FileData | null, openWithDefaultApp?: (path: string) => Pro
 
 describe('binary document preview actions', () => {
   it('opens an Office document with the system default app using the complete path', async () => {
-    const path = '/Users/moonshot/Downloads/kimi code desktop/自研代码变更说明-KimiCode-侧边栏和session首页.docx';
+    const path = '/Users/example/Downloads/test documents/测试文档.docx';
     const openWithDefaultApp = vi.fn(async () => true);
     const el = mount(binaryFile(path), openWithDefaultApp);
     const button = [...el.querySelectorAll<HTMLButtonElement>('button')].find((candidate) => candidate.textContent?.includes('Open in default app'));

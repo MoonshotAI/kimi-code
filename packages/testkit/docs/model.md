@@ -60,6 +60,8 @@ test('reads a reply from the side lane', async ({ model }) => {
 
 ## 决定在哪一层断言
 
+测流式显示的积压时，可向 `createFakeModel` 传入 `onStreamUnit(request, unit)`。每个有数据的逻辑单元写入传输层后同步通知一次，序号从 0 开始。回调里只记录 `request.index`、序号和 `performance.now()`，耗时工作会直接影响下一次发送。中断后未写出的部分、非流式请求和结束标记不产生通知。这个时间只表示假模型一侧已写出，不能证明用户已经看到内容。
+
 `model.requests()` 和 `model.request(index)` 返回的记录带有 `receivedAt`：假模型开始处理完整请求时，测试进程的 `performance.now()` 值，单位为毫秒。它与测试进程使用同一个时钟，可用于测量发起操作到模型收到请求的耗时，不是日历时间。同一个时钟上还有 `replyStartedAt`（假模型为这个请求选定剧本步骤、开始回复的时刻）和 `settledAt`（请求进入 `finished`、`aborted`、`cut` 或 `failed` 的时刻）；还没到那一步时是 `undefined`。
 
 - **多个 provider 的共同行为**可以断言 `request.view.messages`、`view.tools`、`firstUserText` 或 `userTextsSinceReply`。例如，工具调用的下一次请求应包含一条具有匹配 `callId` 的 `role: 'tool'` 消息。[四种 provider 的同一条验收场景](../../../tests/scenarios/providers.test.ts)

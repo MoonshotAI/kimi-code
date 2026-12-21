@@ -25,7 +25,7 @@ import { hasUnresolvedSessionReferences, resolveSessionReferences } from '../lib
 import type { PromptEnvelopeContent, SideChatTurnError } from './types';
 import type { ChatGateVerdict } from '../lib/chatGate';
 import { sideChatDrafts } from './sideChatDrafts';
-import { createSendFailureNotifier, PromptFailedError } from './sendFailure';
+import { createSendFailureNotifier } from './sendFailure';
 import { newPromptId } from './promptId';
 import { t } from './deps';
 import { submitWithNetworkRetry } from './submitRetry';
@@ -417,7 +417,7 @@ export function useSideChat(deps: UseSideChatDeps) {
       const promptSession = sessionsStore().sessions.find((s) => s.id === sid);
       const model = modelsStore().resolveSendModel(promptSession?.model) ?? undefined;
       const thinking = resolveThinkingForPrompt(sid, model);
-      const result = await submitWithNetworkRetry(() => api().submitPrompt(sid, {
+      await submitWithNetworkRetry(() => api().submitPrompt(sid, {
         promptId,
         content,
         ...(metadata === undefined ? {} : { metadata }),
@@ -428,7 +428,6 @@ export function useSideChat(deps: UseSideChatDeps) {
         planMode: modeStore().planModeBySession[sid] ?? false,
         swarmMode: modeStore().swarmModeBySession[sid] ?? false,
       }));
-      if (result.status === 'failed') throw new PromptFailedError(promptId);
       return true;
     } catch (err) {
       pushSendFailure('sendSideChatPrompt', err, sid);

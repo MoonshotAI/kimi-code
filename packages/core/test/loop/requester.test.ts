@@ -557,7 +557,7 @@ describe('loop event envelope', () => {
         active = undefined;
         continue;
       }
-      if (!('turnId' in event) || !('step' in event)) continue;
+      if (!('turnId' in event) || !('step' in event) || event.step === undefined) continue;
       if (event.type.startsWith('llm.')) {
         llmEnvelopes.push({
           turnId: event.turnId,
@@ -854,7 +854,7 @@ describe('loop request history pairing', () => {
     expect(pairedRequestMessages(durableNow.slice(0, 4), loop.state.danglingToolCallIds)).toEqual(nextMessages);
     const appended = emitted
       .filter((event) => event.type === 'message.appended')
-      .map((event) => `${event.source}:${event.message.role}`);
+      .map((event) => `${event.source}:${event.message?.role}`);
     expect(appended).toEqual(['normal:user', 'llm:assistant', 'tool:tool', 'normal:user', 'llm:assistant']);
     await loop.close();
   });
@@ -1191,7 +1191,7 @@ describe('loop starting-window retraction', () => {
       expect(events.filter((event) => event.type === 'turn.ended')).toMatchObject([
         { turnId: 0, outcome: { type: 'done' } },
       ]);
-      expect(events.some((event) => event.type === 'message.appended' && extractText(event.message) === 'retracted prompt')).toBe(false);
+      expect(events.some((event) => event.type === 'message.appended' && event.message !== undefined && extractText(event.message) === 'retracted prompt')).toBe(false);
       expect(loop.state.nextTurnId).toBe(1);
 
       const projection = loopProjection();

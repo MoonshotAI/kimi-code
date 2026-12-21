@@ -26,6 +26,8 @@ import { IProjectInstanceManager } from '#/project/projectInstance/projectInstan
 import { ProjectInstanceManager } from '#/project/projectInstance/projectInstanceManagerService';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { AgentLifecycleService } from '#/session/agentLifecycle/agentLifecycleService';
+import { ISessionPromptMetadataProjection } from '#/session/sessionMetadata/promptMetadataProjection';
+import { SessionPromptMetadataProjection } from '#/session/sessionMetadata/promptMetadataProjectionService';
 import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
 import { SessionMetadata } from '#/session/sessionMetadata/sessionMetadataService';
 import { ISessionSnapshotService } from '#/session/sessionSnapshot/sessionSnapshot';
@@ -52,6 +54,7 @@ export function workspaceModule(): CompositionModule {
     },
     session: (add) => {
       add(ISessionMetadata, SessionMetadata, ScopeActivation.OnScopeCreated, 'sessionMetadata');
+      add(ISessionPromptMetadataProjection, SessionPromptMetadataProjection, ScopeActivation.OnScopeCreated, 'sessionMetadata');
       add(ISessionSnapshotService, SessionSnapshotService, ScopeActivation.OnScopeCreated, 'sessionSnapshot');
       add(IAgentLifecycleService, AgentLifecycleService, ScopeActivation.OnScopeCreated, 'agentLifecycle');
       add(ISessionWorkspaceContext, SessionWorkspaceContextService, ScopeActivation.OnScopeCreated, 'workspaceContext');

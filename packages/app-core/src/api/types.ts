@@ -609,9 +609,10 @@ export interface PromptSubmitResult {
   promptId: string;
   userMessageId: string;
   origin?: unknown;
-  status?: 'running' | 'queued' | 'failed';
-  acceptedAs: PromptAcceptance;
-  turnId?: string;
+  status?: 'queued';
+  submitted?: boolean;
+  aborted?: true;
+  acceptedAs?: PromptAcceptance;
 }
 
 export interface AppQueuedInput {

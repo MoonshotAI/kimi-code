@@ -163,7 +163,11 @@ function promptPrefix(body: unknown): PromptPrefix {
       ),
       ...messages
         .slice(systemCount)
-        .map((message, offset) => promptSegment('messages', labelOf(message, systemCount + offset), message, asRecord(message)['role'] === 'assistant')),
+        .map((message, offset) => {
+          const entry = asRecord(message);
+          const resultId = entry['role'] === 'tool' ? optionalString(entry['tool_call_id']) : undefined;
+          return promptSegment('messages', labelOf(message, systemCount + offset), message, entry['role'] === 'assistant', resultId);
+        }),
     ],
   };
 }

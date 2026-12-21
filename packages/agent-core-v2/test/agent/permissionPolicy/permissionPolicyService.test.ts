@@ -685,7 +685,7 @@ describe('AgentPermissionPolicyService chain', () => {
     });
     if (evaluation === undefined) throw new Error('expected evaluation');
 
-    const review = vi.fn<IAutoReviewService['review']>(async () => ({ decision: 'failed', kind: 'unavailable', reason: 'timeout' }));
+    const review = vi.fn<IAutoReviewService['review']>(async () => ({ decision: 'failed', kind: 'unavailable', failureReason: 'deadline', reason: 'timeout' }));
     const reviewer = createAutoReviewReviewer(ix.get(IFlagService), ix.get(IAgentPermissionModeService), service(), { review });
     expect(await reviewer(context, evaluation)).toBeUndefined();
     expect(review).toHaveBeenCalledWith(expect.anything(), 'dangerous-command-ask');

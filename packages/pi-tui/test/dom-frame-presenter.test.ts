@@ -1,5 +1,7 @@
 import assert from "node:assert";
 import { describe, it } from "node:test";
+import { Chalk } from "chalk";
+import type { TerminalColorMode } from "../src/colors.ts";
 import { parseAnsiLine } from "../src/dom/ansi-line.ts";
 import { CellBuffer } from "../src/dom/cell-buffer.ts";
 import { FramePresenter } from "../src/dom/frame-presenter.ts";
@@ -162,6 +164,30 @@ describe("FramePresenter", () => {
 		assert.strictEqual(output, `${BEGIN}\x1b[2J\x1b[1;1H\x1b[2K${row}\x1b[?25l${END}`);
 	});
 
+	it("writes each color as the terminal's color depth shows it, as chalk would, and no color without any", async () => {
+		const line = (level: 1 | 2 | 3) => {
+			const c = new Chalk({ level });
+			return `${c.rgb(104, 168, 255).bgRgb(30, 30, 30)("a")}${c.bold.rgb(200, 30, 30)("b")}${c.bgRgb(230, 230, 230)("c")}`;
+		};
+		const present = (mode: TerminalColorMode, text: string) =>
+			new FramePresenter(mode).present(bufferWithLines(3, [text]), {
+				fullRedraw: true,
+				cursor: null,
+				showHardwareCursor: false,
+			});
+		const cells = async (output: string) => {
+			const terminal = new VirtualTerminal(3, 1);
+			terminal.write(output);
+			await terminal.flush();
+			return [0, 1, 2].map((x) => terminal.getCell(x, 0));
+		};
+		for (const [mode, level] of [["truecolor", 3], ["256color", 2], ["16color", 1]] as const) {
+			assert.deepStrictEqual(await cells(present(mode, line(3))), await cells(line(level)), mode);
+		}
+		assert.ok(present("16color", "\x1b[38;5;196mx").includes("\x1b[91mx"));
+		assert.strictEqual(present("none", line(3)), `${BEGIN}\x1b[2J\x1b[1;1H\x1b[2Ka\x1b[1mb\x1b[0mc\x1b[?25l${END}`);
+	});
+
 	it("requires a full redraw for the first frame and after a size change", () => {
 		const presenter = new FramePresenter();
 		const options = { fullRedraw: false, cursor: null, showHardwareCursor: false };
@@ -178,12 +204,12 @@ describe("FramePresenter", () => {
 		assert.strictEqual(presenter.present(bufferWithLines(12, ["a", "b"]), options), `${BEGIN}\x1b[?25l${END}`);
 	});
 
-	it("writes sequences before the rows, every row on request, and raw lines with their rows or after every row", () => {
+	it("writes sequences before the rows, every row on request, and images at their cells with their rows or last", () => {
 		const presenter = new FramePresenter();
 		const options = { fullRedraw: false, cursor: null, showHardwareCursor: false };
 		const deletion = "\x1b_Ga=d,d=a,q=2\x1b\\";
 		const image = "\x1b_Ga=p,i=1,q=2\x1b\\";
-		const rawLines = new Map([[1, image]]);
+		const images = [{ row: 1, column: 4, sequence: image }];
 		presenter.present(bufferWithLines(10, ["one", "", "three"]), { ...options, fullRedraw: true });
 
 		assert.strictEqual(
@@ -192,41 +218,22 @@ describe("FramePresenter", () => {
 				fullRedraw: true,
 				rewriteRows: true,
 				before: deletion,
-				rawLines,
+				images,
 			}),
-			`${BEGIN}${deletion}\x1b[1;1H\x1b[2Kone\x1b[2;1H\x1b[2K\x1b[2;1H${image}\x1b[3;1H\x1b[2Kthree\x1b[?25l${END}`,
+			`${BEGIN}${deletion}\x1b[1;1H\x1b[2Kone\x1b[2;1H\x1b[2K\x1b[2;5H${image}\x1b[3;1H\x1b[2Kthree\x1b[?25l${END}`,
 		);
 		assert.strictEqual(
 			presenter.present(bufferWithLines(10, ["one", "", "three"]), {
 				...options,
 				rewriteRows: true,
-				rawLines,
-				rawLinesLast: true,
+				images,
+				imagesLast: true,
 			}),
-			`${BEGIN}\x1b[1;1H\x1b[2Kone\x1b[2;1H\x1b[2K\x1b[3;1H\x1b[2Kthree\x1b[2;1H${image}\x1b[?25l${END}`,
+			`${BEGIN}\x1b[1;1H\x1b[2Kone\x1b[2;1H\x1b[2K\x1b[3;1H\x1b[2Kthree\x1b[2;5H${image}\x1b[?25l${END}`,
 		);
 		assert.strictEqual(
-			presenter.present(bufferWithLines(10, ["one", "", "3"]), { ...options, rawLines }),
+			presenter.present(bufferWithLines(10, ["one", "", "3"]), { ...options, images }),
 			`${BEGIN}\x1b[3;1H\x1b[2K3\x1b[?25l${END}`,
 		);
-	});
-
-	it("writes the rows after a raw line, in its frame and the next, without the style it leaves on", async () => {
-		const options = { cursor: null, showHardwareCursor: false };
-		const rawLines = new Map([[1, "\x1b[1;31;44m\x1b]8;;https://x.example\x07raw"]]);
-		const before = bufferWithLines(10, ["one", "", "two"]);
-		const after = bufferWithLines(10, ["three", "", "two"]);
-		const presenter = new FramePresenter();
-		const terminal = createTerminal(10, 3);
-		terminal.write(presenter.present(before, { ...options, fullRedraw: true, rawLines }));
-		const rawLinesLast = { ...options, fullRedraw: false, rewriteRows: true, rawLines, rawLinesLast: true };
-		terminal.write(presenter.present(before, rawLinesLast));
-		terminal.write(presenter.present(after, { ...options, fullRedraw: false }));
-		const reference = createTerminal(10, 3);
-		reference.write(new FramePresenter().present(after, { ...options, fullRedraw: true }));
-		await Promise.all([terminal.flush(), reference.flush()]);
-
-		const rowsBesideRaw = (side: VirtualTerminal) => screenCells(side, 10, 3).filter((_, y) => y !== 1);
-		assert.deepStrictEqual(rowsBesideRaw(terminal), rowsBesideRaw(reference));
 	});
 });

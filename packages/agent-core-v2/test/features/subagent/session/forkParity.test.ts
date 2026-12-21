@@ -41,6 +41,7 @@ import { ISessionNotify } from '#/features/notify/sessionNotify';
 import { ISessionBtwService } from '#/features/btw/btw';
 import { TOWER_WORKER_PROFILE } from '#/features/tower/tower';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
+import { waitForPrompt } from '../../../agent/loop/stubs';
 const SUBAGENT_BACKGROUND_TASK_NOTICE =
   'You are running as a subagent: ending your turn is your final hand-off to the parent agent, and completion notifications that arrive after it reach no one. Do not end your turn while a background task whose result you need is still running. Keep waiting for it with WaitFor, calling it again after a timeout if needed, or run the command in the foreground with a suitable timeout instead. Still use the waiting time for other useful work on your task when you can.';
 import { wrapSystemReminder } from '#/features/reminder/systemReminder';
@@ -190,7 +191,7 @@ describe('subagent task reminders and btw request parity', () => {
       content: [{ type: 'text', text }],
       attributes: { origin: { kind: 'user' } },
     });
-    expect((await loop.waitPrompt(id, 'settled')).state).toBe('completed');
+    expect((await waitForPrompt(loop, id, 'settled')).state).toBe('completed');
   }
 
   function contributedToolNames(): string[] {
@@ -441,7 +442,7 @@ describe('subagent task reminders and btw request parity', () => {
 
           model.lane('subagent').script(say('child'));
           const prompt = childLoop.submit({ role: 'user', content: [{ type: 'text', text: 'side question' }] });
-          expect((await childLoop.waitPrompt(prompt.id, 'settled')).state).toBe('completed');
+          expect((await waitForPrompt(childLoop, prompt.id, 'settled')).state).toBe('completed');
 
           model.script(say('first'));
           await agent.rpc.prompt({ input: [{ type: 'text', text: 'start' }] });
@@ -527,7 +528,7 @@ describe('subagent task reminders and btw request parity', () => {
       content: [{ type: 'text', text: 'investigate the parser loop in the background' }],
       attributes: { origin: { kind: 'user' } },
     });
-    expect((await loop.waitPrompt(id, 'settled')).state).toBe('completed');
+    expect((await waitForPrompt(loop, id, 'settled')).state).toBe('completed');
     await loop.settled();
 
     expect(model().requests('main')).toHaveLength(3);
@@ -570,7 +571,7 @@ describe('subagent task reminders and btw request parity', () => {
     await model().hold('child-finding').reached();
     await childWroteFinding;
     loop.cancel(undefined, userCancellationReason());
-    expect((await loop.waitPrompt(id, 'settled')).state).toBe('cancelled');
+    expect((await waitForPrompt(loop, id, 'settled')).state).toBe('cancelled');
 
     expect(model().requests('main')).toHaveLength(1);
     expect(model().requests('subagent')).toHaveLength(1);
@@ -607,7 +608,7 @@ describe('btw inherited tool results', () => {
         const childLoop = agent.get(IAgentLifecycleService).handleOf(childId)!.accessor.get(IAgentLoopService);
         model.lane('subagent').script(say('child'));
         const prompt = childLoop.submit({ role: 'user', content: [{ type: 'text', text: 'side question' }] });
-        expect((await childLoop.waitPrompt(prompt.id, 'completed')).state).toBe('completed');
+        expect((await waitForPrompt(childLoop, prompt.id, 'completed')).state).toBe('completed');
 
         const sentByMain = sentToolMessages(model.requests('main').at(-1)!);
         expect(sentByMain).toHaveLength(shapes.length);

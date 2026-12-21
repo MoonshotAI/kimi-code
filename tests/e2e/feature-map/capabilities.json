@@ -157,7 +157,7 @@
     {"id": "cli-print", "name": "kimi -p 无界面", "stage": "cli", "features": ["C23"]},
     {"id": "cli-provider", "name": "命令行管服务商", "stage": "cli", "features": ["C27", "C28", "C29", "C30", "C31", "C32", "C33"]},
     {"id": "cli-session", "name": "命令行列会话", "stage": "cli", "features": ["C34", "C35"]},
-    {"id": "cli-doctor", "name": "kimi doctor", "stage": "cli", "features": ["C36", "C37", "C38"]},
+    {"id": "cli-doctor", "name": "kimi doctor", "stage": "cli", "features": ["C36", "C37", "C38", "C46"]},
     {"id": "cli-agent", "name": "自定义 agent", "stage": "cli", "features": ["C19", "G09"]},
     {"id": "cli-env", "name": "执行环境", "stage": "cli", "features": ["C21", "G07"]},
     {"id": "cli-vis", "name": "kimi vis", "stage": "cli", "features": ["C08"]},

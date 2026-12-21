@@ -173,7 +173,9 @@ onUnmounted(() => {
 });
 
 const emojiSplit = computed(() => splitSessionEmoji(props.session.title));
+const untitled = computed(() => props.session.title.trim().length === 0);
 const displayText = computed(() => {
+  if (untitled.value) return t('sidebar.untitledSession');
   const e = emojiSplit.value.emoji;
   return e ? props.session.title.slice(e.length) : props.session.title;
 });
@@ -561,7 +563,7 @@ function openPullRequest(): void {
                 </IconButton>
               </Tooltip>
             </div>
-            <span v-else ref="titleRef" class="t" @dblclick.stop="startRename"><span ref="titleInnerRef" class="t-inner"><button
+            <span v-else ref="titleRef" class="t" :class="{ untitled }" @dblclick.stop="startRename"><span ref="titleInnerRef" class="t-inner"><button
               v-if="emojiSplit.emoji"
               type="button"
               class="emoji"
@@ -834,6 +836,9 @@ function openPullRequest(): void {
 }
 .se.env-invalid .t {
   color: var(--color-text-faint);
+}
+.t.untitled {
+  color: var(--color-text-muted);
 }
 .act .wt {
   color: var(--color-text-faint);

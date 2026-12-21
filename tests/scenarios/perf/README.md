@@ -1,5 +1,7 @@
 # 性能套件
 
+从输入到界面反馈、流式呈现、停止后继续、资源恢复和跨版本等量比较见[交互性能回归](../../../apps/desktop/tests/perf/interaction/README.md)。这里保留原有六项计时及阈值。
+
 这里量的是产品自己的开销：假模型立刻回复，所以耗时只来自产品从收到输入到发出请求、从启动到可用、打开会话这几段，不含服务商那一段。
 
 套件只在 E2E 工作流的 `Performance (optional)` 作业里跑，也就是每晚定时运行和手动运行，PR 上不跑：墙钟耗时随机器波动，不能决定 PR 能不能合。PR 上照常做类型检查和 lint；长会话的驱动 `runTurns` 由 [`long-session.test.ts`](../long-session.test.ts) 在 PR 上用三轮会话检查。
