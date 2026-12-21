@@ -5,6 +5,7 @@ import {
   McpError,
   ToolListChangedNotificationSchema,
 } from '@modelcontextprotocol/sdk/types.js';
+import { $ZodError } from 'zod/v4/core';
 
 import type { MCPClient, MCPToolDefinition, MCPToolResult } from './types';
 
@@ -68,15 +69,15 @@ export function isMcpConnectionClosedError(error: unknown): boolean {
 }
 
 export function isMcpTransportFailure(error: unknown): boolean {
-  if (!(error instanceof Error)) return false;
+  if (!(error instanceof Error) || error instanceof McpToolOutcomeUnknownError) return false;
   if (isMcpConnectionClosedError(error)) return true;
-  return !(error instanceof McpError);
+  return !(error instanceof McpError) && !isMcpMalformedResultError(error);
 }
 
 export const MCP_LIVENESS_PROBE_TIMEOUT_MS = 5_000;
 
 export function isMcpMalformedResultError(error: unknown): boolean {
-  return error instanceof Error && error.name === 'ZodError';
+  return error instanceof $ZodError;
 }
 
 export async function probeMcpLiveness(client: MCPClient, signal: AbortSignal): Promise<boolean> {
@@ -118,6 +119,13 @@ export function toMcpToolDefinition(tool: SdkListedTool): MCPToolDefinition {
     description: tool.description ?? '',
     inputSchema: tool.inputSchema,
   };
+}
+
+export class McpToolOutcomeUnknownError extends Error {
+  constructor(cause: Error) {
+    super(cause.message, { cause });
+    this.name = 'McpToolOutcomeUnknownError';
+  }
 }
 
 export function toMcpToolResult(result: unknown): MCPToolResult {

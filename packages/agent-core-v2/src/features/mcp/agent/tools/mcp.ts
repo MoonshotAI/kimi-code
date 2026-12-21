@@ -14,8 +14,8 @@ import { qualifyMcpToolName } from '#/mcpCore/tool-naming';
 import type { MCPClient, MCPToolResult } from '#/mcpCore/types';
 import {
   isMcpConnectionClosedError,
-  isMcpMalformedResultError,
   isMcpTransportFailure,
+  McpToolOutcomeUnknownError,
   probeMcpLiveness,
 } from '#/mcpCore/client-shared';
 
@@ -59,17 +59,18 @@ export function createMcpTool(
       }
       let result;
       try {
-        result = await callTool(client, args, signal);
+        result = await callWithReconnect(client, args, ctx, options, callTool, qualifiedName);
       } catch (error) {
-        await throwIfUnauthorized(options, qualifiedName, error, client);
-        result = await retryAfterReconnect(
-          error,
-          client,
-          args,
-          ctx,
-          options,
-          callTool,
-          qualifiedName,
+        if (!(error instanceof McpToolOutcomeUnknownError)) throw error;
+        signal.throwIfAborted();
+        if (options.reconnect && isMcpConnectionClosedError(error.cause)) {
+          // Restore the connection for future calls without masking the lost reply.
+          await options.reconnect(signal).catch(() => undefined);
+          signal.throwIfAborted();
+        }
+        return failedToolReturn(
+          'No result was received for this MCP call. The outcome is unknown. ' +
+            'The tool may already have run. Retrying could duplicate its effects.',
         );
       }
       return mcpResultToToolReturn(ctx, result, qualifiedName, {
@@ -88,7 +89,8 @@ async function throwIfUnauthorized(
   error: unknown,
   client: MCPClient,
 ): Promise<void> {
-  if ((await options.onUnauthorized?.(error, client)) !== true) return;
+  const cause = error instanceof McpToolOutcomeUnknownError ? error.cause : error;
+  if ((await options.onUnauthorized?.(cause, client)) !== true) return;
   const serverName = options.serverName ?? qualifiedName;
   throw new Error2(
     ErrorCodes.MCP_OAUTH_FAILED,
@@ -99,8 +101,7 @@ async function throwIfUnauthorized(
   );
 }
 
-async function retryAfterReconnect(
-  error: unknown,
+async function callWithReconnect(
   client: MCPClient,
   args: unknown,
   context: {
@@ -114,15 +115,16 @@ async function retryAfterReconnect(
 ): Promise<MCPToolResult> {
   const reconnect = options.reconnect;
   const isUnrecoverable = (e: unknown): boolean =>
-    context.signal.aborted ||
-    isAbortError(e) ||
-    !isMcpTransportFailure(e) ||
-    isMcpMalformedResultError(e);
-  if (reconnect === undefined || isUnrecoverable(error)) {
-    throw error;
+    context.signal.aborted || isAbortError(e) || !isMcpTransportFailure(e);
+  let failure: unknown;
+  try {
+    return await callTool(client, args, context.signal);
+  } catch (error) {
+    await throwIfUnauthorized(options, qualifiedName, error, client);
+    if (reconnect === undefined || isUnrecoverable(error)) throw error;
+    failure = error;
   }
 
-  let failure = error;
   if (!isMcpConnectionClosedError(failure)) {
     const alive = await probeMcpLiveness(client, context.signal);
     context.signal.throwIfAborted();

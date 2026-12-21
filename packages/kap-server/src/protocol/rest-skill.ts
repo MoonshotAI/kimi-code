@@ -30,6 +30,7 @@ export const activateSkillResultSchema = z.object({
   activated: z.literal(true),
   skill_name: z.string().min(1),
   held: z.literal(true).optional(),
+  prompt_id: z.string().min(1).optional(),
 });
 export type ActivateSkillResult = z.infer<typeof activateSkillResultSchema>;
 

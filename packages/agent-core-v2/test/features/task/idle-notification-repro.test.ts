@@ -11,7 +11,7 @@ import { IAgentTaskService, type AgentTaskInfo } from '#/features/task/agent/tas
 import { IAgentTaskOutputService } from '#/features/task/agent/taskOutput';
 import { runAgentTurn } from '#/features/subagent/session/runAgentTurn';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { lastUserMessage, onCoreTurnLifecycle, type CoreTurnStart } from '#/agent/loop/coreLoopEvent';
+import { onCoreTurnLifecycle, type CoreTurnStart } from '#/agent/loop/coreLoopEvent';
 import {
   subscribeLegacyTurnEvents,
   type ProjectedTurnEvent,
@@ -19,7 +19,6 @@ import {
 import { IEventBus } from '#/app/event/eventBus';
 import {
   ISessionSubagentService,
-  type AgentRunHandle,
 } from '#/features/subagent/session/subagent';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
@@ -51,7 +50,6 @@ function mockSubagentRuns(
     if (completion === undefined) throw new Error(`Unexpected subagent prompt: ${prompt}`);
     return {
       agentId: agent.agentId,
-      turn: {} as AgentRunHandle['turn'],
       completion: completion.then(({ result }) => ({ summary: result })),
       partialOutput: () => '',
     };
@@ -124,7 +122,6 @@ describe('task notification → main agent (real Agent instance)', () => {
             turnStarted.push(started);
           },
         },
-        { fallbackMessage: () => lastUserMessage(loop.rawHistory()) },
       );
       const promptSubscription = subscribeLegacyTurnEvents(ctx.get(IEventBus), {
         agentId: 'main',
@@ -397,7 +394,6 @@ describe('task notification → main agent (real Agent instance)', () => {
             launches.push(started);
           },
         },
-        { fallbackMessage: () => lastUserMessage(loop.rawHistory()) },
       );
 
       await restoreTaskHistory(ctx, previousTasks);

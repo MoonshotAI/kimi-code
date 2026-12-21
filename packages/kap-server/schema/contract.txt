@@ -366,6 +366,7 @@ GET /api/v1/meta response 200.data.capabilities.file_upload: enum true
 GET /api/v1/meta response 200.data.capabilities.fs_query: enum true
 GET /api/v1/meta response 200.data.capabilities.interactions_list: enum true
 GET /api/v1/meta response 200.data.capabilities.mcp: enum true
+GET /api/v1/meta response 200.data.capabilities.prompt_submit_ack: enum true
 GET /api/v1/meta response 200.data.capabilities.session_continue: enum true
 GET /api/v1/meta response 200.data.capabilities.session_wait: enum true
 GET /api/v1/meta response 200.data.capabilities.tasks: enum true
@@ -1083,6 +1084,8 @@ GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.d
 GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns[].kind: enum "agent"|"system"
 GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns[].ordinal: integer minimum=0 maximum=9007199254740991
 GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns[].outcome: enum "completed"|"failed"|"interrupted" optional
+GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns[].prompt_ids: array optional
+GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns[].prompt_ids[]: string minLength=1
 GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns[].retry.attempt: integer maximum=9007199254740991 exclusiveMinimum=true
 GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns[].retry.delay_ms: number minimum=0
 GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns[].retry.error.message: string
@@ -3237,6 +3240,7 @@ POST /api/v1/sessions/{session_id}/prompts response 200<code=40930>: shape 9d703
 POST /api/v1/sessions/{session_id}/prompts response 200<code=40931>: shape 212b52bd
 POST /api/v1/sessions/{session_id}/prompts response 200<code=40932>: shape e9b3b59d
 POST /api/v1/sessions/{session_id}/prompts response 200<code=40943>: shape 43377fc6
+POST /api/v1/sessions/{session_id}/prompts response 200<code=41307>: shape 85fd33f3
 POST /api/v1/sessions/{session_id}/prompts/{tail} param path:session_id: string
 POST /api/v1/sessions/{session_id}/prompts/{tail} param path:tail: string
 POST /api/v1/sessions/{session_id}/prompts/{tail} response 200: oneOf
@@ -3320,6 +3324,7 @@ POST /api/v1/sessions/{session_id}/skills/{tail} response 200: oneOf
 POST /api/v1/sessions/{session_id}/skills/{tail} response 200<code=0>.code: enum 0
 POST /api/v1/sessions/{session_id}/skills/{tail} response 200<code=0>.data.activated: enum true
 POST /api/v1/sessions/{session_id}/skills/{tail} response 200<code=0>.data.held: enum true optional
+POST /api/v1/sessions/{session_id}/skills/{tail} response 200<code=0>.data.prompt_id: string minLength=1 optional
 POST /api/v1/sessions/{session_id}/skills/{tail} response 200<code=0>.data.skill_name: string minLength=1
 POST /api/v1/sessions/{session_id}/skills/{tail} response 200<code=0>.data: object closed
 POST /api/v1/sessions/{session_id}/skills/{tail} response 200<code=0>.details: any optional
@@ -3338,6 +3343,7 @@ POST /api/v1/sessions/{session_id}/skills/{tail} response 200<code=40930>: shape
 POST /api/v1/sessions/{session_id}/skills/{tail} response 200<code=40931>: shape 212b52bd
 POST /api/v1/sessions/{session_id}/skills/{tail} response 200<code=40932>: shape e9b3b59d
 POST /api/v1/sessions/{session_id}/skills/{tail} response 200<code=40943>: shape 43377fc6
+POST /api/v1/sessions/{session_id}/skills/{tail} response 200<code=41307>: shape 85fd33f3
 POST /api/v1/sessions/{session_id}/skills/{tail}: operation
 POST /api/v1/sessions/{session_id}/steer param path:session_id: string minLength=1
 POST /api/v1/sessions/{session_id}/steer request.agent_id: string minLength=1 optional
@@ -3387,6 +3393,7 @@ POST /api/v1/sessions/{session_id}/steer response 200<code=40927>: shape 73b4450
 POST /api/v1/sessions/{session_id}/steer response 200<code=40930>: shape 9d70335c
 POST /api/v1/sessions/{session_id}/steer response 200<code=40931>: shape 212b52bd
 POST /api/v1/sessions/{session_id}/steer response 200<code=40932>: shape e9b3b59d
+POST /api/v1/sessions/{session_id}/steer response 200<code=41307>: shape 85fd33f3
 POST /api/v1/sessions/{session_id}/steer: operation
 POST /api/v1/sessions/{session_id}/title/generate param path:session_id: string minLength=1
 POST /api/v1/sessions/{session_id}/title/generate request.force: boolean optional
@@ -4541,7 +4548,8 @@ PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} request.thinking: string m
 PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} request: object
 PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200: oneOf
 PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=0>.code: enum 0
-PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=0>.data.accepted_as: enum "queue"|"steer"|"turn"
+PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=0>.data.aborted: enum true optional
+PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=0>.data.accepted_as: enum "queue"|"steer"|"turn" optional
 PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=0>.data.content: array
 PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=0>.data.content[]: oneOf
 PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=0>.data.content[]<file>: shape 89bafe20
@@ -4557,8 +4565,8 @@ PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=0>.data.
 PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=0>.data.metadata: object optional
 PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=0>.data.metadata{*}: any optional
 PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=0>.data.prompt_id: string minLength=1
-PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=0>.data.status: enum "blocked"|"failed"|"queued"|"running"
-PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=0>.data.turn_id: string optional
+PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=0>.data.status: enum "queued" optional
+PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=0>.data.submitted: boolean
 PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=0>.data.user_message_id: string minLength=1
 PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=0>.data: object closed
 PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=0>.details: any optional
@@ -4578,6 +4586,7 @@ PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=40930>: 
 PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=40931>: shape 212b52bd
 PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=40932>: shape e9b3b59d
 PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=40943>: shape 43377fc6
+PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=41307>: shape 85fd33f3
 PUT /api/v1/sessions/{session_id}/prompts/{prompt_id}: operation
 ws client message pong.type: const "pong"
 ws client message pong: object
@@ -5350,6 +5359,8 @@ ws server message turn.turn.error: shape d4191810 optional
 ws server message turn.turn.kind: enum "agent"|"system"
 ws server message turn.turn.ordinal: integer minimum=0 maximum=9007199254740991
 ws server message turn.turn.outcome: enum "completed"|"failed"|"interrupted" optional
+ws server message turn.turn.prompt_ids: array optional
+ws server message turn.turn.prompt_ids[]: string minLength=1
 ws server message turn.turn.retry: shape 7e1778b7 optional
 ws server message turn.turn.started_at: string
 ws server message turn.turn.status: enum "ended"|"running"
@@ -5544,6 +5555,8 @@ ws server message turns.turns[].items[]<user_message>: object
 ws server message turns.turns[].kind: enum "agent"|"system"
 ws server message turns.turns[].ordinal: integer minimum=0 maximum=9007199254740991
 ws server message turns.turns[].outcome: enum "completed"|"failed"|"interrupted" optional
+ws server message turns.turns[].prompt_ids: array optional
+ws server message turns.turns[].prompt_ids[]: string minLength=1
 ws server message turns.turns[].retry: shape 7e1778b7 optional
 ws server message turns.turns[].started_at: string
 ws server message turns.turns[].status: enum "ended"|"running"
@@ -5862,6 +5875,11 @@ shape 84d07548.ref.kind: enum "branch"|"sha"|"tag"
 shape 84d07548.ref.value: string
 shape 84d07548.ref: object closed
 shape 84d07548.repo: string
+shape 85fd33f3.code: enum 41307
+shape 85fd33f3.data: enum null nullable
+shape 85fd33f3.details: any optional
+shape 85fd33f3.msg: string
+shape 85fd33f3.request_id: string
 shape 87f50821.input_cache_creation: number minimum=0
 shape 87f50821.input_cache_read: number minimum=0
 shape 87f50821.input_other: number minimum=0

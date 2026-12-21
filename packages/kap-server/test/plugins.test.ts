@@ -1369,7 +1369,8 @@ describe('server-v2 /api/v1 plugins', () => {
       getAccessToken: async () => 'managed-token',
     });
     const currentFetch = globalThis.fetch;
-    const catalogRedirect = 'https://cdn.example.test/catalog.json';
+    const catalogRedirect = cdn.baseUrl + '/plugins/marketplace';
+    cdn.pluginMarketplace(catalog);
     const artifactRedirect = 'https://cdn.example.test/demo.zip';
     const redirectedRequests: Array<{ url: string; headers: Headers }> = [];
     vi.stubGlobal(
@@ -1381,7 +1382,7 @@ describe('server-v2 /api/v1 plugins', () => {
         }
         if (url === catalogRedirect) {
           redirectedRequests.push({ url, headers: new Headers(init?.headers) });
-          return new Response(JSON.stringify(catalog), { status: 200 });
+          return cdn.fetch(input, init);
         }
         if (url === archive.url) {
           return new Response(null, { status: 302, headers: { location: artifactRedirect } });

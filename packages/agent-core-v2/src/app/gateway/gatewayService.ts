@@ -7,7 +7,7 @@ import { ILogService } from '#/_base/log/log';
 import { ISessionManager } from '#/app/sessionManager/sessionManager';
 import { IAgentLoopService } from '#/agent/loop/loop';
 
-import { IRestGateway, IWSGateway } from './gateway';
+import { IRestGateway, IWSGateway, type PromptSubmissionAck } from './gateway';
 
 export class RestGateway implements IRestGateway {
   declare readonly _serviceBrand: undefined;
@@ -42,17 +42,14 @@ export class RestGateway implements IRestGateway {
     sessionId: string,
     agentId: string,
     input: string,
-  ): Promise<{ readonly turn_id: number } | undefined> {
+  ): Promise<PromptSubmissionAck> {
     const loop = this.agent(sessionId, agentId).accessor.get(IAgentLoopService);
-    const { id } = loop.submit({
+    const { id, acceptedAs } = loop.submit({
       role: 'user',
       content: [{ type: 'text', text: input }],
       attributes: { origin: { kind: 'user' } },
     });
-    const turn = await loop.waitPrompt(id, 'launched');
-    if (turn === undefined) return undefined;
-    await turn.ready.catch(() => undefined);
-    return turn.id === undefined ? undefined : { turn_id: turn.id };
+    return { promptId: id, submitted: true, acceptedAs, steered: acceptedAs === 'steer' };
   }
   cancel(sessionId: string, agentId: string, reason?: string): Promise<void> {
     this.agent(sessionId, agentId).accessor.get(IAgentLoopService).cancel(undefined, reason);

@@ -19,8 +19,6 @@ import { IAgentGoalService } from '#/features/goal/goalService';
 import { TowerStore } from '#/features/tower/protocol/index';
 import { IAgentTowerService, TOWER_FLAG_ID } from '#/features/tower/tower';
 import { _setTowerFeatureAssembledForTests } from '#/features/tower/towerFeature';
-import { HostEnvironmentService } from '#/os/backends/node-local/hostEnvironmentService';
-import { IHostEnvironment } from '#/os/interface/hostEnvironment';
 import type { IHostProcess, IHostProcessService } from '#/os/interface/hostProcess';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
@@ -30,11 +28,13 @@ import {
   appService,
   createTestAgent,
   execEnvServices,
+  realHostServices,
   type AgentTestContext,
   type TestAgentInput,
 } from '../../harness/agent';
 import { testkitAgentFixtures, type TestkitAgentFixtures } from '../../harness/testkit';
 import { createFakeProcessRunner } from '../../tools/fixtures/fake-exec';
+import { waitForPrompt } from '../../agent/loop/stubs';
 
 interface ConflictFixtures extends TestkitAgentFixtures {
   agent: AgentTestContext & { readonly workDir: string; readonly spawned: readonly string[] };
@@ -75,10 +75,8 @@ function conflictFixtures(options: { readonly tower?: boolean } = {}) {
     agent: async ({ model }: ModelFixtures, use: (agent: ConflictFixtures['agent']) => Promise<void>) => {
       const workDir = mkdtempSync(join(tmpdir(), 'tool-runtime-conflicts-'));
       const spawned: string[] = [];
-      const host = new HostEnvironmentService();
-      await host.ready;
       const overrides: TestAgentInput[] = [
-        appService(IHostEnvironment, host),
+        await realHostServices(),
         execEnvServices({ processRunner: recordingShellRunner(spawned) }),
       ];
       if (options.tower) {
@@ -230,7 +228,7 @@ describe('btw read-only veto x ! shell-command approval and writes', () => {
       role: 'user',
       content: [{ type: 'text', text: 'answer a side question by writing a file' }],
     });
-    expect((await btwLoop.waitPrompt(prompt.id, 'settled')).state).toBe('completed');
+    expect((await waitForPrompt(btwLoop, prompt.id, 'settled')).state).toBe('completed');
     expect(existsSync(target)).toBe(false);
     expect(toolTextsAt(model, 1, 'subagent').some((text) => text.includes(TOOL_CALL_DISABLED_MESSAGE))).toBe(true);
   });

@@ -6,8 +6,14 @@
 
 - **账本**：testkit 的假模型给每个会话记一本账，默认对所有场景都开着。每个主请求和压缩请求都必须延续上一个主请求；有意的断点在触发它的请求之前用 `model.expectCacheBreak(原因, { at, keepsBefore })` 声明，`at` 说明断在哪一段（例如 `history`、模型设置），`keepsBefore` 写明哪条历史消息之前必须原样保留（撤销场景写被撤回的提示词）。声明只解释它之后到达的请求。主请求必须带缓存键，收尾时还查每个会话只用了一个缓存键。
 - **清单**：[`catalog.yaml`](catalog.yaml) 的 `entries` 列出所有会改变请求的用户操作，每项写明承诺保持（`keeps`）还是有意断开（`breaks`，带断点位置和原因），以及哪些测试覆盖它、没覆盖的缺什么。`sources` 是从产品代码这一侧登记的来源：注册到请求管线上的解析器和恢复、重建历史的调用点、wire 记录类型、配置段、各个面的斜杠命令。能改请求的写 `affects: request`，并列出对应的条目或写明缺口；改不了请求的写 `affects: nothing` 和理由。清单是这个目录的权威说明，本 README 不重复它的内容。
-- **检查**：`scripts/checks/e2e-cache-catalog.mjs` 保证每项都有测试或写明的缺口，每个场景都登记了；承诺保持的场景不能声明断点，承诺断开的场景要用清单里的原因声明。它还从产品代码和两份清单文件（`wire-manifest.d.ts`、`config-manifest.toml`）里找出全部来源，和 `sources` 对照：代码里多出没登记的来源、登记了代码里已经没有的来源，都会报错。产品新加一个能改请求的东西时，lint 会要求先想清楚它属于哪个条目、有没有测试。
+- **检查**：`scripts/checks/e2e-cache-catalog.mjs` 保证每项都有测试或写明的缺口，每个场景都登记了；承诺保持的场景不能声明断点，承诺断开的场景要在同一次 `expectCacheBreak` 调用里声明清单的原因和位置。它还从产品代码和两份清单文件（`wire-manifest.d.ts`、`config-manifest.toml`）里找出全部来源，和 `sources` 对照：代码里多出没登记的来源、登记了代码里已经没有的来源，都会报错。产品新加一个能改请求的东西时，lint 会要求先想清楚它属于哪个条目、有没有测试。
 - **先证明操作生效**：缓存场景先确认操作真的发生了（用户看得到的效果，或者模型收到的内容），再断言前后请求的延续关系。否则操作没生效时，账本比较的是两次一样的请求，永远是绿的。
+
+## 如何登记有意断开的请求
+
+- 在 `break.reason` 写明原因，在 `break.at` 标出 `header` 或 `history`。原因用字符串字面量或同一文件中的字符串常量，位置在调用的选项对象里直接写出。
+- 缓存专项目录里的显式场景各自声明断点。只有下层测试时，至少列出一个实际声明断点的 `engine` 或 `kap` 用例，`case` 写完整标题，参数化标题写首个插值前的固定部分。可同时登记验证其他结果的辅助用例。
+- lint 静态检查声明，不能证明运行时一定经过该调用。测试还要核对操作确实生效、允许改变的部分和仍须保留的内容。比如新增工具时，检查旧工具定义与顺序、对话历史和本轮提问。
 
 ## 改动须知
 
@@ -48,6 +54,7 @@
 | `retry-after-a-finished-turn-keeps-the-prefix` | D6 | 回合结束后模型服务失败一次、产品重试，前缀不变 | #5526 |
 | `subagent-requests-extend-each-other` | D7 | 子 agent 的每一步延续它自己的上一次请求，主 agent 前后也延续 | #5553 |
 | `side-question-keeps-the-prefix` | D9 | `/btw` 问个旁支问题再回来，主对话前缀不变，旁支请求复用这个前缀 | #5578 |
+| `agents-md-written-mid-session-keeps-the-prefix` | E1 | 关闭监听后新增项目 `AGENTS.md`，重启后的首次请求提醒模型一次，后续不重复，四轮仍延续原前缀 | #6616（补 #5573 的恢复检查） |
 | `files-changed-outside-the-product-keep-the-prefix` | E2 | 两个回合之间用户在产品外改、加文件，前缀不变 | #5526 |
 | `git-branch-switch-keeps-the-prefix` | E3 | 两个回合之间在终端里切 git 分支，前缀不变 | #5578 |
 | `trusting-a-new-folder-keeps-the-prefix` | E4 | 信任新文件夹后，多个回合和重启都在一个前缀上（TUI、Desktop、Web） | #5526 |

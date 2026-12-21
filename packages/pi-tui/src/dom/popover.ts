@@ -9,13 +9,14 @@ import {
 	invalidateLayout,
 	layoutSymbol,
 	type Rect,
+	rendered,
 	rootOf,
 	ScrollView,
 	type TopLayerHooks,
 	topLayerOf,
 } from "./element.ts";
 import { type ElementEventMap, type ListenerOptions, type TuiCancelEvent, TuiEvent } from "./events.ts";
-import { clearLayout, intersect, intrinsicWidth, naturalHeight } from "./layout.ts";
+import { clearLayout, intersect, intrinsicWidth, limitSize, naturalHeight } from "./layout.ts";
 
 /** Something a popover can be placed against that is not an element, such as a range of text or a point. */
 export interface VirtualAnchor {
@@ -189,12 +190,12 @@ export class Popover extends Box {
 				: anchor && this.matchesAnchorWidth
 					? anchor.width
 					: intrinsicWidth(this, columns));
-		const width = Math.min(columns, clamp(asked, style.minWidth, style.maxWidth));
+		const width = Math.min(columns, limitSize(asked, style.minWidth, style.maxWidth));
 		if (width <= 0) return undefined;
 		const stretchY = anchor === undefined && style.top !== undefined && style.bottom !== undefined;
 		const height = Math.min(
 			rows,
-			clamp(
+			limitSize(
 				style.height ?? (stretchY ? rows - (style.top ?? 0) - (style.bottom ?? 0) : naturalHeight(this, width)),
 				style.minHeight,
 				style.maxHeight,
@@ -216,10 +217,6 @@ export class Popover extends Box {
 		};
 		return placeAtAnchor(this.currentPlacement, anchor, { width, height }, least, style, columns, rows);
 	}
-}
-
-function clamp(size: number, min: number | undefined, max: number | undefined): number {
-	return Math.max(min ?? 0, Math.min(max ?? Number.MAX_SAFE_INTEGER, size));
 }
 
 /** Where a box `size` cells long starts on an axis `length` cells long, from the insets at its two ends. */
@@ -390,12 +387,3 @@ function anchorRect(anchor: Element | VirtualAnchor): Rect | undefined {
 	return rect;
 }
 
-/** Whether the element and its ancestors are shown: in a document, none of them hidden or in a closed popover. */
-function rendered(element: Element): boolean {
-	let top = element;
-	for (let current: Element | null = element; current; current = current.parent) {
-		if (current.hidden || (current !== element && current instanceof Popover && !current.open)) return false;
-		top = current;
-	}
-	return top[layoutSymbol].extras?.host !== undefined;
-}

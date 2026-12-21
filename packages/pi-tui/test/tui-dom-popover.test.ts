@@ -2,6 +2,7 @@ import assert from "node:assert";
 import { after, before, describe, it } from "node:test";
 import { VStack } from "../src/components/v-stack.ts";
 import { DOM_ELEMENT, type DomComponent } from "../src/dom/ansi-component-element.ts";
+import { Dialog } from "../src/dom/dialog.ts";
 import { Box, ScrollView } from "../src/dom/element.ts";
 import { Popover } from "../src/dom/popover.ts";
 import { TextBlock } from "../src/dom/text.ts";
@@ -26,6 +27,20 @@ class Lines implements Component {
 	handleMouse(event: TuiMouseEvent): TuiMouseEventResult {
 		this.mouse.push(`${event.type} ${event.x},${event.y}`);
 		return { handled: true };
+	}
+}
+
+class Keys implements Component {
+	readonly keys: string[] = [];
+
+	render(): readonly string[] {
+		return ["keys"];
+	}
+
+	invalidate(): void {}
+
+	handleInput(data: string): void {
+		this.keys.push(data);
 	}
 }
 
@@ -95,6 +110,62 @@ describe("TuiDomScreen top layer", () => {
 		popover.show();
 		assert.deepStrictEqual(await tui.draw(), ["legacy 0", "legacy 1", "menu1234", "input"]);
 		assert.doesNotMatch(lastFrame(), /\x1b\[3;7H/);
+		tui.stop();
+	});
+
+	it("hides the cursor under a modal dialog and keeps every pointer event from the components", async () => {
+		const { tui, legacy } = await setUp();
+		const lastFrame = (): string => tui.writes.findLast((write) => write.includes("\x1b[?2026l")) ?? "";
+		const dialog = new Dialog();
+		dialog.append(new TextBlock("ok"));
+		tui.host.document.root.append(dialog);
+		dialog.showModal();
+		assert.deepStrictEqual(await tui.draw(), ["legacy 0", "legacok1", "legacy 2", "input"]);
+		assert.doesNotMatch(lastFrame(), /\x1b\[3;7H/);
+
+		press(tui, 6, 2);
+		release(tui, 6, 2);
+		tui.terminal.sendInput("\x1b[<65;7;3M");
+		assert.deepStrictEqual(legacy.mouse, []);
+		dialog.close();
+		await tui.draw();
+		assert.match(lastFrame(), /\x1b\[3;7H/);
+		tui.stop();
+	});
+
+	it("closes the modal dialogs before Ctrl+F opens the search, so Escape gives the keys to the component they gave them back to", async () => {
+		const tui = new TestTui(40, 12);
+		const input = new Keys();
+		const owner = new Keys();
+		tui.host.addChild(input);
+		tui.host.setFocus(input);
+		await tui.start();
+		const popover = new Popover();
+		popover.append(new TextBlock("menu"));
+		const dialog = new Dialog();
+		dialog.append(new TextBlock("ok"));
+		tui.document.root.append(popover, dialog);
+		popover.show();
+		dialog.showModal();
+		tui.host.setFocus(owner);
+		let focusedOnClose: Component | null = null;
+		dialog.addEventListener("close", () => {
+			focusedOnClose = tui.host.getFocusedComponent();
+			if (focusedOnClose === owner) tui.host.setFocus(input);
+		});
+		await tui.draw();
+
+		tui.terminal.sendInput("\x06");
+		assert.strictEqual(dialog.open, false);
+		assert.strictEqual(focusedOnClose, owner);
+		assert.strictEqual(popover.open, true);
+		assert.ok((await tui.draw()).some((row) => row.includes("Find in transcript")));
+		tui.terminal.sendInput("x");
+		tui.terminal.sendInput("\x1b");
+		tui.terminal.sendInput("a");
+		await tui.flush();
+		assert.deepStrictEqual(input.keys, ["a"]);
+		assert.deepStrictEqual(owner.keys, []);
 		tui.stop();
 	});
 
