@@ -53,7 +53,6 @@
     "apps/kimi-code/test/tui/components/messages/transcript-container.test.ts": 1,
     "apps/vis/web/test/renderers.test.ts": 1,
     "packages/agent-core-v2/test/_base/log/formatter.test.ts": 2,
-    "packages/agent-core-v2/test/tool/tool.test.ts": 2,
     "packages/app-client/test/session-observation-integration.test.ts": 1
   },
   "eslint/no-sequences": {
@@ -153,7 +152,6 @@
     "packages/agent-core-v2/test/session/agentLifecycle/agentLifecycle.test.ts": 2,
     "packages/agent-core-v2/test/session/workspaceContext/agentWorkspaceContext.test.ts": 1,
     "packages/agent-core-v2/test/state/eventDispatcher.test.ts": 1,
-    "packages/agent-core-v2/test/tool/tool.test.ts": 2,
     "packages/agent-core-v2/test/wire/resume.test.ts": 1,
     "packages/agent-core-v2/test/wire/store-event.test.ts": 1,
     "packages/agent-core-v2/test/wire/wire-compat.test.ts": 1,
@@ -1080,7 +1078,7 @@
     "packages/kap-server/test/sessions.test.ts": 1,
     "packages/migration-legacy/test/sessions/fixtures.snapshot.test.ts": 1,
     "packages/migration-legacy/test/sessions/migrate-one.test.ts": 1,
-    "packages/node-sdk/test/sdk-rpc-client-v2.test.ts": 7,
+    "packages/node-sdk/test/sdk-rpc-client-v2.test.ts": 6,
     "packages/tree-sitter-bash/test/fuzz.test.ts": 6,
     "packages/tree-sitter-bash/test/parse.test.ts": 7,
     "packages/tree-sitter-bash/test/parser-compound.test.ts": 10,

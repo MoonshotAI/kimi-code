@@ -48,7 +48,6 @@ import {
   IAgentLoopService,
   IAgentSkillService,
   IAgentToolActivationService,
-  IAgentToolRegistryService,
   INotifyUserTool,
   IAtomicDocumentStore,
   IConfigService,
@@ -3182,13 +3181,6 @@ key = "${titleOAuthRef.key}"
             .activeToolDescriptions()
             .some((tool) => tool.name === 'NotifyUser');
           expect(offered).toBe(enabled && panel);
-          if (profile === 'agent') {
-            const delegation = agent.accessor
-              .get(IAgentToolRegistryService)
-              .list()
-              .find((tool) => tool.name === 'Agent');
-            expect(delegation?.description.includes('NotifyUser')).toBe(enabled && panel);
-          }
           const prompt = agent.accessor.get(IAgentLoopService).getSystemPrompt();
           expect(prompt.includes('When `NotifyUser` is available')).toBe(enabled && panel);
           if (offered) {

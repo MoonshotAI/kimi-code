@@ -228,7 +228,7 @@ test('keeps the tool list when the subagent model pool changes between turns, an
   const [first, second, third] = model.requests('main');
   const liveAgent = liveToolDescription(agent, 'Agent');
   expect(liveAgent).toBeDefined();
-  expect(liveAgent).not.toBe(requestToolDescription(first!, 'Agent'));
+  expect(liveAgent).toBe(requestToolDescription(first!, 'Agent'));
   expect(second!.view.tools).toEqual(first!.view.tools);
   expect(third!.view.tools).toEqual(first!.view.tools);
   expect(textAddedSince(first!, second!)).toContain('provider/vision');

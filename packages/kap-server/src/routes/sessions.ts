@@ -1265,7 +1265,7 @@ async function reloadSessionAction(ctx: SessionActionCtx): Promise<void> {
   if (main !== undefined) {
     await main
       .accessor.get(IAgentChangeNotifierService)
-      .notifyAllChanges({ previousSubagentNames: reloadGuard?.previousSubagentNames });
+      .notifyAllChanges();
     main.accessor.get(IAgentLoopService).flushReminders();
   }
   const session = await toLiveWireSession(core, handle);
