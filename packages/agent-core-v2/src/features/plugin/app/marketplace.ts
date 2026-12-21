@@ -375,13 +375,11 @@ function deriveVersionFromGithubSource(source: string): string | undefined {
   const hashIndex = source.indexOf('#');
   if (hashIndex !== -1) {
     const hash = source.slice(hashIndex + 1);
-    if (!hash.startsWith('subdir=')) {
-      const colonIndex = hash.indexOf(':');
-      const rawRef = colonIndex === -1 ? hash : hash.slice(0, colonIndex);
-      if (rawRef.length > 0) {
-        const candidate = decodeSegmentSafe(rawRef).replace(/^v/i, '');
-        if (valid(candidate) !== null) return candidate;
-      }
+    const colonIndex = hash.indexOf(':');
+    const rawRef = colonIndex === -1 ? hash : hash.slice(0, colonIndex);
+    if (rawRef.length > 0) {
+      const candidate = decodeSegmentSafe(rawRef).replace(/^v/i, '');
+      if (valid(candidate) !== null) return candidate;
     }
   }
   let url: URL;
@@ -405,8 +403,7 @@ function deriveVersionFromGithubSource(source: string): string | undefined {
   const ref =
     kind === 'releases' && a === 'tag' ? b : kind === 'tree' || kind === 'commit' ? a : undefined;
   if (ref === undefined) return undefined;
-  const decoded = decodeSegmentSafe(ref);
-  const candidate = decoded.replace(/^v/i, '');
+  const candidate = decodeSegmentSafe(ref).replace(/^v/i, '');
   return valid(candidate) !== null ? candidate : undefined;
 }
 
@@ -527,18 +524,15 @@ function resolveEntrySource(source: string, location: MarketplaceLocation): stri
   if (isRemoteOrGitPluginSource(trimmed)) {
     return trimmed;
   }
-  const hashIndex = trimmed.indexOf('#');
-  const pathPart = hashIndex === -1 ? trimmed : trimmed.slice(0, hashIndex);
-  const hashSuffix = hashIndex === -1 ? '' : trimmed.slice(hashIndex);
-  if (pathPart.startsWith('file://')) return `${fileURLToPath(pathPart)}${hashSuffix}`;
-  if (pathPart === '~' || pathPart.startsWith('~/')) {
-    return `${resolveLocalPath(pathPart, '')}${hashSuffix}`;
+  if (trimmed.startsWith('file://')) return fileURLToPath(trimmed);
+  if (trimmed === '~' || trimmed.startsWith('~/')) {
+    return resolveLocalPath(trimmed, '');
   }
-  if (isAbsolute(pathPart)) return `${pathPart}${hashSuffix}`;
+  if (isAbsolute(trimmed)) return trimmed;
   if (location.kind === 'remote') {
     return new URL(trimmed, location.resolved).toString();
   }
-  return `${resolve(dirname(location.resolved), pathPart)}${hashSuffix}`;
+  return resolve(dirname(location.resolved), trimmed);
 }
 
 function resolveLocalPath(input: string, workDir: string): string {

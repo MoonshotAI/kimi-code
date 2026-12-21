@@ -314,11 +314,7 @@ export class PluginManager {
                 fetchImpl: options.fetchImpl,
               });
         zipTmpDir = await mkdtemp(path.join(tmpdir(), 'kimi-plugin-zip-'));
-        sourceRoot = await extractZip(
-          buffer,
-          zipTmpDir,
-          resolved.kind === 'zip-url' ? resolved.subpath : undefined,
-        );
+        sourceRoot = await extractZip(buffer, zipTmpDir);
       }
 
       const parsed = await parseManifest(sourceRoot);
@@ -761,7 +757,7 @@ export class PluginManager {
     }
     const cacheKey =
       options.expectedSha256 !== undefined
-        ? `${options.expectedSha256.toLowerCase()}:${resolved.kind === 'zip-url' ? (resolved.subpath ?? '') : ''}:${options.expectedPluginId}`
+        ? `${options.expectedSha256.toLowerCase()}:${options.expectedPluginId}`
         : `source:${source.trim()}:${options.expectedVersion ?? ''}:${options.expectedPluginId}`;
     const cached = this.inspections.get(cacheKey);
     if (cached !== undefined) {
@@ -828,7 +824,7 @@ export class PluginManager {
               })
             : await downloadZip(resolved.path, undefined, options.fetchImpl);
         tmpDir = await mkdtemp(path.join(tmpdir(), 'kimi-plugin-inspect-'));
-        sourceRoot = await extractZip(buffer, tmpDir, resolved.subpath);
+        sourceRoot = await extractZip(buffer, tmpDir);
         sourceType = 'zip-url';
       }
 
@@ -1215,7 +1211,6 @@ function recordToSummary(record: PluginRecord): PluginSummary {
     installedAt: record.installedAt,
     originalSource: record.originalSource,
     github: record.github,
-    git: record.git,
   };
 }
 

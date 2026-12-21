@@ -122,13 +122,6 @@ export const pluginGithubMetadataSchema = z.object({
   installedSha: z.string().optional(),
 });
 
-export const pluginGitMetadataSchema = z.object({
-  repoUrl: z.string(),
-  ref: pluginGithubRefSchema,
-  subpath: z.string().optional(),
-  installedSha: z.string().optional(),
-});
-
 export const pluginSummarySchema = z.object({
   id: z.string(),
   managed: z.boolean().optional(),
@@ -151,7 +144,6 @@ export const pluginSummarySchema = z.object({
   installedAt: z.string(),
   originalSource: z.string().optional(),
   github: pluginGithubMetadataSchema.optional(),
-  git: pluginGitMetadataSchema.optional(),
 });
 
 export const pluginSkillInfoSchema = z.object({

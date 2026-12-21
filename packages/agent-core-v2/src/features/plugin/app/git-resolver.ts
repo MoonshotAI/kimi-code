@@ -19,7 +19,6 @@ export interface GitSourceInput {
   readonly ref?: string;
   readonly subpath?: string;
   readonly treeSegments?: readonly string[];
-  readonly github?: { readonly owner: string; readonly repo: string };
 }
 
 export interface GitCheckoutResult {
@@ -33,7 +32,6 @@ export interface RemoteGitRefs {
 }
 
 const FULL_SHA_RE = /^[0-9a-f]{40}$/i;
-const SHORT_OR_FULL_SHA_RE = /^[0-9a-f]{7,40}$/i;
 const SSH_SAFE_HOST_RE = /^([A-Za-z0-9.-]+|\[[0-9A-Fa-f:]+\])$/;
 const CONTROL_OR_SPACE_RE = /[\u0000-\u0020\u007F]/;
 const LS_REMOTE_TIMEOUT_MS = 60_000;
@@ -80,19 +78,16 @@ export function deriveSshFallbackRepoUrl(repoUrl: string): string | undefined {
   } catch {
     return undefined;
   }
-
   if (
     parsed.protocol !== 'https:' ||
     parsed.username.length > 0 ||
     parsed.password.length > 0 ||
     parsed.search.length > 0 ||
-    parsed.hash.length > 0
+    parsed.hash.length > 0 ||
+    parsed.hostname.length === 0 ||
+    parsed.hostname.startsWith('-') ||
+    !SSH_SAFE_HOST_RE.test(parsed.hostname)
   ) {
-    return undefined;
-  }
-
-  const hostname = parsed.hostname;
-  if (hostname.length === 0 || hostname.startsWith('-') || !SSH_SAFE_HOST_RE.test(hostname)) {
     return undefined;
   }
 
@@ -124,13 +119,14 @@ export function deriveSshFallbackRepoUrl(repoUrl: string): string | undefined {
   const joinedPath = cleanSegments.join('/');
   if (joinedPath === '.git') return undefined;
   const repoPath = joinedPath.endsWith('.git') ? joinedPath : `${joinedPath}.git`;
-  return `git@${hostname}:${repoPath}`;
+  return `git@${parsed.hostname}:${repoPath}`;
 }
 
 export function isHttpsGitFallbackEligibleError(error: unknown): boolean {
   const text = extractGitErrorText(error);
-  if (text.length === 0) return false;
-  return HTTPS_AUTH_OR_SSO_FAILURE_PATTERNS.some((pattern) => pattern.test(text));
+  return (
+    text.length > 0 && HTTPS_AUTH_OR_SSO_FAILURE_PATTERNS.some((pattern) => pattern.test(text))
+  );
 }
 
 function extractGitErrorText(error: unknown): string {
@@ -144,8 +140,7 @@ function extractGitErrorText(error: unknown): string {
         : '';
     return stderr.length > 0 ? `${error.message}\n${stderr}` : error.message;
   }
-  if (error instanceof Error) return error.message;
-  return typeof error === 'string' ? error : '';
+  return error instanceof Error ? error.message : typeof error === 'string' ? error : '';
 }
 
 async function runLsRemoteWithSshFallback(
@@ -155,10 +150,7 @@ async function runLsRemoteWithSshFallback(
 ): Promise<{ readonly stdout: string; readonly effectiveRepoUrl: string }> {
   assertSafeRepoUrl(repoUrl);
   try {
-    const stdout = await runGit(buildArgs(repoUrl), {
-      timeoutMs: LS_REMOTE_TIMEOUT_MS,
-      env,
-    });
+    const stdout = await runGit(buildArgs(repoUrl), { timeoutMs: LS_REMOTE_TIMEOUT_MS, env });
     return { stdout, effectiveRepoUrl: repoUrl };
   } catch (httpsError) {
     const sshRepoUrl = deriveSshFallbackRepoUrl(repoUrl);
@@ -166,10 +158,7 @@ async function runLsRemoteWithSshFallback(
       throw httpsError;
     }
     try {
-      const stdout = await runGit(buildArgs(sshRepoUrl), {
-        timeoutMs: LS_REMOTE_TIMEOUT_MS,
-        env,
-      });
+      const stdout = await runGit(buildArgs(sshRepoUrl), { timeoutMs: LS_REMOTE_TIMEOUT_MS, env });
       return { stdout, effectiveRepoUrl: sshRepoUrl };
     } catch (sshError) {
       const httpsMessage = httpsError instanceof Error ? httpsError.message : String(httpsError);
@@ -177,36 +166,10 @@ async function runLsRemoteWithSshFallback(
       throw new Error2(
         ErrorCodes.PLUGIN_LOAD_FAILED,
         `${httpsMessage} (SSH fallback to ${sshRepoUrl} also failed: ${sshMessage})`,
-        {
-          cause: httpsError,
-          details: { repoUrl, sshRepoUrl },
-        },
+        { cause: httpsError, details: { repoUrl, sshRepoUrl } },
       );
     }
   }
-}
-
-async function listRemoteGitRefsWithTransport(
-  repoUrl: string,
-  env?: NodeJS.ProcessEnv,
-): Promise<{ readonly refs: RemoteGitRefs; readonly effectiveRepoUrl: string }> {
-  const { stdout, effectiveRepoUrl } = await runLsRemoteWithSshFallback(
-    repoUrl,
-    (targetUrl) => ['ls-remote', '--heads', '--tags', '--', targetUrl],
-    env,
-  );
-  return {
-    refs: parseLsRemoteHeadsAndTags(stdout),
-    effectiveRepoUrl,
-  };
-}
-
-export async function listRemoteGitRefs(
-  repoUrl: string,
-  env?: NodeJS.ProcessEnv,
-): Promise<RemoteGitRefs> {
-  const { refs } = await listRemoteGitRefsWithTransport(repoUrl, env);
-  return refs;
 }
 
 export function parseLsRemoteHeadsAndTags(output: string): RemoteGitRefs {
@@ -233,7 +196,6 @@ export function parseLsRemoteHeadsAndTags(output: string): RemoteGitRefs {
       }
     }
   }
-
   return { branches, tags };
 }
 
@@ -248,8 +210,7 @@ function parseLsRemoteShaRows(
     if (tabIndex === -1) continue;
     const sha = line.slice(0, tabIndex).trim().toLowerCase();
     const refName = line.slice(tabIndex + 1).trim();
-    if (!FULL_SHA_RE.test(sha)) continue;
-    rows.push({ sha, refName });
+    if (FULL_SHA_RE.test(sha)) rows.push({ sha, refName });
   }
   return rows;
 }
@@ -261,24 +222,22 @@ export function disambiguateGitTreeSegments(
 ): { readonly ref: PluginGithubRef; readonly subpath?: string } {
   for (let length = treeSegments.length; length >= 1; length -= 1) {
     const candidateRef = treeSegments.slice(0, length).join('/');
-    if (remoteRefs.branches.has(candidateRef)) {
+    const kind = remoteRefs.branches.has(candidateRef)
+      ? ('branch' as const)
+      : remoteRefs.tags.has(candidateRef)
+        ? ('tag' as const)
+        : undefined;
+    if (kind !== undefined) {
       const rest = treeSegments.slice(length);
       return {
-        ref: { kind: 'branch', value: candidateRef },
-        ...(rest.length > 0 ? { subpath: normalizePluginSubpath(rest.join('/')) } : {}),
-      };
-    }
-    if (remoteRefs.tags.has(candidateRef)) {
-      const rest = treeSegments.slice(length);
-      return {
-        ref: { kind: 'tag', value: candidateRef },
+        ref: { kind, value: candidateRef },
         ...(rest.length > 0 ? { subpath: normalizePluginSubpath(rest.join('/')) } : {}),
       };
     }
   }
 
   const first = treeSegments[0];
-  if (first !== undefined && SHORT_OR_FULL_SHA_RE.test(first)) {
+  if (first !== undefined && FULL_SHA_RE.test(first)) {
     const rest = treeSegments.slice(1);
     return {
       ref: { kind: 'sha', value: first.toLowerCase() },
@@ -293,85 +252,23 @@ export function disambiguateGitTreeSegments(
   );
 }
 
-async function resolveRemoteGitDefaultHeadWithTransport(
-  repoUrl: string,
-  env?: NodeJS.ProcessEnv,
-): Promise<{ readonly ref: PluginGithubRef; readonly sha: string; readonly effectiveRepoUrl: string }> {
-  const { stdout, effectiveRepoUrl } = await runLsRemoteWithSshFallback(
-    repoUrl,
-    (targetUrl) => ['ls-remote', '--symref', '--', targetUrl, 'HEAD'],
-    env,
-  );
-
-  let defaultBranch: string | undefined;
-  let headSha: string | undefined;
-
-  for (const rawLine of stdout.split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (line.length === 0) continue;
-    if (line.startsWith('ref: ')) {
-      const tabIndex = line.indexOf('\t');
-      const target = (tabIndex === -1 ? line.slice(5) : line.slice(5, tabIndex)).trim();
-      const suffix = tabIndex === -1 ? '' : line.slice(tabIndex + 1).trim();
-      if (suffix === 'HEAD' && target.startsWith('refs/heads/')) {
-        const branch = target.slice('refs/heads/'.length);
-        if (branch.length > 0) defaultBranch = branch;
-      }
-      continue;
-    }
-    const tabIndex = line.indexOf('\t');
-    if (tabIndex === -1) continue;
-    const sha = line.slice(0, tabIndex).trim().toLowerCase();
-    const refName = line.slice(tabIndex + 1).trim();
-    if (refName === 'HEAD' && FULL_SHA_RE.test(sha)) {
-      headSha = sha;
-    }
-  }
-
-  if (headSha === undefined) {
-    throw new Error2(
-      ErrorCodes.PLUGIN_LOAD_FAILED,
-      `Could not resolve default HEAD commit from Git repository ${repoUrl}`,
-      { details: { repoUrl } },
-    );
-  }
-
-  return {
-    ref: { kind: 'branch', value: defaultBranch ?? 'HEAD' },
-    sha: headSha,
-    effectiveRepoUrl,
-  };
-}
-
-export async function resolveRemoteGitDefaultHead(
-  repoUrl: string,
-  env?: NodeJS.ProcessEnv,
-): Promise<{ readonly ref: PluginGithubRef; readonly sha: string }> {
-  const { ref, sha } = await resolveRemoteGitDefaultHeadWithTransport(repoUrl, env);
-  return { ref, sha };
-}
-
 export async function resolveRemoteGitBranchSha(
   repoUrl: string,
   branch: string,
   env?: NodeJS.ProcessEnv,
 ): Promise<string> {
   const validatedBranch = branch === 'HEAD' ? 'HEAD' : validateGitRefInput(branch);
+  const expectedRef = validatedBranch === 'HEAD' ? 'HEAD' : `refs/heads/${validatedBranch}`;
   const { stdout } = await runLsRemoteWithSshFallback(
     repoUrl,
     (targetUrl) =>
       validatedBranch === 'HEAD'
         ? ['ls-remote', '--', targetUrl, 'HEAD']
-        : ['ls-remote', '--heads', '--', targetUrl, `refs/heads/${validatedBranch}`],
+        : ['ls-remote', '--heads', '--', targetUrl, expectedRef],
     env,
   );
-
-  const expectedRef = validatedBranch === 'HEAD' ? 'HEAD' : `refs/heads/${validatedBranch}`;
   const match = parseLsRemoteShaRows(stdout).find((row) => row.refName === expectedRef);
-  if (match !== undefined) {
-    return match.sha;
-  }
-
+  if (match !== undefined) return match.sha;
   throw new Error2(
     ErrorCodes.PLUGIN_LOAD_FAILED,
     `Could not resolve branch "${branch}" in Git repository ${repoUrl}`,
@@ -385,29 +282,40 @@ export async function checkoutGitSource(
   env?: NodeJS.ProcessEnv,
 ): Promise<GitCheckoutResult> {
   assertSafeRepoUrl(input.repoUrl);
-  const resolvedTarget = await resolveGitTarget(input, env);
+  const resolved = await resolveGitTarget(input, env);
 
   await mkdir(workTreeDir, { recursive: true });
   await runGit(['init', '-q'], { cwd: workTreeDir, env });
-  await runGit(['remote', 'add', 'origin', '--', resolvedTarget.effectiveRepoUrl], {
+  await runGit(['remote', 'add', 'origin', '--', resolved.effectiveRepoUrl], {
     cwd: workTreeDir,
     env,
   });
 
-  if (resolvedTarget.subpath !== undefined) {
+  if (resolved.subpath !== undefined) {
     await runGit(['sparse-checkout', 'init', '--cone'], { cwd: workTreeDir, env });
-    await runGit(['sparse-checkout', 'set', '--', resolvedTarget.subpath], {
+    await runGit(['sparse-checkout', 'set', '--', resolved.subpath], {
       cwd: workTreeDir,
       env,
     });
   }
 
-  await fetchAndCheckoutTarget(workTreeDir, resolvedTarget.ref, env);
+  const fetchSpec =
+    resolved.ref.kind === 'branch'
+      ? resolved.ref.value === 'HEAD'
+        ? 'HEAD'
+        : `refs/heads/${resolved.ref.value}`
+      : resolved.ref.kind === 'tag'
+        ? `refs/tags/${resolved.ref.value}`
+        : resolved.ref.value;
+  await runGit(
+    ['fetch', '-q', '--depth', '1', '--no-tags', '--no-recurse-submodules', 'origin', fetchSpec],
+    { cwd: workTreeDir, timeoutMs: GIT_FETCH_TIMEOUT_MS, env },
+  );
+  await runGit(['checkout', '-q', '--detach', 'FETCH_HEAD'], { cwd: workTreeDir, env });
 
   const installedSha = (await runGit(['rev-parse', 'HEAD'], { cwd: workTreeDir, env }))
     .trim()
     .toLowerCase();
-
   if (!FULL_SHA_RE.test(installedSha)) {
     throw new Error2(
       ErrorCodes.PLUGIN_LOAD_FAILED,
@@ -417,8 +325,8 @@ export async function checkoutGitSource(
   }
 
   let pluginRoot: string;
-  if (resolvedTarget.subpath !== undefined) {
-    pluginRoot = await resolveContainedPluginSubdir(workTreeDir, resolvedTarget.subpath);
+  if (resolved.subpath !== undefined) {
+    pluginRoot = await resolveContainedPluginSubdir(workTreeDir, resolved.subpath);
   } else {
     await assertNoEscapingSymlinks(workTreeDir, workTreeDir);
     await rm(path.join(workTreeDir, '.git'), { recursive: true, force: true });
@@ -428,9 +336,9 @@ export async function checkoutGitSource(
   return {
     pluginRoot,
     metadata: {
-      repoUrl: resolvedTarget.effectiveRepoUrl,
-      ref: resolvedTarget.ref,
-      ...(resolvedTarget.subpath !== undefined ? { subpath: resolvedTarget.subpath } : {}),
+      repoUrl: resolved.effectiveRepoUrl,
+      ref: resolved.ref,
+      ...(resolved.subpath !== undefined ? { subpath: resolved.subpath } : {}),
       installedSha,
     },
   };
@@ -445,24 +353,34 @@ async function resolveGitTarget(
   readonly effectiveRepoUrl: string;
 }> {
   if (input.treeSegments !== undefined) {
-    const { refs, effectiveRepoUrl } = await listRemoteGitRefsWithTransport(input.repoUrl, env);
-    const disambiguated = disambiguateGitTreeSegments(refs, input.treeSegments, input.repoUrl);
-    return { ...disambiguated, effectiveRepoUrl };
+    const { stdout, effectiveRepoUrl } = await runLsRemoteWithSshFallback(
+      input.repoUrl,
+      (targetUrl) => ['ls-remote', '--heads', '--tags', '--', targetUrl],
+      env,
+    );
+    return {
+      ...disambiguateGitTreeSegments(parseLsRemoteHeadsAndTags(stdout), input.treeSegments, input.repoUrl),
+      effectiveRepoUrl,
+    };
   }
 
-  const subpath =
-    input.subpath === undefined ? undefined : normalizePluginSubpath(input.subpath);
+  const subpath = input.subpath === undefined ? undefined : normalizePluginSubpath(input.subpath);
 
   if (input.ref !== undefined) {
     const validatedRef = validateGitRefInput(input.ref);
-    const { refs, effectiveRepoUrl } = await listRemoteGitRefsWithTransport(input.repoUrl, env);
+    const { stdout, effectiveRepoUrl } = await runLsRemoteWithSshFallback(
+      input.repoUrl,
+      (targetUrl) => ['ls-remote', '--heads', '--tags', '--', targetUrl],
+      env,
+    );
+    const refs = parseLsRemoteHeadsAndTags(stdout);
     if (refs.branches.has(validatedRef)) {
       return { ref: { kind: 'branch', value: validatedRef }, subpath, effectiveRepoUrl };
     }
     if (refs.tags.has(validatedRef)) {
       return { ref: { kind: 'tag', value: validatedRef }, subpath, effectiveRepoUrl };
     }
-    if (SHORT_OR_FULL_SHA_RE.test(validatedRef)) {
+    if (FULL_SHA_RE.test(validatedRef)) {
       return { ref: { kind: 'sha', value: validatedRef.toLowerCase() }, subpath, effectiveRepoUrl };
     }
     throw new Error2(
@@ -472,68 +390,26 @@ async function resolveGitTarget(
     );
   }
 
-  const head = await resolveRemoteGitDefaultHeadWithTransport(input.repoUrl, env);
-  return { ref: head.ref, subpath, effectiveRepoUrl: head.effectiveRepoUrl };
-}
-
-async function fetchAndCheckoutTarget(
-  workTreeDir: string,
-  ref: PluginGithubRef,
-  env?: NodeJS.ProcessEnv,
-): Promise<void> {
-  if (ref.kind === 'branch') {
-    const spec = ref.value === 'HEAD' ? 'HEAD' : `refs/heads/${ref.value}`;
-    await runGit(
-      ['fetch', '-q', '--depth', '1', '--no-tags', '--no-recurse-submodules', 'origin', spec],
-      { cwd: workTreeDir, timeoutMs: GIT_FETCH_TIMEOUT_MS, env },
-    );
-    await runGit(['checkout', '-q', '--detach', 'FETCH_HEAD'], { cwd: workTreeDir, env });
-    return;
-  }
-
-  if (ref.kind === 'tag') {
-    await runGit(
-      [
-        'fetch',
-        '-q',
-        '--depth',
-        '1',
-        '--no-tags',
-        '--no-recurse-submodules',
-        'origin',
-        `refs/tags/${ref.value}`,
-      ],
-      { cwd: workTreeDir, timeoutMs: GIT_FETCH_TIMEOUT_MS, env },
-    );
-    await runGit(['checkout', '-q', '--detach', 'FETCH_HEAD'], { cwd: workTreeDir, env });
-    return;
-  }
-
-  if (FULL_SHA_RE.test(ref.value)) {
-    try {
-      await runGit(
-        ['fetch', '-q', '--depth', '1', '--no-tags', '--no-recurse-submodules', 'origin', ref.value],
-        { cwd: workTreeDir, timeoutMs: GIT_FETCH_TIMEOUT_MS, env },
-      );
-      await runGit(['checkout', '-q', '--detach', 'FETCH_HEAD'], { cwd: workTreeDir, env });
-      return;
-    } catch {
-      await runGit(['fetch', '-q', '--no-tags', '--no-recurse-submodules', 'origin'], {
-        cwd: workTreeDir,
-        timeoutMs: GIT_FETCH_TIMEOUT_MS,
-        env,
-      });
-      await runGit(['checkout', '-q', '--detach', ref.value], { cwd: workTreeDir, env });
-      return;
-    }
-  }
-
-  await runGit(['fetch', '-q', '--no-tags', '--no-recurse-submodules', 'origin'], {
-    cwd: workTreeDir,
-    timeoutMs: GIT_FETCH_TIMEOUT_MS,
+  const { stdout, effectiveRepoUrl } = await runLsRemoteWithSshFallback(
+    input.repoUrl,
+    (targetUrl) => ['ls-remote', '--symref', '--', targetUrl, 'HEAD'],
     env,
-  });
-  await runGit(['checkout', '-q', '--detach', ref.value], { cwd: workTreeDir, env });
+  );
+  const symrefMatch = /^ref:\s+refs\/heads\/([^\t\r\n]+)\tHEAD$/m.exec(stdout);
+  const defaultBranch = symrefMatch?.[1]?.trim();
+  const hasHead = parseLsRemoteShaRows(stdout).some((row) => row.refName === 'HEAD');
+  if (!hasHead) {
+    throw new Error2(
+      ErrorCodes.PLUGIN_LOAD_FAILED,
+      `Could not resolve default HEAD commit from Git repository ${input.repoUrl}`,
+      { details: { repoUrl: input.repoUrl } },
+    );
+  }
+  return {
+    ref: { kind: 'branch', value: defaultBranch && defaultBranch.length > 0 ? defaultBranch : 'HEAD' },
+    subpath,
+    effectiveRepoUrl,
+  };
 }
 
 function assertSafeRepoUrl(repoUrl: string): void {
@@ -584,17 +460,6 @@ function runGit(args: readonly string[], options: RunGitOptions = {}): Promise<s
       (error, stdout, stderr) => {
         if (error === null) {
           resolve(stdout);
-          return;
-        }
-        const errCode = (error as NodeJS.ErrnoException).code;
-        if (errCode === 'ENOENT') {
-          reject(
-            new Error2(
-              ErrorCodes.PLUGIN_LOAD_FAILED,
-              'Git executable was not found in PATH; install git to fetch Git-hosted plugins',
-              { cause: error },
-            ),
-          );
           return;
         }
         const detail = stderr.trim() || error.message;

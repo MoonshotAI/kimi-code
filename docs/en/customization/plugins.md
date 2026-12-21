@@ -33,7 +33,7 @@ You can also use slash commands directly:
 | --- | --- |
 | `/plugins` | Open the interactive plugin manager |
 | `/plugins list` | List installed plugins |
-| `/plugins install <path-or-url>` | Install from a local directory, zip URL (with optional `#subdir=<path>`), GitHub or GitLab repository/subdirectory URL, or Git repository URL |
+| `/plugins install <path-or-url>` | Install from a local directory, zip URL, GitHub or GitLab repository/subdirectory URL, or Git repository URL |
 | `/plugins marketplace [source]` | Browse the official marketplace, or pass a custom marketplace JSON path or URL |
 | `/plugins info <id>` | View plugin details and diagnostics |
 | `/plugins enable <id>` | Enable a plugin |
@@ -57,12 +57,11 @@ Whole-repository GitHub URLs download archives through `github.com` redirects an
 
 ### Installing from Git repositories and monorepo subdirectories
 
-You can also install plugins from GitLab, self-hosted Git servers, SSH remotes, or subdirectory ZIP archives (requires `git` in `PATH` for Git sources):
+You can also install plugins from GitLab, self-hosted Git servers, or SSH remotes (requires `git` in `PATH`):
 
 - **GitLab tree URLs** (including nested groups and slash-containing branches or tags): `https://git.example.com/acme/team/plugins/-/tree/main/packages/board`
 - **HTTPS, SSH, or SCP Git URLs**: `https://git.example.com/acme/single-plugin.git`, `ssh://git@git.example.com/acme/single-plugin.git`, or `git@git.example.com:acme/single-plugin.git`
-- **Explicit `#<ref>:<subpath>` fragments**: append `#<ref>`, `#<ref>:<subpath>`, or `#:<subpath>` (default remote `HEAD` branch) to any Git repository URL, for example `git@git.example.com:acme/plugins.git#v1.2.0:packages/board`
-- **ZIP archive subdirectories**: append `#subdir=<path>` to an HTTP(S) ZIP URL, for example `https://artifacts.example.com/monorepo.zip#subdir=packages/board`
+- **Explicit `#<ref>:<subpath>` fragments**: append `#<ref>` or `#<ref>:<subpath>` to a Git repository URL, for example `git@git.example.com:acme/plugins.git#v1.2.0:packages/board`
 
 Git checkouts run non-interactively (`GIT_TERMINAL_PROMPT=0` and SSH `BatchMode=yes`). When a clean `https://` Git or GitLab URL fails with an authentication error or an SSO login redirect (such as HTTP `401`, `403`, or `302`), Kimi Code CLI automatically retries over `git@<host>:<repo>.git` using your local SSH keys.
 
@@ -75,7 +74,7 @@ Git checkouts run non-interactively (`GIT_TERMINAL_PROMPT=0` and SSH `BatchMode=
 
 ### Custom marketplace JSON
 
-Pass a custom marketplace JSON path or URL to `/plugins marketplace <source>`, or set [`KIMI_CODE_PLUGIN_MARKETPLACE_URL`](../configuration/env-vars.md) to override the default catalog. Each entry in the `plugins` array needs an `id` and a `source` (local path, zip URL with optional `#subdir=<path>`, GitHub/GitLab repository or subdirectory URL, or Git repository URL):
+Pass a custom marketplace JSON path or URL to `/plugins marketplace <source>`, or set [`KIMI_CODE_PLUGIN_MARKETPLACE_URL`](../configuration/env-vars.md) to override the default catalog. Each entry in the `plugins` array needs an `id` and a `source` (local path, zip URL, GitHub or GitLab repository/subdirectory URL, or Git repository URL):
 
 ```json
 {

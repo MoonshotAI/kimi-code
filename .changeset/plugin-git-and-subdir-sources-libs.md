@@ -1,7 +1,7 @@
 ---
-"@moonshot-ai/klient": minor
-"@moonshot-ai/kimi-code-sdk": minor
-"@moonshot-ai/kap-server": minor
+"@moonshot-ai/klient": patch
+"@moonshot-ai/kimi-code-sdk": patch
+"@moonshot-ai/kap-server": patch
 ---
 
-Include the `git` plugin source kind and Git repository metadata on plugin summary responses.
+Add the `git` plugin source kind to plugin summaries.

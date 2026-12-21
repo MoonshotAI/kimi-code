@@ -86,4 +86,3 @@ export * from './useModelSwitching';
 export * from './useWorktreeManageDialogs';
 export * from './useCliSessionImportNotice';
 export * from './useCliSessionImportActions';
-export * from './pluginSourceType';

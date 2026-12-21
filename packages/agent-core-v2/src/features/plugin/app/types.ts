@@ -194,7 +194,6 @@ export interface PluginSummary {
   readonly installedAt: string;
   readonly originalSource?: string;
   readonly github?: PluginGithubMetadata;
-  readonly git?: PluginGitMetadata;
 }
 
 export interface PluginInfo extends PluginSummary, PluginCapabilities {

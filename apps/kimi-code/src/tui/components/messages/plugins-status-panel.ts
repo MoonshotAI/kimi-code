@@ -100,16 +100,6 @@ export function buildPluginsInfoLines(input: PluginsInfoPanelInput): readonly st
       lines.push(`${muted('Installed SHA:')} ${value(info.github.installedSha)}`);
     }
   }
-  if (info.source === 'git' && info.git !== undefined) {
-    const refLabel = `${info.git.ref.kind}:${info.git.ref.value}`;
-    lines.push(`${muted('Git:')}    ${value(info.git.repoUrl)} ${muted(`@${refLabel}`)}`);
-    if (info.git.subpath !== undefined) {
-      lines.push(`${muted('Subdir:')} ${value(info.git.subpath)}`);
-    }
-    if (info.git.installedSha !== undefined) {
-      lines.push(`${muted('Installed SHA:')} ${value(info.git.installedSha)}`);
-    }
-  }
   if (info.originalSource !== undefined) lines.push(`${muted('Original source:')} ${value(info.originalSource)}`);
   lines.push(`${muted('Installed at:')} ${value(info.installedAt)}`);
   if (info.updatedAt !== undefined && info.updatedAt !== info.installedAt) {

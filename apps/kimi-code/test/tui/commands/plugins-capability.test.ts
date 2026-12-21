@@ -12,7 +12,6 @@ import { startKimiServices } from '@moonshot-ai/testkit/services';
 import { resetCapabilitiesCache, setCapabilities, type Component } from '@moonshot-ai/pi-tui';
 
 import { __pluginsCommandInternals } from '#/tui/commands/plugins';
-import { buildPluginsInfoLines } from '#/tui/components/messages/plugins-status-panel';
 import { NoticeMessageComponent } from '#/tui/components/messages/status-message';
 import { formatPluginSourceLabel } from '#/tui/utils/plugin-source-label';
 import {
@@ -431,12 +430,11 @@ describe('plugins command capability surface', () => {
     expect(installCapability).not.toHaveBeenCalled();
   });
 
-  it('preserves Git, SSH, GitLab tree, and file://#ref:subpath sources without workspace path mangling', async () => {
+  it('preserves Git, SSH, and GitLab tree sources without workspace path mangling and formats source labels', async () => {
     const { host, installPlugin } = fakeHost({});
     await installPluginFromSource(host, 'git@git.example.com:acme/plugins.git#main:packages/board');
     await installPluginFromSource(host, 'ssh://git@git.example.com/acme/plugins.git#v1.2.0');
     await installPluginFromSource(host, 'https://git.example.com/acme/plugins/-/tree/main/packages/board');
-    await installPluginFromSource(host, 'file:///tmp/acme-plugins.git#main:packages/board');
 
     expect(installPlugin).toHaveBeenNthCalledWith(1, {
       source: 'git@git.example.com:acme/plugins.git#main:packages/board',
@@ -447,52 +445,21 @@ describe('plugins command capability surface', () => {
     expect(installPlugin).toHaveBeenNthCalledWith(3, {
       source: 'https://git.example.com/acme/plugins/-/tree/main/packages/board',
     });
-    expect(installPlugin).toHaveBeenNthCalledWith(4, {
-      source: '/tmp/acme-plugins.git#main:packages/board',
-    });
-  });
 
-  it('formats Git source labels and /plugins info metadata lines', () => {
-    const gitSummary = {
-      source: 'git' as const,
-      originalSource: 'https://git.example.com/acme/plugins/-/tree/main/packages/board',
-      github: undefined,
-      git: {
-        repoUrl: 'git@git.example.com:acme/plugins.git',
-        ref: { kind: 'branch' as const, value: 'main' },
-        subpath: 'packages/board',
-        installedSha: '1111111111111111111111111111111111111111',
-      },
-    };
-    expect(formatPluginSourceLabel(gitSummary)).toBe(
-      'git git.example.com/acme/plugins@main:packages/board',
-    );
-
-    const infoText = buildPluginsInfoLines({
-      info: {
-        id: 'acme-board',
-        displayName: 'Acme Board',
-        enabled: true,
-        state: 'ok',
-        skillCount: 1,
-        mcpServerCount: 0,
-        enabledMcpServerCount: 0,
-        hookCount: 0,
-        commandCount: 0,
-        hasErrors: false,
-        origin: 'custom',
-        installedAt: '2026-12-21T00:00:00.000Z',
-        root: '/tmp/managed/acme-board',
-        skills: [],
-        mcpServers: [],
-        diagnostics: [],
-        ...gitSummary,
-      },
-    }).join('\n');
-    expect(infoText).toContain('git@git.example.com:acme/plugins.git');
-    expect(infoText).toContain('@branch:main');
-    expect(infoText).toContain('packages/board');
-    expect(infoText).toContain('1111111111111111111111111111111111111111');
+    expect(
+      formatPluginSourceLabel({
+        source: 'git',
+        originalSource: 'https://git.example.com/acme/plugins/-/tree/main/packages/board',
+        github: undefined,
+      }),
+    ).toBe('git git.example.com/acme/plugins');
+    expect(
+      formatPluginSourceLabel({
+        source: 'git',
+        originalSource: 'git@git.example.com:acme/plugins.git#main:packages/board',
+        github: undefined,
+      }),
+    ).toBe('git git.example.com/acme/plugins');
   });
 
   it.each([

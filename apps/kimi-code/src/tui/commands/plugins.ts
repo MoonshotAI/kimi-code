@@ -1,6 +1,5 @@
 import { homedir as osHomedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 
 import {
   isRemoteOrGitPluginSource,
@@ -933,8 +932,8 @@ function sourceIdentity(plugin: PluginSummary): string {
   if (plugin.source === 'github' && plugin.github !== undefined) {
     return `github:${plugin.github.owner}/${plugin.github.repo}`;
   }
-  if (plugin.source === 'git' && plugin.git !== undefined) {
-    return `git:${plugin.git.repoUrl}:${plugin.git.subpath ?? ''}`;
+  if (plugin.source === 'git') {
+    return `git:${plugin.originalSource ?? plugin.id}`;
   }
   return plugin.source;
 }
@@ -955,14 +954,9 @@ async function reloadPlugins(host: SlashCommandHost): Promise<void> {
 function resolvePluginInstallSource(source: string, workDir: string): string {
   const trimmed = source.trim();
   if (isRemoteOrGitPluginSource(trimmed)) return trimmed;
-  const hashIndex = trimmed.indexOf('#');
-  const pathPart = hashIndex === -1 ? trimmed : trimmed.slice(0, hashIndex);
-  const hashSuffix = hashIndex === -1 ? '' : trimmed.slice(hashIndex);
-  if (pathPart.startsWith('file://')) return `${fileURLToPath(pathPart)}${hashSuffix}`;
-  if (pathPart === '~') return `${osHomedir()}${hashSuffix}`;
-  if (pathPart.startsWith('~/')) return `${join(osHomedir(), pathPart.slice(2))}${hashSuffix}`;
-  const resolved = isAbsolute(pathPart) ? pathPart : resolve(workDir, pathPart);
-  return `${resolved}${hashSuffix}`;
+  if (trimmed === '~') return osHomedir();
+  if (trimmed.startsWith('~/')) return join(osHomedir(), trimmed.slice(2));
+  return isAbsolute(trimmed) ? trimmed : resolve(workDir, trimmed);
 }
 
 function pluginInlineChangeHint(): string {

@@ -7,8 +7,6 @@ import { type Entry, fromBuffer as yauzlFromBuffer } from 'yauzl';
 
 import { Error2, ErrorCodes } from '#/errors';
 
-import { resolveContainedPluginSubdir } from './subpath';
-
 export async function downloadZip(
   url: string,
   signal?: AbortSignal,
@@ -33,11 +31,7 @@ export async function downloadZip(
   }
 }
 
-export async function extractZip(
-  buffer: Buffer,
-  destDir: string,
-  subpath?: string,
-): Promise<string> {
+export async function extractZip(buffer: Buffer, destDir: string): Promise<string> {
   await mkdir(destDir, { recursive: true });
   const destDirResolved = path.resolve(destDir);
   let settled = false;
@@ -137,10 +131,6 @@ export async function extractZip(
       zipfile.readEntry();
     });
   });
-
-  if (subpath !== undefined) {
-    return resolveContainedPluginSubdir(destDir, subpath, { allowSingleRootWrapper: true });
-  }
 
   return detectPluginRoot(destDir);
 }

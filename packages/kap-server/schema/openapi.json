@@ -3211,28 +3211,6 @@
         ],
         "type": "object"
       },
-      "GetPluginsResponseOkGit": {
-        "additionalProperties": false,
-        "properties": {
-          "installed_sha": {
-            "type": "string"
-          },
-          "ref": {
-            "$ref": "#/components/schemas/GetPluginsResponseOkGithubRef"
-          },
-          "repo_url": {
-            "type": "string"
-          },
-          "subpath": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "repo_url",
-          "ref"
-        ],
-        "type": "object"
-      },
       "GetPluginsResponseOkGithub": {
         "additionalProperties": false,
         "properties": {
@@ -3243,7 +3221,25 @@
             "type": "string"
           },
           "ref": {
-            "$ref": "#/components/schemas/GetPluginsResponseOkGithubRef"
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "enum": [
+                  "branch",
+                  "tag",
+                  "sha"
+                ],
+                "type": "string"
+              },
+              "value": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "value"
+            ],
+            "type": "object"
           },
           "repo": {
             "type": "string"
@@ -3253,27 +3249,6 @@
           "owner",
           "repo",
           "ref"
-        ],
-        "type": "object"
-      },
-      "GetPluginsResponseOkGithubRef": {
-        "additionalProperties": false,
-        "properties": {
-          "kind": {
-            "enum": [
-              "branch",
-              "tag",
-              "sha"
-            ],
-            "type": "string"
-          },
-          "value": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "kind",
-          "value"
         ],
         "type": "object"
       },
@@ -3386,9 +3361,6 @@
           },
           "enabled_mcp_server_count": {
             "type": "number"
-          },
-          "git": {
-            "$ref": "#/components/schemas/GetPluginsResponseOkGit"
           },
           "github": {
             "$ref": "#/components/schemas/GetPluginsResponseOkGithub"
@@ -13854,9 +13826,6 @@
                             },
                             "enabled_mcp_server_count": {
                               "type": "number"
-                            },
-                            "git": {
-                              "$ref": "#/components/schemas/GetPluginsResponseOkGit"
                             },
                             "github": {
                               "$ref": "#/components/schemas/GetPluginsResponseOkGithub"
