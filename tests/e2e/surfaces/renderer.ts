@@ -5,6 +5,7 @@ import { usingClipboard } from './clipboard';
 import { TIMEOUTS, until, WaitTimeoutError } from '@moonshot-ai/testkit/fixtures';
 import type { Locator, Page } from '@playwright/test';
 
+import type { DriverEvidence } from '../support/record-data';
 import {
   APPROVAL_PENDING,
   PLAN_REVIEW_PENDING,
@@ -47,6 +48,7 @@ import {
   type GoalAction,
   type GoalState,
   type PlanModeState,
+  type WorktreeRecovery,
   type ToolExpectation,
   type ToolName,
   type ToolStatus,
@@ -64,7 +66,7 @@ import {
 import { mismatch, observe, ObservedMismatch, sameRows } from './observation';
 import { MissingPlugin, MY_PLUGINS, PLUGIN_ROW, PLUGIN_ROW_NAME, readPlugins, type PluginView } from './plugin-list';
 import { terminalPrompt, waitForTerminalEcho } from './terminal-echo';
-import { waitForSessionBadge, waitForSidebarSessions } from './session-list';
+import { type SessionRowReading, type SessionTarget, waitForSessionBadge, waitForSessionTitles, waitForSidebarSessions } from './session-list';
 
 const REJECTION_NOTICE = 'was not run because the user rejected the approval request';
 const TOOL_LABELS: Readonly<Record<Exclude<ToolName, 'AskUserQuestion'>, string>> = { Read: 'Read', Edit: 'Edit', Write: 'Write', Bash: 'Run', WaitFor: 'Wait' };
@@ -98,6 +100,7 @@ const MENU_BUTTON = 'button[aria-haspopup="menu"]';
 const TO_BACKGROUND = 'To background';
 const SESSION_ID = 'data-session-id';
 const SESSION_TITLE = '.t';
+const SESSION_UNTITLED = 'untitled';
 const UNREAD_MARK = 'session-unread';
 const SESSION_BUSY = 'Loading';
 const PROJECT_ID = 'data-ws-id';
@@ -149,6 +152,8 @@ const DELETE_WORKTREE = 'Delete Worktree';
 const WORKTREES_LOADING = 'Loading Worktrees…';
 const WORKTREES_LOAD_FAILED = 'Couldn’t load Worktrees.';
 const WORKTREES_REFRESH = 'Refresh';
+const WORKTREE_FAILED = 'Worktree creation failed';
+const USE_LOCAL = 'Use Local Mode';
 const WORKTREE_DRAFT = 'Environment: Worktree';
 const WORKTREE_PENDING_TURN = /^(?:Creating Worktree|Worktree created|Switched to Local Mode)$/;
 const NO_UNCOMMITTED_FILES = /There are no uncommitted (?:files|or unpushed changes)\./;
@@ -157,6 +162,7 @@ const ALSO_DELETE_BRANCH = /^Also delete (?:the )?local branch/;
 const DELETION_FAILED = 'Deletion failed';
 const ARCHIVED_SETTINGS = 'Archived Sessions';
 const AGENT_SETTINGS = 'Agent & Sessions';
+const GLOBAL_INSTRUCTIONS = 'Global AGENTS.md';
 const SUBAGENT_MODELS = 'Available models';
 const PLUGINS_SETTINGS = 'Plugins';
 const INSTALL_PLUGIN = 'Install';
@@ -220,8 +226,8 @@ const MANUALLY_STOPPED = 'Manually stopped';
 const STOP_MARK_QUIET_MS = 200;
 const CONTINUE = 'Continue';
 const QUEUE_WAITING = /\d+ waiting to send$/;
-const STEER_RECEIPT = /^(?:Unread|Read)$/;
-const SENDING_BUBBLE = '[data-turn-id^="msg_opt_"]';
+const STEER_RECEIPT = '.u-steer-receipt';
+const COMMITTED_BUBBLE = '[data-turn-id]:not([data-turn-id=""], [data-turn-id^="msg_opt_"])';
 const RUNNING_STEER_TIP = 'Messages sent while running now steer into the current turn by default.';
 const QUESTION_MAIN = /^(?:Submit|Next question)$/;
 const QUESTION_STEPS = /^(?:Next question|Back)$/;
@@ -410,6 +416,23 @@ function reasonOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+export class ApprovalCardWaitError extends Error {
+  readonly #original?: WeakRef<Page>;
+  readonly #answering?: WeakRef<Page>;
+
+  constructor(original: Page, answering: Page, cause: unknown) {
+    super(`The original tab did not clear the answered approval: ${reasonOf(cause)}`, { cause });
+    if (original.isClosed() && !answering.isClosed()) {
+      this.#original = new WeakRef(original);
+      this.#answering = new WeakRef(answering);
+    }
+  }
+
+  lostOriginal(original: Page, answering: Page): boolean {
+    return this.#original?.deref() === original && this.#answering?.deref() === answering;
+  }
+}
+
 export async function withToolDiagnostics<T>(stuck: readonly string[], observation: Promise<T>): Promise<T> {
   try {
     return await observation;
@@ -568,11 +591,6 @@ function missingPositions(read: ReadonlyMap<number, readonly string[]>, size: nu
   return Array.from({ length: size }, (_, index) => index + 1).filter((position) => !read.has(position));
 }
 
-interface SessionRowReading {
-  readonly id: string;
-  readonly title: string;
-}
-
 export async function readSidebar(sidebar: Locator): Promise<SessionRowReading[] | undefined> {
   const read = await sidebar.evaluateAll(
     (sidebars, selectors) => {
@@ -580,14 +598,23 @@ export async function readSidebar(sidebar: Locator): Promise<SessionRowReading[]
       return sidebars.flatMap((element) =>
         [...element.querySelectorAll(`[${selectors.id}]`)].map((row) => ({
           id: row.getAttribute(selectors.id) ?? '',
-          title: (row.querySelector(selectors.title)?.textContent ?? '').trim(),
+          ...(row.classList.contains('on') ? { active: true } : {}),
+          title: row.querySelector(selectors.title)?.classList.contains(selectors.untitled) === true
+            ? ''
+            : (row.querySelector(selectors.title)?.textContent ?? '').trim(),
         })),
       );
     },
-    { id: SESSION_ID, title: SESSION_TITLE },
+    { id: SESSION_ID, title: SESSION_TITLE, untitled: SESSION_UNTITLED },
   );
   if (read === undefined) return undefined;
-  return read.filter((row, index) => read.findIndex((other) => other.id === row.id) === index);
+  const byId = new Map<string, SessionRowReading>();
+  for (const row of read) {
+    const copy = byId.get(row.id);
+    if (!row.id || (copy && copy.title !== row.title)) return undefined;
+    if (!copy || row.active) byId.set(row.id, row);
+  }
+  return [...byId.values()];
 }
 
 function describeRows(rows: readonly SessionRowReading[], current: string | undefined): string {
@@ -817,11 +844,12 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.assertEmptyInput(verb);
     const target = await this.closedSession(verb, title);
     await usingClipboard(async () => {
-      const menu = await this.sessionMenu(verb, target);
+      const menu = await this.sessionMenu(verb, target.id);
+      await this.checkSessionTarget(verb, target);
       await this.press(verb, 'Copy session ID', menu.getByRole('menuitem', { name: 'Copy session ID', exact: true }));
       await menu.getByRole('menuitem', { name: 'Copied', exact: true }).waitFor({ state: 'visible', timeout: TIMEOUTS.wait });
       await menu.waitFor({ state: 'hidden', timeout: TIMEOUTS.wait });
-      await this.pastePlainText(verb, 'kimi-code://sessions/', target);
+      await this.pastePlainText(verb, 'kimi-code://sessions/', target.id);
     });
     await this.composer().locator('.mention-session').getByText(title, { exact: true }).waitFor({ state: 'visible', timeout: TIMEOUTS.wait });
     await this.focusComposer(verb);
@@ -838,8 +866,9 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     const target = await this.closedSession(verb, title);
     const link = this.userRows().locator('.mention-session').filter({ hasText: title });
     if ((await link.count()) !== 1) throw new Error(`${verb} needs one link to the requested session.`);
+    await this.checkSessionTarget(verb, target);
     await this.press(verb, 'the session in the sent message', link);
-    await this.showOpenedSession(verb, title, target);
+    await this.showOpenedSession(verb, title, target.id);
   }
 
   async send(text: string): Promise<void> {
@@ -947,7 +976,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     if (worktree) await this.waitForWorktreeSetup(position);
   }
 
-  private async waitForWorktreeSetup(position: number): Promise<void> {
+  private async waitForWorktreeSetup(position: number, expected = 'Worktree created'): Promise<void> {
     const block = this.rowAt(position).locator('[data-worktree-create-block]');
     const checkout = block.locator('[data-step="create"][data-state="done"]');
     const outcome = block.getByRole('status').filter({ hasNotText: /^Creating Worktree$/ });
@@ -960,8 +989,8 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     } catch (cause) {
       throw new Error(`Waiting for ${phase} failed: ${reasonOf(cause)}\n${await this.describe()}`, { cause });
     }
-    if (status !== 'Worktree created') {
-      throw new Error(`The new session could not start in its worktree: ${status}\n${await this.describe()}`);
+    if (status !== expected) {
+      throw new Error(`Expected ${expected} from worktree setup, saw ${status}\n${await this.describe()}`);
     }
   }
 
@@ -978,7 +1007,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     if (held !== '') throw new Error(`${verb} needs an empty message input, but it holds ${JSON.stringify(held)}; send it with submit() first.\n${await this.describe()}`);
   }
 
-  async queue(text: string): Promise<void> {
+  async queue(text: string, evidence?: DriverEvidence): Promise<void> {
     await this.assertTurnRunning('queue()');
     await this.assertEmptyInput('queue()');
     if ((await this.queuedMessage(text).count()) > 0) {
@@ -987,9 +1016,11 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.press('queue()', 'the message input', this.composer());
     await this.page.keyboard.type(text);
     await this.page.keyboard.press('ControlOrMeta+Enter');
+    if (evidence) evidence.input = 'queue-key';
     if ((await this.settle(`the message ${JSON.stringify(text)} to wait in the queue`, async () => (await this.queuedMessage(text).count()) > 0)) === 'over') {
       throw new Error(`queue() did not see ${JSON.stringify(text)} in the queue before the turn ended.\n${await this.describe()}`);
     }
+    if (evidence) evidence.observed = 'queued';
   }
 
   async steer(text: string): Promise<void> {
@@ -1004,18 +1035,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.press('steer()', 'the message input', this.composer());
     await this.page.keyboard.type(text);
     await this.page.keyboard.press('Enter');
-    this.steered.push(text);
-    const reached = async (): Promise<boolean> => {
-      const message = this.userMessages(latest + 1, text).last();
-      if ((await message.count()) === 0 || (await this.queuedMessage(text).count()) > 0) return false;
-      const receipt = message.getByRole('status').and(this.page.locator(SHOWN)).filter({ hasText: STEER_RECEIPT });
-      const continuation = message.locator('xpath=following-sibling::*[@role="listitem"]');
-      if ((await receipt.count()) > 0 || (await continuation.count()) > 0) return true;
-      return (await message.locator(SENDING_BUBBLE).count()) === 0 && (await message.locator('.u-steer-receipt').count()) === 0;
-    };
-    if ((await this.settle(`the message ${JSON.stringify(text)} to reach the running turn`, reached)) === 'over') {
-      throw new Error(`steer() did not see ${JSON.stringify(text)} reach the turn before it ended.\n${await this.describe()}`);
-    }
+    await this.waitForSteer('steer()', latest, text);
   }
 
   async expectComposerLayout(): Promise<void> {
@@ -1403,16 +1423,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     const latest = await this.latestUserPosition();
     await this.press('steerQueued()', 'the message input', this.composer());
     await this.page.keyboard.press('ControlOrMeta+s');
-    this.steered.push(text);
-    const reached = async (): Promise<boolean> => {
-      if (await this.queueShown()) return false;
-      const message = this.userMessages(latest + 1, text).last();
-      if ((await message.count()) === 0) return false;
-      return (await message.locator(`.u-steer-receipt${SHOWN}.is-sending`).count()) === 0;
-    };
-    if ((await this.settle(`the queued message ${JSON.stringify(text)} to reach the running turn`, reached)) === 'over') {
-      throw new Error(`steerQueued() did not see ${JSON.stringify(text)} reach the turn before it ended.\n${await this.describe()}`);
-    }
+    await this.waitForSteer('steerQueued()', latest, text);
   }
 
   approve(options?: ApproveOptions): Promise<void> {
@@ -1569,6 +1580,45 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       const now = await this.modelName();
       return now === name || now?.startsWith(`${name}${MODEL_SUFFIX}`) === true ? true : undefined;
     });
+  }
+
+  async editGlobalInstructions(previous: string, draft: string, action: 'save' | 'discard'): Promise<void> {
+    const verb = 'editGlobalInstructions()';
+    const settings = await this.openSettings(verb, AGENT_SETTINGS);
+    const open = settings.getByRole('button', { name: /^Global AGENTS\.md\b/ });
+    const editor = settings.getByRole('textbox', { name: GLOBAL_INSTRUCTIONS, exact: true });
+    const save = settings.getByRole('button', { name: 'Save', exact: true });
+    const dirty = settings.getByText('Unsaved changes', { exact: true });
+    const back = settings.getByRole('button', { name: `Back to ${AGENT_SETTINGS}`, exact: true });
+    await this.press(verb, GLOBAL_INSTRUCTIONS, open);
+    const loaded = await editor.inputValue({ timeout: TIMEOUTS.wait });
+    if (loaded !== previous || draft === loaded) {
+      await this.closeSettings(verb, settings);
+      throw new Error(`${verb} ${loaded === previous ? 'would not change the instructions' : 'found different saved instructions'}.`);
+    }
+
+    await this.fill(verb, GLOBAL_INSTRUCTIONS, editor, draft);
+    await this.wait('the draft to appear as unsaved', async () =>
+      (await editor.inputValue()) === draft && (await save.isEnabled()) && (await dirty.isVisible()) ? true : undefined,
+    );
+    if (action === 'save') {
+      await this.press(verb, 'Save', save);
+      await this.wait('the saved draft to become clean', async () =>
+        (await save.isDisabled()) && !(await dirty.isVisible()) && (await editor.inputValue()) === draft ? true : undefined,
+      );
+    } else {
+      const dialog = this.page.getByRole('dialog', { name: 'Discard unsaved changes', exact: true });
+      await this.press(verb, 'Back', back);
+      await this.press(verb, CANCEL, dialog.getByRole('button', { name: CANCEL, exact: true }));
+      await this.wait('Cancel to keep the unsaved text', async () =>
+        !(await dialog.isVisible()) && (await editor.inputValue()) === draft && (await save.isEnabled()) ? true : undefined,
+      );
+      await this.press(verb, 'Back', back);
+      await this.press(verb, 'Discard changes', dialog.getByRole('button', { name: 'Discard changes', exact: true }));
+      await this.press(verb, GLOBAL_INSTRUCTIONS, open);
+      if (await editor.inputValue({ timeout: TIMEOUTS.wait }) !== previous) throw new Error(`${verb} lost the saved instructions after discarding a draft.`);
+    }
+    await this.closeSettings(verb, settings);
   }
 
   async setSubagentModel(name: string): Promise<void> {
@@ -1813,22 +1863,25 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.wait(`the model button to show ${expected}`, async () => ((await this.modelName()) === expected ? true : undefined));
   }
 
-  async stop(): Promise<void> {
+  async stop(evidence?: DriverEvidence): Promise<void> {
     if (await this.questionShown()) {
       throw new Error(
         `stop() cannot stop the turn: ${QUESTION_PENDING}. Esc on the question card dismisses it and the card hides the Interrupt button, so a user has no way to stop the turn without answering.\n${await this.describe()}`,
       );
     }
     if (await this.approvalShown()) {
-      await this.stopWhileAsking();
+      await this.stopWhileAsking(evidence);
+      if (evidence) evidence.observed = 'stopped';
       return;
     }
     if (await this.idle()) throw new Error(`stop() needs a running turn, but the product is idle.\n${await this.describe()}`);
     await this.press('stop()', 'Interrupt', this.interruptButton());
+    if (evidence) evidence.input = 'interrupt-click';
     const replied = await this.wait('the turn to stop', async () => ((await this.idle()) ? (await this.turnItems().count()) > 0 : undefined));
     if (replied && (await this.stoppedMarkOutcome()) === 'over') {
       throw new Error(`stop() did not interrupt the turn: it ended on its own before the stop took effect.\n${await this.describe()}`);
     }
+    if (evidence) evidence.observed = 'stopped';
   }
 
   async expectStopped(): Promise<void> {
@@ -1881,16 +1934,18 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     }
   }
 
-  async expectReply(text: string): Promise<void> {
+  async expectReply(text: string, evidence?: DriverEvidence): Promise<void> {
     const settled = await this.settleConversation(
       `the reply ${JSON.stringify(text)}`,
       async () => (await this.replies().filter({ hasText: containing(text) }).count()) > 0,
     );
     if (settled === 'over') {
+      if (evidence) evidence.observed = 'reply-missing';
       throw new Error(`expectReply() did not find ${JSON.stringify(text)} in an assistant reply. The turn ended and it shows:\n${await this.describe()}`);
     }
     const flat = (value: string): string => value.replaceAll(/\s+/g, ' ').trim();
     const times = (await this.replies().allTextContents()).reduce((sum, reply) => sum + flat(reply).split(flat(text)).length - 1, 0);
+    if (evidence && times > 0) evidence.observed = times > 1 ? 'reply-repeated' : 'reply-found';
     if (times > 1) {
       throw new Error(`expectReply() found ${JSON.stringify(text)} ${times} times in the replies of this turn; it must appear exactly once.\n${await this.describe()}`);
     }
@@ -2421,27 +2476,125 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     );
   }
 
+  async sendToBlockedWorktree(text: string): Promise<void> {
+    const verb = 'sendToBlockedWorktree()';
+    if (!(await this.idle()) || await this.conversationSize() !== 0 ||
+        !(await this.page.getByRole('button', { name: WORKTREE_DRAFT, exact: true }).isVisible())) {
+      throw new Error(`${verb} needs a new Worktree draft.`);
+    }
+    await this.assertEmptyInput(verb);
+    await this.typeMessage(verb, text);
+    await this.pressSend();
+    const position = await this.wait('the pending worktree message', () => this.messageAfter(0, text));
+    await this.waitForWorktreeSetup(position, WORKTREE_FAILED);
+    const card = this.page.getByRole('group', { name: WORKTREE_FAILED, exact: true });
+    await this.wait('the failed checkout to offer a retry and local mode', async () =>
+      (await card.getByRole('button', { name: 'Retry', exact: true }).isVisible()) &&
+      (await card.getByRole('button', { name: USE_LOCAL, exact: true }).isVisible()) ? true : undefined,
+    );
+    this.steered = [];
+  }
+
+  async expectWorktreeWrite(checkout: string, file: string): Promise<void> {
+    const expected = join(checkout, file).replaceAll('\\', '/');
+    if (await this.pendingAsk('a write to the selected checkout') !== 'approval') {
+      throw new Error('expectWorktreeWrite() found no pending approval.');
+    }
+    const lines = (await this.approvalCard().innerText({ timeout: TIMEOUTS.wait })).split('\n').map((line) => line.trim());
+    if (APPROVAL_TITLES[lines[0]!] !== 'Write' || lines[1]?.replaceAll('\\', '/') !== expected) {
+      throw new Error(`expectWorktreeWrite() expected a write to ${expected}, saw ${lines.slice(0, 2).join(' ')}.`);
+    }
+  }
+
+  async resolveWorktreeFailure(choice: WorktreeRecovery): Promise<void> {
+    const verb = 'resolveWorktreeFailure()';
+    if (typeof choice === 'object') {
+      const target = await this.otherSessionTitled(verb, choice.session);
+      await this.checkSessionTarget(verb, target);
+      await this.press(verb, 'the session with a missing checkout', this.sessionRow(target.id).locator(SESSION_TITLE));
+      const missing = this.page.getByRole('group', { name: 'Worktree no longer exists', exact: true });
+      await this.wait('the missing worktree card for the selected conversation', async () =>
+        this.openSessionId() === target.id && (await missing.isVisible()) ? true : undefined,
+      );
+      const description = await missing.innerText({ timeout: TIMEOUTS.wait });
+      if (!description.includes(`from branch ${choice.branch} or `)) throw new Error(`${verb} was not offered branch ${choice.branch}: ${description}`);
+      await this.press(verb, 'Recreate Worktree', missing.getByRole('button', { name: 'Recreate Worktree', exact: true }));
+      await this.wait('the restored worktree and its message input', async () =>
+        !(await this.page.locator('[data-worktree-invalid]').isVisible()) && (await this.idle()) ? true : undefined,
+      );
+      await this.showOpenedSession(verb, choice.session, target.id);
+      return;
+    }
+    const card = this.page.getByRole('group', { name: WORKTREE_FAILED, exact: true });
+    if (!(await card.isVisible())) throw new Error(`${verb} found no failed Worktree creation to resolve.`);
+    const action = choice === 'retry' ? 'Retry' : USE_LOCAL;
+    await this.press(verb, action, card.getByRole('button', { name: action, exact: true }));
+    const outcome = choice === 'retry' ? 'Worktree created' : 'Switched to Local Mode';
+    const block = this.conversation().locator('[data-worktree-create-block]');
+    await this.wait(`the setup card to report ${outcome}`, async () =>
+      !(await card.isVisible()) && (await block.getByRole('status').innerText({ timeout: TIMEOUTS.wait })).trim() === outcome ? true : undefined,
+    );
+  }
+
+  async refreshWorktrees(sizesMB: Readonly<Record<string, number>>, total: number, open?: string): Promise<void> {
+    const verb = 'refreshWorktrees()';
+    const target = open === undefined ? undefined : await this.otherSessionTitled(verb, open);
+    const settings = await this.openSettings(verb, WORKTREE_SETTINGS);
+    try {
+      const listed = await this.refreshWorktreeRows(verb, settings);
+      const rows = settings.locator(WORKTREE_ROW);
+      if (listed.length !== Object.keys(sizesMB).length) {
+        throw new Error(`${verb} expected ${Object.keys(sizesMB).length} checkouts, saw ${JSON.stringify(listed)}.`);
+      }
+      const rowFor = (title: string) => rows.filter({ has: this.page.getByText(title, { exact: true }) });
+      for (const [title, size] of Object.entries(sizesMB)) {
+        const row = rowFor(title);
+        if (await row.count() !== 1 || !(await row.getByRole('button', { name: 'Open Session', exact: true }).isVisible())) {
+          throw new Error(`${verb} needs one linked checkout for ${JSON.stringify(title)}, saw ${JSON.stringify(listed)}.`);
+        }
+        const shown = await row.locator('.manage-row__details').innerText({ timeout: TIMEOUTS.wait });
+        if (shown.trim() !== `${size} MB`) throw new Error(`${verb} expected ${size} MB for ${JSON.stringify(title)}, saw ${shown}.`);
+      }
+      if (!(await settings.getByText(`Total: ${total} MB.`, { exact: true }).isVisible())) {
+        throw new Error(`${verb} expected a total of ${total} MB.\n${await this.describe()}`);
+      }
+      if (open !== undefined && target !== undefined) {
+        await this.checkSessionTarget(verb, target);
+        await this.press(verb, 'Open Session', rowFor(open).getByRole('button', { name: 'Open Session', exact: true }));
+        await this.showOpenedSession(verb, open, target.id);
+      }
+    } finally {
+      if (await settings.isVisible()) await this.closeSettings(verb, settings);
+    }
+  }
+
+  private async refreshWorktreeRows(verb: string, settings: Locator): Promise<string[]> {
+    const rows = settings.locator(WORKTREE_ROW);
+    const refresh = settings.getByRole('button', { name: WORKTREES_REFRESH, exact: true });
+    await this.wait(`the ${JSON.stringify(WORKTREES_REFRESH)} button of the Worktrees settings`, async () => ((await refresh.isVisible()) && (await refresh.isEnabled()) ? true : undefined));
+    await this.press(verb, WORKTREES_REFRESH, refresh);
+    const listed = await this.wait(`the ${JSON.stringify(CREATED_WORKTREES)} list to finish refreshing`, async () => {
+      if (await settings.getByText(WORKTREES_LOAD_FAILED, { exact: true }).isVisible()) return { kind: 'failed' as const };
+      if (!(await settings.getByRole('heading', { name: CREATED_WORKTREES, exact: true }).isVisible()) || (await settings.getByText(WORKTREES_LOADING, { exact: true }).isVisible()) || !(await refresh.isEnabled())) return undefined;
+      return { kind: 'listed' as const, shown: await rows.allTextContents() };
+    });
+    if (listed.kind === 'failed') throw new Error(`${verb} saw the settings show ${JSON.stringify(WORKTREES_LOAD_FAILED)}.\n${await this.describe()}`);
+    return listed.shown;
+  }
+
   async deleteWorktree(choice: 'keep' | 'delete', uncommittedFiles: number): Promise<void> {
     const settings = await this.openSettings('deleteWorktree()', WORKTREE_SETTINGS);
     const confirm = this.page.getByRole('dialog', { name: DELETE_WORKTREE, exact: true });
     try {
       const rows = settings.locator(WORKTREE_ROW);
-      const refresh = settings.getByRole('button', { name: WORKTREES_REFRESH, exact: true });
-      await this.wait(`the ${JSON.stringify(WORKTREES_REFRESH)} button of the Worktrees settings`, async () => ((await refresh.isVisible()) && (await refresh.isEnabled()) ? true : undefined));
-      await this.press('deleteWorktree()', WORKTREES_REFRESH, refresh);
-      const listed = await this.wait(`the ${JSON.stringify(CREATED_WORKTREES)} list to finish refreshing`, async () => {
-        if (await settings.getByText(WORKTREES_LOAD_FAILED, { exact: true }).isVisible()) return { kind: 'failed' as const };
-        if (!(await settings.getByRole('heading', { name: CREATED_WORKTREES, exact: true }).isVisible()) || (await settings.getByText(WORKTREES_LOADING, { exact: true }).isVisible()) || !(await refresh.isEnabled())) return undefined;
-        return { kind: 'listed' as const, shown: await rows.allTextContents() };
-      });
-      if (listed.kind === 'failed') throw new Error(`deleteWorktree() saw the settings show ${JSON.stringify(WORKTREES_LOAD_FAILED)}.\n${await this.describe()}`);
-      if (listed.shown.length !== 1) {
-        throw new Error(`deleteWorktree() needs exactly one worktree besides the source checkout; found ${listed.shown.length}: ${JSON.stringify(listed.shown)}.\n${await this.describe()}`);
+      const listed = await this.refreshWorktreeRows('deleteWorktree()', settings);
+      if (listed.length !== 1) {
+        throw new Error(`deleteWorktree() needs exactly one worktree besides the source checkout; found ${listed.length}: ${JSON.stringify(listed)}.\n${await this.describe()}`);
       }
       const row = rows.first();
       const remove = row.getByRole('button', { name: 'Delete', exact: true });
       if ((await remove.getAttribute('aria-disabled')) === 'true') {
-        throw new Error(`deleteWorktree() found the Delete button of the worktree unavailable: ${listed.shown[0]}\n${await this.describe()}`);
+        throw new Error(`deleteWorktree() found the Delete button of the worktree unavailable: ${listed[0]}\n${await this.describe()}`);
       }
       await this.press('deleteWorktree()', 'Delete on the worktree row', remove);
       await this.wait(`the ${JSON.stringify(DELETE_WORKTREE)} confirmation`, async () => ((await confirm.isVisible()) ? true : undefined));
@@ -2491,18 +2644,22 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
 
   async deleteSession(title: string): Promise<void> {
     const target = await this.closedSession('deleteSession()', title);
-    const menu = await this.sessionMenu('deleteSession()', target);
+    const menu = await this.sessionMenu('deleteSession()', target.id);
+    await this.checkSessionTarget('deleteSession()', target);
     await this.press('deleteSession()', 'Delete', menu.getByRole('menuitem', { name: 'Delete', exact: true }));
     const confirm = this.page.getByRole('dialog', { name: DELETE_SESSION });
+    await confirm.waitFor({ state: 'visible', timeout: TIMEOUTS.wait });
+    await this.checkSessionTarget('deleteSession()', target);
     await this.press('deleteSession()', PERMANENTLY_DELETE, confirm.getByRole('button', { name: PERMANENTLY_DELETE, exact: true }));
-    await this.wait(`the sidebar to drop the session ${JSON.stringify(title)}`, async () => ((await this.sessionRow(target).count()) === 0 ? true : undefined));
+    await this.waitForRemoval(target);
   }
 
   async archiveSession(title: string): Promise<void> {
     const target = await this.closedSession('archiveSession()', title);
-    const menu = await this.sessionMenu('archiveSession()', target);
+    const menu = await this.sessionMenu('archiveSession()', target.id);
+    await this.checkSessionTarget('archiveSession()', target);
     await this.press('archiveSession()', 'Archive', menu.getByRole('menuitem', { name: 'Archive', exact: true }));
-    await this.wait(`the sidebar to drop the session ${JSON.stringify(title)}`, async () => ((await this.sessionRow(target).count()) === 0 ? true : undefined));
+    await this.waitForRemoval(target);
   }
 
   async restoreSession(title: string): Promise<void> {
@@ -2555,7 +2712,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
   }
 
   async expectSessionBadge(title: string, badge: SessionBadge): Promise<void> {
-    const rows = await this.sessionRows();
+    const { rows, current } = await this.titledRows(title);
     const matching = rows.filter((row) => row.title === title);
     if (matching.length !== 1) {
       const reason = matching.length === 0 ? 'no session has that title' : `${matching.length} sessions have that title`;
@@ -2570,6 +2727,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     const ready = row.filter({ hasNot: busy });
     const unmarked = ready.filter({ hasNot: unread.or(approval).or(question) });
     try {
+      await this.page.mouse.move(0, 0);
       await waitForSessionBadge(title, badge, async () => {
         if (this.page.isClosed()) return 'closed';
         const shown: SessionBadge[] = [];
@@ -2579,9 +2737,151 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
         if (shown.length === 0 && (await unmarked.count()) === 0) return undefined;
         return { marks: shown, open: this.openSessionId() === target };
       }, () => this.idle(), TIMEOUTS.server);
+      await this.checkSessionTarget('expectSessionBadge()', { title, current, id: target });
     } catch (cause) {
       throw new Error(`${reasonOf(cause)}\n${await this.describe()}`, { cause });
     }
+  }
+
+  private async openProjectOptions(verb: string, name: string): Promise<Locator> {
+    const group = this.projectGroup(name);
+    if ((await group.count()) !== 1) throw new Error(`${verb} needs one project named ${JSON.stringify(name)} in the sidebar.\n${await this.describe()}`);
+    const id = await group.getAttribute(PROJECT_ID, { timeout: TIMEOUTS.wait });
+    if (!id) throw new Error(`${verb} could not identify the project ${JSON.stringify(name)}.`);
+    await group.getByText(name, { exact: true }).first().hover({ timeout: TIMEOUTS.wait });
+    await this.press(verb, 'the project options', group.getByRole('button', { name: 'Options', exact: true }).first());
+    return this.sidebar().locator(`[${PROJECT_ID}=${quoted(id)}]`);
+  }
+
+  async renameProject(from: string, to: string): Promise<void> {
+    const verb = 'renameProject()';
+    if (!to.trim() || to === from) throw new Error(`${verb} needs a different, nonempty name.`);
+    const group = await this.openProjectOptions(verb, from);
+    await this.press(verb, 'Rename', this.page.getByRole('menuitem', { name: 'Rename', exact: true }));
+    const input = group.getByRole('textbox');
+    await input.fill(to, { timeout: TIMEOUTS.wait });
+    await input.press('Enter', { timeout: TIMEOUTS.wait });
+    await this.wait(`the same project to be named ${to}`, async () =>
+      (await group.getByText(to, { exact: true }).isVisible()) && !(await input.isVisible()) ? true : undefined,
+    );
+  }
+
+  async setProjectPinned(name: string, pinned: boolean): Promise<void> {
+    const verb = 'setProjectPinned()';
+    const group = await this.openProjectOptions(verb, name);
+    const choice = pinned ? PIN : UNPIN;
+    const other = this.page.getByRole('menuitem', { name: pinned ? UNPIN : PIN, exact: true });
+    const action = this.page.getByRole('menuitem', { name: choice, exact: true });
+    await action.or(other).waitFor({ state: 'visible', timeout: TIMEOUTS.wait });
+    if (await other.isVisible()) {
+      await this.page.keyboard.press('Escape');
+      throw new Error(`${verb} found ${name} already ${pinned ? 'pinned' : 'unpinned'}.`);
+    }
+    await this.press(verb, choice, action);
+    await this.wait(`${name} to ${pinned ? 'enter' : 'leave'} the pinned section`, async () =>
+      (await group.getByText(name, { exact: true }).isVisible()) && (await group.getAttribute('data-pin-key', { timeout: TIMEOUTS.wait }) !== null) === pinned ? true : undefined,
+    );
+  }
+
+  async importProjectDirectory(directory: string): Promise<void> {
+    const verb = 'importProjectDirectory()';
+    await this.openProjectOptions(verb, this.workspaceName());
+    await this.press(verb, 'Edit project', this.page.getByRole('menuitem', { name: 'Edit project', exact: true }));
+    const dialog = this.page.getByRole('dialog', { name: 'Edit project' });
+    const folder = dialog.getByLabel(directory, { exact: true });
+    const importButton = dialog.getByRole('button', { name: 'Import config from primary directory' });
+    await importButton.waitFor({ state: 'visible', timeout: TIMEOUTS.wait });
+    if (await folder.isVisible()) {
+      await this.press(verb, 'Cancel', dialog.getByRole('button', { name: 'Cancel' }));
+      throw new Error(`${verb} found ${directory} already listed before import.`);
+    }
+    await this.press(verb, 'Import config', importButton);
+    const empty = dialog.getByText('No importable directories in this project local.toml', { exact: true });
+    await folder.or(empty).waitFor({ state: 'visible', timeout: TIMEOUTS.wait });
+    if (await empty.isVisible()) {
+      await this.press(verb, 'Cancel', dialog.getByRole('button', { name: 'Cancel' }));
+      throw new Error(`${verb} found no importable directories.`);
+    }
+    await this.press(verb, 'Save', dialog.getByRole('button', { name: 'Save', exact: true }));
+    await dialog.waitFor({ state: 'hidden', timeout: TIMEOUTS.server });
+  }
+
+  private filesPanel(): Locator {
+    return this.page.getByRole('complementary', { name: DETAIL_PANEL }).locator(`.files-panel${SHOWN}`);
+  }
+
+  private async checkFilePreview(verb: string, line: string): Promise<void> {
+    const lines = this.filesPanel().locator('[data-panel-content] [data-line] .hl-text:visible');
+    await lines.first().waitFor({ state: 'visible', timeout: TIMEOUTS.wait });
+    const shown = await lines.allInnerTexts();
+    if (!shown.includes(line)) {
+      throw new Error(`${verb} expected the preview to show ${JSON.stringify(line)} but saw ${JSON.stringify(shown)}.`);
+    }
+  }
+
+  async previewTreeFile(path: string, line: string, switchTo?: string): Promise<void> {
+    const verb = 'previewTreeFile()';
+    const panel = this.filesPanel();
+    if (!(await panel.isVisible())) {
+      await this.focusComposer(verb);
+      await this.page.keyboard.press('ControlOrMeta+Shift+e');
+      await panel.waitFor({ state: 'visible', timeout: TIMEOUTS.server });
+    }
+    if (switchTo !== undefined) {
+      const roots = panel.getByRole('button', { name: 'Switch file tree root' });
+      if (!(await roots.isVisible())) throw new Error(`${verb} cannot switch to ${switchTo}: the file tree has no root selector.`);
+      await this.press(verb, 'Switch file tree root', roots);
+      const item = panel.getByRole('menuitemradio').and(this.page.getByTitle(switchTo, { exact: true }));
+      await this.press(verb, switchTo, item);
+      await this.wait('the selected root to change and the old preview to close', async () =>
+        (await roots.innerText({ timeout: TIMEOUTS.wait })).trim() === basename(switchTo) &&
+        (await panel.getByText('Select a file to preview', { exact: true }).isVisible()) &&
+        !(await panel.locator('[data-panel-content]').isVisible()) ? true : undefined,
+      );
+    }
+    const parts = path.split('/');
+    const row = (part: string) => panel.locator(`[data-file-path=${quoted(part)}]`);
+    for (let depth = 1; depth < parts.length; depth += 1) {
+      const folder = parts.slice(0, depth).join('/');
+      if (!(await row(`${folder}/${parts[depth]}`).isVisible())) await this.press(verb, folder, row(folder));
+    }
+    await this.press(verb, path, row(path));
+    await panel.locator(`[data-file-path=${quoted(path)}].is-selected`).waitFor({ state: 'visible', timeout: TIMEOUTS.wait });
+    await this.checkFilePreview(verb, line);
+  }
+
+  async reopenFilesPanel(line: string): Promise<void> {
+    const verb = 'reopenFilesPanel()';
+    const panel = this.filesPanel();
+    if (!(await panel.isVisible())) throw new Error(`${verb} needs an open Files panel.`);
+    await this.press(verb, 'Close right panel', this.page.getByRole('button', { name: 'Close right panel', exact: true }));
+    await panel.waitFor({ state: 'hidden', timeout: TIMEOUTS.wait });
+    await this.press(verb, 'Open right panel', this.page.getByRole('button', { name: 'Open right panel', exact: true }));
+    const detail = this.page.getByRole('complementary', { name: DETAIL_PANEL });
+    const tabs = detail.getByRole('tab', { selected: true });
+    await tabs.first().waitFor({ state: 'visible', timeout: TIMEOUTS.wait });
+    if (!(await detail.getByRole('tab', { name: 'Files', selected: true, exact: true }).isVisible())) {
+      throw new Error(`${verb} expected Files to be active after reopening the panel, saw ${JSON.stringify(await tabs.allInnerTexts())}.`);
+    }
+    await this.checkFilePreview(verb, line);
+  }
+
+  async sendTreeFile(path: string, text: string): Promise<void> {
+    const verb = 'sendTreeFile()';
+    if (!(await this.idle())) throw new Error(`${verb} needs an idle conversation.`);
+    await this.assertEmptyInput(verb);
+    const file = this.filesPanel().locator(`[data-file-path=${quoted(path)}].is-selected`);
+    if (!(await file.isVisible())) throw new Error(`${verb} needs ${path} selected in the file tree.`);
+    const before = await this.conversationSize();
+    await file.hover({ timeout: TIMEOUTS.wait });
+    await this.press(verb, 'More actions', file.getByRole('button', { name: 'More actions' }));
+    await this.press(verb, 'Add to chat', this.page.getByRole('menuitem', { name: 'Add to chat', exact: true }));
+    const name = basename(path);
+    await this.wait('the selected filename in the composer', async () => (await this.composerText()) === name || undefined);
+    await this.focusComposer(verb);
+    await this.page.keyboard.type(text);
+    await this.enter(`${name} ${text}`, before);
+    this.steered = [];
   }
 
   async removeWorkspace(): Promise<void> {
@@ -2652,16 +2952,41 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     return OPEN_SESSION.exec(this.page.url())?.[1];
   }
 
-  private async closedSession(verb: string, title: string): Promise<string> {
-    const rows = await this.sessionRows();
-    const current = this.openSessionId();
+  private async titledRows(title: string) {
+    try {
+      return await waitForSessionTitles(title, async () => this.page.isClosed() ? 'closed' : readSidebar(this.sidebar()), () => this.openSessionId(), TIMEOUTS.server);
+    } catch (cause) {
+      throw new Error(`${reasonOf(cause)}\n${await this.describe()}`, { cause });
+    }
+  }
+
+  private async checkSessionTarget(verb: string, target: SessionTarget): Promise<void> {
+    const rows = await readSidebar(this.sidebar());
+    const matches = rows?.filter(row => row.title === target.title);
+    const changed = this.openSessionId() !== target.current || rows?.some(row => row.active && row.id !== target.current);
+    if (changed || !rows || rows.some(row => !row.title) || matches?.length !== 1 || matches[0]!.id !== target.id) {
+      throw new Error(`${verb} session identity changed for ${JSON.stringify(target.title)} (expected ${target.id}).\n${await this.describe()}`);
+    }
+  }
+
+  private async waitForRemoval(target: SessionTarget): Promise<void> {
+    await this.wait(`the sidebar to drop the session ${JSON.stringify(target.title)} without switching sessions`, async () => {
+      const rows = await readSidebar(this.sidebar());
+      if (!rows || this.openSessionId() !== target.current || rows.some(row => row.active && row.id !== target.current)) return undefined;
+      if (target.current && !rows.some(row => row.id === target.current)) return undefined;
+      return rows.every(row => row.id !== target.id && row.title !== target.title) || undefined;
+    });
+  }
+
+  private async closedSession(verb: string, title: string): Promise<SessionTarget> {
+    const { rows, current } = await this.titledRows(title);
     const matching = rows.filter((row) => row.title === title);
     if (matching.length !== 1 || matching[0]!.id === current) {
       const reason =
         matching.length === 0 ? 'no session has that title' : matching.length > 1 ? `${matching.length} sessions have that title` : 'it is the open session; open another one first';
       throw new Error(`${verb} cannot pick the session ${JSON.stringify(title)}: ${reason}. The sidebar lists ${describeRows(rows, current)}.\n${await this.describe()}`);
     }
-    return matching[0]!.id;
+    return { title, id: matching[0]!.id, current };
   }
 
   private async sessionMenu(verb: string, id: string): Promise<Locator> {
@@ -2678,8 +3003,9 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
 
   async openSession(title: string): Promise<void> {
     const target = await this.otherSessionTitled('openSession()', title);
-    await this.press('openSession()', `the session ${JSON.stringify(title)} in the sidebar`, this.sessionRow(target).locator(SESSION_TITLE));
-    await this.showOpenedSession('openSession()', title, target);
+    await this.checkSessionTarget('openSession()', target);
+    await this.press('openSession()', `the session ${JSON.stringify(title)} in the sidebar`, this.sessionRow(target.id).locator(SESSION_TITLE));
+    await this.showOpenedSession('openSession()', title, target.id);
   }
 
   async openBrokenSession(title: string, problem: string): Promise<void> {
@@ -2688,14 +3014,15 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     }
     const target = await this.otherSessionTitled('openBrokenSession()', title);
     await this.closeNotices(`the notices showing ${JSON.stringify(problem)} left from earlier`, this.notices(problem));
-    await this.press('openBrokenSession()', `the session ${JSON.stringify(title)} in the sidebar`, this.sessionRow(target).locator(SESSION_TITLE));
+    await this.checkSessionTarget('openBrokenSession()', target);
+    await this.press('openBrokenSession()', `the session ${JSON.stringify(title)} in the sidebar`, this.sessionRow(target.id).locator(SESSION_TITLE));
     const shown = this.page.getByRole('status').and(this.page.locator(SHOWN));
     const prompt = firstPromptOf(title);
     let outcome: 'told' | 'opened';
     try {
       outcome = await this.wait(`a notice that the session ${JSON.stringify(title)} cannot be opened because ${JSON.stringify(problem)}`, async () => {
         if ((await this.notices(problem).count()) > 0) return 'told' as const;
-        return this.openSessionId() === target && (await this.userMessages(1, prompt).count()) > 0 ? ('opened' as const) : undefined;
+        return this.openSessionId() === target.id && (await this.userMessages(1, prompt).count()) > 0 ? ('opened' as const) : undefined;
       });
     } catch (cause) {
       throw new Error(
@@ -2708,20 +3035,11 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     }
   }
 
-  private async otherSessionTitled(verb: string, title: string): Promise<string> {
+  private async otherSessionTitled(verb: string, title: string): Promise<SessionTarget> {
     if (await this.questionShown()) {
       throw new Error(`${verb} cannot leave the open session while a question waits for an answer; answer or dismiss it first.\n${await this.describe()}`);
     }
-    const current = this.openSessionId();
-    let previous: string | undefined;
-    const rows = await this.wait(`the sidebar to list the session ${JSON.stringify(title)}, or to stop changing`, async () => {
-      const now = await this.sessionRows();
-      if (now.some((row) => row.title === title && row.id !== current)) return now;
-      const reading = JSON.stringify(now);
-      const settled = reading === previous;
-      previous = reading;
-      return settled ? now : undefined;
-    });
+    const { rows, current } = await this.titledRows(title);
     const others = rows.filter((row) => row.title === title && row.id !== current);
     if (others.length !== 1) {
       const problem =
@@ -2732,15 +3050,15 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
             : `found no session titled ${JSON.stringify(title)} in the sidebar`;
       throw new Error(`${verb} ${problem}. The sidebar lists ${describeRows(rows, current)}.\n${await this.describe()}`);
     }
-    return others[0]!.id;
+    return { title, id: others[0]!.id, current };
   }
 
   async searchSession(query: string, title: string): Promise<void> {
     if (await this.questionShown()) {
       throw new Error(`searchSession() cannot leave the open session while a question waits for an answer; answer or dismiss it first.\n${await this.describe()}`);
     }
-    const current = this.openSessionId();
-    const titled = (await this.sessionRows()).filter((row) => row.title === title);
+    const { rows, current } = await this.titledRows(title);
+    const titled = rows.filter((row) => row.title === title);
     const target = titled.filter((row) => row.id !== current);
     await this.press('searchSession()', 'the Search button in the sidebar', this.sidebar().getByRole('button', { name: SEARCH }));
     const dialog = this.page.getByRole('dialog', { name: SEARCH_DIALOG, exact: true });
@@ -2769,6 +3087,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
                   : `found ${target.length} sessions titled ${JSON.stringify(title)} in the sidebar`;
         throw new Error(`searchSession() searched for ${JSON.stringify(query)} and ${problem}. The search lists ${JSON.stringify(found)}.\n${await this.describe()}`);
       }
+      await this.checkSessionTarget('searchSession()', { title, id: target[0]!.id, current });
       await this.press('searchSession()', `the result ${JSON.stringify(title)}`, results.filter({ has: this.page.locator(SEARCH_RESULT_TITLE).getByText(title, { exact: true }) }));
     } finally {
       if (await dialog.isVisible()) {
@@ -3813,7 +4132,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     });
   }
 
-  private async stopWhileAsking(): Promise<void> {
+  private async stopWhileAsking(evidence?: DriverEvidence): Promise<void> {
     const rejections = await this.turnItems().getByText(REJECTION_NOTICE).count();
     await this.press('stop()', 'Minimize', this.minimizeButton());
     await this.wait('the approval to fold away', async () =>
@@ -3821,6 +4140,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     );
     await this.page.keyboard.press('Escape');
     await this.page.keyboard.press('Escape');
+    if (evidence) evidence.input = 'escape';
     await this.wait('the turn to stop', async () => ((await this.idle()) ? true : undefined));
     if ((await this.turnItems().getByText(REJECTION_NOTICE).count()) > rejections) {
       throw new Error(`stop() was meant to leave the approval unanswered, but the approval was rejected.\n${await this.describe()}`);
@@ -4017,6 +4337,27 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       .locator(`xpath=./*[@role="listitem" and number(@aria-posinset) >= ${from}]`)
       .filter({ hasNot: this.page.locator(REPLY_LIST) })
       .filter({ has: this.page.getByText(text, { exact: true }) });
+  }
+
+  private async waitForSteer(verb: 'steer()' | 'steerQueued()', latest: number, text: string): Promise<void> {
+    const message = this.userMessages(latest + 1, text).last().filter({ visible: true });
+    const receipt = this.page.getByRole('status')
+      .and(this.page.locator(`${STEER_RECEIPT}:is(.is-accepted, .is-injected)${SHOWN}`))
+      .filter({ hasText: /^(?:Unread|Read)$/ });
+    const confirmed = message.filter({ has: receipt });
+    const committed = message.filter({
+      has: this.page.locator(COMMITTED_BUBBLE).filter({ visible: true }),
+      hasNot: this.page.locator(STEER_RECEIPT),
+    });
+    const delivered = confirmed.or(committed);
+    const reached = async (): Promise<boolean> => {
+      const queued = verb === 'steerQueued()' ? await this.queueShown() : (await this.queuedMessage(text).count()) > 0;
+      return !queued && (await delivered.count()) === 1;
+    };
+    if ((await this.settle(`the message ${JSON.stringify(text)} to reach the running turn`, reached)) === 'over') {
+      throw new Error(`${verb} did not see ${JSON.stringify(text)} reach the turn before it ended.\n${await this.describe()}`);
+    }
+    this.steered.push(text);
   }
 
   private async latestUserPosition(): Promise<number> {
@@ -4338,7 +4679,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       try {
         await card.waitForElementState('hidden', { timeout: TIMEOUTS.wait });
       } catch (cause) {
-        throw new Error(`The original tab did not clear the answered approval: ${reasonOf(cause)}`, { cause });
+        throw new ApprovalCardWaitError(this.page, other.page, cause);
       }
       await checkTabs();
     } finally {

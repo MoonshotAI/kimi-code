@@ -71,7 +71,7 @@ export interface PromptSubmittedEvent {
 
 export interface PromptSteeredEvent {
   readonly type: 'prompt.steered';
-  readonly activePromptId: string;
+  readonly activePromptId?: string;
   readonly promptIds: readonly string[];
   readonly content: readonly MessageContent[];
   readonly steeredAt: string;
@@ -88,7 +88,7 @@ export interface PromptQueuedEvent {
 
 export interface PromptSteeredPayload {
   readonly agentId: string;
-  readonly activePromptId: string;
+  readonly activePromptId?: string;
   readonly promptIds: string[];
   readonly content: ContentPart[];
   readonly steeredAt: string;
@@ -97,7 +97,7 @@ export interface PromptSteeredPayload {
 
 const promptSteeredSchema = z.object({
   agentId: z.string(),
-  activePromptId: z.string(),
+  activePromptId: z.string().optional(),
   promptIds: z.array(z.string()),
   content: z.custom<ContentPart[]>(),
   steeredAt: z.string(),

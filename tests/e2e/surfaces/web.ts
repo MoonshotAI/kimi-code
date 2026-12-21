@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
-import { basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 
-import { FAKE_MCP_OAUTH_APPROVE, kimiCliCommand, repoPath, TIMEOUTS, until, type TestHome } from '@moonshot-ai/testkit/fixtures';
+import { FAKE_MCP_OAUTH_APPROVE, installedKimiCliEntry, kimiCliCommand, repoPath, TIMEOUTS, until, type TestHome } from '@moonshot-ai/testkit/fixtures';
 import { chromium, test, type BrowserContext, type Page } from '@playwright/test';
 
 import type { Diagnostics } from '../support/diagnostics';
@@ -416,8 +416,13 @@ function launchPort(reopen: SurfaceLaunch['reopen'], ownPorts: PortRange): strin
 }
 
 export async function startWeb({ home, reopen, workspaceTrust, kimiAccount, variant, serverToken, withoutProject, sessionLoadLagMs }: SurfaceLaunch, diagnostics: Diagnostics, desktop = false): Promise<WebDriver> {
-  const assets = repoPath('apps', 'kimi-code', 'web-dist', 'index.html');
-  if (!existsSync(assets)) throw new Error(`${assets} does not exist; build the web assets first with "pnpm sync:web".`);
+  const installed = installedKimiCliEntry();
+  const root = installed === undefined ? repoPath('apps', 'kimi-code') : dirname(dirname(installed));
+  const assets = join(root, 'web-dist', 'index.html');
+  if (!existsSync(assets)) {
+    if (installed !== undefined) throw new Error(`Installed CLI is missing ${assets}`);
+    throw new Error(`${assets} does not exist; build the web assets first with "pnpm sync:web".`);
+  }
   const ownPorts = workerWebPorts(test.info().parallelIndex);
   const wanted = reopen === undefined ? undefined : launchPort(reopen, ownPorts);
   const overLan = variant === 'insecure-origin';

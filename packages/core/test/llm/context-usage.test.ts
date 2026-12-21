@@ -94,7 +94,7 @@ describe('calibrated token estimation', () => {
     expect(estimateTextTokens('🙂')).toBe(Math.ceil(CHAR_WEIGHTS.other));
 
     const messages = [createUserMessage('Read config.json and 返回结果')];
-    const estimates = ['kimi-k3.1-pro', 'coding-model-1120', 'claude-opus-5-5', 'custom-model'].map((name) =>
+    const estimates = ['kimi-k3.1-pro', 'test-model-a', 'claude-opus-5-5', 'custom-model'].map((name) =>
       estimateRequestInputTokens({
         model: { spec: { provider: 'test', name } },
         protocol: { base: { name: 'openai' } },

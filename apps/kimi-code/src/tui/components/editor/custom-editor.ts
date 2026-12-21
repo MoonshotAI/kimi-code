@@ -10,6 +10,8 @@ import {
   visibleWidth,
   type SelectItem,
   type TUI,
+  type TuiMouseEvent,
+  type TuiMouseEventResult,
 } from '@moonshot-ai/pi-tui';
 
 import type { SubmitKey } from '#/tui/config';
@@ -126,7 +128,9 @@ export class CustomEditor extends Editor implements CompletionMenuEditor {
   public borderHighlighted = false;
   public terminalFocused = true;
   public onPasteImage?: () => Promise<boolean>;
+  public onClick?: () => void;
 
+  private pasted: string | undefined;
   private consumingPaste = false;
   private consumeBuffer = '';
   private pasteInFlight = false;
@@ -140,6 +144,23 @@ export class CustomEditor extends Editor implements CompletionMenuEditor {
 
   get submitKey(): SubmitKey {
     return this.currentSubmitKey;
+  }
+
+  get pastedText(): string | undefined {
+    return this.pasted;
+  }
+
+  override insertTextAtCursor(text: string): void {
+    super.insertTextAtCursor(text);
+    if (this.pasteInFlight) this.pasted = text;
+  }
+
+  override handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
+    if (event.type === 'click' && event.button === 'left') {
+      this.pasted = undefined;
+      this.onClick?.();
+    }
+    return super.handleMouse(event);
   }
 
   setArgumentHints(hints: ReadonlyMap<string, string>): void {
@@ -379,6 +400,7 @@ export class CustomEditor extends Editor implements CompletionMenuEditor {
     if (isKeyRelease(normalized)) {
       return;
     }
+    this.pasted = undefined;
 
     if (this.pasteInFlight) {
       this.pasteInputQueue.push(normalized);

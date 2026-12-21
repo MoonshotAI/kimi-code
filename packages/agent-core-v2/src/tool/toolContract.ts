@@ -7,6 +7,8 @@ export const DEFAULT_TOOL_RESULT_MAX_RETAINED_CHARS = 10_000_000;
 export interface ToolResultSpill {
   readonly outputPath?: string;
   readonly totalChars?: number;
+  /** A notice generated separately from the output, even if the log contains the same text. */
+  readonly separateNotice?: string;
   readonly suffix?: string;
 }
 

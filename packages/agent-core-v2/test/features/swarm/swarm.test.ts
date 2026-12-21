@@ -387,24 +387,24 @@ describe('AgentSwarmService', () => {
       bus.publish(new CoreLoopEvent({ agentId: agent.agentId, event }), agent);
 
     swarm.enter('task');
-    emit({ type: 'turn.started', turnId: 0, trigger: 'normal' });
+    emit({ type: 'turn.started', promptIds: [], turnId: 0, trigger: 'normal' });
     emit({
-      type: 'turn.ended',
+      type: 'turn.ended', promptIds: [],
       turnId: 0,
       outcome: { type: 'blocked', at: 'turn.starting', cause: { by: 'prompt', reason: 'blocked' } },
     });
     emit({ type: 'prompt.canceled', promptId: 'p1', canceled: true, startingTurnId: 1 });
-    emit({ type: 'turn.ended', turnId: 1, outcome: { type: 'aborted' } });
+    emit({ type: 'turn.ended', promptIds: [], turnId: 1, outcome: { type: 'aborted' } });
     expect(swarm.isActive).toBe(true);
 
-    emit({ type: 'turn.started', turnId: 2, trigger: 'normal' });
+    emit({ type: 'turn.started', promptIds: [], turnId: 2, trigger: 'normal' });
     emit({ type: 'step.started', turnId: 2, step: 1, stepId: 's2' });
-    emit({ type: 'turn.ended', turnId: 2, outcome: { type: 'done' } });
+    emit({ type: 'turn.ended', promptIds: [], turnId: 2, outcome: { type: 'done' } });
     expect(swarm.isActive).toBe(false);
 
     swarm.enter('manual');
     emit({ type: 'step.started', turnId: 3, step: 1, stepId: 's3' });
-    emit({ type: 'turn.ended', turnId: 3, outcome: { type: 'done' } });
+    emit({ type: 'turn.ended', promptIds: [], turnId: 3, outcome: { type: 'done' } });
     expect(swarm.isActive).toBe(true);
   });
 

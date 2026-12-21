@@ -26,7 +26,7 @@ const apiMock = {
 const api = apiMock as unknown as KimiWebApi;
 
 function echoSubmit(input: PromptSubmission): PromptSubmitResult {
-  return { promptId: input.promptId!, userMessageId: input.promptId! };
+  return { promptId: input.promptId!, userMessageId: input.promptId!, acceptedAs: 'turn' };
 }
 
 function sentPromptId(index: number): string {
@@ -305,10 +305,7 @@ describe('useSideChat — sendSideChatPromptOn', () => {
   });
 
   it('drops the pending message and reports not-sent when the server fails the prompt before its turn', async () => {
-    apiMock.submitPrompt.mockImplementationOnce(async (_sid: string, input: PromptSubmission) => ({
-      ...echoSubmit(input),
-      status: 'failed',
-    }));
+    apiMock.submitPrompt.mockRejectedValueOnce(new Error('prompt rejected before its turn'));
     const { sideChat, pushOperationFailure } = createSideChat();
     await sideChat.openSideChatOn('sess_1');
 
@@ -318,7 +315,7 @@ describe('useSideChat — sendSideChatPromptOn', () => {
     expect(pushOperationFailure).toHaveBeenCalledWith(
       'sendSideChatPrompt',
       expect.any(Error),
-      expect.objectContaining({ sessionId: 'sess_1', message: 'warnings.promptFailedMessage' }),
+      expect.objectContaining({ sessionId: 'sess_1' }),
     );
   });
 

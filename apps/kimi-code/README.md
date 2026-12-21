@@ -46,6 +46,8 @@ Or with pnpm:
 pnpm add -g @moonshot-ai/kimi-code
 ```
 
+If `kimi --version` still shows the Python version or you see a retirement notice, [repair the npm command](https://moonshotai.github.io/kimi-code/en/guides/getting-started.html#check-the-npm-command) without reinstalling.
+
 For upgrade and uninstall instructions, see the [Getting Started guide](https://moonshotai.github.io/kimi-code/en/guides/getting-started).
 
 ## Quick Start

@@ -1,0 +1,166 @@
+import { mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { expect, it, onTestFinished, vi } from 'vitest';
+
+import { AppendLogStore } from '#/store/append-log';
+import { InMemoryStorageService } from '#/store/backend/memory';
+import { FileStorageService } from '#/store/backend/node';
+
+const scope = 'agents/main';
+const key = 'wire.jsonl';
+
+it('keeps a stale writer fenced when a separate reader inspects the new version', async () => {
+  const storage = new InMemoryStorageService();
+  const log = new AppendLogStore(storage);
+  const holder = log.acquire(scope, key);
+  const binding = log.bindWriteGuard(scope, key, () => true);
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  onTestFinished(async () => {
+    holder.dispose();
+    binding.dispose();
+    await log.drainRetirements();
+    warn.mockRestore();
+    log.dispose();
+  });
+  await log.rewrite(scope, key, [{ n: 1 }]);
+  await storage.write(scope, key, new TextEncoder().encode('{"n":2}\n'));
+  const observed: unknown[] = [];
+  for await (const record of log.read(scope, key)) observed.push(record);
+  expect(observed).toEqual([{ n: 2 }]);
+  expect(log.externallyModified(scope, key)).toBe(true);
+  log.append(scope, key, { n: 3 });
+  await log.flush();
+  expect(new TextDecoder().decode(await storage.read(scope, key))).toBe('{"n":2}\n');
+  expect(warn).toHaveBeenCalledWith(expect.stringContaining('write guard declined'));
+});
+
+it('does not duplicate the committed prefix if a queued replacement loses ownership', async () => {
+  const storage = new InMemoryStorageService();
+  const log = new AppendLogStore(storage);
+  const append = storage.append.bind(storage);
+  let start!: () => void;
+  let finish!: () => void;
+  const started = new Promise<void>((resolve) => { start = resolve; });
+  const finished = new Promise<void>((resolve) => { finish = resolve; });
+  let allowed = true;
+  const guard = log.bindWriteGuard(scope, key, () => allowed);
+  onTestFinished(() => {
+    finish();
+    guard.dispose();
+    log.dispose();
+  });
+  vi.spyOn(storage, 'append').mockImplementationOnce(async (...args) => {
+    await append(...args);
+    start();
+    await finished;
+  });
+  log.append(scope, key, { n: 1 });
+  await started;
+  const replacement = log.rewrite(scope, key, [{ n: 9 }]);
+  log.append(scope, key, { n: 2 });
+  allowed = false;
+  finish();
+  await expect(replacement).rejects.toMatchObject({ code: 'storage.locked' });
+  allowed = true;
+  await log.flush();
+  expect(new TextDecoder().decode(await storage.read(scope, key))).toBe('{"n":1}\n{"n":2}\n');
+});
+
+it.each(['release', 'unbind'] as const)(
+  'keeps the original guard through retirement when %s comes first and a new writer opens',
+  async (first) => {
+    const storage = new InMemoryStorageService();
+    const log = new AppendLogStore(storage);
+    const old = log.acquire(scope, key);
+    const binding = log.bindWriteGuard(scope, key, () => false);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    onTestFinished(() => {
+      warn.mockRestore();
+      log.dispose();
+    });
+    log.append(scope, key, { owner: 'stale' });
+    await log.flush();
+    if (first === 'release') old.dispose();
+    binding.dispose();
+    if (first === 'unbind') old.dispose();
+    const current = log.acquire(scope, key);
+    const writer = log.bindWriteGuard(scope, key, () => true);
+    log.append(scope, key, { owner: 'current' });
+    await log.flush();
+    current.dispose();
+    writer.dispose();
+    await log.drainRetirements();
+    expect(new TextDecoder().decode(await storage.read(scope, key))).toBe('{"owner":"current"}\n');
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('dropping 1 unflushed record'));
+  },
+);
+
+it('rechecks authority for a new batch queued behind an in-flight append', async () => {
+  const storage = new InMemoryStorageService();
+  const log = new AppendLogStore(storage);
+  const append = storage.append.bind(storage);
+  let allowed = true;
+  const binding = log.bindWriteGuard(scope, key, () => allowed);
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  onTestFinished(() => {
+    warn.mockRestore();
+    binding.dispose();
+    log.dispose();
+  });
+  vi.spyOn(storage, 'append').mockImplementationOnce(async (...args) => {
+    await append(...args);
+    allowed = false;
+    log.append(scope, key, { n: 2 });
+  });
+  log.append(scope, key, { n: 1 });
+  await log.flush();
+  expect(new TextDecoder().decode(await storage.read(scope, key))).toBe('{"n":1}\n');
+  allowed = true;
+  await log.flush();
+  expect(new TextDecoder().decode(await storage.read(scope, key))).toBe('{"n":1}\n{"n":2}\n');
+});
+
+it('checks a queued rewrite at commit time and leaves the previous version intact on rejection', async () => {
+  const storage = new InMemoryStorageService();
+  const log = new AppendLogStore(storage);
+  const initial = [{ n: 1 }];
+  await log.rewrite(scope, key, initial);
+  let allowed = true;
+  const binding = log.bindWriteGuard(scope, key, () => allowed);
+  onTestFinished(() => {
+    binding.dispose();
+    log.dispose();
+  });
+  const rewrite = log.rewrite(scope, key, [{ n: 2 }]);
+  allowed = false;
+  await expect(rewrite).rejects.toMatchObject({ code: 'storage.locked' });
+  expect(new TextDecoder().decode(await storage.read(scope, key))).toBe('{"n":1}\n');
+  allowed = true;
+  await log.rewrite(scope, key, [{ n: 3 }]);
+  expect(new TextDecoder().decode(await storage.read(scope, key))).toBe('{"n":3}\n');
+});
+
+it('detects an atomic replacement of equal length and accepts the next read and local commits', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'append-log-revision-'));
+  const storage = new FileStorageService(home);
+  const log = new AppendLogStore(storage);
+  onTestFinished(async () => {
+    log.dispose();
+    await rm(home, { recursive: true, force: true });
+  });
+  await log.rewrite(scope, key, [{ n: 1 }]);
+  expect(log.externallyModified(scope, key)).toBe(false);
+  const replacement = join(home, 'replacement');
+  await writeFile(replacement, '{"n":2}\n');
+  await rename(replacement, storage.pathFor(scope, key));
+  expect(log.externallyModified(scope, key)).toBe(true);
+  const seen: unknown[] = [];
+  for await (const record of log.read(scope, key)) seen.push(record);
+  expect(seen).toEqual([{ n: 2 }]);
+  expect(log.externallyModified(scope, key)).toBe(false);
+  log.append(scope, key, { n: 3 });
+  await log.flush();
+  expect(log.externallyModified(scope, key)).toBe(false);
+});

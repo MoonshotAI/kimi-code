@@ -63,6 +63,7 @@ interface TurnError {
   code?: string;
   message?: string;
   statusCode?: number;
+  endReason?: string;
 }
 
 const userTurn = { id: 'u1', role: 'user', no: 1, text: 'hi', createdAt: '2025-01-01T10:00:00.000Z' } as ChatTurn;
@@ -80,6 +81,7 @@ let props: {
   sessionId: string;
   turnFailed: boolean;
   turnError: TurnError | null;
+  onResumeTurn: () => void;
 };
 
 function mount(turnError: TurnError | null): void {
@@ -88,6 +90,7 @@ function mount(turnError: TurnError | null): void {
     sessionId: 's1',
     turnFailed: true,
     turnError,
+    onResumeTurn: vi.fn(),
   });
   app = createApp({
     setup() {
@@ -147,6 +150,30 @@ describe('ChatPane turn failure', () => {
     mount({ code: 'provider.api_error', message: '', statusCode: 400 });
     await nextTick();
     expect(host.querySelector('.tf-sub')).toBeNull();
+  });
+
+  it('shows a hook-blocked prompt with its reason and no continue action', async () => {
+    mount({ code: 'prompt.blocked', message: 'Direct changes to production config are not allowed.', endReason: 'blocked' });
+    await nextTick();
+
+    const card = host.querySelector('.turn-failed');
+    expect(card?.getAttribute('role')).toBe('alert');
+    expect(card?.querySelector('.tf-title')?.textContent).toBe('Prompt blocked by a hook');
+    expect(card?.querySelector('.tf-sub')?.textContent).toBe('Direct changes to production config are not allowed.');
+    expect(card?.querySelector('.tf-meta')?.textContent).toBe('prompt.blocked');
+    expect(card?.querySelector('button')).toBeNull();
+  });
+
+  it('offers continue for a failed turn that was not blocked', async () => {
+    mount({ code: 'provider.api_error', message: 'stub error 500', statusCode: 500 });
+    await nextTick();
+
+    const card = host.querySelector('.turn-failed');
+    expect(card?.querySelector('.tf-title')?.textContent).toBe('Model request failed — this turn was interrupted');
+    const resume = card?.querySelector<HTMLButtonElement>('button');
+    expect(resume?.textContent?.trim()).toBe('Continue');
+    resume!.click();
+    expect(props.onResumeTurn).toHaveBeenCalledOnce();
   });
 });
 

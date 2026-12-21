@@ -1,0 +1,170 @@
+name: Interaction performance
+
+on:
+  workflow_call:
+    inputs:
+      day:
+        type: string
+        required: true
+  workflow_dispatch:
+    inputs:
+      profile:
+        type: choice
+        options: [daily, web, desktop, sessions, macos, windows, all]
+        default: daily
+
+permissions:
+  contents: read
+
+env:
+  REFERENCE_COMMIT: fba05fe11870560d3235453eb4bd5e4d0d66ae06
+
+jobs:
+  plan:
+    name: Performance plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    outputs:
+      jobs: ${{ steps.plan.outputs.jobs }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          sparse-checkout: scripts
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - id: plan
+        env:
+          PROFILE: ${{ inputs.profile || 'scheduled' }}
+          DAY: ${{ inputs.day || '0' }}
+        run: node scripts/interaction-perf.mjs plan "$PROFILE" "$DAY"
+
+  measure:
+    name: Performance (${{ matrix.name }})
+    needs: plan
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.jobs) }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      KIMI_SKIP_DESKTOP_PTY_REBUILD: ${{ !matrix.desktop && '1' || '' }}
+      PROFILE: ${{ matrix.name }}
+      PERF_SURFACE: ${{ matrix.desktop && 'desktop' || 'web' }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - if: inputs.day != ''
+        uses: actions/download-artifact@v8
+        with:
+          name: e2e-cli
+          path: apps/kimi-code
+      - if: inputs.day != '' && matrix.desktop
+        uses: actions/download-artifact@v8
+        with:
+          name: e2e-desktop
+          path: apps/desktop
+      - name: Build the selected revision for a standalone replay
+        if: inputs.day == ''
+        run: |
+          pnpm --filter @moonshot-ai/kimi-code run build
+          if [[ "$PROFILE" == desktop ]]; then pnpm --filter kimi-code-app run build; fi
+      - name: Check out the known-good workload reference
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ env.REFERENCE_COMMIT }}
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/packages/testkit/corpus/
+          path: .tmp/ref
+          persist-credentials: false
+      - name: Reuse only the reference build
+        id: reference
+        uses: actions/cache@v5
+        with:
+          key: interaction-v1-${{ runner.os }}-${{ runner.arch }}-${{ matrix.desktop }}-${{ env.REFERENCE_COMMIT }}-${{ hashFiles('.nvmrc') }}
+          path: |
+            .tmp/ref/apps/kimi-code/dist
+            .tmp/ref/apps/kimi-code/web-dist
+            .tmp/ref/apps/kimi-code/native
+            .tmp/ref/apps/desktop/out
+            .tmp/ref/apps/desktop/desktop-dist
+      - name: Install dependencies and build missing reference assets
+        working-directory: .tmp/ref
+        env:
+          REUSED: ${{ steps.reference.outputs.cache-hit }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$REFERENCE_COMMIT"
+          pnpm install --frozen-lockfile
+          if [[ "$REUSED" != true ]]; then
+            pnpm --filter @moonshot-ai/kimi-code run build
+            if [[ "$PROFILE" == desktop ]]; then pnpm --filter kimi-code-app run build; fi
+          fi
+          test -s apps/kimi-code/dist/main.mjs
+          test -s apps/kimi-code/web-dist/index.html
+          node -p "'PERF_REFERENCE_ENTRY='+require('node:path').resolve('apps/kimi-code/dist/main.mjs')" >> "$GITHUB_ENV"
+      - if: matrix.browser
+        run: |
+          node -p "'PLAYWRIGHT_BROWSERS_PATH='+require('node:path').join(process.env.RUNNER_TEMP,'browsers')" >> "$GITHUB_ENV"
+      - if: matrix.browser
+        run: pnpm --filter @moonshot-ai/e2e exec playwright install chromium --only-shell
+      - if: matrix.desktop
+        run: |
+          bash scripts/test-infra/install-desktop-deps.sh
+          pnpm --filter kimi-code-app exec node -e "require('electron')"
+      - name: Alternate the reference and candidate on this runner
+        id: samples
+        env:
+          FILES: ${{ matrix.files }}
+          PERF_MODE: compare
+          PERF_PROFILE: ${{ matrix.name }}
+          PERF_SAMPLES_DIR: ${{ runner.temp }}/interaction
+          PERF_METRICS_DIR: ${{ runner.temp }}/nightly-metrics
+          NIGHTLY_RESULTS_FILE: ${{ runner.temp }}/e2e-results/interaction.json
+          NIGHTLY_RESULTS_SUITE: perf
+        run: |
+          git rev-parse HEAD
+          read -ra suites <<< "$FILES"
+          prefix=()
+          if [[ "$PROFILE" == desktop ]]; then
+            prefix=(xvfb-run --auto-servernum --server-args="-screen 0 1600x1200x24")
+          fi
+          "${prefix[@]}" pnpm exec vitest run --config apps/desktop/tests/perf/interaction/vitest.config.ts \
+            --reporter=default --reporter=./scripts/vitest-nightly-results.mjs "${suites[@]}"
+      - name: Check the selected suites and scorecard metrics
+        run: node scripts/interaction-perf.mjs verify "$PROFILE"
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() && steps.samples.outcome != 'skipped' }}
+        with:
+          name: e2e-results-interaction-${{ matrix.name }}
+          path: ${{ runner.temp }}/e2e-results
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() && steps.samples.outcome != 'skipped' }}
+        with:
+          name: nightly-metrics-interaction-${{ matrix.name }}
+          path: ${{ runner.temp }}/nightly-metrics
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() && steps.samples.outcome != 'skipped' }}
+        with:
+          name: interaction-samples-${{ matrix.name }}
+          path: ${{ runner.temp }}/interaction
+          if-no-files-found: error
+          retention-days: 7
