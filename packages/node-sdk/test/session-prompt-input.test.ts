@@ -62,7 +62,6 @@ describe('Session.prompt input normalization', () => {
       createdAt: '2026-01-01T00:00:00.000Z',
       state: 'running',
       steered: true,
-      turnId: 4,
     } as const;
     const steer = vi.fn(async () => submission);
     const session = new Session({

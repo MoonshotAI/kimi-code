@@ -1,63 +1,36 @@
-import type { ComputedRef } from 'vue';
 import type { AppSession } from '@moonshot-ai/app-core/api';
-import type { ActivityState } from '@moonshot-ai/app-core/client/types';
 import { t } from '../client/deps';
 import { getDraftPromotion } from '../client/draftPromotion';
 import { createWorkspaceBoot } from '../client/boot';
 import { createSessionRoute } from '../client/sessionRoute';
 import { createSessionSelection } from '../client/sessionSelection';
 import { createSessionActions } from '../client/sessionActions';
-import { usePromptPipeline } from '../client/usePromptPipeline';
-import type { ExtendedState } from '../client/types';
-import type { ChatGateVerdict } from '../lib/chatGate';
+import { createPromptPipeline, type PromptPipelineDeps } from '../client/usePromptPipeline';
 import { configureWorkspaceHooks } from '../lib/workspaceHooks';
 import { workspaceModeActions } from '../lib/workspaceModeActions';
-import type {
-  PersistSessionProfilePatch,
-  UseModelProviderState,
-} from '../client/useModelProviderState';
-import type { UseSideChat } from '../client/useSideChat';
 import { useGoalActions } from '../composables/useGoalActions';
 import { useWarningActions } from '../composables/useWarningActions';
+import { useWorkspaceLifecycle } from '../composables/useWorkspaceLifecycle';
+import { useWorkspaceNavigation, type WorkspaceNavigation } from '../composables/useWorkspaceNavigation';
+import { useFlatSessions } from '../composables/useFlatSessions';
 import { authStore } from '../stores/auth';
-import { modeStore } from '../stores/mode';
 import { permissionsStore } from '../stores/permissions';
-import { promptStore } from '../stores/prompt';
 import { sessionListStore } from '../stores/sessionList';
-import { sessionsStore } from '../stores/sessions';
 import { warningsStore } from '../stores/warnings';
-import { setWorkspacesHooks, workspacesStore } from '../stores/workspaces';
 
-export interface WorkspaceRigDeps {
-  sideChat: UseSideChat;
-  modelProvider: UseModelProviderState;
-  activity: ComputedRef<ActivityState>;
+export interface WorkspaceRigDeps extends Omit<PromptPipelineDeps, 'selectSession' | 'watchDraftEntry'> {
   updateSession: (id: string, update: (session: AppSession) => AppSession) => void;
-  upsertSessionSorted: (session: AppSession) => void;
   appendSession: (session: AppSession) => void;
   unpinSessions: (ids: string[]) => void;
   setActiveSessionId: (id: string | undefined) => void;
-  nextOptimisticMsgId: () => string;
   mainUndoTarget: (sessionId: string, turnId?: string) => { turnId: string; text: string } | null;
-  isMainTurnRunning?: (sessionId: string) => boolean;
-  hasUnechoedPrompt?: (sessionId: string) => boolean;
-  isCompacting?: (sessionId: string) => boolean;
-  isMainWaitForWaiting?: (sessionId: string) => boolean;
-  promptIdToAbort?: (sessionId: string) => string | undefined;
   connectEventsIfNeeded?: () => void;
   hasLoadedMessages: (sessionId: string) => boolean;
   whenMainConversationLoaded?: (sessionId: string) => Promise<void>;
   markSessionStatusSettled: (sessionId: string) => void;
-  persistSessionProfile: (
-    patch: PersistSessionProfilePatch,
-    sessionId?: string,
-    preserveDraftThinking?: boolean,
-  ) => Promise<boolean>;
-  whenSessionProfileSettled: (sid: string) => Promise<boolean>;
-  mapSendAuthFailure?: (err: unknown, sid?: string) => Promise<ChatGateVerdict | null>;
 }
 
-export function createWorkspaceRig(rawState: ExtendedState, deps: WorkspaceRigDeps) {
+export function createWorkspaceRig(deps: WorkspaceRigDeps) {
   const sessionSelection = createSessionSelection({
     modelProvider: deps.modelProvider,
     hasLoadedMessages: deps.hasLoadedMessages,
@@ -66,21 +39,15 @@ export function createWorkspaceRig(rawState: ExtendedState, deps: WorkspaceRigDe
     appendSession: deps.appendSession,
     setActiveSessionId: deps.setActiveSessionId,
     writeSessionUrl: (sessionId, mode) => sessionRoute.writeSessionUrl(sessionId, mode),
-    setMainView: (view) => {
-      rawState.mainView = view;
-    },
-    setSessionLoading: (loading) => {
-      rawState.sessionLoading = loading;
-    },
   });
-  const sessionRoute = createSessionRoute(rawState, {
+  const sessionRoute = createSessionRoute({
     selectSession: sessionSelection.selectSession,
     fetchSessionIntoList: sessionSelection.fetchSessionIntoList,
     setActiveSessionId: deps.setActiveSessionId,
     beginNavigation: sessionSelection.beginNavigation,
     isCurrentNavigation: sessionSelection.isCurrentNavigation,
   });
-  const promptPipeline = usePromptPipeline(rawState, {
+  const promptPipeline = createPromptPipeline({
     sideChat: deps.sideChat,
     modelProvider: deps.modelProvider,
     activity: deps.activity,
@@ -90,6 +57,7 @@ export function createWorkspaceRig(rawState: ExtendedState, deps: WorkspaceRigDe
     mapSendAuthFailure: deps.mapSendAuthFailure,
     isMainTurnRunning: deps.isMainTurnRunning,
     hasUnechoedPrompt: deps.hasUnechoedPrompt,
+    transcriptHasPrompt: deps.transcriptHasPrompt,
     isCompacting: deps.isCompacting,
     isMainWaitForWaiting: deps.isMainWaitForWaiting,
     promptIdToAbort: deps.promptIdToAbort,
@@ -103,11 +71,9 @@ export function createWorkspaceRig(rawState: ExtendedState, deps: WorkspaceRigDe
     selectSession: sessionSelection.selectSession,
     upsertSessionSorted: deps.upsertSessionSorted,
     promptBacklog: promptPipeline.promptBacklog,
-    isCompactionRunning: (sessionId) =>
-      promptStore().isCompactFlushHeld(sessionId) || deps.isCompacting?.(sessionId) === true,
-    flushQueue: promptPipeline.flushQueueHead,
+    isCompactionRunning: (sessionId) => deps.isCompacting?.(sessionId) === true,
   });
-  const workspaceBoot = createWorkspaceBoot(rawState, {
+  const workspaceBoot = createWorkspaceBoot({
     connectEventsIfNeeded: deps.connectEventsIfNeeded,
     modelProvider: deps.modelProvider,
     bindSessionRoute: sessionRoute.bindSessionRoute,
@@ -115,30 +81,17 @@ export function createWorkspaceRig(rawState: ExtendedState, deps: WorkspaceRigDe
     unpinSessions: deps.unpinSessions,
     sessionSelection,
   });
-  setWorkspacesHooks({
+  const navigation: WorkspaceNavigation = {
     selectSession: (sid, opts) => sessionSelection.selectSession(sid, opts),
     openDraft: sessionRoute.openDraft,
     leaveToDraft: sessionRoute.leaveToDraft,
-  });
+  };
+  const { openWorkspace, openWorkspaceDraft, openNewSessionDraft } = useWorkspaceNavigation(navigation);
+  const { applyWorkspaceEvent } = useWorkspaceLifecycle(navigation);
   configureWorkspaceHooks(deps.persistSessionProfile);
   const { createGoalObjective, createGoal, controlGoal, editGoalObjective } = useGoalActions({ t, promptPipeline });
   const { refreshSessionWarnings } = useWarningActions();
-
-  async function sendTowerPrompt(text: string, editText?: string): Promise<void> {
-    const sid = sessionsStore().activeSessionId;
-    if (!sid) {
-      const wsId = workspacesStore().activeWorkspaceId;
-      if (!wsId) return;
-      await promptPipeline.startSessionAndSendPrompt(wsId, promptPipeline.createPromptEnvelope({ text }));
-      return;
-    }
-    const busy = deps.activity.value !== 'idle' || promptStore().inFlightBySession[sid] === true;
-    if (busy && (modeStore().towerModeBySession?.[sid] ?? false)) {
-      await promptPipeline.steerPrompt(promptPipeline.createPromptEnvelope({ text }));
-      return;
-    }
-    await promptPipeline.sendPrompt(promptPipeline.createPromptEnvelope({ text }), editText);
-  }
+  const { ensureFlatSessions, loadMoreFlatSessions } = useFlatSessions();
 
   return {
     initialized: workspaceBoot.initialized,
@@ -148,8 +101,8 @@ export function createWorkspaceRig(rawState: ExtendedState, deps: WorkspaceRigDe
     load: workspaceBoot.load,
     loadMoreSessions: sessionListStore().loadMoreSessions,
     loadAllSessions: sessionListStore().loadAllSessions,
-    ensureFlatSessions: sessionListStore().ensureFlatSessions,
-    loadMoreFlatSessions: sessionListStore().loadMoreFlatSessions,
+    ensureFlatSessions,
+    loadMoreFlatSessions,
     ensureDoneSessions: sessionListStore().ensureDoneSessions,
     loadMoreDoneSessions: sessionListStore().loadMoreDoneSessions,
     createPromptEnvelope: promptPipeline.createPromptEnvelope,
@@ -164,6 +117,10 @@ export function createWorkspaceRig(rawState: ExtendedState, deps: WorkspaceRigDe
     leaveSession: sessionRoute.leaveSession,
     openMainView: sessionRoute.openMainView,
     closeMainView: sessionRoute.closeMainView,
+    openWorkspace,
+    openWorkspaceDraft,
+    openNewSessionDraft,
+    applyWorkspaceEvent,
     openSessionAdmin: sessionRoute.openSessionAdmin,
     closeSessionAdmin: sessionRoute.closeSessionAdmin,
     fetchSessionIntoList: sessionSelection.fetchSessionIntoList,
@@ -176,7 +133,6 @@ export function createWorkspaceRig(rawState: ExtendedState, deps: WorkspaceRigDe
     wouldEnqueuePrompt: promptPipeline.wouldEnqueuePrompt,
     wouldSteerPrompt: promptPipeline.wouldSteerPrompt,
     steerPrompt: promptPipeline.steerPrompt,
-    steerPromptDirect: promptPipeline.steerPromptDirect,
     steerQueued: promptPipeline.steerQueued,
     resumeQueueIfIdle: promptPipeline.resumeQueueIfIdle,
     uploadImage: promptPipeline.uploadImage,
@@ -189,7 +145,7 @@ export function createWorkspaceRig(rawState: ExtendedState, deps: WorkspaceRigDe
     runSessionWorktreeAction: promptPipeline.runSessionWorktreeAction,
     refreshSessionWarnings,
     markSessionWarningShown: warningsStore().markSessionWarningShown,
-    ...workspaceModeActions(sendTowerPrompt),
+    ...workspaceModeActions(promptPipeline.sendTowerPrompt),
     createGoalObjective,
     createGoal,
     controlGoal,

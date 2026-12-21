@@ -28,9 +28,9 @@ export interface ActivityBrowserOptions {
 export function summarizeActivity(
   t: Translator,
   items: ActivitySummaryItem[],
-  opts: { durationMs?: number; browser?: ActivityBrowserOptions } = {},
+  opts: { durationMs?: number; locale?: string; browser?: ActivityBrowserOptions } = {},
 ): ActivitySummary {
-  return summarizeActivityBase(t, items, { durationMs: opts.durationMs, providers: [browserClauseProvider(t, opts.browser)] });
+  return summarizeActivityBase(t, items, { durationMs: opts.durationMs, locale: opts.locale, providers: [browserClauseProvider(t, opts.browser)] });
 }
 
 export function summarizeLive(

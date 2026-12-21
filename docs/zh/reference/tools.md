@@ -33,7 +33,7 @@
 
 使用 `offset`（默认 0）和 `head_limit`（默认 100）对匹配路径分页；有更多结果时，工具会给出下一页的 offset。设置 `head_limit: 0` 可取消条数限制，但字符上限仍然有效：达到上限时，页面会在完整路径处结束，并给出下一页的 offset。较大的页面会保存到文件，Agent 可用 `Read` 读取。每次调用都会重新搜索当前文件系统，因此文件变化可能导致跨页结果移动。超时、目录无法读取或输出采集上限仍可能造成搜索不完整；结果会提示这些情况，增加 offset 无法恢复尚未收集的路径。
 
-**`ReadMediaFile`** 将图片或视频以多模态内容发送给模型。它接受 `path`，以及 `region`、`full_resolution` 等可选的图片细节参数；文件大小上限为 100 MB。默认读图会无损保存原图，并在发送前按当前模型的接收方式适配：内嵌发送时压缩到 `max_edge_px` 与 `read_byte_budget` 以内，文件上传发送时（例如 Kimi 模型）仅在超出 `max_edge_px` 时按比例缩小（见 [`image` 配置](../configuration/config-files.md#image)）。如果图片无法安全解码或压缩后仍超出限制，原图不会被发送，而是提示模型改用 `region` 查看局部或先创建更小的副本。是否可用取决于当前模型的视觉能力（`image_in` / `video_in`）。
+**`ReadMediaFile`** 将图片或视频以多模态内容发送给模型。它接受 `path`，以及 `region`、`full_resolution` 等可选的图片细节参数；文件大小上限为 100 MB。默认读图会无损保存原图，并在发送前按当前模型的接收方式适配：内嵌发送时压缩到 `max_edge_px` 与 `read_byte_budget` 以内，文件上传发送时（例如 Kimi 模型）仅在超出 `max_edge_px` 时按比例缩小（见 [`image` 配置](../configuration/config-files.md#image)）。无法安全解码的图片在不超过供应商单图内嵌上限时会按原图发送；若超出发送限制或压缩后仍超出限制，原图不会被发送，而是提示模型先裁剪或创建更小的副本再读取。是否可用取决于当前模型的视觉能力（`image_in` / `video_in`）。使用 Kimi 模型时，单次请求中所有视频的总时长上限为 500 秒（包含历史消息中的视频），超出时较早的视频会被省略并提示先裁剪或分段；读取长视频前建议先用 `ffmpeg` 等工具切出不超过上限的片段。
 
 ## Shell
 
@@ -46,11 +46,11 @@
 - `command`（必填）：要执行的 Shell 命令
 - `cwd`：工作目录
 - `timeout`：超时时间（毫秒）；前台默认 60 秒、最长 5 分钟
-- `run_in_background`：是否以后台任务运行；后台默认 10 分钟超时（print 模式 `kimi -p` 下默认无超时）
+- `run_in_background`：是否以后台任务运行；后台任务默认无超时（传入 `timeout` 秒数可设置后台限时，最长 24 小时）
 - `description`：后台任务描述，`run_in_background=true` 时必填
-- `disable_timeout`：后台任务是否取消超时限制
+- `disable_timeout`：兼容保留参数；后台任务默认已无超时，设 `true` 仅用于覆盖配置的 `bash_task_timeout_s` 超时限制
 
-前台模式会阻塞当前轮次，直到命令结束或超时；命令运行期间，TUI 会把 stdout 和 stderr 流式显示在正在运行的 `Bash` 工具卡片中。前台命令超时后默认不会被终止，而是转为后台任务继续运行（受 600 秒默认后台超时约束）；如需恢复超时即终止的行为，将 `[background]` 的 [`bash_auto_background_on_timeout`](../configuration/config-files.md#background) 设为 `false`。600 秒的默认后台超时可通过 [`bash_task_timeout_s`](../configuration/config-files.md#background) 配置（`0` = 无超时），且在 print 模式（`kimi -p`）下默认无超时。后台模式立即返回任务 ID，任务结束时自动通知 Agent。每次执行都会在子进程环境中注入当前会话的 `KIMI_CODE_SESSION_ID` 与所属工作区的 `KIMI_CODE_WORKSPACE_ID`。stdin 始终被关闭，交互式命令会立即收到 EOF。任务被停止或后台超时时采用两阶段终止策略（SIGTERM → 5 秒宽限期 → SIGKILL），确保进程可靠结束。Windows 平台默认使用 Git Bash。
+前台模式会阻塞当前轮次，直到命令结束或超时；命令运行期间，TUI 会把 stdout 和 stderr 流式显示在正在运行的 `Bash` 工具卡片中。前台命令超时后默认不会被终止，而是转为后台任务继续运行（后台默认无超时）；如需恢复超时即终止的行为，将 `[background]` 的 [`bash_auto_background_on_timeout`](../configuration/config-files.md#background) 设为 `false`。如需给后台任务设置默认超时，可通过 [`bash_task_timeout_s`](../configuration/config-files.md#background) 配置秒数（缺省或 `0` = 无超时）。后台模式立即返回任务 ID，任务结束时自动通知 Agent。每次执行都会在子进程环境中注入当前会话的 `KIMI_CODE_SESSION_ID` 与所属工作区的 `KIMI_CODE_WORKSPACE_ID`。stdin 始终被关闭，交互式命令会立即收到 EOF。任务被停止或命中显式配置的后台超时时采用两阶段终止策略（SIGTERM → 5 秒宽限期 → SIGKILL），确保进程可靠结束。Windows 平台默认使用 Git Bash。
 
 ## 网络类
 
@@ -106,7 +106,7 @@ Plan 模式是一种受约束的工作状态，只能由用户打开（`Shift-Ta
 | `run_in_background` | 可选 | 默认 false |
 | `model` | 可选 | 通过系统提醒告知的 [subagent 模型池](../configuration/config-files.md#subagent-模型池) 别名；未配置模型池或 `resume` 时传入会报错 |
 
-未传入 `model` 时，subagent 绑定池的 `default_model`。未配置模型池时，subagent 一律继承调用方模型。
+未传入 `model` 时，subagent 自动绑定池中唯一的候选；候选有 2 个及以上时必须传入 `model`。未配置模型池时，subagent 一律继承调用方模型。
 
 Agent 任务默认 2 小时超时，可通过 `config.toml` 的 `[subagent] timeout_ms` 或 `KIMI_SUBAGENT_TIMEOUT_MS` 环境变量配置。设为 `0` 表示不限制时间。使用 `kimi -p` 启动的 print 模式默认不限制时间。
 
@@ -124,7 +124,7 @@ Agent 任务默认 2 小时超时，可通过 `config.toml` 的 `[subagent] time
 | `subagent_type` | 可选 | 所有新启动 subagent 使用的类型，默认 `coder` |
 | `model` | 可选 | 新启动 subagent 使用的 [subagent 模型池](../configuration/config-files.md#subagent-模型池) 别名；未配置模型池时传入会报错 |
 
-未传入 `model` 时，新启动的 subagent 绑定池的 `default_model`。未配置模型池时则继承调用方模型。恢复的 subagent 保持其原有模型。未传 `items` 时传入 `model` 会报错。
+未传入 `model` 时，新启动的 subagent 自动绑定池中唯一的候选；候选有 2 个及以上时必须传入 `model`。未配置模型池时则继承调用方模型。恢复的 subagent 保持其原有模型。未传 `items` 时传入 `model` 会报错。
 
 不传 `resume_agent_ids` 时，本工具要求至少 2 个 item；传入时可以恢复 1 个或多个已有 subagent。本工具最多支持 128 个 subagent，会等待全部 subagent 完成并返回聚合报告。
 
@@ -134,7 +134,7 @@ Agent 任务默认 2 小时超时，可通过 `config.toml` 的 `[subagent] time
 
 swarm mode 开启期间，`AgentSwarm` 会自动放行。权限规则只能按工具名 `AgentSwarm` 匹配，不支持 `AgentSwarm(swarm)` 这类参数模式。
 
-默认情况下，本工具会逐步提升并发且不设上限：立即启动 5 个 subagent，之后每 700 毫秒再启动 1 个。将 `KIMI_CODE_AGENT_SWARM_MAX_CONCURRENCY` 设为正整数可限制该阶段同时运行的 subagent 数量，不设置则不限制。若设置为非正整数的值，本次 AgentSwarm 调用会立即失败。
+默认情况下，本工具会逐步提升并发且不设上限：立即启动 5 个 subagent，之后每 700 毫秒再启动 1 个。将 `KIMI_CODE_AGENT_SWARM_MAX_CONCURRENCY` 设为正整数可限制同时运行的 subagent 数量，不设置则不限制。若设置为非正整数的值，本次 AgentSwarm 调用会立即失败。
 
 **`AskUserQuestion`** 以结构化多选题的形式向用户提问，适用于需要消歧或选择方案的场景。`questions` 参数接受 1–4 道题，每道题需提供 `question`（以 `?` 结尾）、`options`（2–4 个选项，每项含 `label` 和 `description`）以及可选的 `header`（最多 12 字符）和 `multi_select`（默认 false）。系统自动附加 "其他" 选项。在 Kimi Code for VS Code 中，包含多道题的提问支持 Back 导航，并在题目之间切换时保留已选择或自定义的答案。`background` 为 true 时启动后台问题任务并立即返回任务 ID；问题在本轮结束后仍保持待答，用户作答后答案会以通知形式直接送回 Agent。宿主未实现交互式提问能力时返回失败提示，Agent 应改为在文本回复中直接提问。
 
@@ -165,7 +165,7 @@ swarm mode 开启期间，`AgentSwarm` 会自动放行。权限规则只能按�
 
 **`TaskOutput`** 根据 `task_id` 返回任务状态与输出。内联预览最多包含最近 32 KB 的内容；完整日志保存在磁盘上，工具会一并返回 `output_path` 并提示通过 `Read` 分页读取。该调用始终是非阻塞的——立即返回当前快照，任务完成会通过自动通知送达。
 
-**`TaskStop`** 接受 `task_id` 和可选的 `reason`（默认 `Stopped by TaskStop`）。对已处于终止状态的任务也能安全调用。停止的是 subagent 任务时，结果还会附上它停止前已写出的文字（标注为未完成）和它的 agent ID，可通过 `Agent` 继续这项工作。
+**`TaskStop`** 接受 `task_id` 和可选的 `reason`（默认 `Stopped by TaskStop`），返回任务状态。对已结束的任务也能安全调用。停止后台子代理后，用同一个 `task_id` 调用 `TaskOutput`，可查看子代理已经写出的文字。此时的文字会标注为未完成。如果用户要求继续这项工作，把 `Agent` 启动时返回的 `agent_id` 传给 `Agent` 的 `resume` 参数。
 
 **`WaitFor`**（实验性功能，默认关闭；可在终端 `/lab` 中开启 **WaitFor tool**、在桌面端与 Web UI「设置 > 实验室」中开启 **等待后台任务**、在 `config.toml` 的 `[experimental.cli]` 或 `[experimental.desktop]` 下写入 `wait_for = true`，或设置 `KIMI_CODE_EXPERIMENTAL_WAIT_FOR=1` 启用）把当前轮次挂起，直到后台任务结束、超时或有新输入注入当前轮次。参数：`timeout`（必填，单位秒，上限 90）和可选的 `task_id`。不传 `task_id` 时，调用时刻运行中的任意一个后台任务结束即返回；当前没有运行中的后台任务时立即返回。超时不是错误——结果会列出仍在运行的任务，Agent 可以再次等待，也可以先处理其他工作。新消息会提前结束本次等待。
 

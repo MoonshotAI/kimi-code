@@ -4,25 +4,34 @@ import type { Terminal } from "../src/terminal.ts";
 import { TuiAltScreen, type TuiAltScreenOptions } from "../src/tui-alt-screen.ts";
 import type { TuiBase } from "../src/tui.ts";
 import { TuiDomScreen } from "../src/tui-dom-screen.ts";
-import { VirtualTerminal } from "./virtual-terminal.ts";
 
-class RecordingTerminal extends VirtualTerminal {
+class RecordingTerminal implements Terminal {
 	readonly events: Array<{ type: "write"; data: string } | { type: "start" } | { type: "stop" }> = [];
+	readonly columns = 80;
+	readonly rows = 24;
+	readonly kittyProtocolActive = true;
 
-	override start(onInput: (data: string) => void, onResize: () => void): void {
+	start(_onInput: (data: string) => void, _onResize: () => void): void {
 		this.events.push({ type: "start" });
-		super.start(onInput, onResize);
 	}
 
-	override write(data: string): void {
+	write(data: string): void {
 		this.events.push({ type: "write", data });
-		super.write(data);
 	}
 
-	override stop(): void {
+	stop(): void {
 		this.events.push({ type: "stop" });
-		super.stop();
 	}
+
+	async drainInput(): Promise<void> {}
+	moveBy(): void {}
+	hideCursor(): void {}
+	showCursor(): void {}
+	clearLine(): void {}
+	clearFromCursor(): void {}
+	clearScreen(): void {}
+	setTitle(): void {}
+	setProgress(): void {}
 }
 
 const renderers: Array<[string, (terminal: Terminal, options?: TuiAltScreenOptions) => TuiBase]> = [

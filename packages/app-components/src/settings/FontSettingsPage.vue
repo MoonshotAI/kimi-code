@@ -25,7 +25,6 @@ import {
   Badge,
   Icon,
   IconButton,
-  installImeCompositionLatch,
   isImeKeyEvent,
   Menu,
   MenuItem,
@@ -52,7 +51,6 @@ const emit = defineEmits<{ back: [] }>();
 const { t, locale } = useI18n();
 const displayFamily = useFontFamilyLabel();
 const { fontMetadata, ensureFontMetadata } = useFontMetadata();
-installImeCompositionLatch();
 const { fontPrefs, setFontPref } = useFontPrefs();
 const { localFontFamilies, localFontsState, ensureLocalFonts } = useLocalFonts();
 

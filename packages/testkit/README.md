@@ -12,6 +12,7 @@ Shared test infrastructure for this repository: a protocol-level fake model, fak
 | `@moonshot-ai/testkit/vitest` | fixture definitions for `test.extend` and the network guard hooks |
 | `@moonshot-ai/testkit/vitest/preset` | `useIsolatedTestProcess` and `useNetworkGuard` alone, for setup files: every test file runs its setup, so this entry leaves out the KAP harness and the fake model |
 | `@moonshot-ai/testkit/vitest/global-setup` | `warmModuleGraph(project, entries)`, for a project's `globalSetup`: Vite transforms every module the entries reach, statically or dynamically, before any test file starts, so the first test that imports a large module graph does not spend its timeout waiting for transforms that every file shares. It runs no module code. It fails when an entry itself cannot be transformed, with Vite's own error as the cause, and skips the modules it reaches that cannot |
+| `@moonshot-ai/testkit/vitest/failures` | `checkReportedFailures()` checks errors a listener, UI or logger received even if its caller caught them |
 | `@moonshot-ai/testkit/vitest/timers` | `nextTimeout(ms)`, which resolves once the code under test schedules a `setTimeout` of exactly that delay, so a test on fake timers advances the clock only after the timer it means to fire exists; `holdTimeout(ms)`, which keeps that one timer from running until the test fires it and leaves every other timer real, for tests that also use real `fetch` |
 
 ## Writing a test
@@ -35,6 +36,12 @@ To try the tool-call example or run both suites, use these commands from the rep
 pnpm exec vitest run --reporter=agent tests/scenarios/conversation.test.ts -t 'runs a tool call'
 pnpm exec vitest run --reporter=agent packages/testkit tests/scenarios
 ```
+
+### Errors reported during a test
+
+Call `checkReportedFailures()` inside a test or its `beforeEach`. Pass the returned `report(operation, error)` to the error channel you own and keep its usual behavior. Register the listener's cleanup with `onTestFinished` after creating the check. Vitest runs these callbacks in reverse order, so teardown stays observable. Await the actual operation before the test returns.
+
+If a test deliberately triggers a failure, declare it with `expectFailure(operation, error)`. The check compares the reports in order, including the number of occurrences and the identity of each error object. For a text-only channel use the exact reported string. The helper does not replace console methods or classify unrelated output.
 
 ## Released session corpora
 
@@ -67,6 +74,8 @@ Define `test` in the test file itself with `base.extend(...)`. The repository's 
 
 The `model` fixture calls `model.verify()` after the test and prints a request summary on failure. The `kap` fixture runs verification before shutdown so an unreleased hold stays visible. It then stops the server and removes the temporary home. A fixture that owns another driver of the model, such as the engine harness's `testkitAgentFixtures()`, calls `verifyModelOnce(model)` before tearing that driver down; the `model` fixture then skips its own verification.
 
+Make assertions that need `kap` or `model` while the fixture is active. Teardown removes each instance from the Vitest task context so completed tests can release their servers and request histories. Failure hooks still print the saved diagnostics.
+
 With `verifyInvariants: true`, the `kap` fixture also calls `verifyKapInvariants(kap)` after a test that passed, then verifies the model again so a request sent while the sessions settle is checked too. It looks at every session the test created with `kap.createSession()` or `kap.fork()` or saw on a WebSocket, and fails the test when:
 
 - the session is not idle, without a pending interaction and with an empty prompt queue, by the deadline (`TIMEOUTS.wait` for the whole check, `timeoutMs` to change it); background work counts;
@@ -86,6 +95,8 @@ A test whose sessions cannot take another message, for example because it remove
 Call `verifyKapInvariants(kap)`, `verifyKapSchemas(kap)`, `model.verify()` and `verifyKapRestart(kap, model)` yourself when you start KAP with `startKap()`. A test that calls the `kap` fixture function directly passes its test context with the model: `fixtures.kap({ ...context, model }, run)`.
 
 The network guard allows local TCP connections. It checks both numeric ports and port strings accepted by Node, and passes Unix socket paths and Windows named pipes through to Node. For IPv4, use a valid address in the loopback range (`127.0.0.0/8`). When guards overlap, their `allowHosts` lists combine. Uninstalling one guard removes its list.
+
+The [KAP v1 cases](../../tests/scenarios/v1-compatibility.test.ts) use `KapClient.uploadFile(name, bytes, mediaType, expiresInSec?)` and `deleteFile(id)` for multipart uploads. A case can attach a new `KapTrace` to `client.trace` before its first request. Share that trace only between clients in the same case. Call `client.closeSockets()` to drain connections, including pending opens. `writeKapReport(directory, traces)` writes JSON and an HTML timeline in a fresh subdirectory for each run. The [runner](../klient/README.md#kap-v1-regression-cases) shows how to check a dedicated local server.
 
 Failed KAP tests also print summaries of the most recent 32 WebSocket frames and 32 server log entries. Pass the server package’s `createServerLogger` to collect info-level logs in memory for that test. The scenario suite does this by default. Frames show their type, IDs and error code. Logs show their level, message and request ID. The fixture respects an explicit `serverOptions.logger` or `serverOptions.logLevel` and reports when the diagnostic log stream is unavailable.
 
@@ -120,7 +131,7 @@ Failed KAP tests also print summaries of the most recent 32 WebSocket frames and
 
 Tool calls get deterministic ids, `call_<requestIndex>_<callIndex>`; `model.callId(r, c)` returns them.
 
-The model also answers the Kimi files API: `POST …/files` stores the upload and returns a ready file object with ID `file-<uploadIndex>`, and `GET …/files/<id>` returns it again. `model.uploads()` lists each upload's filename, purpose, content types and raw body. After `model.holdUploads()`, uploads stay open until the client gives up, and are then recorded as `aborted`.
+The model also answers the Kimi files API: `POST …/files` stores the upload and returns a ready file object with ID `file-<uploadIndex>`, and `GET …/files/<id>` returns it again. `model.uploads()` lists each upload's filename, purpose, content types and raw body. Use `await upload.fileBytes()` to read the binary file part without converting it to text. Match the upload ID to the URL in the model request first. After `model.holdUploads()`, uploads stay open until the client gives up, and are then recorded as `aborted`.
 
 When inspecting Google request history, use the IDs in `request.view.messages` to match results to calls. The view preserves explicit wire IDs. Each call with an omitted ID gets its own ID, and results with omitted IDs match pending calls of the same name in order.
 
@@ -188,6 +199,8 @@ Each request is split into segments in the order the provider caches them. The f
 
 Declare every intended break with `model.expectCacheBreak(reason, { at, keepsBefore })` before the request that makes it, for example undo, clearing the context or media recovery rewriting the history. A declaration explains only a break in a request that arrives after it, so a declaration written after the break, or one that sits next to an earlier unintended break, does not hide that break. `at` is `header` (model settings, system or tools) or `history` (messages), and leaving it out accepts either. `keepsBefore` names text from a history message of the baseline, such as the prompt that undo withdraws: the last history message whose JSON contains the text is where the break may start at the earliest, so a product that also rewrites an earlier message fails. Breaks consume declarations in request order, and `verify()` also fails on a declaration that no later break used. A later request whose break has the same `baseline`, part and first difference as a break a declaration explained needs no second declaration, so when a compaction request and the next main request both compare with the request before a header change, one declaration covers both. With `checkPromptCache: false`, `expectCacheBreak` throws.
 
+For a tool result, use `keepsBefore: { toolResultFor: callId }` with the exact call ID from the request view. This protects everything before that result, including preceding results in the same message. For example, a result for `call_10` and a later user message mentioning `call_1` cannot stand in for the result of `call_1`.
+
 `requirePromptCacheKey: true` also fails on a main request without a cache key, except on Google, which has no key. Providers that cache per key cannot reuse the prefix of such a request. It is off by default; the E2E scenarios turn it on.
 
 `reportCachedTokens: true` also reports the reused tokens as cache reads in the usage of steps that do not script their own usage (`cached_tokens`, `cache_read_input_tokens` or `cachedContentTokenCount`). The prompt token total stays the same. It is off by default.
@@ -223,7 +236,7 @@ For OpenAI chat completions, `request.texts('system')` returns the individual sy
 - `services.requests(endpoint?)` lists every request with its path, headers, `authorization`, the `accessToken` it carried (the bearer token, or the `x-api-key` header of a request without `authorization`) and parsed JSON. Once tokens count, a wrong bearer token gets 401, as described under Tokens. Client and resource configs also answer a request with no token, which the product sends before sign-in and for some configs after it.
 - `await services.reset()` releases held requests and waits until each one is answered as the earlier test scripted it. Then it forgets every scripted reply, hosted archive, hold, recorded request and feedback submission, so the next test starts from a blank service at the same address. It also forgets sign-ins and goes back to the token it started with. Feedback, upload and device codes and token pairs keep counting, so a late request from before the reset cannot reach a newer record. `useKimiServices()` calls `verify()` and then `reset()` after every test.
 
-`services.verify()` fails on an unexpected request, a device authorization without a `client_id`, a token request for an unknown or already used device code or with another grant, a sign-in page opened for an unknown user code, an approved sign-in whose token the product never collected, a token or refresh token the services never handed out, a model call without the `model` option, a title request with no scripted reply, a scripted title nobody asked for, a config request without a name, a scripted config nobody asked for (including one replaced before anyone asked for it), a scripted marketplace catalog nobody asked for, a published archive nobody downloaded, a request for an archive the test did not publish, a hold never reached or never released, an upload completed before its bytes reached storage, with the wrong etag or for an unknown upload, and a storage request that carried a token or used the wrong method. `packages/account/test/kimi-services-contract.test.ts` drives the real device sign-in, account and managed clients against these services, `packages/product/test/kimi-services-contract.test.ts` drives the real `ClientConfigClient` through both transports, and `packages/agent-core-v2/test/app/plugin/fake-marketplace-contract.test.ts` reads the catalog with the real marketplace client and installs an archive with the real plugin manager.
+`services.verify()` fails on an unexpected request, a device authorization without a `client_id`, a token request for an unknown or already used device code or with another grant, a sign-in page opened for an unknown user code, an approved sign-in whose token the product never collected, a token or refresh token the services never handed out, a model call without the `model` option, a title request with no scripted reply, a scripted title nobody asked for, a config request without a name, a scripted config nobody asked for (including one replaced before anyone asked for it), a scripted marketplace catalog nobody asked for, a published archive nobody downloaded, a request for an archive the test did not publish, a hold never reached or never released, an upload completed before its bytes reached storage, with the wrong etag or for an unknown upload, and a storage request that carried a token or used the wrong method. `packages/account/test/kimi-services-contract.test.ts` drives the real device sign-in, account and managed clients against these services, `packages/product/test/kimi-services-contract.test.ts` drives the real `ClientConfigClient` through both transports, and `packages/agent-core-v2/test/features/plugin/app/fake-marketplace-contract.test.ts` reads the catalog with the real marketplace client and installs an archive with the real plugin manager.
 
 ## The fake Remote Control relay
 

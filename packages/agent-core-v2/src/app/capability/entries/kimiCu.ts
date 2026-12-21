@@ -6,8 +6,8 @@ import path from 'node:path';
 import { kimiCdnContentUrl } from '@moonshot-ai/kimi-code-account';
 
 import { Error2 } from '#/errors';
+import { installResolvedMarketplacePlugin } from '#/features/plugin/app/pluginService';
 
-import { installResolvedMarketplacePlugin } from '../../plugin/pluginService';
 import { CapabilityErrors } from '../errors';
 import { downloadToFile, isCommandTimeout, runCommand } from '../host';
 import type {

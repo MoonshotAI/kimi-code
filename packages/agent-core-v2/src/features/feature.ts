@@ -92,7 +92,7 @@ export abstract class Feature extends Service {
     options: AgentToolContributionOptions,
   ): void {
     this.contributeService(LifecycleScope.Agent, id, ctorOrDescriptor, {
-      activation: ScopeActivation.OnDemand,
+      activation: ScopeActivation.OnScopeCreated,
     });
     const ctor = (
       ctorOrDescriptor instanceof SyncDescriptor

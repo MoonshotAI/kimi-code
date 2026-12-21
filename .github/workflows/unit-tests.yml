@@ -44,10 +44,24 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: ${{ inputs.node }}
-          node-version-file: .nvmrc
+          node-version-file: ${{ inputs.node == '' && '.nvmrc' || '' }}
           cache: pnpm
 
       - run: pnpm install --frozen-lockfile
+      - uses: ./.github/actions/setup-windows-test-bash
+        if: runner.os == 'Windows'
+        timeout-minutes: 5
+      - name: Provide unzip without putting GNU tar or Bash on PATH
+        if: runner.os == 'Windows'
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          $runtime = 'apps/desktop/resources-stage/windows-bash'
+          $tools = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'manifest-tools') -Force
+          Copy-Item "$runtime/usr/bin/unzip.exe", "$runtime/usr/bin/msys-*.dll" -Destination $tools
+          & (Join-Path $tools.FullName 'unzip.exe') -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $tools.FullName >> $env:GITHUB_PATH
       - name: Build the screenshot helpers the Desktop tests load
         if: runner.os != 'Linux'
         run: pnpm --filter kimi-code-app run build:native:screenshot

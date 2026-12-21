@@ -39,6 +39,7 @@ export const useModelSwitchConfirmStore = defineStore('kimi.modelSwitchConfirm',
       resolve: (outcome: ModelSwitchCompactionOutcome) => void;
     }
   >();
+  const promptQueueHolds = new Map<string, number>();
 
   function peek(): ModelSwitchConfirmConfig | undefined {
     return config.value;
@@ -91,10 +92,27 @@ export const useModelSwitchConfirmStore = defineStore('kimi.modelSwitchConfirm',
     return compactionWaits.has(sessionId);
   }
 
+  function holdPromptQueue(sessionId: string): () => void {
+    promptQueueHolds.set(sessionId, (promptQueueHolds.get(sessionId) ?? 0) + 1);
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      const remaining = (promptQueueHolds.get(sessionId) ?? 1) - 1;
+      if (remaining <= 0) promptQueueHolds.delete(sessionId);
+      else promptQueueHolds.set(sessionId, remaining);
+    };
+  }
+
+  function holdsPromptQueue(sessionId: string): boolean {
+    return (promptQueueHolds.get(sessionId) ?? 0) > 0;
+  }
+
   function resetForTest(): void {
     resetConfig();
     pending.value = null;
     compactionWaits.clear();
+    promptQueueHolds.clear();
   }
 
   return {
@@ -108,6 +126,8 @@ export const useModelSwitchConfirmStore = defineStore('kimi.modelSwitchConfirm',
     waitCompactionSettled,
     noteCompactionSettled,
     hasCompactionWait,
+    holdPromptQueue,
+    holdsPromptQueue,
     resetForTest,
   };
 });

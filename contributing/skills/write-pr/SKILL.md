@@ -40,7 +40,7 @@ description: 在 kimi-code 仓库里创建或更新 PR 时使用：如何写出�
 5. 发布描述：
    - 描述里有图片的，先按"UI/UX 变化的视觉证据"上传，换成真实链接。
    - 先存到临时文件，再 `gh pr edit <number> --body-file <path>` 或 `gh pr create --body-file <path>`。
-   - 确认更新成功。
+   - 确认更新成功，并在最终回复里给出 PR 链接。
 
 ## 行为变化与受影响人群
 
@@ -219,4 +219,4 @@ git push -q "$url" HEAD:refs/heads/pr-assets || {
 - 只推统一的 `pr-assets` 分支，不再按 PR 新建 `pr-assets/<number>` 分支，也不建 release。CI 只在 `main` 和 `release/*` 的 push 上触发，`pr-assets` 不会跑 CI。
 - 不要 force push，合入后也不要删这个分支，否则引用的提交不可达，图会失效。
 - 本仓库公开，上传等于公开发布。上传前逐张看一遍：用中性的工作区和示例数据截图，画面里不能出现本机用户名路径、API key、真实会话内容，以及内部域名、未发布的模型名这类内部标识。
-- 会话里有人类协作时，推送前列出要上传的文件，等对方确认。
+- 逐张检查确认没有敏感信息后，直接上传并在 PR 描述里引用，不用在推送前等用户确认；最终回复给出 PR 链接即可。

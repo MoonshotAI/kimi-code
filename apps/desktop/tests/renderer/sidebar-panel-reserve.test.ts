@@ -24,7 +24,6 @@ describe('panel width bound', () => {
       turns: ref([]),
       activeAppTasks: ref([]),
       activeSessionId: ref(null),
-      activeWorkspaceId: ref(null),
     };
     let panel!: ReturnType<typeof usePanelTabs>;
     const app = createApp({

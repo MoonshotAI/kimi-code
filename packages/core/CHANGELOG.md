@@ -1,5 +1,29 @@
 # @moonshot-ai/core
 
+## 0.4.0
+
+### Minor Changes
+
+- [#6087](https://github.com/MoonshotAI/kimi-code/pull/6087) [`37e1da2`](https://github.com/MoonshotAI/kimi-code/commit/37e1da286b01c82b620b0ea740fb2b7280e10d81) Thanks [@sailist](https://github.com/sailist)! - Add conservative token estimation for text, envelopes, images, and videos with media metadata extraction, and guarantee non-empty usage with remote, partial, or estimated provenance on completed responses.
+
+- [#6042](https://github.com/MoonshotAI/kimi-code/pull/6042) [`2c38574`](https://github.com/MoonshotAI/kimi-code/commit/2c38574823fff9a42ff54fd27cf0b622f5246818) Thanks [@sailist](https://github.com/sailist)! - Add atomic prompt reordering and queue-change notifications to the agent loop's prompt inbox, keep queued user prompts scheduled after an earlier user prompt is blocked at turn start, and keep blocked background-notification turns held so restored notifications do not retry in a loop.
+
+### Patch Changes
+
+- [#6178](https://github.com/MoonshotAI/kimi-code/pull/6178) [`b90ad00`](https://github.com/MoonshotAI/kimi-code/commit/b90ad00eafed6f63812dd40219dd69f86c08ff3d) Thanks [@sailist](https://github.com/sailist)! - Attach local Bash child processes directly to the task output.log file descriptor instead of piping output through the parent process. Foreground commands stream live output by tailing the file with contiguous byte offsets, detached tasks read bounded slices from disk, and the 16 MiB pipe-relay kill limit is replaced by a 5 GiB output file size guard.
+
+- [#6246](https://github.com/MoonshotAI/kimi-code/pull/6246) [`36de7a7`](https://github.com/MoonshotAI/kimi-code/commit/36de7a7d2ffd3417b46d602b7e61721c90bf1f86) Thanks [@sailist](https://github.com/sailist)! - Move request message structure cleanup, tool-call pairing, interrupted tool-result synthesis, and strict structure recovery into the core LLM policy layer, reporting repairs through core notices without emitting new client-facing events.
+
+- [#6087](https://github.com/MoonshotAI/kimi-code/pull/6087) [`37e1da2`](https://github.com/MoonshotAI/kimi-code/commit/37e1da286b01c82b620b0ea740fb2b7280e10d81) Thanks [@sailist](https://github.com/sailist)! - Preserve the original order of tool results and following user text when merging consecutive user turns for Gemini, avoiding unnecessary prompt cache breaks.
+
+- [#6286](https://github.com/MoonshotAI/kimi-code/pull/6286) [`011b00a`](https://github.com/MoonshotAI/kimi-code/commit/011b00ae58d2f51e298940785f6d73619727c394) Thanks [@sailist](https://github.com/sailist)! - Collect Google GenAI HTTP response headers on streaming, non-streaming, and error paths and extract `requestId` from the `x-request-id` header.
+
+- [#6257](https://github.com/MoonshotAI/kimi-code/pull/6257) [`482a458`](https://github.com/MoonshotAI/kimi-code/commit/482a458e345d28ec10afff46a0b8e17ede4be088) Thanks [@sailist](https://github.com/sailist)! - Anchor fallback request token estimation on the latest assistant usage and estimate only the messages after it, so interrupted or partial responses no longer re-estimate the entire conversation history.
+
+- [#6273](https://github.com/MoonshotAI/kimi-code/pull/6273) [`a33f335`](https://github.com/MoonshotAI/kimi-code/commit/a33f335924664feb9c9517e3b833d1d05f23cde6) Thanks [@sailist](https://github.com/sailist)! - Keep the root object type on normalized Kimi tool parameter schemas, convert oneOf unions to anyOf, and keep parent types beside anyOf instead of wrapping union constraints in allOf.
+
+- [#6190](https://github.com/MoonshotAI/kimi-code/pull/6190) [`11369d8`](https://github.com/MoonshotAI/kimi-code/commit/11369d8cbfbd065dfc3fac5b6a395d89706405ab) Thanks [@7Sageer](https://github.com/7Sageer)! - Declare the Kimi image policy (extra accepted formats and the inline byte budget) on the Kimi provider definitions instead of matching the provider name in shared media code; accepted formats and limits are unchanged for every provider.
+
 ## 0.3.2
 
 ### Patch Changes

@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { appendContext } from '../../agent/contextMemory/stubs';
 
+import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
+import { AgentToolPolicyService } from '#/agent/toolPolicy/toolPolicyService';
 import { SyncDescriptor } from '#/_base/di/descriptors';
 import { IInstantiationService } from '#/_base/di/instantiation';
 import { InstantiationService } from '#/_base/di/instantiationService';
@@ -10,7 +12,7 @@ import { TestInstantiationService } from '#/_base/di/test';
 import { Event } from '#/_base/event';
 import { IAgentAgentsMdReminderService } from '#/agent/agentsMdReminder/agentsMdReminder';
 import { IAgentChangeNotifierService } from '#/agent/changeNotifier/changeNotifier';
-import { IAgentMcpService } from '#/agent/mcp/mcp';
+import { IAgentMcpService } from '#/features/mcp/agent/mcp';
 import { ISessionMediaStore } from '#/agent/media/sessionMediaStore';
 import { SessionMediaStoreService } from '#/agent/media/sessionMediaStoreService';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
@@ -44,21 +46,21 @@ import type { ContextMessage } from '#/agent/contextMemory/types';
 import { AgentEnvironmentService, IAgentEnvironmentOverlay, IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import { IAgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBinding';
 import { AgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBindingService';
-import { IAgentFullCompactionService } from '#/agent/fullCompaction/fullCompaction';
+import { IAgentFullCompactionService } from '#/features/compaction/fullCompaction';
 import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import { contextFromHistoryEntry } from '#/agent/loop/history';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { AgentMcpService } from '#/agent/mcp/mcpService';
+import { AgentMcpService } from '#/features/mcp/agent/mcpService';
 import { IAgentMediaToolsRegistrar } from '#/agent/media/mediaTools';
 import {
     permissionModeConfiguredKey,
     permissionModeKey,
 } from '#/agent/permissionMode/permissionModeOps';
-import { IAgentPluginService } from '#/agent/plugin/agentPlugin';
+import { IAgentPluginService } from '#/features/plugin/agent/agentPlugin';
 import { agentContextOf, IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { AgentStateService } from '#/agent/state/agentStateService';
-import { IAgentTaskService } from '#/agent/task/task';
+import { IAgentTaskService } from '#/features/task/agent/task';
 import { AgentToolActivationService } from '#/agent/toolActivation/toolActivationService';
 import { IAgentToolApprovalService } from '#/agent/toolApproval/toolApproval';
 import { AgentToolDedupeService } from '#/agent/toolDedupe/toolDedupeService';
@@ -73,8 +75,8 @@ import { IConfigService } from '#/app/config/config';
 import { IEnvironmentService, type EnvironmentResolver } from '#/app/environment/environment';
 import { AgentEventBusView, EventBusService } from '#/app/event/eventBusService';
 import { IFlagService } from '#/app/flag/flag';
-import { createMcpOAuthStore } from '#/app/mcpConfig/oauthStore';
-import { IPluginService } from '#/app/plugin/plugin';
+import { createMcpOAuthStore } from '#/features/mcp/app/mcpConfig/oauthStore';
+import { IPluginService } from '#/features/plugin/app/plugin';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import type { EnvironmentBinding } from '#/environment/environment';
 import { EnvironmentError } from '#/environment/environmentRegistry';
@@ -119,7 +121,7 @@ import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle'
 import { AgentLifecycleService } from '#/session/agentLifecycle/agentLifecycleService';
 import { getOrRestoreAgent } from '#/session/agentLifecycle/getOrRestoreAgent';
 import { ensureMainAgent } from '#/session/agentLifecycle/mainAgent';
-import { ISessionMcpHandle } from '#/session/mcp/sessionMcpHandle';
+import { ISessionMcpHandle } from '#/features/mcp/session/sessionMcpHandle';
 import { ISessionProjectInfo } from '#/session/projectInfo/projectInfo';
 import { ISessionAgentProfileCatalog } from '#/session/sessionAgentProfileCatalog/sessionAgentProfileCatalog';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
@@ -129,13 +131,14 @@ import { ISessionToolPolicy } from '#/session/sessionToolPolicy/sessionToolPolic
 import { ISessionToolPolicyGate } from '#/session/sessionToolPolicyGate/sessionToolPolicyGate';
 import { ISessionStateService } from '#/session/state/sessionState';
 import { SessionStateService } from '#/session/state/sessionStateService';
-import { ISessionSubagentService } from '#/session/subagent/subagent';
-import { SessionSubagentService } from '#/session/subagent/subagentService';
+import { ISessionSubagentService } from '#/features/subagent/session/subagent';
+import { SessionSubagentService } from '#/features/subagent/session/subagentService';
 import { ISessionWorkdir } from '#/session/workdir/workdir';
 import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import { EventDispatcherService } from '#/state/eventDispatcherService';
-import { createWireMetadataRecord, type WireRecord } from '#/wire/record';
+import { ScopedAppendLogStore } from '../scopedAppendLogStore';
+import { AGENT_WIRE_RECORD_KEY, createWireMetadataRecord, type WireRecord } from '#/wire/record';
 import { IWireService } from '#/wire/wire';
 import type { ToolCall } from '#human/message';
 import type { OAuthTokens } from '@modelcontextprotocol/sdk/shared/auth.js';
@@ -179,49 +182,16 @@ const pluginServiceStub = {
   hasLoadedSnapshot: () => true,
 } as unknown as IPluginService;
 
-function recordingAppendLog(initial: readonly WireRecord[] = []): {
-  readonly appended: WireRecord[];
-  readonly store: IAppendLogStore;
-  rewritten?: readonly WireRecord[];
-} {
-  const records = [...initial];
-  const appended: WireRecord[] = [];
-  const state: { rewritten?: readonly WireRecord[] } = {};
-  const store: IAppendLogStore = {
-    _serviceBrand: undefined,
-    onDidWrite: Event.None as IAppendLogStore['onDidWrite'],
-    append: <R>(_scope: string, _key: string, record: R) => {
-      const persisted = record as unknown as WireRecord;
-      records.push(persisted);
-      appended.push(persisted);
-    },
-    read: async function* <R>(): AsyncIterable<R> {
-      for (const record of records) {
-        yield record as R;
-      }
-    },
-    rewrite: <R>(_scope: string, _key: string, next: readonly R[]) => {
-      const persisted = next as readonly WireRecord[];
-      state.rewritten = persisted;
-      records.splice(0, records.length, ...persisted);
-      return Promise.resolve();
-    },
-    flush: () => Promise.resolve(),
-    flushLog: () => Promise.resolve(),
-    close: () => Promise.resolve(),
-    acquire: () => ({ dispose: () => {} }),
-    drainRetirements: () => Promise.resolve(),
-    externallyModified: () => false,
-    bindWriteGuard: () => ({ dispose: () => undefined }),
-  };
-  return {
-    appended,
-    get rewritten() {
-      return state.rewritten;
-    },
-    store,
-  };
+function recordingAppendLog(initial: readonly WireRecord[] = []) {
+  const store = new ScopedAppendLogStore();
+  if (initial.length > 0) {
+    const agentId = initial.find((record) => record['agentId'] !== undefined)?.['agentId'] ?? 'main';
+    if (typeof agentId !== 'string') throw new Error('Expected a string agent id for the test journal');
+    store.seed(`sessions/ws_test/sess_test/agents/${agentId}`, AGENT_WIRE_RECORD_KEY, initial);
+  }
+  return { store, appended: store.appended };
 }
+
 function lifecycleTestAgentServices(add: ScopedServiceAdder): void {
   add(IAgentEnvironmentService, AgentEnvironmentService, ScopeActivation.OnScopeCreated, 'agentEnvironmentBinding');
   add(IAgentEnvironmentBindingService, AgentEnvironmentBindingService, ScopeActivation.OnScopeCreated, 'agentEnvironmentBinding');
@@ -230,6 +200,7 @@ function lifecycleTestAgentServices(add: ScopedServiceAdder): void {
   add(IAgentPermissionRulesService, AgentPermissionRulesService, ScopeActivation.OnScopeCreated, 'permissionRules');
   add(IAgentProfileService, AgentProfileService, ScopeActivation.OnScopeCreated, 'profile');
   add(IAgentStateService, AgentStateService, ScopeActivation.OnScopeCreated, 'state');
+  add(IAgentToolPolicyService, AgentToolPolicyService, ScopeActivation.OnDemand, 'toolPolicy');
   add(IAgentToolActivationService, AgentToolActivationService, ScopeActivation.OnScopeCreated, 'toolActivation');
   add(IAgentToolDedupeService, AgentToolDedupeService, ScopeActivation.OnScopeCreated, 'toolDedupe');
   add(IEventBus, AgentEventBusView, ScopeActivation.OnScopeCreated, 'eventView');
@@ -415,13 +386,9 @@ describe('AgentLifecycleService', () => {
         return { dispose: () => {} };
       },
       onWillExecuteTool: () => ({ dispose: () => {} }),
-      registerLegacyStarting: () => {
+      registerHook: (hook: { observe?: unknown }) => {
         beforeExecuteListeners += 1;
-        return { dispose: () => {} };
-      },
-      registerHook: (hook: { afterExecute?: unknown }) => {
-        beforeExecuteListeners += 1;
-        if (hook.afterExecute !== undefined) didExecuteHookIds.push('toolDedupe');
+        if (hook.observe !== undefined) didExecuteHookIds.push('toolDedupe');
         return { dispose: () => {} };
       },
       handlers: () => [{ snapshot: () => ({ status: 'success' }), stop: stopAllOnExit }],
@@ -500,11 +467,9 @@ describe('AgentLifecycleService', () => {
         loopHistory.push(...entries.map((entry) => contextFromHistoryEntry(entry)));
       },
       flushReminders: () => {},
-      hooks: {
-        onWillBeginStep: { register: () => ({ dispose: () => {} }) },
-        onDidFinishStep: { register: () => ({ dispose: () => {} }) },
-      },
-      registerLoopErrorHandler: () => ({ dispose: () => {} }),
+      addLoopHook: () => ({ dispose: () => {} }),
+      addLoopImplementer: () => ({ dispose: () => {} }),
+      stepTools: () => [],
       snapshot: () => ({
         state: loopActiveTurnId === undefined ? 'idle' : 'running',
         activeTurnId: loopActiveTurnId,
@@ -653,6 +618,7 @@ describe('AgentLifecycleService', () => {
     ix.stub(IAgentFullCompactionService, {
       _serviceBrand: undefined,
       compacting: null,
+      cancel: () => false,
     } as unknown as IAgentFullCompactionService);
     ix.fiberHost.addCollectionRecord(
       ScopeUnits(LifecycleScope.Agent),
@@ -665,6 +631,7 @@ describe('AgentLifecycleService', () => {
         },
       },
     );
+    ix.set(IKosongConfigService, { _serviceBrand: undefined, ready: Promise.resolve() });
     ix.stub(ISessionLockService, new InMemorySessionLockService());
     ix.set(IAgentLifecycleService, new SyncDescriptor(AgentLifecycleService));
   });
@@ -779,12 +746,12 @@ describe('AgentLifecycleService', () => {
     try {
       const removal = svc.remove(main);
       await entered;
-      bus.publish(new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.resumed', turnId: 1, step: 1 } }), main);
+      bus.publish(new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.resumed', trigger: 'continue', promptIds: [], turnId: 1, step: 1 } }), main);
       expect(seen).toEqual(['delivered']);
       releaseDrain();
       await removal;
       expect(() =>
-        bus.publish(new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.resumed', turnId: 2, step: 1 } }), main),
+        bus.publish(new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.resumed', trigger: 'continue', promptIds: [], turnId: 2, step: 1 } }), main),
       ).toThrow("Agent event 'core.loop.event' has no active lifecycle context");
       expect(unhandled).toEqual([]);
     } finally {
@@ -816,7 +783,7 @@ describe('AgentLifecycleService', () => {
 
   function publishDisposed(eventBus: ISessionEventBus, scope: IAgentScopeContext): void {
     eventBus.publish(
-      new CoreLoopEvent({ agentId: scope.agentId, event: { type: 'turn.resumed', turnId: 1, step: 1 } }),
+      new CoreLoopEvent({ agentId: scope.agentId, event: { type: 'turn.resumed', trigger: 'continue', promptIds: [], turnId: 1, step: 1 } }),
       scope.agentContext,
     );
   }
@@ -1069,6 +1036,10 @@ describe('AgentLifecycleService', () => {
         promise,
         trigger: 'manual',
         tokenCount: 100,
+      },
+      cancel: () => {
+        abortController.abort();
+        return true;
       },
     } as unknown as IAgentFullCompactionService);
     const svc = ix.get(IAgentLifecycleService);

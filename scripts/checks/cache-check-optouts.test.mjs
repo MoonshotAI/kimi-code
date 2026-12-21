@@ -13,7 +13,7 @@ function countIn(text, file = FILE) {
 
 await test('isCheckedFile looks at test sources and skips the harness and the testkit that define the calls', () => {
   assert.equal(isCheckedFile(FILE), true);
-  assert.equal(isCheckedFile('packages/agent-core-v2/test/agent/task/stubs.ts'), true);
+  assert.equal(isCheckedFile('packages/agent-core-v2/test/features/task/stubs.ts'), true);
   assert.equal(isCheckedFile('tests/e2e/scenarios/cache/resume.e2e.ts'), true);
   assert.equal(isCheckedFile('tests/e2e/scenarios/cache/restart-keeps-the-prefix.spec.ts'), true);
   assert.equal(isCheckedFile(KAP_FILE), true);

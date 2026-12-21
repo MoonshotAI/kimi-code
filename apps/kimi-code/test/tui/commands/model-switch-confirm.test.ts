@@ -195,7 +195,7 @@ function makeSwitchHost(provider = 'custom') {
         listeners.delete(listener);
       };
     },
-    compact: vi.fn(async () => undefined),
+    compact: vi.fn(async () => ({ promptId: 'p_compact', acceptedAs: 'compact' as const })),
   } as unknown as Session;
   const mountEditorReplacement = vi.fn();
   const restoreEditor = vi.fn();

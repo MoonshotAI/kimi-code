@@ -419,7 +419,7 @@ describe('transcript projection', () => {
     ['Edit', 'Tool "Edit" was not run because the user rejected the approval request'],
     ['Read', 'Tool "Read" was not run because the approval request was cancelled'],
     ['CustomTool', 'User tool "CustomTool" was aborted.'],
-  ])('counts %s interruption output separately from failures', (name, output) => {
+  ])('counts %s interruption output %j separately from failures', (name, output) => {
     const interrupted = tool(name, {}, result(output, true));
     const summaryResult = summary([interrupted, thought(1)], options({ toolCallDensity: 'compact' }));
 

@@ -5,11 +5,9 @@ import { join } from 'pathe';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { SyncDescriptor } from '#/_base/di/descriptors';
 import { DisposableStore } from '#/_base/di/lifecycle';
 import { TestInstantiationService } from '#/_base/di/test';
 import {
-  AppendLogStore,
   WIRE_PROTOCOL_VERSION,
   IFileSystemStorageService,
   IAppendLogStore,
@@ -23,6 +21,7 @@ import { sessionOccupiedError, ISessionLockService } from '#/persistence/interfa
 import { InMemorySessionLockService } from '#/persistence/backends/memory/sessionLockService';
 import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
 
+import { registerAppendLogStore } from '../persistence/appendLog';
 import { noopLogger, registerTestAgentWire } from './stubs';
 
 const cleanups: string[] = [];
@@ -57,7 +56,7 @@ function createAppendLogHarness(storage: IFileSystemStorageService): IAppendLogS
 
   const ix = disposable.add(new TestInstantiationService());
   ix.stub(IFileSystemStorageService, storage);
-  ix.set(IAppendLogStore, new SyncDescriptor(AppendLogStore));
+  registerAppendLogStore(ix);
   return ix.get(IAppendLogStore);
 }
 

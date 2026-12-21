@@ -30,6 +30,7 @@ import {
   type TestAgentOptions,
   type TestAgentServiceOverride,
 } from '../../harness';
+import { waitForPrompt } from '../loop/stubs';
 
 function message(text: string): ContextMessage {
   return { role: 'user', content: [{ type: 'text', text }], origin: { kind: 'user' } };
@@ -78,7 +79,7 @@ async function enqueue(
     attributes: { promptId: input.id, origin: input.message.origin },
   });
   if (status.state === 'idle' && !status.paused && status.queue.length === 0) {
-    await loop.waitPrompt(id, 'launched-or-completed');
+    await waitForPrompt(loop, id, 'launched-or-completed');
   }
   return loop.promptSnapshot(id)!;
 }
@@ -117,7 +118,6 @@ describe('prompt queue', () => {
     return new Promise((resolve) => {
       const subscription = subscribeLegacyTurnEvents(ctx.get(IEventBus), {
         agentId: 'main',
-        fallbackMessage: () => loop.rawHistory().findLast((entry) => entry.role === 'user'),
         isTurnEnding: () => loop.snapshot().turn?.ending === true,
         onEvent: (event) => {
           if (event.type !== type) return;
@@ -150,13 +150,15 @@ describe('prompt queue', () => {
       releaseGate = resolve;
     });
     let armed = true;
-    loop.hooks.onWillBeginStep.register('test-hold-step', async (_hookCtx, next) => {
-      if (armed) {
+    loop.addLoopHook({
+      id: 'test-hold-step',
+      point: 'step.starting',
+      hook: async () => {
+        if (!armed) return;
         armed = false;
         markStarted();
         await gate;
-      }
-      await next();
+      },
     });
     return {
       started,
@@ -173,7 +175,7 @@ describe('prompt queue', () => {
     const handle = await enqueue(loop, { id: 'prompt-1', message: message('hello') });
     expect(handle.id).toBe('prompt-1');
     expect(handle.userMessageId).toBe('prompt-1');
-    expect((await loop.waitPrompt(handle.id, 'launched'))?.id).toBe(0);
+    expect((await waitForPrompt(loop, handle.id, 'launched'))?.id).toBe(0);
     await loop.settled();
   });
 
@@ -197,7 +199,7 @@ describe('prompt queue', () => {
   it('publishes prompt.queued only for prompts that cannot launch immediately', async () => {
     await setup();
     const hold = holdNextStep();
-    model().script(say('active'));
+    model().script(say('steered reply'), say('waiting reply'));
     const queued: Array<{ promptId: string; queueLength: number }> = [];
     ctx.get(IEventBus).subscribe(PromptQueued, (event) => {
       queued.push({ promptId: event.promptId, queueLength: event.queueLength });
@@ -210,28 +212,22 @@ describe('prompt queue', () => {
     await enqueue(loop, { id: 'waiting', message: message('waiting') });
     expect(queued).toEqual([{ promptId: 'waiting', queueLength: 1 }]);
 
-    let settled = false;
     const pending = loop.notifyClient({
       role: 'user',
       content: [{ type: 'text', text: 'steer' }],
       attributes: { promptId: 'client-steer', origin: { kind: 'user' } },
     });
-    void pending.then(() => {
-      settled = true;
-    });
-    await vi.waitFor(() => {
-      expect(queued.map((event) => event.promptId)).toContain('client-steer');
-    });
-    await Promise.resolve();
-    expect(settled).toBe(false);
-
-    hold.release();
     await expect(pending).resolves.toMatchObject({
       prompt_id: 'client-steer',
       state: 'running',
       steered: true,
     });
+
+    hold.release();
     await loop.settled();
+    expect(model().requests()).toHaveLength(2);
+    expect(model().requests()[0]?.userTextsSinceReply).toEqual(['active', 'steer']);
+    expect(model().requests()[1]?.userTextsSinceReply).toEqual(['waiting']);
   });
 
   it('publishes prompt.submitted with its origin and prompt.started on launch', async () => {
@@ -264,7 +260,7 @@ describe('prompt queue', () => {
     expect(submitted).toEqual([
       { promptId: 'active', userMessageId: 'active', status: 'running', content: [{ type: 'text', text: 'active' }], origin: { kind: 'user' } },
     ]);
-    await loop.waitPrompt(active.id, 'launched');
+    await waitForPrompt(loop, active.id, 'launched');
     expect(started).toEqual(['active']);
 
     await enqueue(loop, { id: 'waiting', message: message('waiting') });
@@ -515,9 +511,9 @@ describe('prompt queue', () => {
       prompt_id: expect.any(String),
       state: 'running',
       steered: true,
-      turn_id: 1,
     });
-    await expect(loop.waitPrompt(active.id, 'settled')).resolves.toMatchObject({ state: 'completed' });
+    expect(result).not.toHaveProperty('turn_id');
+    await expect(waitForPrompt(loop, active.id, 'settled')).resolves.toMatchObject({ state: 'completed' });
     expect(interrupted).toMatchObject([{ turnId: 0, step: 1, stepId: expect.any(String), reason: 'steered' }]);
     expect(loop.history()).toContainEqual(expect.objectContaining({
       role: 'assistant',
@@ -530,11 +526,11 @@ describe('prompt queue', () => {
     ]);
   });
 
-  it('accepts new and queued steers during any active turn without overtaking normal FIFO', async () => {
+  it('runs new and queued steers ahead of the remaining FIFO while preserving queued prompt turns', async () => {
     await setup();
     await ctx.restorePersisted();
     const hold = holdNextStep();
-    model().script(say('continuation'));
+    model().script(say('steered reply'), say('normal reply'));
     const prompts: TurnPromptEvent[] = [];
     onTurnPrompt((event) => prompts.push(event));
     const interrupted = collectStepInterrupted();
@@ -551,6 +547,11 @@ describe('prompt queue', () => {
     await loop.sendNow([steered.id]);
     await loop.sendNow([steered.id]);
     const pending = ctx.rpc.steer({ input: [{ type: 'text', text: 'direct steer' }] });
+    await vi.waitFor(() => {
+      expect(loop.loop.state.inbox.notify.some((entry) =>
+        entry.content.some((part) => part.type === 'text' && part.text === 'direct steer'),
+      )).toBe(true);
+    });
     hold.release();
     const result = await pending;
     await loop.settled();
@@ -559,26 +560,32 @@ describe('prompt queue', () => {
       prompt_id: expect.any(String),
       state: 'running',
       steered: true,
-      turn_id: 3,
     });
+    expect(result).not.toHaveProperty('turn_id');
     expect(prompts.slice(1).map((event) => [event.turnId, event.trigger, event.promptId])).toEqual([
-      [1, 'normal', normal.id],
-      [2, 'notify', steered.id],
-      [3, 'notify', result.prompt_id],
+      [1, 'notify', steered.id],
+      [2, 'notify', result.prompt_id],
+      [3, 'normal', normal.id],
     ]);
     expect(ctx.allEvents).toContainEqual(expect.objectContaining({
       event: 'turn.ended',
       args: expect.objectContaining({ turnId: 0, reason: 'completed' }),
     }));
     expect(interrupted).toMatchObject([{ turnId: 0, step: 1, stepId: expect.any(String), reason: 'steered' }]);
-    expect(model().requests()).toHaveLength(1);
+    expect(model().requests()).toHaveLength(2);
     expect(model().requests()[0]?.view.messages.filter((entry) => entry.role === 'user')).toMatchObject([
       { text: 'continuation' },
-      { text: 'normal' },
       { text: 'steered' },
       { text: 'direct steer' },
     ]);
     expect(model().requests()[0]?.view.messages.some((entry) => entry.role === 'assistant')).toBe(false);
+    expect(model().requests()[1]?.view.messages.filter((entry) => entry.role === 'user')).toMatchObject([
+      { text: 'continuation' },
+      { text: 'steered' },
+      { text: 'direct steer' },
+      { text: 'normal' },
+    ]);
+    expect(model().requests()[1]?.view.messages.some((entry) => entry.role === 'assistant' && entry.text.includes('steered reply'))).toBe(true);
   });
 
   it('publishes turn.prompt when an unconsumed steer seeds the next turn after cancel', async () => {
@@ -618,13 +625,15 @@ describe('prompt queue', () => {
     const finishing = new Promise<void>((resolve) => { markFinishing = resolve; });
     const finishGate = new Promise<void>((resolve) => { releaseFinish = resolve; });
     let armed = true;
-    loop.hooks.onDidFinishStep.register('test-hold-finish-step', async (_hookCtx, next) => {
-      if (armed) {
+    loop.addLoopHook({
+      id: 'test-hold-finish-step',
+      point: 'step.stopping',
+      hook: async () => {
+        if (!armed) return;
         armed = false;
         markFinishing();
         await finishGate;
-      }
-      await next();
+      },
     });
     model().script(say('active'));
     model().script(say('stopped'));
@@ -667,7 +676,7 @@ describe('prompt queue', () => {
     await hold.started;
     const handle = await enqueue(loop, { message: message('queued') });
     expect(loop.cancel({ promptId: handle.id })).toBe(true);
-    await expect(loop.waitPrompt(handle.id, 'settled')).resolves.toMatchObject({ state: 'cancelled' });
+    await expect(waitForPrompt(loop, handle.id, 'settled')).resolves.toMatchObject({ state: 'cancelled' });
     expect(pendingIds(loop)).toEqual([]);
     expect(aborted.map((event) => event.promptId)).toEqual([handle.id]);
 
@@ -684,7 +693,7 @@ describe('prompt queue', () => {
       content: message('system').content,
       attributes: { origin: { kind: 'injection', variant: 'test' } as PromptOrigin },
     });
-    const turn = await loop.waitPrompt(id, 'launched');
+    const turn = await waitForPrompt(loop, id, 'launched');
     expect(loop.snapshot().queue).toEqual([]);
     expect(loop.snapshot().activePromptId).toBe(id);
     await turn?.result;
@@ -695,31 +704,26 @@ describe('prompt queue', () => {
     await setup();
     const completed: PromptCompleted[] = [];
     ctx.get(IEventBus).subscribe(PromptCompleted, (event) => completed.push(event));
-    loop.hooks.onBeforeSubmitPrompt.register('block', async (hookCtx, next) => {
-      hookCtx.block = true;
-      await next();
-    });
+    loop.addLoopHook({ id: 'block', point: 'turn.starting', hook: () => ({ type: 'blocked' as const, cause: { by: 'prompt', reason: 'blocked' } }) });
 
     const handle = await enqueue(loop, { message: message('blocked') });
-    await expect(loop.waitPrompt(handle.id, 'settled')).resolves.toMatchObject({ state: 'blocked' });
+    await expect(waitForPrompt(loop, handle.id, 'settled')).resolves.toMatchObject({ state: 'blocked' });
     expect(completed.map((event) => [event.promptId, event.reason])).toEqual([[handle.id, 'blocked']]);
   });
 
   it('returns the prompt identity when a steer is blocked by the prompt hook', async () => {
     await setup();
-    loop.hooks.onBeforeSubmitPrompt.register('block', async (hookCtx, next) => {
-      hookCtx.block = true;
-      await next();
-    });
+    loop.addLoopHook({ id: 'block', point: 'turn.starting', hook: () => ({ type: 'blocked' as const, cause: { by: 'prompt', reason: 'blocked' } }) });
 
     const result = await ctx.rpc.steer({ input: [{ type: 'text', text: 'blocked steer' }] });
 
     expect(result).toMatchObject({
       prompt_id: expect.any(String),
-      state: 'blocked',
+      state: 'running',
       steered: false,
     });
     expect(result).not.toHaveProperty('turn_id');
+    await expect(waitForPrompt(loop, result.prompt_id, 'settled')).resolves.toMatchObject({ state: 'blocked' });
   });
 
   it('exposes the in-flight gate item in the queue snapshot', async () => {
@@ -736,17 +740,36 @@ describe('prompt queue', () => {
         if (event.prompt !== undefined) started.push(event.prompt);
       },
     });
-    loop.hooks.onBeforeSubmitPrompt.register('gate', async (hookCtx, next) => {
-      markEntered();
-      hookCtx.hookParts.push({
-        type: 'text',
-        text: '<hook_result hook_event="UserPromptSubmit">\nfrom hook\n</hook_result>',
-        meta: { contentType: 'text/xml', source: 'user prompt submit hook' },
-      });
-      await new Promise<void>((resolve) => {
-        releaseHook = resolve;
-      });
-      await next();
+    const gateHold = loop.addLoopHook({
+      id: 'gate',
+      point: 'turn.starting',
+      hook: async () => {
+        markEntered();
+        await new Promise<void>((resolve) => {
+          releaseHook = resolve;
+        });
+        return undefined;
+      },
+    });
+    const gate = loop.addLoopHook({
+      id: 'gate-parts',
+      point: 'message.appending',
+      hook: (event) => {
+        if (event.item.kind !== 'normal') return undefined;
+        return {
+          message: {
+            ...event.item.message,
+            content: [
+              {
+                type: 'text',
+                text: '<hook_result hook_event="UserPromptSubmit">\nfrom hook\n</hook_result>',
+                meta: { contentType: 'text/xml', source: 'user prompt submit hook' },
+              },
+              ...event.item.message.content,
+            ],
+          },
+        };
+      },
     });
 
     const bundled = bundledMessage('review', 'launching');
@@ -759,7 +782,7 @@ describe('prompt queue', () => {
     expect(pendingIds(loop)).toEqual([id]);
     expect(loop.snapshot().activePromptId).toBeUndefined();
     releaseHook();
-    await loop.waitPrompt(id, 'launched');
+    await waitForPrompt(loop, id, 'launched');
     expect(loop.snapshot().queue).toHaveLength(0);
     await loop.settled();
 
@@ -787,43 +810,39 @@ describe('prompt queue', () => {
       { type: 'text', text: '<skill>review</skill>', meta: { activationId: 'act-review', source: 'skill activation' } },
       { type: 'text', text: 'launching' },
     ]);
-    loop.hooks.onBeforeSubmitPrompt.delete('gate');
+    gateHold.dispose();
+    gate.dispose();
   });
 
-  it('delivers a blocked prompt’s compression captions inline in their host message', async () => {
+  it('keeps a blocked prompt and its compression captions out of history', async () => {
     await setup();
-    loop.hooks.onBeforeSubmitPrompt.register('block', async (hookCtx, next) => {
-      hookCtx.block = true;
-      await next();
-    });
+    loop.addLoopHook({ id: 'block', point: 'turn.starting', hook: () => ({ type: 'blocked' as const, cause: { by: 'prompt', reason: 'blocked' } }) });
 
     const handle = await enqueue(loop, {
       id: 'prompt-caption',
       message: message('<system>Image compressed to fit model limits: 800x600</system>look at this'),
     });
-    await expect(loop.waitPrompt(handle.id, 'settled')).resolves.toMatchObject({ state: 'blocked' });
+    await expect(waitForPrompt(loop, handle.id, 'settled')).resolves.toMatchObject({ state: 'blocked' });
 
-    const history = ctx.context.history();
-    expect(history).toHaveLength(1);
-    expect(history[0]?.origin).toEqual({ kind: 'user' });
-    expect(history[0]?.content).toEqual([
-      {
-        type: 'text',
-        text: '<system>Image compressed to fit model limits: 800x600</system>look at this',
-      },
-    ]);
+    expect(ctx.context.history()).toEqual([]);
   });
 
   it('settles the prompt as failed when the launch pipeline throws', async () => {
     await setup();
-    loop.hooks.onBeforeSubmitPrompt.register('explode', () => {
-      throw new Error('boom');
+    loop.addLoopHook({
+      id: 'explode',
+      point: 'turn.starting',
+      onFailure: 'block',
+      hook: () => {
+        throw new Error('boom');
+      },
     });
 
     const handle = await enqueue(loop, { id: 'prompt-x', message: message('hello') });
     expect(handle.state).toBe('failed');
-    await expect(loop.waitPrompt(handle.id, 'launched')).resolves.toBeUndefined();
-    await expect(loop.waitPrompt(handle.id, 'settled')).resolves.toMatchObject({ state: 'failed', result: undefined });
+    await expect(waitForPrompt(loop, handle.id, 'launched')).resolves.toBeUndefined();
+    await expect(waitForPrompt(loop, handle.id, 'settled')).resolves.toMatchObject({ state: 'failed', result: undefined });
+    expect(ctx.context.history()).toEqual([]);
     expect(loop.snapshot().queue).toEqual([]);
     expect(loop.snapshot().activePromptId).toBeUndefined();
   });
@@ -1157,7 +1176,7 @@ describe('prompt queue', () => {
     ]);
     expect(loop.promptSnapshot(id)?.state).toBe('steered');
     let launched = false;
-    const launchedTurn = loop.waitPrompt(id, 'launched');
+    const launchedTurn = waitForPrompt(loop, id, 'launched');
     void launchedTurn.then(() => {
       launched = true;
     });
@@ -1167,7 +1186,7 @@ describe('prompt queue', () => {
 
     model().hold('work-call').release();
     await expect(launchedTurn).resolves.toMatchObject({ id: 1, state: 'running' });
-    await expect(loop.waitPrompt(id, 'settled')).resolves.toMatchObject({ state: 'completed' });
+    await expect(waitForPrompt(loop, id, 'settled')).resolves.toMatchObject({ state: 'completed' });
     await loop.settled();
     expect(model().requests()[0]?.state).toBe('finished');
   });
@@ -1217,8 +1236,8 @@ describe('prompt queue', () => {
     expect(pendingIds(loop)).toEqual(['a', 'b']);
 
     hold.release();
-    await expect(loop.waitPrompt(a.id, 'launched')).resolves.toBeDefined();
-    expect((await loop.waitPrompt(a.id, 'launched'))?.id).toBe(1);
+    await expect(waitForPrompt(loop, a.id, 'launched')).resolves.toBeDefined();
+    expect((await waitForPrompt(loop, a.id, 'launched'))?.id).toBe(1);
     expect(loop.snapshot().activePromptId).toBe('a');
     expect(pendingIds(loop)).toEqual(['b']);
     await loop.settled();

@@ -145,7 +145,8 @@ describe('useKimiWebClient — remote sessionDeleted teardown', () => {
     Object.assign(clientApiMock, api);
 
     try {
-      const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
+      const { startKimiClient, useKimiWebClient } = await import('../src/client/useKimiWebClient');
+      startKimiClient();
       const client = useKimiWebClient();
       await client.load();
       expect(handlers).toBeDefined();

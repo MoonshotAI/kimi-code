@@ -1,3 +1,4 @@
+import chalk from 'chalk';
 import {
   TuiAltScreen,
   TuiDomScreen,
@@ -63,6 +64,7 @@ describe('createInteractiveTui', () => {
     expect(host).not.toBeInstanceOf(notCreated);
     const options = hostOptions.get(host);
     expect(Object.keys(options ?? {}).toSorted()).toEqual([
+      ...(tuiDom ? ['colorMode'] : []),
       'copyOnSelect',
       'copySelection',
       'onRightClickPaste',
@@ -71,12 +73,8 @@ describe('createInteractiveTui', () => {
       'scrollToEndIndicator',
       'wheelScrollLines',
     ]);
-    expect(options).toMatchObject({
-      openUrl,
-      refocusMouseGuardMs: CLICK_GUARD_MS,
-      copyOnSelect: false,
-      wheelScrollLines: 'auto',
-    });
+    expect(options?.colorMode).toBe(tuiDom ? ['none', '16color', '256color', 'truecolor'][chalk.level] : undefined);
+    expect(options).toMatchObject({ openUrl, refocusMouseGuardMs: CLICK_GUARD_MS, copyOnSelect: false, wheelScrollLines: 'auto' });
     expect(options?.scrollToEndIndicator?.()).toContain('↓ Jump to bottom');
     await expect(options?.copySelection?.('selected text')).resolves.toBe('Copied via terminal');
     expect(clipboardText.copyTextToClipboard).toHaveBeenLastCalledWith('selected text');

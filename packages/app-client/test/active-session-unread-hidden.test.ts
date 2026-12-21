@@ -162,7 +162,8 @@ describe('active session unread on turn end', () => {
     };
 
     try {
-      const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
+      const { startKimiClient, useKimiWebClient } = await import('../src/client/useKimiWebClient');
+      startKimiClient();
       const client = useKimiWebClient();
       await client.load();
       await client.selectSession(target.id);

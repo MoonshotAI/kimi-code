@@ -101,6 +101,14 @@ export function findPromptMessage(
   return undefined;
 }
 
+export function findPromptTurn(turns: readonly ConversationTurn[], promptId: string): ConversationTurn | undefined {
+  for (let index = turns.length - 1; index >= 0; index -= 1) {
+    const turn = turns[index]!;
+    if (turn.prompt_ids?.includes(promptId) === true) return turn;
+  }
+  return findPromptMessage(turns, promptId)?.turn;
+}
+
 function upsertTurnHeader(view: ConversationView, header: ConversationTurnHeader): ConversationView {
   const index = view.turns.findIndex((turn) => turn.turn_id === header.turn_id);
   if (index >= 0) {

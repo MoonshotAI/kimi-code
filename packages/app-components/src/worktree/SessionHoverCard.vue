@@ -3,6 +3,7 @@ import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { Session } from '@moonshot-ai/app-core/client/types';
 import { basename, summarizeGitStatus } from '@moonshot-ai/app-core/lib';
+import { useWorkspaceViews } from '@moonshot-ai/app-client/composables';
 import { sessionInfoStore, sessionsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
 import { track } from '@moonshot-ai/app-client/contracts';
 import { Badge, Icon, Menu } from '@moonshot-ai/app-ui';
@@ -52,10 +53,11 @@ const roots = computed<readonly string[]>(() => {
   return props.session.cwd ? [props.session.cwd] : [];
 });
 
+const { mergedWorkspaces } = useWorkspaceViews();
 const projectName = computed(() => {
   const workspaces = workspacesStore();
   const id = props.session.workspaceId ?? (record.value === undefined ? undefined : workspaces.workspaceIdForSession(record.value));
-  return workspaces.mergedWorkspaces.find((item) => item.id === id)?.name ?? null;
+  return mergedWorkspaces.value.find((item) => item.id === id)?.name ?? null;
 });
 
 const directories = computed<HoverDirectory[]>(() => {

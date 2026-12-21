@@ -45,6 +45,8 @@ let previouslyFocused: Element | null = null;
 const dialogId = Symbol('kimi-dialog');
 const isTop = computed(() => topDialogId.value === dialogId);
 
+defineExpose({ isTop });
+
 const FOCUSABLE =
   'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
 

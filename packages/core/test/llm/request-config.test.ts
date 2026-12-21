@@ -349,33 +349,75 @@ describe('thinking request configuration', () => {
 });
 
 describe('Google thinking levels', () => {
-  it.each(['gemini-3-pro-preview', 'gemini-4-argon'])('encodes thinking as a level for %s', (name) => {
-    const request = googleGenAIProtocol.encode(modelWith({
-      model: {
-        ...TEST_MODEL,
-        spec: { ...TEST_MODEL.spec, name },
-        thinking: { effort: 'high' },
-      },
-    }));
-    expect(record(record(request.params)['config'])['thinkingConfig']).toEqual({
-      includeThoughts: true,
-      thinkingLevel: 'HIGH',
-    });
-  });
+  it.each(['gemini-3-pro-preview', 'gemini-4-argon', 'gemini-helium'])(
+    'encodes thinking as a level for %s',
+    (name) => {
+      const request = googleGenAIProtocol.encode(modelWith({
+        model: {
+          ...TEST_MODEL,
+          spec: { ...TEST_MODEL.spec, name },
+          thinking: { effort: 'high' },
+        },
+      }));
+      expect(record(record(request.params)['config'])['thinkingConfig']).toEqual({
+        includeThoughts: true,
+        thinkingLevel: 'HIGH',
+      });
+    },
+  );
 
-  it('encodes effort off for gemini-3 as MINIMAL with thoughts hidden', () => {
-    const request = googleGenAIProtocol.encode(modelWith({
-      model: {
-        ...TEST_MODEL,
-        spec: { ...TEST_MODEL.spec, name: 'gemini-3-pro-preview' },
-        thinking: { effort: 'off' },
-      },
-    }));
-    expect(record(record(request.params)['config'])['thinkingConfig']).toEqual({
-      includeThoughts: false,
-      thinkingLevel: 'MINIMAL',
-    });
-  });
+  it.each(['gemini-3-pro-preview', 'gemini-helium'])(
+    'encodes effort off for %s as MINIMAL with thoughts hidden',
+    (name) => {
+      const request = googleGenAIProtocol.encode(modelWith({
+        model: {
+          ...TEST_MODEL,
+          spec: { ...TEST_MODEL.spec, name },
+          thinking: { effort: 'off' },
+        },
+      }));
+      expect(record(record(request.params)['config'])['thinkingConfig']).toEqual({
+        includeThoughts: false,
+        thinkingLevel: 'MINIMAL',
+      });
+    },
+  );
+
+  it.each(['gemini-helium', 'gemini-4-neon', 'gemini-4-hydrogen'])(
+    'encodes xhigh and max as XHIGH for %s',
+    (name) => {
+      for (const effort of ['xhigh', 'max'] as const) {
+        const request = googleGenAIProtocol.encode(modelWith({
+          model: {
+            ...TEST_MODEL,
+            spec: { ...TEST_MODEL.spec, name },
+            thinking: { effort },
+          },
+        }));
+        expect(record(record(request.params)['config'])['thinkingConfig']).toEqual({
+          includeThoughts: true,
+          thinkingLevel: 'XHIGH',
+        });
+      }
+    },
+  );
+
+  it.each(['gemini-4-carbon', 'gemini-3-pro-preview'])(
+    'clamps xhigh to HIGH for %s',
+    (name) => {
+      const request = googleGenAIProtocol.encode(modelWith({
+        model: {
+          ...TEST_MODEL,
+          spec: { ...TEST_MODEL.spec, name },
+          thinking: { effort: 'xhigh' },
+        },
+      }));
+      expect(record(record(request.params)['config'])['thinkingConfig']).toEqual({
+        includeThoughts: true,
+        thinkingLevel: 'HIGH',
+      });
+    },
+  );
 
   it('rejects effort off for gemini-4 (thinking cannot be disabled)', async () => {
     const clientFactory = vi.fn(() => null);

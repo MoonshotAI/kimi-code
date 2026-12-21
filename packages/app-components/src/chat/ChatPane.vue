@@ -36,19 +36,21 @@ import type { TurnFileChange } from '@moonshot-ai/app-core/client/types';
 import ThinkingBlock from './ThinkingBlock.vue';
 import SessionRatingRow from './SessionRatingRow.vue';
 import ActivityNotice from './ActivityNotice.vue';
+import LiveCompactionRow from './LiveCompactionRow.vue';
 import CronNotice from './CronNotice.vue';
 import GoalNotice from './GoalNotice.vue';
 import MessageTime from './MessageTime.vue';
 import MediaLightbox from './MediaLightbox.vue';
 import { openFileContextMenu } from './fileContextMenu';
-import { createChatFilePathResolver } from './turnFilePathIndex';
+import { createChatFilePathResolver, turnToolFilePaths } from './turnFilePathIndex';
 import MediaRail from './MediaRail.vue';
 import WorkingIndicator from './WorkingIndicator.vue';
+import TurnFailedCard from './TurnFailedCard.vue';
 import { retryDelayLabel, retryRawReason, retryTooltipText, type ChatTurnRetry } from './retryPresentation';
 import SelectionActionBubble from './SelectionActionBubble.vue';
 import TableSelectionContextMenu from './TableSelectionContextMenu.vue';
 import { Icon, IconButton, Spinner, Button, Tooltip } from '@moonshot-ai/app-ui';
-import { useActivityRunFolding, useConfirmDialog, useDebugContextOverlay, useIsMobile, useTurnFolding } from '@moonshot-ai/app-client/composables';
+import { useActivityRunFolding, useConfirmDialog, useDebugContextOverlay, useIsMobile, useTaskActions, useTurnFolding } from '@moonshot-ai/app-client/composables';
 import { panelApiKey } from '@moonshot-ai/app-client/panel';
 import { copyTextToClipboard, formatMessageTime, formatTokens, sessionWorktreeHoldsPrompts } from '@moonshot-ai/app-core/lib';
 import { editRefillAttachments } from '@moonshot-ai/app-client/lib';
@@ -82,7 +84,7 @@ import {
   type AssistantRenderBlock,
 } from '../chatTurnRendering';
 
-const { t } = useI18n();
+const { t, locale } = useI18n();
 const mediaLabels = computed(() => ({
   image: t('composer.attachmentImage'),
   video: t('composer.attachmentVideo'),
@@ -93,6 +95,7 @@ const isMobile = useIsMobile();
 const queueSteerLabel = computed(() => t(isMobile.value ? 'composer.queueSteerMobile' : 'composer.queueSteer'));
 
 const client = useKimiWebClient();
+const { detachTask } = useTaskActions();
 const browserReferenceHost = useComposerBrowserReferenceHost();
 
 const { confirm } = useConfirmDialog();
@@ -142,6 +145,7 @@ const props = withDefaults(
     renderAllHistory?: boolean;
     historyState?: Map<string, unknown>;
     queued?: QueuedPromptView[];
+    pendingCompaction?: { promptId: string; instruction?: string } | null;
     interruptedTurnId?: string | null;
     turnFailed?: boolean;
     turnError?: { code?: string; message?: string; statusCode?: number; requestId?: string; endReason?: string } | null;
@@ -169,6 +173,7 @@ const props = withDefaults(
     windowHistory: false,
     renderAllHistory: false,
     queued: () => [],
+    pendingCompaction: null,
     interruptedTurnId: null,
     turnFailed: false,
     turnError: null,
@@ -210,8 +215,9 @@ function historyScrollRoot(el: HTMLElement): HTMLElement | null {
 }
 
 function observeTopSentinel(): void {
-  if (!topSentinelRef.value || typeof IntersectionObserver === 'undefined') return;
   topSentinelObserver?.disconnect();
+  topSentinelObserver = null;
+  if (isMobile.value || !topSentinelRef.value || typeof IntersectionObserver === 'undefined') return;
   const root = historyScrollRoot(topSentinelRef.value);
   topSentinelObserver = new IntersectionObserver(
     (entries) => {
@@ -254,10 +260,14 @@ watch(
   },
 );
 
+function turnStateSettled(state: ChatTurn['daemonTurnState']): boolean {
+  return state === 'completed' || state === 'failed' || state === 'cancelled';
+}
+
 const streamingTurnId = computed<string | null>(() => {
   if (!props.turnActive || props.turns.length === 0) return null;
   const last = props.turns.at(-1)!;
-  return last.role === 'assistant' ? last.id : null;
+  return last.role === 'assistant' && !turnStateSettled(last.daemonTurnState) ? last.id : null;
 });
 
 const assistantTurnGroups = computed(() => {
@@ -280,9 +290,7 @@ const lastAssistantGroup = computed<ChatTurn[] | undefined>(() => {
 
 function groupSettled(group: readonly ChatTurn[]): boolean {
   const state = group[group.length - 1]?.daemonTurnState;
-  if (state !== undefined) {
-    return state === 'completed' || state === 'failed' || state === 'cancelled';
-  }
+  if (state !== undefined) return turnStateSettled(state);
   if (group.some((turn) => turn.id === streamingTurnId.value)) return false;
   if (!props.working) return true;
   return lastAssistantGroup.value !== group;
@@ -476,6 +484,26 @@ function steerReceiptTooltip(turn: ChatTurn): string {
   return t(phase === 'injected' ? 'conversation.steerInjectedTooltip' : 'conversation.steerWaitingTooltip');
 }
 
+const showLiveCompaction = computed(() => isCompacting.value || props.pendingCompaction !== null && props.pendingCompaction !== undefined);
+
+// Unread steers are optimistic user turns waiting for the running turn to
+// finish; once compaction is scheduled it runs before them. Insert the live
+// compaction row ahead of the first not-yet-injected trailing steer so the
+// transcript order matches execution: current turn → compaction → steers → queue.
+const liveCompactionBeforeIndex = computed(() => {
+  if (!showLiveCompaction.value) return -1;
+  let index = props.turns.length;
+  while (index > 0) {
+    const turn = props.turns[index - 1]!;
+    if (turn.role === 'user' && turn.steered === true && (turn.steerPhase === 'sending' || turn.steerPhase === 'accepted')) {
+      index -= 1;
+      continue;
+    }
+    break;
+  }
+  return index;
+});
+
 const activeRetry = computed(() => (showWorking.value && !isCompacting.value ? (props.turnRetry ?? null) : null));
 const isRetrying = computed(() => activeRetry.value !== null);
 const retryNow = ref(0);
@@ -525,13 +553,13 @@ const displayRetry = computed<ChatTurnRetry | null>(() => {
   return { ...retry, delayMs: Math.max(0, retryDeadline - retryNow.value) };
 });
 const retryReason = computed(() => (displayRetry.value ? retryRawReason(displayRetry.value) : ''));
-const retryTooltip = computed(() => (displayRetry.value ? retryTooltipText(displayRetry.value, t) : ''));
+const retryTooltip = computed(() => (displayRetry.value ? retryTooltipText(displayRetry.value, t, locale.value) : ''));
 
 // The accessible status stays stable while the visual countdown ticks once per second,
 // so the `role="status"` live region does not re-announce every second.
 const workingLabelDetail = computed(() => {
   const retry = displayRetry.value;
-  return retry === null ? null : retryDelayLabel(retry, t);
+  return retry === null ? null : retryDelayLabel(retry, t, locale.value);
 });
 
 const workingLabel = computed(() => {
@@ -554,27 +582,6 @@ const workingLabel = computed(() => {
   return t(hasOutput ? 'conversation.working' : 'conversation.requesting');
 });
 
-const turnFailedTitle = computed(() =>
-  props.turnError?.endReason === 'max_steps'
-    ? t('conversation.turnFailedMaxSteps')
-    : t('conversation.turnFailed'),
-);
-
-const turnErrorMeta = computed(() => {
-  const error = props.turnError;
-  if (!error) return '';
-  const parts: string[] = [];
-  if (error.code !== undefined && error.code.length > 0) parts.push(error.code);
-  if (error.statusCode !== undefined) parts.push(`HTTP ${error.statusCode}`);
-  if (error.requestId !== undefined && error.requestId.length > 0) parts.push(error.requestId);
-  return parts.join(' · ');
-});
-
-const turnErrorDisplayMessage = computed(() => {
-  const message = props.turnError?.message;
-  return message === undefined ? '' : formatProviderErrorMessage(message);
-});
-
 provide(BrowserToolContextKey, computed(() => browserToolContexts(props.turns)));
 provide(CronToolContextKey, computed(() => cronToolContexts(props.turns)));
 provide(LatestNotifyToolCallIdKey, computed(() => latestNotifyToolCallId(props.turns)));
@@ -588,9 +595,9 @@ const emit = defineEmits<{
   copyConversationCopied: [];
   editMessage: [payload: { text: string; attachments?: TurnAttachment[]; snapshot?: ComposerDocumentSnapshot; turnId: string }];
   loadOlderMessages: [options?: { manual?: boolean }];
-  editQueued: [index: number];
+  editQueued: [promptId: string];
   reorderQueue: [payload: { from: number; to: number }];
-  steerQueued: [index: number];
+  steerQueued: [promptId: string];
   resumeTurn: [];
   forkTurn: [payload: { turnIndex: number }];
   quoteAction: [payload: SelectionActionPayload];
@@ -600,7 +607,7 @@ const panelApi = inject(panelApiKey, undefined);
 
 const onOpenMedia = (payload: OpenMediaRequest) =>
   emit('openMedia', { ...payload, images: payload.images ?? collectTurnImages(props.turns) });
-const onDetach = (toolCallId: string) => void client.detachTask(toolCallId);
+const onDetach = (toolCallId: string) => void detachTask(toolCallId);
 
 const selectionContextMenu = inject(SelectionContextMenuKey, undefined);
 const tableSelectionMenuRef = ref<InstanceType<typeof TableSelectionContextMenu> | null>(null);
@@ -737,7 +744,7 @@ function onTableSelectionQuote(markdown: string): void {
   onSelectionAction({ action: 'quote', quote: markdown });
 }
 
-const dragFrom = ref<number | null>(null);
+const draggedId = ref<string | null>(null);
 const dragOver = ref<{ index: number; position: 'before' | 'after' } | null>(null);
 
 const browserDetails = useBrowserReferenceDetails(() => JSON.stringify([client.activeSessionId.value, props.cwd, props.turns[0]?.sessionId]));
@@ -763,20 +770,62 @@ function queueSnapshot(item: QueuedPromptView): ComposerDocumentSnapshot | undef
   return queueSnapshotCache.get(item) ?? undefined;
 }
 
-const filePathResolverCache = new WeakMap<ChatTurn, { key: string; fn: ReturnType<typeof createChatFilePathResolver>; imageFn: (src: string) => Promise<string> }>();
+interface TurnResolvers {
+  key: string;
+  fn: ReturnType<typeof createChatFilePathResolver>;
+  imageFn: (src: string) => Promise<string>;
+}
 
-function turnResolvers(turn: ChatTurn) {
+const turnResolverSignatures = new WeakMap<ChatTurn, string>();
+const turnResolverCache = new Map<string, TurnResolvers>();
+
+function turnResolverId(turn: ChatTurn): string {
+  return `${turn.sessionId ?? ''}:${turn.id}`;
+}
+
+watch(
+  () => props.turns,
+  (turns) => {
+    const live = new Set(turns.map(turnResolverId));
+    for (const id of turnResolverCache.keys()) {
+      if (!live.has(id)) turnResolverCache.delete(id);
+    }
+  },
+);
+
+function finishedToolCount(turn: ChatTurn): number {
+  let count = 0;
+  for (const block of turn.blocks ?? []) {
+    if (block.kind === 'tool' && block.tool.status !== 'running') count += 1;
+  }
+  for (const tool of turn.tools ?? []) {
+    if (tool.status !== 'running') count += 1;
+  }
+  return count;
+}
+
+function turnResolverSignature(turn: ChatTurn): string {
+  let signature = turnResolverSignatures.get(turn);
+  if (signature === undefined) {
+    signature = `${finishedToolCount(turn)}\0${turnToolFilePaths(turn).join('\0')}`;
+    turnResolverSignatures.set(turn, signature);
+  }
+  return signature;
+}
+
+function turnResolvers(turn: ChatTurn): TurnResolvers {
   const cwd = props.cwd ?? '';
-  const key = `${cwd}:${turn.blocks?.length ?? 0}:${turn.tools?.length ?? 0}`;
-  const hit = filePathResolverCache.get(turn);
-  if (hit && hit.key === key) return hit;
+  const key = `${cwd}\0${turnResolverSignature(turn)}`;
+  const id = turnResolverId(turn);
+  const hit = turnResolverCache.get(id);
+  if (hit?.key === key) return hit;
   const fn = createChatFilePathResolver(turn, cwd);
   const imageFn = (src: string): Promise<string> => {
     const resolved = fn(src);
     return resolved !== null && !resolved.assumed ? client.resolveImageUrl(resolved.path) : client.resolveImageUrl(src);
   };
   const entry = { key, fn, imageFn };
-  filePathResolverCache.set(turn, entry);
+  turnResolverCache.set(id, entry);
   return entry;
 }
 
@@ -849,17 +898,21 @@ function stripSnapshotAttachments(snapshot: ComposerDocumentSnapshot, atts: Turn
   return atts.filter((att) => !hidden.has(att));
 }
 
-function onQueueEdit(index: number): void {
-  emit('editQueued', index);
+function onQueueEdit(promptId: string): void {
+  emit('editQueued', promptId);
 }
 
-function onQueueBodyTap(index: number): void {
+function onQueueBodyTap(promptId: string): void {
   if (typeof window !== 'undefined' && window.matchMedia('(hover: none)').matches) return;
-  onQueueEdit(index);
+  onQueueEdit(promptId);
+}
+
+function queueEditable(item: QueuedPromptView): boolean {
+  return item.editable !== false;
 }
 
 function onQueueDragStart(index: number, event: DragEvent): void {
-  dragFrom.value = index;
+  draggedId.value = props.queued[index]?.id ?? null;
   if (!event.dataTransfer) return;
   event.dataTransfer.effectAllowed = 'move';
   event.dataTransfer.setData('text/plain', String(index));
@@ -868,7 +921,7 @@ function onQueueDragStart(index: number, event: DragEvent): void {
 }
 
 function onQueueDragOver(index: number, event: DragEvent): void {
-  if (dragFrom.value === null) return;
+  if (draggedId.value === null) return;
   event.preventDefault();
   if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
   const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
@@ -878,11 +931,11 @@ function onQueueDragOver(index: number, event: DragEvent): void {
 
 function onQueueDrop(index: number, event: DragEvent): void {
   event.preventDefault();
-  const from = dragFrom.value;
+  const from = props.queued.findIndex((item) => item.id === draggedId.value);
   const position = dragOver.value?.position ?? 'before';
-  dragFrom.value = null;
+  draggedId.value = null;
   dragOver.value = null;
-  if (from === null) return;
+  if (from < 0) return;
   let to = position === 'before' ? index : index + 1;
   if (from < to) to -= 1;
   if (from === to) return;
@@ -890,7 +943,7 @@ function onQueueDrop(index: number, event: DragEvent): void {
 }
 
 function onQueueDragEnd(): void {
-  dragFrom.value = null;
+  draggedId.value = null;
   dragOver.value = null;
 }
 
@@ -1498,6 +1551,15 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 
     <component :is="historyList.is" ref="historyRef" :key="historyList.key" v-bind="historyList.props">
       <template #default="{ item: turn, index: ti }: { item: ChatTurn; index: number }">
+      <LiveCompactionRow
+        v-if="showLiveCompaction && ti === liveCompactionBeforeIndex && liveCompactionBeforeIndex < turns.length"
+        :ref="transcriptAux('compaction')"
+        class="compact-divider--before-steer"
+        :compacting="isCompacting"
+        :instruction="pendingCompaction?.instruction"
+        :started-at="compaction?.startedAt"
+        @cancel="void client.cancelScheduledCompaction()"
+      />
       <div class="chat-row" :data-row-kind="turn.role" :data-row-key="windowHistory ? undefined : turn.id">
       <SessionContextPrelude v-if="ti === 0 && !hasMoreMessages && contextPrelude" :snapshot="contextPrelude" />
       <div v-if="turn.contextBefore?.length" class="context-cues context-cues--before">
@@ -1803,17 +1865,13 @@ function streamingTailIndex(turn: ChatTurn): number | null {
     <!-- Model-request failure (e.g. provider 429 after retry exhaustion): the
          turn died and nothing resumes it on its own — a persistent card, since
          the transient error toast alone leaves a silently dead session. -->
-    <div v-if="turnFailed" :ref="transcriptAux('failed')" class="turn-failed" role="alert">
-      <span class="tf-chip" aria-hidden="true"><Icon name="alert-triangle" size="sm" /></span>
-      <div class="tf-main">
-        <span class="tf-title">{{ turnFailedTitle }}</span>
-        <span v-if="turnErrorDisplayMessage" class="tf-sub">{{ turnErrorDisplayMessage }}</span>
-        <span v-if="turnErrorMeta" class="tf-meta" :title="turnErrorMeta">{{ turnErrorMeta }}</span>
-      </div>
-      <Button v-if="!readOnly" variant="outline" @click="emit('resumeTurn')">
-        {{ t('conversation.turnFailedResume') }}
-      </Button>
-    </div>
+    <TurnFailedCard
+      v-if="turnFailed"
+      :ref="transcriptAux('failed')"
+      :error="turnError"
+      :read-only="readOnly"
+      @resume="emit('resumeTurn')"
+    />
 
     <Transition name="sr-fade">
       <div v-if="ratingStandalone && ratingView" :ref="transcriptAux('rating')" class="sr-tailrow">
@@ -1832,23 +1890,32 @@ function streamingTailIndex(turn: ChatTurn): number | null {
          alongside questions, so both blocking prompts share one position. -->
 
     <div
-      v-if="showMascot"
+      v-if="showMascot && !isCompacting"
       :ref="transcriptAux('working')"
       class="sending-placeholder"
       :class="{ 'sending-placeholder--retry': showWorking && isRetrying }"
     >
       <Tooltip :text="retryTooltip" :max-lines="8">
         <WorkingIndicator
-          :label="isCompacting ? t('conversation.compacting') : showWorking ? workingLabel : ''"
-          :label-detail="isCompacting || !showWorking ? null : workingLabelDetail"
-          :idle="!showWorking && !isCompacting"
-          :static-label="isCompacting"
+          :label="showWorking ? workingLabel : ''"
+          :label-detail="showWorking ? workingLabelDetail : null"
+          :idle="!showWorking"
         >
-          <ActivityNotice v-if="isCompacting" :started-at="compaction?.startedAt" />
-          <span v-else-if="showWorking && isRetrying" class="sending-retry-reason">{{ retryReason }}</span>
+          <span v-if="showWorking && isRetrying" class="sending-retry-reason">{{ retryReason }}</span>
         </WorkingIndicator>
       </Tooltip>
     </div>
+
+    <!-- Turn-boundary compaction lives at the point where it actually runs:
+         after the current turn, ahead of unread steers and queued prompts. -->
+    <LiveCompactionRow
+      v-if="showLiveCompaction && liveCompactionBeforeIndex === turns.length"
+      :ref="transcriptAux('compaction')"
+      :compacting="isCompacting"
+      :instruction="pendingCompaction?.instruction"
+      :started-at="compaction?.startedAt"
+      @cancel="void client.cancelScheduledCompaction()"
+    />
 
     <!-- Inline queue — pending user messages shown after the running turn.
          The head row steers into the running turn; click to edit, × to
@@ -1865,19 +1932,19 @@ function streamingTailIndex(turn: ChatTurn): number | null {
         :key="item.id"
         class="u-turn q-turn"
         :class="{
-          'q-dragging': dragFrom === qi,
+          'q-dragging': draggedId === item.id,
           'drop-before': dragOver?.index === qi && dragOver.position === 'before',
           'drop-after': dragOver?.index === qi && dragOver.position === 'after',
         }"
         @dragover="onQueueDragOver(qi, $event)"
         @drop="onQueueDrop(qi, $event)"
       >
-        <Tooltip v-if="qi === 0 && item.kind !== 'compact' && !worktreeHoldsPrompts" :text="queueSteerLabel">
+        <Tooltip v-if="qi === 0 && !worktreeHoldsPrompts" :text="queueSteerLabel">
           <button
             type="button"
             class="q-send"
             :aria-label="queueSteerLabel"
-            @click.stop="emit('steerQueued', qi)"
+            @click.stop="emit('steerQueued', item.id)"
           >
             <Icon name="send" size="lg" />
           </button>
@@ -1901,12 +1968,13 @@ function streamingTailIndex(turn: ChatTurn): number | null {
               @activate="(att, img) => openRailMedia(att, img, queueClampId(item))"
             />
             <div class="q-clamp u-text-wrap" :class="{ 'is-clamped': isUserTextClamped(queueClampId(item)) }">
-              <Tooltip :text="t('composer.editQueued')">
+              <Tooltip :text="queueEditable(item) ? t('composer.editQueued') : undefined">
                 <button
                   type="button"
                   class="q-body"
+                  :disabled="!queueEditable(item)"
                   :ref="(el) => registerUserTextEl(queueClampId(item), el)"
-                  @click="onQueueBodyTap(qi)"
+                  @click="onQueueBodyTap(item.id)"
                 >
                   <span v-if="item.text" class="u-text q-text"><ComposerText :text="item.text" :snapshot="queueSnapshot(item)" :interactive="false" :attachments="item.attachments" :media-labels="mediaLabels" :pasted-text-meta="pastedTextMeta" /></span>
                   <span v-else class="q-text q-text-placeholder">
@@ -1934,7 +2002,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
               <template v-for="(att, ai) in queueFileAttachments(item)" :key="ai">
                 <span class="q-file">
                   <Icon name="file" size="sm" />
-                  {{ att.name ?? att.fileId }}
+                  <span class="q-file-name">{{ att.name ?? att.fileId }}</span>
                 </span>
               </template>
             </div>
@@ -1942,10 +2010,11 @@ function streamingTailIndex(turn: ChatTurn): number | null {
           <!-- Touch-only explicit edit: on hover devices the body itself is
                tap-to-edit; on touch a stray tap must not dequeue the draft. -->
           <IconButton
+            v-if="queueEditable(item)"
             class="q-edit"
             size="xs"
             :label="t('composer.editQueued')"
-            @click.stop="onQueueEdit(qi)"
+            @click.stop="onQueueEdit(item.id)"
           >
             <Icon name="pencil" size="sm" />
           </IconButton>
@@ -1955,7 +2024,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
             size="xs"
             tone="danger"
             :label="t('composer.remove')"
-            @click.stop="void client.unqueue(qi)"
+            @click.stop="void client.unqueue(item.id)"
           >
             <Icon name="close" size="sm" />
           </IconButton>
@@ -2160,8 +2229,10 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 .u-text-wrap-args {
   margin-top: var(--space-1);
 }
-.u-text-wrap.is-clamped {
-  min-width: 120px;
+.u-text-wrap.is-clamped::before {
+  content: '';
+  width: 120px;
+  max-width: 100%;
 }
 .u-text-wrap.is-clamped > .u-text,
 .u-text-wrap.is-clamped > .skill-act-args {
@@ -2243,7 +2314,8 @@ function streamingTailIndex(turn: ChatTurn): number | null {
   color: var(--color-text-faint);
   white-space: nowrap;
 }
-.cd-card {
+.cd-card,
+.compact-divider--live :deep(.cd-card) {
   box-sizing: border-box;
   appearance: none;
   display: inline-flex;
@@ -2261,7 +2333,8 @@ function streamingTailIndex(turn: ChatTurn): number | null {
   text-align: left;
   white-space: nowrap;
 }
-.cd-chip {
+.cd-chip,
+.compact-divider--live :deep(.cd-chip) {
   flex: none;
   display: inline-flex;
   align-items: center;
@@ -2272,7 +2345,8 @@ function streamingTailIndex(turn: ChatTurn): number | null {
   background: color-mix(in srgb, var(--color-context-compaction) 13%, transparent);
   color: var(--color-context-compaction);
 }
-.cd-body {
+.cd-body,
+.compact-divider--live :deep(.cd-body) {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -2288,7 +2362,8 @@ function streamingTailIndex(turn: ChatTurn): number | null {
   row-gap: 3px;
   min-width: 0;
 }
-.cd-title {
+.cd-title,
+.compact-divider--live :deep(.cd-title) {
   min-width: 0;
   color: var(--color-text);
   font-weight: var(--weight-medium);
@@ -2353,68 +2428,6 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 }
 .chat > .turn-failed:first-child {
   margin-top: 0;
-}
-.turn-failed {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-2) var(--space-3);
-  border: var(--p-hairline) solid var(--color-danger-bd);
-  border-radius: var(--radius-lg);
-  background: var(--color-danger-soft);
-  box-shadow: var(--shadow-xs);
-  animation: kimi-card-in var(--duration-slow) var(--ease-out);
-}
-.turn-failed :deep(.ui-button) {
-  user-select: none;
-}
-.turn-failed :deep(.ui-button:not(:disabled)) {
-  background: var(--color-surface-raised);
-}
-.turn-failed :deep(.ui-button:not(:disabled):hover) {
-  background: var(--color-surface-raised);
-  border-color: var(--color-line-strong);
-}
-.tf-chip {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: var(--space-6);
-  height: var(--space-6);
-  border-radius: var(--radius-md);
-  background: var(--color-surface-raised);
-  box-shadow: var(--shadow-xs);
-  flex: none;
-  color: var(--color-danger);
-}
-.tf-main {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-}
-.tf-title {
-  font-size: var(--text-sm);
-  font-weight: var(--weight-medium);
-  color: var(--color-text);
-  line-height: var(--leading-normal);
-}
-.tf-sub {
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
-  line-height: var(--leading-normal);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-.tf-meta {
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  color: var(--color-text-faint);
-  line-height: var(--leading-normal);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .a-msg {
   align-self: flex-start;
@@ -2604,13 +2617,6 @@ function streamingTailIndex(turn: ChatTurn): number | null {
   }
 
   .a-msg .msg :deep(.table-node-wrapper.md-table-wide) {
-    --md-table-wide-full: calc(
-      100cqi - var(--space-5) - var(--space-5) - var(--markdown-code-action-size) - var(--markdown-code-action-gap)
-    );
-    --md-table-wide-width: min(var(--md-table-wide-full), var(--p-table-wide-max));
-    width: var(--md-table-wide-width);
-    min-width: min(100%, var(--md-table-wide-width));
-    max-width: var(--md-table-wide-width) !important;
     margin-left: calc(-0.5 * max(0px, (var(--markdown-code-action-size) + var(--markdown-code-action-gap)) - (var(--md-table-wide-full) - var(--md-table-wide-width))));
   }
 
@@ -2786,6 +2792,40 @@ function streamingTailIndex(turn: ChatTurn): number | null {
   width: 100%;
 }
 
+.chat > .compact-divider--live,
+.compact-divider--before-steer {
+  margin-top: var(--chat-turn-gap);
+}
+.chat > .compact-divider--live:first-child {
+  margin-top: 0;
+}
+.chat > .sending-placeholder + .compact-divider--live {
+  margin-top: 4px;
+}
+.compact-divider--live :deep(.cd-scheduled .cd-chip) {
+  background: var(--color-fill-1);
+  color: var(--color-text-faint);
+}
+.compact-divider--live :deep(.cd-scheduled .cd-title) {
+  color: var(--color-text-muted);
+  font-weight: var(--weight-normal);
+}
+.compact-divider--live :deep(.cd-live .cd-chip .ui-spinner) {
+  color: var(--color-context-compaction);
+}
+.compact-divider--live :deep(.cd-instruction) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 320px;
+  color: var(--color-text-faint);
+}
+.compact-divider--live :deep(.cd-cancel) {
+  flex: none;
+  margin-right: -2px;
+  color: var(--color-text-faint);
+}
 .chat > .q-stack {
   margin-top: var(--chat-turn-gap);
 }
@@ -2898,6 +2938,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 .q-clamp {
   flex: 1;
   min-width: 0;
+  max-width: 100%;
 }
 .q-body {
   flex: 1;
@@ -3009,3 +3050,4 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 </style>
 
 <style scoped src="./clamp-toggle.css"></style>
+<style scoped src="./markdown-wide-table.css"></style>

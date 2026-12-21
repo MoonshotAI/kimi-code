@@ -7,7 +7,8 @@ import { copyTextToClipboard, fileTypeIcon, pathDirname, resolveRelativePath } f
 import { MAX_HIGHLIGHT_CHARS, FILE_PREVIEW_MAX_BYTES } from '@moonshot-ai/app-core/client';
 import { OpenFileLinkKey, OpenMarkdownImageKey, ResolveImageKey } from '@moonshot-ai/app-core/contracts';
 import { OpenInServiceKey, OpenWithDefaultAppKey } from '@moonshot-ai/app-client/contracts';
-import { useWarningsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
+import { useIsMobile, useWorkspaceViews } from '@moonshot-ai/app-client/composables';
+import { useWarningsStore } from '@moonshot-ai/app-client/stores';
 import { isOfficeDocumentPath } from '@moonshot-ai/app-core/preview';
 import { Button, Icon, IconButton, Menu, MenuItem, PanelHeader, SegmentedControl, Spinner } from '@moonshot-ai/app-ui';
 import { stripLeadingSlash } from './lib/displayPath';
@@ -201,7 +202,8 @@ function copyPath(): void {
 const htmlMode = ref<'preview' | 'source'>('preview');
 const markdownMode = ref<'preview' | 'source'>('preview');
 const imageFit = ref<'fit' | 'actual'>('fit');
-const codeWrap = ref(false);
+const isMobile = useIsMobile();
+const codeWrap = ref(isMobile.value);
 
 const showWrapToggle = computed(() => {
   const kind = contentKind.value;
@@ -225,7 +227,7 @@ watch(contentKind, (kind) => {
   htmlMode.value = kind === 'html' ? 'preview' : 'source';
   markdownMode.value = 'preview';
   imageFit.value = 'fit';
-  codeWrap.value = false;
+  codeWrap.value = isMobile.value;
 });
 
 const imageSrc = computed<string | null>(() => {
@@ -295,7 +297,7 @@ const fileTitle = computed(() => stripLeadingSlash(props.displayPath || props.fi
 const openTargetPath = computed(() => props.displayPath || props.file?.path || '');
 
 const openInService = inject(OpenInServiceKey, undefined);
-const localFiles = computed(() => workspacesStore().isLocalWorkspace);
+const { isLocalWorkspace: localFiles } = useWorkspaceViews();
 const hostActions = computed(() => Boolean(props.externalActions) && localFiles.value);
 const openWithDefaultApp = inject(OpenWithDefaultAppKey, undefined);
 const warningsStore = useWarningsStore();

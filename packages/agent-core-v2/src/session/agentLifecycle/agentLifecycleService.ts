@@ -46,14 +46,14 @@ import { closeTrailingOpenToolExchange } from '#/agent/contextMemory/openToolExc
 import { IAgentEnvironmentBindingSeed, IAgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBinding';
 import { EnvironmentSetBinding } from '#/agent/environmentBinding/environmentBindingOps';
 import { LOCAL_ENVIRONMENT_ID } from '#/environment/environment';
-import { IAgentFullCompactionService } from '#/agent/fullCompaction/fullCompaction';
+import { IAgentFullCompactionService } from '#/features/compaction/fullCompaction';
 import { IAgentToolActivationService } from '#/agent/toolActivation/toolActivation';
 import { IWireService } from '#/wire/wire';
 import { WireService } from '#/wire/wireService';
 import { IAgentBlobService } from '#/agent/blob/agentBlobService';
 import { AgentBlobServiceImpl } from '#/agent/blob/agentBlobServiceImpl';
 import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
-import { ISessionLockService } from '#/persistence/interface/sessionLock';
+import { ISessionLockService, type SessionLockLease } from '#/persistence/interface/sessionLock';
 import { IBlobStore } from '#/persistence/interface/blobStore';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
 import { IEventDispatcher } from '#/state/eventDispatcher';
@@ -226,11 +226,15 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
     let containerRef: InstantiationService | undefined;
     let createdHandle: IAgentScopeHandle | undefined;
     let wireView: WireService | undefined;
+    let lease: SessionLockLease | undefined;
     const telemetryBinding = bindTelemetryScope(this.telemetry, {
       agent_id: agentId,
       mode: 'agent',
     });
     try {
+      if (this.sessionLocks.tryHold(this.ctx.sessionId)) {
+        lease = this.sessionLocks.lease(this.ctx.sessionId);
+      }
       const blobView = new AgentBlobServiceImpl(this.blobStore, scopeContext);
       const wire = new WireService(
         scopeContext,
@@ -244,8 +248,12 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
       );
       wireView = wire;
       stage = 'seal';
-      await wire.seal();
-      await wire.open();
+      if (lease === undefined) {
+        await wire.openReadOnly();
+      } else {
+        await wire.seal();
+        await wire.open();
+      }
       stage = 'scope';
       const handle = createScopedChildHandle(
         this.instantiation,
@@ -307,7 +315,7 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
         throw abortError(`Agent "${agentId}" was closed while starting`);
       }
       stage = 'register';
-      await this.sessionMetadata.registerAgent(agentId, meta);
+      if (lease !== undefined) await this.sessionMetadata.registerAgent(agentId, meta);
       if (this.cancelledAgentIds.has(agentId)) {
         await this.sessionMetadata.unregisterAgent(agentId).catch(() => {});
         throw abortError(`Agent "${agentId}" was closed while starting`);
@@ -368,6 +376,8 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
       if (!finalizerArmed) eventBus?.deactivateAgent(agent);
       if (didCreate) this.onDidCloseEmitter.fire(agent);
       throw error;
+    } finally {
+      lease?.release();
     }
   }
 
@@ -552,7 +562,9 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
     this.onWillCloseEmitter.fire(agent);
     const handle = managed.handle;
     const loop = handle.accessor.get(IAgentLoopService);
-    const compaction = handle.accessor.get(IAgentFullCompactionService).compacting;
+    const compactionService = handle.accessor.get(IAgentFullCompactionService);
+    compactionService.cancel();
+    const compaction = compactionService.compacting;
     const compactionSettled = compaction?.promise.catch(() => undefined) ?? Promise.resolve();
     const reason = abortError('Agent removed');
     if (compaction !== null && !compaction.abortController.signal.aborted) {

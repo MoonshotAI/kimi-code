@@ -1,6 +1,6 @@
 import { agent, held, say } from '@moonshot-ai/testkit/model';
 
-import { expect, selfTest } from '../support/scenario';
+import { expect, observedMismatch, selfTest } from '../support/scenario';
 
 const HELPER = { prompt: 'Count the workspace files', description: 'Count files' };
 
@@ -27,8 +27,12 @@ selfTest('expectSubagentConversation', {
         await model.hold('counting').reached();
         model.hold('counting').release();
         await product.expectReply('The helper counted the files.');
-        await expect(product.expectSubagentConversation(HELPER.description, { from: 'dock', replies: ['Counted four files.'] })).rejects.toThrow('its replies are ["Counted three files."]');
-        await expect(product.expectSubagentConversation(HELPER.description, { from: 'history', replies: ['Counted three files.', 'Counted four files.'] })).rejects.toThrow('its replies are ["Counted three files."]');
+        await expect(
+          product.expectSubagentConversation(HELPER.description, { from: 'dock', replies: ['Counted four files.'] }, { against: ['Counted three files.'] }),
+        ).rejects.toMatchObject(observedMismatch('its replies are ["Counted three files."]'));
+        await expect(
+          product.expectSubagentConversation(HELPER.description, { from: 'history', replies: ['Counted three files.', 'Counted four files.'] }, { against: ['Counted three files.'] }),
+        ).rejects.toMatchObject(observedMismatch('its replies are ["Counted three files."]'));
         await expect(product.expectSubagentConversation('Lint sources', { from: 'dock', replies: ['No findings.'] })).rejects.toThrow('found 0 background agents');
         await expect(product.expectSubagentConversation('Lint sources', { from: 'history', replies: ['No findings.'] })).rejects.toThrow('found 0 sub agent cards');
         await expect(product.expectSubagentConversation('Count', { from: 'dock', replies: ['Counted three files.'] })).rejects.toThrow('found 0 background agents');

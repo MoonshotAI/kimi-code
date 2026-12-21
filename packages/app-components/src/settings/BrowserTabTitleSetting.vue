@@ -6,6 +6,7 @@ import {
   formatBrowserTabTitleMode,
   formatDocumentTitle,
   useBrowserTabTitle,
+  useWorkspaceViews,
   useWrapReorderDrag,
   type BrowserTabTitleToken,
 } from '@moonshot-ai/app-client/composables';
@@ -14,7 +15,6 @@ import {
   configStore,
   sessionListStore,
   sessionsStore,
-  workspacesStore,
 } from '@moonshot-ai/app-client/stores';
 import { Icon } from '@moonshot-ai/app-ui';
 
@@ -30,7 +30,7 @@ const { segments, toggleSegment, moveSegment } = useBrowserTabTitle();
 
 const tokenBarRef = ref<HTMLElement | null>(null);
 
-const visibleWs = computed(() => workspacesStore().visibleWorkspace);
+const { visibleWorkspace: visibleWs } = useWorkspaceViews();
 const sampleWorkspaceRoot = computed(() => visibleWs.value?.root || '/work/kimi-code-app');
 const sampleWorkspaceName = computed(() => visibleWs.value?.name || null);
 const sampleSessionTitle = computed(() => {

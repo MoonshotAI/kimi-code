@@ -2,7 +2,7 @@
 import { computed, inject, nextTick, ref, watch } from 'vue';
 import type { AppGoal } from '@moonshot-ai/app-core/api';
 import { GOAL_OBJECTIVE_MAX_LENGTH } from '@moonshot-ai/app-core/api';
-import { Button, Icon, Textarea, useImeComposition } from '@moonshot-ai/app-ui';
+import { Button, Icon, isImeKeyEvent, Textarea } from '@moonshot-ai/app-ui';
 import { Markdown } from '@moonshot-ai/app-markdown';
 import { panelApiKey } from '@moonshot-ai/app-client/panel';
 import { useKimiWebClient } from '@moonshot-ai/app-client/client';
@@ -25,7 +25,6 @@ const panelApi = inject(panelApiKey, undefined);
 const client = useKimiWebClient();
 const assumedFilePathResolver = computed(() => createCwdAssumedResolver(client.status.value.cwd));
 
-const { handleCompositionStart, handleCompositionEnd, isComposingKeyEvent } = useImeComposition();
 const draft = ref('');
 const saving = ref(false);
 const editorRef = ref<{ el: HTMLTextAreaElement | null } | null>(null);
@@ -66,14 +65,14 @@ async function save(): Promise<void> {
 }
 
 function onEditorKeydown(e: KeyboardEvent): void {
-  if (e.key !== 'Escape' || isComposingKeyEvent(e)) return;
+  if (e.key !== 'Escape' || isImeKeyEvent(e)) return;
   e.preventDefault();
   e.stopPropagation();
   cancel();
 }
 
 function onKeydown(e: KeyboardEvent): void {
-  if (isComposingKeyEvent(e)) return;
+  if (isImeKeyEvent(e)) return;
   if (e.key === 'Enter' && !e.shiftKey) {
     e.preventDefault();
     void save();
@@ -94,8 +93,6 @@ function onKeydown(e: KeyboardEvent): void {
         :error="tooLong"
         :aria-label="t('status.goalEdit')"
         @keydown="onKeydown"
-        @compositionstart="handleCompositionStart"
-        @compositionend="handleCompositionEnd"
       />
       <div class="goal-editor-footer">
         <span v-if="tooLong" class="goal-editor-error">

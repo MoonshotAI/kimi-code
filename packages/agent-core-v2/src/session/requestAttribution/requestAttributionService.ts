@@ -79,6 +79,13 @@ export class SessionRequestAttributionService
     }
   }
 
+  modelStep(agentId: string, turnId: number, step: number): TurnModelStep | undefined {
+    const turn = this.modelTurns.get(agentId);
+    if (turn?.turnId !== turnId) return undefined;
+    const observed = turn.steps.get(step)?.request;
+    return observed === undefined ? undefined : { ...observed };
+  }
+
   finishModelSteps(agentId: string, turnId: number): TurnModelStep[] | undefined {
     const turn = this.modelTurns.get(agentId);
     if (turn?.turnId !== turnId) return undefined;

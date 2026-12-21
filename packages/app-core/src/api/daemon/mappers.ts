@@ -18,6 +18,7 @@ import type {
   AppPluginSkillInfo,
   AppPluginSummary,
   AppProvider,
+  AppQueuedInput,
   FsEntry,
   ImageSource,
   AppMessageContent,
@@ -74,6 +75,7 @@ import type {
   WireModel,
   WirePromptSubmission,
   WireProvider,
+  WireQueuedInput,
   WireQuestionAnswer,
   WireQuestionItem,
   WireQuestionOption,
@@ -468,7 +470,7 @@ export function toWireMessageContent(app: AppMessageContent): WireMessageContent
 
 export function toWirePromptSubmission(input: PromptSubmission): WirePromptSubmission {
   return {
-    prompt_id: input.promptId,
+    delivery: input.delivery,
     content: input.content.map(toWireMessageContent),
     metadata: input.metadata,
     agent_id: input.agentId,
@@ -480,6 +482,16 @@ export function toWirePromptSubmission(input: PromptSubmission): WirePromptSubmi
     goal_objective: input.goalObjective,
     goal_control: input.goalControl === 'edit' ? undefined : input.goalControl,
     skills: input.skills,
+  };
+}
+
+export function toAppQueuedInput(wire: WireQueuedInput): AppQueuedInput {
+  return {
+    promptId: wire.prompt_id,
+    content: (wire.content ?? []).map(toAppPromptContent),
+    ...(wire.skills === undefined ? {} : { skills: wire.skills }),
+    ...(wire.client_metadata === undefined ? {} : { clientMetadata: wire.client_metadata }),
+    createdAt: wire.created_at,
   };
 }
 
@@ -540,6 +552,7 @@ export function toAppInteractionEvent(interaction: WireInteraction): AppEvent {
         toolName: interaction.request.tool_name,
         action: interaction.request.action,
         display: interaction.request.tool_input_display,
+        approvalDetail: interaction.request.approval_detail,
       },
     };
   }
@@ -654,6 +667,14 @@ export function toAppAgentState(state: WireAgentState): AppAgentState {
     status: state.status,
     compacting: state.compacting,
     ...(state.compacting_started_at === undefined ? {} : { compactingStartedAt: Date.parse(state.compacting_started_at) }),
+    ...(state.pending_compaction === undefined
+      ? {}
+      : {
+          pendingCompaction: {
+            promptId: state.pending_compaction.prompt_id,
+            ...(state.pending_compaction.instruction === undefined ? {} : { instruction: state.pending_compaction.instruction }),
+          },
+        }),
     model: state.model,
     thinking: state.thinking,
     permissionMode: state.permission_mode,
@@ -976,6 +997,15 @@ export function toAppProvider(wire: WireProvider): AppProvider {
     hasApiKey: wire.has_api_key,
     status: wire.status,
     models: wire.models,
+    ...(wire.registry === undefined
+      ? {}
+      : {
+          registry: {
+            id: wire.registry.id,
+            url: wire.registry.url,
+            excluded: [...wire.registry.excluded],
+          },
+        }),
   };
 }
 
@@ -996,6 +1026,9 @@ export function toAppCatalogProvider(wire: WireCatalogProvider): AppCatalogProvi
       maxContextSize: model.max_context_size,
       capabilities: model.capabilities,
       reasoning: model.reasoning,
+      ...(model.max_output_size !== undefined ? { maxOutputSize: model.max_output_size } : {}),
+      ...(model.support_efforts !== undefined ? { supportEfforts: model.support_efforts } : {}),
+      ...(model.off_effort !== undefined ? { offEffort: model.off_effort } : {}),
     })),
   };
 }
@@ -1015,6 +1048,7 @@ export function toAppConfig(wire: WireConfig): AppConfig {
     defaultProvider: wire.default_provider,
     defaultModel: wire.default_model,
     secondaryModel: wire.secondary_model as AppConfig['secondaryModel'],
+    autoReview: isPlainAutoReview(wire['auto_review']),
     models: wire.models,
     thinking: wire.thinking as { enabled?: boolean; effort?: string } | undefined,
     planMode: wire.plan_mode,
@@ -1035,6 +1069,21 @@ export function toAppConfig(wire: WireConfig): AppConfig {
     updateChannel: wire.update_channel,
     raw: wire.raw,
     warnings: wire.warnings,
+  };
+}
+
+function isPlainAutoReview(raw: unknown): AppConfig['autoReview'] {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return undefined;
+  const record = raw as Record<string, unknown>;
+  const model = typeof record['model'] === 'string' ? record['model'] : undefined;
+  const effort = typeof record['effort'] === 'string' ? record['effort'] : undefined;
+  const timeoutRaw = record['timeoutMs'] ?? record['timeout_ms'];
+  const timeoutMs = typeof timeoutRaw === 'number' ? timeoutRaw : undefined;
+  if (model === undefined && effort === undefined && timeoutMs === undefined) return {};
+  return {
+    ...(model === undefined ? {} : { model }),
+    ...(effort === undefined ? {} : { effort }),
+    ...(timeoutMs === undefined ? {} : { timeoutMs }),
   };
 }
 

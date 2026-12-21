@@ -6,8 +6,14 @@ import type { ApprovalDecision } from '../../api/types';
 import { useAppearance } from '@moonshot-ai/app-core/composables';
 import { Markdown } from '@moonshot-ai/app-markdown';
 import { panelApiKey } from '@moonshot-ai/app-client/panel';
-import { Badge, Button, Icon, IconButton, Link, openDialogCount, Spinner, Textarea, Tooltip, useImeComposition } from '@moonshot-ai/app-ui';
-import { browserApprovalPresentation, HighlightedCode, createCwdAssumedResolver } from '@moonshot-ai/app-components';
+import { Badge, Button, Icon, IconButton, isImeKeyEvent, Link, openDialogCount, Spinner, Textarea, Tooltip } from '@moonshot-ai/app-ui';
+import {
+  browserApprovalPresentation,
+  HighlightedCode,
+  StatusGlyph,
+  createCwdAssumedResolver,
+  type StatusGlyphStatus,
+} from '@moonshot-ai/app-components';
 import { useKimiWebClient } from '@moonshot-ai/app-client/client';
 import { basename, isApplePlatform } from '@moonshot-ai/app-core/lib';
 import {
@@ -34,6 +40,16 @@ const client = useKimiWebClient();
 const assumedFilePathResolver = computed(() => createCwdAssumedResolver(client.status.value.cwd));
 
 const { t } = useI18n();
+
+function isTodoDone(status: string): boolean {
+  return status === 'done' || status === 'completed';
+}
+
+function todoGlyphStatus(status: string): StatusGlyphStatus {
+  if (isTodoDone(status)) return 'done';
+  if (status === 'in_progress') return 'run';
+  return 'pending';
+}
 
 interface PlanReviewView {
   plan: string;
@@ -248,10 +264,8 @@ function cancelFeedback(): void {
   feedbackText.value = '';
 }
 
-const { handleCompositionStart, handleCompositionEnd, isComposingKeyEvent } = useImeComposition();
-
 function onFeedbackKeydown(e: KeyboardEvent): void {
-  if (isComposingKeyEvent(e)) return;
+  if (isImeKeyEvent(e)) return;
   if (e.key === 'Enter' && !e.shiftKey) {
     e.preventDefault();
     submitFeedback();
@@ -305,7 +319,7 @@ function handleKeydown(e: KeyboardEvent): void {
   const active = document.activeElement;
   const tag = (active?.tagName ?? '').toLowerCase();
   if (tag === 'input' || tag === 'textarea' || (active instanceof HTMLElement && active.isContentEditable)) return;
-  if (e.altKey || e.shiftKey || e.repeat || isComposingKeyEvent(e)) return;
+  if (e.altKey || e.shiftKey || e.repeat || isImeKeyEvent(e)) return;
   if (openDialogCount.value > 0 || e.defaultPrevented) return;
   const plain = !e.metaKey && !e.ctrlKey;
   const modEnter = e.key === 'Enter' && (isApplePlatform() ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey);
@@ -388,6 +402,11 @@ onUpdated(updateScrollSeams);
 
     <div v-if="paneMounted" ref="paneEl" class="apane" :inert="minimized">
       <div class="ab" :class="{ 'has-feedback': feedbackOpen }">
+        <div v-if="block.review" class="review-detail" :class="{ 'is-failed': block.review.outcome === 'failed' }">
+          <div v-if="block.review.outcome === 'failed'" class="review-title">{{ t('approval.reviewFailed') }}</div>
+          <div class="review-body">{{ block.review.reason }}</div>
+        </div>
+
         <Tooltip v-if="block.kind === 'plan_review' && block.path" :text="block.path">
           <button
             type="button"
@@ -439,12 +458,12 @@ onUpdated(updateScrollSeams);
           <span v-if="block.description" class="chip-detail">{{ block.description }}</span>
         </div>
 
-        <div v-else-if="block.kind === 'todo'" class="body-todo">
-          <div v-for="(item, i) in block.items" :key="i" class="todo-item">
-            <span class="todo-glyph">{{ item.status === 'done' || item.status === 'completed' ? '✓' : '○' }}</span>
-            <span class="todo-title" :class="{ 'todo-done': item.status === 'done' || item.status === 'completed' }">{{ item.title }}</span>
-          </div>
-        </div>
+        <ul v-else-if="block.kind === 'todo'" class="body-todo">
+          <li v-for="(item, i) in block.items" :key="i" class="todo-item">
+            <StatusGlyph class="todo-glyph" :status="todoGlyphStatus(item.status)" />
+            <span class="todo-title" :class="{ 'todo-done': isTodoDone(item.status) }">{{ item.title }}</span>
+          </li>
+        </ul>
 
         <div v-else-if="block.kind === 'plan_review'" ref="planWrapEl" class="body-plan-wrap" :class="{ scrolled: planScrolled }" @scroll="onPlanScroll">
           <div ref="planBodyEl" class="body-plan" :class="{ expanded }" @scroll="onPlanScroll">
@@ -490,8 +509,6 @@ onUpdated(updateScrollSeams);
                 :rows="3"
                 :resize="false"
                 @keydown="onFeedbackKeydown"
-                @compositionstart="handleCompositionStart"
-                @compositionend="handleCompositionEnd"
               />
             </div>
           </div>
@@ -632,18 +649,37 @@ onUpdated(updateScrollSeams);
   color: var(--color-text-faint);
   margin-top: var(--space-2);
 }
+.shell-danger,
+.review-detail {
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  font: var(--text-sm)/var(--leading-normal) var(--font-ui);
+}
+.shell-danger,
+.review-detail.is-failed {
+  color: var(--color-danger);
+  background: var(--color-danger-soft);
+}
 .shell-danger {
   display: flex;
   align-items: center;
   gap: var(--space-2);
   margin-top: var(--space-2);
-  padding: var(--space-2) var(--space-3);
-  border-radius: var(--radius-md);
-  color: var(--color-danger);
-  font: var(--text-sm)/var(--leading-normal) var(--font-ui);
-  background: var(--color-danger-soft);
 }
 .shell-danger-ic { flex: none; }
+.review-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: var(--space-2);
+  color: var(--color-warning);
+  background: var(--color-warning-soft);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.review-title {
+  font-weight: var(--weight-medium);
+}
 
 .body-fields {
   display: flex;
@@ -680,6 +716,9 @@ onUpdated(updateScrollSeams);
 .chip-detail { font: var(--text-xs) var(--font-ui); color: var(--color-text-muted); }
 
 .body-todo {
+  margin: 0;
+  padding: 0;
+  list-style: none;
   overflow-y: auto;
 }
 .todo-item {
@@ -690,8 +729,15 @@ onUpdated(updateScrollSeams);
   font: var(--text-base)/var(--leading-normal) var(--font-ui);
   color: var(--color-text);
 }
-.todo-glyph { color: var(--color-accent); font-size: var(--text-sm); flex: none; width: 14px; }
-.todo-title { color: var(--color-text); }
+.todo-item .todo-glyph {
+  height: calc(var(--text-base) * var(--leading-normal));
+}
+.todo-title {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--color-text);
+}
 .todo-done { color: var(--color-text-muted); text-decoration: line-through; }
 
 .browser-approval { display: flex; flex-direction: column; gap: var(--space-2); }

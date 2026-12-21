@@ -1,15 +1,16 @@
+import { sessionWorktreeBlocksSend, sessionWorktreeHoldsPrompts } from '@moonshot-ai/app-core/lib';
 import { GOAL_OBJECTIVE_MAX_LENGTH, isDaemonApiError } from '@moonshot-ai/app-core/api';
 import type { Translator } from '@moonshot-ai/app-core/contracts';
 import { getClientApi } from '../client/api';
-import type { PromptEnvelope, PromptEnvelopeContent } from '../client/types';
+import type { PromptEnvelope, PromptEnvelopeContent, SendOutcome } from '../client/types';
 import { composerDisplayText } from '../lib/browserReferenceSubmission';
 import { modeStore } from '../stores/mode';
 import { permissionsStore } from '../stores/permissions';
 import { promptStore } from '../stores/prompt';
 import { sessionsStore } from '../stores/sessions';
-import { workspacesStore } from '../stores/workspaces';
 import { useConfirmDialog } from './useConfirmDialog';
 import { useWarningActions } from './useWarningActions';
+import { useWorkspaceViews } from './useWorkspaceViews';
 
 const GOAL_ERROR_KEYS: Record<number, string> = {
   40913: 'warnings.goal.alreadyExists',
@@ -37,15 +38,17 @@ export interface GoalPromptPipeline {
     prompt: PromptEnvelope,
     editText?: string,
     opts?: { recoverConflicts?: boolean; forceQueue?: boolean },
-  ) => Promise<'ok' | 'rejected' | 'queued'>;
-  steerPromptDirect: (
+  ) => Promise<SendOutcome>;
+  steerPrompt: (
     prompt: PromptEnvelope,
+    editText?: string,
     targetSid?: string,
-  ) => Promise<'ok' | 'rejected' | 'noop'>;
+  ) => Promise<SendOutcome>;
   submitPromptInternal: (
     sessionId: string,
     prompt: PromptEnvelope,
-  ) => Promise<'ok' | 'rejected'>;
+    opts?: { delivery?: 'queue' | 'steer'; editText?: string },
+  ) => Promise<SendOutcome>;
   flushQueueHead: (sessionId: string) => void;
 }
 
@@ -57,6 +60,7 @@ export interface UseGoalActionsOptions {
 export function useGoalActions({ t, promptPipeline }: UseGoalActionsOptions) {
   const { confirm } = useConfirmDialog();
   const { pushOperationFailure } = useWarningActions();
+  const { activeWorkspaceId } = useWorkspaceViews();
 
   async function createGoalObjective(sessionId: string, objective: string): Promise<boolean> {
     try {
@@ -127,13 +131,13 @@ export function useGoalActions({ t, promptPipeline }: UseGoalActionsOptions) {
   async function createGoal(
     objective: string | PromptEnvelopeContent,
     opts?: { delivery?: 'steer' | 'queue'; editText?: string },
-  ): Promise<{ sessionId: string | null; promptRejected: boolean }> {
+  ): Promise<{ sessionId: string | null; promptRejected: boolean; promptStopped?: boolean }> {
     const input = typeof objective === 'string' ? { text: objective } : structuredClone(objective);
     const trimmed = input.text.trim();
     if (!trimmed) return { sessionId: null, promptRejected: false };
     const objectiveText = (input.snapshot === undefined ? '' : composerDisplayText(input.snapshot).trim()) || trimmed;
     const activeSid = sessionsStore().activeSessionId ?? undefined;
-    const activeWid = workspacesStore().activeWorkspaceId;
+    const activeWid = activeWorkspaceId.value;
     const activeDraftGen = permissionsStore().draftGeneration;
     const permissionMode =
       activeSid !== undefined
@@ -153,7 +157,7 @@ export function useGoalActions({ t, promptPipeline }: UseGoalActionsOptions) {
     if (activeSid === undefined && (sessionsStore().activeSessionId ?? undefined) !== undefined) {
       return { sessionId: null, promptRejected: false };
     }
-    if (activeSid === undefined && workspacesStore().activeWorkspaceId !== activeWid) {
+    if (activeSid === undefined && activeWorkspaceId.value !== activeWid) {
       return { sessionId: null, promptRejected: false };
     }
     if (activeSid === undefined && permissionsStore().draftGeneration !== activeDraftGen) {
@@ -182,8 +186,8 @@ export function useGoalActions({ t, promptPipeline }: UseGoalActionsOptions) {
       skills: input.skills ?? [],
     };
     if (opts?.delivery === 'steer') {
-      const outcome = await promptPipeline.steerPromptDirect(prompt, sid);
-      return { sessionId: createdId ?? sid, promptRejected: outcome === 'rejected' };
+      const outcome = await promptPipeline.steerPrompt(prompt, opts?.editText, sid);
+      return { sessionId: createdId ?? sid, promptRejected: outcome === 'rejected', ...(outcome === 'stopped' ? { promptStopped: true } : {}) };
     }
     if (sessionsStore().activeSessionId === sid) {
       const outcome = await promptPipeline.sendPrompt(
@@ -191,22 +195,16 @@ export function useGoalActions({ t, promptPipeline }: UseGoalActionsOptions) {
         opts?.editText,
         opts?.delivery === 'queue' ? { recoverConflicts: true, forceQueue: true } : undefined,
       );
-      return { sessionId: createdId ?? sid, promptRejected: outcome === 'rejected' };
+      return { sessionId: createdId ?? sid, promptRejected: outcome === 'rejected', ...(outcome === 'stopped' ? { promptStopped: true } : {}) };
     }
-    const turnActive = sessionsStore().sessions.find((s) => s.id === sid)?.mainTurnActive === true;
-    if (
-      promptStore().inFlightBySession[sid] === true ||
-      turnActive ||
-      (promptStore().queuedBySession[sid]?.length ?? 0) > 0
-    ) {
+    const target = sessionsStore().sessions.find((s) => s.id === sid);
+    if (target !== undefined && (sessionWorktreeBlocksSend(target) || sessionWorktreeHoldsPrompts(target) || target.worktree?.heldPrompt !== undefined)) {
+      if (sessionWorktreeBlocksSend(target)) return { sessionId: createdId ?? sid, promptRejected: true };
       promptStore().enqueueForSession(sid, prompt, opts?.editText);
-      if (promptStore().inFlightBySession[sid] !== true && !turnActive) {
-        promptPipeline.flushQueueHead(sid);
-      }
       return { sessionId: createdId ?? sid, promptRejected: false };
     }
-    const outcome = await promptPipeline.submitPromptInternal(sid, prompt);
-    return { sessionId: createdId ?? sid, promptRejected: outcome === 'rejected' };
+    const outcome = await promptPipeline.submitPromptInternal(sid, prompt, { delivery: 'queue', editText: opts?.editText });
+    return { sessionId: createdId ?? sid, promptRejected: outcome === 'rejected', ...(outcome === 'stopped' ? { promptStopped: true } : {}) };
   }
 
   return {
