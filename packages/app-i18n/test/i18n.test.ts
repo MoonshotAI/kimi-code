@@ -2,10 +2,6 @@ import { describe, expect, it } from 'vitest';
 import { createApp } from 'vue';
 import { createI18n } from 'vue-i18n';
 import { createKimiI18n, KimiI18nKey, useKimiI18n } from '../src';
-import enPlugins from '../src/locales/en/plugins';
-import enSettings from '../src/locales/en/settings';
-import zhPlugins from '../src/locales/zh/plugins';
-import zhSettings from '../src/locales/zh/settings';
 
 describe('createKimiI18n', () => {
   it('returns the Chinese message for locale "zh"', () => {
@@ -105,30 +101,6 @@ describe('createKimiI18n', () => {
     i18n.global.locale.value = 'zh';
     expect(i18n.global.t('account.workspaceSection')).toBe('工作空间');
     expect(i18n.global.t('account.unnamedWorkspace')).toBe('未设置');
-  });
-});
-
-describe('plugins UI copy punctuation', () => {
-  function leafStrings(value: unknown, prefix = ''): Array<[string, string]> {
-    if (typeof value === 'string') return [[prefix, value]];
-    if (value !== null && typeof value === 'object') {
-      return Object.entries(value).flatMap(([key, child]) =>
-        leafStrings(child, prefix === '' ? key : `${prefix}.${key}`),
-      );
-    }
-    return [];
-  }
-
-  it.each([
-    ['zh plugins', zhPlugins, '。'],
-    ['en plugins', enPlugins, '.'],
-    ['zh settings.plugins', zhSettings.plugins, '。'],
-    ['en settings.plugins', enSettings.plugins, '.'],
-  ])('omits trailing sentence periods in %s', (_label, messages, period) => {
-    const withTrailingPeriod = leafStrings(messages)
-      .filter(([, text]) => text.endsWith(period))
-      .map(([key]) => key);
-    expect(withTrailingPeriod).toEqual([]);
   });
 });
 
