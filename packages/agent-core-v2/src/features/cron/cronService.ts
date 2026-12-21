@@ -25,7 +25,7 @@ import { BugIndicatingError } from '#/errors';
 import type { ContentPart } from '@moonshot-ai/core/llm/message';
 import { ContextAppendMessage } from '#/agent/contextMemory/contextEvents';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
-import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
+import { IAgentLifecycleService, MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { Forked } from '#/session/agentLifecycle/forked';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 
@@ -176,11 +176,17 @@ function removeTasks(
   return removed;
 }
 
-function deliverFire(
+async function deliverFire(
   runtime: AgentActorContext<CronModelState>,
   task: CronTask,
   context: { readonly coalescedCount: number; readonly firedAt: number },
 ): Promise<boolean> {
+  try {
+    await runtime.get(IAgentLifecycleService).ensureOpened(runtime.agent.agentId);
+  } catch (error) {
+    debugLog(runtime, `open threw for task ${task.id}: ${error instanceof Error ? error.message : String(error)}`);
+    return false;
+  }
   const origin: CronJobOrigin = {
     kind: 'cron_job',
     jobId: task.id,
@@ -200,7 +206,7 @@ function deliverFire(
     });
   } catch (error) {
     debugLog(runtime, `steer threw for task ${task.id}: ${error instanceof Error ? error.message : String(error)}`);
-    return Promise.resolve(false);
+    return false;
   }
   void runtime.dispatch(new CronFired({ origin, prompt: task.prompt }));
   telemetryOf(runtime).track2(CRON_FIRED, {
@@ -209,7 +215,7 @@ function deliverFire(
     stale: origin.stale,
     buffered,
   });
-  return Promise.resolve(true);
+  return true;
 }
 
 async function processDue(

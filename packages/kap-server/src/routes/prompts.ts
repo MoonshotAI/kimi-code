@@ -242,6 +242,7 @@ export function registerPromptsRoutes(app: PromptRouteHost, core: Scope, _conver
         : await holdSubmissionForWorktree(core, session_id, attempt.id, body as PromptSubmission, clientKind, () => intake.signal.aborted);
       let response: unknown;
       if (held !== undefined) {
+        if (intake !== undefined) promptIntake.markAdmitted(intake);
         attempt.enqueued();
         response = legacy
           ? held
@@ -262,7 +263,11 @@ export function registerPromptsRoutes(app: PromptRouteHost, core: Scope, _conver
           body as PromptSubmission,
           attempt.id,
           directSteer,
-          { signal: intake?.signal, enqueued: () => attempt.enqueued() },
+          {
+            signal: intake?.signal,
+            enqueued: () => attempt.enqueued(),
+            admitted: () => { if (intake !== undefined) promptIntake.markAdmitted(intake); },
+          },
           clientKind,
         );
         if (legacy) {
@@ -437,7 +442,7 @@ export function registerPromptsRoutes(app: PromptRouteHost, core: Scope, _conver
           reply.send(errEnvelope(ErrorCode.VALIDATION_FAILED, target.message, req.id));
           return;
         }
-        if (target.action === 'abort' && promptIntake.stopPrompt(session_id, target.id)) {
+        if (target.action === 'abort' && promptIntake.stopPreparing(session_id, target.id)) {
           requestLog(req)?.info({ session_id, prompt_id: target.id }, 'prompt aborted');
           reply.send(okEnvelope({ aborted: true }, req.id));
           return;
@@ -735,6 +740,7 @@ export function waitForLegacyPromptStatus(
 export interface PromptSubmissionControl {
   readonly signal?: AbortSignal;
   enqueued(): void;
+  admitted?(): void;
 }
 
 const UNTRACKED_SUBMISSION: PromptSubmissionControl = { enqueued: () => {} };
@@ -864,6 +870,7 @@ async function performPromptSubmission(
           throw error;
         }
         control.enqueued();
+        control.admitted?.();
         enqueued = true;
         settlement.settle(result.prompt_id, () => staging.discard());
         return {
@@ -903,6 +910,7 @@ async function performPromptSubmission(
         throw error;
       }
       control.enqueued();
+      control.admitted?.();
       enqueued = true;
       settlement.settle(submitted.id, () => staging.discard());
       const snap = resolved.prompt.promptSnapshot(submitted.id);

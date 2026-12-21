@@ -373,6 +373,8 @@ const AGENT_WRITE_METHODS: Readonly<Record<string, ReadonlySet<string>>> = {
   agentLoopService: new Set(['submit', 'notifyClient']),
   agentContextMemoryService: new Set(['submit', 'notifyClient']),
   agentSkillService: new Set(['activate', 'promptWithSkills']),
+  agentShellCommandService: new Set(['run']),
+  agentCommandService: new Set(['run']),
   agentFullCompactionService: new Set(['submitManual', 'begin']),
 };
 

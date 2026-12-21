@@ -1122,6 +1122,57 @@ describe('server-v2 /api/v1 prompts', () => {
     }
   });
 
+  it('retracts an admitted legacy POST prompt stuck in a slow turn.starting hook when aborted', async () => {
+    const model = await startFakeModel();
+    await model.listen();
+    model.script(say('must not be requested'));
+    await writeKimiConfig(home as string, fakeModelConfig(model));
+    await (server as RunningServer).core.accessor.get(IConfigService).reload();
+    const id = await createSession(home as string);
+    await createMainAgent(id);
+    const loop = getLiveSessionById(server!.core.accessor, id)!
+      .accessor.get(IAgentLifecycleService)
+      .handleOf('main')!
+      .accessor.get(IAgentLoopService);
+    let markHookStarted!: () => void;
+    const hookStarted = new Promise<void>((resolve) => { markHookStarted = resolve; });
+    let releaseHook!: () => void;
+    const gate = new Promise<void>((resolve) => { releaseHook = resolve; });
+    const hook = loop.addLoopHook({
+      id: 'prompts-test-legacy-abort-slow-hook',
+      point: 'turn.starting',
+      hook: async () => {
+        markHookStarted();
+        await gate;
+      },
+    });
+
+    try {
+      const submitted = call<PromptItemWire>('POST', `/api/v1/sessions/${id}/prompts`, {
+        content: [{ type: 'text', text: 'abort me while the hook is slow' }],
+        prompt_id: 'legacy-slow-hook-abort',
+      });
+      await hookStarted;
+      const aborted = await call<{ aborted: boolean }>(
+        'POST',
+        `/api/v1/sessions/${id}/prompts/legacy-slow-hook-abort:abort`,
+      );
+      expect(aborted.body.code).toBe(0);
+      expect(aborted.body.data).toEqual({ aborted: true });
+      releaseHook();
+
+      const settled = await submitted;
+      expect(settled.body.code).toBe(0);
+      await loop.settled();
+      expect(loop.promptSnapshot('legacy-slow-hook-abort')?.state).toBe('cancelled');
+      expect(model.requests()).toHaveLength(0);
+    } finally {
+      releaseHook();
+      hook.dispose();
+      await model.close();
+    }
+  });
+
   it('answers 40402 to an abort sent while a direct steer is still being prepared', async () => {
     const id = await createSession(home as string);
     await createMainAgent(id);

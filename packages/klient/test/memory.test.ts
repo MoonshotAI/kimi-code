@@ -4,6 +4,8 @@ import {
   getLiveSessionById,
   IAgentLifecycleService,
   IAgentLoopService,
+  IAgentTaskLifecycleBridge,
+  IAgentToolExecutorService,
   IEventBus,
   IProjectService,
 } from '@moonshot-ai/agent-core-v2';
@@ -52,6 +54,57 @@ describe('memory dispatcher specifics', () => {
       const main = session.accessor.get(IAgentLifecycleService).handleOf('main');
       if (main === undefined) throw new Error('expected main agent');
       expect(main.accessor.get(IAgentLoopService).opened).toBe(false);
+    } finally {
+      await klient.close();
+      app.dispose();
+      await removeDirectory(homeDir);
+    }
+  });
+
+  it('opens the agent before running a shell command and delivers backgrounded notifications', async () => {
+    const { homeDir, app } = await makeEngine();
+    const klient = createKlient({ scope: app, validate: false });
+    try {
+      const created = await klient.global.sessions.create({ workDir: process.cwd() });
+      const session = getLiveSessionById(app.accessor, created.id);
+      if (session === undefined) throw new Error('expected live session');
+      const lifecycle = session.accessor.get(IAgentLifecycleService);
+      const agent = klient.session(created.id).agent('main');
+
+      const foreground = await agent.runShellCommand({ command: 'echo outer-open-shell', commandId: 'cmd-fg' });
+      expect(foreground.isError).toBe(false);
+      expect(foreground.stdout).toContain('outer-open-shell');
+      const main = lifecycle.handleOf('main');
+      if (main === undefined) throw new Error('expected main agent');
+      const loop = main.accessor.get(IAgentLoopService);
+      expect(loop.opened).toBe(true);
+      const contextText = JSON.stringify((await agent.getContext()).history);
+      expect(contextText).toContain('echo outer-open-shell');
+      expect(contextText).toContain('<bash-stdout>outer-open-shell');
+
+      await lifecycle.remove(lifecycle.get('main')!);
+      await lifecycle.create({ agentId: 'main' });
+      const coldMain = lifecycle.handleOf('main')!;
+      const coldLoop = coldMain.accessor.get(IAgentLoopService);
+      expect(coldLoop.opened).toBe(false);
+      const toolExecutor = coldMain.accessor.get(IAgentToolExecutorService);
+      const execute = toolExecutor.executor.execute.bind(toolExecutor.executor);
+      const executeSpy = vi.spyOn(toolExecutor.executor, 'execute').mockImplementation((call, context) => {
+        const handler = execute(call, context);
+        handler.detach?.('backgrounded by test');
+        return handler;
+      });
+      const trackSpy = vi
+        .spyOn(coldMain.accessor.get(IAgentTaskLifecycleBridge), 'trackDetachedTool')
+        .mockImplementation(() => {});
+      try {
+        const backgrounded = await agent.runShellCommand({ command: 'echo detached-shell', commandId: 'cmd-bg' });
+        expect(backgrounded).toMatchObject({ isError: false, backgrounded: true });
+        expect(coldLoop.opened).toBe(true);
+      } finally {
+        trackSpy.mockRestore();
+        executeSpy.mockRestore();
+      }
     } finally {
       await klient.close();
       app.dispose();
