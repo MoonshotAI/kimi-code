@@ -34,8 +34,6 @@ import type { PersistSessionProfilePatch } from '../src/client/useModelProviderS
 import { createWorkspaceRig, type WorkspaceRigDeps } from '../src/testing/workspaceRig';
 import { useApprovalActions } from '../src/composables/useApprovalActions';
 import { useConfirmDialog } from '../src/composables/useConfirmDialog';
-import { useOptimisticPrompts } from '../src/composables/useOptimisticPrompts';
-import { useSessionActivity } from '../src/composables/useSessionActivity';
 import { useWorkspaceFiles } from '../src/composables/useWorkspaceFiles';
 import { useWorkspaceActions } from '../src/composables/useWorkspaceActions';
 import { createWorkspaceNavigationStub } from '../src/testing/workspaceNavigation';
@@ -2470,6 +2468,10 @@ describe('useWorkspaceState — snapshot prompt recovery', () => {
     useConfirmDialog().settle(false);
   });
 
+  function submitAwareActivity() {
+    return computed(() => (promptStore().inFlightBySession.sess_1 === true ? 'running' : 'idle'));
+  }
+
   it('shows an idle send bubble in the transcript before the submit is acknowledged', async () => {
     let acknowledge!: () => void;
     apiMock.submitPrompt.mockImplementationOnce(
@@ -2477,14 +2479,12 @@ describe('useWorkspaceState — snapshot prompt recovery', () => {
         acknowledge = () => resolve({ promptId: input.promptId!, userMessageId: input.promptId!, acceptedAs: 'turn' });
       }),
     );
-    resetClientState();
-    const { activity } = useSessionActivity();
-    const ws = createWorkspaceRig(promptDeps({ activity }));
+    const ws = createWorkspaceRig(createState(), promptDeps({ activity: submitAwareActivity() }));
     const send = ws.sendPrompt(ws.createPromptEnvelope({ text: 'hello' }));
     await vi.waitFor(() => expect(apiMock.submitPrompt).toHaveBeenCalledOnce());
 
-    expect(useOptimisticPrompts().pendingTranscriptOptimisticMessages('sess_1')).toMatchObject([
-      { content: [{ type: 'text', text: 'hello' }] },
+    expect(promptStore().optimisticMessagesBySession.sess_1).toMatchObject([
+      { content: [{ type: 'text', text: 'hello' }], metadata: { 'kimiWeb.queued': undefined } },
     ]);
 
     acknowledge();
@@ -2498,9 +2498,7 @@ describe('useWorkspaceState — snapshot prompt recovery', () => {
         acknowledge = () => resolve({ promptId: input.promptId!, userMessageId: input.promptId!, acceptedAs: 'queue' });
       }),
     );
-    resetClientState();
-    const { activity } = useSessionActivity();
-    const ws = createWorkspaceRig(promptDeps({ activity, isMainTurnRunning: () => true }));
+    const ws = createWorkspaceRig(createState(), promptDeps({ activity: submitAwareActivity(), isMainTurnRunning: () => true }));
     const send = ws.sendPrompt(ws.createPromptEnvelope({ text: 'next' }));
     await vi.waitFor(() => expect(apiMock.submitPrompt).toHaveBeenCalledOnce());
 
