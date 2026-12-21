@@ -1,8 +1,29 @@
 import assert from "node:assert";
 import { describe, it } from "node:test";
 import { KeybindingsManager, TUI_KEYBINDINGS } from "../src/keybindings.ts";
+import { setKittyProtocolActive } from "../src/keys.ts";
 
 describe("KeybindingsManager", () => {
+	it("binds symmetric undo and redo defaults across legacy, Kitty CSI-u, and modifyOtherKeys without binding Ctrl+Z", () => {
+		const keybindings = new KeybindingsManager(TUI_KEYBINDINGS);
+
+		assert.deepStrictEqual(keybindings.getKeys("tui.editor.undo"), ["ctrl+-", "alt+z", "super+z"]);
+		assert.deepStrictEqual(keybindings.getKeys("tui.editor.redo"), ["ctrl+.", "alt+shift+z", "super+shift+z"]);
+
+		setKittyProtocolActive(false);
+		assert.strictEqual(keybindings.matches("\x1f", "tui.editor.undo"), true);
+		assert.strictEqual(keybindings.matches("\x1bz", "tui.editor.undo"), true);
+		assert.strictEqual(keybindings.matches("\x1b[122;9u", "tui.editor.undo"), true);
+		assert.strictEqual(keybindings.matches("\x1bZ", "tui.editor.redo"), true);
+		assert.strictEqual(keybindings.matches("\x1b[46;5u", "tui.editor.redo"), true);
+		assert.strictEqual(keybindings.matches("\x1b[27;5;46~", "tui.editor.redo"), true);
+		assert.strictEqual(keybindings.matches("\x1b[122;4u", "tui.editor.redo"), true);
+		assert.strictEqual(keybindings.matches("\x1b[27;4;90~", "tui.editor.redo"), true);
+		assert.strictEqual(keybindings.matches("\x1b[122;10u", "tui.editor.redo"), true);
+		assert.strictEqual(keybindings.matches("\x1a", "tui.editor.undo"), false);
+		assert.strictEqual(keybindings.matches("\x1a", "tui.editor.redo"), false);
+	});
+
 	it("binds Ctrl+J as a default newline alias", () => {
 		const keybindings = new KeybindingsManager(TUI_KEYBINDINGS);
 

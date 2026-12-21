@@ -4,6 +4,7 @@ import {
   FAKE_CURSOR_START,
   isKeyRelease,
   matchesKey,
+  normalizeCapsLockedCtrl,
   Key,
   SelectList,
   truncateToWidth,
@@ -30,10 +31,7 @@ const PASTE_MARKER_RE = /\[paste #(\d+)(?: (?:\+\d+ lines|\d+ chars))?\]/g;
 const BRACKET_PASTE_START = '\u001B[200~';
 const BRACKET_PASTE_END = '\u001B[201~';
 
-const KITTY_CSI_U = /^\u001B\[(\d+);(\d+)((?::\d+)*)u$/;
-const CAPS_LOCK_BIT = 64;
-const CTRL_BIT = 4;
-const SHIFT_BIT = 1;
+export { normalizeCapsLockedCtrl };
 
 interface AutocompleteInternals {
   cancelAutocomplete(): void;
@@ -55,23 +53,6 @@ const SLASH_COMMAND_SELECT_LIST_LAYOUT = {
   minPrimaryColumnWidth: 12,
   maxPrimaryColumnWidth: 32,
 } as const;
-
-export function normalizeCapsLockedCtrl(data: string): string {
-  const m = data.match(KITTY_CSI_U);
-  if (m === null) return data;
-  const codepoint = Number(m[1]);
-  const modifierPlus1 = Number(m[2]);
-  const tail = m[3] ?? '';
-  if (!Number.isFinite(codepoint) || !Number.isFinite(modifierPlus1)) return data;
-  const modifier = modifierPlus1 - 1;
-  if ((modifier & CAPS_LOCK_BIT) === 0) return data;
-  if ((modifier & CTRL_BIT) === 0) return data;
-  if ((modifier & SHIFT_BIT) !== 0) return data;
-  if (codepoint < 65 || codepoint > 90) return data;
-  const loweredCodepoint = codepoint + 32;
-  const strippedModifier = (modifier & ~CAPS_LOCK_BIT) + 1;
-  return `\u001B[${String(loweredCodepoint)};${String(strippedModifier)}${tail}u`;
-}
 
 function mapVisibleIdxToRaw(line: string, visibleIdx: number): number {
   let visibleCount = 0;

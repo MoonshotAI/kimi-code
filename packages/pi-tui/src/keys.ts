@@ -1258,6 +1258,10 @@ export function matchesKey(data: string, keyId: KeyId): boolean {
 			if (data === `\x1b${rawCtrl}`) return true;
 		}
 
+		if (modifier === MODIFIERS.shift + MODIFIERS.alt && !_kittyProtocolActive && isLetter) {
+			if (data === `\x1b${key.toUpperCase()}`) return true;
+		}
+
 		if (modifier === MODIFIERS.alt && !_kittyProtocolActive && (isLetter || isDigit || SYMBOL_KEYS.has(key))) {
 			// Legacy: alt+printable key is ESC followed by the key
 			if (data === `\x1b${key}`) return true;
@@ -1412,6 +1416,9 @@ export function parseKey(data: string): string | undefined {
 		if (code >= 1 && code <= 26) {
 			return `ctrl+alt+${String.fromCharCode(code + 96)}`;
 		}
+		if (code >= 65 && code <= 90) {
+			return `shift+alt+${String.fromCharCode(code + 32)}`;
+		}
 		// Legacy alt+letter/digit/symbol (ESC followed by the key)
 		const key = String.fromCharCode(code);
 		if ((code >= 97 && code <= 122) || (code >= 48 && code <= 57) || SYMBOL_KEYS.has(key)) {
@@ -1518,4 +1525,179 @@ function decodeModifyOtherKeysPrintable(data: string): string | undefined {
 
 export function decodePrintableKey(data: string): string | undefined {
 	return decodeKittyPrintable(data) ?? decodeModifyOtherKeysPrintable(data);
+}
+
+const CAPS_LOCK_CSI_U_REGEX = /^\x1b\[(\d+);(\d+)((?::\d+)*)u$/;
+
+/**
+ * Rewrite Kitty CSI-u Ctrl+letter reports where Caps Lock substituted an uppercase codepoint without Shift.
+ */
+export function normalizeCapsLockedCtrl(data: string): string {
+	const match = data.match(CAPS_LOCK_CSI_U_REGEX);
+	if (match === null) return data;
+	const codepoint = Number(match[1]);
+	const modifierPlus1 = Number(match[2]);
+	const tail = match[3] ?? "";
+	if (!Number.isFinite(codepoint) || !Number.isFinite(modifierPlus1)) return data;
+	const modifier = modifierPlus1 - 1;
+	if ((modifier & CAPS_LOCK_BIT) === 0) return data;
+	if ((modifier & MODIFIERS.ctrl) === 0) return data;
+	if ((modifier & MODIFIERS.shift) !== 0) return data;
+	if (codepoint < 65 || codepoint > 90) return data;
+	return `\x1b[${String(codepoint + 32)};${String((modifier & ~CAPS_LOCK_BIT) + 1)}${tail}u`;
+}
+
+export interface KeyEventInfo {
+	readonly key: string;
+	readonly shiftKey: boolean;
+	readonly altKey: boolean;
+	readonly ctrlKey: boolean;
+	readonly metaKey: boolean;
+	readonly repeat: boolean;
+}
+
+const WEB_SPECIAL_KEYS: Readonly<Record<string, string>> = {
+	escape: "Escape",
+	esc: "Escape",
+	enter: "Enter",
+	return: "Enter",
+	tab: "Tab",
+	space: " ",
+	backspace: "Backspace",
+	delete: "Delete",
+	insert: "Insert",
+	clear: "Clear",
+	home: "Home",
+	end: "End",
+	pageup: "PageUp",
+	pagedown: "PageDown",
+	up: "ArrowUp",
+	down: "ArrowDown",
+	left: "ArrowLeft",
+	right: "ArrowRight",
+	f1: "F1",
+	f2: "F2",
+	f3: "F3",
+	f4: "F4",
+	f5: "F5",
+	f6: "F6",
+	f7: "F7",
+	f8: "F8",
+	f9: "F9",
+	f10: "F10",
+	f11: "F11",
+	f12: "F12",
+};
+
+function webKeyFromCodepoint(codepoint: number, shiftedKey: number | undefined, shiftKey: boolean): string {
+	const cp = normalizeKittyFunctionalCodepoint(codepoint);
+	if (cp === CODEPOINTS.escape) return "Escape";
+	if (cp === CODEPOINTS.tab) return "Tab";
+	if (cp === CODEPOINTS.enter || cp === CODEPOINTS.kpEnter) return "Enter";
+	if (cp === CODEPOINTS.space) return " ";
+	if (cp === CODEPOINTS.backspace) return "Backspace";
+	if (cp === FUNCTIONAL_CODEPOINTS.delete) return "Delete";
+	if (cp === FUNCTIONAL_CODEPOINTS.insert) return "Insert";
+	if (cp === FUNCTIONAL_CODEPOINTS.home) return "Home";
+	if (cp === FUNCTIONAL_CODEPOINTS.end) return "End";
+	if (cp === FUNCTIONAL_CODEPOINTS.pageUp) return "PageUp";
+	if (cp === FUNCTIONAL_CODEPOINTS.pageDown) return "PageDown";
+	if (cp <= FUNCTIONAL_CODEPOINTS.f1 && cp >= FUNCTIONAL_CODEPOINTS.f12) {
+		return `F${FUNCTIONAL_CODEPOINTS.f1 - cp + 1}`;
+	}
+	if (cp === ARROW_CODEPOINTS.up) return "ArrowUp";
+	if (cp === ARROW_CODEPOINTS.down) return "ArrowDown";
+	if (cp === ARROW_CODEPOINTS.left) return "ArrowLeft";
+	if (cp === ARROW_CODEPOINTS.right) return "ArrowRight";
+	if (cp >= KITTY_FUNCTIONAL_PUA_START && cp <= KITTY_FUNCTIONAL_PUA_END) return "";
+	if (shiftKey && shiftedKey !== undefined && shiftedKey >= 32) {
+		const shifted = normalizeKittyFunctionalCodepoint(shiftedKey);
+		if (shifted < KITTY_FUNCTIONAL_PUA_START || shifted > KITTY_FUNCTIONAL_PUA_END) {
+			return String.fromCodePoint(shifted);
+		}
+	}
+	if (cp >= 97 && cp <= 122) return shiftKey ? String.fromCharCode(cp - 32) : String.fromCharCode(cp);
+	if (cp >= 65 && cp <= 90) return shiftKey ? String.fromCharCode(cp) : String.fromCharCode(cp + 32);
+	return cp >= 32 ? String.fromCodePoint(cp) : "";
+}
+
+function isPlainPrintableText(data: string): boolean {
+	if (data.length === 0) return false;
+	for (const ch of data) {
+		const code = ch.charCodeAt(0);
+		if (code < 32 || code === 0x7f || (code >= 0x80 && code <= 0x9f)) return false;
+	}
+	return true;
+}
+
+export function describeKeyEvent(data: string): KeyEventInfo {
+	const kitty = parseKittySequence(data);
+	if (kitty) {
+		const mod = kitty.modifier & ~LOCK_MASK;
+		const shiftKey = (mod & MODIFIERS.shift) !== 0;
+		const altKey = (mod & MODIFIERS.alt) !== 0;
+		const ctrlKey = (mod & MODIFIERS.ctrl) !== 0;
+		const metaKey = (mod & MODIFIERS.super) !== 0;
+		const printable = !altKey && !ctrlKey && !metaKey ? decodeKittyPrintable(data) : undefined;
+		return {
+			key: printable ?? webKeyFromCodepoint(kitty.codepoint, kitty.shiftedKey, shiftKey),
+			shiftKey,
+			altKey,
+			ctrlKey,
+			metaKey,
+			repeat: kitty.eventType === "repeat",
+		};
+	}
+
+	const modifyOther = parseModifyOtherKeysSequence(data);
+	if (modifyOther) {
+		const mod = modifyOther.modifier & ~LOCK_MASK;
+		const shiftKey = (mod & MODIFIERS.shift) !== 0;
+		const altKey = (mod & MODIFIERS.alt) !== 0;
+		const ctrlKey = (mod & MODIFIERS.ctrl) !== 0;
+		const metaKey = (mod & MODIFIERS.super) !== 0;
+		const printable = !altKey && !ctrlKey && !metaKey ? decodeModifyOtherKeysPrintable(data) : undefined;
+		return {
+			key: printable ?? webKeyFromCodepoint(modifyOther.codepoint, undefined, shiftKey),
+			shiftKey,
+			altKey,
+			ctrlKey,
+			metaKey,
+			repeat: false,
+		};
+	}
+
+	const repeat = isKeyRepeat(data);
+	if (data.length === 1 && data >= "A" && data <= "Z") {
+		return { key: data, shiftKey: true, altKey: false, ctrlKey: false, metaKey: false, repeat: false };
+	}
+
+	const parsedId = parseKey(data);
+	if (parsedId !== undefined) {
+		const parts = parseKeyId(parsedId);
+		if (parts) {
+			const special = WEB_SPECIAL_KEYS[parts.key];
+			const key =
+				special ??
+				(parts.key.length === 1 && parts.key >= "a" && parts.key <= "z"
+					? parts.shift
+						? parts.key.toUpperCase()
+						: parts.key
+					: parts.key);
+			return {
+				key,
+				shiftKey: parts.shift,
+				altKey: parts.alt,
+				ctrlKey: parts.ctrl,
+				metaKey: parts.super,
+				repeat,
+			};
+		}
+	}
+
+	if (isPlainPrintableText(data)) {
+		return { key: data, shiftKey: false, altKey: false, ctrlKey: false, metaKey: false, repeat: false };
+	}
+
+	return { key: "", shiftKey: false, altKey: false, ctrlKey: false, metaKey: false, repeat };
 }

@@ -7,10 +7,12 @@ import { describe, it } from "node:test";
 import {
 	decodeKittyPrintable,
 	decodePrintableKey,
+	describeKeyEvent,
 	isKeyRelease,
 	isKeyRepeat,
 	Key,
 	matchesKey,
+	normalizeCapsLockedCtrl,
 	parseKey,
 	setKittyProtocolActive,
 } from "../src/keys.ts";
@@ -453,6 +455,11 @@ describe("matchesKey", () => {
 			assert.strictEqual(parseKey("\x1by"), "alt+y");
 			assert.strictEqual(matchesKey("\x1bz", "alt+z"), true);
 			assert.strictEqual(parseKey("\x1bz"), "alt+z");
+			assert.strictEqual(matchesKey("\x1bZ", "alt+shift+z"), true);
+			assert.strictEqual(matchesKey("\x1bZ", "shift+alt+z"), true);
+			assert.strictEqual(parseKey("\x1bZ"), "shift+alt+z");
+			assert.strictEqual(matchesKey("\x1b[122;4u", "alt+shift+z"), true);
+			assert.strictEqual(matchesKey("\x1b[27;4;90~", "alt+shift+z"), true);
 
 			setKittyProtocolActive(true);
 			assert.strictEqual(matchesKey("\x1b ", "alt+space"), false);
@@ -475,6 +482,8 @@ describe("matchesKey", () => {
 			assert.strictEqual(parseKey("\x1b."), undefined);
 			assert.strictEqual(matchesKey("\x1by", "alt+y"), false);
 			assert.strictEqual(parseKey("\x1by"), undefined);
+			assert.strictEqual(matchesKey("\x1bZ", "alt+shift+z"), false);
+			assert.strictEqual(parseKey("\x1bZ"), undefined);
 			setKittyProtocolActive(false);
 		});
 
@@ -685,6 +694,55 @@ describe("parseKey", () => {
 			assert.strictEqual(matchesKey("\x1b[70;70u", "ctrl+shift+f"), true);
 			assert.strictEqual(matchesKey("\x1b[70;71u", "ctrl+alt+f"), true);
 			assert.strictEqual(matchesKey("\x1b[70;65u", "f"), false);
+		});
+
+		it("normalizes Caps Lock Ctrl CSI-u sequences and describes Web KeyboardEvent keys", () => {
+			assert.strictEqual(normalizeCapsLockedCtrl("\x1b[68;69u"), "\x1b[100;5u");
+			assert.strictEqual(normalizeCapsLockedCtrl("\x1b[68;69:3u"), "\x1b[100;5:3u");
+			assert.strictEqual(normalizeCapsLockedCtrl("\x1b[68;70u"), "\x1b[68;70u");
+			assert.strictEqual(normalizeCapsLockedCtrl("\x1b[68;65u"), "\x1b[68;65u");
+			assert.strictEqual(normalizeCapsLockedCtrl("H"), "H");
+
+			assert.deepStrictEqual(describeKeyEvent("\r"), {
+				key: "Enter",
+				shiftKey: false,
+				altKey: false,
+				ctrlKey: false,
+				metaKey: false,
+				repeat: false,
+			});
+			assert.deepStrictEqual(describeKeyEvent("\x1bZ"), {
+				key: "Z",
+				shiftKey: true,
+				altKey: true,
+				ctrlKey: false,
+				metaKey: false,
+				repeat: false,
+			});
+			assert.deepStrictEqual(describeKeyEvent("\x1b[122:90;10:2u"), {
+				key: "Z",
+				shiftKey: true,
+				altKey: false,
+				ctrlKey: false,
+				metaKey: true,
+				repeat: true,
+			});
+			assert.deepStrictEqual(describeKeyEvent("\x1b[1;2D"), {
+				key: "ArrowLeft",
+				shiftKey: true,
+				altKey: false,
+				ctrlKey: false,
+				metaKey: false,
+				repeat: false,
+			});
+			assert.deepStrictEqual(describeKeyEvent(" "), {
+				key: " ",
+				shiftKey: false,
+				altKey: false,
+				ctrlKey: false,
+				metaKey: false,
+				repeat: false,
+			});
 		});
 	});
 });

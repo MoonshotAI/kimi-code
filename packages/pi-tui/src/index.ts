@@ -113,6 +113,7 @@ export {
 	type KeyEventType,
 	type KeyId,
 	matchesKey,
+	normalizeCapsLockedCtrl,
 	parseKey,
 	setKittyProtocolActive,
 } from "./keys.ts";
