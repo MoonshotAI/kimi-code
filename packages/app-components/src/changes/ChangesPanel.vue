@@ -91,8 +91,10 @@ const SPLIT_MIN_WIDTH = 760;
 const COMPACT_TOOLBAR_WIDTH = 520;
 
 const panelWidth = ref<number | null>(null);
+const treeWidth = ref(TREE_ALLOWANCE);
 const treeOverlayOpen = ref(false);
 const treeFrameRef = ref<InstanceType<typeof FileTreeSidebarFrame>>();
+const treeRef = ref<InstanceType<typeof ChangesFileTree>>();
 let resizeObserver: ResizeObserver | null = null;
 
 function treeDockable(layout: 'unified' | 'split'): boolean {
@@ -104,10 +106,10 @@ const effectiveLayout = computed<'unified' | 'split'>(() => {
   const layout = prefs.value.layout;
   if (layout !== 'auto') return layout;
   const width = panelWidth.value ?? Number.POSITIVE_INFINITY;
-  const diffArea = width - (prefs.value.showTree && treeDockable('unified') ? TREE_ALLOWANCE : 0);
+  const diffArea = width - (prefs.value.showTree && treeDockable('unified') ? treeWidth.value : 0);
   return diffArea >= SPLIT_MIN_WIDTH ? 'split' : 'unified';
 });
-const treeDocked = computed(() => treeDockable(effectiveLayout.value));
+const treeDocked = computed(() => treeDockable(prefs.value.layout === 'split' ? 'split' : 'unified'));
 const compactToolbar = computed(() => panelWidth.value !== null && panelWidth.value < COMPACT_TOOLBAR_WIDTH);
 const treeVisible = computed(() => (treeDocked.value ? prefs.value.showTree : treeOverlayOpen.value));
 
@@ -139,7 +141,9 @@ function onDocMousedownForTree(event: MouseEvent): void {
 watch(treeOverlayOpen, (open) => {
   if (typeof document === 'undefined') return;
   document.removeEventListener('mousedown', onDocMousedownForTree, true);
-  if (open) document.addEventListener('mousedown', onDocMousedownForTree, true);
+  if (!open) return;
+  document.addEventListener('mousedown', onDocMousedownForTree, true);
+  void nextTick(() => treeRef.value?.focusFilter());
 });
 
 const anyExpanded = computed(() => files.value.some((f) => !store.isFileCollapsed(viewKey.value, f.path)));
@@ -735,8 +739,10 @@ onBeforeUnmount(() => {
           class="cp-tree-frame"
           :class="{ 'is-overlay': !treeDocked }"
           position="right"
+          @update:width="treeWidth = $event"
         >
           <ChangesFileTree
+            ref="treeRef"
             :files="files"
             :current-path="currentPath"
             @select="onTreeSelect"

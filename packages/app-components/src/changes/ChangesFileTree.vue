@@ -16,6 +16,8 @@ const emit = defineEmits<{
 
 const { t } = useI18n();
 const filter = ref('');
+const filterRef = ref<InstanceType<typeof Input>>();
+defineExpose({ focusFilter: () => filterRef.value?.focus() });
 const rows = computed(() => buildChangeTreeRows(props.files, filter.value));
 
 const STATUS_DOT: Record<ChangeFileSummary['status'], string> = {
@@ -32,6 +34,7 @@ const STATUS_DOT: Record<ChangeFileSummary['status'], string> = {
   <aside class="ctree" :aria-label="t('diff.fileTree')">
     <div class="ctree-filter">
       <Input
+        ref="filterRef"
         v-model="filter"
         size="xs"
         :placeholder="t('diff.filterFiles')"
