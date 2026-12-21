@@ -1101,7 +1101,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 	}
 
 	/** Focused overlays and components that capture viewport input receive viewport keys instead of the transcript. */
-	private shouldDeferViewportInput(): boolean {
+	protected shouldDeferViewportInput(): boolean {
 		if (this.isTranscriptInert()) return true;
 		if (this.getFocusedComponent()?.capturesViewportInput) return true;
 		return this.isOverlayFocused() && this.activeSearch?.box?.isFocused() !== true;

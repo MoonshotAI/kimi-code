@@ -362,5 +362,20 @@ describe("DOM Input and TextArea", () => {
 		reflow.scrollTop = 2;
 		reflowEnv.render();
 		assert.strictEqual(reflow.scrollTop, 2);
+
+		const resizeInput = new Input();
+		resizeInput.style.width = 10;
+		const inputEnv = createTestEnv(12, 2, { showHardwareCursor: false });
+		inputEnv.document.root.append(resizeInput);
+		resizeInput.focus();
+		for (const ch of "abcdef") inputEnv.sendKey(resizeInput, ch);
+		inputEnv.render();
+		assert.strictEqual(resizeInput.scrollLeft, 0);
+		assert.deepStrictEqual(inputEnv.cursor(), { row: 0, col: 6 });
+
+		resizeInput.style.width = 4;
+		inputEnv.render();
+		assert.ok(resizeInput.scrollLeft > 0, `expected Input scrollLeft > 0 after shrinking width, got ${resizeInput.scrollLeft}`);
+		assert.notStrictEqual(inputEnv.cursor(), null);
 	});
 });

@@ -1,5 +1,6 @@
 import assert from "node:assert";
 import { after, before, describe, it } from "node:test";
+import { ScrollView as LegacyScrollView } from "../src/components/scroll-view.ts";
 import { VStack } from "../src/components/v-stack.ts";
 import { DOM_ELEMENT, type DomComponent } from "../src/dom/ansi-component-element.ts";
 import { Dialog } from "../src/dom/dialog.ts";
@@ -347,6 +348,58 @@ describe("TuiDomScreen top layer", () => {
 		await tui.flush();
 		assert.strictEqual(tui.document.activeElement.value, "beta!");
 		assert.ok((await tui.draw()).some((row) => row.includes("│ beta!")));
+		tui.stop();
+	});
+
+	it("defers PageUp to a focused TextArea inside a Popover while keeping main-tree transcript PageUp scrolling", async () => {
+		const tui = new TestTui(40, 8);
+		const transcript = new LegacyScrollView(
+			new Lines(...Array.from({ length: 24 }, (_, i) => `transcript ${i}`)),
+			{ primary: true, follow: "end" },
+		);
+		const mounted = new Mounted();
+		const mainArea = new TextArea();
+		mainArea.style.height = 3;
+		mainArea.value = Array.from({ length: 12 }, (_, i) => `draft ${i}`).join("\n");
+		mounted.box.append(mainArea);
+		tui.host.setLayoutRoot(
+			new VStack([
+				{ component: transcript, basis: 0, grow: 1, shrink: 1 },
+				{ component: mounted, basis: 3, shrink: 0 },
+			]),
+		);
+		await tui.start();
+		await tui.draw();
+
+		mainArea.focus();
+		const endOffset = mainArea.value.length;
+		mainArea.setSelectionRange(endOffset, endOffset);
+		await tui.draw();
+		const initialTop = tui.host.viewportTop;
+		assert.ok(initialTop > 0);
+		tui.terminal.sendInput("\x1b[5~");
+		await tui.draw();
+		assert.ok(tui.host.viewportTop < initialTop);
+		assert.strictEqual(mainArea.selectionStart, endOffset);
+
+		const pop = new Popover();
+		const popArea = new TextArea();
+		popArea.style.width = 20;
+		popArea.style.height = 3;
+		popArea.autoFocus = true;
+		popArea.value = Array.from({ length: 12 }, (_, i) => `pop ${i}`).join("\n");
+		pop.append(popArea);
+		tui.document.root.append(pop);
+		pop.show();
+		await tui.draw();
+		const popEnd = popArea.value.length;
+		popArea.setSelectionRange(popEnd, popEnd);
+		const beforeTop = tui.host.viewportTop;
+		tui.terminal.sendInput("\x1b[5~");
+		await tui.flush();
+		await tui.draw();
+		assert.strictEqual(tui.host.viewportTop, beforeTop);
+		assert.ok(popArea.selectionStart < popEnd);
 		tui.stop();
 	});
 });

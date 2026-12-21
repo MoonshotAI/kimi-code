@@ -306,6 +306,13 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		return true;
 	}
 
+	protected override shouldDeferViewportInput(): boolean {
+		if (super.shouldDeferViewportInput()) return true;
+		const active = this.document.activeElement;
+		const topLayer = active !== null ? nearestTopLayerOf(active) : undefined;
+		return topLayer !== undefined && !(topLayer instanceof SearchBoxElement);
+	}
+
 	private domKeyboardTarget(): Element | undefined {
 		if (this.document.activeElement !== null) return this.document.activeElement;
 		return topModalOf(this.document.root);

@@ -1651,6 +1651,7 @@ export abstract class TextControl extends Element {
 		const metrics = this[scrollMetricsSymbol];
 
 		if (this.isSingleLine()) {
+			const widthChanged = metrics.viewportWidth !== rect.width;
 			const innerWidth = Math.max(1, rect.width - insets.left - insets.right);
 			this.lastWrapWidth = innerWidth;
 			const layout = this.getLayout(innerWidth);
@@ -1658,7 +1659,7 @@ export abstract class TextControl extends Element {
 			metrics.viewportHeight = rect.height;
 			metrics.contentWidth = insets.left + (layout.rows[0]?.width ?? 0) + insets.right;
 			metrics.contentHeight = insets.top + 1 + insets.bottom;
-			if (this.pendingCaretReveal) {
+			if (this.pendingCaretReveal || widthChanged) {
 				this.ensureCaretVisible(false, true);
 			}
 			return;
