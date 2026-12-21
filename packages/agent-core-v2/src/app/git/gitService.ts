@@ -145,7 +145,9 @@ export class GitService implements IGitService {
   async currentBranch(cwd: string): Promise<string | null> {
     const directory = await this.fs.stat(cwd).catch(() => undefined);
     if (directory?.isDirectory !== true) return null;
-    const workTree = await findGitWorkTree(this.fs, cwd);
+    const resolved = await this.fs.realpath(cwd).catch(() => undefined);
+    if (resolved === undefined) return null;
+    const workTree = await findGitWorkTree(this.fs, resolved);
     if (workTree === null) return null;
     const head = await this.fs.readText(join(workTree.controlDirPath, 'HEAD')).catch(() => undefined);
     return head === undefined ? null : parseHeadBranch(head);
@@ -237,6 +239,7 @@ export class GitService implements IGitService {
       {
         env: { GH_NO_UPDATE_NOTIFIER: '1', GH_PROMPT_DISABLED: '1' },
         timeoutMs: PR_SPAWN_TIMEOUT_MS,
+        shareKey: branch,
       },
     );
     const value = classifyPullRequestLookup(res);
@@ -250,7 +253,14 @@ export class GitService implements IGitService {
     cwd: string,
     options: RunOptions = {},
   ): Promise<RunResult> {
-    const key = JSON.stringify([cmd, args, cwd, options.env ?? null, options.timeoutMs ?? null]);
+    const key = JSON.stringify([
+      cmd,
+      args,
+      cwd,
+      options.env ?? null,
+      options.timeoutMs ?? null,
+      options.shareKey ?? null,
+    ]);
     const running = this.runningCommands.get(key);
     if (running !== undefined) return running;
     const started = this.executeCommand(cmd, args, cwd, options).finally(() => {
@@ -364,6 +374,7 @@ function classifyPullRequestLookup(result: RunResult): FsPullRequestLookup {
 interface RunOptions {
   readonly timeoutMs?: number;
   readonly env?: Record<string, string>;
+  readonly shareKey?: string;
 }
 
 function localProgramPath(cmd: string, cwd: string): string | undefined {

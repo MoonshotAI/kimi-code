@@ -5,6 +5,8 @@ import { basename, delimiter, isAbsolute, join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, expectTypeOf, it, onTestFinished, vi } from 'vitest';
 
+import { deferred } from '@moonshot-ai/testkit/fixtures';
+
 import { DisposableStore } from '#/_base/di/lifecycle';
 import { createServices, type TestInstantiationService } from '#/_base/di/test';
 import { IGitService } from '#/app/git/git';
@@ -451,6 +453,57 @@ describe('GitService', () => {
       expect(ghCalls()).toBe(2);
     }, 15000);
 
+    it('shows the pull request of the new branch when the branch changes while an earlier lookup still runs', async () => {
+      writeFileSync(join(repo, 'a.txt'), 'hello\n');
+      commitAll('init');
+      installGh('');
+      const firstBranch = git(repo, 'symbolic-ref', '--short', 'HEAD');
+      const numbers: Record<string, number> = { [firstBranch]: 1, feature: 2 };
+      const lookedUp: string[] = [];
+      const release = deferred();
+      const realSpawn = HostProcessService.prototype.spawn;
+      vi.spyOn(HostProcessService.prototype, 'spawn').mockImplementation(async function (
+        this: HostProcessService,
+        command,
+        args,
+        options,
+      ) {
+        if (basename(command, '.cmd') !== 'gh') return realSpawn.call(this, command, args, options);
+        const branch = git(repo, 'symbolic-ref', '--short', 'HEAD');
+        lookedUp.push(branch);
+        const number = numbers[branch];
+        await release.promise;
+        const pullRequest = JSON.stringify({
+          number,
+          url: `https://github.com/acme/repo/pull/${number}`,
+          state: 'OPEN',
+          isDraft: false,
+        });
+        return realSpawn.call(
+          this,
+          process.execPath,
+          ['-e', `process.stdout.write(${JSON.stringify(pullRequest)})`],
+          options,
+        );
+      });
+
+      const before = service.pullRequestLookup(repo);
+      await vi.waitFor(() => expect(lookedUp).toEqual([firstBranch]));
+      git(repo, 'checkout', '-q', '-b', 'feature');
+      const after = service.pullRequestLookup(repo);
+      try {
+        await vi.waitFor(() => expect(lookedUp).toEqual([firstBranch, 'feature']));
+      } finally {
+        release.resolve();
+      }
+
+      await expect(before).resolves.toMatchObject({ pullRequest: { number: 1 } });
+      await expect(after).resolves.toMatchObject({ pullRequest: { number: 2 } });
+      await expect(service.pullRequestLookup(repo)).resolves.toMatchObject({
+        pullRequest: { number: 2 },
+      });
+    }, 15000);
+
     it.each([
       {
         name: 'a pull request',
@@ -560,6 +613,12 @@ describe('GitService', () => {
       commitAll('init');
     }
 
+    function linkInto(parent: string, target: string): string {
+      const link = join(parent, 'alias');
+      symlinkSync(target, link, 'junction');
+      return link;
+    }
+
     it.each([
       {
         where: 'a branch whose name holds a slash',
@@ -598,6 +657,27 @@ describe('GitService', () => {
           const worktree = join(parent, 'wt');
           git(repo, 'worktree', 'add', '-q', '-b', 'wt-branch', worktree);
           return [worktree, 'wt-branch'];
+        },
+      },
+      {
+        where: 'a symlink to a subdirectory',
+        setup: (): [string, string] => {
+          commitInit();
+          mkdirSync(join(repo, 'sub'));
+          const parent = mkdtempSync(join(tmpdir(), 'git-service-link-'));
+          onTestFinished(() => rmSync(parent, { recursive: true, force: true }));
+          return [linkInto(parent, join(repo, 'sub')), git(repo, 'symbolic-ref', '--short', 'HEAD')];
+        },
+      },
+      {
+        where: 'a symlink placed inside another repository',
+        setup: (): [string, string] => {
+          commitInit();
+          mkdirSync(join(repo, 'sub'));
+          const outer = mkdtempSync(join(tmpdir(), 'git-service-outer-'));
+          onTestFinished(() => rmSync(outer, { recursive: true, force: true }));
+          git(outer, 'init', '-q', '-b', 'outer-branch');
+          return [linkInto(outer, join(repo, 'sub')), git(repo, 'symbolic-ref', '--short', 'HEAD')];
         },
       },
     ])('reads the branch of $where from HEAD the way git status reports it', async ({ setup }) => {
