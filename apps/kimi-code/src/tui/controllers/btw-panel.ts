@@ -82,6 +82,7 @@ export class BtwPanelController {
     });
     this.active = { agentId, panel };
     this.panelsByAgentId.set(agentId, panel);
+    this.host.state.btwWorkbenchDraft = undefined;
 
     const workbench = this.domWorkbench();
     if (workbench !== undefined) {
@@ -120,6 +121,8 @@ export class BtwPanelController {
       this.host.state.btwPanelContainer.clear();
       this.host.state.editor.connectedAbove = false;
       workbench.openPanel(active.panel, 'main', { preserveTextArea: true });
+      workbench.restoreDraft(this.host.state.btwWorkbenchDraft);
+      this.host.state.btwWorkbenchDraft = undefined;
       return;
     }
     active.panel.setFullscreen(isViewportTUI(this.host.state.ui));
@@ -135,6 +138,7 @@ export class BtwPanelController {
     this.panelsByAgentId.clear();
     this.host.state.btwPanelContainer.clear();
     this.host.state.editor.connectedAbove = false;
+    this.host.state.btwWorkbenchDraft = undefined;
     this.host.state.btwWorkbench?.closePanel();
   }
 
@@ -250,13 +254,21 @@ export class BtwPanelController {
       this.syncDomAndRender();
       return false;
     }
-    const skillMap = this.host.skillCommandMap;
+    const { host } = this;
+    const skillMap = host.skillCommandMap;
     const activations =
       skillMap !== undefined && skillMap.size > 0
         ? extractInlineSkillActivations(trimmed, skillMap, {
             includeLeading: true,
-            skillVariantPathForCommand: this.host.skillVariantPathForCommand,
-            defaultSkillPathForCommand: this.host.defaultSkillPathForCommand,
+            skillVariantPathForCommand:
+              host.skillVariantPathForCommand === undefined
+                ? undefined
+                : (commandName, tokenStart) =>
+                    host.skillVariantPathForCommand!(commandName, tokenStart),
+            defaultSkillPathForCommand:
+              host.defaultSkillPathForCommand === undefined
+                ? undefined
+                : (commandName) => host.defaultSkillPathForCommand!(commandName),
           })
         : undefined;
     active.panel.submit(
@@ -282,6 +294,7 @@ export class BtwPanelController {
   }
 
   private close(panel: BtwPanelComponent): void {
+    this.host.state.btwWorkbenchDraft = undefined;
     const workbench = this.domWorkbench();
     if (workbench !== undefined && this.active?.panel === panel) {
       this.unregister(panel);

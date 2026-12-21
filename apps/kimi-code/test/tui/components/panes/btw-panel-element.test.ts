@@ -8,12 +8,14 @@ import {
   TuiMainScreen,
   type Terminal,
 } from '@moonshot-ai/pi-tui';
+import chalk from 'chalk';
 import { describe, expect, it, vi } from 'vitest';
 
 import { ChoicePickerComponent } from '#/tui/components/dialogs/choice-picker';
 import { KimiTUI, type KimiTUIStartupInput } from '#/tui/kimi-tui';
 import { mountFooter, setEditorSlot } from '#/tui/tui-state';
 import { currentTheme } from '#/tui/theme';
+import { darkColors, lightColors } from '#/tui/theme/colors';
 import { documentTheme } from '#/tui/theme/dom-color';
 
 import { VirtualTerminal } from '../../../../../../packages/pi-tui/test/virtual-terminal';
@@ -629,6 +631,8 @@ describe('BtwDomWorkbench on TuiDomScreen', () => {
   });
 
   it('preserves /btw Q&A turns across fullscreen <-> regular mode switches and leaves TuiAltScreen/TuiMainScreen unchanged', async () => {
+    const savedChalkLevel = chalk.level;
+    chalk.level = 3;
     const { tui, state, vt, session, emitBtwDelta, emitBtwEnd } = await mountBtwDomHarness({
       columns: 120,
       rows: 28,
@@ -636,8 +640,16 @@ describe('BtwDomWorkbench on TuiDomScreen', () => {
     try {
       tui.handleUserInput('/btw Persist across modes?');
       await vi.waitFor(() => expect(session.startBtw).toHaveBeenCalledTimes(1));
-      emitBtwDelta('agent-btw-1', 'Yes, turns survive mode switches.');
+      emitBtwDelta('agent-btw-1', '# Heading\n\nYes, turns survive mode switches.');
       emitBtwEnd('agent-btw-1', 'completed');
+      await vt.waitForRender();
+
+      vt.sendInput('\u001C');
+      await vt.waitForRender();
+      vt.sendInput('unsent-follow-up');
+      await vt.waitForRender();
+      expect(state.btwWorkbench?.textArea.value).toBe('unsent-follow-up');
+      vt.sendInput('\u001C');
       await vt.waitForRender();
 
       expect(tui.switchTuiMode('regular')).toEqual({
@@ -662,10 +674,50 @@ describe('BtwDomWorkbench on TuiDomScreen', () => {
       expect(state.ui).toBeInstanceOf(TuiDomScreen);
       expect(state.btwPanelContainer.children).toHaveLength(0);
       expect(state.btwWorkbench?.isOpen()).toBe(true);
+      expect(state.btwWorkbench?.textArea.value).toBe('unsent-follow-up');
       const domRendered = viewportLines(vt).join('\n');
       expect(domRendered).toContain('Persist across modes?');
       expect(domRendered).toContain('Yes, turns survive mode switches.');
+
+      const headingRow = viewportLines(vt).findIndex((line) => line.includes('Heading'));
+      expect(headingRow).toBeGreaterThanOrEqual(2);
+      const headingCol = viewportLines(vt)[headingRow]!.indexOf('Heading');
+      const darkHeadingFg = vt.getCell(headingCol, headingRow).fg;
+      expect(darkHeadingFg).not.toBe(-1);
+
+      currentTheme.setPalette(lightColors);
+      state.ui.requestRender();
+      await vt.waitForRender();
+      const lightHeadingFg = vt.getCell(headingCol, headingRow).fg;
+      expect(lightHeadingFg).not.toBe(-1);
+      expect(lightHeadingFg).not.toBe(darkHeadingFg);
+      currentTheme.setPalette(darkColors);
+
+      const skillHost = tui as unknown as {
+        skillCommandMap: Map<string, string>;
+        skillCommandDefaultPaths: Map<string, string>;
+        prepareSkillActivations: ReturnType<typeof vi.fn>;
+        releaseSkillArgumentMedia: ReturnType<typeof vi.fn>;
+      };
+      skillHost.skillCommandMap.set('review', 'review');
+      skillHost.skillCommandDefaultPaths.set('review', '/tmp/skills/review/SKILL.md');
+      vi.spyOn(skillHost, 'prepareSkillActivations').mockReturnValue({
+        skills: [{ name: 'review', path: '/tmp/skills/review/SKILL.md', args: 'check diff' }],
+        mediaAttachmentIds: [],
+        stagingPaths: [],
+      });
+      vi.spyOn(skillHost, 'releaseSkillArgumentMedia').mockImplementation(() => {});
+
+      state.btwWorkbench!.setFocusTarget('btw');
+      state.btwWorkbench!.textArea.value = '/review check diff';
+      vt.sendInput('\r');
+      await vi.waitFor(() => {
+        expect(session.promptWithSkills).toHaveBeenCalledTimes(1);
+      });
+      expect(state.btwWorkbench?.textArea.value).toBe('');
     } finally {
+      chalk.level = savedChalkLevel;
+      currentTheme.setPalette(darkColors);
       state.ui.stop();
     }
   });

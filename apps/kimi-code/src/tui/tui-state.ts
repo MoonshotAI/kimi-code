@@ -17,7 +17,11 @@ import { FooterComponent } from './components/chrome/footer';
 import { GutterContainer, UserSelectGutter } from './components/chrome/gutter-container';
 import type { MoonLoader, SpinnerStyle } from './components/chrome/moon-loader';
 import { NotifyPanelComponent } from './components/chrome/notify-panel';
-import { BtwDomWorkbench, DomWorkspaceRoot } from './components/panes/btw-dom-workbench';
+import {
+  BtwDomWorkbench,
+  DomWorkspaceRoot,
+  type BtwWorkbenchDraft,
+} from './components/panes/btw-dom-workbench';
 import { BtwPanelComponent } from './components/panes/btw-panel';
 import { QueuePaneComponent } from './components/panes/queue-pane';
 import type { SessionRow, SessionsScope } from './components/dialogs/session-picker';
@@ -90,6 +94,9 @@ export class TuiLayoutShell {
     this.completionMenu = undefined;
     this.imagePreview?.dispose();
     this.imagePreview = undefined;
+    if (state.btwWorkbench?.isOpen() === true) {
+      state.btwWorkbenchDraft = state.btwWorkbench.snapshotDraft();
+    }
     state.btwWorkbench?.dispose();
     state.btwWorkbench = undefined;
 
@@ -227,6 +234,7 @@ export interface TUIState {
   queuePane: QueuePaneComponent;
   btwPanelContainer: Container;
   btwWorkbench?: BtwDomWorkbench;
+  btwWorkbenchDraft?: BtwWorkbenchDraft;
   surveyContainer: Container;
   editorContainer: Container;
   dockContainer: VStack | undefined;
@@ -330,6 +338,7 @@ export function createTUIState(options: KimiTUIOptions): TUIState {
     queuePane,
     btwPanelContainer,
     btwWorkbench: undefined,
+    btwWorkbenchDraft: undefined,
     surveyContainer,
     editorContainer,
     dockContainer: undefined,
@@ -386,10 +395,12 @@ export function setEditorSlot(
 }
 
 export function invalidateThemedContent(
-  state: Pick<TUIState, 'transcriptContainer' | 'editorContainer' | 'editorSlot'>,
+  state: Pick<TUIState, 'transcriptContainer' | 'editorContainer' | 'editorSlot'> &
+    Partial<Pick<TUIState, 'btwWorkbench'>>,
 ): void {
   state.transcriptContainer.invalidate();
   editorSlotComponent(state)?.invalidate();
+  state.btwWorkbench?.invalidateTheme();
 }
 
 export function editorSlotComponent(

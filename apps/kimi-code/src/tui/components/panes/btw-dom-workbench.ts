@@ -25,6 +25,7 @@ import {
 
 import { THINKING_PREVIEW_LINES } from '#/tui/constant/rendering';
 import { normalizeCapsLockedCtrl } from '#/tui/components/editor/custom-editor';
+import { currentTheme } from '#/tui/theme';
 import type { KimiMarkdownTheme } from '#/tui/theme/pi-tui-theme';
 import { POINTER_TEXT_ALPHA } from '#/tui/theme/theme';
 import { createMarkdownOptions } from '#/tui/utils/markdown-options';
@@ -84,6 +85,12 @@ interface TurnDomEntry {
 export interface BtwDomWorkbenchCallbacks {
   readonly onSubmitFollowUp: (prompt: string) => boolean;
   readonly onInterruptOrClose: () => void;
+}
+
+export interface BtwWorkbenchDraft {
+  readonly value: string;
+  readonly selectionStart: number;
+  readonly selectionEnd: number;
 }
 
 export function isBtwWideViewport(columns: number, rows: number): boolean {
@@ -290,6 +297,7 @@ export class BtwDomWorkbench {
   private lastAutoRightSize: number | undefined;
   private lastSyncedPanel: BtwPanelComponent | undefined;
   private lastSyncedRevision = -1;
+  private lastSyncedPalette = currentTheme.palette;
   private headerStatusKey = '';
   private narrowStatusKey = '';
   private disposed = false;
@@ -584,6 +592,25 @@ export class BtwDomWorkbench {
     this.callbacks = callbacks;
   }
 
+  snapshotDraft(): BtwWorkbenchDraft {
+    return {
+      value: this.textArea.value,
+      selectionStart: this.textArea.selectionStart,
+      selectionEnd: this.textArea.selectionEnd,
+    };
+  }
+
+  restoreDraft(draft: BtwWorkbenchDraft | undefined): void {
+    if (draft === undefined) return;
+    this.textArea.value = draft.value;
+    this.textArea.setSelectionRange(draft.selectionStart, draft.selectionEnd);
+  }
+
+  invalidateTheme(): void {
+    this.lastSyncedRevision = -1;
+    this.sync();
+  }
+
   mountMainStack(mainStack: Component): void {
     if (this.mainSlot?.component === mainStack) return;
     this.mainSlot?.remove();
@@ -855,11 +882,18 @@ export class BtwDomWorkbench {
 
   private syncTurns(panel: BtwPanelComponent): void {
     const revision = panel.getRevision();
-    if (this.lastSyncedPanel === panel && this.lastSyncedRevision === revision) {
+    const palette = currentTheme.palette;
+    const paletteChanged = this.lastSyncedPalette !== palette;
+    if (
+      this.lastSyncedPanel === panel &&
+      this.lastSyncedRevision === revision &&
+      !paletteChanged
+    ) {
       return;
     }
     this.lastSyncedPanel = panel;
     this.lastSyncedRevision = revision;
+    this.lastSyncedPalette = palette;
 
     const turns = panel.getTurns();
     const notices = panel.getTransientNotices();
@@ -878,7 +912,7 @@ export class BtwDomWorkbench {
     }
 
     for (let i = 0; i < turns.length; i++) {
-      this.syncSingleTurn(this.turnEntries[i]!, turns[i]!, markdownTheme);
+      this.syncSingleTurn(this.turnEntries[i]!, turns[i]!, markdownTheme, paletteChanged);
     }
 
     if (notices.length === 0) {
@@ -903,6 +937,7 @@ export class BtwDomWorkbench {
     entry: TurnDomEntry,
     turn: BtwTurnView,
     baseMarkdownTheme: ReturnType<BtwPanelComponent['getMarkdownTheme']>,
+    paletteChanged: boolean,
   ): void {
     const hasPrompt = turn.prompt.length > 0;
     entry.questionRow.hidden = !hasPrompt;
@@ -932,7 +967,7 @@ export class BtwDomWorkbench {
         entry.lastAnswer = answer;
         entry.lastTransient = transient;
       } else {
-        if (entry.lastTransient !== transient) {
+        if (entry.lastTransient !== transient || paletteChanged) {
           entry.markdown.setTheme(theme);
           entry.lastTransient = transient;
         }
