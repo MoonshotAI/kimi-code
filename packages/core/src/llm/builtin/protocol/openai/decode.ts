@@ -29,12 +29,9 @@ import {
 } from '#/llm/message';
 import type { DecodeSink, Decoder } from '#/llm/protocol/protocol';
 
-export type RawUsage = {
-  prompt_tokens?: number;
-  completion_tokens?: number;
-  cached_tokens?: number;
-  prompt_tokens_details?: { cached_tokens?: number } | null;
-};
+import type { OpenAIRawUsage } from './contract';
+
+export type RawUsage = OpenAIRawUsage;
 
 export type RawStreamToolCallDelta = {
   index?: number | string;
@@ -246,12 +243,20 @@ export function parseUsage(usage: RawUsage | null | undefined): Partial<TokenUsa
     return undefined;
   }
   const promptTokens = usage.prompt_tokens ?? 0;
-  const cached = usage.cached_tokens ?? usage.prompt_tokens_details?.cached_tokens;
+  const completionTokens = usage.completion_tokens ?? 0;
+  const inputCacheRead =
+    usage.cached_tokens ?? usage.prompt_tokens_details?.cached_tokens ?? usage.prompt_cache_hit_tokens;
+  const inputCacheCreation =
+    usage.prompt_tokens_details?.cache_write_tokens ?? usage.cache_creation_input_tokens ?? 0;
+  const cacheTokens = (inputCacheRead ?? 0) + inputCacheCreation;
+  const promptExcludesCache =
+    cacheTokens > promptTokens ||
+    (cacheTokens > 0 && usage.total_tokens === promptTokens + completionTokens + cacheTokens);
   return {
-    inputOther: promptTokens - (cached ?? 0),
-    output: usage.completion_tokens ?? 0,
-    inputCacheRead: cached,
-    inputCacheCreation: 0,
+    inputOther: promptExcludesCache ? promptTokens : promptTokens - cacheTokens,
+    output: completionTokens,
+    inputCacheRead,
+    inputCacheCreation,
     raw: usage as Record<string, unknown>,
   };
 }

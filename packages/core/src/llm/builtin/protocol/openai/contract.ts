@@ -26,8 +26,11 @@ export type OpenAIWireMessage =
 export type OpenAIRawUsage = {
   prompt_tokens?: number;
   completion_tokens?: number;
+  total_tokens?: number;
   cached_tokens?: number;
-  prompt_tokens_details?: { cached_tokens?: number } | null;
+  prompt_cache_hit_tokens?: number;
+  cache_creation_input_tokens?: number;
+  prompt_tokens_details?: { cached_tokens?: number; cache_write_tokens?: number } | null;
 };
 
 export type OpenAIRawStreamToolCallDelta = {
