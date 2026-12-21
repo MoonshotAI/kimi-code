@@ -1016,7 +1016,6 @@
     "apps/desktop/tests/main/shell/context-menu.test.ts": 3,
     "apps/desktop/tests/main/shell/external-link-failures.test.ts": 2,
     "apps/desktop/tests/main/shell/menu.test.ts": 1,
-    "apps/desktop/tests/main/window/main-window.test.ts": 2,
     "apps/desktop/tests/renderer/browser-address-bar.test.ts": 15,
     "apps/desktop/tests/renderer/browser-overlay-capability.test.ts": 2,
     "apps/desktop/tests/renderer/browser-tab-visibility.test.ts": 2,
