@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createApp, nextTick, type App } from 'vue';
+import { createApp, h, nextTick, type App } from 'vue';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { IconResolverKey } from '@moonshot-ai/app-ui';
 import type { GitStatusEntry, KimiWebApi } from '@moonshot-ai/app-core/api';
 import { initClientApi, resetClientApi } from '../../app-client/src/client/api';
 import { createFakeKimiWebApi } from '../../app-client/src/testing/fakeKimiWebApi';
@@ -138,6 +139,7 @@ function mountPanel(turnNumber: number | null = 4) {
   document.body.append(host);
   app = createApp(ChangesPanel, { sessionId: 's1', cwd: '/repo', root: '/repo', roots: ['/repo'], turnNumber });
   app.use(createKimiI18n({ locale: 'en' }));
+  app.provide(IconResolverKey, (name) => () => h('svg', { 'data-icon': name }));
   app.mount(host);
   return host;
 }
@@ -214,6 +216,48 @@ describe('ChangesPanel', () => {
     expect(el.querySelector('.chdr-scope')?.textContent).toContain('a41c9e2');
     expect(el.querySelector('.ccm-subj')?.textContent).toContain('count untracked files');
     expect(el.querySelector('.cfc')?.getAttribute('data-path')).toBe('src/committed.ts');
+  });
+
+  it('puts scope checkmarks on the left and keeps descriptions only for working-tree scopes', async () => {
+    const el = mountPanel();
+    await flush();
+    el.querySelector<HTMLButtonElement>('.chdr-scope')!.click();
+    await flush();
+    const rows = [...document.querySelectorAll<HTMLElement>('.csm .csm-row')];
+    expect(rows.map((row) => row.querySelector('.csm-label')?.textContent?.trim())).toEqual(['Last turn', 'Uncommitted', 'Staged', 'Unstaged', 'Commit…', 'Branch']);
+    expect(rows.map((row) => row.querySelector('.csm-desc') !== null)).toEqual([false, true, true, true, false, false]);
+    for (const row of rows) expect(row.firstElementChild?.classList.contains('csm-check-slot')).toBe(true);
+    const checked = rows.find((row) => row.getAttribute('aria-checked') === 'true')!;
+    expect(checked.querySelector('.csm-check-slot svg')).not.toBeNull();
+    expect(checked.lastElementChild?.classList.contains('csm-right')).toBe(true);
+
+    rows.find((row) => row.textContent?.includes('Commit…'))!.click();
+    await flush();
+    const commit = document.querySelector<HTMLElement>('.csm-list [role="option"]')!;
+    expect(commit.firstElementChild?.classList.contains('csm-check-slot')).toBe(true);
+    expect(commit.getAttribute('aria-selected')).toBe('false');
+    commit.click();
+    await flush();
+    el.querySelector<HTMLButtonElement>('.chdr-scope')!.click();
+    await flush();
+    [...document.querySelectorAll<HTMLElement>('.csm .csm-row')].find((row) => row.textContent?.includes('Commit…'))!.click();
+    await flush();
+    const picked = document.querySelector<HTMLElement>('.csm-list [role="option"]')!;
+    expect(picked.getAttribute('aria-selected')).toBe('true');
+    expect(picked.querySelector('.csm-check-slot svg')).not.toBeNull();
+    expect(picked.querySelectorAll('[data-icon="check"]')).toHaveLength(1);
+  });
+
+  it('describes the last turn as the agent’s work', async () => {
+    apiMock.getTurnFileChanges.mockResolvedValue([]);
+    const el = mountPanel();
+    await flush();
+    el.querySelector<HTMLButtonElement>('.chdr-scope')!.click();
+    await flush();
+    [...document.querySelectorAll<HTMLButtonElement>('.csm .csm-row')].find((row) => row.textContent?.includes('Last turn'))!.click();
+    await flush();
+    expect(el.textContent).toContain('The agent did not change any files in its last reply.');
+    expect(el.textContent).not.toContain('Kimi');
   });
 
   it('filters files in the jump box and toggles split layout', async () => {
@@ -509,7 +553,33 @@ describe('ChangesPanel', () => {
     el.querySelector<HTMLElement>('.cfc')!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
     await flush();
     expect(el.querySelector('.cp-tree-frame')).toBeNull();
+  });
 
+  it('focuses the tree overlay when it opens so Esc reaches it, and re-docks a hidden tree in Auto layout', async () => {
+    stubPanelWidth(585);
+    const narrow = mountPanel();
+    await flush();
+    narrow.querySelector<HTMLButtonElement>('.ctb-tree')!.click();
+    await flush();
+    expect(narrow.querySelector('.ctree')!.contains(document.activeElement)).toBe(true);
+    app!.unmount();
+    host!.remove();
+
+    changesStore().updatePrefs({ layout: 'auto', showTree: true });
+    stubPanelWidth(850);
+    const el = mountPanel();
+    await flush();
+    const treeButton = el.querySelector<HTMLButtonElement>('.ctb-tree')!;
+    expect(el.querySelector('.cp-tree-frame:not(.is-overlay)')).not.toBeNull();
+    treeButton.click();
+    await flush();
+    expect(el.querySelector('.cp-tree-frame')).toBeNull();
+    expect(el.querySelector('.cdl-srow')).not.toBeNull();
+    treeButton.click();
+    await flush();
+    expect(el.querySelector('.cp-tree-frame:not(.is-overlay)')).not.toBeNull();
+    expect(el.querySelector('.cdl-srow')).toBeNull();
+    expect(changesStore().prefs.showTree).toBe(true);
   });
 
   it('picks split or unified by width in Auto layout and switches to an explicit layout from the toolbar', async () => {

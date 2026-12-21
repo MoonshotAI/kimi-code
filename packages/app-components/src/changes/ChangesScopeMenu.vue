@@ -183,7 +183,7 @@ function formatBranchCount(): string {
 }
 
 const scopeRows = computed(() => [
-  { scope: 'turn' as const, label: t('diff.scopeTurn'), desc: t('diff.scopeTurnDesc'), count: formatCount(props.counts.turn), dividerAfter: true },
+  { scope: 'turn' as const, label: t('diff.scopeTurn'), desc: '', count: formatCount(props.counts.turn), dividerAfter: true },
   { scope: 'uncommitted' as const, label: t('diff.scopeUncommitted'), desc: t('diff.scopeUncommittedDesc'), count: formatCount(props.counts.uncommitted), dividerAfter: false },
   { scope: 'staged' as const, label: t('diff.scopeStaged'), desc: t('diff.scopeStagedDesc'), count: formatCount(props.counts.staged), dividerAfter: false },
   { scope: 'unstaged' as const, label: t('diff.scopeUnstaged'), desc: t('diff.scopeUnstagedDesc'), count: formatCount(props.counts.unstaged), dividerAfter: true },
@@ -195,36 +195,40 @@ const scopeRows = computed(() => [
     <template v-if="mode === 'scope' && subView === 'root'">
       <template v-for="row in scopeRows" :key="row.scope">
         <MenuItem
+          class="csm-row"
           role="menuitemradio"
           :aria-checked="scope === row.scope"
-          :description="row.desc"
           @click="emit('selectScope', row.scope)"
         >
-          {{ row.label }}
-          <span class="csm-right">{{ row.count }}</span>
           <span class="csm-check-slot"><Icon v-if="scope === row.scope" name="check" size="sm" /></span>
+          <span class="csm-body">
+            <span class="csm-label">{{ row.label }}</span>
+            <span v-if="row.desc" class="csm-desc">{{ row.desc }}</span>
+          </span>
+          <span class="csm-right">{{ row.count }}</span>
         </MenuItem>
         <MenuItem v-if="row.dividerAfter" separator />
       </template>
       <MenuItem
+        class="csm-row"
         role="menuitemradio"
         :aria-checked="scope === 'commit'"
-        :description="t('diff.showOneCommit')"
         has-popup="menu"
         @click="openCommits"
       >
-        {{ t('diff.scopeCommit') }}…
+        <span class="csm-check-slot"><Icon v-if="scope === 'commit'" name="check" size="sm" /></span>
+        <span class="csm-body"><span class="csm-label">{{ t('diff.scopeCommit') }}…</span></span>
         <span class="csm-right csm-chevron"><Icon name="chevron-right" size="sm" /></span>
       </MenuItem>
       <MenuItem
+        class="csm-row"
         role="menuitemradio"
         :aria-checked="scope === 'branch'"
-        :description="t('diff.scopeBranchDesc')"
         @click="emit('selectScope', 'branch')"
       >
-        {{ t('diff.scopeBranch') }}
-        <span class="csm-right">{{ formatBranchCount() }}</span>
         <span class="csm-check-slot"><Icon v-if="scope === 'branch'" name="check" size="sm" /></span>
+        <span class="csm-body"><span class="csm-label">{{ t('diff.scopeBranch') }}</span></span>
+        <span class="csm-right">{{ formatBranchCount() }}</span>
       </MenuItem>
     </template>
 
@@ -247,15 +251,21 @@ const scopeRows = computed(() => [
         <MenuItem
           v-for="(commit, index) in filteredCommits"
           :key="commit.sha"
+          class="csm-row"
           role="option"
-          :selected="scope === 'commit' && commitSha === commit.sha"
+          :aria-selected="scope === 'commit' && commitSha === commit.sha"
           :active="activeIndex === index"
-          :description="commit.subject"
           @mousemove="activeIndex = index"
           @click="emit('selectCommit', commit.sha)"
         >
-          <span class="csm-sha">{{ commit.shortSha }}</span>
-          <Badge v-if="commit.local" size="sm" variant="info">{{ t('diff.thisBranch') }}</Badge>
+          <span class="csm-check-slot"><Icon v-if="scope === 'commit' && commitSha === commit.sha" name="check" size="sm" /></span>
+          <span class="csm-body">
+            <span class="csm-commit">
+              <span class="csm-sha">{{ commit.shortSha }}</span>
+              <Badge v-if="commit.local" size="sm" variant="info">{{ t('diff.thisBranch') }}</Badge>
+            </span>
+            <span class="csm-desc" :title="commit.subject">{{ commit.subject }}</span>
+          </span>
         </MenuItem>
       </div>
     </template>
@@ -274,13 +284,15 @@ const scopeRows = computed(() => [
         <MenuItem
           v-for="(name, index) in baseOptions"
           :key="name"
+          class="csm-row"
           role="option"
-          :selected="baseRef === name"
+          :aria-selected="baseRef === name"
           :active="activeIndex === index"
           @mousemove="activeIndex = index"
           @click="emit('selectBase', name)"
         >
-          {{ name }}
+          <span class="csm-check-slot"><Icon v-if="baseRef === name" name="check" size="sm" /></span>
+          <span class="csm-label" :title="name">{{ name }}</span>
           <Badge v-if="name === defaultBranch" size="sm" variant="info">{{ t('diff.defaultBranch') }}</Badge>
         </MenuItem>
         <MenuItem
@@ -291,7 +303,7 @@ const scopeRows = computed(() => [
           @click="emit('selectBase', typedRef!)"
         >
           <Icon name="git-branch-cloud" size="sm" />
-          {{ t('diff.compareWith', { ref: typedRef }) }}
+          <span class="csm-label">{{ t('diff.compareWith', { ref: typedRef }) }}</span>
         </MenuItem>
       </div>
     </template>
@@ -305,10 +317,30 @@ const scopeRows = computed(() => [
   max-height: min(460px, calc(100vh - 16px));
   overflow: hidden;
 }
-.csm :deep(.ui-menu-item__label) {
+.csm-commit {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+.csm-row {
+  align-items: center;
+}
+.csm-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.csm-label,
+.csm-desc {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.csm-desc {
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
 }
 .csm-right {
   margin-left: auto;
