@@ -156,6 +156,11 @@ export interface ToolDecisionContext<TArgs = unknown, TContext = unknown, TPrepa
   defer(release: () => void): void;
 }
 
+export type ToolAbandonHandler = (reason: unknown) => {
+  readonly result: ToolReturn;
+  readonly appendOutput?: string;
+} | undefined;
+
 export interface ToolExecuteContext<
   TArgs = unknown,
   TContext = unknown,
@@ -164,6 +169,7 @@ export interface ToolExecuteContext<
 > extends ToolDecisionContext<TArgs, TContext, TPrepared>, ToolView<TFields, TPrepared> {
   detach(reason?: unknown, acknowledgement?: ToolAcknowledgement): ToolDetachAck | undefined;
   onDetach(acknowledge: (reason: unknown) => ToolAcknowledgement): void;
+  onAbandon?(handler: ToolAbandonHandler): void;
   write(text: string): number | undefined;
   useOutputFile(): ExternalToolOutput | undefined;
   flush(): Promise<void>;

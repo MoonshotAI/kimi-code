@@ -29,6 +29,8 @@ import type { TuiConfig } from '#/tui/config';
 import { resetKimiRegionCache } from '#/utils/region';
 
 const mocks = vi.hoisted(() => ({
+  checkNpmUpdateTarget: vi.fn(),
+  verifyNpmUpdate: vi.fn(),
   readUpdateCache: vi.fn(),
   readUpdateInstallState: vi.fn(),
   writeUpdateInstallState: vi.fn(),
@@ -47,6 +49,11 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('#/utils/process/resolve-command', () => ({
   resolveCommandPath: mocks.resolveCommandPath,
+}));
+
+vi.mock('../../../src/cli/update/npm-install', () => ({
+  checkNpmUpdateTarget: mocks.checkNpmUpdateTarget,
+  verifyNpmUpdate: mocks.verifyNpmUpdate,
 }));
 
 vi.mock('../../../src/cli/update/cache', () => ({
@@ -245,6 +252,11 @@ function captureLogger(): {
   };
 }
 
+function npmArgs(version: string): string[] {
+  const args = ['install', '-g', `@moonshot-ai/kimi-code@${version}`];
+  return process.platform === 'win32' ? args : [...args, '--ignore-scripts'];
+}
+
 function mockSpawnExit(code: number, signal: NodeJS.Signals | null = null): void {
   mocks.spawn.mockImplementation(() => {
     const child = Object.assign(new EventEmitter(), { unref: vi.fn() });
@@ -322,7 +334,7 @@ describe('runUpdatePreflight', () => {
     expect(detectInstallSource).toHaveBeenCalledTimes(1);
     expect(mocks.spawn).toHaveBeenCalledWith(
       process.platform === 'win32' ? '"npm.cmd"' : 'npm',
-      ['install', '-g', '@moonshot-ai/kimi-code@0.5.0'],
+      npmArgs('0.5.0'),
       {
         detached: true,
         stdio: 'ignore',
@@ -394,7 +406,7 @@ describe('runUpdatePreflight', () => {
     );
     expect(mocks.spawn).toHaveBeenCalledWith(
       process.platform === 'win32' ? '"npm.cmd"' : 'npm',
-      ['install', '-g', '@moonshot-ai/kimi-code@0.5.0'],
+      npmArgs('0.5.0'),
       { stdio: 'inherit', shell: process.platform === 'win32' ? true : undefined },
     );
     expect(stdout.join('')).toContain('Updated @moonshot-ai/kimi-code to 0.5.0');
@@ -420,7 +432,7 @@ describe('runUpdatePreflight', () => {
     );
     expect(mocks.spawn).toHaveBeenCalledWith(
       process.platform === 'win32' ? '"npm.cmd"' : 'npm',
-      ['install', '-g', '@moonshot-ai/kimi-code@0.7.0'],
+      npmArgs('0.7.0'),
       { stdio: 'inherit', shell: process.platform === 'win32' ? true : undefined },
     );
     expect(stdout.join('')).toContain('Updated @moonshot-ai/kimi-code to 0.7.0');
@@ -449,6 +461,58 @@ describe('runUpdatePreflight', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('stops a foreground update before npm can replace an unrelated command', async () => {
+    mocks.checkNpmUpdateTarget.mockRejectedValueOnce(new Error('conflict at /my/bin/kimi'));
+    mockSpawnExit(0);
+    await expect(installUpdate('npm-global', upgradePlan('latest', '0.5.0'), 'linux')).rejects.toMatchObject({
+      message: 'Could not verify the npm command before updating.',
+      hint: 'conflict at /my/bin/kimi',
+    });
+    expect(mocks.spawn).not.toHaveBeenCalled();
+    expect(mocks.verifyNpmUpdate).not.toHaveBeenCalled();
+  });
+
+  it.skipIf(process.platform === 'win32')('stops a background update before npm can replace an unrelated command', async () => {
+    mocks.readUpdateCache.mockResolvedValue(cacheWith('0.5.0'));
+    mocks.refreshUpdateCache.mockResolvedValue(cacheWith('0.5.0'));
+    mocks.detectInstallSource.mockResolvedValue('npm-global');
+    mocks.checkNpmUpdateTarget.mockRejectedValueOnce(new Error('conflicting command'));
+    mockSpawnExit(0);
+    const { options } = captureOutput();
+    await expect(runUpdatePreflight('0.4.0', options)).resolves.toBe('continue');
+    await flushBackgroundInstall();
+    expect(mocks.spawn).not.toHaveBeenCalled();
+    expect(writeUpdateInstallState).toHaveBeenLastCalledWith(expect.objectContaining({
+      active: null, lastSuccess: null, lastFailure: expect.objectContaining({ version: '0.5.0' }),
+    }));
+  });
+
+  it('only reports a successful npm update after verifying the installed command', async () => {
+    mockSpawnExit(0);
+    await installUpdate('npm-global', upgradePlan('latest', '0.5.0'), 'linux');
+    expect(mocks.verifyNpmUpdate).toHaveBeenCalledWith('0.5.0');
+    mocks.verifyNpmUpdate.mockImplementationOnce(() => { throw new Error('still shadowed'); });
+    await expect(installUpdate('npm-global', upgradePlan('latest', '0.6.0'), 'darwin')).rejects.toMatchObject({
+      message: 'npm finished but the new kimi command is not ready.',
+      hint: 'still shadowed',
+    });
+  });
+
+  it.skipIf(process.platform === 'win32')('does not record a shadowed background install as ready', async () => {
+    mocks.readUpdateCache.mockResolvedValue(cacheWith('0.5.0'));
+    mocks.refreshUpdateCache.mockResolvedValue(cacheWith('0.5.0'));
+    mocks.detectInstallSource.mockResolvedValue('npm-global');
+    mocks.verifyNpmUpdate.mockImplementationOnce(() => { throw new Error('still shadowed'); });
+    mockSpawnExit(0);
+    const { options } = captureOutput();
+    await expect(runUpdatePreflight('0.4.0', options)).resolves.toBe('continue');
+    await flushBackgroundInstall();
+    expect(mocks.verifyNpmUpdate).toHaveBeenCalledWith('0.5.0');
+    expect(writeUpdateInstallState).toHaveBeenLastCalledWith(expect.objectContaining({
+      lastSuccess: null, lastFailure: expect.objectContaining({ version: '0.5.0' }),
+    }));
   });
 
   it('pnpm-global: spawns pnpm add -g', async () => {
@@ -654,7 +718,7 @@ describe('runUpdatePreflight', () => {
     expect(mocks.resolveCommandPath).toHaveBeenCalledWith(process.platform === 'win32' ? 'npm.cmd' : 'npm');
     expect(mocks.spawn).toHaveBeenCalledWith(
       process.platform === 'win32' ? `"${resolvedCommand}"` : resolvedCommand,
-      ['install', '-g', '@moonshot-ai/kimi-code@0.5.0'],
+      npmArgs('0.5.0'),
       { stdio: 'inherit', shell: process.platform === 'win32' ? true : undefined },
     );
   });
@@ -710,7 +774,7 @@ describe('runUpdatePreflight', () => {
     expect(promptForInstallChoice).not.toHaveBeenCalled();
     expect(mocks.spawn).toHaveBeenCalledWith(
       process.platform === 'win32' ? '"npm.cmd"' : 'npm',
-      ['install', '-g', '@moonshot-ai/kimi-code@0.5.0'],
+      npmArgs('0.5.0'),
       {
         detached: true,
         stdio: 'ignore',
@@ -753,7 +817,7 @@ describe('runUpdatePreflight', () => {
       await expect(runUpdatePreflight('0.4.0', options)).resolves.toBe('continue');
       expect(mocks.spawn).toHaveBeenCalledWith(
         '"npm.cmd"',
-        ['install', '-g', '@moonshot-ai/kimi-code@0.5.0'],
+        npmArgs('0.5.0'),
         { detached: true, stdio: 'ignore', shell: true, windowsHide: true },
       );
     } finally {
@@ -868,7 +932,7 @@ describe('runUpdatePreflight', () => {
     expect(promptForInstallChoice).not.toHaveBeenCalled();
     expect(mocks.spawn).toHaveBeenCalledWith(
       process.platform === 'win32' ? '"npm.cmd"' : 'npm',
-      ['install', '-g', '@moonshot-ai/kimi-code@0.5.0'],
+      npmArgs('0.5.0'),
       {
         detached: true,
         stdio: 'ignore',
@@ -1128,7 +1192,7 @@ describe('runUpdatePreflight', () => {
 
       expect(mocks.spawn).toHaveBeenCalledWith(
         process.platform === 'win32' ? '"npm.cmd"' : 'npm',
-        ['install', '-g', '@moonshot-ai/kimi-code@0.5.0'],
+        npmArgs('0.5.0'),
         {
           detached: true,
           stdio: 'ignore',
@@ -1259,7 +1323,7 @@ describe('runUpdatePreflight', () => {
 
       expect(mocks.spawn).toHaveBeenCalledWith(
         process.platform === 'win32' ? '"npm.cmd"' : 'npm',
-        ['install', '-g', '@moonshot-ai/kimi-code@0.5.0'],
+        npmArgs('0.5.0'),
         {
           detached: true,
           stdio: 'ignore',
@@ -1351,7 +1415,7 @@ describe('runUpdatePreflight', () => {
 
       expect(mocks.spawn).toHaveBeenCalledWith(
         process.platform === 'win32' ? '"npm.cmd"' : 'npm',
-        ['install', '-g', `@moonshot-ai/kimi-code@${NEXT_CANARY}`],
+        npmArgs(NEXT_CANARY),
         {
           detached: true,
           stdio: 'ignore',
@@ -1559,7 +1623,7 @@ describe('runForcedUpgradePreflight', () => {
     }));
     expect(mocks.spawn).toHaveBeenCalledWith(
       process.platform === 'win32' ? '"npm.cmd"' : 'npm',
-      ['install', '-g', `@moonshot-ai/kimi-code@${target}`],
+      npmArgs(target),
       { stdio: 'inherit', shell: process.platform === 'win32' ? true : undefined },
     );
   });

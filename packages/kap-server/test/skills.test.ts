@@ -115,6 +115,18 @@ describe('server-v2 /api/v1 skills', () => {
     return main.accessor.get(IAgentLoopService).history();
   }
 
+  async function waitForSkillMessage(
+    id: string,
+    match: (message: ReturnType<typeof readMainMessages>[number]) => boolean = (message) =>
+      message.content.some((part) => part.text?.includes('User activated the skill')),
+  ) {
+    return vi.waitFor(() => {
+      const found = readMainMessages(id).find(match);
+      expect(found).toBeDefined();
+      return found!;
+    });
+  }
+
   async function registerWorkspace(
     root: string,
     additionalDirs?: readonly string[],
@@ -302,6 +314,7 @@ describe('server-v2 /api/v1 skills', () => {
       expect(activateSkillResultSchema.parse(body.data)).toEqual({
         activated: true,
         skill_name: 'update-config',
+        prompt_id: expect.any(String),
       });
     });
 
@@ -311,7 +324,7 @@ describe('server-v2 /api/v1 skills', () => {
       const metadata = { display_text: 'Example skill · Save button', kimi_code_composer: { version: 1, doc: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'client-only literal' }] }] }, attachments: [], attachmentOrder: [] } };
       const result = await postJson(`/api/v1/sessions/${id}/skills/update-config:activate`, { args: 'Example argument', attachments: [{ type: 'text', text: 'Captured page evidence' }, { type: 'text', text: 'Image association' }], metadata });
       expect(result.body.code).toBe(0);
-      const items = readMainMessages(id);
+      const items = await waitForSkillMessage(id).then(() => readMainMessages(id));
       const input = items.find((message) => message.role === 'user' && message.content.some((part) => part.text?.includes('User activated the skill')));
       const modelText = input?.content.map((part) => part.text ?? '').join('\n') ?? '';
       expect(modelText).toContain('Captured page evidence');
@@ -338,8 +351,10 @@ describe('server-v2 /api/v1 skills', () => {
         prompt_id: 'activation-1',
       });
       expect(activated.body.code).toBe(0);
-      const page = await getJson<{ turns: { items: { type: string; prompt_ids?: string[] }[] }[] }>(`/api/v1/sessions/${id}/agents/main/turns`);
-      expect(page.body.data.turns[0]?.items[0]).toMatchObject({ type: 'user_message', prompt_ids: ['activation-1'] });
+      await vi.waitFor(async () => {
+        const page = await getJson<{ turns: { items: { type: string; prompt_ids?: string[] }[] }[] }>(`/api/v1/sessions/${id}/agents/main/turns`);
+        expect(page.body.data.turns[0]?.items[0]).toMatchObject({ type: 'user_message', prompt_ids: ['activation-1'] });
+      });
 
       const duplicate = await postJson<null>(`/api/v1/sessions/${id}/skills/update-config:activate`, {
         prompt_id: 'activation-1',
@@ -358,7 +373,7 @@ describe('server-v2 /api/v1 skills', () => {
         ],
       });
       expect(result.body.code).toBe(0);
-      const items = readMainMessages(id);
+      const items = await waitForSkillMessage(id).then(() => readMainMessages(id));
       const input = items.find((message) => message.role === 'user' && message.content.some((part) => part.text?.includes('User activated the skill')));
       const text = input?.content.map((part) => part.text ?? '').join('\n') ?? '';
       expect(text).toContain('args="Example argument"');
@@ -478,15 +493,10 @@ describe('server-v2 /api/v1 skills', () => {
         },
       );
       expect(body.code).toBe(0);
-      expect(body.data).toEqual({ activated: true, skill_name: 'update-config' });
+      expect(body.data).toEqual({ activated: true, skill_name: 'update-config', prompt_id: expect.any(String) });
 
-      const userMsg = readMainMessages(id).find(
-        (m) =>
-          m.role === 'user' &&
-          m.content.some((part) => part.text?.includes('User activated the skill')),
-      );
-      expect(userMsg).toBeDefined();
-      expect(userMsg!.content[0]?.type).toBe('text');
+      const userMsg = await waitForSkillMessage(id);
+      expect(userMsg.content[0]?.type).toBe('text');
       expect(userMsg!.content[0]?.text).toContain('User activated the skill "update-config"');
       const notice = userMsg!.content[1];
       expect(notice?.type).toBe('text');
@@ -525,29 +535,26 @@ describe('server-v2 /api/v1 skills', () => {
         { attachments: [{ type: 'file', path: sourcePath }] },
       );
       expect(body.code).toBe(0);
-      expect(body.data).toEqual({ activated: true, skill_name: 'update-config' });
+      expect(body.data).toEqual({ activated: true, skill_name: 'update-config', prompt_id: expect.any(String) });
 
-      const userMsg = readMainMessages(id).find(
-        (m) =>
-          m.role === 'user' &&
-          m.content.some((part) => part.text?.includes('User activated the skill')),
-      );
-      expect(userMsg).toBeDefined();
-      const notice = userMsg!.content[1];
+      const userMsg = await waitForSkillMessage(id);
+      const notice = userMsg.content[1];
       expect(notice).toEqual({
         type: 'text',
         text: `Attached file "note.txt" (application/octet-stream, ${noteBytes.length} bytes): ${sourcePath} — open it with the Read tool`,
       });
 
-      const page = await getJson<{
-        turns: Array<{ items: Array<{ type: string; text?: string; attachments?: unknown[] }> }>;
-      }>(`/api/v1/sessions/${id}/agents/main/turns`);
-      const opener = page.body.data.turns[0]?.items[0];
-      expect(opener?.type).toBe('user_message');
-      expect(opener?.text).not.toContain(sourcePath);
-      expect(opener?.attachments).toEqual([
-        { kind: 'file', name: 'note.txt', media_type: 'application/octet-stream', size: noteBytes.length, ordinal: 1 },
-      ]);
+      await vi.waitFor(async () => {
+        const page = await getJson<{
+          turns: Array<{ items: Array<{ type: string; text?: string; attachments?: unknown[] }> }>;
+        }>(`/api/v1/sessions/${id}/agents/main/turns`);
+        const opener = page.body.data.turns[0]?.items[0];
+        expect(opener?.type).toBe('user_message');
+        expect(opener?.text).not.toContain(sourcePath);
+        expect(opener?.attachments).toEqual([
+          { kind: 'file', name: 'note.txt', media_type: 'application/octet-stream', size: noteBytes.length, ordinal: 1 },
+        ]);
+      });
     });
 
     it('rejects a relative attachment path on skill activation (40001)', async () => {

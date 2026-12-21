@@ -4,7 +4,7 @@ import type { ToolExecutionHandler } from '#/tool/types';
 import type { WaitOpts } from '#/utils/wait';
 import { createActorLoop } from './loop-actor';
 import type { LoopInput } from './contract/command';
-import type { LoopAck, LoopEmitted } from './contract/emitted';
+import type { ContextCheckpoint, LoopAck, LoopEmitted } from './contract/emitted';
 import type { LoopGate, LoopHold, LoopHoldKind, QuiesceAndCloseOptions } from './contract/hold';
 import type { LoopHooks } from './contract/hook';
 import type { RemindMessage } from './contract/inbox';
@@ -51,7 +51,11 @@ export interface Loop {
   readonly baseRequester: FullLoopLlmRequester | undefined;
   readonly requester: FullLoopLlmRequester;
   setRequester(requester: FullLoopLlmRequester | undefined): void;
-  setContext(messages: Message[], reason?: string): LoopAck<'context.settled' | 'context.rejected'> | undefined;
+  setContext(
+    messages: Message[],
+    reason?: string,
+    checkpoint?: ContextCheckpoint,
+  ): LoopAck<'context.settled' | 'context.rejected'> | undefined;
   setSystemPrompt(systemPrompt: string): LoopAck<'system_prompt.settled'> | undefined;
   seedProfile(profile: LoopProfile): void;
   /**

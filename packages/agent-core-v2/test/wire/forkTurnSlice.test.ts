@@ -32,6 +32,37 @@ describe('sliceMainRecordsAtTurn', () => {
     expect(slice.records).toContainEqual(record);
   });
 
+  it('derives a fork last prompt from a legacy user record without origin', () => {
+    const legacy: WireRecord = {
+      type: 'context.append_message',
+      message: { role: 'user', content: [{ type: 'text', text: 'legacy prompt without origin' }] },
+      time: 2,
+    };
+    const slice = sliceMainRecordsAtTurn(
+      [
+        { type: 'metadata', protocol_version: '1.5', created_at: 1 },
+        legacy,
+        { type: 'turn.ended', turnId: 0, reason: 'completed', time: 3 },
+        userTurnRecord('next', 4),
+      ],
+      'example-source',
+      0,
+    );
+    expect(slice.lastPrompt).toBe('legacy prompt without origin');
+    expect(slice.records).toContainEqual(legacy);
+  });
+
+  it('keeps the last turn outcome when a blocked turn without a prompt record follows it', () => {
+    const record: WireRecord = { type: 'context.append_message', message: { role: 'user', content: [{ type: 'text', text: 'hello' }], origin: { kind: 'user' } }, time: 2 };
+    const slice = sliceMainRecordsAtTurn([
+      { type: 'metadata', protocol_version: '1.5', created_at: 1 },
+      record,
+      { type: 'turn.ended', turnId: 0, reason: 'completed', time: 3 },
+      { type: 'turn.ended', turnId: 1, reason: 'blocked', promptIds: ['p2'], time: 4 },
+    ], 'example-source', 0);
+    expect(slice.lastTurnReason).toBe('completed');
+  });
+
   it('derives a fork last prompt from a user-slash skill record when display text is empty', () => {
     const appended: WireRecord = {
       type: 'context.append_message',

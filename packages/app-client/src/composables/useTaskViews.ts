@@ -3,7 +3,7 @@ import type { AppTask } from '@moonshot-ai/app-core/api';
 import { buildSwarmGroups, sessionTasksToAppTasks, swarmMembersByToolCall, type SwarmGroup, type SwarmMember } from '@moonshot-ai/app-core/client';
 import type { TaskItem, TaskState } from '@moonshot-ai/app-core/client/types';
 import { formatDuration as formatTaskDuration } from '@moonshot-ai/app-core/lib';
-import { t } from '../client/deps';
+import { t, clientLocale } from '../client/deps';
 import { useTaskClock } from '../client/useTaskClock';
 import { sessionRuntimeStore } from '../stores/sessionRuntime';
 import { sessionsStore } from '../stores/sessions';
@@ -86,11 +86,7 @@ function createTaskViews() {
     } else if (task.completedAt && task.startedAt) {
       durationMs = new Date(task.completedAt).getTime() - new Date(task.startedAt).getTime();
       timing = t('tasks.timingDone', {
-        time: formatTaskDuration(durationMs, {
-          h: t('status.timeUnitHour'),
-          m: t('status.timeUnitMinute'),
-          s: t('status.timeUnitSecond'),
-        }),
+        time: formatTaskDuration(durationMs, clientLocale()),
       });
     } else {
       timing = task.status;

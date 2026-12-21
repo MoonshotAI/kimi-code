@@ -247,7 +247,7 @@ describe('actor handler execution', () => {
       const appended: string[] = [];
       resetLoop.subscribe((event) => {
         if (event.type === 'tool.async_ended') asyncEvents.push(extractText(event.message));
-        if (event.type === 'message.appended' && event.source === 'notify') appended.push(extractText(event.message));
+        if (event.type === 'message.appended' && event.source === 'notify' && event.message !== undefined) appended.push(extractText(event.message));
       });
       const detachedReset = resetLoop.wait('tool.ended', { match: (event) => event.detached });
       expect((await resetLoop.runTurn(prompt())).type).toBe('done');
