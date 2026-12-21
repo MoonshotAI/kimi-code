@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { mkdir, realpath, rm } from 'node:fs/promises';
 import path from 'node:path';
 
+import { resolveProgramPath } from '#/environment/programPath';
 import { Error2, ErrorCodes } from '#/errors';
 
 import { validateGitRefInput } from './source';
@@ -556,9 +557,22 @@ function runGit(args: readonly string[], options: RunGitOptions = {}): Promise<s
   const env = buildNonInteractiveGitEnv(options.env);
   const timeout = options.timeoutMs ?? LS_REMOTE_TIMEOUT_MS;
 
+  let gitBin: string;
+  try {
+    gitBin = resolveProgramPath('git', { cwd: options.cwd, pathEnv: env['PATH'] });
+  } catch (error) {
+    return Promise.reject(
+      new Error2(
+        ErrorCodes.PLUGIN_LOAD_FAILED,
+        'Git executable was not found in PATH; install git to fetch Git-hosted plugins',
+        { cause: error },
+      ),
+    );
+  }
+
   return new Promise<string>((resolve, reject) => {
     execFile(
-      'git',
+      gitBin,
       ['-c', 'advice.detachedHead=false', ...args],
       {
         cwd: options.cwd,
