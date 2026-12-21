@@ -18,7 +18,7 @@
  */
 
 import { EventEmitter } from "events";
-import { decodePrintableKey, isKeyRelease, parseKey } from "./keys.ts";
+import { decodePrintableKey, isKeyRelease, LEGACY_SEQUENCES, parseKey } from "./keys.ts";
 
 const ESC = "\x1b";
 const DEFAULT_SEQUENCE_TIMEOUT_MS = 50;
@@ -31,6 +31,7 @@ const TERMINAL_REPLY_HEADER_PATTERN = /^\x1b(?:\](?:1[01];|4;\d{1,3};|7501;\?)|P
 
 export function isKeyPressOrPaste(data: string): boolean {
 	if (data.startsWith(BRACKETED_PASTE_START)) return data.endsWith(BRACKETED_PASTE_END);
+	if (LEGACY_SEQUENCES.has(data)) return true;
 	if (data !== ESC && isCompleteSequence(data) === "incomplete") return false;
 	if (data.length > 0 && !/\p{Cc}/u.test(data)) return true;
 	return !isKeyRelease(data) && (parseKey(data) !== undefined || decodePrintableKey(data) !== undefined);
