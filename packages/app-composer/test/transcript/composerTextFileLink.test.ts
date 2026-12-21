@@ -151,3 +151,29 @@ it('renders full long file names in sent mention and attachment pills', () => {
   app.unmount();
   host.remove();
 });
+
+it('renders full browser annotation label and comment in sent message pills', () => {
+  const label = '按钮：提交 2026 年第一季度客户端通用组件窄窗口布局边界适配与折行显示回归验证申请汇总';
+  const comment = '请把这个提交按钮的文案精简到一行以内，并补充窄窗口下的折行与省略规则说明';
+  const snapshot: ComposerDocumentSnapshot = {
+    version: 1,
+    doc: {
+      type: 'doc',
+      content: [{
+        type: 'paragraph',
+        content: [{ type: 'browser_reference', attrs: { refId: 'br_wrap', label } }],
+      }],
+    },
+    attachments: [],
+    attachmentOrder: [],
+    browserReferences: [{ id: 'br_wrap', captureId: 'cap_wrap', comment }],
+  };
+  const host = document.createElement('div');
+  document.body.append(host);
+  const app = createApp({ render: () => h(ComposerText, { text: '', snapshot }) });
+  app.mount(host);
+  expect(host.querySelector('.browser-reference-pill .quote-pill-name')?.textContent).toBe(label);
+  expect(host.querySelector('.browser-reference-pill .quote-pill-comment')?.textContent).toBe(comment);
+  app.unmount();
+  host.remove();
+});

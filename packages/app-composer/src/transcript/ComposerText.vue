@@ -14,7 +14,6 @@ import { iconSvg } from '../shared/icons';
 import type { BrowserReference } from '@moonshot-ai/app-core/browser-reference';
 import type { ComposerDocumentSnapshot } from '../model/snapshot';
 import { snapshotRenderBlocks } from './snapshotBlocks';
-import { truncateMentionName } from '../features/mention/pill';
 import { setBrowserReferenceTooltip } from '../features/browser-reference/tooltip';
 import { linkIconSvg } from '../features/link/pill';
 
@@ -241,7 +240,7 @@ function onCopy(event: ClipboardEvent): void {
     @click="openBrowserReference(segment.attrs.refId, $event)"
     @keydown.enter.prevent="openBrowserReference(segment.attrs.refId, $event)"
     @keydown.space.prevent="openBrowserReference(segment.attrs.refId, $event)"
-  ><span class="quote-pill-icon" aria-hidden="true" v-html="iconSvg('browser', 'sm')" /><span class="quote-pill-name">{{ truncateMentionName(segment.attrs.label) }}</span><span v-if="browserReferenceComment(segment.attrs.refId)" class="quote-pill-comment">{{ browserReferenceComment(segment.attrs.refId) }}</span></span><span
+  ><span class="quote-pill-icon" aria-hidden="true" v-html="iconSvg('browser', 'sm')" /><span class="quote-pill-name">{{ segment.attrs.label }}</span><span v-if="browserReferenceComment(segment.attrs.refId)" class="quote-pill-comment">{{ browserReferenceComment(segment.attrs.refId) }}</span></span><span
     v-else-if="segment.type === 'attachment'"
     :class="`attachment-pill attachment-${attachmentKindFor(segment.attrs)}`"
     :data-attachment-id="segment.attrs.attId"

@@ -1143,18 +1143,31 @@ html[data-color-scheme="dark"] {
   max-width: 100%;
 }
 .composer-text .mention-pill:not(.link-pill),
-.composer-text .attachment-pill {
+.composer-text .attachment-pill,
+.composer-text .browser-reference-pill {
   white-space: normal;
 }
+.composer-text .browser-reference-pill {
+  flex-wrap: wrap;
+}
 .composer-text .mention-pill:not(.link-pill) .mention-pill-name,
-.composer-text .attachment-pill .attachment-pill-name {
+.composer-text .attachment-pill .attachment-pill-name,
+.composer-text .browser-reference-pill .quote-pill-name,
+.composer-text .browser-reference-pill .quote-pill-comment {
   max-width: none;
   overflow: visible;
   text-overflow: clip;
   overflow-wrap: anywhere;
 }
+.composer-text .browser-reference-pill .quote-pill-name {
+  max-width: calc(100% - var(--p-ic-sm) - var(--space-05));
+}
+.composer-text .browser-reference-pill .quote-pill-comment {
+  max-width: 100%;
+}
 .composer-text .mention-pill:not(.link-pill) .mention-pill-icon,
-.composer-text .attachment-pill .attachment-pill-icon {
+.composer-text .attachment-pill .attachment-pill-icon,
+.composer-text .browser-reference-pill .quote-pill-icon {
   align-self: flex-start;
   margin-top: calc((1lh - var(--p-ic-sm)) / 2);
 }
