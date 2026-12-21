@@ -268,6 +268,29 @@ describe('EnvironmentRegistry', () => {
     lease.dispose();
   });
 
+  it('lists the pids of the processes it would force-kill and announces every change', async () => {
+    registry.register(fakeEnvironment('local', 'one'));
+    const lease = registry.acquire({ environmentId: 'local' });
+    const snapshots: (readonly number[])[] = [];
+    registry.onDidChangeTrackedProcesses(() => snapshots.push(registry.trackedProcessIds()));
+    let exitBash = (_code: number): void => {};
+    const bashExited = new Promise<number>((resolve) => {
+      exitBash = resolve;
+    });
+    const bash = lease.track({ pid: 4101, dispose: () => {}, forceKillSync: () => {}, wait: () => bashExited }, 'session-1');
+    const mcp = lease.track({ pid: 4102, dispose: () => {}, forceKillSync: () => {} }, 'session-1');
+    lease.track({ pid: 4103, dispose: () => {} });
+
+    bash.dispose();
+    exitBash(0);
+    await bashExited;
+    await Promise.resolve();
+    mcp.dispose();
+
+    expect(snapshots).toEqual([[4101], [4101, 4102], [4102], []]);
+    lease.dispose();
+  });
+
   it('keeps force-killing a disposed process until it has exited', async () => {
     registry.register(fakeEnvironment('local', 'one'));
     const lease = registry.acquire({ environmentId: 'local' });

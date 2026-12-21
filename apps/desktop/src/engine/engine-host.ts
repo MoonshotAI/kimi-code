@@ -41,6 +41,8 @@ export interface EngineHost {
   imageMaxEdgePx(): Promise<number>;
   sessionCount(): Promise<number>;
   wireTelemetry(options: EngineTelemetryOptions): Promise<EngineTelemetry | null>;
+  trackedProcessIds(): readonly number[];
+  onDidChangeTrackedProcesses(listener: () => void): IDisposable;
   killTrackedProcessesSync(): void;
   close(): Promise<void>;
 }
@@ -107,6 +109,8 @@ export async function createEngineHost(options: EngineHostOptions): Promise<Engi
     imageMaxEdgePx: () => Promise.resolve(server.core.accessor.get(IImageLimitsService).maxEdgePx()),
     sessionCount: () => countSessions(server.core),
     wireTelemetry: (telemetryOptions) => wireEngineTelemetry(server.core, log, telemetryOptions),
+    trackedProcessIds: () => environments.trackedProcessIds(),
+    onDidChangeTrackedProcesses: (listener) => environments.onDidChangeTrackedProcesses(listener),
     killTrackedProcessesSync,
     close: async () => {
       try {

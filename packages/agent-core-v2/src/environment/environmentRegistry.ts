@@ -12,9 +12,15 @@ export class EnvironmentError extends Error {
 }
 
 export interface EnvironmentResource {
+  readonly pid?: number;
   dispose(): void | Promise<void>;
   forceKillSync?(): void;
   wait?(): Promise<unknown>;
+}
+
+interface KillableProcess {
+  readonly kill: () => void;
+  readonly pid: number | undefined;
 }
 
 interface TrackedResource {
@@ -58,12 +64,14 @@ export interface EnvironmentRegistrationHandle {
 
 export class EnvironmentRegistry {
   private readonly entries = new Map<string, Entry>();
-  private readonly killable = new Map<TrackedResource, () => void>();
+  private readonly killable = new Map<TrackedResource, KillableProcess>();
   private readonly killOnExit = (): void => {
     this.killTrackedProcessesSync();
   };
   private readonly changeEmitter = new Emitter<EnvironmentRegistryChange>();
   readonly onDidChange: Event<EnvironmentRegistryChange> = this.changeEmitter.event;
+  private readonly trackedProcessesEmitter = new Emitter<void>();
+  readonly onDidChangeTrackedProcesses: Event<void> = this.trackedProcessesEmitter.event;
   private disposing = false;
 
   private list(): readonly Environment[] {
@@ -162,7 +170,7 @@ export class EnvironmentRegistry {
         };
         entry.resources.add(record);
         if (forceKillSync !== undefined) {
-          this.rememberKillable(record, forceKillSync);
+          this.rememberKillable(record, { kill: forceKillSync, pid: resource.pid });
           const release = (): void => {
             this.forgetKillable(record);
           };
@@ -194,21 +202,29 @@ export class EnvironmentRegistry {
   }
 
   killTrackedProcessesSync(): void {
-    for (const forceKillSync of this.killable.values()) {
+    for (const { kill } of this.killable.values()) {
       try {
-        forceKillSync();
+        kill();
       } catch {}
     }
   }
 
-  private rememberKillable(record: TrackedResource, forceKillSync: () => void): void {
+  trackedProcessIds(): readonly number[] {
+    return [...this.killable.values()].flatMap(({ pid }) => (pid === undefined ? [] : [pid]));
+  }
+
+  private rememberKillable(record: TrackedResource, killable: KillableProcess): void {
     if (this.killable.size === 0) process.on('exit', this.killOnExit);
-    this.killable.set(record, forceKillSync);
+    this.killable.set(record, killable);
+    if (killable.pid !== undefined) this.trackedProcessesEmitter.fire();
   }
 
   private forgetKillable(record: TrackedResource): void {
-    if (!this.killable.delete(record)) return;
+    const killable = this.killable.get(record);
+    if (killable === undefined) return;
+    this.killable.delete(record);
     if (this.killable.size === 0) process.off('exit', this.killOnExit);
+    if (killable.pid !== undefined) this.trackedProcessesEmitter.fire();
   }
 
   async dispose(): Promise<void> {
