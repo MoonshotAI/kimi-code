@@ -3,6 +3,9 @@ import { splitGraphemes, truncateGraphemes } from '../../model/graphemes';
 
 export type BrowserTargetNameKind = 'button' | 'input' | 'image' | 'link' | 'heading' | 'element' | 'region';
 
+const MAX_CAPTURE_NAME_GRAPHEMES = 200;
+const MAX_GENERIC_TEXT_GRAPHEMES = 64;
+
 export function browserTargetName(target: BrowserCaptureTarget): { kind: BrowserTargetNameKind; name?: string } {
   if (target.kind === 'region') return { kind: 'region' };
   const tag = target.tagName.toLowerCase();
@@ -19,10 +22,11 @@ export function browserTargetName(target: BrowserCaptureTarget): { kind: Browser
             ? 'input'
             : 'element';
   const accessibleName = target.accessibleName?.replace(/\s+/g, ' ').trim();
-  if (accessibleName) return { kind, name: truncateGraphemes(accessibleName, 32) };
+  if (accessibleName) return { kind, name: truncateGraphemes(accessibleName, MAX_CAPTURE_NAME_GRAPHEMES) };
   const visibleText = target.text?.trim();
-  if (visibleText && (kind !== 'element' || ['span', 'p', 'label'].includes(tag)) && !/[\r\n]/.test(visibleText) && splitGraphemes(visibleText).length <= 64) {
-    return { kind, name: truncateGraphemes(visibleText.replace(/\s+/g, ' '), 32) };
+  const maxTextGraphemes = kind === 'element' ? MAX_GENERIC_TEXT_GRAPHEMES : MAX_CAPTURE_NAME_GRAPHEMES;
+  if (visibleText && (kind !== 'element' || ['span', 'p', 'label'].includes(tag)) && !/[\r\n]/.test(visibleText) && splitGraphemes(visibleText).length <= maxTextGraphemes) {
+    return { kind, name: truncateGraphemes(visibleText.replace(/\s+/g, ' '), MAX_CAPTURE_NAME_GRAPHEMES) };
   }
   return { kind };
 }
