@@ -8,6 +8,7 @@ import { IPluginService } from '#/features/plugin/app/plugin';
 import { IProjectService } from '#/app/project/project';
 import { ErrorCodes, Error2 } from '#/errors';
 import { visibleBuiltinSkills } from '#/features/skill/catalog/builtin/builtin';
+import { classifyTextSample } from '#/_base/text/encoding';
 import {
   builtinProductSkillsEnabled,
   SKILLS_SECTION,
@@ -18,6 +19,7 @@ import {
   createSkillDisablePolicy,
   discoverSkillSources,
 } from '#/features/skill/catalog/projectSkills';
+import { skillCatalogKey } from '#/features/skill/catalog/registry';
 import { normalizeSkillConfigPath, SkillDisablePolicy } from '#/features/skill/catalog/skillDisablePolicy';
 import { ISkillDiscovery, type SkillDiscoveryResult } from '#/features/skill/catalog/skillDiscovery';
 import { realpathOrSelf } from '#/features/skill/catalog/skillRoots';
@@ -90,6 +92,7 @@ const SCOPE_ORDER: readonly SkillEntryScope[] = ['global', 'project'];
 const SKILL_FILE_IGNORE: readonly string[] = ['.git/', 'node_modules/', '__pycache__/', '.DS_Store'];
 const SKILL_FILE_MAX_ENTRIES = 1000;
 const SKILL_FILE_MAX_BYTES = 2 * 1024 * 1024;
+const SKILL_FILE_TEXT_SAMPLE_BYTES = 8_000;
 const SKILL_FILE_WALK_BUDGET_MS = 3_000;
 
 interface ScannedProject {
@@ -202,7 +205,7 @@ export class SkillManager implements ISkillManager {
     const winners = new Map<string, ClassifiedSkill>();
     for (const item of classified) {
       if (policy.isDisabled(item.skill)) continue;
-      const key = normalizeSkillName(item.skill.name);
+      const key = skillCatalogKey(item.skill);
       const current = winners.get(key);
       if (current === undefined || item.priority > current.priority) winners.set(key, item);
     }
@@ -210,7 +213,7 @@ export class SkillManager implements ISkillManager {
     return classified
       .filter((item) => includes(query.sources, item.source) && includes(query.scopes, item.scope))
       .map((item) => {
-        const winner = winners.get(normalizeSkillName(item.skill.name));
+        const winner = winners.get(skillCatalogKey(item.skill));
         const override = winner !== undefined && winner.priority > item.priority
           ? toOverride(toEntry(winner, policy, pluginNames))
           : undefined;
@@ -279,12 +282,14 @@ export class SkillManager implements ISkillManager {
     } catch {
       throw new Error2(ErrorCodes.SKILL_NOT_FOUND, `Skill file "${file}" cannot be read`);
     }
-    const isBinary = bytes.subarray(0, 8000).includes(0);
+    const classification = classifyTextSample(bytes.subarray(0, SKILL_FILE_TEXT_SAMPLE_BYTES));
+    const text = classification.isBinary || classification.encoding !== 'utf-8'
+      ? undefined
+      : decodeStrictUtf8(bytes);
+    const isBinary = text === undefined;
     return {
       path: file,
-      content: isBinary
-        ? Buffer.from(bytes).toString('base64')
-        : new TextDecoder('utf-8', { ignoreBOM: true }).decode(bytes),
+      content: text ?? Buffer.from(bytes).toString('base64'),
       encoding: isBinary ? 'base64' : 'utf-8',
       isBinary,
       size: bytes.byteLength,
@@ -514,6 +519,14 @@ function compareSkillFiles(a: SkillFileEntry, b: SkillFileEntry): number {
   }
   if (a.kind !== b.kind) return a.kind === 'directory' ? -1 : 1;
   return aName.localeCompare(bName);
+}
+
+function decodeStrictUtf8(bytes: Uint8Array): string | undefined {
+  try {
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+  } catch {
+    return undefined;
+  }
 }
 
 function toOverride(winner: SkillEntry): SkillOverride {
