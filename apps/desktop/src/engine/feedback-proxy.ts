@@ -1,4 +1,3 @@
-import { session } from 'electron';
 import { createPacProxyDispatcher } from '@moonshot-ai/agent-core-v2/_base/utils/proxy';
 
 const MAX_CACHED_PAC_DISPATCHERS = 16;
@@ -40,7 +39,7 @@ export function proxyChainFromPacResult(pac: string): readonly (string | undefin
 }
 
 export function createDesktopFeedbackProxyResolver(
-  resolveProxy: (url: string) => Promise<string> = (url) => session.defaultSession.resolveProxy(url),
+  resolveProxy: (url: string) => Promise<string>,
 ): (url: string) => Promise<ReturnType<typeof createPacProxyDispatcher>> {
   const dispatchers = new Map<string, ReturnType<typeof createPacProxyDispatcher>>();
   return async (url: string) => {
