@@ -613,6 +613,17 @@ export function screenOf(rows: readonly string[], viewport: readonly string[]): 
   const lines = rows.map((row) => row.trim());
   const startedSession = lines.findLast((line) => line.startsWith(NEW_SESSION_NOTICE));
   const frame = { text: rows.join('\n'), height: rows.length, viewport, startedSession };
+  if (
+    modalDialogRows(
+      viewport,
+      (line) =>
+        line.startsWith(MODEL_PICKER) ||
+        line.startsWith(SUBAGENT_MODEL_PICKER) ||
+        line.startsWith(SUBAGENT_POOL_PICKER),
+    ) !== undefined
+  ) {
+    return { ...frame, input: 'none', transcript: rows, status: [], panel: [] };
+  }
   const editor = lines.findLastIndex((line, index) => EDITOR_TOP.test(line) && lines[index + 1]?.startsWith(EDITOR_PROMPT) === true);
   const hint = lines.findLastIndex((line) => line.includes(APPROVAL_HINT));
   const rule = lines.findLastIndex((line, index) => index < hint && APPROVAL_RULE.test(line));
@@ -1283,9 +1294,11 @@ function modalModelPicker(
 export function modelPicker(screen: Screen, title = MODEL_PICKER): ModelPicker | undefined {
   const matchesTitle = (line: string): boolean =>
     line.startsWith(title) || (title === SUBAGENT_MODEL_PICKER && line.startsWith(SUBAGENT_POOL_PICKER));
+  const modal = modalModelPicker(screen, matchesTitle);
+  if (modal !== undefined) return modal;
   const region = pickerRegion(screen, matchesTitle);
   const rows = groupsOf(region ?? []).find((group) => group.some((line) => line.startsWith(PICKER_CURSOR)));
-  if (rows === undefined) return modalModelPicker(screen, matchesTitle);
+  if (rows === undefined) return undefined;
   const items = rows.map((line) => ({ cursor: line.startsWith(PICKER_CURSOR), match: MODEL_PICKER_ROW.exec(line) }));
   const names = items.flatMap(({ match }) => (match?.[1] === undefined ? [] : [match[1]]));
   if (names.length !== rows.length) return undefined;

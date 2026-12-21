@@ -447,7 +447,7 @@ describe('native span links and group rows on the DOM host', () => {
     await vt.flush();
 
     expect(DOM_ELEMENT in group).toBe(true);
-    const groupEl = (group as unknown as DomComponent)[DOM_ELEMENT]();
+    const groupEl = group[DOM_ELEMENT]();
     expect(countAnsiLeaves(groupEl)).toBe(0);
 
     const hovered = backgroundAt(vt, [CHROME_GUTTER, rowOf(vt, 'hovered swatch')]);
@@ -504,7 +504,7 @@ describe('native span links and group rows on the DOM host', () => {
     await vt.flush();
 
     expect(DOM_ELEMENT in group).toBe(true);
-    const groupEl = (group as unknown as DomComponent)[DOM_ELEMENT]();
+    const groupEl = group[DOM_ELEMENT]();
     expect(countAnsiLeaves(groupEl)).toBe(0);
     expect(rowOf(vt, 'Press Ctrl+B to run in background')).toBeGreaterThan(0);
 
@@ -568,7 +568,7 @@ describe('native span links and group rows on the DOM host', () => {
 
     for (const part of [header, shell, todos, cardOnly]) {
       expect(DOM_ELEMENT in part).toBe(true);
-      expect(countAnsiLeaves((part as unknown as DomComponent)[DOM_ELEMENT]())).toBe(0);
+      expect(countAnsiLeaves(part[DOM_ELEMENT]())).toBe(0);
       state.transcriptContainer.addChild(part);
     }
     screen.renderNow();
@@ -613,7 +613,7 @@ describe('native span links and group rows on the DOM host', () => {
     await vt.flush();
 
     expect(DOM_ELEMENT in run).toBe(true);
-    const runEl = (run as unknown as DomComponent)[DOM_ELEMENT]();
+    const runEl = run[DOM_ELEMENT]();
     expect(countAnsiLeaves(runEl)).toBe(0);
 
     const hovered = backgroundAt(vt, [CHROME_GUTTER, rowOf(vt, 'hovered swatch')]);
@@ -727,7 +727,7 @@ describe('native span links and group rows on the DOM host', () => {
     state.transcriptContainer.addChild(shortWrite);
     for (const card of cards) {
       expect(DOM_ELEMENT in card).toBe(true);
-      const el = (card as unknown as DomComponent)[DOM_ELEMENT]();
+      const el = card[DOM_ELEMENT]();
       expect(countAnsiLeaves(el)).toBe(0);
       card.setExpanded(true);
       expect(countAnsiLeaves(el)).toBe(0);
@@ -832,7 +832,7 @@ describe('native span links and group rows on the DOM host', () => {
 
     for (const card of [write, edit, ask, subagent]) {
       state.transcriptContainer.addChild(card);
-      expect(countAnsiLeaves((card as unknown as DomComponent)[DOM_ELEMENT]())).toBe(0);
+      expect(countAnsiLeaves(card[DOM_ELEMENT]())).toBe(0);
     }
     screen.renderNow();
     await vt.flush();
@@ -963,7 +963,7 @@ describe('native span links and group rows on the DOM host', () => {
     screen.renderNow();
     await vt.flush();
 
-    expect(countAnsiLeaves((tool as unknown as DomComponent)[DOM_ELEMENT]())).toBe(0);
+    expect(countAnsiLeaves(tool[DOM_ELEMENT]())).toBe(0);
 
     const progressRow = rowOf(vt, 'https://example.test/oauth-login');
     expect(progressRow).toBeGreaterThan(0);

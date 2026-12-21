@@ -45,7 +45,7 @@ const BACKSPACE = '\u007F';
 function makeModel(
   displayName: string,
   provider = 'managed:kimi-code',
-  extra: Partial<ModelAlias> = {},
+  extra: Partial<Omit<ModelAlias, 'provider' | 'model' | 'maxContextSize'>> = {},
 ): ModelAlias {
   return {
     provider,
@@ -54,7 +54,7 @@ function makeModel(
     displayName,
     capabilities: ['thinking'],
     ...extra,
-  } as unknown as ModelAlias;
+  };
 }
 
 function makeEffortModel(
@@ -769,8 +769,8 @@ describe('ModelPickerDialog on TuiDomScreen', () => {
     expect(legacyUis.length).toBeGreaterThan(0);
 
     for (const legacyUi of legacyUis) {
-      const mountEditorReplacement = vi.fn();
-      const legacyHost = {
+      const mountEditorReplacement = vi.fn<SlashCommandHost['mountEditorReplacement']>();
+      const legacyHost: SlashCommandHost = {
         ...domHost,
         state: {
           ...state,
@@ -778,7 +778,7 @@ describe('ModelPickerDialog on TuiDomScreen', () => {
           activeDialog: null,
         },
         mountEditorReplacement,
-      } as unknown as SlashCommandHost;
+      };
 
       await showModelPicker(legacyHost);
       expect(mountEditorReplacement).toHaveBeenCalledOnce();

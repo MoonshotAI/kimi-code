@@ -131,8 +131,19 @@ export abstract class WidthAwareDomBox implements Component, CloneableDomCompone
 
   abstract render(width: number): readonly string[];
 
+  private pruneDetachedDetailBoxes(dropAllUnmounted = false): void {
+    const keepUnmounted = !dropAllUnmounted && !this.detailBoxes.some((entry) => entry.box.parent !== null);
+    if (keepUnmounted) return;
+    for (let index = this.detailBoxes.length - 1; index >= 0; index -= 1) {
+      if (this.detailBoxes[index]!.box.parent === null) {
+        this.detailBoxes.splice(index, 1);
+      }
+    }
+  }
+
   invalidate(): void {
     this.onInvalidate();
+    this.pruneDetachedDetailBoxes();
     if (this.domElement !== undefined) {
       const width = this.domElement.getBoundingClientRect().width || this.cardLayoutWidth;
       this.renderedCardWidth = width;
@@ -161,6 +172,7 @@ export abstract class WidthAwareDomBox implements Component, CloneableDomCompone
   }
 
   setDetailLayoutWidth(width: number): void {
+    this.pruneDetachedDetailBoxes();
     const next = Math.max(1, width);
     if (next === this.detailLayoutWidth && this.detailBoxes.every((entry) => entry.width === next)) {
       return;
@@ -189,6 +201,7 @@ export abstract class WidthAwareDomBox implements Component, CloneableDomCompone
     const box = new Box();
     this.populateDomBox(box, targetWidth);
     if (width === undefined) {
+      this.pruneDetachedDetailBoxes(true);
       this.detailBoxes.push({ box, width: targetWidth });
     }
     return box;

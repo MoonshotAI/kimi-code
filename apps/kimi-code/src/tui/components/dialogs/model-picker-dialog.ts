@@ -182,15 +182,17 @@ function primaryForeground(host: TuiDomScreen): StyleColor {
 }
 
 function computeDialogWidth(cols: number): number {
-  if (cols >= 92) return Math.min(84, cols - 4);
-  if (cols >= 88) return 82;
-  return Math.max(44, Math.min(76, cols - 4));
+  const available = Math.max(20, cols - 4);
+  if (cols >= 92) return Math.min(84, available);
+  if (cols >= 88) return Math.min(82, available);
+  return Math.min(available, Math.max(44, Math.min(76, available)));
 }
 
 function computeDialogHeight(rows: number): number {
-  if (rows >= 30) return Math.min(27, rows - 2);
-  if (rows >= 28) return Math.min(26, rows - 2);
-  return Math.max(14, Math.min(22, rows - 2));
+  const available = Math.max(8, rows - 2);
+  if (rows >= 30) return Math.min(27, available);
+  if (rows >= 28) return Math.min(26, available);
+  return Math.min(available, Math.max(14, Math.min(22, available)));
 }
 
 function compactEffortLabel(effort: string): string {
@@ -324,6 +326,7 @@ class ProviderTabBar extends Box {
         return { tab, el, ctrl };
       });
       this.scroll.replaceChildren(...this.tabNodes.map((node) => node.el));
+      if (reveal) this.pendingReveal = true;
     }
 
     this.refreshStyles();
@@ -495,7 +498,10 @@ class ModelListView extends ScrollView {
       this.scrollTop = 0;
       this.lastObservedScrollTop = 0;
     }
-    if (options.reveal) this.revealSelected();
+    if (options.reveal) {
+      this.pendingReveal = true;
+      this.revealSelected();
+    }
   }
 
   updateInPlace(ctx: ListRenderContext, reveal: boolean): void {
@@ -555,13 +561,15 @@ class ModelListView extends ScrollView {
     const leftBlock = singleLine('', {
       flexGrow: 1,
       flexShrink: 1,
-      minWidth: 0,
+      minWidth: 18,
       userSelect: 'none',
     });
     leftBlock.append(markerSpan, nameSpan, currentSpan);
 
     const metaText = singleLine('', {
-      flexShrink: 0,
+      flexShrink: 1,
+      minWidth: 0,
+      maxWidth: 26,
       userSelect: 'none',
     });
     const rightGutter = singleLine('   ', {
