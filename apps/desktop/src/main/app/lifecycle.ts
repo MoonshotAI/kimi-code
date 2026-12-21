@@ -31,6 +31,7 @@ import { isCanaryVersion, isPreviewVersion, windowsAppId } from '../release/rele
 import { parseLaunchArgs } from '../shell/jump-list';
 import { handleDeepLink, extractDeepLink, registerDeepLinkScheme } from './deep-link';
 import { trackDesktopEvent } from '../diagnostics/track';
+import { reportStartupTiming } from '../diagnostics/startup-milestones';
 import { finalizeWindowLifecycle } from '../window/window-lifecycle';
 import { confirmUpdateRestart, shouldBlockQuit } from './quit-confirm';
 import { relaunchDesktop } from './relaunch';
@@ -276,10 +277,7 @@ export function main(): void {
     trackDesktopEvent('app_launched', {
       launch_intent: launch.newChat || launch.workspace !== undefined ? 'jump_list' : 'normal',
     });
-    trackDesktopEvent('startup_timing', {
-      phase: 'main_ready',
-      duration_ms: Math.round(process.uptime() * 1000),
-    });
+    reportStartupTiming('main_ready', Math.round(process.uptime() * 1000));
     app.on('child-process-gone', (_event, details) => {
       if (details.type !== 'GPU' || details.reason === 'clean-exit') return;
       const appUptimeMs = Math.round(process.uptime() * 1000);

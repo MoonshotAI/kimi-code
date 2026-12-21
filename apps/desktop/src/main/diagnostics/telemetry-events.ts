@@ -88,6 +88,7 @@ export interface AppLaunchedEvent {
 export interface StartupTimingEvent {
   phase: 'main_ready' | 'window_shown' | 'renderer_loaded' | 'renderer_ready' | 'ui_mounted' | 'ui_ready';
   duration_ms: number;
+  engine_process?: 'inline' | 'utility';
 }
 
 export interface RendererCrashedEvent {

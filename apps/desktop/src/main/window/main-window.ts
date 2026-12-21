@@ -34,6 +34,7 @@ import {
   type StartupStage,
 } from '../app/screens';
 import { trackDesktopEvent } from '../diagnostics/track';
+import { reportStartupTiming } from '../diagnostics/startup-milestones';
 import { setTerminalMenuFocus, getTerminalMenuFocus } from '../shell/terminal-menu-focus';
 import {
   getMainWindow,
@@ -101,10 +102,7 @@ const startupPhaseSent = new Set<'window_shown' | 'renderer_loaded' | 'renderer_
 function reportStartupPhase(phase: 'window_shown' | 'renderer_loaded' | 'renderer_ready'): void {
   if (startupPhaseSent.has(phase)) return;
   startupPhaseSent.add(phase);
-  trackDesktopEvent('startup_timing', {
-    phase,
-    duration_ms: Math.round(process.uptime() * 1000),
-  });
+  reportStartupTiming(phase, Math.round(process.uptime() * 1000));
 }
 
 function showQuietWindow(win: MainWindow): void {

@@ -588,7 +588,7 @@ describe('window lifecycle telemetry', () => {
 
     for (const call of mocks.trackDesktopEvent.mock.calls) {
       if (call[0] === 'startup_timing') {
-        expect((call[1] as { duration_ms: number }).duration_ms).toEqual(expect.any(Number));
+        expect(call[1]).toEqual({ phase: expect.any(String), duration_ms: expect.any(Number), engine_process: 'inline' });
       }
     }
   });
