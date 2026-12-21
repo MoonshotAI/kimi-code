@@ -28,6 +28,7 @@ const props = withDefaults(defineProps<{
   loaded?: boolean;
   error?: string | null;
   busy?: Record<string, boolean>;
+  projectId?: string | null;
   projectNameOf?: (projectId: string | undefined) => string | undefined;
   expansion?: SectionExpansion;
 }>(), {
@@ -36,6 +37,7 @@ const props = withDefaults(defineProps<{
   loaded: false,
   error: null,
   busy: undefined,
+  projectId: null,
   projectNameOf: undefined,
   expansion: undefined,
 });
@@ -52,6 +54,7 @@ const emit = defineEmits<{
 const { t } = useI18n();
 const {
   sections,
+  emptyCustomText,
   searching,
   displayName,
   transportLabel,
@@ -74,6 +77,7 @@ const {
   search: () => props.search,
   groups: () => props.groups,
   busy: () => props.busy,
+  projectId: () => props.projectId,
   projectNameOf: () => props.projectNameOf,
   authorization: useMcpAuthorization(),
   onEdit: (entry) => emit('edit', entry),
@@ -94,8 +98,7 @@ const {
     <SectionList
       :sections="sections"
       :row-key="mcpEntryKey"
-      :empty-custom-text="t('plugins.mcp.emptyCustom')"
-      :empty-custom-hint="t('plugins.mcp.emptyCustomHint')"
+      :empty-custom-text="emptyCustomText"
       :searching="searching"
       :search-query="search.trim()"
       :search-title="t('plugins.searchEmptyMcpTitle')"

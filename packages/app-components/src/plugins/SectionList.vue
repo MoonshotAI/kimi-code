@@ -18,7 +18,6 @@ const props = withDefaults(defineProps<{
   sections: readonly Section<T>[];
   rowKey: (row: T) => string;
   emptyCustomText?: string;
-  emptyCustomHint?: string;
   searching?: boolean;
   searchQuery?: string;
   searchTitle?: string;
@@ -28,7 +27,6 @@ const props = withDefaults(defineProps<{
   expansion?: SectionExpansion;
 }>(), {
   emptyCustomText: undefined,
-  emptyCustomHint: undefined,
   searching: false,
   searchQuery: '',
   searchTitle: undefined,
@@ -67,7 +65,6 @@ const hasVisibleRows = computed(() => visibleSections.value.some(({ section }) =
       <GroupHeader :title="section.title" />
       <div v-if="section.rows.length === 0" class="ext-inline-empty">
         <p class="ext-inline-empty__title">{{ emptyCustomText }}</p>
-        <p v-if="emptyCustomHint" class="ext-inline-empty__hint">{{ emptyCustomHint }}</p>
       </div>
       <div v-else class="ext-list">
         <template v-for="row in view.rows" :key="rowKey(row)">

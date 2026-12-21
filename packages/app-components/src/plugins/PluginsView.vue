@@ -506,6 +506,7 @@ function onPluginAdded(name: string): void {
             :loaded="mcp.loaded.value"
             :error="mcp.error.value"
             :busy="mcp.busy"
+            :project-id="mcpProjectId"
             :project-name-of="(id) => (id !== undefined ? projectNameById.get(id) : undefined)"
             :expansion="mcpExpansion"
             @edit="openEditMcp"

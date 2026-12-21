@@ -498,15 +498,22 @@ describe('PluginsView MCP tab', () => {
     expect(host.querySelector('.ext-load-error__copy')).not.toBeNull();
   });
 
-  it('shows a centered empty hint without an inline button when custom servers are empty', async () => {
+  it('shows scope-specific empty states for global and project custom servers', async () => {
     apiMock.listMcpEntries.mockResolvedValue([]);
     await mountView();
     await openMcpTab();
 
-    const empty = group('custom')?.querySelector('.ext-inline-empty');
-    expect(empty?.querySelector('.ext-inline-empty__title')?.textContent?.trim()).toBe('暂无自定义 MCP');
-    expect(empty?.querySelector('.ext-inline-empty__hint')?.textContent).toContain('添加 MCP');
-    expect(empty?.querySelector('button')).toBeNull();
+    const emptyTitle = () => group('custom')?.querySelector('.ext-inline-empty__title')?.textContent?.trim();
+    expect(emptyTitle()).toBe('没有自定义服务器，可点击右上角「＋添加 MCP」配置');
+
+    host.querySelector<HTMLButtonElement>('.ext-scope__trigger')!.click();
+    await settle();
+    [...document.body.querySelectorAll<HTMLElement>('.ext-scope__menu .ui-menu-item')][1]!.click();
+    await settle();
+    [...document.body.querySelectorAll<HTMLElement>('.ext-scope__submenu .ui-menu-item')][0]!.click();
+    await settle();
+
+    expect(emptyTitle()).toBe('没有项目服务器');
   });
 
   it('validates JSON on save, rejects type sse, and saves after a needs-auth test passes', async () => {

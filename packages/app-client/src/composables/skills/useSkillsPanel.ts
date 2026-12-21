@@ -41,6 +41,10 @@ export function useSkillsPanel(options: {
   const normalizedQuery = computed(() => options.search().trim().toLocaleLowerCase());
   const searching = computed(() => normalizedQuery.value !== '');
 
+  const emptyCustomText = computed(() =>
+    options.customTitle() === undefined ? t('plugins.skills.emptyCustom') : t('plugins.skills.emptyProject'),
+  );
+
   const sections = computed<SkillsPanelSection[]>(() => {
     const query = normalizedQuery.value;
     const groups = options.groups();
@@ -50,7 +54,7 @@ export function useSkillsPanel(options: {
         key: 'custom',
         title: options.customTitle() ?? t('settings.plugins.custom'),
         rows: groups.custom.filter(filterBy),
-        showEmpty: options.customTitle() === undefined,
+        showEmpty: true,
       },
       { key: 'managed', title: t('settings.plugins.managed'), rows: groups.managed.filter(filterBy) },
       { key: 'plugin', title: t('plugins.skills.fromPlugins'), rows: groups.plugin.filter(filterBy) },
@@ -103,6 +107,7 @@ export function useSkillsPanel(options: {
 
   return {
     sections,
+    emptyCustomText,
     searching,
     projectLabel,
     overriddenTooltip,

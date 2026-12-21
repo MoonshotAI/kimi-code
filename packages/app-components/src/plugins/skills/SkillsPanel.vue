@@ -49,6 +49,7 @@ const emit = defineEmits<{
 const { t } = useI18n();
 const {
   sections,
+  emptyCustomText,
   searching,
   projectLabel,
   overriddenTooltip,
@@ -77,7 +78,7 @@ const {
     <SectionList
       :sections="sections"
       :row-key="skillEntryKey"
-      :empty-custom-text="t('plugins.skills.emptyCustom')"
+      :empty-custom-text="emptyCustomText"
       :searching="searching"
       :search-query="search.trim()"
       :search-title="t('plugins.searchEmptySkillsTitle')"

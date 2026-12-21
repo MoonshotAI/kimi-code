@@ -39,6 +39,7 @@ export function useMcpPanel(options: {
   search: () => string;
   groups: () => McpPanelGroups;
   busy: () => Record<string, boolean> | undefined;
+  projectId: () => string | null;
   projectNameOf: () => ((projectId: string | undefined) => string | undefined) | undefined;
   authorization: ReturnType<typeof useMcpAuthorization>;
   onEdit: (entry: AppMcpEntry) => void;
@@ -51,6 +52,9 @@ export function useMcpPanel(options: {
 
   const normalizedQuery = computed(() => options.search().trim().toLocaleLowerCase());
   const searching = computed(() => normalizedQuery.value !== '');
+  const emptyCustomText = computed(() =>
+    options.projectId() === null ? t('plugins.mcp.emptyCustom') : t('plugins.mcp.emptyProject'),
+  );
 
   const sections = computed<McpPanelSection[]>(() => {
     const query = normalizedQuery.value;
@@ -193,6 +197,7 @@ export function useMcpPanel(options: {
 
   return {
     sections,
+    emptyCustomText,
     searching,
     displayName,
     transportLabel,

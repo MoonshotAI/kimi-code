@@ -328,6 +328,28 @@ describe('PluginsView skills tab', () => {
     expect(toggle()?.textContent?.trim()).toBe('展开更多（3）');
   });
 
+  it('shows scope-specific empty states for global and project custom skills', async () => {
+    apiMock.listSkillEntries.mockImplementation(async (query?: AppSkillEntriesQuery) =>
+      query?.sources?.includes('custom')
+        ? []
+        : [skill({ name: 'write-goal', description: 'Builtin', source: 'builtin', toggleable: false })],
+    );
+    await mountView();
+    await openSkillsTab();
+
+    expect(group('custom')?.querySelector('.ext-inline-empty__title')?.textContent).toBe('没有自定义技能');
+
+    host.querySelector<HTMLButtonElement>('.ext-scope__trigger')!.click();
+    await settle();
+    [...document.body.querySelectorAll<HTMLElement>('.ext-scope__menu .ui-menu-item')][1]!.click();
+    await settle();
+    [...document.body.querySelectorAll<HTMLElement>('.ext-scope__submenu .ui-menu-item')][0]!.click();
+    await settle();
+
+    expect(group('custom')?.querySelector('.ext-group-title')?.textContent).toBe('KC 项目 1');
+    expect(group('custom')?.querySelector('.ext-inline-empty__title')?.textContent).toBe('没有项目技能');
+  });
+
   it('switches between global and one local project while keeping plugin and builtin groups', async () => {
     await mountView();
     await openSkillsTab();
