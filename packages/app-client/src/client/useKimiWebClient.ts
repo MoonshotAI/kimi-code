@@ -1,5 +1,5 @@
 
-import { computed, h, ref, watch, watchEffect, type Component } from 'vue';
+import { computed, h, watch, watchEffect, type Component } from 'vue';
 import { formatDuration as formatTaskDuration } from '@moonshot-ai/app-core/lib';
 import { getClientApi } from './api';
 import { t, clientLocale } from './deps';
@@ -11,7 +11,6 @@ import type { ToastOptions } from '@moonshot-ai/app-ui';
 import { getDraftPromotion } from './draftPromotion';
 import {
   isBusinessMembershipRevokedCode,
-  isDaemonApiError,
   MANAGED_KIMI_CODE_PROVIDER_ID,
   type AppSessionWorktree,
   type AppWorkspace,
@@ -74,7 +73,6 @@ import { useAppearance, useSidebarTabs } from '@moonshot-ai/app-core/composables
 import { shouldNotifyCompletion } from '../composables/useNotification';
 import { notificationsStore } from '../stores/notifications';
 import { promptAttachmentToTurnAttachment, queuedContentAttachment } from './attachmentsToContent';
-import { useModelProviderState } from './useModelProviderState';
 import { useSideChat } from './useSideChat';
 import { useTaskClock } from './useTaskClock';
 import { useTaskOutputStream } from './useTaskOutputStream';
@@ -84,6 +82,8 @@ import { useMainConversation } from '../composables/useMainConversation';
 import { useOptimisticPrompts } from '../composables/useOptimisticPrompts';
 import { useMainTranscript } from '../composables/useMainTranscript';
 import { useSessionActivity } from '../composables/useSessionActivity';
+import { useChatGate, useModelProvider } from '../composables/useModelProvider';
+import { useConversationStatus } from '../composables/useConversationStatus';
 import { useDebugContextOverlay } from '../composables/useDebugContextOverlay';
 import { createWorkspaceBoot } from './boot';
 import { createSessionRoute } from './sessionRoute';
@@ -136,7 +136,6 @@ import { hostsStore, setHostsHooks } from '../stores/hosts';
 import { tasksStore } from '../stores/tasks';
 import { agentStatesStore } from '../stores/agentStates';
 import { authStore, setAuthHooks } from '../stores/auth';
-import { computeGateVerdict, mapDaemonAuthError, AUTH_MODEL_NOT_RESOLVED_CODE, type ChatGateInput, type ChatGateVerdict } from '../lib/chatGate';
 import { permissionsStore } from '../stores/permissions';
 import { promptStore } from '../stores/prompt';
 import {
@@ -192,7 +191,6 @@ import type {
   ActivationBadges,
   ApprovalBlock,
   ConnectionState,
-  ConversationStatus,
   PermissionMode,
   QueuedPromptView,
   Session,
@@ -224,7 +222,6 @@ const { setSessions, updateSession, upsertSessionSorted, appendSession, removeSe
 const { setActiveSessionId, scheduleSessionRowRefresh } = useSessionMutations();
 const {
   markSessionStatusSettled,
-  whenSessionStatusSettled,
   applyMainAgentState,
   applyMainAgentUsage,
   observeNewSessionAgentState,
@@ -275,6 +272,14 @@ const {
   activity,
   observeSessionBusyWindow,
 } = useSessionActivity();
+const {
+  chatGateVerdict,
+  ensureChatReady,
+  ensureSideChatReady,
+  sendFailureVerdict,
+  dismissSendFailureVerdict,
+  mapSendAuthFailure,
+} = useChatGate();
 
 const { listenToPageEvents } = usePageEvents();
 const { onboarded, setOnboarded, followOnboarding } = useOnboarding();
@@ -1575,65 +1580,8 @@ const pendingApprovals = computed<
   }));
 });
 
-const modelProvider = useModelProviderState({
-  api: getClientApi,
-  pushOperationFailure,
-  persistSessionProfile,
-  whenSessionProfileSettled,
-  savePlanModeToStorage: () => modeStore().savePlanModeToStorage(),
-  saveTowerModeToStorage: () => modeStore().saveTowerModeToStorage(),
-  activity,
-  updateSession,
-  loadConfig: () => configStore().loadConfig(),
-  checkAuth: () => authStore().checkAuth(),
-  mapSendAuthFailure,
-});
-
-const gitInfo = computed<{ branch: string; ahead: number; behind: number } | null>(() => {
-  const sid = sessionsStore().activeSessionId;
-  if (!sid) return null;
-  const gs = filesStore().gitStatusBySession[sid];
-  if (!gs) return null;
-  return { branch: gs.branch, ahead: gs.ahead, behind: gs.behind };
-});
-
-const changes = computed<{ path: string; status: string }[]>(() => {
-  const sid = sessionsStore().activeSessionId;
-  if (!sid) return [];
-  const gs = filesStore().gitStatusBySession[sid];
-  if (!gs) return [];
-  return Object.entries(gs.entries)
-    .map(([path, status]) => ({ path, status }))
-    .sort((a, b) => a.path.localeCompare(b.path));
-});
-
-const status = computed<ConversationStatus>(() => {
-  const activeSession = sessionsStore().sessions.find((s) => s.id === sessionsStore().activeSessionId);
-  const branch =
-    gitInfo.value?.branch ??
-    (activeSession ? activeSession.cwd.split('/').pop() ?? activeSession.cwd : 'main');
-  const unavailable = activeSession !== undefined && sessionRuntimeStore().unavailableModelBySession?.[activeSession.id] !== undefined;
-  const rawModel = unavailable ? '—' : modelsStore().resolveSendModel(activeSession?.model, { includeDraft: activeSession === undefined }) ?? '—';
-
-  const matched =
-    modelProvider.models.value.find((m) => m.id === rawModel) ??
-    modelProvider.models.value.find((m) => m.model === rawModel);
-  const displayModel =
-    matched?.displayName ||
-    matched?.model ||
-    (rawModel.includes('/') ? rawModel.split('/').pop()! : rawModel);
-
-  return {
-    model: displayModel,
-    modelId: matched?.id ?? rawModel,
-    ctxUsed: activeSession?.usage.contextTokens ?? 0,
-    ctxMax: activeSession?.usage.contextLimit ?? 0,
-    permission: permissionsStore().forActive(),
-    branch,
-    cwd: activeSession?.cwd ?? '',
-    isGitRepo: gitInfo.value !== null,
-  };
-});
+const modelProvider = useModelProvider();
+const { gitInfo, changes, status } = useConversationStatus();
 
 const presetCatalogProviders = computed<AppCatalogProvider[]>(() => modelsStore().catalogProviders);
 const presetCatalogState = computed(() => modelsStore().catalogState);
@@ -1648,52 +1596,6 @@ const recentWorkspaceKeys = computed<readonly string[]>(() => authStore().recent
 const switchingWorkspaceKey = computed<string | null>(() => authStore().switchingWorkspaceKey);
 const businessMembershipRevokedOpen = computed<boolean>(() => authStore().businessMembershipRevokedOpen);
 const config = computed<AppConfig | null>(() => configStore().config);
-
-function resolveGateChatModel(
-  sessionModel: string | null | undefined,
-  opts?: { includeDraft?: boolean },
-): { chatModel: string | null; chatModelManaged: boolean } {
-  const store = modelsStore();
-  const chatModel = store.resolveSendModel(sessionModel, opts);
-  const entry =
-    chatModel === null
-      ? undefined
-      : store.activeModels.find((m) => m.id === chatModel || m.model === chatModel);
-  return { chatModel, chatModelManaged: entry?.provider === MANAGED_KIMI_CODE_PROVIDER_ID };
-}
-
-function gateVerdictInput(): ChatGateInput {
-  const activeSession = sessionsStore().activeSessionId
-    ? sessionsStore().sessions.find((s) => s.id === sessionsStore().activeSessionId)
-    : undefined;
-  return {
-    ...resolveGateChatModel(
-      activeSession !== undefined && sessionRuntimeStore().unavailableModelBySession?.[activeSession.id] !== undefined ? null : activeSession?.model,
-      { includeDraft: activeSession === undefined },
-    ),
-    modelsReady: modelsStore().modelsReady,
-    hasModels: modelsStore().hasModels,
-    signedIn: authStore().signedIn,
-    isFree: authStore().isFree,
-  };
-}
-
-function activeSessionModelUnknown(): boolean {
-  const sid = sessionsStore().activeSessionId;
-  if (sid === null || sid === undefined) return false;
-  const row = sessionsStore().sessions.find((s) => s.id === sid);
-  if (row === undefined || row.model !== '') return false;
-  return sessionRuntimeStore().sessionStatusSettledBySession[sid] !== true;
-}
-
-const chatGateVerdict = computed<ChatGateVerdict>(() => {
-  if (chatHostId() !== undefined) return 'ok';
-  const verdict = computeGateVerdict(gateVerdictInput());
-  if (verdict === 'pick-model' && activeSessionModelUnknown()) return 'ok';
-  return verdict;
-});
-
-export type EnsureChatReadyResult = ChatGateVerdict | 'server-auth-required';
 
 const MODEL_SWITCH_COMPACT_TIMEOUT_MS = 10 * 60 * 1000;
 
@@ -1920,118 +1822,6 @@ async function setThinking(level: ThinkingLevel): Promise<boolean> {
   if (action !== 'continue' || isStale()) return false;
   modelProvider.setThinking(level);
   return true;
-}
-
-let ensureChatReadyFlight: { sid: string | undefined; promise: Promise<EnsureChatReadyResult> } | null = null;
-function ensureChatReady(): Promise<EnsureChatReadyResult> {
-  const sid = sessionsStore().activeSessionId;
-  if (ensureChatReadyFlight !== null && ensureChatReadyFlight.sid === sid) {
-    return ensureChatReadyFlight.promise;
-  }
-  const promise = runEnsureChatReady();
-  ensureChatReadyFlight = { sid, promise };
-  return promise.finally(() => {
-    if (ensureChatReadyFlight?.promise === promise) ensureChatReadyFlight = null;
-  });
-}
-
-async function runEnsureChatReady(): Promise<EnsureChatReadyResult> {
-  if (chatHostId() !== undefined) return 'ok';
-  const pendingSid = sessionsStore().activeSessionId;
-  const waitedForWorkspaceSwitch =
-    authStore().switchingWorkspaceKey !== null && (await authStore().waitForWorkspaceSwitch());
-  if (pendingSid !== null && pendingSid !== undefined) {
-    const row = sessionsStore().sessions.find((s) => s.id === pendingSid);
-    if (row !== undefined && row.model === '') await whenSessionStatusSettled(pendingSid);
-  }
-  const early = gateVerdictInput();
-  if (!waitedForWorkspaceSwitch && early.chatModel !== null) {
-    if (early.chatModelManaged && early.signedIn && authStore().managedMembership !== 'member') {
-      await authStore().probeMembership();
-    }
-    const earlyVerdict = computeGateVerdict(gateVerdictInput());
-    if (earlyVerdict === 'ok' || earlyVerdict === 'upgrade') return earlyVerdict;
-  }
-  const [authResult, catalogOk, configOutcome] = await Promise.all([
-    authStore().checkAuth(),
-    modelProvider.loadModels(),
-    configStore().loadConfig(),
-  ]);
-  if (authResult === 'retry' || catalogOk === false || configOutcome === 'failed') return 'ok';
-  if (authResult === 'server-auth-required') return 'server-auth-required';
-  let verdict = computeGateVerdict(gateVerdictInput());
-  if (verdict !== 'upgrade' && verdict !== 'configure-model') return verdict;
-  await authStore().probeMembership();
-  verdict = computeGateVerdict(gateVerdictInput());
-  if (verdict !== 'configure-model') return verdict;
-  const refreshed = await modelProvider.refreshOAuthProviderModels();
-  if (!refreshed.ok) return 'configure-model';
-  return computeGateVerdict(gateVerdictInput());
-}
-
-async function ensureSideChatReady(sid: string): Promise<EnsureChatReadyResult> {
-  if (chatHostId(sid) !== undefined) return 'ok';
-  if (authStore().switchingWorkspaceKey !== null) {
-    await authStore().waitForWorkspaceSwitch();
-  }
-  let verdict: EnsureChatReadyResult;
-  if (sid === sessionsStore().activeSessionId) {
-    verdict = await ensureChatReady();
-  } else {
-    const [authResult, catalogOk, configOutcome] = await Promise.all([
-      authStore().checkAuth(),
-      modelProvider.loadModels(),
-      configStore().loadConfig(),
-    ]);
-    if (authResult === 'retry' || catalogOk === false || configOutcome === 'failed') return 'ok';
-    if (authResult === 'server-auth-required') return 'server-auth-required';
-    const input = gateVerdictInput();
-    Object.assign(
-      input,
-      resolveGateChatModel(sessionsStore().sessions.find((s) => s.id === sid)?.model),
-    );
-    verdict = computeGateVerdict(input);
-  }
-  if (verdict !== 'ok' && verdict !== 'server-auth-required') {
-    sendFailureMapGeneration += 1;
-    sendFailureVerdict.value = { verdict, sessionId: sid };
-  }
-  return verdict;
-}
-
-const sendFailureVerdict = ref<{ verdict: ChatGateVerdict; sessionId?: string } | null>(null);
-let sendFailureMapGeneration = 0;
-function dismissSendFailureVerdict(): void {
-  sendFailureVerdict.value = null;
-}
-
-async function mapSendAuthFailure(err: unknown, sid?: string): Promise<ChatGateVerdict | null> {
-  if (chatHostId(sid) !== undefined) return null;
-  const initial = mapDaemonAuthError(err, { hasModels: modelsStore().hasModels });
-  if (initial === null) return null;
-  const generation = ++sendFailureMapGeneration;
-  let verdict = initial;
-  if (isDaemonApiError(err) && err.code === AUTH_MODEL_NOT_RESOLVED_CODE) {
-    const catalogOk = await modelProvider.loadModels();
-    const configOk = (await configStore().loadConfig()) !== 'failed';
-    const authResult = await authStore().checkAuth();
-    if (catalogOk && !modelsStore().hasModels) {
-      verdict = 'configure-model';
-    } else if (catalogOk && configOk && authResult === 'proceed') {
-      const input = gateVerdictInput();
-      if (sid !== undefined && sid !== sessionsStore().activeSessionId) {
-        Object.assign(
-          input,
-          resolveGateChatModel(sessionsStore().sessions.find((s) => s.id === sid)?.model),
-        );
-      }
-      verdict = computeGateVerdict(input);
-    }
-  }
-  if (generation === sendFailureMapGeneration) {
-    sendFailureVerdict.value = sid === undefined ? { verdict } : { verdict, sessionId: sid };
-  }
-  return verdict;
 }
 
 const {
