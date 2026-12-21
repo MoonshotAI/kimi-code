@@ -6,6 +6,14 @@ outline: 2
 
 This page documents the changes in each Kimi Code CLI release.
 
+## 2.10.2 (2026-12-21)
+
+### Bug Fixes
+
+- Fix truncated replies and repeated empty-response retries near the model context window limit.
+- Web: Fix new conversations briefly flashing back to the creating screen when MCP servers start slowly.
+- Fix several known issues and make various refinements. See the [changelog on GitHub](https://github.com/MoonshotAI/kimi-code/blob/main/apps/kimi-code/CHANGELOG.md) for more technical entries.
+
 ## 2.10.1 (2026-12-15)
 
 ### Polish
