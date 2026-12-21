@@ -170,7 +170,7 @@ describe('ThinkingBlock summary title', () => {
     cleanup();
   });
 
-  it('shows the streaming label while running and a one-line summary once settled', async () => {
+  it('shows an icon with the streaming label while running and drops the icon for the settled summary row', async () => {
     const projector = createConversationProjector();
     const live = thinkingBlockOf(
       [liveTurn([reasoning('r0', '**Checking fork icons**\nLet me search the codebase first.', 'running')])],
@@ -183,6 +183,8 @@ describe('ThinkingBlock summary title', () => {
     }), { locale: 'zh' });
 
     expect(host.querySelector('.think-title')?.textContent).toBe('思考中…');
+    expect(host.querySelector('.think-ic')).not.toBeNull();
+    expect(host.querySelector('.think')?.classList.contains('no-icon')).toBe(false);
 
     state.value = thinkingBlockOf(
       [
@@ -196,6 +198,20 @@ describe('ThinkingBlock summary title', () => {
     );
     await Promise.resolve();
     expect(host.querySelector('.think-title')?.textContent).toBe('Checking fork icons');
+    expect(host.querySelector('.think-ic')).toBeNull();
+    expect(host.querySelector('.think')?.classList.contains('no-icon')).toBe(true);
+  });
+
+  it('keeps the leading icon when nested inside a tool run', () => {
+    const { host } = render(ThinkingBlock, () => ({
+      text: '**Checking fork icons**\nLet me search the codebase first.',
+      streaming: false,
+      nested: true,
+    }), { locale: 'zh' });
+
+    expect(host.querySelector('.think-title')?.textContent).toBe('Checking fork icons');
+    expect(host.querySelector('.think-ic')).not.toBeNull();
+    expect(host.querySelector('.think')?.classList.contains('no-icon')).toBe(false);
   });
 
   it('drops whitespace-only reasoning items', () => {

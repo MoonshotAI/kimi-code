@@ -17,12 +17,14 @@ const props = withDefaults(
     startedAt?: string;
     durationMs?: number;
     instantReveal?: boolean;
+    nested?: boolean;
   }>(),
-  { mobile: false, streaming: false, startedAt: undefined, durationMs: undefined, instantReveal: false },
+  { mobile: false, streaming: false, startedAt: undefined, durationMs: undefined, instantReveal: false, nested: false },
 );
 
 const open = useHistoryState('thinking:open', false);
 const { t } = useI18n();
+const showIcon = computed(() => props.nested || props.streaming);
 const title = computed(() => {
   if (props.streaming) return t('thinking.streaming');
   return summarizeThinking(props.text) || t('thinking.panelTitle');
@@ -75,7 +77,7 @@ function onHeadClick(): void {
 </script>
 
 <template>
-  <div class="think" :class="{ mob: mobile, open, streaming }">
+  <div class="think" :class="{ mob: mobile, open, streaming, 'no-icon': !showIcon }">
     <button
       ref="headEl"
       class="think-head"
@@ -84,7 +86,7 @@ function onHeadClick(): void {
       :aria-expanded="open"
       @click="onHeadClick"
     >
-      <span class="think-ic" aria-hidden="true"><Icon name="thinking" size="sm" /></span>
+      <span v-if="showIcon" class="think-ic" aria-hidden="true"><Icon name="thinking" size="sm" /></span>
       <span class="think-title">{{ title }}</span>
       <Icon class="think-car" name="chevron-right" size="sm" />
     </button>
@@ -133,6 +135,9 @@ function onHeadClick(): void {
 }
 .think-head:hover {
   color: var(--color-text-muted);
+}
+.think.no-icon .think-head {
+  gap: var(--space-1);
 }
 .think-head:focus-visible {
   outline: none;
@@ -234,6 +239,9 @@ function onHeadClick(): void {
   width: 0.5px;
   background: var(--color-line);
   pointer-events: none;
+}
+.think.no-icon .think-text::before {
+  display: none;
 }
 
 .mob .think-text {

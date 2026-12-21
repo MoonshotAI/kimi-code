@@ -231,6 +231,7 @@ function isThinkingStreaming(item: ActivityRunItem): boolean {
             :started-at="item.startedAt"
             :duration-ms="item.durationMs"
             :instant-reveal="forceOpen"
+            nested
           />
           <BrowserRetryRun
             v-else-if="item.kind === 'browser-retry'"
