@@ -60,11 +60,7 @@ import {
 import { liveComposerEditorFor } from '@moonshot-ai/app-composer/runtime';
 import { createPromptPrediction } from './promptPrediction';
 import { sessionTasksToAppTasks, subagentDisplayName } from '@moonshot-ai/app-core/client';
-import {
-  conversationTurnError,
-  conversationTurnRetry,
-  sessionPlansOf,
-} from '@moonshot-ai/app-core/client';
+import { sessionPlansOf } from '@moonshot-ai/app-core/client';
 import {
   findPromptTurn,
   turnResult,
@@ -73,7 +69,6 @@ import {
   type ConversationContinuation,
   type ConversationNotice,
   type ConversationTurn,
-  type ConversationTurnHeader,
 } from '@moonshot-ai/app-core/conversation';
 import { useAppearance, useSidebarTabs } from '@moonshot-ai/app-core/composables';
 import { shouldNotifyCompletion } from '../composables/useNotification';
@@ -88,6 +83,7 @@ import { setConversationHooks, useConversations, type ConversationEntry } from '
 import { useMainConversation } from '../composables/useMainConversation';
 import { useOptimisticPrompts } from '../composables/useOptimisticPrompts';
 import { useMainTranscript } from '../composables/useMainTranscript';
+import { useSessionActivity } from '../composables/useSessionActivity';
 import { useDebugContextOverlay } from '../composables/useDebugContextOverlay';
 import { createWorkspaceBoot } from './boot';
 import { createSessionRoute } from './sessionRoute';
@@ -124,7 +120,6 @@ import { toastWithManage, useWorktreeManageDialogs } from '../composables/useWor
 import { persistComposerDraftSnapshot } from '../lib/composerDraftLifecycle';
 import { configureWorkspaceHooks } from '../lib/workspaceHooks';
 import { workspaceModeActions } from '../lib/workspaceModeActions';
-import { closeSessionBusyWindow, openSessionBusyWindow } from '../lib/perfTracking';
 import { useSessionAdmin } from './useSessionAdmin';
 import { sessionsStore } from '../stores/sessions';
 import { sessionListStore, setSessionListHooks } from '../stores/sessionList';
@@ -174,8 +169,6 @@ import type {
   SessionPlan,
   AppSkill,
   AppTask,
-  AppTurnError,
-  AppTurnRetry,
   ApprovalDecision,
   KimiEventHandlers,
   KimiEventMeta,
@@ -196,7 +189,6 @@ import {
 import { buildSwarmGroups, countSwarmMembers, swarmMembersByToolCall } from '@moonshot-ai/app-core/client';
 import type { SwarmGroup, SwarmMember } from '@moonshot-ai/app-core/client';
 import type {
-  ActivityState,
   ActivationBadges,
   ApprovalBlock,
   ConnectionState,
@@ -250,7 +242,6 @@ const {
   mainConversationOf,
   mainTurnsOf,
   mainTurnRunning,
-  latestMainAgentTurnRunning,
   mainCompacting,
   isMainCompactingOrStarting,
   activeMainConversation,
@@ -273,6 +264,17 @@ const {
   mainPromptIdToAbort,
 } = useOptimisticPrompts();
 const { turns, activeModelContext, getFileUrl, getSessionMediaUrl } = useMainTranscript();
+const {
+  inFlight,
+  isStartingFirstPrompt,
+  turnActive,
+  activeTurnError,
+  activeTurnRetry,
+  activeTurnEnd,
+  working,
+  activity,
+  observeSessionBusyWindow,
+} = useSessionActivity();
 
 const { listenToPageEvents } = usePageEvents();
 const { onboarded, setOnboarded, followOnboarding } = useOnboarding();
@@ -1205,13 +1207,6 @@ const skillsLoaded = computed<boolean>(() => {
   return wid ? modelProvider.skillsFetchedByWorkspace.value[wid] === true : false;
 });
 
-const inFlight = computed<boolean>(() => {
-  const sid = sessionsStore().activeSessionId;
-  if (!sid) return false;
-  return promptStore().inFlightBySession[sid] ?? false;
-});
-
-const isStartingFirstPrompt = computed<boolean>(() => promptStore().isStartingFirstPrompt);
 const sideChat = useSideChat({
   api: getClientApi,
   conversations: auxiliaryConversations,
@@ -1254,51 +1249,7 @@ const taskOutputStream = useTaskOutputStream({
   },
 });
 
-const turnActive = computed<boolean>(() => {
-  const sid = sessionsStore().activeSessionId;
-  if (!sid) return false;
-  return mainTurnRunning(sid);
-});
-
-const activeTurnError = computed<AppTurnError | undefined>(() => {
-  const conversation = activeMainConversation();
-  if (conversation === null) return undefined;
-  return conversationTurnError(conversation.view.turns.at(-1));
-});
-
-const activeTurnRetry = computed<AppTurnRetry | undefined>(() => {
-  const conversation = activeMainConversation();
-  return conversation === null ? undefined : conversationTurnRetry(conversation.view.turns.at(-1));
-});
-
-const activeTurnEnd = computed<Pick<ConversationTurnHeader, 'outcome' | 'end_reason'> | undefined>(() => {
-  const last = activeMainConversation()?.view.turns.at(-1);
-  return last?.status === 'ended' ? last : undefined;
-});
-
-const promptPending = computed<boolean>(() => {
-  const sid = sessionsStore().activeSessionId;
-  return sid !== undefined && unechoedOptimisticMessages(sid).length > 0;
-});
-
-const continuePending = computed<boolean>(() => {
-  const sid = sessionsStore().activeSessionId;
-  return sid !== undefined && promptStore().isContinueTurnStarting(sid);
-});
-
-const working = computed<boolean>(() => {
-  if (inFlight.value || turnActive.value || promptPending.value || continuePending.value) return true;
-  const sid = sessionsStore().activeSessionId;
-  return sid !== undefined && (latestMainAgentTurnRunning(sid) || isMainCompactingOrStarting(sid));
-});
-
-watch(
-  [() => sessionsStore().activeSessionId, working],
-  ([sid, isWorking]) => {
-    if (sid !== undefined && isWorking) openSessionBusyWindow(sid);
-    else closeSessionBusyWindow();
-  },
-);
+observeSessionBusyWindow();
 
 observeNewSessionAgentState();
 
@@ -1622,21 +1573,6 @@ const pendingApprovals = computed<
     agentName: a.agentId !== undefined && a.agentId !== 'main' ? subagentDisplayName(tasks, a.agentId) : undefined,
     toolCallId: a.toolCallId,
   }));
-});
-
-const activity = computed<ActivityState>(() => {
-  const sid = sessionsStore().activeSessionId;
-  if (!sid) return 'idle';
-
-  const approvals = approvalsStore().approvalsBySession[sid] ?? [];
-  if (approvals.length > 0) return 'awaiting-approval';
-
-  const questionList = approvalsStore().questionsBySession[sid] ?? [];
-  if (questionList.length > 0) return 'awaiting-question';
-
-  if (working.value) return 'running';
-
-  return 'idle';
 });
 
 const modelProvider = useModelProviderState({
