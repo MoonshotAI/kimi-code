@@ -53,6 +53,7 @@ import { stubLog } from '../../_base/log/stubs';
 import { stubAgentIdentity } from '../agentIdentity/stubs';
 import { stubBootstrap } from '../bootstrap/stubs';
 import { hostTrustChecker } from './stubs';
+import { waitForPrompt } from '../../agent/loop/stubs';
 
 function writeTree(root: string, files: Readonly<Record<string, string>>): void {
   for (const [rel, content] of Object.entries(files)) {
@@ -142,7 +143,7 @@ describe('managed policy delivery (instructions, hooks, mcp)', () => {
           content: [{ type: 'text', text: 'inspect' }],
           attributes: { origin: { kind: 'user' } },
         });
-        await childLoop.waitPrompt(id, 'completed');
+        await waitForPrompt(childLoop, id, 'completed');
         const childRequest = model.requests('subagent')[0]!;
         expect(childRequest.view.system).toContain(MANAGED_INSTRUCTIONS_HEADER);
         expect(childRequest.view.system).toContain('Org baseline v1.');
@@ -171,7 +172,7 @@ describe('managed policy delivery (instructions, hooks, mcp)', () => {
 
         writeTree(managedDir, { 'AGENTS.md': 'Org baseline v2.' });
         await managed.reload();
-        model.expectCacheBreak('managed instructions updated');
+        model.expectCacheBreak('managed instructions updated', { at: 'header' });
 
         const resumed = createTestAgent(
           {

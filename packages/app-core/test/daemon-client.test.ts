@@ -1254,8 +1254,8 @@ describe('DaemonKimiWebApi session media', () => {
       envelope({
         prompt_id: 'prompt-1',
         user_message_id: 'message-1',
-        status: 'running',
         accepted_as: 'turn',
+        submitted: true,
         content: [],
         created_at: '2026-01-01T00:00:00.000Z',
       }),
@@ -1279,8 +1279,8 @@ describe('DaemonKimiWebApi session media', () => {
     vi.mocked(fetch).mockResolvedValue(envelope({
       prompt_id: 'prompt-1',
       user_message_id: 'message-1',
-      status: 'running',
       accepted_as: 'steer',
+      submitted: true,
       content: [],
       created_at: '2026-01-01T00:00:00.000Z',
     }));
@@ -1582,7 +1582,7 @@ describe('DaemonKimiWebApi background admission', () => {
     vi.mocked(fetch).mockImplementation(async (url) => {
       const path = new URL(url instanceof Request ? url.url : url).pathname;
       if (path.endsWith('/turns')) return envelope({ agent_id: 'main', turns: [], has_more: false });
-      if (path.includes('/prompts/')) return envelope({ prompt_id: 'p1', user_message_id: 'm1', status: 'running', accepted_as: 'turn' });
+      if (path.includes('/prompts/')) return envelope({ prompt_id: 'p1', user_message_id: 'm1', accepted_as: 'turn', submitted: true });
       if (path.includes('/interactions/')) return envelope({ outcome: 'approved', ended_at: 'now' });
       return envelope({ cancelled: true });
     });

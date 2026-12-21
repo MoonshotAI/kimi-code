@@ -1,6 +1,7 @@
 import { computed, readonly, ref, shallowRef, type ComputedRef, type Ref } from 'vue';
+import { formatDuration } from '@moonshot-ai/app-core/lib';
 import type { BrowserDownloadItem } from '../../shared/browser-data';
-import { downloadTimeLeftMs, downloadTimeLeftParts, formatDownloadBytes } from '../../shared/browser-download-status';
+import { downloadTimeLeftMs, formatDownloadBytes } from '../../shared/browser-download-status';
 import { getNativeBrowserBridge } from './nativeBrowser';
 
 export const BROWSER_DOWNLOAD_RETENTION_MS = 60 * 60_000;
@@ -63,18 +64,13 @@ export function formatDownloadTime(value: number, locale: string): string {
   return Number.isFinite(date.getTime()) ? new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit' }).format(date) : '—';
 }
 
-function formatTimeLeft(t: BrowserDownloadTranslate, ms: number): string {
-  const { unit, count } = downloadTimeLeftParts(ms);
-  return t(`browser.downloads.timeLeft.${unit}`, { n: count }, count);
-}
-
-export function downloadProgressStatus(t: BrowserDownloadTranslate, entry: BrowserDownloadItem): string {
+export function downloadProgressStatus(t: BrowserDownloadTranslate, entry: BrowserDownloadItem, locale: string = 'en'): string {
   const progress = entry.totalBytes > 0
     ? t('browser.downloads.status.size', { received: formatDownloadBytes(entry.receivedBytes), total: formatDownloadBytes(entry.totalBytes) })
     : formatDownloadBytes(entry.receivedBytes);
   if (isPausedDownload(entry)) return t('browser.downloads.status.paused', { progress });
   const left = downloadTimeLeftMs(entry.receivedBytes, entry.totalBytes, entry.speed);
-  const status = left === undefined ? progress : t('browser.downloads.status.timeLeft', { progress, time: formatTimeLeft(t, left) });
+  const status = left === undefined ? progress : t('browser.downloads.status.timeLeft', { progress, time: formatDuration(left, locale, { secondsDisplay: 'always' }) });
   return entry.speed !== undefined && entry.speed > 0
     ? t('browser.downloads.status.speed', { speed: `${formatDownloadBytes(entry.speed)}/s`, status })
     : status;
@@ -85,13 +81,13 @@ export function downloadStateLabel(t: BrowserDownloadTranslate, entry: BrowserDo
 }
 
 export function downloadStatus(t: BrowserDownloadTranslate, entry: BrowserDownloadItem, locale: string): string {
-  if (entry.state === 'progressing') return downloadProgressStatus(t, entry);
+  if (entry.state === 'progressing') return downloadProgressStatus(t, entry, locale);
   const size = entry.state === 'completed' && entry.totalBytes > 0 ? ` · ${formatDownloadBytes(entry.totalBytes)}` : '';
   return `${downloadStateLabel(t, entry)}${size} · ${formatDownloadTime(entry.startedAt, locale)}`;
 }
 
-export function downloadBubbleStatus(t: BrowserDownloadTranslate, entry: BrowserDownloadItem): string {
-  if (entry.state === 'progressing') return downloadProgressStatus(t, entry);
+export function downloadBubbleStatus(t: BrowserDownloadTranslate, entry: BrowserDownloadItem, locale: string = 'en'): string {
+  if (entry.state === 'progressing') return downloadProgressStatus(t, entry, locale);
   if (entry.state === 'completed' && !isDeletedDownload(entry)) return formatDownloadBytes(entry.totalBytes > 0 ? entry.totalBytes : entry.receivedBytes);
   return downloadStateLabel(t, entry);
 }

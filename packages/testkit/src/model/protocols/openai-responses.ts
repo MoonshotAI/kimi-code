@@ -280,7 +280,11 @@ function promptPrefix(body: unknown): PromptPrefix {
       ...(instructions === undefined ? [] : [promptSegment('system', 'instructions', instructions)]),
       ...items.slice(0, systemCount).map((item, index) => promptSegment('system', labelOf(item, index), item)),
       ...asArray(record['tools']).map((tool, index) => promptSegment('tools', `tools[${index}] ${stringOf(asRecord(tool)['name'])}`, tool)),
-      ...items.slice(systemCount).map((item, offset) => promptSegment('messages', labelOf(item, systemCount + offset), item, isModelOutput(item))),
+      ...items.slice(systemCount).map((item, offset) => {
+        const entry = asRecord(item);
+        const resultId = entry['type'] === 'function_call_output' ? optionalString(entry['call_id']) : undefined;
+        return promptSegment('messages', labelOf(item, systemCount + offset), item, isModelOutput(item), resultId);
+      }),
     ],
   };
 }

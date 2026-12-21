@@ -56,6 +56,8 @@ pnpm add -g @moonshot-ai/kimi-code
 
 :::
 
+如果你以前装过 Python 版，先运行 `kimi --version`。如果仍显示旧版、提示已停止维护或找不到命令，请[修复 npm 命令](#检查-npm-安装的命令)。
+
 ## 第一次启动
 
 进入项目目录后直接运行 `kimi` 启动交互界面：
@@ -154,7 +156,9 @@ Kimi Code CLI 的本地数据默认保存在 `~/.kimi-code/` 下，包含配置�
 kimi --version
 ```
 
-**升级**：运行 `kimi upgrade`，CLI 会检查最新版本并展示更新选项。选择 `Install update now` 后根据当前安装来源执行升级；也可以直接用包管理器：
+**升级**：运行 `kimi upgrade`，CLI 会检查最新版本并展示更新选项。选择 `Install update now` 后根据当前安装来源执行升级。你也可以直接用 npm 升级。
+
+如果你曾将 npm 安装的 `bin/kimi` 换成自己的文件或链接，请先备份。直接用 npm 升级可能替换它。
 
 ```sh
 npm install -g @moonshot-ai/kimi-code@latest
@@ -165,6 +169,19 @@ npm install -g @moonshot-ai/kimi-code@latest
 ```sh
 npm uninstall -g @moonshot-ai/kimi-code
 ```
+
+### 检查 npm 安装的命令
+
+npm 可能跳过了迁移脚本，或者终端仍记着旧版路径。无需重新安装。
+
+在 macOS 或 Linux 的 Bash、Zsh 中，复制下面两行一起运行。命令从 npm 包直接启动[路径检查](../reference/kimi-command.md#kimi-doctor)。只有一个标准的用户级 Python 启动器挡在新版前面且备份名空闲时，才会将它保留为 `kimi-legacy`。成功后会显示新版版本号。
+
+```sh
+hash -r && node "$(npm root -g)/@moonshot-ai/kimi-code/dist/main.mjs" doctor path --fix \
+  "$(command -v kimi)" "$(command -v kimi-legacy)" && hash -r && kimi --version
+```
+
+遇到冲突时，用 `type -a kimi kimi-legacy` 查看别名、函数和文件路径。如果当前在 Python 虚拟环境中，先退出再试。需要立即使用新版或安装的版本还没有 `doctor path` 时，可直接运行 `node "$(npm root -g)/@moonshot-ai/kimi-code/dist/main.mjs"`。
 
 ## 下一步
 

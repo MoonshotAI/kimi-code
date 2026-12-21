@@ -614,7 +614,7 @@ function turnBoundaryEvent(agentId: string, kind: 'started' | 'ended', turnId: n
     agentId,
     event: kind === 'started'
       ? { type: 'step.started', turnId, step: 1, stepId: `step-${turnId}` }
-      : { type: 'turn.ended', turnId, outcome: { type: 'done' } },
+      : { type: 'turn.ended', promptIds: [], turnId, outcome: { type: 'done' } },
   });
 }
 

@@ -57,12 +57,12 @@ describe('hooks over KAP', () => {
     const session = await kap.createSession();
     await socket.subscribe(session.id);
 
-    expect(await kap.prompt(session.id, 'say the forbidden word')).toMatchObject({ status: 'blocked' });
+    expect(await kap.prompt(session.id, 'say the forbidden word')).toMatchObject({ submitted: true, accepted_as: 'turn' });
     await kap.waitIdle(session.id);
     expect(model.requests()).toEqual([]);
     const [blocked] = await kap.turns(session.id);
-    expect(blocked).toMatchObject({ status: 'ended', outcome: 'failed', end_reason: 'blocked' });
-    expect(blocked?.items.map((item) => item['text'])).toContainEqual(expect.stringContaining(BLOCK_REASON));
+    expect(blocked).toMatchObject({ status: 'ended', outcome: 'failed', end_reason: 'blocked', items: [] });
+    expect(blocked?.['error']).toMatchObject({ code: 'prompt.blocked', message: expect.stringContaining(BLOCK_REASON) });
 
     await kap.prompt(session.id, 'say something allowed');
     await kap.waitIdle(session.id);
@@ -71,33 +71,39 @@ describe('hooks over KAP', () => {
     expect(turns[1]?.items.at(-1)).toMatchObject({ type: 'assistant_message', text: 'allowed answer' });
   });
 
-  test('delivers the blocked hook reminder with the next prompt without marking the held loop busy', async ({ kap, model }) => {
+  test('keeps the blocked prompt and its hook reason out of the next request without marking the held loop busy', async ({ kap, model }) => {
     model.script(say('answer after block'));
     const session = await kap.createSession();
 
-    expect(await kap.prompt(session.id, 'say the forbidden word')).toMatchObject({ status: 'blocked' });
+    expect(await kap.prompt(session.id, 'say the forbidden word')).toMatchObject({ submitted: true, accepted_as: 'turn' });
     await kap.waitIdle(session.id);
     expect(model.requests('main')).toEqual([]);
 
     await kap.prompt(session.id, 'say something allowed');
     await kap.waitIdle(session.id);
     const [request] = model.requests('main');
-    expect(request?.view.messages.some((message) => message.text.includes(BLOCK_REASON))).toBe(true);
-    expect(request?.userTextsSinceReply.at(-1)).toBe('say something allowed');
+    expect(request?.view.messages.some((message) => message.text.includes(BLOCK_REASON))).toBe(false);
+    expect(request?.view.messages.some((message) => message.text.includes('say the forbidden word'))).toBe(false);
+    expect(request?.userTextsSinceReply).toEqual(['say something allowed']);
   });
 
-  test('flushes the blocked hook reminder into manual compaction instead of failing busy', async ({ kap, model }) => {
+  test('allows manual compaction after a blocked prompt without sending the blocked prompt or its hook reason', async ({ kap, model }) => {
+    model.script(say('first answer'));
     model.script(say('answer after compaction'));
     model.lane('compaction').script(say('compacted summary'));
     const session = await kap.createSession();
 
-    expect(await kap.prompt(session.id, 'say the forbidden word')).toMatchObject({ status: 'blocked' });
+    await kap.prompt(session.id, 'say something allowed first');
+    await kap.waitIdle(session.id);
+    expect(await kap.prompt(session.id, 'say the forbidden word')).toMatchObject({ submitted: true, accepted_as: 'turn' });
     await kap.waitIdle(session.id);
 
     await kap.compact(session.id);
     await kap.waitIdle(session.id);
     const [compactionRequest] = model.requests('compaction');
-    expect(compactionRequest?.view.messages.some((message) => message.text.includes(BLOCK_REASON))).toBe(true);
+    expect(compactionRequest?.view.messages.some((message) => message.text.includes('say something allowed first'))).toBe(true);
+    expect(compactionRequest?.view.messages.some((message) => message.text.includes(BLOCK_REASON))).toBe(false);
+    expect(compactionRequest?.view.messages.some((message) => message.text.includes('say the forbidden word'))).toBe(false);
 
     await kap.prompt(session.id, 'say something allowed');
     await kap.waitIdle(session.id);

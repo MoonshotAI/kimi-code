@@ -8,6 +8,7 @@
 
 | 场景 | 保障什么 | 来源 | 改动须知 |
 |---|---|---|---|
+| `terminal-history-sends-the-selected-prompt` | 在同一终端用上下键选回中间一条提示，仅发送选中的原文 | #6154 功能地图缺口，CLI 2.10.1 输入历史 | 契约：浏览不发送，提交保留原文。重启后的目录历史由 [TUI 启动测试](../../../../apps/kimi-code/test/tui/kimi-tui-startup.test.ts)核对。造景：三条提示只差货件号 |
 | `links-in-opposite-directions-open-the-sessions-received-by-the-model` | 在两个会话之间来回粘贴链接并跳转，核对模型收到的链接、引用标识、日志和实际打开的对话，追问不串历史 | #6424 | 契约。造景：在 GitHub 临时机器使用系统剪贴板并打开会话引用开关 |
 | `pasted-session-link-opens-the-referenced-conversation` | 复制真实会话 ID，粘贴对应链接后发送。核对引用的标题和日志路径，点击链接回到原会话再追问 | #6424 | 契约。造景：在隔离 CI 开启实验性引用会话。只覆盖复制 ID 和应用内跳转，不涉及系统协议注册 |
 | `edited-paste-replaces-the-original-text` | 粘贴长文本，打开文本块修改首尾后发送。重开后只保留修改后的完整内容 | #6424 | 契约。造景：在隔离的 CI 机器上通过剪切和粘贴键输入测试文本 |
@@ -22,7 +23,7 @@
 | `compact-after-an-mcp-server-added-a-tool` | MCP 服务刚加了工具时手动压缩不失败，下一回合从摘要开始；新工具只提醒一次 | #5582；守 #4822（老会话手动压缩必然失败，摘要被丢）、#5454 | 契约：压缩成功、提醒恰好一次。和 `cache/mcp-tool-change-keeps-the-tool-list` 分工：那边查缓存前缀，这里查压缩没被取消 |
 | `side-question-stays-out-of-the-conversation` | 用 `/btw` 问的旁路问题按到目前为止的对话回答；问题和回答不进主对话，之后的主请求里没有它们，重启后也是 | #5981，迁自旧 Desktop journey `agents-side-chat-compaction`；守侧聊内容漏进主对话和之后请求的回归 | 契约：旁路问答不进主对话和之后的主请求；旁路请求带着主对话的历史和 side-channel 提醒。ACP 排除：没有旁路问题 |
 | `undo-puts-the-prompt-back` | 撤销把提示退回输入框，下一次请求不带被撤销的回合 | #5530 | 契约：被撤销的回复不进下一次请求。撤销不回滚文件是现状，产品加了回滚就改。缓存断点声明的规矩见 `tests/e2e/AGENTS.md`。ACP 排除是协议如此 |
-| `undo-a-blocked-prompt-and-resubmit` | 提示被 `UserPromptSubmit` hook 拦截后撤销该提示：不报 `session.busy`，提示退回输入框，原样重发正常完成 | #5831（守 #5241 / #5518） | 契约：被拦截回合可以撤销；拦截提醒属于该被拦截回合，随撤销一起移除。ACP 排除是协议无撤销；TUI 排除是驱动缺口：`turnOver()` 认不出无模型回复的 hook 拦截回合 |
+| `undo-a-blocked-prompt-and-resubmit` | 一轮正常对话后提示被 `UserPromptSubmit` hook 拦截：显示拦截原因；撤销该被拦提示，提示退回输入框，之前的真实回合不受影响，原样重发正常完成 | #5831（守 #5241 / #5518）；refact-533 过渡期暂停 | 契约：被拦提示可以撤销，撤销不误删它之前的真实回合，拦截原因不进任何请求。refact-533 过渡期被拦提示不显示用户消息，`send()`/`undo()` 无从驱动，四个面全部排除；被拦提示的交互提交恢复用户消息后解除排除。ACP 排除是协议无撤销 |
 | `recalls-earlier-prompts-after-restart` | 上键按从新到旧调回之前的提示，重启后也能 | #5530 | 契约：顺序从新到旧。只在 Desktop、Web 上跑：TUI 的历史里记着重启用的 `/exit`（现状），由驱动自测覆盖；ACP 的输入归编辑器 |
 | `recalls-the-prompt-that-started-the-conversation` | 新对话的第一条提示也进输入历史，回复之后在空输入框里按上键能调回它 | 修 bug #5600（Desktop、Web 上新对话的第一条提示在会话建立之前发出，没有记进输入历史） | 契约。ACP 排除：输入框和输入历史归编辑器 |
 | `reopening-with-an-unfinished-background-task-waits-for-the-user` | 重开一个后台子 agent 还在跑的会话时，产品不自己调模型；用户再发消息时，模型只收到一次「任务已停止」的通知 | 修 bug #5583（会话关闭时后台子 agent 没停干净）；守 #4949（恢复时擅自调模型，花用户的钱）、#4836（通知重复） | 契约：用户发消息前不发请求；通知恰好一次；不出现 `[object Object]` |

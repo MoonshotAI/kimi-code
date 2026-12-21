@@ -1,25 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { chmod, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, readlink, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 
-import {
-  executeTakeover,
-  planTakeover,
-  verifyTakeover,
-} from '../../scripts/postinstall/takeover.mjs';
+import { ensureKimiCommand } from '../../scripts/postinstall/takeover.mjs';
 import {
   detectPackageManager,
   isGlobalInstall,
   ownPackageRoot,
 } from '../../scripts/postinstall/reach.mjs';
-import { renameTargetFor, isSystemOwnedDir } from '../../scripts/postinstall/migrate.mjs';
+import { isPythonLauncher, renameTargetFor, isSystemOwnedDir } from '../../scripts/postinstall/migrate.mjs';
 import { executableCandidates } from '../../scripts/postinstall/platform.mjs';
-
-const POSIX = process.platform !== 'win32';
-const DELIM = POSIX ? ':' : ';';
-const PLATFORM = process.platform;
 
 let root: string;
 beforeEach(async () => {
@@ -38,224 +30,269 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true });
 });
 
-interface TestEnv {
-  ownRoot: string;
-  ownBin: string;
-  path: (...dirs: string[]) => string;
-}
+const python = '#!/usr/bin/python3\nimport sys\nfrom kimi_cli.__main__ import main\nsys.exit(main())\n';
 
-async function makeEnv(): Promise<TestEnv> {
-  const ownRoot = join(root, 'ownpkg');
-  const ownBin = join(root, 'ownbin');
-  await mkdir(ownRoot, { recursive: true });
-  await mkdir(ownBin, { recursive: true });
-  await writeFile(join(ownRoot, 'package.json'), '{"name":"@moonshot-ai/kimi-code"}', 'utf-8');
-  await writeFile(join(ownRoot, 'main.mjs'), '// kimi-code\n', 'utf-8');
-  await chmod(join(ownRoot, 'main.mjs'), 0o755);
-  await symlink(join(ownRoot, 'main.mjs'), join(ownBin, 'kimi'));
-  return {
-    ownRoot: await realpath(ownRoot),
-    ownBin,
-    path: (...dirs) => dirs.join(DELIM),
-  };
-}
+describe.skipIf(process.platform === 'win32')('global CLI takeover', () => {
+  let entry: string;
+  let bin: string;
+  let uv: string;
+  let old: string;
+  let backup: string;
+  let env: { UV_TOOL_BIN_DIR: string; PIPX_BIN_DIR: string; VIRTUAL_ENV?: string; CONDA_PREFIX?: string };
 
-async function makeLegacyShim(dirName: string): Promise<{ dir: string; shim: string }> {
-  const dir = join(root, dirName);
-  await mkdir(dir, { recursive: true });
-  const shim = join(dir, 'kimi');
-  await writeFile(shim, '#!/bin/sh\n# setuptools entry point for kimi_cli\n', 'utf-8');
-  await chmod(shim, 0o755);
-  return { dir, shim };
-}
-
-describe.runIf(POSIX)('shim takeover (POSIX fixtures)', () => {
-  it('renames a single legacy shim to kimi-legacy and verifies the takeover', async () => {
-    const env = await makeEnv();
-    const legacy = await makeLegacyShim('uvbin');
-    const detection = env.path(env.ownBin, legacy.dir);
-    const reachability = env.path(env.ownBin, legacy.dir);
-
-    const plan = await planTakeover(env.ownRoot, detection, reachability, PLATFORM);
-    expect(plan.kind).toBe('proceed');
-    if (plan.kind !== 'proceed') return;
-
-    const outcomes = await executeTakeover(plan.classifications);
-    expect(outcomes.renames).toHaveLength(1);
-    expect(outcomes.errors).toHaveLength(0);
-    expect(existsSync(join(legacy.dir, 'kimi-legacy'))).toBe(true);
-    expect(existsSync(legacy.shim)).toBe(false);
-    await expect(readFile(join(legacy.dir, 'kimi-legacy'), 'utf-8')).resolves.toContain(
-      'kimi_cli',
-    );
-
-    const verify = await verifyTakeover(
-      env.ownRoot,
-      reachability,
-      plan.classifications.map((c) => c.shimPath),
-      PLATFORM,
-    );
-    expect(verify.kind).toBe('own');
+  beforeEach(async () => {
+    root = await realpath(root);
+    const dist = join(root, 'lib', 'node_modules', '@moonshot-ai', 'kimi-code', 'dist');
+    bin = join(root, 'bin');
+    uv = join(root, 'uvbin');
+    env = { UV_TOOL_BIN_DIR: uv, PIPX_BIN_DIR: join(root, 'pipxbin') };
+    for (const dir of [dist, bin, uv, env.PIPX_BIN_DIR]) await mkdir(dir, { recursive: true });
+    entry = join(dist, 'main.mjs');
+    await writeFile(entry, '#!/usr/bin/env node\n', { mode: 0o755 });
+    await symlink(entry, join(bin, 'kimi'));
+    old = join(uv, 'kimi');
+    backup = join(uv, 'kimi-legacy');
+    await writeFile(old, python, { mode: 0o755 });
   });
 
-  it('preserves the first of two legacy shims and deletes the second', async () => {
-    const env = await makeEnv();
-    const first = await makeLegacyShim('uvbin');
-    const second = await makeLegacyShim('pipxbin');
-    const detection = env.path(env.ownBin, first.dir, second.dir);
-    const reachability = env.path(env.ownBin, first.dir, second.dir);
+  function install(...dirs: string[]) {
+    return ensureKimiCommand(entry, dirs.join(delimiter), { fix: true, env });
+  }
 
-    const plan = await planTakeover(env.ownRoot, detection, reachability, PLATFORM);
-    expect(plan.kind).toBe('proceed');
-    if (plan.kind !== 'proceed') return;
+  const uvScript = `#!/usr/bin/python3
+# -*- coding: utf-8 -*-
+import sys
+from kimi_cli.__main__ import main
+if __name__ == "__main__":
+    if sys.argv[0].endswith("-script.pyw"):
+        sys.argv[0] = sys.argv[0][:-11]
+    elif sys.argv[0].endswith(".exe"):
+        sys.argv[0] = sys.argv[0][:-4]
+    sys.exit(main())
+`;
+  const pipScript = String.raw`#!/usr/bin/python3
+# -*- coding: utf-8 -*-
+import re
+import sys
+from kimi_cli.__main__ import main
+if __name__ == '__main__':
+    sys.argv[0] = re.sub(r'(-script\.pyw|\.exe)?$', '', sys.argv[0])
+    sys.exit(main())
+`;
 
-    const outcomes = await executeTakeover(plan.classifications);
-    expect(outcomes.renames.map((c) => c.shimPath)).toEqual([first.shim]);
-    expect(outcomes.deletes.map((c) => c.shimPath)).toEqual([second.shim]);
-    expect(existsSync(join(first.dir, 'kimi-legacy'))).toBe(true);
-    expect(existsSync(join(second.dir, 'kimi'))).toBe(false);
-    expect(existsSync(join(second.dir, 'kimi-legacy'))).toBe(false);
+  it.each([
+    ['uv', uvScript],
+    ['pip', pipScript],
+    ['pip with deferred import', pipScript.replace("from kimi_cli.__main__ import main\nif __name__ == '__main__':",
+      "if __name__ == '__main__':\n    from kimi_cli.__main__ import main")],
+  ])('preserves the full %s console script', async (_, script) => {
+    await writeFile(old, script);
+    expect(install(uv, bin).backup).toBe(backup);
+    await expect(readFile(backup, 'utf8')).resolves.toBe(script);
   });
 
-  it('consolidates onto an existing legacy kimi-legacy', async () => {
-    const env = await makeEnv();
-    const legacy = await makeLegacyShim('uvbin');
-    await writeFile(
-      join(legacy.dir, 'kimi-legacy'),
-      '#!/bin/sh\n# older kimi_cli entry point\n',
-      'utf-8',
-    );
-
-    const plan = await planTakeover(env.ownRoot, env.path(env.ownBin, legacy.dir), env.path(env.ownBin, legacy.dir), PLATFORM);
-    expect(plan.kind).toBe('proceed');
-    if (plan.kind !== 'proceed') return;
-
-    const outcomes = await executeTakeover(plan.classifications);
-    expect(outcomes.consolidates).toHaveLength(1);
-    expect(existsSync(legacy.shim)).toBe(false);
-    await expect(readFile(join(legacy.dir, 'kimi-legacy'), 'utf-8')).resolves.toContain(
-      'older kimi_cli',
-    );
+  it.each([
+    ['a profile override', uvScript.replace('import sys', 'import sys, os\nos.environ["KIMI_SHARE_DIR"] = "/work"')],
+    ['a custom interpreter flag', uvScript.replace('python3', 'python3 -I')],
+    ['code after the console entry', pipScript + 'print("other usage")\n'],
+    ['content beyond the read limit', uvScript + '\n'.repeat(4096) + 'print("other usage")\n'],
+  ])('does not move a launcher with %s', async (_, script) => {
+    await writeFile(old, script);
+    expect(() => install(uv, bin)).toThrow(old);
+    await expect(readFile(old, 'utf8')).resolves.toBe(script);
+    expect(existsSync(backup)).toBe(false);
   });
 
-  it('leaves a user-managed kimi-legacy untouched (delete-only)', async () => {
-    const env = await makeEnv();
-    const legacy = await makeLegacyShim('uvbin');
-    await writeFile(join(legacy.dir, 'kimi-legacy'), 'my own wrapper\n', 'utf-8');
+  async function pnpmInstall() {
+    const home = join(root, 'pnpm home');
+    const pkg = join(home, 'global', '5', 'node_modules', '@moonshot-ai', 'kimi-code');
+    const local = join(pkg, 'node_modules', '.bin');
+    await mkdir(local, { recursive: true });
+    await mkdir(join(pkg, 'dist'));
+    const target = join(pkg, 'dist', 'main.mjs');
+    await writeFile(target, '#!/usr/bin/env node\n', { mode: 0o755 });
+    await writeFile(join(local, 'kimi'), '#!/bin/sh\nexec node "$basedir/../../dist/main.mjs" "$@"\n', { mode: 0o755 });
+    const global = join(home, 'kimi');
+    const pnpm = { ...env, PNPM_HOME: home, npm_config_global: 'true', npm_config_user_agent: 'pnpm/10.33.0' };
+    const run = (dirs = [local, uv, home], overrides = {}) =>
+      ensureKimiCommand(target, dirs.join(delimiter), { pm: 'pnpm', env: { ...pnpm, ...overrides }, fix: true });
+    return { home, global, local, run, target };
+  }
 
-    const plan = await planTakeover(env.ownRoot, env.path(env.ownBin, legacy.dir), env.path(env.ownBin, legacy.dir), PLATFORM);
-    expect(plan.kind).toBe('proceed');
-    if (plan.kind !== 'proceed') return;
+  const pnpmShim = `#!/bin/sh
+basedir=$(dirname "$(echo "$0" | sed -e 's,\\\\,/,g')")
+if [ -x "$basedir/node" ]; then
+  exec "$basedir/node"  "$basedir/global/5/node_modules/@moonshot-ai/kimi-code/dist/main.mjs" "$@"
+else
+  exec node  "$basedir/global/5/node_modules/@moonshot-ai/kimi-code/dist/main.mjs" "$@"
+fi
+`;
 
-    const outcomes = await executeTakeover(plan.classifications);
-    expect(outcomes.skippedForeignTarget).toHaveLength(1);
-    expect(outcomes.preserved).toBe(false);
-    expect(existsSync(legacy.shim)).toBe(false);
-    await expect(readFile(join(legacy.dir, 'kimi-legacy'), 'utf-8')).resolves.toBe(
-      'my own wrapper\n',
-    );
+  it('checks both pnpm exec branches against the installed package before switching', async () => {
+    const { global, run } = await pnpmInstall();
+    await writeFile(global, pnpmShim, { mode: 0o755 });
+    expect(run()).toMatchObject({ command: global, backup });
+    await expect(readFile(global, 'utf8')).resolves.toBe(pnpmShim);
+    await expect(readFile(backup, 'utf8')).resolves.toBe(python);
   });
 
-  it('a failed preserve attempt gives the next shim its own preserve attempt', async () => {
-    const env = await makeEnv();
-    const first = await makeLegacyShim('uvbin');
-    const second = await makeLegacyShim('pipxbin');
-
-    const outcomes = await executeTakeover([
-      {
-        kind: 'renameable',
-        shimPath: join(root, 'gone', 'kimi'),
-        target: join(root, 'gone', 'kimi-legacy'),
-        detection: { shimPath: join(root, 'gone', 'kimi'), realPath: '' },
-      },
-      {
-        kind: 'renameable',
-        shimPath: second.shim,
-        target: join(second.dir, 'kimi-legacy'),
-        detection: { shimPath: second.shim, realPath: second.shim },
-      },
-    ]);
-
-    expect(outcomes.errors).toHaveLength(1);
-    expect(outcomes.renames.map((c) => c.shimPath)).toEqual([second.shim]);
-    expect(outcomes.deletes).toHaveLength(0);
-    expect(outcomes.preserved).toBe(true);
-    expect(existsSync(join(second.dir, 'kimi-legacy'))).toBe(true);
-  });
-
-  it('reports the takeover as not held when a shim survives ahead of ours', async () => {
-    const env = await makeEnv();
-    const legacy = await makeLegacyShim('uvbin');
-    const reachability = env.path(legacy.dir, env.ownBin);
-
-    const plan = await planTakeover(env.ownRoot, env.path(legacy.dir, env.ownBin), reachability, PLATFORM);
-    expect(plan.kind).toBe('proceed');
-    if (plan.kind !== 'proceed') return;
-
-    const verify = await verifyTakeover(
-      env.ownRoot,
-      reachability,
-      plan.classifications.map((c) => c.shimPath),
-      PLATFORM,
-    );
-    expect(verify.kind).toBe('blocked-legacy');
-  });
-
-  it('aborts with kind=blocked when the shim dir is not writable', async () => {
-    if (process.getuid?.() === 0) return;
-    const env = await makeEnv();
-    const legacy = await makeLegacyShim('sysbin');
-    await chmod(legacy.dir, 0o555);
-    try {
-      const plan = await planTakeover(env.ownRoot, env.path(env.ownBin, legacy.dir), env.path(legacy.dir, env.ownBin), PLATFORM);
-      expect(plan.kind).toBe('blocked');
-      expect(existsSync(legacy.shim)).toBe(true);
-    } finally {
-      await chmod(legacy.dir, 0o755);
+  it('keeps both commands when the pnpm shim mentions this installation but can run something else', async () => {
+    const { global, run } = await pnpmInstall();
+    for (const wrapper of [
+      pnpmShim.replace('exec node ', 'exec other '),
+      pnpmShim.replace('dist/main.mjs', 'dist/other.mjs'),
+      pnpmShim.replace('  exec node ', '  export KIMI_SHARE_DIR=/mine\n  exec node '),
+      pnpmShim.replace('if [ -x', 'exit 0\nif [ -x'),
+      '#!/bin/sh\n# @moonshot-ai/kimi-code/dist/main.mjs\nexit 0\n',
+    ]) {
+      await writeFile(global, wrapper, { mode: 0o755 });
+      expect(() => run()).toThrow('PATH');
+      await expect(readFile(global, 'utf8')).resolves.toBe(wrapper);
+      await expect(readFile(old, 'utf8')).resolves.toBe(python);
+      expect(existsSync(backup)).toBe(false);
     }
   });
 
-  it('aborts with kind=foreign when an unrecognized kimi wins resolution', async () => {
-    const env = await makeEnv();
-    const foreignDir = join(root, 'homebin');
-    await mkdir(foreignDir, { recursive: true });
-    await writeFile(join(foreignDir, 'kimi'), '#!/bin/sh\necho mine\n', 'utf-8');
-    await chmod(join(foreignDir, 'kimi'), 0o755);
-    const legacy = await makeLegacyShim('uvbin');
-
-    const plan = await planTakeover(
-      env.ownRoot,
-      env.path(foreignDir, legacy.dir, env.ownBin),
-      env.path(foreignDir, legacy.dir, env.ownBin),
-      PLATFORM,
-    );
-    expect(plan.kind).toBe('foreign');
-    expect(existsSync(legacy.shim)).toBe(true);
+  it('does not create a pnpm link for a custom launcher, a taken backup or a non-executable entry', async () => {
+    const { global, run, target } = await pnpmInstall();
+    await writeFile(old, '#!/bin/sh\necho user\n');
+    expect(() => run()).toThrow(old);
+    expect(existsSync(global)).toBe(false);
+    await writeFile(old, python);
+    await writeFile(backup, 'user backup');
+    expect(() => run()).toThrow('existing kimi-legacy');
+    expect(existsSync(global)).toBe(false);
+    await rm(backup);
+    await chmod(target, 0o644);
+    expect(() => run()).toThrow();
+    expect(existsSync(global)).toBe(false);
+    await expect(readFile(old, 'utf8')).resolves.toBe(python);
   });
 
-  it('aborts with kind=not-on-path when our shim is not reachable', async () => {
-    const env = await makeEnv();
-    const legacy = await makeLegacyShim('uvbin');
-
-    const plan = await planTakeover(env.ownRoot, env.path(env.ownBin, legacy.dir), env.path(legacy.dir), PLATFORM);
-    expect(plan.kind).toBe('not-on-path');
-    expect(existsSync(legacy.shim)).toBe(true);
+  it('keeps a global launcher ahead of a project link even when that link runs the same pnpm package', async () => {
+    const { global, local, run, target } = await pnpmInstall();
+    const project = join(root, 'project-bin');
+    await mkdir(project);
+    await symlink(target, join(project, 'kimi'));
+    expect(() => run([local, uv, project])).toThrow('PATH');
+    expect(existsSync(global)).toBe(false);
+    await expect(readFile(old, 'utf8')).resolves.toBe(python);
   });
 
-  it('returns noop when no legacy shim exists', async () => {
-    const env = await makeEnv();
-    const plan = await planTakeover(env.ownRoot, env.path(env.ownBin), env.path(env.ownBin), PLATFORM);
-    expect(plan.kind).toBe('noop');
+  it('makes the registered pnpm package reachable before moving the old command when bin linking runs last', async () => {
+    const { global, run, target } = await pnpmInstall();
+    expect(run()).toMatchObject({ command: global, backup });
+    await expect(realpath(global)).resolves.toBe(target);
+    await expect(readFile(backup, 'utf8')).resolves.toBe(python);
   });
 
-  it('verifies none when every kimi is gone after execution', async () => {
-    const env = await makeEnv();
-    const verify = await verifyTakeover(env.ownRoot, env.path(join(root, 'emptybin')), [], PLATFORM);
-    expect(verify.kind).toBe('none');
+  it('never relies on a lifecycle .bin or fills an occupied, unreachable or redirected pnpm bin', async () => {
+    const { global, home, local, run } = await pnpmInstall();
+    expect(() => run([local, uv])).toThrow();
+    expect(() => run([uv, home])).toThrow();
+    expect(() => run([local, uv, home], { npm_config_global_bin_dir: root })).toThrow();
+    expect(() => run([local, uv, home], { npm_config_bin_links: '' })).toThrow();
+    expect(existsSync(global)).toBe(false);
+    await symlink('missing', global);
+    expect(() => run()).toThrow();
+    await expect(readlink(global)).resolves.toBe('missing');
+    await expect(readFile(old, 'utf8')).resolves.toBe(python);
+    expect(existsSync(backup)).toBe(false);
   });
+
+  it('backs up only the launcher ahead of this installation and checks the new winner', async () => {
+    const behind = join(env.PIPX_BIN_DIR, 'kimi');
+    await writeFile(behind, python, { mode: 0o755 });
+    const result = install(uv, bin, env.PIPX_BIN_DIR);
+    expect(result.command).toBe(join(bin, 'kimi'));
+    expect(result.backup).toBe(backup);
+    expect(existsSync(old)).toBe(false);
+    await expect(readFile(backup, 'utf8')).resolves.toBe(python);
+    await expect(readFile(behind, 'utf8')).resolves.toBe(python);
+    expect(install(uv, bin, env.PIPX_BIN_DIR).backup).toBeUndefined();
+  });
+
+  it('does nothing when two old launchers precede the new command', async () => {
+    const second = join(env.PIPX_BIN_DIR, 'kimi');
+    await writeFile(second, python, { mode: 0o755 });
+    expect(() => install(uv, env.PIPX_BIN_DIR, bin)).toThrow('PATH');
+    for (const file of [old, second]) await expect(readFile(file, 'utf8')).resolves.toBe(python);
+    expect(existsSync(backup)).toBe(false);
+  });
+
+  it.each([
+    ['a Python launcher', python],
+    ['a custom wrapper', 'user-managed wrapper'],
+  ])('leaves both files alone when %s already occupies kimi-legacy', async (_, contents) => {
+    await writeFile(backup, contents);
+    expect(() => install(uv, bin)).toThrow('existing kimi-legacy');
+    await expect(readFile(backup, 'utf8')).resolves.toBe(contents);
+    await expect(readFile(old, 'utf8')).resolves.toBe(python);
+  });
+
+  it('never falls through to another old launcher when a backup cannot be created', async () => {
+    if (process.getuid?.() === 0) return;
+    const second = join(env.PIPX_BIN_DIR, 'kimi');
+    await writeFile(second, python, { mode: 0o755 });
+    await chmod(uv, 0o555);
+    try {
+      expect(() => install(uv, bin, env.PIPX_BIN_DIR)).toThrow('Could not switch');
+      for (const file of [old, second]) await expect(readFile(file, 'utf8')).resolves.toBe(python);
+      expect(existsSync(backup)).toBe(false);
+    } finally {
+      await chmod(uv, 0o755);
+    }
+  });
+
+  it('preserves an unrelated program and never touches a later Python launcher', async () => {
+    const other = join(env.PIPX_BIN_DIR, 'kimi');
+    const wrapper = '#!/bin/sh\n# uses kimi_cli\necho mine\n';
+    await writeFile(other, wrapper, { mode: 0o755 });
+    expect(() => install(env.PIPX_BIN_DIR, uv, bin)).toThrow(other);
+    expect(() => install(env.PIPX_BIN_DIR, bin)).toThrow(other);
+    await expect(readFile(other, 'utf8')).resolves.toBe(wrapper);
+    await expect(readFile(old, 'utf8')).resolves.toBe(python);
+  });
+
+  it('leaves the only working command when npm is not on PATH', async () => {
+    expect(() => install(uv)).toThrow('Run this installation directly');
+    await expect(readFile(old, 'utf8')).resolves.toBe(python);
+    expect(() => install(env.PIPX_BIN_DIR)).toThrow('No kimi command');
+    expect(install(bin, uv).backup).toBeUndefined();
+    expect(existsSync(old)).toBe(true);
+  });
+
+  it.each(['VIRTUAL_ENV', 'CONDA_PREFIX', 'pyvenv.cfg', 'conda-meta', 'unconfigured'] as const)(
+    'does not move project or environment launchers (%s)', async marker => {
+      const prefix = join(root, 'project');
+      const dir = join(prefix, 'bin');
+      await mkdir(dir, { recursive: true });
+      const local = join(dir, 'kimi');
+      await writeFile(local, python, { mode: 0o755 });
+      if (marker !== 'unconfigured') env.UV_TOOL_BIN_DIR = dir;
+      if (marker === 'VIRTUAL_ENV' || marker === 'CONDA_PREFIX') env[marker] = prefix;
+      if (marker === 'pyvenv.cfg') await writeFile(join(prefix, marker), '');
+      if (marker === 'conda-meta') await mkdir(join(prefix, marker));
+      expect(() => install(dir, bin)).toThrow(local);
+      await expect(readFile(local, 'utf8')).resolves.toBe(python);
+      expect(existsSync(join(dir, 'kimi-legacy'))).toBe(false);
+    },
+  );
 });
 
 describe('package-manager and own-root detection', () => {
+  it('requires a console entry in a Windows launcher, even if the executable mentions kimi_cli', async () => {
+    const exe = join(root, 'kimi.exe');
+    await writeFile(exe, 'MZ...kimi_cli');
+    expect(isPythonLauncher(exe, 'win32')).toBe(false);
+    const header = 'MZ...PK\x03\x04' + '\0'.repeat(26) + '__main__.py';
+    const body = python.slice(python.indexOf('\n') + 1);
+    await writeFile(exe, header + body + 'PK\x01\x02');
+    expect(isPythonLauncher(exe, 'win32')).toBe(true);
+    await writeFile(exe, header + 'import os\n' + body + 'PK\x01\x02');
+    expect(isPythonLauncher(exe, 'win32')).toBe(false);
+  });
+
   it('detects the package manager from npm_config_user_agent', () => {
     vi.stubEnv('npm_config_user_agent', 'pnpm/9.1.0 npm/? node/v22.0.0 darwin arm64');
     expect(detectPackageManager()).toBe('pnpm');
@@ -306,11 +343,11 @@ describe('windows forms (platform injection, host-agnostic)', () => {
     );
   });
 
-  it('classifies system-owned dirs from drive-letter and UNC forms', async () => {
-    await expect(isSystemOwnedDir('C:\\Program Files\\kimi\\kimi.exe', 'win32')).resolves.toBe(true);
-    await expect(isSystemOwnedDir('c:\\programdata\\uv\\kimi.exe', 'win32')).resolves.toBe(true);
-    await expect(isSystemOwnedDir('C:\\Users\\me\\.local\\bin\\kimi.exe', 'win32')).resolves.toBe(false);
-    await expect(isSystemOwnedDir('D:\\tools\\kimi.exe', 'win32')).resolves.toBe(false);
-    await expect(isSystemOwnedDir('\\\\server\\share\\tools\\kimi.exe', 'win32')).resolves.toBe(false);
+  it('classifies system-owned dirs from drive-letter and UNC forms', () => {
+    expect(isSystemOwnedDir('C:\\Program Files\\kimi\\kimi.exe', 'win32')).toBe(true);
+    expect(isSystemOwnedDir('c:\\programdata\\uv\\kimi.exe', 'win32')).toBe(true);
+    expect(isSystemOwnedDir('C:\\Users\\me\\.local\\bin\\kimi.exe', 'win32')).toBe(false);
+    expect(isSystemOwnedDir('D:\\tools\\kimi.exe', 'win32')).toBe(false);
+    expect(isSystemOwnedDir('\\\\server\\share\\tools\\kimi.exe', 'win32')).toBe(false);
   });
 });
