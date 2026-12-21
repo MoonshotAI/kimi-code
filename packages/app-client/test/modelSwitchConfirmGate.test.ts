@@ -864,6 +864,55 @@ describe('effort switch confirm gate', () => {
     await pending;
   });
 
+  it('matches effort confirmation rules by upstream model_id', async () => {
+    const matchedConfig = {
+      ...EFFORT_CLOUD_CONFIG,
+      confirm: {
+        enable: true,
+        rules: [
+          {
+            from: '*',
+            to: '*',
+            session_type: 'all',
+            model_id: 'k3',
+            hint: { en: 'K3 only.', zh: '仅 K3。' },
+          },
+        ],
+      },
+    };
+    const matched = await freshGate({ effortConfig: matchedConfig });
+    activateSession(matched);
+    await setCurrentHigh(matched);
+
+    const pending = matched.client.setThinking('max');
+    expect(matched.effort.pending).toMatchObject({ hint: 'K3 only.' });
+    matched.effort.settle('continue');
+    await expect(pending).resolves.toBe(true);
+
+    const unmatchedConfig = {
+      ...matchedConfig,
+      confirm: {
+        enable: true,
+        rules: [
+          {
+            from: '*',
+            to: '*',
+            session_type: 'all',
+            model_id: 'k3-256k',
+            hint: { en: 'K3-256k only.', zh: '仅 K3-256k。' },
+          },
+        ],
+      },
+    };
+    const unmatched = await freshGate({ effortConfig: unmatchedConfig });
+    activateSession(unmatched);
+    await setCurrentHigh(unmatched);
+
+    await expect(unmatched.client.setThinking('max')).resolves.toBe(true);
+    expect(unmatched.effort.pending).toBeNull();
+    expect(unmatched.client.thinking.value).toBe('max');
+  });
+
   it('discards an effort selection when the session changes while config is loading', async () => {
     const gate = await freshGate({ effortConfig: undefined });
     activateSession(gate);
