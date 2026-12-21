@@ -1,5 +1,3 @@
-import { Text, type Component, type Focusable, type Terminal } from '@moonshot-ai/pi-tui';
-import { VirtualTerminal } from '@moonshot-ai/pi-tui/testing';
 import chalk from 'chalk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -12,15 +10,21 @@ import {
 } from '#/tui/components/dialogs/choice-picker';
 import type { DockPart } from '#/tui/components/chrome/dock-section';
 import { createWorktreeDeletePrompt } from '#/tui/components/dialogs/worktree-choices';
-import { CLICK_GUARD_MS } from '#/tui/constant/terminal';
-import { createTUIState } from '#/tui/kimi-tui';
 import { currentTheme } from '#/tui/theme';
 import { darkColors, lightColors } from '#/tui/theme/colors';
-import { invalidateThemedContent, mountFooter, setEditorSlot, type TUIState } from '#/tui/tui-state';
-import type { AppState } from '#/tui/types';
+import { invalidateThemedContent } from '#/tui/tui-state';
 
-const WIDTH = 60;
-const HEIGHT = 34;
+import {
+  asLines,
+  blurToEditor,
+  click,
+  expectSameBothWays,
+  key,
+  pastClickGuard,
+  pointer,
+  showOnDomHost,
+  type Step,
+} from '../../../helpers/element-parity';
 
 const copies = vi.hoisted(() => [] as string[]);
 
@@ -32,125 +36,13 @@ vi.mock('#/utils/clipboard/clipboard-text', async (importOriginal) => ({
   },
 }));
 
-function appState(): AppState {
-  return {
-    model: 'test-model',
-    workDir: '/tmp/kimi-test',
-    additionalDirs: [],
-    sessionId: 'sess-1',
-    permissionMode: 'manual',
-    planMode: false,
-    inputMode: 'prompt',
-    swarmMode: false,
-    towerMode: false,
-    thinkingEffort: 'off',
-    contextUsage: 0,
-    contextTokens: 0,
-    maxContextTokens: 0,
-    isCompacting: false,
-    isReplaying: false,
-    streamingPhase: 'idle',
-    streamingStartTime: 0,
-    stepRetry: null,
-    theme: 'dark',
-    version: '0.0.0-test',
-    editorCommand: null,
-    notifications: { enabled: true, condition: 'unfocused' },
-    upgrade: { autoInstall: true },
-    transcript: { toolCallDensity: 'compact', thinking: 'grouped' },
-    availableModels: {},
-    availableProviders: {},
-    sessionTitle: null,
-    mcpServersSummary: null,
-    tuiMode: 'fullscreen',
-  };
-}
-
-interface Screen {
-  readonly state: TUIState;
-  readonly vt: VirtualTerminal;
-}
-
-type Shown = Component & Focusable;
-
-async function show(shown: Shown, width: number): Promise<Screen> {
-  const state = createTUIState({
-    initialAppState: appState(),
-    startup: { continueLast: false, yolo: false, auto: false, plan: false },
-    tuiDom: true,
-  });
-  const vt = new VirtualTerminal(width, HEIGHT);
-  (state.ui as { terminal: Terminal }).terminal = vt;
-  mountFooter(state);
-  state.editorContainer.addChild(state.editor);
-  for (let line = 0; line < 3; line++) state.transcriptContainer.addChild(new Text(`transcript line ${line}`, 0, 0));
-  setEditorSlot(state, shown);
-  state.ui.setFocus(shown);
-  state.ui.start();
-  await vt.waitForRender();
-  return { state, vt };
-}
-
-function lines(picker: ChoicePickerComponent): Component & Focusable {
-  return {
-    get focused() {
-      return picker.focused;
-    },
-    set focused(focused: boolean) {
-      picker.focused = focused;
-    },
-    render: (width) => picker.render(width),
-    invalidate: () => picker.invalidate(),
-    handleInput: (data) => picker.handleInput(data),
-    handleMouse: (event) => picker.handleMouse(event),
-  };
-}
-
-function cells(vt: VirtualTerminal): string[] {
-  return Array.from({ length: HEIGHT }, (_, y) =>
-    Array.from({ length: vt.columns }, (_, x) => {
-      const cell = vt.getCell(x, y);
-      if (cell.chars.trim() === '' && !cell.underline && !cell.inverse) return ` /${cell.bg}`;
-      return `${cell.chars}${cell.fg}/${cell.bg}${cell.bold ? 'b' : ''}${cell.dim ? 'd' : ''}${cell.italic ? 'i' : ''}${cell.underline ? 'u' : ''}${cell.inverse ? 'r' : ''}`;
-    }).join(' '),
-  );
-}
-
-async function settle(screen: Screen): Promise<void> {
-  for (let frame = 0; frame < 3; frame++) await screen.vt.waitForRender();
-}
-
-async function expectSameBothWays(
-  make: (onSelect: (value: string) => void, asLines: boolean) => Shown,
-  steps: readonly ((screen: Screen) => void)[],
-  width = WIDTH,
-): Promise<readonly string[]> {
-  const picked = { before: [] as string[], after: [] as string[] };
-  const before = await show(make((value) => picked.before.push(value), true), width);
-  const after = await show(make((value) => picked.after.push(value), false), width);
-  try {
-    for (const [index, step] of [() => {}, ...steps].entries()) {
-      step(before);
-      step(after);
-      await settle(before);
-      await settle(after);
-      expect(cells(after.vt), `after step ${String(index)}`).toEqual(cells(before.vt));
-    }
-    expect(picked.after).toEqual(picked.before);
-    return picked.before;
-  } finally {
-    before.state.ui.stop();
-    after.state.ui.stop();
-  }
-}
-
 function expectSameAsLines(
   options: Omit<ChoicePickerOptions, 'onSelect' | 'onCancel'>,
-  steps: readonly ((screen: Screen) => void)[] = [],
+  steps: readonly Step[] = [],
 ): Promise<readonly string[]> {
-  return expectSameBothWays((onSelect, asLines) => {
+  return expectSameBothWays<string>((onSelect, linesOnly) => {
     const picker = new ChoicePickerComponent({ ...options, onSelect, onCancel: vi.fn() });
-    return asLines ? lines(picker) : picker;
+    return linesOnly ? asLines(picker) : picker;
   }, steps);
 }
 
@@ -162,15 +54,15 @@ class LinePreviewPicker extends PreviewChoicePickerComponent {
 
 function expectPreviewSameAsLines(
   options: Omit<PreviewChoicePickerOptions, 'onSelect' | 'onCancel'>,
-  steps: readonly ((screen: Screen) => void)[] = [],
+  steps: readonly Step[] = [],
 ): Promise<readonly string[]> {
-  return expectSameBothWays(
-    (onSelect, asLines) => {
+  return expectSameBothWays<string>(
+    (onSelect, linesOnly) => {
       const all = { ...options, onSelect, onCancel: vi.fn() };
-      return asLines ? new LinePreviewPicker(all) : new PreviewChoicePickerComponent(all);
+      return linesOnly ? new LinePreviewPicker(all) : new PreviewChoicePickerComponent(all);
     },
     steps,
-    80,
+    { width: 80 },
   );
 }
 
@@ -182,24 +74,6 @@ function numberedPreview(rows: (value: string) => number): ChoicePreview {
     dispose: () => {},
   };
 }
-
-const key = (data: string) => (screen: Screen) => screen.vt.sendInput(data);
-
-const click = (text: string) => (screen: Screen) => {
-  pointer(0, text)(screen);
-  pointer(0, text, 'm')(screen);
-};
-
-const pastClickGuard = () => {
-  vi.setSystemTime(Date.now() + CLICK_GUARD_MS);
-};
-
-const pointer = (code: number, text: string, final: 'M' | 'm' = 'M') => (screen: Screen) => {
-  const rows = screen.vt.getViewport();
-  const y = rows.findIndex((row) => row.includes(text));
-  if (y < 0) throw new Error(`no "${text}" on the screen:\n${rows.join('\n')}`);
-  screen.vt.sendInput(`\u001B[<${code};${rows[y]!.indexOf(text) + 1};${y + 1}${final}`);
-};
 
 let chalkLevel = chalk.level;
 
@@ -279,9 +153,9 @@ describe('ChoicePickerComponent on the new host', () => {
   it('ends a cut row with one … and breaks a word too long for a row, where the lines cut both', async () => {
     const options = [{ value: 'long', label: `Long ${'l'.repeat(70)}`, description: `See ${'p'.repeat(70)}` }];
     const shown = await Promise.all(
-      [true, false].map((asLines) => {
+      [true, false].map((linesOnly) => {
         const picker = new ChoicePickerComponent({ title: 'Fruit', options, onSelect: vi.fn(), onCancel: vi.fn() });
-        return show(asLines ? lines(picker) : picker, WIDTH);
+        return showOnDomHost(linesOnly ? asLines(picker) : picker);
       }),
     );
     try {
@@ -319,7 +193,7 @@ describe('ChoicePickerComponent on the new host', () => {
       },
       onChoose: vi.fn(),
     });
-    const screen = await show(prompt, WIDTH);
+    const screen = await showOnDomHost(prompt);
     try {
       const rows = screen.vt.getViewport().map((row) => row.trimEnd());
       const top = rows.findIndex((row) => row.includes('Delete worktree a-long-feature-branch-name?')) - 1;
@@ -349,7 +223,7 @@ describe('ChoicePickerComponent on the new host', () => {
       onSelect: vi.fn(),
       onCancel: vi.fn(),
     });
-    const screen = await show(picker, WIDTH);
+    const screen = await showOnDomHost(picker);
     try {
       const rows = screen.vt.getViewport();
       const top = rows.findIndex((row) => row.includes('Fruit'));
@@ -367,10 +241,7 @@ describe('ChoicePickerComponent on the new host', () => {
 
   it('fades without the focus, as the lines did', async () => {
     await expectSameAsLines({ title: 'Fruit', options: FRUITS, pageSize: 4 }, [
-      (screen) => {
-        screen.state.ui.setFocus(screen.state.editor);
-        screen.state.ui.requestRender();
-      },
+      blurToEditor,
     ]);
   });
 
@@ -456,12 +327,7 @@ describe('PreviewChoicePickerComponent on the new host', () => {
   it('fades without the focus, as the lines did', async () => {
     await expectPreviewSameAsLines(
       { title: 'Fruit', options: fruits, preview: numberedPreview(() => 2), layout: { maxBodyRows: 6 } },
-      [
-        (screen) => {
-          screen.state.ui.setFocus(screen.state.editor);
-          screen.state.ui.requestRender();
-        },
-      ],
+      [blurToEditor],
     );
   });
 

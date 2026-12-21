@@ -7,6 +7,7 @@ import {
   type TuiMouseEvent,
   type TuiMouseEventResult,
 } from '@moonshot-ai/pi-tui';
+import { themeColor, type Box } from '@moonshot-ai/pi-tui/dom';
 
 import {
   DockSection,
@@ -24,8 +25,19 @@ import {
 import { SearchableList } from '#/tui/utils/searchable-list';
 import type { InlineSkillActivation } from '../../types';
 
+import {
+  blankRow,
+  fadeUnlessFocused,
+  indented,
+  ruledFoot,
+  ruledHead,
+  singleLine,
+} from './dialog-elements';
+
 const MAX_VISIBLE_CHOICES = 5;
 const PREFERRED_SELECTED_OFFSET = 2;
+const TITLE = 'Select messages to undo';
+const HINT = ['↑↓ navigate', 'Enter select', 'Esc cancel'].join(' · ');
 
 export interface UndoChoice {
   readonly id: string;
@@ -43,12 +55,13 @@ export interface UndoSelectorOptions {
 }
 
 export class UndoSelectorComponent extends DockSection implements Focusable {
-  focused = false;
   private readonly opts: UndoSelectorOptions;
   private readonly list: SearchableList<UndoChoice>;
   private readonly shownAt = Date.now();
   private choiceRegions: readonly MouseRowRegion[] = [];
   private submitted = false;
+  private isFocused = false;
+  private readonly parts = new Map<DockPart, Box>();
 
   constructor(opts: UndoSelectorOptions) {
     super(opts.layout);
@@ -58,6 +71,15 @@ export class UndoSelectorComponent extends DockSection implements Focusable {
       toSearchText: (choice) => choice.label,
       initialIndex: Math.max(0, opts.choices.length - 1),
     });
+  }
+
+  get focused(): boolean {
+    return this.isFocused;
+  }
+
+  set focused(focused: boolean) {
+    this.isFocused = focused;
+    for (const part of this.parts.values()) fadeUnlessFocused(part, focused);
   }
 
   handleInput(data: string): void {
@@ -120,12 +142,11 @@ export class UndoSelectorComponent extends DockSection implements Focusable {
   protected renderPart(part: DockPart, width: number): string[] {
     switch (part) {
       case 'head': {
-        const hintParts = ['↑↓ navigate', 'Enter select', 'Esc cancel'];
         return finishDialogLines(
           [
             currentTheme.fg('primary', '─'.repeat(width)),
-            currentTheme.boldFg('primary', ' Select messages to undo'),
-            currentTheme.fg('textMuted', ' ' + hintParts.join(' · ')),
+            currentTheme.boldFg('primary', ` ${TITLE}`),
+            currentTheme.fg('textMuted', ` ${HINT}`),
             '',
           ],
           width,
@@ -141,6 +162,16 @@ export class UndoSelectorComponent extends DockSection implements Focusable {
           this.focused,
         );
     }
+  }
+
+  protected override partElement(part: DockPart): (() => Box) | undefined {
+    if (part === 'body') return undefined;
+    return () => {
+      const box = part === 'head' ? headElement() : footElement();
+      this.parts.set(part, box);
+      fadeUnlessFocused(box, this.isFocused);
+      return box;
+    };
   }
 
   private renderBody(width: number): string[] {
@@ -189,4 +220,20 @@ export class UndoSelectorComponent extends DockSection implements Focusable {
     line += isSelected ? currentTheme.boldFg(token, label) : currentTheme.fg(token, label);
     return line;
   }
+}
+
+function headElement(): Box {
+  const head = ruledHead();
+  head.append(
+    indented(1, singleLine(TITLE, { color: themeColor('primary'), bold: true })),
+    indented(1, singleLine(HINT, { color: themeColor('textMuted') })),
+    blankRow(),
+  );
+  return head;
+}
+
+function footElement(): Box {
+  const foot = ruledFoot();
+  foot.append(blankRow());
+  return foot;
 }

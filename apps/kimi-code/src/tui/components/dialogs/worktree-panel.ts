@@ -7,6 +7,7 @@ import {
   type TuiMouseEvent,
   type TuiMouseEventResult,
 } from '@moonshot-ai/pi-tui';
+import { AnsiComponentElement, Box, themeColor, type Span, type TextBlock } from '@moonshot-ai/pi-tui/dom';
 import type { KimiWorktree } from '@moonshot-ai/kimi-code-sdk';
 
 import { WORKTREE_SHORT_SHA_LENGTH } from '#/constant/worktree';
@@ -26,6 +27,15 @@ import {
 import { SearchableList } from '#/tui/utils/searchable-list';
 import { abbreviateHome } from '#/utils/paths';
 
+import {
+  blankRow,
+  fadeUnlessFocused,
+  indented,
+  ruledFoot,
+  ruledHead,
+  singleLine,
+  span,
+} from './dialog-elements';
 import { truncatePathLeft } from './session-picker';
 
 export type WorktreePanelRow =
@@ -57,6 +67,7 @@ export interface WorktreePanelOptions {
 }
 
 const HINT = '↑↓ navigate · Enter open · Ctrl+N new · Ctrl+X delete · Esc cancel';
+const SEARCH_HINT = '  (type to search)';
 const MISSING_NOTICE = "This worktree's directory is missing. Press Ctrl+X to remove the git record.";
 const SOURCE_DELETE_NOTICE = "You can't delete the source checkout.";
 const CURRENT_DELETE_NOTICE = "You're in this worktree. Leave it first, or exit Kimi Code to clean it up.";
@@ -80,14 +91,32 @@ export function suggestWorktreeName(query: string): string | undefined {
   return sanitized;
 }
 
+interface HeadElements {
+  readonly box: Box;
+  readonly searchHint: Span;
+  readonly hint: TextBlock;
+  readonly notice: Box;
+  readonly search: Box;
+  readonly query: Span;
+  shownNotice: WorktreePanelNotice | undefined;
+}
+
+interface FootElements {
+  readonly box: Box;
+  readonly status: Box;
+  readonly count: TextBlock;
+}
+
 export class WorktreePanelComponent extends DockSection implements Focusable {
-  focused = false;
   private readonly list: SearchableList<WorktreePanelRow>;
   private readonly shownAt = Date.now();
   private totalRows: number;
   private notice: WorktreePanelNotice | undefined;
   private rowRegions: readonly MouseRowRegion[] = [];
   private emptyCreateRow: MouseRowRegion | undefined;
+  private isFocused = false;
+  private head: HeadElements | undefined;
+  private foot: FootElements | undefined;
 
   constructor(private readonly opts: WorktreePanelOptions) {
     super(opts.layout);
@@ -101,16 +130,32 @@ export class WorktreePanelComponent extends DockSection implements Focusable {
     });
   }
 
+  get focused(): boolean {
+    return this.isFocused;
+  }
+
+  set focused(focused: boolean) {
+    this.isFocused = focused;
+    this.updateParts();
+  }
+
   setRows(rows: readonly WorktreePanelRow[]): void {
     this.totalRows = rows.length;
     this.list.setItems(rows);
+    this.updateParts();
   }
 
   setNotice(notice: WorktreePanelNotice | undefined): void {
     this.notice = notice;
+    this.updateParts();
   }
 
   handleInput(data: string): void {
+    this.applyInput(data);
+    this.updateParts();
+  }
+
+  private applyInput(data: string): void {
     if (this.list.isPasting()) {
       const previousQuery = this.list.view().query;
       if (this.list.handleKey(data)) {
@@ -169,7 +214,19 @@ export class WorktreePanelComponent extends DockSection implements Focusable {
     }
   }
 
+  protected override partElement(part: DockPart): (() => Box) | undefined {
+    if (part === 'head') return () => this.headElement();
+    if (part === 'foot') return () => this.footElement();
+    return undefined;
+  }
+
   protected override handlePartMouse(part: DockPart, event: TuiMouseEvent): TuiMouseEventResult | undefined {
+    const result = this.partMouse(part, event);
+    this.updateParts();
+    return result;
+  }
+
+  private partMouse(part: DockPart, event: TuiMouseEvent): TuiMouseEventResult | undefined {
     if (!this.focused) return focusOnUnfocusedMouse(event);
     if (part !== 'body') return undefined;
     if (this.emptyCreateRow !== undefined) {
@@ -197,10 +254,80 @@ export class WorktreePanelComponent extends DockSection implements Focusable {
     });
   }
 
+  private headElement(): Box {
+    const searchHint = span(SEARCH_HINT, { color: themeColor('textMuted') });
+    const title = singleLine('');
+    title.append(
+      span('Worktrees', { color: themeColor('primary'), bold: true }),
+      span(`  ${this.opts.repoName}`, { color: themeColor('textMuted') }),
+      searchHint,
+    );
+    const hint = singleLine('', { color: themeColor('textMuted') });
+    const query = span('', { color: themeColor('text') });
+    const searchLine = singleLine('');
+    searchLine.append(span('Search: ', { color: themeColor('primary') }), query);
+    const search = indented(1, searchLine);
+    const notice = new Box();
+    const box = ruledHead();
+    box.append(indented(1, title), indented(1, hint), notice, blankRow(), search);
+    this.head = { box, searchHint, hint, notice, search, query, shownNotice: undefined };
+    this.updateParts();
+    return box;
+  }
+
+  private footElement(): Box {
+    const path = new AnsiComponentElement({
+      render: (width) => [this.selectedPathLine(width)],
+      invalidate: () => {},
+    });
+    Object.assign(path.style, { flexBasis: 0, flexGrow: 1 });
+    const count = singleLine('', { color: themeColor('textMuted'), flexShrink: 0 });
+    const status = new Box();
+    Object.assign(status.style, { flexDirection: 'row', gap: 2, paddingLeft: 1, paddingRight: 1 });
+    status.append(path, count);
+    const box = ruledFoot();
+    box.append(blankRow(), status);
+    this.foot = { box, status, count };
+    this.updateParts();
+    return box;
+  }
+
+  private updateParts(): void {
+    const { head, foot } = this;
+    if (head === undefined && foot === undefined) return;
+    const view = this.list.view();
+    if (head !== undefined) {
+      head.searchHint.hidden = view.query.length > 0;
+      head.hint.textContent = hintText(view.query);
+      head.search.hidden = view.query.length === 0;
+      head.query.textContent = view.query;
+      if (head.shownNotice !== this.notice) {
+        head.shownNotice = this.notice;
+        head.notice.replaceChildren(...noticeRows(this.notice));
+      }
+      fadeUnlessFocused(head.box, this.focused);
+    }
+    if (foot !== undefined) {
+      const count = this.counterText(view);
+      foot.count.textContent = count;
+      foot.count.hidden = count === '';
+      foot.status.hidden = count === '' && view.items[view.selectedIndex] === undefined;
+      fadeUnlessFocused(foot.box, this.focused);
+    }
+  }
+
+  private selectedPathLine(width: number): string {
+    const view = this.list.view();
+    const selected = view.items[view.selectedIndex];
+    if (selected === undefined) return '';
+    const line = currentTheme.fg('textMuted', truncatePathLeft(abbreviateHome(rowPath(selected)), width));
+    return this.focused ? line : currentTheme.fade(line);
+  }
+
   private renderHead(width: number): string[] {
     const view = this.list.view();
-    const titleSuffix = view.query.length === 0 ? '  (type to search)' : '';
-    const hint = view.query.length > 0 ? `Backspace clear · ${HINT}` : HINT;
+    const titleSuffix = view.query.length === 0 ? SEARCH_HINT : '';
+    const hint = hintText(view.query);
     const lines = [
       currentTheme.fg('primary', '─'.repeat(width)),
       currentTheme.boldFg('primary', ' Worktrees') +
@@ -336,6 +463,17 @@ export class WorktreePanelComponent extends DockSection implements Focusable {
       this.opts.onDelete(row);
     }
   }
+}
+
+function hintText(query: string): string {
+  return query.length > 0 ? `Backspace clear · ${HINT}` : HINT;
+}
+
+function noticeRows(notice: WorktreePanelNotice | undefined): Box[] {
+  if (notice === undefined) return [];
+  return notice.text
+    .split('\n')
+    .map((line) => (line === '' ? blankRow() : indented(1, singleLine(line, { color: themeColor(notice.tone) }))));
 }
 
 function rowName(row: WorktreePanelRow, repoName: string): string {
