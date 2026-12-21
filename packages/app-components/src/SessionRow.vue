@@ -4,7 +4,7 @@ import { useI18n } from 'vue-i18n';
 import './lib/anchored-menu.css';
 import type { Session } from '@moonshot-ai/app-core/client/types';
 import { copyTextToClipboard, isWorktreeSession, sessionLink, sessionLinksSupported } from '@moonshot-ai/app-core/lib';
-import { Badge, Icon, IconButton, Menu, MenuItem, Spinner, StatusDot, Tooltip, useImeComposition } from '@moonshot-ai/app-ui';
+import { Badge, Icon, IconButton, isImeKeyEvent, Menu, MenuItem, Spinner, StatusDot, Tooltip } from '@moonshot-ai/app-ui';
 import { applySessionEmoji, splitSessionEmoji } from '@moonshot-ai/app-core/lib';
 import SessionEmojiPicker from './SessionEmojiPicker.vue';
 import WorkspaceIcon from './WorkspaceIcon.vue';
@@ -173,7 +173,9 @@ onUnmounted(() => {
 });
 
 const emojiSplit = computed(() => splitSessionEmoji(props.session.title));
+const untitled = computed(() => props.session.title.trim().length === 0);
 const displayText = computed(() => {
+  if (untitled.value) return t('sidebar.untitledSession');
   const e = emojiSplit.value.emoji;
   return e ? props.session.title.slice(e.length) : props.session.title;
 });
@@ -264,7 +266,7 @@ function onPickerDocClick(e: MouseEvent): void {
 
 function onPickerKeydown(e: KeyboardEvent): void {
   if (e.key !== 'Escape') return;
-  if (pickerRef.value?.isComposingKeyEvent(e)) return;
+  if (pickerRef.value?.isImeKeyEvent(e)) return;
   e.preventDefault();
   e.stopPropagation();
   closePicker();
@@ -310,7 +312,6 @@ const renameWrapRef = ref<HTMLElement | null>(null);
 const generatingTitle = ref(false);
 let beforeGenTitle = '';
 let lastGenFilledTitle: string | null = null;
-const { handleCompositionStart, handleCompositionEnd, isComposingKeyEvent } = useImeComposition();
 async function startRename(): Promise<void> {
   closeMenu();
   closePicker();
@@ -338,12 +339,12 @@ function commitRename(): void {
   finishRename();
 }
 function onRenameEnter(e: KeyboardEvent): void {
-  if (isComposingKeyEvent(e)) return;
+  if (isImeKeyEvent(e)) return;
   if (generatingTitle.value) return;
   finishRename();
 }
 function onRenameEscape(e: KeyboardEvent): void {
-  if (isComposingKeyEvent(e)) return;
+  if (isImeKeyEvent(e)) return;
   cancelRename();
 }
 function cancelRename(): void {
@@ -546,8 +547,6 @@ function openPullRequest(): void {
                 :readonly="generatingTitle"
                 @keydown.enter.stop="onRenameEnter"
                 @keydown.esc.stop="onRenameEscape"
-                @compositionstart="handleCompositionStart"
-                @compositionend="handleCompositionEnd"
                 @blur="commitRename"
               />
               <span v-if="generatingTitle" class="gen-dots" aria-hidden="true"><i /><i /><i /></span>
@@ -564,7 +563,7 @@ function openPullRequest(): void {
                 </IconButton>
               </Tooltip>
             </div>
-            <span v-else ref="titleRef" class="t" @dblclick.stop="startRename"><span ref="titleInnerRef" class="t-inner"><button
+            <span v-else ref="titleRef" class="t" :class="{ untitled }" @dblclick.stop="startRename"><span ref="titleInnerRef" class="t-inner"><button
               v-if="emojiSplit.emoji"
               type="button"
               class="emoji"
@@ -837,6 +836,9 @@ function openPullRequest(): void {
 }
 .se.env-invalid .t {
   color: var(--color-text-faint);
+}
+.t.untitled {
+  color: var(--color-text-muted);
 }
 .act .wt {
   color: var(--color-text-faint);

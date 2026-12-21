@@ -16,8 +16,8 @@ import type { LoopRecordedEvent } from '@moonshot-ai/agent-core-v2/agent/context
 import { LlmToolsSnapshot } from '@moonshot-ai/agent-core-v2/agent/loop/llmRequestOps';
 import { TurnEnded, TurnPrompt } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
 import { ConfigUpdate, ProfileBind } from '@moonshot-ai/agent-core-v2/agent/profile/profileOps';
-import { TaskStarted } from '@moonshot-ai/agent-core-v2/agent/task/taskOps';
-import type { AgentTaskInfo } from '@moonshot-ai/agent-core-v2/agent/task/types';
+import { TaskStarted } from '@moonshot-ai/agent-core-v2/features/task/agent/taskOps';
+import type { AgentTaskInfo } from '@moonshot-ai/agent-core-v2/features/task/agent/types';
 import { AgentStateService } from '@moonshot-ai/agent-core-v2/agent/state/agentStateService';
 import { ToolUpdated } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/toolExecutorEvents';
 import { EventBusService } from '@moonshot-ai/agent-core-v2/app/event/eventBusService';
@@ -257,6 +257,28 @@ describe('conversation fold', () => {
         timing: { first_token_ms: 40, server_decode_ms: 7 },
       },
     ]);
+  });
+
+  it('carries the model and request id of each step into its request debug', () => {
+    const records = [
+      turnPrompt(0, 'p1'),
+      userMessage('p1', 'hello'),
+      stepBegin(0, 1, 's1'),
+      contentPart(0, 1, 's1', { type: 'text', text: 'answer' }, 0),
+      stepEnd(0, 1, 's1', {
+        finishReason: 'end_turn',
+        provider: 'kimi',
+        model: 'kimi-k3',
+        requestId: 'req_example_1',
+      }),
+    ];
+
+    expect(fold(records, undefined, true).turns[0]?.items[1]?.debug).toEqual({
+      finish_reason: 'end_turn',
+      provider: 'kimi',
+      model: 'kimi-k3',
+      request_id: 'req_example_1',
+    });
   });
 
   it('keeps visible user content and skill paths while hiding attachment server paths', () => {
@@ -1468,7 +1490,7 @@ describe('conversation feed', () => {
 
     streamPart(h, { type: 'text', text: 'Affected: eu-west ' }, { block: 0 });
     streamPart(h, { type: 'function', id: 'call-retry', name: 'Bash', arguments: '{"command":', _streamIndex: 0 });
-    streamPart(h, { type: 'tool_call_part', index: 0, argumentsPart: '"ls"}' });
+    streamPart(h, { type: 'tool_call_part', index: 0, argumentsPart: '"ls"}', toolCallId: 'call-retry' });
 
     retryAttempt(h, { reason: 'backoff' });
 
@@ -1550,15 +1572,15 @@ describe('conversation feed', () => {
     h.dispatcher.dispose();
   });
 
-  it('scopes streamed tool call index mappings to their step and clears them on step and turn boundaries', async () => {
+  it('routes tool_call_part continuations by toolCallId and drops fragments without one', async () => {
     const h = feedHarness([]);
     await runningTurn(h);
 
     streamPart(h, { type: 'tool_call_part', index: 7, argumentsPart: 'orphan' });
     streamPart(h, { type: 'function', id: 'call-a', name: 'Bash', arguments: null, _streamIndex: 0 });
     streamPart(h, { type: 'function', id: 'call-b', name: 'Read', arguments: '{"path":', _streamIndex: 1 });
-    streamPart(h, { type: 'tool_call_part', index: 0, argumentsPart: '{"command":"ls"}' });
-    streamPart(h, { type: 'tool_call_part', index: 1, argumentsPart: '"a.ts"}' });
+    streamPart(h, { type: 'tool_call_part', index: 0, argumentsPart: '{"command":"ls"}', toolCallId: 'call-a' });
+    streamPart(h, { type: 'tool_call_part', index: 1, argumentsPart: '"a.ts"}', toolCallId: 'call-b' });
 
     expect(frameSummary(h.events)).toEqual([
       'item.started:call-a',
@@ -1578,7 +1600,7 @@ describe('conversation feed', () => {
     expect(h.events).toEqual([]);
 
     streamPart(h, { type: 'function', id: 'call-c', name: 'Bash', arguments: null, _streamIndex: 0 }, { step: 2 });
-    emitCore(h, { type: 'turn.ended', turnId: 0, outcome: { type: 'done' } });
+    emitCore(h, { type: 'turn.ended', promptIds: [], turnId: 0, outcome: { type: 'done' } });
     await h.dispatcher.dispatch(new TurnEnded({ agentId: 'main', turnId: 0, reason: 'completed' }));
     await flushed();
 
@@ -1632,7 +1654,7 @@ describe('conversation feed', () => {
 
     const display = { kind: 'command', command: 'ls' } as const;
     streamPart(h, { type: 'function', id: 'call-1', name: 'Bash', arguments: '{"command":', _streamIndex: 0 });
-    streamPart(h, { type: 'tool_call_part', index: 0, argumentsPart: '"ls"}' });
+    streamPart(h, { type: 'tool_call_part', index: 0, argumentsPart: '"ls"}', toolCallId: 'call-1' });
     await h.dispatcher.dispatch(new InteractionRequestEvent({
       agentId: 'main',
       id: 'i1',
@@ -1740,6 +1762,133 @@ describe('conversation feed', () => {
       record('prompt.completed', { promptId: 'p2', reason: 'blocked' }),
     ]);
     expect(rejected.trailingRejectedPrompt).toBe(true);
+  });
+
+  it('shows a blocked turn without a prompt record as an ended blocked turn carrying the hook reason and its prompt ids', () => {
+    const state = fold([
+      turnPrompt(0, 'p1'),
+      userMessage('p1', 'work'),
+      turnEnded(0, 'completed'),
+      record('turn.ended', {
+        turnId: 1,
+        reason: 'blocked',
+        error: { code: 'prompt.blocked', message: 'no secrets allowed', name: 'Error2', retryable: false },
+        continuation: 'none',
+        promptIds: ['p2'],
+      }),
+      record('prompt.completed', { promptId: 'p2', reason: 'blocked' }),
+      turnPrompt(2, 'p3'),
+      userMessage('p3', 'next'),
+      turnEnded(2, 'completed'),
+    ]);
+
+    expect(state.turns.map((turn) => [turn.turn_number, turn.outcome, turn.end_reason])).toEqual([
+      [0, 'completed', undefined],
+      [1, 'failed', 'blocked'],
+      [2, 'completed', undefined],
+    ]);
+    expect(state.turns[1]).toMatchObject({
+      status: 'ended',
+      prompt_ids: ['p2'],
+      error: { code: 'prompt.blocked', message: 'no secrets allowed' },
+      continuation: 'none',
+      items: [],
+    });
+    expect(state.anchors).toHaveLength(2);
+  });
+
+  it('shows a prompt whose hook gate failed before its turn as an ended failed turn carrying the hook error and its prompt ids', () => {
+    const state = fold([
+      turnPrompt(0, 'p1'),
+      userMessage('p1', 'work'),
+      turnEnded(0, 'completed'),
+      record('turn.ended', {
+        turnId: 1,
+        reason: 'failed',
+        error: { code: 'internal', message: 'gate exploded', name: 'Error2', retryable: false },
+        continuation: 'none',
+        promptIds: ['p2'],
+      }),
+      record('prompt.completed', { promptId: 'p2', reason: 'failed' }),
+    ]);
+
+    expect(state.turns.map((turn) => [turn.turn_number, turn.outcome, turn.end_reason])).toEqual([
+      [0, 'completed', undefined],
+      [1, 'failed', 'error'],
+    ]);
+    expect(state.turns[1]).toMatchObject({
+      status: 'ended',
+      prompt_ids: ['p2'],
+      error: { message: 'gate exploded' },
+      items: [],
+    });
+    expect(state.trailingRejectedPrompt).toBe(true);
+    expect(state.anchors).toHaveLength(1);
+  });
+
+  it('keeps a blocked turn that carried no prompt out of the conversation', () => {
+    const state = fold([
+      turnPrompt(0, 'p1'),
+      userMessage('p1', 'work'),
+      turnEnded(0, 'completed'),
+      record('turn.ended', {
+        turnId: 1,
+        reason: 'blocked',
+        error: { code: 'prompt.blocked', message: 'no secrets allowed', name: 'Error2', retryable: false },
+        continuation: 'none',
+        promptIds: [],
+      }),
+    ]);
+
+    expect(state.turns).toHaveLength(1);
+    expect(state.turns[0]).toMatchObject({ outcome: 'completed' });
+    expect(state.trailingRejectedPrompt).toBe(false);
+  });
+
+  it('marks a trailing blocked turn as not continuable and undoes it together with the real turn before it', () => {
+    const state = fold([
+      turnPrompt(0, 'p1'),
+      userMessage('p1', 'work'),
+      turnEnded(0, 'completed'),
+      record('turn.ended', { turnId: 1, reason: 'blocked', promptIds: ['p2'] }),
+    ]);
+    expect(state.trailingRejectedPrompt).toBe(true);
+
+    undoConversationTurns(state, 1);
+    expect(state.turns).toEqual([]);
+    expect(state.trailingRejectedPrompt).toBe(false);
+  });
+
+  it('does not mark a failed injection-opened or injection-steered turn as a trailing rejected prompt', () => {
+    const opened = fold([
+      record('turn.prompt', {
+        turnId: 2,
+        promptId: 'wake-1',
+        origin: { kind: 'injection', variant: 'tower_inbox' },
+        input: [],
+        trigger: 'notify',
+      }),
+      userMessage('wake-1', '1 new tower inbox message', { kind: 'injection', variant: 'tower_inbox' }),
+      stepBegin(2, 1, 's-wake'),
+      turnEnded(2, 'failed', { error: { code: 'provider.connection_error', message: 'fetch failed', retryable: true } }),
+      record('prompt.completed', { promptId: 'wake-1', reason: 'failed' }),
+    ]);
+    expect(opened.trailingRejectedPrompt).toBe(false);
+    expect(opened.turns.at(-1)).toMatchObject({ status: 'ended', outcome: 'failed', items: [] });
+
+    applyConversationRecord(opened, record('prompt.completed', { promptId: 'wake-2', reason: 'failed' }));
+    expect(opened.trailingRejectedPrompt).toBe(true);
+
+    const steered = fold([
+      turnPrompt(0, 'p1'),
+      userMessage('p1', 'work'),
+      stepBegin(0, 1, 's1'),
+      userMessage('wake-2', 'tower inbox steer', { kind: 'injection', variant: 'tower_inbox_steer' }),
+      turnEnded(0, 'failed'),
+      record('prompt.completed', { promptId: 'p1', reason: 'failed' }),
+      record('prompt.completed', { promptId: 'wake-2', reason: 'failed' }),
+    ]);
+    expect(steered.trailingRejectedPrompt).toBe(false);
   });
 
   it('keeps a failed continuation turn continuable while rejecting subsequent failed submissions', () => {

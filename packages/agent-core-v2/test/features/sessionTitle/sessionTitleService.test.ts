@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { OAuthConnectionError, OAuthUnauthorizedError } from '@moonshot-ai/kimi-code-oauth';
+import { OAuthConnectionError, OAuthUnauthorizedError } from '@moonshot-ai/kimi-code-account';
 import { createKimiServices, serviceError, type KimiServices } from '@moonshot-ai/testkit/services';
 
 import { DisposableStore, type IDisposable } from '#/_base/di/lifecycle';
@@ -96,13 +96,14 @@ class FakeSessionMetadata implements ISessionMetadata {
     return Promise.resolve();
   }
 
-  async applyPromptMetadata(lastPrompt: string, title: string): Promise<boolean> {
-    const applyTitle = this.meta.titleKind !== 'custom' && isUntitled(this.meta.title);
+  applyPromptMetadata(lastPrompt: string | undefined): SessionMetaPatch {
+    const applyTitle =
+      lastPrompt !== undefined && this.meta.titleKind !== 'custom' && isUntitled(this.meta.title);
     const patch: SessionMetaPatch = applyTitle
-      ? { lastPrompt, title, titleKind: 'replaceable' }
+      ? { lastPrompt, title: lastPrompt, titleKind: 'replaceable' }
       : { lastPrompt };
-    await this.update(patch);
-    return applyTitle;
+    void this.update(patch);
+    return patch;
   }
 
   addVisibleClients(): Promise<undefined> {

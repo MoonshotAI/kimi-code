@@ -36,9 +36,13 @@ if (isCanaryVersion(app.getVersion())) {
 if (e2eWindowMode() === 'quiet' && process.platform === 'darwin') app.setActivationPolicy('prohibited');
 
 if (process.platform === 'win32' && process.argv.includes('--restore-lid-sleep-on-uninstall')) {
+  initMainLogging();
   void import('../system/uninstall-power-settings')
     .then(({ restorePowerSettingsForUninstall }) => restorePowerSettingsForUninstall())
-    .catch(() => app.exit(1));
+    .catch((error: unknown) => {
+      log.error('[uninstall] unexpected failure while restoring lid-close power settings', error);
+      app.exit(1);
+    });
 } else {
   captureOriginalRuntimeEnvironment();
   if (!bootActivePrPreview()) {

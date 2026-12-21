@@ -8,6 +8,7 @@
 
 | 场景 | 保障什么 | 来源 | 改动须知 |
 |---|---|---|---|
+| `pinned-conversation-stays-separate-from-work-queued-in-another-session` | 切回置顶会话后，另一会话在后台继续处理排队输入。重启并再次切换后，两个会话只把各自的历史交给模型 | 延伸 #5663 的置顶与 #6042 的队列 | 契约。先等待另一会话的未读标记，再在置顶会话追问，核对重启后的置顶状态及两边实际请求 |
 | `pinned-session-stays-pinned-on-another-web-port` | 置顶的会话在 Web 换了端口（新的浏览器源，本地存储是空的）之后仍然置顶，对话能接着聊 | #5663（侧栏整理和引导在各窗口间共享） | 契约。只在 Web 跑：只有 Web 的地址用户能改；Desktop 每次启动都换端口，已由 `restart()` 覆盖 |
 
 ## 不在这里

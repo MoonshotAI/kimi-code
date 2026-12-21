@@ -10,9 +10,10 @@ import {
   KimiOAuthToolkit,
   OAuthUnauthorizedError,
   resolveKimiCodeOAuthRef,
-} from '@moonshot-ai/kimi-code-oauth';
+} from '@moonshot-ai/kimi-code-account';
 import { removeDirectory, zipArchive } from '@moonshot-ai/testkit/fixtures';
 import {
+  createGitHubSource,
   serviceError,
   startKimiServices,
   type KimiEndpoint,
@@ -1034,22 +1035,15 @@ describe('server-v2 /api/v1 plugins', () => {
     serveCatalog({
       plugins: [{ id: 'github-plugin', source: 'https://github.com/example/repo/tree/v1' }],
     });
+    const github = createGitHubSource({ repository: 'example/repo', ref: 'v1', commits: [sha], archive: buffer });
     const currentFetch = globalThis.fetch;
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (input: string | URL, init?: RequestInit) => {
-        const url = String(input);
-        if (url === 'https://github.com/example/repo/commits/v1.atom') {
-          return new Response(`<entry><id>tag:github.com,2008:Grit::Commit/${sha}</id></entry>`, {
-            status: 200,
-          });
-        }
-        if (url === `https://codeload.github.com/example/repo/zip/${sha}`) {
-          return new Response(buffer, { status: 200 });
-        }
-        return currentFetch(input as never, init);
-      }),
-    );
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input, init) => {
+      const url = fetchInputUrl(input);
+      if (url.startsWith('https://github.com/') || url.startsWith('https://codeload.github.com/')) {
+        return github.fetch(input, init);
+      }
+      return currentFetch(input, init);
+    }));
 
     const installed = await call<{ id: string; origin: string; source: string }>(
       'POST',
@@ -1057,6 +1051,8 @@ describe('server-v2 /api/v1 plugins', () => {
       { marketplace_id: 'github-plugin' },
     );
 
+    github.verify();
+    expect(github.downloads).toEqual([`/example/repo/zip/${sha}`]);
     expect(installed.body.code).toBe(0);
     expect(installed.body.data).toMatchObject({
       id: 'github-plugin',
@@ -1315,7 +1311,8 @@ describe('server-v2 /api/v1 plugins', () => {
       getAccessToken: async () => 'managed-token',
     });
     const currentFetch = globalThis.fetch;
-    const catalogRedirect = 'https://cdn.example.test/catalog.json';
+    const catalogRedirect = cdn.baseUrl + '/plugins/marketplace';
+    cdn.pluginMarketplace(catalog);
     const artifactRedirect = 'https://cdn.example.test/demo.zip';
     const redirectedRequests: Array<{ url: string; headers: Headers }> = [];
     vi.stubGlobal(
@@ -1327,7 +1324,7 @@ describe('server-v2 /api/v1 plugins', () => {
         }
         if (url === catalogRedirect) {
           redirectedRequests.push({ url, headers: new Headers(init?.headers) });
-          return new Response(JSON.stringify(catalog), { status: 200 });
+          return cdn.fetch(input, init);
         }
         if (url === archive.url) {
           return new Response(null, { status: 302, headers: { location: artifactRedirect } });

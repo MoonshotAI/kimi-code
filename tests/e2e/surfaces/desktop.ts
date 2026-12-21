@@ -6,8 +6,10 @@ import { fileURLToPath } from 'node:url';
 import { ELECTRON_BROWSER_PRELOAD, killProcessTree, NETWORK_GUARD_PRELOAD, networkGuardEnv, readNetworkViolations, repoPath, systemBrowserEnv, TIMEOUTS, until, WaitTimeoutError, type TestHome } from '@moonshot-ai/testkit/fixtures';
 import { _electron, errors, type ElectronApplication, type Frame, type Page } from '@playwright/test';
 
+import { ShutdownObserver } from '../support/desktop-shutdown';
 import { recordMode } from '../support/replay';
 import { StartupFailure, type BrowserControl, type Diagnostic, type KimiAccount, type PageDialogAnswerer, type ReopenState, type SitePermissionSetting, type SurfaceDriver, type SurfaceLaunch, type TerminalCloseAnswer } from '../support/verbs';
+import type { DesktopServer } from './web';
 import { productEnv } from './environment';
 import { offlineStubs } from './offline';
 import { OFFLINE_NAMES, PageDriver, reasonOf } from './page-driver';
@@ -27,6 +29,7 @@ interface DesktopLaunch {
   readonly workspaceTrust: SurfaceLaunch['workspaceTrust'];
   readonly account: KimiAccount | undefined;
   readonly serverFolderTaken: boolean;
+  readonly external: DesktopServer | undefined;
 }
 
 class DesktopDriver extends PageDriver {
@@ -35,23 +38,28 @@ class DesktopDriver extends PageDriver {
   private readonly workspace: string;
   private readonly networkLog: string;
   private readonly desktopLog: string;
+  private readonly launchNumber: number;
   private readonly reopening: boolean;
   private readonly lastPrompt: string | undefined;
   private readonly workspaceTrust: SurfaceLaunch['workspaceTrust'];
   private readonly browserLog: string;
   private readonly serverFolderTaken: boolean;
+  private readonly external: DesktopServer | undefined;
   private failurePage: Page | undefined;
   private output = '';
+  private shutdown: ShutdownObserver | undefined;
   private exit: { readonly code: number | null; readonly signal: string | null } | undefined;
 
-  constructor(app: ElectronApplication, home: TestHome, networkLog: string, { launch, lastPrompt, workspaceTrust, account, serverFolderTaken }: DesktopLaunch) {
+  constructor(app: ElectronApplication, home: TestHome, networkLog: string, { launch, lastPrompt, workspaceTrust, account, serverFolderTaken, external }: DesktopLaunch) {
     super(app.context(), home.root, 'desktop', launch, account);
     this.browserLog = browserLogOf(home.root);
-    this.desktopLog = join(home.dataDir, 'logs', 'kimi-code-desktop.log');
+    this.desktopLog = join(external ? join(home.root, 'desktop-home') : home.dataDir, 'logs', 'kimi-code-desktop.log');
+    this.launchNumber = launch;
     this.reopening = launch > 1;
     this.lastPrompt = lastPrompt;
     this.workspaceTrust = workspaceTrust;
     this.serverFolderTaken = serverFolderTaken;
+    this.external = external;
     this.app = app;
     this.child = app.process();
     this.workspace = home.workspace;
@@ -63,7 +71,9 @@ class DesktopDriver extends PageDriver {
     this.child.stderr?.on('data', collect);
     this.child.once('exit', (code, signal) => {
       this.exit = { code, signal };
+      this.shutdown?.exited(code, signal);
     });
+    this.child.once('close', () => this.shutdown?.processClosed());
   }
 
   async ready(): Promise<void> {
@@ -151,7 +161,7 @@ class DesktopDriver extends PageDriver {
 
   private async enter(page: Page): Promise<void> {
     const expectedBash = process.env['E2E_EXPECT_WINDOWS_BASH'];
-    if (expectedBash) {
+    if (expectedBash && !this.external) {
       const selection = await until('Desktop to log the selected Windows Bash', async () =>
         (await readFile(this.desktopLog, 'utf8')).split(/\r?\n/).findLast(line => line.includes('Windows Bash selected ')), { timeoutMs: TIMEOUTS.server });
       const expected = `bundled=${expectedBash === 'fallback'} source=${expectedBash} `;
@@ -160,6 +170,7 @@ class DesktopDriver extends PageDriver {
     this.show(page, this.workspace, () => this.wait('the window that shows menus', () => this.app.windows().find((candidate) => candidate.url().startsWith(MENU_OVERLAY))));
     await page.waitForLoadState('domcontentloaded', { timeout: TIMEOUTS.server });
     if (!this.reopening) {
+      if (this.external) await this.enterServerToken(page, this.external.credential, this.external.corrected);
       if (this.workspaceTrust === 'trust') await this.trustWorkspace(page);
       if (await this.keepWelcomeForSignIn(page, () => this.finishStartup(page))) return;
       await this.skipWelcome(page);
@@ -204,6 +215,29 @@ class DesktopDriver extends PageDriver {
 
   reopenState(): ReopenState {
     return {};
+  }
+
+  private externalService(): DesktopServer {
+    if (!this.external) throw new Error('Stopping the server independently of Desktop requires serverToken to connect to an external service.');
+    return this.external;
+  }
+
+  async stopServer(): Promise<void> {
+    if (!(await this.idle())) throw new Error('stopServer() needs an idle product.');
+    await this.externalService().stop();
+  }
+
+  async startServer(): Promise<void> {
+    await this.externalService().start(() => this.watchReconnect());
+  }
+
+  async sendWithoutServer(text: string): Promise<void> {
+    this.externalService();
+    await this.sendUnanswered(text);
+  }
+
+  importCliSession(title: string): Promise<void> {
+    return this.window().importCliSession(title);
   }
 
   setBrowserControl(state: BrowserControl): Promise<void> {
@@ -276,29 +310,25 @@ class DesktopDriver extends PageDriver {
   }
 
   private async quit(): Promise<void> {
-    let closed: { readonly refused: string | undefined } | undefined;
-    void this.app.close().then(
-      () => {
-        closed = { refused: undefined };
-      },
-      (error: unknown) => {
-        closed = { refused: reasonOf(error) };
-      },
-    );
+    const shutdown = new ShutdownObserver(this.launchNumber, () => this.app.close());
+    this.shutdown = shutdown;
     let exit;
     try {
       exit = await until('the Desktop app to exit', () => this.exit, { timeoutMs: TIMEOUTS.server });
     } catch (cause) {
       throw new Error(`The Desktop app did not exit after it was asked to quit.\n${this.describe()}`, { cause });
     }
-    const stuck = await this.finishClosing(() => closed);
+    const stuck = await this.finishClosing(shutdown);
     const problems = [
       ...(exit.code === 0 ? [] : [`The Desktop app exited with code ${String(exit.code)} and signal ${String(exit.signal)}.`]),
       ...(stuck === undefined ? [] : [stuck]),
-      ...(closed?.refused === undefined ? [] : [`Closing the Desktop app reported: ${closed.refused}`]),
       ...this.pageProblems(),
     ];
     if (problems.length > 0) throw new Error(`${problems.join('\n')}\n${this.describe()}`);
+  }
+
+  async finishShutdown() {
+    return this.shutdown?.finish();
   }
 
   async kill(): Promise<void> {
@@ -330,11 +360,13 @@ class DesktopDriver extends PageDriver {
     }
   }
 
-  private async finishClosing(closed: () => object | undefined): Promise<string | undefined> {
-    if (await this.within('closing the Desktop app to finish', closed)) return undefined;
+  private async finishClosing(shutdown: ShutdownObserver): Promise<string | undefined> {
+    if (await this.within('closing the Desktop app to finish', () => shutdown.settled)) return undefined;
     const gone = await this.within("the Desktop app's own processes to exit", () => (this.ownProcessesAlive() ? undefined : true));
     if (!gone) return 'The Desktop app exited, but processes of its own were still running.';
-    this.output = `${this.output}\nThe app and its own processes had exited, but something outside its process group still held its pipes or its debugging connection, so closing it was left unfinished.`;
+    if (shutdown.settled) return undefined;
+    this.output = `${this.output}\nThe app and its own processes exited before Playwright finished closing. Releasing inherited pipes.`;
+    shutdown.releasingPipes();
     this.dropPipes();
     return undefined;
   }
@@ -392,7 +424,7 @@ class DesktopDriver extends PageDriver {
   }
 }
 
-export async function startDesktop({ home, reopen, workspaceTrust, kimiAccount, serverFolderTaken }: SurfaceLaunch): Promise<SurfaceDriver<'desktop'>> {
+export async function startDesktop({ home, reopen, workspaceTrust, kimiAccount, serverFolderTaken }: SurfaceLaunch, external?: DesktopServer): Promise<SurfaceDriver<'desktop'>> {
   const desktop = repoPath('apps', 'desktop');
   for (const built of [join(desktop, 'out', 'main.cjs'), join(desktop, 'desktop-dist', 'index.html')]) {
     if (!existsSync(built)) throw new Error(`${built} does not exist; build the Desktop app first with "pnpm --filter kimi-code-app run build".`);
@@ -409,6 +441,7 @@ export async function startDesktop({ home, reopen, workspaceTrust, kimiAccount, 
     env: {
       ...productEnv(home, kimiAccount, {
         ...windowsHome,
+        ...(external ? { KIMI_SERVER_URL: external.origin, KIMI_CODE_HOME: join(home.root, 'desktop-home') } : {}),
         ELECTRON_RUN_AS_NODE: undefined,
         LANG: 'en_US.UTF-8',
         KIMI_DESKTOP_E2E: process.env['E2E_HEADED'] === '1' ? '1' : 'quiet',
@@ -422,7 +455,7 @@ export async function startDesktop({ home, reopen, workspaceTrust, kimiAccount, 
     ...(recordMode() === 'on' ? { recordVideo: { dir: join(home.root, `desktop-${launch}-video`) } } : {}),
   });
   app.context().on('dialog', () => undefined);
-  const driver = new DesktopDriver(app, home, networkLog, { launch, lastPrompt: reopen?.lastPrompt, workspaceTrust, account: kimiAccount, serverFolderTaken: serverFolderTaken === true });
+  const driver = new DesktopDriver(app, home, networkLog, { launch, lastPrompt: reopen?.lastPrompt, workspaceTrust, account: kimiAccount, serverFolderTaken: serverFolderTaken === true, external });
   try {
     await driver.ready();
   } catch (error) {

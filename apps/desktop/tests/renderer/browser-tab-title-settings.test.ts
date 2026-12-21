@@ -12,8 +12,10 @@ vi.mock('@moonshot-ai/app-markdown', () => ({
 }));
 
 let app: App | null = null;
+let stopClient: () => void = () => {};
 
 afterEach(() => {
+  stopClient();
   app?.unmount();
   app = null;
   document.body.innerHTML = '';
@@ -34,7 +36,7 @@ describe('BrowserTabTitleSetting placement and interactions', () => {
     });
     const { IconResolverKey } = await import('@moonshot-ai/app-ui');
     const { KimiI18nKey } = await import('@moonshot-ai/app-i18n');
-    const { initClientApi, setKimiClientDeps } = await import('@moonshot-ai/app-client/client');
+    const { initClientApi, setKimiClientDeps, startKimiClient } = await import('@moonshot-ai/app-client/client');
     const { clientPinia } = await import('@moonshot-ai/app-client/stores');
     const { default: i18n } = await import('../../src/renderer/i18n');
     const { default: SettingsDialog } = await import(
@@ -42,6 +44,7 @@ describe('BrowserTabTitleSetting placement and interactions', () => {
     );
     initClientApi(createFakeKimiWebApi());
     setKimiClientDeps({ t: (key: string) => key } as never);
+    stopClient = startKimiClient();
 
     const host = document.createElement('div');
     document.body.append(host);
@@ -69,7 +72,7 @@ describe('BrowserTabTitleSetting placement and interactions', () => {
     vi.stubGlobal('kimiDesktop', undefined);
     const { IconResolverKey } = await import('@moonshot-ai/app-ui');
     const { KimiI18nKey } = await import('@moonshot-ai/app-i18n');
-    const { initClientApi, setKimiClientDeps } = await import('@moonshot-ai/app-client/client');
+    const { initClientApi, setKimiClientDeps, startKimiClient } = await import('@moonshot-ai/app-client/client');
     const { useBrowserTabTitle } = await import('@moonshot-ai/app-client/composables');
     const { clientPinia } = await import('@moonshot-ai/app-client/stores');
     const { default: i18n } = await import('../../src/renderer/i18n');
@@ -78,6 +81,7 @@ describe('BrowserTabTitleSetting placement and interactions', () => {
     );
     initClientApi(createFakeKimiWebApi());
     setKimiClientDeps({ t: (key: string) => key } as never);
+    stopClient = startKimiClient();
     useBrowserTabTitle().reloadBrowserTabTitle();
 
     const host = document.createElement('div');

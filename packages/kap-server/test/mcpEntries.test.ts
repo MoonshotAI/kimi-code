@@ -104,7 +104,7 @@ describe('server-v2 /api/v1/mcp/entries', () => {
       source: 'custom',
       scope: 'project',
       project_id: project.id,
-      config_path: join(project.root, '.mcp.json'),
+      config_path: join(project.root, '.mcp.json').replaceAll('\\', '/'),
       summary: 'project-cmd',
     });
 
@@ -156,7 +156,7 @@ describe('server-v2 /api/v1/mcp/entries', () => {
 
     expect(saved.code).toBe(40944);
     expect(saved.details).toEqual({
-      conflicts: [{ name: 'pg-conflict', source: 'custom', scope: 'project', config_path: path, project_id: project.id }],
+      conflicts: [{ name: 'pg-conflict', source: 'custom', scope: 'project', config_path: path.replaceAll('\\', '/'), project_id: project.id }],
     });
   });
 
@@ -170,7 +170,7 @@ describe('server-v2 /api/v1/mcp/entries', () => {
     expect(readMcpEntryResponseSchema.parse(read.data)).toEqual({
       name: 'pg',
       scope: 'project',
-      config_path: path,
+      config_path: path.replaceAll('\\', '/'),
       entry: { type: 'stdio', command: 'pg' },
     });
 
@@ -227,7 +227,11 @@ describe('server-v2 /api/v1/mcp/entries', () => {
       },
       controller.signal,
     ).catch((error: unknown) => error);
-    const pid = await vi.waitFor(async () => Number(await readFile(marker, 'utf8')), { timeout: 10_000 });
+    const pid = await vi.waitFor(async () => {
+      const parsed = Number.parseInt(await readFile(marker, 'utf8'), 10);
+      expect(parsed).toBeGreaterThan(0);
+      return parsed;
+    }, { timeout: 10_000 });
     controller.abort();
     await pending;
 

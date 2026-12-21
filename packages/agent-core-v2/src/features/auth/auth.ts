@@ -1,4 +1,4 @@
-import { apiKeyEnvMissingMessage } from '@moonshot-ai/kimi-code-oauth/provider-credential';
+import { apiKeyEnvMissingMessage } from '@moonshot-ai/kimi-code-account/provider-credential';
 import type {
   AuthManagedUsageResult,
   AuthManagedUserInfoResult,
@@ -10,13 +10,15 @@ import type {
   KimiOAuthWorkspaceOptions,
   KimiOAuthWorkspaceSwitchResult,
   KimiRegion,
+  KimiTokenIdentity,
   ManagedAccountProfileResult,
   ManagedWorkspacesResult,
   WorkspaceTarget,
-} from '@moonshot-ai/kimi-code-oauth';
+} from '@moonshot-ai/kimi-code-account';
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
 import type { Event } from '#/_base/event';
 import { Error2 } from '#/_base/errors/errors';
+import type { TelemetryIdentity } from '#/app/telemetry/context';
 
 import { CONFIG_INVALID_ERROR_CODE } from '#/features/providerCatalog/catalog/errors';
 import type { OAuthRef } from '#/features/providerCatalog/catalog/provider/provider';
@@ -69,6 +71,7 @@ export interface IOAuthService {
   ): Promise<OAuthWorkspaceSwitchResponse>;
   resolveTokenProvider(provider: string, oauthRef?: OAuthRef): BearerTokenProvider | undefined;
   getCachedAccessToken(provider: string, oauthRef?: OAuthRef): Promise<string | undefined>;
+  getTelemetryIdentity(provider?: string, waitForResolution?: boolean): Promise<TelemetryIdentity | null>;
   getRegion(): KimiRegion;
   getRegionAsync(): Promise<KimiRegion>;
 }
@@ -85,6 +88,14 @@ export interface IOAuthToolkit {
     providerName?: string,
     oauthRef?: KimiOAuthTokenRef,
   ): Promise<string | undefined>;
+  getCachedIdentity(
+    providerName?: string,
+    oauthRef?: KimiOAuthTokenRef,
+  ): Promise<KimiTokenIdentity | null>;
+  ensureIdentity(
+    providerName?: string,
+    options?: KimiOAuthWorkspaceOptions,
+  ): Promise<KimiTokenIdentity | null>;
   tokenProvider(providerName?: string, oauthRef?: KimiOAuthTokenRef): BearerTokenProvider;
   getManagedUsage(
     providerName?: string,

@@ -1,5 +1,6 @@
 import { ref, shallowReactive, type Ref } from 'vue';
-import type { KimiEventConnection, KimiWebApi } from '@moonshot-ai/app-core/api';
+import { DaemonApiError, type KimiEventConnection, type KimiWebApi } from '@moonshot-ai/app-core/api';
+import { createConversationProjector } from '@moonshot-ai/app-core/client';
 import {
   applyConversationFrame,
   EMPTY_CONVERSATION,
@@ -12,6 +13,12 @@ import {
   type ConversationTurn,
   type ConversationView,
 } from '@moonshot-ai/app-core/conversation';
+import { getClientApi } from '../client/api';
+import { agentStatesStore } from '../stores/agentStates';
+import { promptStore } from '../stores/prompt';
+import { sessionListStore } from '../stores/sessionList';
+import { useDebugContextOverlay } from './useDebugContextOverlay';
+import { useWarningActions } from './useWarningActions';
 
 const OLDER_PAGE_SIZE = 20;
 
@@ -294,4 +301,106 @@ export function createConversationPool(deps: {
       }
     },
   };
+}
+
+const SESSION_NOT_FOUND_CODE = 40401;
+
+export interface ConversationHooks {
+  connection(): KimiEventConnection | null;
+  main?: ConversationPoolListener;
+  auxiliary?: ConversationPoolListener;
+}
+
+let conversationHooks: ConversationHooks | null = null;
+
+export function setConversationHooks(next: ConversationHooks | null): void {
+  conversationHooks = next;
+}
+
+function forwardListener(pick: () => ConversationPoolListener | undefined): ConversationPoolListener {
+  return {
+    onPage: (entry, previous, initial) => pick()?.onPage?.(entry, previous, initial),
+    onTurnStarted: (entry, turn) => pick()?.onTurnStarted?.(entry, turn),
+    onTurnEnded: (entry, turn) => pick()?.onTurnEnded?.(entry, turn),
+    onTurnsRemoved: (entry, turnIds) => pick()?.onTurnsRemoved?.(entry, turnIds),
+    onItem: (entry, item) => pick()?.onItem?.(entry, item),
+    onChange: (entry) => pick()?.onChange?.(entry),
+    onNotice: (entry, notice) => pick()?.onNotice?.(entry, notice),
+    onLoadFailed: (entry, error) => pick()?.onLoadFailed?.(entry, error),
+  };
+}
+
+function hasPendingLocalWork(sessionId: string): boolean {
+  return (
+    promptStore().inFlightBySession[sessionId] === true ||
+    (promptStore().queuedBySession[sessionId] ?? []).length > 0 ||
+    (promptStore().queueBySession[sessionId] ?? []).length > 0 ||
+    promptStore().pendingCompactionBySession[sessionId] !== undefined ||
+    (promptStore().optimisticMessagesBySession[sessionId] ?? []).length > 0 ||
+    promptStore().hasHeldFirstPrompt(sessionId)
+  );
+}
+
+function createConversations() {
+  const { pushOperationFailure } = useWarningActions();
+  const { showDebugContext } = useDebugContextOverlay();
+
+  function connection(): KimiEventConnection | null {
+    return conversationHooks?.connection() ?? null;
+  }
+
+  function reportConversationLoadFailure(entry: ConversationEntry, error: ConversationLoadError): void {
+    pushOperationFailure(
+      'loadConversation',
+      new DaemonApiError({ code: error.code, msg: error.msg, requestId: '' }),
+      { sessionId: entry.sessionId },
+    );
+  }
+
+  const auxiliaryConversations = createConversationPool({
+    api: getClientApi,
+    connection,
+    debugContext: () => showDebugContext.value,
+    maxParked: 6,
+    listener: forwardListener(() => conversationHooks?.auxiliary),
+  });
+
+  const mainConversationProjector = createConversationProjector();
+
+  const mainConversations = createConversationPool({
+    api: getClientApi,
+    connection,
+    debugContext: () => showDebugContext.value,
+    maxParked: 3,
+    retain: (entry) => hasPendingLocalWork(entry.sessionId),
+    listener: { ...forwardListener(() => conversationHooks?.main), onLoadFailed: reportConversationLoadFailure },
+    onEvicted: (entry) => {
+      mainConversationProjector.forget(entry.sessionId);
+      agentStatesStore().forgetAgent(entry.sessionId, entry.agentId);
+    },
+  });
+
+  function failConversations(sessionId: string, code: number, msg: string): void {
+    if (code === SESSION_NOT_FOUND_CODE) {
+      void sessionListStore().applySessionDeletedLocally(sessionId);
+      return;
+    }
+    mainConversations.failSession(sessionId, { code, msg });
+    auxiliaryConversations.failSession(sessionId, { code, msg });
+  }
+
+  return {
+    mainConversations,
+    auxiliaryConversations,
+    mainConversationProjector,
+    failConversations,
+    hasPendingLocalWork,
+  };
+}
+
+let sharedConversations: ReturnType<typeof createConversations> | undefined;
+
+export function useConversations() {
+  sharedConversations ??= createConversations();
+  return sharedConversations;
 }

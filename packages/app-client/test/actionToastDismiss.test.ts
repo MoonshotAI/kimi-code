@@ -41,7 +41,8 @@ async function freshFacade() {
   initFreshClientApi(createFakeKimiWebApi(clientApiMock as never));
   setFreshKimiClientDeps({ t: (key) => key });
   setFreshSessionLifecycleHandlers({ onSessionDestroyed: destroyed });
-  const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
+  const { startKimiClient, useKimiWebClient } = await import('../src/client/useKimiWebClient');
+  startKimiClient();
   const { dismissToastByKey, onToast } = await import('../src/client/toast');
   const events: ToastEvent[] = [];
   const off = onToast((event) => events.push(event));

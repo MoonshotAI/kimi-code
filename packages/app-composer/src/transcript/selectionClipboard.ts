@@ -1,6 +1,7 @@
 import { Slice, type Node as PMNode } from 'prosemirror-model';
 import type { TurnAttachment } from '@moonshot-ai/app-core/client/types';
-import { attachmentNode, browserReferenceNode, composerSchema, mentionNode, pastedTextNode, quoteNode } from '../model/schema';
+import { attachmentNode, browserReferenceNode, composerSchema, linkNode, mentionNode, pastedTextNode, quoteNode } from '../model/schema';
+import { linkAttrsFromElement } from '../features/link/pill';
 import { composerSnapshotDocument, type ComposerDocumentSnapshot } from '../model/snapshot';
 import { buildComposerClipboardCopy, messageCopyEntryFor, type ComposerClipboardCopy } from '../features/attachment/clipboard';
 import { attachmentTargetFor } from '../features/attachment/target';
@@ -42,6 +43,12 @@ export function renderedComposerSlice(fragment: DocumentFragment, snapshot?: Com
       } else if (el.classList.contains('quote-pill')) {
         inline.push(quoteNode({ text: el.getAttribute('data-quote-text') ?? el.textContent ?? '', comment: el.getAttribute('data-quote-comment') ?? '', source: el.getAttribute('data-quote-source') ?? '' }));
         return;
+      } else if (el.classList.contains('link-pill')) {
+        const attrs = linkAttrsFromElement(el as HTMLElement);
+        if (attrs !== null) {
+          inline.push(linkNode(attrs));
+          return;
+        }
       } else if (el.classList.contains('mention-pill')) {
         const kind = el.getAttribute('data-mention-kind');
         if (kind === 'file' || kind === 'folder' || kind === 'skill' || kind === 'session') {

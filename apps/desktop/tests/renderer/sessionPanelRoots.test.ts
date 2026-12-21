@@ -106,7 +106,6 @@ function mountHeader(): void {
     activeSessionId: computed(() => sessionsStore().activeSessionId ?? ''),
     activeSessionArchived: ref(false),
     activeSessionEnvironment: ref('local'),
-    visibleWorkspace: computed(() => workspacesStore().visibleWorkspace),
   };
   app = createApp({ render: () => h(ChatHeader) });
   app.use(createKimiI18n({ locale: 'en' }));
@@ -135,11 +134,8 @@ function mountEmptyConversation(): void {
     loadingMoreMessages: ref(false),
     historyWindowState: ref({ startIndex: 0, totalCount: 0 }),
     sessionPlans: ref([]),
-    workspacesView: computed(() => workspacesStore().workspacesView),
-    activeWorkspaceId: computed(() => workspacesStore().activeWorkspaceId),
     draftEntry: ref('workspace'),
     draftEntryNonce: ref(0),
-    visibleWorkspace: computed(() => workspacesStore().visibleWorkspace),
     status,
     activeTurnError: ref(null),
     activeTurnRetry: ref(null),
@@ -185,18 +181,11 @@ function panelCtx(): PanelAdapterCtx {
     },
     client: {
       activeSessionId: computed(() => sessionsStore().activeSessionId ?? null),
-      activeWorkspaceId: computed(() => workspacesStore().activeWorkspaceId),
       status: computed(() => ({
         cwd: sessionsStore().sessions.find((item) => item.id === sessionsStore().activeSessionId)?.cwd ?? '',
       })),
       changes: ref([]),
       gitInfo: ref(null),
-      fileDiff: ref([]),
-      fileDiffTexts: ref(null),
-      fileDiffEmptyFile: ref(false),
-      selectedDiffPath: ref(null),
-      fileDiffLoading: ref(false),
-      fileDiffRefreshing: ref(false),
     },
     filePreview: {
       previewFile: ref(null),

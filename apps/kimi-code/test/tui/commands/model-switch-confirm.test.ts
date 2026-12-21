@@ -1,3 +1,4 @@
+import { createKimiServices } from '@moonshot-ai/testkit/services';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { Session, ThinkingEffort } from '@moonshot-ai/kimi-code-sdk';
@@ -195,7 +196,7 @@ function makeSwitchHost(provider = 'custom') {
         listeners.delete(listener);
       };
     },
-    compact: vi.fn(async () => undefined),
+    compact: vi.fn(async () => ({ promptId: 'p_compact', acceptedAs: 'compact' as const })),
   } as unknown as Session;
   const mountEditorReplacement = vi.fn();
   const restoreEditor = vi.fn();
@@ -237,62 +238,49 @@ function mountedDialog(mountEditorReplacement: ReturnType<typeof vi.fn>): Mounte
 }
 
 async function enableEffortConfig(sessionType: 'old' | 'new' | 'all' = 'all'): Promise<void> {
-  await refreshEffortSwitchConfig({
-    fetchImpl: vi.fn(async () =>
-      new Response(
-        JSON.stringify({
-          name: 'effort_switch_confirm',
-          config: {
-            descriptions: {
-              enable: true,
-              items: {
-                low: { en: 'Light reasoning.' },
-                high: { en: 'Deeper reasoning.' },
-                max: { en: 'Maximum reasoning.' },
-              },
-            },
-            confirm: {
-              enable: true,
-              rules: [
-                {
-                  from: '*',
-                  to: '*',
-                  session_type: sessionType,
-                  hint: { en: 'Effort hint' },
-                  warning: { en: 'Effort warning' },
-                },
-              ],
-            },
-          },
-        }),
-      ),
-    ) as unknown as typeof fetch,
+  const services = createKimiServices();
+  services.clientConfig('effort_switch_confirm', {
+    descriptions: {
+      enable: true,
+      items: {
+        low: { en: 'Light reasoning.' },
+        high: { en: 'Deeper reasoning.' },
+        max: { en: 'Maximum reasoning.' },
+      },
+    },
+    confirm: {
+      enable: true,
+      rules: [
+        {
+          from: '*',
+          to: '*',
+          session_type: sessionType,
+          hint: { en: 'Effort hint' },
+          warning: { en: 'Effort warning' },
+        },
+      ],
+    },
   });
+  await refreshEffortSwitchConfig({ fetchImpl: services.fetch });
+  services.verify();
 }
 
 async function enableRule(sessionType: 'old' | 'new' | 'all' = 'old'): Promise<void> {
-  await refreshModelSwitchConfirmConfig({
-    fetchImpl: vi.fn(
-      async () =>
-        new Response(
-          JSON.stringify({
-            name: 'model_switch_confirm',
-            config: {
-              enable: true,
-              rules: [
-                {
-                  from: 'upstream-old',
-                  to: 'upstream-new',
-                  session_type: sessionType,
-                  hint: { en: 'Switch hint' },
-                  warning: { en: 'Switch warning' },
-                },
-              ],
-            },
-          }),
-        ),
-    ) as unknown as typeof fetch,
+  const services = createKimiServices();
+  services.clientConfig('model_switch_confirm', {
+    enable: true,
+    rules: [
+      {
+        from: 'upstream-old',
+        to: 'upstream-new',
+        session_type: sessionType,
+        hint: { en: 'Switch hint' },
+        warning: { en: 'Switch warning' },
+      },
+    ],
   });
+  await refreshModelSwitchConfirmConfig({ fetchImpl: services.fetch });
+  services.verify();
 }
 
 describe('confirmThenPerformModelSwitch', () => {

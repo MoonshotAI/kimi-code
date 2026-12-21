@@ -37,6 +37,7 @@ interface BootOutcomeLogger {
 
 const patchedMenus = new WeakSet<Menu>();
 let menuHookInstalled = false;
+let dockMenuHookInstalled = false;
 let pendingRollbackLog: PendingRollbackLog | undefined;
 
 function rollBackPrPreview(userDataDir: string, notice: PrPreviewRollbackNotice, bootFailures: number): void {
@@ -69,6 +70,11 @@ function injectHostNodeModulesPath(hostAppPath: string): void {
 }
 
 function exitPrPreviewFromHostMenu(userDataDir: string): void {
+  const requestExit = getPrPreviewRuntimeContext()?.requestExit;
+  if (requestExit !== undefined) {
+    void requestExit();
+    return;
+  }
   const current = readPersistedPrPreviewState(userDataDir);
   writePersistedPrPreviewState(userDataDir, {
     ...current,
@@ -112,13 +118,27 @@ function installHostEscapeMenu(userDataDir: string, active: PrPreviewActiveInfo)
   if (process.platform === 'darwin') {
     void app.whenReady().then(() => {
       if (getPrPreviewRuntimeContext() === null || app.dock === undefined) return;
-      const dockMenu = Menu.buildFromTemplate([
-        {
-          label: escapeMenuLabel(active),
-          click: () => exitPrPreviewFromHostMenu(userDataDir),
-        },
-      ]);
-      app.dock.setMenu(dockMenu);
+      if (!dockMenuHookInstalled) {
+        dockMenuHookInstalled = true;
+        const originalSetDockMenu = app.dock.setMenu.bind(app.dock);
+        app.dock.setMenu = (menu: Menu): void => {
+          if (!patchedMenus.has(menu) && getPrPreviewRuntimeContext() !== null) {
+            patchedMenus.add(menu);
+            if (menu.items.length > 0) {
+              menu.append(new MenuItem({ type: 'separator' }));
+            }
+            menu.append(
+              new MenuItem({
+                id: 'host-exit-pr-preview',
+                label: escapeMenuLabel(active),
+                click: () => exitPrPreviewFromHostMenu(userDataDir),
+              }),
+            );
+          }
+          originalSetDockMenu(menu);
+        };
+      }
+      app.dock.setMenu(Menu.buildFromTemplate([]));
     });
   }
 }

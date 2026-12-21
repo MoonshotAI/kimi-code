@@ -1,20 +1,24 @@
 import { randomUUID } from 'node:crypto';
 
+import { textToolContent } from '@moonshot-ai/core/tool/tool-executor';
+import type { ToolExecuteContext, ToolPrepareContext, ToolPreparation, ToolReturn } from '@moonshot-ai/core/tool/types';
+import type { LLMRequestTrace } from '#/agent/loop/requestObservation';
 import { CoreErrors } from '#/_base/errors/codes';
 import { Error2 } from '#/_base/errors/errors';
 import { toInputJsonSchema } from '#/tool/input-schema';
 import { isAbortError } from '#/_base/utils/abort';
 
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
+import type { AgentToolContext, AgentToolFields } from '#/agent/toolExecutor/toolExecutor';
+import {
+  failedToolReturn,
+  okTextToolReturn,
+  type AgentToolPrepared,
+} from '#/agent/toolExecutor/toolPrepared';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import type { QuestionAnsweredEvent, QuestionDismissedEvent } from '#/app/telemetry/events';
-import type {
-  ExecutableToolContext,
-  ExecutableToolResult,
-  ToolExecution,
-} from '#/tool/toolContract';
 
 import {
   INTERACTION_TAG_AGENT_ID,
@@ -79,38 +83,40 @@ export class AskUserQuestionTool implements IAskUserQuestionTool {
     return this.allowBackground() ? PARAMETERS_WITH_BACKGROUND : PARAMETERS_FOREGROUND_ONLY;
   }
 
-  resolveExecution(args: AskUserQuestionInput): ToolExecution {
+  prepare({ args }: ToolPrepareContext<AskUserQuestionInput>): ToolPreparation<AgentToolPrepared> {
     const isBackground = args.background === true;
     return {
-      description: isBackground
-        ? `Starting background question: ${questionDescription(args.questions)}`
-        : 'Asking user questions',
-      approvalRule: this.name,
-      execute: (ctx) => this.execution(args, ctx),
+      type: 'execute',
+      prepared: {
+        description: isBackground
+          ? `Starting background question: ${questionDescription(args.questions)}`
+          : 'Asking user questions',
+        approvalRule: this.name,
+      },
     };
   }
 
-  private async execution(
-    args: AskUserQuestionInput,
-    ctx: ExecutableToolContext,
-  ): Promise<ExecutableToolResult> {
-    const { toolCallId, signal, detach, onDetach, write, set, taskId = toolCallId } = ctx;
+  async execute(
+    ctx: ToolExecuteContext<AskUserQuestionInput, AgentToolContext, AgentToolFields, AgentToolPrepared>,
+  ): Promise<ToolReturn> {
+    const { args, call, signal, taskId } = ctx;
+    const toolCallId = call.id;
     if (this.bootstrap.args.nonInteractive === true) {
-      return { isError: true, output: QUESTION_NON_INTERACTIVE_MESSAGE };
+      return failedToolReturn(QUESTION_NON_INTERACTIVE_MESSAGE);
     }
 
     if (args.background === true && !this.allowBackground()) {
-      return { isError: true, output: BACKGROUND_UNAVAILABLE_MESSAGE };
+      return failedToolReturn(BACKGROUND_UNAVAILABLE_MESSAGE);
     }
 
     const uniquenessError = questionUniquenessError(args.questions);
     if (uniquenessError !== null) {
-      return { isError: true, output: uniquenessError };
+      return failedToolReturn(uniquenessError);
     }
     signal.throwIfAborted();
 
     const description = questionDescription(args.questions);
-    set?.({
+    ctx.set({
       task: {
         kind: 'question',
         description,
@@ -119,21 +125,23 @@ export class AskUserQuestionTool implements IAskUserQuestionTool {
       },
     });
     if (args.background === true) {
-      const started: ExecutableToolResult & { readonly output: string } = {
-        isError: false,
-        output:
-          `task_id: ${taskId}\n` +
-          'status: running\n' +
-          'next_step: Continue your work; the answer arrives automatically in a later message. Use TaskStop only to cancel the question.',
-      };
-      onDetach?.(() => ({ content: [{ type: 'text', text: started.output }] }));
-      detach?.(started.output);
+      const startedOutput =
+        `task_id: ${taskId}\n` +
+        'status: running\n' +
+        'next_step: Continue your work; the answer arrives automatically in a later message. Use TaskStop only to cancel the question.';
+      ctx.onDetach(() => ({ content: textToolContent(startedOutput) }));
+      ctx.detach(startedOutput, { content: textToolContent(startedOutput) });
     }
-    const result = await this.executeQuestion(args, ctx);
-    const output = typeof result.output === 'string' ? result.output : JSON.stringify(result.output);
-    if (output.length > 0) write?.(output);
-    if (result.isError === true) {
-      set?.({
+    const result = await this.executeQuestion(args, {
+      toolCallId,
+      signal,
+      turnId: ctx.context.turnId,
+      trace: ctx.context.trace,
+    });
+    const { output } = result;
+    if (output.length > 0) ctx.write(output);
+    if (result.isError) {
+      ctx.set({
         task: {
           kind: 'question',
           description,
@@ -142,8 +150,9 @@ export class AskUserQuestionTool implements IAskUserQuestionTool {
           stopReason: output,
         },
       });
+      return failedToolReturn(output);
     }
-    return result;
+    return okTextToolReturn(ctx, output);
   }
 
   private allowBackground(): boolean {
@@ -161,8 +170,13 @@ export class AskUserQuestionTool implements IAskUserQuestionTool {
       signal,
       turnId,
       trace,
-    }: Pick<ExecutableToolContext, 'toolCallId' | 'signal' | 'turnId' | 'trace'>,
-  ): Promise<ExecutableToolResult> {
+    }: {
+      readonly toolCallId: string;
+      readonly signal: AbortSignal;
+      readonly turnId: number;
+      readonly trace?: LLMRequestTrace | undefined;
+    },
+  ): Promise<{ readonly output: string; readonly isError: boolean }> {
     try {
       const result = await this.requestQuestion(args, { toolCallId, turnId, signal });
 
@@ -205,7 +219,11 @@ export class AskUserQuestionTool implements IAskUserQuestionTool {
       toolCallId,
       signal,
       turnId,
-    }: Pick<ExecutableToolContext, 'toolCallId' | 'signal' | 'turnId'>,
+    }: {
+      readonly toolCallId: string;
+      readonly signal: AbortSignal;
+      readonly turnId: number;
+    },
   ): Promise<QuestionResult> {
     const id = `question_${randomUUID()}`;
     const tags: InteractionTags = {
@@ -258,7 +276,7 @@ function questionDescription(questions: AskUserQuestionInput['questions']): stri
   return `${label} (+${String(questions.length - 1)} more)`;
 }
 
-function dismissedQuestionResult(): ExecutableToolResult {
+function dismissedQuestionResult(): { readonly output: string; readonly isError: false } {
   return {
     isError: false,
     output: JSON.stringify({

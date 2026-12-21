@@ -3,16 +3,17 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import type { createKimiDeviceId as createKimiDeviceIdFn } from '@moonshot-ai/kimi-code-oauth';
+import type { createKimiDeviceId as createKimiDeviceIdFn } from '@moonshot-ai/kimi-code-account';
 import { normalize } from 'pathe';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { runShell } from '#/cli/run-shell';
+import { CLI_SHUTDOWN_TIMEOUT_MS, HEADLESS_FORCE_EXIT_GRACE_MS } from '#/constant/app';
 import type { WorktreeExitOutcome } from '#/tui/controllers/worktree-exit';
 import { resetKimiRegionCache } from '#/utils/region';
 import { quoteShellArg } from '#/utils/shell-quote';
 
-import { captureProcessWrite, ExitCalled, mockProcessExit } from '../helpers/process';
+import { captureProcessWrite, ExitCalled, mockProcessExit, restoreProcessListenersAfterTest } from '../helpers/process';
 
 type CreateKimiDeviceId = typeof createKimiDeviceIdFn;
 
@@ -127,9 +128,9 @@ vi.mock('@moonshot-ai/kimi-code-sdk/lite', async (importOriginal) => {
   };
 });
 
-vi.mock('@moonshot-ai/kimi-code-oauth', async () => {
-  const actual = await vi.importActual<typeof import('@moonshot-ai/kimi-code-oauth')>(
-    '@moonshot-ai/kimi-code-oauth',
+vi.mock('@moonshot-ai/kimi-code-account', async () => {
+  const actual = await vi.importActual<typeof import('@moonshot-ai/kimi-code-account')>(
+    '@moonshot-ai/kimi-code-account',
   );
   return {
     ...actual,
@@ -145,6 +146,7 @@ vi.mock('@moonshot-ai/kimi-telemetry', () => ({
   shutdownTelemetry: mocks.shutdownTelemetry,
   track: mocks.telemetryTrack,
   setTelemetryContext: mocks.setTelemetryContext,
+  setTelemetryIdentity: vi.fn(),
   withTelemetryContext: mocks.withTelemetryContext,
 }));
 
@@ -195,6 +197,7 @@ vi.mock('../../src/utils/process/resolve-command', () => ({
 
 describe('runShell', () => {
   beforeEach(() => {
+    restoreProcessListenersAfterTest('uncaughtException', 'unhandledRejection');
     vi.stubEnv('KIMI_CODE_OAUTH_HOST', 'https://auth.kimi.com');
     vi.stubEnv('KIMI_CODE_TUI_FULL_SCREEN', '');
     vi.stubEnv('KIMI_CODE_TUI_ANIMATION_FPS', '');
@@ -344,6 +347,7 @@ describe('runShell', () => {
       resolveRegion: expect.any(Function),
       endpoint: expect.any(Function),
       getAccessToken: expect.any(Function),
+      getIdentity: expect.any(Function),
       onUnexpectedError: expect.any(Function),
     });
     const telemetryOptions = mocks.initializeTelemetry.mock.calls[0]![0] as {
@@ -413,9 +417,18 @@ describe('runShell', () => {
     const [, , startupInput] = mocks.kimiTuiConstructor.mock.calls[0]!;
     expect(startupInput).toMatchObject({ cliOptions: { worktree: '', worktreeBase: 'v1.2.0' } });
 
-    mocks.harnessGetExperimentalFeatures.mockClear();
     await runShell(minimalCliOptions, '1.2.3-test');
-    expect(mocks.harnessGetExperimentalFeatures).not.toHaveBeenCalled();
+    expect(mocks.kimiTuiConstructor.mock.calls[1]![2]).toHaveProperty('cliOptions', minimalCliOptions);
+  });
+
+  it('tells the TUI whether the tui_dom experimental flag is on', async () => {
+    stubTuiStartup();
+    mocks.harnessGetExperimentalFeatures.mockResolvedValueOnce([{ id: 'tui_dom', enabled: true }]);
+
+    await runShell(minimalCliOptions, '1.2.3-test');
+    await runShell(minimalCliOptions, '1.2.3-test');
+
+    expect(mocks.kimiTuiConstructor.mock.calls.map(([, , startupInput]) => startupInput.tuiDom)).toEqual([true, false]);
   });
 
   it('resolves relative --agent-file against the launch directory when -w is set', async () => {
@@ -445,6 +458,113 @@ describe('runShell', () => {
     }
   });
 
+  async function expectSuccessfulExit(onExit: () => Promise<void>, exit: ReturnType<typeof mockProcessExit>): Promise<void> {
+    const windows = process.platform === 'win32';
+    const previous = process.exitCode;
+    vi.useFakeTimers();
+    try {
+      const done = onExit().catch((error: unknown) => {
+        if (!(error instanceof ExitCalled)) throw error;
+        return error.code;
+      });
+      await vi.advanceTimersByTimeAsync(CLI_SHUTDOWN_TIMEOUT_MS);
+      expect(await done).toBe(windows ? undefined : 0);
+      expect(exit.mock.calls).toEqual(windows ? [] : [[0]]);
+      expect(process.exitCode).toBe(windows ? 0 : previous);
+    } finally {
+      vi.useRealTimers();
+      process.exitCode = previous;
+    }
+  }
+
+  describe('Windows terminal shutdown', () => {
+    beforeEach(() => {
+      const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+      const previous = process.exitCode;
+      Object.defineProperty(process, 'platform', { configurable: true, value: 'win32' });
+      onTestFinished(() => {
+        vi.useRealTimers();
+        process.exitCode = previous;
+        Object.defineProperty(process, 'platform', platform);
+      });
+      stubTuiStartup();
+    });
+
+    it.each(['drained', 'blocked'])('keeps the successful status and bounds cleanup with %s output', async (state) => {
+      await runShell(minimalCliOptions, '1.2.3-test');
+      const [tui] = mocks.kimiTuiConstructor.mock.calls[0]! as [{ onExit: () => Promise<void> }];
+      vi.useFakeTimers();
+      process.exitCode = 9;
+      const exit = vi.spyOn(process, 'exit').mockImplementation(vi.fn<() => never>());
+      onTestFinished(() => { exit.mockRestore(); });
+      const flush = new Map<string, () => void>();
+      for (const name of ['stdout', 'stderr'] as const) {
+        const write = vi.spyOn(process[name], 'write').mockImplementation(((_chunk: string, cb?: () => void) => {
+          if (typeof cb === 'function') flush.set(name, cb);
+          return false;
+        }) as never);
+        onTestFinished(() => { write.mockRestore(); });
+      }
+      let finished = false;
+      const done = tui.onExit().then(() => { finished = true; });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(exit).not.toHaveBeenCalled();
+      expect(process.exitCode).toBe(0);
+      expect(flush.size).toBe(2);
+      flush.get('stdout')!();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(finished).toBe(false);
+      if (state === 'drained') {
+        flush.get('stderr')!();
+      } else {
+        await vi.advanceTimersByTimeAsync(CLI_SHUTDOWN_TIMEOUT_MS - 1);
+      }
+      await done;
+      await vi.advanceTimersByTimeAsync(HEADLESS_FORCE_EXIT_GRACE_MS - 1);
+      expect(exit).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(exit).toHaveBeenCalledExactlyOnceWith(0);
+    });
+
+    it('leaves the exit code and process lifetime to the foreground task', async () => {
+      await runShell(minimalCliOptions, '1.2.3-test');
+      const [tui] = mocks.kimiTuiConstructor.mock.calls[0]! as [{
+        onExit: () => Promise<void>;
+        exitForegroundTask: (code: number) => Promise<void>;
+      }];
+      const exit = mockProcessExit();
+      const task = vi.fn(async (_code: number) => {});
+      tui.exitForegroundTask = task;
+      process.exitCode = 7;
+      vi.useFakeTimers();
+      const stdout = captureProcessWrite('stdout');
+      try {
+        await tui.onExit();
+        await vi.advanceTimersByTimeAsync(CLI_SHUTDOWN_TIMEOUT_MS + HEADLESS_FORCE_EXIT_GRACE_MS);
+        expect(task).toHaveBeenCalledExactlyOnceWith(0);
+        expect(process.exitCode).toBe(7);
+        expect(exit).not.toHaveBeenCalled();
+      } finally {
+        exit.mockRestore();
+        stdout.restore();
+      }
+    });
+
+    it('still forces a requested interrupt to exit immediately with 130', async () => {
+      await runShell(minimalCliOptions, '1.2.3-test');
+      const [tui] = mocks.kimiTuiConstructor.mock.calls[0]! as [{ onExit: (code: number) => Promise<void> }];
+      const exit = mockProcessExit();
+      const stdout = captureProcessWrite('stdout');
+      try {
+        await expect(tui.onExit(130)).rejects.toBeInstanceOf(ExitCalled);
+        expect(exit).toHaveBeenCalledExactlyOnceWith(130);
+      } finally {
+        exit.mockRestore();
+        stdout.restore();
+      }
+    });
+  });
+
   it('prints the TUI exit error instead of Bye', async () => {
     stubTuiStartup();
     const stdout = captureProcessWrite('stdout');
@@ -457,6 +577,7 @@ describe('runShell', () => {
       ];
       tui.exitError = 'error: A worktree already exists at /wt/fix-login.';
       await expect(tui.onExit(1)).rejects.toBeInstanceOf(ExitCalled);
+      expect(exitSpy).toHaveBeenCalledExactlyOnceWith(1);
       expect(stdout.text()).toBe('');
       expect(stderr.text()).toBe('error: A worktree already exists at /wt/fix-login.\n');
     } finally {
@@ -490,12 +611,12 @@ describe('runShell', () => {
         for (const stream of ['stdout', 'stderr'] as const) {
           spies.push(
             vi.spyOn(process[stream], 'write').mockImplementation(((chunk: string) => {
-              output.push(`${stream}:${chunk}`);
+              if (chunk !== '') output.push(`${stream}:${chunk}`);
               return true;
             }) as never),
           );
         }
-        await expect(tui.onExit()).rejects.toBeInstanceOf(ExitCalled);
+        await expectSuccessfulExit(tui.onExit, exitSpy);
       });
       expect(output).toEqual([
         'stderr: Kept worktree fix-login at ~/.kimi-code/worktrees/wd_repo_abc/fix-login (detached HEAD).\n' +
@@ -1183,9 +1304,7 @@ describe('runShell', () => {
       mocks.lifecycleTrack.mockClear();
       mocks.withTelemetryContext.mockClear();
 
-      await expect((tui as { onExit: () => Promise<void> }).onExit()).rejects.toBeInstanceOf(
-        ExitCalled,
-      );
+      await expectSuccessfulExit((tui as { onExit: () => Promise<void> }).onExit, exitSpy);
 
       expect(mocks.setCrashPhase).toHaveBeenCalledWith('shutdown');
       expect(mocks.withTelemetryContext).toHaveBeenCalledWith({ sessionId: 'ses-1' });
@@ -1242,9 +1361,7 @@ describe('runShell', () => {
       const openedUrl = 'http://127.0.0.1:58627/sessions/ses-1#token=tok-1';
       (tui as { exitOpenUrl?: string }).exitOpenUrl = openedUrl;
 
-      await expect((tui as { onExit: () => Promise<void> }).onExit()).rejects.toBeInstanceOf(
-        ExitCalled,
-      );
+      await expectSuccessfulExit((tui as { onExit: () => Promise<void> }).onExit, exitSpy);
 
       expect(stderr.text()).toContain(' To resume this session: kimi -r ses-1');
       expect(stderr.text()).toContain('open ');

@@ -12,7 +12,11 @@ function pictureAt(model: FakeModel, url: string): string {
   if (url.startsWith('data:')) return Buffer.from(url.slice(url.indexOf(',') + 1), 'base64').equals(DOT) ? 'dot.png' : `another picture: ${url}`;
   const upload = model.uploads().find((item) => url === `ms://${item.id}`);
   if (upload === undefined) return `nothing uploaded at ${url}`;
-  return upload.filename === 'dot.png' && upload.fileContentType === 'image/png' ? 'dot.png' : `${upload.filename} uploaded as ${upload.fileContentType ?? 'no type'}`;
+  const isDot =
+    upload.fileContentType === 'image/png' &&
+    (upload.filename === 'dot.png' ||
+      (upload.filename === 'image.png' && upload.rawBody.includes(DOT.toString('utf8'))));
+  return isDot ? 'dot.png' : `${upload.filename} uploaded as ${upload.fileContentType ?? 'no type'}`;
 }
 
 scenario(

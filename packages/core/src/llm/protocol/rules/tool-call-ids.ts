@@ -134,6 +134,7 @@ export function createToolCallIdNormalizer(
   const occurrencesByRawId = new Map<string, number>();
   const issued: IssuedToolCall[] = [];
   const finished = new WeakMap<AssistantMessage, AssistantMessage>();
+  let lastUnindexedId: string | undefined;
 
   const assign = (rawId: string, streamIndex: number | string | undefined): string => {
     const existing = streamIndex === undefined ? undefined : assignedByIndex.get(streamIndex);
@@ -165,10 +166,17 @@ export function createToolCallIdNormalizer(
 
   return {
     normalizePart: (part) => {
-      if (part.type !== 'function') return part;
-      const normalized = normalizeCall(part);
-      record(part, normalized);
-      return normalized;
+      if (part.type === 'function') {
+        const normalized = normalizeCall(part);
+        record(part, normalized);
+        if (part._streamIndex === undefined) lastUnindexedId = normalized.id;
+        return normalized;
+      }
+      if (part.type === 'tool_call_part') {
+        const toolCallId = part.index === undefined ? lastUnindexedId : assignedByIndex.get(part.index);
+        return toolCallId === undefined ? part : { ...part, toolCallId };
+      }
+      return part;
     },
     finish: (message) => {
       const existing = finished.get(message);

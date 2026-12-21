@@ -1,5 +1,5 @@
 name: Desktop build
-run-name: Build ${{ inputs.preview && 'Preview' || (inputs.canary || github.event_name == 'schedule' || (github.event_name == 'push' && github.workflow == 'Desktop build' && startsWith(github.ref, 'refs/heads/release/'))) && 'Canary' || 'Stable' }} · ${{ github.ref_name }}
+run-name: Build ${{ inputs.preview && 'Preview' || (inputs.canary && 'Canary' || 'Stable') }} · ${{ github.ref_name }}
 
 # 桌面端（Electron）安装包流水线：macOS arm64/x64、Windows x64、Linux x64。
 #
@@ -18,17 +18,15 @@ run-name: Build ${{ inputs.preview && 'Preview' || (inputs.canary || github.even
 #   AZURE_TRUSTED_SIGNING_ACCOUNT_NAME              工件签名帐户名
 #   AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME  证书配置文件名
 on:
-  push:
-    branches: ['release/**']
   workflow_dispatch:
     inputs:
       canary:
-        description: 'Kimi Code Canary 内测构建：macOS arm64、Windows x64 和 Linux x64，使用目标正式版的 Canary 版本，发布 GitHub prerelease'
+        description: 'Kimi Code Canary 内测构建：macOS arm64、Windows x64 和 Linux x64，使用目标正式版的 Canary 版本；仅 main 分支发布 GitHub prerelease 进入 Canary 通道，其他分支只上传 Artifact'
         required: false
         type: boolean
         default: false
       target-version:
-        description: 'Canary 目标正式版；release 分支自动计算，其他分支必须填写'
+        description: 'Canary 目标正式版；main 或 release 分支自动计算，其他分支手动勾选 canary 时须填写'
         type: string
         required: false
       preview:
@@ -92,86 +90,11 @@ permissions:
   contents: read
 
 jobs:
-  # hotfix 补丁分支不出 canary：weekly 放行、hotfix 跳过、unknown fail-closed
-  #（人工 gh workflow run -f canary=true 兜底）；只拦直推（workflow 同名才是直推——
-  # release.yml 经 workflow_call 调用时 event_name 仍是 push，不能拦正式发布）。
-  branch-kind:
-    name: Gate canary on branch kind
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      pull-requests: read
-    outputs:
-      kind: ${{ steps.judge.outputs.kind }}
-    steps:
-      - id: judge
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GATE_ACTIVE: ${{ github.event_name == 'push' && github.workflow == 'Desktop build' && startsWith(github.ref, 'refs/heads/release/') }}
-        run: |
-          set -euo pipefail
-          if [ "$GATE_ACTIVE" != "true" ]; then
-            echo "kind=na" >> "$GITHUB_OUTPUT"
-            echo "非 release 分支直推（event=${{ github.event_name }}, workflow=${{ github.workflow }}），闸门不生效，kind=na。" >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-          # 无需 checkout：判据脚本走 GitHub API，从当前 push 的 commit 拉单文件。
-          curl -fsSL -H "Authorization: Bearer $GH_TOKEN" \
-            -H "Accept: application/vnd.github.raw" \
-            "https://api.github.com/repos/${{ github.repository }}/contents/scripts/release_branch_kind.py?ref=${{ github.sha }}" \
-            -o /tmp/release_branch_kind.py
-          set +e
-          python3 /tmp/release_branch_kind.py \
-            --repo "${{ github.repository }}" --branch "${{ github.ref_name }}" \
-            --no-cache --format json | tee /tmp/kind.json
-          rc=${PIPESTATUS[0]}
-          set -e
-          kind="$(jq -r .kind /tmp/kind.json)"
-          echo "kind=$kind" >> "$GITHUB_OUTPUT"
-          {
-            echo "### Branch kind gate"
-            echo "- branch: \`${{ github.ref_name }}\`"
-            echo "- kind: **${kind}**"
-            echo "- base_tag: $(jq -r '.base_tag // "—"' /tmp/kind.json)"
-            echo "- merge_base: $(jq -r '.merge_base_sha // "—"' /tmp/kind.json)"
-          } >> "$GITHUB_STEP_SUMMARY"
-          if [ "$rc" -ne 0 ]; then
-            echo "::error::分支性质判定 unknown（fail-closed：canary 不构建；如需出包可人工 gh workflow run -f canary=true）"
-            exit "$rc"
-          fi
-          if [ "$kind" = "hotfix" ]; then
-            echo "::notice::hotfix 补丁分支：跳过本次 push 的 canary 构建"
-          fi
-
-  # nightly 只拦同仓 changeset-release/release/* -> release/* 且确含 Desktop
-  # 版本变化的 PR；CLI-only 不阻断，版本证据不可判读时 fail-closed。
-  nightly-guard:
-    name: Skip nightly during Desktop release window
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      pull-requests: read
-    outputs:
-      skip: ${{ steps.check.outputs.skip }}
-    steps:
-      - uses: actions/checkout@v6
-      - id: check
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: node scripts/desktop-nightly-guard.mjs
-
   # 动态矩阵：jobs.<id>.if 在 matrix 展开前求值、拿不到 matrix 上下文
   #（之前 job 级 if 引用 matrix.target 把整个文件判了无效，push 全是 0s
   # 幻影失败），所以平台过滤改走 fromJSON 动态矩阵。
   matrix-source:
     name: Prepare build
-    needs: [nightly-guard, branch-kind]
-    if: |
-      always() &&
-      needs.nightly-guard.result == 'success' &&
-      needs.nightly-guard.outputs.skip != 'true' &&
-      (github.event_name != 'push' || github.workflow != 'Desktop build' || needs.branch-kind.outputs.kind == 'weekly')
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -186,16 +109,16 @@ jobs:
           fetch-depth: 0
           ref: ${{ inputs.sha || github.sha }}
       - name: Fetch Changesets base branch
-        if: (startsWith(github.ref, 'refs/heads/release/') || github.ref == 'refs/heads/main') && (inputs.canary || github.event_name == 'push')
+        if: (startsWith(github.ref, 'refs/heads/release/') || github.ref == 'refs/heads/main') && inputs.canary
         run: git fetch --no-tags origin main:refs/heads/main
       - uses: actions/setup-node@v6
         with:
           node-version: 24
       - uses: pnpm/action-setup@v6
-        if: inputs.canary || github.event_name == 'schedule' || (github.event_name == 'push' && github.workflow == 'Desktop build' && startsWith(github.ref, 'refs/heads/release/'))
+        if: inputs.canary
       - name: Resolve Canary version
         id: canary
-        if: inputs.canary || github.event_name == 'schedule' || (github.event_name == 'push' && github.workflow == 'Desktop build' && startsWith(github.ref, 'refs/heads/release/'))
+        if: inputs.canary
         env:
           CANARY_TARGET_VERSION: ${{ inputs.target-version }}
           GH_TOKEN: ${{ github.token }}
@@ -207,17 +130,17 @@ jobs:
         env:
           ARTIFACT_PREFIX: ${{ inputs.upload-artifact-prefix }}
           PREVIEW: ${{ inputs.preview }}
-          CANARY: ${{ (inputs.canary || github.event_name == 'schedule' || (github.event_name == 'push' && github.workflow == 'Desktop build' && startsWith(github.ref, 'refs/heads/release/'))) }}
+          CANARY: ${{ inputs.canary && 'true' || 'false' }}
         run: node scripts/desktop-artifact-prefix.mjs >> "$GITHUB_OUTPUT"
       - id: matrix
         shell: bash
         run: |
           set -euo pipefail
-          if [ "${{ (inputs.canary || github.event_name == 'schedule' || (github.event_name == 'push' && github.workflow == 'Desktop build' && startsWith(github.ref, 'refs/heads/release/'))) }}" = "true" ] && [ "${{ inputs.preview }}" = "true" ]; then
+          if [ "${{ inputs.canary }}" = "true" ] && [ "${{ inputs.preview }}" = "true" ]; then
             echo 'Canary and Preview builds are mutually exclusive' >&2
             exit 1
           fi
-          if [ "${{ (inputs.canary || github.event_name == 'schedule' || (github.event_name == 'push' && github.workflow == 'Desktop build' && startsWith(github.ref, 'refs/heads/release/'))) }}" = "true" ]; then
+          if [ "${{ inputs.canary }}" = "true" ]; then
             echo 'targets=[{"os":"macos-15","target":"darwin-arm64"},{"os":"windows-2025","target":"win32-x64"},{"os":"ubuntu-24.04","target":"linux-x64"}]' >> "$GITHUB_OUTPUT"
           elif [ "${{ inputs.preview }}" = "true" ]; then
             echo 'targets=[{"os":"macos-15","target":"darwin-arm64"},{"os":"windows-2025","target":"win32-x64"}]' >> "$GITHUB_OUTPUT"
@@ -313,7 +236,7 @@ jobs:
           echo "APPLE_API_KEY=$key_path" >> "$GITHUB_ENV"
 
       - name: Stamp Canary version
-        if: inputs.canary || github.event_name == 'schedule' || (github.event_name == 'push' && github.workflow == 'Desktop build' && startsWith(github.ref, 'refs/heads/release/'))
+        if: inputs.canary
         env:
           CANARY_VERSION: ${{ needs.matrix-source.outputs.canary-version }}
         run: node scripts/canary-version.mjs --stamp
@@ -342,7 +265,7 @@ jobs:
           APPLE_API_ISSUER: ${{ secrets.APPLE_NOTARIZATION_ISSUER_ID }}
           # canary=true 时 electron-builder 切到 Kimi Code Canary 身份
           #（独立 appId/productName/黄图标，electron-builder.config.cjs）。
-          KIMI_DESKTOP_CANARY: ${{ (inputs.canary || github.event_name == 'schedule' || (github.event_name == 'push' && github.workflow == 'Desktop build' && startsWith(github.ref, 'refs/heads/release/'))) && 'true' || 'false' }}
+          KIMI_DESKTOP_CANARY: ${{ inputs.canary && 'true' || 'false' }}
           KIMI_DESKTOP_PREVIEW: ${{ inputs.preview && 'true' || 'false' }}
           # Windows 固定走 Azure Artifact Signing（electron-builder.config.cjs 的
           # azureSignOptions）；Entra 服务主体凭据即 EnvironmentCredential 三件套。
@@ -383,7 +306,7 @@ jobs:
         run: node apps/desktop/scripts/prepare-windows-bash.mjs --bundle-sources apps/desktop/dist-app
 
       - name: Verify Canary Linux installers
-        if: runner.os == 'Linux' && (inputs.canary || github.event_name == 'schedule' || (github.event_name == 'push' && github.workflow == 'Desktop build' && startsWith(github.ref, 'refs/heads/release/')))
+        if: runner.os == 'Linux' && inputs.canary
         run: |
           sudo apt-get update
           sudo apt-get install -y rpm cpio
@@ -492,7 +415,7 @@ jobs:
   publish-canary:
     name: Publish GitHub prerelease
     needs: [matrix-source, package]
-    if: (inputs.canary || github.event_name == 'schedule' || (github.event_name == 'push' && github.workflow == 'Desktop build' && startsWith(github.ref, 'refs/heads/release/'))) && !inputs.preview
+    if: inputs.canary && !inputs.preview && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: write # gh release create / upload

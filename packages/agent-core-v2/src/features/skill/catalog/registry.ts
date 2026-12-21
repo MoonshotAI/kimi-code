@@ -334,7 +334,7 @@ function formatFullSkill(skill: SkillDefinition): readonly string[] {
   return [`- ${skill.name}`, `  - Path: ${skill.path}`, `  - Description: ${skill.description}`];
 }
 
-function formatModelSkill(skill: SkillDefinition): readonly string[] {
+export function formatModelSkill(skill: SkillDefinition): readonly string[] {
   const lines = [`- ${skill.name}: ${truncate(skill.description, LISTING_DESC_MAX)}`];
   if (typeof skill.metadata.whenToUse === 'string' && skill.metadata.whenToUse.length > 0) {
     lines.push(`  When to use: ${skill.metadata.whenToUse}`);

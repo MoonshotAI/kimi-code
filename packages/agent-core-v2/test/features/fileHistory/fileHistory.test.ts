@@ -37,7 +37,6 @@ import type { ToolCall } from '@moonshot-ai/core/llm/message';
 import type { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import type { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { HostFsError } from '#/os/interface/hostFsErrors';
-import { AppendLogStore } from '#/persistence/backends/node-fs/appendLogStore';
 import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
 import { BlobStoreService } from '#/persistence/backends/node-fs/blobStoreService';
 import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
@@ -50,8 +49,9 @@ import type { ISessionContext } from '#/session/sessionContext/sessionContext';
 import type { ISessionWorkdir } from '#/session/workdir/workdir';
 import type { ISessionProjectInfo } from '#/session/projectInfo/projectInfo';
 import { JsonAtomicDocumentStore } from '#/persistence/backends/node-fs/atomicDocumentStore';
-import type { RunnableToolExecution } from '#/tool/toolContract';
+import type { AgentToolExecutionMetadata } from '#/agent/toolExecutor/toolPrepared';
 
+import { registerAppendLogStore } from '../../persistence/appendLog';
 import { createFakeHostFs } from '../../tools/fixtures/fake-exec';
 import { stubToolExecutorEvents, type ToolExecutorEventStubs } from '../../agent/toolExecutor/stubs';
 import { registerTestAgentWire, registerTestEventDispatcher, testWireScope } from '../../wire/stubs';
@@ -64,6 +64,7 @@ import {
   type TestkitAgentFixtures,
 } from '../../harness';
 import { hostPathClass } from '../../mcpCore/stubs';
+import { waitForPrompt } from '../../agent/loop/stubs';
 
 const SCOPE = 'wire';
 const KEY = 'file-history-test';
@@ -86,7 +87,7 @@ describe('AgentFileHistoryService', () => {
     disposables = new DisposableStore();
     ix = disposables.add(new TestInstantiationService());
     ix.stub(IFileSystemStorageService, new InMemoryStorageService());
-    ix.set(IAppendLogStore, new SyncDescriptor(AppendLogStore));
+    registerAppendLogStore(ix);
     ix.set(IEventBus, new SyncDescriptor(EventBusService));
     registerTestAgentWire(ix, testWireScope(SCOPE, KEY), {
       log: ix.get(IAppendLogStore),
@@ -209,10 +210,9 @@ describe('AgentFileHistoryService', () => {
 
   async function fireEdit(service: AgentFileHistoryService, path: string, turnId: number): Promise<void> {
     const toolCall: ToolCall = { type: 'function', id: `call-${String(turnId)}`, name: 'Edit', arguments: null };
-    const execution: RunnableToolExecution = {
+    const execution: AgentToolExecutionMetadata = {
       approvalRule: 'Edit',
       display: { kind: 'file_io', operation: 'edit', path },
-      execute: async () => ({ output: '' }),
     };
     await executorEvents.fireWillExecute(
       { turnId, toolCall, execution, args: {} },
@@ -235,7 +235,7 @@ describe('AgentFileHistoryService', () => {
     eventBus.publish(
       new CoreLoopEvent({
         agentId: 'main',
-        event: { type: 'turn.ended', turnId, outcome: { type: 'done' } },
+        event: { type: 'turn.ended', promptIds: [], turnId, outcome: { type: 'done' } },
       }),
       scopeCtx.agentContext,
     );
@@ -852,18 +852,18 @@ describe('AgentFileHistoryService turn lifecycle (testkit engine)', () => {
           { path: slashPathOf(notes), status: 'modified', additions: 1, deletions: 1 },
         ]);
 
-        const gate = loop.hooks.onBeforeSubmitPrompt.register('test-block-file-history', async (ctx, next) => {
-          ctx.block = true;
-          await next();
+        const gate = loop.addLoopHook({
+          id: 'test-block-file-history',
+          point: 'turn.starting',
+          hook: () => ({ type: 'blocked' as const, cause: { by: 'prompt', reason: 'blocked' } }),
         });
         try {
-          await expect(
-            loop.submit({ input: [{ type: 'text', text: 'blocked' }], promptId: 'blocked-fh' }),
-          ).resolves.toBeUndefined();
-          await expect(loop.waitPrompt('blocked-fh', 'settled')).resolves.toMatchObject({ state: 'blocked' });
+          loop.submit({ role: 'user', content: [{ type: 'text', text: 'blocked' }], attributes: { promptId: 'blocked-fh', origin: { kind: 'user' } } });
+          await expect(waitForPrompt(loop, 'blocked-fh', 'settled')).resolves.toMatchObject({ state: 'blocked' });
         } finally {
           gate.dispose();
         }
+        await agent.untilTurnEnd();
         await service.settled();
         expect(service.history().checkpoints.some((c) => c.turnId === 1)).toBe(false);
 

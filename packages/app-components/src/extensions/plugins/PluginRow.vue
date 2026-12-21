@@ -2,9 +2,10 @@
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Badge } from '@moonshot-ai/app-ui';
-import type { PluginViewModel } from '@moonshot-ai/app-client/composables';
+import { isMembershipCreditPlugin, type PluginViewModel } from '@moonshot-ai/app-client/composables';
 import PluginActions from './PluginActions.vue';
 import PluginIcon from './PluginIcon.vue';
+import PluginMembershipBadge from './PluginMembershipBadge.vue';
 import PluginStatus from './PluginStatus.vue';
 
 const props = defineProps<{ row: PluginViewModel }>();
@@ -14,6 +15,7 @@ const { t } = useI18n();
 const version = computed(() =>
   props.row.installedPlugin?.version ?? props.row.catalogEntry?.version ?? props.row.capability?.version,
 );
+const membershipPlugin = computed(() => isMembershipCreditPlugin(props.row));
 </script>
 
 <template>
@@ -30,6 +32,7 @@ const version = computed(() =>
           <span class="plugin-row__text">
             <span class="plugin-row__title">
               <span class="plugin-row__name">{{ row.displayName }}</span>
+              <PluginMembershipBadge v-if="membershipPlugin" />
               <Badge
                 v-if="row.installedPlugin?.managed"
                 size="sm"

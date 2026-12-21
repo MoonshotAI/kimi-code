@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { KIMI_CODE_PROVIDER_NAME, OAuthUnauthorizedError } from '@moonshot-ai/kimi-code-oauth';
-import { createKimiServices } from '@moonshot-ai/testkit/services';
+import { KIMI_CODE_PROVIDER_NAME, OAuthUnauthorizedError } from '@moonshot-ai/kimi-code-account';
+import { createKimiServices, serviceError, type KimiServices } from '@moonshot-ai/testkit/services';
 
 import { DisposableStore } from '#/_base/di/lifecycle';
 import { createServices, type TestInstantiationService } from '#/_base/di/test';
@@ -22,14 +22,8 @@ import { IProviderCatalogService } from '#/features/providerCatalog/catalog/prov
 const BASE_URL = 'https://coding.example.test/coding/v1';
 const OAUTH_HOST = 'https://oauth.example.test';
 
-function response(prompt: string, enabled = true): Response {
-  return new Response(JSON.stringify({
-    name: BUSINESS_SYSTEM_PROMPT_CONFIG_NAME,
-    config: { enabled, system_prompt: prompt },
-  }), {
-    status: 200,
-    headers: { 'content-type': 'application/json' },
-  });
+function config(prompt: string, enabled = true) {
+  return { enabled, system_prompt: prompt };
 }
 
 function deferred<T>(): {
@@ -54,7 +48,7 @@ describe('business system prompt response', () => {
   it.each([
     { enabled: false, system_prompt: 'disabled' },
     { enabled: true, system_prompt: ' \n\t ' },
-  ])('treats disabled or blank config as a successful empty value', (config) => {
+  ])('treats disabled or blank config as a successful empty value (enabled=$enabled)', (config) => {
     expect(parseBusinessSystemPromptResponse({
       name: BUSINESS_SYSTEM_PROMPT_CONFIG_NAME,
       config,
@@ -127,8 +121,10 @@ describe('business system prompt response', () => {
   });
 
   it('distinguishes transport and HTTP failures from an empty config', async () => {
+    const services = createKimiServices();
+    services.clientConfig(BUSINESS_SYSTEM_PROMPT_CONFIG_NAME, serviceError(503));
     const fetchImpl = vi.fn<typeof fetch>()
-      .mockResolvedValueOnce(new Response('', { status: 503 }))
+      .mockImplementationOnce(services.fetch)
       .mockRejectedValueOnce(new Error('offline'));
 
     await expect(fetchBusinessSystemPrompt({
@@ -150,6 +146,7 @@ describe('BusinessSystemPromptService', () => {
   let identityEvents: Emitter<OAuthIdentityChange>;
   let provider: ProviderConfig | undefined;
   let getAccessToken: ReturnType<typeof vi.fn<() => Promise<string>>>;
+  let services: KimiServices;
   let fetchImpl: ReturnType<typeof vi.fn<typeof fetch>>;
   let warn: ReturnType<typeof vi.fn<(message: string, payload?: unknown) => void>>;
 
@@ -162,7 +159,8 @@ describe('BusinessSystemPromptService', () => {
       baseUrl: BASE_URL,
       oauth: { storage: 'file', key: 'business-prompt-test', oauthHost: OAUTH_HOST },
     };
-    fetchImpl = vi.fn<typeof fetch>();
+    services = createKimiServices();
+    fetchImpl = vi.fn(services.fetch);
     warn = vi.fn<(message: string, payload?: unknown) => void>();
     vi.stubGlobal('fetch', fetchImpl);
     ix = createServices(disposables, {
@@ -191,8 +189,10 @@ describe('BusinessSystemPromptService', () => {
     });
   });
 
-  afterEach(() => {
+  afterEach(async () => {
     disposables.dispose();
+    await services.close();
+    services.verify();
   });
 
   function createService(): BusinessSystemPromptService {
@@ -200,12 +200,9 @@ describe('BusinessSystemPromptService', () => {
   }
 
   it('waits for startup only, captures before refresh, and applies V2 to the next session', async () => {
-    const startup = deferred<Response>();
-    const background = deferred<Response>();
-    fetchImpl
-      .mockReturnValueOnce(startup.promise)
-      .mockReturnValueOnce(background.promise)
-      .mockResolvedValue(response('V2'));
+    services.clientConfig(BUSINESS_SYSTEM_PROMPT_CONFIG_NAME, config('V1'));
+    const startup = services.holdNext('client-configs');
+    const background = services.holdNext('client-configs');
     const service = createService();
     let captureSettled = false;
     const firstCapture = service.captureForNewSession().then((value) => {
@@ -215,24 +212,25 @@ describe('BusinessSystemPromptService', () => {
 
     await vi.waitFor(() => expect(fetchImpl).toHaveBeenCalledTimes(1));
     expect(captureSettled).toBe(false);
-    startup.resolve(response('V1'));
+    await startup.reached();
+    services.clientConfig(BUSINESS_SYSTEM_PROMPT_CONFIG_NAME, config('V2'));
+    startup.release();
     await expect(firstCapture).resolves.toBe('V1');
     await vi.waitFor(() => expect(fetchImpl).toHaveBeenCalledTimes(2));
 
-    background.resolve(response('V2'));
+    await background.reached();
+    background.release();
     await vi.waitFor(async () => {
       await expect(service.captureForNewSession()).resolves.toBe('V2');
     });
   });
 
   it('shares one background refresh across concurrent session captures', async () => {
-    const background = deferred<Response>();
-    fetchImpl
-      .mockResolvedValueOnce(response('V1'))
-      .mockReturnValueOnce(background.promise)
-      .mockResolvedValue(response('V2'));
+    services.clientConfig(BUSINESS_SYSTEM_PROMPT_CONFIG_NAME, config('V1'));
     const service = createService();
     await service.startupReady;
+    const background = services.holdNext('client-configs');
+    services.clientConfig(BUSINESS_SYSTEM_PROMPT_CONFIG_NAME, config('V2'));
 
     await expect(Promise.all([
       service.captureForNewSession(),
@@ -240,7 +238,8 @@ describe('BusinessSystemPromptService', () => {
     ])).resolves.toEqual(['V1', 'V1']);
     expect(fetchImpl).toHaveBeenCalledTimes(2);
 
-    background.resolve(response('V2'));
+    await background.reached();
+    background.release();
     await vi.waitFor(async () => {
       await expect(service.captureForNewSession()).resolves.toBe('V2');
     });
@@ -301,25 +300,22 @@ describe('BusinessSystemPromptService', () => {
   });
 
   it('keeps the committed value when a background refresh fails', async () => {
-    fetchImpl
-      .mockResolvedValueOnce(response('V1'))
-      .mockResolvedValueOnce(new Response('', { status: 503 }))
-      .mockResolvedValue(response('V1'));
+    services.clientConfig(BUSINESS_SYSTEM_PROMPT_CONFIG_NAME, config('V1'));
     const service = createService();
     await service.startupReady;
+    services.clientConfig(BUSINESS_SYSTEM_PROMPT_CONFIG_NAME, serviceError(503));
 
     await expect(service.captureForNewSession()).resolves.toBe('V1');
     await vi.waitFor(() => expect(warn).toHaveBeenCalledTimes(1));
+    services.clientConfig(BUSINESS_SYSTEM_PROMPT_CONFIG_NAME, config('V1'));
     await expect(service.captureForNewSession()).resolves.toBe('V1');
   });
 
   it('commits a successful empty background config for the next session', async () => {
-    fetchImpl
-      .mockResolvedValueOnce(response('V1'))
-      .mockResolvedValueOnce(response('', true))
-      .mockResolvedValue(response('', true));
+    services.clientConfig(BUSINESS_SYSTEM_PROMPT_CONFIG_NAME, config('V1'));
     const service = createService();
     await service.startupReady;
+    services.clientConfig(BUSINESS_SYSTEM_PROMPT_CONFIG_NAME, config('', true));
 
     await expect(service.captureForNewSession()).resolves.toBe('V1');
     await vi.waitFor(async () => {
@@ -328,20 +324,19 @@ describe('BusinessSystemPromptService', () => {
   });
 
   it('invalidates an old response when identity changes', async () => {
-    const stale = deferred<Response>();
-    fetchImpl
-      .mockResolvedValueOnce(response('old identity'))
-      .mockReturnValueOnce(stale.promise)
-      .mockResolvedValueOnce(response('new identity'))
-      .mockResolvedValue(response('new identity'));
+    services.clientConfig(BUSINESS_SYSTEM_PROMPT_CONFIG_NAME, config('old identity'));
     const service = createService();
     await service.startupReady;
+    const stale = services.holdNext('client-configs');
+    services.clientConfig(BUSINESS_SYSTEM_PROMPT_CONFIG_NAME, config('stale value'));
     await expect(service.captureForNewSession()).resolves.toBe('old identity');
     await vi.waitFor(() => expect(fetchImpl).toHaveBeenCalledTimes(2));
 
+    await stale.reached();
+    services.clientConfig(BUSINESS_SYSTEM_PROMPT_CONFIG_NAME, config('new identity'));
     identityEvents.fire({ provider: KIMI_CODE_PROVIDER_NAME, kind: 'authenticated' });
     await vi.waitFor(() => expect(fetchImpl).toHaveBeenCalledTimes(3));
-    stale.resolve(response('stale value'));
+    stale.release();
 
     await vi.waitFor(async () => {
       await expect(service.captureForNewSession()).resolves.toBe('new identity');
@@ -349,9 +344,7 @@ describe('BusinessSystemPromptService', () => {
   });
 
   it('clears immediately on logout', async () => {
-    fetchImpl
-      .mockResolvedValueOnce(response('V1'))
-      .mockResolvedValue(response('', false));
+    services.clientConfig(BUSINESS_SYSTEM_PROMPT_CONFIG_NAME, config('V1'));
     const service = createService();
     await service.startupReady;
 
@@ -399,7 +392,7 @@ describe('BusinessSystemPromptService', () => {
       getEnv: () => undefined,
     } as unknown as IBootstrapService;
     ix.stub(IBootstrapService, desktop);
-    fetchImpl.mockResolvedValue(response('V1'));
+    services.clientConfig(BUSINESS_SYSTEM_PROMPT_CONFIG_NAME, config('V1'));
     const service = createService();
 
     await service.startupReady;

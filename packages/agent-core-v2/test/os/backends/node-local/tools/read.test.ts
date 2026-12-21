@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { PathSecurityError } from '#/tool/path-access';
 import { MEDIA_SNIFF_BYTES } from '#/agent/media/file-type';
 import type { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
 import { stubWorkspaceContext } from '../../../../session/workspaceContext/stub-workspace-context';
@@ -18,7 +17,6 @@ import { renderToolResultForModel } from '#/agent/contextMemory/toolResultRender
 import { countTokenChars, tokensForCharCounts } from '@moonshot-ai/core/llm/context-usage';
 import { stubToolResultTruncationService } from '../../../../agent/toolResultTruncation/stubs';
 import { stubConfigService } from '../../../../app/config/stubs';
-import { stubImageLimits } from '../../../../agent/media/stubs';
 import type { IAgentToolResultTruncationService } from '#/agent/toolResultTruncation/toolResultTruncation';
 import type { IAgentLoopService } from '#/agent/loop/loop';
 import type { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
@@ -30,8 +28,13 @@ const estimateTokens = (text: string): number =>
 import { FakeEnvironment } from '#/environment/fakeEnvironment';
 import { EnvironmentRegistry } from '#/environment/environmentRegistry';
 import type { IHostEnvironment } from '#/os/interface/hostEnvironment';
-import type { ExecutableToolContext, ExecutableToolResult, ToolExecution } from '#/tool/toolContract';
 import type { ISessionMediaStore } from '#/agent/media/sessionMediaStore';
+import {
+  executePreparedTool,
+  prepareNativeTool,
+  runNativeTool,
+  type NativeToolRunResult,
+} from '../../../../tools/fixtures/execute-tool';
 
 const signal = new AbortController().signal;
 const PERMISSIVE_WORKSPACE = stubWorkspaceContext('/');
@@ -55,7 +58,7 @@ function readNote(status: string): string {
   return `<system>${status}</system>`;
 }
 
-function toolContentString(result: ExecutableToolResult): string {
+function toolContentString(result: NativeToolRunResult): string {
   const c = result.output;
   if (typeof c !== 'string') {
     throw new TypeError(`expected string content, got ${typeof c}`);
@@ -126,7 +129,6 @@ function createReadTool(
     undefined,
     undefined,
     { _serviceBrand: undefined, merged: () => mediaMerged },
-    stubImageLimits(),
   );
 }
 
@@ -230,35 +232,12 @@ function toolWithMaxChars(content: string, maxChars: number) {
   );
 }
 
-function nextReadArgs(result: ExecutableToolResult): ReadInput {
+function nextReadArgs(result: NativeToolRunResult): ReadInput {
   return ReadInputSchema.parse(JSON.parse(/Next Read: (\{[^\n]*\})/.exec(result.note ?? '')![1]!));
 }
 
-function isPromiseLike(value: ToolExecution | Promise<ToolExecution>): value is Promise<ToolExecution> {
-  return typeof (value as Promise<ToolExecution>).then === 'function';
-}
-
-async function execute(tool: ReadTool, args: ReadInput, executionSignal: AbortSignal = signal): Promise<ExecutableToolResult> {
-  let execution: ToolExecution;
-  try {
-    const resolved = tool.resolveExecution(args);
-    execution = isPromiseLike(resolved) ? await resolved : resolved;
-  } catch (error) {
-    const output =
-      error instanceof PathSecurityError
-        ? error.message
-        : `Tool "${tool.name}" failed to resolve execution: ${
-            error instanceof Error ? error.message : String(error)
-          }`;
-    return { isError: true, output };
-  }
-  if (execution.isError === true) return execution;
-  const ctx: ExecutableToolContext = {
-    turnId: 0,
-    toolCallId: 'call_read',
-    signal: executionSignal,
-  };
-  return execution.execute(ctx);
+async function execute(tool: ReadTool, args: ReadInput, executionSignal: AbortSignal = signal): Promise<NativeToolRunResult> {
+  return runNativeTool(tool, { turnId: 0, toolCallId: 'call_read', args, signal: executionSignal });
 }
 
 function createRegistryBackedTool(environmentValue: FakeEnvironment) {
@@ -295,7 +274,7 @@ function createRegistryBackedTool(environmentValue: FakeEnvironment) {
   return { registry, tool };
 }
 
-async function connectingReadExecution(status?: 'connecting') {
+async function connectingReadPreparation(status?: 'connecting') {
   const env = createTestEnv();
   const fs = createSpiedFs('visible').fs;
   const environmentValue = new FakeEnvironment(
@@ -304,9 +283,11 @@ async function connectingReadExecution(status?: 'connecting') {
   );
   Object.assign(environmentValue, { host: env, fs });
   const { tool } = createRegistryBackedTool(environmentValue);
-  const execution = await tool.resolveExecution({ path: '/workspace/a.txt' });
-  if (!('execute' in execution)) throw new Error('expected executable Read tool');
-  return { environmentValue, execution };
+  const preparation = await prepareNativeTool(tool, { path: '/workspace/a.txt' });
+  if (preparation === undefined || preparation.type !== 'execute') {
+    throw new Error('expected executable Read preparation');
+  }
+  return { tool, environmentValue, preparation };
 }
 
 describe('ReadTool', () => {
@@ -455,7 +436,7 @@ describe('ReadTool', () => {
     const tool = toolWithContent(lines.join('\n'));
     const contents: string[] = [];
     let args: ReadInput | undefined = { path: '/tmp/range.md', line_offset: 3, n_lines: 12, max_chars: 650 };
-    let last: ExecutableToolResult | undefined;
+    let last: NativeToolRunResult | undefined;
 
     for (let page = 0; args !== undefined && page < 20; page += 1) {
       const result = await execute(tool, args);
@@ -526,11 +507,11 @@ describe('ReadTool', () => {
 
   it('matches permission args with glob path semantics', async () => {
     const tool = toolWithContent('');
-    const execution = await tool.resolveExecution({ path: '/etc/passwd' });
-    if (execution.isError === true) throw new TypeError('expected runnable execution');
+    const preparation = await prepareNativeTool(tool, { path: '/etc/passwd' });
+    if (preparation === undefined) throw new TypeError('expected runnable preparation');
 
-    expect(execution.matchesRule?.('/etc/**')).toBe(true);
-    expect(execution.matchesRule?.('/var/**')).toBe(false);
+    expect(preparation.prepared.matchesRule?.('/etc/**')).toBe(true);
+    expect(preparation.prepared.matchesRule?.('/var/**')).toBe(false);
   });
 
   it('reads text content with stable one-based line numbers', async () => {
@@ -930,7 +911,7 @@ describe('ReadTool', () => {
     expect(result.isError).not.toBe(true);
     expect(result.output).toEqual([
       { type: 'text', text: '<image path="/tmp/sample.png">' },
-      { type: 'image_url', imageUrl: { url: 'kimi-file://f_merged?budget=read' } },
+      { type: 'image_url', imageUrl: { url: 'kimi-file://f_merged' } },
       { type: 'text', text: '</image>' },
     ]);
     expect(result.note).toContain('Read image file.');
@@ -951,9 +932,8 @@ describe('ReadTool', () => {
     const controller = new AbortController();
     controller.abort();
 
-    const error = await execute(tool, { path: '/tmp/sample.png' }, controller.signal).catch((reason: unknown) => reason);
-    expect(error).toBeInstanceOf(Error);
-    expect((error as Error).name).toBe('AbortError');
+    const { result } = await execute(tool, { path: '/tmp/sample.png' }, controller.signal);
+    expect(result.outcome.type).toBe('aborted');
     expect(put).not.toHaveBeenCalled();
   });
 
@@ -1765,14 +1745,19 @@ describe('ReadTool', () => {
   });
 
   it('rechecks environment availability when execution starts after the tool was shown', async () => {
-    const { environmentValue, execution } = await connectingReadExecution();
-    expect('execute' in execution).toBe(true);
+    const { tool, environmentValue, preparation } = await connectingReadPreparation();
 
     environmentValue.setStatus('disconnected');
 
-    if (!('execute' in execution)) throw new Error('expected executable Read tool');
-    await expect(
-      execution.execute({ turnId: 0, toolCallId: 'call_read_late', signal }),
-    ).rejects.toMatchObject({ code: 'environment.unavailable' });
+    const result = await executePreparedTool(tool, preparation, {
+      turnId: 0,
+      toolCallId: 'call_read_late',
+      args: { path: '/workspace/a.txt' },
+      signal,
+    });
+    expect(result.outcome).toMatchObject({
+      type: 'failed',
+      error: { data: { code: 'environment.unavailable' } },
+    });
   });
 });

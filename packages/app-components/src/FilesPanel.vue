@@ -4,7 +4,7 @@ import { useI18n } from 'vue-i18n';
 import type { FilePreviewRequest } from '@moonshot-ai/app-core/client';
 import { isAbsoluteLocalPath, safeGetString, safeSetString } from '@moonshot-ai/app-core/lib';
 import { useKimiWebClient } from '@moonshot-ai/app-client/client';
-import { useFilePreview } from '@moonshot-ai/app-client/composables';
+import { useDeviceFs, useFileDiffs, useFilePreview, useWorkspaceFiles, useWorkspaceViews } from '@moonshot-ai/app-client/composables';
 import { filesStore, workspacesStore } from '@moonshot-ai/app-client/stores';
 import { EmptyState, Icon, IconButton, PanelHeader } from '@moonshot-ai/app-ui';
 import FilePreview from './FilePreview.vue';
@@ -19,31 +19,32 @@ const { t } = useI18n();
 
 const client = useKimiWebClient();
 const sessionId = computed(() => client.activeSessionId.value || null);
+const { activeWorkspaceId, activePanelRoots, mergedWorkspaces } = useWorkspaceViews();
 const workspace = computed(() => {
-  const id = client.activeWorkspaceId.value;
-  return id === null ? undefined : workspacesStore().mergedWorkspaces.find((w) => w.id === id);
+  const id = activeWorkspaceId.value;
+  return id === null ? undefined : mergedWorkspaces.value.find((w) => w.id === id);
 });
-const cwd = computed(() => workspacesStore().activePanelRoots.root);
+const cwd = computed(() => activePanelRoots.value.root);
 const registeredWorkspaceId = computed(() => {
-  const id = client.activeWorkspaceId.value;
+  const id = activeWorkspaceId.value;
   return id !== null && workspacesStore().workspaces.some((w) => w.id === id) ? id : undefined;
 });
 const fileTreeKey = computed(() => {
   if (sessionId.value !== null) return sessionId.value;
-  const workspaceId = client.activeWorkspaceId.value;
+  const workspaceId = activeWorkspaceId.value;
   if (workspaceId !== null) return `workspace:${workspaceId}`;
   return cwd.value ? `workspace:${cwd.value}` : null;
 });
 const workspaceName = computed(() => workspace.value?.name ?? cwd.value.split(/[\\/]/).filter(Boolean).at(-1) ?? '');
 
-const treeRoots = computed(() => workspacesStore().activePanelRoots.roots);
+const treeRoots = computed(() => activePanelRoots.value.roots);
 
 const treeRoot = computed(() =>
-  filesStore().resolveFileTreeRoot(client.activeWorkspaceId.value, treeRoots.value, cwd.value),
+  filesStore().resolveFileTreeRoot(activeWorkspaceId.value, treeRoots.value, cwd.value),
 );
 
 function pickTreeRoot(root: string): void {
-  filesStore().selectFileTreeRoot(client.activeWorkspaceId.value, treeRoots.value, root, cwd.value);
+  filesStore().selectFileTreeRoot(activeWorkspaceId.value, treeRoots.value, root, cwd.value);
 }
 
 const TREE_OPEN_KEY = 'kimi-web.file-tree-open';
@@ -54,19 +55,22 @@ watch(treeOpen, (open) => {
 
 const { position: treePosition } = useFileTreePosition();
 
+const { getFileDownloadUrl, readHostFileContent, readWorkspaceFileBlob, openWorkspaceFile, revealWorkspaceFile } = useWorkspaceFiles();
+const { readFileContent } = useFileDiffs();
+const { getFsHome } = useDeviceFs();
 const previewClient = {
   status: computed(() => ({ ...client.status.value, cwd: cwd.value })),
-  getFileDownloadUrl: client.getFileDownloadUrl,
-  getFsHome: () => client.getFsHome(workspace.value?.hostId),
-  readHostFileContent: client.readHostFileContent,
+  getFileDownloadUrl,
+  getFsHome: () => getFsHome(workspace.value?.hostId),
+  readHostFileContent,
   readFileContent: async (path: string) => {
-    if (sessionId.value !== null) return client.readFileContent(path);
-    if (isAbsoluteLocalPath(path)) return client.readHostFileContent(path);
-    return client.readHostFileContent(`${cwd.value.replace(/[\\/]+$/, '')}/${path}`);
+    if (sessionId.value !== null) return readFileContent(path);
+    if (isAbsoluteLocalPath(path)) return readHostFileContent(path);
+    return readHostFileContent(`${cwd.value.replace(/[\\/]+$/, '')}/${path}`);
   },
-  readWorkspaceFileBlob: client.readWorkspaceFileBlob,
-  openWorkspaceFile: client.openWorkspaceFile,
-  revealWorkspaceFile: client.revealWorkspaceFile,
+  readWorkspaceFileBlob,
+  openWorkspaceFile,
+  revealWorkspaceFile,
 };
 
 const {

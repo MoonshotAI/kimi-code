@@ -283,6 +283,33 @@ describe('Markdown file path links with resolveFilePath', () => {
     expect(first).toHaveBeenCalledTimes(1);
   });
 
+  it('keeps showing resolved images while a new resolveImage prop re-resolves them', async () => {
+    const resolver = shallowRef<(src: string) => Promise<string>>(async () => 'data:image/png;base64,Rmlyc3Q=');
+    app = createApp({ render: () => h(Markdown, { text: '![shot](/repo/shot.png)', resolveImage: resolver.value }) });
+    app.use(createKimiI18n({ locale: 'en' }));
+    app.mount(host);
+    await vi.waitFor(async () => {
+      await nextTick();
+      expect(host.querySelector('img')?.getAttribute('src')).toBe('data:image/png;base64,Rmlyc3Q=');
+    });
+
+    let settle: (url: string) => void = () => {};
+    const second = vi.fn(() => new Promise<string>((done) => { settle = done; }));
+    resolver.value = second;
+    await vi.waitFor(async () => {
+      await nextTick();
+      expect(second).toHaveBeenCalledWith('/repo/shot.png');
+    });
+    await nextTick();
+    expect(host.querySelector('img')?.getAttribute('src')).toBe('data:image/png;base64,Rmlyc3Q=');
+
+    settle('data:image/png;base64,U2Vjb25k');
+    await vi.waitFor(async () => {
+      await nextTick();
+      expect(host.querySelector('img')?.getAttribute('src')).toBe('data:image/png;base64,U2Vjb25k');
+    });
+  });
+
   it('hands the source path of a local image to the image opener', async () => {
     const open = vi.fn<(payload: OpenMarkdownImagePayload) => void>();
     const text = '![cat](images/My%20Cat.png)\n\n![web](https://example.com/web.png)';
@@ -340,6 +367,22 @@ describe('Markdown file path links with resolveFilePath', () => {
     });
     host.querySelector('img')!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     expect(open).toHaveBeenCalledWith(expect.objectContaining({ src: 'blob:app://renderer/large-image', path: '/repo/big.png' }));
+  });
+
+  it('swaps a blob image to the new object URL when the resolveImage prop changes', async () => {
+    const resolver = shallowRef<(src: string) => Promise<string>>(async () => 'blob:app://renderer/first');
+    app = createApp({ render: () => h(Markdown, { text: '![big](/repo/big.png)', resolveImage: resolver.value }) });
+    app.use(createKimiI18n({ locale: 'en' }));
+    app.mount(host);
+    await vi.waitFor(async () => {
+      await nextTick();
+      expect(host.querySelector('img')?.getAttribute('src')).toBe('blob:app://renderer/first');
+    });
+    resolver.value = async () => 'blob:app://renderer/second';
+    await vi.waitFor(async () => {
+      await nextTick();
+      expect(host.querySelector('img')?.getAttribute('src')).toBe('blob:app://renderer/second');
+    });
   });
 
   it('decodes the selected variant path from a markdown skill link', async () => {

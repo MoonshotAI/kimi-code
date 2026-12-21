@@ -21,7 +21,7 @@
 - ACP 上退出、再从终端登录之后，编辑器手上已有的会话回 `Model … is not configured in config.toml`，只有新建的会话认得账号：产品缺口，`signs-out-and-back-in-and-keeps-the-conversation` 对 ACP 写了 `except`，修好后去掉。
 - 刷新令牌也被拒（例如账号在别处退出了）：没有场景。现状是界面上显示 `provider.api_error`，不提示用户重新登录，等产品给出结论再定契约。
 - TUI 退出登录后在原会话里接着发消息：没有场景。现状是报 `Model … is not configured`，不提示用户 `/login`。
-- 替身和真实客户端对得上（设备授权、拒绝、刷新、模型目录、用量、令牌校验）：`packages/oauth/test/kimi-services-contract.test.ts`；替身自己的令牌轮换、过期和转发模型请求：`packages/testkit/test/services.test.ts`。设备授权的轮询、过期和多进程抢锁：`packages/oauth/test/` 下的其他单元测试。
+- 替身和真实客户端对得上（设备授权、拒绝、刷新、模型目录、用量、令牌校验）：`packages/account/test/kimi-services-contract.test.ts`；替身自己的令牌轮换、过期和转发模型请求：`packages/testkit/test/services.test.ts`。设备授权的轮询、过期和多进程抢锁：`packages/account/test/` 下的其他单元测试。
 - 欢迎向导只在新安装上出现：没有单独的场景。Desktop 和 Web 驱动在每个场景首次启动时等到向导再跳过，重启和重载页面之后查它没有回来（`surfaces/page-driver.ts`）；`signs-in-and-chats-with-the-account-model` 在 Desktop 和 Web 上是在向导里登录、走完引导的，之后重启，向导也不能回来。这几步原来是旧 Desktop E2E 里的引导用例，#6012 把它删了；向导里的文案和截图不再查。
 
 ## 红了先看

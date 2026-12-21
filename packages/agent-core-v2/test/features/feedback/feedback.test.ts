@@ -2,7 +2,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { KIMI_CODE_PROVIDER_NAME } from '@moonshot-ai/kimi-code-oauth';
+import { KIMI_CODE_PROVIDER_NAME } from '@moonshot-ai/kimi-code-account';
 import { createKimiServices, type KimiServices } from '@moonshot-ai/testkit/services';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -40,6 +40,7 @@ function service(options: {
       getDefaultProviderId: () => options.defaultProvider,
       getModelRecord: (id: string) => models[id],
       getDefaultModelId: () => options.defaultModel,
+      getProviderRegistry: () => undefined,
     } as unknown as IProviderCatalogService,
     { get: () => undefined } as unknown as IConfigService,
     {

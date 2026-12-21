@@ -7,7 +7,7 @@ import { describe, expect, it, test as base, vi } from 'vitest';
 import { call, finishWith, held, reply, say } from '@moonshot-ai/testkit/model';
 
 import { SyncDescriptor } from '#/_base/di/descriptors';
-import { DisposableStore } from '#/_base/di/lifecycle';
+import { Disposable, DisposableStore } from '#/_base/di/lifecycle';
 import type { ISessionScopeHandle, IAgentScopeHandle } from '#/_base/di/scope';
 import {
   createServices,
@@ -15,7 +15,6 @@ import {
   type TestInstantiationService,
 } from '#/_base/di/test';
 import { AsyncEmitter, Emitter, Event, type IWaitUntil } from '#/_base/event';
-import { emptyUsage } from '@moonshot-ai/core/llm/usage';
 import { appendContext, stubContextMemory } from '../../agent/contextMemory/stubs';
 import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
 import { HOOKS_SECTION } from '#/features/externalHooks/configSection';
@@ -27,37 +26,38 @@ import {
   AgentExternalHooksService,
   HookResult,
 } from '#/features/externalHooks/agent/agentExternalHooksService';
-import { IAgentFullCompactionService } from '#/agent/fullCompaction/fullCompaction';
+import { IAgentFullCompactionService } from '#/features/compaction/fullCompaction';
 import {
   IAgentScopeContext,
   makeAgentScopeContext,
 } from '#/agent/scopeContext/scopeContext';
 import type { TurnOutcome } from '@moonshot-ai/core/loop/index';
 import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
-import { IAgentLoopService, type AfterStepContext } from '#/agent/loop/loop';
+import { IAgentLoopService } from '#/agent/loop/loop';
+import { TurnEnded } from '#/agent/loop/turnOps';
 import { IAgentPermissionGate } from '#/agent/permissionGate/permissionGate';
 import { PromptQueued } from '#/agent/prompt/promptEvents';
-import { IAgentTaskService } from '#/agent/task/task';
-import { TaskStarted } from '#/agent/task/taskOps';
+import { IAgentTaskService } from '#/features/task/agent/task';
+import { TaskStarted } from '#/features/task/agent/taskOps';
 import {
   PermissionApprovalRequested,
   PermissionApprovalResolved,
 } from '#/agent/toolApproval/toolApprovalService';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
-import type { ExecutableTool } from '#/tool/toolContract';
+import { stubNativeTool } from '../../tools/fixtures/execute-tool';
 import { IExternalHooksRunnerService } from '#/features/externalHooks/app/externalHooksRunner';
 import { ExternalHooksRunnerService } from '#/features/externalHooks/app/externalHooksRunnerService';
 import { makeHookRunner } from './runner-stub';
-import type { AgentTaskInfo } from '#/agent/task/task';
-import type { FullCompactionTask } from '#/agent/fullCompaction/fullCompaction';
-import type { CompactionResult } from '#/agent/fullCompaction/types';
+import type { AgentTaskInfo } from '#/features/task/agent/task';
+import type { FullCompactionTask } from '#/features/compaction/fullCompaction';
+import type { CompactionResult } from '#/features/compaction/types';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigService } from '#/app/config/config';
 import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
 import { IEventBus, ISessionEventBus } from '#/app/event/eventBus';
 import { AgentEventBusView, EventBusService } from '#/app/event/eventBusService';
-import { IPluginService } from '#/app/plugin/plugin';
+import { IPluginService } from '#/features/plugin/app/plugin';
 import { ISessionManager } from '#/app/sessionManager/sessionManager';
 import { IHostProcessService } from '#/os/interface/hostProcess';
 import { HostProcessService } from '#/os/backends/node-local/hostProcessService';
@@ -68,14 +68,13 @@ import {
   type SessionCreateSource,
   type SessionWillCloseEvent,
 } from '#/project/sessionLifecycle/sessionLifecycle';
-import { createHooks } from '#/hooks';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import {
-  type AgentTaskHooks,
+  type AgentTaskStartHookContext,
   type AgentTaskStopHookContext,
   ISessionSubagentService,
-} from '#/session/subagent/subagent';
+} from '#/features/subagent/session/subagent';
 import { ISessionExternalHooksService } from '#/features/externalHooks/session/sessionExternalHooks';
 import { SessionExternalHooksService } from '#/features/externalHooks/session/sessionExternalHooksService';
 import {
@@ -86,7 +85,8 @@ import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
 import { openTestAgent, testkitAgentFixtures, useTestkitModel, type TestkitAgentFixtures } from '../../harness';
 import { stubBootstrap } from '../../app/bootstrap/stubs';
 import { registerLogServices } from '../../_base/log/stubs';
-import { stubLoopWithHooks, stubToolExecutor } from '../../agent/loop/stubs';
+import { stubLoopHookRegistry, stubLoopWithHooks, stubToolExecutor, waitForPrompt } from '../../agent/loop/stubs';
+import { runStepEnding, runTurnStarting } from '@moonshot-ai/core/hook/loop/run';
 import { registerStateServices } from '../../state/stubs';
 import { registerTestAgentWireServices, stubAgentWire } from '../../wire/stubs';
 import { IWireService } from '#/wire/wire';
@@ -105,16 +105,38 @@ function stdinScript(body: string): string {
   ].join('\n'));
 }
 
-function makeAfterStep(signal: AbortSignal): AfterStepContext {
-  return {
-    turnId: 0,
-    step: 1,
-    firstStepOfTurn: true,
+async function runAfterStep(loop: IAgentLoopService, signal: AbortSignal): Promise<void> {
+  await runStepEnding(
+    stubLoopHookRegistry(loop).hook,
+    { turnId: 0, step: 1, draft: { type: 'continue' }, messages: loop.rawHistory() },
     signal,
-    usage: emptyUsage(),
-    finishReason: 'completed',
-    tools: [],
-    stopTurn: false,
+  );
+}
+
+function stubCompactionListeners() {
+  const listeners = new Set<(task: FullCompactionTask) => void | Promise<void>>();
+  return {
+    onWillCompact: (listener: (task: FullCompactionTask) => void | Promise<void>) => {
+      listeners.add(listener);
+      return { dispose: () => { listeners.delete(listener); } };
+    },
+    runWillCompact: async (task: FullCompactionTask) => {
+      await Promise.all([...listeners].map(async (listener) => listener(task)));
+    },
+  };
+}
+
+function stubSubagentStartListeners(onDidStopAgentTask: ISessionSubagentService['onDidStopAgentTask']) {
+  const listeners = new Set<(context: AgentTaskStartHookContext) => void | Promise<void>>();
+  return {
+    onWillStartAgentTask: (listener: (context: AgentTaskStartHookContext) => void | Promise<void>) => {
+      listeners.add(listener);
+      return { dispose: () => { listeners.delete(listener); } };
+    },
+    runWillStartAgentTask: async (context: AgentTaskStartHookContext) => {
+      await Promise.all([...listeners].map(async (listener) => listener(context)));
+    },
+    onDidStopAgentTask,
   };
 }
 
@@ -272,7 +294,7 @@ function registerHookTestServices(reg: ServiceRegistration, cwd = '/tmp'): void 
   reg.definePartialInstance(ISessionExternalHooksService, {
     takeSessionStartContext: () => undefined,
   });
-  reg.definePartialInstance(IAgentPermissionGate, {});
+  reg.definePartialInstance(IAgentPermissionGate, { registerReviewer: () => Disposable.None });
   reg.definePartialInstance(IAgentTaskService, {});
 }
 
@@ -292,7 +314,7 @@ function publishCoreTurnStarted(
     new CoreLoopEvent({
       agentId: 'main',
       event: {
-        type: 'turn.started',
+        type: 'turn.started', promptIds: [],
         turnId,
         trigger: 'normal',
         message: {
@@ -311,14 +333,42 @@ function publishCoreTurnStarted(
   );
 }
 
-function publishCoreTurnEnded(eventBus: IEventBus, turnId: number, outcome: TurnOutcome): void {
+function publishCoreTurnEnded(
+  eventBus: IEventBus,
+  turnId: number,
+  outcome: TurnOutcome,
+  agentId = 'main',
+): void {
   eventBus.publish(
     new CoreLoopEvent({
-      agentId: 'main',
+      agentId,
       event: { type: 'step.started', turnId, step: 1, stepId: `step-${String(turnId)}` },
     }),
   );
-  eventBus.publish(new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.ended', turnId, outcome } }));
+  eventBus.publish(new CoreLoopEvent({ agentId, event: { type: 'turn.ended', promptIds: [], turnId, outcome } }));
+}
+
+function createTurnEndDispatchHub() {
+  const listeners = new Set<(event: TurnEnded) => void>();
+  const dispatcher = {
+    _serviceBrand: undefined,
+    dispatch: async () => {},
+    onDidDispatch: (
+      cls: { readonly type: string },
+      listener: (event: TurnEnded) => void,
+    ) => {
+      if (cls.type !== TurnEnded.type) return { dispose() {} };
+      listeners.add(listener);
+      return { dispose: () => { listeners.delete(listener); } };
+    },
+  } as unknown as IEventDispatcher;
+  return {
+    dispatcher,
+    emitCompleted: (turnId: number) => {
+      const event = new TurnEnded({ agentId: 'main', turnId, reason: 'completed' });
+      for (const listener of [...listeners]) listener(event);
+    },
+  };
 }
 
 describe('IExternalHooksRunnerService integration', () => {
@@ -361,9 +411,7 @@ describe('IExternalHooksRunnerService integration', () => {
       const gates: Array<() => void> = [];
       let blockReload = false;
       let hooks: HookDef[] = [];
-      type ValidatingHook = NonNullable<
-        Parameters<IAgentToolExecutorService['registerHook']>[0]['validating']
-      >;
+      type ValidatingHook = Parameters<IAgentToolExecutorService['registerArgumentRewriter']>[0];
       let validating: ValidatingHook | undefined;
       const toolExecutor = stubToolExecutor();
 
@@ -395,8 +443,8 @@ describe('IExternalHooksRunnerService integration', () => {
           registerAgentEventBus(reg);
           reg.defineInstance(IAgentToolExecutorService, {
             ...toolExecutor,
-            registerHook: (hook: Parameters<IAgentToolExecutorService['registerHook']>[0]) => {
-              validating = hook.validating;
+            registerArgumentRewriter: (hook: ValidatingHook) => {
+              validating = hook;
               return { dispose: () => {} };
             },
           });
@@ -408,7 +456,7 @@ describe('IExternalHooksRunnerService integration', () => {
           });
           reg.definePartialInstance(IAgentPermissionGate, {});
           reg.definePartialInstance(IAgentFullCompactionService, {
-            hooks: createHooks(['onWillCompact']),
+            ...stubCompactionListeners(),
           });
           reg.definePartialInstance(IAgentTaskService, {});
           reg.define(IHostProcessService, HostProcessService);
@@ -416,6 +464,7 @@ describe('IExternalHooksRunnerService integration', () => {
           reg.defineInstance(IEventDispatcher, {
             _serviceBrand: undefined,
             dispatch: async () => {},
+            onDidDispatch: () => ({ dispose() {} }),
           } as unknown as IEventDispatcher);
         },
       });
@@ -488,6 +537,51 @@ describe('IExternalHooksRunnerService integration', () => {
     expect(results[0]?.reason).toContain('tests not written');
   });
 
+  it('defers Stop until a scheduled turn-boundary compaction finishes when no prompts remain queued', async () => {
+    const stopInputs: Array<Record<string, unknown>> = [];
+    const stops = new Emitter<number>();
+    const ctx = await openTestAgent({
+      model: model(),
+      hookEngine: {
+        trigger: async () => [],
+        fireAndForgetTrigger: async () => [],
+        hasHooksFor: (event: string) => event === 'Stop',
+        triggerBlock: async (event: string, args?: { inputData?: unknown }) => {
+          if (event !== 'Stop') return undefined;
+          stopInputs.push(args?.inputData as Record<string, unknown>);
+          stops.fire(stopInputs.length);
+          return undefined;
+        },
+      },
+    });
+    const loop = ctx.get(IAgentLoopService);
+    const compaction = ctx.get(IAgentFullCompactionService);
+    try {
+      model().script(held('hold-stop-turn', say('Turn reply.')));
+      model().lane('compaction').script(held('hold-stop-compact', say('Compacted summary.')));
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Run then compact' }], promptId: 'p_turn' });
+      await model().hold('hold-stop-turn').reached();
+      expect(compaction.submitManual({ promptId: 'p_compact' })).toEqual({ promptId: 'p_compact', acceptedAs: 'queue' });
+
+      model().hold('hold-stop-turn').release();
+      await model().hold('hold-stop-compact').reached();
+      expect(stopInputs).toEqual([]);
+
+      const stopped = new Promise<number>((resolve) => {
+        Event.once(stops.event)(resolve);
+      });
+      model().hold('hold-stop-compact').release();
+      await stopped;
+      await loop.settled();
+
+      expect(stopInputs).toHaveLength(1);
+      expect(stopInputs[0]).toMatchObject({ responseText: 'Turn reply.', stopHookActive: false });
+    } finally {
+      model().hold('hold-stop-turn').release();
+      model().hold('hold-stop-compact').release();
+    }
+  });
+
   it('runs external Stop after TurnEnded with final step facts and limits continuation reentry', async () => {
     const stopInputs: Array<Record<string, unknown>> = [];
     const stopStates: string[] = [];
@@ -520,7 +614,7 @@ describe('IExternalHooksRunnerService integration', () => {
       expect(stopInputs).toEqual([]);
 
       const lookupCall = call('Lookup', { query: 'moon' }, { id: 'call_lookup', invalid: true });
-      const lookupTool: ExecutableTool<{ query: string }> = {
+      const lookupTool = stubNativeTool<{ query: string }>({
         name: 'Lookup',
         description: 'Look up a short test value.',
         parameters: {
@@ -529,11 +623,8 @@ describe('IExternalHooksRunnerService integration', () => {
           required: ['query'],
           additionalProperties: false,
         },
-        resolveExecution: () => ({
-          approvalRule: 'Lookup',
-          execute: async () => ({ output: 'lookup-result' }),
-        }),
-      };
+        execute: () => ({ output: 'lookup-result' }),
+      });
       loop.update({ activeToolNames: ['Lookup'] });
       ctx.get(IAgentToolRegistryService).register(lookupTool);
       model().script(
@@ -607,8 +698,12 @@ describe('IExternalHooksRunnerService integration', () => {
       expect(stopStates).toEqual(['idle', 'idle', 'idle']);
       expect(model().requests()).toHaveLength(5);
 
-      loop.hooks.onDidFinishStep.register('test-queued-notify', async (hookCtx, next) => {
-        if (hookCtx.turnId === 4) {
+      loop.addLoopHook({
+        id: 'test-queued-notify',
+        point: 'step.stopping',
+        blocking: false,
+        hook: (hookCtx) => {
+          if (hookCtx.turnId !== 4) return;
           loop.notify({
             message: {
               role: 'user',
@@ -616,8 +711,7 @@ describe('IExternalHooksRunnerService integration', () => {
               origin: { kind: 'user' },
             },
           });
-        }
-        await next();
+        },
       });
       model().script(say('Queued source answer.'), say('Queued follow-up answer.'));
       const queuedStop = new Promise<number>((resolve) => {
@@ -682,9 +776,9 @@ describe('IExternalHooksRunnerService integration', () => {
           reg.definePartialInstance(ISessionExternalHooksService, {
             takeSessionStartContext: () => undefined,
           });
-          reg.definePartialInstance(IAgentPermissionGate, {});
+          reg.definePartialInstance(IAgentPermissionGate, { registerReviewer: () => Disposable.None });
           reg.definePartialInstance(IAgentFullCompactionService, {
-            hooks: createHooks(['onWillCompact']),
+            ...stubCompactionListeners(),
           });
           reg.definePartialInstance(IAgentTaskService, {});
         },
@@ -803,8 +897,7 @@ describe('IExternalHooksRunnerService integration', () => {
           reg.defineInstance(IProviderCatalogService, stubModelService());
           reg.definePartialInstance(IAgentLifecycleService, { handleOf: () => undefined });
           reg.definePartialInstance(ISessionSubagentService, {
-            hooks: createHooks<AgentTaskHooks, keyof AgentTaskHooks>(['onWillStartAgentTask']),
-            onDidStopAgentTask: stopAgentTask.event,
+            ...stubSubagentStartListeners(stopAgentTask.event),
           });
         },
       });
@@ -814,7 +907,7 @@ describe('IExternalHooksRunnerService integration', () => {
       ix.get(ISessionExternalHooksService);
       const subagents = ix.get(ISessionSubagentService);
 
-      await subagents.hooks.onWillStartAgentTask.run({
+      await subagents.runWillStartAgentTask({
         agentName: 'coder',
         prompt: 'Fix the bug',
         signal: new AbortController().signal,
@@ -854,6 +947,7 @@ describe('IExternalHooksRunnerService integration', () => {
     try {
       const loop = stubLoopWithHooks();
       const context = stubContextMemory();
+      const turnEndHub = createTurnEndDispatchHub();
       let resolveReady!: () => void;
       const ready = new Promise<void>((resolve) => {
         resolveReady = resolve;
@@ -896,17 +990,14 @@ describe('IExternalHooksRunnerService integration', () => {
           reg.definePartialInstance(ISessionExternalHooksService, {
             takeSessionStartContext: () => undefined,
           });
-          reg.definePartialInstance(IAgentPermissionGate, {});
+          reg.definePartialInstance(IAgentPermissionGate, { registerReviewer: () => Disposable.None });
           reg.definePartialInstance(IAgentFullCompactionService, {
-            hooks: createHooks(['onWillCompact']),
+            ...stubCompactionListeners(),
           });
           reg.definePartialInstance(IAgentTaskService, {});
           reg.define(IHostProcessService, HostProcessService);
           reg.defineInstance(IWireService, stubAgentWire());
-          reg.defineInstance(IEventDispatcher, {
-            _serviceBrand: undefined,
-            dispatch: async () => {},
-          } as unknown as IEventDispatcher);
+          reg.defineInstance(IEventDispatcher, turnEndHub.dispatcher);
         },
       });
       activateAgentEventBus(ix);
@@ -916,9 +1007,9 @@ describe('IExternalHooksRunnerService integration', () => {
       ix.get(IAgentExternalHooksService);
       const eventBus = ix.get(IEventBus);
 
-      const afterStep = makeAfterStep(new AbortController().signal);
-      await loop.hooks.onDidFinishStep.run(afterStep);
-      publishCoreTurnEnded(eventBus, afterStep.turnId, { type: 'done' });
+      await runAfterStep(loop, new AbortController().signal);
+      publishCoreTurnEnded(eventBus, 0, { type: 'done' });
+      turnEndHub.emitCompleted(0);
       await flushMicrotasks();
       expect(loop.snapshot().hasPendingRequests).toBe(false);
 
@@ -1158,8 +1249,7 @@ describe('IExternalHooksRunnerService integration', () => {
           reg.defineInstance(IProviderCatalogService, stubModelService());
           reg.definePartialInstance(IAgentLifecycleService, { handleOf: () => undefined });
           reg.definePartialInstance(ISessionSubagentService, {
-            hooks: createHooks<AgentTaskHooks, keyof AgentTaskHooks>(['onWillStartAgentTask']),
-            onDidStopAgentTask: Event.None as Event<AgentTaskStopHookContext>,
+            ...stubSubagentStartListeners(Event.None as Event<AgentTaskStopHookContext>),
           });
           reg.definePartialInstance(IConfigService, {
             ready: Promise.resolve(),
@@ -1259,8 +1349,7 @@ describe('IExternalHooksRunnerService integration', () => {
             handleOf: (agentId: string) => (agentId === 'main' ? mainHandle : undefined),
           });
           reg.definePartialInstance(ISessionSubagentService, {
-            hooks: createHooks<AgentTaskHooks, keyof AgentTaskHooks>(['onWillStartAgentTask']),
-            onDidStopAgentTask: Event.None as Event<AgentTaskStopHookContext>,
+            ...stubSubagentStartListeners(Event.None as Event<AgentTaskStopHookContext>),
           });
           reg.definePartialInstance(IConfigService, {
             ready: Promise.resolve(),
@@ -1321,9 +1410,10 @@ describe('IExternalHooksRunnerService integration', () => {
           reg.defineInstance(IEventDispatcher, {
             _serviceBrand: undefined,
             dispatch: async () => {},
+            onDidDispatch: () => ({ dispose() {} }),
           } as unknown as IEventDispatcher);
           reg.definePartialInstance(IAgentFullCompactionService, {
-            hooks: createHooks(['onWillCompact']),
+            ...stubCompactionListeners(),
           });
           reg.definePartialInstance(IAgentTaskService, {});
         },
@@ -1478,8 +1568,7 @@ describe('IExternalHooksRunnerService integration', () => {
           reg.defineInstance(IProviderCatalogService, stubModelService('kimi-k2'));
           reg.definePartialInstance(IAgentLifecycleService, { handleOf: () => undefined });
           reg.definePartialInstance(ISessionSubagentService, {
-            hooks: createHooks<AgentTaskHooks, keyof AgentTaskHooks>(['onWillStartAgentTask']),
-            onDidStopAgentTask: Event.None as Event<AgentTaskStopHookContext>,
+            ...stubSubagentStartListeners(Event.None as Event<AgentTaskStopHookContext>),
           });
           reg.definePartialInstance(IConfigService, {
             ready: Promise.resolve(),
@@ -1580,9 +1669,9 @@ describe('IExternalHooksRunnerService integration', () => {
           reg.definePartialInstance(ISessionExternalHooksService, {
             takeSessionStartContext: () => undefined,
           });
-          reg.definePartialInstance(IAgentPermissionGate, {});
+          reg.definePartialInstance(IAgentPermissionGate, { registerReviewer: () => Disposable.None });
           reg.definePartialInstance(IAgentFullCompactionService, {
-            hooks: createHooks(['onWillCompact']),
+            ...stubCompactionListeners(),
           });
           reg.definePartialInstance(IAgentTaskService, {});
         },
@@ -1631,13 +1720,21 @@ describe('IExternalHooksRunnerService integration', () => {
           imageUrl: { url: 'https://example.com/submitted.png', name: 'submitted.png' },
         },
       ];
-      await ix.get(IAgentLoopService).hooks.onBeforeSubmitPrompt.run({
-        promptMessage: { role: 'user', content: submittedContent, origin: { kind: 'user' } },
-        isSteer: false,
-        hookParts: [],
-        signal: new AbortController().signal,
-        block: false,
-      });
+      const loop = ix.get(IAgentLoopService);
+      await runTurnStarting(
+        stubLoopHookRegistry(loop).hook,
+        {
+          turnId: 6,
+          trigger: 'normal',
+          pending: [
+            {
+              kind: 'normal',
+              message: { role: 'user', content: submittedContent, attributes: { origin: { kind: 'user' } } },
+            },
+          ],
+        },
+        new AbortController().signal,
+      );
 
       expect(fired).toEqual([
         {
@@ -1646,6 +1743,7 @@ describe('IExternalHooksRunnerService integration', () => {
           cwd: '/tmp',
           inputData: {
             sessionTitle: 'My Session',
+            agentId: 'main',
             turnId: 3,
             originKind: 'system_trigger',
             originName: 'goal',
@@ -1658,6 +1756,7 @@ describe('IExternalHooksRunnerService integration', () => {
           cwd: '/tmp',
           inputData: {
             sessionTitle: 'My Session',
+            agentId: 'main',
             turnId: 4,
             originKind: 'user',
             originName: undefined,
@@ -1670,6 +1769,7 @@ describe('IExternalHooksRunnerService integration', () => {
           cwd: '/tmp',
           inputData: {
             sessionTitle: 'My Session',
+            agentId: 'main',
             promptId: 'p1',
             prompt: [
               { type: 'text', text: 'later' },
@@ -1687,6 +1787,7 @@ describe('IExternalHooksRunnerService integration', () => {
           cwd: '/tmp',
           inputData: {
             sessionTitle: 'My Session',
+            agentId: 'main',
             taskId: 'task-1',
             kind: 'process',
             description: 'npm test',
@@ -1701,6 +1802,7 @@ describe('IExternalHooksRunnerService integration', () => {
           cwd: '/tmp',
           inputData: {
             sessionTitle: 'My Session',
+            agentId: 'main',
             prompt: [
               { type: 'text', text: 'submit' },
               {
@@ -1754,8 +1856,7 @@ describe('IExternalHooksRunnerService integration', () => {
           reg.defineInstance(IProviderCatalogService, stubModelService());
           reg.definePartialInstance(IAgentLifecycleService, { handleOf: () => undefined });
           reg.definePartialInstance(ISessionSubagentService, {
-            hooks: createHooks<AgentTaskHooks, keyof AgentTaskHooks>(['onWillStartAgentTask']),
-            onDidStopAgentTask: Event.None as Event<AgentTaskStopHookContext>,
+            ...stubSubagentStartListeners(Event.None as Event<AgentTaskStopHookContext>),
           });
         },
       });
@@ -1800,8 +1901,7 @@ describe('IExternalHooksRunnerService integration', () => {
           reg.defineInstance(IProviderCatalogService, stubModelService());
           reg.definePartialInstance(IAgentLifecycleService, { handleOf: () => undefined });
           reg.definePartialInstance(ISessionSubagentService, {
-            hooks: createHooks<AgentTaskHooks, keyof AgentTaskHooks>(['onWillStartAgentTask']),
-            onDidStopAgentTask: Event.None as Event<AgentTaskStopHookContext>,
+            ...stubSubagentStartListeners(Event.None as Event<AgentTaskStopHookContext>),
           });
         },
       });
@@ -1848,8 +1948,7 @@ describe('IExternalHooksRunnerService integration', () => {
           reg.defineInstance(IProviderCatalogService, stubModelService());
           reg.definePartialInstance(IAgentLifecycleService, { handleOf: () => undefined });
           reg.definePartialInstance(ISessionSubagentService, {
-            hooks: createHooks<AgentTaskHooks, keyof AgentTaskHooks>(['onWillStartAgentTask']),
-            onDidStopAgentTask: Event.None as Event<AgentTaskStopHookContext>,
+            ...stubSubagentStartListeners(Event.None as Event<AgentTaskStopHookContext>),
           });
         },
       });
@@ -1881,26 +1980,25 @@ describe('IExternalHooksRunnerService integration', () => {
     let ix: TestInstantiationService | undefined;
     try {
       const loop = stubLoopWithHooks();
-      const seen: Array<{ event: string; cwd: unknown }> = [];
+      const seen: Array<{ event: string; cwd: unknown; agentId: unknown }> = [];
       const hookEngine = {
-        trigger: async (event: string, args: { cwd?: unknown }) => {
-          seen.push({ event, cwd: args.cwd });
+        trigger: async (event: string, args: { cwd?: unknown; inputData?: unknown }) => {
+          seen.push({ event, cwd: args.cwd, agentId: (args.inputData as Record<string, unknown> | undefined)?.['agentId'] });
           return [];
         },
-        triggerBlock: async (event: string, args: { cwd?: unknown }) => {
-          seen.push({ event, cwd: args.cwd });
+        triggerBlock: async (event: string, args: { cwd?: unknown; inputData?: unknown }) => {
+          seen.push({ event, cwd: args.cwd, agentId: (args.inputData as Record<string, unknown> | undefined)?.['agentId'] });
           return undefined;
         },
-        fireAndForgetTrigger: async (event: string, args: { cwd?: unknown }) => {
-          seen.push({ event, cwd: args.cwd });
+        fireAndForgetTrigger: async (event: string, args: { cwd?: unknown; inputData?: unknown }) => {
+          seen.push({ event, cwd: args.cwd, agentId: (args.inputData as Record<string, unknown> | undefined)?.['agentId'] });
           return [];
         },
         hasHooksFor: () => true,
       };
-      const compactionHooks = createHooks<{ onWillCompact: FullCompactionTask }, 'onWillCompact'>([
-        'onWillCompact',
-      ]);
+      const compactionHooks = stubCompactionListeners();
 
+      const turnEndHubForCwd = createTurnEndDispatchHub();
       ix = createServices(disposables, {
         strict: true,
         additionalServices: (reg) => {
@@ -1919,7 +2017,8 @@ describe('IExternalHooksRunnerService integration', () => {
                 : `sessions/workspace-1/session-1/${subKey}`,
           });
           reg.defineInstance(IAgentLoopService, loop);
-          reg.definePartialInstance(IAgentFullCompactionService, { hooks: compactionHooks });
+          reg.definePartialInstance(IAgentFullCompactionService, { onWillCompact: compactionHooks.onWillCompact });
+          reg.defineInstance(IEventDispatcher, turnEndHubForCwd.dispatcher);
         },
       });
       activateAgentEventBus(ix);
@@ -1940,16 +2039,28 @@ describe('IExternalHooksRunnerService integration', () => {
           display: { kind: 'command' as const, command: 'pwd' },
         }),
       );
-      await loop.hooks.onBeforeSubmitPrompt.run({
-        promptMessage: { role: 'user', content: [{ type: 'text', text: 'hi' }] },
-        isSteer: false,
-        hookParts: [],
-        signal: new AbortController().signal,
-        block: false,
-      });
-      await loop.hooks.onDidFinishStep.run(makeAfterStep(new AbortController().signal));
+      await runTurnStarting(
+        stubLoopHookRegistry(loop).hook,
+        {
+          turnId: 0,
+          trigger: 'normal',
+          pending: [
+            {
+              kind: 'normal',
+              message: {
+                role: 'user',
+                content: [{ type: 'text' as const, text: 'hi' }],
+                attributes: { origin: { kind: 'user' } },
+              },
+            },
+          ],
+        },
+        new AbortController().signal,
+      );
+      await runAfterStep(loop, new AbortController().signal);
       publishCoreTurnEnded(eventBus, 0, { type: 'done' });
-      await compactionHooks.onWillCompact.run({
+      turnEndHubForCwd.emitCompleted(0);
+      await compactionHooks.runWillCompact({
         abortController: new AbortController(),
         promise: Promise.resolve({ tokensAfter: 0 } as unknown as CompactionResult),
         trigger: 'auto',
@@ -1968,6 +2079,107 @@ describe('IExternalHooksRunnerService integration', () => {
         'UserPromptSubmit',
       ]);
       expect(seen.every((call) => call.cwd === '/local/session-cwd')).toBe(true);
+      expect(seen.every((call) => call.agentId === 'main')).toBe(true);
+    } finally {
+      ix?.dispose();
+      disposables.dispose();
+    }
+  });
+
+  it('passes the current agent_id in hook stdin for a subagent scope', async () => {
+    const disposables = new DisposableStore();
+    let ix: TestInstantiationService | undefined;
+    try {
+      const loop = stubLoopWithHooks();
+      const turnEndHub = createTurnEndDispatchHub();
+      const path = hookLogPath();
+      const command = stdinScript([
+        'const fs = require("node:fs");',
+        'fs.appendFileSync(',
+        `  ${JSON.stringify(path)},`,
+        '  JSON.stringify({',
+        '    event: parsed.hook_event_name,',
+        '    sessionId: parsed.session_id,',
+        '    agentId: parsed.agent_id,',
+        '    turnId: parsed.turn_id,',
+        '    step: parsed.step,',
+        '  }) + "\\n",',
+        ');',
+      ].join('\n'));
+
+      ix = createServices(disposables, {
+        strict: true,
+        additionalServices: (reg) => {
+          registerTestAgentWireServices(reg, 'wire/external-hooks-agent-id');
+          registerHookTestServices(reg);
+          reg.defineInstance(ISessionContext, stubSessionContext());
+          reg.defineInstance(
+            IAgentScopeContext,
+            makeAgentScopeContext({
+              agentId: 'agent-sub-1',
+              agentScope: 'sessions/workspace-1/session-1/agents/agent-sub-1',
+              generation: 1,
+            }),
+          );
+          reg.defineInstance(IAgentLoopService, loop);
+          reg.definePartialInstance(IConfigService, {
+            ready: Promise.resolve(),
+            get: <T = unknown>(domain: string): T =>
+              (domain === HOOKS_SECTION
+                ? [
+                    { event: 'Stop' as const, command, timeout: 5 },
+                    { event: 'UserPromptSubmit' as const, command, timeout: 5 },
+                  ]
+                : undefined) as T,
+          });
+          reg.definePartialInstance(IPluginService, {
+            enabledHooks: async () => [],
+            enabledManagedHooks: async () => [],
+            onDidReload: Event.None as IPluginService['onDidReload'],
+          });
+          reg.define(IHostProcessService, HostProcessService);
+          reg.definePartialInstance(IAgentFullCompactionService, {
+            ...stubCompactionListeners(),
+          });
+          reg.defineInstance(IEventDispatcher, turnEndHub.dispatcher);
+        },
+      });
+      const eventBus = activateAgentEventBus(ix);
+      ix.stub(ITelemetryService, { track2: () => {} });
+      ix.set(IExternalHooksRunnerService, new SyncDescriptor(ExternalHooksRunnerService));
+      ix.set(IAgentExternalHooksService, new SyncDescriptor(AgentExternalHooksService));
+      ix.get(IAgentExternalHooksService);
+      await ix.get(IExternalHooksRunnerService).settled();
+
+      await runTurnStarting(
+        stubLoopHookRegistry(loop).hook,
+        {
+          turnId: 0,
+          trigger: 'normal',
+          pending: [
+            {
+              kind: 'normal',
+              message: {
+                role: 'user',
+                content: [{ type: 'text' as const, text: 'sub task' }],
+                attributes: { origin: { kind: 'user' } },
+              },
+            },
+          ],
+        },
+        new AbortController().signal,
+      );
+      await runAfterStep(loop, new AbortController().signal);
+      publishCoreTurnEnded(eventBus, 0, { type: 'done' }, 'agent-sub-1');
+      turnEndHub.emitCompleted(0);
+
+      await vi.waitFor(() => {
+        expect(readHookLog(path)).toHaveLength(2);
+      });
+      expect(readHookLog(path)).toEqual([
+        { event: 'UserPromptSubmit', sessionId: 'session-1', agentId: 'agent-sub-1' },
+        { event: 'Stop', sessionId: 'session-1', agentId: 'agent-sub-1', turnId: 0, step: 1 },
+      ]);
     } finally {
       ix?.dispose();
       disposables.dispose();
@@ -2012,32 +2224,16 @@ describe('UserPromptSubmit hook during a cancelled turn start', () => {
       hookAbortedOnReturn = args?.signal?.aborted;
       return [{ action: 'block', message: 'blocked by policy' }];
     });
-    let markHookChainSettled!: () => void;
-    const hookChainSettled = new Promise<void>((resolve) => {
-      markHookChainSettled = resolve;
-    });
-    loop.hooks.onBeforeSubmitPrompt.register(
-      'test-observe-external-hooks',
-      async (_ctx, next) => {
-        try {
-          await next();
-        } finally {
-          markHookChainSettled();
-        }
-      },
-      { before: 'externalHooks' },
-    );
-
     const firstLaunch = agent.rpc.prompt({ promptId: 'first', input: [{ type: 'text', text: 'first' }] });
     await hookEntered;
     expect(loop.cancel()).toBe(true);
     finishHook();
-    await hookChainSettled;
+    await loop.settled();
 
     await agent.rpc.prompt({ promptId: 'second', input: [{ type: 'text', text: 'second' }] });
-    await expect(firstLaunch).resolves.toBeUndefined();
-    await expect(loop.waitPrompt('first', 'settled')).resolves.toMatchObject({ state: 'cancelled' });
-    await expect(loop.waitPrompt('second', 'settled')).resolves.toMatchObject({ state: 'completed' });
+    await expect(firstLaunch).resolves.toMatchObject({ id: 'first', acceptedAs: 'turn' });
+    await expect(waitForPrompt(loop, 'first', 'settled')).resolves.toMatchObject({ state: 'cancelled' });
+    await expect(waitForPrompt(loop, 'second', 'settled')).resolves.toMatchObject({ state: 'completed' });
     await loop.settled();
 
     expect(promptSubmitHook).toHaveBeenCalledTimes(2);
@@ -2110,6 +2306,7 @@ describe('turn-boundary external hooks driven by committed core events', () => {
       const started = fired.find((entry) => entry.event === 'TurnStarted');
       expect(started?.inputData).toEqual({
         sessionTitle: 'user-visible prompt',
+        agentId: 'main',
         turnId: 0,
         originKind: 'user',
         originName: undefined,
@@ -2118,8 +2315,13 @@ describe('turn-boundary external hooks driven by committed core events', () => {
       expect(flushSpy).toHaveBeenCalled();
       expect(flushStatesAtStop).toEqual([true]);
 
-      const failingStep = loop.hooks.onWillBeginStep.register('test-failing-step', async () => {
-        throw new Error('step hook exploded');
+      const failingStep = loop.addLoopHook({
+        id: 'test-failing-step',
+        point: 'step.starting',
+        onFailure: 'block',
+        hook: () => {
+          throw new Error('step hook exploded');
+        },
       });
       try {
         await agent.rpc.prompt({ input: [{ type: 'text', text: 'fail in step hook' }] });
@@ -2150,16 +2352,18 @@ describe('turn-boundary external hooks driven by committed core events', () => {
       expect(fired.filter((entry) => entry.event === 'Stop')).toHaveLength(1);
 
       const startedBeforeBlock = fired.filter((entry) => entry.event === 'TurnStarted').length;
-      const gate = loop.hooks.onBeforeSubmitPrompt.register('test-gate-block', async (ctx, next) => {
-        ctx.block = true;
-        await next();
+      const gate = loop.addLoopHook({
+        id: 'test-gate-block',
+        point: 'turn.starting',
+        hook: () => ({ type: 'blocked' as const, cause: { by: 'prompt', reason: 'blocked' } }),
       });
       try {
-        await loop.submit({
-          input: [{ type: 'text', text: 'blocked at gate' }],
-          promptId: 'gate-blocked-prompt',
+        loop.submit({
+          role: 'user',
+          content: [{ type: 'text', text: 'blocked at gate' }],
+          attributes: { promptId: 'gate-blocked-prompt', origin: { kind: 'user' } },
         });
-        await expect(loop.waitPrompt('gate-blocked-prompt', 'settled')).resolves.toMatchObject({
+        await expect(waitForPrompt(loop, 'gate-blocked-prompt', 'settled')).resolves.toMatchObject({
           state: 'blocked',
         });
       } finally {

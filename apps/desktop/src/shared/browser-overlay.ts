@@ -56,7 +56,7 @@ const DialogFields = {
   dialogId: Id, title: Label, message: Type.Optional(Type.String({ maxLength: 4096 })),
   confirmLabel: Type.String({ minLength: 1, maxLength: 128 }), cancelLabel: Type.String({ minLength: 1, maxLength: 128 }), closeLabel: Type.String({ minLength: 1, maxLength: 128 }),
   variant: Type.Optional(Type.Enum(['primary', 'danger'])), loading: OptionalFlag, initialFocus: Type.Optional(Type.Enum(['confirm', 'cancel'])), anchor: Type.Optional(DialogBounds), boundary: Type.Optional(DialogBounds),
-  annotation: Type.Optional(Type.Unknown()), viewport: Type.Optional(Viewport),
+  annotation: Type.Optional(Type.Unknown()), placementSource: Type.Optional(Type.Enum(['page', 'anchor'])), viewport: Type.Optional(Viewport),
   input: Type.Optional(Type.Object({ label: Type.String({ maxLength: 256 }), value: Type.String({ maxLength: 10000 }), placeholder: Type.Optional(Type.String({ maxLength: 256 })), readOnly: OptionalFlag, singleLine: OptionalFlag })),
   checkbox: Type.Optional(Type.Object({ label: Type.String({ maxLength: 256 }), checked: Type.Boolean(), disabled: OptionalFlag })),
   preview: Type.Optional(Type.Object({ src: Type.String({ maxLength: 4 * 1024 * 1024, pattern: '^data:image/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$' }), alt: Type.String({ maxLength: 1024 }) })),
@@ -72,6 +72,8 @@ const Visibility = Type.Object({ requestId: BrowserRequestIdSchema });
 const Activate = Type.Object({ ...Visibility.properties, itemId: Id, modelAction: Type.Optional(ModelSelectMenuAction) }, { additionalProperties: false });
 const DialogKind = Type.Object({ kind: Type.Literal('dialog') });
 const Dismiss = Type.Object({ ...Visibility.properties, reason: Type.Enum(['dismiss', 'escape']) }, { additionalProperties: false });
+const HostConfirm = Type.Object({ ...Visibility.properties, open: Type.Boolean() }, { additionalProperties: false });
+const HostConfirmResult = Type.Object({ ...Visibility.properties, confirmed: Type.Boolean() }, { additionalProperties: false });
 
 export type BrowserOverlayPlacement = Static<typeof Placement>;
 export type BrowserOverlayInitialFocus = Static<typeof InitialFocus>;
@@ -85,6 +87,8 @@ export type BrowserOverlayRendered = Static<typeof Rendered>;
 export type BrowserOverlayVisibilityRequest = Static<typeof Visibility>;
 export type BrowserOverlayActivateRequest = Static<typeof Activate>;
 export type BrowserOverlayDismissRequest = Static<typeof Dismiss>;
+export type BrowserOverlayHostConfirm = Static<typeof HostConfirm>;
+export type BrowserOverlayHostConfirmResult = Static<typeof HostConfirmResult>;
 
 const MenuConfig = Type.Object({
   ...MenuFields, kind: Type.Literal('menu'), requestId: BrowserRequestIdSchema,
@@ -122,6 +126,22 @@ export type BrowserOverlayClosed = Static<typeof Closed>;
 export type BrowserOverlayDialogAction = Static<typeof DialogAction>;
 export type BrowserOverlayFormAction = Static<typeof FormAction>;
 export type BrowserOverlayDialogClosed = Static<typeof DialogClosed>;
+
+export interface BrowserOverlayRendererBridge {
+  ready: () => void;
+  rendered: (payload: BrowserOverlayRendered) => void;
+  hidden: (payload: BrowserOverlayVisibilityRequest) => void;
+  activate: (payload: BrowserOverlayActivateRequest) => void;
+  submitForm: (payload: BrowserOverlayFormAction) => void;
+  dismiss: (payload: BrowserOverlayDismissRequest) => void;
+  focus?: () => void;
+  requestHostConfirm?: (payload: BrowserOverlayVisibilityRequest) => void;
+  onConfig: (cb: (config: BrowserOverlayConfig) => void) => () => void;
+  onShown: (cb: (payload: BrowserOverlayShown) => void) => () => void;
+  onHide: (cb: (payload: BrowserOverlayVisibilityRequest) => void) => () => void;
+  onDismissRequest?: (cb: (payload: BrowserOverlayDismissRequest) => void) => () => void;
+  onHostConfirmResult?: (cb: (payload: BrowserOverlayHostConfirmResult) => void) => () => void;
+}
 
 export function isBrowserOverlayConfig(value: unknown): value is BrowserOverlayConfig {
   if (browserValidators.MenuConfig.Check(value)) {
@@ -256,6 +276,7 @@ export function asBrowserOverlayDialogRequest(value: unknown): BrowserOverlayDia
     anchor: input.anchor === undefined ? undefined : asBrowserBounds(input.anchor)!,
     ...(input.boundary === undefined ? {} : { boundary: asBrowserBounds(input.boundary)! }),
     ...(annotation === undefined ? {} : { annotation }),
+    ...(input.placementSource === undefined ? {} : { placementSource: input.placementSource }),
     ...(input.message === undefined ? {} : { message: input.message }),
     ...(input.input === undefined ? {} : { input: { label: input.input.label, value: input.input.value, placeholder: input.input.placeholder, readOnly: input.input.readOnly, singleLine: input.input.singleLine } }),
     ...(input.checkbox === undefined ? {} : { checkbox: { label: input.checkbox.label, checked: input.checkbox.checked, disabled: input.checkbox.disabled } }),
@@ -295,6 +316,18 @@ export function asBrowserOverlayDismissRequest(value: unknown): BrowserOverlayDi
   return browserValidators.Dismiss.Parse(value);
 }
 
+export function isBrowserOverlayDismissRequest(value: unknown): value is BrowserOverlayDismissRequest {
+  return asBrowserOverlayDismissRequest(value) !== null;
+}
+
+export function isBrowserOverlayHostConfirm(value: unknown): value is BrowserOverlayHostConfirm {
+  return browserValidators.HostConfirm.Check(value);
+}
+
+export function asBrowserOverlayHostConfirmResult(value: unknown): BrowserOverlayHostConfirmResult | null {
+  return browserValidators.HostConfirmResult.Parse(value);
+}
+
 export const browserValidators = {
   MenuConfig: defineBrowserValidator(MenuConfig),
   Shown: defineBrowserValidator(Shown),
@@ -311,6 +344,8 @@ export const browserValidators = {
   DialogKind: defineBrowserValidator(DialogKind),
   Activate: defineBrowserValidator(Activate),
   Dismiss: defineBrowserValidator(Dismiss),
+  HostConfirm: defineBrowserValidator(HostConfirm),
+  HostConfirmResult: defineBrowserValidator(HostConfirmResult),
   menuItem0: defineBrowserValidator(MenuItem.anyOf[0]),
   menuItem1: defineBrowserValidator(MenuItem.anyOf[1]),
   menuItem2: defineBrowserValidator(MenuItem.anyOf[2]),

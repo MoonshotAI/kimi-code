@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onActivated, onDeactivated, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, Spinner, openDialogCount, useImeComposition } from '@moonshot-ai/app-ui';
+import { Button, isImeKeyEvent, Spinner, openDialogCount } from '@moonshot-ai/app-ui';
 import type { CreateCardActionId, CreateCardView } from './createPresentation';
 import WorktreeCommand from './WorktreeCommand.vue';
 import WorktreeOutput from './WorktreeOutput.vue';
@@ -37,11 +37,9 @@ function labelOf(id: CreateCardActionId, label: string): string {
   return id === 'viewOutput' && outputOpen.value ? t('worktreeCreate.action.hideOutput') : label;
 }
 
-const { isComposingKeyEvent } = useImeComposition();
-
 function handleKeydown(event: KeyboardEvent): void {
   if (event.key !== 'Enter' || event.repeat || event.defaultPrevented) return;
-  if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || isComposingKeyEvent(event)) return;
+  if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || isImeKeyEvent(event)) return;
   if (openDialogCount.value > 0) return;
   const active = document.activeElement;
   const tag = (active?.tagName ?? '').toLowerCase();

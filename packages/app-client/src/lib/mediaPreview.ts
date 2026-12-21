@@ -1,6 +1,7 @@
 import PhotoSwipe, { type Bounds } from 'photoswipe';
 import 'photoswipe/style.css';
 import './mediaPreview.css';
+import { retainImageObjectUrl } from '@moonshot-ai/app-core/lib';
 import { openDialogCount } from '@moonshot-ai/app-ui';
 import type { KimiWebApi } from '@moonshot-ai/app-core/api';
 import type { ToolMedia } from '@moonshot-ai/app-core/client';
@@ -173,6 +174,8 @@ export function openImagePreview(opts: ImagePreviewOptions): ImagePreviewHandle 
       return;
     }
     const startIndex = Math.min(Math.max(opts.index, 0), images.length - 1);
+    const releaseThumbnail = retainImageObjectUrl(opts.thumbImg?.currentSrc || images[startIndex]!.url);
+    if (releaseThumbnail) abort.signal.addEventListener('abort', releaseThumbnail, { once: true });
     resolved.length = images.length;
     resolved.fill(null);
     resolved[startIndex] = await resolveImage(opts.api, images[startIndex]!, opts.thumbImg, abort.signal);
@@ -181,6 +184,7 @@ export function openImagePreview(opts: ImagePreviewOptions): ImagePreviewHandle 
       return;
     }
     if (images.length === 1 && !resolved[0]) {
+      abort.abort();
       opts.onClose();
       return;
     }

@@ -21,6 +21,9 @@ const fakes = vi.hoisted(() => ({
   current: null as unknown as ReturnType<typeof usePlugins>,
   authorization: null as unknown as ReturnType<typeof useMcpAuthorization>,
   isMacosDesktop: false,
+  refreshMembership: vi.fn(),
+  openUpgrade: vi.fn(),
+  openLogin: vi.fn(),
   track: vi.fn(),
   toast: vi.fn(),
 }));
@@ -60,6 +63,12 @@ vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => {
       };
     },
     useMcpAuthorization: () => fakes.authorization,
+    useCodeMembership: () => ({
+      signedIn: computed(() => membershipState.signedIn),
+      hasCodeMembership: computed(() => membershipState.hasCodeMembership),
+      refreshMembership: () => fakes.refreshMembership(),
+      openLogin: (options?: { onSuccess?: () => void }) => fakes.openLogin(options),
+    }),
   };
 });
 
@@ -78,6 +87,7 @@ vi.mock('@moonshot-ai/app-core/lib', async (importOriginal) => {
     get isMacosDesktop() {
       return fakes.isMacosDesktop;
     },
+    openUpgrade: (section?: 'pricing') => fakes.openUpgrade(section),
   };
 });
 
@@ -109,6 +119,7 @@ let app: App | null = null;
 let host: HTMLDivElement;
 let plugins: ReturnType<typeof usePlugins>;
 let rowData: PluginViewModel[];
+const membershipState = reactive({ signedIn: true, hasCodeMembership: true });
 
 function entry(
   id: string,
@@ -239,6 +250,12 @@ beforeEach(() => {
   document.body.append(host);
   rowData = reactive<PluginViewModel[]>([]);
   fakes.isMacosDesktop = false;
+  membershipState.signedIn = true;
+  membershipState.hasCodeMembership = true;
+  fakes.refreshMembership.mockReset();
+  fakes.refreshMembership.mockResolvedValue(undefined);
+  fakes.openUpgrade.mockReset();
+  fakes.openLogin.mockReset();
   fakes.track.mockReset();
   fakes.toast.mockReset();
   localStorage.clear();
@@ -1360,6 +1377,300 @@ describe('PluginsPanel', () => {
         confirmStopProcesses: expect.any(Function),
       });
     }
+  });
+
+  it('shows a minimal membership tag on the card and the credit notice on install', async () => {
+    const datasourceRow = row('kimi-datasource', {
+      catalogEntry: entry('kimi-datasource', 'Kimi Datasource', {
+        iconUrl: 'https://cdn.example.test/kimi-datasource.png',
+      }),
+      displayName: 'Kimi Datasource',
+      shortDescription: '查询数据源',
+      iconUrl: 'https://cdn.example.test/kimi-datasource.png',
+    });
+    rowData.push(datasourceRow);
+    await mountPanel('zh');
+
+    const badge = host.querySelector<HTMLElement>('.plugin-row .plugin-membership-badge')!;
+    expect(badge.textContent?.trim()).toBe('会员');
+    expect(badge.getAttribute('title')).toBe('仅会员可用');
+
+    host.querySelector<HTMLButtonElement>('.plugin-actions .ui-button')!.click();
+    await settle();
+    expect(plugins.installRow).not.toHaveBeenCalled();
+
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    expect(dialog).not.toBeNull();
+    expect(dialog.getAttribute('aria-label')).toBe('Kimi Datasource');
+    expect(dialog.classList.contains('ui-dialog--sm')).toBe(true);
+    expect(dialog.classList.contains('plugin-credit-dialog')).toBe(true);
+    expect(dialog.querySelector('.ui-dialog__head .plugin-icon--sm')).not.toBeNull();
+    expect(dialog.querySelector('.ui-dialog__title')).toBeNull();
+    expect(dialog.querySelector('.ui-dialog__head .plugin-actions__credit-name')?.textContent?.trim()).toBe(
+      'Kimi Datasource',
+    );
+    expect(dialog.textContent).not.toContain('安装「');
+    expect(
+      dialog.querySelector<HTMLImageElement>('.ui-dialog__head .plugin-icon__image')?.getAttribute('src'),
+    ).toBe('https://cdn.example.test/kimi-datasource.png');
+    expect(dialog.querySelector('.confirm-dialog__message')?.textContent?.trim()).toBe(
+      '使用该插件时，Kimi 会调用相应工具或服务，并按实际用量消耗会员额度。',
+    );
+    expect(dialog.textContent).not.toContain('升级');
+
+    dialog.querySelector<HTMLButtonElement>('.confirm-dialog__cancel')!.click();
+    await settle();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(plugins.installRow).not.toHaveBeenCalled();
+
+    host.querySelector<HTMLButtonElement>('.plugin-actions .ui-button')!.click();
+    await settle();
+    const confirm = document.querySelector<HTMLButtonElement>(
+      '[role="dialog"] .confirm-dialog__confirm',
+    )!;
+    expect(confirm.textContent?.trim()).toBe('安装');
+    confirm.click();
+    await settle();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(plugins.installRow).toHaveBeenCalledWith(datasourceRow, {
+      confirmStopProcesses: expect.any(Function),
+    });
+  });
+
+  it('prompts signed-out users to log in before installing a membership plugin', async () => {
+    membershipState.signedIn = false;
+    rowData.push(row('kimi-datasource', {
+      catalogEntry: entry('kimi-datasource', 'Kimi Datasource', { billing: 'membership' }),
+      displayName: 'Kimi Datasource',
+    }));
+    await mountPanel('zh');
+
+    host.querySelector<HTMLButtonElement>('.plugin-actions .ui-button')!.click();
+    await settle();
+    expect(plugins.installRow).not.toHaveBeenCalled();
+
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    expect(dialog).not.toBeNull();
+    expect(dialog.getAttribute('aria-label')).toBe('Kimi Datasource');
+    expect(dialog.querySelector('.ui-dialog__title')).toBeNull();
+    expect(dialog.querySelector('.ui-dialog__head .plugin-actions__credit-name')?.textContent?.trim()).toBe(
+      'Kimi Datasource',
+    );
+    expect(dialog.querySelector('.confirm-dialog__message')?.textContent?.trim()).toBe(
+      '使用该插件时，Kimi 会调用相应工具或服务，并按实际用量消耗会员额度，请登录会员后使用。',
+    );
+
+    const confirm = dialog.querySelector<HTMLButtonElement>('.confirm-dialog__confirm')!;
+    expect(confirm.textContent?.trim()).toBe('登录');
+    confirm.click();
+    await settle();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(fakes.openLogin).toHaveBeenCalledTimes(1);
+    expect(plugins.installRow).not.toHaveBeenCalled();
+  });
+
+  it.each(['Free', 'Go'])('prompts %s users without a Kimi Code membership to upgrade with the same dialog layout', async () => {
+    membershipState.hasCodeMembership = false;
+    rowData.push(row('kimi-datasource', {
+      catalogEntry: entry('kimi-datasource', 'Kimi Datasource', { billing: 'membership' }),
+      displayName: 'Kimi Datasource',
+    }));
+    await mountPanel('zh');
+
+    host.querySelector<HTMLButtonElement>('.plugin-actions .ui-button')!.click();
+    await settle();
+    expect(plugins.installRow).not.toHaveBeenCalled();
+
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    expect(dialog).not.toBeNull();
+    expect(dialog.getAttribute('aria-label')).toBe('Kimi Datasource');
+    expect(dialog.querySelector('.ui-dialog__title')).toBeNull();
+    expect(dialog.querySelector('.ui-dialog__head .plugin-actions__credit-name')?.textContent?.trim()).toBe(
+      'Kimi Datasource',
+    );
+    expect(dialog.querySelector('.confirm-dialog__message')?.textContent?.trim()).toBe(
+      '使用该插件时，Kimi 会调用相应工具或服务，并按实际用量消耗会员额度，请升级会员后使用。',
+    );
+
+    expect(fakes.refreshMembership).toHaveBeenCalledTimes(1);
+    const confirm = dialog.querySelector<HTMLButtonElement>('.confirm-dialog__confirm')!;
+    expect(confirm.textContent?.trim()).toBe('升级会员');
+    confirm.click();
+    await settle();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(fakes.openUpgrade).toHaveBeenCalledWith('pricing');
+    expect(plugins.installRow).not.toHaveBeenCalled();
+  });
+
+  async function clickLoginFromInstallPrompt(): Promise<() => void> {
+    membershipState.signedIn = false;
+    membershipState.hasCodeMembership = false;
+    rowData.push(row('kimi-datasource', {
+      catalogEntry: entry('kimi-datasource', 'Kimi Datasource', { billing: 'membership' }),
+      displayName: 'Kimi Datasource',
+    }));
+    await mountPanel('zh');
+    host.querySelector<HTMLButtonElement>('.plugin-actions .ui-button')!.click();
+    await settle();
+    document.querySelector<HTMLButtonElement>('[role="dialog"] .confirm-dialog__confirm')!.click();
+    await settle();
+    const onSuccess = fakes.openLogin.mock.calls[0]?.[0]?.onSuccess as (() => void) | undefined;
+    expect(onSuccess).toBeTypeOf('function');
+    return onSuccess!;
+  }
+
+  it('installs a membership plugin directly after login when the account is a Code member', async () => {
+    const onSuccess = await clickLoginFromInstallPrompt();
+    membershipState.signedIn = true;
+    membershipState.hasCodeMembership = true;
+    onSuccess();
+    await settle();
+
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(plugins.installRow).toHaveBeenCalledTimes(1);
+    expect(fakes.openUpgrade).not.toHaveBeenCalled();
+  });
+
+  it('shows the upgrade prompt after login when the account is not a Code member', async () => {
+    const onSuccess = await clickLoginFromInstallPrompt();
+    membershipState.signedIn = true;
+    membershipState.hasCodeMembership = false;
+    onSuccess();
+    await settle();
+
+    expect(plugins.installRow).not.toHaveBeenCalled();
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    expect(dialog.querySelector('.confirm-dialog__message')?.textContent?.trim()).toBe(
+      '使用该插件时，Kimi 会调用相应工具或服务，并按实际用量消耗会员额度，请升级会员后使用。',
+    );
+    dialog.querySelector<HTMLButtonElement>('.confirm-dialog__confirm')!.click();
+    await settle();
+    expect(fakes.openUpgrade).toHaveBeenCalledWith('pricing');
+  });
+
+  it('offers install when a membership refresh picks up a recent upgrade', async () => {
+    membershipState.hasCodeMembership = false;
+    fakes.refreshMembership.mockImplementation(async () => {
+      membershipState.hasCodeMembership = true;
+    });
+    const datasourceRow = row('kimi-datasource', {
+      catalogEntry: entry('kimi-datasource', 'Kimi Datasource', { billing: 'membership' }),
+      displayName: 'Kimi Datasource',
+    });
+    rowData.push(datasourceRow);
+    await mountPanel('zh');
+
+    host.querySelector<HTMLButtonElement>('.plugin-actions .ui-button')!.click();
+    await settle();
+
+    expect(fakes.refreshMembership).toHaveBeenCalledTimes(1);
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    expect(dialog).not.toBeNull();
+    expect(dialog.querySelector('.confirm-dialog__message')?.textContent?.trim()).toBe(
+      '使用该插件时，Kimi 会调用相应工具或服务，并按实际用量消耗会员额度。',
+    );
+    const confirm = dialog.querySelector<HTMLButtonElement>('.confirm-dialog__confirm')!;
+    expect(confirm.textContent?.trim()).toBe('安装');
+    confirm.click();
+    await settle();
+
+    expect(fakes.openUpgrade).not.toHaveBeenCalled();
+    expect(plugins.installRow).toHaveBeenCalledWith(datasourceRow, {
+      confirmStopProcesses: expect.any(Function),
+    });
+  });
+
+  it('installs free plugins directly without a credit dialog or membership tag', async () => {
+    const freePlugin = row('acme-free', {
+      catalogEntry: entry('acme-free', 'Acme Free', { billing: 'free' }),
+      displayName: 'Acme Free',
+    });
+    rowData.push(freePlugin);
+    await mountPanel('en');
+
+    expect(host.querySelector('.plugin-membership-badge')).toBeNull();
+
+    host.querySelector<HTMLButtonElement>('.plugin-actions .ui-button')!.click();
+    await settle();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(plugins.installRow).toHaveBeenCalledWith(freePlugin, {
+      confirmStopProcesses: expect.any(Function),
+    });
+  });
+
+  it('updates installed membership plugins directly without a credit dialog', async () => {
+    const installedDatasource = installed('kimi-datasource', 'marketplace', {
+      displayName: 'Kimi Datasource',
+      catalogId: 'kimi-datasource',
+      version: '1.0.0',
+    });
+    const updateRow = row('kimi-datasource', {
+      catalogEntry: entry('kimi-datasource', 'Kimi Datasource', {
+        billing: 'membership',
+        version: '1.1.0',
+        updateAvailable: true,
+      }),
+      installedPlugin: installedDatasource,
+      displayName: 'Kimi Datasource',
+      updateAvailable: true,
+    });
+    rowData.push(updateRow);
+    await mountPanel('en');
+
+    const badge = host.querySelector<HTMLElement>('.plugin-row .plugin-membership-badge')!;
+    expect(badge.textContent?.trim()).toBe('Member');
+    expect(badge.getAttribute('title')).toBe('Available to members only.');
+
+    const updateButton = host.querySelector<HTMLButtonElement>('.plugin-actions .ui-button')!;
+    expect(updateButton.textContent?.trim()).toBe('Update');
+    updateButton.click();
+    await settle();
+
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(plugins.installRow).toHaveBeenCalledWith(updateRow, {
+      confirmStopProcesses: expect.any(Function),
+    });
+  });
+
+  it('shows membership badges on details and follows catalog billing metadata on install', async () => {
+    const imageRow = row('code-image-generation', {
+      catalogEntry: entry('code-image-generation', 'Image Generation', {
+        iconUrl: 'https://cdn.example.test/code-image-generation.png',
+      }),
+      displayName: 'Image Generation',
+      iconUrl: 'https://cdn.example.test/code-image-generation.png',
+    });
+    const freeRow = row('kimi-datasource', {
+      catalogEntry: entry('kimi-datasource', 'Datasource Free', { billing: 'free' }),
+      displayName: 'Datasource Free',
+    });
+    const meteredRow = row('acme-metered', {
+      catalogEntry: entry('acme-metered', 'Acme Metered', { billing: 'membership' }),
+      displayName: 'Acme Metered',
+    });
+    rowData.push(imageRow, freeRow, meteredRow);
+    await mountPanel('zh');
+
+    const rows = [...host.querySelectorAll<HTMLElement>('.plugin-row')];
+    expect(rows[0]?.querySelector('.plugin-membership-badge')?.textContent?.trim()).toBe('会员');
+    expect(rows[1]?.querySelector('.plugin-membership-badge')).toBeNull();
+    expect(rows[2]?.querySelector('.plugin-membership-badge')?.textContent?.trim()).toBe('会员');
+
+    host.querySelector<HTMLButtonElement>('[data-plugin-row="code-image-generation"]')!.click();
+    await settle();
+    expect(host.querySelector('.plugin-details .plugin-membership-badge')?.textContent?.trim()).toBe('会员');
+
+    host.querySelector<HTMLButtonElement>('.plugin-details .plugin-actions .ui-button')!.click();
+    await settle();
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    expect(dialog).not.toBeNull();
+    expect(dialog.querySelector('.ui-dialog__title')).toBeNull();
+    expect(dialog.querySelector('.ui-dialog__head .plugin-actions__credit-name')?.textContent?.trim()).toBe(
+      'Image Generation',
+    );
+    expect(
+      dialog.querySelector<HTMLImageElement>('.ui-dialog__head .plugin-icon__image')?.getAttribute('src'),
+    ).toBe('https://cdn.example.test/code-image-generation.png');
   });
 
   it.each([false, true])('asks before stopping running plugin processes: %s', async (confirmed) => {

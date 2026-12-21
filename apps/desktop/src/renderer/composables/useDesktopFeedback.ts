@@ -2,7 +2,8 @@ import { onScopeDispose, shallowReactive, shallowRef, watch, type InjectionKey }
 import { getDeviceApi } from '@moonshot-ai/app-client/client';
 import type { ChatTurn } from '@moonshot-ai/app-core/client';
 import { isDaemonApiError, KIMI_AUTH_REJECTED_CODE, KIMI_AUTH_REQUIRED_CODE, type CreateFeedbackInput } from '@moonshot-ai/app-core/api';
-import { isDesktop } from '@moonshot-ai/app-core/lib';
+import { isDesktop, safeGetJson, safeRemove, safeSetJson, STORAGE_KEYS } from '@moonshot-ai/app-core/lib';
+import { parseFeedbackContact } from '@moonshot-ai/kap-server/protocol/feedback-contact';
 import { FEEDBACK_FORM_CONFIG_NAME, feedbackFormSchema, type FeedbackForm } from '@moonshot-ai/kap-server/protocol/feedback-reasons';
 import { getKimiWebApi } from '../api';
 import { showFeedbackError, showFeedbackReceipt, type FeedbackAttachment } from '../lib/feedbackReceipt';
@@ -53,6 +54,7 @@ interface FeedbackAccount {
   turnStates: Map<string, TurnFeedback>;
   thanksTimers: Map<string, ReturnType<typeof setTimeout>>;
   identity?: Promise<string | undefined>;
+  userId: ReturnType<typeof shallowRef<string | undefined>>;
 }
 
 export const FEEDBACK_DESCRIPTION_LIMIT = 2000;
@@ -77,6 +79,42 @@ function turnFeedbackKey(target: TurnFeedbackTarget): string {
   return JSON.stringify([target.sessionId, target.turnId, target.replyId]);
 }
 
+function readSavedContacts(): Record<string, string> {
+  const raw = safeGetJson<unknown>(STORAGE_KEYS.feedbackContactByAccount);
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const contacts: Record<string, string> = {};
+  for (const [key, value] of Object.entries(raw)) {
+    if (typeof value === 'string') contacts[key] = value;
+  }
+  return contacts;
+}
+
+function loadSavedContact(accountId: string | undefined): string {
+  if (!accountId) return '';
+  const stored = readSavedContacts()[accountId];
+  if (stored === undefined) return '';
+  const parsed = parseFeedbackContact(stored);
+  return parsed.ok && parsed.value !== undefined ? parsed.value : '';
+}
+
+function persistSavedContact(accountId: string | undefined, contact: string | undefined): void {
+  if (!accountId) return;
+  const contacts = readSavedContacts();
+  const trimmed = contact?.trim() ?? '';
+  if (trimmed.length === 0) {
+    if (!(accountId in contacts)) return;
+    delete contacts[accountId];
+    if (Object.keys(contacts).length === 0) safeRemove(STORAGE_KEYS.feedbackContactByAccount);
+    else safeSetJson(STORAGE_KEYS.feedbackContactByAccount, contacts);
+    return;
+  }
+  const parsed = parseFeedbackContact(trimmed);
+  if (!parsed.ok || parsed.value === undefined) return;
+  if (contacts[accountId] === parsed.value) return;
+  contacts[accountId] = parsed.value;
+  safeSetJson(STORAGE_KEYS.feedbackContactByAccount, contacts);
+}
+
 export function useDesktopFeedback(deps: {
   signedIn: () => boolean;
   accountId: () => string | undefined;
@@ -97,7 +135,7 @@ export function useDesktopFeedback(deps: {
     let account = accounts.get(hostId);
     if (account === undefined) {
       account = {
-        controller: new AbortController(), turnStates: shallowReactive(new Map()), thanksTimers: new Map(),
+        controller: new AbortController(), turnStates: shallowReactive(new Map()), thanksTimers: new Map(), userId: shallowRef(),
       };
       accounts.set(hostId, account);
     }
@@ -115,6 +153,15 @@ export function useDesktopFeedback(deps: {
     accounts.delete(hostId);
   }
 
+  function resolveHostIdentity(hostId: string, account: FeedbackAccount): Promise<string | undefined> {
+    const request = deps.hostUserId(hostId).then(id => {
+      if (accounts.get(hostId) === account && id !== undefined) account.userId.value = id;
+      return id;
+    }, () => undefined);
+    account.identity = request;
+    return request;
+  }
+
   async function ownsExistingRating(account: FeedbackAccount, hostId: string): Promise<boolean> {
     const current = deps.hostUserId(hostId).catch(() => undefined);
     const [initialId, currentId] = await Promise.all([account.identity, current]);
@@ -123,7 +170,10 @@ export function useDesktopFeedback(deps: {
       clearAccountState(hostId);
       return false;
     }
-    if (currentId !== undefined) account.identity = current;
+    if (currentId !== undefined) {
+      account.identity = current;
+      if (accounts.get(hostId) === account) account.userId.value = currentId;
+    }
     return true;
   }
 
@@ -159,6 +209,17 @@ export function useDesktopFeedback(deps: {
 
   function formHost(sessionId?: string): string | undefined {
     return sessionId === undefined ? undefined : deps.sessionHost(sessionId);
+  }
+
+  function savedContact(sessionId?: string): string {
+    const host = formHost(sessionId);
+    if (host === undefined) {
+      return deps.signedIn() ? loadSavedContact(deps.accountId()) : '';
+    }
+    if (deps.hostAccounts()[host]?.status === 'signedOut') return '';
+    const account = accountFor(host);
+    if (account.identity === undefined) void resolveHostIdentity(host, account);
+    return loadSavedContact(account.userId.value);
   }
 
   function hostKind(sessionId?: string): 'local' | 'ssh' | 'none' {
@@ -288,6 +349,7 @@ export function useDesktopFeedback(deps: {
         track('feedback_submit_result', { ...base(), outcome: 'aborted', feedback_id: id, error_class: 'aborted' });
         return;
       }
+      persistSavedContact(submitter ?? deps.accountId(), input.contact);
       const authorizeSession = session === undefined || host === undefined ? undefined : async () => {
         if (!requireLogin(session.sessionId)) return;
         const hostSignal = accountFor(host).controller.signal;
@@ -329,7 +391,7 @@ export function useDesktopFeedback(deps: {
     }
     const key = turnFeedbackKey(target);
     const account = accountFor(host);
-    if (host !== undefined) account.identity ??= deps.hostUserId(host).catch(() => undefined);
+    if (host !== undefined) account.identity ??= resolveHostIdentity(host, account);
     const { signal } = account.controller;
     const { turnStates, thanksTimers } = account;
     const current = turnStates.get(key);
@@ -404,7 +466,7 @@ export function useDesktopFeedback(deps: {
 
   async function submitDetails(
     target: TurnFeedbackTarget,
-    details: { reasons: string[]; content: string; includeSession: boolean },
+    details: { reasons: string[]; content: string; contact?: string; includeSession: boolean },
   ): Promise<string | undefined> {
     if (!requireLogin(target.sessionId)) return;
     const key = turnFeedbackKey(target);
@@ -415,6 +477,7 @@ export function useDesktopFeedback(deps: {
     const current = turnStates.get(key);
     if (current?.kind !== 'recorded' || current.record.rating !== 'down') return;
     const { record } = current;
+    const submitter = host === undefined ? deps.accountId() : undefined;
     const startedAt = Date.now();
     const base = () => ({
       kind: 'turn_details' as const,
@@ -430,10 +493,12 @@ export function useDesktopFeedback(deps: {
         track('feedback_submit_result', { ...base(), outcome: 'aborted', error_class: 'aborted' });
         return;
       }
+      const contact = details.contact?.trim() || undefined;
       await getKimiWebApi().updateFeedback(record.feedbackId, {
         kind: 'details',
         reasons: details.reasons,
         content: details.content.trim() || undefined,
+        ...(contact === undefined ? {} : { contact }),
         upload_session: details.includeSession,
       }, target.sessionId);
     } catch (error) {
@@ -450,6 +515,7 @@ export function useDesktopFeedback(deps: {
       track('feedback_submit_result', { ...base(), outcome: 'aborted', error_class: 'aborted' });
       return;
     }
+    persistSavedContact(host === undefined ? (submitter ?? deps.accountId()) : account.userId.value, details.contact);
     track('feedback_submit_result', { ...base(), outcome: 'succeeded' });
     const sessionUpload = details.includeSession ? new AbortController() : undefined;
     turnStates.set(key, { kind: 'recorded', record: { ...record, status: 'thanks', sessionUpload } });
@@ -475,7 +541,7 @@ export function useDesktopFeedback(deps: {
     }, 2000));
   }
 
-  return { accountEpoch, clearHostAccount: (hostId: string) => clearAccountState(hostId), state, isPopoverOpen, closePopover, consumePopoverClose, hostKind, peekForm, prefetchForm, loadForm, requireLogin, submitGlobal, chooseRating, submitDetails };
+  return { accountEpoch, clearHostAccount: (hostId: string) => clearAccountState(hostId), state, isPopoverOpen, closePopover, consumePopoverClose, hostKind, savedContact, peekForm, prefetchForm, loadForm, requireLogin, submitGlobal, chooseRating, submitDetails };
 }
 
 export const DesktopFeedbackKey: InjectionKey<ReturnType<typeof useDesktopFeedback>> = Symbol('desktop-feedback');

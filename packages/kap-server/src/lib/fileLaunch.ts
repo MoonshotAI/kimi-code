@@ -31,7 +31,11 @@ export function openFileCommandFor(
     case 'darwin':
       return { command: 'open', args: [absolutePath] };
     case 'win32':
-      return { command: 'cmd', args: ['/c', 'start', '""', absolutePath] };
+      return {
+        command: 'explorer.exe',
+        args: [`"${absolutePath}"`],
+        windowsVerbatimArguments: true,
+      };
     default:
       return { command: 'xdg-open', args: [absolutePath] };
   }
@@ -147,11 +151,17 @@ function openInVsCodeLike(
   platform: NodeJS.Platform,
 ): LaunchCommand {
   const target = line !== undefined ? `${absolutePath}:${line}` : absolutePath;
-  const flag = line !== undefined ? '-g ' : '';
+  if (platform === 'win32') {
+    const flag = line !== undefined ? '-g ' : '';
+    return {
+      command: `${binary} ${flag}${quoteShellArg(target, platform)}`,
+      args: [],
+      shell: true,
+    };
+  }
   return {
-    command: `${binary} ${flag}${quoteShellArg(target, platform)}`,
-    args: [],
-    shell: true,
+    command: binary,
+    args: line !== undefined ? ['-g', target] : [target],
   };
 }
 

@@ -12,7 +12,7 @@ const sourceDirectories = [
   ...[
     'migration-legacy',
     'node-sdk',
-    'oauth',
+    'account',
     'protocol',
     'telemetry',
   ].map((name) => resolve(extensionRoot, `../../packages/${name}/src`)),

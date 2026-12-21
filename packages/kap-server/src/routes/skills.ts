@@ -10,8 +10,7 @@ import {
   ISessionIndex,
   ISessionMediaStore,
   ISessionSkillCatalog,
-  IImageLimitsService,
-  ITelemetryService,
+
   IProjectService,
   ISkillManager,
   isError2,
@@ -19,11 +18,11 @@ import {
   isUserActivatableSkillType,
   reloadOnStale,
   resumeSessionById,
-  sessionMediaOriginalsDir,
   type ISessionScopeHandle,
   type Scope,
   type SkillEntry,
   IAgentLoopService,
+  IEventBus,
 } from '@moonshot-ai/agent-core-v2';
 import { join } from 'node:path';
 import type { ContentPart } from '@moonshot-ai/core/llm/message';
@@ -59,7 +58,7 @@ import { workspaceIdParamSchema } from '../protocol/rest-workspace';
 import type { SkillDescriptor } from '../protocol/skill';
 import { parseActionSuffix } from './action-suffix';
 import { sendEnvironmentError } from '../lib/environmentError';
-import { beginPromptAttempt, type PromptAttempt } from './prompts';
+import { beginPromptAttempt, PROMPT_BODY_MAX_BYTES, watchPromptSettlements, type PromptAttempt } from './prompts';
 import {
   sendMappedError as sendSessionMappedError,
   sessionConflictErrors,
@@ -265,6 +264,7 @@ export function registerSkillsRoutes(app: SkillsRouteHost, core: Scope): void {
         [ErrorCode.ENVIRONMENT_NOT_FOUND]: {},
         [ErrorCode.ENVIRONMENT_UNAVAILABLE]: {},
         [ErrorCode.WORKTREE_STATE_INVALID]: {},
+        [ErrorCode.REQUEST_BODY_TOO_LARGE]: {},
         ...sessionConflictErrors,
       },
       description: 'Activate a skill in a session (REST analogue of the /<skill> slash command)',
@@ -325,7 +325,7 @@ export function registerSkillsRoutes(app: SkillsRouteHost, core: Scope): void {
   );
   app.post(
     activateSkillRoute.path,
-    activateSkillRoute.options,
+    { ...activateSkillRoute.options, bodyLimit: PROMPT_BODY_MAX_BYTES },
     activateSkillRoute.handler as Parameters<SkillsRouteHost['post']>[2],
   );
 }
@@ -378,8 +378,8 @@ export async function runSkillActivation(
         const resolvedSessionMedia = await resolvePromptSessionMediaRefs(
           attachments,
           resolved.handle.accessor.get(ISessionMediaStore),
+          core.accessor.get(IFileService),
         );
-        const telemetry = core.accessor.get(ITelemetryService).withContext({ session_id });
         const sessionDir = resolved.handle.accessor.get(ISessionContext).sessionDir;
         const mainAgent = await ensureMainAgentHandle(resolved.handle);
         const environmentMedia = environmentMediaTargets(
@@ -392,14 +392,9 @@ export async function runSkillActivation(
             core.accessor.get(IFileService),
             core.accessor.get(IBootstrapService).cacheDir,
             {
-              telemetry,
-              maxImageEdgePx: core.accessor.get(IImageLimitsService).maxEdgePx(),
               providerType: mainAgent.accessor
                 .get(IAgentLoopService)
                 .getModelProviderType(),
-              resolveOriginalsTarget: environmentMedia.resolveOriginalsTarget ?? (async () => ({
-                dir: sessionMediaOriginalsDir(sessionDir),
-              })),
               resolveAttachmentsTarget: environmentMedia.resolveAttachmentsTarget ?? (async () => ({
                 dir: join(sessionDir, 'attachments'),
               })),
@@ -408,6 +403,9 @@ export async function runSkillActivation(
         } finally {
           environmentMedia.dispose();
         }
+        await preparedMedia.materializeToSession(
+          resolved.handle.accessor.get(ISessionMediaStore),
+        );
         attachmentParts.push(...contentToCoreParts(preparedMedia.content));
       }
       const mainAgent = await ensureMainAgentHandle(resolved.handle);
@@ -415,20 +413,29 @@ export async function runSkillActivation(
         preparedMedia !== undefined && preparedMedia.attachments.length > 0
           ? preparedMedia.attachments
           : undefined;
-      await mainAgent.accessor.get(IAgentSkillService).activate({
-        name: skillId,
-        path: body.path,
-        args: body.args,
-        promptId: promptId,
-        clientMetadata: body.metadata === undefined ? undefined : [structuredClone(body.metadata)],
-        content: attachmentParts,
-        attachments: promptAttachments,
-      });
+      const activation = mainAgent.accessor.get(IAgentSkillService);
+      const settlement = watchPromptSettlements(mainAgent.accessor.get(IEventBus));
+      const staging = preparedMedia;
+      let activated: Awaited<ReturnType<typeof activation.activate>>;
+      try {
+        activated = await activation.activate({
+          name: skillId,
+          path: body.path,
+          args: body.args,
+          promptId: promptId,
+          clientMetadata: body.metadata === undefined ? undefined : [structuredClone(body.metadata)],
+          content: attachmentParts,
+          attachments: promptAttachments,
+        });
+      } catch (error) {
+        settlement.dispose();
+        throw error;
+      }
       context.onEnqueued?.();
-      await preparedMedia?.discard();
+      settlement.settle(activated.prompt_id, () => staging?.discard() ?? undefined);
       preparedMedia = undefined;
       context.onActivated?.();
-      return { activated: true, skill_name: skillId };
+      return { activated: true, skill_name: skillId, prompt_id: activated.prompt_id };
     } catch (error) {
       await preparedMedia?.discardStaged();
       throw error;

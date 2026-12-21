@@ -127,6 +127,7 @@ export interface ConversationState {
   trailingRejectedPrompt: boolean;
   awaitingContinuationTurnNumber?: number;
   latestPromptId?: string;
+  promptTurnNumbers: Map<string, number>;
   stepParts: Record<string, number>;
   stepNextBlock: Record<string, number>;
   compaction?: CompactionDetails;
@@ -155,6 +156,7 @@ export function createConversationState(agentId: string, fork?: ConversationFork
     provisionalEnds: {},
     recordsTurnEnds: false,
     trailingRejectedPrompt: false,
+    promptTurnNumbers: new Map(),
     stepParts: {},
     stepNextBlock: {},
     modelContext: {},
@@ -189,6 +191,7 @@ export function applyConversationRecord(state: ConversationState, record: WireRe
       state.awaitingContinuationTurnNumber =
         record['trigger'] === 'continue' && promptId === undefined ? (turnNumber ?? -1) : undefined;
       if (promptId !== undefined) state.latestPromptId = promptId;
+      if (promptId !== undefined && turnNumber !== undefined) state.promptTurnNumbers.set(promptId, turnNumber);
       state.pendingPrompt = {
         turnNumber,
         promptId,
@@ -225,21 +228,22 @@ export function applyConversationRecord(state: ConversationState, record: WireRe
     case 'turn.ended':
       applyTurnEnded(state, record, time);
       return;
-    case 'prompt.completed':
+    case 'prompt.completed': {
+      const promptId = stringField(record['promptId']);
       if (record['reason'] === 'blocked' || record['reason'] === 'failed') {
-        applyPromptRejected(
-          state,
-          stringField(record['promptId']),
-          record['reason'] === 'blocked',
-          time,
-        );
+        applyPromptRejected(state, promptId, record['reason'] === 'blocked', time);
       } else {
         state.awaitingContinuationTurnNumber = undefined;
       }
+      if (promptId !== undefined) state.promptTurnNumbers.delete(promptId);
       return;
-    case 'prompt.aborted':
+    }
+    case 'prompt.aborted': {
       state.awaitingContinuationTurnNumber = undefined;
+      const promptId = stringField(record['promptId']);
+      if (promptId !== undefined) state.promptTurnNumbers.delete(promptId);
       return;
+    }
     case 'interaction.request':
       applyInteractionRequest(state, record, time);
       return;
@@ -404,6 +408,7 @@ export function undoConversationTurns(state: ConversationState, count: number): 
   state.pendingSteers = 0;
   state.trailingRejectedPrompt = false;
   state.awaitingContinuationTurnNumber = undefined;
+  state.promptTurnNumbers.clear();
   state.pendingModelContext = [];
   return state;
 }
@@ -427,6 +432,8 @@ function applyMessage(state: ConversationState, message: ContextMessage | undefi
   const kind: string | undefined = origin?.kind;
   if (origin?.kind === 'injection') {
     recordModelContext(state, time, { source: 'reminder', name: origin.variant, text: textOf(message.content, '\n') });
+    const turnNumber = openTurn(state)?.turn_number ?? state.pendingPrompt?.turnNumber;
+    if (message.id !== undefined && turnNumber !== undefined) state.promptTurnNumbers.set(message.id, turnNumber);
     return;
   }
   const pending = state.pendingPrompt;
@@ -728,6 +735,10 @@ function applyTurnEnded(state: ConversationState, record: WireRecord, time: numb
   }
   const turnNumber = numberField(record['turnId']);
   if (turnNumber !== undefined && state.pendingPrompt?.turnNumber === turnNumber) state.pendingPrompt = undefined;
+  if (Array.isArray(record['promptIds']) && turnNumber !== undefined && findTurnByNumber(state, turnNumber) === undefined) {
+    applyUnrecordedTurnEnded(state, record, turnNumber, time);
+    return;
+  }
   const turn = findTurnByNumber(state, turnNumber) ?? unnumberedOpenTurn(state);
   if (turn === undefined) return;
   if (turn.turn_number === undefined && turnNumber !== undefined) turn.turn_number = turnNumber;
@@ -743,6 +754,19 @@ function applyTurnEnded(state: ConversationState, record: WireRecord, time: numb
   delete state.implicitlyEnded[turn.turn_id];
   const durationMs = numberField(record['durationMs']);
   if (durationMs !== undefined) turn.duration_ms = durationMs;
+}
+
+function applyUnrecordedTurnEnded(state: ConversationState, record: WireRecord, turnNumber: number, time: number): void {
+  const promptIds = Array.isArray(record['promptIds'])
+    ? record['promptIds'].filter((id): id is string => typeof id === 'string' && id.length > 0)
+    : [];
+  if (promptIds.length === 0) return;
+  state.trailingRejectedPrompt = true;
+  if (record['reason'] !== 'blocked' && record['reason'] !== 'failed') return;
+  const turn = addTurn(state, time, 'agent', turnNumber);
+  turn.prompt_ids = promptIds;
+  endTurn(state, turn, turnEndOf(record['reason'], errorInfoOf(record['error'], undefined), undefined), time);
+  turn.continuation = conversationContinuationSchema.safeParse(record['continuation']).data;
 }
 
 function feedbackReplyModel(value: unknown): TurnReplyModel | undefined {
@@ -793,6 +817,8 @@ function applyPromptRejected(
     }
     return;
   }
+  const promptTurnNumber = state.promptTurnNumbers.get(promptId);
+  if (promptTurnNumber !== undefined && findTurnByNumber(state, promptTurnNumber) !== undefined) return;
   if (!blocked && state.awaitingContinuationTurnNumber !== undefined) {
     state.awaitingContinuationTurnNumber = undefined;
     return;
@@ -962,6 +988,7 @@ function clearConversation(state: ConversationState): void {
   state.provisionalEnds = {};
   state.trailingRejectedPrompt = false;
   state.awaitingContinuationTurnNumber = undefined;
+  state.promptTurnNumbers.clear();
   state.stepParts = {};
   state.stepNextBlock = {};
   state.compaction = undefined;

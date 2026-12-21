@@ -8,9 +8,12 @@ import {
   type TuiMouseEvent,
   type Terminal,
   TuiAltScreen,
+  TuiDomScreen,
   TuiMainScreen,
   type WheelScrollLines,
 } from '@moonshot-ai/pi-tui';
+import type { WorkspaceTrustInfo } from '@moonshot-ai/kimi-code-sdk';
+import chalk from 'chalk';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { currentTuiConfig, showSettingsSelector } from '#/tui/commands/config';
@@ -28,6 +31,7 @@ import { UserMessageComponent } from '#/tui/components/messages/user-message';
 import * as userMessages from '#/tui/components/messages/user-message';
 import { ActivityPaneComponent } from '#/tui/components/panes/activity-pane';
 import { BtwPanelComponent } from '#/tui/components/panes/btw-panel';
+import { SurveyPanelComponent } from '#/tui/components/panes/survey-panel';
 import { CHROME_GUTTER } from '#/tui/constant/rendering';
 import { ENABLE_TERMINAL_FOCUS_REPORTING } from '#/tui/constant/terminal';
 import { TRANSCRIPT_GROUPING_TIP } from '#/tui/constant/tips';
@@ -36,6 +40,7 @@ import { ApprovalPanelComponent } from '#/tui/components/dialogs/approval-panel'
 import { ChoicePickerComponent } from '#/tui/components/dialogs/choice-picker';
 import { GoalStartPermissionPromptComponent } from '#/tui/components/dialogs/goal-start-permission-prompt';
 import { SettingsSelectorComponent } from '#/tui/components/dialogs/settings-selector';
+import { TrustPromptComponent } from '#/tui/components/dialogs/trust-prompt';
 import { WorkspaceSelectorComponent } from '#/tui/components/dialogs/workspace-selector';
 import { NotifyController } from '#/tui/controllers/notify';
 import {
@@ -129,6 +134,13 @@ async function mountFullscreen(height = HEIGHT): Promise<{
 
 function screenRows(vt: VirtualTerminal): string[] {
   return vt.getViewport().map((row) => stripAnsi(row).trimEnd());
+}
+
+function sameBackgrounds(vt: VirtualTerminal, a: number, b: number): boolean {
+  return Array.from({ length: vt.columns }, (_, x) => vt.getCell(x, a)).every((cell, x) => {
+    const other = vt.getCell(x, b);
+    return cell.bgMode === other.bgMode && cell.bg === other.bg;
+  });
 }
 
 function editorReplacementHost(state: ReturnType<typeof createTUIState>): SlashCommandHost {
@@ -561,17 +573,19 @@ describe('fullscreen layout', () => {
     const { state, vt } = await mountFullscreen();
     const alt = state.ui as TuiAltScreen;
     const takeover = beginScreenTakeover(alt, new Text('temporary viewer', 0, 0));
-    const render = vi.spyOn(state.transcriptContainer, 'render');
-    state.transcriptContainer.addChild(new Text('body\n'.repeat(40), 0, 0));
+    const body = new Text('body\n'.repeat(40), 0, 0);
+    const renderBody = vi.spyOn(body, 'render');
+    state.transcriptContainer.addChild(body);
     alt.renderNow();
     await vt.flush();
-    expect(vt.getViewport()[0]).toContain('temporary viewer');
-    expect(render).not.toHaveBeenCalled();
+    expect(screenRows(vt)).toEqual(['temporary viewer', ...Array<string>(HEIGHT - 1).fill('')]);
+    expect(renderBody).not.toHaveBeenCalled();
     endScreenTakeover(alt, takeover);
     alt.renderNow();
     await vt.flush();
-    expect(render).toHaveBeenCalled();
+    expect(screenRows(vt).some((row) => row.trim() === 'body')).toBe(true);
     expect(vt.getViewport().some((line) => line.includes('temporary viewer'))).toBe(false);
+    expect(renderBody).toHaveBeenCalled();
     alt.stop();
   });
 
@@ -1318,11 +1332,15 @@ describe('fullscreen layout', () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(10_000);
     currentTheme.setTerminalBackground('#282C34');
+    const chalkLevel = chalk.level;
+    chalk.level = 3;
     onTestFinished(() => {
+      chalk.level = chalkLevel;
       currentTheme.setTerminalBackground(undefined);
       vi.useRealTimers();
     });
     const { state, vt } = await mountFullscreen(24);
+    const domHost = state.ui instanceof TuiDomScreen;
     vt.resize(80, 24);
     const onSelect = vi.fn();
     const panel = new GoalStartPermissionPromptComponent({
@@ -1349,7 +1367,11 @@ describe('fullscreen layout', () => {
     await vt.waitForRender();
     rows = screenRows(vt);
     expect(rows.findIndex((row) => row.includes('Switch to Ask When Needed and start'))).toBe(secondChoice);
-    expect(rows[secondChoice - 1]).toContain('❯ Switch to Never Ask and start');
+    expect(rows[domHost ? secondChoice : secondChoice - 1]).toContain(
+      domHost ? '❯ Switch to Ask When Needed and start' : '❯ Switch to Never Ask and start',
+    );
+    expect(!domHost || !rows[secondChoice - 1]!.includes('❯')).toBe(true);
+    expect(!domHost || sameBackgrounds(vt, secondChoice, secondChoice - 1)).toBe(true);
     expect(rows.join('\n')).toContain('Tools are approved automatically. Kimi Code may still ask you questions.');
     expect(rows.join('\n')).not.toContain('Best if you want Kimi Code to keep working while you are away');
 
@@ -1820,6 +1842,41 @@ describe('fullscreen layout', () => {
     expect(onSelect).toHaveBeenCalledTimes(1);
     expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ businessId: 'biz-active' }));
   });
+
+  it.skipIf(TuiAltScreen.prototype instanceof TuiDomScreen)(
+    'lays out the line host once per frame while a trust prompt and a survey are shown',
+    async () => {
+      const { state, vt } = await mountFullscreen();
+      const alt = state.ui as TuiAltScreen;
+      let passes = 0;
+      const dispose = alt.addLayoutEffect(() => {
+        passes++;
+      });
+      const info: WorkspaceTrustInfo = {
+        trusted: false,
+        projectRoot: '/tmp/example-project',
+        gatedMcpServers: [{ name: 'github', transport: 'stdio', command: 'npx', origin: '/tmp/example-project/.mcp.json' }],
+        gatedAdditionalDirs: [],
+        additionalDirSources: [],
+        instructionSources: { agentsMdPaths: [], skills: [], agentProfiles: [], paths: [] },
+        warnings: [],
+      };
+      setEditorSlot(state, new TrustPromptComponent({ info, onSelect: vi.fn() }));
+      state.surveyContainer.addChild(new SurveyPanelComponent({ phase: 'open' }));
+      alt.renderNow();
+      await vt.flush();
+      expect(screenRows(vt).join('\n')).toContain('Trust this project?');
+      expect(screenRows(vt).join('\n')).toContain('How is Kimi doing this session?');
+      expect(passes).toBe(1);
+      passes = 0;
+      vt.resize(WIDTH - 20, HEIGHT - 4);
+      alt.renderNow();
+      await vt.flush();
+      expect(passes).toBe(1);
+      dispose();
+      alt.stop();
+    },
+  );
 });
 
 describe('runtime TUI mode switching', () => {
@@ -2232,7 +2289,7 @@ describe('runtime TUI mode switching', () => {
 
     vt.sendInput('/fin');
     await vt.waitForRender();
-    expect(stripAnsi(tui.state.editor.render(80).join('\n'))).toContain('Search the conversation');
+    expect(screenRows(vt).join('\n')).toContain('Search the conversation');
     tui.state.editor.setText('');
 
     dispatchInput(tui as unknown as SlashCommandHost, '/find needle');

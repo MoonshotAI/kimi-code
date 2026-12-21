@@ -76,6 +76,8 @@ export interface IAgentToolSelectService {
 
   load(names: readonly string[]): LoadToolsResult;
 
+  describeMissingTool(name: string): string | undefined;
+
   loadableToolsAnnouncement(
     lastDisclosure?: ToolSelectAnnouncementDisclosure,
     includeSnapshot?: boolean,

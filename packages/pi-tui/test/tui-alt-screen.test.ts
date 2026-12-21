@@ -1,5 +1,7 @@
 import assert from "node:assert";
 import { describe, it } from "node:test";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import {
 	AltScreenSearchComponent,
 	AltScreenSearchIndex,
@@ -45,6 +47,12 @@ class InputOverlay {
 	invalidate(): void {}
 }
 
+function showTranscript(tui: TuiAltScreen, text: string): ScrollView {
+	const transcript = new ScrollView(new Text(text, 0, 0));
+	tui.setLayoutRoot(transcript);
+	return transcript;
+}
+
 class RecordingTerminal extends VirtualTerminal {
 	readonly events: Array<{ type: "write"; data: string } | { type: "start" } | { type: "stop" }> = [];
 
@@ -62,6 +70,10 @@ class RecordingTerminal extends VirtualTerminal {
 		this.events.push({ type: "stop" });
 		super.stop();
 	}
+}
+
+function countNonMouseWrites(terminal: RecordingTerminal): number {
+	return terminal.events.filter((event) => event.type === "write" && !event.data.startsWith("\x1b[?1000h")).length;
 }
 
 describe("TuiAltScreen", () => {
@@ -197,7 +209,7 @@ describe("TuiAltScreen", () => {
 		tui.requestRender();
 		await terminal.waitForRender();
 		assert.strictEqual(tui.fullRedraws, redraws + 1);
-		assert.strictEqual(terminal.events.filter((event) => event.type === "write").length, 1);
+		assert.strictEqual(countNonMouseWrites(terminal), 1);
 		tui.stop();
 	});
 
@@ -2282,6 +2294,29 @@ describe("TuiAltScreen", () => {
 		tui.stop();
 	});
 
+	it("lets go of a transcript it had a selection in once the selection is reset and the transcript is replaced", async () => {
+		setFlagsFromString("--expose-gc");
+		const gc = runInNewContext("gc") as (options: { execution: "async" }) => Promise<void>;
+		const terminal = new VirtualTerminal(20, 4);
+		const tui = new TuiAltScreen(terminal, undefined, undefined, { copyOnSelect: false });
+		tui.addLayoutEffect(() => {});
+		const replaced = new WeakRef(showTranscript(tui, "alpha beta"));
+		tui.start();
+		await terminal.waitForRender();
+		terminal.sendInput("\x1b[<0;1;1M");
+		terminal.sendInput("\x1b[<32;4;1M");
+		terminal.sendInput("\x1b[<0;4;1m");
+		tui.renderNow();
+		assert.strictEqual(tui.hasActiveSelection(), true);
+
+		tui.resetTextSelection();
+		showTranscript(tui, "gamma");
+		tui.renderNow();
+		await gc({ execution: "async" });
+		assert.strictEqual(replaced.deref(), undefined);
+		tui.stop();
+	});
+
 	it("flashes an error when the injected copySelection handler fails", async () => {
 		const terminal = new RecordingTerminal(20, 4);
 		const tui = new TuiAltScreen(terminal, undefined, undefined, {
@@ -2446,7 +2481,7 @@ describe("TuiAltScreen", () => {
 		tui.start();
 		await terminal.waitForRender();
 
-		const writeCount = () => terminal.events.filter((event) => event.type === "write").length;
+		const writeCount = () => countNonMouseWrites(terminal);
 		const clipboardWriteCount = () =>
 			terminal.events.filter((event) => event.type === "write" && event.data.includes("\x1b]52;c;")).length;
 
@@ -2523,11 +2558,11 @@ describe("TuiAltScreen", () => {
 		terminal.sendInput("\x1b[<32;4;2M");
 		terminal.sendInput("\x1b[<0;4;2m");
 		await terminal.waitForRender();
-		const completedWriteCount = terminal.events.filter((event) => event.type === "write").length;
+		const completedWriteCount = countNonMouseWrites(terminal);
 		terminal.sendInput("\x1b[O");
 		terminal.sendInput("\x1b[I");
 		await terminal.waitForRender();
-		assert.strictEqual(terminal.events.filter((event) => event.type === "write").length, completedWriteCount);
+		assert.strictEqual(countNonMouseWrites(terminal), completedWriteCount);
 
 		const redrawEventCount = terminal.events.length;
 		tui.renderNow(true);
@@ -2765,12 +2800,12 @@ describe("TuiAltScreen", () => {
 		tui.start();
 		await terminal.waitForRender();
 		const renderedBeforeMotion = renderCount;
-		const writesBeforeMotion = terminal.events.filter((event) => event.type === "write").length;
+		const writesBeforeMotion = countNonMouseWrites(terminal);
 
 		terminal.sendInput("\x1b[<35;1;1M");
 		await terminal.waitForRender();
 		assert.strictEqual(renderCount, renderedBeforeMotion);
-		assert.strictEqual(terminal.events.filter((event) => event.type === "write").length, writesBeforeMotion);
+		assert.strictEqual(countNonMouseWrites(terminal), writesBeforeMotion);
 		tui.stop();
 	});
 

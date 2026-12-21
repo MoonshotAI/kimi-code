@@ -21,15 +21,23 @@ const apiMock = {
 initClientApi(createFakeKimiWebApi(apiMock as never));
 setKimiClientDeps({ t: (key) => key });
 
-import { DaemonApiError, DaemonNetworkError, type AppCapabilityStatus } from '@moonshot-ai/app-core/api';
+import {
+  DaemonApiError,
+  DaemonNetworkError,
+  type AppCapabilityStatus,
+  type ManagedUserInfo,
+} from '@moonshot-ai/app-core/api';
 import {
   usePlugins,
   __resetPluginsForTests,
   __setSettleTimersForTests,
+  isMembershipCreditPlugin,
   pluginRowShowsInstall,
+  useCodeMembership,
   handlePluginsShelfEvent,
   type PluginViewModel,
 } from '../src/composables/usePlugins';
+import { authStore } from '../src/stores/auth';
 
 function emitCapabilitySettled(id: string, install: Record<string, unknown> = { running: false }): void {
   handlePluginsShelfEvent({
@@ -2116,4 +2124,196 @@ describe('pluginRowShowsInstall', () => {
     row.capabilityUnavailable = true;
     expect(pluginRowShowsInstall(row)).toBe(false);
   });
+});
+
+describe('isMembershipCreditPlugin', () => {
+  const installedRecord = {
+    id: 'acme-plugin',
+    displayName: 'Acme Plugin',
+    enabled: true,
+    state: 'ok' as const,
+    skillCount: 0,
+    mcpServerCount: 0,
+    enabledMcpServerCount: 0,
+    hookCount: 0,
+    commandCount: 0,
+    hasErrors: false,
+    source: 'github' as const,
+    origin: 'marketplace' as const,
+    installedAt: '2026-01-01T00:00:00Z',
+  };
+
+  function membershipRow(overrides: Partial<PluginViewModel>): PluginViewModel {
+    return {
+      id: 'acme-plugin',
+      installId: 'acme-plugin',
+      capabilityRequired: false,
+      capabilityUnavailable: false,
+      cloudOnly: false,
+      official: true,
+      displayName: 'Acme Plugin',
+      updateAvailable: false,
+      ...overrides,
+    };
+  }
+
+  it.each<[unknown, string, boolean]>([
+    ['free', 'kimi-datasource', false],
+    [{ type: 'free' }, 'kimi-datasource', false],
+    ['membership', 'acme-plugin', true],
+    [{ type: 'membership' }, 'acme-plugin', true],
+    ['metered', 'acme-plugin', true],
+    ['pay_per_use', 'acme-plugin', true],
+    [' Membership ', 'acme-plugin', true],
+  ])('reads catalog billing %j before the official ID fallback', (billing, id, expected) => {
+    const row = membershipRow({
+      id,
+      official: true,
+      catalogEntry: { id, tier: 'official', displayName: id, source: `${id}.zip`, billing },
+    });
+    expect(isMembershipCreditPlugin(row)).toBe(expected);
+  });
+
+  it.each(['kimi-datasource', 'code-image-generation', 'image_generation'])(
+    'falls back to the official plugin ID %s when catalog billing is absent',
+    (id) => {
+      const catalogRow = membershipRow({
+        id,
+        official: true,
+        catalogEntry: { id, tier: 'official', displayName: id, source: `${id}.zip` },
+      });
+      const installedOnlyRow = membershipRow({
+        id,
+        official: false,
+        installedPlugin: { ...installedRecord, id, catalogId: id },
+      });
+      expect(isMembershipCreditPlugin(catalogRow)).toBe(true);
+      expect(isMembershipCreditPlugin(installedOnlyRow)).toBe(true);
+    },
+  );
+
+  it('does not label curated or custom plugins that reuse an official plugin ID', () => {
+    const curatedRow = membershipRow({
+      id: 'image_generation',
+      official: false,
+      catalogEntry: {
+        id: 'image_generation',
+        tier: 'curated',
+        displayName: 'Community Image Generation',
+        source: 'https://example.test/community.zip',
+      },
+    });
+    const customRow = membershipRow({
+      id: 'image_generation',
+      official: false,
+      installedPlugin: { ...installedRecord, id: 'image_generation', origin: 'custom' },
+    });
+    expect(isMembershipCreditPlugin(curatedRow)).toBe(false);
+    expect(isMembershipCreditPlugin(customRow)).toBe(false);
+  });
+});
+
+describe('useCodeMembership', () => {
+  function profile(userLevel: number, userLevelName: string, goodsVersion?: number): ManagedUserInfo {
+    return {
+      userId: 'u',
+      nickname: 'User',
+      status: 'active',
+      region: 'global',
+      userLevel,
+      userLevelName,
+      domain: 1,
+      domainName: 'd',
+      ...(goodsVersion === undefined ? {} : { goodsVersion }),
+    };
+  }
+
+  beforeEach(() => {
+    authStore().resetAuth();
+  });
+
+  it.each<{
+    label: string;
+    info: ManagedUserInfo | null;
+    membership: 'member' | 'free' | null;
+    signedIn: boolean;
+    expected: boolean;
+    probes: number;
+  }>([
+    { label: 'signed-out account', info: null, membership: null, signedIn: false, expected: false, probes: 0 },
+    {
+      label: 'v1 Free (level 10)',
+      info: profile(10, 'Free', 1),
+      membership: 'free',
+      signedIn: true,
+      expected: false,
+      probes: 1,
+    },
+    {
+      label: 'v2 Free (level 10)',
+      info: profile(10, 'Free', 2),
+      membership: 'free',
+      signedIn: true,
+      expected: false,
+      probes: 1,
+    },
+    {
+      label: 'v2 Go (level 15)',
+      info: profile(15, 'Go', 2),
+      membership: 'free',
+      signedIn: true,
+      expected: false,
+      probes: 1,
+    },
+    {
+      label: 'v2 Andante (level 15)',
+      info: profile(15, 'Andante', 2),
+      membership: 'free',
+      signedIn: true,
+      expected: false,
+      probes: 1,
+    },
+    {
+      label: 'v1 Code member (level 20)',
+      info: profile(20, 'Member', 1),
+      membership: 'member',
+      signedIn: true,
+      expected: true,
+      probes: 0,
+    },
+    {
+      label: 'v2 Code member Allegro (level 16)',
+      info: profile(16, 'Allegro', 2),
+      membership: 'member',
+      signedIn: true,
+      expected: true,
+      probes: 0,
+    },
+    {
+      label: 'v2 Code member Vivace (level 30)',
+      info: profile(30, 'Vivace', 2),
+      membership: 'member',
+      signedIn: true,
+      expected: true,
+      probes: 0,
+    },
+    { label: 'userinfo 402', info: null, membership: 'free', signedIn: true, expected: false, probes: 1 },
+    { label: 'userinfo still unavailable', info: null, membership: null, signedIn: true, expected: true, probes: 1 },
+  ])(
+    'treats $label as code membership: $expected',
+    async ({ info, membership, signedIn, expected, probes }) => {
+      authStore().$patch({
+        managedProviderStatus: signedIn ? 'authenticated' : null,
+        managedUserInfo: info,
+        managedMembership: membership,
+      });
+      const probe = vi.spyOn(authStore(), 'probeMembership').mockResolvedValue(undefined);
+      const state = useCodeMembership();
+      expect(state.signedIn.value).toBe(signedIn);
+      expect(state.hasCodeMembership.value).toBe(expected);
+      await state.refreshMembership();
+      expect(probe).toHaveBeenCalledTimes(probes);
+      probe.mockRestore();
+    },
+  );
 });

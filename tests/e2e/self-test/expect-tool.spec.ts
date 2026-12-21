@@ -1,6 +1,6 @@
 import { agent, askUserQuestion, bash, batch, edit, held, read, say, waitFor, write } from '@moonshot-ai/testkit/model';
 
-import { expect, selfTest, selfTestCase } from '../support/scenario';
+import { expect, selfTest, selfTestCase, type ScenarioContext } from '../support/scenario';
 
 const PRINT_READY = "printf 'rea%s\\n' dy";
 const PRINT_TWO_LINES_THEN_WAIT = `printf 'st%s\\n' art; ${PRINT_READY}; sleep 30`;
@@ -40,6 +40,30 @@ const DISMISSED_WITHOUT_QUESTION_ON_TUI = 'The terminal UI shows a dismissed que
 const NO_AGENT_OPENED_TURN_ON_ACP =
   'An ACP editor sees no start of a turn the agent opens on its own, only the usage_update at its end, so the steps cannot wait for the reply of the report turn; turn/background-task-reply-reaches-acp-editor covers that delivery with waitForUsageUpdates.';
 const COUNT = { prompt: 'Count the workspace files and report the number', description: 'Count files' };
+
+type WaitObserver = Pick<ScenarioContext<'tui' | 'desktop' | 'web' | 'acp'>['product'], 'expectTool'>;
+
+async function checkPendingWait(product: WaitObserver): Promise<void> {
+  await product.expectTool({ name: 'WaitFor', status: 'done', outcome: 'timed out' });
+  await product.expectTool({ name: 'WaitFor', status: 'running' });
+  await expect(product.expectTool({ name: 'WaitFor', status: 'done', outcome: 'interrupted' })).rejects.toMatchObject({
+    cause: {
+      name: 'WaitTimeoutError',
+      message: expect.stringMatching(/^Timed out after \d+ ms waiting for the tool WaitFor that ended interrupted \(last value: undefined\)$/),
+    },
+  });
+  await product.expectTool({ name: 'WaitFor', status: 'running' });
+}
+
+async function checkFinishedWait(product: WaitObserver): Promise<void> {
+  await product.expectTool({ name: 'WaitFor', status: 'done', outcome: 'finished' });
+  await expect(product.expectTool({ name: 'WaitFor', status: 'done', outcome: 'interrupted' })).rejects.toThrow(
+    /^expectTool\(\) did not find WaitFor that ended interrupted\. The turn ended/,
+  );
+  await expect(product.expectTool({ name: 'WaitFor', status: 'running' })).rejects.toThrow(
+    /^expectTool\(\) did not find WaitFor still waiting\. The turn ended/,
+  );
+}
 
 selfTest('expectTool', {
   positive: {
@@ -235,26 +259,24 @@ selfTest('expectTool', {
       model.script(...TWO_WAITS);
       await product.send('Run the slow build and wait for it.');
       await product.approve();
-      await product.expectTool({ name: 'WaitFor', status: 'running' });
-      await expect(product.expectTool({ name: 'WaitFor', status: 'done', outcome: 'interrupted' })).rejects.toThrow('WaitFor that ended interrupted');
+      await checkPendingWait(product);
       await workspace.write('gate.txt', '');
       await model.hold('reported').reached();
       model.hold('reported').release();
       await product.waitIdle();
       await product.expectReply('The build finished.');
-      await expect(product.expectTool({ name: 'WaitFor', status: 'running' })).rejects.toThrow('WaitFor still waiting');
+      await checkFinishedWait(product);
     }),
     'fails when the wait is over, or ended in another way, over ACP': selfTestCase({ config: WAIT_FOR_CONFIG, except: ONLY_OVER_ACP }, async ({ product, model, workspace }) => {
       model.script(...TWO_WAITS);
       await product.send('Run the slow build and wait for it.');
       await product.approve();
-      await product.expectTool({ name: 'WaitFor', status: 'running' });
-      await expect(product.expectTool({ name: 'WaitFor', status: 'done', outcome: 'interrupted' })).rejects.toThrow('WaitFor that ended interrupted');
+      await checkPendingWait(product);
       await workspace.write('gate.txt', '');
       await model.hold('reported').reached();
       model.hold('reported').release();
       await product.waitForUsageUpdates(2);
-      await expect(product.expectTool({ name: 'WaitFor', status: 'running' })).rejects.toThrow('WaitFor still waiting');
+      await checkFinishedWait(product);
       await product.expectTranscript('The build finished.');
     }),
     'fails when the question asked was a different one': {

@@ -4,6 +4,7 @@ import type { PromptEnvelope } from '../client';
 import { registerArchivedSettingsOpener, registerModelPickerOpener } from '../contracts';
 import { workspacesStore } from '../stores/workspaces';
 import { useIsMobile } from './useIsMobile';
+import { useWorkspaceViews } from './useWorkspaceViews';
 import { registerWorktreeSettingsOpener } from './useWorktreeManageDialogs';
 import { openDialogCount } from '@moonshot-ai/app-ui';
 import { resolveUpgradeRegion } from '@moonshot-ai/app-core/lib';
@@ -30,7 +31,6 @@ const showMobileSwitcher = ref(false);
 const showMobileSettings = ref(false);
 const showLogin = ref(false);
 const showAddWorkspace = ref(false);
-const showStatusPanel = ref(false);
 const showSettings = ref(false);
 const authRequired = ref(false);
 
@@ -47,6 +47,12 @@ watch(showMobileSettings, (open) => {
   if (!open) mobileSettingsInitialTab.value = undefined;
 });
 
+let loginSuccessContinuation: (() => void) | null = null;
+
+watch(showLogin, (open) => {
+  if (!open) loginSuccessContinuation = null;
+});
+
 watch([showSettings, showMobileSettings], ([settingsOpen, mobileOpen]) => {
   if (!settingsOpen && !mobileOpen) {
     settingsHighlightKey.value = undefined;
@@ -59,7 +65,6 @@ const anyOverlayOpen = computed<boolean>(
     openDialogCount.value > 0 ||
     showLogin.value ||
     showAddWorkspace.value ||
-    showStatusPanel.value ||
     showSettings.value ||
     showOnboarding.value ||
     showMobileSwitcher.value ||
@@ -123,6 +128,11 @@ function openWorktreeSettingsTab(): void {
 
 registerWorktreeSettingsOpener(openWorktreeSettingsTab);
 
+export function openLoginDialog(options?: { onSuccess?: () => void }): void {
+  loginSuccessContinuation = options?.onSuccess ?? null;
+  showLogin.value = true;
+}
+
 export function openHostSettings(hostId?: string, options?: { addIfEmpty?: boolean }): void {
   const seq = ++dialogOpenSeq;
   showMobileSettings.value = false;
@@ -144,6 +154,7 @@ export function openHostSettings(hostId?: string, options?: { addIfEmpty?: boole
 
 export function useAppDialogs(dialogDeps?: AppDialogsDeps) {
   const client = useKimiWebClient();
+  const { activeWorkspaceId } = useWorkspaceViews();
   const isMobile = useIsMobile();
   if (!stateInitialized) {
     stateInitialized = true;
@@ -239,16 +250,16 @@ export function useAppDialogs(dialogDeps?: AppDialogsDeps) {
     showAddWorkspace.value = false;
     const pending = pendingWorkspaceSubmit.value;
     pendingWorkspaceSubmit.value = null;
-    const wsId = client.activeWorkspaceId.value;
+    const wsId = activeWorkspaceId.value;
     if (pending && wsId) {
       await client.ensureWorkspaceTrust(wsId, { background: false });
-      if (client.activeSessionId.value || client.activeWorkspaceId.value !== wsId || client.activeWorkspaceTrust.value !== true) {
+      if (client.activeSessionId.value || activeWorkspaceId.value !== wsId || client.activeWorkspaceTrust.value !== true) {
         deps?.restorePendingComposer(pending);
         return true;
       }
       deps?.beforePendingPromptSend?.(pending);
       const started = await client.startSessionAndSendPrompt(wsId, pending.prompt);
-      if (started.promptRejected || (started.sessionId === null && started.concurrent !== true)) {
+      if (started.promptRejected || started.promptStopped === true || (started.sessionId === null && started.concurrent !== true)) {
         deps?.restorePendingComposer(pending, started.sessionId ?? undefined);
       }
     }
@@ -269,10 +280,13 @@ export function useAppDialogs(dialogDeps?: AppDialogsDeps) {
   }
 
   async function handleLoginSuccess(): Promise<void> {
+    const continuation = loginSuccessContinuation;
+    loginSuccessContinuation = null;
     showLogin.value = false;
     await client.checkAuth();
     await client.load();
     void resolveUpgradeRegion(() => client.getOAuthRegion());
+    continuation?.();
   }
 
   return {
@@ -281,7 +295,6 @@ export function useAppDialogs(dialogDeps?: AppDialogsDeps) {
     showMobileSettings,
     showLogin,
     showAddWorkspace,
-    showStatusPanel,
     showSettings,
     authRequired,
     showServerAuth,

@@ -6,7 +6,7 @@ import App from './App.vue';
 import BrandLogo from './components/onboarding/BrandLogo.vue';
 import { FontPreviewBrandKey } from '@moonshot-ai/app-components';
 import i18n from './i18n';
-import { initClientApi, setKimiClientDeps, setSessionLifecycleHandlers } from '@moonshot-ai/app-client/client';
+import { initClientApi, setKimiClientDeps, setSessionLifecycleHandlers, startKimiClient } from '@moonshot-ai/app-client/client';
 import { createKimiToast } from '@moonshot-ai/app-client/client';
 import { AppToasts } from '@moonshot-ai/app-components';
 import { clientPinia } from '@moonshot-ai/app-client/stores';
@@ -66,6 +66,7 @@ setPluginsShelfEventHandler(handlePluginsShelfEvent);
 
 setKimiClientDeps({
   t: (key, params) => (params === undefined ? i18n.global.t(key) : i18n.global.t(key, params)),
+  locale: () => i18n.global.locale.value,
 });
 
 setSessionLifecycleHandlers({
@@ -94,6 +95,8 @@ setSessionLifecycleHandlers({
     destroyPanelSessionSnapshot(panelDraftContextKey(workspaceId));
   },
 });
+
+startKimiClient();
 
 const app = createApp(App).use(i18n);
 app.config.errorHandler = (err, _instance, info) => reportRendererException(err, info);

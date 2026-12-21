@@ -1,11 +1,12 @@
 import {
   isBusinessMembershipRevokedCode,
   parseKimiCodeCustomHeaders,
-} from '@moonshot-ai/kimi-code-oauth';
+} from '@moonshot-ai/kimi-code-account';
 import {
   apiKeyEnvMissingMessage,
   declaredProviderCredential,
-} from '@moonshot-ai/kimi-code-oauth/provider-credential';
+  type DeclaredProviderCredential,
+} from '@moonshot-ai/kimi-code-account/provider-credential';
 
 import { Disposable, type IDisposable } from '#/_base/di/lifecycle';
 import {
@@ -57,6 +58,8 @@ import {
 import type {
   DefaultProviderChangedEvent,
   ProviderConfig,
+  ProviderRegistriesSection,
+  ProviderRegistryConfig,
   ProvidersChangedEvent,
   ProvidersSection,
 } from './provider/provider';
@@ -140,6 +143,9 @@ export interface IProviderCatalogService {
   getDefaultProviderId(): string | undefined;
   setDefaultProviderId(id: string | undefined): Promise<void>;
 
+  getProviderRegistry(id: string | undefined): ProviderRegistryConfig | undefined;
+  loadProviderRegistries(registries: ProviderRegistriesSection): void;
+
   get(id: string): Model;
   findByName(name: string): readonly string[];
   listModels(): Promise<readonly ModelCatalogItem[]>;
@@ -212,6 +218,7 @@ export class ProviderCatalogService extends Disposable implements IProviderCatal
   readonly onDidChangeDefaultProvider: Event<DefaultProviderChangedEvent & IWaitUntil> =
     this.providerStore.onDidChangeDefaultId;
 
+  private registries: Readonly<ProviderRegistriesSection> = {};
   private readonly catalog: ProviderCatalog = createProviderCatalogSync();
   private readonly synced = new Map<string, DesiredBucket>();
   private routing = new Map<string, string>();
@@ -310,6 +317,25 @@ export class ProviderCatalogService extends Disposable implements IProviderCatal
 
   setDefaultProviderId(id: string | undefined): Promise<void> {
     return this.providerStore.setDefaultId(id);
+  }
+
+  getProviderRegistry(id: string | undefined): ProviderRegistryConfig | undefined {
+    return id === undefined ? undefined : this.registries[id];
+  }
+
+  loadProviderRegistries(registries: ProviderRegistriesSection): void {
+    const previous = this.registries;
+    this.registries = { ...registries };
+    const changed = new Set(
+      [...Object.keys(previous), ...Object.keys(registries)].filter(
+        (id) => !deepEqual(previous[id], registries[id]),
+      ),
+    );
+    if (changed.size === 0) return;
+    const affected = Object.entries(this.listProviderConfigs())
+      .filter(([, config]) => config.registry !== undefined && changed.has(config.registry))
+      .map(([providerId]) => providerId);
+    this.invalidate(affected);
   }
 
   notifyConfigChanged(): void {
@@ -512,15 +538,31 @@ export class ProviderCatalogService extends Disposable implements IProviderCatal
     globalDefaultModel: string | undefined,
   ): Promise<ProviderCatalogItem> {
     const credential = await this.resolveCredential(providerId, provider);
-    return toProtocolProvider(providerId, provider, models, globalDefaultModel, credential);
+    const registry = this.getProviderRegistry(provider.registry);
+    if (provider.registry === undefined || registry === undefined) {
+      return toProtocolProvider(providerId, provider, models, globalDefaultModel, credential);
+    }
+    return toProtocolProvider(
+      providerId,
+      { ...provider, apiKeyEnv: registry.apiKeyEnv },
+      models,
+      globalDefaultModel,
+      credential,
+      { id: provider.registry, url: registry.url, excluded: [...(registry.exclude ?? [])] },
+    );
   }
 
   private async resolveCredential(
     providerId: string,
     provider: CatalogProviderInfo,
   ): Promise<ProviderCredentialState> {
-    const declared = declaredProviderCredential(provider, providerId);
-    const hasApiKey = hasConfiguredApiKey(provider);
+    const declared = declaredProviderCredential(
+      provider,
+      providerId,
+      this.getProviderRegistry(provider.registry),
+    );
+    const hasApiKey =
+      provider.registry === undefined ? hasConfiguredApiKey(provider) : hasDeclaredApiKey(declared);
     const hasOAuthToken = await this.hasCachedToken(providerId, provider);
     return {
       hasApiKey,
@@ -567,6 +609,7 @@ export class ProviderCatalogService extends Disposable implements IProviderCatal
       model,
       provider: providerConfig,
       providerName,
+      registry: this.getProviderRegistry(providerConfig?.registry),
     });
     const credentialProvider = this.buildCredentialProvider(providerName, auth);
 
@@ -954,6 +997,12 @@ function locationFromVertexAIBaseUrl(baseUrl: string | undefined): string | unde
   } catch {
     return undefined;
   }
+}
+
+function hasDeclaredApiKey(declared: DeclaredProviderCredential): boolean {
+  if (declared.kind === 'inline') return true;
+  if (declared.kind === 'env') return nonEmpty(process.env[declared.apiKeyEnv]) !== undefined;
+  return false;
 }
 
 function hasConfiguredApiKey(provider: CatalogProviderInfo): boolean {
