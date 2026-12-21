@@ -1508,6 +1508,39 @@ describe("TuiAltScreen", () => {
 		tui.stop();
 	});
 
+	it("recovers terminal focus on keys and pastes before the viewport consumes them", async (context) => {
+		const terminal = new VirtualTerminal(32, 8);
+		const tui = new TuiAltScreen(terminal);
+		tui.setLayoutRoot(new ScrollView(new Text("line\n".repeat(30), 0, 0), { follow: "end" }));
+		const order: string[] = [];
+		tui.recoverTerminalFocus = () => order.push("recover");
+		tui.addInputListener(() => {
+			order.push("listener");
+			return { consume: true };
+		});
+		tui.start();
+		context.after(() => tui.stop());
+		await terminal.waitForRender();
+
+		const check = (data: string, ...expected: string[]) => {
+			terminal.sendInput(data);
+			assert.deepStrictEqual(order.splice(0), expected, JSON.stringify(data));
+		};
+		const reportsAndFragments = [
+			"\x1b[1;2R", "\x1b[?1;2c", "\x1b]11;rgb:0/0/0\x07", "\x1b[97;1:3u",
+			"\x1b[", "\x1b[1", "\x1b[3", "\x1b[200~", "\x80",
+		];
+		const keysAndPastes = [
+			"\x1b", "\r", "中", "🙂", "\x1b[20013u", "\x1b[200~one\ntwo\x1b[201~",
+			"\x1b[1~", "\x1b[4~", "\x1b[7~", "\x1b[8~", "\x1b[3$", "\x1b[3^",
+		];
+		for (const data of reportsAndFragments) check(data, "listener");
+		for (const data of keysAndPastes) check(data, "recover", "listener");
+		const before = tui.viewportTop;
+		check("\x1b[5~", "recover");
+		assert.ok(tui.viewportTop < before);
+	});
+
 	it("ignores the mouse gesture that refocuses the terminal and accepts the next deliberate click", async (context) => {
 		context.mock.timers.enable({ apis: ["Date"] });
 		context.mock.timers.setTime(1_000);
