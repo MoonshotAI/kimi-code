@@ -83,6 +83,8 @@ export * from './usePromptPipeline';
 export * from './useSessionActions';
 export * from './useSessionWorktreeSync';
 export * from './useModelSwitching';
+export * from './usePromptPrediction';
+export * from './useInteractionNotifications';
 export * from './useWorktreeManageDialogs';
 export * from './useCliSessionImportNotice';
 export * from './useCliSessionImportActions';
