@@ -397,9 +397,6 @@ describe('SessionSubagentScopeCacheService', () => {
       addLoopHook: () => ({ dispose: () => {} }),
       addLoopImplementer: () => ({ dispose: () => {} }),
       stepTools: () => [],
-      hooks: {
-        onBeforeSubmitPrompt: { register: () => ({ dispose: () => {} }) },
-      },
       ready: async () => {},
       snapshot: () => ({
         state: 'idle',

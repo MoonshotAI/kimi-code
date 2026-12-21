@@ -95,6 +95,9 @@ importers:
       sherif:
         specifier: 1.11.1
         version: 1.11.1
+      tar:
+        specifier: ^7.5.13
+        version: 7.5.19
       tsdown:
         specifier: 0.23.1
         version: 0.23.1(@arethetypeswrong/core@0.18.2)(@volar/typescript@2.4.28)(@vue/language-core@3.2.9)(publint@0.3.18)(tsx@4.21.0)(typescript@7.0.2)(unrun@0.2.34(@emnapi/core@1.11.1)(@emnapi/runtime@1.11.1))(vue-tsc@3.2.9(typescript@7.0.2))
@@ -189,12 +192,18 @@ importers:
       '@moonshot-ai/kimi-code-sdk':
         specifier: workspace:^
         version: link:../../packages/node-sdk
+      '@moonshot-ai/pi-tui':
+        specifier: workspace:^
+        version: link:../../packages/pi-tui
       '@moonshot-ai/testkit':
         specifier: workspace:^
         version: link:../../packages/testkit
       '@moonshot-ai/vite-preset':
         specifier: workspace:*
         version: link:../../packages/vite-preset
+      '@playwright/test':
+        specifier: 1.63.0
+        version: 1.63.0
       '@rive-app/canvas':
         specifier: 2.38.5
         version: 2.38.5
@@ -234,6 +243,9 @@ importers:
       mermaid:
         specifier: ^11.15.0
         version: 11.15.0
+      node-pty-for-tests:
+        specifier: npm:node-pty@1.2.0-beta.19
+        version: node-pty@1.2.0-beta.19
       photoswipe:
         specifier: ^5.4.4
         version: 5.4.4

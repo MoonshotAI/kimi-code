@@ -1769,6 +1769,38 @@
         ],
         "type": "object"
       },
+      "ErrorRequestBodyTooLarge": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "enum": [
+              41307
+            ],
+            "type": "number"
+          },
+          "data": {
+            "enum": [
+              null
+            ],
+            "nullable": true,
+            "type": "string"
+          },
+          "details": {},
+          "msg": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "msg",
+          "data",
+          "request_id"
+        ],
+        "type": "object"
+      },
       "ErrorSessionBusy": {
         "additionalProperties": false,
         "properties": {
@@ -11678,6 +11710,12 @@
                               ],
                               "type": "boolean"
                             },
+                            "prompt_submit_ack": {
+                              "enum": [
+                                true
+                              ],
+                              "type": "boolean"
+                            },
                             "session_continue": {
                               "enum": [
                                 true
@@ -11712,7 +11750,8 @@
                             "interactions_list",
                             "session_wait",
                             "agent_close",
-                            "session_continue"
+                            "session_continue",
+                            "prompt_submit_ack"
                           ],
                           "type": "object"
                         },
@@ -16915,6 +16954,13 @@
                                     ],
                                     "type": "string"
                                   },
+                                  "prompt_ids": {
+                                    "items": {
+                                      "minLength": 1,
+                                      "type": "string"
+                                    },
+                                    "type": "array"
+                                  },
                                   "retry": {
                                     "additionalProperties": false,
                                     "properties": {
@@ -18944,6 +18990,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/ErrorWorktreeStateInvalid"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorRequestBodyTooLarge"
                     }
                   ]
                 }
@@ -19089,6 +19138,12 @@
                         "data": {
                           "additionalProperties": false,
                           "properties": {
+                            "aborted": {
+                              "enum": [
+                                true
+                              ],
+                              "type": "boolean"
+                            },
                             "accepted_as": {
                               "enum": [
                                 "turn",
@@ -19111,15 +19166,12 @@
                             },
                             "status": {
                               "enum": [
-                                "running",
-                                "queued",
-                                "blocked",
-                                "failed"
+                                "queued"
                               ],
                               "type": "string"
                             },
-                            "turn_id": {
-                              "type": "string"
+                            "submitted": {
+                              "type": "boolean"
                             },
                             "user_message_id": {
                               "minLength": 1,
@@ -19129,10 +19181,9 @@
                           "required": [
                             "prompt_id",
                             "user_message_id",
-                            "status",
                             "content",
                             "created_at",
-                            "accepted_as"
+                            "submitted"
                           ],
                           "type": "object"
                         },
@@ -19190,6 +19241,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/ErrorWorktreeStateInvalid"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorRequestBodyTooLarge"
                     }
                   ]
                 }
@@ -19744,6 +19798,10 @@
                               ],
                               "type": "boolean"
                             },
+                            "prompt_id": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
                             "skill_name": {
                               "minLength": 1,
                               "type": "string"
@@ -19806,6 +19864,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/ErrorWorktreeStateInvalid"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorRequestBodyTooLarge"
                     }
                   ]
                 }
@@ -19888,6 +19949,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/ErrorSessionStale"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorRequestBodyTooLarge"
                     }
                   ]
                 }

@@ -132,13 +132,13 @@ function toggle(): void {
 
 const browserSummary = computed(() => ({ contextOf, recovered: folded.value.recovered }));
 
-const { t } = useI18n();
+const { t, locale } = useI18n();
 const live = computed(() => summarizeLive(t, props.items, currentItem.value, browserSummary.value));
-const settled = computed(() => summarizeActivity(t, props.items, { durationMs: settledDurationMs.value, browser: browserSummary.value }));
+const settled = computed(() => summarizeActivity(t, props.items, { durationMs: settledDurationMs.value, locale: locale.value, browser: browserSummary.value }));
 
 const elapsedLabel = computed(() => {
   if (runStatus.value !== 'running' || startedMs.value === null) return '';
-  return formatDuration(nowMs.value - startedMs.value);
+  return formatDuration(nowMs.value - startedMs.value, locale.value);
 });
 
 const displayClauses = computed<SummaryClause[]>(() => {

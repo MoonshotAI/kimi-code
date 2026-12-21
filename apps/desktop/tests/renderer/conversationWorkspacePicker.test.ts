@@ -12,6 +12,8 @@ import { createFakeKimiWebApi } from '../../../../packages/app-client/src/testin
 
 const mockEnvironment = ref<'local' | 'worktree' | 'settingUp' | 'invalid'>('local');
 const mockTrustReadPending = ref(false);
+const mockTurnEnd = ref<{ outcome: string; end_reason?: string } | null>(null);
+const mockTurnError = ref<{ code?: string; message?: string; endReason?: string } | null>(null);
 
 vi.mock('@moonshot-ai/app-client/client', () => ({
   sessionObservationOptions: () => ({}),
@@ -36,9 +38,9 @@ vi.mock('@moonshot-ai/app-client/client', () => ({
     draftEntry: ref('newChat'),
     draftEntryNonce: ref(0),
     status: ref({ cwd: '/work/local', modelId: 'k2', contextUsage: 0, tokenUsage: { input: 0, output: 0 } }),
-    activeTurnError: ref(null),
+    activeTurnError: mockTurnError,
     activeTurnRetry: ref(null),
-    activeTurnEnd: ref(null),
+    activeTurnEnd: mockTurnEnd,
     recentSessionsForWorkspace: () => [],
     activeSessionId: ref(undefined),
     activeSessionWorktree: ref(undefined),
@@ -103,6 +105,8 @@ beforeEach(() => {
   vi.stubGlobal('ResizeObserver', class { observe(): void {} unobserve(): void {} disconnect(): void {} });
   mockEnvironment.value = 'local';
   mockTrustReadPending.value = false;
+  mockTurnEnd.value = null;
+  mockTurnError.value = null;
   workspacesStore().workspaces = [];
   workspacesStore().storedActiveWorkspaceId = null;
   useNewSessionEnvironment().reset();
@@ -295,5 +299,43 @@ describe('desktop ConversationPane worktree create flow', () => {
     expect(onInterrupt).not.toHaveBeenCalled();
     pressEscape();
     expect(onInterrupt).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('desktop ConversationPane blocked first prompt', () => {
+  const reason = '当前分支禁止直接提交生产配置，请走审批流程。';
+
+  it('shows the hook-blocked card between the project row and the empty composer', async () => {
+    showLocalProject();
+    mockTurnEnd.value = { outcome: 'failed', end_reason: 'blocked' };
+    mockTurnError.value = { code: 'prompt.blocked', message: reason, endReason: 'blocked' };
+
+    const { el } = mountPane(DesktopConversationPane);
+    await nextTick();
+
+    const card = el.querySelector<HTMLElement>('.empty-turn-failed');
+    expect(card?.getAttribute('role')).toBe('alert');
+    expect(card?.previousElementSibling?.classList.contains('ws-pill-row')).toBe(true);
+    expect(card?.nextElementSibling?.hasAttribute('data-test-composer')).toBe(true);
+    expect(card?.querySelector('.tf-title')?.textContent).toBe('提示词已被 Hook 拦截');
+    expect(card?.querySelector('.tf-sub')?.textContent).toBe(reason);
+    expect(card?.querySelector('.tf-meta')?.textContent).toBe('prompt.blocked');
+    expect(card?.querySelector('button')).toBeNull();
+  });
+
+  it.each([
+    ['no ended turn', null, null],
+    ['a failed turn that was not blocked', { outcome: 'failed', end_reason: 'error' }, { code: 'provider.api_error', message: 'boom' }],
+    ['a completed turn', { outcome: 'completed' }, null],
+  ])('keeps the empty state without a card after %s', async (_case, end, error) => {
+    showLocalProject();
+    mockTurnEnd.value = end;
+    mockTurnError.value = error;
+
+    const { el } = mountPane(DesktopConversationPane);
+    await nextTick();
+
+    expect(el.querySelector('.turn-failed')).toBeNull();
+    expect(el.querySelector('[data-test-composer]')).not.toBeNull();
   });
 });

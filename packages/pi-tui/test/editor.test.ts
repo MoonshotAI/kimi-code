@@ -541,6 +541,23 @@ describe("Editor component", () => {
 			lines[0] = "mutated";
 			assert.deepStrictEqual(editor.getLines(), ["a", "b"]);
 		});
+
+		it("finds the cell that shows a position in wrapped and padded text", () => {
+			const editor = new Editor(createTestTUI(12), defaultEditorTheme, { paddingX: 1 });
+			editor.setText("ab 中文 cdef ghij\nxy");
+			assert.strictEqual(editor.cellAt(0, 0), undefined);
+			const rows = editor.render(12).map((line) => stripVTControlCharacters(line));
+			assert.deepStrictEqual(rows.slice(1, 3), [" ab 中文    ", " cdef ghij  "]);
+			assert.ok(rows[3]!.startsWith(" xy"));
+
+			assert.deepStrictEqual(editor.cellAt(0, 4), { x: 6, y: 1 });
+			assert.deepStrictEqual(editor.cellAt(0, 6), { x: 1, y: 2 });
+			assert.deepStrictEqual(editor.cellAt(1, 2), { x: 3, y: 3 });
+			assert.deepStrictEqual(
+				[editor.cellAt(1, -1), editor.cellAt(1, 3), editor.cellAt(2, 0)],
+				[undefined, undefined, undefined],
+			);
+		});
 	});
 
 	describe("Paste burst fallback", () => {

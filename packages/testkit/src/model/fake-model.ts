@@ -21,6 +21,7 @@ import type { ErrorSpec, ModelRequest, ReplyStep, ScriptedStep, Step, WaitOption
 import { waitForModelEvent } from '#/model/wait';
 
 export interface FakeModelOptions {
+  readonly onStreamUnit?: (request: ModelRequest, unit: number) => void;
   readonly chunking?: ChunkingOptions;
   readonly apiKey?: string;
   readonly models?: readonly string[];
@@ -448,6 +449,7 @@ export class FakeModelImpl implements FakeModel {
       holds: this.holds,
       context,
       defaultIntervalMs: this.options.intervalMs ?? 0,
+      onStreamUnit: this.options.onStreamUnit,
       sink,
       split: this.options.chunking === undefined ? undefined : byteSplitter(this.options.chunking, record.lane, record.laneIndex),
       problem: (message) => this.problem(`request #${record.index}: ${message}`),

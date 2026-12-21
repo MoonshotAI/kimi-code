@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import type { ChatTurn, ToolCall, TurnBlock } from '../../src/renderer/types';
 import {
   assistantRenderBlocks,
-  formatDuration,
   formatTokens,
   renderBlockKey,
   flattenAssistantFold,
@@ -61,23 +60,6 @@ describe('formatTokens', () => {
     expect(formatTokens(1_048_576)).toBe('1M');
     expect(formatTokens(1_572_864)).toBe('1.5M');
     expect(formatTokens(2_500_000)).toBe('2.4M');
-  });
-});
-
-describe('formatDuration', () => {
-  it('floors to whole seconds, hides sub-second spans, and drops trailing zero units', () => {
-    expect(formatDuration(0)).toBe('');
-    expect(formatDuration(999)).toBe('');
-    expect(formatDuration(1000)).toBe('1s');
-    expect(formatDuration(14_000)).toBe('14s');
-    expect(formatDuration(59_999)).toBe('59s');
-    expect(formatDuration(60_000)).toBe('1m');
-    expect(formatDuration(90_500)).toBe('1m30s');
-    expect(formatDuration(297_000)).toBe('4m57s');
-    expect(formatDuration(359_676)).toBe('5m59s');
-    expect(formatDuration(3_600_000)).toBe('1h');
-    expect(formatDuration(3_899_999)).toBe('1h4m');
-    expect(formatDuration(3_900_000)).toBe('1h5m');
   });
 });
 

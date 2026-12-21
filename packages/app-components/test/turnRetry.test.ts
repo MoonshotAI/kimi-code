@@ -139,10 +139,10 @@ describe('ChatPane retry indicator', () => {
 
     expect(host.querySelector('.sending-placeholder')?.classList.contains('sending-placeholder--retry')).toBe(true);
     expect(renderedRetry()).toEqual({
-      label: '正在重试（2/10） · 5s',
+      label: '正在重试（2/10） · 5 秒',
       reason: '429 · request reached user+model max RPM: 50',
     });
-    expect(await hoverRetry()).toBe('rate_limit · HTTP 429\nrequest reached user+model max RPM: 50\n第 2/10 次尝试 · 5s 后重试');
+    expect(await hoverRetry()).toBe('rate_limit · HTTP 429\nrequest reached user+model max RPM: 50\n第 2/10 次尝试 · 5 秒后重试');
   });
 
   it('cleans provider, APIStatusError and duplicate HTTP prefixes from 429 slow down JSON', async () => {
@@ -170,8 +170,8 @@ describe('ChatPane retry indicator', () => {
       errorMessage: '{"error":{"message":"Overloaded: backend anthropic failure","type":"overloaded_error"}}',
     });
     await nextTick();
-    expect(renderedRetry()).toEqual({ label: '正在重试（2/10） · 8s', reason: '529 · Overloaded: backend anthropic failure' });
-    expect(await hoverRetry()).toBe('overloaded · HTTP 529\nOverloaded: backend anthropic failure\n第 2/10 次尝试 · 8s 后重试');
+    expect(renderedRetry()).toEqual({ label: '正在重试（2/10） · 8 秒', reason: '529 · Overloaded: backend anthropic failure' });
+    expect(await hoverRetry()).toBe('overloaded · HTTP 529\nOverloaded: backend anthropic failure\n第 2/10 次尝试 · 8 秒后重试');
 
     app?.unmount();
     mount({ nextAttempt: 2, maxAttempts: 10, delayMs: 4000, statusCode: 503, errorName: 'overloaded' }, 'en');
@@ -189,15 +189,15 @@ describe('ChatPane retry indicator', () => {
   it('shows only the status code on the main line when a 500 has an empty message', async () => {
     mount({ nextAttempt: 1, maxAttempts: 10, delayMs: 500, statusCode: 500, errorName: 'status', errorMessage: '   ' });
     await nextTick();
-    expect(renderedRetry()).toEqual({ label: '正在重试（1/10） · 1s', reason: '500' });
-    expect(await hoverRetry()).toBe('status · HTTP 500\n第 1/10 次尝试 · 1s 后重试');
+    expect(renderedRetry()).toEqual({ label: '正在重试（1/10） · 1 秒', reason: '500' });
+    expect(await hoverRetry()).toBe('status · HTTP 500\n第 1/10 次尝试 · 1 秒后重试');
   });
 
   it('shows raw connection and timeout messages without an HTTP status code', async () => {
     mount({ nextAttempt: 2, maxAttempts: 10, delayMs: 1500, errorName: 'connection', errorMessage: 'fetch failed' });
     await nextTick();
-    expect(renderedRetry()).toEqual({ label: '正在重试（2/10） · 2s', reason: 'fetch failed' });
-    expect(await hoverRetry()).toBe('connection\nfetch failed\n第 2/10 次尝试 · 2s 后重试');
+    expect(renderedRetry()).toEqual({ label: '正在重试（2/10） · 2 秒', reason: 'fetch failed' });
+    expect(await hoverRetry()).toBe('connection\nfetch failed\n第 2/10 次尝试 · 2 秒后重试');
 
     app?.unmount();
     mount({ nextAttempt: 3, maxAttempts: 10, delayMs: 4100, errorName: 'TypeError', errorMessage: 'fetch failed' }, 'en');
@@ -228,14 +228,14 @@ describe('ChatPane retry indicator', () => {
     const row = host.querySelector('.sending-placeholder--retry .working-indicator');
     const reasonEl = host.querySelector<HTMLElement>('.sending-retry-reason')!;
     expect(row?.querySelector('.wi-face')).not.toBeNull();
-    expect(row?.querySelector('.wi-label')?.textContent).toBe('正在重试（2/10） · 8s');
+    expect(row?.querySelector('.wi-label')?.textContent).toBe('正在重试（2/10） · 8 秒');
     expect(reasonEl.parentElement).toBe(row);
     expect(reasonEl.textContent).toBe(`429 · ${longMessage}`);
 
     Object.defineProperty(reasonEl, 'clientWidth', { value: 92, configurable: true });
     Object.defineProperty(reasonEl, 'scrollWidth', { value: 680, configurable: true });
     expect(reasonEl.scrollWidth).toBeGreaterThan(reasonEl.clientWidth);
-    expect(await hoverRetry()).toBe(`rate_limit · HTTP 429\n${longMessage}\n第 2/10 次尝试 · 8s 后重试`);
+    expect(await hoverRetry()).toBe(`rate_limit · HTTP 429\n${longMessage}\n第 2/10 次尝试 · 8 秒后重试`);
   });
 
   it('shows the immediate retry state when delayMs is zero', async () => {
@@ -260,15 +260,15 @@ describe('ChatPane retry indicator', () => {
     };
     mount(retry);
     await nextTick();
-    expect(renderedRetry().label).toBe('正在重试（2/10） · 8s');
+    expect(renderedRetry().label).toBe('正在重试（2/10） · 8 秒');
 
     await vi.advanceTimersByTimeAsync(2000);
     await nextTick();
-    expect(renderedRetry().label).toBe('正在重试（2/10） · 6s');
+    expect(renderedRetry().label).toBe('正在重试（2/10） · 6 秒');
 
     if (mountedProps) mountedProps.turnRetry = { ...retry };
     await nextTick();
-    expect(renderedRetry().label).toBe('正在重试（2/10） · 6s');
+    expect(renderedRetry().label).toBe('正在重试（2/10） · 6 秒');
 
     await vi.advanceTimersByTimeAsync(6000);
     await nextTick();
@@ -280,7 +280,7 @@ describe('ChatPane retry indicator', () => {
 
     if (mountedProps) mountedProps.turnRetry = { ...retry, nextAttempt: 3, delayMs: 4000 };
     await nextTick();
-    expect(renderedRetry().label).toBe('正在重试（3/10） · 4s');
+    expect(renderedRetry().label).toBe('正在重试（3/10） · 4 秒');
   });
 
   it('keeps the live-region status stable while the visual countdown ticks', async () => {
@@ -304,10 +304,10 @@ describe('ChatPane retry indicator', () => {
       await vi.advanceTimersByTimeAsync(1000);
       await nextTick();
       const ticking = label.querySelector<HTMLElement>('span[aria-hidden="true"]');
-      expect(ticking?.textContent).toBe(` · ${7 - step}s`);
+      expect(ticking?.textContent).toBe(` · ${7 - step} 秒`);
       const accessible = `${label.childNodes[0]?.textContent}${liveRegion.querySelector('.sending-retry-reason')?.textContent ?? ''}`;
       expect(accessible).toBe(initialAccessible);
-      expect(renderedRetry().label).toBe(`正在重试（2/10） · ${7 - step}s`);
+      expect(renderedRetry().label).toBe(`正在重试（2/10） · ${7 - step} 秒`);
     }
   });
 
@@ -379,7 +379,7 @@ describe('cleanRetryErrorMessage', () => {
     const t = (key: string, params?: Record<string, unknown>) =>
       key === 'conversation.retrySending'
         ? 'Sending…'
-        : `Attempt ${String(params?.n)}/${String(params?.max)} · retrying in ${String(params?.secs)}s`;
+        : `Attempt ${String(params?.n)}/${String(params?.max)} · retrying in ${String(params?.duration)}`;
     expect(retryTooltipText({ nextAttempt: 1, maxAttempts: 10 }, t)).toBe('error\nSending…');
     expect(retryTooltipText({ nextAttempt: 1, maxAttempts: 10, delayMs: 500 }, t)).toBe(
       'error\nAttempt 1/10 · retrying in 1s',

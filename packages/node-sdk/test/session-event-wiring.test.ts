@@ -428,20 +428,42 @@ describe('SessionEventWiring status snapshot fold', () => {
     };
     try {
       emitCore({
-        type: 'turn.started',
+        type: 'turn.started', promptId: 'blocked-prompt', promptIds: ['blocked-prompt'],
         turnId: 5,
         trigger: 'normal',
+        origin: { kind: 'user' },
         outcome: undefined,
       });
       emitCore({
+        type: 'turn.ended', promptIds: ['blocked-prompt'],
+        turnId: 5,
+        outcome: { type: 'blocked', at: 'turn.starting', cause: { reason: 'blocked', message: 'Policy gate' } },
+        continuation: 'none',
+      }, {
+        agentId: 'agent-1',
+        turnId: 5,
+        reason: 'blocked',
+        error: { code: 'prompt.blocked', message: 'Policy gate', name: 'Error2', retryable: false },
+        durationMs: 0,
+        interruptReason: 'blocked',
+        continuation: 'none',
+        promptIds: ['blocked-prompt'],
+      });
+      expect(events.map((event) => event.type)).toEqual(['turn.started', 'turn.ended']);
+      expect(events[0]).toMatchObject({ type: 'turn.started', turnId: 5, promptId: 'blocked-prompt', origin: { kind: 'user' } });
+      expect(events[0]).not.toHaveProperty('prompt');
+      expect(events[1]).toMatchObject({
         type: 'turn.ended',
         turnId: 5,
-        outcome: { type: 'blocked', at: 'turn.starting', cause: { reason: 'blocked' } },
+        reason: 'blocked',
+        error: { code: 'prompt.blocked', message: 'Policy gate' },
+        continuation: 'none',
+        promptIds: ['blocked-prompt'],
       });
-      expect(events).toEqual([]);
+      events.length = 0;
 
       emitCore({
-        type: 'turn.started',
+        type: 'turn.started', promptIds: [],
         turnId: 1,
         trigger: 'normal',
         message: {
@@ -498,7 +520,7 @@ describe('SessionEventWiring status snapshot fold', () => {
       }, undefined, 106);
       emitCore({ type: 'llm.requested', turnId: 1, step: 1 }, undefined, 107);
       emitCore({
-        type: 'turn.ended',
+        type: 'turn.ended', promptIds: [],
         turnId: 1,
         outcome: { type: 'done' },
         continuation: 'none',
@@ -630,7 +652,7 @@ describe('SessionEventWiring status snapshot fold', () => {
         type: 'core.loop.event',
         agentId: 'agent-1',
         time: 202,
-        event: { type: 'turn.ended', turnId: 7, outcome: { type: 'done' } },
+        event: { type: 'turn.ended', promptIds: [], turnId: 7, outcome: { type: 'done' } },
         committed: { agentId: 'agent-1', turnId: 7, reason: 'completed', durationMs: 10 },
       });
     } finally {
