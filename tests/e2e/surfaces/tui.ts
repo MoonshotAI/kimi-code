@@ -403,6 +403,12 @@ const PLAN_ALREADY = 'Plan mode is already ';
 const PLAN_NOTICES = ['Plan mode: ', PLAN_ALREADY, 'Error: Failed to set plan mode'] as const;
 const BTW_COMMAND = '/btw';
 const BTW_TITLE = '╭ BTW ─ ';
+const BTW_DOM_TITLE = '✦ BTW';
+const BTW_DOM_QUESTION = '┃ ❯ ';
+const BTW_DOM_PROMPT = '│ ✦';
+const BTW_DOM_ANSWERING = 'Answering…';
+const BTW_DOM_COMPOSER_TOP = /^╭.*─+╮$/;
+const BTW_DOM_NARROW_TABS = /^● Main\b.*✦ BTW\b/;
 const BTW_BORDER = '│';
 const BTW_QUESTION = 'Q: ';
 const BTW_WAITING = 'Waiting for answer…';
@@ -609,10 +615,117 @@ function paste(text: string): string {
   return `\x1b[200~${text}\x1b[201~`;
 }
 
+function charCells(ch: string): number {
+  TWO_CELL_BMP_CHARACTERS.lastIndex = 0;
+  if (TWO_CELL_BMP_CHARACTERS.test(ch)) return 2;
+  const cp = ch.codePointAt(0) ?? 0;
+  return cp >= 0x1f000 ? 2 : 1;
+}
+
+function sliceRowColumns(row: string, startCol: number, endCol = Number.POSITIVE_INFINITY): string {
+  let col = 0;
+  let out = '';
+  for (const ch of row) {
+    const width = charCells(ch);
+    if (col >= endCol) break;
+    if (col + width > startCol && col + width <= endCol) {
+      out += ch;
+    } else if (col < startCol && col + width > startCol) {
+      out += ' ';
+    }
+    col += width;
+  }
+  return out;
+}
+
+function findDomBtwSplitColumn(viewport: readonly string[]): number | undefined {
+  const row0 = viewport[0] ?? '';
+  const row1 = viewport[1] ?? '';
+  let col = 0;
+  for (const ch of row0) {
+    const width = charCells(ch);
+    if (
+      ch === '│' &&
+      col >= 30 &&
+      sliceRowColumns(row0, col + 1).trimStart().startsWith(BTW_DOM_TITLE) &&
+      sliceRowColumns(row1, col, col + 1) === '│' &&
+      APPROVAL_RULE.test(sliceRowColumns(row1, col + 1).trim())
+    ) {
+      return col;
+    }
+    col += width;
+  }
+  return undefined;
+}
+
+function hasDomNarrowTabBar(viewport: readonly string[]): boolean {
+  return (
+    BTW_DOM_NARROW_TABS.test((viewport[0] ?? '').trim()) &&
+    APPROVAL_RULE.test((viewport[1] ?? '').trim())
+  );
+}
+
+function mainViewportRows(viewport: readonly string[]): readonly string[] {
+  const splitCol = findDomBtwSplitColumn(viewport);
+  if (splitCol !== undefined) {
+    return viewport.map((row) => withoutScrollbar(sliceRowColumns(row, 0, splitCol).trimEnd(), splitCol));
+  }
+  return hasDomNarrowTabBar(viewport) ? viewport.slice(2) : viewport;
+}
+
+function normalizeDomBtwBody(rows: readonly string[]): readonly string[] {
+  return rows.map((row) => {
+    const trimmed = row.trim();
+    return trimmed.startsWith(BTW_DOM_QUESTION)
+      ? `${BTW_QUESTION}${trimmed.slice(BTW_DOM_QUESTION.length)}`
+      : trimmed;
+  });
+}
+
+function domSidePanel(
+  viewport: readonly string[],
+): { readonly body: readonly string[]; readonly streaming: boolean } | undefined {
+  const splitCol = findDomBtwSplitColumn(viewport);
+  if (splitCol !== undefined) {
+    const rightRows = viewport.map((row) => sliceRowColumns(row, splitCol + 1).trimEnd());
+    const header = rightRows[0]?.trim() ?? '';
+    const streaming = header.includes(BTW_DOM_ANSWERING);
+    const composerTop = rightRows.findLastIndex(
+      (row, index) =>
+        index >= 2 &&
+        BTW_DOM_COMPOSER_TOP.test(row.trim()) &&
+        rightRows[index + 1]?.trim().startsWith(BTW_DOM_PROMPT) === true,
+    );
+    const body = normalizeDomBtwBody(
+      rightRows.slice(2, composerTop >= 2 ? composerTop : undefined),
+    );
+    return { body, streaming };
+  }
+  if (hasDomNarrowTabBar(viewport)) {
+    const streaming = (viewport[0] ?? '').includes(BTW_DOM_ANSWERING);
+    const composerTop = viewport.findLastIndex(
+      (row, index) =>
+        index >= 2 &&
+        BTW_DOM_COMPOSER_TOP.test(row.trim()) &&
+        viewport[index + 1]?.trim().startsWith(BTW_DOM_PROMPT) === true,
+    );
+    if (composerTop < 2) return { body: [], streaming };
+    return { body: normalizeDomBtwBody(viewport.slice(2, composerTop)), streaming };
+  }
+  return undefined;
+}
+
 export function screenOf(rows: readonly string[], viewport: readonly string[]): Screen {
-  const lines = rows.map((row) => row.trim());
+  const splitCol = rows.length === viewport.length ? findDomBtwSplitColumn(viewport) : undefined;
+  const mainRows =
+    splitCol !== undefined
+      ? rows.map((row) => withoutScrollbar(sliceRowColumns(row, 0, splitCol).trimEnd(), splitCol))
+      : rows.length === viewport.length && hasDomNarrowTabBar(viewport)
+        ? rows.slice(2)
+        : rows;
+  const lines = mainRows.map((row) => row.trim());
   const startedSession = lines.findLast((line) => line.startsWith(NEW_SESSION_NOTICE));
-  const frame = { text: rows.join('\n'), height: rows.length, viewport, startedSession };
+  const frame = { text: mainRows.join('\n'), height: mainRows.length, viewport, startedSession };
   if (
     modalDialogRows(
       viewport,
@@ -622,7 +735,7 @@ export function screenOf(rows: readonly string[], viewport: readonly string[]): 
         line.startsWith(SUBAGENT_POOL_PICKER),
     ) !== undefined
   ) {
-    return { ...frame, input: 'none', transcript: rows, status: [], panel: [] };
+    return { ...frame, input: 'none', transcript: mainRows, status: [], panel: [] };
   }
   const editor = lines.findLastIndex((line, index) => EDITOR_TOP.test(line) && lines[index + 1]?.startsWith(EDITOR_PROMPT) === true);
   const hint = lines.findLastIndex((line) => line.includes(APPROVAL_HINT));
@@ -630,17 +743,17 @@ export function screenOf(rows: readonly string[], viewport: readonly string[]): 
   const question = lines.findLastIndex((line, index) => APPROVAL_RULE.test(line) && lines[index + 1] === QUESTION_TITLE);
   if (question > editor && question >= rule) {
     const end = lines.findIndex((line, index) => index > question + 1 && APPROVAL_RULE.test(line));
-    return { ...frame, input: 'question', transcript: rows.slice(0, question), status: [], panel: rows.slice(question + 2, end < 0 ? undefined : end) };
+    return { ...frame, input: 'question', transcript: mainRows.slice(0, question), status: [], panel: mainRows.slice(question + 2, end < 0 ? undefined : end) };
   }
   if (hint > editor) {
-    return { ...frame, input: 'approval', transcript: rows.slice(0, rule < 0 ? hint : rule), status: [], panel: rule < 0 ? [] : rows.slice(rule + 1, hint) };
+    return { ...frame, input: 'approval', transcript: mainRows.slice(0, rule < 0 ? hint : rule), status: [], panel: rule < 0 ? [] : mainRows.slice(rule + 1, hint) };
   }
-  if (editor < 0) return { ...frame, input: 'none', transcript: rows, status: [], panel: [] };
+  if (editor < 0) return { ...frame, input: 'none', transcript: mainRows, status: [], panel: [] };
   const gap = lines.findLastIndex((line, index) => index < editor && line === '');
-  const belowGap = rows.slice(gap + 1, editor);
+  const belowGap = mainRows.slice(gap + 1, editor);
   const transcriptReachesEditor = belowGap.some((row) => startsEntry(row) || row.trim().startsWith(SESSION_RESUMED)) && !belowGap.some((row) => ACTIVITY.test(row.trim()));
   const statusStart = transcriptReachesEditor ? editor : gap + 1;
-  return { ...frame, input: 'editor', transcript: rows.slice(0, statusStart), status: lines.slice(statusStart, editor), panel: [] };
+  return { ...frame, input: 'editor', transcript: mainRows.slice(0, statusStart), status: lines.slice(statusStart, editor), panel: [] };
 }
 
 function inUsePrompt(screen: Screen): { readonly title: string; readonly said: string; readonly onRetry: boolean } | undefined {
@@ -653,7 +766,7 @@ function inUsePrompt(screen: Screen): { readonly title: string; readonly said: s
 }
 
 function composerText(screen: Screen): string | undefined {
-  const lines = screen.viewport.map((row) => row.trim());
+  const lines = mainViewportRows(screen.viewport).map((row) => row.trim());
   const top = lines.findLastIndex((line, index) => EDITOR_TOP.test(line) && lines[index + 1]?.startsWith(EDITOR_PROMPT) === true);
   const bottom = lines.findIndex((line, index) => index > top && EDITOR_BOTTOM.test(line));
   if (top < 0 || bottom < 0) return undefined;
@@ -677,7 +790,7 @@ interface MentionChoice {
 }
 
 export function mentionChoices(screen: Screen, floating: boolean): readonly MentionChoice[] | undefined {
-  const lines = screen.viewport.map((row) => row.trim());
+  const lines = mainViewportRows(screen.viewport).map((row) => row.trim());
   const top = lines.findLastIndex((line, index) => EDITOR_TOP.test(line) && lines[index + 1]?.startsWith(EDITOR_PROMPT) === true);
   const bottom = lines.findIndex((line, index) => index > top && EDITOR_BOTTOM.test(line));
   if (top < 0 || bottom < 0) return undefined;
@@ -1350,6 +1463,8 @@ function planNotices(screen: Screen): number {
 }
 
 function sidePanel(screen: Screen): readonly string[] | undefined {
+  const dom = domSidePanel(screen.viewport);
+  if (dom !== undefined) return dom.streaming ? [BTW_WAITING] : dom.body;
   const rows = screen.viewport.map((row) => row.trim());
   const top = rows.findLastIndex((row) => row.startsWith(BTW_TITLE));
   if (top < 0) return undefined;
@@ -1388,7 +1503,7 @@ function showsActivity(screen: Screen): boolean {
 }
 
 function backgroundWork(screen: Screen): string | undefined {
-  const lines = screen.viewport.map((row) => row.trim());
+  const lines = mainViewportRows(screen.viewport).map((row) => row.trim());
   const bottom = lines.findLastIndex((line) => EDITOR_BOTTOM.test(line));
   if (bottom < 0) return undefined;
   const badges = lines.slice(bottom + 1).flatMap((line) => line.match(BACKGROUND_WORK) ?? []);
@@ -4067,6 +4182,12 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
   }
 
   private async closeSidePanel(): Promise<void> {
+    if (domSidePanel((await this.read()).viewport)?.streaming === true) {
+      this.write(KEYS.escape);
+      await this.wait('the side panel stream to stop', (current) =>
+        domSidePanel(current.viewport)?.streaming !== true ? true : undefined,
+      );
+    }
     this.write(KEYS.escape);
     await this.wait('the side panel to close and the input box to come back', (current) =>
       sidePanel(current) === undefined && current.input === 'editor' ? true : undefined,
