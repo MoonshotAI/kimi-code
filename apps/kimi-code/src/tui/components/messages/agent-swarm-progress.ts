@@ -1,4 +1,14 @@
 import { truncateToWidth, visibleWidth, type Component } from '@moonshot-ai/pi-tui';
+import {
+  Box,
+  DOM_ELEMENT,
+  ScrollView,
+  spansFromAnsi,
+  TextBlock,
+  type DomComponent,
+  type Element,
+  type Span,
+} from '@moonshot-ai/pi-tui/dom';
 import chalk from 'chalk';
 
 import {
@@ -14,6 +24,7 @@ import { FAILURE_MARK, SUCCESS_MARK } from '#/tui/constant/symbols';
 import { currentTheme } from '#/tui/theme';
 import type { ColorPalette } from '#/tui/theme/colors';
 import { gradientText } from '#/tui/theme/gradient-text';
+import type { HasLayoutWidth } from '#/tui/utils/component-capabilities';
 import { isRenderCacheEnabled } from '#/tui/utils/render-cache';
 
 const TEXT_CELL_PREFERRED_WIDTH = 30;
@@ -174,6 +185,16 @@ interface AgentSwarmRenderCache {
   readonly lines: string[];
 }
 
+interface AgentSwarmDomState {
+  readonly root: Box;
+  readonly rows: TextBlock[];
+  readonly lastRowLines: (string | undefined)[];
+  lastWidth: number;
+  lastVersion: number;
+  lastPalette: ColorPalette | undefined;
+  lastGridHeight: number | undefined;
+}
+
 export interface AgentSwarmGridLayoutInput {
   readonly width: number;
   readonly height: number;
@@ -206,7 +227,7 @@ const PHASE_LABELS: Record<AgentSwarmPhase, string> = {
   cancelled: ABORTED_LABEL,
 };
 
-export class AgentSwarmProgressComponent implements Component {
+export class AgentSwarmProgressComponent implements Component, DomComponent, HasLayoutWidth {
   private members: AgentSwarmMember[];
   private readonly membersByAgentId = new Map<string, AgentSwarmMember>();
   private readonly progressEstimator = new AgentSwarmProgressEstimator();
@@ -226,6 +247,9 @@ export class AgentSwarmProgressComponent implements Component {
   private renderVersion = 0;
   private projectionVersion = 0;
   private renderCache: AgentSwarmRenderCache | undefined;
+  private dom: AgentSwarmDomState | undefined;
+  private layoutWidth = 80;
+  private hasExplicitLayoutWidth = false;
 
   constructor(options: AgentSwarmProgressOptions) {
     this.description = options.description;
@@ -247,16 +271,64 @@ export class AgentSwarmProgressComponent implements Component {
   invalidate(): void {
     this.renderCache = undefined;
     for (const member of this.members) delete member.cellCache;
+    if (this.dom !== undefined) {
+      this.dom.lastRowLines.length = 0;
+      this.syncDom();
+    }
+  }
+
+  setLayoutWidth(width: number): void {
+    const next = Math.max(1, width);
+    this.hasExplicitLayoutWidth = true;
+    const gridHeight = this.resolveDomGridHeight();
+    if (
+      next === this.layoutWidth &&
+      (this.dom === undefined || this.isDomCurrent(this.dom, next, gridHeight))
+    ) {
+      return;
+    }
+    this.layoutWidth = next;
+    if (this.dom !== undefined) {
+      this.syncDom(next);
+    }
+  }
+
+  [DOM_ELEMENT](): Box {
+    if (this.dom === undefined) {
+      const root = new Box();
+      root.style.flexDirection = 'column';
+      this.dom = {
+        root,
+        rows: [],
+        lastRowLines: [],
+        lastWidth: 0,
+        lastVersion: -1,
+        lastPalette: undefined,
+        lastGridHeight: undefined,
+      };
+      this.syncDom(this.layoutWidth);
+      this.startAnimationIfNeeded();
+    }
+    return this.dom.root;
   }
 
   private markDirty(): void {
     this.renderVersion += 1;
+    if (this.dom !== undefined) {
+      this.syncDom();
+    }
+    if (this.timer !== undefined && !this.needsAnimationTimer()) {
+      this.dispose();
+    }
   }
 
   setActivitySpinnerText(provider: (() => string) | undefined): void {
     if (!this.toolCallActive) return;
     this.activitySpinnerText = provider;
     this.markDirty();
+    if (this.dom !== undefined) {
+      this.startAnimationIfNeeded();
+    }
   }
 
   setModelDisplay(modelDisplay: string): void {
@@ -515,50 +587,136 @@ export class AgentSwarmProgressComponent implements Component {
       return cache.lines;
     }
 
-    let lines: string[];
-    if (this.members.length === 0) {
-      lines = this.indentLines(
-        [
-          '',
-          this.renderHeader(innerWidth, undefined),
-          '',
-          this.renderStatusLine(innerWidth),
-          '',
-        ],
-        outerWidth,
-      );
-    } else {
-      const nowMs = Date.now();
-      const snapshots = this.members.map((member): AgentSwarmSnapshot => ({
-        phase: member.phase,
-        ticks: member.ticks,
-        latestModelText: member.latestModelText,
-        phaseElapsedMs: terminalPhaseElapsedMs(member, nowMs),
-      }));
-      const summary = summarizeSnapshots(snapshots);
-      lines = this.indentLines(
-        [
-          '',
-          this.renderHeader(innerWidth, summary),
-          '',
-          ...this.renderGrid(
-            innerWidth,
-            gridHeight,
-            snapshots,
-            nowMs,
-          ),
-          '',
-          this.renderStatusLine(innerWidth),
-          '',
-        ],
-        outerWidth,
-      );
+    const lines = this.indentLines(this.buildContentLines(innerWidth, gridHeight), outerWidth);
+    if (this.members.length > 0) {
       this.startAnimationIfNeeded();
     }
     if (isRenderCacheEnabled() && !this.hasTimeDependentRender()) {
       this.renderCache = { outerWidth, version: this.renderVersion, palette, gridHeight, lines };
     }
     return lines;
+  }
+
+  private buildContentLines(innerWidth: number, gridHeight: number | undefined): string[] {
+    if (this.members.length === 0) {
+      return [
+        '',
+        this.renderHeader(innerWidth, undefined),
+        '',
+        this.renderStatusLine(innerWidth),
+        '',
+      ];
+    }
+    const nowMs = Date.now();
+    const snapshots = this.members.map((member): AgentSwarmSnapshot => ({
+      phase: member.phase,
+      ticks: member.ticks,
+      latestModelText: member.latestModelText,
+      phaseElapsedMs: terminalPhaseElapsedMs(member, nowMs),
+    }));
+    const summary = summarizeSnapshots(snapshots);
+    return [
+      '',
+      this.renderHeader(innerWidth, summary),
+      '',
+      ...this.renderGrid(innerWidth, gridHeight, snapshots, nowMs),
+      '',
+      this.renderStatusLine(innerWidth),
+      '',
+    ];
+  }
+
+  private effectiveDomWidth(): number {
+    if (this.hasExplicitLayoutWidth) return this.layoutWidth;
+    const rectWidth = this.dom?.root.getBoundingClientRect().width ?? 0;
+    return rectWidth > 0 ? rectWidth : this.layoutWidth;
+  }
+
+  private resolveDomGridHeight(): number | undefined {
+    if (this.members.length === 0 || this.availableGridHeight === undefined) return undefined;
+    const explicit = this.availableGridHeight();
+    const scrollBudget = ancestorScrollGridHeight(this.dom?.root);
+    if (explicit !== undefined && scrollBudget !== undefined) {
+      return Math.min(explicit, scrollBudget);
+    }
+    return explicit ?? scrollBudget;
+  }
+
+  private isDomCurrent(
+    dom: AgentSwarmDomState,
+    width: number,
+    gridHeight: number | undefined,
+  ): boolean {
+    return (
+      dom.lastWidth === width &&
+      dom.lastVersion === this.renderVersion &&
+      dom.lastPalette === currentTheme.palette &&
+      dom.lastGridHeight === gridHeight &&
+      dom.lastRowLines.length > 0
+    );
+  }
+
+  private syncDom(width = this.effectiveDomWidth()): void {
+    const dom = this.dom;
+    if (dom === undefined) return;
+    const outerWidth = Math.max(1, width);
+    const leftIndentWidth = visibleWidth(AGENT_SWARM_LEFT_INDENT);
+    const contentWidth = Math.max(0, outerWidth - leftIndentWidth - AGENT_SWARM_RIGHT_GAP);
+    const innerWidth = Math.max(1, contentWidth);
+    const palette = currentTheme.palette;
+    const gridHeight = this.resolveDomGridHeight();
+    if (!this.hasTimeDependentRender() && this.isDomCurrent(dom, outerWidth, gridHeight)) {
+      return;
+    }
+
+    const padLeft = contentWidth > 0 ? leftIndentWidth : 0;
+    const padRight = contentWidth > 0 ? AGENT_SWARM_RIGHT_GAP : 0;
+    if (dom.root.style.paddingLeft !== padLeft) dom.root.style.paddingLeft = padLeft;
+    if (dom.root.style.paddingRight !== padRight) dom.root.style.paddingRight = padRight;
+
+    const rawLines = this.buildContentLines(innerWidth, gridHeight);
+    for (let index = 0; index < rawLines.length; index += 1) {
+      const rawLine = rawLines[index] ?? '';
+      const fitted = contentWidth > 0 && rawLine.length > 0
+        ? truncateToWidth(rawLine, contentWidth)
+        : '';
+      let rowBlock = dom.rows[index];
+      if (rowBlock === undefined) {
+        rowBlock = new TextBlock();
+        rowBlock.style.textWrap = 'nowrap';
+        dom.rows.push(rowBlock);
+        dom.root.append(rowBlock);
+      }
+      if (rowBlock.hidden) {
+        rowBlock.hidden = false;
+      }
+      if (dom.lastRowLines[index] === fitted) continue;
+      dom.lastRowLines[index] = fitted;
+      const nodes = fitted.length > 0 ? trimTrailingPlainSpaces(spansFromAnsi(fitted)) : [];
+      if (nodes.length === 0) {
+        if (rowBlock.style.height !== 1) rowBlock.style.height = 1;
+        if (rowBlock.style.userSelect !== 'none') rowBlock.style.userSelect = 'none';
+        rowBlock.replaceChildren();
+      } else {
+        if (rowBlock.style.height !== undefined) rowBlock.style.height = undefined;
+        if (rowBlock.style.userSelect !== undefined) rowBlock.style.userSelect = undefined;
+        rowBlock.replaceChildren(...nodes);
+      }
+    }
+
+    for (let index = rawLines.length; index < dom.rows.length; index += 1) {
+      const rowBlock = dom.rows[index];
+      if (rowBlock !== undefined && !rowBlock.hidden) {
+        rowBlock.hidden = true;
+        rowBlock.replaceChildren();
+        dom.lastRowLines[index] = undefined;
+      }
+    }
+
+    dom.lastWidth = outerWidth;
+    dom.lastVersion = this.renderVersion;
+    dom.lastPalette = palette;
+    dom.lastGridHeight = gridHeight;
   }
 
   private hasTimeDependentRender(): boolean {
@@ -844,16 +1002,36 @@ export class AgentSwarmProgressComponent implements Component {
   }
 
   private startAnimationIfNeeded(): void {
-    if (this.requestRender === undefined || this.timer !== undefined) return;
-    if (!this.hasAnimatedMembers()) return;
-    const requestRender = this.requestRender;
+    if (this.timer !== undefined || !this.needsAnimationTimer()) return;
     this.timer = setInterval(() => {
-      requestRender();
-      if (!this.hasAnimatedMembers()) this.dispose();
+      const hadAnimatedMembers = this.hasAnimatedMembers();
+      if (this.dom !== undefined) {
+        this.syncDom();
+      }
+      if (hadAnimatedMembers) {
+        this.requestRender?.();
+      }
+      if (!this.needsAnimationTimer()) {
+        this.dispose();
+      }
     }, FRAME_INTERVAL_MS);
     if (typeof this.timer === 'object' && 'unref' in this.timer) {
       this.timer.unref();
     }
+  }
+
+  private needsAnimationTimer(): boolean {
+    if (this.hasAnimatedMembers()) {
+      return this.requestRender !== undefined || this.dom !== undefined;
+    }
+    return this.hasDomSpinnerAnimation();
+  }
+
+  private hasDomSpinnerAnimation(): boolean {
+    if (this.dom === undefined || !this.toolCallActive || this.activitySpinnerText === undefined) {
+      return false;
+    }
+    return this.members.length === 0 || this.members.some((member) => !isTerminalPhase(member.phase));
   }
 
   private hasAnimatedMembers(): boolean {
@@ -1993,4 +2171,30 @@ function accumulatedBrailleBar(
   }
   flush();
   return out;
+}
+
+function ancestorScrollGridHeight(element: Element | undefined): number | undefined {
+  for (let parent = element?.parent ?? null; parent !== null; parent = parent.parent) {
+    if (parent instanceof ScrollView && parent.clientHeight > 0) {
+      return agentSwarmGridHeightForTerminalRows(parent.clientHeight);
+    }
+  }
+  return undefined;
+}
+
+function trimTrailingPlainSpaces(nodes: (Span | string)[]): (Span | string)[] {
+  while (nodes.length > 0) {
+    const last = nodes[nodes.length - 1];
+    if (typeof last !== 'string') break;
+    const trimmed = last.replace(/ +$/, '');
+    if (trimmed.length === 0) {
+      nodes.pop();
+      continue;
+    }
+    if (trimmed !== last) {
+      nodes[nodes.length - 1] = trimmed;
+    }
+    break;
+  }
+  return nodes;
 }
