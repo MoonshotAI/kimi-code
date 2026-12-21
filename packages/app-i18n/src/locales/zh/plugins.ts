@@ -103,6 +103,7 @@ export default {
   errorCategorySource: '地址无效或无法识别',
   errorCategoryUnknown: '安装失败',
   skills: {
+    emptyCustom: '没有自定义技能',
     fromPlugins: '来自插件',
     builtin: '内置',
     fromPlugin: '来自 {name}',

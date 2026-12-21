@@ -103,6 +103,7 @@ export default {
   errorCategorySource: 'Invalid or unrecognized source',
   errorCategoryUnknown: 'Installation failed',
   skills: {
+    emptyCustom: 'No custom skills yet',
     fromPlugins: 'From plugins',
     builtin: 'Built-in',
     fromPlugin: 'From {name}',

@@ -565,7 +565,7 @@ describe('PluginsView skills tab', () => {
 
     expect(apiMock.deleteSkillEntry).toHaveBeenCalledWith('/Users/me/.kimi-code/skills/global-notes/SKILL.md');
     expect(host.querySelector('.skill-details')).toBeNull();
-    expect(group('custom')).toBeNull();
+    expect(group('custom')?.querySelector('.ext-inline-empty__title')?.textContent).toBe('没有自定义技能');
   });
 
   it('opens the owning plugin from a plugin skill details menu and hides the menu for builtin skills', async () => {
@@ -642,7 +642,7 @@ describe('PluginsView skills tab', () => {
     await settle();
 
     expect(apiMock.deleteSkillEntry).toHaveBeenCalledWith('/Users/me/.kimi-code/skills/global-notes/SKILL.md');
-    expect(group('custom')).toBeNull();
+    expect(group('custom')?.querySelector('.ext-inline-empty__title')?.textContent).toBe('没有自定义技能');
     expect(fakes.toast).toHaveBeenCalledWith(expect.objectContaining({ title: '已删除技能 global-notes' }));
     expect(fakes.track).toHaveBeenCalledWith('plugin_manage_item_action', {
       object_type: 'skill',

@@ -15,6 +15,7 @@ export interface SkillsPanelSection {
   key: string;
   title: string;
   rows: readonly AppSkillEntry[];
+  showEmpty?: boolean;
 }
 
 export interface SkillsPanelMenuItem {
@@ -45,7 +46,12 @@ export function useSkillsPanel(options: {
     const groups = options.groups();
     const filterBy = (entry: AppSkillEntry) => matchesItemQuery(query, [entry.name, entry.description, entry.plugin?.name]);
     return [
-      { key: 'custom', title: options.customTitle() ?? t('settings.plugins.custom'), rows: groups.custom.filter(filterBy) },
+      {
+        key: 'custom',
+        title: options.customTitle() ?? t('settings.plugins.custom'),
+        rows: groups.custom.filter(filterBy),
+        showEmpty: options.customTitle() === undefined,
+      },
       { key: 'managed', title: t('settings.plugins.managed'), rows: groups.managed.filter(filterBy) },
       { key: 'plugin', title: t('plugins.skills.fromPlugins'), rows: groups.plugin.filter(filterBy) },
       { key: 'builtin', title: t('plugins.skills.builtin'), rows: groups.builtin.filter(filterBy) },

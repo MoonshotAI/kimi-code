@@ -77,6 +77,7 @@ const {
     <SectionList
       :sections="sections"
       :row-key="skillEntryKey"
+      :empty-custom-text="t('plugins.skills.emptyCustom')"
       :searching="searching"
       :search-query="search.trim()"
       :search-title="t('plugins.searchEmptySkillsTitle')"
