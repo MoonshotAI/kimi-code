@@ -125,6 +125,11 @@ function parseBranchHeader(rest: string): {
   return { branch, ahead, behind, upstream, detached: false };
 }
 
+export function parseHeadBranch(head: string): string {
+  const match = /^ref:[\t ]*refs\/heads\/(.+?)[\t ]*$/.exec(head.split(/\r?\n/, 1)[0] ?? '');
+  return match?.[1] ?? '';
+}
+
 function collapseXY(xy: string): FsGitStatus {
   if (xy === '??') return 'untracked';
   if (xy === '!!') return 'ignored';
