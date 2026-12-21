@@ -586,11 +586,9 @@ describe('window lifecycle telemetry', () => {
     win.webContents.emit('did-finish-load');
     expect(phases()).toEqual(['window_shown', 'renderer_loaded', 'renderer_ready']);
 
-    for (const call of mocks.trackDesktopEvent.mock.calls) {
-      if (call[0] === 'startup_timing') {
-        expect(call[1]).toEqual({ phase: expect.any(String), duration_ms: expect.any(Number), engine_process: 'inline' });
-      }
-    }
+    expect(mocks.trackDesktopEvent.mock.calls.filter((call) => call[0] === 'startup_timing').map((call) => call[1])).toEqual(
+      ['window_shown', 'renderer_loaded', 'renderer_ready'].map((phase) => ({ phase, duration_ms: expect.any(Number), engine_process: 'inline' })),
+    );
   });
 
   it('ignores transient data: pages when reporting renderer_loaded', async () => {
