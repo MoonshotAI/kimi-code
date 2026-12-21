@@ -709,6 +709,8 @@ describe('ChangesPanel', () => {
     await flush();
     el.querySelector<HTMLElement>('.ctree')!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
     await flush();
+    el.querySelector<HTMLElement>('.ctb-more')!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    await flush();
     expect(el.querySelector('.cp-tree-frame')).not.toBeNull();
     el.querySelector<HTMLElement>('.cfc')!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
     await flush();

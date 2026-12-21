@@ -1083,7 +1083,7 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
         .map((item) => item.textContent?.trim() ?? ''));
     if (covered.length > 0) throw new Error(`${verb} found display options covered by the file tree: ${JSON.stringify(covered)}.\n${await this.describe()}`);
     await this.closeChangesOptions(panel);
-    if ((await tree.count()) === 0) await openTree();
+    if ((await tree.count()) === 0) throw new Error(`${verb} opened and closed the display options, and the file tree closed with them.\n${await this.describe()}`);
     await tree.getByRole('textbox').press('Escape', { timeout: TIMEOUTS.wait });
     await treeGone('Esc');
     await openTree();

@@ -144,7 +144,7 @@ function onDocMousedownForTree(event: MouseEvent): void {
   const target = event.target as Element | null;
   if (!target) return;
   if (treeFrameRef.value?.$el instanceof Element && treeFrameRef.value.$el.contains(target)) return;
-  if (target.closest?.('.ctb-tree, .ctb-display-menu')) return;
+  if (target.closest?.('.ctb-tree, .ctb-more, .ctb-display-menu')) return;
   treeOverlayOpen.value = false;
 }
 
