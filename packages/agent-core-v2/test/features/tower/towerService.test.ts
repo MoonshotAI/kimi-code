@@ -5555,6 +5555,59 @@ describe('AgentTowerService', () => {
       }
     });
 
+    it('auto-exits an expired handover after grace even while the main agent is running without cancelling the turn', async () => {
+      const startedAt = baseTime - 2 * 3_600_000;
+      const { repo, store, tower, reconcileTick } = await setupHandover(2, startedAt);
+      const handover = (await store.load()).handover!;
+      const idleSnapshot = loop.snapshot();
+      const snapshotSpy = vi.spyOn(loop, 'snapshot').mockReturnValue({
+        ...idleSnapshot,
+        state: 'running',
+        hasPendingRequests: false,
+      });
+      const cancelSpy = vi.spyOn(loop, 'cancel');
+      try {
+        await tickAt(reconcileTick, handoverAutoStopAtMs(handover) + 1_000);
+        expect((await store.load()).handover).toBeUndefined();
+        expect(tower.handoverState?.()).toBeUndefined();
+        expect(mode).toBe('yolo');
+        expect(cancelSpy).not.toHaveBeenCalled();
+        expect(await readFile(join(repo, '.tower', 'HANDOVER-REPORT.md'), 'utf8')).toContain('时间预算与收官宽限耗尽');
+      } finally {
+        snapshotSpy.mockRestore();
+        cancelSpy.mockRestore();
+        await rm(repo, { recursive: true, force: true });
+      }
+    });
+
+    it('does not stop persisted handover on human input when tower is inactive or workspace belongs to another session', async () => {
+      const { repo, store, tower } = await setupHandover(2, baseTime);
+      const activeSpy = vi.spyOn(tower, 'isActive', 'get');
+      try {
+        mode = 'manual';
+        activeSpy.mockReturnValue(false);
+        await publishHandoverTurnStart(88, 'normal', { kind: 'user' });
+        await tower.prepareHandoverTurn?.();
+        expect((await store.load()).handover).toBeDefined();
+        expect(mode).toBe('manual');
+        expect(tower.takeHandoverExitNotice?.()).toBeUndefined();
+
+        activeSpy.mockReturnValue(true);
+        tower.syncHandoverState?.(undefined);
+        const current = await store.load();
+        const foreignState = { ...current, sessionId: 'session-other-owner' };
+        await writeFile(store.abs(STATE_FILE), JSON.stringify(foreignState, null, 2), 'utf8');
+        await publishHandoverTurnStart(89, 'normal', { kind: 'user' });
+        await tower.prepareHandoverTurn?.();
+        expect((await store.load()).handover).toBeDefined();
+        expect((await store.load()).sessionId).toBe('session-other-owner');
+        expect(mode).toBe('manual');
+      } finally {
+        activeSpy.mockRestore();
+        await rm(repo, { recursive: true, force: true });
+      }
+    });
+
     it('exits handover in prepareHandoverTurn on a human turn origin and exposes a one-time handoff notice', async () => {
       const { repo, store, tower } = await setupHandover(2, baseTime);
       try {
@@ -5739,6 +5792,7 @@ describe('TowerModeInjection', () => {
     const full = lastTowerReminder(context);
     expect(full).toContain('Handover mode is active');
     expect(full).toContain('Take over the live board first');
+    expect(full).toContain('first-principles supplement goals');
     expect(full).toContain('## External entropy: break the self-referential loop');
     expect(full).toContain('`WebSearch` only when it is in your available tools');
     expect(full).toContain('`FetchURL`');
@@ -5753,6 +5807,54 @@ describe('TowerModeInjection', () => {
     expect(sparse).toContain('Handover mode is still active');
     expect(sparse).toContain('Pull external entropy between bets');
     expect(sparse).toContain('Reference only, never a spec to copy');
+  });
+
+  it('injects the handover collection playbook once as a hidden injection for /tower handover', async () => {
+    ctx.appendUserMessage([{ type: 'text', text: '/tower handover 重点做联机体验' }]);
+    await injectDynamic(ctx);
+
+    const first = towerReminderMessages(context);
+    expect(first).toHaveLength(1);
+    expect(first[0]!.origin).toMatchObject({ kind: 'injection', variant: 'tower_mode' });
+    const text = lastTowerReminder(context);
+    expect(text).toContain('Q1 header');
+    expect(text).toContain('接着当前目标和在跑任务推进（默认）');
+    expect(text).toContain('NEVER generic unrelated feature ideas when tasks are already running');
+    expect(text).toContain('Domain first-principles yardsticks for the default vision supplements');
+    expect(text).toContain('do not string-concatenate');
+    expect(text).toContain('at the end of vision');
+    expect(text).toContain('lore dumps');
+    expect(text).toContain('next-turn board state');
+    expect(text).toContain('Tower mode is active');
+
+    appendAssistantTurn(ctx, context, 'assistant thinking');
+    await injectDynamic(ctx);
+    expect(towerReminderMessages(context)).toHaveLength(1);
+
+    ctx.appendUserMessage([{ type: 'text', text: '先等一下' }]);
+    await injectDynamic(ctx);
+    expect(lastTowerReminder(context)).not.toContain('Q1 header');
+  });
+
+  it('does not inject the handover collection playbook for non-command text or active handover', async () => {
+    ctx.appendUserMessage([{ type: 'text', text: '聊聊 handover 怎么做' }]);
+    await injectDynamic(ctx);
+    expect(lastTowerReminder(context)).toContain('Tower mode is active');
+    expect(lastTowerReminder(context)).not.toContain('Q1 header');
+
+    const now = Date.now();
+    tower.syncHandoverState?.({
+      vision: 'v',
+      boundaries: '',
+      directions: [],
+      startedAt: new Date(now).toISOString(),
+      deadlineAt: new Date(now + 3_600_000).toISOString(),
+      permissionModeBefore: 'yolo',
+    });
+    ctx.appendUserMessage([{ type: 'text', text: '/tower handover' }]);
+    await injectDynamic(ctx);
+    expect(lastTowerReminder(context)).toContain('Handover mode is active');
+    expect(lastTowerReminder(context)).not.toContain('Q1 header');
   });
 
   it('injects the exit reminder when tower mode turns off after being active', async () => {

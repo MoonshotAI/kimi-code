@@ -650,15 +650,15 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
   }
 
   async exit(reason: TowerExitReason = 'user'): Promise<void> {
-    if (this.agentCtx.agentId === 'main') {
-      this.handoverExitNotice = undefined;
-      await this.stopPersistedHandover(`tower mode exited (${reason})`).catch(() => undefined);
-    }
     if (!this.agentState.get(towerKey)) return;
+    if (this.agentCtx.agentId === 'main') this.handoverExitNotice = undefined;
     this.lastPublished = false;
     this.dropInboxWake();
     void this.dispatcher.dispatch(new TowerModeExit({ agentId: this.agentCtx.agentId }));
     this.telemetry.track2('tower_mode_exit', { reason });
+    if (this.agentCtx.agentId === 'main') {
+      await this.stopPersistedHandover(`tower mode exited (${reason})`).catch(() => undefined);
+    }
     await this.releaseTowerOwnership();
   }
 
@@ -946,6 +946,7 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
 
   private endHandoverForHumanInput(): Promise<void> {
     this.handoverHandledHumanTurnCount = this.humanTurnCount;
+    if (!this.isActive) return Promise.resolve();
     const active = this.handover;
     let permissionRestored = true;
     let permissionAfter = this.permissionMode.mode;
@@ -964,7 +965,10 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
       const runningCount = active === undefined ? undefined : this.activeAgentIds()?.size;
       this.handoverExitPersist = (async () => {
         const state = await store.load().catch(() => undefined);
-        if (state !== undefined && (state.handover !== undefined || state.handoverNeedsUserRestart === true)) {
+        const ownsWorkspace =
+          state !== undefined &&
+          (state.sessionId === undefined || state.sessionId === this.sessionCtx.sessionId);
+        if (ownsWorkspace && (state.handover !== undefined || state.handoverNeedsUserRestart === true)) {
           await store.stopHandover('human message received', { byUser: true });
         }
         if (active !== undefined) {
@@ -1019,7 +1023,11 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
   private async stopPersistedHandover(reason: string): Promise<void> {
     const store = newTowerStore(this.sessionCtx);
     const state = await store.load().catch(() => undefined);
-    if (state === undefined || (state.handover === undefined && state.handoverNeedsUserRestart !== true)) {
+    if (
+      state === undefined ||
+      (state.sessionId !== undefined && state.sessionId !== this.sessionCtx.sessionId) ||
+      (state.handover === undefined && state.handoverNeedsUserRestart !== true)
+    ) {
       this.syncHandoverState(undefined);
       return;
     }
@@ -1249,8 +1257,7 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
     if (
       this.reconcileScanning ||
       this.agentCtx.agentId !== 'main' ||
-      this.agentLifecycle === undefined ||
-      !this.mainIdle()
+      this.agentLifecycle === undefined
     ) {
       return;
     }
@@ -1258,11 +1265,10 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
     try {
       const store = newTowerStore(this.sessionCtx);
       const state = await store.load().catch(() => undefined);
-      if (state === undefined || !this.mainIdle()) {
-        this.reconcilePending.clear();
-        return;
-      }
-      if (state.sessionId !== undefined && state.sessionId !== this.sessionCtx.sessionId) {
+      const ownsState =
+        state !== undefined &&
+        (state.sessionId === undefined || state.sessionId === this.sessionCtx.sessionId);
+      if (!ownsState || state === undefined) {
         this.reconcilePending.clear();
         return;
       }
@@ -1270,6 +1276,10 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
       const activeHandover = this.handover;
       if (activeHandover !== undefined && Date.now() >= handoverAutoStopAtMs(activeHandover)) {
         await this.expireHandover(store, activeHandover);
+        return;
+      }
+      if (!this.mainIdle()) {
+        this.reconcilePending.clear();
         return;
       }
       const unreadIncomingIds = await store.incomingUnreadIds();

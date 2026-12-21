@@ -8,6 +8,7 @@ import { call, say } from '@moonshot-ai/testkit/model';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
+import { IAgentLoopService } from '#/agent/loop/loop';
 import { IFlagService } from '#/app/flag/flag';
 import { TowerStore } from '#/features/tower/protocol/index';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
@@ -234,6 +235,80 @@ describe('handover pure rules', () => {
 });
 
 describe('handover engine session flow', () => {
+  it('receives /tower handover as a short user message and delivers the collection playbook via hidden injection', async (context) => {
+    _setTowerFeatureAssembledForTests(true);
+    const repo = await mkdtemp(join(tmpdir(), 'tower-handover-collect-'));
+    try {
+      await execFileAsync('git', ['init', '-b', 'main'], { cwd: repo });
+      await execFileAsync('git', ['config', 'user.email', 'handover-test@example.com'], { cwd: repo });
+      await execFileAsync('git', ['config', 'user.name', 'Handover Test'], { cwd: repo });
+      await writeFile(join(repo, 'README.md'), '# fixture\n');
+      await execFileAsync('git', ['add', 'README.md'], { cwd: repo });
+      await execFileAsync('git', ['commit', '-m', 'initial'], { cwd: repo });
+
+      const fixtures = testkitAgentFixtures(
+        appService(IFlagService, stubFlag((id) => id === TOWER_FLAG_ID)),
+        { cwd: repo, initialConfig: { providers: {}, loopControl: { maxAttemptsPerStep: 1 } } },
+      );
+
+      await fixtures.model(context, async (fakeModel) => {
+        await fixtures.agent({ model: fakeModel }, async (agent) => {
+          agent.configure({
+            modelCapabilities: {
+              image_in: false,
+              video_in: false,
+              audio_in: false,
+              thinking: false,
+              tool_use: true,
+              dynamically_loaded_tools: true,
+              maxContextSize: 128_000,
+            },
+          });
+          await agent.restorePersisted();
+          await agent.rpc.setPermission({ mode: 'yolo' });
+          await agent.get(IAgentTowerService).enter();
+
+          const store = new TowerStore(repo);
+          await store.init(agent.get(ISessionContext).sessionId);
+          await store.plan([{ title: 'In-flight co-op lobby', scope: ['src/**'] }]);
+
+          fakeModel.script(say('先盘点当前在跑任务，再和你确认交接契约。'));
+          await agent.rpc.prompt({ input: [{ type: 'text', text: '/tower handover 优先联机' }] });
+          await agent.untilTurnEnd();
+
+          const history = agent.get(IAgentLoopService).history();
+          const userMessages = history.filter((message) => message.origin?.kind === 'user');
+          const lastUserText = userMessages
+            .at(-1)!
+            .content.map((part) => (part.type === 'text' ? part.text : ''))
+            .join('');
+          expect(lastUserText).toBe('/tower handover 优先联机');
+
+          const hiddenInjections = history.filter(
+            (message) => message.origin?.kind === 'injection' && message.origin.variant === 'tower_mode',
+          );
+          const injectionText = hiddenInjections
+            .flatMap((message) => message.content.map((part) => (part.type === 'text' ? part.text : '')))
+            .join('\n');
+          expect(injectionText).toContain('Q1 header');
+          expect(injectionText).toContain('接着当前目标和在跑任务推进（默认）');
+          expect(injectionText).toContain('NEVER generic unrelated feature ideas when tasks are already running');
+
+          const requests = fakeModel.requests('main');
+          const lastRequestText = requests
+            .at(-1)!
+            .view.messages.map((message) => message.text)
+            .join('\n');
+          expect(lastRequestText).toContain('Q1 header');
+          expect(lastUserText.length).toBeLessThan(40);
+          expect((await store.load()).handover).toBeUndefined();
+        });
+      });
+    } finally {
+      await rm(repo, { recursive: true, force: true });
+    }
+  });
+
   it('runs handover via TowerExec, injects charter context, and exits immediately with permission restored when the human sends any message', async (context) => {
     _setTowerFeatureAssembledForTests(true);
     const repo = await mkdtemp(join(tmpdir(), 'tower-handover-session-'));

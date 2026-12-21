@@ -1160,4 +1160,91 @@ describe('TowerExecTool', () => {
       expect(await readdir(findingsDir)).toEqual(findingsBefore);
     });
   });
+
+  it('allows handover.start and handover.stop via TowerExec under the default agent profile tool policy', async (context) => {
+    await withTowerAgent(context, async (agent, repo) => {
+      const execTool = agent.get(ITowerExecTool);
+      const policy = agent.get(IAgentToolPolicyService);
+      const store = new TowerStore(repo);
+      const registryNames = agent
+        .get(IAgentToolRegistryService)
+        .list()
+        .map((tool) => tool.name);
+      expect(registryNames).toContain('TowerExec');
+      expect(registryNames).not.toContain('TowerHandoverStart');
+      expect(registryNames).not.toContain('TowerHandoverStop');
+
+      const started = await executeTool(execTool, {
+        args: {
+          code: 'const r = await tower.handover.start({ vision: "Co-op combat polish", boundaries: "Never push", hours: 2 }); console.log(JSON.stringify({ ok: r.ok, out: r.output }));',
+        },
+        ...execContext('handover_start_policy'),
+      });
+      expect(started.isError, outputText(started)).not.toBe(true);
+      expect(outputText(started)).toContain('"ok":true');
+      expect(outputText(started)).not.toContain('disabled by the active tool policy');
+      expect((await store.load()).handover?.vision).toBe('Co-op combat polish');
+
+      const stopped = await executeTool(execTool, {
+        args: {
+          code: 'const r = await tower.handover.stop({ reason: "converged" }); console.log(JSON.stringify({ ok: r.ok }));',
+        },
+        ...execContext('handover_stop_policy'),
+      });
+      expect(stopped.isError, outputText(stopped)).not.toBe(true);
+      expect(outputText(stopped)).toContain('"ok":true');
+      expect((await store.load()).handover).toBeUndefined();
+
+      await policy.setSessionDisabledTools(['TowerHandoverStart']);
+      const denied = await executeTool(execTool, {
+        args: {
+          code: 'const r = await tower.handover.start({ vision: "Retry", hours: 1 }); console.log(JSON.stringify({ ok: r.ok, out: r.output }));',
+        },
+        ...execContext('handover_denied_policy'),
+      });
+      expect(denied.isError, outputText(denied)).not.toBe(true);
+      expect(outputText(denied)).toContain('"ok":false');
+      expect(outputText(denied)).toContain('disabled by the active tool policy');
+      expect((await store.load()).handover).toBeUndefined();
+    });
+  });
+
+  it('switches manual permission to auto once approved on handover start and restores on stop', async (context) => {
+    const requestToolApproval = vi.fn(async () => ({ kind: 'approve' as const }));
+    const approval = {
+      _serviceBrand: undefined,
+      requestToolApproval,
+      resolvePermissionResolution: async () => undefined,
+      formatDenyMessage: (message: string) => message,
+      formatApprovalRejectionMessage: (_name: unknown, result: { decision: string }) => `denied: ${result.decision}`,
+    } as unknown as IAgentToolApprovalService;
+
+    await withTowerAgent(context, async (agent) => {
+      const permissionMode = agent.get(IAgentPermissionModeService);
+      const execTool = agent.get(ITowerExecTool);
+      expect(permissionMode.mode).toBe('manual');
+
+      const started = await executeTool(execTool, {
+        args: {
+          code: 'const r = await tower.handover.start({ vision: "Manual start", hours: 1 }); console.log(JSON.stringify({ ok: r.ok, out: r.output }));',
+        },
+        ...execContext('handover_manual_start'),
+      });
+      expect(started.isError, outputText(started)).not.toBe(true);
+      expect(outputText(started)).toContain('"ok":true');
+      expect(permissionMode.mode).toBe('auto');
+      expect(requestToolApproval).toHaveBeenCalledTimes(1);
+
+      const stopped = await executeTool(execTool, {
+        args: {
+          code: 'const r = await tower.handover.stop({ reason: "done" }); console.log(JSON.stringify({ ok: r.ok, out: r.output }));',
+        },
+        ...execContext('handover_manual_stop'),
+      });
+      expect(stopped.isError, outputText(stopped)).not.toBe(true);
+      expect(outputText(stopped)).toContain('"ok":true');
+      expect(permissionMode.mode).toBe('manual');
+      expect(requestToolApproval).toHaveBeenCalledTimes(1);
+    }, { permission: 'manual', approval });
+  });
 });

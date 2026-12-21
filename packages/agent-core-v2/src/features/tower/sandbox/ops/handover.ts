@@ -70,6 +70,17 @@ export class TowerHandoverStartOp implements AgentCoreTool<TowerHandoverStartInp
           'handover mode runs on top of tower mode, and only the human can enable tower mode — ask the user to run /tower on first, then call tower.handover.start again',
         );
       }
+      const store = newTowerStore(this.sessionContext);
+      const stateBefore = await store.load();
+      const baseTipAtStart = (await tryGit(store.repoRoot, ['rev-parse', stateBefore.base])) ?? undefined;
+      const openMissions = stateBefore.missions.filter(
+        (mission) => mission.status !== 'merged' && mission.status !== 'abandoned',
+      );
+      const liveAgents = stateBefore.roster.agents.filter((agent) => agent.diedAt === undefined);
+      const inbox = await store.inboxCounts(TOWER_NAME).catch(() => ({ unread: 0, total: 0 }));
+      const hours = args.hours ?? HANDOVER_DEFAULT_HOURS;
+      const now = Date.now();
+
       const beforeMode = this.permissionMode.mode;
       if (beforeMode !== 'auto') {
         try {
@@ -85,16 +96,6 @@ export class TowerHandoverStartOp implements AgentCoreTool<TowerHandoverStartInp
         return failedToolReturn('main permission mode did not switch to Never Ask (auto); handover mode was not started');
       }
 
-      const now = Date.now();
-      const store = newTowerStore(this.sessionContext);
-      const stateBefore = await store.load();
-      const baseTipAtStart = (await tryGit(store.repoRoot, ['rev-parse', stateBefore.base])) ?? undefined;
-      const openMissions = stateBefore.missions.filter(
-        (mission) => mission.status !== 'merged' && mission.status !== 'abandoned',
-      );
-      const liveAgents = stateBefore.roster.agents.filter((agent) => agent.diedAt === undefined);
-      const inbox = await store.inboxCounts(TOWER_NAME).catch(() => ({ unread: 0, total: 0 }));
-      const hours = args.hours ?? HANDOVER_DEFAULT_HOURS;
       const handover: TowerHandoverState = {
         vision: args.vision,
         boundaries: args.boundaries ?? '',
