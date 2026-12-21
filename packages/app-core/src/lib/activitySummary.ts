@@ -139,6 +139,9 @@ export function summarizeActivity(
     const tail = providerFor(providers, kind)?.tail?.(byKind.get(kind)?.tools ?? [], false);
     if (tail) clauses.push(tail);
   }
+  if (clauses.length === 0 && items.some((item) => item.kind === 'thinking')) {
+    clauses.push({ fragments: [{ text: t('thinking.panelTitle'), tone: 'normal' }] });
+  }
   if (opts.durationMs !== undefined) {
     const span = formatDuration(opts.durationMs, opts.locale ?? 'en');
     if (span) clauses.push({ fragments: [{ text: span, tone: 'faint' }] });

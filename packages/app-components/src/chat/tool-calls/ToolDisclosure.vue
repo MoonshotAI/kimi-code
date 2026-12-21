@@ -41,7 +41,7 @@ import { Icon, StatusDot, Tooltip } from '@moonshot-ai/app-ui';
 import { track } from '@moonshot-ai/app-client/contracts';
 import { PinScrollKey } from '@moonshot-ai/app-core/contracts';
 import './toolPanel.css';
-import { RecoveredToolKey } from './toolStatusContext';
+import { RecoveredToolKey, SoleItemOpenKey } from './toolStatusContext';
 
 const props = withDefaults(
   defineProps<{
@@ -58,6 +58,17 @@ const openModel = defineModel<boolean>('open');
 
 const { t } = useI18n();
 const effectiveOpen = computed(() => openModel.value ?? props.open);
+const soleItemOpen = inject(SoleItemOpenKey, undefined);
+
+watch(
+  [() => soleItemOpen?.value, () => props.expandable],
+  ([next, expandable]) => {
+    if (next === undefined || !expandable || next === effectiveOpen.value) return;
+    if (openModel.value !== undefined) openModel.value = next;
+    else emit('toggle');
+  },
+  { immediate: true },
+);
 
 const pinScroll = inject(PinScrollKey, () => {});
 const headEl = ref<HTMLElement | null>(null);

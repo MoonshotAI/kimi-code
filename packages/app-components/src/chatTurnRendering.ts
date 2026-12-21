@@ -195,10 +195,7 @@ export function assistantRenderBlocks(turn: ChatTurn, options?: { notifyUserEnab
   let pending: { items: TaskNotification[]; sourceIndex: number } | null = null;
 
   const flushRun = () => {
-    const [only] = run;
-    if (run.length === 1 && only) {
-      rendered.push(only);
-    } else if (run.length > 1) {
+    if (run.length > 0) {
       rendered.push({ kind: 'activity-run', items: run });
     }
     run = [];
