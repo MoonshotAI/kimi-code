@@ -626,7 +626,6 @@ export class TuiDomScreen extends AltScreenTuiBase {
 
 	protected override getExitRestorePrefix(): string {
 		const cursorReset = this.sentCursorShape === "default" ? "" : RESET_POINTER_CURSOR;
-		this.sentCursorShape = "default";
 		return `${cursorReset}${super.getExitRestorePrefix()}`;
 	}
 

@@ -274,19 +274,17 @@ describe("style.cursor resolution and OSC 22 terminal pointer protocol", () => {
 				dialog.close();
 				await tui.draw();
 
-				// 3. Emergency exit restore prefix includes \x1b]22;\x07 when non-default cursor was sent
+				// 3. Emergency exit restore prefix includes \x1b]22;\x07 when non-default cursor was sent without corrupting live cursor state
 				tui.terminal.sendInput(sgrMove(1, 0));
 				assert.strictEqual(osc22Writes(tui.writes).at(-1), "grabbing");
 				let exitPrefix = "";
-				tui.terminal.restoreOnExit = (prefix) => {
-					exitPrefix = prefix;
-				};
-				// Simulate exit restore check via stop() after re-arming cursor
 				const getPrefix = (tui.host as unknown as { getExitRestorePrefix(): string }).getExitRestorePrefix.bind(
 					tui.host,
 				);
 				exitPrefix = getPrefix();
 				assert.ok(exitPrefix.includes("\x1b]22;\x07"));
+				tui.terminal.sendInput(sgrMove(1, 4));
+				assert.strictEqual(osc22Writes(tui.writes).at(-1), "");
 
 				// 4. Normal stop() resets an active non-default cursor before leaving the terminal
 				tui.terminal.sendInput(sgrMove(2, 0));
