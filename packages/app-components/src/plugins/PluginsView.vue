@@ -217,6 +217,7 @@ const {
   activeDraft,
   searchPlaceholder,
   searchSuggestions,
+  hasMoreSuggestions,
   commitSearch,
   clearSearch,
   onSearchSelect,
@@ -388,6 +389,7 @@ function onPluginAdded(name: string): void {
               v-model="activeDraft"
               :placeholder="searchPlaceholder"
               :suggestions="searchSuggestions"
+              :has-more="hasMoreSuggestions"
               :auto-select-first="topTab === 'marketplace'"
               @submit="commitSearch"
               @select="onSearchSelect"

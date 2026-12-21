@@ -13,9 +13,9 @@
   transition: opacity var(--duration-base) var(--ease-out);
 }
 
-.ext-row-hover:not(.ext-item--static):hover::before,
-.ext-row-hover:not(.ext-item--static):focus-within::before,
-.ext-row-hover:not(.ext-item--static):has(.plugin-actions__menu, .ext-row-menu__menu)::before {
+.ext-row-hover:hover::before,
+.ext-row-hover:focus-within::before,
+.ext-row-hover:has(.plugin-actions__menu, .ext-row-menu__menu)::before {
   opacity: 1;
 }
 

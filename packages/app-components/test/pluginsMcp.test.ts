@@ -464,8 +464,8 @@ describe('PluginsView MCP tab', () => {
       .click();
     await settle();
     expect(apiMock.beginMcpAuth).toHaveBeenCalledWith({ source: 'plugin', pluginId: 'acme', serverName: 'tools' });
-    expect(rowByTitle('tools').querySelector('.ext-item__title .ext-status-badge--muted')?.textContent).toContain('等待授权');
-    expect(actionButtons('tools')).toEqual(['打开授权链接', '取消授权']);
+    expect(rowByTitle('tools').querySelector('.ext-status-badge--muted')?.textContent).toContain('等待授权');
+    expect(actionButtons('tools')).toEqual(['打开授权链接']);
 
     authByName = { linear: 'oauth-authorized', 'plugin-acme:tools': 'oauth-required' };
     apiMock.getMcpAuthStatuses.mockImplementation(async () =>
@@ -842,7 +842,7 @@ describe('PluginsView MCP tab', () => {
       .find((item) => item.textContent?.trim() === '授权')!
       .click();
     await settle();
-    expect(rowByTitle('linear').querySelector('.ext-item__title .ext-status-badge--muted')?.textContent).toContain('等待授权');
+    expect(rowByTitle('linear').querySelector('.ext-status-badge--muted')?.textContent).toContain('等待授权');
 
     host.querySelector<HTMLButtonElement>('.ext-scope__trigger')!.click();
     await settle();

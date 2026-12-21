@@ -375,8 +375,13 @@ async function viewAllResults(input: HTMLInputElement, value: string): Promise<v
   await setInput(input, value);
   await settle();
   const all = host.querySelector<HTMLElement>('.ext-search__all');
-  if (all !== null) all.click();
-  else input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  if (all !== null) {
+    all.click();
+  } else {
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await nextTick();
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  }
   await nextTick();
 }
 
@@ -468,7 +473,6 @@ describe('PluginsView', () => {
     expect(host.querySelector('.ext-search__suggestion')?.getAttribute('aria-selected')).toBe('true');
     expect(host.querySelector('.ext-search__match')?.textContent).toBe('Ver');
     expect(host.querySelector<HTMLImageElement>('.ext-search__suggestion .plugin-icon__image')?.getAttribute('src')).toBe('https://cdn.example.test/vercel.png');
-    expect(host.querySelector('.ext-search__menu')?.textContent).toContain('View all results');
 
     search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     await settle();
@@ -495,6 +499,37 @@ describe('PluginsView', () => {
 
     await viewAllResults(searchAfterBack, 'super');
     expect([...host.querySelectorAll('.ext-item__name')].map((el) => el.textContent)).toEqual(['Superpowers']);
+  });
+
+  it('caps search suggestions at five and shows View all results only when more match', async () => {
+    for (let index = 1; index <= 6; index += 1) {
+      rowData.push(row(`git-${index}`, {
+        catalogEntry: entry(`git-${index}`, `Git Tool ${index}`),
+        displayName: `Git Tool ${index}`,
+        shortDescription: 'Git helper',
+      }));
+    }
+    rowData.push(row('vercel', {
+      catalogEntry: entry('vercel', 'Vercel'),
+      displayName: 'Vercel',
+      shortDescription: 'Deploy applications',
+    }));
+    await mountPanel();
+
+    const search = host.querySelector<HTMLInputElement>('.ext-search input')!;
+    await setInput(search, 'vercel');
+    await settle();
+    expect(host.querySelectorAll('.ext-search__suggestion')).toHaveLength(1);
+    expect(host.querySelector('.ext-search__all')).toBeNull();
+
+    await setInput(search, 'git');
+    await settle();
+    expect(host.querySelectorAll('.ext-search__suggestion')).toHaveLength(5);
+    expect(host.querySelector('.ext-search__all')?.textContent?.trim()).toBe('View all results');
+
+    host.querySelector<HTMLElement>('.ext-search__all')!.click();
+    await settle();
+    expect(host.querySelectorAll('.ext-item')).toHaveLength(6);
   });
 
   it('uses the active UI locale for marketplace, installed, and detail rows', async () => {
@@ -2230,7 +2265,7 @@ describe('PluginsView', () => {
     await settle();
 
     const details = host.querySelector('.plugin-details')!;
-    expect(details.querySelector('.ext-item__title .ext-status-badge--muted')?.textContent).toContain('Waiting for authorization…');
+    expect(details.querySelector('.ext-status-badge--muted')?.textContent).toContain('Waiting for authorization…');
     expect(details.querySelector('.plugin-capabilities__authorization-note')).toBeNull();
     expect(details.textContent).not.toContain('The browser did not open the page');
     const authorizationLink = [...details.querySelectorAll<HTMLButtonElement>('.ext-item__actions button')]
@@ -2243,7 +2278,12 @@ describe('PluginsView', () => {
     } finally {
       openSpy.mockRestore();
     }
-    clickButton('Cancel authorization');
+    details.querySelector<HTMLButtonElement>('.ext-item__actions [aria-label="More actions"]')!.click();
+    await settle();
+    [...document.body.querySelectorAll<HTMLButtonElement>('.ext-row-menu__menu [role="menuitem"]')]
+      .find((menuItem) => menuItem.textContent?.trim() === 'Cancel authorization')!
+      .click();
+    await settle();
     expect(authorization.cancel).toHaveBeenCalledWith('plugin-vercel:vercel');
 
     authorization.states['plugin-vercel:vercel'] = {
@@ -3350,7 +3390,7 @@ describe('PluginsView', () => {
     expect(host.querySelector('.plugin-actions__installed')?.getAttribute('aria-label')).toBe('已安装');
   });
 
-  it('limits marketplace suggestions to six with source subtitles and an installed mark', async () => {
+  it('limits marketplace suggestions to five with source subtitles and an installed mark', async () => {
     for (let index = 1; index <= 7; index += 1) {
       const id = `plugin-${index}`;
       rowData.push(row(id, {
@@ -3366,7 +3406,7 @@ describe('PluginsView', () => {
     await settle();
 
     const suggestions = [...host.querySelectorAll<HTMLElement>('.ext-search__suggestion')];
-    expect(suggestions).toHaveLength(6);
+    expect(suggestions).toHaveLength(5);
     expect(suggestions[0]?.getAttribute('aria-selected')).toBe('true');
     expect(suggestions[1]?.querySelector('.ext-search__suggestion-subtitle')?.textContent).toBe('官方');
     expect(suggestions[1]?.querySelector('.ext-search__suggestion-check')?.getAttribute('aria-label')).toBe('已安装');

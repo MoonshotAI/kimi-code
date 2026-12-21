@@ -17,6 +17,14 @@ export function isMcpAuthAuthorized(state: McpAuthorizationViewState | undefined
   return state?.status === 'oauth-authorized';
 }
 
+export function isMcpAuthInProgress(state: McpAuthorizationViewState | undefined): boolean {
+  return state !== undefined && state.phase !== 'idle';
+}
+
+export function isMcpAuthCancellable(state: McpAuthorizationViewState | undefined): boolean {
+  return state?.phase === 'waiting' || state?.phase === 'starting';
+}
+
 export function showMcpAuthFailedToast(t: Translate): void {
   toast({
     layout: 'bar',

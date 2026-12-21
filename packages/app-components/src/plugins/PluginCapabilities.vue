@@ -5,6 +5,8 @@ import { Button } from '@moonshot-ai/app-ui';
 import type { AppPluginCapabilities } from '@moonshot-ai/app-core/api';
 import {
   isMcpAuthAuthorized,
+  isMcpAuthCancellable,
+  isMcpAuthInProgress,
   isMcpAuthVisible,
   type McpAuthorizationTarget,
   type McpAuthorizationViewState,
@@ -62,9 +64,22 @@ function authVisible(server: McpServer): boolean {
   return isMcpAuthVisible(authState(server));
 }
 
-const authorizedMenuItems = computed<RowMenuItem[]>(() => [
-  { key: 'reset', label: t('plugins.cancelAuthorization'), icon: 'log-out' },
-]);
+function authMenuItems(server: McpServer): RowMenuItem[] {
+  const state = authState(server);
+  const label = t('plugins.cancelAuthorization');
+  if (isMcpAuthAuthorized(state) && state?.phase === 'idle') {
+    return [{ key: 'reset', label, icon: 'log-out', danger: true }];
+  }
+  if (isMcpAuthCancellable(state)) {
+    return [{ key: 'cancel', label, icon: 'log-out', danger: true }];
+  }
+  return [];
+}
+
+function onAuthMenuSelect(server: McpServer, key: string): void {
+  if (key === 'reset') resetTarget.value = server;
+  else if (key === 'cancel') emit('cancel', server.runtimeName);
+}
 
 function authorize(server: McpServer): void {
   if (props.pluginId === undefined) return;
@@ -118,25 +133,30 @@ function confirmReset(): void {
             :title="server.displayName ?? server.name"
             :description="server.description ?? ''"
             :clickable="false"
-            :hoverable="false"
+            :hoverable="authMenuItems(server).length > 0"
             wrap-title
           >
             <template #badge>
-              <McpAuthStatusBadge v-if="authVisible(server)" :state="authState(server)!" />
+              <McpAuthStatusBadge
+                v-if="authVisible(server) && !isMcpAuthInProgress(authState(server))"
+                :state="authState(server)!"
+              />
+            </template>
+            <template v-if="isMcpAuthInProgress(authState(server))" #detail>
+              <McpAuthStatusBadge :state="authState(server)!" />
             </template>
             <template v-if="authVisible(server)" #actions>
               <RowMenu
-                v-if="isMcpAuthAuthorized(authState(server)) && authState(server)?.phase === 'idle'"
-                :items="authorizedMenuItems"
-                @select="resetTarget = server"
+                v-if="authMenuItems(server).length > 0"
+                :items="authMenuItems(server)"
+                reveal-on-hover
+                @select="onAuthMenuSelect(server, $event)"
               />
               <McpAuthActions
-                v-else-if="!isMcpAuthAuthorized(authState(server))"
+                v-if="!isMcpAuthAuthorized(authState(server))"
                 :action-label="authState(server)?.phase === 'idle' ? t('plugins.authorize') : undefined"
                 :authorization-url="authState(server)?.phase === 'waiting' ? authState(server)?.authorizationUrl : undefined"
-                :show-cancel="authState(server)?.phase === 'waiting'"
                 @action="authorize(server)"
-                @cancel="emit('cancel', server.runtimeName)"
               />
             </template>
           </ExtensionRow>

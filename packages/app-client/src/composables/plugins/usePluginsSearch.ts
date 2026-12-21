@@ -18,6 +18,8 @@ export interface SearchSuggestion {
   installed?: boolean;
 }
 
+export const SEARCH_SUGGESTION_LIMIT = 5;
+
 export function usePluginsSearch(options: {
   topTab: Ref<PluginSourceView>;
   installedTab: Ref<InstalledKindTab>;
@@ -75,13 +77,12 @@ export function usePluginsSearch(options: {
     return row.installedPlugin?.origin === 'custom' ? t('settings.plugins.custom') : t('settings.plugins.marketplaceGroup');
   }
 
-  const searchSuggestions = computed<SearchSuggestion[]>(() => {
+  const matchedSuggestions = computed<SearchSuggestion[]>(() => {
     const query = activeDraft.value.trim().toLocaleLowerCase();
     if (query === '') return [];
     if (topTab.value === 'installed' && installedTab.value === 'skills') {
       return skillEntries.value
         .filter((entry) => matchesItemQuery(query, [entry.name, entry.description, entry.plugin?.name]))
-        .slice(0, 5)
         .map((entry) => ({
           key: skillEntryKey(entry),
           title: entry.name,
@@ -97,7 +98,6 @@ export function usePluginsSearch(options: {
     if (topTab.value === 'installed' && installedTab.value === 'mcp') {
       return mcpEntries.value
         .filter((entry) => matchesItemQuery(query, [entry.name, entry.summary, entry.plugin?.name]))
-        .slice(0, 5)
         .map((entry) => ({
           key: mcpEntryKey(entry),
           title: entry.name,
@@ -114,7 +114,6 @@ export function usePluginsSearch(options: {
     const source = isMarketplace ? marketplaceRows.value : installedRows.value;
     return source
       .filter((row) => matchesPluginSearch(row, query))
-      .slice(0, isMarketplace ? 6 : 5)
       .map((row) => ({
         key: row.id,
         title: row.displayName,
@@ -124,6 +123,9 @@ export function usePluginsSearch(options: {
         installed: isMarketplace && row.installedPlugin !== undefined,
       }));
   });
+
+  const searchSuggestions = computed(() => matchedSuggestions.value.slice(0, SEARCH_SUGGESTION_LIMIT));
+  const hasMoreSuggestions = computed(() => matchedSuggestions.value.length > SEARCH_SUGGESTION_LIMIT);
 
   function commitSearch(): void {
     if (topTab.value === 'marketplace') marketplaceSearch.value = activeDraft.value;
@@ -161,6 +163,7 @@ export function usePluginsSearch(options: {
     activeDraft,
     searchPlaceholder,
     searchSuggestions,
+    hasMoreSuggestions,
     commitSearch,
     clearSearch,
     onSearchSelect,

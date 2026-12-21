@@ -13,10 +13,12 @@ const props = withDefaults(defineProps<{
   modelValue: string;
   placeholder?: string;
   suggestions?: readonly SearchSuggestion[];
+  hasMore?: boolean;
   autoSelectFirst?: boolean;
 }>(), {
   placeholder: '',
   suggestions: () => [],
+  hasMore: false,
   autoSelectFirst: false,
 });
 
@@ -87,7 +89,7 @@ function onKeydown(event: KeyboardEvent): void {
   if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
     if (!showMenu.value || !hasSuggestions.value) return;
     event.preventDefault();
-    const count = props.suggestions.length + 1;
+    const count = props.suggestions.length + (props.hasMore ? 1 : 0);
     activeIndex.value = event.key === 'ArrowDown'
       ? (activeIndex.value + 1) % count
       : (activeIndex.value - 1 + count) % count;
@@ -95,7 +97,7 @@ function onKeydown(event: KeyboardEvent): void {
   }
   if (event.key === 'Enter') {
     event.preventDefault();
-    const picked = activeIndex.value >= 0 ? props.suggestions[activeIndex.value] : undefined;
+    const picked = showMenu.value && activeIndex.value >= 0 ? props.suggestions[activeIndex.value] : undefined;
     close();
     if (picked !== undefined) emit('select', picked.key);
     else emit('submit');
@@ -201,16 +203,18 @@ watch(showMenu, async (visible) => {
               <Icon name="check" size="sm" />
             </span>
           </button>
-          <MenuItem separator />
-          <MenuItem
-            class="ext-search__all"
-            :active="activeIndex === suggestions.length"
-            @mouseenter="activeIndex = suggestions.length"
-            @click="submitAll"
-          >
-            <span class="ext-search__all-icon"><Icon name="search" size="sm" /></span>
-            {{ t('plugins.viewAllResults') }}
-          </MenuItem>
+          <template v-if="hasMore">
+            <MenuItem separator />
+            <MenuItem
+              class="ext-search__all"
+              :active="activeIndex === suggestions.length"
+              @mouseenter="activeIndex = suggestions.length"
+              @click="submitAll"
+            >
+              <span class="ext-search__all-icon"><Icon name="search" size="sm" /></span>
+              {{ t('plugins.viewAllResults') }}
+            </MenuItem>
+          </template>
         </template>
         <p v-else class="ext-search__empty">{{ t('plugins.noRelatedResults') }}</p>
       </Menu>

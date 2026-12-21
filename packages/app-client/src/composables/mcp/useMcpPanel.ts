@@ -3,7 +3,7 @@ import { useKimiI18n } from '@moonshot-ai/app-i18n';
 import type { AppMcpEntry, AppMcpEntryTransport } from '@moonshot-ai/app-core/api';
 import { customMcpAuthStateKey, type McpAuthorizationTarget, type McpAuthorizationViewState, type useMcpAuthorization } from './useMcpAuthorization';
 import { mcpEntryKey, mcpTargetOf } from './useMcpEntries';
-import { isMcpAuthAuthorized, isMcpAuthVisible } from './mcpAuthPresentation';
+import { isMcpAuthAuthorized, isMcpAuthCancellable, isMcpAuthVisible } from './mcpAuthPresentation';
 import { useMcpAuthFlow, type McpAuthOutcome } from './useMcpAuthFlow';
 import { itemProjectLabel, matchesItemQuery } from '../plugins/itemUtils';
 import { useDeleteConfirm } from '../plugins/useDeleteConfirm';
@@ -136,7 +136,9 @@ export function useMcpPanel(options: {
       items.push({ key: 'manage-plugin', label: t('plugins.mcp.managePlugin'), icon: 'plugin' });
     }
     if (canResetAuth(entry)) {
-      items.push({ key: 'reset-auth', label: t('plugins.cancelAuthorization'), icon: 'log-out' });
+      items.push({ key: 'reset-auth', label: t('plugins.cancelAuthorization'), icon: 'log-out', danger: true });
+    } else if (isMcpAuthCancellable(authState(entry))) {
+      items.push({ key: 'cancel-auth', label: t('plugins.cancelAuthorization'), icon: 'log-out', danger: true });
     }
     if (custom) {
       items.push({ key: 'delete', label: t('plugins.delete'), icon: 'trash', danger: true });
@@ -192,10 +194,15 @@ export function useMcpPanel(options: {
     close: closeDelete,
   } = useDeleteConfirm<AppMcpEntry>((entry) => options.busy()?.[mcpEntryKey(entry)] === true);
 
+  function cancelAuth(entry: AppMcpEntry): void {
+    void authFlow.cancel(authStateKeyOf(entry));
+  }
+
   function onMenuSelect(entry: AppMcpEntry, key: string): void {
     if (key === 'edit') options.onEdit(entry);
     if (key === 'delete') openDelete(entry);
     if (key === 'reset-auth') resetTarget.value = entry;
+    if (key === 'cancel-auth') cancelAuth(entry);
     if (key === 'manage-plugin' && entry.plugin !== undefined) options.onManagePlugin(entry.plugin.id);
   }
 
@@ -215,7 +222,6 @@ export function useMcpPanel(options: {
     onRowSelect,
     onMenuSelect,
     startAuthorize,
-    cancelAuth: (entry: AppMcpEntry) => void authFlow.cancel(authStateKeyOf(entry)),
     deleteTarget,
     deleteBusy,
     closeDelete,

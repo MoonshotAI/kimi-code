@@ -3,6 +3,7 @@ import { useI18n } from 'vue-i18n';
 import type { AppMcpEntry } from '@moonshot-ai/app-core/api';
 import {
   isItemConfigError,
+  isMcpAuthInProgress,
   mcpEntryKey,
   useMcpAuthorization,
   useMcpPanel,
@@ -70,7 +71,6 @@ const {
   onRowSelect,
   onMenuSelect,
   startAuthorize,
-  cancelAuth,
   deleteTarget,
   deleteBusy,
   closeDelete,
@@ -133,15 +133,19 @@ const {
               :text="t('plugins.mcp.overridden')"
               :tooltip="t('plugins.mcp.overriddenByManaged')"
             />
-            <McpAuthStatusBadge v-if="authVisible(entry)" :state="authState(entry)!" />
+            <McpAuthStatusBadge
+              v-if="authVisible(entry) && !isMcpAuthInProgress(authState(entry))"
+              :state="authState(entry)!"
+            />
             <SourceTag
               :project-name="entry.scope === 'project' ? projectLabel(entry) : undefined"
               :project-dir="entry.scope === 'project' ? entry.projectDir : undefined"
               :plugin-name="entry.source === 'plugin' ? entry.plugin?.name : undefined"
             />
           </template>
-          <template v-if="!entry.description" #detail>
-            <span class="mcp-row__endpoint">
+          <template v-if="isMcpAuthInProgress(authState(entry)) || !entry.description" #detail>
+            <McpAuthStatusBadge v-if="isMcpAuthInProgress(authState(entry))" :state="authState(entry)!" />
+            <span v-else class="mcp-row__endpoint">
               <span class="mcp-row__transport">{{ transportLabel(entry.transport) }}</span>
               <span v-if="entry.summary" class="mcp-row__summary">{{ entry.summary }}</span>
             </span>
@@ -156,9 +160,7 @@ const {
               v-if="authVisible(entry) && !isMcpAuthAuthorized(authState(entry))"
               :action-label="authState(entry)?.phase === 'idle' ? t('plugins.authorize') : undefined"
               :authorization-url="authState(entry)?.phase === 'waiting' ? authState(entry)?.authorizationUrl : undefined"
-              :show-cancel="authState(entry)?.phase === 'waiting'"
               @action="startAuthorize(entry)"
-              @cancel="cancelAuth(entry)"
             />
             <EnableSwitch
               v-if="entry.editable && !entry.overriddenBy"
