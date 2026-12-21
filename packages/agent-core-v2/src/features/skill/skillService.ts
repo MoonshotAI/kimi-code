@@ -187,6 +187,7 @@ export class AgentSkillService extends Disposable implements IAgentSkillService 
     try {
       const catalog = this.catalog;
       await catalog.ready;
+      await this.loop.ready();
       const prepared = input.skills.map((skill) => this.prepareBundled(skill));
       if (this.scopeContext.agentContext.agentId === MAIN_AGENT_ID) {
         await applyPromptMetadataUpdate(
@@ -337,6 +338,7 @@ export class AgentSkillService extends Disposable implements IAgentSkillService 
     this.publishActivation(origin);
 
     if (input === undefined) return undefined;
+    await this.loop.ready();
     const status = this.loop.snapshot();
     const running = status.state === 'running';
     const submission = {

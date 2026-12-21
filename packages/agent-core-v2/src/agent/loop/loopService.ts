@@ -952,7 +952,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
   canDispatchImmediately(): boolean {
     if (this.disposing) return false;
     const state = this.loop.state;
-    if (this.released && state.gated) return false;
+    if (!this.released || state.gated) return false;
     if (state.status !== 'idle' || state.resetting || state.hold !== undefined || state.quiescing || state.completionPending) {
       return false;
     }
@@ -983,6 +983,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     let acceptedAs: LoopSubmitResult['acceptedAs'];
     try {
       if (!rejectIfBusy) await this.updatePromptMetadata(text);
+      if (!this.released) await this.ready();
       if (rejectIfBusy && !this.canDispatchImmediately()) {
         throw new Error2(ErrorCodes.TURN_AGENT_BUSY, 'another turn is already in progress');
       }
@@ -1007,6 +1008,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
   async notifyClient(input: LoopNotifyMessage): Promise<SteerResult> {
     this.telemetry.track2('input_steer', { parts: input.content.length });
     await this.updatePromptMetadata(promptMetadataTextFromContentParts(input.content));
+    if (!this.released) await this.ready();
     const steerable = this.loop.state.status === 'running';
     const { id, acceptedAs } = steerable ? this.sendNow(input) : this.submit(input);
     const initial = this.promptSnapshot(id)!;

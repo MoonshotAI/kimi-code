@@ -308,6 +308,7 @@ function handleWith(
     [
       IAgentLoopService,
       {
+        ready: async () => {},
         submit: (input: unknown) => {
           prompts.push(input);
           return { id: 'p' };
