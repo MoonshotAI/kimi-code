@@ -11,14 +11,15 @@ import type { WorkspaceTrustInfo } from '@moonshot-ai/kimi-code-sdk';
 
 import { SELECT_POINTER } from '#/tui/constant/symbols';
 import { currentTheme, type ColorToken } from '#/tui/theme';
+import { focusOnUnfocusedMouse, handleSelectableListMouse } from '#/tui/utils/mouse-hit-test';
 import { pageView, type PageView } from '#/tui/utils/paging';
-import { isSettlingClick } from '#/tui/utils/terminal-focus';
 
 import {
   blankRow,
   choiceLine,
   ElementDialog,
   indented,
+  PointerPressTracker,
   ruledFrame,
   showChoice,
   showText,
@@ -78,6 +79,7 @@ export class TrustPromptComponent extends ElementDialog<PromptElements> {
   private canConfirm = true;
   private optionRows: readonly number[] = [];
   private readonly shownAt = Date.now();
+  private readonly press = new PointerPressTracker();
   private laidOut: { readonly width: number; readonly rows: number; readonly bodyRows: number } | undefined;
 
   constructor(private readonly opts: TrustPromptOptions) {
@@ -123,36 +125,25 @@ export class TrustPromptComponent extends ElementDialog<PromptElements> {
   }
 
   handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
-    const result = this.applyMouse(event);
+    if (this.elements?.root.isConnected === true) {
+      return this.focused ? undefined : focusOnUnfocusedMouse(event);
+    }
+    const result = handleSelectableListMouse({
+      event,
+      focused: this.focused,
+      shownAt: this.shownAt,
+      regions: this.optionRows.map((row, index) => ({ start: row, end: row + 1, index })),
+      select: (index) => {
+        const changed = this.selectedIndex !== index;
+        this.selectedIndex = index;
+        return changed;
+      },
+      activate: (index) => {
+        if (this.confirmable()) this.opts.onSelect(OPTIONS[index]!.value);
+      },
+    });
     this.updateElements();
     return result;
-  }
-
-  private applyMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
-    if (!this.focused) {
-      if (event.type === 'press') return { handled: true };
-      if (event.type === 'click') return { handled: true, focus: true };
-      return undefined;
-    }
-    if (event.type === 'move') {
-      const index = this.shownOptionRows().indexOf(event.y);
-      if (index === -1) return undefined;
-      const changed = this.selectedIndex !== index;
-      this.selectedIndex = index;
-      return { handled: true, render: changed };
-    }
-    if (event.button !== 'left') return undefined;
-    const index = this.shownOptionRows().indexOf(event.y);
-    if (index === -1) return undefined;
-    if (event.type === 'press') {
-      this.selectedIndex = index;
-      return { handled: true, render: true };
-    }
-    if (event.type === 'click' && this.confirmable() && !isSettlingClick(this.shownAt)) {
-      this.selectedIndex = index;
-      this.opts.onSelect(OPTIONS[index]!.value);
-    }
-    return { handled: true };
   }
 
   render(width: number): string[] {
@@ -221,14 +212,6 @@ export class TrustPromptComponent extends ElementDialog<PromptElements> {
 
   private confirmable(): boolean {
     return this.shownPaging()?.canConfirm ?? this.canConfirm;
-  }
-
-  private shownOptionRows(): readonly number[] {
-    const elements = this.elements;
-    if (elements?.root.isConnected !== true) return this.optionRows;
-    if (elements.full.hidden) return [];
-    const top = elements.root.getBoundingClientRect().y;
-    return elements.options.map(({ line }) => line.getBoundingClientRect().y - top);
   }
 
   private bodyLines(width: number): string[] {
@@ -354,6 +337,22 @@ export class TrustPromptComponent extends ElementDialog<PromptElements> {
       options,
     };
     elements.root.append(elements.title, elements.enlarge, full);
+    this.press.watch(elements.root);
+    options.forEach((option, index) => {
+      this.press.bind(option.line, {
+        active: () => this.focused && !elements.full.hidden,
+        shownAt: this.shownAt,
+        select: () => {
+          if (this.selectedIndex !== index) {
+            this.selectedIndex = index;
+            this.updateElements();
+          }
+        },
+        activate: () => {
+          if (this.confirmable()) this.opts.onSelect(OPTIONS[index]!.value);
+        },
+      });
+    });
     return elements;
   }
 

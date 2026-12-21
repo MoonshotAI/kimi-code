@@ -230,7 +230,7 @@ describe('ExperimentsSelectorComponent on the new host', () => {
   });
 
   it('moves the pointer to the row under the mouse, toggles it on a click and pages on the wheel', async () => {
-    const selector = lab(MANY);
+    const selector = Object.assign(lab(MANY), { handleMouse: () => undefined });
     const screen = await showOnDomHost(selector, { width: 100, height: 60 });
     try {
       expect(rowOf(screen, 'Enable all Beta features')).toContain('❯ Enable all Beta features');

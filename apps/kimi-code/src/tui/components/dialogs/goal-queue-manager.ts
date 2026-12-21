@@ -19,7 +19,7 @@ import type {
   UpcomingGoal,
 } from '#/tui/goal-queue-store';
 import { currentTheme } from '#/tui/theme';
-import { focusOnUnfocusedMouse, handleSelectableListMouse } from '#/tui/utils/mouse-hit-test';
+import { focusOnUnfocusedMouse } from '#/tui/utils/mouse-hit-test';
 import { printableChar } from '#/tui/utils/printable-key';
 import { SearchableList } from '#/tui/utils/searchable-list';
 
@@ -27,8 +27,8 @@ import {
   blankRow,
   ElementDialog,
   indented,
+  PointerPressTracker,
   pointerSpan,
-  rowRegions,
   ruledFrame,
   showChoice,
   showText,
@@ -102,6 +102,7 @@ export class GoalQueueManagerComponent extends ElementDialog<ManagerElements> {
   private movingGoalId: string | undefined;
   private busy = false;
   private readonly shownAt = Date.now();
+  private readonly press = new PointerPressTracker();
 
   constructor(opts: GoalQueueManagerOptions) {
     super();
@@ -111,26 +112,8 @@ export class GoalQueueManagerComponent extends ElementDialog<ManagerElements> {
   }
 
   handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
-    const elements = this.elements;
-    if (elements?.root.isConnected !== true || event.type === 'drag' || event.type === 'release') return undefined;
-    if (this.busy) return this.focused ? undefined : focusOnUnfocusedMouse(event);
-    const result = handleSelectableListMouse({
-      event,
-      focused: this.focused,
-      shownAt: this.shownAt,
-      regions: rowRegions((elements.shown ?? []).map((row) => row.element), elements.root, elements.firstRow),
-      selectOnHover: this.movingGoalId === undefined,
-      select: (index) => {
-        const before = this.list.view().selectedIndex;
-        this.list.moveTo(index);
-        return this.list.view().selectedIndex !== before;
-      },
-      activate: () => {
-        this.toggleMoving();
-      },
-    });
-    this.updateElements();
-    return result;
+    if (this.elements?.root.isConnected !== true) return undefined;
+    return this.focused ? undefined : focusOnUnfocusedMouse(event);
   }
 
   protected applyInput(data: string): void {
@@ -248,6 +231,7 @@ export class GoalQueueManagerComponent extends ElementDialog<ManagerElements> {
       shown: undefined,
       firstRow: 0,
     };
+    this.press.watch(elements.root);
     elements.root.append(
       indented(1, singleLine('Upcoming goals', { color: themeColor('primary'), bold: true })),
       indented(1, hint),
@@ -269,7 +253,27 @@ export class GoalQueueManagerComponent extends ElementDialog<ManagerElements> {
       elements.shown.length !== shown.length ||
       elements.shown.some((row, offset) => row.goal !== shown[offset])
     ) {
-      const rows = shown.map((goal, offset) => goalRow(goal, view.page.start + offset));
+      const rows = shown.map((goal, offset) => {
+        const index = view.page.start + offset;
+        const row = goalRow(goal, index);
+        this.press.bind(row.element, {
+          active: () => this.focused && !this.busy,
+          selectOnHover: () => this.movingGoalId === undefined,
+          shownAt: this.shownAt,
+          select: () => {
+            if (this.list.view().selectedIndex !== index) {
+              this.list.moveTo(index);
+              this.updateElements();
+            }
+          },
+          activate: () => {
+            if (this.list.view().selectedIndex !== index) this.list.moveTo(index);
+            this.toggleMoving();
+            this.updateElements();
+          },
+        });
+        return row;
+      });
       elements.firstRow = view.page.start;
       elements.shown = rows;
       elements.rows.replaceChildren(

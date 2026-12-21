@@ -1,4 +1,5 @@
 import {
+  ANIMATION_FRAME_INTERVAL_MS,
   resetCapabilitiesCache,
   setCapabilities,
   Text,
@@ -31,6 +32,7 @@ import { mountFooter } from '#/tui/tui-state';
 import type { AppState } from '#/tui/types';
 import { beginScreenTakeover, endScreenTakeover } from '#/tui/utils/screen-takeover';
 import { markTranscriptComponent } from '#/tui/utils/transcript-component-metadata';
+import { TurnTimeline } from '#/tui/utils/turn-timeline';
 import { copyTextToClipboard } from '#/utils/clipboard/clipboard-text';
 import { openUrl } from '#/utils/open-url';
 
@@ -1163,5 +1165,165 @@ describe('pointer events in the transcript on the DOM host', () => {
     await pointer(vt, 0, 'm', title);
     expect(rowOf(vt, '├ Read r0.ts')).toBe(-1);
     screen.stop();
+  });
+
+  it('keeps active requestAnimationFrame callbacks bounded across 40 live folded Thinking frames and drains to zero after finalize', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(100_000);
+    const state = createTUIState({
+      initialAppState: appState(),
+      startup: { continueLast: false, yolo: false, auto: false, plan: false },
+      tuiDom: true,
+    });
+    const vt = new VirtualTerminal(WIDTH, HEIGHT);
+    (state.ui as { terminal: Terminal }).terminal = vt;
+    mountFooter(state);
+    hostTranscript(state);
+    state.transcriptContainer.setPresentationOptions({
+      fullscreen: true,
+      toolCallDensity: 'compact',
+      thinking: 'grouped',
+    });
+
+    const screen = state.ui;
+    if (!(screen instanceof TuiDomScreen)) throw new Error('expected TuiDomScreen');
+
+    const activeHandles = new Set<number>();
+    const rawRequest = screen.requestAnimationFrame.bind(screen);
+    const rawCancel = screen.cancelAnimationFrame.bind(screen);
+    vi.spyOn(screen, 'requestAnimationFrame').mockImplementation((callback) => {
+      let handle = 0;
+      handle = rawRequest((time) => {
+        activeHandles.delete(handle);
+        callback(time);
+      });
+      activeHandles.add(handle);
+      return handle;
+    });
+    vi.spyOn(screen, 'cancelAnimationFrame').mockImplementation((handle) => {
+      activeHandles.delete(handle);
+      rawCancel(handle);
+    });
+
+    screen.start();
+    try {
+      const timeline = new TurnTimeline();
+      state.transcriptContainer.setTimeline(timeline);
+      timeline.turnStarted();
+
+      let fullText = 'Initial reasoning paragraph.\n\nStep 0 layout analysis.';
+      timeline.thinkingDelta(fullText);
+      const thinking = new ThinkingComponent(fullText, true, 'live', screen);
+      state.transcriptContainer.addChild(thinking);
+      screen.renderNow();
+
+      const countsPerTick: number[] = [];
+      for (let tick = 1; tick <= 40; tick++) {
+        const chunk =
+          tick % 4 === 0
+            ? `\n\nParagraph ${String(tick)} checking CJK 推敲 and width invariants.`
+            : ` clause_${String(tick)}`;
+        fullText += chunk;
+        timeline.thinkingDelta(chunk);
+        thinking.setText(fullText);
+        screen.requestRender();
+        vi.advanceTimersByTime(ANIMATION_FRAME_INTERVAL_MS);
+        countsPerTick.push(activeHandles.size);
+      }
+
+      expect(Math.max(...countsPerTick)).toBeLessThan(6);
+      expect(countsPerTick[39]).toBeLessThanOrEqual(countsPerTick[5]! + 1);
+
+      thinking.finalize({ known: true, ms: 4_800 });
+      timeline.turnEnded('completed');
+      screen.requestRender();
+      vi.advanceTimersByTime(2_500);
+
+      expect(activeHandles.size).toBe(0);
+    } finally {
+      screen.stop();
+      vi.useRealTimers();
+    }
+  });
+
+  it('lazily materializes folded grouped Thinking with CJK and Emoji on Ctrl+O and click expansion and copies cleanly', async () => {
+    const { state, vt, screen } = await mount();
+    try {
+      hostTranscript(state);
+      state.transcriptContainer.setPresentationOptions({
+        fullscreen: true,
+        toolCallDensity: 'compact',
+        thinking: 'grouped',
+      });
+      const timeline = new TurnTimeline();
+      state.transcriptContainer.setTimeline(timeline);
+      timeline.turnStarted();
+
+      const lines = [
+        '第一段推敲：检查折叠态惰性 DOM 构建边界。',
+        'Second line with Emoji 👨‍👩‍👧‍👦 and 🏳️‍🌈 flags.',
+        'Third line verifying middle content integrity.',
+        '第四段收尾：确认展开后完整渲染且无引导线污染。',
+      ];
+      let streamed = lines[0]!;
+      timeline.thinkingDelta(streamed);
+      const thinking = new ThinkingComponent(streamed, true, 'live', screen);
+      state.transcriptContainer.addChild(thinking);
+      screen.renderNow();
+      await vt.flush();
+
+      for (const nextLine of lines.slice(1)) {
+        const delta = `\n${nextLine}`;
+        streamed += delta;
+        timeline.thinkingDelta(delta);
+        thinking.setText(streamed);
+      }
+      thinking.finalize({ known: true, ms: 3_000 });
+      timeline.turnEnded('completed');
+      screen.renderNow();
+      await vt.flush();
+
+      expect(rowOf(vt, 'Thought for 3s')).toBeGreaterThanOrEqual(0);
+      expect(rowOf(vt, '第一段推敲')).toBe(-1);
+
+      state.transcriptContainer.toggleToolOutputExpansion();
+      screen.renderNow();
+      await vt.flush();
+
+      const firstRow = rowOf(vt, '第一段推敲');
+      const lastRow = rowOf(vt, '第四段收尾');
+      expect(firstRow).toBeGreaterThan(0);
+      expect(rowOf(vt, '👨‍👩‍👧‍👦')).toBeGreaterThan(firstRow);
+      expect(lastRow).toBeGreaterThan(firstRow);
+
+      const startX = screenRows(vt)[firstRow]!.indexOf('第一段推敲');
+      const copiedCtrlO = await drag(vt, [startX, firstRow], [WIDTH - 4, lastRow]);
+      expect(copiedCtrlO).toContain('第一段推敲：检查折叠态惰性 DOM 构建边界。');
+      expect(copiedCtrlO).toContain('Second line with Emoji 👨‍👩‍👧‍👦 and 🏳️‍🌈 flags.');
+      expect(copiedCtrlO).toContain('第四段收尾：确认展开后完整渲染且无引导线污染。');
+      expect(copiedCtrlO).not.toContain('├');
+      expect(copiedCtrlO).not.toContain('└');
+
+      state.transcriptContainer.toggleToolOutputExpansion();
+      screen.renderNow();
+      await vt.flush();
+      expect(rowOf(vt, '第一段推敲')).toBe(-1);
+
+      await click(vt, rowOf(vt, 'Thought for 3s'), CHROME_GUTTER + 4);
+      const clickFirstRow = rowOf(vt, '第一段推敲');
+      const clickLastRow = rowOf(vt, '第四段收尾');
+      expect(clickFirstRow).toBeGreaterThan(0);
+      expect(clickLastRow).toBeGreaterThan(clickFirstRow);
+
+      const copiedClick = await drag(
+        vt,
+        [screenRows(vt)[clickFirstRow]!.indexOf('第一段推敲'), clickFirstRow],
+        [WIDTH - 4, clickLastRow],
+      );
+      expect(copiedClick).toContain('第一段推敲：检查折叠态惰性 DOM 构建边界。');
+      expect(copiedClick).toContain('第四段收尾：确认展开后完整渲染且无引导线污染。');
+    } finally {
+      screen.stop();
+    }
   });
 });

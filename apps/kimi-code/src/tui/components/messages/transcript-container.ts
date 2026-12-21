@@ -28,8 +28,10 @@ import { ThinkingComponent } from '#/tui/components/messages/thinking';
 import {
   countedByExpandHint,
   hasHiddenContent,
+  hasLayoutWidth,
   isExpandable,
   isExpandedComponent,
+  type HasLayoutWidth,
 } from '#/tui/utils/component-capabilities';
 import { itemText } from '#/tui/utils/group-view';
 import {
@@ -71,7 +73,7 @@ interface ProjectionCache {
   readonly projections: readonly TranscriptProjection[];
   readonly viewChildren: readonly Component[];
   readonly viewSourceIndices: readonly number[];
-  readonly thoughts: readonly ThinkingComponent[];
+  readonly widthAware: readonly HasLayoutWidth[];
 }
 
 export class TranscriptContainer implements DomComponent, TranscriptGroupInteraction {
@@ -203,7 +205,7 @@ export class TranscriptContainer implements DomComponent, TranscriptGroupInterac
 
   [DOM_ELEMENT](): Box {
     this.ensureProjection();
-    this.syncExpandedGroups();
+    this.syncGroups();
     const box = this.gutter.element();
     if (this.watchedBox !== box) {
       this.watchedBox = box;
@@ -217,14 +219,14 @@ export class TranscriptContainer implements DomComponent, TranscriptGroupInterac
     const width = Math.max(1, laidOut?.contentWidth ?? this.layoutWidth);
     if (width !== this.layoutWidth) {
       this.layoutWidth = width;
-      for (const thought of this.ensureProjection().thoughts) thought.setLayoutWidth(width);
+      for (const item of this.ensureProjection().widthAware) item.setLayoutWidth(width);
     }
-    this.syncExpandedGroups();
+    this.syncGroups();
   }
 
-  private syncExpandedGroups(): void {
+  private syncGroups(): void {
     for (const group of this.groups.values()) {
-      if (group.isExpanded) group.syncElement(this.layoutWidth);
+      group.setLayoutWidth(this.layoutWidth);
     }
   }
 
@@ -356,7 +358,7 @@ export class TranscriptContainer implements DomComponent, TranscriptGroupInterac
     const cutoff = this.firstExpandableSourceIndex();
     const viewChildren: Component[] = [];
     const viewSourceIndices: number[] = [];
-    const thoughts: ThinkingComponent[] = [];
+    const widthAware: HasLayoutWidth[] = [];
     const nextGroups = new Map<Component, TranscriptGroupComponent>();
     const nextRows = new Map<Component, TranscriptRowComponent>();
     for (const [index, projection] of projections.entries()) {
@@ -364,7 +366,9 @@ export class TranscriptContainer implements DomComponent, TranscriptGroupInterac
         const { item } = projection;
         const row = this.rows.get(item.source) ?? new TranscriptRowComponent(item, this.timeline, this);
         row.setItem(item, this.timeline);
+        row.setLayoutWidth(this.layoutWidth);
         nextRows.set(item.source, row);
+        widthAware.push(row);
         viewChildren.push(row);
         viewSourceIndices.push(item.sourceIndex);
         continue;
@@ -372,11 +376,13 @@ export class TranscriptContainer implements DomComponent, TranscriptGroupInterac
       if (projection.kind === 'single') {
         const { item } = projection;
         if (item.display instanceof ThinkingComponent) {
-          item.display.setLayoutWidth(this.layoutWidth);
           item.display.setFinishedForm(
             this.isOpenedOutsideGroup(item) ? { kind: 'opened', title: itemText(item) } : { kind: 'standalone' },
           );
-          thoughts.push(item.display);
+        }
+        if (hasLayoutWidth(item.display)) {
+          item.display.setLayoutWidth(this.layoutWidth);
+          widthAware.push(item.display);
         }
         viewChildren.push(item.display);
         viewSourceIndices.push(item.sourceIndex);
@@ -397,6 +403,7 @@ export class TranscriptContainer implements DomComponent, TranscriptGroupInterac
         timeline: this.timeline,
       };
       const group = this.groups.get(projection.anchor) ?? new TranscriptGroupComponent(model, this);
+      group.setLayoutWidth(this.layoutWidth);
       group.setModel(model);
       nextGroups.set(projection.anchor, group);
       viewChildren.push(group);
@@ -419,7 +426,7 @@ export class TranscriptContainer implements DomComponent, TranscriptGroupInterac
       projections,
       viewChildren,
       viewSourceIndices,
-      thoughts,
+      widthAware,
     };
     return this.projectionCache;
   }

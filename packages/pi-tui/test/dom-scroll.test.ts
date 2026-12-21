@@ -603,12 +603,12 @@ describe("The wheel on TuiDomScreen", () => {
 		for (const button of [...Array<number>(10).fill(67), 65, 67]) await wheel(button, 1, 1);
 		assert.deepStrictEqual([outer.scrollTop, sideways.scrollLeft], [2, 11]);
 		pause(250);
-		for (const button of [...Array<number>(10).fill(67), 65, 65]) await wheel(button, 1, 1);
+		for (const button of [...Array<number>(10).fill(67), 65, 65, 65]) await wheel(button, 1, 1);
 		assert.deepStrictEqual([outer.scrollTop, sideways.scrollLeft], [3, 21]);
 		tui.stop();
 	});
 
-	it("drops sideways momentum once a view hits its edge so the next vertical turn scrolls at once, and chains nested views unless contained", async (t) => {
+	it("holds horizontal latch against isolated edge drift while letting a second vertical turn scroll, and chains nested views unless contained", async (t) => {
 		const inner = scrollView(
 			{ height: 1, overflowX: "auto", scrollbarWidth: "none" },
 			...Array.from({ length: 3 }, (_, index) => text(`${index}${"i".repeat(12)}`, { width: 13 })),
@@ -622,18 +622,19 @@ describe("The wheel on TuiDomScreen", () => {
 		const outer = scrollView({ flexGrow: 1, flexBasis: 0, scrollbarWidth: "none" }, ...rows);
 		const { tui, wheel, pause } = await screenWith(t, {}, outer);
 
-		// Inner (max 3) scrolls to its right edge, then chains into wide (max 6) up to wide's right edge.
 		for (let step = 0; step < 20; step++) await wheel(67, 1, 1);
 		assert.deepStrictEqual([inner.scrollLeft, wide.scrollLeft, outer.scrollTop], [3, 6, 0]);
-		// Without pausing, a vertical turn right after the edge momentum tail scrolls on the very first report.
+		await wheel(65, 1, 1);
+		assert.deepStrictEqual([inner.scrollLeft, wide.scrollLeft, inner.scrollTop], [3, 6, 0]);
 		await wheel(65, 1, 1);
 		assert.deepStrictEqual([inner.scrollLeft, wide.scrollLeft, inner.scrollTop], [3, 6, 1]);
 
-		// When inner contains overscroll at its left edge, sideways momentum stops at inner without chaining or locking out vertical turns.
 		pause(250);
 		inner.style.overscrollBehavior = "contain";
 		for (let step = 0; step < 15; step++) await wheel(66, 1, 1);
 		assert.deepStrictEqual([inner.scrollLeft, wide.scrollLeft], [0, 6]);
+		await wheel(65, 1, 1);
+		assert.deepStrictEqual([inner.scrollLeft, wide.scrollLeft, inner.scrollTop], [0, 6, 1]);
 		await wheel(65, 1, 1);
 		assert.deepStrictEqual([inner.scrollLeft, wide.scrollLeft, inner.scrollTop], [0, 6, 2]);
 		tui.stop();

@@ -18,6 +18,7 @@ import {
   key,
   pastClickGuard,
   pointer,
+  settle,
   showOnDomHost,
   wheel,
   type Step,
@@ -56,7 +57,12 @@ function options(onSelect: (choice: UndoChoice) => void = vi.fn()): UndoSelector
 }
 
 async function expectSameAsLines(steps: readonly Step[] = []): Promise<readonly string[]> {
-  await expectDrawnByElements(new UndoSelectorComponent(options()), ['Select messages to undo', '↑↓ navigate · Enter select · Esc cancel']);
+  await expectDrawnByElements(new UndoSelectorComponent(options()), [
+    'Select messages to undo',
+    '↑↓ navigate · Enter select · Esc cancel',
+    'Message 4',
+    'Message 8',
+  ]);
   return expectSameBothWays<string>((record, linesOnly) => {
     const all = options((choice) => record(choice.id));
     return linesOnly ? new LineUndoSelector(all) : new UndoSelectorComponent(all);
@@ -108,9 +114,11 @@ describe('UndoSelectorComponent on the new host', () => {
     ]);
   });
 
-  it('copies its title and hint without the indentation', async () => {
-    const screen = await showOnDomHost(new UndoSelectorComponent(options()));
+  it('copies its title, hint and message choices without the pointer or the indentation, and drags the scrollbar', async () => {
+    const onSelect = vi.fn();
+    const screen = await showOnDomHost(new UndoSelectorComponent(options(onSelect)));
     try {
+      pastClickGuard(screen);
       const rows = screen.vt.getViewport();
       const top = rows.findIndex((row) => row.includes('Select messages to undo'));
       const hint = rows.findIndex((row) => row.includes('↑↓ navigate'));
@@ -120,7 +128,69 @@ describe('UndoSelectorComponent on the new host', () => {
       screen.vt.sendInput(`\u001B[<32;${String(end)};${String(hint + 1)}M`);
       screen.vt.sendInput(`\u001B[<0;${String(end)};${String(hint + 1)}m`);
       for (let frame = 0; frame < 20 && copies.length === 0; frame++) await screen.vt.waitForRender();
-      expect(copies).toEqual(['Select messages to undo\n↑↓ navigate · Enter select · Esc cancel']);
+
+      const firstChoice = rows.findIndex((row) => row.includes('Message 4'));
+      const lastChoice = rows.findIndex((row) => row.includes('Message 8'));
+      const choiceStart = rows[firstChoice]!.indexOf('Message 4') + 1;
+      const choiceEnd = rows[lastChoice]!.indexOf('Message 8') + 'Message 8'.length;
+      screen.vt.sendInput(`\u001B[<0;${String(choiceStart)};${String(firstChoice + 1)}M`);
+      screen.vt.sendInput(`\u001B[<32;${String(choiceEnd)};${String(lastChoice + 1)}M`);
+      screen.vt.sendInput(`\u001B[<0;${String(choiceEnd)};${String(lastChoice + 1)}m`);
+      for (let frame = 0; frame < 20 && copies.length < 2; frame++) await screen.vt.waitForRender();
+      expect(copies).toEqual([
+        'Select messages to undo\n↑↓ navigate · Enter select · Esc cancel',
+        'Message 4\nMessage 5\nMessage 6\nMessage 7\nMessage 8',
+      ]);
+      expect(onSelect).not.toHaveBeenCalled();
+
+      const thumbRow = rows.findIndex((row, index) => index >= firstChoice && index <= lastChoice && row.includes('┃'));
+      expect(thumbRow).toBeGreaterThanOrEqual(firstChoice);
+      const barColumn = rows[thumbRow]!.indexOf('┃') + 1;
+      screen.vt.sendInput(`\u001B[<0;${String(barColumn)};${String(thumbRow + 1)}M`);
+      screen.vt.sendInput(`\u001B[<32;${String(barColumn)};${String(firstChoice + 1)}M`);
+      screen.vt.sendInput(`\u001B[<0;${String(barColumn)};${String(firstChoice + 1)}m`);
+      await screen.vt.waitForRender();
+      expect(screen.vt.getViewport().join('\n')).toContain('Message 1');
+    } finally {
+      screen.state.ui.stop();
+    }
+  });
+
+  it('updates the selected turn under a stationary pointer on wheel scroll without hijacking keyboard navigation', async () => {
+    const onSelect = vi.fn();
+    const selector = new UndoSelectorComponent({
+      choices: choices(12),
+      layout: { maxBodyRows: 5, follow: 'end' },
+      onSelect,
+      onCancel: vi.fn(),
+    });
+    const screen = await showOnDomHost(selector);
+    try {
+      const initialRows = screen.vt.getViewport();
+      const targetY = initialRows.findIndex((row) => row.includes('Message 10'));
+      expect(targetY).toBeGreaterThan(0);
+      const targetX = initialRows[targetY]!.indexOf('Message 10') + 1;
+      const sgrRow = targetY + 1;
+
+      screen.vt.sendInput(`\u001B[<35;${String(targetX)};${String(sgrRow)}M`);
+      await settle(screen);
+      expect(screen.vt.getViewport()[targetY]).toContain('❯ Message 10');
+
+      screen.vt.sendInput(`\u001B[<64;${String(targetX)};${String(sgrRow)}M`);
+      await settle(screen);
+      expect(screen.vt.getViewport()[targetY]).toContain('❯ Message 9');
+
+      screen.vt.sendInput(`\u001B[<65;${String(targetX)};${String(sgrRow)}M`);
+      await settle(screen);
+      expect(screen.vt.getViewport()[targetY]).toContain('❯ Message 10');
+
+      for (let step = 0; step < 8; step++) key(UP)(screen);
+      await settle(screen);
+      expect(screen.vt.getViewport().some((row) => row.includes('❯ Message 2'))).toBe(true);
+
+      key('\r')(screen);
+      await settle(screen);
+      expect(onSelect).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'turn-2' }));
     } finally {
       screen.state.ui.stop();
     }

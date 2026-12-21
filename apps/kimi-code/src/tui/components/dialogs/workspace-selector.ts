@@ -13,7 +13,7 @@ import { Box, Span, TextBlock, themeColor } from '@moonshot-ai/pi-tui/dom';
 import { warningLines } from '#/tui/components/chrome/dock-section';
 import { CURRENT_MARK, SELECT_POINTER } from '#/tui/constant/symbols';
 import { currentTheme } from '#/tui/theme';
-import { rowIndexAt } from '#/tui/utils/mouse-hit-test';
+import { focusOnUnfocusedMouse, rowIndexAt } from '#/tui/utils/mouse-hit-test';
 import { SearchableList } from '#/tui/utils/searchable-list';
 import { isSettlingClick } from '#/tui/utils/terminal-focus';
 
@@ -23,7 +23,7 @@ import {
   ElementDialog,
   fadeUnlessFocused,
   indented,
-  rowRegions,
+  PointerPressTracker,
   ruledFrame,
   showChoice,
   showText,
@@ -74,6 +74,7 @@ interface ChoiceRow {
   readonly choice: WorkspaceChoice;
   readonly pointer: Span;
   readonly name: Span;
+  index: number;
 }
 
 interface SelectorElements {
@@ -88,7 +89,6 @@ interface SelectorElements {
   readonly footer: Box;
   readonly footerNote: TextBlock;
   choices: ChoiceRow[];
-  firstRow: number;
 }
 
 export class WorkspaceSelectorComponent extends ElementDialog<SelectorElements> {
@@ -96,6 +96,7 @@ export class WorkspaceSelectorComponent extends ElementDialog<SelectorElements> 
   private readonly list: SearchableList<WorkspaceChoice>;
   private readonly totalCount: number;
   private readonly shownAt = Date.now();
+  private readonly press = new PointerPressTracker();
   private choiceRegions: readonly ChoiceRegion[] = [];
   private warning: string | undefined;
 
@@ -152,41 +153,21 @@ export class WorkspaceSelectorComponent extends ElementDialog<SelectorElements> 
   }
 
   private applyMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
-    if (!this.focused) {
-      return event.type === 'click'
-        ? { handled: true, focus: true }
-        : event.type === 'press'
-          ? { handled: true }
-          : undefined;
-    }
+    if (!this.focused) return focusOnUnfocusedMouse(event);
+    if (this.elements?.root.isConnected === true) return undefined;
 
     if (event.type === 'wheel') {
-      const view = this.list.view();
-      if (event.wheelDelta !== undefined && event.wheelDelta !== 0) {
-        const before = view.selectedIndex;
-        if (view.page.pageCount > 1) {
-          if (event.wheelDelta < 0) this.list.pageUp();
-          else this.list.pageDown();
-        } else if (event.wheelDelta < 0) {
-          this.list.moveUp();
-        } else {
-          this.list.moveDown();
-        }
-        const changed = this.list.view().selectedIndex !== before;
-        if (changed) this.warning = undefined;
-        return { handled: true, render: changed };
-      }
-      return { handled: true };
+      return { handled: true, render: this.scrollChoices(event.wheelDelta ?? 0) };
     }
 
     if (event.type === 'move') {
-      const index = this.choiceIndexAt(event.y);
+      const index = rowIndexAt(this.choiceRegions, event.y);
       if (index === undefined) return undefined;
       return { handled: true, render: this.selectIndex(index) };
     }
 
     if (event.button !== 'left') return undefined;
-    const index = this.choiceIndexAt(event.y);
+    const index = rowIndexAt(this.choiceRegions, event.y);
     if (index === undefined) return undefined;
 
     if (event.type === 'press') {
@@ -203,10 +184,21 @@ export class WorkspaceSelectorComponent extends ElementDialog<SelectorElements> 
     return { handled: true };
   }
 
-  private choiceIndexAt(y: number): number | undefined {
-    const elements = this.elements;
-    if (elements?.root.isConnected !== true) return rowIndexAt(this.choiceRegions, y);
-    return rowIndexAt(rowRegions(elements.rows.children, elements.root, elements.firstRow), y);
+  private scrollChoices(wheelDelta: number): boolean {
+    if (wheelDelta === 0) return false;
+    const view = this.list.view();
+    const before = view.selectedIndex;
+    if (view.page.pageCount > 1) {
+      if (wheelDelta < 0) this.list.pageUp();
+      else this.list.pageDown();
+    } else if (wheelDelta < 0) {
+      this.list.moveUp();
+    } else {
+      this.list.moveDown();
+    }
+    const changed = this.list.view().selectedIndex !== before;
+    if (changed) this.warning = undefined;
+    return changed;
   }
 
   private selectIndex(index: number): boolean {
@@ -340,8 +332,13 @@ export class WorkspaceSelectorComponent extends ElementDialog<SelectorElements> 
       footer,
       footerNote,
       choices: [],
-      firstRow: 0,
     };
+    this.press.watch(elements.root);
+    elements.root.addEventListener('wheel', (event) => {
+      if (!this.focused) return;
+      event.preventDefault();
+      if (this.scrollChoices(event.deltaY)) this.updateElements();
+    });
     elements.root.append(
       indented(1, title),
       indented(1, hint),
@@ -370,15 +367,29 @@ export class WorkspaceSelectorComponent extends ElementDialog<SelectorElements> 
       elements.choices.some((row, offset) => row.choice !== shown[offset])
     ) {
       const nameWidth = Math.max(0, ...shown.map((choice) => visibleWidth(choice.name)));
-      elements.choices = shown.map((choice) => choiceRow(choice, nameWidth));
+      elements.choices = shown.map((choice) => {
+        const row = choiceRow(choice, nameWidth);
+        this.press.bind(row.element, {
+          active: () => this.focused,
+          shownAt: this.shownAt,
+          select: () => {
+            if (this.selectIndex(row.index)) this.updateElements();
+          },
+          activate: () => {
+            const chosen = this.list.view().items[row.index];
+            if (chosen !== undefined && this.confirmChoice(chosen)) this.updateElements();
+          },
+        });
+        return row;
+      });
       elements.rows.replaceChildren(...elements.choices.map((row) => row.element));
     }
-    elements.firstRow = view.page.start;
     elements.choices.forEach((row, offset) => {
+      row.index = view.page.start + offset;
       showChoice(
         row.pointer,
         row.name,
-        view.page.start + offset === view.selectedIndex,
+        row.index === view.selectedIndex,
         row.choice.workspace.disabled ? 'textDim' : 'text',
       );
     });
@@ -400,5 +411,5 @@ function choiceRow(choice: WorkspaceChoice, nameWidth: number): ChoiceRow {
   const element = new Box();
   Object.assign(element.style, { flexDirection: 'row', gap: 2 });
   element.append(nameCell, details);
-  return { element, choice, pointer, name };
+  return { element, choice, pointer, name, index: 0 };
 }

@@ -139,6 +139,7 @@ describe('PluginMcpSelectorComponent on the new host', () => {
       [false, true].map(async (asElements) => {
         const picked: string[] = [];
         const panel = selector(SERVERS, (selection) => picked.push(selection));
+        if (asElements) Object.assign(panel, { handleMouse: () => undefined });
         const screen = await showOnDomHost(asElements ? panel : asLines(panel), { width: 72 });
         try {
           pointer(35, 'example.test/mcp/search')(screen);

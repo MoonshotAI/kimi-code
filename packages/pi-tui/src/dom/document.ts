@@ -1,8 +1,9 @@
+import type { TerminalColorMode } from "../colors.ts";
 import type { TerminalColors } from "../terminal-colors.ts";
 import { isImageLine } from "../terminal-image.ts";
 import { SEGMENT_RESET } from "../tui.ts";
 import { sliceWithWidth, visibleWidth } from "../utils.ts";
-import { type ParsedLine, serializeCells, shownWidth } from "./ansi-line.ts";
+import { parseAnsiLine, type ParsedLine, serializeCells, shownWidth } from "./ansi-line.ts";
 import { AnsiComponentElement, renderedSymbol } from "./ansi-component-element.ts";
 import {
 	CellBuffer,
@@ -47,6 +48,7 @@ import { inDocumentFrame, TextSweep, textSweepSymbol, withTemporaryText } from "
 
 export interface DocumentHost {
 	requestRender(): void;
+	readonly colorMode?: TerminalColorMode;
 }
 
 export interface CursorPosition {
@@ -58,6 +60,7 @@ interface Frame {
 	readonly buffer: CellBuffer;
 	cursor: CursorPosition | null;
 	images: ImagePlacement[];
+	readonly topLayer?: boolean;
 }
 
 interface ComponentLine {
@@ -143,7 +146,7 @@ export function paintTopLayer(
 	layers: FrameLayer[],
 	paintOver?: (element: Element) => void,
 ): CursorPosition | null {
-	const frame: Frame = { buffer, cursor: null, images: [] };
+	const frame: Frame = { buffer, cursor: null, images: [], topLayer: true };
 	buffer.colors = document[cellColorsSymbol];
 	const viewport = { x: 0, y: 0, width: buffer.width, height: buffer.height };
 	inDocumentFrame(document[textSweepSymbol], () => {
@@ -210,8 +213,10 @@ export function renderElementToAnsiLines(element: Element, width: number): strin
 	return withTemporaryText(() =>
 		withStandaloneLayout(element, columns, (rect) => {
 			const buffer = new CellBuffer(columns, rect.height);
-			const document = documents.get(rootOf(element));
+			const root = rootOf(element);
+			const document = documents.get(root);
 			if (document) buffer.colors = document[cellColorsSymbol];
+			const colorMode = hostOf(root)?.colorMode ?? "truecolor";
 			const area = { x: 0, y: 0, width: columns, height: rect.height };
 			const clip = intersect(rect, area);
 			const componentLines: ComponentLine[][] = [];
@@ -223,7 +228,7 @@ export function renderElementToAnsiLines(element: Element, width: number): strin
 				const lines = (componentLines[row] ??= []);
 				lines.splice(lines.findLastIndex((other) => other.boxStart <= column) + 1, 0, line);
 			}
-			return Array.from({ length: rect.height }, (_, y) => serializeRow(buffer, y, componentLines[y]));
+			return Array.from({ length: rect.height }, (_, y) => serializeRow(buffer, y, componentLines[y], colorMode));
 		}),
 	);
 }
@@ -261,17 +266,22 @@ function collectComponentLines(element: Element, rect: Rect, clip: Rect, bound: 
 	}
 }
 
-function serializeRow(buffer: CellBuffer, y: number, componentLines: readonly ComponentLine[] = []): string {
+function serializeRow(
+	buffer: CellBuffer,
+	y: number,
+	componentLines: readonly ComponentLine[] = [],
+	colorMode: TerminalColorMode = "truecolor",
+): string {
 	const shown = shownWidth(buffer, y);
 	let row = "";
 	let column = 0;
 	for (const [index, { line, lineWidth, boxStart, boxEnd }] of componentLines.entries()) {
-		row += serializeCells(buffer, y, column, boxStart) + line;
+		row += serializeCells(buffer, y, column, boxStart, colorMode) + line;
 		column = boxEnd;
 		const rowGoesOn = index < componentLines.length - 1 || shown > boxEnd;
 		if (rowGoesOn) row += " ".repeat(boxEnd - boxStart - lineWidth) + SEGMENT_RESET;
 	}
-	return row + serializeCells(buffer, y, column, shown);
+	return row + serializeCells(buffer, y, column, shown, colorMode);
 }
 
 /**
@@ -292,6 +302,14 @@ function paintElement(element: Element, rect: Rect, clip: Rect, bound: Rect, fra
 			paintScrollbars(element, rect, clip, buffer, element[scrollMetricsSymbol].dragged);
 		}
 		if (covered) fadeOver(buffer, covered, Math.max(0, opacity));
+	} else if (shows && frame.topLayer && element instanceof AnsiComponentElement) {
+		const context = paintContext(rect, clip, frame);
+		const { lines, lineOffset } = element[renderedSymbol];
+		for (let y = 0; y < context.height && lineOffset + y < lines.length; y++) {
+			const cells = parseAnsiLine(lines[lineOffset + y]!, context.width);
+			if (cells.width > 0) context.writeLine(cells, 0, y);
+			if (cells.cursorColumn !== null) context.setHardwareCursor(cells.cursorColumn, y);
+		}
 	} else if (shows) {
 		canvasHooksOf(element)?.paint(paintContext(rect, clip, frame));
 	}

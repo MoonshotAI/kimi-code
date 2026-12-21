@@ -9,7 +9,6 @@ import {
 	type SearchSourceSpan,
 	scanSearchLine,
 } from "./alt-screen-search.ts";
-import { parseAnsiLine } from "./dom/ansi-line.ts";
 import { AnsiComponentElement, renderedSymbol } from "./dom/ansi-component-element.ts";
 import { CellAttr } from "./dom/cell-buffer.ts";
 import { forEachVisibleChild, type TuiDocument } from "./dom/document.ts";
@@ -580,24 +579,6 @@ function samePlaced(a: readonly (Reading | number)[], b: readonly (Reading | num
 export type SearchBoxPart = "previous" | "next" | "input" | "box";
 
 /**
- * The query input of the search box: a legacy component that renders it on one line. Unlike the legacy components in
- * the rest of the document, whose lines the host draws, it paints its lines itself, as the top layer has no lines.
- */
-class SearchInputElement extends AnsiComponentElement {
-	constructor(component: Component) {
-		super(component);
-		this[hooksSymbol].paint = (context) => {
-			const { lines, lineOffset } = this[renderedSymbol];
-			for (let y = 0; y < context.height && lineOffset + y < lines.length; y++) {
-				const cells = parseAnsiLine(lines[lineOffset + y]!, context.width);
-				context.writeLine(cells, 0, y);
-				if (cells.cursorColumn !== null) context.setHardwareCursor(cells.cursorColumn, y);
-			}
-		};
-	}
-}
-
-/**
  * The width of the search box on a screen `columns` wide, as TuiAltScreen sizes its search overlay: 40% of the screen,
  * rounded down, and at least 32 columns, within the screen less a column at each side.
  */
@@ -624,7 +605,7 @@ export class SearchBoxElement extends Box {
 		},
 	};
 	private readonly search: AltScreenSearchComponent;
-	private readonly input: SearchInputElement;
+	private readonly input: AnsiComponentElement;
 	private readonly result = new TextBlock();
 	private readonly navigation = new Box();
 	private readonly previous = new TextBlock();
@@ -644,7 +625,7 @@ export class SearchBoxElement extends Box {
 		super();
 		this[layoutSymbol].topLayer = true;
 		this.search = search;
-		this.input = new SearchInputElement({ render: (width) => [renderInput(width)], invalidate: () => {} });
+		this.input = new AnsiComponentElement({ render: (width) => [renderInput(width)], invalidate: () => {} });
 		this.result.style.dim = true;
 		const frame = new Box();
 		Object.assign(frame.style, { borderStyle: "solid", flexDirection: "row", flexGrow: 1 });

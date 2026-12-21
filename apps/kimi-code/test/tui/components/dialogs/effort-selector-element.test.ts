@@ -98,6 +98,23 @@ describe('EffortSelectorComponent on the new host', () => {
       altClick('Medium'),
     ]);
     expect(picked).toEqual(['high', 'session:medium']);
+
+    const directPicked: string[] = [];
+    const direct = Object.assign(selector(FULL, (effort) => directPicked.push(effort)), {
+      handleMouse: () => undefined,
+    });
+    const screen = await showOnDomHost(direct, { width: 80 });
+    try {
+      pastClickGuard(screen);
+      pointer(35, 'Max')(screen);
+      await screen.vt.waitForRender();
+      expect(screen.vt.getViewport().join('\n')).toContain('[ Max ]');
+      altClick('High')(screen);
+      await screen.vt.waitForRender();
+      expect(directPicked).toEqual(['session:high']);
+    } finally {
+      screen.state.ui.stop();
+    }
   });
 
   it('fades without the focus, as the lines did', async () => {
