@@ -702,6 +702,36 @@ describe('PluginsView skills tab', () => {
     expect(apiMock.listSkillEntries).toHaveBeenCalledWith({ sources: ['plugin', 'builtin'], projectId: 'p-1' });
   });
 
+  it('highlights the matching part of project names when searching in the scope menu', async () => {
+    const original = fakes.workspaces;
+    fakes.workspaces = [
+      { id: 'p-moon', name: 'moonsec-scanner', root: '/work/moonsec-scanner' },
+      ...Array.from({ length: 8 }, (_, index) => ({ id: `p-${index}`, name: `project-${index}`, root: `/work/project-${index}` })),
+    ];
+    try {
+      await mountView();
+      await openSkillsTab();
+
+      host.querySelector<HTMLButtonElement>('.ext-scope__trigger')!.click();
+      await settle();
+      [...host.querySelectorAll<HTMLButtonElement>('.ext-scope__menu .ui-menu-item')]
+        .find((item) => item.textContent?.includes('项目'))!
+        .click();
+      await settle();
+
+      const input = host.querySelector<HTMLInputElement>('.ext-scope__submenu .ext-scope__search input')!;
+      input.value = 'MOON';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      await settle();
+
+      const items = [...host.querySelectorAll<HTMLElement>('.ext-scope__submenu .ext-scope__project-name')];
+      expect(items.map((item) => item.textContent)).toEqual(['moonsec-scanner']);
+      expect(items[0]!.querySelector('.ext-scope__match')?.textContent).toBe('moon');
+    } finally {
+      fakes.workspaces = original;
+    }
+  });
+
   it('routes skill markdown links: references open in preview, web links use the system browser, and other paths only open the file menu', async () => {
     const openExternal = vi.fn(async () => undefined);
     const desktopWindow = window as Window & { kimiDesktop?: { openExternal?: (url: string) => Promise<void> } };

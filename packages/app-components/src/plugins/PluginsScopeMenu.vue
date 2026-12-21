@@ -3,6 +3,7 @@ import { computed, nextTick, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon, Menu, MenuItem, MenuSearch, menuNavigationIndex } from '@moonshot-ai/app-ui';
 import { useAnchoredMenu } from '../composables/useAnchoredMenu';
+import { splitHighlightParts } from './highlightMatch';
 import './pluginsMenu.css';
 
 export interface PluginsScopeProject {
@@ -203,7 +204,12 @@ function onSubmenuKeydown(event: KeyboardEvent): void {
             <span class="ext-scope__row">
               <span class="ext-scope__project">
                 <Icon name="folder-closed" size="sm" />
-                <span class="ext-scope__project-name">{{ project.name }}</span>
+                <span class="ext-scope__project-name">
+                  <template v-for="(part, index) in splitHighlightParts(project.name, query)" :key="index">
+                    <span v-if="part.match" class="ext-scope__match">{{ part.text }}</span>
+                    <template v-else>{{ part.text }}</template>
+                  </template>
+                </span>
               </span>
             </span>
           </MenuItem>
@@ -340,6 +346,10 @@ function onSubmenuKeydown(event: KeyboardEvent): void {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.ext-scope__match {
+  color: var(--color-link);
 }
 
 .ext-scope__empty {
