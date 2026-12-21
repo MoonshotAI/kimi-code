@@ -31,7 +31,7 @@ const { forkMock, logMock, appMock } = vi.hoisted(() => {
 vi.mock('electron', () => ({ app: appMock, utilityProcess: { fork: forkMock } }));
 vi.mock('../../../src/main/diagnostics/log', () => ({ log: logMock }));
 
-import { ENGINE_SERVICE_NAME, ENGINE_START_TIMEOUT_MS, engineExecArgv, startUtilityEngine } from '../../../src/main/server/engine-process';
+import { ENGINE_SERVICE_NAME, ENGINE_START_TIMEOUT_MS, enginePreloads, startUtilityEngine } from '../../../src/main/server/engine-process';
 import { createDesktopBrowserHost } from '../../../src/main/browser/browser-host';
 
 const HOST_INFO = { packaged: false, version: '1.2.3', appPath: '/app', resourcesPath: '/app/resources', userDataPath: '/user-data', singleInstance: true };
@@ -125,23 +125,21 @@ describe('startUtilityEngine', () => {
     const [entry, args, forkOptions] = forkMock.mock.calls[0]!;
     expect(entry).toMatch(/engine\.cjs$/);
     expect(args).toEqual([]);
-    expect(forkOptions).toMatchObject({ serviceName: ENGINE_SERVICE_NAME, stdio: 'pipe' });
+    expect(forkOptions).toMatchObject({ serviceName: ENGINE_SERVICE_NAME, stdio: ['ignore', 'inherit', 'pipe'] });
     expect(start).toHaveBeenCalledWith(
-      { info: HOST_INFO, authSecret: 'launch-secret', webAssetsDir: '/app/desktop-dist', corsOrigins: ['app://renderer'], browserControlEnabled: true, parentPid: process.pid },
+      { info: HOST_INFO, authSecret: 'launch-secret', webAssetsDir: '/app/desktop-dist', corsOrigins: ['app://renderer'], browserControlEnabled: true, parentPid: process.pid, preloads: [] },
       expect.anything(),
     );
     expect({ host: engine.host, port: engine.port, deviceId: engine.deviceId }).toEqual({ host: '127.0.0.1', port: 50999, deviceId: 'device-1' });
   });
 
-  it('writes the engine output into the main log line by line', async () => {
+  it('writes the engine error output into the main log line by line', async () => {
     spawnEngine(async () => fakeEngine([]));
     await startUtilityEngine(options());
 
-    child.stdout.write('listening\nready\n');
-    child.stderr.write('(node) warning\n');
+    child.stderr.write('(node) warning\nUncaught Error: boom\n');
 
-    await expect.poll(() => logMock.info.mock.calls.map(([line]) => line)).toEqual(expect.arrayContaining(['[engine] listening', '[engine] ready']));
-    await expect.poll(() => logMock.warn.mock.calls.map(([line]) => line)).toEqual(['[engine] (node) warning']);
+    await expect.poll(() => logMock.warn.mock.calls.map(([line]) => line)).toEqual(['[engine] (node) warning', '[engine] Uncaught Error: boom']);
   });
 
   it('logs when the engine process is gone', async () => {
@@ -200,11 +198,11 @@ describe('startUtilityEngine', () => {
   });
 });
 
-describe('engineExecArgv', () => {
-  it('forwards preloaded modules to the engine in development builds only', () => {
-    const execArgv = ['--inspect=9229', '-r', '/guard/network.ts', '--require', '/guard/browser.ts', '--require=/guard/other.ts', '--no-warnings'];
+describe('enginePreloads', () => {
+  it('passes the modules preloaded into the main process to the engine in development builds only', () => {
+    const argv = ['/path/to/Electron', '-r', '/guard/network.ts', '--require', '/guard/browser.ts', '--require=/guard/other.ts', '/path/to/app', '--user-data-dir=/tmp/user-data'];
 
-    expect(engineExecArgv(execArgv, false)).toEqual(['-r', '/guard/network.ts', '--require', '/guard/browser.ts', '--require=/guard/other.ts']);
-    expect(engineExecArgv(execArgv, true)).toEqual([]);
+    expect(enginePreloads(argv, false)).toEqual(['/guard/network.ts', '/guard/browser.ts', '/guard/other.ts']);
+    expect(enginePreloads(argv, true)).toEqual([]);
   });
 });

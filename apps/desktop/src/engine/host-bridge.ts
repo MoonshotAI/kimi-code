@@ -57,6 +57,7 @@ export interface EngineStartRequest {
   readonly corsOrigins: readonly string[];
   readonly browserControlEnabled: boolean;
   readonly parentPid: number;
+  readonly preloads: readonly string[];
 }
 
 export interface EngineAddress {

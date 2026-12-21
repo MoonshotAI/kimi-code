@@ -1,8 +1,8 @@
 import { app, session } from 'electron';
 
-import { createEngineHost, type EngineHost } from '../../engine/engine-host';
+import type { EngineHost, EngineHostOptions } from '../../engine/engine-host';
 import type { EngineHostInfo } from '../../engine/host';
-import { createEngineServerLogger } from '../../engine/server-log';
+import type { createEngineServerLogger } from '../../engine/server-log';
 import { log } from '../diagnostics/log';
 import { createRendererLogWriter } from '../diagnostics/renderer-log';
 import { desktopServerSecret } from './server-auth';
@@ -40,6 +40,17 @@ export function desktopEngineHostInfo(): EngineHostInfo {
   };
 }
 
+async function startInlineEngine(options: Omit<EngineHostOptions, 'logger'> & { readonly logger: EngineHostOptions['logger'] | undefined }): Promise<EngineHost> {
+  const [{ createEngineHost }, { createEngineServerLogger }] = await Promise.all([
+    import('../../engine/engine-host'),
+    import('../../engine/server-log'),
+  ]);
+  return createEngineHost({
+    ...options,
+    logger: options.logger ?? createEngineServerLogger(options.info.packaged, createRendererLogWriter(undefined, undefined, 'server')),
+  });
+}
+
 export async function startDesktopServer(
   opts: StartDesktopServerOptions,
 ): Promise<DesktopServerHandle> {
@@ -61,11 +72,11 @@ export async function startDesktopServer(
         corsOrigins,
         deps: { browser: browserHost, log, resolveProxy, onSessionDeleted: forgetSessionBrowserDialogs, serverLog },
       })
-      : await createEngineHost({
+      : await startInlineEngine({
         info,
         log,
         authSecret: desktopServerSecret(),
-        logger: opts.logger ?? createEngineServerLogger(info.packaged, serverLog),
+        logger: opts.logger,
         webAssetsDir: opts.webAssetsDir,
         corsOrigins,
         browser: browserHost,

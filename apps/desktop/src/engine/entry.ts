@@ -1,7 +1,8 @@
-import { createEngineHost, type EngineHost } from './engine-host';
+import { createRequire } from 'node:module';
+
+import type { EngineHost } from './engine-host';
 import { bridgeEngineLog, serveEngineBridge } from './host-bridge';
 import { utilityParentPort } from './rpc';
-import { createEngineServerLogger } from './server-log';
 
 const PARENT_CHECK_INTERVAL_MS = 5_000;
 
@@ -25,6 +26,12 @@ const parentPort = (process as NodeJS.Process & { readonly parentPort?: ParentPo
 if (parentPort === undefined) throw new Error('The Kimi Code engine must run in an Electron utility process');
 
 serveEngineBridge(utilityParentPort(parentPort), async (request, { main, browser }) => {
+  const load = createRequire(import.meta.url);
+  for (const preload of request.preloads) load(preload);
+  const [{ createEngineHost }, { createEngineServerLogger }] = await Promise.all([
+    import('./engine-host'),
+    import('./server-log'),
+  ]);
   const engine = await createEngineHost({
     info: request.info,
     log: bridgeEngineLog(main),

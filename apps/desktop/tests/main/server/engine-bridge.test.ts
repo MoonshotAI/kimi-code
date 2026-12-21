@@ -98,7 +98,7 @@ async function connect(engine: EngineHost = fakeEngine(), start = vi.fn(async ()
   };
   const main = serveMainBridge(nodeMessagePort(channel.port1), deps, new TrackedProcessMirror((pid) => killed.push(pid)));
   const engineSide = serveEngineBridge(nodeMessagePort(channel.port2), start);
-  const address = await main.engine.request('start', [{ info: HOST_INFO, authSecret: 'launch-secret', corsOrigins: ['app://renderer'], browserControlEnabled: control.enabled(), parentPid: 1 }]);
+  const address = await main.engine.request('start', [{ info: HOST_INFO, authSecret: 'launch-secret', corsOrigins: ['app://renderer'], browserControlEnabled: control.enabled(), parentPid: 1, preloads: [] }]);
   const remote = createRemoteEngineHost(main, address);
   return { control, browser, deps, main, engineSide, remote, killed, start, address };
 }
@@ -129,13 +129,13 @@ describe('engine host bridge', () => {
   it('starts the engine once with the settings the main process sends and answers with its address', async () => {
     const { main, start, address } = await connect();
 
-    const again = await main.engine.request('start', [{ info: HOST_INFO, authSecret: 'launch-secret', corsOrigins: [], browserControlEnabled: true, parentPid: 1 }]);
+    const again = await main.engine.request('start', [{ info: HOST_INFO, authSecret: 'launch-secret', corsOrigins: [], browserControlEnabled: true, parentPid: 1, preloads: [] }]);
 
     expect(address).toEqual({ host: '127.0.0.1', port: 50123, deviceId: 'device-1' });
     expect(again).toEqual(address);
     expect(start).toHaveBeenCalledOnce();
     expect(start).toHaveBeenCalledWith(
-      { info: HOST_INFO, authSecret: 'launch-secret', corsOrigins: ['app://renderer'], browserControlEnabled: true, parentPid: 1 },
+      { info: HOST_INFO, authSecret: 'launch-secret', corsOrigins: ['app://renderer'], browserControlEnabled: true, parentPid: 1, preloads: [] },
       expect.objectContaining({ main: expect.anything(), browser: expect.anything() }),
     );
   });
@@ -148,7 +148,7 @@ describe('engine host bridge', () => {
     const main = serveMainBridge(nodeMessagePort(channel.port1), { browser, log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() }, resolveProxy: vi.fn(), onSessionDeleted: vi.fn(), serverLog: vi.fn() });
     const engineSide = serveEngineBridge(nodeMessagePort(channel.port2), async () => fakeEngine());
 
-    await main.engine.request('start', [{ info: HOST_INFO, authSecret: 'launch-secret', corsOrigins: [], browserControlEnabled: control.enabled(), parentPid: 1 }]);
+    await main.engine.request('start', [{ info: HOST_INFO, authSecret: 'launch-secret', corsOrigins: [], browserControlEnabled: control.enabled(), parentPid: 1, preloads: [] }]);
 
     expect(engineSide.browser.allows('session-1')).toBe(false);
   });

@@ -17,20 +17,20 @@ export function engineEntryPath(): string {
   return fileURLToPath(new URL('./engine.cjs', import.meta.url));
 }
 
-export function engineExecArgv(execArgv: readonly string[], packaged: boolean): string[] {
+export function enginePreloads(argv: readonly string[], packaged: boolean): string[] {
   if (packaged) return [];
-  const forwarded: string[] = [];
-  for (let index = 0; index < execArgv.length; index += 1) {
-    const arg = execArgv[index]!;
-    const next = execArgv[index + 1];
+  const preloads: string[] = [];
+  for (let index = 1; index < argv.length; index += 1) {
+    const arg = argv[index]!;
+    const next = argv[index + 1];
     if ((arg === '-r' || arg === '--require') && next !== undefined) {
-      forwarded.push(arg, next);
+      preloads.push(next);
       index += 1;
     } else if (arg.startsWith('--require=')) {
-      forwarded.push(arg);
+      preloads.push(arg.slice('--require='.length));
     }
   }
-  return forwarded;
+  return preloads;
 }
 
 export function utilityProcessPort(child: UtilityProcess): RpcPort {
@@ -76,11 +76,10 @@ export interface UtilityEngineOptions {
 export async function startUtilityEngine(options: UtilityEngineOptions): Promise<EngineHost> {
   const child = utilityProcess.fork(engineEntryPath(), [], {
     serviceName: ENGINE_SERVICE_NAME,
-    stdio: 'pipe',
+    stdio: ['ignore', 'inherit', 'pipe'],
     env: { ...process.env },
-    execArgv: engineExecArgv(process.execArgv, options.info.packaged),
   });
-  forwardLines(child.stdout, (line) => log.info(line));
+  child.stderr?.pipe(process.stderr, { end: false });
   forwardLines(child.stderr, (line) => log.warn(line));
   const exited = new Promise<number>((resolve) => child.once('exit', resolve));
   const onGone = (_event: Electron.Event, details: Electron.Details): void => {
@@ -101,6 +100,7 @@ export async function startUtilityEngine(options: UtilityEngineOptions): Promise
       corsOrigins: options.corsOrigins,
       browserControlEnabled: options.deps.browser.control.enabled(),
       parentPid: process.pid,
+      preloads: enginePreloads(process.argv, options.info.packaged),
     }]), ENGINE_START_TIMEOUT_MS);
   } catch (error) {
     child.kill();
