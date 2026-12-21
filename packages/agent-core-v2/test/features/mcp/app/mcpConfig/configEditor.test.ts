@@ -47,14 +47,18 @@ afterEach(async () => {
 });
 
 function createEditor(
-  options: { mcpPolicy?: ManagedMcpPolicy; managedServers?: Record<string, McpServerConfigEntry> } = {},
+  options: {
+    mcpPolicy?: ManagedMcpPolicy;
+    managedServers?: Record<string, McpServerConfigEntry>;
+    fs?: IHostFileSystem;
+  } = {},
 ): IMcpConfigEditor {
   const ix = createServices(disposables, {
     additionalServices: (reg) => {
       reg.defineInstance(IFileSystemStorageService, storage);
       reg.definePartialInstance(IBootstrapService, { homeDir: join(root, 'home') });
       reg.define(IMcpConfigStore, McpConfigStore);
-      reg.defineInstance(IHostFileSystem, new HostFileSystem());
+      reg.defineInstance(IHostFileSystem, options.fs ?? new HostFileSystem());
       reg.definePartialInstance(IMcpManagementService, { probeServer: probe as never });
       reg.definePartialInstance(IPluginService, {
         listPlugins: async () => [{ id: 'acme', displayName: 'Acme Tools' }] as never,
@@ -108,6 +112,15 @@ async function makeProject(id: string, options: { trusted?: boolean } = {}): Pro
 async function writeText(path: string, text: string): Promise<void> {
   await mkdir(join(path, '..'), { recursive: true });
   await writeFile(path, text);
+}
+
+function failWritesContaining(fragment: string): IHostFileSystem {
+  return new (class extends HostFileSystem {
+    override async writeBytes(path: string, data: Uint8Array | AsyncIterable<Uint8Array>): Promise<void> {
+      if (path.includes(fragment)) throw new Error(`EACCES: permission denied, open '${path}'`);
+      return super.writeBytes(path, data);
+    }
+  })();
 }
 
 describe('McpConfigEditor.parse', () => {
@@ -359,6 +372,53 @@ describe('McpConfigEditor.save', () => {
       overwrite: true,
     });
     expect(JSON.parse(await readFile(rootFile, 'utf8'))).toEqual({ mcpServers: { pg: { command: 'pg2' } } });
+  });
+
+  it('rolls back an overwritten .mcp.json entry when creating .kimi-code/mcp.json fails', async () => {
+    const project = await makeProject('repo');
+    const rootFile = join(project.root, '.mcp.json');
+    const rootOriginal = '{\n  "mcpServers": {\n    "pg": {\n      "command": "pg"\n    }\n  }\n}\n';
+    await writeText(rootFile, rootOriginal);
+
+    await expect(
+      createEditor({ fs: failWritesContaining('.kimi-code') }).save(
+        { scope: 'project', project },
+        'create',
+        [
+          { name: 'pg', entry: { command: 'pg2' } },
+          { name: 'fresh', entry: { command: 'fresh' } },
+        ],
+        { overwrite: true },
+      ),
+    ).rejects.toThrow('EACCES');
+
+    expect(await readFile(rootFile, 'utf8')).toBe(rootOriginal);
+    await expect(readFile(join(project.root, '.kimi-code', 'mcp.json'), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  it('keeps an existing .kimi-code/mcp.json untouched and rolls back .mcp.json when writing to it fails', async () => {
+    const project = await makeProject('repo');
+    const rootFile = join(project.root, '.mcp.json');
+    const localFile = join(project.root, '.kimi-code', 'mcp.json');
+    const rootOriginal = '{\n  "mcpServers": {\n    "pg": {\n      "command": "pg"\n    }\n  }\n}\n';
+    const localOriginal = '{\n  "mcpServers": {\n    "keep": {\n      "command": "keep"\n    }\n  }\n}\n';
+    await writeText(rootFile, rootOriginal);
+    await writeText(localFile, localOriginal);
+
+    await expect(
+      createEditor({ fs: failWritesContaining('.kimi-code') }).save(
+        { scope: 'project', project },
+        'create',
+        [
+          { name: 'pg', entry: { command: 'pg2' } },
+          { name: 'fresh', entry: { command: 'fresh' } },
+        ],
+        { overwrite: true },
+      ),
+    ).rejects.toThrow('EACCES');
+
+    expect(await readFile(rootFile, 'utf8')).toBe(rootOriginal);
+    expect(await readFile(localFile, 'utf8')).toBe(localOriginal);
   });
 
   it('updates one project server in the file that defines it and leaves the rest of the file alone', async () => {
