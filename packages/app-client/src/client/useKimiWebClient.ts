@@ -63,7 +63,6 @@ import { sessionTasksToAppTasks, subagentDisplayName } from '@moonshot-ai/app-co
 import {
   conversationTurnError,
   conversationTurnRetry,
-  pendingPromptTurn,
   sessionPlansOf,
 } from '@moonshot-ai/app-core/client';
 import {
@@ -75,7 +74,6 @@ import {
   type ConversationNotice,
   type ConversationTurn,
   type ConversationTurnHeader,
-  type ModelContextSnapshot,
 } from '@moonshot-ai/app-core/conversation';
 import { useAppearance, useSidebarTabs } from '@moonshot-ai/app-core/composables';
 import { shouldNotifyCompletion } from '../composables/useNotification';
@@ -88,6 +86,8 @@ import { useTaskOutputStream } from './useTaskOutputStream';
 import type { ManagedMembership } from './types';
 import { setConversationHooks, useConversations, type ConversationEntry } from '../composables/useConversations';
 import { useMainConversation } from '../composables/useMainConversation';
+import { useOptimisticPrompts } from '../composables/useOptimisticPrompts';
+import { useMainTranscript } from '../composables/useMainTranscript';
 import { useDebugContextOverlay } from '../composables/useDebugContextOverlay';
 import { createWorkspaceBoot } from './boot';
 import { createSessionRoute } from './sessionRoute';
@@ -167,7 +167,6 @@ import type {
   AppCatalogProvider,
   AppConfig,
   AppGoal,
-  AppMessage,
   AppModel,
   AppProvider,
   AppQuestionRequest,
@@ -200,7 +199,6 @@ import type {
   ActivityState,
   ActivationBadges,
   ApprovalBlock,
-  ChatTurn,
   ConnectionState,
   ConversationStatus,
   PermissionMode,
@@ -265,6 +263,16 @@ const {
   observeActiveMainConversation,
   observeDebugContext,
 } = useMainConversation();
+const {
+  promptIdOf,
+  nextOptimisticMsgId,
+  unechoedOptimisticMessages,
+  pruneEchoedPrompts: pruneEchoedOptimisticPrompts,
+  pruneSettledOptimisticPrompts,
+  keepQueuedOptimisticPrompts,
+  mainPromptIdToAbort,
+} = useOptimisticPrompts();
+const { turns, activeModelContext, getFileUrl, getSessionMediaUrl } = useMainTranscript();
 
 const { listenToPageEvents } = usePageEvents();
 const { onboarded, setOnboarded, followOnboarding } = useOnboarding();
@@ -459,24 +467,6 @@ function latestCompactionOf(turns: readonly ConversationTurn[]): { key: string; 
     if (item !== undefined) return { key: `${turn.turn_id}\u0000${item.item_id}`, item };
   }
   return undefined;
-}
-
-function mainPromptIdToAbort(sessionId: string): string | undefined {
-  const tail = mainTurnsOf(sessionId).at(-1);
-  if (tail?.status === 'running') return openerPromptId(tail);
-  if (isMainCompactingOrStarting(sessionId)) return undefined;
-  const queued = new Set((promptStore().queueBySession[sessionId] ?? []).map((input) => input.promptId));
-  const pending = unechoedOptimisticMessages(sessionId).findLast((message) => {
-    const promptId = promptIdOf(message);
-    return promptId !== undefined && !queued.has(promptId);
-  });
-  return pending === undefined ? undefined : promptIdOf(pending);
-}
-
-let optimisticMsgSeq = 0;
-function nextOptimisticMsgId(): string {
-  optimisticMsgSeq += 1;
-  return `msg_opt_${Date.now().toString(36)}_${optimisticMsgSeq}`;
 }
 
 function applyEvent(event: ReturnType<typeof toAppEvent>, sessionId: string): void {
@@ -1286,100 +1276,6 @@ const activeTurnEnd = computed<Pick<ConversationTurnHeader, 'outcome' | 'end_rea
   return last?.status === 'ended' ? last : undefined;
 });
 
-const getFileUrlById = (fileId: string): string => getClientApi().getFileUrl(fileId);
-const getSessionMediaUrl = (sessionId: string, fileId: string): string =>
-  getClientApi().getSessionMediaUrl(sessionId, fileId);
-function promptIdOf(message: AppMessage): string | undefined {
-  const promptId = message.metadata?.['kimiWeb.promptId'];
-  return typeof promptId === 'string' ? promptId : undefined;
-}
-
-function unechoedOptimisticMessages(sid: string): AppMessage[] {
-  const optimistic = promptStore().optimisticMessagesBySession[sid] ?? [];
-  if (optimistic.length === 0) return optimistic;
-  const entry = mainConversationOf(sid);
-  const _trackedVersion = entry?.version.value;
-  const turns = entry?.view.turns ?? [];
-  return optimistic.filter((message) => {
-    const promptId = promptIdOf(message);
-    return promptId === undefined || findPromptTurn(turns, promptId) === undefined;
-  });
-}
-
-function pruneEchoedPrompts(sid: string): void {
-  const prompts = promptStore();
-  if (prompts.hasHeldFirstPrompt(sid)) promptPipeline.syncWorktreeHold(sid);
-  const unechoed = unechoedOptimisticMessages(sid);
-  if (unechoed.length !== (prompts.optimisticMessagesBySession[sid]?.length ?? 0)) prompts.setOptimisticMessages(sid, unechoed);
-}
-
-function pendingTranscriptOptimisticMessages(sid: string): AppMessage[] {
-  const unechoed = unechoedOptimisticMessages(sid);
-  if (unechoed.length === 0) return unechoed;
-  const listed = new Set((promptStore().queueBySession[sid] ?? []).map((input) => input.promptId));
-  const latestByPromptId = new Map<string, number>();
-  unechoed.forEach((message, index) => {
-    const promptId = promptIdOf(message);
-    if (promptId !== undefined) latestByPromptId.set(promptId, index);
-  });
-  return unechoed.filter((message, index) => {
-    const promptId = promptIdOf(message);
-    if (promptId === undefined) return true;
-    if (latestByPromptId.get(promptId) !== index) return false;
-    if (listed.has(promptId) || isAwaitingServerQueue(message)) return message.metadata?.['kimiWeb.steered'] === true;
-    return true;
-  });
-}
-
-function isAwaitingServerQueue(message: AppMessage): boolean {
-  return message.metadata?.['kimiWeb.queued'] === true && message.metadata?.['kimiWeb.dequeued'] !== true;
-}
-
-function isUnlaunchedAcceptedSteer(message: AppMessage): boolean {
-  return message.metadata?.['kimiWeb.steered'] === true && message.metadata?.['kimiWeb.steerPhase'] === 'accepted';
-}
-
-function pruneSettledOptimisticPrompts(sid: string): void {
-  if (promptStore().inFlightBySession[sid] === true) return;
-  if (mainTurnRunning(sid) || mainCompacting(sid) || promptStore().pendingCompactionBySession[sid] !== undefined) return;
-  const current = promptStore().optimisticMessagesBySession[sid] ?? [];
-  if (current.length === 0) return;
-  const queued = new Set((promptStore().queueBySession[sid] ?? []).map((input) => input.promptId));
-  const turns = mainTurnsOf(sid);
-  const remaining = current.filter((message) => {
-    const promptId = promptIdOf(message);
-    if (promptId === undefined) return false;
-    if (queued.has(promptId) || isAwaitingServerQueue(message) || isUnlaunchedAcceptedSteer(message)) return true;
-    return findPromptTurn(turns, promptId) !== undefined;
-  });
-  if (remaining.length !== current.length) promptStore().setOptimisticMessages(sid, remaining);
-}
-
-const turns = computed<ChatTurn[]>(() => {
-  const sid = sessionsStore().activeSessionId;
-  if (!sid) return [];
-  const conversation = activeMainConversation();
-  if (conversation === null) return [];
-  const options = {
-    sessionId: sid,
-    getFileUrl: getFileUrlById,
-    getSessionMediaUrl,
-    swarmMode: modeStore().swarmModeBySession[sid] ?? false,
-    debugContext: showDebugContext.value,
-  };
-  const base = mainConversationProjector(conversation.view.turns, options);
-  const held = promptStore().heldFirstPromptBySession[sid];
-  const unechoed = pendingTranscriptOptimisticMessages(sid);
-  const uncovered = held === undefined ? unechoed : [held, ...unechoed];
-  if (uncovered.length === 0) return base;
-  const startNo = base.filter((turn) => turn.role !== 'compaction').length + 1;
-  return [...base, ...uncovered.map((msg, index) => pendingPromptTurn(msg, startNo + index, options))];
-});
-
-const activeModelContext = computed<ModelContextSnapshot | undefined>(() =>
-  showDebugContext.value ? activeMainConversation()?.view.modelContext : undefined,
-);
-
 const promptPending = computed<boolean>(() => {
   const sid = sessionsStore().activeSessionId;
   return sid !== undefined && unechoedOptimisticMessages(sid).length > 0;
@@ -1424,6 +1320,11 @@ function turnPhasesOf(entry: ConversationEntry): Map<string, 'running' | 'settle
   return phases;
 }
 
+function pruneEchoedPrompts(sid: string): void {
+  if (promptStore().hasHeldFirstPrompt(sid)) promptPipeline.syncWorktreeHold(sid);
+  pruneEchoedOptimisticPrompts(sid);
+}
+
 function onMainPage(entry: ConversationEntry, previous: readonly ConversationTurn[], initial: boolean): void {
   const sessionId = entry.sessionId;
   settleMainCompaction(entry, initial);
@@ -1460,13 +1361,7 @@ function onMainPage(entry: ConversationEntry, previous: readonly ConversationTur
     pruneEchoedPrompts(sessionId);
     return;
   }
-  const queued = new Set((promptStore().queueBySession[sessionId] ?? []).map((input) => input.promptId));
-  const current = promptStore().optimisticMessagesBySession[sessionId] ?? [];
-  const retained = current.filter((message) => {
-    const promptId = promptIdOf(message);
-    return promptId !== undefined && (queued.has(promptId) || isAwaitingServerQueue(message) || isUnlaunchedAcceptedSteer(message));
-  });
-  promptStore().setOptimisticMessages(sessionId, retained);
+  keepQueuedOptimisticPrompts(sessionId);
   promptPipeline.resumeQueueIfIdle(sessionId);
 }
 
@@ -2914,7 +2809,7 @@ export function useKimiWebClient() {
     activeAppTasks,
     findBashCommandForTask,
     auxiliaryConversations,
-    getFileUrl: getFileUrlById,
+    getFileUrl,
     getSessionMediaUrl,
     todos,
     goal,
