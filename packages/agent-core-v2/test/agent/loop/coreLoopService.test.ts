@@ -2899,6 +2899,81 @@ describe('AgentLoopService beforeStart barrier and single construction', () => {
     }
   });
 
+  it('admits a synchronous submit before ready as queue and dispatches it once ready resolves', async () => {
+    const ctx = createTestAgent({ model: model(), autoStart: false });
+    await ctx.open();
+    const gate = createControlledPromise<void>();
+    try {
+      const loop = ctx.get(IAgentLoopService);
+      loop.beforeStart('hold', () => gate);
+      model().script(say('ok'));
+
+      expect(loop.canDispatchImmediately()).toBe(false);
+      const submitted = loop.submit({
+        role: 'user',
+        content: [{ type: 'text', text: 'early' }],
+        attributes: { promptId: 'p_early', origin: { kind: 'user' } },
+      });
+      expect(submitted.acceptedAs).toBe('queue');
+      expect(loop.loop.state.inbox.normal.map((entry) => entry.attributes?.promptId)).toEqual(['p_early']);
+
+      const starting = loop.ready();
+      expect(loop.canDispatchImmediately()).toBe(false);
+      expect(model().requests()).toHaveLength(0);
+      gate.resolve();
+      await starting;
+      await loop.settled();
+      expect(model().requests('main').map((request) => request.firstUserText)).toEqual(['early']);
+      await ctx.expectResumeMatches();
+    } finally {
+      gate.resolve();
+      await ctx.dispose();
+    }
+  });
+
+  it('starts the first prompt as a turn without parking it in inbox.normal once ready resolves', async () => {
+    const ctx = createTestAgent({ model: model(), autoStart: false });
+    await ctx.open();
+    const gate = createControlledPromise<void>();
+    try {
+      const loop = ctx.get(IAgentLoopService);
+      loop.beforeStart('hold', () => gate);
+      model().script(held('first-turn', say('first')), say('second'));
+
+      const starting = loop.ready();
+      expect(loop.canDispatchImmediately()).toBe(false);
+      gate.resolve();
+      await starting;
+      expect(loop.canDispatchImmediately()).toBe(true);
+
+      const first = loop.submit({
+        role: 'user',
+        content: [{ type: 'text', text: 'first' }],
+        attributes: { promptId: 'p_first', origin: { kind: 'user' } },
+      });
+      expect(first.acceptedAs).toBe('turn');
+      expect(loop.loop.state.inbox.normal).toHaveLength(0);
+      expect(loop.loop.state.status).toBe('running');
+
+      const second = loop.submit({
+        role: 'user',
+        content: [{ type: 'text', text: 'second' }],
+        attributes: { promptId: 'p_second', origin: { kind: 'user' } },
+      });
+      expect(second.acceptedAs).toBe('queue');
+      expect(loop.loop.state.inbox.normal.map((entry) => entry.attributes?.promptId)).toEqual(['p_second']);
+      expect(loop.moveQueued('p_second', 'p_first')).toBe(false);
+
+      model().hold('first-turn').release();
+      await loop.settled();
+      expect(model().requests('main').map((request) => request.userTextsSinceReply.at(-1))).toEqual(['first', 'second']);
+      await ctx.expectResumeMatches();
+    } finally {
+      gate.resolve();
+      await ctx.dispose();
+    }
+  });
+
   it('rejects duplicate ids and registrations after start enters the barrier', async () => {
     const ctx = createTestAgent({ model: model(), autoStart: false });
     await ctx.open();
