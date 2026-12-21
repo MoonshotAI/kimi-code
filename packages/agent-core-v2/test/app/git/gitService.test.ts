@@ -964,9 +964,9 @@ describe('GitService', () => {
           worktree_status: 'unchanged',
           staged_stats: { additions: 2, deletions: 1 },
         },
-        { path: 'fresh.txt', index_status: 'unchanged', worktree_status: 'untracked' },
+        { path: 'fresh.txt', index_status: 'unchanged', worktree_status: 'untracked', unstaged_stats: { additions: 1, deletions: 0 } },
       ]);
-      expect(result.additions).toBe(2);
+      expect(result.additions).toBe(3);
       expect(result.deletions).toBe(1);
 
       const diff = await service.scopedDiff!(repo, {
@@ -1095,6 +1095,25 @@ describe('GitService', () => {
 
       const scoped = await service.revisionChanges!(join(repo, 'sub'), { scope: 'branch', base: 'base-ref', scopeToCwd: true });
       expect(scoped.files.map((file) => file.path)).toEqual(['tracked.txt', 'nested/new.txt']);
+      for (const result of [fromSubdir, scoped]) {
+        expect(result.files[1]!.unstaged_stats).toEqual({ additions: 1, deletions: 0 });
+        expect(result.additions).toBe(2);
+      }
+    });
+
+    it('leaves the stats of an untracked file it cannot count empty in branch scope and still counts the others', async () => {
+      writeFileSync(join(repo, 'a.txt'), 'one\n');
+      commitAll('init');
+      git(repo, 'branch', 'base-ref');
+      writeFileSync(join(repo, 'huge.txt'), 'x\n'.repeat(600_000));
+      writeFileSync(join(repo, 'small.txt'), 'one\ntwo\n');
+
+      const result = await service.revisionChanges!(repo, { scope: 'branch', base: 'base-ref' });
+      expect(result.files).toEqual([
+        { path: 'huge.txt', index_status: 'unchanged', worktree_status: 'untracked' },
+        { path: 'small.txt', index_status: 'unchanged', worktree_status: 'untracked', unstaged_stats: { additions: 2, deletions: 0 } },
+      ]);
+      expect(result).toMatchObject({ additions: 2, deletions: 0 });
     });
 
     it('keeps rename detection in scoped diffs by including the source path', async () => {
@@ -1133,7 +1152,10 @@ describe('GitService', () => {
       writeFileSync(join(repo, 'gone.txt'), 'recreated\n');
 
       const revision = await service.revisionChanges!(repo, { scope: 'branch', base: 'base-ref' });
-      expect(revision.files).toMatchObject([{ path: 'gone.txt', index_status: 'modified' }]);
+      expect(revision.files).toMatchObject([
+        { path: 'gone.txt', index_status: 'modified', staged_stats: { additions: 1, deletions: 2 } },
+      ]);
+      expect(revision).toMatchObject({ additions: 1, deletions: 2 });
 
       const diff = await service.scopedDiff!(repo, {
         scope: 'branch',

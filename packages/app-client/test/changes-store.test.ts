@@ -242,6 +242,31 @@ describe('changesStore and useChanges', () => {
     }
   });
 
+  it('lists untracked files of a branch as added with their line counts and leaves uncountable ones empty', async () => {
+    apiMock.getGitStatus.mockImplementation(async (_sid, input) =>
+      input?.revision === undefined
+        ? baseStatus({ defaultBranch: 'origin/main' })
+        : baseStatus({
+            revision: {
+              files: [
+                { path: 'fresh.ts', indexStatus: 'unchanged', worktreeStatus: 'untracked', unstagedStats: { additions: 7, deletions: 0 } },
+                { path: 'huge.log', indexStatus: 'unchanged', worktreeStatus: 'untracked' },
+              ],
+              additions: 7,
+              deletions: 0,
+            },
+          }),
+    );
+    const { selectScope, changeFilesOf } = useChanges();
+    const key = changesViewKey('s1', '/repo');
+    await selectScope('s1', 'branch', { root: '/repo' });
+    expect(changeFilesOf(key).map((f) => [f.path, f.status, f.additions, f.deletions])).toEqual([
+      ['fresh.ts', 'added', 7, 0],
+      ['huge.log', 'added', null, null],
+    ]);
+    expect(changesStore().viewOf(key).loading).toBe(false);
+  });
+
   it('shows a staged deletion recreated in the worktree as one modified file', async () => {
     apiMock.getGitStatus.mockResolvedValue(baseStatus({
       files: [{

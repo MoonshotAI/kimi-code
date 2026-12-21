@@ -104,16 +104,20 @@ function statusFromCode(code: GitFileStatusCode): ChangeFileSummary['status'] {
   }
 }
 
+function isUntracked(file: GitFileChange): boolean {
+  return file.worktreeStatus === 'untracked' && file.indexStatus === 'unchanged';
+}
+
 function statsOf(
   scope: ChangesPanelScope,
   file: GitFileChange,
 ): { additions: number | null; deletions: number | null; binary?: boolean } {
   let stats: GitLineStats | undefined;
   if (scope === 'staged' || scope === 'commit' || scope === 'branch') {
-    stats = file.stagedStats ?? file.uncommittedStats;
+    stats = file.stagedStats ?? file.uncommittedStats ?? (isUntracked(file) ? file.unstagedStats : undefined);
   } else if (scope === 'unstaged') {
     stats = file.unstagedStats;
-  } else if (file.worktreeStatus === 'untracked' && file.indexStatus === 'unchanged') {
+  } else if (isUntracked(file)) {
     stats = file.unstagedStats;
   } else {
     stats = file.uncommittedStats;
@@ -142,7 +146,7 @@ function summarizeGitFile(file: GitFileChange, scope: ChangesPanelScope): Change
   let status: ChangeFileSummary['status'];
   if (file.indexStatus === 'conflicted' || file.worktreeStatus === 'conflicted') {
     status = 'conflicted';
-  } else if (scope === 'unstaged') {
+  } else if (scope === 'unstaged' || (scope === 'branch' && isUntracked(file))) {
     status = statusFromCode(file.worktreeStatus);
   } else if (scope === 'staged' || scope === 'commit' || scope === 'branch') {
     status = statusFromCode(file.indexStatus);

@@ -13,6 +13,7 @@ const props = defineProps<{
   baseRef: string | null;
   files: ChangeFileSummary[];
   gitStatus: GitStatusEntry | null;
+  loading?: boolean;
   roots: readonly string[];
   cwd?: string;
   root?: string;
@@ -50,16 +51,21 @@ const fileCountLabel = computed(() =>
 const totals = computed(() => {
   let additions = 0;
   let deletions = 0;
-  let pending = false;
+  let missing = 0;
   for (const file of props.files) {
     if (file.additions === null || file.deletions === null) {
-      pending = true;
+      missing += 1;
       continue;
     }
     additions += file.additions;
     deletions += file.deletions;
   }
-  return { additions, deletions, pending };
+  return {
+    additions,
+    deletions,
+    pending: missing > 0 && props.loading,
+    known: props.files.length === 0 || missing < props.files.length,
+  };
 });
 
 const effectiveBase = computed(() => props.baseRef ?? props.gitStatus?.defaultBranch ?? 'main');
@@ -125,7 +131,7 @@ const prStateLabel = computed(() => {
         <span class="chdr-fc">{{ fileCountLabel }}</span>
         <span class="chdr-tot">
           <span v-if="totals.pending" class="chdr-wait">{{ t('diff.counting') }}</span>
-          <template v-else>
+          <template v-else-if="totals.known">
             <span class="chdr-add">+{{ totals.additions.toLocaleString() }}</span>
             <span class="chdr-del">−{{ totals.deletions.toLocaleString() }}</span>
           </template>

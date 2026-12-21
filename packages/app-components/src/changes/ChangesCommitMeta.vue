@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { GitCommitSummary } from '@moonshot-ai/app-core/api';
-import { copyTextToClipboard } from '@moonshot-ai/app-core/lib';
 import { Badge, Icon, IconButton } from '@moonshot-ai/app-ui';
+import { useCopyFeedback } from '../composables/useCopyFeedback';
 
 const props = defineProps<{
   commit: GitCommitSummary;
@@ -12,7 +12,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   selectCommit: [sha: string];
-  notify: [message: string];
+  expand: [];
 }>();
 
 const { t, locale } = useI18n();
@@ -36,9 +36,16 @@ const commitUrl = computed(() =>
   props.repoUrl ? `${props.repoUrl.replace(/\/$/, '')}/commit/${props.commit.sha}` : null,
 );
 
-async function copySha(): Promise<void> {
-  await copyTextToClipboard(props.commit.sha);
-  emit('notify', t('diff.copiedSha'));
+const { state: shaCopy, copy: copyText, reset: resetCopy } = useCopyFeedback();
+watch(() => props.commit.sha, resetCopy);
+const copyShaLabel = computed(() => {
+  if (shaCopy.value === 'copied') return t('diff.copied');
+  return shaCopy.value === 'failed' ? t('sidebar.copyFailed') : t('diff.copySha');
+});
+
+function toggleExpanded(): void {
+  expanded.value = !expanded.value;
+  if (expanded.value) emit('expand');
 }
 
 function openCommit(): void {
@@ -53,7 +60,7 @@ function openCommit(): void {
       class="ccm-head"
       :aria-expanded="expanded"
       :title="expanded ? t('diff.collapseCommit') : t('diff.expandCommit')"
-      @click="expanded = !expanded"
+      @click="toggleExpanded"
     >
       <span class="ccm-chev"><Icon name="chevron-right" size="sm" /></span>
       <span class="ccm-subj">{{ commit.subject }}</span>
@@ -65,9 +72,10 @@ function openCommit(): void {
       <span class="ccm-dot">·</span>
       <span class="ccm-sha">
         <span class="ccm-hx">{{ expanded ? commit.sha : commit.shortSha }}</span>
-        <IconButton v-if="expanded" size="xs" :label="t('diff.copySha')" :tooltip="t('diff.copySha')" @click="copySha">
-          <Icon name="copy" size="sm" />
+        <IconButton v-if="expanded" class="ccm-copy" size="xs" :label="copyShaLabel" :tooltip="copyShaLabel" @click="copyText(commit.sha)">
+          <Icon :name="shaCopy === 'copied' ? 'check' : 'copy'" size="sm" />
         </IconButton>
+        <span v-if="expanded && shaCopy !== 'idle'" class="ccm-copied" role="status">{{ copyShaLabel }}</span>
         <IconButton v-if="expanded && commitUrl" size="xs" :label="t('diff.openCommit')" :tooltip="t('diff.openCommit')" @click="openCommit">
           <Icon name="arrow-up-right" size="sm" />
         </IconButton>
@@ -165,6 +173,9 @@ function openCommit(): void {
   font-family: var(--font-mono);
   color: var(--color-text-faint);
   overflow-wrap: anywhere;
+}
+.ccm-copied {
+  white-space: nowrap;
 }
 .ccm-link {
   border: none;

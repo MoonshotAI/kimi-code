@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, inject, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { EmptyState, focusMenuContainerItem, Icon, IconButton, Menu, MenuItem, Spinner } from '@moonshot-ai/app-ui';
-import { copyTextToClipboard, isWindowsPath, normalizeRelativePath, pathRelativeTo, resolveLocalPath } from '@moonshot-ai/app-core/lib';
+import { EmptyState, focusMenuContainerItem, Icon, Menu, MenuItem, Spinner } from '@moonshot-ai/app-ui';
+import { isWindowsPath, normalizeRelativePath, pathRelativeTo, resolveLocalPath } from '@moonshot-ai/app-core/lib';
+import { toast } from '@moonshot-ai/app-client/client';
 import { OpenInServiceKey, type OpenInAppEntry } from '@moonshot-ai/app-client/contracts';
 import { useChanges, type ChangeFileSummary } from '@moonshot-ai/app-client/composables';
 import {
@@ -23,6 +24,7 @@ import type { DiffCommentTarget } from './ChangesDiffLines.vue';
 import { baseOfPath, groupChangeFiles, orderChangeFiles } from './changesNavigation';
 import FileTreeSidebarFrame from '../FileTreeSidebarFrame.vue';
 import { useAnchoredMenu } from '../composables/useAnchoredMenu';
+import { useCopyFeedback } from '../composables/useCopyFeedback';
 import { openFileContextMenu } from '../chat/fileContextMenu';
 
 const props = withDefaults(
@@ -429,6 +431,7 @@ const editorCatalog = ref<OpenInAppEntry[]>([]);
 async function openFileMenu(file: ChangeFileSummary, event: MouseEvent): Promise<void> {
   scopeMenu.close();
   baseMenu.close();
+  resetPathCopy();
   fileMenuTarget.value = file;
   editorCatalog.value = [];
   await fileMenu.toggleAnchored(event, 'right');
@@ -436,11 +439,11 @@ async function openFileMenu(file: ChangeFileSummary, event: MouseEvent): Promise
   editorCatalog.value = openInService ? await openInService.catalog('file', absPathOf(file.sourcePath ?? file.path)) : [];
 }
 
-async function copyFilePath(file: ChangeFileSummary): Promise<void> {
-  fileMenu.close();
-  await copyTextToClipboard(file.path);
-  notify(t('diff.copiedPath'));
-}
+const { state: pathCopy, copy: copyPath, reset: resetPathCopy } = useCopyFeedback(() => fileMenu.close());
+const copyPathLabel = computed(() => {
+  if (pathCopy.value === 'copied') return t('diff.copied');
+  return pathCopy.value === 'failed' ? t('sidebar.copyFailed') : t('diff.copyPath');
+});
 
 function openInApp(file: ChangeFileSummary, appId: string): void {
   fileMenu.close();
@@ -487,20 +490,16 @@ function submitComment(): void {
   notify(t('diff.commentAdded'));
 }
 
-const toastText = ref('');
-let toastTimer: ReturnType<typeof setTimeout> | null = null;
-function notify(text: string): void {
-  toastText.value = text;
-  if (toastTimer) clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => {
-    toastText.value = '';
-  }, 3200);
+function notify(title: string): void {
+  toast({ layout: 'bar', mode: 'replace', title, duration: 3200 });
 }
 
 function onRefresh(): void {
   closeMenus();
   if (!props.sessionId) return;
-  void refreshChanges(props.sessionId, { root: props.root }).then(() => notify(t('diff.upToDateToast')));
+  void refreshChanges(props.sessionId, { root: props.root }).then(() => {
+    if (!view.value?.error) notify(t('diff.upToDateToast'));
+  });
 }
 
 function updatePrefs(patch: Partial<ChangesDisplayPrefs>): void {
@@ -634,7 +633,6 @@ onBeforeUnmount(() => {
   stopProbing();
   resizeObserver?.disconnect();
   if (typeof document !== 'undefined') document.removeEventListener('mousedown', onDocMousedownForTree, true);
-  if (toastTimer) clearTimeout(toastTimer);
   if (scrollRaf) cancelAnimationFrame(scrollRaf);
 });
 </script>
@@ -657,6 +655,7 @@ onBeforeUnmount(() => {
       :base-ref="view?.baseRef ?? null"
       :files="files"
       :git-status="gitStatus"
+      :loading="view?.loading === true"
       :roots="roots"
       :cwd="cwd"
       :root="root"
@@ -704,7 +703,7 @@ onBeforeUnmount(() => {
             :commit="selectedCommit"
             :repo-url="repoWebUrl"
             @select-commit="onSelectCommit"
-            @notify="notify"
+            @expand="treeOverlayOpen = false"
           />
           <EmptyState v-if="files.length === 0" class="cp-empty" :title="emptyCopy[0]" :hint="emptyCopy[1]" />
           <template v-else>
@@ -816,9 +815,9 @@ onBeforeUnmount(() => {
         @click.stop
         @keydown="onFileMenuKeydown"
       >
-        <MenuItem @click="copyFilePath(fileMenuTarget)">
-          <Icon name="copy" size="sm" />
-          {{ t('diff.copyPath') }}
+        <MenuItem class="cp-copy-path" @click="copyPath(fileMenuTarget.path)">
+          <Icon :name="pathCopy === 'copied' ? 'check' : 'copy'" size="sm" />
+          {{ copyPathLabel }}
         </MenuItem>
         <template v-if="editorCatalog.length > 0">
           <MenuItem separator />
@@ -831,13 +830,6 @@ onBeforeUnmount(() => {
         </template>
       </Menu>
     </Transition>
-
-    <div v-if="toastText" class="cp-toast" role="status">
-      <span>{{ toastText }}</span>
-      <IconButton size="xs" :label="t('diff.dismiss')" @click="toastText = ''">
-        <Icon name="close" size="sm" />
-      </IconButton>
-    </div>
   </div>
 </template>
 
@@ -974,24 +966,4 @@ onBeforeUnmount(() => {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.cp-toast {
-  position: absolute;
-  left: 50%;
-  transform: translateX(-50%);
-  bottom: 48px;
-  z-index: 45;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  background: var(--color-surface-raised);
-  color: var(--color-text);
-  border: var(--p-hairline) solid var(--color-line-strong);
-  border-radius: var(--radius-md);
-  box-shadow: var(--shadow-menu);
-  padding: 7px 8px 7px 14px;
-  font-size: var(--text-xs);
-  max-width: calc(100% - 24px);
-}
-
-
 </style>

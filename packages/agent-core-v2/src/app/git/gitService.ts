@@ -307,28 +307,34 @@ export class GitService implements IGitService {
     if (listed.exitCode !== 0) {
       return { additions: 0, byFile: new Map(), failure: commandFailure('git ls-files --others', listed) };
     }
-    const files = listed.stdout
-      .split('\0')
-      .filter((file) => file.length > 0)
-      .slice(0, UNTRACKED_STATS_MAX_FILES);
+    const counted = await this.countLines(listed.stdout.split('\0').filter((file) => file.length > 0), (rel) => join(cwd, rel));
     const byFile = new Map<string, number>();
     let additions = 0;
+    for (const [rel, lines] of counted) {
+      additions += lines;
+      byFile.set(pathPrefix !== '' && rel.startsWith(pathPrefix) ? rel.slice(pathPrefix.length) : rel, lines);
+    }
+    return { additions, byFile };
+  }
+
+  private async countLines(paths: readonly string[], toPath: (path: string) => string): Promise<Map<string, number>> {
+    const queue = paths.slice(0, UNTRACKED_STATS_MAX_FILES);
+    const counted = new Map<string, number>();
     let cursor = 0;
     const worker = async (): Promise<void> => {
-      while (cursor < files.length) {
-        const rel = files[cursor++]!;
+      while (cursor < queue.length) {
+        const path = queue[cursor++]!;
+        const file = toPath(path);
         try {
-          const stat = await this.fs.stat(join(cwd, rel));
+          const stat = await this.fs.stat(file);
           if (!stat.isFile || stat.size > UNTRACKED_STATS_MAX_BYTES) continue;
-          const lines = countTextLines(await this.fs.readBytes(join(cwd, rel)));
-          additions += lines;
-          byFile.set(pathPrefix !== '' && rel.startsWith(pathPrefix) ? rel.slice(pathPrefix.length) : rel, lines);
+          counted.set(path, countTextLines(await this.fs.readBytes(file)));
         } catch {
         }
       }
     };
-    await Promise.all(Array.from({ length: Math.min(8, files.length) }, () => worker()));
-    return { additions, byFile };
+    await Promise.all(Array.from({ length: Math.min(8, queue.length) }, () => worker()));
+    return counted;
   }
 
   async pullRequest(cwd: string): Promise<FsPullRequest | null> {
@@ -430,6 +436,8 @@ export class GitService implements IGitService {
     }
     const collected = collectRevisionFiles(names.stdout, stats, pathPrefix, req.pathFilter);
     const byPath = new Map(collected.files.map((file) => [file.path, file]));
+    const fresh: GitFileChange[] = [];
+    const recreated: GitFileChange[] = [];
     if (untracked.exitCode === 0) {
       for (const raw of untracked.stdout.split('\0')) {
         if (raw.length === 0) continue;
@@ -439,13 +447,37 @@ export class GitService implements IGitService {
         if (existing !== undefined) {
           if (existing.index_status === 'deleted') {
             existing.index_status = 'modified';
+            collected.additions -= existing.staged_stats?.additions ?? 0;
+            collected.deletions -= existing.staged_stats?.deletions ?? 0;
             delete existing.staged_stats;
+            recreated.push(existing);
           }
           continue;
         }
         const created: GitFileChange = { path, index_status: 'unchanged', worktree_status: 'untracked' };
         collected.files.push(created);
+        fresh.push(created);
         byPath.set(path, created);
+      }
+    }
+    if (fresh.length > 0 || recreated.length > 0) {
+      const toPath = await this.filePathResolver(cwd, req.scopeToCwd);
+      const [lines, rewritten] = await Promise.all([
+        this.countLines(fresh.map((file) => file.path), toPath),
+        this.recreatedStats(cwd, mergeBase, recreated.map((file) => file.path), toPath, req.scopeToCwd),
+      ]);
+      for (const file of fresh) {
+        const additions = lines.get(file.path);
+        if (additions === undefined) continue;
+        file.unstaged_stats = { additions, deletions: 0 };
+        collected.additions += additions;
+      }
+      for (const file of recreated) {
+        const stats = rewritten.get(file.path);
+        if (stats === undefined) continue;
+        file.staged_stats = stats;
+        collected.additions += stats.additions;
+        collected.deletions += stats.deletions;
       }
     }
     return { ...collected, merge_base: mergeBase, base: req.base };

@@ -6,6 +6,7 @@ import { IconResolverKey } from '@moonshot-ai/app-ui';
 import type { GitStatusEntry, KimiWebApi } from '@moonshot-ai/app-core/api';
 import { initClientApi, resetClientApi } from '../../app-client/src/client/api';
 import { createFakeKimiWebApi } from '../../app-client/src/testing/fakeKimiWebApi';
+import { onToast, type ToastEvent } from '../../app-client/src/client/toast';
 import { changesStore } from '../../app-client/src/stores/changes';
 import { useChanges } from '../../app-client/src/composables/useChanges';
 import { orderChangeFiles, fuzzyFilterFiles, buildChangeTreeRows } from '../src/changes/changesNavigation';
@@ -246,6 +247,102 @@ describe('ChangesPanel', () => {
     expect(picked.getAttribute('aria-selected')).toBe('true');
     expect(picked.querySelector('.csm-check-slot svg')).not.toBeNull();
     expect(picked.querySelectorAll('[data-icon="check"]')).toHaveLength(1);
+  });
+
+  async function pickScope(el: HTMLElement, label: string): Promise<void> {
+    el.querySelector<HTMLButtonElement>('.chdr-scope')!.click();
+    await flush();
+    [...document.querySelectorAll<HTMLButtonElement>('.csm .csm-row')].find((row) => row.querySelector('.csm-label')?.textContent === label)!.click();
+    await flush();
+  }
+
+  it('settles the header totals in the Branch scope when an untracked file has no line count', async () => {
+    let finish!: (value: unknown) => void;
+    const revision = {
+      files: [
+        { path: 'fresh.ts', indexStatus: 'unchanged', worktreeStatus: 'untracked', unstagedStats: { additions: 7, deletions: 0 } },
+        { path: 'huge.log', indexStatus: 'unchanged', worktreeStatus: 'untracked' },
+      ],
+      additions: 7,
+      deletions: 0,
+    };
+    apiMock.getGitStatus.mockImplementation(async (_sid, input) => {
+      if (input?.revision === undefined) return statusFixture();
+      await new Promise((resolve) => { finish = resolve; });
+      return { ...statusFixture(), revision };
+    });
+    const el = mountPanel();
+    await flush();
+    await pickScope(el, 'Branch');
+    finish(undefined);
+    await flush();
+    expect(el.querySelector('.chdr')!.textContent).not.toContain('Counting');
+    expect(el.querySelector('.chdr-tot')!.textContent).toContain('+7');
+    expect([...el.querySelectorAll('.cfc-stg')].map((badge) => badge.textContent)).toEqual(['A', 'A']);
+  });
+
+  it('confirms copying a SHA or a path on the control itself and sends other notices to the app toast', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    const events: ToastEvent[] = [];
+    const off = onToast((event) => { events.push(event); });
+    const el = mountPanel();
+    await flush();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      el.querySelector<HTMLButtonElement>('.cfc [aria-label="More"]')!.click();
+      await flush();
+      const copyPath = (): HTMLElement | null => document.querySelector('.cp-copy-path');
+      expect(copyPath()!.textContent!.trim()).toBe('Copy path');
+      copyPath()!.click();
+      await flush();
+      expect(writeText).toHaveBeenLastCalledWith('src/gitService.ts');
+      expect(copyPath()!.textContent!.trim()).toBe('Copied');
+      expect(copyPath()!.querySelector('[data-icon="check"]')).not.toBeNull();
+      vi.advanceTimersByTime(1500);
+      await vi.waitFor(() => { expect(copyPath()).toBeNull(); });
+
+      el.querySelector<HTMLButtonElement>('.chdr-scope')!.click();
+      await flush();
+      [...document.querySelectorAll<HTMLElement>('.csm .csm-row')].find((row) => row.textContent?.includes('Commit…'))!.click();
+      await flush();
+      document.querySelector<HTMLElement>('.csm-list [role="option"]')!.click();
+      await flush();
+      el.querySelector<HTMLButtonElement>('.ccm-head')!.click();
+      await flush();
+      el.querySelector<HTMLButtonElement>('.ccm-copy')!.click();
+      await flush();
+      expect(writeText).toHaveBeenLastCalledWith('a'.repeat(40));
+      expect(el.querySelector('.ccm-sha')!.textContent).toContain('Copied');
+      expect(el.querySelector('.ccm-copy [data-icon="check"]')).not.toBeNull();
+      vi.advanceTimersByTime(1500);
+      await flush();
+      expect(el.querySelector('.ccm-sha')!.textContent).not.toContain('Copied');
+      expect(events).toEqual([]);
+
+      el.querySelector<HTMLButtonElement>('.ctb-actions [aria-label="Refresh"]')!.click();
+      await flush();
+      expect(events.map((event) => event.options?.title)).toEqual(['Up to date']);
+      expect(el.querySelector('.cp-toast')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+      off();
+      Reflect.deleteProperty(navigator, 'clipboard');
+    }
+  });
+
+  it('closes the tree overlay when the commit card expands so its buttons stay reachable', async () => {
+    stubPanelWidth(585);
+    changesStore().setScope('s1\0/repo', 'commit', { commitSha: 'a'.repeat(40) });
+    const el = mountPanel();
+    await flush();
+    el.querySelector<HTMLButtonElement>('.ctb-tree')!.click();
+    await flush();
+    expect(el.querySelector('.cp-tree-frame.is-overlay')).not.toBeNull();
+    el.querySelector<HTMLButtonElement>('.ccm-head')!.click();
+    await flush();
+    expect(el.querySelector('.ccm-copy')).not.toBeNull();
+    expect(el.querySelector('.cp-tree-frame')).toBeNull();
   });
 
   it('counts staged files in the footer only in the Uncommitted scope', async () => {
