@@ -11,6 +11,7 @@ import {
   createUserMessage,
   type Message,
 } from '#/llm/message';
+import { ThinkingConfigError } from '#/llm/protocol/errors';
 import type { Protocol } from '#/llm/protocol/protocol';
 import {
   defaultThinkingEffortForModel,
@@ -437,5 +438,45 @@ describe('Google thinking levels', () => {
       error: { kind: 'syntax', code: 'thinking_config', message: expect.stringContaining('always reasons') },
     });
     expect(clientFactory).not.toHaveBeenCalled();
+  });
+
+  const BUDGET_OFF = { includeThoughts: false, thinkingBudget: 0 };
+  const BUDGET_LOW = { includeThoughts: true, thinkingBudget: 1024 };
+  const BUDGET_MEDIUM = { includeThoughts: true, thinkingBudget: 4096 };
+  const BUDGET_HIGH = { includeThoughts: true, thinkingBudget: 32_000 };
+  const LEVEL_MINIMAL = { includeThoughts: false, thinkingLevel: 'MINIMAL' };
+  const LEVEL_LOW = { includeThoughts: true, thinkingLevel: 'LOW' };
+  const LEVEL_MEDIUM = { includeThoughts: true, thinkingLevel: 'MEDIUM' };
+  const LEVEL_HIGH = { includeThoughts: true, thinkingLevel: 'HIGH' };
+  const LEVEL_XHIGH = { includeThoughts: true, thinkingLevel: 'XHIGH' };
+  const CANNOT_DISABLE = { error: 'thinking-cannot-disable' };
+
+  function encodedThinkingConfig(name: string, effort: string): unknown {
+    try {
+      const request = googleGenAIProtocol.encode(modelWith({
+        model: { ...TEST_MODEL, spec: { ...TEST_MODEL.spec, name }, thinking: { effort } },
+      }));
+      return record(record(request.params)['config'])['thinkingConfig'];
+    } catch (error) {
+      if (error instanceof ThinkingConfigError) return { error: error.code };
+      throw error;
+    }
+  }
+
+  const withoutDeclaredEfforts = {
+    'gemini-2.5-pro': { off: BUDGET_OFF, low: BUDGET_LOW, medium: BUDGET_MEDIUM, high: BUDGET_HIGH, xhigh: BUDGET_HIGH },
+    'gemini-3-pro-preview': { off: LEVEL_MINIMAL, low: LEVEL_LOW, medium: LEVEL_MEDIUM, high: LEVEL_HIGH, xhigh: LEVEL_HIGH },
+    'gemini-4-carbon': { off: CANNOT_DISABLE, low: LEVEL_LOW, medium: LEVEL_MEDIUM, high: LEVEL_HIGH, xhigh: LEVEL_HIGH },
+    'gemini-4-neon': { off: CANNOT_DISABLE, low: LEVEL_LOW, medium: LEVEL_MEDIUM, high: LEVEL_HIGH, xhigh: LEVEL_XHIGH },
+    'gemini-helium': { off: LEVEL_MINIMAL, low: LEVEL_LOW, medium: LEVEL_MEDIUM, high: LEVEL_HIGH, xhigh: LEVEL_XHIGH },
+    'company-best': { off: BUDGET_OFF, low: BUDGET_LOW, medium: BUDGET_MEDIUM, high: BUDGET_HIGH, xhigh: BUDGET_HIGH },
+  };
+
+  it.each(
+    Object.entries(withoutDeclaredEfforts).flatMap(([name, byEffort]) =>
+      Object.entries(byEffort).map(([effort, expected]) => ({ name, effort, expected })),
+    ),
+  )('encodes $name with effort $effort from its name alone', ({ name, effort, expected }) => {
+    expect(encodedThinkingConfig(name, effort)).toEqual(expected);
   });
 });
