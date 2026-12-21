@@ -1,6 +1,4 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { createServer } from 'node:http';
-import type { AddressInfo } from 'node:net';
 import { delimiter, join } from 'node:path';
 import { PassThrough, Readable } from 'node:stream';
 
@@ -12,6 +10,7 @@ import {
   readMcpStarts,
   solidPng,
   startFakeMcpHttpServer,
+  startHttpFixture,
 } from '@moonshot-ai/testkit/fixtures';
 import { agent as subagent, call, createFakeModel, createGoal, held, reply, say, thinkSigned, withUsage } from '@moonshot-ai/testkit/model';
 import { verifyModelOnce } from '@moonshot-ai/testkit/vitest';
@@ -839,13 +838,12 @@ base('localizes a remote MCP resource_link image before handing it to the model 
   const home = await createTestHome('mcp-remote-image');
   const png = solidPng(2, 2);
   let imageHits = 0;
-  const imageHttp = createServer((req, res) => {
+  const imageHttp = await startHttpFixture((_req, res) => {
     imageHits += 1;
     res.writeHead(200, { 'content-type': 'application/octet-stream' });
     res.end(png);
   });
-  await new Promise<void>((resolve) => imageHttp.listen(0, '127.0.0.1', resolve));
-  const imageUrl = `http://127.0.0.1:${String((imageHttp.address() as AddressInfo).port)}/pet.png`;
+  const imageUrl = `${imageHttp.origin}/pet.png`;
   const mcpServer = await startFakeMcpHttpServer({
     name: 'canva',
     tools: [{ name: 'generate-image' }],
@@ -914,7 +912,7 @@ base('localizes a remote MCP resource_link image before handing it to the model 
     } finally {
       await manager.shutdown();
       await mcpServer.close();
-      await new Promise<void>((resolve, reject) => imageHttp.close((err) => err ? reject(err) : resolve()));
+      await imageHttp.close();
       await model.close();
       await home.remove();
     }

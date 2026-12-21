@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto';
-import { createServer } from 'node:http';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { createKimiServices, createAssetDownload, createGitHubSource, startKimiServices } from '@moonshot-ai/testkit/services';
 import { zipDirectory } from '@moonshot-ai/testkit/fixtures';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -123,7 +123,7 @@ describe('PluginManager', () => {
       catalogId: 'kimi-browser-extension',
       migrateFrom: 'kimi-webbridge',
       requiredSkill: 'kimi-webbridge',
-      fetchImpl: async () => new Response(fixture.buffer),
+      fetchImpl: createAssetDownload(fixture.buffer).fetch,
     });
   }
 
@@ -400,7 +400,7 @@ describe('PluginManager', () => {
     try {
       const sha256sum = createHash('sha256').update(fixture.buffer).digest('hex');
       const source = 'https://example.test/cache-demo.zip';
-      const fetchImpl = vi.fn(async () => new Response(fixture.buffer)) as unknown as typeof fetch;
+      const fetchImpl = vi.fn(createAssetDownload(fixture.buffer).fetch);
       const discoverSkills = vi.fn(discoverFileSkills);
       const options = { expectedSha256: sha256sum, expectedPluginId: 'cache-demo', fetchImpl };
       const manager = new PluginManager({ kimiHomeDir: home, discoverSkills });
@@ -439,7 +439,7 @@ describe('PluginManager', () => {
     try {
       const expectedSha256 = createHash('sha256').update(fixture.buffer).digest('hex');
       const source = 'https://example.test/shared-archive.zip';
-      const fetchImpl = vi.fn(async () => new Response(fixture.buffer)) as unknown as typeof fetch;
+      const fetchImpl = vi.fn(createAssetDownload(fixture.buffer).fetch);
       const manager = new PluginManager({ kimiHomeDir: home });
       await manager.inspect(source, { expectedSha256, expectedPluginId: 'actual-id', fetchImpl });
 
@@ -456,12 +456,10 @@ describe('PluginManager', () => {
     const fixture = await makeZip('concurrent-cache', '1.0.0', 'concurrent-skill');
     try {
       const sha256sum = createHash('sha256').update(fixture.buffer).digest('hex');
-      let resolveResponse!: (response: Response) => void;
-      const response = new Promise<Response>((resolve) => {
-        resolveResponse = resolve;
-      });
-      const fetchImpl = vi.fn(() => response) as unknown as typeof fetch;
-      const source = 'https://example.test/concurrent-cache.zip';
+      const services = createKimiServices();
+      const source = services.pluginArchive('concurrent-cache.zip', fixture.buffer).url;
+      const gate = services.holdNext('plugin-archive');
+      const fetchImpl = vi.fn(services.fetch);
       const options = { expectedSha256: sha256sum, expectedPluginId: 'concurrent-cache', fetchImpl };
       const manager = new PluginManager({ kimiHomeDir: home });
 
@@ -473,7 +471,7 @@ describe('PluginManager', () => {
           expect(fetchImpl).toHaveBeenCalledTimes(1);
         });
       } finally {
-        resolveResponse(new Response(fixture.buffer));
+        gate.release();
       }
       const [chineseResult, englishResult, installed] = await Promise.all([
         chinese,
@@ -484,6 +482,7 @@ describe('PluginManager', () => {
       expect(chineseResult.skills[0]?.name).toBe('concurrent-skill');
       expect(englishResult.skills[0]?.name).toBe('concurrent-skill');
       expect(installed.id).toBe('concurrent-cache');
+      services.verify();
       expect(fetchImpl).toHaveBeenCalledTimes(1);
     } finally {
       await rm(fixture.dir, { recursive: true, force: true });
@@ -496,7 +495,7 @@ describe('PluginManager', () => {
     try {
       const sha256sum = createHash('sha256').update(fixture.buffer).digest('hex');
       const source = 'https://example.test/recovery-cache.zip';
-      const fetchImpl = vi.fn(async () => new Response(fixture.buffer)) as unknown as typeof fetch;
+      const fetchImpl = vi.fn(createAssetDownload(fixture.buffer).fetch);
       const options = { expectedSha256: sha256sum, expectedPluginId: 'recovery-cache', fetchImpl };
       const archivePath = join(home, 'plugins', 'cache', 'archives', `${sha256sum}.zip`);
       await new PluginManager({ kimiHomeDir: home }).inspect(source, options);
@@ -509,7 +508,7 @@ describe('PluginManager', () => {
       await expect(readFile(archivePath)).resolves.toEqual(fixture.buffer);
 
       const nextSha256 = createHash('sha256').update(nextFixture.buffer).digest('hex');
-      const nextFetch = vi.fn(async () => new Response(nextFixture.buffer)) as unknown as typeof fetch;
+      const nextFetch = vi.fn(createAssetDownload(nextFixture.buffer).fetch);
       const next = await new PluginManager({ kimiHomeDir: home }).inspect(source, {
         expectedSha256: nextSha256,
         expectedPluginId: 'recovery-cache',
@@ -543,33 +542,27 @@ describe('PluginManager', () => {
 
   it('installs a zip-url plugin', async () => {
     const sourceRoot = await mkdtemp(join(tmpdir(), 'plugin-zip-source-'));
-    const zipPath = join(tmpdir(), `plugin-${Date.now()}.zip`);
-    const server = createServer((_req, res) => {
-      void readFile(zipPath).then((data) => res.end(data));
-    });
+    const services = await startKimiServices();
     try {
       await writeFile(join(sourceRoot, 'kimi.plugin.json'), JSON.stringify({ name: 'zip-plugin' }), 'utf8');
-      await writeFile(zipPath, await zipDirectory(sourceRoot));
-      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-      const address = server.address();
-      if (address === null || typeof address === 'string') throw new Error('bad server address');
+      const archive = services.pluginArchive('plugin.zip', await zipDirectory(sourceRoot));
       const manager = new PluginManager({ kimiHomeDir: home });
 
-      const record = await manager.install(`http://127.0.0.1:${address.port}/plugin.zip`);
+      const record = await manager.install(archive.url);
+      services.verify();
 
       expect(record.id).toBe('zip-plugin');
       expect(record.source).toBe('zip-url');
       expect(manager.get('zip-plugin')?.manifest?.name).toBe('zip-plugin');
     } finally {
-      await new Promise<void>((resolve, reject) => server.close((err) => (err === undefined ? resolve() : reject(err))));
+      await services.close();
       await rm(sourceRoot, { recursive: true, force: true });
-      await rm(zipPath, { force: true });
     }
   });
 
   it('rejects a SHA mismatch before trying to extract the archive', async () => {
     const manager = new PluginManager({ kimiHomeDir: home });
-    const fetchImpl = vi.fn(async () => new Response('not a zip')) as unknown as typeof fetch;
+    const fetchImpl = vi.fn(createAssetDownload('not a zip').fetch);
 
     await expect(
       manager.install('https://example.test/plugin.zip', {
@@ -592,7 +585,7 @@ describe('PluginManager', () => {
       const options = {
         expectedSha256,
         expectedPluginId: 'my-plugin',
-        fetchImpl: async () => new Response(fixture.buffer),
+        fetchImpl: createAssetDownload(fixture.buffer).fetch,
       };
 
       await expect(manager.inspect(source, options)).resolves.toBeDefined();
@@ -608,7 +601,7 @@ describe('PluginManager', () => {
     try {
       const manager = new PluginManager({ kimiHomeDir: home });
       const sha256sum = createHash('sha256').update(fixture.buffer).digest('hex');
-      const fetchImpl = vi.fn(async () => new Response(fixture.buffer)) as unknown as typeof fetch;
+      const fetchImpl = vi.fn(createAssetDownload(fixture.buffer).fetch);
 
       await expect(
         manager.install('https://example.test/plugin.zip', {
@@ -636,7 +629,7 @@ describe('PluginManager', () => {
       );
       const manager = new PluginManager({ kimiHomeDir: home });
       const sha256sum = createHash('sha256').update(fixture.buffer).digest('hex');
-      const fetchImpl = vi.fn(async () => new Response(fixture.buffer)) as unknown as typeof fetch;
+      const fetchImpl = vi.fn(createAssetDownload(fixture.buffer).fetch);
       const source = 'https://example.test/plugin.zip';
       const installMarketplace = () =>
         manager.install(source, {
@@ -682,17 +675,9 @@ describe('PluginManager', () => {
       await writeFile(join(sourceRoot, 'kimi.plugin.json'), JSON.stringify({ name: 'github-plugin' }), 'utf8');
       await writeFile(zipPath, await zipDirectory(sourceRoot));
       const zip = await readFile(zipPath);
-      const fetchMock = vi.fn(async (input: Parameters<typeof fetch>[0]) => {
-        const url =
-          typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-        if (url.endsWith('/commits/v1.atom')) {
-          return new Response(
-            '<entry><id>tag:github.com,2008:Grit::Commit/1111111111111111111111111111111111111111</id></entry>',
-          );
-        }
-        return new Response(zip);
-      });
-      vi.stubGlobal('fetch', fetchMock as typeof fetch);
+      const source = createGitHubSource({ repository: 'owner/repo', ref: 'v1', commits: ['1'.repeat(40)], archive: zip });
+      const fetchMock = vi.fn(source.fetch);
+      vi.stubGlobal('fetch', fetchMock);
       const manager = new PluginManager({ kimiHomeDir: home });
 
       const record = await manager.install('https://github.com/owner/repo/tree/v1');
@@ -705,6 +690,7 @@ describe('PluginManager', () => {
         ref: { kind: 'branch', value: 'v1' },
         installedSha: '1111111111111111111111111111111111111111',
       });
+      source.verify();
       expect(fetchMock).toHaveBeenCalledWith(
         'https://codeload.github.com/owner/repo/zip/1111111111111111111111111111111111111111',
         expect.objectContaining({ signal: expect.any(AbortSignal) }),
@@ -787,21 +773,8 @@ describe('PluginManager', () => {
       }),
       'utf8',
     );
-    vi.stubGlobal(
-      'fetch',
-      vi
-        .fn()
-        .mockResolvedValueOnce(
-          new Response(
-            '<entry><id>tag:github.com,2008:Grit::Commit/1111111111111111111111111111111111111111</id></entry>',
-          ),
-        )
-        .mockResolvedValueOnce(
-          new Response(
-            '<entry><id>tag:github.com,2008:Grit::Commit/2222222222222222222222222222222222222222</id></entry>',
-          ),
-        ),
-    );
+    const source = createGitHubSource({ repository: 'owner/repo', ref: 'main', commits: ['1'.repeat(40), '2'.repeat(40)] });
+    vi.stubGlobal('fetch', vi.fn(source.fetch));
     const manager = new PluginManager({ kimiHomeDir: home });
     await manager.load();
 
@@ -816,6 +789,7 @@ describe('PluginManager', () => {
         updateAvailable: true,
       }),
     ]);
+    source.verify();
   });
 
   it('treats legacy commit metadata without originalSource as pinned', async () => {
@@ -872,24 +846,19 @@ describe('PluginManager', () => {
       }),
       'utf8',
     );
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (input: Parameters<typeof fetch>[0]) => {
-        const url =
-          typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-        if (url.includes('/offline/')) throw new Error('network offline');
-        return new Response(null, {
-          status: 302,
-          headers: { location: 'https://github.com/owner/good/releases/tag/v2' },
-        });
-      }) as typeof fetch,
-    );
+    const github = createGitHubSource({ repository: 'owner/good', commits: [], releaseTag: 'v2' });
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input, init) => {
+      const url = String(input instanceof Request ? input.url : input);
+      if (url.includes('/offline/')) throw new Error('network offline');
+      return github.fetch(input, init);
+    }));
     const manager = new PluginManager({ kimiHomeDir: home });
     await manager.load();
 
     await expect(manager.checkUpdates()).resolves.toEqual([
       expect.objectContaining({ id: 'good', updateAvailable: true }),
     ]);
+    github.verify();
   });
 
   it('migrates a plugin atomically while preserving legacy state', async () => {
@@ -923,7 +892,7 @@ describe('PluginManager', () => {
       const manager = new PluginManager({ kimiHomeDir: home });
       await manager.load();
       const sha256sum = createHash('sha256').update(fixture.buffer).digest('hex');
-      const fetchImpl = vi.fn(async () => new Response(fixture.buffer)) as unknown as typeof fetch;
+      const fetchImpl = vi.fn(createAssetDownload(fixture.buffer).fetch);
 
       const record = await manager.install('https://example.test/new-plugin.zip', {
         expectedSha256: sha256sum,
@@ -982,7 +951,7 @@ describe('PluginManager', () => {
       );
       const manager = new PluginManager({ kimiHomeDir: home });
       await manager.load();
-      const fetchImpl = vi.fn(async () => new Response(fixture.buffer)) as unknown as typeof fetch;
+      const fetchImpl = vi.fn(createAssetDownload(fixture.buffer).fetch);
 
       await expect(
         manager.install('https://example.test/new-plugin.zip', {

@@ -1,4 +1,5 @@
-import { describe, expect, it, vi } from 'vitest';
+import { createKimiServices, createModelCatalog, serviceError } from '@moonshot-ai/testkit/services';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import {
   KIMI_CODE_PROVIDER_NAME,
@@ -12,6 +13,20 @@ type FetchMock = (
   input: Parameters<typeof fetch>[0],
   init?: Parameters<typeof fetch>[1],
 ) => Promise<Response>;
+
+function registryFetch(body: Record<string, unknown> | ReturnType<typeof serviceError>): typeof fetch {
+  const catalog = createModelCatalog();
+  catalog.providers(body);
+  onTestFinished(() => catalog.verify());
+  return catalog.fetch;
+}
+
+function managedFetch(body: unknown, status = 200): typeof fetch {
+  const account = createKimiServices();
+  account.accountReply('models', { status, body });
+  onTestFinished(() => account.verify());
+  return account.fetch;
+}
 
 function fetchInputUrl(input: Parameters<typeof fetch>[0]): string {
   if (typeof input === 'string') return input;
@@ -90,21 +105,19 @@ describe('refreshProviderModels', () => {
       expect(oauthRef).toEqual(envOauthRef);
       return 'env-access-token';
     });
+    const serve = managedFetch({
+      data: [
+        {
+          id: 'kimi-for-coding',
+          limit: { context: 262144 },
+          reasoning: { type: 'both' },
+        },
+      ],
+    });
     const fetchMock = vi.fn<FetchMock>(async (input, init) => {
       expect(fetchInputUrl(input)).toBe(`${envBaseUrl}/models`);
       expect(new Headers(init?.headers).get('authorization')).toBe('Bearer env-access-token');
-      return new Response(
-        JSON.stringify({
-          data: [
-            {
-              id: 'kimi-for-coding',
-              limit: { context: 262144 },
-              reasoning: { type: 'both' },
-            },
-          ],
-        }),
-        { status: 200, headers: { 'Content-Type': 'application/json' } },
-      );
+      return serve(input, init);
     });
     vi.stubGlobal('fetch', fetchMock);
 
@@ -163,22 +176,20 @@ describe('refreshProviderModels', () => {
     };
     const host = makeRefreshHost(config);
     const resolveOAuthToken = vi.fn(async () => 'oauth-access-token');
+    const serve = managedFetch({
+      data: [
+        {
+          id: 'kimi-for-coding',
+          limit: { context: 262144 },
+          reasoning: { type: 'both' },
+          display_name: 'Fresh Kimi',
+        },
+      ],
+    });
     const fetchMock = vi.fn<FetchMock>(async (input, init) => {
       expect(fetchInputUrl(input)).toBe(`${baseUrl}/models`);
       expect(new Headers(init?.headers).get('authorization')).toBe('Bearer oauth-access-token');
-      return new Response(
-        JSON.stringify({
-          data: [
-            {
-              id: 'kimi-for-coding',
-              limit: { context: 262144 },
-              reasoning: { type: 'both' },
-              display_name: 'Fresh Kimi',
-            },
-          ],
-        }),
-        { status: 200, headers: { 'Content-Type': 'application/json' } },
-      );
+      return serve(input, init);
     });
     vi.stubGlobal('fetch', fetchMock);
 
@@ -257,46 +268,44 @@ describe('refreshProviderModels', () => {
       telemetry: true,
     } as unknown as ManagedKimiConfigShape);
 
+    const serve = registryFetch({
+      [providerId]: {
+        id: providerId,
+        name: 'Example Chat Completions',
+        api: 'https://api.example.test/v1',
+        type: 'openai',
+        models: {
+          [modelId]: {
+            id: modelId,
+            name: 'Reasoner Pro',
+            limit: { context: 262144, output: 262144 },
+            tool_call: true,
+            reasoning: true,
+            modalities: { input: ['text', 'image', 'video'], output: ['text'] },
+          },
+        },
+      },
+      [siblingProviderId]: {
+        id: siblingProviderId,
+        name: 'Example Messages',
+        api: 'https://messages.example.test',
+        type: 'anthropic',
+        models: {
+          [modelId]: {
+            id: modelId,
+            name: 'Reasoner Pro',
+            limit: { context: 262144, output: 262144 },
+            tool_call: true,
+            reasoning: true,
+            modalities: { input: ['text', 'image', 'video'], output: ['text'] },
+          },
+        },
+      },
+    });
     const fetchMock = vi.fn<FetchMock>(async (input, init) => {
       expect(fetchInputUrl(input)).toBe(registryUrl);
       expect(new Headers(init?.headers).get('authorization')).toBe('Bearer sk-test-token');
-      return new Response(
-        JSON.stringify({
-          [providerId]: {
-            id: providerId,
-            name: 'Example Chat Completions',
-            api: 'https://api.example.test/v1',
-            type: 'openai',
-            models: {
-              [modelId]: {
-                id: modelId,
-                name: 'Reasoner Pro',
-                limit: { context: 262144, output: 262144 },
-                tool_call: true,
-                reasoning: true,
-                modalities: { input: ['text', 'image', 'video'], output: ['text'] },
-              },
-            },
-          },
-          [siblingProviderId]: {
-            id: siblingProviderId,
-            name: 'Example Messages',
-            api: 'https://messages.example.test',
-            type: 'anthropic',
-            models: {
-              [modelId]: {
-                id: modelId,
-                name: 'Reasoner Pro',
-                limit: { context: 262144, output: 262144 },
-                tool_call: true,
-                reasoning: true,
-                modalities: { input: ['text', 'image', 'video'], output: ['text'] },
-              },
-            },
-          },
-        }),
-        { status: 200, headers: { 'Content-Type': 'application/json' } },
-      );
+      return serve(input, init);
     });
     vi.stubGlobal('fetch', fetchMock);
 
@@ -376,30 +385,27 @@ describe('refreshProviderModels', () => {
     } as unknown as ManagedKimiConfigShape);
     vi.stubGlobal(
       'fetch',
-      vi.fn<FetchMock>(async () => {
-        return new Response(
-          JSON.stringify({
-            [providerId]: {
-              id: providerId,
-              name: 'Example',
-              api: 'https://api.example.test/v1',
-              type: 'openai',
-              models: {
-                current: {
-                  id: 'current',
-                  upgrade: {
-                    model: 'next',
-                    migration_markdown: 'Use next',
-                    retirement_at: '2030-01-01T00:00:00Z',
-                  },
+      vi.fn<FetchMock>(
+        registryFetch({
+          [providerId]: {
+            id: providerId,
+            name: 'Example',
+            api: 'https://api.example.test/v1',
+            type: 'openai',
+            models: {
+              current: {
+                id: 'current',
+                upgrade: {
+                  model: 'next',
+                  migration_markdown: 'Use next',
+                  retirement_at: '2030-01-01T00:00:00Z',
                 },
-                next: { id: 'next', default_effort: 'high' },
               },
+              next: { id: 'next', default_effort: 'high' },
             },
-          }),
-          { status: 200, headers: { 'Content-Type': 'application/json' } },
-        );
-      }),
+          },
+        }),
+      ),
     );
 
     const result = await refreshProviderModels({
@@ -455,20 +461,17 @@ describe('refreshProviderModels', () => {
       } as unknown as ManagedKimiConfigShape);
       vi.stubGlobal(
         'fetch',
-        vi.fn<FetchMock>(async () => {
-          return new Response(
-            JSON.stringify({
-              [providerId]: {
-                id: providerId,
-                name: 'Example',
-                api: 'https://api.example.test/v1',
-                type: 'openai',
-                models,
-              },
-            }),
-            { status: 200, headers: { 'Content-Type': 'application/json' } },
-          );
-        }),
+        vi.fn<FetchMock>(
+          registryFetch({
+            [providerId]: {
+              id: providerId,
+              name: 'Example',
+              api: 'https://api.example.test/v1',
+              type: 'openai',
+              models,
+            },
+          }),
+        ),
       );
       const result = await refreshProviderModels({
         getConfig: async () => host.current(),
@@ -525,28 +528,26 @@ describe('refreshProviderModels', () => {
       telemetry: true,
     } as unknown as ManagedKimiConfigShape);
 
+    const serve = registryFetch({
+      a: {
+        id: 'a',
+        name: 'Provider A',
+        api: 'https://a.example.test/v1',
+        type: 'openai',
+        models: { m1: { id: 'm1' } },
+      },
+      b: {
+        id: 'b',
+        name: 'Provider B',
+        api: 'https://b.example.test/v1',
+        type: 'openai',
+        models: { m1: { id: 'm1' } },
+      },
+    });
     const fetchMock = vi.fn<FetchMock>(async (input, init) => {
       expect(fetchInputUrl(input)).toBe(registryUrl);
       expect(new Headers(init?.headers).get('authorization')).toBe('Bearer sk-test-token');
-      return new Response(
-        JSON.stringify({
-          a: {
-            id: 'a',
-            name: 'Provider A',
-            api: 'https://a.example.test/v1',
-            type: 'openai',
-            models: { m1: { id: 'm1' } },
-          },
-          b: {
-            id: 'b',
-            name: 'Provider B',
-            api: 'https://b.example.test/v1',
-            type: 'openai',
-            models: { m1: { id: 'm1' } },
-          },
-        }),
-        { status: 200, headers: { 'Content-Type': 'application/json' } },
-      );
+      return serve(input, init);
     });
     vi.stubGlobal('fetch', fetchMock);
 
@@ -630,21 +631,19 @@ describe('refreshProviderModels', () => {
       telemetry: true,
     } as unknown as ManagedKimiConfigShape);
 
+    const serve = registryFetch({
+      a: {
+        id: 'a',
+        name: 'Provider A',
+        api: 'https://a.example.test/v1',
+        type: 'openai',
+        models: { m1: { id: 'm1' } },
+      },
+    });
     const fetchMock = vi.fn<FetchMock>(async (input, init) => {
       expect(fetchInputUrl(input)).toBe(registryUrl);
       expect(new Headers(init?.headers).get('authorization')).toBe('Bearer sk-test-token');
-      return new Response(
-        JSON.stringify({
-          a: {
-            id: 'a',
-            name: 'Provider A',
-            api: 'https://a.example.test/v1',
-            type: 'openai',
-            models: { m1: { id: 'm1' } },
-          },
-        }),
-        { status: 200, headers: { 'Content-Type': 'application/json' } },
-      );
+      return serve(input, init);
     });
     vi.stubGlobal('fetch', fetchMock);
 
@@ -690,27 +689,22 @@ describe('refreshProviderModels', () => {
       },
     } as unknown as ManagedKimiConfigShape);
 
+    const serve = registryFetch({
+      a: { id: 'a', name: 'Provider A', api: 'https://a.example.test/v1', type: 'openai', models: { m1: { id: 'm1' } } },
+      b: {
+        id: 'b',
+        name: 'Provider B',
+        api: 'https://b.example.test/v1',
+        type: 'openai',
+        models: { m1: { id: 'm1' }, m2: { id: 'm2' } },
+      },
+    });
     const fetchMock = vi.fn<FetchMock>(async (input, init) => {
       expect(fetchInputUrl(input)).toBe(registryUrl);
       if (new Headers(init?.headers).get('authorization') !== 'Bearer sk-new-token') {
-        return new Response(JSON.stringify({ message: 'revoked token' }), {
-          status: 401,
-          headers: { 'Content-Type': 'application/json' },
-        });
+        return registryFetch(serviceError(401, 'revoked token'))(input, init);
       }
-      return new Response(
-        JSON.stringify({
-          a: { id: 'a', name: 'Provider A', api: 'https://a.example.test/v1', type: 'openai', models: { m1: { id: 'm1' } } },
-          b: {
-            id: 'b',
-            name: 'Provider B',
-            api: 'https://b.example.test/v1',
-            type: 'openai',
-            models: { m1: { id: 'm1' }, m2: { id: 'm2' } },
-          },
-        }),
-        { status: 200, headers: { 'Content-Type': 'application/json' } },
-      );
+      return serve(input, init);
     });
     vi.stubGlobal('fetch', fetchMock);
 
@@ -752,15 +746,13 @@ describe('refreshProviderModels', () => {
       },
       models: {},
     } as unknown as ManagedKimiConfigShape;
-    const fetchMock = vi.fn<FetchMock>(async (_input, init) => {
+    const serve = registryFetch({
+      a: { id: 'a', name: 'A', api: 'https://a.example.test/v1', type: 'openai', models: {} },
+      b: { id: 'b', name: 'B', api: 'https://b.example.test/v1', type: 'openai', models: {} },
+    });
+    const fetchMock = vi.fn<FetchMock>(async (input, init) => {
       expect(new Headers(init?.headers).get('authorization')).toBe('Bearer sk-env-token');
-      return new Response(
-        JSON.stringify({
-          a: { id: 'a', name: 'A', api: 'https://a.example.test/v1', type: 'openai', models: {} },
-          b: { id: 'b', name: 'B', api: 'https://b.example.test/v1', type: 'openai', models: {} },
-        }),
-        { status: 200, headers: { 'Content-Type': 'application/json' } },
-      );
+      return serve(input, init);
     });
     vi.stubGlobal('fetch', fetchMock);
 
@@ -804,14 +796,10 @@ describe('refreshProviderModels', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn<FetchMock>(
-        async () =>
-          new Response(
-            JSON.stringify({
-              a: { id: 'a', name: 'A', api: 'https://a.example.test/v1', type: 'openai', models: { m1: { id: 'm1' } } },
-              mine: { id: 'mine', name: 'Mine', api: 'https://registry-mine.example.test/v1', type: 'openai', models: {} },
-            }),
-            { status: 200, headers: { 'Content-Type': 'application/json' } },
-          ),
+        registryFetch({
+          a: { id: 'a', name: 'A', api: 'https://a.example.test/v1', type: 'openai', models: { m1: { id: 'm1' } } },
+          mine: { id: 'mine', name: 'Mine', api: 'https://registry-mine.example.test/v1', type: 'openai', models: {} },
+        }),
       ),
     );
 
@@ -841,14 +829,10 @@ describe('refreshProviderModels', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn<FetchMock>(
-        async () =>
-          new Response(
-            JSON.stringify({
-              a: { id: 'a', name: 'A', api: 'https://a.example.test/v1', type: 'openai', models: {} },
-              b: { id: 'b', name: 'B', api: 'https://b.example.test/v1', type: 'openai', models: { m1: { id: 'm1' } } },
-            }),
-            { status: 200, headers: { 'Content-Type': 'application/json' } },
-          ),
+        registryFetch({
+          a: { id: 'a', name: 'A', api: 'https://a.example.test/v1', type: 'openai', models: {} },
+          b: { id: 'b', name: 'B', api: 'https://b.example.test/v1', type: 'openai', models: { m1: { id: 'm1' } } },
+        }),
       ),
     );
 
@@ -866,12 +850,10 @@ describe('refreshProviderModels', () => {
   });
 
   it('refreshes only the registry that owns the requested provider', async () => {
-    const fetchMock = vi.fn<FetchMock>(async (input) => {
+    const serve = registryFetch({ b: { id: 'b', name: 'B', api: 'https://b.example.test/v1', type: 'openai', models: {} } });
+    const fetchMock = vi.fn<FetchMock>(async (input, init) => {
       expect(fetchInputUrl(input)).toBe('https://two.example.test/api.json');
-      return new Response(
-        JSON.stringify({ b: { id: 'b', name: 'B', api: 'https://b.example.test/v1', type: 'openai', models: {} } }),
-        { status: 200, headers: { 'Content-Type': 'application/json' } },
-      );
+      return serve(input, init);
     });
     vi.stubGlobal('fetch', fetchMock);
     const host = makeRefreshHost({
@@ -941,30 +923,28 @@ describe('refreshProviderModels', () => {
       telemetry: true,
     } as unknown as ManagedKimiConfigShape);
 
+    const serve = registryFetch({
+      [providerId]: {
+        id: providerId,
+        name: 'Example Chat Completions',
+        api: 'https://api.example.test/v1',
+        type: 'openai',
+        models: {
+          [modelId]: {
+            id: modelId,
+            name: 'Reasoner Pro',
+            limit: { context: 262144, output: 262144 },
+            tool_call: true,
+            reasoning: true,
+            modalities: { input: ['text', 'image'], output: ['text'] },
+          },
+        },
+      },
+    });
     const fetchMock = vi.fn<FetchMock>(async (input, init) => {
       expect(fetchInputUrl(input)).toBe(registryUrl);
       expect(new Headers(init?.headers).get('authorization')).toBe('Bearer sk-test-token');
-      return new Response(
-        JSON.stringify({
-          [providerId]: {
-            id: providerId,
-            name: 'Example Chat Completions',
-            api: 'https://api.example.test/v1',
-            type: 'openai',
-            models: {
-              [modelId]: {
-                id: modelId,
-                name: 'Reasoner Pro',
-                limit: { context: 262144, output: 262144 },
-                tool_call: true,
-                reasoning: true,
-                modalities: { input: ['text', 'image'], output: ['text'] },
-              },
-            },
-          },
-        }),
-        { status: 200, headers: { 'Content-Type': 'application/json' } },
-      );
+      return serve(input, init);
     });
     vi.stubGlobal('fetch', fetchMock);
 
@@ -1017,28 +997,24 @@ describe('refreshProviderModels', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn<FetchMock>(
-        async () =>
-          new Response(
-            JSON.stringify({
-              [providerId]: {
-                id: providerId,
-                name: 'Example Chat Completions',
-                api: 'https://api.example.test/v1',
-                type: 'openai',
-                models: {
-                  [modelId]: {
-                    id: modelId,
-                    name: 'Reasoner Pro',
-                    limit: { context: 262144, output: 32768 },
-                    tool_call: true,
-                    reasoning: true,
-                    support_efforts: ['low', 'high'],
-                  },
-                },
+        registryFetch({
+          [providerId]: {
+            id: providerId,
+            name: 'Example Chat Completions',
+            api: 'https://api.example.test/v1',
+            type: 'openai',
+            models: {
+              [modelId]: {
+                id: modelId,
+                name: 'Reasoner Pro',
+                limit: { context: 262144, output: 32768 },
+                tool_call: true,
+                reasoning: true,
+                support_efforts: ['low', 'high'],
               },
-            }),
-            { status: 200, headers: { 'Content-Type': 'application/json' } },
-          ),
+            },
+          },
+        }),
       ),
     );
 
@@ -1079,19 +1055,15 @@ describe('refreshProviderModels', () => {
     } as unknown as ManagedKimiConfigShape);
 
     const fetchMock = vi.fn<FetchMock>(
-      async () =>
-        new Response(
-          JSON.stringify({
-            data: [
-              {
-                id: 'kimi-deep-coder',
-                limit: { context: 262144 },
-                reasoning: { type: 'only' },
-              },
-            ],
-          }),
-          { status: 200, headers: { 'Content-Type': 'application/json' } },
-        ),
+      managedFetch({
+        data: [
+          {
+            id: 'kimi-deep-coder',
+            limit: { context: 262144 },
+            reasoning: { type: 'only' },
+          },
+        ],
+      }),
     );
     vi.stubGlobal('fetch', fetchMock);
 
@@ -1150,23 +1122,21 @@ describe('refreshProviderModels', () => {
       telemetry: true,
     } as unknown as ManagedKimiConfigShape);
 
+    const serve = managedFetch({
+      data: [
+        {
+          id: 'kimi-for-coding',
+          limit: { context: 262144 },
+          reasoning: { type: 'both' },
+          display_name: 'Fresh Kimi',
+        },
+        { id: 'kimi-k2', limit: { context: 131072 } },
+      ],
+    });
     const fetchMock = vi.fn<FetchMock>(async (input, init) => {
       expect(fetchInputUrl(input)).toBe(`${baseUrl}/models`);
       expect(new Headers(init?.headers).get('authorization')).toBe('Bearer sk-distributed-key');
-      return new Response(
-        JSON.stringify({
-          data: [
-            {
-              id: 'kimi-for-coding',
-              limit: { context: 262144 },
-              reasoning: { type: 'both' },
-              display_name: 'Fresh Kimi',
-            },
-            { id: 'kimi-k2', limit: { context: 131072 } },
-          ],
-        }),
-        { status: 200, headers: { 'Content-Type': 'application/json' } },
-      );
+      return serve(input, init);
     });
     vi.stubGlobal('fetch', fetchMock);
 
@@ -1220,17 +1190,15 @@ describe('refreshProviderModels', () => {
       telemetry: true,
     } as unknown as ManagedKimiConfigShape);
 
+    const serve = managedFetch({
+      data: [
+        { id: 'kimi-for-coding', limit: { context: 262144 }, reasoning: { type: 'both' } },
+      ],
+    });
     const fetchMock = vi.fn<FetchMock>(async (input, init) => {
       expect(fetchInputUrl(input)).toBe(`${baseUrl}/models`);
       expect(new Headers(init?.headers).get('authorization')).toBe('Bearer sk-env-key');
-      return new Response(
-        JSON.stringify({
-          data: [
-            { id: 'kimi-for-coding', limit: { context: 262144 }, reasoning: { type: 'both' } },
-          ],
-        }),
-        { status: 200, headers: { 'Content-Type': 'application/json' } },
-      );
+      return serve(input, init);
     });
     vi.stubGlobal('fetch', fetchMock);
 
@@ -1260,12 +1228,10 @@ describe('refreshProviderModels', () => {
       telemetry: true,
     } as unknown as ManagedKimiConfigShape);
 
-    const fetchMock = vi.fn<FetchMock>(async (input) => {
+    const serve = managedFetch({ data: [{ id: 'kimi-for-coding', limit: { context: 262144 } }] });
+    const fetchMock = vi.fn<FetchMock>(async (input, init) => {
       expect(fetchInputUrl(input)).toBe('https://api.managed.example.test/coding/v1/models');
-      return new Response(
-        JSON.stringify({ data: [{ id: 'kimi-for-coding', limit: { context: 262144 } }] }),
-        { status: 200, headers: { 'Content-Type': 'application/json' } },
-      );
+      return serve(input, init);
     });
     vi.stubGlobal('fetch', fetchMock);
 
@@ -1341,22 +1307,20 @@ describe('refreshProviderModels', () => {
     } as unknown as ManagedKimiConfigShape);
 
     const resolveOAuthToken = vi.fn(async () => 'oauth-access-token');
+    const serve = managedFetch({
+      data: [
+        {
+          id: 'kimi-for-coding',
+          limit: { context: 262144 },
+          reasoning: { type: 'both' },
+          display_name: 'Fresh Kimi',
+        },
+      ],
+    });
     const fetchMock = vi.fn<FetchMock>(async (input, init) => {
       expect(fetchInputUrl(input)).toBe(`${baseUrl}/models`);
       expect(new Headers(init?.headers).get('authorization')).toBe('Bearer sk-distributed-key');
-      return new Response(
-        JSON.stringify({
-          data: [
-            {
-              id: 'kimi-for-coding',
-              limit: { context: 262144 },
-              reasoning: { type: 'both' },
-              display_name: 'Fresh Kimi',
-            },
-          ],
-        }),
-        { status: 200, headers: { 'Content-Type': 'application/json' } },
-      );
+      return serve(input, init);
     });
     vi.stubGlobal('fetch', fetchMock);
 
@@ -1410,11 +1374,7 @@ describe('refreshProviderModels', () => {
     } as unknown as ManagedKimiConfigShape);
 
     const fetchMock = vi.fn<FetchMock>(
-      async () =>
-        new Response(JSON.stringify({ error: { message: 'invalid key' } }), {
-          status: 401,
-          headers: { 'Content-Type': 'application/json' },
-        }),
+      managedFetch({ error: { message: 'invalid key' } }, 401),
     );
     vi.stubGlobal('fetch', fetchMock);
 
@@ -1456,11 +1416,7 @@ describe('refreshProviderModels', () => {
     } as unknown as ManagedKimiConfigShape);
 
     const fetchMock = vi.fn<FetchMock>(
-      async () =>
-        new Response(JSON.stringify({ data: [] }), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        }),
+      managedFetch({ data: [] }),
     );
     vi.stubGlobal('fetch', fetchMock);
 
@@ -1501,20 +1457,16 @@ describe('refreshProviderModels', () => {
     } as unknown as ManagedKimiConfigShape);
 
     const fetchMock = vi.fn<FetchMock>(
-      async () =>
-        new Response(
-          JSON.stringify({
-            data: [
-              {
-                id: 'kimi-for-coding',
-                limit: { context: 262144 },
-                reasoning: { type: 'both' },
-                display_name: 'Fresh Kimi',
-              },
-            ],
-          }),
-          { status: 200, headers: { 'Content-Type': 'application/json' } },
-        ),
+      managedFetch({
+        data: [
+          {
+            id: 'kimi-for-coding',
+            limit: { context: 262144 },
+            reasoning: { type: 'both' },
+            display_name: 'Fresh Kimi',
+          },
+        ],
+      }),
     );
     vi.stubGlobal('fetch', fetchMock);
 
@@ -1559,20 +1511,18 @@ describe('refreshProviderModels', () => {
       telemetry: true,
     } as unknown as ManagedKimiConfigShape);
 
-    const fetchMock = vi.fn<FetchMock>(async (input) => {
+    const serve = registryFetch({
+      custom: {
+        id: 'custom',
+        name: 'Custom',
+        api: baseUrl,
+        type: 'kimi',
+        models: { m1: { id: 'm1' } },
+      },
+    });
+    const fetchMock = vi.fn<FetchMock>(async (input, init) => {
       expect(fetchInputUrl(input)).toBe(registryUrl);
-      return new Response(
-        JSON.stringify({
-          custom: {
-            id: 'custom',
-            name: 'Custom',
-            api: baseUrl,
-            type: 'kimi',
-            models: { m1: { id: 'm1' } },
-          },
-        }),
-        { status: 200, headers: { 'Content-Type': 'application/json' } },
-      );
+      return serve(input, init);
     });
     vi.stubGlobal('fetch', fetchMock);
 

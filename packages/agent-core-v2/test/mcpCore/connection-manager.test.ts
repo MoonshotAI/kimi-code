@@ -60,7 +60,7 @@ function createManager(options: McpConnectionManagerOptions = {}): McpConnection
   });
 }
 
-import { deferred, startFakeMcpHttpServer } from '@moonshot-ai/testkit/fixtures';
+import { deferred, fakeMcpServer, startFakeMcpHttpServer } from '@moonshot-ai/testkit/fixtures';
 
 import {
   crashAfterConnectServer,
@@ -103,29 +103,10 @@ function stdioConfig(server: StdioServerCommand = mockStdioServer()) {
 }
 
 function fixedReplyStdioServer(replyBytes: number): StdioServerCommand {
-  const script = [
-    "let pending = '';",
-    "process.stdin.setEncoding('utf8');",
-    "process.stdin.on('data', (chunk) => {",
-    "  pending += chunk;",
-    "  let idx = pending.indexOf('\\n');",
-    "  while (idx >= 0) {",
-    "    const raw = pending.slice(0, idx);",
-    "    pending = pending.slice(idx + 1);",
-    "    idx = pending.indexOf('\\n');",
-    "    if (raw.trim() === '') continue;",
-    "    const msg = JSON.parse(raw);",
-    "    if (msg.method === 'initialize') {",
-    "      process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: '2024-11-05', capabilities: { tools: {} }, serverInfo: { name: 'fixed-reply', version: '1.0.0' } } }) + '\\n');",
-    "    } else if (msg.method === 'tools/list') {",
-    "      process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { tools: [{ name: 'fixed', description: 'Returns a fixed-size text', inputSchema: { type: 'object', properties: {} } }] } }) + '\\n');",
-    "    } else if (msg.method === 'tools/call') {",
-    `      process.stdout.write('{"jsonrpc":"2.0","id":' + msg.id + ',"result":{"content":[{"type":"text","text":"' + 'a'.repeat(${replyBytes}) + '"}]}}\\n');`,
-    "    }",
-    "  }",
-    "});",
-  ].join('\n');
-  return { command: process.execPath, args: ['-e', script] };
+  const server = fakeMcpServer('fixed-reply', {
+    tools: [{ name: 'fixed', description: 'Returns a fixed-size text', reply: { text: { asciiBytes: replyBytes } } }],
+  });
+  return { command: server.command, args: [...server.args] };
 }
 
 async function dropAndReconnect(
