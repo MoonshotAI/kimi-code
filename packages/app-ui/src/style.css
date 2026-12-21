@@ -1184,6 +1184,8 @@ html[data-color-scheme="dark"] {
 .mention-pill.mention-file,
 .mention-pill.mention-skill,
 .mention-pill.mention-session[role="button"],
+.link-pill[role="link"],
+.pasted-text-pill,
 .attachment-pill[role="button"],
 button.attachment-pill[data-attachment-url] {
   cursor: pointer;
@@ -1194,6 +1196,9 @@ button.attachment-pill[data-attachment-url] {
 .mention-pill.mention-session[role="button"]:hover,
 .attachment-pill[role="button"]:hover,
 button.attachment-pill[data-attachment-url]:hover {
+  text-decoration: underline;
+}
+.composer-text .browser-reference-pill[role="button"]:hover .quote-pill-name {
   text-decoration: underline;
 }
 /* Message-side file pills carry tabindex + role="button" (stamped by
