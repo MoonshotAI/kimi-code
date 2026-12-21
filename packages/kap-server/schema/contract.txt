@@ -2616,6 +2616,7 @@ POST /api/v1/plugins request<#0>: object closed
 POST /api/v1/plugins request<#1>.expected_sha256: string pattern="^[A-Fa-f0-9]{64}$" optional
 POST /api/v1/plugins request<#1>.expected_version: string minLength=1 optional
 POST /api/v1/plugins request<#1>.marketplace_id: string minLength=1
+POST /api/v1/plugins request<#1>.overwrite: boolean optional
 POST /api/v1/plugins request<#1>: object closed
 POST /api/v1/plugins response 200: oneOf
 POST /api/v1/plugins response 200<code=0>.code: enum 0

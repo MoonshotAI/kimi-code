@@ -1135,6 +1135,44 @@ describe('server-v2 /api/v1 plugins', () => {
     expect((await call('POST', '/api/v1/plugins/dup-plugin:remove')).body.code).toBe(0);
   });
 
+  it('rejects a marketplace install over a same-id custom plugin unless overwrite is true', async () => {
+    const archive = useDemoArtifact();
+    const customSource = await makePluginDir('demo-plugin', '3.0.0');
+    expect((await call('POST', '/api/v1/plugins', { source: customSource, overwrite: true })).body.code).toBe(0);
+
+    const conflict = await call<null>('POST', '/api/v1/plugins', {
+      marketplace_id: 'demo-plugin',
+      expected_version: '2.0.0',
+      expected_sha256: artifactDigest(),
+    });
+    expect(conflict.body.code).toBe(40947);
+    expect((conflict.body as { details?: unknown }).details).toEqual({
+      plugin_id: 'demo-plugin',
+      display_name: 'demo-plugin',
+      incoming_display_name: 'demo-plugin',
+      incoming_version: '2.0.0',
+    });
+
+    const overwritten = await call<{ id: string; origin: string; version?: string; original_source?: string }>(
+      'POST',
+      '/api/v1/plugins',
+      {
+        marketplace_id: 'demo-plugin',
+        expected_version: '2.0.0',
+        expected_sha256: artifactDigest(),
+        overwrite: true,
+      },
+    );
+    expect(overwritten.body.code).toBe(0);
+    expect(overwritten.body.data).toMatchObject({
+      id: 'demo-plugin',
+      origin: 'marketplace',
+      version: '2.0.0',
+      original_source: archive.url,
+    });
+    await call('POST', '/api/v1/plugins/demo-plugin:remove');
+  });
+
   it('installs a marketplace snapshot and converts origins across reinstalls', async () => {
     const archive = useDemoArtifact();
     const installed = await call<{
@@ -1175,7 +1213,12 @@ describe('server-v2 /api/v1 plugins', () => {
     const marketplaceAgain = await call<{ origin: string; installed_at: string }>(
       'POST',
       '/api/v1/plugins',
-      { marketplace_id: 'demo-plugin', expected_version: '2.0.0', expected_sha256: artifactDigest() },
+      {
+        marketplace_id: 'demo-plugin',
+        expected_version: '2.0.0',
+        expected_sha256: artifactDigest(),
+        overwrite: true,
+      },
     );
     expect(marketplaceAgain.body.data).toMatchObject({
       origin: 'marketplace',
