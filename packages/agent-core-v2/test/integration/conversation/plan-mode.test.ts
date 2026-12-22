@@ -94,7 +94,7 @@ async function ask(text: string, ...steps: Step[]): Promise<readonly string[]> {
 async function planPath(): Promise<string> {
   const path = (await session.rpc.getPlan({}))?.path;
   if (path === undefined || path === null) throw new Error('Expected an active plan');
-  return normalize(path);
+  return path;
 }
 
 const questions = () => session.allEvents.filter(({ event }) => event === 'requestApproval').map(({ args }) => args);
@@ -122,7 +122,7 @@ it('in plan mode the model can write the plan and look around, but not change an
   await writeFile(source, 'old');
   await session.rpc.enterPlan({});
   const plan = await planPath();
-  const throughAlias = plan.replace(join(root, 'home'), join(root, 'alias'));
+  const throughAlias = normalize(plan).replace(join(root, 'home'), join(root, 'alias'));
   expect(throughAlias).not.toBe(plan);
 
   const results = await ask(
@@ -258,8 +258,8 @@ it('a saved plan stays readable when the tools run on another machine', async ()
   const others = [
     join(dirname(plan), 'nested', 'plan.md'),
     join(dirname(plan), 'plan.txt'),
-    plan.replace(join('agents', 'main'), join('agents', 'agent-0')),
-    plan.replace('test-session', 'another-session'),
+    normalize(plan).replace(join('agents', 'main'), join('agents', 'agent-0')),
+    normalize(plan).replace('test-session', 'another-session'),
   ];
   for (const path of [plan, ...others]) remote.set(path, 'the copy on the other machine');
   const results = await ask('What was the plan?', batch(...[plan, ...others].map((path) => read(path))));
