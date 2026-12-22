@@ -1036,6 +1036,48 @@ describe("TuiDomScreen text selection", () => {
 		}
 	});
 
+	it("selects nothing with a click whose listener changes the text under the pointer", async () => {
+		const screen = new Screen(20, 6);
+		try {
+			const title = block("Edit file.ts");
+			const row = box({}, title);
+			row.addEventListener("click", () => {
+				title.replaceChildren("Edit file.ts, opened");
+				row.replaceChildren(title, block("- old line"), block("+ new line"));
+			});
+			await screen.show(box({}, block("question"), row, block("answer")));
+			await screen.click([6, 1]);
+			assert.deepStrictEqual(await screen.tui.draw(), [
+				"question",
+				"Edit file.ts, opened",
+				"- old line",
+				"+ new line",
+				"answer",
+				"",
+			]);
+			assert.deepStrictEqual(screen.highlighted(), ["", "", "", "", "", ""]);
+			assert.deepStrictEqual(screen.copied, []);
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("selects nothing with a click under which text moved while the button was held", async () => {
+		const screen = new Screen(20, 6);
+		try {
+			const above = box({}, block("question"));
+			await screen.show(box({}, above, block("first answer"), block("second answer")));
+			await screen.input(press([2, 1]));
+			above.append(block("one"), block("two"));
+			await screen.tui.draw();
+			await screen.input(release([2, 1]));
+			assert.deepStrictEqual(screen.highlighted(), ["", "", "", "", "", ""]);
+			assert.deepStrictEqual(screen.copied, []);
+		} finally {
+			screen.stop();
+		}
+	});
+
 	it("opens the link under a click on native text and in a legacy component, but not after a drag", async () => {
 		const screen = new Screen(40, 4);
 		try {
