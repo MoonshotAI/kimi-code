@@ -94,7 +94,7 @@ async function ask(text: string, ...steps: Step[]): Promise<readonly string[]> {
 async function planPath(): Promise<string> {
   const path = (await session.rpc.getPlan({}))?.path;
   if (path === undefined || path === null) throw new Error('Expected an active plan');
-  return path;
+  return normalize(path);
 }
 
 const questions = () => session.allEvents.filter(({ event }) => event === 'requestApproval').map(({ args }) => args);
