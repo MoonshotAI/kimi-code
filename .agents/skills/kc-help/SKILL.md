@@ -60,10 +60,10 @@ disable-model-invocation: true
 | 了解代码现在怎样工作，或者新代码应该放在哪里 | [`/how`](../how/SKILL.md) |
 | 了解代码为什么写成这样，或者一个数字是怎么来的 | [`/why`](../why/SKILL.md) |
 | 用普通的话和小图，了解从自己上一条消息之后，会话里发生了什么变化，并列出每一件等自己决定的事，只看回复就能决定 | [`/ketchup`](../ketchup/SKILL.md) |
-| 和 `/ketchup` 一样，但看一段带字幕的幻灯片短视频，等自己决定的事写在视频下面 | [`/ketchup-video`](../ketchup-video/SKILL.md) |
 | 了解一个小 diff 可能让哪些其他地方出错 | [`/blast-radius`](../blast-radius/SKILL.md) |
 | 写跨越函数边界的代码之前，先确定类型和模块结构 | [`/architect`](../architect/SKILL.md) |
 | 用同一份任务说明做几个方案，再合并成最好的一个 | [`/arena`](../arena/SKILL.md) |
+| 把很多独立的检查分给几个子代理并行做，或者让它们比赛 | [`/swarm`](../swarm/SKILL.md) |
 | 让不同的模型评审一个 diff，并尝试找出它的问题 | [`/interrogate`](../interrogate/SKILL.md) |
 | 在 `.ts` 或 `.tsx` 的工作中使用 TypeScript 规则 | [`/typescript-best-practices`](../typescript-best-practices/SKILL.md) |
 | 评审之前，让没有写过这些注释的评审代理删掉注释 | [`/no-comments`](../no-comments/SKILL.md) |
@@ -85,7 +85,8 @@ disable-model-invocation: true
 容易混淆的技能：
 
 - `/how` 说明代码做什么。`/why` 说明原因。
-- `/arena` 给每个子代理同一份任务说明，再合并最好的部分。
+- `/arena` 给每个子代理同一份任务说明，再合并最好的部分。`/swarm` 把工作分成几份或让子代理比赛，再给出一份报告。
+- 在 Kimi Code 中，`/swarm` 是客户端自带的命令。要使用这里的技能，输入 `/skill:swarm`。
 - `/interrogate` 评审 diff。`/blast-radius` 寻找 diff 之外会出错的地方，并证明让这次改动安全的那一个事实。
 - `/figure-it-out` 设计一次严格的运行。“自主运行”手册让代理把一个任务一直做到满足完成条件。
 
@@ -96,6 +97,7 @@ disable-model-invocation: true
 - “跟进这个 PR”或“看看 PR 123”会执行“跟进 PR”手册。它会让 PR 达到可以合并的状态，然后停下来。它不会合并。
 - “接手这个分支”会执行“继续之前的会话”手册。
 - “安全暂停”会执行“安全暂停”手册。
+- “运行评测手册”会执行“评测”手册。
 
 [`kc-mode`](../kc-mode/SKILL.md) 的“手册”一节列出了所有手册。[指南第 6 篇](references/guide/06-verify-and-ship.md)介绍怎样创建和跟进 PR。
 
@@ -123,6 +125,7 @@ kcstack 没有专门做计划的技能。对于分多个阶段或多个叠加 PR
 - 用 [`/setup-kcstack`](../setup-kcstack/SKILL.md)，或者直接编辑 `~/.agents/kc-mode.md`，写明怎么选模型、哪些操作要先问你，以及其他习惯。
 - 一次会话结束后，用 [`/reflect`](../reflect/SKILL.md) 把其中的经验变成对技能的修改，由用户批准。
 - 如果一个技能表现不对，就用单独的 PR 修复它，不要混在当时的功能开发中。
+- [评测手册](../kc-mode/playbooks/eval.md)用盲测检验对技能的修改。
 
 [指南第 9 篇](references/guide/09-make-it-yours.md)详细介绍了这些做法。
 

@@ -7,12 +7,12 @@
 1. [设置 kcstack](./01-setup.md)。说明怎么选模型，以及哪些操作要先问你。
 2. [通过 `/kc-mode` 安排工作](./02-kc-mode.md)。给它一个目标，看它选择手册。
 3. [理解代码](./03-understand.md)。先做只读的调查，再用 `/how` 和 `/why`，然后再修改。
-4. [设计改动](./04-design.md)。在代码定下结构之前，用 `/architect`、`/arena`、`/interrogate`、原型和计划。
+4. [设计改动](./04-design.md)。在代码定下结构之前，用 `/architect`、`/arena`、`/swarm`、`/interrogate`、原型和计划。
 5. [实现并整理改动](./05-build-and-clean.md)。写代码用的几份手册，以及 `/unslop` 和 `/no-comments`。
 6. [验证并交付](./06-verify-and-ship.md)。在真实的应用上证明行为，用 `/benchmark-checklist` 检查数字，然后创建一个目标集中的 PR，让它达到可以合并的状态。
 7. [睡觉时让代理继续工作](./07-overnight.md)。先确认代理可靠，再让它循环运行。写清楚睡觉前的要求，并留下可以检查的决策日志。
 8. [用原则的名字来引导](./08-principles.md)。24 个名字，可以在任务中途纠正代理的方向。
-9. [让它适应你](./09-make-it-yours.md)。用 `/reflect` 记录经验，用 `/correct` 解决反复出现的错误。
+9. [让它适应你](./09-make-it-yours.md)。用 `/reflect` 记录经验，用 `/correct` 解决反复出现的错误，以及怎样检验对技能的修改。
 10. [常用提示词和常见错误](./10-recipes-and-pitfalls.md)。可以复制的提示词，以及可以避免的错误。
 
 第一次请按顺序阅读。之后，每一篇都可以单独看。

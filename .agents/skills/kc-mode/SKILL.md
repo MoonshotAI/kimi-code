@@ -20,7 +20,7 @@ disable-model-invocation: true
 - 需求不清楚，或者有产品决定还没定下来 → 用 **grill-with-docs** 向用户问清楚，然后再动手。
 - 启动子代理 → 任务说明的第一行写 `先读 <path>/worker.md，再做其他事。`，`<path>` 是本技能文件夹的绝对路径。子代理看不到这里的规则，所以要让它自己去读。其余部分只写目标和任务。如果子代理也要按手册工作，再附上本文件的绝对路径。
 - 遇到跑一下就能知道答案的选择 → 按 `playbooks/prototype.md` 做原型，不要问用户。
-- 写代码 → 先写明数据结构。改动跨越函数边界时，用 **architect**。要并行工作时，把互不依赖的部分分给不同的子代理。要让几个代理各做一版再比较时，用 **arena**。设计有争议时，用 **interrogate**。
+- 写代码 → 先写明数据结构。改动跨越函数边界时，用 **architect**。要并行工作时，用 **swarm**。要让几个代理各做一版再比较时，用 **arena**。设计有争议时，用 **interrogate**。
 - 写文字，包括你的回复 → 用 **unslop**。写文档、PR 描述或提交说明时，用 **technical-writing**。
 - 提交之前 → 用 **deslop**。评审之前 → 用 **no-comments**。
 - 交付 UI、IDE 或 CLI 的改动 → 用 **control-ui** 或 **control-cli** 实际操作一遍。
@@ -108,6 +108,7 @@ disable-model-invocation: true
 - `refactoring`：重构，不改变行为
 - `prototype`：做原型，帮助做决定
 - `multi-phase-plan`：为多个 PR 的工作写计划
+- `eval`：用盲测比较提示词或技能的两个版本
 - `opening-a-pr`：创建 PR
 - `babysit`：跟进 PR，直到可以合并
 - `autonomous-run`：用户不在时，一个任务做到完成为止
