@@ -9,6 +9,7 @@ import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { IAgentToolRegistryService, type ToolRegistryChange } from '#/agent/toolRegistry/toolRegistry';
+import { buildBashSleepExecutedEvent } from '#/agent/tools/os/bash/bashSleep';
 import { IAgentTaskOutputService } from '#/features/task/agent/taskOutput';
 import { isConcurrencySafe, type AnyNativeExecutableTool } from '#/tool/toolContract';
 import {
@@ -34,7 +35,7 @@ import {
   type ToolCallDupType,
 } from './toolExecutor';
 import { ToolCallStarted, ToolUpdated, ToolResultEvent } from './toolExecutorEvents';
-import { splitSettledToolContent } from './toolResult';
+import { splitSettledToolContent, type ToolOutputContent } from './toolResult';
 import {
   isSyntheticToolResult,
   progressToolFields,
@@ -385,6 +386,23 @@ export class AgentToolExecutorService extends Service implements IAgentToolExecu
       synthetic: settled !== undefined && isSyntheticToolResult(snapshot, settled) ? true : undefined,
     }));
     this.track(event, outcome);
+    this.trackBashSleep(event, output);
+  }
+
+  private trackBashSleep(
+    event: ToolExecutionEvent<AgentToolFields, AgentToolPreparation, AgentToolContext>,
+    output: ToolOutputContent,
+  ): void {
+    if (event.call.name !== 'Bash') return;
+    const properties = buildBashSleepExecutedEvent({
+      args: event.handler.snapshot().args,
+      turn_id: event.context.turnId,
+      tool_call_id: event.call.id,
+      request_id: event.context.trace?.requestId,
+      output,
+    });
+    if (properties === undefined) return;
+    this.telemetry.track2('bash_command_executed', properties);
   }
 
   private announce(

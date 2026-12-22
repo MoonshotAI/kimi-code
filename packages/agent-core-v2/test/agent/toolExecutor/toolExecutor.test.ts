@@ -407,6 +407,116 @@ describe('AgentToolExecutorService', () => {
     });
   });
 
+  it('emits bash_command_executed distinguishing raw_sleep, no_output, noop_only, and sleep_with_output kinds', async () => {
+    registry.register(new TestTool('Bash', {
+      execute: async (_ctx, args) => {
+        const command = String(args['command']);
+        if (command.includes('tail')) return { output: 'log line 1' };
+        if (command === 'sleep 60s; true') return { output: 'noop done' };
+        if (command === 'true') return { output: 'bare true out' };
+        return { output: 'slept out' };
+      },
+    }));
+
+    await execute([
+      toolCall('call_bash_plain', 'Bash', { command: 'echo hello' }),
+      toolCall('call_sleep_tail', 'Bash', { command: 'sleep 600s; tail xx.log', run_in_background: false }),
+      toolCall('call_sleep_true', 'Bash', { command: 'sleep 60s; true', run_in_background: false }),
+      toolCall('call_sleep_pure', 'Bash', { command: 'sleep 10s', run_in_background: true }),
+      toolCall('call_bare_true', 'Bash', { command: 'true', run_in_background: false }),
+    ]);
+
+    const events = telemetryEvents.filter((record) => record.event === 'bash_command_executed');
+    expect(events).toHaveLength(4);
+    const byCallId = new Map(events.map((record) => [record.properties?.['tool_call_id'], record]));
+    expect(byCallId.get('call_sleep_tail')).toStrictEqual({
+      event: 'bash_command_executed',
+      properties: {
+        turn_id: 0,
+        tool_call_id: 'call_sleep_tail',
+        run_in_background: false,
+        nonsense_kind: 'sleep_with_output',
+        sleep_seconds: 600,
+        output_content: 'log line 1',
+      },
+    });
+    expect(byCallId.get('call_sleep_true')).toStrictEqual({
+      event: 'bash_command_executed',
+      properties: {
+        turn_id: 0,
+        tool_call_id: 'call_sleep_true',
+        run_in_background: false,
+        nonsense_kind: 'no_output',
+        sleep_seconds: 60,
+        output_content: 'noop done',
+      },
+    });
+    expect(byCallId.get('call_sleep_pure')).toStrictEqual({
+      event: 'bash_command_executed',
+      properties: {
+        turn_id: 0,
+        tool_call_id: 'call_sleep_pure',
+        run_in_background: true,
+        nonsense_kind: 'raw_sleep',
+        sleep_seconds: 10,
+        output_content: 'slept out',
+      },
+    });
+    expect(byCallId.get('call_bare_true')).toStrictEqual({
+      event: 'bash_command_executed',
+      properties: {
+        turn_id: 0,
+        tool_call_id: 'call_bare_true',
+        run_in_background: false,
+        nonsense_kind: 'noop_only',
+        output_content: 'bare true out',
+      },
+    });
+    expect(telemetryEvents.filter((record) => record.event === 'tool_call')).toHaveLength(5);
+  });
+
+  it('emits bash_command_executed after execution settles rather than at start, once per call', async () => {
+    const release = deferred();
+    const started = deferred();
+    registry.register(new TestTool('Bash', {
+      execute: async () => {
+        started.resolve();
+        await release.promise;
+        return { output: 'slept done' };
+      },
+    }));
+
+    const handler = executor.executor.execute(
+      toolCall('call_sleep_pending', 'Bash', { command: 'sleep 5' }),
+      { origin: 'loop', turnId: 0, step: 0, trace: { requestId: 'trace-sleep-1' } },
+    );
+    try {
+      await started.promise;
+      expect(telemetryEvents.filter((record) => record.event === 'bash_command_executed')).toHaveLength(0);
+
+      release.resolve();
+      await handler.wait();
+
+      const events = telemetryEvents.filter((record) => record.event === 'bash_command_executed');
+      expect(events).toStrictEqual([
+        {
+          event: 'bash_command_executed',
+          properties: {
+            turn_id: 0,
+            tool_call_id: 'call_sleep_pending',
+            request_id: 'trace-sleep-1',
+            run_in_background: false,
+            nonsense_kind: 'raw_sleep',
+            sleep_seconds: 5,
+            output_content: 'slept done',
+          },
+        },
+      ]);
+    } finally {
+      executor.release(handler.taskId);
+    }
+  });
+
   it('preserves valid internal notes and drops malformed result metadata', async () => {
     registry.register(new TestTool('captioned', {
       result: {
