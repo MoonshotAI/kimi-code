@@ -129,7 +129,7 @@ export interface BoxStyle extends FlexItemStyle {
 	 * Unlike CSS:
 	 * - Children of a column stay in one column.
 	 * - A child without a minWidth can be narrower than its longest word, so one with a flexBasis of 0 takes no room when
-	 *   the lines are made.
+	 *   the lines are made. In a ScrollView whose overflowX is "auto" it has a minimum; see there.
 	 */
 	flexWrap?: "nowrap" | "wrap";
 	/**
@@ -237,7 +237,10 @@ export interface CharStyle extends TextAttributes {
 
 export interface TextBlockStyle extends FlexItemStyle, CharStyle {
 	userSelect?: "text" | "none";
-	/** "nowrap" keeps each line of the text on one row, cut at the right edge, as CSS text-wrap: nowrap does. */
+	/**
+	 * "nowrap" keeps each line of the text on one row, cut at the right edge, as CSS text-wrap: nowrap does. A
+	 * ScrollView whose overflowX is "auto" scrolls to its end instead; see there.
+	 */
 	textWrap?: "wrap" | "nowrap";
 	/** "ellipsis" ends a row cut at the right edge with …, as CSS text-overflow: ellipsis does. */
 	textOverflow?: "clip" | "ellipsis";
@@ -312,6 +315,11 @@ export class LayoutExtras {
 	shrinkingChildren = 0;
 	intrinsicWidthAt = NOT_MEASURED;
 	intrinsicWidth = 0;
+	/** In a view that scrolls sideways: the room at which nowrapWidth was measured, and what it is; see layout.ts. */
+	nowrapWidthAt = NOT_MEASURED;
+	nowrapWidth = 0;
+	/** The columns by which text that does not wrap makes the element wider than the room it lays its content out in. */
+	overhang = 0;
 	/**
 	 * Text that a copy puts before the box's text, when the selection takes that text from its start and also takes
 	 * text from outside the box.
@@ -344,6 +352,7 @@ const INSET = 32;
 const FOCUSABLE = 64;
 const AUTO_FOCUS = 128;
 const SHRINKS = 256;
+const SIDEWAYS = 512;
 
 export class LayoutNode {
 	parent: Element | null = null;
@@ -417,6 +426,15 @@ export class LayoutNode {
 
 	set shrinks(shrinks: boolean) {
 		this.flags = shrinks ? this.flags | SHRINKS : this.flags & ~SHRINKS;
+	}
+
+	/** Whether the element's content was laid out as that of a ScrollView whose overflowX is "auto"; see syncSideways(). */
+	get sideways(): boolean {
+		return (this.flags & SIDEWAYS) !== 0;
+	}
+
+	set sideways(sideways: boolean) {
+		this.flags = sideways ? this.flags | SIDEWAYS : this.flags & ~SIDEWAYS;
 	}
 
 	/** Whether the parent lays the element out among its other children. */
@@ -858,7 +876,9 @@ export function invalidateLayout(element: Element): DocumentHost | undefined {
 function markDirty(node: LayoutNode): void {
 	node.dirty = true;
 	node.naturalHeightAt = NOT_MEASURED;
-	if (node.extras) node.extras.intrinsicWidthAt = NOT_MEASURED;
+	if (!node.extras) return;
+	node.extras.intrinsicWidthAt = NOT_MEASURED;
+	node.extras.nowrapWidthAt = NOT_MEASURED;
 }
 
 function childrenChanged(parent: Element, index: number): DocumentHost | undefined {
@@ -885,7 +905,6 @@ const REPAINT_ONLY_STYLES: ReadonlySet<PropertyKey> = new Set([
 	"placeholderColor",
 	"ghostTextColor",
 	"userSelect",
-	"textOverflow",
 ]);
 
 /** Styles that decide which of its children a box counts; see childKinds(). */
@@ -1327,6 +1346,17 @@ export interface ScrollStyle extends BoxStyle {
 	 * the view, as overflow-x: auto does in a browser. "hidden", the default, lets only scrollLeft and scrollIntoView()
 	 * scroll it that way, and shows no bar, as overflow-x: hidden does. The default differs from a browser, where a box
 	 * with overflow-y: auto that does not set overflow-x scrolls sideways too.
+	 *
+	 * With "auto", the view scrolls to the end of text whose textWrap is "nowrap", unless its textOverflow is "ellipsis",
+	 * in whatever boxes the text is. Other text in a column still wraps at the width it has without such text there. A
+	 * child of a row shrinks no further than such text in it, or than 10 columns of other content, unless its maxWidth is
+	 * less, and its content is laid out at the width it gets.
+	 *
+	 * Unlike a browser:
+	 * - The boxes around such text get as wide as it needs, so their borders go around it, where in a browser the text
+	 *   runs out of them. An element that sets its width, or whose maxWidth is less in a row, keeps that width and cuts
+	 *   the text.
+	 * - The other content of a child of a row keeps 10 columns rather than its longest word.
 	 */
 	overflowX?: "auto" | "hidden";
 	/**
@@ -1460,12 +1490,15 @@ export class ScrollView extends Box {
 }
 
 /**
- * The rows a view keeps across its bottom for a scroll bar, as of its last layout: 1 while its scrollbarWidth "auto"
- * draws a bar there, as its content is wider than it, and 0 otherwise.
+ * The rows a view keeps across its bottom for a scroll bar, as of its last layout unless told how wide its content and
+ * the view are: 1 while its scrollbarWidth "auto" draws a bar there, as its content is wider than it, and 0 otherwise.
  */
-export function scrollbarRows(view: ScrollView): number {
+export function scrollbarRows(
+	view: ScrollView,
+	contentWidth = view[scrollMetricsSymbol].contentWidth,
+	viewportWidth = view[scrollMetricsSymbol].viewportWidth,
+): number {
 	const { style } = view[layoutSymbol];
-	const { contentWidth, viewportWidth } = view[scrollMetricsSymbol];
 	const auto = style.scrollbarWidth === undefined || style.scrollbarWidth === "auto";
 	return auto && style.overflowX === "auto" && contentWidth > viewportWidth ? 1 : 0;
 }
@@ -1546,9 +1579,12 @@ export function viewsShowFocus(element: Element): boolean {
 	return laidOut && shown;
 }
 
+/** The caret, or the element without the columns that text that does not wrap adds to it, which a view may not fit. */
 function focusedPart(element: Element): Rect | undefined {
 	const hooks = element[hooksSymbol];
-	return hooks?.caretCell ? hooks.caretCell() : wholeOf(element);
+	if (hooks?.caretCell) return hooks.caretCell();
+	const whole = wholeOf(element);
+	return { ...whole, width: whole.width - (element[layoutSymbol].extras?.overhang ?? 0) };
 }
 
 function wholeOf(element: Element): Rect {

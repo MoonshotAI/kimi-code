@@ -120,18 +120,26 @@ function applyScrollRequests(root: Box): void {
 	}
 }
 
+/** The element withStandaloneLayout() lays out, which is out of the view around it for that long; see syncSideways(). */
+let standalone: Element | undefined;
+
 export function withStandaloneLayout<T>(element: Element, width: number, use: (rect: Rect) => T): T {
 	poll(element);
 	const node = element[layoutSymbol];
-	const placed = node.rect;
-	const ownWidth = columnChildWidth(element, width);
-	const height = flowHeight(element, ownWidth, styleSizing(element, "column"));
+	const { rect: placed, sideways } = node;
+	const overhang = node.extras?.overhang ?? 0;
+	const outer = standalone;
+	standalone = element;
 	try {
+		const ownWidth = columnChildWidth(element, width);
+		const height = flowHeight(element, ownWidth, styleSizing(element, "column"));
 		placeOrForget(element, 0, 0, ownWidth, height);
 		return use({ x: 0, y: 0, width: ownWidth, height });
 	} finally {
-		if (placed === EMPTY_RECT || (placed.width === ownWidth && placed.height === height)) node.rect = placed;
-		else placeOrForget(element, placed.x, placed.y, placed.width, placed.height);
+		standalone = outer;
+		const same = !sideways && placed.width === node.rect.width && placed.height === node.rect.height;
+		if (placed === EMPTY_RECT || same) node.rect = placed;
+		else placeOrForget(element, placed.x, placed.y, placed.width, placed.height, placed.width - overhang);
 	}
 }
 
@@ -179,6 +187,38 @@ function columnChildWidth(child: Element, width: number): number {
 	return child[layoutSymbol].style.width ?? width;
 }
 
+/** Whether the children in the flow of a box get as wide as text in them that does not wrap; see nowrapWidth(). */
+function scrollsSideways(box: Element): boolean {
+	const node = box[layoutSymbol];
+	return box instanceof ScrollView ? node.style.overflowX === "auto" : node.sideways;
+}
+
+/**
+ * Has the element laid out from the start again when it came into, or left, a view that scrolls sideways. A box that
+ * sets its width takes its content out of the view: it cuts what does not fit, as it does anywhere else.
+ */
+function syncSideways(element: Element): void {
+	const node = element[layoutSymbol];
+	const { parent, style } = node;
+	const sideways =
+		parent !== null &&
+		element !== standalone &&
+		node.inFlow &&
+		scrollsSideways(parent) &&
+		style.width === undefined &&
+		!measuresItself(element);
+	if (sideways === node.sideways) return;
+	node.sideways = sideways;
+	node.dirty = true;
+	node.firstDirtyChild = 0;
+	node.naturalHeightAt = NOT_MEASURED;
+}
+
+/** Whether a box works its size out itself, as a table does, instead of taking the size of its children. */
+function measuresItself(element: Element): boolean {
+	return element instanceof Box && element[hooksSymbol]?.naturalHeight !== undefined;
+}
+
 function visibleChildren(box: Box): Element[] {
 	return box[layoutSymbol].children.filter((child) => child[layoutSymbol].inFlow);
 }
@@ -214,20 +254,33 @@ function styleSizing(element: Element, direction: "row" | "column"): StackSizing
 	};
 }
 
-function allocateMainAxis(
+/** The columns that a child of a row keeps in a view that scrolls sideways. In a browser it keeps its longest word. */
+const KEPT_IN_ROW = 10;
+
+/**
+ * The widths of children of a row in `available` columns, or before they grow or shrink. In a view that scrolls
+ * `sideways` each has a minimum, as a flex item in CSS does: text in it that does not wrap, or else KEPT_IN_ROW if it
+ * is that wide, up to its maxWidth.
+ */
+function rowWidths(
 	children: readonly Element[],
-	direction: "row" | "column",
 	available: number | undefined,
 	gap: number,
-	measure: (child: Element) => number,
+	width: number,
+	sideways: boolean,
 ): number[] {
 	const bases = children.map((child) => {
 		const { extras, style } = child[layoutSymbol];
 		const sizing = extras?.sizing;
 		const basis = sizing ? sizing.basis : style.flexBasis;
-		return typeof basis === "number" ? basis : measure(child);
+		return typeof basis === "number" ? basis : intrinsicWidth(child, width);
 	});
-	const items = children.map((child) => sizingOf(child, direction));
+	const items = children.map((child) => {
+		const item = sizingOf(child, "row");
+		if (!sideways) return item;
+		const kept = Math.max(nowrapWidth(child, width), Math.min(KEPT_IN_ROW, intrinsicWidth(child, width)));
+		return { ...item, minSize: Math.max(item.minSize ?? 0, Math.min(kept, item.maxSize ?? kept)) };
+	});
 	return allocateStackSizes(items, bases, available, gap);
 }
 
@@ -286,12 +339,14 @@ function flowColumn(node: LayoutNode, start: number, width: number, contentTop: 
 	return { top, heights, bottom };
 }
 
-function planRow(style: BoxStyle, children: readonly Element[], width: number, height?: number): RowPlan {
+function planRow(box: Box, width: number, height?: number): RowPlan {
+	const { style } = box[layoutSymbol];
+	const children = visibleChildren(box);
 	const gap = columnGapOf(style);
-	const lines =
-		style.flexWrap === "wrap"
-			? wrapLines(children, width, gap).map((line) => planLine(line, width, gap))
-			: [planLine(children, width, gap)];
+	const sideways = scrollsSideways(box);
+	const lines = (style.flexWrap === "wrap" ? wrapLines(children, width, gap, sideways) : [children]).map((line) =>
+		planLine(line, width, gap, sideways),
+	);
 	const rowGap = rowGapOf(style);
 	const natural = extent(
 		lines.map((line) => line.height),
@@ -304,8 +359,8 @@ function planRow(style: BoxStyle, children: readonly Element[], width: number, h
 }
 
 /** Splits the children of a row into lines, each up to the first child that no longer fits, but of one at least. */
-function wrapLines(children: readonly Element[], width: number, gap: number): Element[][] {
-	const sizes = allocateMainAxis(children, "row", undefined, gap, (child) => intrinsicWidth(child, width));
+function wrapLines(children: readonly Element[], width: number, gap: number, sideways: boolean): Element[][] {
+	const sizes = rowWidths(children, undefined, gap, width, sideways);
 	const lines: Element[][] = [];
 	let used = 0;
 	for (const [index, child] of children.entries()) {
@@ -321,8 +376,8 @@ function wrapLines(children: readonly Element[], width: number, gap: number): El
 	return lines;
 }
 
-function planLine(children: readonly Element[], width: number, gap: number): RowLine {
-	const widths = allocateMainAxis(children, "row", width, gap, (child) => intrinsicWidth(child, width));
+function planLine(children: readonly Element[], width: number, gap: number, sideways: boolean): RowLine {
+	const widths = rowWidths(children, width, gap, width, sideways);
 	const naturalHeights = children.map((child, index) => naturalHeight(child, Math.max(1, widths[index]!)));
 	const height = naturalHeights.reduce((max, size, index) => (widths[index]! > 0 ? Math.max(max, size) : max), 0);
 	return { widths, naturalHeights, height };
@@ -336,6 +391,7 @@ function stretchLines(lines: readonly RowLine[], free: number): void {
 }
 
 export function naturalHeight(element: Element, width: number): number {
+	syncSideways(element);
 	const node = element[layoutSymbol];
 	if (node.style.height !== undefined) return node.style.height;
 	if (node.naturalHeightAt === width) return node.naturalHeight;
@@ -356,11 +412,69 @@ function measureNaturalHeight(element: Element, width: number): number {
 	const node = element[layoutSymbol];
 	const insets = insetsOf(node.style);
 	const childWidth = Math.max(1, innerWidth(element, width));
+	const bar =
+		element instanceof ScrollView && scrollsSideways(element)
+			? scrollbarRows(element, contentColumns(element, childWidth), childWidth)
+			: 0;
 	if (node.style.flexDirection === "row") {
-		return insets.top + planRow(node.style, visibleChildren(element), childWidth).height + insets.bottom;
+		return insets.top + planRow(element, childWidth).height + insets.bottom + bar;
 	}
 	const start = resumeIndex(node, node.firstDirtyChild, childWidth);
-	return flowColumn(node, start, childWidth, insets.top).bottom + insets.bottom;
+	return flowColumn(node, start, childWidth, insets.top).bottom + insets.bottom + bar;
+}
+
+/** The columns that the children of a view that scrolls sideways reach across when they are laid out at `width`. */
+function contentColumns(view: ScrollView, width: number): number {
+	const { style } = view[layoutSymbol];
+	if (style.flexDirection === "row") {
+		const gap = columnGapOf(style);
+		return planRow(view, width).lines.reduce((max, line) => Math.max(max, extent(line.widths, gap)), 0);
+	}
+	return visibleChildren(view).reduce(
+		(max, child) => Math.max(max, sidewaysWidth(child, columnChildWidth(child, width))),
+		0,
+	);
+}
+
+/** The width a child of a column takes in a view that scrolls sideways, where its parent has `room` for it. */
+function sidewaysWidth(child: Element, room: number): number {
+	return Math.max(room, nowrapWidth(child, room));
+}
+
+/**
+ * The least columns the element takes in a view that scrolls sideways and has `room` for it: those that text in it that
+ * does not wrap needs to show whole, and those that children of a row in it keep, with the padding and borders around
+ * them. Text cut with an ellipsis takes none, nor does a view, which scrolls itself. An element that sets its width
+ * keeps it.
+ */
+function nowrapWidth(element: Element, room: number): number {
+	const node = element[layoutSymbol];
+	const { style, extras } = node;
+	const box = element instanceof Box;
+	if (!box && (style.textWrap !== "nowrap" || style.textOverflow === "ellipsis")) return 0;
+	// The text of a block is as wide in any room, and measuring it again may take laying it out again.
+	const at = box ? room : 0;
+	if (extras?.nowrapWidthAt === at) return extras.nowrapWidth;
+	const needed = box ? boxNowrapWidth(element, room) : (canvasHooksOf(element)?.measureWidth(room) ?? 0);
+	const measured = Math.min(needed, style.width ?? needed);
+	const cached = ensureExtras(node);
+	cached.nowrapWidthAt = at;
+	cached.nowrapWidth = measured;
+	return measured;
+}
+
+function boxNowrapWidth(box: Box, room: number): number {
+	if (box instanceof ScrollView || measuresItself(box)) return 0;
+	const { style } = box[layoutSymbol];
+	const inner = Math.max(1, innerWidth(box, room));
+	const children = visibleChildren(box);
+	const insets = insetsOf(style);
+	const row = style.flexDirection === "row";
+	const gap = columnGapOf(style);
+	const least = row ? rowWidths(children, 0, gap, inner, true) : children.map((child) => nowrapWidth(child, inner));
+	const across =
+		row && style.flexWrap !== "wrap" ? extent(least, gap) : least.reduce((max, size) => Math.max(max, size), 0);
+	return insets.left + across + insets.right;
 }
 
 export function intrinsicWidth(element: Element, width: number): number {
@@ -386,12 +500,12 @@ function measureIntrinsicWidth(element: Element, width: number): number {
 	const { style } = element[layoutSymbol];
 	const children = visibleChildren(element);
 	const inner = innerWidth(element, width);
-	const measure = (child: Element): number => intrinsicWidth(child, Math.max(1, inner));
+	const childWidth = Math.max(1, inner);
 	const gap = columnGapOf(style);
 	const used =
 		style.flexDirection === "row"
-			? extent(allocateMainAxis(children, "row", undefined, gap, measure), gap)
-			: children.reduce((max, child) => Math.max(max, measure(child)), 0);
+			? extent(rowWidths(children, undefined, gap, childWidth, false), gap)
+			: children.reduce((max, child) => Math.max(max, intrinsicWidth(child, childWidth)), 0);
 	return width - inner + used;
 }
 
@@ -443,9 +557,9 @@ export function clearLayout(element: Element): void {
 	for (const child of node.children) clearLayout(child);
 }
 
-function placeOrForget(element: Element, x: number, y: number, width: number, height: number): void {
+function placeOrForget(element: Element, x: number, y: number, width: number, height: number, room = width): void {
 	try {
-		placeElement(element, x, y, width, height);
+		placeElement(element, x, y, width, height, room);
 	} catch (error) {
 		forgetLayout(element);
 		invalidateLayout(element);
@@ -465,16 +579,27 @@ function forgetLayout(element: Element): void {
  * Places the element in its parent and lays out whatever changed inside it. Returns whether it has to be laid out
  * again on the next frame: it, or an element it placed inside it, is volatile, or something in it changed while it
  * was laid out. The parent then lowers its firstDirtyChild to the element's index, so the parent returns true as
- * well.
+ * well. The element lays its content out in `room` columns, fewer than its width where only text that does not wrap
+ * is wider.
  */
-function placeElement(element: Element, x: number, y: number, width: number, height: number): boolean {
+function placeElement(element: Element, x: number, y: number, width: number, height: number, room = width): boolean {
+	syncSideways(element);
 	const node = element[layoutSymbol];
 	const placed = node.rect;
-	if (!needsLayout(node) && placed !== EMPTY_RECT && placed.width === width && placed.height === height) {
+	const overhang = width - room;
+	const sameRoom = (node.extras?.overhang ?? 0) === overhang;
+	if (
+		!needsLayout(node) &&
+		placed !== EMPTY_RECT &&
+		placed.width === width &&
+		placed.height === height &&
+		sameRoom
+	) {
 		if (placed.x !== x || placed.y !== y) node.rect = new PlacedRect(x, y, width, height);
 		return false;
 	}
 	const from = node.firstDirtyChild;
+	if (!sameRoom) ensureExtras(node).overhang = overhang;
 	node.rect = new PlacedRect(x, y, width, height);
 	node.dirty = false;
 	node.firstDirtyChild = NO_DIRTY_CHILD;
@@ -494,7 +619,10 @@ function needsLayout(node: LayoutNode): boolean {
 function placeContent(box: Box, from: number): void {
 	const node = box[layoutSymbol];
 	const { rect, style } = node;
-	const width = innerWidth(box, rect.width);
+	const overhang = node.extras?.overhang ?? 0;
+	const room = innerWidth(box, rect.width - overhang);
+	// A box that got wider has room for its content, even where its padding and borders alone fill what it was given.
+	const width = overhang > 0 ? Math.max(1, room) : room;
 	if (width <= 0) {
 		node.flowWidth = -1;
 		for (const child of node.children) {
@@ -586,7 +714,7 @@ function placeRow(box: Box, width: number, height: number | undefined, left: num
 	const node = box[layoutSymbol];
 	const { style, children } = node;
 	node.flowWidth = -1;
-	const plan = planRow(style, visibleChildren(box), width, height);
+	const plan = planRow(box, width, height);
 	const align = style.alignItems ?? "stretch";
 	const gap = columnGapOf(style);
 	const rowGap = rowGapOf(style);
@@ -639,7 +767,7 @@ function placeColumn(
 	// usual case: a box in a column is placed at the height it asks for.
 	if (height === undefined || flow.bottom - top === height || (scrolls && flow.bottom - top < height)) {
 		node.flowWidth = width;
-		placeColumnChildren(node, start, flow.top, flow.heights, left, width, gap);
+		placeColumnChildren(box, start, flow.top, flow.heights, left, width, gap);
 		return flow.bottom;
 	}
 	const children = visibleChildren(box);
@@ -650,12 +778,12 @@ function placeColumn(
 	});
 	const heights = allocateStackSizes(items, asked, height, gap);
 	node.flowWidth = -1;
-	placeColumnChildren(node, 0, top, heights, left, width, gap);
+	placeColumnChildren(box, 0, top, heights, left, width, gap);
 	return top + extent(heights, gap);
 }
 
 function placeColumnChildren(
-	node: LayoutNode,
+	box: Box,
 	start: number,
 	top: number,
 	heights: readonly number[],
@@ -663,14 +791,17 @@ function placeColumnChildren(
 	width: number,
 	gap: number,
 ): void {
+	const node = box[layoutSymbol];
 	const { children } = node;
+	const sideways = scrollsSideways(box);
 	let y = top;
 	let next = 0;
 	for (let index = start; index < children.length; index++) {
 		const child = children[index]!;
 		if (leftOut(child)) continue;
 		const height = heights[next++]!;
-		if (placeElement(child, left, y, columnChildWidth(child, width), height)) {
+		const room = columnChildWidth(child, width);
+		if (placeElement(child, left, y, sideways ? sidewaysWidth(child, room) : room, height, room)) {
 			node.firstDirtyChild = Math.min(node.firstDirtyChild, index);
 		}
 		y += height + gap;
