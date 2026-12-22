@@ -20,6 +20,7 @@ import type { IPty } from 'node-pty';
 import type { DriverEvidence } from '../support/record-data';
 import {
   APPROVAL_PENDING,
+  APPROVAL_SUBAGENT,
   describeApproval,
   describeTodos,
   describeTool,
@@ -33,6 +34,7 @@ import {
   wantedOutput,
   describeChanges,
   missingChanges,
+  wrongSubagent,
   type ApprovalExpectation,
   type Control,
   type ChangedLines,
@@ -1090,6 +1092,11 @@ function approvalPanel(screen: Screen): ApprovalPanel | undefined {
   const title = head.slice(APPROVAL_TITLE.length).trim();
   const header = Object.keys(APPROVAL_HEADERS).find((candidate) => title === candidate || title.startsWith(`${candidate} `));
   return { title, tool: header === undefined ? undefined : APPROVAL_HEADERS[header], rows };
+}
+
+function panelSubagent(panel: ApprovalPanel): string | undefined {
+  const at = panel.title.indexOf(APPROVAL_SUBAGENT);
+  return at < 0 ? undefined : panel.title.slice(at + APPROVAL_SUBAGENT.length);
 }
 
 function panelCommandReadings(panel: ApprovalPanel): string[] {
@@ -3060,6 +3067,10 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
         `expectApproval() found an approval, but it does not show ${wanted}. The approval shows:\n${settled.found.rows.join('\n').trimEnd()}`,
         await this.read(),
       );
+    }
+    const from = panelSubagent(settled.found);
+    if (expectation.from !== undefined && from !== expectation.from) {
+      throw this.failure(`expectApproval() found the approval, but ${wrongSubagent(expectation.from, from)}. The approval shows:\n${settled.found.rows.join('\n').trimEnd()}`, await this.read());
     }
     const shown = panelChanges(settled.found);
     const missing = missingChanges(expectation, shown);

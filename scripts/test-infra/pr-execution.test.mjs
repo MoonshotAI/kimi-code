@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -66,6 +66,7 @@ await test('the actual gate distinguishes zero execution, suite selection and la
     ['packages/testkit/test/fixture.test.ts', '', false, false, /实际执行 0 项/],
     ['.github/workflows/e2e.yml', '', true, false, /已选中.*工作流/],
     ['tests/e2e/old.spec.ts', '', true, false, /已选中/],
+    ['tests/e2e/feature-map/features/engine.json', '', false, false, /实际执行 0 项/],
     ['', 'e2e', true, false, /标签 e2e/],
     ['', 'e2e-macos', true, true, /标签 e2e-macos/],
     ['', 'e2e-recordings', true, false, /标签 e2e-recordings/],
@@ -121,6 +122,9 @@ await test('a push to main runs the self-tests only when it changes the suite, o
     ['testkit', changed('packages/testkit/src/model/fake-model.ts'), 'true'],
     ['the workflow', changed('.github/workflows/e2e.yml'), 'true'],
     ['a suite file listed before many others', changed('.github/workflows/e2e.yml', ...many.slice(1)), 'true'],
+    ['scenarios', changed(product, 'tests/e2e/scenarios/turn/stop-running-command.spec.ts'), 'false'],
+    ['the documents of the suite', changed('tests/e2e/README.md', 'tests/e2e/feature-map/features/engine.json'), 'false'],
+    ['a scenario and a driver', changed('tests/e2e/scenarios/turn/stop-running-command.spec.ts', 'tests/e2e/surfaces/tui.ts'), 'true'],
     ['a list GitHub may have cut', changed(...many, product), 'true'],
     ['no files', changed(), 'true'],
     ['a force push', { ...changed(product), status: 'diverged' }, 'true'],
@@ -133,13 +137,71 @@ await test('a push to main runs the self-tests only when it changes the suite, o
   }
 });
 
-await test('a push without self-tests keeps every surface, takes fewer shards and leaves the mark other scripts look for', () => {
+function pullRequestGate(t, files, labels = {}) {
+  const dir = temp(t);
+  const output = join(dir, 'output');
+  const summary = join(dir, 'summary');
+  const list = join(dir, 'files');
+  writeFileSync(summary, '');
+  writeFileSync(list, `${files.join('\n')}\n`);
+  const gate = jobs.gate.steps.find(step => step.id === 'decide');
+  execFileSync('bash', ['-c', 'gh() { [[ "$3" == repos/example/repo/pulls/7/files* ]] && cat "$FILES"; }\n' + gate.run], {
+    stdio: ['ignore', 'ignore', 'ignore'],
+    env: {
+      PATH: process.env.PATH, REPO: 'example/repo', EVENT: 'pull_request', PR: '7', BEFORE: '', SHA: 'merge', FILES: list,
+      GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary, NOTIFY_RUN_ID: '', MACOS_INPUT: '',
+      HAS_LABEL: 'false', HAS_MACOS_LABEL: 'false', HAS_RECORDINGS_LABEL: 'false', ...labels,
+    },
+  });
+  const lines = readFileSync(output, 'utf8').trim().split('\n').map(line => line.split('='));
+  assert.equal(new Set(lines.map(([key]) => key)).size, lines.length);
+  return { ...Object.fromEntries(lines), summary: readFileSync(summary, 'utf8') };
+}
+
+await test('a pull request runs only the part of the suite its files can break, and its label runs everything', t => {
+  const scenario = 'tests/e2e/scenarios/turn/stop-running-command.spec.ts';
+  const documents = [
+    'tests/e2e/README.md', 'tests/e2e/AGENTS.md', 'tests/e2e/scenarios/turn/README.md', 'tests/e2e/scenarios/cache/catalog.yaml',
+    'tests/e2e/feature-map/scenarios.json', 'tests/e2e/feature-map/features/engine.json',
+  ];
+  const nothing = ['false', 'true'];
+  const scenarios = ['true', 'false'];
+  const everything = ['true', 'true'];
+  for (const [name, files, expected] of [
+    ['product and documents', ['packages/kap-server/src/index.ts', ...documents], nothing],
+    ['a scenario with its documents', [scenario, ...documents], scenarios],
+    ['a driver with documents', [...documents, 'tests/e2e/surfaces/web.ts'], everything],
+    ['a scenario and a self-test', [scenario, 'tests/e2e/self-test/send.spec.ts'], everything],
+    ['a file moved from the drivers to the scenarios', [scenario, 'tests/e2e/support/helper.ts'], everything],
+    ['a scenario and testkit', [scenario, 'packages/testkit/src/model/index.ts'], everything],
+    ['the configuration', ['tests/e2e/playwright.config.ts'], everything],
+    ['another Markdown file', ['tests/e2e/support/fixture.md'], everything],
+    ['another data file', ['tests/e2e/support/fixture.yaml'], everything],
+  ]) {
+    const { run, self_tests: selfTests } = pullRequestGate(t, files);
+    assert.deepEqual([run, selfTests], expected, name);
+  }
+  for (const files of [[scenario], documents]) {
+    const { run, self_tests: selfTests } = pullRequestGate(t, files, { HAS_LABEL: 'true' });
+    assert.deepEqual([run, selfTests], everything);
+  }
+  assert.match(pullRequestGate(t, [scenario]).summary, /只改了场景.*`e2e` 标签/);
+});
+
+await test('no driver, self-test or low-level check loads a scenario, so scenarios alone cannot break them', () => {
+  const root = new URL('../../tests/e2e/', import.meta.url);
+  const files = ['self-test', 'support', 'surfaces'].flatMap(folder => readdirSync(new URL(folder, root), { recursive: true }).filter(file => file.endsWith('.ts')).map(file => join(folder, file)));
+  assert.ok(files.length > 100);
+  assert.deepEqual(files.filter(file => /['"](?:\.\.?\/)+scenarios\//.test(readFileSync(new URL(file, root), 'utf8'))), []);
+});
+
+await test('a run without self-tests keeps every surface, takes fewer shards and leaves the mark other scripts look for', () => {
   const marker = jobs.gate.steps.find(step => step.name === SELF_TESTS_LEFT_OUT);
   assert.equal(marker.if, "steps.decide.outputs.self_tests == 'false'");
   assert.equal(jobs.gate.outputs.self_tests, '${{ steps.decide.outputs.self_tests }}');
   const flag = "${{ needs.gate.outputs.self_tests == 'false' && '1' || '' }}";
   const flagged = Object.entries(jobs).filter(([, { steps }]) => steps?.some(step => step.env?.E2E_SCENARIOS_ONLY !== undefined));
-  assert.deepEqual(flagged.map(([name]) => name), ['build', 'tui', 'acp', 'desktop', 'web']);
+  assert.deepEqual(flagged.map(([name]) => name), ['build', 'tui', 'acp', 'desktop', 'web', 'windows']);
   for (const [name, { needs, steps }] of flagged) {
     assert.ok([needs].flat().includes('gate'), name);
     assert.ok(steps.every(step => (step.env?.E2E_SCENARIOS_ONLY ?? flag) === flag), name);
@@ -147,6 +209,8 @@ await test('a push without self-tests keeps every surface, takes fewer shards an
   const linux = options => reportPlan(options).filter(report => report.platform === 'linux');
   const projects = plan => new Set(plan.flatMap(report => report.projects));
   assert.deepEqual(projects(linux({ selfTests: false })), projects(linux()));
+  const windows = options => reportPlan(options).filter(report => report.platform === 'win32');
+  assert.deepEqual(windows({ selfTests: false }), windows());
   const names = (plan, surface) => plan.flatMap(({ push }) => (push.name.startsWith(surface) ? [push.name] : []));
   assert.deepEqual(names(linux({ selfTests: false }), 'Desktop'), ['Desktop (optional, 1/2)', 'Desktop (optional, 2/2)']);
   assert.deepEqual(names(linux(), 'Web').at(-1), 'Web (optional, 4/4)');

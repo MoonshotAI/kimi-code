@@ -25,6 +25,7 @@ import {
   IProjectSessions,
   PRINT_MAX_TURNS_DEFAULT,
   PRINT_WAIT_CEILING_S_DEFAULT,
+  SessionClosedError,
   applyPrintModeConfigDefaults,
   createCloudAppender,
   ensureMainAgent,
@@ -1089,7 +1090,7 @@ async function quiesceSessionAgents(
     handles.flatMap((handle) => {
       try {
         const tasks = handle.accessor.get(IAgentTaskService);
-        return tasks.list(true).map((task) => tasks.stop(task.taskId, 'Session closed'));
+        return tasks.list(true).map((task) => tasks.stop(task.taskId, new SessionClosedError()));
       } catch {
         return [];
       }

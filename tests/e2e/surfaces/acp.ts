@@ -40,6 +40,7 @@ import { recordMode, REPLAY_TYPES, WireRecorder, type Recording } from '../suppo
 import { quote, TOOL_STATUS_WORDS } from '../support/steps';
 import {
   APPROVAL_PENDING,
+  APPROVAL_SUBAGENT,
   PLAN_REVIEW_PENDING,
   describeApproval,
   describeTodos,
@@ -53,6 +54,7 @@ import {
   wantedOutput,
   describeChanges,
   missingChanges,
+  wrongSubagent,
   type ApprovalExpectation,
   type Control,
   type ChangedLines,
@@ -313,6 +315,11 @@ function approvalShows(toolCall: ToolCallUpdate, { name, target }: ApprovalExpec
   const texts = approvalTexts(toolCall);
   if (name !== 'Bash') return [...texts, ...approvalPaths(toolCall)].some((shown) => namesFile(shown, target, workspace));
   return property(toolCall.rawInput, 'command') === target || texts.some((text) => text === target || text.endsWith(`: ${target}`));
+}
+
+function approvalSubagent(toolCall: ToolCallUpdate): string | undefined {
+  const line = approvalTexts(toolCall).find((text) => text.startsWith(APPROVAL_SUBAGENT));
+  return line?.slice(APPROVAL_SUBAGENT.length);
 }
 
 function approvalChanges(toolCall: ToolCallUpdate): ChangedLines {
@@ -657,6 +664,10 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
     if (!approvalShows(toolCall, expectation, this.home.workspace)) {
       const shown = { title: toolCall.title, content: toolCall.content, rawInput: toolCall.rawInput, locations: toolCall.locations };
       throw new Error(`expectApproval() found an approval, but it does not show ${wanted}. The approval request shows:\n${JSON.stringify(shown, null, 2)}\n${this.describe()}`);
+    }
+    const from = approvalSubagent(toolCall);
+    if (expectation.from !== undefined && from !== expectation.from) {
+      throw new Error(`expectApproval() found the approval, but ${wrongSubagent(expectation.from, from)}. The approval request shows:\n${JSON.stringify(toolCall, null, 2)}\n${this.describe()}`);
     }
     const changes = approvalChanges(toolCall);
     const missing = missingChanges(expectation, changes);

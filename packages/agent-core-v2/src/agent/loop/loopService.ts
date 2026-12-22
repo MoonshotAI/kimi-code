@@ -762,7 +762,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     const handler = this.toolExecutor.handler(event.taskId);
     if (handler?.snapshot().fields.task === undefined) return;
     const current = agentTaskInfo(handler);
-    const info = event.outcome.type === 'aborted'
+    const info = event.outcome.type === 'aborted' && current.status !== 'lost'
       ? { ...current, status: 'killed' as const }
       : event.outcome.type === 'failed' && current.status !== 'timed_out'
         ? { ...current, status: 'failed' as const }
