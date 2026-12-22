@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, nextTick, type App } from 'vue';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { createKimiI18n } from '../../../src/renderer/i18n';
 
 import DiffView from '../../../src/renderer/features/chat/DiffView.vue';
 import diffViewSource from '../../../src/renderer/features/chat/DiffView.vue?raw';

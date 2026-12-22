@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { KimiI18n } from '@moonshot-ai/app-i18n';
+import type { KimiI18n } from '../../src/renderer/i18n';
 
 const appUse = vi.fn();
 

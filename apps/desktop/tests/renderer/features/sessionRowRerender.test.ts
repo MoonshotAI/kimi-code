@@ -2,7 +2,7 @@
 import { createApp, h, nextTick, ref, type App } from 'vue';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Session } from '@moonshot-ai/app-core/client/types';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { createKimiI18n } from '../../../src/renderer/i18n';
 import SessionRow from '../../../src/renderer/features/SessionRow.vue';
 
 let app: App | null = null;

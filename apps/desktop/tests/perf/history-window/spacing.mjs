@@ -1,6 +1,6 @@
 import { createApp, h, nextTick } from 'vue';
 import { createPinia } from 'pinia';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { createKimiI18n } from '../../../src/renderer/i18n';
 import { IconResolverKey } from '../../../src/renderer/ui';
 import { getIcon } from '../../../src/renderer/ui/icons/icons';
 import { useActivityRunFolding, useTurnFolding } from '../../../src/renderer/client/composables';

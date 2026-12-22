@@ -7,7 +7,7 @@ import { initClientApi, resetClientApi } from '../../../src/renderer/client/clie
 import { createFakeKimiWebApi } from '../../../src/renderer/client/testing';
 import { InsertPathMentionKey, RevealInFolderKey } from '../../../src/renderer/client/contracts';
 import { clientPinia, filesStore, workspacesStore } from '../../../src/renderer/client/stores';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { createKimiI18n } from '../../../src/renderer/i18n';
 import { IconResolverKey } from '../../../src/renderer/ui';
 import FileTree from '../../../src/renderer/features/FileTree.vue';
 import FileTreePositionMenu from '../../../src/renderer/features/FileTreePositionMenu.vue';

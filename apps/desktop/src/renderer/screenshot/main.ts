@@ -1,6 +1,6 @@
 import { createApp } from 'vue';
 import { IconResolverKey } from '../ui';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { createKimiI18n } from '../i18n';
 import { getIcon, type IconName } from '../ui/icons/icons';
 import '../ui/style.css';
 import './screenshot.css';

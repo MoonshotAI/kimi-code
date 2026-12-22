@@ -5,7 +5,7 @@ import { createApp, defineComponent, h, nextTick, ref, type App } from 'vue';
 import { initClientApi, resetClientApi, startKimiClient } from '../../src/renderer/client/client';
 import { clientPinia } from '../../src/renderer/client/stores';
 import { createFakeKimiWebApi } from '../../src/renderer/client/testing';
-import { createKimiI18n, KimiI18nKey } from '@moonshot-ai/app-i18n';
+import { createKimiI18n, KimiI18nKey } from '../../src/renderer/i18n';
 import { IconResolverKey } from '../../src/renderer/ui';
 import SettingsDialog from '../../src/renderer/components/settings/SettingsDialog.vue';
 import TerminalView from '../../src/renderer/components/terminal/TerminalView.vue';

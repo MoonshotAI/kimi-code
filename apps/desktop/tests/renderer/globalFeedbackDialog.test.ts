@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, defineComponent, effectScope, h, nextTick, provide, shallowRef, watch, type App, type EffectScope } from 'vue';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { createKimiI18n } from '../../src/renderer/i18n';
 import { DaemonApiError } from '@moonshot-ai/app-core/api';
 
 import GlobalFeedbackDialog from '../../src/renderer/components/feedback/GlobalFeedbackDialog.vue';

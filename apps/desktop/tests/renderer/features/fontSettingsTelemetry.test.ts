@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { createApp, defineComponent, h, nextTick, type App } from 'vue';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { createKimiI18n } from '../../../src/renderer/i18n';
 import { IconResolverKey } from '../../../src/renderer/ui';
 import { noopProductTracker, setProductTracker } from '../../../src/renderer/client/contracts';
 import { useFontPrefs, type FontTarget } from '@moonshot-ai/app-core/composables';

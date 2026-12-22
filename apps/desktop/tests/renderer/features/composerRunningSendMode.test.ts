@@ -62,7 +62,7 @@ vi.mock('../../../src/renderer/client/client', async (importOriginal) => {
   };
 });
 
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { createKimiI18n } from '../../../src/renderer/i18n';
 import { createComposerSnapshot, textToDoc } from '../../../src/renderer/editor/model';
 
 let app: App | undefined;

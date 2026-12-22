@@ -50,7 +50,7 @@ vi.mock('../../../src/renderer/client/client', async () => {
   };
 });
 
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { createKimiI18n } from '../../../src/renderer/i18n';
 import type { ChatTurn } from '@moonshot-ai/app-core/client/types';
 import { useTranscriptScroll, useTurnFolding, type TranscriptScroll } from '../../../src/renderer/client/composables';
 import ChatPane from '../../../src/renderer/features/chat/ChatPane.vue';

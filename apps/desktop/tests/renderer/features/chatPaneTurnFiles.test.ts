@@ -31,7 +31,7 @@ vi.mock('../../../src/renderer/client/client', async () => {
   };
 });
 
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { createKimiI18n } from '../../../src/renderer/i18n';
 import type { ChatTurn } from '@moonshot-ai/app-core/client/types';
 import type { TurnFileHistoryChange } from '@moonshot-ai/app-core/api';
 import { FetchTurnFileChangesKey, type FetchTurnFileChanges, type TurnFileChangesResult } from '../../../src/renderer/client/contracts';

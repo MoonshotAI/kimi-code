@@ -42,7 +42,7 @@ vi.mock('../../../src/renderer/client/client', async () => {
   };
 });
 
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { createKimiI18n } from '../../../src/renderer/i18n';
 import { SessionRatingKey } from '../../../src/renderer/client/contracts';
 import type { SessionRatingBinding } from '../../../src/renderer/client/contracts';
 import { panelApiKey, type PanelApi } from '../../../src/renderer/client/panel';

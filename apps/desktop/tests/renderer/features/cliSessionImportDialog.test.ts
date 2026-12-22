@@ -13,7 +13,7 @@ import type {
 import { initClientApi, resetClientApi, startKimiClient } from '../../../src/renderer/client/client';
 import { cliSessionImportStore, sessionsStore, workspacesStore } from '../../../src/renderer/client/stores';
 import { createFakeKimiWebApi } from '../../../src/renderer/client/testing';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { createKimiI18n } from '../../../src/renderer/i18n';
 import { deferred } from '@moonshot-ai/testkit/fixtures';
 
 const { selectSession, toastSpy } = vi.hoisted(() => ({

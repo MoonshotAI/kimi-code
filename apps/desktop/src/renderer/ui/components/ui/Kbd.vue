@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { useKimiI18n } from '@moonshot-ai/app-i18n';
+import { useKimiI18n } from '../../../i18n';
 import { formatShortcutKeys, shortcutKeyNames, type ShortcutKeys } from '@moonshot-ai/app-core/lib';
 import Icon from './Icon.vue';
 

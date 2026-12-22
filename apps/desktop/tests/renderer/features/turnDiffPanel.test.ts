@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { createApp, h, ref, nextTick, KeepAlive, type App } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { createKimiI18n } from '../../../src/renderer/i18n';
 import { FetchTurnFileContentKey } from '../../../src/renderer/client/contracts';
 import { buildWholeFileDiffLines, type WholeFileDiffUnavailable } from '@moonshot-ai/app-core/client';
 import type { TurnDiffResult } from '../../../src/renderer/features/chat/turnDiff.worker';

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createApp, nextTick, type App } from 'vue';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { createKimiI18n } from '../../src/renderer/i18n';
 import type { PanelTab } from '../../src/renderer/client/composables';
 
 import SessionInfoTabs from '../../src/renderer/components/chat/SessionInfoTabs.vue';

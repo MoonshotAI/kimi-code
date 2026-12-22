@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { createApp, h, nextTick, ref, type App } from 'vue';
 import { afterEach, describe, expect, it } from 'vitest';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { createKimiI18n } from '../../../src/renderer/i18n';
 import { IconResolverKey, NumberInput } from '../../../src/renderer/ui';
 import { getIcon, type IconName } from '../../../src/renderer/ui/icons/icons';
 

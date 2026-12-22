@@ -16,8 +16,7 @@
     "@moonshot-ai/vis-server",
     "@moonshot-ai/vis-web",
     "@moonshot-ai/vite-preset",
-    "@moonshot-ai/app-core",
-    "@moonshot-ai/app-i18n"
+    "@moonshot-ai/app-core"
   ],
   "snapshot": {
     "useCalculatedVersion": true,

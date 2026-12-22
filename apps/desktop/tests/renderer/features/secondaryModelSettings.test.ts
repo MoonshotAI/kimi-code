@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { createApp, h, nextTick, ref, type App } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { createKimiI18n } from '../../../src/renderer/i18n';
 import { useConfirmDialog } from '../../../src/renderer/client/composables';
 import { hostsStore } from '../../../src/renderer/client/stores';
 import type { AppConfig, SecondaryModelConfigPatch } from '@moonshot-ai/app-core/api';

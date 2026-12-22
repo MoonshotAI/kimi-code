@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { createApp, h, nextTick, ref, type App, type Ref } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { createKimiI18n } from '../../../src/renderer/i18n';
 import type { AppCatalogModel } from '@moonshot-ai/app-core/api';
 import { emptyModelRow, type ModelRow } from '@moonshot-ai/app-core/lib';
 import ProviderModelTable from '../../../src/renderer/features/settings/ProviderModelTable.vue';

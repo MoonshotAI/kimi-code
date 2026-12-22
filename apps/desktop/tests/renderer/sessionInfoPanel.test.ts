@@ -4,7 +4,7 @@ import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, h, nextTick, reactive, type App } from 'vue';
 import { useContextInspector } from '@moonshot-ai/app-core/composables';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { createKimiI18n } from '../../src/renderer/i18n';
 import { Icon, IconResolverKey } from '../../src/renderer/ui';
 import { getIcon, type IconName } from '../../src/renderer/ui/icons/icons';
 import { noopProductTracker, setProductTracker } from '../../src/renderer/client/contracts';

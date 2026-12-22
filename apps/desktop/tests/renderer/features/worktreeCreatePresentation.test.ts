@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { worktreeSetup } from '../../../src/renderer/client/testing';
-import { messages } from '@moonshot-ai/app-i18n';
+import { messages } from '../../../src/renderer/i18n';
 import type {
   AppSessionWorktree,
   AppWorktreeSetup,

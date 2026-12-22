@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createI18n } from 'vue-i18n';
 import { createApp, h, nextTick, type App } from 'vue';
-import workspace from '../../packages/app-i18n/src/locales/zh/workspace';
+import workspace from '../../src/renderer/i18n/locales/zh/workspace';
 import desktopWorkspaceHome from '../../src/renderer/components/chat/WorkspaceHome.vue';
 
 vi.mock('../../src/renderer/composables/useNativeTerminal', () => ({

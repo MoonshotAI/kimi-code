@@ -5,7 +5,7 @@ import { createI18n } from 'vue-i18n';
 import ComposerScreenshotShortcut from '../../src/renderer/features/composer/ComposerScreenshotShortcut.vue';
 import ShortcutsPanel from '../../src/renderer/components/settings/ShortcutsPanel.vue';
 import { osGlobalFailures } from '../../src/renderer/composables/useShortcuts';
-import shortcuts from '../../packages/app-i18n/src/locales/zh/shortcuts';
+import shortcuts from '../../src/renderer/i18n/locales/zh/shortcuts';
 
 vi.mock('../../src/renderer/lib/track', () => ({ track: vi.fn() }));
 

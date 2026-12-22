@@ -11,7 +11,7 @@ import {
   type ModelSwitchAction,
   type ModelSwitchRule,
 } from '@moonshot-ai/app-core/lib';
-import { detect as detectKimiLocale } from '@moonshot-ai/app-i18n';
+import { detect as detectKimiLocale } from '../../i18n';
 import { t } from '../client/deps';
 import { configStore } from '../stores/config';
 import { effortSwitchStore } from '../stores/effortSwitch';

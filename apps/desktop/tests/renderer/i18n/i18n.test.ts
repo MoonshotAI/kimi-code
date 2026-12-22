@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createApp } from 'vue';
 import { createI18n } from 'vue-i18n';
-import { createKimiI18n, KimiI18nKey, useKimiI18n } from '../src';
+import { createKimiI18n, KimiI18nKey, useKimiI18n } from '../../../src/renderer/i18n';
 
 describe('createKimiI18n', () => {
   it('returns the Chinese message for locale "zh"', () => {

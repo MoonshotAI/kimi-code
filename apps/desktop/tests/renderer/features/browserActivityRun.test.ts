@@ -7,7 +7,7 @@ vi.mock('../../../src/renderer/markdown', async () => {
   return { Markdown: vue.defineComponent({ name: 'Markdown', props: { text: String }, setup: (props) => () => vue.h('div', { class: 'md-stub' }, props.text) }) };
 });
 
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { createKimiI18n } from '../../../src/renderer/i18n';
 import type { ChatTurn, ToolCall } from '@moonshot-ai/app-core/client/types';
 import { OpenSidebarBrowserUrlKey } from '@moonshot-ai/app-core/contracts';
 import { resetKimiClientDeps, setKimiClientDeps } from '../../../src/renderer/client/client/deps';

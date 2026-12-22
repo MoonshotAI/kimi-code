@@ -16,7 +16,7 @@ vi.mock('../../../src/renderer/client/stores', () => ({
 }));
 vi.mock('../../../src/renderer/markdown', async () => await import('../../../src/renderer/markdown/lib/tableSelection'));
 
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { createKimiI18n } from '../../../src/renderer/i18n';
 import { destroyTableSelections, ensureTableSelection } from '../../../src/renderer/markdown/lib/tableSelection';
 import TableSelectionContextMenu from '../../../src/renderer/features/chat/TableSelectionContextMenu.vue';
 

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, nextTick, type App } from 'vue';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { createKimiI18n } from '../../src/renderer/i18n';
 import type { AppSession, GitStatusBatchResult } from '@moonshot-ai/app-core/api';
 import { initClientApi, resetClientApi } from '../../src/renderer/client/client/api';
 import { createFakeKimiWebApi } from '../../src/renderer/client/testing/fakeKimiWebApi';

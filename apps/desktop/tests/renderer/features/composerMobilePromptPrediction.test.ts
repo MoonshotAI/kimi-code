@@ -68,7 +68,7 @@ vi.mock('../../../src/renderer/client/client', async (importOriginal) => {
   };
 });
 
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { createKimiI18n } from '../../../src/renderer/i18n';
 import { initClientApi, resetClientApi } from '../../../src/renderer/client/client';
 import { createFakeKimiWebApi, showOnlyWorkspace } from '../../../src/renderer/client/testing';
 import Composer from '../../../src/renderer/features/composer/Composer.vue';

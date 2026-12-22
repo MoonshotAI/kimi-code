@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { createApp, h, nextTick, type App } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { createKimiI18n } from '../../../src/renderer/i18n';
 import { STORAGE_KEYS, UI_PREFERENCE_KEYS, uiPreferences } from '@moonshot-ai/app-core/lib';
 import SessionEmojiPicker from '../../../src/renderer/features/SessionEmojiPicker.vue';
 

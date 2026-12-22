@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { createApp, h, nextTick, ref } from 'vue';
 import { describe, expect, it, vi } from 'vitest';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { createKimiI18n } from '../../../src/renderer/i18n';
 
 import { useConfirmDialog } from '../../../src/renderer/client/composables';
 import { Dialog } from '../../../src/renderer/ui';

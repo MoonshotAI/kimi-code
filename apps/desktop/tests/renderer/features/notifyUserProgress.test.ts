@@ -13,7 +13,7 @@ vi.mock('../../../src/renderer/markdown', async () => {
   };
 });
 
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { createKimiI18n } from '../../../src/renderer/i18n';
 import { NotifyUserEnabledKey } from '../../../src/renderer/client/contracts';
 import type { ToolCall as ToolCallData } from '@moonshot-ai/app-core/client/types';
 import ToolCall from '../../../src/renderer/features/chat/ToolCall.vue';

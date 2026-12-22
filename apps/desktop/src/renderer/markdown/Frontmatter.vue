@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { Badge, Card } from '../ui';
-import { useKimiI18n } from '@moonshot-ai/app-i18n';
+import { useKimiI18n } from '../i18n';
 import { frontmatterMetadata } from './lib/frontmatterMetadata';
 
 const props = defineProps<{ source: string }>();

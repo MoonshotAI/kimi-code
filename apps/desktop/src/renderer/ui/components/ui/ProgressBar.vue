@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { useKimiI18n } from '@moonshot-ai/app-i18n';
+import { useKimiI18n } from '../../../i18n';
 
 const props = defineProps<{ label?: string; value?: number }>();
 const { t } = useKimiI18n();

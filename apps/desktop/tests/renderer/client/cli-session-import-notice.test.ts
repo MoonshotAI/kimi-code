@@ -9,7 +9,7 @@ import {
   UI_PREFERENCE_KEYS,
   uiPreferences,
 } from '@moonshot-ai/app-core/lib';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { createKimiI18n } from '../../../src/renderer/i18n';
 import { deferred } from '@moonshot-ai/testkit/fixtures';
 
 import { initClientApi, resetClientApi } from '../../../src/renderer/client/client/api';

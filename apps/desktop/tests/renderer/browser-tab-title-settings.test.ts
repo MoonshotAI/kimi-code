@@ -35,7 +35,7 @@ describe('BrowserTabTitleSetting placement and interactions', () => {
       getUpdateStatus: async () => ({ state: 'idle' }),
     });
     const { IconResolverKey } = await import('../../src/renderer/ui');
-    const { KimiI18nKey } = await import('@moonshot-ai/app-i18n');
+    const { KimiI18nKey } = await import('../../src/renderer/i18n');
     const { initClientApi, setKimiClientDeps, startKimiClient } = await import('../../src/renderer/client/client');
     const { clientPinia } = await import('../../src/renderer/client/stores');
     const { default: i18n } = await import('../../src/renderer/i18n/instance');
@@ -71,7 +71,7 @@ describe('BrowserTabTitleSetting placement and interactions', () => {
   it('renders under General -> Appearance in browser pages and updates preview + localStorage on toggle/reorder', async () => {
     vi.stubGlobal('kimiDesktop', undefined);
     const { IconResolverKey } = await import('../../src/renderer/ui');
-    const { KimiI18nKey } = await import('@moonshot-ai/app-i18n');
+    const { KimiI18nKey } = await import('../../src/renderer/i18n');
     const { initClientApi, setKimiClientDeps, startKimiClient } = await import('../../src/renderer/client/client');
     const { useBrowserTabTitle } = await import('../../src/renderer/client/composables');
     const { clientPinia } = await import('../../src/renderer/client/stores');

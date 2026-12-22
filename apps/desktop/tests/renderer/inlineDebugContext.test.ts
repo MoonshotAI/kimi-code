@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, h, type App, type VNode } from 'vue';
 import { createPinia, setActivePinia } from 'pinia';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { createKimiI18n } from '../../src/renderer/i18n';
 import { IconResolverKey } from '../../src/renderer/ui';
 import { getIcon, type IconName } from '../../src/renderer/ui/icons/icons';
 import type { KimiWebApi } from '@moonshot-ai/app-core/api';

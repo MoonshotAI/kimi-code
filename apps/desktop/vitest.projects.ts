@@ -35,6 +35,7 @@ const layerProjects = [
   layerProject('desktop-markdown', 'markdown'),
   layerProject('desktop-editor', 'editor'),
   layerProject('desktop-ui', 'ui'),
+  layerProject('desktop-i18n', 'i18n'),
 ];
 
 export const desktopProjects = [

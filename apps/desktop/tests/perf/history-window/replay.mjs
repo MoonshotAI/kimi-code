@@ -2,7 +2,7 @@ import { createApp, h, nextTick, ref } from 'vue';
 import { IconResolverKey } from '../../../src/renderer/ui';
 import { getIcon } from '../../../src/renderer/ui/icons/icons';
 import { createPinia } from 'pinia';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { createKimiI18n } from '../../../src/renderer/i18n';
 import { ResolveImageKey } from '@moonshot-ai/app-core/contracts';
 import { pendingPromptTurn } from '@moonshot-ai/app-core/client';
 import { setKimiClientDeps, initClientApi } from '../../../src/renderer/client/client';

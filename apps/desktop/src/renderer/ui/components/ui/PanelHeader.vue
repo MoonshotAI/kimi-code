@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { useKimiI18n } from '@moonshot-ai/app-i18n';
+import { useKimiI18n } from '../../../i18n';
 import IconButton from './IconButton.vue';
 import Icon from './Icon.vue';
 import Tooltip from './Tooltip.vue';

@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { encode } from '@toon-format/toon';
 import type { ChatTurn, ToolCall } from '@moonshot-ai/app-core/client/types';
-import zh from '../../../packages/app-i18n/src/locales/zh/tools';
-import en from '../../../packages/app-i18n/src/locales/en/tools';
+import zh from '../../../src/renderer/i18n/locales/zh/tools';
+import en from '../../../src/renderer/i18n/locales/en/tools';
 import { getIcon, type IconName } from '../../../src/renderer/ui/icons/icons';
 import {
   browserToolContexts,

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, h, nextTick, ref, type App } from 'vue';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { createKimiI18n } from '../../src/renderer/i18n';
 import { buildWholeFileDiffLines, type ChatTurn, type QueuedPromptView } from '@moonshot-ai/app-core/client';
 import { draftStorageKey } from '@moonshot-ai/app-core/lib';
 import { deferred } from '@moonshot-ai/testkit/fixtures';

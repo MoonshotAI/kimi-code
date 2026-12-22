@@ -3,7 +3,7 @@ import { ref } from 'vue';
 import type { ComposerEditorApi } from '../../src/renderer/editor/runtime';
 import type { BrowserReferenceComposerTarget } from '../../src/renderer/features';
 import type { BrowserCapture } from '@moonshot-ai/app-core/browser-reference';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { createKimiI18n } from '../../src/renderer/i18n';
 
 const dialogs = vi.hoisted(() => ({
   useRealAdapter: false,

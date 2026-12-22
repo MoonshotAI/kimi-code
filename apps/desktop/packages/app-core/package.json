@@ -35,7 +35,6 @@
     "vue": "^3.5.35"
   },
   "devDependencies": {
-    "@moonshot-ai/app-i18n": "workspace:^",
     "@moonshot-ai/kap-server": "workspace:^",
     "@moonshot-ai/testkit": "workspace:^",
     "shiki": "^4.3.0",

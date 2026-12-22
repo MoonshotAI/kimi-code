@@ -1,7 +1,7 @@
 import './uiPreferencesBoot';
 import { createApp } from 'vue';
 import { IconResolverKey } from './ui';
-import { KimiI18nKey, type KimiI18nApi } from '@moonshot-ai/app-i18n';
+import { KimiI18nKey, type KimiI18nApi } from './i18n';
 import App from './App.vue';
 import BrandLogo from './components/onboarding/BrandLogo.vue';
 import { FontPreviewBrandKey } from './features';

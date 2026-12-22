@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { createApp, h, nextTick, type App, type Component } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { createKimiI18n } from '../../../src/renderer/i18n';
 import { IconResolverKey } from '../../../src/renderer/ui';
 import { setKimiClientDeps, resetKimiClientDeps, initClientApi, resetClientApi, startKimiClient } from '../../../src/renderer/client/client';
 import { createFakeKimiWebApi } from '../../../src/renderer/client/testing';

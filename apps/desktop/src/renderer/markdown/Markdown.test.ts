@@ -1,7 +1,7 @@
 import { createSSRApp, h } from 'vue';
 import { renderToString } from 'vue/server-renderer';
 import { expect, it, vi } from 'vitest';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { createKimiI18n } from '../i18n';
 import { ResolveImageKey } from '@moonshot-ai/app-core/contracts';
 import { setCustomComponents } from 'markstream-vue';
 import Markdown from './Markdown.vue';

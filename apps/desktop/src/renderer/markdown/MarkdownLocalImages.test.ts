@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { createApp, h, nextTick, shallowRef, type App } from 'vue';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { createKimiI18n } from '../i18n';
 import { deferred } from '@moonshot-ai/testkit/fixtures';
 import { HistoryStateKey, OpenMarkdownImageKey, type OpenMarkdownImage } from '@moonshot-ai/app-core/contracts';
 import { createImageObjectUrl, releaseImageObjectUrl, retainImageObjectUrl } from '@moonshot-ai/app-core/lib';

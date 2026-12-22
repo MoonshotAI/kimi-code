@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { createKimiI18n } from '../../../src/renderer/i18n';
 import type { ChatTurn, ToolCall } from '@moonshot-ai/app-core/client/types';
 import { summarizeActivity, summarizeLive, type ActivitySummaryItem, type SummaryClause } from '@moonshot-ai/app-core/lib';
-import zh from '../../../packages/app-i18n/src/locales/zh/tools';
-import en from '../../../packages/app-i18n/src/locales/en/tools';
-import zhBrowser from '../../../packages/app-i18n/src/locales/zh/browser';
-import enBrowser from '../../../packages/app-i18n/src/locales/en/browser';
+import zh from '../../../src/renderer/i18n/locales/zh/tools';
+import en from '../../../src/renderer/i18n/locales/en/tools';
+import zhBrowser from '../../../src/renderer/i18n/locales/zh/browser';
+import enBrowser from '../../../src/renderer/i18n/locales/en/browser';
 import type { ActivityItem } from '../../../src/renderer/features/chatTurnRendering';
 import { BrowserPageTracker, browserPageKey, readableBrowserUrl } from '../../../src/renderer/features/chat/tool-calls/browserPages';
 import { browserClauseProvider, digestBrowserActivity } from '../../../src/renderer/features/chat/tool-calls/browserActivity';

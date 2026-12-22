@@ -23,7 +23,7 @@ vi.mock('../../../src/renderer/client/composables', async () => {
   };
 });
 
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { createKimiI18n } from '../../../src/renderer/i18n';
 import { OpenInServiceKey, OpenWithDefaultAppKey, RevealInFolderKey, type OpenInService } from '../../../src/renderer/client/contracts';
 import FileContextMenuHost from '../../../src/renderer/features/chat/FileContextMenuHost.vue';
 import {

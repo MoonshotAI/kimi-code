@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { createKimiI18n } from '../../../src/renderer/i18n';
 import type { Translator } from '@moonshot-ai/app-core/contracts';
 import { STORAGE_KEYS, safeGetString } from '@moonshot-ai/app-core/lib';
 import {

@@ -27,7 +27,7 @@ async function flush(): Promise<void> {
 
 it('grows the real Settings dialog to fit a font page and handles Escape from its focused back button', async () => {
   const { IconResolverKey } = await import('../../src/renderer/ui');
-  const { KimiI18nKey } = await import('@moonshot-ai/app-i18n');
+  const { KimiI18nKey } = await import('../../src/renderer/i18n');
   const { initClientApi, setKimiClientDeps, startKimiClient } = await import('../../src/renderer/client/client');
   const { clientPinia } = await import('../../src/renderer/client/stores');
   const { default: i18n } = await import('../../src/renderer/i18n/instance');
@@ -89,7 +89,7 @@ it('opens Agent & Sessions on initialTab="agent", scrolls to and highlights runn
     value: scrollIntoView,
   });
   const { IconResolverKey } = await import('../../src/renderer/ui');
-  const { KimiI18nKey } = await import('@moonshot-ai/app-i18n');
+  const { KimiI18nKey } = await import('../../src/renderer/i18n');
   const { initClientApi, setKimiClientDeps, startKimiClient } = await import('../../src/renderer/client/client');
   const { useRunningSendMode } = await import('../../src/renderer/client');
   const { clientPinia } = await import('../../src/renderer/client/stores');
@@ -154,7 +154,7 @@ it('exposes confirmDiscard so external shortcut or menu toggles respect unsaved 
     disconnect(): void {}
   });
   const { IconResolverKey } = await import('../../src/renderer/ui');
-  const { KimiI18nKey } = await import('@moonshot-ai/app-i18n');
+  const { KimiI18nKey } = await import('../../src/renderer/i18n');
   const { initClientApi, setKimiClientDeps, startKimiClient } = await import('../../src/renderer/client/client');
   const { useConfirmDialog } = await import('../../src/renderer/client/composables');
   const { clientPinia } = await import('../../src/renderer/client/stores');
@@ -215,7 +215,7 @@ it('exposes confirmDiscard so external shortcut or menu toggles respect unsaved 
 
 it('groups and filters archived sessions by project under its name, and by session directory when the project is not listed', async () => {
   const { IconResolverKey } = await import('../../src/renderer/ui');
-  const { KimiI18nKey } = await import('@moonshot-ai/app-i18n');
+  const { KimiI18nKey } = await import('../../src/renderer/i18n');
   const { initClientApi, setKimiClientDeps, startKimiClient } = await import('../../src/renderer/client/client');
   const { clientPinia, workspacesStore } = await import('../../src/renderer/client/stores');
   const { default: i18n } = await import('../../src/renderer/i18n/instance');
@@ -277,7 +277,7 @@ it('groups and filters archived sessions by project under its name, and by sessi
 
 it('shows each archived project path beside its name so two projects named alike stay apart', async () => {
   const { IconResolverKey } = await import('../../src/renderer/ui');
-  const { KimiI18nKey } = await import('@moonshot-ai/app-i18n');
+  const { KimiI18nKey } = await import('../../src/renderer/i18n');
   const { initClientApi, setKimiClientDeps, startKimiClient } = await import('../../src/renderer/client/client');
   const { clientPinia, workspacesStore } = await import('../../src/renderer/client/stores');
   const { default: i18n } = await import('../../src/renderer/i18n/instance');

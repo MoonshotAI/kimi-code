@@ -71,7 +71,6 @@
         ./packages/vite-preset
         ./apps/desktop
         ./apps/desktop/packages/app-core
-        ./apps/desktop/packages/app-i18n
         ./apps/kimi-code
         ./apps/vscode
         ./apps/vis
@@ -86,7 +85,6 @@
         "@moonshot-ai/acp-server"
         "@moonshot-ai/agent-core-v2"
         "@moonshot-ai/app-core"
-        "@moonshot-ai/app-i18n"
         "@moonshot-ai/core"
         "@moonshot-ai/kap-server"
         "@moonshot-ai/migration-legacy"

@@ -1,7 +1,7 @@
 import { createSSRApp, h } from 'vue';
 import { renderToString } from 'vue/server-renderer';
 import { describe, expect, it } from 'vitest';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { createKimiI18n } from '../i18n';
 import Frontmatter from './Frontmatter.vue';
 
 async function render(source: string, locale = 'en'): Promise<string> {

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { createApp, h, nextTick, type App } from 'vue';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { createKimiI18n } from '../i18n';
 import Markdown from './Markdown.vue';
 import { CODE_WRAP_TOGGLE_CLASS } from './lib/codeWrap';
 

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { createApp, h, type App } from 'vue';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { createKimiI18n } from '../../../src/renderer/i18n';
 import { OpenInServiceKey } from '../../../src/renderer/client/contracts';
 import type { FileData } from '@moonshot-ai/app-core/client/types';
 import { OpenMarkdownImageKey, type OpenMarkdownImage } from '@moonshot-ai/app-core/contracts';

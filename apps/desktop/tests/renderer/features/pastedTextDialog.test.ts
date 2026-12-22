@@ -4,7 +4,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createApp, h, nextTick, type App } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { createKimiI18n } from '../../../src/renderer/i18n';
 import ConfirmDialogHost from '../../../src/renderer/features/dialogs/ConfirmDialogHost.vue';
 import PastedTextDialog from '../../../src/renderer/features/dialogs/PastedTextDialog.vue';
 import { closePastedTextDialog, openPastedTextDialog } from '../../../src/renderer/features/dialogs/pastedTextDialog';

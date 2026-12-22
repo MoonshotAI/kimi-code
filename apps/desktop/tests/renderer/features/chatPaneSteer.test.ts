@@ -53,7 +53,7 @@ vi.mock('../../../src/renderer/client/client', async () => {
   };
 });
 
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { createKimiI18n } from '../../../src/renderer/i18n';
 import { IconResolverKey } from '../../../src/renderer/ui';
 import { sessionWorktree } from '../../../src/renderer/client/testing';
 import { FetchTurnFileChangesKey, type FetchTurnFileChanges } from '../../../src/renderer/client/contracts';
