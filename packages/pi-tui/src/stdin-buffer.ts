@@ -214,6 +214,52 @@ function extractCompleteSequences(buffer: string): { sequences: string[]; remain
 	while (pos < buffer.length) {
 		const remaining = buffer.slice(pos);
 
+		// Parameter-bearing CSI sequences end at their final byte, not at a timeout, so
+		// a late report terminator cannot become a keystroke. Bare ESC[ stays on the
+		// timeout path because it is legacy Alt+[. ESC[M starts 6-byte X10 mouse input.
+		if (remaining.startsWith(`${ESC}[`) && !remaining.startsWith(`${ESC}[M`) && remaining.length >= 3) {
+			let csiIndex = 2;
+			let finished = false;
+			while (csiIndex < remaining.length) {
+				const char = remaining[csiIndex]!;
+				const code = char.charCodeAt(0);
+				if (char === ESC) {
+					pos += csiIndex;
+					finished = true;
+					break;
+				}
+				if (char === "\x18" || char === "\x1a") {
+					pos += csiIndex + 1;
+					finished = true;
+					break;
+				}
+				if (code >= 0x20 && code <= 0x3f) {
+					csiIndex++;
+					continue;
+				}
+				if (code >= 0x40 && code <= 0x7e) {
+					const candidate = remaining.slice(0, csiIndex + 1);
+					if (candidate.startsWith(`${ESC}[<`) && char !== "M" && char !== "m") {
+						pos += csiIndex;
+					} else if (candidate.startsWith(`${ESC}[<`) && isCompleteSequence(candidate) !== "complete") {
+						pos += csiIndex + 1;
+					} else {
+						sequences.push(candidate);
+						pos += csiIndex + 1;
+					}
+					finished = true;
+					break;
+				}
+				pos += csiIndex;
+				finished = true;
+				break;
+			}
+			if (!finished) {
+				return { sequences, remainder: remaining };
+			}
+			continue;
+		}
+
 		// Try to extract a sequence starting at this position
 		if (remaining.startsWith(ESC)) {
 			const terminalReply = isControlString(remaining) && TERMINAL_REPLY_HEADER_PATTERN.test(remaining);
@@ -289,10 +335,10 @@ function extractCompleteSequences(buffer: string): { sequences: string[]; remain
 
 export type StdinBufferOptions = {
 	/**
-	 * Maximum time to wait for an incomplete keyboard or mouse sequence
-	 * (default: 50ms). Strings with a recognized terminal reply header wait for
-	 * their terminator instead, so delayed replies cannot become keypresses.
-	 * Ambiguous legacy Alt-key input still uses this timeout.
+	 * Maximum time to wait for a bare CSI introducer (legacy Alt+[) or an
+	 * ambiguous legacy Alt-key string (default: 50ms). CSI sequences with
+	 * parameter bytes and strings with a recognized terminal reply header wait
+	 * for their terminator instead, so delayed reports cannot become keypresses.
 	 */
 	timeout?: number;
 	/**
@@ -432,6 +478,8 @@ export class StdinBuffer extends EventEmitter<StdinBufferEventMap> {
 			// terminator into Ctrl+G (the external editor shortcut). Other input,
 			// including Alt+] followed by text, must retain bounded recovery.
 			if (TERMINAL_REPLY_HEADER_PATTERN.test(this.buffer)) return;
+			// Keep incomplete parameter-bearing CSI sequences buffered for their final byte.
+			if (this.buffer.startsWith(`${ESC}[`) && !this.buffer.startsWith(`${ESC}[M`) && this.buffer.length >= 3) return;
 			const timeoutMs = this.buffer === ESC ? this.escapeTimeoutMs : this.timeoutMs;
 			this.timeout = setTimeout(() => {
 				const flushed = this.flush();

@@ -499,17 +499,18 @@ describe("ProcessTerminal Kitty keyboard protocol negotiation", () => {
 		});
 	});
 
-	it("replays buffered CSI-prefix input when it is not a Kitty response", () => {
+	it("forwards a bare CSI prefix once on the sequence timeout when it is not a Kitty response", () => {
 		mock.timers.enable({ apis: ["setTimeout"] });
 		const harness = setupNegotiation();
 		try {
 			harness.send("\x1b[");
-			mock.timers.tick(50); // StdinBuffer sequence timeout, not the lone-ESC timeout
-
+			mock.timers.tick(49);
 			assert.equal(harness.getInput(), undefined);
 
-			mock.timers.tick(150);
+			mock.timers.tick(1);
+			assert.equal(harness.getInput(), "\x1b[");
 
+			mock.timers.tick(200);
 			assert.equal(harness.getInput(), "\x1b[");
 		} finally {
 			harness.cleanup();

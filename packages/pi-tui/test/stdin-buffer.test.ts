@@ -127,14 +127,23 @@ describe("StdinBuffer", () => {
 			assert.deepStrictEqual(emittedSequences, ["\x1b[<35;20;5m"]);
 		});
 
-		it("should flush incomplete sequence after timeout", async () => {
+		it("keeps parameter-bearing CSI sequences buffered past timeout until their final byte", async () => {
 			processInput("\x1b[<35");
+			await wait(20);
+
 			assert.deepStrictEqual(emittedSequences, []);
 
-			// Wait for timeout
-			await wait(15);
+			processInput(";20;5M");
+			assert.deepStrictEqual(emittedSequences, ["\x1b[<35;20;5M"]);
+		});
 
-			assert.deepStrictEqual(emittedSequences, ["\x1b[<35"]);
+		it("still flushes a bare CSI introducer after timeout as alt+[", async () => {
+			processInput("\x1b[");
+			assert.deepStrictEqual(emittedSequences, []);
+
+			await wait(20);
+
+			assert.deepStrictEqual(emittedSequences, ["\x1b["]);
 		});
 
 		it("should flush a lone ESC as Escape when CR arrives after the timeout", async () => {
@@ -545,13 +554,12 @@ describe("StdinBuffer", () => {
 		});
 
 		it("should emit flushed data via timeout", async () => {
-			processInput("\x1b[<35");
+			processInput("\x1b[");
 			assert.deepStrictEqual(emittedSequences, []);
 
-			// Wait for timeout to flush
 			await wait(15);
 
-			assert.deepStrictEqual(emittedSequences, ["\x1b[<35"]);
+			assert.deepStrictEqual(emittedSequences, ["\x1b["]);
 		});
 	});
 
