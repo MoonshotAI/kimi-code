@@ -526,6 +526,20 @@ describe('error bodies that are not JSON', () => {
     expect(convertAnthropicError(RawAnthropicSDKAPIError.generate(status, undefined, body, headers))).toMatchObject(expected);
   });
 
+  it.each([
+    { body: htmlPage('413 Request Entity Too Large'), message: '413 Request Entity Too Large', kind: 'request_too_large' },
+    { body: '<html><body>Payload Too Large</body></html>', message: '', kind: 'request_too_large' },
+    { body: 'http: request body too large', message: 'http: request body too large', kind: 'request_too_large' },
+    { body: 'maximum context length exceeded', message: 'maximum context length exceeded', kind: 'context_overflow' },
+    { body: 'Request failed', message: 'Request failed', kind: 'status' },
+    { body: '', message: '', kind: 'status' },
+  ])('classifies a 413 body by its text, as it does for JSON: $body', ({ body, message, kind }) => {
+    const headers = new Headers(HTML_HEADERS);
+    const expected = { kind, message, statusCode: 413, retryable: false };
+    expect(decodeOpenAIError(RawOpenAISDKAPIError.generate(413, undefined, body, headers))).toMatchObject(expected);
+    expect(convertAnthropicError(RawAnthropicSDKAPIError.generate(413, undefined, body, headers))).toMatchObject(expected);
+  });
+
   function googleError(status: number, body: string, headers: Record<string, string>) {
     const error = new RawGoogleGenAISDKApiError({
       status,

@@ -6,7 +6,6 @@ import {
 } from 'openai';
 import { v4 as randomUUID } from 'uuid';
 
-import { summarizeUnparsedErrorBody } from '#/llm/protocol/errors';
 import { headersToRecord, parseRetryAfterMs } from '#/llm/protocol/kit/http';
 import {
   isTransientHttpStatus,
@@ -14,6 +13,7 @@ import {
   toLlmStreamErrorMessage,
   isUnreachableConnection,
   toLlmTransportErrorMessage,
+  toLlmUnparsedStatusErrorMessage,
 } from '#/llm/protocol/rules/status';
 import {
   type LlmRemoteErrorMessage,
@@ -483,6 +483,8 @@ export function decodeError(error: unknown, source?: 'stream'): LlmRemoteErrorMe
     };
   }
   if (error instanceof RawOpenAISDKAPIError) {
+    const unparsed = source === 'stream' ? undefined : toLlmUnparsedStatusErrorMessage(error);
+    if (unparsed !== undefined) return unparsed;
     const body = error.error as
       | { code?: unknown; message?: unknown; type?: unknown }
       | undefined;
@@ -507,16 +509,13 @@ export function decodeError(error: unknown, source?: 'stream'): LlmRemoteErrorMe
       return { kind: 'context_overflow', message, statusCode, retryable: false, ...statusInfo };
     }
     if (statusCode !== undefined) {
-      const decoded = toLlmStatusErrorMessage({
+      return toLlmStatusErrorMessage({
         statusCode,
         message,
         retryable: isTransientHttpStatus(statusCode),
         code,
         ...statusInfo,
       });
-      return body === undefined
-        ? { ...decoded, message: summarizeUnparsedErrorBody(error.message) }
-        : decoded;
     }
     if (error.error !== undefined) {
       if (isOpenAIRateLimitErrorCode(code) || isOpenAIRateLimitErrorCode(type)) {

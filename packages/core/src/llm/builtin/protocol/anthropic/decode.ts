@@ -5,7 +5,6 @@ import {
 } from '@anthropic-ai/sdk';
 import { v4 as randomUUID } from 'uuid';
 
-import { summarizeUnparsedErrorBody } from '#/llm/protocol/errors';
 import { headersToRecord, parseRetryAfterMs } from '#/llm/protocol/kit/http';
 import {
   isTransientHttpStatus,
@@ -13,6 +12,7 @@ import {
   toLlmStreamErrorMessage,
   isUnreachableConnection,
   toLlmTransportErrorMessage,
+  toLlmUnparsedStatusErrorMessage,
 } from '#/llm/protocol/rules/status';
 import {
   type LlmRemoteErrorMessage,
@@ -242,6 +242,8 @@ export function decodeError(error: unknown, source?: 'stream'): LlmRemoteErrorMe
     return { kind: 'connection', message: error.message, retryable: !isUnreachableConnection(error) };
   }
   if (error instanceof RawAnthropicSDKAPIError) {
+    const unparsed = source === 'stream' ? undefined : toLlmUnparsedStatusErrorMessage(error);
+    if (unparsed !== undefined) return unparsed;
     const body = error.error as
       | { error?: { type?: unknown; message?: unknown; code?: unknown } }
       | undefined;
@@ -275,16 +277,13 @@ export function decodeError(error: unknown, source?: 'stream'): LlmRemoteErrorMe
       return { kind: 'context_overflow', message, statusCode, retryable: false, ...statusInfo };
     }
     if (statusCode !== undefined) {
-      const decoded = toLlmStatusErrorMessage({
+      return toLlmStatusErrorMessage({
         statusCode,
         message,
         retryable: isTransientHttpStatus(statusCode),
         code,
         ...statusInfo,
       });
-      return body === undefined
-        ? { ...decoded, message: summarizeUnparsedErrorBody(error.message) }
-        : decoded;
     }
     if (body !== undefined || source === 'stream') {
       return toLlmStreamErrorMessage({
