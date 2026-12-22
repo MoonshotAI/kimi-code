@@ -1869,6 +1869,7 @@ describe('McpConnectionManager', () => {
       internalClient?.onerror?.(new Error('Maximum reconnection attempts (3) exceeded.'));
       await probeStarted.promise;
       expect(ping).toHaveBeenCalled();
+      expect(cm.resolved('remote')?.client).toBe(clientBefore);
       let shutdownSettled = false;
       const shutting = cm.shutdown().then(() => {
         shutdownSettled = true;

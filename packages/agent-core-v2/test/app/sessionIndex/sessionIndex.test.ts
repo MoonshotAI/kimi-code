@@ -434,6 +434,24 @@ describe('FileSessionIndex (legacy)', () => {
     expect(newer.items.map((s) => s.id)).toEqual(['c', 'b']);
   });
 
+  it('listByDirectory puts the directory used most recently first when its newest session is read last', async () => {
+    const cli = { lastPrompt: 'p', clientKind: 'cli', visibility: ['cli'] };
+    await seedSession('a1', { ...cli, cwd: '/repo/alpha', updatedAt: 10 }, 'project-1');
+    await seedSession('b1', { ...cli, cwd: '/repo/beta', updatedAt: 20 }, 'project-2');
+    await seedSession('a2', { ...cli, cwd: '/repo/alpha', updatedAt: 30 }, 'project-3');
+    class SortedStorage extends FileStorageService {
+      override async list(scope: string, prefix?: string): Promise<readonly string[]> {
+        return (await super.list(scope, prefix)).toSorted();
+      }
+    }
+    const store = build(new SortedStorage(homeDir));
+    const page = await store.listByDirectory({ clientKinds: ['cli'], target: 'desktop', limit: 10 });
+    expect(page.groups.map((g) => [g.key, g.items.map((s) => s.id)])).toEqual([
+      ['/repo/alpha', ['a2', 'a1']],
+      ['/repo/beta', ['b1']],
+    ]);
+  });
+
   it('listByDirectory groups, searches, and paginates without the read model', async () => {
     await seedSession('a1', { cwd: '/repo/alpha', title: 'alpha one', lastPrompt: 'p', updatedAt: 10, clientKind: 'cli', visibility: ['cli'] });
     await seedSession('a2', { cwd: '/repo/alpha', title: 'alpha two', lastPrompt: 'p', updatedAt: 30, clientKind: 'cli', visibility: ['cli'] });
@@ -2318,6 +2336,9 @@ describe('FileSessionIndex (read model)', () => {
     expect(page.items).toMatchObject([
       { id: 'remote', environmentId: 'dev-box', environmentCwd: '/remote/project' },
     ]);
+    expect(await queryStore.getCheckpoint(SESSION_INDEX_MANIFEST)).toMatchObject({
+      schemaVersion: SESSION_INDEX_SCHEMA_VERSION,
+    });
   });
 
   it('reports the directories of rows an older version indexed with Windows backslashes in forward-slash form', async () => {
