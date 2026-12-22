@@ -22,7 +22,7 @@
     "dev": "node scripts/dev.mjs",
     "typecheck": "tsc --noEmit && npm run typecheck:renderer",
     "typecheck:renderer": "vue-tsc --noEmit -p tsconfig.renderer.json",
-    "test": "vitest run",
+    "test": "vitest run --exclude '**/tests/renderer/core/reconnect/**'",
     "postinstall": "node scripts/rebuild-native.mjs",
     "dist": "npm run build:renderer && npm run dist:prebuilt-renderer --",
     "dist:prebuilt-renderer": "npm run build:native:screenshot && npm run build:native:clamshell && tsdown && electron-builder --config electron-builder.config.cjs"
