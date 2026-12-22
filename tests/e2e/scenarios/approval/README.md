@@ -20,6 +20,7 @@
 | `reject-keeps-file` | 拒绝编辑后文件不变，模型知道被拒 | #5327，第一期 | 契约。拒绝原文同上 |
 | `reject-with-feedback-tells-the-model` | 带理由拒绝时，理由原样到达模型 | #5373 | 契约：`Reason: <理由>` 的格式是发给模型的文字。ACP 排除是协议如此：权限选项只带 id |
 | `stop-while-waiting-drops-the-command` | 审批挂着时停止回合，命令不跑；下一条消息里模型知道上一回合被打断 | #5373 | 契约：命令没跑、打断提醒出现。工具结果接受两种措辞，是现状（两条代码路径）。TUI 排除是现状：审批面板上的 Esc、Ctrl+C、Ctrl+D 都会拒绝它 |
+| `keys-reject-and-approve-in-the-window` | 刚发完消息、手还在键盘上时弹出审批：按 Esc 拒绝，命令不执行；下一条按 Enter 批准，命令执行 | #6818 | 契约 |
 
 ## 不在这里
 

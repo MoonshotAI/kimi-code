@@ -426,6 +426,30 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().importProjectDirectory(directory);
   }
 
+  approveByKey(options?: ApproveOptions): Promise<void> {
+    return this.window().approveByKey(options);
+  }
+
+  rejectByKey(): Promise<void> {
+    return this.window().rejectByKey();
+  }
+
+  stopByKey(): Promise<void> {
+    return this.window().stopByKey();
+  }
+
+  answerByKey(options: readonly string[]): Promise<void> {
+    return this.window().answerByKey(options);
+  }
+
+  dropFile(path: string, text: string): Promise<void> {
+    return this.window().dropFile(path, text);
+  }
+
+  openLinkedFile(link: string, line: string): Promise<void> {
+    return this.window().openLinkedFile(link, line);
+  }
+
   previewTreeFile(path: string, line: string, switchTo?: string): Promise<void> {
     return this.window().previewTreeFile(path, line, switchTo);
   }

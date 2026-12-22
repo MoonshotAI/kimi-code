@@ -84,6 +84,7 @@ const ONLY_THE_TERMINAL_UI_PASTES_FROM_THE_CLIPBOARD = {
   web: 'Web reads a pasted image from a browser paste event, which a test can only fake from inside the page; attach() picks the image through the Add menu instead.',
   acp: 'An editor reads its own clipboard and sends the image as a content block, which attach() covers.',
 };
+const ONLY_THE_WINDOWS_ARE_DRIVEN_THIS_WAY = 'This action presses the keys or uses the mouse of the app window and the page; the terminal UI has its own keys, and an ACP editor owns its input.';
 const NO_FILE_PICKER_IN_THE_TERMINAL = 'The terminal UI has no file picker: it attaches only an image pasted from the clipboard, which pasteImage() covers.';
 const NO_PLUGINS_OVER_ACP =
   'kimi acp publishes no /plugins command and ACP has no request that installs, turns off or removes a plugin; an editor gets the plugins the user manages in the terminal UI or the app.';
@@ -299,6 +300,12 @@ export const VERBS = {
   renameProject: { on: ['desktop', 'web'], absentBecause: NO_PROJECT_LIST, checksInterface: true },
   setProjectPinned: { on: ['desktop', 'web'], absentBecause: NO_PROJECT_LIST, checksInterface: true },
   importProjectDirectory: { on: ['desktop', 'web'], absentBecause: NO_PROJECT_LIST, checksInterface: true },
+  approveByKey: { on: ['desktop', 'web'], absentBecause: ONLY_THE_WINDOWS_ARE_DRIVEN_THIS_WAY, checksInterface: false },
+  rejectByKey: { on: ['desktop', 'web'], absentBecause: ONLY_THE_WINDOWS_ARE_DRIVEN_THIS_WAY, checksInterface: false },
+  stopByKey: { on: ['desktop', 'web'], absentBecause: ONLY_THE_WINDOWS_ARE_DRIVEN_THIS_WAY, checksInterface: true },
+  answerByKey: { on: ['desktop', 'web'], absentBecause: ONLY_THE_WINDOWS_ARE_DRIVEN_THIS_WAY, checksInterface: true },
+  dropFile: { on: ['desktop', 'web'], absentBecause: ONLY_THE_WINDOWS_ARE_DRIVEN_THIS_WAY, checksInterface: false },
+  openLinkedFile: { on: ['desktop', 'web'], absentBecause: ONLY_THE_WINDOWS_ARE_DRIVEN_THIS_WAY, checksInterface: true },
   previewTreeFile: { on: ['desktop', 'web'], absentBecause: 'Only the app and Web show a project file tree and preview.', checksInterface: true },
   reopenFilesPanel: { on: ['desktop', 'web'], absentBecause: 'Only the app and Web keep file previews in a side panel.', checksInterface: true },
   sendTreeFile: { on: ['desktop', 'web'], absentBecause: 'Only the app and Web can add a file to chat from the project tree.', checksInterface: false },
@@ -774,6 +781,12 @@ interface VerbSignatures {
   renameProject(from: string, to: string): Promise<void>;
   setProjectPinned(name: string, pinned: boolean): Promise<void>;
   importProjectDirectory(directory: string): Promise<void>;
+  approveByKey(options?: ApproveOptions): Promise<void>;
+  rejectByKey(): Promise<void>;
+  stopByKey(): Promise<void>;
+  answerByKey(options: readonly string[]): Promise<void>;
+  dropFile(path: string, text: string): Promise<void>;
+  openLinkedFile(link: string, line: string): Promise<void>;
   previewTreeFile(path: string, line: string, switchTo?: string): Promise<void>;
   reopenFilesPanel(line: string): Promise<void>;
   sendTreeFile(path: string, text: string): Promise<void>;

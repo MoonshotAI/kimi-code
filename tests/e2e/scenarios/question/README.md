@@ -14,6 +14,7 @@
 | `dismissed-question-tells-the-model` | 用户关掉问题时，模型被告知没有回答 | #5373 | 契约：`{"answers":{},"note":"User dismissed the question without answering."}` 是发给模型的文字 |
 | `answered-question-stays-after-restart` | 重启后，回答过的问题仍显示在对话里 | #5623，迁自旧 Desktop journey | 契约 |
 | `dismissed-question-stays-after-restart` | 重启后，被关掉的问题仍显示在对话里 | #5623 | 契约。TUI 排除是现状：TUI 关掉的问题只显示「已关闭」，不显示问题本身 |
+| `number-keys-pick-the-answers` | 用数字键选答案、Enter 提交，单选和多选都把选中的选项原样交给模型 | #6818 | 契约 |
 
 ## 不在这里
 

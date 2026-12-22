@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import { basename, isAbsolute, join } from 'node:path';
 
 import { usingClipboard } from './clipboard';
+import { dropFile } from './drop-file';
 import { TIMEOUTS, until, WaitTimeoutError } from '@moonshot-ai/testkit/fixtures';
 import type { Locator, Page } from '@playwright/test';
 
@@ -2303,6 +2304,10 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     const chooser = this.page.waitForEvent('filechooser', { timeout: TIMEOUTS.wait });
     await this.press(verb, 'Files in the Add menu', composerArea.getByRole('menuitem', { name: ADD_FILES }));
     await (await chooser).setFiles(file);
+    return this.shownAttachment(name);
+  }
+
+  private shownAttachment(name: string): Promise<'rail' | 'inline'> {
     const railed = this.railedAttachment(name);
     const inline = this.composer().locator(`[data-attachment-name=${quoted(name)}]`);
     return this.wait(`the message input to show the attachment ${JSON.stringify(name)}`, async () => {
@@ -4812,6 +4817,76 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     } finally {
       await pressed.dispose();
     }
+  }
+
+  async approveByKey(options?: ApproveOptions): Promise<void> {
+    const session = options?.for === 'session';
+    await this.answerApprovalByKey('approveByKey()', session ? this.approveForSessionButton() : this.approveButton(), session ? 'ControlOrMeta+Enter' : 'Enter');
+  }
+
+  async rejectByKey(): Promise<void> {
+    await this.answerApprovalByKey('rejectByKey()', this.page.getByRole('button', { name: 'Reject', exact: true }), 'Escape');
+  }
+
+  private async answerApprovalByKey(verb: string, button: Locator, key: string): Promise<void> {
+    await this.pendingApproval(verb);
+    const waiting = await button.elementHandle({ timeout: TIMEOUTS.wait });
+    if (waiting === null) throw new Error(`${verb} lost the approval before it could answer it.\n${await this.describe()}`);
+    await this.page.keyboard.press(key);
+    try {
+      await waiting.waitForElementState('hidden', { timeout: TIMEOUTS.server });
+    } catch (cause) {
+      throw new Error(`${verb} pressed ${key}, but the approval is still waiting.\n${await this.describe()}`, { cause });
+    } finally {
+      await waiting.dispose();
+    }
+  }
+
+  async stopByKey(): Promise<void> {
+    const verb = 'stopByKey()';
+    if ((await this.questionShown()) || (await this.approvalShown())) throw new Error(`${verb} needs a turn that waits for nothing: Esc answers the card instead of stopping the turn.\n${await this.describe()}`);
+    if (await this.idle()) throw new Error(`${verb} needs a running turn, but the product is idle.\n${await this.describe()}`);
+    await this.page.keyboard.press('Escape');
+    await this.page.keyboard.press('Escape');
+    await this.wait('the turn to stop', async () => ((await this.idle()) ? true : undefined));
+    if ((await this.stoppedMarkOutcome()) === 'over') throw new Error(`${verb} pressed Esc twice, but the turn ended without being stopped.\n${await this.describe()}`);
+  }
+
+  async answerByKey(options: readonly string[]): Promise<void> {
+    const verb = 'answerByKey()';
+    const card = await this.singleQuestion(verb);
+    const choices = (await card.locator('label').allInnerTexts()).map((text) => text.split('\n').map((line) => line.trim()));
+    const keys = options.map((option) => choices.findIndex((lines) => lines.includes(option)) + 1);
+    if (keys.includes(0)) throw new Error(`${verb} did not find every option of ${JSON.stringify(options)} on the question card. The card shows:\n${await this.cardLines(card)}\n${await this.describe()}`);
+    const answer = new Intl.ListFormat('en-US', { type: 'conjunction' }).format(options);
+    const recorded = await this.collectedAnswers(answer);
+    for (const key of keys) await this.page.keyboard.press(String(key));
+    await this.page.keyboard.press('Enter');
+    await this.wait(`the conversation to record the answer ${JSON.stringify(answer)}`, async () => ((await this.collectedAnswers(answer)) > recorded ? true : undefined));
+  }
+
+  async dropFile(path: string, text: string): Promise<void> {
+    const verb = 'dropFile()';
+    if (!(await this.idle())) throw new Error(`${verb} needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
+    await this.assertEmptyInput(verb);
+    const file = join(this.workspace, path);
+    if (!existsSync(file)) throw new Error(`${verb} found no file ${JSON.stringify(path)} in the workspace to drop.\n${await this.describe()}`);
+    const before = await this.conversationSize();
+    await dropFile(this.page, this.composer(), file);
+    const shown = await this.shownAttachment(basename(path));
+    await this.focusComposer(verb);
+    await this.page.keyboard.type(text);
+    await this.enter(shown === 'inline' ? `${basename(path)} ${text}` : text, before);
+    this.steered = [];
+  }
+
+  async openLinkedFile(link: string, line: string): Promise<void> {
+    const verb = 'openLinkedFile()';
+    const shown = this.replies().locator('.md-file-link, a').filter({ hasText: link });
+    if ((await shown.count()) !== 1) throw new Error(`${verb} needs one file link ${JSON.stringify(link)} in the replies, but found ${String(await shown.count())}.\n${await this.describe()}`);
+    await this.press(verb, `the file link ${JSON.stringify(link)}`, shown);
+    const lines = this.page.getByRole('complementary', { name: DETAIL_PANEL }).locator('[data-line] .hl-text:visible');
+    await this.wait(`the file behind ${JSON.stringify(link)} to open beside the conversation with the line ${JSON.stringify(line)}`, async () => ((await lines.allInnerTexts()).includes(line) ? true : undefined));
   }
 
   private async followApproval(other: RendererSurface, answer: () => Promise<void>): Promise<void> {
