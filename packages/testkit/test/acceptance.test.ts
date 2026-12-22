@@ -155,6 +155,7 @@ describe('Anthropic requests', () => {
     ['a cache breakpoint on a thinking block', { messages: [USER, { role: 'assistant', content: [{ type: 'thinking', thinking: 'Plan', signature: 's', cache_control: { type: 'ephemeral' } }] }] }, /sets cache_control on a thinking block/],
     ['a tool_use id with a colon', { messages: [USER, { role: 'assistant', content: [{ type: 'tool_use', id: 'functions.Bash:0', name: 'Bash', input: {} }] }, { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'call_1', content: 'ok' }] }] }, /has tool_use id "functions\.Bash:0", which Anthropic rejects/],
     ['a tool_use_id with a dot', { messages: [USER, { role: 'assistant', content: [{ type: 'tool_use', id: 'call_1', name: 'Bash', input: {} }] }, { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'call.1', content: 'ok' }] }] }, /has tool_use_id "call\.1", which Anthropic rejects/],
+    ['an image URL that is not a web URL', { messages: [{ role: 'user', content: [{ type: 'image', source: { type: 'url', url: 'blobref:image/png;1' } }] }] }, /has the image URL "blobref:image\/png;1", which Anthropic rejects/],
     ['a whitespace-only text block', { messages: [{ role: 'user', content: [text('hi'), text(' \n')] }] }, /^messages\[0\] \(user\) content\[1\] is a text block without non-whitespace text/],
     ['five cache breakpoints', { system: [text('system', true)], tools: [{ ...tool, cache_control: { type: 'ephemeral' } }], messages: [{ role: 'user', content: [text('a', true), text('b', true), text('c', true)] }] }, /sets cache_control on 5 blocks, which Anthropic rejects: at most 4/],
   ])('rejects %s', (_case, body, problem) => {
@@ -207,6 +208,7 @@ describe('Google requests', () => {
   });
 
   it.each([
+    ['a file URI that is not a web URL', [{ role: 'user', parts: [{ fileData: { mimeType: 'image/png', fileUri: 'blobref:image/png;1' } }] }], /has the file URI "blobref:image\/png;1", which Gemini rejects/],
     ['a content without parts', [{ role: 'user', parts: [{ text: 'hi' }] }, { role: 'model', parts: [] }], /^contents\[1\] \(model\) has no parts, which Gemini rejects$/],
     ['a function call that follows a model turn', [{ role: 'user', parts: [{ text: 'hi' }] }, { role: 'model', parts: [{ text: 'Let me look.' }] }, { role: 'model', parts: [{ functionCall: { name: 'Bash', args: {} } }] }], /^contents\[2\] \(model\) calls functions without following a user turn/],
   ])('rejects %s', (_case, contents, problem) => {

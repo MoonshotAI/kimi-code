@@ -7,6 +7,7 @@ const TOOL_NAME = /^[a-zA-Z0-9_-]{1,128}$/;
 const TOOL_USE_ID = /^[a-zA-Z0-9_-]+$/;
 const CLAUDE_MODEL = /claude/i;
 const MAX_CACHE_BREAKPOINTS = 4;
+const WEB_URL = /^https?:\/\//i;
 const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'];
 const OUTPUT_LIMITS: readonly (readonly [model: RegExp, tokens: number])[] = [
   [/(?:fable|mythos|opus|sonnet|haiku)-5(?!\d)/i, 128_000],
@@ -84,6 +85,9 @@ function blockProblems(message: Json, block: Json, index: number, blockIndex: nu
 
 function imageProblems(block: Json, at: string, path: string, input: AcceptanceInput): Rejection[] {
   const source = asRecord(block['source']);
+  if (source['type'] === 'url' && !WEB_URL.test(String(source['url']))) {
+    return [rejection(`${at} has the image URL ${preview(source['url'])}, which Anthropic rejects: it only fetches web URLs`, `${path}.source.url: Only HTTPS URLs are supported.`)];
+  }
   if (source['type'] !== 'base64' || !CLAUDE_MODEL.test(input.model ?? '')) return [];
   const declared = source['media_type'];
   if (!IMAGE_TYPES.includes(String(declared))) {

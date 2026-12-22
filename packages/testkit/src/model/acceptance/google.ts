@@ -1,12 +1,13 @@
-import { nameProblem, rejection, type AcceptanceInput, type Rejection } from '#/model/acceptance/shared';
+import { nameProblem, preview, rejection, type AcceptanceInput, type Rejection } from '#/model/acceptance/shared';
 import { asArray, asRecord } from '#/model/protocols/json';
 
 const FUNCTION_NAME = /^[a-zA-Z0-9_:.-]{1,128}$/;
 const MULTIMODAL_RESPONSES = /^gemini-(?:[3-9]|[1-9]\d)/;
+const FILE_URI = /^(?:https?|gs):\/\//i;
 const RESPONSE_IMAGES = new Set(['image/png', 'image/jpeg', 'image/webp']);
 
 export function googleRejections(input: AcceptanceInput): Rejection[] {
-  return [...contentProblems(input), ...declarationProblems(input), ...signatureProblems(input), ...toolMediaProblems(input)];
+  return [...contentProblems(input), ...declarationProblems(input), ...signatureProblems(input), ...toolMediaProblems(input), ...fileProblems(input)];
 }
 
 function contentProblems(input: AcceptanceInput): Rejection[] {
@@ -54,6 +55,18 @@ function toolMediaProblems(input: AcceptanceInput): Rejection[] {
       ),
     ];
   });
+}
+
+function fileProblems(input: AcceptanceInput): Rejection[] {
+  return asArray(asRecord(input.body)['contents']).map(asRecord).flatMap((content, index) =>
+    asArray(content['parts']).map(asRecord).flatMap((part, partIndex) =>
+      [part, ...asArray(asRecord(part['functionResponse'])['parts']).map(asRecord)].flatMap((holder) => {
+        const uri = asRecord(holder['fileData'])['fileUri'];
+        if (typeof uri !== 'string' || FILE_URI.test(uri)) return [];
+        return [rejection(`contents[${index}].parts[${partIndex}] has the file URI ${preview(uri)}, which Gemini rejects: it is neither a web URL nor a gs:// URI`, `Invalid or unsupported file uri: ${uri}`)];
+      }),
+    ),
+  );
 }
 
 function declarationProblems(input: AcceptanceInput): Rejection[] {
