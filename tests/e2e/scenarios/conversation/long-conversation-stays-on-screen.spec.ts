@@ -2,12 +2,12 @@ import { read, say } from '@moonshot-ai/testkit/model';
 
 import { expect, scenario } from '../../support/scenario';
 
-const DAYS = Array.from({ length: 14 }, (_, index) => `day ${index + 1}`);
+const DAYS = Array.from({ length: 7 }, (_, index) => `day ${index + 1}`);
 const PACKING = Array.from({ length: 24 }, (_, index) => `- item ${index + 1}`).join('\n');
 const FILES = ['flights.txt', 'hotel.txt', 'museum.txt', 'train.txt', 'dinner.txt', 'weather.txt'];
 
 function dayPlan(day: string, index: number): string {
-  const stops = Array.from({ length: 2 + ((index * 7) % 11) }, (_, stop) => `Stop ${stop + 1} on ${day}: walk through the old town, take the tram to the river and leave time for a slow lunch before the next visit.`);
+  const stops = Array.from({ length: 8 + ((index * 7) % 11) }, (_, stop) => `Stop ${stop + 1} on ${day}: walk through the old town, take the tram to the river and leave time for a slow lunch before the next visit.`);
   return [`Plan for ${day}.`, ...stops, `That is all for ${day}.`].join('\n\n');
 }
 

@@ -15,6 +15,7 @@ export interface PageSample {
   readonly document: number;
   readonly at: number;
   readonly settled: boolean;
+  readonly restless: boolean;
   readonly path: string;
   readonly composer: string | undefined;
   readonly composerTop: number;
@@ -37,6 +38,7 @@ export function samplePage(report: string): void {
   const TEXT = 60;
   const COLUMNS = [0.5, 0.2, 0.8, 0.95, 0.05];
   const LINE = 10;
+  const RESTLESS_FRAMES = 60;
   const deliver = (window as unknown as Record<string, ((sample: PageSample) => Promise<void>) | undefined>)[report];
   if (deliver === undefined) return;
   const channel = new MessageChannel();
@@ -44,6 +46,7 @@ export function samplePage(report: string): void {
   let paintedTop = 0;
   let last = '';
   let inputs = 0;
+  let unsettledFrames = 0;
   const mutations = new MutationObserver(() => {
     touched = true;
   });
@@ -110,6 +113,7 @@ export function samplePage(report: string): void {
       document: Math.round(performance.timeOrigin),
       at: Math.round(performance.now()),
       settled,
+      restless: unsettledFrames >= RESTLESS_FRAMES,
       path: location.pathname,
       composer: composer === null || !visible(composer) ? undefined : squash(composer instanceof HTMLTextAreaElement ? composer.value : composer.textContent),
       composerTop: Math.round(composer?.getBoundingClientRect().top ?? 0),
@@ -131,6 +135,7 @@ export function samplePage(report: string): void {
   channel.port1.addEventListener('message', () => {
     if (document.visibilityState !== 'visible' || document.body === null) return;
     const settled = !touched && mutations.takeRecords().length === 0 && (scroller()?.scrollTop ?? 0) === paintedTop;
+    unsettledFrames = settled ? 0 : unsettledFrames + 1;
     const sample = describe(settled);
     const { at: _, ...state } = sample;
     const text = JSON.stringify(state);

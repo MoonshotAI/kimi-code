@@ -12,7 +12,7 @@ let clock = 0;
 function frame(more: Partial<PageSample> = {}): PageSample {
   clock += 16;
   return {
-    document: 1, at: clock, settled: true, path: '/sessions/a', composer: '', composerTop: 700, covered: false, conversation: true,
+    document: 1, at: clock, settled: true, restless: false, path: '/sessions/a', composer: '', composerTop: 700, covered: false, conversation: true,
     width: 900, height: 800, inputs: 0, scrollTop: 0, scrollRange: 0, size: more.rows?.at(-1)?.position ?? 0,
     working: '', waiting: '', queued: [], rows: [], ...more,
   };
@@ -102,4 +102,11 @@ test('the page observer ignores a change that is undone before it is painted', a
 
 test('the page observer ignores a reply that only grows', async ({ page }) => {
   expect(await watch(page, "const reply = list.querySelector('[data-turn-id=b]'); inFrames(...Array.from({ length: 20 }, () => () => { reply.append(' More text for the reply that keeps coming in.'); }));")).toEqual([]);
+});
+
+test('the page observer sees two layouts that keep replacing each other', async ({ page }) => {
+  const observer = await PageObserver.attach(page.context());
+  const wrap = "const bubble = list.querySelector('.u-bub'); new ResizeObserver(() => { bubble.style.width = bubble.style.width === '80px' ? '200px' : '80px'; }).observe(bubble);";
+  await page.goto(`data:text/html,${encodeURIComponent(CONVERSATION.replace('STEPS', wrap))}`);
+  await expect.poll(() => observer.problems().join('\n')).toContain('(restless)');
 });

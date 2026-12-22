@@ -1,6 +1,6 @@
 import type { PageSample, SampledRow } from './page-sampler';
 
-export type PictureRule = 'blank' | 'message-gone' | 'message-nowhere' | 'jump' | 'flicker';
+export type PictureRule = 'blank' | 'message-gone' | 'message-nowhere' | 'jump' | 'flicker' | 'restless';
 
 export interface Withdrawal {
   readonly withdrawn: true;
@@ -26,6 +26,7 @@ interface Conversation {
   readonly path: string;
   shown: boolean;
   blank: boolean;
+  restless: boolean;
   user: SampledRow | undefined;
   typed: { readonly text: string; readonly size: number; readonly queued: number } | undefined;
   following: boolean;
@@ -34,7 +35,7 @@ interface Conversation {
 }
 
 function begin(sample: PageSample): Conversation {
-  return { document: sample.document, path: sample.path, shown: false, blank: false, user: undefined, typed: undefined, following: false, last: undefined, resting: new Map() };
+  return { document: sample.document, path: sample.path, shown: false, blank: false, restless: false, user: undefined, typed: undefined, following: false, last: undefined, resting: new Map() };
 }
 
 const heightOf = (row: SampledRow): number => row.bottom - row.top;
@@ -119,6 +120,8 @@ export function pictureProblems(events: readonly PictureEvent[]): readonly Pictu
 
     const user = sample.rows.findLast((row) => row.kind === 'user' && row.content);
     if (user !== undefined && user.position >= (current.user?.position ?? 0)) current.user = user;
+    if (sample.restless && !current.restless) report('restless', 'the page kept changing its layout again after every frame, for dozens of frames in a row');
+    current.restless = sample.restless;
     if (!sample.settled || sample.covered) continue;
 
     const shown = sample.rows.some((row) => row.content);
