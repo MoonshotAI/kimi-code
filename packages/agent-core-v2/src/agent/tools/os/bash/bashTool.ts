@@ -60,7 +60,7 @@ const OUTPUT_FILE_SIZE_CHECK_MS = 5_000;
 const READ_ONLY_PARSE_OPTIONS = { timeoutMs: 500, maxNodes: 10_000 } as const;
 
 const BACKGROUND_GUIDANCE =
-  'For long-running builds, tests, watchers, or servers that the conversation should not wait on, set `run_in_background=true` with a short `description`; the call returns a task ID. Background commands run without a timeout by default. You are notified automatically when the task completes, so return control to the user instead of waiting on it. Use `TaskList` to check running tasks, `TaskOutput` to wait or read incremental output (`timeout: 0` for a snapshot), and `TaskStop` only to cancel.';
+  'For long-running builds, tests, watchers, or servers that the conversation should not wait on, set `run_in_background=true` with a short `description`; the call returns a task ID. Background commands run without a timeout by default. You are notified automatically when the task completes, so return control to the user instead of waiting on it. Use `TaskList` to check running tasks, `TaskOutput` to wait or read incremental output (`timeout: 0` for a snapshot), and `TaskStop` only to cancel. Do not use `&` or `nohup` for this: such processes are not tasks you can check or stop, and they end with the session.';
 
 const TIMEOUT_MOVES_TO_BACKGROUND =
   'Set `timeout` for possibly long-running commands. A foreground command that hits its timeout is moved to the background instead of being killed, and you are notified when it completes. The user can also move a running foreground command to the background at any time.';
@@ -255,6 +255,7 @@ export class BashTool implements IBashTool {
       proc = lease.track(
         await this.spawn(lease.environment.process!, view, args.cwd, command, candidateOutputFile),
         this.ctx.sessionId,
+        { endLeftovers: resolveAgentTaskConfig(this.config)?.keepAliveOnExit !== true },
       );
     } catch (error) {
       lease.dispose();

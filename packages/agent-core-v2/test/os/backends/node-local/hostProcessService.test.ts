@@ -141,6 +141,32 @@ describe('HostProcessService', () => {
     }
   });
 
+  it.skipIf(process.platform === 'win32')('signals only what a process left behind, and never a group whose id was taken over', async () => {
+    const svc = ix.get(IHostProcessService);
+    const proc = await svc.spawn('sh', ['-c', 'sleep 30 > /dev/null 2>&1 & read line']);
+    const kill = vi.spyOn(process, 'kill');
+    try {
+      expect(proc.signalLeftovers?.('SIGKILL')).toBe(false);
+      expect(kill).not.toHaveBeenCalled();
+
+      proc.stdin.end();
+      await proc.wait();
+      expect(proc.signalLeftovers?.(0)).toBe(true);
+
+      kill.mockImplementation(() => true);
+      expect(proc.signalLeftovers?.('SIGKILL')).toBe(false);
+      expect(kill).not.toHaveBeenCalledWith(-proc.pid, 'SIGKILL');
+      kill.mockRestore();
+
+      expect(proc.signalLeftovers?.('SIGTERM')).toBe(true);
+      await expect.poll(() => proc.signalLeftovers?.(0)).toBe(false);
+    } finally {
+      kill.mockRestore();
+      await proc.kill('SIGKILL');
+      await proc.dispose();
+    }
+  });
+
   it.skipIf(process.platform !== 'win32')('executes a batch script resolved from PATH', async () => {
     const svc = ix.get(IHostProcessService);
     const dir = await mkdtemp(nativeJoin(tmpdir(), 'kimi-spawn-cmd-'));
