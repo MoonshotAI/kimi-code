@@ -19,7 +19,7 @@ import {
   type PluginRowAction,
   type PluginViewModel,
 } from '@moonshot-ai/app-client/composables';
-import { reloadPluginSandbox } from '@moonshot-ai/app-client/plugins';
+import { openPluginDebugWindow, reloadPluginSandbox } from '@moonshot-ai/app-client/plugins';
 import {
   openUpgrade,
   hasDeclaredPluginUiPermissions,
@@ -89,6 +89,13 @@ const canReinstall = computed(
     !managed.value &&
     !props.row.capabilityRequired &&
     Boolean(props.row.installedPlugin?.originalSource),
+);
+const canOpenDebugWindow = computed(
+  () =>
+    state.uiPluginsEnabled &&
+    props.row.installedPlugin !== undefined &&
+    !props.row.installedPlugin.managed &&
+    !props.row.capabilityRequired,
 );
 const installedTrustLevel = computed<AppPluginTrustLevel | undefined>(
   () =>
@@ -427,6 +434,16 @@ async function requestReload(): Promise<void> {
   await reloadPluginSandbox(id);
 }
 
+async function requestOpenDebugWindow(): Promise<void> {
+  const id = props.row.installedPlugin?.id;
+  if (!id || rowBusy.value) return;
+  close();
+  await openPluginDebugWindow({
+    pluginId: id,
+    pluginName: props.row.displayName,
+  });
+}
+
 async function requestReinstall(): Promise<void> {
   const id = props.row.installedPlugin?.id;
   if (!id || rowBusy.value) return;
@@ -621,6 +638,15 @@ async function removePlugin(): Promise<void> {
           <MenuItem v-if="isLocalPathPlugin" :disabled="rowBusy" @click="requestReload">
             <Icon name="refresh" size="sm" />
             {{ t('settings.plugins.reloadPlugin') }}
+          </MenuItem>
+          <MenuItem
+            v-if="canOpenDebugWindow"
+            :disabled="rowBusy"
+            data-testid="plugin-menu-debug-window"
+            @click="requestOpenDebugWindow"
+          >
+            <Icon name="terminal" size="sm" />
+            {{ t('settings.plugins.openDebugWindow') }}
           </MenuItem>
           <MenuItem v-if="canReinstall" :disabled="rowBusy" @click="requestReinstall">
             <Icon name="refresh" size="sm" />
