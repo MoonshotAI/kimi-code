@@ -43,7 +43,6 @@ import {
   type KimiConfigFileFormat,
   type McpConfigEntry,
   type ProcessEntry,
-  prepareWindowsDirectoryHolders,
   runGit,
   type TestHome,
   until,
@@ -65,7 +64,6 @@ import { checkPastedImage } from './pasted-image';
 import type { DesktopShutdown } from './desktop-shutdown';
 import { WindowsDesktop, WINDOWS_CLEANUP } from './windows-desktop';
 import { HeldCommand, type HeldExit } from './held-command';
-import { describeHeldDirectory, HELD_DIRECTORY, undeletedDirectory } from './held-directory';
 import { CLEANUP_ERROR, CLOSING_TITLE, DEFINED_AT, EXCLUSIONS, fullRequests, plainValue, RECORD_DATA, requestSummaries, scenarioLocation, SELF_TEST, type ActionCall, type CheckSource, type ClosingChecks, type DiskChange, type RecordData, type SelfTestTarget, type SourceLocation, type StepRequests } from './record-data';
 import { keepsRecordings, PRODUCT_LOG, recordMode, type Recording, type RecordingStart } from './replay';
 import { REBUILD_COVERAGE, rebuildCoverage, uncomparedRebuilds, type Rebuild } from './rebuilds';
@@ -833,10 +831,7 @@ class ScenarioSession {
     const released = options.releasedSession === undefined ? undefined : await installReleasedSession(home, options.releasedSession);
     const newer = options.newerReleaseSession === undefined ? undefined : await installNewerReleaseSession(home, options.newerReleaseSession);
     if (options.kimiCliSession !== undefined) await installKimiCliSession(home, options.kimiCliSession);
-    if (options.git !== undefined) {
-      await createGitRepository(home.workspace, { branches: options.git.branches });
-      await prepareWindowsDirectoryHolders().catch(() => {});
-    }
+    if (options.git !== undefined) await createGitRepository(home.workspace, { branches: options.git.branches });
     this.gitWorkspace = options.git !== undefined;
     const model = await startFakeModel({ requirePromptCacheKey: true });
     this.model = model;
@@ -1603,11 +1598,7 @@ class ScenarioSession {
         base.step(GIT_TITLE(args), async () => {
           if (!this.gitWorkspace) throw new Error('workspace.git() runs git in the workspace like the user in a terminal; make the workspace a repository with the git option.');
           const before = await this.workTreeSnapshot(root);
-          const output = await runGit(root, args).catch(async (error: unknown) => {
-            const held = process.platform === 'win32' ? undeletedDirectory(error) : undefined;
-            if (held !== undefined) this.earlierDiagnostics.push({ name: HELD_DIRECTORY, body: JSON.stringify(await describeHeldDirectory(held), null, 2) });
-            throw error;
-          });
+          const output = await runGit(root, args);
           const after = await this.workTreeSnapshot(root);
           for (const { path } of directoryChanges(before, after)) this.declared.set(path, Object.hasOwn(after, path) ? after[path] : undefined);
           return output;

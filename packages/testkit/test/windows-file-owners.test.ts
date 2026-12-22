@@ -121,33 +121,3 @@ describe('windowsFileOwners', () => {
     expect(execFileAsync.mock.calls.filter(([command]) => isCompiler(String(command)))).toHaveLength(1);
   });
 });
-
-describe('windowsDirectoryHolders', () => {
-  beforeEach(() => {
-    vi.resetModules();
-    execFileAsync.mockReset();
-    Object.defineProperty(process, 'platform', { configurable: true, value: 'win32' });
-  });
-
-  afterEach(() => {
-    Object.defineProperty(process, 'platform', platformDescriptor);
-  });
-
-  it('uses its own helper, compiled ahead of the first query, and keeps names that are not ASCII', async () => {
-    execFileAsync.mockImplementation(async (command: string) => ({
-      stdout: isCompiler(command) ? '' : '12@340\tgit\tC:\\work 测\\tree\r\n',
-    }));
-    const { prepareWindowsDirectoryHolders, windowsDirectoryHolders, windowsFileOwners } = await loadFixture();
-
-    await prepareWindowsDirectoryHolders();
-    await expect(windowsDirectoryHolders('C:/work 测/tree')).resolves.toEqual([
-      { pid: 12, started: '340', image: 'git', cwd: 'C:\\work 测\\tree' },
-    ]);
-    await windowsFileOwners('C:\\work\\a.txt').catch(() => undefined);
-
-    const sources = execFileAsync.mock.calls.filter(([command]) => isCompiler(String(command))).map(([, args]) => (args as string[]).at(-1)!.split(/[\\/]/).at(-1));
-    expect(sources).toEqual(['windows-directory-holders.cs', 'windows-file-owners.cs']);
-    const query = execFileAsync.mock.calls.find(([, args]) => (args as string[])[0]?.includes('测'));
-    expect(query?.[1]).toEqual(['C:\\work 测\\tree']);
-  });
-});
