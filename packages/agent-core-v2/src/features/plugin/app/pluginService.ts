@@ -2,7 +2,9 @@ import { type LiveRef, ref } from '#/_base/di/instantiation';
 import { Service } from '#/_base/di/service';
 import { AsyncEmitter, Emitter, type Event } from '#/_base/event';
 import { ILogService } from '#/_base/log/log';
+import { parseBooleanEnv } from '#/_base/utils/env';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
+import { IFlagService } from '#/app/flag/flag';
 import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
 import { IMcpOAuthService } from '#/features/mcp/app/mcpConfig/oauthService';
 import { IRegionService } from '#/app/region/region';
@@ -18,6 +20,7 @@ import { KIMI_CODE_PROVIDER_NAME } from '@moonshot-ai/kimi-code-account';
 
 import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 import { PluginAvailabilityStore, pluginAvailabilitySourceKey } from './availability';
+import { UI_PLUGINS_FLAG_ENV, UI_PLUGINS_FLAG_ID } from './flag';
 import { PluginManager } from './manager';
 import {
     pluginClientForIdentity,
@@ -123,6 +126,8 @@ export class PluginService extends Service implements IPluginService {
     @IManagedPolicyService private readonly managedPolicy?: IManagedPolicyService,
     @ref(IPluginUiGovernanceService)
     private readonly uiGovernanceRef?: LiveRef<IPluginUiGovernanceService>,
+    @ref(IFlagService)
+    private readonly flagsRef?: LiveRef<IFlagService>,
   ) {
     super();
     this.homeDir = bootstrap.homeDir;
@@ -134,20 +139,60 @@ export class PluginService extends Service implements IPluginService {
     this.fallbackGovernance = new PluginUiGovernanceManager(this.homeDir);
     this.client = pluginClientForIdentity(bootstrap.clientIdentity.platform);
     this.platform = bootstrap.platform;
-    this.manager = new PluginManager({
-      kimiHomeDir: this.homeDir,
-      client: this.client,
-      platform: this.platform,
-      availability: this.availability,
-      discoverSkills: (roots) => discovery.discover(roots),
-      managedPlugins: () => this.managedPolicy?.managedPlugins ?? [],
-      pluginsPolicy: () => this.managedPolicy?.policy.plugins ?? {},
-      bundledNodePath: () =>
-        bootstrap.getEnv('KIMI_BUNDLED_NODE_PATH') ?? process.env['KIMI_BUNDLED_NODE_PATH'],
-      isLocalProcessTrusted: (pluginId, manifestUi, trustLevel) =>
-        this.activeGovernance.isLocalProcessTrustedSync(pluginId, manifestUi, trustLevel),
-    });
+    this.manager = this._register(
+      new PluginManager({
+        kimiHomeDir: this.homeDir,
+        client: this.client,
+        platform: this.platform,
+        availability: this.availability,
+        discoverSkills: (roots) => discovery.discover(roots),
+        managedPlugins: () => this.managedPolicy?.managedPlugins ?? [],
+        pluginsPolicy: () => this.managedPolicy?.policy.plugins ?? {},
+        bundledNodePath: () =>
+          bootstrap.getEnv('KIMI_BUNDLED_NODE_PATH') ?? process.env['KIMI_BUNDLED_NODE_PATH'],
+        isLocalProcessTrusted: (pluginId, manifestUi, trustLevel) =>
+          this.activeGovernance.isLocalProcessTrustedSync(pluginId, manifestUi, trustLevel),
+        isUiPluginsEnabled: () => {
+          const flags = this.flagsRef?.current;
+          if (flags !== undefined) {
+            return flags.enabled(UI_PLUGINS_FLAG_ID);
+          }
+          return (
+            parseBooleanEnv(
+              bootstrap.getEnv(UI_PLUGINS_FLAG_ENV) ?? process.env[UI_PLUGINS_FLAG_ENV],
+            ) === true
+          );
+        },
+        onAutoReloadPlugin: async (pluginId) => {
+          if (this._store.isDisposed) return;
+          await this.reloadPlugin({ id: pluginId, grantPermissions: false });
+        },
+      }),
+    );
     this.marketplace = new PluginMarketplaceService(bootstrap, providers, regions, this.availability);
+    const attachFlags = (flags: IFlagService): void => {
+      if (typeof flags.onDidChangeFlags === 'function') {
+        this._register(
+          flags.onDidChangeFlags(() => {
+            void this.manager.syncUiPluginWatchers();
+          }),
+        );
+      }
+      void this.manager.syncUiPluginWatchers();
+    };
+    if (this.flagsRef?.current !== undefined) {
+      attachFlags(this.flagsRef.current);
+    } else if (this.flagsRef !== undefined) {
+      let flagsAttached = false;
+      this._register(
+        this.flagsRef.onDidChange(() => {
+          if (!flagsAttached && this.flagsRef?.current !== undefined) {
+            flagsAttached = true;
+            attachFlags(this.flagsRef.current);
+          }
+        }),
+      );
+    }
     if (this.managedPolicy !== undefined) {
       this._register(
         this.managedPolicy.onDidReload(() => {
@@ -286,7 +331,7 @@ export class PluginService extends Service implements IPluginService {
       const { record, summary } = await this.manager.reloadInstalled(input.id);
       if (input.grantPermissions !== undefined || input.trustLocalProcess !== undefined) {
         await this.activeGovernance.recordInstall(record.id, record.manifest?.ui, {
-          grantPermissions: input.grantPermissions,
+          grantPermissions: input.grantPermissions === true ? true : undefined,
           trustLocalProcess: input.trustLocalProcess,
           trustLevel: record.manifest?.trustLevel,
         });

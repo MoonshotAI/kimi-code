@@ -117,7 +117,7 @@ const SCOPE_USAGE_RULES: ReadonlyArray<{
   },
   {
     scope: 'plugins:manage',
-    pattern: /\bctx\.plugins\.(?:list|onChange|install|reload|openDetails)\s*\(/,
+    pattern: /\bctx\.plugins\.(?:(?:list|onChange|install|openDetails)\s*\(|reload\s*\(\s*[^)\s])/,
   },
 ];
 
@@ -154,10 +154,12 @@ const PLUGIN_DEV_FULL_REMINDER = [
   '1. **Create Workflow (building a new extension)**:',
   '   - Clarify target UI slots (`pages`, `panels`, `sessionCards`), needed `ctx` capabilities, and external origins.',
   '   - Run `plugin_scaffold` to generate the skeleton, then implement zero-comment ES module code in `dist/index.js` following the minimalist `.kc-*` hairline-row principles and `ctx.composer.insertReference` where helpful.',
-  '   - Run `plugin_validate` until `valid: true` with 0 errors and 0 leaked secrets, then call `plugin_install_or_reload({ pluginDir })`.',
+  '   - Run `plugin_validate` until `valid: true` with 0 errors and 0 leaked secrets.',
+  '   - **Proactive trial without double-prompt overlap**: If the validated plugin declares any `permissions` (`scopes`, `sandbox`, `network`, or `trustLevel: "local-process"`) or the user has already asked to try/install it, call `plugin_install_or_reload({ pluginDir })` directly (do NOT pass `grantPermissions: true`, and NEVER call `AskUserQuestion` beforehand — let the client present its single native permission confirmation dialog without overlapping prompts). If the plugin declares **0 permissions** and the user has not explicitly asked to install it locally yet, proactively ask the user whether to install it locally (and open the debug window) to try it out.',
   '2. **Update & Debug Workflow (iterating on or fixing an installed extension)**:',
   '   - Call `plugin_read_diagnostics` first to inspect `diagnostics.log`!',
-  '   - When editing an already-installed remote (`git` / `github` / `zip-url` / `marketplace`) plugin locally, edit files directly inside its managed directory (`~/.kimi-code/plugins/managed/<pluginId>/`), validate with `plugin_validate`, and call `plugin_install_or_reload({ pluginId })` (omit `pluginDir` so `source: "git"` and `installedContentHash` stay intact and `locallyModified: true` protects local edits on future remote updates).',
+  '   - When editing an already-installed plugin directly inside its managed directory (`~/.kimi-code/plugins/managed/<pluginId>/`), validate with `plugin_validate`, then call `plugin_install_or_reload({ pluginId })` directly (omit `pluginDir` so `source`, `installedContentHash`, `locallyModified: true`, and previously approved `grantedPermissions` stay intact: edits with no newly added permissions hot-reload in place with 0 modal prompts, while newly added permissions trigger only the single native delta permission dialog — never pre-ask via `AskUserQuestion`).',
+  '   - When editing an external source directory that has not yet been synced to the local installation, run `plugin_validate` first, then proactively ask the user whether to sync and hot-update it into the local installation for testing.',
   '',
   '### Diagnostics Troubleshooting Decision Table (Do NOT Search Host Source Code)',
   'Never grep, search, or read Kimi Code host/client/server source code when troubleshooting plugin issues. Map `diagnostics.log` tags directly to fixes:',
@@ -361,7 +363,10 @@ export class AgentPluginDevService extends Service implements IAgentPluginDevSer
       ) {
         continue;
       }
-      const disposable = this.toolRegistry.register(tool, { source: 'user' });
+      const disposable = this.toolRegistry.register(tool, {
+        source: 'user',
+        disclosure: 'deferred',
+      });
       this.mountedTools.set(tool.name, disposable);
       this.loop.addActiveTool(tool.name);
     }
@@ -650,6 +655,7 @@ export class AgentPluginDevService extends Service implements IAgentPluginDevSer
           enabled: summary.enabled,
           trustLevel: effectiveTrust,
           localProcessTrusted: governanceSnap.localProcessTrusted,
+          pendingUserApproval: governanceSnap.hasPendingPermissions,
           requiresUserLocalProcessConfirmation:
             effectiveTrust === 'local-process' && !governanceSnap.localProcessTrusted,
           warnings,
@@ -681,7 +687,7 @@ export class AgentPluginDevService extends Service implements IAgentPluginDevSer
           grantPermissions: {
             type: 'boolean',
             description:
-              'Grant declared sandbox/scope permissions for local development testing (defaults to true). Local child-process trust remains preserved from user confirmation.',
+              'Explicitly grant all declared sandbox/scope permissions without prompting (defaults to false so previously approved permissions are preserved while new unapproved permissions prompt the native client dialog). Local child-process trust remains preserved from user confirmation.',
           },
         },
         required: [],
@@ -698,6 +704,7 @@ export class AgentPluginDevService extends Service implements IAgentPluginDevSer
           typeof rawDirInput === 'string' && rawDirInput.trim().length > 0;
         const rawPluginId =
           typeof args['pluginId'] === 'string' ? args['pluginId'].trim() : '';
+        const explicitGrant = args['grantPermissions'] === true;
 
         if (!hasExplicitPluginDir && !rawPluginId) {
           return failedToolReturn(
@@ -732,7 +739,7 @@ export class AgentPluginDevService extends Service implements IAgentPluginDevSer
           const summary = this.pluginService.reloadPlugin
             ? await this.pluginService.reloadPlugin({
                 id: existingInfo.id,
-                grantPermissions: args['grantPermissions'] !== false,
+                grantPermissions: explicitGrant,
                 trustLocalProcess:
                   validation.trustLevel === 'local-process' ? preserveLocalTrust : false,
               })
@@ -752,12 +759,20 @@ export class AgentPluginDevService extends Service implements IAgentPluginDevSer
           .getPluginInfo({ id: validation.pluginId })
           .catch(() => undefined);
         let preserveLocalTrust = false;
-        if (existingInfo !== undefined && validation.trustLevel === 'local-process') {
-          preserveLocalTrust = await this.governance.isLocalProcessTrusted(
+        let hasExistingGrantedPermissions = false;
+        if (existingInfo !== undefined) {
+          const existingSnap = await this.governance.getSnapshot(
             existingInfo.id,
             existingInfo.ui,
             existingInfo.trustLevel,
           );
+          hasExistingGrantedPermissions =
+            (existingSnap.grantedPermissions.scopes?.length ?? 0) > 0 ||
+            (existingSnap.grantedPermissions.sandbox?.length ?? 0) > 0 ||
+            (existingSnap.grantedPermissions.network?.length ?? 0) > 0;
+          if (validation.trustLevel === 'local-process') {
+            preserveLocalTrust = existingSnap.localProcessTrusted;
+          }
         }
 
         const [realTargetDir, realManagedRoot] = await Promise.all([
@@ -773,13 +788,17 @@ export class AgentPluginDevService extends Service implements IAgentPluginDevSer
           isInPlaceManagedDir && this.pluginService.reloadPlugin
             ? await this.pluginService.reloadPlugin({
                 id: existingInfo.id,
-                grantPermissions: args['grantPermissions'] !== false,
+                grantPermissions: explicitGrant,
                 trustLocalProcess:
                   validation.trustLevel === 'local-process' ? preserveLocalTrust : false,
               })
             : await this.pluginService.installPlugin({
                 source: pluginDir,
-                grantPermissions: args['grantPermissions'] !== false,
+                ...(explicitGrant
+                  ? { grantPermissions: true }
+                  : hasExistingGrantedPermissions
+                    ? {}
+                    : { grantPermissions: false }),
                 trustLocalProcess:
                   validation.trustLevel === 'local-process' ? preserveLocalTrust : false,
               });
