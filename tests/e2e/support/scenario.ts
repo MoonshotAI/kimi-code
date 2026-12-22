@@ -365,7 +365,7 @@ async function readIfPresent(path: string): Promise<string | undefined> {
   }
 }
 
-function promptCheck(verb: 'dropFile' | 'send' | 'importCliSession' | 'sendWhileInUse' | 'mention' | 'mentionBy' | 'editQueued' | 'discardDraft' | 'attach' | 'pasteImage' | 'queue' | 'steer' | 'openSession' | 'searchSession' | 'btw' | 'startGoal' | 'quoteTerminalOutput' | 'rateReply' | 'undo'): (text: string) => void {
+function promptCheck(verb: 'sendPasted' | 'dropFile' | 'send' | 'importCliSession' | 'sendWhileInUse' | 'mention' | 'mentionBy' | 'editQueued' | 'discardDraft' | 'attach' | 'pasteImage' | 'queue' | 'steer' | 'openSession' | 'searchSession' | 'btw' | 'startGoal' | 'quoteTerminalOutput' | 'rateReply' | 'undo'): (text: string) => void {
   return (text) => {
     const lines = text.split('\n');
     if (verb === 'send' && lines.length > 1) {
@@ -658,6 +658,16 @@ const PRECHECKS: { readonly [V in Verb]?: (...args: Parameters<Actions[V]>) => v
   },
   resendFewerPastes: (kept) => {
     if (!Number.isInteger(kept) || kept < 1) throw new Error('resendFewerPastes() keeps at least one pasted block.');
+  },
+  sendPasted: (pasted, question) => {
+    if (!pasted.includes('\n')) throw new Error(`sendPasted() takes several lines, because a single line is what send() types. Got ${JSON.stringify(pasted)}`);
+    promptCheck('sendPasted')(question);
+  },
+  renameListedSession: (from, to) => {
+    if (to.trim() !== to || to === '' || to === from) throw new Error(`renameListedSession() needs a new name without spaces around it. Got ${JSON.stringify(to)}`);
+  },
+  findInConversation: (query, matches) => {
+    if (matches.length === 0 || matches.some((match) => !match.toLowerCase().includes(query.toLowerCase()))) throw new Error('findInConversation() needs the text around every match, in the order the user meets them.');
   },
   answerByKey: (options) => {
     if (options.length === 0) throw new Error('answerByKey() needs at least one option to pick.');
@@ -1315,11 +1325,19 @@ class ScenarioSession {
       return;
     }
     if (verb === 'editPastedText' || verb === 'mentionBy') this.conversation.lastPrompt = String(args[2]);
+    if (verb === 'sendPasted') {
+      this.conversation.title ??= String(args[1]);
+      this.conversation.lastPrompt = String(args[1]);
+    }
     if (verb === 'quoteReply' || verb === 'pasteSessionLink') this.conversation.lastPrompt = String(args[1]);
     if (verb === 'pasteWindowsImage') this.conversation.lastPrompt = String(args[0]);
     if (verb === 'mention' || verb === 'attach' || verb === 'pasteImage' || verb === 'sendTreeFile') this.conversation.lastPrompt = String(args[1]);
     if (verb === 'undo') this.conversation.lastPrompt = undefined;
-    if (verb === 'newSession' || verb === 'switchWorktree' || verb === 'newWorktreeSession' || verb === 'addWorkspace') {
+    if (verb === 'renameListedSession') {
+      this.conversation = this.conversations.find((conversation) => conversation.title === args[0]) ?? {};
+      this.conversation.title = String(args[1]);
+    }
+    if (verb === 'newSession' || verb === 'newSessionByKey' || verb === 'newSessionIn' || verb === 'newProject' || verb === 'switchWorktree' || verb === 'newWorktreeSession' || verb === 'addWorkspace') {
       this.conversation = {};
       this.conversations.push(this.conversation);
     }
@@ -1334,8 +1352,8 @@ class ScenarioSession {
       this.conversation = { ...(title === undefined ? {} : { title: `Fork: ${title}` }), ...(lastPrompt === undefined ? {} : { lastPrompt }) };
       this.conversations.push(this.conversation);
     }
-    if (verb === 'openSession' || verb === 'importCliSession' || verb === 'followSessionLink' || verb === 'searchSession') {
-      const title = String(args[verb === 'searchSession' ? 1 : 0]);
+    if (verb === 'openSession' || verb === 'importCliSession' || verb === 'followSessionLink' || verb === 'searchSession' || verb === 'switchSessionByKey') {
+      const title = String(args[verb === 'searchSession' || verb === 'switchSessionByKey' ? 1 : 0]);
       this.conversation = this.conversations.find((conversation) => conversation.title === title) ?? { title };
     }
   }

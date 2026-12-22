@@ -84,6 +84,8 @@ const ONLY_THE_TERMINAL_UI_PASTES_FROM_THE_CLIPBOARD = {
   web: 'Web reads a pasted image from a browser paste event, which a test can only fake from inside the page; attach() picks the image through the Add menu instead.',
   acp: 'An editor reads its own clipboard and sends the image as a content block, which attach() covers.',
 };
+const NO_NEW_SESSION_KEY = 'The browser keeps these keys for itself, so the product does not offer them on the Web; the terminal UI and an ACP editor have no such keys.';
+const PASTES_COVERED_ELSEWHERE = 'editPastedText() and submitPastes() paste into the app window and the page; an ACP editor owns its input.';
 const ONLY_THE_WINDOWS_ARE_DRIVEN_THIS_WAY = 'This action presses the keys or uses the mouse of the app window and the page; the terminal UI has its own keys, and an ACP editor owns its input.';
 const NO_FILE_PICKER_IN_THE_TERMINAL = 'The terminal UI has no file picker: it attaches only an image pasted from the clipboard, which pasteImage() covers.';
 const NO_PLUGINS_OVER_ACP =
@@ -300,6 +302,27 @@ export const VERBS = {
   renameProject: { on: ['desktop', 'web'], absentBecause: NO_PROJECT_LIST, checksInterface: true },
   setProjectPinned: { on: ['desktop', 'web'], absentBecause: NO_PROJECT_LIST, checksInterface: true },
   importProjectDirectory: { on: ['desktop', 'web'], absentBecause: NO_PROJECT_LIST, checksInterface: true },
+  newSessionByKey: { on: ['desktop'], absentBecause: NO_NEW_SESSION_KEY, checksInterface: false },
+  switchSessionByKey: { on: ['desktop'], absentBecause: NO_NEW_SESSION_KEY, checksInterface: true },
+  renameListedSession: { on: ['desktop', 'web'], absentBecause: ONLY_THE_WINDOWS_ARE_DRIVEN_THIS_WAY, checksInterface: true },
+  setSessionListView: { on: ['desktop', 'web'], absentBecause: ONLY_THE_WINDOWS_ARE_DRIVEN_THIS_WAY, checksInterface: true },
+  expectSessionListView: { on: ['desktop', 'web'], absentBecause: ONLY_THE_WINDOWS_ARE_DRIVEN_THIS_WAY, checksInterface: true },
+  foldProject: { on: ['desktop', 'web'], absentBecause: ONLY_THE_WINDOWS_ARE_DRIVEN_THIS_WAY, checksInterface: true },
+  expectProjectFolded: { on: ['desktop', 'web'], absentBecause: ONLY_THE_WINDOWS_ARE_DRIVEN_THIS_WAY, checksInterface: true },
+  dragPinnedSession: { on: ['desktop', 'web'], absentBecause: ONLY_THE_WINDOWS_ARE_DRIVEN_THIS_WAY, checksInterface: false },
+  expectPinnedOrder: { on: ['desktop', 'web'], absentBecause: ONLY_THE_WINDOWS_ARE_DRIVEN_THIS_WAY, checksInterface: true },
+  switchPanelTab: { on: ['desktop', 'web'], absentBecause: ONLY_THE_WINDOWS_ARE_DRIVEN_THIS_WAY, checksInterface: true },
+  closePanelTab: { on: ['desktop', 'web'], absentBecause: ONLY_THE_WINDOWS_ARE_DRIVEN_THIS_WAY, checksInterface: true },
+  expectPanelTabs: { on: ['desktop', 'web'], absentBecause: ONLY_THE_WINDOWS_ARE_DRIVEN_THIS_WAY, checksInterface: true },
+  expectOpenFile: { on: ['desktop', 'web'], absentBecause: ONLY_THE_WINDOWS_ARE_DRIVEN_THIS_WAY, checksInterface: true },
+  expandPanel: { on: ['desktop', 'web'], absentBecause: ONLY_THE_WINDOWS_ARE_DRIVEN_THIS_WAY, checksInterface: true },
+  restorePanelByKey: { on: ['desktop', 'web'], absentBecause: ONLY_THE_WINDOWS_ARE_DRIVEN_THIS_WAY, checksInterface: true },
+  searchTreeFile: { on: ['desktop', 'web'], absentBecause: ONLY_THE_WINDOWS_ARE_DRIVEN_THIS_WAY, checksInterface: true },
+  findInConversation: { on: ['desktop', 'web'], absentBecause: ONLY_THE_WINDOWS_ARE_DRIVEN_THIS_WAY, checksInterface: true },
+  sendPasted: { on: ['tui'], absentBecause: PASTES_COVERED_ELSEWHERE, checksInterface: false },
+  newProject: { on: ['web'], absentBecause: PROJECTS_ON_THE_WEB, checksInterface: false },
+  newSessionIn: { on: ['desktop', 'web'], absentBecause: ONLY_THE_WINDOWS_ARE_DRIVEN_THIS_WAY, checksInterface: false },
+  showMoreSessions: { on: ['desktop', 'web'], absentBecause: ONLY_THE_WINDOWS_ARE_DRIVEN_THIS_WAY, checksInterface: false },
   approveByKey: { on: ['desktop', 'web'], absentBecause: ONLY_THE_WINDOWS_ARE_DRIVEN_THIS_WAY, checksInterface: false },
   rejectByKey: { on: ['desktop', 'web'], absentBecause: ONLY_THE_WINDOWS_ARE_DRIVEN_THIS_WAY, checksInterface: false },
   stopByKey: { on: ['desktop', 'web'], absentBecause: ONLY_THE_WINDOWS_ARE_DRIVEN_THIS_WAY, checksInterface: true },
@@ -503,6 +526,8 @@ export function firstPromptOf(title: string): string {
   if (title.startsWith(FORK_TITLE)) return firstPromptOf(title.slice(FORK_TITLE.length));
   return title.startsWith(IMPORTED_TITLE) ? title.slice(IMPORTED_TITLE.length) : title;
 }
+
+export type SessionListView = 'flat' | 'grouped';
 
 export type SessionBadge = 'unread' | 'approval' | 'question' | 'none';
 
@@ -783,6 +808,27 @@ interface VerbSignatures {
   renameProject(from: string, to: string): Promise<void>;
   setProjectPinned(name: string, pinned: boolean): Promise<void>;
   importProjectDirectory(directory: string): Promise<void>;
+  newSessionByKey(): Promise<void>;
+  switchSessionByKey(direction: 'previous' | 'next', title: string): Promise<void>;
+  renameListedSession(from: string, to: string): Promise<void>;
+  setSessionListView(view: SessionListView): Promise<void>;
+  expectSessionListView(view: SessionListView): Promise<void>;
+  foldProject(name: string): Promise<void>;
+  expectProjectFolded(name: string, folded: boolean): Promise<void>;
+  dragPinnedSession(title: string, above: string): Promise<void>;
+  expectPinnedOrder(titles: readonly string[]): Promise<void>;
+  switchPanelTab(title: string, line: string): Promise<void>;
+  closePanelTab(title: string): Promise<void>;
+  expectPanelTabs(titles: readonly string[], active?: string): Promise<void>;
+  expectOpenFile(line: string): Promise<void>;
+  expandPanel(): Promise<void>;
+  restorePanelByKey(): Promise<void>;
+  searchTreeFile(query: string, path: string, line: string): Promise<void>;
+  findInConversation(query: string, matches: readonly string[]): Promise<void>;
+  sendPasted(pasted: string, question: string): Promise<void>;
+  newProject(folder: string): Promise<void>;
+  newSessionIn(project: string): Promise<void>;
+  showMoreSessions(project: string): Promise<void>;
   approveByKey(options?: ApproveOptions): Promise<void>;
   rejectByKey(): Promise<void>;
   stopByKey(): Promise<void>;
@@ -803,7 +849,7 @@ interface VerbSignatures {
   expectTerminalRestored(): Promise<void>;
   openSession(title: string): Promise<void>;
   openBrokenSession(title: string, problem: string): Promise<void>;
-  searchSession(query: string, title: string, open?: 'click' | 'keyboard'): Promise<void>;
+  searchSession(query: string, title: string, open?: 'click' | 'keyboard', firstPrompt?: string): Promise<void>;
   reload(): Promise<void>;
   init(): Promise<void>;
   useSkill(name: string): Promise<void>;

@@ -2665,6 +2665,19 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     this.steered = [];
   }
 
+  async sendPasted(pasted: string, question: string): Promise<void> {
+    const screen = await this.readPainted();
+    if (!this.turnOver(screen)) {
+      throw this.failure('sendPasted() needs an idle product, but a turn is running, a message is queued or an approval is pending.', screen);
+    }
+    this.assertEmptyInput('sendPasted()', screen);
+    this.write(paste(`${pasted}\n`.replaceAll('\n', '\r')));
+    const held = await this.wait('the paste to reach the input box', (current) => composerText(current) || undefined);
+    await this.type(question, held);
+    await this.enter(`${pasted}\n${question}`.replaceAll('\t', '    '), screen);
+    this.steered = [];
+  }
+
   async authorizeMcp(server: string): Promise<void> {
     const verb = 'authorizeMcp()';
     const browser = this.browser;

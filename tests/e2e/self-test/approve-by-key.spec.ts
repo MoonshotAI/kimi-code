@@ -6,13 +6,15 @@ const COMMAND = "printf 'x\\n' > marker.txt";
 
 selfTest('approveByKey', {
   positive: {
-    'approves the pending command with Enter': {
+    'approves only the pending command with Enter, so the same command is asked again': {
       run: async ({ product, model, workspace }) => {
-        model.script(bash(COMMAND), say('Written.'));
-        await product.send('Write the marker.');
+        model.script(bash(COMMAND), bash(COMMAND), say('Written twice.'));
+        await product.send('Write the marker twice.');
+        await product.approveByKey();
+        await product.expectApproval({ name: 'Bash', target: COMMAND });
         await product.approveByKey();
         await product.waitIdle();
-        await product.expectReply('Written.');
+        await product.expectReply('Written twice.');
         await workspace.expectFile('marker.txt', 'x\n');
       },
     },
