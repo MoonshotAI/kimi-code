@@ -1,12 +1,25 @@
-import { truncateToWidth, type Component } from '@moonshot-ai/pi-tui';
+import { truncateToWidth, visibleWidth } from '@moonshot-ai/pi-tui';
+import { type Element, spansFromAnsi } from '@moonshot-ai/pi-tui/dom';
 import type { GoalChange } from '@moonshot-ai/kimi-code-sdk';
 
+import { indented } from '#/tui/components/dialogs/dialog-elements';
 import { STATUS_BULLET } from '#/tui/constant/symbols';
 import { currentTheme } from '#/tui/theme';
 import type { ColorToken } from '#/tui/theme';
 
+import { singleSpaced } from './goal-format';
+import {
+  textBlock,
+  truncatedNodes,
+  unwrapped,
+  WidthAwareMessageComponent,
+} from './message-elements';
+import { unselectableAnsiNodes } from './truncated-header-line';
+
 const HEAD_INDENT = '  ';
 const DETAIL_INDENT = '    ';
+const EXPAND_HINT = '(ctrl+o)';
+const CUT_MARK = '...';
 
 type GoalMarkerActor = 'user' | 'model' | 'runtime' | 'system';
 
@@ -18,7 +31,7 @@ interface GoalMarkerOptions {
   readonly leadingBlank?: boolean;
 }
 
-export class GoalMarkerComponent implements Component {
+export class GoalMarkerComponent extends WidthAwareMessageComponent {
   private expanded = false;
   private readonly marker: string;
   private readonly textToken: ColorToken;
@@ -32,6 +45,7 @@ export class GoalMarkerComponent implements Component {
     private readonly accentToken: ColorToken,
     options: GoalMarkerOptions = {},
   ) {
+    super({ paddingTop: options.leadingBlank === true ? 1 : 0 });
     this.marker = options.marker ?? '◦';
     this.textToken = options.textToken ?? 'textDim';
     this.expandable = options.expandable ?? true;
@@ -39,10 +53,10 @@ export class GoalMarkerComponent implements Component {
     this.leadingBlank = options.leadingBlank ?? false;
   }
 
-  invalidate(): void {}
-
   setExpanded(expanded: boolean): void {
+    if (this.expanded === expanded) return;
     this.expanded = expanded;
+    this.element.rebuild();
   }
 
   hasHiddenContent(): boolean {
@@ -58,26 +72,44 @@ export class GoalMarkerComponent implements Component {
   }
 
   render(width: number): string[] {
-    const dot = currentTheme.fg(this.accentToken, this.marker);
-    const head = currentTheme.fg(this.textToken, this.headline);
-    const hasDetail = this.detail !== undefined && this.detail.length > 0;
-    if (!hasDetail) return this.clampToWidth([`${this.indent}${dot} ${head}`], width);
+    const head = `${this.coloredLead()}${this.coloredHeadline()}`;
+    if (!this.hasHiddenContent()) return this.clampToWidth([head], width);
+    if (!this.expanded) return this.clampToWidth([`${head}${coloredHint()}`], width);
+    const details = this.detailLines(width).map((line) => DETAIL_INDENT + currentTheme.fg('textDim', line));
+    return this.clampToWidth([head, ...details], width);
+  }
 
-    if (!this.expandable) {
-      return this.clampToWidth([`${this.indent}${dot} ${head}`], width);
-    }
-    if (!this.expanded) {
-      return this.clampToWidth(
-        [`${this.indent}${dot} ${head} ${currentTheme.fg('textMuted', '(ctrl+o)')}`],
-        width,
-      );
-    }
-    const out = [`${this.indent}${dot} ${head}`];
-    const wrapWidth = Math.max(20, width - DETAIL_INDENT.length);
-    for (const line of wrap(this.detail!, wrapWidth)) {
-      out.push(DETAIL_INDENT + currentTheme.fg('textDim', line));
-    }
-    return this.clampToWidth(out, width);
+  protected buildElements(width: number): Element[] {
+    const lead = this.coloredLead();
+    const headWidth = width - visibleWidth(lead);
+    const headline = this.coloredHeadline();
+    const hint = this.hasHiddenContent() && !this.expanded ? coloredHint() : '';
+    const hintWidth = headWidth - visibleWidth(headline);
+    const showsHeadline = hintWidth >= Math.min(visibleWidth(hint), CUT_MARK.length);
+    const head = unwrapped(
+      ...unselectableAnsiNodes(lead),
+      ...(showsHeadline
+        ? [
+            ...spansFromAnsi(headline),
+            ...unselectableAnsiNodes(truncateToWidth(hint, hintWidth, CUT_MARK)),
+          ]
+        : truncatedNodes(headline + hint, headWidth, CUT_MARK)),
+    );
+    if (!this.hasHiddenContent() || !this.expanded) return [head];
+    const detail = currentTheme.fg('textDim', singleSpaced(this.detail ?? ''));
+    return [head, indented(DETAIL_INDENT.length, textBlock(...spansFromAnsi(detail)))];
+  }
+
+  private detailLines(width: number): string[] {
+    return wrap(this.detail ?? '', Math.max(20, width - DETAIL_INDENT.length));
+  }
+
+  private coloredLead(): string {
+    return `${this.indent}${currentTheme.fg(this.accentToken, this.marker)} `;
+  }
+
+  private coloredHeadline(): string {
+    return currentTheme.fg(this.textToken, this.headline);
   }
 
   private clampToWidth(lines: string[], width: number): string[] {
@@ -166,8 +198,12 @@ function lowercaseFirst(text: string): string {
   return text.length === 0 ? text : `${text[0]!.toLowerCase()}${text.slice(1)}`;
 }
 
+function coloredHint(): string {
+  return ` ${currentTheme.fg('textMuted', EXPAND_HINT)}`;
+}
+
 function wrap(text: string, width: number): string[] {
-  const words = text.replaceAll(/\s+/g, ' ').trim().split(' ');
+  const words = singleSpaced(text).split(' ');
   const lines: string[] = [];
   let current = '';
   for (const word of words) {
