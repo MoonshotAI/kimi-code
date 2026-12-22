@@ -1,12 +1,17 @@
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-import { truncateToWidth, visibleWidth, type Component, type MarkdownTheme } from '@moonshot-ai/pi-tui';
+import { parseColor, truncateToWidth, visibleWidth, type MarkdownTheme } from '@moonshot-ai/pi-tui';
+import { type Box, DOM_ELEMENT } from '@moonshot-ai/pi-tui/dom';
 import chalk from 'chalk';
 
+import { indented } from '#/tui/components/dialogs/dialog-elements';
 import { Markdown } from '#/tui/components/markdown/markdown';
 import { createMarkdownOptions } from '#/tui/utils/markdown-options';
 import { toTerminalHyperlink } from '#/utils/terminal-hyperlink';
+
+import { borderTitle, framedBox } from './message-elements';
+import { WidthAwareDomBox } from './tool-renderers/types';
 
 const LEFT_MARGIN = 2;
 const SIDE_PADDING = 1;
@@ -20,27 +25,61 @@ export interface PlanBoxOptions {
   };
 }
 
-export class PlanBoxComponent implements Component {
+export class PlanBoxComponent extends WidthAwareDomBox {
   private readonly markdown: Markdown;
   private readonly status: PlanBoxOptions['status'];
   private cachedWidth: number | undefined;
   private cachedLines: string[] | undefined;
+  private bodies = new WeakMap<Box, Box>();
 
   constructor(
-    plan: string,
-    markdownTheme: MarkdownTheme,
+    private readonly plan: string,
+    private readonly markdownTheme: MarkdownTheme,
     private readonly borderHex: string,
     private readonly planPath?: string,
     opts?: PlanBoxOptions,
   ) {
-    this.markdown = new Markdown(plan.trim(), 0, 0, markdownTheme, undefined, createMarkdownOptions());
+    super();
+    this.markdown = this.createMarkdown();
     this.status = opts?.status;
   }
 
-  invalidate(): void {
+  protected override onInvalidate(): void {
     this.cachedWidth = undefined;
     this.cachedLines = undefined;
     this.markdown.invalidate?.();
+    this.bodies = new WeakMap();
+  }
+
+  protected override populateDomBox(box: Box, width: number): void {
+    const body = this.bodies.get(box) ?? this.createMarkdown()[DOM_ELEMENT]();
+    this.bodies.set(box, body);
+    if (width <= LEFT_MARGIN + 2 + 2 * SIDE_PADDING) {
+      box.replaceChildren(body);
+      return;
+    }
+    const frame = framedBox(
+      {
+        borderStyle: 'solid',
+        borderColor: parseColor(this.borderHex),
+        paddingLeft: SIDE_PADDING,
+        paddingRight: SIDE_PADDING,
+      },
+      borderTitle(this.buildTitle(Math.max(2, width - LEFT_MARGIN - 2)), chalk.hex(this.borderHex)),
+      body,
+    );
+    box.replaceChildren(indented(LEFT_MARGIN, frame));
+  }
+
+  private createMarkdown(): Markdown {
+    return new Markdown(
+      this.plan.trim(),
+      0,
+      0,
+      this.markdownTheme,
+      undefined,
+      createMarkdownOptions(),
+    );
   }
 
   render(width: number): string[] {
