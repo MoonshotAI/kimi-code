@@ -68,6 +68,11 @@ const SESSION_IN_USE_ELSEWHERE = {
 };
 const NO_RELOAD_OVER_ACP =
   'ACP has no request to reload a session, and kimi acp does not publish /reload among its commands, so an editor that sends it gets "Unknown ACP command".';
+const ONLY_THE_TERMINAL_UI_IS_DRIVEN_THIS_WAY = {
+  desktop: 'These are the keys and window switches of a terminal; the desktop app is driven with its own controls.',
+  web: 'These are the keys and window switches of a terminal; the page is driven with its own controls.',
+  acp: 'The editor owns the input box and the window, so no key reaches the agent.',
+};
 const ONLY_THE_TERMINAL_UI_INITS = {
   acp: 'kimi acp does not publish /init among its commands, so an editor that sends it gets "Unknown ACP command".',
   desktop: 'The Desktop slash menu has no /init, and KAP has no request that generates AGENTS.md.',
@@ -201,6 +206,14 @@ export const VERBS = {
   attach: { on: ['acp', 'desktop', 'web'], absentBecause: { tui: NO_FILE_PICKER_IN_THE_TERMINAL }, checksInterface: false },
   addAttachment: { on: ['desktop', 'web'], absentBecause: NO_ATTACHMENT_LIST, checksInterface: false },
   removeAttachment: { on: ['desktop', 'web'], absentBecause: NO_ATTACHMENT_LIST, checksInterface: false },
+  mentionBy: { on: ['tui'], absentBecause: ONLY_THE_TERMINAL_UI_IS_DRIVEN_THIS_WAY, checksInterface: false },
+  editQueued: { on: ['tui'], absentBecause: ONLY_THE_TERMINAL_UI_IS_DRIVEN_THIS_WAY, checksInterface: false },
+  discardDraft: { on: ['tui'], absentBecause: ONLY_THE_TERMINAL_UI_IS_DRIVEN_THIS_WAY, checksInterface: false },
+  interrupt: { on: ['tui'], absentBecause: ONLY_THE_TERMINAL_UI_IS_DRIVEN_THIS_WAY, checksInterface: false },
+  glanceAtSessions: { on: ['tui'], absentBecause: ONLY_THE_TERMINAL_UI_IS_DRIVEN_THIS_WAY, checksInterface: true },
+  lookAway: { on: ['tui'], absentBecause: ONLY_THE_TERMINAL_UI_IS_DRIVEN_THIS_WAY, checksInterface: false },
+  lookBack: { on: ['tui'], absentBecause: ONLY_THE_TERMINAL_UI_IS_DRIVEN_THIS_WAY, checksInterface: false },
+  expectNotifications: { on: ['tui'], absentBecause: ONLY_THE_TERMINAL_UI_IS_DRIVEN_THIS_WAY, checksInterface: true },
   queue: { on: ['tui', 'desktop', 'web'], absentBecause: NO_QUEUE_OVER_ACP, checksInterface: false },
   steer: { on: SURFACES, checksInterface: false },
   steerQueued: { on: ['tui', 'desktop', 'web'], absentBecause: NO_QUEUE_OVER_ACP, checksInterface: false },
@@ -668,6 +681,14 @@ interface VerbSignatures {
   pasteWindowsImage(text: string, width: number, height: number): Promise<void>;
   pasteImage(path: string, text: string): Promise<void>;
   mention(path: string, text: string): Promise<void>;
+  mentionBy(typed: string, path: string, text: string): Promise<void>;
+  editQueued(text: string, addition: string): Promise<void>;
+  discardDraft(draft: string): Promise<void>;
+  interrupt(): Promise<void>;
+  glanceAtSessions(): Promise<void>;
+  lookAway(): Promise<void>;
+  lookBack(): Promise<void>;
+  expectNotifications(count: number): Promise<void>;
   attach(path: string, text: string): Promise<void>;
   addAttachment(path: string): Promise<void>;
   removeAttachment(path: string): Promise<void>;

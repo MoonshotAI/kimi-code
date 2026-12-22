@@ -141,6 +141,8 @@ const KEYS = {
   left: '\x1b[D',
   rejectWithFeedback: '4',
   togglePlanMode: '\x1b[Z',
+  focusIn: '\x1b[I',
+  focusOut: '\x1b[O',
   toggleDetails: '\x0f',
   backspace: '\x7f',
   pageUp: '\x1b[5~',
@@ -179,6 +181,9 @@ const ENTRY_INDENT = ' ';
 
 const APPROVAL_HINT = '↵ confirm';
 const PLAN_MODE_BADGE = /^(?:(?:Never Ask|Ask When Needed) )?plan(?: |$)/;
+const CONTROL_STRING = /\x1b[\]P_^X][^\x07\x1b]*(?:\x07|\x1b\\)/g;
+const OPEN_CONTROL_STRING = /\x1b(?:$|[\]P_^X]|\[\??\d*$)/;
+const FOCUS_REPORTING = /\x1b\[\?1004([hl])/g;
 const APPROVAL_CHOICE = /^(▶ )?\d+\. (.+)$/;
 const APPROVE_ONCE_CHOICE = 'Approve once';
 const APPROVE_FOR_SESSION_CHOICE = 'Approve for this session';
@@ -656,6 +661,11 @@ function inUsePrompt(screen: Screen): { readonly title: string; readonly said: s
   const pointer = rows.findIndex((row, index) => index > at && row.startsWith('❯ '));
   if (pointer < 0) return undefined;
   return { title: rows[at] ?? '', said: rows.slice(at + 1, pointer).join(' ').replaceAll(/\s+/g, ' '), onRetry: rows[pointer] === RETRY_CHOICE };
+}
+
+function rowsAboveEditor(screen: Pick<Screen, 'viewport'>): readonly string[] {
+  const rows = screen.viewport.map((row) => row.trim());
+  return rows.slice(0, rows.findLastIndex((row) => EDITOR_TOP.test(row))).filter((row) => row !== '');
 }
 
 function showsPlanMode(screen: Screen): boolean {
@@ -1759,6 +1769,10 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
   private readonly account: KimiAccount | undefined;
   private readonly browser: StandInBrowser | undefined;
   private keyboardFlags = 0;
+  private bells = 0;
+  private bellsSeen = 0;
+  private bellTail = '';
+  private reportsFocus = false;
   private recalled: string | undefined;
   private readonly keyboardStack: number[] = [];
   private keyboardTail = '';
@@ -1819,6 +1833,7 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
         this.output = (this.output + text).slice(-OUTPUT_TAIL);
         this.countFullRedraws(text);
         this.countFrames(text);
+        this.followNotifications(text);
         if (this.kitty) this.followKeyboard(text);
         this.show(text);
       });
@@ -2436,7 +2451,11 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     await this.enter(command, screen);
   }
 
-  async mention(path: string, text: string): Promise<void> {
+  mention(path: string, text: string): Promise<void> {
+    return this.mentionBy(path.slice(path.lastIndexOf('/') + 1), path, text);
+  }
+
+  async mentionBy(typed: string, path: string, text: string): Promise<void> {
     const screen = await this.readPainted();
     if (!this.turnOver(screen)) {
       throw this.failure('mention() needs an idle product, but a turn is running, a message is queued or an approval is pending.', screen);
@@ -2451,23 +2470,23 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     const name = path.slice(path.lastIndexOf('/') + 1);
     const menu = (current: Screen) => mentionChoices(current, this.floatingMenu);
     const names = (choice: MentionChoice): boolean => choice.label === name && choice.path.replaceAll('\\', '/') === path;
-    for (const key of `@${name}`) this.write(key);
+    for (const key of `@${typed}`) this.write(key);
     let offered: readonly MentionChoice[];
     try {
       offered = await this.wait(`the @ menu to offer ${JSON.stringify(path)}`, (current) => {
-        if (composerText(current) !== `@${name}`) return undefined;
+        if (composerText(current) !== `@${typed}`) return undefined;
         const choices = menu(current);
         return choices?.some(names) ? choices : undefined;
       });
     } catch (error) {
       if (!(error instanceof Error && error.cause instanceof WaitTimeoutError) || error.cause.cause !== undefined || this.exitCode() !== undefined) throw error;
       const current = await this.readPainted();
-      if (!this.turnOver(current) || composerText(current) !== `@${name}` || this.exitCode() !== undefined) throw error;
+      if (!this.turnOver(current) || composerText(current) !== `@${typed}` || this.exitCode() !== undefined) throw error;
       const choices = menu(current);
       if (choices === undefined) throw this.failure('mention() could not identify the file menu and a unique cursor.', current);
       offered = choices;
       if (!offered.some(names)) {
-        throw this.failure(`mention() typed @${name}, but the @ menu does not offer ${JSON.stringify(path)} once. ${offered.length === 0 ? 'No file menu is visible.' : `It offers: ${JSON.stringify(offered)}.`}`, current);
+        throw this.failure(`mention() typed @${typed}, but the @ menu does not offer ${JSON.stringify(path)} once. ${offered.length === 0 ? 'No file menu is visible.' : `It offers: ${JSON.stringify(offered)}.`}`, current);
       }
     }
     const target = offered.findIndex(names);
@@ -2916,6 +2935,108 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     if (held !== undefined && held !== '') {
       throw this.failure(`${verb} needs an empty input box, but it holds ${JSON.stringify(held)}; send it with submit() first.`, screen);
     }
+  }
+
+  async editQueued(text: string, addition: string): Promise<void> {
+    const screen = await this.read();
+    this.assertTurnRunning('editQueued()', screen);
+    this.assertEmptyInput('editQueued()', screen);
+    const waiting = queuedMessages(screen);
+    if (waiting.at(-1) !== text) {
+      throw this.failure(`editQueued() needs ${JSON.stringify(text)} to be the last message in the queue, because the up key takes back the last one; the queue holds ${JSON.stringify(waiting)}.`, screen);
+    }
+    this.write(KEYS.up);
+    await this.wait(`the up key to move ${JSON.stringify(text)} from the queue back into the input box`, (current) =>
+      composerText(current) === text && queuedMessages(current).length === waiting.length - 1 ? true : undefined,
+    );
+    this.queued.pop();
+    await this.type(addition, text);
+    this.write(KEYS.enter);
+    const edited = `${text}${addition}`;
+    await this.wait(`the edited message ${JSON.stringify(edited)} to wait in the queue`, (current) =>
+      queuedMessages(current).at(-1) === edited && queuedMessages(current).length === waiting.length && composerText(current) === '' ? true : undefined,
+    );
+    this.queued.push({ text: edited, since: screen });
+  }
+
+  async discardDraft(draft: string): Promise<void> {
+    const screen = await this.read();
+    this.assertEmptyInput('discardDraft()', screen);
+    const running = !this.turnOver(screen);
+    await this.type(draft);
+    this.write(KEYS.interrupt);
+    const after = await this.wait('Ctrl+C to empty the input box', (current) => (composerText(current) === '' ? current : undefined));
+    if (running && (!showsActivity(after) || this.appeared(screen, after, (shown) => statusLines(shown, TURN_STOPPED)))) {
+      throw this.failure('discardDraft() pressed Ctrl+C once with a draft in the input box, and the running turn stopped too.', after);
+    }
+  }
+
+  async interrupt(): Promise<void> {
+    const screen = await this.read();
+    this.assertTurnRunning('interrupt()', screen);
+    this.assertEmptyInput('interrupt()', screen);
+    this.write(KEYS.interrupt);
+    await this.waitForStop('interrupt()', screen);
+  }
+
+  async glanceAtSessions(): Promise<void> {
+    const before = await this.readPainted();
+    this.assertEmptyInput('glanceAtSessions()', before);
+    const shown = rowsAboveEditor(before);
+    await this.command(SESSIONS_COMMAND);
+    await this.wait('/sessions to list the sessions', (screen) => sessionCards(screen));
+    this.write(KEYS.escape);
+    await this.wait('Esc to close the session list and give the input box back', (screen) => (screen.input === 'editor' && sessionCards(screen) === undefined ? true : undefined));
+    let now: readonly string[] = [];
+    try {
+      await this.wait('the conversation to look as it did before the session list opened', (screen) => {
+        now = rowsAboveEditor(screen);
+        return sameRows(now, shown) ? true : undefined;
+      });
+    } catch (cause) {
+      const missing = shown.filter((row) => !now.includes(row));
+      throw new Error(this.failure(`glanceAtSessions() closed the session list with Esc, but the conversation no longer looks as before; these rows are gone: ${JSON.stringify(missing)}.`, await this.read()).message, { cause });
+    }
+  }
+
+  async lookAway(): Promise<void> {
+    await this.changeFocus('lookAway()', KEYS.focusOut);
+  }
+
+  async lookBack(): Promise<void> {
+    await this.changeFocus('lookBack()', KEYS.focusIn);
+  }
+
+  private async changeFocus(verb: string, report: string): Promise<void> {
+    await this.requireRunning(`${verb} reached the terminal`);
+    const screen = await this.read();
+    if (!this.reportsFocus) throw this.failure(`${verb} cannot tell the CLI: it never asked the terminal to report focus, so it cannot know whether the user is looking.`, screen);
+    this.write(report);
+    const looking = report === KEYS.focusIn;
+    if (screen.input === 'editor') {
+      await this.wait(`the cursor in the input box to ${looking ? 'fill in' : 'go hollow'}`, () => (this.showsFilledCursor() === looking ? true : undefined));
+    }
+    this.bellsSeen = this.bells;
+  }
+
+  private showsFilledCursor(): boolean {
+    const { columns, rows } = TERMINAL_SIZES[this.size];
+    const top = this.terminal.getViewport().findLastIndex((row) => EDITOR_TOP.test(row.trim()));
+    for (let y = Math.max(top, 0); y < rows; y += 1) {
+      for (let x = 0; x < columns; x += 1) if (this.terminal.getCell(x, y).inverse) return true;
+    }
+    return false;
+  }
+
+  async expectNotifications(count: number): Promise<void> {
+    try {
+      await until(`the terminal to ring ${count} times`, () => this.bells - this.bellsSeen >= count, { timeoutMs: TIMEOUTS.wait });
+    } catch (cause) {
+      throw new Error(this.failure(`expectNotifications() expected ${count} since the user last changed windows, but the terminal rang ${this.bells - this.bellsSeen} times.`, await this.read()).message, { cause });
+    }
+    const screen = await this.read();
+    const rung = this.bells - this.bellsSeen;
+    if (rung !== count) throw this.failure(`expectNotifications() expected ${count} since the user last changed windows, but the terminal rang ${rung} times.`, screen);
   }
 
   async queue(text: string, evidence?: DriverEvidence): Promise<void> {
@@ -3768,13 +3889,17 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     if (this.turnOver(screen)) throw this.failure('stop() needs a running turn, but the product is idle.', screen);
     this.write(KEYS.escape);
     if (evidence) evidence.input = 'escape';
+    await this.waitForStop('stop()', screen);
+    if (evidence) evidence.observed = 'stopped';
+  }
+
+  private async waitForStop(verb: string, screen: Screen): Promise<void> {
     const settled = await this.settle('the turn to stop', (current) =>
       this.appeared(screen, current, (shown) => statusLines(shown, TURN_STOPPED)) && !showsActivity(current) && endsWithStopNotice(current) ? true : undefined,
     );
     if ('over' in settled) {
-      throw this.failure('stop() did not interrupt the turn: it ended on its own before the stop took effect.', settled.over);
+      throw this.failure(`${verb} did not interrupt the turn: it ended on its own before the stop took effect.`, settled.over);
     }
-    if (evidence) evidence.observed = 'stopped';
   }
 
   async expectStopped(): Promise<void> {
@@ -4371,6 +4496,16 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
       const fallback = this.modifyOtherKeys ? ' and fell back to modifyOtherKeys' : '';
       throw new Error(`The CLI did not use the Kitty keyboard protocol in a terminal that offers it (flags ${this.keyboardFlags})${fallback}.`);
     }
+  }
+
+  private followNotifications(text: string): void {
+    const scanned = this.bellTail + text;
+    const plain = scanned.replaceAll(CONTROL_STRING, '');
+    for (const match of plain.matchAll(FOCUS_REPORTING)) this.reportsFocus = match[1] === 'h';
+    const open = plain.search(OPEN_CONTROL_STRING);
+    const done = open < 0 ? plain : plain.slice(0, open);
+    this.bells += done.split('\x07').length - 1;
+    this.bellTail = open < 0 ? '' : plain.slice(open);
   }
 
   private followKeyboard(text: string): void {

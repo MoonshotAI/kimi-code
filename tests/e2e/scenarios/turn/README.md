@@ -2,7 +2,7 @@
 
 回合还在跑时用户的操作：停止、排队、插话，以及产品自己开的回合（后台任务完成后的通知）。要保证的是：停止后不该发生的不发生，排队的消息按顺序各跑一次，插话进到当前回合、不丢不重复，产品自己开的回合不挤掉之前的对话。
 
-ACP 上编辑器在一个回合里只能发一个 `session/prompt`，所以排队和插话的场景都排除了 ACP（协议如此）。
+ACP 上编辑器在一个回合里只能发一个 `session/prompt`，所以排队的场景都排除了 ACP（协议如此）；插话走 `_session/steering`，在 ACP 上也跑。
 
 三类断言（契约、现状、造景）的含义见 [`tests/e2e/README.md`](../../README.md)。
 
@@ -18,6 +18,8 @@ ACP 上编辑器在一个回合里只能发一个 `session/prompt`，所以排�
 | `stop-in-hook-then-steer-and-restart` | 在 `UserPromptSubmit` hook 运行期停止并撤回首问后，下一问中途插话再重启：被撤回的提示不进任何请求，插话中断旧流，未输出的尾文在重启前后和模型历史中都不出现 | #5831（477 C09b / C11b） | 契约：撤回回合复用编号、插话只进当前回合；ACP 排除是协议不支持插话 |
 | `blocked-first-prompt-allows-follow-up` | 首句被钩子拒绝后，在同一终端直接改问另一条问题 | 守 #5337 至 #6454 之间的终端回归 | 契约：显示本次拒绝原因，首句不触发模型，下一问只送达一次并显示回复。只跑 TUI，覆盖终端撤下回显后的本地提交与排队。 |
 | `blocked-prompt-allows-compact-and-stays-out-of-requests` | 一轮正常对话后提示被 `UserPromptSubmit` hook 拦截：手动压缩不报忙，被拦的提示和拦截原因都不进压缩请求和下一问，下一问正常回答 | #5831（守 #5241 / #5518）；refact-533 改为被拦提示只记结局 | 契约：被拦提示的正文和拦截原因不进上下文，压缩只带拦截之前的对话。refact-533 过渡期被拦提示不显示用户消息，`send()` 看不到提示送达，TUI、Desktop、Web 排除；被拦提示的交互提交恢复用户消息后放开全部面 |
+| `ctrl-c-clears-the-draft-before-it-stops-the-turn` | 回合进行中，输入框里有草稿时按 Ctrl+C 只清草稿，回合继续；再按一次才停止，草稿不会发给模型 | #6818 | 契约：第一次 Ctrl+C 不打断回合。只在 TUI 上跑，Ctrl+C 是终端的按键 |
+| `queued-message-is-taken-back-and-edited` | 用户按上键取回最后一条排队消息，补几个字再排队；回合结束后按新内容只发一次，前面排队的消息不受影响 | #6818 | 契约：旧内容不发、新内容只发一次、顺序不变。只在 TUI 上跑，上键取回是终端的操作 |
 | `queued-messages-run-in-order` | 回合中排队的两条消息，在回合结束后按顺序各作为一个新回合发出 | #5373 | 契约：顺序和「各一回合」 |
 | `queued-message-can-steer-after-a-page-refresh` | Web 回复中排队一条消息，刷新页面再将它转为插话。原请求中止，插话生效，追问时不能再执行一遍 | 延伸 #6042 的队列恢复与 #5623 的插话 | 契约。刷新时服务进程保持运行。按消息在界面和模型历史里的出现次数检查 |
 | `queued-message-is-steered-into-the-running-turn` | 把排队的消息改成插话后，它进入正在跑的回合，跟在命令结果后面 | #5623，迁自旧 Desktop journey | 契约 |
