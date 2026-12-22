@@ -1,12 +1,28 @@
 import { Container, Text, Spacer } from '@moonshot-ai/pi-tui';
 import type { TUI } from '@moonshot-ai/pi-tui';
+import {
+  type Box,
+  DOM_ELEMENT,
+  type DomComponent,
+  type Element,
+  type Span,
+  spansFromAnsi,
+} from '@moonshot-ai/pi-tui/dom';
 
+import {
+  indentedLines,
+  indentedText,
+  MessageElement,
+  textBlock,
+} from '#/tui/components/messages/message-elements';
+import { unselectableAnsiNodes } from '#/tui/components/messages/truncated-header-line';
+import { MESSAGE_INDENT } from '#/tui/constant/rendering';
 import { STATUS_BULLET } from '#/tui/constant/symbols';
 import { currentTheme } from '#/tui/theme';
 
 const BLINK_INTERVAL = 500;
 
-export class CompactionComponent extends Container {
+export class CompactionComponent extends Container implements DomComponent {
   private readonly ui: TUI | undefined;
   private readonly headerText: Text;
   private instructionText: Text | undefined;
@@ -21,6 +37,8 @@ export class CompactionComponent extends Container {
   private summary: string | undefined;
   private summaryText: Text | undefined;
   private expanded = false;
+  private marker: Span | undefined;
+  private readonly element = new MessageElement(() => this.buildElements(), { paddingTop: 1 });
 
   constructor(ui?: TUI, instruction?: string, tip?: string) {
     super();
@@ -64,6 +82,11 @@ export class CompactionComponent extends Container {
       this.addSummaryChild();
     }
     super.invalidate();
+    this.element.rebuild();
+  }
+
+  [DOM_ELEMENT](): Box {
+    return this.element.get();
   }
 
   markDone(tokensBefore?: number, tokensAfter?: number, summary?: string): void {
@@ -77,6 +100,7 @@ export class CompactionComponent extends Container {
     if (this.expanded) {
       this.addSummaryChild();
     }
+    this.element.rebuild();
     this.ui?.requestRender();
   }
 
@@ -85,6 +109,7 @@ export class CompactionComponent extends Container {
     this.canceled = true;
     this.stopBlink();
     this.headerText.setText(this.buildHeader());
+    this.element.rebuild();
     this.ui?.requestRender();
   }
 
@@ -97,6 +122,7 @@ export class CompactionComponent extends Container {
       this.removeSummaryChild();
     }
     this.headerText.setText(this.buildHeader());
+    this.element.rebuild();
     this.ui?.requestRender();
   }
 
@@ -137,35 +163,69 @@ export class CompactionComponent extends Container {
     this.stopBlink();
   }
 
-  private buildHeader(): string {
+  private buildElements(): Element[] {
+    const marker = unselectableAnsiNodes(this.coloredMarker())[0]!;
+    this.marker = marker;
+    this.showMarker();
+    const blocks = [
+      textBlock(
+        marker,
+        ...spansFromAnsi(this.headline()),
+        ...unselectableAnsiNodes(this.shortcutHint()),
+      ),
+    ];
+    if (this.instruction !== undefined) {
+      blocks.push(textBlock(...indentedText(currentTheme.dim(this.instruction))));
+    }
+    if (this.expanded && this.hasHiddenContent()) {
+      blocks.push(textBlock(...indentedLines(currentTheme.dim(this.summary ?? ''))));
+    }
+    return blocks;
+  }
+
+  private showMarker(): void {
+    if (this.marker !== undefined) this.marker.textContent = this.markerShown() ? STATUS_BULLET : MESSAGE_INDENT;
+  }
+
+  private markerShown(): boolean {
+    return this.done || this.canceled || this.blinkOn;
+  }
+
+  private coloredMarker(): string {
+    return currentTheme.fg(this.done ? 'success' : this.canceled ? 'warning' : 'text', STATUS_BULLET);
+  }
+
+  private headline(): string {
     if (this.done) {
-      const bullet = currentTheme.fg('success', STATUS_BULLET);
       const label = currentTheme.boldFg('success', 'Compaction complete');
       const detail =
         this.tokensBefore !== undefined && this.tokensAfter !== undefined
           ? currentTheme.dim(` (${String(this.tokensBefore)} → ${String(this.tokensAfter)} tokens)`)
           : '';
-      const shortcutHint =
-        this.summary !== undefined && this.summary.length > 0
-          ? currentTheme.dim(` (Ctrl-O to ${this.expanded ? 'hide' : 'show'} compaction summary)`)
-          : '';
-      return `${bullet}${label}${detail}${shortcutHint}`;
+      return `${label}${detail}`;
     }
-    if (this.canceled) {
-      const bullet = currentTheme.fg('warning', STATUS_BULLET);
-      const label = currentTheme.boldFg('warning', 'Compaction cancelled');
-      return `${bullet}${label}`;
-    }
-    const bullet = this.blinkOn ? currentTheme.fg('text', STATUS_BULLET) : '  ';
+    if (this.canceled) return currentTheme.boldFg('warning', 'Compaction cancelled');
     const label = currentTheme.boldFg('primary', 'Compacting context…');
     const tip = this.tip ? currentTheme.fg('textDim', ` · Tip: ${this.tip}`) : '';
-    return `${bullet}${label}${tip}`;
+    return `${label}${tip}`;
+  }
+
+  private shortcutHint(): string {
+    return this.done && this.hasHiddenContent()
+      ? currentTheme.dim(` (Ctrl-O to ${this.expanded ? 'hide' : 'show'} compaction summary)`)
+      : '';
+  }
+
+  private buildHeader(): string {
+    const bullet = this.markerShown() ? this.coloredMarker() : MESSAGE_INDENT;
+    return `${bullet}${this.headline()}${this.shortcutHint()}`;
   }
 
   private startBlink(): void {
     this.blinkTimer = setInterval(() => {
       this.blinkOn = !this.blinkOn;
       this.headerText.setText(this.buildHeader());
+      this.showMarker();
       this.ui?.requestRender();
     }, BLINK_INTERVAL);
   }
