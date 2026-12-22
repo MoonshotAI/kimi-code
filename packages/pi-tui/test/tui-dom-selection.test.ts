@@ -559,6 +559,27 @@ describe("TuiDomScreen text selection", () => {
 		}
 	});
 
+	it("adds no tab before a child of a row whose text starts with a space", async () => {
+		const screen = new Screen(20, 2);
+		try {
+			await screen.show(box({ flexDirection: "row" }, block("Title"), block("  just now"), block("On")));
+			assert.strictEqual(await screen.select([0, 0], [19, 0]), "Title  just now\tOn");
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("adds no tab after a child of a row whose text ends in a space, also where the next one wrapped", async () => {
+		const screen = new Screen(20, 4);
+		try {
+			const row = box({ flexDirection: "row", flexWrap: "wrap" }, block("Low  "), block("Medium  "), block("High  "), block("Max"), block("On"));
+			assert.deepStrictEqual((await screen.show(row)).slice(0, 2), ["Low  Medium  High", "MaxOn"]);
+			assert.strictEqual(await screen.select([0, 0], [19, 1]), "Low  Medium  High  Max\tOn");
+		} finally {
+			screen.stop();
+		}
+	});
+
 	it("copies an empty table cell as an empty column, at the start, middle or end of its row", async () => {
 		const screen = new Screen(40, 10);
 		try {
@@ -585,6 +606,38 @@ describe("TuiDomScreen text selection", () => {
 				"Name\tNote\tValue\nfoo\t\t42\n\tbar\t\nbaz\tqux\t7",
 			);
 			assert.strictEqual(await screen.select([2, 3], [39, 5]), "foo\t\t42\n\tbar");
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("copies cells that start or end with a space, or follow one that does, as columns of their own", async () => {
+		const screen = new Screen(40, 12);
+		try {
+			const rows = [
+				["pad", " foo", "ok"],
+				["trail", "bar ", "ok"],
+				["last", "", "z "],
+				["", "bar", "7"],
+			];
+			await screen.show(table([5, 4, 2], rows, [1, 1, 1, 1]));
+			assert.strictEqual(await screen.select([0, 1], [39, 7]), "pad\t foo\tok\ntrail\tbar \tok\nlast\t\tz \n\tbar\t7");
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("adds a tab after a space between children of a row with a gap or an empty child between them", async () => {
+		const screen = new Screen(20, 3);
+		try {
+			await screen.show(
+				box(
+					{},
+					box({ flexDirection: "row", columnGap: 1 }, block("a "), block("b")),
+					box({ flexDirection: "row" }, block("a "), block(""), block("b")),
+				),
+			);
+			assert.strictEqual(await screen.select([0, 0], [39, 1]), "a \tb\na \t\tb");
 		} finally {
 			screen.stop();
 		}
@@ -1010,6 +1063,48 @@ describe("TuiDomScreen text selection", () => {
 			assert.strictEqual(screen.tui.host.hasActiveSelection(), false);
 			await screen.input(press([25, 0]), release([25, 0]), press([25, 0]), drag([8, 0]), release([8, 0]));
 			assert.strictEqual(screen.copied.at(-1), "rld");
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("selects nothing with a click whose listener changes the text under the pointer", async () => {
+		const screen = new Screen(20, 6);
+		try {
+			const title = block("Edit file.ts");
+			const row = box({}, title);
+			row.addEventListener("click", () => {
+				title.replaceChildren("Edit file.ts, opened");
+				row.replaceChildren(title, block("- old line"), block("+ new line"));
+			});
+			await screen.show(box({}, block("question"), row, block("answer")));
+			await screen.click([6, 1]);
+			assert.deepStrictEqual(await screen.tui.draw(), [
+				"question",
+				"Edit file.ts, opened",
+				"- old line",
+				"+ new line",
+				"answer",
+				"",
+			]);
+			assert.deepStrictEqual(screen.highlighted(), ["", "", "", "", "", ""]);
+			assert.deepStrictEqual(screen.copied, []);
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("selects nothing with a click under which text moved while the button was held", async () => {
+		const screen = new Screen(20, 6);
+		try {
+			const above = box({}, block("question"));
+			await screen.show(box({}, above, block("first answer"), block("second answer")));
+			await screen.input(press([2, 1]));
+			above.append(block("one"), block("two"));
+			await screen.tui.draw();
+			await screen.input(release([2, 1]));
+			assert.deepStrictEqual(screen.highlighted(), ["", "", "", "", "", ""]);
+			assert.deepStrictEqual(screen.copied, []);
 		} finally {
 			screen.stop();
 		}

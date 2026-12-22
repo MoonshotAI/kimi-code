@@ -1123,6 +1123,9 @@ watch([() => numberedDiffs.size, segments], async () => {
 .md :deep(.markdown-renderer > .node-slot:has(> .node-content > :is(h1, h2, h3, h4, h5, h6))) {
   padding-top: var(--markdown-heading-space-before);
 }
+.md:has(> .md-frontmatter) :deep(.markdown-renderer > .node-slot:first-child) {
+  padding-top: var(--space-3);
+}
 .md :deep(.node-slot:has(> .node-content > p) + .node-slot:has(> .node-content > p)) {
   padding-top: var(--markdown-paragraph-gap);
 }

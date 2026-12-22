@@ -10,6 +10,7 @@ import {
   type StandaloneMainView,
 } from '@moonshot-ai/app-core/lib';
 import { v4 as randomUUID } from 'uuid';
+import { shallowRef } from 'vue';
 import { createRouter, createWebHistory, parseQuery, type RouteLocationNormalized, type Router } from 'vue-router';
 import { useWorkspaceViews } from '../composables/useWorkspaceViews';
 import { isMobileDeviceFamily } from '../composables/useIsMobile';
@@ -49,6 +50,17 @@ function landedDraftState(): DraftHistoryState {
 
 export function routeLocation(): Pick<Location, 'pathname'> {
   return { pathname: stripRcDevicePrefix(window.location.pathname) };
+}
+
+interface StandaloneMainViewRoute {
+  open: (view: StandaloneMainView) => void;
+  close: () => void;
+}
+
+const standaloneMainViewRoute = shallowRef<StandaloneMainViewRoute | null>(null);
+
+export function getStandaloneMainViewRoute(): StandaloneMainViewRoute | null {
+  return standaloneMainViewRoute.value;
 }
 
 function onDraftPath(): boolean {
@@ -268,6 +280,8 @@ export function createSessionRoute(deps: SessionRouteDeps) {
     })();
     return binding;
   }
+
+  standaloneMainViewRoute.value = { open: openMainView, close: closeMainView };
 
   return {
     writeSessionUrl,

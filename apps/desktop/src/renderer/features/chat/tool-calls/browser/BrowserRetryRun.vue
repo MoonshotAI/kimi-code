@@ -9,21 +9,13 @@ import { useHistoryState } from '../../historyState';
 import HistoryRow from '../../HistoryRow.vue';
 import ThinkingBlock from '../../ThinkingBlock.vue';
 import ToolCall from '../../ToolCall.vue';
-import ToolDisclosure from '../ToolDisclosure.vue';
 import type { BrowserRetryItem } from '../browserRetries';
-import { BrowserToolContextKey } from '../browserToolContext';
-import { browserToolGlyph, browserToolPresentation, browserToolReceipt } from '../browserToolPresentation';
-import BrowserReceiptThumb from './BrowserReceiptThumb.vue';
+import BrowserToolDisclosure from './BrowserToolDisclosure.vue';
 
 const props = withDefaults(defineProps<{ item: BrowserRetryItem; mobile?: boolean }>(), { mobile: false });
 const emit = defineEmits<{ openMedia: [payload: OpenMediaRequest]; detach: [toolCallId: string] }>();
 const { t } = useI18n();
-const contexts = inject(BrowserToolContextKey, undefined);
 const historyState = inject(HistoryStateKey, undefined);
-const context = computed(() => contexts?.value.get(props.item.tool) ?? {});
-const presentation = computed(() => browserToolPresentation(props.item.tool, context.value, t));
-const glyph = computed(() => browserToolGlyph(props.item.tool));
-const receiptId = computed(() => browserToolReceipt(props.item.tool));
 const calls = computed(() => props.item.attempts.filter((attempt) => attempt.kind === 'tool').length);
 const open = useHistoryState(`tool:${props.item.tool.id}:retries-open`, false);
 
@@ -43,19 +35,15 @@ function attemptState(attempt: ActivityItem): Map<string, unknown> | undefined {
 </script>
 
 <template>
-  <ToolDisclosure class="browser-retry" status="ok" :open="open" expandable @toggle="open = !open">
-    <template #leading><Icon :name="glyph.icon" size="sm" /></template>
-    <span :class="glyph.quiet ? 'tl-chip' : 'tl-name'">{{ presentation.label }}</span>
-    <span v-if="presentation.detail" :class="glyph.quiet ? 'tl-faint' : 'tl-dim'">{{ presentation.detail }}</span>
+  <BrowserToolDisclosure
+    class="browser-retry"
+    :tool="item.tool"
+    status="ok"
+    :open="open"
+    @toggle="open = !open"
+    @open-media="emit('openMedia', $event)"
+  >
     <template #trailing>
-      <BrowserReceiptThumb
-        v-if="receiptId && context.sessionId"
-        variant="row"
-        :session-id="context.sessionId"
-        :receipt-id="receiptId"
-        :label="t('tools.browser.detail.receiptOpen')"
-        @open-media="emit('openMedia', $event)"
-      />
       <span class="tl-pill brr-chip">
         <Icon name="refresh" size="sm" aria-hidden="true" />{{ t('tools.browser.retry.chip', { count: item.retries }) }}
       </span>
@@ -83,7 +71,7 @@ function attemptState(attempt: ActivityItem): Map<string, unknown> | undefined {
         </template>
       </div>
     </template>
-  </ToolDisclosure>
+  </BrowserToolDisclosure>
 </template>
 
 <style scoped>

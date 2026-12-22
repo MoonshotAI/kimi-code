@@ -123,6 +123,16 @@ describe('DaemonKimiWebApi plugins', () => {
     timeout.mockRestore();
   });
 
+  it('installPlugin forwards overwrite for marketplace installs when requested', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(envelope(wirePlugin));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await makeApi().installPlugin({ marketplaceId: 'demo' }, { overwrite: true });
+
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(JSON.parse(init.body as string)).toEqual({ marketplace_id: 'demo', overwrite: true });
+  });
+
   it('getPluginInfo GETs the installed plugin details', async () => {
     const wireCapabilities = {
       skills: [{ name: 'kimi-cu', description: 'GUI automation' }],

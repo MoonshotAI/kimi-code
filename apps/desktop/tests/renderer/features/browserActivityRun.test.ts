@@ -147,6 +147,29 @@ describe('browser activity runs', () => {
     expect(tools.staleB.status).toBe('error');
   });
 
+  it('puts the receipt thumbnail ahead of the timing or retry chip and opens it from plain and retried rows', async () => {
+    const { tools, list } = research();
+    const timed: ToolCall = { ...tools.openA, timing: '1.2s' };
+    const calls = list.map((tool) => (tool === tools.openA ? timed : tool));
+    const openMedia = vi.fn();
+    const reader = vi.fn(async (_session: string, id: string) => ({ id, mimeType: 'image/jpeg' as const, data: id, width: 480, height: 300, point: { x: 0.5, y: 0.5 } }));
+    const root = mount(() => h(ActivityRun, { items: itemsOf(calls), onOpenMedia: openMedia }), [{ ...turnOf(calls), sessionId: 'session-receipts' }], (target) => {
+      target.provide(BrowserReceiptReaderKey, reader);
+    });
+    await settle();
+    const tailClasses = (row: Element) => [...row.querySelector(':scope > .tl-head .tl-tail')!.children].map((child) => child.className);
+    const row = [...root.querySelectorAll('.ar-body-inner > .tool-line')].find((line) => line.querySelector('.tl-tail .tl-chip')?.textContent === '1.2s')!;
+    expect(tailClasses(row)).toEqual(['ui-tip', 'tl-chip']);
+    row.querySelector<HTMLButtonElement>('.tl-tail button.brt')!.click();
+    const retry = root.querySelector('.browser-retry')!;
+    expect(tailClasses(retry)).toEqual(['ui-tip', 'tl-pill brr-chip']);
+    retry.querySelector<HTMLButtonElement>(':scope > .tl-head button.brt')!.click();
+    expect(openMedia.mock.calls.map(([payload]) => payload.media.url)).toEqual([
+      'data:image/jpeg;base64,r-00000000000a',
+      'data:image/jpeg;base64,r-00000000000b',
+    ]);
+  });
+
   it('keeps unrecovered failures visible in the rows and the title', async () => {
     const failed = call('tab.navigate', { tabId: 'tab-1', url: POST_A }, { ok: false, error: { code: 'NAVIGATION_FAILED', message: 'x' } }, 'error');
     const opened = call('tab.navigate', { tabId: 'tab-1', url: SEARCH }, ok({ tab: tab(SEARCH, 'jeju - 搜索') }));
