@@ -94,7 +94,7 @@ function placeOf(result, label) {
   return `${node === undefined ? `${platform} ` : `${platform}（${node}）`}· ${label}${shard}`;
 }
 
-function shortened(text) {
+export function shortened(text) {
   const line = text.replaceAll(/\s+/g, ' ').trim();
   return line.length > LONGEST_NOTE ? `${line.slice(0, LONGEST_NOTE)}…` : line;
 }
@@ -181,15 +181,15 @@ function lark(text) {
   return { tag: 'div', text: { tag: 'lark_md', content: text } };
 }
 
-function heading(text) {
+export function heading(text) {
   return lark(`**${text}**`);
 }
 
-function plain(lines) {
+export function plain(lines) {
   return { tag: 'div', text: { tag: 'plain_text', content: lines.join('\n') } };
 }
 
-function button(text, url, type = 'default') {
+export function button(text, url, type = 'default') {
   return { tag: 'button', type, text: { tag: 'plain_text', content: text }, url };
 }
 
@@ -217,7 +217,7 @@ function candidateLines(run, { jobs, base, status, total, commits }, listed) {
   return lines.length === 0 ? [since] : [since, plain(lines)];
 }
 
-function candidateSection(run, candidates, inPart) {
+export function candidateSection(run, candidates, inPart) {
   const title = heading('上次通过以来的提交');
   if (candidates.error !== undefined) return [title, plain([`没能读到候选提交：${shortened(candidates.error)}`])];
   const groups = candidates.groups.map(group => ({ ...group, jobs: group.jobs.filter(inPart) })).filter(group => group.jobs.length > 0);
@@ -230,7 +230,7 @@ export function triageUser(value) {
   return value;
 }
 
-function triageRequest(user, url) {
+export function triageRequest(user, url) {
   return {
     tag: 'div',
     text: {

@@ -1,0 +1,68 @@
+name: E2E main status
+
+# Tells the team's Feishu group when E2E on main stays red, and when it is
+# green again. The nightly card reports once a day; without this, a push that
+# breaks main could stay red for hours before anyone heard of it.
+# It runs after each E2E run a push to main started, in a workflow of its own,
+# so a message that cannot be sent never turns that E2E run red.
+# A surface (TUI, ACP, Web, ...) counts as red once it failed, timed out or was
+# cancelled in two push runs in a row, and as recovered after two green ones.
+# GitHub reports a job that ran out of time as cancelled. One red run alone
+# sends nothing.
+# The e2e-main-status artifact of the last successful run here remembers what
+# was already announced, so each red spell is announced once. When sending
+# fails, no state is kept and the next push run tries again.
+# Runs wait for each other. GitHub keeps only the newest waiting run, which is
+# enough: each one reads the last twelve push runs, not just its own.
+# A manual run only prints the cards it would send.
+on:
+  workflow_run:
+    workflows: [E2E]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: e2e-main-status-${{ github.event.workflow_run.event || github.event_name }}
+  cancel-in-progress: false
+
+jobs:
+  status:
+    name: Tell Feishu when main turns red or green
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.event == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+      - name: Print the cards this would send
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/e2e-main-status.mjs --dry-run
+      - name: Send a card when a surface turned red or recovered
+        if: github.event_name == 'workflow_run'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          FEISHU_E2E_WEBHOOK: ${{ secrets.FEISHU_E2E_WEBHOOK }}
+          FEISHU_E2E_SECRET: ${{ secrets.FEISHU_E2E_SECRET }}
+          FEISHU_E2E_TRIAGE_USER: ${{ secrets.FEISHU_E2E_TRIAGE_USER }}
+        run: node scripts/e2e-main-status.mjs --run-id "$RUN_ID" --state-out "$RUNNER_TEMP/e2e-main-status/state.json"
+      - name: Remember what was announced
+        if: github.event_name == 'workflow_run'
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-main-status
+          path: ${{ runner.temp }}/e2e-main-status/state.json
+          if-no-files-found: error
+          retention-days: 90

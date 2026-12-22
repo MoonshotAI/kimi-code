@@ -8,6 +8,8 @@ name: E2E
 # loads: scripts/checks/e2e-boundary.mjs lets it import only testkit's model
 # and fixtures, and packages/testkit/test/boundaries.test.ts keeps every other
 # testkit module off the preset. A renamed file counts under its old path too.
+# When a surface stays red on main across pushes, e2e-main-status.yml tells the
+# Feishu group; a red push run uploads its failed cases for that card.
 # The Windows jobs run on those pull requests, on manual runs and every night,
 # not on pushes to main, so each merge does not take another ten runners.
 # The macOS jobs run every night, on manual runs with the macos input and on
@@ -376,7 +378,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
       - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'schedule' || inputs.notify) }}
+        if: ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'schedule' || inputs.notify || (github.event_name == 'push' && failure())) }}
         continue-on-error: ${{ github.event_name == 'pull_request' }}
         with:
           name: e2e-results-${{ matrix.artifact }}
@@ -452,7 +454,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
       - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'schedule' || inputs.notify) }}
+        if: ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'schedule' || inputs.notify || (github.event_name == 'push' && failure())) }}
         continue-on-error: ${{ github.event_name == 'pull_request' }}
         with:
           name: e2e-results-acp
@@ -542,7 +544,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
       - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'schedule' || inputs.notify) }}
+        if: ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'schedule' || inputs.notify || (github.event_name == 'push' && failure())) }}
         continue-on-error: ${{ github.event_name == 'pull_request' }}
         with:
           name: e2e-results-desktop-${{ matrix.shard }}
@@ -621,7 +623,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
       - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'schedule' || inputs.notify) }}
+        if: ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'schedule' || inputs.notify || (github.event_name == 'push' && failure())) }}
         continue-on-error: ${{ github.event_name == 'pull_request' }}
         with:
           name: e2e-results-web-${{ matrix.shard }}
