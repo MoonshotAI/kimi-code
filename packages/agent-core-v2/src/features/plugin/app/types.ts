@@ -105,6 +105,7 @@ export interface PluginMcpServerEntry {
   readonly config: McpServerConfig;
   readonly pluginId: string;
   readonly serverName: string;
+  readonly description?: string;
   readonly managed?: boolean;
 }
 
