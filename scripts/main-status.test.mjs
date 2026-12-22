@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
+import { SELF_TESTS_LEFT_OUT } from './main-history.mjs';
 import { errorsIn, failedCases, failedJobs, report, surfacesOf, WATCHED } from './main-status.mjs';
 
 const REPOSITORY = 'https://github.com/example/repo';
@@ -191,6 +192,30 @@ await test('announces another surface that breaks during a red spell, and the re
   const { visit: visitBoth, posted: both } = world();
   await visitBoth([...runs.slice(0, 2), push(3, { 'TUI (optional)': 'failure', 'Web (optional, 1/4)': 'failure' }), push(4, { 'TUI (optional)': 'failure', 'Web (optional, 1/4)': 'failure' })]);
   assert.equal(textOf(both[0]).match(/\*\*上次通过以来的提交\*\*/g).length, 1);
+});
+
+function scenariosOnly(run) {
+  return { ...run, attempts: run.attempts.map(jobs => [...jobs, { name: 'Decide whether E2E runs', conclusion: 'skipped', steps: [{ name: SELF_TESTS_LEFT_OUT, conclusion: 'success' }] }]) };
+}
+
+await test('does not take a push that ran no self-tests as proof that a surface broken by a push that ran them works again', async () => {
+  const { visit, titles } = world();
+  const [first, second, third, fourth, fifth, sixth] = acp('failure', 'failure', 'success', 'success', 'success', 'success');
+  await visit([first, second]);
+  await visit([first, second, scenariosOnly(third), scenariosOnly(fourth)]);
+  assert.deepEqual(titles(), ['主线 E2E 没通过 · ACP']);
+  await visit([first, second, scenariosOnly(third), scenariosOnly(fourth), fifth, scenariosOnly(sixth)]);
+  assert.deepEqual(titles(), ['主线 E2E 没通过 · ACP', '主线 E2E 恢复了 · ACP']);
+});
+
+await test('announces and clears a surface whose scenarios break in pushes that ran no self-tests', async () => {
+  const { visit, reruns, titles } = world();
+  const runs = acp('success', 'failure', 'failure', 'success', 'success').map((run, index) => (index === 0 ? run : scenariosOnly(run)));
+  await visit(runs.slice(0, 2));
+  assert.deepEqual([reruns, titles()], [[2], []]);
+  await visit(runs.slice(0, 3));
+  await visit(runs);
+  assert.deepEqual(titles(), ['主线 E2E 没通过 · ACP', '主线 E2E 恢复了 · ACP']);
 });
 
 await test('forgets a surface that no longer runs in builds that worked, so it does not hold back the recovery of the others', async () => {

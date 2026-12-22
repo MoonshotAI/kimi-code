@@ -8,6 +8,9 @@ import { runInNewContext } from 'node:vm';
 
 import { parse } from 'yaml';
 
+import { SELF_TESTS_LEFT_OUT } from '../main-history.mjs';
+import { reportPlan } from './plan.mjs';
+
 const workflow = parse(readFileSync(new URL('../../.github/workflows/e2e.yml', import.meta.url), 'utf8'));
 const { jobs } = workflow;
 
@@ -83,6 +86,71 @@ await test('the actual gate distinguishes zero execution, suite selection and la
     assert.equal(values.macos, String(macos));
     assert.match(readFileSync(summary, 'utf8'), message);
   }
+});
+
+function pushGate(t, compare) {
+  const dir = temp(t);
+  const output = join(dir, 'output');
+  const summary = join(dir, 'summary');
+  writeFileSync(summary, '');
+  const answer = join(dir, 'compare.json');
+  if (compare !== undefined) writeFileSync(answer, JSON.stringify(compare));
+  const gate = jobs.gate.steps.find(step => step.id === 'decide');
+  execFileSync('bash', ['-c', 'gh() { [[ "$2" == repos/example/repo/compare/before...after ]] && jq -r "$4" "$ANSWER"; }\n' + gate.run], {
+    stdio: ['ignore', 'ignore', 'ignore'],
+    env: {
+      PATH: process.env.PATH, REPO: 'example/repo', EVENT: 'push', PR: '', BEFORE: 'before', SHA: 'after', ANSWER: answer,
+      GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary, NOTIFY_RUN_ID: '', MACOS_INPUT: '',
+      HAS_LABEL: 'false', HAS_MACOS_LABEL: 'false', HAS_RECORDINGS_LABEL: 'false',
+    },
+  });
+  return { ...Object.fromEntries(readFileSync(output, 'utf8').trim().split('\n').map(line => line.split('='))), summary: readFileSync(summary, 'utf8') };
+}
+
+await test('a push to main runs the self-tests only when it changes the suite, or when its changes cannot be read in full', t => {
+  const changed = (...files) => ({ status: 'ahead', files: files.map(file => (typeof file === 'string' ? { filename: file } : file)) });
+  const product = 'packages/agent-core-v2/src/index.ts';
+  const many = Array.from({ length: 299 }, (_, index) => `apps/kimi-code/src/file-${index}.ts`);
+  for (const [name, compare, selfTests] of [
+    ['product only', changed(product), 'false'],
+    ['just under the limit', changed(...many), 'false'],
+    ['testkit parts the suite never loads', changed('packages/testkit/test/a.test.ts', 'packages/testkit/README.md'), 'false'],
+    ['a driver', changed(product, 'tests/e2e/surfaces/tui.ts'), 'true'],
+    ['a deleted self-test', changed({ filename: 'tests/e2e/self-test/send.spec.ts', status: 'removed' }), 'true'],
+    ['a file moved out of the suite', changed({ filename: 'packages/shared/terminal.ts', previous_filename: 'tests/e2e/surfaces/terminal-lag.ts', status: 'renamed' }), 'true'],
+    ['testkit', changed('packages/testkit/src/model/fake-model.ts'), 'true'],
+    ['the workflow', changed('.github/workflows/e2e.yml'), 'true'],
+    ['a suite file listed before many others', changed('.github/workflows/e2e.yml', ...many.slice(1)), 'true'],
+    ['a list GitHub may have cut', changed(...many, product), 'true'],
+    ['no files', changed(), 'true'],
+    ['a force push', { ...changed(product), status: 'diverged' }, 'true'],
+    ['no answer', undefined, 'true'],
+  ]) {
+    const decision = pushGate(t, compare);
+    assert.equal(decision.run, 'true', name);
+    assert.equal(decision.self_tests, selfTests, name);
+    assert.equal(/全部执行/.test(decision.summary), selfTests === 'true', name);
+  }
+});
+
+await test('a push without self-tests keeps every surface, takes fewer shards and leaves the mark other scripts look for', () => {
+  const marker = jobs.gate.steps.find(step => step.name === SELF_TESTS_LEFT_OUT);
+  assert.equal(marker.if, "steps.decide.outputs.self_tests == 'false'");
+  assert.equal(jobs.gate.outputs.self_tests, '${{ steps.decide.outputs.self_tests }}');
+  const flag = "${{ needs.gate.outputs.self_tests == 'false' && '1' || '' }}";
+  const flagged = Object.entries(jobs).filter(([, { steps }]) => steps?.some(step => step.env?.E2E_SCENARIOS_ONLY !== undefined));
+  assert.deepEqual(flagged.map(([name]) => name), ['build', 'tui', 'acp', 'desktop', 'web']);
+  for (const [name, { needs, steps }] of flagged) {
+    assert.ok([needs].flat().includes('gate'), name);
+    assert.ok(steps.every(step => (step.env?.E2E_SCENARIOS_ONLY ?? flag) === flag), name);
+  }
+  const linux = options => reportPlan(options).filter(report => report.platform === 'linux');
+  const projects = plan => new Set(plan.flatMap(report => report.projects));
+  assert.deepEqual(projects(linux({ selfTests: false })), projects(linux()));
+  const names = (plan, surface) => plan.flatMap(({ push }) => (push.name.startsWith(surface) ? [push.name] : []));
+  assert.deepEqual(names(linux({ selfTests: false }), 'Desktop'), ['Desktop (optional, 1/2)', 'Desktop (optional, 2/2)']);
+  assert.deepEqual(names(linux(), 'Web').at(-1), 'Web (optional, 4/4)');
+  for (const name of ['desktop', 'web']) assert.match(jobs[name].steps.find(step => step.id === 'suite').run, /--shard=\$\{\{ matrix\.shard \}\}\/\$\{\{ strategy\.job-total \}\}$/);
 });
 
 await test('only selected PRs aggregate regular results, and PR reporting cannot block the original jobs', () => {
