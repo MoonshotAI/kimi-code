@@ -160,21 +160,102 @@ export function paintBackdrop(buffer: CellBuffer): void {
 	const { colors } = buffer;
 	const { background } = colors.terminal;
 	if (background === undefined) return;
-	const foreground =
-		colors.terminal.foreground ??
-		(0.299 * background.r + 0.587 * background.g + 0.114 * background.b > 127.5 ? DARK_TEXT : LIGHT_TEXT);
-	const { fg, bg, attrs, links } = buffer;
+	const foreground = defaultForeground(colors, background);
+	const { fg, bg, links } = buffer;
 	for (let cell = 0; cell < fg.length; cell++) {
 		const under = colors.rgb(bg[cell]!, background)!;
-		let shown = colors.rgb(fg[cell]!, foreground)!;
-		if ((attrs[cell]! & CellAttr.Dim) !== 0) {
-			shown = colors.rgb(mixRgb(shown, under, FAINT_SHOWS), undefined)!;
-			attrs[cell]! &= ~CellAttr.Dim;
-		}
-		fg[cell] = mixRgb(shown, background, BACKDROP_SHOWS);
+		fg[cell] = mixRgb(shownForeground(buffer, cell, foreground, under), background, BACKDROP_SHOWS);
 		if (colorMode(bg[cell]!) !== ColorMode.Default) bg[cell] = mixRgb(under, background, BACKDROP_SHOWS);
 		links[cell] = "";
 	}
+}
+
+/** The cells of a rectangle of a buffer: from column `x` and row `y`, `width` columns by `height` rows. */
+export interface CellArea {
+	readonly x: number;
+	readonly y: number;
+	readonly width: number;
+	readonly height: number;
+}
+
+/** The cells of an area of a buffer as they were before more was painted over them. */
+export interface CoveredCells {
+	readonly area: CellArea;
+	/** The area's cells, `area.width` by `area.height`. */
+	readonly before: CellBuffer;
+}
+
+/** Keeps the area's cells as they are, for fadeOver() once more is painted over them. */
+export function coveredCells(buffer: CellBuffer, area: CellArea): CoveredCells {
+	const x = Math.max(0, area.x);
+	const y = Math.max(0, area.y);
+	const width = Math.max(0, Math.min(buffer.width, area.x + area.width) - x);
+	const height = Math.max(0, Math.min(buffer.height, area.y + area.height) - y);
+	const before = new CellBuffer(width, height);
+	for (let row = 0; row < height; row++) {
+		const start = (y + row) * buffer.width + x;
+		const to = row * width;
+		before.fg.set(buffer.fg.subarray(start, start + width), to);
+		before.bg.set(buffer.bg.subarray(start, start + width), to);
+		before.attrs.set(buffer.attrs.subarray(start, start + width), to);
+		for (let column = 0; column < width; column++) {
+			before.chars[to + column] = buffer.chars[start + column]!;
+			before.links[to + column] = buffer.links[start + column]!;
+		}
+	}
+	return { area: { x, y, width, height }, before };
+}
+
+/**
+ * Lets `shows` of what was painted over the cells show, as CSS opacity does: each foreground mixes with the background
+ * that was under it, and so does a background painted over it. Cells that nothing changed stay as they were. Faint
+ * text first gets the color it shows. Until the terminal reported its background, makes the cells faint instead.
+ */
+export function fadeOver(buffer: CellBuffer, { area, before }: CoveredCells, shows: number): void {
+	const { colors, chars, fg, bg, attrs, links } = buffer;
+	const { background } = colors.terminal;
+	const foreground = background && defaultForeground(colors, background);
+	for (let row = 0; row < area.height; row++) {
+		for (let column = 0; column < area.width; column++) {
+			const cell = (area.y + row) * buffer.width + area.x + column;
+			const kept = row * area.width + column;
+			const covered = before.bg[kept]!;
+			if (
+				chars[cell] === before.chars[kept] &&
+				fg[cell] === before.fg[kept] &&
+				bg[cell] === covered &&
+				attrs[cell] === before.attrs[kept] &&
+				links[cell] === before.links[kept]
+			) {
+				continue;
+			}
+			if (!background || !foreground) {
+				attrs[cell]! |= CellAttr.Dim;
+				continue;
+			}
+			const behind = colors.rgb(covered, background)!;
+			const own = colors.rgb(bg[cell]!, background)!;
+			fg[cell] = mixRgb(shownForeground(buffer, cell, foreground, own), behind, shows);
+			if (bg[cell] !== covered) bg[cell] = mixRgb(own, behind, shows);
+		}
+	}
+}
+
+/** The color a default foreground shows in: the terminal's, or black or white text for its background. */
+function defaultForeground(colors: CellColors, background: RgbColor): RgbColor {
+	return (
+		colors.terminal.foreground ??
+		(0.299 * background.r + 0.587 * background.g + 0.114 * background.b > 127.5 ? DARK_TEXT : LIGHT_TEXT)
+	);
+}
+
+/** The color the cell's text shows in over `background`; faint text gets that color and loses the attribute. */
+function shownForeground(buffer: CellBuffer, cell: number, foreground: RgbColor, background: RgbColor): RgbColor {
+	const { colors, fg, attrs } = buffer;
+	const shown = colors.rgb(fg[cell]!, foreground)!;
+	if ((attrs[cell]! & CellAttr.Dim) === 0) return shown;
+	attrs[cell]! &= ~CellAttr.Dim;
+	return colors.rgb(mixRgb(shown, background, FAINT_SHOWS), undefined)!;
 }
 
 export const CellAttr = {

@@ -179,8 +179,13 @@ const ROUTES = {
   getUserInfo: 'local',
   listManagedWorkspaces: 'local',
   switchManagedWorkspace: 'local',
+  listQuotaResetCards: 'local',
+  getQuotaResetCardEligibility: 'local',
+  useQuotaResetCard: 'local',
   getOAuthRegion: 'local',
   getClientConfig: 'local',
+  getResourceConfigItem: 'local',
+  markResourceConfigItemShown: 'local',
   getUiPreferences: 'local',
   getUrlMetadata: 'local',
   patchUiPreferences: 'local',
@@ -533,6 +538,7 @@ export class HostRouter implements HostRoutingControls {
     return {
       ...handlers,
       onEvent: (event, meta) => {
+        if (event.type === 'hostsChanged') return;
         handlers.onEvent(this.rewriteEvent(hostId, event), { ...meta, hostId });
       },
       onError: () => {},

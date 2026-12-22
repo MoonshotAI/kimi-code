@@ -150,7 +150,7 @@ function expandFromBar(): void {
   if (minimized.value) minimized.value = false;
 }
 
-const titleKinds = ['shell', 'diff', 'file', 'fileop', 'url', 'search', 'invocation', 'todo', 'plan_review', 'browser', 'generic'];
+const titleKinds = ['shell', 'diff', 'file', 'fileop', 'url', 'search', 'invocation', 'goal', 'todo', 'plan_review', 'browser', 'generic'];
 
 function safeKind(): string {
   return titleKinds.includes(props.block.kind) ? props.block.kind : 'generic';
@@ -185,6 +185,8 @@ const peek = computed<string>(() => {
       return b.query;
     case 'invocation':
       return b.name;
+    case 'goal':
+      return b.objective;
     case 'browser':
       return browserApproval.value?.label ?? '';
     case 'generic':
@@ -453,9 +455,14 @@ onUpdated(updateScrollSeams);
         </div>
 
         <div v-else-if="block.kind === 'invocation'" class="body-chip">
-          <span class="chip-label">{{ block.kind2 }}</span>
+          <span class="chip-label">{{ t(`approval.invocationTarget.${block.target}`) }}</span>
           <span class="chip-value">{{ block.name }}</span>
           <span v-if="block.description" class="chip-detail">{{ block.description }}</span>
+        </div>
+
+        <div v-else-if="block.kind === 'goal'" class="body-goal">
+          <div>{{ block.objective }}</div>
+          <div v-if="block.completionCriterion" class="chip-detail">{{ t('approval.goalDoneWhen', { value: block.completionCriterion }) }}</div>
         </div>
 
         <ul v-else-if="block.kind === 'todo'" class="body-todo">
@@ -693,7 +700,7 @@ onUpdated(updateScrollSeams);
 
 .body-chip {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   gap: var(--space-2);
   flex-wrap: wrap;
   font: var(--text-base)/var(--leading-normal) var(--font-ui);
@@ -713,7 +720,23 @@ onUpdated(updateScrollSeams);
   color: var(--color-text);
   word-break: break-all;
 }
-.chip-detail { font: var(--text-xs) var(--font-ui); color: var(--color-text-muted); }
+.chip-detail {
+  font: var(--text-xs) var(--font-ui);
+  color: var(--color-text-muted);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.body-goal {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  font: var(--text-base)/var(--leading-normal) var(--font-ui);
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  overflow-y: auto;
+}
 
 .body-todo {
   margin: 0;
@@ -742,7 +765,6 @@ onUpdated(updateScrollSeams);
 
 .browser-approval { display: flex; flex-direction: column; gap: var(--space-2); }
 .browser-approval-action { display: flex; align-items: center; gap: var(--space-2); }
-.browser-approval .chip-detail { overflow-wrap: anywhere; white-space: pre-wrap; }
 .browser-approval > .ui-button { align-self: flex-start; }
 .body-generic {
   font: var(--text-base)/var(--leading-normal) var(--font-ui);

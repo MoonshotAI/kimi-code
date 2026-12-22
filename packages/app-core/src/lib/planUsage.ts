@@ -100,3 +100,28 @@ export function moneyParts(cents: number, currency: string): { symbol: string; n
       return { symbol: '', number: `${formatted} ${currency}` };
   }
 }
+
+export function extractQuotaResetPercent(cardName: string): string | null {
+  const match = /(\d+(?:\.\d+)?%)/.exec(cardName);
+  return match?.[1] ?? null;
+}
+
+export function formatQuotaResetCardRowTitle(cardName: string, t: UsageTranslator): string {
+  const trimmed = cardName.trim();
+  return trimmed.length > 0 ? trimmed : t('settings.quotaReset.defaultCardName');
+}
+
+export function formatQuotaResetTimestamp(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  const pad = (value: number): string => String(value).padStart(2, '0');
+  return `${date.getFullYear()}/${pad(date.getMonth() + 1)}/${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+export function quotaResetApiLanguage(locale: string): string {
+  return locale.trim().toLowerCase().startsWith('zh') ? 'zh-CN' : 'en-US';
+}
+
+export function isQuotaResetBusinessErrorCode(code: string | undefined): boolean {
+  return code !== undefined && code.startsWith('REASON_QUOTA_RESET_');
+}

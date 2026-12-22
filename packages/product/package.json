@@ -26,6 +26,14 @@
       "types": "./src/provider-models/common/index.ts",
       "default": "./src/provider-models/common/index.ts"
     },
+    "./resource-configs": {
+      "types": "./src/resource-configs/common/index.ts",
+      "default": "./src/resource-configs/common/index.ts"
+    },
+    "./resource-configs/node": {
+      "types": "./src/resource-configs/node/index.ts",
+      "default": "./src/resource-configs/node/index.ts"
+    },
     "./session-rating": {
       "types": "./src/session-rating/common/index.ts",
       "default": "./src/session-rating/common/index.ts"

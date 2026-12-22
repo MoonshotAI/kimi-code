@@ -66,7 +66,14 @@ import {
   writePersistedPrPreviewState,
 } from '../../../src/main/release/pr-preview-state';
 import { bootActivePrPreview, logPrPreviewBootOutcome } from '../../../src/main/release/pr-preview-boot';
-import { exitPrPreview, getPrPreviewState, startPrPreview } from '../../../src/main/release/pr-preview';
+import {
+  checkPrPreviewUpdate,
+  exitPrPreview,
+  getPrPreviewState,
+  startPrPreview,
+  startPrPreviewUpdateMonitor,
+  stopPrPreviewUpdateMonitor,
+} from '../../../src/main/release/pr-preview';
 
 const SHA_A = '90c8b741228f670ec739a902b9c2f4d7c094391c';
 const SHA_B = 'abcdef0123456789abcdef0123456789abcdef01';
@@ -227,6 +234,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  stopPrPreviewUpdateMonitor();
   setPrPreviewRuntimeContext(undefined);
   if (tempRoot !== '') rmSync(tempRoot, { recursive: true, force: true });
 });
@@ -690,5 +698,158 @@ describe('startPrPreview, exitPrPreview, and cache GC', () => {
     expect(pruneCachedBundlesSync(tempRoot, new Set([SHA_A]), 1).removedCount).toBe(1);
     expect(await exitPrPreview({ ...baseDeps(), triggerRelaunch: relaunchSpy })).toEqual({ status: 'relaunching' });
     expect(readPersistedPrPreviewState(tempRoot).active).toBeNull();
+  });
+
+  it('falls back to the previous published or cached PR preview bundle when the latest commit is not built yet', async () => {
+    const olderPublishedTgz = buildValidBundleTarball({ pr: 5970, commitSha: SHA_A });
+    const relaunchSpy = vi.fn();
+
+    const fallbackToPublished = await startPrPreview('5970', {
+      ...baseDeps(),
+      triggerRelaunch: relaunchSpy,
+      fetchImpl: async (input) => {
+        const url = requestUrl(input);
+        if (url.includes('api.github.com')) {
+          return new Response(
+            JSON.stringify({
+              number: 5970,
+              head: { sha: SHA_B, ref: 'feat/pr-preview', repo: { full_name: 'MoonshotAI/kimi-code' } },
+            }),
+            { status: 200 },
+          );
+        }
+        if (url.endsWith(`@${SHA_B}`)) {
+          return new Response('not ready', { status: 404 });
+        }
+        if (url.endsWith('@5970')) {
+          return new Response(new Uint8Array(olderPublishedTgz), { status: 200 });
+        }
+        return new Response('unexpected', { status: 500 });
+      },
+    });
+
+    expect(fallbackToPublished).toMatchObject({
+      status: 'relaunching',
+      info: { pr: 5970, commitSha: SHA_A, shortSha: SHA_A.slice(0, 7) },
+    });
+    expect(relaunchSpy).toHaveBeenCalledOnce();
+    expect(getPrPreviewState(baseDeps()).update).toEqual({
+      latestCommitSha: SHA_B,
+      latestShortSha: SHA_B.slice(0, 7),
+      phase: 'pending',
+    });
+
+    expect(
+      bootActivePrPreview({
+        ...baseDeps(),
+        argv: ['electron'],
+        env: {},
+        installHooks: () => undefined,
+        loadBundleMain: () => undefined,
+      }),
+    ).toBe(true);
+    expect(getPrPreviewState(baseDeps()).update).toEqual({
+      latestCommitSha: SHA_B,
+      latestShortSha: SHA_B.slice(0, 7),
+      phase: 'pending',
+    });
+    setPrPreviewRuntimeContext(undefined);
+
+    const reusedCachedWhenCursor = await startPrPreview('5970', {
+      ...baseDeps(),
+      triggerRelaunch: relaunchSpy,
+      fetchImpl: async (input, init) => {
+        const url = requestUrl(input);
+        if (url.includes('api.github.com')) {
+          return new Response(
+            JSON.stringify({
+              number: 5970,
+              head: { sha: SHA_C, ref: 'feat/pr-preview', repo: { full_name: 'MoonshotAI/kimi-code' } },
+            }),
+            { status: 200 },
+          );
+        }
+        if (url.endsWith(`@${SHA_C}`)) return new Response('not ready', { status: 404 });
+        if (url.endsWith('@5970') && init?.method === 'HEAD') {
+          return new Response(null, { status: 200, headers: { 'x-commit-key': `MoonshotAI:kimi-code:${SHA_A}` } });
+        }
+        throw new Error(`unexpected tarball download: ${url}`);
+      },
+    });
+    expect(reusedCachedWhenCursor).toMatchObject({ status: 'relaunching', info: { pr: 5970, commitSha: SHA_A } });
+    expect(getPrPreviewState(baseDeps()).update).toMatchObject({ latestCommitSha: SHA_C, phase: 'pending' });
+
+    const brandNewPrRes = await startPrPreview('6001', {
+      ...baseDeps(),
+      triggerRelaunch: relaunchSpy,
+      fetchImpl: async (input) =>
+        requestUrl(input).includes('api.github.com')
+          ? new Response(JSON.stringify({ number: 6001, head: { sha: SHA_D, ref: 'feat/new-pr', repo: { full_name: 'MoonshotAI/kimi-code' } } }), { status: 200 })
+          : new Response('not ready', { status: 404 }),
+    });
+    expect(brandNewPrRes).toMatchObject({ status: 'error', code: 'artifact-not-ready', detail: SHA_D.slice(0, 7) });
+  });
+
+  it('tracks active PR updates from up-to-date -> pending (not latest) -> ready (update available)', async () => {
+    vi.useFakeTimers();
+    try {
+      writeBundleOnDisk(tempRoot, { pr: 5970, commitSha: SHA_A });
+      seedActiveState(tempRoot);
+
+      let githubHeadSha = SHA_A;
+      let githubEtag = '"etag-1"';
+      let newBundlePublished = false;
+      const emittedStates: string[] = [];
+
+      const fetchImpl: typeof fetch = async (input, init) => {
+        const url = requestUrl(input);
+        if (url.includes('api.github.com')) {
+          if (new Headers(init?.headers).get('if-none-match') === githubEtag) {
+            return new Response(null, { status: 304, headers: { etag: githubEtag } });
+          }
+          return new Response(
+            JSON.stringify({ number: 5970, head: { sha: githubHeadSha, ref: 'feat/pr-preview', repo: { full_name: 'MoonshotAI/kimi-code' } } }),
+            { status: 200, headers: { etag: githubEtag } },
+          );
+        }
+        if (url.endsWith(`@${SHA_B}`) && init?.method === 'HEAD') {
+          return new Response(null, { status: newBundlePublished ? 200 : 404 });
+        }
+        return new Response('not found', { status: 404 });
+      };
+
+      const monitorDeps = {
+        ...baseDeps(),
+        fetchImpl,
+        initialDelayMs: 100,
+        pendingIntervalMs: 200,
+        idleIntervalMs: 1000,
+        onStateChanged: (s: { update?: { phase: string } | null }) => emittedStates.push(s.update?.phase ?? 'none'),
+      };
+
+      const stop = startPrPreviewUpdateMonitor(monitorDeps);
+      await vi.advanceTimersByTimeAsync(100);
+      expect(getPrPreviewState(baseDeps()).update).toBeNull();
+      expect(emittedStates).toEqual([]);
+
+      githubHeadSha = SHA_B;
+      githubEtag = '"etag-2"';
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(getPrPreviewState(baseDeps()).update).toMatchObject({ latestCommitSha: SHA_B, phase: 'pending' });
+      expect(emittedStates).toEqual(['pending']);
+
+      newBundlePublished = true;
+      await vi.advanceTimersByTimeAsync(200);
+      expect(getPrPreviewState(baseDeps()).update).toMatchObject({ latestCommitSha: SHA_B, phase: 'ready' });
+      expect(emittedStates).toEqual(['pending', 'ready']);
+
+      githubHeadSha = SHA_A;
+      githubEtag = '"etag-3"';
+      expect((await checkPrPreviewUpdate(monitorDeps)).update).toBeNull();
+      expect(emittedStates).toEqual(['pending', 'ready', 'none']);
+      stop();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

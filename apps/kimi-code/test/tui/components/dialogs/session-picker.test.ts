@@ -1,7 +1,9 @@
-import { TuiAltScreen, visibleWidth } from '@moonshot-ai/pi-tui';
+import { TuiAltScreen, TuiDomScreen, visibleWidth } from '@moonshot-ai/pi-tui';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { SessionPickerComponent } from '#/tui/components/dialogs/session-picker';
+import { currentTheme } from '#/tui/theme';
+import { documentTheme } from '#/tui/theme/dom-color';
 
 import { VirtualTerminal } from '../../../../../../packages/pi-tui/test/virtual-terminal';
 
@@ -1272,6 +1274,7 @@ describe('SessionPickerComponent', () => {
       });
       const vt = new VirtualTerminal(100, 16);
       const ui = new TuiAltScreen(vt);
+      if (ui instanceof TuiDomScreen) ui.document.theme = documentTheme(currentTheme.palette);
       ui.setLayoutRoot(picker);
       ui.start();
       ui.setFocus(picker);
@@ -1330,6 +1333,7 @@ describe('SessionPickerComponent', () => {
       ];
       const vt = new VirtualTerminal(100, 14);
       const ui = new TuiAltScreen(vt);
+      if (ui instanceof TuiDomScreen) ui.document.theme = documentTheme(currentTheme.palette);
       const onLoadMore = vi.fn(() => {
         picker.appendSessions(page2);
         picker.setPaging(false, false);

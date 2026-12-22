@@ -24,7 +24,7 @@ const catalog = {
   })),
 };
 
-await test('actual Playwright results, interrupted progress and a stale artifact stay distinct through notify', async t => {
+function playwrightProject(t, body, { reportsAfterStop = false, ...options } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'e2e-evidence-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const resultsDir = join(dir, 'reports');
@@ -32,15 +32,15 @@ await test('actual Playwright results, interrupted progress and a stale artifact
   mkdirSync(join(dir, 'scenarios'));
   const reporters = ['../../tests/e2e/support/run-summary.ts', './shard-progress.mjs']
     .map(path => [fileURLToPath(new URL(path, import.meta.url))]);
-  const config = { reporter: reporters, workers: 1, projects: [{ name: 'acp' }] };
+  const earlierReporter = join(dir, 'earlier-reporter.cjs');
+  writeFileSync(earlierReporter, `module.exports = class {
+    stopped = Promise.withResolvers();
+    onTestEnd(_, { status }) { if (status === 'interrupted') this.stopped.resolve(); }
+    async onEnd() { if (${reportsAfterStop}) await this.stopped.promise; }
+  };`);
+  const config = { reporter: [[earlierReporter], ...reporters], workers: 1, projects: [{ name: 'acp' }], ...options };
   writeFileSync(join(dir, 'playwright.config.cjs'), `module.exports = ${JSON.stringify(config)};`);
-  writeFileSync(join(dir, 'scenarios/example.spec.cjs'), `
-    const { test } = require(${JSON.stringify(fromE2E.resolve('@playwright/test'))});
-    test('first', async () => {});
-    test('broken', async () => { throw new Error('private fixture detail'); });
-    test('started', async () => {});
-    test('last', async () => {});
-  `);
+  writeFileSync(join(dir, 'scenarios/example.spec.cjs'), `const { test } = require(${JSON.stringify(fromE2E.resolve('@playwright/test'))});\n${body}`);
   const child = spawnSync(process.execPath, [fromE2E.resolve('@playwright/test/cli'), 'test'], {
     cwd: dir, encoding: 'utf8', timeout: 30000,
     env: {
@@ -48,6 +48,16 @@ await test('actual Playwright results, interrupted progress and a stale artifact
       E2E_PROGRESS_SOURCE: source, E2E_COMMIT: run.head_sha, E2E_RESULTS_FILE: join(resultsDir, source, 'e2e-results.json'),
     },
   });
+  return { child, resultsDir };
+}
+
+await test('actual Playwright results, interrupted progress and a stale artifact stay distinct through notify', async t => {
+  const { child, resultsDir } = playwrightProject(t, `
+    test('first', async () => {});
+    test('broken', async () => { throw new Error('private fixture detail'); });
+    test('started', async () => {});
+    test('last', async () => {});
+  `);
   assert.equal(child.status, 1, child.stderr);
   const log = child.stdout.split('\n').filter(line => line.startsWith('E2E_SHARD_V1 '));
   assert.doesNotMatch(log.join(''), /private fixture detail|example.spec|broken/);
@@ -79,4 +89,32 @@ await test('actual Playwright results, interrupted progress and a stale artifact
   assert.equal(cancelled.execution.complete, false);
   assert.equal(cancelled.execution.groups.scenario.ran, 0);
   assert.ok(!cancelled.metrics.some(m => m.name === 'e2e.cases.pass_rate'));
+});
+
+const stuckCases = {
+  'the case that stops before the report is written': { stuck: 'await new Promise(() => {});', reportsAfterStop: true },
+  'the case that is still running when the report is written': { stuck: 'const end = Date.now() + 15000; while (Date.now() < end);', reportsAfterStop: false },
+};
+for (const [kind, { stuck, reportsAfterStop }] of Object.entries(stuckCases)) await test(`a suite that reaches its own time limit keeps what it finished and names ${kind}`, async t => {
+  const { child, resultsDir } = playwrightProject(t, `
+    test('first', async () => {});
+    test('broken', async () => { throw new Error('a real failure'); });
+    test('started', async () => { ${stuck} });
+    test('last', async () => {});
+  `, { timeout: 0, globalTimeout: 5000, reportsAfterStop });
+  assert.equal(child.status, 1, child.stderr);
+  let saved;
+  let card;
+  await notify({
+    runId: String(run.id), resultsDir, catalog, write: value => { saved = value; }, post: async value => { card = JSON.stringify(value); },
+    github: {
+      run: async () => run,
+      jobs: async () => [{ name: 'ACP (optional)', id: 2, status: 'completed', conclusion: 'failure' }],
+      recentRuns: async () => [],
+    },
+  });
+  assert.equal(saved.scorecard.execution.complete, false);
+  assert.match(card, /共 4 条，跑完 2 条，1 条没开始，停下时正在跑：started/);
+  assert.match(card, /broken.*a real failure/);
+  assert.doesNotMatch(card, /Timed out waiting/);
 });

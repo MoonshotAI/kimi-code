@@ -3,8 +3,9 @@ import { defineConfig } from '@playwright/test';
 
 import type { SurfaceOptions } from './support/scenario';
 
-const SCENARIOS = ['scenarios/**/*.spec.ts', 'self-test/**/*.spec.ts'];
+const SCENARIOS = ['scenarios/**/*.spec.ts', ...(process.env['E2E_SCENARIOS_ONLY'] === '1' ? [] : ['self-test/**/*.spec.ts'])];
 const POSIX_DESCRIPTOR_CHECKS = ['surfaces/tui-pty.spec.ts'];
+const SUITE_MINUTES = Number(process.env['E2E_SUITE_MINUTES'] ?? 0);
 const INSECURE_ORIGIN_SMOKE = [
   'scenarios/conversation/chinese-prompt-and-reply.spec.ts',
   'scenarios/files/attached-file-is-the-one-the-model-opens.spec.ts',
@@ -21,6 +22,7 @@ export default defineConfig<SurfaceOptions>({
   retries: 0,
   forbidOnly: true,
   timeout: TIMEOUTS.server * 4,
+  globalTimeout: SUITE_MINUTES * 60_000,
   reporter: [
     ['./support/run-records.ts'],
     ['list'],

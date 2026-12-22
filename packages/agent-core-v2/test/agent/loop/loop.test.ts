@@ -1644,7 +1644,7 @@ describe('Agent loop', () => {
     await expect(waitForPrompt(agentLoop, id, 'settled')).resolves.toMatchObject({ state: 'cancelled' });
 
     const next = agentLoop.submit({ role: 'user', content: [{ type: 'text', text: nextPrompt }], attributes: { promptId: 'after-startup', origin: { kind: 'user' } } });
-    expect(next).toMatchObject({ id: 'after-startup', acceptedAs: 'turn' });
+    expect(next).toMatchObject({ id: 'after-startup', acceptedAs: 'queue' });
     await expect(waitForPrompt(agentLoop, 'after-startup', 'settled')).resolves.toMatchObject({ state: 'completed' });
     expect(model.requests('main').map((request) => request.firstUserText)).toEqual([nextPrompt]);
     await agent.expectResumeMatches();

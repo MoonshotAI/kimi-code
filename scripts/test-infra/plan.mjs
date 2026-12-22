@@ -19,14 +19,30 @@ export function repeatPlan(day) {
 const extendedRun = "(github.event_name == 'schedule' || inputs.notify || inputs.recordings || contains(github.event.pull_request.labels.*.name, 'e2e-recordings'))";
 const tuiVariant = "${{ matrix.variant && format(' {0}', matrix.variant) || '' }}";
 
-function pushJob(job, name) {
+function jobLimit(job) {
   const limit = job['timeout-minutes'];
-  if (Number.isInteger(limit)) return { name, minutes: limit };
+  if (Number.isInteger(limit)) return limit;
   const expression = /^\$\{\{\s*(.+?)\s+&&\s+\d+\s+\|\|\s+(\d+)\s*\}\}$/.exec(limit);
-  return { name, minutes: expression?.[1] === extendedRun ? Number(expression[2]) : null };
+  return expression?.[1] === extendedRun ? Number(expression[2]) : null;
 }
 
-export function reportPlan({ macos = true, yaml = readFileSync(workflow, 'utf8') } = {}) {
+function pushJob(job, name) {
+  const limit = jobLimit(job);
+  const suite = Number(job.steps.find(step => step.id === 'suite').env?.E2E_SUITE_MINUTES ?? Infinity);
+  return { name, minutes: limit === null ? null : Math.min(limit, suite) };
+}
+
+const shardLists = /^\$\{\{ fromJSON\(needs\.gate\.outputs\.self_tests == 'false' && '(\[[\d, ]+\])' \|\| '(\[[\d, ]+\])'\) \}\}$/;
+
+function shardsOf(job, selfTests) {
+  const shard = job.strategy?.matrix.shard ?? [1];
+  if (Array.isArray(shard)) return shard;
+  const lists = shardLists.exec(shard);
+  if (lists === null) throw new Error(`Cannot read the shards from ${shard}`);
+  return JSON.parse(lists[selfTests ? 2 : 1]);
+}
+
+export function reportPlan({ macos = true, selfTests = true, yaml = readFileSync(workflow, 'utf8') } = {}) {
   const { parse } = createRequire(import.meta.url)('yaml');
   const { jobs } = parse(yaml);
   const plan = [];
@@ -41,9 +57,9 @@ export function reportPlan({ macos = true, yaml = readFileSync(workflow, 'utf8')
   }
   for (const job of ['acp', 'desktop', 'web']) {
     const suite = jobs[job].steps.find(step => step.id === 'suite');
-    const shards = jobs[job].strategy?.matrix.shard ?? [1];
+    const shards = shardsOf(jobs[job], selfTests);
     for (const shard of shards) {
-      const name = jobs[job].name?.replace('${{ matrix.shard }}', String(shard));
+      const name = jobs[job].name?.replace('${{ matrix.shard }}', String(shard)).replace('${{ strategy.job-total }}', String(shards.length));
       add('linux', job, projectsOf(suite.run), shard, shards.length, pushJob(jobs[job], name));
     }
   }

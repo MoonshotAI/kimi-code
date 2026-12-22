@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { EventEmitter } from 'node:events';
+import { execFileSync } from 'node:child_process';
+import { EventEmitter, once } from 'node:events';
 import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join as nativeJoin } from 'node:path';
@@ -228,7 +229,7 @@ describe('HostProcessService', () => {
     }
   });
 
-  it.skipIf(process.platform === 'win32')('keeps a detached background writer alive without SIGPIPE after the parent disposes the process handle', async () => {
+  it('keeps a detached background writer alive without SIGPIPE after the parent disposes the process handle', async () => {
     const dir = await mkdtemp(nativeJoin(tmpdir(), 'host-proc-detach-'));
     try {
       const outputFile = nativeJoin(dir, 'output.log');
@@ -376,6 +377,30 @@ describe('HostProcessService on Windows', () => {
     }
   });
 
+  it('sweeps orphans of a killed shell without counting this process as killed', async () => {
+    const { HostProcessService: WindowsHostProcessService } = await import(
+      '#/os/backends/node-local/hostProcessService'
+    );
+    const proc = await new WindowsHostProcessService().spawn('C:\\Git\\bin\\bash.exe', ['-c', 'true']);
+    const kill = proc.kill('SIGTERM');
+
+    const taskkill = taskkills[0] as unknown as EventEmitter & { stdout: PassThrough };
+    taskkill.stdout.emit(
+      'data',
+      Buffer.from(
+        `SUCCESS: The process with PID 5001 (child process of PID 4242) has been terminated.\r\n` +
+          `SUCCESS: The process with PID 4242 (child process of PID ${process.pid}) has been terminated.\r\n`,
+      ),
+    );
+    taskkill.emit('close', 0);
+    await vi.advanceTimersByTimeAsync(5_000);
+    await kill;
+
+    const sweep = spawnedCommands.find((command) => command.startsWith('powershell.exe'))!;
+    const killed = /\$killed = @\(([\d,]+)\)/.exec(sweep)![1]!.split(',').map(Number);
+    expect(killed.toSorted((a, b) => a - b)).toEqual([4242, 5001]);
+  });
+
   it('stops waiting for a taskkill that never exits and terminates it', async () => {
     const { HostProcessService: WindowsHostProcessService } = await import(
       '#/os/backends/node-local/hostProcessService'
@@ -424,6 +449,43 @@ describe('HostProcessService on Windows', () => {
     await new WindowsHostProcessService().spawn('fake-tool', [], { shell: true });
     expect(crossSpawnCalls).toEqual([]);
     expect(spawnedCommands).toEqual(['fake-tool']);
+  });
+
+  it.each([
+    { kind: 'a resolved .exe path', command: nativeJoin(tmpdir(), 'git.exe') },
+    { kind: 'a resolved .EXE path', command: nativeJoin(tmpdir(), 'GIT.EXE') },
+    { kind: 'a resolved .com path', command: nativeJoin(tmpdir(), 'tool.com') },
+  ])('starts $kind with native spawn', async ({ command }) => {
+    const { HostProcessService: WindowsHostProcessService } = await import(
+      '#/os/backends/node-local/hostProcessService'
+    );
+    const proc = await new WindowsHostProcessService().spawn(command, ['status']);
+    try {
+      expect(crossSpawnCalls).toEqual([]);
+      expect(spawnedCommands).toEqual([`${command} status`]);
+      expect(nativeSpawnOptions).toEqual([expect.objectContaining({ windowsHide: true })]);
+    } finally {
+      await proc.dispose();
+    }
+  });
+
+  it.each([
+    { kind: 'a resolved .cmd path', command: nativeJoin(tmpdir(), 'npx.cmd') },
+    { kind: 'a resolved .bat path', command: nativeJoin(tmpdir(), 'build.bat') },
+    { kind: 'a bare program name', command: 'git' },
+    { kind: 'a bare .exe name', command: 'git.exe' },
+    { kind: 'a relative .exe path', command: nativeJoin('bin', 'git.exe') },
+  ])('keeps cross-spawn for $kind', async ({ command }) => {
+    const { HostProcessService: WindowsHostProcessService } = await import(
+      '#/os/backends/node-local/hostProcessService'
+    );
+    const proc = await new WindowsHostProcessService().spawn(command, ['status']);
+    try {
+      expect(crossSpawnCalls.map((call) => [call.command, ...call.args])).toEqual([[command, 'status']]);
+      expect(spawnedCommands).toEqual([]);
+    } finally {
+      await proc.dispose();
+    }
   });
 
   it('hides the console window by default for shell and cross-spawn launches', async () => {
@@ -496,3 +558,32 @@ describe('HostProcessService on Windows', () => {
     await proc.dispose();
   });
 });
+
+describe.runIf(process.platform === 'win32')('HostProcessService killing a Git Bash loop on Windows', () => {
+  const msysPids = (): number[] =>
+    execFileSync(
+      'powershell.exe',
+      ['-NoProfile', '-Command', 'Get-Process bash, sleep -ErrorAction SilentlyContinue | ForEach-Object { $_.Id }; exit 0'],
+      { encoding: 'utf8' },
+    )
+      .split(/\s+/)
+      .filter(Boolean)
+      .map(Number);
+
+  it('leaves no forked shell behind', async () => {
+    const bash = 'C:\\Program Files\\Git\\usr\\bin\\bash.exe';
+    const before = new Set(msysPids());
+    const service = new HostProcessService();
+
+    for (let round = 0; round < 40; round++) {
+      const proc = await service.spawn(bash, ['-c', 'echo ready; while :; do ( : ); done']);
+      await once(proc.stdout, 'data');
+      await proc.kill('SIGTERM');
+      await proc.wait();
+      await proc.dispose();
+    }
+
+    expect(msysPids().filter((pid) => !before.has(pid))).toEqual([]);
+  }, 120_000);
+});
+

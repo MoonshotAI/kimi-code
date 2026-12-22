@@ -1,3 +1,4 @@
+import { TestkitError } from '#/errors';
 import { googleRequestProblems } from '#/model/acceptance/google';
 import { emissionsOf, type Emission } from '#/model/emission';
 import {
@@ -74,6 +75,8 @@ function partOfEmission(emission: Emission): Record<string, unknown> | undefined
       return { text: emission.text };
     case 'think':
       return { text: emission.text, thought: true, thoughtSignature: emission.signature };
+    case 'redacted_think':
+      throw new TestkitError('thinkRedacted() is only supported by the anthropic protocol');
     case 'call-start':
       return { functionCall: { id: emission.id, name: emission.call.name, args: objectArguments(emission.call, 'google') }, ...thoughtSignatureOf(emission.call) };
     case 'call-arguments':

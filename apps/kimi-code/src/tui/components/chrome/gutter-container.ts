@@ -11,6 +11,7 @@ import {
   DOM_ELEMENT,
   type DomComponent,
   type Element,
+  type TuiPointerEvent,
   type UserSelect,
 } from '@moonshot-ai/pi-tui/dom';
 
@@ -41,16 +42,18 @@ export interface GutterRows {
   rowsOf(index: number): ChildRows;
 }
 
+export type UnhandledClick = (index: number, event?: TuiPointerEvent) => TuiMouseEventResult | undefined;
+
 export class GutterContainer extends Container {
   private renderCache: TranscriptRenderCache | undefined;
   private renderedLayout: GutterLayout | undefined;
-  private unhandledClick: ((index: number) => TuiMouseEventResult | undefined) | undefined;
+  private unhandledClick: UnhandledClick | undefined;
   private box: Box | undefined;
   private boxChildren: readonly Component[] = [];
   private boxDirty = true;
   private readonly wrappers = new WeakMap<Component, AnsiComponentElement>();
 
-  setUnhandledClick(handler: (index: number) => TuiMouseEventResult | undefined): void {
+  setUnhandledClick(handler: UnhandledClick): void {
     this.unhandledClick = handler;
   }
 
@@ -86,6 +89,9 @@ export class GutterContainer extends Container {
     if (box === undefined) {
       box = new Box();
       Object.assign(box.style, { paddingLeft: this.leftPad, paddingRight: this.rightPad });
+      box.addEventListener('click', (event) => {
+        this.clickUnhandled(event);
+      });
       this.box = box;
     }
     if (this.boxDirty) {
@@ -209,13 +215,13 @@ export class GutterContainer extends Container {
     if (handled) return handled;
     if (
       this.unhandledClick === undefined ||
+      laidOut !== undefined ||
       adjusted.type !== 'click' ||
       adjusted.button !== 'left'
     ) {
       return undefined;
     }
-    const index = children === this.children ? hit.index : this.children.indexOf(child);
-    const fallback = index < 0 ? undefined : this.unhandledClick(index);
+    const fallback = this.unhandledClick(hit.index);
     if (fallback === undefined || (!fallback.handled && !fallback.capture && !fallback.focus)) {
       return undefined;
     }
@@ -232,6 +238,15 @@ export class GutterContainer extends Container {
         height: event.height,
       },
     };
+  }
+
+  private clickUnhandled(event: TuiPointerEvent): void {
+    const box = this.box;
+    if (this.unhandledClick === undefined || box === undefined || event.defaultPrevented) return;
+    const child = this.boxChildren[shownChildAt(box, event)];
+    const index = child === undefined ? -1 : this.children.indexOf(child);
+    const result = index < 0 ? undefined : this.unhandledClick(index, event);
+    if (result?.handled === true || result?.capture === true || result?.focus === true) event.preventDefault();
   }
 
   private renderedChildAt(y: number, innerWidth: number, outerWidth: number): ChildAt | undefined {
@@ -269,7 +284,13 @@ export class GutterContainer extends Container {
   }
 }
 
-export class UserSelectGutter extends GutterContainer implements DomComponent {
+export class ElementGutter extends GutterContainer implements DomComponent {
+  [DOM_ELEMENT](): Box {
+    return this.element();
+  }
+}
+
+export class UserSelectGutter extends ElementGutter {
   constructor(
     leftPad: number,
     rightPad: number,
@@ -278,8 +299,8 @@ export class UserSelectGutter extends GutterContainer implements DomComponent {
     super(leftPad, rightPad);
   }
 
-  [DOM_ELEMENT](): Box {
-    const box = this.element();
+  override [DOM_ELEMENT](): Box {
+    const box = super[DOM_ELEMENT]();
     box.style.userSelect = this.userSelect;
     return box;
   }
@@ -300,6 +321,17 @@ function laidOutChildAt(layout: GutterRows, y: number): ChildAt | undefined {
   if (low === 0) return undefined;
   const rows = layout.rowsOf(low - 1);
   return y < rows.top + rows.height ? { index: low - 1, ...rows } : undefined;
+}
+
+function shownChildAt(box: Box, event: TuiPointerEvent): number {
+  let element: Element | null = event.target;
+  while (element !== null && element.parent !== box) element = element.parent;
+  if (element !== null) return box.children.indexOf(element);
+  return box.children.findIndex((child) => {
+    if (child.hidden) return false;
+    const { y, height } = child.getBoundingClientRect();
+    return event.y >= y && event.y < y + height;
+  });
 }
 
 function replaceChangedChildren(box: Box, elements: readonly Element[]): void {

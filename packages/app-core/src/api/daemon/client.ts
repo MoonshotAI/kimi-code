@@ -17,6 +17,7 @@ import type {
   AppCatalogProvider,
   AppConfig,
   AppConfigPatch,
+  AppResourceConfigItem,
   AppUiPreferences,
   EditableTextFile,
   AppHost,
@@ -98,6 +99,12 @@ import type {
   PromptSubmitResult,
   PromptPredictionCancelReason,
   QuestionResponse,
+  QuotaResetCard,
+  QuotaResetCardActionOptions,
+  QuotaResetCardEligibilityResult,
+  QuotaResetCardsQuery,
+  QuotaResetCardsResult,
+  QuotaResetCardUseResult,
   ReadRequestOptions,
   RemoteControlStatus,
   TurnFileHistoryChange,
@@ -158,6 +165,16 @@ function fromWireManagedError(data: {
     message: data.message,
     ...(data.status !== undefined ? { status: data.status } : {}),
     ...(data.error_code !== undefined ? { errorCode: data.error_code } : {}),
+  };
+}
+
+function fromWireQuotaResetCard(entry: WireQuotaResetCard): QuotaResetCard {
+  return {
+    id: entry.id,
+    cardName: entry.card_name,
+    status: entry.status,
+    expiredAt: entry.expired_at,
+    ...(entry.used_at !== undefined ? { usedAt: entry.used_at } : {}),
   };
 }
 
@@ -258,6 +275,10 @@ import type {
   WireOAuthLoginPollResult,
   WireOAuthLoginStartResult,
   WireOAuthRegionResult,
+  WireQuotaResetCard,
+  WireQuotaResetCardEligibilityResult,
+  WireQuotaResetCardsResult,
+  WireQuotaResetCardUseResult,
   WireWorkspaceSwitchResult,
   WirePage,
   WirePluginCapabilities,
@@ -2369,6 +2390,56 @@ export class DaemonKimiWebApi implements KimiWebApi {
     };
   }
 
+  async listQuotaResetCards(query?: QuotaResetCardsQuery): Promise<QuotaResetCardsResult> {
+    const data = await this.http.get<WireQuotaResetCardsResult>('/oauth/quota-reset-cards', {
+      page_size: query?.pageSize,
+      page_token: query?.pageToken,
+      language: query?.language,
+    });
+    if (data.kind === 'error') return fromWireManagedError(data);
+    return {
+      kind: 'ok',
+      availableCards: data.available_cards.map(fromWireQuotaResetCard),
+      historyCards: data.history_cards.map(fromWireQuotaResetCard),
+      ...(data.next_page_token !== undefined ? { nextPageToken: data.next_page_token } : {}),
+    };
+  }
+
+  async getQuotaResetCardEligibility(
+    cardId: string,
+    options?: QuotaResetCardActionOptions,
+  ): Promise<QuotaResetCardEligibilityResult> {
+    const data = await this.http.get<WireQuotaResetCardEligibilityResult>(
+      `/oauth/quota-reset-cards/${encodeURIComponent(cardId)}/eligibility`,
+      { language: options?.language },
+    );
+    if (data.kind === 'error') return fromWireManagedError(data);
+    return {
+      kind: 'ok',
+      usable: data.usable,
+      reason: data.reason,
+      isLegacyPlan: data.is_legacy_plan,
+      resetCode5h: data.reset_code_5h,
+      resetCode7d: data.reset_code_7d,
+    };
+  }
+
+  async useQuotaResetCard(
+    cardId: string,
+    options?: QuotaResetCardActionOptions,
+  ): Promise<QuotaResetCardUseResult> {
+    const data = await this.http.post<WireQuotaResetCardUseResult>(
+      `/oauth/quota-reset-cards/${encodeURIComponent(cardId)}/use`,
+      options?.language !== undefined ? { language: options.language } : {},
+    );
+    if (data.kind === 'error') return fromWireManagedError(data);
+    return {
+      kind: 'ok',
+      card: fromWireQuotaResetCard(data.card),
+      quotaRefreshed: data.quota_refreshed,
+    };
+  }
+
   async getOAuthRegion(): Promise<OAuthRegion | null> {
     try {
       const data = await Promise.race([
@@ -2393,6 +2464,23 @@ export class DaemonKimiWebApi implements KimiWebApi {
       { ...options, background: options?.background ?? true },
     );
     return data.config ?? null;
+  }
+
+  async getResourceConfigItem(
+    name: string,
+    clientVersion: string,
+    options?: ReadRequestOptions,
+  ): Promise<AppResourceConfigItem | null> {
+    const data = await this.http.get<{ name: string; item: AppResourceConfigItem | null }>(
+      `/resource-configs/${encodeURIComponent(name)}`,
+      { client_version: clientVersion },
+      { ...options, background: options?.background ?? true },
+    );
+    return data.item ?? null;
+  }
+
+  async markResourceConfigItemShown(name: string, id: string): Promise<void> {
+    await this.http.post<{ recorded: boolean }>(`/resource-configs/${encodeURIComponent(name)}/shown`, { id });
   }
 
   getUiPreferences(): Promise<AppUiPreferences> {

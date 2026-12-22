@@ -13,6 +13,12 @@
       "reason": "scenario() reports a surface that a scenario declares as not applicable (except / onlyOn, each with a mandatory reason) as skipped with that reason. Scenarios, self-tests and drivers still cannot skip."
     },
     {
+      "file": "tests/e2e/self-test/copy-from-linked-page.spec.ts",
+      "rule": "no-flake-masking",
+      "pattern": "setTimeout(",
+      "reason": "The timer is inside the HTML of the page under test, not in the test. The page empties the clipboard on click and writes the text later, standing for a copy that has not landed when the driver first pastes. No test or driver waits on it: copyFromLinkedPage() has to keep pasting until the text is there, and a driver that pastes only once fails."
+    },
+    {
       "file": "tests/e2e/surfaces/system-browser.ts",
       "rule": "backdoor",
       "pattern": "fetch(",
@@ -70,6 +76,13 @@
         "tests/e2e/surfaces/environment.ts"
       ],
       "reason": "Points the engine's host clock at a file that holds the current time, so a scenario can move the date the way time passes on the user's machine, for example across midnight in the middle of a session. Only IHostClock reads it, and IHostClock only tells the model the local date; the driver sets it only for scenarios that give a starting time with the clock option. With the variable unset the clock reads the real time. A file that does not hold a time makes the clock throw instead of falling back to the real time: the engine logs the failure and leaves the date out of the request, so a scenario that asserts the date fails."
+    },
+    {
+      "name": "KIMI_DESKTOP_UNSAFE_LOCAL_PAGES",
+      "files": [
+        "tests/e2e/surfaces/desktop.ts"
+      ],
+      "reason": "Installed builds open local HTML pages in the built-in browser, but the unpackaged build the driver runs keeps them off. The driver sets it only for scenarios with the localPages option. It also leaves file:// with Electron's extra privileges, so those scenarios cannot prove anything that depends on the privileges being off."
     },
     {
       "name": "KIMI_DESKTOP_E2E",

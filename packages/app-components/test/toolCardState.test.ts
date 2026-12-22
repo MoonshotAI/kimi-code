@@ -291,6 +291,28 @@ describe('refactored tool cards render and interact', () => {
     expect(host.textContent).toContain('Run tests');
   });
 
+  it('BackgroundTaskTool renders TaskOutput raw result text with section markers intact', async () => {
+    const raw = [
+      'task_id: bash-1234abcd',
+      'output_status: snapshot',
+      'waited_ms: 0',
+      'timeout_ms: 0',
+      '',
+      '[old_output] (context before byte 40; already seen, do not treat as new)',
+      'OLD_CONTEXT_LINE',
+      '',
+      '[new_output] (bytes 40..62, new since last check)',
+      'NEW_DELTA_LINE',
+    ].join('\n');
+    mountTool(BackgroundTaskTool, tool('to-raw', 'TaskOutput', '{"task_id":"bash-1234abcd","timeout":0}', 'ok', { output: [raw] }));
+    await settle();
+    expect(host.textContent).toContain('output_status: snapshot');
+    expect(host.textContent).toContain('[old_output] (context before byte 40; already seen, do not treat as new)');
+    expect(host.textContent).toContain('OLD_CONTEXT_LINE');
+    expect(host.textContent).toContain('[new_output] (bytes 40..62, new since last check)');
+    expect(host.textContent).toContain('NEW_DELTA_LINE');
+  });
+
   it('WebFetchTool shows URL host and error output', async () => {
     mountTool(WebFetchTool, tool('ft1', 'FetchURL', '{"url":"https://example.com/docs/api"}', 'error', { output: ['404 Not Found'] }));
     await settle();
