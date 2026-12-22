@@ -77,7 +77,6 @@ const settingsChangedPropertiesSchema = z.discriminatedUnion('key', [
   z.object({ key: z.literal('notify-user'), value: z.enum(['on', 'off']), ...settingsSourcePanel }),
   z.object({ key: z.literal('prompt-prediction'), value: z.enum(['on', 'off']), ...settingsSourcePanel }),
   z.object({ key: z.literal('tower'), value: z.enum(['on', 'off']), ...settingsSourcePanel }),
-  z.object({ key: z.literal('wait-for'), value: z.enum(['on', 'off']), ...settingsSourcePanel }),
   z.object({ key: z.literal('read-media-merged'), value: z.enum(['on', 'off']), ...settingsSourcePanel }),
   z.object({ key: z.literal('auto-review'), value: z.enum(['on', 'off']), ...settingsSourcePanel }),
   z.object({ key: z.literal('native-title-bar'), value: z.enum(['on', 'off']), ...settingsSourcePanel }),
@@ -152,6 +151,15 @@ export const rendererTrackEventSchema = z.discriminatedUnion('event', [
       selected_count_bucket: z.enum(['0', '1-3', '4-10', '11-30', '31+']),
       succeeded_count_bucket: z.enum(['0', '1-3', '4-10', '11-30', '31+']),
       failed_count_bucket: z.enum(['0', '1-3', '4-10', '11-30', '31+']),
+    }),
+  }),
+  z.object({
+    event: z.literal('desktop_announcement'),
+    properties: z.object({
+      action: z.enum(['shown', 'click', 'close']),
+      announcement_id: z.string().min(1).max(128),
+      button_action: optionalCappedStringSchema,
+      close_method: z.enum(['button', 'dismiss']).optional().catch(undefined),
     }),
   }),
   z.object({

@@ -20,6 +20,7 @@ import {
 
 import { BRAILLE_SPINNER_FRAMES } from '#/tui/constant/rendering';
 import type { ColorToken } from '#/tui/theme';
+import { POINTER_TEXT_ALPHA } from '#/tui/theme/theme';
 import type { TUIState } from '#/tui/tui-state';
 import { copySelection } from '#/tui/utils/copy-selection';
 import { printableChar } from '#/tui/utils/printable-key';
@@ -32,8 +33,8 @@ const MAX_WIDTH = 96;
 const TABBED_SIZE = { width: MIN_WIDTH, height: 19 };
 const PADDING_X = 2;
 const PADDING_Y = 1;
-const HOVER_BACKGROUND = withAlpha(themeColor('text'), 0.08);
-const PRESSED_BACKGROUND = withAlpha(themeColor('text'), 0.14);
+const HOVER_BACKGROUND = withAlpha(themeColor('text'), POINTER_TEXT_ALPHA.hovered);
+const PRESSED_BACKGROUND = withAlpha(themeColor('text'), POINTER_TEXT_ALPHA.pressed);
 const COPY_ERROR_FLASH_MS = 5000;
 
 const CONTROL: Partial<TextBlockStyle> = { color: themeColor('textMuted'), bold: false };

@@ -1,3 +1,4 @@
+import { TestkitError } from '#/errors';
 import { openaiResponsesRequestProblems } from '#/model/acceptance/openai-responses';
 import { emissionsOf, type Emission } from '#/model/emission';
 import { jsonResponse, SSE_HEADERS, type EncodeContext, type ProtocolCodec, type ResolvedUsage } from '#/model/protocols/codec';
@@ -85,6 +86,8 @@ class EventWriter {
         return this.openText('message') + this.textDelta(emission.text);
       case 'think':
         return this.openText('reasoning', emission.signature) + this.reasoningDelta(emission.text);
+      case 'redacted_think':
+        throw new TestkitError('thinkRedacted() is only supported by the anthropic protocol');
       case 'call-start':
         return this.closeText() + this.startCall(emission.id, emission.call);
       case 'call-arguments':

@@ -14,7 +14,7 @@ const { t } = useI18n();
 </script>
 
 <template>
-  <div class="compact-divider compact-divider--live">
+  <div class="compact-divider compact-divider--live" :class="{ 'compact-divider--compacting': compacting }">
     <span
       v-if="compacting"
       class="cd-card cd-live"

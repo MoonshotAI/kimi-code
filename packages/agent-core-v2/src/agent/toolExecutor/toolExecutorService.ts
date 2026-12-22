@@ -5,7 +5,7 @@ import { toDisposable, type IDisposable } from '#/_base/di/lifecycle';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import { defineState } from '#/state/state';
 export { abortedToolOutput } from '#/_base/utils/abort';
-import type { ToolCallEvent } from '#/app/telemetry/events';
+import type { DeprecatedToolCalledEvent, ToolCallEvent } from '#/app/telemetry/events';
 import { IPluginService } from '#/features/plugin/app/plugin';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
@@ -82,6 +82,7 @@ export class AgentToolExecutorService extends Service implements IAgentToolExecu
   private readonly hookRegistry: ToolExecutorHookRegistry<AgentToolContext, AgentToolPreparation>;
   private hookSeq = 0;
   private readonly tools = new Map<string, AnyNativeExecutableTool>();
+  private readonly retiredTools = new Set<string>();
   private readonly batches = new Map<string, SchedulerBatch>();
   private readonly batchByTask = new Map<string, string>();
   private readonly tickets = new Map<string, LeaseTicket>();
@@ -112,6 +113,15 @@ export class AgentToolExecutorService extends Service implements IAgentToolExecu
     };
     const internalHook: AgentToolHook = {
       beforeExecute: async (context) => {
+        if (this.retiredTools.has(context.call.name)) {
+          const properties: DeprecatedToolCalledEvent = {
+            turn_id: context.context.turnId,
+            tool_call_id: context.call.id,
+            tool_name: context.call.name,
+            request_id: context.context.trace?.requestId,
+          };
+          this.telemetry.track2('deprecated_tool_called', properties);
+        }
         const execution = toolExecutionMetadata(context.prepared, context.call.name);
         if (execution === undefined) return;
         const ticket = this.tickets.get(context.taskId);
@@ -200,6 +210,17 @@ export class AgentToolExecutorService extends Service implements IAgentToolExecu
 
   registerResultSettler(hook: AgentToolResultSettleHook): IDisposable {
     return this.mountImplementer({ point: 'afterExecute', hook });
+  }
+
+  registerRetiredTool(tool: AnyNativeExecutableTool): IDisposable {
+    this.retiredTools.add(tool.name);
+    this.registerTool(tool);
+    return toDisposable(() => {
+      if (this.tools.get(tool.name) !== tool) return;
+      this.executor.removeExecute(tool);
+      this.tools.delete(tool.name);
+      this.retiredTools.delete(tool.name);
+    });
   }
 
   private mountImplementer(

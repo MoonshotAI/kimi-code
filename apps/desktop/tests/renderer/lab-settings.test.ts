@@ -37,7 +37,7 @@ async function flush(): Promise<void> {
 }
 
 describe('SettingsDialog Lab two-tier layout', () => {
-  it('renders Beta (context_inspector, prompt_prediction) and Experimental (notify_user, wait_for, session_mentions, sidebar_multi_tab, tower, auto_review)', async () => {
+  it('renders Beta (context_inspector, prompt_prediction) and Experimental (notify_user, session_mentions, sidebar_multi_tab, tower, auto_review)', async () => {
     vi.stubGlobal('kimiDesktop', undefined);
     const setConfig = vi.fn().mockResolvedValue({ providers: {} });
     const getMeta = vi.fn().mockResolvedValue(null);
@@ -105,17 +105,6 @@ describe('SettingsDialog Lab two-tier layout', () => {
         configValue: false,
       },
       {
-        id: 'wait_for',
-        title: 'WaitFor tool',
-        description: 'Wait for background tasks',
-        env: 'KIMI_CODE_EXPERIMENTAL_WAIT_FOR',
-        stage: 'experimental',
-        effectTiming: 'immediate',
-        enabled: false,
-        active: false,
-        source: 'default',
-      },
-      {
         id: 'session_mentions',
         title: 'Session mentions',
         description: 'Reference sessions',
@@ -176,7 +165,6 @@ describe('SettingsDialog Lab two-tier layout', () => {
       context_inspector: false,
       prompt_prediction: false,
       notify_user: false,
-      wait_for: false,
       read_media_merged: false,
       session_mentions: false,
       sidebar_multi_tab: false,
@@ -242,7 +230,7 @@ describe('SettingsDialog Lab two-tier layout', () => {
       labSections[0]!.querySelector('.settings-group button[role="switch"][aria-label="开启全部 Beta 功能"]'),
     ).toBeNull();
     expect(labSections[0]!.querySelectorAll('.settings-group .row')).toHaveLength(2);
-    expect(labSections[1]!.querySelectorAll('.settings-group .row')).toHaveLength(7);
+    expect(labSections[1]!.querySelectorAll('.settings-group .row')).toHaveLength(6);
 
     const betaMasterSwitch = document.querySelector<HTMLButtonElement>(
       'button[role="switch"][aria-label="开启全部 Beta 功能"]',
@@ -255,9 +243,6 @@ describe('SettingsDialog Lab two-tier layout', () => {
     )!;
     const notifySwitch = document.querySelector<HTMLButtonElement>(
       'button[role="switch"][aria-label="进展更新"]',
-    )!;
-    const waitForSwitch = document.querySelector<HTMLButtonElement>(
-      'button[role="switch"][aria-label="等待后台任务"]',
     )!;
     const readMediaMergedSwitch = document.querySelector<HTMLButtonElement>(
       'button[role="switch"][aria-label="统一读取图片和视频"]',
@@ -278,7 +263,6 @@ describe('SettingsDialog Lab two-tier layout', () => {
     expect(contextSwitch.getAttribute('aria-checked')).toBe('false');
     expect(promptPredictionSwitch.getAttribute('aria-checked')).toBe('false');
     expect(notifySwitch.getAttribute('aria-checked')).toBe('false');
-    expect(waitForSwitch.getAttribute('aria-checked')).toBe('false');
     expect(readMediaMergedSwitch.getAttribute('aria-checked')).toBe('false');
     expect(sessionMentionsSwitch.getAttribute('aria-checked')).toBe('false');
     expect(sidebarTabsSwitch.getAttribute('aria-checked')).toBe('false');
@@ -348,11 +332,6 @@ describe('SettingsDialog Lab two-tier layout', () => {
     expect(setConfig).toHaveBeenCalledWith({ experimental: { desktop: { notify_user: true } } });
     expect(notifySwitch.getAttribute('aria-checked')).toBe('true');
 
-    waitForSwitch.click();
-    await flush();
-    expect(setConfig).toHaveBeenCalledWith({ experimental: { desktop: { wait_for: true } } });
-    expect(waitForSwitch.getAttribute('aria-checked')).toBe('true');
-
     readMediaMergedSwitch.click();
     await flush();
     expect(setConfig).toHaveBeenCalledWith({ experimental: { desktop: { read_media_merged: true } } });
@@ -391,16 +370,16 @@ describe('SettingsDialog Lab two-tier layout', () => {
     expect(promptPredictionSwitch.getAttribute('aria-checked')).toBe('true');
 
     configStore().experimentalFeatures = configStore().experimentalFeatures.map((feature) =>
-      feature.id === 'prompt_prediction' || feature.id === 'wait_for'
+      feature.id === 'prompt_prediction' || feature.id === 'session_mentions'
         ? { ...feature, enabled: true, active: true, source: 'env' }
         : feature,
     );
     await flush();
 
     expect(promptPredictionSwitch.disabled).toBe(true);
-    expect(waitForSwitch.disabled).toBe(true);
+    expect(sessionMentionsSwitch.disabled).toBe(true);
     expect(document.body.textContent).toContain('KIMI_CODE_EXPERIMENTAL_PROMPT_PREDICTION');
-    expect(document.body.textContent).toContain('KIMI_CODE_EXPERIMENTAL_WAIT_FOR');
+    expect(document.body.textContent).toContain('KIMI_CODE_EXPERIMENTAL_SESSION_MENTIONS');
 
     configStore().experimentalBeta = { ...configStore().experimentalBeta!, enabled: true, source: 'env' };
     await flush();
@@ -414,7 +393,6 @@ describe('SettingsDialog Lab two-tier layout', () => {
     ).toBeNull();
     expect(contextSwitch.disabled).toBe(true);
     expect(notifySwitch.disabled).toBe(true);
-    expect(waitForSwitch.disabled).toBe(true);
     expect(readMediaMergedSwitch.disabled).toBe(true);
     expect(sessionMentionsSwitch.disabled).toBe(true);
     expect(sidebarTabsSwitch.disabled).toBe(true);

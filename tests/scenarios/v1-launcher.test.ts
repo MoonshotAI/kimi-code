@@ -1,10 +1,10 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { readdir, readFile } from 'node:fs/promises';
-import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { text } from 'node:stream/consumers';
 
+import { startHttpFixture } from '@moonshot-ai/testkit/fixtures';
 import { homeFixtures, type HomeFixtures } from '@moonshot-ai/testkit/vitest';
 import { expect, test as base } from 'vitest';
 
@@ -12,19 +12,15 @@ const test = base.extend<HomeFixtures>(homeFixtures());
 
 test('the v1 runner reports an unavailable supplied server instead of skipping the cases', { timeout: 90_000 }, async ({ testHome }) => {
   const requests: string[] = [];
-  const server = createServer((request, response) => {
+  const server = await startHttpFixture((request, response) => {
     requests.push(request.method + ' ' + request.url);
     response.writeHead(503, { 'content-type': 'application/json' }).end(JSON.stringify({ code: 50001, msg: 'offline' }));
   });
-  server.listen(0, '127.0.0.1');
-  await once(server, 'listening');
   try {
-    const address = server.address();
-    if (address === null || typeof address === 'string') throw new Error('Missing probe port');
     const reportDir = join(testHome.root, 'reports');
     const child = spawn(process.execPath, [join(import.meta.dirname, 'run-v1.mjs')], {
       cwd: testHome.workspace,
-      env: { ...process.env, KIMI_SERVER_URL: 'http://127.0.0.1:' + String(address.port), KIMI_SERVER_E2E_REPORT_DIR: reportDir },
+      env: { ...process.env, KIMI_SERVER_URL: server.origin, KIMI_SERVER_E2E_REPORT_DIR: reportDir },
       stdio: ['ignore', 'pipe', 'pipe'],
       timeout: 75_000,
     });
@@ -44,6 +40,6 @@ test('the v1 runner reports an unavailable supplied server instead of skipping t
     }
     expect(await readFile(join(run, 'index.html'), 'utf8')).toContain('HTTP 503 GET /api/v1/meta');
   } finally {
-    await new Promise<void>(resolve => server.close(() => resolve()));
+    await server.close();
   }
 });

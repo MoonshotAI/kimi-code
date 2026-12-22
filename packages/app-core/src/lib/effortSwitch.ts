@@ -42,8 +42,9 @@ export function matchEffortSwitchRule(
   fromEffort: string,
   toEffort: string,
   sessionType: Exclude<ModelSwitchSessionType, 'all'>,
+  modelId?: string,
 ): EffortSwitchRule | undefined {
-  return matchModelSwitchRule(config?.confirm, fromEffort, toEffort, sessionType);
+  return matchModelSwitchRule(config?.confirm, fromEffort, toEffort, sessionType, modelId);
 }
 
 export function parseEffortSwitchConfig(raw: unknown): EffortSwitchConfig {

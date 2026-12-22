@@ -87,6 +87,11 @@ function money(cents: number, currency: string): string {
 function resetHint(resetAt: string | undefined): string {
   return resetAt === undefined ? '' : formatResetAt(resetAt, t, locale.value);
 }
+
+defineExpose({
+  reload: load,
+  isFreeAccountError,
+});
 </script>
 
 <template>
@@ -182,17 +187,6 @@ function resetHint(resetAt: string | undefined): string {
 <style scoped src="@moonshot-ai/app-components/plan-usage.css"></style>
 
 <style scoped>
-.pu-state {
-  color: var(--color-text-muted);
-  font-size: var(--text-sm);
-}
-.pu-error-text {
-  flex: 1;
-  min-width: 0;
-}
-.pu-empty {
-  color: var(--color-text-faint);
-}
 .pu-legend {
   display: flex;
   align-items: center;

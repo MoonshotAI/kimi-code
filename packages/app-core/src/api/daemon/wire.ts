@@ -62,6 +62,10 @@ import type {
   oauthLogoutResponseSchema,
   oauthManagedWorkspaceSchema,
   oauthManagedWorkspacesResultSchema,
+  oauthQuotaResetCardEligibilityResultSchema,
+  oauthQuotaResetCardSchema,
+  oauthQuotaResetCardsResultSchema,
+  oauthQuotaResetCardUseResultSchema,
   oauthRegionResultSchema,
   oauthWorkspaceSwitchResponseSchema,
   pingMessageSchema,
@@ -360,6 +364,16 @@ export type WireManagedWorkspace = z.infer<typeof oauthManagedWorkspaceSchema>;
 export type WireManagedWorkspacesResult = z.infer<typeof oauthManagedWorkspacesResultSchema>;
 
 export type WireWorkspaceSwitchResult = z.infer<typeof oauthWorkspaceSwitchResponseSchema>;
+
+export type WireQuotaResetCard = z.infer<typeof oauthQuotaResetCardSchema>;
+
+export type WireQuotaResetCardsResult = z.infer<typeof oauthQuotaResetCardsResultSchema>;
+
+export type WireQuotaResetCardEligibilityResult = z.infer<
+  typeof oauthQuotaResetCardEligibilityResultSchema
+>;
+
+export type WireQuotaResetCardUseResult = z.infer<typeof oauthQuotaResetCardUseResultSchema>;
 
 export type WireFileMeta = z.infer<typeof fileMetaSchema>;
 

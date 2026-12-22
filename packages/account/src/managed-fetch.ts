@@ -2,6 +2,7 @@ import { readApiErrorDetails } from './api-error';
 import { parseKimiCodeCustomHeaders } from './identity';
 
 export interface ManagedEndpointFetchOptions {
+  readonly method?: 'GET' | 'POST';
   readonly timeoutMs?: number;
   readonly fetchImpl?: typeof fetch;
   readonly headers?: Readonly<Record<string, string>>;
@@ -27,6 +28,7 @@ export async function fetchManagedJson(
   }, opts.timeoutMs ?? 8000);
   try {
     const res = await fetchImpl(url, {
+      ...(opts.method !== undefined ? { method: opts.method } : {}),
       headers: {
         ...parseKimiCodeCustomHeaders(),
         ...opts.headers,

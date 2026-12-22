@@ -78,8 +78,14 @@ onUnmounted(() => {
     @pointerenter="timer.pause"
     @pointerleave="resume"
   >
-    <span v-if="variant === 'success' || running" class="ui-toast__icon" aria-hidden="true">
+    <span
+      v-if="variant === 'success' || variant === 'danger' || variant === 'warning' || running"
+      class="ui-toast__icon"
+      aria-hidden="true"
+    >
       <Spinner v-if="running" size="sm" />
+      <Icon v-else-if="variant === 'danger'" name="close" />
+      <Icon v-else-if="variant === 'warning'" name="alert-triangle" />
       <Icon v-else name="check" />
     </span>
     <span class="ui-toast-bar__body">

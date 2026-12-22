@@ -4,16 +4,18 @@ import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
-import { partialEvidence } from './test-infra/shard-progress.mjs';
+import { partialEvidence, sourceOf } from './test-infra/shard-progress.mjs';
 import { journeyCatalog, previousCatalog, withHistoricalCatalog } from './test-infra/journey-history.mjs';
-import { readCaseCatalog } from './e2e-catalog.mjs';
+import { kindOf, readCaseCatalog } from './e2e-catalog.mjs';
 import { COVERAGE_NIGHTS, loadRunMap } from './e2e-feature-coverage.mjs';
-import { commitsBetween, recentRuns } from './main-history.mjs';
+import { commitsBetween, newestMainArtifactRun, ranSelfTests, recentRuns } from './main-history.mjs';
 import { crossNight, downloadHistory, EARLIER_NIGHTS, ghDownload, markText, MOST_NIGHTS, nightIndex, nightRecord, resultPart, validCase } from './nightly-history.mjs';
 import { PERF_JOB, readMetricDocuments, REPEAT_JOB, scorecard, scorecardMarkdown } from './nightly-scorecard.mjs';
 
 const MOST_CASES = 15;
 const MOST_COMMITS = 20;
+const MOST_PUSHES = 10;
+const MOST_ACTIONS = 5;
 const LONGEST_NOTE = 120;
 const BEIJING_OFFSET = 8 * 60 * 60 * 1000;
 const TRIAGE_NAME = /^[\p{L}\p{N}_.-]+$/u;
@@ -27,7 +29,7 @@ const RUN_ID = /^\d+$/;
 
 const CONCLUSIONS = { failure: '失败', cancelled: '被取消', timed_out: '超时', action_required: '等人批准', neutral: '结果不明' };
 
-const CASE_STATUSES = { failed: '', timedOut: '（超时）', interrupted: '（被中断）' };
+export const CASE_STATUSES = { failed: '', timedOut: '（超时）', interrupted: '（被中断）' };
 
 const VERDICTS = ['每次都复现', '时有时无', '复跑都通过', '没有复跑'];
 export const UNIT_JOBS = ['Windows unit tests', 'macOS unit tests', 'Linux unit tests on the latest LTS Node'];
@@ -42,6 +44,8 @@ const PARTS = [
 ];
 const MARK_ORDER = ['new', 'persistent', 'flaky', 'gap', 'unknown'];
 const MARK_NAMES = { new: '新出现', persistent: '连红', flaky: '偶发', gap: '中间缺记录', unknown: '之前几晚没有记录' };
+const SELF_TEST_ACTION = /^(\w+) (?:positive|negative): /;
+const SHARD = /, \d+\/\d+\)$/;
 const PULL_REQUEST = /^(.*?)\s*\(#(\d+)\)$/;
 
 function settled(conclusion) {
@@ -94,13 +98,13 @@ function placeOf(result, label) {
   return `${node === undefined ? `${platform} ` : `${platform}（${node}）`}· ${label}${shard}`;
 }
 
-function shortened(text) {
+export function shortened(text) {
   const line = text.replaceAll(/\s+/g, ' ').trim();
   return line.length > LONGEST_NOTE ? `${line.slice(0, LONGEST_NOTE)}…` : line;
 }
 
 function rerunTag(rerun, policy) {
-  if (rerun === undefined) return policy === undefined ? '没有复跑' : `没有复跑：一个作业只复跑前 ${policy.most} 条`;
+  if (rerun === undefined) return policy === undefined ? '没有复跑' : `没有复跑：一个作业只复跑 ${policy.most} 条，用户场景优先`;
   if (rerun.error !== undefined) return '复跑出错';
   const done = rerun.failed + rerun.passed;
   if (done === 0) return '复跑没跑完';
@@ -123,19 +127,20 @@ function verdictLine(failures) {
   return `同一提交上复跑的结果（只用来判断能不能稳定复现，作业照样算失败）：${parts.map(([name, count]) => `${name} ${count} 条`).join('，')}`;
 }
 
-function caseLine({ title, status, note, rerun, repeats }, policy, mark) {
+function caseLine({ title, status, note, rerun, repeats }, policy, mark, suspects = []) {
   const said = shortened(note);
+  const doubt = suspects.length === 0 ? '' : `（先查 ${suspects.join('、')}：同一端的自测也没通过）`;
   const tag = repeats === undefined ? rerunTag(rerun, policy) : `重复 ${repeats.total} 遍红 ${repeats.failed} 遍`;
-  return `· ${mark === undefined ? '' : `[${markText(mark)}]`}[${tag}] ${title}${CASE_STATUSES[status] ?? `（${status}）`}${said === '' ? '' : `：${said}`}`;
+  return `· ${mark === undefined ? '' : `[${markText(mark)}]`}[${tag}] ${title}${CASE_STATUSES[status] ?? `（${status}）`}${doubt}${said === '' ? '' : `：${said}`}`;
 }
 
-function groupedCases(results, markOf) {
+function groupedCases(results, markOf, suspectsOf = () => []) {
   const groups = new Map();
   const add = (place, line) => groups.set(place, [...(groups.get(place) ?? []), line]);
   for (const result of results) {
     const label = result.repeatEach > 1 ? project => `${project}，每条 ${result.repeatEach} 遍` : project => project;
     for (const error of result.errors) add(placeOf(result, '用例以外的错误'), `· ${shortened(error)}`);
-    for (const failure of result.failures) add(placeOf(result, label(failure.project)), caseLine(failure, result.rerun, markOf(result, failure)));
+    for (const failure of result.failures) add(placeOf(result, label(failure.project)), caseLine(failure, result.rerun, markOf(result, failure), suspectsOf(result, failure)));
   }
   return [...groups].toSorted(([left], [right]) => left.localeCompare(right));
 }
@@ -181,21 +186,22 @@ function lark(text) {
   return { tag: 'div', text: { tag: 'lark_md', content: text } };
 }
 
-function heading(text) {
+export function heading(text) {
   return lark(`**${text}**`);
 }
 
-function plain(lines) {
+export function plain(lines) {
   return { tag: 'div', text: { tag: 'plain_text', content: lines.join('\n') } };
 }
 
-function button(text, url, type = 'default') {
+export function button(text, url, type = 'default') {
   return { tag: 'button', type, text: { tag: 'plain_text', content: text }, url };
 }
 
-function commitLine({ sha, subject }) {
+function commitLine({ sha, subject, by }) {
   const pull = PULL_REQUEST.exec(subject);
-  return pull === null ? `· ${sha.slice(0, 9)} ${shortened(subject)}` : `· #${pull[2]} ${shortened(pull[1])}`;
+  const line = pull === null ? `· ${sha.slice(0, 9)} ${shortened(subject)}` : `· #${pull[2]} ${shortened(pull[1])}`;
+  return by === undefined ? line : `${line}（${by}）`;
 }
 
 function runLink(base) {
@@ -204,7 +210,7 @@ function runLink(base) {
 
 function candidateLines(run, { jobs, base, status, total, commits }, listed) {
   const names = jobs.join('、');
-  if (base === undefined) return [plain([`${names}：最近 ${MOST_NIGHTS} 次每晚运行和上次全绿的合并后运行里都没有通过的记录，列不出候选提交`])];
+  if (base === undefined) return [plain([`${names}：最近 ${MOST_NIGHTS} 次每晚运行和 ${MOST_PUSHES} 次全绿的合并后运行里都没有通过的记录，列不出候选提交`])];
   if (status === 'identical') return [lark(`${names}：上次通过的${runLink(base)}测的就是这个提交，之后没有新提交。`)];
   if (status === 'behind' || status === 'diverged') return [lark(`${names}：上次通过的${runLink(base)}不在这个提交之前，列不出候选提交。`)];
   const fresh = commits.filter(({ sha }) => !listed.has(sha));
@@ -217,7 +223,7 @@ function candidateLines(run, { jobs, base, status, total, commits }, listed) {
   return lines.length === 0 ? [since] : [since, plain(lines)];
 }
 
-function candidateSection(run, candidates, inPart) {
+export function candidateSection(run, candidates, inPart) {
   const title = heading('上次通过以来的提交');
   if (candidates.error !== undefined) return [title, plain([`没能读到候选提交：${shortened(candidates.error)}`])];
   const groups = candidates.groups.map(group => ({ ...group, jobs: group.jobs.filter(inPart) })).filter(group => group.jobs.length > 0);
@@ -230,7 +236,7 @@ export function triageUser(value) {
   return value;
 }
 
-function triageRequest(user, url) {
+export function triageRequest(user, url) {
   return {
     tag: 'div',
     text: {
@@ -251,24 +257,70 @@ function somethingFailed(jobs, results) {
   return jobReport(jobs).broken.length > 0 || results.some(result => result.unreadable !== undefined || result.errors.length > 0 || result.failures.length > 0);
 }
 
-function caseSection(results, fullResults, history) {
+function isToolCheck({ file }) {
+  return typeof file === 'string' && kindOf(file) !== 'scenario';
+}
+
+function surfaceKey(result, { projectName }) {
+  return `${result.platform}/${projectName?.split('-')[0]}`;
+}
+
+function suspectActions(results, catalog) {
+  const failing = new Map();
+  for (const result of results) {
+    for (const failure of result.failures) {
+      const action = isToolCheck(failure) ? SELF_TEST_ACTION.exec(failure.title)?.[1] : undefined;
+      if (action === undefined) continue;
+      const key = surfaceKey(result, failure);
+      failing.set(key, (failing.get(key) ?? new Set()).add(action));
+    }
+  }
+  const used = new Map(catalog?.cases.map(entry => [entry.file, entry.actions ?? []]));
+  return (result, failure) => (isToolCheck(failure) ? [] : (used.get(failure.file) ?? []).filter(action => failing.get(surfaceKey(result, failure))?.has(action)));
+}
+
+function verdictSection(results, execution, suspectsOf) {
+  const found = results.flatMap(result => result.failures.map(failure => ({ result, failure })));
+  const tools = found.filter(({ failure }) => isToolCheck(failure));
+  const scenarios = found.filter(({ failure }) => typeof failure.file === 'string' && !isToolCheck(failure));
+  const others = found.length - tools.length - scenarios.length;
+  const actions = [...new Set(tools.map(({ failure }) => SELF_TEST_ACTION.exec(failure.title)?.[1]).filter(action => action !== undefined))];
+  const doubtful = scenarios.filter(({ result, failure }) => suspectsOf(result, failure).length > 0).length;
+  const unproven = execution?.complete === true ? '全部通过' : '没有失败的记录，但结果不齐，不能算通过';
+  const named = actions.length === 0 ? '' : `，涉及 ${actions.slice(0, MOST_ACTIONS).join('、')}${actions.length > MOST_ACTIONS ? ` 等 ${actions.length} 个动作` : ''}`;
+  return [heading('结论'), plain([
+    `· 测试工具：${tools.length === 0 ? unproven : `${tools.length} 条检查没通过${named}`}`,
+    `· 用户场景：${scenarios.length === 0 ? unproven : `${scenarios.length} 条没通过${doubtful > 0 ? `，其中 ${doubtful} 条用到的动作自测也没通过，先查驱动或界面改动` : ''}`}`,
+    ...(others > 0 ? [`· 引擎随机探索等其他检查：${others} 条没通过`] : []),
+  ])];
+}
+
+function toolChecksLast(results, group) {
+  const only = tools => results.map(result => ({ ...result, errors: tools ? [] : result.errors, failures: result.failures.filter(failure => isToolCheck(failure) === tools) }));
+  return [...group(only(false)), ...group(only(true)).map(([place, cases]) => [`${place} · 驱动自测`, cases])];
+}
+
+function caseSection(results, part, history, suspectsOf) {
   const earlier = history.slice(0, EARLIER_NIGHTS);
   const markOf = marker(earlier);
-  const groups = groupedCases(results, markOf);
+  const group = listed => groupedCases(listed, markOf, suspectsOf);
+  const groups = part.key === 'e2e' ? toolChecksLast(results, group) : group(results);
   if (groups.length === 0) return [];
   const failures = results.flatMap(result => result.failures);
-  const lines = caseLines(groups, fullResults);
+  const lines = caseLines(groups, part.fullResults);
   const reran = failures.length > 0 && (results.some(result => result.rerun !== undefined) || failures.some(failure => failure.repeats !== undefined));
   const header = [...(reran ? [verdictLine(failures)] : []), ...crossNightLine(results, markOf, earlier)];
   return [heading(failures.length > 0 ? `没通过的用例（${failures.length} 条）` : '用例以外的错误'), plain([...header, ...lines])];
 }
 
-function partSection(run, part, jobs, results, candidates, history) {
+function partSection(run, part, jobs, results, { candidates, history, execution, catalog }) {
   const ran = jobs.filter(job => job.status === 'completed' && job.conclusion !== 'skipped');
   const { broken, skipped } = jobReport(jobs);
-  const cases = caseSection(results, part.fullResults, history);
+  const suspectsOf = part.key === 'e2e' ? suspectActions(results, catalog) : undefined;
+  const cases = caseSection(results, part, history, suspectsOf);
   if (broken.length === 0 && cases.length === 0) return ran.length === 0 ? [] : [{ tag: 'hr' }, lark(`**【${part.title}】**${ran.length} 个作业全部通过`)];
   const elements = [{ tag: 'hr' }, lark(`**【${part.title}】**`)];
+  if (part.key === 'e2e' && results.length > 0) elements.push(...verdictSection(results, execution, suspectsOf));
   if (broken.length > 0) {
     const lines = broken.map(jobLine);
     if (skipped > 0) lines.push(`另有 ${skipped} 个作业被跳过，没有运行`);
@@ -279,14 +331,14 @@ function partSection(run, part, jobs, results, candidates, history) {
   return elements;
 }
 
-export function failureCard({ run, jobs, results, triage, rehearsal = false, candidates, history = [], scorecardLine }) {
+export function failureCard({ run, jobs, results, triage, rehearsal = false, candidates, history = [], scorecardLine, execution, catalog }) {
   if (!somethingFailed(jobs, results)) return undefined;
   const readable = results.filter(result => result.unreadable === undefined);
   const unreadable = results.filter(result => result.unreadable !== undefined);
   const elements = [plain([`${run.head_branch}@${run.head_sha.slice(0, 9)} · ${EVENTS[run.event] ?? run.event}`, ...(scorecardLine === undefined ? [] : [scorecardLine])])];
   for (const part of PARTS) {
     const partJobs = jobs.filter(job => partOf(job.name) === part.key);
-    elements.push(...partSection(run, part, partJobs, readable.filter(result => resultPart(result) === part.key), candidates, history));
+    elements.push(...partSection(run, part, partJobs, readable.filter(result => resultPart(result) === part.key), { candidates, history, execution, catalog }));
   }
   if (unreadable.length > 0) elements.push({ tag: 'hr' }, plain(['结果文件没读全，有些用例没有列出', ...unreadable.map(result => `· ${shortened(result.unreadable)}`)]));
   elements.push(
@@ -325,8 +377,8 @@ export async function send({ webhook, secret, card, now = Date.now, fetchImpl = 
 }
 
 export function githubClient({ token, repo, apiUrl = 'https://api.github.com', fetchImpl = fetch }) {
+  const headers = { Accept: 'application/vnd.github+json', Authorization: `Bearer ${token}`, 'X-GitHub-Api-Version': '2022-11-28' };
   async function get(path, text = false) {
-    const headers = { Accept: 'application/vnd.github+json', Authorization: `Bearer ${token}`, 'X-GitHub-Api-Version': '2022-11-28' };
     const response = await fetchImpl(`${apiUrl}/${path}`, { headers, ...(text && { signal: AbortSignal.timeout(15000) }) });
     if (!response.ok) throw new Error(`GET ${path} failed with HTTP ${response.status}: ${(await response.text()).slice(0, 300)}`);
     return text ? response.text() : response.json();
@@ -337,6 +389,12 @@ export function githubClient({ token, repo, apiUrl = 'https://api.github.com', f
     jobs: async (runId, attempt) => (await get(`repos/${repo}/actions/runs/${runId}/attempts/${attempt}/jobs?per_page=100`)).jobs,
     recentRuns: options => recentRuns({ get, repo, ...options }),
     commitsBetween: (base, head) => commitsBetween({ get, repo, base, head }),
+    newestMainArtifactRun: name => newestMainArtifactRun({ get, repo, name }),
+    rerunFailedJobs: async runId => {
+      const path = `repos/${repo}/actions/runs/${runId}/rerun-failed-jobs`;
+      const response = await fetchImpl(`${apiUrl}/${path}`, { method: 'POST', headers });
+      if (!response.ok) throw new Error(`POST ${path} failed with HTTP ${response.status}: ${(await response.text()).slice(0, 300)}`);
+    },
   };
 }
 
@@ -350,24 +408,40 @@ export function unknownOutcomeCard({ runUrl, reason, triage, rehearsal = false }
   return { config: { wide_screen_mode: true }, header: { template: 'orange', title: { tag: 'plain_text', content: `${rehearsal ? REHEARSAL : ''}每晚测试：没能读到结果` } }, elements };
 }
 
-async function basesFor(github, run, names) {
+function onlyScenariosFailed(name, results) {
+  const source = sourceOf(name)?.source;
+  const own = results.filter(result => result.source === source && source !== undefined);
+  const failures = own.flatMap(result => result.failures ?? []);
+  return failures.length > 0 && own.every(result => result.errors?.length === 0) && !failures.some(isToolCheck);
+}
+
+function passedIn(candidate, jobs, scenarioOnly) {
+  const passed = jobs.filter(job => job.conclusion === 'success').map(job => job.name);
+  const exact = new Set(passed);
+  if (candidate.event !== 'push') return name => exact.has(name);
+  const surfaces = new Set(passed.map(name => name.replace(SHARD, ')')));
+  const full = ranSelfTests(jobs);
+  return name => (scenarioOnly(name) ? surfaces.has(name.replace(SHARD, ')')) : full && exact.has(name));
+}
+
+async function basesFor(github, run, names, scenarioOnly) {
   const window = { workflow: run.workflow_id, currentRunId: run.id, createdBefore: run.created_at };
-  const pushes = await github.recentRuns({ ...window, event: 'push', status: 'success', most: 1 });
+  const pushes = await github.recentRuns({ ...window, event: 'push', status: 'success', most: MOST_PUSHES });
   const nights = await github.recentRuns({ ...window, event: 'schedule', most: MOST_NIGHTS });
   const bases = new Map();
   for (const candidate of [...pushes, ...nights].toSorted((a, b) => b.createdAt.localeCompare(a.createdAt))) {
     const pending = names.filter(name => !bases.has(name));
     if (pending.length === 0) break;
-    const passed = new Set((await github.jobs(candidate.id, candidate.attempt)).filter(job => job.conclusion === 'success').map(job => job.name));
-    for (const name of pending) if (passed.has(name)) bases.set(name, candidate);
+    const passed = passedIn(candidate, await github.jobs(candidate.id, candidate.attempt), scenarioOnly);
+    for (const name of pending) if (passed(name)) bases.set(name, candidate);
   }
   return bases;
 }
 
-async function candidatesFor(github, run, jobs) {
+async function candidatesFor(github, run, jobs, results) {
   const names = jobReport(jobs).broken.map(job => job.name);
   try {
-    const bases = await basesFor(github, run, names);
+    const bases = await basesFor(github, run, names, name => onlyScenariosFailed(name, results));
     const groups = [];
     for (const name of names) {
       const base = bases.get(name);
@@ -421,7 +495,7 @@ export async function notify({ runId, runUrl, resultsDir, resultsDownloadFailed 
     if (catalog?.commit === record.run.sha && catalog?.reports?.length) record.journeyCatalog = journeyCatalog(catalog);
     write({ record, scorecard: scores });
     if (!somethingFailed(jobs, results)) return scores.execution?.complete === false || scores.repeatExecution?.problems.length ? 'incomplete' : 'passed';
-    card = failureCard({ run, jobs, results, triage, rehearsal, candidates: await candidatesFor(github, run, jobs), history, scorecardLine: scores.headline });
+    card = failureCard({ run, jobs, results, triage, rehearsal, candidates: await candidatesFor(github, run, jobs, results), history, scorecardLine: scores.headline, execution: scores.execution, catalog });
   } catch (error) {
     await post(unknownOutcomeCard({ runUrl, reason: error.message, triage, rehearsal }));
     throw error;

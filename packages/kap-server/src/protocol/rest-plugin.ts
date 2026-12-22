@@ -29,7 +29,7 @@ export const pluginSummarySchema = z.object({
     z.object({ severity: z.enum(['error', 'warn', 'info']), message: z.string() }),
   ).optional(),
   managed: z.boolean().optional(),
-  source: z.enum(['local-path', 'zip-url', 'github']),
+  source: z.enum(['local-path', 'zip-url', 'github', 'git']),
   origin: z.enum(['marketplace', 'custom', 'unknown']),
   catalog_id: z.string().optional(),
   installed_at: z.string(),

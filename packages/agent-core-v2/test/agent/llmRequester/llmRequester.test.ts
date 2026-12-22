@@ -1,4 +1,4 @@
-import { call, httpError, networkError, say, withResponseId, withUsage, type ViewMessage } from '@moonshot-ai/testkit/model';
+import { call, httpError, networkError, rawResponse, say, withResponseId, withUsage, type ViewMessage } from '@moonshot-ai/testkit/model';
 import type {
   Message,
   StreamedMessagePart,
@@ -695,6 +695,15 @@ describe('LLMRequester service migration coverage', () => {
       {
         recovery: 'media-degraded',
         response: httpError(413, { message: 'Request Entity Too Large' }),
+        keptMedia: 2,
+      },
+      {
+        recovery: 'media-degraded after a gateway HTML page',
+        response: rawResponse({
+          status: 413,
+          headers: { 'content-type': 'text/html' },
+          chunks: ['<html><head><title>413 Request Entity Too Large</title></head><body>nginx</body></html>'],
+        }),
         keptMedia: 2,
       },
       {

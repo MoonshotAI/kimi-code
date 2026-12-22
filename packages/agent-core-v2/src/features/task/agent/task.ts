@@ -30,6 +30,21 @@ export interface AgentTaskOutputTail {
   readonly data: Uint8Array;
 }
 
+export interface AgentTaskIncrementalOutput {
+  readonly outputPath?: string;
+  readonly outputSizeBytes: number;
+  readonly previousCursorBytes?: number;
+  readonly oldEndBytes: number;
+  readonly newStartBytes: number;
+  readonly cursorBytes: number;
+  readonly oldOutput: string;
+  readonly newOutput: string;
+  readonly newOutputBytes: number;
+  readonly omittedBytes: number;
+  readonly truncated: boolean;
+  readonly fullOutputAvailable: boolean;
+}
+
 export interface AgentTaskNotificationContext {
   readonly agentId: string;
   readonly notificationType: string;
@@ -51,6 +66,12 @@ export interface IAgentTaskService {
   ): Promise<AgentTaskOutputSnapshot>;
   readOutput(taskId: string, tail?: number): Promise<string>;
   readOutputTail(taskId: string, maxBytes: number): Promise<AgentTaskOutputTail>;
+  outputSizeBytes(taskId: string): number | undefined;
+  readIncrementalOutput(
+    taskId: string,
+    maxNewBytes?: number,
+    oldLines?: number,
+  ): Promise<AgentTaskIncrementalOutput | undefined>;
   detach(taskId: string, text?: string): AgentTaskInfo | undefined;
   stop(taskId: string, reason?: string): Promise<AgentTaskInfo | undefined>;
   stopByUser(taskId: string): Promise<AgentTaskInfo | undefined>;

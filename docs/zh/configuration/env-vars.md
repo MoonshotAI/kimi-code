@@ -180,7 +180,6 @@ kimi
 | `KIMI_CODE_EXPERIMENTAL_SIDEBAR_MULTI_TAB` | 在桌面端和 Web UI 中启用实验性的多标签页会话列表（`进行中` / `已完成` / `项目`；持久配置等价于在 `config.toml` 的 `[experimental.desktop]` 或 `[experimental.cli]` 下设置 `sidebar_multi_tab = true`） | 真值：`1`/`true`/`yes`/`on`；假值：`0`/`false`/`no`/`off` |
 | `KIMI_CODE_EXPERIMENTAL_TOWER` | 启用实验性 [Tower 多 Agent 协作](../guides/tower.md) 和 `/tower` 命令，需在启动前设置。持久配置等价于在 `config.toml` 的 `[experimental.cli]` 或 `[experimental.desktop]` 下设置 `tower = true`；在运行中的进程里修改该配置后，需要重启 Kimi Code | 真值：`1`/`true`/`yes`/`on`；假值：`0`/`false`/`no`/`off` |
 | `KIMI_CODE_EXPERIMENTAL_TUI_DOM` | 启用 Beta 阶段的新全屏渲染器，用新的渲染引擎绘制 TUI 全屏模式，需在启动前设置。持久配置等价于在 `config.toml` 的 `[experimental.cli]` 下设置 `tui_dom = true`；在运行中的进程里修改该配置后，需要重启 Kimi Code | 真值：`1`/`true`/`yes`/`on`；假值：`0`/`false`/`no`/`off` |
-| `KIMI_CODE_EXPERIMENTAL_WAIT_FOR` | 在 TUI、桌面端和 Web UI 中启用实验性的 [`WaitFor`](../reference/tools.md#后台任务) 工具，让 Agent 可以在当前轮次内等待后台任务完成（持久配置等价于在 `config.toml` 的 `[experimental.cli]` 或 `[experimental.desktop]` 下设置 `wait_for = true`） | 真值：`1`/`true`/`yes`/`on`；假值：`0`/`false`/`no`/`off` |
 | `KIMI_CODE_WATCH` | 是否挂文件系统 watch 以热更新配置和工作区文件，优先级高于 `[watch] enabled`（默认 `true`） | 真值：`1`/`true`/`yes`/`on`；假值：`0`/`false`/`no`/`off` |
 | `KIMI_CODE_PERSISTENCE_MINIDB_READMODEL` | 会话索引使用内置 `node:sqlite` 单后端读模型，优先级高于 `[database] base`（默认 `true`） | 真值：`1`/`true`/`yes`/`on`；假值：`0`/`false`/`no`/`off` |
 | `KIMI_CODE_SESSION_INDEX_WAL` | 是否为会话索引启用 SQLite WAL 模式；网络文件系统会自动关闭 WAL（默认 `true`） | 真值：`1`/`true`/`yes`/`on`；假值：`0`/`false`/`no`/`off` |

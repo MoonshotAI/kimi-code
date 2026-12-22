@@ -81,7 +81,7 @@ export interface FlexItemStyle {
 	 * - A Box clips its children in flow, wherever their insets move them, to its content box.
 	 * - A ScrollView shows its content only inside its padding, where CSS scrolls content into the padding.
 	 * - Neither absolutely positioned descendants nor the offsets of relatively positioned ones count toward a
-	 *   ScrollView's scrollHeight, so what they put past the end of its content cannot be scrolled to.
+	 *   ScrollView's scrollWidth or scrollHeight, so what they put past the end of its content cannot be scrolled to.
 	 * - An absolutely positioned element without a width or both horizontal insets is as wide as its widest line, where
 	 *   CSS wraps its text to the room the parent leaves it.
 	 */
@@ -111,13 +111,32 @@ export interface BoxStyle extends FlexItemStyle {
 	paddingLeft?: number;
 	/**
 	 * Draws a border one cell wide around the box, inside its width and height, as a CSS border does: "solid" with
-	 * ┌─┐ corners, "rounded" with ╭─╮ corners. borderLeftStyle and borderLeftColor, when set, take over the left side.
+	 * ┌─┐ corners, "rounded" with ╭─╮ corners. Setting it clears the styles the sides set, as the CSS shorthand does.
 	 */
 	borderStyle?: "none" | "solid" | "rounded";
+	/** The color of every side. Setting it clears the colors the sides set, as the CSS shorthand does. */
 	borderColor?: StyleColor;
-	/** "solid" draws │ down the left column of the box, which its content then starts after, as a CSS border does. */
+	/**
+	 * The style of one side, which takes over from borderStyle for that side, as in CSS: "solid" draws it, and the
+	 * content then starts inside it; "none" leaves it out. A corner is drawn only where both of its sides are, in the
+	 * color of the top or bottom side, rounded when borderStyle is "rounded".
+	 */
+	borderTopStyle?: "none" | "solid";
+	borderRightStyle?: "none" | "solid";
+	borderBottomStyle?: "none" | "solid";
 	borderLeftStyle?: "none" | "solid";
+	/** The color of one side, which takes over from borderColor for that side. */
+	borderTopColor?: StyleColor;
+	borderRightColor?: StyleColor;
+	borderBottomColor?: StyleColor;
 	borderLeftColor?: StyleColor;
+	/**
+	 * How much of what the box paints shows, from 0 to 1, as CSS opacity: the rest is what was under it. What the box
+	 * paints includes its descendants, and absolutely positioned ones that show outside it too. A terminal cannot blend,
+	 * so each cell's colors are mixed with the background under it, and until the terminal reported its background the
+	 * cells are made faint instead. Lines of an AnsiComponentElement and images in the box show in full.
+	 */
+	opacity?: number;
 	/**
 	 * "contain" works as CSS user-select: contain does: a selection started in the box cannot extend outside it, and
 	 * one started outside it ends at its edge instead of in it, while one that extends across it includes its content.
@@ -142,11 +161,19 @@ export interface Insets {
 	readonly left: number;
 }
 
-/** The border cells on each side of a box: borderLeftStyle, when set, decides the left side. */
+/** The border cells on each side of a box: a side's own style, when set, decides that side. */
 export function bordersOf(style: BoxStyle): Insets {
 	const border = style.borderStyle === "solid" || style.borderStyle === "rounded" ? 1 : 0;
-	const left = style.borderLeftStyle === undefined ? border : style.borderLeftStyle === "solid" ? 1 : 0;
-	return { top: border, right: border, bottom: border, left };
+	return {
+		top: sideBorder(style.borderTopStyle, border),
+		right: sideBorder(style.borderRightStyle, border),
+		bottom: sideBorder(style.borderBottomStyle, border),
+		left: sideBorder(style.borderLeftStyle, border),
+	};
+}
+
+function sideBorder(style: "none" | "solid" | undefined, border: number): number {
+	return style === undefined ? border : style === "solid" ? 1 : 0;
 }
 
 /** The cells on each side of a box that its border and padding take. */
@@ -231,7 +258,9 @@ export class LayoutExtras {
 	/** On a document root: the elements shown in its top layer, the last shown on top. */
 	topLayer: Element[] | undefined = undefined;
 	/** On a document root: the last scrollIntoView() call on an element that was not laid out yet. */
-	scrollRequest: { readonly element: Element; readonly block: ScrollBlock } | undefined = undefined;
+	scrollRequest:
+		| { readonly element: Element; readonly block: ScrollLogicalPosition; readonly inline: ScrollLogicalPosition }
+		| undefined = undefined;
 }
 
 const HIDDEN = 1;
@@ -551,6 +580,10 @@ const REPAINT_ONLY_STYLES: ReadonlySet<PropertyKey> = new Set([
 	"inverse",
 	"strikethrough",
 	"borderColor",
+	"opacity",
+	"borderTopColor",
+	"borderRightColor",
+	"borderBottomColor",
 	"borderLeftColor",
 	"userSelect",
 	"textOverflow",
@@ -567,8 +600,15 @@ interface OwnedStyle extends BoxStyle {
 	readonly [ownerSymbol]: Element;
 }
 
+/** The side properties each shorthand sets, which setting or removing the shorthand clears, as in CSS. */
+const LONGHANDS: ReadonlyMap<PropertyKey, readonly PropertyKey[]> = new Map([
+	["borderStyle", ["borderTopStyle", "borderRightStyle", "borderBottomStyle", "borderLeftStyle"]],
+	["borderColor", ["borderTopColor", "borderRightColor", "borderBottomColor", "borderLeftColor"]],
+]);
+
 const notifyingHandler: ProxyHandler<OwnedStyle> = {
 	set(target, key, value) {
+		clearLonghands(target, key);
 		if (!Object.is(Reflect.get(target, key), value)) {
 			Reflect.set(target, key, value);
 			target[ownerSymbol][styleChangedSymbol](key);
@@ -576,13 +616,23 @@ const notifyingHandler: ProxyHandler<OwnedStyle> = {
 		return true;
 	},
 	deleteProperty(target, key) {
-		if (Object.hasOwn(target, key)) {
-			Reflect.deleteProperty(target, key);
-			target[ownerSymbol][styleChangedSymbol](key);
-		}
+		clearLonghands(target, key);
+		removeStyle(target, key);
 		return true;
 	},
 };
+
+function clearLonghands(target: OwnedStyle, key: PropertyKey): void {
+	const longhands = LONGHANDS.get(key);
+	if (longhands) for (const longhand of longhands) removeStyle(target, longhand);
+}
+
+function removeStyle(target: OwnedStyle, key: PropertyKey): void {
+	if (Object.hasOwn(target, key)) {
+		Reflect.deleteProperty(target, key);
+		target[ownerSymbol][styleChangedSymbol](key);
+	}
+}
 
 function attachOwner(values: BoxStyle, element: Element): asserts values is OwnedStyle {
 	Object.defineProperty(values, ownerSymbol, { value: element });
@@ -733,15 +783,22 @@ export abstract class Element {
 	}
 
 	/**
-	 * Scrolls the closest ScrollView around the element so that the element shows, as a browser does for a vertical
-	 * scroller. "nearest", the default, scrolls only when the element does not show yet, and only as far as it takes.
+	 * Scrolls the closest ScrollView around the element so that the element shows, as a browser does: `block` says where
+	 * it goes up and down, and `inline` where it goes across. "nearest" scrolls only when the element does not show yet,
+	 * and only as far as it takes. Both default to "nearest", as inline does in a browser, where block defaults to
+	 * "start". Unlike a browser, which scrolls each scrolling ancestor in turn, it scrolls only the closest ScrollView.
 	 * An element that is not laid out yet is scrolled to after the next layout.
 	 */
-	scrollIntoView(options: { readonly block?: ScrollBlock } = {}): void {
+	scrollIntoView(
+		options: { readonly block?: ScrollLogicalPosition; readonly inline?: ScrollLogicalPosition } = {},
+	): void {
 		const block = options.block ?? "nearest";
-		if (!scrollIntoViewNow(this, block)) {
+		const inline = options.inline ?? "nearest";
+		if (!scrollIntoViewNow(this, block, inline)) {
 			const root = rootOf(this);
-			if (root[layoutSymbol].extras?.host) ensureExtras(root[layoutSymbol]).scrollRequest = { element: this, block };
+			if (root[layoutSymbol].extras?.host) {
+				ensureExtras(root[layoutSymbol]).scrollRequest = { element: this, block, inline };
+			}
 		}
 		hostOf(this)?.requestRender();
 	}
@@ -784,7 +841,10 @@ export abstract class Element {
 				if (extras?.host) return { x, y, width, height };
 				break;
 			}
-			if (parent instanceof ScrollView) y -= parent.scrollTop;
+			if (parent instanceof ScrollView) {
+				x -= parent.scrollLeft;
+				y -= parent.scrollTop;
+			}
 			element = parent;
 		}
 		return { x: 0, y: 0, width: 0, height: 0 };
@@ -832,44 +892,97 @@ export class Box extends Element {
 export const scrollMetricsSymbol = Symbol("pi-tui.dom.scrollMetrics");
 
 export interface ScrollMetrics {
-	/** The height of the content, padding included, as of the last layout. */
+	/** The width of the content, padding and border included, as of the last layout. */
+	contentWidth: number;
+	/** The height of the content, padding and border included, as of the last layout. */
 	contentHeight: number;
-	/** The height the view shows the content in, as of the last layout. */
+	/**
+	 * The width the view shows the content in, as of the last layout: its border included, and the column it keeps for a
+	 * scroll bar left out.
+	 */
+	viewportWidth: number;
+	/**
+	 * The height the view shows the content in, as of the last layout: its border included, and the row it keeps for a
+	 * scroll bar left out.
+	 */
 	viewportHeight: number;
-	/** Whether the pointer is dragging the scroll bar. */
-	dragged: boolean;
+	/** The scroll bar whose thumb the pointer drags: "x" the one across the view, "y" the one down its side. */
+	dragged: "x" | "y" | undefined;
 }
 
 export interface ScrollStyle extends BoxStyle {
 	/**
-	 * "auto", the default, keeps the last column inside the border for a scroll bar, as scrollbar-gutter: stable does,
-	 * and draws the bar there while the content is taller than the view. "thin" keeps no column and draws only the
-	 * thumb, in the border color, on the right border or, without one, over the view's last column, where the thumb
-	 * takes the pointer before the content under it. "none" keeps no column and draws no bar.
+	 * The scroll bars of the view, both the one down its side and the one across it, as scrollbar-width sets both in a
+	 * browser. "auto", the default, keeps the last column inside the border for the bar down the side, as
+	 * scrollbar-gutter: stable does, though unlike it not where overflowY is "hidden", and draws the bar there while
+	 * the content is taller than the view. The bar across takes the last row inside the border while the content is
+	 * wider than the view, as a browser's classic scroll bar does, and the view shows its content in one row less.
+	 * "thin" keeps no room and draws only the thumbs. A view that draws the right or the bottom side of its border gets
+	 * the thumb on that side, in that side's color, and any other view over its last column or row, in borderColor,
+	 * where the thumb takes the pointer before the content under it. "none" keeps no room and draws no bar.
 	 */
 	scrollbarWidth?: "auto" | "thin" | "none";
 	/**
-	 * "auto", the default, lets the wheel scroll the document's scrolling element when it is over a popover in which
-	 * nothing scrolls that way, as scroll chaining does in a browser. "contain" keeps the wheel over the view in it, as
-	 * overscroll-behavior: contain does, even when the view has nothing to scroll.
+	 * "auto", the default, passes a turn of the wheel the view cannot scroll by at all, either way, on to the views
+	 * around it, and then to the document's scrolling element, as scroll chaining does in a browser. "contain" keeps
+	 * the wheel over the view in it, as overscroll-behavior: contain does, even when the view has nothing to scroll.
 	 */
 	overscrollBehavior?: "auto" | "contain";
+	/**
+	 * "auto" lets the wheel scroll the view sideways, and shows a scroll bar across it while its content is wider than
+	 * the view, as overflow-x: auto does in a browser. "hidden", the default, lets only scrollLeft and scrollIntoView()
+	 * scroll it that way, and shows no bar, as overflow-x: hidden does. The default differs from a browser, where a box
+	 * with overflow-y: auto that does not set overflow-x scrolls sideways too.
+	 */
+	overflowX?: "auto" | "hidden";
+	/**
+	 * "auto", the default, lets the wheel scroll the view up and down, and shows a scroll bar down its side while its
+	 * content is taller than the view, as overflow-y: auto does in a browser. "hidden" lets only scrollTop and
+	 * scrollIntoView() scroll it that way, and shows no bar, as overflow-y: hidden does.
+	 */
+	overflowY?: "auto" | "hidden";
 }
 
 /**
- * A box that shows its children through a window it scrolls up and down, as a browser box with overflow-y: auto does.
- * The wheel scrolls it, and its scroll bar can be dragged.
+ * A box that shows its children through a window it scrolls, as a browser box with overflow: auto does: up and down,
+ * and sideways where its overflowX is "auto". The wheel scrolls it, and its scroll bar can be dragged.
  */
 export class ScrollView extends Box {
 	declare readonly style: ScrollStyle;
 	/** @internal */
 	override readonly [hooksSymbol]: ScrollHooks = {
 		contentWidth: (width) => this.contentWidth(width),
-		afterLayout: (contentHeight, viewportHeight) => this.afterLayout(contentHeight, viewportHeight),
+		afterLayout: (contentHeight, viewportHeight) => {
+			this.layOutAcross();
+			this.afterLayout(contentHeight, viewportHeight - scrollbarRows(this));
+		},
 	};
 	/** @internal */
-	readonly [scrollMetricsSymbol]: ScrollMetrics = { contentHeight: 0, viewportHeight: 0, dragged: false };
+	readonly [scrollMetricsSymbol]: ScrollMetrics = {
+		contentWidth: 0,
+		contentHeight: 0,
+		viewportWidth: 0,
+		viewportHeight: 0,
+		dragged: undefined,
+	};
+	private currentScrollLeft = 0;
 	private currentScrollTop = 0;
+
+	/**
+	 * The columns the view is scrolled by from the left edge of its content, as Element.scrollLeft is in a browser: from
+	 * 0, which shows that edge, to scrollWidth - clientWidth, which shows the right edge. Setting it scrolls the view,
+	 * which moves what the view shows over its content, as setting scrollTop does. Unlike a browser, which keeps what is
+	 * set in that range at once, the view keeps it as it is until its next layout brings it into the range.
+	 */
+	get scrollLeft(): number {
+		return this.currentScrollLeft;
+	}
+
+	set scrollLeft(scrollLeft: number) {
+		if (scrollLeft === this.currentScrollLeft) return;
+		this.currentScrollLeft = scrollLeft;
+		invalidateLayout(this)?.requestRender();
+	}
 
 	get scrollTop(): number {
 		return this.currentScrollTop;
@@ -882,24 +995,66 @@ export class ScrollView extends Box {
 		invalidateLayout(this)?.requestRender();
 	}
 
+	/**
+	 * The columns of its content, padding included, as of the last layout, as Element.scrollWidth is in a browser. The
+	 * content reaches as far right as its children in flow do. Unlike a browser, where it is never less than
+	 * clientWidth, it is less while they end before the right edge of the view, as scrollHeight is while they end
+	 * above its bottom.
+	 */
+	get scrollWidth(): number {
+		return Math.max(0, this[scrollMetricsSymbol].contentWidth - this.borderColumns());
+	}
+
 	/** The rows of its content, padding included, as of the last layout. */
 	get scrollHeight(): number {
 		return Math.max(0, this[scrollMetricsSymbol].contentHeight - this.borderRows());
 	}
 
-	/** The rows it shows its content in, inside its border, as of the last layout. */
+	/**
+	 * The columns it shows its content in, inside its border and without the column it keeps for a scroll bar, as of
+	 * the last layout, as Element.clientWidth is in a browser.
+	 */
+	get clientWidth(): number {
+		return Math.max(0, this[scrollMetricsSymbol].viewportWidth - this.borderColumns());
+	}
+
+	/**
+	 * The rows it shows its content in, inside its border and above the row it keeps for a scroll bar, as of the last
+	 * layout.
+	 */
 	get clientHeight(): number {
 		return Math.max(0, this[scrollMetricsSymbol].viewportHeight - this.borderRows());
 	}
 
 	protected contentWidth(width: number): number {
-		const { scrollbarWidth } = this[layoutSymbol].style;
-		return scrollbarWidth === "none" || scrollbarWidth === "thin" ? width : Math.max(0, width - 1);
+		const { scrollbarWidth = "auto", overflowY } = this[layoutSymbol].style;
+		return scrollbarWidth === "auto" && overflowY !== "hidden" ? Math.max(0, width - 1) : width;
+	}
+
+	private borderColumns(): number {
+		const borders = bordersOf(this[layoutSymbol].style);
+		return borders.left + borders.right;
 	}
 
 	private borderRows(): number {
 		const borders = bordersOf(this[layoutSymbol].style);
 		return borders.top + borders.bottom;
+	}
+
+	/** Measures how wide the content and the view are, once the content is laid out, and keeps scrollLeft in range. */
+	private layOutAcross(): void {
+		const node = this[layoutSymbol];
+		const metrics = this[scrollMetricsSymbol];
+		const insets = insetsOf(node.style);
+		let right = insets.left;
+		for (const child of node.children) {
+			const { rect, inFlow } = child[layoutSymbol];
+			if (inFlow && rect !== EMPTY_RECT) right = Math.max(right, rect.x + rect.width);
+		}
+		metrics.contentWidth = right + insets.right;
+		metrics.viewportWidth = this.contentWidth(node.rect.width);
+		const maxScrollLeft = metrics.contentWidth - metrics.viewportWidth;
+		this.currentScrollLeft = Math.max(0, Math.min(this.currentScrollLeft, maxScrollLeft));
 	}
 
 	protected afterLayout(contentHeight: number, viewportHeight: number): void {
@@ -910,43 +1065,68 @@ export class ScrollView extends Box {
 	}
 }
 
-export type ScrollBlock = "start" | "center" | "end" | "nearest";
+/**
+ * The rows a view keeps across its bottom for a scroll bar, as of its last layout: 1 while its scrollbarWidth "auto"
+ * draws a bar there, as its content is wider than it, and 0 otherwise.
+ */
+export function scrollbarRows(view: ScrollView): number {
+	const { style } = view[layoutSymbol];
+	const { contentWidth, viewportWidth } = view[scrollMetricsSymbol];
+	const auto = style.scrollbarWidth === undefined || style.scrollbarWidth === "auto";
+	return auto && style.overflowX === "auto" && contentWidth > viewportWidth ? 1 : 0;
+}
+
+/** Where scrollIntoView() puts an element in the view on one axis, as in a browser. */
+export type ScrollLogicalPosition = "start" | "center" | "end" | "nearest";
 
 /** Scrolls the closest ScrollView around a laid-out element to show it; false when the element is not laid out. */
-export function scrollIntoViewNow(element: Element, block: ScrollBlock): boolean {
+export function scrollIntoViewNow(
+	element: Element,
+	block: ScrollLogicalPosition,
+	inline: ScrollLogicalPosition,
+): boolean {
 	const node = element[layoutSymbol];
 	if (node.rect === EMPTY_RECT || node.hidden) return false;
+	let left = 0;
 	let top = 0;
 	for (let child: Element = element; ; ) {
 		const { rect, parent } = child[layoutSymbol];
+		left += rect.x + child[layoutSymbol].shiftX;
 		top += rect.y + child[layoutSymbol].shiftY;
 		if (!parent || child[layoutSymbol].topLayer) return true;
 		if (parent instanceof ScrollView) {
-			const { contentHeight, viewportHeight } = parent[scrollMetricsSymbol];
+			const { contentWidth, contentHeight, viewportWidth, viewportHeight } = parent[scrollMetricsSymbol];
 			const insets = insetsOf(parent[layoutSymbol].style);
-			const shown = viewportHeight - insets.top - insets.bottom;
-			const height = node.rect.height;
-			const current = parent.scrollTop;
-			const start = top - insets.top;
-			const end = start + height - shown;
-			const target =
-				block === "start"
-					? start
-					: block === "end"
-						? end
-						: block === "center"
-							? Math.round(start + height / 2 - shown / 2)
-							: current > start
-								? start
-								: current < end
-									? Math.min(start, end)
-									: current;
-			parent.scrollTop = Math.max(0, Math.min(contentHeight - viewportHeight, target));
+			const shownWidth = viewportWidth - insets.left - insets.right;
+			const shownHeight = viewportHeight - insets.top - insets.bottom;
+			const scrollLeft = scrollTarget(inline, parent.scrollLeft, left - insets.left, node.rect.width, shownWidth);
+			const scrollTop = scrollTarget(block, parent.scrollTop, top - insets.top, node.rect.height, shownHeight);
+			parent.scrollLeft = Math.max(0, Math.min(contentWidth - viewportWidth, scrollLeft));
+			parent.scrollTop = Math.max(0, Math.min(contentHeight - viewportHeight, scrollTop));
 			return true;
 		}
 		if (parent[layoutSymbol].rect === EMPTY_RECT) return false;
 		child = parent;
 	}
+}
+
+/**
+ * Where to scroll a view that shows `shown` cells of its content on an axis, and is scrolled to `current`, to put an
+ * item there `size` cells long, which starts `start` cells into the content.
+ */
+function scrollTarget(
+	position: ScrollLogicalPosition,
+	current: number,
+	start: number,
+	size: number,
+	shown: number,
+): number {
+	const end = start + size - shown;
+	if (position === "start") return start;
+	if (position === "end") return end;
+	if (position === "center") return Math.round(start + size / 2 - shown / 2);
+	if (current > start) return start;
+	return current < end ? Math.min(start, end) : current;
 }
 
 export abstract class CellCanvas extends Element {

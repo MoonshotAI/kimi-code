@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, normalize, sep } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import {
   childProcessTree,
@@ -63,6 +63,7 @@ import { attachMetric } from './metrics';
 import { checkPastedImage } from './pasted-image';
 import type { DesktopShutdown } from './desktop-shutdown';
 import { WindowsDesktop, WINDOWS_CLEANUP } from './windows-desktop';
+import { HeldCommand, type HeldExit } from './held-command';
 import { CLEANUP_ERROR, CLOSING_TITLE, DEFINED_AT, EXCLUSIONS, fullRequests, plainValue, RECORD_DATA, requestSummaries, scenarioLocation, SELF_TEST, type ActionCall, type CheckSource, type ClosingChecks, type DiskChange, type RecordData, type SelfTestTarget, type SourceLocation, type StepRequests } from './record-data';
 import { keepsRecordings, PRODUCT_LOG, recordMode, type Recording, type RecordingStart } from './replay';
 import { REBUILD_COVERAGE, rebuildCoverage, uncomparedRebuilds, type Rebuild } from './rebuilds';
@@ -114,10 +115,13 @@ export { referencedSession } from './session-reference';
 export { feedbackArchive } from './feedback-archive';
 export { occupyImportedSession } from './imported-session';
 export { expect };
+export { expectCompactionChain, expectSummary, expectTrailingStub } from './compaction-cache';
 export type { SecondTerminal };
 
 export { solidPng } from '@moonshot-ai/testkit/fixtures';
 export { offersPluginSkill, publishPlugin, type MarketplacePlugin } from './plugins';
+export const localPageUrl = (path: string): string => pathToFileURL(path).href;
+
 export { BROWSER_PERMISSION, browse, browserTab, browserElement, browserDialog, lastBrowserText, openBrowserPage, showsBrowserPage, uploadBrowserFile } from './browser';
 
 export interface SurfaceOptions {
@@ -173,6 +177,7 @@ export interface ScenarioOptions {
   readonly clipboard?: true;
   readonly windowsConsole?: true;
   readonly windowsClipboard?: string;
+  readonly localPages?: true;
   readonly serverToken?: NonNullable<SurfaceLaunch['serverToken']>;
   readonly withoutProject?: true;
   readonly serverFolderTaken?: true;
@@ -384,10 +389,10 @@ function promptCheck(verb: 'send' | 'importCliSession' | 'sendWhileInUse' | 'men
 
 function assertToolExpectation(expectation: ToolExpectation): void {
   const asked: { readonly name: string; readonly status: string; readonly output?: unknown } = expectation;
-  if (asked.name !== 'Bash' && (asked.output !== undefined || (asked.name !== 'WaitFor' && asked.status === 'running'))) {
+  if (asked.name !== 'Bash' && (asked.output !== undefined || (asked.name !== 'TaskOutput' && asked.status === 'running'))) {
     throw new Error(`expectTool() can expect a running tool, or the output of a tool, only for Bash, not for ${asked.name}.`);
   }
-  if (expectation.name === 'WaitFor') return;
+  if (expectation.name === 'TaskOutput') return;
   if (asked.status === 'rejected' && asked.output !== undefined) {
     throw new Error('expectTool() cannot expect output of a rejected command: it never ran.');
   }
@@ -408,7 +413,7 @@ function assertToolExpectation(expectation: ToolExpectation): void {
   }
 }
 
-function lineCheck(verb: 'expectError' | 'expectAbsent' | 'rejectWithFeedback' | 'revisePlan' | 'expectPlanReview' | 'approvePlan' | 'answer' | 'answerOther' | 'switchModel' | 'setSubagentModel' | 'installPlugin' | 'setPluginEnabled' | 'uninstallPlugin' | 'btw' | 'searchSession' | 'runInTerminal' | 'expectTerminal' | 'quoteTerminalOutput' | 'runShell' | 'expectShellOutput' | 'expectPageDialog' | 'answerPageDialog' | 'closeBrowserTab' | 'setSitePermission' | 'expectSubagents' | 'expectSubagentConversation' | 'openTask' | 'expectTaskPanel'): (text: string) => void {
+function lineCheck(verb: 'expectError' | 'expectAbsent' | 'rejectWithFeedback' | 'revisePlan' | 'expectPlanReview' | 'approvePlan' | 'answer' | 'answerOther' | 'switchModel' | 'setSubagentModel' | 'installPlugin' | 'setPluginEnabled' | 'uninstallPlugin' | 'btw' | 'searchSession' | 'runInTerminal' | 'expectTerminal' | 'quoteTerminalOutput' | 'runShell' | 'expectShellOutput' | 'expectPageDialog' | 'answerPageDialog' | 'closeBrowserTab' | 'setSitePermission' | 'copyFromLinkedPage' | 'expectSubagents' | 'expectSubagentConversation' | 'openTask' | 'expectTaskPanel'): (text: string) => void {
   return (text) => {
     if (!/^[ -~]+$/.test(text) || text !== text.trim()) {
       throw new Error(`${verb}() takes one line of printable ASCII without surrounding spaces, got ${JSON.stringify(text)}`);
@@ -641,6 +646,11 @@ const PRECHECKS: { readonly [V in Verb]?: (...args: Parameters<Actions[V]>) => v
   },
   closeBrowserTab: lineCheck('closeBrowserTab'),
   setSitePermission: lineCheck('setSitePermission'),
+  copyFromLinkedPage: (link, button, copied) => {
+    lineCheck('copyFromLinkedPage')(link);
+    lineCheck('copyFromLinkedPage')(button);
+    lineCheck('copyFromLinkedPage')(copied);
+  },
   runInTerminal: lineCheck('runInTerminal'),
   expectTerminal: lineCheck('expectTerminal'),
   runShell: lineCheck('runShell'),
@@ -718,7 +728,8 @@ class ScenarioSession {
   private readonly variant: Variant | undefined;
   private readonly desktopShutdown: DesktopShutdown[] = [];
   private windowsDesktop: WindowsDesktop | undefined;
-  private readonly holds = new Set<string>();
+  private readonly holds = new Map<string, HeldCommand | undefined>();
+  private desktopCommands = 0;
   private readonly declared = new Map<string, string | undefined>();
   private home: TestHome | undefined;
   private model: FakeModel | undefined;
@@ -851,6 +862,7 @@ class ScenarioSession {
           model,
           workspaceTrust: this.workspaceTrust,
           ...(options.windowsConsole ? { windowsConsole: true as const } : {}),
+          ...(options.localPages ? { localPages: true as const } : {}),
           ...(options.windowsClipboard ? { windowsClipboard: workspaceKey(options.windowsClipboard) } : {}),
           ...(options.args === undefined ? {} : { args: options.args }),
           ...(options.kimiCliSession === undefined ? {} : { kimiCliMigration: 'with-sessions' }),
@@ -1400,38 +1412,56 @@ class ScenarioSession {
 
   private async shutdownProblems(driver: SurfaceDriver<Surface>, quit: () => Promise<void>): Promise<string[]> {
     const problems: string[] = [];
+    const processProblem = (...messages: string[]) => {
+      if (messages.length) this.checks.add('process');
+      problems.push(...messages);
+    };
+    const background: HeldExit[] = [];
     let running: readonly ProcessEntry[] = [];
     try {
       const capture = driver === this.driver ? this.windowsDesktop?.listing(this.launches, 'before-close') : undefined;
-      running = await childProcessTree(driver.processId(), capture);
+      running = await childProcessTree(driver.processId(), (table, tree) => {
+        capture?.(table, tree);
+        if (driver !== this.driver) return;
+        for (const command of this.holds.values()) {
+          try {
+            command?.capture(table);
+          } catch (error) {
+            processProblem(problemOf(error));
+          }
+        }
+      });
     } catch (error) {
-      problems.push(`The product's processes could not be listed before it closed:\n${problemOf(error)}`);
+      processProblem(`The product's processes could not be listed before it closed:\n${problemOf(error)}`);
+    }
+    if (driver === this.driver && driver.processExit !== undefined) {
+      for (const command of this.holds.values()) void command?.releaseOnExit(driver.processExit);
     }
     try {
       await quit();
     } catch (error) {
       problems.push(`The product did not shut down cleanly:\n${problemOf(error)}`);
     }
-    if (driver === this.driver) problems.push(...(await this.releaseHolds()));
+    const held = driver === this.driver && driver.processId() === undefined
+      ? this.releaseHolds(background)
+      : undefined;
     if (driver.processId() === undefined) {
       try {
         const windows = driver === this.driver ? this.windowsDesktop : undefined;
         const left = await stopLeftoverProcesses(running, windows?.observeExit(this.launches, 'after-exit'));
-        if (left !== undefined) {
-          this.checks.add('process');
-          problems.push(`The product exited but left processes it had started still running: ${left}`);
-        }
+        if (left !== undefined) processProblem(`The product exited but left processes it had started still running: ${left}`);
       } catch (error) {
-        problems.push(`The processes the product had started could not be checked after it exited:\n${problemOf(error)}`);
+        processProblem(`The processes the product had started could not be checked after it exited:\n${problemOf(error)}`);
       }
     }
+    if (held) processProblem(...(await held));
     const shutdown = await driver.finishShutdown?.();
+    if (background.length && !shutdown) processProblem('Missing Desktop shutdown evidence for a background command.');
     if (shutdown) {
-      this.desktopShutdown.push(shutdown.evidence);
-      if (shutdown.problem) {
-        this.checks.add('process');
-        problems.push(shutdown.problem);
-      }
+      this.desktopShutdown.push(background.length ? { ...shutdown.evidence, background } : shutdown.evidence);
+      if (shutdown.problem) processProblem(shutdown.problem);
+      if (background.length && shutdown.evidence.context === 'pending') processProblem('Playwright did not finish closing after background release.');
+      if (background.length && shutdown.evidence.pipesReleasedMs !== null) processProblem('Closing a held background command required forced pipe release.');
     }
     try {
       const violations = await driver.networkViolations();
@@ -1447,14 +1477,20 @@ class ScenarioSession {
     return problems;
   }
 
-  private async releaseHolds(): Promise<string[]> {
+  private async releaseHolds(background?: HeldExit[]): Promise<string[]> {
     const problems: string[] = [];
     if (!this.home) return problems;
-    for (const key of this.holds) {
+    for (const [key, command] of this.holds) {
       const path = join(this.home.workspace, key);
       try {
-        if ((await readIfPresent(path)) !== '') problems.push(`The background command's hold file ${key} was changed or removed before shutdown.`);
-        await rm(path, { force: true });
+        if (command) {
+          const result = await command.collect(LEFTOVER_AFTER_KILL_MS);
+          background?.push(result.evidence);
+          problems.push(...result.problems);
+        } else {
+          if ((await readIfPresent(path)) !== '') problems.push(`The background command's hold file ${key} was changed or removed before shutdown.`);
+          await rm(path, { force: true });
+        }
         this.declared.set(key, undefined);
         this.holds.delete(key);
       } catch (error) {
@@ -1473,8 +1509,11 @@ class ScenarioSession {
     } catch (error) {
       problems.push(`The product's processes could not be listed before it was killed:\n${problemOf(error)}`);
     }
-    await driver.kill();
-    if (driver === this.driver) problems.push(...(await this.releaseHolds()));
+    try {
+      await driver.kill();
+    } finally {
+      if (driver === this.driver) problems.push(...(await this.releaseHolds()));
+    }
     try {
       const windows = driver === this.driver ? this.windowsDesktop : undefined;
       const left = await stopLeftoverProcesses(running, { timeoutMs: LEFTOVER_AFTER_KILL_MS, ...windows?.observeExit(this.launches, 'after-kill') });
@@ -1520,9 +1559,16 @@ class ScenarioSession {
         ),
       holdUntilShutdown: async (path) => {
         const key = workspaceKey(path);
-        await writeFile(join(root, key), '', { flag: 'wx' });
-        this.holds.add(key);
-        this.declared.set(key, contentDigest(''));
+        const file = join(root, key);
+        const command = this.surface === 'desktop' ? new HeldCommand(file) : undefined;
+        if (command) {
+          await command.create();
+          this.desktopCommands++;
+        } else {
+          await writeFile(file, '', { flag: 'wx' });
+        }
+        this.holds.set(key, command);
+        this.declared.set(key, contentDigest(command ? command.marker + '\n' : ''));
       },
       expectFile: (path, content) =>
         base.step(
@@ -1661,6 +1707,7 @@ class ScenarioSession {
       },
       disk,
       closing: this.closing,
+      ...(this.desktopCommands ? { desktopCommands: this.desktopCommands } : {}),
       ...(this.desktopShutdown.length ? { desktopShutdown: this.desktopShutdown } : {}),
       ...(this.windowsDesktop ? { expectsDesktopCleanup: true } : {}),
       recordings: this.kept,

@@ -280,6 +280,7 @@ describe('server-v2 GET /api/v1/client-configs/{name}', () => {
             from: 'low',
             to: 'high',
             session_type: 'old',
+            model_id: 'k2',
             hint: { en: 'Switch effort?', zh: '切换思考强度？' },
             warning: { en: 'Cache may be lost.', zh: '缓存可能失效。' },
           },

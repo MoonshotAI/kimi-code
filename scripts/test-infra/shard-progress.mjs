@@ -46,15 +46,20 @@ export default class ShardProgress {
   }
 }
 
-function jobMatches(name, header) {
+export function sourceOf(name) {
   const repeat = /^Repeat cases three times \(optional, (desktop|web|tui and acp)\)$/.exec(name);
-  if (repeat) return header.source === `e2e-results-repeat-${repeat[1].replace(' and ', '-')}`;
+  if (repeat) return { source: `e2e-results-repeat-${repeat[1].replace(' and ', '-')}` };
   const regular = /^(?:(Windows|macOS) )?(TUI(?: (?:kitty|regular|dom))?|ACP|Desktop|Web) \(optional(?:, (\d+)\/(\d+))?\)$/i.exec(name);
-  if (!regular) return false;
+  if (!regular) return undefined;
   const [, os, project, current, total] = regular;
   const parts = [os, project, current].filter(Boolean).join('-').toLowerCase().replace(' ', '-');
   const shard = current ? [Number(current), Number(total)] : null;
-  return header.source === `e2e-results-${parts}` && JSON.stringify(header.shard) === JSON.stringify(shard);
+  return { source: `e2e-results-${parts}`, shard };
+}
+
+function jobMatches(name, header) {
+  const expected = sourceOf(name);
+  return header.source === expected?.source && (expected.shard === undefined || JSON.stringify(header.shard) === JSON.stringify(expected.shard));
 }
 
 function candidates(catalog, header) {

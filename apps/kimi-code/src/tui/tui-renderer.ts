@@ -70,12 +70,14 @@ export function createInteractiveTui(options: InteractiveTuiOptions): ActiveTuiR
         if (!isViewportTUI(ui)) return;
         const target = ui.getFocusedComponent();
         if (!target?.handleInput || clipboard?.getText === undefined) return;
+        const recover = ui.recoverTerminalFocus;
         void clipboard
           .getText()
           .then((text) => {
             const currentUi = options.getUi();
             if (!isViewportTUI(currentUi)) return;
             if (!text || currentUi.getFocusedComponent() !== target) return;
+            if (currentUi.recoverTerminalFocus === recover) recover?.();
             target.handleInput?.(`\u001B[200~${text}\u001B[201~`);
             currentUi.requestRender();
           })
@@ -188,6 +190,8 @@ export class TuiRendererSession {
       next.setShowHardwareCursor(showHardwareCursor);
       next.setClearOnShrink(clearOnShrink);
       next.onDebug = onDebug;
+      next.recoverTerminalFocus = previous.recoverTerminalFocus;
+      previous.recoverTerminalFocus = undefined;
       if (capturedMain !== undefined) {
         this.mainScreenRenderState = capturedMain;
       }

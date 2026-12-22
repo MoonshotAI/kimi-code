@@ -220,6 +220,10 @@ A hold can also `fail(status)` before the headers or `cut()` the connection. `mo
 
 For OpenAI chat completions, `request.texts('system')` returns the individual system and developer messages in request order, including empty entries. Use `request.view.system` for the combined prompt across providers.
 
+### File failures and custom ids
+
+Use `createFakeModel({ files: { upload, read } })` when exercising media recovery. The callbacks receive the parsed upload facts and the file id respectively. Return `{ status, body }` or `{ disconnect: true }`. A successful upload may set `body.id`. Only stored uploads can be retrieved. If a retry reuses an id, reads use the latest successfully stored file. The default endpoint still returns ready files. `model.uploads()` records rejected and aborted requests alongside successful uploads.
+
 ## The fake Kimi services
 
 `createKimiServices({ accessToken, model })` answers the Kimi managed services, and with `model` (a fake model) also the model calls of a signed-in account. `services.fetch` serves them in process; `await services.listen()` (or `startKimiServices()`) also serves them on `127.0.0.1`. Point the product at `services.baseUrl`, which ends in `/coding/v1`, through its provider `base_url`, `KIMI_CODE_BASE_URL` or `KIMI_CODE_FEEDBACK_BASE_URL`. Endpoints are matched by the end of the path, so a test can tell two configured deployments apart by giving each its own path prefix under `services.origin`.
@@ -237,6 +241,34 @@ For OpenAI chat completions, `request.texts('system')` returns the individual sy
 - `await services.reset()` releases held requests and waits until each one is answered as the earlier test scripted it. Then it forgets every scripted reply, hosted archive, hold, recorded request and feedback submission, so the next test starts from a blank service at the same address. It also forgets sign-ins and goes back to the token it started with. Feedback, upload and device codes and token pairs keep counting, so a late request from before the reset cannot reach a newer record. `useKimiServices()` calls `verify()` and then `reset()` after every test.
 
 `services.verify()` fails on an unexpected request, a device authorization without a `client_id`, a token request for an unknown or already used device code or with another grant, a sign-in page opened for an unknown user code, an approved sign-in whose token the product never collected, a token or refresh token the services never handed out, a model call without the `model` option, a title request with no scripted reply, a scripted title nobody asked for, a config request without a name, a scripted config nobody asked for (including one replaced before anyone asked for it), a scripted marketplace catalog nobody asked for, a published archive nobody downloaded, a request for an archive the test did not publish, a hold never reached or never released, an upload completed before its bytes reached storage, with the wrong etag or for an unknown upload, and a storage request that carried a token or used the wrong method. `packages/account/test/kimi-services-contract.test.ts` drives the real device sign-in, account and managed clients against these services, `packages/product/test/kimi-services-contract.test.ts` drives the real `ClientConfigClient` through both transports, and `packages/agent-core-v2/test/features/plugin/app/fake-marketplace-contract.test.ts` reads the catalog with the real marketplace client and installs an archive with the real plugin manager.
+
+### Account scenarios
+
+Use `managedModels` for the managed catalog and `searchResults` for the optional search endpoint. The normal device flow still requires approval. Visit the sign-in's `verificationUrl` through `services.fetch` to approve a simulated login. Set `deviceCode: { userCode, interval }` to control the first code and the polling interval. Set `omitOptionalFields: true` on `deviceCode` to send only the complete verification URL, codes and interval. `refreshToken` pairs with an initial `accessToken`. `nextTokens: { access, refresh }` sets the first issued replacement pair. Add `scope: ''` to this pair to test an empty scope. Later grants rotate as usual.
+
+`accountReply(endpoint, reply)` queues a one-off raw reply for `models`, `user-info`, `workspaces`, `usages`, `refresh` or `workspace-switch`. Use `{ status, body }` for JSON, `{ status, text }` for an empty or plain-text body and `{ disconnect: true }` for network failure. Scripted grants return the supplied payload without issuing stateful credentials. Use the normal sign-in and refresh methods when testing credential rotation. Replies are selected when a request arrives, before a hold is released. `verify()` reports unused replies.
+
+```ts
+const services = createKimiServices({ managedModels: [{ id: 'demo', limit: { context: 131072 } }] })
+services.accountReply('models', { status: 402, body: { error: { message: 'expired' } } })
+const gate = services.holdNext('models')
+const pending = services.fetch(`${services.baseUrl}/models`)
+await gate.reached()
+gate.release()
+expect((await pending).status).toBe(402)
+services.verify()
+await services.close()
+```
+
+Use `failNextStorage(serviceError(503, 'busy'))` to fail a signed upload once after method and authorization checks. `storage: { origin, query, omitEtag: true }` can exercise a signed URL without an ETag in a fetch-based test.
+
+### Protocol peers and plugin sources
+
+- `startOAuthServer()` from `@moonshot-ai/testkit/services` records actual POSTs on a loopback port. Use `enqueue(path, { status, body })` for raw JSON or `drop: true` for a transport failure. Independent client tests can queue unused retry sentinels. `close()` rejects unexpected requests.
+- `startMcpIssuer()` from `@moonshot-ai/testkit/fixtures` handles standalone registration and token exchange when discovery is preconfigured. Use `hold: 'exchange'`, await `exchangeStarted` and call `releaseExchange()`. `refresh` can return `invalid_grant` or `unavailable`. Close the issuer in teardown. For full discovery and consent use `startFakeMcpHttpServer({ oauth: true })`. A stdio tool can return `{ text: { asciiBytes: 33554432 } }` to generate a large payload inside the child.
+- `createGitHubSource({ repository, commits, archive, ref })` from `@moonshot-ai/testkit/services` provides a fetch implementation for release lookup, Atom feeds and codeload downloads. Use `verify()` after the client finishes. Use `pluginArchive` on a listening Kimi service for direct ZIP URLs.
+- `createWebbridge({ statusSequence, binary })` serves local daemon status and the Webbridge binary. Use `createAssetDownload(bytes, advertisedBytes)` for an installer or a direct archive. Both expose `fetch` and the requested `downloads`.
+- `startHttpFixture(listener)` from `@moonshot-ai/testkit/fixtures` exposes `origin` and `close()` for protocol clients that need custom socket behavior, such as a deliberately truncated HTTP body. Keep malformed samples and expected bytes independent of the implementation being tested.
 
 ## The fake Remote Control relay
 

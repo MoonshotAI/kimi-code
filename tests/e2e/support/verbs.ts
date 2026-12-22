@@ -332,6 +332,7 @@ export const VERBS = {
   answerPageDialog: { on: ['desktop'], absentBecause: ONLY_DESKTOP_HAS_A_BROWSER, checksInterface: false },
   closeBrowserTab: { on: ['desktop'], absentBecause: ONLY_DESKTOP_HAS_A_BROWSER, checksInterface: false },
   setSitePermission: { on: ['desktop'], absentBecause: ONLY_DESKTOP_HAS_A_BROWSER, checksInterface: false },
+  copyFromLinkedPage: { on: ['desktop'], absentBecause: ONLY_DESKTOP_HAS_A_BROWSER, checksInterface: true },
   deleteSiteData: { on: ['desktop'], absentBecause: ONLY_DESKTOP_HAS_A_BROWSER, checksInterface: false },
   runInTerminal: { on: ['desktop'], absentBecause: ONLY_DESKTOP_HAS_A_TERMINAL_PANEL, checksInterface: false },
   expectTerminal: { on: ['desktop'], absentBecause: ONLY_DESKTOP_HAS_A_TERMINAL_PANEL, checksInterface: true },
@@ -391,7 +392,7 @@ export function absenceReason(verb: Verb, surface: Surface): string {
 
 type FileToolName = 'Read' | 'Edit' | 'Write';
 
-export type ToolName = FileToolName | 'Bash' | 'AskUserQuestion' | 'WaitFor';
+export type ToolName = FileToolName | 'Bash' | 'AskUserQuestion' | 'TaskOutput';
 
 export type WaitOutcome = 'finished' | 'interrupted' | 'timed out';
 
@@ -430,12 +431,12 @@ interface RunningCommandExpectation {
 }
 
 interface RunningWaitExpectation {
-  readonly name: 'WaitFor';
+  readonly name: 'TaskOutput';
   readonly status: 'running';
 }
 
 interface EndedWaitExpectation {
-  readonly name: 'WaitFor';
+  readonly name: 'TaskOutput';
   readonly status: 'done';
   readonly outcome: WaitOutcome;
 }
@@ -455,9 +456,9 @@ export function wantedOutput(expectation: ToolExpectation): string | undefined {
 }
 
 export function describeTool(expectation: ToolExpectation): string {
-  if (expectation.name === 'WaitFor') {
+  if (expectation.name === 'TaskOutput') {
     const outcome = waitOutcome(expectation);
-    return outcome === undefined ? 'WaitFor still waiting' : `WaitFor that ended ${outcome === 'finished' ? 'when a task finished' : outcome}`;
+    return outcome === undefined ? 'TaskOutput still waiting' : `TaskOutput that ended ${outcome === 'finished' ? 'when a task finished' : outcome}`;
   }
   const output = wantedOutput(expectation);
   const printed = output === undefined ? '' : ` and output ${JSON.stringify(output)}`;
@@ -504,7 +505,7 @@ export interface SubagentConversation {
   readonly replies: readonly string[];
 }
 
-export type ApprovalToolName = Exclude<ToolName, 'Read' | 'AskUserQuestion' | 'WaitFor'>;
+export type ApprovalToolName = Exclude<ToolName, 'Read' | 'AskUserQuestion' | 'TaskOutput'>;
 
 export const QUESTION_PENDING = 'a question is pending; answer it with answer() or dismissQuestion() first';
 
@@ -760,6 +761,7 @@ interface VerbSignatures {
   answerPageDialog(message: string, button: string): Promise<void>;
   closeBrowserTab(title: string): Promise<void>;
   setSitePermission(permission: string, setting: SitePermissionSetting): Promise<void>;
+  copyFromLinkedPage(link: string, button: string, copied: string): Promise<void>;
   deleteSiteData(): Promise<void>;
   runInTerminal(command: string): Promise<void>;
   expectTerminal(line: string): Promise<void>;
@@ -871,6 +873,7 @@ export interface Reopen {
 }
 
 export interface SurfaceControls {
+  readonly processExit?: Promise<number>;
   idle(): Promise<boolean>;
   reopenState(): ReopenState;
   frame(): Promise<Frame>;
@@ -947,4 +950,5 @@ export interface SurfaceLaunch {
   readonly secondTerminal?: true;
   readonly windowsConsole?: true;
   readonly windowsClipboard?: string;
+  readonly localPages?: true;
 }

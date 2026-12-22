@@ -14,7 +14,7 @@
 
 ## 不在这里
 
-- 开始目标时的权限模式提示（TUI 问要不要切换权限模式）：由 `startGoal()` 处理，自测 `self-test/start-goal.spec.ts` 覆盖。
+- 开始目标时的权限模式提示（TUI 问要不要切换权限模式）：上面两个从 TUI 开始目标的场景都会经过这个提示，由 `startGoal()` 选择保持当前模式。从不询问的模式下没有提示，只有自测 `self-test/start-goal.spec.ts` 覆盖。
 - Desktop 取消目标时的确认框，选 No 目标保留、选 Yes 才取消：`apps/desktop/tests/renderer/chat-dock-goal.test.ts`。
 
 ## 红了先看

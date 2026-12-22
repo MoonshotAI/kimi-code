@@ -1,16 +1,21 @@
+import { stripVTControlCharacters } from 'node:util';
+
 import {
   matchesKey,
   Key,
+  parseColor,
   truncateToWidth,
   visibleWidth,
   type Focusable,
   type TuiMouseEvent,
   type TuiMouseEventResult,
 } from '@moonshot-ai/pi-tui';
+import { Box, Span, TextBlock, themeColor } from '@moonshot-ai/pi-tui/dom';
 import { formatSessionLabel } from '#/migration/index';
 import { DockSection, type DockLayout, type DockPart } from '#/tui/components/chrome/dock-section';
 import { CURRENT_MARK, SELECT_POINTER } from '#/tui/constant/symbols';
 import { currentTheme } from '#/tui/theme';
+import { contrastingTextColor } from '#/tui/theme/color-mix';
 import {
   focusOnUnfocusedMouse,
   handleSelectableListMouse,
@@ -20,9 +25,19 @@ import { printableChar } from '#/tui/utils/printable-key';
 import { formatRelativeTime } from '#/tui/utils/relative-time';
 import { SearchableList } from '#/tui/utils/searchable-list';
 import { SpinnerTicker } from '#/tui/utils/spinner-ticker';
-import { layoutTabStrip, type TabStripHitRange } from '#/tui/utils/tab-strip';
+import { layoutStyledTabStrip, layoutTabStrip, type TabStripHitRange } from '#/tui/utils/tab-strip';
 import { isSettlingClick } from '#/tui/utils/terminal-focus';
 import { abbreviateHome } from '#/utils/paths';
+
+import {
+  blankRow,
+  indented,
+  PointerPressTracker,
+  showText,
+  singleLine as singleLineBlock,
+  span,
+} from './dialog-elements';
+import { ElementButtons } from './element-button';
 
 export type SessionsScope = 'cwd' | 'project' | 'all';
 
@@ -39,6 +54,12 @@ export interface SessionRow {
 }
 
 const ELLIPSIS = '…';
+const TAB_TEXT_COLORS = { '#000000': parseColor('#000000'), '#FFFFFF': parseColor('#FFFFFF') } as const;
+const DELETE_CONFIRM_COLOR = themeColor('warning');
+const DELETING_COLOR = themeColor('textMuted');
+const PRIMARY_COLOR = themeColor('primary');
+const TEXT_COLOR = themeColor('text');
+const TEXT_DIM_COLOR = themeColor('textDim');
 const SESSION_TABS: readonly { readonly scope: SessionsScope; readonly label: string }[] = [
   { scope: 'cwd', label: 'Cwd' },
   { scope: 'project', label: 'Project' },
@@ -97,6 +118,12 @@ export class SessionPickerComponent extends DockSection implements Focusable {
   private tabStripRow: number | undefined;
   private tabHitRanges: readonly TabStripHitRange[] = [];
   private lastVisibleRange: { readonly start: number; readonly count: number } = { start: 0, count: 0 };
+  private readonly buttons = new ElementButtons({
+    active: () => this.focused && this.deleteState === undefined && !this.selectInFlight,
+    onAct: () => this.updateElements(),
+  });
+  private readonly press = new PointerPressTracker();
+  private elements: SessionPickerElements | undefined;
   private readonly spinner = new SpinnerTicker(() => {
     this.invalidate();
     this.requestRender?.();
@@ -173,11 +200,13 @@ export class SessionPickerComponent extends DockSection implements Focusable {
       this.layout === undefined
         ? Math.max(this.visibleCount, Math.min(filteredCount, this.pageSize))
         : filteredCount;
+    this.updateElements();
   }
 
   setPaging(hasMore: boolean, loadingMore: boolean): void {
     this.hasMore = hasMore;
     this.loadingMore = loadingMore;
+    this.updateElements();
   }
 
   private resolveInitialSelectedIndex(initialSelectedSessionId: string | undefined): number {
@@ -248,6 +277,7 @@ export class SessionPickerComponent extends DockSection implements Focusable {
   }
 
   handleInput(data: string): void {
+    this.press.clearWheelSync();
     if (this.deleteState !== undefined) {
       this.handleDeleteInput(data);
       return;
@@ -258,6 +288,7 @@ export class SessionPickerComponent extends DockSection implements Focusable {
       if (this.list.handleKey(data)) {
         this.syncVisibleCount(previousQuery);
         this.ensureSelectedVisible();
+        this.updateElements();
       }
       return;
     }
@@ -293,6 +324,7 @@ export class SessionPickerComponent extends DockSection implements Focusable {
       if (this.list.clearQuery()) {
         this.visibleCount = Math.min(this.filteredSessions().length, this.pageSize);
         this.scrollBodyToTop();
+        this.updateElements();
         return;
       }
       this.onCancel();
@@ -308,6 +340,7 @@ export class SessionPickerComponent extends DockSection implements Focusable {
     if (this.list.handleKey(data)) {
       this.syncVisibleCount(previousQuery);
       this.ensureSelectedVisible();
+      this.updateElements();
     }
   }
 
@@ -352,6 +385,17 @@ export class SessionPickerComponent extends DockSection implements Focusable {
   private renderDeleteStateLine(width: number): string {
     const state = this.deleteState;
     if (state === undefined) return '';
+    const text = this.deleteStateText(width);
+    const styled =
+      state.phase === 'confirm'
+        ? currentTheme.boldFg('warning', text)
+        : currentTheme.fg('textMuted', text);
+    return truncateToWidth(styled, width, ELLIPSIS);
+  }
+
+  private deleteStateText(width: number): string {
+    const state = this.deleteState;
+    if (state === undefined) return '';
     const rawTitle = (state.session.title ?? state.session.id).trim() || state.session.id;
     const label = singleLine(
       formatSessionLabel({ title: rawTitle, metadata: state.session.metadata }),
@@ -365,15 +409,381 @@ export class SessionPickerComponent extends DockSection implements Focusable {
       Math.max(0, width - visibleWidth(suffix)),
       ELLIPSIS,
     );
-    const styled =
-      state.phase === 'confirm'
-        ? currentTheme.boldFg('warning', head + suffix)
-        : currentTheme.fg('textMuted', head + suffix);
-    return truncateToWidth(styled, width, ELLIPSIS);
+    return head + suffix;
   }
 
   dispose(): void {
     this.spinner.dispose();
+  }
+
+  override invalidate(): void {
+    super.invalidate();
+    this.updateElements();
+  }
+
+  override consumeOverflowChange(): boolean {
+    let changed = super.consumeOverflowChange();
+    const bodyWidth = this.elements?.body.getBoundingClientRect().width ?? 0;
+    if (this.elements !== undefined && bodyWidth > 0 && bodyWidth !== this.elements.bodyWidth) {
+      this.elements.bodyWidth = bodyWidth;
+      changed = true;
+    }
+    this.updateElements();
+    return changed;
+  }
+
+  protected override partElement(part: DockPart): (() => Box) | undefined {
+    if (this.layout === undefined) return undefined;
+    return () => {
+      const elements = this.ensureElements();
+      return part === 'head' ? elements.head : part === 'body' ? elements.body : elements.foot;
+    };
+  }
+
+  private ensureElements(): SessionPickerElements {
+    if (this.elements !== undefined) return this.elements;
+    const head = new Box();
+    Object.assign(head.style, { borderTopStyle: 'solid', borderColor: themeColor('primary') });
+    const titleText = span('', { color: themeColor('primary'), bold: true });
+    const searchHint = span('  (type to search)', { color: themeColor('textMuted') });
+    const title = singleLineBlock('');
+    title.append(titleText, searchHint);
+    const tabs = new Box();
+    Object.assign(tabs.style, { flexDirection: 'row', userSelect: 'none' });
+    const spinner = span('', { userSelect: 'none' });
+    const resuming = singleLineBlock('', { color: themeColor('textMuted') });
+    resuming.append(spinner, 'Resuming session…');
+    const query = span('', { color: themeColor('text') });
+    const search = singleLineBlock('');
+    search.append(span('Search: ', { color: themeColor('primary') }), query);
+    const body = new Box();
+    body.style.gap = 1;
+    this.press.watch(body);
+    const foot = new Box();
+    Object.assign(foot.style, { borderBottomStyle: 'solid', borderColor: themeColor('primary') });
+    const elements: SessionPickerElements = {
+      head,
+      titleText,
+      searchHint,
+      tabs,
+      hint: singleLineBlock('', { color: themeColor('textMuted') }),
+      resuming,
+      spinner,
+      gap: blankRow(),
+      search,
+      query,
+      body,
+      bodyMessage: singleLineBlock('', { color: themeColor('textMuted') }),
+      cards: [],
+      bodyMode: 'none',
+      shownCards: 0,
+      bodyWidth: 0,
+      foot,
+      countGap: blankRow(),
+      count: singleLineBlock('', { color: themeColor('textMuted') }),
+      deleteGap: blankRow(),
+      deleteLine: singleLineBlock(''),
+      tabsKey: undefined,
+      activeTab: undefined,
+    };
+    head.append(title, tabs, elements.hint, resuming, elements.gap, search);
+    foot.append(elements.countGap, elements.count, elements.deleteGap, elements.deleteLine);
+    this.elements = elements;
+    this.updateElements();
+    return elements;
+  }
+
+  private createCardElements(): SessionCardElements {
+    const pointer = span('', { userSelect: 'none' });
+    const title = span('', {});
+    const time = span('', { color: themeColor('textDim') });
+    const badge = span('', { color: themeColor('success'), userSelect: 'none' });
+    const header = singleLineBlock('');
+    header.append(pointer, title, time, badge);
+
+    const idSpan = span('', { color: themeColor('textMuted') });
+    const dirGapSpan = span('', { color: themeColor('textDim') });
+    const dirInlineSpan = span('', { color: themeColor('textMuted') });
+    const inlineTagGap = span('', {});
+    const inlineWorktree = span('', { color: themeColor('accent') });
+    const inlineMissingGap = span('', {});
+    const inlineMissing = span('', { color: themeColor('warning') });
+    const metaFirstLine = singleLineBlock('');
+    metaFirstLine.append(
+      idSpan,
+      dirGapSpan,
+      dirInlineSpan,
+      inlineTagGap,
+      inlineWorktree,
+      inlineMissingGap,
+      inlineMissing,
+    );
+
+    const dirWrapSpan = span('', { color: themeColor('textMuted') });
+    const wrapTagGap = span('', {});
+    const wrapWorktree = span('', { color: themeColor('accent') });
+    const wrapMissingGap = span('', {});
+    const wrapMissing = span('', { color: themeColor('warning') });
+    const metaSecondLine = singleLineBlock('');
+    metaSecondLine.append(dirWrapSpan, wrapTagGap, wrapWorktree, wrapMissingGap, wrapMissing);
+    const metaSecond = indented(2, metaSecondLine);
+
+    const promptText = span('', { color: themeColor('textDim') });
+    const promptLine = singleLineBlock('');
+    promptLine.append(span('› ', { color: themeColor('textDim'), userSelect: 'none' }), promptText);
+    const promptBox = indented(2, promptLine);
+
+    const box = new Box();
+    box.append(header, indented(2, metaFirstLine), metaSecond, promptBox);
+    const card: SessionCardElements = {
+      box,
+      pointer,
+      title,
+      time,
+      badge,
+      idSpan,
+      dirGapSpan,
+      dirInlineSpan,
+      inlineTagGap,
+      inlineWorktree,
+      inlineMissingGap,
+      inlineMissing,
+      metaSecond,
+      dirWrapSpan,
+      wrapTagGap,
+      wrapWorktree,
+      wrapMissingGap,
+      wrapMissing,
+      promptBox,
+      promptText,
+      index: 0,
+    };
+    this.press.bind(box, {
+      active: () => this.focused && this.deleteState === undefined && !this.selectInFlight,
+      shownAt: this.shownAt,
+      select: () => {
+        if (this.selectIndex(card.index)) this.updateElements();
+      },
+      activate: () => {
+        const session = this.list.view().items[card.index];
+        if (session !== undefined) this.triggerSelect(session);
+      },
+    });
+    return card;
+  }
+
+  private updateElements(): void {
+    const elements = this.elements;
+    if (elements === undefined) return;
+    const loading = this.loading;
+    const empty = !loading && this.sessions.length === 0;
+    const view = this.list.view();
+    const scopeHint = this.scopeHint();
+    elements.titleText.textContent = this.scopeTitle();
+    elements.searchHint.hidden = loading || empty || view.query.length > 0;
+    elements.tabs.hidden = !this.showTabs;
+    if (this.showTabs) this.showTabStrip(elements, elements.head.getBoundingClientRect().width);
+    elements.hint.hidden = loading;
+    const hintParts = empty
+      ? [this.showTabs ? 'Tab switch' : undefined, scopeHint, 'Esc cancel']
+      : [
+          ...(view.query.length > 0 ? ['Backspace clear'] : []),
+          '↑↓ navigate',
+          this.showTabs ? 'Tab switch' : undefined,
+          scopeHint,
+          ...(this.onDeleteRequest !== undefined ? ['Ctrl+X delete'] : []),
+          'Enter select',
+          'Esc cancel',
+        ];
+    elements.hint.textContent = hintParts.filter((item): item is string => item !== undefined).join(' · ');
+    elements.resuming.hidden = loading || empty || !this.selectInFlight;
+    elements.spinner.textContent = `${this.spinner.current} `;
+    elements.gap.hidden = loading;
+    elements.search.hidden = loading || empty || view.query.length === 0;
+    elements.query.textContent = view.query;
+
+    const loadedSessions = this.loadedSessions(view.items);
+    this.syncBodyElements(elements, view.selectedIndex, loadedSessions);
+    const ruleOnly = loading || this.sessions.length === 0 || loadedSessions.length === 0;
+    const footer = ruleOnly ? undefined : this.footerText(view.query, view.items.length, loadedSessions.length);
+    elements.countGap.hidden = footer === undefined;
+    elements.count.hidden = footer === undefined;
+    elements.count.textContent = footer ?? '';
+    const deleteState = ruleOnly ? undefined : this.deleteState;
+    elements.deleteGap.hidden = deleteState === undefined;
+    elements.deleteLine.hidden = deleteState === undefined;
+    if (deleteState !== undefined) {
+      const width = elements.foot.getBoundingClientRect().width;
+      elements.deleteLine.textContent = stripVTControlCharacters(
+        this.deleteStateText(width > 0 ? width : Number.MAX_SAFE_INTEGER),
+      );
+      Object.assign(elements.deleteLine.style, {
+        color: deleteState.phase === 'confirm' ? DELETE_CONFIRM_COLOR : DELETING_COLOR,
+        bold: deleteState.phase === 'confirm',
+      });
+    }
+  }
+
+  private syncBodyElements(
+    elements: SessionPickerElements,
+    selectedIndex: number,
+    loadedSessions: readonly SessionRow[],
+  ): void {
+    const emptyMessage = this.loading
+      ? 'Loading sessions…'
+      : this.sessions.length === 0
+        ? 'No sessions found.'
+        : loadedSessions.length === 0
+          ? 'No matches'
+          : undefined;
+    if (emptyMessage !== undefined) {
+      if (!this.loading && this.sessions.length > 0) {
+        this.lastVisibleRange = { start: 0, count: 0 };
+      }
+      showText(elements.bodyMessage, emptyMessage);
+      if (elements.bodyMode !== 'message') {
+        elements.bodyMode = 'message';
+        elements.shownCards = 0;
+        elements.body.replaceChildren(elements.bodyMessage);
+      }
+      return;
+    }
+
+    this.lastVisibleRange = { start: 0, count: loadedSessions.length };
+    while (elements.cards.length < loadedSessions.length) {
+      elements.cards.push(this.createCardElements());
+    }
+    const measured = elements.bodyWidth > 0 ? elements.bodyWidth : elements.body.getBoundingClientRect().width;
+    const width = measured > 0 ? measured : Number.MAX_SAFE_INTEGER;
+    loadedSessions.forEach((session, index) => {
+      const card = elements.cards[index]!;
+      card.index = index;
+      const isSelected = index === selectedIndex;
+      const isCurrent = session.id === this.currentSessionId;
+      const time = formatRelativeTime(session.updated_at);
+      const badge = isCurrent ? CURRENT_MARK : '';
+      const rawTitle = (session.title ?? session.id).trim() || session.id;
+      const titleSource = formatSessionLabel({ title: rawTitle, metadata: session.metadata });
+      const trailingParts = [time, badge].filter((part) => part.length > 0);
+      const trailingText = trailingParts.length > 0 ? `  ${trailingParts.join('  ')}` : '';
+      const titleBudget = Math.max(8, width - 2 - visibleWidth(trailingText));
+      const shownTitle = truncateToWidth(singleLine(titleSource), titleBudget, ELLIPSIS);
+
+      showText(card.pointer, isSelected ? `${SELECT_POINTER} ` : '  ');
+      card.pointer.style.color = isSelected ? PRIMARY_COLOR : TEXT_DIM_COLOR;
+      showText(card.title, shownTitle);
+      Object.assign(card.title.style, {
+        color: isSelected ? PRIMARY_COLOR : TEXT_COLOR,
+        bold: isSelected,
+      });
+      showText(card.time, time.length > 0 ? `  ${time}` : '');
+      showText(card.badge, badge.length > 0 ? `  ${badge}` : '');
+
+      const fullId = session.id;
+      const idWidth = visibleWidth(fullId);
+      const aliasedDir = abbreviateHome(session.work_dir);
+      const dirWidth = visibleWidth(aliasedDir);
+      const worktreeTag = session.worktree === undefined ? '' : `worktree ${session.worktree}`;
+      const missingTag = session.missing === true ? 'missing' : '';
+      const tagJoin = worktreeTag !== '' && missingTag !== '' ? ' ' : '';
+      const hasTags = worktreeTag !== '' || missingTag !== '';
+      const tagWidth = hasTags
+        ? 3 + visibleWidth(worktreeTag) + visibleWidth(tagJoin) + visibleWidth(missingTag)
+        : 0;
+      const inlineMeta = 2 + idWidth + 3 + dirWidth + tagWidth <= width;
+
+      if (inlineMeta) {
+        showText(card.idSpan, fullId);
+        showText(card.dirGapSpan, '   ');
+        showText(card.dirInlineSpan, aliasedDir);
+        showText(card.inlineTagGap, hasTags ? '   ' : '');
+        showText(card.inlineWorktree, worktreeTag);
+        showText(card.inlineMissingGap, tagJoin);
+        showText(card.inlineMissing, missingTag);
+        card.metaSecond.hidden = true;
+      } else {
+        showText(card.idSpan, truncateToWidth(fullId, Math.max(idWidth, width - 2), ELLIPSIS));
+        showText(card.dirGapSpan, '');
+        showText(card.dirInlineSpan, '');
+        showText(card.inlineTagGap, '');
+        showText(card.inlineWorktree, '');
+        showText(card.inlineMissingGap, '');
+        showText(card.inlineMissing, '');
+        card.metaSecond.hidden = false;
+        showText(card.dirWrapSpan, truncatePathLeft(aliasedDir, Math.max(8, width - 2 - tagWidth)));
+        showText(card.wrapTagGap, hasTags ? '   ' : '');
+        showText(card.wrapWorktree, worktreeTag);
+        showText(card.wrapMissingGap, tagJoin);
+        showText(card.wrapMissing, missingTag);
+      }
+
+      const rawPrompt = session.last_prompt?.trim();
+      if (rawPrompt && rawPrompt.length > 0) {
+        card.promptBox.hidden = false;
+        showText(
+          card.promptText,
+          truncateToWidth(singleLine(rawPrompt), Math.max(8, width - 4), ELLIPSIS),
+        );
+      } else {
+        card.promptBox.hidden = true;
+      }
+    });
+
+    if (elements.bodyMode !== 'cards' || elements.shownCards !== loadedSessions.length) {
+      elements.bodyMode = 'cards';
+      elements.shownCards = loadedSessions.length;
+      elements.body.replaceChildren(
+        ...elements.cards.slice(0, loadedSessions.length).map((card) => card.box),
+      );
+    }
+  }
+
+  private showTabStrip(elements: SessionPickerElements, width: number): void {
+    const activeIndex = Math.max(0, SESSION_TABS.findIndex((tab) => tab.scope === this.scope));
+    const strip = layoutStyledTabStrip({
+      segments: SESSION_TABS.map((tab) => ` ${tab.label} `),
+      activeIndex,
+      width: width > 0 ? width : Number.MAX_SAFE_INTEGER,
+      styleMarker: (text) => text,
+    });
+    const line = stripVTControlCharacters(strip.line);
+    const key = `${line}\n${strip.hitRanges.map((range) => `${String(range.index)}:${String(range.start)}`).join(' ')}`;
+    if (key !== elements.tabsKey) {
+      elements.tabsKey = key;
+      elements.activeTab = undefined;
+      this.buttons.clear();
+      const blocks: TextBlock[] = [];
+      let column = 0;
+      for (const range of strip.hitRanges) {
+        if (range.start > column) blocks.push(tabStripText(line.slice(column, range.start)));
+        const text = line.slice(range.start, range.end);
+        const block = tabStripText('');
+        const label = ` ${SESSION_TABS[range.index]?.label ?? ''} `;
+        if (text.trim() === '<' || text.trim() === '>') {
+          block.textContent = text;
+          block.style.color = themeColor('textMuted');
+        } else {
+          const cut = text !== label && text.endsWith('...');
+          const shown = span(cut ? text.slice(0, -3) : text, { color: themeColor('textMuted') });
+          if (range.index === activeIndex) {
+            Object.assign(shown.style, { backgroundColor: themeColor('primary'), bold: true });
+            elements.activeTab = shown;
+          }
+          block.append(shown, cut ? '...' : '');
+        }
+        const scope = SESSION_TABS[range.index]?.scope;
+        this.buttons.set(`${String(range.index)}:${String(range.start)}`, block, () => {
+          if (scope !== undefined && !isSettlingClick(this.shownAt)) this.switchScope(scope);
+        });
+        blocks.push(block);
+        column = range.end;
+      }
+      if (column < line.length) blocks.push(tabStripText(line.slice(column)));
+      elements.tabs.replaceChildren(...blocks);
+    }
+    if (elements.activeTab !== undefined) {
+      elements.activeTab.style.color = TAB_TEXT_COLORS[contrastingTextColor(currentTheme.palette.primary)];
+    }
   }
 
   protected override onBodyScrolled(): void {
@@ -381,6 +791,7 @@ export class SessionPickerComponent extends DockSection implements Focusable {
     const filteredCount = this.list.view().items.length;
     if (this.visibleCount < filteredCount) {
       this.visibleCount = Math.min(filteredCount, this.visibleCount + this.pageSize);
+      this.updateElements();
       this.invalidate();
       this.requestRender?.();
     }
@@ -392,6 +803,7 @@ export class SessionPickerComponent extends DockSection implements Focusable {
   protected override handlePartMouse(part: DockPart, event: TuiMouseEvent): TuiMouseEventResult | undefined {
     if (this.deleteState !== undefined || this.selectInFlight) return undefined;
     if (!this.focused) return focusOnUnfocusedMouse(event);
+    if (this.elements?.head.isConnected === true) return undefined;
     if (part === 'head') {
       if (!this.showTabs || this.tabStripRow === undefined || event.y !== this.tabStripRow) return undefined;
       if (event.button !== 'left') return undefined;
@@ -428,6 +840,14 @@ export class SessionPickerComponent extends DockSection implements Focusable {
   private ensureSelectedVisible(): void {
     if (this.layout === undefined) return;
     const selected = this.list.view().selectedIndex;
+    if (this.elements?.body.isConnected === true) {
+      this.updateElements();
+      const card = this.elements.cards[selected];
+      if (card !== undefined && selected < this.elements.shownCards) {
+        this.ensureBodyElementVisible(card.box);
+        return;
+      }
+    }
     const region = this.cardRegions.find((item) => item.index === selected);
     if (region !== undefined) {
       this.ensureBodyVisible(region.start, region.end);
@@ -581,34 +1001,9 @@ export class SessionPickerComponent extends DockSection implements Focusable {
       return [currentTheme.fg('primary', '─'.repeat(width))];
     }
     const lines: string[] = [];
-    const filteredCount = view.items.length;
-    const { start: visibleStart, count: visibleCount } = this.lastVisibleRange;
-    if (
-      loadedSessions.length > visibleCount ||
-      view.query.length > 0 ||
-      this.hasMore ||
-      this.loadingMore
-    ) {
+    const footer = this.footerText(view.query, view.items.length, loadedSessions.length);
+    if (footer !== undefined) {
       lines.push('');
-      const moreSuffix = this.loadingMore
-        ? ' · loading more…'
-        : this.hasMore
-          ? view.query.length > 0
-            ? ' · searching all…'
-            : ' · scroll for more'
-          : '';
-      const totalSuffix =
-        view.query.length > 0
-          ? `${String(loadedSessions.length)} loaded / ${String(filteredCount)} matches`
-          : this.hasMore || this.loadingMore
-            ? `${String(loadedSessions.length)} loaded`
-            : loadedSessions.length === this.sessions.length
-              ? `${String(loadedSessions.length)} sessions`
-              : `${String(loadedSessions.length)} loaded / ${String(this.sessions.length)} sessions`;
-      const footer =
-        this.layout !== undefined
-          ? `${totalSuffix}${moreSuffix}`
-          : `Showing ${String(visibleStart + 1)}-${String(visibleStart + visibleCount)} of ${totalSuffix}${moreSuffix}`;
       lines.push(currentTheme.fg('textMuted', truncateToWidth(footer, width, ELLIPSIS)));
     }
 
@@ -619,6 +1014,29 @@ export class SessionPickerComponent extends DockSection implements Focusable {
 
     lines.push(currentTheme.fg('primary', '─'.repeat(width)));
     return lines;
+  }
+
+  private footerText(query: string, filteredCount: number, loadedCount: number): string | undefined {
+    const { start: visibleStart, count: visibleCount } = this.lastVisibleRange;
+    if (!(loadedCount > visibleCount || query.length > 0 || this.hasMore || this.loadingMore)) return undefined;
+    const moreSuffix = this.loadingMore
+      ? ' · loading more…'
+      : this.hasMore
+        ? query.length > 0
+          ? ' · searching all…'
+          : ' · scroll for more'
+        : '';
+    const totalSuffix =
+      query.length > 0
+        ? `${String(loadedCount)} loaded / ${String(filteredCount)} matches`
+        : this.hasMore || this.loadingMore
+          ? `${String(loadedCount)} loaded`
+          : loadedCount === this.sessions.length
+            ? `${String(loadedCount)} sessions`
+            : `${String(loadedCount)} loaded / ${String(this.sessions.length)} sessions`;
+    return this.layout !== undefined
+      ? `${totalSuffix}${moreSuffix}`
+      : `Showing ${String(visibleStart + 1)}-${String(visibleStart + visibleCount)} of ${totalSuffix}${moreSuffix}`;
   }
 
   private renderSessionCard(
@@ -699,4 +1117,60 @@ export class SessionPickerComponent extends DockSection implements Focusable {
 
     return card;
   }
+}
+
+interface SessionCardElements {
+  readonly box: Box;
+  readonly pointer: Span;
+  readonly title: Span;
+  readonly time: Span;
+  readonly badge: Span;
+  readonly idSpan: Span;
+  readonly dirGapSpan: Span;
+  readonly dirInlineSpan: Span;
+  readonly inlineTagGap: Span;
+  readonly inlineWorktree: Span;
+  readonly inlineMissingGap: Span;
+  readonly inlineMissing: Span;
+  readonly metaSecond: Box;
+  readonly dirWrapSpan: Span;
+  readonly wrapTagGap: Span;
+  readonly wrapWorktree: Span;
+  readonly wrapMissingGap: Span;
+  readonly wrapMissing: Span;
+  readonly promptBox: Box;
+  readonly promptText: Span;
+  index: number;
+}
+
+interface SessionPickerElements {
+  readonly head: Box;
+  readonly titleText: Span;
+  readonly searchHint: Span;
+  readonly tabs: Box;
+  readonly hint: TextBlock;
+  readonly resuming: TextBlock;
+  readonly spinner: Span;
+  readonly gap: Box;
+  readonly search: TextBlock;
+  readonly query: Span;
+  readonly body: Box;
+  readonly bodyMessage: TextBlock;
+  readonly cards: SessionCardElements[];
+  bodyMode: 'none' | 'message' | 'cards';
+  shownCards: number;
+  bodyWidth: number;
+  readonly foot: Box;
+  readonly countGap: Box;
+  readonly count: TextBlock;
+  readonly deleteGap: Box;
+  readonly deleteLine: TextBlock;
+  tabsKey: string | undefined;
+  activeTab: Span | undefined;
+}
+
+function tabStripText(text: string): TextBlock {
+  const block = new TextBlock(text);
+  Object.assign(block.style, { textWrap: 'nowrap', flexShrink: 0 });
+  return block;
 }

@@ -309,7 +309,7 @@ test('keeps the prefix when a model catalog refresh changes the thinking support
   const [first, second, third] = model.requests('main');
   expectRefreshConversation(model);
   expect(maxOutputTokens(first!)).toBeGreaterThan(64_000);
-  expect(maxOutputTokens(third!)).toBeLessThan(64_000);
+  expect(maxOutputTokens(third!)).toBe(64_000);
   expect(second!.view.tools).toEqual(first!.view.tools);
   expect(third!.view.tools).toEqual(first!.view.tools);
 });

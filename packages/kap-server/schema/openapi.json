@@ -3250,6 +3250,12 @@
         ],
         "type": "string"
       },
+      "GetOauthQuotaResetCardsResponseOkAvailableCards": {
+        "items": {
+          "$ref": "#/components/schemas/PostOauthQuotaResetCardsUseResponseOkCard"
+        },
+        "type": "array"
+      },
       "GetOauthUsageResponse": {
         "additionalProperties": false,
         "properties": {
@@ -3542,7 +3548,8 @@
             "enum": [
               "local-path",
               "zip-url",
-              "github"
+              "github",
+              "git"
             ],
             "type": "string"
           },
@@ -5718,6 +5725,42 @@
             "type": "object"
           }
         ]
+      },
+      "PostOauthQuotaResetCardsUseResponseOkCard": {
+        "additionalProperties": false,
+        "properties": {
+          "card_name": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "expired_at": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "id": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "available",
+              "used",
+              "expired"
+            ],
+            "type": "string"
+          },
+          "used_at": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "card_name",
+          "status",
+          "expired_at"
+        ],
+        "type": "object"
       },
       "PostProvidersActionResponseOk": {
         "additionalProperties": false,
@@ -12735,6 +12778,367 @@
         ]
       }
     },
+    "/api/v1/oauth/quota-reset-cards": {
+      "get": {
+        "description": "List available and recent 90-day historical quota reset cards",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "provider",
+            "required": false,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "language",
+            "required": false,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "maximum": 100,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page_token",
+            "required": false,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "oneOf": [
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "available_cards": {
+                                  "$ref": "#/components/schemas/GetOauthQuotaResetCardsResponseOkAvailableCards"
+                                },
+                                "history_cards": {
+                                  "$ref": "#/components/schemas/GetOauthQuotaResetCardsResponseOkAvailableCards"
+                                },
+                                "kind": {
+                                  "enum": [
+                                    "ok"
+                                  ],
+                                  "type": "string"
+                                },
+                                "next_page_token": {
+                                  "minLength": 1,
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "available_cards",
+                                "history_cards"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "$ref": "#/components/schemas/GetOauthWorkspacesResponse"
+                            }
+                          ]
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailed"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/v1/oauth/quota-reset-cards/{card_id}/eligibility": {
+      "get": {
+        "description": "Check eligibility before using a quota reset card",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "provider",
+            "required": false,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "language",
+            "required": false,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "card_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "oneOf": [
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "is_legacy_plan": {
+                                  "type": "boolean"
+                                },
+                                "kind": {
+                                  "enum": [
+                                    "ok"
+                                  ],
+                                  "type": "string"
+                                },
+                                "reason": {
+                                  "enum": [
+                                    "none",
+                                    "not_paid_member",
+                                    "no_quota_used",
+                                    "card_expired",
+                                    "card_used",
+                                    "processing",
+                                    "unspecified"
+                                  ],
+                                  "type": "string"
+                                },
+                                "reset_code_5h": {
+                                  "type": "boolean"
+                                },
+                                "reset_code_7d": {
+                                  "type": "boolean"
+                                },
+                                "usable": {
+                                  "type": "boolean"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "usable",
+                                "reason",
+                                "is_legacy_plan",
+                                "reset_code_5h",
+                                "reset_code_7d"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "$ref": "#/components/schemas/GetOauthWorkspacesResponse"
+                            }
+                          ]
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailed"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/v1/oauth/quota-reset-cards/{card_id}/use": {
+      "post": {
+        "description": "Redeem a quota reset card",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "card_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "language": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "provider": {
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "oneOf": [
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "card": {
+                                  "$ref": "#/components/schemas/PostOauthQuotaResetCardsUseResponseOkCard"
+                                },
+                                "kind": {
+                                  "enum": [
+                                    "ok"
+                                  ],
+                                  "type": "string"
+                                },
+                                "quota_refreshed": {
+                                  "type": "boolean"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "card",
+                                "quota_refreshed"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "$ref": "#/components/schemas/GetOauthWorkspacesResponse"
+                            }
+                          ]
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailed"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "auth"
+        ]
+      }
+    },
     "/api/v1/oauth/region": {
       "get": {
         "description": "Resolve the client region (mainland-cn/global)",
@@ -14134,7 +14538,8 @@
                               "enum": [
                                 "local-path",
                                 "zip-url",
-                                "github"
+                                "github",
+                                "git"
                               ],
                               "type": "string"
                             },
