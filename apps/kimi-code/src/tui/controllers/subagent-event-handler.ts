@@ -77,6 +77,13 @@ export class SubAgentEventHandler {
     this.clearAgentSwarmProgress();
   }
 
+  descriptionOf(agentId: string): string | undefined {
+    return (
+      this.activityStore.get(agentId)?.description ??
+      this.backgroundAgentMetadata.get(agentId)?.description
+    );
+  }
+
   routeChildAgentEvent(event: Event): boolean {
     if (isSubagentLifecycleEvent(event)) return false;
 

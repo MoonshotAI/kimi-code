@@ -540,19 +540,29 @@ export function changedLinesOf({ added, removed }: FileChange): ChangedLines {
 interface CommandOrWriteApproval {
   readonly name: Exclude<ApprovalToolName, 'Edit'>;
   readonly target: string;
+  readonly from?: string;
 }
 
 interface EditApproval {
   readonly name: 'Edit';
   readonly target: string;
+  readonly from?: string;
   readonly added?: readonly string[];
   readonly removed?: readonly string[];
 }
 
 export type ApprovalExpectation = CommandOrWriteApproval | EditApproval;
 
+export const APPROVAL_SUBAGENT = 'sub agent · ';
+
+export const LONGEST_SUBAGENT_NAME = 40;
+
 export function wantedChanges(expectation: ApprovalExpectation): ChangedLines {
   return expectation.name === 'Edit' ? { added: expectation.added ?? [], removed: expectation.removed ?? [] } : { added: [], removed: [] };
+}
+
+export function wrongSubagent(wanted: string, shown: string | undefined): string {
+  return `it does not say that it comes from the sub agent ${JSON.stringify(wanted)}: ${shown === undefined ? 'it names no sub agent' : `it names ${JSON.stringify(shown)}`}`;
 }
 
 export function describeApproval(expectation: ApprovalExpectation): string {
