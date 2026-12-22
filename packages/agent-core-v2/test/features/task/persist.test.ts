@@ -48,6 +48,112 @@ describe('AgentTaskPersistence', () => {
     return new AgentTaskPersistence(join(sessionDir, AGENT_SCOPE), AGENT_SCOPE, bytes, undefined, target);
   }
 
+  it.each(['writer', 'append', 'history'])('reopens the current disk contents after releasing the %s output', async (mode) => {
+    const taskId = 'bash-reopen01';
+    const path = persistence.taskOutputPhysicalPath(taskId);
+    await mkdir(dirname(path), { recursive: true });
+    const original = mode === 'writer' ? persistence.open(taskId) : undefined;
+    if (original) {
+      original.append('old');
+      await original.close();
+    } else if (mode === 'append') {
+      await persistence.appendTaskOutput(taskId, 'old');
+    } else {
+      await writeFile(path, 'old');
+    }
+    expect(await persistence.taskOutputExists(taskId)).toBe(true);
+    await writeFile(path, '新日志');
+    expect(original?.preview().preview).toBe(mode === 'writer' ? 'old' : undefined);
+    const writer = persistence.open(taskId);
+    expect(writer.preview()).toMatchObject({ totalBytes: 9, preview: '新日志' });
+    expect(writer.append('!')).toBe(9);
+    await writer.close();
+    expect(await persistence.readTaskOutputBytes(taskId, 0, 10)).toBe('新日志!');
+  });
+
+  it('keeps a replacement writer writable while the first close drains', async () => {
+    const taskId = 'bash-reopen02';
+    const first = persistence.open(taskId);
+    first.append('一');
+    const closing = first.close();
+    expect(first.close()).toBe(closing);
+    const next = persistence.open(taskId);
+    expect(next.append('二')).toBe(3);
+    await closing;
+    expect(persistence.open(taskId)).toBe(next);
+    await persistence.appendTaskOutput(taskId, '三');
+    expect(next.append('四')).toBe(9);
+    await next.close();
+    expect(await persistence.readTaskOutputBytes(taskId, 0, 12)).toBe('一二三四');
+  });
+
+  it('keeps an independent append subscription through a writer handoff', async () => {
+    const taskId = 'bash-readers2';
+    const writer = persistence.open(taskId);
+    const seen: string[] = [];
+    const stop = writer.onAppend!(text => seen.push(text));
+    writer.append('first');
+    await writer.close();
+    await persistence.appendTaskOutput(taskId, 'second');
+    stop();
+    await persistence.appendTaskOutput(taskId, 'third');
+    expect(seen).toEqual(['first', 'second']);
+    expect(await writer.read(0, 5)).toBe('first');
+  });
+
+  it('keeps both readers across writer close until each one leaves', async () => {
+    const taskId = 'bash-readers1';
+    const first: string[] = [];
+    const second: string[] = [];
+    const writer = persistence.open(taskId);
+    const stopA = persistence.followTaskOutput(taskId, 0, text => first.push(text));
+    const stopB = persistence.followTaskOutput(taskId, 3, text => second.push(text));
+    writer.append('始中');
+    await writer.close();
+    stopA();
+    stopA();
+    await persistence.appendTaskOutput(taskId, '尾');
+    stopB();
+    await persistence.appendTaskOutput(taskId, '!');
+    expect(first).toEqual(['始中']);
+    expect(second).toEqual(['中', '尾']);
+    expect(await persistence.readTaskOutputBytes(taskId, 0, 10)).toBe('始中尾!');
+  });
+
+  it('reports an unflushed write after close and allows an explicit retry after repair', async () => {
+    const taskId = 'bash-repair01';
+    const path = persistence.taskOutputPhysicalPath(taskId);
+    const writer = persistence.open(taskId);
+    await mkdir(path, { recursive: true });
+    writer.append('pending');
+    await expect(writer.close()).rejects.toThrow();
+    await rm(path, { recursive: true });
+    await expect(persistence.readTaskOutputTail(taskId, 10)).rejects.toThrow(writer.error());
+    const retry = persistence.open(taskId);
+    expect(retry.append('recovered')).toBe(0);
+    await retry.close();
+    expect(await persistence.readTaskOutputBytes(taskId, 0, 9)).toBe('recovered');
+  });
+
+  it('reads a large UTF-8 log again after a mirror failure and refreshes its snapshot', async () => {
+    const files = new Map<string, string>();
+    const fs = createMapFs(files);
+    const spill = spillPersistence(() => ({ fs, dir: '/remote/tmp' }));
+    const taskId = 'bash-mirror02';
+    const path = spill.taskOutputPhysicalPath(taskId);
+    await mkdir(dirname(path), { recursive: true });
+    const prefix = '字'.repeat(360_000);
+    await writeFile(path, prefix + '旧');
+    const write = fs.writeText;
+    fs.writeText = async () => { throw new Error('offline'); };
+    expect((await spill.readTaskOutputSnapshot(taskId, 3))?.outputPath).toBe(spill.taskOutputFile(taskId));
+    fs.writeText = write;
+    await writeFile(path, prefix + '新末段');
+    const snapshot = await spill.readTaskOutputSnapshot(taskId, 6);
+    expect(snapshot).toMatchObject({ preview: '末段', outputSizeBytes: Buffer.byteLength(prefix) + 9 });
+    expect(files.get(snapshot!.outputPath)).toBe(prefix + '新末段');
+  });
+
   it('round-trips appended output through output.log snapshots', async () => {
     await persistence.appendTaskOutput('bash-11111111', 'first\nsecond\n');
 
@@ -277,6 +383,33 @@ describe('AgentTaskPersistence', () => {
   });
 
   describe('environment spill mirror', () => {
+    it('transfers only new bytes on successive appends to the same mirror', async () => {
+      const files = new Map<string, string>();
+      const fs = createMapFs(files);
+      const read = fs.readBytes;
+      const write = fs.writeText;
+      const append = fs.appendText;
+      let transferred = 0;
+      fs.readBytes = async (...args) => {
+        const data = await read(...args);
+        transferred += data.byteLength;
+        return data;
+      };
+      fs.writeText = async (path, data) => {
+        transferred += Buffer.byteLength(data);
+        await write(path, data);
+      };
+      fs.appendText = async (path, data) => {
+        transferred += Buffer.byteLength(data);
+        await append(path, data);
+      };
+      const spill = spillPersistence(() => ({ fs, dir: '/remote/tmp' }));
+      const chunk = '字'.repeat(1024);
+      for (let i = 0; i < 8; i++) await spill.appendTaskOutput('bash-mirror03', chunk);
+      expect(files.get('/remote/tmp/bash-mirror03.log')).toBe(chunk.repeat(8));
+      expect(transferred).toBe(Buffer.byteLength(chunk) * 8);
+    });
+
     it('mirrors appended output into the spill target and reports the spill path', async () => {
       const writes: { path: string; data: string }[] = [];
       const fs = recordingAppendFs(writes);
