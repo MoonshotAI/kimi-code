@@ -58,7 +58,7 @@ describe('resolveInternalPageModelId', () => {
   const models: AppModel[] = [
     { id: 'openai/kimi-k3.2-flash', provider: 'openai', model: 'kimi-k3.2-flash', maxContextSize: 1 },
     { id: 'managed:kimi-code/kimi-k3.2-flash', provider: 'managed:kimi-code', model: 'kimi-k3.2-flash', maxContextSize: 1 },
-    { id: 'managed:kimi-code/kimi-k2', provider: 'managed:kimi-code', model: 'kimi-k2', maxContextSize: 1 },
+    { id: 'kimi-code/k3.1-pro', provider: 'managed:kimi-code', model: 'kimi-code/k3.1-pro', maxContextSize: 1 },
   ];
 
   it('matches the full model id first', () => {
@@ -67,6 +67,10 @@ describe('resolveInternalPageModelId', () => {
 
   it('matches a model name, preferring the Kimi Code provider', () => {
     expect(resolveInternalPageModelId(models, 'kimi-k3.2-flash')).toBe('managed:kimi-code/kimi-k3.2-flash');
+  });
+
+  it('matches a Kimi Code server model id without the client prefix', () => {
+    expect(resolveInternalPageModelId(models, 'k3.1-pro')).toBe('kimi-code/k3.1-pro');
   });
 
   it('finds nothing for an unknown model', () => {

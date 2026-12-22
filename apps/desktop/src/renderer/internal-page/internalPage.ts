@@ -66,8 +66,10 @@ export function parseInternalPage(link: string): InternalPage | null {
 export function resolveInternalPageModelId(models: readonly AppModel[], wanted: string): string | undefined {
   const exact = models.find((model) => model.id === wanted);
   if (exact !== undefined) return exact.id;
-  const named = models.filter((model) => model.model === wanted);
-  return (named.find((model) => model.provider === MANAGED_KIMI_CODE_PROVIDER_ID) ?? named[0])?.id;
+  const managed = models.find(
+    (model) => model.provider === MANAGED_KIMI_CODE_PROVIDER_ID && (model.model === wanted || model.id.endsWith(`/${wanted}`)),
+  );
+  return (managed ?? models.find((model) => model.model === wanted))?.id;
 }
 
 export function newSessionComposerText(options: {
