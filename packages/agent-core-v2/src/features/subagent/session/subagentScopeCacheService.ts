@@ -6,11 +6,12 @@ import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { SubagentSuspended } from '#/features/swarm/session/sessionSwarmService';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
+import { agentAccessOf, type AgentAccess } from '#/session/agentLifecycle/agentAccess';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ILogService } from '#/_base/log/log';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 
-import { RetiredScopes, type EvictOutcome } from './+retiredScopes';
+import { RetiredScopes, type EvictOutcome, type RetiredScope } from './+retiredScopes';
 import { SubagentCancelled, SubagentCompleted, SubagentFailed, SubagentStarted } from './mirrorAgentRun';
 import {
   ISessionSubagentScopeCacheService,
@@ -28,6 +29,7 @@ export class SessionSubagentScopeCacheService
   private readonly removeTimeoutMs: number;
   private readonly scopes: RetiredScopes;
   private evictions: Promise<void> = Promise.resolve();
+  private readonly access: AgentAccess | undefined;
 
   constructor(
     @IAgentLifecycleService private readonly agentLifecycle: IAgentLifecycleService,
@@ -41,35 +43,57 @@ export class SessionSubagentScopeCacheService
     this.scopes = new RetiredScopes(session.sessionId);
     if (this.capacity === 0) return;
 
-    const retire = ({ subagentId }: { subagentId: string }): void => {
-      const generation = agentLifecycle.get(subagentId)?.generation;
-      this.scopes.update(subagentId, { type: 'retire', generation });
+    this.access = agentAccessOf(agentLifecycle);
+    const schedule = (): void => {
       this.evictions = this.evictions.then(() => this.evictOverflow()).catch(onUnexpectedError);
     };
+    const retire = ({ subagentId }: { subagentId: string }): void => {
+      this.access?.markActive(subagentId);
+      const generation = agentLifecycle.get(subagentId)?.generation;
+      this.scopes.update(subagentId, { type: 'retire', generation });
+      schedule();
+    };
     const revive = ({ subagentId }: { subagentId: string }): void => {
+      this.access?.markActive(subagentId);
       this.scopes.update(subagentId, { type: 'revive' });
     };
+    if (this.access) {
+      this._register(this.access.onLastRelease(({ agentId, generation, cold }) => {
+        if (cold) this.scopes.update(agentId, { type: 'retire', generation });
+        schedule();
+      }));
+    }
     this._register(bus.subscribe(SubagentCompleted, retire));
     this._register(bus.subscribe(SubagentFailed, retire));
     this._register(bus.subscribe(SubagentCancelled, retire));
     this._register(bus.subscribe(SubagentStarted, revive));
     this._register(bus.subscribe(SubagentSuspended, revive));
-    this._register(agentLifecycle.onDidCreate(({ agentId }) => this.scopes.update(agentId, { type: 'revive' })));
+    this._register(agentLifecycle.onDidCreate(({ agentId }) => {
+      this.scopes.update(agentId, { type: this.access ? 'created' : 'revive' });
+    }));
     this._register(
       agentLifecycle.onWillClose(({ agentId, generation }) => {
         this.scopes.update(agentId, { type: 'willClose', generation });
       }),
     );
-    this._register(agentLifecycle.onDidClose(({ agentId }) => this.scopes.update(agentId, { type: 'didClose' })));
+    this._register(agentLifecycle.onDidClose(({ agentId, generation }) => {
+      const live = this.access && agentLifecycle.get(agentId);
+      if (live && live.generation !== generation) return;
+      this.scopes.update(agentId, { type: 'didClose' });
+    }));
   }
 
   private async evictOverflow(): Promise<void> {
     const skipped = new Set<string>();
-    while (true) {
-      const candidate = this.scopes.takeOverflow(this.capacity, skipped);
+    while (!this._store.isDisposed) {
+      const candidate = this.scopes.takeOverflow(this.capacity, skipped, !!this.access);
       if (candidate === undefined) return;
       const { agentId } = candidate;
-      const outcome = await this.evict(agentId);
+      const outcome = await this.evict(candidate);
+      if (this.access) {
+        if (!this.scopes.current(candidate)) continue;
+        this.scopes.update(agentId, { type: 'revive' });
+      }
       if (outcome === 'removed' || outcome === 'missing') continue;
       skipped.add(agentId);
       if (outcome === 'deferred') {
@@ -82,9 +106,12 @@ export class SessionSubagentScopeCacheService
     }
   }
 
-  private async evict(agentId: string): Promise<EvictOutcome> {
+  private async evict(candidate: RetiredScope): Promise<EvictOutcome> {
+    const { agentId } = candidate;
     const context = this.agentLifecycle.get(agentId);
     if (context === undefined) return this.scopes.unavailable(agentId);
+    if (this.access && context.generation !== candidate.generation) return 'missing';
+    if (this.access?.held(agentId)) return 'deferred';
     const handle = this.agentLifecycle.handleOf(agentId);
     if (handle === undefined) return this.scopes.unavailable(agentId);
     if (this.busy(handle)) return 'deferred';
@@ -94,10 +121,15 @@ export class SessionSubagentScopeCacheService
       this.log.warn('subagent scope eviction skipped; wire flush failed', { agentId, error });
       return 'failed';
     }
+    if (this._store.isDisposed) return 'missing';
     if (this.agentLifecycle.handleOf(agentId) !== handle) {
       return this.scopes.unavailable(agentId);
     }
     if (this.busy(handle)) return 'deferred';
+    if (this.access) {
+      if (!this.scopes.current(candidate) || this.agentLifecycle.get(agentId) !== context) return 'missing';
+      if (this.access.held(agentId)) return 'deferred';
+    }
     const startedAt = Date.now();
     const removal = this.agentLifecycle.remove(context).then(
       () => 'removed' as const,

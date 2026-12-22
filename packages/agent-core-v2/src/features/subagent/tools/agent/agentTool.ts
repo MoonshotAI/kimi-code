@@ -63,6 +63,7 @@ import { hasPinnedPermissionMode } from '#/features/tower/tower';
 import { IConfigService } from '#/app/config/config';
 import { IFlagService } from '#/app/flag/flag';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
+import { agentAccessOf } from '#/session/agentLifecycle/agentAccess';
 import { createAgentAwaitingClose } from '#/session/agentLifecycle/createAwaitingClose';
 import {
   isSubagentMeta,
@@ -471,6 +472,7 @@ export class SubagentTool implements ISubagentTool {
   ): Promise<ToolReturn> {
     const { args, call, signal, taskId, prepared } = ctx;
     const toolCallId = call.id;
+    let release: (() => void) | undefined;
     try {
       signal.throwIfAborted();
       const runInBackground = args.run_in_background === true;
@@ -485,6 +487,7 @@ export class SubagentTool implements ISubagentTool {
       };
       signal.addEventListener('abort', abortBeforeRegister, { once: true });
 
+      if (resumeAgentId) release = agentAccessOf(this.agentLifecycle)?.reserve(resumeAgentId, 'run').dispose;
       let handle: SubagentHandle;
       try {
         handle = await this.launch(args, toolCallId, controller);
@@ -563,6 +566,8 @@ export class SubagentTool implements ISubagentTool {
           ?.dispatch(new SubagentStarted({ subagentId: handle.agentId }));
       }
 
+      release?.();
+      release = undefined;
       ctx.onDetach(() => {
         signal.removeEventListener('abort', abortBeforeRegister);
         return {
@@ -655,6 +660,8 @@ export class SubagentTool implements ISubagentTool {
       }));
     } catch (error) {
       return timedToolReturn(ctx, failedToolReturn(`subagent error: ${launchErrorMessage(error, signal)}`));
+    } finally {
+      release?.();
     }
   }
 

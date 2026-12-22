@@ -6,6 +6,7 @@ import { Readable, type Writable } from 'node:stream';
 import { createKimiServices } from '@moonshot-ai/testkit/services';
 import { nodeShellCommand, slashPathOf, TIMEOUTS } from '@moonshot-ai/testkit/fixtures';
 import { createControlledPromise } from '@antfu/utils';
+import { AgentAccess } from '#/session/agentLifecycle/agentAccess';
 import { LifecycleScope } from '#/app/scopes';
 import { type IAgentScopeHandle } from '#/_base/di/scope';
 import { Event, type Event as KimiEvent } from '#/_base/event';
@@ -2966,6 +2967,28 @@ describe('Agent tool execution contract', () => {
         binding: expect.objectContaining({ profile: 'coder' }),
       }),
     );
+  });
+
+  it('holds the resume target during ownership checks and releases it on start', async () => {
+    const lifecycle = createAgentLifecycleStub({ runCompletion: async () => ({ summary: 'continued' }) });
+    const metadata = sessionMetadataStub({ 'agent-existing': subagentMeta() });
+    const context = await createAgentToolContext(lifecycle, sessionService(ISessionMetadata, metadata));
+    lifecycle.addHandle('agent-existing', 'explore');
+    const access = new AgentAccess(lifecycle);
+    const snapshot = await metadata.read();
+    const gate = createControlledPromise<typeof snapshot>();
+    const entered = createControlledPromise<boolean>();
+    vi.spyOn(metadata, 'read').mockImplementationOnce(() => {
+      entered.resolve(access.held('agent-existing'));
+      return gate;
+    });
+    const result = executeAgentTool(context, { prompt: 'Continue', description: 'Continue', resume: 'agent-existing' });
+    const held = await entered;
+    gate.resolve(snapshot);
+    expect((await result).output).toContain('continued');
+    expect(held).toBe(true);
+    expect(access.held('agent-existing')).toBe(false);
+    access.dispose();
   });
 
   it('resumes a foreground subagent when resume is provided', async () => {

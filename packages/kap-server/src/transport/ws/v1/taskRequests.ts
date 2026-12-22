@@ -1,5 +1,5 @@
 import {
-  getOrRestoreAgent,
+  IAgentLifecycleService,
   IAgentTaskHistoryService,
   IAgentTaskOutputService,
   IAgentToolExecutorService,
@@ -12,6 +12,7 @@ import {
 import { agentTaskInfo } from '@moonshot-ai/agent-core-v2/features/task/agent/handler';
 import type { AgentTaskInfo } from '@moonshot-ai/agent-core-v2/features/task/agent/types';
 import { userCancellationReason } from '@moonshot-ai/agent-core-v2/_base/utils/abort';
+import { acquireAgent } from '@moonshot-ai/agent-core-v2/session/agentLifecycle/agentAccess';
 
 import { ErrorCode } from '../../../protocol/error-codes';
 import {
@@ -24,7 +25,6 @@ import {
   type TaskState,
   type TaskWatchMessage,
 } from '../../../protocol/ws-task';
-import { ensureMainAgent, MAIN_AGENT_ID } from '../../mainAgent';
 import { toTaskState } from './taskState';
 
 interface TaskChannel {
@@ -36,7 +36,12 @@ interface TaskChannel {
 export type TaskSourceResult =
   | { readonly kind: 'session_not_found' }
   | { readonly kind: 'task_not_found' }
-  | { readonly kind: 'found'; readonly channel: TaskChannel };
+  | {
+      readonly kind: 'found';
+      readonly channel: TaskChannel;
+      readonly lease?: IDisposable & { allowReclaim?(): void };
+      readonly onClose?: (listener: () => void) => IDisposable;
+    };
 
 export type TaskSource = (
   sessionId: string,
@@ -48,18 +53,30 @@ export function createTaskSource(core: Scope): TaskSource {
   return async (sessionId, agentId, taskId) => {
     const session = await resumeSessionById(core.accessor, sessionId);
     if (session === undefined) return { kind: 'session_not_found' };
-    const agent =
-      agentId === MAIN_AGENT_ID
-        ? await ensureMainAgent(session)
-        : await getOrRestoreAgent(session, agentId);
-    if (agent === undefined) return { kind: 'task_not_found' };
-    const channel = {
-      executor: agent.accessor.get(IAgentToolExecutorService),
-      history: agent.accessor.get(IAgentTaskHistoryService),
-      outputs: agent.accessor.get(IAgentTaskOutputService),
-    };
-    if (taskInfo(channel, taskId) === undefined) return { kind: 'task_not_found' };
-    return { kind: 'found', channel };
+    const lease = await acquireAgent(session, agentId, 'read');
+    if (!lease) return { kind: 'task_not_found' };
+    try {
+      const { accessor } = lease.handle;
+      const channel = {
+        executor: accessor.get(IAgentToolExecutorService),
+        history: accessor.get(IAgentTaskHistoryService),
+        outputs: accessor.get(IAgentTaskOutputService),
+      };
+      if (taskInfo(channel, taskId) === undefined) {
+        lease.dispose();
+        return { kind: 'task_not_found' };
+      }
+      const lifecycle = session.accessor.get(IAgentLifecycleService);
+      return {
+        kind: 'found', channel, lease,
+        onClose: (listener) => lifecycle.onWillClose((agent) => {
+          if (agent.agentId === agentId && agent.generation === lease.generation) listener();
+        }),
+      };
+    } catch (error) {
+      lease.dispose();
+      throw error;
+    }
   };
 }
 
@@ -174,9 +191,26 @@ export class TaskRequests {
       fail(ErrorCode.TASK_NOT_FOUND, 'task not found');
       return;
     }
-    if (this.disposed) return;
+    if (this.disposed) {
+      resolved.lease?.dispose();
+      return;
+    }
 
+    let close: IDisposable | undefined;
+    let unobserve: (() => void) | undefined;
+    const watch = {
+      dispose: () => {
+        try {
+          close?.dispose();
+          unobserve?.();
+        } finally {
+          resolved.lease?.dispose();
+        }
+      },
+    };
+    this.watches.set(key, watch);
     try {
+      close = resolved.onClose?.(() => this.unwatch(key));
       const pending: AgentTaskOutputChunk[] = [];
       let live = false;
       const forward = (chunk: { readonly offset: number; readonly text: string }): void => {
@@ -196,13 +230,12 @@ export class TaskRequests {
         if (live) forward(chunk);
         else pending.push(chunk);
       };
-      const unobserve = outputs.followTaskOutput !== undefined
+      unobserve = outputs.followTaskOutput !== undefined
         ? outputs.followTaskOutput(taskId, () => cursor.end, (text, offset) => onChunk({ taskId, offset, text }))
         : handler?.observe((event) => {
             if (event.type !== 'output') return;
             onChunk({ taskId, offset: event.offset, text: event.text });
           });
-      this.watches.set(key, { dispose: unobserve ?? (() => {}) });
 
       let tail: AgentTaskOutputTail;
       try {
@@ -210,6 +243,7 @@ export class TaskRequests {
           taskId,
           request.tail_bytes ?? TASK_OUTPUT_DEFAULT_TAIL_BYTES,
         );
+        if (this.watches.get(key) !== watch) return;
         if (persisted !== undefined) {
           tail = persisted;
         } else {
@@ -218,10 +252,10 @@ export class TaskRequests {
           tail = { offset: (output?.totalBytes ?? 0) - data.byteLength, data };
         }
       } catch {
-        fail(ErrorCode.PERSISTENCE_FAILURE, 'task output unavailable');
+        if (this.watches.get(key) === watch) fail(ErrorCode.PERSISTENCE_FAILURE, 'task output unavailable');
         return;
       }
-      if (this.disposed) return;
+      resolved.lease?.allowReclaim?.();
 
       const first = firstChunk(tail.offset, tail.data, request.since_offset);
       cursor.end = first.end;
@@ -245,8 +279,11 @@ export class TaskRequests {
     refuse?: (info: AgentTaskInfo) => { readonly code: number; readonly msg: string } | undefined,
   ): Promise<void> {
     if (this.disposed) return;
+    let lease: IDisposable | undefined;
     try {
       const resolved = await this.source(request.session_id, request.agent_id, request.task_id);
+      if (resolved.kind === 'found') lease = resolved.lease;
+      if (this.disposed) return;
       if (resolved.kind === 'session_not_found') {
         this.sink.respond(requestId, ErrorCode.SESSION_NOT_FOUND, 'session not found');
         return;
@@ -265,6 +302,8 @@ export class TaskRequests {
       this.sink.respond(requestId, ErrorCode.SUCCESS, undefined, state);
     } catch {
       this.sink.respond(requestId, ErrorCode.INTERNAL_ERROR, 'internal error');
+    } finally {
+      lease?.dispose();
     }
   }
 

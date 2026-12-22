@@ -79,6 +79,7 @@ import { IProjectInstanceManager } from '#/project/projectInstance/projectInstan
 import { IProjectTrust } from '#/project/projectTrust/projectTrust';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { AgentLifecycleService } from '#/session/agentLifecycle/agentLifecycleService';
+import { enableAgentAccess, acquireAgent, agentAccessOf } from '#/session/agentLifecycle/agentAccess';
 import { createAgentAwaitingClose } from '#/session/agentLifecycle/createAwaitingClose';
 import { ISessionMcpHandle } from '#/features/mcp/session/sessionMcpHandle';
 import { ISessionPermissionModeCoordinator } from '#/session/permissionMode/sessionPermissionModeCoordinator';
@@ -706,6 +707,58 @@ describe('SessionSubagentScopeCacheService', () => {
     expect(svc.handleOf('agent-1')).toBeDefined();
   });
 
+  function enableLeases(): void {
+    enableAgentAccess(ix.get(IBootstrapService));
+    cacheService('1');
+  }
+
+  it('releases 100 cold views without retiring main or a child still held by another reader', async () => {
+    enableLeases();
+    const session = { id: 'sess_test', kind: LifecycleScope.Session, accessor: ix, dispose() {} } as const;
+    const svc = ix.get(IAgentLifecycleService);
+    await svc.create({ agentId: 'main' });
+    const metadata = ix.get(ISessionMetadata);
+    const agents = Object.fromEntries(Array.from({ length: 100 }, (_, i) => [`child-${i}`, { type: 'sub' as const }]));
+    vi.spyOn(metadata, 'read').mockResolvedValue({ ...await metadata.read(), agents });
+    const held = await acquireAgent(session, 'child-0', 'subscribe');
+    for (const id of Object.keys(agents)) {
+      const read = await acquireAgent(session, id, 'read');
+      expect(read?.handle.id).toBe(id);
+      read!.dispose();
+    }
+    await vi.waitFor(() => expect(svc.list()).toHaveLength(3));
+    expect(svc.handleOf('child-0')).toBe(held!.handle);
+    held!.dispose();
+    await vi.waitFor(() => expect(svc.list()).toHaveLength(2));
+    expect(svc.handleOf('main')).toBeDefined();
+    expect(svc.handleOf('child-0')).toBe(held!.handle);
+    expect(Object.keys(agents).filter((id) => agentAccessOf(svc)!.held(id))).toEqual([]);
+  });
+
+  it.each(['started', 'suspended'])('protects a child revived by %s during a pending flush', async (event) => {
+    enableLeases();
+    const svc = ix.get(IAgentLifecycleService);
+    const first = await svc.create({ agentId: 'agent-1' });
+    await svc.create({ agentId: 'agent-2' });
+    await svc.create({ agentId: 'agent-3' });
+    const flushing = createControlledPromise<void>();
+    const release = createControlledPromise<void>();
+    vi.spyOn(svc.handleOf(first.agentId)!.accessor.get(IEventDispatcher), 'flush').mockImplementationOnce(() => {
+      flushing.resolve();
+      return release;
+    });
+    completed(first.agentId);
+    completed('agent-2');
+    await flushing;
+    bus().publish(event === 'started'
+      ? new SubagentStarted({ subagentId: first.agentId })
+      : new SubagentSuspended({ subagentId: first.agentId, reason: 'paused' }));
+    release.resolve();
+    completed('agent-3');
+    await vi.waitFor(() => expect(svc.get('agent-2')).toBeUndefined());
+    expect(svc.get(first.agentId)?.generation).toBe(first.generation);
+  });
+
   it('keeps a replacement generation when the old scope finishes flushing', async () => {
     cacheService('1');
     const svc = ix.get(IAgentLifecycleService);
@@ -745,6 +798,32 @@ describe('SessionSubagentScopeCacheService', () => {
     await new Promise<void>((resolve) => setImmediate(resolve));
     expect(svc.get(first.agentId)).toBe(first);
     expect(svc.get(second.agentId)).toBe(second);
+  });
+
+  it('reads and resumes share the replacement when the old generation is already closing', async () => {
+    enableLeases();
+    const session = { id: 'sess_test', kind: LifecycleScope.Session, accessor: ix, dispose() {} } as const;
+    const svc = ix.get(IAgentLifecycleService);
+    const old = await svc.create({ agentId: 'child' });
+    const metadata = ix.get(ISessionMetadata);
+    vi.spyOn(metadata, 'read').mockResolvedValue({ ...await metadata.read(), agents: { child: { type: 'sub' } } });
+    const release = createControlledPromise<void>();
+    vi.spyOn(svc.handleOf('child')!.accessor.get(IEventDispatcher), 'flush').mockReturnValueOnce(release);
+    const closing = svc.remove(old);
+    const read = acquireAgent(session, 'child', 'read');
+    const run = acquireAgent(session, 'child', 'run');
+    expect(agentAccessOf(svc)?.retained).toBe(true);
+    expect(svc.handleOf('child')).toBeUndefined();
+    release.resolve();
+    await closing;
+    const [reader, runner] = await Promise.all([read, run]);
+    expect(reader?.generation).toBeGreaterThan(old.generation);
+    expect(reader?.handle).toBe(runner!.handle);
+    bus().publish(new SubagentStarted({ subagentId: 'child' }));
+    runner!.dispose();
+    reader!.dispose();
+    expect(agentAccessOf(svc)?.held('child')).toBe(false);
+    expect(svc.handleOf('child')).toBe(runner!.handle);
   });
 
   it('rebuild waits out an in-flight eviction remove and recreates the scope', async () => {

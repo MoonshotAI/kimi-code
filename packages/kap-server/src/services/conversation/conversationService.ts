@@ -3,6 +3,8 @@ import {
   Error2,
   ErrorCodes,
   IAgentLifecycleService,
+  IBootstrapService,
+  IFlagService,
   ISessionManager,
   ISessionStateService,
   MAIN_AGENT_ID,
@@ -16,6 +18,12 @@ import {
   type ISessionScopeHandle,
   type Scope,
 } from '@moonshot-ai/agent-core-v2';
+import {
+  acquireAgent,
+  agentAccessOf,
+  enableAgentAccess,
+  type AgentLease,
+} from '@moonshot-ai/agent-core-v2/session/agentLifecycle/agentAccess';
 
 import type { ConversationTurn } from '../../protocol/conversation';
 import { ensureMainAgent } from '../../transport/mainAgent';
@@ -39,6 +47,11 @@ export class ConversationService implements IDisposable {
   private readonly creations: IDisposable | undefined;
 
   constructor(private readonly core: Scope) {
+    const host = core.accessor.get(IBootstrapService);
+    if (host.clientIdentity.platform === 'kimi_code_cli' && host.args.surface === 'web' &&
+      core.accessor.get(IFlagService).enabled('rc_scope_budget')) {
+      enableAgentAccess(host);
+    }
     const manager = core.accessor.get(ISessionManager);
     this.creations = manager.onWillCreateSession?.((event) => {
       let created: ISessionScopeHandle | undefined;
@@ -51,6 +64,33 @@ export class ConversationService implements IDisposable {
       });
     });
     for (const session of manager.list()) this.watch(session.id, session);
+  }
+
+  async acquireFeed(
+    sessionId: string,
+    agentId: string,
+    purpose: 'read' | 'subscribe' | 'run',
+    signal?: AbortSignal,
+  ): Promise<{ feed: ConversationFeed; lease: AgentLease }> {
+    const session = await resumeSessionById(this.core.accessor, sessionId);
+    if (!session) throw new Error2(ErrorCodes.SESSION_NOT_FOUND, `session not found: ${sessionId}`);
+    signal?.throwIfAborted();
+    const entry = this.watch(sessionId, session);
+    const lease = await acquireAgent(session, agentId, purpose, signal);
+    if (!lease) throw new Error2(ErrorCodes.AGENT_NOT_FOUND, `agent not found: ${agentId}`);
+    try {
+      signal?.throwIfAborted();
+      if (this.sessions.get(sessionId) !== entry) throw new Error('Session closed while acquiring feed');
+      const feed = await this.attach(sessionId, entry, lease.handle).ready;
+      signal?.throwIfAborted();
+      if (entry.feeds.get(agentId)?.feed !== feed || this.sessions.get(sessionId) !== entry) {
+        throw new Error('Conversation closed while loading');
+      }
+      return { feed, lease };
+    } catch (error) {
+      lease.dispose();
+      throw error;
+    }
   }
 
   async feed(sessionId: string, agentId: string): Promise<ConversationFeed> {
@@ -70,9 +110,14 @@ export class ConversationService implements IDisposable {
   async mainTurns(sessionId: string): Promise<readonly ConversationTurn[] | undefined> {
     const session = await resumeSessionById(this.core.accessor, sessionId);
     if (session === undefined) return undefined;
-    const handle = await getOrRestoreAgent(session, MAIN_AGENT_ID);
-    if (handle === undefined) return undefined;
-    return (await this.attach(sessionId, this.watch(sessionId, session), handle).ready).turns();
+    const request = agentAccessOf(session.accessor.get(IAgentLifecycleService))?.reserve(MAIN_AGENT_ID, 'read');
+    try {
+      const handle = await getOrRestoreAgent(session, MAIN_AGENT_ID);
+      if (handle === undefined) return undefined;
+      return (await this.attach(sessionId, this.watch(sessionId, session), handle).ready).turns();
+    } finally {
+      request?.dispose();
+    }
   }
 
   onDidCreateFeed(listener: (created: ConversationFeedCreated) => void): IDisposable {

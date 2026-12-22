@@ -13,6 +13,7 @@ import { IAgentCronService } from '#/features/cron/cronService';
 import type { SessionMeta } from '#/session/sessionMetadata/sessionMetadata';
 import { ISessionLockService, type SessionLockLease } from '#/persistence/interface/sessionLock';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
+import { agentAccessOf } from '#/session/agentLifecycle/agentAccess';
 import { ISessionActivityView } from '#/session/sessionActivity/sessionActivity';
 import { workDirToPin } from '#/session/workspaceContext/workspaceRoots';
 import { locateCheckout } from '#/app/git/workTree';
@@ -360,6 +361,7 @@ export class SessionManager implements ISessionManager {
         }
         try {
           if (await this.retained(handle)) return false;
+          if (agentAccessOf(handle.accessor.get(IAgentLifecycleService))?.retained) return false;
           await controller.close(sessionId, 'reclaim');
           this.reclaimed.add(sessionId);
           return true;

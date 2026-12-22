@@ -13,6 +13,7 @@ import {
   type IAgentScopeHandle
 } from '#/_base/di/scope';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
+import { AgentAccess, agentAccessEnabled } from './agentAccess';
 import { ISessionEventBus } from '#/app/event/eventBus';
 import { IKosongConfigService } from '#/features/providerCatalog/config/kosongConfig';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
@@ -139,6 +140,7 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
     @IKosongConfigService private readonly kosongConfig: IKosongConfigService,
   ) {
     super();
+    if (agentAccessEnabled(bootstrap)) this._register(new AgentAccess(this));
     this._register(
       onCoreTurnLifecycle(bus, {
         onEnded: (event, envelope) => {

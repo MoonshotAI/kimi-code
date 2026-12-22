@@ -730,6 +730,14 @@ class FakeConversations {
     this.outcomes.set(`${sessionId}/${agentId}`, outcome);
   }
 
+  readers = 0;
+
+  async acquireFeed(sessionId: string, agentId: string) {
+    const feed = await this.feed(sessionId, agentId);
+    this.readers++;
+    return { feed, lease: { allowReclaim() {}, dispose: () => { this.readers--; } } };
+  }
+
   async feed(sessionId: string, agentId: string): Promise<ConversationFeed> {
     const outcome = this.outcomes.get(`${sessionId}/${agentId}`);
     if (outcome === undefined) return new Promise<never>(() => {});
@@ -2224,6 +2232,54 @@ describe('SessionEventBroadcaster', () => {
 
     const types = (frames: readonly RecordedFrame[]): string[] => frames.map((frame) => frame.type);
     const pagesOf = (frames: readonly RecordedFrame[]): RecordedFrame[] => frames.filter((frame) => frame.type === 'turns');
+
+    it('releases each reader on disconnect even if the first page is still pending', async () => {
+      openMainAgent();
+      const feed = new FakeFeed();
+      const release = feed.holdPages();
+      feed.turns = [endedTurn('t0', 0)];
+      conversations.serve('s1', 'a', feed);
+      const a = recordingTarget();
+      const b = recordingTarget();
+      await bc.subscribe('s1', a.target, ['a']);
+      await bc.subscribe('s1', b.target, ['a']);
+      await vi.waitFor(() => expect(feed.pages).toBe(2));
+      expect(conversations.readers).toBe(2);
+      bc.removeTarget(a.target);
+      expect(conversations.readers).toBe(1);
+      release();
+      await vi.waitFor(() => expect(pagesOf(b.frames)).toMatchObject([{ turns: [{ turn_id: 't0' }] }]));
+      expect(pagesOf(a.frames)).toEqual([]);
+      bc.unsubscribe('s1', b.target);
+      expect(conversations.readers).toBe(0);
+    });
+
+    it('discards a feed that finishes loading after unsubscribe', async () => {
+      openMainAgent();
+      let resolve!: (feed: FakeFeed) => void;
+      conversations.serve('s1', 'a', new Promise<FakeFeed>((done) => { resolve = done; }));
+      const view = recordingTarget();
+      await bc.subscribe('s1', view.target, ['a']);
+      bc.unsubscribe('s1', view.target);
+      const feed = new FakeFeed();
+      resolve(feed);
+      await settle();
+      expect(feed.pages).toBe(0);
+      expect(conversations.readers).toBe(0);
+    });
+
+    it('releases the listener and reports a failed first page', async () => {
+      openMainAgent();
+      const feed = new FakeFeed();
+      vi.spyOn(feed, 'page').mockRejectedValueOnce(new Error('page unavailable'));
+      conversations.serve('s1', 'main', feed);
+      const { target, frames } = recordingTarget();
+      await bc.subscribe('s1', target, ['main']);
+      await settle();
+      expect(types(frames)).toContain('turns.failed');
+      expect(feed.listeners.size).toBe(0);
+      expect(conversations.readers).toBe(0);
+    });
 
     it('acks a subscription before its content and resolves before its conversations load', async () => {
       openMainAgent();

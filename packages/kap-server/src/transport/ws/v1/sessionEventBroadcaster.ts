@@ -1,3 +1,4 @@
+import { agentAccessOf } from '@moonshot-ai/agent-core-v2/session/agentLifecycle/agentAccess';
 import type {
   ApprovalRequest,
   ApprovalResponse,
@@ -121,6 +122,7 @@ interface AgentSubscription {
   generation: number;
   debugContext: boolean;
   conversation?: ConversationAttachment;
+  loading?: AbortController;
 }
 
 interface ConversationAttachment {
@@ -151,6 +153,8 @@ function disposeSessionState(state: SessionState): void {
 
 function releaseConversation(subscription: AgentSubscription): void {
   subscription.generation += 1;
+  subscription.loading?.abort();
+  subscription.loading = undefined;
   subscription.conversation?.listener.dispose();
   subscription.conversation = undefined;
 }
@@ -253,7 +257,14 @@ export class SessionEventBroadcaster {
     let session: ISessionScopeHandle | undefined;
     try {
       session = await resumeSessionById(this.opts.core.accessor, sessionId);
-      if (session !== undefined) await ensureMainAgent(session);
+      if (session !== undefined) {
+        const request = agentAccessOf(session.accessor.get(IAgentLifecycleService))?.reserve(MAIN_AGENT_ID, 'read');
+        try {
+          await ensureMainAgent(session);
+        } finally {
+          request?.dispose();
+        }
+      }
     } catch (error) {
       this.opts.logger?.warn(
         { sessionId, err: error instanceof Error ? error.message : String(error) },
@@ -325,11 +336,40 @@ export class SessionEventBroadcaster {
     const generation = ++subscription.generation;
     const current = (): boolean =>
       state.targets.get(target)?.get(agentId) === subscription && subscription.generation === generation;
-    let feed: ConversationFeed;
+    subscription.loading?.abort();
+    const controller = new AbortController();
+    subscription.loading = controller;
+    let attachment: ConversationAttachment | undefined;
     try {
-      feed = await this.opts.conversations.feed(state.sessionId, agentId);
+      const { feed, lease } = await this.opts.conversations.acquireFeed(
+        state.sessionId, agentId, 'subscribe', controller.signal,
+      );
+      if (!current() || subscription.conversation?.feed === feed) {
+        lease.dispose();
+        return;
+      }
+      subscription.conversation?.listener.dispose();
+      const forward = (event: FeedEvent): void => {
+        if (attachment) this.forwardConversation(state, target, agentId, attachment, event);
+      };
+      const listener = subscription.debugContext ? feed.subscribeWithModelContext(forward) : feed.subscribe(forward);
+      attachment = {
+        feed,
+        debugContext: subscription.debugContext,
+        listener: toDisposable(() => {
+          try {
+            listener.dispose();
+          } finally {
+            lease.dispose();
+          }
+        }),
+      };
+      subscription.loading = undefined;
+      subscription.conversation = attachment;
+      await this.sendPage(state, target, agentId, attachment);
+      lease.allowReclaim();
     } catch (error) {
-      if (!current()) return;
+      if (!current() && (!attachment || subscription.conversation !== attachment)) return;
       this.opts.logger?.warn(
         { sessionId: state.sessionId, agentId, err: error instanceof Error ? error.message : String(error) },
         'session subscribe conversation failed',
@@ -348,19 +388,9 @@ export class SessionEventBroadcaster {
       } catch {
       }
       return;
+    } finally {
+      if (subscription.loading === controller) subscription.loading = undefined;
     }
-    if (!current() || subscription.conversation?.feed === feed) return;
-    subscription.conversation?.listener.dispose();
-    const forward = (event: FeedEvent): void => {
-      this.forwardConversation(state, target, agentId, attachment, event);
-    };
-    const attachment: ConversationAttachment = {
-      feed,
-      debugContext: subscription.debugContext,
-      listener: subscription.debugContext ? feed.subscribeWithModelContext(forward) : feed.subscribe(forward),
-    };
-    subscription.conversation = attachment;
-    await this.sendPage(state, target, agentId, attachment);
     if (!current() || agentId !== MAIN_AGENT_ID) return;
     const session = getLiveSessionById(this.opts.core.accessor, state.sessionId);
     const main = session?.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID);
@@ -378,7 +408,7 @@ export class SessionEventBroadcaster {
 
   private onFeedCreated({ sessionId, agentId }: ConversationFeedCreated): void {
     const state = this.sessions.get(sessionId);
-    if (state === undefined) return;
+    if (state === undefined || state.detached) return;
     for (const [target, agents] of state.targets) {
       if (agents.has(agentId)) void this.sync(state, target, agentId);
     }

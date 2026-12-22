@@ -9,6 +9,7 @@ import { Event2 } from '#/app/event/event2';
 import { agentContextOf } from '#/agent/scopeContext/scopeContext';
 import { hasPinnedPermissionMode } from '#/features/tower/tower';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
+import { agentAccessOf } from '#/session/agentLifecycle/agentAccess';
 import { createAgentAwaitingClose } from '#/session/agentLifecycle/createAwaitingClose';
 import {
   isSubagentMeta,
@@ -111,10 +112,15 @@ export class SessionSwarmService implements ISessionSwarmService {
       terminalized.add(agentId);
       this.dispatchSubagentEvent(callerAgentId, event);
     };
+    const resume = (agentId: string, options: AgentRunAttemptOptions, retry: boolean) => {
+      const reservation = agentAccessOf(this.agentLifecycle)?.reserve(agentId, 'run');
+      const attempt = this.resumeAttempt(callerAgentId, agentId, options, retry, terminalize);
+      return reservation ? attempt.finally(reservation.dispose) : attempt;
+    };
     const launcher: AgentRunBatchLauncher = {
       spawn: (options) => this.spawnAttempt(callerAgentId, options, terminalize),
-      resume: (agentId, options) => this.resumeAttempt(callerAgentId, agentId, options, false, terminalize),
-      retry: (agentId, options) => this.resumeAttempt(callerAgentId, agentId, options, true, terminalize),
+      resume: (agentId, options) => resume(agentId, options, false),
+      retry: (agentId, options) => resume(agentId, options, true),
       suspended: (event) => {
         this.dispatchSubagentEvent(
           callerAgentId,

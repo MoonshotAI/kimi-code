@@ -24,6 +24,7 @@ import {
   IAgentLifecycleService,
   type CreateAgentOptions,
 } from '#/session/agentLifecycle/agentLifecycle';
+import { AgentAccess } from '#/session/agentLifecycle/agentAccess';
 import { labelsFromAgentMeta } from '#/session/agentLifecycle/subagentMetadata';
 import {
   type AgentRunHandle,
@@ -1471,6 +1472,28 @@ describe('SessionSwarmService metadata compatibility', () => {
       },
     ]);
     expect(runAgent).not.toHaveBeenCalled();
+  });
+
+  it('reserves a swarm child through metadata checks and releases it on start', async () => {
+    agents['agent-existing'] = { labels: { parentAgentId: 'main' } };
+    handles.set('agent-existing', agentHandle('agent-existing', lifecycle, eventBus));
+    const access = disposables.add(new AgentAccess(lifecycle));
+    const metadata = ix.get(ISessionMetadata);
+    const snapshot = await metadata.read();
+    const gate = createControlledPromise<typeof snapshot>();
+    const entered = createControlledPromise<boolean>();
+    vi.spyOn(metadata, 'read').mockImplementationOnce(() => {
+      entered.resolve(access.held('agent-existing'));
+      return gate;
+    });
+    const result = ix.get(ISessionSwarmService).run({
+      callerAgentId: 'main', tasks: [resumeSessionTask('agent-existing')],
+    });
+    const held = await entered;
+    gate.resolve(snapshot);
+    expect(await result).toMatchObject([{ status: 'completed', agentId: 'agent-existing' }]);
+    expect(held).toBe(true);
+    expect(access.held('agent-existing')).toBe(false);
   });
 
   it('keeps resumed children on their own recorded model', async () => {

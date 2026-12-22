@@ -1,4 +1,5 @@
 import { ScopeActivation } from '#/_base/di/instantiation';
+import { registerFlagDefinition } from '#/app/flag/flagRegistry';
 import { LifecycleScope } from '#/app/scopes';
 import { Feature } from '#/features/feature';
 
@@ -10,6 +11,15 @@ import { SessionSubagentScopeCacheService } from './session/subagentScopeCacheSe
 import { SessionSubagentService } from './session/subagentService';
 import { ISubagentTool } from './tools/agent/agent';
 import { SubagentTool } from './tools/agent/agentTool';
+
+registerFlagDefinition({
+  id: 'rc_scope_budget',
+  title: 'Subagent history cache',
+  description: 'Keep subagents available while viewing their history and release idle views when closed.',
+  env: 'KIMI_CODE_EXPERIMENTAL_RC_SCOPE_BUDGET',
+  stages: { web: 'experimental' },
+  effectTiming: 'restart',
+});
 
 export class SubagentFeature extends Feature {
   static override readonly name = 'subagent';

@@ -1170,6 +1170,45 @@ describe('WsConnectionV1 task output', () => {
     conn.close();
   });
 
+  it.each(['unwatch', 'tail failure', 'close'])('releases the task reader once on %s', async (reason) => {
+    const output = await makeTaskOutput('', startLines);
+    const dispose = vi.fn();
+    const socket = new FakeSocket();
+    const conn = makeConn(socket, {
+      taskSource: async (...args) => ({ ...await output.source(...args), lease: { dispose } }),
+    });
+    const address = { session_id: 's1', agent_id: 'main', task_id: output.taskId };
+    if (reason === 'tail failure') output.failTailRead();
+    send(socket, { type: 'task.watch', request_id: 'r1', ...address });
+    if (reason !== 'tail failure') {
+      await vi.waitFor(() => expect(taskFrames(socket)).toHaveLength(2));
+      expect(dispose).not.toHaveBeenCalled();
+      if (reason === 'unwatch') send(socket, { type: 'task.unwatch', request_id: 'r2', ...address });
+      else conn.close();
+    }
+    await vi.waitFor(() => expect(dispose).toHaveBeenCalledTimes(1));
+    conn.close();
+    expect(dispose).toHaveBeenCalledTimes(1);
+    expect(output.listenerCount()).toBe(0);
+  });
+
+  it('releases a late task watch after the socket closes before the first frame', async () => {
+    const output = await makeTaskOutput('', startLines);
+    const release = output.holdSource();
+    const dispose = vi.fn();
+    const socket = new FakeSocket();
+    const conn = makeConn(socket, {
+      taskSource: async (...args) => ({ ...await output.source(...args), lease: { dispose } }),
+    });
+    send(socket, { type: 'task.watch', request_id: 'r1', session_id: 's1', agent_id: 'main', task_id: output.taskId });
+    await vi.waitFor(() => expect(output.sourceCalls()).toBe(1));
+    conn.close();
+    release();
+    await vi.waitFor(() => expect(dispose).toHaveBeenCalledTimes(1));
+    expect(output.listenerCount()).toBe(0);
+    expect(taskFrames(socket)).toEqual([]);
+  });
+
   it('streams a task owned by a subagent under that agent id', async () => {
     const output = await makeTaskOutput('', startLines, 'agent-sub1');
     const socket = new FakeSocket();

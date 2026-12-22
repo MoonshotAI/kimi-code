@@ -22,6 +22,7 @@ import { InMemorySessionLockService } from '#/persistence/backends/memory/sessio
 import { Program } from '#/program/program';
 import type { ProgramSessionControllerInput } from '#/program/programDependencies';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
+import { AgentAccess } from '#/session/agentLifecycle/agentAccess';
 import { ISessionActivityView } from '#/session/sessionActivity/sessionActivity';
 import { fakeEnvironment, connectableEnvironment } from '../../environment/stubs';
 import type {
@@ -632,6 +633,13 @@ describe('SessionManager closeIfIdle', () => {
           : undefined,
       },
     };
+    const lifecycle = {
+      list: () => [{ agentId: 'main' }],
+      handleOf: () => agent,
+      get: () => undefined,
+      onDidCreate: () => ({ dispose() {} }),
+      onWillClose: () => ({ dispose() {} }),
+    };
     const handle = {
       id: 'session-1',
       accessor: {
@@ -643,7 +651,7 @@ describe('SessionManager closeIfIdle', () => {
             };
           }
           if (token === IAgentLifecycleService) {
-            return { list: () => [{ agentId: 'main' }], handleOf: () => agent };
+            return lifecycle;
           }
           return undefined;
         },
@@ -699,6 +707,18 @@ describe('SessionManager closeIfIdle', () => {
     for (const manager of managers) manager.dispose();
     managers.length = 0;
     vi.useRealTimers();
+  });
+
+  it('keeps a session through the first page and allows idle detach afterwards', async () => {
+    const fake = setup();
+    const handle = await create(fake);
+    const access = new AgentAccess(handle.accessor.get(IAgentLifecycleService));
+    const view = access.reserve('a', 'subscribe');
+    expect(await fake.manager.closeIfIdle('session-1', 0)).toBe(false);
+    view.allowReclaim();
+    expect(await fake.manager.closeIfIdle('session-1', 0)).toBe(true);
+    view.dispose();
+    access.dispose();
   });
 
   it('reclaims after the activity idle timeout and reloads only once', async () => {
