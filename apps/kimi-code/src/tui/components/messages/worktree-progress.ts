@@ -1,12 +1,22 @@
-import { truncateToWidth, visibleWidth, wrapTextWithAnsi, type Component } from '@moonshot-ai/pi-tui';
+import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from '@moonshot-ai/pi-tui';
+import { type Element, spansFromAnsi, type TextBlock } from '@moonshot-ai/pi-tui/dom';
 
 import { WORKTREE_LISTED_FILES, WORKTREE_SHORT_SHA_LENGTH } from '#/constant/worktree';
+import { blankRow, indented } from '#/tui/components/dialogs/dialog-elements';
 import { MESSAGE_INDENT } from '#/tui/constant/rendering';
 import { FAILURE_MARK, STATUS_BULLET, SUCCESS_MARK } from '#/tui/constant/symbols';
 import { WORKTREE_ERROR_OUTPUT_LINES } from '#/tui/constant/worktree';
 import { currentTheme } from '#/tui/theme';
 import { SpinnerTicker } from '#/tui/utils/spinner-ticker';
 import { abbreviateHome } from '#/utils/paths';
+
+import {
+  hangingRow,
+  markerBlock,
+  textBlock,
+  truncatedLine,
+  WidthAwareMessageComponent,
+} from './message-elements';
 
 export type WorktreeStepStatus = 'running' | 'done' | 'failed';
 
@@ -43,23 +53,32 @@ export type WorktreeProgress =
     }
   | { readonly phase: 'cancelled'; readonly sourceDir: string };
 
-const INCLUDE_FILE = '.worktreeinclude';
+type ProgressLine =
+  | { readonly kind: 'text'; readonly marker: string; readonly text: string; readonly running?: boolean }
+  | { readonly kind: 'output'; readonly text: string };
 
-export class WorktreeProgressComponent implements Component {
+const INCLUDE_FILE = '.worktreeinclude';
+const OUTPUT_INDENT = `${MESSAGE_INDENT}  `;
+
+export class WorktreeProgressComponent extends WidthAwareMessageComponent {
   private progress: WorktreeProgress = { phase: 'creating', rows: [] };
   private readonly spinner: SpinnerTicker;
+  private spinnerBlocks: TextBlock[] = [];
 
   constructor(onTick: () => void) {
-    this.spinner = new SpinnerTicker(onTick);
+    super({ paddingTop: 1 });
+    this.spinner = new SpinnerTicker(() => {
+      for (const block of this.spinnerBlocks) block.replaceChildren(...spansFromAnsi(this.runningMarker()));
+      onTick();
+    });
   }
 
   update(progress: WorktreeProgress): void {
     this.progress = progress;
     if (progress.phase === 'creating' && progress.rows.some((row) => row.status === 'running')) this.spinner.start();
     else this.spinner.stop();
+    this.element.rebuild();
   }
-
-  invalidate(): void {}
 
   dispose(): void {
     this.spinner.dispose();
@@ -68,11 +87,29 @@ export class WorktreeProgressComponent implements Component {
   render(width: number): string[] {
     const safeWidth = Math.max(0, width);
     if (safeWidth === 0) return [''];
-    const lines = ['', ...this.renderProgress(safeWidth)];
-    return lines.map((line) => truncateToWidth(line, safeWidth, '…'));
+    const lines = this.progressLines().flatMap((line) =>
+      line.kind === 'output'
+        ? [currentTheme.fg('textMuted', OUTPUT_INDENT + line.text)]
+        : wrapped(line.marker, line.text, safeWidth),
+    );
+    return ['', ...lines].map((line) => truncateToWidth(line, safeWidth, '…'));
   }
 
-  private renderProgress(width: number): string[] {
+  protected buildElements(width: number): Element[] {
+    this.spinnerBlocks = [];
+    return this.progressLines().map((line) => {
+      if (line.kind === 'output') {
+        if (line.text === '') return blankRow();
+        const text = currentTheme.fg('textMuted', line.text);
+        return indented(OUTPUT_INDENT.length, truncatedLine(text, width - OUTPUT_INDENT.length));
+      }
+      const marker = markerBlock(line.marker);
+      if (line.running === true) this.spinnerBlocks.push(marker);
+      return hangingRow(marker, textBlock(...spansFromAnsi(line.text)));
+    });
+  }
+
+  private progressLines(): ProgressLine[] {
     const progress = this.progress;
     switch (progress.phase) {
       case 'entered':
@@ -82,60 +119,67 @@ export class WorktreeProgressComponent implements Component {
             ? `Moved session to worktree ${progress.name}`
             : `Entered worktree ${progress.name}`;
         return [
-          ...wrapped(currentTheme.fg('success', SUCCESS_MARK), currentTheme.fg('text', headline), width),
-          ...arrivalNotes(progress).flatMap((note) => wrapped(MESSAGE_INDENT, currentTheme.fg('warning', note), width)),
+          textLine(currentTheme.fg('success', SUCCESS_MARK), currentTheme.fg('text', headline)),
+          ...arrivalNotes(progress).map((note) => textLine(MESSAGE_INDENT, currentTheme.fg('warning', note))),
         ];
       }
       case 'move_failed':
         return [
-          ...wrapped(
+          textLine(
             currentTheme.fg('error', FAILURE_MARK),
             currentTheme.fg('text', `Created worktree ${progress.name}, couldn't move session`),
-            width,
           ),
-          ...wrapped(MESSAGE_INDENT, currentTheme.fg('error', progress.reason), width),
-          ...wrapped(
+          textLine(MESSAGE_INDENT, currentTheme.fg('error', progress.reason)),
+          textLine(
             MESSAGE_INDENT,
             currentTheme.fg(
               'textMuted',
               `Session stays in ${abbreviateHome(progress.sourceDir)}. Run /worktree to open ${progress.name}.`,
             ),
-            width,
           ),
         ];
       case 'cancelled':
-        return wrapped(
-          currentTheme.fg('textDim', STATUS_BULLET),
-          currentTheme.fg('textDim', `Cancelled. Staying in ${abbreviateHome(progress.sourceDir)}.`),
-          width,
-        );
+        return [
+          textLine(
+            currentTheme.fg('textDim', STATUS_BULLET),
+            currentTheme.fg('textDim', `Cancelled. Staying in ${abbreviateHome(progress.sourceDir)}.`),
+          ),
+        ];
       case 'creating':
       case 'stopped': {
         const title = progress.name === undefined ? 'Creating worktree' : `Creating worktree ${progress.name}`;
         const bullet = currentTheme.fg(progress.phase === 'creating' ? 'primary' : 'textDim', STATUS_BULLET);
         return [
-          ...wrapped(bullet, currentTheme.fg('text', title), width),
-          ...progress.rows.flatMap((row) => this.renderRow(row, width)),
+          textLine(bullet, currentTheme.fg('text', title)),
+          ...progress.rows.flatMap((row) => this.rowLines(row)),
         ];
       }
     }
   }
 
-  private renderRow(row: WorktreeProgressRow, width: number): string[] {
+  private rowLines(row: WorktreeProgressRow): ProgressLine[] {
     if (row.step === 'include' && row.status === 'done' && row.copiedFiles.length === 0) return [];
-    const mark =
+    const marker =
       row.status === 'running'
-        ? currentTheme.fg('primary', `${this.spinner.current} `)
-        : row.status === 'done'
-          ? currentTheme.fg('success', SUCCESS_MARK)
-          : currentTheme.fg('error', FAILURE_MARK);
-    const rowLines = wrapped(`${MESSAGE_INDENT}${mark}`, rowLabel(row), width);
+        ? this.runningMarker()
+        : MESSAGE_INDENT +
+          (row.status === 'done'
+            ? currentTheme.fg('success', SUCCESS_MARK)
+            : currentTheme.fg('error', FAILURE_MARK));
     const output = row.status === 'failed' ? (row.output ?? []).slice(-WORKTREE_ERROR_OUTPUT_LINES) : [];
     return [
-      ...rowLines,
-      ...output.map((line) => truncateToWidth(currentTheme.fg('textMuted', `${MESSAGE_INDENT}  ${line}`), width, '…')),
+      { kind: 'text', marker, text: rowLabel(row), running: row.status === 'running' },
+      ...output.map((line): ProgressLine => ({ kind: 'output', text: line })),
     ];
   }
+
+  private runningMarker(): string {
+    return MESSAGE_INDENT + currentTheme.fg('primary', `${this.spinner.current} `);
+  }
+}
+
+function textLine(marker: string, text: string): ProgressLine {
+  return { kind: 'text', marker, text };
 }
 
 function rowLabel(row: WorktreeProgressRow): string {
