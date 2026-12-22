@@ -17,9 +17,9 @@ import { composerSessionScope } from '@moonshot-ai/app-core/lib';
 import { PLUGIN_BRIDGE_JS } from '../../kap-server/src/services/plugins/pluginBridgeRuntime';
 import { initClientApi } from '../src/client/api';
 import { setKimiClientDeps } from '../src/client/deps';
-import { getRequestedPluginDetailsFocus } from '../src/composables/pluginDetailsFocus';
+import { getRequestedPluginDetailsFocus } from '../src/composables/plugins/pluginDetailsFocus';
 import { buildPluginTabPresentation } from '../src/composables/usePanelTabs';
-import { __resetPluginsForTests, usePlugins } from '../src/composables/usePlugins';
+import { __resetPluginsForTests, usePlugins } from '../src/composables/plugins/usePlugins';
 import {
   __resetUiPluginHostForTests,
   appendReferencedPluginItems,
@@ -1657,11 +1657,14 @@ describe('UI Plugin Sandbox Host + PLUGIN_BRIDGE_JS MessageChannel integration',
         installed: true,
         pluginId: 'zip-board',
       });
-      expect(installSpy).toHaveBeenCalledWith({
-        source: zipDownloadUrl,
-        grantPermissions: true,
-        trustLocalProcess: false,
-      });
+      expect(installSpy).toHaveBeenCalledWith(
+        {
+          source: zipDownloadUrl,
+          grantPermissions: true,
+          trustLocalProcess: false,
+        },
+        { overwrite: true },
+      );
 
       await vi.waitFor(() => {
         expect(changeCount).toBeGreaterThanOrEqual(1);
@@ -1687,11 +1690,14 @@ describe('UI Plugin Sandbox Host + PLUGIN_BRIDGE_JS MessageChannel integration',
         installed: true,
         pluginId: 'danger-mcp',
       });
-      expect(installSpy).toHaveBeenCalledWith({
-        source: dangerUrl,
-        grantPermissions: true,
-        trustLocalProcess: true,
-      });
+      expect(installSpy).toHaveBeenCalledWith(
+        {
+          source: dangerUrl,
+          grantPermissions: true,
+          trustLocalProcess: true,
+        },
+        { overwrite: true },
+      );
 
       installSpy.mockClear();
       const upgradeUrl = 'https://artifacts.example.com/connector-v2.zip';
@@ -1717,9 +1723,10 @@ describe('UI Plugin Sandbox Host + PLUGIN_BRIDGE_JS MessageChannel integration',
       installSpy.mockClear();
       const prevChangeCount = changeCount;
       await storeCtx.plugins.reload('acme-connector');
-      expect(installSpy).toHaveBeenCalledWith({
-        source: '/Users/alice/private-repos/connector',
-      });
+      expect(installSpy).toHaveBeenCalledWith(
+        { source: '/Users/alice/private-repos/connector' },
+        { overwrite: true },
+      );
       await vi.waitFor(() => {
         expect(targetDisposedCount).toBe(1);
         expect(changeCount).toBeGreaterThan(prevChangeCount);

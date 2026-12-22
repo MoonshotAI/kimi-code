@@ -89,6 +89,7 @@ describe('PluginDebugBanner', () => {
       capabilities: [],
       uiPluginsEnabled: true,
       loaded: true,
+      catalogLoaded: true,
       loading: false,
       error: null,
       catalogError: null,

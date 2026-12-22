@@ -47,6 +47,9 @@ import {
   normalizePluginOriginPattern,
   parsePluginDeepLink,
   parseWebPluginCallbackLocation,
+  safeGetString,
+  safeSetJson,
+  STORAGE_KEYS,
   type ParsedPluginDeepLink,
   type SessionUrlMode,
   type SlashCommand,
@@ -61,12 +64,12 @@ import {
 } from './pluginPageRouteBridge';
 import { getClientApi } from '../client/api';
 import { newPromptId } from '../client/promptId';
-import { requestPluginDetailsFocus } from '../composables/pluginDetailsFocus';
+import { requestPluginDetailsFocus } from '../composables/plugins/pluginDetailsFocus';
 import {
   onPluginGovernanceUpdated,
   onPluginsShelfMutated,
   usePlugins,
-} from '../composables/usePlugins';
+} from '../composables/plugins/usePlugins';
 import { useWorkspaceViews } from '../composables/useWorkspaceViews';
 import { agentStatesStore } from '../stores/agentStates';
 import { approvalsStore } from '../stores/approvals';
@@ -403,6 +406,7 @@ interface ActivationWaiter {
 
 interface PluginSandboxInstance {
   pluginId: string;
+  installedAt?: string;
   displayName: string;
   pluginIcon?: string;
   version: string;
@@ -3880,7 +3884,7 @@ async function handleRpcRequest(
           trustLevel === 'local-process'
             ? alreadyTrustedLocal || decision.trustLocalProcess
             : false,
-      });
+      }, { overwrite: true });
       upsertShelfInstalledSummary(installed);
       if (shelfState.uiPluginsEnabled) {
         syncPluginsWithShelf(installed.id);
@@ -3913,7 +3917,7 @@ async function handleRpcRequest(
       }
       let nextSummary = target;
       if (target.source === 'local-path' && target.originalSource) {
-        nextSummary = await api.installPlugin({ source: target.originalSource });
+        nextSummary = await api.installPlugin({ source: target.originalSource }, { overwrite: true });
       } else if (typeof api.reloadPlugin === 'function') {
         await api.reloadPlugin(targetId).catch(() => {});
         const refreshed = await loadInstalledPluginsForManage(api);
@@ -4454,6 +4458,7 @@ export function registerUiPluginMetadata(
     activated: false,
   });
 
+  instance.installedAt = summary.installedAt;
   instances[summary.id] = instance;
   installedFingerprints.set(summary.id, fingerprintFor(summary));
   delete pluginCrashErrors[summary.id];
@@ -4596,6 +4601,7 @@ export function attachUiPluginPort(
       src: '',
       activated: true,
     });
+    instance.installedAt = shelfSummary?.installedAt;
     instances[input.pluginId] = instance;
   } else {
     instance.directPortAttached = true;
@@ -5973,24 +5979,70 @@ export function __resetUiPluginHostForTests(): void {
   currentLocale.value = 'en';
   currentHostKind.value = 'desktop';
   currentUriScheme.value = 'kimi-code';
+  pluginPageOrder.value = readPluginPageOrder();
   bumpRegistry();
+}
+
+function readPluginPageOrder(): string[] {
+  const raw = safeGetString(STORAGE_KEYS.uiPluginPageOrder);
+  if (!raw) return [];
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.filter((key): key is string => typeof key === 'string')
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+const pluginPageOrder = ref<string[]>(readPluginPageOrder());
+
+function installedAtRank(installedAt: string | undefined): number {
+  const ms = installedAt === undefined ? Number.NaN : Date.parse(installedAt);
+  return Number.isFinite(ms) ? ms : Number.POSITIVE_INFINITY;
+}
+
+function compareInstallOrder(
+  a: Pick<PluginSandboxInstance, 'pluginId' | 'installedAt'>,
+  b: Pick<PluginSandboxInstance, 'pluginId' | 'installedAt'>,
+): number {
+  const aRank = installedAtRank(a.installedAt);
+  const bRank = installedAtRank(b.installedAt);
+  if (aRank !== bRank) return aRank < bRank ? -1 : 1;
+  return a.pluginId.localeCompare(b.pluginId);
+}
+
+function orderedInstances(): PluginSandboxInstance[] {
+  return Object.values(instances)
+    .filter((instance): instance is PluginSandboxInstance => Boolean(instance))
+    .toSorted(compareInstallOrder);
+}
+
+function applyPluginPageOrder<T extends { key: string }>(list: readonly T[], order: readonly string[]): T[] {
+  if (order.length === 0) return [...list];
+  const rank = new Map(order.map((key, index) => [key, index]));
+  return list
+    .map((entry, index) => ({ entry, index, rank: rank.get(entry.key) ?? Number.POSITIVE_INFINITY }))
+    .toSorted((a, b) => (a.rank !== b.rank ? (a.rank < b.rank ? -1 : 1) : a.index - b.index))
+    .map(({ entry }) => entry);
 }
 
 const registeredPages: ComputedRef<UiPluginPageEntry[]> = computed(() => {
   if (registryVersion.value < 0) return [];
   const list: UiPluginPageEntry[] = [];
-  for (const instance of Object.values(instances)) {
-    if (!instance || instance.disabledCapabilities.has('pages')) continue;
+  for (const instance of orderedInstances()) {
+    if (instance.disabledCapabilities.has('pages')) continue;
     list.push(...instance.pages.values());
   }
-  return list;
+  return applyPluginPageOrder(list, pluginPageOrder.value);
 });
 
 const registeredPanels: ComputedRef<UiPluginPanelEntry[]> = computed(() => {
   if (registryVersion.value < 0) return [];
   const list: UiPluginPanelEntry[] = [];
-  for (const instance of Object.values(instances)) {
-    if (!instance || instance.disabledCapabilities.has('panels')) continue;
+  for (const instance of orderedInstances()) {
+    if (instance.disabledCapabilities.has('panels')) continue;
     list.push(...instance.panels.values());
   }
   return list;
@@ -5998,17 +6050,45 @@ const registeredPanels: ComputedRef<UiPluginPanelEntry[]> = computed(() => {
 
 const registeredSessionCards: ComputedRef<UiPluginSessionCardEntry[]> = computed(() => {
   if (registryVersion.value < 0) return [];
-  const list: UiPluginSessionCardEntry[] = [];
-  for (const instance of Object.values(instances)) {
-    if (!instance || instance.disabledCapabilities.has('sessionCards')) {
-      continue;
-    }
+  const list: Array<{ card: UiPluginSessionCardEntry; instanceIndex: number; declarationIndex: number }> = [];
+  orderedInstances().forEach((instance, instanceIndex) => {
+    if (instance.disabledCapabilities.has('sessionCards')) return;
+    let declarationIndex = 0;
     for (const card of instance.sessionCards.values()) {
-      list.push(card);
+      list.push({ card, instanceIndex, declarationIndex });
+      declarationIndex += 1;
     }
-  }
-  return list.toSorted((a, b) => a.order - b.order);
+  });
+  return list
+    .toSorted((a, b) =>
+      a.card.order !== b.card.order
+        ? a.card.order - b.card.order
+        : a.instanceIndex !== b.instanceIndex
+          ? a.instanceIndex - b.instanceIndex
+          : a.declarationIndex - b.declarationIndex,
+    )
+    .map(({ card }) => card);
 });
+
+export function canMovePluginPageOrder(pageKey: string, direction: 'up' | 'down'): boolean {
+  const keys = registeredPages.value.map((page) => page.key);
+  const index = keys.indexOf(pageKey);
+  if (index < 0 || keys.length < 2) return false;
+  return direction === 'up' ? index > 0 : index < keys.length - 1;
+}
+
+export function movePluginPageOrder(pageKey: string, direction: 'up' | 'down'): boolean {
+  if (!canMovePluginPageOrder(pageKey, direction)) return false;
+  const keys = registeredPages.value.map((page) => page.key);
+  const index = keys.indexOf(pageKey);
+  const target = direction === 'up' ? index - 1 : index + 1;
+  [keys[index], keys[target]] = [keys[target]!, keys[index]!];
+  const visible = new Set(keys);
+  const next = [...keys, ...pluginPageOrder.value.filter((key) => !visible.has(key))];
+  pluginPageOrder.value = next;
+  safeSetJson(STORAGE_KEYS.uiPluginPageOrder, next);
+  return true;
+}
 
 const pluginSlashCommands: ComputedRef<SlashCommand[]> = computed(() => {
   if (registryVersion.value < 0) return [];
@@ -6098,6 +6178,8 @@ export function useUiPlugins(): {
   pages: ComputedRef<UiPluginPageEntry[]>;
   panels: ComputedRef<UiPluginPanelEntry[]>;
   sessionCards: ComputedRef<UiPluginSessionCardEntry[]>;
+  canMovePageOrder: typeof canMovePluginPageOrder;
+  movePageOrder: typeof movePluginPageOrder;
   slashCommands: ComputedRef<SlashCommand[]>;
   mentionSources: ComputedRef<UiPluginMentionSourceEntry[]>;
   pendingRuntimePermissionRequest: Ref<UiPluginRuntimePermissionRequest | null>;
@@ -6141,6 +6223,8 @@ export function useUiPlugins(): {
     pages: registeredPages,
     panels: registeredPanels,
     sessionCards: registeredSessionCards,
+    canMovePageOrder: canMovePluginPageOrder,
+    movePageOrder: movePluginPageOrder,
     slashCommands: pluginSlashCommands,
     mentionSources: pluginMentionSources,
     pendingRuntimePermissionRequest,

@@ -33,8 +33,9 @@ export * from './useTranscriptScroll';
 export * from './usePanelScroll';
 export * from './useWorkspaceTrust';
 export * from './useWorkspaceFolderPicker';
-export * from './usePlugins';
-export * from './useMcpAuthorization';
+export * from './plugins';
+export * from './skills';
+export * from './mcp';
 
 export * from './usePanelTabDrag';
 export * from './usePointerDragSession';
@@ -102,4 +103,3 @@ export * from './usePermissionDefaults';
 export * from './useWorktreeManageDialogs';
 export * from './useCliSessionImportNotice';
 export * from './useCliSessionImportActions';
-export * from './pluginDetailsFocus';

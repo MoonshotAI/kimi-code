@@ -41,6 +41,12 @@ import type {
   AppCapabilityInstallOptions,
   AppMcpAuthBeginResult,
   AppMcpAuthStatus,
+  AppMcpEditTarget,
+  AppMcpEntriesQuery,
+  AppMcpEntry,
+  AppMcpEntryConfig,
+  AppMcpEntryContent,
+  AppMcpParseResult,
   AppMcpServerLocator,
   AppPluginCapabilities,
   AppPluginDiagnosticReportInput,
@@ -74,6 +80,11 @@ import type {
   AppSkill,
   AppSkillAttachment,
   AppSkillActivationOptions,
+  AppSkillEntriesQuery,
+  AppSkillEntry,
+  AppSkillFileContent,
+  AppSkillFileEntry,
+  AppSkillFileTarget,
   AppSshConfigHosts,
   AppProviderCopyResult,
   AppWorkspace,
@@ -198,6 +209,9 @@ import {
   toAppGoal,
   toAppMcpAuthBeginResult,
   toAppMcpAuthStatus,
+  toAppMcpEntry,
+  toAppMcpEntryContent,
+  toAppMcpParseResult,
   toAppModel,
   toAppPluginCapabilities,
   toAppPluginMarketplaceEntry,
@@ -210,6 +224,8 @@ import {
   toSessionTask,
   toWireApprovalResponse,
   toAppSessionRatingOffer,
+  toAppSkillEntry,
+  toWireMcpEditTarget,
   toWireMcpServerLocator,
   toWireMessageContent,
   toWirePromptSubmission,
@@ -271,6 +287,9 @@ import type {
   WireImportCustomRegistryResult,
   WireMcpAuthBeginResult,
   WireMcpAuthStatus,
+  WireMcpEntry,
+  WireMcpEntryContent,
+  WireMcpParseResult,
   WireMcpServerAuthInspection,
   WireManagedWorkspacesResult,
   WireModel,
@@ -315,6 +334,9 @@ import type {
   WireSessionGroupsPage,
   WireSessionsPage,
   WireBatchSessionResponse,
+  WireSkillEntry,
+  WireSkillFileContent,
+  WireSkillFileEntry,
   WireWorkspace,
   WireLogoutResult,
   WireSessionRatingResult,
@@ -1238,6 +1260,51 @@ export class DaemonKimiWebApi implements KimiWebApi {
     return this.toAppSkills(data.skills);
   }
 
+  async listSkillEntries(query?: AppSkillEntriesQuery, options?: ReadRequestOptions): Promise<AppSkillEntry[]> {
+    const data = await this.http.get<{ skills: WireSkillEntry[] }>(
+      '/skills',
+      {
+        source: query?.sources,
+        scope: query?.scopes,
+        project_id: query?.projectId,
+      },
+      { ...options, background: options?.background ?? true },
+    );
+    return (data.skills ?? []).map(toAppSkillEntry);
+  }
+
+  async setSkillEntryEnabled(path: string, enabled: boolean): Promise<AppSkillEntry> {
+    const data = await this.http.post<WireSkillEntry>('/skills:set-enabled', { path, enabled });
+    return toAppSkillEntry(data);
+  }
+
+  async deleteSkillEntry(path: string): Promise<{ ok: true }> {
+    return this.http.post<{ ok: true }>('/skills:delete', { path });
+  }
+
+  async listSkillFiles(target: AppSkillFileTarget): Promise<AppSkillFileEntry[]> {
+    const data = await this.http.get<{ files: WireSkillFileEntry[] }>('/skills:files', {
+      path: target.path,
+      builtin: target.builtin,
+    });
+    return data.files;
+  }
+
+  async readSkillFile(target: AppSkillFileTarget, file: string): Promise<AppSkillFileContent> {
+    const data = await this.http.get<WireSkillFileContent>('/skills:file', {
+      path: target.path,
+      builtin: target.builtin,
+      file,
+    });
+    return {
+      path: data.path,
+      content: data.content,
+      encoding: data.encoding,
+      isBinary: data.is_binary,
+      size: data.size,
+    };
+  }
+
   private toAppSkills(skills: WireSkillDescriptor[] | undefined): AppSkill[] {
     const uiMode = this.opts.identity.clientUiMode;
     return (skills ?? [])
@@ -1359,13 +1426,18 @@ export class DaemonKimiWebApi implements KimiWebApi {
     return (data.entries ?? []).map(toAppPluginMarketplaceEntry);
   }
 
-  async installPlugin(input: AppPluginInstallInput): Promise<AppPluginSummary> {
+  async installPlugin(
+    input: AppPluginInstallInput,
+    options?: { overwrite?: boolean },
+  ): Promise<AppPluginSummary> {
+    const overwrite = options?.overwrite === true ? { overwrite: true } : {};
     const body: Record<string, unknown> =
       typeof input === 'string'
-        ? { source: input }
+        ? { source: input, ...overwrite }
         : 'source' in input
           ? {
               source: input.source,
+              ...overwrite,
               ...(input.grantPermissions === undefined
                 ? {}
                 : { grant_permissions: input.grantPermissions }),
@@ -1377,6 +1449,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
               marketplace_id: input.marketplaceId,
               ...(input.expectedVersion === undefined ? {} : { expected_version: input.expectedVersion }),
               ...(input.expectedSha256 === undefined ? {} : { expected_sha256: input.expectedSha256 }),
+              ...overwrite,
               ...(input.grantPermissions === undefined
                 ? {}
                 : { grant_permissions: input.grantPermissions }),
@@ -1674,6 +1747,10 @@ export class DaemonKimiWebApi implements KimiWebApi {
     );
   }
 
+  async reloadPlugins(): Promise<{ ok: true }> {
+    return this.http.post<{ ok: true }>('/plugins:reload', {});
+  }
+
   async getMcpAuthStatuses(options?: { cwd?: string }): Promise<AppMcpAuthStatus[]> {
     const data = await this.http.get<WireMcpAuthStatus[]>('/mcp/auth-statuses', {
       verify: 'false',
@@ -1724,6 +1801,63 @@ export class DaemonKimiWebApi implements KimiWebApi {
   async resetMcpAuth(locator: AppMcpServerLocator, options?: { cwd?: string }): Promise<null> {
     const query = options?.cwd === undefined ? '' : `?cwd=${encodeURIComponent(options.cwd)}`;
     return this.http.post<null>(`/mcp/auth:reset${query}`, toWireMcpServerLocator(locator));
+  }
+
+  async listMcpEntries(query?: AppMcpEntriesQuery, options?: ReadRequestOptions): Promise<AppMcpEntry[]> {
+    const data = await this.http.get<{ servers: WireMcpEntry[] }>(
+      '/mcp/entries',
+      {
+        source: query?.sources,
+        scope: query?.scopes,
+        project_id: query?.projectId,
+      },
+      { ...options, background: options?.background ?? true },
+    );
+    return (data.servers ?? []).map(toAppMcpEntry);
+  }
+
+  async readMcpEntry(target: AppMcpEditTarget, name: string): Promise<AppMcpEntryContent> {
+    const data = await this.http.post<WireMcpEntryContent>('/mcp/entries:read', {
+      target: toWireMcpEditTarget(target),
+      name,
+    }, { sensitive: true });
+    return toAppMcpEntryContent(data);
+  }
+
+  async parseMcpEntries(text: string, options?: ReadRequestOptions): Promise<AppMcpParseResult> {
+    const data = await this.http.post<WireMcpParseResult>('/mcp/entries:parse', { text }, { ...options, sensitive: true });
+    return toAppMcpParseResult(data);
+  }
+
+  async saveMcpEntries(
+    target: AppMcpEditTarget,
+    mode: 'create' | 'update',
+    servers: readonly { name: string; entry: AppMcpEntryConfig }[],
+    options?: { overwrite?: boolean },
+  ): Promise<AppMcpEntry[]> {
+    const data = await this.http.post<{ servers: WireMcpEntry[] }>('/mcp/entries:save', {
+      target: toWireMcpEditTarget(target),
+      mode,
+      servers,
+      ...(options?.overwrite === true ? { overwrite: true } : {}),
+    }, { sensitive: true });
+    return (data.servers ?? []).map(toAppMcpEntry);
+  }
+
+  async setMcpEntryEnabled(target: AppMcpEditTarget, name: string, enabled: boolean): Promise<AppMcpEntry> {
+    const data = await this.http.post<WireMcpEntry>('/mcp/entries:set-enabled', {
+      target: toWireMcpEditTarget(target),
+      name,
+      enabled,
+    });
+    return toAppMcpEntry(data);
+  }
+
+  async deleteMcpEntry(target: AppMcpEditTarget, name: string): Promise<{ ok: true }> {
+    return this.http.post<{ ok: true }>('/mcp/entries:delete', {
+      target: toWireMcpEditTarget(target),
+      name,
+    });
   }
 
   async listDirectory(

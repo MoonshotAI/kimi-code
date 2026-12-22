@@ -105,6 +105,7 @@ export interface PluginInstallOptions {
   readonly migrateFrom?: string;
   readonly requiredSkill?: string;
   readonly fetchImpl?: typeof fetch;
+  readonly onConflict?: 'replace' | 'reject' | 'reject-custom';
 }
 
 export interface PluginInspectionOptions {
@@ -377,6 +378,27 @@ export class PluginManager {
         );
       }
       this.assertMutablePlugin(id);
+      const existing = this.userRecords.get(id);
+      const rejectConflict =
+        options.onConflict === 'reject' ||
+        (options.onConflict === 'reject-custom' &&
+          existing !== undefined &&
+          (existing.origin === 'custom' ||
+            (existing.origin === 'unknown' && existing.source === 'local-path')));
+      if (existing !== undefined && rejectConflict) {
+        throw new Error2(
+          PluginErrors.codes.PLUGIN_ALREADY_INSTALLED,
+          `Plugin "${id}" is already installed`,
+          {
+            details: {
+              pluginId: id,
+              displayName: existing.manifest?.interface?.displayName ?? existing.id,
+              incomingDisplayName: parsed.manifest.interface?.displayName ?? id,
+              incomingVersion: parsed.manifest.version,
+            },
+          },
+        );
+      }
       this.closePluginWatcher(id);
       if (migrateFrom !== undefined) {
         this.closePluginWatcher(migrateFrom);
@@ -384,7 +406,6 @@ export class PluginManager {
       managedCopy = await copyPluginToManagedRoot(this.kimiHomeDir, id, sourceRoot);
       const normalizedRoot = managedCopy.root;
       const managedParsed = await parseManifest(normalizedRoot);
-      const existing = this.userRecords.get(id);
       const effectiveOrigin = options.origin ?? legacy?.origin ?? 'custom';
       const now = nextPluginUpdatedAt(existing?.updatedAt ?? existing?.installedAt);
       const installedContentHash =
@@ -2008,6 +2029,7 @@ function recordToSummary(record: PluginRecord, locale?: string): PluginSummary {
     hookCount: record.manifest?.hooks?.length ?? 0,
     commandCount: record.manifest?.commands?.length ?? 0,
     hasErrors: record.diagnostics.some((d) => d.severity === 'error'),
+    diagnostics: record.diagnostics,
     source: record.source,
     origin: record.origin,
     catalogId: record.catalogId,

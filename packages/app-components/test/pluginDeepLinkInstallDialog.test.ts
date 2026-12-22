@@ -12,7 +12,7 @@ import type {
 import { initClientApi, resetClientApi } from '@moonshot-ai/app-client/client';
 import { __resetPluginsForTests } from '@moonshot-ai/app-client/composables';
 
-import PluginDeepLinkInstallDialog from '../src/extensions/plugins/PluginDeepLinkInstallDialog.vue';
+import PluginDeepLinkInstallDialog from '../src/plugins/PluginDeepLinkInstallDialog.vue';
 
 const SOURCE = 'https://plugins.example.com/demo-1.0.0.zip';
 
@@ -164,11 +164,14 @@ describe('PluginDeepLinkInstallDialog', () => {
     confirm.click();
     await settle();
 
-    expect(api.installPlugin).toHaveBeenCalledExactlyOnceWith({
-      source: SOURCE,
-      grantPermissions: true,
-      trustLocalProcess: false,
-    });
+    expect(api.installPlugin).toHaveBeenCalledExactlyOnceWith(
+      {
+        source: SOURCE,
+        grantPermissions: true,
+        trustLocalProcess: false,
+      },
+      { overwrite: true },
+    );
     expect(onInstalled).toHaveBeenCalledExactlyOnceWith({
       plugin: expect.objectContaining({ id: 'demo' }),
       updated: false,
@@ -196,11 +199,14 @@ describe('PluginDeepLinkInstallDialog', () => {
     confirm.click();
     await settle();
 
-    expect(api.installPlugin).toHaveBeenCalledExactlyOnceWith({
-      source: SOURCE,
-      grantPermissions: true,
-      trustLocalProcess: true,
-    });
+    expect(api.installPlugin).toHaveBeenCalledExactlyOnceWith(
+      {
+        source: SOURCE,
+        grantPermissions: true,
+        trustLocalProcess: true,
+      },
+      { overwrite: true },
+    );
   });
 
   it('never installs when the user cancels', async () => {

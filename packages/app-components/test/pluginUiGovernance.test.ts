@@ -23,6 +23,7 @@ const fakes = vi.hoisted(() => ({
   shelfState: null as unknown as PluginsShelfState,
   previewSource: vi.fn(),
   installSource: vi.fn(),
+  lastInstalled: undefined as AppPluginSummary | undefined,
   installRow: vi.fn(),
   reinstallPlugin: vi.fn(),
   reloadLocalPlugin: vi.fn(),
@@ -91,6 +92,9 @@ vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => {
       updateDisabledCapabilities: fakes.updateDisabledCapabilities,
       updatePluginSettings: fakes.updatePluginSettings,
       busyKey: (id: string, action: string) => `${id}:${action}`,
+      lastErrorFor: vi.fn(),
+      lastConflictFor: vi.fn(),
+      lastInstalledFor: () => fakes.lastInstalled,
     }),
     useMcpAuthorization: () => ({
       states: reactive({}),
@@ -119,6 +123,9 @@ vi.mock('@moonshot-ai/app-client/plugins', async (importOriginal) => {
       setPluginDevMode: vi.fn(),
       togglePluginDevMode: vi.fn(),
       sessionCards: computed(() => fakes.sessionCards),
+      pages: computed(() => []),
+      canMovePageOrder: vi.fn(() => false),
+      movePageOrder: vi.fn(() => false),
       pendingRuntimePermissionRequest: fakes.pendingRuntimePermissionRequest,
       pluginDiagnostics: fakes.pluginDiagnostics,
       pluginCrashErrors: reactive({}),
@@ -132,14 +139,21 @@ vi.mock('@moonshot-ai/app-client/plugins', async (importOriginal) => {
   };
 });
 
-import AddPluginDialog from '../src/extensions/plugins/AddPluginDialog.vue';
-import PluginActions from '../src/extensions/plugins/PluginActions.vue';
-import PluginDetails from '../src/extensions/plugins/PluginDetails.vue';
-import PluginIcon from '../src/extensions/plugins/PluginIcon.vue';
-import PluginPermissionDialog from '../src/extensions/plugins/PluginPermissionDialog.vue';
-import PluginRuntimePermissionHost from '../src/extensions/plugins/PluginRuntimePermissionHost.vue';
-import SessionInfoPluginCards from '../src/extensions/plugins/SessionInfoPluginCards.vue';
+import AddPluginDialog from '../src/plugins/AddPluginDialog.vue';
+import PluginActions from '../src/plugins/PluginActions.vue';
+import PluginDetails from '../src/plugins/PluginDetails.vue';
+import ItemIcon from '../src/plugins/ItemIcon.vue';
+import PluginPermissionDialog from '../src/plugins/PluginPermissionDialog.vue';
+import PluginRuntimePermissionHost from '../src/plugins/PluginRuntimePermissionHost.vue';
+import SessionInfoPluginCards from '../src/plugins/SessionInfoPluginCards.vue';
 import PanelTabLabel from '../src/panel/PanelTabLabel.vue';
+
+function installedResult(plugin: AppPluginSummary) {
+  return async () => {
+    fakes.lastInstalled = plugin;
+    return { status: 'installed' as const, displayName: plugin.displayName || plugin.id };
+  };
+}
 
 describe('UI Plugin Governance, Human Summary, Local-Process Trust, and Position ③ Cards', () => {
   let app: App | null = null;
@@ -249,8 +263,8 @@ describe('UI Plugin Governance, Human Summary, Local-Process Trust, and Position
     };
 
     fakes.installSource
-      .mockResolvedValueOnce(pendingSummary)
-      .mockResolvedValueOnce({
+      .mockImplementationOnce(installedResult(pendingSummary))
+      .mockImplementationOnce(installedResult({
         ...pendingSummary,
         uiGovernance: {
           ...pendingSummary.uiGovernance!,
@@ -260,7 +274,7 @@ describe('UI Plugin Governance, Human Summary, Local-Process Trust, and Position
           hasPendingPermissions: false,
           effectivePermissions: declared,
         },
-      });
+      }));
 
     const onInstalled = vi.fn();
     mountComponent(AddPluginDialog, { open: true, onInstalled });
@@ -307,6 +321,7 @@ describe('UI Plugin Governance, Human Summary, Local-Process Trust, and Position
     await settle();
 
     expect(fakes.installSource).toHaveBeenNthCalledWith(2, '/tmp/canvas-studio', {
+      overwrite: true,
       grantPermissions: true,
       trustLocalProcess: true,
     });
@@ -703,15 +718,15 @@ describe('UI Plugin Governance, Human Summary, Local-Process Trust, and Position
       },
     };
     fakes.installSource
-      .mockResolvedValueOnce(headlessPending)
-      .mockResolvedValueOnce({
+      .mockImplementationOnce(installedResult(headlessPending))
+      .mockImplementationOnce(installedResult({
         ...headlessPending,
         uiGovernance: {
           ...headlessPending.uiGovernance!,
           localProcessTrusted: true,
           hasPendingPermissions: false,
         },
-      });
+      }));
 
     mountComponent(AddPluginDialog, {
       open: true,
@@ -752,6 +767,7 @@ describe('UI Plugin Governance, Human Summary, Local-Process Trust, and Position
     await settle();
 
     expect(fakes.installSource).toHaveBeenNthCalledWith(2, '/tmp/headless-mcp', {
+      overwrite: true,
       grantPermissions: true,
       trustLocalProcess: true,
     });
@@ -795,8 +811,8 @@ describe('UI Plugin Governance, Human Summary, Local-Process Trust, and Position
     expect(approved).toBe(true);
   });
 
-  it('renders built-in icon names via <Icon> and data:image/* URIs via <img> in PluginIcon and PanelTabLabel with graceful fallback', async () => {
-    mountComponent(PluginIcon, { src: 'blocks', size: 'md' });
+  it('renders built-in icon names via <Icon> and data:image/* URIs via <img> in ItemIcon and PanelTabLabel with graceful fallback', async () => {
+    mountComponent(ItemIcon, { src: 'blocks', size: 'md' });
     await settle();
 
     expect(host!.querySelector('img.plugin-icon__image')).toBeNull();
@@ -807,7 +823,7 @@ describe('UI Plugin Governance, Human Summary, Local-Process Trust, and Position
 
     const svgDataUri =
       'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxNiAxNiI+PGNpcmNsZSBjeD0iOCIgY3k9IjgiIHI9IjYiLz48L3N2Zz4=';
-    mountComponent(PluginIcon, { src: svgDataUri, size: 'lg' });
+    mountComponent(ItemIcon, { src: svgDataUri, size: 'lg' });
     await settle();
 
     const img = host!.querySelector<HTMLImageElement>('img.plugin-icon__image');
@@ -822,7 +838,7 @@ describe('UI Plugin Governance, Human Summary, Local-Process Trust, and Position
     app?.unmount();
     host?.remove();
 
-    mountComponent(PluginIcon, { src: 'data:text/html;base64,PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0Pg==' });
+    mountComponent(ItemIcon, { src: 'data:text/html;base64,PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0Pg==' });
     await settle();
     expect(host!.querySelector('img.plugin-icon__image')).toBeNull();
     expect(host!.querySelector('svg.kw-icon')).not.toBeNull();

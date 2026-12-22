@@ -42,6 +42,8 @@ vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => {
       remove: vi.fn(),
       setEnabled: vi.fn(),
       busyKey: (id: string, action: string) => `${id}:${action}`,
+      lastErrorFor: vi.fn(),
+      lastConflictFor: vi.fn(),
     }),
     useMcpAuthorization: () => ({
       states: reactive({}),
@@ -73,8 +75,8 @@ vi.mock('@moonshot-ai/app-client/plugins', async (importOriginal) => {
   };
 });
 
-import PluginActions from '../src/extensions/plugins/PluginActions.vue';
-import PluginDetails from '../src/extensions/plugins/PluginDetails.vue';
+import PluginActions from '../src/plugins/PluginActions.vue';
+import PluginDetails from '../src/plugins/PluginDetails.vue';
 
 function makeInstalledRow(overrides: Partial<PluginViewModel> = {}): PluginViewModel {
   return {
@@ -148,7 +150,7 @@ describe('Plugin debug window entry points', () => {
     host = null;
   });
 
-  it('shows Debug Window in PluginDetails and triggers openPluginDebugWindow for installed unmanaged plugins', async () => {
+  it('shows Debug Window in the PluginDetails more menu and triggers openPluginDebugWindow for installed unmanaged plugins', async () => {
     const row = makeInstalledRow();
     const el = mountComponent(() =>
       h(PluginDetails, {
@@ -158,7 +160,9 @@ describe('Plugin debug window entry points', () => {
     );
     await nextTick();
 
-    const btn = el.querySelector<HTMLButtonElement>('[data-testid="plugin-details-debug-window-btn"]');
+    el.querySelector<HTMLButtonElement>('.plugin-details__hero button[aria-haspopup="menu"]')?.click();
+    await nextTick();
+    const btn = document.body.querySelector<HTMLButtonElement>('[data-testid="plugin-menu-debug-window"]');
     expect(btn).not.toBeNull();
     expect(btn?.textContent).toContain('调试窗口');
 

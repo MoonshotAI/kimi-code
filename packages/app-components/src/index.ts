@@ -144,29 +144,30 @@ export { default as PlanUpgradeCard } from './settings/PlanUpgradeCard.vue';
 export { default as ProviderBrandIcon } from './settings/ProviderBrandIcon.vue';
 export { default as ProviderForm } from './settings/ProviderForm.vue';
 export { default as ProvidersPanel } from './settings/ProvidersPanel.vue';
-export { default as PluginsPanel } from './settings/PluginsPanel.vue';
-export { default as AddPluginDialog } from './extensions/plugins/AddPluginDialog.vue';
-export { default as InstalledPlugins } from './extensions/plugins/InstalledPlugins.vue';
-export { default as PluginDetails } from './extensions/plugins/PluginDetails.vue';
-export { default as PluginMarketplace } from './extensions/plugins/PluginMarketplace.vue';
-export { default as PluginDeepLinkInstallDialog } from './extensions/plugins/PluginDeepLinkInstallDialog.vue';
-export { default as PluginPermissionDialog } from './extensions/plugins/PluginPermissionDialog.vue';
-export { default as PluginQuickActionsMenu } from './extensions/plugins/PluginQuickActionsMenu.vue';
-export { default as PluginRuntimePermissionHost } from './extensions/plugins/PluginRuntimePermissionHost.vue';
-export { default as PluginSectionList } from './extensions/plugins/PluginSectionList.vue';
-export { default as PluginUiGovernanceSection } from './extensions/plugins/PluginUiGovernanceSection.vue';
-export { default as SessionInfoPluginCards } from './extensions/plugins/SessionInfoPluginCards.vue';
-export { default as WebBridgeGuideDialog } from './extensions/plugins/WebBridgeGuideDialog.vue';
+export { default as ExtensionsView } from './plugins/ExtensionsView.vue';
+export { default as PluginsScopeMenu } from './plugins/PluginsScopeMenu.vue';
+export { default as AddPluginDialog } from './plugins/AddPluginDialog.vue';
+export { default as InstalledPlugins } from './plugins/InstalledPlugins.vue';
+export { default as PluginDetails } from './plugins/PluginDetails.vue';
+export { default as PluginMarketplace } from './plugins/PluginMarketplace.vue';
+export { default as PluginSectionList } from './plugins/PluginSectionList.vue';
+export { default as WebBridgeGuideDialog } from './plugins/WebBridgeGuideDialog.vue';
+export { default as ItemIcon } from './plugins/ItemIcon.vue';
+export { default as PluginDeepLinkInstallDialog } from './plugins/PluginDeepLinkInstallDialog.vue';
+export { default as PluginPermissionDialog } from './plugins/PluginPermissionDialog.vue';
+export { default as PluginQuickActionsMenu } from './plugins/PluginQuickActionsMenu.vue';
+export { default as PluginRuntimePermissionHost } from './plugins/PluginRuntimePermissionHost.vue';
+export { default as PluginUiGovernanceSection } from './plugins/PluginUiGovernanceSection.vue';
+export { default as SessionInfoPluginCards } from './plugins/SessionInfoPluginCards.vue';
 export {
   buildPluginHumanSummaryItems,
   buildPluginPermissionRows,
   formatPluginBytes,
   type PluginHumanSummaryItem,
   type PluginUiCapabilityRow,
-} from './extensions/plugins/pluginUiPermissions';
-export { usePluginCapabilityGuides } from './extensions/plugins/usePluginCapabilityGuides';
-export { usePluginDetails, type PluginSourceView } from './extensions/plugins/usePluginDetails';
-export { pluginErrorMessage } from './extensions/plugins/pluginErrorMessage';
+} from './plugins/pluginUiPermissions';
+export { usePluginCapabilityGuides, usePluginDetails, type PluginSourceView } from '@moonshot-ai/app-client/composables';
+export { pluginErrorMessage } from './plugins/pluginErrorMessage';
 export { default as HostsPanel } from './settings/HostsPanel.vue';
 export { default as WorktreesPanel } from './settings/WorktreesPanel.vue';
 export { default as WorktreeManageDialogHost } from './worktree/ManageDialogHost.vue';

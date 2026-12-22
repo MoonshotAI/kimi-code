@@ -25,6 +25,7 @@ export type InstallPluginInput =
       readonly source: string;
       readonly grantPermissions?: boolean;
       readonly trustLocalProcess?: boolean;
+      readonly rejectIfInstalled?: boolean;
     }
   | {
       readonly marketplaceId: string;
@@ -34,6 +35,7 @@ export type InstallPluginInput =
       readonly migrateFrom?: string;
       readonly grantPermissions?: boolean;
       readonly trustLocalProcess?: boolean;
+      readonly rejectIfInstalled?: boolean;
     };
 
 export interface SetPluginEnabledInput {
@@ -83,6 +85,7 @@ export interface IPluginService {
   readonly _serviceBrand: undefined;
 
   listPlugins(input?: ListPluginsInput): Promise<readonly PluginSummary[]>;
+  pluginOrigin(id: string): 'marketplace' | 'custom' | undefined;
   installPlugin(input: InstallPluginInput): Promise<PluginSummary>;
   reloadPlugin?(input: ReloadInstalledPluginInput): Promise<PluginSummary>;
   setPluginEnabled(input: SetPluginEnabledInput): Promise<void>;

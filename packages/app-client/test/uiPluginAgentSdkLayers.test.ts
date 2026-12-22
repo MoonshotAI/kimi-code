@@ -10,7 +10,7 @@ import type { ConversationFrame, ConversationTurn } from '@moonshot-ai/app-core/
 import { PLUGIN_BRIDGE_JS } from '../../kap-server/src/services/plugins/pluginBridgeRuntime';
 import { initClientApi } from '../src/client/api';
 import { setKimiClientDeps } from '../src/client/deps';
-import { __resetPluginsForTests } from '../src/composables/usePlugins';
+import { __resetPluginsForTests } from '../src/composables/plugins/usePlugins';
 import {
   __resetUiPluginHostForTests,
   attachUiPluginPort,

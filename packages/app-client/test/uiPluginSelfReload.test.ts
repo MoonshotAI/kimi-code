@@ -7,7 +7,7 @@ import type {
 } from '@moonshot-ai/app-core/api';
 import { PLUGIN_BRIDGE_JS } from '../../kap-server/src/services/plugins/pluginBridgeRuntime';
 import { initClientApi } from '../src/client/api';
-import { __resetPluginsForTests, usePlugins } from '../src/composables/usePlugins';
+import { __resetPluginsForTests, usePlugins } from '../src/composables/plugins/usePlugins';
 import {
   __resetUiPluginHostForTests,
   attachUiPluginPort,

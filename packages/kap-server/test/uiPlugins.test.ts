@@ -441,6 +441,7 @@ describe('KAP Extension v1 (per-plugin HMAC asset tokens, kimi-ui.css, baked hos
       headers: authHeaders(server, { 'content-type': 'application/json' }),
       body: JSON.stringify({
         source: acmeDir,
+        overwrite: true,
         grant_permissions: true,
         trust_local_process: false,
       }),

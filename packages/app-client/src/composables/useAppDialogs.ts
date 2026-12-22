@@ -12,10 +12,10 @@ import type { AttachmentEntry } from '@moonshot-ai/app-composer/features/attachm
 import { hostsStore } from '../stores/hosts';
 import { uiPreferencesStore } from '../stores/uiPreferences';
 import {
-  clearPluginsInstalledListFocus,
   requestPluginDetailsFocus,
   requestPluginsInstalledListFocus,
-} from './pluginDetailsFocus';
+} from './plugins/pluginDetailsFocus';
+import { getStandaloneMainViewRoute } from '../client/sessionRoute';
 
 export type PendingWorkspaceSubmit = {
   prompt: PromptEnvelope;
@@ -41,7 +41,7 @@ const authRequired = ref(false);
 
 export type SettingsHighlightKey = 'running-send-mode';
 
-const settingsInitialTab = ref<'providers' | 'archived' | 'agent' | 'hosts' | 'worktrees' | 'plugins' | undefined>(undefined);
+const settingsInitialTab = ref<'providers' | 'archived' | 'agent' | 'hosts' | 'worktrees' | undefined>(undefined);
 const mobileSettingsInitialTab = ref<'providers' | undefined>(undefined);
 const settingsHighlightKey = ref<SettingsHighlightKey | undefined>(undefined);
 const configSaving = ref(false);
@@ -62,8 +62,6 @@ watch([showSettings, showMobileSettings], ([settingsOpen, mobileOpen]) => {
   if (!settingsOpen && !mobileOpen) {
     settingsHighlightKey.value = undefined;
     hostsStore().requestFocus(null);
-    requestPluginDetailsFocus(null);
-    clearPluginsInstalledListFocus();
   }
 });
 
@@ -159,42 +157,24 @@ export function openHostSettings(hostId?: string, options?: { addIfEmpty?: boole
   }
 }
 
-export function openPluginSettings(pluginId?: string): void {
-  const seq = ++dialogOpenSeq;
+function openExtensionsPage(): void {
+  dialogOpenSeq += 1;
+  showSettings.value = false;
   showMobileSettings.value = false;
   settingsHighlightKey.value = undefined;
-  requestPluginDetailsFocus(pluginId ?? null);
-  settingsInitialTab.value = 'plugins';
-  if (showSettings.value) {
-    showSettings.value = false;
-    void nextTick(() => {
-      if (seq !== dialogOpenSeq) return;
-      requestPluginDetailsFocus(pluginId ?? null);
-      settingsInitialTab.value = 'plugins';
-      showSettings.value = true;
-    });
-  } else {
-    showSettings.value = true;
-  }
+  settingsInitialTab.value = undefined;
+  getStandaloneMainViewRoute()?.open('extensions');
+}
+
+export function openPluginSettings(pluginId?: string): void {
+  if (pluginId) requestPluginDetailsFocus(pluginId);
+  else requestPluginsInstalledListFocus();
+  openExtensionsPage();
 }
 
 export function openAllPluginsManager(): void {
-  const seq = ++dialogOpenSeq;
-  showMobileSettings.value = false;
-  settingsHighlightKey.value = undefined;
   requestPluginsInstalledListFocus();
-  settingsInitialTab.value = 'plugins';
-  if (showSettings.value) {
-    showSettings.value = false;
-    void nextTick(() => {
-      if (seq !== dialogOpenSeq) return;
-      requestPluginsInstalledListFocus();
-      settingsInitialTab.value = 'plugins';
-      showSettings.value = true;
-    });
-  } else {
-    showSettings.value = true;
-  }
+  openExtensionsPage();
 }
 
 export function useAppDialogs(dialogDeps?: AppDialogsDeps) {
