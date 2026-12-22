@@ -272,6 +272,10 @@ class DesktopDriver extends PageDriver {
     return this.window().setSitePermission(() => this.app.windows(), permission, setting);
   }
 
+  copyFromLinkedPage(link: string, button: string, copied: string): Promise<void> {
+    return this.window().copyFromLinkedPage(() => this.app.windows(), link, button, copied);
+  }
+
   deleteSiteData(): Promise<void> {
     return this.window().deleteSiteData(() => this.app.windows());
   }
@@ -428,7 +432,7 @@ class DesktopDriver extends PageDriver {
   }
 }
 
-export async function startDesktop({ home, reopen, workspaceTrust, kimiAccount, serverFolderTaken }: SurfaceLaunch, external?: DesktopServer): Promise<SurfaceDriver<'desktop'>> {
+export async function startDesktop({ home, reopen, workspaceTrust, kimiAccount, serverFolderTaken, localPages }: SurfaceLaunch, external?: DesktopServer): Promise<SurfaceDriver<'desktop'>> {
   const desktop = repoPath('apps', 'desktop');
   for (const built of [join(desktop, 'out', 'main.cjs'), join(desktop, 'desktop-dist', 'index.html')]) {
     if (!existsSync(built)) throw new Error(`${built} does not exist; build the Desktop app first with "pnpm --filter kimi-code-app run build".`);
@@ -450,6 +454,7 @@ export async function startDesktop({ home, reopen, workspaceTrust, kimiAccount, 
         LANG: 'en_US.UTF-8',
         KIMI_DESKTOP_E2E: process.env['E2E_HEADED'] === '1' ? '1' : 'quiet',
         KIMI_DESKTOP_NO_SHELL_ENV: '1',
+        KIMI_DESKTOP_UNSAFE_LOCAL_PAGES: localPages ? '1' : undefined,
         ...(workspaceTrust === undefined ? {} : { KIMI_CODE_TRUST_WORKSPACE: undefined }),
       }),
       ...networkGuardEnv(networkLog, offlineStubs()),
