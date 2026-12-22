@@ -63,6 +63,10 @@ export interface FlexItemStyle {
 	 */
 	height?: number;
 	flexGrow?: number;
+	/**
+	 * How much of what does not fit the element gives up, next to its size: 1 by default, down to its minimum size. In a
+	 * ScrollView it is 0 by default, as the view scrolls, and children that set it give up their room before it does.
+	 */
 	flexShrink?: number;
 	flexBasis?: number | "auto";
 	/** Width limits apply to children of a row, height limits to children of a column. */
@@ -276,6 +280,8 @@ export class LayoutExtras {
 	 * insets move, and a box with absolutely positioned children that can show outside it.
 	 */
 	displacedChildren = 0;
+	/** On a ScrollView: how many children in its flow have flexShrink, which it shrinks before it scrolls. */
+	shrinkingChildren = 0;
 	intrinsicWidthAt = NOT_MEASURED;
 	intrinsicWidth = 0;
 	/**
@@ -298,6 +304,7 @@ const DIRTY = 4;
 const TOP_LAYER = 8;
 const ABSOLUTE = 16;
 const INSET = 32;
+const SHRINKS = 256;
 
 export class LayoutNode {
 	parent: Element | null = null;
@@ -364,6 +371,15 @@ export class LayoutNode {
 		this.flags = inset ? this.flags | INSET : this.flags & ~INSET;
 	}
 
+	/** Whether the style sets flexShrink above 0, for which a ScrollView counts the element in its shrinkingChildren. */
+	get shrinks(): boolean {
+		return (this.flags & SHRINKS) !== 0;
+	}
+
+	set shrinks(shrinks: boolean) {
+		this.flags = shrinks ? this.flags | SHRINKS : this.flags & ~SHRINKS;
+	}
+
 	/** Whether the parent lays the element out among its other children. */
 	get inFlow(): boolean {
 		return (this.flags & (HIDDEN | TOP_LAYER | ABSOLUTE)) === 0;
@@ -424,24 +440,28 @@ export function hasDisplacedChildren(box: Element): boolean {
 
 const ABSOLUTE_CHILD = 1;
 const DISPLACED_CHILD = 2;
+const SHRINKING_CHILD = 4;
 
-/** Which counts of its parent the element is in: ABSOLUTE_CHILD and DISPLACED_CHILD bits. */
-function childKinds(element: Element): number {
+/** Which counts of a `parent` the element is in: ABSOLUTE_CHILD, DISPLACED_CHILD and SHRINKING_CHILD bits. */
+function childKinds(element: Element, parent: Element): number {
 	const node = element[layoutSymbol];
 	if (node.topLayer) return 0;
 	if (node.absolute) return ABSOLUTE_CHILD | DISPLACED_CHILD;
-	return node.inset || overflows(element) ? DISPLACED_CHILD : 0;
+	const shrinks = node.shrinks && parent instanceof ScrollView;
+	return (node.inset || overflows(element) ? DISPLACED_CHILD : 0) | (shrinks ? SHRINKING_CHILD : 0);
 }
 
 /** Moves a child of the box from the counts of its `from` kinds to those of its `to` kinds. */
 function recount(box: Element, from: number, to: number): void {
 	if (from === to) return;
-	const before = childKinds(box);
 	const node = box[layoutSymbol];
+	const { parent } = node;
+	const before = parent ? childKinds(box, parent) : 0;
 	const extras = ensureExtras(node);
 	extras.absoluteChildren += Number((to & ABSOLUTE_CHILD) !== 0) - Number((from & ABSOLUTE_CHILD) !== 0);
 	extras.displacedChildren += Number((to & DISPLACED_CHILD) !== 0) - Number((from & DISPLACED_CHILD) !== 0);
-	if (node.parent) recount(node.parent, before, childKinds(box));
+	extras.shrinkingChildren += Number((to & SHRINKING_CHILD) !== 0) - Number((from & SHRINKING_CHILD) !== 0);
+	if (parent) recount(parent, before, childKinds(box, parent));
 }
 
 /** Counts the children of the box again, for a caller that put them in its array itself. */
@@ -449,18 +469,22 @@ export function recountChildren(box: Box): void {
 	const node = box[layoutSymbol];
 	let absolute = 0;
 	let displaced = 0;
+	let shrinking = 0;
 	for (const child of node.children) {
-		const kinds = childKinds(child);
+		const kinds = childKinds(child, box);
 		if ((kinds & ABSOLUTE_CHILD) !== 0) absolute++;
 		if ((kinds & DISPLACED_CHILD) !== 0) displaced++;
+		if ((kinds & SHRINKING_CHILD) !== 0) shrinking++;
 	}
-	const { extras } = node;
-	if (absolute === (extras?.absoluteChildren ?? 0) && displaced === (extras?.displacedChildren ?? 0)) return;
-	const before = childKinds(box);
+	const { extras, parent } = node;
+	const { absoluteChildren = 0, displacedChildren = 0, shrinkingChildren = 0 } = extras ?? {};
+	if (absolute === absoluteChildren && displaced === displacedChildren && shrinking === shrinkingChildren) return;
+	const before = parent ? childKinds(box, parent) : 0;
 	const counted = ensureExtras(node);
 	counted.absoluteChildren = absolute;
 	counted.displacedChildren = displaced;
-	if (node.parent) recount(node.parent, before, childKinds(box));
+	counted.shrinkingChildren = shrinking;
+	if (parent) recount(parent, before, childKinds(box, parent));
 }
 
 export interface LayoutHooks {
@@ -618,8 +642,15 @@ const REPAINT_ONLY_STYLES: ReadonlySet<PropertyKey> = new Set([
 	"textOverflow",
 ]);
 
-/** Styles that decide how the parent places and paints the element; see FlexItemStyle.position. */
-const POSITION_STYLES: ReadonlySet<PropertyKey> = new Set(["position", "top", "right", "bottom", "left"]);
+/** Styles that decide which of its children a box counts; see childKinds(). */
+const COUNTED_STYLES: ReadonlySet<PropertyKey> = new Set([
+	"position",
+	"top",
+	"right",
+	"bottom",
+	"left",
+	"flexShrink",
+]);
 
 export const styleChangedSymbol = Symbol("pi-tui.dom.styleChanged");
 
@@ -708,7 +739,7 @@ export function detach(element: Element): DocumentHost | undefined {
 	siblings.splice(index, 1);
 	node.parent = null;
 	node.rect = EMPTY_RECT;
-	recount(parent, childKinds(element), 0);
+	recount(parent, childKinds(element, parent), 0);
 	const host = childrenChanged(parent, index);
 	leaveTopLayerIfRemoved(rootOf(parent));
 	return host;
@@ -721,7 +752,7 @@ export function insertChild(box: Box, element: Element, index: number): Document
 	else ensureChildArray(box).splice(index, 0, element);
 	element[layoutSymbol].parent = box;
 	markContainsPolled(box, element);
-	recount(box, 0, childKinds(element));
+	recount(box, 0, childKinds(element, box));
 	return childrenChanged(box, index);
 }
 
@@ -741,7 +772,7 @@ export function appendChildren(box: Box, elements: readonly Element[]): Document
 	for (const element of elements) {
 		element[layoutSymbol].parent = box;
 		markContainsPolled(box, element);
-		recount(box, 0, childKinds(element));
+		recount(box, 0, childKinds(element, box));
 	}
 	return childrenChanged(box, index);
 }
@@ -865,13 +896,14 @@ export abstract class Element {
 			return;
 		}
 		const node = this[layoutSymbol];
-		if (POSITION_STYLES.has(key)) {
-			const kinds = childKinds(this);
-			const { style } = node;
+		if (COUNTED_STYLES.has(key)) {
+			const { parent, style } = node;
+			const kinds = parent ? childKinds(this, parent) : 0;
 			node.absolute = style.position === "absolute";
 			node.inset =
 				style.top !== undefined || style.right !== undefined || style.bottom !== undefined || style.left !== undefined;
-			if (node.parent) recount(node.parent, kinds, childKinds(this));
+			node.shrinks = (style.flexShrink ?? 0) > 0;
+			if (parent) recount(parent, kinds, childKinds(this, parent));
 		}
 		node.firstDirtyChild = 0;
 		invalidateLayout(this)?.requestRender();
@@ -941,7 +973,7 @@ export class Box extends Element {
 		for (const element of elements) assertCanContain(this, element);
 		const children = this[layoutSymbol].children;
 		for (const child of children) {
-			recount(this, childKinds(child), 0);
+			recount(this, childKinds(child, this), 0);
 			child[layoutSymbol].parent = null;
 			child[layoutSymbol].rect = EMPTY_RECT;
 		}

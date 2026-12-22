@@ -202,6 +202,49 @@ describe("ScrollView scrolled sideways", () => {
 	});
 });
 
+describe("ScrollView whose content does not fit", () => {
+	const rows = (count: number, style: Partial<TextBlockStyle> = {}): TextBlock =>
+		text(Array.from({ length: count }, (_, row) => `${row}`).join("\n"), style);
+
+	it("shrinks the children that set flexShrink down to their minHeight, and then scrolls, as in Chrome", () => {
+		const { document, render } = createDocument(10, 12);
+		const head = rows(2);
+		const body = scrollView({ flexShrink: 1, minHeight: 3 }, rows(8));
+		const foot = rows(3);
+		const panel = scrollView({ scrollbarWidth: "none" }, head, body, foot);
+		document.root.append(panel);
+		const laidOut = (height: number): number[] => {
+			panel.style.height = height;
+			render();
+			const heights = [head, body, foot].map((child) => child.getBoundingClientRect().height);
+			return [...heights, panel.scrollHeight - panel.clientHeight];
+		};
+		assert.deepStrictEqual(laidOut(12), [2, 7, 3, 0]);
+		assert.deepStrictEqual(laidOut(8), [2, 3, 3, 0]);
+		assert.deepStrictEqual(laidOut(6), [2, 3, 3, 2]);
+		assert.deepStrictEqual(laidOut(12), [2, 7, 3, 0]);
+
+		body.style.flexShrink = undefined;
+		assert.deepStrictEqual(laidOut(8), [2, 8, 3, 5]);
+		body.style.flexShrink = 1;
+		assert.deepStrictEqual(laidOut(8), [2, 3, 3, 0]);
+		body.remove();
+		assert.strictEqual(panel.scrollHeight, 8);
+		render();
+		assert.strictEqual(panel.scrollHeight, 5);
+	});
+
+	it("does not stretch children that fit", () => {
+		const { document, render } = createDocument(10, 12);
+		const body = rows(4, { flexShrink: 1 });
+		const panel = scrollView({ height: 10 }, rows(2), body);
+		document.root.append(panel);
+		render();
+		assert.strictEqual(body.getBoundingClientRect().height, 4);
+		assert.strictEqual(panel.scrollHeight, 6);
+	});
+});
+
 describe("The wheel over a ScrollView", () => {
 	it("scrolls the view sideways where its overflowX is auto, and up and down unless its overflowY is hidden", () => {
 		const { document, render } = createDocument(10, 4);

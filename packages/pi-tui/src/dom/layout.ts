@@ -507,9 +507,11 @@ function placeContent(box: Box, from: number): void {
 		if (row) placeRow(box, width, height, insets.left, insets.top);
 		else placeColumn(box, from, width, height, insets.left, insets.top);
 	} else {
+		const shrinks = (node.extras?.shrinkingChildren ?? 0) > 0;
+		const height = shrinks ? Math.max(0, rect.height - insets.top - insets.bottom) : undefined;
 		const bottom = row
 			? insets.top + placeRow(box, width, undefined, insets.left, insets.top)
-			: placeColumn(box, from, width, undefined, insets.left, insets.top);
+			: placeColumn(box, from, width, height, insets.left, insets.top);
 		box[hooksSymbol].afterLayout(bottom + insets.bottom, rect.height);
 	}
 	if ((node.extras?.absoluteChildren ?? 0) > 0) placePositioned(box);
@@ -622,17 +624,21 @@ function placeColumn(
 	if (box[hooksSymbol]?.placesInFlow?.()) return placeInFlow(node, width, left, top, gap);
 	const start = resumeIndex(node, from, width);
 	const flow = flowColumn(node, start, width, top);
-	// A scroll view lets its children take the heights they ask for; another column does when those heights, with the
-	// gaps, add up to its own, so nothing grows or shrinks. That is the usual case: a box in a column is placed at the
-	// height it asks for.
-	if (height === undefined || flow.bottom - top === height) {
+	const scrolls = box instanceof ScrollView;
+	// A scroll view lets its children take the heights they ask for, unless they do not fit and some set flexShrink;
+	// another column does when those heights, with the gaps, add up to its own, so nothing grows or shrinks. That is the
+	// usual case: a box in a column is placed at the height it asks for.
+	if (height === undefined || flow.bottom - top === height || (scrolls && flow.bottom - top < height)) {
 		node.flowWidth = width;
 		placeColumnChildren(node, start, flow.top, flow.heights, left, width, gap);
 		return flow.bottom;
 	}
 	const children = visibleChildren(box);
 	const asked = start === 0 ? flow.heights : flowColumn(node, 0, width, top).heights;
-	const items = children.map((child) => sizingOf(child, "column"));
+	const items = children.map((child) => {
+		const sizing = sizingOf(child, "column");
+		return scrolls ? { ...sizing, shrink: sizing.shrink ?? 0 } : sizing;
+	});
 	const heights = allocateStackSizes(items, asked, height, gap);
 	node.flowWidth = -1;
 	placeColumnChildren(node, 0, top, heights, left, width, gap);
