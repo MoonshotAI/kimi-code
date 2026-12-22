@@ -715,6 +715,7 @@ class TextCollector {
 }
 
 export class ElementSelectionModel implements SelectionModel<ElementPoint> {
+	readonly keepsStillPress = true;
 	private readonly document: TuiDocument;
 	private readonly cells: () => CellBuffer | undefined;
 	private readonly linesBeforeEffects = new Map<AnsiComponentElement, readonly string[]>();
