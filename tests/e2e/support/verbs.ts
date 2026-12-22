@@ -211,6 +211,9 @@ export const VERBS = {
   interrupt: { on: ['tui'], absentBecause: ONLY_THE_TERMINAL_UI_IS_DRIVEN_THIS_WAY, checksInterface: false },
   openSessionList: { on: ['tui'], absentBecause: ONLY_THE_TERMINAL_UI_IS_DRIVEN_THIS_WAY, checksInterface: false },
   leaveSessionList: { on: ['tui'], absentBecause: ONLY_THE_TERMINAL_UI_IS_DRIVEN_THIS_WAY, checksInterface: true },
+  approveByClick: { on: ['tui'], absentBecause: ONLY_THE_TERMINAL_UI_IS_DRIVEN_THIS_WAY, checksInterface: false },
+  scrollBack: { on: ['tui'], absentBecause: ONLY_THE_TERMINAL_UI_IS_DRIVEN_THIS_WAY, checksInterface: true },
+  scrollDown: { on: ['tui'], absentBecause: ONLY_THE_TERMINAL_UI_IS_DRIVEN_THIS_WAY, checksInterface: true },
   expectWindowTitle: { on: ['tui'], absentBecause: ONLY_THE_TERMINAL_UI_IS_DRIVEN_THIS_WAY, checksInterface: true },
   lookAway: { on: ['tui'], absentBecause: ONLY_THE_TERMINAL_UI_IS_DRIVEN_THIS_WAY, checksInterface: false },
   lookBack: { on: ['tui'], absentBecause: ONLY_THE_TERMINAL_UI_IS_DRIVEN_THIS_WAY, checksInterface: false },
@@ -688,6 +691,9 @@ interface VerbSignatures {
   interrupt(): Promise<void>;
   openSessionList(): Promise<void>;
   leaveSessionList(): Promise<void>;
+  approveByClick(): Promise<void>;
+  scrollBack(text: string): Promise<void>;
+  scrollDown(text: string): Promise<void>;
   expectWindowTitle(title: string): Promise<void>;
   lookAway(): Promise<void>;
   lookBack(): Promise<void>;

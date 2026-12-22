@@ -212,6 +212,7 @@
     {"file": "terminal-panel/terminal-stays-with-its-session-and-a-new-draft-gets-its-own.spec.ts", "features": ["99", "100"]},
     {"file": "terminal/windows-console-input-is-restored-after-exit.spec.ts", "features": ["T46"]},
     {"file": "terminal/command-output-cannot-switch-the-terminal-screen.spec.ts", "features": ["L06", "T46"]},
+    {"file": "terminal/mouse-scrolls-the-conversation-and-approves.spec.ts", "features": ["T56", "T57"]},
     {"file": "terminal/rings-when-the-user-looks-elsewhere.spec.ts", "features": ["T15", "T57", "T72"]},
     {"file": "terminal/restores-terminal-modes-on-exit.spec.ts", "features": ["T46"]},
     {"file": "todos/todo-list-follows-restart-and-undo.spec.ts", "features": ["38", "48", "61", "C12", "K032", "K046", "K128", "L15", "T34", "T56"]},

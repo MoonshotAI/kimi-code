@@ -185,6 +185,10 @@ const CONTROL_STRING = /\x1b[\]P_^X][^\x07\x1b]*(?:\x07|\x1b\\)/g;
 const WINDOW_TITLE = /\x1b\][02];([^\x07\x1b]*)(?:\x07|\x1b\\)/g;
 const OPEN_CONTROL_STRING = /\x1b(?:$|[\]P_^X]|\[\??\d*$)/;
 const FOCUS_REPORTING = /\x1b\[\?1004([hl])/g;
+const MOUSE_REPORTING = /\x1b\[\?1006([hl])/g;
+const CLICK_AGAIN_MS = 400;
+const WHEEL_UP = 64;
+const WHEEL_DOWN = 65;
 const APPROVAL_CHOICE = /^(▶ )?\d+\. (.+)$/;
 const APPROVE_ONCE_CHOICE = 'Approve once';
 const APPROVE_FOR_SESSION_CHOICE = 'Approve for this session';
@@ -1774,6 +1778,7 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
   private bellsSeen = 0;
   private bellTail = '';
   private reportsFocus = false;
+  private reportsMouse = false;
   private windowTitle: string | undefined;
   private behindSessionList: readonly string[] | undefined;
   private recalled: string | undefined;
@@ -2340,7 +2345,7 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     this.assertEmptyInput('searchSession()', before);
     await this.command(SESSIONS_COMMAND);
     await this.showProjectSessions(await this.wait('the session picker to list the sessions', (screen) => sessionCards(screen)));
-    this.write(paste(query));
+    this.keys(query);
     const cards = await this.wait(`the session picker to search for ${JSON.stringify(query)}`, (screen) =>
       screen.viewport.some((row) => row.trim() === `${SESSION_SEARCH}${query}`) && !SESSION_SEARCH_PENDING.some((pending) => screen.text.includes(pending)) ? sessionCards(screen) : undefined,
     );
@@ -3037,6 +3042,61 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     this.bellsSeen = this.bells;
   }
 
+  async approveByClick(): Promise<void> {
+    const screen = await this.pendingApproval('approveByClick()');
+    const rows = this.terminal.getViewport();
+    const y = rows.findLastIndex((row) => APPROVAL_CHOICE.exec(row.trim())?.[2] === APPROVE_ONCE_CHOICE);
+    const line = rows[y];
+    if (line === undefined) throw this.failure(`approveByClick() found no ${JSON.stringify(APPROVE_ONCE_CHOICE)} to click.`, screen);
+    const x = line.indexOf(APPROVE_ONCE_CHOICE) + 1;
+    const approved = async (): Promise<boolean> => {
+      const current = await this.read();
+      if (this.appeared(screen, current, (shown) => statusLines(shown, APPROVED))) return true;
+      if (this.terminal.getViewport()[y] === line && showsApproval(current)) {
+        this.mouse('approveByClick()', current, 0, x, y, 'press');
+        this.mouse('approveByClick()', current, 0, x, y, 'release');
+      }
+      return false;
+    };
+    try {
+      await until('a click to approve the request', approved, { timeoutMs: TIMEOUTS.wait, intervalMs: CLICK_AGAIN_MS });
+    } catch (cause) {
+      throw new Error(this.failure(`approveByClick() clicked ${JSON.stringify(APPROVE_ONCE_CHOICE)}, but the approval is not recorded as approved.`, await this.read()).message, { cause });
+    }
+  }
+
+  async scrollBack(text: string): Promise<void> {
+    await this.wheel('scrollBack()', text, WHEEL_UP);
+  }
+
+  async scrollDown(text: string): Promise<void> {
+    await this.wheel('scrollDown()', text, WHEEL_DOWN);
+  }
+
+  private async wheel(verb: string, text: string, button: number): Promise<void> {
+    let screen = await this.read();
+    const shows = (current: Screen): boolean => current.viewport.some((row) => row.includes(text));
+    if (shows(screen)) throw this.failure(`${verb} needs ${JSON.stringify(text)} off the screen, but it is already there.`, screen);
+    while (!shows(screen)) {
+      const before = screen.viewport.join('\n');
+      this.mouse(verb, screen, button, 10, 5, 'press');
+      try {
+        screen = await this.wait('the conversation to move with the wheel', (current) => (current.viewport.join('\n') !== before ? current : undefined));
+      } catch (cause) {
+        throw new Error(this.failure(`${verb} turned the wheel, but the conversation stopped moving before ${JSON.stringify(text)} came into view.`, await this.read()).message, { cause });
+      }
+    }
+  }
+
+  private mouse(verb: string, screen: Screen, button: number, x: number, y: number, kind: 'press' | 'release'): void {
+    if (!this.reportsMouse) throw this.failure(`${verb} cannot reach the CLI: it never asked the terminal to report the mouse, so the terminal keeps clicks and the wheel to itself.`, screen);
+    this.write(`\x1b[<${button};${x + 1};${y + 1}${kind === 'press' ? 'M' : 'm'}`);
+  }
+
+  private keys(text: string): void {
+    for (const key of text) this.write(key);
+  }
+
   private showsFilledCursor(): boolean {
     const { columns, rows } = TERMINAL_SIZES[this.size];
     const top = this.terminal.getViewport().findLastIndex((row) => EDITOR_TOP.test(row.trim()));
@@ -3241,7 +3301,7 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     const screen = await this.pendingApproval('rejectWithFeedback()');
     this.write(KEYS.rejectWithFeedback);
     await this.wait('the approval to ask for feedback', (screen) => (screen.viewport.some((row) => row.trim() === FEEDBACK_HINT) ? true : undefined));
-    this.write(paste(feedback));
+    this.keys(feedback);
     await this.wait(`the feedback ${JSON.stringify(feedback)} to appear in the approval`, (screen) =>
       screen.viewport.some((row) => row.includes(FEEDBACK_CHOICE) && squash(row).endsWith(squash(feedback))) ? true : undefined,
     );
@@ -3310,7 +3370,7 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     }
     this.write(revise.key);
     await this.wait('the plan review to ask for feedback', (current) => (current.viewport.some((row) => row.trim() === FEEDBACK_HINT) ? true : undefined));
-    this.write(paste(feedback));
+    this.keys(feedback);
     const choiceRow = `${revise.key}. ${PLAN_REVISE}`;
     await this.wait(`the feedback ${JSON.stringify(feedback)} to appear in the plan review`, (current) =>
       current.viewport.some((row) => row.includes(choiceRow) && squash(row).endsWith(squash(feedback))) ? true : undefined,
@@ -3378,7 +3438,7 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     if (other === undefined) throw this.failure('answerOther() found no option to type an answer into.', screen);
     this.write(other.key);
     await this.wait('the question to take a typed answer', (current) => (questionDialog(current)?.typing === true ? true : undefined));
-    this.write(paste(text));
+    this.keys(text);
     await this.wait(`the typed answer ${JSON.stringify(text)} to appear in the question`, (current) => {
       const typed = questionDialog(current)?.options.find((option) => option.key === other.key);
       return typed !== undefined && squash(typed.label) === squash(`${other.label}:${text}`) ? true : undefined;
@@ -4521,6 +4581,7 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     for (const match of scanned.matchAll(WINDOW_TITLE)) this.windowTitle = match[1];
     const plain = scanned.replaceAll(CONTROL_STRING, '');
     for (const match of plain.matchAll(FOCUS_REPORTING)) this.reportsFocus = match[1] === 'h';
+    for (const match of plain.matchAll(MOUSE_REPORTING)) this.reportsMouse = match[1] === 'h';
     const open = plain.search(OPEN_CONTROL_STRING);
     const done = open < 0 ? plain : plain.slice(0, open);
     this.bells += done.split('\x07').length - 1;
