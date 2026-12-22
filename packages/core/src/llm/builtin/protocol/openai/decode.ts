@@ -6,6 +6,7 @@ import {
 } from 'openai';
 import { v4 as randomUUID } from 'uuid';
 
+import { summarizeUnparsedErrorBody } from '#/llm/protocol/errors';
 import { headersToRecord, parseRetryAfterMs } from '#/llm/protocol/kit/http';
 import {
   isTransientHttpStatus,
@@ -506,13 +507,16 @@ export function decodeError(error: unknown, source?: 'stream'): LlmRemoteErrorMe
       return { kind: 'context_overflow', message, statusCode, retryable: false, ...statusInfo };
     }
     if (statusCode !== undefined) {
-      return toLlmStatusErrorMessage({
+      const decoded = toLlmStatusErrorMessage({
         statusCode,
         message,
         retryable: isTransientHttpStatus(statusCode),
         code,
         ...statusInfo,
       });
+      return body === undefined
+        ? { ...decoded, message: summarizeUnparsedErrorBody(error.message) }
+        : decoded;
     }
     if (error.error !== undefined) {
       if (isOpenAIRateLimitErrorCode(code) || isOpenAIRateLimitErrorCode(type)) {
