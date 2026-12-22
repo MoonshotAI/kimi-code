@@ -1,6 +1,7 @@
 export default {
   title: 'Settings',
   close: 'Close (Esc)',
+  openPluginsInMainWindow: 'Open Plugins in main window',
   tabs: {
     general: 'General',
     browser: 'Browser',

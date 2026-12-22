@@ -383,6 +383,7 @@ const emit = defineEmits<{
   updateConfig: [patch: AppConfigPatch];
   openBrowserUrl: [url: string];
   createProject: [hostId: string];
+  openPlugins: [];
   close: [];
 }>();
 
@@ -710,6 +711,12 @@ async function requestClose(): Promise<void> {
   emit('close');
 }
 
+async function openPluginsInMainWindow(): Promise<void> {
+  if (!(await confirmDiscard())) return;
+  track('plugin_manage_viewed', { source: 'settings' });
+  emit('openPlugins');
+}
+
 const bodyRef = ref<HTMLElement | null>(null);
 const fontPage = useSettingsSubpage<FontTarget>(() => bodyRef.value);
 const fontPageTarget = fontPage.page;
@@ -838,19 +845,38 @@ defineExpose({ confirmDiscard });
           <h2 class="settings-dialog-title">{{ t('settings.title') }}</h2>
         </header>
         <div class="settings-tab-list">
-          <button
-            v-for="tb in visibleTabs"
-            :key="tb.id"
-            type="button"
-            class="tab"
-            role="tab"
-            :aria-selected="activeTab === tb.id"
-            :class="{ on: activeTab === tb.id }"
-            @click="setTab(tb.id)"
-          >
-            <Icon :name="tb.icon" size="md" />
-            <span>{{ t(tb.labelKey) }}</span>
-          </button>
+          <template v-for="tb in visibleTabs" :key="tb.id">
+            <button
+              type="button"
+              class="tab"
+              role="tab"
+              :aria-selected="activeTab === tb.id"
+              :class="{ on: activeTab === tb.id }"
+              @click="setTab(tb.id)"
+            >
+              <Icon :name="tb.icon" size="md" />
+              <span>{{ t(tb.labelKey) }}</span>
+            </button>
+            <div
+              v-if="tb.id === 'worktrees'"
+              class="tab tab--external"
+              data-settings-link="plugins"
+              @click="openPluginsInMainWindow"
+            >
+              <Icon name="plugin" size="md" />
+              <span>{{ t('settings.tabs.plugins') }}</span>
+              <IconButton
+                size="sm"
+                class="tab__external-btn"
+                :label="t('settings.openPluginsInMainWindow')"
+                :tooltip="t('settings.openPluginsInMainWindow')"
+                tooltip-arrow
+                @click.stop="openPluginsInMainWindow"
+              >
+                <Icon name="arrow-up-right" size="sm" />
+              </IconButton>
+            </div>
+          </template>
         </div>
       </nav>
 
@@ -1736,6 +1762,8 @@ defineExpose({ confirmDiscard });
 .tab:hover { background: var(--color-hover); color: var(--color-text-strong); }
 .tab.on { background: var(--color-hover); color: var(--color-text); }
 .tab:focus-visible { outline: none; box-shadow: var(--p-focus-ring); }
+.tab--external { padding-block: 5px; }
+.tab__external-btn { margin-left: auto; }
 
 .body { display: flex; flex-direction: column; overflow-y: auto; scrollbar-gutter: stable; padding: var(--space-2) 32px var(--space-5); flex: 1; min-width: 0; }
 .body::-webkit-scrollbar { width: 4px; }

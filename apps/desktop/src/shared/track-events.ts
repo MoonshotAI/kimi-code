@@ -610,7 +610,7 @@ export const rendererTrackEventSchema = z.discriminatedUnion('event', [
   z.object({
     event: z.literal('plugin_manage_viewed'),
     properties: z.object({
-      source: z.literal('sidebar'),
+      source: z.enum(['sidebar', 'settings']),
     }),
   }),
   z.object({

@@ -1,6 +1,7 @@
 export default {
   title: '设置',
   close: '关闭 (Esc)',
+  openPluginsInMainWindow: '在主窗口打开插件',
   tabs: {
     general: '通用',
     browser: '浏览器',
