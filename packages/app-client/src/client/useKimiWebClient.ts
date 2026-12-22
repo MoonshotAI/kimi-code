@@ -45,6 +45,8 @@ import { useMainTurnLifecycle } from '../composables/useMainTurnLifecycle';
 import { useWorkspaceTrustState } from '../composables/useWorkspaceTrustState';
 import { useWorkspaceSkillsRefresh } from '../composables/useWorkspaceSkillsRefresh';
 import { useHostWorkspaceRefresh } from '../composables/useHostWorkspaceRefresh';
+import { useSessionCleanup } from '../composables/useSessionCleanup';
+import { useSessionWorkReconcile } from '../composables/useSessionWorkReconcile';
 import { useSessionActivity } from '../composables/useSessionActivity';
 import { useChatGate, useModelProvider } from '../composables/useModelProvider';
 import { useConversationStatus } from '../composables/useConversationStatus';
@@ -90,7 +92,6 @@ import { sessionsStore } from '../stores/sessions';
 import { sessionListStore, setSessionListHooks } from '../stores/sessionList';
 import { workspacesStore } from '../stores/workspaces';
 import { approvalsStore } from '../stores/approvals';
-import { filesStore } from '../stores/files';
 import { modelsStore } from '../stores/models';
 import { modeStore } from '../stores/mode';
 import { warningsStore } from '../stores/warnings';
@@ -107,13 +108,10 @@ import {
   connectionStore,
   getEventConn,
   setEventConn,
-  type SessionWorkBaselineRun,
 } from '../stores/connection';
 import { sessionRuntimeStore } from '../stores/sessionRuntime';
 import { sessionShellStore } from '../stores/sessionShell';
-import { sessionInfoStore } from '../stores/sessionInfo';
 import { worktreesStore } from '../stores/worktrees';
-import { composerAttachmentStore } from '../lib/composerAttachmentStore';
 import { formatTime, sessionViewsStore } from '../stores/sessionViews';
 
 const MAIN_AGENT_ID = 'main';
@@ -174,7 +172,7 @@ export type {
   PromptAttachment,
 } from './types';
 
-const { setSessions, removeSession } = sessionsStore();
+const { setSessions } = sessionsStore();
 const { setActiveSessionId, scheduleSessionRowRefresh } = useSessionMutations();
 const {
   applyMainAgentState,
@@ -186,7 +184,6 @@ const { persistSessionProfile } = useSessionProfile();
 const {
   mainConversations,
   auxiliaryConversations,
-  mainConversationProjector,
   failConversations,
   hasPendingLocalWork,
 } = useConversations();
@@ -232,60 +229,16 @@ const { reconcileOrder, observeWorkspaceRecency } = useWorkspaceRecency();
 const { sessionsForView, isMainTurnActive } = useSessionViews();
 const { observeSessionWorktrees } = useSessionWorktreeSync();
 const { ensureFlatSessions } = useFlatSessions();
-const { unpinSession, unpinSessions, unpinWorkspace } = usePinnedOrdering();
+const { unpinSessions, unpinWorkspace } = usePinnedOrdering();
 const {
   isUserWatching,
   markInteractionNotified,
   clearInteractionNotified,
-  forgetInteractionNotifications,
   onQuestionRequested,
   onApprovalRequested,
 } = useInteractionNotifications();
 
-function forgetSession(sessionId: string): void {
-  sessionReadScope.forget(sessionId);
-  composerAttachmentStore.clear(sessionId);
-  connectionStore().forgetSession(sessionId);
-  auxiliaryConversations.forget(sessionId);
-  mainConversations.forget(sessionId);
-  mainConversationProjector.forget(sessionId);
-  sideChat.clearSideChatForSession(sessionId);
-  removeSession(sessionId);
-  sessionRuntimeStore().$resetSession(sessionId);
-  approvalsStore().$resetSession(sessionId);
-  tasksStore().$resetSession(sessionId);
-  agentStatesStore().$resetSession(sessionId);
-  goalStore().$resetSession(sessionId);
-  filesStore().clearSessionGitStatus(sessionId);
-  filesStore().clearSessionFileTree(sessionId);
-  sessionInfoStore().$resetSession(sessionId);
-  promptStore().clearOptimisticMessages(sessionId);
-  forgetInteractionNotifications(sessionId);
-  forgetMainTurnState(sessionId);
-  promptStore().forgetLocalTurnState(sessionId);
-  warningsStore().forgetSessionWarnings(sessionId);
-  promptStore().clearQueued(sessionId);
-  promptStore().clearQueue(sessionId);
-  promptStore().setPendingCompaction(sessionId, undefined);
-  promptStore().clearInFlight(sessionId);
-  delete modeStore().planModeBySession[sessionId];
-  delete modeStore().planArmedBySession[sessionId];
-  delete modeStore().pendingPlanBySession[sessionId];
-  delete modeStore().swarmModeBySession[sessionId];
-  delete modeStore().pendingSwarmBySession[sessionId];
-  delete modeStore().towerModeBySession[sessionId];
-  delete modeStore().pendingTowerBySession[sessionId];
-  delete modeStore().goalModeBySession[sessionId];
-  delete modeStore().thinkingBySession[sessionId];
-  delete modeStore().pendingThinkingBySession[sessionId];
-  permissionsStore().clearSession(sessionId);
-  modeStore().savePlanModeToStorage();
-  modeStore().saveSwarmModeToStorage();
-  modeStore().saveTowerModeToStorage();
-  modeStore().saveGoalModeToStorage();
-  unpinSession(sessionId);
-  sessionViewsStore().clearUnread(sessionId);
-}
+const { forgetSession } = useSessionCleanup();
 
 const connectIssue = computed<ConnectIssue | null>(() => authStore().connectIssue);
 
@@ -312,7 +265,6 @@ const {
   mainConversationHooks,
   auxiliaryConversationHooks,
   observeMainCompaction,
-  forgetMainTurnState,
 } = useMainTurnLifecycle();
 
 setConversationHooks({
@@ -419,111 +371,7 @@ function processEvent(appEvent: AppEvent, meta: KimiEventMeta): void {
   }
 }
 
-function applySessionWorkBaseline(
-  sessions: AppSession[],
-  run: SessionWorkBaselineRun,
-): void {
-  const baselineById = new Map(sessions.map((session) => [session.id, session] as const));
-  let sessionsChanged = false;
-  const authoritativePendingBySession = new Map<
-    string,
-    'none' | 'approval' | 'question'
-  >();
-  const nextSessions = sessionsStore().sessions.map((session) => {
-    const baseline = baselineById.get(session.id);
-    if (baseline === undefined) return session;
-    const workChanged = run.workEventSessions.has(session.id);
-    const pendingSource = run.pendingEventSourceBySession.get(session.id);
-    const busy = workChanged ? session.busy || session.mainTurnActive === true : baseline.busy;
-    const mainTurnActive =
-      workChanged
-        ? session.mainTurnActive
-        : baseline.mainTurnActive ?? (busy ? session.mainTurnActive : false);
-    const pendingInteraction =
-      pendingSource === 'work'
-        ? session.pendingInteraction
-        : pendingSource === 'interaction'
-          ? (approvalsStore().approvalsBySession[session.id]?.length ?? 0) > 0
-            ? 'approval'
-            : (approvalsStore().questionsBySession[session.id]?.length ?? 0) > 0
-              ? 'question'
-              : 'none'
-          : baseline.pendingInteraction ?? (busy ? session.pendingInteraction : 'none');
-    if (
-      (pendingSource === 'work' ||
-        (pendingSource === undefined &&
-          (baseline.pendingInteraction !== undefined || baseline.busy === false))) &&
-      pendingInteraction !== undefined
-    ) {
-      authoritativePendingBySession.set(session.id, pendingInteraction);
-    }
-    const lastTurnReason = workChanged ? session.lastTurnReason : baseline.lastTurnReason;
-    const title = run.titleEventSessions.has(session.id) ? session.title : baseline.title;
-    const cwd = workChanged ? session.cwd : baseline.cwd;
-    const worktree =
-      workChanged || JSON.stringify(session.worktree) === JSON.stringify(baseline.worktree)
-        ? session.worktree
-        : baseline.worktree;
-    if (
-      session.busy === busy &&
-      session.mainTurnActive === mainTurnActive &&
-      session.pendingInteraction === pendingInteraction &&
-      session.lastTurnReason === lastTurnReason &&
-      session.title === title &&
-      session.cwd === cwd &&
-      session.worktree === worktree
-    ) {
-      return session;
-    }
-    sessionsChanged = true;
-    return {
-      ...session,
-      busy,
-      mainTurnActive,
-      pendingInteraction,
-      lastTurnReason,
-      title,
-      cwd,
-      worktree,
-    };
-  });
-  if (sessionsChanged) setSessions(nextSessions);
-  for (const [sessionId, pendingInteraction] of authoritativePendingBySession) {
-    if (pendingInteraction === 'none') {
-      approvalsStore().clearSessionApprovals(sessionId);
-      approvalsStore().clearSessionQuestions(sessionId);
-    } else if (pendingInteraction === 'question') {
-      approvalsStore().clearSessionApprovals(sessionId);
-    }
-  }
-}
-
-async function reconcileSessionWorkAfterReconnect(): Promise<void> {
-  const run: SessionWorkBaselineRun = {
-    workEventSessions: new Set(),
-    titleEventSessions: new Set(),
-    pendingEventSourceBySession: new Map(),
-  };
-  connectionStore().beginSessionWorkBaseline(run);
-
-  try {
-    const result = await sessionListStore().listAllSessionsGlobal();
-    if (!connectionStore().isSessionWorkBaselineCurrent(run) || !connectionStore().connected)
-      return;
-    applySessionWorkBaseline(result.sessions, run);
-    connectionStore().clearSessionWorkBaseline();
-    connectionStore().resetSessionWorkBaselineBackoff();
-  } catch (error) {
-    if (!connectionStore().isSessionWorkBaselineCurrent(run) || !connectionStore().connected)
-      return;
-    connectionStore().clearSessionWorkBaseline();
-    connectionStore().scheduleSessionWorkBaselineRetry(error, retrySessionWorkBaseline);
-  }
-}
-
-function retrySessionWorkBaseline(): void {
-  void reconcileSessionWorkAfterReconnect();
-}
+const { reconcileSessionWorkAfterReconnect } = useSessionWorkReconcile();
 
 const { refreshSkillsForRoots, hasFailedSkillsRefresh, forgetWorkspaceSkillRoots } = useWorkspaceSkillsRefresh();
 const {

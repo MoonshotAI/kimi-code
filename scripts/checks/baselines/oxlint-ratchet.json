@@ -509,7 +509,6 @@
     "packages/agent-core-v2/test/agent/userTool/userTool.test.ts": 1,
     "packages/agent-core-v2/test/features/compaction/compactionOps.test.ts": 1,
     "packages/agent-core-v2/test/features/plan/planOps.test.ts": 2,
-    "packages/app-client/src/client/useKimiWebClient.ts": 1,
     "packages/app-client/src/client/usePromptPipeline.ts": 1,
     "packages/app-client/src/composables/useAppDialogs.ts": 2,
     "packages/app-client/src/composables/useComposerAutoFocus.ts": 1,
