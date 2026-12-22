@@ -109,7 +109,7 @@ export {
   type LeftoverOptions,
   type ProcessEntry,
 } from '#/fixtures/process-tree';
-export { FileOwnerError, windowsFileOwners } from '#/fixtures/windows-file-owners';
+export { FileOwnerError, prepareWindowsDirectoryHolders, windowsDirectoryHolders, windowsFileOwners, type DirectoryHolder } from '#/fixtures/windows-file-owners';
 export { powerShellBrowserStandIn } from '#/fixtures/powershell-browser-stand-in';
 export {
   corpusDirectory,

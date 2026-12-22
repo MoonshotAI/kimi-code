@@ -34,6 +34,8 @@ test('writes manual permissions to the test config', async ({ testHome }) => {
 
 Windows Desktop 需要在清理时取证，可以把同步回调传给 `home.remove(onFirstFailure)` 或 `removeDirectory(path, onFirstFailure)`。回调只在第一次删除失败时触发，原有重试和错误照常生效。用 `windowsFileOwners(path)` 只读查询 Restart Manager，异步取证与删除重试并行。空结果不证明之前没有占用。只关联当前隔离目录内的进程，PID 要和创建时间一起比较，不能据文件名、锁持有者名单或启动过的 PID 终止进程。
 
+目录删不掉而里面没有文件被占用时，用 `windowsDirectoryHolders(path)` 列出当前目录就在这个目录里的 64 位进程（PID、创建时间、程序名和它的当前目录），Restart Manager 查不到这种占用。占用可能很短，先调用 `prepareWindowsDirectoryHolders()` 编译好查询程序。空结果不证明没有占用：别的程序打开的目录句柄、32 位进程和无权读取的进程都不在其中。
+
 用例失败、要附上产品留下的记录时，用 `await productRecords(home)`：它列出 `dataDir/logs/` 下的所有文件（名字是 `product-log-<相对路径>`），以及每个会话目录里的文件，例如 `wire.jsonl`、会话日志和 `state.json`（名字是 `product-session-<会话 ID 前 8 位>/<会话目录里的相对路径>`）。工作区文件的历史副本（`file-history`）、在线标记（`presence`）和会话索引不在其中。记录的 `path` 指向列出时复制出来的快照（在 `home.root/product-records/` 下），不是产品目录里的原文件：产品收尾时可能还在原子写入（先写 `state.json.tmp.*` 再改名），之后再去复制原文件会碰上它已经不在；列出时就已消失的文件直接跳过。超过 `PRODUCT_RECORD_MAX_BYTES`（16 MiB）的文件不附原文，换成一条写明路径和大小的说明。[实现](../src/fixtures/home.ts)
 
 要确认被测程序只改了该改的文件时，在动手前后各调用一次 `await snapshotDirectory(testHome.workspace)`，再用 `directoryChanges(before, after)` 取得新增、删除和内容变化的文件列表，空数组表示什么都没变。快照把每个文件的相对路径（统一用 `/` 分隔）映射到内容的 SHA-256，符号链接记录它指向的目标而不跟随，空目录不计入。预期某个文件变成指定内容时，把 `contentDigest(content)` 填进期望的快照再比较。[快照实现](../src/fixtures/snapshot.ts) · [用例](../test/fixtures.test.ts)
