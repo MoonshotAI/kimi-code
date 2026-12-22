@@ -9329,7 +9329,7 @@ command = "vim"
     model.holdUploads();
     model
       .route('video-upload', () => true)
-      .script(call('ReadMediaFile', { path: 'clip.mp4' }, { id: 'call_video_1' }));
+      .script(call('Read', { path: 'clip.mp4' }, { id: 'call_video_1' }));
     const baseUrl = model.baseUrl;
     await writeFile(
       join(homeDir, 'config.toml'),

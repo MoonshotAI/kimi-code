@@ -90,8 +90,6 @@ export default {
     lockedByEnv: 'Controlled by environment variable {env}',
     notifyUser: 'Progress updates',
     notifyUserHint: 'Let the agent post progress updates in the conversation. Only applies to sessions created afterwards.',
-    readMediaMerged: 'Unified image and video reading',
-    readMediaMergedHint: 'In new sessions, let the agent read text, images, and videos with a single tool.',
     sessionMentions: 'Session mentions',
     sessionMentionsHint: "Search for and reference other sessions from the {'@'} menu. The agent reads the referenced session logs on its own.",
     contextInspector: 'Context usage',

@@ -128,6 +128,7 @@
     {"file": "feedback/reply-ratings-reach-the-service-for-the-reply-rated.spec.ts", "features": ["112", "K066", "K074", "K076"]},
     {"file": "files/another-project-root-sends-the-previewed-file.spec.ts", "features": ["71", "82", "83", "88"]},
     {"file": "files/windows-pastes-an-image-and-reopens-it.spec.ts", "features": ["T49"]},
+    {"file": "files/agent-reads-an-image-with-read.spec.ts", "features": ["L01", "L14"]},
     {"file": "files/attached-file-is-the-one-the-model-opens.spec.ts", "features": ["21", "38", "A02", "A12", "K032", "K046", "K077", "L01"]},
     {"file": "files/attached-image-reaches-the-model.spec.ts", "features": ["21", "A12", "K077"]},
     {"file": "files/edit-keeps-bom-and-crlf-after-restart.spec.ts", "features": ["32", "38", "44", "A02", "A13", "A14", "A18", "C12", "K032", "K046", "K104", "L01", "L03", "T57"]},
