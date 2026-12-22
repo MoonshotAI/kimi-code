@@ -255,6 +255,44 @@ async function openGatewayPicker(gatewayName: string, models: Record<string, Mod
   return { state, vt, modelRows };
 }
 
+async function openEffortPicker(size: { width: number; height: number }, warning?: string) {
+  const { state, dom, vt } = await startDomHost(size);
+  const five = ['low', 'medium', 'high', 'xhigh', 'max'];
+  const onSelect = vi.fn();
+  const models: Record<string, ModelAlias> = {
+    current: makeEffortModel('GPT-5.5', 'openai', five, 'high'),
+    small: makeEffortModel('GPT-5.5 Mini', 'openai', ['low', 'high'], 'high'),
+  };
+  for (let index = 1; index <= 9; index++) {
+    models[`more-${String(index)}`] = makeEffortModel(`Model ${String(index)}`, 'anthropic', index % 2 === 0 ? five : ['low', 'high'], 'high');
+  }
+  new ModelPickerDialog(dom, state, {
+    models,
+    providers: { openai: { displayName: 'OpenAI' }, anthropic: { displayName: 'Anthropic' } },
+    currentValue: 'current',
+    currentThinkingEffort: 'high',
+    warning,
+    onSelect,
+    onSessionOnlySelect: vi.fn(),
+    onCancel: vi.fn(),
+  }).open();
+  await settle(vt, (s) => s.some((r) => r.includes('Apply ↵')));
+  const dialogRows = (): string[] => {
+    const screen = rows(vt);
+    const box = locateDialogBox(screen);
+    return screen.slice(box.top, box.bottom + 1).map((r) => r.slice(box.left, box.left + box.width));
+  };
+  const activeEffort = (): string | undefined => {
+    const screen = rows(vt);
+    const thinking = screen.findIndex((r) => /│ {3}Thinking {2}/.test(r));
+    return ['Off', 'Low', 'Med', 'High', 'Xhigh', 'Max'].find((label) => {
+      const at = findOnScreen(screen.slice(thinking), ` ${label} `);
+      return vt.getCell(at.x + 1, at.y + thinking).bold;
+    });
+  };
+  return { state, vt, onSelect, dialogRows, activeEffort };
+}
+
 let savedChalkLevel = chalk.level;
 
 beforeEach(() => {
@@ -708,6 +746,118 @@ describe('ModelPickerDialog on TuiDomScreen', () => {
     vt.sendInput(LEFT);
     const updated = await settle(vt, (s) => s.some((r) => r.includes('Balanced depth for everyday code')));
     expect(updated.join('\n')).toContain('Balanced depth for everyday code');
+
+    state.ui.stop();
+  });
+
+  it('moves the efforts and the buttons that do not fit to further rows', async () => {
+    const { state, vt, dialogRows } = await openEffortPicker({ width: 50, height: 24 });
+    const footer = (): string[] => {
+      const shown = dialogRows();
+      return shown.slice(shown.findIndex((r) => /^│ {3}Thinking {2}/.test(r)), -2);
+    };
+    expect(footer()).toEqual([
+      '│   Thinking   Off   Low   Med   High        │',
+      '│              Xhigh   Max                   │',
+      '│   Deep reasoning for complex tasks         │',
+      '│                                            │',
+      '│   ↑↓ select · ←→ effort · tab provider     │',
+      '│                  Session only   Apply ↵    │',
+    ]);
+
+    vt.resize(36, 24);
+    await vt.waitForRender();
+    expect(footer()).toEqual([
+      '│   Thinking   Off   Low       │',
+      '│              Med   High      │',
+      '│              Xhigh   Max     │',
+      '│   Deep reasoning for comp…   │',
+      '│                              │',
+      '│   ↑↓ select · ←→ effort ·    │',
+      '│   tab provider               │',
+      '│    Session only   Apply ↵    │',
+    ]);
+
+    vt.resize(80, 24);
+    await vt.waitForRender();
+    const wide = (text: string): string => `│   ${text}`.padEnd(75) + '│';
+    expect(footer()).toEqual([
+      wide('Thinking   Off   Low   Med   High   Xhigh   Max'),
+      wide('Deep reasoning for complex tasks'),
+      wide(''),
+      wide('↑↓ select · ←→ effort · tab provider         Session only   Apply ↵'),
+    ]);
+
+    state.ui.stop();
+  });
+
+  it('picks an effort on a further row with the pointer, and passes from row to row with ←/→', async () => {
+    const { state, vt, onSelect, activeEffort } = await openEffortPicker({ width: 44, height: 24 });
+    vt.sendInput(`${ESC}]11;rgb:1e1e/1e1e/1e1e\u0007`);
+    vt.sendInput(`${ESC}[?1;2c`);
+    for (let frame = 0; frame < 3; frame++) await vt.waitForRender();
+    const efforts = ['Off', 'Low', 'Med', 'High', 'Xhigh', 'Max'];
+    for (const label of efforts) {
+      const at = findOnScreen(rows(vt), ` ${label} `);
+      const idle = vt.getCell(at.x + 1, at.y).bg;
+      pointer(vt, 35, at.x + 1, at.y, 'M');
+      await vt.waitForRender();
+      expect(vt.getCell(at.x + 1, at.y).bg).not.toBe(idle);
+      clickAt(vt, at.x + 1, at.y);
+      await vt.waitForRender();
+      expect(activeEffort()).toBe(label);
+    }
+    for (const label of efforts.toReversed().slice(1)) {
+      vt.sendInput(LEFT);
+      await vt.waitForRender();
+      expect(activeEffort()).toBe(label);
+    }
+    for (const label of efforts.slice(1)) {
+      vt.sendInput(RIGHT);
+      await vt.waitForRender();
+      expect(activeEffort()).toBe(label);
+    }
+    vt.sendInput('\r');
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith({ alias: 'current', thinking: 'max' });
+
+    state.ui.stop();
+  });
+
+  it.each([undefined, MODEL_SWITCH_CACHE_WARNING])('fits narrow and short terminals with the selected model in view, with the warning %s', async (warning) => {
+    const { state, vt, dialogRows } = await openEffortPicker({ width: 80, height: 24 }, warning);
+    for (const height of [24, 16]) {
+      for (const width of [36, 44, 50, 60, 100]) {
+        vt.resize(width, height);
+        await vt.waitForRender();
+        for (const press of ['', DOWN, DOWN, DOWN]) {
+          if (press !== '') vt.sendInput(press);
+          await vt.waitForRender();
+          const shown = dialogRows();
+          const size = `${String(width)}x${String(height)}\n${shown.join('\n')}`;
+          expect(shown.length, size).toBeLessThanOrEqual(height - 2);
+          expect(shown.filter((r) => r.startsWith('│ ▪ ')), size).toHaveLength(1);
+          for (const text of ['Select a model', 'Search models', ' High ', '↑↓ select', '←→ effort', 'tab provider', ' Session only ', ' Apply ↵ ']) {
+            expect(shown.join('\n'), size).toContain(text);
+          }
+        }
+      }
+    }
+
+    state.ui.stop();
+  });
+
+  it('keeps a clicked model in view when its efforts take rows from the list', async () => {
+    const { state, vt, dialogRows } = await openEffortPicker({ width: 44, height: 24 });
+    vt.sendInput(DOWN);
+    await vt.waitForRender();
+    const list = dialogRows().filter((r) => /GPT-5|Model \d/.test(r));
+    const last = list.findLast((r) => /Model [2468]/.test(r))!;
+    const name = /Model \d/.exec(last)![0];
+    expect(list.slice(list.indexOf(last)).length).toBeLessThanOrEqual(2);
+    const at = findOnScreen(rows(vt), name);
+    clickAt(vt, at.x + 1, at.y);
+    await vt.waitForRender();
+    expect(dialogRows().filter((r) => r.startsWith('│ ▪ '))).toEqual([expect.stringContaining(name)]);
 
     state.ui.stop();
   });
