@@ -4,7 +4,7 @@ import { browserPageDialogPreemptsPermission, browserPageDialogs, useBrowserPage
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useComposerBrowserReferenceHost } from '../../features';
-import { Banner, Button, EmptyState, Icon, IconButton, Input, ProgressBar } from '@moonshot-ai/app-ui';
+import { Banner, Button, EmptyState, Icon, IconButton, Input, ProgressBar } from '../../ui';
 import { useConfirmDialog } from '../../client/composables';
 import { asBrowserBounds, EMPTY_BROWSER_STATE, type BrowserBounds, type BrowserState } from '../../../shared/browser';
 import { browserDeviceViewBounds, type BrowserDeviceModeRequest } from '../../../shared/browser-device';

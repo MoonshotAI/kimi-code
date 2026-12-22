@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onActivated, onDeactivated, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, isImeKeyEvent, Spinner, openDialogCount } from '@moonshot-ai/app-ui';
+import { Button, isImeKeyEvent, Spinner, openDialogCount } from '../../ui';
 import type { CreateCardActionId, CreateCardView } from './createPresentation';
 import WorktreeCommand from './WorktreeCommand.vue';
 import WorktreeOutput from './WorktreeOutput.vue';

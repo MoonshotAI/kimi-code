@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, Checkbox, Icon, IconButton, Spinner, Tooltip } from '@moonshot-ai/app-ui';
+import { Button, Checkbox, Icon, IconButton, Spinner, Tooltip } from '../../ui';
 import { WORKTREE_DISK_REMINDER_THRESHOLD_BYTES } from '@moonshot-ai/app-core/lib';
 import { useWorktreeManageDialogs } from '../../client/composables';
 import { track } from '../../client/contracts';

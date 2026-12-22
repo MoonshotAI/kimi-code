@@ -3,7 +3,7 @@ import { createApp, defineComponent, h, nextTick, ref, type App } from 'vue';
 import { createPinia } from 'pinia';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import { IconResolverKey, openDialogCount, openMenuCount } from '@moonshot-ai/app-ui';
+import { IconResolverKey, openDialogCount, openMenuCount } from '../../src/renderer/ui';
 
 const isMobile = ref(false);
 

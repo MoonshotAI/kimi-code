@@ -16,7 +16,7 @@ const LAYER_DIRS = {
   'app-components': 'apps/desktop/src/renderer/features/',
   'app-composer': 'apps/desktop/src/renderer/editor/',
   'app-markdown': 'apps/desktop/src/renderer/markdown/',
-  'app-ui': 'apps/desktop/packages/app-ui/src/',
+  'app-ui': 'apps/desktop/src/renderer/ui/',
   'app-i18n': 'apps/desktop/packages/app-i18n/src/',
 };
 const APP_PACKAGES_DIR = 'apps/desktop/packages';

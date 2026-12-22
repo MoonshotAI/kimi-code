@@ -21,7 +21,7 @@ vi.mock('vue-i18n', async (importActual) => {
 });
 
 import { SwarmTool } from '../../src/renderer/features';
-import { IconResolverKey } from '@moonshot-ai/app-ui';
+import { IconResolverKey } from '../../src/renderer/ui';
 import { ResolveSwarmMembersKey } from '../../src/renderer/client/contracts';
 import { panelApiKey, type PanelApi } from '../../src/renderer/client/panel';
 import { useAppearance } from '@moonshot-ai/app-core/composables';

@@ -34,7 +34,7 @@ import { useSessionViews, useWorkspaceViews } from '../client/composables';
 import { sessionViewsStore, sessionsStore, workspacesStore } from '../client/stores';
 import { track } from '../client/contracts';
 import type { SessionCreatedSource } from '../../shared/track-events';
-import { Icon, IconButton, Kbd, Menu, MenuItem, Pill, SegmentedControl } from '@moonshot-ai/app-ui';
+import { Icon, IconButton, Kbd, Menu, MenuItem, Pill, SegmentedControl } from '../ui';
 
 const { t } = useI18n();
 

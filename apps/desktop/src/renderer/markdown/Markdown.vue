@@ -47,7 +47,7 @@ import {
 import { destroyTableSelections, ensureTableSelection, pruneTableSelections, tableSelectionText, type TableSelectionLabels } from './lib/tableSelection';
 import { streamingLinkAction } from './lib/streamingLinkGuard';
 import { localFilePreviewPath, localHtmlFileUrl } from './lib/localHtmlLinks';
-import { Icon, IconButton, SegmentedControl, Tooltip } from '@moonshot-ai/app-ui';
+import { Icon, IconButton, SegmentedControl, Tooltip } from '../ui';
 import 'markstream-vue/index.px.css';
 import './codeScrollbars.css';
 import 'katex/dist/katex.min.css';

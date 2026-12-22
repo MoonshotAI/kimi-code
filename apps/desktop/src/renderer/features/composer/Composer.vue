@@ -73,7 +73,7 @@ import type { ModelSelectMenuAction, ModelSelectMenuPayload } from '@moonshot-ai
 import { analyzeLeadingSlashCommand, basename, buildSlashItems, formatShortcutText, formatTokens, providerDisplayName, type SlashCommand } from '@moonshot-ai/app-core/lib';
 import { placeholderText } from '@moonshot-ai/app-core/lib';
 import { useAppearance, useContextInspector } from '@moonshot-ai/app-core/composables';
-import type { IconName } from '@moonshot-ai/app-ui/icons';
+import type { IconName } from '../../ui/icons/icons';
 import type { PermissionMode, ToolMedia, TurnAttachment } from '@moonshot-ai/app-core/client/types';
 import {
   commitLevel,
@@ -147,7 +147,7 @@ import {
   Spinner,
   Tooltip,
   trackMenuSurface,
-} from '@moonshot-ai/app-ui';
+} from '../../ui';
 import { resolveComposerBinding } from '../../client/contracts';
 import BottomSheet from '../dialogs/BottomSheet.vue';
 import MediaLightbox from '../chat/MediaLightbox.vue';

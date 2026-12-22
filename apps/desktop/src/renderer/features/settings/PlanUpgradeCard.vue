@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n';
 import { openUpgrade } from '@moonshot-ai/app-core/lib';
-import { Button } from '@moonshot-ai/app-ui';
+import { Button } from '../../ui';
 
 const { t } = useI18n();
 </script>

@@ -5,7 +5,7 @@ import {
   isSyntheticPointerMove,
   overlayScrollbarThumb,
   type OverlayScrollbarThumb,
-} from '@moonshot-ai/app-ui';
+} from '../../ui';
 
 function cssNumber(el: HTMLElement, name: string, fallback: number): number {
   return parseFloat(getComputedStyle(el).getPropertyValue(name)) || fallback;

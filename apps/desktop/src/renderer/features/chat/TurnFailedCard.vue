@@ -2,7 +2,7 @@
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { formatProviderErrorMessage } from '@moonshot-ai/app-core/client';
-import { Button, Icon } from '@moonshot-ai/app-ui';
+import { Button, Icon } from '../../ui';
 
 export interface TurnFailedError {
   code?: string;

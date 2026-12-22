@@ -33,7 +33,7 @@ import {
   MenuSearch,
   ScrollArea,
   Spinner,
-} from '@moonshot-ai/app-ui';
+} from '../ui';
 
 const INLINE_WORKSPACE_LIMIT = 3;
 

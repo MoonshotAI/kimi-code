@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Badge, Icon, Skeleton, Spinner, Tooltip } from '@moonshot-ai/app-ui';
+import { Badge, Icon, Skeleton, Spinner, Tooltip } from '../../ui';
 import { basename, summarizeGitStatus } from '@moonshot-ai/app-core/lib';
 import type { SessionFolderInfoRow } from '../../client/stores';
 import { track } from '../../client/contracts';

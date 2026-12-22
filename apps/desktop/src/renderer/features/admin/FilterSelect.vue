@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { Icon, Menu, MenuItem, StatusDot } from '@moonshot-ai/app-ui';
+import { Icon, Menu, MenuItem, StatusDot } from '../../ui';
 import '../lib/anchored-menu.css';
 import { useAnchoredMenu } from '../composables/useAnchoredMenu';
 

@@ -7,7 +7,7 @@ import { nextToastKey, toast, useKimiWebClient } from '../../client/client';
 import { useCliSessionImportActions, useDeviceFs } from '../../client/composables';
 import { cliSessionImportStore, formatTime } from '../../client/stores';
 import { useKimiI18n } from '@moonshot-ai/app-i18n';
-import { Button, Checkbox, Dialog, Icon, Spinner } from '@moonshot-ai/app-ui';
+import { Button, Checkbox, Dialog, Icon, Spinner } from '../../ui';
 
 import { shortenHomePath } from '../worktree/sessionDirectoryDisplay';
 

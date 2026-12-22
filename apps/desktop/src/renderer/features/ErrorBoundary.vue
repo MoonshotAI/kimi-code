@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onErrorCaptured, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, Icon, IconButton } from '@moonshot-ai/app-ui';
+import { Button, Icon, IconButton } from '../ui';
 
 const { closable = false, fullscreen = false } = defineProps<{
   closable?: boolean;

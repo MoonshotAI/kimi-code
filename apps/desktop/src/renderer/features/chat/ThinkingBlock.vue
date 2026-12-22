@@ -2,7 +2,7 @@
 import { useHistoryState } from './historyState';
 import { computed, inject, nextTick, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Icon } from '@moonshot-ai/app-ui';
+import { Icon } from '../../ui';
 import { formatDuration } from '@moonshot-ai/app-core/lib';
 import { track } from '../../client/contracts';
 import { PinScrollKey } from '@moonshot-ai/app-core/contracts';

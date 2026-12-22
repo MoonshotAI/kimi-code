@@ -6,7 +6,7 @@ import { panelCloseTargets } from '../../client/panel';
 import { PanelContextMenu } from '../../features';
 import { nativePath } from '@moonshot-ai/app-core/lib';
 import { createTerminalCloseGuard } from '../../lib/terminalCloseGuard';
-import { Icon, IconButton, Tooltip } from '@moonshot-ai/app-ui';
+import { Icon, IconButton, Tooltip } from '../../ui';
 import type { SelectionActionPayload } from '../../client/lib';
 import { useTerminalArea } from '../../composables/terminalStartup';
 import { useNativeTerminal, type NativeTerminalTab } from '../../composables/useNativeTerminal';

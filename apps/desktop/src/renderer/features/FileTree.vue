@@ -6,7 +6,7 @@ import { copyTextToClipboard, fileTypeIcon, isWindowsPath } from '@moonshot-ai/a
 import { RevealInFolderKey, InsertPathMentionKey } from '../client/contracts';
 import { useWorkspaceViews } from '../client/composables';
 import { useWarningsStore } from '../client/stores';
-import { Button, Icon, IconButton, Menu, MenuItem, Spinner } from '@moonshot-ai/app-ui';
+import { Button, Icon, IconButton, Menu, MenuItem, Spinner } from '../ui';
 import { useAnchoredMenu } from './composables/useAnchoredMenu';
 import { openFileContextMenu } from './chat/fileContextMenu';
 import { absoluteFilePath } from './lib/displayPath';

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, inject, nextTick, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Icon, IconButton } from '@moonshot-ai/app-ui';
+import { Icon, IconButton } from '../../ui';
 import { PinScrollKey } from '@moonshot-ai/app-core/contracts';
 import MessageTime from './MessageTime.vue';
 import { useHistoryState } from './historyState';

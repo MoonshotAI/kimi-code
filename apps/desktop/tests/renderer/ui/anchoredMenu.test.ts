@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { placeAnchoredMenu } from '../src/lib/anchoredMenu';
+import { placeAnchoredMenu } from '../../../src/renderer/ui/lib/anchoredMenu';
 
 const viewport = { innerWidth: 1024, innerHeight: 768 };
 const menu = { offsetWidth: 160, offsetHeight: 120 };

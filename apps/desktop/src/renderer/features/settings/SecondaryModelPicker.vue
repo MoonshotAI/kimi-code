@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Checkbox, computeSelectMenuLayout, Icon, Menu, shouldBlockBehindScroll } from '@moonshot-ai/app-ui';
+import { Checkbox, computeSelectMenuLayout, Icon, Menu, shouldBlockBehindScroll } from '../../ui';
 import { providerDisplayName } from '@moonshot-ai/app-core/lib';
 import { modelsStore } from '../../client/stores';
 

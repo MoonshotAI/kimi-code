@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { Button, Icon, IconButton, isImeKeyEvent, Kbd, resetImeComposition, SegmentedControl, Tooltip } from '@moonshot-ai/app-ui';
-import type { IconName } from '@moonshot-ai/app-ui/icons';
+import { Button, Icon, IconButton, isImeKeyEvent, Kbd, resetImeComposition, SegmentedControl, Tooltip } from '../ui';
+import type { IconName } from '../ui/icons/icons';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { ScreenshotEditor } from './editor';

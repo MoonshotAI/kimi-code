@@ -4,8 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppModel } from '@moonshot-ai/app-core/api';
 import type { ModelSelectMenuAction, ModelSelectMenuPayload } from '@moonshot-ai/app-core/model-select-menu';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import { IconResolverKey } from '@moonshot-ai/app-ui';
-import { getIcon, type IconName } from '@moonshot-ai/app-ui/icons';
+import { IconResolverKey } from '../../../src/renderer/ui';
+import { getIcon, type IconName } from '../../../src/renderer/ui/icons/icons';
 import ModelSelectMenu from '../../../src/renderer/features/composer/ModelSelectMenu.vue';
 
 const kimiModels: AppModel[] = [

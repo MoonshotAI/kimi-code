@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { createApp, type App } from 'vue';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { useToastTimer, type ToastTimer } from '../src/components/ui/useToastTimer';
+import { useToastTimer, type ToastTimer } from '../../../src/renderer/ui/components/ui/useToastTimer';
 
 let app: App | null = null;
 

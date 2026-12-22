@@ -2,7 +2,7 @@
 import { useHistoryState } from '../historyState';
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Icon, Tooltip } from '@moonshot-ai/app-ui';
+import { Icon, Tooltip } from '../../../ui';
 import type { DiffViewLine } from '@moonshot-ai/app-core/client/types';
 import { diffStats } from '@moonshot-ai/app-core/client';
 import { buildEditDiffLines, buildWriteContent } from '@moonshot-ai/app-core/client';

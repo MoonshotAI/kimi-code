@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Icon } from '@moonshot-ai/app-ui';
+import { Icon } from '../../ui';
 
 defineProps<{
   title: string;

@@ -60,7 +60,7 @@ vi.mock('../../../src/renderer/client/composables', async () => {
     },
   };
 });
-vi.mock('@moonshot-ai/app-ui', () => ({
+vi.mock('../../../src/renderer/ui', () => ({
   EmptyState: { render: () => null },
   Icon: { render: () => null },
   IconButton: { render: () => null },

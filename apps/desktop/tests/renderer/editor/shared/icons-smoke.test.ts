@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { ICONS } from '@moonshot-ai/app-ui/icons';
+import { ICONS } from '../../../../src/renderer/ui/icons/icons';
 import { iconSvg } from '../../../../src/renderer/editor/shared/icons';
 import { mentionIconSvg, fileMentionIconSvg } from '../../../../src/renderer/editor/features/mention/icons';
 
@@ -48,7 +48,7 @@ describe('icons pipeline smoke', () => {
   });
 
   it('does not force a synthetic stroke onto pill icons in the shared stylesheet', () => {
-    const css = readFileSync(new URL('../../../../packages/app-ui/src/style.css', import.meta.url), 'utf8');
+    const css = readFileSync(new URL('../../../../src/renderer/ui/style.css', import.meta.url), 'utf8');
     const ruleStart = css.indexOf('.mention-pill-icon svg,\n.attachment-pill-icon svg,\n.quote-pill-icon svg {');
     expect(ruleStart).toBeGreaterThanOrEqual(0);
     const rule = css.slice(ruleStart, css.indexOf('\n}', ruleStart));

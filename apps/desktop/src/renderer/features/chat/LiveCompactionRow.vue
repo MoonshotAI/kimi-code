@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n';
-import { Icon, IconButton, Spinner, Tooltip } from '@moonshot-ai/app-ui';
+import { Icon, IconButton, Spinner, Tooltip } from '../../ui';
 import ActivityNotice from './ActivityNotice.vue';
 
 defineProps<{

@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, h, nextTick, ref, type App } from 'vue';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import { IconResolverKey } from '@moonshot-ai/app-ui';
+import { IconResolverKey } from '../../src/renderer/ui';
 import type { AppHost, AppWorkspace, WorkspaceGitBranches } from '@moonshot-ai/app-core/api';
 import { ModelDisplayKey, SubagentEffortKey } from '../../src/renderer/client/contracts';
 import { hostsStore, workspacesStore } from '../../src/renderer/client/stores';

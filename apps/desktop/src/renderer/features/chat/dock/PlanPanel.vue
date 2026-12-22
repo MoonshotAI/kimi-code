@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n';
 import { computed, inject } from 'vue';
-import { Icon, Link } from '@moonshot-ai/app-ui';
+import { Icon, Link } from '../../../ui';
 import { Markdown } from '../../../markdown';
 import { panelApiKey } from '../../../client/panel';
 import { useKimiWebClient } from '../../../client/client';

@@ -12,7 +12,7 @@ import { useI18n } from 'vue-i18n';
 import ChatPane from './ChatPane.vue';
 import Composer from '../composer/Composer.vue';
 import JumpToBottomPill from './JumpToBottomPill.vue';
-import { EmptyState, Icon } from '@moonshot-ai/app-ui';
+import { EmptyState, Icon } from '../../ui';
 import { sideChatDrafts } from '../../client/client';
 import { persistComposerDraftSnapshot } from '../../client/lib';
 import { useEscInterrupt, usePanelScroll } from '../../client/composables';

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createSSRApp } from 'vue';
 import { renderToString } from 'vue/server-renderer';
-import IconButton from '../../../packages/app-ui/src/components/ui/IconButton.vue';
+import IconButton from '../../../src/renderer/ui/components/ui/IconButton.vue';
 
 describe('icon button toggle state', () => {
   it('preserves ordinary button semantics unless a pressed state is supplied', async () => {

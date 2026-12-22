@@ -8,7 +8,7 @@ import { panelApiKey } from '../../../client/panel';
 import { toolLabel } from '../../lib/toolMeta';
 import { parseSwarmResult } from '@moonshot-ai/app-core/lib';
 import { buildSwarmCardRows, type SwarmCardRow } from '@moonshot-ai/app-core/client';
-import { Icon, ScrollArea, Spinner, Tooltip } from '@moonshot-ai/app-ui';
+import { Icon, ScrollArea, Spinner, Tooltip } from '../../../ui';
 import ToolDisclosure from './ToolDisclosure.vue';
 import ToolPanel from './ToolPanel.vue';
 

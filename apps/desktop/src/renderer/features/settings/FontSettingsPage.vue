@@ -31,7 +31,7 @@ import {
   NumberInput,
   RadioCardGroup,
   Spinner,
-} from '@moonshot-ai/app-ui';
+} from '../../ui';
 import FontOptionPreview from './FontOptionPreview.vue';
 import SettingsSubpage from './SettingsSubpage.vue';
 import {

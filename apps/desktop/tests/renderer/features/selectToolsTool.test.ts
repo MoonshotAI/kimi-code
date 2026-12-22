@@ -2,7 +2,7 @@
 import { createApp, h, nextTick, reactive, type App } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import { IconResolverKey } from '@moonshot-ai/app-ui';
+import { IconResolverKey } from '../../../src/renderer/ui';
 import { HistoryStateKey } from '@moonshot-ai/app-core/contracts';
 import type { ToolCall } from '@moonshot-ai/app-core/client/types';
 import SelectToolsTool from '../../../src/renderer/features/chat/tool-calls/SelectToolsTool.vue';

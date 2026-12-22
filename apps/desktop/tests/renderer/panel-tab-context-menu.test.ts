@@ -13,7 +13,7 @@ vi.mock('../../src/renderer/composables/useNativeTerminal', () => ({
     panelTabOf: (id: string) => (id === 'pty-1' ? { id } : undefined),
   }),
 }));
-vi.mock('@moonshot-ai/app-ui', () => {
+vi.mock('../../src/renderer/ui', () => {
   const passthrough = defineComponent({ setup: (_, { slots, attrs }) => () => h('span', attrs, slots.default?.()) });
   return { Icon: passthrough, IconButton: passthrough, Kbd: passthrough, Menu: passthrough, MenuItem: passthrough, Spinner: passthrough, Tooltip: passthrough };
 });

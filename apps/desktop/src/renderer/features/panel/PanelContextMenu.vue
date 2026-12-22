@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref } from 'vue';
-import { menuNavigationIndex, Icon, Menu, MenuItem } from '@moonshot-ai/app-ui';
+import { menuNavigationIndex, Icon, Menu, MenuItem } from '../../ui';
 import { useAnchoredMenu } from '../composables/useAnchoredMenu';
 
 const props = defineProps<{ items: Array<{ id: string; label: string; icon?: string; disabled?: boolean }> }>();

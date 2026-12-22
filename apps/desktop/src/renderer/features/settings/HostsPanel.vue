@@ -6,7 +6,7 @@ import type { AppHost, AppHostConnectFailure, AppHostDefinition, AppSshConfigHos
 import { hostDisplayName, hostDisplayState, providerDisplayName } from '@moonshot-ai/app-core/lib';
 import { useConfirmDialog } from '../../client/composables';
 import { hostDefinition, hostsStore, type HostAccount, type HostProviderCopy, modelsStore } from '../../client/stores';
-import { Banner, Button, Field, Icon, IconButton, Input, isImeKeyEvent, Menu, MenuItem, SegmentedControl, StatusDot, Switch, Tooltip } from '@moonshot-ai/app-ui';
+import { Banner, Button, Field, Icon, IconButton, Input, isImeKeyEvent, Menu, MenuItem, SegmentedControl, StatusDot, Switch, Tooltip } from '../../ui';
 import { useAnchoredMenu } from '../composables/useAnchoredMenu';
 import { useHostFailureText } from '../composables/useHostFailureText';
 import HostTestResult from './HostTestResult.vue';

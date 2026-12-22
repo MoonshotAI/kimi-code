@@ -2,7 +2,7 @@
 import { useI18n } from 'vue-i18n';
 import { availableLocales, setLocale, type LocaleCode } from '../../i18n/instance';
 import { track } from '../../lib/track';
-import { SegmentedControl } from '@moonshot-ai/app-ui';
+import { SegmentedControl } from '../../ui';
 
 const { locale } = useI18n();
 

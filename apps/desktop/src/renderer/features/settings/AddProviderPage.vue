@@ -17,7 +17,7 @@ import {
   type ModelRow,
 } from '@moonshot-ai/app-core/lib';
 import { useKimiWebClient } from '../../client/client';
-import { Badge, Banner, Button, Icon, IconButton, Input, Spinner } from '@moonshot-ai/app-ui';
+import { Badge, Banner, Button, Icon, IconButton, Input, Spinner } from '../../ui';
 import ProviderBrandIcon from './ProviderBrandIcon.vue';
 import ProviderForm from './ProviderForm.vue';
 import ProviderIdField from './ProviderIdField.vue';

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Icon } from '@moonshot-ai/app-ui';
+import { Icon } from '../ui';
 import { openHostSettings } from '../client/composables';
 import { hostsStore } from '../client/stores';
 import { useHostFailureText } from './composables/useHostFailureText';

@@ -4,7 +4,7 @@ import { useI18n } from 'vue-i18n';
 import type { WorkspaceGroup, WorkspaceView } from '@moonshot-ai/app-core/client/types';
 import SessionRow from './SessionRow.vue';
 import { useSessionDrag, usePinnedReturnTarget } from './composables/useSessionDrag';
-import { Icon, IconButton, isImeKeyEvent, Tooltip } from '@moonshot-ai/app-ui';
+import { Icon, IconButton, isImeKeyEvent, Tooltip } from '../ui';
 import { hostsStore } from '../client/stores';
 import { nativePath } from '@moonshot-ai/app-core/lib';
 import WorkspaceIcon from './WorkspaceIcon.vue';

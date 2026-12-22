@@ -24,7 +24,7 @@ import { ConversationToc, type ConversationTocItem } from '../../features';
 import TranscriptSearch from './TranscriptSearch.vue';
 import { KimiCodeWordmark, KimiMascotPeek } from '../../features';
 import { CreateEnvironmentPicker, CreateSourceBranchPicker } from '../../features';
-import { Icon, isImeKeyEvent, Menu, MenuItem, MenuSearch, menuNavigationIndex, Spinner, Tooltip } from '@moonshot-ai/app-ui';
+import { Icon, isImeKeyEvent, Menu, MenuItem, MenuSearch, menuNavigationIndex, Spinner, Tooltip } from '../../ui';
 import {
   closestRegion,
   filterWorkspaces,

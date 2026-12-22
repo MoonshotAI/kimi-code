@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, defineComponent, h, nextTick, type App } from 'vue';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import { IconResolverKey } from '@moonshot-ai/app-ui';
+import { IconResolverKey } from '../../src/renderer/ui';
 import type { AppModel } from '@moonshot-ai/app-core/api';
 import BrowserOverlayMenu from '../../src/renderer/components/browser-overlay/BrowserOverlayMenu.vue';
 import type { BrowserOverlayConfig, BrowserOverlayShown } from '../../src/shared/browser-overlay';

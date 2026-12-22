@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Icon, isImeKeyEvent, Menu, MenuItem } from '@moonshot-ai/app-ui';
+import { Icon, isImeKeyEvent, Menu, MenuItem } from '../ui';
 import {
   EMOJI_ENTRIES,
   EMOJI_GROUPS,

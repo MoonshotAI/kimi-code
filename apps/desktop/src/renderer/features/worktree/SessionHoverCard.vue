@@ -6,7 +6,7 @@ import { basename, summarizeGitStatus } from '@moonshot-ai/app-core/lib';
 import { useWorkspaceViews } from '../../client/composables';
 import { sessionInfoStore, sessionsStore, workspacesStore } from '../../client/stores';
 import { track } from '../../client/contracts';
-import { Badge, Icon, Menu } from '@moonshot-ai/app-ui';
+import { Badge, Icon, Menu } from '../../ui';
 import SessionPullRequestState from './SessionPullRequestState.vue';
 import SessionWorktreeIcon from './SessionWorktreeIcon.vue';
 import { pullRequestIcon, sessionWorktreeDisplay, shortenHomePath } from './sessionDirectoryDisplay';

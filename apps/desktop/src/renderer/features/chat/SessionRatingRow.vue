@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Link, Tooltip } from '@moonshot-ai/app-ui';
+import { Link, Tooltip } from '../../ui';
 import type { AppSessionRatingResponse, AppSessionRatingView } from '@moonshot-ai/app-core/api';
 
 const ENTRANCE_GUARD_MS = 600;

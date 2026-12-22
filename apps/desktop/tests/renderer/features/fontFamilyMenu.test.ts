@@ -2,7 +2,7 @@
 import { createApp, defineComponent, h, nextTick, type App } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import { IconResolverKey } from '@moonshot-ai/app-ui';
+import { IconResolverKey } from '../../../src/renderer/ui';
 import { useFontPrefs, type LocalFontsState } from '@moonshot-ai/app-core/composables';
 
 const local = vi.hoisted(() => ({ state: null as unknown as { value: string }, families: null as unknown as { value: string[] } }));

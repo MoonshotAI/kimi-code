@@ -3,7 +3,7 @@ import { collectStoredBrowserAssetIds } from './browserAnnotationAssets';
 import type { BrowserAnnotationCaptureAction } from '../../shared/browser-annotation';
 import { ANNOTATION_DETAIL_LABELS, type BrowserAnnotationDetails } from '../../shared/browser-annotation-details';
 import { nextTick, ref } from 'vue';
-import { registerExternalMenuSurface } from '@moonshot-ai/app-ui';
+import { registerExternalMenuSurface } from '../ui';
 import { browserTargetName } from '../editor/features/browser-reference';
 import { browserCaptureBindingId, removedBrowserCaptureBindings, parseBrowserCapture, type BrowserCapture, type BrowserReference } from '@moonshot-ai/app-core/browser-reference';
 import { formatShortcutText, isMacosDesktop } from '@moonshot-ai/app-core/lib';

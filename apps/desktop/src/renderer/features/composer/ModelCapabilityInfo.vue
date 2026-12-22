@@ -3,7 +3,7 @@ import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { AppModel } from '@moonshot-ai/app-core/api';
 import { modelCapabilityItems } from '../../client/lib';
-import { Icon } from '@moonshot-ai/app-ui';
+import { Icon } from '../../ui';
 import { modelCapabilityText } from './modelMenuShared';
 import './model-menu-caption.css';
 

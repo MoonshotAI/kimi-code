@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Icon, IconButton } from '@moonshot-ai/app-ui';
+import { Icon, IconButton } from '../../ui';
 import { useCanaryChannel } from '../../client/composables';
 import { useSessionMentions } from '@moonshot-ai/app-core/composables';
 import { shortcutTooltip } from '../../composables/useShortcuts';

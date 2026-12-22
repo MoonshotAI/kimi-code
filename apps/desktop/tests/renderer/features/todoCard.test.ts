@@ -2,7 +2,7 @@
 import { createApp, h, nextTick, ref, type App } from 'vue';
 import { afterEach, expect, it } from 'vitest';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import { IconResolverKey } from '@moonshot-ai/app-ui';
+import { IconResolverKey } from '../../../src/renderer/ui';
 import type { TodoView } from '@moonshot-ai/app-core/client/types';
 import TodoCard from '../../../src/renderer/features/chat/dock/TodoCard.vue';
 

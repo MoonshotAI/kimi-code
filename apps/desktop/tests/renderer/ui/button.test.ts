@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { createApp, defineComponent, h, nextTick, type App } from 'vue';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Button, IconResolverKey, Link } from '@moonshot-ai/app-ui';
+import { Button, IconResolverKey, Link } from '../../../src/renderer/ui';
 
 let app: App | undefined;
 let host: HTMLDivElement | undefined;

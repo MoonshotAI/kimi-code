@@ -2,7 +2,7 @@
 import { createApp, defineComponent, h, type App } from 'vue';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import { IconResolverKey } from '@moonshot-ai/app-ui';
+import { IconResolverKey } from '../../../src/renderer/ui';
 import FontUiPreview from '../../../src/renderer/features/settings/FontUiPreview.vue';
 import {
   FontPreviewBrandKey,

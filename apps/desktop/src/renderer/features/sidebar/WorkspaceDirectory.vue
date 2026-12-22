@@ -6,7 +6,7 @@ import { useSessionViews, useWorkspaceViews } from '../../client/composables';
 import { hostsStore } from '../../client/stores';
 import WorkspaceIcon from '../WorkspaceIcon.vue';
 import { useWorkspaceRename } from './useWorkspaceRename';
-import { Icon, IconButton, isImeKeyEvent } from '@moonshot-ai/app-ui';
+import { Icon, IconButton, isImeKeyEvent } from '../../ui';
 
 const { t } = useI18n();
 

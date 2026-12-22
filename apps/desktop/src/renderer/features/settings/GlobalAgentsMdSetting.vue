@@ -5,7 +5,7 @@ import { useI18n } from 'vue-i18n';
 import { toast, useKimiWebClient } from '../../client/client';
 import { resolveLocalPath } from '@moonshot-ai/app-core/lib';
 import { useConfirmDialog } from '../../client/composables';
-import { Button, Icon, Spinner, Textarea } from '@moonshot-ai/app-ui';
+import { Button, Icon, Spinner, Textarea } from '../../ui';
 import SettingsSubpage from './SettingsSubpage.vue';
 import { useSettingsSubpage } from './useSettingsSubpage';
 

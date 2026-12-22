@@ -35,7 +35,7 @@ import SessionRow from './SessionRow.vue';
 import SidebarSectionHeader from './sidebar/SidebarSectionHeader.vue';
 import { useAnchoredMenu } from './composables/useAnchoredMenu';
 import { useSessionDrag, usePinnedListDrag } from './composables/useSessionDrag';
-import { Icon, IconButton, Menu, MenuItem, Tooltip, useOverlayScrollbar } from '@moonshot-ai/app-ui';
+import { Icon, IconButton, Menu, MenuItem, Tooltip, useOverlayScrollbar } from '../ui';
 
 const { t } = useI18n();
 

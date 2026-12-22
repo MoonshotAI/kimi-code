@@ -50,7 +50,7 @@ import QuotaResetCardsSection from './QuotaResetCardsSection.vue';
 import QuotaResetHistoryPage from './QuotaResetHistoryPage.vue';
 import { useQuotaResetCards } from '../../composables/useQuotaResetCards';
 import { PlanUpgradeCard, SecondaryModelSettings } from '../../features';
-import { Avatar, Badge, Button, Dialog, Icon, IconButton, SegmentedControl, Select, Switch, Tooltip } from '@moonshot-ai/app-ui';
+import { Avatar, Badge, Button, Dialog, Icon, IconButton, SegmentedControl, Select, Switch, Tooltip } from '../../ui';
 import type { BrowserSettingsSection } from '../../../shared/browser-data';
 import {
   visibleSettingsTabs,

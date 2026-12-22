@@ -7,7 +7,7 @@ import { countBoundaries, createDiskResolver, extractImports, findRuntimeCycles,
 
 const CHAT_PANE = 'apps/desktop/src/renderer/features/chat/ChatPane.vue';
 const MARKDOWN = 'apps/desktop/src/renderer/markdown/Markdown.vue';
-const TOAST_TYPES = 'apps/desktop/packages/app-ui/src/components/ui/toastTypes.ts';
+const TOAST_TYPES = 'apps/desktop/src/renderer/ui/components/ui/toastTypes.ts';
 const SESSIONS_STORE = 'apps/desktop/src/renderer/client/stores/sessions.ts';
 const WORKSPACES_STORE = 'apps/desktop/src/renderer/client/stores/workspaces.ts';
 const PINIA_STORE = 'apps/desktop/src/renderer/client/stores/pinia.ts';
@@ -49,7 +49,7 @@ function measure(sources) {
 await test('isCheckedFile scopes the check to Desktop and app-* production sources', () => {
   assert.equal(isCheckedFile(CHAT_PANE), true);
   assert.equal(isCheckedFile('apps/desktop/src/main/browser/browser-view.ts'), true);
-  assert.equal(isCheckedFile('apps/desktop/packages/app-ui/src/components/ui/Icon.vue'), true);
+  assert.equal(isCheckedFile('apps/desktop/src/renderer/ui/components/ui/Icon.vue'), true);
   assert.equal(isCheckedFile('apps/desktop/src/renderer/client/client/deps.ts'), true);
   assert.equal(isCheckedFile('apps/desktop/src/renderer/client/testing/workspaceRig.ts'), false);
   assert.equal(isCheckedFile('apps/desktop/tests/renderer/client/app-dialogs.test.ts'), false);
@@ -171,7 +171,7 @@ await test('self-package imports and intra-package barrel cycles are allowed', (
 
 await test('lower-level packages and main/shared processes cannot import upper-level packages', () => {
   const counts = measure({
-    [MARKDOWN]: '<script setup lang="ts">import { overlayScrollbarThumb } from "../client/composables";\nimport { Icon } from "@moonshot-ai/app-ui";</script>',
+    [MARKDOWN]: '<script setup lang="ts">import { overlayScrollbarThumb } from "../client/composables";\nimport { Icon } from "../ui";</script>',
     'apps/desktop/src/renderer/client/composables/index.ts': 'export const overlayScrollbarThumb = 1;',
     [TOAST_TYPES]: 'import type { AppNoticeDetail } from "@moonshot-ai/app-core/api";\nimport { copyTextToClipboard } from "@moonshot-ai/app-core/lib";',
     [MENU]: 'import { Composer } from "../../renderer/features";',

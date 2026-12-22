@@ -2,7 +2,7 @@
 import { computed, inject, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Markdown } from '../../../markdown';
-import { StatusDot } from '@moonshot-ai/app-ui';
+import { StatusDot } from '../../../ui';
 import { panelApiKey } from '../../../client/panel';
 import { HistoryStateKey } from '@moonshot-ai/app-core/contracts';
 import { LatestNotifyToolCallIdKey } from '../../../client/contracts';

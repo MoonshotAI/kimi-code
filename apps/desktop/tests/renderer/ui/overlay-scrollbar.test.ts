@@ -2,7 +2,7 @@
 import { createApp, ref, type Ref } from 'vue';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
-import { overlayScrollbarThumb, useOverlayScrollbar } from '../src/composables/useOverlayScrollbar';
+import { overlayScrollbarThumb, useOverlayScrollbar } from '../../../src/renderer/ui/composables/useOverlayScrollbar';
 
 describe('overlayScrollbarThumb', () => {
   it('returns null while the content fits (no scrollable overflow)', () => {

@@ -47,14 +47,14 @@ afterEach(() => {
 describe('isImeKeyEvent', () => {
   it('lets plain Escape and Enter through when no IME composition is active', async () => {
     stubDocument();
-    const { isImeKeyEvent } = await import('../src/composables/imeComposition');
+    const { isImeKeyEvent } = await import('../../../src/renderer/ui/composables/imeComposition');
     expect(isImeKeyEvent(escapeKey())).toBe(false);
     expect(isImeKeyEvent(enterKey())).toBe(false);
   });
 
   it('registers document listeners once without requiring callers to install a latch', async () => {
     const doc = stubDocument();
-    const { isImeKeyEvent } = await import('../src/composables/imeComposition');
+    const { isImeKeyEvent } = await import('../../../src/renderer/ui/composables/imeComposition');
     isImeKeyEvent(escapeKey());
     isImeKeyEvent(escapeKey());
     expect(doc.listenerCount('compositionstart')).toBe(1);
@@ -65,7 +65,7 @@ describe('isImeKeyEvent', () => {
 
   it('tracks composition that started before the first key event arrives', async () => {
     const doc = stubDocument();
-    const { isImeKeyEvent } = await import('../src/composables/imeComposition');
+    const { isImeKeyEvent } = await import('../../../src/renderer/ui/composables/imeComposition');
     doc.fire('compositionstart');
     expect(isImeKeyEvent(escapeKey())).toBe(true);
     expect(isImeKeyEvent(enterKey())).toBe(true);
@@ -73,7 +73,7 @@ describe('isImeKeyEvent', () => {
 
   it('installs lazily if the module was loaded before a document existed', async () => {
     vi.stubGlobal('document', undefined);
-    const { isImeKeyEvent } = await import('../src/composables/imeComposition');
+    const { isImeKeyEvent } = await import('../../../src/renderer/ui/composables/imeComposition');
     const doc = stubDocument();
     isImeKeyEvent(escapeKey());
     doc.fire('compositionstart');
@@ -82,7 +82,7 @@ describe('isImeKeyEvent', () => {
 
   it('keeps claiming the candidate-confirming keydown within 100ms after compositionend', async () => {
     const doc = stubDocument();
-    const { isImeKeyEvent } = await import('../src/composables/imeComposition');
+    const { isImeKeyEvent } = await import('../../../src/renderer/ui/composables/imeComposition');
     doc.fire('compositionstart');
     doc.fire('compositionend');
     expect(isImeKeyEvent(enterKey())).toBe(true);
@@ -94,7 +94,7 @@ describe('isImeKeyEvent', () => {
 
   it('self-heals on focusout and focusin when compositionend never arrives', async () => {
     const doc = stubDocument();
-    const { isImeKeyEvent } = await import('../src/composables/imeComposition');
+    const { isImeKeyEvent } = await import('../../../src/renderer/ui/composables/imeComposition');
     doc.fire('compositionstart');
     expect(isImeKeyEvent(escapeKey())).toBe(true);
     doc.fire('focusout');
@@ -107,7 +107,7 @@ describe('isImeKeyEvent', () => {
 
   it('recovers immediately when resetImeComposition is called', async () => {
     const doc = stubDocument();
-    const { isImeKeyEvent, resetImeComposition } = await import('../src/composables/imeComposition');
+    const { isImeKeyEvent, resetImeComposition } = await import('../../../src/renderer/ui/composables/imeComposition');
     doc.fire('compositionstart');
     expect(isImeKeyEvent(escapeKey())).toBe(true);
     resetImeComposition();
@@ -118,7 +118,7 @@ describe('isImeKeyEvent', () => {
 
   it('claims keys on the event flags alone (isComposing / legacy keyCode 229)', async () => {
     stubDocument();
-    const { isImeKeyEvent } = await import('../src/composables/imeComposition');
+    const { isImeKeyEvent } = await import('../../../src/renderer/ui/composables/imeComposition');
     expect(isImeKeyEvent(escapeKey({ isComposing: true }))).toBe(true);
     expect(isImeKeyEvent(enterKey({ keyCode: 229 }))).toBe(true);
   });

@@ -19,7 +19,7 @@ vi.mock('../../../src/renderer/client/composables', async (importOriginal) => ({
 
 import { useConfirmDialog } from '../../../src/renderer/client/composables';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import { IconResolverKey } from '@moonshot-ai/app-ui';
+import { IconResolverKey } from '../../../src/renderer/ui';
 
 import ProviderForm from '../../../src/renderer/features/settings/ProviderForm.vue';
 import ProvidersPanel from '../../../src/renderer/features/settings/ProvidersPanel.vue';

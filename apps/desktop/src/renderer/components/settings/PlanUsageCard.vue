@@ -13,7 +13,7 @@ import {
 } from '@moonshot-ai/app-core/lib';
 import { track } from '../../lib/track';
 import { PlanUpgradeCard } from '../../features';
-import { Button, Spinner, Tooltip } from '@moonshot-ai/app-ui';
+import { Button, Spinner, Tooltip } from '../../ui';
 
 const props = defineProps<{
   onFetchUsage: () => Promise<ManagedQuotaResult>;

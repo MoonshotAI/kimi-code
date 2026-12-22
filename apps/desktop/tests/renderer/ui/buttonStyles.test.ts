@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
-const sfc = readFileSync(new URL('../src/components/ui/Button.vue', import.meta.url), 'utf8');
+const sfc = readFileSync(new URL('../../../src/renderer/ui/components/ui/Button.vue', import.meta.url), 'utf8');
 const style = Array.from(sfc.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g), (m) => m[1]).join('\n');
 
 describe('Button DS style contract', () => {

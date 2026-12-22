@@ -46,7 +46,6 @@
     "@moonshot-ai/agent-core-v2": "workspace:^",
     "@moonshot-ai/app-core": "workspace:*",
     "@moonshot-ai/app-i18n": "workspace:*",
-    "@moonshot-ai/app-ui": "workspace:*",
     "@moonshot-ai/kap-server": "workspace:^",
     "@moonshot-ai/kimi-code-account": "workspace:^",
     "@moonshot-ai/kimi-code-sdk": "workspace:^",

@@ -5,7 +5,7 @@ import type { AppNotice } from '@moonshot-ai/app-core/api';
 import { dismissToastByKey, onToast, type ToastEvent } from '../client/client';
 import { warningsStore, warningKey } from '../client/stores';
 import { dockHeightPx } from '../client/lib';
-import { Toast, type ToastOptions, type ToastPosition, type ToastVariant } from '@moonshot-ai/app-ui';
+import { Toast, type ToastOptions, type ToastPosition, type ToastVariant } from '../ui';
 
 const { t } = useI18n();
 

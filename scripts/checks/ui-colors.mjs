@@ -11,24 +11,23 @@ const ROOT = resolve(import.meta.dirname, '../..');
 const CHECK_FILE = 'scripts/checks/ui-colors.mjs';
 const BASELINE_FILE = 'scripts/checks/baselines/ui-colors.json';
 
-const CHECKED_PREFIXES = [
-  'apps/desktop/src/',
-  'apps/desktop/tests/',
-  'apps/desktop/packages/app-ui/src/',
-  'apps/desktop/src/renderer/editor/',
-  'apps/desktop/src/renderer/client/',
-  'apps/desktop/src/renderer/markdown/',
+const CHECKED_PREFIXES = ['apps/desktop/src/', 'apps/desktop/tests/'];
+const UNCHECKED_PREFIXES = [
+  'apps/desktop/tests/renderer/features/',
+  'apps/desktop/tests/renderer/client/',
+  'apps/desktop/tests/renderer/markdown/',
+  'apps/desktop/tests/renderer/editor/',
+  'apps/desktop/tests/renderer/ui/',
 ];
-const UNCHECKED_PREFIXES = ['apps/desktop/tests/renderer/features/', 'apps/desktop/tests/renderer/client/', 'apps/desktop/tests/renderer/markdown/', 'apps/desktop/tests/renderer/editor/'];
 const CHECKED_FILE = /\.(?:css|vue|tsx?|jsx?|mjs|svg|html)$/;
 const TOKEN_SOURCE_FILES = new Set([
-  'apps/desktop/packages/app-ui/src/style.css',
-  'apps/desktop/packages/app-ui/src/markdown-tokens.css',
+  'apps/desktop/src/renderer/ui/style.css',
+  'apps/desktop/src/renderer/ui/markdown-tokens.css',
 ]);
 
 export const EXEMPT_FILES = new Map([
   ['apps/desktop/src/renderer/components/terminal/TerminalView.vue', 'xterm ANSI 16-color fallbacks mirror the terminal scheme, not UI status tokens'],
-  ['apps/desktop/packages/app-ui/src/lib/terminalTheme.ts', 'terminal ANSI 16-color palette and contrast-adjusted variants'],
+  ['apps/desktop/src/renderer/ui/lib/terminalTheme.ts', 'terminal ANSI 16-color palette and contrast-adjusted variants'],
   ['apps/desktop/src/renderer/features/settings/TerminalFontPreview.vue', 'terminal settings preview renders ANSI swatches'],
   ['apps/desktop/src/renderer/screenshot/ScreenshotOverlay.vue', 'user-picked annotation brush palette'],
   ['apps/desktop/src/renderer/screenshot/editor.ts', 'contrast-adjusted text variants of the user-picked annotation brush palette'],
@@ -37,7 +36,7 @@ export const EXEMPT_FILES = new Map([
   ['apps/desktop/src/renderer/features/KimiMascot.vue', 'Kimi mascot illustration'],
   ['apps/desktop/src/renderer/features/KimiMascotPeek.vue', 'Kimi mascot illustration'],
   ['apps/desktop/src/renderer/features/KimiCodeWordmark.vue', 'Kimi Code wordmark artwork'],
-  ['apps/desktop/packages/app-ui/src/icons/kimi/kimi.svg', 'Kimi brand mark shown on composer link pills in its original colors'],
+  ['apps/desktop/src/renderer/ui/icons/kimi/kimi.svg', 'Kimi brand mark shown on composer link pills in its original colors'],
   ['apps/desktop/src/renderer/features/settings/ProviderBrandIcon.vue', 'third-party provider brand marks'],
   ['apps/desktop/src/renderer/features/extensions/plugins/WebBridgeGuideDialog.vue', 'Chrome and Edge official browser icons and brand gradient artwork'],
   ['apps/desktop/src/renderer/features/settings/FontUiPreview.vue', 'skeuomorphic macOS traffic-light preview'],
@@ -243,7 +242,7 @@ export function formatBannedReport(found) {
     `✗ ui-colors: ${found.length} banned high-saturation ${found.length === 1 ? 'color' : 'colors'} (#FF3849 / #FF9500 / #16C456)`,
     ...found.map((hit) => `  ${hit.file}:${hit.line}  严禁使用 ${hit.hex}（匹配到 ${hit.raw}）→ 建议改用 ${hit.replacement}`),
     '  Why: #FF3849、#FF9500、#16C456 属于团队严禁使用的高饱和色（含 RGB 等价写法与同值透明变体），在亮色界面上过亮且对比度不达标。',
-    '  What to do: 改用 apps/desktop/packages/app-ui/src/style.css 中已有的语义变量（--color-danger / --color-success / --color-warning / --color-orange）。如确有特殊场景必须使用，请和 maintainer 联系。',
+    '  What to do: 改用 apps/desktop/src/renderer/ui/style.css 中已有的语义变量（--color-danger / --color-success / --color-warning / --color-orange）。如确有特殊场景必须使用，请和 maintainer 联系。',
   ];
 }
 
@@ -262,7 +261,7 @@ export function formatRatchetReport(changes) {
     added: (added) => [
       '✗ ui-colors: new hardcoded chromatic colors or private color tokens',
       ...added.map((change) => `  ${change.rule} in ${change.file}: ${change.from} → ${change.to}`),
-      '  Why: 新增颜色应复用 apps/desktop/packages/app-ui/src/style.css 中的语义变量，而不是手写 hex/rgb(a) 或在业务组件里新建私有颜色变量，否则明暗主题与对比度无法统一维护。',
+      '  Why: 新增颜色应复用 apps/desktop/src/renderer/ui/style.css 中的语义变量，而不是手写 hex/rgb(a) 或在业务组件里新建私有颜色变量，否则明暗主题与对比度无法统一维护。',
       '  What to do: 改用现有的 --color-* 语义变量（彩色状态按 fg / -soft / -bd 三件套使用）。终端、截图画笔、品牌插画、第三方图标等功能色可登记到 EXEMPT_FILES 并写明原因。',
     ],
     removed: (removed) => [

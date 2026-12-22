@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { Badge } from '@moonshot-ai/app-ui';
+import { Badge } from '../../ui';
 import { pullRequestStateKey, pullRequestStateLabel } from './sessionDirectoryDisplay';
 
 const props = defineProps<{

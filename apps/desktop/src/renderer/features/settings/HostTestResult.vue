@@ -3,7 +3,7 @@ import { computed, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { AppHostConnectFailure } from '@moonshot-ai/app-core/api';
 import { copyTextToClipboard } from '@moonshot-ai/app-core/lib';
-import { Icon, Spinner, Tooltip } from '@moonshot-ai/app-ui';
+import { Icon, Spinner, Tooltip } from '../../ui';
 
 const UPDATE_COMMAND = 'kimi upgrade';
 const INSTALL_COMMAND = 'curl -fsSL https://code.kimi.com/kimi-code/install.sh | bash';

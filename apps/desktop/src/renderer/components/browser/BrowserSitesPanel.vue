@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, Icon, Input, Select } from '@moonshot-ai/app-ui';
+import { Button, Icon, Input, Select } from '../../ui';
 import { BROWSER_SITE_PERMISSIONS, isBrowserSiteSetting, type BrowserSiteInfo, type BrowserSitePermission } from '../../../shared/browser-sites';
 import { isBrowserSiteAutoplay } from '../../../shared/browser-autoplay';
 import { isBrowserSiteSound } from '../../../shared/browser-sound';

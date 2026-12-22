@@ -16,7 +16,7 @@ import {
   sessionListStore,
   sessionsStore,
 } from '../../client/stores';
-import { Icon } from '@moonshot-ai/app-ui';
+import { Icon } from '../../ui';
 
 const props = withDefaults(
   defineProps<{

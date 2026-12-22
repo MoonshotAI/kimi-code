@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Badge, Icon, IconButton, Link, Spinner } from '@moonshot-ai/app-ui';
+import { Badge, Icon, IconButton, Link, Spinner } from '../../../ui';
 import {
   isKimiCuMacCapability,
   isKimiCuPermissionMissing,

@@ -6,7 +6,7 @@ import { toastWithManage, useIsMobile, useNewSessionEnvironment } from '../../cl
 import { track } from '../../client/contracts';
 import { formatWorktreeSize } from '../../client/lib';
 import { worktreesStore } from '../../client/stores';
-import { Icon, MenuItem, Spinner, menuNavigationIndex } from '@moonshot-ai/app-ui';
+import { Icon, MenuItem, Spinner, menuNavigationIndex } from '../../ui';
 import CreatePicker from './CreatePicker.vue';
 
 const props = defineProps<{

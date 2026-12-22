@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createApp, h, nextTick, ref, type App } from 'vue';
-import { TERMINAL_ANSI_SLOTS, TERMINAL_MINIMUM_CONTRAST_RATIO, TERMINAL_THEME_FALLBACKS } from '@moonshot-ai/app-ui';
+import { TERMINAL_ANSI_SLOTS, TERMINAL_MINIMUM_CONTRAST_RATIO, TERMINAL_THEME_FALLBACKS } from '../../../src/renderer/ui';
 import type { ITerminalOptions, ITheme } from '@xterm/xterm';
 
 const mocks = vi.hoisted(() => ({

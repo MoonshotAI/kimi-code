@@ -3,7 +3,7 @@ import '@xterm/xterm/css/xterm.css';
 import { nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useIsDark } from '@moonshot-ai/app-core/composables';
 import { useTerminalFonts } from '../../client/composables';
-import { readTerminalTheme, TERMINAL_MINIMUM_CONTRAST_RATIO } from '@moonshot-ai/app-ui';
+import { readTerminalTheme, TERMINAL_MINIMUM_CONTRAST_RATIO } from '../../ui';
 import type { Terminal } from '@xterm/xterm';
 import type { FitAddon } from '@xterm/addon-fit';
 import { terminalPreviewScreen } from './terminalPreviewScreen';

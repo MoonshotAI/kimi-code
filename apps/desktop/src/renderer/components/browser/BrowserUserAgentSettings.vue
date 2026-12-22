@@ -13,7 +13,7 @@ import {
   SegmentedControl,
   Textarea,
   menuNavigationIndex,
-} from '@moonshot-ai/app-ui';
+} from '../../ui';
 import { copyTextToClipboard } from '@moonshot-ai/app-core/lib';
 import type { BrowserDataSnapshot, BrowserPreferencesPatch } from '../../../shared/browser-data';
 import {

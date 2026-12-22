@@ -11,7 +11,7 @@ import {
 } from '../../client/composables';
 import { withDesktopLoginSource } from '../../lib/loginSource';
 import { createDesktopAuthWake, createDesktopOAuthAutoOpen, createWebAuthWake, createWebOAuthAutoOpen, isHttpUrl } from '../../client/lib';
-import { ActionCard, AuthStateIcon, Button, Icon, Link, Spinner } from '@moonshot-ai/app-ui';
+import { ActionCard, AuthStateIcon, Button, Icon, Link, Spinner } from '../../ui';
 import BrandLogo from './BrandLogo.vue';
 
 const { t } = useI18n();

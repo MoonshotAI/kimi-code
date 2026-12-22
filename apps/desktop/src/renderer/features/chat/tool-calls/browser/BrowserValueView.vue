@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Kbd } from '@moonshot-ai/app-ui';
+import { Kbd } from '../../../../ui';
 import type { BrowserValue } from '../browserToolView';
 import BrowserUrl from './BrowserUrl.vue';
 

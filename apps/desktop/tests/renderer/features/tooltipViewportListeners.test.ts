@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { createApp, h, nextTick, type App } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { IconButton, Tooltip } from '@moonshot-ai/app-ui';
+import { IconButton, Tooltip } from '../../../src/renderer/ui';
 
 let app: App | null = null;
 let host: HTMLDivElement;

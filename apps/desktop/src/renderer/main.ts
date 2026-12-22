@@ -1,6 +1,6 @@
 import './uiPreferencesBoot';
 import { createApp } from 'vue';
-import { IconResolverKey } from '@moonshot-ai/app-ui';
+import { IconResolverKey } from './ui';
 import { KimiI18nKey, type KimiI18nApi } from '@moonshot-ai/app-i18n';
 import App from './App.vue';
 import BrandLogo from './components/onboarding/BrandLogo.vue';
@@ -18,7 +18,7 @@ import { getNativeBrowserBridge } from './lib/nativeBrowser';
 import { copyBrowserReceipts, deleteBrowserReceipts } from './lib/browserReceipts';
 import { createBrowserId } from '../shared/browser';
 import { clonedBrowserTabPayload } from './lib/browserTabClone';
-import { getIcon, type IconName } from '@moonshot-ai/app-ui/icons';
+import { getIcon, type IconName } from './ui/icons/icons';
 import {
   configureTrace,
   installClientErrorCapture,

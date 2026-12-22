@@ -2,7 +2,7 @@
 import { isApplePlatform } from '@moonshot-ai/app-core/lib';
 import { revealBrowserMenuSelection } from '../../lib/browserMenuNavigation';
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
-import { menuNavigationIndex, Badge, Button, Checkbox, Icon, IconButton, Input, Kbd, Menu, Switch, Textarea, Tooltip } from '@moonshot-ai/app-ui';
+import { menuNavigationIndex, Badge, Button, Checkbox, Icon, IconButton, Input, Kbd, Menu, Switch, Textarea, Tooltip } from '../../ui';
 import {
   BROWSER_OVERLAY_GUTTER,
   type BrowserOverlayConfig,

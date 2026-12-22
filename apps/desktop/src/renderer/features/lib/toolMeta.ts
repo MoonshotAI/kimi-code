@@ -10,7 +10,7 @@ import {
   type ToolChipInput,
 } from '@moonshot-ai/app-core/lib';
 import type { Translator } from '@moonshot-ai/app-core/contracts';
-import { iconSvg, type IconName } from '@moonshot-ai/app-ui/icons';
+import { iconSvg, type IconName } from '../../ui/icons/icons';
 
 export { normalizeToolName };
 export type { ToolArgField, ToolChipInput };

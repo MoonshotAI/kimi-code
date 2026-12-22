@@ -7,7 +7,7 @@ import {
   Input,
   SegmentedControl,
   Spinner,
-} from '@moonshot-ai/app-ui';
+} from '../../ui';
 import { usePlugins } from '../../client/composables';
 import { connectEventsIfNeeded } from '../../client/client';
 import { hostsStore } from '../../client/stores';

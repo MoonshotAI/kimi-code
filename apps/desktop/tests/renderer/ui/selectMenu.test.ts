@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { computeSelectMenuLayout, shouldBlockBehindScroll } from '../src/lib/selectMenu';
+import { computeSelectMenuLayout, shouldBlockBehindScroll } from '../../../src/renderer/ui/lib/selectMenu';
 
 const VIEWPORT = { viewportWidth: 1024, viewportHeight: 768, gap: 4, margin: 8 };
 

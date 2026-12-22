@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Icon, Menu, MenuItem, MenuSearch } from '@moonshot-ai/app-ui';
+import { Icon, Menu, MenuItem, MenuSearch } from '../../ui';
 import { useAnchoredMenu } from '../composables/useAnchoredMenu';
 
 const props = defineProps<{

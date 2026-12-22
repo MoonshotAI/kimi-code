@@ -8,7 +8,7 @@ import {
   findCatalogModel,
   type ModelRow,
 } from '@moonshot-ai/app-core/lib';
-import { Button, Icon, IconButton, Input } from '@moonshot-ai/app-ui';
+import { Button, Icon, IconButton, Input } from '../../ui';
 import ProviderModelAdvancedDialog from './ProviderModelAdvancedDialog.vue';
 
 const CATALOG_FILL_DELAY_MS = 300;

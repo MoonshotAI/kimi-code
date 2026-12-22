@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { Icon } from '@moonshot-ai/app-ui';
+import { Icon } from '../../ui';
 
 const props = withDefaults(defineProps<{
   size?: 'sm' | 'md' | 'lg';

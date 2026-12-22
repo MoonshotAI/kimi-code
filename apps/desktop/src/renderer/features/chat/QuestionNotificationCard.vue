@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Icon } from '@moonshot-ai/app-ui';
+import { Icon } from '../../ui';
 import { notificationStatus } from '@moonshot-ai/app-core/client';
 import type { TaskNotification } from '@moonshot-ai/app-core/client/types';
 import AskAnswerReceipt from './AskAnswerReceipt.vue';

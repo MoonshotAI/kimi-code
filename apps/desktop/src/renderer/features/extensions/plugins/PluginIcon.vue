@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue';
-import { Icon } from '@moonshot-ai/app-ui';
+import { Icon } from '../../../ui';
 
 const props = withDefaults(defineProps<{
   src?: string;

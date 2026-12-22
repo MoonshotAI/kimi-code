@@ -1,5 +1,5 @@
 
-import { anyMenuOpen, isSyntheticPointerMove } from '@moonshot-ai/app-ui';
+import { anyMenuOpen, isSyntheticPointerMove } from '../../ui';
 import { mountTooltipSurface } from './tooltipSurface';
 
 export const CODE_TIP_ATTR = 'data-md-tip';

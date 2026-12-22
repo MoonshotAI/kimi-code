@@ -4,7 +4,7 @@ import { useI18n } from 'vue-i18n';
 import { useWarningsStore } from '../../client/stores';
 import { copyTextToClipboard } from '@moonshot-ai/app-core/lib';
 import { selectEntireTable, tableSelectionText, type TableCopyFormat } from '../../markdown';
-import { Icon, Menu, MenuItem, menuNavigationIndex } from '@moonshot-ai/app-ui';
+import { Icon, Menu, MenuItem, menuNavigationIndex } from '../../ui';
 import { useAnchoredMenu } from '../composables/useAnchoredMenu';
 
 withDefaults(defineProps<{ allowQuote?: boolean }>(), { allowQuote: true });

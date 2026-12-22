@@ -16,7 +16,7 @@ vi.mock('@moonshot-ai/app-core/lib', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@moonshot-ai/app-core/lib')>()),
   get isMacosDesktop() { return hostPlatform.macos; },
 }));
-vi.mock('@moonshot-ai/app-ui', () => ({ registerExternalMenuSurface: () => dialogs.release }));
+vi.mock('../../src/renderer/ui', () => ({ registerExternalMenuSurface: () => dialogs.release }));
 vi.mock('../../src/renderer/lib/browserOverlayDialog', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../src/renderer/lib/browserOverlayDialog')>();
   return {

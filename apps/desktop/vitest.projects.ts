@@ -6,7 +6,7 @@ import { HOST_COMPAT } from './scripts/pr-preview-compat.mjs';
 
 const appRoot = import.meta.dirname;
 const iconsDir = fileURLToPath(
-  new URL('./src/icons/kimi', import.meta.resolve('@moonshot-ai/app-ui/package.json')),
+  new URL('./src/renderer/ui/icons/kimi', import.meta.url),
 );
 
 const desktopPreset = kimiRendererViteConfig({
@@ -34,6 +34,7 @@ const layerProjects = [
   layerProject('desktop-client', 'client', ['tests/renderer/client/globalSetup.ts']),
   layerProject('desktop-markdown', 'markdown'),
   layerProject('desktop-editor', 'editor'),
+  layerProject('desktop-ui', 'ui'),
 ];
 
 export const desktopProjects = [

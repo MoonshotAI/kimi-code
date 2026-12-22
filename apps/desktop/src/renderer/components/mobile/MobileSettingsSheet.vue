@@ -20,7 +20,7 @@ import PlanUsageCard from '../settings/PlanUsageCard.vue';
 import QuotaResetCardsSection from '../settings/QuotaResetCardsSection.vue';
 import QuotaResetHistoryPage from '../settings/QuotaResetHistoryPage.vue';
 import { useQuotaResetCards } from '../../composables/useQuotaResetCards';
-import { Avatar, Button, Icon, Spinner, Switch } from '@moonshot-ai/app-ui';
+import { Avatar, Button, Icon, Spinner, Switch } from '../../ui';
 
 const { t, locale } = useI18n();
 const { isConfirmOpen } = useConfirmDialog();

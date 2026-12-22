@@ -9,7 +9,7 @@ import {
 } from '@moonshot-ai/app-core/lib';
 import { SESSIONS_EXPAND_BATCH } from '../../client/client';
 import { BottomSheet } from '../../features';
-import { Button, Icon, Input, SegmentedControl } from '@moonshot-ai/app-ui';
+import { Button, Icon, Input, SegmentedControl } from '../../ui';
 import MobileSessionRow from './MobileSessionRow.vue';
 import MobileSessionGroup from './MobileSessionGroup.vue';
 

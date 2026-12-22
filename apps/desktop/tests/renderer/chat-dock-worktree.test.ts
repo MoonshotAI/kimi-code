@@ -2,7 +2,7 @@
 import { createApp, h, nextTick, ref, type App } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import { IconResolverKey } from '@moonshot-ai/app-ui';
+import { IconResolverKey } from '../../src/renderer/ui';
 import type { AppSessionWorktree } from '@moonshot-ai/app-core/api';
 
 const worktree = ref<AppSessionWorktree | undefined>(undefined);

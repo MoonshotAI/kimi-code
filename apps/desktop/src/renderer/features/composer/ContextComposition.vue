@@ -86,7 +86,7 @@ export function resolveContextWindowCapacity(
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Tooltip } from '@moonshot-ai/app-ui';
+import { Tooltip } from '../../ui';
 
 const props = withDefaults(defineProps<{
   snapshot: SessionContextSummary | null;

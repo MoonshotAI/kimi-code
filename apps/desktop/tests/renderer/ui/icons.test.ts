@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ICONS, SIZE_PX, getIcon, iconSvg } from '../src/icons/icons';
+import { ICONS, SIZE_PX, getIcon, iconSvg } from '../../../src/renderer/ui/icons/icons';
 
 describe('ICONS registry', () => {
   it('is non-empty', () => {

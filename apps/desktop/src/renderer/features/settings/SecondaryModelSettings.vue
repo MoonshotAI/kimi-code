@@ -10,7 +10,7 @@ import {
   Select,
   Textarea,
   Tooltip,
-} from '@moonshot-ai/app-ui';
+} from '../../ui';
 import type { AppConfig, SecondaryModelConfigPatch } from '@moonshot-ai/app-core/api';
 import {
   arrangeProviderModels,

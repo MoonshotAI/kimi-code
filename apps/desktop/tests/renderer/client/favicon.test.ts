@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { createApp, h, nextTick, ref, type App } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import Favicon from '../../../packages/app-ui/src/components/ui/Favicon.vue';
+import Favicon from '../../../src/renderer/ui/components/ui/Favicon.vue';
 
 type Rgba = readonly [number, number, number, number];
 

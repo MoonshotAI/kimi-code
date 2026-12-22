@@ -3,8 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, defineComponent, h, type App } from 'vue';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 
-import Kbd from '../../packages/app-ui/src/components/ui/Kbd.vue';
-import { IconResolverKey } from '../../packages/app-ui/src/iconResolver';
+import Kbd from '../../src/renderer/ui/components/ui/Kbd.vue';
+import { IconResolverKey } from '../../src/renderer/ui/iconResolver';
 
 let app: App | undefined;
 let appHost: HTMLDivElement | undefined;

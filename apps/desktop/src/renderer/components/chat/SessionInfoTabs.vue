@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Icon } from '@moonshot-ai/app-ui';
+import { Icon } from '../../ui';
 import { panelRegistry } from '../../client/panel';
 import type { PanelTab } from '../../client/composables';
 import type { PanelLauncherType } from '../../client/panel';

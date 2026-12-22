@@ -3,7 +3,7 @@ import { createApp, h, nextTick, reactive, type App, type Component } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createI18n } from 'vue-i18n';
 import { messages } from '@moonshot-ai/app-i18n';
-import { IconResolverKey } from '@moonshot-ai/app-ui';
+import { IconResolverKey } from '../../../src/renderer/ui';
 import { HistoryStateKey } from '@moonshot-ai/app-core/contracts';
 import { resetKimiClientDeps, setKimiClientDeps } from '../../../src/renderer/client/client';
 import { panelApiKey } from '../../../src/renderer/client/panel';

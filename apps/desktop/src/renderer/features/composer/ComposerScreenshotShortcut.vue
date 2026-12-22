@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, Icon, Kbd, Tooltip } from '@moonshot-ai/app-ui';
+import { Button, Icon, Kbd, Tooltip } from '../../ui';
 
 const props = defineProps<{
   keys: string[];

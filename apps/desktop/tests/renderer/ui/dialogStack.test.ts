@@ -5,7 +5,7 @@ import {
   pushDialog,
   removeDialog,
   topDialogId,
-} from '../src/composables/dialogStack';
+} from '../../../src/renderer/ui/composables/dialogStack';
 
 describe('dialogStack', () => {
   it('tracks the topmost dialog in push order', () => {

@@ -6,7 +6,7 @@ import { workspacesStore } from '../stores/workspaces';
 import { useIsMobile } from './useIsMobile';
 import { useWorkspaceViews } from './useWorkspaceViews';
 import { registerWorktreeSettingsOpener } from './useWorktreeManageDialogs';
-import { openDialogCount } from '@moonshot-ai/app-ui';
+import { openDialogCount } from '../../ui';
 import { resolveUpgradeRegion } from '@moonshot-ai/app-core/lib';
 import type { AttachmentEntry } from '../../editor/features/attachment';
 import { hostsStore } from '../stores/hosts';

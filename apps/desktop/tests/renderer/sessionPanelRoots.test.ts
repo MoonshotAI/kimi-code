@@ -61,8 +61,8 @@ vi.mock('../../src/renderer/client/composables', async (importOriginal) => ({
     gateSubmitForTrust: () => true,
   }),
 }));
-vi.mock('@moonshot-ai/app-ui', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@moonshot-ai/app-ui')>()),
+vi.mock('../../src/renderer/ui', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/renderer/ui')>()),
   Icon: { render: () => null },
   IconButton: {
     render(this: { $slots: { default?: () => ReturnType<typeof h>[] } }) {

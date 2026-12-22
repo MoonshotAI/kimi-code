@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Badge } from '@moonshot-ai/app-ui';
+import { Badge } from '../../../ui';
 import { isMembershipCreditPlugin, type PluginViewModel } from '../../../client/composables';
 import PluginActions from './PluginActions.vue';
 import PluginIcon from './PluginIcon.vue';

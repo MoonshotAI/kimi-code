@@ -7,7 +7,7 @@ function sfcStyle(relativePath: string): string {
 }
 
 describe('app-ui focus outline normalization', () => {
-  const styleCss = readFileSync(new URL('../src/style.css', import.meta.url), 'utf8');
+  const styleCss = readFileSync(new URL('../../../src/renderer/ui/style.css', import.meta.url), 'utf8');
 
   it('resets native UA focus outlines at zero specificity for all elements including containers', () => {
     expect(styleCss).toMatch(/:where\(\*\):focus\s*\{\s*outline:\s*none;\s*\}/);
@@ -42,13 +42,13 @@ describe('app-ui focus outline normalization', () => {
   });
 
   it('prevents composite sub-controls and menu options from double-ringing', () => {
-    expect(sfcStyle('../src/components/ui/NumberInput.vue')).toMatch(
+    expect(sfcStyle('../../../src/renderer/ui/components/ui/NumberInput.vue')).toMatch(
       /\.ui-number-input__step:focus,\s*\.ui-number-input__step:focus-visible\s*\{\s*outline:\s*none;\s*\}/,
     );
-    expect(sfcStyle('../src/components/ui/Select.vue')).toMatch(
+    expect(sfcStyle('../../../src/renderer/ui/components/ui/Select.vue')).toMatch(
       /\.ui-select__option:focus,\s*\.ui-select__option:focus-visible\s*\{\s*outline:\s*none;\s*\}/,
     );
-    expect(sfcStyle('../src/components/ui/Checkbox.vue')).toMatch(
+    expect(sfcStyle('../../../src/renderer/ui/components/ui/Checkbox.vue')).toMatch(
       /\.ui-check__input:focus,\s*\.ui-check__input:focus-visible\s*\{\s*outline:\s*none;\s*\}/,
     );
   });

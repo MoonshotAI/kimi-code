@@ -2,7 +2,7 @@
 import { browserApprovalBrowserIds } from '../../lib/browserPageDialogs';
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Favicon, Icon, IconButton, Kbd, Menu, MenuItem, Spinner, Tooltip } from '@moonshot-ai/app-ui';
+import { Favicon, Icon, IconButton, Kbd, Menu, MenuItem, Spinner, Tooltip } from '../../ui';
 import { panelRegistry, type BrowserTabPayload, type PanelLauncherType, type TermTabPayload } from '../../client/panel';
 import { useIsMobile, usePanelTabDrag, type PanelTab } from '../../client/composables';
 import { PanelContextMenu, PanelTabLabel } from '../../features';

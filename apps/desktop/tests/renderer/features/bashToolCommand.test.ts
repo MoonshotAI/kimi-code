@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { createApp, h, nextTick, reactive, type App } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import { IconResolverKey } from '@moonshot-ai/app-ui';
+import { IconResolverKey } from '../../../src/renderer/ui';
 import { HistoryStateKey } from '@moonshot-ai/app-core/contracts';
 import type { ToolCall } from '@moonshot-ai/app-core/client/types';
 import BashTool from '../../../src/renderer/features/chat/tool-calls/BashTool.vue';
@@ -371,7 +371,7 @@ describe('bash tool command', () => {
 
   it('pads the compact head equally above and below and spaces the icon glyphs evenly', () => {
     const here = dirname(fileURLToPath(import.meta.url));
-    const tokens = readFileSync(resolve(here, '../../../packages/app-ui/src/style.css'), 'utf8');
+    const tokens = readFileSync(resolve(here, '../../../src/renderer/ui/style.css'), 'utf8');
     const px = (name: string) => Number(new RegExp(`${name}: (\\d+)px;`).exec(tokens)![1]);
     const css = styles('../../../src/renderer/features/chat/tool-calls/ToolPanel.vue');
     const head = /\.tp\.flush\.compact \.tp-head \{([^}]*)\}/.exec(css)![1];

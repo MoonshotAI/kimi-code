@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { createApp, h, type App } from 'vue';
 import { afterEach, expect, it, vi } from 'vitest';
-import { MenuItem } from '@moonshot-ai/app-ui';
+import { MenuItem } from '../../../src/renderer/ui';
 
 let app: App | undefined;
 let host: HTMLDivElement;

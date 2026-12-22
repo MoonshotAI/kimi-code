@@ -4,7 +4,7 @@ import { useI18n } from 'vue-i18n';
 import { attachmentKindIconSvg } from '../../editor/features/attachment';
 import { fileMentionIconSvg, mentionIconSvg, mentionMatchSpans, type MentionMatchSpan } from '../../editor/features/mention';
 import type { MentionItem } from '../../client/composables';
-import { iconSvg } from '@moonshot-ai/app-ui/icons';
+import { iconSvg } from '../../ui/icons/icons';
 import type { FileItem } from '@moonshot-ai/app-core/client/types';
 import { formatSkillSourceLabel, skillIdentity, skillSourceKind } from '@moonshot-ai/app-core/lib';
 import AuthMedia from '../chat/AuthMedia.vue';

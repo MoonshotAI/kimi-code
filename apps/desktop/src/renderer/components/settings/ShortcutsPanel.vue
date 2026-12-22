@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, Icon, IconButton, Kbd } from '@moonshot-ai/app-ui';
+import { Button, Icon, IconButton, Kbd } from '../../ui';
 import { bindingKeyNames, formatShortcutText, hasDesktopBridge, isApplePlatform } from '@moonshot-ai/app-core/lib';
 import {
   bindingFromEvent,

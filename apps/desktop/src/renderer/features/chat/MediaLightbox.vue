@@ -2,7 +2,7 @@
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import AuthMedia from './AuthMedia.vue';
-import { Icon, IconButton, Menu, MenuItem, Tooltip, openDialogCount } from '@moonshot-ai/app-ui';
+import { Icon, IconButton, Menu, MenuItem, Tooltip, openDialogCount } from '../../ui';
 import { openImagePreview, type ImagePreviewHandle } from '../../client/lib';
 import { getClientApi } from '../../client/client';
 import { OpenWithDefaultAppKey, RevealInFolderKey } from '../../client/contracts';

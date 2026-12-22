@@ -42,7 +42,7 @@ describe('SettingsDialog Lab two-tier layout', () => {
     const setConfig = vi.fn().mockResolvedValue({ providers: {} });
     const getMeta = vi.fn().mockResolvedValue(null);
 
-    const { IconResolverKey } = await import('@moonshot-ai/app-ui');
+    const { IconResolverKey } = await import('../../src/renderer/ui');
     const { KimiI18nKey } = await import('@moonshot-ai/app-i18n');
     const { initClientApi, setKimiClientDeps, startKimiClient } = await import('../../src/renderer/client/client');
     const { useContextInspector, useSidebarTabs } = await import('@moonshot-ai/app-core/composables');
@@ -402,7 +402,7 @@ describe('SettingsDialog Lab two-tier layout', () => {
 
   it('does not add extra hints when toggling Tower in Lab', async () => {
     vi.stubGlobal('kimiDesktop', undefined);
-    const { IconResolverKey } = await import('@moonshot-ai/app-ui');
+    const { IconResolverKey } = await import('../../src/renderer/ui');
     const { KimiI18nKey } = await import('@moonshot-ai/app-i18n');
     const { initClientApi, setKimiClientDeps, startKimiClient } = await import('../../src/renderer/client/client');
     const { clientPinia, configStore } = await import('../../src/renderer/client/stores');
@@ -477,7 +477,7 @@ describe('SettingsDialog Lab two-tier layout', () => {
 
   it('prompts when enabling auto_review without [auto_review].model for non-managed users, and skips the prompt when configured or signed in to managed Kimi Code', async () => {
     vi.stubGlobal('kimiDesktop', undefined);
-    const { IconResolverKey } = await import('@moonshot-ai/app-ui');
+    const { IconResolverKey } = await import('../../src/renderer/ui');
     const { KimiI18nKey } = await import('@moonshot-ai/app-i18n');
     const { initClientApi, setKimiClientDeps, startKimiClient } = await import('../../src/renderer/client/client');
     const { clientPinia, configStore } = await import('../../src/renderer/client/stores');

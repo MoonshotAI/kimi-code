@@ -9,10 +9,10 @@ import {
   TERMINAL_THEME_FALLBACKS,
   TERMINAL_THEME_TOKENS,
   type TerminalTheme,
-} from '../src/lib/terminalTheme';
+} from '../../../src/renderer/ui/lib/terminalTheme';
 
 const OPAQUE_HEX = /^#[\da-f]{6}$/i;
-const styleCss = readFileSync(resolve(import.meta.dirname, '../src/style.css'), 'utf8');
+const styleCss = readFileSync(resolve(import.meta.dirname, '../../../src/renderer/ui/style.css'), 'utf8');
 
 function relativeLuminance(hex: string): number {
   const [r, g, b] = [1, 3, 5]

@@ -7,7 +7,7 @@ import {
   formatQuotaResetTimestamp,
 } from '@moonshot-ai/app-core/lib';
 import { SettingsSubpage } from '../../features';
-import { Button, Spinner, StatusDot } from '@moonshot-ai/app-ui';
+import { Button, Spinner, StatusDot } from '../../ui';
 
 withDefaults(
   defineProps<{

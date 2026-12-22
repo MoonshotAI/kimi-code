@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n';
-import { Kbd } from '@moonshot-ai/app-ui';
+import { Kbd } from '../../ui';
 
 const { t } = useI18n();
 </script>

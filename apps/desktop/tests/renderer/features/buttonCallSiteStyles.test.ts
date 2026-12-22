@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { createApp, defineComponent, h, nextTick, type App } from 'vue';
 import { describe, expect, it } from 'vitest';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import { IconResolverKey } from '@moonshot-ai/app-ui';
+import { IconResolverKey } from '../../../src/renderer/ui';
 import ContextSummaryBody from '../../../src/renderer/features/composer/ContextSummaryBody.vue';
 
 function readSource(relativePath: string): string {

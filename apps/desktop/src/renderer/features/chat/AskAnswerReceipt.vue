@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n';
-import { Icon } from '@moonshot-ai/app-ui';
+import { Icon } from '../../ui';
 import ToolDisclosure from './tool-calls/ToolDisclosure.vue';
 import ToolPanel from './tool-calls/ToolPanel.vue';
 

@@ -2,8 +2,8 @@ import { readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
 
 const component = readFileSync(new URL('./Markdown.vue', import.meta.url), 'utf8');
-const tokens = readFileSync(new URL('../../../packages/app-ui/src/markdown-tokens.css', import.meta.url), 'utf8');
-const sharedStyles = readFileSync(new URL('../../../packages/app-ui/src/style.css', import.meta.url), 'utf8');
+const tokens = readFileSync(new URL('../ui/markdown-tokens.css', import.meta.url), 'utf8');
+const sharedStyles = readFileSync(new URL('../ui/style.css', import.meta.url), 'utf8');
 const composerComponent = readFileSync(new URL('../features/composer/Composer.vue', import.meta.url), 'utf8');
 
 function declarations(selector: string): string {

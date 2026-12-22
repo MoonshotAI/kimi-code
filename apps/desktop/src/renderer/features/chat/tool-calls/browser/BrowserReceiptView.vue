@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Skeleton } from '@moonshot-ai/app-ui';
+import { Skeleton } from '../../../../ui';
 import type { OpenMediaRequest } from '@moonshot-ai/app-core/client/types';
 import { useBrowserReceipt } from '../browserReceipts';
 import type { BrowserMark } from '../browserToolView';

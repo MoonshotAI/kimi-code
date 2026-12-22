@@ -9,7 +9,7 @@ import {
   MenuItem,
   Switch,
   menuNavigationIndex,
-} from '@moonshot-ai/app-ui';
+} from '../../../ui';
 import {
   isMembershipCreditPlugin,
   pluginRowShowsInstall,

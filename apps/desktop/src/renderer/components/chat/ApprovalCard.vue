@@ -6,7 +6,7 @@ import type { ApprovalDecision } from '../../api/types';
 import { useAppearance } from '@moonshot-ai/app-core/composables';
 import { Markdown } from '../../markdown';
 import { panelApiKey } from '../../client/panel';
-import { Badge, Button, Icon, IconButton, isImeKeyEvent, Link, openDialogCount, Spinner, Textarea, Tooltip } from '@moonshot-ai/app-ui';
+import { Badge, Button, Icon, IconButton, isImeKeyEvent, Link, openDialogCount, Spinner, Textarea, Tooltip } from '../../ui';
 import {
   browserApprovalPresentation,
   HighlightedCode,

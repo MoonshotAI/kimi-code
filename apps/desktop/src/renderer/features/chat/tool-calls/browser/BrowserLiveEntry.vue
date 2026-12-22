@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, inject } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, Icon, Tooltip } from '@moonshot-ai/app-ui';
+import { Button, Icon, Tooltip } from '../../../../ui';
 import type { ActivityItem } from '../../../chatTurnRendering';
 import { BrowserLiveViewKey } from '../browserLive';
 import { BrowserToolContextKey } from '../browserToolContext';

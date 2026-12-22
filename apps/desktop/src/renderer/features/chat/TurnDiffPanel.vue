@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, inject, onActivated, onDeactivated, ref, shallowRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, Icon, IconButton, PanelHeader, Spinner } from '@moonshot-ai/app-ui';
+import { Button, Icon, IconButton, PanelHeader, Spinner } from '../../ui';
 import { MAX_TURN_DIFF_CHARS } from '@moonshot-ai/app-core/client';
 import type { DiffViewLine, TurnFileChange } from '@moonshot-ai/app-core/client/types';
 import type { TurnDiffResult } from './turnDiff.worker';

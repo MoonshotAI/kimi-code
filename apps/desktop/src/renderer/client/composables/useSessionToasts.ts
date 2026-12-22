@@ -2,7 +2,7 @@ import { h, type Component } from 'vue';
 import { classifySessionEnvironment, isDesktop } from '@moonshot-ai/app-core/lib';
 import { useSidebarTabs } from '@moonshot-ai/app-core/composables';
 import type { AppSessionWorktree } from '@moonshot-ai/app-core/api';
-import type { ToastOptions } from '@moonshot-ai/app-ui';
+import type { ToastOptions } from '../../ui';
 import { planAdminBatchToast, undoBatchDirectionOf, type AdminBatchToastPlan } from '../client/adminBatchToast';
 import { t } from '../client/deps';
 import { notifySessionDestroyed } from '../client/sessionLifecycle';

@@ -4,7 +4,7 @@ import { useI18n } from 'vue-i18n';
 import type { WorkspaceView } from '@moonshot-ai/app-core/client/types';
 import { openHostSettings } from '../../client/composables';
 import { hostsStore, workspacesStore } from '../../client/stores';
-import { Icon, Menu, MenuItem } from '@moonshot-ai/app-ui';
+import { Icon, Menu, MenuItem } from '../../ui';
 import { useAnchoredMenu } from '../composables/useAnchoredMenu';
 
 const { t } = useI18n();

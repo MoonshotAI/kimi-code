@@ -2,7 +2,7 @@
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { formatStepMs } from '@moonshot-ai/app-core/lib';
-import { Badge, SegmentedControl } from '@moonshot-ai/app-ui';
+import { Badge, SegmentedControl } from '../../ui';
 import { formatTraceTime, type HttpExchange } from '../../client/lib/trace';
 import InspectorJson from './InspectorJson.vue';
 

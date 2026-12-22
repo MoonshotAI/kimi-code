@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
-import { Icon, Spinner } from '@moonshot-ai/app-ui';
+import { Icon, Spinner } from '../../ui';
 import type { WorktreeDeleteListItem } from '../../client/lib';
 import { MANAGE_DELETE_LIST_NATURAL_ROWS } from './manageDeleteList';
 

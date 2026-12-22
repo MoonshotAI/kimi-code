@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Icon, IconButton, Menu, MenuItem } from '@moonshot-ai/app-ui';
+import { Icon, IconButton, Menu, MenuItem } from '../ui';
 import './lib/anchored-menu.css';
 import { useAnchoredMenu } from './composables/useAnchoredMenu';
 import { useFileTreePosition, type FileTreePosition } from './composables/useFileTreePosition';

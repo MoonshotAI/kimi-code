@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { createApp, h, nextTick, ref, type App } from 'vue';
 import { afterEach, describe, expect, it } from 'vitest';
-import { RadioCardGroup } from '@moonshot-ai/app-ui';
+import { RadioCardGroup } from '../../../src/renderer/ui';
 
 let app: App | null = null;
 let host: HTMLDivElement | null = null;

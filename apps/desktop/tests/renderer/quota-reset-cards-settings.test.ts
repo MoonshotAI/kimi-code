@@ -82,7 +82,7 @@ interface MountOptions {
 async function mountAccountSettings(options: MountOptions = {}): Promise<{
   onFetchUsage: ReturnType<typeof vi.fn<() => Promise<ManagedQuotaResult>>>;
 }> {
-  const { IconResolverKey } = await import('@moonshot-ai/app-ui');
+  const { IconResolverKey } = await import('../../src/renderer/ui');
   const { KimiI18nKey } = await import('@moonshot-ai/app-i18n');
   const { default: i18n } = await import('../../src/renderer/i18n/instance');
   const { default: SettingsDialog } = await import(

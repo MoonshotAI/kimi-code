@@ -2,7 +2,7 @@
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useId, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useIsDark } from '@moonshot-ai/app-core/composables';
-import { Button, Checkbox, Icon, IconButton, Input, Menu, Pill, Skeleton, Textarea } from '@moonshot-ai/app-ui';
+import { Button, Checkbox, Icon, IconButton, Input, Menu, Pill, Skeleton, Textarea } from '../../ui';
 import { parseFeedbackContact } from '@moonshot-ai/kap-server/protocol/feedback-contact';
 import { DesktopFeedbackKey, FEEDBACK_DESCRIPTION_LIMIT, type FeedbackForm, type TurnFeedbackTarget } from '../../composables/useDesktopFeedback';
 import { track } from '../../lib/track';

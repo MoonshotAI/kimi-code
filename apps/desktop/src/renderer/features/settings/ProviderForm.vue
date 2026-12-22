@@ -31,7 +31,7 @@ import {
   type ProviderFormState,
   type ProviderPreset,
 } from '@moonshot-ai/app-core/lib';
-import { Badge, Banner, Button, Icon, IconButton, Input, Link, Select, Spinner } from '@moonshot-ai/app-ui';
+import { Badge, Banner, Button, Icon, IconButton, Input, Link, Select, Spinner } from '../../ui';
 import ProviderBrandIcon from './ProviderBrandIcon.vue';
 import ProviderIdField from './ProviderIdField.vue';
 import ProviderModelTable from './ProviderModelTable.vue';

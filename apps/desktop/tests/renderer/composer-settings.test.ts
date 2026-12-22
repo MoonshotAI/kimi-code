@@ -34,7 +34,7 @@ async function flush(): Promise<void> {
 
 async function mountSettings() {
   vi.stubGlobal('kimiDesktop', undefined);
-  const { IconResolverKey } = await import('@moonshot-ai/app-ui');
+  const { IconResolverKey } = await import('../../src/renderer/ui');
   const { KimiI18nKey } = await import('@moonshot-ai/app-i18n');
   const { initClientApi, setKimiClientDeps, startKimiClient } = await import('../../src/renderer/client/client');
   const { clientPinia } = await import('../../src/renderer/client/stores');

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Badge, Icon, Input } from '@moonshot-ai/app-ui';
+import { Badge, Icon, Input } from '../../ui';
 import type { ModelContextSnapshot, ModelContextTool } from '@moonshot-ai/app-core/conversation';
 import { formatTokens } from '@moonshot-ai/app-core/lib';
 import { useHistoryState } from './historyState';

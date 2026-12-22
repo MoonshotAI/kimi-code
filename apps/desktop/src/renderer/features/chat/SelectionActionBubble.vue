@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, Icon, isImeKeyEvent, Kbd, Menu, MenuItem } from '@moonshot-ai/app-ui';
+import { Button, Icon, isImeKeyEvent, Kbd, Menu, MenuItem } from '../../ui';
 import { clampOverlayAxis, constrainOverlayViewport, isContextClick, nextMenuIndex, selectionHitByPointer, type SelectionActionKind, type SelectionActionPayload } from '../../client/lib';
 import { resolveComposerBinding } from '../../client/contracts';
 import { isApplePlatform, isSelectAllKeyEvent } from '@moonshot-ai/app-core/lib';

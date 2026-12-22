@@ -8,7 +8,7 @@ import {
   type ManagedModelCapability,
   type ModelRow,
 } from '@moonshot-ai/app-core/lib';
-import { Banner, Button, Dialog, Field, Icon, IconButton, Input, isImeKeyEvent, Switch } from '@moonshot-ai/app-ui';
+import { Banner, Button, Dialog, Field, Icon, IconButton, Input, isImeKeyEvent, Switch } from '../../ui';
 
 type ModelAdvancedPatch = Pick<
   ModelRow,

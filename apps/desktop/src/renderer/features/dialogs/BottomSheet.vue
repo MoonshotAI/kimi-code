@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Icon, openDialogCount, openSheetCount } from '@moonshot-ai/app-ui';
+import { Icon, openDialogCount, openSheetCount } from '../../ui';
 import { settleDraggedElement, usePointerDragSession } from '../../client/composables';
 
 const FOCUSABLE =

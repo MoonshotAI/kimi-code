@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { StatusDot, Tooltip } from '@moonshot-ai/app-ui';
+import { StatusDot, Tooltip } from '../../../../ui';
 import type { OpenMediaRequest } from '@moonshot-ai/app-core/client/types';
 import { useBrowserReceipt } from '../browserReceipts';
 

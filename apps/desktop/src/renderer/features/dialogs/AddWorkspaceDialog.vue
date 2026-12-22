@@ -11,7 +11,7 @@ import {
   type FsBrowseResult,
 } from '@moonshot-ai/app-core/api';
 import { basename, isWindowsPath, isWorkspacePathInput, parseWorkspacePathInput } from '@moonshot-ai/app-core/lib';
-import { Banner, Button, Checkbox, Dialog, Icon, IconButton, Input, isImeKeyEvent, Spinner, Tooltip } from '@moonshot-ai/app-ui';
+import { Banner, Button, Checkbox, Dialog, Icon, IconButton, Input, isImeKeyEvent, Spinner, Tooltip } from '../../ui';
 import { hostsStore } from '../../client/stores';
 
 const { t } = useI18n();

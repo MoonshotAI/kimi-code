@@ -2,7 +2,7 @@
 import { createApp, h, nextTick, type App, type Component } from 'vue';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import { IconResolverKey } from '@moonshot-ai/app-ui';
+import { IconResolverKey } from '../../../src/renderer/ui';
 import { panelApiKey } from '../../../src/renderer/client/panel';
 import { ModelDisplayKey, SubagentEffortKey } from '../../../src/renderer/client/contracts';
 import type { TaskItem } from '@moonshot-ai/app-core/client/types';

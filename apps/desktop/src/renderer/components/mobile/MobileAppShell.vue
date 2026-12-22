@@ -7,7 +7,7 @@ import { copyTextToClipboard, type MainView } from '@moonshot-ai/app-core/lib';
 import { toast } from '../../client/client';
 import { useIsWideMobile } from '../../client/composables';
 import { AddWorkspaceDialog, BottomSheet } from '../../features';
-import { Avatar, Button, Icon, Input } from '@moonshot-ai/app-ui';
+import { Avatar, Button, Icon, Input } from '../../ui';
 import { useRemoteControl } from '../../composables/useRemoteControl';
 import MobileTabBar, { type MobileTabKey } from './MobileTabBar.vue';
 import MobileSessionListView from './MobileSessionListView.vue';

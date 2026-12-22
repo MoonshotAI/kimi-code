@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Badge, Checkbox, Icon, IconButton, Link, Spinner, Tooltip } from '@moonshot-ai/app-ui';
+import { Badge, Checkbox, Icon, IconButton, Link, Spinner, Tooltip } from '../../ui';
 import { formatWorktreeSize, worktreeFailureText, type WorktreeManageRow } from '../../client/lib';
 import WorktreeOutput from './WorktreeOutput.vue';
 

@@ -3,7 +3,7 @@ import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { WorkspaceView } from '@moonshot-ai/app-core/client/types';
 import type { SessionDisplayStatus } from '@moonshot-ai/app-core/lib';
-import { Badge, Icon, IconButton, Spinner, StatusDot } from '@moonshot-ai/app-ui';
+import { Badge, Icon, IconButton, Spinner, StatusDot } from '../../ui';
 
 const { t } = useI18n();
 

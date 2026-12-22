@@ -9,7 +9,7 @@ import {
   registerMenuSurface,
   trackMenuSurface,
   type MenuSurfaceElement,
-} from '../src/composables/menuStack';
+} from '../../../src/renderer/ui/composables/menuStack';
 
 beforeEach(() => {
   vi.spyOn(console, 'warn').mockImplementation(() => {});

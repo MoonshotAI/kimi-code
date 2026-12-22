@@ -14,7 +14,7 @@ vi.mock('../../../src/renderer/markdown', async () => {
 });
 
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import { IconResolverKey } from '@moonshot-ai/app-ui';
+import { IconResolverKey } from '../../../src/renderer/ui';
 import { resetKimiClientDeps, setKimiClientDeps } from '../../../src/renderer/client/client';
 import { panelApiKey } from '../../../src/renderer/client/panel';
 import type { ToolCall } from '@moonshot-ai/app-core/client/types';

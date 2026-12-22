@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createApp, h, nextTick, ref, type App } from 'vue';
-import { TERMINAL_ANSI_SLOTS, TERMINAL_MINIMUM_CONTRAST_RATIO } from '@moonshot-ai/app-ui';
+import { TERMINAL_ANSI_SLOTS, TERMINAL_MINIMUM_CONTRAST_RATIO } from '../../src/renderer/ui';
 import type { ITerminalOptions, ITheme } from '@xterm/xterm';
 
 const mocks = vi.hoisted(() => ({
@@ -116,7 +116,7 @@ vi.mock('../../src/renderer/composables/useShortcuts', () => ({
 import TerminalView from '../../src/renderer/components/terminal/TerminalView.vue';
 
 const OPAQUE_HEX = /^#[\da-f]{6}$/i;
-const styleCss = readFileSync(resolve(import.meta.dirname, '../../packages/app-ui/src/style.css'), 'utf8');
+const styleCss = readFileSync(resolve(import.meta.dirname, '../../src/renderer/ui/style.css'), 'utf8');
 
 function extractProps(pattern: RegExp): Array<[string, string]> {
   const entries: Array<[string, string]> = [];

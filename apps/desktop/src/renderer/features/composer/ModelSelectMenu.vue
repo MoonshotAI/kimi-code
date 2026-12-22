@@ -5,7 +5,7 @@ import type { AppModel } from '@moonshot-ai/app-core/api';
 import type { ModelSelectMenuOption, ModelSelectMenuPayload } from '@moonshot-ai/app-core/model-select-menu';
 import { commitLevel, effectiveThinkingLevel, effortLabel, modelThinkingAvailability, providerDisplayName, segmentsFor } from '@moonshot-ai/app-core/lib';
 import { searchModelsForMenu } from '../../client/lib';
-import { Icon, isImeKeyEvent, Tooltip } from '@moonshot-ai/app-ui';
+import { Icon, isImeKeyEvent, Tooltip } from '../../ui';
 import ModelCapabilityInfo from './ModelCapabilityInfo.vue';
 import ModelMenuOptionRow from './ModelMenuOptionRow.vue';
 import ModelMenuScrollThumb from './ModelMenuScrollThumb.vue';

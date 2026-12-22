@@ -2,7 +2,7 @@
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { isMacosDesktop } from '@moonshot-ai/app-core/lib';
-import { Icon, IconButton, Menu, MenuItem, Spinner, Tooltip } from '@moonshot-ai/app-ui';
+import { Icon, IconButton, Menu, MenuItem, Spinner, Tooltip } from '../ui';
 import {
   useCanaryChannel,
   useConfirmDialog,

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, Card, Link } from '@moonshot-ai/app-ui';
+import { Button, Card, Link } from '../../../ui';
 import { copyTextToClipboard } from '@moonshot-ai/app-core/lib';
 import type { ToolCall } from '@moonshot-ai/app-core/client/types';
 import { chatMcpOpenBlocked, hasChatMcpDesktopOpener, openChatMcpAuthorization } from '../../../client/composables';

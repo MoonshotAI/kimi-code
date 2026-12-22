@@ -1,6 +1,6 @@
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { nextTick } from 'vue';
-import { openDialogCount, openMenuCount, openSheetCount } from '@moonshot-ai/app-ui';
+import { openDialogCount, openMenuCount, openSheetCount } from '../../ui';
 import {
   ensureLinkTooltip,
   syncLinkTooltipWithAnchor,

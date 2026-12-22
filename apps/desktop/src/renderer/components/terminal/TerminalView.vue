@@ -8,7 +8,7 @@ import { useI18n } from 'vue-i18n';
 import { useIsDark } from '@moonshot-ai/app-core/composables';
 import { copyTextToClipboard } from '@moonshot-ai/app-core/lib';
 import { SelectionActionBubble } from '../../features';
-import { readTerminalTheme } from '@moonshot-ai/app-ui';
+import { readTerminalTheme } from '../../ui';
 import type { SelectionActionPayload } from '../../client/lib';
 import { loadTerminal, terminalFonts } from '../../composables/terminalStartup';
 import { useNativeTerminal } from '../../composables/useNativeTerminal';

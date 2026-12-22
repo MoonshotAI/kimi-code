@@ -4,7 +4,7 @@ import { useI18n } from 'vue-i18n';
 import { track } from '../../client/contracts';
 import { panelApiKey } from '../../client/panel';
 import { useWorkspaceViews } from '../../client/composables';
-import { Icon, IconButton } from '@moonshot-ai/app-ui';
+import { Icon, IconButton } from '../../ui';
 import { useNativeTerminal } from '../../composables/useNativeTerminal';
 import { shortcutTooltip } from '../../composables/useShortcuts';
 

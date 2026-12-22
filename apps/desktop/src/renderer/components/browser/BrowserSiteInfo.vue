@@ -2,7 +2,7 @@
 import { v4 as randomUUID } from 'uuid';
 import { computed, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Icon, IconButton } from '@moonshot-ai/app-ui';
+import { Icon, IconButton } from '../../ui';
 import { useConfirmDialog } from '../../client/composables';
 import { BROWSER_SITE_PERMISSIONS, browserSiteOrigin, isBrowserSitePermission, isBrowserSiteSetting, type BrowserSiteInfo, type BrowserSitePermission } from '../../../shared/browser-sites';
 import { isBrowserSiteAutoplay } from '../../../shared/browser-autoplay';

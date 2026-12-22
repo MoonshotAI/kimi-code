@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, Checkbox, Dialog, Link } from '@moonshot-ai/app-ui';
+import { Button, Checkbox, Dialog, Link } from '../ui';
 import { Markdown } from '../markdown';
 import { useUpdateStatus } from '../client/composables';
 import { configStore } from '../client/stores';

@@ -2,7 +2,7 @@
 import { createApp, defineComponent, h, nextTick, ref, type App } from 'vue';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import { IconResolverKey } from '@moonshot-ai/app-ui';
+import { IconResolverKey } from '../../../src/renderer/ui';
 import WorkspaceTrustDialog from '../../../src/renderer/features/chat/WorkspaceTrustDialog.vue';
 import ConfirmDialog from '../../../src/renderer/features/dialogs/ConfirmDialog.vue';
 

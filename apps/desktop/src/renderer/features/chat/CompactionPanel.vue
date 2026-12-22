@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { EmptyState, ScrollArea } from '@moonshot-ai/app-ui';
+import { EmptyState, ScrollArea } from '../../ui';
 import { Markdown } from '../../markdown';
 import type { FilePreviewRequest } from '@moonshot-ai/app-core/client/types';
 import { createCwdAssumedResolver } from './turnFilePathIndex';

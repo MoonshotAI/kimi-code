@@ -11,7 +11,7 @@ import { OpenInMenu } from '../../features';
 import { track } from '../../client/contracts';
 import { useKimiWebClient } from '../../client/client';
 import { useSessionViews, useWorkspaceViews } from '../../client/composables';
-import { Icon, IconButton, isImeKeyEvent, Kbd, Menu, MenuItem, placeAnchoredMenu, Tooltip } from '@moonshot-ai/app-ui';
+import { Icon, IconButton, isImeKeyEvent, Kbd, Menu, MenuItem, placeAnchoredMenu, Tooltip } from '../../ui';
 import { resolvedBindingKeys } from '../../composables/useShortcuts';
 import ViewToggles from './ViewToggles.vue';
 

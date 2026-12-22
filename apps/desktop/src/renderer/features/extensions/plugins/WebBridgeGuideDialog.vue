@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n';
-import { Button, Dialog, Icon, Link } from '@moonshot-ai/app-ui';
+import { Button, Dialog, Icon, Link } from '../../../ui';
 import { WEBBRIDGE_EXTENSION_LINKS, type WebBridgeBrowser } from './webBridgeExtension';
 
 withDefaults(defineProps<{

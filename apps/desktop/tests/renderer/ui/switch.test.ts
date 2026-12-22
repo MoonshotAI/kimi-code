@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createApp, nextTick, type App } from 'vue';
-import Switch from '../src/components/ui/Switch.vue';
+import Switch from '../../../src/renderer/ui/components/ui/Switch.vue';
 
 let app: App | undefined;
 let host: HTMLDivElement | undefined;
@@ -30,7 +30,7 @@ async function mountSwitch(props: Record<string, unknown>): Promise<{ host: HTML
   return { host, emitted };
 }
 
-const sfc = readFileSync(resolve(__dirname, '../src/components/ui/Switch.vue'), 'utf8');
+const sfc = readFileSync(resolve(__dirname, '../../../src/renderer/ui/components/ui/Switch.vue'), 'utf8');
 const style = Array.from(sfc.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g), (m) => m[1]).join('\n');
 
 describe('Switch', () => {
@@ -82,7 +82,7 @@ describe('Switch', () => {
   });
 
   it('dims off-disabled switches to 40% and uses a 40% KMBlue track with the DS disabled thumb for on-disabled switches', () => {
-    const tokens = readFileSync(resolve(__dirname, '../src/style.css'), 'utf8');
+    const tokens = readFileSync(resolve(__dirname, '../../../src/renderer/ui/style.css'), 'utf8');
     expect(style).toMatch(/\.ui-switch\.is-disabled\s*\{\s*opacity:\s*0\.4;\s*\}/);
     expect(style).toMatch(/\.ui-switch\.is-on\.is-disabled\s*\{[^}]*opacity:\s*1;[^}]*background:\s*color-mix\(in srgb, var\(--color-accent\) 40%, transparent\);/);
     expect(style).toMatch(/\.ui-switch\.is-on\.is-disabled \.ui-switch__thumb\s*\{\s*background:\s*var\(--color-switch-thumb-disabled\);\s*\}/);

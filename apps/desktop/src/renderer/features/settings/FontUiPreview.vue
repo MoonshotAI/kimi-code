@@ -7,7 +7,7 @@ import {
   isMacosDesktop,
   isWindowsDesktop,
 } from '@moonshot-ai/app-core/lib';
-import { Avatar, Badge, Icon, IconButton } from '@moonshot-ai/app-ui';
+import { Avatar, Badge, Icon, IconButton } from '../../ui';
 import KimiCodeWordmark from '../KimiCodeWordmark.vue';
 import KimiMascotPeek from '../KimiMascotPeek.vue';
 import { FontPreviewBrandKey, fontPreviewChrome, type FontPreviewChrome } from './fontPreviewChrome';

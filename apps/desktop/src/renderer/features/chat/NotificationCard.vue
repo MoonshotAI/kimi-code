@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n';
-import { Icon } from '@moonshot-ai/app-ui';
+import { Icon } from '../../ui';
 import type { TaskNotification } from '@moonshot-ai/app-core/client/types';
 import {
   cleanNotificationRest,

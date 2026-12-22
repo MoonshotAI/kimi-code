@@ -6,7 +6,7 @@ import type { ModelSelectMenuOption, ModelSelectMenuPayload } from '@moonshot-ai
 import { commitLevel, effectiveThinkingLevel, effortLabel, modelThinkingAvailability, providerDisplayName, segmentsFor } from '@moonshot-ai/app-core/lib';
 import { modelsStore } from '../../client/stores';
 import { MOBILE_RECENT_MODELS_MENU_LIMIT, modelCapabilityItems, searchModelsForMenu } from '../../client/lib';
-import { Icon, isImeKeyEvent, openDialogCount } from '@moonshot-ai/app-ui';
+import { Icon, isImeKeyEvent, openDialogCount } from '../../ui';
 import BottomSheet from '../dialogs/BottomSheet.vue';
 import ModelMenuOptionRow from './ModelMenuOptionRow.vue';
 import ModelMenuScrollThumb from './ModelMenuScrollThumb.vue';

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Icon, Tooltip } from '@moonshot-ai/app-ui';
+import { Icon, Tooltip } from '../../ui';
 import { cronScheduleText } from '@moonshot-ai/app-core/lib';
 import MessageTime from './MessageTime.vue';
 import type { CronTurnData } from '@moonshot-ai/app-core/client/types';

@@ -8,7 +8,7 @@ import {
   formatQuotaResetCardRowTitle,
   formatQuotaResetTimestamp,
 } from '@moonshot-ai/app-core/lib';
-import { Button, Dialog, Icon, Spinner, Tooltip } from '@moonshot-ai/app-ui';
+import { Button, Dialog, Icon, Spinner, Tooltip } from '../../ui';
 
 const props = withDefaults(
   defineProps<{

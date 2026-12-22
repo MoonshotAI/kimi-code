@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { EmptyState } from '@moonshot-ai/app-ui';
+import { EmptyState } from '../../../ui';
 import { usePlugins, type PluginViewModel } from '../../../client/composables';
 import PluginSectionList from './PluginSectionList.vue';
 

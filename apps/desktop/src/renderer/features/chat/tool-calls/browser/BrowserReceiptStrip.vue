@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, inject } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { ScrollArea } from '@moonshot-ai/app-ui';
+import { ScrollArea } from '../../../../ui';
 import type { OpenMediaRequest } from '@moonshot-ai/app-core/client/types';
 import type { ActivityItem } from '../../../chatTurnRendering';
 import { BrowserReceiptReaderKey } from '../browserReceipts';

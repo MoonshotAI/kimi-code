@@ -11,7 +11,7 @@ import {
 import { useDeviceFs, useWorkspaceViews } from '../../client/composables';
 import { useWarningsStore } from '../../client/stores';
 import { copyTextToClipboard } from '@moonshot-ai/app-core/lib';
-import { Icon, Menu, MenuItem } from '@moonshot-ai/app-ui';
+import { Icon, Menu, MenuItem } from '../../ui';
 import {
   closeFileContextMenu,
   isAbsoluteFilePath,

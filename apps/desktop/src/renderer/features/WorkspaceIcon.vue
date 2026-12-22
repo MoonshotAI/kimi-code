@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Icon, StatusDot, type IconSize } from '@moonshot-ai/app-ui';
+import { Icon, StatusDot, type IconSize } from '../ui';
 import { hostsStore } from '../client/stores';
 
 const props = withDefaults(defineProps<{

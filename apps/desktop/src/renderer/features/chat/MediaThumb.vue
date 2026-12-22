@@ -3,7 +3,7 @@ import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import AuthMedia from './AuthMedia.vue';
 import VideoRailPreview from './VideoRailPreview.vue';
-import { Icon, Spinner, Tooltip } from '@moonshot-ai/app-ui';
+import { Icon, Spinner, Tooltip } from '../../ui';
 
 const props = withDefaults(
   defineProps<{

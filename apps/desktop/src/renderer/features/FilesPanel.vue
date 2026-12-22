@@ -6,7 +6,7 @@ import { isAbsoluteLocalPath, safeGetString, safeSetString } from '@moonshot-ai/
 import { useKimiWebClient } from '../client/client';
 import { useDeviceFs, useFileDiffs, useFilePreview, useWorkspaceFiles, useWorkspaceViews } from '../client/composables';
 import { filesStore, workspacesStore } from '../client/stores';
-import { EmptyState, Icon, IconButton, PanelHeader } from '@moonshot-ai/app-ui';
+import { EmptyState, Icon, IconButton, PanelHeader } from '../ui';
 import FilePreview from './FilePreview.vue';
 import FileTreePositionMenu from './FileTreePositionMenu.vue';
 import FileTreeRootSelect from './FileTreeRootSelect.vue';

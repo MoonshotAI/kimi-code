@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n';
 import type { TodoView } from '@moonshot-ai/app-core/client/types';
-import { Icon, Spinner } from '@moonshot-ai/app-ui';
+import { Icon, Spinner } from '../../../ui';
 
 const props = defineProps<{
   todos: TodoView[];

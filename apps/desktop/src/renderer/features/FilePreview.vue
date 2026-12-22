@@ -10,7 +10,7 @@ import { OpenInServiceKey, OpenWithDefaultAppKey } from '../client/contracts';
 import { useIsMobile, useWorkspaceViews } from '../client/composables';
 import { useWarningsStore } from '../client/stores';
 import { isOfficeDocumentPath } from '@moonshot-ai/app-core/preview';
-import { Button, Icon, IconButton, Menu, MenuItem, PanelHeader, placeAnchoredMenu, SegmentedControl, Spinner } from '@moonshot-ai/app-ui';
+import { Button, Icon, IconButton, Menu, MenuItem, PanelHeader, placeAnchoredMenu, SegmentedControl, Spinner } from '../ui';
 import { stripLeadingSlash } from './lib/displayPath';
 import HighlightedCode from './HighlightedCode.vue';
 import HtmlOpenActions from './HtmlOpenActions.vue';

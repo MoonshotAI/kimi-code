@@ -8,7 +8,7 @@ import { useIsMobile } from '../../client/composables';
 import HighlightedCode from '../HighlightedCode.vue';
 import FileTreeRootSelect from '../FileTreeRootSelect.vue';
 import { openFileContextMenu } from './fileContextMenu';
-import { Button, Icon, IconButton, PanelHeader, ScrollArea, SegmentedControl, Spinner, Tooltip } from '@moonshot-ai/app-ui';
+import { Button, Icon, IconButton, PanelHeader, ScrollArea, SegmentedControl, Spinner, Tooltip } from '../../ui';
 
 const { t } = useI18n();
 

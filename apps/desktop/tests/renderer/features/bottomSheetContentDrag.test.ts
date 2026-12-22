@@ -2,8 +2,8 @@
 import { createApp, h, nextTick, ref, type App } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import { IconResolverKey } from '@moonshot-ai/app-ui';
-import { getIcon, type IconName } from '@moonshot-ai/app-ui/icons';
+import { IconResolverKey } from '../../../src/renderer/ui';
+import { getIcon, type IconName } from '../../../src/renderer/ui/icons/icons';
 import BottomSheet from '../../../src/renderer/features/dialogs/BottomSheet.vue';
 
 let app: App | undefined;

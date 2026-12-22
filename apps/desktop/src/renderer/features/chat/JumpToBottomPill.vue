@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n';
-import { Icon } from '@moonshot-ai/app-ui';
+import { Icon } from '../../ui';
 
 defineProps<{ show: boolean; label?: string; ariaLabel?: string }>();
 const emit = defineEmits<{ click: [] }>();

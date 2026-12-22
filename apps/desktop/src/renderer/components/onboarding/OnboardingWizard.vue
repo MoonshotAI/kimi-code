@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useAppearance, type ColorScheme } from '@moonshot-ai/app-core/composables';
-import { Button, Link } from '@moonshot-ai/app-ui';
+import { Button, Link } from '../../ui';
 import { availableLocales, setLocale, type LocaleCode } from '../../i18n/instance';
 import { type OAuthLoginFlowCallbacks, type OAuthRegion } from '../../client/composables';
 import { track } from '../../lib/track';

@@ -70,7 +70,7 @@ vi.mock('electron', () => ({ app: { get isPackaged() { return mocks.packaged; } 
 vi.mock('../../../src/main/browser/browser-annotations', () => ({ browserAnnotationViewBounds: mocks.browserAnnotationViewBounds }));
 vi.mock('../../../src/main/diagnostics/log', () => ({ log: { error: mocks.logError } }));
 vi.mock('../../../src/main/app/protocol', () => ({ rendererDevBase: mocks.devBase }));
-vi.mock('@moonshot-ai/app-ui', async () => {
+vi.mock('../../../src/renderer/ui', async () => {
   const { ref } = await import('vue');
   return { openDialogCount: ref(0), registerExternalMenuSurface: () => () => {} };
 });

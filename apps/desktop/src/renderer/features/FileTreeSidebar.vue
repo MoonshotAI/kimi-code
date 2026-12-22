@@ -6,7 +6,7 @@ import type { FileItem } from '@moonshot-ai/app-core/client';
 import { fileTypeIcon, pathDirname } from '@moonshot-ai/app-core/lib';
 import { filesStore } from '../client/stores';
 import { useWorkspaceFiles } from '../client/composables';
-import { Button, Icon, IconButton, Input, MenuItem, ScrollArea, Spinner } from '@moonshot-ai/app-ui';
+import { Button, Icon, IconButton, Input, MenuItem, ScrollArea, Spinner } from '../ui';
 import FileTree from './FileTree.vue';
 import { openFileContextMenu } from './chat/fileContextMenu';
 

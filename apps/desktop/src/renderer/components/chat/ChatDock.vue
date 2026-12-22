@@ -20,7 +20,7 @@ import { SubagentGrid } from '../../features';
 import { TodoCard } from '../../features';
 import { WorkPill } from '../../features';
 import { WorkPanelHead } from '../../features';
-import { Icon, IconButton, isImeKeyEvent, StatusDot } from '@moonshot-ai/app-ui';
+import { Icon, IconButton, isImeKeyEvent, StatusDot } from '../../ui';
 import { useApprovalActions, useConfirmDialog, useTaskActions } from '../../client/composables';
 import { tasksStore } from '../../client/stores';
 import { panelApiKey } from '../../client/panel';

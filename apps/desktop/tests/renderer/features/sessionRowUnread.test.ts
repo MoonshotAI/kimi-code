@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Session } from '@moonshot-ai/app-core/client/types';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { clientPinia, sessionViewsStore } from '../../../src/renderer/client/stores';
-import { IconResolverKey } from '@moonshot-ai/app-ui';
+import { IconResolverKey } from '../../../src/renderer/ui';
 import SessionRow from '../../../src/renderer/features/SessionRow.vue';
 
 let app: App | null = null;

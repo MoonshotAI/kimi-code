@@ -8,7 +8,7 @@ vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }));
 vi.mock('../../src/renderer/client/composables', () => ({
   useCanaryChannel: () => ({ isCanaryBuild: mocks.isCanaryBuild }),
 }));
-vi.mock('@moonshot-ai/app-ui', () => ({
+vi.mock('../../src/renderer/ui', () => ({
   Icon: { template: '<span />' },
   IconButton: { template: '<button><slot /></button>' },
 }));

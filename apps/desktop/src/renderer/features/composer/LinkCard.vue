@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, useId } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, Icon, IconButton, Input, Tooltip, isImeKeyEvent } from '@moonshot-ai/app-ui';
+import { Button, Icon, IconButton, Input, Tooltip, isImeKeyEvent } from '../../ui';
 import { parseEditedLink, parseHttpUrl } from '../../editor/features/link';
 import type { LinkCardMount } from '../../editor/transcript';
 

@@ -2,7 +2,7 @@
 import { useHistoryState } from '../historyState';
 import { computed, inject } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Icon, IconButton, Spinner } from '@moonshot-ai/app-ui';
+import { Icon, IconButton, Spinner } from '../../../ui';
 import { panelApiKey } from '../../../client/panel';
 import type { ToolCall } from '@moonshot-ai/app-core/client/types';
 import { ResolveAgentModelKey, ResolveAgentTaskIdKey, ResolveAgentTaskStateKey, ResolveDetachableTaskKey } from '../../../client/contracts';

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, inject } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Icon, IconButton } from '@moonshot-ai/app-ui';
+import { Icon, IconButton } from '../ui';
 import { OpenWithDefaultAppKey } from '../client/contracts';
 import { useWorkspaceViews } from '../client/composables';
 import { useWarningsStore } from '../client/stores';

@@ -5,7 +5,7 @@ import type { AppProvider } from '@moonshot-ai/app-core/api';
 import { MANAGED_KIMI_CODE_PROVIDER_ID } from '@moonshot-ai/app-core/api';
 import { providerDisplayName, providerModelRows, providerRegistryHost } from '@moonshot-ai/app-core/lib';
 import { useKimiWebClient } from '../../client/client';
-import { Badge, Button, Icon, Spinner } from '@moonshot-ai/app-ui';
+import { Badge, Button, Icon, Spinner } from '../../ui';
 import AddProviderPage from './AddProviderPage.vue';
 import ManagedProviderView from './ManagedProviderView.vue';
 import ProviderBrandIcon from './ProviderBrandIcon.vue';

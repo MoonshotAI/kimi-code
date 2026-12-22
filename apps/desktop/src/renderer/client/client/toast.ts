@@ -1,5 +1,5 @@
 import { h, render, type App, type AppContext, type Component, type Plugin } from 'vue';
-import type { ToastOptions, ToastPosition } from '@moonshot-ai/app-ui';
+import type { ToastOptions, ToastPosition } from '../../ui';
 
 export interface ToastEvent {
   type: 'show' | 'dismiss';

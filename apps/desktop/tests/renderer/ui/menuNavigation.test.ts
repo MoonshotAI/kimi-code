@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { menuNavigationIndex } from '../src/composables/menuNavigation';
+import { menuNavigationIndex } from '../../../src/renderer/ui/composables/menuNavigation';
 
 describe('menu navigation', () => {
   it('wraps at both ends and supports tab direction', () => {
