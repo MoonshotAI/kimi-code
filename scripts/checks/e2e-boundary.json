@@ -1,6 +1,18 @@
 {
   "exceptions": [
     {
+      "file": "tests/e2e/surfaces/page-observer.ts",
+      "rule": "backdoor",
+      "pattern": ".exposeBinding(",
+      "reason": "PageObserver watches what each Web page paints while a scenario acts as the user, because a flash, a jump or a blank conversation is over before a driver that asks the page now and then can see it. The script only reads the document after each frame and reports it; it never changes the page, calls the product or answers for it, and no driver action or wait uses what it reports. Its findings can only turn a scenario red."
+    },
+    {
+      "file": "tests/e2e/surfaces/page-observer.ts",
+      "rule": "backdoor",
+      "pattern": ".addInitScript(",
+      "reason": "PageObserver watches what each Web page paints while a scenario acts as the user, because a flash, a jump or a blank conversation is over before a driver that asks the page now and then can see it. The script only reads the document after each frame and reports it; it never changes the page, calls the product or answers for it, and no driver action or wait uses what it reports. Its findings can only turn a scenario red."
+    },
+    {
       "file": "tests/e2e/surfaces/web.ts",
       "rule": "backdoor",
       "pattern": "KIMI_CODE_CORS_ORIGINS",

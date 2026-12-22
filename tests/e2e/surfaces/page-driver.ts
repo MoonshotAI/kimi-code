@@ -7,6 +7,7 @@ import type { BrowserContext, Page } from '@playwright/test';
 import type { DriverEvidence } from '../support/record-data';
 import type { ApprovalExpectation, ApproveOptions, Control, CustomProvider, Diagnostic, FeedbackOptions, Frame, GitChanges, GoalAction, GoalState, KimiAccount, PermissionMode, PlanModeState, ProviderEdit, ReopenState, ReplyFeedback, ReplyRating, SessionBadge, SignInEnding, SubagentConversation, SubagentExpectation, SurfaceDriver, SwarmMemberStatus, SwarmModeState, TaskExpectation, TaskPanelExpectation, TodoItem, ToolExpectation, TurnChanges, WorktreeRecovery } from '../support/verbs';
 import { REPLAY_TYPES, TRACE, type Recording } from '../support/replay';
+import type { PageObserver } from './page-observer';
 import { RendererSurface, WELCOME_DIALOG, type MenuPage } from './renderer';
 
 const TRUST_DIALOG = 'Trust this project';
@@ -59,15 +60,17 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
   private lastPage = 'The page never became ready.';
   private readonly signInAccount: KimiAccount | undefined;
   private readonly localHosts: ReadonlySet<string>;
+  private readonly picture: PageObserver | undefined;
   private unfinishedSetup: (() => Promise<void>) | undefined;
 
-  protected constructor(context: BrowserContext, root: string, name: string, launch: number, account: KimiAccount | undefined, localHosts = LOOPBACK_HOSTS) {
+  protected constructor(context: BrowserContext, root: string, name: string, launch: number, account: KimiAccount | undefined, localHosts = LOOPBACK_HOSTS, picture?: PageObserver) {
     this.context = context;
     this.name = name;
     this.root = root;
     this.launch = launch;
     this.signInAccount = account;
     this.localHosts = localHosts;
+    this.picture = picture;
     this.trace = join(root, `${name}-${launch}-trace.zip`);
     context.on('request', (request) => {
       if (reachesBeyondThisMachine(request.url(), this.localHosts)) this.beyond.push(`${request.method()} ${request.url()}`);
@@ -291,6 +294,7 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
   }
 
   undo(): Promise<void> {
+    if (this.page !== undefined) this.picture?.withdrawing(this.page);
     return this.window().undo();
   }
 
@@ -762,11 +766,12 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
   }
 
   protected pageDiagnostics(): readonly Diagnostic[] {
-    return [{ name: `${this.name}-page`, body: this.lastPage }];
+    return [{ name: `${this.name}-page`, body: this.lastPage }, ...(this.picture === undefined ? [] : [{ name: `${this.name}-frames`, body: this.picture.describe() }])];
   }
 
   protected pageProblems(): readonly string[] {
-    return this.pageErrors.length === 0 ? [] : [`The page reported ${this.pageErrors.length} uncaught error(s):\n${this.pageErrors.join('\n')}`];
+    const errors = this.pageErrors.length === 0 ? [] : [`The page reported ${this.pageErrors.length} uncaught error(s):\n${this.pageErrors.join('\n')}`];
+    return [...errors, ...(this.picture?.problems() ?? [])];
   }
 
   protected describePage(): string {

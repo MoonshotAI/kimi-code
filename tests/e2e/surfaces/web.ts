@@ -11,6 +11,7 @@ import { productEnv } from './environment';
 import { offlineStubs } from './offline';
 import { LAN_HOSTNAME, LOOPBACK_AND_LAN_HOSTS, OFFLINE_NAMES, OFFLINE_NAMES_WITH_LAN_HOST, PageDriver, reasonOf, SERVER_TOKEN_DIALOG } from './page-driver';
 import { SecondTab } from './second-tab';
+import { PageObserver } from './page-observer';
 import { holdSessionSubscribe } from './session-load-lag';
 import { TerminalProcess } from './terminal-process';
 import { dynamicPorts, workerWebPorts, type PortRange } from './web-port';
@@ -104,8 +105,8 @@ class WebDriver extends PageDriver {
   private open = true;
   private size: WindowSize;
 
-  constructor(server: TerminalProcess, context: BrowserContext, private readonly filter: Diagnostics, { size, home, account, port, launch, lastPrompt, workspaceTrust, overLan, typedToken, withoutProject }: WebLaunch) {
-    super(context, home.root, 'web', launch, account, overLan ? LOOPBACK_AND_LAN_HOSTS : undefined);
+  constructor(server: TerminalProcess, context: BrowserContext, private readonly filter: Diagnostics, picture: PageObserver, { size, home, account, port, launch, lastPrompt, workspaceTrust, overLan, typedToken, withoutProject }: WebLaunch) {
+    super(context, home.root, 'web', launch, account, overLan ? LOOPBACK_AND_LAN_HOSTS : undefined, picture);
     this.size = size;
     this.server = server;
     this.home = home;
@@ -453,7 +454,8 @@ export async function startWeb({ home, reopen, workspaceTrust, kimiAccount, vari
       ...(recordMode() === 'on' ? { recordVideo: { dir: join(home.root, `web-${reopen?.launch ?? 1}-video`), size: VIEWPORTS[size] } } : {}),
     });
     holdSessionSubscribe(context, sessionLoadLagMs);
-    driver = new WebDriver(server, context, diagnostics, { size, home, account: kimiAccount, port, launch: reopen?.launch ?? 1, lastPrompt: reopen?.lastPrompt, workspaceTrust, overLan, typedToken: serverToken, withoutProject: withoutProject === true });
+    const picture = await PageObserver.attach(context);
+    driver = new WebDriver(server, context, diagnostics, picture, { size, home, account: kimiAccount, port, launch: reopen?.launch ?? 1, lastPrompt: reopen?.lastPrompt, workspaceTrust, overLan, typedToken: serverToken, withoutProject: withoutProject === true });
     await driver.ready(overLan ? onLanHost(address) : address);
     return driver;
   } catch (error) {
