@@ -258,6 +258,7 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
   }
 
   stop(evidence?: DriverEvidence): Promise<void> {
+    if (this.page !== undefined) this.picture?.withdrawing(this.page);
     return this.window().stop(evidence);
   }
 

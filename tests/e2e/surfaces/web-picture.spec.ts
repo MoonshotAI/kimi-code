@@ -28,6 +28,12 @@ const steady: Record<string, readonly PictureEvent[]> = {
   'another conversation that is still loading': [frame({ rows: asked }), frame({ path: '/sessions/b', waiting: 'Loading…' }), frame({ path: '/sessions/b', rows: asked })],
   'a page the user reloaded': [frame({ rows: followed }), frame({ document: 2 }), frame({ document: 2, rows: followed })],
   'a message the user took back': [frame({ rows: followed }), { withdrawn: true }, frame({ rows: asked, composer: 'next' })],
+  'an unanswered message the user stopped, and the next one': [frame({ rows: [row(1, 'user', 0, 80)], working: 'Requesting…' }), { withdrawn: true }, frame(), frame({ composer: 'next' }), frame({ rows: [row(1, 'user', 0, 80, { text: 'next' })], working: 'Requesting…' })],
+  'a message that could not be sent and is back in the input': [frame({ rows: followed, working: 'Requesting…' }), frame({ rows: asked, composer: 'text 3' })],
+  'the only message, back in the input': [frame({ rows: [row(1, 'user', 0, 80)], working: 'Requesting…' }), frame({ composer: 'text 1' })],
+  'a steer that takes the place of an empty reply': [frame({ rows: [row(1, 'user', 0, 80), row(2, 'assistant', 80, 30), row(3, 'user', 110, 80, { text: 'steer' })], working: 'Working…' }), frame({ rows: [row(1, 'user', 0, 80), row(2, 'user', 80, 80, { text: 'steer' })], working: 'Requesting…' })],
+  'a notice that comes and goes under a user message': [frame({ rows: [row(1, 'user', 0, 200)] }), frame({ rows: [row(1, 'user', 0, 290)] }), frame({ rows: [row(1, 'user', 0, 200)] })],
+  'steps that fold when compaction ends inside a turn': [frame({ rows: asked, waiting: 'Compacting context…' }), frame({ rows: [asked[0]!, row(2, 'assistant', 80, 226)], working: 'Requesting…' }), frame({ rows: asked, working: 'Requesting…' })],
   'a conversation behind a dialog': [frame({ rows: asked }), frame({ rows: asked.map((item) => ({ ...item, content: false })), covered: true })],
   'a frame that changed again before it was read': [frame({ rows: asked }), frame({ size: 2, settled: false }), frame({ rows: asked })],
   'history that moves up for a new message': [frame({ rows: asked }), frame({ rows: [row(1, 'user', -60, 80), row(2, 'assistant', 20, 200), row(3, 'user', 220, 80)], scrollTop: 60, scrollRange: 60 })],
@@ -52,7 +58,7 @@ const broken: Record<string, readonly [rule: string, events: readonly PictureEve
   'history pushed down while the user reads the end': ['jump', [frame({ rows: asked }), frame({ rows: asked.map((item) => ({ ...item, top: item.top + 19, bottom: item.bottom + 19 })) })]],
   'older messages in place of the latest ones': ['jump', [frame({ rows: [row(8, 'assistant', 0, 700)] }), frame({ rows: [row(3, 'user', 0, 80)], size: 8 })]],
   'a finished reply that opens and closes by itself': ['flicker', [frame({ rows: asked }), frame({ rows: [asked[0]!, row(2, 'assistant', 80, 400)], working: 'Working…' }), frame({ rows: asked, working: 'Working…' })]],
-  'a user message that wraps differently and back': ['flicker', [frame({ rows: asked, working: 'Working…' }), frame({ rows: [row(1, 'user', 0, 456), asked[1]!], working: 'Working…' }), frame({ rows: asked, working: 'Working…' })]],
+  'a message lost after the user stopped an earlier one that stayed': ['message-gone', [frame({ rows: asked }), { withdrawn: true }, frame({ rows: followed }), frame({ rows: asked })]],
 };
 
 for (const [name, [rule, events]] of Object.entries(broken)) {

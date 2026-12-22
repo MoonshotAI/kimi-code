@@ -20,6 +20,7 @@ const AT_BOTTOM = 2;
 const SAME = 1;
 const JUMP = 4;
 const FRAMES_BEFORE = 6;
+const FRAMES_AFTER = 4;
 
 interface Conversation {
   readonly document: number;
@@ -44,6 +45,10 @@ function sameArea(before: PageSample, after: PageSample): boolean {
   return before.width === after.width && before.height === after.height && before.composerTop === after.composerTop;
 }
 
+function sameText(left: string, right: string): boolean {
+  return left !== '' && right !== '' && (left.startsWith(right) || right.startsWith(left));
+}
+
 function jumped(before: PageSample, after: PageSample): string | undefined {
   if (!sameArea(before, after) || after.size < before.size || after.queued.length !== before.queued.length) return undefined;
   const kept = after.rows.flatMap((row) => {
@@ -63,19 +68,21 @@ function jumped(before: PageSample, after: PageSample): string | undefined {
 
 function flickered(state: Conversation, sample: PageSample): string | undefined {
   let found: string | undefined;
+  const finished = sample.working === '' && sample.waiting === '';
   for (const row of sample.rows) {
+    if (row.kind === 'user') continue;
     const height = heightOf(row);
     const rest = state.resting.get(row.key);
     if (rest !== undefined) {
       if (Math.abs(height - rest.height) > SAME) {
         if (rest.left === undefined || Math.abs(height - rest.height) > Math.abs(rest.left - rest.height)) rest.left = height;
-        if (sample.working !== '' || row.kind === 'user') continue;
+        if (!finished) continue;
       } else if (rest.left !== undefined) {
         found ??= `finished message ${row.position} went from ${rest.height} px to ${rest.left} px high and back`;
         rest.left = undefined;
       }
     }
-    if (rest?.height !== height && (sample.working === '' || row.kind === 'user')) state.resting.set(row.key, { height, left: undefined });
+    if (rest?.height !== height && finished) state.resting.set(row.key, { height, left: undefined });
   }
   return found;
 }
@@ -98,6 +105,7 @@ export function describeFrame(sample: PageSample): string {
 export function pictureProblems(events: readonly PictureEvent[]): readonly PictureProblem[] {
   const problems: PictureProblem[] = [];
   const recent: string[] = [];
+  const open: { readonly frames: string[]; left: number }[] = [];
   let withdrawals = 0;
   let state: Conversation | undefined;
   for (const event of events) {
@@ -108,18 +116,34 @@ export function pictureProblems(events: readonly PictureEvent[]): readonly Pictu
     const sample = event;
     recent.push(describeFrame(sample));
     if (recent.length > FRAMES_BEFORE + 1) recent.shift();
+    for (const problem of open) {
+      if (problem.left > 0) problem.frames.push(`then ${recent.at(-1)!}`);
+      problem.left -= 1;
+    }
     if (state === undefined || state.document !== sample.document || state.path !== sample.path) state = begin(sample);
     if (withdrawals > 0 && state.user !== undefined && sample.size < state.user.position) {
       withdrawals -= 1;
       state = begin(sample);
     }
+    const waited = state.user;
+    if (waited !== undefined && sample.settled && !sample.covered && sample.size < waited.position) {
+      const moved = sample.rows.find((row) => row.kind === 'user' && row.text === waited.text);
+      if (moved !== undefined) state.user = moved;
+      else if (sameText(sample.composer ?? '', waited.text) || sample.queued.some((text) => sameText(text, waited.text))) state = begin(sample);
+    }
     const current: Conversation = state;
     const report = (rule: PictureRule, detail: string | undefined): void => {
-      if (detail !== undefined) problems.push({ rule, at: sample.at, path: sample.path, detail, frames: [...recent] });
+      if (detail === undefined) return;
+      const frames = [...recent];
+      problems.push({ rule, at: sample.at, path: sample.path, detail, frames });
+      open.push({ frames, left: FRAMES_AFTER });
     };
 
     const user = sample.rows.findLast((row) => row.kind === 'user' && row.content);
-    if (user !== undefined && user.position >= (current.user?.position ?? 0)) current.user = user;
+    if (user !== undefined && user.position >= (current.user?.position ?? 0)) {
+      if (user.position !== current.user?.position) withdrawals = 0;
+      current.user = user;
+    }
     if (sample.restless && !current.restless) report('restless', 'the page kept changing its layout again after every frame, for dozens of frames in a row');
     current.restless = sample.restless;
     if (!sample.settled || sample.covered) continue;
