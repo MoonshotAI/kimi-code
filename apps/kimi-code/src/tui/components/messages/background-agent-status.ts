@@ -1,4 +1,5 @@
-import { Text, truncateToWidth, type Component } from '@moonshot-ai/pi-tui';
+import { Text, truncateToWidth } from '@moonshot-ai/pi-tui';
+import type { Element } from '@moonshot-ai/pi-tui/dom';
 
 import { MESSAGE_INDENT } from '#/tui/constant/rendering';
 import { FAILURE_MARK, STATUS_BULLET } from '#/tui/constant/symbols';
@@ -6,42 +7,57 @@ import { currentTheme } from '#/tui/theme';
 import type { ColorPalette } from '#/tui/theme/colors';
 import type { BackgroundAgentStatusData, BackgroundAgentStatusPhase } from '#/tui/types';
 
-export class BackgroundAgentStatusComponent implements Component {
-  constructor(private readonly data: BackgroundAgentStatusData) {}
+import { ElementMessageComponent, hangingRow, markerBlock, textBlocks } from './message-elements';
+
+export class BackgroundAgentStatusComponent extends ElementMessageComponent {
+  constructor(private readonly data: BackgroundAgentStatusData) {
+    super({ paddingTop: 1 });
+  }
 
   get phase(): BackgroundAgentStatusPhase {
     return this.data.phase;
   }
 
-  invalidate(): void {}
+  protected buildElements(): Element[] {
+    return [hangingRow(markerBlock(this.coloredMarker()), ...textBlocks(this.coloredText()))];
+  }
 
   render(width: number): string[] {
     const safeWidth = Math.max(0, width);
     if (safeWidth <= 0) return [''];
 
-    const tone: keyof ColorPalette =
-      this.data.phase === 'started'
-        ? 'primary'
-        : this.data.phase === 'completed'
-          ? 'success'
-          : 'error';
-
-    const bullet =
-      this.data.phase === 'failed' || this.data.phase === 'killed'
-        ? currentTheme.fg(tone, FAILURE_MARK)
-        : currentTheme.fg(tone, STATUS_BULLET);
-    const text =
-      currentTheme.fg(tone, this.data.headline) +
-      (this.data.detail !== undefined && this.data.detail.length > 0
-        ? currentTheme.fg('textDim', ` (${this.data.detail})`)
-        : '');
-
-    const textComponent = new Text(text, 0, 0);
+    const bullet = this.coloredMarker();
+    const textComponent = new Text(this.coloredText(), 0, 0);
     const contentWidth = Math.max(1, safeWidth - MESSAGE_INDENT.length);
     const contentLines = textComponent.render(contentWidth);
     return [
       '',
       ...contentLines.map((line, index) => (index === 0 ? bullet : MESSAGE_INDENT) + line),
     ].map((line) => truncateToWidth(line, safeWidth, '…'));
+  }
+
+  private tone(): keyof ColorPalette {
+    switch (this.data.phase) {
+      case 'started':
+        return 'primary';
+      case 'completed':
+        return 'success';
+      case 'failed':
+      case 'killed':
+        return 'error';
+    }
+  }
+
+  private coloredMarker(): string {
+    const failed = this.data.phase === 'failed' || this.data.phase === 'killed';
+    return currentTheme.fg(this.tone(), failed ? FAILURE_MARK : STATUS_BULLET);
+  }
+
+  private coloredText(): string {
+    const { headline, detail } = this.data;
+    return (
+      currentTheme.fg(this.tone(), headline) +
+      (detail !== undefined && detail.length > 0 ? currentTheme.fg('textDim', ` (${detail})`) : '')
+    );
   }
 }
