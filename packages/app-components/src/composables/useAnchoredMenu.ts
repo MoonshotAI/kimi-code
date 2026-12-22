@@ -7,10 +7,20 @@ interface AnchoredMenuEl {
 const GAP = 4;
 const VIEWPORT_MARGIN = 8;
 
-export function useAnchoredMenu(menuRef: Ref<AnchoredMenuEl | null | undefined>, additionalMenuRef?: Ref<AnchoredMenuEl | null | undefined>) {
+interface PlaceOptions {
+  flipAboveGap?: number;
+  alignRightTo?: number;
+}
+
+export function useAnchoredMenu(
+  menuRef: Ref<AnchoredMenuEl | null | undefined>,
+  additionalMenuRef?: Ref<AnchoredMenuEl | null | undefined>,
+  options?: { followSize?: boolean },
+) {
   const open = ref(false);
   const menuStyle = ref<Record<string, string>>({});
   let trigger: HTMLElement | null = null;
+  let sizeObserver: ResizeObserver | null = null;
 
   function removeListeners(): void {
     document.removeEventListener('mousedown', onDocMouseDown);
@@ -26,10 +36,16 @@ export function useAnchoredMenu(menuRef: Ref<AnchoredMenuEl | null | undefined>,
     window.addEventListener('blur', close);
   }
 
+  function stopFollowingSize(): void {
+    sizeObserver?.disconnect();
+    sizeObserver = null;
+  }
+
   function close(): void {
     if (!open.value) return;
     open.value = false;
     trigger = null;
+    stopFollowingSize();
     removeListeners();
   }
 
@@ -45,23 +61,30 @@ export function useAnchoredMenu(menuRef: Ref<AnchoredMenuEl | null | undefined>,
     if (e.key === 'Escape') close();
   }
 
-  async function place(
-    x: number,
-    y: number,
-    opts?: { flipAboveGap?: number; alignRightTo?: number },
-  ): Promise<void> {
+  async function place(x: number, y: number, opts?: PlaceOptions): Promise<void> {
     if (!open.value) {
       open.value = true;
       addListeners();
     }
     await nextTick();
+    position(x, y, opts);
+    if (options?.followSize !== true || typeof ResizeObserver === 'undefined') return;
+    stopFollowingSize();
+    const menu = menuRef.value?.el;
+    if (!open.value || !menu) return;
+    sizeObserver = new ResizeObserver(() => position(x, y, opts));
+    sizeObserver.observe(menu);
+  }
+
+  function position(x: number, y: number, opts?: PlaceOptions): void {
     const menu = menuRef.value?.el;
     const menuH = menu?.offsetHeight ?? 0;
     const menuW = menu?.offsetWidth ?? 0;
     let top = y;
     let flipped = false;
     if (top + menuH > window.innerHeight - VIEWPORT_MARGIN) {
-      top = Math.max(VIEWPORT_MARGIN, y - menuH - (opts?.flipAboveGap ?? 0));
+      const above = y - menuH - (opts?.flipAboveGap ?? 0);
+      top = Math.max(VIEWPORT_MARGIN, options?.followSize === true && above < VIEWPORT_MARGIN ? window.innerHeight - VIEWPORT_MARGIN - menuH : above);
       flipped = true;
     }
     let left = opts?.alignRightTo !== undefined ? opts.alignRightTo - menuW : x;
@@ -116,7 +139,10 @@ export function useAnchoredMenu(menuRef: Ref<AnchoredMenuEl | null | undefined>,
     await place(x, y);
   }
 
-  onScopeDispose(removeListeners);
+  onScopeDispose(() => {
+    removeListeners();
+    stopFollowingSize();
+  });
 
   return { open, menuStyle, show, showAnchored, toggle, toggleAnchored, openAt, close, place };
 }
