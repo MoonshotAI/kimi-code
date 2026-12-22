@@ -20,6 +20,7 @@ import {
 	type BoxStyle,
 	bordersOf,
 	createDocumentRoot,
+	dispatchEvent,
 	type Element,
 	EMPTY_RECT,
 	hasDisplacedChildren,
@@ -34,16 +35,21 @@ import {
 	scrollMetricsSymbol,
 	topLayerHooksOf,
 } from "./element.ts";
+import { TuiEvent } from "./events.ts";
 import type { FrameLayer, ImagePlacement } from "./image-placement.ts";
 import { canvasHooksOf, childScreenRect, contentFrame, screenRect, withStandaloneLayout } from "./layout.ts";
-import { cellLine, paintScrollbars } from "./scrollbar.ts";
+import { cellLine, isScrollableElement, paintScrollbars } from "./scrollbar.ts";
 import { inDocumentFrame, TextSweep, textSweepSymbol, withTemporaryText } from "./text.ts";
+import { TextArea, TextControl } from "./text-control.ts";
 
 export interface DocumentHost {
 	requestRender(): void;
 	readonly colorMode?: TerminalColorMode;
+	readonly showHardwareCursor?: () => boolean;
 	onDomFocusChange?(activeElement: Element | null): void;
 	captureLegacyFocus?(): (() => void) | undefined;
+	copyToClipboard?(text: string): void;
+	readonly copyOnSelect?: () => boolean;
 }
 
 export interface CursorPosition {
@@ -195,9 +201,14 @@ export function topLayerRects(document: TuiDocument, rowOffset = 0): TopLayerRec
 	return rects;
 }
 
-/** Releases what the frame laid out and no longer needs; see TextSweep. */
+/** Releases what the frame laid out and no longer needs, see TextSweep, and sends the scroll events of its layout. */
 export function endDocumentFrame(document: TuiDocument): void {
 	document[textSweepSymbol].endFrame();
+	const { extras } = document.root[layoutSymbol];
+	const scrolled = extras?.scrolledInLayout;
+	if (!scrolled) return;
+	extras.scrolledInLayout = undefined;
+	for (const element of scrolled) dispatchEvent(element, new TuiEvent("scroll"), false);
 }
 
 /**
@@ -311,7 +322,16 @@ function paintElement(element: Element, rect: Rect, clip: Rect, bound: Rect, fra
 			if (cells.cursorColumn !== null) context.setHardwareCursor(cells.cursorColumn, y);
 		}
 	} else if (shows) {
+		const { style } = element[layoutSymbol];
+		const { buffer } = frame;
+		const { opacity = 1 } = style;
+		const covered = opacity < 1 ? coveredCells(buffer, clip) : undefined;
+		if (element instanceof TextControl) paintBorder(style, rect, clip, buffer);
 		canvasHooksOf(element)?.paint(paintContext(rect, clip, frame));
+		if (element instanceof TextArea && isScrollableElement(element)) {
+			paintScrollbars(element, rect, clip, buffer, element[scrollMetricsSymbol].dragged);
+		}
+		if (covered) fadeOver(buffer, covered, Math.max(0, opacity));
 	}
 }
 

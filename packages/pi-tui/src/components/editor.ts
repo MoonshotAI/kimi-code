@@ -383,7 +383,7 @@ export class Editor implements Component, Focusable {
 	private historyFilter: ((entry: string) => boolean) | null = null;
 
 	// Kill ring for Emacs-style kill/yank operations
-	private killRing = new KillRing();
+	private killRing = new KillRing<string>((first, second) => first + second);
 	private lastAction: "kill" | "yank" | "type-word" | null = null;
 
 	// Character jump mode

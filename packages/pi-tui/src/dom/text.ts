@@ -109,7 +109,7 @@ export const TEXT_ATTRIBUTES: readonly (readonly [keyof TextAttributes, number])
 ];
 
 const TAB = 0x09;
-const TAB_WIDTH = 3;
+export const TAB_WIDTH = 3;
 
 function resolveStyle(
 	outer: RunStyle,

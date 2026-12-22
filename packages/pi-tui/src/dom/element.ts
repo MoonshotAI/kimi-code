@@ -265,6 +265,25 @@ export const NO_DIRTY_CHILD = 0x3fffffff;
 
 export const NO_CHILDREN: readonly Element[] = Object.freeze([]);
 
+export const collapseSelectionSymbol = Symbol("pi-tui.dom.collapseSelection");
+
+/** Something with a selection of its own: a text control, or the text of the page outside them. */
+export interface SelectionHolder {
+	/** Leaves nothing selected, and in a text control the caret where the selection ended. */
+	[collapseSelectionSymbol](): void;
+}
+
+/**
+ * Makes `holder` the one with the selection of the document whose root is `root`. A document has one selection, as a
+ * page in a browser does, so what held it before loses its own.
+ */
+export function takeSelection(root: Element, holder: SelectionHolder): void {
+	const extras = ensureExtras(root[layoutSymbol]);
+	const previous = extras.selectionHolder;
+	extras.selectionHolder = holder;
+	if (previous !== holder) previous?.[collapseSelectionSymbol]();
+}
+
 export class LayoutExtras {
 	/** Replaces the flex item style with a legacy stack entry, which components may change while they render. */
 	sizing: StackSizing | undefined = undefined;
@@ -305,11 +324,15 @@ export class LayoutExtras {
 	savedFocus: SavedFocus | undefined = undefined;
 	/** On a document root: the element that currently holds keyboard focus. */
 	activeElement: Element | null = null;
+	/** On a document root: what selected something last, whether or not it still has a selection. */
+	selectionHolder: SelectionHolder | null = null;
 	/**
 	 * On a document root: what the views scroll to once they are laid out again, in the order it was asked for: an
 	 * element, or null for what has the focus by then.
 	 */
 	scrollRequests: Map<Element | null, ScrollAlignment> | undefined = undefined;
+	/** On a document root: the elements that scrolled while they were laid out, to be told once the frame ends. */
+	scrolledInLayout: Set<Element> | undefined = undefined;
 }
 
 const HIDDEN = 1;
@@ -795,6 +818,12 @@ export function dispatchEvent(target: Element, event: TuiEvent<unknown, unknown>
 	return dispatch(target, event, bubbles, (element) => element[layoutSymbol].extras?.listeners);
 }
 
+/** Sends the element's scroll event when the frame ends, since a listener may not change the document during a layout. */
+export function reportScrollAfterFrame(element: Element): void {
+	const { extras } = rootOf(element)[layoutSymbol];
+	if (extras?.host) (extras.scrolledInLayout ??= new Set()).add(element);
+}
+
 /**
  * Marks the element and its ancestors to be laid out again, and returns the host of their document, if any. Whatever
  * changes how an element is measured or placed calls it, or later layouts keep what they measured and placed before
@@ -853,6 +882,8 @@ const REPAINT_ONLY_STYLES: ReadonlySet<PropertyKey> = new Set([
 	"borderRightColor",
 	"borderBottomColor",
 	"borderLeftColor",
+	"placeholderColor",
+	"ghostTextColor",
 	"userSelect",
 	"textOverflow",
 ]);
