@@ -14,6 +14,7 @@
 | `edited-paste-replaces-the-original-text` | 粘贴长文本，打开文本块修改首尾后发送。重开后只保留修改后的完整内容 | #6424 | 契约。造景：在隔离的 CI 机器上通过剪切和粘贴键输入测试文本 |
 | `selected-reply-reaches-the-model-with-the-follow-up` | 选中回答中的一段加入输入框，模型只收到选中部分和追问。重开后历史只有一份 | #6424 | 契约。造景：对照未选中段落，核对模型输入中引用和正文顺序 |
 | `chinese-prompt-and-reply` | 中文提示原样发出，中文回复完整显示、只出现一次 | #5423，迁自 P0 journey | 契约。造景：回复分两段流式输出，内容随意 |
+| `markdown-reply-is-rendered` | 回复里的标题、粗体、列表、表格和代码块显示成排好版的样子，不露出 Markdown 原文 | #6154 功能地图缺口 | 契约：正文都看得到，标记符号不出现。终端保留代码围栏是现状，不检查。造景：具体文字随意。ACP 排除：智能体按原文发送，由编辑器渲染 |
 | `multi-line-prompt-reaches-the-model-as-typed` | 多行提示（含空行、行首空格）原样发给模型，重启后下一次请求里也原样只出现一次 | #5981，迁自旧 Desktop journey `composer-writing` | 契约。造景：提示的具体行和回复内容随意；四个面各用自己的换行方式输入（见 `tests/e2e/AGENTS.md` 提示词一行），展开编辑框、Mod+Enter 这类输入框操作不在契约里 |
 | `continues-after-restart` | 重启后对话回到界面上，下一次请求带着之前的用户消息、回复和工具结果 | #5373 | 契约 |
 | `tools-work-after-two-restarts` | 连续重启两次后，编辑和命令照常审批、照常执行 | #5423，迁自 P0 journey | 契约 |

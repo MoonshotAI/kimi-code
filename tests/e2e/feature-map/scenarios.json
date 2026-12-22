@@ -94,6 +94,7 @@
     {"file": "conversation/edited-paste-replaces-the-original-text.spec.ts", "features": ["20", "38", "K032", "K046"]},
     {"file": "conversation/selected-reply-reaches-the-model-with-the-follow-up.spec.ts", "features": ["25", "38", "K032", "K046"]},
     {"file": "conversation/chinese-prompt-and-reply.spec.ts", "features": ["19", "A12", "A13", "K107", "K152", "T61", "A28", "K001"]},
+    {"file": "conversation/markdown-reply-is-rendered.spec.ts", "features": ["42", "T61"]},
     {"file": "conversation/compact-after-an-mcp-server-added-a-tool.spec.ts", "features": ["40", "124", "A20", "A32", "K121", "T25", "T66"]},
     {"file": "conversation/older-session-keeps-the-summary-and-new-file-result-after-restart.spec.ts", "features": ["38", "122", "A02", "A30", "G15", "K032", "K046", "L01", "T16", "T64"]},
     {"file": "conversation/compact-builds-the-next-turn-from-the-summary.spec.ts", "features": ["38", "40", "A02", "A20", "C12", "K032", "K046", "K121", "T25"]},
