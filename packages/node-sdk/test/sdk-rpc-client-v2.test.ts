@@ -3190,7 +3190,14 @@ key = "${titleOAuthRef.key}"
             expect(delegation?.description.includes('NotifyUser')).toBe(enabled && panel);
           }
           const prompt = agent.accessor.get(IAgentLoopService).getSystemPrompt();
-          expect(prompt.includes('When `NotifyUser` is available')).toBe(enabled && panel);
+          expect(prompt).not.toContain('NotifyUser');
+          expect(
+            agent.accessor
+              .get(IAgentToolActivationService)
+              .activeToolDescriptions()
+              .find((tool) => tool.name === 'NotifyUser')
+              ?.description.includes('Use it proactively') ?? false,
+          ).toBe(enabled && panel);
           if (offered) {
             await expect(
               prepareNativeTool(agent.accessor.get(INotifyUserTool), {
@@ -3245,12 +3252,9 @@ key = "${titleOAuthRef.key}"
               .activeToolDescriptions()
               .some((tool) => tool.name === 'NotifyUser'),
           ).toBe(enabled && panel);
-          expect(
-            child.accessor
-              .get(IAgentLoopService)
-              .getSystemPrompt()
-              .includes('When `NotifyUser` is available'),
-          ).toBe(enabled && panel);
+          expect(child.accessor.get(IAgentLoopService).getSystemPrompt()).not.toContain(
+            'NotifyUser',
+          );
           await client.reloadSession({ sessionId: 'ses_notify' });
           current = getLiveSessionById(client.engineAccessor, 'ses_notify')!;
           currentMain = current.accessor.get(IAgentLifecycleService).handleOf('main')!;
@@ -3273,16 +3277,10 @@ key = "${titleOAuthRef.key}"
             .activeToolDescriptions()
             .some((tool) => tool.name === 'NotifyUser'),
         ).toBe(!enabled && panel);
-        expect(
-          fresh.accessor
-            .get(IAgentLoopService)
-            .getSystemPrompt()
-            .includes('When `NotifyUser` is available'),
-        ).toBe(!enabled && panel);
+        expect(fresh.accessor.get(IAgentLoopService).getSystemPrompt()).not.toContain(
+          'NotifyUser',
+        );
         if (enabled || !panel) {
-          expect(fresh.accessor.get(IAgentLoopService).getSystemPrompt()).not.toContain(
-            'NotifyUser',
-          );
           expect(
             JSON.stringify(fresh.accessor.get(IAgentToolActivationService).activeToolDescriptions()),
           ).not.toContain('NotifyUser');
@@ -3297,9 +3295,12 @@ key = "${titleOAuthRef.key}"
           .accessor.get(IAgentLifecycleService)
           .handleOf('main')!;
         expect(migrated.accessor.get(IAgentLoopService).getSystemPrompt()).toBe(originalPrompt);
-        expect(migrated.accessor.get(IAgentToolActivationService).activeToolDescriptions()).toEqual(
-          originalTools,
-        );
+        expect(
+          migrated.accessor
+            .get(IAgentToolActivationService)
+            .activeToolDescriptions()
+            .map((tool) => tool.name),
+        ).toEqual(originalTools.map((tool) => tool.name).filter((name) => name !== 'NotifyUser'));
       } finally {
         await client.close();
       }
@@ -5860,7 +5861,7 @@ describe('SDKRpcClientV2 engine telemetry', () => {
     tempDirs.push(workDir);
     await writeFile(
       join(homeDir, 'config.toml'),
-      '[experimental]\nprompt_prediction = true\nwait_for = true\n',
+      '[experimental]\nprompt_prediction = true\nauto_review = true\n',
       'utf-8',
     );
     const records: TelemetryRecord[] = [];
@@ -5888,7 +5889,7 @@ describe('SDKRpcClientV2 engine telemetry', () => {
       for (const record of started) {
         const flags = String(record.properties?.['experimental_flags'] ?? '').split(',');
         expect(flags).toContain('prompt_prediction');
-        expect(flags).toContain('wait_for');
+        expect(flags).toContain('auto_review');
         expect(flags).not.toContain('notify_user');
       }
       const forked = await harness.forkSession({ id: session.id });

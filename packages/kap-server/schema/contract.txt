@@ -457,6 +457,47 @@ GET /api/v1/oauth/login response 200.msg: string
 GET /api/v1/oauth/login response 200.request_id: string
 GET /api/v1/oauth/login response 200: object closed
 GET /api/v1/oauth/login: operation
+GET /api/v1/oauth/quota-reset-cards param query:language: string minLength=1 optional
+GET /api/v1/oauth/quota-reset-cards param query:page_size: integer minimum=0 maximum=100 optional
+GET /api/v1/oauth/quota-reset-cards param query:page_token: string minLength=1 optional
+GET /api/v1/oauth/quota-reset-cards param query:provider: string minLength=1 optional
+GET /api/v1/oauth/quota-reset-cards response 200: oneOf
+GET /api/v1/oauth/quota-reset-cards response 200<code=0>.code: enum 0
+GET /api/v1/oauth/quota-reset-cards response 200<code=0>.data: oneOf
+GET /api/v1/oauth/quota-reset-cards response 200<code=0>.data<#0>.available_cards: array
+GET /api/v1/oauth/quota-reset-cards response 200<code=0>.data<#0>.available_cards[]: shape 22b16319
+GET /api/v1/oauth/quota-reset-cards response 200<code=0>.data<#0>.history_cards: array
+GET /api/v1/oauth/quota-reset-cards response 200<code=0>.data<#0>.history_cards[]: shape 22b16319
+GET /api/v1/oauth/quota-reset-cards response 200<code=0>.data<#0>.kind: enum "ok"
+GET /api/v1/oauth/quota-reset-cards response 200<code=0>.data<#0>.next_page_token: string minLength=1 optional
+GET /api/v1/oauth/quota-reset-cards response 200<code=0>.data<#0>: object closed
+GET /api/v1/oauth/quota-reset-cards response 200<code=0>.data<#1>: shape 47a78a33
+GET /api/v1/oauth/quota-reset-cards response 200<code=0>.details: any optional
+GET /api/v1/oauth/quota-reset-cards response 200<code=0>.msg: string
+GET /api/v1/oauth/quota-reset-cards response 200<code=0>.request_id: string
+GET /api/v1/oauth/quota-reset-cards response 200<code=0>: object closed
+GET /api/v1/oauth/quota-reset-cards response 200<code=40001>: shape a642160a
+GET /api/v1/oauth/quota-reset-cards/{card_id}/eligibility param path:card_id: string minLength=1
+GET /api/v1/oauth/quota-reset-cards/{card_id}/eligibility param query:language: string minLength=1 optional
+GET /api/v1/oauth/quota-reset-cards/{card_id}/eligibility param query:provider: string minLength=1 optional
+GET /api/v1/oauth/quota-reset-cards/{card_id}/eligibility response 200: oneOf
+GET /api/v1/oauth/quota-reset-cards/{card_id}/eligibility response 200<code=0>.code: enum 0
+GET /api/v1/oauth/quota-reset-cards/{card_id}/eligibility response 200<code=0>.data: oneOf
+GET /api/v1/oauth/quota-reset-cards/{card_id}/eligibility response 200<code=0>.data<#0>.is_legacy_plan: boolean
+GET /api/v1/oauth/quota-reset-cards/{card_id}/eligibility response 200<code=0>.data<#0>.kind: enum "ok"
+GET /api/v1/oauth/quota-reset-cards/{card_id}/eligibility response 200<code=0>.data<#0>.reason: enum "card_expired"|"card_used"|"no_quota_used"|"none"|"not_paid_member"|"processing"|"unspecified"
+GET /api/v1/oauth/quota-reset-cards/{card_id}/eligibility response 200<code=0>.data<#0>.reset_code_5h: boolean
+GET /api/v1/oauth/quota-reset-cards/{card_id}/eligibility response 200<code=0>.data<#0>.reset_code_7d: boolean
+GET /api/v1/oauth/quota-reset-cards/{card_id}/eligibility response 200<code=0>.data<#0>.usable: boolean
+GET /api/v1/oauth/quota-reset-cards/{card_id}/eligibility response 200<code=0>.data<#0>: object closed
+GET /api/v1/oauth/quota-reset-cards/{card_id}/eligibility response 200<code=0>.data<#1>: shape 47a78a33
+GET /api/v1/oauth/quota-reset-cards/{card_id}/eligibility response 200<code=0>.details: any optional
+GET /api/v1/oauth/quota-reset-cards/{card_id}/eligibility response 200<code=0>.msg: string
+GET /api/v1/oauth/quota-reset-cards/{card_id}/eligibility response 200<code=0>.request_id: string
+GET /api/v1/oauth/quota-reset-cards/{card_id}/eligibility response 200<code=0>: object closed
+GET /api/v1/oauth/quota-reset-cards/{card_id}/eligibility response 200<code=40001>: shape a642160a
+GET /api/v1/oauth/quota-reset-cards/{card_id}/eligibility: operation
+GET /api/v1/oauth/quota-reset-cards: operation
 GET /api/v1/oauth/region response 200.code: enum 0
 GET /api/v1/oauth/region response 200.data.region: enum "global"|"mainland-cn"
 GET /api/v1/oauth/region response 200.data: object closed
@@ -565,11 +606,7 @@ GET /api/v1/oauth/workspaces response 200.data<#0>.workspaces[]<#1>.status: stri
 GET /api/v1/oauth/workspaces response 200.data<#0>.workspaces[]<#1>.switchable: boolean
 GET /api/v1/oauth/workspaces response 200.data<#0>.workspaces[]<#1>: object closed
 GET /api/v1/oauth/workspaces response 200.data<#0>: object closed
-GET /api/v1/oauth/workspaces response 200.data<#1>.error_code: string optional
-GET /api/v1/oauth/workspaces response 200.data<#1>.kind: enum "error"
-GET /api/v1/oauth/workspaces response 200.data<#1>.message: string
-GET /api/v1/oauth/workspaces response 200.data<#1>.status: integer minimum=-9007199254740991 maximum=9007199254740991 optional
-GET /api/v1/oauth/workspaces response 200.data<#1>: object closed
+GET /api/v1/oauth/workspaces response 200.data<#1>: shape 47a78a33
 GET /api/v1/oauth/workspaces response 200.details: any optional
 GET /api/v1/oauth/workspaces response 200.msg: string
 GET /api/v1/oauth/workspaces response 200.request_id: string
@@ -595,7 +632,7 @@ GET /api/v1/plugins response 200.data.plugins[].origin: enum "custom"|"marketpla
 GET /api/v1/plugins response 200.data.plugins[].original_source: string optional
 GET /api/v1/plugins response 200.data.plugins[].short_description: string optional
 GET /api/v1/plugins response 200.data.plugins[].skill_count: number
-GET /api/v1/plugins response 200.data.plugins[].source: enum "github"|"local-path"|"zip-url"
+GET /api/v1/plugins response 200.data.plugins[].source: enum "git"|"github"|"local-path"|"zip-url"
 GET /api/v1/plugins response 200.data.plugins[].state: enum "error"|"ok"
 GET /api/v1/plugins response 200.data.plugins[].version: string optional
 GET /api/v1/plugins response 200.data.plugins[]: object closed
@@ -705,7 +742,7 @@ GET /api/v1/plugins/{tail} response 200<code=0>.data.skills[].description: strin
 GET /api/v1/plugins/{tail} response 200<code=0>.data.skills[].display_name: string optional
 GET /api/v1/plugins/{tail} response 200<code=0>.data.skills[].name: string
 GET /api/v1/plugins/{tail} response 200<code=0>.data.skills[]: object closed
-GET /api/v1/plugins/{tail} response 200<code=0>.data.source: enum "github"|"local-path"|"zip-url"
+GET /api/v1/plugins/{tail} response 200<code=0>.data.source: enum "git"|"github"|"local-path"|"zip-url"
 GET /api/v1/plugins/{tail} response 200<code=0>.data.state: enum "error"|"ok"
 GET /api/v1/plugins/{tail} response 200<code=0>.data.updated_at: string optional
 GET /api/v1/plugins/{tail} response 200<code=0>.data.version: string optional
@@ -2573,6 +2610,24 @@ POST /api/v1/oauth/logout response 200<code=0>.request_id: string
 POST /api/v1/oauth/logout response 200<code=0>: object closed
 POST /api/v1/oauth/logout response 200<code=50001>: shape c8fef53e
 POST /api/v1/oauth/logout: operation
+POST /api/v1/oauth/quota-reset-cards/{card_id}/use param path:card_id: string minLength=1
+POST /api/v1/oauth/quota-reset-cards/{card_id}/use request.language: string minLength=1 optional
+POST /api/v1/oauth/quota-reset-cards/{card_id}/use request.provider: string minLength=1 optional
+POST /api/v1/oauth/quota-reset-cards/{card_id}/use request: object
+POST /api/v1/oauth/quota-reset-cards/{card_id}/use response 200: oneOf
+POST /api/v1/oauth/quota-reset-cards/{card_id}/use response 200<code=0>.code: enum 0
+POST /api/v1/oauth/quota-reset-cards/{card_id}/use response 200<code=0>.data: oneOf
+POST /api/v1/oauth/quota-reset-cards/{card_id}/use response 200<code=0>.data<#0>.card: shape 22b16319
+POST /api/v1/oauth/quota-reset-cards/{card_id}/use response 200<code=0>.data<#0>.kind: enum "ok"
+POST /api/v1/oauth/quota-reset-cards/{card_id}/use response 200<code=0>.data<#0>.quota_refreshed: boolean
+POST /api/v1/oauth/quota-reset-cards/{card_id}/use response 200<code=0>.data<#0>: object closed
+POST /api/v1/oauth/quota-reset-cards/{card_id}/use response 200<code=0>.data<#1>: shape 47a78a33
+POST /api/v1/oauth/quota-reset-cards/{card_id}/use response 200<code=0>.details: any optional
+POST /api/v1/oauth/quota-reset-cards/{card_id}/use response 200<code=0>.msg: string
+POST /api/v1/oauth/quota-reset-cards/{card_id}/use response 200<code=0>.request_id: string
+POST /api/v1/oauth/quota-reset-cards/{card_id}/use response 200<code=0>: object closed
+POST /api/v1/oauth/quota-reset-cards/{card_id}/use response 200<code=40001>: shape a642160a
+POST /api/v1/oauth/quota-reset-cards/{card_id}/use: operation
 POST /api/v1/oauth/workspaces/switch request.provider: string minLength=1 optional
 POST /api/v1/oauth/workspaces/switch request.target: oneOf
 POST /api/v1/oauth/workspaces/switch request.target<#0>.kind: enum "personal"
@@ -2594,11 +2649,7 @@ POST /api/v1/oauth/workspaces/switch response 200<code=0>.data<#0>.target<#1>.ki
 POST /api/v1/oauth/workspaces/switch response 200<code=0>.data<#0>.target<#1>: object closed
 POST /api/v1/oauth/workspaces/switch response 200<code=0>.data<#0>.warning: string optional
 POST /api/v1/oauth/workspaces/switch response 200<code=0>.data<#0>: object closed
-POST /api/v1/oauth/workspaces/switch response 200<code=0>.data<#1>.error_code: string optional
-POST /api/v1/oauth/workspaces/switch response 200<code=0>.data<#1>.kind: enum "error"
-POST /api/v1/oauth/workspaces/switch response 200<code=0>.data<#1>.message: string
-POST /api/v1/oauth/workspaces/switch response 200<code=0>.data<#1>.status: integer minimum=-9007199254740991 maximum=9007199254740991 optional
-POST /api/v1/oauth/workspaces/switch response 200<code=0>.data<#1>: object closed
+POST /api/v1/oauth/workspaces/switch response 200<code=0>.data<#1>: shape 47a78a33
 POST /api/v1/oauth/workspaces/switch response 200<code=0>.details: any optional
 POST /api/v1/oauth/workspaces/switch response 200<code=0>.msg: string
 POST /api/v1/oauth/workspaces/switch response 200<code=0>.request_id: string
@@ -2632,7 +2683,7 @@ POST /api/v1/plugins response 200<code=0>.data.origin: enum "custom"|"marketplac
 POST /api/v1/plugins response 200<code=0>.data.original_source: string optional
 POST /api/v1/plugins response 200<code=0>.data.short_description: string optional
 POST /api/v1/plugins response 200<code=0>.data.skill_count: number
-POST /api/v1/plugins response 200<code=0>.data.source: enum "github"|"local-path"|"zip-url"
+POST /api/v1/plugins response 200<code=0>.data.source: enum "git"|"github"|"local-path"|"zip-url"
 POST /api/v1/plugins response 200<code=0>.data.state: enum "error"|"ok"
 POST /api/v1/plugins response 200<code=0>.data.version: string optional
 POST /api/v1/plugins response 200<code=0>.data: object closed
@@ -5636,6 +5687,11 @@ shape 21e582bb.models[]: string minLength=1
 shape 21e582bb.registry: shape c5ac1e84 optional
 shape 21e582bb.status: enum "connected"|"error"|"unconfigured"
 shape 21e582bb.type: string minLength=1
+shape 22b16319.card_name: string minLength=1
+shape 22b16319.expired_at: string minLength=1
+shape 22b16319.id: string minLength=1
+shape 22b16319.status: enum "available"|"expired"|"used"
+shape 22b16319.used_at: string minLength=1 optional
 shape 23333c2a.name: string minLength=1 optional
 shape 23333c2a.source: oneOf
 shape 23333c2a.source<#0>: shape 54fae70b
@@ -5736,6 +5792,10 @@ shape 4569305c.data: object closed
 shape 4569305c.details: any optional
 shape 4569305c.msg: string
 shape 4569305c.request_id: string
+shape 47a78a33.error_code: string optional
+shape 47a78a33.kind: enum "error"
+shape 47a78a33.message: string
+shape 47a78a33.status: integer minimum=-9007199254740991 maximum=9007199254740991 optional
 shape 4c612eee.include_local_changes: boolean optional
 shape 4c612eee.source_branch: string minLength=1
 shape 4c612eee.use_remote: boolean optional

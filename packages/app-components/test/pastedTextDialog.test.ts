@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import ConfirmDialogHost from '../src/dialogs/ConfirmDialogHost.vue';
 import PastedTextDialog from '../src/dialogs/PastedTextDialog.vue';
+import pastedTextDialogSource from '../src/dialogs/PastedTextDialog.vue?raw';
 import { closePastedTextDialog, openPastedTextDialog } from '../src/dialogs/pastedTextDialog';
 
 class ResizeObserverStub {
@@ -47,6 +48,23 @@ async function settle(): Promise<void> {
 }
 
 describe('PastedTextDialog', () => {
+  it('wraps long lines instead of scrolling horizontally', async () => {
+    const style = document.createElement('style');
+    style.textContent = Array.from(pastedTextDialogSource.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g), (match) => match[1]).join('\n');
+    document.head.append(style);
+    try {
+      openPastedTextDialog(`https://example.com/${'a'.repeat(400)}`);
+      await nextTick();
+      const textarea = document.querySelector<HTMLTextAreaElement>('textarea.pasted-text-dialog__text')!;
+      const computed = getComputedStyle(textarea);
+      expect(computed.whiteSpace).toBe('pre-wrap');
+      expect(computed.overflowWrap).toBe('anywhere');
+      expect(computed.overflowX).toBe('hidden');
+    } finally {
+      style.remove();
+    }
+  });
+
   it('shows the full pasted text in a read-only text box and closes', async () => {
     expect(document.querySelector('textarea')).toBeNull();
     openPastedTextDialog('alpha\nbeta\ngamma');

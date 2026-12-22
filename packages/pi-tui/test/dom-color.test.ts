@@ -1,12 +1,14 @@
 import assert from "node:assert";
 import { describe, it } from "node:test";
 import { indexedColor, rgbColor } from "../src/colors.ts";
-import { CellBuffer, cellColor } from "../src/dom/cell-buffer.ts";
+import { CellAttr, CellBuffer, cellColor } from "../src/dom/cell-buffer.ts";
 import { Theme, themeColor, withAlpha } from "../src/dom/color.ts";
 import { paintDocument, renderElementToAnsiLines, setTerminalColors, TuiDocument } from "../src/dom/document.ts";
 import { Box } from "../src/dom/element.ts";
 import { layoutDocument } from "../src/dom/layout.ts";
 import { Span, TextBlock } from "../src/dom/text.ts";
+import { TuiDomScreen } from "../src/tui-dom-screen.ts";
+import { VirtualTerminal } from "./virtual-terminal.ts";
 
 const dark = new Theme({ text: rgbColor(224, 224, 224), accent: rgbColor(104, 168, 255), panel: rgbColor(30, 30, 30) });
 const light = new Theme({ text: rgbColor(26, 26, 26), accent: rgbColor(0, 90, 200), panel: rgbColor(250, 250, 250) });
@@ -88,12 +90,119 @@ describe("theme colors", () => {
 		assert.throws(() => renderElementToAnsiLines(block, 4), /No document theme to paint the color "accent" with/);
 	});
 
+	it("renders an element on a TuiDomScreen to lines with the screen's colorMode", () => {
+		const block = new TextBlock("ab");
+		block.style.color = themeColor("accent");
+		block.style.bold = true;
+		const noneScreen = new TuiDomScreen(new VirtualTerminal(4, 1), { colorMode: "none" });
+		noneScreen.document.theme = dark;
+		noneScreen.document.root.append(block);
+		assert.deepStrictEqual(renderElementToAnsiLines(block, 4), ["\x1b[1mab\x1b[0m"]);
+
+		const basicScreen = new TuiDomScreen(new VirtualTerminal(4, 1), { colorMode: "16color" });
+		basicScreen.document.theme = dark;
+		basicScreen.document.root.append(block);
+		assert.deepStrictEqual(renderElementToAnsiLines(block, 4), ["\x1b[1;96mab\x1b[0m"]);
+	});
+
 	it("copies and freezes the colors a theme is made with", () => {
 		const colors = { text: rgbColor(1, 2, 3) };
 		const theme = new Theme(colors);
 		colors.text = rgbColor(9, 9, 9);
 		assert.deepStrictEqual(theme.colors.text, rgbColor(1, 2, 3));
 		assert.ok(Object.isFrozen(theme.colors));
+	});
+});
+
+describe("box opacity", () => {
+	/** A box three columns wide with a top border over "abc": "b" sets a background and "c" is faint. */
+	function fadedBox(opacity: number) {
+		const { document, paint } = createDocument(4, 2);
+		const box = new Box();
+		Object.assign(box.style, { width: 3, borderTopStyle: "solid", borderColor: rgbColor(0, 200, 100), opacity });
+		const text = new TextBlock("a");
+		text.style.color = rgbColor(200, 100, 0);
+		const set = new Span("b");
+		set.style.backgroundColor = rgbColor(100, 0, 0);
+		const faint = new Span("c");
+		faint.style.dim = true;
+		text.append(set, faint);
+		box.append(text);
+		document.root.append(box);
+		return { document, paint, box };
+	}
+
+	it("mixes what the box paints with the background under it, once the terminal reported it", () => {
+		const { document, paint } = fadedBox(0.6);
+		setTerminalColors(document, { background: { r: 0, g: 0, b: 100 }, foreground: { r: 200, g: 200, b: 200 } });
+		const buffer = paint();
+		assert.deepStrictEqual([buffer.fg[0], buffer.bg[0], buffer.fg[3]], [rgb(0, 120, 100), 0, 0]);
+		assert.deepStrictEqual(
+			[buffer.fg[4], buffer.bg[4], buffer.fg[5], buffer.bg[5], buffer.fg[6], buffer.attrs[6]],
+			[rgb(120, 60, 40), 0, rgb(120, 60, 40), rgb(60, 0, 40), rgb(66, 33, 67), 0],
+		);
+	});
+
+	it("makes what the box paints faint until the terminal reported its background", () => {
+		const { paint } = fadedBox(0.6);
+		const buffer = paint();
+		const dim = (cell: number) => (buffer.attrs[cell]! & CellAttr.Dim) !== 0;
+		assert.deepStrictEqual([dim(0), dim(4), dim(5), dim(6), dim(3), dim(7)], [true, true, true, true, false, false]);
+		assert.deepStrictEqual([buffer.fg[4], buffer.bg[5]], [rgb(200, 100, 0), rgb(100, 0, 0)]);
+	});
+
+	it("leaves the cells under the box that the box does not paint as they were", () => {
+		const { document, paint } = createDocument(4, 2);
+		const under = new TextBlock("zzzz");
+		under.style.color = rgbColor(0, 200, 0);
+		const box = new Box();
+		Object.assign(box.style, { position: "absolute", top: 0, left: 0, width: 4, height: 2, opacity: 0.5 });
+		const text = new TextBlock("a");
+		text.style.color = rgbColor(200, 100, 0);
+		box.append(text);
+		document.root.append(under, box);
+		const cells = (buffer: CellBuffer) =>
+			[0, 1, 3, 5].map((cell) => [buffer.chars[cell], buffer.fg[cell], buffer.attrs[cell]]);
+		const z = ["z", rgb(0, 200, 0), 0];
+		const erased = [" ", 0, 0];
+		assert.deepStrictEqual(cells(paint()), [["a", rgb(200, 100, 0), CellAttr.Dim], z, z, erased]);
+		setTerminalColors(document, { background: { r: 0, g: 0, b: 100 } });
+		assert.deepStrictEqual(cells(paint()), [["a", rgb(100, 50, 50), 0], z, z, erased]);
+	});
+
+	it("multiplies the opacities of nested boxes, and paints a box at 1 or with none as it is", () => {
+		const { document, paint } = createDocument(3, 1);
+		setTerminalColors(document, { background: { r: 0, g: 0, b: 100 } });
+		const row = new Box();
+		row.style.flexDirection = "row";
+		const cells = [0.5, 1, undefined].map((opacity) => {
+			const outer = new Box();
+			Object.assign(outer.style, { width: 1, opacity });
+			const inner = new Box();
+			inner.style.opacity = 0.5;
+			const text = new TextBlock("x");
+			text.style.color = rgbColor(200, 100, 0);
+			inner.append(text);
+			outer.append(inner);
+			return outer;
+		});
+		row.append(...cells);
+		document.root.append(row);
+		const buffer = paint();
+		assert.deepStrictEqual([buffer.fg[0], buffer.fg[1], buffer.fg[2]], [rgb(50, 25, 75), rgb(100, 50, 50), rgb(100, 50, 50)]);
+	});
+
+	it("fades the absolutely positioned descendants that show outside the box too", () => {
+		const { document, paint } = createDocument(4, 2);
+		setTerminalColors(document, { background: { r: 0, g: 0, b: 100 } });
+		const box = new Box();
+		Object.assign(box.style, { width: 2, height: 1, opacity: 0.5 });
+		const outside = new TextBlock("a");
+		Object.assign(outside.style, { position: "absolute", top: 1, left: 2, color: rgbColor(200, 100, 0) });
+		box.append(outside);
+		document.root.append(box);
+		const buffer = paint();
+		assert.deepStrictEqual([buffer.chars[4 + 2], buffer.fg[4 + 2]], ["a", rgb(100, 50, 50)]);
 	});
 });
 

@@ -4828,7 +4828,7 @@ describe('AgentTowerService', () => {
       expect(formatDenyMessage).not.toHaveBeenCalled();
     });
 
-    it('abstains on a foreground roster resume when background task tools are unavailable', async () => {
+    it('vetoes a foreground roster resume even when background task tools are unavailable', async () => {
       policyInactiveTools = ['TaskStop'];
       const tower = ix.get(IAgentTowerService);
       await tower.enter();
@@ -4837,9 +4837,10 @@ describe('AgentTowerService', () => {
         agentHookContext({ resume: 'agent-w1', prompt: 'keep going', description: 'resume w1' }),
       );
 
-      expect(decision).toBeUndefined();
-      expect(permissionGateRan).toBe(true);
-      expect(formatDenyMessage).not.toHaveBeenCalled();
+      expect(vetoOf(decision)?.isError).toBe(true);
+      expect(vetoOf(decision)?.output).toContain('run_in_background');
+      expect(permissionGateRan).toBe(false);
+      expect(formatDenyMessage).toHaveBeenCalledTimes(1);
     });
 
     it('abstains on a foreground roster resume while tower mode is inactive', async () => {
@@ -5280,7 +5281,7 @@ describe('TowerModeInjection', () => {
     expect(text).toContain('in a noninteractive run leave the mission completed and waiting instead of merging');
     expect(text).toContain('never substitute an independent review');
     expect(text).toContain('merged or abandoned');
-    expect(text).toContain('background execution is unavailable');
+    expect(text).not.toContain('background execution is unavailable');
     expect(text).toContain('break-glass');
     expect(text).toContain('.tower/comms/');
     expect(text).not.toContain('This supersedes any other instructions');

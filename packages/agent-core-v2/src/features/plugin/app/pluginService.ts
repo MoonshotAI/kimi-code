@@ -161,6 +161,7 @@ export class PluginService extends Service implements IPluginService {
     resolvedInstall?: ResolvedMarketplacePluginInstallOptions,
   ): Promise<PluginSummary> {
     return this.runNotifiedMutation(async () => {
+      const installedIds = new Set(this.manager.summaries().map((plugin) => plugin.id));
       const { record, summary } =
         'source' in input
           ? await this.manager.installAndReload(input.source, { origin: 'custom' })
@@ -206,7 +207,7 @@ export class PluginService extends Service implements IPluginService {
       if (info === undefined)
         throw new BugIndicatingError(`Plugin "${record.id}" missing right after install`);
       const notification = this.notifyReload(summary, {
-        mutation: { kind: 'install', id: record.id },
+        mutation: { kind: installedIds.has(record.id) ? 'update' : 'install', id: record.id },
       });
       return { result: info, notification };
     });
@@ -355,13 +356,6 @@ export class PluginService extends Service implements IPluginService {
         input.expectedVersion,
         input.expectedSha256,
       );
-      if (resolved.sha256sum === undefined) {
-        throw new Error2(
-          ErrorCodes.VALIDATION_FAILED,
-          `Marketplace plugin "${input.marketplaceId}" preview requires a SHA-256 digest`,
-          { details: { marketplaceId: input.marketplaceId } },
-        );
-      }
       return this.manager.inspect(resolved.source, {
         expectedSha256: resolved.sha256sum,
         expectedPluginId: resolved.expectedPluginId,

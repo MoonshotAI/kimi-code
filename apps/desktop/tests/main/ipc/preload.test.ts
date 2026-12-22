@@ -29,10 +29,12 @@ const WHITELIST = [
   'onBrowserOverlayClosed',
   'canaryImportStableSettings',
   'cancelPrPreviewDownload',
+  'checkPrPreviewUpdate',
   'dismissPrPreviewRollback',
   'exitPrPreview',
   'getPrPreviewState',
   'onPrPreviewProgress',
+  'onPrPreviewState',
   'startPrPreview',
   'browserAutomationUiRespond',
   'browserBack',
@@ -1179,7 +1181,9 @@ describe('kimiDesktop preload bridge', () => {
     });
 
     invoke.mockResolvedValueOnce('junk');
-    await expect(exposed.getPrPreviewState()).resolves.toMatchObject({ available: false, active: null });
+    await expect(exposed.getPrPreviewState()).resolves.toMatchObject({ available: false, active: null, update: null });
+    invoke.mockResolvedValueOnce('junk');
+    await expect(exposed.checkPrPreviewUpdate()).resolves.toMatchObject({ available: false, active: null, update: null });
     await expect(exposed.startPrPreview(123 as unknown as string)).resolves.toMatchObject({ status: 'error', code: 'invalid-pr' });
     await expect(exposed.saveRuntimeEnvironment('bad' as never)).resolves.toMatchObject({ status: 'invalid', code: 'invalid-shape' });
 
@@ -1189,6 +1193,33 @@ describe('kimiDesktop preload bridge', () => {
     listeners.get('kimi:pr-preview-progress')?.({}, { pr: 'bad', phase: 'unknown' });
     expect(progressReceived).toEqual([{ pr: 42, phase: 'downloading', downloadedBytes: 100, totalBytes: 200 }]);
     offProgress();
+
+    const stateReceived: unknown[] = [];
+    const offState = exposed.onPrPreviewState((payload: unknown) => stateReceived.push(payload));
+    listeners.get('kimi:pr-preview-state')?.({}, {
+      available: true,
+      hostVersion: '1.7.0-canary.1',
+      active: {
+        pr: 42,
+        commitSha: 'a'.repeat(40),
+        shortSha: 'aaaaaaa',
+        branch: 'feat/test',
+        builtAt: '2026-12-20T00:00:00Z',
+        activatedAt: '2026-12-20T00:01:00Z',
+        nativeIncluded: false,
+        nativeFallback: false,
+      },
+      lastRollback: null,
+      update: {
+        latestCommitSha: 'b'.repeat(40),
+        latestShortSha: 'bbbbbbb',
+        phase: 'ready',
+      },
+    });
+    listeners.get('kimi:pr-preview-state')?.({}, { available: 'bad' });
+    expect(stateReceived).toHaveLength(1);
+    expect(stateReceived[0]).toMatchObject({ update: { phase: 'ready', latestShortSha: 'bbbbbbb' } });
+    offState();
   });
 
   it('resolves dropped-file paths via webUtils, mapping failures to null', async () => {

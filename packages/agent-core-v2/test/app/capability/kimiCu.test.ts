@@ -4,6 +4,7 @@ import path from 'node:path';
 import { Readable, Writable } from 'node:stream';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createAssetDownload } from '@moonshot-ai/testkit/services';
 import { deferred } from '@moonshot-ai/testkit/fixtures';
 import { nextTimeout } from '@moonshot-ai/testkit/vitest/timers';
 
@@ -418,17 +419,7 @@ describe('kimi-cu entry', () => {
         return Promise.resolve(fakeProc(1));
       },
     } as IHostProcessService;
-    const downloads: string[] = [];
-    const fetchImpl = ((input: unknown) => {
-      downloads.push(String(input));
-      const bytes = new TextEncoder().encode("Write-Host 'official setup'");
-      return Promise.resolve(
-        new Response(bytes, {
-          status: 200,
-          headers: { 'content-length': String(bytes.length) },
-        }),
-      );
-    }) as typeof fetch;
+    const { downloads, fetch: fetchImpl } = createAssetDownload(new TextEncoder().encode("Write-Host 'official setup'"));
     const entry = createKimiCuEntry(
       makeCtx({
         platform: 'win32',
@@ -502,12 +493,7 @@ describe('kimi-cu entry', () => {
         arch: 'x64',
         plugins: plugins.service,
         hostProcess,
-        fetchImpl: (() =>
-          Promise.resolve(
-            new Response("Write-Host 'official setup'", {
-              headers: { 'content-length': '27' },
-            }),
-          )) as typeof fetch,
+        fetchImpl: createAssetDownload("Write-Host 'official setup'", 27).fetch,
       }),
     );
 
@@ -559,12 +545,7 @@ describe('kimi-cu entry', () => {
         arch: 'x64',
         plugins: plugins.service,
         hostProcess,
-        fetchImpl: (() =>
-          Promise.resolve(
-            new Response("Write-Host 'official setup'", {
-              headers: { 'content-length': '27' },
-            }),
-          )) as typeof fetch,
+        fetchImpl: createAssetDownload("Write-Host 'official setup'", 27).fetch,
       }),
     );
 
@@ -709,12 +690,7 @@ describe('kimi-cu entry', () => {
         arch: 'x64',
         plugins: plugins.service,
         hostProcess,
-        fetchImpl: (() =>
-          Promise.resolve(
-            new Response("Write-Host 'official setup'", {
-              headers: { 'content-length': '27' },
-            }),
-          )) as typeof fetch,
+        fetchImpl: createAssetDownload("Write-Host 'official setup'", 27).fetch,
       }),
     );
 
@@ -760,12 +736,7 @@ describe('kimi-cu entry', () => {
         arch: 'x64',
         plugins: plugins.service,
         hostProcess,
-        fetchImpl: (() =>
-          Promise.resolve(
-            new Response("Write-Host 'official setup'", {
-              headers: { 'content-length': '27' },
-            }),
-          )) as typeof fetch,
+        fetchImpl: createAssetDownload("Write-Host 'official setup'", 27).fetch,
       }),
     );
 
@@ -1391,13 +1362,7 @@ describe('kimi-cu entry', () => {
         { match: 'service-status', code: 0, stdout: 'SMAppService status=1' },
         { match: 'xpc-ping', code: 0, stdout: 'permissionStatus: accessibility=true screenRecording=true' },
       ]);
-      const fetchImpl = (() =>
-        Promise.resolve(
-          new Response(new Uint8Array([1, 2, 3]), {
-            status: 200,
-            headers: { 'content-length': '3' },
-          }),
-        )) as never;
+      const fetchImpl = createAssetDownload(new Uint8Array([1, 2, 3])).fetch;
       const appBin = path.join(applicationsDir, 'KimiCU.app', 'Contents', 'MacOS', 'kimi-cu');
       const cleanupStarted = deferred();
       const hostProcess = {
@@ -1475,16 +1440,7 @@ describe('kimi-cu entry', () => {
     const host = fakeHostProcess([
       { match: 'ditto -x -k', code: 1, stderr: 'ditto: Not a zip file' },
     ]);
-    const downloads: string[] = [];
-    const fetchImpl = ((input: unknown) => {
-      downloads.push(String(input));
-      return Promise.resolve(
-        new Response(new TextEncoder().encode('<html>captive portal</html>'), {
-          status: 200,
-          headers: { 'content-length': '26' },
-        }),
-      );
-    }) as never;
+    const { downloads, fetch: fetchImpl } = createAssetDownload(new TextEncoder().encode('<html>captive portal</html>'), 26);
     const entry = createKimiCuEntry(
       makeCtx({
         applicationsDir: path.join(root, 'Applications'),

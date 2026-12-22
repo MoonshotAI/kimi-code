@@ -1,6 +1,6 @@
 import { spawn as nodeSpawn, spawnSync, type ChildProcess, type SpawnOptions } from 'node:child_process';
 import { mkdir, open, stat } from 'node:fs/promises';
-import { dirname } from 'node:path';
+import { dirname, isAbsolute } from 'node:path';
 import { Readable, type Writable } from 'node:stream';
 
 import spawn from 'cross-spawn';
@@ -17,6 +17,34 @@ import {
 
 const isWindows: boolean = process.platform === 'win32';
 const TASKKILL_TIMEOUT_MS = 5_000;
+const WINDOWS_BINARY_EXTENSION = /\.(?:com|exe)$/i;
+const WINDOWS_POSIX_SHELL = /(?:^|[\\/])(?:ba)?sh(?:\.exe)?$/i;
+
+// MSYS creates a forked child suspended and resumes it from the parent. A child that
+// taskkill's snapshot missed stays suspended for good once that parent is gone.
+function orphanSweepArgs(killedPids: readonly number[], startedAtMs: number): string[] {
+  const script = [
+    `$killed = @(${killedPids.join(',')})`,
+    `$since = [DateTimeOffset]::FromUnixTimeMilliseconds(${startedAtMs}).LocalDateTime`,
+    '$all = Get-CimInstance Win32_Process',
+    '$live = @($all | ForEach-Object { $_.ProcessId })',
+    '$all | Where-Object { $killed -contains $_.ParentProcessId -and $live -notcontains $_.ParentProcessId -and $_.CreationDate -ge $since } | ForEach-Object { taskkill /T /F /PID $_.ProcessId }',
+  ].join('; ');
+  return ['-NoProfile', '-NonInteractive', '-Command', script];
+}
+
+function killedPidsFrom(taskkillOutput: string, rootPid: number): number[] {
+  const pids = new Set((taskkillOutput.match(/\d+/g) ?? []).map(Number));
+  // The root's parent is this process, and its other children must survive.
+  pids.delete(process.pid);
+  pids.add(rootPid);
+  return [...pids];
+}
+
+function usesCrossSpawn(command: string, options: HostProcessOptions): boolean {
+  if (!isWindows || options.shell !== undefined) return false;
+  return !(isAbsolute(command) && WINDOWS_BINARY_EXTENSION.test(command));
+}
 
 function buildSpawnOptions(options: HostProcessOptions, outputFd?: number): SpawnOptions {
   const detached = options.detached ?? !isWindows;
@@ -43,7 +71,12 @@ function buildEnv(overrides: Record<string, string> | undefined): Record<string,
   return { ...(process.env as Record<string, string>), ...overrides };
 }
 
-function waitForSpawn(child: ChildProcess, mergeStderr: boolean, outputFile?: string): Promise<IHostProcess> {
+function waitForSpawn(
+  child: ChildProcess,
+  mergeStderr: boolean,
+  sweepOrphans: boolean,
+  outputFile?: string,
+): Promise<IHostProcess> {
   return new Promise((resolve, reject) => {
     const streams = [child.stdin, child.stdout, child.stderr].filter(
       (stream): stream is Readable | Writable => stream !== null,
@@ -66,7 +99,7 @@ function waitForSpawn(child: ChildProcess, mergeStderr: boolean, outputFile?: st
     const onSpawn = (): void => {
       try {
         if (streamError !== undefined) throw streamError;
-        const proc = new HostProcess(child, mergeStderr, outputFile);
+        const proc = new HostProcess(child, mergeStderr, outputFile, sweepOrphans);
         child.off('error', onError);
         for (const release of releaseStreams) release();
         resolve(proc);
@@ -102,6 +135,36 @@ function spawnFailedError(
   );
 }
 
+async function runBounded(command: string, args: readonly string[], onOutput?: (chunk: string) => void): Promise<void> {
+  const child = nodeSpawn(command, args, {
+    stdio: onOutput === undefined ? 'ignore' : ['ignore', 'pipe', 'ignore'],
+    windowsHide: true,
+  });
+  if (onOutput !== undefined) child.stdout?.on('data', (data: Buffer) => onOutput(data.toString()));
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  const exited = await Promise.race([
+    new Promise<true>((resolve) => {
+      const done = (): void => {
+        resolve(true);
+      };
+      child.once('error', done);
+      child.once('close', done);
+    }),
+    new Promise<false>((resolve) => {
+      timeout = setTimeout(() => {
+        resolve(false);
+      }, TASKKILL_TIMEOUT_MS);
+      timeout.unref?.();
+    }),
+  ]);
+  clearTimeout(timeout);
+  if (!exited) {
+    child.stdout?.destroy();
+    child.unref();
+    child.kill();
+  }
+}
+
 class HostProcess implements IHostProcess {
   declare readonly _serviceBrand: undefined;
 
@@ -115,8 +178,14 @@ class HostProcess implements IHostProcess {
   private _exitCode: number | null = null;
   private readonly _exitPromise: Promise<number>;
   private _disposed = false;
+  private readonly _startedAtMs = Date.now() - 1_000;
 
-  constructor(child: ChildProcess, mergeStderr: boolean, outputFile?: string) {
+  constructor(
+    child: ChildProcess,
+    mergeStderr: boolean,
+    outputFile?: string,
+    private readonly _sweepOrphans = false,
+  ) {
     if (child.stdin === null || (outputFile === undefined && child.stdout === null)) {
       throw new HostProcessError(
         HostProcessErrorCode.SpawnFailed,
@@ -167,31 +236,14 @@ class HostProcess implements IHostProcess {
 
     if (isWindows) {
       if (this._exitCode !== null) return;
-      const taskkillArgs = ['/T', '/F', '/PID', String(this.pid)];
-      const killer = nodeSpawn('taskkill', taskkillArgs, {
-        stdio: 'ignore',
-        windowsHide: true,
-      });
-      let timeout: ReturnType<typeof setTimeout> | undefined;
-      const exited = await Promise.race([
-        new Promise<true>((resolve) => {
-          const done = (): void => {
-            resolve(true);
-          };
-          killer.once('error', done);
-          killer.once('close', done);
-        }),
-        new Promise<false>((resolve) => {
-          timeout = setTimeout(() => {
-            resolve(false);
-          }, TASKKILL_TIMEOUT_MS);
-          timeout.unref?.();
-        }),
-      ]);
-      clearTimeout(timeout);
-      if (!exited) {
-        killer.unref();
-        killer.kill();
+      let output = '';
+      await runBounded(
+        'taskkill',
+        ['/T', '/F', '/PID', String(this.pid)],
+        this._sweepOrphans ? (chunk) => (output += chunk) : undefined,
+      );
+      if (this._sweepOrphans) {
+        await runBounded('powershell.exe', orphanSweepArgs(killedPidsFrom(output, this.pid), this._startedAtMs));
       }
       return;
     }
@@ -222,11 +274,19 @@ class HostProcess implements IHostProcess {
   forceKillSync(): void {
     if (this.pid <= 0 || this._exitCode !== null) return;
     if (isWindows) {
-      spawnSync('taskkill', ['/T', '/F', '/PID', String(this.pid)], {
-        stdio: 'ignore',
+      const killed = spawnSync('taskkill', ['/T', '/F', '/PID', String(this.pid)], {
+        stdio: this._sweepOrphans ? ['ignore', 'pipe', 'ignore'] : 'ignore',
         windowsHide: true,
         timeout: TASKKILL_TIMEOUT_MS,
       });
+      if (this._sweepOrphans) {
+        const pids = killedPidsFrom(String(killed.stdout ?? ''), this.pid);
+        spawnSync('powershell.exe', orphanSweepArgs(pids, this._startedAtMs), {
+          stdio: 'ignore',
+          windowsHide: true,
+          timeout: TASKKILL_TIMEOUT_MS,
+        });
+      }
       return;
     }
     try {
@@ -281,12 +341,13 @@ export class HostProcessService implements IHostProcessService {
         );
       }
     }
-    const spawnImpl = isWindows && options.shell === undefined ? spawn : nodeSpawn;
+    const spawnImpl = usesCrossSpawn(command, options) ? spawn : nodeSpawn;
+    const sweepOrphans = isWindows && WINDOWS_POSIX_SHELL.test(command);
     let child: ChildProcess;
     try {
       if (options.outputFile === undefined) {
         child = spawnImpl(command, [...args], buildSpawnOptions(options));
-        return await waitForSpawn(child, options.mergeStderr ?? false);
+        return await waitForSpawn(child, options.mergeStderr ?? false, sweepOrphans);
       }
       const directory = dirname(options.outputFile);
       await mkdir(directory, { recursive: true, mode: 0o700 });
@@ -294,7 +355,7 @@ export class HostProcessService implements IHostProcessService {
       let spawned: Promise<IHostProcess>;
       try {
         child = spawnImpl(command, [...args], buildSpawnOptions(options, fileHandle.fd));
-        spawned = waitForSpawn(child, options.mergeStderr ?? false, options.outputFile);
+        spawned = waitForSpawn(child, options.mergeStderr ?? false, sweepOrphans, options.outputFile);
         void spawned.catch(() => {});
       } finally {
         await fileHandle.close();

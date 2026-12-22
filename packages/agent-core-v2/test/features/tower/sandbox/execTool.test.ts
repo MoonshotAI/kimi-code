@@ -577,6 +577,7 @@ describe('TowerExecTool', () => {
         registerArgumentRewriter: () => toDisposable(() => {}),
         registerPermitting: () => toDisposable(() => {}),
         registerResultSettler: () => toDisposable(() => {}),
+        registerRetiredTool: () => toDisposable(() => {}),
         handlers: () => parentExecutor.handlers(),
         handler: (taskId) => parentExecutor.handler(taskId),
         handlerForCall: (callId) => parentExecutor.handlerForCall(callId),

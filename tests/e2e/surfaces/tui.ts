@@ -230,8 +230,8 @@ const GROUP_PART = /^(\S+) (?:(\d+) )?(.+)$/;
 const GROUP_FAILED = 'failed';
 const GROUP_INTERRUPTED = 'interrupted';
 const GROUP_ELAPSED = /^(?:\d+(?:\.\d+)?s|\d+m(?: \d+s)?|\d+h(?: \d+m)?)$/;
-const TASK_OUTPUT_ROW = 'Read output of ';
-const WAIT_STATUS = 'wait_status: ';
+const TASK_OUTPUT_LABEL = 'Read output';
+const WAIT_STATUS = 'output_status: ';
 const WAIT_OUTCOMES: Readonly<Record<string, WaitOutcome>> = { completed: 'finished', interrupted: 'interrupted', timed_out: 'timed out' };
 const SCROLLBAR = /[│┃█]$/;
 const TWO_CELL_BMP_CHARACTERS = /[\u1100-\u115f\u2329\u232a\u2e80-\u303e\u3040-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe10-\ufe19\ufe30-\ufe6f\uff00-\uff60\uffe0-\uffe6]/g;
@@ -243,7 +243,7 @@ const GROUPED_TOOLS: Readonly<Record<GroupedTool, GroupedKind>> = {
   Read: { title: 'Read', row: 'Read', past: 'read', present: 'reading', noun: 'file', distinct: true },
   Edit: { title: 'Edit', row: 'Edit', past: 'edited', present: 'editing', noun: 'file', distinct: true },
   Write: { title: 'Write', row: 'Write', past: 'edited', present: 'editing', noun: 'file', distinct: true },
-  WaitFor: { title: 'Wait for', row: 'Wait for', past: 'checked', present: 'checking', noun: 'task', distinct: false },
+  TaskOutput: { title: 'Read output', row: 'Read output', past: 'checked', present: 'checking', noun: 'task', distinct: false },
 };
 const PERMISSION_COMMAND = '/permission';
 const PERMISSION_PICKER = 'Select permission mode';
@@ -252,12 +252,6 @@ const PERMISSION_SET = 'Permission mode: ';
 const PERMISSION_NOTICES = ['Permission mode', 'Failed to set permission mode'] as const;
 const REJECTION_NOTICE = 'was not run because the user rejected the approval request';
 const UNFINISHED_TOOL = /^(?:Running a command|Using [A-Za-z]|Waiting for (?:any )?background task)/;
-const WAIT_HEADS: { readonly [O in WaitOutcome | 'running']: readonly string[] } = {
-  running: ['Waiting for any background task', 'Waiting for background task'],
-  finished: ['Waited for a background task', 'Waited for background task'],
-  interrupted: ['Wait interrupted by new input'],
-  'timed out': ['Wait timed out'],
-};
 const TRANSCRIPT_NOTES = [APPROVED, APPROVED_FOR_SESSION, REJECTED, TURN_STOPPED, TURN_FAILED, PERMISSION_SET] as const;
 const EARLIER_LINES_HIDDEN = '… ';
 const QUEUED_ITEM = `${USER_MARK} `;
@@ -335,6 +329,13 @@ const MODEL_COMMAND = '/model';
 const MODEL_PICKER = 'Select a model';
 const MODEL_PICKER_ROW = /^(?:❯ )?(.+?) {2,}(.+?)( ← current)?$/;
 const PICKER_CURSOR = '❯ ';
+const MODAL_TOP = /╭─+╮/g;
+const MODAL_BOTTOM = /^╰─+╯$/;
+const MODAL_RIGHT_BORDER = /^[│┃█]$/;
+const MODAL_CURSOR = ' ▪ ';
+const MODAL_IDLE = '   ';
+const MODAL_CURRENT = '  ● current';
+const MODAL_PROVIDER_COLUMN = /^(.+) {2,}(\S(?: ?\S)*)$/;
 const MODEL_SWITCHED = 'Switched to ';
 const EFFORT_COMMAND = '/effort';
 const EFFORT_PICKER = 'Select thinking effort';
@@ -606,6 +607,17 @@ export function screenOf(rows: readonly string[], viewport: readonly string[]): 
   const lines = rows.map((row) => row.trim());
   const startedSession = lines.findLast((line) => line.startsWith(NEW_SESSION_NOTICE));
   const frame = { text: rows.join('\n'), height: rows.length, viewport, startedSession };
+  if (
+    modalDialogRows(
+      viewport,
+      (line) =>
+        line.startsWith(MODEL_PICKER) ||
+        line.startsWith(SUBAGENT_MODEL_PICKER) ||
+        line.startsWith(SUBAGENT_POOL_PICKER),
+    ) !== undefined
+  ) {
+    return { ...frame, input: 'none', transcript: rows, status: [], panel: [] };
+  }
   const editor = lines.findLastIndex((line, index) => EDITOR_TOP.test(line) && lines[index + 1]?.startsWith(EDITOR_PROMPT) === true);
   const hint = lines.findLastIndex((line) => line.includes(APPROVAL_HINT));
   const rule = lines.findLastIndex((line, index) => index < hint && APPROVAL_RULE.test(line));
@@ -1174,8 +1186,111 @@ function groupsOf(lines: readonly string[]): string[][] {
   return groups.filter((group) => group.length > 0);
 }
 
-function modelPicker(screen: Screen, title = MODEL_PICKER): ModelPicker | undefined {
-  const region = pickerRegion(screen, (line) => line.startsWith(title) || (title === SUBAGENT_MODEL_PICKER && line.startsWith(SUBAGENT_POOL_PICKER)));
+function sliceColumns(row: string, startCol: number, endCol: number): string {
+  let col = 0;
+  let out = '';
+  for (const ch of row) {
+    const width = cellsOf(ch);
+    const next = col + width;
+    if (next > startCol && col < endCol) {
+      out += col >= startCol && next <= endCol ? ch : ' ';
+    }
+    col = next;
+    if (col >= endCol) break;
+  }
+  const taken = cellsOf(out);
+  return taken < endCol - startCol ? out + ' '.repeat(endCol - startCol - taken) : out;
+}
+
+function modalDialogRows(
+  viewport: readonly string[],
+  matchesTitle: (line: string) => boolean,
+): { readonly rows: readonly string[]; readonly innerWidth: number } | undefined {
+  for (let top = viewport.length - 1; top >= 0; top -= 1) {
+    const topLine = viewport[top] ?? '';
+    for (const match of topLine.matchAll(MODAL_TOP)) {
+      const boxWidth = match[0].length;
+      if (boxWidth < 20) continue;
+      const leftCol = cellsOf(topLine.slice(0, match.index ?? 0));
+      const rightCol = leftCol + boxWidth - 1;
+      const interior: string[] = [];
+      for (let r = top + 1; r < viewport.length; r += 1) {
+        const row = viewport[r] ?? '';
+        if (MODAL_BOTTOM.test(sliceColumns(row, leftCol, rightCol + 1))) {
+          const titleAt = interior.findIndex((line) => {
+            const trimmed = line.trim();
+            return trimmed.endsWith(' esc') && matchesTitle(trimmed.replace(/\s+esc$/, ''));
+          });
+          if (titleAt >= 0) {
+            return { rows: interior.slice(titleAt + 1), innerWidth: boxWidth - 2 };
+          }
+          break;
+        }
+        if (
+          sliceColumns(row, leftCol, leftCol + 1) !== '│' ||
+          !MODAL_RIGHT_BORDER.test(sliceColumns(row, rightCol, rightCol + 1))
+        ) {
+          break;
+        }
+        interior.push(sliceColumns(row, leftCol + 1, rightCol));
+      }
+    }
+  }
+  return undefined;
+}
+
+function modalModelPicker(
+  screen: Screen,
+  matchesTitle: (line: string) => boolean,
+): ModelPicker | undefined {
+  const modal = modalDialogRows(screen.viewport, matchesTitle);
+  if (modal === undefined) return undefined;
+  const groups: string[][] = [[]];
+  for (const row of modal.rows) {
+    if (row.trim() === '') groups.push([]);
+    else groups.at(-1)?.push(row);
+  }
+  const rows = groups.find(
+    (group) =>
+      group.some((line) => line.startsWith(MODAL_CURSOR)) &&
+      group.every(
+        (line) =>
+          (line.startsWith(MODAL_CURSOR) || line.startsWith(MODAL_IDLE)) &&
+          line.slice(MODAL_CURSOR.length).trim() !== '',
+      ),
+  );
+  if (rows === undefined) return undefined;
+  const rightAlignedWidth = modal.innerWidth - 3;
+  const hasProvider = rows.every((line) => {
+    const trimmedRight = line.trimEnd();
+    if (cellsOf(trimmedRight) !== rightAlignedWidth) return false;
+    const match = MODAL_PROVIDER_COLUMN.exec(trimmedRight.slice(MODAL_CURSOR.length));
+    return match !== null && match[2] !== '● current';
+  });
+  const items = rows.map((line) => {
+    const cursor = line.startsWith(MODAL_CURSOR);
+    const body = line.slice(MODAL_CURSOR.length).trimEnd();
+    const left = hasProvider ? (MODAL_PROVIDER_COLUMN.exec(body)?.[1]?.trimEnd() ?? body) : body;
+    const current = left.endsWith(MODAL_CURRENT);
+    const name = (current ? left.slice(0, -MODAL_CURRENT.length) : left).trim();
+    return { name, cursor, current };
+  });
+  if (items.some((item) => item.name === '') || items.filter((item) => item.cursor).length !== 1) {
+    return undefined;
+  }
+  return {
+    names: items.map((item) => item.name),
+    cursor: items.find((item) => item.cursor)?.name,
+    current: items.find((item) => item.current)?.name,
+  };
+}
+
+export function modelPicker(screen: Screen, title = MODEL_PICKER): ModelPicker | undefined {
+  const matchesTitle = (line: string): boolean =>
+    line.startsWith(title) || (title === SUBAGENT_MODEL_PICKER && line.startsWith(SUBAGENT_POOL_PICKER));
+  const modal = modalModelPicker(screen, matchesTitle);
+  if (modal !== undefined) return modal;
+  const region = pickerRegion(screen, matchesTitle);
   const rows = groupsOf(region ?? []).find((group) => group.some((line) => line.startsWith(PICKER_CURSOR)));
   if (rows === undefined) return undefined;
   const items = rows.map((line) => ({ cursor: line.startsWith(PICKER_CURSOR), match: MODEL_PICKER_ROW.exec(line) }));
@@ -1282,8 +1397,22 @@ function queuedCutShort(screen: Screen, text: string): boolean {
   return queuedMessages(screen).some((line) => line.endsWith(CUT_SHORT) && text.startsWith(line.slice(0, -CUT_SHORT.length)));
 }
 
-function waitHeads(expectation: WaitExpectation): readonly string[] {
-  return WAIT_HEADS[waitOutcome(expectation) ?? 'running'];
+function isTaskOutputHead(head: string): boolean {
+  return head === TASK_OUTPUT_LABEL
+    || head.startsWith(`${TASK_OUTPUT_LABEL} `)
+    || head.startsWith('Using TaskOutput')
+    || head.startsWith('Used TaskOutput');
+}
+
+function taskOutputStatus(lines: readonly string[]): string | undefined {
+  const statusLine = lines.find((line) => line.startsWith(WAIT_STATUS));
+  return statusLine?.slice(WAIT_STATUS.length).trim().split(/\s+/)[0];
+}
+
+function matchesTaskOutput(lines: readonly string[], expectation: WaitExpectation): boolean {
+  const status = taskOutputStatus(lines);
+  if (expectation.status === 'running') return status === undefined;
+  return status !== undefined && WAIT_OUTCOMES[status] === waitOutcome(expectation);
 }
 
 function turnWithSteered(screen: Screen, steered: readonly string[]): Block[] {
@@ -1292,9 +1421,10 @@ function turnWithSteered(screen: Screen, steered: readonly string[]): Block[] {
   return blocks.slice(start + 1);
 }
 
-function showsWait(screen: Screen, expectation: WaitExpectation, steered: readonly string[]): boolean {
-  const heads = waitHeads(expectation);
-  return turnWithSteered(screen, steered).some((block) => block.mark === DONE_MARK && heads.some((head) => block.head === head || block.head.startsWith(`${head} `)));
+function showsTaskOutput(screen: Screen, expectation: WaitExpectation, steered: readonly string[]): boolean {
+  return turnWithSteered(screen, steered).some(
+    (block) => block.mark === DONE_MARK && isTaskOutputHead(block.head) && matchesTaskOutput(block.text.split('\n'), expectation),
+  );
 }
 
 function todosShown(screen: Screen): readonly string[] | null {
@@ -1333,7 +1463,7 @@ function outputLines(lines: readonly string[]): string[] {
 }
 
 export function showsTool(screen: Screen, expectation: ToolExpectation, steered: readonly string[]): boolean {
-  if (expectation.name === 'WaitFor') return showsWait(screen, expectation, steered);
+  if (expectation.name === 'TaskOutput') return showsTaskOutput(screen, expectation, steered);
   const head = toolHead(expectation);
   const output = wantedOutput(expectation);
   return latestTurn(screen).some(
@@ -1378,11 +1508,12 @@ function groupOf(block: Block): ShownGroup {
   if (!GROUP_SUMMARY.test(block.head)) {
     return { title: block.head, item: true, members: [{ tool: groupedTool(block.head, true), head: block.head, output: lines }] };
   }
-  const branched = lines.some((line) => GROUP_BRANCH.test(line));
+  const isTailLine = (line: string, index: number): boolean =>
+    index === lines.length - 1 && line.startsWith(GROUP_TAIL) && groupedTool(line.slice(GROUP_BRANCH_WIDTH)) === undefined;
+  const branched = lines.some((line, index) => !isTailLine(line, index) && GROUP_BRANCH.test(line));
   const members: { tool: GroupedTool | undefined; head: string; output: string[] }[] = [];
   for (const [index, line] of lines.entries()) {
-    const last = index === lines.length - 1;
-    const tail = last && line.startsWith(GROUP_TAIL) && groupedTool(line.slice(GROUP_BRANCH_WIDTH)) === undefined;
+    const tail = isTailLine(line, index);
     const row = branched ? (GROUP_BRANCH.test(line) && !tail ? line.slice(GROUP_BRANCH_WIDTH) : undefined) : index === 0 ? line : undefined;
     if (row !== undefined) {
       members.push({ tool: groupedTool(row), head: row, output: [] });
@@ -1394,7 +1525,7 @@ function groupOf(block: Block): ShownGroup {
 }
 
 function groupedTool(head: string, item = false): GroupedTool | undefined {
-  if (head.startsWith(TASK_OUTPUT_ROW)) return undefined;
+  if (isTaskOutputHead(head)) return 'TaskOutput';
   return (Object.keys(GROUPED_TOOLS) as GroupedTool[]).find((tool) => head.startsWith(`${item ? GROUPED_TOOLS[tool].title : GROUPED_TOOLS[tool].row} `));
 }
 
@@ -1422,7 +1553,7 @@ function kindProgress(group: ShownGroup, kind: GroupedKind): { readonly working:
   return { working, counted };
 }
 
-function memberStatus(group: ShownGroup, member: GroupMember, tool: Exclude<GroupedTool, 'WaitFor'>, target: string): ToolStatus | undefined {
+function memberStatus(group: ShownGroup, member: GroupMember, tool: Exclude<GroupedTool, 'TaskOutput'>, target: string): ToolStatus | undefined {
   const kind = GROUPED_TOOLS[tool];
   const suffix = memberSuffix(member, `${group.item ? kind.title : kind.row} ${target}`);
   if (suffix === undefined) return undefined;
@@ -1440,17 +1571,18 @@ function memberPath(member: GroupMember, tool: GroupedTool): string {
 }
 
 function waitOutcomeOf(group: ShownGroup, member: GroupMember): WaitOutcome | 'running' | undefined {
-  if (member.tool !== 'WaitFor') return undefined;
-  const status = member.output.find((line) => line.startsWith(WAIT_STATUS))?.slice(WAIT_STATUS.length);
+  if (member.tool !== 'TaskOutput') return undefined;
+  const status = taskOutputStatus(member.output);
   if (status !== undefined) return WAIT_OUTCOMES[status];
+  if (group.item) return 'running';
   const suffix = member.head.split(GROUP_SUFFIX).slice(1).join(GROUP_SUFFIX);
-  if (group.item || settledStatus(member, suffix) !== undefined) return undefined;
-  return kindProgress(group, GROUPED_TOOLS.WaitFor).working ? 'running' : undefined;
+  if (settledStatus(member, suffix) !== undefined) return undefined;
+  return kindProgress(group, GROUPED_TOOLS.TaskOutput).working ? 'running' : undefined;
 }
 
 function showsGroupedTool(screen: Screen, expectation: ToolExpectation, steered: readonly string[], isGroup: IsGroup): boolean {
   if (expectation.name === 'AskUserQuestion') return false;
-  if (expectation.name === 'WaitFor') {
+  if (expectation.name === 'TaskOutput') {
     const wanted = waitOutcome(expectation) ?? 'running';
     return shownGroups(turnWithSteered(screen, steered), isGroup).some((group) => group.members.some((member) => waitOutcomeOf(group, member) === wanted));
   }
@@ -3739,7 +3871,7 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     const wanted = describeTool(expectation);
     await this.inExpandedView(async (view) => {
       const shows = (screen: Screen): boolean => showsGroupedTool(screen, expectation, this.steered, view.isGroup) || showsTool(screen, expectation, this.steered);
-      const steered = expectation.name === 'WaitFor' ? this.steered : [];
+      const steered = expectation.name === 'TaskOutput' ? this.steered : [];
       const wholeTurn = (shown: Screen): Promise<Screen> => view.whole(shown, (page) => showsTurnStart(page, steered));
       const settled = await this.settleConversation(
         `the tool ${wanted}`,

@@ -1788,6 +1788,20 @@ describe('fake MCP server', () => {
     }
   });
 
+  it('hands out tools/list in pages and refuses a cursor it never issued', async () => {
+    const client = await connectStdio(fakeMcpServer('paged', { tools: [{ name: 'search' }, { name: 'read' }, { name: 'write' }], toolsPerPage: 2 }));
+    try {
+      const first = await client.listTools();
+      expect(first.tools.map((tool) => tool.name)).toEqual(['search', 'read']);
+      const second = await client.listTools({ cursor: first.nextCursor });
+      expect(second.tools.map((tool) => tool.name)).toEqual(['write']);
+      expect(second.nextCursor).toBeUndefined();
+      await expect(client.listTools({ cursor: 'made-up' })).rejects.toThrow('Unknown cursor made-up');
+    } finally {
+      await client.close();
+    }
+  });
+
   it('serves every streamable HTTP client its own session and announces tool changes to each', async () => {
     const server = await startFakeMcpHttpServer({ tools: [{ name: 'echo', reply: { text: { argument: 'text' } } }] });
     const clients = [await connectHttp(server.url), await connectHttp(server.url)];

@@ -272,6 +272,7 @@ export function bootActivePrPreview(deps: BootPrPreviewDeps = {}): boolean {
     bootFailures: persisted.bootFailures + 1,
     ...(persisted.lastBootError !== undefined ? { lastBootError: persisted.lastBootError } : {}),
     lastRollback: persisted.lastRollback,
+    ...(persisted.update !== undefined && persisted.update !== null ? { update: persisted.update } : {}),
   });
 
   const hostAppPath = deps.hostAppPath ?? app.getAppPath();

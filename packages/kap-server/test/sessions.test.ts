@@ -1532,6 +1532,9 @@ describe('server-v2 /api/v1/sessions', () => {
       getManagedUserInfo: async () => ({ kind: 'error', message: 'unused' }),
       listManagedWorkspaces: async () => ({ kind: 'error', message: 'unused' }),
       switchManagedWorkspace: async () => ({ kind: 'error', message: 'unused' }),
+      listQuotaResetCards: async () => ({ kind: 'error', message: 'unused' }),
+      getQuotaResetCardEligibility: async () => ({ kind: 'error', message: 'unused' }),
+      useQuotaResetCard: async () => ({ kind: 'error', message: 'unused' }),
       resolveTokenProvider: () => ({ getAccessToken: async () => 'test-token' }),
       getCachedAccessToken: async () => 'test-token',
       getTelemetryIdentity: async () => null,
@@ -2411,6 +2414,7 @@ describe('server-v2 /api/v1/sessions', () => {
     try {
       const created = await postJson<SessionWire>('/api/v1/sessions', { cwd: worktree });
       const id = created.body.data.id;
+      await settleSessionIndexReadModel(server as RunningServer);
       await closeSessionById((server as RunningServer).core.accessor, id);
       git(main, 'worktree', 'remove', '--force', worktree);
 

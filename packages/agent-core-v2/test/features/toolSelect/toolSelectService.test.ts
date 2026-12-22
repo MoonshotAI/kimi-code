@@ -495,6 +495,7 @@ function registerSharedServices(
   reg.defineInstance(IAgentScopeContext, scope);
   reg.definePartialInstance(IAgentToolPolicyService, {
     isToolSupported: () => true,
+    isToolRetired: () => false,
     isToolActive: (name: string) => activeToolNames === undefined || activeToolNames.has(name),
     isToolDenied: (name: string) => deniedToolNames.has(name),
     getPolicyFingerprint: () => JSON.stringify([

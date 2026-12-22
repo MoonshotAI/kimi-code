@@ -1,6 +1,4 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { createServer } from 'node:http';
-import type { AddressInfo } from 'node:net';
 import { delimiter, join } from 'node:path';
 import { PassThrough, Readable } from 'node:stream';
 
@@ -12,8 +10,9 @@ import {
   readMcpStarts,
   solidPng,
   startFakeMcpHttpServer,
+  startHttpFixture,
 } from '@moonshot-ai/testkit/fixtures';
-import { agent as subagent, call, createFakeModel, createGoal, held, reply, say, thinkSigned, withUsage } from '@moonshot-ai/testkit/model';
+import { agent as subagent, batch, call, createFakeModel, createGoal, held, reply, say, thinkRedacted, thinkSigned, withUsage } from '@moonshot-ai/testkit/model';
 import { verifyModelOnce } from '@moonshot-ai/testkit/vitest';
 import { expect, test as base, vi } from 'vitest';
 
@@ -242,8 +241,7 @@ test('keeps room for a complete compaction summary when measured usage is below 
   expect(requests).toHaveLength(1);
   const body = requests[0]!.body as { max_tokens?: number; max_completion_tokens?: number };
   const budget = body.max_completion_tokens ?? body.max_tokens;
-  expect(budget).toBeGreaterThan(10_000);
-  expect(budget).toBeLessThanOrEqual(131_072 - 90_000);
+  expect(budget).toBe(131_072);
 
   model.script(say('Continued from the summary.'));
   await agent.rpc.prompt({ input: [{ type: 'text', text: 'Continue.' }] });
@@ -794,6 +792,27 @@ base.for(REPLAY_CASES)('sends back the $returned the $type model returned with a
   }
 });
 
+base('sends back the redacted thinking the anthropic model returned with a tool call as redacted_thinking', async () => {
+  const model = createFakeModel();
+  const agent = createTestAgent({ model }, providerServices('anthropic', PROVIDERS[2].baseUrl), permissionModeServices('yolo'));
+  try {
+    model.script(
+      batch(thinkRedacted('redacted-1'), call('LookupTool', {}, { id: 'toolu_1' })),
+      say('done'),
+    );
+    await agent.rpc.prompt({ input: [{ type: 'text', text: 'Look it up.' }] });
+    expect(await agent.untilTurnEnd()).toContainEqual(completed);
+    const body = model.requests('main')[1]!.body as { messages: { role: string; content: unknown[] }[] };
+    expect(body.messages.find(({ role }) => role === 'assistant')!.content).toEqual([
+      { type: 'redacted_thinking', data: 'redacted-1' },
+      expect.objectContaining({ type: 'tool_use', id: 'toolu_1', name: 'LookupTool' }),
+    ]);
+  } finally {
+    await agent.dispose();
+    await model.close();
+  }
+});
+
 base.for(PROVIDERS)('sends MCP tool names that the $type protocol accepts', async ({ type, baseUrl }) => {
   const home = await createTestHome('mcp-tool-names');
   const model = createFakeModel();
@@ -839,13 +858,12 @@ base('localizes a remote MCP resource_link image before handing it to the model 
   const home = await createTestHome('mcp-remote-image');
   const png = solidPng(2, 2);
   let imageHits = 0;
-  const imageHttp = createServer((req, res) => {
+  const imageHttp = await startHttpFixture((_req, res) => {
     imageHits += 1;
     res.writeHead(200, { 'content-type': 'application/octet-stream' });
     res.end(png);
   });
-  await new Promise<void>((resolve) => imageHttp.listen(0, '127.0.0.1', resolve));
-  const imageUrl = `http://127.0.0.1:${String((imageHttp.address() as AddressInfo).port)}/pet.png`;
+  const imageUrl = `${imageHttp.origin}/pet.png`;
   const mcpServer = await startFakeMcpHttpServer({
     name: 'canva',
     tools: [{ name: 'generate-image' }],
@@ -914,7 +932,7 @@ base('localizes a remote MCP resource_link image before handing it to the model 
     } finally {
       await manager.shutdown();
       await mcpServer.close();
-      await new Promise<void>((resolve, reject) => imageHttp.close((err) => err ? reject(err) : resolve()));
+      await imageHttp.close();
       await model.close();
       await home.remove();
     }

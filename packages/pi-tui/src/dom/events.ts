@@ -113,7 +113,10 @@ export class TuiPointerEvent<out TCurrent = Element> extends TuiEvent<TCurrent, 
 	}
 }
 
-/** A turn of the mouse wheel, in rows: deltaY is positive when the content should move up to show what is below. */
+/**
+ * A turn of the mouse wheel: deltaX, in columns, is positive when the content should move left to show what is right of
+ * it, and deltaY, in rows, is positive when the content should move up to show what is below.
+ */
 export class TuiWheelEvent<out TCurrent = Element> extends TuiPointerEvent<TCurrent> {
 	readonly deltaX: number;
 	readonly deltaY: number;

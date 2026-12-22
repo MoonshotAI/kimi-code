@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { DaemonApiError, SERVER_AUTH_UNAUTHORIZED_CODE } from '@moonshot-ai/app-core/api';
 import type { AppSession, KimiEventConnection, KimiWebApi, PromptSubmission, PromptSubmitResult } from '@moonshot-ai/app-core/api';
 import type { ConversationItem, ConversationTurn, ToolCallItem, UserMessageItem } from '@moonshot-ai/app-core/conversation';
-import { useSideChat, type UseSideChatDeps } from '../src/client/useSideChat';
+import { createSideChat as buildSideChat, type UseSideChatDeps } from '../src/client/useSideChat';
 import { createSideChatCloseGuard } from '../src/panel/sideChatCloseGuard';
 import { createConversationPool } from '../src/composables/useConversations';
 import { sideChatDrafts } from '../src/client/sideChatDrafts';
@@ -150,7 +150,7 @@ function createSideChat(overrides: Partial<UseSideChatDeps> = {}) {
   });
   let optimisticId = 0;
   const pushOperationFailure = vi.fn();
-  const sideChat = useSideChat({
+  const sideChat = buildSideChat({
     api: () => api,
     conversations,
     pushOperationFailure,
@@ -174,7 +174,7 @@ function createSideChat(overrides: Partial<UseSideChatDeps> = {}) {
   return { sideChat, conversations, connection, pushOperationFailure, loaded, deliver };
 }
 
-function userTexts(turns: ReturnType<ReturnType<typeof useSideChat>['sideChatTurnsOf']>) {
+function userTexts(turns: ReturnType<ReturnType<typeof buildSideChat>['sideChatTurnsOf']>) {
   return turns.filter((turn) => turn.role === 'user').map((turn) => turn.text);
 }
 

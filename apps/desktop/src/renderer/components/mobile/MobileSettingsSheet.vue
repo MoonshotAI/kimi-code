@@ -7,7 +7,7 @@ import { showWorkspaceSwitchFailureToast } from '../../lib/workspaceSwitchToast'
 import type { ColorScheme, FontScale } from '@moonshot-ai/app-client/client';
 import { toast, useKimiWebClient } from '@moonshot-ai/app-client/client';
 import { effortSwitchStore } from '@moonshot-ai/app-client/stores';
-import { runningSendModeOptions, useActivityRunFolding, useBrowserTabTitle, useConfirmDialog, useRunningSendMode, useTurnFolding, type RunningSendMode, type SettingsHighlightKey } from '@moonshot-ai/app-client/composables';
+import { runningSendModeOptions, useAccount, useActivityRunFolding, useBrowserTabTitle, useConfirmDialog, useRunningSendMode, useTurnFolding, type RunningSendMode, type SettingsHighlightKey } from '@moonshot-ai/app-client/composables';
 import {
   isRcLocation,
   managedWorkspaceDisplayName,
@@ -17,9 +17,12 @@ import {
 import { BottomSheet, BrowserTabTitleSetting, KimiCodeWordmark, ProvidersPanel } from '@moonshot-ai/app-components';
 import LanguageSwitcher from '../settings/LanguageSwitcher.vue';
 import PlanUsageCard from '../settings/PlanUsageCard.vue';
+import QuotaResetCardsSection from '../settings/QuotaResetCardsSection.vue';
+import QuotaResetHistoryPage from '../settings/QuotaResetHistoryPage.vue';
+import { useQuotaResetCards } from '../../composables/useQuotaResetCards';
 import { Avatar, Button, Icon, Spinner, Switch } from '@moonshot-ai/app-ui';
 
-const { t } = useI18n();
+const { t, locale } = useI18n();
 const { isConfirmOpen } = useConfirmDialog();
 
 const { runningSendMode, setRunningSendMode } = useRunningSendMode();
@@ -82,6 +85,7 @@ type SubpageView =
   | 'conversation'
   | 'account'
   | 'usage'
+  | 'quotaResetHistory'
   | 'appearance'
   | 'runningSend'
   | 'tabTitle'
@@ -122,6 +126,7 @@ const sheetTitle = computed(() => {
   if (view.value === 'conversation') return t('mobile.tabSessions');
   if (view.value === 'account') return t('mobile.groupAccount');
   if (view.value === 'usage') return t('settings.planUsage.title');
+  if (view.value === 'quotaResetHistory') return t('settings.quotaReset.historyTitle');
   if (view.value === 'appearance') return t('theme.colorSchemeLabel');
   if (view.value === 'runningSend') return t('settings.runningSendMode');
   if (view.value === 'tabTitle') return t('settings.browserTabTitle');
@@ -135,13 +140,13 @@ const sheetShowBack = computed(
     view.value !== 'providers',
 );
 
-const sheetCloseOnEsc = computed(
-  () => !isConfirmOpen.value && effortSwitchConfirmPending.value === null,
-);
-
 function onSheetBack(): void {
   if (view.value === 'runningSend' || view.value === 'tabTitle') {
     view.value = 'conversation';
+    return;
+  }
+  if (view.value === 'quotaResetHistory') {
+    view.value = 'usage';
     return;
   }
   view.value = 'main';
@@ -165,28 +170,65 @@ const appVersionText =
 const homeUsagePct = ref<string | null>(null);
 let usageSeq = 0;
 
+function refreshHomeUsage(): void {
+  homeUsagePct.value = null;
+  if (!props.modelValue || !signedIn.value) return;
+  const seq = ++usageSeq;
+  void (async () => {
+    try {
+      const res = await client.getUsage();
+      if (seq !== usageSeq) return;
+      if (res.kind === 'ok') {
+        const rows = quotaUsageRows(res.quota);
+        if (rows.length > 0) {
+          homeUsagePct.value = `${usagePercent(rows[0]!.entry.usedRatio)}%`;
+        }
+      }
+    } catch {
+      if (seq === usageSeq) homeUsagePct.value = null;
+    }
+  })();
+}
+
 watch(
   [() => props.modelValue, signedIn],
-  ([open, isSignedIn]) => {
-    homeUsagePct.value = null;
-    if (!open || !isSignedIn) return;
-    const seq = ++usageSeq;
-    void (async () => {
-      try {
-        const res = await client.getUsage();
-        if (seq !== usageSeq) return;
-        if (res.kind === 'ok') {
-          const rows = quotaUsageRows(res.quota);
-          if (rows.length > 0) {
-            homeUsagePct.value = `${usagePercent(rows[0]!.entry.usedRatio)}%`;
-          }
-        }
-      } catch {
-        if (seq === usageSeq) homeUsagePct.value = null;
-      }
-    })();
+  () => {
+    refreshHomeUsage();
   },
   { immediate: true },
+);
+
+const mobilePlanUsageCardRef = ref<InstanceType<typeof PlanUsageCard> | null>(null);
+const mobileQuotaResetPlanUnsupported = computed(
+  () =>
+    client.managedMembership?.value === 'free' ||
+    mobilePlanUsageCardRef.value?.isFreeAccountError === true,
+);
+const mobileQuotaResetAccountKey = computed(
+  () => `${props.managedUserInfo?.userId ?? ''}:${props.managedUserInfo?.workspaceName ?? ''}`,
+);
+const account = useAccount();
+const mobileQuotaResetCards = useQuotaResetCards({
+  api: account,
+  signedIn,
+  active: computed(
+    () => props.modelValue && (view.value === 'usage' || view.value === 'quotaResetHistory'),
+  ),
+  locale,
+  accountKey: mobileQuotaResetAccountKey,
+  t,
+  onQuotaChanged: async () => {
+    await mobilePlanUsageCardRef.value?.reload();
+    refreshHomeUsage();
+  },
+});
+
+const sheetCloseOnEsc = computed(
+  () =>
+    !isConfirmOpen.value &&
+    effortSwitchConfirmPending.value === null &&
+    mobileQuotaResetCards.confirmCard.value === null &&
+    mobileQuotaResetCards.noQuotaCard.value === null,
 );
 
 const mobileWorkspaceQuery = ref('');
@@ -452,7 +494,21 @@ function onLogout(): void {
       </div>
 
       <div v-if="view === 'usage'" class="pref-usage-sub">
-        <PlanUsageCard :on-fetch-usage="client.getUsage" :active="modelValue && view === 'usage'" />
+        <PlanUsageCard
+          ref="mobilePlanUsageCardRef"
+          :on-fetch-usage="client.getUsage"
+          :active="modelValue && view === 'usage'"
+        />
+        <QuotaResetCardsSection
+          v-if="signedIn"
+          :controller="mobileQuotaResetCards"
+          :plan-unsupported="mobileQuotaResetPlanUnsupported"
+          @open-history="view = 'quotaResetHistory'"
+        />
+      </div>
+
+      <div v-if="view === 'quotaResetHistory'" class="pref-usage-sub pref-qr-history-sub">
+        <QuotaResetHistoryPage :controller="mobileQuotaResetCards" hide-header />
       </div>
 
       <div v-if="view === 'appearance'" class="pref-sub pref-scheme-sub">
@@ -775,6 +831,12 @@ function onLogout(): void {
 }
 .pref-usage-sub :deep(.sec) {
   margin-bottom: 0;
+}
+.pref-usage-sub :deep(.sec + .sec) {
+  margin-top: var(--space-5);
+}
+.pref-qr-history-sub {
+  padding-top: var(--space-2);
 }
 .group-title {
   padding: var(--space-3) var(--space-4) var(--space-2);

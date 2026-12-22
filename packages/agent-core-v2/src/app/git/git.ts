@@ -111,6 +111,7 @@ export interface IGitService {
   readonly _serviceBrand: undefined;
 
   status(cwd: string, options?: GitStatusOptions): Promise<FsGitStatusResponse>;
+  currentBranch(cwd: string): Promise<string | null>;
   pullRequest(cwd: string): Promise<FsPullRequest | null>;
   pullRequestLookup(cwd: string): Promise<FsPullRequestLookup>;
   diff(cwd: string, relPath: string, absPath: string): Promise<FsDiffResponse>;

@@ -51,6 +51,26 @@ function createHost(mode: TuiMode, tuiDom: boolean): ActiveTuiRenderer {
 }
 
 describe('createInteractiveTui', () => {
+  it.each([false, true])('ignores stale focus when a right-click paste is pending (DOM: %s)', async (tuiDom) => {
+    const host = createHost('fullscreen', tuiDom);
+    const paste = hostOptions.get(host)?.onRightClickPaste;
+    const editor = { render: () => [], invalidate: () => {}, handleInput: vi.fn() };
+    const recover = vi.fn();
+    host.recoverTerminalFocus = recover;
+    host.setFocus(editor);
+    paste?.();
+    host.setFocus(null);
+    await Promise.resolve();
+    expect(editor.handleInput).not.toHaveBeenCalled();
+
+    host.setFocus(editor);
+    paste?.();
+    host.recoverTerminalFocus = vi.fn();
+    await vi.waitFor(() => expect(editor.handleInput).toHaveBeenCalledOnce());
+    expect(recover).not.toHaveBeenCalled();
+    expect(host.recoverTerminalFocus).not.toHaveBeenCalled();
+  });
+
   it.each([false, true])('creates the main screen for regular mode when tuiDom is %s', (tuiDom) => {
     expect(createHost('regular', tuiDom)).toBeInstanceOf(TuiMainScreen);
   });
@@ -82,10 +102,13 @@ describe('createInteractiveTui', () => {
     const pasted: string[] = [];
     const editor: Component = { render: () => [], invalidate: () => {}, handleInput: (data) => pasted.push(data) };
     host.setFocus(editor);
+    const recover = vi.fn();
+    host.recoverTerminalFocus = recover;
     options?.onRightClickPaste?.();
     await vi.waitFor(() => {
       expect(pasted).toEqual(['\u001B[200~pasted\u001B[201~']);
     });
+    expect(recover).toHaveBeenCalledOnce();
   });
 });
 

@@ -67,8 +67,6 @@ import {
   type TestAgentServiceOverride,
 } from '../../harness';
 import { recordingTelemetry, type TelemetryRecord } from '../../app/telemetry/stubs';
-import { stubFlag } from '../../app/flag/stubs';
-import { IFlagService } from '#/app/flag/flag';
 import { stubLoopHookRegistry, stubLoopWithHooks, type StubLoop, type StubTurn } from '../../agent/loop/stubs';
 import { stubToolExecutorEvents, type TestToolHookContext, type ToolExecutorEventStubs } from '../../agent/toolExecutor/stubs';
 import { executeAgentTool, type ExecutedAgentToolResult } from '../../agent/toolExecutor/execute';
@@ -2679,11 +2677,11 @@ describe('AgentGoalService fork boundaries', () => {
   });
 });
 
-describe('AgentGoalService WaitFor regression', () => {
-  itWithModel('does not launch a goal continuation while WaitFor is pending', async ({ model }) => {
-    const ctx = await createTestAgent(appService(IFlagService, stubFlag((id) => id === 'wait_for')), { model });
+describe('AgentGoalService TaskOutput regression', () => {
+  itWithModel('does not launch a goal continuation while TaskOutput is pending', async ({ model }) => {
+    const ctx = await createTestAgent({ model });
     try {
-      ctx.configure({ tools: ['WaitFor', 'UpdateGoal'] });
+      ctx.configure({ tools: ['TaskOutput', 'UpdateGoal'] });
       installControlledTask(ctx);
       await ctx.restorePersisted();
       const controlled = await startControlledTaskInLoop(ctx, model, { description: 'bg work' });
@@ -2700,7 +2698,7 @@ describe('AgentGoalService WaitFor regression', () => {
       });
 
       model.script(
-        call('WaitFor', { timeout: 30 }, { id: 'wait_1' }),
+        call('TaskOutput', { timeout: 30 }, { id: 'wait_1' }),
         say('slice done'),
         call('UpdateGoal', { status: 'complete' }, { id: 'ug_1' }),
         say('done'),
@@ -2731,7 +2729,7 @@ describe('AgentGoalService WaitFor regression', () => {
   });
 });
 
-describe('AgentGoalService WaitFor background scenarios', () => {
+describe('AgentGoalService TaskOutput background scenarios', () => {
   const model = useTestkitModel();
 
   function controllableSpawn(): {
@@ -2806,7 +2804,6 @@ describe('AgentGoalService WaitFor background scenarios', () => {
     const sh = controllableSpawn();
     const ctx = await createTestAgent(
       { model: model() },
-      appService(IFlagService, stubFlag((id) => id === 'wait_for')),
       execEnvServices({ processRunner: { spawn: sh.spawn } }),
       permissionModeServices('yolo'),
     );
@@ -2818,7 +2815,7 @@ describe('AgentGoalService WaitFor background scenarios', () => {
 
       model().script(
         call('Bash', { command: 'sleep 30', run_in_background: true, description: 'bg sleep' }, { id: 'bash_1' }),
-        call('WaitFor', { timeout: 30 }, { id: 'wait_1' }),
+        call('TaskOutput', { timeout: 30 }, { id: 'wait_1' }),
       );
       model().script(
         call('UpdateGoal', { status: 'complete' }, { id: 'ug_1' }),
@@ -2840,7 +2837,7 @@ describe('AgentGoalService WaitFor background scenarios', () => {
       expect(model().requests()).toHaveLength(4);
       expect(continuationTurnIds).toEqual([]);
       const history = JSON.stringify(model().requests()[2]?.view.messages);
-      expect(history).toContain('wait_status: completed');
+      expect(history).toContain('output_status: completed');
       expect(history).toContain('BG-OUTPUT');
       await expectBackgroundOutput(ctx, 'BG-OUTPUT');
       expect((await ctx.rpc.getGoal({})).goal).toBeNull();
@@ -2851,7 +2848,7 @@ describe('AgentGoalService WaitFor background scenarios', () => {
   });
 
   itWithModel('waits for a dispatched controlled background task and completes the goal without a goal continuation', async ({ model }) => {
-    const ctx = await createTestAgent(appService(IFlagService, stubFlag((id) => id === 'wait_for')), { model });
+    const ctx = await createTestAgent({ model });
     try {
       ctx.configure();
       installControlledTask(ctx);
@@ -2864,7 +2861,7 @@ describe('AgentGoalService WaitFor background scenarios', () => {
       const { continuationTurnIds, endedReasons } = watchTurns(ctx);
 
       model.script(
-        call('WaitFor', { timeout: 30 }, { id: 'wait_1' }),
+        call('TaskOutput', { timeout: 30 }, { id: 'wait_1' }),
         call('UpdateGoal', { status: 'complete' }, { id: 'ug_1' }),
         say('done'),
       );
@@ -2880,7 +2877,7 @@ describe('AgentGoalService WaitFor background scenarios', () => {
       await vi.waitFor(() => expect(model.requests()).toHaveLength(baselineRequests + 3));
       expect(continuationTurnIds).toEqual([]);
       const history = JSON.stringify(model.requests()[baselineRequests + 1]?.view.messages);
-      expect(history).toContain('wait_status: completed');
+      expect(history).toContain('output_status: completed');
       expect(history).toContain('kind: question');
       expect(history).toContain('SUBAGENT-FINDINGS');
       expect((await ctx.rpc.getGoal({})).goal).toBeNull();
@@ -2890,11 +2887,10 @@ describe('AgentGoalService WaitFor background scenarios', () => {
     }
   });
 
-  it('waits again after a WaitFor timeout and still completes the goal without continuations', async () => {
+  it('waits again after a TaskOutput timeout and still completes the goal without continuations', async () => {
     const sh = controllableSpawn();
     const ctx = await createTestAgent(
       { model: model() },
-      appService(IFlagService, stubFlag((id) => id === 'wait_for')),
       execEnvServices({ processRunner: { spawn: sh.spawn } }),
       permissionModeServices('yolo'),
     );
@@ -2906,10 +2902,10 @@ describe('AgentGoalService WaitFor background scenarios', () => {
 
       model().script(
         call('Bash', { command: 'sleep 30', run_in_background: true, description: 'bg sleep' }, { id: 'bash_1' }),
-        call('WaitFor', { timeout: 1 }, { id: 'wait_1' }),
+        call('TaskOutput', { timeout: 1 }, { id: 'wait_1' }),
       );
       model().script(
-        call('WaitFor', { timeout: 30 }, { id: 'wait_2' }),
+        call('TaskOutput', { timeout: 30 }, { id: 'wait_2' }),
         call('UpdateGoal', { status: 'complete' }, { id: 'ug_1' }),
       );
       model().script(say('done'));
@@ -2921,7 +2917,7 @@ describe('AgentGoalService WaitFor background scenarios', () => {
 
       expect(continuationTurnIds).toEqual([]);
       const timedOutHistory = JSON.stringify(model().requests()[2]?.view.messages);
-      expect(timedOutHistory).toContain('wait_status: timed_out');
+      expect(timedOutHistory).toContain('output_status: timed_out');
       expect(timedOutHistory).toContain('[still_running]');
 
       sh.pushOutput('BG-OUTPUT\n');
@@ -2932,7 +2928,7 @@ describe('AgentGoalService WaitFor background scenarios', () => {
       expect(model().requests()).toHaveLength(5);
       expect(continuationTurnIds).toEqual([]);
       const completedHistory = JSON.stringify(model().requests()[3]?.view.messages);
-      expect(completedHistory).toContain('wait_status: completed');
+      expect(completedHistory).toContain('output_status: completed');
       expect(completedHistory).toContain('BG-OUTPUT');
       await expectBackgroundOutput(ctx, 'BG-OUTPUT');
       expect((await ctx.rpc.getGoal({})).goal).toBeNull();
@@ -2942,11 +2938,10 @@ describe('AgentGoalService WaitFor background scenarios', () => {
     }
   });
 
-  it('runs a ten-turn goal chain with WaitFor in a continuation turn', async () => {
+  it('runs a ten-turn goal chain with TaskOutput in a continuation turn', async () => {
     const sh = controllableSpawn();
     const ctx = await createTestAgent(
       { model: model() },
-      appService(IFlagService, stubFlag((id) => id === 'wait_for')),
       execEnvServices({ processRunner: { spawn: sh.spawn } }),
       permissionModeServices('yolo'),
     );
@@ -2960,7 +2955,7 @@ describe('AgentGoalService WaitFor background scenarios', () => {
         call('Bash', { command: 'sleep 30', run_in_background: true, description: 'bg sleep' }, { id: 'bash_1' }),
         say('slice 1 done'),
       );
-      model().script(call('WaitFor', { timeout: 30 }, { id: 'wait_1' }));
+      model().script(call('TaskOutput', { timeout: 30 }, { id: 'wait_1' }));
       for (let round = 2; round <= 9; round++) {
         model().script(say(`slice ${String(round)} done`));
       }
@@ -2984,7 +2979,7 @@ describe('AgentGoalService WaitFor background scenarios', () => {
       expect(continuationTurnIds).toHaveLength(9);
       expect(endedReasons).toEqual(Array<string>(12).fill('completed'));
       const waitResultHistory = JSON.stringify(model().requests()[3]?.view.messages);
-      expect(waitResultHistory).toContain('wait_status: completed');
+      expect(waitResultHistory).toContain('output_status: completed');
       expect(waitResultHistory).toContain('BG-OUTPUT');
       await expectBackgroundOutput(ctx, 'BG-OUTPUT');
       expect((await ctx.rpc.getGoal({})).goal).toBeNull();
@@ -2994,10 +2989,10 @@ describe('AgentGoalService WaitFor background scenarios', () => {
   });
 });
 
-describe('AgentGoalService WaitFor flag', () => {
+describe('AgentGoalService TaskOutput availability', () => {
   const model = useTestkitModel();
 
-  it('does not offer WaitFor by default when the experimental flag is unset', async () => {
+  it('offers TaskOutput by default without exposing WaitFor', async () => {
     const ctx = await createTestAgent({ model: model() });
     try {
       ctx.configure();
@@ -3015,7 +3010,9 @@ describe('AgentGoalService WaitFor flag', () => {
       expect(model().requests()).toHaveLength(3);
 
       for (const call of model().requests()) {
-        expect(call.view.tools.map((tool) => tool.name)).not.toContain('WaitFor');
+        const names = call.view.tools.map((tool) => tool.name);
+        expect(names).toContain('TaskOutput');
+        expect(names).not.toContain('WaitFor');
       }
       expect((await ctx.rpc.getGoal({})).goal).toBeNull();
     } finally {

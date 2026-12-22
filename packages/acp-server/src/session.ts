@@ -268,10 +268,9 @@ export class AcpSession {
       events.on('compaction.cancelled', () => {
         this.emitLocalChunk('Compaction cancelled.');
       }),
-      events.on('compaction.blocked', () => {
-        this.emitLocalChunk(
-          'Compaction is blocked by the current turn; retry when the turn is idle.',
-        );
+      events.on('error', (event) => {
+        if (event['code'] !== 'compaction.failed') return;
+        this.emitLocalChunk(`Compaction failed: ${event.message}`);
       }),
       events.on('warning', (event) => {
         if (event.code !== 'auto_review_unavailable') return;

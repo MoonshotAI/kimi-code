@@ -1,3 +1,4 @@
+import { TestkitError } from '#/errors';
 import { openaiRequestProblems } from '#/model/acceptance/openai';
 import { emissionsOf, type Emission } from '#/model/emission';
 import {
@@ -93,6 +94,8 @@ function deltaOf(emission: Emission): Record<string, unknown> {
     case 'think':
       if (emission.signature === undefined) return { reasoning_content: emission.text };
       return { reasoning_details: signedDetails(emission.text, emission.signature, 0) };
+    case 'redacted_think':
+      throw new TestkitError('thinkRedacted() is only supported by the anthropic protocol');
     case 'call-start':
       return {
         tool_calls: [{ index: emission.callIndex, id: emission.id, type: 'function', function: { name: emission.call.name, arguments: '' }, ...extrasOf(emission.call) }],

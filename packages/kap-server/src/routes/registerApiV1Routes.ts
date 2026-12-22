@@ -29,6 +29,7 @@ import { registerOAuthRoutes } from './oauth';
 import { registerPluginsRoutes } from './plugins';
 import { registerPromptsRoutes } from './prompts';
 import { registerRemoteControlRoutes, type RemoteControlRouteOptions } from './remoteControl';
+import { registerResourceConfigsRoutes } from './resourceConfigs';
 import { registerSessionMediaRoutes } from './sessionMedia';
 import { registerSessionRatingRoutes } from './sessionRating';
 import { registerSessionExportRoute } from './sessionExport';
@@ -156,6 +157,10 @@ export async function registerApiV1Routes(
       registerConfigRoutes(apiV1 as unknown as Parameters<typeof registerConfigRoutes>[0], core);
       registerClientConfigsRoutes(
         apiV1 as unknown as Parameters<typeof registerClientConfigsRoutes>[0],
+        core,
+      );
+      registerResourceConfigsRoutes(
+        apiV1 as unknown as Parameters<typeof registerResourceConfigsRoutes>[0],
         core,
       );
       registerModelCatalogRoutes(
