@@ -5,6 +5,7 @@ import type {
   StorageRevision,
   StorageWriteOptions,
 } from '../storage';
+import { TrackedAppend, TrackedRewrite } from '../write-receipt';
 
 export class InMemoryStorageService implements Storage {
 
@@ -39,6 +40,7 @@ export class InMemoryStorageService implements Storage {
   ): Promise<void> {
     options.signal?.throwIfAborted();
     this.bucket(scope).set(key, data);
+    if (options instanceof TrackedRewrite) options.after = { size: data.length, revision: data };
     this.mtimes.set(this.keyFor(scope, key), Date.now());
   }
 
@@ -70,19 +72,21 @@ export class InMemoryStorageService implements Storage {
     scope: string,
     key: string,
     data: Uint8Array,
-    _options: StorageAppendOptions = {},
+    options: StorageAppendOptions = {},
   ): Promise<void> {
     const bucket = this.bucket(scope);
     const existing = bucket.get(key);
-    if (existing === undefined) {
-      bucket.set(key, data);
-      this.mtimes.set(this.keyFor(scope, key), Date.now());
-      return;
+    let merged = data;
+    if (existing !== undefined) {
+      merged = new Uint8Array(existing.byteLength + data.byteLength);
+      merged.set(existing, 0);
+      merged.set(data, existing.byteLength);
     }
-    const merged = new Uint8Array(existing.byteLength + data.byteLength);
-    merged.set(existing, 0);
-    merged.set(data, existing.byteLength);
     bucket.set(key, merged);
+    if (options instanceof TrackedAppend) {
+      options.before = { size: existing?.length ?? 0, revision: existing };
+      options.after = { size: merged.length, revision: merged };
+    }
     this.mtimes.set(this.keyFor(scope, key), Date.now());
   }
 

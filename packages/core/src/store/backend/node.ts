@@ -1,4 +1,5 @@
-import { createReadStream, statSync } from 'node:fs';
+import { createReadStream, fstatSync, fsync, statSync, type BigIntStats } from 'node:fs';
+import { promisify } from 'node:util';
 import { mkdir, open, readFile, readdir, stat, unlink } from 'node:fs/promises';
 import { dirname, join } from 'pathe';
 
@@ -13,6 +14,21 @@ import type {
   StorageWriteOptions,
 } from '../storage';
 import { toStorageIoError } from '../storage';
+import { TrackedAppend, TrackedRewrite } from '../write-receipt';
+
+const syncFd = promisify(fsync);
+
+function revision(file: BigIntStats): StorageRevision {
+  return { size: Number(file.size), revision: `${file.dev}:${file.ino}:${file.mtimeNs}:${file.ctimeNs}` };
+}
+
+function snapshot(target: number | string): BigIntStats | undefined {
+  try {
+    return typeof target === 'number' ? fstatSync(target, { bigint: true }) : statSync(target, { bigint: true });
+  } catch {
+    return undefined;
+  }
+}
 
 const TORN_READ_RETRIES = 3;
 const TORN_READ_RETRY_DELAY_MS = 15;
@@ -82,7 +98,18 @@ export class FileStorageService implements Storage {
     const filePath = this.pathFor(scope, key);
     try {
       await mkdir(dirname(filePath), { recursive: true, mode: this.dirMode });
-      await atomicWrite(filePath, data, undefined, this.fileMode, options.signal);
+      let temp: BigIntStats | undefined;
+      const capture = async (fd: number) => {
+        await syncFd(fd);
+        temp = snapshot(fd);
+      };
+      await atomicWrite(filePath, data, options instanceof TrackedRewrite ? capture : undefined, this.fileMode, options.signal);
+      if (options instanceof TrackedRewrite && temp !== undefined) {
+        const file = snapshot(filePath);
+        if (file?.dev === temp.dev && file.ino === temp.ino && file.mtimeNs === temp.mtimeNs && file.size === temp.size) {
+          options.after = revision(file);
+        }
+      }
       await this.syncDirOnce(dirname(filePath));
     } catch (error) {
       options.signal?.throwIfAborted();
@@ -120,6 +147,10 @@ export class FileStorageService implements Storage {
 
       const fh = await open(filePath, 'a', this.fileMode);
       try {
+        if (options instanceof TrackedAppend) {
+          const before = snapshot(fh.fd);
+          if (before) options.before = revision(before);
+        }
         if (data.byteLength > 0) {
           await fh.writeFile(data);
         }
@@ -127,6 +158,10 @@ export class FileStorageService implements Storage {
           await fh.sync();
         }
       } finally {
+        if (options instanceof TrackedAppend) {
+          const after = snapshot(fh.fd);
+          if (after) options.after = revision(after);
+        }
         await fh.close();
       }
       await this.syncDirOnce(dir);
@@ -179,8 +214,7 @@ export class FileStorageService implements Storage {
   revisionSync(scope: string, key: string): StorageRevision | undefined {
     const filePath = this.pathFor(scope, key);
     try {
-      const file = statSync(filePath, { bigint: true });
-      return { size: Number(file.size), revision: `${file.dev}:${file.ino}:${file.mtimeNs}:${file.ctimeNs}` };
+      return revision(statSync(filePath, { bigint: true }));
     } catch (error) {
       if (isEnoent(error)) return undefined;
       throw this.mapError(error, { path: filePath, op: 'stat' });

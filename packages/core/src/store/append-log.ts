@@ -1,5 +1,6 @@
 import { log, type LogImpl } from '#/utils/log';
 
+import { sameRevision, TrackedAppend, TrackedRewrite } from './write-receipt';
 import {
   isStorageError,
   StorageError,
@@ -114,6 +115,7 @@ interface AppendRecovery {
   readonly base: StorageRevision;
   readonly encoded: Uint8Array;
   readonly externallyModifiedAtStart: boolean;
+  readonly checkpoint: StorageRevision | undefined;
 }
 
 interface LogState {
@@ -337,7 +339,8 @@ export class AppendLogStore {
       }
       try {
         state.rewriteInFlight = encoded.length;
-        await this.storage.write(scope, key, encoded, { atomic: true });
+        const receipt = options?.onCommit && new TrackedRewrite();
+        await this.storage.write(scope, key, encoded, receipt ?? { atomic: true });
         state.rewriteInFlight = undefined;
         state.storageFailure = undefined;
         state.recovery = undefined;
@@ -345,8 +348,8 @@ export class AppendLogStore {
         state.guardWarned = false;
         state.knownLength = encoded.length;
         const disk = this.diskState(scope, key);
-        state.knownRevision = disk?.revision;
-        if (options?.onCommit !== undefined && disk?.size === encoded.length) {
+        state.knownRevision = receipt?.after?.revision ?? disk?.revision;
+        if (options?.onCommit !== undefined && disk?.size === encoded.length && sameRevision(receipt?.after, disk)) {
           this.confirm(encoded, disk, undefined, () => options.onCommit);
         }
         return true;
@@ -663,9 +666,11 @@ export class AppendLogStore {
       if (start === undefined) return wrote;
       const base = recovery?.base ?? start.disk;
       const externallyModifiedAtStart = recovery?.externallyModifiedAtStart ?? start.modified;
+      const checkpoint = recovery === undefined ? base : recovery.checkpoint;
+      const receipt = state.confirmations && new TrackedAppend();
       try {
         state.inFlightBytes = encoded.length - offset;
-        await this.storage.append(scope, key, encoded.subarray(offset), { durable: true });
+        await this.storage.append(scope, key, encoded.subarray(offset), receipt ?? { durable: true });
         state.inFlightBytes = 0;
         state.recovery = undefined;
         wrote = true;
@@ -673,8 +678,14 @@ export class AppendLogStore {
         const confirmations = state.confirmations;
         const adopt = !externallyModifiedAtStart && (state.readEpoch > 0 || state.knownLength !== undefined);
         const disk = adopt || confirmations !== undefined ? this.diskState(scope, key) : undefined;
-        if (adopt) state.knownRevision = disk?.revision;
-        if (confirmations !== undefined && base !== undefined && disk?.size === base.size + encoded.length) {
+        const continued = receipt?.continuedFrom(checkpoint);
+        if (adopt && (receipt?.before === undefined || continued)) {
+          state.knownRevision = receipt?.after?.revision ?? disk?.revision;
+        }
+        if (
+          confirmations !== undefined && base !== undefined && disk?.size === base.size + encoded.length &&
+          continued && sameRevision(receipt?.after, disk)
+        ) {
           this.confirm(encoded, disk, base, (index) => confirmations[index]);
         }
         state.appendedBytes += encoded.length;
@@ -688,7 +699,10 @@ export class AppendLogStore {
           }
           throw state.storageFailure.error;
         }
-        state.recovery = { batch, encoded, base, externallyModifiedAtStart };
+        state.recovery = {
+          batch, encoded, base, externallyModifiedAtStart,
+          checkpoint: receipt?.continuedFrom(checkpoint) ? receipt.after : checkpoint,
+        };
         throw error;
       }
       if (state.cutoverEpoch !== cutoverEpoch) {
