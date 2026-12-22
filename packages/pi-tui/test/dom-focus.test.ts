@@ -482,6 +482,31 @@ describe("DOM focus and events", () => {
 			env.render();
 			assert.deepStrictEqual(scrolled(), [0, 0]);
 		});
+
+		it("keeps an element in view that text that does not wrap makes wider than the view", () => {
+			const { document, render } = createHarness(20, 6);
+			const above = rowsOf(2);
+			const card = focusableBox();
+			const line = new TextBlock("a line of text that is longer than the view");
+			line.style.textWrap = "nowrap";
+			card.append(line);
+			const view = new ScrollView();
+			Object.assign(view.style, { overflowX: "auto", scrollbarWidth: "none", flexBasis: 0, flexGrow: 1 });
+			view.append(above, card);
+			document.root.append(view);
+			render();
+			card.focus();
+			render();
+			assert.strictEqual(view.scrollTop, 0);
+
+			above.style.height = 8;
+			render();
+			assert.deepStrictEqual([view.scrollTop, view.scrollLeft], [3, 0]);
+
+			view.scrollLeft = 9;
+			render();
+			assert.strictEqual(view.scrollLeft, 9);
+		});
 	});
 
 	it("gives a laid-out block one client rect, and none while it is hidden or not in the document", () => {

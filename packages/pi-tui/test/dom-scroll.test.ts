@@ -4,8 +4,15 @@ import { indexedColor } from "../src/colors.ts";
 import { ScrollView as LegacyScrollView } from "../src/components/scroll-view.ts";
 import { AnsiComponentElement, DOM_ELEMENT, type DomComponent } from "../src/dom/ansi-component-element.ts";
 import { CellAttr, CellBuffer, cellColor } from "../src/dom/cell-buffer.ts";
-import { paintDocument, TuiDocument } from "../src/dom/document.ts";
-import { Box, type Element, ScrollView, type ScrollStyle, type TextBlockStyle } from "../src/dom/element.ts";
+import { paintDocument, renderElementToAnsiLines, TuiDocument } from "../src/dom/document.ts";
+import {
+	Box,
+	type BoxStyle,
+	type Element,
+	ScrollView,
+	type ScrollStyle,
+	type TextBlockStyle,
+} from "../src/dom/element.ts";
 import { layoutDocument } from "../src/dom/layout.ts";
 import { DocumentPointer, hitTest, type PointerInput, scrollByWheel } from "../src/dom/pointer.ts";
 import { Popover } from "../src/dom/popover.ts";
@@ -300,6 +307,279 @@ describe("ScrollView whose content does not fit", () => {
 		render();
 		assert.strictEqual(body.getBoundingClientRect().height, 4);
 		assert.strictEqual(panel.scrollHeight, 6);
+	});
+});
+
+describe("Text that does not wrap in a ScrollView whose overflowX is auto", () => {
+	const LINE = "const total = items.reduce((sum, item) => sum + item.price, 0);";
+	const PROSE = "a paragraph that wraps because it is made of many short words, one after another";
+	const line = (style: Partial<TextBlockStyle> = {}) => text(LINE, { textWrap: "nowrap", ...style });
+	const framed = { borderStyle: "solid", paddingLeft: 1, paddingRight: 1 } as const;
+
+	function box(style: Partial<BoxStyle>, ...children: Element[]): Box {
+		const element = new Box();
+		Object.assign(element.style, style);
+		element.append(...children);
+		return element;
+	}
+
+	/** Shows the children in a view 30 columns wide without scroll bars, which scrolls sideways. */
+	function show(style: Partial<ScrollStyle>, ...children: Element[]) {
+		const { document, render } = createDocument(30, 12);
+		const view = scrollView({ overflowX: "auto", scrollbarWidth: "none", ...style }, ...children);
+		document.root.append(view);
+		render();
+		return { document, render, view };
+	}
+
+	it("can be scrolled to its end wherever it is in the view, as in Chrome", () => {
+		// Chrome's scrollWidth is 2 less for a box with a frame in a column: the text runs out of it, over its frame.
+		const cases: [name: string, style: Partial<ScrollStyle>, child: Element, scrollWidth: number, end: string][] = [
+			["in the view", {}, line(), 63, "item.price, 0);"],
+			["in a view that is a row", { flexDirection: "row" }, line(), 63, "item.price, 0);"],
+			["in a view that lines up its children", { alignItems: "start" }, line(), 63, "item.price, 0);"],
+			["in a column", {}, box({}, line()), 63, "item.price, 0);"],
+			["in a column with a frame", {}, box(framed, line()), 67, "item.price, 0); │"],
+			["in a row", {}, box({ flexDirection: "row" }, text("12 "), line()), 66, "item.price, 0);"],
+			["with a flexBasis of 0", {}, box({ flexDirection: "row" }, line({ flexGrow: 1, flexBasis: 0 })), 63, "price, 0);"],
+			["in a row that wraps", {}, box({ flexDirection: "row", flexWrap: "wrap" }, line()), 63, "price, 0);"],
+			["in boxes in a row", { flexDirection: "row" }, box(framed, box(framed, line())), 71, "item.price, 0); │ │"],
+		];
+		for (const [name, style, child, scrollWidth, end] of cases) {
+			const { render, view } = show(style, child);
+			assert.deepStrictEqual([view.scrollWidth, view.clientWidth], [scrollWidth, 30], name);
+			view.scrollLeft = 1000;
+			assert.ok(
+				render().some((row) => row.endsWith(end)),
+				`${name}: ${render().join("\n")}`,
+			);
+			assert.strictEqual(view.scrollLeft, scrollWidth - 30, name);
+		}
+	});
+
+	it("leaves text that wraps, text with an ellipsis and views inside at the width of the view", () => {
+		const paragraph = text(PROSE);
+		const cut = line({ textOverflow: "ellipsis" });
+		const inner = scrollView({ overflowX: "auto", scrollbarWidth: "none" }, line());
+		const others = [paragraph, cut, inner];
+		const widths = () => others.map((element) => element.getBoundingClientRect().width);
+
+		const beside = show({}, ...others);
+		assert.strictEqual(beside.view.scrollWidth, 30);
+		assert.deepStrictEqual(beside.render().slice(0, 5), [
+			"a paragraph that wraps because",
+			"it is made of many short",
+			"words, one after another",
+			"const total = items.reduce((s…",
+			"const total = items.reduce((su",
+		]);
+		beside.view.append(line());
+		beside.render();
+		assert.deepStrictEqual([beside.view.scrollWidth, inner.scrollWidth, widths()], [63, 63, [30, 30, 30]]);
+
+		// As in Chrome, where a box in a row is as wide as the line needs, and the rest of the box is laid out at that.
+		for (const [flexDirection, width, height] of [
+			["column", 26, 4],
+			["row", 63, 2],
+		] as const) {
+			const { view } = show({ flexDirection }, box(framed, line(), ...others));
+			assert.deepStrictEqual([view.scrollWidth, widths()], [67, [width, width, width]], flexDirection);
+			assert.strictEqual(paragraph.getBoundingClientRect().height, height, flexDirection);
+		}
+	});
+
+	it("shares a row with text that wraps: it keeps its width, and the other text at least 10 columns", () => {
+		const widthsBeside = (nowrap: string): number[] => {
+			const texts = [text(PROSE), text(nowrap, { textWrap: "nowrap" })];
+			const { view } = show({}, box({ flexDirection: "row" }, ...texts));
+			return [view.scrollWidth, ...texts.map((element) => element.getBoundingClientRect().width)];
+		};
+		// In Chrome the paragraph gets 20, 9 and 9 columns: it keeps at least its longest word.
+		assert.deepStrictEqual(widthsBeside("0123456789"), [30, 20, 10]);
+		assert.deepStrictEqual(widthsBeside("0123456789012345678901"), [32, 10, 22]);
+		assert.deepStrictEqual(widthsBeside(LINE), [73, 10, 63]);
+	});
+
+	it("lets a maxWidth in a row cut it, and the text beside it", () => {
+		const beside = text(PROSE, { flexGrow: 1, flexBasis: 0, maxWidth: 6 });
+		const cut = line({ maxWidth: 15 });
+		const { view } = show({}, box({ flexDirection: "row" }, beside, text("OK", { textWrap: "nowrap" }), cut));
+		assert.deepStrictEqual([beside, cut].map((element) => element.getBoundingClientRect().width), [6, 15]);
+		assert.strictEqual(view.scrollWidth, 30);
+	});
+
+	it("leaves the children of a row that wraps on the lines they fit on", () => {
+		const items = ["1234567890", "2345678901", "3456789012", "4567890123"].map((value) =>
+			text(value, { flexBasis: 0, flexGrow: 1 }),
+		);
+		const wrapping = box({ flexDirection: "row", flexWrap: "wrap" }, ...items, text("x", { textWrap: "nowrap" }));
+		const { render, view } = show({}, wrapping);
+		assert.deepStrictEqual(render().slice(0, 3), ["123456789023456789013456789012", `4567890123${" ".repeat(19)}x`, ""]);
+		assert.strictEqual(view.scrollWidth, 30);
+	});
+
+	it("can be scrolled to in a view that the padding and borders of its boxes fill, as in Chrome", () => {
+		const view = scrollView({ overflowX: "auto", scrollbarWidth: "none" }, box(framed, box(framed, line())));
+		for (const columns of [8, 4, 1]) {
+			const { document, render } = createDocument(columns, 5);
+			document.root.append(view);
+			render();
+			assert.strictEqual(view.scrollWidth, 71);
+			view.scrollLeft = 4;
+			assert.strictEqual(render()[2], LINE.slice(0, columns), `${columns} columns`);
+		}
+	});
+
+	it("gets a row for the scroll bar in a view without a height, unless the bar is thin or not drawn", () => {
+		const { document, render } = createDocument(30, 5);
+		const long = line();
+		const view = scrollView({ overflowX: "auto" }, text("first"), long);
+		document.root.append(view, text("after"));
+		const bar = "━━━━━━━━━━━━━────────────────";
+		assert.deepStrictEqual(render(), ["first", LINE.slice(0, 29), bar, "after", ""]);
+		assert.deepStrictEqual([view.scrollHeight, view.clientHeight], [2, 2]);
+		view.style.flexDirection = "row";
+		assert.deepStrictEqual(render().slice(1, 3), [`${"━".repeat(12)}${"─".repeat(17)}`, "after"]);
+		view.style.flexDirection = "column";
+
+		long.textContent = "short";
+		assert.deepStrictEqual(render(), ["first", "short", "after", "", ""]);
+		long.textContent = LINE;
+		for (const scrollbarWidth of ["thin", "none"] as const) {
+			view.style.scrollbarWidth = scrollbarWidth;
+			assert.strictEqual(render()[2], "after", scrollbarWidth);
+		}
+	});
+
+	it("keeps scrollWidth and scrollLeft right as the text and the rows change", () => {
+		const row = () => box({ flexDirection: "row" }, text("1 ", { flexShrink: 0 }), line());
+		const long = line();
+		const rows = [row(), row()];
+		const { render, view } = show({}, box(framed, long, ...rows), text(PROSE));
+		const after = (change: () => void) => {
+			change();
+			view.scrollLeft = 1000;
+			render();
+			return [view.scrollWidth, view.scrollLeft];
+		};
+		assert.deepStrictEqual(after(() => {}), [69, 39]);
+		assert.deepStrictEqual(after(() => long.append(" // 1234567")), [78, 48]);
+		assert.deepStrictEqual(after(() => (long.textContent = "short")), [69, 39]);
+		assert.deepStrictEqual(after(() => rows[0]!.remove()), [69, 39]);
+		assert.deepStrictEqual(after(() => rows[1]!.remove()), [30, 0]);
+		assert.deepStrictEqual(after(() => (long.textContent = LINE)), [67, 37]);
+		assert.deepStrictEqual(after(() => (long.style.textOverflow = "ellipsis")), [30, 0]);
+		assert.deepStrictEqual(after(() => (long.style.textOverflow = "clip")), [67, 37]);
+		assert.deepStrictEqual(after(() => (long.style.textWrap = "wrap")), [30, 0]);
+		assert.deepStrictEqual(after(() => (long.style.textWrap = "nowrap")), [67, 37]);
+		assert.deepStrictEqual(after(() => (view.style.overflowX = "hidden")), [30, 0]);
+		assert.deepStrictEqual(after(() => (view.style.overflowX = "auto")), [67, 37]);
+	});
+
+	it("lays the rows in a box out again when overflowX changes, or the box moves to another view", () => {
+		const texts = [text("1234567 1234567 1234567 1234567"), text("0123456789012345", { textWrap: "nowrap" })];
+		const rows = box({}, box({ flexDirection: "row" }, ...texts));
+		const { document, render, view } = show({}, rows);
+		const other = scrollView({ scrollbarWidth: "none" });
+		document.root.append(other);
+		const sizes = () => {
+			render();
+			return [...texts.map((element) => element.getBoundingClientRect().width), rows.getBoundingClientRect().height];
+		};
+		const [whole, cut] = [
+			[14, 16, 4],
+			[17, 13, 2],
+		];
+		assert.deepStrictEqual(sizes(), whole);
+		view.style.overflowX = "hidden";
+		assert.deepStrictEqual(sizes(), cut);
+		view.style.overflowX = "auto";
+		assert.deepStrictEqual(sizes(), whole);
+		other.append(rows);
+		assert.deepStrictEqual(sizes(), cut);
+	});
+
+	it("lets the text beside it wrap at the new width when the view gets narrower", () => {
+		const paragraph = text("a paragraph that wraps to two rows");
+		const { document, view } = show({}, box(framed, line(), paragraph));
+		for (const columns of [30, 29]) {
+			layoutDocument(document, columns, 12);
+			assert.deepStrictEqual([view.scrollWidth, paragraph.getBoundingClientRect().width], [67, columns - 4]);
+		}
+	});
+
+	it("is cut in a box rendered on its own, as outside the view, which stays as it was", () => {
+		for (const [content, width] of [
+			["short", 67],
+			["short", 30],
+			[PROSE, 40],
+		] as const) {
+			const build = () => {
+				const beside = text(content);
+				return { beside, around: box(framed, box(framed, line()), box({ flexDirection: "row" }, beside, line())) };
+			};
+			const { around, beside } = build();
+			const { render } = show({}, around);
+			const [shown, besideWidth] = [render(), beside.getBoundingClientRect().width];
+			assert.deepStrictEqual(renderElementToAnsiLines(around, width), renderElementToAnsiLines(build().around, width));
+			assert.deepStrictEqual([render(), beside.getBoundingClientRect().width], [shown, besideWidth], content);
+		}
+	});
+
+	it("is cut in a view whose overflowX is hidden, and in a box or a block that sets its width", () => {
+		const hidden = show({ overflowX: "hidden" }, box(framed, line()), box({ flexDirection: "row" }, text(PROSE), line()));
+		assert.strictEqual(hidden.view.scrollWidth, 30);
+		const sized = show({}, line({ width: 8 }), box({ width: 12 }, line()));
+		assert.strictEqual(sized.view.scrollWidth, 12);
+	});
+
+	it("leaves what is in a box that sets its width as it is outside the view", () => {
+		const long = line();
+		const inRow = [text(PROSE), line()];
+		const fixed = box({ width: 14 }, box(framed, long));
+		const { render, view } = show({}, fixed, box({ width: 20, flexDirection: "row" }, ...inRow), line());
+		const inAuto = render();
+		assert.deepStrictEqual(inAuto.slice(0, 3), ["┌────────────┐", "│ const tota │", "└────────────┘"]);
+		view.style.overflowX = "hidden";
+		assert.deepStrictEqual(render(), inAuto);
+
+		view.style.overflowX = "auto";
+		render();
+		long.scrollIntoView({ inline: "end" });
+		assert.strictEqual(view.scrollLeft, 0);
+		delete fixed.style.width;
+		render();
+		assert.strictEqual(long.getBoundingClientRect().width, 63);
+	});
+
+	it("takes the pointer, and has the borders of its boxes around it, where it is scrolled to", () => {
+		const long = line();
+		const { document, render, view } = show({}, box(framed, long, text("short")));
+		view.scrollLeft = 1000;
+		assert.deepStrictEqual(render().slice(0, 4), [
+			`${"─".repeat(29)}┐`,
+			`${LINE.slice(35)} │`,
+			`${" ".repeat(29)}│`,
+			`${"─".repeat(29)}┘`,
+		]);
+		assert.strictEqual(hitTest(document, 27, 1)?.element, long);
+	});
+
+	it("is selected and copied where it is scrolled to, without the borders of the box around it", async () => {
+		const copied: string[] = [];
+		const view = scrollView({ overflowX: "auto", scrollbarWidth: "none" }, box(framed, line(), line()));
+		const tui = await mount(box({}, view), 30, 5, {
+			copySelection: async (copiedText) => {
+				copied.push(copiedText);
+				return true;
+			},
+		});
+		view.scrollLeft = 1000;
+		assert.strictEqual((await tui.draw())[1], `${LINE.slice(35)} │`);
+		for (const data of ["\x1b[<0;24;2M", "\x1b[<32;30;3M", "\x1b[<0;30;3m"]) tui.terminal.sendInput(data);
+		await tui.draw();
+		assert.deepStrictEqual(copied, [`${LINE.slice(58)}\n${LINE}`]);
+		tui.stop();
 	});
 });
 
