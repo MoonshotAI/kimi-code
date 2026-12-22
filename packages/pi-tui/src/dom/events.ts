@@ -261,26 +261,32 @@ function matches(listener: Listener, type: string, callback: (event: never) => v
 
 /**
  * Sends the event along the target's ancestors: capture listeners from the root down, then the target's own
- * listeners, then, for an event that bubbles, the other listeners from the target's parent up. Returns false when a
- * listener cancelled it.
+ * listeners, then, for an event that bubbles, the other listeners from the target's parent up. Outside a generated
+ * element the event is one on the element it was generated for, as one on a pseudo-element is in a browser, and an
+ * event that does not bubble stays inside. Returns false when a listener cancelled it.
  */
 export function dispatch(
 	target: Element,
 	event: TuiEvent<unknown, unknown>,
 	bubbles: boolean,
 	listenersOf: (element: Element) => Listeners | undefined,
+	isGenerated: (element: Element) => boolean,
 ): boolean {
 	const path: Element[] = [];
-	for (let element: Element | null = target; element; element = element.parent) path.push(element);
-	event[targetSymbol] = target;
-	for (let index = path.length - 1; index > 0 && !stopped(event, PROPAGATION_STOPPED); index--) {
-		invoke(path[index]!, event, listenersOf, true);
+	let outside = Number.POSITIVE_INFINITY;
+	for (let element: Element | null = target; element; element = element.parent) {
+		path.push(element);
+		if (!isGenerated(element)) continue;
+		if (!bubbles) break;
+		outside = path.length;
 	}
-	if (!stopped(event, PROPAGATION_STOPPED)) invoke(target, event, listenersOf, true);
-	if (!stopped(event, PROPAGATION_STOPPED)) invoke(target, event, listenersOf, false);
-	for (let index = 1; bubbles && index < path.length && !stopped(event, PROPAGATION_STOPPED); index++) {
-		invoke(path[index]!, event, listenersOf, false);
-	}
+	const visit = (index: number, capture: boolean): void => {
+		if (stopped(event, PROPAGATION_STOPPED)) return;
+		event[targetSymbol] = index < outside ? target : path[outside]!;
+		invoke(path[index]!, event, listenersOf, capture);
+	};
+	for (let index = path.length - 1; index >= 0; index--) visit(index, true);
+	for (let index = 0; index < (bubbles ? path.length : 1); index++) visit(index, false);
 	event[currentTargetSymbol] = null;
 	return !event.defaultPrevented;
 }

@@ -539,6 +539,36 @@ describe("TuiDomScreen image elements", () => {
 		tui.stop();
 	});
 
+	it("leaves out a legacy image of a dialog that is cut at a side, but not the text under it", async () => {
+		setCapabilities(KITTY);
+		const mounted = new MountedBox();
+		const dialog = new Dialog();
+		const sideways = new ElementScrollView();
+		const legacy = new AnsiComponentElement(new Lines([...imageLines(0), "0123456789"]));
+		dialog.style.width = 8;
+		Object.assign(sideways.style, { overflowX: "auto", scrollbarWidth: "none" });
+		Object.assign(legacy.style, { width: 8, flexShrink: 0 });
+		sideways.append(legacy);
+		dialog.append(sideways);
+		mounted.box.append(dialog);
+		const tui = new TestTui(20, 6);
+		await tui.start();
+		tui.host.setLayoutRoot(new VStack([{ component: mounted, basis: 6, shrink: 0 }]));
+		await tui.draw();
+		dialog.showModal();
+		const drawn = async () => {
+			const screen = await tui.draw();
+			const commands = imageCommands(tui.writes.at(-1)!).map((command) => /\x1b_G(a=.)/.exec(command)?.[1]);
+			return [screen.findLast((row) => row !== "")?.trim(), ...commands];
+		};
+		assert.deepStrictEqual(await drawn(), ["01234567", "a=d", "a=T"]);
+		legacy.style.width = 10;
+		assert.deepStrictEqual(await drawn(), ["01234567", "a=d"], "cut at the right");
+		sideways.scrollLeft = 2;
+		assert.deepStrictEqual(await drawn(), ["23456789"], "cut at the left");
+		tui.stop();
+	});
+
 	it("skips a horizontally clipped legacy image when the page scrolls past its first row", async () => {
 		setCapabilities(KITTY);
 		const mounted = new MountedBox();

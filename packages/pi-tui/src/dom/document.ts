@@ -36,7 +36,7 @@ import {
 	topLayerHooksOf,
 } from "./element.ts";
 import { TuiEvent } from "./events.ts";
-import type { FrameLayer, ImagePlacement } from "./image-placement.ts";
+import { type FrameLayer, type ImagePlacement, placeImageLine } from "./image-placement.ts";
 import { canvasHooksOf, childScreenRect, contentFrame, screenRect, withStandaloneLayout } from "./layout.ts";
 import { cellLine, isScrollableElement, paintScrollbars } from "./scrollbar.ts";
 import { inDocumentFrame, TextSweep, textSweepSymbol, withTemporaryText } from "./text.ts";
@@ -75,6 +75,17 @@ interface ComponentLine {
 export const MANY_CHILDREN = 32;
 
 export const cellColorsSymbol = Symbol("pi-tui.dom.cellColors");
+export const hostLayersSymbol = Symbol("pi-tui.dom.hostLayers");
+
+/** Elements the host generated and laid out, which it shows with the top layer of the document, the last on top. */
+export interface HostLayers {
+	/** Shown under the overlays. They hide no image. */
+	readonly labels: readonly Element[];
+	/** Shown under everything in the top layer. */
+	readonly overlays: readonly Element[];
+	/** Shown over everything in the top layer. They hide no image, and the pointer goes to what is under them. */
+	readonly messages: readonly Element[];
+}
 
 /** The document of each document root, so an element can find the colors it is painted with. */
 const documents = new WeakMap<Element, TuiDocument>();
@@ -91,6 +102,8 @@ export class TuiDocument {
 	readonly [textSweepSymbol] = new TextSweep();
 	/** @internal The theme and the colors the terminal reported, which the cells of the document are painted with. */
 	[cellColorsSymbol] = PLAIN_CELL_COLORS;
+	/** @internal */
+	[hostLayersSymbol]: HostLayers = { labels: [], overlays: [], messages: [] };
 
 	constructor(host: DocumentHost) {
 		this.root = createDocumentRoot(host);
@@ -140,10 +153,10 @@ export function paintTree(document: TuiDocument, buffer: CellBuffer, images: Ima
 }
 
 /**
- * Paints the elements of the top layer, the last shown on top, `rowOffset` rows higher than they are laid out. Each
- * one first blanks the cells under its box, so nothing under it shows through. A modal one first paints its backdrop
- * over all that is under it, and covers the screen so no image under it shows. `paintOver` paints what goes over an
- * element, such as the selection in it, before the elements above it.
+ * Paints the elements of the top layer and the layers of the host, the last shown on top, `rowOffset` rows higher than
+ * they are laid out. Each one first blanks the cells under its box, so nothing under it shows through. A modal one
+ * first paints its backdrop over all that is under it, and covers the screen so no image under it shows. `paintOver`
+ * paints what goes over an element, such as the selection in it, before the elements above it.
  */
 export function paintTopLayer(
 	document: TuiDocument,
@@ -171,7 +184,7 @@ export function paintTopLayer(
 			frame.images = images;
 			paintElement(rect.element, rect.rect, clip, clip, frame);
 			paintOver?.(rect.element);
-			layers.push({ images, boxes: [rect.rect] });
+			layers.push({ images, boxes: rect.host === "labels" || rect.host === "messages" ? [] : [rect.rect] });
 		}
 	});
 	return frame.cursor;
@@ -183,21 +196,34 @@ export interface TopLayerRect {
 	readonly rect: Rect;
 	/** Whether it makes everything under it inert, as a modal dialog does. */
 	readonly modal: boolean;
+	/** The layer of the host the element is in, or undefined for one shown in the top layer itself. */
+	readonly host: keyof HostLayers | undefined;
 }
 
-/** The boxes of the elements the top layer shows, bottom first, `rowOffset` rows higher than they are laid out. */
+/**
+ * The boxes of the elements the top layer and the layers of the host show, bottom first, `rowOffset` rows higher than
+ * they are laid out.
+ */
 export function topLayerRects(document: TuiDocument, rowOffset = 0): TopLayerRect[] {
+	const { labels, overlays, messages } = document[hostLayersSymbol];
 	const stack = document.root[layoutSymbol].extras?.topLayer ?? [];
 	const rects: TopLayerRect[] = [];
-	for (const element of stack) {
-		const { rect } = element[layoutSymbol];
-		if (rect === EMPTY_RECT) continue;
-		rects.push({
-			element,
-			rect: { x: rect.x, y: rect.y - rowOffset, width: rect.width, height: rect.height },
-			modal: topLayerHooksOf(element).modal === true,
-		});
-	}
+	const add = (elements: readonly Element[], host: TopLayerRect["host"]): void => {
+		for (const element of elements) {
+			const { rect } = element[layoutSymbol];
+			if (rect === EMPTY_RECT) continue;
+			rects.push({
+				element,
+				rect: { x: rect.x, y: rect.y - rowOffset, width: rect.width, height: rect.height },
+				modal: host === undefined && topLayerHooksOf(element).modal === true,
+				host,
+			});
+		}
+	};
+	add(labels, "labels");
+	add(overlays, "overlays");
+	add(stack, undefined);
+	add(messages, "messages");
 	return rects;
 }
 
@@ -316,8 +342,17 @@ function paintElement(element: Element, rect: Rect, clip: Rect, bound: Rect, fra
 	} else if (shows && frame.topLayer && element instanceof AnsiComponentElement) {
 		const context = paintContext(rect, clip, frame);
 		const { lines, lineOffset } = element[renderedSymbol];
+		const clipped = clip.x !== rect.x || clip.width !== rect.width;
 		for (let y = 0; y < context.height && lineOffset + y < lines.length; y++) {
-			const cells = parseAnsiLine(lines[lineOffset + y]!, context.width);
+			let line = lines[lineOffset + y]!;
+			const row = rect.y + y;
+			if (isImageLine(line)) {
+				if (clipped) continue;
+				const placed = placeImageLine(line, row, rect.x, frame.buffer.width);
+				if (row >= clip.y && row < clip.y + clip.height) frame.images.push(...placed.images);
+				line = placed.text;
+			}
+			const cells = parseAnsiLine(line, context.width);
 			if (cells.width > 0) context.writeLine(cells, 0, y);
 			if (cells.cursorColumn !== null) context.setHardwareCursor(cells.cursorColumn, y);
 		}

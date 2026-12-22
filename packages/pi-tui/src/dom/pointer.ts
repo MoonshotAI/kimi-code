@@ -61,7 +61,7 @@ export type PointerRoute = "host" | "document" | "selection";
 
 export interface Hit {
 	readonly element: Element;
-	/** The element of the top layer the hit is in, or undefined for the rest of the document. */
+	/** The element of the top layer the hit is in, or undefined for the rest of the document and the host's layers. */
 	readonly layer: Element | undefined;
 }
 
@@ -77,13 +77,22 @@ const BUTTON_BITS: Readonly<Record<PointerButton, number>> = { left: 1, right: 2
  * outside the document.
  */
 export function hitTest(document: TuiDocument, x: number, y: number): Hit | undefined {
+	return hitTopLayer(document, x, y) ?? hitPage(document, x, y);
+}
+
+/** The part of hitTest() that looks in the top layer, with what the host shows under it. */
+function hitTopLayer(document: TuiDocument, x: number, y: number): Hit | undefined {
 	const layers = topLayerRects(document);
 	for (let index = layers.length - 1; index >= 0; index--) {
-		const { element, rect, modal } = layers[index]!;
-		if (contains(rect, x, y)) return { element: hitWithin(element, rect, x, y), layer: element };
+		const { element, rect, modal, host } = layers[index]!;
+		if (host === "messages") continue;
+		if (contains(rect, x, y)) return { element: hitWithin(element, rect, x, y), layer: host ? undefined : element };
 		if (modal) return { element, layer: element };
 	}
-	const { root } = document;
+	return undefined;
+}
+
+function hitPage({ root }: TuiDocument, x: number, y: number): Hit | undefined {
 	const { rect } = root[layoutSymbol];
 	if (rect === EMPTY_RECT || !contains(rect, x, y)) return undefined;
 	return { element: hitWithin(root, rect, x, y), layer: undefined };
@@ -132,8 +141,9 @@ function contains(rect: Rect, x: number, y: number): boolean {
 }
 
 /**
- * What the host draws over the rest of the document at a cell: the element that takes a pointer event there in place of
- * the elements under it, or undefined where the host draws nothing that takes the pointer.
+ * What the host draws itself over the rest of the document at a cell, under the top layer and its own layers: the
+ * element that takes a pointer event there in place of the elements under it, or undefined where the host draws nothing
+ * that takes the pointer.
  */
 export type PointerCover = (x: number, y: number) => Element | undefined;
 
@@ -183,9 +193,10 @@ class ClickCounter {
  * host does none of that for a press whose pointerdown a listener cancelled, until its release, nor for a wheel event
  * a listener cancelled, and opens no link and sends the components no click for a release whose click a listener
  * cancelled. As in the top layer, a turn of the wheel sideways scrolls the views around the element, and a press on the
- * scroll bar of a view drags the bar, in place of what the host does with the press. As in a browser, a press with the
- * main button in a dialog that no pointerdown listener cancelled selects the dialog's text, and one on its backdrop
- * ends the selection there is; the host does both.
+ * scroll bar of a view drags the bar, in place of what the host does with the press. So does a press with the main
+ * button on an element with something to activate, which a click on it then does unless a listener cancelled either. As
+ * in a browser, a press with the main button in a dialog that no pointerdown listener cancelled selects the dialog's
+ * text, and one on its backdrop ends the selection there is; the host does both.
  *
  * As Chrome does without pointer capture, the moves and the release of a press go to the element under the pointer,
  * and a release of the main button clicks the closest element around both the pressed element and the released one,
@@ -204,10 +215,10 @@ export class DocumentPointer {
 				readonly button: PointerButton;
 				/** Whether the press was on the backdrop of the dialog it hit. */
 				readonly onBackdrop: boolean;
-				/** Whether the press goes to the host's text selection: in a dialog it selects, on its backdrop it deselects. */
-				readonly selects: boolean;
-				/** Whether a listener cancelled its pointerdown, so the host leaves the press alone until its release. */
+				/** Whether a listener cancelled its pointerdown. */
 				readonly cancelled: boolean;
+				/** Where the press went, and what goes on with it until its release goes too. */
+				readonly route: PointerRoute;
 		  }
 		| undefined;
 	private dragged: { readonly view: ScrollableElement; readonly axis: ScrollAxis; readonly grabOffset: number } | undefined;
@@ -257,6 +268,8 @@ export class DocumentPointer {
 			this.updateHover();
 			return "host";
 		}
+		// As in a browser, the pointer enters what it presses first, also when no move told that it is there.
+		if (input.type === "press") this.updateHover();
 		const hit = this.hitAt(input.x, input.y);
 		if (input.type === "press") this.closeOutside(hit, input.x, input.y);
 		if (!hit?.element.isConnected) {
@@ -287,17 +300,19 @@ export class DocumentPointer {
 							layer,
 							button: "left",
 							onBackdrop: false,
-							selects: false,
-							cancelled: true,
+							cancelled: false,
+							route: "document",
 						};
 						route = "document";
 						break;
 					}
 				}
-				const selects = allowed && input.button === "left" && layer instanceof Dialog;
-				this.pressed = { target, layer, button: input.button, onBackdrop: outside, selects, cancelled: !allowed };
-				if (selects) route = "selection";
-				else if (!allowed) route = "document";
+				if (!allowed) route = "document";
+				else if (input.button === "left") {
+					if (layer instanceof Dialog) route = "selection";
+					else if (target[layoutSymbol].extras?.activate) route = "document";
+				}
+				this.pressed = { target, layer, button: input.button, onBackdrop: outside, cancelled: !allowed, route };
 				break;
 			}
 			case "release":
@@ -375,10 +390,10 @@ export class DocumentPointer {
 
 	/** The element at a cell: in the top layer first, then in what the host draws over the rest, then in the rest. */
 	private hitAt(x: number, y: number): Hit | undefined {
-		const hit = hitTest(this.document, x, y);
-		if (hit?.layer || !this.cover) return hit;
-		const covering = this.cover(x, y);
-		return covering ? { element: covering, layer: undefined } : hit;
+		const onTop = hitTopLayer(this.document, x, y);
+		if (onTop) return onTop;
+		const covering = this.cover?.(x, y);
+		return covering ? { element: covering, layer: undefined } : hitPage(this.document, x, y);
 	}
 
 	private continueGesture(input: PointerInput, hit: Hit | undefined): PointerRoute {
@@ -388,13 +403,7 @@ export class DocumentPointer {
 			return "document";
 		}
 		const pressed = this.pressed!;
-		const route: PointerRoute = pressed.layer
-			? pressed.selects
-				? "selection"
-				: "document"
-			: pressed.cancelled
-				? "document"
-				: "host";
+		const { route } = pressed;
 		// As in a browser, pressing and releasing another button while this one is held only moves the pointer on.
 		const ends = input.type === "release" && (input.button === pressed.button || input.button === "none");
 		const over = hit?.element.isConnected ? hit.element : this.document.root;
@@ -425,6 +434,7 @@ export class DocumentPointer {
 			const detail = this.clicks.count(target, input);
 			const click = new TuiPointerEvent("click", { ...init, detail }, { cancelable: true });
 			this.cancelledClick = !dispatchEvent(target, click, true);
+			if (!this.cancelledClick && !pressed.cancelled) target[layoutSymbol].extras?.activate?.();
 		}
 		return route;
 	}

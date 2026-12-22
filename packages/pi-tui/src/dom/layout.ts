@@ -100,11 +100,13 @@ export function layoutDocument(document: TuiDocument, columns: number, rows: num
 function layoutTopLayer(root: Box, columns: number, rows: number): void {
 	const stack = root[layoutSymbol].extras?.topLayer;
 	if (!stack) return;
-	for (const element of stack) {
-		const rect = topLayerHooksOf(element).placeInTopLayer(columns, rows);
-		if (rect === undefined || rect.width <= 0 || rect.height <= 0) clearLayout(element);
-		else placeOrForget(element, rect.x, rect.y, rect.width, rect.height);
-	}
+	for (const element of stack) layOutAt(element, topLayerHooksOf(element).placeInTopLayer(columns, rows));
+}
+
+/** Lays an element that no other places out in `rect` of the document, or lets it show nothing without one. */
+export function layOutAt(element: Element, rect: Rect | undefined): void {
+	if (rect === undefined || rect.width <= 0 || rect.height <= 0) clearLayout(element);
+	else placeOrForget(element, rect.x, rect.y, rect.width, rect.height);
 }
 
 function applyScrollRequests(root: Box): void {

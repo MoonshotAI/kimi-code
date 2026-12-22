@@ -477,6 +477,8 @@ describe("TuiDomScreen pointer events outside the top layer", () => {
 		assert.deepStrictEqual(await looks(release(next)), [idle, hovered]);
 		assert.deepStrictEqual(await looks(press(next), drag([1, 6])), [idle, idle]);
 		assert.deepStrictEqual(await looks(release([1, 6])), [idle, idle]);
+		assert.deepStrictEqual(await looks(press(previous)), [pressed, idle], "no move came before the press");
+		assert.deepStrictEqual(await looks(release(previous), move([1, 6])), [idle, idle]);
 
 		tui.document.theme = null;
 		assert.deepStrictEqual(await looks(move(previous)), [idle, idle]);

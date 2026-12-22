@@ -326,6 +326,13 @@ export class LayoutExtras {
 	 */
 	copyPrefix: string | undefined = undefined;
 	listeners: Listeners | undefined = undefined;
+	/**
+	 * Whether the host made the element for its parent, as a browser makes a pseudo-element: it is not among the
+	 * children of the parent, and outside it an event on it is one on the parent.
+	 */
+	generated = false;
+	/** What a click on the element does unless a listener cancelled the click or its pointerdown. */
+	activate: (() => void) | undefined = undefined;
 	/** On a document root: the elements shown in its top layer, the last shown on top. */
 	topLayer: Element[] | undefined = undefined;
 	/** On an element shown in the top layer: what had the focus before, which gets it back once the element is gone. */
@@ -833,7 +840,28 @@ export function dropLostFocus(root: Element): void {
 
 /** Sends the event to the target and its ancestors; returns false when a listener cancelled it. */
 export function dispatchEvent(target: Element, event: TuiEvent<unknown, unknown>, bubbles: boolean): boolean {
-	return dispatch(target, event, bubbles, (element) => element[layoutSymbol].extras?.listeners);
+	return dispatch(
+		target,
+		event,
+		bubbles,
+		(element) => element[layoutSymbol].extras?.listeners,
+		(element) => element[layoutSymbol].extras?.generated === true,
+	);
+}
+
+/** Makes `element` one the host generated for `parent`, for the host to lay out and show in its layers. */
+export function generateFor(parent: Element, element: Element): void {
+	const node = element[layoutSymbol];
+	node.parent = parent;
+	node.topLayer = true;
+	ensureExtras(node).generated = true;
+}
+
+/** Takes an element the host generated out of the document, as detach does with a child. */
+export function detachGenerated(element: Element): void {
+	const node = element[layoutSymbol];
+	node.parent = null;
+	node.rect = EMPTY_RECT;
 }
 
 /** Sends the element's scroll event when the frame ends, since a listener may not change the document during a layout. */

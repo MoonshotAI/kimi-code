@@ -230,12 +230,13 @@ function treeOrder(a: Element, b: Element): number | undefined {
 
 /**
  * The dialog a press at the cell selects in. Null where a press selects nothing: over another element of the top layer,
- * or on the backdrop of a modal dialog. Undefined for the page.
+ * or on the backdrop of a modal dialog. Undefined for the page, and over what only a layer of the host shows.
  */
 function dialogAt(document: TuiDocument, x: number, y: number): Dialog | null | undefined {
 	const layers = topLayerRects(document);
 	for (let index = layers.length - 1; index >= 0; index--) {
-		const { element, rect, modal } = layers[index]!;
+		const { element, rect, modal, host } = layers[index]!;
+		if (host) continue;
 		if (contains(rect, x, y)) return element instanceof Dialog ? element : null;
 		if (modal) return null;
 	}
