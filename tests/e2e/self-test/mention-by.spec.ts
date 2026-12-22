@@ -29,7 +29,7 @@ selfTest('mentionBy', {
         await product.send('Are you ready?');
         await product.waitIdle();
         await expect(product.mentionBy('add user', 'src/addUser.ts', 'Review it.')).rejects.toThrow('without spaces');
-        await expect(product.mentionBy('remove', 'src/addUser.ts', 'Review it.')).rejects.toThrow(/does not offer "src\/addUser\.ts"|could not identify the file menu/);
+        await expect(product.mentionBy('remove', 'src/addUser.ts', 'Review it.')).rejects.toThrow(/does not offer "src\/addUser\.ts"|the @ menu to offer "src\/addUser\.ts"/);
         expect(model.requests('main')).toHaveLength(1);
         await product.expectReply('Ready.');
       },
