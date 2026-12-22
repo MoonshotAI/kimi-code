@@ -10,6 +10,7 @@ import { StickyUserMessageIndex } from '#/tui/utils/sticky-user-message';
 export class TranscriptView extends VStack {
   private readonly scrollView: ScrollView;
   private readonly pill: StickyUserMessageComponent;
+  private readonly pillContainer = new UserSelectGutter(CHROME_GUTTER, CHROME_GUTTER, 'contain');
   private readonly messages = new StickyUserMessageIndex();
   private paddingTop = 1;
   private stableViewportRows = 0;
@@ -53,9 +54,8 @@ export class TranscriptView extends VStack {
     this.pill = new StickyUserMessageComponent((y) => {
       this.scrollView.scrollTo(y);
     });
-    const pillContainer = new UserSelectGutter(CHROME_GUTTER, CHROME_GUTTER, 'contain');
-    pillContainer.addChild(this.pill);
-    this.addChild(pillContainer, { shrink: 0, minSize: 0 });
+    this.pillContainer.addChild(this.pill);
+    this.addChild(this.pillContainer, { shrink: 0, minSize: 0 });
     this.addChild(this.scrollView, { basis: 0, grow: 1, shrink: 1, minSize: 0 });
   }
 
@@ -99,7 +99,11 @@ export class TranscriptView extends VStack {
           );
     this.paddingTop = judgment === null ? 1 : 0;
     if (this.contentBox !== undefined) this.contentBox.style.paddingTop = this.paddingTop;
-    return this.pill.setJudgment(judgment);
+    const changed = this.pill.setJudgment(judgment);
+    const pillLayout = this.pillContainer.getElementLayout();
+    if (pillLayout !== undefined) this.pill.setLayoutWidth(pillLayout.contentWidth);
+    this.pill.syncAfterLayout();
+    return changed;
   }
 
   private contentElement(): Box {
