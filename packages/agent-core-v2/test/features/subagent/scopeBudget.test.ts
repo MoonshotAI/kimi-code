@@ -136,3 +136,110 @@ it('limits removals to two across owners and discards queued work on shutdown', 
   expect(remove).toHaveBeenCalledTimes(2);
   expect(budget.snapshot().bytes).toBe(0);
 });
+
+it.each([
+  { weights: [1, 35, 35, 35, 35], remaining: 105 },
+  { weights: [2, 8, 43, 75, 9], remaining: 127 },
+])('reclaims the oldest prefix for mixed weights $weights without cycling', async ({ weights, remaining }) => {
+  const budget = new ScopeBudget();
+  const flushed: string[] = [];
+  const removed: string[] = [];
+  const s = session(budget, {
+    flush: async ({ agentId, bytes }) => {
+      if (flushed.length >= 18) throw new Error('flush cycle');
+      flushed.push(agentId);
+      return bytes;
+    },
+    remove: async (item) => {
+      s.willClose(item);
+      removed.push(item.agentId);
+      s.didClose(item);
+    },
+  });
+  for (const [i, size] of weights.entries()) {
+    s.retireChild(String(i), size);
+    await budget.drain();
+  }
+  expect({ flushed, removed }).toEqual({ flushed: ['0', '1'], removed: ['0', '1'] });
+  expect(budget.snapshot().bytes).toBe(remaining * MiB);
+});
+
+it('keeps both stalled removals charged and resumes as soon as one finishes', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    const budget = new ScopeBudget();
+    const a = createControlledPromise<void>();
+    const b = createControlledPromise<void>();
+    const started: string[] = [];
+    const s = session(budget, {
+      remove: async (item) => {
+        started.push(item.agentId);
+        s.willClose(item);
+        if (item.agentId === 'a') await a;
+        if (item.agentId === 'b') await b;
+        s.didClose(item);
+      },
+    });
+    for (const id of ['a', 'b', 'c', 'd']) s.retireChild(id, 129);
+    await vi.advanceTimersByTimeAsync(101);
+    expect(started).toEqual(['a', 'b']);
+    expect(budget.snapshot()).toMatchObject({ stalledRemovals: 2, bytes: 516 * MiB });
+    a.resolve();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(started).toEqual(['a', 'b', 'c', 'd']);
+    expect(budget.snapshot()).toMatchObject({ stalledRemovals: 1, bytes: 129 * MiB });
+    b.resolve();
+    await budget.drain();
+    expect(budget.snapshot()).toMatchObject({ stalledRemovals: 0, count: 0 });
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('backs off unknown measurements and remeasures on recovery or renewed retirement', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    const budget = new ScopeBudget();
+    const flush = vi.fn(async (): Promise<number | undefined> => undefined);
+    const s = session(budget, { flush });
+    const child = { agentId: 'x', generation: 1, bytes: undefined, pending: false };
+    s.retire(child);
+    await budget.drain();
+    expect(flush).toHaveBeenCalledTimes(1);
+    await vi.runAllTimersAsync();
+    expect(flush).toHaveBeenCalledTimes(3);
+    expect(budget.snapshot()).toMatchObject({ unknown: 1, debt: 1 });
+    flush.mockResolvedValueOnce(undefined).mockResolvedValue(129 * MiB);
+    s.retire(child);
+    await budget.drain();
+    expect(flush).toHaveBeenCalledTimes(4);
+    await vi.runAllTimersAsync();
+    expect(s.removed).toEqual(['x']);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('keeps oldest-first removal when the larger second child flushes first', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    const budget = new ScopeBudget();
+    const first = createControlledPromise<number>();
+    let attempts = 0;
+    const s = session(budget, {
+      flush: async (item) => {
+        if (++attempts > 18) throw new Error('flush cycle');
+        return item.agentId === 'old' ? first : item.bytes;
+      },
+    });
+    s.retireChild('old', 1);
+    s.retireChild('larger', 35);
+    s.retireChild('new', 100);
+    await vi.advanceTimersByTimeAsync(0);
+    first.resolve(MiB);
+    await budget.drain();
+    expect(s.removed).toEqual(['old', 'larger']);
+  } finally {
+    vi.useRealTimers();
+  }
+});

@@ -710,6 +710,27 @@ describe('SessionSubagentScopeCacheService', () => {
     expect(svc.handleOf('agent-1')).toBeDefined();
   });
 
+  it('limits retained children during size errors and remeasures surviving children on completion', async () => {
+    enableAgentAccess(ix.get(IBootstrapService));
+    cacheService('32');
+    const svc = ix.get(IAgentLifecycleService);
+    appendLog.store.lengthSnapshot.mockReturnValue({ bytes: undefined, pending: false });
+    const stat = vi.spyOn(ix.get(IFileSystemStorageService), 'size').mockRejectedValue(new Error('EIO'));
+    for (let i = 0; i < 36; i++) {
+      const agentId = `child${i}`;
+      await svc.create({ agentId });
+      completed(agentId);
+      await processScopeBudget.drain();
+    }
+    expect(processScopeBudget.snapshot()).toMatchObject({ count: 32, unknown: 32 });
+    expect(svc.get('child3')).toBeUndefined();
+    expect(svc.get('child4')).toBeDefined();
+    stat.mockResolvedValue(100);
+    for (let i = 4; i < 36; i++) completed(`child${i}`);
+    await processScopeBudget.drain();
+    expect(processScopeBudget.snapshot()).toMatchObject({ count: 32, unknown: 0, bytes: 3200 });
+  });
+
   function enableLeases(): void {
     enableAgentAccess(ix.get(IBootstrapService));
     cacheService('1');

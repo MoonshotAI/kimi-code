@@ -1,3 +1,4 @@
+import { createControlledPromise } from '@antfu/utils';
 import { MAX_EVICT_ATTEMPTS } from '../session/+retiredScopes';
 
 const SESSION_LIMIT = 128 * 1024 ** 2;
@@ -31,6 +32,8 @@ function id({ agentId, generation }: ScopeKey): string {
 interface Candidate extends Weight {
   owner: ScopeOwner & { flushing: Set<string> };
   attempts: number;
+  misses: number;
+  retry?: ReturnType<typeof setTimeout>;
   phase: 'ready' | 'flush' | 'slow' | 'remove' | 'closing' | 'debt';
   blocker?: Blocker;
 }
@@ -39,6 +42,8 @@ export class ScopeBudget {
   private readonly entries = new Set<Candidate>();
   private scheduled = false;
   private removing = 0;
+  private stalledRemovals = 0;
+  private readonly turns = new Map<Candidate, ReturnType<typeof createControlledPromise<void>>>();
   private readonly waiters = new Set<() => void>();
 
   drain(): Promise<void> {
@@ -60,14 +65,26 @@ export class ScopeBudget {
     const forget = (key: ScopeKey) => {
       const item = find(key);
       if (!item) return;
+      this.releaseTurn(item);
+      clearTimeout(item.retry);
       entries.delete(id(item));
       this.entries.delete(item);
       this.schedule();
     };
     return {
       retire: (weight: Weight) => {
-        if (disposed || find(weight)) return;
-        const item: Candidate = { ...weight, owner, attempts: 0, phase: 'ready' };
+        if (disposed) return;
+        const existing = find(weight);
+        if (existing) {
+          if (existing.phase === 'ready' && existing.misses) {
+            clearTimeout(existing.retry);
+            existing.retry = undefined;
+            existing.misses = 0;
+            this.schedule();
+          }
+          return;
+        }
+        const item: Candidate = { ...weight, owner, attempts: 0, misses: 0, phase: 'ready' };
         entries.set(id(item), item);
         this.entries.add(item);
         this.schedule();
@@ -78,14 +95,17 @@ export class ScopeBudget {
       },
       willClose: (key: ScopeKey) => {
         const item = find(key);
-        if (item) item.phase = 'closing';
+        if (!item) return;
+        item.phase = 'closing';
+        this.releaseTurn(item);
+        clearTimeout(item.retry);
+        this.schedule();
       },
       didClose: forget,
       wake: () => this.schedule(),
       dispose: () => {
         disposed = true;
-        for (const item of entries.values()) this.entries.delete(item);
-        entries.clear();
+        for (const item of entries.values()) forget(item);
         this.schedule();
       },
     };
@@ -97,7 +117,7 @@ export class ScopeBudget {
     for (const item of this.entries) {
       if (item.bytes === undefined) totals.unknown++;
       if (item.pending) totals.pending++;
-      if (item.phase === 'debt') totals.debt++;
+      if (item.phase === 'debt' || item.misses >= MAX_EVICT_ATTEMPTS) totals.debt++;
       if (item.owner.capacity === 0) {
         totals.exempt++;
         if (item.bytes !== undefined) totals.exemptBytes += item.bytes;
@@ -112,7 +132,7 @@ export class ScopeBudget {
         group.bytes += item.bytes;
       }
     }
-    return { ...totals, byState };
+    return { ...totals, byState, stalledRemovals: this.stalledRemovals };
   }
 
   private schedule(): void {
@@ -132,13 +152,13 @@ export class ScopeBudget {
     });
   }
 
-  private next(): Candidate | undefined {
+  private next(rechecking = false): Candidate | undefined {
+    if (this.removing + this.turns.size >= 2) return;
     const sessions = new Map<ScopeOwner, { count: number; bytes: number }>();
     let total = 0;
-    let slots = this.removing;
     for (const item of this.entries) {
-      if (item.phase === 'flush') slots++;
-      if (item.phase !== 'ready' && item.phase !== 'debt' && item.phase !== 'slow') continue;
+      if (item.phase === 'flush' && !rechecking) continue;
+      if (item.phase === 'remove' || item.phase === 'closing') continue;
       if (!item.owner.capacity || (item.bytes !== undefined && item.bytes > SESSION_LIMIT)) continue;
       const usage = sessions.get(item.owner) ?? { count: 0, bytes: 0 };
       sessions.set(item.owner, usage);
@@ -148,18 +168,17 @@ export class ScopeBudget {
         total += item.bytes;
       }
     }
-    if (slots >= 2) return;
     let global: Candidate | undefined;
     for (const item of this.entries) {
       if (item.phase !== 'ready' || item.owner.flushing.has(id(item))) continue;
       const { owner, bytes, pending } = item;
       const usage = sessions.get(owner);
+      const measure = pending || (bytes === undefined && !item.retry && item.misses < MAX_EVICT_ATTEMPTS);
+      if (!owner.capacity && !measure) continue;
       const local =
-        bytes === undefined ||
-        pending ||
-        bytes > SESSION_LIMIT ||
+        measure ||
+        (bytes !== undefined && bytes > SESSION_LIMIT) ||
         (usage && (usage.count > owner.capacity || usage.bytes > SESSION_LIMIT));
-      if (!owner.capacity && bytes !== undefined && !pending) continue;
       if (!local && (total <= PROCESS_LIMIT || global)) continue;
       item.blocker = owner.blocked(item);
       if (item.blocker) continue;
@@ -169,18 +188,31 @@ export class ScopeBudget {
     return global;
   }
 
+  private releaseTurn(item: Candidate): void {
+    this.turns.get(item)?.resolve();
+    this.turns.delete(item);
+  }
+
   private async reclaim(item: Candidate): Promise<void> {
     const { owner, agentId, generation } = item;
     let operation: 'flush' | 'remove' = 'flush';
+    let stalled = false;
     const monitor = () =>
       setTimeout(() => {
+        if (operation === 'remove') {
+          stalled = true;
+          this.stalledRemovals++;
+        }
         if (!this.entries.has(item)) return;
         owner.warn('subagent scope eviction timed out', { agentId, generation, operation });
         if (item.phase === 'flush') {
           item.phase = 'slow';
+          this.releaseTurn(item);
           this.schedule();
         }
       }, owner.timeoutMs);
+    const previous = this.turns.values().next().value;
+    this.turns.set(item, createControlledPromise<void>());
     item.phase = 'flush';
     let timer = monitor();
     try {
@@ -189,13 +221,13 @@ export class ScopeBudget {
       const bytes = await owner.flush(item).finally(() => {
         owner.flushing.delete(key);
       });
-      if (!this.entries.has(item) || this.closing(item)) return;
-      if (bytes === undefined) throw new Error('Unknown subagent wire length');
-      item.bytes = bytes;
-      item.pending = false;
-      item.phase = 'ready';
-      if (this.next() !== item) return;
       clearTimeout(timer);
+      if (previous && this.turns.values().next().value === previous) await previous;
+      this.releaseTurn(item);
+      if (!this.entries.has(item) || this.closing(item)) return;
+      this.measured(item, bytes);
+      item.phase = 'ready';
+      if (this.next(true) !== item) return;
       operation = 'remove';
       timer = monitor();
       this.removing++;
@@ -213,10 +245,32 @@ export class ScopeBudget {
         error,
       });
     } finally {
+      this.releaseTurn(item);
       clearTimeout(timer);
       if (operation === 'remove') this.removing--;
+      if (stalled) this.stalledRemovals--;
       this.schedule();
     }
+  }
+
+  private measured(item: Candidate, bytes: number | undefined): void {
+    clearTimeout(item.retry);
+    item.retry = undefined;
+    item.bytes = bytes;
+    item.pending = false;
+    if (bytes !== undefined) {
+      item.misses = 0;
+      return;
+    }
+    if (++item.misses >= MAX_EVICT_ATTEMPTS) {
+      item.owner.warn('Unknown subagent wire length', { agentId: item.agentId, generation: item.generation });
+      return;
+    }
+    item.retry = setTimeout(() => {
+      item.retry = undefined;
+      this.schedule();
+    }, 1000 * 2 ** (item.misses - 1));
+    item.retry.unref();
   }
 
   private closing(item: Candidate): boolean {

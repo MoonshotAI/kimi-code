@@ -744,8 +744,13 @@ export class WireService extends Service implements IWireService, IAgentJournal 
     const { bytes, pending } = this.lengthSnapshot();
     if (pending) throw new Error('Wire writes still pending after flush');
     if (bytes !== undefined) return bytes;
-    const size = await this.storage.size(this.wireScope, AGENT_WIRE_RECORD_KEY);
-    return size === undefined && this.lines === 0 ? 0 : size;
+    try {
+      const size = await this.storage.size(this.wireScope, AGENT_WIRE_RECORD_KEY);
+      return size === undefined && this.lines === 0 ? 0 : size;
+    } catch (error) {
+      this.logger.warn('Could not measure flushed agent wire', { error });
+      return undefined;
+    }
   }
 
   async flush(): Promise<void> {
