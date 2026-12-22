@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { EventEmitter, once } from 'node:events';
 import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -586,30 +587,36 @@ describe('HostProcessService on Windows', () => {
 });
 
 describe.runIf(process.platform === 'win32')('HostProcessService killing a Git Bash loop on Windows', () => {
-  const msysPids = (): number[] =>
+  const shellsRunning = (script: string): string[] =>
     execFileSync(
       'powershell.exe',
-      ['-NoProfile', '-Command', 'Get-Process bash, sleep -ErrorAction SilentlyContinue | ForEach-Object { $_.Id }; exit 0'],
+      ['-NoProfile', '-Command', `Get-CimInstance Win32_Process -Filter "Name='bash.exe'" | Where-Object { $_.CommandLine -like '*${script}*' } | ForEach-Object { "$($_.ProcessId) $($_.CommandLine)" }; exit 0`],
       { encoding: 'utf8' },
     )
-      .split(/\s+/)
-      .filter(Boolean)
-      .map(Number);
+      .split(/\r?\n/)
+      .filter(Boolean);
 
   it('leaves no forked shell behind', async () => {
     const bash = 'C:\\Program Files\\Git\\usr\\bin\\bash.exe';
-    const before = new Set(msysPids());
+    const marker = `leftover-${randomUUID()}`;
+    const script = `: ${marker}; echo ready; while :; do ( : ); done`;
     const service = new HostProcessService();
+    const running = await service.spawn(bash, ['-c', script]);
+    await once(running.stdout, 'data');
+    expect(shellsRunning(marker)).not.toEqual([]);
+    await running.kill('SIGTERM');
+    await running.wait();
+    await running.dispose();
 
     for (let round = 0; round < 40; round++) {
-      const proc = await service.spawn(bash, ['-c', 'echo ready; while :; do ( : ); done']);
+      const proc = await service.spawn(bash, ['-c', script]);
       await once(proc.stdout, 'data');
       await proc.kill('SIGTERM');
       await proc.wait();
       await proc.dispose();
     }
 
-    expect(msysPids().filter((pid) => !before.has(pid))).toEqual([]);
+    expect(shellsRunning(marker)).toEqual([]);
   }, 120_000);
 });
 
