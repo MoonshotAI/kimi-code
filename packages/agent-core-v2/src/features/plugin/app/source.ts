@@ -25,8 +25,25 @@ export type InstallSource = ResolvedSource;
 
 const SHA_RE = /^[0-9a-f]{7,40}$/i;
 const SCP_GIT_URL_RE = /^([A-Za-z0-9._-]+)@([A-Za-z0-9.-]+|\[[0-9A-Fa-f:]+\]):(?!\/\/)([^\s#]+)(?:#(.*))?$/;
+const ARCHIVE_PATH_EXT_RE = /\.(?:zip|tar|tgz|gz|bz2|xz|7z)$/i;
 const CONTROL_OR_SPACE_RE = /[\u0000-\u0020\u007F]/;
 const GIT_INVALID_REF_CHARS_RE = /[~^:?*[\\]/;
+
+export function isBareGitRepoCandidateUrl(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith('http://') && !trimmed.startsWith('https://')) return false;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return false;
+  }
+  if (parsed.search.length > 0 || parsed.hash.length > 0) return false;
+  if (parsed.hostname === 'github.com' || parsed.hostname === 'www.github.com') return false;
+  if (ARCHIVE_PATH_EXT_RE.test(parsed.pathname)) return false;
+  const segments = parsed.pathname.split('/').filter((segment) => segment.length > 0);
+  return segments.length >= 2;
+}
 
 export function isRemoteOrGitPluginSource(raw: string): boolean {
   const trimmed = raw.trim();
@@ -202,6 +219,17 @@ function parseHttpPluginSource(raw: string): ResolvedSource {
       cleanUrl.toString(),
       hash === undefined ? {} : parseGitFragment(hash, raw),
     );
+  }
+
+  if (hash !== undefined && !ARCHIVE_PATH_EXT_RE.test(cleanUrl.pathname)) {
+    const segments = cleanUrl.pathname.split('/').filter((segment) => segment.length > 0);
+    if (segments.length === 0) {
+      throw new Error2(ErrorCodes.VALIDATION_FAILED, `Invalid Git repository URL "${raw}"`, {
+        details: { source: raw },
+      });
+    }
+    const normalizedRepoUrl = cleanUrl.toString().replace(/\/+$/, '');
+    return buildGitSource(normalizedRepoUrl, parseGitFragment(hash, raw));
   }
 
   return { kind: 'zip-url', path: raw };

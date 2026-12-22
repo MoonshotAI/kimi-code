@@ -52,6 +52,8 @@ const HTTPS_AUTH_OR_SSO_FAILURE_PATTERNS: readonly RegExp[] = [
   /redirect(?:ing|ed)?\s+to\b/i,
   /maximum\s*\(\d+\)\s*redirects\s+followed/i,
   /not valid:.*is this a git repository\?/i,
+  /expected\s+['"]?#['"]?,\s*got/i,
+  /invalid pkt-line/i,
 ];
 
 export function buildNonInteractiveGitEnv(
@@ -144,32 +146,69 @@ function extractGitErrorText(error: unknown): string {
   return error instanceof Error ? error.message : typeof error === 'string' ? error : '';
 }
 
+function buildHttpGitRepoCandidates(repoUrl: string): readonly string[] {
+  const trimmed = repoUrl.trim().replace(/\/+$/, '');
+  if (!trimmed.startsWith('http://') && !trimmed.startsWith('https://')) {
+    return [repoUrl.trim()];
+  }
+  if (trimmed.endsWith('.git') || trimmed.includes('?') || trimmed.includes('#')) {
+    return [trimmed];
+  }
+  return [`${trimmed}.git`, trimmed];
+}
+
 async function runLsRemoteWithSshFallback(
   repoUrl: string,
   buildArgs: (targetRepoUrl: string) => readonly string[],
   env?: NodeJS.ProcessEnv,
 ): Promise<{ readonly stdout: string; readonly effectiveRepoUrl: string }> {
   assertSafeRepoUrl(repoUrl);
-  try {
-    const stdout = await runGit(buildArgs(repoUrl), { timeoutMs: LS_REMOTE_TIMEOUT_MS, env });
-    return { stdout, effectiveRepoUrl: repoUrl };
-  } catch (httpsError) {
-    const sshRepoUrl = deriveSshFallbackRepoUrl(repoUrl);
-    if (sshRepoUrl === undefined || !isHttpsGitFallbackEligibleError(httpsError)) {
-      throw httpsError;
-    }
+  const cleanBase = repoUrl.trim().replace(/\/+$/, '');
+  const sshRepoUrl = deriveSshFallbackRepoUrl(cleanBase);
+  const candidates = buildHttpGitRepoCandidates(repoUrl);
+  let primaryError: unknown;
+  let eligibleForSshFallback = false;
+  let emptyHttpResult: { readonly stdout: string; readonly effectiveRepoUrl: string } | undefined;
+
+  for (const candidate of candidates) {
     try {
-      const stdout = await runGit(buildArgs(sshRepoUrl), { timeoutMs: LS_REMOTE_TIMEOUT_MS, env });
-      return { stdout, effectiveRepoUrl: sshRepoUrl };
-    } catch (sshError) {
-      const httpsMessage = httpsError instanceof Error ? httpsError.message : String(httpsError);
-      const sshMessage = sshError instanceof Error ? sshError.message : String(sshError);
-      throw new Error2(
-        ErrorCodes.PLUGIN_LOAD_FAILED,
-        `${httpsMessage} (SSH fallback to ${sshRepoUrl} also failed: ${sshMessage})`,
-        { cause: httpsError, details: { repoUrl, sshRepoUrl } },
-      );
+      const stdout = await runGit(buildArgs(candidate), { timeoutMs: LS_REMOTE_TIMEOUT_MS, env });
+      if (parseLsRemoteShaRows(stdout).length > 0 || sshRepoUrl === undefined) {
+        return { stdout, effectiveRepoUrl: candidate };
+      }
+      emptyHttpResult ??= { stdout, effectiveRepoUrl: candidate };
+      eligibleForSshFallback = true;
+      break;
+    } catch (error) {
+      primaryError ??= error;
+      if (isHttpsGitFallbackEligibleError(error)) {
+        primaryError = error;
+        eligibleForSshFallback = true;
+        break;
+      }
     }
+  }
+
+  if (sshRepoUrl === undefined || !eligibleForSshFallback) {
+    if (emptyHttpResult !== undefined) return emptyHttpResult;
+    throw primaryError;
+  }
+  try {
+    const stdout = await runGit(buildArgs(sshRepoUrl), { timeoutMs: LS_REMOTE_TIMEOUT_MS, env });
+    return { stdout, effectiveRepoUrl: sshRepoUrl };
+  } catch (sshError) {
+    const httpsMessage =
+      primaryError instanceof Error
+        ? primaryError.message
+        : emptyHttpResult !== undefined
+          ? `HTTPS Git endpoint ${emptyHttpResult.effectiveRepoUrl} returned no Git refs (possibly an HTML login page)`
+          : String(primaryError);
+    const sshMessage = sshError instanceof Error ? sshError.message : String(sshError);
+    throw new Error2(
+      ErrorCodes.PLUGIN_LOAD_FAILED,
+      `${httpsMessage} (SSH fallback to ${sshRepoUrl} also failed: ${sshMessage})`,
+      { cause: primaryError ?? sshError, details: { repoUrl, sshRepoUrl } },
+    );
   }
 }
 

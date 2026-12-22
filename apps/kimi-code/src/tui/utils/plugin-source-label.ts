@@ -106,6 +106,7 @@ function formatGitRepoLabel(rawSource: string): string {
     const cleanPath = url.pathname
       .replace(/\/-\/tree\/.+$/, '')
       .replace(/^\/+/, '')
+      .replace(/\/+$/, '')
       .replace(/\.git$/i, '');
     return cleanPath.length > 0 ? `${host}/${cleanPath}` : host;
   } catch {

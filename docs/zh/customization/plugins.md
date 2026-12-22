@@ -60,8 +60,8 @@ Plugins 把可复用的 Kimi Code CLI 能力打包成可安装单元：可以添
 同样可以从 GitLab、自建 Git 服务或 SSH 远端安装 plugin（需要本机 `PATH` 中已安装 `git`）：
 
 - **GitLab 目录树 URL**（支持多级 group 以及含斜杠的分支或 tag 名）：`https://git.example.com/acme/team/plugins/-/tree/main/packages/board`
-- **HTTPS、SSH 或 SCP Git 仓库地址**：`https://git.example.com/acme/single-plugin.git`、`ssh://git@git.example.com/acme/single-plugin.git` 或 `git@git.example.com:acme/single-plugin.git`
-- **显式 `#<ref>:<subpath>` 片段**：在 Git 仓库地址后附加 `#<ref>` 或 `#<ref>:<subpath>`，例如 `git@git.example.com:acme/plugins.git#v1.2.0:packages/board`
+- **HTTPS、SSH 或 SCP Git 仓库地址**：`https://git.example.com/acme/single-plugin`、`https://git.example.com/acme/single-plugin.git`、`ssh://git@git.example.com/acme/single-plugin.git` 或 `git@git.example.com:acme/single-plugin.git`
+- **显式 `#<ref>:<subpath>` 片段**：在 Git 仓库地址后附加 `#<ref>` 或 `#<ref>:<subpath>`，例如 `https://git.example.com/acme/plugins#main:packages/board` 或 `git@git.example.com:acme/plugins.git#v1.2.0:packages/board`
 
 Git 检出全程以非交互模式运行（`GIT_TERMINAL_PROMPT=0` 且 SSH 开启 `BatchMode=yes`）。当干净的 `https://` Git 或 GitLab 地址因鉴权失败或单点登录（SSO）跳转（如 HTTP `401`、`403` 或 `302`）被拒绝时，Kimi Code CLI 会自动回退为 `git@<host>:<repo>.git` 并使用本机 SSH 密钥重试。
 

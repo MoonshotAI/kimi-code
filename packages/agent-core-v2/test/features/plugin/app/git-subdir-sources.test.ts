@@ -426,4 +426,132 @@ describe('Git repository and monorepo subdirectory plugin sources', () => {
       manager.install('https://git.example.com/acme/team/plugins/-/tree/main/packages/acme-chart'),
     ).rejects.toThrow(/SSH fallback to git@git\.example\.com:acme\/team\/plugins\.git also failed/);
   });
+
+  it('handles bare self-hosted GitLab single-plugin URLs, bare monorepo root URLs with subdirectory guidance, #ref:subpath fragments, and HTML .zip responses', async () => {
+    const gitRoot = await makeTempDir('plugin-bare-gitlab-root-');
+
+    const singleBareDir = path.join(gitRoot, 'team', 'my-plugin.git');
+    await mkdir(singleBareDir, { recursive: true });
+    runGitSync(['init', '--bare', '--initial-branch=main'], singleBareDir);
+    const singleWorkDir = await makeTempDir('plugin-bare-single-work-');
+    runGitSync(['init', '-b', 'main'], singleWorkDir);
+    runGitSync(['remote', 'add', 'origin', singleBareDir], singleWorkDir);
+    await writePluginFiles(singleWorkDir, {
+      id: 'my-plugin',
+      version: '1.0.0',
+      skillName: 'my-plugin-skill',
+    });
+    runGitSync(['add', '.'], singleWorkDir);
+    runGitSync(['commit', '-m', 'feat: add single plugin repo'], singleWorkDir);
+    const singleHeadSha = runGitSync(['rev-parse', 'HEAD'], singleWorkDir);
+    runGitSync(['push', 'origin', 'main'], singleWorkDir);
+
+    const monoBareDir = path.join(gitRoot, 'team', 'extensions.git');
+    await mkdir(monoBareDir, { recursive: true });
+    runGitSync(['init', '--bare', '--initial-branch=main'], monoBareDir);
+    const monoWorkDir = await makeTempDir('plugin-bare-mono-work-');
+    runGitSync(['init', '-b', 'main'], monoWorkDir);
+    runGitSync(['remote', 'add', 'origin', monoBareDir], monoWorkDir);
+    await writePluginFiles(path.join(monoWorkDir, 'plugins', 'alpha'), {
+      id: 'alpha-plugin',
+      version: '1.2.0',
+      skillName: 'alpha-skill',
+    });
+    await writePluginFiles(path.join(monoWorkDir, 'plugins', 'beta'), {
+      id: 'beta-plugin',
+      version: '1.3.0',
+      skillName: 'beta-skill',
+    });
+    await writeFile(path.join(monoWorkDir, 'README.md'), '# Team Extensions Monorepo\n', 'utf8');
+    runGitSync(['add', '.'], monoWorkDir);
+    runGitSync(['commit', '-m', 'feat: add monorepo plugins'], monoWorkDir);
+    const monoHeadSha = runGitSync(['rev-parse', 'HEAD'], monoWorkDir);
+    runGitSync(['push', 'origin', 'main'], monoWorkDir);
+
+    const ssoHtmlServer = await startHttpFixture((_req, res) => {
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+      res.end('<!DOCTYPE html><html><head><title>Sign in · GitLab</title></head><body>SSO Login</body></html>');
+    });
+    endpoints.push(ssoHtmlServer);
+
+    const sshDir = await makeTempDir('plugin-bare-fake-ssh-');
+    const sshLogPath = path.join(sshDir, 'ssh-calls.log');
+    const fakeSshScript = path.join(sshDir, 'fake-ssh.mjs');
+    await writeFile(
+      fakeSshScript,
+      [
+        "import { spawn } from 'node:child_process';",
+        "import { appendFileSync } from 'node:fs';",
+        "import path from 'node:path';",
+        'const [rootDir, logPath, ...sshArgs] = process.argv.slice(2);',
+        'const remoteCmd = sshArgs.at(-1) ?? "";',
+        'const userHost = sshArgs.at(-2) ?? "";',
+        'appendFileSync(logPath, `${userHost} :: ${remoteCmd}\\n`, "utf8");',
+        'const match = /[\'"]([^\'"]+)[\'"]/.exec(remoteCmd);',
+        'const relRepo = (match ? match[1] : remoteCmd.split(/\\s+/).at(-1) ?? "").replace(/^\\/+/, "");',
+        'const child = spawn("git-upload-pack", [path.join(rootDir, relRepo)], { stdio: "inherit" });',
+        'child.on("exit", (code) => process.exit(code ?? 1));',
+      ].join('\n'),
+      'utf8',
+    );
+
+    vi.stubEnv('GIT_CONFIG_COUNT', '1');
+    vi.stubEnv('GIT_CONFIG_KEY_0', `url.${ssoHtmlServer.origin}/.insteadOf`);
+    vi.stubEnv('GIT_CONFIG_VALUE_0', 'https://git.example.com/');
+    vi.stubEnv(
+      'GIT_SSH_COMMAND',
+      `${JSON.stringify(process.execPath)} ${JSON.stringify(fakeSshScript)} ${JSON.stringify(gitRoot)} ${JSON.stringify(sshLogPath)}`,
+    );
+
+    const manager = new PluginManager({ kimiHomeDir: homeDir });
+    await manager.load();
+
+    const singleInstalled = await manager.install('https://git.example.com/team/my-plugin');
+    expect(singleInstalled).toMatchObject({
+      id: 'my-plugin',
+      source: 'git',
+      originalSource: 'https://git.example.com/team/my-plugin',
+      manifest: { version: '1.0.0' },
+      git: {
+        repoUrl: 'git@git.example.com:team/my-plugin.git',
+        ref: { kind: 'branch', value: 'main' },
+        installedSha: singleHeadSha,
+      },
+    });
+    expect(singleInstalled.skills?.map((skill) => skill.name)).toEqual(['my-plugin-skill']);
+
+    let monorepoError = '';
+    await manager.install('https://git.example.com/team/extensions').catch((error: unknown) => {
+      monorepoError = error instanceof Error ? error.message : String(error);
+    });
+    expect(monorepoError).toContain('No kimi.plugin.json at repository root');
+    expect(monorepoError).toContain('found 2 plugins in subdirectories (plugins/alpha, plugins/beta)');
+    expect(monorepoError).toContain(
+      'https://git.example.com/team/extensions/-/tree/main/plugins/alpha',
+    );
+    expect(monorepoError).toContain(
+      'git@git.example.com:team/extensions.git#main:plugins/alpha',
+    );
+
+    const fragmentInstalled = await manager.install(
+      'https://git.example.com/team/extensions#main:plugins/beta',
+    );
+    expect(fragmentInstalled).toMatchObject({
+      id: 'beta-plugin',
+      source: 'git',
+      manifest: { version: '1.3.0' },
+      git: {
+        repoUrl: 'git@git.example.com:team/extensions.git',
+        ref: { kind: 'branch', value: 'main' },
+        subpath: 'plugins/beta',
+        installedSha: monoHeadSha,
+      },
+    });
+    expect(fragmentInstalled.skills?.map((skill) => skill.name)).toEqual(['beta-skill']);
+
+    const badZipUrl = `${ssoHtmlServer.origin}/releases/protected-plugin.zip`;
+    await expect(manager.install(badZipUrl)).rejects.toThrow(
+      /returned an HTML page \(possibly a login page or repository web page\) instead of a \.zip archive/,
+    );
+  });
 });

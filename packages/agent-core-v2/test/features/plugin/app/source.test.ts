@@ -6,7 +6,10 @@ import {
   isHttpsGitFallbackEligibleError,
   parseLsRemoteHeadsAndTags,
 } from '#/features/plugin/app/git-resolver';
-import { resolveInstallSource } from '#/features/plugin/app/source';
+import {
+  isBareGitRepoCandidateUrl,
+  resolveInstallSource,
+} from '#/features/plugin/app/source';
 import { normalizePluginSubpath } from '#/features/plugin/app/subpath';
 
 describe('resolveInstallSource', () => {
@@ -105,6 +108,15 @@ describe('resolveInstallSource', () => {
         repoUrl: 'https://git.example.com/acme/plugins.git',
         ref: 'main',
         subpath: 'packages/acme-board',
+      },
+    },
+    {
+      input: 'https://git.example.com/team/extensions#main:plugins/foo',
+      expected: {
+        kind: 'git',
+        repoUrl: 'https://git.example.com/team/extensions',
+        ref: 'main',
+        subpath: 'plugins/foo',
       },
     },
     {
@@ -250,5 +262,14 @@ describe('Git tree disambiguation and HTTPS-to-SSH fallback helpers', () => {
         new Error("fatal: repository 'https://git.example.com/acme/missing.git/' not found"),
       ),
     ).toBe(false);
+  });
+
+  it('identifies bare self-hosted Git repository candidate URLs without matching .zip or query URLs', () => {
+    expect(isBareGitRepoCandidateUrl('https://git.example.com/team/my-plugin')).toBe(true);
+    expect(isBareGitRepoCandidateUrl('https://git.example.com/group/subgroup/extensions')).toBe(true);
+    expect(isBareGitRepoCandidateUrl('https://artifacts.example.com/releases/plugin.zip')).toBe(false);
+    expect(isBareGitRepoCandidateUrl('https://artifacts.example.com/download?id=plugin')).toBe(false);
+    expect(isBareGitRepoCandidateUrl('https://github.com/acme/plugins')).toBe(false);
+    expect(isBareGitRepoCandidateUrl('https://git.example.com/single-segment')).toBe(false);
   });
 });

@@ -5,6 +5,72 @@ import { Error2, ErrorCodes } from '#/errors';
 
 const WINDOWS_DRIVE_PREFIX_RE = /^[A-Za-z]:/;
 const CONTROL_CHAR_RE = /[\u0000-\u001F\u007F]/;
+const IGNORED_SUBDIR_SCAN_NAMES = new Set([
+  '.git',
+  '.kimi-plugin',
+  'node_modules',
+  '__MACOSX',
+  'dist',
+  'build',
+  'out',
+  'target',
+  'coverage',
+]);
+
+export async function discoverSubdirectoryPlugins(
+  rootDir: string,
+  options?: { readonly unwrapSingleRootDir?: boolean },
+): Promise<readonly string[]> {
+  let scanRoot = rootDir;
+  if (options?.unwrapSingleRootDir === true) {
+    const rootEntries = await readdir(rootDir, { withFileTypes: true }).catch(() => []);
+    const meaningful = rootEntries.filter(
+      (entry) => entry.name !== '.DS_Store' && entry.name !== '__MACOSX',
+    );
+    if (meaningful.length === 1 && meaningful[0]!.isDirectory()) {
+      scanRoot = path.join(rootDir, meaningful[0]!.name);
+    }
+  }
+
+  const found: string[] = [];
+  for (const d1Name of await listScanCandidateDirs(scanRoot)) {
+    const d1Path = path.join(scanRoot, d1Name);
+    if (await hasPluginManifestFile(d1Path)) {
+      found.push(d1Name);
+      continue;
+    }
+    for (const d2Name of await listScanCandidateDirs(d1Path)) {
+      if (await hasPluginManifestFile(path.join(d1Path, d2Name))) {
+        found.push(`${d1Name}/${d2Name}`);
+      }
+    }
+  }
+
+  return found;
+}
+
+async function listScanCandidateDirs(dir: string): Promise<readonly string[]> {
+  const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
+  return entries
+    .filter(
+      (entry) =>
+        entry.isDirectory() &&
+        !entry.name.startsWith('.') &&
+        !IGNORED_SUBDIR_SCAN_NAMES.has(entry.name),
+    )
+    .map((entry) => entry.name)
+    .toSorted((a, b) => a.localeCompare(b));
+}
+
+async function hasPluginManifestFile(dir: string): Promise<boolean> {
+  const rootManifest = await stat(path.join(dir, 'kimi.plugin.json'))
+    .then((info) => info.isFile())
+    .catch(() => false);
+  if (rootManifest) return true;
+  return stat(path.join(dir, '.kimi-plugin', 'plugin.json'))
+    .then((info) => info.isFile())
+    .catch(() => false);
+}
 
 export function normalizePluginSubpath(raw: string): string {
   if (CONTROL_CHAR_RE.test(raw) || raw.includes('\\')) {

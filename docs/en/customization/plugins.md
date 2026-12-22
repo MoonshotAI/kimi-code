@@ -60,8 +60,8 @@ Whole-repository GitHub URLs download archives through `github.com` redirects an
 You can also install plugins from GitLab, self-hosted Git servers, or SSH remotes (requires `git` in `PATH`):
 
 - **GitLab tree URLs** (including nested groups and slash-containing branches or tags): `https://git.example.com/acme/team/plugins/-/tree/main/packages/board`
-- **HTTPS, SSH, or SCP Git URLs**: `https://git.example.com/acme/single-plugin.git`, `ssh://git@git.example.com/acme/single-plugin.git`, or `git@git.example.com:acme/single-plugin.git`
-- **Explicit `#<ref>:<subpath>` fragments**: append `#<ref>` or `#<ref>:<subpath>` to a Git repository URL, for example `git@git.example.com:acme/plugins.git#v1.2.0:packages/board`
+- **HTTPS, SSH, or SCP Git URLs**: `https://git.example.com/acme/single-plugin`, `https://git.example.com/acme/single-plugin.git`, `ssh://git@git.example.com/acme/single-plugin.git`, or `git@git.example.com:acme/single-plugin.git`
+- **Explicit `#<ref>:<subpath>` fragments**: append `#<ref>` or `#<ref>:<subpath>` to a Git repository URL, for example `https://git.example.com/acme/plugins#main:packages/board` or `git@git.example.com:acme/plugins.git#v1.2.0:packages/board`
 
 Git checkouts run non-interactively (`GIT_TERMINAL_PROMPT=0` and SSH `BatchMode=yes`). When a clean `https://` Git or GitLab URL fails with an authentication error or an SSO login redirect (such as HTTP `401`, `403`, or `302`), Kimi Code CLI automatically retries over `git@<host>:<repo>.git` using your local SSH keys.
 
