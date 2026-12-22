@@ -595,7 +595,7 @@ GET /api/v1/plugins response 200.data.plugins[].origin: enum "custom"|"marketpla
 GET /api/v1/plugins response 200.data.plugins[].original_source: string optional
 GET /api/v1/plugins response 200.data.plugins[].short_description: string optional
 GET /api/v1/plugins response 200.data.plugins[].skill_count: number
-GET /api/v1/plugins response 200.data.plugins[].source: enum "github"|"local-path"|"zip-url"
+GET /api/v1/plugins response 200.data.plugins[].source: enum "git"|"github"|"local-path"|"zip-url"
 GET /api/v1/plugins response 200.data.plugins[].state: enum "error"|"ok"
 GET /api/v1/plugins response 200.data.plugins[].version: string optional
 GET /api/v1/plugins response 200.data.plugins[]: object closed
@@ -705,7 +705,7 @@ GET /api/v1/plugins/{tail} response 200<code=0>.data.skills[].description: strin
 GET /api/v1/plugins/{tail} response 200<code=0>.data.skills[].display_name: string optional
 GET /api/v1/plugins/{tail} response 200<code=0>.data.skills[].name: string
 GET /api/v1/plugins/{tail} response 200<code=0>.data.skills[]: object closed
-GET /api/v1/plugins/{tail} response 200<code=0>.data.source: enum "github"|"local-path"|"zip-url"
+GET /api/v1/plugins/{tail} response 200<code=0>.data.source: enum "git"|"github"|"local-path"|"zip-url"
 GET /api/v1/plugins/{tail} response 200<code=0>.data.state: enum "error"|"ok"
 GET /api/v1/plugins/{tail} response 200<code=0>.data.updated_at: string optional
 GET /api/v1/plugins/{tail} response 200<code=0>.data.version: string optional
@@ -2574,7 +2574,7 @@ POST /api/v1/plugins response 200<code=0>.data.origin: enum "custom"|"marketplac
 POST /api/v1/plugins response 200<code=0>.data.original_source: string optional
 POST /api/v1/plugins response 200<code=0>.data.short_description: string optional
 POST /api/v1/plugins response 200<code=0>.data.skill_count: number
-POST /api/v1/plugins response 200<code=0>.data.source: enum "github"|"local-path"|"zip-url"
+POST /api/v1/plugins response 200<code=0>.data.source: enum "git"|"github"|"local-path"|"zip-url"
 POST /api/v1/plugins response 200<code=0>.data.state: enum "error"|"ok"
 POST /api/v1/plugins response 200<code=0>.data.version: string optional
 POST /api/v1/plugins response 200<code=0>.data: object closed

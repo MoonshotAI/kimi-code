@@ -355,13 +355,6 @@ export class PluginService extends Service implements IPluginService {
         input.expectedVersion,
         input.expectedSha256,
       );
-      if (resolved.sha256sum === undefined) {
-        throw new Error2(
-          ErrorCodes.VALIDATION_FAILED,
-          `Marketplace plugin "${input.marketplaceId}" preview requires a SHA-256 digest`,
-          { details: { marketplaceId: input.marketplaceId } },
-        );
-      }
       return this.manager.inspect(resolved.source, {
         expectedSha256: resolved.sha256sum,
         expectedPluginId: resolved.expectedPluginId,
