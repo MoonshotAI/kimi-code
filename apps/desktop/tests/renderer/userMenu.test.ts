@@ -194,6 +194,38 @@ describe('UserMenu feedback entry', () => {
   });
 });
 
+describe('UserMenu sign-in state', () => {
+  it('stays open and offers sign in when the session expires while the menu is open', async () => {
+    const onLogin = vi.fn();
+    const { el } = mountUserMenu('en', { onLogin });
+    await openMenu(el);
+
+    mockManagedProviderStatus.value = null;
+    await nextTick();
+    await nextTick();
+
+    expect(el.querySelector('.user-menu-trigger')?.getAttribute('aria-expanded')).toBe('true');
+    const login = document.body.querySelector<HTMLElement>('.user-menu .user-menu-login');
+    if (!login) throw new Error('Expected a sign in menu item');
+
+    login.click();
+    await nextTick();
+
+    expect(onLogin).toHaveBeenCalledTimes(1);
+    expect(el.querySelector('.user-menu-trigger')?.getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('closes the menu when the membership revoked dialog opens', async () => {
+    const { el } = mountUserMenu('en');
+    await openMenu(el);
+
+    mockBusinessMembershipRevokedOpen.value = true;
+    await nextTick();
+
+    expect(el.querySelector('.user-menu-trigger')?.getAttribute('aria-expanded')).toBe('false');
+  });
+});
+
 describe('UserMenu enterprise workspace behavior', () => {
   it('hides the workspace section and retry button for pure personal users while loading, on error, and when loaded', async () => {
     mockManagedWorkspacesLoading.value = true;
