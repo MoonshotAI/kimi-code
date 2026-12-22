@@ -552,12 +552,11 @@ describe('BashTool', () => {
         command: 'watch',
         run_in_background: true,
         description: 'watch files',
-        disable_timeout: true,
       }).success,
     ).toBe(true);
   });
 
-  it('describes the cwd, command, run_in_background, description, and disable_timeout parameters', () => {
+  it('describes the cwd, command, run_in_background, and description parameters', () => {
     const { runner } = createTestRunner(processWithOutput());
     const tool = bashTool(runner);
     const properties = (tool.parameters as { properties: Record<string, { description?: string }> })
@@ -568,12 +567,12 @@ describe('BashTool', () => {
       'command',
       'run_in_background',
       'description',
-      'disable_timeout',
     ] as const) {
       const description = properties[name]?.description;
       expect(description, `${name} should have a non-empty description`).toBeTruthy();
       expect((description ?? '').trim().length).toBeGreaterThan(0);
     }
+    expect(properties).not.toHaveProperty('disable_timeout');
   });
 
   it('exposes a default timeout in the JSON Schema', () => {
@@ -1946,40 +1945,6 @@ describe('BashTool background mode', () => {
       await vi.advanceTimersByTimeAsync(30_000);
 
       expect(proc.kill).toHaveBeenCalledWith('SIGTERM');
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it('keeps a background task running past its timeout when disable_timeout is true', async () => {
-    vi.useFakeTimers();
-    try {
-      const proc = processThatNeverExits();
-      const { runner } = createTestRunner(proc);
-      const { service } = createTaskChannel();
-      const tool = bashTool(
-        runner,
-        createTestEnv(),
-        createTestCtx(),
-        service,
-        stubConfig({ task: { bashTaskTimeoutS: 60 } }),
-      );
-
-      const result = await executeTool(
-        tool,
-        context({
-          command: 'sleep 999',
-          run_in_background: true,
-          description: 'disable timeout override',
-          timeout: 30,
-          disable_timeout: true,
-        }),
-      );
-      expect(result).toMatchObject({ isError: false });
-
-      await vi.advanceTimersByTimeAsync(600_000 + 10_000);
-
-      expect(proc.kill).not.toHaveBeenCalled();
     } finally {
       vi.useRealTimers();
     }

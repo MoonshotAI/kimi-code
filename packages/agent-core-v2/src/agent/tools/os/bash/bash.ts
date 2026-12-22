@@ -57,12 +57,6 @@ export function createBashInputSchema(autoBackgroundOnTimeout = true) {
         .boolean()
         .optional()
         .describe('Whether to run the command as a background task.'),
-      disable_timeout: z
-        .boolean()
-        .optional()
-        .describe(
-          'If true, do not apply a timeout to a background command. Background commands already have no timeout by default, so this is only needed to override a configured timeout.',
-        ),
     })
     .superRefine((val, ctx) => {
       if (val.timeout === undefined) return;
