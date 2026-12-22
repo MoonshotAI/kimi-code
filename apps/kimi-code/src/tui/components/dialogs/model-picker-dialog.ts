@@ -581,7 +581,7 @@ class ModelListView extends ScrollView {
     const currentSpan = span(' ', { color: themeColor('success'), userSelect: 'none' });
     const leftBlock = singleLine('', {
       flexGrow: 1,
-      flexShrink: 1,
+      flexBasis: 0,
       minWidth: 18,
       userSelect: 'none',
     });
@@ -590,7 +590,6 @@ class ModelListView extends ScrollView {
     const metaText = singleLine('', {
       flexShrink: 1,
       minWidth: 0,
-      maxWidth: 26,
       userSelect: 'none',
     });
     const rightGutter = singleLine('   ', {
