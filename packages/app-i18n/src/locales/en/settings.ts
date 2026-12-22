@@ -1,7 +1,7 @@
 export default {
   title: 'Settings',
   close: 'Close (Esc)',
-  openPluginsInMainWindow: 'Open Plugins in main window',
+  openExtensionsInMainWindow: 'Open Extensions in main window',
   tabs: {
     general: 'General',
     browser: 'Browser',
@@ -13,7 +13,7 @@ export default {
     advanced: 'About',
     archived: 'Archived Sessions',
     shortcuts: 'Hotkeys',
-    plugins: 'Plugins',
+    extensions: 'Extensions',
     lab: 'Lab',
   },
   hosts: {

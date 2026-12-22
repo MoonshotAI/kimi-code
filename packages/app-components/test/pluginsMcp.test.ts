@@ -48,7 +48,7 @@ vi.mock('@moonshot-ai/app-markdown', () => ({
   Markdown: { props: ['text'], template: '<div class="mock-markdown">{{ text }}</div>' },
 }));
 
-import PluginsView from '../src/plugins/PluginsView.vue';
+import ExtensionsView from '../src/plugins/ExtensionsView.vue';
 
 const apiMock = {
   listPluginMarketplace: vi.fn(),
@@ -143,7 +143,7 @@ async function settle(): Promise<void> {
 }
 
 async function mountView(): Promise<void> {
-  app = createApp({ render: () => h(PluginsView) });
+  app = createApp({ render: () => h(ExtensionsView) });
   app.use(createKimiI18n({ locale: 'zh' }));
   app.provide(IconResolverKey, (name) => getIcon(name as IconName)?.component);
   app.mount(host);
@@ -301,7 +301,7 @@ afterEach(() => {
   document.body.innerHTML = '';
 });
 
-describe('PluginsView MCP tab', () => {
+describe('ExtensionsView MCP tab', () => {
   it('shows custom, plugin, and managed groups with descriptions and read-only states', async () => {
     await mountView();
     await openMcpTab();
@@ -660,8 +660,8 @@ describe('PluginsView MCP tab', () => {
     );
     expect(dialog()).toBeNull();
     expect(fakes.toast).toHaveBeenCalledWith(expect.objectContaining({ variant: 'success', title: '已保存' }));
-    expect(fakes.track).toHaveBeenCalledWith('plugin_manage_custom_add_submit', { object_type: 'mcp', source_type: 'stdio' });
-    expect(fakes.track).toHaveBeenCalledWith('plugin_manage_custom_add_finished', { object_type: 'mcp', source_type: 'stdio', outcome: 'ok' });
+    expect(fakes.track).toHaveBeenCalledWith('extension_manage_custom_add_submit', { object_type: 'mcp', source_type: 'stdio' });
+    expect(fakes.track).toHaveBeenCalledWith('extension_manage_custom_add_finished', { object_type: 'mcp', source_type: 'stdio', outcome: 'ok' });
   });
 
   it('saves an unreachable server directly without a connection test', async () => {
@@ -711,7 +711,7 @@ describe('PluginsView MCP tab', () => {
     finishSave();
     await settle();
     expect(fakes.toast).not.toHaveBeenCalledWith(expect.objectContaining({ title: '已保存' }));
-    expect(fakes.track).not.toHaveBeenCalledWith('plugin_manage_custom_add_finished', expect.objectContaining({ outcome: 'ok' }));
+    expect(fakes.track).not.toHaveBeenCalledWith('extension_manage_custom_add_finished', expect.objectContaining({ outcome: 'ok' }));
   });
 
   it('asks to overwrite on a same-name global conflict and keeps the input when cancelled', async () => {
@@ -1005,12 +1005,12 @@ describe('PluginsView MCP tab', () => {
       .find((item) => item.textContent?.trim() === '授权')!
       .click();
     await settle();
-    expect(fakes.track).not.toHaveBeenCalledWith('plugin_manage_oauth_finished', expect.anything());
+    expect(fakes.track).not.toHaveBeenCalledWith('extension_manage_oauth_finished', expect.anything());
 
     finishAuth();
     await settle();
 
-    expect(fakes.track).toHaveBeenCalledWith('plugin_manage_oauth_finished', {
+    expect(fakes.track).toHaveBeenCalledWith('extension_manage_oauth_finished', {
       object_type: 'mcp',
       entry: 'status_badge',
       target_id: 'linear',
@@ -1041,7 +1041,7 @@ describe('PluginsView MCP tab', () => {
     await settle();
 
     expect(apiMock.cancelMcpAuth).toHaveBeenCalledWith('flow-1');
-    expect(fakes.track).toHaveBeenCalledWith('plugin_manage_oauth_finished', {
+    expect(fakes.track).toHaveBeenCalledWith('extension_manage_oauth_finished', {
       object_type: 'mcp',
       entry: 'status_badge',
       target_id: 'linear',

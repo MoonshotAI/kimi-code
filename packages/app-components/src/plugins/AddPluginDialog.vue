@@ -8,8 +8,8 @@ import {
   buildPluginOverwriteComparison,
   classifyPluginFailure,
   classifyPluginSourceType,
-  trackPluginManageCustomAddFinished,
-  trackPluginManageCustomAddSubmit,
+  trackExtensionManageCustomAddFinished,
+  trackExtensionManageCustomAddSubmit,
   type PluginInstallConflict,
   type PluginSourceType,
 } from '@moonshot-ai/app-client/composables';
@@ -55,7 +55,7 @@ watch(
       return;
     }
     if (!settled) {
-      trackPluginManageCustomAddFinished({
+      trackExtensionManageCustomAddFinished({
         objectType: 'plugin',
         sourceType: source.value.trim() === '' ? lastSourceType : classifyPluginSourceType(source.value),
         outcome: 'cancelled',
@@ -86,13 +86,13 @@ async function runInstall(value: string, overwrite: boolean): Promise<void> {
   pendingOverwrite.value = null;
   if (result.status === 'installed') {
     settled = true;
-    trackPluginManageCustomAddFinished({ objectType: 'plugin', sourceType: lastSourceType, outcome: 'ok' });
+    trackExtensionManageCustomAddFinished({ objectType: 'plugin', sourceType: lastSourceType, outcome: 'ok' });
     source.value = '';
     emit('installed', result.displayName);
     return;
   }
   settled = true;
-  trackPluginManageCustomAddFinished({
+  trackExtensionManageCustomAddFinished({
     objectType: 'plugin',
     sourceType: lastSourceType,
     outcome: 'error',
@@ -104,7 +104,7 @@ async function submit(): Promise<void> {
   const value = source.value.trim();
   if (value === '' || busy.value) return;
   lastSourceType = classifyPluginSourceType(value);
-  trackPluginManageCustomAddSubmit('plugin', lastSourceType);
+  trackExtensionManageCustomAddSubmit('plugin', lastSourceType);
   await runInstall(value, false);
 }
 

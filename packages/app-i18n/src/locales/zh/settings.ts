@@ -1,7 +1,7 @@
 export default {
   title: '设置',
   close: '关闭 (Esc)',
-  openPluginsInMainWindow: '在主窗口打开插件',
+  openExtensionsInMainWindow: '在主窗口打开扩展',
   tabs: {
     general: '通用',
     browser: '浏览器',
@@ -13,7 +13,7 @@ export default {
     advanced: '关于',
     archived: '已归档的会话',
     shortcuts: '快捷键',
-    plugins: '插件',
+    extensions: '扩展',
     lab: '实验室',
   },
   hosts: {

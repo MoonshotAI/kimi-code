@@ -13,7 +13,7 @@ import {
 import type { McpAuthorizationTarget, useMcpAuthorization } from '../mcp/useMcpAuthorization';
 import { notifyMcpAuthOutcome, useMcpAuthFlow } from '../mcp/useMcpAuthFlow';
 import { formatPluginVersion } from './pluginPresentation';
-import { pluginOriginOf, pluginTargetId, trackPluginManageOAuthFinished } from './pluginsTelemetry';
+import { pluginOriginOf, pluginTargetId, trackExtensionManageOAuthFinished } from './pluginsTelemetry';
 import type { PluginSourceView } from './usePluginDetails';
 
 export function usePluginDetailsView(options: {
@@ -142,7 +142,7 @@ export function usePluginDetailsView(options: {
   const authFlow = useMcpAuthFlow({
     authorization,
     onSettled: ({ target, outcome, error }) => {
-      trackPluginManageOAuthFinished({
+      trackExtensionManageOAuthFinished({
         objectType: 'plugin',
         entry: 'detail_button',
         targetId: pluginTargetId(row.value),

@@ -7,7 +7,7 @@ export const SESSION_LINK_PREFIX = 'kimi-code://sessions/';
 
 const MAIN_VIEW_PATHS = {
   sessionAdmin: '/admin/sessions',
-  plugins: '/plugins',
+  extensions: '/extensions',
 } as const;
 
 export type StandaloneMainView = keyof typeof MAIN_VIEW_PATHS;

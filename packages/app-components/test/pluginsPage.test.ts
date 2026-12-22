@@ -103,7 +103,7 @@ vi.mock('@moonshot-ai/app-markdown', () => ({
   Markdown: { props: ['text'], template: '<div class="mock-markdown">{{ text }}</div>' },
 }));
 
-import PluginsView from '../src/plugins/PluginsView.vue';
+import ExtensionsView from '../src/plugins/ExtensionsView.vue';
 
 let authorization: ReturnType<typeof useMcpAuthorization>;
 
@@ -337,7 +337,7 @@ async function mountPanel(locale: 'en' | 'zh' = 'en'): Promise<void> {
   fakes.current = plugins;
   fakes.skills = makeSkills();
   fakes.authorization = authorization;
-  app = createApp({ render: () => h(PluginsView) });
+  app = createApp({ render: () => h(ExtensionsView) });
   app.use(createKimiI18n({ locale }));
   app.provide(IconResolverKey, (name) => getIcon(name as IconName)?.component);
   app.mount(host);
@@ -405,7 +405,7 @@ async function openAddPluginDialog(label = 'Add plugin'): Promise<void> {
   await nextTick();
 }
 
-describe('PluginsView', () => {
+describe('ExtensionsView', () => {
   it('renders managed plugins as read-only in the installed list and details', async () => {
     rowData.push(
       row('acme-org', {
@@ -3279,7 +3279,7 @@ describe('PluginsView', () => {
     fakes.current = plugins;
     fakes.authorization = authorization;
     const active = ref(false);
-    app = createApp({ render: () => h(PluginsView, { active: active.value }) });
+    app = createApp({ render: () => h(ExtensionsView, { active: active.value }) });
     app.use(createKimiI18n({ locale: 'en' }));
     app.provide(IconResolverKey, (name) => getIcon(name as IconName)?.component);
     app.mount(host);
@@ -3300,7 +3300,7 @@ describe('PluginsView', () => {
     clickButton('去市场看看');
     await settle();
     expect(host.querySelector('.ext-page-tab[aria-selected="true"]')?.textContent?.trim()).toBe('市场');
-    expect(fakes.track).toHaveBeenCalledWith('plugin_manage_tab_switched', { level: 'primary', target_tab: 'market' });
+    expect(fakes.track).toHaveBeenCalledWith('extension_manage_tab_switched', { level: 'primary', target_tab: 'market' });
   });
 
   it('shows needs-auth before needs-config on installed rows and starts OAuth from the row action', async () => {
@@ -3356,7 +3356,7 @@ describe('PluginsView', () => {
     expect(host.querySelector('.ext-item .ext-status-badge--warning')?.textContent?.trim()).toBe('待配置');
     expect(host.querySelector('.plugin-row__trailing button')?.textContent).toBe('配置');
     expect(host.querySelector('.ext-item__desc')?.textContent).toContain('GitHub tools');
-    expect(fakes.track).toHaveBeenCalledWith('plugin_manage_oauth_finished', {
+    expect(fakes.track).toHaveBeenCalledWith('extension_manage_oauth_finished', {
       object_type: 'plugin',
       entry: 'status_badge',
       target_id: 'github',
@@ -3622,7 +3622,7 @@ describe('PluginsView', () => {
 
     await openAddPluginDialog();
     await settle();
-    expect(fakes.track).toHaveBeenCalledWith('plugin_manage_custom_add_view', {
+    expect(fakes.track).toHaveBeenCalledWith('extension_manage_custom_add_view', {
       object_type: 'plugin',
       entry: 'plus_menu',
     });
@@ -3634,16 +3634,16 @@ describe('PluginsView', () => {
     );
     await settle();
 
-    expect(fakes.track).toHaveBeenCalledWith('plugin_manage_custom_add_submit', {
+    expect(fakes.track).toHaveBeenCalledWith('extension_manage_custom_add_submit', {
       object_type: 'plugin',
       source_type: 'local_path',
     });
-    expect(fakes.track).toHaveBeenCalledWith('plugin_manage_custom_add_finished', {
+    expect(fakes.track).toHaveBeenCalledWith('extension_manage_custom_add_finished', {
       object_type: 'plugin',
       source_type: 'local_path',
       outcome: 'ok',
     });
-    expect(fakes.track).toHaveBeenCalledWith('plugin_manage_tab_switched', {
+    expect(fakes.track).toHaveBeenCalledWith('extension_manage_tab_switched', {
       level: 'primary',
       target_tab: 'installed',
     });
@@ -3652,7 +3652,7 @@ describe('PluginsView', () => {
     const customRow = host.querySelector<HTMLElement>('[data-origin="custom"]')!;
     customRow.querySelector<HTMLButtonElement>('[role="switch"]')!.click();
     await settle();
-    expect(fakes.track).not.toHaveBeenCalledWith('plugin_manage_item_action', expect.objectContaining({ action: 'disable' }));
+    expect(fakes.track).not.toHaveBeenCalledWith('extension_manage_item_action', expect.objectContaining({ action: 'disable' }));
 
     customRow.querySelector<HTMLButtonElement>('[aria-label="More actions"]')!.click();
     await settle();
@@ -3660,7 +3660,7 @@ describe('PluginsView', () => {
     await settle();
     document.body.querySelector<HTMLButtonElement>('.confirm-dialog__confirm')!.click();
     await settle();
-    expect(fakes.track).toHaveBeenCalledWith('plugin_manage_item_action', {
+    expect(fakes.track).toHaveBeenCalledWith('extension_manage_item_action', {
       object_type: 'plugin',
       target_id: 'custom-plugin',
       origin: 'custom',

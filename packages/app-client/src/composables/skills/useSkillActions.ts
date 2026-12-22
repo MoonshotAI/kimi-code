@@ -3,7 +3,7 @@ import { useKimiI18n } from '@moonshot-ai/app-i18n';
 import type { AppSkillEntry } from '@moonshot-ai/app-core/api';
 import type { useSkills } from './useSkills';
 import { skillEntryKey } from '../plugins/itemUtils';
-import { trackPluginManageItemAction } from '../plugins/pluginsTelemetry';
+import { trackExtensionManageItemAction } from '../plugins/pluginsTelemetry';
 import { showRetryToast, showSuccessToast } from '../plugins/retryToast';
 import { useDeleteConfirm } from '../plugins/useDeleteConfirm';
 
@@ -57,7 +57,7 @@ export function useSkillActions(options: {
 
   async function onDelete(entry: AppSkillEntry): Promise<void> {
     const ok = await skills.remove(entry);
-    trackPluginManageItemAction({ objectType: 'skill', targetId: entry.name, origin: 'custom', outcome: ok ? 'ok' : 'error' });
+    trackExtensionManageItemAction({ objectType: 'skill', targetId: entry.name, origin: 'custom', outcome: ok ? 'ok' : 'error' });
     if (ok) {
       if (deleteTarget.value !== undefined && skillEntryKey(deleteTarget.value) === skillEntryKey(entry)) {
         closeDelete();

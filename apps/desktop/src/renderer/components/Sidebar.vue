@@ -30,7 +30,7 @@ import { useSessionMentions, useSidebarTabs } from '@moonshot-ai/app-core/compos
 import { resolvedBindingKeys, shortcutTooltip } from '../composables/useShortcuts';
 import { canOpenDirectoryInNative, openDirectoryInNative } from '../lib/nativeOpenIn';
 import { useKimiWebClient } from '@moonshot-ai/app-client/client';
-import { usePluginsNavigation, useSessionViews, useWorkspaceViews } from '@moonshot-ai/app-client/composables';
+import { useExtensionsNavigation, useSessionViews, useWorkspaceViews } from '@moonshot-ai/app-client/composables';
 import { sessionViewsStore, sessionsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
 import { track } from '@moonshot-ai/app-client/contracts';
 import type { SessionCreatedSource } from '../../shared/track-events';
@@ -139,15 +139,15 @@ function onSearchButtonClick(): void {
   openSearch();
 }
 
-const { openPlugins, closePlugins } = usePluginsNavigation();
+const { openExtensions, closeExtensions } = useExtensionsNavigation();
 
-function onPluginsClick(): void {
-  if (client.mainView.value === 'plugins') {
-    closePlugins();
+function onExtensionsClick(): void {
+  if (client.mainView.value === 'extensions') {
+    closeExtensions();
     return;
   }
-  track('plugin_manage_viewed', { source: 'sidebar' });
-  openPlugins();
+  track('extension_manage_viewed', { source: 'sidebar' });
+  openExtensions();
 }
 
 const searchWorkspaces = computed(() => workspaceGroups.value.map((g) => g.workspace));
@@ -431,14 +431,14 @@ function onLogoClick(): void {
           <Kbd :keys="newChatKeys" />
         </button>
         <button
-          class="search plugins-entry"
-          :class="{ 'is-active': client.mainView.value === 'plugins' }"
+          class="search extensions-entry"
+          :class="{ 'is-active': client.mainView.value === 'extensions' }"
           type="button"
-          :aria-current="client.mainView.value === 'plugins' ? 'page' : undefined"
-          @click.stop="onPluginsClick"
+          :aria-current="client.mainView.value === 'extensions' ? 'page' : undefined"
+          @click.stop="onExtensionsClick"
         >
           <Icon class="search-icon" name="plugin" />
-          <span class="search-input">{{ t('sidebar.plugins') }}</span>
+          <span class="search-input">{{ t('sidebar.extensions') }}</span>
         </button>
         <button class="search" type="button" @click="onSearchButtonClick">
           <Icon class="search-icon" name="search" />
@@ -748,7 +748,7 @@ function onLogoClick(): void {
   cursor: pointer;
 }
 .search:hover { background: var(--sb-hover); }
-.plugins-entry.is-active { background: var(--sb-active, var(--color-selected)); }
+.extensions-entry.is-active { background: var(--sb-active, var(--color-selected)); }
 .search:focus-visible {
   background: var(--sb-hover);
   color: var(--color-text);

@@ -608,27 +608,27 @@ export const rendererTrackEventSchema = z.discriminatedUnion('event', [
     }),
   }),
   z.object({
-    event: z.literal('plugin_manage_viewed'),
+    event: z.literal('extension_manage_viewed'),
     properties: z.object({
       source: z.enum(['sidebar', 'settings']),
     }),
   }),
   z.object({
-    event: z.literal('plugin_manage_tab_switched'),
+    event: z.literal('extension_manage_tab_switched'),
     properties: z.object({
       level: z.enum(['primary', 'secondary']),
       target_tab: z.enum(['market', 'installed', 'plugin', 'skill', 'mcp']),
     }),
   }),
   z.object({
-    event: z.literal('plugin_manage_scope_filtered'),
+    event: z.literal('extension_manage_scope_filtered'),
     properties: z.object({
       tab: z.enum(['skill', 'mcp']),
       scope: z.enum(['global', 'project']),
     }),
   }),
   z.object({
-    event: z.literal('plugin_manage_detail_viewed'),
+    event: z.literal('extension_manage_detail_viewed'),
     properties: z.object({
       object_type: z.enum(['plugin', 'skill']),
       target_id: shortStringSchema,
@@ -672,21 +672,21 @@ export const rendererTrackEventSchema = z.discriminatedUnion('event', [
     }),
   }),
   z.object({
-    event: z.literal('plugin_manage_custom_add_view'),
+    event: z.literal('extension_manage_custom_add_view'),
     properties: z.object({
       object_type: z.enum(['plugin', 'mcp']),
       entry: z.enum(['plus_menu', 'top_button', 'empty_state']),
     }),
   }),
   z.object({
-    event: z.literal('plugin_manage_custom_add_submit'),
+    event: z.literal('extension_manage_custom_add_submit'),
     properties: z.object({
       object_type: z.enum(['plugin', 'mcp']),
       source_type: extensionSourceTypeSchema,
     }),
   }),
   z.object({
-    event: z.literal('plugin_manage_custom_add_finished'),
+    event: z.literal('extension_manage_custom_add_finished'),
     properties: z.object({
       object_type: z.enum(['plugin', 'mcp']),
       source_type: extensionSourceTypeSchema,
@@ -696,7 +696,7 @@ export const rendererTrackEventSchema = z.discriminatedUnion('event', [
     }),
   }),
   z.object({
-    event: z.literal('plugin_manage_oauth_finished'),
+    event: z.literal('extension_manage_oauth_finished'),
     properties: z.object({
       object_type: z.enum(['plugin', 'mcp']),
       entry: z.enum(['status_badge', 'detail_button']),
@@ -707,7 +707,7 @@ export const rendererTrackEventSchema = z.discriminatedUnion('event', [
     }),
   }),
   z.object({
-    event: z.literal('plugin_manage_item_action'),
+    event: z.literal('extension_manage_item_action'),
     properties: z.object({
       object_type: z.enum(['plugin', 'skill', 'mcp']),
       target_id: shortStringSchema,

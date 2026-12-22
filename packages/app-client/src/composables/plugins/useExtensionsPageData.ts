@@ -4,7 +4,7 @@ import type { usePlugins } from './usePlugins';
 import type { useSkills } from '../skills/useSkills';
 import type { useMcpEntries } from '../mcp/useMcpEntries';
 import type { PluginSourceView } from './usePluginDetails';
-import { trackPluginManageScopeFiltered, trackPluginManageTabSwitched } from './pluginsTelemetry';
+import { trackExtensionManageScopeFiltered, trackExtensionManageTabSwitched } from './pluginsTelemetry';
 import { showRetryToast, showSuccessToast } from './retryToast';
 
 export type InstalledKindTab = 'plugins' | 'skills' | 'mcp';
@@ -14,7 +14,7 @@ export interface LocalProjectOption {
   name: string;
 }
 
-export function usePluginsPageData(options: {
+export function useExtensionsPageData(options: {
   active: Ref<boolean>;
   plugins: Pick<ReturnType<typeof usePlugins>, 'state' | 'refresh' | 'clearRowErrors'>;
   skills: ReturnType<typeof useSkills>;
@@ -138,13 +138,13 @@ export function usePluginsPageData(options: {
 
   watch(skillsProjectId, (projectId, previous) => {
     if (previous === undefined) return;
-    trackPluginManageScopeFiltered('skill', projectId === null ? 'global' : 'project');
+    trackExtensionManageScopeFiltered('skill', projectId === null ? 'global' : 'project');
     if (skillsLoadedOnce) void skills.refresh(projectId);
   });
 
   watch(mcpProjectId, (projectId, previous) => {
     if (previous === undefined) return;
-    trackPluginManageScopeFiltered('mcp', projectId === null ? 'global' : 'project');
+    trackExtensionManageScopeFiltered('mcp', projectId === null ? 'global' : 'project');
     if (mcpLoadedOnce) void refreshMcpList(projectId);
   });
 
@@ -179,13 +179,13 @@ export function usePluginsPageData(options: {
   function selectTopTab(tab: PluginSourceView): void {
     if (topTab.value === tab) return;
     topTab.value = tab;
-    trackPluginManageTabSwitched('primary', tab === 'marketplace' ? 'market' : 'installed');
+    trackExtensionManageTabSwitched('primary', tab === 'marketplace' ? 'market' : 'installed');
   }
 
   function selectInstalledTab(tab: InstalledKindTab): void {
     if (installedTab.value === tab) return;
     installedTab.value = tab;
-    trackPluginManageTabSwitched('secondary', tab === 'plugins' ? 'plugin' : tab === 'skills' ? 'skill' : 'mcp');
+    trackExtensionManageTabSwitched('secondary', tab === 'plugins' ? 'plugin' : tab === 'skills' ? 'skill' : 'mcp');
   }
 
   function showInstalledTab(tab: InstalledKindTab): void {

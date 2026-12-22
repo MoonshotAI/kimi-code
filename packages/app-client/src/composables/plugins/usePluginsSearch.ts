@@ -5,7 +5,7 @@ import type { AppMcpEntry, AppSkillEntry } from '@moonshot-ai/app-core/api';
 import { mcpEntryKey } from '../mcp/useMcpEntries';
 import type { PluginViewModel } from './usePlugins';
 import type { PluginSourceView } from './usePluginDetails';
-import type { InstalledKindTab } from './usePluginsPageData';
+import type { InstalledKindTab } from './useExtensionsPageData';
 import { matchesItemQuery, skillEntryKey } from './itemUtils';
 import { matchesPluginSearch } from './pluginPresentation';
 

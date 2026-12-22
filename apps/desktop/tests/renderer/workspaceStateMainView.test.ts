@@ -9,7 +9,7 @@ import {
   setKimiClientDeps, initClientApi, resetClientApi, getClientApi,
 } from '@moonshot-ai/app-client/client';
 import { checkOperationFailures, createFakeKimiWebApi, createWorkspaceRig } from '@moonshot-ai/app-client/testing';
-import { usePluginsNavigation, useWorkspaceViews } from '@moonshot-ai/app-client/composables';
+import { useExtensionsNavigation, useWorkspaceViews } from '@moonshot-ai/app-client/composables';
 
 
 beforeEach(() => {
@@ -737,29 +737,29 @@ describe('session admin on mobile devices', () => {
   });
 });
 
-describe('plugins main view', () => {
-  it('openMainView(plugins) pushes /plugins and closeMainView restores the chat URL', () => {
+describe('extensions main view', () => {
+  it('openMainView(extensions) pushes /extensions and closeMainView restores the chat URL', () => {
     const { url, ws } = createState({
       initialPath: '/sessions/s1',
       sessions: [pooledSession('s1')],
       activeSessionId: 's1',
     });
 
-    ws.openMainView('plugins');
-    expect(sessionShellStore().mainView).toBe('plugins');
-    expect(url.path()).toBe('/plugins');
+    ws.openMainView('extensions');
+    expect(sessionShellStore().mainView).toBe('extensions');
+    expect(url.path()).toBe('/extensions');
 
     ws.closeMainView();
     expect(sessionShellStore().mainView).toBe('chat');
     expect(url.path()).toBe('/sessions/s1');
   });
 
-  it('selecting a session leaves the plugins view and pushes the session URL', async () => {
+  it('selecting a session leaves the extensions view and pushes the session URL', async () => {
     const { url, ws } = await createBoundState({
       initialPath: '/',
       sessions: [pooledSession('s1')],
     });
-    ws.openMainView('plugins');
+    ws.openMainView('extensions');
 
     await ws.selectSession('s1');
 
@@ -767,36 +767,36 @@ describe('plugins main view', () => {
     expect(url.path()).toBe('/sessions/s1');
   });
 
-  it('load() deep link /plugins opens the plugins view and keeps the URL', async () => {
+  it('load() deep link /extensions opens the extensions view and keeps the URL', async () => {
     const { url, ws } = createState({
-      initialPath: '/plugins',
+      initialPath: '/extensions',
       sessions: [pooledSession('s1')],
     });
 
     await ws.load();
 
-    expect(sessionShellStore().mainView).toBe('plugins');
+    expect(sessionShellStore().mainView).toBe('extensions');
     expect(sessionsStore().activeSessionId).toBe('s1');
-    expect(url.path()).toBe('/plugins');
+    expect(url.path()).toBe('/extensions');
     expect(url.added()).toBe(0);
   });
 
-  it('usePluginsNavigation opens /plugins and closes back to the active session', () => {
+  it('useExtensionsNavigation opens /extensions and closes back to the active session', () => {
     const { url } = createState({
       initialPath: '/sessions/s1',
       sessions: [pooledSession('s1')],
       activeSessionId: 's1',
     });
-    const { openPlugins, closePlugins } = usePluginsNavigation();
+    const { openExtensions, closeExtensions } = useExtensionsNavigation();
 
-    closePlugins();
+    closeExtensions();
     expect(sessionShellStore().mainView).toBe('chat');
 
-    openPlugins();
-    expect(sessionShellStore().mainView).toBe('plugins');
-    expect(url.path()).toBe('/plugins');
+    openExtensions();
+    expect(sessionShellStore().mainView).toBe('extensions');
+    expect(url.path()).toBe('/extensions');
 
-    closePlugins();
+    closeExtensions();
     expect(sessionShellStore().mainView).toBe('chat');
     expect(url.path()).toBe('/sessions/s1');
   });

@@ -164,7 +164,7 @@ const ARCHIVED_SETTINGS = 'Archived Sessions';
 const AGENT_SETTINGS = 'Agent & Sessions';
 const GLOBAL_INSTRUCTIONS = 'Global AGENTS.md';
 const SUBAGENT_MODELS = 'Available models';
-const PLUGINS_ENTRY = 'Plugins';
+const EXTENSIONS_ENTRY = 'Extensions';
 const MARKETPLACE_TAB = 'Marketplace';
 const INSTALLED_TAB = 'Installed';
 const EXTENSIONS_PAGE = 'section.ext-page';
@@ -1827,8 +1827,8 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     }
     const extensions = this.page.locator(EXTENSIONS_PAGE);
     if (!(await extensions.isVisible())) {
-      await this.press(verb, `the ${PLUGINS_ENTRY} button`, this.page.getByRole('button', { name: PLUGINS_ENTRY, exact: true }).first());
-      await this.wait(`the ${PLUGINS_ENTRY} page to open`, async () => ((await extensions.isVisible()) ? true : undefined));
+      await this.press(verb, `the ${EXTENSIONS_ENTRY} button`, this.page.getByRole('button', { name: EXTENSIONS_ENTRY, exact: true }).first());
+      await this.wait(`the ${EXTENSIONS_ENTRY} page to open`, async () => ((await extensions.isVisible()) ? true : undefined));
     }
     const tabName = tab === 'marketplace' ? MARKETPLACE_TAB : INSTALLED_TAB;
     await this.press(verb, `the ${tabName} tab`, extensions.getByRole('tab', { name: tabName, exact: true }));
@@ -1841,7 +1841,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       await this.press(verb, 'the Back button in the plugin details', extensions.locator('.plugin-details__header').getByRole('button', { name: 'Back', exact: true }));
       await this.wait('the plugin details to close', async () => ((await details.isVisible()) ? undefined : true));
     }
-    await this.press(verb, `the ${PLUGINS_ENTRY} button`, this.page.getByRole('button', { name: PLUGINS_ENTRY, exact: true }).first());
+    await this.press(verb, `the ${EXTENSIONS_ENTRY} button`, this.page.getByRole('button', { name: EXTENSIONS_ENTRY, exact: true }).first());
     await this.wait('the extensions page to close and the message input to come back', async () => (!(await extensions.isVisible()) && (await this.composer().isVisible()) ? true : undefined));
   }
 

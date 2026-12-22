@@ -8,7 +8,7 @@ import {
 } from './usePlugins';
 import type { useMcpAuthorization } from '../mcp/useMcpAuthorization';
 import { classifyMcpAuthOutcome, notifyMcpAuthOutcome } from '../mcp/useMcpAuthFlow';
-import { pluginOriginOf, pluginTargetId, trackPluginManageOAuthFinished } from './pluginsTelemetry';
+import { pluginOriginOf, pluginTargetId, trackExtensionManageOAuthFinished } from './pluginsTelemetry';
 
 export interface PluginRowStatusBadge {
   text: string;
@@ -83,7 +83,7 @@ export function usePluginRowStates(
       current.some((item) => classifyMcpAuthOutcome(item, false) === candidate),
     );
     if (outcome === undefined) return;
-    trackPluginManageOAuthFinished({
+    trackExtensionManageOAuthFinished({
       objectType: 'plugin',
       entry: 'status_badge',
       targetId: pluginTargetId(row),

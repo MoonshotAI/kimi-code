@@ -24,7 +24,7 @@ import { ResizeHandle } from '@moonshot-ai/app-components';
 import ConversationPane from './components/chat/ConversationPane.vue';
 import PanelTabs from './components/panel/PanelTabs.vue';
 import { focusAfterTabClose, focusClosedPanelToggle } from './components/panel/tabCloseFocus';
-import { PluginsView, SessionAdminView, useSessionAdminBatch } from '@moonshot-ai/app-components';
+import { ExtensionsView, SessionAdminView, useSessionAdminBatch } from '@moonshot-ai/app-components';
 import { SelectionActionBubble } from '@moonshot-ai/app-components';
 import { MediaLightbox } from '@moonshot-ai/app-components';
 import { FileContextMenuHost } from '@moonshot-ai/app-components';
@@ -53,7 +53,7 @@ import { approvalsStore, sessionViewsStore, workspacesStore, modelsStore, notifi
 import { FetchTurnFileContentKey, InsertPathMentionKey, ModelDisplayKey, OpenWithDefaultAppKey, ResolveSwarmMembersKey, RevealInFolderKey, SelectionContextMenuKey, SessionRatingKey, SubagentEffortKey } from '@moonshot-ai/app-client/contracts';
 import { OpenFileLinkKey, OpenHtmlFileInPanelKey, OpenLocalHtmlFileKey, OpenMarkdownImageKey, OpenSessionLinkKey, OpenSidebarBrowserUrlKey, ResolveImageKey } from '@moonshot-ai/app-core/contracts';
 import { getKimiWebApi } from './api';
-import { useConfirmDialog, usePluginsNavigation, useSelectionQuoteBubble, useUpdateStatus } from '@moonshot-ai/app-client/composables';
+import { useConfirmDialog, useExtensionsNavigation, useSelectionQuoteBubble, useUpdateStatus } from '@moonshot-ai/app-client/composables';
 import { runComposerMenuEdit } from '@moonshot-ai/app-composer/runtime';
 import { startMentionTooltip } from '@moonshot-ai/app-composer/transcript';
 import type { AttachmentEntry } from '@moonshot-ai/app-composer/features/attachment';
@@ -554,7 +554,7 @@ const MENU_ACTION_TO_SHORTCUT: Record<string, AppActionId> = {
 
 const sidebarRef = ref<InstanceType<typeof Sidebar> | null>(null);
 const settingsDialogRef = ref<InstanceType<typeof SettingsDialog> | null>(null);
-const { openPlugins } = usePluginsNavigation();
+const { openExtensions } = useExtensionsNavigation();
 
 const OPEN_IN_FILE_EXCLUDED_IDS: ReadonlySet<string> = new Set([
   'terminal',
@@ -2784,9 +2784,9 @@ function openPr(url: string): void {
       @restore-sessions="(ids) => void runSessionAdminBatch('restore', ids)"
     />
 
-    <PluginsView
-      v-show="mainView === 'plugins'"
-      :active="mainView === 'plugins'"
+    <ExtensionsView
+      v-show="mainView === 'extensions'"
+      :active="mainView === 'extensions'"
     />
 
     <PanelTabs
@@ -2956,7 +2956,7 @@ function openPr(url: string): void {
       @update-config="handleUpdateConfig($event)"
       @open-browser-url="openBrowserUrlFromSettings"
       @create-project="showSettings = false; settingsInitialTab = undefined; requestWorkspaceDialog($event)"
-      @open-plugins="showSettings = false; settingsInitialTab = undefined; settingsBrowserSection = 'settings'; openPlugins()"
+      @open-extensions="showSettings = false; settingsInitialTab = undefined; settingsBrowserSection = 'settings'; openExtensions()"
       @login="() => { showSettings = false; openLogin(); }"
       @logout="confirmLogout"
       @close="showSettings = false; settingsInitialTab = undefined; settingsBrowserSection = 'settings'"

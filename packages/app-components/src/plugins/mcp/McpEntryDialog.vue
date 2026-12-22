@@ -10,8 +10,8 @@ import {
   type McpEditorFailure,
   classifyMcpAddFailure,
   classifyMcpSourceType,
-  trackPluginManageCustomAddFinished,
-  trackPluginManageCustomAddSubmit,
+  trackExtensionManageCustomAddFinished,
+  trackExtensionManageCustomAddSubmit,
   type McpSourceType,
   useDeleteConfirm,
 } from '@moonshot-ai/app-client/composables';
@@ -53,7 +53,7 @@ const editor = useMcpEntryEditor({
   onSaved: (mode, transport) => {
     if (mode === 'create') {
       settled = true;
-      trackPluginManageCustomAddFinished({
+      trackExtensionManageCustomAddFinished({
         objectType: 'mcp',
         sourceType: classifyMcpSourceType('', transport ?? lastSourceType),
         outcome: 'ok',
@@ -65,7 +65,7 @@ const editor = useMcpEntryEditor({
     if (props.entry === null) {
       settled = true;
       lastSourceType = classifyMcpSourceType(text.value, failure.transport);
-      trackPluginManageCustomAddFinished({
+      trackExtensionManageCustomAddFinished({
         objectType: 'mcp',
         sourceType: lastSourceType,
         outcome: 'error',
@@ -86,7 +86,7 @@ watch(
       return;
     }
     if (!settled && props.entry === null) {
-      trackPluginManageCustomAddFinished({ objectType: 'mcp', sourceType: lastSourceType, outcome: 'cancelled' });
+      trackExtensionManageCustomAddFinished({ objectType: 'mcp', sourceType: lastSourceType, outcome: 'cancelled' });
     }
   },
 );
@@ -163,7 +163,7 @@ function onCancel(): void {
 async function onSubmit(): Promise<void> {
   if (props.entry === null) {
     lastSourceType = classifyMcpSourceType(text.value);
-    trackPluginManageCustomAddSubmit('mcp', lastSourceType);
+    trackExtensionManageCustomAddSubmit('mcp', lastSourceType);
   }
   await submit();
 }

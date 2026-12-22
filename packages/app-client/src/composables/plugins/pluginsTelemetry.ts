@@ -2,8 +2,8 @@ import { track } from '../../contracts';
 import type { PluginViewModel } from './usePlugins';
 import { isDaemonApiError, isDaemonNetworkError } from '@moonshot-ai/app-core/api';
 
-export type PluginManageObjectType = 'plugin' | 'skill' | 'mcp';
-export type PluginManageOrigin = 'custom' | 'marketplace' | 'plugin' | 'builtin';
+export type ExtensionManageObjectType = 'plugin' | 'skill' | 'mcp';
+export type ExtensionManageOrigin = 'custom' | 'marketplace' | 'plugin' | 'builtin';
 export type PluginInstallGateType = 'login_required' | 'quota_ok' | 'upgrade_required';
 export type PluginInstallGateAction = 'login' | 'upgrade' | 'install' | 'cancel';
 export type PluginSourceType = 'http_url' | 'github' | 'local_path';
@@ -92,24 +92,24 @@ export function classifyMcpSourceType(text: string, transport?: string): McpSour
   return 'http';
 }
 
-export function trackPluginManageTabSwitched(
+export function trackExtensionManageTabSwitched(
   level: 'primary' | 'secondary',
   targetTab: 'market' | 'installed' | 'plugin' | 'skill' | 'mcp',
 ): void {
-  track('plugin_manage_tab_switched', { level, target_tab: targetTab });
+  track('extension_manage_tab_switched', { level, target_tab: targetTab });
 }
 
-export function trackPluginManageScopeFiltered(tab: 'skill' | 'mcp', scope: 'global' | 'project'): void {
-  track('plugin_manage_scope_filtered', { tab, scope });
+export function trackExtensionManageScopeFiltered(tab: 'skill' | 'mcp', scope: 'global' | 'project'): void {
+  track('extension_manage_scope_filtered', { tab, scope });
 }
 
-export function trackPluginManageDetailViewed(input: {
+export function trackExtensionManageDetailViewed(input: {
   objectType: 'plugin' | 'skill';
   targetId: string;
   origin: 'marketplace' | 'custom' | 'builtin';
   source: 'market' | 'installed';
 }): void {
-  track('plugin_manage_detail_viewed', {
+  track('extension_manage_detail_viewed', {
     object_type: input.objectType,
     target_id: input.targetId,
     origin: input.origin,
@@ -155,24 +155,24 @@ export function trackPluginUpdateFinished(
   });
 }
 
-export function trackPluginManageCustomAddView(objectType: 'plugin' | 'mcp', entry: CustomAddEntry): void {
-  track('plugin_manage_custom_add_view', { object_type: objectType, entry });
+export function trackExtensionManageCustomAddView(objectType: 'plugin' | 'mcp', entry: CustomAddEntry): void {
+  track('extension_manage_custom_add_view', { object_type: objectType, entry });
 }
 
-export function trackPluginManageCustomAddSubmit(
+export function trackExtensionManageCustomAddSubmit(
   objectType: 'plugin' | 'mcp',
   sourceType: CustomAddSourceType,
 ): void {
-  track('plugin_manage_custom_add_submit', { object_type: objectType, source_type: sourceType });
+  track('extension_manage_custom_add_submit', { object_type: objectType, source_type: sourceType });
 }
 
-export function trackPluginManageCustomAddFinished(input: {
+export function trackExtensionManageCustomAddFinished(input: {
   objectType: 'plugin' | 'mcp';
   sourceType: CustomAddSourceType;
   outcome: 'ok' | 'error' | 'cancelled';
   attribution?: FailureAttribution<PluginFailureReason | McpAddFailureReason>;
 }): void {
-  track('plugin_manage_custom_add_finished', {
+  track('extension_manage_custom_add_finished', {
     object_type: input.objectType,
     source_type: input.sourceType,
     outcome: input.outcome,
@@ -180,7 +180,7 @@ export function trackPluginManageCustomAddFinished(input: {
   });
 }
 
-export function trackPluginManageOAuthFinished(input: {
+export function trackExtensionManageOAuthFinished(input: {
   objectType: 'plugin' | 'mcp';
   entry: 'status_badge' | 'detail_button';
   targetId: string;
@@ -188,7 +188,7 @@ export function trackPluginManageOAuthFinished(input: {
   outcome: 'ok' | 'error' | 'cancelled';
   failureReason?: OAuthFailureReason;
 }): void {
-  track('plugin_manage_oauth_finished', {
+  track('extension_manage_oauth_finished', {
     object_type: input.objectType,
     entry: input.entry,
     target_id: input.targetId,
@@ -198,13 +198,13 @@ export function trackPluginManageOAuthFinished(input: {
   });
 }
 
-export function trackPluginManageItemAction(input: {
-  objectType: PluginManageObjectType;
+export function trackExtensionManageItemAction(input: {
+  objectType: ExtensionManageObjectType;
   targetId: string;
-  origin: PluginManageOrigin;
+  origin: ExtensionManageOrigin;
   outcome: 'ok' | 'error';
 }): void {
-  track('plugin_manage_item_action', {
+  track('extension_manage_item_action', {
     object_type: input.objectType,
     target_id: input.targetId,
     origin: input.origin,

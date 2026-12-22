@@ -2163,7 +2163,7 @@ describe('usePanelTabs main view gating', () => {
     expect(panel.panelVisible.value).toBe(true);
     expect(panel.panelAllowed.value).toBe(true);
 
-    mainView.value = 'plugins';
+    mainView.value = 'extensions';
     await nextTick();
     expect(panel.panelAllowed.value).toBe(false);
     expect(panel.panelVisible.value).toBe(false);
@@ -2205,7 +2205,7 @@ describe('usePanelTabs main view gating', () => {
     client.activeSessionId.value = 'session-2';
     await nextTick();
 
-    mainView.value = 'plugins';
+    mainView.value = 'extensions';
     client.activeSessionId.value = 'session-1';
     await nextTick();
     await nextTick();

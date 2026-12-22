@@ -1,5 +1,5 @@
 export * from './usePlugins';
-export * from './usePluginsNavigation';
+export * from './useExtensionsNavigation';
 export * from './useExtensionList';
 export * from './useSectionExpansion';
 export * from './useDeleteConfirm';
@@ -7,7 +7,7 @@ export * from './usePluginCapabilityGuides';
 export * from './usePluginRowStates';
 export * from './usePluginDetails';
 export * from './usePluginInstallFlow';
-export * from './usePluginsPageData';
+export * from './useExtensionsPageData';
 export * from './usePluginsSearch';
 export * from './pluginsTelemetry';
 export * from './retryToast';

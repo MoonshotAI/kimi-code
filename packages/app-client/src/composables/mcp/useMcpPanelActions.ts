@@ -3,7 +3,7 @@ import { useKimiI18n } from '@moonshot-ai/app-i18n';
 import type { AppMcpEntry } from '@moonshot-ai/app-core/api';
 import { mcpEntryKey, type useMcpEntries } from './useMcpEntries';
 import { notifyMcpAuthOutcome } from './useMcpAuthFlow';
-import { trackPluginManageItemAction, trackPluginManageOAuthFinished } from '../plugins/pluginsTelemetry';
+import { trackExtensionManageItemAction, trackExtensionManageOAuthFinished } from '../plugins/pluginsTelemetry';
 import { showRetryToast, showSuccessToast } from '../plugins/retryToast';
 
 export function useMcpPanelActions(options: {
@@ -42,7 +42,7 @@ export function useMcpPanelActions(options: {
 
   async function onDelete(entry: AppMcpEntry): Promise<void> {
     const ok = await mcp.remove(entry);
-    trackPluginManageItemAction({ objectType: 'mcp', targetId: entry.name, origin: 'custom', outcome: ok ? 'ok' : 'error' });
+    trackExtensionManageItemAction({ objectType: 'mcp', targetId: entry.name, origin: 'custom', outcome: ok ? 'ok' : 'error' });
     if (ok) {
       if (editingEntry.value !== null && mcpEntryKey(editingEntry.value) === mcpEntryKey(entry)) {
         dialogOpen.value = false;
@@ -58,7 +58,7 @@ export function useMcpPanelActions(options: {
     const prefix = entry.plugin === undefined ? undefined : `plugin-${entry.plugin.id}:`;
     const name = prefix !== undefined && entry.name.startsWith(prefix) ? entry.name.slice(prefix.length) : entry.name;
     const outcome = result === 'success' ? 'ok' : result === 'cancelled' ? 'cancelled' : 'error';
-    trackPluginManageOAuthFinished({
+    trackExtensionManageOAuthFinished({
       objectType: 'mcp',
       entry: 'status_badge',
       targetId: entry.source === 'plugin' ? (entry.plugin?.id ?? name) : name,

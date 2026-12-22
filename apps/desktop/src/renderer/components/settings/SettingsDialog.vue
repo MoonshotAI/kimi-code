@@ -383,7 +383,7 @@ const emit = defineEmits<{
   updateConfig: [patch: AppConfigPatch];
   openBrowserUrl: [url: string];
   createProject: [hostId: string];
-  openPlugins: [];
+  openExtensions: [];
   close: [];
 }>();
 
@@ -711,10 +711,10 @@ async function requestClose(): Promise<void> {
   emit('close');
 }
 
-async function openPluginsInMainWindow(): Promise<void> {
+async function openExtensionsInMainWindow(): Promise<void> {
   if (!(await confirmDiscard())) return;
-  track('plugin_manage_viewed', { source: 'settings' });
-  emit('openPlugins');
+  track('extension_manage_viewed', { source: 'settings' });
+  emit('openExtensions');
 }
 
 const bodyRef = ref<HTMLElement | null>(null);
@@ -860,18 +860,18 @@ defineExpose({ confirmDiscard });
             <div
               v-if="tb.id === 'worktrees'"
               class="tab tab--external"
-              data-settings-link="plugins"
-              @click="openPluginsInMainWindow"
+              data-settings-link="extensions"
+              @click="openExtensionsInMainWindow"
             >
               <Icon name="plugin" size="md" />
-              <span>{{ t('settings.tabs.plugins') }}</span>
+              <span>{{ t('settings.tabs.extensions') }}</span>
               <IconButton
                 size="sm"
                 class="tab__external-btn"
-                :label="t('settings.openPluginsInMainWindow')"
-                :tooltip="t('settings.openPluginsInMainWindow')"
+                :label="t('settings.openExtensionsInMainWindow')"
+                :tooltip="t('settings.openExtensionsInMainWindow')"
                 tooltip-arrow
-                @click.stop="openPluginsInMainWindow"
+                @click.stop="openExtensionsInMainWindow"
               >
                 <Icon name="arrow-up-right" size="sm" />
               </IconButton>

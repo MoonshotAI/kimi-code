@@ -20,7 +20,7 @@ import {
   type PluginRowAction,
   type PluginViewModel,
   pluginOriginOf,
-  trackPluginManageItemAction,
+  trackExtensionManageItemAction,
   showRetryToast as showActionRetryToast,
   showSuccessToast,
   pluginUnsupportedTooltip,
@@ -186,7 +186,7 @@ async function removePlugin(): Promise<void> {
   try {
     await remove(id);
     const error = state.rowErrors[id];
-    trackPluginManageItemAction({
+    trackExtensionManageItemAction({
       objectType: 'plugin',
       targetId: id,
       origin: pluginOriginOf(props.row),

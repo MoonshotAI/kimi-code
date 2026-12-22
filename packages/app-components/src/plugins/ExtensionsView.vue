@@ -13,8 +13,8 @@ import {
   type PluginViewModel,
   pluginOriginOf,
   pluginTargetId,
-  trackPluginManageCustomAddView,
-  trackPluginManageDetailViewed,
+  trackExtensionManageCustomAddView,
+  trackExtensionManageDetailViewed,
   isItemConfigError,
   skillEntryKey,
   usePluginCapabilityGuides,
@@ -22,7 +22,7 @@ import {
   usePluginRowStates,
   showSuccessToast,
   shouldOpenMcpAfterInstall,
-  usePluginsPageData,
+  useExtensionsPageData,
   type InstalledKindTab,
   usePluginsSearch,
   useSkillActions,
@@ -115,7 +115,7 @@ const {
   showInstalledTab,
   onRefresh,
   refreshMcpList,
-} = usePluginsPageData({
+} = useExtensionsPageData({
   active,
   plugins,
   skills,
@@ -166,7 +166,7 @@ function openSkillDetails(entry: AppSkillEntry): void {
   closeMcpDialog();
   clearDetails();
   selectedSkillKey.value = skillEntryKey(entry);
-  trackPluginManageDetailViewed({
+  trackExtensionManageDetailViewed({
     objectType: 'skill',
     targetId: entry.name,
     origin: entry.source === 'builtin' ? 'builtin' : entry.source === 'custom' ? 'custom' : 'marketplace',
@@ -175,7 +175,7 @@ function openSkillDetails(entry: AppSkillEntry): void {
 }
 
 function openPluginDetails(row: PluginViewModel): void {
-  trackPluginManageDetailViewed({
+  trackExtensionManageDetailViewed({
     objectType: 'plugin',
     targetId: pluginTargetId(row),
     origin: pluginOriginOf(row),
@@ -270,7 +270,7 @@ const installedTabLabel = computed(() => {
 });
 
 function onAddSelect(kind: 'plugin' | 'mcp'): void {
-  trackPluginManageCustomAddView(kind, topTab.value === 'marketplace' ? 'plus_menu' : 'top_button');
+  trackExtensionManageCustomAddView(kind, topTab.value === 'marketplace' ? 'plus_menu' : 'top_button');
   if (kind === 'mcp') {
     openCreateMcp();
     return;

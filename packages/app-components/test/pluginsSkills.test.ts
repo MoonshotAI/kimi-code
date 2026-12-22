@@ -60,7 +60,7 @@ vi.mock('@moonshot-ai/app-markdown', () => ({
   Markdown: { props: ['text'], template: '<div class="mock-markdown">{{ text }}</div>' },
 }));
 
-import PluginsView from '../src/plugins/PluginsView.vue';
+import ExtensionsView from '../src/plugins/ExtensionsView.vue';
 import { closeFileContextMenu, useFileContextMenuState } from '../src/chat/fileContextMenu';
 
 const apiMock = {
@@ -229,7 +229,7 @@ afterEach(() => {
 });
 
 async function mountView(reveal?: (path: string) => Promise<boolean>): Promise<void> {
-  app = createApp({ render: () => h(PluginsView) });
+  app = createApp({ render: () => h(ExtensionsView) });
   app.use(createKimiI18n({ locale: 'zh' }));
   app.provide(IconResolverKey, (name) => getIcon(name as IconName)?.component);
   if (reveal !== undefined) app.provide(RevealInFolderKey, reveal);
@@ -237,7 +237,7 @@ async function mountView(reveal?: (path: string) => Promise<boolean>): Promise<v
   await settle();
 }
 
-describe('PluginsView skills tab', () => {
+describe('ExtensionsView skills tab', () => {
   it('shows custom, plugin, and builtin groups with switches only on custom skills', async () => {
     installedPlugins.push({ ...pluginSummary('org-kit', 'Org Kit', true), managed: true });
     const defaultList = apiMock.listSkillEntries.getMockImplementation()!;
@@ -284,7 +284,7 @@ describe('PluginsView skills tab', () => {
     );
 
     const active = ref(true);
-    app = createApp({ render: () => h(PluginsView, { active: active.value }) });
+    app = createApp({ render: () => h(ExtensionsView, { active: active.value }) });
     app.use(createKimiI18n({ locale: 'zh' }));
     app.provide(IconResolverKey, (name) => getIcon(name as IconName)?.component);
     app.mount(host);
@@ -718,7 +718,7 @@ describe('PluginsView skills tab', () => {
     expect(apiMock.deleteSkillEntry).toHaveBeenCalledWith('/Users/me/.kimi-code/skills/global-notes/SKILL.md');
     expect(group('custom')?.querySelector('.ext-inline-empty__title')?.textContent).toBe('没有自定义技能');
     expect(fakes.toast).toHaveBeenCalledWith(expect.objectContaining({ title: '已删除技能 global-notes' }));
-    expect(fakes.track).toHaveBeenCalledWith('plugin_manage_item_action', {
+    expect(fakes.track).toHaveBeenCalledWith('extension_manage_item_action', {
       object_type: 'skill',
       target_id: 'global-notes',
       origin: 'custom',

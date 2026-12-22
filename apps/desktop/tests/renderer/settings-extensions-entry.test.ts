@@ -31,7 +31,7 @@ async function flush(): Promise<void> {
   for (let i = 0; i < 4; i++) await nextTick();
 }
 
-it('jumps to the main-window plugins page from the settings nav without selecting a tab', async () => {
+it('jumps to the main-window extensions page from the settings nav without selecting a tab', async () => {
   const { IconResolverKey } = await import('@moonshot-ai/app-ui');
   const { KimiI18nKey } = await import('@moonshot-ai/app-i18n');
   const { initClientApi, setKimiClientDeps, startKimiClient } = await import('@moonshot-ai/app-client/client');
@@ -42,7 +42,7 @@ it('jumps to the main-window plugins page from the settings nav without selectin
   initClientApi(createFakeKimiWebApi());
   setKimiClientDeps({ t: (key: string) => key } as never);
   stopClient = startKimiClient();
-  const openPlugins = vi.fn();
+  const openExtensions = vi.fn();
   const host = document.createElement('div');
   document.body.append(host);
   app = createApp({
@@ -53,7 +53,7 @@ it('jumps to the main-window plugins page from the settings nav without selectin
         notify: false,
         notifySound: false,
         onFetchUsage: async () => ({ kind: 'error' }) as never,
-        onOpenPlugins: openPlugins,
+        onOpenExtensions: openExtensions,
       }),
   });
   app.use(i18n);
@@ -66,26 +66,26 @@ it('jumps to the main-window plugins page from the settings nav without selectin
   const labels = [...document.querySelectorAll<HTMLElement>('.settings-tab-list .tab')]
     .map((item) => item.textContent?.trim());
   const worktreesIndex = labels.indexOf('工作树');
-  expect(labels.slice(worktreesIndex, worktreesIndex + 3)).toEqual(['工作树', '插件', '关于']);
+  expect(labels.slice(worktreesIndex, worktreesIndex + 3)).toEqual(['工作树', '扩展', '关于']);
 
-  const entry = document.querySelector<HTMLElement>('[data-settings-link="plugins"]')!;
-  const jumpButton = entry.querySelector<HTMLButtonElement>('button[aria-label="在主窗口打开插件"]')!;
+  const entry = document.querySelector<HTMLElement>('[data-settings-link="extensions"]')!;
+  const jumpButton = entry.querySelector<HTMLButtonElement>('button[aria-label="在主窗口打开扩展"]')!;
   const selectedTab = () => document.querySelector<HTMLElement>('.settings-tab-list [aria-selected="true"]')?.textContent?.trim();
 
   entry.click();
   await flush();
-  expect(openPlugins).toHaveBeenCalledTimes(1);
+  expect(openExtensions).toHaveBeenCalledTimes(1);
   expect(selectedTab()).toBe('通用');
 
   jumpButton.click();
   await flush();
-  expect(openPlugins).toHaveBeenCalledTimes(2);
+  expect(openExtensions).toHaveBeenCalledTimes(2);
   expect(selectedTab()).toBe('通用');
 
-  expect(mocks.track).toHaveBeenCalledWith('plugin_manage_viewed', { source: 'settings' });
+  expect(mocks.track).toHaveBeenCalledWith('extension_manage_viewed', { source: 'settings' });
   expect(
     rendererTrackEventSchema.safeParse({
-      event: 'plugin_manage_viewed',
+      event: 'extension_manage_viewed',
       properties: { source: 'settings' },
     }).success,
   ).toBe(true);
