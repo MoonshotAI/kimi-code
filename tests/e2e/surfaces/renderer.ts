@@ -118,6 +118,7 @@ const LOADING_FOLDERS = 'Loading directories…';
 const SESSION_BADGE_LABELS = { approval: 'Approve', question: 'Answer' } as const;
 const OPEN_SESSION = /\/sessions\/([^/?#]+)/;
 const FORK_SESSION = 'Fork session';
+const FORK_FROM_HERE = 'Fork from here';
 const DELETE_SESSION = 'Delete session';
 const PERMANENTLY_DELETE = 'Permanently delete';
 const DETAIL_PANEL = 'Detail panel';
@@ -949,7 +950,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     }
   }
 
-  async undo(): Promise<void> {
+  async undo(prompt?: string): Promise<void> {
     if (!(await this.idle())) {
       throw new Error(`undo() needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
     }
@@ -957,9 +958,12 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     const rows = this.userRows();
     if ((await rows.count()) === 0) throw new Error(`undo() found no user message to withdraw.\n${await this.describe()}`);
     const size = await this.conversationSize();
-    const latest = rows.last();
-    await latest.hover({ timeout: TIMEOUTS.wait });
-    await this.press('undo()', UNDO_MESSAGE, latest.getByRole('button', { name: UNDO_MESSAGE, exact: true }));
+    const target = prompt === undefined ? rows.last() : this.userMessages(1, prompt);
+    if (prompt !== undefined && (await target.count()) !== 1) {
+      throw new Error(`undo() needs the message ${JSON.stringify(prompt)} in the conversation once, but found it ${await target.count()} times.\n${await this.describe()}`);
+    }
+    await target.hover({ timeout: TIMEOUTS.wait });
+    await this.press('undo()', UNDO_MESSAGE, target.getByRole('button', { name: UNDO_MESSAGE, exact: true }));
     await this.press('undo()', CONFIRM, this.page.getByRole('dialog', { name: UNDO_DIALOG, exact: true }).getByRole('button', { name: CONFIRM, exact: true }));
     await this.wait('the withdrawn message to leave the conversation and come back to the message input', async () =>
       (await this.composerText()) !== '' && (await this.conversationSize()) < size ? true : undefined,
@@ -1537,6 +1541,23 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     const recorded = await this.collectedAnswers(option);
     await this.press('answer()', option, choice);
     await this.submitAnswer('answer()', card, option, recorded);
+  }
+
+  async answerSeveral(options: readonly string[]): Promise<void> {
+    const card = await this.singleQuestion('answerSeveral()');
+    for (const option of options) {
+      const choice = card.getByText(option, { exact: true });
+      if ((await choice.count()) !== 1) {
+        throw new Error(`answerSeveral() found no option ${JSON.stringify(option)} on the question card. The card shows:\n${await this.cardLines(card)}\n${await this.describe()}`);
+      }
+    }
+    if ((await card.locator('label').filter({ hasText: options[0] }).locator('svg').count()) === 0) {
+      throw new Error(`answerSeveral() answers one question that lets the user pick several options.\n${await this.describe()}`);
+    }
+    const answer = new Intl.ListFormat('en-US', { type: 'conjunction' }).format(options);
+    const recorded = await this.collectedAnswers(answer);
+    for (const option of options) await this.press('answerSeveral()', option, card.getByText(option, { exact: true }));
+    await this.submitAnswer('answerSeveral()', card, answer, recorded);
   }
 
   async answerOther(text: string): Promise<void> {
@@ -2149,7 +2170,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     }
   }
 
-  async compact(): Promise<void> {
+  async compact(instruction?: string): Promise<void> {
     if (!(await this.idle())) {
       throw new Error(`compact() needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
     }
@@ -2160,6 +2181,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.press('compact()', 'the message input', this.composer());
     await this.page.keyboard.type(COMPACT_COMMAND);
     await this.page.keyboard.press('Enter');
+    if (instruction !== undefined) await this.page.keyboard.type(instruction);
     await this.page.keyboard.press('Enter');
     const outcome = await this.wait(`the conversation to show Context compacted, or a ${COMPACTION_FAILED} divider`, async () => {
       if ((await failed.count()) > failedBefore) return 'failed' as const;
@@ -2692,12 +2714,31 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
   }
 
   async fork(): Promise<void> {
+    await this.openFork('fork()', async (source) => {
+      const menu = await this.sessionMenu('fork()', source);
+      await this.press('fork()', FORK_SESSION, menu.getByRole('menuitem', { name: FORK_SESSION, exact: true }));
+    });
+  }
+
+  async forkAfter(reply: string): Promise<void> {
+    if (!(await this.idle())) {
+      throw new Error(`forkAfter() needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
+    }
+    await this.openFork('forkAfter()', async () => {
+      const rows = this.conversation().locator(`:scope > ${ROW}`).filter({ has: this.page.locator(REPLY_LIST) }).filter({ hasText: containing(reply) });
+      const found = await rows.count();
+      if (found !== 1) throw new Error(`forkAfter() needs the reply ${JSON.stringify(reply)} in the conversation once, but found it ${found} times.\n${await this.describe()}`);
+      await rows.hover({ timeout: TIMEOUTS.wait });
+      await this.press('forkAfter()', FORK_FROM_HERE, rows.getByRole('button', { name: FORK_FROM_HERE, exact: true }));
+    });
+  }
+
+  private async openFork(verb: string, choose: (source: string) => Promise<void>): Promise<void> {
     const source = this.openSessionId();
-    if (source === undefined) throw new Error(`fork() needs a session with messages, but the page has no session open.\n${await this.describe()}`);
-    if ((await this.conversationSize()) === 0) throw new Error(`fork() needs a session with messages, but the conversation is empty.\n${await this.describe()}`);
+    if (source === undefined) throw new Error(`${verb} needs a session with messages, but the page has no session open.\n${await this.describe()}`);
+    if ((await this.conversationSize()) === 0) throw new Error(`${verb} needs a session with messages, but the conversation is empty.\n${await this.describe()}`);
     const before = new Set((await this.sessionRows()).map((row) => row.id));
-    const menu = await this.sessionMenu('fork()', source);
-    await this.press('fork()', FORK_SESSION, menu.getByRole('menuitem', { name: FORK_SESSION, exact: true }));
+    await choose(source);
     await this.wait('the page to open the forked session', async () => {
       const opened = this.openSessionId();
       return opened !== undefined && opened !== source && !before.has(opened) && (await this.conversationSize()) > 0 ? true : undefined;
@@ -3070,6 +3111,18 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.showOpenedSession('openSession()', title, target.id);
   }
 
+  private async chooseResult(dialog: Locator, result: Locator, title: string): Promise<void> {
+    const options = dialog.getByRole('option');
+    const chosen = async (): Promise<number> => (await options.evaluateAll((items) => items.map((item) => item.getAttribute('aria-selected')))).indexOf('true');
+    while ((await result.getAttribute('aria-selected')) !== 'true') {
+      const from = await chosen();
+      if (from === (await options.count()) - 1) throw new Error(`searchSession() reached the last result without choosing ${JSON.stringify(title)}.\n${await this.describe()}`);
+      await this.page.keyboard.press('ArrowDown');
+      await this.wait('the search to choose the next result', async () => ((await chosen()) === from + 1 ? true : undefined));
+    }
+    await this.page.keyboard.press('Enter');
+  }
+
   async openBrokenSession(title: string, problem: string): Promise<void> {
     if (!(await this.idle())) {
       throw new Error(`openBrokenSession() needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
@@ -3115,7 +3168,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     return { title, id: others[0]!.id, current };
   }
 
-  async searchSession(query: string, title: string): Promise<void> {
+  async searchSession(query: string, title: string, open: 'click' | 'keyboard' = 'click'): Promise<void> {
     if (await this.questionShown()) {
       throw new Error(`searchSession() cannot leave the open session while a question waits for an answer; answer or dismiss it first.\n${await this.describe()}`);
     }
@@ -3150,7 +3203,9 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
         throw new Error(`searchSession() searched for ${JSON.stringify(query)} and ${problem}. The search lists ${JSON.stringify(found)}.\n${await this.describe()}`);
       }
       await this.checkSessionTarget('searchSession()', { title, id: target[0]!.id, current });
-      await this.press('searchSession()', `the result ${JSON.stringify(title)}`, results.filter({ has: this.page.locator(SEARCH_RESULT_TITLE).getByText(title, { exact: true }) }));
+      const result = results.filter({ has: this.page.locator(SEARCH_RESULT_TITLE).getByText(title, { exact: true }) });
+      if (open === 'click') await this.press('searchSession()', `the result ${JSON.stringify(title)}`, result);
+      else await this.chooseResult(dialog, result, title);
     } finally {
       if (await dialog.isVisible()) {
         await this.page.keyboard.press('Escape');

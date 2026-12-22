@@ -202,6 +202,10 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().answer(option);
   }
 
+  answerSeveral(options: readonly string[]): Promise<void> {
+    return this.window().answerSeveral(options);
+  }
+
   answerOther(text: string): Promise<void> {
     return this.window().answerOther(text);
   }
@@ -290,8 +294,8 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().expectNotice(text);
   }
 
-  undo(): Promise<void> {
-    return this.window().undo();
+  undo(prompt?: string): Promise<void> {
+    return this.window().undo(prompt);
   }
 
   steerQueued(): Promise<void> {
@@ -378,6 +382,10 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().fork();
   }
 
+  forkAfter(reply: string): Promise<void> {
+    return this.window().forkAfter(reply);
+  }
+
   deleteSession(title: string): Promise<void> {
     return this.window().deleteSession(title);
   }
@@ -454,8 +462,8 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().expectGitChanges(files, control);
   }
 
-  compact(): Promise<void> {
-    return this.window().compact();
+  compact(instruction?: string): Promise<void> {
+    return this.window().compact(instruction);
   }
 
   openSession(title: string): Promise<void> {
@@ -466,8 +474,8 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().openBrokenSession(title, problem);
   }
 
-  searchSession(query: string, title: string): Promise<void> {
-    return this.window().searchSession(query, title);
+  searchSession(query: string, title: string, open?: 'click' | 'keyboard'): Promise<void> {
+    return this.window().searchSession(query, title, open);
   }
 
   reload(): Promise<void> {
