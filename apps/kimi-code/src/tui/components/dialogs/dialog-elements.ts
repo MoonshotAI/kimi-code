@@ -70,10 +70,10 @@ export function wrappedText(indent: number, text: string, tone: ColorToken): Box
   return block === undefined ? [] : [indented(indent, block)];
 }
 
-export function indented(indent: number, block: TextBlock): Box {
+export function indented(indent: number, content: Element): Box {
   const box = new Box();
   box.style.paddingLeft = indent;
-  box.append(block);
+  box.append(content);
   return box;
 }
 
