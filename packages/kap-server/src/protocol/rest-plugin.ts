@@ -530,6 +530,7 @@ export const pluginNetFetchRequestSchema = z
     headers: z.record(z.string(), z.string()).optional(),
     body: z.string().optional(),
     timeout_ms: z.number().int().min(1).max(120_000).optional(),
+    redirect: z.enum(['follow', 'manual', 'error']).optional(),
   })
   .strict();
 export type PluginNetFetchRequest = z.infer<typeof pluginNetFetchRequestSchema>;

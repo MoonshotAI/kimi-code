@@ -6,6 +6,7 @@ import type {
   AppPluginUiGovernance,
   AppPluginUiPermissions,
   KimiEventConnection,
+  KimiWebApi,
   PluginWsBridgeHandlers,
 } from '@moonshot-ai/app-core/api';
 import {
@@ -148,7 +149,7 @@ describe('UI Plugin Sandbox Host + PLUGIN_BRIDGE_JS MessageChannel integration',
   let inspectWorktreesSpy: ReturnType<typeof vi.fn>;
   let removeWorktreeSpy: ReturnType<typeof vi.fn>;
   let reportPluginDiagnosticSpy: ReturnType<typeof vi.fn>;
-  let pluginNetFetchSpy: ReturnType<typeof vi.fn>;
+  let pluginNetFetchSpy: ReturnType<typeof vi.fn<KimiWebApi['pluginNetFetch']>>;
   let createSessionSpy: ReturnType<typeof vi.fn>;
   let submitPromptSpy: ReturnType<typeof vi.fn>;
   let getSessionSpy: ReturnType<typeof vi.fn>;
@@ -2503,6 +2504,124 @@ describe('UI Plugin Sandbox Host + PLUGIN_BRIDGE_JS MessageChannel integration',
         icon: undefined,
         iconName: 'plugin',
       });
+    } finally {
+      channel.port1.close();
+      channel.port2.close();
+    }
+  });
+
+  it('forwards redirect mode on ctx.net.fetch, aborts in-flight RPCs immediately via AbortSignal, and clears crash state via dismissPluginCrashError', async () => {
+    let releaseHangingFetch: (() => void) | null = null;
+    pluginNetFetchSpy.mockImplementation(
+      (
+        _pluginId: string,
+        input: {
+          url: string;
+          method?: string;
+          headers?: Record<string, string>;
+          body?: string;
+          timeoutMs?: number;
+          redirect?: 'follow' | 'manual' | 'error';
+        },
+      ) => {
+        if (input.url === 'https://api.example.com/auth/login') {
+          return Promise.resolve({
+            status: 302,
+            statusText: 'Found',
+            headers: {
+              location: 'https://auth.example.com/authorize?client=1',
+              'set-cookie': 'sid=xyz; Path=/; HttpOnly',
+            },
+            bodyText: '',
+          });
+        }
+        if (input.url === 'https://api.example.com/slow') {
+          return new Promise<{
+            status: number;
+            statusText: string;
+            headers: Record<string, string>;
+            bodyText: string;
+          }>((resolve) => {
+            releaseHangingFetch = () => {
+              resolve({
+                status: 200,
+                statusText: 'OK',
+                headers: {},
+                bodyText: 'late',
+              });
+            };
+          });
+        }
+        return Promise.resolve({
+          status: 200,
+          statusText: 'OK',
+          headers: {},
+          bodyText: 'ok',
+        });
+      },
+    );
+
+    const { ctx, channel } = await bootConnectedBridge();
+    try {
+      const manualRes = await ctx.net.fetch('https://api.example.com/auth/login', {
+        redirect: 'manual',
+      });
+      expect(manualRes.status).toBe(302);
+      expect(manualRes.headers.get('location')).toBe('https://auth.example.com/authorize?client=1');
+      expect(manualRes.headers.get('set-cookie')).toBe('sid=xyz; Path=/; HttpOnly');
+      expect(pluginNetFetchSpy).toHaveBeenCalledWith(
+        'acme-board',
+        expect.objectContaining({
+          url: 'https://api.example.com/auth/login',
+          redirect: 'manual',
+        }),
+      );
+
+      const reqObj = new Request('https://api.example.com/auth/login', { redirect: 'error' });
+      await ctx.net.fetch(reqObj);
+      expect(pluginNetFetchSpy).toHaveBeenCalledWith(
+        'acme-board',
+        expect.objectContaining({
+          url: 'https://api.example.com/auth/login',
+          redirect: 'error',
+        }),
+      );
+
+      const preAborted = new AbortController();
+      preAborted.abort(new DOMException('Pre-aborted by plugin', 'AbortError'));
+      const callCountBeforePreAbort = pluginNetFetchSpy.mock.calls.length;
+      await expect(
+        ctx.net.fetch('https://api.example.com/slow', { signal: preAborted.signal }),
+      ).rejects.toMatchObject({ name: 'AbortError' });
+      expect(pluginNetFetchSpy.mock.calls.length).toBe(callCountBeforePreAbort);
+
+      const inFlightController = new AbortController();
+      const pendingFetch = ctx.net.fetch('https://api.example.com/slow', {
+        signal: inFlightController.signal,
+      });
+      await vi.waitFor(() => {
+        expect(releaseHangingFetch).not.toBeNull();
+      });
+
+      inFlightController.abort();
+      await expect(pendingFetch).rejects.toMatchObject({ name: 'AbortError' });
+      releaseHangingFetch?.();
+
+      const cleanController = new AbortController();
+      const removeSpy = vi.spyOn(cleanController.signal, 'removeEventListener');
+      const okRes = await ctx.net.fetch('https://api.example.com/fast', {
+        signal: cleanController.signal,
+      });
+      expect(okRes.status).toBe(200);
+      expect(removeSpy).toHaveBeenCalledWith('abort', expect.any(Function));
+
+      const uiPlugins = useUiPlugins();
+      uiPlugins.reportPluginSandboxCrash('acme-board', 'Transient network initialization error');
+      expect(uiPlugins.pluginCrashErrors['acme-board']).toBe(
+        'Transient network initialization error',
+      );
+      uiPlugins.dismissPluginCrashError('acme-board');
+      expect(uiPlugins.pluginCrashErrors['acme-board']).toBeUndefined();
     } finally {
       channel.port1.close();
       channel.port2.close();

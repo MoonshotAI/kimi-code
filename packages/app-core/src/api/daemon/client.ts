@@ -1626,7 +1626,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
     pluginId: string,
     input: AppPluginNetFetchInput,
   ): Promise<AppPluginNetFetchResult> {
-    const timeoutMs = input.timeoutMs ?? 15_000;
+    const timeoutMs = input.timeoutMs ?? 30_000;
     const data = await this.http.post<WirePluginNetFetchResponse>(
       `/plugins/${encodeURIComponent(pluginId)}/net:fetch`,
       {
@@ -1635,8 +1635,9 @@ export class DaemonKimiWebApi implements KimiWebApi {
         ...(input.headers !== undefined ? { headers: input.headers } : {}),
         ...(input.body !== undefined ? { body: input.body } : {}),
         ...(input.timeoutMs !== undefined ? { timeout_ms: input.timeoutMs } : {}),
+        ...(input.redirect !== undefined ? { redirect: input.redirect } : {}),
       },
-      { timeoutMs: Math.max(30_000, timeoutMs + 5_000) },
+      { timeoutMs: Math.max(35_000, timeoutMs + 5_000) },
     );
     return {
       status: data.status,

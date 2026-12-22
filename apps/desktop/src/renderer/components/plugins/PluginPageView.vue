@@ -17,7 +17,13 @@ const emit = defineEmits<{
 
 const { t } = useI18n();
 const { state: shelfState, setEnabled, busyKey } = usePlugins();
-const { pages, activePluginPageKey, pluginCrashErrors, pendingRuntimePermissionRequest } = useUiPlugins();
+const {
+  pages,
+  activePluginPageKey,
+  pluginCrashErrors,
+  pendingRuntimePermissionRequest,
+  dismissPluginCrashError,
+} = useUiPlugins();
 
 const hostSlotEl = ref<HTMLElement | null>(null);
 const failedPluginPageIcons = ref<Record<string, string>>({});
@@ -95,6 +101,16 @@ async function onDisable(): Promise<void> {
   emit('close');
 }
 
+function onDismissCrash(): void {
+  const pid = activePage.value?.pluginId;
+  if (!pid) return;
+  if (typeof dismissPluginCrashError === 'function') {
+    dismissPluginCrashError(pid);
+  } else {
+    delete pluginCrashErrors[pid];
+  }
+}
+
 defineExpose({ hostSlotEl, activePage });
 </script>
 
@@ -147,6 +163,15 @@ defineExpose({ hostSlotEl, activePage });
         <Button size="xs" variant="secondary" @click="onDisable">
           {{ t('settings.plugins.disablePlugin') }}
         </Button>
+        <IconButton
+          size="sm"
+          :label="t('common.close')"
+          :tooltip="t('common.close')"
+          data-testid="plugin-crash-dismiss-btn"
+          @click="onDismissCrash"
+        >
+          <Icon name="close" size="sm" />
+        </IconButton>
       </div>
     </div>
     <div class="ppv-body">

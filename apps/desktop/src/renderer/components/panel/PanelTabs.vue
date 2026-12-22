@@ -83,6 +83,7 @@ const {
   panels: registeredPluginPanels,
   pluginCrashErrors,
   pendingRuntimePermissionRequest,
+  dismissPluginCrashError,
 } = useUiPlugins();
 const presentedTabs = computed(() => props.panel.panelTabs.value.filter(tab => {
   return desktopBridge || (tab.type !== 'browser' && tab.type !== 'term');
@@ -537,6 +538,16 @@ async function onDisableActivePluginPanel(): Promise<void> {
   await setPluginEnabled(pid, false);
 }
 
+function onDismissActivePluginCrash(): void {
+  const pid = activePluginEntry.value?.pluginId;
+  if (!pid) return;
+  if (typeof dismissPluginCrashError === 'function') {
+    dismissPluginCrashError(pid);
+  } else {
+    delete pluginCrashErrors[pid];
+  }
+}
+
 const showPluginHostSlot = computed<boolean>(
   () =>
     activePluginEntry.value?.needsPermissionApproval !== true &&
@@ -735,23 +746,32 @@ watch(
           </span>
           <span v-else />
           <div class="pt-plugin-bar-btns">
-            <Button
-              v-if="activePluginCrashMessage"
-              size="xs"
-              variant="secondary"
-              :loading="activePluginReloadBusy"
-              @click="onReloadActivePluginPanel"
-            >
-              {{ t('settings.plugins.reloadPlugin') }}
-            </Button>
-            <Button
-              v-if="activePluginCrashMessage"
-              size="xs"
-              variant="secondary"
-              @click="onDisableActivePluginPanel"
-            >
-              {{ t('settings.plugins.disablePlugin') }}
-            </Button>
+            <template v-if="activePluginCrashMessage">
+              <Button
+                size="xs"
+                variant="secondary"
+                :loading="activePluginReloadBusy"
+                @click="onReloadActivePluginPanel"
+              >
+                {{ t('settings.plugins.reloadPlugin') }}
+              </Button>
+              <Button
+                size="xs"
+                variant="secondary"
+                @click="onDisableActivePluginPanel"
+              >
+                {{ t('settings.plugins.disablePlugin') }}
+              </Button>
+              <IconButton
+                size="sm"
+                :label="t('common.close')"
+                :tooltip="t('common.close')"
+                data-testid="plugin-crash-dismiss-btn"
+                @click="onDismissActivePluginCrash"
+              >
+                <Icon name="close" size="sm" />
+              </IconButton>
+            </template>
             <IconButton
               v-else-if="activePluginIsLocalPath"
               size="sm"

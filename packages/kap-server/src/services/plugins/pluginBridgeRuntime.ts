@@ -387,8 +387,25 @@ async function normalizeNetFetchArgs(input, init = {}) {
       body = String(rawBody);
     }
   }
+  const rawRedirect =
+    init?.redirect !== undefined
+      ? init.redirect
+      : typeof Request !== 'undefined' && input instanceof Request
+        ? input.redirect
+        : undefined;
+  const redirect =
+    rawRedirect === 'follow' || rawRedirect === 'manual' || rawRedirect === 'error'
+      ? rawRedirect
+      : undefined;
   const timeoutMs = typeof init?.timeoutMs === 'number' && Number.isFinite(init.timeoutMs) ? init.timeoutMs : undefined;
-  return { url, method, headers, body, timeoutMs };
+  return {
+    url,
+    method,
+    headers,
+    body,
+    timeoutMs,
+    ...(redirect !== undefined ? { redirect } : {}),
+  };
 }
 
 function isExternalHttpUrlForProxy(rawUrl) {
@@ -428,10 +445,16 @@ export function createPluginFetch(
       return ctx.net.fetch(input, init);
     }
     const backupInput = typeof Request !== 'undefined' && input instanceof Request ? input.clone() : input;
+    const reqSignal =
+      init?.signal !== undefined
+        ? init.signal
+        : typeof Request !== 'undefined' && backupInput instanceof Request
+          ? backupInput.signal
+          : undefined;
     try {
       return await origFetch(input, init);
     } catch (error) {
-      if (init?.signal?.aborted || (error && typeof error === 'object' && error.name === 'AbortError')) {
+      if (reqSignal?.aborted || (error && typeof error === 'object' && error.name === 'AbortError')) {
         throw error;
       }
       if (error instanceof TypeError) {
@@ -938,11 +961,48 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
     },
     net: {
       async fetch(input, init = {}) {
-        if (init?.signal?.aborted) {
-          throw init.signal.reason ?? new DOMException('The operation was aborted.', 'AbortError');
+        const rawSignal =
+          init && init.signal !== undefined
+            ? init.signal
+            : typeof Request !== 'undefined' && input instanceof Request
+              ? input.signal
+              : undefined;
+        const signal =
+          rawSignal && typeof rawSignal === 'object' && typeof rawSignal.addEventListener === 'function'
+            ? rawSignal
+            : undefined;
+        const toAbortError = () =>
+          signal?.reason ?? new DOMException('The operation was aborted.', 'AbortError');
+        if (signal?.aborted) {
+          throw toAbortError();
         }
         const normalized = await normalizeNetFetchArgs(input, init);
-        const res = await rpc('net.fetch', normalized);
+        if (signal?.aborted) {
+          throw toAbortError();
+        }
+        let res;
+        if (signal) {
+          let onAbort = null;
+          const abortPromise = new Promise((_, reject) => {
+            onAbort = () => {
+              reject(toAbortError());
+            };
+            if (signal.aborted) {
+              onAbort();
+              return;
+            }
+            signal.addEventListener('abort', onAbort, { once: true });
+          });
+          try {
+            res = await Promise.race([rpc('net.fetch', normalized), abortPromise]);
+          } finally {
+            if (onAbort && typeof signal.removeEventListener === 'function') {
+              signal.removeEventListener('abort', onAbort);
+            }
+          }
+        } else {
+          res = await rpc('net.fetch', normalized);
+        }
         const status = typeof res?.status === 'number' ? res.status : 200;
         const nullBody = status === 101 || status === 204 || status === 205 || status === 304;
         const bodyText = typeof res?.body_text === 'string'

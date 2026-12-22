@@ -1553,12 +1553,15 @@ export interface AppPluginMcpToolCallResult {
   structuredContent?: unknown;
 }
 
+export type AppPluginNetFetchRedirect = 'follow' | 'manual' | 'error';
+
 export interface AppPluginNetFetchInput {
   url: string;
   method?: string;
   headers?: Record<string, string>;
   body?: string;
   timeoutMs?: number;
+  redirect?: AppPluginNetFetchRedirect;
 }
 
 export interface AppPluginNetFetchResult {

@@ -16244,6 +16244,14 @@
                     "minLength": 1,
                     "type": "string"
                   },
+                  "redirect": {
+                    "enum": [
+                      "follow",
+                      "manual",
+                      "error"
+                    ],
+                    "type": "string"
+                  },
                   "timeout_ms": {
                     "maximum": 120000,
                     "minimum": 1,
@@ -16379,6 +16387,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorFileTooLarge"
+                }
+              }
+            },
+            "description": "Default Response"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorInternalError"
                 }
               }
             },
