@@ -212,6 +212,7 @@ export const VERBS = {
   interrupt: { on: ['tui'], absentBecause: ONLY_THE_TERMINAL_UI_IS_DRIVEN_THIS_WAY, checksInterface: false },
   openSessionList: { on: ['tui'], absentBecause: ONLY_THE_TERMINAL_UI_IS_DRIVEN_THIS_WAY, checksInterface: false },
   leaveSessionList: { on: ['tui'], absentBecause: ONLY_THE_TERMINAL_UI_IS_DRIVEN_THIS_WAY, checksInterface: true },
+  expectWindowTitle: { on: ['tui'], absentBecause: ONLY_THE_TERMINAL_UI_IS_DRIVEN_THIS_WAY, checksInterface: true },
   lookAway: { on: ['tui'], absentBecause: ONLY_THE_TERMINAL_UI_IS_DRIVEN_THIS_WAY, checksInterface: false },
   lookBack: { on: ['tui'], absentBecause: ONLY_THE_TERMINAL_UI_IS_DRIVEN_THIS_WAY, checksInterface: false },
   expectNotifications: { on: ['tui'], absentBecause: ONLY_THE_TERMINAL_UI_IS_DRIVEN_THIS_WAY, checksInterface: true },
@@ -688,6 +689,7 @@ interface VerbSignatures {
   interrupt(): Promise<void>;
   openSessionList(): Promise<void>;
   leaveSessionList(): Promise<void>;
+  expectWindowTitle(title: string): Promise<void>;
   lookAway(): Promise<void>;
   lookBack(): Promise<void>;
   expectNotifications(count: number): Promise<void>;

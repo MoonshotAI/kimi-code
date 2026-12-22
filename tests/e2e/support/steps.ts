@@ -77,6 +77,7 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   interrupt: () => '用户按 Ctrl+C 停止回合',
   openSessionList: () => '用户打开会话列表',
   leaveSessionList: () => '用户按 Esc 离开会话列表，检查对话画面和打开前一样',
+  expectWindowTitle: (title) => `检查终端窗口的标题里有${quote(title)}`,
   lookAway: () => '用户切到别的窗口',
   lookBack: () => '用户切回终端窗口',
   expectNotifications: (count) => (count === 0 ? '检查用户换窗口之后终端没有响铃' : `检查用户换窗口之后终端响铃 ${count} 次`),

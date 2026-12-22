@@ -182,6 +182,7 @@ const ENTRY_INDENT = ' ';
 const APPROVAL_HINT = '↵ confirm';
 const PLAN_MODE_BADGE = /^(?:(?:Never Ask|Ask When Needed) )?plan(?: |$)/;
 const CONTROL_STRING = /\x1b[\]P_^X][^\x07\x1b]*(?:\x07|\x1b\\)/g;
+const WINDOW_TITLE = /\x1b\][02];([^\x07\x1b]*)(?:\x07|\x1b\\)/g;
 const OPEN_CONTROL_STRING = /\x1b(?:$|[\]P_^X]|\[\??\d*$)/;
 const FOCUS_REPORTING = /\x1b\[\?1004([hl])/g;
 const APPROVAL_CHOICE = /^(▶ )?\d+\. (.+)$/;
@@ -1773,6 +1774,7 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
   private bellsSeen = 0;
   private bellTail = '';
   private reportsFocus = false;
+  private windowTitle: string | undefined;
   private behindSessionList: readonly string[] | undefined;
   private recalled: string | undefined;
   private readonly keyboardStack: number[] = [];
@@ -3004,6 +3006,14 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     } catch (cause) {
       const missing = shown.filter((row) => !now.includes(row));
       throw new Error(this.failure(`leaveSessionList() closed the session list with Esc, but the conversation no longer looks as before; these rows are gone: ${JSON.stringify(missing)}.`, await this.read()).message, { cause });
+    }
+  }
+
+  async expectWindowTitle(title: string): Promise<void> {
+    try {
+      await until(`the terminal window to be titled ${JSON.stringify(title)}`, () => this.windowTitle?.includes(title) === true, { timeoutMs: TIMEOUTS.wait });
+    } catch (cause) {
+      throw new Error(this.failure(`expectWindowTitle() wanted ${JSON.stringify(title)} in the title of the terminal window, but it reads ${JSON.stringify(this.windowTitle)}.`, await this.read()).message, { cause });
     }
   }
 
@@ -4508,6 +4518,7 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
 
   private followNotifications(text: string): void {
     const scanned = this.bellTail + text;
+    for (const match of scanned.matchAll(WINDOW_TITLE)) this.windowTitle = match[1];
     const plain = scanned.replaceAll(CONTROL_STRING, '');
     for (const match of plain.matchAll(FOCUS_REPORTING)) this.reportsFocus = match[1] === 'h';
     const open = plain.search(OPEN_CONTROL_STRING);

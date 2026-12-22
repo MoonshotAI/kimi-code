@@ -20,7 +20,7 @@ scenario(
     await title.reached();
     await product.openSessionList();
     title.release();
-    await expect.poll(() => kimi.requests('title')[0]?.state, { message: '会话列表开着时，标题已经送达产品' }).toBe('finished');
+    await product.expectWindowTitle('Build status');
     await product.leaveSessionList();
     await product.expectReply('The build is green.');
 
