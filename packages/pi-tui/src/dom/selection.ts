@@ -41,6 +41,7 @@ import {
 import { childScreenRect, columnGapOf } from "./layout.ts";
 import { scrollViewComponentOf } from "./legacy-bridge.ts";
 import { inDocumentFrame, type SelectableText, selectableText, TextBlock, textSweepSymbol } from "./text.ts";
+import { TextControl } from "./text-control.ts";
 
 export interface TextPoint {
 	readonly kind: "text";
@@ -483,6 +484,7 @@ function textPointAt(block: TextBlock, rect: Rect, x: number, y: number, selecta
 }
 
 function startsSelection({ element, rect, selectable }: Hit, x: number, y: number): boolean {
+	if (element instanceof TextControl) return false;
 	if (selectable && !(element instanceof Box)) return true;
 	if (element instanceof TextBlock) {
 		const text = selectableText(element, selectable);
