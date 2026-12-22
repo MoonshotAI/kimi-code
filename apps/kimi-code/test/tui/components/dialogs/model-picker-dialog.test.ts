@@ -237,6 +237,24 @@ function locateDialogBox(screen: readonly string[]): {
   throw new Error(`Modal dialog box not found:\n${screen.join('\n')}`);
 }
 
+async function openGatewayPicker(gatewayName: string, models: Record<string, ModelAlias>) {
+  const { state, dom, vt } = await startDomHost({ width: 60, height: 30 });
+  new ModelPickerDialog(dom, state, {
+    models,
+    providers: { gateway: { displayName: gatewayName } },
+    currentValue: 'current',
+    currentThinkingEffort: 'high',
+    onSelect: vi.fn(),
+    onCancel: vi.fn(),
+  }).open();
+  await settle(vt, (s) => s.some((r) => r.includes('Select a model')));
+  const modelRows = (): string[] =>
+    rows(vt)
+      .filter((row) => /GPT-5\.5|Meta: /.test(row))
+      .map((row) => row.split('│')[1]!.replace('▪', '').trim());
+  return { state, vt, modelRows };
+}
+
 let savedChalkLevel = chalk.level;
 
 beforeEach(() => {
@@ -695,29 +713,13 @@ describe('ModelPickerDialog on TuiDomScreen', () => {
   });
 
   it('cuts a model name that is too long, and keeps the provider name', async () => {
-    const { state, dom, vt } = await startDomHost({ width: 60, height: 30 });
     const longModel = 'Meta: Llama 4 Maverick 17B 128E Instruct FP8 (extended context, free)';
-    const longProvider = 'Example Cloud Inference Gateway Europe';
-    const dialog = new ModelPickerDialog(dom, state, {
-      models: {
-        short: makeModel('GPT-5.5', 'openai'),
-        openai: makeModel(longModel, 'openai'),
-        openrouter: makeModel(longModel, 'openrouter'),
-        gateway: makeModel(longModel, 'gateway'),
-      },
-      providers: { gateway: { displayName: longProvider } },
-      currentValue: 'short',
-      currentThinkingEffort: 'high',
-      onSelect: vi.fn(),
-      onCancel: vi.fn(),
+    const { state, vt, modelRows } = await openGatewayPicker('Example Cloud Inference Gateway Europe', {
+      current: makeModel('GPT-5.5', 'openai'),
+      openai: makeModel(longModel, 'openai'),
+      openrouter: makeModel(longModel, 'openrouter'),
+      gateway: makeModel(longModel, 'gateway'),
     });
-    dialog.open();
-    await settle(vt, (s) => s.some((r) => r.includes('Select a model')));
-
-    const modelRows = (): string[] =>
-      rows(vt)
-        .filter((row) => /GPT-5\.5|Meta: /.test(row))
-        .map((row) => row.split('│')[1]!.replace('▪', '').trim());
     const cutProvider = /^Meta: .*… {2}Example Cloud .*…$/;
     const wholeProvider = /^Meta: .*… {2}Example Cloud Inference Gateway Europe$/;
     for (const [columns, gateway] of [
@@ -757,33 +759,20 @@ describe('ModelPickerDialog on TuiDomScreen', () => {
       ],
     },
   ] as const)('cuts a long current model name before its mark and the provider $provider', async ({ provider, shown }) => {
-    const { state, dom, vt } = await startDomHost({ width: 60, height: 30 });
-    const dialog = new ModelPickerDialog(dom, state, {
-      models: {
-        current: makeModel('Meta: Llama 4 Maverick 17B 128E Instruct', 'gateway'),
-        other: makeModel('GPT-5.5', 'openai'),
-      },
-      providers: { gateway: { displayName: provider } },
-      currentValue: 'current',
-      currentThinkingEffort: 'high',
-      onSelect: vi.fn(),
-      onCancel: vi.fn(),
+    const { state, vt, modelRows } = await openGatewayPicker(provider, {
+      current: makeModel('Meta: Llama 4 Maverick 17B 128E Instruct', 'gateway'),
+      other: makeModel('GPT-5.5', 'openai'),
     });
-    dialog.open();
-    await settle(vt, (s) => s.some((r) => r.includes('Select a model')));
-
-    const currentRow = (): string =>
-      rows(vt).find((row) => row.includes('Meta: '))!.split('│')[1]!.replace('▪', '').trim();
     for (const [columns, row] of shown) {
       vt.resize(columns, 30);
       await vt.waitForRender();
-      expect(currentRow()).toMatch(row);
+      expect(modelRows()[0]).toMatch(row);
     }
 
     vt.resize(44, 30);
     vt.sendInput('\t');
     await settle(vt, (s) => s.every((r) => !r.includes('GPT-5.5')));
-    expect(currentRow()).toMatch(/^Meta: Llama .*… {2}● current$/);
+    expect(modelRows()[0]).toMatch(/^Meta: Llama .*… {2}● current$/);
 
     state.ui.stop();
   });
