@@ -33,6 +33,7 @@ import {
     type GetPluginInfoInput,
     type InstallPluginInput,
     type PreviewPluginInput,
+    type ReloadInstalledPluginInput,
     type RemovePluginInput,
     type SetPluginEnabledInput,
     type SetPluginMcpServerEnabledInput,
@@ -190,7 +191,10 @@ export class PluginService extends Service implements IPluginService {
   }
 
   listPlugins(): Promise<readonly PluginSummary[]> {
-    return this.runManagementRead(async () => this.manager.summaries());
+    return this.runManagementRead(async () => {
+      await this.manager.refreshLocalModificationStates();
+      return this.manager.summaries();
+    });
   }
 
   async withMcpServersSuspended<T>(id: string, task: () => Promise<T>): Promise<T> {
@@ -269,22 +273,48 @@ export class PluginService extends Service implements IPluginService {
         trustLevel: record.manifest?.trustLevel,
         migrateFrom,
       });
-      await this.activeGovernance.warmCache();
-      const reloadedSummary = await this.manager.reload();
-      const mergedSummary: ReloadSummary = {
-        added: summary.added.length > 0 ? summary.added : reloadedSummary.added,
-        removed: summary.removed.length > 0 ? summary.removed : reloadedSummary.removed,
-        errors: reloadedSummary.errors,
-      };
-      const updatedInfo = this.manager.info(record.id);
-      if (updatedInfo === undefined) {
-        throw new BugIndicatingError(`Plugin "${record.id}" missing right after install`);
-      }
-      const notification = this.notifyReload(mergedSummary, {
-        mutation: { kind: installedIds.has(record.id) ? 'update' : 'install', id: record.id },
-      });
-      return { result: updatedInfo, notification };
+      return this.finalizePluginMutation(
+        record.id,
+        summary,
+        installedIds.has(record.id) ? 'update' : 'install',
+      );
     });
+  }
+
+  reloadPlugin(input: ReloadInstalledPluginInput): Promise<PluginSummary> {
+    return this.runNotifiedMutation(async () => {
+      const { record, summary } = await this.manager.reloadInstalled(input.id);
+      if (input.grantPermissions !== undefined || input.trustLocalProcess !== undefined) {
+        await this.activeGovernance.recordInstall(record.id, record.manifest?.ui, {
+          grantPermissions: input.grantPermissions,
+          trustLocalProcess: input.trustLocalProcess,
+          trustLevel: record.manifest?.trustLevel,
+        });
+      }
+      return this.finalizePluginMutation(record.id, summary, 'update');
+    });
+  }
+
+  private async finalizePluginMutation(
+    pluginId: string,
+    summary: ReloadSummary,
+    mutationKind: 'install' | 'update',
+  ): Promise<PluginMutationOutcome<PluginInfo>> {
+    await this.activeGovernance.warmCache();
+    const reloadedSummary = await this.manager.reload();
+    const mergedSummary: ReloadSummary = {
+      added: summary.added.length > 0 ? summary.added : reloadedSummary.added,
+      removed: summary.removed.length > 0 ? summary.removed : reloadedSummary.removed,
+      errors: reloadedSummary.errors,
+    };
+    const updatedInfo = this.manager.info(pluginId);
+    if (updatedInfo === undefined) {
+      throw new BugIndicatingError(`Plugin "${pluginId}" missing right after ${mutationKind}`);
+    }
+    const notification = this.notifyReload(mergedSummary, {
+      mutation: { kind: mutationKind, id: pluginId },
+    });
+    return { result: updatedInfo, notification };
   }
 
   setPluginEnabled(input: SetPluginEnabledInput): Promise<void> {
@@ -414,6 +444,7 @@ export class PluginService extends Service implements IPluginService {
 
   getPluginInfo(input: GetPluginInfoInput): Promise<PluginInfo> {
     return this.runManagementRead(async () => {
+      await this.manager.refreshLocalModificationStates();
       const info = this.manager.info(input.id, input.locale);
       if (info === undefined) {
         throw new Error2(

@@ -745,4 +745,42 @@ describe('UI Plugin Governance, Human Summary, Local-Process Trust, and Position
       trustLocalProcess: true,
     });
   });
+
+  it('displays the uncommitted local modification overwrite warning in PluginRuntimePermissionHost when overwriteLocalChanges is true', async () => {
+    mountComponent(PluginRuntimePermissionHost, {});
+
+    let approved = false;
+    fakes.pendingRuntimePermissionRequest.value = {
+      id: 'req_overwrite_1',
+      kind: 'plugin-upgrade',
+      pluginId: 'team-board',
+      pluginDisplayName: 'Team Board',
+      requesterPluginId: 'market-hub',
+      requesterDisplayName: 'Market Hub',
+      previousVersion: '1.0.0',
+      targetVersion: '1.1.0',
+      permissions: {},
+      overwriteLocalChanges: true,
+      resolve: (granted: boolean) => {
+        approved = granted;
+        fakes.pendingRuntimePermissionRequest.value = null;
+      },
+    };
+    await settle();
+
+    const warningBox = document.body.querySelector<HTMLElement>(
+      '[data-testid="plugin-overwrite-local-warning"]',
+    );
+    expect(warningBox).not.toBeNull();
+    expect(warningBox?.textContent).toContain(
+      'Continuing with this update will overwrite your local modifications.',
+    );
+
+    const confirmBtn = document.body.querySelector<HTMLButtonElement>(
+      '[data-testid="plugin-permission-confirm"]',
+    )!;
+    confirmBtn.click();
+    await settle();
+    expect(approved).toBe(true);
+  });
 });

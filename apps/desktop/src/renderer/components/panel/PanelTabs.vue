@@ -7,6 +7,7 @@ import {
   isPluginPanelKeptAlive,
   reloadPluginSandbox,
   removeKeepAlivePluginPanel,
+  requestPluginPermissionApproval,
   touchKeepAlivePluginPanel,
   useUiPlugins,
   type UiPluginPanelEntry,
@@ -78,9 +79,18 @@ watch([props.panel.panelVisible, () => props.layoutMoving === true], ([visible, 
 });
 const terminalStore = useNativeTerminal();
 const desktopBridge = hasDesktopBridge();
+const { panels: registeredPluginPanels, pluginCrashErrors } = useUiPlugins();
 const presentedTabs = computed(() => props.panel.panelTabs.value.filter(tab => {
   return desktopBridge || (tab.type !== 'browser' && tab.type !== 'term');
 }).map(tab => {
+  if (tab.type === 'plugin') {
+    const payload = tab.payload as PluginTabPayload | undefined;
+    if (!payload) return tab;
+    const liveEntry = registeredPluginPanels.value.find(
+      (entry) => entry.key === `${payload.pluginId}:${payload.panelId}`,
+    );
+    return liveEntry && liveEntry.title !== tab.title ? { ...tab, title: liveEntry.title } : tab;
+  }
   if (tab.type !== 'term') return tab;
   const payload = tab.payload as TermTabPayload | undefined;
   const terminal = terminalStore.allTabs.value.find(item => item.id === payload?.ptyId);
@@ -437,7 +447,7 @@ async function browserShortcut(action: 'reload' | 'new-tab' | 'focus-address'): 
 const pfcHostEl = ref<HTMLElement | null>(null);
 const pluginHostSlotEl = ref<HTMLElement | null>(null);
 const { state: pluginsShelfState, setEnabled: setPluginEnabled, busyKey: pluginBusyKey } = usePlugins();
-const { panels: registeredPluginPanels, pluginCrashErrors } = useUiPlugins();
+const pluginApprovalPending = ref(false);
 
 const activePluginEntry = computed<UiPluginPanelEntry | null>(() => {
   if (!contentVisible.value) return null;
@@ -456,11 +466,14 @@ const activePluginHostEntry = computed<UiPluginPanelEntry | null>(() =>
   activePluginEntry.value?.usesHostFrame === true ? activePluginEntry.value : null,
 );
 
-const activePluginIsLocalPath = computed<boolean>(() => {
+const activePluginSummary = computed(() => {
   const pid = activePluginEntry.value?.pluginId;
-  if (!pid) return false;
-  const summary = pluginsShelfState.installed.find((p) => p.id === pid);
-  return summary?.source === 'local-path' && Boolean(summary.originalSource);
+  if (!pid) return undefined;
+  return pluginsShelfState.installed.find((p) => p.id === pid);
+});
+
+const activePluginIsLocalPath = computed<boolean>(() => {
+  return Boolean(activePluginSummary.value) && activePluginEntry.value?.needsPermissionApproval !== true;
 });
 
 const activePluginReloadBusy = computed<boolean>(() => {
@@ -471,9 +484,20 @@ const activePluginReloadBusy = computed<boolean>(() => {
 
 const activePluginCrashMessage = computed<string | null>(() => {
   const pid = activePluginEntry.value?.pluginId;
-  if (!pid) return null;
+  if (!pid || activePluginEntry.value?.needsPermissionApproval) return null;
   return pluginCrashErrors[pid] ?? null;
 });
+
+async function onApproveActivePluginPanel(): Promise<void> {
+  const pid = activePluginEntry.value?.pluginId;
+  if (!pid || pluginApprovalPending.value) return;
+  pluginApprovalPending.value = true;
+  try {
+    await requestPluginPermissionApproval(pid);
+  } finally {
+    pluginApprovalPending.value = false;
+  }
+}
 
 async function onReloadActivePluginPanel(): Promise<void> {
   const pid = activePluginEntry.value?.pluginId;
@@ -489,10 +513,11 @@ async function onDisableActivePluginPanel(): Promise<void> {
 
 const showPluginHostSlot = computed<boolean>(
   () =>
-    activePluginHostEntry.value !== null ||
-    (props.panel.panelVisible.value &&
-      props.panel.activeTab.value?.type === 'plugin' &&
-      activePluginUrlKey.value === null),
+    activePluginEntry.value?.needsPermissionApproval !== true &&
+    (activePluginHostEntry.value !== null ||
+      (props.panel.panelVisible.value &&
+        props.panel.activeTab.value?.type === 'plugin' &&
+        activePluginUrlKey.value === null)),
 );
 
 let previousActivePluginKey: string | null = null;
@@ -713,10 +738,36 @@ watch(
             </IconButton>
           </div>
         </div>
+        <div
+          v-if="activePluginEntry?.needsPermissionApproval"
+          class="pt-plugin-perm-gate"
+          data-testid="plugin-panel-permission-gate"
+        >
+          <div class="pt-plugin-perm-card">
+            <Icon name="shield-question" size="lg" class="pt-plugin-perm-icon" />
+            <h3 class="pt-plugin-perm-title">{{ t('settings.plugins.permissionGateTitle') }}</h3>
+            <p class="pt-plugin-perm-desc">
+              {{
+                t('settings.plugins.permissionGateDesc', {
+                  name: activePluginSummary?.displayName || activePluginEntry.title,
+                })
+              }}
+            </p>
+            <Button
+              size="sm"
+              variant="primary"
+              :loading="pluginApprovalPending"
+              data-testid="plugin-panel-permission-gate-btn"
+              @click="onApproveActivePluginPanel"
+            >
+              {{ t('settings.plugins.permissionGateAction') }}
+            </Button>
+          </div>
+        </div>
         <iframe
           v-for="entry in mountedUrlPluginPanels"
-          v-show="activePluginUrlKey === entry.key"
-          :key="`plugin-url:${entry.key}`"
+          v-show="activePluginUrlKey === entry.key && !entry.needsPermissionApproval"
+          :key="`plugin-url:${entry.key}:${entry.bootNonce}`"
           class="pt-plugin-frame"
           :class="{ 'has-bar': Boolean(activePluginCrashMessage || activePluginIsLocalPath) }"
           :src="entry.resolvedUrl"
@@ -924,5 +975,38 @@ watch(
 }
 .pt-plugin-host-slot {
   pointer-events: none;
+}
+.pt-plugin-perm-gate {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-6);
+  box-sizing: border-box;
+  background: var(--color-bg);
+}
+.pt-plugin-perm-card {
+  max-width: 320px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: var(--space-2-5);
+}
+.pt-plugin-perm-icon {
+  color: var(--color-text-muted);
+}
+.pt-plugin-perm-title {
+  margin: 0;
+  font-size: var(--text-base);
+  font-weight: var(--weight-medium);
+  color: var(--color-text);
+}
+.pt-plugin-perm-desc {
+  margin: 0;
+  font-size: var(--text-sm);
+  line-height: var(--leading-relaxed);
+  color: var(--color-text-muted);
 }
 </style>

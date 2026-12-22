@@ -6,6 +6,7 @@ import { ICONS, type IconName } from '@moonshot-ai/app-ui/icons';
 import { usePlugins } from '@moonshot-ai/app-client/composables';
 import {
   reloadPluginSandbox,
+  requestPluginPermissionApproval,
   useUiPlugins,
   type UiPluginPageEntry,
 } from '@moonshot-ai/app-client/plugins';
@@ -29,11 +30,8 @@ const activePluginSummary = computed(() => {
   return shelfState.installed.find((p) => p.id === pid);
 });
 
-const isLocalPathPlugin = computed(
-  () =>
-    activePluginSummary.value?.source === 'local-path' &&
-    Boolean(activePluginSummary.value.originalSource),
-);
+const canReloadPlugin = computed(() => Boolean(activePluginSummary.value));
+const approvalPending = ref(false);
 
 const reloadBusy = computed(() => {
   const pid = activePage.value?.pluginId;
@@ -43,13 +41,24 @@ const reloadBusy = computed(() => {
 
 const crashMessage = computed<string | null>(() => {
   const pid = activePage.value?.pluginId;
-  if (!pid) return null;
+  if (!pid || activePage.value?.needsPermissionApproval) return null;
   return pluginCrashErrors[pid] ?? null;
 });
 
 function resolveIcon(raw: string | undefined): IconName {
   if (raw && raw in ICONS) return raw as IconName;
   return 'plugin';
+}
+
+async function onApprovePermissions(): Promise<void> {
+  const pid = activePage.value?.pluginId;
+  if (!pid || approvalPending.value) return;
+  approvalPending.value = true;
+  try {
+    await requestPluginPermissionApproval(pid);
+  } finally {
+    approvalPending.value = false;
+  }
 }
 
 async function onReload(): Promise<void> {
@@ -77,7 +86,7 @@ defineExpose({ hostSlotEl, activePage });
       </div>
       <div class="ppv-actions">
         <IconButton
-          v-if="isLocalPathPlugin"
+          v-if="canReloadPlugin && !activePage?.needsPermissionApproval"
           size="sm"
           :label="t('settings.plugins.reloadPlugin')"
           :tooltip="t('settings.plugins.reloadPlugin')"
@@ -112,9 +121,35 @@ defineExpose({ hostSlotEl, activePage });
       </div>
     </div>
     <div class="ppv-body">
+      <div
+        v-if="activePage?.needsPermissionApproval"
+        class="ppv-perm-gate"
+        data-testid="plugin-page-permission-gate"
+      >
+        <div class="ppv-perm-card">
+          <Icon name="shield-question" size="lg" class="ppv-perm-icon" />
+          <h3 class="ppv-perm-title">{{ t('settings.plugins.permissionGateTitle') }}</h3>
+          <p class="ppv-perm-desc">
+            {{
+              t('settings.plugins.permissionGateDesc', {
+                name: activePluginSummary?.displayName || activePage.title,
+              })
+            }}
+          </p>
+          <Button
+            size="sm"
+            variant="primary"
+            :loading="approvalPending"
+            data-testid="plugin-page-permission-gate-btn"
+            @click="onApprovePermissions"
+          >
+            {{ t('settings.plugins.permissionGateAction') }}
+          </Button>
+        </div>
+      </div>
       <iframe
-        v-if="activePage && activePage.resolvedUrl !== undefined"
-        :key="activePage.key"
+        v-else-if="activePage && activePage.resolvedUrl !== undefined"
+        :key="`${activePage.key}:${activePage.bootNonce}`"
         class="ppv-frame"
         :src="activePage.resolvedUrl"
         :sandbox="activePage.iframeSandbox"
@@ -122,7 +157,7 @@ defineExpose({ hostSlotEl, activePage });
         :title="activePage.title"
       />
       <div
-        v-show="activePage?.usesHostFrame === true"
+        v-show="activePage?.needsPermissionApproval !== true && activePage?.usesHostFrame === true"
         ref="hostSlotEl"
         class="ppv-host-slot"
       />
@@ -215,5 +250,37 @@ defineExpose({ hostSlotEl, activePage });
   border: none;
   display: block;
   box-sizing: border-box;
+}
+.ppv-perm-gate {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-6);
+  box-sizing: border-box;
+}
+.ppv-perm-card {
+  max-width: 340px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: var(--space-2-5);
+}
+.ppv-perm-icon {
+  color: var(--color-text-muted);
+}
+.ppv-perm-title {
+  margin: 0;
+  font-size: var(--text-base);
+  font-weight: var(--weight-medium);
+  color: var(--color-text);
+}
+.ppv-perm-desc {
+  margin: 0;
+  font-size: var(--text-sm);
+  line-height: var(--leading-relaxed);
+  color: var(--color-text-muted);
 }
 </style>

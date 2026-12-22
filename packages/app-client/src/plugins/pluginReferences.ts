@@ -85,6 +85,13 @@ export function renderReferencedPluginItems(items: readonly ReferencedPluginItem
   return ['<referenced_plugin_items>', ...blocks, '</referenced_plugin_items>'].join('\n');
 }
 
+export function hasUnresolvedPluginReferences(
+  text: string,
+  resolver: PluginMentionContextResolver | null = registeredResolver,
+): boolean {
+  return resolver !== null && mayContainPluginLink(text) && extractPluginMentions(text).length > 0;
+}
+
 export async function resolvePromptPluginReferences(
   text: string,
   timeoutMs = PLUGIN_RESOLVE_CONTEXT_TIMEOUT_MS,

@@ -14,6 +14,7 @@ import type {
   AppPluginUiManifest,
   AppPluginUiPermissions,
 } from '@moonshot-ai/app-core/api';
+import { isPluginVersionAhead } from '@moonshot-ai/app-core/lib';
 import { pluginErrorMessage } from './pluginErrorMessage';
 import PluginPermissionDialog from './PluginPermissionDialog.vue';
 
@@ -25,33 +26,35 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18n();
-const { state, installSource, remove, busyKey } = usePlugins();
+const { state, installSource, previewSource, remove, busyKey } = usePlugins();
 
 const source = ref('');
 const canBrowseFolder = canPickLocalPluginDirectory();
 const busy = computed(() => state.busy[busyKey(CUSTOM_INSTALL_ROW_ID, 'install')] === true);
 const error = computed(() => pluginErrorMessage(state.rowErrors[CUSTOM_INSTALL_ROW_ID], t));
 
+const previewPending = ref(false);
 const pendingConfirm = ref<{
   source: string;
-  installed: AppPluginSummary;
+  pluginDisplayName: string;
+  installed?: AppPluginSummary;
   wasPreviouslyInstalled: boolean;
+  preInstallOnly: boolean;
+  overwriteWarning: boolean;
   permissions: AppPluginUiPermissions;
   ui?: AppPluginUiManifest;
   trustLevel?: AppPluginTrustLevel;
 } | null>(null);
 
 async function browseLocalFolder(): Promise<void> {
-  if (busy.value) return;
+  if (busy.value || previewPending.value) return;
   const picked = await pickLocalPluginDirectory(t('settings.plugins.customInstall'));
   if (picked) {
     source.value = picked;
   }
 }
 
-async function submit(): Promise<void> {
-  const value = source.value.trim();
-  if (value === '' || busy.value) return;
+async function performInstallFlow(value: string): Promise<void> {
   if (!state.uiPluginsEnabled) {
     await installSource(value);
     if (state.rowErrors[CUSTOM_INSTALL_ROW_ID] === undefined) {
@@ -76,8 +79,11 @@ async function submit(): Promise<void> {
   if (installed.uiGovernance?.hasPendingPermissions || needsLocalTrust) {
     pendingConfirm.value = {
       source: value,
+      pluginDisplayName: installed.displayName || installed.id,
       installed,
       wasPreviouslyInstalled: preExistingIds.has(installed.id),
+      preInstallOnly: false,
+      overwriteWarning: false,
       permissions: pending,
       ui: installed.ui,
       trustLevel,
@@ -88,9 +94,59 @@ async function submit(): Promise<void> {
   emit('installed');
 }
 
+async function submit(): Promise<void> {
+  const value = source.value.trim();
+  if (value === '' || busy.value || previewPending.value) return;
+  if (state.installed.some((item) => item.locallyModified === true || item.version !== undefined)) {
+    previewPending.value = true;
+    try {
+      const preview = await previewSource(value).catch(() => undefined);
+      const targetId = preview?.target?.id;
+      const existing = targetId
+        ? state.installed.find((item) => item.id === targetId)
+        : undefined;
+      if (
+        existing &&
+        (existing.locallyModified === true ||
+          isPluginVersionAhead(existing.version, preview?.target?.version))
+      ) {
+        const previewTrust = preview?.trustLevel ?? preview?.ui?.trustLevel;
+        const needsLocalTrust =
+          state.uiPluginsEnabled &&
+          previewTrust === 'local-process' &&
+          existing.uiGovernance?.localProcessTrusted !== true;
+        pendingConfirm.value = {
+          source: value,
+          pluginDisplayName: preview?.target?.displayName || existing.displayName || existing.id,
+          wasPreviouslyInstalled: true,
+          preInstallOnly: true,
+          overwriteWarning: true,
+          permissions: state.uiPluginsEnabled ? (preview?.ui?.permissions ?? {}) : {},
+          ui: undefined,
+          trustLevel: needsLocalTrust ? 'local-process' : 'sandbox',
+        };
+        return;
+      }
+    } catch {
+    } finally {
+      previewPending.value = false;
+    }
+  }
+  await performInstallFlow(value);
+}
+
 async function confirmPermissions(payload?: { trustLocalProcess: boolean }): Promise<void> {
   const pending = pendingConfirm.value;
   if (!pending) return;
+  if (pending.preInstallOnly && !state.uiPluginsEnabled) {
+    pendingConfirm.value = null;
+    await installSource(pending.source);
+    if (state.rowErrors[CUSTOM_INSTALL_ROW_ID] === undefined) {
+      source.value = '';
+      emit('installed');
+    }
+    return;
+  }
   await installSource(pending.source, {
     grantPermissions: true,
     trustLocalProcess:
@@ -107,7 +163,10 @@ async function cancelPermissions(): Promise<void> {
   const pending = pendingConfirm.value;
   pendingConfirm.value = null;
   if (!pending) return;
-  if (!pending.wasPreviouslyInstalled) {
+  if (pending.preInstallOnly) {
+    return;
+  }
+  if (!pending.wasPreviouslyInstalled && pending.installed !== undefined) {
     await remove(pending.installed.id);
     return;
   }
@@ -169,11 +228,12 @@ async function cancelPermissions(): Promise<void> {
 
   <PluginPermissionDialog
     :open="pendingConfirm !== null"
-    :plugin-name="pendingConfirm?.installed.displayName ?? ''"
+    :plugin-name="pendingConfirm?.pluginDisplayName ?? ''"
     :permissions="pendingConfirm?.permissions"
     :ui="pendingConfirm?.ui"
     :trust-level="pendingConfirm?.trustLevel"
-    :loading="busy"
+    :overwrite-warning="pendingConfirm?.overwriteWarning ?? false"
+    :loading="busy || previewPending"
     @confirm="confirmPermissions"
     @cancel="cancelPermissions"
   />

@@ -20,7 +20,11 @@ import {
   type PluginViewModel,
 } from '@moonshot-ai/app-client/composables';
 import { reloadPluginSandbox } from '@moonshot-ai/app-client/plugins';
-import { openUpgrade, hasDeclaredPluginUiPermissions } from '@moonshot-ai/app-core/lib';
+import {
+  openUpgrade,
+  hasDeclaredPluginUiPermissions,
+  isPluginVersionAhead,
+} from '@moonshot-ai/app-core/lib';
 import type {
   AppPluginTrustLevel,
   AppPluginUiManifest,
@@ -165,10 +169,36 @@ const permissionProbePending = ref(false);
 const permissionDialogPermissions = ref<AppPluginUiPermissions | undefined>(undefined);
 const permissionDialogUi = ref<AppPluginUiManifest | undefined>(undefined);
 const permissionDialogTrustLevel = ref<AppPluginTrustLevel | undefined>(undefined);
-const permissionDialogMode = ref<'install' | 'approve' | 'enable'>('install');
+const permissionDialogOverwriteWarning = ref(false);
+const permissionDialogMode = ref<'install' | 'approve' | 'enable' | 'reinstall'>('install');
+
+const hasLocalDivergence = computed(() => {
+  const inst = props.row.installedPlugin;
+  if (!inst) return false;
+  if (inst.locallyModified === true) return true;
+  return isPluginVersionAhead(inst.version, props.row.catalogEntry?.version);
+});
+
+const permissionDialogConfirmLabel = computed(() => {
+  if (permissionDialogMode.value === 'reinstall') {
+    return t('settings.plugins.reinstall');
+  }
+  if (permissionDialogMode.value === 'install') {
+    if (
+      permissionDialogOverwriteWarning.value &&
+      !hasDeclaredPluginUiPermissions(permissionDialogPermissions.value) &&
+      permissionDialogTrustLevel.value !== 'local-process'
+    ) {
+      return t('settings.plugins.update');
+    }
+    return t('settings.plugins.permissionConfirmAction');
+  }
+  return t('settings.plugins.permissionApproveAction');
+});
 
 async function installWithPermissionCheck(): Promise<void> {
   const entry = props.row.catalogEntry;
+  const warnOverwrite = props.row.installedPlugin !== undefined && hasLocalDivergence.value;
   if (
     state.uiPluginsEnabled &&
     entry !== undefined &&
@@ -179,23 +209,46 @@ async function installWithPermissionCheck(): Promise<void> {
     try {
       const preview = await loadPluginCapabilities(props.row, 'marketplace');
       const previewTrust = preview.trustLevel ?? preview.ui?.trustLevel;
+      const previewWarn =
+        warnOverwrite ||
+        (props.row.installedPlugin !== undefined &&
+          isPluginVersionAhead(props.row.installedPlugin.version, preview.target?.version));
       if (
         hasDeclaredPluginUiPermissions(preview.ui?.permissions) ||
-        previewTrust === 'local-process'
+        previewTrust === 'local-process' ||
+        previewWarn
       ) {
         permissionDialogPermissions.value = preview.ui?.permissions;
         permissionDialogUi.value = preview.ui;
         permissionDialogTrustLevel.value = previewTrust;
+        permissionDialogOverwriteWarning.value = previewWarn;
         permissionDialogMode.value = 'install';
         permissionConfirmOpen.value = true;
         return;
       }
     } catch {
+      if (warnOverwrite) {
+        permissionDialogPermissions.value = undefined;
+        permissionDialogUi.value = undefined;
+        permissionDialogTrustLevel.value = undefined;
+        permissionDialogOverwriteWarning.value = true;
+        permissionDialogMode.value = 'install';
+        permissionConfirmOpen.value = true;
+        return;
+      }
       await install(false, false);
       return;
     } finally {
       permissionProbePending.value = false;
     }
+  } else if (warnOverwrite) {
+    permissionDialogPermissions.value = undefined;
+    permissionDialogUi.value = undefined;
+    permissionDialogTrustLevel.value = undefined;
+    permissionDialogOverwriteWarning.value = true;
+    permissionDialogMode.value = 'install';
+    permissionConfirmOpen.value = true;
+    return;
   }
   await install(
     state.uiPluginsEnabled ? true : undefined,
@@ -287,6 +340,7 @@ function openApprovePendingDialog(): void {
   permissionDialogPermissions.value = pending;
   permissionDialogUi.value = props.row.installedPlugin?.ui;
   permissionDialogTrustLevel.value = needsLocalProcessTrust.value ? 'local-process' : 'sandbox';
+  permissionDialogOverwriteWarning.value = false;
   permissionDialogMode.value = 'approve';
   permissionConfirmOpen.value = true;
 }
@@ -299,6 +353,7 @@ async function onToggleEnabled(nextEnabled: boolean): Promise<void> {
       props.row.installedPlugin?.uiGovernance?.pendingPermissions ?? {};
     permissionDialogUi.value = props.row.installedPlugin?.ui;
     permissionDialogTrustLevel.value = 'local-process';
+    permissionDialogOverwriteWarning.value = false;
     permissionDialogMode.value = 'enable';
     permissionConfirmOpen.value = true;
     return;
@@ -306,8 +361,33 @@ async function onToggleEnabled(nextEnabled: boolean): Promise<void> {
   await setEnabled(id, nextEnabled);
 }
 
+async function executeReinstall(id: string): Promise<void> {
+  const updated = await reinstallPlugin(id);
+  const updatedTrust =
+    updated?.trustLevel ?? updated?.uiGovernance?.trustLevel ?? updated?.ui?.trustLevel;
+  const needsTrust =
+    updatedTrust === 'local-process' && updated?.uiGovernance?.localProcessTrusted !== true;
+  if (updated?.uiGovernance?.hasPendingPermissions || needsTrust) {
+    permissionDialogPermissions.value = updated?.uiGovernance?.pendingPermissions ?? {};
+    permissionDialogUi.value = updated?.ui;
+    permissionDialogTrustLevel.value = needsTrust ? 'local-process' : 'sandbox';
+    permissionDialogOverwriteWarning.value = false;
+    permissionDialogMode.value = 'approve';
+    permissionConfirmOpen.value = true;
+  }
+}
+
 async function confirmPermissionDialog(payload?: { trustLocalProcess: boolean }): Promise<void> {
   const trustLocal = payload?.trustLocalProcess === true;
+  if (permissionDialogMode.value === 'reinstall') {
+    const id = props.row.installedPlugin?.id;
+    permissionConfirmOpen.value = false;
+    permissionDialogOverwriteWarning.value = false;
+    if (id) {
+      await executeReinstall(id);
+    }
+    return;
+  }
   if (permissionDialogMode.value === 'approve') {
     const id = props.row.installedPlugin?.id;
     if (!id) return;
@@ -329,9 +409,14 @@ async function confirmPermissionDialog(payload?: { trustLocalProcess: boolean })
     return;
   }
   permissionConfirmOpen.value = false;
+  permissionDialogOverwriteWarning.value = false;
   await install(
-    true,
-    permissionDialogTrustLevel.value === 'local-process' ? trustLocal : false,
+    state.uiPluginsEnabled ? true : undefined,
+    permissionDialogTrustLevel.value === 'local-process'
+      ? trustLocal
+      : state.uiPluginsEnabled
+        ? false
+        : undefined,
   );
 }
 
@@ -346,18 +431,16 @@ async function requestReinstall(): Promise<void> {
   const id = props.row.installedPlugin?.id;
   if (!id || rowBusy.value) return;
   close();
-  const updated = await reinstallPlugin(id);
-  const updatedTrust =
-    updated?.trustLevel ?? updated?.uiGovernance?.trustLevel ?? updated?.ui?.trustLevel;
-  const needsTrust =
-    updatedTrust === 'local-process' && updated?.uiGovernance?.localProcessTrusted !== true;
-  if (updated?.uiGovernance?.hasPendingPermissions || needsTrust) {
-    permissionDialogPermissions.value = updated?.uiGovernance?.pendingPermissions ?? {};
-    permissionDialogUi.value = updated?.ui;
-    permissionDialogTrustLevel.value = needsTrust ? 'local-process' : 'sandbox';
-    permissionDialogMode.value = 'approve';
+  if (props.row.installedPlugin?.locallyModified === true) {
+    permissionDialogPermissions.value = undefined;
+    permissionDialogUi.value = undefined;
+    permissionDialogTrustLevel.value = undefined;
+    permissionDialogOverwriteWarning.value = true;
+    permissionDialogMode.value = 'reinstall';
     permissionConfirmOpen.value = true;
+    return;
   }
+  await executeReinstall(id);
 }
 
 const stopProcessesConfirmOpen = ref(false);
@@ -557,14 +640,11 @@ async function removePlugin(): Promise<void> {
       :permissions="permissionDialogPermissions"
       :ui="permissionDialogUi"
       :trust-level="permissionDialogTrustLevel"
-      :confirm-label="
-        permissionDialogMode === 'install'
-          ? t('settings.plugins.permissionConfirmAction')
-          : t('settings.plugins.permissionApproveAction')
-      "
+      :overwrite-warning="permissionDialogOverwriteWarning"
+      :confirm-label="permissionDialogConfirmLabel"
       :loading="installBusy || governanceBusy"
       @confirm="confirmPermissionDialog"
-      @cancel="permissionConfirmOpen = false"
+      @cancel="permissionConfirmOpen = false; permissionDialogOverwriteWarning = false"
     />
     <ConfirmDialog
       :open="creditConfirmOpen"

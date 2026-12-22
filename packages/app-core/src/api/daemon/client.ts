@@ -1279,8 +1279,11 @@ export class DaemonKimiWebApi implements KimiWebApi {
     return state.plugins;
   }
 
-  async listPluginsState(): Promise<AppPluginListState> {
-    const data = await this.http.get<WireListPluginsResponse>('/plugins');
+  async listPluginsState(options?: { installedOnly?: boolean }): Promise<AppPluginListState> {
+    const data = await this.http.get<WireListPluginsResponse>(
+      '/plugins',
+      options?.installedOnly ? { installed_only: 'true' } : undefined,
+    );
     return {
       plugins: (data.plugins ?? []).map(toAppPluginSummary),
       uiPluginsEnabled: data.ui_plugins_enabled === true,
@@ -1362,6 +1365,10 @@ export class DaemonKimiWebApi implements KimiWebApi {
       `/plugins/${encodeURIComponent(pluginId)}:remove`,
       options?.deleteData !== undefined ? { delete_data: options.deleteData } : {},
     );
+  }
+
+  async reloadPlugin(pluginId: string): Promise<{ ok: true }> {
+    return this.http.post<{ ok: true }>(`/plugins/${encodeURIComponent(pluginId)}:reload`, {});
   }
 
   async getPluginGovernance(pluginId: string): Promise<AppPluginUiGovernance> {

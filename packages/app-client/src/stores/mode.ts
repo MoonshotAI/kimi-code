@@ -112,14 +112,13 @@ export const useModeStore = defineStore('kimi.mode', () => {
     swarmMode: boolean;
     towerMode: boolean;
     towerBase?: string;
-    pluginDevMode: boolean;
+    pluginDevMode?: boolean;
     goalMode: boolean;
   }>({
     planMode: false,
     swarmMode: false,
     towerMode: false,
     towerBase: undefined,
-    pluginDevMode: false,
     goalMode: false,
   });
 
@@ -144,7 +143,7 @@ export const useModeStore = defineStore('kimi.mode', () => {
   });
   const pluginDevMode = computed<boolean>(() => {
     const sid = sessionsStore().activeSessionId;
-    if (!sid) return draftModes.pluginDevMode;
+    if (!sid) return draftModes.pluginDevMode === true;
     return pluginDevModeBySession.value[sid] ?? false;
   });
   const goalMode = computed<boolean>(() => {
@@ -317,8 +316,10 @@ export const useModeStore = defineStore('kimi.mode', () => {
       savePluginDevModeToStorage();
       markPluginDevPending({ pendingPluginDevBySession: pendingPluginDevBySession.value }, sid);
       void modeHooks?.persistSessionProfile({ pluginDevMode: on }, sid);
+    } else if (on) {
+      draftModes.pluginDevMode = true;
     } else {
-      draftModes.pluginDevMode = on;
+      delete draftModes.pluginDevMode;
     }
   }
 
@@ -330,7 +331,7 @@ export const useModeStore = defineStore('kimi.mode', () => {
 
   function togglePluginDevMode(): void {
     const sid = sessionsStore().activeSessionId;
-    const current = sid ? (pluginDevModeBySession.value[sid] ?? false) : draftModes.pluginDevMode;
+    const current = sid ? (pluginDevModeBySession.value[sid] ?? false) : draftModes.pluginDevMode === true;
     setPluginDevMode(!current);
   }
 
@@ -373,7 +374,7 @@ export const useModeStore = defineStore('kimi.mode', () => {
     draftModes.swarmMode = false;
     draftModes.towerMode = false;
     draftModes.towerBase = undefined;
-    draftModes.pluginDevMode = false;
+    delete draftModes.pluginDevMode;
     draftModes.goalMode = false;
   }
 

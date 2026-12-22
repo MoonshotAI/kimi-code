@@ -41,6 +41,7 @@ import { defineRoute, httpErrorSchema } from '../middleware/defineRoute';
 import { ErrorCode } from '../protocol/error-codes';
 import {
   installPluginRequestSchema,
+  listPluginsQuerySchema,
   listPluginsResponseSchema,
   pluginActionRequestSchema,
   pluginCapabilitiesSchema,
@@ -132,10 +133,11 @@ export interface RegisterPluginsRoutesOptions {
   readonly pluginMcpCaller?: PluginMcpDirectCaller;
 }
 
-const pluginActions: ActionTable<'enable' | 'disable' | 'remove', PluginActionExtra> = {
+const pluginActions: ActionTable<'enable' | 'disable' | 'remove' | 'reload', PluginActionExtra> = {
   enable: { handle: enablePluginAction },
   disable: { handle: disablePluginAction },
   remove: { handle: removePluginAction },
+  reload: { handle: reloadPluginAction },
 };
 
 type PluginActionExtra = {
@@ -158,6 +160,14 @@ async function removePluginAction(ctx: PluginActionCtx): Promise<void> {
     ctx.body !== null &&
     (ctx.body as { delete_data?: unknown }).delete_data === true;
   await ctx.plugins.removePlugin({ id: ctx.id, deleteData });
+}
+
+async function reloadPluginAction(ctx: PluginActionCtx): Promise<void> {
+  if (ctx.plugins.reloadPlugin) {
+    await ctx.plugins.reloadPlugin({ id: ctx.id });
+  } else {
+    await ctx.plugins.reloadPlugins();
+  }
 }
 
 const CAPABILITY_ROW_IDS: Readonly<Record<string, string>> = {
@@ -305,6 +315,8 @@ function toPluginSummaryWire(
     origin: summary.origin,
     catalog_id: summary.catalogId,
     installed_at: summary.installedAt,
+    updated_at: summary.updatedAt,
+    locally_modified: summary.locallyModified === true ? true : undefined,
     original_source: summary.originalSource,
     github:
       summary.github === undefined
@@ -560,6 +572,7 @@ export function registerPluginsRoutes(
     {
       method: 'GET',
       path: '/plugins',
+      querystring: listPluginsQuerySchema,
       success: { data: listPluginsResponseSchema },
       errors: {},
       description: 'List installed plugins',

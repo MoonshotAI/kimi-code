@@ -221,7 +221,7 @@ export class PluginRuntimeToolService extends Service implements IPluginRuntimeT
 
     if (this.isBuiltinOrProtectedToolName(name) || this.isHostToolReservedInAnyAgent(name)) {
       const msg = `Plugin "${pluginId}" cannot register or overwrite built-in/host tool "${name}"`;
-      void this.governance
+      await this.governance
         .appendDiagnostic(pluginId, { kind: 'permission-denied', message: msg })
         .catch(() => undefined);
       throw new Error2(ErrorCodes.VALIDATION_FAILED, msg, {
@@ -256,9 +256,16 @@ export class PluginRuntimeToolService extends Service implements IPluginRuntimeT
       'tools:register',
     );
     if (!allowed) {
+      const isDeclared = (pluginInfo.manifest?.ui?.permissions?.scopes ?? []).includes(
+        'tools:register',
+      );
+      const diagKind = isDeclared ? 'permission-unapproved' : 'permission-undeclared';
+      const diagMsg = isDeclared
+        ? 'tools.register: Scope "tools:register" is declared in kimi.plugin.json but not yet approved by the user in plugin settings'
+        : 'tools.register: Scope "tools:register" is missing from kimi.plugin.json permissions.scopes';
       const msg = `Plugin "${pluginId}" does not have active "tools:register" permission`;
-      void this.governance
-        .appendDiagnostic(pluginId, { kind: 'permission-denied', message: msg })
+      await this.governance
+        .appendDiagnostic(pluginId, { kind: diagKind, message: diagMsg })
         .catch(() => undefined);
       throw new Error2(ErrorCodes.VALIDATION_FAILED, msg, {
         details: { pluginId, permission: 'tools:register' },
@@ -448,9 +455,16 @@ export class PluginRuntimeToolService extends Service implements IPluginRuntimeT
       'tools:register',
     );
     if (!allowed) {
+      const isDeclared = (pluginInfo.manifest?.ui?.permissions?.scopes ?? []).includes(
+        'tools:register',
+      );
+      const diagKind = isDeclared ? 'permission-unapproved' : 'permission-undeclared';
+      const diagMsg = isDeclared
+        ? 'tools.execute: Scope "tools:register" is declared in kimi.plugin.json but not yet approved by the user in plugin settings'
+        : 'tools.execute: Scope "tools:register" is missing from kimi.plugin.json permissions.scopes';
       const msg = `Plugin "${entry.pluginId}" does not have active "tools:register" permission.`;
-      void this.governance
-        .appendDiagnostic(entry.pluginId, { kind: 'permission-denied', message: msg })
+      await this.governance
+        .appendDiagnostic(entry.pluginId, { kind: diagKind, message: diagMsg })
         .catch(() => undefined);
       return {
         output: msg,
@@ -475,7 +489,7 @@ export class PluginRuntimeToolService extends Service implements IPluginRuntimeT
     } catch (error) {
       if (signal.aborted) throw error;
       const errMsg = error instanceof Error ? error.message : String(error);
-      void this.governance
+      await this.governance
         .appendDiagnostic(entry.pluginId, {
           kind: timeoutController.signal.aborted ? 'timeout' : 'runtime-error',
           message: `Tool "${entry.exposedName}" execution failed: ${errMsg}`,

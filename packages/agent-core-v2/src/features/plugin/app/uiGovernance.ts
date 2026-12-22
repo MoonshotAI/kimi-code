@@ -26,6 +26,7 @@ import {
   computePendingUiPermissions,
   hasPendingUiPermissions,
   mergeUiPermissions,
+  normalizeLegacyUiPermissions,
   normalizeUiPermissions,
   type PluginPermissionScope,
   type PluginSandboxPermission,
@@ -54,6 +55,8 @@ export type PluginWorkspaceScopeMode = 'all' | 'workspace';
 export type PluginDiagnosticLogKind =
   | 'runtime-error'
   | 'permission-denied'
+  | 'permission-unapproved'
+  | 'permission-undeclared'
   | 'network-blocked'
   | 'crash'
   | 'timeout';
@@ -556,6 +559,14 @@ export class PluginKvStore {
     });
   }
 
+  async flush(): Promise<void> {
+    while (this.queues.size > 0) {
+      const pending = [...this.queues.values()];
+      this.queues.clear();
+      await Promise.allSettled(pending);
+    }
+  }
+
   private enqueue<T>(key: string, work: () => Promise<T>): Promise<T> {
     const prev = this.queues.get(key) ?? Promise.resolve();
     const result = prev.then(work);
@@ -580,9 +591,22 @@ function assertValidKvKey(key: string): void {
 export class PluginDataFsStore {
   private readonly dataRoot: string;
   private readonly queues = new Map<string, Promise<void>>();
+  private closed = false;
 
   constructor(kimiHomeDir: string) {
     this.dataRoot = path.join(kimiHomeDir, PLUGIN_DATA_ROOT_REL);
+  }
+
+  close(): void {
+    this.closed = true;
+  }
+
+  async flush(): Promise<void> {
+    while (this.queues.size > 0) {
+      const pending = [...this.queues.values()];
+      this.queues.clear();
+      await Promise.allSettled(pending);
+    }
   }
 
   readText(pluginId: string, relPath: string, workspaceId?: string): Promise<string> {
@@ -731,8 +755,10 @@ export class PluginDataFsStore {
   }
 
   appendDiagnostic(pluginId: string, entry: PluginDiagnosticLogEntry): Promise<void> {
+    if (this.closed) return Promise.resolve();
     const safeId = assertValidPluginStorageId(pluginId);
     return this.enqueue(safeId, async () => {
+      if (this.closed) return;
       await mkdir(this.dataRoot, { recursive: true, mode: 0o700 });
       const realDataRoot = await realpath(this.dataRoot);
       const pluginRoot = path.join(realDataRoot, safeId);
@@ -1513,18 +1539,47 @@ export class PluginUiGovernanceManager {
         { cause: error },
       );
     }
-    if (typeof parsed !== 'object' || parsed === null || typeof parsed.plugins !== 'object') {
+    if (
+      typeof parsed !== 'object' ||
+      parsed === null ||
+      typeof parsed.plugins !== 'object' ||
+      parsed.plugins === null ||
+      Array.isArray(parsed.plugins)
+    ) {
       const empty: PersistedUiGovernanceFile = { version: 1, plugins: {} };
       this.cachedGovernance = empty;
       return empty;
     }
-    this.cachedGovernance = parsed;
-    return parsed;
+    const normalizedPlugins: Record<string, PersistedPluginUiGovernanceRecord> = {};
+    for (const [rawKey, rawEntry] of Object.entries(
+      parsed.plugins as Record<string, unknown>,
+    )) {
+      const safeKey = normalizePluginId(rawKey.trim());
+      if (!safeKey || !PLUGIN_NAME_REGEX.test(safeKey)) continue;
+      const normalizedRecord = normalizePersistedGovernanceRecord(rawEntry);
+      if (normalizedRecord !== undefined) {
+        normalizedPlugins[safeKey] = normalizedRecord;
+      }
+    }
+    const normalizedFile: PersistedUiGovernanceFile = {
+      version: 1,
+      plugins: normalizedPlugins,
+    };
+    this.cachedGovernance = normalizedFile;
+    return normalizedFile;
   }
 
   private async writeGovernanceFile(data: PersistedUiGovernanceFile): Promise<void> {
     await writePrivatePluginFile(this.governancePath, `${JSON.stringify(data, null, 2)}\n`);
     this.cachedGovernance = data;
+  }
+
+  async flush(): Promise<void> {
+    await Promise.allSettled([this.queue, this.kv.flush(), this.fs.flush()]);
+  }
+
+  close(): void {
+    this.fs.close();
   }
 
   private enqueue<T>(work: () => Promise<T>): Promise<T> {
@@ -1535,6 +1590,59 @@ export class PluginUiGovernanceManager {
     );
     return next;
   }
+}
+
+function normalizePersistedGovernanceRecord(
+  raw: unknown,
+): PersistedPluginUiGovernanceRecord | undefined {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    return undefined;
+  }
+  const obj = raw as Record<string, unknown>;
+  const rawPerms = obj['grantedPermissions'] ?? obj['permissions'];
+  const grantedPermissions = normalizeLegacyUiPermissions(rawPerms);
+  const localProcessTrusted = obj['localProcessTrusted'] === true;
+  const disabledCapabilities = Array.isArray(obj['disabledCapabilities'])
+    ? [
+        ...new Set(
+          obj['disabledCapabilities']
+            .filter((item): item is string => typeof item === 'string')
+            .map((item) => item.trim())
+            .filter(Boolean),
+        ),
+      ].toSorted()
+    : [];
+  const scopeMode: PluginWorkspaceScopeMode =
+    obj['scopeMode'] === 'workspace' ? 'workspace' : 'all';
+  const enabledWorkspaceIds = Array.isArray(obj['enabledWorkspaceIds'])
+    ? [
+        ...new Set(
+          obj['enabledWorkspaceIds']
+            .filter((item): item is string => typeof item === 'string')
+            .map((item) => item.trim())
+            .filter((item) => SAFE_WORKSPACE_ID_RE.test(item)),
+        ),
+      ]
+    : [];
+  const rawSettings = obj['settings'];
+  const settings: Readonly<Record<string, unknown>> =
+    typeof rawSettings === 'object' && rawSettings !== null && !Array.isArray(rawSettings)
+      ? { ...(rawSettings as Record<string, unknown>) }
+      : {};
+  const updatedAt =
+    typeof obj['updatedAt'] === 'string' && obj['updatedAt'].trim().length > 0
+      ? obj['updatedAt'].trim()
+      : new Date(0).toISOString();
+
+  return {
+    grantedPermissions,
+    localProcessTrusted,
+    disabledCapabilities,
+    scopeMode,
+    enabledWorkspaceIds,
+    settings,
+    updatedAt,
+  };
 }
 
 function validateNonSecretSettingValue(
@@ -1656,6 +1764,7 @@ export interface IPluginUiGovernanceService {
   appendDiagnostic(pluginId: string, entry: PluginDiagnosticLogEntry): Promise<void>;
   readDiagnostics(pluginId: string, tailLines?: number): Promise<PluginDiagnosticsReadResult>;
   removePlugin(pluginId: string, options?: RemovePluginGovernanceOptions): Promise<void>;
+  flush(): Promise<void>;
 }
 
 export const IPluginUiGovernanceService: ServiceIdentifier<IPluginUiGovernanceService> =
@@ -1681,6 +1790,15 @@ export class PluginUiGovernanceService extends Service implements IPluginUiGover
   constructor(@IBootstrapService bootstrap: IBootstrapService) {
     super();
     this.manager = new PluginUiGovernanceManager(bootstrap.homeDir);
+    this._register({
+      dispose: () => {
+        this.manager.close();
+      },
+    });
+  }
+
+  flush(): Promise<void> {
+    return this.manager.flush();
   }
 
   warmCache(): Promise<void> {

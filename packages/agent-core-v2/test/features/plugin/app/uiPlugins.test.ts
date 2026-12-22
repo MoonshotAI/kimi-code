@@ -1,8 +1,10 @@
+import { execFile, execFileSync, spawn } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { promisify } from 'node:util';
 
-import { deferred } from '@moonshot-ai/testkit/fixtures';
+import { deferred, startHttpFixture } from '@moonshot-ai/testkit/fixtures';
 import { agent as subagentCall, call, reply, say } from '@moonshot-ai/testkit/model';
 import { verifyModelOnce } from '@moonshot-ai/testkit/vitest';
 import { afterEach, beforeEach, describe, expect, it, test as base, vi } from 'vitest';
@@ -89,7 +91,7 @@ describe('extension v1 minimalist flat manifest contract, CSP hardening, fail-cl
   });
 
   afterEach(async () => {
-    await rm(tempRoot, { recursive: true, force: true });
+    await rm(tempRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   });
 
   it('enforces the exact Batch 1 permission scope set, flat top-level manifest fields, static agents/*.md discovery, and frame-src none CSP', async () => {
@@ -481,6 +483,11 @@ describe('extension v1 minimalist flat manifest contract, CSP hardening, fail-cl
     expect(CREATE_KIMI_PLUGIN_SKILL.content).toContain('card.setSummary(');
     expect(CREATE_KIMI_PLUGIN_SKILL.content).toContain('ctx.ui.pickFile');
     expect(CREATE_KIMI_PLUGIN_SKILL.content).toContain('diagnostics.log');
+    expect(CREATE_KIMI_PLUGIN_SKILL.content).toContain('[permission-unapproved]');
+    expect(CREATE_KIMI_PLUGIN_SKILL.content).toContain('[permission-undeclared]');
+    expect(CREATE_KIMI_PLUGIN_SKILL.content).toContain('[network-blocked]');
+    expect(CREATE_KIMI_PLUGIN_SKILL.content).toContain('[runtime-error]');
+    expect(CREATE_KIMI_PLUGIN_SKILL.content).toContain('Do NOT Search Host Source Code');
     expect(CREATE_KIMI_PLUGIN_SKILL.content).not.toContain('connectKimiHost');
     expect(CREATE_KIMI_PLUGIN_SKILL.content).not.toContain('completeFast');
     expect(CREATE_KIMI_PLUGIN_SKILL.content).not.toContain('workspaceStorage');
@@ -571,6 +578,188 @@ describe('extension v1 minimalist flat manifest contract, CSP hardening, fail-cl
         message: expect.stringContaining('"apiVersion" must be a positive integer'),
       }),
     );
+  });
+
+  it('normalizes legacy ui-governance.json records (openExternal: true, kimi: [...]) without throwing and flags newly added scopes as pending', async () => {
+    const homeLegacy = path.join(tempRoot, 'home-legacy-gov');
+    await mkdir(path.join(homeLegacy, 'plugins'), { recursive: true });
+    await writeFile(
+      path.join(homeLegacy, 'plugins', 'ui-governance.json'),
+      JSON.stringify(
+        {
+          version: 1,
+          plugins: {
+            'legacy-board': {
+              grantedPermissions: {
+                openExternal: true,
+                clipboard: true,
+                kimi: ['session:read', 'workspace.read', 'obsolete_legacy_scope'],
+                network: ['https://api.example.com/*'],
+              },
+              settings: { endpoint: 'https://api.example.com' },
+            },
+          },
+        },
+        null,
+        2,
+      ),
+      'utf8',
+    );
+
+    const govMgr = new PluginUiGovernanceManager(homeLegacy);
+    const snap = await govMgr.getSnapshot('legacy-board', {
+      permissions: {
+        network: ['https://api.example.com'],
+        sandbox: ['openExternal', 'clipboardWrite', 'downloads'],
+        scopes: ['session:read', 'workspace:read', 'tools:register'],
+      },
+    });
+
+    expect(snap.grantedPermissions).toEqual({
+      network: ['https://api.example.com'],
+      sandbox: ['clipboardRead', 'clipboardWrite', 'openExternal'],
+      scopes: ['session:read', 'workspace:read'],
+    });
+    expect(snap.effectivePermissions).toEqual({
+      network: ['https://api.example.com'],
+      sandbox: ['openExternal', 'clipboardWrite'],
+      scopes: ['session:read', 'workspace:read'],
+    });
+    expect(snap.pendingPermissions).toEqual({
+      sandbox: ['downloads'],
+      scopes: ['tools:register'],
+    });
+    expect(snap.hasPendingPermissions).toBe(true);
+  });
+
+  it('detects Monorepo git.subpath updates accurately without false positives and preserves git source + locallyModified on in-place reload', async () => {
+    const execGit = promisify(execFile);
+    const repoDir = path.join(tempRoot, 'monorepo-origin');
+    const homeGit = path.join(tempRoot, 'home-git-monorepo');
+    await mkdir(repoDir, { recursive: true });
+    const gitEnv = {
+      ...process.env,
+      GIT_AUTHOR_NAME: 'Test',
+      GIT_AUTHOR_EMAIL: 'test@example.com',
+      GIT_COMMITTER_NAME: 'Test',
+      GIT_COMMITTER_EMAIL: 'test@example.com',
+    };
+    await execGit('git', ['init', '-b', 'main'], { cwd: repoDir, env: gitEnv });
+
+    await writeUiPluginDir(path.join(repoDir, 'plugins'), {
+      name: 'alpha-ext',
+      version: '0.1.0',
+      main: './dist/index.js',
+      pages: [{ id: 'home', title: 'Alpha v1' }],
+    });
+    await writeUiPluginDir(path.join(repoDir, 'plugins'), {
+      name: 'beta-ext',
+      version: '0.1.0',
+      main: './dist/index.js',
+      pages: [{ id: 'home', title: 'Beta v1' }],
+    });
+    await execGit('git', ['add', '.'], { cwd: repoDir, env: gitEnv });
+    await execGit('git', ['commit', '-m', 'init monorepo'], { cwd: repoDir, env: gitEnv });
+
+    const bareRoot = path.join(tempRoot, 'git-root');
+    await mkdir(bareRoot, { recursive: true });
+    const bareDir = path.join(bareRoot, 'monorepo.git');
+    await execGit('git', ['clone', '--bare', repoDir, bareDir], { env: gitEnv });
+    await execGit('git', ['remote', 'add', 'origin', bareDir], { cwd: repoDir, env: gitEnv });
+
+    const gitExecPath = execFileSync('git', ['--exec-path'], { encoding: 'utf8' }).trim();
+    const backendBin = path.join(gitExecPath, 'git-http-backend');
+    const gitServer = await startHttpFixture((req, res) => {
+      const parsed = new URL(req.url ?? '/', 'http://127.0.0.1');
+      const child = spawn(backendBin, [], {
+        env: {
+          ...process.env,
+          GIT_PROJECT_ROOT: bareRoot,
+          GIT_HTTP_EXPORT_ALL: '1',
+          PATH_INFO: decodeURIComponent(parsed.pathname),
+          QUERY_STRING: parsed.search.slice(1),
+          REQUEST_METHOD: req.method ?? 'GET',
+          CONTENT_TYPE: req.headers['content-type'] ?? '',
+          CONTENT_LENGTH: req.headers['content-length'] ?? '',
+          REMOTE_ADDR: '127.0.0.1',
+        },
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
+      req.pipe(child.stdin);
+      const chunks: Buffer[] = [];
+      child.stdout.on('data', (chunk: Buffer) => chunks.push(chunk));
+      child.on('close', () => {
+        const output = Buffer.concat(chunks);
+        const crlf = output.indexOf('\r\n\r\n');
+        const lf = output.indexOf('\n\n');
+        const useCrlf = crlf !== -1 && (lf === -1 || crlf < lf);
+        const sep = useCrlf ? crlf : lf;
+        const sepLen = useCrlf ? 4 : 2;
+        const headers: Record<string, string> = {};
+        let statusCode = 200;
+        for (const line of output.subarray(0, sep).toString('utf8').split(/\r?\n/)) {
+          const colon = line.indexOf(':');
+          if (colon === -1) continue;
+          const key = line.slice(0, colon).trim();
+          const value = line.slice(colon + 1).trim();
+          if (key.toLowerCase() === 'status') statusCode = Number.parseInt(value, 10) || 200;
+          else headers[key] = value;
+        }
+        res.writeHead(statusCode, headers);
+        res.end(output.subarray(sep + sepLen));
+      });
+    });
+    const repoHttpUrl = `${gitServer.origin}/monorepo.git`;
+
+    try {
+      const mgr = new PluginManager({ kimiHomeDir: homeGit });
+      await mgr.load();
+      await mgr.install(`${repoHttpUrl}#main:plugins/alpha-ext`);
+      await mgr.install(`${repoHttpUrl}#main:plugins/beta-ext`);
+
+      const alphaInitial = mgr.info('alpha-ext')!;
+      expect(alphaInitial.source).toBe('git');
+      expect(alphaInitial.locallyModified).toBeUndefined();
+
+      const managedAlphaEntry = path.join(alphaInitial.root, 'dist', 'index.js');
+      await writeFile(
+        managedAlphaEntry,
+        'export async function activate() { return "local-edit"; }\n',
+        'utf8',
+      );
+      const reloaded = await mgr.reloadInstalled('alpha-ext');
+      expect(reloaded.record.source).toBe('git');
+      expect(reloaded.record.git?.subpath).toBe('plugins/alpha-ext');
+      expect(reloaded.record.locallyModified).toBe(true);
+      expect(reloaded.record.updatedAt).not.toBe(alphaInitial.updatedAt);
+
+      await writeFile(
+        path.join(repoDir, 'plugins', 'beta-ext', 'dist', 'index.js'),
+        'export async function activate() { return "beta-v2"; }\n',
+        'utf8',
+      );
+      await execGit('git', ['add', '.'], { cwd: repoDir, env: gitEnv });
+      await execGit('git', ['commit', '-m', 'update beta only'], { cwd: repoDir, env: gitEnv });
+      await execGit('git', ['push', 'origin', 'main'], { cwd: repoDir, env: gitEnv });
+
+      const updatesAfterBetaCommit = await mgr.checkUpdates();
+      expect(updatesAfterBetaCommit.find((u) => u.id === 'alpha-ext')?.updateAvailable).toBe(false);
+      expect(updatesAfterBetaCommit.find((u) => u.id === 'beta-ext')?.updateAvailable).toBe(true);
+
+      await writeFile(
+        path.join(repoDir, 'plugins', 'alpha-ext', 'dist', 'index.js'),
+        'export async function activate() { return "alpha-remote-v2"; }\n',
+        'utf8',
+      );
+      await execGit('git', ['add', '.'], { cwd: repoDir, env: gitEnv });
+      await execGit('git', ['commit', '-m', 'update alpha too'], { cwd: repoDir, env: gitEnv });
+      await execGit('git', ['push', 'origin', 'main'], { cwd: repoDir, env: gitEnv });
+
+      const updatesAfterAlphaCommit = await mgr.checkUpdates();
+      expect(updatesAfterAlphaCommit.find((u) => u.id === 'alpha-ext')?.updateAvailable).toBe(true);
+    } finally {
+      await gitServer.close();
+    }
   });
 });
 
@@ -731,8 +920,9 @@ describe('runtime plugin tools disambiguation and serial JS hooks in engine sess
 
         verifyModelOnce(model);
       } finally {
+        await agent.get(IPluginUiGovernanceService).flush();
         await agent.dispose();
-        await rm(pluginSrc, { recursive: true, force: true });
+        await rm(pluginSrc, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
       }
     },
   );
@@ -917,8 +1107,9 @@ describe('runtime plugin tools disambiguation and serial JS hooks in engine sess
           unsubInteraction();
         }
       } finally {
+        await agent.get(IPluginUiGovernanceService).flush();
         await agent.dispose();
-        await rm(pluginSrc, { recursive: true, force: true });
+        await rm(pluginSrc, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
       }
     },
   );
@@ -1018,6 +1209,9 @@ describe('runtime plugin tools disambiguation and serial JS hooks in engine sess
               call('plugin_read_diagnostics', { pluginId: 'team-tracker', tailLines: 20 }, { invalid: true }),
             );
           },
+          reply(
+            call('plugin_install_or_reload', { pluginId: 'team-tracker' }, { invalid: true }),
+          ),
           (req) => {
             const serialized = req.view.messages.map((m) => m.text).join('\n');
             validateGoodOutput = serialized;
@@ -1069,8 +1263,9 @@ describe('runtime plugin tools disambiguation and serial JS hooks in engine sess
 
         verifyModelOnce(model);
       } finally {
+        await agent.get(IPluginUiGovernanceService).flush();
         await agent.dispose();
-        await rm(tempRoot, { recursive: true, force: true });
+        await rm(tempRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
       }
     },
   );

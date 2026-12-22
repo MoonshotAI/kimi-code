@@ -25,6 +25,7 @@ import {
 import type { SessionUrlMode } from '@moonshot-ai/app-core/lib';
 import { buildPromptContent, buildPromptMetadata, promptFromSentContent } from '../lib/browserReferenceSubmission';
 import {
+  hasUnresolvedPluginReferences,
   resolvePromptPluginReferences,
   resolveSelectedPluginAgentProfile,
 } from '../plugins/pluginReferences';
@@ -415,7 +416,8 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
       skipStatusRefresh: true,
     });
     permissionsStore().materializeDraft(sid, draftPermission);
-    const { swarmMode, towerMode, towerBase, pluginDevMode } = modeStore().draftModes;
+    const { swarmMode, towerMode, towerBase } = modeStore().draftModes;
+    const pluginDevMode = modeStore().draftModes.pluginDevMode === true;
     if (modeStore().draftModes.planMode) {
       modeStore().planArmedBySession = { ...modeStore().planArmedBySession, [sid]: true };
       modeStore().savePlanModeToStorage();
@@ -458,7 +460,7 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
     modeStore().draftModes.swarmMode = false;
     modeStore().draftModes.towerMode = false;
     modeStore().draftModes.towerBase = undefined;
-    modeStore().draftModes.pluginDevMode = false;
+    delete modeStore().draftModes.pluginDevMode;
     modeStore().draftModes.goalMode = false;
     return sid;
   }
@@ -676,7 +678,9 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
     try {
       const api = getClientApi();
       if (hasUnresolvedSessionReferences(text)) await resolveSessionReferences(text);
-      const pluginReferences = await resolvePromptPluginReferences(text);
+      const pluginReferences = hasUnresolvedPluginReferences(text)
+        ? await resolvePromptPluginReferences(text)
+        : undefined;
       const content = buildPromptContent(prompt, pluginReferences);
       if (content.length === 0) return 'rejected';
 

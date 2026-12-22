@@ -85,6 +85,7 @@ const ROUTES = {
   installPlugin: 'local',
   setPluginEnabled: 'local',
   removePlugin: 'local',
+  reloadPlugin: 'local',
   getPluginGovernance: 'local',
   updatePluginGovernance: 'local',
   updatePluginSettings: 'local',

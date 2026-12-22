@@ -285,3 +285,43 @@ export function hasDeclaredPluginUiPermissions(
     (perms.kimi !== undefined && perms.kimi.length > 0)
   );
 }
+
+function parseSemverTuple(raw: string | undefined): {
+  readonly nums: readonly number[];
+  readonly prerelease: string;
+} | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim().replace(/^[vV]/, '');
+  if (!trimmed) return null;
+  const [coreAndPre] = trimmed.split('+');
+  if (!coreAndPre) return null;
+  const dashIdx = coreAndPre.indexOf('-');
+  const core = dashIdx === -1 ? coreAndPre : coreAndPre.slice(0, dashIdx);
+  const prerelease = dashIdx === -1 ? '' : coreAndPre.slice(dashIdx + 1);
+  const parts = core.split('.');
+  if (parts.length === 0) return null;
+  const nums: number[] = [];
+  for (const part of parts) {
+    if (!/^\d+$/.test(part)) return null;
+    nums.push(Number(part));
+  }
+  return { nums, prerelease };
+}
+
+export function isPluginVersionAhead(
+  localVersion: string | undefined,
+  remoteVersion: string | undefined,
+): boolean {
+  const local = parseSemverTuple(localVersion);
+  const remote = parseSemverTuple(remoteVersion);
+  if (!local || !remote) return false;
+  const len = Math.max(local.nums.length, remote.nums.length);
+  for (let i = 0; i < len; i += 1) {
+    const l = local.nums[i] ?? 0;
+    const r = remote.nums[i] ?? 0;
+    if (l > r) return true;
+    if (l < r) return false;
+  }
+  if (local.prerelease === '' && remote.prerelease !== '') return true;
+  return false;
+}

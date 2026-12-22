@@ -47,6 +47,12 @@ export interface SetPluginMcpServerEnabledInput {
   readonly enabled: boolean;
 }
 
+export interface ReloadInstalledPluginInput {
+  readonly id: string;
+  readonly grantPermissions?: boolean;
+  readonly trustLocalProcess?: boolean;
+}
+
 export interface RemovePluginInput {
   readonly id: string;
   readonly deleteData?: boolean;
@@ -74,6 +80,7 @@ export interface IPluginService {
 
   listPlugins(): Promise<readonly PluginSummary[]>;
   installPlugin(input: InstallPluginInput): Promise<PluginSummary>;
+  reloadPlugin?(input: ReloadInstalledPluginInput): Promise<PluginSummary>;
   setPluginEnabled(input: SetPluginEnabledInput): Promise<void>;
   setPluginMcpServerEnabled(input: SetPluginMcpServerEnabledInput): Promise<void>;
   removePlugin(input: RemovePluginInput): Promise<void>;

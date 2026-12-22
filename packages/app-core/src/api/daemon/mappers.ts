@@ -884,6 +884,8 @@ export function toAppPluginSummary(wire: WirePluginSummary): AppPluginSummary {
     originalSource: wire.original_source,
     origin: wire.origin,
     installedAt: wire.installed_at,
+    ...(wire.updated_at !== undefined ? { updatedAt: wire.updated_at } : {}),
+    ...(wire.locally_modified === true ? { locallyModified: true } : {}),
     catalogId: wire.catalog_id,
     ...(wire.static_agents !== undefined
       ? {

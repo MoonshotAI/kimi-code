@@ -1419,6 +1419,7 @@ onMounted(() => {
   };
   media?.addEventListener('change', onThemeChange);
   const stopHost = startUiPluginHost({
+    enabled: () => client.experimentalFlags.value['ui_plugins'] === true,
     theme: () => resolvedPluginTheme.value,
     locale: () => locale.value,
     delegates: {

@@ -613,6 +613,7 @@ GET /api/v1/plugin-assets/{asset_token}/{plugin_id}/{*} response 304: any
 GET /api/v1/plugin-assets/{asset_token}/{plugin_id}/{*} response 403: string
 GET /api/v1/plugin-assets/{asset_token}/{plugin_id}/{*} response 404: string
 GET /api/v1/plugin-assets/{asset_token}/{plugin_id}/{*}: operation
+GET /api/v1/plugins param query:installed_only: enum "false"|"true" optional
 GET /api/v1/plugins response 200.code: enum 0
 GET /api/v1/plugins response 200.data.host_version: string optional
 GET /api/v1/plugins response 200.data.plugins: array
@@ -632,6 +633,7 @@ GET /api/v1/plugins response 200.data.plugins[].host_version: string optional
 GET /api/v1/plugins response 200.data.plugins[].icon: string optional
 GET /api/v1/plugins response 200.data.plugins[].id: string
 GET /api/v1/plugins response 200.data.plugins[].installed_at: string
+GET /api/v1/plugins response 200.data.plugins[].locally_modified: boolean optional
 GET /api/v1/plugins response 200.data.plugins[].long_description: string optional
 GET /api/v1/plugins response 200.data.plugins[].managed: boolean optional
 GET /api/v1/plugins response 200.data.plugins[].mcp_server_count: number
@@ -648,6 +650,7 @@ GET /api/v1/plugins response 200.data.plugins[].static_agents[]: object closed
 GET /api/v1/plugins response 200.data.plugins[].trust_level: enum "local-process"|"sandbox" optional
 GET /api/v1/plugins response 200.data.plugins[].ui: shape a7bc67b5 optional
 GET /api/v1/plugins response 200.data.plugins[].ui_governance: shape 40ea89bf optional
+GET /api/v1/plugins response 200.data.plugins[].updated_at: string optional
 GET /api/v1/plugins response 200.data.plugins[].version: string optional
 GET /api/v1/plugins response 200.data.plugins[]: object closed
 GET /api/v1/plugins response 200.data.ui_plugins_enabled: boolean optional
@@ -763,6 +766,7 @@ GET /api/v1/plugins/{tail} response 200<code=0>.data.host_version: string option
 GET /api/v1/plugins/{tail} response 200<code=0>.data.icon: string optional
 GET /api/v1/plugins/{tail} response 200<code=0>.data.id: string
 GET /api/v1/plugins/{tail} response 200<code=0>.data.installed_at: string
+GET /api/v1/plugins/{tail} response 200<code=0>.data.locally_modified: boolean optional
 GET /api/v1/plugins/{tail} response 200<code=0>.data.long_description: string optional
 GET /api/v1/plugins/{tail} response 200<code=0>.data.managed: boolean optional
 GET /api/v1/plugins/{tail} response 200<code=0>.data.manifest_kind: enum "kimi-plugin-dir"|"kimi-plugin-root" optional
@@ -2675,6 +2679,7 @@ POST /api/v1/plugins response 200<code=0>.data.host_version: string optional
 POST /api/v1/plugins response 200<code=0>.data.icon: string optional
 POST /api/v1/plugins response 200<code=0>.data.id: string
 POST /api/v1/plugins response 200<code=0>.data.installed_at: string
+POST /api/v1/plugins response 200<code=0>.data.locally_modified: boolean optional
 POST /api/v1/plugins response 200<code=0>.data.long_description: string optional
 POST /api/v1/plugins response 200<code=0>.data.managed: boolean optional
 POST /api/v1/plugins response 200<code=0>.data.mcp_server_count: number
@@ -2691,6 +2696,7 @@ POST /api/v1/plugins response 200<code=0>.data.static_agents[]: object closed
 POST /api/v1/plugins response 200<code=0>.data.trust_level: enum "local-process"|"sandbox" optional
 POST /api/v1/plugins response 200<code=0>.data.ui: shape a7bc67b5 optional
 POST /api/v1/plugins response 200<code=0>.data.ui_governance: shape 40ea89bf optional
+POST /api/v1/plugins response 200<code=0>.data.updated_at: string optional
 POST /api/v1/plugins response 200<code=0>.data.version: string optional
 POST /api/v1/plugins response 200<code=0>.data: object closed
 POST /api/v1/plugins response 200<code=0>.details: any optional
@@ -2768,7 +2774,7 @@ POST /api/v1/plugins/preview response 200<code=40934>.request_id: string
 POST /api/v1/plugins/preview response 200<code=40934>: object closed
 POST /api/v1/plugins/preview: operation
 POST /api/v1/plugins/{plugin_id}/diagnostics param path:plugin_id: string minLength=1
-POST /api/v1/plugins/{plugin_id}/diagnostics request.kind: enum "crash"|"network-blocked"|"permission-denied"|"runtime-error"|"timeout"
+POST /api/v1/plugins/{plugin_id}/diagnostics request.kind: enum "crash"|"network-blocked"|"permission-denied"|"permission-unapproved"|"permission-undeclared"|"runtime-error"|"timeout"
 POST /api/v1/plugins/{plugin_id}/diagnostics request.message: string minLength=1 maxLength=8192
 POST /api/v1/plugins/{plugin_id}/diagnostics request.timestamp: string optional
 POST /api/v1/plugins/{plugin_id}/diagnostics request: object closed

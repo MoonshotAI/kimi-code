@@ -3730,6 +3730,9 @@
           "installed_at": {
             "type": "string"
           },
+          "locally_modified": {
+            "type": "boolean"
+          },
           "long_description": {
             "type": "string"
           },
@@ -3787,6 +3790,9 @@
           },
           "ui_governance": {
             "$ref": "#/components/schemas/GetPluginsResponseOkUiGovernance"
+          },
+          "updated_at": {
+            "type": "string"
           },
           "version": {
             "type": "string"
@@ -14117,6 +14123,20 @@
       "get": {
         "description": "List installed plugins",
         "operationId": "listPlugins",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "installed_only",
+            "required": false,
+            "schema": {
+              "enum": [
+                "true",
+                "false"
+              ],
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -14702,6 +14722,8 @@
                     "enum": [
                       "runtime-error",
                       "permission-denied",
+                      "permission-unapproved",
+                      "permission-undeclared",
                       "network-blocked",
                       "crash",
                       "timeout"
@@ -16217,6 +16239,9 @@
                             },
                             "installed_at": {
                               "type": "string"
+                            },
+                            "locally_modified": {
+                              "type": "boolean"
                             },
                             "long_description": {
                               "type": "string"

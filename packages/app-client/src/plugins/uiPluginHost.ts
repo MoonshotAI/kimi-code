@@ -31,6 +31,8 @@ import type {
 import {
   composerSessionScope,
   encodePluginItemUrl,
+  hasDeclaredPluginUiPermissions,
+  isPluginVersionAhead,
   isUrlAllowedByPluginNetwork,
   normalizePluginOriginPattern,
   parsePluginDeepLink,
@@ -49,6 +51,7 @@ import {
 import { useWorkspaceViews } from '../composables/useWorkspaceViews';
 import { agentStatesStore } from '../stores/agentStates';
 import { approvalsStore } from '../stores/approvals';
+import { configStore } from '../stores/config';
 import { connectionStore, getEventConn } from '../stores/connection';
 import { filesStore } from '../stores/files';
 import { goalStore } from '../stores/goal';
@@ -159,6 +162,8 @@ export interface UiPluginPageEntry {
   html?: string;
   hasMount: boolean;
   usesHostFrame: boolean;
+  needsPermissionApproval: boolean;
+  bootNonce: number;
 }
 
 export interface UiPluginPanelEntry {
@@ -177,6 +182,8 @@ export interface UiPluginPanelEntry {
   html?: string;
   hasMount: boolean;
   usesHostFrame: boolean;
+  needsPermissionApproval: boolean;
+  bootNonce: number;
 }
 
 export interface UiPluginSessionCardEntry {
@@ -194,6 +201,8 @@ export interface UiPluginSessionCardEntry {
   iframeSandbox?: string;
   iframeAllow?: string;
   usesHostFrame?: boolean;
+  needsPermissionApproval?: boolean;
+  bootNonce?: number;
   hasMount?: boolean;
   html?: string;
   frameSrc?: string;
@@ -284,8 +293,9 @@ export interface UiPluginRuntimePermissionRequest {
   ui?: AppPluginUiManifest;
   trustLevel?: AppPluginTrustLevel;
   requireLocalProcessConfirm?: boolean;
+  overwriteLocalChanges?: boolean;
   iconUrl?: string;
-  kind?: 'plugin-install' | 'plugin-upgrade';
+  kind?: 'plugin-install' | 'plugin-upgrade' | 'plugin-activate';
   requesterPluginId?: string;
   requesterDisplayName?: string;
   targetVersion?: string;
@@ -316,6 +326,7 @@ export interface UiPluginHostDelegates {
     ui?: AppPluginUiManifest;
     trustLevel?: AppPluginTrustLevel;
     requireLocalProcessConfirm: boolean;
+    overwriteLocalChanges?: boolean;
     extraSummaryItems?: UiPluginRuntimePermissionSummaryItem[];
   }) => Promise<{ approved: boolean; trustLocalProcess?: boolean }>;
 }
@@ -391,6 +402,7 @@ interface PluginSandboxInstance {
   manifest: AppPluginUiManifest;
   declaredPermissions: AppPluginUiPermissions;
   effectivePermissions: AppPluginUiPermissions;
+  needsPermissionApproval: boolean;
   disabledCapabilities: Set<string>;
   src: string;
   sandbox: string;
@@ -660,14 +672,35 @@ export function reportPluginSandboxCrash(pluginId: string, message: string): voi
   recordPluginDiagnostic(pluginId, 'runtime-error', message, undefined, 'crash');
 }
 
+function isScopeDeclaredInManifest(
+  declared: AppPluginUiPermissions | undefined,
+  required: AppPluginPermissionScope,
+): boolean {
+  if (hasScopePermission(declared, required)) return true;
+  if (
+    (required === 'workspace:read' || required === 'workspace:sessions') &&
+    hasScopePermission(declared, 'workspace:all')
+  ) {
+    return true;
+  }
+  return false;
+}
+
 function assertScopePermission(
   instance: PluginSandboxInstance,
   required: AppPluginPermissionScope,
   method?: string,
 ): void {
   if (!hasScopePermission(instance.effectivePermissions, required)) {
+    const declared = isScopeDeclaredInManifest(instance.declaredPermissions, required);
+    const logKind: AppPluginDiagnosticLogKind = declared
+      ? 'permission-unapproved'
+      : 'permission-undeclared';
+    const diagMessage = declared
+      ? `Scope "${required}" is declared in kimi.plugin.json but not yet approved by the user in plugin settings`
+      : `Scope "${required}" is missing from kimi.plugin.json permissions.scopes`;
+    recordPluginDiagnostic(instance.pluginId, 'permission-denied', diagMessage, method, logKind);
     const message = `Plugin "${instance.pluginId}" lacks permission scope "${required}"`;
-    recordPluginDiagnostic(instance.pluginId, 'permission-denied', message, method);
     const err = new Error(message);
     (err as Error & { code?: string }).code = 'PERMISSION_DENIED';
     throw err;
@@ -682,9 +715,19 @@ function assertAnyScopePermission(
   for (const scope of candidates) {
     if (hasScopePermission(instance.effectivePermissions, scope)) return;
   }
-  const label = candidates[0] ?? 'workspace:read';
+  const declaredMatch = candidates.find((scope) =>
+    isScopeDeclaredInManifest(instance.declaredPermissions, scope),
+  );
+  const label = declaredMatch ?? candidates[0] ?? 'workspace:read';
+  const declared = declaredMatch !== undefined;
+  const logKind: AppPluginDiagnosticLogKind = declared
+    ? 'permission-unapproved'
+    : 'permission-undeclared';
+  const diagMessage = declared
+    ? `Scope "${label}" is declared in kimi.plugin.json but not yet approved by the user in plugin settings`
+    : `Scope "${label}" is missing from kimi.plugin.json permissions.scopes`;
+  recordPluginDiagnostic(instance.pluginId, 'permission-denied', diagMessage, method, logKind);
   const message = `Plugin "${instance.pluginId}" lacks permission scope "${label}"`;
-  recordPluginDiagnostic(instance.pluginId, 'permission-denied', message, method);
   const err = new Error(message);
   (err as Error & { code?: string }).code = 'PERMISSION_DENIED';
   throw err;
@@ -696,8 +739,15 @@ function assertSandboxPermission(
   method?: string,
 ): void {
   if (!hasSandboxPermission(instance.effectivePermissions, required)) {
+    const declared = hasSandboxPermission(instance.declaredPermissions, required);
+    const logKind: AppPluginDiagnosticLogKind = declared
+      ? 'permission-unapproved'
+      : 'permission-undeclared';
+    const diagMessage = declared
+      ? `Sandbox permission "${required}" is declared in kimi.plugin.json but not yet approved by the user in plugin settings`
+      : `Sandbox permission "${required}" is missing from kimi.plugin.json permissions.sandbox`;
+    recordPluginDiagnostic(instance.pluginId, 'permission-denied', diagMessage, method, logKind);
     const message = `Plugin "${instance.pluginId}" lacks sandbox permission "${required}"`;
-    recordPluginDiagnostic(instance.pluginId, 'permission-denied', message, method);
     const err = new Error(message);
     (err as Error & { code?: string }).code = 'PERMISSION_DENIED';
     throw err;
@@ -786,8 +836,9 @@ export function resolvePluginViewUrl(input: {
   effectivePermissions: AppPluginUiPermissions;
   rawUrl: string | undefined;
   assetToken: string | undefined;
+  bootNonce?: number;
 }): { resolvedUrl?: string; isLocalAsset: boolean } {
-  const { pluginId, effectivePermissions, rawUrl, assetToken } = input;
+  const { pluginId, effectivePermissions, rawUrl, assetToken, bootNonce } = input;
   if (rawUrl === undefined || rawUrl === '') {
     return { resolvedUrl: undefined, isLocalAsset: false };
   }
@@ -818,11 +869,16 @@ export function resolvePluginViewUrl(input: {
     if (!assetToken) {
       return { resolvedUrl: undefined, isLocalAsset: true };
     }
+    const baseAssetUrl = getClientApi().getPluginAssetUrl(
+      assetToken,
+      `${encodeURIComponent(pluginId)}/${segments.join('/')}`,
+    );
+    const resolvedLocalUrl =
+      bootNonce !== undefined
+        ? `${baseAssetUrl}${baseAssetUrl.includes('?') ? '&' : '?'}v=${bootNonce}`
+        : baseAssetUrl;
     return {
-      resolvedUrl: getClientApi().getPluginAssetUrl(
-        assetToken,
-        `${encodeURIComponent(pluginId)}/${segments.join('/')}`,
-      ),
+      resolvedUrl: resolvedLocalUrl,
       isLocalAsset: true,
     };
   }
@@ -871,13 +927,21 @@ function isPluginEnabledInActiveWorkspace(summary: AppPluginSummary): boolean {
   return gov.enabledWorkspaceIds.includes(activeWsId);
 }
 
+export function doesPluginNeedPermissionApproval(summary: AppPluginSummary): boolean {
+  const trustLevel =
+    summary.trustLevel ?? summary.uiGovernance?.trustLevel ?? summary.ui?.trustLevel ?? 'sandbox';
+  if (trustLevel === 'local-process' && summary.uiGovernance?.localProcessTrusted !== true) {
+    return true;
+  }
+  if (summary.uiGovernance !== undefined) {
+    return summary.uiGovernance.hasPendingPermissions;
+  }
+  return hasDeclaredPluginUiPermissions(summary.ui?.permissions);
+}
+
 function isPluginEligibleForActivation(summary: AppPluginSummary): boolean {
   if (!summary.enabled || summary.state !== 'ok' || summary.ui === undefined) return false;
   if (summary.engineCompatible === false) return false;
-  const trustLevel = summary.trustLevel ?? summary.uiGovernance?.trustLevel ?? summary.ui.trustLevel ?? 'sandbox';
-  if (trustLevel === 'local-process' && summary.uiGovernance?.localProcessTrusted !== true) {
-    return false;
-  }
   if (!isPluginEnabledInActiveWorkspace(summary)) return false;
   return true;
 }
@@ -894,14 +958,19 @@ function hasEagerBackgroundScopes(perms: AppPluginUiPermissions | undefined): bo
 function fingerprintFor(summary: AppPluginSummary): string {
   const eff = effectivePermissionsFor(summary);
   const gov = summary.uiGovernance;
+  const ui = summary.ui;
   return JSON.stringify([
     summary.id,
+    summary.displayName,
     summary.version ?? '',
     summary.installedAt,
+    summary.updatedAt ?? '',
+    summary.locallyModified === true,
     summary.enabled,
     summary.state,
     summary.engineCompatible !== false,
     summary.assetToken ?? '',
+    doesPluginNeedPermissionApproval(summary),
     gov?.localProcessTrusted === true,
     gov?.scopeMode ?? 'all',
     gov?.enabledWorkspaceIds ?? [],
@@ -909,6 +978,22 @@ function fingerprintFor(summary: AppPluginSummary): string {
     eff.network ?? [],
     eff.sandbox ?? [],
     eff.scopes ?? [],
+    (ui?.pages ?? []).map((p) => [p.id, p.title, p.icon ?? '', p.url ?? '']),
+    (ui?.panels ?? []).map((p) => [
+      p.id,
+      p.title,
+      p.icon ?? '',
+      p.url ?? '',
+      p.expandable !== false,
+      p.keepAlive === true,
+    ]),
+    (ui?.sessionCards ?? []).map((c) => [
+      c.id,
+      c.title,
+      c.url ?? '',
+      c.order ?? 0,
+      c.collapsed ?? null,
+    ]),
   ]);
 }
 
@@ -1399,6 +1484,7 @@ export interface RedactedInstalledPluginEntry {
   version: string;
   enabled: boolean;
   sourceKind: string;
+  locallyModified?: boolean;
 }
 
 function sanitizeInstalledPluginEntry(item: AppPluginSummary): RedactedInstalledPluginEntry {
@@ -1408,6 +1494,7 @@ function sanitizeInstalledPluginEntry(item: AppPluginSummary): RedactedInstalled
     version: item.version ?? '',
     enabled: item.enabled,
     sourceKind: item.source,
+    ...(item.locallyModified === true ? { locallyModified: true } : {}),
   };
 }
 
@@ -1515,6 +1602,7 @@ async function promptPluginInstallConfirmation(
     ui?: AppPluginUiManifest;
     trustLevel?: AppPluginTrustLevel;
     requireLocalProcessConfirm: boolean;
+    overwriteLocalChanges?: boolean;
     extraSummaryItems?: UiPluginRuntimePermissionSummaryItem[];
   },
 ): Promise<{ approved: boolean; trustLocalProcess: boolean }> {
@@ -1549,6 +1637,7 @@ async function promptPluginInstallConfirmation(
           ui: input.ui,
           trustLevel: input.trustLevel,
           requireLocalProcessConfirm: input.requireLocalProcessConfirm,
+          overwriteLocalChanges: input.overwriteLocalChanges === true,
           extraSummaryItems: input.extraSummaryItems,
           resolve: (granted, options) => {
             pendingRuntimePermissionRequest.value = null;
@@ -1562,15 +1651,95 @@ async function promptPluginInstallConfirmation(
   );
 }
 
+export async function requestPluginPermissionApproval(pluginId: string): Promise<boolean> {
+  const plugins = usePlugins();
+  let summary = plugins.state.installed.find((p) => p.id === pluginId);
+  if (!summary) return false;
+  if (!summary.uiGovernance) {
+    await plugins.getGovernance(pluginId);
+    summary = plugins.state.installed.find((p) => p.id === pluginId) ?? summary;
+  }
+  const gov = summary.uiGovernance;
+  const trustLevel: AppPluginTrustLevel =
+    summary.trustLevel ?? gov?.trustLevel ?? summary.ui?.trustLevel ?? 'sandbox';
+  const requireLocalProcessConfirm =
+    trustLevel === 'local-process' && gov?.localProcessTrusted !== true;
+  const pendingPerms = gov
+    ? hasDeclaredPluginUiPermissions(gov.pendingPermissions)
+      ? gov.pendingPermissions
+      : gov.declaredPermissions
+    : (summary.ui?.permissions ?? {});
+  const isFirstApproval = !hasDeclaredPluginUiPermissions(gov?.grantedPermissions);
+  const targetDisplayName = summary.displayName || summary.id;
+  const iconUrl = summary.icon;
+
+  const decision = await enqueueRuntimePermissionDialog(
+    () =>
+      new Promise<{ approved: boolean; trustLocalProcess: boolean }>((resolve) => {
+        const prev = pendingRuntimePermissionRequest.value;
+        if (prev) {
+          prev.resolve(false);
+        }
+        pendingRuntimePermissionRequest.value = {
+          id: nextCallbackId(),
+          kind: 'plugin-activate',
+          pluginId: summary!.id,
+          pluginDisplayName: targetDisplayName,
+          iconUrl,
+          permissions: pendingPerms,
+          ui: isFirstApproval ? summary!.ui : undefined,
+          trustLevel,
+          requireLocalProcessConfirm,
+          resolve: (granted, options) => {
+            pendingRuntimePermissionRequest.value = null;
+            resolve({
+              approved: granted,
+              trustLocalProcess: options?.trustLocalProcess === true,
+            });
+          },
+        };
+      }),
+  );
+
+  if (!decision.approved || (requireLocalProcessConfirm && !decision.trustLocalProcess)) {
+    return false;
+  }
+
+  const updated = await plugins.approvePendingPermissions(
+    pluginId,
+    requireLocalProcessConfirm ? { localProcessTrusted: decision.trustLocalProcess } : undefined,
+  );
+  if (!updated) return false;
+
+  delete pluginCrashErrors[pluginId];
+  syncPluginsWithShelf(pluginId, {
+    eagerBootPluginId: pluginId,
+    preserveOpenViews: true,
+  });
+  return true;
+}
+
 function buildViewFrameConfig(
   instance: PluginSandboxInstance,
   rawUrl: string | undefined,
 ) {
+  if (instance.needsPermissionApproval && !instance.directPortAttached) {
+    return {
+      resolvedUrl: undefined,
+      isLocalAsset: false,
+      iframeSandbox: buildPluginIframeSandbox(instance.effectivePermissions, 'host'),
+      iframeAllow: buildPluginIframeAllow(instance.effectivePermissions),
+      usesHostFrame: false,
+      needsPermissionApproval: true,
+      bootNonce: instance.bootNonce,
+    };
+  }
   const resolved = resolvePluginViewUrl({
     pluginId: instance.pluginId,
     effectivePermissions: instance.effectivePermissions,
     rawUrl,
     assetToken: instance.assetToken,
+    bootNonce: instance.bootNonce,
   });
   const sandboxMode =
     resolved.resolvedUrl !== undefined && !resolved.isLocalAsset ? 'remoteUrl' : 'host';
@@ -1580,6 +1749,8 @@ function buildViewFrameConfig(
     iframeSandbox: buildPluginIframeSandbox(instance.effectivePermissions, sandboxMode),
     iframeAllow: buildPluginIframeAllow(instance.effectivePermissions),
     usesHostFrame: resolved.resolvedUrl === undefined,
+    needsPermissionApproval: false,
+    bootNonce: instance.bootNonce,
   };
 }
 
@@ -1668,7 +1839,9 @@ function makeSessionCardEntry(
     iframeSandbox: frameCfg.iframeSandbox,
     iframeAllow: frameCfg.iframeAllow,
     usesHostFrame: frameCfg.usesHostFrame,
-    frameSrc: frameCfg.resolvedUrl ?? prev?.frameSrc,
+    needsPermissionApproval: frameCfg.needsPermissionApproval,
+    bootNonce: frameCfg.bootNonce,
+    frameSrc: frameCfg.needsPermissionApproval ? undefined : (frameCfg.resolvedUrl ?? prev?.frameSrc),
     frameBootKey: prev?.frameBootKey,
     frameHeight: prev?.frameHeight,
     contentHeight: prev?.contentHeight,
@@ -1761,6 +1934,9 @@ export function ensurePluginSandboxBooted(
 ): Promise<boolean> {
   const instance = instances[pluginId];
   if (!instance) return Promise.resolve(false);
+  if (instance.needsPermissionApproval && !instance.directPortAttached) {
+    return Promise.resolve(false);
+  }
   if (instance.activated || instance.directPortAttached) {
     return Promise.resolve(true);
   }
@@ -1796,7 +1972,13 @@ export function ensurePluginSandboxBooted(
 function bootPluginsWithSessionCardsIfVisible(): void {
   if (!sessionInfoPanelOpen.value) return;
   for (const instance of Object.values(instances)) {
-    if (!instance || instance.disabledCapabilities.has('sessionCards')) continue;
+    if (
+      !instance ||
+      instance.needsPermissionApproval ||
+      instance.disabledCapabilities.has('sessionCards')
+    ) {
+      continue;
+    }
     const hasExpandedCard = Array.from(instance.sessionCards.values()).some(
       (card) => card.collapsed !== true,
     );
@@ -1825,7 +2007,13 @@ export function ensurePluginSessionCardFrame(cardKey: string): string | undefine
   const resolved = resolveSessionCardContext(cardKey);
   if (!resolved) return undefined;
   const { pluginId, cardId, instance, card } = resolved;
-  if (instance.disabledCapabilities.has('sessionCards') || !card) return undefined;
+  if (
+    instance.needsPermissionApproval ||
+    instance.disabledCapabilities.has('sessionCards') ||
+    !card
+  ) {
+    return undefined;
+  }
 
   if (card.resolvedUrl !== undefined) {
     if (card.frameSrc !== card.resolvedUrl) {
@@ -1921,7 +2109,7 @@ export function setSessionInfoPanelOpen(open: boolean): void {
 
 export function activateSessionHookAndToolPlugins(): void {
   for (const instance of Object.values(instances)) {
-    if (!instance) continue;
+    if (!instance || instance.needsPermissionApproval) continue;
     if (hasEagerBackgroundScopes(instance.effectivePermissions)) {
       void ensurePluginSandboxBooted(instance.pluginId);
     }
@@ -2987,6 +3175,11 @@ async function handleRpcRequest(
         : computeMandatoryUiPermissions(preview.ui?.permissions);
       const extraSummaryItems = buildPreviewExtraSummaryItems(preview, existing === undefined);
 
+      const hasLocalDivergence =
+        existing !== undefined &&
+        (existing.locallyModified === true ||
+          isPluginVersionAhead(existing.version, targetVersion));
+
       const decision = await promptPluginInstallConfirmation(instance, {
         targetPluginId: targetId || source,
         targetDisplayName,
@@ -2997,6 +3190,7 @@ async function handleRpcRequest(
         ui: existing ? undefined : preview.ui,
         trustLevel,
         requireLocalProcessConfirm,
+        overwriteLocalChanges: hasLocalDivergence,
         extraSummaryItems,
       });
 
@@ -3039,6 +3233,10 @@ async function handleRpcRequest(
       let nextSummary = target;
       if (target.source === 'local-path' && target.originalSource) {
         nextSummary = await api.installPlugin({ source: target.originalSource });
+      } else if (typeof api.reloadPlugin === 'function') {
+        await api.reloadPlugin(targetId).catch(() => {});
+        const refreshed = await loadInstalledPluginsForManage(api);
+        nextSummary = refreshed.find((candidate) => candidate.id === targetId) ?? target;
       }
       upsertShelfInstalledSummary(nextSummary);
       delete pluginCrashErrors[targetId];
@@ -3456,6 +3654,7 @@ function createSandboxInstanceRecord(init: {
   manifest: AppPluginUiManifest;
   declaredPermissions: AppPluginUiPermissions;
   effectivePermissions: AppPluginUiPermissions;
+  needsPermissionApproval: boolean;
   disabledCapabilities: readonly string[];
   src: string;
   activated: boolean;
@@ -3476,6 +3675,7 @@ function createSandboxInstanceRecord(init: {
     manifest: init.manifest,
     declaredPermissions: init.declaredPermissions,
     effectivePermissions: init.effectivePermissions,
+    needsPermissionApproval: init.needsPermissionApproval,
     disabledCapabilities: new Set(init.disabledCapabilities),
     src: init.src,
     sandbox: buildPluginIframeSandbox(init.effectivePermissions, 'host'),
@@ -3518,6 +3718,7 @@ export function registerUiPluginMetadata(
   const handshakeNonce = generateHandshakeNonce();
   const effectivePermissions = effectivePermissionsFor(summary);
   const declaredPermissions = declaredPermissionsFor(summary);
+  const needsPermissionApproval = doesPluginNeedPermissionApproval(summary);
   const assetToken = summary.assetToken;
 
   const instance = createSandboxInstanceRecord({
@@ -3534,6 +3735,7 @@ export function registerUiPluginMetadata(
     manifest: summary.ui,
     declaredPermissions,
     effectivePermissions,
+    needsPermissionApproval,
     disabledCapabilities: summary.uiGovernance?.disabledCapabilities ?? [],
     src: '',
     activated: false,
@@ -3543,6 +3745,10 @@ export function registerUiPluginMetadata(
   installedFingerprints.set(summary.id, fingerprintFor(summary));
   delete pluginCrashErrors[summary.id];
   bumpRegistry();
+
+  if (needsPermissionApproval) {
+    return instance;
+  }
 
   const isCurrentlyTargeted =
     activeHostTarget.value?.pluginId === summary.id ||
@@ -3573,19 +3779,40 @@ export function bootstrapUiPlugin(
   return registerUiPluginMetadata(withToken, { eagerBoot: true });
 }
 
+export function reloadUiPlugin(pluginId: string): boolean {
+  const { state: shelfState } = usePlugins();
+  const summary = shelfState.installed.find((p) => p.id === pluginId);
+  if (!summary || !isPluginEligibleForActivation(summary) || !summary.ui) {
+    return false;
+  }
+  delete pluginCrashErrors[pluginId];
+  registerUiPluginMetadata(summary, {
+    eagerBoot: !doesPluginNeedPermissionApproval(summary),
+    preserveOpenViews: true,
+  });
+  return true;
+}
+
 export async function reloadPluginSandbox(pluginId: string): Promise<boolean> {
-  const { state: shelfState, reloadLocalPlugin } = usePlugins();
-  const existing = shelfState.installed.find((p) => p.id === pluginId);
+  const plugins = usePlugins();
+  const existing = plugins.state.installed.find((p) => p.id === pluginId);
   if (!existing) return false;
   delete pluginCrashErrors[pluginId];
   if (existing.source === 'local-path' && existing.originalSource) {
-    const updated = await reloadLocalPlugin(pluginId);
+    const updated = await plugins.reloadLocalPlugin(pluginId);
     if (!updated) return false;
-    registerUiPluginMetadata(updated, { eagerBoot: true, preserveOpenViews: true });
+    registerUiPluginMetadata(updated, {
+      eagerBoot: !doesPluginNeedPermissionApproval(updated),
+      preserveOpenViews: true,
+    });
     return true;
   }
-  registerUiPluginMetadata(existing, { eagerBoot: true, preserveOpenViews: true });
-  return true;
+  const api = getClientApi();
+  if (typeof api.reloadPlugin === 'function') {
+    await api.reloadPlugin(pluginId).catch(() => {});
+    await plugins.refreshInstalledOnly();
+  }
+  return reloadUiPlugin(pluginId);
 }
 
 export async function syncUiPluginFromDevToolOutput(outputText?: string): Promise<void> {
@@ -3599,7 +3826,7 @@ export async function syncUiPluginFromDevToolOutput(outputText?: string): Promis
     } catch {
     }
   }
-  await usePlugins().refresh();
+  await usePlugins().refreshInstalledOnly();
   if (targetPluginId) {
     delete pluginCrashErrors[targetPluginId];
     syncPluginsWithShelf(targetPluginId, {
@@ -3637,6 +3864,7 @@ export function attachUiPluginPort(
       manifest: input.manifest ?? { main: './dist/index.js', entryPath: 'dist/index.js' },
       declaredPermissions: input.declaredPermissions ?? input.effectivePermissions ?? {},
       effectivePermissions: input.effectivePermissions ?? {},
+      needsPermissionApproval: false,
       disabledCapabilities: [],
       src: '',
       activated: true,
@@ -3644,12 +3872,17 @@ export function attachUiPluginPort(
     instances[input.pluginId] = instance;
   } else {
     instance.directPortAttached = true;
+    instance.needsPermissionApproval = false;
     if (input.effectivePermissions !== undefined) {
       instance.effectivePermissions = input.effectivePermissions;
     }
     if (input.declaredPermissions !== undefined) {
       instance.declaredPermissions = input.declaredPermissions;
     }
+    instance.pages.clear();
+    instance.panels.clear();
+    instance.sessionCards.clear();
+    seedStaticContributions(instance);
   }
   bindPortToInstance(instance, port, true);
   sendEventToInstance(instance, 'permissions.change', {
@@ -3815,9 +4048,10 @@ function syncPluginsWithShelf(
     const nextFp = fingerprintFor(summary);
     const prevFp = installedFingerprints.get(id);
     if (forcePluginId === id || instances[id] === undefined || prevFp !== nextFp) {
+      const hadExistingInstance = instances[id] !== undefined;
       registerUiPluginMetadata(summary, {
         eagerBoot: options?.eagerBootPluginId === id,
-        preserveOpenViews: options?.preserveOpenViews,
+        preserveOpenViews: options?.preserveOpenViews ?? hadExistingInstance,
       });
     } else if (summary.uiGovernance !== undefined && instances[id] !== undefined) {
       instances[id]!.effectivePermissions = summary.uiGovernance.effectivePermissions;
@@ -3994,6 +4228,9 @@ function syncActiveHostFrameMount(targetInstance?: PluginSandboxInstance): void 
   if (!instance || instance.pluginId !== target.pluginId) {
     return;
   }
+  if (instance.needsPermissionApproval && !instance.directPortAttached) {
+    return;
+  }
   const registered =
     target.viewKind === 'panel'
       ? instance.panels.get(target.viewId)
@@ -4089,7 +4326,11 @@ export function openPluginPage(pageKey: string): void {
   if (sep > 0) {
     const pluginId = pageKey.slice(0, sep);
     const pageId = pageKey.slice(sep + 1);
-    const page = instances[pluginId]?.pages.get(pageId);
+    const inst = instances[pluginId];
+    if (inst?.needsPermissionApproval && !inst.directPortAttached) {
+      return;
+    }
+    const page = inst?.pages.get(pageId);
     if (!page || page.usesHostFrame) {
       void ensurePluginSandboxBooted(pluginId);
     }
@@ -4463,7 +4704,17 @@ export function configureUiPluginHostDelegates(next: UiPluginHostDelegates): voi
   delegates = { ...delegates, ...next };
 }
 
+let hostEnabledGetter: (() => boolean) | null = null;
+
+function isUiPluginHostEnabled(): boolean {
+  if (hostEnabledGetter !== null) {
+    return hostEnabledGetter();
+  }
+  return configStore().experimentalFlags['ui_plugins'] === true;
+}
+
 export function startUiPluginHost(options?: {
+  enabled?: () => boolean;
   theme?: () => 'light' | 'dark';
   locale?: () => string;
   hostKind?: 'desktop' | 'web';
@@ -4473,6 +4724,9 @@ export function startUiPluginHost(options?: {
   const detected = detectDefaultHostEnvironment();
   currentHostKind.value = options?.hostKind ?? detected.hostKind;
   currentUriScheme.value = options?.uriScheme ?? detected.uriScheme;
+  if (options?.enabled !== undefined) {
+    hostEnabledGetter = options.enabled;
+  }
 
   if (options?.delegates) {
     configureUiPluginHostDelegates(options.delegates);
@@ -4482,9 +4736,11 @@ export function startUiPluginHost(options?: {
     windowListenerAttached = true;
   }
   if (hostStarted) {
-    ensureWsBridgeAttached();
-    void usePlugins().refresh();
-    syncPluginsWithShelf();
+    if (isUiPluginHostEnabled()) {
+      ensureWsBridgeAttached();
+      void usePlugins().refreshInstalledOnly();
+      syncPluginsWithShelf();
+    }
     return () => {};
   }
   hostStarted = true;
@@ -4579,7 +4835,10 @@ export function startUiPluginHost(options?: {
         return;
       }
       syncPluginsWithShelf(
-        event.kind === 'install' || event.kind === 'governance' ? event.pluginId : undefined,
+        event.kind === 'install' || event.kind === 'reload' || event.kind === 'governance'
+          ? event.pluginId
+          : undefined,
+        { preserveOpenViews: true },
       );
       if (
         event.kind === 'install' ||
@@ -4714,13 +4973,30 @@ export function startUiPluginHost(options?: {
     ),
   );
 
+  stops.push(
+    watch(
+      isUiPluginHostEnabled,
+      (enabled) => {
+        if (!enabled) {
+          for (const existingId of Object.keys(instances)) {
+            if (!instances[existingId]?.directPortAttached) {
+              teardownUiPlugin(existingId);
+            }
+          }
+          return;
+        }
+        ensureWsBridgeAttached();
+        void usePlugins()
+          .refreshInstalledOnly()
+          .then(() => {
+            syncPluginsWithShelf();
+          });
+      },
+      { immediate: true },
+    ),
+  );
+
   stopShelfListeners = stops;
-  ensureWsBridgeAttached();
-  void usePlugins()
-    .refresh(true)
-    .then(() => {
-      syncPluginsWithShelf();
-    });
 
   return () => {
     stopUiPluginHost();
@@ -4731,6 +5007,7 @@ export function stopUiPluginHost(): void {
   for (const stop of stopShelfListeners) stop();
   stopShelfListeners = [];
   hostStarted = false;
+  hostEnabledGetter = null;
   if (typeof window !== 'undefined' && windowListenerAttached) {
     window.removeEventListener('message', handleWindowMessage);
     windowListenerAttached = false;
@@ -4944,7 +5221,9 @@ export function useUiPlugins(): {
   setSessionInfoPanelOpen: typeof setSessionInfoPanelOpen;
   activateSessionHookAndToolPlugins: typeof activateSessionHookAndToolPlugins;
   ensurePluginSandboxBooted: typeof ensurePluginSandboxBooted;
+  reloadUiPlugin: typeof reloadUiPlugin;
   reloadPluginSandbox: typeof reloadPluginSandbox;
+  requestPermissionApproval: typeof requestPluginPermissionApproval;
   touchKeepAlivePluginPanel: typeof touchKeepAlivePluginPanel;
   removeKeepAlivePluginPanel: typeof removeKeepAlivePluginPanel;
   isPluginPanelKeptAlive: typeof isPluginPanelKeptAlive;
@@ -4986,7 +5265,9 @@ export function useUiPlugins(): {
     setSessionInfoPanelOpen,
     activateSessionHookAndToolPlugins,
     ensurePluginSandboxBooted,
+    reloadUiPlugin,
     reloadPluginSandbox,
+    requestPermissionApproval: requestPluginPermissionApproval,
     touchKeepAlivePluginPanel,
     removeKeepAlivePluginPanel,
     isPluginPanelKeptAlive,

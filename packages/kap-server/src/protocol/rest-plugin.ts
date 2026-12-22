@@ -161,6 +161,8 @@ export const pluginSummarySchema = z.object({
   origin: z.enum(['marketplace', 'custom', 'unknown']),
   catalog_id: z.string().optional(),
   installed_at: z.string(),
+  updated_at: z.string().optional(),
+  locally_modified: z.boolean().optional(),
   original_source: z.string().optional(),
   github: pluginGithubMetadataSchema.optional(),
   static_agents: z.array(pluginStaticAgentInfoSchema).optional(),
@@ -255,6 +257,11 @@ export const previewPluginRequestSchema = z.union([
     })
     .strict(),
 ]);
+
+export const listPluginsQuerySchema = z.object({
+  installed_only: z.enum(['true', 'false']).optional(),
+});
+export type ListPluginsQuery = z.infer<typeof listPluginsQuerySchema>;
 
 export const listPluginsResponseSchema = z.object({
   plugins: z.array(pluginSummarySchema),
@@ -477,7 +484,15 @@ export const pluginWorktreeCheckMergedResponseSchema = z.object({
 
 export const pluginDiagnosticReportRequestSchema = z
   .object({
-    kind: z.enum(['runtime-error', 'permission-denied', 'network-blocked', 'crash', 'timeout']),
+    kind: z.enum([
+      'runtime-error',
+      'permission-denied',
+      'permission-unapproved',
+      'permission-undeclared',
+      'network-blocked',
+      'crash',
+      'timeout',
+    ]),
     message: z.string().min(1).max(8192),
     timestamp: z.string().optional(),
   })

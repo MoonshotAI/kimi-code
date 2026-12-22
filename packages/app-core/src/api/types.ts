@@ -1535,6 +1535,8 @@ export interface AppPluginGovernancePatch {
 export type AppPluginDiagnosticLogKind =
   | 'runtime-error'
   | 'permission-denied'
+  | 'permission-unapproved'
+  | 'permission-undeclared'
   | 'network-blocked'
   | 'crash'
   | 'timeout';
@@ -1594,6 +1596,8 @@ export interface AppPluginSummary {
   originalSource?: string;
   origin: AppPluginOrigin;
   installedAt: string;
+  updatedAt?: string;
+  locallyModified?: boolean;
   catalogId?: string;
   staticAgents?: AppPluginStaticAgentInfo[];
   icon?: string;
@@ -1901,13 +1905,14 @@ export interface KimiWebApi {
   installCapability(capabilityId: string, options?: AppCapabilityInstallOptions): Promise<AppCapabilityStatus>;
   requestCapabilityPermissions(capabilityId: string): Promise<AppCapabilityStatus>;
   listPlugins(): Promise<AppPluginSummary[]>;
-  listPluginsState(): Promise<AppPluginListState>;
+  listPluginsState(options?: { installedOnly?: boolean }): Promise<AppPluginListState>;
   getPluginInfo(pluginId: string, locale?: string): Promise<AppPluginCapabilities>;
   previewPlugin(input: AppPluginPreviewInput): Promise<AppPluginCapabilities>;
   listPluginMarketplace(): Promise<AppPluginMarketplaceEntry[]>;
   installPlugin(input: AppPluginInstallInput): Promise<AppPluginSummary>;
   setPluginEnabled(pluginId: string, enabled: boolean): Promise<{ ok: true }>;
   removePlugin(pluginId: string, options?: { deleteData?: boolean }): Promise<{ ok: true }>;
+  reloadPlugin?(pluginId: string): Promise<{ ok: true }>;
   getPluginGovernance(pluginId: string): Promise<AppPluginUiGovernance>;
   updatePluginGovernance(pluginId: string, patch: AppPluginGovernancePatch): Promise<AppPluginUiGovernance>;
   updatePluginSettings(pluginId: string, values: Record<string, unknown>): Promise<AppPluginUiGovernance>;

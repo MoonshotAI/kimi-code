@@ -1,4 +1,4 @@
-import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import type { ContextMessage } from '#/agent/contextMemory/types';
@@ -147,24 +147,30 @@ const PLUGIN_DEV_FULL_REMINDER = [
   'You have 4 dedicated host tools mounted exclusively in Plugin Dev mode:',
   '- `plugin_scaffold`: Generate a clean flat-manifest (`kimi.plugin.json`) + minimalist `.kc-*` (`dist/index.js`) skeleton with zero comments.',
   '- `plugin_validate`: Statically validate `kimi.plugin.json`, entry module paths, least-privilege scopes, and zero hardcoded secrets.',
-  '- `plugin_install_or_reload`: Install or hot-reload the local plugin directory into Kimi Code so the user can test immediately.',
-  '- `plugin_read_diagnostics`: Read recent runtime errors, crashes, and blocked network/permission records from `plugin-data/<pluginId>/diagnostics.log`.',
+  '- `plugin_install_or_reload`: Install a local development directory (`{ pluginDir }`) or hot-reload an installed plugin in place (`{ pluginId }`) while preserving its `git` / `github` / `zip-url` install source and `installedContentHash` (`locallyModified: true`). Hot reload refreshes open views in place immediately without requiring a `version` bump.',
+  '- `plugin_read_diagnostics`: Read recent classified entries (`[permission-unapproved]`, `[permission-undeclared]`, `[network-blocked]`, `[runtime-error]`) from `plugin-data/<pluginId>/diagnostics.log`.',
   '',
   '### Dual Workflows (Select Automatically Based on User Intent)',
   '1. **Create Workflow (building a new extension)**:',
   '   - Clarify target UI slots (`pages`, `panels`, `sessionCards`), needed `ctx` capabilities, and external origins.',
   '   - Run `plugin_scaffold` to generate the skeleton, then implement zero-comment ES module code in `dist/index.js` following the minimalist `.kc-*` hairline-row principles and `ctx.composer.insertReference` where helpful.',
-  '   - Run `plugin_validate` until `valid: true` with 0 errors and 0 leaked secrets, then call `plugin_install_or_reload`.',
-  '2. **Update & Debug Workflow (iterating on or fixing an existing extension)**:',
-  '   - Call `plugin_read_diagnostics` first to inspect actual runtime errors, network blocks, or permission denials in `diagnostics.log`, and read the existing `kimi.plugin.json` + `dist/index.js`.',
-  '   - Apply targeted fixes (keep JS/TS code comment-free, declare only required `permissions`, use `type: "secret"` settings for credentials).',
-  '   - Run `plugin_validate`, then call `plugin_install_or_reload` to hot-reload the updated extension.',
+  '   - Run `plugin_validate` until `valid: true` with 0 errors and 0 leaked secrets, then call `plugin_install_or_reload({ pluginDir })`.',
+  '2. **Update & Debug Workflow (iterating on or fixing an installed extension)**:',
+  '   - Call `plugin_read_diagnostics` first to inspect `diagnostics.log`!',
+  '   - When editing an already-installed remote (`git` / `github` / `zip-url` / `marketplace`) plugin locally, edit files directly inside its managed directory (`~/.kimi-code/plugins/managed/<pluginId>/`), validate with `plugin_validate`, and call `plugin_install_or_reload({ pluginId })` (omit `pluginDir` so `source: "git"` and `installedContentHash` stay intact and `locallyModified: true` protects local edits on future remote updates).',
+  '',
+  '### Diagnostics Troubleshooting Decision Table (Do NOT Search Host Source Code)',
+  'Never grep, search, or read Kimi Code host/client/server source code when troubleshooting plugin issues. Map `diagnostics.log` tags directly to fixes:',
+  '- `[permission-unapproved]`: The scope/sandbox permission is already declared in `kimi.plugin.json` but not yet approved (or turned off) by the user. Fix: ask the user to click **Review & allow permissions** in the plugin container / **Settings > Plugins**, or run `plugin_install_or_reload({ pluginId, grantPermissions: true })` during local Plugin Dev testing.',
+  '- `[permission-undeclared]`: The plugin called a `ctx.*` API whose scope/sandbox permission is missing from `kimi.plugin.json`. Fix: add the missing scope to `permissions.scopes` (or `permissions.sandbox`) in `kimi.plugin.json`, run `plugin_validate`, then call `plugin_install_or_reload`.',
+  '- `[network-blocked]`: Outbound `fetch` or view URL hit an origin missing from `permissions.network` (or unapproved). Fix: add the exact HTTPS/localhost origin to `permissions.network` in `kimi.plugin.json`, run `plugin_validate`, then call `plugin_install_or_reload`.',
+  '- `[runtime-error]` / `[crash]` / `[timeout]`: Exception or unhandled rejection thrown inside the plugin script (`dist/index.js`). Fix: repair the plugin JS/TS code at the reported location, run `plugin_validate`, then call `plugin_install_or_reload`.',
   '',
   CREATE_KIMI_PLUGIN_GUIDE,
 ].join('\n');
 
 const PLUGIN_DEV_SPARSE_REMINDER =
-  'Plugin Dev mode remains active. Keep using `plugin_read_diagnostics` before debugging, `plugin_validate` before installing, and `plugin_install_or_reload` to hot-reload local changes; follow the flat `kimi.plugin.json` contract, zero-comment JS, and minimalist `.kc-*` hairline-row architecture.';
+  'Plugin Dev mode remains active. Use `plugin_read_diagnostics` first (`[permission-unapproved]`, `[permission-undeclared]`, `[network-blocked]`, `[runtime-error]` — never search Kimi Code host source code), `plugin_validate` before reloading, and `plugin_install_or_reload({ pluginId })` for in-place hot reload of installed plugins (or `{ pluginDir }` for external dev directories).';
 
 const PLUGIN_DEV_EXIT_REMINDER =
   'Plugin Dev mode is now off, and the `plugin_scaffold`, `plugin_validate`, `plugin_install_or_reload`, and `plugin_read_diagnostics` tools have been unmounted.';
@@ -185,7 +191,7 @@ export class AgentPluginDevService extends Service implements IAgentPluginDevSer
 
   private active = false;
   private restoredPromise: Promise<void> | null = null;
-  private lastPublished: boolean | undefined;
+  private lastPublished = false;
   private readonly mountedTools = new Map<string, IDisposable>();
 
   constructor(
@@ -620,17 +626,57 @@ export class AgentPluginDevService extends Service implements IAgentPluginDevSer
     });
   }
 
+  private async formatInstallOrReloadResult(
+    action: 'installed' | 'reloaded',
+    summary: Awaited<ReturnType<IPluginService['installPlugin']>>,
+    warnings: readonly string[],
+  ): Promise<ReturnType<typeof textToolReturn>> {
+    const governanceSnap = await this.governance.getSnapshot(
+      summary.id,
+      summary.ui,
+      summary.trustLevel,
+    );
+    const effectiveTrust = summary.trustLevel ?? 'sandbox';
+    return textToolReturn(
+      JSON.stringify(
+        {
+          ok: true,
+          action,
+          pluginId: summary.id,
+          version: summary.version ?? '0.0.0',
+          source: summary.source,
+          locallyModified: summary.locallyModified === true,
+          updatedAt: summary.updatedAt,
+          enabled: summary.enabled,
+          trustLevel: effectiveTrust,
+          localProcessTrusted: governanceSnap.localProcessTrusted,
+          requiresUserLocalProcessConfirmation:
+            effectiveTrust === 'local-process' && !governanceSnap.localProcessTrusted,
+          warnings,
+        },
+        null,
+        2,
+      ),
+    );
+  }
+
   private createInstallOrReloadTool(): AgentCoreTool {
     return this.defineDevTool({
       name: 'plugin_install_or_reload',
       description:
-        'Install or hot-reload a local extension directory into Kimi Code after validation passes.',
+        'Hot-reload an already-installed extension in place by pluginId (preserving git/github/zip-url source metadata and locallyModified tracking without needing a version bump), or install an explicit local development directory via pluginDir.',
       parameters: {
         type: 'object',
         properties: {
+          pluginId: {
+            type: 'string',
+            description:
+              'Installed extension id to reload in place from its managed directory while preserving original git/github/zip-url source metadata.',
+          },
           pluginDir: {
             type: 'string',
-            description: 'Local extension directory path.',
+            description:
+              'Explicit local development directory path to validate and install as a local-path extension.',
           },
           grantPermissions: {
             type: 'boolean',
@@ -638,14 +684,63 @@ export class AgentPluginDevService extends Service implements IAgentPluginDevSer
               'Grant declared sandbox/scope permissions for local development testing (defaults to true). Local child-process trust remains preserved from user confirmation.',
           },
         },
-        required: ['pluginDir'],
+        required: [],
       },
-      summarize: (args) =>
-        `Install or reload extension from "${typeof args['pluginDir'] === 'string' ? args['pluginDir'] : '.'}"`,
+      summarize: (args) => {
+        const rawId = typeof args['pluginId'] === 'string' ? args['pluginId'].trim() : '';
+        const rawDir = typeof args['pluginDir'] === 'string' ? args['pluginDir'].trim() : '';
+        if (rawId && !rawDir) return `Reload installed extension "${rawId}" in place`;
+        return `Install or reload extension from "${rawDir || rawId || '.'}"`;
+      },
       run: async (args) => {
-        const pluginDir = this.resolveTargetDir(
-          args['pluginDir'] ?? args['targetDir'] ?? args['directory'],
-        );
+        const rawDirInput = args['pluginDir'] ?? args['targetDir'] ?? args['directory'];
+        const hasExplicitPluginDir =
+          typeof rawDirInput === 'string' && rawDirInput.trim().length > 0;
+        const rawPluginId =
+          typeof args['pluginId'] === 'string' ? args['pluginId'].trim() : '';
+
+        if (!hasExplicitPluginDir && !rawPluginId) {
+          return failedToolReturn(
+            'Either "pluginId" (for in-place reload of an installed plugin) or "pluginDir" (for installing a local development directory) must be provided.',
+          );
+        }
+
+        if (!hasExplicitPluginDir) {
+          const normalizedId = normalizePluginId(rawPluginId);
+          const existingInfo = await this.pluginService
+            .getPluginInfo({ id: normalizedId })
+            .catch(() => undefined);
+          if (existingInfo === undefined) {
+            return failedToolReturn(
+              `Extension "${normalizedId}" is not installed. Pass "pluginDir" to install a local directory first.`,
+            );
+          }
+          const validation = await runStaticPluginValidation(existingInfo.root);
+          if (!validation.valid) {
+            return failedToolReturn(
+              `Extension validation failed before reload:\n${JSON.stringify(validation, null, 2)}`,
+            );
+          }
+          const preserveLocalTrust =
+            validation.trustLevel === 'local-process'
+              ? await this.governance.isLocalProcessTrusted(
+                  existingInfo.id,
+                  existingInfo.ui,
+                  existingInfo.trustLevel,
+                )
+              : false;
+          const summary = this.pluginService.reloadPlugin
+            ? await this.pluginService.reloadPlugin({
+                id: existingInfo.id,
+                grantPermissions: args['grantPermissions'] !== false,
+                trustLocalProcess:
+                  validation.trustLevel === 'local-process' ? preserveLocalTrust : false,
+              })
+            : existingInfo;
+          return this.formatInstallOrReloadResult('reloaded', summary, validation.warnings);
+        }
+
+        const pluginDir = this.resolveTargetDir(rawDirInput);
         const validation = await runStaticPluginValidation(pluginDir);
         if (!validation.valid || !validation.pluginId) {
           return failedToolReturn(
@@ -653,47 +748,45 @@ export class AgentPluginDevService extends Service implements IAgentPluginDevSer
           );
         }
 
-        const existingList = await this.pluginService.listPlugins();
-        const existing = existingList.find((item) => item.id === validation.pluginId);
+        const existingInfo = await this.pluginService
+          .getPluginInfo({ id: validation.pluginId })
+          .catch(() => undefined);
         let preserveLocalTrust = false;
-        if (existing !== undefined && validation.trustLevel === 'local-process') {
+        if (existingInfo !== undefined && validation.trustLevel === 'local-process') {
           preserveLocalTrust = await this.governance.isLocalProcessTrusted(
-            existing.id,
-            existing.ui,
-            existing.trustLevel,
+            existingInfo.id,
+            existingInfo.ui,
+            existingInfo.trustLevel,
           );
         }
 
-        const summary = await this.pluginService.installPlugin({
-          source: pluginDir,
-          grantPermissions: args['grantPermissions'] !== false,
-          trustLocalProcess:
-            validation.trustLevel === 'local-process' ? preserveLocalTrust : false,
-        });
-        const governanceSnap = await this.governance.getSnapshot(
-          summary.id,
-          summary.ui,
-          summary.trustLevel,
-        );
+        const [realTargetDir, realManagedRoot] = await Promise.all([
+          realpath(pluginDir).catch(() => pluginDir),
+          existingInfo !== undefined
+            ? realpath(existingInfo.root).catch(() => existingInfo.root)
+            : Promise.resolve(''),
+        ]);
+        const isInPlaceManagedDir =
+          existingInfo !== undefined && realTargetDir === realManagedRoot;
 
-        return textToolReturn(
-          JSON.stringify(
-            {
-              ok: true,
-              action: existing ? 'reloaded' : 'installed',
-              pluginId: summary.id,
-              version: summary.version ?? '0.0.0',
-              enabled: summary.enabled,
-              trustLevel: summary.trustLevel ?? 'sandbox',
-              localProcessTrusted: governanceSnap.localProcessTrusted,
-              requiresUserLocalProcessConfirmation:
-                (summary.trustLevel ?? 'sandbox') === 'local-process' &&
-                !governanceSnap.localProcessTrusted,
-              warnings: validation.warnings,
-            },
-            null,
-            2,
-          ),
+        const summary =
+          isInPlaceManagedDir && this.pluginService.reloadPlugin
+            ? await this.pluginService.reloadPlugin({
+                id: existingInfo.id,
+                grantPermissions: args['grantPermissions'] !== false,
+                trustLocalProcess:
+                  validation.trustLevel === 'local-process' ? preserveLocalTrust : false,
+              })
+            : await this.pluginService.installPlugin({
+                source: pluginDir,
+                grantPermissions: args['grantPermissions'] !== false,
+                trustLocalProcess:
+                  validation.trustLevel === 'local-process' ? preserveLocalTrust : false,
+              });
+        return this.formatInstallOrReloadResult(
+          existingInfo ? 'reloaded' : 'installed',
+          summary,
+          validation.warnings,
         );
       },
     });

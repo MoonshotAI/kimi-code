@@ -102,6 +102,7 @@ function emptyDaemon(): KimiWebApi {
     installPlugin: () => notScripted('installPlugin'),
     setPluginEnabled: () => notScripted('setPluginEnabled'),
     removePlugin: () => notScripted('removePlugin'),
+    reloadPlugin: async () => ({ ok: true }),
     getPluginGovernance: () => notScripted('getPluginGovernance'),
     updatePluginGovernance: () => notScripted('updatePluginGovernance'),
     updatePluginSettings: () => notScripted('updatePluginSettings'),

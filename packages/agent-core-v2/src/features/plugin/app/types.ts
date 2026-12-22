@@ -195,6 +195,8 @@ export interface PluginRecord {
   readonly state: PluginState;
   readonly installedAt: string;
   readonly updatedAt?: string;
+  readonly installedContentHash?: string;
+  readonly locallyModified?: boolean;
   readonly originalSource?: string;
   readonly capabilities?: PluginCapabilityState;
   readonly github?: PluginGithubMetadata;
@@ -232,6 +234,8 @@ export interface PluginSummary {
   readonly origin: PluginOrigin;
   readonly catalogId?: string;
   readonly installedAt: string;
+  readonly updatedAt?: string;
+  readonly locallyModified?: boolean;
   readonly originalSource?: string;
   readonly github?: PluginGithubMetadata;
   readonly staticAgents?: readonly PluginStaticAgentInfo[];

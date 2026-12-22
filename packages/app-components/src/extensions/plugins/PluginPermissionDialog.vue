@@ -23,6 +23,7 @@ const props = withDefaults(
     extraItems?: PluginHumanSummaryItem[];
     trustLevel?: AppPluginTrustLevel;
     requireLocalProcessConfirm?: boolean;
+    overwriteWarning?: boolean;
     leadText?: string;
     confirmLabel?: string;
     loading?: boolean;
@@ -30,6 +31,7 @@ const props = withDefaults(
   {
     loading: false,
     requireLocalProcessConfirm: false,
+    overwriteWarning: false,
   },
 );
 
@@ -102,6 +104,19 @@ function onConfirm(): void {
     </template>
 
     <div class="ppd-body">
+      <div
+        v-if="overwriteWarning"
+        class="ppd-warning-box"
+        role="alert"
+        data-testid="plugin-overwrite-local-warning"
+      >
+        <div class="ppd-warning-head">
+          <Icon name="alert-triangle" size="sm" class="ppd-danger-icon" />
+          <span class="ppd-warning-title">{{ t('settings.plugins.overwriteLocalWarningTitle') }}</span>
+        </div>
+        <p class="ppd-danger-desc">{{ t('settings.plugins.overwriteLocalWarningDesc') }}</p>
+      </div>
+
       <div
         v-if="needsLocalProcessCheck"
         class="ppd-danger-box"
@@ -188,6 +203,25 @@ function onConfirm(): void {
   border-radius: var(--radius-md);
   border: var(--p-hairline) solid var(--color-danger-bd, var(--color-warning-bd));
   background: var(--color-danger-soft, var(--color-warning-soft));
+}
+
+.ppd-warning-box {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1-5);
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  border: var(--p-hairline) solid var(--color-warning-bd);
+  background: var(--color-warning-soft);
+}
+
+.ppd-warning-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  color: var(--color-warning);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
 }
 
 .ppd-danger-head {

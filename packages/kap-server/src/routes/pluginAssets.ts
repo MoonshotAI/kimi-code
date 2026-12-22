@@ -228,11 +228,15 @@ export function registerPluginAssetRoutes(
         sendNotFound(assetReply);
         return;
       }
+      const versionQuery =
+        typeof req.query.v === 'string' && req.query.v.trim().length > 0
+          ? `?v=${encodeURIComponent(req.query.v.trim())}`
+          : '';
       const html = renderPluginHostHtml({
         bridgeSrc: './bridge.js',
         cssSrc: './kimi-ui.css',
         pluginId: resolved.info.id,
-        entrySrc: `../${encodeURIComponent(resolved.info.id)}/${resolved.info.manifest.ui.entryPath}`,
+        entrySrc: `../${encodeURIComponent(resolved.info.id)}/${resolved.info.manifest.ui.entryPath}${versionQuery}`,
         theme: req.query.theme,
       });
       const bytes = Buffer.from(html, 'utf8');

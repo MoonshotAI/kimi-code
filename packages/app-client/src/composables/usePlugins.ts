@@ -435,6 +435,22 @@ async function reconcilePlugins(opts?: { markStale?: boolean; errorId?: string }
   }
 }
 
+async function refreshInstalledOnly(): Promise<void> {
+  const generation = ++installedReadGeneration;
+  try {
+    const installedState = await getClientApi().listPluginsState({ installedOnly: true });
+    if (generation !== installedReadGeneration) return;
+    state.installed = installedState.plugins;
+    state.uiPluginsEnabled = installedState.uiPluginsEnabled;
+    state.hostVersion = installedState.hostVersion;
+    clearResolvedCapabilityReconcileErrors();
+    reconcileCatalogVersions();
+    emitPluginsShelfMutated({ kind: 'refresh' });
+  } catch {
+    return;
+  }
+}
+
 async function reconcileCapabilities(): Promise<void> {
   if (state.capabilitiesUnsupported) return;
   try {
@@ -1062,6 +1078,13 @@ export function usePlugins(options: { locale?: MaybeRefOrGetter<string> } = {}) 
       state.rowErrors = {};
     },
     refresh,
+    refreshInstalledOnly,
+    previewSource: async (source: string) => {
+      const api = getClientApi();
+      return typeof api.previewPlugin === 'function'
+        ? api.previewPlugin({ source })
+        : undefined;
+    },
     refreshCapability,
     requestCapabilityPermissions,
     loadPluginCapabilities: (
@@ -1247,7 +1270,11 @@ export function usePlugins(options: { locale?: MaybeRefOrGetter<string> } = {}) 
       );
       const ok = await run(id, 'remove', async () => {
         try {
-          await getClientApi().removePlugin(id, opts);
+          if (opts === undefined) {
+            await getClientApi().removePlugin(id);
+          } else {
+            await getClientApi().removePlugin(id, opts);
+          }
         } catch (error) {
           if (!isPluginNotFound(error)) throw error;
         }

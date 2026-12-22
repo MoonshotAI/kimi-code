@@ -1,5 +1,6 @@
+import { createHash } from 'node:crypto';
 import { chmodSync, mkdirSync } from 'node:fs';
-import { cp, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat } from 'node:fs/promises';
+import { cp, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -339,16 +340,23 @@ export class PluginManager {
       const normalizedRoot = managedCopy.root;
       const managedParsed = await parseManifest(normalizedRoot);
       const existing = this.userRecords.get(id);
-      const now = new Date().toISOString();
+      const effectiveOrigin = options.origin ?? legacy?.origin ?? 'custom';
+      const now = nextPluginUpdatedAt(existing?.updatedAt ?? existing?.installedAt);
+      const installedContentHash =
+        sourceType !== 'local-path' || effectiveOrigin === 'marketplace'
+          ? await computePluginDirectoryDigest(normalizedRoot)
+          : undefined;
       const record = await recordFrom({
         id,
         root: normalizedRoot,
         enabled: existing?.enabled ?? legacy?.enabled ?? true,
         installedAt: existing?.installedAt ?? legacy?.installedAt ?? now,
         updatedAt: now,
+        installedContentHash,
+        locallyModified: false,
         originalSource,
         source: sourceType,
-        origin: options.origin ?? legacy?.origin ?? 'custom',
+        origin: effectiveOrigin,
         catalogId: options.catalogId,
         marketplaceSource: options.marketplaceSource ?? existing?.marketplaceSource ?? legacy?.marketplaceSource,
         capabilities: existing?.capabilities ?? legacy?.capabilities,
@@ -449,7 +457,11 @@ export class PluginManager {
     const { key, current } = this.requireMutableUserRecord(id);
     if (current.enabled === enabled) return;
     const next = new Map(this.userRecords);
-    next.set(key, { ...current, enabled, updatedAt: new Date().toISOString() });
+    next.set(key, {
+      ...current,
+      enabled,
+      updatedAt: nextPluginUpdatedAt(current.updatedAt ?? current.installedAt),
+    });
     await this.persist(next);
     this.userRecords = next;
   }
@@ -475,10 +487,82 @@ export class PluginManager {
     next.set(key, {
       ...current,
       capabilities: nextCapabilities,
-      updatedAt: new Date().toISOString(),
+      updatedAt: nextPluginUpdatedAt(current.updatedAt ?? current.installedAt),
     });
     await this.persist(next);
     this.userRecords = next;
+  }
+
+  async reloadInstalled(id: string): Promise<PluginInstallReloadResult> {
+    const { key, current } = this.requireMutableUserRecord(id);
+    const managedParsed = await parseManifest(current.root);
+    if (managedParsed.manifest === undefined) {
+      const msg =
+        managedParsed.diagnostics.find((d) => d.severity === 'error')?.message ?? 'no manifest';
+      throw new Error2(
+        ErrorCodes.PLUGIN_LOAD_FAILED,
+        `Cannot reload plugin "${key}" at ${current.root}: ${msg}`,
+        { details: { pluginId: key } },
+      );
+    }
+    const updatedAt = nextPluginUpdatedAt(current.updatedAt ?? current.installedAt);
+    const locallyModified = await computeLocallyModified(
+      current.root,
+      current.installedContentHash,
+    );
+    const updatedRecord = await recordFrom({
+      id: key,
+      root: current.root,
+      enabled: current.enabled,
+      installedAt: current.installedAt,
+      updatedAt,
+      installedContentHash: current.installedContentHash,
+      locallyModified,
+      originalSource: current.originalSource,
+      source: current.source,
+      origin: current.origin,
+      catalogId: current.catalogId,
+      marketplaceSource: current.marketplaceSource,
+      capabilities: current.capabilities,
+      github: current.github,
+      git: current.git,
+      parsed: managedParsed,
+      discoverSkills: this.discoverSkills,
+    });
+    const next = new Map(this.userRecords);
+    next.set(key, updatedRecord);
+    await this.persist(next);
+    this.userRecords = next;
+    const summary = await this.reload();
+    const targetErrors = summary.errors.filter((entry) => entry.id === key);
+    if (targetErrors.length > 0) {
+      throw new Error2(
+        ErrorCodes.PLUGIN_LOAD_FAILED,
+        `Plugin "${key}" failed to reload: ${targetErrors.map((e) => `${e.id}: ${e.message}`).join('; ')}`,
+        { details: { pluginId: key, errors: targetErrors } },
+      );
+    }
+    const reloadedRecord = this.userRecords.get(key) ?? updatedRecord;
+    return { record: reloadedRecord, summary };
+  }
+
+  async refreshLocalModificationStates(): Promise<void> {
+    if (this.userRecords.size === 0) return;
+    let mutated = false;
+    const next = new Map(this.userRecords);
+    await Promise.all(
+      [...this.userRecords.entries()].map(async ([id, record]) => {
+        if (record.installedContentHash === undefined) return;
+        const modified = await computeLocallyModified(record.root, record.installedContentHash);
+        if ((record.locallyModified === true) !== modified) {
+          next.set(id, { ...record, locallyModified: modified });
+          mutated = true;
+        }
+      }),
+    );
+    if (mutated) {
+      this.userRecords = next;
+    }
   }
 
   async remove(id: string): Promise<void> {
@@ -997,6 +1081,7 @@ export class PluginManager {
       enabled: record.enabled,
       installedAt: record.installedAt,
       updatedAt: record.updatedAt,
+      installedContentHash: record.installedContentHash,
       originalSource: record.originalSource,
       capabilities: record.capabilities,
       github: record.github,
@@ -1009,13 +1094,18 @@ export class PluginManager {
     entry: InstalledRecord,
     requiredSkill?: string,
   ): Promise<PluginRecord> {
-    const parsed = await parseManifest(entry.root);
+    const [parsed, locallyModified] = await Promise.all([
+      parseManifest(entry.root),
+      computeLocallyModified(entry.root, entry.installedContentHash),
+    ]);
     return recordFrom({
       id: entry.id,
       root: entry.root,
       enabled: entry.enabled,
       installedAt: entry.installedAt,
       updatedAt: entry.updatedAt,
+      installedContentHash: entry.installedContentHash,
+      locallyModified,
       originalSource: entry.originalSource,
       capabilities: entry.capabilities,
       github: entry.github,
@@ -1153,15 +1243,109 @@ async function checkGitUpdate(record: PluginRecord): Promise<PluginUpdateStatus>
     };
   }
   const latestSha = await resolveRemoteGitBranchSha(git.repoUrl, current.value);
+  let updateAvailable =
+    git.installedSha === undefined || git.installedSha.toLowerCase() !== latestSha;
+  if (updateAvailable && git.subpath !== undefined) {
+    updateAvailable = await hasGitSubpathChanged(record, git);
+  }
   return {
     id: record.id,
     source: 'git',
     current,
     latest: current,
     displayVersion: latestSha.slice(0, 12),
-    updateAvailable:
-      git.installedSha === undefined || git.installedSha.toLowerCase() !== latestSha,
+    updateAvailable,
   };
+}
+
+async function hasGitSubpathChanged(
+  record: PluginRecord,
+  git: PluginGitMetadata,
+): Promise<boolean> {
+  if (git.subpath === undefined) return true;
+  const tmpCheckout = await mkdtemp(path.join(tmpdir(), 'kimi-plugin-git-check-'));
+  try {
+    const checkedOut = await checkoutGitSource(
+      {
+        kind: 'git',
+        repoUrl: git.repoUrl,
+        ref: git.ref.value,
+        subpath: git.subpath,
+      },
+      tmpCheckout,
+    );
+    const remoteParsed = await parseManifest(checkedOut.pluginRoot);
+    const remoteVersion = remoteParsed.manifest?.version ?? '';
+    const localVersion = record.manifest?.version ?? '';
+    if (remoteVersion !== localVersion && record.locallyModified !== true) {
+      return true;
+    }
+    const [remoteDigest, baselineDigest] = await Promise.all([
+      computePluginDirectoryDigest(checkedOut.pluginRoot),
+      record.installedContentHash !== undefined
+        ? Promise.resolve(record.installedContentHash)
+        : computePluginDirectoryDigest(record.root),
+    ]);
+    if (remoteDigest === baselineDigest) {
+      return false;
+    }
+    return true;
+  } finally {
+    await rm(tmpCheckout, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }).catch(
+      () => undefined,
+    );
+  }
+}
+
+function nextPluginUpdatedAt(previousIso?: string): string {
+  const nowMs = Date.now();
+  const prevMs = previousIso === undefined ? NaN : Date.parse(previousIso);
+  const effectiveMs = Number.isFinite(prevMs) && nowMs <= prevMs ? prevMs + 1 : nowMs;
+  return new Date(effectiveMs).toISOString();
+}
+
+export async function computePluginDirectoryDigest(rootDir: string): Promise<string> {
+  const hash = createHash('sha256');
+
+  async function walk(currentDir: string, relPrefix: string): Promise<void> {
+    const entries = await readdir(currentDir, { withFileTypes: true });
+    const sorted = [...entries].toSorted((a, b) =>
+      a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
+    );
+    for (const entry of sorted) {
+      if (entry.name === '.git') continue;
+      const relPosix = relPrefix === '' ? entry.name : `${relPrefix}/${entry.name}`;
+      const fullPath = path.join(currentDir, entry.name);
+      const st = await lstat(fullPath);
+      if (st.isSymbolicLink()) continue;
+      if (st.isDirectory()) {
+        hash.update(`D:${relPosix}\0`);
+        await walk(fullPath, relPosix);
+      } else if (st.isFile()) {
+        const bytes = await readFile(fullPath);
+        hash.update(`F:${relPosix}\0${bytes.byteLength}\0`);
+        hash.update(bytes);
+      }
+    }
+  }
+
+  await walk(rootDir, '');
+  return hash.digest('hex');
+}
+
+async function computeLocallyModified(
+  rootDir: string,
+  installedContentHash: string | undefined,
+): Promise<boolean> {
+  if (installedContentHash === undefined || installedContentHash.length === 0) {
+    return false;
+  }
+  try {
+    const currentHash = await computePluginDirectoryDigest(rootDir);
+    return currentHash !== installedContentHash;
+  } catch {
+    return false;
+  }
 }
 
 async function checkGithubUpdate(record: PluginRecord): Promise<PluginUpdateStatus> {
@@ -1307,6 +1491,8 @@ async function recordFrom(input: {
   enabled: boolean;
   installedAt: string;
   updatedAt?: string;
+  installedContentHash?: string;
+  locallyModified?: boolean;
   originalSource?: string;
   capabilities?: PluginCapabilityState;
   github?: PluginGithubMetadata;
@@ -1364,6 +1550,10 @@ async function recordFrom(input: {
     state,
     installedAt: input.installedAt,
     updatedAt: input.updatedAt,
+    ...(input.installedContentHash !== undefined
+      ? { installedContentHash: input.installedContentHash }
+      : {}),
+    ...(input.locallyModified === true ? { locallyModified: true } : {}),
     originalSource: input.originalSource,
     capabilities: input.capabilities,
     github: input.github,
@@ -1456,6 +1646,8 @@ function recordToSummary(record: PluginRecord): PluginSummary {
     origin: record.origin,
     catalogId: record.catalogId,
     installedAt: record.installedAt,
+    ...(record.updatedAt !== undefined ? { updatedAt: record.updatedAt } : {}),
+    ...(record.locallyModified === true ? { locallyModified: true } : {}),
     originalSource: record.originalSource,
     github: record.github,
     ...(record.staticAgents !== undefined && record.staticAgents.length > 0

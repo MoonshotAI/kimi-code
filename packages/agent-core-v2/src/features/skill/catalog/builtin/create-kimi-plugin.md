@@ -24,13 +24,21 @@ First check whether the target plugin directory already exists or is already ins
    Then approve the 360px permission confirmation dialog in the Kimi Code client.
 
 ### Branch B — Update & Reload an Existing Extension
-1. **Inspect Existing Manifest & Preserve State Keys**: Read the existing `kimi.plugin.json`, entry module, and `~/.kimi-code/plugin-data/<plugin-id>/diagnostics.log` if troubleshooting errors or blocked permissions. Keep existing `settings` keys, `ctx.storage` keys, and `ctx.fs` file paths stable unless migrating intentionally.
-2. **Apply Code or Manifest Changes**: Edit source files (rebuild to `dist/` if the project uses a build step) and bump `"version"` in `kimi.plugin.json` when adding capabilities or permissions.
-3. **Sync & Hot-Reload Cleanly**:
-   - Re-run `kimi plugin install /path/to/team-board` or click **Reload** in the extension header / **Settings > Plugins** detail view.
-   - Reloading disposes `ctx.subscriptions` in the old sandbox, syncs updated files from `originalSource`, preserves saved `settings`, encrypted `secret` values, and `~/.kimi-code/plugin-data/<plugin-id>/`, and re-activates cleanly.
-   - All permissions are confirmed once at install time; if an upgrade adds new `permissions`, the host requires incremental re-approval in **Settings > Plugins** before activating new scopes (strictly Fail-Closed).
-4. **Operational Rule**: Always use `kimi plugin install <dir|zipUrl>`, `ctx.plugins.install({ source })`, or the client **Reload** button. Never read internal server credential files or hand-craft raw loopback management HTTP requests with bearer tokens.
+1. **Inspect `diagnostics.log` First (Never Search Host Source Code)**: Read `~/.kimi-code/plugin-data/<plugin-id>/diagnostics.log` (or call `plugin_read_diagnostics({ pluginId })` in Plugin Dev mode) together with the plugin's `kimi.plugin.json` and entry module. Keep existing `settings` keys, `ctx.storage` keys, and `ctx.fs` file paths stable unless migrating intentionally.
+2. **In-Place Local Editing of Installed Plugins**:
+   - When modifying an already-installed plugin (including plugins installed from `git`, `github`, `zip-url`, or the marketplace), edit files directly in `~/.kimi-code/plugins/managed/<plugin-id>/` and call `plugin_install_or_reload({ pluginId: "<plugin-id>" })` (omit `pluginDir`!).
+   - Reloading by `pluginId` preserves `source: "git"` / Git metadata and keeps the original `installedContentHash` baseline so the host automatically marks `locallyModified: true` and warns the user before any future remote update overwrites local changes.
+   - Pass `pluginDir` only when developing in a separate external local directory that should be installed as `source: "local-path"`.
+3. **Zero-Version-Bump Instant Hot Reload**:
+   - Hot reload refreshes `updatedAt`, increments the sandbox `bootNonce` (`?v=<bootNonce>`), disposes `ctx.subscriptions` in the old sandbox, bypasses module cache, refreshes sidebar/panel titles, and re-mounts any currently open page, split panel, or expanded session card in place within 0.2 seconds — no `version` bump is required for local UI or copy iterations.
+   - All permissions are confirmed once at install time; if an update adds new `permissions`, the host shows a native container permission gate (**Review & allow permissions**) and requires incremental approval in the 360px permission dialog before booting new scopes (strictly Fail-Closed).
+4. **Diagnostics Troubleshooting Decision Table (Do NOT Search Host Source Code)**:
+   Never search, grep, or read Kimi Code host/client/server source code to diagnose extension issues. Every blocked call or error in `diagnostics.log` maps directly to one action:
+   - `[permission-unapproved]`: The requested scope or sandbox capability is already declared in `kimi.plugin.json`, not yet approved (or disabled) by the user in plugin settings. **Action**: Ask the user to click **Review & allow permissions** in the extension container / **Settings > Plugins** (or run `plugin_install_or_reload({ pluginId, grantPermissions: true })` during local Plugin Dev testing). Do not rewrite already-declared scopes.
+   - `[permission-undeclared]`: The extension called a `ctx.*` method whose required scope/sandbox permission is missing from `kimi.plugin.json`. **Action**: Add the missing scope to `permissions.scopes` (or `permissions.sandbox`) in `kimi.plugin.json`, run `plugin_validate`, then call `plugin_install_or_reload`.
+   - `[network-blocked]`: Outbound `fetch` or external view URL targeted an origin missing from `permissions.network` (or not yet approved). **Action**: Add the exact HTTPS or localhost origin to `permissions.network` in `kimi.plugin.json`, run `plugin_validate`, then call `plugin_install_or_reload`.
+   - `[runtime-error]` (and `[crash]` / `[timeout]`): Uncaught exception or rejected promise thrown by the plugin's own script (`dist/index.js`). **Action**: Fix the bug directly in the plugin's local JS/TS code using the logged message, run `plugin_validate`, then call `plugin_install_or_reload`.
+5. **Operational Rule**: Always use `plugin_install_or_reload`, `kimi plugin install <dir|zipUrl>`, `ctx.plugins.install({ source })`, or the client **Reload** button. Never read internal server credential files or hand-craft raw loopback management HTTP requests with bearer tokens.
 
 ---
 

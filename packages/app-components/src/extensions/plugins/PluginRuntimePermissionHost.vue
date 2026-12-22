@@ -58,12 +58,20 @@ const dialogLeadText = computed(() => {
       version: versionSuffix,
     });
   }
+  if (req.kind === 'plugin-activate') {
+    return hasSummaryList.value
+      ? t('settings.plugins.permissionConfirmMessage', { name })
+      : '';
+  }
   return t('settings.plugins.runtimePermissionDialogLead', { name });
 });
 
 const dialogConfirmLabel = computed(() => {
   const req = pendingRuntimePermissionRequest.value;
   if (!req) return t('settings.plugins.permissionApproveAction');
+  if (req.kind === 'plugin-activate') {
+    return t('settings.plugins.permissionGateApproveRun');
+  }
   if (req.kind === 'plugin-install') {
     return hasSummaryList.value || req.requireLocalProcessConfirm || req.trustLevel === 'local-process'
       ? t('settings.plugins.permissionConfirmAction')
@@ -100,6 +108,7 @@ function onCancel(): void {
     :extra-items="pendingRuntimePermissionRequest?.extraSummaryItems"
     :trust-level="pendingRuntimePermissionRequest?.trustLevel"
     :require-local-process-confirm="pendingRuntimePermissionRequest?.requireLocalProcessConfirm ?? false"
+    :overwrite-warning="pendingRuntimePermissionRequest?.overwriteLocalChanges ?? false"
     :lead-text="dialogLeadText"
     :confirm-label="dialogConfirmLabel"
     @confirm="onConfirm"

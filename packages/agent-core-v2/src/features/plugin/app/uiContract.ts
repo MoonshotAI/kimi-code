@@ -371,8 +371,73 @@ function uniqueItems<T extends string>(
 const ALLOWED_SANDBOX_SET: ReadonlySet<string> = new Set(PLUGIN_SANDBOX_PERMISSIONS);
 const ALLOWED_SCOPE_SET: ReadonlySet<string> = new Set(PLUGIN_PERMISSION_SCOPES);
 
+function coerceLegacyScopeName(raw: unknown): PluginPermissionScope | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  if (ALLOWED_SCOPE_SET.has(trimmed)) return trimmed as PluginPermissionScope;
+  if (trimmed.includes('.')) {
+    const colonized = trimmed.replaceAll('.', ':');
+    if (ALLOWED_SCOPE_SET.has(colonized)) return colonized as PluginPermissionScope;
+  }
+  return undefined;
+}
+
+export function normalizeLegacyUiPermissions(raw: unknown): PluginUiPermissions {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    return {};
+  }
+  const obj = raw as Record<string, unknown>;
+  const rawNetwork = Array.isArray(obj['network'])
+    ? obj['network'].filter((item): item is string => typeof item === 'string')
+    : undefined;
+
+  const sandboxCandidates: PluginSandboxPermission[] = [];
+  if (Array.isArray(obj['sandbox'])) {
+    for (const item of obj['sandbox']) {
+      if (typeof item === 'string' && ALLOWED_SANDBOX_SET.has(item)) {
+        sandboxCandidates.push(item as PluginSandboxPermission);
+      }
+    }
+  }
+  if (obj['clipboard'] === true) {
+    sandboxCandidates.push('clipboardRead', 'clipboardWrite');
+  }
+  for (const perm of PLUGIN_SANDBOX_PERMISSIONS) {
+    if (obj[perm] === true) {
+      sandboxCandidates.push(perm);
+    }
+  }
+
+  const scopeCandidates: PluginPermissionScope[] = [];
+  for (const key of ['scopes', 'kimi'] as const) {
+    const arr = obj[key];
+    if (!Array.isArray(arr)) continue;
+    for (const item of arr) {
+      const coerced = coerceLegacyScopeName(item);
+      if (coerced !== undefined) {
+        scopeCandidates.push(coerced);
+      }
+    }
+  }
+
+  return normalizeUiPermissions({
+    ...(rawNetwork !== undefined ? { network: rawNetwork } : {}),
+    ...(sandboxCandidates.length > 0 ? { sandbox: sandboxCandidates } : {}),
+    ...(scopeCandidates.length > 0 ? { scopes: scopeCandidates } : {}),
+  });
+}
+
 export function normalizeUiPermissions(input?: PluginUiPermissions): PluginUiPermissions {
   if (input === undefined) return {};
+  const record = input as unknown as Record<string, unknown>;
+  if (
+    record['openExternal'] !== undefined ||
+    record['clipboard'] !== undefined ||
+    record['kimi'] !== undefined
+  ) {
+    return normalizeLegacyUiPermissions(input);
+  }
   const network = uniqueNormalizedOrigins(input.network);
   const sandbox = uniqueItems(input.sandbox, ALLOWED_SANDBOX_SET);
   const scopes = uniqueItems(input.scopes, ALLOWED_SCOPE_SET);

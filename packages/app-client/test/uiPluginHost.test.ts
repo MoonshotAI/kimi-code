@@ -1,4 +1,5 @@
 import { MessageChannel, type MessagePort as WorkerMessagePort } from 'node:worker_threads';
+import { nextTick, ref } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
   AppPluginSummary,
@@ -30,6 +31,8 @@ import {
   registerHostIframeWindow,
   registerSessionCardIframeWindow,
   registerUiPluginMetadata,
+  reloadUiPlugin,
+  requestPluginPermissionApproval,
   resolvePluginToolPresentation,
   resolvePluginViewUrl,
   resolvePromptPluginReferences,
@@ -1095,7 +1098,11 @@ describe('UI Plugin Sandbox Host + PLUGIN_BRIDGE_JS MessageChannel integration',
     await expect(ctx.workspace.createSession({})).rejects.toThrow(/workspace:sessions/);
     expect(reportPluginDiagnosticSpy).toHaveBeenCalledWith(
       'acme-board',
-      expect.objectContaining({ kind: 'permission-denied' }),
+      expect.objectContaining({
+        kind: 'permission-unapproved',
+        message:
+          'workspace.createSession: Scope "workspace:sessions" is declared in kimi.plugin.json but not yet approved by the user in plugin settings',
+      }),
     );
 
     const deepLinks: Array<{ path: string; query: Record<string, string> }> = [];
@@ -2110,6 +2117,237 @@ describe('UI Plugin Sandbox Host + PLUGIN_BRIDGE_JS MessageChannel integration',
       channel.port2.close();
       deniedChannel.port1.close();
       deniedChannel.port2.close();
+    }
+  });
+
+  it('keeps unapproved UI plugins from blind-booting with {} and seamlessly boots after user approves in 360px dialog', async () => {
+    const uiPlugins = useUiPlugins();
+    const unapprovedGov: AppPluginUiGovernance = {
+      ...baseGovernance,
+      pluginId: 'gated-ext',
+      declaredPermissions: { scopes: ['session:read', 'tools:register'] },
+      grantedPermissions: {},
+      pendingPermissions: { scopes: ['session:read', 'tools:register'] },
+      hasPendingPermissions: true,
+      effectivePermissions: {},
+    };
+    const gatedSummary: AppPluginSummary = {
+      ...installedPluginSummary,
+      id: 'gated-ext',
+      displayName: 'Gated Extension',
+      version: '1.0.0',
+      assetToken: 'asset-tok-gated',
+      ui: {
+        apiVersion: 1,
+        main: './dist/index.js',
+        entryPath: 'dist/index.js',
+        pages: [{ id: 'home', title: 'Gated Home', icon: 'plugin' }],
+        panels: [{ id: 'insp', title: 'Gated Inspector' }],
+        sessionCards: [{ id: 'status', title: 'Gated Card', order: 1, collapsed: false }],
+        permissions: { scopes: ['session:read', 'tools:register'] },
+      },
+      uiGovernance: unapprovedGov,
+    };
+
+    let currentGov: AppPluginUiGovernance = unapprovedGov;
+    const updateGovernanceSpy = vi.fn(async (): Promise<AppPluginUiGovernance> => {
+      currentGov = {
+        ...unapprovedGov,
+        grantedPermissions: { scopes: ['session:read', 'tools:register'] },
+        pendingPermissions: {},
+        hasPendingPermissions: false,
+        effectivePermissions: { scopes: ['session:read', 'tools:register'] },
+      };
+      return currentGov;
+    });
+    initClientApi(
+      createFakeKimiWebApi({
+        listPluginsState: vi.fn(async () => ({
+          plugins: [{ ...gatedSummary, uiGovernance: currentGov }],
+          uiPluginsEnabled: true,
+        })),
+        updatePluginGovernance: updateGovernanceSpy,
+        getPluginAssetUrl: (tok, rel) => `/api/v1/plugin-assets/${tok}/${rel}`,
+      }),
+    );
+
+    usePlugins().state.uiPluginsEnabled = true;
+    usePlugins().state.installed = [gatedSummary];
+    teardownUiPlugin('acme-board');
+    registerUiPluginMetadata(gatedSummary);
+
+    expect(uiPlugins.pages.value.find((p) => p.key === 'gated-ext:home')?.needsPermissionApproval).toBe(true);
+    expect(uiPlugins.panels.value.find((p) => p.key === 'gated-ext:insp')?.needsPermissionApproval).toBe(true);
+    expect(uiPlugins.sessionCards.value.find((c) => c.key === 'gated-ext:status')?.needsPermissionApproval).toBe(true);
+
+    openPluginPage('gated-ext:home');
+    setActivePluginHostTarget({ pluginId: 'gated-ext', viewKind: 'page', viewId: 'home' });
+    uiPlugins.activateSessionHookAndToolPlugins();
+    expect(ensurePluginSessionCardFrame('gated-ext:status')).toBeUndefined();
+    expect(uiPlugins.hostFrames.value).toHaveLength(0);
+    expect(uiPlugins.pluginCrashErrors['gated-ext']).toBeUndefined();
+
+    const approvalPromise = requestPluginPermissionApproval('gated-ext');
+    await vi.waitFor(() => {
+      expect(uiPlugins.pendingRuntimePermissionRequest.value).not.toBeNull();
+    });
+    expect(uiPlugins.pendingRuntimePermissionRequest.value?.kind).toBe('plugin-activate');
+    uiPlugins.pendingRuntimePermissionRequest.value!.resolve(true, { trustLocalProcess: false });
+
+    await expect(approvalPromise).resolves.toBe(true);
+    expect(updateGovernanceSpy).toHaveBeenCalledWith('gated-ext', { approvePermissions: true });
+    expect(uiPlugins.pages.value.find((p) => p.key === 'gated-ext:home')?.needsPermissionApproval).toBe(false);
+    expect(uiPlugins.hostFrames.value).toHaveLength(1);
+    expect(uiPlugins.hostFrames.value[0]?.src).toContain('pluginId=gated-ext');
+  });
+
+  it('hot-reloads open views in place without a version bump when updatedAt or titles change, and classifies permission-unapproved vs permission-undeclared', async () => {
+    const uiPlugins = useUiPlugins();
+    initClientApi(
+      createFakeKimiWebApi({
+        reportPluginDiagnostic: reportPluginDiagnosticSpy,
+        getPluginAssetUrl: (tok, rel) => `/api/v1/plugin-assets/${tok}/${rel}`,
+      }),
+    );
+
+    const v1Summary: AppPluginSummary = {
+      ...installedPluginSummary,
+      id: 'hot-ext',
+      displayName: 'Hot Extension',
+      version: '0.1.0',
+      installedAt: '2026-12-22T08:00:00.000Z',
+      updatedAt: '2026-12-22T08:00:00.000Z',
+      assetToken: 'asset-tok-hot',
+      ui: {
+        apiVersion: 1,
+        main: './dist/index.js',
+        entryPath: 'dist/index.js',
+        pages: [{ id: 'home', title: 'Draft Title v1' }],
+        permissions: { scopes: ['session:read'] },
+      },
+      uiGovernance: {
+        ...baseGovernance,
+        pluginId: 'hot-ext',
+        declaredPermissions: { scopes: ['session:read'] },
+        grantedPermissions: { scopes: ['session:read'] },
+        pendingPermissions: {},
+        hasPendingPermissions: false,
+        effectivePermissions: { scopes: ['session:read'] },
+      },
+    };
+
+    usePlugins().state.uiPluginsEnabled = true;
+    usePlugins().state.installed = [v1Summary];
+    teardownUiPlugin('acme-board');
+    registerUiPluginMetadata(v1Summary);
+    openPluginPage('hot-ext:home');
+    setActivePluginHostTarget({ pluginId: 'hot-ext', viewKind: 'page', viewId: 'home' });
+
+    expect(uiPlugins.hostFrames.value).toHaveLength(1);
+    const firstSrc = uiPlugins.hostFrames.value[0]!.src;
+    const firstNonce = uiPlugins.pages.value.find((p) => p.key === 'hot-ext:home')!.bootNonce;
+
+    const sameVersionEdited: AppPluginSummary = {
+      ...v1Summary,
+      updatedAt: '2026-12-22T08:00:02.000Z',
+      locallyModified: true,
+      ui: {
+        ...v1Summary.ui!,
+        pages: [{ id: 'home', title: 'Updated Live Title' }],
+      },
+    };
+    usePlugins().state.installed = [sameVersionEdited];
+    expect(reloadUiPlugin('hot-ext')).toBe(true);
+
+    expect(uiPlugins.activePluginPageKey.value).toBe('hot-ext:home');
+    expect(uiPlugins.activeHostTarget.value).toEqual({
+      pluginId: 'hot-ext',
+      viewKind: 'page',
+      viewId: 'home',
+    });
+    const updatedPage = uiPlugins.pages.value.find((p) => p.key === 'hot-ext:home')!;
+    expect(updatedPage.title).toBe('Updated Live Title');
+    expect(updatedPage.bootNonce).toBeGreaterThan(firstNonce);
+    expect(uiPlugins.hostFrames.value[0]?.src).not.toBe(firstSrc);
+
+    const ch = new MessageChannel();
+    const bridgeMod = await loadPluginBridgeModule();
+    try {
+      attachUiPluginPort(
+        {
+          pluginId: 'diag-ext',
+          displayName: 'Diag Extension',
+          version: '0.1.0',
+          declaredPermissions: { scopes: ['session:read'] },
+          effectivePermissions: { scopes: [] },
+        },
+        adaptNodePortForBrowserBridge(ch.port1),
+      );
+      const diagCtx = bridgeMod.createKimiBridge(adaptNodePortForBrowserBridge(ch.port2), {
+        pluginId: 'diag-ext',
+        effectiveScopes: [],
+      });
+
+      reportPluginDiagnosticSpy.mockClear();
+      await expect(diagCtx.session.getCurrent()).rejects.toThrow(/session:read/);
+      expect(reportPluginDiagnosticSpy).toHaveBeenCalledWith(
+        'diag-ext',
+        expect.objectContaining({
+          kind: 'permission-unapproved',
+          message:
+            'session.getCurrent: Scope "session:read" is declared in kimi.plugin.json but not yet approved by the user in plugin settings',
+        }),
+      );
+
+      reportPluginDiagnosticSpy.mockClear();
+      await expect(diagCtx.session.sendPrompt('s1', 'hi')).rejects.toThrow(/session:write/);
+      expect(reportPluginDiagnosticSpy).toHaveBeenCalledWith(
+        'diag-ext',
+        expect.objectContaining({
+          kind: 'permission-undeclared',
+          message:
+            'session.sendPrompt: Scope "session:write" is missing from kimi.plugin.json permissions.scopes',
+        }),
+      );
+    } finally {
+      ch.port1.close();
+      ch.port2.close();
+    }
+  });
+
+  it('skips plugin fetches when ui_plugins is disabled and fetches only local installed plugins when enabled', async () => {
+    const listMarketplaceSpy = vi.fn(async () => []);
+    const listPluginsStateSpy = vi.fn(async () => ({
+      plugins: [installedPluginSummary],
+      uiPluginsEnabled: true,
+      hostVersion: '1.7.2',
+    }));
+    initClientApi(
+      createFakeKimiWebApi({
+        listPluginMarketplace: listMarketplaceSpy as never,
+        listPluginsState: listPluginsStateSpy as never,
+      }),
+    );
+
+    const enabledFlag = ref(false);
+    const stopHost = startUiPluginHost({
+      enabled: () => enabledFlag.value,
+    });
+    try {
+      await nextTick();
+      await Promise.resolve();
+      expect(listMarketplaceSpy).not.toHaveBeenCalled();
+      expect(listPluginsStateSpy).not.toHaveBeenCalled();
+
+      enabledFlag.value = true;
+      await nextTick();
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(listMarketplaceSpy).not.toHaveBeenCalled();
+      expect(listPluginsStateSpy).toHaveBeenCalledTimes(1);
+      expect(listPluginsStateSpy).toHaveBeenCalledWith({ installedOnly: true });
+    } finally {
+      stopHost();
     }
   });
 });

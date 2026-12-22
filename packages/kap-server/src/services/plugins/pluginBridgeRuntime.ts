@@ -1536,8 +1536,12 @@ function setupHostBootstrap() {
       if (!bakedEntrySrc) {
         throw new Error('Plugin host HTML has no server-verified entry module');
       }
-      const entryUrl = new URL(bakedEntrySrc, window.location.href).href;
-      const mod = await import(entryUrl);
+      const resolvedEntryUrl = new URL(bakedEntrySrc, window.location.href);
+      const bootVersion = params.get('v');
+      if (bootVersion && !resolvedEntryUrl.searchParams.has('v')) {
+        resolvedEntryUrl.searchParams.set('v', bootVersion);
+      }
+      const mod = await import(resolvedEntryUrl.href);
       const activate = typeof mod.activate === 'function' ? mod.activate : mod.default;
       if (typeof activate === 'function') {
         await activate(ctx);
