@@ -8,7 +8,7 @@ import { partialEvidence } from './test-infra/shard-progress.mjs';
 import { journeyCatalog, previousCatalog, withHistoricalCatalog } from './test-infra/journey-history.mjs';
 import { readCaseCatalog } from './e2e-catalog.mjs';
 import { COVERAGE_NIGHTS, loadRunMap } from './e2e-feature-coverage.mjs';
-import { commitsBetween, recentRuns } from './main-history.mjs';
+import { commitsBetween, newestMainArtifactRun, recentRuns } from './main-history.mjs';
 import { crossNight, downloadHistory, EARLIER_NIGHTS, ghDownload, markText, MOST_NIGHTS, nightIndex, nightRecord, resultPart, validCase } from './nightly-history.mjs';
 import { PERF_JOB, readMetricDocuments, REPEAT_JOB, scorecard, scorecardMarkdown } from './nightly-scorecard.mjs';
 
@@ -94,7 +94,7 @@ function placeOf(result, label) {
   return `${node === undefined ? `${platform} ` : `${platform}（${node}）`}· ${label}${shard}`;
 }
 
-function shortened(text) {
+export function shortened(text) {
   const line = text.replaceAll(/\s+/g, ' ').trim();
   return line.length > LONGEST_NOTE ? `${line.slice(0, LONGEST_NOTE)}…` : line;
 }
@@ -181,21 +181,22 @@ function lark(text) {
   return { tag: 'div', text: { tag: 'lark_md', content: text } };
 }
 
-function heading(text) {
+export function heading(text) {
   return lark(`**${text}**`);
 }
 
-function plain(lines) {
+export function plain(lines) {
   return { tag: 'div', text: { tag: 'plain_text', content: lines.join('\n') } };
 }
 
-function button(text, url, type = 'default') {
+export function button(text, url, type = 'default') {
   return { tag: 'button', type, text: { tag: 'plain_text', content: text }, url };
 }
 
-function commitLine({ sha, subject }) {
+function commitLine({ sha, subject, by }) {
   const pull = PULL_REQUEST.exec(subject);
-  return pull === null ? `· ${sha.slice(0, 9)} ${shortened(subject)}` : `· #${pull[2]} ${shortened(pull[1])}`;
+  const line = pull === null ? `· ${sha.slice(0, 9)} ${shortened(subject)}` : `· #${pull[2]} ${shortened(pull[1])}`;
+  return by === undefined ? line : `${line}（${by}）`;
 }
 
 function runLink(base) {
@@ -217,7 +218,7 @@ function candidateLines(run, { jobs, base, status, total, commits }, listed) {
   return lines.length === 0 ? [since] : [since, plain(lines)];
 }
 
-function candidateSection(run, candidates, inPart) {
+export function candidateSection(run, candidates, inPart) {
   const title = heading('上次通过以来的提交');
   if (candidates.error !== undefined) return [title, plain([`没能读到候选提交：${shortened(candidates.error)}`])];
   const groups = candidates.groups.map(group => ({ ...group, jobs: group.jobs.filter(inPart) })).filter(group => group.jobs.length > 0);
@@ -230,7 +231,7 @@ export function triageUser(value) {
   return value;
 }
 
-function triageRequest(user, url) {
+export function triageRequest(user, url) {
   return {
     tag: 'div',
     text: {
@@ -325,8 +326,8 @@ export async function send({ webhook, secret, card, now = Date.now, fetchImpl = 
 }
 
 export function githubClient({ token, repo, apiUrl = 'https://api.github.com', fetchImpl = fetch }) {
+  const headers = { Accept: 'application/vnd.github+json', Authorization: `Bearer ${token}`, 'X-GitHub-Api-Version': '2022-11-28' };
   async function get(path, text = false) {
-    const headers = { Accept: 'application/vnd.github+json', Authorization: `Bearer ${token}`, 'X-GitHub-Api-Version': '2022-11-28' };
     const response = await fetchImpl(`${apiUrl}/${path}`, { headers, ...(text && { signal: AbortSignal.timeout(15000) }) });
     if (!response.ok) throw new Error(`GET ${path} failed with HTTP ${response.status}: ${(await response.text()).slice(0, 300)}`);
     return text ? response.text() : response.json();
@@ -337,6 +338,12 @@ export function githubClient({ token, repo, apiUrl = 'https://api.github.com', f
     jobs: async (runId, attempt) => (await get(`repos/${repo}/actions/runs/${runId}/attempts/${attempt}/jobs?per_page=100`)).jobs,
     recentRuns: options => recentRuns({ get, repo, ...options }),
     commitsBetween: (base, head) => commitsBetween({ get, repo, base, head }),
+    newestMainArtifactRun: name => newestMainArtifactRun({ get, repo, name }),
+    rerunFailedJobs: async runId => {
+      const path = `repos/${repo}/actions/runs/${runId}/rerun-failed-jobs`;
+      const response = await fetchImpl(`${apiUrl}/${path}`, { method: 'POST', headers });
+      if (!response.ok) throw new Error(`POST ${path} failed with HTTP ${response.status}: ${(await response.text()).slice(0, 300)}`);
+    },
   };
 }
 

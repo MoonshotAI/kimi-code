@@ -667,19 +667,30 @@ await test('reads the recent runs and the commits since a base through the same 
   const fetchImpl = async url => {
     calls.push(url);
     const body = url.includes('/compare/')
-      ? { status: 'ahead', total_commits: 1, commits: [{ sha: 'c1', commit: { message: 'fix: one (#1)\n\nbody' } }] }
-      : { workflow_runs: [{ id: 41, run_attempt: 2, event: 'schedule', head_sha: 'aaa', html_url: 'run-41', created_at: '2026-11-25T20:07:00Z' }] };
+      ? { status: 'ahead', total_commits: 1, commits: [{ sha: 'c1', author: { login: 'octocat' }, commit: { message: 'fix: one (#1)\n\nbody' } }] }
+      : { workflow_runs: [{ id: 41, run_attempt: 2, status: 'completed', event: 'schedule', head_sha: 'aaa', html_url: 'run-41', created_at: '2026-11-25T20:07:00Z' }] };
     return new Response(JSON.stringify(body), { status: 200 });
   };
   const github = githubClient({ token: 'YOUR_TOKEN', repo: 'example/repo', apiUrl: 'https://api.example.test', fetchImpl });
   assert.deepEqual(await github.recentRuns({ workflow: 427, event: 'schedule', currentRunId: 42, createdBefore: '2026-11-26T20:07:29Z', most: 14 }), [
-    { id: 41, attempt: 2, sha: 'aaa', url: 'run-41', event: 'schedule', createdAt: '2026-11-25T20:07:00Z' },
+    { id: 41, attempt: 2, sha: 'aaa', url: 'run-41', event: 'schedule', createdAt: '2026-11-25T20:07:00Z', completed: true },
   ]);
-  assert.deepEqual(await github.commitsBetween('aaa', 'bbb'), { status: 'ahead', total: 1, commits: [{ sha: 'c1', subject: 'fix: one (#1)' }] });
+  assert.deepEqual(await github.commitsBetween('aaa', 'bbb'), { status: 'ahead', total: 1, commits: [{ sha: 'c1', subject: 'fix: one (#1)', author: 'octocat' }] });
   assert.deepEqual(calls, [
     `https://api.example.test/repos/example/repo/actions/workflows/427/runs?branch=main&event=schedule&per_page=15&created=${encodeURIComponent('<2026-11-26T20:07:29Z')}`,
     'https://api.example.test/repos/example/repo/compare/aaa...bbb',
   ]);
+});
+
+await test('asks GitHub to rerun the failed jobs of a run, and says so when it refuses', async () => {
+  const calls = [];
+  const client = status => githubClient({ token: 'YOUR_TOKEN', repo: 'example/repo', apiUrl: 'https://api.example.test', fetchImpl: async (url, { method }) => {
+    calls.push([method, url]);
+    return new Response(status === 201 ? '{}' : 'not allowed', { status });
+  } });
+  await client(201).rerunFailedJobs(41);
+  assert.deepEqual(calls, [['POST', 'https://api.example.test/repos/example/repo/actions/runs/41/rerun-failed-jobs']]);
+  await assert.rejects(client(403).rerunFailedJobs(41), /failed with HTTP 403: not allowed/);
 });
 
 await test('keeps apart the jobs that last passed in different runs of the same commit, so each links to the run it passed in', async () => {
