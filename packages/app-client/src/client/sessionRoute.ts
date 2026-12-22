@@ -2,10 +2,12 @@ import {
   hasDesktopBridge,
   mainViewFromLocation,
   mainViewPath,
+  pluginPageUrl,
+  readPluginPageFromLocation,
   readSessionIdFromLocation,
   sessionUrl,
   stripRcDevicePrefix,
-  withRcQuery,
+  withRouteQuery,
   type SessionUrlMode,
   type StandaloneMainView,
 } from '@moonshot-ai/app-core/lib';
@@ -13,6 +15,12 @@ import { v4 as randomUUID } from 'uuid';
 import { createRouter, createWebHistory, parseQuery, type RouteLocationNormalized, type Router } from 'vue-router';
 import { useWorkspaceViews } from '../composables/useWorkspaceViews';
 import { isMobileDeviceFamily } from '../composables/useIsMobile';
+import {
+  activePluginPageKey,
+  bindPluginPageRouteController,
+  checkPluginPageAvailability,
+  openPluginPageFromRoute,
+} from '../plugins/pluginPageRouteBridge';
 import { filesStore } from '../stores/files';
 import { hostsStore } from '../stores/hosts';
 import { promptStore } from '../stores/prompt';
@@ -54,7 +62,11 @@ export function routeLocation(): Pick<Location, 'pathname'> {
 function onDraftPath(): boolean {
   if (typeof window === 'undefined') return false;
   const location = routeLocation();
-  return mainViewFromLocation(location) === 'chat' && readSessionIdFromLocation(location) === undefined;
+  return (
+    mainViewFromLocation(location) === 'chat' &&
+    readSessionIdFromLocation(location) === undefined &&
+    readPluginPageFromLocation(location) === undefined
+  );
 }
 
 function canOpenSessionAdmin(): boolean {
@@ -134,7 +146,7 @@ export function createSessionRoute(deps: SessionRouteDeps) {
   function replaceWith(sessionId: string | undefined) {
     return {
       path: sessionUrl(sessionId),
-      query: parseQuery(withRcQuery('', window.location.search).slice(1)),
+      query: parseQuery(withRouteQuery('', window.location.search).slice(1)),
       state: sessionId === undefined ? { ...currentDraftState() } : undefined,
       replace: true,
     };
@@ -158,6 +170,28 @@ export function createSessionRoute(deps: SessionRouteDeps) {
 
   function applyLocation(to: RouteLocationNormalized): void {
     const location = { pathname: stripRcDevicePrefix(to.path) };
+    const pluginPage = readPluginPageFromLocation(location);
+    if (pluginPage !== undefined) {
+      sessionShellStore().mainView = 'chat';
+      if (checkPluginPageAvailability(pluginPage.key) === 'unavailable') {
+        activePluginPageKey.value = null;
+        const fallbackSid = sessionsStore().activeSessionId;
+        if (fallbackSid === undefined) {
+          showDraft();
+        }
+        writeUrl(
+          sessionUrl(fallbackSid),
+          'replace',
+          fallbackSid === undefined ? currentDraftState() : undefined,
+        );
+        return;
+      }
+      openPluginPageFromRoute(pluginPage.key);
+      return;
+    }
+    if (activePluginPageKey.value !== null) {
+      activePluginPageKey.value = null;
+    }
     const view = mainViewFromLocation(location);
     sessionShellStore().mainView = view;
     if (view !== 'chat') return;
@@ -219,6 +253,11 @@ export function createSessionRoute(deps: SessionRouteDeps) {
     return draftKey;
   }
 
+  function isOnPluginPageRoute(): boolean {
+    if (typeof window === 'undefined') return false;
+    return readPluginPageFromLocation(routeLocation()) !== undefined;
+  }
+
   function writeUrl(target: string, mode: SessionUrlMode, state?: DraftHistoryState): void {
     if (mode === 'none') return;
     if (typeof window === 'undefined' || !window.history) return;
@@ -226,13 +265,19 @@ export function createSessionRoute(deps: SessionRouteDeps) {
     const sameEntry = routeLocation().pathname === target;
     if (sameEntry && state === undefined) return;
     const history = sessionRouter().options.history;
-    const url = withRcQuery(target, window.location.search);
+    const url = withRouteQuery(target, window.location.search);
     if (mode === 'push' && !sameEntry) history.push(url, { ...state });
     else history.replace(url, { ...state });
   }
 
   function writeSessionUrl(sessionId: string | undefined, mode: SessionUrlMode): void {
     if (sessionShellStore().mainView !== 'chat') return;
+    if (mode === 'push' && activePluginPageKey.value !== null) {
+      activePluginPageKey.value = null;
+    }
+    if (mode !== 'push' && activePluginPageKey.value !== null) {
+      return;
+    }
     writeUrl(sessionUrl(sessionId), mode, sessionId === undefined ? currentDraftState() : undefined);
   }
 
@@ -240,9 +285,27 @@ export function createSessionRoute(deps: SessionRouteDeps) {
     if (view === 'sessionAdmin' && !canOpenSessionAdmin()) return;
     const path = mainViewPath(view);
     if (path === undefined) return;
+    activePluginPageKey.value = null;
     sessionShellStore().mainView = view;
     writeUrl(path, 'push');
   }
+
+  bindPluginPageRouteController({
+    writePluginPageUrl: (pageKey, mode) => {
+      const target = pluginPageUrl(pageKey);
+      if (target === undefined) return;
+      writeUrl(target, mode);
+    },
+    restoreSessionFromPluginPage: (mode) => {
+      sessionShellStore().mainView = 'chat';
+      const sid = sessionsStore().activeSessionId;
+      if (sid === undefined) {
+        showDraft();
+      }
+      writeUrl(sessionUrl(sid), mode, sid === undefined ? currentDraftState() : undefined);
+    },
+    isOnPluginPageRoute,
+  });
 
   function closeMainView(opts?: { urlMode?: 'push' | 'replace' }): void {
     if (sessionShellStore().mainView === 'chat') return;

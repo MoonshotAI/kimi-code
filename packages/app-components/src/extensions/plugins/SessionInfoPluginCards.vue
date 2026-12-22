@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, reactive, watch } from 'vue';
+import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, Icon, Switch } from '@moonshot-ai/app-ui';
+import { Button, Icon, IconButton, Switch } from '@moonshot-ai/app-ui';
 import {
   SESSION_CARD_MAX_HEIGHT,
   useUiPlugins,
@@ -9,16 +9,38 @@ import {
   type PluginSessionCardTone,
   type UiPluginSessionCardEntry,
 } from '@moonshot-ai/app-client/plugins';
+import PluginQuickActionsMenu from './PluginQuickActionsMenu.vue';
 
 const STORAGE_PREFIX = 'kimi.pluginCardExpanded:';
 const DEFAULT_FRAME_HEIGHT = 44;
 const MAX_ACTIONS = 3;
+
+const emit = defineEmits<{
+  openSettings: [pluginId: string];
+  manageAllPlugins: [];
+}>();
 
 const { t } = useI18n();
 const uiPlugins = useUiPlugins();
 const { sessionCards, triggerSessionCardAction, triggerSessionCardToggle } = uiPlugins;
 const expandedOverrides = reactive<Record<string, boolean>>({});
 const approvalPendingByPlugin = reactive<Record<string, boolean>>({});
+const pluginQuickMenuRef = ref<InstanceType<typeof PluginQuickActionsMenu> | null>(null);
+
+function onToggleCardMenu(event: MouseEvent, card: UiPluginSessionCardEntry): void {
+  void pluginQuickMenuRef.value?.toggleAnchored(event, {
+    pluginId: card.pluginId,
+    anchorKey: card.key,
+    align: 'right',
+  });
+}
+
+function onCardContextMenu(event: MouseEvent, card: UiPluginSessionCardEntry): void {
+  void pluginQuickMenuRef.value?.openContextMenu(event, {
+    pluginId: card.pluginId,
+    anchorKey: card.key,
+  });
+}
 
 async function onApproveCardPlugin(pluginId: string): Promise<void> {
   if (approvalPendingByPlugin[pluginId]) return;
@@ -193,29 +215,47 @@ function rowToneClass(tone: 'neutral' | 'warning' | 'danger' | 'success' | undef
       :class="{ 'is-collapsed': !isCardExpanded(card) }"
       :data-plugin-card="card.key"
     >
-      <button
-        type="button"
-        class="sipc-heading"
-        :aria-expanded="isCardExpanded(card)"
-        @click="toggleCard(card)"
+      <div
+        class="sipc-head-row"
+        :class="{ 'is-menu-open': pluginQuickMenuRef?.isOpenForKey(card.key) === true }"
+        @contextmenu.prevent.stop="onCardContextMenu($event, card)"
       >
-        <span class="sipc-title" :title="card.title">{{ card.title }}</span>
-        <span
-          v-if="headingSummary(card) || showStatusDot(card)"
-          class="sipc-inline-summary"
-          :class="statusToneClass(effectiveSummaryTone(card))"
-          :title="headingSummary(card)"
+        <button
+          type="button"
+          class="sipc-heading"
+          :aria-expanded="isCardExpanded(card)"
+          @click="toggleCard(card)"
         >
-          <span v-if="showStatusDot(card)" class="sipc-status-dot" aria-hidden="true" />
-          <span v-if="headingSummary(card)" class="sipc-status-text">{{ headingSummary(card) }}</span>
-        </span>
-        <Icon
-          class="sipc-chevron"
-          :class="{ collapsed: !isCardExpanded(card) }"
-          name="chevron-down"
+          <span class="sipc-title" :title="card.title">{{ card.title }}</span>
+          <span
+            v-if="headingSummary(card) || showStatusDot(card)"
+            class="sipc-inline-summary"
+            :class="statusToneClass(effectiveSummaryTone(card))"
+            :title="headingSummary(card)"
+          >
+            <span v-if="showStatusDot(card)" class="sipc-status-dot" aria-hidden="true" />
+            <span v-if="headingSummary(card)" class="sipc-status-text">{{ headingSummary(card) }}</span>
+          </span>
+          <Icon
+            class="sipc-chevron"
+            :class="{ collapsed: !isCardExpanded(card) }"
+            name="chevron-down"
+            size="sm"
+          />
+        </button>
+        <IconButton
+          class="sipc-more"
           size="sm"
-        />
-      </button>
+          :label="t('settings.plugins.moreActions')"
+          :tooltip="t('settings.plugins.moreActions')"
+          aria-haspopup="menu"
+          :aria-expanded="pluginQuickMenuRef?.isOpenForKey(card.key) === true"
+          :data-testid="`plugin-card-more-${card.key}`"
+          @click.stop="onToggleCardMenu($event, card)"
+        >
+          <Icon name="dots-horizontal" size="sm" />
+        </IconButton>
+      </div>
 
       <div v-if="isCardExpanded(card)" class="sipc-body">
         <div
@@ -324,6 +364,11 @@ function rowToneClass(tone: 'neutral' | 'warning' | 'danger' | 'success' | undef
         </template>
       </div>
     </section>
+    <PluginQuickActionsMenu
+      ref="pluginQuickMenuRef"
+      @open-settings="emit('openSettings', $event)"
+      @manage-all="emit('manageAllPlugins')"
+    />
   </div>
 </template>
 
@@ -353,7 +398,14 @@ function rowToneClass(tone: 'neutral' | 'warning' | 'danger' | 'success' | undef
   background-color: var(--color-line);
   pointer-events: none;
 }
+.sipc-head-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+}
 .sipc-heading {
+  flex: 1;
   width: 100%;
   min-width: 0;
   min-height: 28px;
@@ -370,6 +422,22 @@ function rowToneClass(tone: 'neutral' | 'warning' | 'danger' | 'success' | undef
 .sipc-heading:focus-visible {
   outline: none;
   box-shadow: var(--p-focus-ring);
+}
+.sipc-more {
+  flex: none;
+  opacity: 0;
+  width: 0;
+  overflow: hidden;
+  pointer-events: none;
+  transition: opacity var(--duration-fast) var(--ease-out);
+}
+.sipc-head-row:hover .sipc-more,
+.sipc-head-row:focus-within .sipc-more,
+.sipc-head-row.is-menu-open .sipc-more {
+  opacity: 1;
+  width: var(--icon-button-sm);
+  overflow: visible;
+  pointer-events: auto;
 }
 .sipc-title {
   flex: 1;

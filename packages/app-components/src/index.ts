@@ -150,6 +150,7 @@ export { default as InstalledPlugins } from './extensions/plugins/InstalledPlugi
 export { default as PluginDetails } from './extensions/plugins/PluginDetails.vue';
 export { default as PluginMarketplace } from './extensions/plugins/PluginMarketplace.vue';
 export { default as PluginPermissionDialog } from './extensions/plugins/PluginPermissionDialog.vue';
+export { default as PluginQuickActionsMenu } from './extensions/plugins/PluginQuickActionsMenu.vue';
 export { default as PluginRuntimePermissionHost } from './extensions/plugins/PluginRuntimePermissionHost.vue';
 export { default as PluginSectionList } from './extensions/plugins/PluginSectionList.vue';
 export { default as PluginUiGovernanceSection } from './extensions/plugins/PluginUiGovernanceSection.vue';

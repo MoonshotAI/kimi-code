@@ -11,7 +11,11 @@ import { resolveUpgradeRegion } from '@moonshot-ai/app-core/lib';
 import type { AttachmentEntry } from '@moonshot-ai/app-composer/features/attachment';
 import { hostsStore } from '../stores/hosts';
 import { uiPreferencesStore } from '../stores/uiPreferences';
-import { requestPluginDetailsFocus } from './pluginDetailsFocus';
+import {
+  clearPluginsInstalledListFocus,
+  requestPluginDetailsFocus,
+  requestPluginsInstalledListFocus,
+} from './pluginDetailsFocus';
 
 export type PendingWorkspaceSubmit = {
   prompt: PromptEnvelope;
@@ -59,6 +63,7 @@ watch([showSettings, showMobileSettings], ([settingsOpen, mobileOpen]) => {
     settingsHighlightKey.value = undefined;
     hostsStore().requestFocus(null);
     requestPluginDetailsFocus(null);
+    clearPluginsInstalledListFocus();
   }
 });
 
@@ -165,6 +170,25 @@ export function openPluginSettings(pluginId?: string): void {
     void nextTick(() => {
       if (seq !== dialogOpenSeq) return;
       requestPluginDetailsFocus(pluginId ?? null);
+      settingsInitialTab.value = 'plugins';
+      showSettings.value = true;
+    });
+  } else {
+    showSettings.value = true;
+  }
+}
+
+export function openAllPluginsManager(): void {
+  const seq = ++dialogOpenSeq;
+  showMobileSettings.value = false;
+  settingsHighlightKey.value = undefined;
+  requestPluginsInstalledListFocus();
+  settingsInitialTab.value = 'plugins';
+  if (showSettings.value) {
+    showSettings.value = false;
+    void nextTick(() => {
+      if (seq !== dialogOpenSeq) return;
+      requestPluginsInstalledListFocus();
       settingsInitialTab.value = 'plugins';
       showSettings.value = true;
     });
@@ -335,6 +359,7 @@ export function useAppDialogs(dialogDeps?: AppDialogsDeps) {
     openArchivedSettings,
     openHostSettings,
     openPluginSettings,
+    openAllPluginsManager,
     openAgentSettings: () => openAgentSettings(isMobile.value),
     dropPendingWorkspaceSubmit,
     completeWorkspaceCreation,

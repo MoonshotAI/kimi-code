@@ -615,7 +615,7 @@ if (pluginDebugId !== null) {
       const firstPage = pagesList.find((entry) => entry.pluginId === pluginDebugId);
       if (firstPage !== undefined) {
         pluginDebugAutoFocused = true;
-        openPluginPage(firstPage.key);
+        openPluginPage(firstPage.key, { urlMode: 'replace' });
         return;
       }
       const firstPanel = panelsList.find((entry) => entry.pluginId === pluginDebugId);
@@ -1431,8 +1431,10 @@ provide(panelApiKey, {
 watch(
   () => client.mainView.value,
   (view) => {
-    closePluginPage();
-    if (view !== 'chat') panel.leaveChatView();
+    if (view !== 'chat') {
+      closePluginPage({ syncUrl: false });
+      panel.leaveChatView();
+    }
   },
 );
 
@@ -1492,10 +1494,13 @@ onMounted(() => {
         conversationPaneRef.value?.focusComposer();
       },
       sendPrompt: async ({ text, sessionId }) => {
-        closePluginPage();
-        sessionShellStore().mainView = 'chat';
         if (sessionId && sessionId !== client.activeSessionId.value) {
+          closePluginPage({ syncUrl: false });
+          sessionShellStore().mainView = 'chat';
           await client.selectSession(sessionId);
+        } else {
+          closePluginPage();
+          sessionShellStore().mainView = 'chat';
         }
         await nextTick();
         const prompt = client.createPromptEnvelope({ text, attachments: [] });
@@ -1511,7 +1516,7 @@ onMounted(() => {
         await client.steerPrompt(prompt, undefined, sessionId);
       },
       selectSession: async (sessionId) => {
-        closePluginPage();
+        closePluginPage({ syncUrl: false });
         sessionShellStore().mainView = 'chat';
         await client.selectSession(sessionId);
         await nextTick();
@@ -2815,18 +2820,18 @@ function setFontScaleFromSettings(
 }
 
 function handleCreateSession(): void {
-  closePluginPage();
+  closePluginPage({ syncUrl: false });
   if (openNewSessionDraft()) focusComposerAfterDraft();
 }
 
 function handleCreateSessionInWorkspace(workspaceId: string): void {
-  closePluginPage();
+  closePluginPage({ syncUrl: false });
   setSessionIntent('sidebar');
   if (client.openWorkspaceDraft(workspaceId, { entry: 'workspace' })) focusComposerAfterDraft();
 }
 
 function handleDraftWorkspaceSelect(workspaceId: string): void {
-  closePluginPage();
+  closePluginPage({ syncUrl: false });
   if (client.openWorkspaceDraft(workspaceId)) focusComposerAfterDraft();
 }
 
@@ -2834,7 +2839,7 @@ function handleSelectSession(selection: {
   sessionId: string;
   source: SessionCreatedSource;
 }): void {
-  closePluginPage();
+  closePluginPage({ syncUrl: false });
   void client.selectSession(selection.sessionId, { source: selection.source }).then(async () => {
     await nextTick();
     if (activeSessionId.value !== selection.sessionId || mainView.value !== 'chat') return;

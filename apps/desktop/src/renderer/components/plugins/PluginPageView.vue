@@ -3,6 +3,7 @@ import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Button, Icon, IconButton } from '@moonshot-ai/app-ui';
 import { ICONS, type IconName } from '@moonshot-ai/app-ui/icons';
+import { PluginQuickActionsMenu } from '@moonshot-ai/app-components';
 import { usePlugins } from '@moonshot-ai/app-client/composables';
 import {
   reloadPluginSandbox,
@@ -20,6 +21,7 @@ const { state: shelfState, setEnabled, busyKey } = usePlugins();
 const { pages, activePluginPageKey, pluginCrashErrors, pendingRuntimePermissionRequest } = useUiPlugins();
 
 const hostSlotEl = ref<HTMLElement | null>(null);
+const pluginQuickMenuRef = ref<InstanceType<typeof PluginQuickActionsMenu> | null>(null);
 const failedPluginPageIcons = ref<Record<string, string>>({});
 const activePage = computed<UiPluginPageEntry | null>(
   () => pages.value.find((entry) => entry.key === activePluginPageKey.value) ?? null,
@@ -95,13 +97,32 @@ async function onDisable(): Promise<void> {
   emit('close');
 }
 
+function onToggleMoreMenu(event: MouseEvent): void {
+  const page = activePage.value;
+  if (!page) return;
+  void pluginQuickMenuRef.value?.toggleAnchored(event, {
+    pluginId: page.pluginId,
+    anchorKey: page.key,
+    align: 'right',
+  });
+}
+
+function onTitleContextMenu(event: MouseEvent): void {
+  const page = activePage.value;
+  if (!page) return;
+  void pluginQuickMenuRef.value?.openContextMenu(event, {
+    pluginId: page.pluginId,
+    anchorKey: page.key,
+  });
+}
+
 defineExpose({ hostSlotEl, activePage });
 </script>
 
 <template>
   <main class="plugin-page-view" role="main" :aria-label="activePage?.title ?? ''">
     <header class="ppv-head">
-      <div class="ppv-title-wrap">
+      <div class="ppv-title-wrap" @contextmenu.prevent.stop="onTitleContextMenu">
         <img
           v-if="hasValidPluginPageIconUrl(activePage)"
           class="ppv-custom-icon"
@@ -126,6 +147,18 @@ defineExpose({ hostSlotEl, activePage });
           <Icon name="refresh" size="sm" />
         </IconButton>
         <IconButton
+          v-if="activePage"
+          size="sm"
+          :label="t('settings.plugins.moreActions')"
+          :tooltip="t('settings.plugins.moreActions')"
+          aria-haspopup="menu"
+          :aria-expanded="pluginQuickMenuRef?.open === true"
+          data-testid="plugin-page-more-btn"
+          @click.stop="onToggleMoreMenu"
+        >
+          <Icon name="dots-horizontal" size="sm" />
+        </IconButton>
+        <IconButton
           size="sm"
           :label="t('common.close')"
           :tooltip="t('common.close')"
@@ -135,6 +168,7 @@ defineExpose({ hostSlotEl, activePage });
         </IconButton>
       </div>
     </header>
+    <PluginQuickActionsMenu ref="pluginQuickMenuRef" :plugin-id="activePage?.pluginId" />
     <div v-if="crashMessage" class="ppv-crash-bar" role="alert" data-testid="plugin-page-crash-bar">
       <Icon name="alert-triangle" size="sm" class="ppv-crash-icon" />
       <span class="ppv-crash-text">

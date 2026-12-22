@@ -1,10 +1,20 @@
 <script setup lang="ts">
 import { computed, nextTick, ref } from 'vue';
 import { menuNavigationIndex, Icon, Menu, MenuItem } from '@moonshot-ai/app-ui';
+import { type IconName } from '@moonshot-ai/app-ui/icons';
 import { useAnchoredMenu } from '../composables/useAnchoredMenu';
 
-const props = defineProps<{ items: Array<{ id: string; label: string; icon?: string; disabled?: boolean }> }>();
-const hasIcons = computed(() => props.items.some(item => item.icon !== undefined));
+const props = defineProps<{
+  items: Array<{
+    kind?: 'item' | 'separator';
+    id: string;
+    label?: string;
+    icon?: string;
+    disabled?: boolean;
+    danger?: boolean;
+  }>;
+}>();
+const hasIcons = computed(() => props.items.some(item => item.kind !== 'separator' && item.icon !== undefined));
 const emit = defineEmits<{ select: [id: string] }>();
 const menuRef = ref<InstanceType<typeof Menu> | null>(null);
 const menu = useAnchoredMenu(menuRef);
@@ -43,11 +53,14 @@ defineExpose({ show, close: menu.close });
   <Teleport to="body">
     <Transition name="ui-menu-pop">
       <Menu v-if="menu.open.value" ref="menuRef" class="ui-menu-floating panel-context-menu" :style="menu.menuStyle.value" @keydown="onKeydown">
-        <MenuItem v-for="item in items" :key="item.id" :disabled="item.disabled" @click="select(item.id)">
-          <Icon v-if="item.icon" :name="item.icon" />
-          <span v-else-if="hasIcons" class="panel-menu-icon-space" aria-hidden="true" />
-          <span>{{ item.label }}</span>
-        </MenuItem>
+        <template v-for="(item, idx) in items" :key="item.kind === 'separator' ? `sep-${idx}` : item.id">
+          <MenuItem v-if="item.kind === 'separator'" separator />
+          <MenuItem v-else :disabled="item.disabled" :danger="item.danger" @click="select(item.id)">
+            <Icon v-if="item.icon" :name="item.icon as IconName" />
+            <span v-else-if="hasIcons" class="panel-menu-icon-space" aria-hidden="true" />
+            <span>{{ item.label }}</span>
+          </MenuItem>
+        </template>
       </Menu>
     </Transition>
   </Teleport>
