@@ -257,6 +257,12 @@ await test('lists the failed E2E cases of the last attempt only, once per case',
   assert.deepEqual(lines, ['· answers the first prompt（acp、acp-bare）：expected a reply']);
 });
 
+await test('marks a case the suite limit cut short, so it does not read as a failure of its own', async () => {
+  const errors = ['被整体时限停下'];
+  const failures = [{ project: 'ACP', title: 'waits for the reply', status: 'interrupted', note: '' }];
+  assert.deepEqual(await failedCases({ run: { id: 1 }, attempt: 1 }, async () => [{ attempt: 1, errors, failures }]), ['· waits for the reply（ACP）（被中断）', '· 用例以外的错误：被整体时限停下']);
+});
+
 await test('lists the errors in the logs of the failed CI jobs, and names a job whose log says nothing or cannot be read', async () => {
   const logs = {
     '1-1-lint': '\uFEFF2026-12-01T00:00:00.0000000Z \u001B[31m✗ app-boundaries: new violations\u001B[39m\n2026-12-01T00:00:01.0000000Z ✓ guards: OK\n2026-12-01T00:00:01.0000000Z ##[error]Process completed with exit code 1.',

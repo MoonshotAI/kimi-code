@@ -27,7 +27,7 @@ const RUN_ID = /^\d+$/;
 
 const CONCLUSIONS = { failure: '失败', cancelled: '被取消', timed_out: '超时', action_required: '等人批准', neutral: '结果不明' };
 
-const CASE_STATUSES = { failed: '', timedOut: '（超时）', interrupted: '（被中断）' };
+export const CASE_STATUSES = { failed: '', timedOut: '（超时）', interrupted: '（被中断）' };
 
 const VERDICTS = ['每次都复现', '时有时无', '复跑都通过', '没有复跑'];
 export const UNIT_JOBS = ['Windows unit tests', 'macOS unit tests', 'Linux unit tests on the latest LTS Node'];

@@ -6,6 +6,18 @@ has_workspace_glyph() {
   families=$(fc-list ':charset=6d4b' family 2>/dev/null) && [[ -n "$families" ]]
 }
 
+# A mirror can slow to a few kilobytes a second without ever failing, which
+# Acquire::Retries does not catch. Start over instead: apt keeps what it already
+# downloaded, and a new connection is usually fast again.
+within_limit() {
+  local attempt status
+  for attempt in 1 2 3; do
+    sudo timeout --kill-after=10 120 "$@" && return 0 || status=$?
+    echo "Attempt $attempt of 3 ended with $status: $*" >&2
+  done
+  return "$status"
+}
+
 packages=(xvfb libgtk-3-0t64 libgbm1 libasound2t64)
 if ! has_workspace_glyph; then
   packages+=(fontconfig fonts-noto-cjk)
@@ -17,7 +29,8 @@ for package in "${packages[@]}"; do
       -o Dir::Etc::sourceparts=-
       -o Acquire::Retries=3
     )
-    sudo apt-get "${options[@]}" --no-list-cleanup update
+    within_limit apt-get "${options[@]}" --no-list-cleanup update
+    within_limit apt-get "${options[@]}" install -y --no-upgrade --download-only "${packages[@]}"
     sudo apt-get "${options[@]}" install -y --no-upgrade "${packages[@]}"
     break
   fi
