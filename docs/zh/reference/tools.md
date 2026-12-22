@@ -27,7 +27,7 @@
 
 **`Edit`** 接受 `path`、`old_string`（要替换的精确文本）和 `new_string`（替换后的文本）。默认只替换唯一一处匹配，若文件中存在多处相同内容会报错并提示使用 `replace_all: true`。`old_string` 与 `new_string` 不能相同。目标文件必须在本会话中先用 `Read` 读过；若文件自读取后在磁盘上发生变化，编辑会被拒绝。
 
-**`Grep`** 调用 ripgrep 搜索文件内容，支持正则表达式（`pattern`）、搜索路径（`path`）、文件类型过滤（`type`，如 `ts`、`py`）、glob 过滤（`glob`）和输出模式（`output_mode`：`files_with_matches` / `content` / `count_matches`，默认 `files_with_matches`）。`content` 模式支持上下文行（`-A`、`-B`、`-C`）、忽略大小写（`-i`）、行号（`-n`，默认 true）、跨行匹配（`multiline`）。所有模式支持 `offset` + `head_limit` 分页，`head_limit` 默认 250、传 0 表示不限。`.env`、私钥等敏感文件会被自动过滤；`include_ignored=true` 可搜索被 `.gitignore` 忽略的文件，但敏感文件仍保持过滤。
+**`Grep`** 调用 ripgrep 搜索文件内容，支持正则表达式（`pattern`）、搜索路径（`path`）、文件类型过滤（`type`，如 `ts`、`py`）、glob 过滤（`glob`）和输出模式（`output_mode`：`files_with_matches` / `content` / `count_matches`，默认 `files_with_matches`）。`content` 模式支持上下文行（`-A`、`-B`、`-C`）、忽略大小写（`-i`）、行号（`-n`，默认 true）、跨行匹配（`multiline`）。所有模式支持 `offset` + `head_limit` 分页，`head_limit` 默认 250、传 0 表示不限；`files_with_matches` 按修改时间从新到旧排列，其余模式按文件路径排列，因此文件没有变化时可以连续翻页。`.env`、私钥等敏感文件会被自动过滤；`include_ignored=true` 可搜索被 `.gitignore` 忽略的文件，但敏感文件仍保持过滤。
 
 **`Glob`** 按 glob 模式（`pattern`）在指定目录（`path`，默认工作目录）中匹配文件，结果按修改时间倒序排列，默认返回 100 条。默认尊重 `.gitignore`、`.ignore` 和 `.rgignore`；设置 `include_ignored=true` 可包含构建产物等被忽略的文件，但敏感文件仍会被过滤。支持 `*.{ts,tsx}` 这类花括号模式，也允许宽泛通配符模式。
 
@@ -50,7 +50,7 @@
 - `description`：后台任务描述，`run_in_background=true` 时必填
 - `disable_timeout`：兼容保留参数；后台任务默认已无超时，设 `true` 仅用于覆盖配置的 `bash_task_timeout_s` 超时限制
 
-前台模式会阻塞当前轮次，直到命令结束或超时；命令运行期间，TUI 会把 stdout 和 stderr 流式显示在正在运行的 `Bash` 工具卡片中。前台命令超时后默认不会被终止，而是转为后台任务继续运行（后台默认无超时）；如需恢复超时即终止的行为，将 `[background]` 的 [`bash_auto_background_on_timeout`](../configuration/config-files.md#background) 设为 `false`。如需给后台任务设置默认超时，可通过 [`bash_task_timeout_s`](../configuration/config-files.md#background) 配置秒数（缺省或 `0` = 无超时）。后台模式立即返回任务 ID，任务结束时自动通知 Agent。每次执行都会在子进程环境中注入当前会话的 `KIMI_CODE_SESSION_ID` 与所属工作区的 `KIMI_CODE_WORKSPACE_ID`。stdin 始终被关闭，交互式命令会立即收到 EOF。任务被停止或命中显式配置的后台超时时采用两阶段终止策略（SIGTERM → 5 秒宽限期 → SIGKILL），确保进程可靠结束。Windows 平台默认使用 Git Bash。
+前台模式会阻塞当前轮次，直到命令结束或超时；命令运行期间，TUI 会把 stdout 和 stderr 流式显示在正在运行的 `Bash` 工具卡片中。前台命令超时后默认不会被终止，而是转为后台任务继续运行（后台默认无超时）；如需恢复超时即终止的行为，将 `[background]` 的 [`bash_auto_background_on_timeout`](../configuration/config-files.md#background) 设为 `false`。如需给后台任务设置默认超时，可通过 [`bash_task_timeout_s`](../configuration/config-files.md#background) 配置秒数（缺省或 `0` = 无超时）。后台模式立即返回任务 ID，任务结束时自动通知 Agent。每次执行都会在子进程环境中注入当前会话的 `KIMI_CODE_SESSION_ID` 与所属工作区的 `KIMI_CODE_WORKSPACE_ID`。stdin 始终被关闭，交互式命令会立即收到 EOF。任务被停止或命中显式配置的后台超时时采用两阶段终止策略（SIGTERM → 5 秒宽限期 → SIGKILL），确保进程可靠结束。在 macOS 和 Linux 上，命令用 `&` 或 `nohup` 留下的进程可以在会话期间继续运行，关闭、归档或删除会话以及退出 Kimi Code 时会以同样的方式结束；把 [`keep_alive_on_exit`](../configuration/config-files.md#background) 设为 `true` 可保留它们。Windows 平台默认使用 Git Bash。
 
 ## 网络类
 
@@ -152,24 +152,21 @@ swarm mode 开启期间，`AgentSwarm` 会自动放行。权限规则只能按�
 
 ## 后台任务
 
-后台任务工具用于管理通过 `Bash`、`Agent` 或 `AskUserQuestion` 启动的后台任务。任务进入终止状态时会自动把状态和已保存的输出路径（问题任务则直接送回答案）送回 Agent；如需提前检查进度，使用 `TaskOutput`；如果下一步必须等待某个任务的结果，使用 `WaitFor` 在当前轮次内等待。
+后台任务工具用于管理通过 `Bash`、`Agent` 或 `AskUserQuestion` 启动的后台任务。任务进入终止状态时会自动把状态和输出（不超过 2 KB 时直接内联原文，否则给出已保存的输出路径；问题任务则直接送回答案）送回 Agent；使用 `TaskList` 枚举当前任务，使用 `TaskOutput` 读取增量输出或在当前轮次内等待结果。上下文压缩（compaction）后，Agent 会收到一条提醒，列出仍在运行的后台任务。
 
 | 工具 | 默认审批 | 说明 |
 | --- | --- | --- |
 | `TaskList` | 自动放行 | 列出后台任务 |
-| `TaskOutput` | 自动放行 | 查看后台任务的输出 |
+| `TaskOutput` | 自动放行 | 读取后台任务的增量输出，或等待后台任务结束 |
 | `TaskStop` | 需审批 | 停止正在运行的后台任务 |
-| `WaitFor` | 自动放行 | 等待后台任务结束 |
 
-**`TaskList`** 返回后台任务列表。可选参数 `active_only`（默认 true，仅列出运行中的任务）和 `limit`（默认 20，取值范围 1–100）。
+**`TaskList`** 返回后台任务列表，包含 `task_id`、状态、描述、可读的 `Wall time`（已耗时）、ISO 格式的 `started_at`（结束后含 `ended_at`）以及 `output_size_bytes`。可选参数 `active_only`（默认 true，仅列出运行中的任务）和 `limit`（默认 20，取值范围 1–100；超出时会附总数提示）。
 
-**`TaskOutput`** 根据 `task_id` 返回任务状态与输出。内联预览最多包含最近 32 KB 的内容；完整日志保存在磁盘上，工具会一并返回 `output_path` 并提示通过 `Read` 分页读取。该调用始终是非阻塞的——立即返回当前快照，任务完成会通过自动通知送达。
+**`TaskOutput`** 立即读取后台任务的增量输出，或把当前轮次挂起，直到后台任务结束、超时或收到 steer 消息。参数：`task_id`（`timeout` 为 `0` 时必填）和 `timeout`（可选，单位秒，0–1500，硬上限 25 分钟，默认 0）。传入 `task_id` 且省略 `timeout`（或传 `0`）时立即返回非阻塞快照（`output_status: snapshot`）。每次带 `task_id` 的调用（快照、完成、超时或中断）都会返回 `[old_output]`（最多 20 行已读上下文）与 `[new_output]`（自上次 `TaskOutput` 以来新增的字节，最多 32 KB）；完整日志保存在 `output_path`，可用 `Read` 分页读取。不传 `task_id` 且 `timeout` 为正数时，调用时刻运行中的任意一个后台任务结束即返回；当前没有运行中的后台任务时立即返回。超时不是错误——结果会带上 `task_id` 的最新增量输出并列出仍在运行的任务，Agent 可以再次等待，也可以先处理其他工作。
 
 **`TaskStop`** 接受 `task_id` 和可选的 `reason`（默认 `Stopped by TaskStop`），返回任务状态。对已结束的任务也能安全调用。停止后台子代理后，用同一个 `task_id` 调用 `TaskOutput`，可查看子代理已经写出的文字。此时的文字会标注为未完成。如果用户要求继续这项工作，把 `Agent` 启动时返回的 `agent_id` 传给 `Agent` 的 `resume` 参数。
 
-**`WaitFor`**（实验性功能，默认关闭；可在终端 `/lab` 中开启 **WaitFor tool**、在桌面端与 Web UI「设置 > 实验室」中开启 **等待后台任务**、在 `config.toml` 的 `[experimental.cli]` 或 `[experimental.desktop]` 下写入 `wait_for = true`，或设置 `KIMI_CODE_EXPERIMENTAL_WAIT_FOR=1` 启用）把当前轮次挂起，直到后台任务结束、超时或有新输入注入当前轮次。参数：`timeout`（必填，单位秒，上限 90）和可选的 `task_id`。不传 `task_id` 时，调用时刻运行中的任意一个后台任务结束即返回；当前没有运行中的后台任务时立即返回。超时不是错误——结果会列出仍在运行的任务，Agent 可以再次等待，也可以先处理其他工作。新消息会提前结束本次等待。
-
-在终端中，Agent 等待期间按 `Enter` 会将消息注入当前轮次，等待开始时已在队列中的消息也会被自动注入。如果队列中有 Shell 命令或 Skill，则不会自动投递，队列和新输入仍排队到轮次结束。按 `Ctrl-S` 可手动将编辑器和队列中的非 Shell 输入注入当前轮次。在 Agent 读取之前，注入的文字保持淡色；如果消息因轮次中断转入后续轮次，淡色会持续到后续轮次开始。后台任务继续运行，完成后仍会自动通知。已通过 `WaitFor` 汇报结果的任务不会再推送自动完成通知。
+在终端中，Agent 在正数 `timeout` 的 `TaskOutput` 等待期间按 `Enter` 会将消息注入当前轮次，等待开始时已在队列中的消息也会被自动注入。如果队列中有 Shell 命令或 Skill，则不会自动投递，队列和新输入仍排队到轮次结束。按 `Ctrl-S` 可手动将编辑器和队列中的非 Shell 输入注入当前轮次。在 Agent 读取之前，注入的文字保持淡色；如果消息因轮次中断转入后续轮次，淡色会持续到后续轮次开始。后台任务继续运行，完成后仍会自动通知。
 
 ## 定时任务
 

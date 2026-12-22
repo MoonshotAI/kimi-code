@@ -2,12 +2,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ManagedQuota } from '../src/api/types';
 import {
   MAX_USER_LEVEL,
+  extractQuotaResetPercent,
   formatQuotaLabel,
+  formatQuotaResetCardRowTitle,
+  formatQuotaResetTimestamp,
   formatResetAt,
   isCodeMembershipPlan,
   isFreePlan,
+  isQuotaResetBusinessErrorCode,
   moneyParts,
   monthlyBreakdown,
+  quotaResetApiLanguage,
   quotaUsageRows,
   shouldShowUpgrade,
   usagePercent,
@@ -20,6 +25,7 @@ const zhStrings: Record<string, string> = {
   'settings.planUsage.monthlyLimit': '每月上限',
   'settings.planUsage.resetsIn': '{duration}后重置',
   'settings.planUsage.resetDone': '已重置',
+  'settings.quotaReset.defaultCardName': '额度重置卡',
 };
 
 const enStrings: Record<string, string> = {
@@ -211,5 +217,31 @@ describe('moneyParts', () => {
     expect(moneyParts(325, 'CNY')).toEqual({ symbol: '¥', number: '3.25' });
     expect(moneyParts(1000, 'USD')).toEqual({ symbol: '$', number: '10.00' });
     expect(moneyParts(250, 'EUR')).toEqual({ symbol: '', number: '2.50 EUR' });
+  });
+});
+
+describe('quota reset card helpers', () => {
+  it('extracts card percentage and returns verbatim card_name with a fallback', () => {
+    expect(extractQuotaResetPercent('额度重置卡 · 25%')).toBe('25%');
+    expect(extractQuotaResetPercent('Quota Reset Card · 12.5%')).toBe('12.5%');
+    expect(extractQuotaResetPercent('额度重置卡')).toBeNull();
+    expect(formatQuotaResetCardRowTitle('额度重置卡 · 25%', t)).toBe('额度重置卡 · 25%');
+    expect(formatQuotaResetCardRowTitle('Credit Reset Card · 11%', t)).toBe('Credit Reset Card · 11%');
+    expect(formatQuotaResetCardRowTitle('   ', t)).toBe('额度重置卡');
+  });
+
+  it('formats valid timestamps as YYYY/MM/DD HH:mm and ignores invalid strings', () => {
+    const localDate = new Date(2026, 11, 20, 23, 59, 0);
+    expect(formatQuotaResetTimestamp(localDate.toISOString())).toBe('2026/12/20 23:59');
+    expect(formatQuotaResetTimestamp('invalid-date')).toBe('');
+  });
+
+  it('maps UI locales to X-Language values and recognizes quota reset business error codes', () => {
+    expect(quotaResetApiLanguage('zh')).toBe('zh-CN');
+    expect(quotaResetApiLanguage('zh-CN')).toBe('zh-CN');
+    expect(quotaResetApiLanguage('en')).toBe('en-US');
+    expect(isQuotaResetBusinessErrorCode('REASON_QUOTA_RESET_CARD_USED')).toBe(true);
+    expect(isQuotaResetBusinessErrorCode('invalid_request_error')).toBe(false);
+    expect(isQuotaResetBusinessErrorCode(undefined)).toBe(false);
   });
 });

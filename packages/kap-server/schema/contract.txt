@@ -338,7 +338,7 @@ GET /api/v1/mcp/entries param query:source<#1>[]: enum "custom"|"managed"|"plugi
 GET /api/v1/mcp/entries response 200: oneOf
 GET /api/v1/mcp/entries response 200<code=0>.code: enum 0
 GET /api/v1/mcp/entries response 200<code=0>.data.servers: array
-GET /api/v1/mcp/entries response 200<code=0>.data.servers[]: shape 9c8ba515
+GET /api/v1/mcp/entries response 200<code=0>.data.servers[]: shape aebae418
 GET /api/v1/mcp/entries response 200<code=0>.data: object closed
 GET /api/v1/mcp/entries response 200<code=0>.details: any optional
 GET /api/v1/mcp/entries response 200<code=0>.msg: string
@@ -465,6 +465,47 @@ GET /api/v1/oauth/login response 200.msg: string
 GET /api/v1/oauth/login response 200.request_id: string
 GET /api/v1/oauth/login response 200: object closed
 GET /api/v1/oauth/login: operation
+GET /api/v1/oauth/quota-reset-cards param query:language: string minLength=1 optional
+GET /api/v1/oauth/quota-reset-cards param query:page_size: integer minimum=0 maximum=100 optional
+GET /api/v1/oauth/quota-reset-cards param query:page_token: string minLength=1 optional
+GET /api/v1/oauth/quota-reset-cards param query:provider: string minLength=1 optional
+GET /api/v1/oauth/quota-reset-cards response 200: oneOf
+GET /api/v1/oauth/quota-reset-cards response 200<code=0>.code: enum 0
+GET /api/v1/oauth/quota-reset-cards response 200<code=0>.data: oneOf
+GET /api/v1/oauth/quota-reset-cards response 200<code=0>.data<#0>.available_cards: array
+GET /api/v1/oauth/quota-reset-cards response 200<code=0>.data<#0>.available_cards[]: shape 22b16319
+GET /api/v1/oauth/quota-reset-cards response 200<code=0>.data<#0>.history_cards: array
+GET /api/v1/oauth/quota-reset-cards response 200<code=0>.data<#0>.history_cards[]: shape 22b16319
+GET /api/v1/oauth/quota-reset-cards response 200<code=0>.data<#0>.kind: enum "ok"
+GET /api/v1/oauth/quota-reset-cards response 200<code=0>.data<#0>.next_page_token: string minLength=1 optional
+GET /api/v1/oauth/quota-reset-cards response 200<code=0>.data<#0>: object closed
+GET /api/v1/oauth/quota-reset-cards response 200<code=0>.data<#1>: shape 47a78a33
+GET /api/v1/oauth/quota-reset-cards response 200<code=0>.details: any optional
+GET /api/v1/oauth/quota-reset-cards response 200<code=0>.msg: string
+GET /api/v1/oauth/quota-reset-cards response 200<code=0>.request_id: string
+GET /api/v1/oauth/quota-reset-cards response 200<code=0>: object closed
+GET /api/v1/oauth/quota-reset-cards response 200<code=40001>: shape a642160a
+GET /api/v1/oauth/quota-reset-cards/{card_id}/eligibility param path:card_id: string minLength=1
+GET /api/v1/oauth/quota-reset-cards/{card_id}/eligibility param query:language: string minLength=1 optional
+GET /api/v1/oauth/quota-reset-cards/{card_id}/eligibility param query:provider: string minLength=1 optional
+GET /api/v1/oauth/quota-reset-cards/{card_id}/eligibility response 200: oneOf
+GET /api/v1/oauth/quota-reset-cards/{card_id}/eligibility response 200<code=0>.code: enum 0
+GET /api/v1/oauth/quota-reset-cards/{card_id}/eligibility response 200<code=0>.data: oneOf
+GET /api/v1/oauth/quota-reset-cards/{card_id}/eligibility response 200<code=0>.data<#0>.is_legacy_plan: boolean
+GET /api/v1/oauth/quota-reset-cards/{card_id}/eligibility response 200<code=0>.data<#0>.kind: enum "ok"
+GET /api/v1/oauth/quota-reset-cards/{card_id}/eligibility response 200<code=0>.data<#0>.reason: enum "card_expired"|"card_used"|"no_quota_used"|"none"|"not_paid_member"|"processing"|"unspecified"
+GET /api/v1/oauth/quota-reset-cards/{card_id}/eligibility response 200<code=0>.data<#0>.reset_code_5h: boolean
+GET /api/v1/oauth/quota-reset-cards/{card_id}/eligibility response 200<code=0>.data<#0>.reset_code_7d: boolean
+GET /api/v1/oauth/quota-reset-cards/{card_id}/eligibility response 200<code=0>.data<#0>.usable: boolean
+GET /api/v1/oauth/quota-reset-cards/{card_id}/eligibility response 200<code=0>.data<#0>: object closed
+GET /api/v1/oauth/quota-reset-cards/{card_id}/eligibility response 200<code=0>.data<#1>: shape 47a78a33
+GET /api/v1/oauth/quota-reset-cards/{card_id}/eligibility response 200<code=0>.details: any optional
+GET /api/v1/oauth/quota-reset-cards/{card_id}/eligibility response 200<code=0>.msg: string
+GET /api/v1/oauth/quota-reset-cards/{card_id}/eligibility response 200<code=0>.request_id: string
+GET /api/v1/oauth/quota-reset-cards/{card_id}/eligibility response 200<code=0>: object closed
+GET /api/v1/oauth/quota-reset-cards/{card_id}/eligibility response 200<code=40001>: shape a642160a
+GET /api/v1/oauth/quota-reset-cards/{card_id}/eligibility: operation
+GET /api/v1/oauth/quota-reset-cards: operation
 GET /api/v1/oauth/region response 200.code: enum 0
 GET /api/v1/oauth/region response 200.data.region: enum "global"|"mainland-cn"
 GET /api/v1/oauth/region response 200.data: object closed
@@ -573,11 +614,7 @@ GET /api/v1/oauth/workspaces response 200.data<#0>.workspaces[]<#1>.status: stri
 GET /api/v1/oauth/workspaces response 200.data<#0>.workspaces[]<#1>.switchable: boolean
 GET /api/v1/oauth/workspaces response 200.data<#0>.workspaces[]<#1>: object closed
 GET /api/v1/oauth/workspaces response 200.data<#0>: object closed
-GET /api/v1/oauth/workspaces response 200.data<#1>.error_code: string optional
-GET /api/v1/oauth/workspaces response 200.data<#1>.kind: enum "error"
-GET /api/v1/oauth/workspaces response 200.data<#1>.message: string
-GET /api/v1/oauth/workspaces response 200.data<#1>.status: integer minimum=-9007199254740991 maximum=9007199254740991 optional
-GET /api/v1/oauth/workspaces response 200.data<#1>: object closed
+GET /api/v1/oauth/workspaces response 200.data<#1>: shape 47a78a33
 GET /api/v1/oauth/workspaces response 200.details: any optional
 GET /api/v1/oauth/workspaces response 200.msg: string
 GET /api/v1/oauth/workspaces response 200.request_id: string
@@ -1575,6 +1612,13 @@ GET /api/v1/skills response 200<code=0>.data.skills: array
 GET /api/v1/skills response 200<code=0>.data.skills[].description: string
 GET /api/v1/skills response 200<code=0>.data.skills[].enabled: boolean
 GET /api/v1/skills response 200<code=0>.data.skills[].name: string minLength=1
+GET /api/v1/skills response 200<code=0>.data.skills[].overridden_by.plugin.id: string
+GET /api/v1/skills response 200<code=0>.data.skills[].overridden_by.plugin.name: string
+GET /api/v1/skills response 200<code=0>.data.skills[].overridden_by.plugin: object closed optional
+GET /api/v1/skills response 200<code=0>.data.skills[].overridden_by.project_id: string optional
+GET /api/v1/skills response 200<code=0>.data.skills[].overridden_by.scope: enum "global"|"project" optional
+GET /api/v1/skills response 200<code=0>.data.skills[].overridden_by.source: enum "builtin"|"custom"|"plugin"
+GET /api/v1/skills response 200<code=0>.data.skills[].overridden_by: object closed optional
 GET /api/v1/skills response 200<code=0>.data.skills[].path: string optional
 GET /api/v1/skills response 200<code=0>.data.skills[].plugin.id: string
 GET /api/v1/skills response 200<code=0>.data.skills[].plugin.name: string
@@ -1594,6 +1638,40 @@ GET /api/v1/skills response 200<code=0>: object closed
 GET /api/v1/skills response 200<code=40001>: shape a642160a
 GET /api/v1/skills response 200<code=40410>: shape 3fb7704d
 GET /api/v1/skills: operation
+GET /api/v1/skills:file param query:builtin: string minLength=1 optional
+GET /api/v1/skills:file param query:file: string minLength=1
+GET /api/v1/skills:file param query:path: string minLength=1 optional
+GET /api/v1/skills:file response 200: oneOf
+GET /api/v1/skills:file response 200<code=0>.code: enum 0
+GET /api/v1/skills:file response 200<code=0>.data.content: string
+GET /api/v1/skills:file response 200<code=0>.data.encoding: enum "base64"|"utf-8"
+GET /api/v1/skills:file response 200<code=0>.data.is_binary: boolean
+GET /api/v1/skills:file response 200<code=0>.data.path: string minLength=1
+GET /api/v1/skills:file response 200<code=0>.data.size: integer minimum=0 maximum=9007199254740991
+GET /api/v1/skills:file response 200<code=0>.data: object closed
+GET /api/v1/skills:file response 200<code=0>.details: any optional
+GET /api/v1/skills:file response 200<code=0>.msg: string
+GET /api/v1/skills:file response 200<code=0>.request_id: string
+GET /api/v1/skills:file response 200<code=0>: object closed
+GET /api/v1/skills:file response 200<code=40001>: shape a642160a
+GET /api/v1/skills:file response 200<code=40415>: shape eb0e2a5b
+GET /api/v1/skills:file: operation
+GET /api/v1/skills:files param query:builtin: string minLength=1 optional
+GET /api/v1/skills:files param query:path: string minLength=1 optional
+GET /api/v1/skills:files response 200: oneOf
+GET /api/v1/skills:files response 200<code=0>.code: enum 0
+GET /api/v1/skills:files response 200<code=0>.data.files: array
+GET /api/v1/skills:files response 200<code=0>.data.files[].kind: enum "directory"|"file"
+GET /api/v1/skills:files response 200<code=0>.data.files[].path: string minLength=1
+GET /api/v1/skills:files response 200<code=0>.data.files[]: object closed
+GET /api/v1/skills:files response 200<code=0>.data: object closed
+GET /api/v1/skills:files response 200<code=0>.details: any optional
+GET /api/v1/skills:files response 200<code=0>.msg: string
+GET /api/v1/skills:files response 200<code=0>.request_id: string
+GET /api/v1/skills:files response 200<code=0>: object closed
+GET /api/v1/skills:files response 200<code=40001>: shape a642160a
+GET /api/v1/skills:files response 200<code=40415>: shape eb0e2a5b
+GET /api/v1/skills:files: operation
 GET /api/v1/tools param query:session_id: string minLength=1 optional
 GET /api/v1/tools response 200.code: enum 0
 GET /api/v1/tools response 200.data.tools: array
@@ -2252,6 +2330,22 @@ POST /api/v1/mcp/auth:reset response 200<code=40001>: shape d4845858
 POST /api/v1/mcp/auth:reset response 200<code=40408>: shape 6c14572c
 POST /api/v1/mcp/auth:reset response 200<code=40929>: shape 90bfd007
 POST /api/v1/mcp/auth:reset: operation
+POST /api/v1/mcp/entries:delete request.name: string minLength=1
+POST /api/v1/mcp/entries:delete request.target: oneOf
+POST /api/v1/mcp/entries:delete request.target<#0>.scope: enum "global"
+POST /api/v1/mcp/entries:delete request.target<#0>: object
+POST /api/v1/mcp/entries:delete request.target<#1>.project_id: string minLength=1
+POST /api/v1/mcp/entries:delete request.target<#1>.scope: enum "project"
+POST /api/v1/mcp/entries:delete request.target<#1>: object
+POST /api/v1/mcp/entries:delete request: object
+POST /api/v1/mcp/entries:delete response 200: oneOf
+POST /api/v1/mcp/entries:delete response 200<code=0>: shape 9526339b
+POST /api/v1/mcp/entries:delete response 200<code=40001>: shape d4845858
+POST /api/v1/mcp/entries:delete response 200<code=40408>: shape 6c14572c
+POST /api/v1/mcp/entries:delete response 200<code=40410>: shape 3fb7704d
+POST /api/v1/mcp/entries:delete response 200<code=40945>: shape bf3b5304
+POST /api/v1/mcp/entries:delete response 200<code=40946>: shape f5fb0373
+POST /api/v1/mcp/entries:delete: operation
 POST /api/v1/mcp/entries:parse request.text: string
 POST /api/v1/mcp/entries:parse request: object
 POST /api/v1/mcp/entries:parse response 200: oneOf
@@ -2302,6 +2396,7 @@ POST /api/v1/mcp/entries:read response 200<code=40945>: shape bf3b5304
 POST /api/v1/mcp/entries:read response 200<code=40946>: shape f5fb0373
 POST /api/v1/mcp/entries:read: operation
 POST /api/v1/mcp/entries:save request.mode: enum "create"|"update"
+POST /api/v1/mcp/entries:save request.overwrite: boolean optional
 POST /api/v1/mcp/entries:save request.servers: array minItems=1
 POST /api/v1/mcp/entries:save request.servers[].entry: object
 POST /api/v1/mcp/entries:save request.servers[].entry{*}: any optional
@@ -2317,7 +2412,7 @@ POST /api/v1/mcp/entries:save request: object
 POST /api/v1/mcp/entries:save response 200: oneOf
 POST /api/v1/mcp/entries:save response 200<code=0>.code: enum 0
 POST /api/v1/mcp/entries:save response 200<code=0>.data.servers: array
-POST /api/v1/mcp/entries:save response 200<code=0>.data.servers[]: shape 9c8ba515
+POST /api/v1/mcp/entries:save response 200<code=0>.data.servers[]: shape aebae418
 POST /api/v1/mcp/entries:save response 200<code=0>.data: object closed
 POST /api/v1/mcp/entries:save response 200<code=0>.details: any optional
 POST /api/v1/mcp/entries:save response 200<code=0>.msg: string
@@ -2353,7 +2448,7 @@ POST /api/v1/mcp/entries:set-enabled request.target<#1>: object
 POST /api/v1/mcp/entries:set-enabled request: object
 POST /api/v1/mcp/entries:set-enabled response 200: oneOf
 POST /api/v1/mcp/entries:set-enabled response 200<code=0>.code: enum 0
-POST /api/v1/mcp/entries:set-enabled response 200<code=0>.data: shape 9c8ba515
+POST /api/v1/mcp/entries:set-enabled response 200<code=0>.data: shape aebae418
 POST /api/v1/mcp/entries:set-enabled response 200<code=0>.details: any optional
 POST /api/v1/mcp/entries:set-enabled response 200<code=0>.msg: string
 POST /api/v1/mcp/entries:set-enabled response 200<code=0>.request_id: string
@@ -2618,6 +2713,24 @@ POST /api/v1/oauth/logout response 200<code=0>.request_id: string
 POST /api/v1/oauth/logout response 200<code=0>: object closed
 POST /api/v1/oauth/logout response 200<code=50001>: shape c8fef53e
 POST /api/v1/oauth/logout: operation
+POST /api/v1/oauth/quota-reset-cards/{card_id}/use param path:card_id: string minLength=1
+POST /api/v1/oauth/quota-reset-cards/{card_id}/use request.language: string minLength=1 optional
+POST /api/v1/oauth/quota-reset-cards/{card_id}/use request.provider: string minLength=1 optional
+POST /api/v1/oauth/quota-reset-cards/{card_id}/use request: object
+POST /api/v1/oauth/quota-reset-cards/{card_id}/use response 200: oneOf
+POST /api/v1/oauth/quota-reset-cards/{card_id}/use response 200<code=0>.code: enum 0
+POST /api/v1/oauth/quota-reset-cards/{card_id}/use response 200<code=0>.data: oneOf
+POST /api/v1/oauth/quota-reset-cards/{card_id}/use response 200<code=0>.data<#0>.card: shape 22b16319
+POST /api/v1/oauth/quota-reset-cards/{card_id}/use response 200<code=0>.data<#0>.kind: enum "ok"
+POST /api/v1/oauth/quota-reset-cards/{card_id}/use response 200<code=0>.data<#0>.quota_refreshed: boolean
+POST /api/v1/oauth/quota-reset-cards/{card_id}/use response 200<code=0>.data<#0>: object closed
+POST /api/v1/oauth/quota-reset-cards/{card_id}/use response 200<code=0>.data<#1>: shape 47a78a33
+POST /api/v1/oauth/quota-reset-cards/{card_id}/use response 200<code=0>.details: any optional
+POST /api/v1/oauth/quota-reset-cards/{card_id}/use response 200<code=0>.msg: string
+POST /api/v1/oauth/quota-reset-cards/{card_id}/use response 200<code=0>.request_id: string
+POST /api/v1/oauth/quota-reset-cards/{card_id}/use response 200<code=0>: object closed
+POST /api/v1/oauth/quota-reset-cards/{card_id}/use response 200<code=40001>: shape a642160a
+POST /api/v1/oauth/quota-reset-cards/{card_id}/use: operation
 POST /api/v1/oauth/workspaces/switch request.provider: string minLength=1 optional
 POST /api/v1/oauth/workspaces/switch request.target: oneOf
 POST /api/v1/oauth/workspaces/switch request.target<#0>.kind: enum "personal"
@@ -2639,11 +2752,7 @@ POST /api/v1/oauth/workspaces/switch response 200<code=0>.data<#0>.target<#1>.ki
 POST /api/v1/oauth/workspaces/switch response 200<code=0>.data<#0>.target<#1>: object closed
 POST /api/v1/oauth/workspaces/switch response 200<code=0>.data<#0>.warning: string optional
 POST /api/v1/oauth/workspaces/switch response 200<code=0>.data<#0>: object closed
-POST /api/v1/oauth/workspaces/switch response 200<code=0>.data<#1>.error_code: string optional
-POST /api/v1/oauth/workspaces/switch response 200<code=0>.data<#1>.kind: enum "error"
-POST /api/v1/oauth/workspaces/switch response 200<code=0>.data<#1>.message: string
-POST /api/v1/oauth/workspaces/switch response 200<code=0>.data<#1>.status: integer minimum=-9007199254740991 maximum=9007199254740991 optional
-POST /api/v1/oauth/workspaces/switch response 200<code=0>.data<#1>: object closed
+POST /api/v1/oauth/workspaces/switch response 200<code=0>.data<#1>: shape 47a78a33
 POST /api/v1/oauth/workspaces/switch response 200<code=0>.details: any optional
 POST /api/v1/oauth/workspaces/switch response 200<code=0>.msg: string
 POST /api/v1/oauth/workspaces/switch response 200<code=0>.request_id: string
@@ -4320,6 +4429,13 @@ POST /api/v1/shutdown response 200.msg: string
 POST /api/v1/shutdown response 200.request_id: string
 POST /api/v1/shutdown response 200: object closed
 POST /api/v1/shutdown: operation
+POST /api/v1/skills:delete request.path: string minLength=1
+POST /api/v1/skills:delete request: object
+POST /api/v1/skills:delete response 200: oneOf
+POST /api/v1/skills:delete response 200<code=0>: shape 9526339b
+POST /api/v1/skills:delete response 200<code=40001>: shape a642160a
+POST /api/v1/skills:delete response 200<code=40415>: shape eb0e2a5b
+POST /api/v1/skills:delete: operation
 POST /api/v1/skills:set-enabled request.enabled: boolean
 POST /api/v1/skills:set-enabled request.path: string minLength=1
 POST /api/v1/skills:set-enabled request: object
@@ -4328,6 +4444,13 @@ POST /api/v1/skills:set-enabled response 200<code=0>.code: enum 0
 POST /api/v1/skills:set-enabled response 200<code=0>.data.description: string
 POST /api/v1/skills:set-enabled response 200<code=0>.data.enabled: boolean
 POST /api/v1/skills:set-enabled response 200<code=0>.data.name: string minLength=1
+POST /api/v1/skills:set-enabled response 200<code=0>.data.overridden_by.plugin.id: string
+POST /api/v1/skills:set-enabled response 200<code=0>.data.overridden_by.plugin.name: string
+POST /api/v1/skills:set-enabled response 200<code=0>.data.overridden_by.plugin: object closed optional
+POST /api/v1/skills:set-enabled response 200<code=0>.data.overridden_by.project_id: string optional
+POST /api/v1/skills:set-enabled response 200<code=0>.data.overridden_by.scope: enum "global"|"project" optional
+POST /api/v1/skills:set-enabled response 200<code=0>.data.overridden_by.source: enum "builtin"|"custom"|"plugin"
+POST /api/v1/skills:set-enabled response 200<code=0>.data.overridden_by: object closed optional
 POST /api/v1/skills:set-enabled response 200<code=0>.data.path: string optional
 POST /api/v1/skills:set-enabled response 200<code=0>.data.plugin.id: string
 POST /api/v1/skills:set-enabled response 200<code=0>.data.plugin.name: string
@@ -5998,6 +6121,11 @@ shape 21e582bb.models[]: string minLength=1
 shape 21e582bb.registry: shape c5ac1e84 optional
 shape 21e582bb.status: enum "connected"|"error"|"unconfigured"
 shape 21e582bb.type: string minLength=1
+shape 22b16319.card_name: string minLength=1
+shape 22b16319.expired_at: string minLength=1
+shape 22b16319.id: string minLength=1
+shape 22b16319.status: enum "available"|"expired"|"used"
+shape 22b16319.used_at: string minLength=1 optional
 shape 23333c2a.name: string minLength=1 optional
 shape 23333c2a.source: oneOf
 shape 23333c2a.source<#0>: shape 54fae70b
@@ -6123,6 +6251,10 @@ shape 4569305c.data: object closed
 shape 4569305c.details: any optional
 shape 4569305c.msg: string
 shape 4569305c.request_id: string
+shape 47a78a33.error_code: string optional
+shape 47a78a33.kind: enum "error"
+shape 47a78a33.message: string
+shape 47a78a33.status: integer minimum=-9007199254740991 maximum=9007199254740991 optional
 shape 4c612eee.include_local_changes: boolean optional
 shape 4c612eee.source_branch: string minLength=1
 shape 4c612eee.use_remote: boolean optional
@@ -6285,20 +6417,6 @@ shape 9bd41b04.data: enum null nullable
 shape 9bd41b04.details: any optional
 shape 9bd41b04.msg: string
 shape 9bd41b04.request_id: string
-shape 9c8ba515.config_path: string optional
-shape 9c8ba515.editable: boolean
-shape 9c8ba515.enabled: boolean
-shape 9c8ba515.managed: boolean
-shape 9c8ba515.name: string minLength=1
-shape 9c8ba515.plugin.id: string
-shape 9c8ba515.plugin.name: string
-shape 9c8ba515.plugin: object closed optional
-shape 9c8ba515.project_dir: string optional
-shape 9c8ba515.project_id: string optional
-shape 9c8ba515.scope: enum "global"|"project"
-shape 9c8ba515.source: enum "custom"|"managed"|"plugin"
-shape 9c8ba515.summary: string
-shape 9c8ba515.transport: enum "http"|"sse"|"stdio"
 shape 9d70335c.code: enum 40930
 shape 9d70335c.data: enum null nullable
 shape 9d70335c.details: any optional
@@ -6392,6 +6510,23 @@ shape aca164b0.executor: enum "kaos"|"local" optional
 shape aca164b0.startup_timeout_ms: integer minimum=1 maximum=2147483647 optional
 shape aca164b0.tool_timeout_ms: integer minimum=1 maximum=2147483647 optional
 shape aca164b0.transport: enum "stdio"
+shape aebae418.config_path: string optional
+shape aebae418.description: string optional
+shape aebae418.editable: boolean
+shape aebae418.enabled: boolean
+shape aebae418.managed: boolean
+shape aebae418.name: string minLength=1
+shape aebae418.overridden_by.source: enum "managed"
+shape aebae418.overridden_by: object closed optional
+shape aebae418.plugin.id: string
+shape aebae418.plugin.name: string
+shape aebae418.plugin: object closed optional
+shape aebae418.project_dir: string optional
+shape aebae418.project_id: string optional
+shape aebae418.scope: enum "global"|"project"
+shape aebae418.source: enum "custom"|"managed"|"plugin"
+shape aebae418.summary: string
+shape aebae418.transport: enum "http"|"sse"|"stdio"
 shape b0617deb.auth: enum "oauth" optional
 shape b0617deb.bearer_token_env_var: string minLength=1 optional
 shape b0617deb.deferred: boolean optional

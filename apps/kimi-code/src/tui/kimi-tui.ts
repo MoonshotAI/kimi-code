@@ -2713,7 +2713,7 @@ export class KimiTUI {
   private canSteerQueueIntoRunningTurn(): boolean {
     const phase = this.state.appState.streamingPhase;
     return (
-      (this.state.appState.towerMode || this.streamingUI.isWaitForRunning()) &&
+      (this.state.appState.towerMode || this.streamingUI.isTaskOutputWaitRunning()) &&
       phase !== 'idle' &&
       phase !== 'shell' &&
       !this.deferUserMessages &&
@@ -3825,6 +3825,7 @@ export class KimiTUI {
         () => this.resolveApprovalEnvironment(),
         this.programStatus,
         this.streamingUI.timeline,
+        (agentId) => this.sessionEventHandler.subAgentEventHandler.descriptionOf(agentId),
       ),
     );
     session.setQuestionHandler(

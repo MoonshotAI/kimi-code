@@ -100,6 +100,9 @@ interface FakeToolkit {
   readonly tokenProvider: ReturnType<typeof vi.fn>;
   readonly getManagedUsage: ReturnType<typeof vi.fn>;
   readonly getManagedUserInfo: ReturnType<typeof vi.fn>;
+  readonly listQuotaResetCards: ReturnType<typeof vi.fn>;
+  readonly getQuotaResetCardEligibility: ReturnType<typeof vi.fn>;
+  readonly useQuotaResetCard: ReturnType<typeof vi.fn>;
 }
 
 function serveAccount(options: KimiServicesOptions) {
@@ -198,6 +201,9 @@ describe('OAuthService', () => {
       tokenProvider: vi.fn().mockReturnValue({ getAccessToken: async () => 'access-token' }),
       getManagedUsage: vi.fn().mockResolvedValue({ kind: 'error', message: 'not configured' }),
       getManagedUserInfo: vi.fn().mockResolvedValue({ kind: 'error', message: 'not configured' }),
+      listQuotaResetCards: vi.fn().mockResolvedValue({ kind: 'error', message: 'not configured' }),
+      getQuotaResetCardEligibility: vi.fn().mockResolvedValue({ kind: 'error', message: 'not configured' }),
+      useQuotaResetCard: vi.fn().mockResolvedValue({ kind: 'error', message: 'not configured' }),
     };
     ix = createServices(disposables, {
       base: [registerBootstrapServices, registerTelemetryServices],

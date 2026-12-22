@@ -392,7 +392,7 @@ export function absenceReason(verb: Verb, surface: Surface): string {
 
 type FileToolName = 'Read' | 'Edit' | 'Write';
 
-export type ToolName = FileToolName | 'Bash' | 'AskUserQuestion' | 'WaitFor';
+export type ToolName = FileToolName | 'Bash' | 'AskUserQuestion' | 'TaskOutput';
 
 export type WaitOutcome = 'finished' | 'interrupted' | 'timed out';
 
@@ -431,12 +431,12 @@ interface RunningCommandExpectation {
 }
 
 interface RunningWaitExpectation {
-  readonly name: 'WaitFor';
+  readonly name: 'TaskOutput';
   readonly status: 'running';
 }
 
 interface EndedWaitExpectation {
-  readonly name: 'WaitFor';
+  readonly name: 'TaskOutput';
   readonly status: 'done';
   readonly outcome: WaitOutcome;
 }
@@ -456,9 +456,9 @@ export function wantedOutput(expectation: ToolExpectation): string | undefined {
 }
 
 export function describeTool(expectation: ToolExpectation): string {
-  if (expectation.name === 'WaitFor') {
+  if (expectation.name === 'TaskOutput') {
     const outcome = waitOutcome(expectation);
-    return outcome === undefined ? 'WaitFor still waiting' : `WaitFor that ended ${outcome === 'finished' ? 'when a task finished' : outcome}`;
+    return outcome === undefined ? 'TaskOutput still waiting' : `TaskOutput that ended ${outcome === 'finished' ? 'when a task finished' : outcome}`;
   }
   const output = wantedOutput(expectation);
   const printed = output === undefined ? '' : ` and output ${JSON.stringify(output)}`;
@@ -505,7 +505,7 @@ export interface SubagentConversation {
   readonly replies: readonly string[];
 }
 
-export type ApprovalToolName = Exclude<ToolName, 'Read' | 'AskUserQuestion' | 'WaitFor'>;
+export type ApprovalToolName = Exclude<ToolName, 'Read' | 'AskUserQuestion' | 'TaskOutput'>;
 
 export const QUESTION_PENDING = 'a question is pending; answer it with answer() or dismissQuestion() first';
 
@@ -540,19 +540,29 @@ export function changedLinesOf({ added, removed }: FileChange): ChangedLines {
 interface CommandOrWriteApproval {
   readonly name: Exclude<ApprovalToolName, 'Edit'>;
   readonly target: string;
+  readonly from?: string;
 }
 
 interface EditApproval {
   readonly name: 'Edit';
   readonly target: string;
+  readonly from?: string;
   readonly added?: readonly string[];
   readonly removed?: readonly string[];
 }
 
 export type ApprovalExpectation = CommandOrWriteApproval | EditApproval;
 
+export const APPROVAL_SUBAGENT = 'sub agent · ';
+
+export const LONGEST_SUBAGENT_NAME = 40;
+
 export function wantedChanges(expectation: ApprovalExpectation): ChangedLines {
   return expectation.name === 'Edit' ? { added: expectation.added ?? [], removed: expectation.removed ?? [] } : { added: [], removed: [] };
+}
+
+export function wrongSubagent(wanted: string, shown: string | undefined): string {
+  return `it does not say that it comes from the sub agent ${JSON.stringify(wanted)}: ${shown === undefined ? 'it names no sub agent' : `it names ${JSON.stringify(shown)}`}`;
 }
 
 export function describeApproval(expectation: ApprovalExpectation): string {

@@ -15,6 +15,7 @@ import { IMcpManagementService, type McpServerProbeResult } from '#/features/mcp
 import { IPluginService } from '#/features/plugin/app/plugin';
 import { IProjectService } from '#/app/project/project';
 import { ErrorCodes } from '#/errors';
+import type { McpServerConfigEntry } from '#/mcpCore/config-override';
 import { HostFileSystem } from '#/os/backends/node-local/hostFsService';
 import { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
@@ -45,13 +46,19 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true });
 });
 
-function createEditor(options: { mcpPolicy?: ManagedMcpPolicy } = {}): IMcpConfigEditor {
+function createEditor(
+  options: {
+    mcpPolicy?: ManagedMcpPolicy;
+    managedServers?: Record<string, McpServerConfigEntry>;
+    fs?: IHostFileSystem;
+  } = {},
+): IMcpConfigEditor {
   const ix = createServices(disposables, {
     additionalServices: (reg) => {
       reg.defineInstance(IFileSystemStorageService, storage);
       reg.definePartialInstance(IBootstrapService, { homeDir: join(root, 'home') });
       reg.define(IMcpConfigStore, McpConfigStore);
-      reg.defineInstance(IHostFileSystem, new HostFileSystem());
+      reg.defineInstance(IHostFileSystem, options.fs ?? new HostFileSystem());
       reg.definePartialInstance(IMcpManagementService, { probeServer: probe as never });
       reg.definePartialInstance(IPluginService, {
         listPlugins: async () => [{ id: 'acme', displayName: 'Acme Tools' }] as never,
@@ -71,12 +78,12 @@ function createEditor(options: { mcpPolicy?: ManagedMcpPolicy } = {}): IMcpConfi
       reg.definePartialInstance(IProjectTrustStore, {
         forProject: (project) => ({ get: async () => trusted.has(project.root) }) as never,
       });
-      if (options.mcpPolicy === undefined) {
+      if (options.mcpPolicy === undefined && options.managedServers === undefined) {
         reg.defineInstance(IManagedPolicyService, stubManagedPolicyService());
       } else {
         reg.definePartialInstance(IManagedPolicyService, {
           policy: { mcp: options.mcpPolicy } as never,
-          mcpServers: {},
+          mcpServers: options.managedServers ?? {},
         });
       }
       reg.define(IMcpConfigEditor, McpConfigEditor);
@@ -105,6 +112,15 @@ async function makeProject(id: string, options: { trusted?: boolean } = {}): Pro
 async function writeText(path: string, text: string): Promise<void> {
   await mkdir(join(path, '..'), { recursive: true });
   await writeFile(path, text);
+}
+
+function failWritesContaining(fragment: string): IHostFileSystem {
+  return new (class extends HostFileSystem {
+    override async writeBytes(path: string, data: Uint8Array | AsyncIterable<Uint8Array>): Promise<void> {
+      if (path.includes(fragment)) throw new Error(`EACCES: permission denied, open '${path}'`);
+      return super.writeBytes(path, data);
+    }
+  })();
 }
 
 describe('McpConfigEditor.parse', () => {
@@ -231,6 +247,34 @@ describe('McpConfigEditor.list', () => {
   });
 });
 
+describe('McpConfigEditor.list overrides', () => {
+  it('marks custom servers shadowed by a same-named managed server even when managed entries are filtered out', async () => {
+    await seedGlobal('{"mcpServers":{"pg":{"command":"global-pg"},"linear":{"url":"https://example.com/mcp"}}}');
+    const project = await makeProject('repo');
+    await writeText(
+      join(project.root, '.mcp.json'),
+      JSON.stringify({ mcpServers: { pg: { command: 'project-pg' }, 'proj-only': { command: 'proj' } } }),
+    );
+    const editor = createEditor({ managedServers: { pg: { transport: 'stdio', command: 'managed-pg' } } });
+
+    const globalCustom = await editor.list({ sources: ['custom'], scopes: ['global'] });
+    expect(globalCustom.map((entry) => [entry.name, entry.overriddenBy])).toEqual([
+      ['pg', { source: 'managed' }],
+      ['linear', undefined],
+    ]);
+
+    const projectCustom = await editor.list({ sources: ['custom'], scopes: ['project'], projectId: 'repo' });
+    expect(projectCustom.map((entry) => [entry.name, entry.overriddenBy])).toEqual([
+      ['pg', { source: 'managed' }],
+      ['proj-only', undefined],
+    ]);
+
+    const all = await editor.list({ projectId: 'repo' });
+    expect(all.find((entry) => entry.source === 'managed')?.overriddenBy).toBeUndefined();
+    expect(all.find((entry) => entry.source === 'plugin')?.overriddenBy).toBeUndefined();
+  });
+});
+
 describe('McpConfigEditor.save', () => {
   it('creates several global servers as written and keeps the file formatting', async () => {
     await seedGlobal('{\r\n    "theme": "dark",\r\n    "mcpServers": {\r\n        "old": {\r\n            "command": "old"\r\n        }\r\n    }\r\n}\r\n');
@@ -251,43 +295,130 @@ describe('McpConfigEditor.save', () => {
     );
   });
 
-  it('rejects a create whose name exists anywhere and writes nothing', async () => {
-    await seedGlobal('{\n  "mcpServers": {}\n}\n');
-    const project = await makeProject('repo');
-    await writeText(join(project.root, '.mcp.json'), JSON.stringify({ mcpServers: { pg: { command: 'pg' } } }));
+  it('rejects a create whose name already exists in the global file and writes nothing', async () => {
+    await seedGlobal('{\n  "mcpServers": {\n    "pg": {\n      "command": "pg"\n    }\n  }\n}\n');
 
     const failure = createEditor().save({ scope: 'global' }, 'create', [
       { name: 'fresh', entry: { command: 'fresh' } },
       { name: 'pg', entry: { command: 'pg2' } },
-      { name: 'acme-db', entry: { command: 'db' } },
     ]);
 
     await expect(failure).rejects.toMatchObject({
       code: ErrorCodes.MCP_SERVER_CONFLICT,
       details: {
-        conflicts: [
-          { name: 'pg', source: 'custom', scope: 'project', configPath: join(project.root, '.mcp.json'), projectId: 'repo' },
-          { name: 'acme-db', source: 'plugin', scope: 'global' },
-        ],
+        conflicts: [{ name: 'pg', source: 'custom', scope: 'global' }],
       },
     });
-    expect(await readGlobal()).toBe('{\n  "mcpServers": {}\n}\n');
+    expect(await readGlobal()).toBe('{\n  "mcpServers": {\n    "pg": {\n      "command": "pg"\n    }\n  }\n}\n');
   });
 
-  it('lists a conflicting file once even when several projects read it', async () => {
+  it('allows a global create whose name matches a project or plugin server', async () => {
+    await seedGlobal('{\n  "mcpServers": {}\n}\n');
     const project = await makeProject('repo');
-    registered.push({ ...project, id: 'repo-again' });
     await writeText(join(project.root, '.mcp.json'), JSON.stringify({ mcpServers: { pg: { command: 'pg' } } }));
 
+    const saved = await createEditor().save({ scope: 'global' }, 'create', [
+      { name: 'pg', entry: { command: 'global-pg' } },
+      { name: 'acme-db', entry: { command: 'global-acme-db' } },
+      { name: 'db', entry: { command: 'global-db' } },
+    ]);
+
+    expect(saved.map((entry) => [entry.name, entry.source, entry.scope])).toEqual([
+      ['pg', 'custom', 'global'],
+      ['acme-db', 'custom', 'global'],
+      ['db', 'custom', 'global'],
+    ]);
+    expect(await readFile(join(project.root, '.mcp.json'), 'utf8')).toBe(JSON.stringify({ mcpServers: { pg: { command: 'pg' } } }));
+  });
+
+  it('overwrites an existing global entry in place when overwrite is true and keeps siblings', async () => {
+    await seedGlobal('{\n  "mcpServers": {\n    "old": {\n      "command": "old"\n    },\n    "pg": {\n      "command": "pg"\n    }\n  }\n}\n');
+
+    const saved = await createEditor().save(
+      { scope: 'global' },
+      'create',
+      [
+        { name: 'pg', entry: { type: 'http', url: 'https://example.com/mcp' } },
+        { name: 'fresh', entry: { command: 'fresh' } },
+      ],
+      { overwrite: true },
+    );
+
+    expect(saved.map((entry) => [entry.name, entry.transport])).toEqual([
+      ['pg', 'http'],
+      ['fresh', 'stdio'],
+    ]);
+    expect(await readGlobal()).toBe(
+      '{\n  "mcpServers": {\n    "old": {\n      "command": "old"\n    },\n    "pg": {\n      "type": "http",\n      "url": "https://example.com/mcp"\n    },\n    "fresh": {\n      "command": "fresh"\n    }\n  }\n}\n',
+    );
+  });
+
+  it('overwrites a project entry in the file that defines it when overwrite is true', async () => {
+    const project = await makeProject('repo');
+    const rootFile = join(project.root, '.mcp.json');
+    await writeText(rootFile, JSON.stringify({ mcpServers: { pg: { command: 'pg' } } }));
+    const editor = createEditor();
+
     await expect(
-      createEditor().save({ scope: 'global' }, 'create', [{ name: 'pg', entry: { command: 'pg2' } }]),
+      editor.save({ scope: 'project', project }, 'create', [{ name: 'pg', entry: { command: 'pg2' } }]),
     ).rejects.toMatchObject({
+      code: ErrorCodes.MCP_SERVER_CONFLICT,
       details: {
-        conflicts: [
-          { name: 'pg', source: 'custom', scope: 'project', configPath: join(project.root, '.mcp.json'), projectId: 'repo' },
-        ],
+        conflicts: [{ name: 'pg', source: 'custom', scope: 'project', configPath: rootFile, projectId: 'repo' }],
       },
     });
+
+    await editor.save({ scope: 'project', project }, 'create', [{ name: 'pg', entry: { command: 'pg2' } }], {
+      overwrite: true,
+    });
+    expect(JSON.parse(await readFile(rootFile, 'utf8'))).toEqual({ mcpServers: { pg: { command: 'pg2' } } });
+  });
+
+  it('rolls back an overwritten .mcp.json entry when creating .kimi-code/mcp.json fails', async () => {
+    const project = await makeProject('repo');
+    const rootFile = join(project.root, '.mcp.json');
+    const rootOriginal = '{\n  "mcpServers": {\n    "pg": {\n      "command": "pg"\n    }\n  }\n}\n';
+    await writeText(rootFile, rootOriginal);
+
+    await expect(
+      createEditor({ fs: failWritesContaining('.kimi-code') }).save(
+        { scope: 'project', project },
+        'create',
+        [
+          { name: 'pg', entry: { command: 'pg2' } },
+          { name: 'fresh', entry: { command: 'fresh' } },
+        ],
+        { overwrite: true },
+      ),
+    ).rejects.toThrow('EACCES');
+
+    expect(await readFile(rootFile, 'utf8')).toBe(rootOriginal);
+    await expect(readFile(join(project.root, '.kimi-code', 'mcp.json'), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  it('keeps an existing .kimi-code/mcp.json untouched and rolls back .mcp.json when writing to it fails', async () => {
+    const project = await makeProject('repo');
+    const rootFile = join(project.root, '.mcp.json');
+    const localFile = join(project.root, '.kimi-code', 'mcp.json');
+    const rootOriginal = '{\n  "mcpServers": {\n    "pg": {\n      "command": "pg"\n    }\n  }\n}\n';
+    const localOriginal = '{\n  "mcpServers": {\n    "keep": {\n      "command": "keep"\n    }\n  }\n}\n';
+    await writeText(rootFile, rootOriginal);
+    await writeText(localFile, localOriginal);
+
+    await expect(
+      createEditor({ fs: failWritesContaining('.kimi-code') }).save(
+        { scope: 'project', project },
+        'create',
+        [
+          { name: 'pg', entry: { command: 'pg2' } },
+          { name: 'fresh', entry: { command: 'fresh' } },
+        ],
+        { overwrite: true },
+      ),
+    ).rejects.toThrow('EACCES');
+
+    expect(await readFile(rootFile, 'utf8')).toBe(rootOriginal);
+    expect(await readFile(localFile, 'utf8')).toBe(localOriginal);
   });
 
   it('updates one project server in the file that defines it and leaves the rest of the file alone', async () => {

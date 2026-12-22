@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import {
@@ -6,14 +7,19 @@ import {
   describeProcess,
   FAKE_MCP_SERVER,
   fakeMcpServer,
+  kimiCliCommand,
+  kimiCliEnv,
+  kimiServiceStubs,
   mergeKimiConfig,
+  TestProcess,
   TIMEOUTS,
   writeKimiConfig,
   writeMcpConfig,
   type ProcessEntry,
+  type TestHome,
 } from '@moonshot-ai/testkit/fixtures';
 import { KapProcess } from '@moonshot-ai/testkit/kap';
-import { agent, bash, fakeModelConfig } from '@moonshot-ai/testkit/model';
+import { agent, bash, fakeModelConfig, say } from '@moonshot-ai/testkit/model';
 import { modelFixtures, type ModelFixtures } from '@moonshot-ai/testkit/vitest';
 import { expect, test as base } from 'vitest';
 
@@ -59,6 +65,160 @@ test('closing the server mid-turn ends an MCP server that outlives its input, th
       await server.close();
     }
   } finally {
+    await home.remove();
+  }
+});
+
+const isRunning = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+test.skipIf(process.platform === 'win32').for([
+  { ending: 'deleting the session', keepAlive: false },
+  { ending: 'closing the server', keepAlive: false },
+  { ending: 'closing the server', keepAlive: true },
+] as const)('a server started with & stays up between turns, and after $ending with keep_alive_on_exit=$keepAlive', { timeout: 3 * TIMEOUTS.server }, async ({ ending, keepAlive }, { model }) => {
+  await model.listen();
+  const home = await createTestHome('leftover-processes');
+  const pidFile = join(home.workspace, 'server.pid');
+  let pid = 0;
+  try {
+    await writeKimiConfig(home.dataDir, mergeKimiConfig(fakeModelConfig(model), {
+      defaultPermissionMode: 'yolo',
+      extra: { task: { keep_alive_on_exit: keepAlive } },
+    }));
+    const server = await KapProcess.start({ home });
+    try {
+      const { id } = await server.createSession();
+      model.script(bash("sh -c 'echo $$ > server.pid; exec sleep 602' > server.log 2>&1 &"), say('Started.'));
+      await server.prompt(id, 'Start the server.');
+      await server.waitIdle(id);
+      await expect.poll(async () => Number(await readFile(pidFile, 'utf8').catch(() => '0')), { timeout: TIMEOUTS.server }).toBeGreaterThan(1);
+      pid = Number(await readFile(pidFile, 'utf8'));
+
+      model.script(bash('kill -0 $(cat server.pid) && echo still up'), say('It is up.'));
+      await server.prompt(id, 'Is it up?');
+      await server.waitIdle(id);
+      expect(model.requests('main').at(-1)?.view.messages.findLast((message) => message.role === 'tool')?.text).toContain('still up');
+
+      const ends = ending === 'deleting the session';
+      if (ends) await server.rest.post(`/api/v1/sessions/${id}:delete`, {});
+      await expect.poll(() => isRunning(pid), { timeout: TIMEOUTS.server }).toBe(!ends);
+    } finally {
+      await server.close();
+    }
+    expect(isRunning(pid)).toBe(keepAlive);
+  } finally {
+    if (pid > 1 && isRunning(pid)) process.kill(pid, 'SIGKILL');
+    await home.remove();
+  }
+});
+
+const TICKING_COMMAND = 'echo $$ > server.pid; i=0; while true; do i=$((i+1)); echo "request $i" || exit 1; echo $i > ticks; sleep 0.2; done';
+
+async function withTickingCommand(
+  model: ModelFixtures['model'],
+  keepAlive: boolean,
+  run: (running: { readonly home: TestHome; readonly server: KapProcess; readonly id: string; readonly pid: number; readonly ticks: () => Promise<number> }) => Promise<void>,
+): Promise<void> {
+  await model.listen();
+  const home = await createTestHome('background-command');
+  const numberIn = async (name: string): Promise<number> => Number(await readFile(join(home.workspace, name), 'utf8').catch(() => '0'));
+  const ticks = (): Promise<number> => numberIn('ticks');
+  let pid = 0;
+  try {
+    await writeKimiConfig(home.dataDir, mergeKimiConfig(fakeModelConfig(model), {
+      defaultPermissionMode: 'yolo',
+      extra: { task: { keep_alive_on_exit: keepAlive } },
+    }));
+    const server = await KapProcess.start({ home });
+    try {
+      const { id } = await server.createSession();
+      model.script(bash({ command: TICKING_COMMAND, run_in_background: true, description: 'Serve requests' }), say('Started.'));
+      await server.prompt(id, 'Start the server.');
+      await expect.poll(ticks, { timeout: TIMEOUTS.server }).toBeGreaterThan(1);
+      pid = await numberIn('server.pid');
+      await run({ home, server, id, pid, ticks });
+    } finally {
+      await server.close({ keepsRunning: keepAlive ? [pid] : [] });
+    }
+  } finally {
+    if (pid > 1 && isRunning(pid)) process.kill(-pid, 'SIGKILL');
+    await home.remove();
+  }
+}
+
+test.skipIf(process.platform === 'win32')('a background command ends with its session by default', { timeout: 3 * TIMEOUTS.server }, async ({ model }) => {
+  await withTickingCommand(model, false, async ({ server, id, pid }) => {
+    await server.rest.post(`/api/v1/sessions/${id}:delete`, {});
+    await expect.poll(() => isRunning(pid), { timeout: TIMEOUTS.server }).toBe(false);
+  });
+});
+
+test.skipIf(process.platform === 'win32').for(['deleting the session', 'closing the server'] as const)('with keep_alive_on_exit a background command keeps working after %s', { timeout: 3 * TIMEOUTS.server }, async (ending, { model }) => {
+  await withTickingCommand(model, true, async ({ server, id, pid, ticks }) => {
+    if (ending === 'deleting the session') await server.rest.post(`/api/v1/sessions/${id}:delete`, {});
+    await server.close({ keepsRunning: [pid] });
+    const printed = await ticks();
+    await expect.poll(ticks, { timeout: TIMEOUTS.server }).toBeGreaterThan(printed + 2);
+  });
+});
+
+test.skipIf(process.platform === 'win32')('a reopened session tells the model which kept command is still running', { timeout: 3 * TIMEOUTS.server }, async ({ model }) => {
+  await withTickingCommand(model, true, async ({ home, server, id, pid }) => {
+    await server.close({ keepsRunning: [pid] });
+    const reopened = await KapProcess.start({ home });
+    try {
+      model.script(say('It is still up.'));
+      await reopened.prompt(id, 'Is the server still up?');
+      await reopened.waitIdle(id);
+    } finally {
+      await reopened.close();
+    }
+    const seen = model.requests('main').at(-1)?.view.messages.map((message) => message.text).join('\n');
+    expect(seen).toContain('Background process lost');
+    expect(seen).toContain(`left this command running (pid ${pid})`);
+  });
+});
+
+test.skipIf(process.platform === 'win32').for([true, false])('a background command after kimi -p exits without waiting for it, with keep_alive_on_exit=%s', { timeout: 3 * TIMEOUTS.server }, async (keepAlive, { model }) => {
+  await model.listen();
+  const home = await createTestHome('kept-by-print');
+  const pidFile = join(home.workspace, 'server.pid');
+  let pid = 0;
+  try {
+    await writeKimiConfig(home.dataDir, mergeKimiConfig(fakeModelConfig(model), {
+      defaultPermissionMode: 'yolo',
+      extra: { task: { keep_alive_on_exit: keepAlive, print_background_mode: 'exit' } },
+    }));
+    model.script(
+      bash({ command: 'echo $$ > server.pid; exec sleep 603', run_in_background: true, description: 'Serve requests' }),
+      bash('until [ -s server.pid ]; do sleep 0.1; done'),
+      say('Started.'),
+    );
+    const cli = TestProcess.start({
+      label: 'kimi -p',
+      command: kimiCliCommand(),
+      args: ['-p', 'Start the server.'],
+      cwd: home.workspace,
+      env: kimiCliEnv(home),
+      logDir: home.root,
+      fetchStubs: kimiServiceStubs(),
+    });
+    try {
+      expect(await cli.closed, cli.describe()).toEqual({ code: 0, signal: null });
+    } finally {
+      await cli.forceKill();
+    }
+    pid = Number(await readFile(pidFile, 'utf8'));
+    expect(isRunning(pid)).toBe(keepAlive);
+  } finally {
+    if (pid > 1 && isRunning(pid)) process.kill(-pid, 'SIGKILL');
     await home.remove();
   }
 });

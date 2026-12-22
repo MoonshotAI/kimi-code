@@ -808,11 +808,13 @@ export class PluginManager {
           bundledNodePath: this.bundledNodePath(),
           allowBundledNode: localTrusted,
         });
+        const description = record.manifest.interface?.mcpOverrides?.[name]?.description;
         out.push({
           name: pluginMcpRuntimeName(record.id, name),
           config: effective,
           pluginId: record.id,
           serverName: name,
+          ...(description === undefined ? {} : { description }),
           managed: record.managed === true,
         });
       }

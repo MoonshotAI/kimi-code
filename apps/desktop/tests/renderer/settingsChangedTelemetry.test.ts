@@ -28,7 +28,6 @@ const ACCEPTED: Record<string, readonly string[]> = {
   'notify-user': ['on', 'off'],
   'prompt-prediction': ['on', 'off'],
   tower: ['on', 'off'],
-  'wait-for': ['on', 'off'],
   'read-media-merged': ['on', 'off'],
   'auto-review': ['on', 'off'],
   'browser-tab-title': [
@@ -56,7 +55,6 @@ const REJECTED: Record<string, readonly unknown[]> = {
   'notify-user': ['enabled', false],
   'prompt-prediction': ['true', 0],
   tower: ['yes', 1],
-  'wait-for': ['yes', true],
   'read-media-merged': ['yes', true],
   'auto-review': ['yes', true],
   'browser-tab-title': ['custom', ''],

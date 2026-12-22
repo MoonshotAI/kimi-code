@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { buildCatalog, projectsOf, rowsOfReadme } from './e2e-catalog.mjs';
+import { actionsIn, buildCatalog, projectsOf, rowsOfReadme } from './e2e-catalog.mjs';
 import { reportPlan } from './test-infra/plan.mjs';
 
 const CONFIG = [
@@ -28,6 +28,7 @@ function catalogOf(list) {
   return buildCatalog({
     list,
     projects: projectsOf(CONFIG),
+    actionsOf: () => ['approve', 'send'],
     rowsOf: (folder) => (folder === 'scenarios/approval' ? rowsOfReadme(README) : new Map()),
     scenarioFeatures: new Map([['approval/new-session-asks-again.spec.ts', ['A01']]]),
     journeys: [{ id: 'J9', golden: ['approval/new-session-asks-again.spec.ts'] }, { id: 'J1', golden: [], dimensions: [{ scenarios: ['other.spec.ts'] }] }],
@@ -69,6 +70,7 @@ await test('gives a scenario its line, intent, features and journeys, and the pr
       notes: '契约：批准不跨会话',
       features: ['A01'],
       journeys: ['J9'],
+      actions: ['approve', 'send'],
       projects: [
         { project: 'tui', runs: true },
         { project: 'tui-kitty', runs: true },
@@ -77,6 +79,10 @@ await test('gives a scenario its line, intent, features and journeys, and the pr
       platforms: {},
     },
   ]);
+});
+
+await test('lists each action a scenario calls on the product once', () => {
+  assert.deepEqual(actionsIn("await product.send('a');\nawait product.approve();\nawait product.send('b');\nmodel.script(say('c'));"), ['approve', 'send']);
 });
 
 await test('marks the projects a scenario leaves out, with the reason, and the platforms it leaves out', () => {

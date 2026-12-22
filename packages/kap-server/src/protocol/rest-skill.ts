@@ -37,6 +37,14 @@ export type ActivateSkillResult = z.infer<typeof activateSkillResultSchema>;
 export const skillEntrySourceSchema = z.enum(['custom', 'plugin', 'builtin']);
 export const skillEntryScopeSchema = z.enum(['global', 'project']);
 
+export const skillOverrideSchema = z.object({
+  source: skillEntrySourceSchema,
+  scope: skillEntryScopeSchema.optional(),
+  project_id: z.string().optional(),
+  plugin: z.object({ id: z.string(), name: z.string() }).optional(),
+});
+export type SkillOverrideWire = z.infer<typeof skillOverrideSchema>;
+
 export const skillEntrySchema = z.object({
   name: z.string().min(1),
   description: z.string(),
@@ -49,6 +57,7 @@ export const skillEntrySchema = z.object({
   enabled: z.boolean(),
   toggleable: z.boolean(),
   type: z.string().optional(),
+  overridden_by: skillOverrideSchema.optional(),
 });
 export type SkillEntryWire = z.infer<typeof skillEntrySchema>;
 
@@ -69,3 +78,41 @@ export const setSkillEnabledRequestSchema = z.object({
   enabled: z.boolean(),
 });
 export type SetSkillEnabledRequest = z.infer<typeof setSkillEnabledRequestSchema>;
+
+export const deleteSkillRequestSchema = z.object({
+  path: z.string().min(1),
+});
+export type DeleteSkillRequest = z.infer<typeof deleteSkillRequestSchema>;
+
+export const listSkillFilesQuerySchema = z.object({
+  path: z.string().min(1).optional(),
+  builtin: z.string().min(1).optional(),
+});
+export type ListSkillFilesQuery = z.infer<typeof listSkillFilesQuerySchema>;
+
+export const skillFileEntrySchema = z.object({
+  path: z.string().min(1),
+  kind: z.enum(['file', 'directory']),
+});
+export type SkillFileEntryWire = z.infer<typeof skillFileEntrySchema>;
+
+export const listSkillFilesResponseSchema = z.object({
+  files: z.array(skillFileEntrySchema),
+});
+export type ListSkillFilesResponse = z.infer<typeof listSkillFilesResponseSchema>;
+
+export const readSkillFileQuerySchema = z.object({
+  path: z.string().min(1).optional(),
+  builtin: z.string().min(1).optional(),
+  file: z.string().min(1),
+});
+export type ReadSkillFileQuery = z.infer<typeof readSkillFileQuerySchema>;
+
+export const skillFileContentSchema = z.object({
+  path: z.string().min(1),
+  content: z.string(),
+  encoding: z.enum(['utf-8', 'base64']),
+  is_binary: z.boolean(),
+  size: z.number().int().nonnegative(),
+});
+export type SkillFileContentWire = z.infer<typeof skillFileContentSchema>;

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { DisposableStore, toDisposable } from '#/_base/di/lifecycle';
 import { type CollectionToken, type CollectionView } from '#/_base/di/collection';
@@ -42,8 +42,9 @@ import { SubagentFeature } from '#/features/subagent/subagentFeature';
 import { toolSelectKey } from '#/features/toolSelect/toolSelectOps';
 import { ISessionToolPolicyGate } from '#/session/sessionToolPolicyGate/sessionToolPolicyGate';
 import type { Environment, EnvironmentCapability } from '#/environment/environment';
-import type { NativeAgentTool } from '#/agent/toolExecutor/toolExecutor';
+import { IAgentToolExecutorService, type NativeAgentTool } from '#/agent/toolExecutor/toolExecutor';
 import { failedToolReturn, type AgentToolPrepared } from '#/agent/toolExecutor/toolPrepared';
+import { stubToolExecutorEvents } from '../toolExecutor/stubs';
 import type { ToolPreparation, ToolReturn } from '@moonshot-ai/core/tool/types';
 
 class StubTool implements NativeAgentTool {
@@ -181,7 +182,7 @@ describe('AgentToolActivationService', () => {
     },
   };
 
-  function createActivationHost() {
+  function createActivationHost(executor = stubToolExecutorEvents().executor) {
     disposables = new DisposableStore();
     const ix = createServices(disposables, {
       strict: true,
@@ -215,6 +216,7 @@ describe('AgentToolActivationService', () => {
             isToolActive({ disallowedTools: [...gateData.disabledTools, ...(profileData.disallowedTools ?? [])] }, name, source),
         });
         reg.define(IAgentToolRegistryService, AgentToolRegistryService);
+        reg.defineInstance(IAgentToolExecutorService, executor);
         reg.define(IAgentToolActivationService, AgentToolActivationService);
         reg.define(IAlphaTool, AlphaTool);
         reg.define(IBetaTool, BetaTool);
@@ -273,6 +275,28 @@ describe('AgentToolActivationService', () => {
     const registry = ix.get(IAgentToolRegistryService);
     expect(registry.resolve('Alpha')).toBeInstanceOf(AlphaTool);
     expect(registry.resolve('Beta')).toBeInstanceOf(BetaTool);
+  });
+
+  it('registers deprecated contributions only with the executor and disposes them on withdrawal', async () => {
+    const executor = stubToolExecutorEvents().executor;
+    const registerRetired = vi.spyOn(executor, 'registerRetiredTool');
+    contributions.push({ id: IAlphaTool, ctor: AlphaTool, options: { name: 'Alpha' } });
+    contributions.push({ id: IBetaTool, ctor: BetaTool, options: { name: 'Beta', deprecated: true } });
+    const ix = createActivationHost(executor);
+
+    await ix.get(IAgentToolActivationService).activate();
+
+    const registry = ix.get(IAgentToolRegistryService);
+    expect(registry.resolve('Alpha')).toBeInstanceOf(AlphaTool);
+    expect(registry.resolve('Beta')).toBeUndefined();
+    expect(registerRetired).toHaveBeenCalledTimes(1);
+    expect(registerRetired.mock.calls[0]?.[0]).toBeInstanceOf(BetaTool);
+    expect(ix.get(IAgentToolActivationService).activeToolDescriptions().map((tool) => tool.name)).toEqual(['Alpha']);
+
+    contributions.splice(1, 1);
+    ix.createInstance(TestContributionAssembly);
+    await ix.get(IAgentToolActivationService).activate();
+    expect(betaConstructions).toBe(1);
   });
 
   it('declares the environment requirements used by every static environment-bound tool', () => {
@@ -587,6 +611,7 @@ describe('AgentToolActivationService', () => {
         [IAgentLoopService, { data: () => profileData as ProfileData }],
         [IEventBus, { subscribe: () => toDisposable(() => {}) }],
         [IAgentEnvironmentService, { _serviceBrand: undefined, ...environmentStub }],
+        [IAgentToolExecutorService, stubToolExecutorEvents().executor],
         [IAgentStateService, (() => {
           const states = new AgentStateService();
           states.contributeState(toolSelectKey);

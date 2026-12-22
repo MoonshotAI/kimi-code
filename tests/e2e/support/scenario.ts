@@ -72,6 +72,7 @@ import {
   type FeedbackOptions,
   absenceReason,
   changedLinesOf,
+  LONGEST_SUBAGENT_NAME,
   SECOND_CLIENT_VERBS,
   SECOND_TERMINAL_VERBS,
   StartupFailure,
@@ -389,10 +390,10 @@ function promptCheck(verb: 'send' | 'importCliSession' | 'sendWhileInUse' | 'men
 
 function assertToolExpectation(expectation: ToolExpectation): void {
   const asked: { readonly name: string; readonly status: string; readonly output?: unknown } = expectation;
-  if (asked.name !== 'Bash' && (asked.output !== undefined || (asked.name !== 'WaitFor' && asked.status === 'running'))) {
+  if (asked.name !== 'Bash' && (asked.output !== undefined || (asked.name !== 'TaskOutput' && asked.status === 'running'))) {
     throw new Error(`expectTool() can expect a running tool, or the output of a tool, only for Bash, not for ${asked.name}.`);
   }
-  if (expectation.name === 'WaitFor') return;
+  if (expectation.name === 'TaskOutput') return;
   if (asked.status === 'rejected' && asked.output !== undefined) {
     throw new Error('expectTool() cannot expect output of a rejected command: it never ran.');
   }
@@ -445,7 +446,10 @@ function rebuildsHistory(verb: Verb, args: readonly unknown[]): boolean {
 }
 
 function assertApprovalExpectation(expectation: ApprovalExpectation): void {
-  const { name, target } = expectation;
+  const { name, target, from } = expectation;
+  if (from !== undefined && (!/^[ -~]+$/.test(from) || from !== from.trim() || from.length > LONGEST_SUBAGENT_NAME)) {
+    throw new Error(`expectApproval() takes the sub agent's description as one line of printable ASCII without surrounding spaces, at most ${LONGEST_SUBAGENT_NAME} characters because Desktop shortens longer ones, got ${JSON.stringify(from)}`);
+  }
   if (!/^[ -~]+$/.test(target) || target !== target.trim()) {
     throw new Error(`expectApproval() takes the target as one line of printable ASCII without surrounding spaces, got ${JSON.stringify(target)}`);
   }

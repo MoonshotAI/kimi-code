@@ -1,9 +1,10 @@
-import type {
-  Interaction,
-  QuestionAnswers,
-  QuestionRequest,
-  SessionApprovalRequest as ApprovalRequest,
-  SessionApprovalResult as ApprovalResult,
+import {
+  MAIN_AGENT_ID,
+  type Interaction,
+  type QuestionAnswers,
+  type QuestionRequest,
+  type SessionApprovalRequest as ApprovalRequest,
+  type SessionApprovalResult as ApprovalResult,
 } from '@moonshot-ai/agent-core-v2';
 import type { IDisposable, SessionHandle } from '@moonshot-ai/klient';
 
@@ -119,7 +120,11 @@ export class AcpInteractionBridge {
   }
 
   private async handleApproval(req: ApprovalRequest): Promise<ApprovalResult> {
-    const toolCall = buildPermissionToolCallUpdate(req);
+    const { agentId } = req;
+    const toolCall = buildPermissionToolCallUpdate(
+      req,
+      agentId === undefined || agentId === MAIN_AGENT_ID ? undefined : await this.subagentName(agentId),
+    );
     const options = approvalRequestToPermissionOptions(req);
     try {
       const response = await this.conn.requestPermission({
@@ -145,6 +150,22 @@ export class AcpInteractionBridge {
         error: error instanceof Error ? error.message : String(error),
       });
       return { decision: 'error', error: 'request_failed' };
+    }
+  }
+
+  private async subagentName(agentId: string): Promise<string> {
+    try {
+      const tasks = await this.session.agent(MAIN_AGENT_ID).getTasks({ activeOnly: true });
+      const task = tasks.find((candidate) => candidate.kind === 'agent' && candidate.agentId === agentId);
+      const description = task?.description.replaceAll(/\s+/g, ' ').trim();
+      return description === undefined || description === '' ? agentId : description;
+    } catch (error) {
+      log.warn('acp: could not look up the sub agent that asks for approval', {
+        sessionId: this.sessionId,
+        agentId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return agentId;
     }
   }
 

@@ -94,6 +94,9 @@ import { IAgentToolResultTruncationService } from '#/agent/toolResultTruncation/
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 
+// Hooks run here, so it has to exist: Windows has no /tmp.
+const HOOK_CWD = tmpdir();
+
 function stdinScript(body: string): string {
   return nodeShellCommand([
     'let input = "";',
@@ -165,7 +168,7 @@ function stubHookRunner(partial: unknown): IExternalHooksRunnerService {
 
 function stubSessionMetadata(
   title?: string,
-  cwd: string | (() => string) = '/tmp',
+  cwd: string | (() => string) = HOOK_CWD,
 ): ISessionMetadata {
   return {
     _serviceBrand: undefined,
@@ -239,7 +242,7 @@ function stubSessionContext(): ISessionContext {
     workspaceId: 'workspace-1',
     sessionDir: '/tmp/session-1',
     metaScope: 'sessions/workspace-1/session-1',
-    cwd: '/tmp',
+    cwd: HOOK_CWD,
     scope: (subKey?: string) =>
       subKey === undefined || subKey === ''
         ? 'sessions/workspace-1/session-1'
@@ -277,7 +280,7 @@ function registerAgentEventBus(reg: ServiceRegistration): void {
   reg.define(IEventBus, AgentEventBusView);
 }
 
-function registerHookTestServices(reg: ServiceRegistration, cwd = '/tmp'): void {
+function registerHookTestServices(reg: ServiceRegistration, cwd = HOOK_CWD): void {
   registerStateServices(reg);
   reg.defineInstance(IBootstrapService, stubBootstrap());
   reg.defineInstance(ISessionMetadata, stubSessionMetadata(undefined, cwd));
@@ -885,7 +888,7 @@ describe('IExternalHooksRunnerService integration', () => {
             workspaceId: 'workspace-1',
             sessionDir: '/tmp/session-1',
             metaScope: 'sessions/workspace-1/session-1',
-            cwd: '/tmp',
+            cwd: HOOK_CWD,
             scope: (subKey?: string) =>
               subKey === undefined || subKey === ''
                 ? 'sessions/workspace-1/session-1'
@@ -1125,14 +1128,14 @@ describe('IExternalHooksRunnerService integration', () => {
 
     const matched = await engine.trigger('SessionStart', {
       matcherValue: 'startup',
-      inputData: { sessionId: 'test-123', cwd: '/tmp', source: 'startup' },
+      inputData: { sessionId: 'test-123', cwd: HOOK_CWD, source: 'startup' },
     });
     expect(matched).toHaveLength(1);
     expect(matched[0]?.stdout?.trim()).toBe('startup');
 
     const unmatched = await engine.trigger('SessionStart', {
       matcherValue: 'resume',
-      inputData: { sessionId: 'test-123', cwd: '/tmp', source: 'resume' },
+      inputData: { sessionId: 'test-123', cwd: HOOK_CWD, source: 'resume' },
     });
     expect(unmatched).toHaveLength(0);
   });
@@ -1614,7 +1617,7 @@ describe('IExternalHooksRunnerService integration', () => {
     const disposables = new DisposableStore();
     let ix: TestInstantiationService | undefined;
     try {
-      let effectiveCwd = '/tmp';
+      let effectiveCwd = HOOK_CWD;
       const fired: Array<{
         event: string;
         matcherValue?: unknown;
@@ -1740,7 +1743,7 @@ describe('IExternalHooksRunnerService integration', () => {
         {
           event: 'TurnStarted',
           matcherValue: 'system_trigger',
-          cwd: '/tmp',
+          cwd: HOOK_CWD,
           inputData: {
             sessionTitle: 'My Session',
             agentId: 'main',
@@ -1753,7 +1756,7 @@ describe('IExternalHooksRunnerService integration', () => {
         {
           event: 'TurnStarted',
           matcherValue: 'user',
-          cwd: '/tmp',
+          cwd: HOOK_CWD,
           inputData: {
             sessionTitle: 'My Session',
             agentId: 'main',
@@ -1766,7 +1769,7 @@ describe('IExternalHooksRunnerService integration', () => {
         {
           event: 'UserPromptQueued',
           matcherValue: queuedContent,
-          cwd: '/tmp',
+          cwd: HOOK_CWD,
           inputData: {
             sessionTitle: 'My Session',
             agentId: 'main',
@@ -1784,7 +1787,7 @@ describe('IExternalHooksRunnerService integration', () => {
         {
           event: 'TaskStarted',
           matcherValue: 'process',
-          cwd: '/tmp',
+          cwd: HOOK_CWD,
           inputData: {
             sessionTitle: 'My Session',
             agentId: 'main',
@@ -1799,7 +1802,7 @@ describe('IExternalHooksRunnerService integration', () => {
         {
           event: 'UserPromptSubmit',
           matcherValue: submittedContent,
-          cwd: '/tmp',
+          cwd: HOOK_CWD,
           inputData: {
             sessionTitle: 'My Session',
             agentId: 'main',

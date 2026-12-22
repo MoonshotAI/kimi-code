@@ -448,7 +448,7 @@ timeout_ms = 30000
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `keep_alive_on_exit` | `boolean` | `false` | Whether to keep still-running background tasks when the session closes; in print mode only a fallback when `print_background_mode` is unset (`true` = `drain`) |
+| `keep_alive_on_exit` | `boolean` | `false` | Whether to keep background `Bash` commands that are still running on this machine when the session closes or Kimi Code exits. Background subagents and commands in remote environments always stop. Kimi Code no longer manages a kept command: it shows as lost when you reopen the session, and you stop it yourself. In print mode, also a fallback when `print_background_mode` is unset (`true` = `drain`) |
 | `kill_grace_period_ms` | `integer` | `5000` | Grace period in milliseconds after a task is asked to terminate; still-running tasks are force-stopped when it elapses |
 | `bash_auto_background_on_timeout` | `boolean` | `true` | Move a foreground `Bash` command to a background task on timeout instead of killing it; set to `false` to kill timed-out foreground commands instead |
 | `bash_task_timeout_s` | `integer` | `0` | Default timeout (seconds) for background `Bash` tasks when the call omits `timeout`, also used to re-arm foreground commands moved to the background; unset or `0` (default) means no timeout, so tasks run until they finish on their own or are stopped manually. Explicit per-call `timeout` values are unaffected |
@@ -647,14 +647,12 @@ Within either sub-table, `beta = true` enables all `Beta`-stage features for tha
 [experimental.cli]
 beta = true
 notify_user = true
-wait_for = true
 tower = true
 
 [experimental.desktop]
 beta = false
 context_inspector = true
 notify_user = true
-wait_for = true
 ```
 
 ## `services`
