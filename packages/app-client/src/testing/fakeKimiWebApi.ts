@@ -192,6 +192,8 @@ function emptyDaemon(): KimiWebApi {
     switchManagedWorkspace: () => notScripted('switchManagedWorkspace'),
     getOAuthRegion: async () => null,
     getClientConfig: async () => null,
+    getResourceConfigItem: async () => null,
+    markResourceConfigItemShown: async () => {},
     getUiPreferences: async () => ({ revision: 0, values: {} }),
     getUrlMetadata: () => notScripted('getUrlMetadata'),
     patchUiPreferences: () => notScripted('patchUiPreferences'),
