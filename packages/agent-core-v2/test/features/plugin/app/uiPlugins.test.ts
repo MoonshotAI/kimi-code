@@ -633,6 +633,11 @@ describe('extension v1 minimalist flat manifest contract, CSP hardening, fail-cl
   });
 
   it('detects Monorepo git.subpath updates accurately without false positives and preserves git source + locallyModified on in-place reload', async () => {
+    try {
+      execFileSync('git', ['--version'], { stdio: 'ignore' });
+    } catch {
+      vi.stubEnv('PATH', `/usr/bin${path.delimiter}${process.env['PATH'] ?? ''}`);
+    }
     const execGit = promisify(execFile);
     const repoDir = path.join(tempRoot, 'monorepo-origin');
     const homeGit = path.join(tempRoot, 'home-git-monorepo');
