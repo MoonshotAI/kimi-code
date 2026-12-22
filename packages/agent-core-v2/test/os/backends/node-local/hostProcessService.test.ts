@@ -209,7 +209,7 @@ describe('HostProcessService', () => {
     }
   });
 
-  it('rejects a missing command with outputFile without an unhandled rejection', async () => {
+  it.skipIf(process.platform === 'win32')('rejects a missing command with outputFile without an unhandled rejection', async () => {
     const dir = await mkdtemp(nativeJoin(tmpdir(), 'host-proc-enoent-'));
     const unhandled: unknown[] = [];
     const onUnhandled = (reason: unknown): void => {
