@@ -26,6 +26,8 @@ scenario(
 
     const requests = model.requests('main');
     expect(requests.map((request) => request.state), '带这个工具的请求被模型服务接受').toEqual(['finished', 'finished']);
+    const offered = requests[0]?.view.tools.find(({ name }) => name === 'mcp__rooms__book')?.parameters as { properties?: Record<string, unknown> } | undefined;
+    expect(Object.keys(offered?.properties ?? {}).toSorted(), '参数一个不少地交给模型').toEqual(['floor', 'name', 'number', 'period']);
     expect(requests[1]?.texts('tool').at(-1), '工具结果交回模型').toContain('Room 12 is booked.');
   },
 );

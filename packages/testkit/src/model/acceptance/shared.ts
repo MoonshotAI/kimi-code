@@ -6,11 +6,15 @@ export type ChatDialect = 'kimi' | 'openai';
 
 export interface Rejection {
   readonly problem: string;
-  readonly message: string;
+  readonly message?: string;
 }
 
 export function rejection(problem: string, message = problem): Rejection {
   return { problem, message };
+}
+
+export function misuse(problem: string): Rejection {
+  return { problem };
 }
 
 export interface AcceptanceInput {
@@ -20,7 +24,6 @@ export interface AcceptanceInput {
   readonly sent: SentReplies;
   readonly fileOf?: StoredFileOf;
   readonly checkFileReferences?: boolean;
-  readonly fragment?: boolean;
 }
 
 export function nameProblem(where: string, name: unknown, pattern: RegExp, provider: string): Rejection | undefined {

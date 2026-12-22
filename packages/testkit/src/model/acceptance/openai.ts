@@ -1,7 +1,7 @@
 import { inlineVideoSeconds, mediaTypeOf } from '#/model/acceptance/media';
 import { kimiRootProblem, mfjsProblems } from '#/model/acceptance/mfjs';
 import { sameJson } from '#/model/acceptance/sent';
-import { nameProblem, objectRootProblem, preview, rejection, type AcceptanceInput, type ChatDialect, type Rejection } from '#/model/acceptance/shared';
+import { misuse, nameProblem, objectRootProblem, preview, rejection, type AcceptanceInput, type ChatDialect, type Rejection } from '#/model/acceptance/shared';
 import { asArray, asRecord } from '#/model/protocols/json';
 
 const OPENAI_NAME = /^[a-zA-Z0-9_-]{1,64}$/;
@@ -12,6 +12,7 @@ const MEDIA_SCHEMES = { openai: /^(?:data:|https?:)/i, kimi: /^(?:data:|ms:)/i }
 const KIMI_FILE = /^ms:\/\/(.+)$/i;
 const KIMI_IMAGES = new Set(['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'image/bmp', 'image/heic', 'image/heif']);
 const KIMI_VIDEO_SECONDS = 500;
+const EMPTY_DATA = /^data:[^,]*,$/i;
 
 type Json = Record<string, unknown>;
 
@@ -32,6 +33,7 @@ function imageProblems(messages: readonly Json[], dialect: ChatDialect, input: A
       if (part['type'] !== 'image_url') return [];
       const url = mediaUrlOf(part);
       const mediaType = url === undefined ? undefined : mediaTypeOf(url);
+      if (url !== undefined && EMPTY_DATA.test(url)) return [rejection(`messages[${index}] (${String(message['role'])}) content[${partIndex}] is an image without data, which ${dialect === 'kimi' ? 'Kimi' : 'an OpenAI-compatible service'} rejects`, 'Invalid request: image data is empty')];
       if (url !== undefined && MEDIA_SCHEMES[dialect].test(url) && (dialect !== 'kimi' || mediaType === undefined || KIMI_IMAGES.has(mediaType))) return [];
       if (dialect === 'openai' && input.checkFileReferences !== true && KIMI_FILE.test(url ?? '')) return [];
       return [
@@ -57,6 +59,13 @@ function kimiFileProblems(messages: readonly Json[], input: AcceptanceInput): Re
 }
 
 function kimiVideoProblems(messages: readonly Json[], input: AcceptanceInput): Rejection[] {
+  const foreign = messages.flatMap((message, index) =>
+    asArray(message['content']).map(asRecord).flatMap((part, partIndex) => {
+      const url = mediaUrlOf(part);
+      if (input.checkFileReferences !== true || part['type'] !== 'video_url' || (url !== undefined && MEDIA_SCHEMES.kimi.test(url) && !EMPTY_DATA.test(url))) return [];
+      return [rejection(`messages[${index}] (${String(message['role'])}) content[${partIndex}] has the video URL ${preview(url ?? part['video_url'])}, which Kimi rejects as unsupported`, 'Invalid request: unsupported video url')];
+    }),
+  );
   const seconds = messages
     .flatMap((message) => asArray(message['content']).map(asRecord))
     .filter((part) => part['type'] === 'video_url')
@@ -65,16 +74,21 @@ function kimiVideoProblems(messages: readonly Json[], input: AcceptanceInput): R
       const id = KIMI_FILE.exec(url)?.[1];
       return total + ((id === undefined ? inlineVideoSeconds(url) : input.fileOf?.(id)?.videoSeconds) ?? 0);
     }, 0);
-  if (seconds <= KIMI_VIDEO_SECONDS) return [];
-  return [rejection(`the videos of the request last ${seconds} seconds together, which Kimi rejects: a request may carry at most ${KIMI_VIDEO_SECONDS} seconds of video`, `Invalid request: total video duration ${seconds}s exceeds the limit of ${KIMI_VIDEO_SECONDS}s`)];
+  if (seconds <= KIMI_VIDEO_SECONDS) return foreign;
+  return [...foreign, rejection(`the videos of the request last ${seconds} seconds together, which Kimi rejects: a request may carry at most ${KIMI_VIDEO_SECONDS} seconds of video`, `Invalid request: total video duration ${seconds}s exceeds the limit of ${KIMI_VIDEO_SECONDS}s`)];
 }
 
 function reasoningProblems(record: Json, messages: readonly Json[], input: AcceptanceInput): Rejection[] {
   if (asRecord(record['thinking'])['type'] === 'disabled') return [];
   return messages.flatMap((message, index) => {
-    const dropped = (message['reasoning_content'] ?? undefined) === undefined && asArray(message['tool_calls']).some((toolCall) => input.sent.reasonedBefore(asRecord(toolCall)['id'], input.model));
-    if (message['role'] !== 'assistant' || !dropped) return [];
-    return [rejection(`messages[${index}] (assistant) drops the reasoning_content the model returned with its tool calls, which Kimi rejects while thinking is on`, `thinking is enabled but reasoning_content is missing in assistant tool call message at index ${index}`)];
+    if (message['role'] !== 'assistant') return [];
+    const returned = asArray(message['tool_calls']).map((toolCall) => input.sent.reasoningBefore(asRecord(toolCall)['id'], input.model)).find((text) => text !== undefined && text !== '');
+    const replayed = message['reasoning_content'] ?? undefined;
+    if (returned === undefined || replayed === returned) return [];
+    if (replayed === undefined) {
+      return [rejection(`messages[${index}] (assistant) drops the reasoning_content the model returned with its tool calls, which Kimi rejects while thinking is on`, `thinking is enabled but reasoning_content is missing in assistant tool call message at index ${index}`)];
+    }
+    return [misuse(`messages[${index}] (assistant) sends back the reasoning_content ${preview(replayed)} where the model returned ${preview(returned)}; Kimi asks for it without changes`)];
   });
 }
 

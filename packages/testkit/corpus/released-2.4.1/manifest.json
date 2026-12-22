@@ -1,14 +1,14 @@
 {
   "writer": "@moonshot-ai/kimi-code@2.4.1",
   "integrity": "sha512-z0py3AxbV9ykOB3Pgh2FiycZbMy7XSAXH4Kb1yfyhhmk+l9xH8H9raakVvCGMYLVxxEQGitQLcgOh8clLVYUTw==",
-  "sessionId": "session_38e8d6f3-1e7d-46ca-a49b-57c5cd3c1471",
+  "sessionId": "session_97ca8b29-f63c-424e-bf58-f2d32df161e4",
   "recipe": "tools",
   "files": {
-    "workspaces.json": "894a81930785dfb97c69a43485e9c47ff5e4c27a51ab328339785721cf606c97",
-    "session_index.jsonl": "64cdf2da03e79388f231852d73989d45a3e5e07e956cb8292798f796c9af647f",
-    "sessions/wd_workspace_88bc0ee6b65d/session_38e8d6f3-1e7d-46ca-a49b-57c5cd3c1471/agents/main/blobs/61dac846b7f5f5c0994f9f94d15bb5ca3cf3e70b73575ad029762419cc9bf150": "3b2195e4fb0c37d17f956e7c120ae661958a68bbe2c21ab689762d5d53ca231d",
-    "sessions/wd_workspace_88bc0ee6b65d/session_38e8d6f3-1e7d-46ca-a49b-57c5cd3c1471/agents/main/wire.jsonl": "7ea2ae9bdd611012c99761029461731e296003c0b040a2f76ea34eecbb703b97",
-    "sessions/wd_workspace_88bc0ee6b65d/session_38e8d6f3-1e7d-46ca-a49b-57c5cd3c1471/notify/state.json": "5acf3ff77b4420677b5923071f303facaba7a9273a346284a667a275df325146",
-    "sessions/wd_workspace_88bc0ee6b65d/session_38e8d6f3-1e7d-46ca-a49b-57c5cd3c1471/state.json": "6a78616503283020ec9c96fee935930b009ad2849b97512bed063033236530a0"
+    "workspaces.json": "ff03b502543c5a921ddc5e76c21c358a767664b6f918fc182b67c4e8ca23ed46",
+    "session_index.jsonl": "7f8f779cb865d2360b87055b8204024f2cbbae0b19cb27890eb814455571a6cb",
+    "sessions/wd_workspace_c933b1b7b2d5/session_97ca8b29-f63c-424e-bf58-f2d32df161e4/agents/main/blobs/61dac846b7f5f5c0994f9f94d15bb5ca3cf3e70b73575ad029762419cc9bf150": "3b2195e4fb0c37d17f956e7c120ae661958a68bbe2c21ab689762d5d53ca231d",
+    "sessions/wd_workspace_c933b1b7b2d5/session_97ca8b29-f63c-424e-bf58-f2d32df161e4/agents/main/wire.jsonl": "5359e050ed21e5dbda7878da0c650cb089fd4b2a639047f23339257934eb01b7",
+    "sessions/wd_workspace_c933b1b7b2d5/session_97ca8b29-f63c-424e-bf58-f2d32df161e4/notify/state.json": "5acf3ff77b4420677b5923071f303facaba7a9273a346284a667a275df325146",
+    "sessions/wd_workspace_c933b1b7b2d5/session_97ca8b29-f63c-424e-bf58-f2d32df161e4/state.json": "7b87cbe9c0e064bf97152ebc88edb648967491f60bb52df1aa39abe55819881d"
   }
 }

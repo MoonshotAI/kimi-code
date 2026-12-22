@@ -14,6 +14,7 @@ export interface EncodeContext {
   readonly responseId: string;
   readonly model: string;
   readonly usage: ResolvedUsage | null;
+  readonly asServed?: boolean;
   callId(callIndex: number, call: ToolCallSpec): string;
 }
 

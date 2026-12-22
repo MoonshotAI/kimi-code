@@ -302,7 +302,7 @@ describe('what the fake model returned', () => {
     const model = fakeModel();
     model.script(reply(call('Bash', {}, { id: 'call_1', invalid: true, extras: { thought_signature_b64: 'c2ln' } })), say('done'), say('again'));
     const tools = [{ functionDeclarations: [{ name: 'Bash', parametersJsonSchema: OBJECT }] }];
-    const path = '/v1beta/models/testkit-model:generateContent';
+    const path = '/v1beta/models/gemini-3.7-flash:generateContent';
     await post(model, path, { tools, contents: [{ role: 'user', parts: [{ text: 'hi' }] }] });
     const replay = (signature: Record<string, string>) => ({
       tools,
@@ -315,7 +315,7 @@ describe('what the fake model returned', () => {
     await post(model, path, replay({ thoughtSignature: 'c2ln' }));
     await post(model, path, replay({}));
     expect(model.problems()).toEqual([
-      expect.stringMatching(/^request #2 \(main\): contents\[1\]\.parts\[0\] replays function call "call_1" of the current turn without the thoughtSignature the model returned with it/),
+      expect.stringMatching(/^request #2 \(main\): contents\[1\]\.parts\[0\] replays function call "call_1" of the current turn without a thoughtSignature, which Gemini 3 and later reject/),
     ]);
   });
 
@@ -324,7 +324,7 @@ describe('what the fake model returned', () => {
     const signed = { invalid: true, extras: { thought_signature_b64: 'c2ln' } } as const;
     model.script(reply(call('Bash', {}, { ...signed, id: 'call_1' }), call('Bash', {}, { ...signed, id: 'call_2' })), say('done'), say('again'));
     const tools = [{ functionDeclarations: [{ name: 'Bash', parametersJsonSchema: OBJECT }] }];
-    const path = '/v1beta/models/testkit-model:generateContent';
+    const path = '/v1beta/models/gemini-3.7-flash:generateContent';
     const calls = { role: 'model', parts: [{ functionCall: { id: 'call_1', name: 'Bash', args: {} }, thoughtSignature: 'c2ln' }, { functionCall: { id: 'call_2', name: 'Bash', args: {} } }] };
     const results = { role: 'user', parts: ['call_1', 'call_2'].map((id) => ({ functionResponse: { id, name: 'Bash', response: { output: 'ok' } } })) };
     await post(model, path, { tools, contents: [{ role: 'user', parts: [{ text: 'hi' }] }] });
@@ -425,7 +425,6 @@ describe('what the fake model returned', () => {
 
     it.each([
       ['the whole run', continued(signed, redacted, toolUse)],
-      ['no thinking at all', continued(toolUse)],
       ['part of the run in an older message', { ...ask, messages: [USER, { role: 'assistant', content: [signed, toolUse] }, result, { role: 'assistant', content: [{ type: 'text', text: 'done' }] }, { role: 'user', content: 'next' }] }],
       ['an unsigned block sent to a model that is not Claude', { ...continued({ type: 'thinking', thinking: 'Plan it.' }, toolUse), model: 'kimi-test' }],
     ])('accepts %s', async (_case, body) => {
@@ -439,7 +438,7 @@ describe('what the fake model returned', () => {
     const send = async (name: string, parts: unknown[]): Promise<number> => {
       const model = fakeModel();
       model.script(say('ok'));
-      const contents = [{ role: 'user', parts: [{ text: 'look' }] }, { role: 'model', parts: [{ functionCall: { id: 'f1', name: 'Bash', args: {} } }] }, { role: 'user', parts }];
+      const contents = [{ role: 'user', parts: [{ text: 'look' }] }, { role: 'model', parts: [{ functionCall: { id: 'f1', name: 'Bash', args: {} }, thoughtSignature: 'c2ln' }] }, { role: 'user', parts }];
       const { status } = await post(model, `/v1beta/models/${name}:generateContent`, { tools: [{ functionDeclarations: [{ name: 'Bash', parametersJsonSchema: OBJECT }] }], contents });
       shown.push(model.request(0).view.messages.at(-1)!.parts.map((part) => part.type));
       return status;
@@ -449,6 +448,122 @@ describe('what the fake model returned', () => {
     expect(await send('gemini-3.7-flash', [{ functionResponse: { ...answered, parts: [image] } }])).toBe(200);
     expect(await send('gemini-2.5-pro', [{ functionResponse: answered }, image])).toBe(200);
     expect(shown).toEqual([['text', 'image'], ['text', 'image'], ['text', 'image']]);
+  });
+});
+
+describe('requests checked by meaning', () => {
+  const CLAUDE = { model: 'claude-opus-5-6', max_tokens: 10, tools: ANTHROPIC_TOOLS };
+  const signed = { type: 'thinking', thinking: 'Plan it.', signature: 'signature-1' };
+  const toolUse = { type: 'tool_use', id: 'call_1', name: 'Bash', input: {} };
+  const answered = { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'call_1', content: 'ok' }] };
+
+  async function claudeAnswer(change: Record<string, unknown>, messages?: unknown[]): Promise<string | undefined> {
+    const model = fakeModel({ checkPromptCache: false });
+    model.script(thinkSigned('Plan it.', 'signature-1', call('Bash', {}, { id: 'call_1', invalid: true })), say('done'));
+    await post(model, '/v1/messages', { ...CLAUDE, system: 'Be brief.', messages: [USER] });
+    const response = await post(model, '/v1/messages', { ...CLAUDE, system: 'Be brief.', messages: messages ?? [USER, { role: 'assistant', content: [signed, toolUse] }, answered], ...change });
+    const { error } = (await response.json()) as { error?: { message: string } };
+    expect(model.problems()).toHaveLength(error === undefined ? 0 : 1);
+    return error?.message;
+  }
+
+  it('accepts the thinking of a Claude model with the same prefix, whatever its cache markers', async () => {
+    expect(await claudeAnswer({})).toBeUndefined();
+    expect(await claudeAnswer({ system: [{ type: 'text', text: 'Be brief.', cache_control: { type: 'ephemeral' } }] })).toBeUndefined();
+  });
+
+  it.each([
+    ['the system prompt', { system: 'Be long.' }, undefined],
+    ['the tools', { tools: [...ANTHROPIC_TOOLS, { name: 'Read', input_schema: OBJECT }] }, undefined],
+    ['an earlier message', {}, [{ role: 'user', content: 'hello' }, { role: 'assistant', content: [signed, toolUse] }, answered]],
+  ])('refuses thinking once %s changed, and only on models that check it', async (_case, change, messages) => {
+    expect(await claudeAnswer(change, messages)).toMatch(/^messages\.1\.content\.0: Invalid `signature` in `thinking` block\. The block is bound to a different conversation/);
+    const older = fakeModel({ checkPromptCache: false });
+    older.script(thinkSigned('Plan it.', 'signature-1', call('Bash', {}, { id: 'call_1', invalid: true })), say('done'));
+    await post(older, '/v1/messages', { ...CLAUDE, model: 'claude-opus-5-5', system: 'Be brief.', messages: [USER] });
+    const response = await post(older, '/v1/messages', { ...CLAUDE, model: 'claude-opus-5-5', system: 'Be brief.', messages: messages ?? [USER, { role: 'assistant', content: [signed, toolUse] }, answered], ...change });
+    expect(response.status).toBe(200);
+  });
+
+  it('refuses thinking that moved behind its tool call', async () => {
+    expect(await claudeAnswer({}, [USER, { role: 'assistant', content: [toolUse, signed] }, answered])).toMatch(/cannot be modified/);
+  });
+
+  it('reports thinking left out while the tool loop goes on, and accepts it left out of an older turn', async () => {
+    const model = fakeModel();
+    model.script(thinkSigned('Plan it.', 'signature-1', call('Bash', {}, { id: 'call_1', invalid: true })), say('done'), say('again'));
+    const bare = [USER, { role: 'assistant', content: [toolUse] }, answered];
+    await post(model, '/v1/messages', { ...CLAUDE, messages: [USER] });
+    expect((await post(model, '/v1/messages', { ...CLAUDE, messages: bare })).status).toBe(200);
+    expect(model.problems()).toEqual([expect.stringMatching(/drops the thinking blocks the model returned/)]);
+    await post(model, '/v1/messages', { ...CLAUDE, messages: [...bare, { role: 'assistant', content: 'done' }, { role: 'user', content: 'next' }] });
+    expect(model.problems()).toHaveLength(1);
+  });
+
+  it.each([
+    ['a repeated tool name', { tools: [...ANTHROPIC_TOOLS, ...ANTHROPIC_TOOLS] }, /declared twice/],
+    ['an image over plain HTTP', { messages: [{ role: 'user', content: [{ type: 'image', source: { type: 'url', url: 'http://example.com/a.png' } }] }] }, /it only fetches HTTPS URLs/],
+    ['an image without data', { messages: [{ role: 'user', content: [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: '' } }] }] }, /image without data/],
+    ['a message without content', { messages: [{ role: 'user', content: [] }] }, /has no content/],
+  ])('refuses %s sent to Anthropic', (_case, change, problem) => {
+    expect(acceptanceProblems('anthropic', { ...CLAUDE, messages: [USER], ...change })).toEqual([expect.stringMatching(problem)]);
+  });
+
+  it.each([
+    ['claude-opus-5-6', { thinking: { type: 'enabled', budget_tokens: 1024 } }, 400],
+    ['claude-opus-5-6', { thinking: { type: 'disabled' } }, 400],
+    ['claude-haiku-4-5', { thinking: { type: 'adaptive' } }, 400],
+    ['claude-haiku-4-5', { thinking: { type: 'enabled', budget_tokens: 1024 } }, 200],
+    ['claude-sonnet-5', { messages: [USER, { role: 'assistant', content: 'Sure' }] }, 400],
+    ['claude-haiku-4-5', { messages: [USER, { role: 'assistant', content: 'Sure' }] }, 200],
+  ])('answers %s with the settings %j by status %i', async (model, change, status) => {
+    const fake = fakeModel();
+    fake.script(say('ok'));
+    expect((await post(fake, '/v1/messages', { ...CLAUDE, model, messages: [USER], ...change })).status).toBe(status);
+  });
+
+  describe('Gemini', () => {
+    const tools = [{ functionDeclarations: [{ name: 'Bash', parametersJsonSchema: OBJECT }] }];
+    const ask = { role: 'user', parts: [{ text: 'look' }] };
+    const calling = { role: 'model', parts: [{ functionCall: { id: 'f1', name: 'Bash', args: {} } }] };
+    const placeholder = { role: 'model', parts: [{ ...calling.parts[0], thoughtSignature: 'skip_thought_signature_validator' }] };
+    const response = { functionResponse: { id: 'f1', name: 'Bash', response: { output: 'ok' } } };
+    const image = (mimeType: string) => ({ inlineData: { mimeType, data: 'AAAA' } });
+
+    it.each([
+      ['a function call without a signature on Gemini 2.5', 'gemini-2.5-pro', [ask, calling, { role: 'user', parts: [response] }], 200, 0],
+      ['a function call without a signature on Gemini 3', 'gemini-3-flash-preview', [ask, calling, { role: 'user', parts: [response] }], 400, 1],
+      ['the documented placeholder signature', 'gemini-3-flash-preview', [ask, placeholder, { role: 'user', parts: [response] }], 200, 0],
+      ['a request that starts with a function call', 'gemini-3-flash-preview', [placeholder, { role: 'user', parts: [response] }], 200, 0],
+      ['a response under another function name', 'gemini-2.5-pro', [ask, calling, { role: 'user', parts: [{ functionResponse: { ...response.functionResponse, name: 'Read' } }] }], 200, 1],
+      ['an image before its response', 'gemini-3-flash-preview', [ask, placeholder, { role: 'user', parts: [image('image/png'), response] }], 400, 1],
+      ['an image behind a text after its response', 'gemini-3-flash-preview', [ask, placeholder, { role: 'user', parts: [response, { text: 'see' }, image('image/webp')] }], 400, 1],
+      ['a GIF inside a response', 'gemini-3-flash-preview', [ask, placeholder, { role: 'user', parts: [{ functionResponse: { ...response.functionResponse, parts: [image('image/gif')] } }] }], 400, 1],
+    ])('treats %s as the service does', async (_case, name, contents, status, problems) => {
+      const model = fakeModel();
+      model.script(say('ok'));
+      expect((await post(model, `/v1beta/models/${name}:generateContent`, { tools, contents })).status).toBe(status);
+      expect(model.problems().filter((problem) => !problem.includes(' messages['))).toHaveLength(problems);
+    });
+
+    it('refuses responses that come after another user turn', async () => {
+      const model = fakeModel();
+      const late = await post(model, '/v1beta/models/gemini-2.5-pro:generateContent', { tools, contents: [ask, calling, ask, { role: 'user', parts: [response] }] });
+      expect(late.status).toBe(400);
+      expect(((await late.json()) as { error: { message: string } }).error.message).toBe('Please ensure that function response turn comes immediately after a function call turn.');
+    });
+  });
+
+  it('refuses a Kimi video on the web, and reports reasoning that came back changed', async () => {
+    expect(acceptanceProblems('openai', { messages: [{ role: 'user', content: [{ type: 'video_url', video_url: { url: 'https://example.com/a.mp4' } }] }] }, { dialect: 'kimi', checkFileReferences: true })).toEqual([expect.stringMatching(/which Kimi rejects as unsupported/)]);
+    const model = fakeModel();
+    const headers = { 'x-msh-client-metadata': '{}' };
+    const body = { model: 'kimi-k3', tools: [chatTool('Bash', OBJECT)] };
+    model.script(think('Plan it.', call('Bash', {}, { id: 'call_1', invalid: true })), say('done'));
+    await post(model, '/v1/chat/completions', { ...body, messages: [USER] }, headers);
+    const assistant = { role: 'assistant', content: '', reasoning_content: 'Another plan.', tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'Bash', arguments: '{}' } }] };
+    expect((await post(model, '/v1/chat/completions', { ...body, messages: [USER, assistant, { role: 'tool', tool_call_id: 'call_1', content: 'ok' }] }, headers)).status).toBe(200);
+    expect(model.problems()).toEqual([expect.stringMatching(/sends back the reasoning_content "Another plan\."/)]);
   });
 });
 

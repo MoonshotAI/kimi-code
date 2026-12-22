@@ -9,6 +9,9 @@
 | 场景 | 保障什么 | 来源 | 改动须知 |
 |---|---|---|---|
 | `tools-and-follow-up-after-restart` | 一步里同时读图片和文件，再编辑，重启后继续调用工具。Kimi、Anthropic 和 Google 各一遍 | 守 #6716（隐藏的思考块原样发回）、#4827（Gemini 的签名和工具图片）、#5097（Kimi 收到工具图片）、#5986（重启后的大图）、#5268（工具参数逐字节不变） | 契约：请求都被接受，签名、图片和文件内容重启后仍在 |
+| `tool-calls-in-the-shapes-gateways-send` | OpenAI 兼容网关用不同写法流式返回工具调用：重复或留空的 ID、名字晚到、没有序号、并行调用交错、用 `stop` 收尾。每个调用只执行一次，参数不串 | 守 #4584 | 契约：看磁盘上的日志和历史里的调用。造景：两个回合用同一个调用 ID |
+| `reasoning-a-gateway-sends-twice-is-kept-once` | 网关把同一段思考放在两个字段里，产品发回时不拼成两遍，重启后也一样 | 守 #3928 | 契约：每个字段各一份 |
+| `cached-tokens-count-once-towards-the-context` | 缓存命中的 token 只算一次：用到一半多不压缩，快满时压缩。三种协议各一遍 | 延伸 #6657 | 契约：压缩恰好一次。造景：用量由假模型报告，Anthropic 的输入量不含缓存，另两家包含 |
 | `follow-up-after-compaction` | 手动压缩后从摘要接着调用工具，再追问一次。Anthropic 和 Google 各一遍 | 延伸 #5423 的压缩场景 | 契约：压缩前的工具结果不单独留下，新一步的签名照常发回 |
 | `switching-between-protocols-midway` | 带着工具历史从 Anthropic 或 Google 模型切到 Kimi 模型，再切回来 | 延伸 #5623 的切换场景 | 契约：每次切换后的请求都被接受，工具结果一个不少。造景：先改配置再重启，加上第二个服务商 |
 | `stopping-a-reply-ends-the-request` | 用户停下正在写的回复，模型服务那头的连接也断开，不再继续生成；追问照常回答。Kimi、Anthropic 和 Google 各一遍 | 守 #5377 | 契约：请求以取消结束。造景：回复停在第二段文字前 |

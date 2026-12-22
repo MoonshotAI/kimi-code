@@ -1,3 +1,4 @@
+import { conversationOf } from '#/model/acceptance/anthropic';
 import { FakeModelClosedError, FakeModelVerificationError, TestkitError } from '#/errors';
 import { TIMEOUTS } from '#/fixtures/timeouts';
 import { deferred } from '#/fixtures/wait';
@@ -36,6 +37,7 @@ export interface FakeModelOptions {
   readonly checkFileReferences?: boolean;
   readonly reportCachedTokens?: boolean;
   readonly spacedArguments?: boolean;
+  readonly serviceStreams?: boolean;
   readonly sideReply?: string;
   readonly roleOf?: RoleOf;
 }
@@ -389,7 +391,7 @@ export class FakeModelImpl implements FakeModel {
     if (step.kind === 'reply' && this.options.checkCalls !== false) {
       for (const problem of callProblems(step, record.view.tools)) this.problem(`request #${record.index} (${lane.name}): ${problem}`);
     }
-    if (step.kind === 'reply') this.sent.record(record.view.model, step, (callIndex, call) => call.id ?? this.callId(record.index, callIndex));
+    if (step.kind === 'reply') this.sent.record(record.view.model, step, (callIndex, call) => call.id ?? this.callId(record.index, callIndex), codec.name === 'anthropic' ? conversationOf(body) : undefined);
     record.playing(step);
     try {
       await play(step, this.playbackOf(step, record, codec, sink));
@@ -413,9 +415,9 @@ export class FakeModelImpl implements FakeModel {
       }
     }
     if (this.options.checkRequests !== false) {
-      for (const { problem, message } of codec.rejections({ body: facts.body, dialect, model: view.model, sent: this.sent, fileOf: this.fileOf, checkFileReferences: this.options.checkFileReferences, fragment: this.options.checkMessages === false })) {
+      for (const { problem, message } of codec.rejections({ body: facts.body, dialect, model: view.model, sent: this.sent, fileOf: this.fileOf, checkFileReferences: this.options.checkFileReferences })) {
         report(problem);
-        messages.push(message);
+        if (message !== undefined) messages.push(message);
       }
     }
     if (messages[0] !== undefined) return httpError(400, { message: messages[0], type: codec.name === 'google' ? 'INVALID_ARGUMENT' : 'invalid_request_error' });
@@ -487,6 +489,7 @@ export class FakeModelImpl implements FakeModel {
       model: record.view.model ?? DEFAULT_MODELS[0] ?? 'testkit-model',
       usage: step.kind === 'reply' ? resolveUsage(step, record.rawBody, this.cachedTokensOf(step, record)) : null,
       callId: (callIndex, call) => call.id ?? this.callId(record.index, callIndex),
+      asServed: this.options.serviceStreams === true,
     };
     return {
       codec,

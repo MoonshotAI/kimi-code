@@ -50,6 +50,7 @@ export interface HoldPoint {
 export type ReplyEnding =
   | { readonly type: 'complete' }
   | { readonly type: 'stream-error'; readonly error: ErrorSpec }
+  | { readonly type: 'cut-short' }
   | { readonly type: 'disconnect'; readonly afterUsage?: boolean };
 
 interface StepBase {

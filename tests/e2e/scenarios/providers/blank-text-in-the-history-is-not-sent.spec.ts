@@ -25,6 +25,7 @@ for (const { name, provider, calls, answer } of [KIMI, ...PROTOCOLS]) {
       await product.waitIdle();
       await product.expectReply('Yes, gate 5.');
 
+      expect(model.requests('main').slice(1, 3).map((request) => request.texts('tool')[0]), '空行后面的工具结果仍交给模型').toEqual([expect.stringContaining('gate 4'), expect.stringContaining('gate 4')]);
       expect(model.requests().map(({ lane, state }) => [lane, state]), '对话和压缩的请求都被模型服务接受').toEqual([['main', 'finished'], ['main', 'finished'], ['main', 'finished'], ['compaction', 'finished'], ['main', 'finished']]);
     },
   );

@@ -90,6 +90,11 @@ export function splitText(text: string, pieces: number): string[] {
   return Array.from({ length: pieces }, (_, index) => characters.slice(index * size, (index + 1) * size).join(''));
 }
 
+export function deltasOf(text: string, asServed: boolean | undefined): string[] {
+  const length = Array.from(text).length;
+  return asServed === true && length > 1 ? splitText(text, Math.min(3, length)).filter((piece) => piece !== '') : [text];
+}
+
 function sequential(calls: readonly PendingCall[]): Emission[] {
   return calls.flatMap((pending) => [startOf(pending), ...piecesOf(pending)]);
 }

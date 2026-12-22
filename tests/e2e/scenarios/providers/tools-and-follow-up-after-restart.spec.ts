@@ -2,8 +2,10 @@ import { bash, call, edit, read, type ModelRequest } from '@moonshot-ai/testkit/
 
 import { expect, KIMI, PROTOCOLS, scenario, solidPng } from '../../support/scenario';
 
+const SIGN = solidPng(16, 12, [200, 30, 30, 255]);
+
 function toolImages(request: ModelRequest | undefined): number {
-  return (request?.view.messages ?? []).filter((message) => message.role === 'tool').flatMap((message) => message.parts).filter((part) => part.type === 'image').length;
+  return (request?.view.messages ?? []).filter((message) => message.role === 'tool').flatMap((message) => message.parts).filter((part) => part.type === 'image' && (part.url.startsWith('ms://') || part.url.includes(Buffer.from(SIGN).toString('base64')))).length;
 }
 
 for (const { name, provider, calls, answer, carries } of [KIMI, ...PROTOCOLS]) {
@@ -11,7 +13,7 @@ for (const { name, provider, calls, answer, carries } of [KIMI, ...PROTOCOLS]) {
     `reads an image and a file, edits the file and goes on with tools after a restart, on a model with the ${name} protocol`,
     {
       provider,
-      workspace: { 'sign.png': solidPng(16, 12, [200, 30, 30, 255]), 'notes.txt': 'gate: closed\n' },
+      workspace: { 'sign.png': SIGN, 'notes.txt': 'gate: closed\n' },
       config: { defaultPermissionMode: 'auto' },
     },
     async ({ product, model, workspace }) => {

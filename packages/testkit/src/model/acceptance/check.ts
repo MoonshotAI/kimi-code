@@ -10,6 +10,6 @@ export interface AcceptanceOptions {
 
 export function acceptanceProblems(protocol: ProtocolName, body: unknown, options: AcceptanceOptions = {}): string[] {
   return codecNamed(protocol)
-    .rejections({ body, dialect: options.dialect ?? 'openai', model: undefined, sent: new SentReplies(), checkFileReferences: options.checkFileReferences, fragment: true })
+    .rejections({ body, dialect: options.dialect ?? 'openai', model: undefined, sent: new SentReplies(), checkFileReferences: options.checkFileReferences })
     .map(({ problem }) => problem);
 }

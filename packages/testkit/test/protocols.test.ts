@@ -4,7 +4,7 @@ import OpenAI from 'openai';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { createFakeModel, type FakeModel, type FakeModelOptions } from '#/model/fake-model';
-import { call, finishWith, httpError, reply, say, saySigned, streamError, think, thinkRedacted, thinkSigned, withResponseId, withUsage } from '#/model/steps';
+import { call, chatChunks, cutShort, finishWith, httpError, reply, say, saySigned, streamError, think, thinkRedacted, thinkSigned, withResponseId, withUsage } from '#/model/steps';
 
 const models: FakeModel[] = [];
 
@@ -74,7 +74,7 @@ it.each([
   model.script(say('ok'));
   await send([text('go'), calls, result('t1'), empty, result('t2'), image, text(''), text('  ')]);
   expect(model.request(1).view.messages[3]).toEqual({ role: 'user', text: '', parts: [], calls: [] });
-  expect(model.problems().filter((problem) => problem.includes(' messages['))).toEqual([
+  expect(model.problems().filter((problem) => problem.includes(' messages[') && !problem.includes('has no content'))).toEqual([
     'request #1 (main): messages[3] (user) is empty',
     'request #1 (main): messages[3] (user) arrives before the results of tool calls t2',
     'request #1 (main): messages[6] (user) is empty',
@@ -773,5 +773,62 @@ describe('random byte splitting', () => {
     }
     expect(parts).toEqual([{ text: '想一想', thought: true }, { text: TEXT }, { functionCall: { id: 'call_0_0', name: 'Bash', args: { command: COMMAND } } }]);
     model.verify();
+  });
+});
+
+describe('streams in the chunks the services send', () => {
+  const TEXT = '你好，世界🙂 done';
+  const scripted = () => think('想一想', call('Bash', { command: 'ls -la' }, { text: TEXT, id: 'call_1' }));
+  const served = (): FakeModel => fakeModel({ serviceStreams: true });
+
+  it('is read by the OpenAI SDK, with the usage in a chunk of its own', async () => {
+    const model = served();
+    model.script(scripted());
+    const client = new OpenAI({ apiKey: 'sk-test', baseURL: 'http://testkit.invalid/v1', fetch: model.fetch, maxRetries: 0 });
+    const tools = [{ type: 'function' as const, function: { name: 'Bash', parameters: { type: 'object' } } }];
+    let text = '';
+    let args = '';
+    const usages: number[] = [];
+    for await (const chunk of await client.chat.completions.create({ model: 'testkit-model', messages: [{ role: 'user', content: 'go' }], tools, stream: true })) {
+      text += chunk.choices[0]?.delta.content ?? '';
+      args += chunk.choices[0]?.delta.tool_calls?.[0]?.function?.arguments ?? '';
+      if (chunk.usage) usages.push(chunk.choices.length);
+    }
+    expect({ text, args: JSON.parse(args) as unknown, usages }).toEqual({ text: TEXT, args: { command: 'ls -la' }, usages: [0] });
+  });
+
+  it('is read by the Anthropic SDK', async () => {
+    const model = served();
+    model.script(scripted());
+    const client = new Anthropic({ apiKey: 'sk-test', baseURL: 'http://testkit.invalid', fetch: model.fetch, maxRetries: 0 });
+    const message = await client.messages.stream({ model: 'testkit-model', max_tokens: 100, messages: [{ role: 'user', content: 'go' }], tools: [{ name: 'Bash', input_schema: { type: 'object' } }] }).finalMessage();
+    expect(message.content).toMatchObject([{ type: 'thinking', thinking: '想一想' }, { type: 'text', text: TEXT }, { type: 'tool_use', id: 'call_1', input: { command: 'ls -la' } }]);
+  });
+
+  it('counts Gemini thinking apart from the answer', async () => {
+    const model = served();
+    model.script(withUsage({ input: 10, output: 40, cacheRead: 5 }, think('1234567890', say('1234567890'))));
+    const response = await model.fetch('http://testkit.invalid/v1beta/models/gemini-3-flash-preview:streamGenerateContent?alt=sse', { method: 'POST', body: JSON.stringify({ tools: GOOGLE_TOOLS, contents: [{ role: 'user', parts: [{ text: 'go' }] }] }) });
+    const last = JSON.parse((await response.text()).trim().split('\n\n').at(-1)!.slice('data: '.length)) as { usageMetadata: unknown; candidates: unknown[] };
+    expect(last.usageMetadata).toEqual({ promptTokenCount: 15, candidatesTokenCount: 20, thoughtsTokenCount: 20, cachedContentTokenCount: 5, totalTokenCount: 55 });
+    expect(last.candidates).toMatchObject([{ content: { parts: [{ text: '' }] }, finishReason: 'STOP' }]);
+  });
+
+  it('ends a reply cut short without its finish reason', async () => {
+    const model = served();
+    model.script(cutShort(say('half')));
+    const response = await model.fetch('http://testkit.invalid/v1/chat/completions', { method: 'POST', body: JSON.stringify({ model: 'testkit-model', stream: true, tools: [{ type: 'function', function: { name: 'Bash', parameters: { type: 'object' } } }], messages: [{ role: 'user', content: 'go' }] }) });
+    const body = await response.text();
+    expect(body).not.toMatch(/\[DONE\]|"finish_reason":"|"total_tokens"/);
+    expect(model.request(0).state).toBe('cut');
+  });
+
+  it('sends the deltas of a gateway as they are, with an error in the last chunk', async () => {
+    const model = fakeModel();
+    model.script(chatChunks([{ content: 'half' }], { finish: 'error', error: { code: 502, message: 'gone' } }));
+    const response = await model.fetch('http://testkit.invalid/v1/chat/completions', { method: 'POST', body: JSON.stringify({ model: 'testkit-model', stream: true, tools: [{ type: 'function', function: { name: 'Bash', parameters: { type: 'object' } } }], messages: [{ role: 'user', content: 'go' }] }) });
+    const chunks = (await response.text()).split('\n\n').filter((line) => line.startsWith('data: {')).map((line) => JSON.parse(line.slice('data: '.length)) as { choices: { delta: unknown; finish_reason: string | null }[]; error?: unknown });
+    expect(chunks[1]?.choices[0]).toMatchObject({ delta: { content: 'half' }, finish_reason: null });
+    expect(chunks[2]).toMatchObject({ choices: [{ finish_reason: 'error' }], error: { code: 502, message: 'gone' } });
   });
 });

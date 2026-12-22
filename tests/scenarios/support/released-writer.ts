@@ -21,6 +21,8 @@ export const RICH_STEPS: readonly RichStep[] = [
 const SUBAGENT_PROMPT = 'Summarise notes.txt.';
 const COMPACTION_INSTRUCTION = 'You are about to run out of context.';
 
+const WEB_ADDRESS = /(http:\/\/[^/\s]+)\/#token=([\w-]+)/;
+
 export interface CapturedSession {
   readonly workspaceKey: string;
   readonly id: string;
@@ -146,6 +148,31 @@ export async function writeInteractiveSession({ spec, entry, work, model, env }:
   return { session: { workspaceKey, id }, workspace };
 }
 
+async function renameThroughWeb(entry: string, work: TestHome, id: string, title: string, env?: Readonly<Record<string, string | undefined>>): Promise<void> {
+  const server = TestProcess.start({
+    label: 'the web server of the release',
+    command: { entry },
+    args: ['web', '--no-open', '--port', '0'],
+    cwd: work.workspace,
+    env: kimiCliEnv(work, { ...writerEnv(work), NO_COLOR: '1', ...env }),
+    logDir: work.root,
+    fetchStubs: kimiServiceStubs(),
+  });
+  try {
+    const line = await server.waitForLine((text) => WEB_ADDRESS.test(text), { description: 'its address' });
+    const [, origin, token] = WEB_ADDRESS.exec(line)!;
+    const send = async (path: string, body: unknown): Promise<void> => {
+      const response = await fetch(`${origin}${path}`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+      if (!response.ok) throw new Error(`The release answered ${path} with ${response.status}: ${await response.text()}`);
+    };
+    await send(`/api/v1/sessions/${id}/profile`, { title });
+    await send('/api/v1/shutdown', {});
+    await server.closed;
+  } finally {
+    await server.forceKill();
+  }
+}
+
 export async function writeToolSession({ spec, entry, work, model, env }: ReleasedWriterOptions): Promise<{ session: CapturedSession; workspace: string }> {
   const workspace = work.workspace;
   await prepareReleasedWriter(work, model, workspace);
@@ -156,6 +183,9 @@ export async function writeToolSession({ spec, entry, work, model, env }: Releas
   model.verify();
   const workspaceKey = await onlyEntry(join(work.dataDir, 'sessions'), (name) => name.startsWith('wd_'));
   const id = await onlyEntry(join(work.dataDir, 'sessions', workspaceKey), (name) => name.startsWith('session_'));
+  await renameThroughWeb(entry, work, id, RELEASED_PROMPT, env);
+  const state = JSON.parse(await readFile(join(work.dataDir, 'sessions', workspaceKey, id, 'state.json'), 'utf8')) as { title?: string };
+  if (state.title !== RELEASED_PROMPT) throw new Error(`${spec} did not persist the session title`);
   return { session: { workspaceKey, id }, workspace };
 }
 

@@ -836,7 +836,7 @@ class ScenarioSession {
     if (options.kimiCliSession !== undefined) await installKimiCliSession(home, options.kimiCliSession);
     if (options.git !== undefined) await createGitRepository(home.workspace, { branches: options.git.branches });
     this.gitWorkspace = options.git !== undefined;
-    const model = await startFakeModel({ requirePromptCacheKey: true, checkFileReferences: true, spacedArguments: true, roleOf: compactionRoleOf });
+    const model = await startFakeModel({ requirePromptCacheKey: true, checkFileReferences: true, spacedArguments: true, serviceStreams: true, roleOf: compactionRoleOf });
     this.model = model;
     const kimi = options.kimiAccount === undefined ? undefined : await startKimiServices({ accessToken: SIGNED_IN_TOKEN, model });
     this.kimi = kimi;
@@ -2112,7 +2112,7 @@ async function installReleasedSession(home: TestHome, version: true | string): P
   const recipe = recipeOf(corpus);
   return {
     id,
-    title: recipe === 'interactive' ? RELEASED_PROMPT : id,
+    title: recipe === 'rich' ? id : RELEASED_PROMPT,
     lastAnswer: recipe === 'rich' ? RICH_FINAL_ANSWER : RELEASED_ANSWER,
     continuePrompt: RICH_CONTINUE_PROMPT,
     continueAnswer: RICH_CONTINUE_ANSWER,

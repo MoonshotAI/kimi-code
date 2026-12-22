@@ -33,5 +33,7 @@ scenario(
     const requests = model.requests('main');
     expect(requests.map((request) => request.state), '每个请求都被模型服务接受').toEqual(Array.from({ length: 5 }, () => 'finished'));
     expect(requests.map(videos), '第二段视频读进来后，只留放得下的那一段').toEqual([0, 1, 1, 1, 1]);
+    const last = requests[4]!.view.messages;
+    expect(last.findIndex((message) => message.parts.some((part) => part.type === 'video')), '留下的是新的那一段').toBeGreaterThan(last.findIndex((message) => message.text.includes('Now watch evening.mp4.')));
   },
 );
