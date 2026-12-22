@@ -703,7 +703,8 @@ class TextCollector {
 	private separator(previous: Element, bottom: number, next: Element, top: number): string {
 		const ancestor = commonAncestor(previous, next);
 		if (!ancestor) return "\n";
-		if (ancestor[layoutSymbol].style.flexDirection === "row") return "\t";
+		// A space at the end of the text already separates the two.
+		if (ancestor[layoutSymbol].style.flexDirection === "row") return /\s$/.test(this.text) ? "" : "\t";
 		const placed = placementIn(this.root, ancestor);
 		return placed && blankRows(ancestor, placed.rect, bottom, top) > 0 ? "\n\n" : "\n";
 	}
