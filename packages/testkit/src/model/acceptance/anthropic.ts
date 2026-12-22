@@ -71,20 +71,20 @@ function blockProblems(message: Json, block: Json, index: number, blockIndex: nu
         ...(isObject(block['input']) ? [] : [rejection(`${at} has a tool_use input that is not an object, which Anthropic rejects: got ${preview(block['input'])}`, `${path}.tool_use.input: Input should be an object`)]),
       ];
     case 'image':
-      return imageProblems(block, at, `${path}.image`);
+      return imageProblems(block, at, `${path}.image`, input);
     case 'tool_result':
       return [
         ...(idMatches(block['tool_use_id']) ? [] : [idProblem(`${at} has tool_use_id`, `${path}.tool_result.tool_use_id`, block['tool_use_id'])]),
-        ...asArray(block['content']).map(asRecord).flatMap((nested, nestedIndex) => (nested['type'] === 'image' ? imageProblems(nested, `${at}.content[${nestedIndex}]`, `${path}.tool_result.content.${nestedIndex}.image`) : [])),
+        ...asArray(block['content']).map(asRecord).flatMap((nested, nestedIndex) => (nested['type'] === 'image' ? imageProblems(nested, `${at}.content[${nestedIndex}]`, `${path}.tool_result.content.${nestedIndex}.image`, input) : [])),
       ];
     default:
       return [];
   }
 }
 
-function imageProblems(block: Json, at: string, path: string): Rejection[] {
+function imageProblems(block: Json, at: string, path: string, input: AcceptanceInput): Rejection[] {
   const source = asRecord(block['source']);
-  if (source['type'] !== 'base64') return [];
+  if (source['type'] !== 'base64' || !CLAUDE_MODEL.test(input.model ?? '')) return [];
   const declared = source['media_type'];
   if (!IMAGE_TYPES.includes(String(declared))) {
     return [rejection(`${at} is an image of the type ${preview(declared)}, which Anthropic rejects: it accepts JPEG, PNG, GIF and WebP`, `${path}.source.base64.media_type: Input should be 'image/jpeg', 'image/png', 'image/gif' or 'image/webp'`)];

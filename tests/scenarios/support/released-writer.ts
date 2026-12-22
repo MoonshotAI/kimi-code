@@ -1,7 +1,7 @@
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { kimiCliEnv, kimiServiceStubs, RELEASED_ANSWER, RELEASED_PROMPT, RELEASED_WORKSPACE, RICH_FINAL_ANSWER, RICH_FIRST_PROMPT, TestProcess, TIMEOUTS, until, writeKimiConfig, type TestHome } from '@moonshot-ai/testkit/fixtures';
+import { kimiCliEnv, kimiServiceStubs, RELEASED_ANSWER, RELEASED_PROMPT, RELEASED_WORKSPACE, RICH_FINAL_ANSWER, RICH_FIRST_PROMPT, solidPng, TestProcess, TIMEOUTS, until, writeKimiConfig, type TestHome } from '@moonshot-ai/testkit/fixtures';
 import { KapProcess, type KapTurn } from '@moonshot-ai/testkit/kap';
 import { agent, batch, bash, call, edit, fakeModelConfig, httpError, read, say, todoList, updateGoal, write, type FakeModel, type ModelRequest } from '@moonshot-ai/testkit/model';
 
@@ -114,7 +114,6 @@ interface ReleasedWriterOptions {
   readonly work: TestHome;
   readonly model: FakeModel;
   readonly env?: Readonly<Record<string, string | undefined>>;
-  readonly noArgumentCall?: boolean;
 }
 
 async function prepareReleasedWriter(work: TestHome, model: FakeModel, workspace: string): Promise<void> {
@@ -124,18 +123,16 @@ async function prepareReleasedWriter(work: TestHome, model: FakeModel, workspace
   await mkdir(writerEnv(work).TMPDIR);
 }
 
-export async function writeInteractiveSession({ spec, entry, work, model, env, noArgumentCall = false }: ReleasedWriterOptions): Promise<{ session: CapturedSession; workspace: string }> {
+export async function writeInteractiveSession({ spec, entry, work, model, env }: ReleasedWriterOptions): Promise<{ session: CapturedSession; workspace: string }> {
   const workspace = work.workspace;
   await prepareReleasedWriter(work, model, workspace);
-  if (noArgumentCall) model.script(call('TodoList', {}, { rawArguments: '' }));
   model.script(say(RELEASED_ANSWER));
   const server = await KapProcess.start({ home: work, command: { entry }, env: { ...writerEnv(work), ...env } });
   let id: string;
   try {
     const session = await server.createSession({ cwd: workspace, title: RELEASED_PROMPT });
     id = session.id;
-    if (noArgumentCall) await server.rest.post(`/api/v1/sessions/${id}/prompts`, { content: [{ type: 'text', text: RELEASED_PROMPT }] });
-    else await server.prompt(id, RELEASED_PROMPT);
+    await server.prompt(id, RELEASED_PROMPT);
     const settled = await server.waitIdle(id);
     if (settled.last_turn_outcome !== 'completed') throw new Error(`${spec} did not complete the interactive turn`);
     await server.rest.post(`/api/v1/sessions/${id}/profile`, { title: RELEASED_PROMPT });
@@ -146,6 +143,19 @@ export async function writeInteractiveSession({ spec, entry, work, model, env, n
   const workspaceKey = await onlyEntry(join(work.dataDir, 'sessions'), name => name.startsWith('wd_'));
   const state = JSON.parse(await readFile(join(work.dataDir, 'sessions', workspaceKey, id, 'state.json'), 'utf8')) as { title?: string; lastPrompt?: string };
   if (state.title !== RELEASED_PROMPT || state.lastPrompt !== RELEASED_PROMPT) throw new Error(`${spec} did not persist the session title and last prompt`);
+  return { session: { workspaceKey, id }, workspace };
+}
+
+export async function writeToolSession({ spec, entry, work, model, env }: ReleasedWriterOptions): Promise<{ session: CapturedSession; workspace: string }> {
+  const workspace = work.workspace;
+  await prepareReleasedWriter(work, model, workspace);
+  await writeKimiConfig(work.dataDir, fakeModelConfig(model, { type: 'openai', capabilities: ['tool_use', 'image_in'] }));
+  await writeFile(join(workspace, 'square.png'), solidPng(1200, 900, [30, 30, 200, 255]));
+  model.script(call('TodoList', {}, { rawArguments: '' }), call('ReadMediaFile', { path: 'square.png' }), say(RELEASED_ANSWER));
+  await runPrint(spec, entry, work, workspace, ['-p', RELEASED_PROMPT], 0, env);
+  model.verify();
+  const workspaceKey = await onlyEntry(join(work.dataDir, 'sessions'), (name) => name.startsWith('wd_'));
+  const id = await onlyEntry(join(work.dataDir, 'sessions', workspaceKey), (name) => name.startsWith('session_'));
   return { session: { workspaceKey, id }, workspace };
 }
 

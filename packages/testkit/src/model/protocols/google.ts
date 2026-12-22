@@ -72,7 +72,7 @@ function responseOf(
 function partOfEmission(emission: Emission): Record<string, unknown> | undefined {
   switch (emission.type) {
     case 'text':
-      return { text: emission.text };
+      return { text: emission.text, thoughtSignature: emission.signature };
     case 'think':
       return { text: emission.text, thought: true, thoughtSignature: emission.signature };
     case 'redacted_think':

@@ -33,6 +33,7 @@ export {
   rawResponse,
   reply,
   say,
+  saySigned,
   streamError,
   think,
   thinkRedacted,

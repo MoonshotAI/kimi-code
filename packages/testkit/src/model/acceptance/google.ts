@@ -15,7 +15,7 @@ function contentProblems(input: AcceptanceInput): Rejection[] {
     const parts = asArray(content['parts']).map(asRecord);
     if (parts.length === 0) return [rejection(`contents[${index}] (${String(content['role'])}) has no parts, which Gemini rejects`, `* GenerateContentRequest.contents[${index}].parts: contents.parts must not be empty.`)];
     if (content['role'] !== 'model' || parts.every((part) => part['functionCall'] === undefined)) return [];
-    if (index > 0 && contents[index - 1]?.['role'] !== 'model') return [];
+    if (index === 0 ? input.fragment === true : contents[index - 1]?.['role'] !== 'model') return [];
     return [rejection(`contents[${index}] (model) calls functions without following a user turn or a function response, which Gemini rejects`, 'Please ensure that function call turn comes immediately after a user turn or after a function response turn.')];
   });
 }

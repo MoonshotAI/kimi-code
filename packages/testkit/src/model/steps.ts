@@ -27,6 +27,10 @@ export function say(text: string | readonly string[], options: SayOptions = {}):
   };
 }
 
+export function saySigned(text: string, signature: string): ReplyStep {
+  return replyOf([{ type: 'text', text }, { type: 'text', text: '', signature }], `saySigned(${JSON.stringify(text)})`);
+}
+
 export function think(text: string | readonly string[], then?: ReplyStep): ReplyStep {
   const chunks = typeof text === 'string' ? [text] : text;
   return prepend(

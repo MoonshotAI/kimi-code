@@ -1,6 +1,6 @@
 import { TestkitError } from '#/errors';
 import { openaiRejections } from '#/model/acceptance/openai';
-import { emissionsOf, type Emission } from '#/model/emission';
+import { emissionsOf, unsignedText, type Emission } from '#/model/emission';
 import {
   jsonResponse,
   SSE_HEADERS,
@@ -90,7 +90,7 @@ export const openaiCodec: ProtocolCodec = {
 function deltaOf(emission: Emission): Record<string, unknown> {
   switch (emission.type) {
     case 'text':
-      return { content: emission.text };
+      return { content: unsignedText(emission) };
     case 'think':
       if (emission.signature === undefined) return { reasoning_content: emission.text };
       return { reasoning_details: signedDetails(emission.text, emission.signature, 0) };

@@ -1,4 +1,4 @@
-import { call, reply, say, think, thinkRedacted, thinkSigned, type ReplyStep } from '@moonshot-ai/testkit/model';
+import { call, reply, say, saySigned, think, thinkRedacted, thinkSigned, type ReplyStep } from '@moonshot-ai/testkit/model';
 
 import type { ScenarioProvider } from './scenario';
 
@@ -42,7 +42,7 @@ export const PROTOCOLS: readonly ProtocolCase[] = [
     name: 'Google',
     provider: { type: 'google-genai', modelName: 'gemini-3-flash-preview', capabilities: ['thinking', 'tool_use', 'image_in'] },
     calls: (step, ...calls) => signedCalls(step, calls),
-    answer: (_step, text) => say(text),
+    answer: (step, text) => saySigned(text, base64(step)),
     carries: (body, step) => body.includes(`"thoughtSignature":"${base64(step)}"`),
   },
 ];

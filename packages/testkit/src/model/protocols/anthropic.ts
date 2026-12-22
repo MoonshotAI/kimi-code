@@ -1,5 +1,5 @@
 import { anthropicRejections } from '#/model/acceptance/anthropic';
-import { emissionsOf, type Emission } from '#/model/emission';
+import { emissionsOf, unsignedText, type Emission } from '#/model/emission';
 import { jsonResponse, objectArguments, SSE_HEADERS, type ProtocolCodec, type ResolvedUsage } from '#/model/protocols/codec';
 import { pickedFields, promptSegment, type PromptPrefix } from '#/model/prompt-cache';
 import { asArray, asRecord, optionalString, stringOf } from '#/model/protocols/json';
@@ -93,7 +93,7 @@ function eventsOf(emission: Emission, index: number): string {
     case 'text':
       return [
         event('content_block_start', { type: 'content_block_start', index, content_block: { type: 'text', text: '' } }),
-        event('content_block_delta', { type: 'content_block_delta', index, delta: { type: 'text_delta', text: emission.text } }),
+        event('content_block_delta', { type: 'content_block_delta', index, delta: { type: 'text_delta', text: unsignedText(emission) } }),
         event('content_block_stop', { type: 'content_block_stop', index }),
       ].join('');
     case 'think':

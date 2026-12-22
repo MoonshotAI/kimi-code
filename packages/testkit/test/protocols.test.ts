@@ -4,7 +4,7 @@ import OpenAI from 'openai';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { createFakeModel, type FakeModel, type FakeModelOptions } from '#/model/fake-model';
-import { call, finishWith, httpError, reply, say, streamError, think, thinkRedacted, thinkSigned, withResponseId, withUsage } from '#/model/steps';
+import { call, finishWith, httpError, reply, say, saySigned, streamError, think, thinkRedacted, thinkSigned, withResponseId, withUsage } from '#/model/steps';
 
 const models: FakeModel[] = [];
 
@@ -389,6 +389,14 @@ describe('google genai', () => {
     expect(last?.usageMetadata).toMatchObject({ promptTokenCount: 12, candidatesTokenCount: 2, cachedContentTokenCount: 3 });
     expect(model.request(0).protocol).toBe('google');
     expect(model.request(0).view).toMatchObject({ model: 'testkit-model', stream: true, tools: [{ name: 'Bash' }] });
+    model.verify();
+  });
+
+  it('ends signed text with an empty part that carries the signature', async () => {
+    const model = fakeModel();
+    model.script(saySigned('done', 'c2lnbmVk'));
+    const response = await (await googleClient(model)).models.generateContent({ model: 'testkit-model', contents: 'hi', config: { tools: GOOGLE_TOOLS } });
+    expect(response.candidates?.[0]?.content?.parts).toEqual([{ text: 'done' }, { text: '', thoughtSignature: 'c2lnbmVk' }]);
     model.verify();
   });
 

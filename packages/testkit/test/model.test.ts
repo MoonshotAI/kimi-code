@@ -736,6 +736,14 @@ describe('closing and unsendable responses', () => {
     });
   }
 
+  it('writes tool arguments with spaces on request and leaves raw arguments alone', async () => {
+    const model = fakeModel({ spacedArguments: true });
+    model.script(batch(call('Bash', { command: 'a\n  b', paths: ['x', 'y'] }, { invalid: true }), call('Bash', {}, { rawArguments: '{"command":"ls"}' })));
+    const response = await postChat(model.fetch, chatUrl);
+    const body = (await response.json()) as { choices: { message: { tool_calls: { function: { arguments: string } }[] } }[] };
+    expect(body.choices[0]?.message.tool_calls.map((toolCall) => toolCall.function.arguments)).toEqual(['{ "command": "a\\n  b", "paths": [ "x", "y" ] }', '{"command":"ls"}']);
+  });
+
   it('passes the fetch cancellation reason to a pending scripted reply', async () => {
     const model = fakeModel();
     const entered = deferred<AbortSignal>();

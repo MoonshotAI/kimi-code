@@ -413,7 +413,7 @@ export class FakeModelImpl implements FakeModel {
       }
     }
     if (this.options.checkRequests !== false) {
-      for (const { problem, message } of codec.rejections({ body: facts.body, dialect, model: view.model, sent: this.sent, fileOf: this.fileOf, checkFileReferences: this.options.checkFileReferences })) {
+      for (const { problem, message } of codec.rejections({ body: facts.body, dialect, model: view.model, sent: this.sent, fileOf: this.fileOf, checkFileReferences: this.options.checkFileReferences, fragment: this.options.checkMessages === false })) {
         report(problem);
         messages.push(message);
       }

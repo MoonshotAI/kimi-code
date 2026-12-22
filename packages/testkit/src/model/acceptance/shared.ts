@@ -20,6 +20,7 @@ export interface AcceptanceInput {
   readonly sent: SentReplies;
   readonly fileOf?: StoredFileOf;
   readonly checkFileReferences?: boolean;
+  readonly fragment?: boolean;
 }
 
 export function nameProblem(where: string, name: unknown, pattern: RegExp, provider: string): Rejection | undefined {

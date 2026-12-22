@@ -155,8 +155,6 @@ describe('Anthropic requests', () => {
     ['a cache breakpoint on a thinking block', { messages: [USER, { role: 'assistant', content: [{ type: 'thinking', thinking: 'Plan', signature: 's', cache_control: { type: 'ephemeral' } }] }] }, /sets cache_control on a thinking block/],
     ['a tool_use id with a colon', { messages: [USER, { role: 'assistant', content: [{ type: 'tool_use', id: 'functions.Bash:0', name: 'Bash', input: {} }] }, { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'call_1', content: 'ok' }] }] }, /has tool_use id "functions\.Bash:0", which Anthropic rejects/],
     ['a tool_use_id with a dot', { messages: [USER, { role: 'assistant', content: [{ type: 'tool_use', id: 'call_1', name: 'Bash', input: {} }] }, { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'call.1', content: 'ok' }] }] }, /has tool_use_id "call\.1", which Anthropic rejects/],
-    ['a PNG declared as JPEG inside a tool result', { messages: [USER, { role: 'assistant', content: [{ type: 'tool_use', id: 'call_1', name: 'Bash', input: {} }] }, { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'call_1', content: [image('image/jpeg')] }] }] }, /content\[0\]\.content\[0\] is declared as image\/jpeg but its bytes are image\/png/],
-    ['an SVG image', { messages: [{ role: 'user', content: [image('image/svg+xml')] }] }, /is an image of the type "image\/svg\+xml", which Anthropic rejects/],
     ['a whitespace-only text block', { messages: [{ role: 'user', content: [text('hi'), text(' \n')] }] }, /^messages\[0\] \(user\) content\[1\] is a text block without non-whitespace text/],
     ['five cache breakpoints', { system: [text('system', true)], tools: [{ ...tool, cache_control: { type: 'ephemeral' } }], messages: [{ role: 'user', content: [text('a', true), text('b', true), text('c', true)] }] }, /sets cache_control on 5 blocks, which Anthropic rejects: at most 4/],
   ])('rejects %s', (_case, body, problem) => {
@@ -170,6 +168,18 @@ describe('Anthropic requests', () => {
       messages: [{ role: 'user', content: [text('a', true), text('b', true), { ...text('c'), cache_control: null }, image('image/png')] }],
     };
     expect(acceptanceProblems('anthropic', body)).toEqual([]);
+  });
+
+  it('refuses images Claude cannot read, which other services with this protocol may accept', async () => {
+    const model = fakeModel();
+    model.script(say('ok'));
+    const ask = (name: string, mediaType: string) => post(model, '/v1/messages', { model: name, max_tokens: 10, messages: [{ role: 'user', content: [image(mediaType)] }] });
+    for (const [mediaType, message] of [['image/heic', 'media_type: Input should be'], ['image/jpeg', 'Image does not match the provided media type image/jpeg']] as const) {
+      const refused = await ask('claude-sonnet-5', mediaType);
+      expect(refused.status).toBe(400);
+      expect(await refused.json()).toMatchObject({ error: { message: expect.stringContaining(message) } });
+    }
+    expect((await ask('kimi-k3', 'image/heic')).status).toBe(200);
   });
 
   it.each([

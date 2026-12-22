@@ -23,7 +23,7 @@ export interface ToolCallSpec {
 }
 
 export type ReplyPart =
-  | { readonly type: 'text'; readonly text: string }
+  | { readonly type: 'text'; readonly text: string; readonly signature?: string }
   | { readonly type: 'think'; readonly text: string; readonly signature?: string }
   | { readonly type: 'redacted_think'; readonly data: string }
   | { readonly type: 'call'; readonly call: ToolCallSpec };

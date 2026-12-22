@@ -15,7 +15,7 @@
 | `blank-text-in-the-history-is-not-sent` | 模型在工具调用前只写了空行，之后的对话、压缩和追问都被接受。Kimi、Anthropic 和 Google 各一遍 | 守 #5238 | 契约：每个请求都被接受 |
 | `linked-image-from-a-tool-does-not-block-the-conversation` | MCP 工具返回一个下载不了的图片链接，对话继续，重启后也继续 | 守 #6272 | 契约：请求都被接受，模型看得到链接。造景：链接指向本机没人监听的端口 |
 | `long-videos-do-not-block-the-conversation` | 两段视频合计超过 Kimi 的 500 秒上限后，对话继续，重启后也继续 | 守 #6505 | 契约：请求都被接受，新的一段留下。造景：只有文件头的 300 秒 MP4 |
-| `compaction-asks-for-no-more-than-the-model-can-write` | Claude 模型的长对话自动压缩，请求的输出长度不超过模型上限 | 守 #5096 | 契约：压缩一次就被接受。造景：模型报告的用量离窗口上限约 13 万 token |
+| `compaction-asks-for-no-more-than-the-model-can-write` | 用户在 Claude 模型上手动压缩长对话，请求的输出长度不超过模型上限，压缩后接着聊 | 守 #5096 | 契约：压缩一次就被接受。改成自动压缩会漏：那时剩余窗口已经把申请量压到上限以下 |
 | `tool-with-a-complex-schema-is-accepted` | MCP 工具的参数用了联合、引用和混合取值，Kimi 模型接受并能调用 | 守 #5761、#6273 | 契约：带这个工具的请求被接受。造景：联合和类型写在同一层 |
 
 ## 不在这里
