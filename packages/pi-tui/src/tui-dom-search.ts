@@ -459,6 +459,11 @@ function rangeOf(source: SpanSource, span: SearchSourceSpan, start: number, end:
 	return { line: reading.line + row, start: fragment.col + from, end: endCol, attrs: 0 };
 }
 
+interface VirtualSearchCachedPayload {
+	readonly rows: readonly (RowFragments | undefined)[];
+	reading?: Reading;
+}
+
 interface VirtualMatchSlice {
 	readonly match: number;
 	readonly localRow: number;
@@ -581,7 +586,7 @@ export class ElementSearchIndex implements SearchIndex {
 			this.readAt = layouts;
 			this.virtualVersion = virtual?.version ?? -1;
 			this.scrollTops = scrollTops;
-			if (!this.corpus || virtual !== undefined || !samePlaced(placed, this.placed)) {
+			if (!this.corpus || !samePlaced(placed, this.placed)) {
 				this.corpus = buildCorpus(placed);
 				corpusChanged = true;
 			}
@@ -600,7 +605,7 @@ export class ElementSearchIndex implements SearchIndex {
 			this.matches = findSearchCorpusMatches(this.corpus, normalizedQuery, (match, span, start, end) => {
 				const source = sources[span]!;
 				const corpusSpan = spans[span]!;
-				const vItem = source.reading.virtualItem ?? source.reading.mountedVirtualItem;
+				const vItem = virtual ? (source.reading.virtualItem ?? source.reading.mountedVirtualItem) : undefined;
 				if (vItem !== undefined) {
 					const startCol = corpusSpan.linearColumns
 						? corpusSpan.startCol + start - corpusSpan.textStart
@@ -692,11 +697,11 @@ export class ElementSearchIndex implements SearchIndex {
 		this.virtualMountedAtRead = mountedAtRead;
 		if (scroller[layoutSymbol].rect === EMPTY_RECT) return { placed, scrollTops };
 
-		virtual.readAll<RowFragments>({
+		virtual.readAll<VirtualSearchCachedPayload>({
 			onMounted: (index, offset, left, innerWidth, child) => {
 				offsets[index] = offset;
 				const childNode = child[layoutSymbol];
-				if (!childNode.inFlow || childNode.rect === EMPTY_RECT) return [];
+				if (!childNode.inFlow || childNode.rect === EMPTY_RECT) return { rows: [] };
 				mountedAtRead.set(index, child);
 				const childRect: Rect = {
 					x: left + childNode.shiftX,
@@ -711,29 +716,42 @@ export class ElementSearchIndex implements SearchIndex {
 				for (const [view, top] of itemWalk.scrollTops) scrollTops.set(view, top);
 				for (let i = 0; i < itemWalk.placed.length; i += 3) {
 					const reading = itemWalk.placed[i] as Reading;
-					const tagged: Reading = { ...reading, mountedVirtualItem: index };
-					placed.push(tagged, itemWalk.placed[i + 1] as number, itemWalk.placed[i + 2] as number);
+					reading.mountedVirtualItem = index;
+					placed.push(reading, itemWalk.placed[i + 1] as number, itemWalk.placed[i + 2] as number);
 				}
-				return flattenItemRows(itemWalk.placed, left, offset);
+				return { rows: flattenItemRows(itemWalk.placed, left, offset) };
 			},
-			onCached: (index, offset, left, rows) => {
+			onCached: (index, offset, left, innerWidth, cached) => {
 				offsets[index] = offset;
-				if (rows.length === 0) return;
-				const virtualReading: Reading = {
-					element: scroller,
-					line: -1,
-					source: null,
-					version: 0,
-					width: 0,
-					height: rows.length,
-					shown: EMPTY_RECT,
-					rows,
-					virtualItem: index,
-				};
-				placed.push(virtualReading, left, offset);
+				if (cached.rows.length === 0) return cached;
+				let reading = cached.reading;
+				if (
+					!reading ||
+					reading.element !== scroller ||
+					reading.virtualItem !== index ||
+					reading.width !== innerWidth
+				) {
+					reading = {
+						element: scroller,
+						line: -1,
+						source: null,
+						version: 0,
+						width: innerWidth,
+						height: cached.rows.length,
+						shown: EMPTY_RECT,
+						rows: cached.rows,
+						virtualItem: index,
+					};
+					cached.reading = reading;
+				}
+				placed.push(reading, left, offset);
+				return cached;
 			},
 			onStandalone: (index, offset, left, innerWidth, element, itemRect) => {
 				offsets[index] = offset;
+				if (element.hidden || itemRect.height <= 0 || itemRect.width <= 0) {
+					return { rows: [] };
+				}
 				const node = element[layoutSymbol];
 				const shiftedRect: Rect = {
 					x: node.shiftX,
@@ -746,21 +764,20 @@ export class ElementSearchIndex implements SearchIndex {
 				const tempWalk = new Walk(new WeakMap());
 				collect(element, shiftedRect, clip, visible, tempWalk);
 				const rows = flattenItemRows(tempWalk.placed, 0, 0);
-				if (rows.length > 0) {
-					const virtualReading: Reading = {
-						element: scroller,
-						line: -1,
-						source: null,
-						version: 0,
-						width: innerWidth,
-						height: rows.length,
-						shown: EMPTY_RECT,
-						rows,
-						virtualItem: index,
-					};
-					placed.push(virtualReading, left, offset);
-				}
-				return rows;
+				if (rows.length === 0) return { rows };
+				const reading: Reading = {
+					element: scroller,
+					line: -1,
+					source: null,
+					version: 0,
+					width: innerWidth,
+					height: rows.length,
+					shown: EMPTY_RECT,
+					rows,
+					virtualItem: index,
+				};
+				placed.push(reading, left, offset);
+				return { rows, reading };
 			},
 		});
 

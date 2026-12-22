@@ -235,6 +235,9 @@ export class TuiDomScreen extends AltScreenTuiBase {
 			requestRender: () => {
 				if (!this.inLayoutPass) this.requestRender();
 			},
+			requestViewRender: () => {
+				if (!this.inLayoutPass) this.requestViewRender();
+			},
 			colorMode,
 			showHardwareCursor: () => this.getShowHardwareCursor(),
 			onDomFocusChange: (active) => this.handleDomFocusChange(active),

@@ -1,5 +1,9 @@
+import { AnsiComponentElement, linesAtSymbol } from "./ansi-component-element.ts";
 import { documentOf, selectionEndpointsSymbol } from "./document.ts";
 import {
+	Box,
+	bordersOf,
+	detach,
 	type Element,
 	EMPTY_RECT,
 	ensureChildArray,
@@ -22,9 +26,10 @@ import {
 	scrollTarget,
 	scrollToSymbol,
 	styleChangedSymbol,
-	detach,
 } from "./element.ts";
+import { Image } from "./image.ts";
 import {
+	canvasHooksOf,
 	clearLayout,
 	columnChildWidth,
 	flowHeight,
@@ -32,7 +37,7 @@ import {
 	placeElement,
 	withStandaloneLayout,
 } from "./layout.ts";
-import { withTemporaryText } from "./text.ts";
+import { TextBlock, textChangesOf, withTemporaryText } from "./text.ts";
 
 export type VirtualItemKey = string | number;
 
@@ -54,16 +59,17 @@ export interface VirtualSelectionAccess {
 	readonly gap: number;
 }
 
-export interface VirtualCachedSearchEntry<RowData = unknown> {
+export interface VirtualCachedSearchEntry<Cached = unknown> {
 	readonly width: number;
 	readonly item: unknown;
+	readonly stamp: readonly unknown[];
 	readonly height: number;
-	readonly rows: readonly (RowData | undefined)[];
+	payload: Cached;
 }
 
-export interface VirtualSearchItemVisit<RowData = unknown> {
-	onMounted(index: number, offset: number, left: number, innerWidth: number, child: Element): readonly (RowData | undefined)[];
-	onCached(index: number, offset: number, left: number, rows: readonly (RowData | undefined)[]): void;
+export interface VirtualSearchItemVisit<Cached = unknown> {
+	onMounted(index: number, offset: number, left: number, innerWidth: number, child: Element): Cached;
+	onCached(index: number, offset: number, left: number, innerWidth: number, cached: Cached): Cached;
 	onStandalone(
 		index: number,
 		offset: number,
@@ -71,7 +77,7 @@ export interface VirtualSearchItemVisit<RowData = unknown> {
 		innerWidth: number,
 		element: Element,
 		rect: Rect,
-	): readonly (RowData | undefined)[];
+	): Cached;
 }
 
 export interface VirtualSearchAccess {
@@ -80,7 +86,7 @@ export interface VirtualSearchAccess {
 	readonly innerWidth: number;
 	readonly leftInset: number;
 	logicalIndexOf(child: Element): number | undefined;
-	readAll<RowData>(visit: VirtualSearchItemVisit<RowData>): void;
+	readAll<Cached>(visit: VirtualSearchItemVisit<Cached>): void;
 }
 
 interface TopAnchor {
@@ -211,11 +217,24 @@ export class VirtualList<T = unknown> extends ScrollView {
 	}
 
 	set items(items: readonly T[]) {
+		if (items === this.currentItems) return;
 		this.currentItems = items;
 		this.renderGeneration++;
 		this.contentVersion++;
 		this.indexDirty = true;
 		invalidateLayout(this)?.requestRender();
+	}
+
+	override get scrollTop(): number {
+		return super.scrollTop;
+	}
+
+	override set scrollTop(scrollTop: number) {
+		const previous = super.scrollTop;
+		super.scrollTop = scrollTop;
+		if (super.scrollTop === previous && this.indexDirty) {
+			this.handleExplicitScroll("top", super.scrollTop, false);
+		}
 	}
 
 	get itemKey(): (item: T, index: number) => VirtualItemKey {
@@ -383,6 +402,8 @@ export class VirtualList<T = unknown> extends ScrollView {
 		}
 		if (allMeasured) {
 			this[scrollToSymbol](this.scrollLeft, naiveNext);
+			this.captureTopAnchor(naiveNext);
+			this.explicitUnmeasuredTop = undefined;
 			return requested - (naiveNext - start);
 		}
 
@@ -402,6 +423,9 @@ export class VirtualList<T = unknown> extends ScrollView {
 				};
 				this.explicitUnmeasuredTop = undefined;
 				this.topAnchor = undefined;
+			} else {
+				this.captureTopAnchor(naiveNext);
+				this.explicitUnmeasuredTop = undefined;
 			}
 			return 0;
 		}
@@ -421,6 +445,9 @@ export class VirtualList<T = unknown> extends ScrollView {
 			};
 			this.explicitUnmeasuredTop = undefined;
 			this.topAnchor = undefined;
+		} else {
+			this.captureTopAnchor(naiveNext);
+			this.explicitUnmeasuredTop = undefined;
 		}
 		return 0;
 	}
@@ -446,10 +473,22 @@ export class VirtualList<T = unknown> extends ScrollView {
 		}
 		this.virtualPendingBottom = false;
 		this.followSuppressed = disableFollow;
+		const ctrl = this[scrollControlSymbol];
+		const wasFollowing = ctrl.isStick() && ctrl.isFollowingBottom();
+		if (ctrl.isStick() && (disableFollow || this[layoutSymbol].dirty || !ctrl.hasLaidOut())) {
+			ctrl.setFollowingBottom(false);
+		}
 		if (this.lastLayoutWidth > 0 && !this.indexDirty && this.currentItems.length > 0) {
 			const clamped = Math.max(0, Math.min(this.maxVirtualScrollTop(), targetTop));
 			const idx = this.indexAtOffset(clamped);
-			if (idx >= 0 && this.measured[idx] === 1) {
+			const exactOffset =
+				idx >= 0 &&
+				this.measured[idx] === 1 &&
+				(this.allMeasuredBetween(0, idx) ||
+					(!wasFollowing &&
+						this.topAnchor !== undefined &&
+						this.allMeasuredBetween(this.topAnchor.index, idx)));
+			if (exactOffset) {
 				this.topAnchor = {
 					key: this.keys[idx]!,
 					offsetInItem: Math.max(0, clamped - this.getItemOffset(idx)),
@@ -462,6 +501,15 @@ export class VirtualList<T = unknown> extends ScrollView {
 		}
 		this.topAnchor = undefined;
 		this.explicitUnmeasuredTop = targetTop;
+	}
+
+	private allMeasuredBetween(a: number, b: number): boolean {
+		const lo = Math.max(0, Math.min(a, b));
+		const hi = Math.min(this.currentItems.length - 1, Math.max(a, b));
+		for (let i = lo; i <= hi; i++) {
+			if (this.measured[i] === 0) return false;
+		}
+		return true;
 	}
 
 	private effectiveIndexWidth(): number {
@@ -583,6 +631,8 @@ export class VirtualList<T = unknown> extends ScrollView {
 			this.pendingScrollToIndex = undefined;
 			this.explicitUnmeasuredTop = undefined;
 			this.pendingRelativeStep = undefined;
+		} else if (pending.explicitTop && ctrl.isStick()) {
+			ctrl.setFollowingBottom(false);
 		}
 
 		if (innerWidth <= 0) {
@@ -611,15 +661,18 @@ export class VirtualList<T = unknown> extends ScrollView {
 			this.measuredHeightByKey.clear();
 			this.searchCacheByKey.clear();
 			this.measuredWidth = innerWidth;
+			this.renderGeneration++;
 			this.indexDirty = true;
 		} else if (this.measuredWidth === -1) {
 			this.measuredWidth = innerWidth;
 		}
 		this.lastLayoutWidth = innerWidth;
+		this[scrollMetricsSymbol].viewportWidth = this.contentWidth(node.rect.width);
 		this.ensureIndex(innerWidth);
 
 		const n = this.currentItems.length;
 		const viewportHeight = Math.max(0, rectHeight - scrollbarRows(this));
+		this[scrollMetricsSymbol].viewportHeight = viewportHeight;
 		const shownHeight = Math.max(0, viewportHeight - insets.top - insets.bottom);
 
 		if (n === 0 || this.currentRenderItem === null) {
@@ -714,6 +767,8 @@ export class VirtualList<T = unknown> extends ScrollView {
 		} else if (this.explicitUnmeasuredTop !== undefined) {
 			this.explicitUnmeasuredTop = undefined;
 			if (ctrl.isStick()) ctrl.setFollowingBottom(!this.followSuppressed && desiredTop >= finalMaxTop);
+		} else if (ctrl.isStick() && !this.followSuppressed && desiredTop >= finalMaxTop) {
+			ctrl.setFollowingBottom(true);
 		}
 
 		ctrl.finishVirtualLayout(desiredTop, contentHeight, rectHeight);
@@ -925,11 +980,17 @@ export class VirtualList<T = unknown> extends ScrollView {
 			) {
 				this.syncMountedEntry(existing, item, index, key);
 			}
+			if (existing.element[layoutSymbol].parent === null) {
+				existing.element[layoutSymbol].parent = this;
+			}
 			this.elementToKey.set(existing.element, key);
 			this.elementIndex.set(existing.element, index);
 			return existing;
 		}
 		const element = this.currentRenderItem!(item, index);
+		if (element[layoutSymbol].parent === null) {
+			element[layoutSymbol].parent = this;
+		}
 		const created: MountedEntry<T> = { element, index, item, renderedGen: this.renderGeneration };
 		this.mountedByKey.set(key, created);
 		this.elementToKey.set(element, key);
@@ -940,12 +1001,10 @@ export class VirtualList<T = unknown> extends ScrollView {
 	private syncMountedEntry(entry: MountedEntry<T>, item: T, index: number, key: VirtualItemKey): void {
 		const nextElement = this.currentRenderItem!(item, index);
 		if (nextElement !== entry.element) {
-			const prevNode = entry.element[layoutSymbol];
-			if (prevNode.parent === this) {
-				prevNode.parent = null;
-				clearLayout(entry.element);
-			}
 			entry.element = nextElement;
+			if (nextElement[layoutSymbol].parent === null) {
+				nextElement[layoutSymbol].parent = this;
+			}
 		}
 		entry.item = item;
 		entry.index = index;
@@ -1101,7 +1160,7 @@ export class VirtualList<T = unknown> extends ScrollView {
 		return trailingBlankRows;
 	}
 
-	private readAllForSearch<RowData>(visit: VirtualSearchItemVisit<RowData>): void {
+	private readAllForSearch<Cached>(visit: VirtualSearchItemVisit<Cached>): void {
 		const innerWidth = this.effectiveIndexWidth();
 		if (innerWidth <= 0) return;
 		this.ensureIndex(innerWidth);
@@ -1120,28 +1179,40 @@ export class VirtualList<T = unknown> extends ScrollView {
 			const mounted = this.mountedByKey.get(key);
 
 			if (mounted && mounted.element.parent === this) {
-				const rows = visit.onMounted(idx, offset, left, innerWidth, mounted.element);
+				const payload = visit.onMounted(idx, offset, left, innerWidth, mounted.element);
 				this.searchCacheByKey.set(key, {
 					width: innerWidth,
 					item,
+					stamp: buildSubtreeStamp(mounted.element, innerWidth),
 					height: this.heights[idx]!,
-					rows,
+					payload,
 				});
-				continue;
-			}
-
-			const cached = this.searchCacheByKey.get(key);
-			if (cached && cached.width === innerWidth && Object.is(cached.item, item)) {
-				if (this.setMeasuredHeight(idx, key, cached.height)) anyHeightBackfilled = true;
-				visit.onCached(idx, this.getItemOffset(idx), left, cached.rows as readonly (RowData | undefined)[]);
 				continue;
 			}
 
 			withTemporaryText(() => {
 				const element = renderItem(item, idx);
+				const cached = this.searchCacheByKey.get(key);
+				if (
+					cached &&
+					cached.width === innerWidth &&
+					Object.is(cached.item, item) &&
+					matchesSubtreeStamp(element, innerWidth, cached.stamp)
+				) {
+					if (this.setMeasuredHeight(idx, key, cached.height)) anyHeightBackfilled = true;
+					cached.payload = visit.onCached(idx, this.getItemOffset(idx), left, innerWidth, cached.payload as Cached);
+					return;
+				}
 				if (element.hidden) {
 					if (this.setMeasuredHeight(idx, key, 0)) anyHeightBackfilled = true;
-					this.searchCacheByKey.set(key, { width: innerWidth, item, height: 0, rows: [] });
+					const payload = visit.onStandalone(idx, this.getItemOffset(idx), left, innerWidth, element, EMPTY_RECT);
+					this.searchCacheByKey.set(key, {
+						width: innerWidth,
+						item,
+						stamp: HIDDEN_STAMP,
+						height: 0,
+						payload,
+					});
 					return;
 				}
 				const wasUnplaced = element[layoutSymbol].rect === EMPTY_RECT;
@@ -1149,12 +1220,13 @@ export class VirtualList<T = unknown> extends ScrollView {
 					withStandaloneLayout(element, innerWidth, (itemRect) => {
 						if (this.setMeasuredHeight(idx, key, itemRect.height)) anyHeightBackfilled = true;
 						const exactOffset = this.getItemOffset(idx);
-						const rows = visit.onStandalone(idx, exactOffset, left, innerWidth, element, itemRect);
+						const payload = visit.onStandalone(idx, exactOffset, left, innerWidth, element, itemRect);
 						this.searchCacheByKey.set(key, {
 							width: innerWidth,
 							item,
+							stamp: buildSubtreeStamp(element, innerWidth),
 							height: itemRect.height,
-							rows,
+							payload,
 						});
 					});
 				} finally {
@@ -1172,6 +1244,198 @@ export class VirtualList<T = unknown> extends ScrollView {
 			invalidateLayout(this);
 		}
 	}
+}
+
+const STAMP_HIDDEN = 0;
+const STAMP_BOX = 1;
+const STAMP_BOX_END = 2;
+const STAMP_TEXT = 3;
+const STAMP_IMAGE = 4;
+const STAMP_ANSI = 5;
+const STAMP_CANVAS = 6;
+const HIDDEN_STAMP: readonly unknown[] = Object.freeze([STAMP_HIDDEN]);
+
+function boxBorderBits(box: Box): number {
+	const { style } = box[layoutSymbol];
+	if (
+		style.borderStyle === undefined &&
+		style.borderTopStyle === undefined &&
+		style.borderRightStyle === undefined &&
+		style.borderBottomStyle === undefined &&
+		style.borderLeftStyle === undefined
+	) {
+		return 0;
+	}
+	const borders = bordersOf(style);
+	return borders.top | (borders.right << 1) | (borders.bottom << 2) | (borders.left << 3);
+}
+
+function packBoxMetrics(box: Box): number {
+	const { style } = box[layoutSymbol];
+	const rowBit = style.flexDirection === "row" ? 1 : 0;
+	return (
+		boxBorderBits(box) |
+		(rowBit << 4) |
+		((style.paddingTop ?? 0) << 5) |
+		((style.paddingRight ?? 0) << 9) |
+		((style.paddingBottom ?? 0) << 13) |
+		((style.paddingLeft ?? 0) << 17) |
+		((style.gap ?? 0) << 21)
+	);
+}
+
+function packTextFlags(block: TextBlock): number {
+	const { style } = block[layoutSymbol];
+	return (style.textWrap === "nowrap" ? 1 : 0) | (style.textOverflow === "ellipsis" ? 2 : 0);
+}
+
+function buildSubtreeStamp(root: Element, innerWidth: number): readonly unknown[] {
+	if (root[layoutSymbol].hidden || root[layoutSymbol].topLayer) return HIDDEN_STAMP;
+	const out: unknown[] = [];
+	appendSubtreeStamp(root, innerWidth, out);
+	return out;
+}
+
+function appendSubtreeStamp(element: Element, width: number, out: unknown[]): void {
+	const node = element[layoutSymbol];
+	const { style } = node;
+	if (element instanceof Box) {
+		const scrollKey = element instanceof ScrollView ? element.scrollTop * 4096 + element.scrollLeft : -1;
+		out.push(STAMP_BOX, packBoxMetrics(element), style.width, style.height, scrollKey);
+		const insets = insetsOf(style);
+		const childWidth = Math.max(1, (style.width ?? width) - insets.left - insets.right);
+		for (const child of node.children) {
+			const childNode = child[layoutSymbol];
+			if (childNode.hidden || childNode.topLayer) continue;
+			appendSubtreeStamp(child, childWidth, out);
+		}
+		out.push(STAMP_BOX_END);
+		return;
+	}
+	if (element instanceof TextBlock) {
+		out.push(STAMP_TEXT, element, textChangesOf(element), packTextFlags(element), style.width, style.height);
+		return;
+	}
+	if (element instanceof Image) {
+		const alt = element.naturalWidth === 0 ? element.alt : "";
+		out.push(STAMP_IMAGE, alt, style.width, style.height, style.maxWidth, style.maxHeight);
+		return;
+	}
+	if (element instanceof AnsiComponentElement) {
+		element[hooksSymbol].beforePoll?.();
+		out.push(STAMP_ANSI, element[linesAtSymbol](Math.max(1, style.width ?? width)));
+		return;
+	}
+	if (canvasHooksOf(element)) {
+		out.push(STAMP_CANVAS, element, style.width, style.height);
+	}
+}
+
+function sameAnsiLines(a: readonly string[], b: readonly string[]): boolean {
+	if (a === b) return true;
+	if (a.length !== b.length) return false;
+	for (let i = 0; i < a.length; i++) {
+		if (a[i] !== b[i]) return false;
+	}
+	return true;
+}
+
+function matchesSubtreeStamp(root: Element, innerWidth: number, stamp: readonly unknown[]): boolean {
+	if (root[layoutSymbol].hidden || root[layoutSymbol].topLayer) {
+		return stamp.length === 1 && stamp[0] === STAMP_HIDDEN;
+	}
+	const cursor = { index: 0 };
+	return matchNodeStamp(root, innerWidth, stamp, cursor) && cursor.index === stamp.length;
+}
+
+function matchNodeStamp(
+	element: Element,
+	width: number,
+	stamp: readonly unknown[],
+	cursor: { index: number },
+): boolean {
+	const node = element[layoutSymbol];
+	const { style } = node;
+	if (element instanceof Box) {
+		if (cursor.index + 5 > stamp.length || stamp[cursor.index] !== STAMP_BOX) return false;
+		const scrollKey = element instanceof ScrollView ? element.scrollTop * 4096 + element.scrollLeft : -1;
+		if (
+			stamp[cursor.index + 1] !== packBoxMetrics(element) ||
+			stamp[cursor.index + 2] !== style.width ||
+			stamp[cursor.index + 3] !== style.height ||
+			stamp[cursor.index + 4] !== scrollKey
+		) {
+			return false;
+		}
+		cursor.index += 5;
+		const insets = insetsOf(style);
+		const childWidth = Math.max(1, (style.width ?? width) - insets.left - insets.right);
+		for (const child of node.children) {
+			const childNode = child[layoutSymbol];
+			if (childNode.hidden || childNode.topLayer) continue;
+			if (!matchNodeStamp(child, childWidth, stamp, cursor)) return false;
+		}
+		if (cursor.index >= stamp.length || stamp[cursor.index] !== STAMP_BOX_END) return false;
+		cursor.index += 1;
+		return true;
+	}
+	if (element instanceof TextBlock) {
+		if (cursor.index + 6 > stamp.length || stamp[cursor.index] !== STAMP_TEXT) return false;
+		const prevBlock = stamp[cursor.index + 1] as TextBlock;
+		const prevChanges = stamp[cursor.index + 2] as number;
+		const sameText =
+			element === prevBlock
+				? textChangesOf(element) === prevChanges
+				: element.children.length === 0 &&
+					prevBlock.children.length === 0 &&
+					element.textContent === prevBlock.textContent;
+		if (
+			!sameText ||
+			stamp[cursor.index + 3] !== packTextFlags(element) ||
+			stamp[cursor.index + 4] !== style.width ||
+			stamp[cursor.index + 5] !== style.height
+		) {
+			return false;
+		}
+		cursor.index += 6;
+		return true;
+	}
+	if (element instanceof Image) {
+		if (cursor.index + 6 > stamp.length || stamp[cursor.index] !== STAMP_IMAGE) return false;
+		const alt = element.naturalWidth === 0 ? element.alt : "";
+		if (
+			stamp[cursor.index + 1] !== alt ||
+			stamp[cursor.index + 2] !== style.width ||
+			stamp[cursor.index + 3] !== style.height ||
+			stamp[cursor.index + 4] !== style.maxWidth ||
+			stamp[cursor.index + 5] !== style.maxHeight
+		) {
+			return false;
+		}
+		cursor.index += 6;
+		return true;
+	}
+	if (element instanceof AnsiComponentElement) {
+		if (cursor.index + 2 > stamp.length || stamp[cursor.index] !== STAMP_ANSI) return false;
+		element[hooksSymbol].beforePoll?.();
+		const lines = element[linesAtSymbol](Math.max(1, style.width ?? width));
+		if (!sameAnsiLines(lines, stamp[cursor.index + 1] as readonly string[])) return false;
+		cursor.index += 2;
+		return true;
+	}
+	if (canvasHooksOf(element)) {
+		if (cursor.index + 4 > stamp.length || stamp[cursor.index] !== STAMP_CANVAS) return false;
+		if (
+			stamp[cursor.index + 1] !== element ||
+			stamp[cursor.index + 2] !== style.width ||
+			stamp[cursor.index + 3] !== style.height
+		) {
+			return false;
+		}
+		cursor.index += 4;
+		return true;
+	}
+	return true;
 }
 
 function buildDesiredIndices(

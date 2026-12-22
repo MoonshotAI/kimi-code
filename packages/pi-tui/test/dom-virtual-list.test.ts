@@ -7,8 +7,9 @@ import { paintDocument, TuiDocument } from "../src/dom/document.ts";
 import { Box, type Element } from "../src/dom/element.ts";
 import { layoutDocument } from "../src/dom/layout.ts";
 import { Span, TextBlock } from "../src/dom/text.ts";
-import { TextArea } from "../src/dom/text-control.ts";
+import { Input, TextArea } from "../src/dom/text-control.ts";
 import { VirtualList } from "../src/dom/virtual-list.ts";
+import { ElementSearchIndex } from "../src/tui-dom-search.ts";
 import { resetCapabilitiesCache, setCapabilities } from "../src/terminal-image.ts";
 import { defaultMarkdownTheme } from "./test-themes.ts";
 import { TestTui } from "./test-tui.ts";
@@ -765,6 +766,155 @@ describe("VirtualList DOM engine and TuiDomScreen integration", () => {
 		const expectedLong = Array.from({ length: endLongIdx + 1 }, (_, i) => `turn ${i} payload`).join("\n\n");
 		assert.strictEqual(copied[1], expectedLong);
 		assert.ok(list.children.length < 60, `expected O(viewport) children (< 60) after copy, got ${list.children.length}`);
+
+		tui.stop();
+	});
+
+	it("detects in-place offscreen TextBlock mutations during search without invalidateItem and returns changed: false on unrelated layout ticks", async () => {
+		const tui = new TestTui(60, 12);
+		const root = new Box();
+		Object.assign(root.style, { flexDirection: "column", flexGrow: 1, flexBasis: 0 });
+		const list = new VirtualList<{ readonly id: string; readonly root: Box; readonly block: TextBlock }>();
+		Object.assign(list.style, { flexGrow: 1, flexBasis: 0, scrollbarWidth: "auto" });
+		list.stickToBottom = true;
+
+		const statusFooter = new TextBlock("spinner tick 0");
+		statusFooter.style.height = 1;
+
+		let renderCount = 0;
+		const seenClientWidths: number[] = [];
+		const items = Array.from({ length: 150 }, (_, i) => {
+			const box = new Box();
+			const block = new TextBlock(`turn ${i} steady text`);
+			box.append(block);
+			return { id: `item-${i}`, root: box, block };
+		});
+
+		list.items = items;
+		list.itemKey = (item) => item.id;
+		list.estimateHeight = () => 1;
+		list.renderItem = (item) => {
+			renderCount++;
+			seenClientWidths.push(list.clientWidth);
+			return item.root;
+		};
+		root.append(list, statusFooter);
+		tui.host.setLayoutRoot(mountedRoot(root));
+		tui.document.scrollingElement = list;
+		await tui.start();
+		await tui.draw();
+
+		assert.ok(seenClientWidths.length > 0 && seenClientWidths.every((w) => w === 59));
+		assert.strictEqual(items[5]!.root.isConnected, false);
+
+		const rendersBeforeSameAssign = renderCount;
+		list.items = items;
+		await tui.draw();
+		assert.strictEqual(renderCount, rendersBeforeSameAssign);
+
+		let contentLayouts = 1;
+		const index = new ElementSearchIndex(tui.document, () => contentLayouts);
+		const first = index.search(undefined, "steady");
+		assert.ok(first);
+		assert.strictEqual(first.changed, true);
+		assert.strictEqual(first.matches.length, 150);
+
+		statusFooter.textContent = "spinner tick 1";
+		await tui.draw();
+		contentLayouts++;
+		const unchangedOnFooterTick = index.search(undefined, "steady");
+		assert.ok(unchangedOnFooterTick);
+		assert.strictEqual(unchangedOnFooterTick.changed, false);
+		assert.strictEqual(unchangedOnFooterTick.matches.length, 150);
+
+		tui.host.openSearch("emerald-flare");
+		await tui.flush();
+		assert.ok(tui.screen().some((line) => line.includes("No matches")));
+
+		items[5]!.block.textContent = "turn 5 mutated in-place emerald-flare\nextra line A\nextra line B";
+		statusFooter.textContent = "spinner tick 2";
+		await tui.draw();
+
+		assert.strictEqual(items[5]!.root.isConnected, false);
+		assert.strictEqual(list.getItemHeight(5), 3);
+		assert.ok(
+			tui.screen().some((line) => line.includes("1/1")),
+			`expected 1/1 match after in-place offscreen TextBlock mutation, got:\n${tui.screen().join("\n")}`,
+		);
+
+		contentLayouts++;
+		const directSearch = index.search(undefined, "emerald-flare");
+		assert.ok(directSearch);
+		assert.strictEqual(directSearch.changed, true);
+		assert.strictEqual(directSearch.matches.length, 1);
+
+		seenClientWidths.length = 0;
+		tui.terminal.resize(80, 12);
+		await tui.draw();
+		assert.ok(seenClientWidths.length > 0 && seenClientWidths.every((w) => w === 79));
+
+		const focusInput = new Input();
+		items[149]!.root.append(focusInput);
+		await tui.draw();
+		focusInput.focus();
+		assert.strictEqual(tui.document.activeElement, focusInput);
+
+		const replacementBox = new Box();
+		replacementBox.append(new TextBlock("turn 149 replaced"));
+		list.renderItem = (item) => (item.id === "item-149" ? replacementBox : item.root);
+		await tui.draw();
+		assert.strictEqual(tui.document.activeElement, null);
+
+		tui.stop();
+	});
+
+	it("honors explicit scrollTop while dirty with stickToBottom and unmeasured leading items", async () => {
+		const tui = new TestTui(40, 10);
+		const list = new VirtualList<{ readonly id: string; readonly lines: number }>();
+		Object.assign(list.style, { flexGrow: 1, flexBasis: 0, minHeight: 0 });
+		list.stickToBottom = true;
+		list.itemKey = (item) => item.id;
+		list.estimateHeight = () => 2;
+		const boxes = new Map<string, Box>();
+		list.renderItem = (item) => {
+			let box = boxes.get(item.id);
+			if (!box) {
+				box = new Box();
+				box.append(
+					new TextBlock(
+						Array.from({ length: item.lines }, (_, i) => `${item.id} row ${String(i)}`).join("\n"),
+					),
+				);
+				boxes.set(item.id, box);
+			}
+			return box;
+		};
+		list.items = [
+			{ id: "lead", lines: 14 },
+			{ id: "middle", lines: 8 },
+			{ id: "tail", lines: 30 },
+		];
+		tui.host.setLayoutRoot(mountedRoot(list));
+		tui.document.scrollingElement = list;
+		await tui.start();
+		await tui.draw();
+
+		// Dirty a mounted child, then scroll to an explicit top offset before layout runs.
+		boxes.get("tail")!.style.paddingBottom = 1;
+		list.scrollTop = 0;
+		await tui.draw();
+		assert.strictEqual(list.scrollTop, 0);
+		assert.ok(tui.screen()[0]?.includes("lead row 0"));
+
+		// Reset to bottom with an unmeasured leading item, then jump to scrollTop = 10.
+		list.invalidateAll();
+		list.scrollToBottom();
+		await tui.draw();
+		boxes.get("tail")!.style.paddingBottom = 0;
+		list.scrollTop = 10;
+		await tui.draw();
+		assert.strictEqual(list.scrollTop, 10);
+		assert.ok(tui.screen()[0]?.includes("lead row 10"));
 
 		tui.stop();
 	});

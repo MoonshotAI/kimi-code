@@ -1395,16 +1395,19 @@ export class ScrollView extends Box {
 		this[scrollControlSymbol].onExplicitScroll?.("bottom", this.currentScrollTop, false);
 		if (!this.hasLaidOut || this[layoutSymbol].dirty) {
 			this.pendingScrollToBottom = true;
-			invalidateLayout(this)?.requestRender();
+			const host = invalidateLayout(this);
+			(host?.requestViewRender ?? host?.requestRender)?.();
 			return;
 		}
 		const maxTop = this.maxScrollTop();
 		if (this.currentScrollTop !== maxTop) {
 			this.currentScrollTop = maxTop;
-			invalidateLayout(this)?.requestRender();
+			const host = invalidateLayout(this);
+			(host?.requestViewRender ?? host?.requestRender)?.();
 			this.emitScrollIfChanged(this.currentScrollLeft, maxTop);
 		} else {
-			hostOf(this)?.requestRender();
+			const host = hostOf(this);
+			(host?.requestViewRender ?? host?.requestRender)?.();
 		}
 	}
 
@@ -1485,7 +1488,8 @@ export class ScrollView extends Box {
 			}
 			this[scrollControlSymbol].onExplicitScroll?.("top", this.currentScrollTop, disableFollow);
 		}
-		invalidateLayout(this)?.requestRender();
+		const host = invalidateLayout(this);
+		(host?.requestViewRender ?? host?.requestRender)?.();
 		if (clean) {
 			this.emitScrollIfChanged(this.currentScrollLeft, this.currentScrollTop);
 		}

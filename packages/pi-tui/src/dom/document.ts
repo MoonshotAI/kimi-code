@@ -49,6 +49,7 @@ import { TextArea, TextControl } from "./text-control.ts";
 
 export interface DocumentHost {
 	requestRender(): void;
+	requestViewRender?(): void;
 	readonly colorMode?: TerminalColorMode;
 	readonly showHardwareCursor?: () => boolean;
 	onDomFocusChange?(activeElement: Element | null): void;
