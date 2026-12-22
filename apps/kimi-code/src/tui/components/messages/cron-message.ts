@@ -1,12 +1,14 @@
-import type { Component } from '@moonshot-ai/pi-tui';
 import { Spacer, Text, visibleWidth } from '@moonshot-ai/pi-tui';
+import type { Element } from '@moonshot-ai/pi-tui/dom';
 
 import { STATUS_BULLET } from '#/tui/constant/symbols';
 import { currentTheme } from '#/tui/theme';
 import type { ColorPalette } from '#/tui/theme/colors';
 import type { CronTranscriptData } from '#/tui/types';
 
-export class CronMessageComponent implements Component {
+import { ElementMessageComponent, hangingRow, markerBlock, textBlocks } from './message-elements';
+
+export class CronMessageComponent extends ElementMessageComponent {
   private readonly spacer = new Spacer(1);
   private readonly data: CronTranscriptData;
   private readonly title: string;
@@ -18,6 +20,7 @@ export class CronMessageComponent implements Component {
     prompt: string,
     data: CronTranscriptData,
   ) {
+    super({ paddingTop: 1 });
     const missed = data.missedCount !== undefined;
     this.data = data;
     this.title = missed ? 'Missed scheduled reminders' : 'Scheduled reminder fired';
@@ -26,17 +29,30 @@ export class CronMessageComponent implements Component {
     this.promptText = new Text(currentTheme.fg('text', prompt), 0, 0);
   }
 
-  invalidate(): void {
+  override invalidate(): void {
     this.promptText.setText(currentTheme.fg('text', this.prompt));
     this.promptText.invalidate();
+    super.invalidate();
+  }
+
+  protected buildElements(): Element[] {
+    return [
+      hangingRow(
+        markerBlock(currentTheme.boldFg(this.titleToken(), STATUS_BULLET)),
+        ...textBlocks(
+          currentTheme.boldFg(this.titleToken(), this.title),
+          currentTheme.fg('textDim', this.detail ?? ''),
+          currentTheme.fg('text', this.prompt),
+        ),
+      ),
+    ];
   }
 
   render(width: number): string[] {
     const safeWidth = Math.max(0, width);
     if (safeWidth <= 0) return [''];
 
-    const missed = this.data.missedCount !== undefined;
-    const titleToken: keyof ColorPalette = this.data.stale === true || missed ? 'warning' : 'accent';
+    const titleToken = this.titleToken();
     const bullet = currentTheme.boldFg(titleToken, STATUS_BULLET);
     const bulletWidth = visibleWidth(bullet);
     const contentWidth = Math.max(1, safeWidth - bulletWidth);
@@ -65,6 +81,10 @@ export class CronMessageComponent implements Component {
     }
 
     return lines;
+  }
+
+  private titleToken(): keyof ColorPalette {
+    return this.data.stale === true || this.data.missedCount !== undefined ? 'warning' : 'accent';
   }
 }
 
