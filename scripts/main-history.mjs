@@ -1,3 +1,9 @@
+export const SELF_TESTS_LEFT_OUT = 'Leave the driver self-tests to the nightly run';
+
+export function ranSelfTests(jobs) {
+  return !jobs.some(({ steps }) => steps?.some(({ name, conclusion }) => name === SELF_TESTS_LEFT_OUT && conclusion === 'success'));
+}
+
 export async function recentRuns({ get, repo, workflow, event, status, currentRunId, createdBefore, most }) {
   const filters = ['branch=main', `event=${event}`, `per_page=${most + 1}`];
   if (status !== undefined) filters.push(`status=${status}`);

@@ -294,7 +294,7 @@ function section(name: string, view: ProjectView, repeated: readonly Outcome[], 
     '|---|---|---|---|',
     ...scenarios.map((outcome) => `| ${cell(outcome.title)} | ${STATUS_WORDS[outcome.status]} | ${seconds(outcome.duration)} | ${cell(outcome.note)} |`),
     '',
-    `驱动自测：共 ${selfTests.length} 条，通过 ${selfTests.filter((outcome) => outcome.status === 'passed').length} 条，没通过 ${selfTests.filter(failed).length} 条，不适用 ${selfTests.filter((outcome) => outcome.status === 'skipped').length} 条。`,
+    process.env['E2E_SCENARIOS_ONLY'] === '1' ? '驱动自测：这次没有跑，留给夜跑。' : `驱动自测：共 ${selfTests.length} 条，通过 ${selfTests.filter((outcome) => outcome.status === 'passed').length} 条，没通过 ${selfTests.filter(failed).length} 条，不适用 ${selfTests.filter((outcome) => outcome.status === 'skipped').length} 条。`,
   ];
   const brokenSelfTests = selfTests.filter(failed);
   if (brokenSelfTests.length > 0) {

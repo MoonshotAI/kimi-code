@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs, stripVTControlCharacters } from 'node:util';
 
+import { ranSelfTests } from './main-history.mjs';
 import { CASE_STATUSES, button, candidateSection, githubClient, heading, plain, readResults, send, shortened, triageRequest, triageUser } from './e2e-nightly-notify.mjs';
 
 export const WATCHED = {
@@ -53,7 +54,7 @@ async function attemptsOf(github, run) {
   for (let attempt = 1; attempt <= run.finishedAttempts; attempt += 1) {
     const jobs = await github.jobs(run.id, attempt);
     const ran = jobs.filter(job => !earlier.some(({ name, started_at: startedAt }) => name === job.name && startedAt === job.started_at));
-    attempts.push({ run, attempt, jobs: ran, surfaces: surfacesOf(ran) });
+    attempts.push({ run, attempt, jobs: ran, surfaces: surfacesOf(ran), selfTests: ranSelfTests(jobs) });
     earlier = jobs;
   }
   return attempts;
@@ -66,6 +67,15 @@ function runToRepeat(suspects, attempts, runs) {
   return runs.some(run => run.finishedAttempts < run.attempt && byPush(run, suspect.run) > 0) ? undefined : suspect.run;
 }
 
+function conclusive(history) {
+  let selfTestsMayFail = false;
+  return history.filter(({ outcome, selfTests }) => {
+    if (selfTests) selfTestsMayFail = outcome === 'red';
+    else if (outcome === 'red') selfTestsMayFail = false;
+    return outcome === 'red' || !selfTestsMayFail;
+  });
+}
+
 export function decide({ greensToRecover, builtBy }, runs, attempts, state = { red: {}, recovered: [] }) {
   const ordered = attempts.toSorted((a, b) => byPush(a.run, b.run) || a.attempt - b.attempt);
   const red = { ...state.red };
@@ -74,7 +84,7 @@ export function decide({ greensToRecover, builtBy }, runs, attempts, state = { r
   const suspects = [];
   const names = new Set(ordered.flatMap(({ surfaces }) => [...surfaces.keys()]));
   for (const surface of [...names].toSorted((a, b) => a.localeCompare(b))) {
-    const history = ordered.filter(({ surfaces }) => surfaces.has(surface)).map(entry => ({ ...entry, ...entry.surfaces.get(surface) }));
+    const history = conclusive(ordered.filter(({ surfaces }) => surfaces.has(surface)).map(entry => ({ ...entry, ...entry.surfaces.get(surface) })));
     const last = history.at(-1);
     const other = history.findLastIndex(({ outcome }) => outcome !== last.outcome);
     const streak = history.slice(other + 1);

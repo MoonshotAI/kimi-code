@@ -10,6 +10,9 @@ name: Main status
 # newer push is already queued or running, its result decides. Otherwise this
 # workflow reruns the failed jobs on the same commit, once. The end of that
 # rerun starts this workflow again. A second red in a row is announced.
+# A push that left the driver self-tests to the nightly run cannot show that a
+# surface which broke in a push that ran them works again: only a green push
+# that ran them, or a later red one without them, moves that surface on.
 # CI runs on main share one concurrency group that keeps only the newest
 # waiting run, so a rerun must not start while a newer one waits: it would
 # push that one out. CI runs that were pushed out have no jobs and are ignored.
