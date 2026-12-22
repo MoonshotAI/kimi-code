@@ -14,7 +14,7 @@ import type {
   StorageWriteOptions,
 } from '../storage';
 import { toStorageIoError } from '../storage';
-import { TrackedAppend, TrackedRewrite } from '../write-receipt';
+import { sameRevision, TrackedAppend, TrackedRewrite } from '../write-receipt';
 
 const syncFd = promisify(fsync);
 
@@ -98,16 +98,21 @@ export class FileStorageService implements Storage {
     const filePath = this.pathFor(scope, key);
     try {
       await mkdir(dirname(filePath), { recursive: true, mode: this.dirMode });
+      const receipt = options instanceof TrackedRewrite ? options : undefined;
       let temp: BigIntStats | undefined;
       const capture = async (fd: number) => {
+        const written = snapshot(fd);
         await syncFd(fd);
-        temp = snapshot(fd);
+        if (!written || !receipt) return;
+        receipt.after = revision(written);
+        const synced = snapshot(fd);
+        if (synced && sameRevision(receipt.after, revision(synced))) temp = written;
       };
-      await atomicWrite(filePath, data, options instanceof TrackedRewrite ? capture : undefined, this.fileMode, options.signal);
-      if (options instanceof TrackedRewrite && temp !== undefined) {
+      await atomicWrite(filePath, data, receipt && capture, this.fileMode, options.signal);
+      if (receipt && temp) {
         const file = snapshot(filePath);
         if (file?.dev === temp.dev && file.ino === temp.ino && file.mtimeNs === temp.mtimeNs && file.size === temp.size) {
-          options.after = revision(file);
+          receipt.after = revision(file);
         }
       }
       await this.syncDirOnce(dirname(filePath));
@@ -151,17 +156,16 @@ export class FileStorageService implements Storage {
           const before = snapshot(fh.fd);
           if (before) options.before = revision(before);
         }
-        if (data.byteLength > 0) {
-          await fh.writeFile(data);
+        try {
+          if (data.byteLength > 0) await fh.writeFile(data);
+        } finally {
+          if (options instanceof TrackedAppend) {
+            const written = snapshot(fh.fd);
+            if (written) options.after = revision(written);
+          }
         }
-        if (options.durable !== false) {
-          await fh.sync();
-        }
+        if (options.durable !== false) await fh.sync();
       } finally {
-        if (options instanceof TrackedAppend) {
-          const after = snapshot(fh.fd);
-          if (after) options.after = revision(after);
-        }
         await fh.close();
       }
       await this.syncDirOnce(dir);

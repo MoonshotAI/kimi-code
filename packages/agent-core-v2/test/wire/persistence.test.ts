@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, open, readFile, rename, rm, writeFile, type FileHandle } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'pathe';
 
@@ -332,6 +332,50 @@ describe('durable wire spans', () => {
     expect(switched?.get(2)).toBeUndefined();
     expect(svc.spanView?.()).toBeUndefined();
   });
+
+  it.each(['success', 'retry', 'clean retry'])(
+    'only keeps journal spans when the prefix survives sync: %s',
+    async (mode) => {
+      const { dir, log, storage } = await createFileAppendLogHarness();
+      const svc = createAgentWireHarness(log, storage);
+      await svc.open();
+      svc.appendRecord(prompt);
+      svc.appendRecord(prompt);
+      await svc.flush();
+      const path = join(dir, SCOPE, KEY);
+      const prefix = await readFile(path, 'utf8');
+      const changed = prefix.replace('你好', '你').replace('你好', '你好好');
+      expect(Buffer.byteLength(changed)).toBe(Buffer.byteLength(prefix));
+      expect(changed).not.toBe(prefix);
+      const editor = await open(path, 'r+');
+      const proto: FileHandle = Object.getPrototypeOf(editor);
+      const sync = proto.sync;
+      let synced = false;
+      try {
+        const { ino } = await editor.stat();
+        proto.sync = async function () {
+          await sync.call(this);
+          if (synced || (await this.stat()).ino !== ino) return;
+          synced = true;
+          if (mode !== 'clean retry') {
+            await editor.write(changed, 0);
+            await editor.utimes(1, 1);
+          }
+          if (mode !== 'success') throw new Error('sync failed');
+        };
+        svc.appendRecord(prompt);
+        if (mode !== 'success') await expect(svc.flush()).rejects.toThrow();
+        await svc.flush();
+      } finally {
+        proto.sync = sync;
+        await editor.close();
+      }
+      expect(synced).toBe(true);
+      expect(svc.externallyModified()).toBe(mode !== 'clean retry');
+      if (mode === 'clean retry') expect(svc.spanView?.()?.get(4)).toBeDefined();
+      else expect(svc.spanView?.()).toBeUndefined();
+    },
+  );
 
   it.each(['before append', 'after append', 'between retries', 'after migration', 'normal retry'])(
     'only locates records on the journal that received the write: %s',
