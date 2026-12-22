@@ -44,7 +44,8 @@ import {
 } from "./element.ts";
 import { childScreenRect, columnGapOf } from "./layout.ts";
 import { scrollViewComponentOf } from "./legacy-bridge.ts";
-import { inDocumentFrame, type SelectableText, selectableText, TextBlock, textSweepSymbol } from "./text.ts";
+import { hitTest as hitTestDocument } from "./pointer.ts";
+import { inDocumentFrame, type SelectableText, selectableText, type Span, TextBlock, textSweepSymbol } from "./text.ts";
 import { TextControl } from "./text-control.ts";
 
 export interface TextPoint {
@@ -450,6 +451,17 @@ function isEmpty(rect: Rect): boolean {
 	return rect.width === 0 || rect.height === 0;
 }
 
+/** The href of the innermost of these spans, or of the spans inside them, that is a link and shows at a cell. */
+function hrefAt(spans: readonly Span[], x: number, y: number): string | undefined {
+	for (const span of spans) {
+		const shows = span
+			.getClientRects()
+			.some((rect) => x >= rect.x && x < rect.x + rect.width && y >= rect.y && y < rect.y + rect.height);
+		if (shows) return hrefAt(span.children, x, y) ?? span.href;
+	}
+	return undefined;
+}
+
 /** The deepest element at the cell in the scope, without going into a box set to contain. */
 function hitTest(scope: Box, { rect, clip, bound }: Placed, x: number, y: number, selectable: boolean): Hit {
 	const hit = elementAt(scope, rect, clip, bound, x, y, isContain) ?? { element: scope, rect, clip, bound };
@@ -846,7 +858,13 @@ export class ElementSelectionModel implements SelectionModel<ElementPoint> {
 		const cells = this.cells();
 		if (!cells || dialogAt(this.document, x, y) === null) return undefined;
 		const link = cells.links[clamp(y, 0, cells.height - 1) * cells.width + clamp(x, 0, cells.width - 1)];
-		return link ? parseOsc8Hyperlink(link)?.url : undefined;
+		if (link) return parseOsc8Hyperlink(link)?.url;
+		// The pointer goes to what is under a message of the host, but a link the message covers does not open.
+		const covered = topLayerRects(this.document).some(({ host, rect }) => host === "messages" && contains(rect, x, y));
+		if (covered) return undefined;
+		// Text that is a link is painted without one where the terminal shows no links, and still opens on a click.
+		const target = hitTestDocument(this.document, x, y)?.element;
+		return target instanceof TextBlock ? hrefAt(target.children, x, y) : undefined;
 	}
 
 	isAttached(point: ElementPoint): boolean {

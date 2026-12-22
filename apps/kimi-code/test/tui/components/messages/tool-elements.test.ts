@@ -260,7 +260,8 @@ describe('native span links and group rows on the DOM host', () => {
     vi.mocked(openUrl).mockClear();
   });
 
-  it('opens a native Span link on click without folding the item, while plain text beside it folds and expands', async () => {
+  it.each([true, false])('opens a native Span link on click without folding the item, while plain text beside it folds and expands, terminal shows links: %s', async (hyperlinks) => {
+    setCapabilities({ images: null, trueColor: true, hyperlinks });
     const { state, vt, screen } = await mount();
     const fold = new NativeLinkedFold();
     state.transcriptContainer.addChild(fold);
@@ -948,7 +949,8 @@ describe('native span links and group rows on the DOM host', () => {
     screen.stop();
   });
 
-  it('opens a progress URL Span inside an in-flight ToolCallComponent without toggling expansion', async () => {
+  it.each([true, false])('opens a progress URL Span inside an in-flight ToolCallComponent without toggling expansion, terminal shows links: %s', async (hyperlinks) => {
+    setCapabilities({ images: null, trueColor: true, hyperlinks });
     const { state, vt, screen } = await mount();
     state.transcriptContainer.setPresentationOptions({
       fullscreen: true,

@@ -247,7 +247,8 @@ describe('FooterComponent DOM element', () => {
     }
   });
 
-  it('opens the PR link on click via native Span href and underlines it on hover', async () => {
+  it.each([true, false])('opens the PR link on click via native Span href and underlines it on hover, terminal shows links: %s', async (hyperlinks) => {
+    setCapabilities({ images: null, trueColor: true, hyperlinks });
     const prUrl = 'https://github.com/acme/repo/pull/42';
     const footer = new FooterComponent(
       richState({ worktree: undefined, workDir: '/tmp/project' }),

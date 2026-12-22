@@ -1,7 +1,6 @@
 import { getOsc8LinkAtColumn } from '@moonshot-ai/pi-tui';
 import {
   AnsiComponentElement,
-  renderElementToAnsiLines,
   Span,
   TextBlock,
   type Element,
@@ -44,11 +43,15 @@ export class PlainClicks {
   }
 }
 
-function hasLinkSpan(container: TextBlock | Span): boolean {
-  for (const child of container.children) {
-    if (!child.hidden && (child.href !== undefined || hasLinkSpan(child))) return true;
+function linkSpanAt(container: TextBlock | Span, event: TuiPointerEvent): Span | undefined {
+  for (const span of container.children) {
+    const shows = span
+      .getClientRects()
+      .some(({ x, y, width }) => event.y === y && event.x >= x && event.x < x + width);
+    if (!shows) continue;
+    return linkSpanAt(span, event) ?? (span.href === undefined ? undefined : span);
   }
-  return false;
+  return undefined;
 }
 
 function linkAt(event: TuiPointerEvent): string | undefined {
@@ -62,12 +65,7 @@ function linkAt(event: TuiPointerEvent): string | undefined {
   }
   if (directHref !== undefined) return directHref;
 
-  if (target instanceof TextBlock && hasLinkSpan(target)) {
-    const rect = target.getBoundingClientRect();
-    if (rect.width <= 0) return undefined;
-    const line = renderElementToAnsiLines(target, rect.width)[event.y - rect.y];
-    return line === undefined ? undefined : getOsc8LinkAtColumn(line, event.x - rect.x);
-  }
+  if (target instanceof TextBlock) return linkSpanAt(target, event)?.href;
 
   if (!(target instanceof AnsiComponentElement)) return undefined;
   const rect = target.getBoundingClientRect();

@@ -1127,6 +1127,71 @@ describe("TuiDomScreen text selection", () => {
 		}
 	});
 
+	it("does not open a link that an overlay covers, with and without links in the terminal", async () => {
+		for (const hyperlinks of [true, false]) {
+			setCapabilities({ images: null, trueColor: true, hyperlinks });
+			const screen = new Screen(20, 3);
+			try {
+				await screen.show(block(link("read the docs", "https://example.com/docs")));
+				const overlay = { render: () => ["12 ms"], invalidate: () => {} };
+				screen.tui.host.showOverlay(overlay, { row: 0, col: 5, width: 5, nonCapturing: true });
+				assert.strictEqual((await screen.tui.draw())[0], "read 12 msocs");
+				await screen.click([6, 0]);
+				assert.deepStrictEqual(screen.opened, [], `terminal shows links: ${hyperlinks}`);
+				await screen.click([1, 0]);
+				assert.deepStrictEqual(screen.opened, ["https://example.com/docs"], `terminal shows links: ${hyperlinks}`);
+			} finally {
+				screen.stop();
+				setCapabilities({ images: null, trueColor: true, hyperlinks: true });
+			}
+		}
+	});
+
+	it("does not open a link that a flash message covers", async () => {
+		const opened: string[] = [];
+		const tui = new TestTui(30, 3, { openUrl: (url) => opened.push(url) });
+		const page = box({}, block(link("read the docs and more of them", "https://example.com/docs")));
+		tui.host.setLayoutRoot(new LegacyScrollView(mounted(page), { primary: true, scrollbar: "hidden" }));
+		await tui.start();
+		try {
+			tui.host.flash("Copied");
+			const [first] = await tui.draw();
+			assert.strictEqual(first, "read the docs and more Copied");
+			const click = async (cell: Cell) => {
+				for (const input of [press(cell), release(cell)]) tui.terminal.sendInput(input);
+				await tui.draw();
+			};
+			await click([first.indexOf("Copied"), 0]);
+			assert.deepStrictEqual(opened, []);
+			await click([1, 0]);
+			assert.deepStrictEqual(opened, ["https://example.com/docs"]);
+		} finally {
+			tui.stop();
+		}
+	});
+
+	it("opens the link under a click where the terminal shows no links", async () => {
+		const outer = link("the ", "https://example.com/outer");
+		outer.append(link("inner", "https://example.com/inner"), " words");
+		const hidden = link("gone ", "https://example.com/gone");
+		hidden.hidden = true;
+		setCapabilities({ images: null, trueColor: true, hyperlinks: false });
+		const screen = new Screen(20, 4);
+		try {
+			const rows = await screen.show(block(hidden, "read ", outer, " and more"));
+			assert.deepStrictEqual(rows.slice(0, 2), ["read the inner words", "and more"]);
+			for (const cell of [[1, 0], [6, 0], [10, 0], [16, 0], [1, 1]] as const) await screen.click(cell);
+			assert.deepStrictEqual(screen.opened, [
+				"https://example.com/outer",
+				"https://example.com/inner",
+				"https://example.com/outer",
+			]);
+		} finally {
+			screen.stop();
+			setCapabilities({ images: null, trueColor: true, hyperlinks: true });
+		}
+	});
+
 	it("keeps a selection on a legacy component's words when an effect adds or removes empty rows above them", async () => {
 		const screen = new Screen(30, 6);
 		try {
