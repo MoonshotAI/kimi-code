@@ -7,7 +7,7 @@ vi.mock('../../src/renderer/lib/nativeBrowser', () => ({ getNativeBrowserBridge:
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }));
 vi.mock('@moonshot-ai/app-core/lib', () => ({ isMacosDesktop: true }));
 vi.mock('@moonshot-ai/app-ui', async () => ({
-  Input: (await import('../../../../packages/app-ui/src/components/ui/Input.vue')).default,
+  Input: (await import('../../packages/app-ui/src/components/ui/Input.vue')).default,
   Icon: { render: () => null },
   openDialogCount: (await import('vue')).ref(0),
   registerExternalMenuSurface: () => () => {},

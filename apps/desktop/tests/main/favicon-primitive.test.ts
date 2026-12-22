@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { expect, it } from 'vitest';
 
 const REPO = fileURLToPath(new URL('../../../../', import.meta.url));
-const ROOTS = ['apps/desktop/src/renderer', 'packages/app-components/src'];
+const ROOTS = ['apps/desktop/src/renderer', 'apps/desktop/packages/app-components/src'];
 const IMG_TAG = /<img\b(?:[^>"']|"[^"]*"|'[^']*')*>/g;
 
 function vueFiles(root: string): string[] {
@@ -23,7 +23,7 @@ it('renders every site icon through the Favicon primitive', () => {
     'apps/desktop/src/renderer/components/browser-overlay/BrowserOverlayMenuEntry.vue',
     'apps/desktop/src/renderer/components/browser/BrowserSettingsTab.vue',
     'apps/desktop/src/renderer/components/panel/PanelTabBar.vue',
-    'packages/app-components/src/chat/tool-calls/browser/BrowserSources.vue',
-    'packages/app-components/src/panel/PanelTabLabel.vue',
+    'apps/desktop/packages/app-components/src/chat/tool-calls/browser/BrowserSources.vue',
+    'apps/desktop/packages/app-components/src/panel/PanelTabLabel.vue',
   ]));
 });

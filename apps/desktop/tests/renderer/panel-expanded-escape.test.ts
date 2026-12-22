@@ -97,8 +97,8 @@ import PanelTabs from '../../src/renderer/components/panel/PanelTabs.vue';
 import ApprovalCard from '../../src/renderer/components/chat/ApprovalCard.vue';
 import { usePanelExpandedEscape } from '../../src/renderer/composables/usePanelExpandedEscape';
 import { openBrowserOverlayDialogCount } from '../../src/renderer/lib/browserOverlayDialog';
-import { destroyTableSelections, ensureTableSelection } from '../../../../packages/app-markdown/src/lib/tableSelection';
-import { ensureLinkTooltip, hideLinkTooltipIfAnchorWithin } from '../../../../packages/app-markdown/src/lib/linkTooltip';
+import { destroyTableSelections, ensureTableSelection } from '../../packages/app-markdown/src/lib/tableSelection';
+import { ensureLinkTooltip, hideLinkTooltipIfAnchorWithin } from '../../packages/app-markdown/src/lib/linkTooltip';
 import { startMentionTooltip } from '@moonshot-ai/app-composer/transcript';
 
 const PLAN_BLOCK = {

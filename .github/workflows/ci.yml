@@ -68,7 +68,7 @@ jobs:
             scripts/release-smoke/{cli.mjs,install-path.mjs,install-path.test.mjs,observe-npm.sh} .github/workflows/release-artifacts.yml)
           if [[ -n "$changed" ]]; then bash scripts/release-smoke/observe-npm.sh; fi
       - name: Test automatic reconnect on the built CLI
-        run: pnpm exec vitest run packages/app-core/test/reconnect/server-restart.test.ts
+        run: pnpm exec vitest run apps/desktop/packages/app-core/test/reconnect/server-restart.test.ts
         env:
           TESTKIT_CLI_BUILD: dist
       - name: Save CLI Web assets for the tested release commit
@@ -254,11 +254,6 @@ jobs:
         run: |
           pnpm exec tsc --version
           for config in packages/*/tsconfig.json apps/kimi-code/tsconfig.json tests/scenarios/tsconfig.json tests/e2e/tsconfig.json; do
-            # Source-only app packages are typechecked through the desktop
-            # renderer program below, not standalone under the root tsc setup.
-            case "${config}" in
-              packages/app-*/tsconfig.json) continue ;;
-            esac
             echo "Typechecking ${config}"
             pnpm exec tsc -p "${config}" --noEmit
           done

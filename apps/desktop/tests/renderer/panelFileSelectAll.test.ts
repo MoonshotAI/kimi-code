@@ -10,15 +10,15 @@ import { saveDiffViewMode } from '@moonshot-ai/app-core/lib';
 import type { FileData } from '@moonshot-ai/app-core/client/types';
 import ConversationPane from '../../src/renderer/components/chat/ConversationPane.vue';
 import appSource from '../../src/renderer/App.vue?raw';
-import filePreviewSource from '../../../../packages/app-components/src/FilePreview.vue?raw';
-import sideChatPanelSource from '../../../../packages/app-components/src/chat/SideChatPanel.vue?raw';
-import agentDetailPanelSource from '../../../../packages/app-components/src/chat/AgentDetailPanel.vue?raw';
-import compactionPanelSource from '../../../../packages/app-components/src/chat/CompactionPanel.vue?raw';
-import turnDiffPanelSource from '../../../../packages/app-components/src/chat/TurnDiffPanel.vue?raw';
-import diffViewSource from '../../../../packages/app-components/src/chat/DiffView.vue?raw';
-import chatPaneSource from '../../../../packages/app-components/src/chat/ChatPane.vue?raw';
-import turnFailedCardSource from '../../../../packages/app-components/src/chat/TurnFailedCard.vue?raw';
-import workingIndicatorSource from '../../../../packages/app-components/src/chat/WorkingIndicator.vue?raw';
+import filePreviewSource from '../../packages/app-components/src/FilePreview.vue?raw';
+import sideChatPanelSource from '../../packages/app-components/src/chat/SideChatPanel.vue?raw';
+import agentDetailPanelSource from '../../packages/app-components/src/chat/AgentDetailPanel.vue?raw';
+import compactionPanelSource from '../../packages/app-components/src/chat/CompactionPanel.vue?raw';
+import turnDiffPanelSource from '../../packages/app-components/src/chat/TurnDiffPanel.vue?raw';
+import diffViewSource from '../../packages/app-components/src/chat/DiffView.vue?raw';
+import chatPaneSource from '../../packages/app-components/src/chat/ChatPane.vue?raw';
+import turnFailedCardSource from '../../packages/app-components/src/chat/TurnFailedCard.vue?raw';
+import workingIndicatorSource from '../../packages/app-components/src/chat/WorkingIndicator.vue?raw';
 
 const mocks = vi.hoisted(() => ({
   client: null as unknown,

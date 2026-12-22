@@ -77,7 +77,7 @@ function frameTypes(schema: FrameSchema): string[] {
 
 function serverFrameTypes(): string[] {
   const document = JSON.parse(
-    readFileSync(resolve(__dirname, '../../kap-server/schema/asyncapi.json'), 'utf8'),
+    readFileSync(resolve(__dirname, '../../../../../packages/kap-server/schema/asyncapi.json'), 'utf8'),
   ) as AsyncApiDocument;
   const types = Object.values(document.operations)
     .filter((operation) => operation.action === 'send')

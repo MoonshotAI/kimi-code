@@ -33,7 +33,11 @@
     "apps/*/src/**/*.ts",
     "apps/*/src/**/*.tsx",
     "apps/*/test/**/*.ts",
-    "apps/*/test/**/*.tsx"
+    "apps/*/test/**/*.tsx",
+    "apps/desktop/packages/*/src/**/*.ts",
+    "apps/desktop/packages/*/src/**/*.tsx",
+    "apps/desktop/packages/*/test/**/*.ts",
+    "apps/desktop/packages/*/test/**/*.tsx"
   ],
   "exclude": [
     "node_modules",

@@ -45,7 +45,8 @@
     {
       "files": [
         "packages/*/src/**",
-        "apps/*/src/**"
+        "apps/*/src/**",
+        "apps/desktop/packages/*/src/**"
       ],
       "rules": {
         "eslint/no-console": "warn"
@@ -57,6 +58,8 @@
         "packages/*/src/**/*.tsx",
         "apps/*/src/**/*.ts",
         "apps/*/src/**/*.tsx",
+        "apps/desktop/packages/*/src/**/*.ts",
+        "apps/desktop/packages/*/src/**/*.tsx",
         "apps/vis/*/src/**/*.ts",
         "apps/vis/*/src/**/*.tsx",
         "apps/vscode/webview-ui/src/**/*.ts",

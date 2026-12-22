@@ -11,12 +11,13 @@ const ROOT = resolve(import.meta.dirname, '../..');
 const CHECK_FILE = 'scripts/checks/app-boundaries.mjs';
 const BASELINE_FILE = 'scripts/checks/baselines/app-boundaries.json';
 const APP_PACKAGES = ['app-core', 'app-client', 'app-components', 'app-composer', 'app-markdown', 'app-ui', 'app-i18n'];
-const SCAN_PREFIXES = ['apps/desktop/src/', ...APP_PACKAGES.map((pkg) => `packages/${pkg}/src/`)];
+const APP_PACKAGES_DIR = 'apps/desktop/packages';
+const SCAN_PREFIXES = ['apps/desktop/src/', ...APP_PACKAGES.map((pkg) => `${APP_PACKAGES_DIR}/${pkg}/src/`)];
 const SOURCE_FILE = /\.(?:ts|tsx|vue)$/;
 const TEST_FILE = /(?:^|\/)(?:test|tests|e2e|__tests__|testing)\/|\.(?:test|spec)\.[cm]?[jt]sx?$/;
-const STORES_PREFIX = 'packages/app-client/src/stores/';
-const STORES_INFRA = new Set(['packages/app-client/src/stores/index.ts', 'packages/app-client/src/stores/pinia.ts']);
-const CLIENT_FACADE = 'packages/app-client/src/client/useKimiWebClient.ts';
+const STORES_PREFIX = 'apps/desktop/packages/app-client/src/stores/';
+const STORES_INFRA = new Set(['apps/desktop/packages/app-client/src/stores/index.ts', 'apps/desktop/packages/app-client/src/stores/pinia.ts']);
+const CLIENT_FACADE = 'apps/desktop/packages/app-client/src/client/useKimiWebClient.ts';
 const CLIENT_FACADE_FUNCTION = 'useKimiWebClient';
 const BROWSER_VIEW_PREFIXES = ['/components/browser/', '/components/browser-overlay/'];
 const SCRIPT_BLOCK = /<script\b((?:[^>"']|"[^"]*"|'[^']*')*)>([\s\S]*?)<\/script>/g;
@@ -46,7 +47,7 @@ export const BOUNDARY_RULES = {
   },
   'facade-lines': {
     what: `lines in the legacy client facade ${CLIENT_FACADE}, which is being taken apart`,
-    instead: 'put new client logic in a business hook under packages/app-client/src/composables and let components compose it',
+    instead: 'put new client logic in a business hook under apps/desktop/packages/app-client/src/composables and let components compose it',
   },
   'facade-fields': {
     what: `fields returned by ${CLIENT_FACADE_FUNCTION}()`,
@@ -77,7 +78,7 @@ export function packageOfFile(file) {
   if (file.startsWith('apps/desktop/src/main/')) return 'desktop:main';
   if (file.startsWith('apps/desktop/src/renderer/')) return 'desktop:renderer';
   if (file.startsWith('apps/desktop/src/shared/')) return 'desktop:shared';
-  return /^packages\/(app-[a-z0-9]+)\//.exec(file)?.[1];
+  return /^apps\/desktop\/packages\/(app-[a-z0-9]+)\//.exec(file)?.[1];
 }
 
 export function scriptBlocks(file, text) {
@@ -273,7 +274,7 @@ function resolveOnDisk(root, base) {
 
 export function createDiskResolver(root, packages = APP_PACKAGES) {
   const entries = packages.map((pkg) => {
-    const manifest = JSON.parse(readFileSync(join(root, 'packages', pkg, 'package.json'), 'utf8'));
+    const manifest = JSON.parse(readFileSync(join(root, APP_PACKAGES_DIR, pkg, 'package.json'), 'utf8'));
     return [`@moonshot-ai/${pkg}`, pkg, manifest.exports ?? {}];
   });
   return (specifier, fromFile) => {
@@ -286,7 +287,7 @@ export function createDiskResolver(root, packages = APP_PACKAGES) {
       if (specifier !== prefix && !specifier.startsWith(`${prefix}/`)) continue;
       const subpath = specifier === prefix ? '.' : `.${specifier.slice(prefix.length)}`;
       const entry = exportsMap[subpath];
-      const targetFile = typeof entry === 'string' ? resolveOnDisk(root, resolve(root, 'packages', pkg, entry)) : undefined;
+      const targetFile = typeof entry === 'string' ? resolveOnDisk(root, resolve(root, APP_PACKAGES_DIR, pkg, entry)) : undefined;
       return { targetFile, targetPkg: pkg };
     }
     return undefined;

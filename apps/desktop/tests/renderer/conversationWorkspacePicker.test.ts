@@ -7,8 +7,8 @@ import type { AppHost, AppWorkspace, WorkspaceGitBranches } from '@moonshot-ai/a
 import { ModelDisplayKey, SubagentEffortKey } from '@moonshot-ai/app-client/contracts';
 import { hostsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
 import { useNewSessionEnvironment } from '@moonshot-ai/app-client/composables';
-import { initClientApi } from '../../../../packages/app-client/src/client/api';
-import { createFakeKimiWebApi } from '../../../../packages/app-client/src/testing/fakeKimiWebApi';
+import { initClientApi } from '../../packages/app-client/src/client/api';
+import { createFakeKimiWebApi } from '../../packages/app-client/src/testing/fakeKimiWebApi';
 
 const mockEnvironment = ref<'local' | 'worktree' | 'settingUp' | 'invalid'>('local');
 const mockTrustReadPending = ref(false);

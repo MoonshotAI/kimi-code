@@ -2,9 +2,9 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-const repoRoot = resolve(__dirname, '../../..');
+const repoRoot = resolve(__dirname, '../../../../..');
 const formatterFile = resolve(__dirname, '../src/lib/shortcutKeys.ts');
-const sourceRoots = ['apps/desktop/src', 'packages'];
+const sourceRoots = ['apps/desktop/src', 'apps/desktop/packages', 'packages'];
 const modifierSymbol = /[⌘⌃⌥⇧]/;
 const lonelyKeySymbol = /(['"`])[↵⇥⌫]\1/;
 

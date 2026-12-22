@@ -8,6 +8,7 @@ export default defineConfig({
     sequence: { sequencer: TimedSequencer },
     projects: [
       'packages/*',
+      'apps/desktop/packages/*',
       ...kimiCodeProjects,
       'apps/vis/server',
       'apps/vis/web',
@@ -20,6 +21,7 @@ export default defineConfig({
       include: [
         'packages/*/src/**/*.{ts,vue}',
         'apps/*/src/**/*.{ts,vue}',
+        'apps/desktop/packages/*/src/**/*.{ts,vue}',
         'apps/vis/*/src/**/*.{ts,tsx}',
       ],
       exclude: ['**/*.test.ts', '**/*.spec.ts', '**/dist/**'],

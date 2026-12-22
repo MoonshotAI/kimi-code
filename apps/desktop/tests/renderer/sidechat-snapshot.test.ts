@@ -1,12 +1,12 @@
 import { createRenderer, defineComponent, nextTick, ssrContextKey } from 'vue';
 import { expect, it, vi } from 'vitest';
-import SideChatPanel from '../../../../packages/app-components/src/chat/SideChatPanel.vue';
+import SideChatPanel from '../../packages/app-components/src/chat/SideChatPanel.vue';
 
 const persist = vi.hoisted(() => vi.fn());
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }));
-vi.mock('../../../../packages/app-components/src/chat/ChatPane.vue', () => ({ default: {} }));
-vi.mock('../../../../packages/app-components/src/chat/WorkingIndicator.vue', () => ({ default: {} }));
-vi.mock('../../../../packages/app-components/src/composer/Composer.vue', () => ({ default: {} }));
+vi.mock('../../packages/app-components/src/chat/ChatPane.vue', () => ({ default: {} }));
+vi.mock('../../packages/app-components/src/chat/WorkingIndicator.vue', () => ({ default: {} }));
+vi.mock('../../packages/app-components/src/composer/Composer.vue', () => ({ default: {} }));
 vi.mock('@moonshot-ai/app-client/client', () => ({ sideChatDrafts: new Map() }));
 vi.mock('@moonshot-ai/app-client/lib', () => ({ persistComposerDraftSnapshot: persist }));
 const panelScroll = vi.hoisted(() => ({ follow: vi.fn(), hold: vi.fn() }));

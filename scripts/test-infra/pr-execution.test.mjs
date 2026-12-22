@@ -18,7 +18,7 @@ function temp(t) {
 await test('the actual gate distinguishes zero execution, suite selection and labels without changing its outputs', t => {
   const gate = jobs.gate.steps.find(step => step.id === 'decide');
   for (const [files, label, run, macos, message] of [
-    ['packages/app-client/src/index.ts', '', false, false, /仅选测，实际执行 0 项/],
+    ['apps/desktop/packages/app-client/src/index.ts', '', false, false, /仅选测，实际执行 0 项/],
     ['packages/testkit/test/fixture.test.ts', '', false, false, /实际执行 0 项/],
     ['.github/workflows/e2e.yml', '', true, false, /已选中.*工作流/],
     ['tests/e2e/old.spec.ts', '', true, false, /已选中/],

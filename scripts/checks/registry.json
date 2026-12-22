@@ -58,7 +58,7 @@
     {
       "run": "node scripts/checks/ui-colors.mjs",
       "in": "package.json#scripts.lint:checks",
-      "why": "The team bans the high-saturation colors #FF3849, #FF9500 and #16C456; this check rejects them (including RGB equivalents, alpha variants and SVG fills) with zero baseline, rejects undefined or dynamically concatenated --color-* references, and freezes legacy hardcoded chromatic colors and private color tokens per file so new UI code uses the shared semantic tokens in packages/app-ui/src/style.css."
+      "why": "The team bans the high-saturation colors #FF3849, #FF9500 and #16C456; this check rejects them (including RGB equivalents, alpha variants and SVG fills) with zero baseline, rejects undefined or dynamically concatenated --color-* references, and freezes legacy hardcoded chromatic colors and private color tokens per file so new UI code uses the shared semantic tokens in apps/desktop/packages/app-ui/src/style.css."
     },
     {
       "run": "node scripts/checks/cache-check-optouts.mjs",

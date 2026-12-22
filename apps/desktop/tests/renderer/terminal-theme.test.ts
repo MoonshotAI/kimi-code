@@ -116,7 +116,7 @@ vi.mock('../../src/renderer/composables/useShortcuts', () => ({
 import TerminalView from '../../src/renderer/components/terminal/TerminalView.vue';
 
 const OPAQUE_HEX = /^#[\da-f]{6}$/i;
-const styleCss = readFileSync(resolve(import.meta.dirname, '../../../../packages/app-ui/src/style.css'), 'utf8');
+const styleCss = readFileSync(resolve(import.meta.dirname, '../../packages/app-ui/src/style.css'), 'utf8');
 
 function extractProps(pattern: RegExp): Array<[string, string]> {
   const entries: Array<[string, string]> = [];

@@ -30,16 +30,16 @@ import conversationPaneSource from '../../src/renderer/components/chat/Conversat
 import appSource from '../../src/renderer/App.vue?raw';
 import chatHeaderSource from '../../src/renderer/components/chat/ChatHeader.vue?raw';
 import chatDockSource from '../../src/renderer/components/chat/ChatDock.vue?raw';
-import chatPaneSource from '../../../../packages/app-components/src/chat/ChatPane.vue?raw';
-import turnFoldSource from '../../../../packages/app-components/src/chat/TurnFold.vue?raw';
-import pullRequestStateSource from '../../../../packages/app-components/src/worktree/SessionPullRequestState.vue?raw';
+import chatPaneSource from '../../packages/app-components/src/chat/ChatPane.vue?raw';
+import turnFoldSource from '../../packages/app-components/src/chat/TurnFold.vue?raw';
+import pullRequestStateSource from '../../packages/app-components/src/worktree/SessionPullRequestState.vue?raw';
 
 const sessionInfoHeadingSource = readFileSync(
   resolve(__dirname, '../../src/renderer/components/chat/session-info-heading.css'),
   'utf8',
 );
 const markdownWideTableStyle = readFileSync(
-  resolve(__dirname, '../../../../packages/app-components/src/chat/markdown-wide-table.css'),
+  resolve(__dirname, '../../packages/app-components/src/chat/markdown-wide-table.css'),
   'utf8',
 );
 

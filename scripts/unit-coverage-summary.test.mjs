@@ -22,6 +22,7 @@ const SUMMARY = {
 await test('groups files by workspace package, keeping the two vis apps apart', () => {
   assert.equal(packageOf('packages/agent-core-v2/src/a.ts'), 'packages/agent-core-v2');
   assert.equal(packageOf('apps/desktop/src/renderer/Panel.vue'), 'apps/desktop');
+  assert.equal(packageOf('apps/desktop/packages/app-ui/src/button.ts'), 'apps/desktop/packages/app-ui');
   assert.equal(packageOf('apps/vis/server/src/a.ts'), 'apps/vis/server');
   assert.equal(packageOf('scripts/a.ts'), 'other');
 });

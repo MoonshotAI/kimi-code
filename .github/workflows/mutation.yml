@@ -12,6 +12,7 @@ on:
       - 'packages/*/src/**'
       - 'apps/*/src/**'
       - 'apps/*/*/src/**'
+      - 'apps/desktop/packages/*/src/**'
       - 'scripts/mutation-diff.mjs'
       - '.github/workflows/mutation.yml'
 
