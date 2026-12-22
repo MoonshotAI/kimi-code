@@ -159,7 +159,8 @@ export type ApprovalBlock = (
   | { kind: 'fileop'; op: string; path: string; detail?: string; tool?: string }
   | { kind: 'url'; method?: string; url: string }
   | { kind: 'search'; query: string; scope?: string }
-  | { kind: 'invocation'; kind2: string; name: string; description?: string }
+  | { kind: 'invocation'; target: 'skill' | 'agent'; name: string; description?: string }
+  | { kind: 'goal'; objective: string; completionCriterion?: string }
   | { kind: 'todo'; items: { title: string; status: string }[] }
   | {
       kind: 'plan_review';

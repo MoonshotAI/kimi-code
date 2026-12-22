@@ -88,6 +88,60 @@ describe('approval card shows what the user is about to allow', () => {
   });
 });
 
+describe('approval card names what the agent is about to start', () => {
+  it.each<{ asked: string; tool: string; display: Display; card: unknown }>([
+    {
+      asked: 'a skill with arguments', tool: 'Skill',
+      display: { kind: 'skill_call', skill_name: 'deploy-prod', args: '--force' },
+      card: { kind: 'invocation', target: 'skill', name: 'deploy-prod', description: '--force' },
+    },
+    {
+      asked: 'a skill without arguments', tool: 'Skill',
+      display: { kind: 'skill_call', skill_name: 'deploy-prod' },
+      card: { kind: 'invocation', target: 'skill', name: 'deploy-prod', description: undefined },
+    },
+    {
+      asked: 'a subagent and its task', tool: 'Agent',
+      display: { kind: 'agent_call', agent_name: 'coder', prompt: 'Delete the old branches', background: true },
+      card: { kind: 'invocation', target: 'agent', name: 'coder', description: 'Delete the old branches' },
+    },
+    {
+      asked: 'a goal and when it is done', tool: 'CreateGoal',
+      display: { kind: 'goal_start', objective: 'Drop the unused tables', completionCriterion: 'CI is green', mode: 'manual' },
+      card: { kind: 'goal', objective: 'Drop the unused tables', completionCriterion: 'CI is green' },
+    },
+    {
+      asked: 'a goal without a completion criterion', tool: 'CreateGoal',
+      display: { kind: 'goal_start', objective: 'Drop the unused tables', mode: 'yolo' },
+      card: { kind: 'goal', objective: 'Drop the unused tables', completionCriterion: undefined },
+    },
+  ])('shows $asked', ({ tool, display, card }) => {
+    expect(buildApprovalBlock(request(tool, display))).toEqual(card);
+  });
+
+  it('has a card for every request the engine can describe, except those that only carry an action', () => {
+    const samples: Record<Display['kind'], Display> = {
+      command: { kind: 'command', command: 'ls' },
+      file_io: { kind: 'file_io', operation: 'read', path: '/work/a.ts' },
+      diff: { kind: 'diff', path: '/work/a.ts', before: 'a', after: 'b' },
+      search: { kind: 'search', query: 'kimi' },
+      url_fetch: { kind: 'url_fetch', url: 'https://example.com' },
+      agent_call: { kind: 'agent_call', agent_name: 'coder', prompt: 'Check links' },
+      skill_call: { kind: 'skill_call', skill_name: 'review' },
+      todo_list: { kind: 'todo_list', items: [] },
+      task: { kind: 'task', task_id: 'task-1', status: 'running', description: 'Build' },
+      task_stop: { kind: 'task_stop', task_id: 'task-1', task_description: 'Build' },
+      plan_review: { kind: 'plan_review', plan: '# Plan' },
+      goal_start: { kind: 'goal_start', objective: 'Ship it', mode: 'manual' },
+      generic: { kind: 'generic', summary: 'Approve' },
+    };
+    const kinds = ToolInputDisplaySchema.options.map((option) => option.shape.kind.value);
+    expect(Object.keys(samples).toSorted()).toEqual(kinds.toSorted());
+    const actionOnly = kinds.filter((kind) => buildApprovalBlock(request('Tool', samples[kind])).kind === 'generic');
+    expect(actionOnly.toSorted()).toEqual(['generic', 'task', 'task_stop']);
+  });
+});
+
 describe('plan review card', () => {
   const plan = '# Plan\n\n1. Move the cache';
 
