@@ -69,7 +69,6 @@ async function expectSameAsLines(
         ? 'Switch to Never Ask if you want questions skipped during goal work.'
         : 'You can go back without losing your command.',
       'Switch to Never Ask and start',
-      '↑↓ navigate · Enter select · Esc cancel',
     ],
     WIDE,
   );

@@ -37,6 +37,8 @@ export interface OverflowScrollViewOptions {
   readonly onLayout?: () => void;
 }
 
+const MIN_BODY_ROWS = 3;
+
 export class OverflowScrollView extends ScrollView {
   private overflowChanged = false;
   private lastContentHeight = 0;
@@ -202,21 +204,20 @@ export abstract class DockSection extends VStack {
       if (create !== undefined) return create();
       return new AnsiComponentElement(this.partViews[part]!);
     };
-    const root = new Box();
     const layout = this.currentLayout;
     if (layout === undefined) {
+      const root = new Box();
       root.append(partNode('head'), partNode('body'), partNode('foot'));
       this.domRoot = root;
       return root;
     }
-    const head = gutterBox(partNode('head'));
-    head.style.flexShrink = 0;
+    const root = new DomScrollView();
+    Object.assign(root.style, { scrollbarWidth: 'thin', overscrollBehavior: 'contain' });
     const scroll = new DomScrollView();
     Object.assign(scroll.style, {
       flexShrink: 1,
       minHeight: 0,
       maxHeight: layout.maxBodyRows,
-      overscrollBehavior: 'contain',
       userSelect: 'contain',
     });
     scroll.append(gutterBox(partNode('body')));
@@ -224,13 +225,13 @@ export abstract class DockSection extends VStack {
       this.domFollowingEnd = true;
       scroll.scrollTop = Number.MAX_SAFE_INTEGER;
     }
-    const foot = gutterBox(partNode('foot'));
-    foot.style.flexShrink = 0;
-    root.append(head, scroll, foot);
+    root.append(gutterBox(partNode('head')), scroll, gutterBox(partNode('foot')));
     root.addEventListener('wheel', (event) => {
-      if (event.defaultPrevented || this.domScroll === undefined || event.deltaY === 0) return;
-      this.scrollBody(event.deltaY);
-      event.preventDefault();
+      if (event.defaultPrevented || event.deltaY === 0) return;
+      const panelScrolls = root.scrollHeight > root.clientHeight;
+      const forBody = !panelScrolls || scroll.contains(event.target);
+      const moved = forBody && this.scrollBody(event.deltaY);
+      if (moved || !panelScrolls) event.preventDefault();
     });
     this.domScroll = scroll;
     this.domRoot = root;
@@ -361,7 +362,8 @@ export abstract class DockSection extends VStack {
   consumeOverflowChange(): boolean {
     const dom = this.domScroll;
     if (dom?.isConnected === true) {
-      let changed = false;
+      let changed = this.syncDomMinHeight(dom);
+      if (this.syncDomScrollbarColumn(dom)) changed = true;
       const maxScroll = Math.max(0, dom.scrollHeight - dom.clientHeight);
       const maxChanged = maxScroll !== this.lastDomMaxScroll;
       this.lastDomMaxScroll = maxScroll;
@@ -389,6 +391,27 @@ export abstract class DockSection extends VStack {
       return changed;
     }
     return this.bodyScroll?.consumeOverflowChange() ?? false;
+  }
+
+  private syncDomMinHeight(scroll: DomScrollView): boolean {
+    const contentRows = scroll.children[0]?.getBoundingClientRect().height ?? 0;
+    const maxRows = this.currentLayout?.maxBodyRows ?? MIN_BODY_ROWS;
+    const minHeight = Math.min(MIN_BODY_ROWS, contentRows, maxRows);
+    if (scroll.style.minHeight === minHeight) return false;
+    scroll.style.minHeight = minHeight;
+    return true;
+  }
+
+  private syncDomScrollbarColumn(scroll: DomScrollView): boolean {
+    const root = this.domRoot;
+    const [body] = scroll.children;
+    if (!(root instanceof DomScrollView) || !(body instanceof Box)) return false;
+    const panelScrolls = root.scrollHeight > root.clientHeight;
+    const width = panelScrolls ? Math.max(1, root.clientWidth - CHROME_GUTTER) : undefined;
+    if (scroll.style.width === width) return false;
+    scroll.style.width = width;
+    body.style.paddingRight = panelScrolls ? 0 : CHROME_GUTTER;
+    return true;
   }
 
   protected onBodyScrolled(): void {}
