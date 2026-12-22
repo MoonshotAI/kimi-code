@@ -276,6 +276,7 @@ export interface UiPluginHostFrameDescriptor {
 export interface UiPluginRuntimePermissionSummaryItem {
   key: string;
   label: string;
+  icon?: IconName;
   code?: string;
 }
 
@@ -1650,6 +1651,7 @@ function buildPreviewExtraSummaryItems(
     items.push({
       key: `skill:${skill.name}`,
       label: `Skill · ${skill.displayName || skill.name}`,
+      icon: 'skill',
       code: `skills:${skill.name}`,
     });
   }
@@ -1657,6 +1659,7 @@ function buildPreviewExtraSummaryItems(
     items.push({
       key: `mcp:${server.name}`,
       label: `MCP (${server.transport}) · ${server.displayName || server.name}`,
+      icon: 'mcp',
       code: server.transport === 'stdio' ? (server.command ?? 'stdio') : (server.url ?? server.transport),
     });
   }
@@ -1664,6 +1667,7 @@ function buildPreviewExtraSummaryItems(
     items.push({
       key: 'hooks:manifest',
       label: `Lifecycle Hooks (${preview.target?.hookCount ?? 0})`,
+      icon: 'sparkles',
       code: 'hooks',
     });
   }
@@ -3937,12 +3941,18 @@ export async function reloadPluginSandbox(pluginId: string): Promise<boolean> {
     });
     return true;
   }
-  const api = getClientApi();
-  if (typeof api.reloadPlugin === 'function') {
-    await api.reloadPlugin(pluginId).catch(() => {});
-    await plugins.refreshInstalledOnly();
+  const key = plugins.busyKey(pluginId, 'reload');
+  plugins.state.busy[key] = true;
+  try {
+    const api = getClientApi();
+    if (typeof api.reloadPlugin === 'function') {
+      await api.reloadPlugin(pluginId).catch(() => {});
+      await plugins.refreshInstalledOnly();
+    }
+    return reloadUiPlugin(pluginId);
+  } finally {
+    delete plugins.state.busy[key];
   }
-  return reloadUiPlugin(pluginId);
 }
 
 export async function syncUiPluginFromDevToolOutput(outputText?: string): Promise<void> {

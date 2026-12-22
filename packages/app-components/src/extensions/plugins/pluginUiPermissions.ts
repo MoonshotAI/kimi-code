@@ -1,3 +1,4 @@
+import type { IconName } from '@moonshot-ai/app-ui/icons';
 import type {
   AppPluginPermissionScope,
   AppPluginSandboxPermission,
@@ -15,6 +16,7 @@ export interface PluginUiCapabilityRow {
 export interface PluginHumanSummaryItem {
   key: string;
   label: string;
+  icon: IconName;
   code?: string;
 }
 
@@ -33,6 +35,14 @@ const SANDBOX_PERMISSION_I18N_KEY: Record<AppPluginSandboxPermission, string> = 
   openExternal: 'settings.plugins.permOpenExternal',
 };
 
+const SANDBOX_PERMISSION_ICON: Record<AppPluginSandboxPermission, IconName> = {
+  clipboardRead: 'copy',
+  clipboardWrite: 'copy',
+  downloads: 'download',
+  media: 'microphone',
+  openExternal: 'external-link',
+};
+
 const SCOPE_PERMISSION_I18N_KEY: Record<AppPluginPermissionScope, string> = {
   'session:read': 'settings.plugins.permScopeSessionRead',
   'session:write': 'settings.plugins.permScopeSessionWrite',
@@ -45,6 +55,38 @@ const SCOPE_PERMISSION_I18N_KEY: Record<AppPluginPermissionScope, string> = {
   'mentions:register': 'settings.plugins.permScopeMentionsRegister',
   'plugins:manage': 'settings.plugins.permScopePluginsManage',
 };
+
+const SCOPE_PERMISSION_ICON: Record<AppPluginPermissionScope, IconName> = {
+  'session:read': 'message',
+  'session:write': 'message',
+  'workspace:read': 'folder',
+  'workspace:sessions': 'folder',
+  'workspace:all': 'folder',
+  'tools:register': 'terminal',
+  'hooks:register': 'sparkles',
+  'commands:register': 'terminal',
+  'mentions:register': 'at',
+  'plugins:manage': 'plugin',
+};
+
+export function resolvePluginSummaryItemIcon(key: string): IconName {
+  if (key.startsWith('slot:page:')) return 'layout-grid';
+  if (key.startsWith('slot:panel:')) return 'panel-collapse-right';
+  if (key.startsWith('slot:card:')) return 'session-info';
+  if (key.startsWith('network:')) return 'globe';
+  if (key.startsWith('skill:')) return 'skill';
+  if (key.startsWith('mcp:')) return 'mcp';
+  if (key.startsWith('hooks:')) return 'sparkles';
+  if (key.startsWith('sandbox:')) {
+    const sb = key.slice('sandbox:'.length) as AppPluginSandboxPermission;
+    return SANDBOX_PERMISSION_ICON[sb] ?? 'shield-question';
+  }
+  if (key.startsWith('scope:')) {
+    const scope = key.slice('scope:'.length) as AppPluginPermissionScope;
+    return SCOPE_PERMISSION_ICON[scope] ?? 'shield-question';
+  }
+  return 'plugin';
+}
 
 export function formatPluginBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
@@ -65,6 +107,7 @@ export function buildPluginHumanSummaryItems(input: {
     items.push({
       key: `slot:page:${page.id}`,
       label: t('settings.plugins.contribPageSummary', { title: page.title }),
+      icon: 'layout-grid',
       code: `pages:${page.id}`,
     });
   }
@@ -72,6 +115,7 @@ export function buildPluginHumanSummaryItems(input: {
     items.push({
       key: `slot:panel:${panel.id}`,
       label: t('settings.plugins.contribPanelSummary', { title: panel.title }),
+      icon: 'panel-collapse-right',
       code: `panels:${panel.id}`,
     });
   }
@@ -79,6 +123,7 @@ export function buildPluginHumanSummaryItems(input: {
     items.push({
       key: `slot:card:${card.id}`,
       label: t('settings.plugins.contribSessionCardSummary', { title: card.title }),
+      icon: 'session-info',
       code: `sessionCards:${card.id}`,
     });
   }
@@ -87,6 +132,7 @@ export function buildPluginHumanSummaryItems(input: {
     items.push({
       key: `network:${origin}`,
       label: t('settings.plugins.permNetworkOrigin', { origin }),
+      icon: 'globe',
       code: origin,
     });
   }
@@ -95,6 +141,7 @@ export function buildPluginHumanSummaryItems(input: {
     items.push({
       key: `sandbox:${sb}`,
       label: key ? t(key) : sb,
+      icon: SANDBOX_PERMISSION_ICON[sb] ?? 'shield-question',
       code: sb,
     });
   }
@@ -103,6 +150,7 @@ export function buildPluginHumanSummaryItems(input: {
     items.push({
       key: `scope:${scope}`,
       label: key ? t(key) : scope,
+      icon: SCOPE_PERMISSION_ICON[scope] ?? 'shield-question',
       code: scope,
     });
   }

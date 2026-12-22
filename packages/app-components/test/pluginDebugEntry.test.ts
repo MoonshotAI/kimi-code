@@ -223,4 +223,66 @@ describe('Plugin debug window entry points', () => {
     await nextTick();
     expect(managedEl.querySelector('[data-testid="plugin-details-debug-window-btn"]')).toBeNull();
   });
+
+  it('exposes Reload in overflow menu for all installed unmanaged plugins and inline Reload when locallyModified is true', async () => {
+    const gitRow = makeInstalledRow({
+      installedPlugin: {
+        id: 'git-plugin',
+        displayName: 'Git Plugin',
+        version: '1.0.0',
+        enabled: true,
+        state: 'ok',
+        skillCount: 0,
+        mcpServerCount: 0,
+        enabledMcpServerCount: 0,
+        hookCount: 0,
+        commandCount: 0,
+        hasErrors: false,
+        source: 'git',
+        origin: 'custom',
+        originalSource: 'https://example.com/repo.git',
+        installedAt: '2026-12-01T00:00:00.000Z',
+      },
+      displayName: 'Git Plugin',
+    });
+
+    const el = mountComponent(() => h(PluginActions, { row: gitRow }));
+    await nextTick();
+
+    expect(el.querySelector('[data-testid="plugin-reload-btn"]')).toBeNull();
+
+    const moreBtn = el.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]');
+    moreBtn?.click();
+    await nextTick();
+
+    const reloadMenuItem = document.body.querySelector<HTMLButtonElement>(
+      '[data-testid="plugin-menu-reload"]',
+    );
+    expect(reloadMenuItem).not.toBeNull();
+    reloadMenuItem?.click();
+    await nextTick();
+    expect(fakes.reloadPluginSandbox).toHaveBeenCalledExactlyOnceWith('git-plugin');
+
+    app?.unmount();
+    host?.remove();
+    vi.clearAllMocks();
+
+    const modifiedGitRow = makeInstalledRow({
+      installedPlugin: {
+        ...gitRow.installedPlugin!,
+        locallyModified: true,
+      },
+      displayName: 'Git Plugin',
+    });
+    const modifiedEl = mountComponent(() => h(PluginActions, { row: modifiedGitRow }));
+    await nextTick();
+
+    const inlineReloadBtn = modifiedEl.querySelector<HTMLButtonElement>(
+      '[data-testid="plugin-reload-btn"]',
+    );
+    expect(inlineReloadBtn).not.toBeNull();
+    inlineReloadBtn?.click();
+    await nextTick();
+    expect(fakes.reloadPluginSandbox).toHaveBeenCalledExactlyOnceWith('git-plugin');
+  });
 });

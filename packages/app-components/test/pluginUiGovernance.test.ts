@@ -284,6 +284,9 @@ describe('UI Plugin Governance, Human Summary, Local-Process Trust, and Position
     expect(permDialog).not.toBeNull();
     expect(permDialog?.textContent).toContain('Add "Studio Canvas" page to the left navigation rail');
     expect(permDialog?.textContent).toContain('Access external network https://api.example.com');
+    expect(permDialog?.querySelector('.ppd-code')).toBeNull();
+    expect(permDialog?.querySelector('[data-permission-code="pages:studio"] .ppd-item-icon svg')).not.toBeNull();
+    expect(permDialog?.querySelector('[data-permission-code="tools:register"] .ppd-item-icon svg')).not.toBeNull();
     expect(document.body.querySelector('[data-testid="plugin-local-process-warning"]')).not.toBeNull();
 
     const confirmBtn = document.body.querySelector<HTMLButtonElement>(
@@ -585,7 +588,7 @@ describe('UI Plugin Governance, Human Summary, Local-Process Trust, and Position
     expect(section.querySelector('iframe')).toBeNull();
   });
 
-  it('renders the Chinese human summary for plugins:manage and enforces 360px confirmation in PluginRuntimePermissionHost', async () => {
+  it('renders the Chinese human summary with semantic icon and data-permission-code without raw code rows', async () => {
     host = document.createElement('div');
     document.body.appendChild(host);
     const zhI18n = createKimiI18n({ locale: 'zh' });
@@ -596,7 +599,7 @@ describe('UI Plugin Governance, Human Summary, Local-Process Trust, and Position
             open: true,
             pluginName: '扩展目录',
             permissions: {
-              scopes: ['plugins:manage'],
+              scopes: ['plugins:manage', 'workspace:read'],
             },
           }),
           h(PluginRuntimePermissionHost),
@@ -610,6 +613,14 @@ describe('UI Plugin Governance, Human Summary, Local-Process Trust, and Position
     expect(document.body.textContent).toContain(
       '发起插件安装、升级与热重载请求（每次安装或新增权限均需经你本人弹窗确认）',
     );
+    expect(document.body.textContent).toContain(
+      '读取当前项目名称、Git 分支、PR 号与会话摘要列表',
+    );
+    expect(document.body.querySelector('.ppd-code')).toBeNull();
+    expect(document.body.textContent).not.toContain('workspace:read');
+    const manageItem = document.body.querySelector('[data-permission-code="plugins:manage"]');
+    expect(manageItem).not.toBeNull();
+    expect(manageItem?.querySelector('.ppd-item-icon svg.kw-icon')).not.toBeNull();
 
     app.unmount();
     host.remove();

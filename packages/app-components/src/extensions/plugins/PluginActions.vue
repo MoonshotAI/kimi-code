@@ -84,6 +84,20 @@ const isLocalPathPlugin = computed(
     props.row.installedPlugin?.source === 'local-path' &&
     Boolean(props.row.installedPlugin.originalSource),
 );
+const showInlineReload = computed(
+  () =>
+    !managed.value &&
+    !props.row.capabilityRequired &&
+    (isLocalPathPlugin.value || props.row.installedPlugin?.locallyModified === true) &&
+    !installing.value,
+);
+const canMenuReload = computed(
+  () =>
+    !managed.value &&
+    !props.row.capabilityRequired &&
+    props.row.installedPlugin !== undefined &&
+    (state.uiPluginsEnabled || isLocalPathPlugin.value),
+);
 const canReinstall = computed(
   () =>
     !managed.value &&
@@ -586,7 +600,7 @@ async function removePlugin(): Promise<void> {
       {{ t('settings.plugins.authorizePermissions') }}
     </button>
     <Button
-      v-if="isLocalPathPlugin && !installing"
+      v-if="showInlineReload"
       size="xs"
       variant="secondary"
       :loading="reloadBusy"
@@ -635,7 +649,12 @@ async function removePlugin(): Promise<void> {
           @click.stop
           @keydown="onMenuKeydown"
         >
-          <MenuItem v-if="isLocalPathPlugin" :disabled="rowBusy" @click="requestReload">
+          <MenuItem
+            v-if="canMenuReload"
+            :disabled="rowBusy"
+            data-testid="plugin-menu-reload"
+            @click="requestReload"
+          >
             <Icon name="refresh" size="sm" />
             {{ t('settings.plugins.reloadPlugin') }}
           </MenuItem>

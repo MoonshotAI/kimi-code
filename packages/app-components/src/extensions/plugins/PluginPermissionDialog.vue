@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Button, Checkbox, Dialog, Icon } from '@moonshot-ai/app-ui';
+import type { IconName } from '@moonshot-ai/app-ui/icons';
 import type {
   AppPluginTrustLevel,
   AppPluginUiPermissions,
@@ -9,9 +10,14 @@ import type {
 import PluginIcon from './PluginIcon.vue';
 import {
   buildPluginHumanSummaryItems,
+  resolvePluginSummaryItemIcon,
   type PluginHumanSummaryItem,
   type PluginUiSlotDescriptors,
 } from './pluginUiPermissions';
+
+type ExtraSummaryItemInput = Omit<PluginHumanSummaryItem, 'icon'> & {
+  icon?: IconName;
+};
 
 const props = withDefaults(
   defineProps<{
@@ -20,7 +26,7 @@ const props = withDefaults(
     iconUrl?: string;
     permissions?: AppPluginUiPermissions;
     ui?: PluginUiSlotDescriptors;
-    extraItems?: PluginHumanSummaryItem[];
+    extraItems?: ExtraSummaryItemInput[];
     trustLevel?: AppPluginTrustLevel;
     requireLocalProcessConfirm?: boolean;
     overwriteWarning?: boolean;
@@ -57,13 +63,16 @@ const needsLocalProcessCheck = computed(
   () => props.requireLocalProcessConfirm || props.trustLevel === 'local-process',
 );
 
-const summaryItems = computed(() => [
+const summaryItems = computed<PluginHumanSummaryItem[]>(() => [
   ...buildPluginHumanSummaryItems({
     permissions: props.permissions,
     ui: props.ui,
     t,
   }),
-  ...(props.extraItems ?? []),
+  ...(props.extraItems ?? []).map((item) => ({
+    ...item,
+    icon: item.icon ?? resolvePluginSummaryItemIcon(item.key),
+  })),
 ]);
 
 const resolvedLead = computed(
@@ -140,9 +149,16 @@ function onConfirm(): void {
       <template v-if="summaryItems.length > 0">
         <p class="ppd-lead">{{ resolvedLead }}</p>
         <ul class="ppd-list" role="list">
-          <li v-for="item in summaryItems" :key="item.key" class="ppd-item">
+          <li
+            v-for="item in summaryItems"
+            :key="item.key"
+            class="ppd-item"
+            :data-permission-code="item.code || undefined"
+          >
+            <span class="ppd-item-icon" aria-hidden="true">
+              <Icon :name="item.icon" size="md" />
+            </span>
             <span class="ppd-label">{{ item.label }}</span>
-            <code v-if="item.code" class="ppd-code">{{ item.code }}</code>
           </li>
         </ul>
       </template>
@@ -253,63 +269,79 @@ function onConfirm(): void {
 
 .ppd-list {
   margin: 0;
-  padding: var(--space-2) var(--space-3);
+  padding: 2px 4px 2px 0;
   list-style: none;
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
-  border-radius: var(--radius-md);
-  border: var(--p-hairline) solid var(--color-line);
-  background: var(--color-surface-sunken);
-  max-height: 220px;
+  gap: 10px;
+  max-height: 320px;
   overflow-y: auto;
+  scrollbar-width: thin;
 }
 
 .ppd-item {
   display: flex;
-  flex-direction: column;
-  gap: var(--space-05);
+  align-items: flex-start;
+  gap: var(--space-2-5);
+}
+
+.ppd-item-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 16px;
+  height: 20px;
+  color: var(--color-text-faint);
 }
 
 .ppd-label {
+  flex: 1;
+  min-width: 0;
   font-size: var(--text-sm);
+  line-height: 20px;
   color: var(--color-text);
-}
-
-.ppd-code {
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  color: var(--color-text-faint);
   overflow-wrap: anywhere;
 }
 </style>
 
 <style>
 .ui-dialog.plugin-permission-dialog {
-  width: min(360px, 100%);
-  border-radius: 20px;
-  box-shadow: var(--shadow-lg);
+  width: min(420px, calc(100vw - 32px));
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-xl);
 }
 
 .plugin-permission-dialog .ui-dialog__head {
   align-items: center;
-  gap: 8px;
-  padding: 16px 16px 0;
+  gap: var(--space-2-5);
+  padding: 20px 20px 12px;
+}
+
+.plugin-permission-dialog .ui-dialog__close {
+  margin-top: 0;
 }
 
 .plugin-permission-dialog .ui-dialog__body {
-  padding: 12px 16px 0;
+  padding: 0 20px;
 }
 
 .plugin-permission-dialog .ui-dialog__foot {
-  gap: 8px;
-  padding: 12px 16px 16px;
+  gap: var(--space-2);
+  padding: 16px 20px 16px;
 }
 
 .plugin-permission-dialog .ui-dialog__foot .ui-button {
   height: 32px;
-  padding: 0 12px;
-  border-radius: 10px;
+  padding: 0 14px;
+  border-radius: var(--radius-button);
   font-size: var(--text-sm);
+}
+
+@media (max-width: 640px) {
+  .ui-dialog.plugin-permission-dialog {
+    width: 100%;
+    border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+  }
 }
 </style>

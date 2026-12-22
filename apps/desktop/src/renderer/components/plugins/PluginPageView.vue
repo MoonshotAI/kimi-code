@@ -17,9 +17,10 @@ const emit = defineEmits<{
 
 const { t } = useI18n();
 const { state: shelfState, setEnabled, busyKey } = usePlugins();
-const { pages, activePluginPageKey, pluginCrashErrors } = useUiPlugins();
+const { pages, activePluginPageKey, pluginCrashErrors, pendingRuntimePermissionRequest } = useUiPlugins();
 
 const hostSlotEl = ref<HTMLElement | null>(null);
+const failedPluginPageIcons = ref<Record<string, string>>({});
 const activePage = computed<UiPluginPageEntry | null>(
   () => pages.value.find((entry) => entry.key === activePluginPageKey.value) ?? null,
 );
@@ -32,6 +33,11 @@ const activePluginSummary = computed(() => {
 
 const canReloadPlugin = computed(() => Boolean(activePluginSummary.value));
 const approvalPending = ref(false);
+const isPermissionDialogOpenForActive = computed<boolean>(() => {
+  const pid = activePage.value?.pluginId;
+  if (!pid) return false;
+  return approvalPending.value || pendingRuntimePermissionRequest.value?.pluginId === pid;
+});
 
 const reloadBusy = computed(() => {
   const pid = activePage.value?.pluginId;
@@ -45,9 +51,24 @@ const crashMessage = computed<string | null>(() => {
   return pluginCrashErrors[pid] ?? null;
 });
 
-function resolveIcon(raw: string | undefined): IconName {
-  if (raw && raw in ICONS) return raw as IconName;
+function resolveIcon(raw: string | undefined, iconName?: IconName): IconName {
+  if (iconName && iconName in ICONS && Object.hasOwn(ICONS, iconName)) return iconName;
+  if (raw && raw in ICONS && Object.hasOwn(ICONS, raw)) return raw as IconName;
   return 'plugin';
+}
+
+function hasValidPluginPageIconUrl(
+  page: UiPluginPageEntry | null,
+): page is UiPluginPageEntry & { iconUrl: string } {
+  return Boolean(page?.iconUrl && failedPluginPageIcons.value[page.key] !== page.iconUrl);
+}
+
+function onPluginPageIconError(page: UiPluginPageEntry | null): void {
+  if (!page?.iconUrl) return;
+  failedPluginPageIcons.value = {
+    ...failedPluginPageIcons.value,
+    [page.key]: page.iconUrl,
+  };
 }
 
 async function onApprovePermissions(): Promise<void> {
@@ -81,7 +102,15 @@ defineExpose({ hostSlotEl, activePage });
   <main class="plugin-page-view" role="main" :aria-label="activePage?.title ?? ''">
     <header class="ppv-head">
       <div class="ppv-title-wrap">
-        <Icon :name="resolveIcon(activePage?.icon)" size="md" />
+        <img
+          v-if="hasValidPluginPageIconUrl(activePage)"
+          class="ppv-custom-icon"
+          :src="activePage.iconUrl"
+          alt=""
+          data-testid="plugin-page-custom-icon"
+          @error="onPluginPageIconError(activePage)"
+        >
+        <Icon v-else :name="resolveIcon(activePage?.icon, activePage?.iconName)" size="md" />
         <h2 class="ppv-title">{{ activePage?.title }}</h2>
       </div>
       <div class="ppv-actions">
@@ -124,6 +153,7 @@ defineExpose({ hostSlotEl, activePage });
       <div
         v-if="activePage?.needsPermissionApproval"
         class="ppv-perm-gate"
+        :class="{ 'is-dialog-open': isPermissionDialogOpenForActive }"
         data-testid="plugin-page-permission-gate"
       >
         <div class="ppv-perm-card">
@@ -196,6 +226,13 @@ defineExpose({ hostSlotEl, activePage });
   gap: var(--space-2);
   min-width: 0;
 }
+.ppv-custom-icon {
+  width: 16px;
+  height: 16px;
+  object-fit: contain;
+  border-radius: 3px;
+  flex: none;
+}
 .ppv-actions {
   display: flex;
   align-items: center;
@@ -259,6 +296,11 @@ defineExpose({ hostSlotEl, activePage });
   justify-content: center;
   padding: var(--space-6);
   box-sizing: border-box;
+  transition: opacity var(--duration-fast) var(--ease-out);
+}
+.ppv-perm-gate.is-dialog-open {
+  opacity: 0;
+  pointer-events: none;
 }
 .ppv-perm-card {
   max-width: 340px;

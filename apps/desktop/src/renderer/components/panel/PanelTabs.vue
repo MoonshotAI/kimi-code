@@ -79,7 +79,11 @@ watch([props.panel.panelVisible, () => props.layoutMoving === true], ([visible, 
 });
 const terminalStore = useNativeTerminal();
 const desktopBridge = hasDesktopBridge();
-const { panels: registeredPluginPanels, pluginCrashErrors } = useUiPlugins();
+const {
+  panels: registeredPluginPanels,
+  pluginCrashErrors,
+  pendingRuntimePermissionRequest,
+} = useUiPlugins();
 const presentedTabs = computed(() => props.panel.panelTabs.value.filter(tab => {
   return desktopBridge || (tab.type !== 'browser' && tab.type !== 'term');
 }).map(tab => {
@@ -504,6 +508,12 @@ const activePluginCrashMessage = computed<string | null>(() => {
   return pluginCrashErrors[pid] ?? null;
 });
 
+const isPermissionDialogOpenForActivePanel = computed<boolean>(() => {
+  const pid = activePluginEntry.value?.pluginId;
+  if (!pid) return false;
+  return pluginApprovalPending.value || pendingRuntimePermissionRequest.value?.pluginId === pid;
+});
+
 async function onApproveActivePluginPanel(): Promise<void> {
   const pid = activePluginEntry.value?.pluginId;
   if (!pid || pluginApprovalPending.value) return;
@@ -758,6 +768,7 @@ watch(
         <div
           v-if="activePluginEntry?.needsPermissionApproval"
           class="pt-plugin-perm-gate"
+          :class="{ 'is-dialog-open': isPermissionDialogOpenForActivePanel }"
           data-testid="plugin-panel-permission-gate"
         >
           <div class="pt-plugin-perm-card">
@@ -1002,6 +1013,11 @@ watch(
   padding: var(--space-6);
   box-sizing: border-box;
   background: var(--color-bg);
+  transition: opacity var(--duration-fast) var(--ease-out);
+}
+.pt-plugin-perm-gate.is-dialog-open {
+  opacity: 0;
+  pointer-events: none;
 }
 .pt-plugin-perm-card {
   max-width: 320px;
