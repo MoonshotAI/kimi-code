@@ -6,6 +6,7 @@ import type { KimiErrorPayload } from '#/_base/errors/serialize';
 import { toKimiErrorPayload } from '#/errors';
 import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
 import type { IWireService } from '#/wire/wire';
+import type { WireLine } from '#/wire/tree/tree';
 import { normalizeLegacyTurnSteerRecords } from '#/wire/human';
 import { WireTurnClock } from '#/wire/turnClock';
 import type { WireRecord } from '#/wire/record';
@@ -117,6 +118,10 @@ function observeTurnRecord(clock: WireTurnClock, record: WireRecord): void {
       return;
     }
   }
+}
+
+function loopSnapshot(lines: readonly WireLine[]): LoopJournalSnapshot {
+  return restoreLoopJournal(lines.map(({ record }) => record));
 }
 
 export function restoreLoopJournal(records: readonly WireRecord[]): LoopJournalSnapshot {
@@ -541,8 +546,12 @@ export class LoopJournal implements IDisposable {
     }
   }
 
+  runtimeSnapshot(): LoopJournalSnapshot {
+    return this.wire.project('loop', loopSnapshot);
+  }
+
   snapshot(): LoopJournalSnapshot {
-    const snapshot = restoreLoopJournal(this.wire.readLoopChain().map(({ record }) => record));
+    const snapshot = this.runtimeSnapshot();
     const tools = snapshot.input.profile?.tools;
     this.settledToolsJson = tools === undefined ? undefined : JSON.stringify(tools);
     return snapshot;

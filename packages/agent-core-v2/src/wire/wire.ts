@@ -1,6 +1,7 @@
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
 
 import type { IAgentJournal } from './journal';
+import type { ReplaySource } from './replaySource';
 import type { WireSpanView } from './wireSpans';
 import type { RecordDehydrator, WireRecord } from './record';
 
@@ -13,11 +14,12 @@ export interface WireRestoreChains {
 }
 
 export interface WireTaskRestore {
+  readonly delivered: ReadonlySet<string>;
   readonly restorable: readonly WireRecord[];
   readonly journal: readonly WireRecord[];
 }
 
-export interface IWireService extends IAgentJournal {
+export interface IWireService extends IAgentJournal, ReplaySource {
   readonly _serviceBrand: undefined;
   readonly readOnly?: boolean;
   beginClose?(): void;
@@ -30,7 +32,7 @@ export interface IWireService extends IAgentJournal {
   readJournal(): AsyncIterable<WireRecord>;
   readRestoreChains(): WireRestoreChains;
   readRestorableChain(): readonly WireRecord[];
-  readJournalChain(): readonly WireRecord[];
+  readJournalChain(types?: ReadonlySet<string>): readonly WireRecord[];
   readTaskRestore(): Promise<WireTaskRestore>;
   readHumanChain(): readonly WireLine[];
   readLoopChain(): readonly WireLine[];

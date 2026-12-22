@@ -1,7 +1,7 @@
 import type { Message, UserMessage } from '@moonshot-ai/core/llm/message';
 import type { IWireService } from '#/wire/wire';
 import { contextFromHistoryEntry } from '#/agent/loop/history';
-import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
+import type { PromptOrigin } from '#/agent/contextMemory/types';
 import { AgentTaskService } from './taskService';
 import { TERMINAL_STATUSES } from './types';
 import { IAgentTaskOutputService } from './taskOutput';
@@ -14,20 +14,15 @@ export async function restoreTaskCompletions(options: {
   readonly pending?: readonly Message[];
   readonly isLive?: (taskId: string) => boolean;
 }): Promise<readonly UserMessage[]> {
-  const { journal, restorable } = await options.wire.readTaskRestore();
+  const { journal, restorable, delivered: deliveryKeys } = await options.wire.readTaskRestore();
   const history = new AgentTaskService(options.agentId);
   history.restore(journal);
-  const delivered = new Set<string>();
+  const delivered = new Set(deliveryKeys);
   const recordDelivery = (origin: PromptOrigin | undefined): void => {
     if (origin?.kind === 'task') delivered.add(`${origin.taskId}\0${origin.status}\0${origin.notificationId}`);
   };
   for (const entry of [...options.messages, ...options.pending ?? []]) {
     recordDelivery(contextFromHistoryEntry(entry).origin);
-  }
-  for (const { record } of options.wire.readHumanJournal()) {
-    if (record.type !== 'context.append_message') continue;
-    if (record['agentId'] !== undefined && record['agentId'] !== options.agentId) continue;
-    recordDelivery((record['message'] as ContextMessage | undefined)?.origin);
   }
   for (const record of restorable) {
     if (record.type !== 'task.waitDelivered' || record['agentId'] !== options.agentId) continue;

@@ -1480,6 +1480,44 @@ describe('WireService tree projection', () => {
 });
 
 describe('WireService readRestoreChains', () => {
+  it('pins source lines across appends, switches and legacy steer expansion', async () => {
+    await wire.open();
+    wire.appendRecord({ type: 'turn.prompt', promptId: 'p', turnId: 0 });
+    wire.appendRecord({ type: 'turn.steer', messageId: 's', turnId: 0 });
+    const pending = wire.stream('active')[Symbol.asyncIterator]();
+    expect((await pending.next()).value.line).toBe(1);
+    wire.appendRecord({ type: 'agent.switched', branch: 'b1', base: { branch: 'main', line: 2 } });
+    wire.appendRecord({ type: 'test.tail' });
+    const rest = [];
+    for (let item = await pending.next(); !item.done; item = await pending.next()) {
+      rest.push([item.value.line, item.value.record.type]);
+    }
+    expect(rest).toEqual([[2, 'turn.prompt'], [3, 'turn.ended'], [3, 'turn.prompt']]);
+    for (const kind of ['active', 'raw', 'journal', 'restorable'] as const) {
+      const lines = [];
+      for await (const entry of wire.stream(kind)) lines.push(entry);
+      expect(lines.map(({ line }) => line)).toEqual(kind === 'active' || kind === 'restorable' ? [1, 2, 5] : [1, 2, 3, 4, 5]);
+      const expected = kind === 'active' ? await collect(wire.read()) : kind === 'raw' ? await collect(wire.readRaw()) : wire.readRestoreChains()[kind];
+      expect(lines.map(({ record }) => record)).toEqual(expected);
+    }
+    const abort = new AbortController();
+    const reader = wire.stream('raw', abort.signal)[Symbol.asyncIterator]();
+    await reader.next();
+    abort.abort();
+    await expect(reader.next()).rejects.toMatchObject({ name: 'AbortError' });
+  });
+
+  it('includes commits during preparation and releases the view after its callback', async () => {
+    await wire.open();
+    const prepared = wire.withReplayView((view) => {
+      expect(view.journal).toBe(wire.readRestoreChains().journal);
+      expect(view.restorable.at(-1)?.type).toBe('test.tail');
+      return () => view.journal;
+    });
+    wire.appendRecord({ type: 'test.tail' });
+    expect(await prepared).toThrow();
+  });
+
   it('returns restorable and journal chains from a single read with shared record identity', async () => {
     const seeded: WireRecord[] = [
       { type: 'metadata', protocol_version: WIRE_PROTOCOL_VERSION, created_at: 1 },
@@ -1540,6 +1578,22 @@ describe('WireService readRestoreChains', () => {
 });
 
 describe('WireService readTaskRestore', () => {
+  it('keeps journal deliveries across undo and drops branch-local waits without revising earlier views', async () => {
+    await wire.open();
+    const origin = { kind: 'task', taskId: 'a', status: 'completed', notificationId: 'n' };
+    const message = { role: 'user', content: [], origin };
+    wire.appendRecord({ type: 'context.append_message', agentId: 'other', message });
+    const before = await wire.readTaskRestore();
+    wire.appendRecord({ type: 'context.append_message', message });
+    wire.appendRecord({ type: 'task.waitDelivered', agentId: 'test-agent', keys: ['wait'] });
+    wire.appendRecord({ type: 'agent.switched', branch: 'b1', base: { branch: 'main', line: 1 } });
+    const after = await wire.readTaskRestore();
+    expect([...before.delivered]).toEqual([]);
+    expect([...after.delivered]).toEqual(['a\0completed\0n']);
+    expect(after.journal.map(({ type }) => type)).toEqual(['task.waitDelivered']);
+    expect(after.restorable).toEqual([]);
+  });
+
   it('materializes only task records from a single scan and excludes switched-out branches', async () => {
     const largeText = 'x'.repeat(256 * 1024);
     const seeded: WireRecord[] = [

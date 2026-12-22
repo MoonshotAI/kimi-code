@@ -126,6 +126,23 @@ describe('AgentConversationUndoService', () => {
     flush.mockRestore();
   });
 
+  it('reuses undo anchors until a new turn or branch changes the cut', async () => {
+    await setup();
+    const wire = ctx.get(IWireService);
+    const undo = ctx.get(IAgentConversationUndoService);
+    ctx.appendTurnExchange('kept', 'first');
+    const base = wire.lineCount();
+    ctx.appendTurnExchange('removed', 'second');
+    const reads = vi.spyOn(wire, 'readHumanJournal');
+    expect(undo.availability().maxTurns).toBe(2);
+    expect(undo.availability().maxTurns).toBe(2);
+    expect(reads.mock.calls.length).toBeLessThanOrEqual(1);
+    await undo.undo(1);
+    expect(undo.availability().maxTurns).toBe(1);
+    expect(wire.readRestoreChains().journal.find((record) => record.type === 'agent.switched')).toMatchObject({ base: { line: base } });
+    reads.mockRestore();
+  });
+
   it('exposes availability from context history', async () => {
     await setup();
     const undo = ctx.get(IAgentConversationUndoService);

@@ -11,7 +11,7 @@ import { TurnEnded, TurnPrompt, TurnSteer } from '#/agent/loop/turnOps';
 import type { ReplayableStateMeta } from '#/state/state';
 import type { WireRecord } from '#/wire/record';
 import { WireTurnClock } from '#/wire/turnClock';
-import type { WireLine } from '#/wire/tree/tree';
+import { activeChain, parseTree, type WireLine } from '#/wire/tree/tree';
 
 import {
   isUndoAnchorTurnPrompt,
@@ -62,6 +62,7 @@ export interface TurnUndoAnchor {
   readonly origin?: PromptOrigin;
   readonly input: readonly ContentPart[];
   readonly cutIndex: number;
+  readonly cutLine: number;
 }
 
 export interface TurnUndoProjection {
@@ -77,6 +78,11 @@ export interface TurnUndoCut {
 
 export interface TurnUndoCutResult extends TurnUndoProjection {
   readonly cut?: TurnUndoCut;
+}
+
+export function projectActiveUndo(entries: readonly WireLine[]): TurnUndoProjection {
+  const tree = parseTree(entries, entries.at(-1)?.line ?? 0);
+  return projectTurnUndo(activeChain(entries, tree), tree.pairedLegacyUndoLines);
 }
 
 export function projectTurnUndo(
@@ -123,12 +129,14 @@ export function projectTurnUndo(
         promptId,
       };
       if (!isUndoAnchorTurnPrompt(prompt)) continue;
+      const cutIndex = promptOwnedRecordStart(records, index, promptId);
       anchors.push({
         turnId,
         promptId,
         origin: prompt.origin,
         input: prompt.input,
-        cutIndex: promptOwnedRecordStart(records, index, promptId),
+        cutIndex,
+        cutLine: records[cutIndex]!.line - 1,
       });
       continue;
     }
@@ -138,12 +146,14 @@ export function projectTurnUndo(
     const prompt = turnPromptInput(record);
     if (!isUndoAnchorTurnPrompt(prompt)) continue;
     const promptId = prompt.promptId;
+    const cutIndex = promptOwnedRecordStart(records, index, promptId);
     anchors.push({
       turnId,
       promptId,
       origin: prompt.origin,
       input: prompt.input ?? [],
-      cutIndex: promptOwnedRecordStart(records, index, promptId),
+      cutIndex,
+      cutLine: records[cutIndex]!.line - 1,
     });
   }
   return { anchors, stoppedAtCompaction };
@@ -162,7 +172,7 @@ export function cutTurnUndo(
     ...projection,
     cut: {
       index: anchor.cutIndex,
-      line: records[anchor.cutIndex]!.line - 1,
+      line: anchor.cutLine,
       anchor,
     },
   };

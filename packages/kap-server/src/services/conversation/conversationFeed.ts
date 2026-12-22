@@ -11,6 +11,7 @@ import {
   IEventBus,
   IEventDispatcher,
   ILogService,
+  IWireService,
   InteractionRequestEvent,
   InteractionResolvedEvent,
   PromptCompleted,
@@ -356,15 +357,16 @@ export class ConversationFeed implements IDisposable {
         if (ok) resolve();
         else reject(new Error(`agent ${this.handle.id} failed to restore its conversation`));
       };
-      try {
-        this.disposables.push(dispatcher.attach(participant), {
-          dispose: () => {
-            reject(new Error(`agent ${this.handle.id} closed before its conversation was restored`));
-          },
-        });
-      } catch (error) {
-        this.firstReplay = undefined;
-        reject(error instanceof Error ? error : new Error(String(error)));
+      this.disposables.push({
+        dispose: () => reject(new Error(`agent ${this.handle.id} closed before its conversation was restored`)),
+      });
+      const attach = () => {
+        if (!this.disposed) this.disposables.push(dispatcher.attach(participant));
+      };
+      if (dispatcher.restorePhase === 'ready') {
+        void this.handle.accessor.get(IWireService).withReplayView(attach).catch(reject);
+      } else {
+        attach();
       }
     });
     this.sent = this.state.turns;

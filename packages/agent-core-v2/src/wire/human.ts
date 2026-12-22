@@ -56,7 +56,7 @@ interface LegacyTurnSegment {
   readonly steps: Map<number, number>;
 }
 
-export function normalizeLegacyTurnSteerRecords(records: readonly WireRecord[]): WireRecord[] {
+export function normalizeLegacyTurnSteerRecords(records: readonly WireRecord[], sourceIndexes?: number[]): WireRecord[] {
   const appendIndexBySteer = new Map<number, number>();
   if (records.some((record) => record.type === 'turn.steer')) {
     for (const match of matchWireTurnInputRecords(records, true)) {
@@ -69,6 +69,11 @@ export function normalizeLegacyTurnSteerRecords(records: readonly WireRecord[]):
   const clock = new WireTurnClock();
   let active: LegacyTurnSegment | undefined;
 
+  let sourceIndex = 0;
+  const emit = (record: WireRecord): void => {
+    normalized.push(record);
+    sourceIndexes?.push(sourceIndex);
+  };
   const recordTurnId = (record: WireRecord): number | undefined => {
     const value = record['turnId'];
     return typeof value === 'number' && Number.isInteger(value) ? value : undefined;
@@ -77,17 +82,22 @@ export function normalizeLegacyTurnSteerRecords(records: readonly WireRecord[]):
     const key = sourceTurnId ?? turnId;
     active = { sourceTurnId: key, turnId, steps: new Map() };
     segments.set(key, active);
-    normalized.push({ ...record, turnId });
+    emit({ ...record, turnId });
   };
 
   const moveLegacySteerBeforeAppend = (index: number, generatedCount: number): void => {
     const appendIndex = appendIndexBySteer.get(index);
     if (appendIndex !== index - 1 || !isVisibleWireTurnAppend(records[appendIndex]!)) return;
+    if (sourceIndexes !== undefined) {
+      const moved = sourceIndexes.splice(-generatedCount, generatedCount);
+      sourceIndexes.splice(sourceIndexes.length - 1, 0, ...moved);
+    }
     const generated = normalized.splice(-generatedCount, generatedCount);
     normalized.splice(normalized.length - 1, 0, ...generated);
   };
 
   for (const [index, record] of records.entries()) {
+    sourceIndex = index;
     if (record.type === 'turn.prompt') {
       const sourceTurnId = recordTurnId(record);
       startTurn(sourceTurnId, record, clock.assignPrompt(sourceTurnId));
@@ -98,7 +108,7 @@ export function normalizeLegacyTurnSteerRecords(records: readonly WireRecord[]):
       const current = sourceTurnId === undefined ? active : segments.get(sourceTurnId);
       if (current !== undefined) {
         const endedTurnId = current.turnId ?? sourceTurnId;
-        normalized.push({
+        emit({
           type: 'turn.ended',
           agentId: record['agentId'],
           turnId: endedTurnId,
@@ -127,7 +137,7 @@ export function normalizeLegacyTurnSteerRecords(records: readonly WireRecord[]):
       const sourceTurnId = recordTurnId(record);
       const segment = sourceTurnId === undefined ? active : segments.get(sourceTurnId);
       const turnId = segment?.turnId ?? sourceTurnId;
-      normalized.push({ ...record, turnId });
+      emit({ ...record, turnId });
       if (turnId !== undefined) clock.observe(turnId);
       if (sourceTurnId === undefined || active === segment) active = undefined;
       continue;
@@ -137,20 +147,20 @@ export function normalizeLegacyTurnSteerRecords(records: readonly WireRecord[]):
       const segment = sourceTurnId === undefined ? active : segments.get(sourceTurnId);
       const turnId = segment?.turnId ?? sourceTurnId;
       if (record['target'] !== undefined && typeof turnId === 'number') clock.cancelQueued(turnId);
-      normalized.push(segment === undefined ? record : { ...record, turnId: segment.turnId });
+      emit(segment === undefined ? record : { ...record, turnId: segment.turnId });
       continue;
     }
     if (record.type === 'context.append_loop_event') {
       const event = record['event'];
       if (typeof event !== 'object' || event === null || Array.isArray(event)) {
-        normalized.push(record);
+        emit(record);
         continue;
       }
       const value = event as Record<string, unknown>;
       const sourceTurnId = typeof value['turnId'] === 'string' ? Number.parseInt(value['turnId'], 10) : Number.NaN;
       const segment = Number.isInteger(sourceTurnId) ? segments.get(sourceTurnId) : undefined;
       if (segment === undefined) {
-        normalized.push(record);
+        emit(record);
         continue;
       }
       const sourceStep = typeof value['step'] === 'number' && Number.isInteger(value['step']) ? value['step'] : undefined;
@@ -162,14 +172,14 @@ export function normalizeLegacyTurnSteerRecords(records: readonly WireRecord[]):
           segment.steps.set(sourceStep, step);
         }
       }
-      normalized.push({
+      emit({
         ...record,
         event: { ...value, turnId: String(segment.turnId), step },
       });
       clock.observe(segment.turnId);
       continue;
     }
-    normalized.push(record);
+    emit(record);
   }
   return normalized;
 }

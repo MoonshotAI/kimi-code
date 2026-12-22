@@ -151,7 +151,7 @@ describe('AgentTaskService Wire history', () => {
     const wire = {
       ...stubAgentWire(),
       readRestoreChains: () => ({ restorable: [], journal }),
-      readTaskRestore: async () => ({ restorable: [], journal }),
+      readTaskRestore: async () => ({ restorable: [], journal, delivered: new Set<string>() }),
     };
     const subject = createTestAgent(
       taskServices(),

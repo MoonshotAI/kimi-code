@@ -181,11 +181,17 @@ export function stubAgentWire(
     open: async () => {},
     ensureOpened: async () => {},
     appendRecord: () => {},
+    stream: async function* () {},
+    async withReplayView(run) {
+      await this.ensureOpened();
+      return run(this.readRestoreChains());
+    },
+    project(kind, fold) { return fold(kind === 'loop' ? this.readLoopChain() : this.readHumanJournal()); },
     readJournal: async function* () {},
     readRestoreChains: () => ({ restorable: [], journal: [] }),
     readRestorableChain: () => [],
     readJournalChain: () => [],
-    readTaskRestore: async () => ({ restorable: [], journal: [] }),
+    readTaskRestore: async () => ({ restorable: [], journal: [], delivered: new Set<string>() }),
     readHumanChain: () => [],
     readLoopChain: () => [],
     readHumanJournal: () => [],
@@ -225,7 +231,7 @@ export function stubWireJournal(journal: WireRecord[]): AgentWire {
     readJournalChain: () => [...journal],
     readTaskRestore: async () => {
       const tasks = journal.filter((record) => record.type.startsWith('task.'));
-      return { restorable: tasks, journal: tasks };
+      return { restorable: tasks, journal: tasks, delivered: new Set<string>() };
     },
     readHumanJournal: () => journal
       .filter((record) => record.type.startsWith('context.') || record.type.startsWith('turn.'))

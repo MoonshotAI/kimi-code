@@ -78,6 +78,24 @@ describe('core LoopService integration', () => {
     }
   });
 
+  it('reuses the restored loop input across persisted-state checks and the next request', async () => {
+    const loop = ctx.get(IAgentLoopService);
+    ctx.appendTurnExchange('retained question', 'retained answer');
+    const wire = ctx.get(IWireService);
+    const reads = vi.spyOn(wire, 'readLoopChain');
+    expect(loop.hasPersistedState).toBe(true);
+    expect(loop.hasPersistedState).toBe(true);
+    expect(reads.mock.calls.length).toBeLessThanOrEqual(1);
+    reads.mockRestore();
+    model().script(say('next answer'));
+    await ctx.rpc.prompt({ input: [{ type: 'text', text: 'next question' }] });
+    await ctx.untilTurnEnd();
+    const request = JSON.stringify(model().request(0).view);
+    expect(request).toContain('retained question');
+    expect(request).toContain('retained answer');
+    expect(request).toContain('next question');
+  });
+
   it('runs text-only turns without rebinding initialized tools through the real RPC path', async () => {
     const loop = ctx.get(IAgentLoopService);
     const baseline = ctx.get(IAgentToolActivationService).activeToolDescriptions();

@@ -6,8 +6,7 @@ import { ILogService } from '#/_base/log/log';
 import { IAgentConversationUndoParticipantRegistry } from '#/agent/contextMemory/conversationUndoParticipants';
 import { formatUndoUnavailableMessage } from '#/agent/contextMemory/contextOps';
 import { isValidUndoCount } from '#/agent/undo/undoAnchor';
-import { cutTurnUndo, type TurnUndoCutResult } from '#/agent/undo/turnUndo';
-import { activeChain, parseTree } from '#/wire/tree/tree';
+import { projectActiveUndo } from '#/agent/undo/turnUndo';
 import { IAgentFullCompactionService } from '#/features/compaction/fullCompaction';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { AgentLoopService } from '#/agent/loop/loopService';
@@ -60,7 +59,7 @@ export class AgentConversationUndoService
   }
 
   availability(): UndoAvailability {
-    const result = this.undoResult(Number.MAX_SAFE_INTEGER);
+    const result = this.wire.project('undo', projectActiveUndo);
     return {
       maxTurns: result.anchors.length,
       stoppedAtCompaction: result.stoppedAtCompaction,
@@ -149,20 +148,6 @@ export class AgentConversationUndoService
     );
   }
 
-  private activeUndoChain() {
-    const entries = this.wire.readHumanJournal();
-    const tree = parseTree(entries, entries.at(-1)?.line ?? 0);
-    return {
-      chain: activeChain(entries, tree),
-      pairedLegacyUndoLines: tree.pairedLegacyUndoLines,
-    };
-  }
-
-  private undoResult(turns: number): TurnUndoCutResult {
-    const { chain, pairedLegacyUndoLines } = this.activeUndoChain();
-    return cutTurnUndo(chain, pairedLegacyUndoLines, turns);
-  }
-
   private busyError(reason: 'loop' | 'compaction'): Error2 {
     const message = reason === 'loop'
       ? 'Cannot undo while a turn is active or queued. Wait for it to finish, then retry.'
@@ -171,8 +156,9 @@ export class AgentConversationUndoService
   }
 
   private assertUndoAvailable(turns: number): number | undefined {
-    const result = this.undoResult(turns);
-    if (result.cut !== undefined) return result.cut.anchor.turnId;
+    const result = this.wire.project('undo', projectActiveUndo);
+    const anchor = result.anchors.at(-turns);
+    if (anchor !== undefined) return anchor.turnId;
     const check = {
       ok: false as const,
       reason: result.stoppedAtCompaction

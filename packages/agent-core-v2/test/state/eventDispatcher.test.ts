@@ -31,12 +31,14 @@ import { IEventDispatcher, type DurableAgentRuntimeParticipant } from '#/state/e
 import { CycleError, EventDispatcherService } from '#/state/eventDispatcherService';
 import type { EventStateContributionRecord } from '#/state/stateContribution';
 import { SubagentSpawned, SubagentStarted, SubagentCompleted, SubagentFailed, SubagentCancelled } from '#/features/subagent/session/mirrorAgentRun';
+import { UsageRecord } from '#/features/usage/agent/usageOps';
+import { UsageAgentModelDefinition } from '#/features/usage/session/usageAgentModel';
 import { defineState } from '#/state/state';
 import { IWireService } from '#/wire/wire';
 import type { WireRecord } from '#/wire/record';
 
 import { registerAppendLogStore } from '../persistence/appendLog';
-import { noopLogger, registerTestAgentWire, registerTestEventDispatcher, testWireScope } from '../wire/stubs';
+import { noopLogger, registerTestAgentWire, registerTestEventDispatcher, stubAgentWire, testWireScope } from '../wire/stubs';
 
 const noopBlob: IAgentBlobService = {
   _serviceBrand: undefined,
@@ -48,7 +50,7 @@ const noopBlob: IAgentBlobService = {
 
 function stubWireJournal(journal: WireRecord[]): IWireService {
   return {
-    _serviceBrand: undefined,
+    ...stubAgentWire(),
     seal: async () => {},
     open: async () => {},
     ensureOpened: async () => {},
@@ -66,7 +68,7 @@ function stubWireJournal(journal: WireRecord[]): IWireService {
     readJournalChain: () => [...journal],
     readTaskRestore: async () => {
       const tasks = journal.filter((record) => record.type.startsWith('task.'));
-      return { restorable: tasks, journal: tasks };
+      return { restorable: tasks, journal: tasks, delivered: new Set<string>() };
     },
     readHumanChain: () => [],
     readLoopChain: () => [],
@@ -1184,6 +1186,91 @@ describe('EventDispatcherService', () => {
     expect(agentState.replayableKeys()).not.toContain(removableKey);
     await expect(dispatcher.dispatch(new CounterAdd({ by: 3 }))).resolves.toBeUndefined();
     expect(agentState.get(counterKey).value).toBe(5);
+  });
+
+  it.each(['before', 'during', 'after'])('restores the same model when requested %s restore', async (when) => {
+    const isolated = disposables.add(new TestInstantiationService());
+    const wire = registerTestAgentWire(isolated, 'wire/model-restore');
+    const scoped = registerTestEventDispatcher(isolated);
+    const space = isolated.get(IAgentScopeContext).agentContext.space;
+    const read = () => space.use(UsageAgentModelDefinition, (model) => model.status().byModel?.['example']?.inputOther);
+    await wire.open();
+    wire.appendRecord({
+      type: 'usage.record', agentId: 'test-agent', model: 'example', usage: { inputOther: 7, inputCacheCreation: 0, output: 0 },
+    });
+    if (when === 'before') expect(read()).toBeUndefined();
+    const restoring = scoped.restore();
+    if (when === 'during') expect(read()).toBeUndefined();
+    await restoring;
+    expect(read()).toBe(7);
+    await scoped.restore();
+    expect(read()).toBe(7);
+  });
+
+  it('replays usage into a late model and participant without materializing unrelated history', async () => {
+    const isolated = disposables.add(new TestInstantiationService());
+    const wire = registerTestAgentWire(isolated, 'wire/late-usage');
+    const scoped = registerTestEventDispatcher(isolated);
+    await scoped.restore();
+    wire.appendRecord({ type: 'context.append_message', message: { role: 'user', content: [] } });
+    wire.appendRecord({ type: 'usage.record', agentId: 'test-agent', model: 'example', usage: { inputOther: 7 } });
+    const events = new Set(['usage.record']);
+    const before = wire.readJournalChain(events);
+    wire.appendRecord({ type: 'usage.record', agentId: 'test-agent', model: 'example', usage: { inputOther: 2 } });
+    expect(before).toHaveLength(1);
+    expect(wire.readJournalChain(events).map((record) => record['usage'])).toEqual([{ inputOther: 7 }, { inputOther: 2 }]);
+    const space = isolated.get(IAgentScopeContext).agentContext.space;
+    const read = () => space.use(UsageAgentModelDefinition, (model) => model.status().byModel?.['example']?.inputOther);
+    let total = 0;
+    scoped.attach({
+      id: 'runtime.test.usage',
+      undoable: false,
+      events: [UsageRecord],
+      getState: () => ({ total }),
+      commit: (next: { total: number }) => { total = next.total; },
+      transition: (draft: { total: number }, event) => {
+        if (event instanceof UsageRecord) draft.total += event.usage.inputOther;
+      },
+    });
+    expect(read()).toBe(9);
+    expect(total).toBe(9);
+    await scoped.dispatch(new UsageRecord({
+      agentId: 'test-agent', model: 'example', usage: { inputOther: 1, output: 0, inputCacheCreation: 0 },
+    }));
+    expect(read()).toBe(10);
+    expect(total).toBe(10);
+  });
+
+  it('catches up a reattached participant in the same view as the last live dispatch', async () => {
+    const isolated = disposables.add(new TestInstantiationService());
+    const wire = registerTestAgentWire(isolated, 'wire/late-tail');
+    const scoped = registerTestEventDispatcher(isolated);
+    await scoped.restore();
+    let state: CheckpointedState = { items: [] };
+    const attach = () => scoped.attach({
+      id: 'runtime.test.reattach',
+      events: [ItemAdd],
+      undoable: false,
+      transition: (draft: CheckpointedState, event) => {
+        if (event instanceof ItemAdd) draft.items.push(event.item);
+      },
+      getState: () => state,
+      commit: (next: CheckpointedState) => { state = next; },
+    });
+    const first = attach();
+    await scoped.dispatch(new ItemAdd({ item: 'before' }));
+    first.dispose();
+    state = { items: [] };
+    const pending = wire.withReplayView(() => {
+      attach();
+      expect(state.items).toEqual(['before', 'during']);
+    });
+    await scoped.dispatch(new ItemAdd({ item: 'during' }));
+    await pending;
+    await scoped.dispatch(new ItemAdd({ item: 'after' }));
+    expect(state.items).toEqual(['before', 'during', 'after']);
+    await scoped.restore();
+    expect(state.items).toEqual(['before', 'during', 'after']);
   });
 
   it('replays late state keys and participants from a real WireService replica including loop journal records', async () => {

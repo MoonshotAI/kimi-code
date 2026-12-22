@@ -17,7 +17,8 @@ import {
   type Event2Class,
 } from '#/app/event/event2';
 import { IEventBus } from '#/app/event/eventBus';
-import { IWireService } from '#/wire/wire';
+import { useReplayView } from '#/wire/replaySource';
+import { IWireService, type WireRestoreChains } from '#/wire/wire';
 import { WireError, WireErrors } from '#/wire/errors';
 import { ContextAppendMessage } from '#/agent/contextMemory/contextEvents';
 import { isHumanRecordType } from '#/wire/human';
@@ -356,7 +357,7 @@ export class EventDispatcherService extends Service implements IEventDispatcher 
     };
     if (catchUp) {
       this.runInDispatchCriticalSection(() => {
-        this.replayAttachments([attachment]);
+        this.replayAttachment(attachment);
         this.stateAttachments.set(key, attachment);
         this.addTargets(this.stateTargets, attachment);
       });
@@ -394,7 +395,7 @@ export class EventDispatcherService extends Service implements IEventDispatcher 
       let replayed = false;
       try {
         this.runInDispatchCriticalSection(() => {
-          this.replayAttachments([attachment]);
+          this.replayAttachment(attachment);
           replayed = true;
           this.participantAttachments.set(attachment.id, attachment);
           this.addTargets(this.participantTargets, attachment);
@@ -553,7 +554,7 @@ export class EventDispatcherService extends Service implements IEventDispatcher 
     };
     if (this.restorePhase === 'ready') {
       this.runInDispatchCriticalSection(() => {
-        this.replayAttachments([attachment]);
+        this.replayAttachment(attachment);
         this.modelAttachments.set(definition, attachment);
         this.participantAttachments.set(attachment.id, attachment);
         this.addTargets(this.participantTargets, attachment);
@@ -778,42 +779,28 @@ export class EventDispatcherService extends Service implements IEventDispatcher 
     }
   }
 
-  private replayAttachments(attachments: readonly Attachment[]): void {
-    if (attachments.length === 0) return;
-    const undoable = attachments[0]!.undoable;
-    const records = undoable ? this.wire.readRestorableChain() : this.wire.readJournalChain();
-    const interested = new Map<string, Attachment[]>();
-    for (const attachment of attachments) {
-      for (const cls of attachment.appliers.keys()) {
-        const list = interested.get(cls.type) ?? [];
-        list.push(attachment);
-        interested.set(cls.type, list);
-      }
-    }
+  private replayAttachment(attachment: Attachment): void {
+    const types = new Set(Array.from(attachment.appliers.keys(), (cls) => cls.type));
+    const records = attachment.undoable
+      ? this.wire.readRestorableChain()
+      : this.wire.readJournalChain(types);
     const batch = new ReplayBatch(this);
     try {
       for (const record of records) {
-        if (record.type === 'metadata') continue;
-        const targets = interested.get(record.type);
-        if (targets === undefined) continue;
+        if (record.type === 'metadata' || !types.has(record.type)) continue;
         const resolved = this.resolveRecord(record);
         if (resolved.event === undefined) {
           if (resolved.cls !== undefined) this.reportSkippedRecord(record.type, 0, true);
           continue;
         }
-        for (const attachment of targets) {
-          const applier = attachment.appliers.get(resolved.event.constructor as Event2Class);
-          if (applier === undefined) continue;
-          batch.apply(attachment, applier, resolved.event);
-        }
+        const applier = attachment.appliers.get(resolved.event.constructor as Event2Class);
+        if (applier !== undefined) batch.apply(attachment, applier, resolved.event);
       }
     } finally {
       batch.commit();
     }
-    for (const attachment of attachments) {
-      const current: unknown = attachment.getState();
-      if (!Object.isFrozen(current)) attachment.commit(freeze(current as Objectish, true));
-    }
+    const current: unknown = attachment.getState();
+    if (!Object.isFrozen(current)) attachment.commit(freeze(current as Objectish, true));
   }
 
   afterRestore(id: string, task: () => void | Promise<void>): IDisposable {
@@ -875,14 +862,15 @@ export class EventDispatcherService extends Service implements IEventDispatcher 
     }
     let replayed = false;
     try {
-      if (!rerun) await this.wire.ensureOpened();
       if (rerun) {
         await this.wire.flush();
         this.notifyWillReplay();
+      } else {
+        await this.wire.ensureOpened();
       }
       this.didResetInitialReplay = true;
       this.resetReplayState(!rerun);
-      this.replayRecords();
+      useReplayView(this.wire.readRestoreChains(), (chains) => this.replayRecords(chains));
       this.restorePhase = 'ready';
       if (!this.afterRestoreStarted) {
         await this.runAfterRestoreBarrier();
@@ -955,8 +943,7 @@ export class EventDispatcherService extends Service implements IEventDispatcher 
     this.preRestoreProjectedAttachments.clear();
   }
 
-  private replayRecords(): void {
-    const chains = this.wire.readRestoreChains();
+  private replayRecords(chains: WireRestoreChains): void {
     const resolved = new Map<WireRecord, ResolvedRecord>();
     const batch = new ReplayBatch(this);
     try {

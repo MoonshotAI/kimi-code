@@ -40,6 +40,7 @@ import {
   type SwitchedBranch,
   type SwitchBranchInput,
 } from './journal';
+import { ReplayIndex, type ReplayKind, useReplayView } from './replaySource';
 import { WireSpans, type WireSpanView } from './wireSpans';
 import { repairWireJournal } from './repair';
 import {
@@ -115,6 +116,8 @@ export class WireService extends Service implements IWireService, IAgentJournal 
   private pendingSwitch = false;
   private readonly replica: MutableReplica<WireReplicaRecord> = createReplica<WireReplicaRecord>();
   private replicaRevision = 0;
+  private readonly projections = new Map<'loop' | 'undo', { fold: unknown; value: unknown }>();
+  private replayIndex: ReplayIndex;
   private restoreChainsCache:
     | { readonly revision: number; readonly chains: WireRestoreChains }
     | undefined;
@@ -143,6 +146,7 @@ export class WireService extends Service implements IWireService, IAgentJournal 
     super();
     this.wireScope = scopeContext.scope();
     this.agentId = scopeContext.agentId;
+    this.replayIndex = new ReplayIndex(this.agentId);
     this.spans = this.createSpans();
     this._register(this.log.acquire(this.wireScope, AGENT_WIRE_RECORD_KEY));
     this._register(
@@ -215,9 +219,15 @@ export class WireService extends Service implements IWireService, IAgentJournal 
     this.spans = scan.spans;
     this.replica.reset(scan.entries);
     this.replicaRevision += 1;
+    this.projections.clear();
+    this.replayIndex = new ReplayIndex(this.agentId);
     this.lines = scan.lines;
     this.lastClearLine = scan.lastClearLine;
-    this.updateTreeSnapshot(scan.entries.map(runtimeLineOf), this.lines);
+    this.updateTreeSnapshot(scan.entries.map((entry) => {
+      const line = runtimeLineOf(entry);
+      this.replayIndex.append(line.record);
+      return line;
+    }), this.lines);
     if (scan.rewriteRecords !== undefined && !this.observing) {
       this.enqueueWrite({
         kind: 'rewrite',
@@ -293,6 +303,8 @@ export class WireService extends Service implements IWireService, IAgentJournal 
     this.lines += 1;
     this.replica.append(toReplicaEntry(item.persistent, this.lines, item.runtime));
     this.replicaRevision += 1;
+    this.projections.clear();
+    this.replayIndex.append(item.runtime);
     if (item.persistent.type === 'context.clear') this.lastClearLine = this.lines;
     if (item.persistent.type === AGENT_SWITCHED_TYPE) this.pendingSwitch = true;
     if (this.observing) return;
@@ -366,11 +378,44 @@ export class WireService extends Service implements IWireService, IAgentJournal 
     }
   }
 
-  async *readJournal(): AsyncIterable<WireRecord> {
+  async *stream(kind: ReplayKind, signal?: AbortSignal): AsyncIterable<WireLine> {
+    signal?.throwIfAborted();
     await this.ensureOpened();
-    for (const entry of this.replica.entries()) {
-      yield entry.event.persistent;
+    signal?.throwIfAborted();
+    if (kind === 'raw' || kind === 'journal') {
+      const entries = this.replica.entries();
+      for (const entry of entries) {
+        signal?.throwIfAborted();
+        yield kind === 'raw' ? { record: entry.event.persistent, line: entry.seq } : runtimeLineOf(entry);
+      }
+      return;
     }
+    const entries = this.runtimeLines();
+    const tree = this.updateTreeSnapshot(entries, this.lines);
+    const chain = kind === 'active' ? activeChain(entries, tree) : restorableChain(entries, tree);
+    const indexes: number[] = [];
+    const records = normalizeLegacyTurnSteerRecords(chain.map(({ record }) => record), indexes);
+    for (const [i, record] of records.entries()) {
+      signal?.throwIfAborted();
+      yield { record, line: chain[indexes[i]!]!.line };
+    }
+  }
+
+  async withReplayView<T>(run: (view: WireRestoreChains) => T): Promise<T> {
+    await this.ensureOpened();
+    return useReplayView(this.readRestoreChains(), run);
+  }
+
+  project<T>(kind: 'loop' | 'undo', fold: (lines: readonly WireLine[]) => T): T {
+    const cached = this.projections.get(kind);
+    if (cached?.fold === fold) return cached.value as T;
+    const value = fold(kind === 'loop' ? this.readLoopChain() : this.readHumanJournal());
+    this.projections.set(kind, { fold, value });
+    return value;
+  }
+
+  async *readJournal(): AsyncIterable<WireRecord> {
+    for await (const { record } of this.stream('raw')) yield record;
   }
 
   get journalRef(): AgentJournalRef {
@@ -382,11 +427,7 @@ export class WireService extends Service implements IWireService, IAgentJournal 
   }
 
   async *read(): AsyncIterable<WireRecord> {
-    await this.ensureOpened();
-    const entries = this.runtimeLines();
-    const tree = this.updateTreeSnapshot(entries, entries.at(-1)?.line ?? 0);
-    const records = activeChain(entries, tree).map(({ record }) => record);
-    for (const record of normalizeLegacyTurnSteerRecords(records)) yield record;
+    for await (const { record } of this.stream('active')) yield record;
   }
 
   readRaw(): AsyncIterable<WireRecord> {
@@ -444,9 +485,13 @@ export class WireService extends Service implements IWireService, IAgentJournal 
     return records;
   }
 
-  readJournalChain(): readonly WireRecord[] {
+  readJournalChain(types?: ReadonlySet<string>): readonly WireRecord[] {
     if (!this.opened) {
       throw new BugIndicatingError('WireService.readJournalChain() requires open() first');
+    }
+    if (types !== undefined) {
+      const selected = this.replayIndex.journal(types);
+      if (selected !== undefined) return selected;
     }
     if (this.journalChainCache?.revision === this.replicaRevision) {
       return this.journalChainCache.records;
@@ -466,6 +511,7 @@ export class WireService extends Service implements IWireService, IAgentJournal 
     }
     const tree = parseTree(entries, this.lines);
     return {
+      delivered: new Set(this.replayIndex.delivered),
       restorable: restorableChain(entries, tree).map(({ record }) => record),
       journal: entries.flatMap(({ record }) => (record.type === AGENT_SWITCHED_TYPE ? [] : [record])),
     };

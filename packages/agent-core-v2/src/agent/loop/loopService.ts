@@ -351,7 +351,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     this.states.contributeState(loopLastRequestIdKey);
     this.states.contributeState(loopDisposingKey);
     this._register(this.dispatcher.afterRestore('loop.profile', async () => {
-      this.profileAdapter.restore(this.journal.snapshot());
+      this.restoreProfile();
       await this.profileAdapter.afterRestore();
     }));
     this._register(this.catalog.onDidChange(() => {
@@ -380,8 +380,14 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     this.wire.beginClose?.();
   }
 
-  get hasPersistedState(): boolean {
+  private restoreProfile() {
     const snapshot = this.journal.snapshot();
+    this.profileAdapter.restore(snapshot);
+    return snapshot;
+  }
+
+  get hasPersistedState(): boolean {
+    const snapshot = this.journal.runtimeSnapshot();
     const inbox = snapshot.input.inbox;
     return (
       snapshot.profileBound ||
@@ -720,8 +726,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     let completions: readonly UserMessage[] = [];
     for (let attempt = 0; ; attempt += 1) {
       try {
-        const snapshot = this.journal.snapshot();
-        this.profileAdapter.restore(snapshot);
+        this.restoreProfile();
         const taskHistory = this.instantiation.invokeFunction((accessor) => accessor.get(IAgentTaskHistoryService));
         await taskHistory.reconcile();
         completions = await this.restorePendingTaskCompletions(seededMessages);
@@ -788,8 +793,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     if (this.disposing) return;
     const loop = this.loop;
     if (!this.released) {
-      const snapshot = this.journal.snapshot();
-      this.profileAdapter.restore(snapshot);
+      const snapshot = this.restoreProfile();
       await loop.reset(async () => ({
         ...snapshot.input,
         profile: {
@@ -812,8 +816,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     const lease = this.runGate.acquire();
     try {
       await loop.reset(async () => {
-        const snapshot = this.journal.snapshot();
-        this.profileAdapter.restore(snapshot);
+        const snapshot = this.restoreProfile();
         return {
           ...snapshot.input,
           profile: { systemPrompt: this.getSystemPrompt(), tools: baselineTools },

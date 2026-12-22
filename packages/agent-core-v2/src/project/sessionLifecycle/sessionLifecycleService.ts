@@ -128,6 +128,7 @@ import {
     createWireMetadataRecord,
     type WireRecord,
 } from '#/wire/record';
+import { IWireService } from '#/wire/wire';
 import { repairWireJournal } from '#/wire/repair';
 import { flattenChain } from '#/wire/tree/index';
 
@@ -1567,6 +1568,12 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
         .handleOf(agentId);
       if (agentHandle !== undefined) {
         await agentHandle.accessor.get(IEventDispatcher).flush();
+        const wire = agentHandle.accessor.get(IWireService);
+        if (!wire.readOnly && !wire.externallyModified()) {
+          const records = await collect(wire.readRaw());
+          assertWireRecordsReaderVersion(records);
+          return records;
+        }
       }
     }
     const scope = agentScopeOf(sessionScopeOf(this.handlerScope, sourceSessionId), agentId);
