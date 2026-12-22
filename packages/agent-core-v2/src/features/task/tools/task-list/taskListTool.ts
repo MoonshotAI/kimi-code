@@ -5,18 +5,41 @@ import { type AgentToolContext, type AgentToolFields, IAgentToolExecutorService 
 import { okTextToolReturn, type AgentToolPrepared } from '#/agent/toolExecutor/toolPrepared';
 import { IAgentTaskHistoryService } from '#/features/task/agent/taskService';
 import { agentTaskInfo } from '#/features/task/agent/handler';
-import type { AgentTaskInfo } from '#/features/task/agent/task';
+import { IAgentTaskService, type AgentTaskInfo } from '#/features/task/agent/task';
 import { TERMINAL_STATUSES } from '#/features/task/agent/types';
 import { formatTaskRecord } from '#/features/task/agent/tools/format';
 import { taskToolPreparation } from '#/features/task/tools/taskPrepared';
 import { ITaskListTool, TaskListInputSchema, type TaskListInput } from './task-list';
 import TASK_LIST_DESCRIPTION from './task-list.md?raw';
 
-export function formatTaskList(tasks: readonly AgentTaskInfo[], activeOnly: boolean): string {
+export interface TaskListFormatOptions {
+  readonly totalCount?: number;
+  readonly outputSizeBytes?: (taskId: string) => number | undefined;
+}
+
+export function formatTaskList(
+  tasks: readonly AgentTaskInfo[],
+  activeOnly: boolean,
+  options: TaskListFormatOptions = {},
+): string {
   const label = activeOnly ? 'active_background_tasks' : 'background_tasks';
   const header = `${label}: ${String(tasks.length)}`;
   if (tasks.length === 0) return `${header}\nNo background tasks found.`;
-  return `${header}\n${tasks.map((task) => formatTaskRecord(task)).join('\n---\n')}`;
+  const lines = [header];
+  const totalCount = options.totalCount ?? tasks.length;
+  if (totalCount > tasks.length) {
+    lines.push(
+      `note: Showing ${String(tasks.length)} of ${String(totalCount)} tasks; increase limit to see the rest.`,
+    );
+  }
+  const records = tasks.map((task) =>
+    formatTaskRecord({
+      ...task,
+      outputSizeBytes: options.outputSizeBytes?.(task.taskId),
+    }),
+  );
+  lines.push(records.join('\n---\n'));
+  return lines.join('\n');
 }
 
 export class TaskListTool implements ITaskListTool {
@@ -28,6 +51,7 @@ export class TaskListTool implements ITaskListTool {
   constructor(
     @IAgentToolExecutorService private readonly toolExecutor: IAgentToolExecutorService,
     @IAgentTaskHistoryService private readonly history: IAgentTaskHistoryService,
+    @IAgentTaskService private readonly tasks: IAgentTaskService,
   ) {}
 
   prepare({ args }: ToolPrepareContext<TaskListInput>): ToolPreparation<AgentToolPrepared> {
@@ -51,7 +75,11 @@ export class TaskListTool implements ITaskListTool {
       if (activeOnly && TERMINAL_STATUSES.has(info.status)) continue;
       tasks.push(info);
     }
-    const limited = tasks.slice(0, args.limit ?? 20);
-    return okTextToolReturn(ctx, formatTaskList(limited, activeOnly));
+    const limit = args.limit ?? 20;
+    const limited = tasks.slice(0, limit);
+    return okTextToolReturn(ctx, formatTaskList(limited, activeOnly, {
+      totalCount: tasks.length,
+      outputSizeBytes: (taskId) => this.tasks.outputSizeBytes(taskId),
+    }));
   }
 }

@@ -485,6 +485,7 @@ function taskListTool(tasks: FakeTaskService): TaskListTool {
   return new TaskListTool(
     tasks as unknown as ConstructorParameters<typeof TaskListTool>[0],
     tasks as unknown as ConstructorParameters<typeof TaskListTool>[1],
+    tasks,
   );
 }
 
@@ -561,8 +562,11 @@ describe('TaskListTool', () => {
     expect(output).toContain('task_id: bash-running1');
     expect(output).toContain('command: sleep 60');
     expect(output).toContain('description: running list');
-    expect(output).toMatch(/Wall time: \d+\.\d{3} seconds/);
-    expect(output).not.toMatch(/^started_at:/m);
+    expect(output).toMatch(/Wall time: .+/);
+    expect(output).toMatch(/^started_at: \d{4}-\d{2}-\d{2}T/m);
+    expect(output).toContain('output_size_bytes: 0');
+    expect(output).not.toMatch(/^detached:/m);
+    expect(output).not.toMatch(/^parent_tool_call_id:/m);
   });
 
   it(
@@ -613,6 +617,7 @@ describe('TaskListTool', () => {
     const output = outputString(result);
 
     expect(output).toContain('active_background_tasks: 1');
+    expect(output).toContain('note: Showing 1 of 2 tasks');
     expect(output).toContain('bash-first001');
     expect(output).not.toContain('bash-second01');
   });
@@ -650,7 +655,6 @@ describe('TaskListTool', () => {
     expect(wait).not.toHaveBeenCalled();
   });
 });
-
 
 describe('TaskOutputTool', () => {
   function waitTelemetry(): { records: TelemetryRecord[]; telemetry: ReturnType<typeof recordingTelemetry> } {
@@ -755,8 +759,14 @@ describe('TaskOutputTool', () => {
     expect(output).toContain('kind: agent');
     expect(output).toContain('agent_id: agent-child');
     expect(output).toContain('subagent_type: coder');
-    expect(output).toContain('Wall time: 1.000 seconds');
+    expect(output).toContain('Wall time: 1.0s');
     expect(output.indexOf('Wall time:')).toBeLessThan(output.indexOf('\nstatus: completed'));
+    expect(output).toMatch(/^started_at: \d{4}-\d{2}-\d{2}T/m);
+    expect(output).toMatch(/^ended_at: \d{4}-\d{2}-\d{2}T/m);
+    expect(output).not.toMatch(/^detached:/m);
+    expect(output).not.toMatch(/^parent_tool_call_id:/m);
+    expect(output).not.toMatch(/^tool_call_id:/m);
+    expect(output).not.toMatch(/^duration_ms:/m);
     expect(output).toContain('[finished]');
     expect(output).toContain('[new_output]');
     expect(output).toContain('SUBAGENT-FINAL-SUMMARY');
@@ -1057,7 +1067,6 @@ describe('TaskOutputTool', () => {
   });
 });
 
-
 describe('TaskStopTool', () => {
   it('has name and accepts the current schema', () => {
     const tool = taskStopTool(new FakeTaskService());
@@ -1098,7 +1107,7 @@ describe('TaskStopTool', () => {
     const output = outputString(result);
 
     expect(result.isError ?? false).toBe(false);
-    expect(output.split('\n')[0]).toBe('Wall time: 2.000 seconds');
+    expect(output.split('\n')[0]).toBe('Wall time: 2.0s');
     expect(output).toContain('task_id: bash-stop0001');
     expect(output).toContain('status: killed');
     expect(output).toContain('reason: custom stop reason');
@@ -1147,7 +1156,7 @@ describe('TaskStopTool', () => {
 
     expect(result.isError ?? false).toBe(false);
     expect(outputString(result).trim().split('\n')).toEqual([
-      'Wall time: 1.000 seconds',
+      'Wall time: 1.0s',
       `task_id: ${taskId}`,
       'status: completed',
       'reason: Task already in terminal state',
@@ -1177,7 +1186,6 @@ describe('TaskStopTool', () => {
     );
   });
 });
-
 
 describe('TaskOutputTool (harness)', () => {
   const model = useTestkitModel();
