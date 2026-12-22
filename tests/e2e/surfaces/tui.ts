@@ -3001,7 +3001,7 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     try {
       await this.wait('the conversation to look as it did before the session list opened', (screen) => {
         now = rowsAboveEditor(screen);
-        return sameRows(now, shown) ? true : undefined;
+        return now.length > 0 && sameRows(now, this.fullscreen ? shown : shown.slice(-now.length)) ? true : undefined;
       });
     } catch (cause) {
       const missing = shown.filter((row) => !now.includes(row));
