@@ -8,15 +8,22 @@ const OVERLOADS: Readonly<Record<string, { readonly status: number; readonly typ
   Google: { status: 503, type: 'UNAVAILABLE', message: 'The model is overloaded. Please try again later.' },
 };
 
-for (const { name, provider, answer } of [KIMI, ...PROTOCOLS]) {
+const STREAMED_ONCE = 'ACP has no way to take back text it already sent, so the editor keeps the broken-off part until it loads the session again.';
+
+const VARIANTS = [
+  { title: 'asks again when a reply breaks off midway, and keeps only the complete answer', takesBack: true, where: { except: { acp: STREAMED_ONCE } } },
+  { title: 'asks again when a reply breaks off midway, and loads only the complete answer into the editor', takesBack: false, where: { onlyOn: ['acp'], reason: STREAMED_ONCE } },
+] as const;
+
+for (const { title, takesBack, where } of VARIANTS) for (const { name, provider, answer } of [KIMI, ...PROTOCOLS]) {
   const breaks: readonly (readonly [string, (step: ReplyStep) => ReplyStep])[] = [
     ['the service reports that it is overloaded', (step) => streamError(step, OVERLOADS[name])],
     ['the connection drops', (step) => disconnect(step)],
     ['the stream ends without its closing event', (step) => cutShort(step)],
   ];
   scenario(
-    `asks again when a reply breaks off midway, and keeps only the complete answer, on a model with the ${name} protocol`,
-    { provider },
+    `${title}, on a model with the ${name} protocol`,
+    { provider, ...where },
     async ({ product, model }) => {
       const prompt = 'When does the ferry leave?';
       const partial = 'Departure would be';
@@ -25,7 +32,7 @@ for (const { name, provider, answer } of [KIMI, ...PROTOCOLS]) {
       await product.send(prompt);
       await product.waitIdle();
       await product.expectReply('It leaves at nine.');
-      await product.expectAbsent(partial);
+      if (takesBack) await product.expectAbsent(partial);
       await product.restart();
       await product.expectAbsent(partial);
       await product.send('From where?');

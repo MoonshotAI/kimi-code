@@ -148,9 +148,9 @@ export async function writeInteractiveSession({ spec, entry, work, model, env }:
   return { session: { workspaceKey, id }, workspace };
 }
 
-async function renameThroughWeb(entry: string, work: TestHome, id: string, title: string, env?: Readonly<Record<string, string | undefined>>): Promise<void> {
+async function withWebServer(spec: string, entry: string, work: TestHome, env: Readonly<Record<string, string | undefined>> | undefined, use: (post: (path: string, body: unknown) => Promise<unknown>) => Promise<void>): Promise<void> {
   const server = TestProcess.start({
-    label: 'the web server of the release',
+    label: `the web server of ${spec}`,
     command: { entry },
     args: ['web', '--no-open', '--port', '0'],
     cwd: work.workspace,
@@ -161,32 +161,47 @@ async function renameThroughWeb(entry: string, work: TestHome, id: string, title
   try {
     const line = await server.waitForLine((text) => WEB_ADDRESS.test(text), { description: 'its address' });
     const [, origin, token] = WEB_ADDRESS.exec(line)!;
-    const send = async (path: string, body: unknown): Promise<void> => {
+    const post = async (path: string, body: unknown): Promise<unknown> => {
       const response = await fetch(`${origin}${path}`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify(body) });
-      if (!response.ok) throw new Error(`The release answered ${path} with ${response.status}: ${await response.text()}`);
+      const text = await response.text();
+      const reply = JSON.parse(text) as { readonly code: number; readonly data: unknown };
+      if (!response.ok || reply.code !== 0) throw new Error(`${spec} answered ${path} with ${response.status}: ${text}`);
+      return reply.data;
     };
-    await send(`/api/v1/sessions/${id}/profile`, { title });
-    await send('/api/v1/shutdown', {});
+    await use(post);
+    await post('/api/v1/shutdown', {});
     await server.closed;
   } finally {
     await server.forceKill();
   }
+  const blocked = await server.networkViolations();
+  if (blocked.length > 0) throw new Error(`${spec} tried to reach non-loopback addresses: ${blocked.join(', ')}`);
 }
 
 export async function writeToolSession({ spec, entry, work, model, env }: ReleasedWriterOptions): Promise<{ session: CapturedSession; workspace: string }> {
   const workspace = work.workspace;
   await prepareReleasedWriter(work, model, workspace);
-  await writeKimiConfig(work.dataDir, fakeModelConfig(model, { type: 'openai', capabilities: ['tool_use', 'image_in'] }));
+  const config = fakeModelConfig(model, { type: 'openai', capabilities: ['tool_use', 'image_in'] });
+  await writeKimiConfig(work.dataDir, config);
   await writeFile(join(workspace, 'square.png'), solidPng(1200, 900, [30, 30, 200, 255]));
   model.script(call('TodoList', {}, { rawArguments: '' }), call('ReadMediaFile', { path: 'square.png' }), say(RELEASED_ANSWER));
-  await runPrint(spec, entry, work, workspace, ['-p', RELEASED_PROMPT], 0, env);
+  let written: CapturedSession | undefined;
+  const stateOf = async (session: CapturedSession): Promise<{ title?: string; lastPrompt?: string; lastTurnReason?: string }> =>
+    JSON.parse(await readFile(join(work.dataDir, 'sessions', session.workspaceKey, session.id, 'state.json'), 'utf8')) as { title?: string; lastPrompt?: string; lastTurnReason?: string };
+  await withWebServer(spec, entry, work, env, async (post) => {
+    const { id } = await post('/api/v1/sessions', { metadata: { cwd: workspace } }) as { readonly id: string };
+    await post(`/api/v1/sessions/${id}/prompts`, { content: [{ type: 'text', text: RELEASED_PROMPT }], model: config.defaultModel });
+    const session = { workspaceKey: await onlyEntry(join(work.dataDir, 'sessions'), (name) => name.startsWith('wd_')), id };
+    await until(`${spec} completes the turn`, async () => (await stateOf(session)).lastTurnReason !== undefined);
+    await post(`/api/v1/sessions/${id}/profile`, { title: RELEASED_PROMPT });
+    written = session;
+  });
+  if (written === undefined) throw new Error(`${spec} wrote no session`);
   model.verify();
-  const workspaceKey = await onlyEntry(join(work.dataDir, 'sessions'), (name) => name.startsWith('wd_'));
-  const id = await onlyEntry(join(work.dataDir, 'sessions', workspaceKey), (name) => name.startsWith('session_'));
-  await renameThroughWeb(entry, work, id, RELEASED_PROMPT, env);
-  const state = JSON.parse(await readFile(join(work.dataDir, 'sessions', workspaceKey, id, 'state.json'), 'utf8')) as { title?: string };
-  if (state.title !== RELEASED_PROMPT) throw new Error(`${spec} did not persist the session title`);
-  return { session: { workspaceKey, id }, workspace };
+  const state = await stateOf(written);
+  if (state.lastTurnReason !== 'completed') throw new Error(`${spec} ended the turn with ${String(state.lastTurnReason)}`);
+  if (state.title !== RELEASED_PROMPT || state.lastPrompt !== RELEASED_PROMPT) throw new Error(`${spec} did not persist the session title and last prompt`);
+  return { session: written, workspace };
 }
 
 export async function writeRichSession({ spec, entry, work, model, env }: ReleasedWriterOptions): Promise<{ session: CapturedSession; workspace: string }> {

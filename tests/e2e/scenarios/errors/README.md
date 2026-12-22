@@ -19,11 +19,11 @@
 | `gateway-error-page-shows-its-status` | 中间的网关返回 HTML 错误页时，界面写明状态，不贴网页源码；下一条消息正常。Kimi、Anthropic 和 Google 各一遍 | 守 #6760 | 契约：看得到 `403 Forbidden`，不重试。选 403 是因为 5xx 会重试，跑得久 |
 | `rate-limit-waits-as-long-as-the-service-asks` | 服务限流并说明等多久，产品等够时间再问一次，然后回答。Kimi、Anthropic 和 Google 各一遍，Google 的等待时间写在错误正文里 | 守 #1796 | 契约：两次请求至少隔开服务要求的时间。造景：等两秒，比默认的首次退避长 |
 | `used-up-quota-fails-at-once` | 余额用完时立即失败并写明原因，不重试；充值后下一条消息正常 | 守 #1860 | 契约：只发一次请求 |
-| `reply-broken-off-midway-is-asked-again` | 回复写到一半，服务报过载、连接断开或流直接结束，产品各重问一次；半截内容不留在界面和历史里，重启后也没有。三种协议各一遍 | 延伸 #5460、#3734 | 契约：重试带着同一个问题，历史只留完整答复 |
+| `reply-broken-off-midway-is-asked-again` | 回复写到一半，服务报过载、连接断开或流直接结束，产品各重问一次；半截内容不留在界面和历史里，重启后也没有。三种协议各一遍 | 延伸 #5460、#3734 | 契约：重试带着同一个问题，历史只留完整答复。ACP 单独一条：协议收不回已经发出的文字，编辑器要到重新打开会话才只剩完整答复 |
 | `reply-broken-off-in-a-tool-call-runs-the-tool-once` | 要求执行命令的回复中途断开，重试后命令只执行一次；参数没写完的命令不执行。三种协议各一遍 | 延伸 #5460 | 契约：看磁盘上的文件，追加的内容只有一行。Google 的参数总是整段到达，没有写到一半的情况 |
-| `blocked-content-says-so-and-lets-the-conversation-go-on` | 内容被服务拦下时回合失败、写明原因、不重试，下一条消息正常 | 守 #3101、#456 | 契约：只发一次请求。Gemini 直接拦下提问的那种（`promptFeedback`）产品现在会反复重试，没有收进来 |
+| `blocked-content-says-so-and-lets-the-conversation-go-on` | 内容被服务拦下时回合失败、写明原因、不重试，下一条消息正常 | 守 #3101、#456 | 契约：只发一次请求。ACP 把 Claude 和 Gemini 的拦截报成停止原因 `refusal`，不是错误，所以单独一条。Gemini 直接拦下提问的那种（`promptFeedback`）产品现在会反复重试，没有收进来 |
 | `conversation-too-long-for-the-model-is-compacted` | 服务说对话太长时，产品压缩一次再回答原来的问题。三种协议各用一句真实报错 | 守 #207、#213 | 契约：压缩一次，原问题保留一次 |
-| `gateway-failures-are-asked-again` | 网关超时、在成功的响应里返回错误、流到一半报错，产品各重问一次，最后只留完整答复 | 延伸 #6760 的网关错误 | 契约：历史里没有半截内容 |
+| `gateway-failures-are-asked-again` | 网关超时、在成功的响应里返回错误、流到一半报错，产品各重问一次，最后只留完整答复 | 延伸 #6760 的网关错误 | 契约：历史里没有半截内容。ACP 单独一条，不查界面上的半截文字 |
 | `fatal-error-fails-the-turn-visibly` | 400 让回合失败、界面上看得到原因；下一条消息带着上一句一起发出 | #5373 | 契约：下一次请求的用户消息是失败的那句加新的一句 |
 | `cut-reply-fails-after-retrying` | 回复每次都被截断就判失败；下一条消息里原问题只出现一次 | #5623 | 契约：原问题只出现一次。造景：`max_attempts_per_step: 2` 只为缩短场景 |
 | `retry-leaves-only-the-final-reply` | 回复流到一半被截断、重试成功后，界面上只留重试后的回复 | 修 bug #5460（TUI 留下了半截回复） | 契约：截断的那段消失。ACP 排除是现状（Product gap）：编辑器把两段收成一条消息，负责人定了 ACP 怎么区分之后，去掉 `except` |
