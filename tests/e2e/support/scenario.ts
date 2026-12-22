@@ -13,6 +13,7 @@ import {
   installCorpus,
   installKimiCliSession,
   installNewerReleaseSession,
+  installedCorpusText,
   type KimiCliSession,
   latestRichCorpus,
   recipeOf,
@@ -23,6 +24,7 @@ import {
   RICH_CONTINUE_ANSWER,
   RICH_CONTINUE_PROMPT,
   RICH_FINAL_ANSWER,
+  TOOL_INTERACTIVE_LAST_ANSWER,
   mergeKimiConfig,
   productRecords,
   snapshotDirectory,
@@ -2206,6 +2208,18 @@ async function installReleasedSession(home: TestHome, version: true | string): P
   await installCorpus(corpus, home);
   const id = corpus.manifest.sessionId;
   const recipe = recipeOf(corpus);
+  if (recipe === 'interactive-tools') {
+    const stateFile = Object.keys(corpus.manifest.files).find((name) => name.startsWith('sessions/') && name.split('/').length === 4 && name.endsWith('/state.json'));
+    if (stateFile === undefined) throw new Error(`Corpus ${corpus.version} has no session state.json`);
+    const state = JSON.parse(await installedCorpusText(corpus, stateFile, home)) as { title?: string };
+    return {
+      id,
+      title: state.title || id,
+      lastAnswer: TOOL_INTERACTIVE_LAST_ANSWER,
+      continuePrompt: RICH_CONTINUE_PROMPT,
+      continueAnswer: RICH_CONTINUE_ANSWER,
+    };
+  }
   return {
     id,
     title: recipe === 'rich' ? id : RELEASED_PROMPT,
