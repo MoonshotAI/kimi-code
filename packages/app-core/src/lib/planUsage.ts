@@ -107,8 +107,8 @@ export function extractQuotaResetPercent(cardName: string): string | null {
 }
 
 export function formatQuotaResetCardRowTitle(cardName: string, t: UsageTranslator): string {
-  const pct = extractQuotaResetPercent(cardName);
-  return pct === null ? cardName : t('settings.quotaReset.rowTitle', { pct });
+  const trimmed = cardName.trim();
+  return trimmed.length > 0 ? trimmed : t('settings.quotaReset.defaultCardName');
 }
 
 export function formatQuotaResetTimestamp(iso: string): string {

@@ -198,9 +198,9 @@ describe('Quota reset cards in Settings › Account', () => {
     });
     expect(document.body.textContent).toContain('额度重置卡');
     expect(document.body.textContent).toContain('可用 2 张');
-    expect(document.body.textContent).toContain('恢复 25% 月额度');
+    expect(document.body.textContent).toContain('额度重置卡 · 25%');
     expect(document.body.textContent).toContain('2026/12/20 23:59 到期');
-    expect(document.body.textContent).toContain('恢复 50% 月额度');
+    expect(document.body.textContent).toContain('额度重置卡 · 50%');
 
     document.querySelector<HTMLButtonElement>('.qr-history-link')!.click();
     await flush();

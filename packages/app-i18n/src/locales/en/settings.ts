@@ -231,7 +231,7 @@ export default {
     loadMore: 'Load more',
     loadFailed: 'Failed to load',
     retry: 'Retry',
-    rowTitle: 'Restore {pct} monthly quota',
+    defaultCardName: 'Quota Reset Card',
     expireAt: 'Expires {time}',
     usedAt: 'Used on {time}',
     expiredAt: 'Expired on {time}',

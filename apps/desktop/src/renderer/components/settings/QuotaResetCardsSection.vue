@@ -37,13 +37,17 @@ const submittingUse = computed(() => props.controller.submittingUse.value);
 const confirmTitle = computed(() =>
   confirmCard.value === null
     ? ''
-    : t('settings.quotaReset.confirmTitle', { name: confirmCard.value.cardName }),
+    : t('settings.quotaReset.confirmTitle', {
+        name: formatQuotaResetCardRowTitle(confirmCard.value.cardName, t),
+      }),
 );
 
 const noQuotaTitle = computed(() =>
   noQuotaCard.value === null
     ? ''
-    : t('settings.quotaReset.confirmTitle', { name: noQuotaCard.value.cardName }),
+    : t('settings.quotaReset.confirmTitle', {
+        name: formatQuotaResetCardRowTitle(noQuotaCard.value.cardName, t),
+      }),
 );
 
 const confirmMonthlyRule = computed(() => {

@@ -231,7 +231,7 @@ export default {
     loadMore: '加载更多',
     loadFailed: '加载失败',
     retry: '重试',
-    rowTitle: '恢复 {pct} 月额度',
+    defaultCardName: '额度重置卡',
     expireAt: '{time} 到期',
     usedAt: '已于 {time} 使用',
     expiredAt: '已于 {time} 到期',

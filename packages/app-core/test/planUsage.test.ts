@@ -25,7 +25,7 @@ const zhStrings: Record<string, string> = {
   'settings.planUsage.monthlyLimit': '每月上限',
   'settings.planUsage.resetsIn': '{duration}后重置',
   'settings.planUsage.resetDone': '已重置',
-  'settings.quotaReset.rowTitle': '恢复 {pct} 月额度',
+  'settings.quotaReset.defaultCardName': '额度重置卡',
 };
 
 const enStrings: Record<string, string> = {
@@ -221,12 +221,13 @@ describe('moneyParts', () => {
 });
 
 describe('quota reset card helpers', () => {
-  it('extracts card percentage and formats localized row titles', () => {
+  it('extracts card percentage and returns verbatim card_name with a fallback', () => {
     expect(extractQuotaResetPercent('额度重置卡 · 25%')).toBe('25%');
     expect(extractQuotaResetPercent('Quota Reset Card · 12.5%')).toBe('12.5%');
     expect(extractQuotaResetPercent('额度重置卡')).toBeNull();
-    expect(formatQuotaResetCardRowTitle('额度重置卡 · 25%', t)).toBe('恢复 25% 月额度');
-    expect(formatQuotaResetCardRowTitle('额度重置卡', t)).toBe('额度重置卡');
+    expect(formatQuotaResetCardRowTitle('额度重置卡 · 25%', t)).toBe('额度重置卡 · 25%');
+    expect(formatQuotaResetCardRowTitle('Credit Reset Card · 11%', t)).toBe('Credit Reset Card · 11%');
+    expect(formatQuotaResetCardRowTitle('   ', t)).toBe('额度重置卡');
   });
 
   it('formats valid timestamps as YYYY/MM/DD HH:mm and ignores invalid strings', () => {
