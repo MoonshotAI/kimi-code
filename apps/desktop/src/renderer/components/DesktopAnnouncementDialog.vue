@@ -79,6 +79,7 @@ const panelStyle = computed(() => ({ width: props.announcement.size === 'large' 
 }
 :global(.ui-dialog.desktop-announcement) {
   --desktop-announcement-pad: var(--space-4);
+  border: none;
   border-radius: 20px;
 }
 :global(.ui-dialog.desktop-announcement--large) {
