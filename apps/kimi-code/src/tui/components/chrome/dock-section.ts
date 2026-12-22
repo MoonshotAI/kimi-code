@@ -115,6 +115,7 @@ export abstract class DockSection extends VStack {
   private lastDomScrollTop = 0;
   private lastDomMaxScroll = -1;
   private lastDomCanScroll = false;
+  private lastDomSize = '';
 
   constructor(layout?: DockLayout) {
     super();
@@ -139,6 +140,7 @@ export abstract class DockSection extends VStack {
     this.lastDomScrollTop = 0;
     this.lastDomMaxScroll = -1;
     this.lastDomCanScroll = false;
+    this.lastDomSize = '';
     Reflect.deleteProperty(this, DOM_ELEMENT);
     Reflect.deleteProperty(this, 'handleMouse');
     this.clear();
@@ -278,6 +280,23 @@ export abstract class DockSection extends VStack {
     return this.bodyScroll.scrollBy(lines) !== lines;
   }
 
+  protected scrollByKey(lines: number): void {
+    const root = this.domRoot;
+    if (this.isBodyCut(lines < 0 ? 'above' : 'below')) this.pendingEnsureRange = undefined;
+    else if (this.scrollBody(lines)) return;
+    if (!(root instanceof DomScrollView) || !root.isConnected) return;
+    const max = Math.max(0, root.scrollHeight - root.clientHeight);
+    root.scrollTop = Math.max(0, Math.min(max, root.scrollTop + lines));
+  }
+
+  private isBodyCut(side: 'above' | 'below'): boolean {
+    const { domRoot: root, domScroll: body } = this;
+    if (root?.isConnected !== true || body?.isConnected !== true) return false;
+    const shown = root.getBoundingClientRect();
+    const { y, height } = body.getBoundingClientRect();
+    return side === 'above' ? y < shown.y : y + height > shown.y + shown.height;
+  }
+
   protected ensureBodyVisible(startRow: number, endRow: number): void {
     const dom = this.domScroll;
     if (dom?.isConnected === true) {
@@ -364,6 +383,7 @@ export abstract class DockSection extends VStack {
     if (dom?.isConnected === true) {
       let changed = this.syncDomMinHeight(dom);
       if (this.syncDomScrollbarColumn(dom)) changed = true;
+      if (!changed) this.consumeDomResize();
       const maxScroll = Math.max(0, dom.scrollHeight - dom.clientHeight);
       const maxChanged = maxScroll !== this.lastDomMaxScroll;
       this.lastDomMaxScroll = maxScroll;
@@ -413,6 +433,17 @@ export abstract class DockSection extends VStack {
     body.style.paddingRight = panelScrolls ? 0 : CHROME_GUTTER;
     return true;
   }
+
+  private consumeDomResize(): void {
+    const root = this.domRoot;
+    if (!(root instanceof DomScrollView)) return;
+    const size = `${String(root.clientWidth)}x${String(root.clientHeight)}`;
+    if (size === this.lastDomSize) return;
+    this.lastDomSize = size;
+    if (root.scrollHeight > root.clientHeight) this.onPanelCut();
+  }
+
+  protected onPanelCut(): void {}
 
   protected onBodyScrolled(): void {}
 
