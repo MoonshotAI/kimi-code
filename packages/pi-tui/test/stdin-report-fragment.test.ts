@@ -4,10 +4,12 @@ import { Editor } from "../src/components/editor.ts";
 import { isKeyRelease, matchesKey } from "../src/keys.ts";
 import { ProcessTerminal } from "../src/terminal.ts";
 import { isKeyPressOrPaste, StdinBuffer } from "../src/stdin-buffer.ts";
-import { getCellDimensions } from "../src/terminal-image.ts";
+import { getCellDimensions, setCellDimensions } from "../src/terminal-image.ts";
 import type { TUI } from "../src/tui.ts";
 import { TuiMainScreen } from "../src/tui-main-screen.ts";
 import { defaultEditorTheme } from "./test-themes.ts";
+
+type TestContext = Parameters<NonNullable<Parameters<typeof it>[1]>>[0];
 
 function collectSequences(buffer: StdinBuffer): string[] {
 	const sequences: string[] = [];
@@ -15,209 +17,116 @@ function collectSequences(buffer: StdinBuffer): string[] {
 	return sequences;
 }
 
-describe("StdinBuffer terminal report fragments", () => {
-	for (const report of ["\x1b[6;16;8t", "\x1b[8;24;80t"]) {
-		it(`emits ${JSON.stringify(report)} as one sequence at every split past ESC[ across timeouts`, (t) => {
-			t.mock.timers.enable({ apis: ["setTimeout"] });
-			const minSplit = 3;
-			for (let split = minSplit; split < report.length; split++) {
-				const buffer = new StdinBuffer();
-				const sequences = collectSequences(buffer);
-				try {
-					buffer.process(report.slice(0, split));
-					t.mock.timers.tick(500);
-					buffer.process(report.slice(split));
-					assert.deepStrictEqual(sequences, [report], `split at ${split}`);
-				} finally {
-					buffer.destroy();
-				}
-			}
-		});
+function typedText(sequences: string[]): string {
+	return sequences.filter((sequence) => sequence.length === 1 && sequence.charCodeAt(0) >= 0x20).join("");
+}
+
+const timerContexts = new WeakSet<TestContext>();
+
+function feedWithDelays(t: TestContext, chunks: string[], delayMs = 500): string[] {
+	if (!timerContexts.has(t)) {
+		t.mock.timers.enable({ apis: ["setTimeout"] });
+		timerContexts.add(t);
 	}
-
-	it("reassembles multi-chunk cell size replies separated by expired timeouts", (t) => {
-		t.mock.timers.enable({ apis: ["setTimeout"] });
-		const buffer = new StdinBuffer();
-		const sequences = collectSequences(buffer);
-		try {
-			for (const part of ["\x1b[6;", "16;", "8", "t"]) {
-				buffer.process(part);
-				t.mock.timers.tick(500);
-			}
-			assert.deepStrictEqual(sequences, ["\x1b[6;16;8t"]);
-		} finally {
-			buffer.destroy();
+	const buffer = new StdinBuffer();
+	const sequences = collectSequences(buffer);
+	try {
+		for (const chunk of chunks) {
+			buffer.process(chunk);
+			t.mock.timers.tick(delayMs);
 		}
-	});
+		return sequences;
+	} finally {
+		buffer.destroy();
+	}
+}
 
-	it("emits Kitty release sequences as one release event across delayed splits", (t) => {
-		t.mock.timers.enable({ apis: ["setTimeout"] });
-		const report = "\x1b[116;1:3u";
-		const minSplit = 3;
-		for (let split = minSplit; split < report.length; split++) {
-			const buffer = new StdinBuffer();
-			const sequences = collectSequences(buffer);
-			try {
-				buffer.process(report.slice(0, split));
-				t.mock.timers.tick(500);
-				buffer.process(report.slice(split));
+const reports = [
+	{ name: "cell size reply", report: "\x1b[6;16;8t", header: "\x1b[6;16;" },
+	{ name: "Kitty key release", report: "\x1b[116;1:3u", header: "\x1b[116;1:" },
+	{ name: "SGR wheel press", report: "\x1b[<65;48;39M", header: "\x1b[<65;" },
+	{ name: "SGR wheel release", report: "\x1b[<65;48;39m", header: "\x1b[<65;" },
+];
+
+describe("StdinBuffer delayed CSI report tails", () => {
+	for (const { name, report, header } of reports) {
+		it(`emits a ${name} as one sequence when it splits after its header past the timeout`, (t) => {
+			for (let split = header.length; split < report.length; split++) {
+				const sequences = feedWithDelays(t, [report.slice(0, split), report.slice(split)]);
 				assert.deepStrictEqual(sequences, [report], `split at ${split}`);
-				assert.equal(isKeyRelease(sequences[0]!), true);
-			} finally {
-				buffer.destroy();
-			}
-		}
-	});
-
-	for (const report of ["\x1b[<65;48;39M", "\x1b[<65;48;39m"]) {
-		it(`emits SGR wheel report ${JSON.stringify(report)} as one sequence at every split after the CSI introducer across timeouts`, (t) => {
-			t.mock.timers.enable({ apis: ["setTimeout"] });
-			const minSplit = 3;
-			for (let split = minSplit; split < report.length; split++) {
-				const buffer = new StdinBuffer();
-				const sequences = collectSequences(buffer);
-				try {
-					buffer.process(report.slice(0, split));
-					t.mock.timers.tick(500);
-					buffer.process(report.slice(split));
-					assert.deepStrictEqual(sequences, [report], `split at ${split}`);
-				} finally {
-					buffer.destroy();
-				}
 			}
 		});
 	}
 
-	for (const truncated of ["\x1b[6;16;8", "\x1b[<65;48;"]) {
-		describe(`real keys after a truncated report ${JSON.stringify(truncated)}`, () => {
-			it("keeps Backspace working without inserting stale bytes", (t) => {
-				t.mock.timers.enable({ apis: ["setTimeout"] });
-				const buffer = new StdinBuffer();
-				const sequences = collectSequences(buffer);
-				try {
-					buffer.process(truncated);
-					t.mock.timers.tick(500);
-					buffer.process("\x7f");
-					buffer.process("a");
-					assert.deepStrictEqual(sequences, ["\x7f", "a"]);
-				} finally {
-					buffer.destroy();
-				}
-			});
-
-			it("keeps Enter and Ctrl+C working", (t) => {
-				t.mock.timers.enable({ apis: ["setTimeout"] });
-				const buffer = new StdinBuffer();
-				const sequences = collectSequences(buffer);
-				try {
-					buffer.process(truncated);
-					t.mock.timers.tick(500);
-					buffer.process("\r\x03");
-					assert.deepStrictEqual(sequences, ["\r", "\x03"]);
-				} finally {
-					buffer.destroy();
-				}
-			});
-
-			it("recovers a lone Escape key press after escapeTimeout", (t) => {
-				t.mock.timers.enable({ apis: ["setTimeout"] });
-				const buffer = new StdinBuffer();
-				const sequences = collectSequences(buffer);
-				try {
-					buffer.process(truncated);
-					t.mock.timers.tick(500);
-					buffer.process("\x1b");
-					t.mock.timers.tick(20);
-					buffer.process("x");
-					assert.deepStrictEqual(sequences, ["\x1b", "x"]);
-					assert.equal(matchesKey(sequences[0]!, "escape"), true);
-				} finally {
-					buffer.destroy();
-				}
-			});
-
-			it("passes Page Up and modified arrow sequences through as whole keys", (t) => {
-				t.mock.timers.enable({ apis: ["setTimeout"] });
-				for (const key of ["\x1b[5~", "\x1b[A", "\x1b[1;5A"]) {
-					const buffer = new StdinBuffer();
-					const sequences = collectSequences(buffer);
-					try {
-						buffer.process(truncated);
-						t.mock.timers.tick(500);
-						buffer.process(key);
-						assert.deepStrictEqual(sequences, [key], key);
-					} finally {
-						buffer.destroy();
-					}
-				}
-			});
-
-			it("drops the stale report on CAN and SUB without swallowing later input", (t) => {
-				t.mock.timers.enable({ apis: ["setTimeout"] });
-				for (const cancel of ["\x18", "\x1a"]) {
-					const buffer = new StdinBuffer();
-					const sequences = collectSequences(buffer);
-					try {
-						buffer.process(truncated);
-						t.mock.timers.tick(500);
-						buffer.process(`${cancel}ok`);
-						assert.deepStrictEqual(sequences, ["o", "k"]);
-					} finally {
-						buffer.destroy();
-					}
-				}
-			});
-		});
-	}
-
-	it("merges a matching trailing t into the CSI report instead of a separate key event (documented tradeoff)", (t) => {
-		t.mock.timers.enable({ apis: ["setTimeout"] });
-		const buffer = new StdinBuffer();
-		const sequences = collectSequences(buffer);
-		try {
-			buffer.process("\x1b[6;16;8");
-			t.mock.timers.tick(500);
-			buffer.process("t");
-			assert.deepStrictEqual(sequences, ["\x1b[6;16;8t"]);
-			assert.equal(isKeyPressOrPaste(sequences[0]!), false);
-		} finally {
-			buffer.destroy();
-		}
+	it("reassembles a cell size reply that arrives in several delayed chunks", (t) => {
+		assert.deepStrictEqual(feedWithDelays(t, ["\x1b[6;16;", "8", "t"]), ["\x1b[6;16;8t"]);
 	});
 
-	it("does not treat ordinary letters after an incomplete SGR prefix as part of the mouse report", (t) => {
-		t.mock.timers.enable({ apis: ["setTimeout"] });
-		const buffer = new StdinBuffer();
-		const sequences = collectSequences(buffer);
-		try {
-			buffer.process("\x1b[<65;48;");
-			t.mock.timers.tick(500);
-			buffer.process("a");
-			assert.deepStrictEqual(sequences, ["a"]);
-		} finally {
-			buffer.destroy();
-		}
+	it("keeps a delayed Kitty release a release event and not keyboard activity", (t) => {
+		const sequences = feedWithDelays(t, ["\x1b[116;1:3", "u"]);
+		assert.deepStrictEqual(sequences, ["\x1b[116;1:3u"]);
+		assert.equal(isKeyRelease(sequences[0]!), true);
+		assert.equal(isKeyPressOrPaste(sequences[0]!), false);
 	});
 
-	it("completes modified navigation keys with parameter prefixes on their own final byte", (t) => {
-		t.mock.timers.enable({ apis: ["setTimeout"] });
-		const buffer = new StdinBuffer();
-		const sequences = collectSequences(buffer);
-		try {
-			buffer.process("\x1b[6;2");
-			t.mock.timers.tick(500);
-			buffer.process("~");
-			assert.deepStrictEqual(sequences, ["\x1b[6;2~"]);
-			buffer.process("\x1b[6~");
-			assert.deepStrictEqual(sequences, ["\x1b[6;2~", "\x1b[6~"]);
-		} finally {
-			buffer.destroy();
-		}
+	it("completes a Kitty navigation key release on its own final byte", (t) => {
+		assert.deepStrictEqual(feedWithDelays(t, ["\x1b[6;1:3", "~"]), ["\x1b[6;1:3~"]);
+	});
+
+	it("merges a trailing t typed after a truncated cell size reply into the reply (documented tradeoff)", (t) => {
+		const sequences = feedWithDelays(t, ["\x1b[6;16;8", "t"]);
+		assert.deepStrictEqual(sequences, ["\x1b[6;16;8t"]);
+		assert.equal(isKeyPressOrPaste(sequences[0]!), false);
 	});
 });
 
-class PipeProcessTerminal extends ProcessTerminal {
+describe("StdinBuffer input after a truncated CSI report", () => {
+	const truncatedReports = ["\x1b[6;16;8", "\x1b[116;1:", "\x1b[<65;48;"];
 
+	for (const truncated of truncatedReports) {
+		describe(JSON.stringify(truncated), () => {
+			it("delivers text typed afterwards without swallowing it", (t) => {
+				assert.equal(typedText(feedWithDelays(t, [truncated, "hello"])), "hello");
+			});
+
+			it("delivers Backspace, Enter, and Ctrl+C", (t) => {
+				assert.deepStrictEqual(feedWithDelays(t, [truncated, "\x7f\r\x03"]), ["\x7f", "\r", "\x03"]);
+			});
+
+			it("delivers a lone Escape after the escape timeout", (t) => {
+				const sequences = feedWithDelays(t, [truncated, "\x1b", "x"], 20);
+				assert.deepStrictEqual(sequences, ["\x1b", "x"]);
+				assert.equal(matchesKey(sequences[0]!, "escape"), true);
+			});
+
+			it("delivers Page Up and arrow keys as whole keys", (t) => {
+				for (const key of ["\x1b[5~", "\x1b[A", "\x1b[1;5A"]) {
+					assert.deepStrictEqual(feedWithDelays(t, [truncated, key]), [key], key);
+				}
+			});
+
+			it("drops the report on CAN or SUB and keeps later input", (t) => {
+				for (const cancel of ["\x18", "\x1a"]) {
+					assert.deepStrictEqual(feedWithDelays(t, [truncated, `${cancel}ok`]), ["o", "k"], JSON.stringify(cancel));
+				}
+			});
+		});
+	}
+});
+
+describe("StdinBuffer legacy Alt+[ followed by fast typing", () => {
+	for (const { chunk, later, typed } of [
+		{ chunk: "\x1b[6", later: "hello", typed: "hello" },
+		{ chunk: "\x1b[1", later: "23 apples", typed: "23 apples" },
+		{ chunk: "\x1b[<65", later: "hello", typed: "hello" },
+	]) {
+		it(`keeps ${JSON.stringify(later)} typed after ${JSON.stringify(chunk)} on the sequence timeout`, (t) => {
+			assert.equal(typedText(feedWithDelays(t, [chunk, later])), typed);
+		});
+	}
+});
+
+class PipeProcessTerminal extends ProcessTerminal {
 	override get columns(): number {
 		return 80;
 	}
@@ -240,33 +149,15 @@ class PipeProcessTerminal extends ProcessTerminal {
 	}
 }
 
-describe("ProcessTerminal report fragment reassembly", () => {
-	it("forwards a timed-out bare CSI introducer once without duplicating or swallowing later input", (t) => {
+describe("TUI draft, cell size, and focus recovery with delayed CSI report tails", () => {
+	function setupHarness(t: TestContext) {
 		t.mock.timers.enable({ apis: ["setTimeout"] });
-		const terminal = new PipeProcessTerminal();
-		const inputs: string[] = [];
-		try {
-			terminal.start((data) => inputs.push(data), () => {});
-			terminal.feed("\x1b[");
-			t.mock.timers.tick(50);
-			assert.deepStrictEqual(inputs, ["\x1b["]);
-			t.mock.timers.tick(200);
-			terminal.feed("x");
-			assert.deepStrictEqual(inputs, ["\x1b[", "x"]);
-		} finally {
-			terminal.stop();
-		}
-	});
-});
-
-describe("TUI draft, cell size, and focus recovery with split terminal reports", () => {
-	function setupHarness(t: Parameters<Parameters<typeof it>[1]>[0]) {
-		t.mock.timers.enable({ apis: ["setTimeout"] });
+		const previousCellDimensions = getCellDimensions();
 		const terminal = new PipeProcessTerminal();
 		const tui: TUI = new TuiMainScreen(terminal);
 		const editor = new Editor(tui, defaultEditorTheme);
-		let focusRecoveries = 0;
 		const seenInputs: string[] = [];
+		let focusRecoveries = 0;
 
 		tui.recoverTerminalFocus = () => {
 			focusRecoveries++;
@@ -281,31 +172,27 @@ describe("TUI draft, cell size, and focus recovery with split terminal reports",
 
 		return {
 			terminal,
-			tui,
 			editor,
 			seenInputs,
-			getFocusRecoveries: () => focusRecoveries,
+			focusRecoveries: () => focusRecoveries,
 			cleanup: () => {
 				tui.stop();
+				setCellDimensions(previousCellDimensions);
 				t.mock.timers.reset();
 			},
 		};
 	}
 
-	it("handles complete and delayed split cell size reports without touching draft or focus", (t) => {
+	it("applies a delayed cell size reply without touching the draft or recovering focus", (t) => {
 		const harness = setupHarness(t);
 		try {
-			const initialWidth = getCellDimensions().widthPx;
 			harness.terminal.feed("\x1b[6;22;");
 			t.mock.timers.tick(500);
 			harness.terminal.feed("10t");
-			assert.equal(harness.editor.getText(), "ab");
-			assert.equal(harness.getFocusRecoveries(), 0);
-			assert.notDeepEqual(getCellDimensions(), { widthPx: initialWidth, heightPx: 0 });
 
-			harness.terminal.feed("\x1b[6;16;8t");
 			assert.equal(harness.editor.getText(), "ab");
-			assert.equal(harness.getFocusRecoveries(), 0);
+			assert.equal(harness.focusRecoveries(), 0);
+			assert.deepStrictEqual(getCellDimensions(), { widthPx: 10, heightPx: 22 });
 		} finally {
 			harness.cleanup();
 		}
@@ -320,36 +207,25 @@ describe("TUI draft, cell size, and focus recovery with split terminal reports",
 			harness.terminal.feed("\x1b[<65;48;");
 			t.mock.timers.tick(500);
 			harness.terminal.feed("39M");
+
 			assert.equal(harness.editor.getText(), "ab");
-			assert.equal(harness.getFocusRecoveries(), 0);
+			assert.equal(harness.focusRecoveries(), 0);
 			assert.ok(harness.seenInputs.includes("\x1b[116;1:3u"));
 			assert.ok(harness.seenInputs.includes("\x1b[<65;48;39M"));
-			assert.ok(!harness.seenInputs.includes("u"));
-			assert.ok(!harness.seenInputs.includes("M"));
 		} finally {
 			harness.cleanup();
 		}
 	});
 
-	it("still delivers Backspace, Escape, and Page Up after a delayed truncated report", (t) => {
+	it("types text and applies Backspace after a truncated report that never completes", (t) => {
 		const harness = setupHarness(t);
 		try {
 			harness.terminal.feed("\x1b[6;16;8");
 			t.mock.timers.tick(500);
 			harness.terminal.feed("\x7f");
-			assert.equal(harness.editor.getText(), "a");
+			harness.terminal.feed("hello");
 
-			harness.terminal.feed("\x1b[6;16;");
-			t.mock.timers.tick(500);
-			harness.terminal.feed("\x1b");
-			t.mock.timers.tick(20);
-			assert.ok(harness.seenInputs.includes("\x1b"));
-
-			harness.seenInputs.length = 0;
-			harness.terminal.feed("\x1b[6;1");
-			t.mock.timers.tick(500);
-			harness.terminal.feed("\x1b[5~");
-			assert.ok(harness.seenInputs.includes("\x1b[5~"));
+			assert.equal(harness.editor.getText(), "ahello");
 		} finally {
 			harness.cleanup();
 		}

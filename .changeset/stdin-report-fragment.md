@@ -3,4 +3,4 @@
 "@moonshot-ai/kimi-code": patch
 ---
 
-Keep delayed terminal report fragments (cell-size replies, Kitty key releases, and SGR mouse reports) buffered past the sequence timeout so their trailing bytes are not inserted into the editor or treated as keyboard activity, and forward reassembled non-negotiation input in `ProcessTerminal` as a single sequence.
+Keep cell size replies, SGR mouse reports, and Kitty key events with colon subparameters buffered past the input sequence timeout once their report header has arrived, so a late final byte such as `t`, `u`, or `M` is no longer typed into the editor or treated as keyboard activity.

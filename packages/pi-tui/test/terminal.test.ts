@@ -262,6 +262,39 @@ describe("ProcessTerminal Kitty keyboard protocol negotiation", () => {
 		}
 	});
 
+	it("tracks a Kitty confirmation split after its CSI introducer past the sequence timeout", () => {
+		mock.timers.enable({ apis: ["setTimeout"] });
+		const harness = setupNegotiation();
+		try {
+			harness.send("\x1b[");
+			mock.timers.tick(100);
+			harness.send("?7u");
+
+			assert.equal(harness.getInput(), undefined);
+			assert.equal(harness.terminal.kittyProtocolActive, true);
+		} finally {
+			harness.cleanup();
+			mock.timers.reset();
+		}
+	});
+
+	it("tracks a DA1 fallback split after its CSI introducer past the sequence timeout", () => {
+		mock.timers.enable({ apis: ["setTimeout"] });
+		const harness = setupNegotiation();
+		try {
+			harness.send("\x1b[");
+			mock.timers.tick(100);
+			harness.send("?62;4;52c");
+
+			assert.equal(harness.getInput(), undefined);
+			assert.equal(harness.terminal.kittyProtocolActive, false);
+			assert.equal(harness.writes.filter((write) => write === "\x1b[>4;2m").length, 1);
+		} finally {
+			harness.cleanup();
+			mock.timers.reset();
+		}
+	});
+
 	// #10607
 	describe("program status (OSC 7501)", () => {
 		const working = "\x1b]7501;state=working:app=pi\x1b\\";
@@ -499,18 +532,17 @@ describe("ProcessTerminal Kitty keyboard protocol negotiation", () => {
 		});
 	});
 
-	it("forwards a bare CSI prefix once on the sequence timeout when it is not a Kitty response", () => {
+	it("replays buffered CSI-prefix input when it is not a Kitty response", () => {
 		mock.timers.enable({ apis: ["setTimeout"] });
 		const harness = setupNegotiation();
 		try {
 			harness.send("\x1b[");
-			mock.timers.tick(49);
+			mock.timers.tick(50); // StdinBuffer sequence timeout, not the lone-ESC timeout
+
 			assert.equal(harness.getInput(), undefined);
 
-			mock.timers.tick(1);
-			assert.equal(harness.getInput(), "\x1b[");
+			mock.timers.tick(150);
 
-			mock.timers.tick(200);
 			assert.equal(harness.getInput(), "\x1b[");
 		} finally {
 			harness.cleanup();
