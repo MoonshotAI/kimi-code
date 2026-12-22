@@ -157,6 +157,30 @@ describe('approval reverse-rpc', () => {
     );
   });
 
+  it.each([
+    { name: 'its description', agentId: 'agent-1', resolve: () => 'Audit files', shown: 'Audit files' },
+    { name: 'one clean line of its description', agentId: 'agent-1', resolve: () => ' Audit\n\u001B[31mfiles ', shown: 'Audit files' },
+    { name: 'its id when nothing describes it', agentId: 'agent-1', resolve: () => undefined, shown: 'agent-1' },
+    { name: 'its id when the description is blank', agentId: 'agent-1', resolve: () => ' ', shown: 'agent-1' },
+    { name: 'its id when the lookup fails', agentId: 'agent-1', resolve: () => { throw new Error('gone'); }, shown: 'agent-1' },
+  ])('names the sub agent that asks by $name', async ({ agentId, resolve, shown }) => {
+    const controller = new ApprovalController();
+    const show = vi.spyOn(controller, 'show').mockResolvedValue({ decision: 'approved' });
+    const handler = createApprovalRequestHandler(controller, undefined, undefined, undefined, undefined, resolve);
+
+    await expect(handler(approvalEvent({ agentId }))).resolves.toEqual({ decision: 'approved' });
+    expect(show).toHaveBeenCalledWith(expect.objectContaining({ subagent: shown }));
+  });
+
+  it.each([{ agentId: 'main' }, {}])('does not mark an approval of the main agent %o', async (from) => {
+    const controller = new ApprovalController();
+    const show = vi.spyOn(controller, 'show').mockResolvedValue({ decision: 'approved' });
+    const handler = createApprovalRequestHandler(controller, undefined, undefined, undefined, undefined, () => 'Audit files');
+
+    await expect(handler(approvalEvent(from))).resolves.toEqual({ decision: 'approved' });
+    expect(show).toHaveBeenCalledWith(expect.not.objectContaining({ subagent: expect.anything() }));
+  });
+
   it('tracks the requesting agent until approval settles or fails', async () => {
     const controller = new ApprovalController();
     const show = vi.spyOn(controller, 'show').mockResolvedValue({ decision: 'approved' });

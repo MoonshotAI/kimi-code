@@ -43,7 +43,8 @@ export function quote(text: string): string {
 function approvalCheck(expectation: ApprovalExpectation): string {
   const { added, removed } = wantedChanges(expectation);
   const changes = [...added.map((line) => `新增${quote(line)}`), ...removed.map((line) => `删除${quote(line)}`)];
-  return `检查审批：${expectation.name}${quote(expectation.target)}${changes.length === 0 ? '' : `，改动里${changes.join('、')}`}`;
+  const from = expectation.from === undefined ? '' : `，来自子 agent ${quote(expectation.from)}`;
+  return `检查审批：${expectation.name}${quote(expectation.target)}${from}${changes.length === 0 ? '' : `，改动里${changes.join('、')}`}`;
 }
 
 function toolCheck(expectation: ToolExpectation): string {
