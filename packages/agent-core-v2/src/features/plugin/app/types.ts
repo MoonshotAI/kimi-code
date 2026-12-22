@@ -225,7 +225,7 @@ export interface ReloadSummary {
 export type PluginReloadEvent = ReloadSummary & IWaitUntil;
 
 export interface PluginMutation {
-  readonly kind: 'install' | 'enable' | 'disable' | 'remove' | 'mcp-server';
+  readonly kind: 'install' | 'update' | 'enable' | 'disable' | 'remove' | 'mcp-server';
   readonly id: string;
 }
 
