@@ -27,7 +27,6 @@ const OVERSCROLL = 16;
 const LATE_MS = 1000;
 const STILL_MS = 150;
 const SETTLED_MS = 5000;
-const HIDDEN_MS = 300;
 const ACTION_MS = 1000;
 const STEPS = 3;
 const DIMMER = 0.2;
@@ -312,11 +311,19 @@ export function pictureProblems(events: readonly PictureEvent[]): readonly Pictu
 
     if (sample.restless && !restless) report('restless', 'the page kept changing its layout again after every frame, for dozens of frames in a row');
     restless = sample.restless;
-    if (live?.hidden !== undefined && sample.at - live.hidden.at >= HIDDEN_MS) {
+    if (live?.hidden !== undefined && !idle(sample) && sample.at - live.hidden.at >= NOTICED_MS) {
       report('lost', `${listed(live.hidden.texts)} left the running reply for ${sample.at - live.hidden.at} ms, and nobody had acted there`);
       live = undefined;
     }
     if (sample.covered) state.empty = undefined;
+    if (!sample.settled && !sample.covered) {
+      const listing = areas.get('sidebar');
+      for (const entry of sample.areas.find(({ name }) => name === 'sidebar')?.texts ?? []) {
+        if (entry.slot === '' || entry.text === UNTITLED) continue;
+        titles.sessions.set(entry.slot, entry);
+        if (listing?.texts.has(keyOf(entry)) === false) listing.texts.set(keyOf(entry), { height: 0, gone: undefined });
+      }
+    }
     if (!sample.settled || sample.covered) continue;
 
     const shown = sample.rows.some((row) => row.content);
