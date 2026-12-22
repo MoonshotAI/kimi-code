@@ -1323,6 +1323,17 @@ a.mention-folder {
   overflow-wrap: anywhere;
 }
 
+.ui-field-surface {
+  border: var(--p-hairline) solid var(--color-line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-overlay);
+  box-shadow: var(--shadow-xs);
+  color: var(--color-text);
+  font-family: var(--font-ui);
+  font-size: var(--text-sm);
+  line-height: var(--leading-normal);
+}
+
 .mention-tip {
   /* Width cap with the narrow-viewport clamp folded in — position() only
      reads the resulting box. */

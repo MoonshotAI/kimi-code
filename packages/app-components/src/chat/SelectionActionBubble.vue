@@ -369,7 +369,7 @@ const enterHintKeys = computed<string[] | null>(() => {
         <textarea
           ref="inputRef"
           v-model="commentText"
-          class="sab-input"
+          class="sab-input ui-field-surface"
           rows="1"
           :placeholder="t('selection.commentPlaceholder')"
           @input="onCommentInput"
@@ -449,14 +449,6 @@ const enterHintKeys = computed<string[] | null>(() => {
 }
 .sab-input {
   min-width: 0;
-  border: var(--p-hairline) solid var(--color-line-strong);
-  border-radius: var(--radius-sm);
-  background: var(--color-surface-overlay);
-  box-shadow: var(--shadow-xs);
-  color: var(--color-text);
-  font-family: var(--font-ui);
-  font-size: var(--text-sm);
-  line-height: var(--leading-normal);
   padding: var(--space-1-5) var(--space-2);
   resize: none;
   overflow-y: hidden;
