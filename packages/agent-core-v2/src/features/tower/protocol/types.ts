@@ -81,6 +81,7 @@ export interface TowerState {
   roster: TowerRoster;
   missions: TowerMission[];
   handover?: TowerHandoverState;
+  lastHandover?: TowerHandoverState;
   handoverNeedsUserRestart?: boolean;
 }
 
@@ -92,6 +93,7 @@ export interface TowerHandoverState {
   readonly verifyCommands?: readonly string[];
   readonly baseTipAtStart?: string;
   readonly inheritedMissionIds?: readonly string[];
+  readonly preexistingMissionIds?: readonly string[];
   readonly startedAt: string;
   readonly deadlineAt: string;
   readonly permissionModeBefore: PermissionMode;

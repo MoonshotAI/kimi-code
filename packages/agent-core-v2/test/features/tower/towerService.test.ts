@@ -5623,7 +5623,7 @@ describe('AgentTowerService', () => {
         expect(mode).toBe('yolo');
         expect(tower.handoverState?.()).toBeUndefined();
         const notice = tower.takeHandoverExitNotice?.();
-        expect(notice).toContain('Handover mode (交接模式) ended');
+        expect(notice).toContain('Handover mode (交接状态) ended');
         expect(notice).toContain('"yolo"');
         expect(tower.takeHandoverExitNotice?.()).toBeUndefined();
 

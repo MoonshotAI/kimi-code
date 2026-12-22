@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { appendFile, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -10,9 +10,24 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IFlagService } from '#/app/flag/flag';
-import { TowerStore } from '#/features/tower/protocol/index';
+import {
+  ACTIVITY_LOG,
+  INBOX_DIR,
+  REVIEWS_DIR,
+  STATE_FILE,
+  targetSlug,
+  TowerStore,
+} from '#/features/tower/protocol/index';
+import type { IEventDispatcher } from '#/state/eventDispatcher';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
-import { renderHandoverReportMarkdown } from '#/features/tower/handoverReport';
+import {
+  emitHandoverReport,
+  extractHandoverSummaryExcerpt,
+  extractReviewDecisionSummary,
+  extractWorkerReportSummary,
+  parseMergeCommitsFromActivityLog,
+  renderHandoverReportMarkdown,
+} from '#/features/tower/handoverReport';
 import type { TowerHandoverState, TowerMission, TowerReviewInfo } from '#/features/tower/protocol/index';
 import { IAgentTowerService, TOWER_FLAG_ID } from '#/features/tower/tower';
 import { _setTowerFeatureAssembledForTests } from '#/features/tower/towerFeature';
@@ -142,7 +157,7 @@ describe('handover pure rules', () => {
     expect(md).not.toContain('HANDOVER.md 模型撰写');
   });
 
-  it('splits inherited missions from handover-created missions in report section 3', () => {
+  it('lists only open-at-start inherited missions and handover-created missions with business excerpts', () => {
     const mission = (id: string, title: string, status: TowerMission['status']): TowerMission => ({
       id,
       title,
@@ -153,37 +168,168 @@ describe('handover pure rules', () => {
       worktree: `wt-${id}`,
       deps: [],
       status,
-      tasks: [{ text: 't1', done: status === 'merged' }],
+      context: id === 'M2' ? '【Bet 2 · 门派货架可见性护栏】\n详细背景' : undefined,
+      tasks: [
+        { text: 'RED-FIRST：基线红灯探针', done: true, acceptance: true },
+        { text: '实现货架空架过滤与报价区间校验', done: status === 'merged', acceptance: true },
+      ],
       notes: [],
       blockers: [],
     });
+    const vision = `愿景第一段：持续打磨世界模拟的生存动机与经济守恒。\n${'补充第二性原理标尺与玩家体验细节。'.repeat(20)}`;
     const md = renderHandoverReportMarkdown({
       exitKind: 'agent-stop',
       generatedAtMs: Date.parse('2030-06-01T03:00:00.000Z'),
-      handover: handoverFixture({ inheritedMissionIds: ['M0', 'M1'] }),
+      handover: handoverFixture({
+        vision,
+        inheritedMissionIds: ['M1'],
+        preexistingMissionIds: ['M0', 'M1'],
+      }),
       base: 'main',
       baseCommits: [],
       baseCommitTotal: 0,
       missions: [
-        mission('M0', 'pre-closed mission', 'merged'),
+        mission('M0', 'pre-closed ancient mission', 'merged'),
         mission('M1', 'inherited live mission', 'active'),
-        mission('M2', 'brand new handover mission', 'completed'),
+        mission('M2', 'brand new handover mission', 'merged'),
       ],
-      latestReviewByBranch: new Map(),
+      latestReviewByBranch: new Map([
+        [
+          'feat/m2',
+          {
+            reviewer: 'r-m2',
+            status: 'clean',
+            merge: 'merge',
+            reviewedCommit: 'abcdef0123',
+            decisionExcerpt: '货架过滤与报价护栏均已独立复核通过',
+          },
+        ],
+      ]),
+      completionReportByMission: new Map([['M2', 'M2 已完成货架可见性修复，外部集市可见 19 个正库存货架。\n\n## 改动文件\n- a.ts']]),
+      journalExcerpt: {
+        source: 'final-summary',
+        markdown: '### 交付结论\n完成门派采购护栏与视野收口',
+      },
       unreadInbox: 0,
       totalInbox: 0,
       permissionAfter: 'yolo',
       permissionRestored: true,
     });
 
-    expect(md).toContain('接班时板上已有的 mission（共 2 个');
     expect(md).toContain('交接期间新建的 mission（共 1 个');
-    const m1Idx = md.indexOf('inherited live mission');
-    const m0Idx = md.indexOf('pre-closed mission');
-    const m2Idx = md.indexOf('brand new handover mission');
-    expect(m1Idx).toBeGreaterThan(0);
-    expect(m0Idx).toBeGreaterThan(m1Idx);
-    expect(m2Idx).toBeGreaterThan(m0Idx);
+    expect(md).toContain('接班时未完结的遗留 mission（共 1 个');
+    expect(md).not.toContain('pre-closed ancient mission');
+    expect(md).not.toContain('状态计数');
+    const m2Idx = md.indexOf('`M2` Bet 2 · 门派货架可见性护栏');
+    const m1Idx = md.indexOf('`M1` inherited live mission');
+    expect(m2Idx).toBeGreaterThan(0);
+    expect(m1Idx).toBeGreaterThan(m2Idx);
+    expect(md).toContain('完成门派采购护栏与视野收口');
+    expect(md).toContain('实现货架空架过滤与报价区间校验');
+    expect(md).not.toContain('- [x] [验收] RED-FIRST');
+    expect(md).toContain('外部集市可见 19 个正库存货架');
+    expect(md).toContain('货架过滤与报价护栏均已独立复核通过');
+    expect(md).toContain(vision.replaceAll('\n', '\n> '));
+  });
+
+  it('extracts Final Handoff Summary by H2 prefix without cutting ### subsections or including later H2 sections', () => {
+    const journal = [
+      '## Handoff Draft',
+      '- stale draft',
+      '',
+      '## Final Handoff Summary（2026-12-22 04:45 提前收口）',
+      '',
+      '### 交付结论',
+      '真实业务交付结论，已合入 5 个任务。',
+      '',
+      '### 遗留风险与建议下一步',
+      '1. 本地服仍在旧构建，需要重启验证。',
+      '',
+      '## 内部附录',
+      '不应出现在速览里',
+    ].join('\n');
+    const excerpt = extractHandoverSummaryExcerpt(journal);
+    expect(excerpt?.source).toBe('final-summary');
+    expect(excerpt?.markdown).toContain('### 交付结论');
+    expect(excerpt?.markdown).toContain('真实业务交付结论，已合入 5 个任务。');
+    expect(excerpt?.markdown).toContain('1. 本地服仍在旧构建，需要重启验证。');
+    expect(excerpt?.markdown).not.toContain('不应出现在速览里');
+  });
+
+  it('falls back to Decisions and recent Handoff Draft when Final Handoff Summary is missing or unfilled template', () => {
+    const unfilledTemplate = [
+      '## Decisions (including Declined Directions)',
+      '- 暂缓给 manual.jade 设单一价带：跨境界异质定价',
+      '',
+      '## Handoff Draft',
+      '- 初始记录',
+      '',
+      '### 04:18 M218 完成进入复审',
+      '- M218 四门禁自报全绿',
+      '',
+      '## Final Handoff Summary',
+      '',
+      '### 交付结论',
+      '(Overall business outcome against the charter.)',
+      '',
+      '### 合入提交链',
+      '(Numbered list in merge order.)',
+    ].join('\n');
+    const excerpt = extractHandoverSummaryExcerpt(unfilledTemplate);
+    expect(excerpt?.source).toBe('journal-fallback');
+    expect(excerpt?.markdown).toContain('暂缓给 manual.jade 设单一价带');
+    expect(excerpt?.markdown).toContain('M218 四门禁自报全绿');
+    expect(excerpt?.markdown).not.toContain('Overall business outcome');
+  });
+
+  it('extracts worker report conclusion or clean intro without raw file lists and review Decision body', () => {
+    expect(
+      extractWorkerReportSummary('开头说明 commit 与基线信息。\n\n## 结论\n交付了双腿报价护栏，超价提案全部本地拒绝。\n\n## 改动文件\n- a.ts'),
+    ).toBe('交付了双腿报价护栏，超价提案全部本地拒绝。');
+
+    const introOnly = extractWorkerReportSummary(
+      '# M218 交付报告\n\nM218 已完成提交（commit abc1234）。实测结论：105 日多周期交错下总供给与托管守恒闭合，无铸造无蒸发。\n\n改动文件（均在 scope 内）：\n- packages/foo/bar.ts\n- apps/api/src/baz.ts',
+    );
+    expect(introOnly).toContain('105 日多周期交错下总供给与托管守恒闭合');
+    expect(introOnly).not.toContain('packages/foo/bar.ts');
+
+    expect(
+      extractReviewDecisionSummary('---\nround: 1\n---\n\n## Decision\n## Decision\n\n**结论：`clean` + `merge`。**\n\nM214 完整交付了全部冻结要求。\n\n## Checks\n- [x] other'),
+    ).toBe('**结论：`clean` + `merge`。**\n\nM214 完整交付了全部冻结要求。');
+
+    const longParagraphDecision = extractReviewDecisionSummary(
+      `## Decision\nApprove merge (\`clean\` / \`merge\`) at \`abc\`.\n\n${'已领清单复用真实物产名投影且旧摘要路径不变。'.repeat(40)}`,
+      200,
+    );
+    expect(longParagraphDecision).toContain('已领清单复用真实物产名投影');
+    expect(longParagraphDecision!.length).toBeLessThanOrEqual(201);
+
+    const inlineFileListReport = extractWorkerReportSummary(
+      'M217 完成（commit abc1234）。改动文件（共 5 个，均在 scope 内）：apps/api/a.ts, apps/web/b.tsx（playerItems.ts 无需改）。逐项对照任务：\n\n1. [RED-FIRST] 基线探针红灯\n2. [cacheViewOf 保真] 重开面板与刷新后仍显示「沉砂铁」而非「材料」',
+    );
+    expect(inlineFileListReport).toContain('cacheViewOf 保真');
+    expect(inlineFileListReport).toContain('沉砂铁');
+    expect(inlineFileListReport).not.toContain('apps/api/a.ts');
+    expect(inlineFileListReport).not.toContain('RED-FIRST');
+
+    const fileListOnlyLine = extractWorkerReportSummary(
+      'M215 已完成（提交 abc，工作树干净）。\n变更文件：packages/a.ts、apps/b.ts\n逐项对照：\n1. [RED-FIRST] 红灯\n2. [报价护栏] 超价提案本地拒绝',
+    );
+    expect(fileListOnlyLine).toContain('报价护栏');
+    expect(fileListOnlyLine).not.toContain('packages/a.ts');
+  });
+
+  it('parses merge commits from activity log only for the handover window and target base', () => {
+    const log = [
+      '2030-05-31T23:00:00.000Z tower merge branch=feat/a base=main merge_commit=old1111',
+      '2030-06-01T01:00:00.000Z tower merge branch=feat/a base=other merge_commit=other99',
+      '2030-06-01T02:00:00.000Z tower merge branch=feat/a base=main merge_commit=first11',
+      '2030-06-01T03:00:00.000Z tower merge branch=feat/a base=main merge_commit=second2',
+      '2030-06-01T03:05:00.000Z worker merge branch=feat/b base=main merge_commit=nope999',
+    ].join('\n');
+    const map = parseMergeCommitsFromActivityLog(log, '2030-06-01T00:00:00.000Z', 'main');
+    expect(map.get('feat/a')).toBe('second2');
+    expect(map.has('feat/b')).toBe(false);
   });
 
   it('measures progress from mission completion and branch commits rather than notes or journal churn', () => {
@@ -231,6 +377,156 @@ describe('handover pure rules', () => {
       tips,
     );
     expect(afterTaskDone).not.toBe(before);
+  });
+});
+
+describe('handover exit report assembly', () => {
+  it('reads review and worker report for late missions beyond first 60 and omits pre-closed ancient missions', async () => {
+    const repo = await mkdtemp(join(tmpdir(), 'tower-handover-report-'));
+    try {
+      await execFileAsync('git', ['init', '-b', 'main'], { cwd: repo });
+      await execFileAsync('git', ['config', 'user.email', 'handover-test@example.com'], { cwd: repo });
+      await execFileAsync('git', ['config', 'user.name', 'Handover Test'], { cwd: repo });
+      await writeFile(join(repo, 'README.md'), '# fixture\n');
+      await execFileAsync('git', ['add', 'README.md'], { cwd: repo });
+      await execFileAsync('git', ['commit', '-m', 'initial'], { cwd: repo });
+
+      const store = new TowerStore(repo);
+      await store.init('session-handover-report-test');
+      await store.plan(
+        Array.from({ length: 65 }, (_, i) => ({
+          title: `Ancient closed mission ${String(i + 1)}`,
+          scope: [`src/m${String(i + 1)}/**`],
+        })),
+      );
+
+      const statePath = store.abs(STATE_FILE);
+      const rawState = JSON.parse(await readFile(statePath, 'utf8')) as {
+        missions: Array<{ id: string; title: string; status: string; branch: string; context?: string; tasks: Array<{ text: string; done: boolean }> }>;
+      };
+      for (let i = 0; i < 64; i++) rawState.missions[i]!.status = 'merged';
+      const m65 = rawState.missions[64]!;
+      expect(m65.id).toBe('M65');
+      m65.status = 'completed';
+      m65.title = 'Regional cache host wiring';
+      m65.context = '【Bet 9 · 区域遗藏主机守恒接线】\n背景细节';
+      m65.tasks = [{ text: '实现遗藏认领与风化的账本托管结转', done: true }];
+      await writeFile(statePath, JSON.stringify(rawState), 'utf8');
+
+      await writeFile(
+        join(store.abs(REVIEWS_DIR), `review-${targetSlug(m65.branch)}-r-m65-r1.md`),
+        [
+          '---',
+          'date: 2030-06-01',
+          'reviewer: r-m65',
+          `target: ${m65.branch}`,
+          'round: 1',
+          'seq: 900',
+          'status: clean',
+          'merge: merge',
+          'reviewed_commit: 5349c451f6d712bf65210c07ef8e4d4f0cb00f92',
+          'mission: M65',
+          '---',
+          '',
+          '## Decision',
+          'M65 主机守恒接线完整交付：认领入袋、风化和门派采购双腿全部配平。',
+          '',
+        ].join('\n'),
+      );
+      await writeFile(
+        join(store.abs(INBOX_DIR), '20300601-old-review-request.md'),
+        [
+          '---',
+          'type: inbox',
+          'message_id: msg-old',
+          'from: w-old',
+          'to: tower',
+          'subject: review-request',
+          'sent_at: 2030-06-01T00:10:00.000Z',
+          'scope: M65',
+          'action: complete',
+          '---',
+          '',
+          '旧版返工前交付报告标记不应出现',
+          '',
+        ].join('\n'),
+      );
+      await writeFile(
+        join(store.abs(INBOX_DIR), '20300601-new-review-request.md'),
+        [
+          '---',
+          'type: inbox',
+          'message_id: msg-new',
+          'from: w-m65',
+          'to: tower',
+          'subject: review-request',
+          'sent_at: 2030-06-01T02:00:00.000Z',
+          'scope: M65',
+          'action: complete',
+          '---',
+          '',
+          'M65 最新交付报告：区域遗藏认领入袋与托管余额严格相等，浏览器真鼠标验证显示真实物产名「沉砂铁」。',
+          '',
+          '## 改动文件',
+          '- packages/should-not-appear.ts',
+          '',
+        ].join('\n'),
+      );
+      await writeFile(
+        join(store.abs('.tower/HANDOVER.md')),
+        [
+          '## Final Handoff Summary（2030-06-01 收口）',
+          '',
+          '### 交付结论',
+          '打通了区域遗藏精确守恒链路 FINAL-BIZ-MARKER。',
+          '',
+          '## 内部工作记录',
+          'INTERNAL-NOTES-MARKER',
+          '',
+        ].join('\n'),
+      );
+      await appendFile(
+        store.abs(ACTIVITY_LOG),
+        [
+          `2026-01-01T00:00:00.000Z tower merge branch=${m65.branch} base=main merge_commit=old0000`,
+          `2030-06-01T02:30:00.000Z tower merge branch=${m65.branch} base=main merge_commit=abc1234`,
+          `2030-06-01T02:40:00.000Z tower merge branch=${m65.branch} base=other merge_commit=bad9999`,
+          '',
+        ].join('\n'),
+      );
+
+      const handover = handoverFixture({
+        inheritedMissionIds: [],
+        preexistingMissionIds: Array.from({ length: 64 }, (_, i) => `M${String(i + 1)}`),
+      });
+      const report = await emitHandoverReport({
+        store,
+        dispatcher: { dispatch: async () => undefined } as unknown as IEventDispatcher,
+        agentId: 'main',
+        handover,
+        exitKind: 'agent-stop',
+        permissionAfter: 'yolo',
+        permissionRestored: true,
+      });
+
+      expect(report.markdown).toContain('FINAL-BIZ-MARKER');
+      expect(report.markdown).not.toContain('INTERNAL-NOTES-MARKER');
+      expect(report.markdown).toContain('交接期间新建的 mission（共 1 个）');
+      expect(report.markdown).toContain('接班时未完结的遗留 mission（共 0 个）');
+      expect(report.markdown).not.toContain('Ancient closed mission');
+      expect(report.markdown).toContain('Bet 9 · 区域遗藏主机守恒接线');
+      expect(report.markdown).toContain('沉砂铁');
+      expect(report.markdown).not.toContain('旧版返工前交付报告标记');
+      expect(report.markdown).not.toContain('should-not-appear.ts');
+      expect(report.markdown).toContain('`clean / merge`');
+      expect(report.markdown).toContain('M65 主机守恒接线完整交付');
+      expect(report.markdown).toContain('merge commit `abc1234`');
+      expect(report.markdown).not.toContain('old0000');
+      expect(report.markdown).not.toContain('bad9999');
+      expect(await readFile(join(repo, '.tower', 'HANDOVER-REPORT.md'), 'utf8')).toBe(report.markdown);
+    } finally {
+      await rm(repo, { recursive: true, force: true });
+    }
   });
 });
 
@@ -293,6 +589,9 @@ describe('handover engine session flow', () => {
           expect(injectionText).toContain('Q1 header');
           expect(injectionText).toContain('接着当前目标和在跑任务推进（默认）');
           expect(injectionText).toContain('NEVER generic unrelated feature ideas when tasks are already running');
+          expect(injectionText).toContain('lastHandover');
+          expect(injectionText).toContain('沿用上次红线（默认）');
+          expect(injectionText).toContain('沿用上次的默认');
 
           const requests = fakeModel.requests('main');
           const lastRequestText = requests
@@ -365,6 +664,7 @@ describe('handover engine session flow', () => {
           expect(journalText).toContain('Make co-op readable and fun');
           expect(journalText).toContain('## Meta Goal & Domain Principles');
           expect(journalText).toContain('## Acceptance Contracts (Frozen Before Build)');
+          expect(journalText).toContain('## Final Handoff Summary');
 
           const requestsAfterStart = fakeModel.requests('main');
           const lastStartRequest = requestsAfterStart[requestsAfterStart.length - 1]!;
@@ -377,7 +677,7 @@ describe('handover engine session flow', () => {
           expect(startPromptText).toContain('Take over the live board first');
 
           fakeModel.script(say('交接简报：已退出，做了这些……'));
-          const exitNoticeMarker = '[Handover mode (交接模式) ended — human message received.';
+          const exitNoticeMarker = '[Handover mode (交接状态) ended — human message received.';
           const countExitNotices = (text: string): number => text.split(exitNoticeMarker).length - 1;
 
           const requestCountBeforeHuman = fakeModel.requests('main').length;

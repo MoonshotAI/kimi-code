@@ -4,4 +4,4 @@
 "@moonshot-ai/kimi-code-sdk": patch
 ---
 
-Add Tower handover mode (`/tower handover`, using the existing `tower` experimental flag): bounded delegation on an existing Tower board with live-board-aware charter candidates and takeover, first-principles TDD for new bets, external-reference guidance and code-printed exit reports.
+Add Tower handover mode (`/tower handover`, using the existing `tower` experimental flag): bounded delegation on an existing Tower board with live-board-aware charter candidates and takeover, previous-charter defaults (`tower.status().lastHandover`), first-principles TDD for new bets, external-reference guidance and business-readable exit reports (journal summary, worker and review excerpts, Git commits).

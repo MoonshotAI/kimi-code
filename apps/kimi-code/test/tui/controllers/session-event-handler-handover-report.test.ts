@@ -64,7 +64,7 @@ describe('handover structured report session warning rendering', () => {
     });
 
     expect(showNotice).toHaveBeenCalledWith(
-      '交接模式进行中（Handover active）',
+      '交接状态已开启（Handover active）',
       '截止 2031-01-01T08:00:00.000Z（约 8 小时），主控权限已切到 Never Ask。',
     );
     expect(showStatus).not.toHaveBeenCalled();

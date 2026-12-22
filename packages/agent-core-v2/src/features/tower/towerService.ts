@@ -965,7 +965,7 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
       permissionAfter = this.permissionMode.mode;
       permissionRestored = permissionAfter === active.permissionModeBefore;
       this.handoverExitNotice = [
-        `[Handover mode (交接模式) ended — human message received. The system has ALREADY exited handover mode, cancelled its pending handover wakes, and restored main permission mode to "${permissionAfter}". Normal Tower mode is still active. The system has ALSO ALREADY printed a code-generated structured handover report to the user (saved at ${join(TOWER_ROOT, HANDOVER_REPORT_FILE)}).]`,
+        `[Handover mode (交接状态) ended — human message received. The system has ALREADY exited handover mode, cancelled its pending handover wakes, and restored main permission mode to "${permissionAfter}". Normal Tower mode is still active. The system has ALSO ALREADY printed a code-generated structured handover report to the user (saved at ${join(TOWER_ROOT, HANDOVER_REPORT_FILE)}).]`,
         `Do NOT call tower.handover.stop and do NOT repeat or rewrite that report's statistics. In your reply, add one short sentence in the human's language confirming handover exited and permission was restored (you may add at most 1-2 sentences on subjective direction trade-offs from ${join(TOWER_ROOT, HANDOVER_JOURNAL_FILE)} if directly relevant), then respond normally to the human message below.`,
       ].join(' ');
       this.syncHandoverState(undefined);
@@ -1157,7 +1157,7 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
     const text = closing
       ? [
           `[Handover closing tick — system continuation, not a human message] The handover deadline (${handover.deadlineAt}) has passed; handover mode exits automatically in ~${String(Math.max(1, Math.ceil((handoverAutoStopAtMs(handover) - now) / 60_000)))} min (closing grace ${String(Math.round(HANDOVER_CLOSING_GRACE_MS / 60_000))} min total).`,
-          `New worker spawns and new mission plans are blocked. Do not start new features. Converge only verified work already in flight (independent review, tests/verification), abandon what cannot land cleanly, and update Handoff Draft in ${join(TOWER_ROOT, HANDOVER_JOURNAL_FILE)}.`,
+          `New worker spawns and new mission plans are blocked. Do not start new features. Converge only verified work already in flight (independent review, tests/verification), abandon what cannot land cleanly, and update Final Handoff Summary and Handoff Draft in ${join(TOWER_ROOT, HANDOVER_JOURNAL_FILE)}.`,
           'Call tower.handover.stop once ready so you can deliver your final handoff summary to the user. Calling stop locks self-restart until the human speaks next — that is expected.',
         ].join(' ')
       : [
