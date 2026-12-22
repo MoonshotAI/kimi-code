@@ -115,3 +115,4 @@ disable-model-invocation: true
 - `autopilot-stack`：自动完成多个 PR，不合并
 - `session-pickup`：接着做之前没做完的工作
 - `pause-safely`：安全地暂停，方便以后继续
+- `worktree-cleanup`：任务完整完成之后，清理工作树
