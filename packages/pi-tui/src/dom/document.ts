@@ -25,6 +25,7 @@ import {
 	hasDisplacedChildren,
 	hooksSymbol,
 	hostOf,
+	intersect,
 	layoutSymbol,
 	overflows,
 	type PaintContext,
@@ -35,14 +36,7 @@ import {
 	type TopLayerHooks,
 } from "./element.ts";
 import type { FrameLayer, ImagePlacement } from "./image-placement.ts";
-import {
-	canvasHooksOf,
-	childScreenRect,
-	contentFrame,
-	intersect,
-	screenRect,
-	withStandaloneLayout,
-} from "./layout.ts";
+import { canvasHooksOf, childScreenRect, contentFrame, screenRect, withStandaloneLayout } from "./layout.ts";
 import { cellLine, paintScrollbars } from "./scrollbar.ts";
 import { inDocumentFrame, TextSweep, textSweepSymbol, withTemporaryText } from "./text.ts";
 

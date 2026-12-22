@@ -44,6 +44,7 @@ import {
 	hooksSymbol,
 	insertChild,
 	insetsOf,
+	intersect,
 	invalidateLayout,
 	layoutSymbol,
 	markContainsPolled,
@@ -51,9 +52,10 @@ import {
 	recountChildren,
 	type ScrollHooks,
 	ScrollView,
+	scrollMetricsSymbol,
 	type UserSelect,
 } from "./element.ts";
-import { contentFrame, intersect, intrinsicWidth, layoutDocument, naturalHeight, screenRect } from "./layout.ts";
+import { contentFrame, intrinsicWidth, layoutDocument, naturalHeight, screenRect } from "./layout.ts";
 
 /**
  * How a projected container measures the height it asks for: by its component, as the legacy layout measures it in a
@@ -146,9 +148,8 @@ class LegacyBoxElement extends Box {
 }
 
 /**
- * Its hooks report the layout to the bridge rather than to ScrollView, so it keeps no scroll metrics and draws no
- * scroll bar of its own: the host draws the bars of legacy scroll views. Its content is laid out at its width, so it
- * does not scroll sideways.
+ * Its hooks report the layout to the bridge rather than to ScrollView, and it draws no scroll bar of its own: the host
+ * draws the bars of legacy scroll views. Its content is laid out at its width, so it does not scroll sideways.
  */
 class LegacyScrollElement extends ScrollView {
 	override readonly [hooksSymbol]: ScrollHooks = {
@@ -169,6 +170,7 @@ class LegacyScrollElement extends ScrollView {
 	constructor(measures: LegacyMeasures, component: Component, node: ScrollLayoutNode) {
 		super();
 		ensureExtras(this[layoutSymbol]).layoutChanges = "volatile";
+		this.style.scrollbarWidth = "none";
 		this.measures = measures;
 		this.component = component;
 		this.content = node.component;
@@ -530,7 +532,10 @@ export class LegacyComponentBridge implements LegacyMeasures {
 			this.primaryElement = element;
 		}
 		element.frameContext = this.context;
-		element.contentLinesWidth = state.getContentWidth(element[layoutSymbol].rect.width);
+		const width = state.getContentWidth(element[layoutSymbol].rect.width);
+		element.contentLinesWidth = width;
+		const metrics = { contentWidth: width, contentHeight, viewportWidth: width, viewportHeight };
+		Object.assign(element[scrollMetricsSymbol], metrics);
 	}
 
 	detach(document: TuiDocument): void {

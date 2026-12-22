@@ -154,6 +154,34 @@ describe("ScrollView scrolled sideways", () => {
 		assert.deepStrictEqual(render(), ["222222", "333333", "444444"]);
 	});
 
+	it("scrolls each view around an element in turn to show it", () => {
+		const { document, render } = createDocument(10, 4);
+		const target = text("target");
+		const inner = scrollView({ height: 3, scrollbarWidth: "none" }, text("a\nb\nc\nd\ne"), target, text("f\ng"));
+		const outer = scrollView({ height: 4, scrollbarWidth: "none" }, text("1\n2\n3\n4\n5"), inner, text("6\n7"));
+		document.root.append(outer);
+		render();
+		target.scrollIntoView();
+		assert.deepStrictEqual([inner.scrollTop, outer.scrollTop], [3, 4]);
+		assert.deepStrictEqual(render(), ["5", "d", "e", "target"]);
+		target.scrollIntoView({ block: "start" });
+		assert.deepStrictEqual([inner.scrollTop, outer.scrollTop], [5, 5]);
+		assert.strictEqual(render()[0], "target");
+	});
+
+	it("leaves alone a view that shows all of the view inside it, however tall the element in that is, as in Chrome", () => {
+		const { document, render } = createDocument(10, 6);
+		const tall = text("a\nb\nc\nd\ne\nf\ng\nh");
+		const inner = scrollView({ height: 3, scrollbarWidth: "none" }, tall);
+		const outer = scrollView({ height: 6, scrollbarWidth: "none" }, text("1\n2"), inner, text("3\n4\n5\n6\n7"));
+		document.root.append(outer);
+		render();
+		tall.scrollIntoView();
+		assert.deepStrictEqual([inner.scrollTop, outer.scrollTop], [0, 0]);
+		tall.scrollIntoView({ block: "end" });
+		assert.deepStrictEqual([inner.scrollTop, outer.scrollTop], [5, 0]);
+	});
+
 	describe("on TuiDomScreen", () => {
 		before(() => setCapabilities({ images: null, trueColor: true, hyperlinks: true }));
 		after(() => resetCapabilitiesCache());
