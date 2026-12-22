@@ -251,15 +251,15 @@ it('a saved plan stays readable when the tools run on another machine', async ()
   const remote = new Map<string, string>();
   await open('yolo', agentService(IAgentEnvironmentService, stubPlanEnvironment({ fs: createMapFs(remote), tempDir: '/remote/tmp' })));
   await session.rpc.enterPlan({});
-  const plan = await planPath();
+  const plan = normalize(await planPath());
   await ask('Plan the change.', writePlan(PLAN));
   await submitPlan('Show me.', { decision: 'approved' });
 
   const others = [
     join(dirname(plan), 'nested', 'plan.md'),
     join(dirname(plan), 'plan.txt'),
-    normalize(plan).replace(join('agents', 'main'), join('agents', 'agent-0')),
-    normalize(plan).replace('test-session', 'another-session'),
+    plan.replace(join('agents', 'main'), join('agents', 'agent-0')),
+    plan.replace('test-session', 'another-session'),
   ];
   for (const path of [plan, ...others]) remote.set(path, 'the copy on the other machine');
   const results = await ask('What was the plan?', batch(...[plan, ...others].map((path) => read(path))));
