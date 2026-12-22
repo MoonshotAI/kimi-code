@@ -1,10 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { AppModel } from '@moonshot-ai/app-core/api';
 import { serializeMention } from '@moonshot-ai/app-composer/model';
 import {
   newSessionComposerText,
   parseInternalPage,
-  resolveInternalPageModelId,
 } from '../../src/renderer/internal-page/internalPage';
 import {
   createInternalPageNavigator,
@@ -24,11 +22,11 @@ describe('parseInternalPage', () => {
     ['plugins/detail?id=kimi-cu', { kind: 'plugin-detail', pluginId: 'kimi-cu' }],
     ['sessions/new', { kind: 'new-session' }],
     ['sessions/new?prompt=Review%20this%20PR', { kind: 'new-session', prompt: 'Review this PR' }],
-    ['sessions/new?model_id=kimi-k3.2-flash', { kind: 'new-session', modelId: 'kimi-k3.2-flash' }],
+    ['sessions/new?model_id=kimi-code/k3.1-pro', { kind: 'new-session', modelId: 'kimi-code/k3.1-pro' }],
     ['sessions/new?skill_id=code-review', { kind: 'new-session', skillId: 'code-review' }],
     [
-      'sessions/new?prompt=%E5%AE%A1%E6%9F%A5&model_id=kimi-k3.2-flash&skill_id=code-review',
-      { kind: 'new-session', prompt: '审查', modelId: 'kimi-k3.2-flash', skillId: 'code-review' },
+      'sessions/new?prompt=%E5%AE%A1%E6%9F%A5&model_id=kimi-code/k3.1-pro&skill_id=code-review',
+      { kind: 'new-session', prompt: '审查', modelId: 'kimi-code/k3.1-pro', skillId: 'code-review' },
     ],
   ])('opens %s', (link, page) => {
     expect(parseInternalPage(link)).toEqual(page);
@@ -51,30 +49,6 @@ describe('parseInternalPage', () => {
     'https://www.kimi.com/code',
   ])('cannot open %j', (link) => {
     expect(parseInternalPage(link)).toBeNull();
-  });
-});
-
-describe('resolveInternalPageModelId', () => {
-  const models: AppModel[] = [
-    { id: 'openai/kimi-k3.2-flash', provider: 'openai', model: 'kimi-k3.2-flash', maxContextSize: 1 },
-    { id: 'managed:kimi-code/kimi-k3.2-flash', provider: 'managed:kimi-code', model: 'kimi-k3.2-flash', maxContextSize: 1 },
-    { id: 'kimi-code/k3.1-pro', provider: 'managed:kimi-code', model: 'kimi-code/k3.1-pro', maxContextSize: 1 },
-  ];
-
-  it('matches the full model id first', () => {
-    expect(resolveInternalPageModelId(models, 'openai/kimi-k3.2-flash')).toBe('openai/kimi-k3.2-flash');
-  });
-
-  it('matches a model name, preferring the Kimi Code provider', () => {
-    expect(resolveInternalPageModelId(models, 'kimi-k3.2-flash')).toBe('managed:kimi-code/kimi-k3.2-flash');
-  });
-
-  it('matches a Kimi Code server model id without the client prefix', () => {
-    expect(resolveInternalPageModelId(models, 'k3.1-pro')).toBe('kimi-code/k3.1-pro');
-  });
-
-  it('finds nothing for an unknown model', () => {
-    expect(resolveInternalPageModelId(models, 'kimi-k9')).toBeUndefined();
   });
 });
 

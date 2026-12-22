@@ -1,5 +1,4 @@
 import { serializeMention } from '@moonshot-ai/app-composer/model';
-import { MANAGED_KIMI_CODE_PROVIDER_ID, type AppModel } from '@moonshot-ai/app-core/api';
 
 export type InternalSettingsTab = 'account' | 'general' | 'providers' | 'shortcuts' | 'lab';
 export type InternalPluginsView = 'marketplace' | 'installed';
@@ -61,15 +60,6 @@ export function parseInternalPage(link: string): InternalPage | null {
     };
   }
   return null;
-}
-
-export function resolveInternalPageModelId(models: readonly AppModel[], wanted: string): string | undefined {
-  const exact = models.find((model) => model.id === wanted);
-  if (exact !== undefined) return exact.id;
-  const managed = models.find(
-    (model) => model.provider === MANAGED_KIMI_CODE_PROVIDER_ID && (model.model === wanted || model.id.endsWith(`/${wanted}`)),
-  );
-  return (managed ?? models.find((model) => model.model === wanted))?.id;
 }
 
 export function newSessionComposerText(options: {

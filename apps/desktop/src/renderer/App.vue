@@ -33,11 +33,7 @@ import LoginDialog from './components/dialogs/LoginDialog.vue';
 import GlobalFeedbackDialog from './components/feedback/GlobalFeedbackDialog.vue';
 import { useDesktopAnnouncement } from './composables/useDesktopAnnouncement';
 import { useStartupPopup } from './composables/useStartupPopup';
-import {
-  newSessionComposerText,
-  resolveInternalPageModelId,
-  type NewSessionOptions,
-} from './internal-page/internalPage';
+import { newSessionComposerText, type NewSessionOptions } from './internal-page/internalPage';
 import { provideInternalPage, type InternalPageHandlers } from './internal-page/useInternalPage';
 import { DesktopFeedbackKey, useDesktopFeedback, type GlobalFeedbackTarget } from './composables/useDesktopFeedback';
 import ScreenshotGuidanceDialog from './components/dialogs/ScreenshotGuidanceDialog.vue';
@@ -1693,7 +1689,7 @@ function openNewSessionFromInternalPage(options: NewSessionOptions): void {
   void (async () => {
     await nextTick();
     if (options.modelId !== undefined) {
-      const modelId = resolveInternalPageModelId(activeModels.value, options.modelId);
+      const modelId = activeModels.value.find((model) => model.id === options.modelId)?.id;
       if (modelId !== undefined) await client.selectModel(modelId);
     }
     if (options.prompt === undefined && options.skillId === undefined) return;
