@@ -4,4 +4,4 @@
 "kimi-code": patch
 ---
 
-Fix messages with images failing instead of being resent with fewer images when a gateway rejects the request as too large with an HTML or plain-text page.
+Fix requests failing instead of being compacted or resent with fewer images when a gateway rejects them as too large with an HTML or plain-text page.
