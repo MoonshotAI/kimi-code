@@ -92,15 +92,19 @@ export function isRainbowDancing(): boolean {
   return currentDanceView?.colored === true;
 }
 
+export interface WelcomeHeaderRow {
+  readonly logo: string;
+  readonly text: string;
+}
+
 export function renderDanceWelcomeHeader(
   logo: readonly [string, string],
   textWidth: number,
   rightRow1: string,
-): string[] {
+): readonly WelcomeHeaderRow[] {
   const phase = currentDanceView?.phase ?? 0;
   const palette = getDanceRainbowPalette();
   const logoWidth = Math.max(...logo.map((row) => visibleWidth(row)));
-  const gap = '  ';
   const rightRow0 = truncateToWidth(
     rainbowText('Welcome to Kimi Code!', palette, phase + 2, true),
     textWidth,
@@ -108,8 +112,8 @@ export function renderDanceWelcomeHeader(
   );
 
   return [
-    rainbowText(logo[0].padEnd(logoWidth), palette, phase) + gap + rightRow0,
-    rainbowText(logo[1].padEnd(logoWidth), palette, phase + 3) + gap + rightRow1,
+    { logo: rainbowText(logo[0].padEnd(logoWidth), palette, phase), text: rightRow0 },
+    { logo: rainbowText(logo[1].padEnd(logoWidth), palette, phase + 3), text: rightRow1 },
   ];
 }
 

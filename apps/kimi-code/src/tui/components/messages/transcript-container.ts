@@ -31,7 +31,9 @@ import {
   hasLayoutWidth,
   isExpandable,
   isExpandedComponent,
+  syncsAfterLayout,
   type HasLayoutWidth,
+  type SyncsAfterLayout,
 } from '#/tui/utils/component-capabilities';
 import { itemText } from '#/tui/utils/group-view';
 import {
@@ -74,6 +76,7 @@ interface ProjectionCache {
   readonly viewChildren: readonly Component[];
   readonly viewSourceIndices: readonly number[];
   readonly widthAware: readonly HasLayoutWidth[];
+  readonly synced: readonly SyncsAfterLayout[];
 }
 
 export class TranscriptContainer implements DomComponent, TranscriptGroupInteraction {
@@ -222,6 +225,7 @@ export class TranscriptContainer implements DomComponent, TranscriptGroupInterac
       for (const item of this.ensureProjection().widthAware) item.setLayoutWidth(width);
     }
     this.syncGroups();
+    for (const item of this.projectionCache?.synced ?? []) item.syncAfterLayout();
   }
 
   private syncGroups(): void {
@@ -359,6 +363,7 @@ export class TranscriptContainer implements DomComponent, TranscriptGroupInterac
     const viewChildren: Component[] = [];
     const viewSourceIndices: number[] = [];
     const widthAware: HasLayoutWidth[] = [];
+    const synced: SyncsAfterLayout[] = [];
     const nextGroups = new Map<Component, TranscriptGroupComponent>();
     const nextRows = new Map<Component, TranscriptRowComponent>();
     for (const [index, projection] of projections.entries()) {
@@ -384,6 +389,7 @@ export class TranscriptContainer implements DomComponent, TranscriptGroupInterac
           item.display.setLayoutWidth(this.layoutWidth);
           widthAware.push(item.display);
         }
+        if (syncsAfterLayout(item.display)) synced.push(item.display);
         viewChildren.push(item.display);
         viewSourceIndices.push(item.sourceIndex);
         continue;
@@ -427,6 +433,7 @@ export class TranscriptContainer implements DomComponent, TranscriptGroupInterac
       viewChildren,
       viewSourceIndices,
       widthAware,
+      synced,
     };
     return this.projectionCache;
   }

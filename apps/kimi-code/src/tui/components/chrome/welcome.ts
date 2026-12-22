@@ -1,93 +1,82 @@
-import type { Component } from '@moonshot-ai/pi-tui';
 import { truncateToWidth, visibleWidth } from '@moonshot-ai/pi-tui';
+import { type Element, spansFromAnsi } from '@moonshot-ai/pi-tui/dom';
 import chalk from 'chalk';
 
 import { effectiveModelAlias } from '@moonshot-ai/kimi-code-sdk/lite';
 
-import { isRainbowDancing, renderDanceWelcomeHeader } from '#/tui/easter-eggs/dance';
+import { blankRow } from '#/tui/components/dialogs/dialog-elements';
+import {
+  framedBox,
+  truncatedLine,
+  unwrapped,
+  WidthAwareMessageComponent,
+} from '#/tui/components/messages/message-elements';
+import { unselectableAnsiNodes } from '#/tui/components/messages/truncated-header-line';
+import {
+  getRainbowDanceView,
+  isRainbowDancing,
+  renderDanceWelcomeHeader,
+  type WelcomeHeaderRow,
+} from '#/tui/easter-eggs/dance';
 import type { AppState } from '#/tui/types';
 import { currentTheme } from '#/tui/theme';
 import { sessionWorkDir, sessionWorktree } from '#/tui/utils/session-work-dir';
 import { abbreviateHome } from '#/utils/paths';
 
-export class WelcomeComponent implements Component {
-  private state: AppState;
+const NARROWEST_BOX = 24;
+const LOGO = ['▐█▛█▛█▌', '▐█████▌'] as const;
+const LOGO_WIDTH = Math.max(...LOGO.map((row) => visibleWidth(row)));
+const LOGO_GAP = '  ';
+const PRODUCT_TITLE = 'Welcome to Kimi Code!';
 
-  constructor(state: AppState) {
-    this.state = state;
+export class WelcomeComponent extends WidthAwareMessageComponent {
+  private shown: string | undefined;
+
+  constructor(private readonly state: AppState) {
+    super({ paddingTop: 1 });
   }
 
-  invalidate(): void {}
+  syncAfterLayout(): void {
+    if (this.shown !== undefined && this.shown !== this.shownContent()) this.element.rebuild();
+  }
+
+  private shownContent(): string {
+    const phase = isRainbowDancing() ? getRainbowDanceView()?.phase : undefined;
+    return [phase, ...this.infoLines()].join('\n');
+  }
+
+  protected buildElements(width: number): Element[] {
+    this.shown = this.shownContent();
+    if (width < NARROWEST_BOX) return this.plainLines().map((line) => truncatedLine(line, width));
+    const contentWidth = width - 4;
+    return [
+      framedBox(
+        { paddingTop: 1, paddingBottom: 1, paddingLeft: 2 },
+        ...this.headerRows(contentWidth).map(({ logo, text }) =>
+          unwrapped(...unselectableAnsiNodes(logo + LOGO_GAP), ...spansFromAnsi(text)),
+        ),
+        blankRow(),
+        ...this.infoLines().map((line) => truncatedLine(line, contentWidth)),
+      ),
+      blankRow(),
+    ];
+  }
 
   render(width: number): string[] {
     const safeWidth = Math.max(0, width);
     const primary = (s: string): string => chalk.hex(currentTheme.palette.primary)(s);
-    const isLoggedOut = !this.state.model;
-    const activeModel = this.state.availableModels[this.state.model];
-    const effectiveActiveModel = activeModel === undefined ? undefined : effectiveModelAlias(activeModel);
 
-    if (safeWidth < 24) {
-      const title = chalk.bold.hex(currentTheme.palette.primary)('Welcome to Kimi Code!');
-      const prompt = isLoggedOut
-        ? chalk.hex(currentTheme.palette.warning)('Run /login or /provider to get started.')
-        : chalk.hex(currentTheme.palette.textDim)('Send /help for help information.');
-      const model = isLoggedOut
-        ? chalk.hex(currentTheme.palette.warning)('not set, run /login or /provider')
-        : (effectiveActiveModel?.displayName ?? effectiveActiveModel?.model ?? this.state.model);
-      return ['', title, prompt, `Model: ${model}`].map((line) =>
-        truncateToWidth(line, safeWidth, '…'),
-      );
+    if (safeWidth < NARROWEST_BOX) {
+      return ['', ...this.plainLines()].map((line) => truncateToWidth(line, safeWidth, '…'));
     }
 
     const innerWidth = Math.max(1, safeWidth - 4);
     const pad = '  ';
-
-    const logo = ['▐█▛█▛█▌', '▐█████▌'] as const;
-    const logoWidth = Math.max(...logo.map((row) => visibleWidth(row)));
-    const gap = '  ';
-    const textWidth = Math.max(4, innerWidth - logoWidth - gap.length);
-
-    const rightRow0 = truncateToWidth(
-      chalk.bold.hex(currentTheme.palette.primary)('Welcome to Kimi Code!'),
-      textWidth,
-      '…',
-    );
-    const dim = chalk.hex(currentTheme.palette.textDim);
-    const labelStyle = chalk.bold.hex(currentTheme.palette.textDim);
-    const rightRow1 = truncateToWidth(
-      dim(isLoggedOut ? 'Run /login or /provider to get started.' : 'Send /help for help information.'),
-      textWidth,
-      '…',
-    );
-
-    let renderedHeaderLines = [
-      primary(logo[0].padEnd(logoWidth)) + gap + rightRow0,
-      primary(logo[1].padEnd(logoWidth)) + gap + rightRow1,
+    const contentLines: string[] = [
+      ...this.headerRows(innerWidth).map(({ logo, text }) => logo + LOGO_GAP + text),
+      '',
+      ...this.infoLines(),
     ];
-    if (isRainbowDancing()) {
-      renderedHeaderLines = renderDanceWelcomeHeader(logo, textWidth, rightRow1);
-    }
-
-    const modelValue = isLoggedOut
-      ? chalk.hex(currentTheme.palette.warning)('not set, run /login or /provider')
-      : (effectiveActiveModel?.displayName ?? effectiveActiveModel?.model ?? this.state.model);
-
-    const worktree = sessionWorktree(this.state);
-    const infoLines = [
-      labelStyle('Directory: ') + sessionWorkDir(this.state),
-      ...(worktree === undefined
-        ? []
-        : [labelStyle('Worktree:  ') + `${worktree.name} of ${abbreviateHome(worktree.repoRoot)}`]),
-      labelStyle('Session:   ') + this.state.sessionId,
-      labelStyle('Model:     ') + modelValue,
-      labelStyle('Version:   ') + this.state.version,
-    ];
-
-    if (this.state.mcpServersSummary) {
-      infoLines.push(labelStyle('MCP:       ') + this.state.mcpServersSummary);
-    }
-
-    const contentLines: string[] = [...renderedHeaderLines, '', ...infoLines];
 
     const lines: string[] = [
       '',
@@ -107,5 +96,66 @@ export class WelcomeComponent implements Component {
     lines.push('');
 
     return lines.map((line) => truncateToWidth(line, safeWidth, '…'));
+  }
+
+  private isLoggedOut(): boolean {
+    return !this.state.model;
+  }
+
+  private modelLabel(): string {
+    if (this.isLoggedOut()) {
+      return chalk.hex(currentTheme.palette.warning)('not set, run /login or /provider');
+    }
+    const activeModel = this.state.availableModels[this.state.model];
+    const effective = activeModel === undefined ? undefined : effectiveModelAlias(activeModel);
+    return effective?.displayName ?? effective?.model ?? this.state.model;
+  }
+
+  private plainLines(): string[] {
+    const title = chalk.bold.hex(currentTheme.palette.primary)(PRODUCT_TITLE);
+    const prompt = this.isLoggedOut()
+      ? chalk.hex(currentTheme.palette.warning)('Run /login or /provider to get started.')
+      : chalk.hex(currentTheme.palette.textDim)('Send /help for help information.');
+    return [title, prompt, `Model: ${this.modelLabel()}`];
+  }
+
+  private headerRows(contentWidth: number): readonly WelcomeHeaderRow[] {
+    const textWidth = Math.max(4, contentWidth - LOGO_WIDTH - LOGO_GAP.length);
+    const primary = chalk.hex(currentTheme.palette.primary);
+    const prompt = truncateToWidth(
+      chalk.hex(currentTheme.palette.textDim)(
+        this.isLoggedOut()
+          ? 'Run /login or /provider to get started.'
+          : 'Send /help for help information.',
+      ),
+      textWidth,
+      '…',
+    );
+    if (isRainbowDancing()) return renderDanceWelcomeHeader(LOGO, textWidth, prompt);
+    const title = truncateToWidth(
+      chalk.bold.hex(currentTheme.palette.primary)(PRODUCT_TITLE),
+      textWidth,
+      '…',
+    );
+    return [
+      { logo: primary(LOGO[0].padEnd(LOGO_WIDTH)), text: title },
+      { logo: primary(LOGO[1].padEnd(LOGO_WIDTH)), text: prompt },
+    ];
+  }
+
+  private infoLines(): string[] {
+    const label = chalk.bold.hex(currentTheme.palette.textDim);
+    const worktree = sessionWorktree(this.state);
+    const lines = [label('Directory: ') + sessionWorkDir(this.state)];
+    if (worktree !== undefined) {
+      lines.push(label('Worktree:  ') + `${worktree.name} of ${abbreviateHome(worktree.repoRoot)}`);
+    }
+    lines.push(
+      label('Session:   ') + this.state.sessionId,
+      label('Model:     ') + this.modelLabel(),
+      label('Version:   ') + this.state.version,
+    );
+    if (this.state.mcpServersSummary) lines.push(label('MCP:       ') + this.state.mcpServersSummary);
+    return lines;
   }
 }

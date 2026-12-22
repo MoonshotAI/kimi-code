@@ -27,6 +27,10 @@ export interface HasLayoutWidth {
   setLayoutWidth(width: number): void;
 }
 
+export interface SyncsAfterLayout {
+  syncAfterLayout(): void;
+}
+
 export interface HasDetailLayoutWidth {
   setDetailLayoutWidth(width: number): void;
 }
@@ -106,6 +110,15 @@ export function hasLayoutWidth(value: unknown): value is HasLayoutWidth {
     value !== null &&
     'setLayoutWidth' in value &&
     typeof (value as HasLayoutWidth).setLayoutWidth === 'function'
+  );
+}
+
+export function syncsAfterLayout(value: unknown): value is SyncsAfterLayout {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'syncAfterLayout' in value &&
+    typeof (value as SyncsAfterLayout).syncAfterLayout === 'function'
   );
 }
 
