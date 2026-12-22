@@ -6,6 +6,7 @@ import {
   type GitLineStats,
   type GitRevisionChanges,
   type GitStatusEntry,
+  type KimiWebApi,
   type TurnFileHistoryChange,
 } from '@moonshot-ai/app-core/api';
 import { buildWholeFileDiffLines, parseDiff } from '@moonshot-ai/app-core/client';
@@ -18,6 +19,7 @@ import {
   fileStageState,
   isGeneratedChangePath,
   type ChangesPanelScope,
+  type ChangesViewState,
   type TurnDiffUnavailable,
 } from '../stores/changes';
 
@@ -250,10 +252,40 @@ export function useChanges() {
     }));
   }
 
+  function fetchTurnChanges(
+    api: KimiWebApi,
+    sessionId: string,
+    view: Pick<ChangesViewState, 'turnNumber' | 'turnNumbers'>,
+    signal?: AbortSignal,
+  ): Promise<TurnFileHistoryChange[]> {
+    const segments = view.turnNumbers.length > 0 ? view.turnNumbers : view.turnNumber === null ? [] : [view.turnNumber];
+    return Promise.all(
+      segments.map(async (seg) => {
+        const result = await api.getTurnFileChanges(sessionId, seg, { signal });
+        return result === 'unrecorded' ? [] : result.map((change) => ({ ...change, daemonTurnId: seg }));
+      }),
+    ).then((results) => results.flat());
+  }
+
+  async function fetchRevision(
+    api: KimiWebApi,
+    sessionId: string,
+    root: string | undefined,
+    revision: { scope: 'commit'; ref: string | null } | { scope: 'branch'; base: string | undefined },
+    signal?: AbortSignal,
+  ): Promise<GitRevisionChanges | null> {
+    const wanted = revision.scope === 'commit'
+      ? revision.ref ? { scope: revision.scope, ref: revision.ref } : null
+      : revision.base ? { scope: revision.scope, base: revision.base } : null;
+    if (wanted === null) return null;
+    const res = await api.getGitStatus(sessionId, { root, includePullRequest: false, revision: wanted }, { signal });
+    return res.revision ?? null;
+  }
+
   async function loadChanges(
     sessionId: string,
     opts?: { root?: string; refresh?: boolean; turnNumber?: number },
-  ): Promise<void> {
+  ): Promise<boolean> {
     const root = opts?.root;
     const key = changesViewKey(sessionId, root);
     if (opts?.turnNumber !== undefined && store.viewOf(key).turnNumber !== opts.turnNumber) {
@@ -267,6 +299,7 @@ export function useChanges() {
     const controller = new AbortController();
     viewControllers.set(key, controller);
     const signal = controller.signal;
+    let errorSource: 'status' | 'content' = scope === 'turn' ? 'content' : 'status';
 
     try {
       const api = getClientApi();
@@ -285,60 +318,43 @@ export function useChanges() {
       );
 
       if (scope === 'turn') {
-        const turnNumber = view.turnNumber;
-        const segments = view.turnNumbers.length > 0 ? view.turnNumbers : turnNumber === null ? [] : [turnNumber];
-        const [status, segmentResults] = await Promise.all([
-          statusPromise.catch(() => null),
-          Promise.all(
-            segments.map(async (seg) => {
-              const result = await api.getTurnFileChanges(sessionId, seg, { signal });
-              if (result === 'unrecorded') return [];
-              return result.map((change) => ({ ...change, daemonTurnId: seg }));
-            }),
-          ),
+        let statusError: string | null = null;
+        const [status, turnChanges] = await Promise.all([
+          statusPromise.catch((error: unknown) => {
+            statusError = errorMessage(error);
+            return null;
+          }),
+          fetchTurnChanges(api, sessionId, view, signal),
         ]);
-        if (signal.aborted || !store.isViewSeqCurrent(key, seq)) return;
+        if (signal.aborted || !store.isViewSeqCurrent(key, seq)) return false;
+        const hadStatus = store.viewOf(key).status !== null;
         if (status) store.viewOf(key).status = status;
-        store.commitTurnChanges(key, seq, segmentResults.flat());
+        const staleError = status ? status.statsError ?? null : hadStatus ? statusError : null;
+        store.commitTurnChanges(key, seq, turnChanges, staleError);
         store.applyDefaultCollapse(key, changeFilesOf(key).map((f) => f.path));
-        return;
+        return staleError === null;
       }
 
       const status = await statusPromise;
-      if (signal.aborted || !store.isViewSeqCurrent(key, seq)) return;
+      errorSource = 'content';
+      if (signal.aborted || !store.isViewSeqCurrent(key, seq)) return false;
       if (scope === 'commit' && !commitSha && status.commits && status.commits.length > 0) {
         commitSha = status.commits[0]!.sha;
         store.viewOf(key).commitSha = commitSha;
       }
 
       let revision: GitRevisionChanges | null = null;
-      if (scope === 'commit') {
-        if (commitSha) {
-          const res = await api.getGitStatus(
-            sessionId,
-            { root, includePullRequest: false, revision: { scope: 'commit', ref: commitSha } },
-            { signal },
-          );
-          revision = res.revision ?? null;
-        }
-      } else if (scope === 'branch') {
-        const base = view.baseRef ?? status.defaultBranch;
-        if (base) {
-          const res = await api.getGitStatus(
-            sessionId,
-            { root, includePullRequest: false, revision: { scope: 'branch', base } },
-            { signal },
-          );
-          revision = res.revision ?? null;
-        }
-      }
-      if (signal.aborted || !store.isViewSeqCurrent(key, seq)) return;
+      if (scope === 'commit') revision = await fetchRevision(api, sessionId, root, { scope, ref: commitSha }, signal);
+      else if (scope === 'branch') revision = await fetchRevision(api, sessionId, root, { scope, base: view.baseRef ?? status.defaultBranch }, signal);
+      if (signal.aborted || !store.isViewSeqCurrent(key, seq)) return false;
       store.commitStatus(key, seq, status, revision);
       store.applyDefaultCollapse(key, changeFilesOf(key).map((f) => f.path));
+      return status.statsError === undefined;
     } catch (error) {
-      if (isAbort(error) || signal.aborted || !store.isViewSeqCurrent(key, seq)) return;
+      if (isAbort(error) || signal.aborted || !store.isViewSeqCurrent(key, seq)) return false;
       logWarn('[useChanges] loadChanges failed', error);
-      store.failViewLoad(key, seq, errorMessage(error));
+      store.failViewLoad(key, seq, errorMessage(error), errorSource);
+      return false;
     }
   }
 
@@ -491,7 +507,7 @@ export function useChanges() {
     }
   }
 
-  function selectScope(
+  async function selectScope(
     sessionId: string,
     scope: ChangesPanelScope,
     opts?: { root?: string; commitSha?: string | null; baseRef?: string | null; turnNumber?: number | null },
@@ -502,10 +518,10 @@ export function useChanges() {
       const commits = store.viewOf(key).status?.commits;
       if (commits && commits.length > 0) store.setScope(key, scope, { commitSha: commits[0]!.sha });
     }
-    return loadChanges(sessionId, { root: opts?.root });
+    await loadChanges(sessionId, { root: opts?.root });
   }
 
-  function refreshChanges(sessionId: string, opts?: { root?: string }): Promise<void> {
+  function refreshChanges(sessionId: string, opts?: { root?: string }): Promise<boolean> {
     return loadChanges(sessionId, { root: opts?.root, refresh: true });
   }
 
@@ -517,16 +533,43 @@ export function useChanges() {
       return view?.status && !view.loading && !view.refreshing ? view.status : null;
     };
     if (idle() === null) return false;
-    const status = await getClientApi().getGitStatus(sessionId, {
-      root,
-      includePullRequest: false,
-      includeUntracked: true,
-      includeFileDetails: true,
-    });
+    let status: GitStatusEntry;
+    try {
+      status = await getClientApi().getGitStatus(sessionId, {
+        root,
+        includePullRequest: false,
+        includeUntracked: true,
+        includeFileDetails: true,
+      });
+    } catch (error) {
+      if (idle() !== null && !isAbort(error)) store.markStale(key, errorMessage(error));
+      throw error;
+    }
     const shown = idle();
-    if (shown === null || statusSignature(status) === statusSignature(shown)) return false;
+    if (shown === null) return false;
+    if (statusSignature(status) === statusSignature(shown)) {
+      if (status.statsError !== undefined) {
+        store.markStale(key, status.statsError);
+        return false;
+      }
+      const view = store.viewOf(key);
+      if (view.error === null && view.staleError === null) return false;
+      if (view.error !== null && view.errorSource === 'content') {
+        await fetchContent(sessionId, root);
+        if (idle() === null) return false;
+      }
+    }
     await loadChanges(sessionId, { root });
     return true;
+  }
+
+  async function fetchContent(sessionId: string, root: string | undefined): Promise<void> {
+    const key = changesViewKey(sessionId, root);
+    const view = store.viewOf(key);
+    const api = getClientApi();
+    if (view.scope === 'turn') await fetchTurnChanges(api, sessionId, view);
+    else if (view.scope === 'commit') await fetchRevision(api, sessionId, root, { scope: 'commit', ref: view.commitSha });
+    else if (view.scope === 'branch') await fetchRevision(api, sessionId, root, { scope: 'branch', base: effectiveBaseRef(key) });
   }
 
   async function probeFileChanges(sessionId: string, paths: readonly string[], opts?: { root?: string }): Promise<string[]> {

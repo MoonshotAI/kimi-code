@@ -1,15 +1,18 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from 'vue';
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, isImeKeyEvent, Kbd } from '@moonshot-ai/app-ui';
+import { Button, Icon, isImeKeyEvent, Kbd } from '@moonshot-ai/app-ui';
 import { resolveComposerBinding } from '@moonshot-ai/app-client/contracts';
 import { isSelectAllKeyEvent } from '@moonshot-ai/app-core/lib';
 import { composerSendHintKeys } from '../lib/composerSendHint';
+import { CommentSessionKey } from './commentSession';
 
 const props = defineProps<{
   fileName: string;
   line: number;
   draft: string;
+  deleted?: boolean;
+  lostCode?: string;
 }>();
 
 const emit = defineEmits<{
@@ -31,9 +34,23 @@ function autosize(): void {
   el.style.overflowY = capped ? 'auto' : 'hidden';
 }
 
+const session = inject(CommentSessionKey, null);
+const sessionId = session?.id;
+
 onMounted(() => {
-  input.value?.focus();
+  const caret = session?.caret;
   autosize();
+  if (!caret) {
+    input.value?.focus();
+  } else if (caret.focused) {
+    input.value?.focus({ preventScroll: true });
+    input.value?.setSelectionRange(caret.start, caret.end);
+  }
+});
+onBeforeUnmount(() => {
+  const el = input.value;
+  if (!el || !session || session.id !== sessionId) return;
+  session.caret = { focused: document.activeElement === el, start: el.selectionStart, end: el.selectionEnd };
 });
 watch(() => props.draft, () => void nextTick(autosize));
 
@@ -83,7 +100,11 @@ const enterHintKeys = computed(composerSendHintKeys);
 
 <template>
   <div class="ccb">
-    <div class="ccb-head">{{ t('diff.commentOn') }} <b>{{ fileName }}:{{ line }}</b></div>
+    <div class="ccb-head">{{ t('diff.commentOn') }} <b>{{ fileName }}:{{ line }}</b><template v-if="deleted"> ({{ t('diff.deletedLine') }})</template></div>
+    <div v-if="lostCode !== undefined" class="ccb-lost" role="status">
+      <span class="ccb-lost-note"><Icon name="alert-triangle" size="sm" />{{ t('diff.commentLineGone') }}</span>
+      <code v-if="lostCode.trim()" class="ccb-lost-code">{{ lostCode }}</code>
+    </div>
     <textarea
       ref="input"
       rows="2"
@@ -123,6 +144,25 @@ const enterHintKeys = computed(composerSendHintKeys);
 .ccb-head b {
   color: var(--color-text);
   font-weight: var(--weight-medium);
+}
+.ccb-lost {
+  margin-bottom: var(--space-2);
+  font-size: var(--text-xs);
+}
+.ccb-lost-note {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--color-warning);
+}
+.ccb-lost-code {
+  display: block;
+  margin-top: var(--space-1);
+  overflow: hidden;
+  color: var(--color-text-muted);
+  font-family: var(--font-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .ccb textarea {
   display: block;

@@ -532,6 +532,76 @@ describe('changesStore and useChanges', () => {
       expect(apiMock.readFile).toHaveBeenCalledWith('s1', { path: '/repo/src/a.ts', length: 1 });
     });
 
+    it('marks an open view stale when a probe fails and reloads it once git works again', async () => {
+      apiMock.getGitStatus.mockResolvedValue(baseStatus());
+      const { loadChanges, probeChanges } = useChanges();
+      await expect(loadChanges('s1', { root: '/repo' })).resolves.toBe(true);
+      const view = changesStore().viewOf(key);
+      const version = view.statusVersion;
+
+      apiMock.getGitStatus.mockRejectedValue(new Error('fatal: bad index'));
+      await expect(probeChanges('s1', { root: '/repo' })).rejects.toThrow('bad index');
+      expect(view).toMatchObject({ staleError: 'fatal: bad index', error: null, statusVersion: version });
+      expect(view.status?.branch).toBe('feat/changes');
+
+      apiMock.getGitStatus.mockResolvedValue(baseStatus());
+      await expect(probeChanges('s1', { root: '/repo' })).resolves.toBe(true);
+      expect(view).toMatchObject({ staleError: null, statusVersion: version + 1 });
+      await expect(probeChanges('s1', { root: '/repo' })).resolves.toBe(false);
+    });
+
+    it('clears a failed refresh from the probe although the status did not change', async () => {
+      apiMock.getGitStatus.mockResolvedValue(baseStatus());
+      const { loadChanges, refreshChanges, probeChanges } = useChanges();
+      await loadChanges('s1', { root: '/repo' });
+      apiMock.getGitStatus.mockRejectedValueOnce(new Error('fatal: bad index'));
+      await expect(refreshChanges('s1', { root: '/repo' })).resolves.toBe(false);
+      expect(changesStore().viewOf(key).error).toBe('fatal: bad index');
+      await expect(probeChanges('s1', { root: '/repo' })).resolves.toBe(true);
+      expect(changesStore().viewOf(key).error).toBeNull();
+    });
+
+    it('keeps showing a bad base until comparing with it works, without reloading on every probe', async () => {
+      let broken = true;
+      apiMock.getGitStatus.mockImplementation(async (_sid: string, input: { revision?: unknown }) => {
+        if (input.revision && broken) throw new Error('unknown commit: gone');
+        return input.revision ? { ...baseStatus(), revision: { files: [], additions: 0, deletions: 0 } } : baseStatus();
+      });
+      const { loadChanges, selectScope, probeChanges } = useChanges();
+      await loadChanges('s1', { root: '/repo' });
+      await selectScope('s1', 'branch', { root: '/repo', baseRef: 'gone' });
+      const view = changesStore().viewOf(key);
+      expect(view.error).toBe('unknown commit: gone');
+      await expect(probeChanges('s1', { root: '/repo' })).rejects.toThrow('gone');
+      expect(view.error).toBe('unknown commit: gone');
+      broken = false;
+      await expect(probeChanges('s1', { root: '/repo' })).resolves.toBe(true);
+      expect(view.error).toBeNull();
+    });
+
+    it('does not warn about git for the last turn of a folder that never had a git status', async () => {
+      apiMock.getGitStatus.mockRejectedValue(new Error('not a git repository'));
+      apiMock.getTurnFileChanges.mockResolvedValue([]);
+      const { selectScope, refreshChanges } = useChanges();
+      await selectScope('s1', 'turn', { root: '/repo', turnNumber: 1 });
+      expect(changesStore().viewOf(key).staleError).toBeNull();
+      await expect(refreshChanges('s1', { root: '/repo' })).resolves.toBe(true);
+    });
+
+    it('moves revealed lines with the old side of the diff', async () => {
+      const patch = (start: number): string => `@@ -${start},3 +${start},3 @@\n one\n-two\n+2\n three\n`;
+      apiMock.getGitStatus.mockResolvedValue(baseStatus());
+      const { loadChanges, loadChangeDiff } = useChanges();
+      await loadChanges('s1', { root: '/repo' });
+      const cacheKey = changesStore().diffCacheKey(key, 'uncommitted', 'src/b.ts');
+      apiMock.getFileDiff.mockResolvedValueOnce({ path: 'src/b.ts', diff: patch(5), truncated: false });
+      await loadChangeDiff('s1', 'src/b.ts', { root: '/repo' });
+      changesStore().revealLines(cacheKey, [5, 5]);
+      apiMock.getFileDiff.mockResolvedValueOnce({ path: 'src/b.ts', diff: patch(6), truncated: false });
+      await loadChangeDiff('s1', 'src/b.ts', { root: '/repo', force: true });
+      expect(changesStore().revealedLinesOf(cacheKey)).toEqual([[6, 6]]);
+    });
+
     it('does not probe a view that has no status yet', async () => {
       const { probeChanges } = useChanges();
       await expect(probeChanges('s1', { root: '/repo' })).resolves.toBe(false);

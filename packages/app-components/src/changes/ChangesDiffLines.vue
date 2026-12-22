@@ -14,7 +14,6 @@ import type { DiffSide, DiffTokensLookup } from './useDiffHighlighter';
 import ChangesCommentBox from './ChangesCommentBox.vue';
 
 export interface DiffCommentTarget {
-  hunkId: string;
   line: number;
   side: DiffSide;
 }
@@ -70,20 +69,19 @@ function cellNo(cell: DiffCell | null, side: DiffSide): number | undefined {
 }
 
 function commentOn(cell: DiffCell, side: DiffSide): void {
-  const line = side === 'old' ? cell.oldNo : cell.newNo;
+  const onOldSide = side === 'old' && cell.kind !== 'context';
+  const line = onOldSide ? cell.oldNo : cell.newNo;
   if (line === undefined) return;
-  emit('startComment', { hunkId: props.hunk.id, line, side });
+  emit('startComment', { line, side: onOldSide ? 'old' : 'new' });
 }
 
-function isCommentTarget(side: DiffSide, lineNo: number | undefined): boolean {
+function isCommentTarget(oldNo: number | undefined, newNo: number | undefined): boolean {
   const target = props.commentTarget;
-  return (
-    target !== null &&
-    target !== undefined &&
-    target.hunkId === props.hunk.id &&
-    target.side === side &&
-    target.line === lineNo
-  );
+  return !!target && target.line === (target.side === 'old' ? oldNo : newNo);
+}
+
+function commentLabel(cell: DiffCell): string {
+  return cell.kind === 'del' ? t('diff.commentOnDeletedLine', { line: cell.oldNo }) : t('diff.commentOnLine', { line: cell.newNo });
 }
 
 const rowsEl = ref<HTMLElement>();
@@ -147,7 +145,7 @@ onMounted(() => {
   void nextTick(measureSideScroll);
 });
 watch(
-  () => [props.layout, props.wrap, props.hunk.id, props.wordHighlight, props.hideWhitespace] as const,
+  () => [props.layout, props.wrap, props.hunk, props.wordHighlight, props.hideWhitespace] as const,
   () => {
     if (rowsEl.value) {
       rowsObserver?.unobserve(rowsEl.value);
@@ -172,7 +170,7 @@ onBeforeUnmount(() => rowsObserver?.disconnect());
                 v-if="(row.newNo ?? row.oldNo) !== undefined"
                 type="button"
                 class="cdl-plus"
-                :aria-label="t('diff.commentOnLine', { line: row.newNo ?? row.oldNo })"
+                :aria-label="commentLabel(row)"
                 @click.stop="commentOn(row, row.kind === 'del' ? 'old' : 'new')"
               ><Icon name="plus" size="sm" /></button>
             </span>
@@ -180,9 +178,10 @@ onBeforeUnmount(() => rowsObserver?.disconnect());
             <span class="cdl-code"><template v-for="(seg, si) in segmentsOf(row, row.kind === 'del' ? 'old' : 'new')" :key="si"><mark v-if="seg.marked" :style="{ color: seg.color }">{{ seg.text }}</mark><span v-else :style="{ color: seg.color }">{{ seg.text }}</span></template></span>
           </div>
           <ChangesCommentBox
-            v-if="isCommentTarget(row.kind === 'del' ? 'old' : 'new', row.kind === 'del' ? row.oldNo : row.newNo)"
+            v-if="isCommentTarget(row.oldNo, row.newNo)"
             :file-name="fileName"
             :line="commentTarget?.line ?? 0"
+            :deleted="commentTarget?.side === 'old'"
             :draft="commentDraft"
             @update-draft="emit('updateCommentDraft', $event)"
             @submit="emit('submitComment')"
@@ -200,7 +199,7 @@ onBeforeUnmount(() => rowsObserver?.disconnect());
                 v-if="row.left && row.left.oldNo !== undefined"
                 type="button"
                 class="cdl-plus cdl-plus-left"
-                :aria-label="t('diff.commentOnLine', { line: row.left.oldNo })"
+                :aria-label="commentLabel(row.left)"
                 @click.stop="commentOn(row.left, 'old')"
               ><Icon name="plus" size="sm" /></button>
             </span>
@@ -211,17 +210,18 @@ onBeforeUnmount(() => rowsObserver?.disconnect());
                 v-if="row.right && row.right.newNo !== undefined"
                 type="button"
                 class="cdl-plus"
-                :aria-label="t('diff.commentOnLine', { line: row.right.newNo })"
+                :aria-label="commentLabel(row.right)"
                 @click.stop="commentOn(row.right, 'new')"
               ><Icon name="plus" size="sm" /></button>
             </span>
             <span class="cdl-code" :class="row.right ? `is-${row.right.kind}` : 'is-empty'" :data-line="cellNo(row.right, 'new')"><template v-if="row.right"><template v-for="(seg, si) in segmentsOf(row.right, 'new')" :key="si"><mark v-if="seg.marked" :style="{ color: seg.color }">{{ seg.text }}</mark><span v-else :style="{ color: seg.color }">{{ seg.text }}</span></template></template></span>
           </div>
           <ChangesCommentBox
-            v-if="isCommentTarget('old', cellNo(row.left, 'old')) || isCommentTarget('new', cellNo(row.right, 'new'))"
+            v-if="isCommentTarget(row.left?.oldNo, row.right?.newNo)"
             class="cdl-cbox-split"
             :file-name="fileName"
             :line="commentTarget?.line ?? 0"
+            :deleted="commentTarget?.side === 'old'"
             :draft="commentDraft"
             @update-draft="emit('updateCommentDraft', $event)"
             @submit="emit('submitComment')"

@@ -6,6 +6,7 @@ import type {
   GitStatusEntry,
   TurnFileHistoryChange,
 } from '@moonshot-ai/app-core/api';
+import { followOldLineRanges, type DiffLineRange } from '@moonshot-ai/app-core/client';
 import type { DiffViewLine } from '@moonshot-ai/app-core/client/types';
 import { clientPinia } from './pinia';
 
@@ -39,6 +40,8 @@ export interface ChangesViewState {
   loading: boolean;
   refreshing: boolean;
   error: string | null;
+  errorSource: 'status' | 'content' | null;
+  staleError: string | null;
   statusVersion: number;
   expandedContextByPath: Record<string, number>;
 }
@@ -109,6 +112,8 @@ function createViewState(): ChangesViewState {
     loading: false,
     refreshing: false,
     error: null,
+    errorSource: null,
+    staleError: null,
     statusVersion: 0,
     expandedContextByPath: {},
   };
@@ -171,6 +176,7 @@ export const useChangesStore = defineStore('kimi.changes', () => {
   const views = ref<Record<string, ChangesViewState>>({});
   const diffs = ref<Record<string, ChangesFileDiffState>>({});
   const collapsedByScope = ref<Record<string, Record<string, true>>>({});
+  const revealedLines = ref<Record<string, readonly DiffLineRange[]>>({});
   const scrollTopByView = ref<Record<string, number>>({});
   const prefs = ref<ChangesDisplayPrefs>(loadPrefs());
   let generation = 0;
@@ -250,12 +256,14 @@ export const useChangesStore = defineStore('kimi.changes', () => {
     view.loading = false;
     view.refreshing = false;
     view.error = null;
+    view.staleError = status.statsError ?? null;
   }
 
   function commitTurnChanges(
     key: string,
     seq: number,
     changes: readonly TurnFileHistoryChange[] | 'unrecorded',
+    staleError: string | null = null,
   ): void {
     if (!isViewSeqCurrent(key, seq)) return;
     const view = viewOf(key);
@@ -263,14 +271,22 @@ export const useChangesStore = defineStore('kimi.changes', () => {
     view.loading = false;
     view.refreshing = false;
     view.error = null;
+    view.staleError = staleError;
   }
 
-  function failViewLoad(key: string, seq: number, message: string): void {
+  function failViewLoad(key: string, seq: number, message: string, source: 'status' | 'content'): void {
     if (!isViewSeqCurrent(key, seq)) return;
     const view = viewOf(key);
     view.loading = false;
     view.refreshing = false;
     view.error = message;
+    view.errorSource = source;
+    view.staleError = null;
+  }
+
+  function markStale(key: string, message: string): void {
+    const view = peekView(key);
+    if (view && view.error === null) view.staleError = message;
   }
 
   function applyDefaultCollapse(key: string, paths: readonly string[]): void {
@@ -306,8 +322,16 @@ export const useChangesStore = defineStore('kimi.changes', () => {
 
   function setExpandedContext(key: string, path: string, contextLines: number): void {
     const view = viewOf(key);
-    view.expandedContextByPath = { ...view.expandedContextByPath, [path]: contextLines };
+    view.expandedContextByPath = { ...view.expandedContextByPath, [path]: Math.max(contextLines, view.expandedContextByPath[path] ?? 0) };
     setFileCollapsed(key, path, false);
+  }
+
+  function revealedLinesOf(cacheKey: string): readonly DiffLineRange[] {
+    return revealedLines.value[cacheKey] ?? [];
+  }
+
+  function revealLines(cacheKey: string, range: DiffLineRange): void {
+    revealedLines.value[cacheKey] = [...revealedLinesOf(cacheKey), range];
   }
 
   function diffCacheKey(viewKey: string, scopeToken: string, path: string): string {
@@ -323,7 +347,7 @@ export const useChangesStore = defineStore('kimi.changes', () => {
     diffSeqs.set(cacheKey, seq);
     const existing = diffs.value[cacheKey];
     if (existing !== undefined && existing.fetchedVersion !== undefined) {
-      diffs.value[cacheKey] = { ...existing, loading: false, refreshing: true, error: undefined };
+      diffs.value[cacheKey] = { ...existing, loading: false, refreshing: true, error: existing.lines.length > 0 ? existing.error : undefined };
     } else {
       diffs.value[cacheKey] = { lines: [], loading: true };
     }
@@ -332,6 +356,11 @@ export const useChangesStore = defineStore('kimi.changes', () => {
 
   function commitDiff(cacheKey: string, seq: number, state: Omit<ChangesFileDiffState, 'loading' | 'refreshing'>): void {
     if (diffSeqs.get(cacheKey) !== seq) return;
+    const previous = diffs.value[cacheKey]?.lines ?? [];
+    const revealed = revealedLines.value[cacheKey];
+    if (revealed !== undefined && previous.length > 0 && state.lines.length > 0) {
+      revealedLines.value[cacheKey] = followOldLineRanges(revealed, previous, state.lines);
+    }
     diffs.value[cacheKey] = { ...state, loading: false, refreshing: false };
   }
 
@@ -387,6 +416,9 @@ export const useChangesStore = defineStore('kimi.changes', () => {
     for (const key of Object.keys(scrollTopByView.value)) {
       if (key === sessionId || key.startsWith(prefix)) delete scrollTopByView.value[key];
     }
+    for (const key of Object.keys(revealedLines.value)) {
+      if (key.startsWith(prefix)) delete revealedLines.value[key];
+    }
     clearDiffsMatching((key) => key.startsWith(prefix));
   }
 
@@ -394,6 +426,7 @@ export const useChangesStore = defineStore('kimi.changes', () => {
     views.value = {};
     diffs.value = {};
     collapsedByScope.value = {};
+    revealedLines.value = {};
     scrollTopByView.value = {};
     viewSeqs.clear();
     diffSeqs.clear();
@@ -415,11 +448,14 @@ export const useChangesStore = defineStore('kimi.changes', () => {
     commitStatus,
     commitTurnChanges,
     failViewLoad,
+    markStale,
     applyDefaultCollapse,
     isFileCollapsed,
     setFileCollapsed,
     setAllCollapsed,
     setExpandedContext,
+    revealedLinesOf,
+    revealLines,
     diffCacheKey,
     diffOf,
     beginDiffLoad,

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, h, nextTick, type App } from 'vue';
+import { createTwoFilesPatch } from 'diff';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { IconResolverKey } from '@moonshot-ai/app-ui';
 import type { GitStatusEntry, KimiWebApi } from '@moonshot-ai/app-core/api';
@@ -558,6 +559,196 @@ describe('ChangesPanel', () => {
       side: 'new',
       code: 'new line',
       comment: 'Please rename this',
+    });
+  });
+
+  describe('while the working tree changes', () => {
+    const FILE = 'src/gitService.ts';
+    const card = (el: HTMLElement): HTMLElement => el.querySelector<HTMLElement>(`.cfc[data-path="${FILE}"]`)!;
+    const gaps = (el: HTMLElement): string[] => [...card(el).querySelectorAll('.cfc-exp')].map((gap) => gap.textContent!.trim());
+
+    function serveFile(before: readonly string[], after: () => readonly string[]): void {
+      apiMock.getFileDiff.mockImplementation(async (_sid, path, input) => ({
+        path,
+        diff: createTwoFilesPatch('a', 'b', `${before.join('\n')}\n`, `${after().join('\n')}\n`, '', '', { context: input.contextLines ?? 3 }),
+        truncated: false,
+      }));
+    }
+
+    function mountCommenting(onAttachComment = vi.fn()): HTMLElement {
+      host = document.createElement('div');
+      document.body.append(host);
+      app = createApp(ChangesPanel, { sessionId: 's1', cwd: '/repo', root: '/repo', roots: ['/repo'], onAttachComment });
+      app.use(createKimiI18n({ locale: 'en' }));
+      app.provide(IconResolverKey, (name) => () => h('svg', { 'data-icon': name }));
+      app.mount(host);
+      return host;
+    }
+
+    async function reload(): Promise<void> {
+      await useChanges().loadChanges('s1', { root: '/repo' });
+      await flush();
+    }
+
+    async function commentOn(el: HTMLElement, row: string, text: string): Promise<void> {
+      [...card(el).querySelectorAll<HTMLElement>('.cdl-row')].find((item) => item.querySelector('.cdl-code')!.textContent === row)!.querySelector<HTMLButtonElement>('.cdl-plus')!.click();
+      await flush();
+      const input = el.querySelector<HTMLTextAreaElement>('.ccb textarea')!;
+      input.value = text;
+      input.dispatchEvent(new Event('input'));
+      await flush();
+    }
+
+    const OLD = Array.from({ length: 90 }, (_, i) => `line ${i + 1}`);
+    const EDITED = OLD.with(19, 'twenty').with(49, 'fifty').with(79, 'eighty');
+
+    it('expands one gap of a file and leaves the others closed, also after a live refresh', async () => {
+      let after: readonly string[] = EDITED;
+      serveFile(OLD, () => after);
+      const el = mountPanel();
+      await flush();
+      expect(gaps(el)).toEqual(['16 unchanged lines', '23 unchanged lines', '23 unchanged lines']);
+
+      card(el).querySelectorAll<HTMLButtonElement>('.cfc-exp')[1]!.click();
+      await flush();
+      expect(gaps(el)).toEqual(['16 unchanged lines', '23 unchanged lines']);
+      expect(card(el).textContent).toContain('line 35');
+      expect(card(el).textContent).not.toContain('line 65');
+
+      after = ['top', ...EDITED];
+      await reload();
+      expect(gaps(el)).toEqual(['13 unchanged lines', '23 unchanged lines']);
+      expect(card(el).textContent).toContain('line 35');
+    });
+
+    it('keeps a half-written comment, its caret and its line through live edits, and says when the line is gone', async () => {
+      const attach = vi.fn();
+      let after: readonly string[] = EDITED;
+      serveFile(OLD, () => after);
+      const el = mountCommenting(attach);
+      await flush();
+      await commentOn(el, 'fifty', 'half written');
+      el.querySelector<HTMLTextAreaElement>('.ccb textarea')!.setSelectionRange(4, 4);
+
+      after = ['top', 'fifty', ...EDITED.with(47, 'forty-eight')];
+      await reload();
+      const box = (): HTMLElement => el.querySelector<HTMLElement>('.ccb')!;
+      const input = (): HTMLTextAreaElement => box().querySelector('textarea')!;
+      expect(box().previousElementSibling!.textContent).toContain('fifty');
+      expect(box().querySelector('.ccb-head')!.textContent).toBe('Comment on gitService.ts:52');
+      expect([input().value, document.activeElement === input(), input().selectionStart]).toEqual(['half written', true, 4]);
+
+      after = ['top', ...EDITED.with(49, 'rewritten')];
+      await reload();
+      expect(card(el).querySelector('.ccb')).toBeNull();
+      expect(box().textContent).toContain('This line is no longer in the diff. Your comment is kept.');
+      expect(box().querySelector('.ccb-lost-code')!.textContent).toBe('fifty');
+      expect([input().value, document.activeElement === input()]).toEqual(['half written', true]);
+
+      box().querySelector<HTMLButtonElement>('.ccb-actions button:last-child')!.click();
+      await flush();
+      expect(attach).toHaveBeenCalledExactlyOnceWith({ path: FILE, line: 50, side: 'new', code: 'fifty', comment: 'half written', outdated: true });
+      expect(el.querySelector('.ccb')).toBeNull();
+    });
+
+    it('keeps the comment when the file leaves the list and puts it back on its line when the file returns', async () => {
+      serveFile(OLD, () => EDITED);
+      const el = mountCommenting();
+      await flush();
+      await commentOn(el, 'fifty', 'half written');
+      apiMock.getGitStatus.mockResolvedValue({ ...statusFixture(), files: [] });
+      await reload();
+      expect(card(el)).toBeNull();
+      expect(el.querySelector<HTMLTextAreaElement>('.ccb textarea')!.value).toBe('half written');
+      apiMock.getGitStatus.mockResolvedValue(statusFixture());
+      await reload();
+      expect(card(el).querySelector<HTMLTextAreaElement>('.ccb textarea')!.value).toBe('half written');
+      expect(el.querySelector('.ccb-lost')).toBeNull();
+    });
+
+    it('does not swap the diff under an input method that is composing', async () => {
+      let after: readonly string[] = EDITED;
+      serveFile(OLD, () => after);
+      const el = mountCommenting();
+      await flush();
+      await commentOn(el, 'fifty', 'ni');
+      const input = el.querySelector<HTMLTextAreaElement>('.ccb textarea')!;
+      input.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+      after = ['top', ...EDITED.with(47, 'forty-eight')];
+      await reload();
+      expect(el.querySelector('.ccb textarea')).toBe(input);
+      expect(card(el).textContent).not.toContain('forty-eight');
+      input.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
+      await flush();
+      expect(card(el).textContent).toContain('forty-eight');
+      expect(el.querySelector('.ccb-head')!.textContent).toBe('Comment on gitService.ts:51');
+    });
+
+    it('attaches a comment on a deleted line to the old side', async () => {
+      const attach = vi.fn();
+      serveFile(OLD, () => ['top', ...OLD.toSpliced(49, 1)]);
+      const el = mountCommenting(attach);
+      await flush();
+      await commentOn(el, 'line 50', 'why?');
+      expect(el.querySelector('.ccb-head')!.textContent).toBe('Comment on gitService.ts:50 (deleted line)');
+      el.querySelector<HTMLButtonElement>('.ccb-actions button:last-child')!.click();
+      expect(attach).toHaveBeenCalledExactlyOnceWith({ path: FILE, line: 50, side: 'old', code: 'line 50', comment: 'why?' });
+    });
+  });
+
+  describe('when git fails', () => {
+    const titles: unknown[] = [];
+    let off: () => void;
+    beforeEach(() => {
+      titles.length = 0;
+      off = onToast((event) => { titles.push(event.options?.title); });
+    });
+    afterEach(() => { off(); });
+
+    async function refresh(el: HTMLElement): Promise<void> {
+      el.querySelector<HTMLButtonElement>('.ctb-actions [aria-label="Refresh"]')!.click();
+      await flush();
+    }
+
+    it.each([
+      ['the status', () => apiMock.getGitStatus.mockRejectedValue(new Error('git unavailable at /repo: fatal: bad index')), 'fatal: bad index'],
+      ['the line counts', () => apiMock.getGitStatus.mockResolvedValue({ ...statusFixture(), statsError: 'git diff-files: fatal' }), 'git diff-files: fatal'],
+    ])('warns instead of saying "Up to date" when %s cannot be read, until a refresh works', async (_name, breakGit, reason) => {
+      const el = mountPanel();
+      await flush();
+      breakGit();
+      await refresh(el);
+      expect(titles).toEqual([]);
+      const banner = el.querySelector('.cp-banner')!;
+      expect(banner.querySelector('.cp-banner-text')!.firstElementChild!.textContent).toBe('Could not update. These changes may be out of date.');
+      expect(banner.querySelector('.cp-banner-reason')!.textContent).toBe(reason);
+      expect(el.querySelector('.cfc')).not.toBeNull();
+
+      apiMock.getGitStatus.mockResolvedValue(statusFixture());
+      await refresh(el);
+      expect(el.querySelector('.cp-banner')).toBeNull();
+      expect(titles).toEqual(['Up to date']);
+    });
+
+    it('marks a file whose diff could not be updated and holds back "Up to date"', async () => {
+      const el = mountPanel();
+      await flush();
+      apiMock.getFileDiff.mockRejectedValue(new Error('fatal: bad object'));
+      await refresh(el);
+      expect(titles).toEqual([]);
+      expect(el.querySelector('.cfc-stale')!.textContent).toContain('Could not update this diff. It may be out of date.');
+      expect(el.querySelector('.cfc')!.textContent).toContain('new line');
+    });
+
+    it('does not say "Up to date" in Last turn while git is broken', async () => {
+      apiMock.getTurnFileChanges.mockResolvedValue([]);
+      const el = mountPanel();
+      await flush();
+      apiMock.getGitStatus.mockRejectedValue(new Error('fatal: bad index'));
+      await pickScope(el, 'Last turn');
+      await refresh(el);
+      expect(titles).toEqual([]);
+      expect(el.querySelector('.cp-banner')).not.toBeNull();
     });
   });
 

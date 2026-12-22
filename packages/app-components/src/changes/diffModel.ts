@@ -1,4 +1,5 @@
 import { diffArrays, diffWordsWithSpace } from 'diff';
+import type { DiffLineRange } from '@moonshot-ai/app-core/client';
 import type { DiffViewLine } from '@moonshot-ai/app-core/client/types';
 
 export type DiffLayout = 'unified' | 'split';
@@ -25,8 +26,8 @@ export interface SplitDiffRow {
 
 export interface HiddenContextGap {
   count: number;
-  lines: DiffViewLine[];
-  expanded?: boolean;
+  missing: number;
+  range: DiffLineRange;
 }
 
 export type HunkStaging = 'staged' | 'part' | 'unstaged';
@@ -42,6 +43,7 @@ export interface ChangeHunk {
   newStart: number;
   header: string;
   lines: DiffViewLine[];
+  lead?: DiffViewLine[];
   staging?: HunkStaging;
   gapBefore?: HiddenContextGap;
 }
@@ -53,7 +55,9 @@ export interface DiffRenderOptions {
 }
 
 const HUNK_HEADER = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@ ?(.*)$/;
-const CONTEXT_RADIUS = 3;
+const FUNCTION_LINE = /^[A-Za-z_$]/;
+const MAX_SIGNATURE_LENGTH = 80;
+export const CONTEXT_RADIUS = 3;
 
 export function parseHunkHeader(text: string): { oldStart: number; newStart: number; header: string } | null {
   const match = HUNK_HEADER.exec(text);
@@ -129,79 +133,121 @@ function markHunkStaging(hunks: ChangeHunk[], patches: StagingPatches | undefine
   }
 }
 
-function foldWholeFileLines(lines: readonly DiffViewLine[]): ChangeHunk[] {
-  const changedIdx: number[] = [];
-  for (let i = 0; i < lines.length; i++) {
-    const type = lines[i]!.type;
-    if (type === 'add' || type === 'del') changedIdx.push(i);
-  }
-  if (changedIdx.length === 0) return [];
-
-  const ranges: Array<[number, number]> = [];
-  for (const idx of changedIdx) {
-    const start = Math.max(0, idx - CONTEXT_RADIUS);
-    const end = Math.min(lines.length - 1, idx + CONTEXT_RADIUS);
-    const last = ranges[ranges.length - 1];
-    if (last && start <= last[1] + 1) last[1] = end;
-    else ranges.push([start, end]);
-  }
-
-  const hunks: ChangeHunk[] = [];
-  let cursor = 0;
-  ranges.forEach(([start, end], index) => {
-    const slice = lines.slice(start, end + 1);
-    const firstOld = slice.find((l) => l.oldNo !== undefined)?.oldNo ?? 0;
-    const firstNew = slice.find((l) => l.newNo !== undefined)?.newNo ?? 0;
-    const gapLines = lines.slice(cursor, start);
-    hunks.push({
-      id: `turn-${index}`,
-      oldStart: firstOld,
-      newStart: firstNew,
-      header: '',
-      lines: [...slice],
-      ...(gapLines.length > 0 ? { gapBefore: { count: gapLines.length, lines: [...gapLines] } } : {}),
-    });
-    cursor = end + 1;
-  });
-  return hunks;
+interface PatchChunk {
+  oldStart: number;
+  newStart: number;
+  header: string | null;
+  lines: DiffViewLine[];
 }
 
-export function buildHunks(lines: readonly DiffViewLine[], staging?: StagingPatches): ChangeHunk[] {
-  const hasMarkers = lines.some((line) => line.type === 'hunk');
-  if (!hasMarkers) {
-    const folded = foldWholeFileLines(lines);
-    markHunkStaging(folded, staging);
-    return folded;
-  }
+type GapItem = { missing: DiffLineRange } | { line: DiffViewLine };
 
-  const hunks: ChangeHunk[] = [];
-  let oldStart = 0;
-  let newStart = 0;
-  let header = '';
-  let current: DiffViewLine[] = [];
-  const flush = (): void => {
-    if (current.length === 0) return;
-    hunks.push({
-      id: `h-${hunks.length}-${oldStart}-${newStart}`,
-      oldStart,
-      newStart,
-      header,
-      lines: current,
-    });
-    current = [];
-  };
+function splitPatch(lines: readonly DiffViewLine[]): PatchChunk[] {
+  if (!lines.some((line) => line.type === 'hunk')) return [{ oldStart: 1, newStart: 1, header: null, lines: [...lines] }];
+  const chunks: PatchChunk[] = [];
   for (const line of lines) {
     if (line.type === 'hunk') {
-      flush();
       const parsed = parseHunkHeader(line.text);
-      oldStart = parsed?.oldStart ?? 0;
-      newStart = parsed?.newStart ?? 0;
-      header = parsed?.header ?? line.text;
-      continue;
+      chunks.push({ oldStart: parsed?.oldStart ?? 0, newStart: parsed?.newStart ?? 0, header: parsed?.header ?? line.text, lines: [] });
+    } else {
+      chunks.at(-1)?.lines.push(line);
     }
-    current.push(line);
   }
-  flush();
+  return chunks.filter((chunk) => chunk.lines.length > 0);
+}
+
+function changedRanges(lines: readonly DiffViewLine[]): Array<[number, number]> {
+  const ranges: Array<[number, number]> = [];
+  lines.forEach((line, index) => {
+    if (line.type !== 'add' && line.type !== 'del') return;
+    const start = Math.max(0, index - CONTEXT_RADIUS);
+    const end = Math.min(lines.length - 1, index + CONTEXT_RADIUS);
+    const last = ranges.at(-1);
+    if (last && start <= last[1] + 1) last[1] = end;
+    else ranges.push([start, end]);
+  });
+  return ranges;
+}
+
+function signatureBefore(chunk: PatchChunk, index: number): string {
+  if (chunk.header === null) return '';
+  for (let i = index - 1; i >= 0; i--) {
+    const line = chunk.lines[i]!;
+    if (line.type !== 'add' && FUNCTION_LINE.test(line.text)) return line.text.slice(0, MAX_SIGNATURE_LENGTH).trimEnd();
+  }
+  return chunk.header;
+}
+
+export function buildHunks(
+  lines: readonly DiffViewLine[],
+  staging?: StagingPatches,
+  revealed: readonly DiffLineRange[] = [],
+): ChangeHunk[] {
+  const isRevealed = (line: DiffViewLine): boolean =>
+    line.oldNo !== undefined && revealed.some(([from, to]) => line.oldNo! >= from && line.oldNo! <= to);
+  const hunks: ChangeHunk[] = [];
+  let changes = 0;
+  let gap: GapItem[] = [];
+  let hidden: HiddenContextGap | undefined;
+  let shown: DiffViewLine[] = [];
+
+  const takeHidden = (): Pick<ChangeHunk, 'gapBefore'> => {
+    const taken = hidden;
+    hidden = undefined;
+    return taken ? { gapBefore: taken } : {};
+  };
+  const flushShown = (): void => {
+    if (shown.length === 0) return;
+    const { oldNo = 0, newNo = 0 } = shown[0]!;
+    hunks.push({ id: `context-${oldNo}`, oldStart: oldNo, newStart: newNo, header: '', lines: shown, ...takeHidden() });
+    shown = [];
+  };
+  const placeGap = (): void => {
+    for (const item of gap) {
+      if ('line' in item && isRevealed(item.line)) {
+        shown.push(item.line);
+        continue;
+      }
+      flushShown();
+      const [from, to] = 'line' in item ? [item.line.oldNo ?? 0, item.line.oldNo ?? 0] : item.missing;
+      hidden = {
+        count: (hidden?.count ?? 0) + to - from + 1,
+        missing: (hidden?.missing ?? 0) + ('line' in item ? 0 : to - from + 1),
+        range: [hidden?.range[0] ?? from, to],
+      };
+    }
+    gap = [];
+  };
+
+  let lastOld = 0;
+  for (const chunk of splitPatch(lines)) {
+    if (chunk.oldStart > lastOld + 1) gap.push({ missing: [lastOld + 1, chunk.oldStart - 1] });
+    let cursor = 0;
+    for (const [start, end] of changedRanges(chunk.lines)) {
+      for (const line of chunk.lines.slice(cursor, start)) gap.push({ line });
+      placeGap();
+      const slice = chunk.lines.slice(start, end + 1);
+      hunks.push({
+        id: `change-${changes++}`,
+        oldStart: start === 0 ? chunk.oldStart : slice.find((line) => line.oldNo !== undefined)?.oldNo ?? 0,
+        newStart: start === 0 ? chunk.newStart : slice.find((line) => line.newNo !== undefined)?.newNo ?? 0,
+        header: signatureBefore(chunk, start),
+        lines: slice,
+        ...(shown.length > 0 ? { lead: shown } : {}),
+        ...takeHidden(),
+      });
+      shown = [];
+      cursor = end + 1;
+    }
+    for (const line of chunk.lines.slice(cursor)) gap.push({ line });
+    lastOld = Math.max(lastOld, chunk.oldStart - 1);
+    for (const line of chunk.lines) {
+      if (line.oldNo !== undefined && line.oldNo > lastOld) lastOld = line.oldNo;
+    }
+  }
+  if (changes === 0) return [];
+  placeGap();
+  flushShown();
   markHunkStaging(hunks, staging);
   return hunks;
 }
@@ -297,13 +343,12 @@ export function computeLineWordMarks(
   };
 }
 
-function withGap(hunk: ChangeHunk, hideWhitespace: boolean): DiffViewLine[] {
-  const gap = hunk.gapBefore?.expanded ? filterHunkLines(hunk.gapBefore.lines, hideWhitespace) : [];
-  return [...gap, ...filterHunkLines(hunk.lines, hideWhitespace)];
+function shownLines(hunk: ChangeHunk, hideWhitespace: boolean): DiffViewLine[] {
+  return [...(hunk.lead ?? []), ...filterHunkLines(hunk.lines, hideWhitespace)];
 }
 
 export function buildUnifiedRows(hunk: ChangeHunk, opts: Pick<DiffRenderOptions, 'wordHighlight' | 'hideWhitespace'>): UnifiedDiffRow[] {
-  const lines = withGap(hunk, opts.hideWhitespace);
+  const lines = shownLines(hunk, opts.hideWhitespace);
   const rows: UnifiedDiffRow[] = lines.map((line, index) => ({
     key: `${hunk.id}-${index}`,
     kind: line.type === 'hunk' ? 'context' : line.type,
@@ -334,7 +379,7 @@ export function buildUnifiedRows(hunk: ChangeHunk, opts: Pick<DiffRenderOptions,
 }
 
 export function buildSplitRows(hunk: ChangeHunk, opts: Pick<DiffRenderOptions, 'wordHighlight' | 'hideWhitespace'>): SplitDiffRow[] {
-  const blocks = pairDiffLines(withGap(hunk, opts.hideWhitespace));
+  const blocks = pairDiffLines(shownLines(hunk, opts.hideWhitespace));
   const out: SplitDiffRow[] = [];
   let index = 0;
   for (const block of blocks) {

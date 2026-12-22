@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { computed, inject, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue';
+import { computed, inject, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, provide, ref, shallowRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { EmptyState, focusMenuContainerItem, Icon, Menu, MenuItem, Spinner } from '@moonshot-ai/app-ui';
+import { followDiffLine, type DiffLineRange } from '@moonshot-ai/app-core/client';
+import type { DiffViewLine } from '@moonshot-ai/app-core/client/types';
 import { isWindowsPath, normalizeRelativePath, pathRelativeTo, resolveLocalPath } from '@moonshot-ai/app-core/lib';
 import { toast } from '@moonshot-ai/app-client/client';
 import { OpenInServiceKey, type OpenInAppEntry } from '@moonshot-ai/app-client/contracts';
@@ -12,6 +14,7 @@ import {
   changesStore,
   changesViewKey,
   type ChangesDisplayPrefs,
+  type ChangesFileDiffState,
   type ChangesPanelScope,
 } from '@moonshot-ai/app-client/stores';
 import ChangesHeader from './ChangesHeader.vue';
@@ -20,8 +23,10 @@ import ChangesToolbar from './ChangesToolbar.vue';
 import ChangesFileTree from './ChangesFileTree.vue';
 import ChangesFileCard from './ChangesFileCard.vue';
 import ChangesCommitMeta from './ChangesCommitMeta.vue';
+import ChangesCommentBox from './ChangesCommentBox.vue';
 import type { DiffCommentTarget } from './ChangesDiffLines.vue';
 import { countBranchCommits, formatCommitCount } from './branchCommits';
+import { CommentSessionKey, type CommentSession } from './commentSession';
 import { baseOfPath, groupChangeFiles, orderChangeFiles } from './changesNavigation';
 import FileTreeSidebarFrame from '../FileTreeSidebarFrame.vue';
 import { useAnchoredMenu } from '../composables/useAnchoredMenu';
@@ -43,7 +48,7 @@ const emit = defineEmits<{
   selectRoot: [root: string];
   openFile: [path: string];
   openFileTab: [path: string];
-  attachComment: [payload: { path: string; line: number; side: 'old' | 'new'; code: string; comment: string }];
+  attachComment: [payload: { path: string; line: number; side: 'old' | 'new'; code: string; comment: string; outdated?: boolean }];
 }>();
 
 const { t } = useI18n();
@@ -236,9 +241,16 @@ watch(
   { immediate: true },
 );
 
-function diffFor(path: string) {
+function diffKeyOf(path: string): string {
   const id = view.value ? changesScopeId(view.value) : 'uncommitted';
-  return store.diffOf(store.diffCacheKey(viewKey.value, id, path));
+  return store.diffCacheKey(viewKey.value, id, path);
+}
+
+const heldDiff = shallowRef<{ key: string; diff: ChangesFileDiffState | undefined } | null>(null);
+
+function diffFor(path: string): ChangesFileDiffState | undefined {
+  const key = diffKeyOf(path);
+  return heldDiff.value?.key === key ? heldDiff.value.diff : store.diffOf(key);
 }
 
 const PROBE_INTERVAL_MS = 1500;
@@ -263,9 +275,9 @@ function scheduleProbe(delay = PROBE_INTERVAL_MS): void {
   probeTimer = probeActive ? setTimeout(() => void runProbe(), delay) : null;
 }
 
-function onScreenWorktreeFiles(): ChangeFileSummary[] {
+function onScreenFiles(): ChangeFileSummary[] {
   const list = listEl.value;
-  if (!list || (scope.value !== 'uncommitted' && scope.value !== 'unstaged')) return [];
+  if (!list) return [];
   const top = list.scrollTop;
   const bottom = top + list.clientHeight;
   const byPath = new Map(files.value.map((file) => [file.path, file]));
@@ -274,7 +286,7 @@ function onScreenWorktreeFiles(): ChangeFileSummary[] {
     if (card.offsetTop >= bottom) break;
     if (card.offsetTop + card.offsetHeight <= top) continue;
     const file = byPath.get(card.dataset.path ?? '');
-    if (!file || file.status === 'deleted' || store.isFileCollapsed(viewKey.value, file.path)) continue;
+    if (!file || store.isFileCollapsed(viewKey.value, file.path)) continue;
     shown.push(file);
     if (shown.length >= PROBE_MAX_FILES) break;
   }
@@ -287,7 +299,12 @@ async function runProbe(): Promise<void> {
   if (sessionId && panelShown()) {
     try {
       const reloaded = await probeChanges(sessionId, { root: props.root });
-      const onScreen = reloaded ? [] : onScreenWorktreeFiles();
+      const shown = reloaded ? [] : onScreenFiles();
+      for (const file of shown) {
+        if (store.diffOf(diffKeyOf(file.path))?.error) requestFileDiff(file, true);
+      }
+      const onWorktree = scope.value === 'uncommitted' || scope.value === 'unstaged';
+      const onScreen = onWorktree ? shown.filter((file) => file.status !== 'deleted') : [];
       if (onScreen.length > 0) {
         const changed = new Set(await probeFileChanges(sessionId, onScreen.map((file) => file.path), { root: props.root }));
         for (const file of onScreen) {
@@ -320,9 +337,8 @@ function onVisibilityChange(): void {
   probeNow();
 }
 
-function requestFileDiff(file: ChangeFileSummary, force = false, contextLines?: number): void {
+function requestFileDiff(file: ChangeFileSummary, force = false): void {
   if (!props.sessionId) return;
-  const expandedCtx = view.value?.expandedContextByPath[file.path];
   void loadChangeDiff(props.sessionId, file.path, {
     root: props.root,
     cwd: props.cwd,
@@ -332,7 +348,7 @@ function requestFileDiff(file: ChangeFileSummary, force = false, contextLines?: 
     binary: file.binary,
     oversize: file.oversize,
     partlyStaged: scope.value === 'uncommitted' && file.stagedState === 'part' && file.status !== 'conflicted',
-    contextLines: contextLines ?? expandedCtx,
+    contextLines: view.value?.expandedContextByPath[file.path],
     force,
   });
 }
@@ -352,9 +368,11 @@ function toggleCollapseAll(): void {
   }
 }
 
-function expandContext(file: ChangeFileSummary, contextLines: number): void {
+function revealLines(file: ChangeFileSummary, range: DiffLineRange, contextLines?: number): void {
+  store.revealLines(diffKeyOf(file.path), range);
+  if (contextLines === undefined) return;
   store.setExpandedContext(viewKey.value, file.path, contextLines);
-  requestFileDiff(file, true, contextLines);
+  requestFileDiff(file, true);
 }
 
 function scrollToFile(path: string): void {
@@ -484,51 +502,111 @@ function onFileMenuKeydown(event: KeyboardEvent): void {
   focusMenuContainerItem(fileMenuRef.value?.el, event.key, event.shiftKey);
 }
 
-const commentTarget = ref<(DiffCommentTarget & { path: string; code: string }) | null>(null);
+const comment = shallowRef<{ key: string; path: string; line: DiffViewLine; lines: readonly DiffViewLine[] } | null>(null);
 const commentDraft = ref('');
+const commentSession: CommentSession = { id: 0, caret: null };
+provide(CommentSessionKey, commentSession);
+
+function targetOf(line: DiffViewLine): DiffCommentTarget {
+  return line.newNo === undefined ? { line: line.oldNo ?? 0, side: 'old' } : { line: line.newNo, side: 'new' };
+}
+
+const openComment = computed(() => {
+  const anchor = comment.value;
+  if (!anchor || anchor.key !== diffKeyOf(anchor.path)) return null;
+  const listed = files.value.some((file) => file.path === anchor.path);
+  const lines = listed ? diffFor(anchor.path)?.lines ?? [] : [];
+  const line = lines === anchor.lines ? anchor.line : followDiffLine(anchor.line, anchor.lines, lines);
+  return { path: anchor.path, code: anchor.line.text, lost: line === null, target: targetOf(line ?? anchor.line) };
+});
 
 function commentTargetFor(filePath: string): DiffCommentTarget | null {
-  const target = commentTarget.value;
-  return target && target.path === filePath ? target : null;
+  const open = openComment.value;
+  return open && !open.lost && open.path === filePath ? open.target : null;
 }
 
 function openExternalUrl(url: string): void {
   window.open(url, '_blank', 'noopener');
 }
 
-function onStartComment(file: ChangeFileSummary, target: DiffCommentTarget): void {
-  const diff = diffFor(file.path);
-  const line = diff?.lines.find((l) => (target.side === 'old' ? l.oldNo : l.newNo) === target.line);
-  commentTarget.value = { ...target, path: file.path, code: line?.text ?? '' };
+function setComment(next: typeof comment.value): void {
+  heldDiff.value = null;
+  comment.value = next;
   commentDraft.value = '';
+  commentSession.id += 1;
+  commentSession.caret = null;
+}
+
+function onStartComment(file: ChangeFileSummary, target: DiffCommentTarget): void {
+  const lines = diffFor(file.path)?.lines ?? [];
+  const line = lines.find((l) => (target.side === 'old' ? l.oldNo : l.newNo) === target.line);
+  const current = commentTargetFor(file.path);
+  if (!line || (current?.line === target.line && current.side === target.side)) return;
+  setComment({ key: diffKeyOf(file.path), path: file.path, line, lines });
 }
 
 function submitComment(): void {
-  const target = commentTarget.value;
-  if (!target) return;
+  const open = openComment.value;
+  if (!open) return;
   emit('attachComment', {
-    path: target.path,
-    line: target.line,
-    side: target.side,
-    code: target.code,
+    path: open.path,
+    ...open.target,
+    code: open.code,
     comment: commentDraft.value.trim(),
+    ...(open.lost ? { outdated: true } : {}),
   });
-  commentTarget.value = null;
-  commentDraft.value = '';
+  setComment(null);
   notify(t('diff.commentAdded'));
+}
+
+function onCompositionStart(event: CompositionEvent): void {
+  const open = openComment.value;
+  if (!open || open.lost || !(event.target as Element).closest('.ccb')) return;
+  heldDiff.value = { key: diffKeyOf(open.path), diff: diffFor(open.path) };
+}
+
+function onCompositionEnd(): void {
+  heldDiff.value = null;
 }
 
 function notify(title: string): void {
   toast({ layout: 'bar', mode: 'replace', title, duration: 3200 });
 }
 
-function onRefresh(): void {
-  closeMenus();
-  if (!props.sessionId) return;
-  void refreshChanges(props.sessionId, { root: props.root }).then(() => {
-    if (!view.value?.error) notify(t('diff.upToDateToast'));
+const expandedDiffs = computed(() =>
+  files.value.filter((file) => !store.isFileCollapsed(viewKey.value, file.path)).map((file) => store.diffOf(diffKeyOf(file.path))),
+);
+
+function diffsSettled(): Promise<void> {
+  const settled = (): boolean => expandedDiffs.value.every((diff) => !diff?.loading && !diff?.refreshing);
+  return new Promise((resolve) => {
+    if (settled()) {
+      resolve();
+      return;
+    }
+    const stop = watch(settled, (done) => {
+      if (!done) return;
+      stop();
+      resolve();
+    });
   });
 }
+
+async function onRefresh(): Promise<void> {
+  closeMenus();
+  if (!props.sessionId) return;
+  const key = viewKey.value;
+  if (!(await refreshChanges(props.sessionId, { root: props.root }))) return;
+  await nextTick();
+  await diffsSettled();
+  if (key !== viewKey.value || updateError.value !== null || expandedDiffs.value.some((diff) => diff?.error)) return;
+  notify(t('diff.upToDateToast'));
+}
+
+const updateError = computed(() => {
+  const error = view.value?.error ?? view.value?.staleError ?? null;
+  return error === null ? null : { full: error, reason: error.replace(/^git unavailable at .+?: /, '') };
+});
 
 function updatePrefs(patch: Partial<ChangesDisplayPrefs>): void {
   store.updatePrefs(patch);
@@ -536,8 +614,8 @@ function updatePrefs(patch: Partial<ChangesDisplayPrefs>): void {
 
 function onKeydown(event: KeyboardEvent): void {
   if (event.key === 'Escape') {
-    if (commentTarget.value) {
-      commentTarget.value = null;
+    if (openComment.value) {
+      setComment(null);
       event.preventDefault();
       event.stopPropagation();
       return;
@@ -685,6 +763,8 @@ onBeforeUnmount(() => {
     @mouseleave="pointerInside = false"
     @focusin="pointerInside = true"
     @focusout="pointerInside = false"
+    @compositionstart="onCompositionStart"
+    @compositionend="onCompositionEnd"
     @contextmenu="openFileContextMenu($event, root ?? cwd)"
   >
     <ChangesHeader
@@ -718,11 +798,27 @@ onBeforeUnmount(() => {
       @toggle-tree="toggleTree"
     />
 
-    <div v-if="view?.error && gitStatus" class="cp-banner is-error" role="alert">
+    <div v-if="updateError && gitStatus" class="cp-banner is-error" role="alert" :title="updateError.full">
       <Icon name="alert-triangle" size="sm" />
-      <span class="cp-banner-text">{{ view.error }}</span>
+      <span class="cp-banner-text">
+        <span>{{ t('diff.updateFailed') }}</span>
+        <span class="cp-banner-reason">{{ updateError.reason }}</span>
+      </span>
       <button type="button" class="cp-banner-retry" @click="onRefresh">{{ t('diff.retry') }}</button>
     </div>
+
+    <ChangesCommentBox
+      v-if="openComment?.lost"
+      class="cp-lost-comment"
+      :file-name="baseOfPath(openComment.path)"
+      :line="openComment.target.line"
+      :deleted="openComment.target.side === 'old'"
+      :lost-code="openComment.code"
+      :draft="commentDraft"
+      @update-draft="commentDraft = $event"
+      @submit="submitComment"
+      @cancel="setComment(null)"
+    />
 
     <div class="cp-body" data-panel-content>
       <EmptyState
@@ -759,17 +855,18 @@ onBeforeUnmount(() => {
                 :hide-whitespace="prefs.hideWhitespace"
                 :staging-scope="stagingScope"
                 :current="currentPath === file.path"
+                :revealed="store.revealedLinesOf(diffKeyOf(file.path))"
                 :comment-target="commentTargetFor(file.path)"
                 :comment-draft="commentDraft"
                 @toggle="toggleFile(file)"
                 @load-diff="requestFileDiff(file)"
                 @open-tab="emit('openFileTab', absPathOf(file.sourcePath ?? file.path))"
                 @more="openFileMenu(file, $event)"
-                @expand-context="(lines) => expandContext(file, lines)"
+                @reveal-lines="(range, contextLines) => revealLines(file, range, contextLines)"
                 @start-comment="onStartComment(file, $event)"
                 @update-comment-draft="commentDraft = $event"
                 @submit-comment="submitComment"
-                @cancel-comment="commentTarget = null"
+                @cancel-comment="setComment(null)"
               />
             </template>
           </template>
@@ -920,9 +1017,17 @@ onBeforeUnmount(() => {
 .cp-banner-text {
   flex: 1;
   min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.cp-banner-reason {
   overflow: hidden;
+  opacity: 0.8;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.cp-lost-comment {
+  flex: none;
 }
 .cp-body {
   position: relative;

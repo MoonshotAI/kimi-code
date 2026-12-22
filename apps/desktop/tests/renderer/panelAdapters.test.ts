@@ -203,13 +203,24 @@ describe('diff panel adapter workspace roots', () => {
     } as unknown as PanelAdapterCtx;
 
     const props = panelTabProps(tab, ctx) as {
-      onAttachComment: (payload: { path: string; line: number; side: 'old' | 'new'; code: string; comment: string }) => void;
+      onAttachComment: (payload: { path: string; line: number; side: 'old' | 'new'; code: string; comment: string; outdated?: boolean }) => void;
     };
     props.onAttachComment({ path: 'src/a.ts', line: 12, side: 'new', code: 'const x = 1;', comment: 'rename this' });
 
     expect(onQuoteAction).toHaveBeenCalledExactlyOnceWith(
       { action: 'comment', quote: 'const x = 1;', comment: 'rename this' },
       '/b/src/a.ts:L12',
+    );
+
+    props.onAttachComment({ path: 'src/a.ts', line: 9, side: 'old', code: 'gone();', comment: 'why?' });
+    expect(onQuoteAction).toHaveBeenLastCalledWith(
+      { action: 'comment', quote: 'gone();', comment: 'why?' },
+      '/b/src/a.ts:L9 (deleted line; the number is from the old side of the diff, not the current file)',
+    );
+    props.onAttachComment({ path: 'src/a.ts', line: 7, side: 'new', code: 'x();', comment: 'hm', outdated: true });
+    expect(onQuoteAction).toHaveBeenLastCalledWith(
+      { action: 'comment', quote: 'x();', comment: 'hm' },
+      '/b/src/a.ts:L7 (the file changed since; this line is no longer in the diff)',
     );
   });
 

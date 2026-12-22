@@ -2,9 +2,10 @@
 import { computed, ref, toRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Badge, Icon, IconButton, Skeleton, Spinner, Tooltip } from '@moonshot-ai/app-ui';
+import type { DiffLineRange } from '@moonshot-ai/app-core/client';
 import type { ChangeFileSummary } from '@moonshot-ai/app-client/composables';
 import type { ChangesFileDiffState } from '@moonshot-ai/app-client/stores';
-import { buildHunks, fileStatsFromDiff, type ChangeHunk, type DiffLayout, type HunkStaging } from './diffModel';
+import { buildHunks, CONTEXT_RADIUS, fileStatsFromDiff, type ChangeHunk, type DiffLayout, type HiddenContextGap, type HunkStaging } from './diffModel';
 import ChangesDiffLines, { type DiffCommentTarget } from './ChangesDiffLines.vue';
 import { useDiffHighlighter } from './useDiffHighlighter';
 
@@ -19,10 +20,11 @@ const props = withDefaults(
     hideWhitespace: boolean;
     stagingScope?: 'uncommitted' | 'staged' | 'unstaged' | null;
     current?: boolean;
+    revealed?: readonly DiffLineRange[];
     commentTarget?: DiffCommentTarget | null;
     commentDraft?: string;
   }>(),
-  { diff: undefined, stagingScope: null, current: false, commentTarget: null, commentDraft: '' },
+  { diff: undefined, stagingScope: null, current: false, revealed: () => [], commentTarget: null, commentDraft: '' },
 );
 
 const emit = defineEmits<{
@@ -30,7 +32,7 @@ const emit = defineEmits<{
   loadDiff: [];
   openTab: [];
   more: [event: MouseEvent];
-  expandContext: [contextLines: number];
+  revealLines: [range: DiffLineRange, contextLines?: number];
   startComment: [target: DiffCommentTarget];
   updateCommentDraft: [value: string];
   submitComment: [];
@@ -39,7 +41,6 @@ const emit = defineEmits<{
 
 const { t } = useI18n();
 
-const DEFAULT_CONTEXT_LINES = 3;
 const MAX_CONTEXT_LINES = 2000;
 
 const STATUS_GLYPH: Record<ChangeFileSummary['status'], string> = {
@@ -82,15 +83,15 @@ function onToggle(): void {
 const rawLines = computed(() => props.diff?.lines ?? []);
 const { tokensFor } = useDiffHighlighter(toRef(props.file, 'path'), rawLines);
 
-const expandedGaps = ref<Record<string, true>>({});
-const hunks = computed<ChangeHunk[]>(() => {
-  const built = buildHunks(rawLines.value, props.diff?.stagingPatches);
-  return built.map((hunk) =>
-    hunk.gapBefore && expandedGaps.value[hunk.id]
-      ? { ...hunk, gapBefore: { ...hunk.gapBefore, expanded: true } }
-      : hunk,
-  );
+const commentedLines = computed<readonly DiffLineRange[]>(() => {
+  const target = props.commentTarget;
+  if (!target) return [];
+  const oldNo = target.side === 'old' ? target.line : rawLines.value.find((line) => line.newNo === target.line)?.oldNo;
+  return oldNo === undefined ? [] : [[oldNo, oldNo]];
 });
+const hunks = computed<ChangeHunk[]>(() =>
+  buildHunks(rawLines.value, props.diff?.stagingPatches, [...props.revealed, ...commentedLines.value]),
+);
 
 const stagingBadge = computed(() => {
   if (props.stagingScope === null || props.file.status === 'conflicted') return null;
@@ -124,32 +125,16 @@ const stats = computed(() => {
   return null;
 });
 
-function omittedBefore(index: number): number {
-  const hunk = hunks.value[index];
-  if (!hunk) return 0;
-  if (hunk.gapBefore) return hunk.gapBefore.expanded ? 0 : hunk.gapBefore.count;
-  if (hunk.oldStart <= 1) return 0;
-  if (index === 0) return hunk.oldStart - 1;
-  const prev = hunks.value[index - 1]!;
-  let prevEnd = prev.oldStart;
-  for (const line of prev.lines) {
-    if (line.oldNo !== undefined && line.oldNo > prevEnd) prevEnd = line.oldNo;
-  }
-  return Math.max(0, hunk.oldStart - prevEnd - 1);
+const contextRadius = computed(() => props.diff?.contextLines ?? CONTEXT_RADIUS);
+
+function canReveal(gap: HiddenContextGap): boolean {
+  return gap.missing < gap.count || contextRadius.value < MAX_CONTEXT_LINES;
 }
 
-const contextRadius = computed(() => props.diff?.contextLines ?? DEFAULT_CONTEXT_LINES);
-const canRevealContext = computed(() => contextRadius.value < MAX_CONTEXT_LINES);
-
-function expandGap(hunk: ChangeHunk, index: number): void {
-  if (hunk.gapBefore) {
-    expandedGaps.value = { ...expandedGaps.value, [hunk.id]: true };
-    return;
-  }
-  const omitted = omittedBefore(index);
-  if (omitted > 0 && canRevealContext.value) {
-    emit('expandContext', Math.min(MAX_CONTEXT_LINES, contextRadius.value + (index === 0 ? omitted : Math.ceil(omitted / 2))));
-  }
+function expandGap(gap: HiddenContextGap): void {
+  const extra = gap.range[0] === 1 ? gap.missing : Math.ceil(gap.missing / 2);
+  if (extra === 0) emit('revealLines', gap.range);
+  else emit('revealLines', gap.range, Math.min(MAX_CONTEXT_LINES, contextRadius.value + extra));
 }
 
 function gapLabel(count: number): string {
@@ -217,17 +202,22 @@ function gapLabel(count: number): string {
         {{ diff.emptyFile ? t('diff.emptyFile') : t('diff.noDiff') }}
       </div>
       <template v-else>
-        <div v-for="(hunk, hi) in hunks" :key="hunk.id" class="cfc-hunk">
-          <div v-if="omittedBefore(hi) > 0 || hunkStaging(hunk)" class="cfc-hh" :class="hunkStaging(hunk) ? `is-${hunkStaging(hunk)}` : undefined">
-            <Tooltip v-if="omittedBefore(hi) > 0" :text="hunk.header">
+        <div v-if="diff.error" class="cfc-stale" role="status">
+          <Icon name="alert-triangle" size="sm" />
+          <span>{{ t('diff.fileUpdateFailed') }}</span>
+          <button type="button" class="cfc-link" @click="emit('loadDiff')">{{ t('diff.retry') }}</button>
+        </div>
+        <div v-for="hunk in hunks" :key="hunk.id" class="cfc-hunk">
+          <div v-if="hunk.gapBefore || hunkStaging(hunk)" class="cfc-hh" :class="hunkStaging(hunk) ? `is-${hunkStaging(hunk)}` : undefined">
+            <Tooltip v-if="hunk.gapBefore" :text="hunk.header">
               <button
                 type="button"
                 class="cfc-exp"
-                :disabled="!hunk.gapBefore && !canRevealContext"
-                @click="expandGap(hunk, hi)"
+                :disabled="!canReveal(hunk.gapBefore)"
+                @click="expandGap(hunk.gapBefore)"
               >
                 <Icon name="expand" size="sm" />
-                <span>{{ gapLabel(omittedBefore(hi)) }}</span>
+                <span>{{ gapLabel(hunk.gapBefore.count) }}</span>
               </button>
             </Tooltip>
             <span v-if="hunkStaging(hunk)" class="cfc-hstaging">
@@ -417,6 +407,16 @@ function gapLabel(count: number): string {
   padding: 14px 16px;
   color: var(--color-text-muted);
   font-size: var(--text-sm);
+}
+.cfc-stale {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-3);
+  border-bottom: var(--p-hairline) solid var(--color-line);
+  background: var(--color-warning-soft);
+  color: var(--color-warning);
+  font-size: var(--text-xs);
 }
 .cfc-link {
   border: none;

@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, nextTick, type App } from 'vue';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import { parseDiff } from '@moonshot-ai/app-core/client';
+import { buildWholeFileDiffLines, parseDiff, type DiffLineRange } from '@moonshot-ai/app-core/client';
 import type { DiffViewLine } from '@moonshot-ai/app-core/client/types';
 
 import {
@@ -134,6 +134,40 @@ describe('changes diffModel', () => {
     expect(hunks[0]!.lines[0]).toMatchObject({ type: 'context', oldNo: 17 });
   });
 
+  describe('revealed gaps', () => {
+    const OLD = Array.from({ length: 60 }, (_, i) => (i === 24 ? 'function middle() {' : ` line ${i + 1}`));
+    const NEW = OLD.with(9, 'ten').with(29, 'thirty').with(49, 'fifty');
+    const wide = [
+      { type: 'hunk', text: '@@ -1,60 +1,60 @@' } as const,
+      ...buildWholeFileDiffLines(`${OLD.join('\n')}\n`, `${NEW.join('\n')}\n`)!,
+    ];
+    const view = (revealed: readonly DiffLineRange[]): unknown[] =>
+      buildHunks(wide, undefined, revealed).map((hunk) => [hunk.gapBefore?.count ?? 0, (hunk.lead?.length ?? 0) + hunk.lines.length]);
+
+    it('keeps every gap folded when more context is loaded than was asked for', () => {
+      expect(view([])).toEqual([[6, 8], [13, 8], [13, 8]]);
+      expect(buildHunks(wide).map((hunk) => hunk.gapBefore)).toMatchObject([
+        { range: [1, 6], missing: 0 }, { range: [14, 26], missing: 0 }, { range: [34, 46], missing: 0 },
+      ]);
+      expect(buildHunks(wide)[1]!.header).toBe('function middle() {');
+    });
+
+    it('opens only the revealed gap, and only its own lines when gaps merge', () => {
+      expect(view([[14, 26]])).toEqual([[6, 8], [0, 21], [13, 8]]);
+      const merged = buildHunks(parseDiff('@@ -1,60 +1,60 @@\n' + OLD.map((line, i) => (i === 49 ? `-${line}\n+fifty` : ` ${line}`)).join('\n')), undefined, [[14, 26]]);
+      expect(merged.map((hunk) => [hunk.gapBefore?.range, hunk.lines[0]!.oldNo])).toEqual([[[1, 13], 14], [[27, 46], 47]]);
+    });
+
+    it('keeps staging labels on each hunk while gaps are open', () => {
+      const staging = { staged: parseDiff('@@ -10 +10 @@\n- line 10\n+ten\n'), unstaged: parseDiff('@@ -30 +30 @@\n- line 30\n+thirty\n@@ -50 +50 @@\n- line 50\n+fifty\n') };
+      expect(buildHunks(wide, staging, [[14, 26]]).map((hunk) => hunk.staging)).toEqual(['staged', 'unstaged', 'unstaged']);
+    });
+
+    it('shows a single revealed line after the last change', () => {
+      expect(buildHunks(wide, undefined, [[58, 58]]).at(-1)).toMatchObject({ gapBefore: { count: 4 }, lines: [{ oldNo: 58 }] });
+    });
+  });
+
   it('pairs deleted and added rows in unified and split layouts with word-level marks', () => {
     const hunk = buildHunks(parseDiff('@@ -1,2 +1,2 @@\n-const timeoutMs = 300;\n+const timeoutMs = 500;\n keep();\n'))[0]!;
     const unified = buildUnifiedRows(hunk, { wordHighlight: true, hideWhitespace: false });
@@ -222,7 +256,7 @@ describe('ChangesDiffLines and ChangesFileCard', () => {
     const rows = el.querySelectorAll('.cdl-row');
     expect(rows).toHaveLength(2);
     rows[1]!.querySelector<HTMLButtonElement>('.cdl-plus')!.click();
-    expect(startComment).toHaveBeenCalledWith({ hunkId: hunk.id, line: 10, side: 'new' });
+    expect(startComment).toHaveBeenCalledWith({ line: 10, side: 'new' });
   });
 
   it('keeps an open comment anchored to its line across layout switches and supports old-side split comments', async () => {
@@ -236,7 +270,7 @@ describe('ChangesDiffLines and ChangesFileCard', () => {
       wordHighlight: true,
       hideWhitespace: false,
       tokensFor: () => null,
-      commentTarget: { hunkId: hunk.id, line: 10, side: 'new' },
+      commentTarget: { line: 10, side: 'new' },
       commentDraft: 'note',
       onStartComment: startComment,
     });
@@ -251,7 +285,7 @@ describe('ChangesDiffLines and ChangesFileCard', () => {
       wordHighlight: true,
       hideWhitespace: false,
       tokensFor: () => null,
-      commentTarget: { hunkId: hunk.id, line: 10, side: 'new' },
+      commentTarget: { line: 10, side: 'new' },
       commentDraft: 'note',
       onStartComment: startComment,
     });
@@ -259,11 +293,32 @@ describe('ChangesDiffLines and ChangesFileCard', () => {
     const splitRows = splitHost.querySelectorAll('.cdl-srow');
     expect(splitRows[0]!.nextElementSibling?.classList.contains('ccb')).toBe(true);
     splitRows[0]!.querySelector<HTMLButtonElement>('.cdl-plus-left')!.click();
-    expect(startComment).toHaveBeenCalledWith({ hunkId: hunk.id, line: 10, side: 'old' });
+    expect(startComment).toHaveBeenCalledWith({ line: 10, side: 'old' });
+  });
+
+  it('treats the left column of an unchanged line as the current line, not a deleted one', async () => {
+    const startComment = vi.fn();
+    const el = mount(ChangesDiffLines, {
+      hunk: buildHunks(parseDiff('@@ -10,2 +12,2 @@\n-old\n+new\n context line\n'))[0]!,
+      fileName: 'a.ts',
+      layout: 'split',
+      wrap: false,
+      wordHighlight: true,
+      hideWhitespace: false,
+      tokensFor: () => null,
+      commentTarget: { line: 10, side: 'old' },
+      commentDraft: '',
+      onStartComment: startComment,
+    });
+    await nextTick();
+    expect(el.querySelector('.ccb-head')!.textContent).toBe('Comment on a.ts:10 (deleted line)');
+    expect([...el.querySelectorAll('.cdl-plus-left')].map((plus) => plus.getAttribute('aria-label'))).toEqual(['Comment on deleted line 10', 'Comment on line 13']);
+    el.querySelectorAll<HTMLButtonElement>('.cdl-plus-left')[1]!.click();
+    expect(startComment).toHaveBeenCalledWith({ line: 13, side: 'new' });
   });
 
   it('offers context expansion between git patch hunks and shows binary and timeout states', async () => {
-    const expandContext = vi.fn();
+    const revealLines = vi.fn();
     const loadDiff = vi.fn();
     const patch = (line: number, signature: string): string =>
       `@@ -${line - 3},7 +${line - 3},7 @@ ${signature}\n c1\n c2\n c3\n-old\n+new\n c4\n c5\n c6\n`;
@@ -276,16 +331,16 @@ describe('ChangesDiffLines and ChangesFileCard', () => {
       wordHighlight: true,
       hideWhitespace: false,
       diff: { lines: parseDiff(`${patch(10, 'first()')}${patch(50, 'second()')}`), loading: false },
-      onExpandContext: expandContext,
+      onRevealLines: revealLines,
     });
     await nextTick();
     const expandButtons = el.querySelectorAll<HTMLButtonElement>('.cfc-exp');
     expect(expandButtons.length).toBe(2);
     expect([...expandButtons].map((button) => button.textContent?.trim())).toEqual(['6 unchanged lines', '33 unchanged lines']);
     expandButtons[0]!.click();
-    expect(expandContext).toHaveBeenLastCalledWith(9);
+    expect(revealLines).toHaveBeenLastCalledWith([1, 6], 9);
     expandButtons[1]!.click();
-    expect(expandContext).toHaveBeenLastCalledWith(20);
+    expect(revealLines).toHaveBeenLastCalledWith([14, 46], 20);
     expect(el.textContent).not.toContain('@@');
     expect(el.textContent).not.toContain('second()');
     vi.useFakeTimers();

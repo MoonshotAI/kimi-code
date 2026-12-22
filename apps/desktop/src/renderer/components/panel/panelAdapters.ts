@@ -157,11 +157,15 @@ export function panelTabProps(tab: PanelTab, ctx: PanelAdapterCtx): Record<strin
         onSelectRoot: (nextRoot: string) => panel.openDiffDetail(nextRoot),
         onOpenFile: (path: string) => panel.openFilePreview({ path: root === undefined ? path : resolveLocalPath(root, path) }),
         onOpenFileTab: (path: string) => panel.openFilePreview({ path: root === undefined ? path : resolveLocalPath(root, path) }),
-        onAttachComment: (payload: { path: string; line: number; side: 'old' | 'new'; code: string; comment: string }) => {
+        onAttachComment: (payload: { path: string; line: number; side: 'old' | 'new'; code: string; comment: string; outdated?: boolean }) => {
           const absPath = resolveLocalPath(root ?? panelRoot, payload.path);
+          const notes = [
+            ...(payload.side === 'old' ? ['deleted line; the number is from the old side of the diff, not the current file'] : []),
+            ...(payload.outdated ? ['the file changed since; this line is no longer in the diff'] : []),
+          ];
           ctx.onQuoteAction?.(
             { action: 'comment', quote: payload.code, comment: payload.comment },
-            `${absPath}:L${payload.line}`,
+            `${absPath}:L${payload.line}${notes.length > 0 ? ` (${notes.join('; ')})` : ''}`,
           );
         },
       };
