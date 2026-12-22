@@ -1,7 +1,7 @@
 ---
 name: bro
-description: Restate the last message in plain human language, with no jargon.
+description: "用普通人说话的方式重说上一条消息，不用术语。"
 disable-model-invocation: true
 ---
 
-Restate your last message. Stop using jargon and speak coherently. State it more simply and concisely, like one human talking to another.
+把你的上一条消息重说一遍。不要用术语，把话说清楚。说得更简单、更简短，就像一个人在和另一个人说话。

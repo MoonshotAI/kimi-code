@@ -1,21 +1,21 @@
 ---
 name: how
-description: "Use for \"how does X work\", code walkthroughs before changing something, and placement / ownership / layering questions (\"where should this live\", \"which package owns this\", \"is this the right layer\"). Explains subsystem architecture, runtime flow, onboarding mental models. Use why for motivation."
+description: "回答“X 是怎么工作的”，在修改之前讲解代码，也回答代码应该放在哪里、由谁负责、属于哪一层的问题（“这个应该放在哪里”“哪个包负责这个”“放在这一层对吗”）。说明子系统的架构和运行流程，帮助新人理解。想知道为什么这样设计时，用 why。"
 disable-model-invocation: true
 ---
 
-# How
+# 它是怎么工作的
 
-Explore the codebase to answer "how does X work?" questions.
+阅读代码库，回答“X 是怎么工作的”这类问题。
 
-If the scope is ambiguous, state your interpretation and explore. The user can redirect.
+如果范围不清楚，先说明你的理解，然后开始阅读。用户可以随时纠正。
 
-## 1. Explain
+## 1. 讲解
 
-Spawn one Task subagent with `subagent_type: generalPurpose` and `readonly: true` that explores and explains in one pass. Give it the user's question and this brief:
+启动一个 Task 子代理，使用 `subagent_type: generalPurpose` 和 `readonly: true`，让它一次完成阅读和讲解。给它用户的问题和下面这段说明：
 
-> You are writing an architectural explanation for a senior engineer. Explore the codebase and write an explanation that a senior engineer unfamiliar with this area could read and walk away with a solid mental model. They should understand the architecture well enough to start working in it confidently. You have read-only access to the codebase.
+> 你在为一位资深工程师写架构讲解。阅读代码库，写一份讲解。一位不熟悉这部分代码的资深工程师读完之后，应该能清楚地理解它的整体结构，并且有把握开始在这里工作。你只有代码库的只读权限。
 
-## 2. Present
+## 2. 展示
 
-Present the subagent's output. Light edits for clarity or context from the conversation are fine. Do not substantially rewrite it.
+把子代理的结果给用户看。可以做小的修改，让它更清楚，或者补充会话中的背景。不要大幅改写。

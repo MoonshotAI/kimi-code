@@ -1,47 +1,47 @@
-# Understand the code before changing it
+# 修改之前先理解代码
 
-Editing code you don't understand is how subtle regressions ship, and that's as true for the agent as for you. Agents usually fail in one of two ways. They misread what you want, or they don't have the context to do the work right. [What goes in a prompt](./02-poteto-mode.md#what-goes-in-a-prompt) handles the first. This page handles the second.
+修改自己不理解的代码，就会交付不容易发现的回归问题。对你是这样，对代理也是这样。代理通常有两种失败方式：理解错了你想要什么，或者没有足够的背景来做对。[提示词里写什么](./02-poteto-mode.md#提示词里写什么)解决第一种。这一篇解决第二种。
 
-pstack gives you two ways in. `/how` explains what the code does now. `/why` digs up the reasons it's shaped that way. Each one also makes the agent explain itself in words you can check. That's how you supervise an agent that may know the code better than you do.
+pstack 提供两个方法。`/how` 说明代码现在做什么。`/why` 查出它为什么写成这样。两者都会让代理用你能检查的话来解释自己。代理可能比你更了解代码，这就是你监督它的方法。
 
-## Start with a read-only investigation
+## 从只读的调查开始
 
-When the cause is unclear, ask for findings, not a fix:
-
-```text
-/poteto-mode investigate why background jobs time out every few hours. give me what we know, what data you used, and your best hypotheses. don't change any code yet.
-```
-
-"don't change any code yet" routes this to the [Investigation playbook](../../../poteto-mode/playbooks/investigation.md). It traces the code, adds `/why` for questions about motivation, and returns a cited explanation. For a choice between options, it returns a recommendation with a trade-offs table. Asking "what data you used" makes the agent separate its evidence from its guesses. When the findings point at a fix, start the fix as a new task.
-
-## Trace behavior with `/how`
+如果原因不清楚，就要求给出调查结果，而不是修复：
 
 ```text
-/how do we dedupe notifications? is there an n+1 when we look up subscribers?
+/poteto-mode 调查为什么后台任务每隔几个小时就会超时。告诉我已经知道什么、用了哪些数据，以及最可能的几个假设。先不要改代码。
 ```
 
-Ask the question you actually have. [`/how`](../../../how/SKILL.md) reads the code and answers at the level of a senior engineer onboarding you onto the subsystem, with the runtime flow, the key types, and the non-obvious parts. It starts one read-only subagent that explores the code and writes the explanation.
+“先不要改代码”会让它选中[调查问题手册](../../../poteto-mode/playbooks/investigation.md)。它会追踪代码，在涉及原因时使用 `/why`，然后给出一份有出处的解释。如果是在几个选项之间选择，它会给出建议，并附一张对比取舍的表格。要求说明“用了哪些数据”，能让代理把证据和猜测分开。如果调查结果指向一个修复，就把修复作为新任务开始。
 
-## Dig up history with `/why`
+## 用 `/how` 追踪行为
 
 ```text
-/why was the retry limit set to five? does the reason still hold?
+/how 我们是怎么给通知去重的？查找订阅者时有没有 n+1 查询？
 ```
 
-[`/why`](../../../why/SKILL.md) answers from the record, not the code. It reads the commits and PR discussions that introduced the code and each later change, and looks at other sources when that trail is thin. The answer cites what the authors wrote, marks the agent's own inferences as inferences, and says what the record does not answer, because "nobody wrote down why" is itself an answer.
+直接问你真正想知道的问题。[`/how`](../../../how/SKILL.md) 会阅读代码，像一位资深工程师带你熟悉这个子系统一样回答，包括运行流程、关键类型和不明显的地方。它会启动一个只读的子代理来阅读代码并写出解释。
 
-The two compose naturally. `do why first then how` is a good prompt when you suspect the history explains the mess.
-
-## Take over prior work with Session pickup
-
-When another agent (or you, last week) left a branch mid-flight:
+## 用 `/why` 查历史
 
 ```text
-/poteto-mode take over this branch. read the decision log, figure out what's done, and continue from there. don't redo finished work.
+/why 重试上限为什么设为五？这个理由现在还成立吗？
 ```
 
-The [Session pickup playbook](../../../poteto-mode/playbooks/session-pickup.md) treats the prior trail as authoritative. It reconstructs the branch state and decisions, names the resume point, and verifies inherited claims against the original goal instead of re-deriving everything from scratch.
+[`/why`](../../../why/SKILL.md) 根据历史记录回答，不根据代码回答。它会阅读引入这段代码的提交和 PR 讨论，以及后来每次修改的提交和讨论。线索不够时，再看其他来源。答案会引用作者写下的内容，标明哪些是代理自己的推断，并说明历史记录没有回答什么，因为“没有人写下原因”本身也是一种答案。
 
-**Pitfall:** don't skip this page's skills because "the agent will read the code anyway." An agent that starts editing without a traced model tends to fix the symptom at the first plausible spot. `/how` first is cheaper than the second bug.
+两者可以一起用。如果你怀疑是历史原因造成了混乱，“先用 why，再用 how”就是一条好的提示词。
 
-Next: [Design the change](./04-design.md).
+## 用“继续之前的会话”手册接手工作
+
+如果另一个代理（或者上周的你）留下了一个没做完的分支：
+
+```text
+/poteto-mode 接手这个分支。读决策日志，弄清楚已经完成了什么，然后从那里继续。不要重做已完成的工作。
+```
+
+[继续之前的会话手册](../../../poteto-mode/playbooks/session-pickup.md)以之前的记录为准。它会还原分支的状态和做过的决定，写明从哪里继续，并对照最初的目标验证之前留下的结论，而不是全部重新推导一遍。
+
+**常见错误：** 不要因为“代理反正会读代码”就跳过这一篇的技能。没有弄清楚代码就开始修改的代理，往往会在第一个看起来像是出错的地方动手，只改掉表面现象。先用 `/how`，比修第二个 bug 更便宜。
+
+下一篇：[设计改动](./04-design.md)。

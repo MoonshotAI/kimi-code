@@ -1,48 +1,48 @@
-# Make it yours
+# 让它适应你
 
-poteto-mode is one person's style. The playbooks, routing, and model roles underneath it work just as well with yours. This page covers capturing lessons from a session, fixing the repo so agents stop repeating mistakes, and writing docs to a standard.
+poteto-mode 是一个人的工作风格。它的手册、选择规则和模型角色，同样适用于你的风格。这一篇介绍怎样记录一次会话的经验，怎样修改仓库让代理不再重复犯错，以及怎样按统一的标准写文档。
 
-Start smaller than you think. You don't need many skills on day one, or even this whole plugin. Prompt plainly, watch where agents fail, and add a skill or a check when the same failure shows up twice.
+刚开始不用一下子用很多。第一天不需要很多技能，甚至不需要用上整个 pstack。先用普通的提示词，观察代理在哪里失败。同一种失败出现两次之后，再增加一个技能或检查。
 
-## Capture a session's lessons with `/reflect`
+## 用 `/reflect` 记录一次会话的经验
 
-Right after a task that taught you something, run:
-
-```text
-/reflect that took way too long. capture what we learned so the next run doesn't repeat it.
-```
-
-[`/reflect`](../../../reflect/SKILL.md) reads the transcript, keeps only lessons that would change a future agent's work, and sorts the proposals into `Accepted`, `Rejected`, and `Backlog`. It waits for your approval before any skill changes. Approve a proposal only if it would change a future decision. One weird session is an anecdote, not a rule.
-
-## Fix the environment with `/correct`
-
-When you correct agents for the same mistake again and again, the fix belongs in the repo, not in your next prompt. Rank the options by how well they hold:
-
-1. Make the mistake impossible with architecture or a better data structure.
-2. Block it with types, or with a lint or CI check whose error names the fix.
-3. Catch it with a test.
-4. Write it down as a doc or agent rule. Nothing fails when an agent skips a rule, so this comes last.
-
-Human review isn't on the list. A reviewer who must catch the same mistake on every PR is the problem this fixes. [`/correct`](../../../correct/SKILL.md) does the work:
+如果刚做完的任务让你学到了东西，就马上运行：
 
 ```text
-/correct agents keep calling the database client directly instead of going through the repository layer
+/reflect 这次花的时间太长了。记下我们学到的经验，让下一次运行不要再犯。
 ```
 
-It reads recent commits, reverts, review comments, and comments that explain workarounds, then groups the mistakes into classes. A class counts once it has happened twice. It fixes the most frequent classes one commit each, at the highest level that works, and proves each new check fails on a real past mistake. It also keeps a table in the agent instruction file that pairs each rule with what enforces it, so a rule that nothing enforces shows up as a repeat. The reply lists each class with its evidence, the level chosen, and why a higher level didn't work.
+[`/reflect`](../../../reflect/SKILL.md) 会阅读会话记录，只保留会改变以后代理做法的经验，并把建议分成“采纳”“不采纳”和“待办事项”。修改任何技能之前，它会等你批准。一条建议会影响代理以后的决定，才批准它。一次奇怪的会话只是个例，不能当成规则。
 
-Run it with no argument and it finds the classes from history on its own. `/reflect` and `/correct` split the work. `/reflect` improves skills from one session. `/correct` changes the repo so a mistake class can't come back. Pair it with `/architect` when the fix is a new boundary.
+## 用 `/correct` 改进环境
 
-## Write docs to a standard with `/technical-writing`
+如果你总是因为同样的错误纠正代理，就应该修改仓库，而不是修改下一条提示词。按效果从好到差，有这些方法：
 
-Skills aren't the only prose you ship. For docs, RFCs, readmes, PR descriptions, and commit messages:
+1. 用架构或更好的数据结构，让错误不可能发生。
+2. 用类型来阻止，或者用能在错误信息中提示正确做法的 lint 或 CI 检查来阻止。
+3. 用测试来发现。
+4. 写成文档或代理规则。代理跳过规则时，没有任何检查会失败，所以这种方法放在最后。
+
+人工评审不在这个列表里。如果审阅者要在每个 PR 里发现同样的错误，这正是要解决的问题。[`/correct`](../../../correct/SKILL.md) 会做这件事：
 
 ```text
-/technical-writing review the readme changes
+/correct 代理总是直接调用数据库客户端，而不是通过 repository 层
 ```
 
-[`/technical-writing`](../../../technical-writing/SKILL.md) applies a layered standard. Its goal is prose that a tired engineer understands on the first read. It picks the document's mode first (tutorial, how-to, reference, or explanation), then works sentence by sentence: who does what, one thought per sentence, nothing readable two ways. Use it to review what you or an agent just wrote, or name it up front when you ask for a doc.
+它会阅读最近的提交、回退、评审评论，以及解释临时绕过方法的注释，然后把错误分成几类。同一类错误发生过两次，才算一类。它用最有效的可行方法，解决最常出现的几类错误，每类一个提交，并拿过去真实发生的错误来试，证明每个新检查都能发现它并报错。它还会在代理说明文件里维护一张表，写明每条规则由什么来保证，这样，没有检查来保证的规则一旦再次出错，就能看出来。回复会列出每一类错误和它的证据、选择的方法，以及为什么不能用更靠前的方法。
 
-**Pitfall:** don't edit a skill mid-task because it's misbehaving. Fix it in its own PR and keep the task moving. A skill edit that ships tangled into feature work is invisible to review and impossible to evaluate.
+如果不写具体的错误，它会自己从历史中找。`/reflect` 和 `/correct` 有分工：`/reflect` 根据一次会话改进技能，`/correct` 修改仓库，让一类错误不会再发生。如果解决方法是增加一个新的边界，就和 `/architect` 一起用。
 
-Next: [Recipes and pitfalls](./10-recipes-and-pitfalls.md).
+## 用 `/technical-writing` 按标准写文档
+
+技能不是你唯一要写的文字。对于文档、RFC、README、PR 描述和提交说明：
+
+```text
+/technical-writing 检查 readme 的改动
+```
+
+[`/technical-writing`](../../../technical-writing/SKILL.md) 按一套分层的标准来检查。它的目标是，一位疲惫的工程师读第一遍就能看懂。它先确定文档的类型（教程、操作指南、参考手册或原理说明），再逐句检查：谁做什么，一句话只说一个意思，没有能读出两种意思的句子。可以用它检查你或代理刚写完的内容，也可以在要求写文档时就写上它的名字。
+
+**常见错误：** 如果一个技能表现不对，不要在任务中途修改它。用单独的 PR 修复，让任务继续。如果技能的修改和功能开发混在一起，评审时就看不出来，也没法判断它有没有效果。
+
+下一篇：[常用提示词和常见错误](./10-recipes-and-pitfalls.md)。

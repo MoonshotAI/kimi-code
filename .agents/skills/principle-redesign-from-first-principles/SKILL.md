@@ -1,16 +1,16 @@
 ---
 name: principle-redesign-from-first-principles
-description: "Apply when integrating a new requirement into an existing design."
+description: "在已有设计中加入新需求时用。"
 disable-model-invocation: true
 ---
 
-# Redesign From First Principles
+# 从基本前提重新设计
 
-When integrating a change, don't bolt it onto the existing design. Redesign as if the requirement had been a foundational assumption from the start.
+加入新需求时，不要直接把它加在已有设计的外面。假设第一天就有这个需求，重新设计一遍。
 
-- Read all affected files and understand the current design
-- Ask: "if we were writing this from scratch with this new requirement, what would we build?"
-- Propagate the change through every reference: types, docs, examples, rationale sections
-- Think about the whole redesign, then deliver it incrementally
+- 读完所有受影响的文件，理解现在的设计
+- 问自己：“如果带着这个新需求从头写，我们会写成什么样？”
+- 更新所有相关的地方：类型、文档、示例和说明设计理由的段落
+- 先想好整个新设计，再分步完成
 
-This is the method for preserving option value when integrating changes into an existing design.
+这样，在已有设计中加入改动之后，以后仍然容易继续修改。

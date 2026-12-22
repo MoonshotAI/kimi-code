@@ -1,13 +1,13 @@
 ---
 name: principle-foundational-thinking
-description: "Apply before writing logic: choosing core types and data structures, sequencing scaffold-vs-feature work, asking what concurrent actors share. Get the data structures right so downstream code becomes obvious."
+description: "写逻辑之前用：选择核心类型和数据结构，决定先写基础代码还是先写功能，确认并发的任务之间共享哪些数据。数据结构选对了，后面的代码就容易写。"
 disable-model-invocation: true
 ---
 
-# Foundational Thinking
+# 先设计数据结构
 
-Get the data shape right before writing logic. Define core types early, trace every access pattern, and choose structures that match the dominant paths. DRY the structure, not every line.
+写逻辑之前，先确定正确的数据结构。尽早定义核心类型，查清每一种访问方式，再选择适合主要访问方式的结构。要避免重复的是数据结构，不是每一行代码。
 
-Before sharing state between actors, ask what happens if another actor modifies it concurrently. If the answer is not "nothing", isolate.
+在多个任务之间共享状态之前，先问：如果另一个任务同时修改它，会发生什么？如果答案不是“没有影响”，就把状态隔离开。
 
-Scaffold first. Whatever helps every later phase (CI, tests, shared types) goes first, after removing dead code. Keep commits small and single-purpose.
+先写基础部分。删除没用的代码之后，先做对后面每个阶段都有帮助的工作，例如 CI、测试和共享类型。每个提交都要小，并且只做一件事。

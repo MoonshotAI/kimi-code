@@ -1,49 +1,49 @@
-# Word the prompt
+# 怎样写提示词
 
-A prompt states the intent and the check for done. The playbook supplies the steps, so a few plain sentences beat a spec.
+提示词写明想要什么，以及怎样检查是否完成。步骤由手册提供，所以几句普通的话就比一份详细的规格更好。
 
-## Put in
+## 要写的内容
 
-- The goal. Say what is wrong or what the user wants.
-- The done check. It can pass or fail. "Make it better" and a duration are not checks.
-- The proof to show. Ask for the real command output, a video of the flow, the stored value, or a before and after number.
-- What the user already knows. A symptom, a repro step, a log, or a link saves the agent a search.
-- The real constraints. "repro first", "don't change any code yet", "zero behavior change", and "let me review before proceeding" each change what the agent does.
+- 目标。说明哪里有问题，或者用户想要什么。
+- 完成条件。它能判断通过或失败。“做得更好”和一段时间都不算检查。
+- 要展示的证据。要求看真实的命令输出、操作流程的视频、保存的值，或者前后对比的数字。
+- 用户已经知道的信息。一个现象、一个复现步骤、一段日志或一个链接，都能让代理少找一次。
+- 真正的限制。“先复现”“先不要改代码”“行为不能有任何变化”“继续之前先让我看一下”，每一句都会改变代理的做法。
 
-## Leave out
+## 不要写的内容
 
-- The how. Say what to achieve, and leave the agent room to find a better way.
-- A list of skills or steps. A hand-written order drops or reorders steps the playbook keeps. Name a skill only to override one choice.
-- The user's theory of the cause, until the agent restates the problem. A stated guess narrows the search.
+- 怎么做。只说要达到什么，让代理有机会找到更好的做法。
+- 技能或步骤的列表。手写的顺序会漏掉或打乱手册中的步骤。只有想改变某个选择时，才写出技能的名字。
+- 用户对原因的猜测，在代理复述问题之前先不要说。说出猜测会让代理只在那个方向上找。
 
-## Load the context first
+## 先加载背景
 
-- For a noisy report, ask the agent to restate the underlying issue in its own words and in plain English before it does anything else. A misreading shows up before any code exists.
-- Before a change to unfamiliar code, ask `/how` for the mechanics and `/why` for the reasons. An agent with no traced model fixes the symptom at the first plausible spot.
+- 如果问题描述很乱，就要求代理先用自己的话、通俗地复述根本的问题，再做其他事。这样，在写代码之前就能发现理解错误。
+- 修改不熟悉的代码之前，用 `/how` 了解它怎样工作，用 `/why` 了解原因。代理如果没有弄清楚代码，就会在第一个看起来像是出错的地方动手，只改掉表面现象。
 
-## Design before the plan
+## 先设计，再计划
 
-- Never take the first design. Ask for prototypes of a few options, with screenshots or videos for UI, and pick from the evidence.
-- Let prototypes answer the open questions. Don't review an abstract plan adversarially, because reviewers invent risks that never happen.
-- For a shared package or API, ask for the README or a tutorial first, then work back to the code. The doc becomes the target the agent checks itself against.
-- Ask for the plan only after the design is settled. Each step of the plan ends in a check.
+- 不要直接采用第一个设计。要求做几个不同的原型，UI 要附截图或视频，然后根据证据选择。
+- 用原型回答还没有答案的问题。不要对一份抽象的计划做对抗评审，因为评审代理会编造永远不会发生的风险。
+- 如果是共用的包或 API，就先要求写 README 或教程，再根据它写代码。代理会对照这份文档，检查自己做得对不对。
+- 设计确定之后，再要求做计划。计划的每一步都以一个检查结束。
 
-## Follow up short
+## 后续消息要简短
 
-- "do it", "continue", and "keep going until done" are whole prompts once the chat holds the task.
-- Start with "new task" when the subject changes. Otherwise the mode treats the message as the next step.
+- 会话里已经有了任务之后，“做吧”“继续”“做完为止”都是完整的提示词。
+- 换话题时，以“新任务”开头。否则它会把消息当成下一步。
 
-## Before stepping away
+## 离开之前
 
-- Say "im going to bed" or "im stepping away" so the agent stops asking.
-- Write done as checks every iteration can run, and give `/loop` that predicate.
-- Ask for a fresh worktree off a named base.
-- Pre-answer what the agent would stop for, such as "don't ask me before committing".
-- Ask for a decision log to audit later.
-- Give an exit: "if you're truly stuck after a few hours, stop and write up why".
+- 说“我去睡觉了”或“我先离开一会”，代理就不会再提问。
+- 把完成条件写成每次迭代都能运行的检查，并交给 `/loop`。
+- 要求从指定的分支创建新的工作树。
+- 提前回答代理会停下来问的问题，例如“提交之前不用问我”。
+- 要求记录决策日志，方便之后检查。
+- 给它一个停下来的条件：“如果几个小时后确实无法继续，就停下来写明原因”。
 
-## Steer in one line
+## 用一句话纠正方向
 
-- Restate the goal: "i said the goal is to repro. i did not ask for a fix yet."
-- Name the principle: "apply prove it works. show me the real output, not the build log."
-- A principle name works because the agent already read the rule. Its reply names the decision the rule changed.
+- 重复目标：“我说了目标是复现。我还没有让你修复。”
+- 说出原则的名字：“按‘用真实结果验证’来做。给我看真实的输出，别拿构建日志给我。”
+- 原则的名字有效，是因为代理已经读过这条规则。它会在回复中说明这条规则改变了哪个决定。

@@ -1,15 +1,21 @@
 ---
 name: principle-model-the-domain
-description: "Apply when writing stateful logic, or when code branches a lot or repeats a shape assumption across files."
+description: "写有状态的逻辑时用。代码分支很多，或者多个文件都假设数据是同一种格式时，也要用。"
 disable-model-invocation: true
 ---
 
-# Model the Domain
+# 用数据结构表达业务规则
 
-Encode the domain in a data structure instead of scattering it across conditionals. The right structure makes invalid states unrepresentable and deletes branches.
+把业务规则写进一个数据结构，不要分散在各处的条件判断里。合适的结构会让非法状态无法出现，也会减少分支。
 
-Reach for a state machine instead of scattered booleans or phase checks, a typed model instead of loose parameters, a map, registry, or discriminated union instead of branching spread across files, a reducer instead of ad hoc mutations, and an index, queue, or normalized collection where the access pattern calls for it.
+下面是常用的选择：
 
-Do not force it. Keep boring code when the shape is clear, local, and unlikely to grow, and distrust an abstraction that adds indirection without removing branches or invalid states.
+- 用状态机，代替散落各处的布尔值或阶段判断。
+- 用有类型的模型，代替零散的参数。
+- 用 map、注册表或可辨识联合，代替分散在多个文件里的分支。
+- 用 reducer，代替随处修改状态。
+- 访问方式需要时，用索引、队列或规范化的集合。
 
-The sign that you skipped this: a feature that grows an if/else chain by one more branch, or a second boolean that must stay in sync with the first.
+不要勉强使用。如果结构清楚、只在局部使用，而且不太可能变大，就保留简单直接的代码。如果一个抽象增加了间接层，却没有减少分支或非法状态，就先怀疑它有没有必要。
+
+出现下面的情况，说明你没有用这条原则：一个功能又给 if/else 增加了一个分支，或者出现了第二个必须和第一个保持同步的布尔值。

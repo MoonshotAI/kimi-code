@@ -1,15 +1,15 @@
 ---
 name: principle-type-system-discipline
-description: "Apply when designing types, reviewing a function signature, or writing code in any statically-typed language. Make illegal states unrepresentable, brand semantic primitives, parse external data at boundaries, exhaust variants, derive from authoritative schemas."
+description: "设计类型、评审函数签名，或用任何静态类型语言写代码时用。让非法状态无法表示，给含义不同的基本类型加 brand，在边界解析外部数据，处理所有变体，从权威的 schema 推导类型。"
 disable-model-invocation: true
 ---
 
-# Type System Discipline
+# 用类型防止错误
 
-Make the compiler reject impossible states, mismatched primitives, and unhandled variants.
+让编译器拒绝不可能的状态、混用的基本类型和没有处理的变体。
 
-- **Brand semantic primitives.** If two arguments share a primitive type but mean different things, give each its own type. Validate once at creation.
-- **External data is untyped until parsed.** JSON, RPC payloads, CLI args, config, environment variables, and database rows go through a parse function at the boundary that returns the typed model.
-- **Derive types from authoritative schemas.** When a schema file owns a shape, derive the type from it instead of hand-rolling a parallel one.
+- **给含义不同的基本类型加 brand。** 如果两个参数的基本类型相同，但含义不同，就给它们各自的类型。只在创建时校验一次。
+- **外部数据在解析之前没有类型。** JSON、RPC 数据、CLI 参数、配置、环境变量和数据库记录，都要在边界经过一个解析函数，由它返回有类型的模型。
+- **从权威的 schema 得到类型。** 如果数据结构由一个 schema 文件定义，就从它推导类型，不要手写另一份。
 
-For TypeScript syntax, see the **typescript-best-practices** skill.
+TypeScript 的具体写法见 **typescript-best-practices** 技能。

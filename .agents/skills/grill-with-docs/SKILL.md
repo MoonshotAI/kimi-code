@@ -1,7 +1,7 @@
 ---
 name: grill-with-docs
-description: A relentless interview to sharpen a plan or design, which also creates docs (ADR's and glossary) as we go.
+description: 通过不断追问，把计划或设计想清楚，同时写下文档（ADR 和术语表）。
 disable-model-invocation: true
 ---
 
-Call the Skill tool twice, for "grilling" and "domain-modeling".
+调用两次 Skill 工具，分别使用 "grilling" 和 "domain-modeling"。

@@ -1,11 +1,11 @@
-### Session pickup
+### 继续之前的会话
 
-**You own the resume point. Read the prior trail, don't redo it.**
+**你负责找到从哪里继续。阅读之前的记录，不要重做一遍。**
 
-1. Locate the prior trail. A local transcript under the active workspace's `agent-transcripts/` directory (the system prompt names the path. Do not glob across `~/.cursor/projects/*/`, that crosses workspace boundaries and reads private chats from unrelated projects), a cloud-agent URL, or a pushed branch. Read the metadata overview and last messages first, then scan back for the decision points. Parse a long transcript in a subagent and keep the reduced timeline in the main thread (the **principle-guard-the-context-window** skill). Pick each subagent's reasoning level for the job, per the Subagents section.
-2. Reconstruct operational state. The branch and worktree, what already landed (`git log`, `git diff` against the base), the open todos, the decisions made. The prior trail is authoritative input. Resist the bias to re-derive it.
-3. Diff done vs pending. Compare what shipped against what was planned, name the resume point, do not re-run the prior repro or redo completed work. A "let me verify from scratch" pass means you're treating the trail as untrustworthy when it's authoritative.
-4. Route the remaining work to the matching playbook and pick the verdict: continue the execution, ship a finished recommendation, ratify or override a prior conclusion, or postmortem a failed run. The pickup playbook ends here. The routed playbook owns the rest.
-5. Verify the inherited claims against the original goal on the real artifact (the **principle-prove-it-works** skill). A passing prior self-report is not the proof.
+1. 找到之前的记录。它可能是当前工作区 `agent-transcripts/` 目录中的本地会话记录（系统提示词里有路径。不要用通配符搜索 `~/.cursor/projects/*/`，那样会越过工作区的边界，读到无关项目的私人对话），也可能是云端代理的 URL，或者一个已推送的分支。先读概要信息和最后几条消息，再往前找关键决定。会话记录很长时，让子代理来整理，主会话只保留整理后的时间线（见 **principle-guard-the-context-window** 技能）。按“子代理”一节，为每个子代理选择推理档位。
+2. 还原当前的工作状态：分支和工作树，已经完成了什么（`git log`，以及和基准分支的 `git diff`），没有完成的待办，已经做出的决定。以之前的记录为准，不要重新推导一遍。
+3. 比较已完成和待完成的工作。把交付的内容和计划的内容对照，写明从哪里继续。不要重新运行之前的复现，也不要重做已完成的工作。如果你想“从头验证一遍”，说明你没有把记录当作可信的依据，但它是可信的。
+4. 为剩下的工作选择合适的手册，并决定做哪一种：继续执行，交付已经完成的建议，确认或推翻之前的结论，或者复盘一次失败的运行。这份手册到这里结束，其余的由选定的手册负责。
+5. 在真实的产物上，对照最初的目标，验证之前会话留下的结论（见 **principle-prove-it-works** 技能）。之前的代理说“通过了”，不算证明。
 
-**Reply:** where the prior agent stopped, what you inherited vs redid (ideally nothing redone), the resume point, and the outcome.
+**回复：** 上一个代理停在哪里，哪些直接沿用、哪些重做了（最好没有重做），从哪里继续，以及结果。

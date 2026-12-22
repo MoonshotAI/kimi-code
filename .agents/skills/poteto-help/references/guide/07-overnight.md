@@ -1,120 +1,120 @@
-# Run work while you sleep
+# 睡觉时让代理继续工作
 
-This is the payoff for everything before it. An agent you can trust to verify its own work is an agent you can leave alone with a hard task. What makes that safe isn't hope. It's a checkable finish condition, an isolated worktree or cloud agent, and a decision log you audit in the morning.
+前面几篇都是为这一篇做准备。如果代理能验证自己的工作，你就可以让它单独完成一个难的任务。要做到放心，需要三样东西：可以检查的完成条件，独立的工作树或云端代理，还有一份早上可以查看的决策日志。
 
-## Earn the trust before the loop
+## 先确认代理可靠，再让它循环运行
 
-A loop you don't trust just produces unchecked work faster, and the mess compounds with every iteration. Before you leave one running, check that it has earned it:
+不可靠的循环只会更快地产出没有检查过的结果，而且每跑一轮，问题就多一些。让代理单独运行之前，先确认下面四点：
 
-- You've done the task once by hand, or watched an agent do it, so you know what good looks like.
-- The agent has the tools and signals you'd use yourself: the verification skill, the profiler, the logs.
-- Every stage proves its work and can stop the line when the work misses the bar.
-- You've read a few transcripts and turned the repeated failures into tools, skills, or checks.
+- 这个任务你自己做过一次，或者看着代理做过一次，所以你知道做对了是什么样。
+- 你自己做这个任务时会用到的工具和信息，代理也有，例如验证技能、性能分析器和日志。
+- 每个阶段都会验证自己的结果。结果不合格时，它可以停止整个流程。
+- 你读过几份会话记录，并把重复出现的错误做成了工具、技能或检查。
 
-Make the loop autonomous only after all four hold. Until then, run it while you watch.
+四点都满足了，再让代理单独运行。在这之前，你要看着它跑。
 
-## The overnight contract
+## 睡觉前要写清楚的内容
 
-A good handoff has the goal, the finish condition, permissions, and an escape hatch. It doesn't need to be long:
+一份好的任务说明包括目标、完成条件、权限，以及无法继续时怎么做。它不需要很长：
 
 ```text
-/poteto-mode im going to bed. migrate every caller to the new parser in a fresh worktree off <base>.
-done means zero old callers, all parser fixtures pass, old api deleted.
-keep a decision log. don't ask me before committing.
-/loop until done. if you're truly stuck after a few hours, stop and write up why.
+/poteto-mode 我去睡觉了。从 <base> 创建一个新的工作树，把所有调用方迁移到新的解析器。
+完成条件：没有旧的调用方，解析器的测试数据全部通过，旧 API 已经删除。
+记录决策日志。提交之前不用问我。
+/loop 直到完成。如果几个小时后确实无法继续，就停下来写明原因。
 ```
 
-Walk through what each line buys you:
+每一句的作用：
 
-- "im going to bed" is a session override. The agent stops asking and keeps going.
-- "done means..." turns the goal into checks every iteration can run.
-- "fresh worktree off `<base>`" keeps the run from colliding with anything else you have open.
-- "don't ask me before committing" pre-answers the permission the agent would otherwise block on.
-- `/loop` is Cursor's built-in wake mechanism, not a pstack skill. The [Autonomous run playbook](../../../poteto-mode/playbooks/autonomous-run.md) uses it to re-check the finish condition on events or a heartbeat.
-- The escape hatch lets it stop at a genuine dead end and write up why, which beats eight hours of creative goal reinterpretation.
+- “我去睡觉了”让代理一直做下去，不再停下来提问。
+- “完成条件”把目标变成每一轮都能运行的检查。
+- “从 `<base>` 创建一个新的工作树”让这次运行不影响你正在做的其他工作。
+- “提交之前不用问我”提前给出许可。没有这一句，代理会停下来等你。
+- `/loop` 是 Cursor 内置的唤醒功能，不是 pstack 的技能。[Autonomous run 手册](../../../poteto-mode/playbooks/autonomous-run.md)用它重新检查完成条件，可以在事件发生时检查，也可以定时检查。
+- 最后一句允许代理在确实无法继续时停下来，并写明原因。没有这一句，它可能会自己改目标，然后忙上八个小时。
 
-Because you'll review this work after stepping away, `/poteto-mode` routes it through [`/figure-it-out`](../../../figure-it-out/SKILL.md), which designs the run's phases before any code and wires in the decision log.
+因为你会离开，之后再来检查，所以 `/poteto-mode` 会使用 [`/figure-it-out`](../../../figure-it-out/SKILL.md)。这个技能先设计工作的各个阶段，再写代码，并且会记录决策日志。
 
-To stop a run on purpose, tell the agent to pause, or that you're about to go offline or restart Cursor. The [Pause safely playbook](../../../poteto-mode/playbooks/pause-safely.md) finishes or backs out of the current step, commits a work-in-progress checkpoint, and writes a resume note. A fresh chat picks the work up from that note through the Session pickup playbook. Saying "keep going" never triggers a pause.
+如果你想停止运行，告诉代理暂停，或者告诉它你马上要断网或重启 Cursor。[Pause safely 手册](../../../poteto-mode/playbooks/pause-safely.md)会完成或撤销当前步骤，把没做完的工作提交为一个检查点，然后写一份恢复说明。新的会话可以按 Session pickup 手册，从这份说明继续工作。如果你说“继续”，代理不会暂停。
 
-## What the loop does all night
+## 循环每一轮做什么
 
 ```mermaid
 flowchart TD
-    A[Check the finish condition] --> B[Make the smallest justified change]
-    B --> C[Verify against the real artifact]
-    C --> D{Progress?}
-    D -->|Yes| E[Commit]
-    D -->|No| F[Discard]
-    E --> G[Log one decision row]
+    A[检查完成条件] --> B[做一个有依据的最小改动]
+    B --> C[用真实产物验证]
+    C --> D{有进展吗？}
+    D -->|有| E[提交]
+    D -->|没有| F[丢弃]
+    E --> G[记录一行决策日志]
     F --> G
     G --> A
 ```
 
-One change, one check, one log row, every iteration. Changes that didn't help get discarded, not left to ride. A plateau means pivot, not stop, and the finish condition never quietly relaxes to declare victory.
+每一轮只做一个改动，检查一次，记一行日志。改动没有用，就丢弃它。一直没有进展，就换一种方法，不要停下来。代理也不能为了宣布完成而放宽完成条件。
 
-## The morning audit
+## 早上怎么检查
 
-[`/show-me-your-work`](../../../show-me-your-work/SKILL.md) is what makes the run reviewable. Each row records the time, phase, decision, reason, an evidence pointer, and the result, in a TSV at `decisions.tsv` (or `.audit/<task-slug>.tsv` when several runs share a directory). It stays local by default. Commit it when the work is ambitious enough that a reviewer needs the trail to trust the result.
+有了 [`/show-me-your-work`](../../../show-me-your-work/SKILL.md)，你就能检查这次运行。日志的每一行记录时间、阶段、决定、原因、证据的位置和结果。日志是 TSV 格式，保存在 `decisions.tsv`。如果多次运行使用同一个目录，就保存在 `.audit/<task-slug>.tsv`。日志默认只保存在本地。如果工作规模很大，审阅者需要这份记录才能相信结果，就提交它。
 
-When you're back, ask for the run in review form:
-
-```text
-/show-me-your-work catch me up on what you did last night
-```
-
-Before the skill hands back its summary, it spawns a reviewer on a different model family to read the trail and the transcript, and the reply ends with an Attention section listing what deserves your scrutiny. Read that section first, then the log rows it points at. You're auditing decisions, not re-reading the whole night.
-
-For a quick status instead of an audit, run [`/ketchup`](../../../ketchup/SKILL.md) in the chat that ran the work. It reads only, and tells you in plain words what changed since your last message, with the screenshots and small diagrams the work produced. Then it lists each call waiting on you, such as a merge, an approval, or a choice between options, with its pick, the evidence, and the risk, so you can decide from the reply alone.
-
-## When the night holds a queue, not a task
-
-The contract above drives one task to one finish condition. Some nights hold more, a queue of independent changes or a whole program. Two playbooks and one skill scale the same trust up.
-
-[Autopilot-full](../../../poteto-mode/playbooks/autopilot-full.md) runs a queue of independent PRs to merged. Each PR gets one owner agent that carries it from build through merge, and no owner merges on its own verdict. A swarm of fresh verifiers checks the owner's code-ready head. A later rebase or minor fix gets one fresh verifier, and only new behavior or a large new diff calls the full swarm again. Only a clean verdict on the patch that merges authorizes the merge:
+回来之后，让代理按检查的格式汇报：
 
 ```text
-/poteto-mode full autopilot on this queue. each item is independent. i want them merged by morning.
+/show-me-your-work 告诉我你昨晚做了什么
 ```
 
-[Autopilot-stack](../../../poteto-mode/playbooks/autopilot-stack.md) is Autopilot-full without the merge. You wake up to verified PRs, each with its verdict, and you review and land them yourself. A PR stacks only on a PR it builds on. Pick it over Autopilot-full when you want your own eyes on the work before anything merges:
+这个技能在给出总结之前，会启动一个评审代理。评审代理使用另一个家族的模型，读取日志和会话记录。回复的最后有“注意事项”一节，列出你需要仔细检查的内容。先读这一节，再读它提到的日志行。你只需要检查决定，不需要重读整晚的过程。
+
+如果你只想快速了解进展，在做这项工作的会话中运行 [`/ketchup`](../../../ketchup/SKILL.md)。它不修改任何内容。它用简单的语言告诉你，从你上一条消息之后有什么变化，并附上工作中产生的截图和小图。然后它列出需要你决定的每件事，例如合并、批准或选择一个方案。每件事都附有它的建议、证据和风险，所以你读完回复就能决定。
+
+## 如果有多个任务
+
+上面的方法适合只有一个任务、一个完成条件的情况。有时候要做的是好几个互相独立的改动，或者一整个项目。这时可以用下面的两份手册和一个技能。
+
+[Autopilot-full](../../../poteto-mode/playbooks/autopilot-full.md) 完成多个互相独立的 PR，直到合并。每个 PR 由一个代理负责，从写代码到合并。但是，负责的代理不能只根据自己的结论合并。代码完成后，一组新的验证代理检查它。如果之后只有 rebase 或小的修复，就由一个新的验证代理检查。只有出现新的行为或很大的新 diff 时，才重新启动整组验证代理。只有验证代理确认最终要合并的补丁没有问题，才能合并：
 
 ```text
-/poteto-mode autopilot these five changes, but don't merge. i'll land them in the morning.
+/poteto-mode 自动完成这组任务。每个任务互相独立。我希望明天早上之前全部合并。
 ```
 
-A whole program, such as a migration across many packages, has no playbook of its own. `/poteto-mode` routes large or cross-cutting work to [`/figure-it-out`](../../../figure-it-out/SKILL.md), which designs one rigorous run for it:
+[Autopilot-stack](../../../poteto-mode/playbooks/autopilot-stack.md) 与 Autopilot-full 相同，但不合并。你醒来时会看到一组验证过的 PR，每个 PR 都附有验证结论。你自己评审并合并它们。只有当一个 PR 依赖另一个 PR 时，才基于那个 PR 创建。如果你想在合并之前自己检查，就使用它：
 
 ```text
-/poteto-mode migrate every package to the new store. own it until each one is converted and merged. i'll check in twice a day.
+/poteto-mode 自动完成这五个改动，但不要合并。我早上自己合并。
 ```
 
-## Run many projects in parallel
-
-A [Cursor Project](https://cursor.com/blog/projects) gives one coordinator agent a persistent thread. The coordinator doesn't write code. It directs subagents, which run in the cloud by default, so the work continues when your laptop is closed. Start your prompts to the coordinator with `/poteto-mode`, and the subagents it spawns follow the playbooks. Each agent it starts reads [`worker.md`](../../../poteto-mode/worker.md) first, so workers hold to the kickoff's bar, decide reversible calls instead of asking you, and open PRs ready for review.
-
-A few habits help:
-
-- Give each body of work its own Project, such as a feature, a migration, a perf push, or a tech-debt cleanup. Several can run side by side.
-- Drag related chats into the Project, finished ones included. They become context for every agent in it.
-- Give each PR a verification swarm before it merges, and let Autopilot-stack or Autopilot-full carry the queue.
-- Ask the coordinator for a plan backed by data, and have it answer open questions with prototypes before it asks you.
-
-One prompt can carry a whole Project, from research through execution:
+整个项目的工作（例如跨很多包的迁移）没有单独的手册。如果工作规模大，或涉及很多模块，`/poteto-mode` 会使用 [`/figure-it-out`](../../../figure-it-out/SKILL.md)。它会先为整项工作设计一次严格的运行，再开始执行：
 
 ```text
-/poteto-mode refactor this repo so its architecture is more agent friendly. use /correct and /architect on past commits and review comments to find the mistakes agents make most here. use /recall for context from past chats. answer open questions with prototypes instead of asking me. come back with a plan backed by real data. once i approve it, run it with autopilot-stack or autopilot-full, and ask me which.
+/poteto-mode 把每个包迁移到新的 store。你负责到所有包都完成迁移并合并。我每天查看两次。
 ```
 
-## Let loops start themselves
+## 同时进行多个项目
 
-Every loop above still waits for you to start it. A scheduled or event-driven automation removes that step. Software maintenance splits into stages that suit this well: triage a report, reproduce it, fix it, verify the fix. Two rules keep such a line trustworthy:
+[Cursor Project](https://cursor.com/blog/projects) 为一个协调代理提供长期的会话。协调代理不写代码，它给子代理分配工作。子代理默认在云端运行，所以你关闭笔记本之后，工作会继续。给协调代理的提示词以 `/poteto-mode` 开头，它启动的子代理就会按手册工作。每个代理都先读取 [`worker.md`](../../../poteto-mode/worker.md)。所以，这些代理会按启动指令里的标准工作，可以撤销的事情自己决定，创建的 PR 可以直接评审。
 
-- Every stage can stop the line. Triage can decide the report is expected behavior, repro can fail to reproduce it, and the fixer can judge the change too risky. Each of those outcomes is useful, because it keeps bad work from reaching the next stage, where it costs more to undo.
-- Every stage hands over evidence. Repro attaches screenshots and video of the broken state, and the fix attaches before-and-after proof. A human can then check that the agent fixed the right thing before reading a line of code.
+下面的做法有帮助：
 
-pstack ships this as a dormant [automation pack](../../automations/benny/README.md) for Slack issue reports. One automation triages each report. The other reproduces confirmed bugs and may prepare a small draft fix. Point an agent at its [`FOR_AGENTS.md`](../../automations/benny/FOR_AGENTS.md) and name the target repository to set it up.
+- 为每项工作创建一个 Project，例如一个功能、一次迁移、一次性能优化或一次技术债清理。多个 Project 可以同时运行。
+- 把相关的会话加入 Project，包括已经结束的会话。Project 中的每个代理都能看到它们。
+- 在合并每个 PR 之前，启动一组验证代理。使用 Autopilot-stack 或 Autopilot-full 处理多个 PR。
+- 让协调代理给出有数据支持的计划。如果它有问题，让它先用原型找答案，再问你。
 
-**Pitfall:** a duration is not a finish condition. "work on this for 4 hours" gives the agent nothing to check, and you'll wake up to four hours of motion instead of a result. Give `/loop` a predicate that can pass or fail.
+一条提示词可以完成整个 Project，从调研到执行：
 
-Next: [Steer with principle names](./08-principles.md).
+```text
+/poteto-mode 重构这个仓库，让它的架构更适合代理工作。用 /correct 和 /architect 分析以前的提交和评审评论，找出代理最常犯的错误。用 /recall 从以前的会话中查找背景。有问题时先做原型，不要问我。给我一份有真实数据支持的计划。我批准之后，用 autopilot-stack 或 autopilot-full 执行。用哪一个，问我。
+```
+
+## 让循环自动启动
+
+上面的循环都要你手动启动。你也可以用定时任务或事件来自动启动它。软件维护适合这样做，因为它可以分成几个阶段：判断问题报告、复现、修复、验证修复。要让结果可靠，需要遵守两条规则：
+
+- 每个阶段都可以停止流程。判断阶段可能发现报告的现象是正常行为。复现阶段可能无法复现。修复阶段可能认为改动的风险太大。这些结果都有用，因为有问题的工作不会进入下一个阶段。越晚发现问题，撤销的代价越大。
+- 每个阶段都给出证据。复现阶段附上问题的截图和录屏。修复阶段附上修复前后的对比。这样，用户不用读代码，就能先确认代理修的是不是那个问题。
+
+pstack 提供一套[自动化配置](../../../../automations/benny/README.md)，用于处理 Slack 中的问题报告。它默认不启用。一个自动化判断每份报告。另一个自动化复现已确认的 bug，也可能创建一个小的草稿修复。要设置它，让代理读取 [`FOR_AGENTS.md`](../../../../automations/benny/FOR_AGENTS.md)，并告诉代理目标仓库。
+
+**常见错误：** 把时长当成完成条件。你只说“做 4 个小时”，代理就没有东西可以检查。等你醒来，它忙了四个小时，但没有结果。给 `/loop` 的条件，要能判断通过还是没通过。
+
+下一篇：[用原则的名字来引导](./08-principles.md)。

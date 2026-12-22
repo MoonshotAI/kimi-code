@@ -1,32 +1,32 @@
 ---
 name: control-ui
-description: Build or adapt a local browser/CDP harness to drive and inspect a web, IDE, or Electron UI. Use for local UI verification, screenshots, accessibility snapshots, perf profiles, visual diffs, or reproducing UI bugs.
+description: 搭建或改造本地浏览器或 CDP 测试工具，操作和检查 Web、IDE 或 Electron 界面。用于本地 UI 验证、截图、无障碍快照、性能分析、视觉对比，或者复现 UI bug。
 ---
 
-# Control UI
+# 操作 UI
 
-Use local browser automation to verify UI behavior with evidence. First reuse the repo's own Playwright, browser, or Electron harness if it exists; otherwise assemble a temporary local harness around the app's dev server or Chromium debug port.
+用本地浏览器自动化来验证 UI 行为，并留下证据。如果仓库已有自己的 Playwright、浏览器或 Electron 工具，先用它。没有时，再针对应用的开发服务器或 Chromium 调试端口，搭一个临时的本地工具。
 
-## What It Is Used For
+## 用途
 
-- Reproducing UI bugs that depend on real browser focus, keyboard input, scrolling, resizing, or rendering.
-- Verifying visual or accessibility changes with screenshots and snapshots.
-- Checking local web, IDE, or Electron behavior before shipping.
-- Capturing console logs, network logs, CPU profiles, traces, or heap snapshots.
-- Creating before/after evidence for `verify-this`.
+- 复现依赖真实浏览器的 UI bug，例如焦点、键盘输入、滚动、调整窗口大小或渲染。
+- 用截图和快照验证视觉或无障碍方面的改动。
+- 交付之前检查本地 Web、IDE 或 Electron 的行为。
+- 收集控制台日志、网络日志、CPU 分析、跟踪记录或堆快照。
+- 为 `verify-this` 收集前后对比的证据。
 
-## Setup Pattern
+## 准备步骤
 
-1. Start the app locally using the repo's documented dev command.
-2. Discover existing local harnesses: Playwright tests, Cypress specs, Storybook, browser scripts, Electron launch scripts, or snapshot tools.
-3. For a web app, connect to the local URL with the existing browser tooling.
-4. For Electron/Chromium, enable a remote debugging port when supported.
-5. Select the correct page by stable app markers, not by tab order alone.
-6. Prefer accessibility roles, labels, and stable `data-*` selectors over coordinates.
+1. 用仓库文档里写的开发命令，在本地启动应用。
+2. 查找现有的本地工具：Playwright 测试、Cypress 测试、Storybook、浏览器脚本、Electron 启动脚本或快照工具。
+3. 如果是 Web 应用，用现有的浏览器工具连接本地 URL。
+4. 如果是 Electron 或 Chromium，在支持的情况下打开远程调试端口。
+5. 用应用中稳定的标识来选择正确的页面，不要只靠标签页的顺序。
+6. 优先使用无障碍角色、标签和稳定的 `data-*` 选择器，没有时才用坐标。
 
-## Generic Web Harness
+## 通用 Web 工具
 
-Use the repo's installed browser tooling when possible. If the repo already has Playwright, a minimal one-off probe looks like:
+尽量使用仓库已安装的浏览器工具。如果仓库已有 Playwright，最小的一次性检查脚本是这样的：
 
 ```javascript
 import { chromium } from "playwright";
@@ -39,11 +39,11 @@ await page.screenshot({ path: "/tmp/ui-harness-after.png", fullPage: true });
 await browser.close();
 ```
 
-Do not add Playwright as a project dependency just for this probe unless the user asks. Prefer existing dev dependencies or external browser tools already available in the environment.
+除非用户要求，不要只为了这次检查就把 Playwright 加进项目依赖。优先使用现有的开发依赖，或环境中已有的外部浏览器工具。
 
-## Generic CDP Harness
+## 通用 CDP 工具
 
-For Electron or a Chromium app launched with `--remote-debugging-port=<port>`, connect over CDP:
+如果 Electron 或 Chromium 应用用 `--remote-debugging-port=<port>` 启动，就通过 CDP 连接：
 
 ```javascript
 import { chromium } from "playwright";
@@ -70,40 +70,40 @@ await page.screenshot({ path: "/tmp/ui-harness-cdp.png", fullPage: true });
 await browser.close();
 ```
 
-Replace `<app-root-selector>` with a stable marker from the current repo, such as a root app node, landmark, or product-specific `data-*` attribute.
+把 `<app-root-selector>` 换成当前仓库中稳定的标识，例如应用的根节点、landmark，或产品专用的 `data-*` 属性。
 
-## Interaction Loop
+## 操作步骤
 
-1. Capture a page snapshot or screenshot before acting.
-2. Choose a target from the latest page structure.
-3. Perform exactly one structural action: click, type, keypress, drag, scroll, navigate, or resize.
-4. Capture a fresh snapshot/screenshot.
-5. Verify the expected state change.
-6. Save artifacts for before/after comparisons when the user asked for proof.
+1. 操作之前，先保存一份页面快照或截图。
+2. 根据最新的页面结构选择目标。
+3. 每次只做一个操作：点击、输入、按键、拖动、滚动、导航或调整窗口大小。
+4. 再保存一份新的快照或截图。
+5. 验证状态按预期变化。
+6. 用户要求证明时，保存前后对比的产物。
 
-## CDP Capabilities
+## CDP 能做什么
 
-Use raw CDP only when higher-level browser APIs are insufficient:
+只有高层的浏览器 API 不够用时，才直接使用 CDP：
 
-- Performance: CPU profiles, traces, paint flashing, FPS meter, layout shift inspection.
-- Memory: heap snapshots and forced GC for leak investigations.
-- Network: request blocking, throttling, cache disablement, request/response logs.
-- Rendering: viewport changes, color scheme emulation, reduced motion, accessibility checks.
-- Debugging: console streaming, exception capture, DOM snapshots.
+- 性能：CPU 分析、跟踪记录、重绘高亮、FPS 显示、布局偏移检查。
+- 内存：调查内存泄漏时使用堆快照和强制 GC。
+- 网络：拦截请求、限速、关闭缓存、记录请求和响应。
+- 渲染：修改视口、模拟颜色模式和“减少动态效果”设置、无障碍检查。
+- 调试：实时查看控制台输出、捕获异常、DOM 快照。
 
-## Page Selection
+## 选择页面
 
-When multiple app windows/tabs share a debug port:
+如果多个应用窗口或标签页共用一个调试端口：
 
-- Prefer a positive marker for the surface under test, such as an app root selector.
-- Use a negative marker to avoid the wrong surface when necessary.
-- If no page matches, list available page titles and URLs instead of guessing.
+- 优先用要测试的界面特有的标识来选择，例如应用的根选择器。
+- 需要时，用其他界面特有的标识来排除错误的界面。
+- 如果没有匹配的页面，就列出现有页面的标题和 URL，不要猜。
 
-## Guardrails
+## 限制
 
-- Do not rely on stale element references after navigation or structural changes.
-- Avoid coordinate clicks unless a fresh screenshot was captured immediately before the click.
-- Keep test data local and disposable.
-- Do not store screenshots or heap snapshots from privacy-sensitive workspaces unless the user explicitly agrees.
-- Do not hard-code selectors, ports, or script paths from another repository. Discover the current repo's local app markers.
-- Clean up dev servers, debug sessions, and temp profiles when done.
+- 页面导航或结构变化之后，不要继续使用旧的元素引用。
+- 不要用坐标点击，除非在点击之前刚刚截取了新的截图。
+- 测试数据只放在本地，并且只用丢了也没关系的数据。
+- 除非用户明确同意，不要保存涉及隐私的工作区的截图或堆快照。
+- 不要照搬其他仓库的选择器、端口或脚本路径。在当前仓库中查找应用的标识。
+- 完成后，清理开发服务器、调试会话和临时的用户配置。

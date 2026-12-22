@@ -1,114 +1,114 @@
-# Design before you write code
+# 写代码之前先设计
 
-One attempt at a hard design locks in the first shape the model thought of. `/architect` settles types and boundaries before implementation. `/arena` runs several attempts at the same brief and merges the best parts. `/interrogate` has other models try to break the result.
+对于很难的设计，只做一次，就会定下模型想到的第一种结构。`/architect` 在实现之前确定类型和边界。`/arena` 用同一份任务说明做几个方案，再合并最好的部分。`/interrogate` 让其他模型想办法让结果出错。
 
-The two most common design mistakes are taking the agent's first design and polishing a plan that no code has tested. This page fixes both. You plan through code. Prototypes answer the open questions, a README or tutorial sets the target, and the written plan comes last.
+最常见的两个设计错误，是直接采用代理的第一个设计，以及反复完善一份没有用代码检验过的计划。这一篇同时解决这两个问题。你用代码来做计划：原型回答还没有答案的问题，README 或教程确定目标，书面的计划放在最后。
 
-## Settle the shape with `/architect`
-
-```text
-/architect design the import pipeline before writing any code. i care most about how callers use it.
-```
-
-[`/architect`](../../../architect/SKILL.md) traces every system the change touches first. Then it sketches two different shapes, each with types, signatures, and module boundaries, and picks the one where each piece of state has one owner, each task has one way to do it, and callers need to know least. For a large or contested design, it runs `/arena` instead of sketching alone. If you want to see the design before any code, say so in the prompt.
-
-The design isn't sacred once code starts. If the same workaround keeps coming back, `/architect` redesigns instead of patching around it.
-
-## Fan out attempts with `/arena`
+## 用 `/architect` 确定结构
 
 ```text
-/arena take my prompt to the arena verbatim. i want to compare their proposals with yours.
+/architect 写代码之前，先设计导入流程。我最关心调用方怎么使用它。
 ```
 
-[`/arena`](../../../arena/SKILL.md) is the general tool underneath. N subagents attempt the same design or code brief in parallel, each writing to its own worktree or directory. A read-only judge from a different model vendor scores every candidate against a rubric. When no model from another vendor can run, the coordinator skips the judge and picks the base itself. The coordinator reads each candidate end to end, picks a base, grafts in the best ideas from the losers, and verifies the result.
+[`/architect`](../../../architect/SKILL.md) 先查清这次改动涉及的每个系统。然后它写出两种不同的结构草稿，每一种都包括类型、函数签名和模块边界，并选择更好的一种：每份状态只有一个负责它的地方，每件事只有一种做法，调用方需要知道的东西最少。如果设计很大或者有争议，它会使用 `/arena`，而不是只靠自己写草稿。如果你想在写代码之前先看设计，就在提示词里说明。
+
+开始写代码之后，设计仍然可以改。如果反复出现同样的临时绕过写法，`/architect` 会重新设计，而不是继续打补丁。
+
+## 用 `/arena` 做几个方案
+
+```text
+/arena 把我的提示词原样交给它们。我想比较它们的方案和你的方案。
+```
+
+[`/arena`](../../../arena/SKILL.md) 是 `/architect` 背后使用的通用工具。N 个子代理并行完成同一份设计或代码任务，每个都写到自己的工作树或目录。然后，一个来自其他厂商的只读评审代理，按评分标准给每个方案打分。如果没有其他厂商的模型可用，协调的代理就跳过评审，自己选择基础方案。协调的代理会完整阅读每个方案，选一个作为基础，合并其他方案中最好的想法，然后验证结果。
 
 ```mermaid
 flowchart LR
-    A[One task] --> B[Configured panel]
-    B --> C[Candidate 1]
-    B --> D[Candidate 2]
-    B --> E[Candidate N]
-    C --> F[Cross-judge]
+    A[一个任务] --> B[设置好的一组模型]
+    B --> C[方案 1]
+    B --> D[方案 2]
+    B --> E[方案 N]
+    C --> F[交叉评审]
     D --> F
     E --> F
-    F --> G[Pick a base]
-    G --> H[Graft the best parts]
-    H --> I[Verify]
+    F --> G[选择基础方案]
+    G --> H[合并优点]
+    H --> I[验证]
 ```
 
-The panel comes from your [`/setup-pstack`](../../../setup-pstack/SKILL.md) configuration, and you can adjust it per task. Ask for more candidates when the decision matters, fewer when it doesn't:
+使用哪些模型，来自你的 [`/setup-pstack`](../../../setup-pstack/SKILL.md) 设置，也可以按任务调整。决定很重要时，多要几个方案。不重要时，少要几个：
 
 ```text
-/arena this, 5 candidates. the cache key format is expensive to change later.
+/arena 做这个，5 个方案。缓存键的格式以后改起来代价很大。
 ```
 
-## Break it with `/interrogate`
+## 用 `/interrogate` 找出问题
 
 ```text
-/interrogate the whole branch, but skeptically. no nitpicks unless it's an actual bug or regression.
+/interrogate 评审整个分支，但要保持怀疑。不要挑小毛病，除非是真正的 bug 或回归问题。
 ```
 
-[`/interrogate`](../../../interrogate/SKILL.md) gives the change and its intent to adversaries on the configured models, and each tries to break it with a run against the real code. Adversaries find different failures. A finding survives only when rerunning its command shows a failure that breaks the intent. The report lists every verified finding with the adversaries that found it, then what each adversary dropped and why, and applies nothing.
+[`/interrogate`](../../../interrogate/SKILL.md) 把改动和它的目标交给几个评审代理，它们使用你设置的模型。每个都用真实代码实际运行，想办法让改动出错。不同的评审代理会发现不同的问题。只有重新运行它的命令，得到的失败确实违背了改动目标，这个问题才会保留。报告列出每个验证过的问题和发现它的评审代理，再列出每个评审代理被去掉的问题和原因。它不会修改任何内容。
 
-Read the Dropped list too. You can override the verdict.
+被去掉的问题也要看一遍。你可以改变它的结论。
 
-## Prototype instead of debating
+## 做原型，不要争论
 
-Never take the first design. Ask for a few, and pick from evidence you can see:
+不要直接采用第一个设计。多要几个，然后根据你能看到的证据来选：
 
 ```text
-/poteto-mode prototype a few options for the new dropdown menu. take screenshots or videos for me to compare.
+/poteto-mode 为新的下拉菜单做几个不同的原型。截图或录视频，让我比较。
 ```
 
-The [Prototype playbook](../../../poteto-mode/playbooks/prototype.md) builds throwaway sketches in a scratch directory, puts the variants behind one switcher, drives each one, and captures screenshots or timings. It also works for behavior and algorithms, not just UI. Prototypes are planning with code. They let the agent answer its own open questions by running something instead of asking you, and they leave room for an option you wouldn't have thought of.
+[原型手册](../../../poteto-mode/playbooks/prototype.md)会在临时目录中做几个用完就删的草稿，把它们放在同一个页面里，可以来回切换，然后逐个操作，并截图或记录耗时。它不只适用于 UI，也适用于行为和算法。原型就是用代码做计划。代理可以通过运行来回答自己的问题，不用问你，你也可能看到自己没想到的方案。
 
-The same idea scales up to a real design. Pair `/architect` with prototypes and keep a review gate:
+同样的做法也适用于真正的设计。把 `/architect` 和原型一起用，并保留一次你自己的检查：
 
 ```text
-/poteto-mode we need rate limiting for external webhooks. /architect it first, and answer open questions with prototypes. let me review before proceeding.
+/poteto-mode 我们需要给外部 webhook 加限流。先用 /architect，再用原型回答还没有答案的问题。继续之前先让我看一下。
 ```
 
-Don't spend adversaries on an abstract plan. `/interrogate` drops every finding a run does not prove, so a plan with no code behind it gives them little to break. Let prototypes settle the questions, then review what got built.
+不要让评审代理去评审一份抽象的计划。`/interrogate` 会去掉所有没有用运行来证明的问题，所以没有代码的计划很难评审出什么。先用原型解决问题，再评审做出来的东西。
 
-## Write the README first for shared code
+## 共用的代码先写 README
 
-For a package or API that other code will use, start with the doc a user would read:
+如果其他代码会使用这个包或 API，就从用户会读的文档开始：
 
 ```text
-/poteto-mode write a tutorial for how i would use the new config package first.
+/poteto-mode 先写一份教程，说明我会怎样使用新的 config 包。
 ```
 
-Writing the tutorial first forces the caller's view. You describe the API to a hypothetical user and work back to the implementation. The doc also becomes a concrete target the agent checks its own work against. Name [`/technical-writing`](../../../technical-writing/SKILL.md) when the doc itself matters, so a tutorial stays a tutorial instead of drifting into reference and explanation at once.
+先写教程，就要从调用方的角度来看。你向一位假想的用户描述 API，再根据它写实现。这份文档也给了代理一个具体的目标，让它对照着检查自己的工作。如果文档本身很重要，就写上 [`/technical-writing`](../../../technical-writing/SKILL.md)，这样教程就只是教程，不会同时变成参考手册和原理说明。
 
-## Plan after the design settles
+## 设计确定之后再做计划
 
-pstack has no planning skill, on purpose. When you do want a written plan, ask for it once the design is settled:
+pstack 特意没有做专门的计划技能。如果你确实需要一份书面计划，就在设计确定之后要求：
 
 ```text
-/poteto-mode turn this design into a plan. small verifiable PRs, each with its own verification steps.
+/poteto-mode 把这个设计变成计划。拆成可以单独验证的小 PR，每个都有自己的验证步骤。
 ```
 
-The [Multi-phase plan playbook](../../../poteto-mode/playbooks/multi-phase-plan.md) settles any remaining open questions by prototype, then writes one section per PR, each ending in proof that the change works. A passing test suite alone doesn't count as that proof. The plan is the deliverable. The playbook doesn't implement it, and execution starts only when you say go.
+[多阶段计划手册](../../../poteto-mode/playbooks/multi-phase-plan.md)会先用原型解决剩下的问题，再为每个 PR 写一节，每一节都以“怎样证明改动有效”结束。只有测试通过，不算证明。计划就是交付的成果。这份手册不会动手实现，你同意之后才开始执行。
 
-For a migration, state the bar in the prompt:
+如果是迁移，就在提示词里写明标准：
 
 ```text
-/poteto-mode plan the migration of our ui library to the new styling system. small verifiable PRs, each with visual regression checks. the result must match the original exactly, bugs included.
+/poteto-mode 写一份计划，把我们的 UI 库迁移到新的样式系统。拆成可以单独验证的小 PR，每个都有视觉回归检查。结果要和原来完全一致，包括 bug。
 ```
 
-"bugs included" keeps the migration from quietly fixing things on the way, which would make the old and new output impossible to compare. For a project that spans many days, you can commit the plan to the repo for a while so other agents see the work in progress. Delete it when the work lands.
+“包括 bug”能避免迁移过程中悄悄修复一些东西，否则新旧输出就没法比较。如果项目要做很多天，可以先把计划提交到仓库里，让其他代理看到进行中的工作。工作合并之后再删掉它。
 
-## How much design work does a task deserve?
+## 一个任务需要做多少设计？
 
-You might be wondering whether every change needs this. No. Most changes need none of it. A rough ladder:
+你也许会想，是不是每个改动都需要这样做。不需要。大多数改动都用不到。大致可以这样判断：
 
-- A small, finished change you're unsure about needs `/interrogate` alone.
-- A change that crosses function boundaries or moves ownership earns `/architect`, which brings `/arena` with it when the design is large or contested.
-- A standalone decision where independent attempts would help, like naming, formats, or an algorithm, is `/arena` directly.
-- An open question you could answer by running something, like a layout, a timing, or an approach, gets a prototype, not a debate.
-- A contested design that's expensive to reverse gets `/architect`, then `/interrogate` before shipping.
-- Work that spans several PRs gets a plan, written after the design settles.
+- 一个已经做完的小改动，你不放心，只用 `/interrogate`。
+- 改动跨越函数边界，或者改变了某个状态由哪部分代码负责，用 `/architect`。如果设计很大或有争议，它会使用 `/arena`。
+- 一个单独的决定，多做几个方案会有帮助，例如命名、格式或算法，直接用 `/arena`。
+- 一个运行一下就能回答的问题，例如布局、耗时或做法，用原型，不要争论。
+- 设计有争议，而且很难撤销，先用 `/architect`，交付之前再用 `/interrogate`。
+- 工作要分成几个 PR，就在设计确定之后写计划。
 
-`/poteto-mode` already applies this ladder. Boundary-crossing work triggers `/architect` on its own, so you reach for these directly mainly when you want more or less scrutiny than the default.
+`/poteto-mode` 已经会这样判断。跨边界的工作会自动使用 `/architect`。所以，主要是在你想比默认检查得更多或更少时，才直接使用这些技能。
 
-Next: [Build and clean the change](./05-build-and-clean.md).
+下一篇：[实现并整理改动](./05-build-and-clean.md)。

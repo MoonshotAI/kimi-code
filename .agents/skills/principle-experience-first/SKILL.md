@@ -1,19 +1,19 @@
 ---
 name: principle-experience-first
-description: "Apply when product, UX, or feature-scope tradeoffs come up. Choose user delight over implementation convenience; ship fewer polished features over more rough ones."
+description: "对产品、交互或功能范围做取舍时用。好用和容易实现只能选一个时，选好用。功能少而完善，比功能多而粗糙更好。"
 disable-model-invocation: true
 ---
 
-# Experience First
+# 用户体验优先
 
-When implementation convenience conflicts with user delight, choose delight.
+容易实现和用户体验冲突时，选择用户体验。
 
-- Every feature, control, and option must be justified
-- Ship less, ship better (polished experience with three features beats rough one with ten)
-- Prototype before committing (design decisions are cheaper in throwaway HTML than production code)
-- Get the details right (transitions, alignment, spacing, feedback, error states)
-- Tighten the core loop (every feature should serve the central workflow or get out of the way)
+- 每个功能、控件和选项都要有存在的理由
+- 少做一些，做好一些（三个完善的功能，比十个粗糙的功能更好）
+- 决定之前先做原型（在用完就删的 HTML 中改设计，比在生产代码中改更便宜）
+- 把细节做对（过渡动画、对齐、间距、反馈、错误状态）
+- 让主要流程更顺畅（每个功能都应该为主要流程服务，否则就不要妨碍它）
 
-The user is whoever consumes the work. For a UI that is the end user. For a library or an internal API it is the colleague who imports it. The engineer who maintains the code next is a user too. Weigh their experience the same way, and explain impact from their perspective.
+用户就是使用这项工作成果的人。界面的用户是最终用户。库或内部 API 的用户是引用它的同事。以后维护这段代码的工程师也是用户。同样重视他们的体验，并从他们的角度说明影响。
 
-Foundations should serve the experience. Foundational thinking governs the *sequence* of work. This principle governs the *target*.
+基础工作要为体验服务。“先设计数据结构”原则（`principle-foundational-thinking`）决定工作的*顺序*，这条原则决定工作的*目标*。

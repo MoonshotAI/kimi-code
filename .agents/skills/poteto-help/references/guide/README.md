@@ -1,38 +1,38 @@
-# The pstack guide
+# pstack 指南
 
-pstack works best when you stop micromanaging the agent. You describe what you want and how you'll know it's done. `/poteto-mode` picks the playbook, runs the other skills as the steps need them, and shows you the evidence. This guide teaches that habit with realistic prompts.
+你不去管代理的每个细节，pstack 的效果才最好。你说明想要什么，以及怎样判断完成。`/poteto-mode` 会选择手册，在步骤需要时使用其他技能，并给你看证据。这份指南用真实的提示词，帮你养成这个习惯。
 
-Here's what you'll learn:
+你会学到：
 
-1. [Set up pstack](./01-setup.md). Pick your models.
-2. [Route work through `/poteto-mode`](./02-poteto-mode.md). Give it a goal and watch it pick a playbook.
-3. [Understand the code](./03-understand.md). A read-only investigation, then `/how` and `/why` before you edit anything.
-4. [Design the change](./04-design.md). `/architect`, `/arena`, `/interrogate`, prototypes, and plans before code locks in a shape.
-5. [Build and clean the change](./05-build-and-clean.md). The build playbooks, `/unslop`, and `/no-comments`.
-6. [Verify and ship](./06-verify-and-ship.md). Prove behavior on the real app, vet numbers with `/benchmark-checklist`, then open a focused PR and drive it to merge-ready.
-7. [Run work while you sleep](./07-overnight.md). Trust before loops, an overnight contract, and a decision log you can audit.
-8. [Steer with principle names](./08-principles.md). The 24 names that redirect an agent mid-task.
-9. [Make it yours](./09-make-it-yours.md). `/reflect` for lessons and `/correct` for repeated mistakes.
-10. [Recipes and pitfalls](./10-recipes-and-pitfalls.md). Prompts to copy and mistakes to skip.
+1. [设置 pstack](./01-setup.md)。选择你的模型。
+2. [通过 `/poteto-mode` 安排工作](./02-poteto-mode.md)。给它一个目标，看它选择手册。
+3. [理解代码](./03-understand.md)。先做只读的调查，再用 `/how` 和 `/why`，然后再修改。
+4. [设计改动](./04-design.md)。在代码定下结构之前，用 `/architect`、`/arena`、`/interrogate`、原型和计划。
+5. [实现并整理改动](./05-build-and-clean.md)。写代码用的几份手册，以及 `/unslop` 和 `/no-comments`。
+6. [验证并交付](./06-verify-and-ship.md)。在真实的应用上证明行为，用 `/benchmark-checklist` 检查数字，然后创建一个目标集中的 PR，让它达到可以合并的状态。
+7. [睡觉时让代理继续工作](./07-overnight.md)。先确认代理可靠，再让它循环运行。写清楚睡觉前的要求，并留下可以检查的决策日志。
+8. [用原则的名字来引导](./08-principles.md)。24 个名字，可以在任务中途纠正代理的方向。
+9. [让它适应你](./09-make-it-yours.md)。用 `/reflect` 记录经验，用 `/correct` 解决反复出现的错误。
+10. [常用提示词和常见错误](./10-recipes-and-pitfalls.md)。可以复制的提示词，以及可以避免的错误。
 
-Read the pages in order the first time. After that, each page stands alone.
+第一次请按顺序阅读。之后，每一篇都可以单独看。
 
-When you're stuck, or can't tell which skill fits, type [`/poteto-help`](../../../poteto-help/SKILL.md) with your question:
-
-```text
-/poteto-help which skill should i use to review this branch?
-```
-
-It answers, hands you a prompt to send, and links the skill or guide page the answer came from. It doesn't start the work, because a pstack run spends real tokens, so you send the prompt when you're ready. It runs only when you type it.
-
-## If you only remember one thing
-
-Give the agent a goal and a way to check it, in your own words:
+如果遇到困难，或者不知道该用哪个技能，就输入 [`/poteto-help`](../../../poteto-help/SKILL.md) 和你的问题：
 
 ```text
-/poteto-mode the export writes duplicate rows when a retry lands mid-run. repro first, then fix and verify.
+/poteto-help 评审这个分支应该用哪个技能？
 ```
 
-You don't need to name a playbook or list skills. "repro first" and a checkable outcome are all the routing signal `/poteto-mode` needs. It matches the Bug fix playbook, copies the steps into a todo list, and calls the right skills as each step fires.
+它会回答问题，给你一条可以发送的提示词，并附上答案所在的技能或指南的链接。它不会开始工作，因为 pstack 的一次运行会消耗不少 token，所以由你决定什么时候发送提示词。只有你输入它时，它才会运行。
 
-Next: [Set up pstack](./01-setup.md).
+## 如果只记住一件事
+
+用你自己的话，告诉代理目标和检查方法：
+
+```text
+/poteto-mode 如果导出过程中发生重试，就会写入重复的行。先复现，再修复并验证。
+```
+
+你不需要说出手册的名字，也不需要列出技能。`/poteto-mode` 只需要“先复现”和一个可以检查的结果，就能选对手册。它会选中“修复 bug”手册，把步骤复制到待办列表，并在每一步使用合适的技能。
+
+下一篇：[设置 pstack](./01-setup.md)。

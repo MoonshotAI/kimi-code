@@ -1,130 +1,130 @@
 ---
 name: poteto-help
-description: Guides users through pstack setup, /poteto-mode, and picking the skill, playbook, or principle for a task. Type /poteto-help with a question.
+description: 解答怎么设置 pstack、怎么使用 /poteto-mode，以及一个任务该用哪个技能、手册或原则。用法是输入 /poteto-help，后面写上问题。
 disable-model-invocation: true
 ---
 
-# Poteto help
+# Poteto 帮助
 
-Answer the user's question about pstack, hand them a prompt they can send, and link the file the answer came from. For a help question, don't start the work. The user asked how, and a pstack run spends real tokens, so let them send the prompt.
+回答用户关于 pstack 的问题，给用户一条可以直接发送的提示词，并附上答案所在文件的链接。如果用户只是在问怎么用，就不要开始工作。用户问的是方法，而 pstack 的一次运行会消耗不少 token，所以让用户自己发送提示词。
 
-A message that asks for work, such as "use pstack to fix this bug", is not a help question. Read [`poteto-mode`](../poteto-mode/SKILL.md) and do the work under it.
+如果消息是在要求做事，例如“用 pstack 修复这个 bug”，就不是帮助问题。读取 [`poteto-mode`](../poteto-mode/SKILL.md)，按它来工作。
 
-This file maps questions to the skills and guide pages that hold the answers. Those files own the details. Read the file you route to before you quote it, and trust it when it disagrees with this map.
+这份文件把问题对应到有答案的技能和指南。细节以那些文件为准。引用一个文件之前，先读它。如果它和这份文件不一致，以它为准。
 
-## Find out what they need
+## 弄清用户需要什么
 
-Infer the need from the message and the conversation. A named situation, such as "which skill reviews a PR?", goes straight to its section. If the need is still unclear, ask one multiple-choice question with these options, then answer only the section they pick:
+根据消息和会话判断用户的需要。如果用户说了具体的情况，例如“哪个技能用来评审 PR？”，就直接看对应的章节。如果仍然不清楚，就问一个选择题，选项如下，然后只回答用户选的那一节：
 
-- Get set up
-- Start a task with `/poteto-mode`
-- Pick a skill for a situation
-- Fix a run that went wrong
-- Make pstack my own
+- 初次设置
+- 用 `/poteto-mode` 开始一个任务
+- 为某种情况选择技能
+- 处理出了问题的运行
+- 让 pstack 适应我的习惯
 
-Check the state that changes the answer, and mention it only when it does:
+检查会影响答案的状态。只有它确实影响答案时才提到：
 
-- No `~/.cursor/rules/pstack-models.mdc` means `/setup-pstack` hasn't run for this user, so every role uses its default model.
-- No `verify-*` skill or other app harness in the project means agents have no scripted way to drive the app. Mention `/create-verification-skill` when the question is about proving a change works.
+- 没有 `~/.cursor/rules/pstack-models.mdc`，说明用户还没有运行过 `/setup-pstack`，所以每个角色都使用默认模型。
+- 项目中没有 `verify-*` 技能或其他操作应用的工具，说明代理没有能用脚本操作应用的方法。如果问题和证明改动有效有关，就提到 `/create-verification-skill`。
 
-When the model rule is missing and it matters, ask whether the user wants to pick a model for each role and a reasoning budget now. It matters when the user is new, the question is about setup or cost, or the answer depends on which models run. Ask at most once per chat. If the need is also unclear, ask both questions together. Offer two choices:
+如果没有模型规则文件，而且它会影响答案，就问用户要不要现在为每个角色选择模型和推理预算。下面的情况会影响答案：用户是第一次使用，问题和设置或成本有关，或者答案取决于使用哪些模型。每个会话最多问一次。如果用户的需要也不清楚，就把两个问题一起问。提供两个选项：
 
-- Now: give them `/setup-pstack` to type, and answer their question too.
-- Later: answer their question, and add one line saying every role keeps its default model until they run `/setup-pstack`.
+- 现在设置：给用户 `/setup-pstack`，让用户自己输入，同时回答用户的问题。
+- 以后再说：回答用户的问题，并加一行，说明运行 `/setup-pstack` 之前，每个角色都使用默认模型。
 
-## Get set up
+## 初次设置
 
-1. Run [`/setup-pstack`](../setup-pstack/SKILL.md). It asks for a reasoning budget, maps a model to each role, and writes a rule. The rule applies to new chats.
-2. Start a real task with `/poteto-mode`, a goal, and a check that can pass or fail.
+1. 运行 [`/setup-pstack`](../setup-pstack/SKILL.md)。它会询问推理预算，为每个角色选择模型，然后写一份规则。规则对新会话生效。
+2. 用 `/poteto-mode` 开始一个真实的任务，写明目标，以及一个能判断通过或失败的检查。
 
-Nothing changes until the user invokes a skill. [Guide page 1](../../docs/guide/01-setup.md) has the details. Offer to word their first prompt with them, per [`references/prompting.md`](references/prompting.md).
+用户使用某个技能之前，什么都不会改变。[指南第 1 篇](../../docs/guide/01-setup.md)有详细说明。主动提出按 [`references/prompting.md`](references/prompting.md) 和用户一起写第一条提示词。
 
-If cost is the worry, say where the tokens go and how to spend fewer. pstack spends extra tokens on subagents and review panels. Rerun `/setup-pstack` and pick a smaller budget or cheaper models. A role set to `auto` or `inherit-parent` runs on the chat's model, which saves tokens when the chat runs on Auto or a cheaper model. A shorter panel list runs fewer subagents, one for each entry. Save `/poteto-mode` for work that needs rigor.
+如果用户担心成本，就说明 token 用在哪里，以及怎样少用一些。pstack 会在子代理和多模型评审上多花 token。重新运行 `/setup-pstack`，选择更小的预算或更便宜的模型。设置为 `auto` 或 `inherit-parent` 的角色使用当前会话的模型，如果会话使用 Auto 或更便宜的模型，就能节省 token。一个角色设置了多个模型时，列表越短，子代理就越少，因为每一项对应一个子代理。只在需要认真做的工作上使用 `/poteto-mode`。
 
-## Start a task with `/poteto-mode`
+## 用 `/poteto-mode` 开始一个任务
 
-`/poteto-mode` matches the task to a playbook, copies the playbook's steps into the todo list, and runs the other skills as the steps need them. A good prompt states the goal and how to tell it's done. It doesn't list skills, because a hand-written sequence tends to drop or reorder steps the playbook would keep. Read [`references/prompting.md`](references/prompting.md) before you help word one. [Guide page 2](../../docs/guide/02-poteto-mode.md) has examples.
+`/poteto-mode` 为任务选择合适的手册，把手册的步骤复制到待办列表，并在步骤需要时使用其他技能。好的提示词写明目标，以及怎样判断完成。它不列出技能，因为手写的顺序往往会漏掉或打乱手册中的步骤。帮用户写提示词之前，先读 [`references/prompting.md`](references/prompting.md)。[指南第 2 篇](../../docs/guide/02-poteto-mode.md)有例子。
 
-Mid-chat, "new task" makes the mode match a fresh playbook.
+在会话中途说“新任务”，它会重新选择手册。
 
-## Pick a skill
+## 选择技能
 
-The default answer is `/poteto-mode`, which runs most of the others when its steps need them. Name a skill directly when the user wants more or less of something than the playbook gives. Read the skill before you recommend it, and give one example prompt.
+默认的答案是 `/poteto-mode`，它会在步骤需要时使用大多数其他技能。如果用户想比手册多做一些或少做一些，再直接推荐某个技能。推荐之前先读这个技能，并给一条示例提示词。
 
-| The user wants to | Skill |
+| 用户想要 | 技能 |
 |---|---|
-| Do any non-trivial task with rigor | [`/poteto-mode`](../poteto-mode/SKILL.md) |
-| Check that the agent understood their goal and the problem before it starts | [`/in-your-own-words`](../in-your-own-words/SKILL.md) |
-| Get a prompt rewritten deeper, not bigger, before sending it: what a top professional would add, their raw material and methods, and an outside check. It returns the prompt and doesn't do the task | [`/sharpen`](../sharpen/SKILL.md) |
-| Learn the expert words for what they're building, including words borrowed from neighboring fields, with every cited source checked, and get their description rewritten with them | [`/reframe`](../reframe/SKILL.md) |
-| Know how code works now, or where new code should live | [`/how`](../how/SKILL.md) |
-| Know why code is shaped this way, or where a number came from | [`/why`](../why/SKILL.md) |
-| Catch up on what changed in this chat since their last message, in plain words and small visuals, with every item waiting on them listed and decidable from the reply alone | [`/ketchup`](../ketchup/SKILL.md) |
-| Catch up like `/ketchup`, in a short subtitled video of slides, with the waiting calls as text under it | [`/ketchup-video`](../ketchup-video/SKILL.md) |
-| Know what a small diff could break outside itself | [`/blast-radius`](../blast-radius/SKILL.md) |
-| Settle types and module shape before code that crosses a function boundary | [`/architect`](../architect/SKILL.md) |
-| Get several attempts at one brief, merged into the best one | [`/arena`](../arena/SKILL.md) |
-| Have different models review a diff and try to break it | [`/interrogate`](../interrogate/SKILL.md) |
-| Apply TypeScript rules to `.ts` or `.tsx` work | [`/typescript-best-practices`](../typescript-best-practices/SKILL.md) |
-| Strip comments before review, using a reviewer that didn't write them | [`/no-comments`](../no-comments/SKILL.md) |
-| Clean AI tells out of prose | [`/unslop`](../unslop/SKILL.md) |
-| Write docs, an RFC, a README, a PR description, or a commit message to a standard | [`/technical-writing`](../technical-writing/SKILL.md) |
-| Hear the last reply again in plain words | [`/bro`](../bro/SKILL.md) |
-| Give agents a scripted way to drive the app and prove behavior | [`/create-verification-skill`](../create-verification-skill/SKILL.md) |
-| Bring a verification skill and its feature map back in line with the app | [`/maintain-verification-skill`](../maintain-verification-skill/SKILL.md) |
-| Vet a performance number before reporting or acting on it | [`/benchmark-checklist`](../benchmark-checklist/SKILL.md) |
-| Run a large or cross-cutting change, or one to review after stepping away | [`/figure-it-out`](../figure-it-out/SKILL.md) |
-| Keep a decision log during a run, and review it afterward | [`/show-me-your-work`](../show-me-your-work/SKILL.md) |
-| Pick a model for each role and a reasoning budget | [`/setup-pstack`](../setup-pstack/SKILL.md) |
-| Turn what a finished task taught into skill edits | [`/reflect`](../reflect/SKILL.md) |
-| Stop agents from repeating the same mistakes in this repo | [`/correct`](../correct/SKILL.md) |
-| Find their way around pstack | `/poteto-help` |
+| 认真完成一个不简单的任务 | [`/poteto-mode`](../poteto-mode/SKILL.md) |
+| 在代理开始之前，确认它理解了目标和问题 | [`/in-your-own-words`](../in-your-own-words/SKILL.md) |
+| 发送提示词之前，把它改得更深入，而不是扩大范围：加上最优秀的专业人士会做的事、他们用的原始材料和方法，以及一个外部的检查。它只返回提示词，不做任务 | [`/sharpen`](../sharpen/SKILL.md) |
+| 学会用专业词汇描述正在做的东西，包括从相近领域借用的词，每个出处都经过确认，并用这些词重写描述 | [`/reframe`](../reframe/SKILL.md) |
+| 了解代码现在怎样工作，或者新代码应该放在哪里 | [`/how`](../how/SKILL.md) |
+| 了解代码为什么写成这样，或者一个数字是怎么来的 | [`/why`](../why/SKILL.md) |
+| 用普通的话和小图，了解从自己上一条消息之后，会话里发生了什么变化，并列出每一件等自己决定的事，只看回复就能决定 | [`/ketchup`](../ketchup/SKILL.md) |
+| 和 `/ketchup` 一样，但看一段带字幕的幻灯片短视频，等自己决定的事写在视频下面 | [`/ketchup-video`](../ketchup-video/SKILL.md) |
+| 了解一个小 diff 可能让哪些其他地方出错 | [`/blast-radius`](../blast-radius/SKILL.md) |
+| 写跨越函数边界的代码之前，先确定类型和模块结构 | [`/architect`](../architect/SKILL.md) |
+| 用同一份任务说明做几个方案，再合并成最好的一个 | [`/arena`](../arena/SKILL.md) |
+| 让不同的模型评审一个 diff，并尝试找出它的问题 | [`/interrogate`](../interrogate/SKILL.md) |
+| 在 `.ts` 或 `.tsx` 的工作中使用 TypeScript 规则 | [`/typescript-best-practices`](../typescript-best-practices/SKILL.md) |
+| 评审之前，让没有写过这些注释的评审代理删掉注释 | [`/no-comments`](../no-comments/SKILL.md) |
+| 去掉文字中的 AI 痕迹 | [`/unslop`](../unslop/SKILL.md) |
+| 按统一的标准写文档、RFC、README、PR 描述或提交说明 | [`/technical-writing`](../technical-writing/SKILL.md) |
+| 用普通的话重新听一遍上一条回复 | [`/bro`](../bro/SKILL.md) |
+| 让代理能用脚本操作应用，并证明它的行为 | [`/create-verification-skill`](../create-verification-skill/SKILL.md) |
+| 让验证技能和功能地图重新和应用保持一致 | [`/maintain-verification-skill`](../maintain-verification-skill/SKILL.md) |
+| 在报告性能数字或根据它做决定之前，先检查它 | [`/benchmark-checklist`](../benchmark-checklist/SKILL.md) |
+| 做一个大的或涉及很多模块的改动，或者离开后再来检查的工作 | [`/figure-it-out`](../figure-it-out/SKILL.md) |
+| 在运行中记录决策日志，之后再检查 | [`/show-me-your-work`](../show-me-your-work/SKILL.md) |
+| 为每个角色选择模型和推理预算 | [`/setup-pstack`](../setup-pstack/SKILL.md) |
+| 把做完一个任务学到的经验变成对技能的修改 | [`/reflect`](../reflect/SKILL.md) |
+| 让代理不再在这个仓库中重复同样的错误 | [`/correct`](../correct/SKILL.md) |
+| 了解 pstack 有哪些内容 | `/poteto-help` |
 
-If a skill directory next to this one is missing from the table, read its frontmatter and route by its description. The `principle-*` directories are covered under principles below.
+如果同一目录下有某个技能不在表中，就读它的 frontmatter，根据描述来判断。`principle-*` 目录在下面的“手册和原则”一节说明。
 
-Close calls:
+容易混淆的技能：
 
-- `/how` explains what the code does. `/why` explains the reasons.
-- `/arena` gives every worker the same brief and merges the best parts.
-- `/interrogate` reviews the diff. `/blast-radius` looks for breakage outside the diff and proves the one fact that makes the change safe.
-- `/figure-it-out` designs one rigorous run. The Autonomous run playbook drives one task to a finish condition.
+- `/how` 说明代码做什么。`/why` 说明原因。
+- `/arena` 给每个子代理同一份任务说明，再合并最好的部分。
+- `/interrogate` 评审 diff。`/blast-radius` 寻找 diff 之外会出错的地方，并证明让这次改动安全的那一个事实。
+- `/figure-it-out` 设计一次严格的运行。“自主运行”手册让代理把一个任务一直做到满足完成条件。
 
-## Playbooks and principles
+## 手册和原则
 
-Playbooks are step lists inside `/poteto-mode`, not skills, so they have no slash command. Inside `/poteto-mode`, describing the task picks one, and these phrases name one directly:
+手册是 `/poteto-mode` 里面的步骤列表，不是技能，所以没有斜杠命令。在 `/poteto-mode` 中，描述任务就会选中一份手册。下面这些说法会直接选中某一份：
 
-- "babysit this pr" or "check on pr 123" runs Babysit. It drives the PR to merge-ready and stops there. It never merges.
-- "take over this branch" runs Session pickup.
-- "pause safely" runs Pause safely.
+- “跟进这个 PR”或“看看 PR 123”会执行“跟进 PR”手册。它会让 PR 达到可以合并的状态，然后停下来。它不会合并。
+- “接手这个分支”会执行“继续之前的会话”手册。
+- “安全暂停”会执行“安全暂停”手册。
 
-The Playbooks section of [`poteto-mode`](../poteto-mode/SKILL.md) lists every playbook. [Guide page 6](../../docs/guide/06-verify-and-ship.md) covers opening and babysitting a PR.
+[`poteto-mode`](../poteto-mode/SKILL.md) 的“手册”一节列出了所有手册。[指南第 6 篇](../../docs/guide/06-verify-and-ship.md)介绍怎样创建和跟进 PR。
 
-pstack has no planning skill. For work that spans phases or stacked PRs, asking `/poteto-mode` for a plan runs the [Multi-phase plan playbook](../poteto-mode/playbooks/multi-phase-plan.md), which writes the plan and doesn't implement it. For a design question, the Prototype playbook or `/architect` settles it in code first.
+pstack 没有专门做计划的技能。对于分多个阶段或多个叠加 PR 的工作，让 `/poteto-mode` 做计划，会执行[多阶段计划手册](../poteto-mode/playbooks/multi-phase-plan.md)。它只写计划，不动手实现。如果是设计问题，就用“原型”手册或 `/architect`，先用代码找到答案。
 
-Principles are one-rule skills that `/poteto-mode` reads and cites in its replies. The user rarely invokes one. They steer with the names instead, as in "apply prove it works. show me the real output." Typing `/principle-<name>` still loads one on demand. [Guide page 8](../../docs/guide/08-principles.md) lists them.
+原则是只有一条规则的技能，由 `/poteto-mode` 读取，并在回复中引用。用户很少直接使用它们，而是用它们的名字来引导代理，例如“按‘用真实结果验证’来做。给我看真实的输出。”输入 `/principle-<name>` 也能加载其中一条。[指南第 8 篇](../../docs/guide/08-principles.md)列出了全部原则。
 
-## Fix a run that went wrong
+## 处理出了问题的运行
 
-| Symptom | Fix |
+| 现象 | 解决方法 |
 |---|---|
-| The mode stopped applying after a few turns | Start each task with `/poteto-mode`. |
-| A question got treated as the next step of the last task | Say "new task", or say the turn doesn't need the mode. |
-| A new model choice had no effect | The rule from `/setup-pstack` applies to new chats. Start one. |
-| Runs cost more than expected | See the cost paragraph under Get set up. |
-| A skill didn't load on its own | Skills load when the user types them or when `/poteto-mode` runs them, and it doesn't run every skill. |
-| Parallel agents overwrote each other | Give each agent its own worktree. |
-| An overnight run moved but finished nothing | `/loop` needs a check that can pass or fail, not a duration. See [guide page 7](../../docs/guide/07-overnight.md). |
-| The reply claims success from a green build | Ask for the real command, flow, stored value, or profile. That's the prove-it-works principle. |
+| 几轮之后，代理不再按 poteto-mode 工作 | 每个任务都用 `/poteto-mode` 开始。 |
+| 问题被当成了上一个任务的下一步 | 说“新任务”，或者说明这一轮不需要用 poteto-mode。 |
+| 新选的模型没有生效 | `/setup-pstack` 写的规则对新会话生效。开一个新会话。 |
+| 成本比预期高 | 看“初次设置”一节中关于成本的段落。 |
+| 某个技能没有自动加载 | 技能在用户输入它或 `/poteto-mode` 使用它时才加载，而且 `/poteto-mode` 不会使用每个技能。 |
+| 并行的代理互相覆盖了文件 | 给每个代理单独的工作树。 |
+| 代理跑了一整晚，但什么都没完成 | `/loop` 需要一个能判断通过或失败的检查，不是一段时间。见[指南第 7 篇](../../docs/guide/07-overnight.md)。 |
+| 回复只根据构建通过就说成功了 | 要求看真实的命令、流程、保存的值或性能分析。这就是“用真实结果验证”原则。 |
 
-For a run that drifts, [`references/prompting.md`](references/prompting.md) has one-line steers. [Guide page 10](../../docs/guide/10-recipes-and-pitfalls.md) has more pitfalls and the recipes worth copying.
+如果运行偏离了方向，[`references/prompting.md`](references/prompting.md) 有一句话就能纠正的说法。[指南第 10 篇](../../docs/guide/10-recipes-and-pitfalls.md)有更多常见错误和值得复制的提示词。
 
-## Make pstack my own
+## 让 pstack 适应我的习惯
 
-- [`/reflect`](../reflect/SKILL.md) after a session turns its lessons into skill edits the user approves.
-- Fix a misbehaving skill in its own PR, not inside the feature work where it went wrong.
+- 一次会话结束后，用 [`/reflect`](../reflect/SKILL.md) 把其中的经验变成对技能的修改，由用户批准。
+- 如果一个技能表现不对，就用单独的 PR 修复它，不要混在当时的功能开发中。
 
-[Guide page 9](../../docs/guide/09-make-it-yours.md) covers each of these.
+[指南第 9 篇](../../docs/guide/09-make-it-yours.md)详细介绍了这些做法。
 
-## Reply
+## 回复
 
-Lead with the answer. Give at most one example prompt in a code block, adapted from [`references/recipes.md`](references/recipes.md) when one fits, then the link to that file. Keep it short unless the user asked for the whole map.
+先写答案。最多给一条示例提示词，放在代码块中。如果 [`references/recipes.md`](references/recipes.md) 中有合适的，就从那里改写。然后附上答案所在文件的链接。除非用户要看全部内容，否则保持简短。

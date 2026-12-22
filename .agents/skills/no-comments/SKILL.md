@@ -1,24 +1,32 @@
 ---
 name: no-comments
-description: "Spawn Comment Sicko, fix accepted findings, and offer encodings for claimed constraints."
+description: "启动注释狂魔（Comment Sicko），修复它找到并被接受的问题，并提议把注释中声称的约束做成检查。"
 disable-model-invocation: true
 ---
 
-# No comments
+# 不要注释
 
-Spawn Comment Sicko. Act on accepted findings.
+启动注释狂魔，处理被接受的结果。
 
-Defer to Comment Sicko's fresh perspective.
+注释狂魔没有先入之见。意见不同时，优先相信它的判断。
 
-## Scope
+## 范围
 
-Use the caller's files or diff. Otherwise use the current diff against the base branch, default `main`, including the working tree.
+使用调用方指定的文件或 diff。如果没有指定，就使用当前分支相对基准分支的 diff（默认是 `main`），包括工作区中没有提交的改动。
 
-## Steps
+## 步骤
 
-1. Spawn `Task` with `subagent_type: "comment-sicko"`. Pass the scope. Pick each subagent's reasoning level for the job, per the Subagents section of the **poteto-mode** skill. Do not restate its rules.
-2. Inspect its report and diff. Reject application-code edits, scope escapes, exception-protected deletions, misstated `MUST KILL` reasons, and flags that treat kept intentional code as guilty. Reshape flags on our-code surprises stay actionable. Do not restore those comments. A keep survives only with proof it is about something we cannot change. Audit missed scoped lint and TypeScript suppressions. Correctness or safety suppressions stay actionable `MUST KILL`s. Restore deletions only with exact exceptions and scoped proof. Before accepting thin `IMPORTANT` or `do not remove` kills or keeps, trace their symbol or run `/why` on it. If a kill is ambiguous, do not restore. If a keep is refuted or still ambiguous, delete it. Revert and rerun one rejected report with the failure named. Reject a second, report it open, and fail `/no-comments`.
-3. Fix trivial accepted flags directly by deleting a dead path, dropping a parameter, or using the real API. If any fix needs a shape, run `/architect` once for the accepted set and surrounding code. Stop at the sketch. Architect shapes. Step 4 implements.
-4. Implement the smallest root-cause fix in scope. Remove every named workaround. If the root cause is out of scope, land the smallest in-scope fix and report the rest open. The **principle-fix-root-causes** and **principle-redesign-from-first-principles** skills guide intent only. Neither authorizes widening the fence nor fixing instances outside it. Never bolt on symptom guards.
-5. Constraint comments say `do not remove`, `do not change wording`, or `talk to X before changing`. Leave keeps about things we cannot change. Offer the cheapest in-scope type, runtime, test, or CI lint. Wait for interactive approval. Unattended and eval require caller pre-approval. If approved, encode then delete. Otherwise delete, report the constraint open, and sketch out-of-scope work.
-6. Report the deletion count, restored comments, reruns, architect sketch, fixes, encoding offers, encodings, unenforced constraints, and other open work.
+1. 用 `Task` 启动 `subagent_type: "comment-sicko"`，告诉它范围。按 **poteto-mode** 技能的“子代理”一节，为每个子代理选择推理档位。不要重复它自己的规则。
+2. 检查它的报告和 diff。
+   - 拒绝这些结果：修改了注释以外的代码，超出了范围，删除了受例外保护的注释，`MUST KILL` 的理由写错，或者把应当保留的有意设计当成问题。
+   - 如果标记指出我们自己的代码有反直觉的行为，需要调整结构，就仍然要处理。不要恢复这些注释。
+   - 只有证明了注释说的是我们不能改的东西，才能保留它。
+   - 检查范围内有没有漏掉的 lint 和 TypeScript 屏蔽注释。涉及正确性或安全的屏蔽注释，仍然是需要处理的 `MUST KILL`。
+   - 只有明确符合某条例外，并且有范围内的证据时，才恢复被删除的注释。
+   - 对于只写了 `IMPORTANT` 或 `do not remove`、但理由不充分的注释，不管结果是删除还是保留，都要先追查它提到的符号，或者对它运行 `/why`，然后再接受。
+   - 如果不确定该不该删除，就不要恢复。如果保留的理由被推翻，或者仍然不确定，就删除。
+   - 如果拒绝了一份报告，就撤销它的改动，说明哪里不对，再运行一次。第二次仍然要拒绝时，报告这个问题没有解决，并把 `/no-comments` 的结果写成失败。
+3. 被接受的标记如果很容易修复，就直接修复：删除没用的代码路径，去掉一个参数，或者改用真正的 API。如果有任何修复需要调整结构，就针对所有被接受的标记和周围的代码运行一次 `/architect`，写完草稿就停。architect 负责设计结构，第 4 步负责实现。
+4. 在范围内实现针对根本原因的最小修复。去掉每一处被点名的临时绕过方法。如果根本原因在范围之外，就在范围内做最小的修复，并报告其余部分没有解决。**principle-fix-root-causes** 和 **principle-redesign-from-first-principles** 技能只用来指导方向，不能作为扩大范围或修复范围外问题的理由。不要为了消除现象而加防护判断。
+5. 说明约束的注释，是指写着 `do not remove`、`do not change wording` 或 `talk to X before changing` 的注释。如果它说的是我们不能改的东西，就保留。其他的，提议用范围内成本最低的方法来保证这个约束：类型、运行时检查、测试或 CI lint。用户在线时，等用户同意。在无人值守或评测中运行时，需要调用方事先同意。同意之后，先做好检查，再删除注释。没有同意，就删除注释，报告这个约束没有检查来保证，并简单说明范围外需要做什么。
+6. 报告：删除了多少条注释，恢复了哪些注释，重新运行了几次，architect 的草稿，做了哪些修复，提议了哪些检查，做了哪些检查，哪些约束还没有检查来保证，以及其他没有完成的工作。

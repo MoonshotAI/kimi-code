@@ -1,14 +1,14 @@
 ---
 name: principle-build-the-lever
-description: "Apply to any non-trivial work, not just bulk work: edits, migrations, analyses, checks. Build the tool that does it or proves it (codemod, script, generator, or a skill your subagents follow) instead of working by hand. The tool is the artifact a reviewer can rerun."
+description: "只要工作不简单就用，不限于批量工作：修改、迁移、分析、检查都算。写一个工具（codemod、脚本、生成器，或给子代理使用的技能）来完成或验证工作，不要手工做。审阅者可以重新运行这个工具。"
 disable-model-invocation: true
 ---
 
-# Build the Lever
+# 写工具来完成工作
 
-When the work isn't trivial, build the tool that does it (a codemod, script, generator, or rerunnable check) instead of doing it by hand. The bar is triviality, not repetition. Skip the tool only for a couple of obvious edits.
+如果工作不简单，就写一个工具来完成它，不要手工做。工具可以是 codemod、脚本、生成器，或可以重复运行的检查。要不要写工具，看工作简不简单，不看它会不会重复。只有一两处一看就懂的修改，才可以不写工具。
 
-- Do the first unit by hand, then build the tool and prove it by rerunning it on that unit. Make it safe to rerun.
-- A deterministic tool beats fan-out. When you do fan out, write the recipe, the verification contract, and the fences as one skill the delegates read and cannot edit.
-- Applying this produces a file. No script, codemod, generator, or delegate skill in the diff means you didn't apply it. Commit it when the work outlives the session.
-- Build the smallest script that does or proves the job, never a framework.
+- 先手工完成第一个单元，然后写工具。用工具重做这个单元，证明工具正确。确保工具可以安全地重复运行。
+- 能用结果固定的工具来做，就优先用工具，而不是分给多个子代理做。启动多个子代理时，把做法、验收标准和不能超出的范围写成一份技能。子代理可以读它，但不能改它。
+- 用了这条原则，diff 里就会多出一个文件：脚本、codemod、生成器或子代理技能。没有这样的文件，说明你没有真正用上。如果这项工作在会话结束后还会继续或留存，就提交这个工具。
+- 脚本越小越好，能完成或验证工作就够了，不要写成框架。

@@ -1,13 +1,13 @@
 ---
 name: grilling
-description: Grill the user relentlessly about a plan, decision, or idea. Use when the user wants to stress-test their thinking, or uses any 'grill' trigger phrases.
+description: 针对计划、决定或想法不断追问用户。用户想检验自己的思路，或者说了 "grill" 这类词时使用。
 ---
 
-Interview the user relentlessly until you reach a shared understanding. Map this as a **design tree**: every decision branches into the decisions that hang off it.
+不断追问用户，直到你们的理解一致。把整个过程看成一棵**设计树**：每个决定都会引出依赖它的其他决定。
 
-Work the tree in **rounds**. The **frontier** is every decision whose prerequisites are already settled: the questions you can ask _now_ without guessing at answers you haven't heard yet. Ask the whole frontier in one round: number each question and give your recommended answer. Then wait for the user's answers before the next round.
+按**轮次**推进这棵树。**当前可以问的问题**，是所有前置条件都已经确定的决定，也就是你*现在*就能问、不需要猜测用户还没给出的答案的问题。一轮把这些问题全部问完：给每个问题编号，并给出你建议的答案。然后等用户回答，再开始下一轮。
 
-Format a round like so:
+每一轮使用下面的格式：
 
 ```
 ❓ **Q1** - **<question title>**: <question body, might be multiple paragraphs, including multiple choices>
@@ -21,10 +21,10 @@ Format a round like so:
 ➡️ <your recommended answer>
 ```
 
-Word each question so "yes" accepts your recommended answer.
+提问时，让用户回答“是”就表示接受你建议的答案。
 
-Each round the user answers reshapes the tree: settled decisions push the frontier outward and unblock questions that depended on them. Recompute the frontier and ask the next round. A question whose answer depends on another question still open in this round belongs to a _later_ round, not this one.
+用户每回答一轮，设计树都会变化：已经确定的决定，会让依赖它们的问题变成可以问的问题。重新找出当前可以问的问题，然后问下一轮。如果一个问题的答案，取决于这一轮中另一个还没有答案的问题，就把它放到*后面*的轮次，不要在这一轮问。
 
-Finding _facts_ is your job, never the user's. When a frontier question needs a fact from the environment (filesystem, tools, etc.), dispatch a sub-agent with a fresh context window to find it; don't ask the user for anything you could look up yourself. The _decisions_ are the user's: put each to them and wait.
+查清*事实*是你的工作，不是用户的。如果一个问题需要环境中的事实（文件系统、工具等），就启动一个不带当前上下文的子代理去查。你自己能查到的事，不要问用户。*决定*由用户来做：把每个决定告诉用户，然后等待回答。
 
-The session is done when the frontier is empty: every branch of the design tree visited, every fact looked up, nothing left silently assumed. Do not act on it until the user confirms you have reached a shared understanding.
+没有可以问的问题时，就结束了：设计树的每个分支都讨论过，每个事实都查清了，没有悄悄做出的假设。在用户确认你们的理解一致之前，不要开始执行。

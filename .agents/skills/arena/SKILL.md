@@ -1,48 +1,48 @@
 ---
 name: arena
-description: "Spawn N parallel candidates at the same task, pick a base, graft the strongest parts of the losers into it. Use for /arena, 'arena this', 'throw it in the arena', or when one attempt at a non-trivial artifact would lock in the wrong shape."
+description: "让 N 个子代理并行做同一个任务，选一个方案作为基础，再把其他方案中最好的部分合并进来。用户输入 /arena，说“多做几个方案比一比”，或者工作不简单、只做一次会定下错误的结构时使用。"
 disable-model-invocation: true
 ---
 
-# Arena
+# 多方案比较
 
-Open a todolist with one entry per phase (Frame, Fan out, Cross-judge, Pick, Graft, Verify) before launching anything.
+启动任何子代理之前，先建一个待办列表，每个阶段一项：明确任务、并行制作、交叉评审、选择基础方案、合并优点、验证。
 
-## Phase A: Frame
+## 阶段 A：明确任务
 
-Every candidate gets the same prompt, so the prompt is the contract.
+所有候选代理收到同一份提示词，所以提示词就是它们共同的约定。
 
-1. State the artifact each candidate is producing.
-2. Derive the rubric, 3-6 concrete gradeable criteria for what success looks like on *this* task. It is the picker's tool in Phase D. Candidates only see the task.
-3. Pick the runners from the `arena runners` line in `~/.cursor/rules/pstack-models.mdc`, by default `claude-fable-5-2-high`, `claude-opus-5-5-high-fast`, and `gemini-4-neon-xhigh`. An `auto` or `inherit-parent` entry is the parent model, so omit `model` and spawn `generalPurpose`. If the Task tool rejects a slug, use the nearest valid slug of the same family or drop the seat, keep at least two runners, and say so. Families go by prefix, and the longest match wins: `claude-fable-*`, `claude-*`, and `gemini-*`, after dropping a leading `cursor-`. Any other slug's family is its text before the first hyphen. Spawn more for multiple design directions, and repeat one model when the work is generation-bound, not judgment-sensitive. Pick each subagent's reasoning level per the Subagents section of the **poteto-mode** skill.
-4. Give each candidate its own output location (a git worktree where possible, otherwise `/tmp/arena-<slug>/candidate-<n>/`), per the **separate-before-serializing-shared-state** principle skill.
+1. 写明每个候选代理要做出什么。
+2. 写出评分标准：3 到 6 条具体的、可以打分的标准，说明*这个*任务怎样才算成功。评分标准在阶段 D 选择方案时使用。候选代理只能看到任务，看不到评分标准。
+3. 从 `~/.cursor/rules/pstack-models.mdc` 的 `arena runners` 一行选择候选模型，默认是 `claude-fable-5-2-high`、`claude-opus-5-5-high-fast` 和 `gemini-4-neon-xhigh`。`auto` 或 `inherit-parent` 表示父会话的模型，这时不要传 `model`，并启动 `generalPurpose`。如果 Task 工具拒绝一个模型名，就用同一家族中最接近的可用模型，或者去掉这一个候选。至少保留两个候选，并说明做了什么调整。模型家族按前缀判断，匹配最长的优先：先去掉开头的 `cursor-`，再看 `claude-fable-*`、`claude-*` 和 `gemini-*`。其他模型名的家族，是第一个连字符之前的文字。如果有多个设计方向，就多启动几个。如果工作主要是大量生成内容，不太需要判断，就重复使用同一个模型。按 **poteto-mode** 技能的“子代理”一节，为每个子代理选择推理档位。
+4. 给每个候选代理单独的输出位置。能用 git 工作树就用工作树，否则用 `/tmp/arena-<slug>/candidate-<n>/`。见 **principle-separate-before-serializing-shared-state** 技能。
 
-## Phase B: Fan out
+## 阶段 B：并行制作
 
-Spawn all N subagents in one message with `run_in_background: true`, each with the task, the path to the shared grounding, its own output path, and instructions to produce the artifact and a short rationale naming the alternatives it considered and what it rejected.
+在一条消息中启动全部 N 个子代理，使用 `run_in_background: true`。给每个子代理：任务、共用背景资料的路径、它自己的输出路径。要求它做出成果，并写一段简短的理由，说明它考虑过哪些方案、放弃了哪些。
 
-If a candidate produces no output, proceed with N-1 and note the dropout.
+如果一个候选代理没有产出，就用剩下的 N-1 个继续，并记录这件事。
 
-## Phase C: Cross-judge
+## 阶段 C：交叉评审
 
-After all Phase B candidates complete, spawn one readonly judge from the `arena cross-judge pool` line in `~/.cursor/rules/pstack-models.mdc`, by default `claude-opus-5-5-high-fast`, `gemini-4-neon-xhigh`. The judge is never from the parent's vendor, and Fable counts as Claude for that check, so use the first entry from another vendor. An `auto` or `inherit-parent` entry is the parent model. If you do not know the parent's model, use the first real slug and say that the vendor check did not run. If the Task tool rejects a slug, use the nearest valid slug of the same family, then the next such entry, or skip the judge, and say so. While you read in Phase D, the judge scores each candidate, by path label, on each rubric criterion and recommends a base.
+阶段 B 的候选代理全部完成后，启动一个只读的评审代理。它的模型来自 `~/.cursor/rules/pstack-models.mdc` 的 `arena cross-judge pool` 一行，默认是 `claude-opus-5-5-high-fast`、`gemini-4-neon-xhigh`。评审代理不能和父会话来自同一家厂商，这里 Fable 也算 Claude，所以使用第一个来自其他厂商的模型。`auto` 或 `inherit-parent` 表示父会话的模型。如果你不知道父会话是什么模型，就用第一个真实的模型名，并说明没有检查厂商。如果 Task 工具拒绝一个模型名，先用同一家族中最接近的可用模型，再试下一个符合条件的模型，都不行就跳过评审。不管是换了模型还是跳过评审，都要说明。你在阶段 D 阅读方案时，评审代理按路径名称给每个候选方案的每条标准打分，并推荐一个基础方案。
 
-## Phase D: Pick a base
+## 阶段 D：选择基础方案
 
-Read every candidate end to end before picking. Score each against the rubric criterion by criterion, not on holistic feel, and compare with the cross-judge when Phase C ran one. Agreement on the base confirms the pick. Disagreement means one of you is biased or the rubric was ambiguous. Read both rationales before deciding.
+先完整读完每个候选方案，再选择。按评分标准逐条打分，不要凭整体感觉。如果阶段 C 有评审结果，就和它比较。两边选了同一个方案，就确认这个选择。两边不一致，说明其中一方有偏向，或者评分标准不清楚。先读完双方的理由，再决定。
 
-Pick the base a future maintainer can extend most easily without breaking invariants. When two feel tied, prefer the cleaner boundary or smaller API, per the Laziness Protocol.
+选择以后的维护者最容易扩展、又不容易破坏不变量的方案。如果两个方案差不多，按“最小改动”原则，选边界更清楚或 API 更少的那个。
 
-## Phase E: Graft
+## 阶段 E：合并优点
 
-Walk each losing candidate once more for what is worth porting into the base, usually one or two things per candidate, not most of it. Fold each graft in by hand, per the **redesign-from-first-principles** principle skill, so the result stays coherent under one mental model. Don't paste mechanically.
+把每个没有选中的方案再读一遍，找出值得合并到基础方案的部分。通常每个方案只有一两处，不是大部分内容。按 **principle-redesign-from-first-principles** 技能，手工合并每一处，让最终结果仍然是一个思路统一的设计。不要直接复制粘贴。
 
-If the candidates converge on one shape, that is strong agreement. Note it and ship the consensus shape. No graft is needed. If they wildly diverge, Phase A was under-specified. Reframe and re-run rather than averaging the divergence.
+如果候选方案的结构基本一致，说明大家的看法很一致。记录这一点，直接使用这个结构，不需要合并。如果差别很大，说明阶段 A 写得不够清楚。重新明确任务，再运行一次，不要把差别很大的方案折中到一起。
 
-## Phase F: Verify
+## 阶段 F：验证
 
-Verify the synthesized artifact like any other output, per the **prove-it-works** principle skill. If verification finds a problem the arena missed, either Phase A was wrong (re-frame and re-run) or a candidate caught it and you missed the graft (go back to Phase E). Don't paper over it.
+按 **principle-prove-it-works** 技能验证合并后的成果，和验证其他工作一样。如果发现了前面没有发现的问题，有两种可能：阶段 A 写错了，就重新明确任务并再运行一次；或者某个候选方案已经处理了这个问题，但你没有合并进来，就回到阶段 E。不要掩盖问题。
 
-## Outputs
+## 输出
 
-One synthesized artifact, with a short synthesis note alongside naming the base and why, the cross-judge's verdict or that Phase C skipped the judge, each graft with its source candidate, what was rejected and why, any convergence or dropouts, and the verification result.
+一份合并后的成果，再附一段简短的说明：选了哪个基础方案以及原因，交叉评审的结论（如果阶段 C 跳过了评审，就写明），合并的每一处来自哪个候选方案，放弃了什么以及原因，有没有方案一致或代理没有产出的情况，以及验证结果。

@@ -1,9 +1,9 @@
 ---
 name: why
-description: "Use for 'why does X work this way', 'why we picked Y', design rationale, regressions, postmortems, or data-backed thresholds. Returns a cited read on decisions and tradeoffs. Use how for runtime behavior."
+description: "回答“X 为什么这样设计”“为什么选了 Y”，说明设计理由、回归问题的来历、事故复盘，或根据数据确定的阈值。返回有出处的说明，讲清楚当时的决定和取舍。想知道代码怎么运行时，用 how。"
 disable-model-invocation: true
 ---
 
-# Why
+# 为什么这样设计
 
-Answer from the record, not the code: read the commits and PR discussions that introduced the target and each later change, and other sources if the trail is thin. Cite what the authors wrote, mark your own inferences as inferences, and say what the record does not answer.
+根据历史记录回答，不要根据代码猜测。阅读引入目标代码的提交和 PR 讨论，以及后来每次修改它的提交和讨论。如果线索不够，再查其他来源。引用作者写下的内容。你自己推断的内容，标明是推断。历史记录没有回答的问题，也要说明。

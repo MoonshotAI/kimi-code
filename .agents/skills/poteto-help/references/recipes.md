@@ -1,45 +1,45 @@
-# Prompts worth copying
+# 值得复制的提示词
 
-Swap in the real paths, skills, and done checks. Informal wording works.
+把里面的路径、技能和完成条件换成真实的。随意的措辞也可以。
 
-## Understand
+## 理解
 
-- `/poteto-mode read <thread>. restate the underlying issue in your own words, in plain english.`
-- `/in-your-own-words <long or messy ask>`
-- `/sharpen <the prompt you're about to send>`
-- `/reframe <what you're building, in your own words>`
-- `/poteto-mode investigate why <symptom>. give me what we know, what data you used, and your best hypotheses. don't change any code yet.`
-- `use /how to understand <subsystem>. then use /why to find out why it broke recently.`
-- `/poteto-mode take over this branch. read the decision log, find what's done, and continue. don't redo finished work.`
+- `/poteto-mode 读一下 <讨论链接>。用你自己的话，通俗地复述根本的问题。`
+- `/in-your-own-words <很长或很乱的要求>`
+- `/sharpen <你准备发送的提示词>`
+- `/reframe <用你自己的话描述你在做什么>`
+- `/poteto-mode 调查为什么会出现 <现象>。告诉我已经知道什么、用了哪些数据，以及最可能的几个假设。先不要改代码。`
+- `用 /how 了解 <子系统>，再用 /why 找出它最近为什么出问题。`
+- `/poteto-mode 接手这个分支。读决策日志，找出已经完成了什么，然后继续。不要重做已完成的工作。`
 
-## Build
+## 实现
 
-- Bug: `/poteto-mode <symptom>. repro first, then fix and verify.`
-- Bug in an app: `/poteto-mode repro this with /verify-<app>. if it repros on main, fix it and show me a video as proof.`
-- Feature: `/poteto-mode add <behavior>. <current output> stays byte-identical. verify both.`
-- Refactor: `/poteto-mode move <code> into one module, zero behavior change. record the current output first and prove it's unchanged after.`
-- Perf: `/poteto-mode <operation> takes <time> on <fixture>. trace it, fix the measured cause, show me before and after.`
+- bug：`/poteto-mode <现象>。先复现，再修复并验证。`
+- 应用中的 bug：`/poteto-mode 用 /verify-<app> 复现这个问题。如果在 main 上能复现，就修复它，并给我看一段视频作为证明。`
+- 功能：`/poteto-mode 增加 <行为>。<现在的输出> 要逐字节保持不变。两边都验证。`
+- 重构：`/poteto-mode 把 <代码> 移到一个模块里，行为不能有任何变化。先记录现在的输出，之后证明它没有变。`
+- 性能：`/poteto-mode <操作> 在 <测试数据> 上要花 <时间>。先做性能分析，再解决测出来的瓶颈，给我看修改前后的数字。`
 
-## Design and plan
+## 设计和计划
 
-- `/poteto-mode prototype a few options for <feature>. take screenshots or videos for me to compare.`
-- `/poteto-mode we need <feature>. /architect it first, and answer open questions with prototypes. let me review before proceeding.`
-- `/poteto-mode write a tutorial for how i would use <new package> first.`
-- `ask /arena for a second opinion on this thread and our approach.`
-- `/poteto-mode turn this design into a plan. small verifiable PRs, each with its own verification steps.`
-- `/poteto-mode plan the migration of <library> to <target>. small verifiable PRs. the result must match the original exactly, bugs included.`
+- `/poteto-mode 为 <功能> 做几个不同的原型。截图或录视频，让我比较。`
+- `/poteto-mode 我们需要 <功能>。先用 /architect，再用原型回答还没有答案的问题。继续之前先让我看一下。`
+- `/poteto-mode 先写一份教程，说明我会怎样使用 <新的包>。`
+- `让 /arena 也看看这个讨论和我们的做法，给个意见。`
+- `/poteto-mode 把这个设计变成计划。拆成可以单独验证的小 PR，每个都有自己的验证步骤。`
+- `/poteto-mode 写一份把 <库> 迁移到 <目标> 的计划。拆成可以单独验证的小 PR。结果要和原来完全一致，包括 bug。`
 
-## Review and ship
+## 评审和交付
 
-- `/interrogate the whole branch, but skeptically. don't change anything yet. no nitpicks unless it's a real bug or regression.` Read the Dropped list too.
-- `/poteto-mode open the pr. small ordered commits, evidence in the description.`
-- `/poteto-mode babysit this pr. get it green.` For status only: `/poteto-mode check on pr <number>. anything outstanding?`
+- `/interrogate 评审整个分支，但要保持怀疑。先不要改任何东西。不要挑小毛病，除非是真正的 bug 或回归问题。` 被去掉的问题也要看一遍。
+- `/poteto-mode 创建 PR。按顺序拆成小提交，在描述里写上证据。`
+- `/poteto-mode 跟进这个 PR，让它通过检查。` 只想看状态时：`/poteto-mode 看看 PR <编号>。还有什么没处理？`
 
-## Away and back
+## 离开和回来
 
-- `/poteto-mode im going to bed. <goal> in a fresh worktree off <base>. done means <checks>. keep a decision log. don't ask me before committing. /loop until done. if you're truly stuck after a few hours, stop and write up why.`
-- `/show-me-your-work catch me up on what you did last night.` Read its Attention section first.
-- `/ketchup` catches you up on this chat since your last message and lists every call that waits on you.
-- `/poteto-mode autopilot these changes, but don't merge. i'll land them.`
-- `/reflect capture what we learned so the next run doesn't repeat it.` Approve only edits that change a future decision.
-- `/bro` restates the last reply in plain words.
+- `/poteto-mode 我去睡觉了。从 <基准分支> 创建新的工作树，完成 <目标>。完成条件是 <检查>。记录决策日志。提交之前不用问我。/loop 直到完成。如果几个小时后确实无法继续，就停下来写明原因。`
+- `/show-me-your-work 告诉我你昨晚做了什么。` 先读“注意事项”一节。
+- `/ketchup` 告诉你，从你上一条消息之后，这个会话有什么变化，并列出每一件等你决定的事。
+- `/poteto-mode 自动完成这些改动，但不要合并。我自己来合并。`
+- `/reflect 记下我们学到的经验，让下一次运行不要再犯。` 一条修改会影响代理以后的决定，才批准它。
+- `/bro` 用普通的话重说上一条回复。

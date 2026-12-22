@@ -1,11 +1,11 @@
 ---
 name: principle-boundary-discipline
-description: "Apply when wiring validation, error handling, or framework adapters. Concentrate guards at system boundaries (CLI, config, network, external APIs); trust internal types and keep business logic in pure functions."
+description: "写校验、错误处理或框架适配代码时用。把检查集中在系统边界（CLI、配置、网络、外部 API），内部代码信任类型，业务逻辑写成纯函数。"
 disable-model-invocation: true
 ---
 
-# Boundary Discipline
+# 只在系统边界校验数据
 
-Validate, narrow types, and handle errors where data crosses a system boundary (CLI args, config files, external APIs, network). Inside, trust the types: no re-validation and no redundant nil checks. Parse raw data into domain types at the boundary, and keep transport and framework types out of the public surface. Business logic lives in pure functions with no framework dependencies. The shell that calls them is thin.
+数据经过系统边界（CLI 参数、配置文件、外部 API、网络）时，在那里校验数据、收窄类型和处理错误。在系统内部信任类型，不要重复校验，也不要写多余的空值检查。在边界把原始数据解析成业务类型，不要让传输层和框架的类型出现在公开接口中。业务逻辑写成不依赖框架的纯函数。调用这些函数的外层代码要尽量少。
 
-Two tests. Is this data crossing a boundary right now? If not, the validation is redundant. Can this be a pure function the shell just calls? If yes, extract it.
+用两个问题来检查。第一，这份数据现在正在经过边界吗？如果没有，这次校验就是多余的。第二，这段代码能不能写成纯函数，让外层只负责调用？如果能，就提取出来。

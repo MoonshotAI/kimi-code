@@ -1,116 +1,116 @@
-# Verify the result and open a PR
+# 验证结果并创建 PR
 
-"It compiles" is not evidence. The [Prove It Works principle](../../../principle-prove-it-works/SKILL.md) makes the agent check the real artifact before it reports success, and your job is to make "the real artifact" checkable. This page covers stating a finish condition, vetting a measured number, generating a verification skill for your app, opening the PR, and driving it to merge-ready.
+“能编译”不是证据。[用真实结果验证](../../../principle-prove-it-works/SKILL.md)原则要求代理在报告成功之前检查真实的产物。你要做的，是让“真实的产物”可以检查。这一篇介绍怎样写明完成条件，检查测出来的数字，为你的应用生成验证技能，创建 PR，并让它达到可以合并的状态。
 
-Verification is the slowest step in most agent work, because it's the step that usually waits on a human. Make the agent able to do it, and you stop being the bottleneck. Skip it, and running more agents only gets you more unchecked work to review.
+验证是大多数代理工作中最慢的一步，因为它通常要等人来做。让代理自己能验证，你就不再是瓶颈。如果跳过这一步，运行更多代理，只会让你有更多没检查过的工作要评审。
 
-## State the finish condition up front
+## 一开始就写明完成条件
 
-Put what done means in the first prompt, in whatever words fit:
-
-```text
-/poteto-mode add json output to this command. text output stays byte-identical, the json parses, both run against the sample project. show me the evidence.
-```
-
-Now the agent has three checks it can run, not a mood to satisfy. When the reply comes back, it should carry the exact commands and outputs. If a check couldn't run, a good reply says "inconclusive". A confident reply without evidence is a warning sign.
-
-Match the check to the change:
-
-- A CLI change runs the real command.
-- A UI change walks the changed flow in the running app.
-- A parser or migration replays a saved input.
-- A perf change compares before and after profiles.
-- A storage change reads back the written value.
-
-Ask for the proof as an artifact you can inspect yourself: the failing test and then the passing one, a before-and-after video, the trace, the screenshot. If the fix already merged, ask for the same check again on main. An artifact beats a plausible explanation, because you can challenge it without replaying the whole run.
-
-For a small diff you don't fully trust, [`/blast-radius`](../../../blast-radius/SKILL.md) finds what it could break elsewhere. It finds the one fact that makes the change safe and proves that fact by running code, not by arguing for it.
-
-## Vet a measured number with `/benchmark-checklist`
-
-A before-and-after number is the easiest evidence to get wrong by accident. A warm cache, a debug build on one side, or work that never ran inside the timed region can each produce a convincing speedup. Before you report or act on a number, type:
+在第一条提示词里写明怎样算完成，用什么说法都可以：
 
 ```text
-/benchmark-checklist vet the export speedup before it goes in the pr
+/poteto-mode 给这个命令加上 json 输出。文本输出要逐字节保持不变，json 要能解析，两种都要在示例项目上运行。给我看证据。
 ```
 
-[`/benchmark-checklist`](../../../benchmark-checklist/SKILL.md) asks seven questions and wants evidence from a run for each:
+现在代理有三个可以运行的检查，而不是要让你满意。回复中应该有准确的命令和输出。如果某个检查没法运行，好的回复会写“无法确定”。没有证据却很肯定的回复，是一个危险信号。
 
-1. What limits the number, and why isn't it double?
-2. Did every side run tuned the way production runs?
-3. Does the result break a physical limit, like disk bandwidth or core count?
-4. Did anything error or return wrong output?
-5. Does it reproduce over alternating runs, with a median and a range?
-6. Does it matter end to end, on the path a user waits on?
-7. Did the work actually happen inside the timed region?
+检查要和改动对应：
 
-The verdict comes back as faster, slower, no measurable difference, or inconclusive, with the run count, range, and limiter. It says inconclusive when it can't name the limiter or a side ran untuned. `/poteto-mode` already runs the checklist inside the Perf issue and Hillclimb playbooks, so you type it yourself when you measured something outside them, or when someone else's number looks too good. It's the working form of the [Explain the Number principle](../../../principle-explain-the-number/SKILL.md).
+- 修改 CLI，就运行真实的命令。
+- 修改 UI，就在运行中的应用里走一遍修改过的流程。
+- 修改解析器或做迁移，就重新运行一份保存的输入。
+- 修改性能，就比较修改前后的性能分析。
+- 修改存储，就读回写入的值。
 
-## Create a project verification skill
+要求把证据做成你自己能检查的产物：先失败、后通过的测试，修改前后的视频，跟踪记录，截图。如果修复已经合并，就在 main 上再要一次同样的检查。产物比听起来合理的解释更好，因为你不用重新运行整个过程，就能质疑它。
 
-The UI bullet above hides a real requirement. The agent needs a scripted way to drive your app. If your project has one, great. If not, run:
+如果有一个小 diff 你不太放心，[`/blast-radius`](../../../blast-radius/SKILL.md) 会找出它可能让哪些其他地方出错。它会找到让改动安全的那一个事实，并通过运行代码来证明它，而不是靠讲道理。
+
+## 用 `/benchmark-checklist` 检查测出来的数字
+
+前后对比的数字，是最容易不小心弄错的证据。热缓存、有一边用了调试构建，或者工作根本没有在计时范围内执行，都会得出看起来很有说服力的提速。报告一个数字或根据它做决定之前，输入：
+
+```text
+/benchmark-checklist 在写进 PR 之前，检查一下导出变快的数字
+```
+
+[`/benchmark-checklist`](../../../benchmark-checklist/SKILL.md) 会问七个问题，每个都要有实际运行得到的证据：
+
+1. 什么限制了这个数字？为什么没有快一倍？
+2. 每一边是不是都按生产环境的方式调优过？
+3. 结果有没有超过物理上限，例如磁盘带宽或核心数？
+4. 有没有出错，或者返回了错误的输出？
+5. 交替运行时能不能重复，有没有中位数和范围？
+6. 对用户等待的整个流程有没有影响？
+7. 工作真的在计时范围内执行了吗？
+
+结论是更快、更慢、没有可以测出的差别，或者无法确定，并附上运行次数、范围和限制因素。如果说不出限制因素，或者有一边没有调优，它就会说无法确定。`/poteto-mode` 已经会在“性能问题”和“持续优化”手册中使用它，所以只有在这两份手册之外测了数字，或者别人的数字看起来太好时，才需要你自己输入。它是[先解释数字，再使用数字](../../../principle-explain-the-number/SKILL.md)原则的具体做法。
+
+## 为项目创建验证技能
+
+上面关于 UI 的那一条，隐藏了一个真正的要求：代理要能用脚本操作你的应用。如果你的项目已经有这样的方法，很好。如果没有，就运行：
 
 ```text
 /create-verification-skill
 ```
 
-[`/create-verification-skill`](../../../create-verification-skill/SKILL.md) interviews the repository, not you. It works out what a user touches, how the app launches locally, what can drive it (an existing harness first, otherwise browser and CDP, a PTY, or plain HTTP), what evidence proves behavior, and whether two instances can run side by side. It asks you only what the code can't answer.
+[`/create-verification-skill`](../../../create-verification-skill/SKILL.md) 会从仓库中找答案，不会来问你。它会弄清楚：用户实际使用的是什么，应用怎样在本地启动，用什么来操作（先用现成的工具，没有再用浏览器和 CDP、PTY 或普通的 HTTP），什么证据能证明行为，以及两个实例能不能同时运行。只有代码回答不了的问题，它才会问你。
 
-It writes `.cursor/skills/verify-<app>/`, agent-facing instructions with exact Launch, Doctor, Drive, Evidence, and Cleanup sections, a Helpers section for any script it ships, plus a feature map under `features/` that indexes what the app does and what result proves each feature works. The skill ships a [worked feature-map example](../../../create-verification-skill/references/feature-map-example/) with a README index and one file per feature using the four required H2s. Before handing it over, the generator proves the skill once end to end: launch, doctor check, drive one feature, capture evidence, clean up, then confirm the evidence survived the cleanup. If that proof fails, don't use the output.
+它会写出 `.cursor/skills/verify-<app>/`。里面是给代理看的说明，包括准确的 Launch、Doctor、Drive、Evidence 和 Cleanup 几节，一个说明自带脚本的 Helpers 一节，以及 `features/` 下的功能地图，列出应用能做什么、看到什么结果能证明每个功能正常。`/create-verification-skill` 自带一份[完整的功能地图示例](../../../create-verification-skill/references/feature-map-example/)，有一个 README 索引，每个功能一个文件，并使用四个必需的二级标题。交付之前，它会把生成的技能从头到尾运行一次：启动，运行 doctor，操作一个功能，收集证据，清理，然后确认证据在清理之后仍然存在。如果这次证明失败，就不要使用生成的结果。
 
-From then on, "verify it in the app" is a step any agent can execute, in this repo, with no setup conversation. Name it in the prompt when you want the proof in a specific form:
+从此以后，“在应用里验证”就是任何代理在这个仓库里都能执行的一步，不需要再说明怎样设置。如果你想要某种形式的证据，就在提示词里写上这个技能的名字：
 
 ```text
-/poteto-mode build the bulk-archive action. use /verify-<app> to verify your changes and show me a video and screenshots as proof.
+/poteto-mode 做一个批量归档的操作。用 /verify-<app> 验证你的改动，给我看视频和截图作为证明。
 ```
 
 ```text
-/poteto-mode repro this with /verify-<app>. if it repros on main, fix it and show me a video as proof.
+/poteto-mode 用 /verify-<app> 复现这个问题。如果在 main 上能复现，就修复它，并给我看一段视频作为证明。
 ```
 
-Treat the verification skill as infrastructure, not a one-off. Commit it, so every person and every agent on the team drives the app the same way. Then [build the lever](../../../principle-build-the-lever/SKILL.md). When agents keep writing throwaway scripts to click through the app, ask for a small control CLI that the skill calls instead. Agents spend fewer tokens, and every run becomes repeatable. A CLI that agents use well has these traits:
+把验证技能当成基础设施，而不是一次性的东西。提交它，这样团队里的每个人、每个代理都用同样的方法操作应用。然后[写工具来完成工作](../../../principle-build-the-lever/SKILL.md)。如果代理总是在写用完就丢的脚本来点击应用，就要求做一个小的控制 CLI，让技能来调用。代理会少用 token，而且每次运行都能重复。适合代理使用的 CLI 有这些特点：
 
-- A few composable commands, each doing real work, rather than many thin ones.
-- A `--dry-run` option on anything destructive.
-- Subcommands that reveal features gradually instead of all at once.
-- Error messages that say what to do instead.
-- Rich `--help` text.
-- Machine-readable output, such as JSON.
+- 有几个可以组合的命令，每个都做有用的工作，而不是很多很小的命令。
+- 有破坏性的操作都有 `--dry-run` 选项。
+- 用子命令逐步展示功能，不一次全部列出来。
+- 错误信息说明应该改用什么做法。
+- `--help` 的内容很详细。
+- 输出是机器能读的格式，例如 JSON。
 
-While you're there, make the dev setup repeatable too: seeded data, test users, and one command that brings the environment up the same way every time.
+顺便也让开发环境可以重复搭建：准备好初始数据和测试用户，用一条命令就能每次以同样的方式启动环境。
 
-## Keep the verification skill honest
+## 让验证技能和应用保持一致
 
-Apps change, and feature maps go out of date. Run this at least once a day, ideally from a scheduled automation so nobody has to remember:
+应用会变化，功能地图会过时。每天至少运行一次下面的命令，最好用定时任务，这样就不需要有人记着：
 
 ```text
 /maintain-verification-skill
 ```
 
-[`/maintain-verification-skill`](../../../maintain-verification-skill/SKILL.md) audits the generated skill: one read-only source reader per feature in parallel, then one live pass that drives every mapped feature. It ends in exactly one of three outcomes. `clean` means full coverage and nothing to ship. `changed` means one PR of proven corrections, confined to the verification skill's own directory. `blocked` names the blocker. It never edits product code. If the live pass catches a product regression, it reports the regression instead of hiding it with a doc edit.
+[`/maintain-verification-skill`](../../../maintain-verification-skill/SKILL.md) 会检查生成的技能：先让每个功能由一个只读的子代理并行阅读源码，再实际操作地图中的每个功能。结果只有三种。`clean` 表示全部检查过，没有需要提交的内容。`changed` 表示用一个 PR 提交已经证明的修正，并且只修改验证技能自己的目录。`blocked` 会说明是什么造成了阻碍。它不会修改产品代码。如果实际操作时发现了产品的回归问题，它会报告，而不是用修改文档来掩盖。
 
-## Open the PR
-
-```text
-/poteto-mode open the pr. small ordered commits, evidence in the description.
-```
-
-The [Opening a PR playbook](../../../poteto-mode/playbooks/opening-a-pr.md) works from a worktree, rebases the work into small landable commits, cleans the diff, writes a one-minute briefing as the body, and opens the PR ready. Stacked follow-ups beat a growing branch.
-
-## Drive the PR to merge-ready with Babysit
-
-An open PR starts collecting blockers immediately. Checks fail, reviewers comment, trunk moves. Hand that churn to the [Babysit playbook](../../../poteto-mode/playbooks/babysit.md):
+## 创建 PR
 
 ```text
-/poteto-mode babysit this pr. get it green.
+/poteto-mode 创建 PR。按顺序拆成小提交，在描述里写上证据。
 ```
 
-Babysit watches the PR with a bundled watcher and takes blockers in order: conflicts, then review threads, then CI. It never rebases or force-pushes. A conflict or a stale base comes back to you with the branch that needs the rebase. The comment triage is skeptical, because humans and bots file real catches and noise in the same list. A real finding gets a fix, and noise gets dismissed with the disproof posted on the thread. When all you want is status, ask smaller and Babysit answers without starting the loop:
+[创建 PR 手册](../../../poteto-mode/playbooks/opening-a-pr.md)在工作树中工作，用 rebase 整理成可以单独合并的小提交，整理 diff，把描述写成一分钟能读完的简报，然后创建一个可以直接评审的 PR。后续工作另开叠加的 PR，好过让一个分支越来越大。
+
+## 用“跟进 PR”手册让它可以合并
+
+PR 一创建，就会不断出现阻碍。检查会失败，审阅者会留言，主干会变化。把这些交给[跟进 PR 手册](../../../poteto-mode/playbooks/babysit.md)：
 
 ```text
-/poteto-mode check on pr 123. anything outstanding?
+/poteto-mode 跟进这个 PR，让它通过检查。
 ```
 
-Babysit stops at merge-ready. It never merges, even with everything green, because merging is a different decision.
+它用自带的监控工具观察 PR，并按顺序处理阻碍：先处理冲突，再处理评审线程，最后处理 CI。它不会 rebase，也不会强制推送。遇到冲突或基准分支过旧时，它会告诉你哪个分支需要 rebase。处理评论时，它会保持怀疑，因为人和机器人都会把真正的问题和没有价值的评论混在一起。真正的问题会得到修复，没有价值的评论会被驳回，并在线程中写明证据。如果你只想看状态，就只问状态，它会直接回答，不会开始循环处理：
 
-Next: [Run work while you sleep](./07-overnight.md).
+```text
+/poteto-mode 看看 PR 123。还有什么没处理？
+```
+
+达到可以合并的状态后，它就停下来。即使全部检查都通过，它也不会合并，因为合并是另一个决定。
+
+下一篇：[睡觉时让代理继续工作](./07-overnight.md)。

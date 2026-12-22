@@ -1,31 +1,31 @@
 ---
 name: interrogate
-description: "Use for \"interrogate\", \"adversarial review\", \"multi-model review\", \"challenge this\", \"stress test this code\", \"find blind spots\", or \"tear this apart\". Adversaries try to break a change or design, and only findings proven by a run survive."
+description: "让多个对抗评审代理想办法让一次改动或一个设计出错，只保留实际运行后得到证明的问题。用户说“拷问一下”“对抗评审”“多模型评审”“挑战一下这个方案”“压力测试这段代码”“找找盲点”“狠狠挑毛病”时使用。"
 disable-model-invocation: true
 ---
 
-# Interrogate
+# 对抗评审
 
-Adversaries try to break a change or a design. A finding survives only when a run proves it. Report the findings. Do not apply fixes.
+多个评审代理想办法让一次改动或一个设计出错。只有实际运行后得到证明的问题才保留。报告问题，不要修复。
 
-## Frame
+## 明确任务
 
-The scope is what the user names. Otherwise it is the branch diff from its merge base with the base branch, through the working tree. State the intent with the **in-your-own-words** skill, from the user's message, the commits, and the PR description. Ask the user when the intent is unclear.
+评审范围由用户指定。如果用户没有指定，就评审当前分支的 diff：从它和基准分支的共同祖先开始，到工作区的当前状态。用 **in-your-own-words** 技能说明这次改动的目标，依据是用户的消息、提交和 PR 描述。目标不清楚时，问用户。
 
-## Fan out
+## 并行评审
 
-Run Phase A steps 3 and 4 and Phase B of the **arena** skill, with four changes. Read the `interrogate reviewers` line in place of `arena runners`. Copy the scope's uncommitted changes into each worktree. Spawn each adversary as `generalPurpose`. In place of the arena task and rationale, give each adversary the scope, the intent, and this brief:
+按 **arena** 技能的阶段 A 第 3、4 步和阶段 B 执行，但有四处不同。读取 `interrogate reviewers` 一行，而不是 `arena runners`。把评审范围内没有提交的改动复制到每个工作树。用 `generalPurpose` 启动每个评审代理。不使用 arena 的任务和理由要求，而是给每个评审代理评审范围、改动目标和下面这段说明：
 
-> Break this change. Prove each finding with a run against the real code, such as a failing test, a repro script, or command output that shows the wrong behavior. For a design or plan, run a prototype or probe the current tree. Keep repros in your own worktree. Report each finding with a title, the exact command, the output it printed, and the output the intent requires. Leave out anything you did not run. That covers style, naming, structure, and risks that need a future change to matter. No findings is a valid result.
+> 想办法让这次改动出错。用真实代码实际运行，来证明每个问题，例如失败的测试、复现脚本，或显示错误行为的命令输出。如果评审的是设计或计划，就运行一个原型，或者在当前代码上做检查。复现用的文件只放在你自己的工作树里。报告每个问题时写明：标题、准确的命令、它输出的内容，以及按照改动目标应该输出的内容。没有实际运行过的内容不要写，包括代码风格、命名、结构，以及以后再改动才会出现的风险。没有发现问题也是有效的结果。
 
-## Verify
+## 验证
 
-Verify each finding per arena Phase F by rerunning its command. Keep a finding when the output shows the failure and the failure breaks the intent. Drop the rest. Merge findings that share a root cause.
+按 arena 的阶段 F，重新运行每个问题的命令来验证它。如果输出显示了失败，而且这个失败违背了改动目标，就保留这个问题。其余的去掉。根本原因相同的问题合并成一个。
 
-Skip arena Phases C, D, and E. Adversaries find different failures, so the verdict keeps every verified finding, not one adversary's list.
+跳过 arena 的阶段 C、D 和 E。不同的评审代理会发现不同的问题，所以最终结论保留所有验证过的问题，而不是只选一个代理的列表。
 
-## Output
+## 输出
 
-- **Intent**: the restatement.
-- **Findings**: for each verified finding, the command, its output, how it breaks the intent, and the adversaries that found it. Say "no verified findings" when none survive.
-- **Dropped**: for each adversary, the count of dropped findings and why.
+- **改动目标**：你复述的目标。
+- **问题**：每个验证过的问题，写明命令、输出、它怎样违背改动目标，以及是哪些评审代理发现的。如果一个都没有保留，就写“没有经过验证的问题”。
+- **去掉的问题**：每个评审代理被去掉了几个问题，以及原因。

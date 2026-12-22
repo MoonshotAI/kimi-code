@@ -1,15 +1,15 @@
 ---
 name: principle-minimize-reader-load
-description: "Apply when reviewing or shaping code that's hard to trace. Count layers between question and answer, and hidden state in the reader's head; collapse one-caller wrappers and shrink mutable scope."
+description: "评审或整理难懂的代码时用。数一数从问题到答案要经过几层，读者要记住多少隐藏状态。去掉只有一个调用方的包装函数，缩小可变状态的作用范围。"
 disable-model-invocation: true
 ---
 
-# Minimize Reader Load
+# 减少读者的负担
 
-Reader load is the work a reader must do to understand code. It has two independent axes: layers to trace between the question and the answer, and hidden or mutable state to hold in their head. Guard both.
+读者理解代码需要付出两种努力，它们互相独立：从问题到答案要查看多少层，以及要记住多少隐藏或可变的状态。两种都要减少。
 
-- Collapse layers that only forward: wrappers with one caller, adapters with no second implementation, pass-through methods. Inline them.
-- Shrink state scope: returns over mutations, locals over fields, fields over module state, module state over globals. Derive instead of sync.
-- Name an invariant once at the boundary, not in every consumer.
+- 去掉只负责转发的层：只有一个调用方的包装函数、没有第二种实现的适配器、只传递参数的方法。把它们内联。
+- 缩小状态的作用范围：能用返回值就不修改变量，能用局部变量就不用字段，能用字段就不用模块状态，能用模块状态就不用全局变量。能计算出来的值，就不要保存一份再同步。
+- 不变量只在边界处写一次，不要在每个使用的地方重复。
 
-The test: can a new reader answer "where does X come from?" and "what can change X?" in under 30 seconds? If not, cut layers or cut state.
+检查方法：一个新读者能不能在 30 秒内回答“X 是从哪里来的”和“什么会改变 X”？如果不能，就减少层数或减少状态。

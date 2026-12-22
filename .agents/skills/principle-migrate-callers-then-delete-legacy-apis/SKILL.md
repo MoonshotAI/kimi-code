@@ -1,14 +1,14 @@
 ---
 name: principle-migrate-callers-then-delete-legacy-apis
-description: "Apply when introducing a new internal API while old callers still exist. Migrate callers and delete the old API in the same wave instead of preserving compatibility layers."
+description: "新增了内部 API，但旧接口还有人调用时用。在同一轮改动中迁移调用方并删除旧 API，不要保留兼容层。"
 disable-model-invocation: true
 ---
 
-# Migrate Callers Then Delete Legacy APIs
+# 迁移调用方，然后删除旧接口
 
-- Update tests to assert the new contract, and delete tests that only protect pre-refactor implementation details
+- 更新测试，让它们检查新的契约。如果一个测试只保护重构之前的实现细节，就删除它
 
-**When this applies:**
-- No external users depend on backward compatibility
-- The project can absorb coordinated breaking changes
-- The new API is part of a simplification or refactor initiative
+**适用条件：**
+- 没有外部用户依赖向后兼容
+- 项目可以接受一次协调好的破坏性改动
+- 新 API 属于一次简化或重构工作

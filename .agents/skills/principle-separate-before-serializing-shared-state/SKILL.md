@@ -1,11 +1,11 @@
 ---
 name: principle-separate-before-serializing-shared-state
-description: "Apply when concurrent actors might write to the same file, branch, key, or state object. Eliminate the sharing first; serialize structurally only when one shared writer is a real invariant."
+description: "多个并发任务可能写同一个文件、分支、键或状态对象时用。先想办法不共享。只有确实需要一个共享的写入目标时，才用机制保证按顺序写。"
 disable-model-invocation: true
 ---
 
-# Separate Before Serializing Shared State
+# 先避免共享，再考虑串行
 
-When concurrent actors might write the same file, branch, key, or object, first ask whether they need one shared object or are publishing independent facts. Default to giving each actor its own file, key, branch, or state directory, and merge only where the state is read. Two workers writing their own field into one `state.json` is still shared mutation.
+如果多个并发任务可能写同一个文件、分支、键或对象，先问：它们真的需要同一个共享对象，还是只是在各自发布独立的信息？默认给每个任务单独的文件、键、分支或状态目录，只在读取时合并。两个任务在同一个 `state.json` 里各写各的字段，仍然是共享修改。
 
-Only when one shared write target is a real invariant, serialize access structurally (a lockfile, a single writer, sequential phases, compare-and-swap). Instructions are not concurrency control, and "we need a lock" is a smell to check first.
+只有确实需要一个共享的写入目标时，才用机制保证按顺序访问，例如锁文件、只允许一个写入者、分阶段依次执行，或比较并交换（CAS）。写在提示词里的要求不能控制并发。如果你想说“我们需要一个锁”，先检查能不能不共享。
