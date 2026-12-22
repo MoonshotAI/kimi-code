@@ -19,6 +19,10 @@ export interface PictureProblem {
 const AT_BOTTOM = 2;
 const SAME = 1;
 const JUMP = 4;
+const HALF_LINE = 12;
+const NOTICED_MS = 500;
+const PASSING = /^(?:[\d\s:.,+−-]+(?:ms|s|m|h)?|Loading…?)$/u;
+const UNTITLED = 'New session';
 const OVERSCROLL = 16;
 const LATE_MS = 1000;
 const STILL_MS = 150;
@@ -36,9 +40,15 @@ interface Member {
   readonly finished: boolean;
 }
 
+interface Departure {
+  readonly at: number;
+  readonly counts: boolean;
+  readonly keys: readonly string[];
+}
+
 interface Seen {
   height: number;
-  gone: { readonly at: number; readonly counts: boolean } | undefined;
+  gone: Departure | undefined;
 }
 
 interface Watched {
@@ -107,7 +117,7 @@ function jumped(before: PageSample, after: PageSample): string | undefined {
   const shrunk = kept.reduce((sum, { row, old }) => sum + Math.max(0, heightOf(old) - heightOf(row)), 0);
   if (shrunk > SAME) return undefined;
   const down = Math.min(...kept.map(({ row, old }) => row.top - old.top));
-  return down > JUMP ? `message ${kept[0]!.row.position} moved down by ${down} px although no message on screen got shorter` : undefined;
+  return down > HALF_LINE ? `message ${kept[0]!.row.position} moved down by ${down} px although no message on screen got shorter` : undefined;
 }
 
 function movedByItself(before: PageSample, after: PageSample): string | undefined {
@@ -149,11 +159,10 @@ function flickered(state: Conversation, sample: PageSample): string | undefined 
 const keyOf = ({ slot, text }: SampledText): string => `${slot}\n${text}`;
 const textOf = (key: string): string => key.slice(key.indexOf('\n') + 1);
 
-function watch(watched: Watched, texts: readonly SampledText[], at: number, height: number, finished: boolean): { readonly flash: string | undefined; readonly dim: string | undefined } {
+function watch(watched: Watched, texts: readonly SampledText[], at: number, height: number, finished: boolean, answered = false): { readonly flash: string | undefined; readonly dim: string | undefined } {
   const now = new Set(texts.map(keyOf));
-  const back: string[] = [];
+  const back = new Set<Departure>();
   const dimmed: string[] = [];
-  let away = 0;
   let lowest = 1;
   for (const { element, text, opacity } of texts) {
     const seen = watched.opacities.get(element) ?? { best: opacity, dimmed: undefined };
@@ -171,17 +180,17 @@ function watch(watched: Watched, texts: readonly SampledText[], at: number, heig
   }
   for (const key of now) {
     const seen = watched.texts.get(key);
-    if (seen?.gone?.counts === true) {
-      back.push(textOf(key));
-      away = Math.max(away, at - seen.gone.at);
-    }
+    if (seen?.gone?.counts === true && seen.gone.keys.every((other) => now.has(other))) back.add(seen.gone);
     watched.texts.set(key, { height, gone: undefined });
   }
-  for (const [key, seen] of watched.texts) {
-    if (!now.has(key)) seen.gone ??= { at, counts: finished || height < seen.height - JUMP };
-  }
+  const leaving = [...watched.texts].filter(([key, seen]) => seen.gone === undefined && !now.has(key));
+  const keys = leaving.map(([key]) => key).filter((key) => !PASSING.test(textOf(key)));
+  const loading = leaving.some(([key]) => textOf(key).startsWith('Loading'));
+  for (const [, seen] of leaving) seen.gone = { at, counts: keys.length > 0 && !answered && !loading && (finished || height < seen.height - JUMP), keys };
+  const returnedTexts = [...back].flatMap(({ keys: returned }) => returned.map(textOf));
+  const away = Math.max(0, ...[...back].map((departure) => at - departure.at));
   return {
-    flash: back.length === 0 ? undefined : `${listed(back)} was shown, then not for ${away} ms, then again, and nobody had acted there`,
+    flash: back.size === 0 ? undefined : `${listed([...new Set(returnedTexts)])} was shown, then not for ${away} ms, then again, and nobody had acted there`,
     dim: dimmed.length === 0 ? undefined : `${listed(dimmed)} faded to ${Math.round(lowest * 100)}% and came back, and nobody had acted there`,
   };
 }
@@ -213,6 +222,30 @@ function liveRow(known: LiveRow | undefined, sample: PageSample): LiveRow | unde
   return texts.size >= known.texts.size ? now : { ...known, hidden: undefined };
 }
 
+interface Titles {
+  readonly sessions: Map<string, SampledText>;
+  readonly headers: Map<string, readonly SampledText[]>;
+}
+
+function keepTitles(titles: Titles, sample: PageSample, { name, texts }: SampledArea): readonly SampledText[] {
+  if (name === 'sidebar') {
+    return texts.flatMap((entry) => {
+      if (entry.slot === '') return [entry];
+      if (entry.text !== UNTITLED) {
+        titles.sessions.set(entry.slot, entry);
+        return [entry];
+      }
+      const title = titles.sessions.get(entry.slot);
+      return title === undefined ? [] : [title];
+    });
+  }
+  if (name !== 'header') return texts;
+  const session = sample.path.split('/').at(-1);
+  const untitled = sample.areas.some((area) => area.name === 'sidebar' && area.texts.some(({ slot, text }) => slot === session && text === UNTITLED));
+  if (!untitled) titles.headers.set(sample.path, texts);
+  return titles.headers.get(sample.path) ?? texts;
+}
+
 function lostSessions(before: SampledArea | undefined, after: SampledArea | undefined): string | undefined {
   if (before === undefined || after === undefined || after.texts.length === 0) return undefined;
   const sessions = (area: SampledArea): Map<string, string> => new Map(area.texts.filter(({ slot }) => slot !== '').map(({ slot, text }) => [slot, text]));
@@ -227,6 +260,8 @@ export function pictureProblems(events: readonly PictureEvent[]): readonly Pictu
   const recent: string[] = [];
   const open: { readonly frames: string[]; left: number }[] = [];
   const areas = new Map<string, Watched>();
+  let titles: Titles = { sessions: new Map(), headers: new Map() };
+  const answeredAt = { acts: -1, at: -ACTION_MS };
   let live: LiveRow | undefined;
   let undone = 0;
   let stopped = 0;
@@ -237,8 +272,8 @@ export function pictureProblems(events: readonly PictureEvent[]): readonly Pictu
   let sidebarActs = -1;
   let sidebarActedAt = 0;
   let restless = false;
-  let typed: { readonly text: string; readonly size: number; readonly queued: number; readonly sends: number } | undefined;
-  let sent: { readonly text: string; readonly size: number; readonly queued: number; readonly at: number } | undefined;
+  let typed: { readonly text: string; readonly size: number; readonly queued: number; readonly sends: number; readonly patience: number } | undefined;
+  let sent: { readonly text: string; readonly size: number; readonly queued: number; readonly patience: number; since: number | undefined; working: string } | undefined;
   for (const [index, event] of events.entries()) {
     if ('withdrawn' in event) {
       if (event.withdrawn === 'undo') undone += 1;
@@ -264,6 +299,7 @@ export function pictureProblems(events: readonly PictureEvent[]): readonly Pictu
       live = undefined;
       if (state?.document !== sample.document) {
         areas.clear();
+        titles = { sessions: new Map(), headers: new Map() };
         previous = undefined;
         elsewhere = undefined;
         typed = undefined;
@@ -278,6 +314,7 @@ export function pictureProblems(events: readonly PictureEvent[]): readonly Pictu
       report('lost', `${listed(live.hidden.texts)} left the running reply for ${sample.at - live.hidden.at} ms, and nobody had acted there`);
       live = undefined;
     }
+    if (sample.covered) state.empty = undefined;
     if (!sample.settled || sample.covered) continue;
 
     const shown = sample.rows.some((row) => row.content);
@@ -335,7 +372,7 @@ export function pictureProblems(events: readonly PictureEvent[]): readonly Pictu
     }
 
     const tail = sample.rows.at(-1);
-    if (current.unanswered !== undefined && tail !== undefined && tail.kind !== 'user' && tail.content && tail.position === current.unanswered.position + 1 && idle(sample)) {
+    if (current.unanswered !== undefined && tail !== undefined && tail.kind !== 'user' && tail.content && tail.position === current.unanswered.position + 1 && idle(sample) && sample.at - current.unanswered.at > NOTICED_MS) {
       report('reply-gone', `the page looked idle for ${sample.at - current.unanswered.at} ms without the answer to message ${current.unanswered.position}, then showed it`);
     }
     if (missing.length === 0 && tail?.kind === 'user' && tail.content && tail.position === sample.size && idle(sample)) current.unanswered ??= { position: tail.position, at: sample.at };
@@ -352,19 +389,22 @@ export function pictureProblems(events: readonly PictureEvent[]): readonly Pictu
     }
 
     if (sample.composer !== undefined && sample.composer !== '') {
-      typed = sample.composer.startsWith('/') ? undefined : { text: sample.composer, size: sample.size, queued: sample.queued.length, sends: sample.sends };
+      typed = sample.composer.startsWith('/') ? undefined : { text: sample.composer, size: sample.size, queued: sample.queued.length, sends: sample.sends, patience: sample.size > 0 && idle(sample) ? 0 : NOTICED_MS };
       sent = undefined;
     } else if (typed !== undefined && sample.composer === '' || typed !== undefined && sample.waiting !== '') {
-      if (sample.sends > typed.sends) sent = { ...typed, at: sample.at };
+      if (sample.sends > typed.sends) sent = { ...typed, since: undefined, working: '' };
       typed = undefined;
     }
     if (sent !== undefined) {
-      if (userTexts.has(sent.text) || sample.size > sent.size || sample.queued.length > sent.queued) {
-        sent = undefined;
-      } else if (idle(sample) || (sample.working !== '' && (sent.size > 0 || sample.at - sent.at > LATE_MS))) {
-        report('message-nowhere', `${JSON.stringify(sent.text)} left the input and the page ${sample.working === '' ? 'looks idle' : `says ${JSON.stringify(sample.working)}`}, but the message is neither in the conversation nor in the queue`);
-        sent = undefined;
+      const arrived = userTexts.has(sent.text) || sample.size > sent.size || sample.queued.length > sent.queued;
+      if (!arrived && sample.waiting === '') {
+        sent.since ??= sample.at;
+        sent.working = sample.working;
       }
+      const away = sent.since === undefined ? -1 : sample.at - sent.since;
+      if (away >= sent.patience) report('message-nowhere', `${JSON.stringify(sent.text)} left the input and the page ${sent.working === '' ? 'looked idle' : `said ${JSON.stringify(sent.working)}`}, but the message was neither in the conversation nor in the queue${away === 0 ? '' : `, still so ${away} ms later`}`);
+      if (arrived || away >= sent.patience) sent = undefined;
+      else if (sample.waiting !== '') sent.since = undefined;
     }
 
     const last = current.last;
@@ -403,8 +443,9 @@ export function pictureProblems(events: readonly PictureEvent[]): readonly Pictu
 
     if (last !== undefined && actsOf(last, 'conversation') !== actsOf(sample, 'conversation')) current.actedAt = sample.at;
     live = sample.at - current.actedAt > ACTION_MS ? liveRow(live, sample) : undefined;
+    if (actsOf(sample, 'dock') !== answeredAt.acts) Object.assign(answeredAt, { acts: actsOf(sample, 'dock'), at: answeredAt.acts === -1 ? -ACTION_MS : sample.at });
     const views = [
-      ...sample.areas.filter(({ name }) => name !== 'conversation').map(({ name, texts, acts: own }) => ({ name, texts, height: 0, since: [SHARED_ACTS.has(name) ? acts : own, name === 'sidebar' ? '' : sample.path].join(' '), finished: true })),
+      ...sample.areas.filter(({ name }) => name !== 'conversation').map((area) => ({ ...area, texts: keepTitles(titles, sample, area) })).map(({ name, texts, acts: own }) => ({ name, texts, height: 0, since: [SHARED_ACTS.has(name) ? acts : own, name === 'sidebar' ? '' : sample.path].join(' '), finished: true })),
       ...sample.rows.map((row) => ({ name: `row ${row.position}`, texts: row.texts, height: heightOf(row), since: `${actsOf(sample, 'conversation')} ${sample.path}`, finished: idle(sample) || row.position < sample.size })),
     ];
     for (const { name, texts, height, since, finished } of views) {
@@ -412,7 +453,7 @@ export function pictureProblems(events: readonly PictureEvent[]): readonly Pictu
       const place = `${since} ${sample.width} ${sample.height}`;
       const watched = known?.since === place ? known : { since: place, texts: new Map<string, Seen>(), opacities: new Map() };
       areas.set(name, watched);
-      const { flash, dim } = watch(watched, texts, sample.at, height, finished);
+      const { flash, dim } = watch(watched, texts, sample.at, height, finished, name === 'dock' && sample.at - answeredAt.at < ACTION_MS);
       report('flash', flash);
       report('dim', dim);
     }

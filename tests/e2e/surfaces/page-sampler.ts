@@ -80,8 +80,9 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
   const COLUMNS = [0.5, 0.2, 0.8, 0.95, 0.05];
   const LINE = 10;
   const RESTLESS_FRAMES = 60;
+  const HEARTBEAT_MS = 1000;
   const HIDDEN = 0.05;
-  const PASSING = '.composer-placeholder-overlay, .sending-placeholder, .se .act, .msg-time, .a-time, svg';
+  const PASSING = '[data-worktree-create-block], .composer-placeholder-overlay, .sending-placeholder, .se .act, .msg-time, .a-time, svg';
   const NO_TEXTS: readonly SampledText[] = [];
   const AREAS: readonly (readonly [name: string, selector: string])[] = [
     ['popup', '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], .ui-menu-floating'],
@@ -102,6 +103,7 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
   let shape = '';
   let paintedTop = 0;
   let last = '';
+  let beat = 0;
   let inputs = 0;
   let wheeled = 0;
   let sends = 0;
@@ -281,7 +283,7 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
       scrollRange: area === null ? 0 : area.scrollHeight - area.clientHeight,
       size,
       working: squash(document.querySelector('.sending-placeholder .wi-label')?.textContent),
-      waiting: squash([...document.querySelectorAll('.empty-hint-title, .chat-loading, .compact-divider--live')].filter((element) => visible(element)).map((element) => element.textContent).join(' | ')),
+      waiting: squash([...document.querySelectorAll('.empty-hint-title, .chat-loading, .compact-divider--live, .transcript-list > [role="listitem"]:last-child .wcb-title')].filter((element) => visible(element)).map((element) => element.textContent).join(' | ')),
       queued: [...document.querySelectorAll('.q-stack .q-text')].map((element) => squash(element.textContent)),
       wheeled: Math.round(wheeled),
       sends,
@@ -323,7 +325,9 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
     const settled = !touched && late.length === 0 && (scroller()?.scrollTop ?? 0) === paintedTop;
     unsettledFrames = settled ? 0 : unsettledFrames + 1;
     const measured = measure();
-    if (settled && !stale && measured === shape) return;
+    const now = Math.floor(performance.now() / HEARTBEAT_MS);
+    if (settled && !stale && measured === shape && now === beat) return;
+    beat = now;
     stale = !settled;
     shape = measured;
     const sample = describe(settled);
@@ -333,7 +337,7 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
       areas: sample.areas.map(({ texts, ...area }) => ({ ...area, ...unsent(area.name, texts) })),
     };
     for (const root of readings.keys()) if (!root.isConnected) readings.delete(root);
-    const text = JSON.stringify({ ...report, at: 0 });
+    const text = JSON.stringify({ ...report, at: beat });
     if (text === last) return;
     last = text;
     void deliver(report).catch(() => undefined);
