@@ -5,8 +5,10 @@ import {
   TuiDomScreen,
   TuiMainScreen,
   type Component,
+  type OverlayAnchor,
   type OverlayBounds,
   type OverlayHandle,
+  type OverlayMargin,
   type OverlayOptions,
   type OverlayUnfocusOptions,
   type Terminal,
@@ -154,7 +156,10 @@ export class TuiRendererSession {
       () => this.activeRenderer,
       this.createInterceptedMethods(),
     );
-    registryManagedUis.add(this.ui);
+    persistentOverlayTargets.set(this.ui, {
+      registry: this.persistentOverlays,
+      getRenderer: () => this.activeRenderer,
+    });
     this.activeRenderer = this.createBoundRenderer({
       mode: options.initialMode,
       terminal: options.terminal,
@@ -495,6 +500,8 @@ interface TrackedOverlayEntry {
 interface PersistentOverlayRecord {
   readonly component: Component;
   readonly options: OverlayOptions;
+  readonly domOverlay?: DomPersistentOverlayComponent;
+  readonly domOptions?: DomPersistentOverlayOptions;
   liveHandle: OverlayHandle;
   stackEntry?: TrackedOverlayEntry;
   attachedRenderer?: ActiveTuiRenderer;
@@ -506,51 +513,84 @@ export interface DomPersistentOverlayComponent extends Component, DomComponent {
   syncDomOverlay?(): boolean;
 }
 
-function isDomPersistentOverlay(
-  component: Component,
-): component is DomPersistentOverlayComponent {
-  return DOM_ELEMENT in component;
+export interface DomPersistentOverlayOptions {
+  readonly anchor?: OverlayAnchor;
+  readonly margin?: OverlayMargin | number;
+  readonly visible?: (termWidth: number, termHeight: number) => boolean;
 }
 
-const registryManagedUis = new WeakSet<TUI>();
+const persistentOverlayTargets = new WeakMap<
+  TUI,
+  {
+    readonly registry: PersistentOverlayRegistry;
+    readonly getRenderer: () => ActiveTuiRenderer;
+  }
+>();
 
 export function showPersistentOverlay(
   tui: TUI,
   component: DomPersistentOverlayComponent,
-  options?: OverlayOptions,
+  options?: DomPersistentOverlayOptions,
 ): OverlayHandle {
-  if (
-    !registryManagedUis.has(tui) &&
-    tui instanceof TuiDomScreen &&
-    options?.nonCapturing === true
-  ) {
+  const managed = persistentOverlayTargets.get(tui);
+  if (managed !== undefined) {
+    return managed.registry.showDomOverlay(managed.getRenderer(), component, options);
+  }
+  if (tui instanceof TuiDomScreen) {
     return mountDomPersistentOverlay(tui, component, options);
   }
-  return tui.showOverlay(component, options);
+  return tui.showOverlay(component, { nonCapturing: true, ...options });
 }
 
 export function mountDomPersistentOverlay(
   renderer: TuiDomScreen,
   component: DomPersistentOverlayComponent,
-  options?: OverlayOptions,
+  options?: DomPersistentOverlayOptions,
 ): OverlayHandle {
   const popover = new Popover();
   popover.closeOnEscape = false;
   popover.closeOnOutsideClick = false;
-  const margin = typeof options?.margin === 'number' ? Math.max(0, options.margin) : 0;
+  const rawMargin = options?.margin;
+  const marginTop = Math.max(
+    0,
+    typeof rawMargin === 'number' ? rawMargin : (rawMargin?.top ?? 0),
+  );
+  const marginRight = Math.max(
+    0,
+    typeof rawMargin === 'number' ? rawMargin : (rawMargin?.right ?? 0),
+  );
+  const marginBottom = Math.max(
+    0,
+    typeof rawMargin === 'number' ? rawMargin : (rawMargin?.bottom ?? 0),
+  );
+  const marginLeft = Math.max(
+    0,
+    typeof rawMargin === 'number' ? rawMargin : (rawMargin?.left ?? 0),
+  );
   const anchor = options?.anchor ?? 'center';
   const style: Partial<PopoverStyle> = { userSelect: 'none' };
-  if (anchor.startsWith('top')) style.top = margin;
-  else if (anchor.startsWith('bottom')) style.bottom = margin;
-  if (anchor.endsWith('left')) style.left = margin;
-  else if (anchor.endsWith('right')) style.right = margin;
+  if (anchor.startsWith('top')) style.top = marginTop;
+  else if (anchor.startsWith('bottom')) style.bottom = marginBottom;
+  if (anchor.startsWith('left') || anchor.endsWith('left')) style.left = marginLeft;
+  else if (anchor.startsWith('right') || anchor.endsWith('right')) style.right = marginRight;
   Object.assign(popover.style, style);
+  let userHidden = false;
+  const computeHidden = (): boolean =>
+    userHidden ||
+    (options?.visible !== undefined &&
+      !options.visible(renderer.terminal.columns, renderer.terminal.rows));
+  popover.hidden = computeHidden();
   popover.append(component[DOM_ELEMENT]());
   renderer.document.root.append(popover);
-  component.syncDomOverlay?.();
+  if (!popover.hidden) component.syncDomOverlay?.();
   popover.show();
   const disposeEffect = renderer.addLayoutEffect(() => {
-    if (popover.open && !popover.hidden && component.syncDomOverlay?.() === true) {
+    if (!popover.open) return;
+    const nextHidden = computeHidden();
+    const hiddenChanged = popover.hidden !== nextHidden;
+    if (hiddenChanged) popover.hidden = nextHidden;
+    const textChanged = !popover.hidden && component.syncDomOverlay?.() === true;
+    if (hiddenChanged || textChanged) {
       renderer.requestRender();
     }
   });
@@ -564,12 +604,13 @@ export function mountDomPersistentOverlay(
       popover.remove();
     },
     setHidden: (hidden: boolean) => {
-      if (disposed || popover.hidden === hidden) return;
-      popover.hidden = hidden;
-      if (!hidden) component.syncDomOverlay?.();
+      if (disposed || userHidden === hidden) return;
+      userHidden = hidden;
+      popover.hidden = computeHidden();
+      if (!popover.hidden) component.syncDomOverlay?.();
       renderer.requestRender();
     },
-    isHidden: () => disposed || popover.hidden || !popover.open,
+    isHidden: () => disposed || userHidden || popover.hidden || !popover.open,
     focus: () => {},
     unfocus: () => {},
     isFocused: () => false,
@@ -598,6 +639,28 @@ class PersistentOverlayRegistry {
     options?: OverlayOptions,
   ): OverlayHandle {
     return this.showOverlayOn(renderer, component, options);
+  }
+
+  showDomOverlay(
+    renderer: ActiveTuiRenderer,
+    component: DomPersistentOverlayComponent,
+    domOptions?: DomPersistentOverlayOptions,
+  ): OverlayHandle {
+    const ops = this.ensureBoundOps(renderer);
+    const fallbackOptions: OverlayOptions = { nonCapturing: true, ...domOptions };
+    const liveHandle =
+      renderer instanceof TuiDomScreen
+        ? mountDomPersistentOverlay(renderer, component, domOptions)
+        : ops.rawShowOverlay(component, fallbackOptions);
+    return this.registerPersistentRecord(renderer, {
+      component,
+      options: fallbackOptions,
+      domOverlay: component,
+      domOptions,
+      liveHandle,
+      hidden: false,
+      disposed: false,
+    });
   }
 
   hideOverlay(renderer: ActiveTuiRenderer): void {
@@ -635,8 +698,8 @@ class PersistentOverlayRegistry {
     for (const record of this.entries) {
       if (record.disposed) continue;
       record.liveHandle =
-        next instanceof TuiDomScreen && isDomPersistentOverlay(record.component)
-          ? mountDomPersistentOverlay(next, record.component, record.options)
+        next instanceof TuiDomScreen && record.domOverlay !== undefined
+          ? mountDomPersistentOverlay(next, record.domOverlay, record.domOptions)
           : ops.rawShowOverlay(record.component, record.options);
       const entry: TrackedOverlayEntry = { persistent: true, record };
       stack.push(entry);
@@ -657,13 +720,7 @@ class PersistentOverlayRegistry {
   ): OverlayHandle {
     const ops = this.ensureBoundOps(renderer);
     const stack = this.getStack(renderer);
-    const useNativeDomPopover =
-      options?.nonCapturing === true &&
-      renderer instanceof TuiDomScreen &&
-      isDomPersistentOverlay(component);
-    const liveHandle = useNativeDomPopover
-      ? mountDomPersistentOverlay(renderer, component, options)
-      : ops.rawShowOverlay(component, options);
+    const liveHandle = ops.rawShowOverlay(component, options);
     if (options?.nonCapturing !== true) {
       const entry: TrackedOverlayEntry = { persistent: false };
       stack.push(entry);
@@ -686,13 +743,20 @@ class PersistentOverlayRegistry {
         getBounds: () => liveHandle.getBounds(),
       };
     }
-    const record: PersistentOverlayRecord = {
+    return this.registerPersistentRecord(renderer, {
       component,
       options,
       liveHandle,
       hidden: false,
       disposed: false,
-    };
+    });
+  }
+
+  private registerPersistentRecord(
+    renderer: ActiveTuiRenderer,
+    record: PersistentOverlayRecord,
+  ): OverlayHandle {
+    const stack = this.getStack(renderer);
     const entry: TrackedOverlayEntry = { persistent: true, record };
     record.stackEntry = entry;
     record.attachedRenderer = renderer;
@@ -738,7 +802,7 @@ class PersistentOverlayRegistry {
       top.record.attachedRenderer = undefined;
       top.record.stackEntry = undefined;
       this.entries.delete(top.record);
-      if (renderer instanceof TuiDomScreen && isDomPersistentOverlay(top.record.component)) {
+      if (renderer instanceof TuiDomScreen && top.record.domOverlay !== undefined) {
         top.record.liveHandle.hide();
         return;
       }
@@ -755,7 +819,10 @@ class PersistentOverlayRegistry {
     };
     this.boundOps.set(renderer, ops);
     this.stacks.set(renderer, []);
-    registryManagedUis.add(renderer);
+    persistentOverlayTargets.set(renderer, {
+      registry: this,
+      getRenderer: () => renderer,
+    });
     renderer.showOverlay = (component: Component, options?: OverlayOptions) =>
       this.showOverlayOn(renderer, component, options);
     renderer.hideOverlay = () => {

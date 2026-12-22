@@ -16,8 +16,10 @@ import { GoalStartPermissionPromptComponent } from '#/tui/components/dialogs/goa
 import { WorktreePanelComponent } from '#/tui/components/dialogs/worktree-panel';
 import {
   createInteractiveTui,
+  showPersistentOverlay,
   TuiRendererSession,
   type ActiveTuiRenderer,
+  type DomPersistentOverlayComponent,
 } from '#/tui/tui-renderer';
 import { installInputLatencyProbe, LatencyStats } from '#/tui/utils/input-latency';
 
@@ -207,6 +209,65 @@ describe('LatencyStats (input→render probe)', () => {
     ).toEqual({ status: 'switched', from: 'fullscreen', to: 'regular' });
     await vt.waitForRender();
     expect(vt.getViewport().join('\n')).toContain('input→render: (type something)');
+  });
+
+  test('preserves full OverlayOptions on session.ui.showOverlay for arbitrary DomComponents and supports object margins and visible predicate on showPersistentOverlay', async () => {
+    const vt = new VirtualTerminal(60, 10);
+    const session = new TuiRendererSession({
+      terminal: vt,
+      initialMode: 'fullscreen',
+      copyOnSelect: false,
+      tuiDom: true,
+    });
+    onTestFinished(() => {
+      session.ui.stop();
+    });
+
+    session.ui.addChild(new Text('main content', 0, 0));
+    const hiddenBox = new Box();
+    hiddenBox.append(new TextBlock('HIDDEN_LEGACY_DOM_OVERLAY'));
+    const hiddenLegacyDomComp: DomComponent = {
+      invalidate: () => {},
+      render: () => ['HIDDEN_LEGACY_DOM_OVERLAY'],
+      [DOM_ELEMENT]: () => hiddenBox,
+    };
+    const legacyHandle = session.ui.showOverlay(hiddenLegacyDomComp, {
+      nonCapturing: true,
+      row: 3,
+      col: 4,
+      width: 25,
+      visible: () => false,
+    });
+
+    let allowDomHud = false;
+    const domHudBox = new Box();
+    domHudBox.append(new TextBlock('DOM_OPT_IN_HUD'));
+    const domHud: DomPersistentOverlayComponent = {
+      invalidate: () => {},
+      render: () => ['DOM_OPT_IN_HUD'],
+      [DOM_ELEMENT]: () => domHudBox,
+    };
+    const domHandle = showPersistentOverlay(session.ui, domHud, {
+      anchor: 'top-right',
+      margin: { top: 1, right: 2 },
+      visible: () => allowDomHud,
+    });
+
+    session.ui.start();
+    await vt.waitForRender();
+
+    expect(vt.getViewport().join('\n')).not.toContain('HIDDEN_LEGACY_DOM_OVERLAY');
+    expect(vt.getViewport().join('\n')).not.toContain('DOM_OPT_IN_HUD');
+
+    allowDomHud = true;
+    session.ui.requestRender();
+    await vt.waitForRender();
+
+    expect(vt.getViewport()[1]).toContain('DOM_OPT_IN_HUD');
+    expect(domHandle.getBounds()).toEqual({ row: 1, col: 44, width: 14, height: 1 });
+
+    domHandle.hide();
+    legacyHandle.hide();
   });
 
   test('mounts WorktreePanelComponent and GoalStartPermissionPromptComponent with zero AnsiComponentElement leaves', () => {
