@@ -11,18 +11,18 @@ import { noopProductTracker, setProductTracker } from '@moonshot-ai/app-client/c
 import type { SessionContextInfoState, SessionFolderInfoRow } from '@moonshot-ai/app-client/stores';
 import { appSession, sessionWorktree } from '@moonshot-ai/app-client/testing';
 import type { AppSession, AppSessionWorktree, AppWorktreeSetup, GitStatusEntry } from '@moonshot-ai/app-core/api';
-import type { SessionWorktreeDisplay } from '@moonshot-ai/app-components/support';
+import type { SessionWorktreeDisplay } from '../../src/renderer/features/support';
 
 import SessionInfoContext from '../../src/renderer/components/chat/SessionInfoContext.vue';
 import SessionInfoFolder from '../../src/renderer/components/chat/SessionInfoFolder.vue';
 import SessionInfoPanel from '../../src/renderer/components/chat/SessionInfoPanel.vue';
-import { ActivityNotice } from '@moonshot-ai/app-components';
+import { ActivityNotice } from '../../src/renderer/features';
 import {
   ContextComposition,
   resolveCompactPhase,
   resolveContextUsageParts,
   resolveContextWindowCapacity,
-} from '@moonshot-ai/app-components/support';
+} from '../../src/renderer/features/support';
 import sessionInfoFolderSource from '../../src/renderer/components/chat/SessionInfoFolder.vue?raw';
 import sessionInfoPanelSource from '../../src/renderer/components/chat/SessionInfoPanel.vue?raw';
 import sessionInfoTabsSource from '../../src/renderer/components/chat/SessionInfoTabs.vue?raw';
@@ -30,16 +30,16 @@ import conversationPaneSource from '../../src/renderer/components/chat/Conversat
 import appSource from '../../src/renderer/App.vue?raw';
 import chatHeaderSource from '../../src/renderer/components/chat/ChatHeader.vue?raw';
 import chatDockSource from '../../src/renderer/components/chat/ChatDock.vue?raw';
-import chatPaneSource from '../../packages/app-components/src/chat/ChatPane.vue?raw';
-import turnFoldSource from '../../packages/app-components/src/chat/TurnFold.vue?raw';
-import pullRequestStateSource from '../../packages/app-components/src/worktree/SessionPullRequestState.vue?raw';
+import chatPaneSource from '../../src/renderer/features/chat/ChatPane.vue?raw';
+import turnFoldSource from '../../src/renderer/features/chat/TurnFold.vue?raw';
+import pullRequestStateSource from '../../src/renderer/features/worktree/SessionPullRequestState.vue?raw';
 
 const sessionInfoHeadingSource = readFileSync(
   resolve(__dirname, '../../src/renderer/components/chat/session-info-heading.css'),
   'utf8',
 );
 const markdownWideTableStyle = readFileSync(
-  resolve(__dirname, '../../packages/app-components/src/chat/markdown-wide-table.css'),
+  resolve(__dirname, '../../src/renderer/features/chat/markdown-wide-table.css'),
   'utf8',
 );
 

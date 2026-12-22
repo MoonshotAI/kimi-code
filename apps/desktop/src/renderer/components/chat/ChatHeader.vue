@@ -7,7 +7,7 @@ import { useI18n } from 'vue-i18n';
 import { copyTextToClipboard, sessionLink } from '@moonshot-ai/app-core/lib';
 import { useSidebarTabs } from '@moonshot-ai/app-core/composables';
 import { isMacosDesktop, sessionLinksSupported } from '@moonshot-ai/app-core/lib';
-import { OpenInMenu } from '@moonshot-ai/app-components';
+import { OpenInMenu } from '../../features';
 import { track } from '@moonshot-ai/app-client/contracts';
 import { useKimiWebClient } from '@moonshot-ai/app-client/client';
 import { useSessionViews, useWorkspaceViews } from '@moonshot-ai/app-client/composables';

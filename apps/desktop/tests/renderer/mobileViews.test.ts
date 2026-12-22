@@ -7,7 +7,7 @@ import type { ConversationStatus, PinnedEntry, Session, WorkspaceGroup } from '.
 import type { MainView, RcDevice } from '@moonshot-ai/app-core/lib';
 import { parseMobileLocation } from '../../src/renderer/components/mobile/mobileRoute';
 
-vi.mock('@moonshot-ai/app-components', () => ({
+vi.mock('../../src/renderer/features', () => ({
   BottomSheet: defineComponent({
     props: { modelValue: Boolean },
     setup(props, { slots }) {

@@ -3,7 +3,7 @@ import { useBrowserPermissionDialog } from '../../lib/browserPermissions';
 import { browserPageDialogPreemptsPermission, browserPageDialogs, useBrowserPageDialog } from '../../lib/browserPageDialogs';
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { useComposerBrowserReferenceHost } from '@moonshot-ai/app-components';
+import { useComposerBrowserReferenceHost } from '../../features';
 import { Banner, Button, EmptyState, Icon, IconButton, Input, ProgressBar } from '@moonshot-ai/app-ui';
 import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
 import { asBrowserBounds, EMPTY_BROWSER_STATE, type BrowserBounds, type BrowserState } from '../../../shared/browser';

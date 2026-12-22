@@ -10,7 +10,7 @@ import { buildEditDiffLines, buildWriteContent, toolFilePath } from '@moonshot-a
 import { parseReadOutput } from '@moonshot-ai/app-core/lib';
 import { codeLanguageFromPath } from '@moonshot-ai/app-core/lib';
 import { createCoalescedAsyncRunner } from '@moonshot-ai/app-core/lib';
-import { normalizeToolName, toolSummary } from '@moonshot-ai/app-components';
+import { normalizeToolName, toolSummary } from '../../src/renderer/features';
 import { collapsePrompt } from '@moonshot-ai/app-core/lib';
 import {
   currentValidatedWorkspacePath,
@@ -30,14 +30,14 @@ import {
   thinkingLevelToConfig,
 } from '@moonshot-ai/app-core/lib';
 import type { AppModel } from '../../src/renderer/api/types';
-import { resolveToolRenderer } from '@moonshot-ai/app-components';
-import { AgentTool } from '@moonshot-ai/app-components';
-import { BashTool } from '@moonshot-ai/app-components';
-import { CronTool } from '@moonshot-ai/app-components';
-import { EditTool } from '@moonshot-ai/app-components';
-import { GenericTool } from '@moonshot-ai/app-components';
-import { ReadTool } from '@moonshot-ai/app-components';
-import { SelectToolsTool } from '@moonshot-ai/app-components';
+import { resolveToolRenderer } from '../../src/renderer/features';
+import { AgentTool } from '../../src/renderer/features';
+import { BashTool } from '../../src/renderer/features';
+import { CronTool } from '../../src/renderer/features';
+import { EditTool } from '../../src/renderer/features';
+import { GenericTool } from '../../src/renderer/features';
+import { ReadTool } from '../../src/renderer/features';
+import { SelectToolsTool } from '../../src/renderer/features';
 import type { ToolCall } from '../../src/renderer/types';
 import {
   clearTrace,

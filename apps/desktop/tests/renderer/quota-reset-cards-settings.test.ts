@@ -9,7 +9,7 @@ import {
   setKimiClientDeps,
   startKimiClient,
 } from '@moonshot-ai/app-client/client';
-import { AppToasts } from '@moonshot-ai/app-components';
+import { AppToasts } from '../../src/renderer/features';
 import { authStore, clientPinia } from '@moonshot-ai/app-client/stores';
 import { createFakeKimiWebApi } from '@moonshot-ai/app-client/testing';
 import type {

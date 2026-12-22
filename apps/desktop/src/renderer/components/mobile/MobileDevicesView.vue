@@ -3,7 +3,7 @@ import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { RcDevice } from '@moonshot-ai/app-core/lib';
 import { deviceUrl, readDeviceIdFromLocation, withRcQuery } from '@moonshot-ai/app-core/lib';
-import { BottomSheet } from '@moonshot-ai/app-components';
+import { BottomSheet } from '../../features';
 import { Button, Icon, Spinner } from '@moonshot-ai/app-ui';
 import type { RemoteControlController } from '../../composables/useRemoteControl';
 import { formatDevicePlatform } from './devicePlatform';

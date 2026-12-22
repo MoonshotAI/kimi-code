@@ -12,8 +12,8 @@ import {
   stripComments,
 } from './ui-colors.mjs';
 
-const VUE_FILE = 'apps/desktop/packages/app-components/src/chat/Example.vue';
-const CSS_FILE = 'apps/desktop/packages/app-components/src/chat/example.css';
+const VUE_FILE = 'apps/desktop/src/renderer/features/chat/Example.vue';
+const CSS_FILE = 'apps/desktop/src/renderer/features/chat/example.css';
 
 await test('isCheckedFile covers renderer, shared UI packages and tests, skipping unrelated packages', () => {
   assert.equal(isCheckedFile(VUE_FILE), true);
@@ -21,6 +21,7 @@ await test('isCheckedFile covers renderer, shared UI packages and tests, skippin
   assert.equal(isCheckedFile('apps/desktop/packages/app-ui/src/style.css'), true);
   assert.equal(isCheckedFile('apps/desktop/src/renderer/screenshot/editor.ts'), true);
   assert.equal(isCheckedFile('apps/desktop/tests/renderer/screenshot-editor.browser.ts'), true);
+  assert.equal(isCheckedFile('apps/desktop/tests/renderer/features/linkCard.test.ts'), false);
   assert.equal(isCheckedFile('apps/desktop/packages/app-ui/src/icons/logo.svg'), true);
   assert.equal(isCheckedFile('packages/agent-core-v2/src/loop.ts'), false);
   assert.equal(isCheckedFile('scripts/checks/ui-colors.test.mjs'), false);

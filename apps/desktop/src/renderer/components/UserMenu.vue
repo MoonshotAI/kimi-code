@@ -919,4 +919,4 @@ html.macos-desktop.vibrancy .user-menu-trigger :deep(.ui-avatar) {
 }
 </style>
 
-<style scoped src="@moonshot-ai/app-components/sidebar-row-button.css"></style>
+<style scoped src="../features/sidebar/sidebar-row-button.css"></style>

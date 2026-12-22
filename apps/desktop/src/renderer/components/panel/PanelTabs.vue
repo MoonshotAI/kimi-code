@@ -7,7 +7,7 @@ import { useKimiWebClient } from '@moonshot-ai/app-client/client';
 import type { useFilePreview, usePanelTabs } from '@moonshot-ai/app-client/composables';
 import type { FilePreviewRequest } from '@moonshot-ai/app-core/client';
 import { hasDesktopBridge } from '@moonshot-ai/app-core/lib';
-import { ResizeHandle, useFileStaleness } from '@moonshot-ai/app-components';
+import { ResizeHandle, useFileStaleness } from '../../features';
 import { useTerminalArea } from '../../composables/terminalStartup';
 import { useNativeTerminal } from '../../composables/useNativeTerminal';
 import { createTerminalCloseGuard } from '../../lib/terminalCloseGuard';

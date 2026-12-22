@@ -15,7 +15,7 @@ import {
 import AnnotationDetails from './AnnotationDetails.vue';
 import AnnotationScroll from './AnnotationScroll.vue';
 import BrowserOverlayMenuEntry from './BrowserOverlayMenuEntry.vue';
-import { ModelSelectMenu } from '@moonshot-ai/app-components';
+import { ModelSelectMenu } from '../../features';
 import type { ModelSelectMenuAction } from '@moonshot-ai/app-core/model-select-menu';
 import { measureBrowserOverlayCard } from '../../lib/browserOverlaySize';
 

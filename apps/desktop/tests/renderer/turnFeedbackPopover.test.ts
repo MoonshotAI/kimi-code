@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, defineComponent, effectScope, h, nextTick, provide, ref, shallowRef, type App, type EffectScope } from 'vue';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { DaemonApiError, DaemonNetworkError } from '@moonshot-ai/app-core/api';
-import { AppToasts } from '@moonshot-ai/app-components';
+import { AppToasts } from '../../src/renderer/features';
 
 import TurnFeedbackActions from '../../src/renderer/components/feedback/TurnFeedbackActions.vue';
 import TurnFeedbackPopover from '../../src/renderer/components/feedback/TurnFeedbackPopover.vue';

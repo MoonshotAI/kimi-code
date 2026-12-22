@@ -31,8 +31,8 @@ vi.mock('../../src/renderer/lib/browserOverlayMenu', () => ({
 vi.mock('../../src/renderer/composables/useNativeTerminal', () => ({
   useNativeTerminal: () => ({ available: true, open: ref(false), toggle: mocks.terminalToggle }),
 }));
-vi.mock('@moonshot-ai/app-components', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@moonshot-ai/app-components')>()),
+vi.mock('../../src/renderer/features', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/renderer/features')>()),
   ChatPane: { render: () => null },
   Composer: { render: () => null },
   ConversationToc: { render: () => null },

@@ -10,14 +10,25 @@ import { reportChanges, runCountCheck, trackedFiles } from './ratchet.mjs';
 const ROOT = resolve(import.meta.dirname, '../..');
 const CHECK_FILE = 'scripts/checks/app-boundaries.mjs';
 const BASELINE_FILE = 'scripts/checks/baselines/app-boundaries.json';
-const APP_PACKAGES = ['app-core', 'app-client', 'app-components', 'app-composer', 'app-markdown', 'app-ui', 'app-i18n'];
+const LAYER_DIRS = {
+  'app-core': 'apps/desktop/packages/app-core/src/',
+  'app-client': 'apps/desktop/packages/app-client/src/',
+  'app-components': 'apps/desktop/src/renderer/features/',
+  'app-composer': 'apps/desktop/packages/app-composer/src/',
+  'app-markdown': 'apps/desktop/packages/app-markdown/src/',
+  'app-ui': 'apps/desktop/packages/app-ui/src/',
+  'app-i18n': 'apps/desktop/packages/app-i18n/src/',
+};
 const APP_PACKAGES_DIR = 'apps/desktop/packages';
-const SCAN_PREFIXES = ['apps/desktop/src/', ...APP_PACKAGES.map((pkg) => `${APP_PACKAGES_DIR}/${pkg}/src/`)];
+const APP_PACKAGES = Object.entries(LAYER_DIRS)
+  .filter(([layer, dir]) => dir === `${APP_PACKAGES_DIR}/${layer}/src/`)
+  .map(([layer]) => layer);
+const SCAN_PREFIXES = ['apps/desktop/src/', ...Object.values(LAYER_DIRS)];
 const SOURCE_FILE = /\.(?:ts|tsx|vue)$/;
 const TEST_FILE = /(?:^|\/)(?:test|tests|e2e|__tests__|testing)\/|\.(?:test|spec)\.[cm]?[jt]sx?$/;
-const STORES_PREFIX = 'apps/desktop/packages/app-client/src/stores/';
-const STORES_INFRA = new Set(['apps/desktop/packages/app-client/src/stores/index.ts', 'apps/desktop/packages/app-client/src/stores/pinia.ts']);
-const CLIENT_FACADE = 'apps/desktop/packages/app-client/src/client/useKimiWebClient.ts';
+const STORES_PREFIX = `${LAYER_DIRS['app-client']}stores/`;
+const STORES_INFRA = new Set([`${STORES_PREFIX}index.ts`, `${STORES_PREFIX}pinia.ts`]);
+const CLIENT_FACADE = `${LAYER_DIRS['app-client']}client/useKimiWebClient.ts`;
 const CLIENT_FACADE_FUNCTION = 'useKimiWebClient';
 const BROWSER_VIEW_PREFIXES = ['/components/browser/', '/components/browser-overlay/'];
 const SCRIPT_BLOCK = /<script\b((?:[^>"']|"[^"]*"|'[^']*')*)>([\s\S]*?)<\/script>/g;
@@ -47,7 +58,7 @@ export const BOUNDARY_RULES = {
   },
   'facade-lines': {
     what: `lines in the legacy client facade ${CLIENT_FACADE}, which is being taken apart`,
-    instead: 'put new client logic in a business hook under apps/desktop/packages/app-client/src/composables and let components compose it',
+    instead: `put new client logic in a business hook under ${LAYER_DIRS['app-client']}composables and let components compose it`,
   },
   'facade-fields': {
     what: `fields returned by ${CLIENT_FACADE_FUNCTION}()`,
@@ -75,10 +86,12 @@ export function isCheckedFile(file) {
 }
 
 export function packageOfFile(file) {
+  const layer = Object.keys(LAYER_DIRS).find((key) => file.startsWith(LAYER_DIRS[key]));
+  if (layer !== undefined) return layer;
   if (file.startsWith('apps/desktop/src/main/')) return 'desktop:main';
   if (file.startsWith('apps/desktop/src/renderer/')) return 'desktop:renderer';
   if (file.startsWith('apps/desktop/src/shared/')) return 'desktop:shared';
-  return /^apps\/desktop\/packages\/(app-[a-z0-9]+)\//.exec(file)?.[1];
+  return undefined;
 }
 
 export function scriptBlocks(file, text) {

@@ -8,7 +8,7 @@ import { browserTargetName } from '@moonshot-ai/app-composer/features/browser-re
 import { browserCaptureBindingId, removedBrowserCaptureBindings, parseBrowserCapture, type BrowserCapture, type BrowserReference } from '@moonshot-ai/app-core/browser-reference';
 import { formatShortcutText, isMacosDesktop } from '@moonshot-ai/app-core/lib';
 import type { ComposerEditorApi } from '@moonshot-ai/app-composer/runtime';
-import type { BrowserReferenceComposerTarget, BrowserReferenceEditResult, BrowserReferenceScreenshotState, ComposerBrowserReferenceHost } from '@moonshot-ai/app-components';
+import type { BrowserReferenceComposerTarget, BrowserReferenceEditResult, BrowserReferenceScreenshotState, ComposerBrowserReferenceHost } from '../features';
 import type { BrowserAnnotationAsset, BrowserAnnotationLocation, BrowserAnnotationPickOptions, BrowserAnnotationPickResult } from '../../shared/browser-annotation';
 import { registerBrowserOverlayDialog } from './browserOverlayDialog';
 import type { BrowserOverlayAnchor } from '../../shared/browser-overlay';

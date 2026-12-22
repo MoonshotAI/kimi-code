@@ -8,7 +8,7 @@ import {
   type SidebarViewMode,
 } from '@moonshot-ai/app-core/lib';
 import { SESSIONS_EXPAND_BATCH } from '@moonshot-ai/app-client/client';
-import { BottomSheet } from '@moonshot-ai/app-components';
+import { BottomSheet } from '../../features';
 import { Button, Icon, Input, SegmentedControl } from '@moonshot-ai/app-ui';
 import MobileSessionRow from './MobileSessionRow.vue';
 import MobileSessionGroup from './MobileSessionGroup.vue';

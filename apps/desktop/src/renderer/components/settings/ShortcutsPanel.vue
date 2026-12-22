@@ -322,7 +322,7 @@ onUnmounted(() => {
   </div>
 </template>
 
-<style scoped src="@moonshot-ai/app-components/settings-common.css"></style>
+<style scoped src="../../features/settings/settings-common.css"></style>
 
 <style scoped>
 .sc-panel {

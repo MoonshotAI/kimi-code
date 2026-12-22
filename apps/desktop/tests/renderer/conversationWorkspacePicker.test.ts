@@ -75,8 +75,8 @@ vi.mock('@moonshot-ai/app-markdown', () => ({
   Markdown: { render: () => null },
 }));
 
-vi.mock('@moonshot-ai/app-components', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@moonshot-ai/app-components')>();
+vi.mock('../../src/renderer/features', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/renderer/features')>();
   const stub = { render: () => null };
   return {
     ...actual,

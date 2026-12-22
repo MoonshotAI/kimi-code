@@ -4,7 +4,7 @@ import { createFakeKimiWebApi } from '@moonshot-ai/app-client/testing';
 import { createApp, defineComponent, h, nextTick, ref, type App } from 'vue';
 import { STORAGE_KEYS } from '@moonshot-ai/app-core/lib';
 import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
-import { ConfirmDialogHost } from '@moonshot-ai/app-components';
+import { ConfirmDialogHost } from '../../src/renderer/features';
 
 vi.mock('@moonshot-ai/app-markdown', () => ({
   Markdown: defineComponent({ render: () => h('div') }),

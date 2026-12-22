@@ -7,7 +7,7 @@ import { computed, nextTick, onDeactivated, onMounted, onUnmounted, ref, toRef, 
 import { useI18n } from 'vue-i18n';
 import { useIsDark } from '@moonshot-ai/app-core/composables';
 import { copyTextToClipboard } from '@moonshot-ai/app-core/lib';
-import { SelectionActionBubble } from '@moonshot-ai/app-components';
+import { SelectionActionBubble } from '../../features';
 import { readTerminalTheme } from '@moonshot-ai/app-ui';
 import type { SelectionActionPayload } from '@moonshot-ai/app-client/lib';
 import { loadTerminal, terminalFonts } from '../../composables/terminalStartup';

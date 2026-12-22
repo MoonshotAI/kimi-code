@@ -9,7 +9,7 @@ import {
   InspectorPane,
   SideChatPanel,
   TurnDiffPanel,
-} from '@moonshot-ai/app-components';
+} from '../../features';
 
 export const panelComponents: Partial<Record<PanelTabType, Component>> = {
   file: FilePreviewPanel,

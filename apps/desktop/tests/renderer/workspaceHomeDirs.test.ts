@@ -8,7 +8,7 @@ import desktopWorkspaceHome from '../../src/renderer/components/chat/WorkspaceHo
 vi.mock('../../src/renderer/composables/useNativeTerminal', () => ({
   useNativeTerminal: () => ({ available: false, open: { value: false }, toggle: vi.fn() }),
 }));
-vi.mock('@moonshot-ai/app-components', () => ({
+vi.mock('../../src/renderer/features', () => ({
   OpenInMenu: { render: () => null },
 }));
 

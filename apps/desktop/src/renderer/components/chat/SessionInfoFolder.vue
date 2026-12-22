@@ -11,7 +11,7 @@ import {
   SessionWorktreeIcon,
   pullRequestIcon,
   type SessionWorktreeDisplay,
-} from '@moonshot-ai/app-components/support';
+} from '../../features/support';
 
 const props = withDefaults(defineProps<{
   row: SessionFolderInfoRow;

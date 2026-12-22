@@ -6,7 +6,7 @@ import {
   ContextSummaryBody,
   resolveContextUsageParts,
   type CompactPhase,
-} from '@moonshot-ai/app-components/support';
+} from '../../features/support';
 import type { SessionContextInfoState } from '@moonshot-ai/app-client/stores';
 
 const props = withDefaults(defineProps<{

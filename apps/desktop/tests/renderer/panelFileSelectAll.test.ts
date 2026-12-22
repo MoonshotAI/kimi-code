@@ -5,20 +5,20 @@ import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { useSidebarTabs } from '@moonshot-ai/app-core/composables';
 import { ModelDisplayKey, noopProductTracker, setProductTracker, SubagentEffortKey } from '@moonshot-ai/app-client/contracts';
 import { panelApiKey } from '@moonshot-ai/app-client/panel';
-import { AgentPanel, DiffView, FilePreview } from '@moonshot-ai/app-components';
+import { AgentPanel, DiffView, FilePreview } from '../../src/renderer/features';
 import { saveDiffViewMode } from '@moonshot-ai/app-core/lib';
 import type { FileData } from '@moonshot-ai/app-core/client/types';
 import ConversationPane from '../../src/renderer/components/chat/ConversationPane.vue';
 import appSource from '../../src/renderer/App.vue?raw';
-import filePreviewSource from '../../packages/app-components/src/FilePreview.vue?raw';
-import sideChatPanelSource from '../../packages/app-components/src/chat/SideChatPanel.vue?raw';
-import agentDetailPanelSource from '../../packages/app-components/src/chat/AgentDetailPanel.vue?raw';
-import compactionPanelSource from '../../packages/app-components/src/chat/CompactionPanel.vue?raw';
-import turnDiffPanelSource from '../../packages/app-components/src/chat/TurnDiffPanel.vue?raw';
-import diffViewSource from '../../packages/app-components/src/chat/DiffView.vue?raw';
-import chatPaneSource from '../../packages/app-components/src/chat/ChatPane.vue?raw';
-import turnFailedCardSource from '../../packages/app-components/src/chat/TurnFailedCard.vue?raw';
-import workingIndicatorSource from '../../packages/app-components/src/chat/WorkingIndicator.vue?raw';
+import filePreviewSource from '../../src/renderer/features/FilePreview.vue?raw';
+import sideChatPanelSource from '../../src/renderer/features/chat/SideChatPanel.vue?raw';
+import agentDetailPanelSource from '../../src/renderer/features/chat/AgentDetailPanel.vue?raw';
+import compactionPanelSource from '../../src/renderer/features/chat/CompactionPanel.vue?raw';
+import turnDiffPanelSource from '../../src/renderer/features/chat/TurnDiffPanel.vue?raw';
+import diffViewSource from '../../src/renderer/features/chat/DiffView.vue?raw';
+import chatPaneSource from '../../src/renderer/features/chat/ChatPane.vue?raw';
+import turnFailedCardSource from '../../src/renderer/features/chat/TurnFailedCard.vue?raw';
+import workingIndicatorSource from '../../src/renderer/features/chat/WorkingIndicator.vue?raw';
 
 const mocks = vi.hoisted(() => ({
   client: null as unknown,
@@ -56,8 +56,8 @@ vi.mock('@moonshot-ai/app-markdown', () => ({
   Markdown: { template: '<div />' },
 }));
 
-vi.mock('@moonshot-ai/app-components', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@moonshot-ai/app-components')>()),
+vi.mock('../../src/renderer/features', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/renderer/features')>()),
   ChatPane: {
     render: () => h('div', { class: 'chat' }, [h('p', { class: 'msg' }, 'CHAT_TRANSCRIPT_SENTINEL')]),
   },

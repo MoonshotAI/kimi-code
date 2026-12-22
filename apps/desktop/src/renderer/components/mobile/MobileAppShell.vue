@@ -6,7 +6,7 @@ import type { FsBrowseResult } from '@moonshot-ai/app-core/api';
 import { copyTextToClipboard, type MainView } from '@moonshot-ai/app-core/lib';
 import { toast } from '@moonshot-ai/app-client/client';
 import { useIsWideMobile } from '@moonshot-ai/app-client/composables';
-import { AddWorkspaceDialog, BottomSheet } from '@moonshot-ai/app-components';
+import { AddWorkspaceDialog, BottomSheet } from '../../features';
 import { Avatar, Button, Icon, Input } from '@moonshot-ai/app-ui';
 import { useRemoteControl } from '../../composables/useRemoteControl';
 import MobileTabBar, { type MobileTabKey } from './MobileTabBar.vue';

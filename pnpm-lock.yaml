@@ -159,15 +159,15 @@ importers:
       '@iconify-json/tabler':
         specifier: ^1.2.35
         version: 1.2.46
+      '@lobehub/icons-static-svg':
+        specifier: ^1.95.0
+        version: 1.103.0
       '@moonshot-ai/agent-core-v2':
         specifier: workspace:^
         version: link:../../packages/agent-core-v2
       '@moonshot-ai/app-client':
         specifier: workspace:*
         version: link:packages/app-client
-      '@moonshot-ai/app-components':
-        specifier: workspace:*
-        version: link:packages/app-components
       '@moonshot-ai/app-composer':
         specifier: workspace:*
         version: link:packages/app-composer
@@ -343,70 +343,6 @@ importers:
       vitest:
         specifier: 4.1.4
         version: 4.1.4(@types/node@24.19.2)(@vitest/coverage-v8@4.1.4)(jsdom@26.1.0)(msw@2.15.0(@types/node@24.19.2)(typescript@6.0.2))(vite@8.1.7(@types/node@24.19.2)(esbuild@0.27.7)(jiti@2.6.1)(tsx@4.21.0)(yaml@2.9.1))
-      vue:
-        specifier: ^3.5.35
-        version: 3.5.35(typescript@6.0.2)
-      vue-tsc:
-        specifier: ~3.2.0
-        version: 3.2.9(typescript@6.0.2)
-
-  apps/desktop/packages/app-components:
-    dependencies:
-      '@chenglou/pretext':
-        specifier: 0.0.8
-        version: 0.0.8
-      '@lobehub/icons-static-svg':
-        specifier: ^1.95.0
-        version: 1.103.0
-      '@moonshot-ai/app-client':
-        specifier: workspace:*
-        version: link:../app-client
-      '@moonshot-ai/app-composer':
-        specifier: workspace:*
-        version: link:../app-composer
-      '@moonshot-ai/app-core':
-        specifier: workspace:*
-        version: link:../app-core
-      '@moonshot-ai/app-i18n':
-        specifier: workspace:*
-        version: link:../app-i18n
-      '@moonshot-ai/app-markdown':
-        specifier: workspace:*
-        version: link:../app-markdown
-      '@moonshot-ai/app-ui':
-        specifier: workspace:*
-        version: link:../app-ui
-      '@rive-app/canvas':
-        specifier: 2.38.5
-        version: 2.38.5
-      '@toon-format/toon':
-        specifier: 4.1.1
-        version: 4.1.1
-      '@xterm/addon-fit':
-        specifier: ^0.11.0
-        version: 0.11.0
-      '@xterm/xterm':
-        specifier: ^6.0.0
-        version: 6.0.0
-      uuid:
-        specifier: 14.0.1
-        version: 14.0.1
-      vue-i18n:
-        specifier: ^11.4.5
-        version: 11.4.22(vue@3.5.35(typescript@6.0.2))
-    devDependencies:
-      '@moonshot-ai/testkit':
-        specifier: workspace:^
-        version: link:../../../../packages/testkit
-      '@moonshot-ai/vite-preset':
-        specifier: workspace:*
-        version: link:../../../../packages/vite-preset
-      shiki:
-        specifier: 4.3.1
-        version: 4.3.1
-      typescript:
-        specifier: 6.0.2
-        version: 6.0.2
       vue:
         specifier: ^3.5.35
         version: 3.5.35(typescript@6.0.2)

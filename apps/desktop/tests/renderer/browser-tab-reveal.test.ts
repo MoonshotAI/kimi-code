@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-vi.mock('@moonshot-ai/app-components', async () => ({ PanelContextMenu: (await import('../../packages/app-components/src/panel/PanelContextMenu.vue')).default, PanelTabLabel: (await import('../../packages/app-components/src/panel/PanelTabLabel.vue')).default }));
+vi.mock('../../src/renderer/features', async () => ({ PanelContextMenu: (await import('../../src/renderer/features/panel/PanelContextMenu.vue')).default, PanelTabLabel: (await import('../../src/renderer/features/panel/PanelTabLabel.vue')).default }));
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createApp, defineComponent, h, nextTick, reactive, type App } from 'vue';
 import { createI18n } from 'vue-i18n';

@@ -15,8 +15,8 @@ const goal = 'apps/kimi-code/src/tui/commands/goal.ts';
 const config = 'apps/kimi-code/src/tui/commands/config.ts';
 const menu = 'apps/kimi-code/src/tui/components/editor/completion-menu.ts';
 const editor = 'apps/kimi-code/src/tui/components/editor/custom-editor.ts';
-const picker = 'apps/desktop/packages/app-components/src/settings/SecondaryModelPicker.vue';
-const settings = 'apps/desktop/packages/app-components/src/settings/SecondaryModelSettings.vue';
+const picker = 'apps/desktop/src/renderer/features/settings/SecondaryModelPicker.vue';
+const settings = 'apps/desktop/src/renderer/features/settings/SecondaryModelSettings.vue';
 const workflow = parse(readFileSync(new URL('../../.github/workflows/e2e.yml', import.meta.url), 'utf8'));
 
 await test('a product diff selects distinct project/file pairs without selecting infrastructure jobs', () => {

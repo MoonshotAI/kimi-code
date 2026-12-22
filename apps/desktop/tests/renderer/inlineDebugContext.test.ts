@@ -12,7 +12,7 @@ import type { ConversationTurn, ModelContextSnapshot } from '@moonshot-ai/app-co
 import { initClientApi, resetClientApi, startKimiClient } from '@moonshot-ai/app-client/client';
 import { debugModeLockSource, isTraceEnabled, setDebugModeEnabled } from '@moonshot-ai/app-client/trace';
 import { useDebugContextOverlay } from '@moonshot-ai/app-client/composables';
-import { ChatPane } from '@moonshot-ai/app-components';
+import { ChatPane } from '../../src/renderer/features';
 
 const AT = '2026-01-01T00:00:00.000Z';
 const NOTE = '<system-reminder>Output truncated to 100 lines.</system-reminder>';

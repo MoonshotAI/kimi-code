@@ -38,8 +38,8 @@ vi.mock('@moonshot-ai/app-core/composables', async (importOriginal) => {
   return { ...actual, useAppearance: () => ({ fontScale: ref('medium') }) };
 });
 
-vi.mock('@moonshot-ai/app-components', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@moonshot-ai/app-components')>();
+vi.mock('../../src/renderer/features', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/renderer/features')>();
   return { ...actual, Composer: { render: () => null } };
 });
 

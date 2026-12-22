@@ -13,7 +13,7 @@ import {
   StatusGlyph,
   createCwdAssumedResolver,
   type StatusGlyphStatus,
-} from '@moonshot-ai/app-components';
+} from '../../features';
 import { useKimiWebClient } from '@moonshot-ai/app-client/client';
 import { basename, isApplePlatform } from '@moonshot-ai/app-core/lib';
 import {
@@ -545,7 +545,7 @@ onUpdated(updateScrollSeams);
   </div>
 </template>
 
-<style scoped src="@moonshot-ai/app-components/dock-card.css"></style>
+<style scoped src="../../features/lib/dock-card.css"></style>
 <style scoped>
 .apane {
   display: flex;

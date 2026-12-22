@@ -1,4 +1,4 @@
-import type { BrowserLiveView } from '@moonshot-ai/app-components';
+import type { BrowserLiveView } from '../features';
 import type { usePanelTabs } from '@moonshot-ai/app-client/composables';
 import type { BrowserTabPayload } from '@moonshot-ai/app-client/panel';
 

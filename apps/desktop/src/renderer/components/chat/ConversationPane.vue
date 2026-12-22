@@ -5,25 +5,25 @@ import { useI18n } from 'vue-i18n';
 import type { ChatTurn, ConversationStatus, OpenMediaRequest, QueuedPromptView, TaskItem, TurnAttachment, UIQuestion } from '../../types';
 import type { QuestionResponse } from '../../api/types';
 import { useSidebarTabs } from '@moonshot-ai/app-core/composables';
-import { BottomSheet, ChatPane, JumpToBottomPill, TurnFailedCard } from '@moonshot-ai/app-components';
-import { HostNotice, resolveCompactPhase, WorkspaceIcon } from '@moonshot-ai/app-components/support';
+import { BottomSheet, ChatPane, JumpToBottomPill, TurnFailedCard } from '../../features';
+import { HostNotice, resolveCompactPhase, WorkspaceIcon } from '../../features/support';
 import { hostsStore } from '@moonshot-ai/app-client/stores';
-import { ErrorBoundary } from '@moonshot-ai/app-components';
+import { ErrorBoundary } from '../../features';
 import ChatHeader from './ChatHeader.vue';
 import ViewToggles from './ViewToggles.vue';
-import { Composer } from '@moonshot-ai/app-components';
-import { WorkspaceTrustDialog } from '@moonshot-ai/app-components';
+import { Composer } from '../../features';
+import { WorkspaceTrustDialog } from '../../features';
 import ChatDock from './ChatDock.vue';
 import SessionInfoPanel from './SessionInfoPanel.vue';
 import { useSessionInfoLayout, useSessionInfoMotion } from '../../composables/useSessionInfoLayout';
 import { toHtmlEl, useTranscriptScrollBinding } from '../../composables/useTranscriptScroll';
 import { useTranscriptStabilityProbe } from '../../composables/useTranscriptStabilityProbe';
 import WorkspaceHome from './WorkspaceHome.vue';
-import { WorkspaceRecentSessions } from '@moonshot-ai/app-components';
-import { ConversationToc, type ConversationTocItem } from '@moonshot-ai/app-components';
+import { WorkspaceRecentSessions } from '../../features';
+import { ConversationToc, type ConversationTocItem } from '../../features';
 import TranscriptSearch from './TranscriptSearch.vue';
-import { KimiCodeWordmark, KimiMascotPeek } from '@moonshot-ai/app-components';
-import { CreateEnvironmentPicker, CreateSourceBranchPicker } from '@moonshot-ai/app-components';
+import { KimiCodeWordmark, KimiMascotPeek } from '../../features';
+import { CreateEnvironmentPicker, CreateSourceBranchPicker } from '../../features';
 import { Icon, isImeKeyEvent, Menu, MenuItem, MenuSearch, menuNavigationIndex, Spinner, Tooltip } from '@moonshot-ai/app-ui';
 import {
   closestRegion,
@@ -53,13 +53,13 @@ import { restoreSendDraftAtOrigin, seedEntriesForTurnAttachments, type Selection
 import type { PanelTab } from '@moonshot-ai/app-client/composables';
 import type { PanelLauncherType } from '@moonshot-ai/app-client/panel';
 import type { PanelLauncherItem } from '../../lib/panelLauncher';
-import { turnHasOutput, turnTocTitle } from '@moonshot-ai/app-components';
+import { turnHasOutput, turnTocTitle } from '../../features';
 import type {
   ComposerCommandPayload,
   ComposerSteerPayload,
   ComposerSubmitPayload,
   TurnFileChange,
-} from '@moonshot-ai/app-components';
+} from '../../features';
 import type { SlashCommand } from '@moonshot-ai/app-core/lib';
 import { feedbackTurnTarget } from '../../composables/useDesktopFeedback';
 import TurnFeedbackActions from '../feedback/TurnFeedbackActions.vue';
@@ -1270,7 +1270,7 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
   </section>
 </template>
 
-<style scoped src="@moonshot-ai/app-components/chip-trigger.css"></style>
+<style scoped src="../../features/lib/chip-trigger.css"></style>
 <style scoped>
 .con {
   --read-max: 760px;

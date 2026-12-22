@@ -76,7 +76,7 @@ vi.mock('@moonshot-ai/app-core/composables', () => ({
 vi.mock('@moonshot-ai/app-core/lib', () => ({
   copyTextToClipboard: vi.fn(),
 }));
-vi.mock('@moonshot-ai/app-components', () => ({
+vi.mock('../../src/renderer/features', () => ({
   SelectionActionBubble: { template: '<div />' },
 }));
 vi.mock('../../src/renderer/composables/useNativeTerminal', () => ({

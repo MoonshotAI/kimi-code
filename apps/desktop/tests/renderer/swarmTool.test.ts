@@ -20,7 +20,7 @@ vi.mock('vue-i18n', async (importActual) => {
   };
 });
 
-import { ToolCall } from '@moonshot-ai/app-components';
+import { ToolCall } from '../../src/renderer/features';
 import { IconResolverKey } from '@moonshot-ai/app-ui';
 import { ResolveSwarmMembersKey } from '@moonshot-ai/app-client/contracts';
 import type { ToolCall as ToolCallData } from '@moonshot-ai/app-core/client/types';

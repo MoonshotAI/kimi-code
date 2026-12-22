@@ -15,9 +15,9 @@ vi.mock('vue-i18n', async (importActual) => {
 });
 
 import { panelApiKey } from '@moonshot-ai/app-client/panel';
-import { ChatPane } from '@moonshot-ai/app-components';
-import { TurnFilesSummary } from '@moonshot-ai/app-components';
-import type { TurnFileChange } from '@moonshot-ai/app-components';
+import { ChatPane } from '../../src/renderer/features';
+import { TurnFilesSummary } from '../../src/renderer/features';
+import type { TurnFileChange } from '../../src/renderer/features';
 
 const editChange: TurnFileChange = {
   path: '/repo/src/a.ts',

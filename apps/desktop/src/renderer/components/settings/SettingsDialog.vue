@@ -4,18 +4,18 @@ import { useI18n } from 'vue-i18n';
 import { useKimiWebClient } from '@moonshot-ai/app-client/client';
 import type { AppSession } from '../../api/types';
 import { serverEndpointLabel } from '../../api/config';
-import { useDialogFocus } from '@moonshot-ai/app-components';
+import { useDialogFocus } from '../../features';
 import { useConfirmDialog, useWorkspaceViews } from '@moonshot-ai/app-client/composables';
 import LanguageSwitcher from './LanguageSwitcher.vue';
-import { BrowserTabTitleSetting, FontSettingsPage, FontSettingsRow, GlobalAgentsMdSetting, useSettingsSubpage } from '@moonshot-ai/app-components';
+import { BrowserTabTitleSetting, FontSettingsPage, FontSettingsRow, GlobalAgentsMdSetting, useSettingsSubpage } from '../../features';
 import type { FontTarget } from '@moonshot-ai/app-core/composables';
 import ShortcutsPanel from './ShortcutsPanel.vue';
 import type { ShortcutActionId } from '../../../shared/action-ids';
 import { usePlugins } from '@moonshot-ai/app-client/composables';
-import { PluginsPanel, ProvidersPanel, HostsPanel, WorktreesPanel } from '@moonshot-ai/app-components';
+import { PluginsPanel, ProvidersPanel, HostsPanel, WorktreesPanel } from '../../features';
 import { canOpenInNative, listNativeOpenInApps, openInAppIcon, openTextFileInNative } from '../../lib/nativeOpenIn';
 import { canPickWorkspaceDirectory, pickNativeFile } from '../../lib/nativeWorkspacePicker';
-import { saveDefaultOpenInTarget, useDefaultOpenInTarget } from '@moonshot-ai/app-components';
+import { saveDefaultOpenInTarget, useDefaultOpenInTarget } from '../../features';
 import { canSetDockIconChoice, useDockIconChoice, type DockIconChoice } from '../../lib/dockIconChoice';
 import {
   groupModelsByProvider,
@@ -49,7 +49,7 @@ import PlanUsageCard from './PlanUsageCard.vue';
 import QuotaResetCardsSection from './QuotaResetCardsSection.vue';
 import QuotaResetHistoryPage from './QuotaResetHistoryPage.vue';
 import { useQuotaResetCards } from '../../composables/useQuotaResetCards';
-import { PlanUpgradeCard, SecondaryModelSettings } from '@moonshot-ai/app-components';
+import { PlanUpgradeCard, SecondaryModelSettings } from '../../features';
 import { Avatar, Badge, Button, Dialog, Icon, IconButton, SegmentedControl, Select, Switch, Tooltip } from '@moonshot-ai/app-ui';
 import type { BrowserSettingsSection } from '../../../shared/browser-data';
 import {
@@ -1686,7 +1686,7 @@ defineExpose({ confirmDiscard });
   </Dialog>
 </template>
 
-<style scoped src="@moonshot-ai/app-components/settings-common.css"></style>
+<style scoped src="../../features/settings/settings-common.css"></style>
 
 <style scoped>
 .settings-group > .row.debug-context-row {

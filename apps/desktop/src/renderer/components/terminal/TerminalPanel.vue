@@ -3,7 +3,7 @@ import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useConfirmDialog, usePanelTabDrag } from '@moonshot-ai/app-client/composables';
 import { panelCloseTargets } from '@moonshot-ai/app-client/panel';
-import { PanelContextMenu } from '@moonshot-ai/app-components';
+import { PanelContextMenu } from '../../features';
 import { nativePath } from '@moonshot-ai/app-core/lib';
 import { createTerminalCloseGuard } from '../../lib/terminalCloseGuard';
 import { Icon, IconButton, Tooltip } from '@moonshot-ai/app-ui';

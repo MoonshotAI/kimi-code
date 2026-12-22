@@ -70,10 +70,10 @@ vi.mock('@moonshot-ai/app-markdown', () => ({
   Markdown: { render: () => null },
 }));
 
-vi.mock('@moonshot-ai/app-components', async (importOriginal) => {
+vi.mock('../../src/renderer/features', async (importOriginal) => {
   const { h, onMounted, ref } = await import('vue');
   return {
-  ...(await importOriginal<typeof import('@moonshot-ai/app-components')>()),
+  ...(await importOriginal<typeof import('../../src/renderer/features')>()),
   AgentPanel: {
     setup() {
       onMounted(() => { mocks.agentMounts += 1; });

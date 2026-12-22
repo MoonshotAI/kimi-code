@@ -14,7 +14,7 @@ import {
   quotaUsageRows,
   usagePercent,
 } from '@moonshot-ai/app-core/lib';
-import { BottomSheet, BrowserTabTitleSetting, KimiCodeWordmark, ProvidersPanel } from '@moonshot-ai/app-components';
+import { BottomSheet, BrowserTabTitleSetting, KimiCodeWordmark, ProvidersPanel } from '../../features';
 import LanguageSwitcher from '../settings/LanguageSwitcher.vue';
 import PlanUsageCard from '../settings/PlanUsageCard.vue';
 import QuotaResetCardsSection from '../settings/QuotaResetCardsSection.vue';

@@ -9,7 +9,7 @@ import type { BrowserOverlayConfig, BrowserOverlayShown } from '../../src/shared
 
 const modelMenuProps: { hostFrame?: { x: number; y: number; viewportWidth: number; viewportHeight: number } }[] = [];
 
-vi.mock('@moonshot-ai/app-components', async () => {
+vi.mock('../../src/renderer/features', async () => {
   const { ref } = await import('vue');
   return {
     ModelSelectMenu: defineComponent({

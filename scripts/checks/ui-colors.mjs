@@ -15,11 +15,11 @@ const CHECKED_PREFIXES = [
   'apps/desktop/src/',
   'apps/desktop/tests/',
   'apps/desktop/packages/app-ui/src/',
-  'apps/desktop/packages/app-components/src/',
   'apps/desktop/packages/app-composer/src/',
   'apps/desktop/packages/app-client/src/',
   'apps/desktop/packages/app-markdown/src/',
 ];
+const UNCHECKED_PREFIXES = ['apps/desktop/tests/renderer/features/'];
 const CHECKED_FILE = /\.(?:css|vue|tsx?|jsx?|mjs|svg|html)$/;
 const TOKEN_SOURCE_FILES = new Set([
   'apps/desktop/packages/app-ui/src/style.css',
@@ -29,18 +29,18 @@ const TOKEN_SOURCE_FILES = new Set([
 export const EXEMPT_FILES = new Map([
   ['apps/desktop/src/renderer/components/terminal/TerminalView.vue', 'xterm ANSI 16-color fallbacks mirror the terminal scheme, not UI status tokens'],
   ['apps/desktop/packages/app-ui/src/lib/terminalTheme.ts', 'terminal ANSI 16-color palette and contrast-adjusted variants'],
-  ['apps/desktop/packages/app-components/src/settings/TerminalFontPreview.vue', 'terminal settings preview renders ANSI swatches'],
+  ['apps/desktop/src/renderer/features/settings/TerminalFontPreview.vue', 'terminal settings preview renders ANSI swatches'],
   ['apps/desktop/src/renderer/screenshot/ScreenshotOverlay.vue', 'user-picked annotation brush palette'],
   ['apps/desktop/src/renderer/screenshot/editor.ts', 'contrast-adjusted text variants of the user-picked annotation brush palette'],
   ['apps/desktop/src/renderer/components/onboarding/BrandLogo.vue', 'Kimi brand logo artwork (including canary gradient)'],
   ['apps/desktop/src/renderer/components/Sidebar.vue', 'Kimi brand logo artwork in the sidebar header'],
-  ['apps/desktop/packages/app-components/src/KimiMascot.vue', 'Kimi mascot illustration'],
-  ['apps/desktop/packages/app-components/src/KimiMascotPeek.vue', 'Kimi mascot illustration'],
-  ['apps/desktop/packages/app-components/src/KimiCodeWordmark.vue', 'Kimi Code wordmark artwork'],
+  ['apps/desktop/src/renderer/features/KimiMascot.vue', 'Kimi mascot illustration'],
+  ['apps/desktop/src/renderer/features/KimiMascotPeek.vue', 'Kimi mascot illustration'],
+  ['apps/desktop/src/renderer/features/KimiCodeWordmark.vue', 'Kimi Code wordmark artwork'],
   ['apps/desktop/packages/app-ui/src/icons/kimi/kimi.svg', 'Kimi brand mark shown on composer link pills in its original colors'],
-  ['apps/desktop/packages/app-components/src/settings/ProviderBrandIcon.vue', 'third-party provider brand marks'],
-  ['apps/desktop/packages/app-components/src/extensions/plugins/WebBridgeGuideDialog.vue', 'Chrome and Edge official browser icons and brand gradient artwork'],
-  ['apps/desktop/packages/app-components/src/settings/FontUiPreview.vue', 'skeuomorphic macOS traffic-light preview'],
+  ['apps/desktop/src/renderer/features/settings/ProviderBrandIcon.vue', 'third-party provider brand marks'],
+  ['apps/desktop/src/renderer/features/extensions/plugins/WebBridgeGuideDialog.vue', 'Chrome and Edge official browser icons and brand gradient artwork'],
+  ['apps/desktop/src/renderer/features/settings/FontUiPreview.vue', 'skeuomorphic macOS traffic-light preview'],
 ]);
 
 export const BANNED_COLORS = [
@@ -58,7 +58,12 @@ const PASSTHROUGH_VALUE = /^(?:var\([^()]+\)|currentColor|transparent|none|inher
 const NEUTRAL_KEYWORDS = new Set(['transparent', 'currentcolor', 'inherit', 'initial', 'unset', 'none', 'white', 'black']);
 
 export function isCheckedFile(file) {
-  return CHECKED_PREFIXES.some((prefix) => file.startsWith(prefix)) && CHECKED_FILE.test(file) && !file.includes('node_modules/');
+  return (
+    CHECKED_PREFIXES.some((prefix) => file.startsWith(prefix)) &&
+    !UNCHECKED_PREFIXES.some((prefix) => file.startsWith(prefix)) &&
+    CHECKED_FILE.test(file) &&
+    !file.includes('node_modules/')
+  );
 }
 
 function blankRange(text, start, end) {

@@ -1,4 +1,4 @@
-vi.mock('@moonshot-ai/app-components', async () => ({ PanelContextMenu: (await import('../../packages/app-components/src/panel/PanelContextMenu.vue')).default, PanelTabLabel: (await import('../../packages/app-components/src/panel/PanelTabLabel.vue')).default }));
+vi.mock('../../src/renderer/features', async () => ({ PanelContextMenu: (await import('../../src/renderer/features/panel/PanelContextMenu.vue')).default, PanelTabLabel: (await import('../../src/renderer/features/panel/PanelTabLabel.vue')).default }));
 import { createRenderer, defineComponent, nextTick, reactive, ref, ssrContextKey } from 'vue';
 import { expect, it, vi } from 'vitest';
 import PanelTabBar from '../../src/renderer/components/panel/PanelTabBar.vue';

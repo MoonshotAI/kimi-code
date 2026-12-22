@@ -12,7 +12,7 @@ import {
   usageSeverity,
 } from '@moonshot-ai/app-core/lib';
 import { track } from '../../lib/track';
-import { PlanUpgradeCard } from '@moonshot-ai/app-components';
+import { PlanUpgradeCard } from '../../features';
 import { Button, Spinner, Tooltip } from '@moonshot-ai/app-ui';
 
 const props = defineProps<{
@@ -182,9 +182,9 @@ defineExpose({
   </template>
 </template>
 
-<style scoped src="@moonshot-ai/app-components/settings-common.css"></style>
+<style scoped src="../../features/settings/settings-common.css"></style>
 
-<style scoped src="@moonshot-ai/app-components/plan-usage.css"></style>
+<style scoped src="../../features/settings/plan-usage.css"></style>
 
 <style scoped>
 .pu-legend {

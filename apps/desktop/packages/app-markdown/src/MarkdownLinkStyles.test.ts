@@ -4,7 +4,7 @@ import { expect, it } from 'vitest';
 const component = readFileSync(new URL('./Markdown.vue', import.meta.url), 'utf8');
 const tokens = readFileSync(new URL('../../app-ui/src/markdown-tokens.css', import.meta.url), 'utf8');
 const sharedStyles = readFileSync(new URL('../../app-ui/src/style.css', import.meta.url), 'utf8');
-const composerComponent = readFileSync(new URL('../../app-components/src/composer/Composer.vue', import.meta.url), 'utf8');
+const composerComponent = readFileSync(new URL('../../../src/renderer/features/composer/Composer.vue', import.meta.url), 'utf8');
 
 function declarations(selector: string): string {
   const rule = `${selector} {`;
