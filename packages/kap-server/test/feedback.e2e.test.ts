@@ -21,7 +21,7 @@ import {
 } from '@moonshot-ai/kimi-code-account';
 import { installNetworkGuard } from '@moonshot-ai/testkit/fixtures';
 import { agent, createFakeModel, held, say, type ReplyStep } from '@moonshot-ai/testkit/model';
-import { createKimiServices, startHttpProxy, startKimiServices } from '@moonshot-ai/testkit/services';
+import { createKimiServices, serviceError, startHttpProxy, startKimiServices } from '@moonshot-ai/testkit/services';
 import { afterAll, afterEach, assert, beforeAll, beforeEach, describe, expect, it, onTestFinished, type TestContext, vi } from 'vitest';
 
 import { ErrorCode } from '../src/protocol/error-codes';
@@ -157,27 +157,24 @@ it('wires feedbackProxy and export lock counters through upload telemetry, keeps
   }));
   onTestFinished(() => exportSpy.mockRestore());
 
-  let storageAttempts = 0;
+  kimi.failNextStorage(serviceError(503, 'busy'));
   const realFetch = globalThis.fetch;
   const seenDispatchers: unknown[] = [];
   vi.stubGlobal('fetch', (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
-    const url = String(input instanceof Request ? input.url : input);
     const { dispatcher, ...rest } = (init ?? {}) as RequestInit & { dispatcher?: unknown };
     seenDispatchers.push(dispatcher);
-    if (url.includes('/storage/')) {
-      storageAttempts += 1;
-      if (storageAttempts === 1) return Promise.resolve(new Response('busy', { status: 503 }));
-    }
     return realFetch(input, rest);
   });
 
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   onTestFinished(() => { vi.useRealTimers(); });
+  vi.mocked(timerPromisesSetTimeout).mockClear();
   const attached = server.app.inject({
     method: 'POST', url: `/api/v1/feedback/${feedbackId}/attachments/session`, headers: authHeaders(server),
     payload: { session_id: sessionId },
   });
-  await vi.waitFor(() => expect(storageAttempts).toBe(1));
+  await vi.waitFor(() => expect(timerPromisesSetTimeout).toHaveBeenCalledWith(1_000, undefined, expect.anything()));
+  expect(kimi.requests('storage')).toHaveLength(1);
   await vi.advanceTimersByTimeAsync(1_000);
   const succeeded = await attached;
 
@@ -1432,14 +1429,7 @@ alternate = ""
       },
     });
 
-    const realFetch = globalThis.fetch;
-    vi.stubGlobal('fetch', (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
-      const url = String(input instanceof Request ? input.url : input);
-      if (url.includes('/storage/')) {
-        return Promise.resolve(new Response('Private XML /Users/alice/private', { status: 403 }));
-      }
-      return realFetch(input, init);
-    });
+    kimi.failNextStorage(serviceError(403, 'Private XML /Users/alice/private'));
     const denied = await request('POST', path, { session_id: session.id });
     expect(denied.code).toBe(ErrorCode.INTERNAL_ERROR);
     expect(lastUploadEvent()).toMatchObject({

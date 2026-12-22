@@ -9,6 +9,7 @@ import type {
   StorageAppendOptions,
   StorageIoErrorMapper,
   StorageReadRange,
+  StorageRevision,
   StorageWriteOptions,
 } from '../storage';
 import { toStorageIoError } from '../storage';
@@ -169,6 +170,17 @@ export class FileStorageService implements Storage {
     const filePath = this.pathFor(scope, key);
     try {
       return statSync(filePath).size;
+    } catch (error) {
+      if (isEnoent(error)) return undefined;
+      throw this.mapError(error, { path: filePath, op: 'stat' });
+    }
+  }
+
+  revisionSync(scope: string, key: string): StorageRevision | undefined {
+    const filePath = this.pathFor(scope, key);
+    try {
+      const file = statSync(filePath, { bigint: true });
+      return { size: Number(file.size), revision: `${file.dev}:${file.ino}:${file.mtimeNs}:${file.ctimeNs}` };
     } catch (error) {
       if (isEnoent(error)) return undefined;
       throw this.mapError(error, { path: filePath, op: 'stat' });

@@ -96,6 +96,28 @@ describe('parseModelSwitchConfirmConfig', () => {
     });
   });
 
+  it('parses and validates model_id', () => {
+    expect(
+      parseModelSwitchConfirmConfig({
+        enable: true,
+        rules: [
+          { from: 'low', to: 'high', session_type: 'all', model_id: 'k2' },
+          { from: 'low', to: 'high', session_type: 'all', model_id: ['k2', 'k2-turbo'] },
+          { from: 'low', to: 'high', session_type: 'all', model_id: '*' },
+          { from: 'low', to: 'high', session_type: 'all', model_id: [] },
+          { from: 'low', to: 'high', session_type: 'all', model_id: ['k2', 1] },
+        ],
+      }),
+    ).toEqual({
+      enable: true,
+      rules: [
+        { from: 'low', to: 'high', session_type: 'all', model_id: 'k2', hint: undefined, warning: undefined },
+        { from: 'low', to: 'high', session_type: 'all', model_id: ['k2', 'k2-turbo'], hint: undefined, warning: undefined },
+        { from: 'low', to: 'high', session_type: 'all', model_id: '*', hint: undefined, warning: undefined },
+      ],
+    });
+  });
+
   it('falls back to disabled when enable is invalid or missing', () => {
     expect(
       parseModelSwitchConfirmConfig({
@@ -179,6 +201,31 @@ describe('matchModelSwitchRule', () => {
 
     expect(matchModelSwitchRule(enabled(first, second), 'a', 'b', 'old')).toBe(first);
     expect(matchModelSwitchRule(enabled(second, first), 'a', 'b', 'old')).toBe(second);
+  });
+
+  it('filters rules by model_id when provided', () => {
+    const k2Rule: ModelSwitchRule = { from: '*', to: '*', session_type: 'all', model_id: 'k2', hint: { en: 'k2' } };
+    const listRule: ModelSwitchRule = {
+      from: '*',
+      to: '*',
+      session_type: 'all',
+      model_id: ['k2', 'k2-turbo'],
+      hint: { en: 'list' },
+    };
+    const wildcardRule: ModelSwitchRule = {
+      from: '*',
+      to: '*',
+      session_type: 'all',
+      model_id: '*',
+      hint: { en: 'wildcard' },
+    };
+    const fallback: ModelSwitchRule = { from: '*', to: '*', session_type: 'all', hint: { en: 'fallback' } };
+
+    expect(matchModelSwitchRule(enabled(k2Rule, fallback), 'low', 'high', 'old', 'k2')?.hint?.en).toBe('k2');
+    expect(matchModelSwitchRule(enabled(k2Rule, fallback), 'low', 'high', 'old', 'k3')?.hint?.en).toBe('fallback');
+    expect(matchModelSwitchRule(enabled(k2Rule, fallback), 'low', 'high', 'old')?.hint?.en).toBe('fallback');
+    expect(matchModelSwitchRule(enabled(listRule), 'low', 'high', 'old', 'k2-turbo')?.hint?.en).toBe('list');
+    expect(matchModelSwitchRule(enabled(wildcardRule), 'low', 'high', 'old', 'anything')?.hint?.en).toBe('wildcard');
   });
 });
 
@@ -293,5 +340,21 @@ describe('effortSwitch', () => {
       confirm: { enable: true, rules: [{ from: '*', to: '*', session_type: 'all' }] },
     });
     expect(matchEffortSwitchRule(wildcard, 'high', 'max', 'new')).toBeDefined();
+  });
+
+  it('matches effort rules by model_id', () => {
+    const modelConfig = parseEffortSwitchConfig({
+      descriptions: { enable: false, items: {} },
+      confirm: {
+        enable: true,
+        rules: [
+          { from: 'low', to: 'high', session_type: 'all', model_id: 'k2', hint: { en: 'k2 only' } },
+          { from: 'low', to: 'high', session_type: 'all', hint: { en: 'any model' } },
+        ],
+      },
+    });
+    expect(matchEffortSwitchRule(modelConfig, 'low', 'high', 'old', 'k2')?.hint?.en).toBe('k2 only');
+    expect(matchEffortSwitchRule(modelConfig, 'low', 'high', 'old', 'k3')?.hint?.en).toBe('any model');
+    expect(matchEffortSwitchRule(modelConfig, 'low', 'high', 'old')?.hint?.en).toBe('any model');
   });
 });

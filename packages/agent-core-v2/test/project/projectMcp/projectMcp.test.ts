@@ -1,7 +1,6 @@
 import { mkdtempSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
-import { createServer as createHttpServer, type Server as HttpServer } from 'node:http';
-import type { AddressInfo as HttpAddress } from 'node:net';
+import { startMcpIssuer } from '@moonshot-ai/testkit/fixtures';
 import { tmpdir } from 'node:os';
 
 import { join } from 'pathe';
@@ -361,25 +360,10 @@ describe('WorkspaceMcpService', () => {
 
   describe('credential events', () => {
     const SERVER_URL = `${UNREACHABLE_SERVER_ORIGIN}/mcp`;
-    let httpServers: HttpServer[] = [];
+    const httpServers: Array<{ close(): Promise<void> }> = [];
 
     afterEach(async () => {
-      const servers = httpServers;
-      httpServers = [];
-      await Promise.all(
-        servers.map(
-          (server) =>
-            new Promise<void>((resolve, reject) => {
-              server.close((err) => {
-                if (err) {
-                  reject(err);
-                  return;
-                }
-                resolve();
-              });
-            }),
-        ),
-      );
+      await Promise.all(httpServers.splice(0).map((server) => server.close()));
     });
 
     function mockManagerEntry(
@@ -402,20 +386,9 @@ describe('WorkspaceMcpService', () => {
       origin: string;
       counts: { refresh: number };
     }> {
-      const counts = { refresh: 0 };
-      const server: HttpServer = createHttpServer((req, res) => {
-        if (req.method === 'POST' && req.url === '/token') {
-          counts.refresh += 1;
-          res.writeHead(500, { 'content-type': 'text/plain' });
-          res.end('broken');
-          return;
-        }
-        res.writeHead(404).end();
-      });
-      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+      const server = await startMcpIssuer({ registration: false, refresh: 'unavailable' });
       httpServers.push(server);
-      const port = (server.address() as HttpAddress).port;
-      return { origin: `http://127.0.0.1:${port}`, counts };
+      return { origin: server.url, counts: server.counts };
     }
 
     async function seedOAuthServerState(authServerOrigin: string): Promise<void> {

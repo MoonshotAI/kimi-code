@@ -1,7 +1,6 @@
 import type { Component, TuiDomScreen } from '@moonshot-ai/pi-tui';
-import { Image, Popover } from '@moonshot-ai/pi-tui/dom';
+import { Image, Popover, themeColor } from '@moonshot-ai/pi-tui/dom';
 
-import { themeColor } from '#/tui/theme/dom-color';
 import { imageSource, type ImageAttachmentStore } from '#/tui/utils/image-attachment-store';
 import { findMediaPlaceholders } from '#/tui/utils/image-placeholder';
 
@@ -68,7 +67,7 @@ export class ImagePreview {
     this.popover.anchor = { getBoundingClientRect: () => editorFrame(host, anchor) };
     this.popover.placement = 'top-start';
     this.popover.closeOnOutsideClick = true;
-    this.popover.style.borderStyle = 'rounded';
+    Object.assign(this.popover.style, { borderStyle: 'rounded', borderColor: themeColor('border') });
     this.popover.append(this.image);
     this.popover.addEventListener('cancel', () => {
       this.dismissed = this.shown?.id;
@@ -115,10 +114,7 @@ export class ImagePreview {
     this.image.src = imageSource(attachment);
     if (this.image.naturalWidth === 0) return this.hide();
     Object.assign(this.image.style, { maxWidth: MAX_COLUMNS, maxHeight: Math.min(MAX_ROWS, frame.y - 2) });
-    Object.assign(this.popover.style, {
-      left: editor.cellAt(marker.line, marker.start)?.x ?? 0,
-      borderColor: themeColor('border'),
-    });
+    this.popover.style.left = editor.cellAt(marker.line, marker.start)?.x ?? 0;
     this.shown = marker;
     if (this.popover.open) return false;
     this.popover.show();

@@ -105,6 +105,7 @@ Fields in the config file fall into two categories: **top-level scalars** that d
 | `extra_skill_dirs` | `array<string>` | — | Extra skill search directories, layered on top of the default directories |
 | `extra_agent_dirs` | `array<string>` | — | Extra custom agent search directories, layered on top of the default directories |
 | `builtin_product_skills` | `boolean` | `true` | Whether the built-in skills that document Kimi Code itself are offered to the model |
+| `cloud_instructions` | `boolean` | `true` | Whether the main agent, on a Kimi Code model you are signed in to in the CLI or the desktop app, uses built-in instructions tuned for that model and delivered from the cloud in place of the bundled ones when such instructions exist; set to `false` to always use the bundled instructions. A `SYSTEM.md` or agent file that does not reference `${base_prompt}` keeps its own text either way |
 | `telemetry` | `boolean` | `true` | Whether anonymous telemetry is enabled; disabled only when explicitly set to `false` |
 | `auto_session_title` | `boolean` | `true` | Whether clients may automatically generate session titles; disabled only when explicitly set to `false` |
 | `disable_feedback_survey` | `boolean` | `false` | Turn off the occasional session rating prompt in the CLI and the desktop app |

@@ -12,11 +12,6 @@ import { ISessionPromptMetadataProjection } from './promptMetadataProjection';
 import { lastPromptMetadataText, promptMetadataTextOf } from './promptMetadataSource';
 import { ISessionMetadata } from './sessionMetadata';
 
-interface PendingPrompt {
-  readonly turnId: number;
-  readonly text: string;
-}
-
 export class SessionPromptMetadataProjection
   extends Disposable
   implements ISessionPromptMetadataProjection
@@ -24,8 +19,6 @@ export class SessionPromptMetadataProjection
   declare readonly _serviceBrand: undefined;
 
   private mainSubscription: DisposableStore | undefined;
-  private steppedTurnId: number | undefined;
-  private pending: PendingPrompt | undefined;
 
   constructor(
     @IAgentLifecycleService private readonly agents: IAgentLifecycleService,
@@ -59,8 +52,6 @@ export class SessionPromptMetadataProjection
     subscription.add(bus.subscribe(ContextUndone, () => {
       const loop = handle.accessor.get(IAgentLoopService) as IAgentLoopService | undefined;
       if (loop === undefined) return;
-      this.steppedTurnId = undefined;
-      this.pending = undefined;
       this.write(lastPromptMetadataText(
         loop.history().map((message) => ({ content: message.content, origin: message.origin })),
       ));
@@ -70,54 +61,17 @@ export class SessionPromptMetadataProjection
   private detachMain(): void {
     this.mainSubscription?.dispose();
     this.mainSubscription = undefined;
-    this.steppedTurnId = undefined;
-    this.pending = undefined;
   }
 
   private observe(event: CoreLoopEvent['event']): void {
-    if (event.type === 'turn.started' || event.type === 'turn.resumed') {
-      if (this.pending?.turnId !== event.turnId) this.pending = undefined;
-      this.steppedTurnId = undefined;
-      return;
-    }
-    if (event.type === 'step.started') {
-      this.steppedTurnId = event.turnId;
-      this.flushPending(event.turnId);
-      return;
-    }
-    if (event.type === 'message.appended') {
-      this.observeAppended(event);
-      return;
-    }
-    if (event.type !== 'turn.ended') return;
-    if (this.steppedTurnId === event.turnId) this.steppedTurnId = undefined;
-    if (event.outcome.type === 'blocked' && event.outcome.at === 'turn.starting') {
-      if (this.pending?.turnId === event.turnId) this.pending = undefined;
-      return;
-    }
-    this.flushPending(event.turnId);
-  }
-
-  private observeAppended(event: Extract<CoreLoopEvent['event'], { type: 'message.appended' }>): void {
+    if (event.type !== 'message.appended' || event.message === undefined) return;
     if (event.source !== 'normal' && event.source !== 'notify') return;
     if (event.message.role !== 'user') return;
     const text = promptMetadataTextOf({
       content: event.message.content,
       origin: event.message.attributes?.origin,
     });
-    if (text === undefined) return;
-    if (this.steppedTurnId === event.turnId) {
-      this.write(text);
-      return;
-    }
-    this.pending = { turnId: event.turnId, text };
-  }
-
-  private flushPending(turnId: number): void {
-    const pending = this.pending;
-    if (pending?.turnId !== turnId) return;
-    this.pending = undefined;
-    this.write(pending.text);
+    if (text !== undefined) this.write(text);
   }
 
   private write(text: string | undefined): void {

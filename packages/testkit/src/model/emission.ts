@@ -5,6 +5,7 @@ import type { ReplyStep, ToolCallSpec } from '#/model/types';
 export type Emission =
   | { readonly type: 'text'; readonly text: string }
   | { readonly type: 'think'; readonly text: string; readonly signature?: string }
+  | { readonly type: 'redacted_think'; readonly data: string }
   | {
       readonly type: 'call-start';
       readonly callIndex: number;
@@ -52,7 +53,13 @@ export function emissionsOf(step: ReplyStep, callId: (callIndex: number, call: T
       continue;
     }
     flush();
-    emissions.push(part.type === 'text' ? { type: 'text', text: part.text } : { type: 'think', text: part.text, signature: part.signature });
+    emissions.push(
+      part.type === 'text'
+        ? { type: 'text', text: part.text }
+        : part.type === 'think'
+          ? { type: 'think', text: part.text, signature: part.signature }
+          : { type: 'redacted_think', data: part.data },
+    );
   }
   flush();
   return emissions;
@@ -105,7 +112,13 @@ function piecesOf(pending: PendingCall): Emission[] {
 
 function outputLength(step: ReplyStep): number {
   return step.parts.reduce(
-    (total, part) => total + (part.type === 'call' ? part.call.name.length + argumentsText(part.call).length : part.text.length),
+    (total, part) =>
+      total +
+      (part.type === 'call'
+        ? part.call.name.length + argumentsText(part.call).length
+        : part.type === 'redacted_think'
+          ? part.data.length
+          : part.text.length),
     0,
   );
 }

@@ -312,10 +312,10 @@ describe('agent skill routing', () => {
     const agent = klient.session('s1').agent('main');
 
     channel.result = {
-      turn_id: 7,
       prompt_id: 'p1',
       created_at: '2026-01-01T00:00:00.000Z',
       state: 'running',
+      steered: false,
     };
     await expect(
       agent.promptWithSkills({
@@ -323,10 +323,10 @@ describe('agent skill routing', () => {
         skills: [{ name: 'review' }, { name: 'security', args: 'src/app.ts' }],
       }),
     ).resolves.toEqual({
-      turn_id: 7,
       prompt_id: 'p1',
       created_at: '2026-01-01T00:00:00.000Z',
       state: 'running',
+      steered: false,
     });
     expect(channel.calls[0]).toEqual({
       scope: { sessionId: 's1', agentId: 'main' },
@@ -352,6 +352,7 @@ describe('agent skill routing', () => {
         prompt_id: 'p1',
         created_at: '2026-01-01T00:00:00.000Z',
         state: 'queued',
+        steered: false,
       };
       await expect(
         agent.promptWithSkills({
@@ -363,6 +364,7 @@ describe('agent skill routing', () => {
         prompt_id: 'p1',
         created_at: '2026-01-01T00:00:00.000Z',
         state: 'queued',
+        steered: false,
       });
       expect(channel.calls[0]).toEqual({
         scope: { sessionId: 's1', agentId: 'main' },
@@ -426,15 +428,18 @@ describe('session skills routing', () => {
     const klient = createKlientFromChannel(channel);
     const agent = klient.session('s1').agent('main');
 
-    channel.result = { turn_id: 3 };
-    await expect(agent.activateSkill({ name: 'review', path: '/work/B/review/SKILL.md', args: 'src/app.ts' })).resolves.toEqual({
-      turn_id: 3,
+    channel.result = { prompt_id: 'p_act', created_at: '2026-01-01T00:00:00.000Z', state: 'running', steered: false };
+    await expect(agent.activateSkill({ name: 'review', path: '/work/B/review/SKILL.md', args: 'src/app.ts', promptId: 'p_act' })).resolves.toEqual({
+      prompt_id: 'p_act',
+      created_at: '2026-01-01T00:00:00.000Z',
+      state: 'running',
+      steered: false,
     });
     expect(channel.calls[0]).toEqual({
       scope: { sessionId: 's1', agentId: 'main' },
       service: 'agentSkillService',
       method: 'activate',
-      args: [{ name: 'review', path: '/work/B/review/SKILL.md', args: 'src/app.ts' }],
+      args: [{ name: 'review', path: '/work/B/review/SKILL.md', args: 'src/app.ts', promptId: 'p_act' }],
     });
   });
 
@@ -444,9 +449,8 @@ describe('session skills routing', () => {
     const agent = klient.session('s1').agent('main');
     const scope = { sessionId: 's1', agentId: 'main' };
 
-    channel.results.set('agentLoopService.submit', { turn_id: 1 });
+    channel.results.set('agentLoopService.submit', { prompt_id: 'p1', submitted: true, accepted_as: 'turn' });
     channel.results.set('agentLoopService.notifyClient', {
-      turn_id: 1,
       prompt_id: 'prompt-steer-1',
       created_at: '2026-01-01T00:00:00.000Z',
       state: 'running',

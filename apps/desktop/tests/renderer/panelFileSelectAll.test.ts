@@ -17,6 +17,7 @@ import compactionPanelSource from '../../../../packages/app-components/src/chat/
 import turnDiffPanelSource from '../../../../packages/app-components/src/chat/TurnDiffPanel.vue?raw';
 import diffViewSource from '../../../../packages/app-components/src/chat/DiffView.vue?raw';
 import chatPaneSource from '../../../../packages/app-components/src/chat/ChatPane.vue?raw';
+import turnFailedCardSource from '../../../../packages/app-components/src/chat/TurnFailedCard.vue?raw';
 import workingIndicatorSource from '../../../../packages/app-components/src/chat/WorkingIndicator.vue?raw';
 
 const mocks = vi.hoisted(() => ({
@@ -482,7 +483,7 @@ describe('select-all scope contracts', () => {
     expect(workingIndicatorSource).toMatch(/\.working-indicator\s*\{[^}]*user-select: none;/);
     expect(chatPaneSource).toMatch(/\.sending-placeholder\s*\{[^}]*user-select: none;/);
     expect(chatPaneSource).toMatch(/\.compact-divider\s*\{[^}]*user-select: none;/);
-    expect(chatPaneSource).toMatch(/\.turn-failed\s*:deep\(\.ui-button\)\s*\{[^}]*user-select: none;/);
+    expect(turnFailedCardSource).toMatch(/\.turn-failed\s*:deep\(\.ui-button\)\s*\{[^}]*user-select: none;/);
     expect(chatPaneSource).toMatch(/\.q-head\s*\{[^}]*user-select: none;/);
     expect(chatPaneSource).toMatch(/\.q-send\s*\{[^}]*user-select: none;/);
     expect(chatPaneSource).toMatch(/\.q-grip\s*\{[^}]*user-select: none;/);

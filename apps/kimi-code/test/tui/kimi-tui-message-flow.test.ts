@@ -5194,6 +5194,28 @@ command = "vim"
     expect(harness.deleteFile).toHaveBeenCalledTimes(1);
   });
 
+  it.each(['finished', 'pending'])('bounds a %s background model refresh during shutdown without keeping the process alive', async (state) => {
+    const { driver, harness } = await makeDriver();
+    const refresh = Promise.withResolvers<void>();
+    const tui = driver as unknown as { backgroundRefreshPromise: Promise<void>; stop(): Promise<void> };
+    tui.backgroundRefreshPromise = refresh.promise;
+    vi.spyOn(driver.state.terminal, 'drainInput').mockResolvedValue(undefined);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const stopped = tui.stop();
+      await vi.advanceTimersByTimeAsync(state === 'finished' ? 0 : 1499);
+      expect(harness.close).not.toHaveBeenCalled();
+      if (state === 'finished') refresh.resolve();
+      await vi.advanceTimersByTimeAsync(state === 'finished' ? 0 : 1);
+      expect(harness.close).toHaveBeenCalledOnce();
+      await stopped;
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      refresh.resolve();
+      vi.useRealTimers();
+    }
+  });
+
   it('stops transcript group timers during shutdown', async () => {
     const { driver } = await makeDriver();
     vi.useFakeTimers();
@@ -5546,32 +5568,103 @@ command = "vim"
     expect(stripSgr(renderTranscript(driver))).not.toContain('Old skill request cancelled');
   });
 
-  it('settles a prompt-hook block as an OSC error when no turn starts', async () => {
-    const { driver } = await makeDriver();
+  it('withdraws a hook-blocked prompt from the transcript and goes idle when its turn ends blocked', async () => {
+    const { driver, session } = await makeDriver();
+    driver.state.appState.loopLifecycleEvents = true;
     const statusWrites = vi.spyOn(driver.state.terminal, 'setProgramStatus').mockImplementation(() => {});
     const rootStatus = () => statusWrites.mock.calls
       .findLast(([status]) => status.id === undefined)?.[0];
 
-    driver.handleUserInput('block root');
-    expect(driver.state.appState.streamingPhase).toBe('waiting');
+    driver.handleUserInput('BLOCKED_PROMPT_TEXT');
+    await vi.waitFor(() => { expect(session.prompt).toHaveBeenCalledOnce(); });
+    const promptId = (session.prompt.mock.calls[0] as unknown as [unknown, { promptId: string }])[1].promptId;
+    expect(stripSgr(renderTranscript(driver))).toContain('BLOCKED_PROMPT_TEXT');
 
-    driver.sessionEventHandler.handleEvent(
-      {
-        type: 'prompt.completed',
-        agentId: 'main',
-        sessionId: 'ses-1',
-        promptId: 'prompt-blocked',
-        finishedAt: '2026-01-01T00:00:00.000Z',
-        reason: 'blocked',
-      } as Event,
-      () => {},
-    );
+    const handle = (event: Event) => driver.sessionEventHandler.handleEvent(event, () => {});
+    handle({ type: 'turn.started', agentId: 'main', sessionId: 'ses-1', turnId: 3, promptId, origin: { kind: 'user' } } as Event);
+    handle({
+      type: 'turn.ended',
+      agentId: 'main',
+      sessionId: 'ses-1',
+      turnId: 3,
+      reason: 'blocked',
+      error: { code: 'prompt.blocked', message: 'Policy gate: keep the logs.', name: 'Error2', retryable: false },
+      interruptReason: 'blocked',
+      continuation: 'none',
+      promptIds: [promptId],
+    } as Event);
+    handle({
+      type: 'prompt.completed',
+      agentId: 'main',
+      sessionId: 'ses-1',
+      promptId,
+      finishedAt: '2026-01-01T00:00:00.000Z',
+      reason: 'blocked',
+    } as Event);
 
     expect(driver.state.appState.streamingPhase).toBe('idle');
-    expect(rootStatus()).toMatchObject({
-      state: 'error',
-      message: 'Turn blocked by a prompt hook',
-    });
+    expect(driver.state.transcriptEntries.some((entry) => entry.kind === 'user')).toBe(false);
+    const transcript = stripSgr(renderTranscript(driver));
+    expect(transcript).not.toContain('BLOCKED_PROMPT_TEXT');
+    expect(transcript.match(/Turn stopped: prompt hook blocked the request\./g)).toHaveLength(1);
+    expect(rootStatus()).toMatchObject({ state: 'error', message: 'Policy gate: keep the logs.' });
+  });
+
+  it('withdraws a prompt whose hook gate failed, shows the hook error, and goes idle when its turn ends failed', async () => {
+    const { driver, session } = await makeDriver();
+    driver.state.appState.loopLifecycleEvents = true;
+    const statusWrites = vi.spyOn(driver.state.terminal, 'setProgramStatus').mockImplementation(() => {});
+    const rootStatus = () => statusWrites.mock.calls
+      .findLast(([status]) => status.id === undefined)?.[0];
+
+    driver.handleUserInput('GATE_FAILED_PROMPT_TEXT');
+    await vi.waitFor(() => { expect(session.prompt).toHaveBeenCalledOnce(); });
+    const promptId = (session.prompt.mock.calls[0] as unknown as [unknown, { promptId: string }])[1].promptId;
+
+    const handle = (event: Event) => driver.sessionEventHandler.handleEvent(event, () => {});
+    handle({ type: 'turn.started', agentId: 'main', sessionId: 'ses-1', turnId: 5, promptId, origin: { kind: 'user' } } as Event);
+    handle({
+      type: 'turn.ended',
+      agentId: 'main',
+      sessionId: 'ses-1',
+      turnId: 5,
+      reason: 'failed',
+      error: { code: 'internal', message: 'Prompt hook failed: gate exploded', name: 'Error2', retryable: false },
+      interruptReason: 'error',
+      continuation: 'none',
+      promptIds: [promptId],
+    } as Event);
+
+    expect(driver.state.appState.streamingPhase).toBe('idle');
+    expect(driver.state.transcriptEntries.some((entry) => entry.kind === 'user')).toBe(false);
+    const transcript = stripSgr(renderTranscript(driver));
+    expect(transcript).not.toContain('GATE_FAILED_PROMPT_TEXT');
+    expect(transcript.match(/Prompt hook failed: gate exploded/g)).toHaveLength(1);
+    expect(rootStatus()).toMatchObject({ state: 'error', message: 'Prompt hook failed: gate exploded' });
+  });
+
+  it('closes a blocked notification turn without a stop notice or touching the transcript', async () => {
+    const { driver } = await makeDriver();
+    driver.state.appState.loopLifecycleEvents = true;
+    driver.handleUserInput('REAL_PROMPT_TEXT');
+    const handle = (event: Event) => driver.sessionEventHandler.handleEvent(event, () => {});
+    handle({ type: 'turn.started', agentId: 'main', sessionId: 'ses-1', turnId: 4, origin: { kind: 'system_trigger', name: 'notification' } } as Event);
+    handle({
+      type: 'turn.ended',
+      agentId: 'main',
+      sessionId: 'ses-1',
+      turnId: 4,
+      reason: 'blocked',
+      error: { code: 'prompt.blocked', message: 'Policy gate: keep the logs.', name: 'Error2', retryable: false },
+      interruptReason: 'blocked',
+      continuation: 'none',
+      promptIds: [],
+    } as Event);
+
+    expect(driver.state.appState.streamingPhase).toBe('idle');
+    const transcript = stripSgr(renderTranscript(driver));
+    expect(transcript).toContain('REAL_PROMPT_TEXT');
+    expect(transcript).not.toContain('Turn stopped: prompt hook blocked the request.');
   });
 
   it('keeps a goal continuation active while a queued skill rejection settles', async () => {
@@ -5942,7 +6035,6 @@ command = "vim"
             createdAt: '2026-01-01T00:00:00.000Z',
             state: 'running',
             steered: true,
-            turnId: 1,
           });
         })),
       });

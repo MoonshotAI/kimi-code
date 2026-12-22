@@ -9,7 +9,6 @@
     "packages/agent-core-v2/test/agent/loop/dynamicActiveTools.verify.test.ts": 1,
     "packages/agent-core-v2/test/agent/loop/loop.test.ts": 1,
     "packages/agent-core-v2/test/agent/prompt/promptService.test.ts": 1,
-    "packages/agent-core-v2/test/features/task/wire-history.test.ts": 1,
-    "packages/agent-core-v2/test/tool/tool.test.ts": 1
+    "packages/agent-core-v2/test/features/task/wire-history.test.ts": 1
   }
 }

@@ -5,6 +5,7 @@ import { computerUseToolName } from './computerUseToolName';
 import { humanizeCronSchedule } from './cronSchedule';
 import { isAbsoluteLocalPath } from './isAbsoluteLocalPath';
 import { normalizeToolName } from './normalizeToolName';
+import { parseToolArg } from './parseToolArg';
 import { basename } from './pathBasename';
 
 const TOOL_LABEL_KEYS: Record<string, string> = {
@@ -69,7 +70,7 @@ function computerUseLabel(t: Translator, tool: string, arg?: string): string {
     return words.charAt(0).toUpperCase() + words.slice(1);
   }
   if (tool === 'get_app_state' && arg !== undefined) {
-    const mode = parseArg(arg)?.mode;
+    const mode = parseToolArg(arg)?.mode;
     if (mode === 'image') return t('tools.label.computerUse.screenshotApp');
     if (mode === 'ax') return t('tools.label.computerUse.readApp');
   }
@@ -80,7 +81,7 @@ export function toolLabel(t: Translator, name: string, arg?: string): string {
   const computerUseTool = computerUseToolName(name);
   if (computerUseTool) return computerUseLabel(t, computerUseTool, arg);
   const normalized = normalizeToolName(name);
-  if (normalized === 'croncreate' && arg !== undefined && parseArg(arg)?.recurring === false) {
+  if (normalized === 'croncreate' && arg !== undefined && parseToolArg(arg)?.recurring === false) {
     return t('tools.label.cron_create_once');
   }
   const key = TOOL_LABEL_KEYS[normalized];
@@ -109,19 +110,8 @@ function isEmptyArg(arg: string, d: Record<string, unknown> | null): boolean {
   return false;
 }
 
-function parseArg(arg: string): Record<string, unknown> | null {
-  const s = arg.trim();
-  if (!s.startsWith('{')) return null;
-  try {
-    const v = JSON.parse(s);
-    return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
-  } catch {
-    return null;
-  }
-}
-
 export function parsePartialArg(arg: string): Record<string, unknown> | null {
-  const complete = parseArg(arg);
+  const complete = parseToolArg(arg);
   if (complete) return complete;
   const s = arg.trim();
   if (!s.startsWith('{')) return null;
@@ -245,7 +235,7 @@ function computerUseSummary(t: Translator, tool: string, d: Record<string, unkno
 }
 
 function computerUseToolSummary(t: Translator, tool: string, arg: string, full: boolean): string {
-  const d = parseArg(arg);
+  const d = parseToolArg(arg);
   if (d) return full ? '' : clip(computerUseSummary(t, tool, d));
   const text = arg.replace(/^·\s*/, '').trim();
   if (text === 'null' || /^[{["]/.test(text)) return '';
@@ -342,7 +332,7 @@ function computerUseFieldValue(t: Translator, key: string, value: unknown): stri
 
 export function computerUseArgFields(t: Translator, name: string, arg: string): ToolArgField[] {
   if (!computerUseToolName(name)) return [];
-  const d = parseArg(arg);
+  const d = parseToolArg(arg);
   if (!d) return [];
   const present = Object.entries(d).filter(([, value]) => value !== null && value !== undefined && value !== '');
   const known = [...COMPUTER_USE_FIELD_KEYS.keys()].filter((key) => present.some(([k]) => k === key));
@@ -362,7 +352,7 @@ export function toolSummary(t: Translator, name: string, arg: string, full = fal
   if (computerUseTool) return computerUseToolSummary(t, computerUseTool, arg, full);
   const c = (s: string, max = SUMMARY_MAX): string => (full ? s.trim() : clip(s, max));
   try {
-    const d = parseArg(arg);
+    const d = parseToolArg(arg);
     if (!full && isEmptyArg(arg, d)) return '';
     const fallback = () => c(arg.replace(/^·\s*/, ''));
     if (!d) return fallback();
@@ -475,7 +465,7 @@ export function toolSummary(t: Translator, name: string, arg: string, full = fal
 const ACTIVITY_FILE_KINDS = new Set(['read', 'write', 'edit', 'multi_edit']);
 
 export function activityToolSummary(t: Translator, name: string, arg: string, full = false): string {
-  const parsed = parseArg(arg);
+  const parsed = parseToolArg(arg);
   const d = parsed ?? parsePartialArg(arg);
   const summaryArg = parsed || !d ? arg : JSON.stringify(d);
   if (d && ACTIVITY_FILE_KINDS.has(normalizeToolName(name))) {

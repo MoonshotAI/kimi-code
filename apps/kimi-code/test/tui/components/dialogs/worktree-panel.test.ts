@@ -1,7 +1,7 @@
 import { stripVTControlCharacters } from 'node:util';
 
 import type { KimiWorktree } from '@moonshot-ai/kimi-code-sdk';
-import { TuiAltScreen, type TuiMouseEvent } from '@moonshot-ai/pi-tui';
+import { TuiAltScreen, TuiDomScreen, type TuiMouseEvent } from '@moonshot-ai/pi-tui';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { VirtualTerminal } from '../../../../../../packages/pi-tui/test/virtual-terminal';
@@ -17,6 +17,8 @@ import {
   WorktreePanelComponent,
   type WorktreePanelRow,
 } from '#/tui/components/dialogs/worktree-panel';
+import { currentTheme } from '#/tui/theme';
+import { documentTheme } from '#/tui/theme/dom-color';
 
 const ENTER = '\r';
 const ESC = '\u001B';
@@ -345,6 +347,7 @@ describe('WorktreePanelComponent', () => {
     const { panel, handlers } = makePanel('source', { layout: { maxBodyRows: 3 } });
     const vt = new VirtualTerminal(100, 14);
     const ui = new TuiAltScreen(vt);
+    if (ui instanceof TuiDomScreen) ui.document.theme = documentTheme(currentTheme.palette);
     ui.setLayoutRoot(panel);
     ui.start();
     ui.setFocus(panel);

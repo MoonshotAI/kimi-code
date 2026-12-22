@@ -1,5 +1,4 @@
-import { createServer as createHttpServer, type Server as HttpServer } from 'node:http';
-import type { AddressInfo as HttpAddress } from 'node:net';
+import { startMcpIssuer, type McpIssuerOptions } from '@moonshot-ai/testkit/fixtures';
 
 import type { OAuthClientInformationFull } from '@modelcontextprotocol/sdk/shared/auth.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -68,160 +67,12 @@ async function readyProvider(fixture: Fixture): Promise<McpOAuthClientProvider> 
   return provider;
 }
 
-interface FakeAuthServer {
-  readonly url: string;
-  readonly counts: { register: number; exchange: number; refresh: number };
-  readonly registerScopes: Array<string | undefined>;
-}
+type FakeAuthServer = Awaited<ReturnType<typeof startMcpIssuer>>;
 
-async function startFakeAuthServer(
-  options: { readonly rejectRefreshToken?: boolean; readonly refreshExpiresIn?: number } = {},
-): Promise<FakeAuthServer> {
-  const counts = { register: 0, exchange: 0, refresh: 0 };
-  const registerScopes: Array<string | undefined> = [];
-  const httpServer: HttpServer = createHttpServer((req, res) => {
-    if (req.method !== 'POST' || (req.url !== '/token' && req.url !== '/register')) {
-      res.writeHead(404).end();
-      return;
-    }
-    let body = '';
-    req.on('data', (chunk: Buffer) => {
-      body += chunk.toString('utf-8');
-    });
-    req.on('end', () => {
-      if (req.url === '/register') {
-        counts.register += 1;
-        const metadata = JSON.parse(body) as Record<string, unknown>;
-        registerScopes.push(typeof metadata['scope'] === 'string' ? (metadata['scope'] as string) : undefined);
-        res.writeHead(201, { 'content-type': 'application/json' });
-        res.end(JSON.stringify({ ...metadata, client_id: `test-client-${counts.register}` }));
-        return;
-      }
-      const grantType = new URLSearchParams(body).get('grant_type');
-      if (grantType === 'authorization_code') counts.exchange += 1;
-      if (grantType === 'refresh_token') {
-        counts.refresh += 1;
-        if (options.rejectRefreshToken === true) {
-          res.writeHead(400, { 'content-type': 'application/json' });
-          res.end(JSON.stringify({ error: 'invalid_grant' }));
-          return;
-        }
-      }
-      res.writeHead(200, { 'content-type': 'application/json' });
-      res.end(
-        JSON.stringify({
-          access_token: 'fresh-token',
-          token_type: 'Bearer',
-          expires_in: options.refreshExpiresIn ?? 3600,
-        }),
-      );
-    });
-  });
-  await new Promise<void>((resolve) => httpServer.listen(0, '127.0.0.1', resolve));
-  cleanups.push(
-    () =>
-      new Promise<void>((resolve, reject) => {
-        httpServer.close((err) => {
-          if (err) {
-            reject(err);
-            return;
-          }
-          resolve();
-        });
-      }),
-  );
-  const port = (httpServer.address() as HttpAddress).port;
-  return { url: `http://127.0.0.1:${port}`, counts, registerScopes };
-}
-
-async function startHangingServer(): Promise<{ readonly url: string; readonly counts: { requests: number } }> {
-  const counts = { requests: 0 };
-  const httpServer: HttpServer = createHttpServer(() => {
-    counts.requests += 1;
-  });
-  await new Promise<void>((resolve) => httpServer.listen(0, '127.0.0.1', resolve));
-  cleanups.push(
-    () =>
-      new Promise<void>((resolve, reject) => {
-        httpServer.close((err) => {
-          if (err) {
-            reject(err);
-            return;
-          }
-          resolve();
-        });
-        httpServer.closeAllConnections();
-      }),
-  );
-  const port = (httpServer.address() as HttpAddress).port;
-  return { url: `http://127.0.0.1:${port}`, counts };
-}
-
-interface GatedExchangeAuthServer {
-  readonly url: string;
-  readonly counts: { register: number; exchange: number };
-  readonly exchangeStarted: Promise<void>;
-  readonly releaseExchange: () => void;
-}
-
-async function startGatedExchangeAuthServer(): Promise<GatedExchangeAuthServer> {
-  const counts = { register: 0, exchange: 0 };
-  let signalExchangeStarted: () => void = () => undefined;
-  const exchangeStarted = new Promise<void>((resolve) => {
-    signalExchangeStarted = resolve;
-  });
-  let releaseExchange: () => void = () => undefined;
-  const exchangeReleased = new Promise<void>((resolve) => {
-    releaseExchange = resolve;
-  });
-  const httpServer: HttpServer = createHttpServer((req, res) => {
-    if (req.method !== 'POST' || (req.url !== '/token' && req.url !== '/register')) {
-      res.writeHead(404).end();
-      return;
-    }
-    let body = '';
-    req.on('data', (chunk: Buffer) => {
-      body += chunk.toString('utf-8');
-    });
-    req.on('end', () => {
-      if (req.url === '/register') {
-        counts.register += 1;
-        const metadata = JSON.parse(body) as Record<string, unknown>;
-        res.writeHead(201, { 'content-type': 'application/json' });
-        res.end(JSON.stringify({ ...metadata, client_id: `test-client-${counts.register}` }));
-        return;
-      }
-      if (new URLSearchParams(body).get('grant_type') !== 'authorization_code') {
-        res.writeHead(400, { 'content-type': 'application/json' });
-        res.end(JSON.stringify({ error: 'unsupported_grant_type' }));
-        return;
-      }
-      counts.exchange += 1;
-      signalExchangeStarted();
-      res.on('error', () => undefined);
-      void exchangeReleased.then(() => {
-        res.writeHead(200, { 'content-type': 'application/json' });
-        res.end(
-          JSON.stringify({ access_token: 'fresh-token', token_type: 'Bearer', expires_in: 3600 }),
-        );
-      });
-    });
-  });
-  await new Promise<void>((resolve) => httpServer.listen(0, '127.0.0.1', resolve));
-  cleanups.push(
-    () =>
-      new Promise<void>((resolve, reject) => {
-        httpServer.close((err) => {
-          if (err) {
-            reject(err);
-            return;
-          }
-          resolve();
-        });
-      }),
-  );
-  const port = (httpServer.address() as HttpAddress).port;
-  return { url: `http://127.0.0.1:${port}`, counts, exchangeStarted, releaseExchange };
+async function startFakeAuthServer(options?: McpIssuerOptions): Promise<FakeAuthServer> {
+  const server = await startMcpIssuer(options);
+  cleanups.push(server.close);
+  return server;
 }
 
 function authServerState(
@@ -312,7 +163,7 @@ async function blockedRefreshFixture(options?: {
   };
   const fixture = makeFixture(store, options ?? {});
   cleanups.push(() => fixture.service.dispose());
-  const authServer = await startFakeAuthServer({ refreshExpiresIn: 60 });
+  const authServer = await startFakeAuthServer({ expiresIn: 60 });
   const provider = await readyProvider(fixture);
   const state = authServerState(authServer.url);
   await provider.saveDiscoveryState(state.discovery);
@@ -529,33 +380,8 @@ describe('McpOAuthService single-flight refresh', () => {
     const fixture = makeFixture();
     cleanups.push(() => fixture.service.dispose());
 
-    let tokenRequests = 0;
-    const httpServer: HttpServer = createHttpServer((req, res) => {
-      if (req.url === '/token' && req.method === 'POST') {
-        tokenRequests += 1;
-        res.writeHead(200, { 'content-type': 'application/json' });
-        res.end(
-          JSON.stringify({ access_token: 'fresh-token', token_type: 'Bearer', expires_in: 3600 }),
-        );
-        return;
-      }
-      res.writeHead(404).end();
-    });
-    await new Promise<void>((resolve) => httpServer.listen(0, '127.0.0.1', resolve));
-    cleanups.push(
-      () =>
-        new Promise<void>((resolve, reject) => {
-          httpServer.close((err) => {
-            if (err) {
-              reject(err);
-              return;
-            }
-            resolve();
-          });
-        }),
-    );
-    const port = (httpServer.address() as HttpAddress).port;
-    const authServerUrl = `http://127.0.0.1:${port}`;
+    const issuer = await startFakeAuthServer({ registration: false });
+    const authServerUrl = issuer.url;
 
     const provider = await readyProvider(fixture);
     await provider.saveDiscoveryState({
@@ -586,7 +412,7 @@ describe('McpOAuthService single-flight refresh', () => {
       fixture.service.refresh(SERVER_NAME, SERVER_URL),
       fixture.service.refresh(SERVER_NAME, SERVER_URL),
     ]);
-    expect(tokenRequests).toBe(1);
+    expect(issuer.counts.token).toBe(1);
     expect(await fixture.service.tokenState(SERVER_NAME, SERVER_URL)).toMatchObject({
       hasTokens: true,
       expired: false,
@@ -595,7 +421,7 @@ describe('McpOAuthService single-flight refresh', () => {
   }, 15000);
 
   it('bounds a hung authorization-server request by the configured request timeout', async () => {
-    const hanging = await startHangingServer();
+    const hanging = await startFakeAuthServer({ hold: 'all' });
     const fixture = makeFixture(createMemoryMcpOAuthStore(), { authRequestTimeoutMs: 50 });
     cleanups.push(() => fixture.service.dispose());
     const provider = fixture.service.getProvider(SERVER_NAME, hanging.url);
@@ -647,7 +473,7 @@ describe('McpOAuthService single-flight refresh', () => {
   it('emits tokens-invalidated when the SDK invalidates a rejected refresh grant', async () => {
     const fixture = makeFixture();
     cleanups.push(() => fixture.service.dispose());
-    const authServer = await startFakeAuthServer({ rejectRefreshToken: true });
+    const authServer = await startFakeAuthServer({ refresh: 'invalid_grant' });
     const provider = await readyProvider(fixture);
     await provider.saveDiscoveryState(authServerState(authServer.url).discovery);
     await provider.saveClientInformation(authServerState(authServer.url).client);
@@ -673,34 +499,10 @@ describe('McpOAuthService single-flight refresh', () => {
     const fixture = makeFixture();
     cleanups.push(() => fixture.service.dispose());
 
-    const grant = {
-      access_token: 'rotated-access',
-      refresh_token: 'rotated-refresh',
-      token_type: 'Bearer',
-      expires_in: 3600,
-    };
-    const httpServer: HttpServer = createHttpServer((req, res) => {
-      if (req.url === '/token' && req.method === 'POST') {
-        res.writeHead(200, { 'content-type': 'application/json' });
-        res.end(JSON.stringify(grant));
-        return;
-      }
-      res.writeHead(404).end();
+    const { url: authServerUrl } = await startFakeAuthServer({
+      registration: false,
+      token: { accessToken: 'rotated-access', refreshToken: 'rotated-refresh' },
     });
-    await new Promise<void>((resolve) => httpServer.listen(0, '127.0.0.1', resolve));
-    cleanups.push(
-      () =>
-        new Promise<void>((resolve, reject) => {
-          httpServer.close((err) => {
-            if (err) {
-              reject(err);
-              return;
-            }
-            resolve();
-          });
-        }),
-    );
-    const authServerUrl = `http://127.0.0.1:${(httpServer.address() as HttpAddress).port}`;
 
     const provider = await readyProvider(fixture);
     const state = authServerState(authServerUrl);
@@ -923,7 +725,7 @@ describe('McpOAuthService interactive flow serialization', () => {
   it('skips a refresh that fires while an interactive flow owns the credential', async () => {
     const fixture = makeFixture();
     cleanups.push(() => fixture.service.dispose());
-    const authServer = await startFakeAuthServer({ rejectRefreshToken: true });
+    const authServer = await startFakeAuthServer({ refresh: 'invalid_grant' });
     const provider = await readyProvider(fixture);
     await provider.saveDiscoveryState(authServerState(authServer.url).discovery);
     await provider.saveTokens({
@@ -967,7 +769,7 @@ describe('McpOAuthService interactive flow serialization', () => {
     const fixture = makeFixture(store);
     cleanups.push(() => fixture.service.dispose());
     cleanups.push(() => releaseTokensRead());
-    const authServer = await startFakeAuthServer({ rejectRefreshToken: true });
+    const authServer = await startFakeAuthServer({ refresh: 'invalid_grant' });
     const provider = await readyProvider(fixture);
     await provider.saveDiscoveryState(authServerState(authServer.url).discovery);
     await provider.saveClientInformation(authServerState(authServer.url).client);
@@ -1181,7 +983,7 @@ describe('McpOAuthService interactive flow serialization', () => {
   }, 15000);
 
   it('bounds a hanging protected-resource-metadata request during completion', async () => {
-    const hanging = await startHangingServer();
+    const hanging = await startFakeAuthServer({ hold: 'all' });
     const authServer = await startFakeAuthServer();
     const fixture = makeFixture(createMemoryMcpOAuthStore(), { authRequestTimeoutMs: 50 });
     cleanups.push(() => fixture.service.dispose());
@@ -1202,7 +1004,7 @@ describe('McpOAuthService interactive flow serialization', () => {
   }, 15000);
 
   it('keeps the callback timeout from limiting the token exchange', async () => {
-    const gated = await startGatedExchangeAuthServer();
+    const gated = await startFakeAuthServer({ hold: 'exchange', refresh: false });
     const fixture = makeFixture();
     cleanups.push(() => fixture.service.dispose());
     cleanups.push(() => {
@@ -1226,7 +1028,7 @@ describe('McpOAuthService interactive flow serialization', () => {
   }, 15000);
 
   it('rejects completion without writing tokens when the caller aborts after the callback', async () => {
-    const gated = await startGatedExchangeAuthServer();
+    const gated = await startFakeAuthServer({ hold: 'exchange', refresh: false });
     const fixture = makeFixture();
     cleanups.push(() => fixture.service.dispose());
     cleanups.push(() => gated.releaseExchange());
@@ -1318,7 +1120,7 @@ describe('McpOAuthService proactive refresh scheduling', () => {
   it('waits another midpoint after refreshing into another 60-second grant', async () => {
     const fixture = makeFixture();
     cleanups.push(() => fixture.service.dispose());
-    const authServer = await startFakeAuthServer({ refreshExpiresIn: 60 });
+    const authServer = await startFakeAuthServer({ expiresIn: 60 });
 
     const provider = await readyProvider(fixture);
     const state = authServerState(authServer.url);
@@ -1609,7 +1411,7 @@ describe('McpOAuthService shutdown', () => {
   }, 15000);
 
   it('aborts a hung begin on shutdown and closes the callback listener', async () => {
-    const hanging = await startHangingServer();
+    const hanging = await startFakeAuthServer({ hold: 'all' });
     const fixture = makeFixture();
     cleanups.push(() => fixture.service.dispose());
 
@@ -1636,7 +1438,7 @@ describe('McpOAuthService shutdown', () => {
   }, 15000);
 
   it('writes no tokens when shutdown aborts an in-flight code exchange', async () => {
-    const gated = await startGatedExchangeAuthServer();
+    const gated = await startFakeAuthServer({ hold: 'exchange', refresh: false });
     const fixture = makeFixture();
     cleanups.push(() => fixture.service.dispose());
     cleanups.push(() => gated.releaseExchange());

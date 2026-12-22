@@ -1,5 +1,8 @@
 import type { FsGitStatus, FsGitStatusResponse, FsPullRequest } from './git';
 
+const SHORT_HEAD_LENGTH = 7;
+const ENTRY_FIELDS_BEFORE_PATH: Readonly<Record<string, number>> = { '1': 8, '2': 9, u: 10, '?': 1, '!': 1 };
+
 export function parsePorcelain(
   stdout: string,
   filter: ReadonlySet<string> | undefined,
@@ -10,35 +13,53 @@ export function parsePorcelain(
   let ahead = 0;
   let behind = 0;
   let upstream: string | undefined;
+  let head: string | undefined;
   let detached = false;
   const entries = Object.create(null) as Record<string, FsGitStatus>;
 
   for (let i = 0; i < records.length; i++) {
     const record = records[i]!;
-    if (record.length === 0) continue;
-    if (record.startsWith('## ')) {
-      const parsed = parseBranchHeader(record.slice(3));
-      branch = parsed.branch;
-      ahead = parsed.ahead;
-      behind = parsed.behind;
-      upstream = parsed.upstream;
-      detached = parsed.detached;
+    if (record.startsWith('# ')) {
+      const space = record.indexOf(' ', 2);
+      if (space < 0) continue;
+      const value = record.slice(space + 1);
+      switch (record.slice(2, space)) {
+        case 'branch.oid':
+          if (value !== '(initial)') head = value.slice(0, SHORT_HEAD_LENGTH);
+          break;
+        case 'branch.head':
+          if (value === '(detached)') detached = true;
+          else branch = value;
+          break;
+        case 'branch.upstream':
+          upstream = value;
+          break;
+        case 'branch.ab': {
+          const counts = /^\+(\d+) -(\d+)$/.exec(value);
+          if (counts !== null) {
+            ahead = Number.parseInt(counts[1]!, 10);
+            behind = Number.parseInt(counts[2]!, 10);
+          }
+          break;
+        }
+      }
       continue;
     }
 
-    if (record.length < 4) continue;
-    const xy = record.slice(0, 2);
-    const repoPath = record.slice(3);
+    const kind = record.charAt(0);
+    const fields = ENTRY_FIELDS_BEFORE_PATH[kind];
+    if (fields === undefined) continue;
+    const pathStart = nthSpaceIndex(record, fields) + 1;
+    if (pathStart === 0) continue;
+    if (kind === '2') i++;
+    const xy = fields === 1 ? kind + kind : record.slice(2, 4);
+    const repoPath = record.slice(pathStart);
     const wirePath = pathPrefix !== '' && repoPath.startsWith(pathPrefix)
       ? repoPath.slice(pathPrefix.length)
       : repoPath;
 
-    if (xy.startsWith('R') || xy.startsWith('C')) {
-      i++;
-    }
     if (filter !== undefined && !filter.has(wirePath)) continue;
-    const status = collapseXY(xy);
-    entries[wirePath] = status;
+    entries[wirePath] = collapseXY(xy);
   }
 
   return {
@@ -50,8 +71,18 @@ export function parsePorcelain(
     deletions: 0,
     pullRequest: null,
     upstream,
+    head,
     detached,
   };
+}
+
+function nthSpaceIndex(text: string, n: number): number {
+  let index = -1;
+  for (let found = 0; found < n; found++) {
+    index = text.indexOf(' ', index + 1);
+    if (index < 0) return -1;
+  }
+  return index;
 }
 
 export function parseNumstat(stdout: string): {
@@ -87,42 +118,9 @@ function parseNumstatCount(value: string | undefined): number {
   return Number.isFinite(n) && n > 0 ? n : 0;
 }
 
-function parseBranchHeader(rest: string): {
-  branch: string;
-  ahead: number;
-  behind: number;
-  upstream?: string;
-  detached: boolean;
-} {
-  if (rest.startsWith('HEAD (no branch)')) {
-    return { branch: '', ahead: 0, behind: 0, detached: true };
-  }
-  if (rest.startsWith('No commits yet on ')) {
-    const unborn = rest.slice('No commits yet on '.length);
-    const dots = unborn.indexOf('...');
-    return { branch: dots >= 0 ? unborn.slice(0, dots) : unborn, ahead: 0, behind: 0, detached: false };
-  }
-  let branch = rest;
-  let ahead = 0;
-  let behind = 0;
-
-  const bracket = rest.indexOf(' [');
-  if (bracket >= 0) {
-    branch = rest.slice(0, bracket);
-    const sliced = rest.slice(bracket + 2, rest.length - 1);
-    const aheadMatch = sliced.match(/ahead (\d+)/);
-    const behindMatch = sliced.match(/behind (\d+)/);
-    if (aheadMatch !== null) ahead = Number.parseInt(aheadMatch[1] ?? '0', 10) || 0;
-    if (behindMatch !== null) behind = Number.parseInt(behindMatch[1] ?? '0', 10) || 0;
-  }
-
-  const dots = branch.indexOf('...');
-  let upstream: string | undefined;
-  if (dots >= 0) {
-    upstream = branch.slice(dots + 3);
-    branch = branch.slice(0, dots);
-  }
-  return { branch, ahead, behind, upstream, detached: false };
+export function parseHeadBranch(head: string): string {
+  const match = /^ref:[\t ]*refs\/heads\/(.+?)[\t ]*$/.exec(head.split(/\r?\n/, 1)[0] ?? '');
+  return match?.[1] ?? '';
 }
 
 function collapseXY(xy: string): FsGitStatus {

@@ -1,12 +1,12 @@
 import { getMaxListeners } from 'node:events';
 import { Readable } from 'node:stream';
 
-import { createUserMessage } from '@moonshot-ai/core/llm/message';
+import { createUserMessage, type UserMessage } from '@moonshot-ai/core/llm/message';
 import type { LlmRequest } from '@moonshot-ai/core/llm/request';
 import type { LlmOutcome, LlmRunEvent } from '@moonshot-ai/core/llm/response';
 import { contentsOf } from '@moonshot-ai/core/llm/requester';
 import type { Loop, LoopEmitted } from '@moonshot-ai/core/loop/index';
-import { CoreLoopEvent, lastUserMessage, onCoreTurnLifecycle } from '#/agent/loop/coreLoopEvent';
+import { CoreLoopEvent, onCoreTurnLifecycle } from '#/agent/loop/coreLoopEvent';
 import { subscribeLegacyTurnEvents, type ProjectedTurnEvent } from '#/agent/loop/legacyTurnEventProjector';
 import type { LlmPolicy } from '@moonshot-ai/core/llm/policy/policy';
 import type { LlmRecovery, LlmRecoveryRecord } from '@moonshot-ai/core/llm/policy/recovery';
@@ -37,7 +37,7 @@ import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
 import type { LoopRecordedEvent } from '#/agent/contextMemory/loopEventFold';
 import { IAgentGoalService } from '#/features/goal/goalService';
 import { IAgentFullCompactionService } from '#/features/compaction/fullCompaction';
-import { IAgentLoopService, type Turn } from '#/agent/loop/loop';
+import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentScopeContext, agentContextOf } from '#/agent/scopeContext/scopeContext';
 import type { AgentContext } from '#/agent/agentContext/agentContext';
 import {
@@ -89,7 +89,7 @@ import {
 import { stubPluginService } from '../../features/plugin/app/stubs';
 import { stubBootstrap } from '../../app/bootstrap/stubs';
 import { recordingTelemetry, type TelemetryRecord } from '../../app/telemetry/stubs';
-import { submitPromptTurn } from './stubs';
+import { submitPromptTurn, waitForPrompt } from './stubs';
 import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 
 const testWithProvider = it.extend<TestkitAgentFixtures>(testkitAgentFixtures());
@@ -104,7 +104,6 @@ function onProjected<T extends ProjectedTurnEvent['type']>(
   const loop = ctx.get(IAgentLoopService);
   return subscribeLegacyTurnEvents(ctx.get(IEventBus), {
     agentId: 'main',
-    fallbackMessage: () => lastUserMessage(loop.rawHistory()),
     isTurnEnding: () => loop.snapshot().turn?.ending === true,
     snapshot: () => loop.snapshot(),
     onEvent: (event) => {
@@ -191,10 +190,10 @@ describe('Agent loop', () => {
       [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "system_prompt.settled", "systemPrompt": "You are a deterministic test agent." } }
       [emit] prompt.submitted            { "time": "<time>", "agentId": "main", "promptId": "<msg-1>", "userMessageId": "<msg-1>", "status": "running", "content": [ { "type": "text", "text": "Hello" } ], "origin": { "kind": "user" }, "createdAt": "<time>" }
       [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "prompt.submitted", "message": { "role": "user", "content": [ { "type": "text", "text": "Hello" } ], "attributes": { "promptId": "<msg-1>", "origin": { "kind": "user" }, "createdAt": "<time>", "userMessageId": "<msg-1>" } } } }
-      [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "turn.started", "turnId": 0, "trigger": "normal", "message": { "role": "user", "content": [ { "type": "text", "text": "Hello" } ], "attributes": { "promptId": "<msg-1>", "origin": { "kind": "user" }, "createdAt": "<time>", "userMessageId": "<msg-1>" } } } }
-      [wire] turn.prompt                 { "agentId": "main", "input": [ { "type": "text", "text": "Hello" } ], "origin": { "kind": "user" }, "promptId": "<msg-1>", "turnId": 0, "trigger": "normal", "time": "<time>" }
-      [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "message.appended", "turnId": 0, "step": 0, "source": "normal", "message": { "role": "user", "content": [ { "type": "text", "text": "Hello" } ], "attributes": { "promptId": "<msg-1>", "origin": { "kind": "user" }, "createdAt": "<time>", "userMessageId": "<msg-1>" } } } }
+      [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "turn.started", "turnId": 0, "trigger": "normal", "message": { "role": "user", "content": [ { "type": "text", "text": "Hello" } ], "attributes": { "promptId": "<msg-1>", "origin": { "kind": "user" }, "createdAt": "<time>", "userMessageId": "<msg-1>" } }, "origin": { "kind": "user" }, "promptId": "<msg-1>", "promptIds": [ "<msg-1>" ] } }
+      [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "message.appended", "turnId": 0, "source": "normal", "promptId": "<msg-1>", "message": { "role": "user", "content": [ { "type": "text", "text": "Hello" } ], "attributes": { "promptId": "<msg-1>", "origin": { "kind": "user" }, "createdAt": "<time>", "userMessageId": "<msg-1>" } } } }
       [emit] context.spliced             { "time": "<time>", "agentId": "main", "start": 0, "deleteCount": 0, "messages": [ { "role": "user", "content": [ { "type": "text", "text": "Hello" } ], "id": "<msg-1>", "origin": { "kind": "user" } } ] }
+      [wire] turn.prompt                 { "agentId": "main", "input": [ { "type": "text", "text": "Hello" } ], "origin": { "kind": "user" }, "promptId": "<msg-1>", "turnId": 0, "trigger": "normal", "time": "<time>" }
       [wire] context.append_message      { "agentId": "main", "message": { "role": "user", "content": [ { "type": "text", "text": "Hello" } ], "toolCalls": [], "id": "<msg-1>", "origin": { "kind": "user" } }, "time": "<time>" }
       [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "step.started", "turnId": 0, "step": 1, "stepId": "<uuid-1>" } }
       [emit] prompt.started              { "time": "<time>", "agentId": "main", "promptId": "<msg-1>" }
@@ -225,7 +224,7 @@ describe('Agent loop', () => {
       [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "step.ended", "turnId": 0, "step": 1, "outcome": { "type": "done" }, "timing": {}, "llmTiming": {} } }
       [wire] context.append_loop_event   { "agentId": "main", "event": { "type": "step.end", "uuid": "<uuid-1>", "turnId": "0", "step": 1, "finishReason": "end_turn", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "messageId": "testkit-0", "providerFinishReason": "completed", "rawFinishReason": "stop", "provider": "openai", "model": "mock-model" }, "time": "<time>" }
       [wire] turn.ended                  { "agentId": "main", "turnId": 0, "reason": "completed", "replyModel": { "provider": "openai", "model": "mock-model" }, "modelSteps": [ { "model": "mock-model", "provider": "openai", "isKfc": false, "step": 1, "role": "step" } ], "continuation": "none", "time": "<time>" }
-      [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "turn.ended", "turnId": 0, "outcome": { "type": "done" }, "continuation": "none", "stopReason": "completed" }, "committed": { "type": "turn.ended", "time": "<time>", "agentId": "main", "turnId": 0, "reason": "completed", "replyModel": { "provider": "openai", "model": "mock-model" }, "modelSteps": [ { "model": "mock-model", "provider": "openai", "isKfc": false, "step": 1, "role": "step" } ], "continuation": "none" } }
+      [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "turn.ended", "turnId": 0, "outcome": { "type": "done" }, "promptIds": [ "<msg-1>" ], "stopReason": "completed", "origin": { "kind": "user" }, "promptId": "<msg-1>", "continuation": "none" }, "committed": { "type": "turn.ended", "time": "<time>", "agentId": "main", "turnId": 0, "reason": "completed", "replyModel": { "provider": "openai", "model": "mock-model" }, "modelSteps": [ { "model": "mock-model", "provider": "openai", "isKfc": false, "step": 1, "role": "step" } ], "continuation": "none" } }
     `);
     expect(lastModelInput(model())).toMatchInlineSnapshot(`
       system: <system-prompt>
@@ -1075,7 +1074,7 @@ describe('Agent loop', () => {
   it('fails the turn after a filtered step completes', async () => {
     const coreEnds: LoopEmitted[] = [];
     const subscription = ctx.get(IEventBus).subscribe(CoreLoopEvent, (envelope) => {
-      if (envelope.event.type === 'step.ended' || envelope.event.type === 'turn.ended') {
+      if ((envelope.event.type === 'step.ended') || envelope.event.type === 'turn.ended') {
         coreEnds.push(envelope.event);
       }
     });
@@ -1086,10 +1085,10 @@ describe('Agent loop', () => {
       [emit] agent.status.updated        { "time": "<time>", "agentId": "main", "model": "mock-model", "thinkingEffort": "off", "maxContextTokens": 1000000 }
       [emit] prompt.submitted            { "time": "<time>", "agentId": "main", "promptId": "<msg-1>", "userMessageId": "<msg-1>", "status": "running", "content": [ { "type": "text", "text": "Hello" } ], "origin": { "kind": "user" }, "createdAt": "<time>" }
       [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "prompt.submitted", "message": { "role": "user", "content": [ { "type": "text", "text": "Hello" } ], "attributes": { "promptId": "<msg-1>", "origin": { "kind": "user" }, "createdAt": "<time>", "userMessageId": "<msg-1>" } } } }
-      [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "turn.started", "turnId": 0, "trigger": "normal", "message": { "role": "user", "content": [ { "type": "text", "text": "Hello" } ], "attributes": { "promptId": "<msg-1>", "origin": { "kind": "user" }, "createdAt": "<time>", "userMessageId": "<msg-1>" } } } }
-      [wire] turn.prompt                 { "agentId": "main", "input": [ { "type": "text", "text": "Hello" } ], "origin": { "kind": "user" }, "promptId": "<msg-1>", "turnId": 0, "trigger": "normal", "time": "<time>" }
-      [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "message.appended", "turnId": 0, "step": 0, "source": "normal", "message": { "role": "user", "content": [ { "type": "text", "text": "Hello" } ], "attributes": { "promptId": "<msg-1>", "origin": { "kind": "user" }, "createdAt": "<time>", "userMessageId": "<msg-1>" } } } }
+      [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "turn.started", "turnId": 0, "trigger": "normal", "message": { "role": "user", "content": [ { "type": "text", "text": "Hello" } ], "attributes": { "promptId": "<msg-1>", "origin": { "kind": "user" }, "createdAt": "<time>", "userMessageId": "<msg-1>" } }, "origin": { "kind": "user" }, "promptId": "<msg-1>", "promptIds": [ "<msg-1>" ] } }
+      [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "message.appended", "turnId": 0, "source": "normal", "promptId": "<msg-1>", "message": { "role": "user", "content": [ { "type": "text", "text": "Hello" } ], "attributes": { "promptId": "<msg-1>", "origin": { "kind": "user" }, "createdAt": "<time>", "userMessageId": "<msg-1>" } } } }
       [emit] context.spliced             { "time": "<time>", "agentId": "main", "start": 0, "deleteCount": 0, "messages": [ { "role": "user", "content": [ { "type": "text", "text": "Hello" } ], "id": "<msg-1>", "origin": { "kind": "user" } } ] }
+      [wire] turn.prompt                 { "agentId": "main", "input": [ { "type": "text", "text": "Hello" } ], "origin": { "kind": "user" }, "promptId": "<msg-1>", "turnId": 0, "trigger": "normal", "time": "<time>" }
       [wire] context.append_message      { "agentId": "main", "message": { "role": "user", "content": [ { "type": "text", "text": "Hello" } ], "toolCalls": [], "id": "<msg-1>", "origin": { "kind": "user" } }, "time": "<time>" }
       [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "step.started", "turnId": 0, "step": 1, "stepId": "<uuid-1>" } }
       [emit] prompt.started              { "time": "<time>", "agentId": "main", "promptId": "<msg-1>" }
@@ -1116,7 +1115,7 @@ describe('Agent loop', () => {
       [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "step.ended", "turnId": 0, "step": 1, "outcome": { "type": "done" }, "timing": {}, "llmTiming": {} } }
       [wire] context.append_loop_event   { "agentId": "main", "event": { "type": "step.end", "uuid": "<uuid-1>", "turnId": "0", "step": 1, "finishReason": "filtered", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "messageId": "testkit-0", "providerFinishReason": "filtered", "rawFinishReason": "content_filter", "provider": "openai", "model": "mock-model" }, "time": "<time>" }
       [wire] turn.ended                  { "agentId": "main", "turnId": 0, "reason": "failed", "error": { "code": "provider.filtered", "message": "Provider safety policy blocked the response.", "name": "ProviderFilteredError", "details": { "finishReason": "filtered" }, "retryable": false }, "replyModel": { "provider": "openai", "model": "mock-model" }, "modelSteps": [ { "model": "mock-model", "provider": "openai", "isKfc": false, "step": 1, "role": "step" } ], "continuation": "none", "time": "<time>" }
-      [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "turn.ended", "turnId": 0, "outcome": { "type": "failed", "error": { "code": "provider.filtered", "details": { "finishReason": "filtered" }, "retryable": false, "name": "ProviderFilteredError" } }, "continuation": "none", "stopReason": "filtered" }, "committed": { "type": "turn.ended", "time": "<time>", "agentId": "main", "turnId": 0, "reason": "failed", "error": { "code": "provider.filtered", "message": "Provider safety policy blocked the response.", "name": "ProviderFilteredError", "details": { "finishReason": "filtered" }, "retryable": false }, "interruptReason": "filtered", "replyModel": { "provider": "openai", "model": "mock-model" }, "modelSteps": [ { "model": "mock-model", "provider": "openai", "isKfc": false, "step": 1, "role": "step" } ], "continuation": "none" } }
+      [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "turn.ended", "turnId": 0, "outcome": { "type": "failed", "error": { "code": "provider.filtered", "details": { "finishReason": "filtered" }, "retryable": false, "name": "ProviderFilteredError" } }, "promptIds": [ "<msg-1>" ], "stopReason": "filtered", "origin": { "kind": "user" }, "promptId": "<msg-1>", "continuation": "none" }, "committed": { "type": "turn.ended", "time": "<time>", "agentId": "main", "turnId": 0, "reason": "failed", "error": { "code": "provider.filtered", "message": "Provider safety policy blocked the response.", "name": "ProviderFilteredError", "details": { "finishReason": "filtered" }, "retryable": false }, "interruptReason": "filtered", "replyModel": { "provider": "openai", "model": "mock-model" }, "modelSteps": [ { "model": "mock-model", "provider": "openai", "isKfc": false, "step": 1, "role": "step" } ], "continuation": "none" } }
     `);
 
     const stepCompleted = ctx.allEvents.find(
@@ -1133,7 +1132,7 @@ describe('Agent loop', () => {
     expect(coreEnds).toMatchObject([
       { type: 'step.ended', outcome: { type: 'done' } },
       {
-        type: 'turn.ended',
+        type: 'turn.ended', promptIds: [expect.any(String)],
         outcome: {
           type: 'failed',
           error: {
@@ -1506,12 +1505,17 @@ describe('Agent loop', () => {
     const release = deferred();
     const firstPrompt = 'Cancel this prompt.';
     const nextPrompt = 'Keep this prompt.';
-    const hook = agentLoop.hooks.onBeforeSubmitPrompt.register('hold-starting-prompt', async (context, next) => {
-      if (context.promptMessage.content.some((part) => part.type === 'text' && part.text === firstPrompt)) {
-        entered.resolve();
-        await release.promise;
-      }
-      await next();
+    const hook = agentLoop.addLoopHook({
+      id: 'hold-starting-prompt',
+      point: 'turn.starting',
+      hook: async (event) => {
+        const hit = event.pending.some((item) => item.kind === 'normal' && item.message.content.some((part) => part.type === 'text' && part.text === firstPrompt));
+        if (hit) {
+          entered.resolve();
+          await release.promise;
+        }
+        return undefined;
+      },
     });
     model.script(say('Here is the reply.'));
     try {
@@ -1547,13 +1551,18 @@ describe('Agent loop', () => {
     const firstPrompt = 'Cancel this prompt.';
     const nextPrompt = 'Keep this prompt.';
     let hookSignal: AbortSignal | undefined;
-    const hook = agentLoop.hooks.onBeforeSubmitPrompt.register('hold-starting-prompt', async (context, next) => {
-      if (context.promptMessage.content.some((part) => part.type === 'text' && part.text === firstPrompt)) {
-        hookSignal = context.signal;
-        entered.resolve();
-        await release.promise;
-      }
-      await next();
+    const hook = agentLoop.addLoopHook({
+      id: 'hold-starting-prompt',
+      point: 'turn.starting',
+      hook: async (event, signal) => {
+        const hit = event.pending.some((item) => item.kind === 'normal' && item.message.content.some((part) => part.type === 'text' && part.text === firstPrompt));
+        if (hit) {
+          hookSignal = signal;
+          entered.resolve();
+          await release.promise;
+        }
+        return undefined;
+      },
     });
     model.script(say('Here is the reply.'));
     try {
@@ -1563,14 +1572,14 @@ describe('Agent loop', () => {
         attributes: { promptId: 'starting-prompt', origin: { kind: 'user' } },
       }).turn;
       await entered.promise;
-      const launched = agentLoop.waitPrompt('starting-prompt', 'launched');
+      const launched = waitForPrompt(agentLoop, 'starting-prompt', 'launched');
 
       expect(agentLoop.cancel()).toBe(true);
       expect(hookSignal?.aborted).toBe(true);
       release.resolve();
       await expect(launched).resolves.toBeUndefined();
       await expect(starting.result).resolves.toMatchObject({ type: 'cancelled' });
-      await expect(agentLoop.waitPrompt('starting-prompt', 'settled')).resolves.toMatchObject({ state: 'cancelled' });
+      await expect(waitForPrompt(agentLoop, 'starting-prompt', 'settled')).resolves.toMatchObject({ state: 'cancelled' });
 
       const next = submitTurn(agentLoop, nextPrompt).turn;
       await expect(next.result).resolves.toMatchObject({ type: 'completed' });
@@ -1600,13 +1609,13 @@ describe('Agent loop', () => {
         content: [{ type: 'text', text: firstPrompt }],
         attributes: { promptId: 'queued-first', origin: { kind: 'user' } },
       }).turn;
-      const launched = agentLoop.waitPrompt('queued-first', 'launched');
+      const launched = waitForPrompt(agentLoop, 'queued-first', 'launched');
       expect(agentLoop.loop.state.inbox.normal).toHaveLength(1);
 
       expect(agentLoop.cancel()).toBe(true);
       await expect(launched).resolves.toBeUndefined();
       await expect(queued.result).resolves.toMatchObject({ type: 'cancelled' });
-      await expect(agentLoop.waitPrompt('queued-first', 'settled')).resolves.toMatchObject({ state: 'cancelled' });
+      await expect(waitForPrompt(agentLoop, 'queued-first', 'settled')).resolves.toMatchObject({ state: 'cancelled' });
 
       const next = submitTurn(agentLoop, nextPrompt).turn;
       hold?.dispose();
@@ -1631,12 +1640,12 @@ describe('Agent loop', () => {
     });
     expect(agentLoop.loop.state.gated).toBe(true);
     expect(agentLoop.cancel()).toBe(true);
-    await expect(agentLoop.waitPrompt(id, 'launched')).resolves.toBeUndefined();
-    await expect(agentLoop.waitPrompt(id, 'settled')).resolves.toMatchObject({ state: 'cancelled' });
+    await expect(waitForPrompt(agentLoop, id, 'launched')).resolves.toBeUndefined();
+    await expect(waitForPrompt(agentLoop, id, 'settled')).resolves.toMatchObject({ state: 'cancelled' });
 
-    const next = await agentLoop.submit({ input: [{ type: 'text', text: nextPrompt }], promptId: 'after-startup' });
-    expect(next).toMatchObject({ turn_id: 0 });
-    await expect(agentLoop.waitPrompt('after-startup', 'settled')).resolves.toMatchObject({ state: 'completed' });
+    const next = agentLoop.submit({ role: 'user', content: [{ type: 'text', text: nextPrompt }], attributes: { promptId: 'after-startup', origin: { kind: 'user' } } });
+    expect(next).toMatchObject({ id: 'after-startup', acceptedAs: 'queue' });
+    await expect(waitForPrompt(agentLoop, 'after-startup', 'settled')).resolves.toMatchObject({ state: 'completed' });
     expect(model.requests('main').map((request) => request.firstUserText)).toEqual([nextPrompt]);
     await agent.expectResumeMatches();
   });
@@ -1646,7 +1655,7 @@ describe('Agent loop', () => {
     const agentLoop = agent.get(IAgentLoopService);
     const metadata = agent.get(ISessionMetadata);
     model.script(held('first', say('Original answer.')), say('Fresh answer.'));
-    const first = agentLoop.submit({ input: [{ type: 'text', text: 'Original question.' }], promptId: 'active' });
+    agentLoop.submit(userPrompt('Original question.', 'active'));
     await model.hold('first').reached();
     const stall = stallSessionMetadataWrites(agent);
     try {
@@ -1658,12 +1667,12 @@ describe('Agent loop', () => {
       expect(agentLoop.cancel({ promptId: 'withdrawn' })).toBe(true);
       model.hold('first').release();
 
-      await expect(first).resolves.toMatchObject({ turn_id: 0 });
       await steer;
-      await expect(agentLoop.waitPrompt('active', 'settled')).resolves.toMatchObject({ state: 'completed' });
-      await expect(agentLoop.waitPrompt('withdrawn', 'settled')).resolves.toMatchObject({ state: 'cancelled' });
-      await agentLoop.submit({ input: [{ type: 'text', text: 'Fresh question.' }], promptId: 'fresh' });
-      await expect(agentLoop.waitPrompt('fresh', 'settled')).resolves.toMatchObject({ state: 'completed' });
+      await expect(waitForPrompt(agentLoop, 'active', 'settled')).resolves.toMatchObject({ state: 'completed' });
+      expect(agentLoop.promptSnapshot('active')?.turnId).toBe(0);
+      await expect(waitForPrompt(agentLoop, 'withdrawn', 'settled')).resolves.toMatchObject({ state: 'cancelled' });
+      agentLoop.submit(userPrompt('Fresh question.', 'fresh'));
+      await expect(waitForPrompt(agentLoop, 'fresh', 'settled')).resolves.toMatchObject({ state: 'completed' });
 
       expect(model.requests('main')).toHaveLength(2);
       expect(model.requests('main')[1]?.texts('user')).toContain('Fresh question.');
@@ -1680,18 +1689,16 @@ describe('Agent loop', () => {
     const agentLoop = agent.get(IAgentLoopService);
     const metadata = agent.get(ISessionMetadata);
     model.script(held('first', say('First answer.')));
-    const first = agentLoop.submit({ input: [{ type: 'text', text: 'First question.' }], promptId: 'first' });
+    agentLoop.submit(userPrompt('First question.', 'first'));
     await model.hold('first').reached();
     const stall = stallSessionMetadataWrites(agent);
     try {
-      const queued = agentLoop.submit({ input: [{ type: 'text', text: 'Withdrawn queued prompt.' }], promptId: 'queued' });
+      expect(agentLoop.submit(userPrompt('Withdrawn queued prompt.', 'queued'))).toMatchObject({ acceptedAs: 'queue' });
       expect(agentLoop.cancel({ promptId: 'queued' })).toBe(true);
       stall.release();
-      await expect(queued).resolves.toBeUndefined();
       model.hold('first').release();
-      await first;
-      await expect(agentLoop.waitPrompt('first', 'settled')).resolves.toMatchObject({ state: 'completed' });
-      await expect(agentLoop.waitPrompt('queued', 'settled')).resolves.toMatchObject({ state: 'cancelled' });
+      await expect(waitForPrompt(agentLoop, 'first', 'settled')).resolves.toMatchObject({ state: 'completed' });
+      await expect(waitForPrompt(agentLoop, 'queued', 'settled')).resolves.toMatchObject({ state: 'cancelled' });
       await drainSessionMetadataWrites();
 
       await expect(metadata.read()).resolves.toMatchObject({ lastPrompt: 'First question.', title: 'First question.' });
@@ -1707,8 +1714,8 @@ describe('Agent loop', () => {
     const agentLoop = agent.get(IAgentLoopService);
     const metadata = agent.get(ISessionMetadata);
     model.script(say('Allowed answer.'));
-    await agentLoop.submit({ input: [{ type: 'text', text: 'Allowed prompt.' }], promptId: 'allowed' });
-    await expect(agentLoop.waitPrompt('allowed', 'settled')).resolves.toMatchObject({ state: 'completed' });
+    agentLoop.submit(userPrompt('Allowed prompt.', 'allowed'));
+    await expect(waitForPrompt(agentLoop, 'allowed', 'settled')).resolves.toMatchObject({ state: 'completed' });
     const gate = agentLoop.addLoopHook({
       id: 'block-the-next-prompt',
       point: 'turn.starting',
@@ -1719,8 +1726,8 @@ describe('Agent loop', () => {
         : undefined,
     });
     try {
-      await agentLoop.submit({ input: [{ type: 'text', text: 'Blocked prompt.' }], promptId: 'blocked' });
-      await expect(agentLoop.waitPrompt('blocked', 'settled')).resolves.toMatchObject({ state: 'blocked' });
+      agentLoop.submit(userPrompt('Blocked prompt.', 'blocked'));
+      await expect(waitForPrompt(agentLoop, 'blocked', 'settled')).resolves.toMatchObject({ state: 'blocked' });
       await drainSessionMetadataWrites();
 
       await expect(metadata.read()).resolves.toMatchObject({ lastPrompt: 'Allowed prompt.', title: 'Allowed prompt.' });
@@ -1728,6 +1735,34 @@ describe('Agent loop', () => {
     } finally {
       gate.dispose();
     }
+  });
+
+  testWithProvider('runs a forced continue turn without a ledger prompt or synthetic prompt events, and still steers queued input into it', async ({ agent, model }) => {
+    await agent.restorePersisted();
+    const agentLoop = agent.get(IAgentLoopService);
+    model.script(say('First answer.'), held('continued', say('Continued answer.')), say('Steered answer.'));
+    agentLoop.submit(userPrompt('First question.', 'first'));
+    await expect(waitForPrompt(agentLoop, 'first', 'settled')).resolves.toMatchObject({ state: 'completed' });
+    const before = agent.allEvents.length;
+
+    const retried = agentLoop.retry();
+    await model.hold('continued').reached();
+    expect(agentLoop.snapshot().activePromptId).toBeUndefined();
+    expect(agentLoop.submit(userPrompt('Steer into the continuation.', 'steered'))).toMatchObject({ acceptedAs: 'queue' });
+    await agentLoop.steer(['steered']);
+    model.hold('continued').release();
+    await retried;
+    await expect(waitForPrompt(agentLoop, 'steered', 'settled')).resolves.toMatchObject({ state: 'completed' });
+
+    const promptRecords = agent.allEvents
+      .slice(before)
+      .filter((event) => event.type === '[wire]' && event.event.startsWith('prompt.'))
+      .map((event) => ({ type: event.event, ...(event.args as { promptId?: string; activePromptId?: string; promptIds?: string[] }) }));
+    expect(promptRecords.filter((record) => record.type === 'prompt.completed').map((record) => record.promptId)).toEqual(['steered']);
+    const steeredRecord = promptRecords.find((record) => record.type === 'prompt.steered');
+    expect(steeredRecord).toMatchObject({ promptIds: ['steered'] });
+    expect(steeredRecord).not.toHaveProperty('activePromptId');
+    expect(model.requests('main').at(-1)?.texts('user')).toContain('Steer into the continuation.');
   });
 
   testWithProvider('stops only the active turn on targetless cancel and keeps queued prompts', async ({ agent, model }) => {
@@ -1740,13 +1775,13 @@ describe('Agent loop', () => {
     try {
       const active = submitTurn(agentLoop, activePrompt).turn;
       await model.hold('active').reached();
-      await agentLoop.submit({ input: [{ type: 'text', text: queuedPrompt }], promptId: 'queued-prompt' });
+      agentLoop.submit({ role: 'user', content: [{ type: 'text', text: queuedPrompt }], attributes: { promptId: 'queued-prompt', origin: { kind: 'user' } } });
 
       expect(agentLoop.cancel()).toBe(true);
       model.hold('active').release();
 
       await expect(active.result).resolves.toMatchObject({ type: 'cancelled' });
-      await expect(agentLoop.waitPrompt('queued-prompt', 'settled')).resolves.toMatchObject({ state: 'completed' });
+      await expect(waitForPrompt(agentLoop, 'queued-prompt', 'settled')).resolves.toMatchObject({ state: 'completed' });
       expect(model.requests('main')).toHaveLength(2);
       expect(model.requests('main')[1]?.userTextsSinceReply.at(-1)).toBe(queuedPrompt);
       await agent.expectResumeMatches();
@@ -1773,7 +1808,7 @@ describe('Agent loop', () => {
     try {
       submitTurn(agentLoop, 'Start the turn.');
       await model.hold('first').reached();
-      await agentLoop.submit({ input: [{ type: 'text', text: 'Steer this in.' }], promptId: 'steer-prompt' });
+      agentLoop.submit({ role: 'user', content: [{ type: 'text', text: 'Steer this in.' }], attributes: { promptId: 'steer-prompt', origin: { kind: 'user' } } });
       await agentLoop.steer(['steer-prompt']);
       model.hold('first').release();
       await model.hold('steered').reached();
@@ -1783,7 +1818,7 @@ describe('Agent loop', () => {
       expect(agentLoop.cancel({ promptId: 'steer-prompt' })).toBe(true);
 
       await expect(agentLoop.settled()).resolves.toMatchObject({ type: 'cancelled' });
-      await expect(agentLoop.waitPrompt('steer-prompt', 'settled')).resolves.toMatchObject({ state: 'cancelled' });
+      await expect(waitForPrompt(agentLoop, 'steer-prompt', 'settled')).resolves.toMatchObject({ state: 'cancelled' });
       expect(() => agentLoop.cancel({ promptId: 'steer-prompt' })).toThrow(expect.objectContaining({ code: 'prompt.not_found' }));
       expect(() => agentLoop.cancel({ promptId: 'unknown-prompt' })).toThrow(expect.objectContaining({ code: 'prompt.not_found' }));
       expect(model.requests('main')).toHaveLength(2);
@@ -1793,31 +1828,27 @@ describe('Agent loop', () => {
     }
   });
 
-  testWithProvider('rejects a prompt before admission when a client opts out of queueing', async ({ agent, model }) => {
+  testWithProvider('queues a prompt submitted while busy and runs it after the active turn', async ({ agent, model }) => {
+    await agent.restorePersisted();
     const agentLoop = agent.get(IAgentLoopService);
-    const metadata = agent.get(ISessionMetadata);
     const first = 'Start the first turn.';
     const queued = 'Run the queued turn.';
     model.script(held('first', say('The first turn finished.')), say('The queued turn finished.'));
 
-    await expect(agentLoop.submit({ input: [{ type: 'text', text: first }], rejectIfBusy: true })).resolves.toMatchObject({ turn_id: 0 });
+    const firstSub = agentLoop.submit({ role: 'user', content: [{ type: 'text', text: first }], attributes: { origin: { kind: 'user' } } });
+    expect(firstSub.acceptedAs).toBe('turn');
     await model.hold('first').reached();
-    await expect(agentLoop.submit({
-      input: [{ type: 'text', text: 'Reject this prompt.' }],
-      rejectIfBusy: true,
-    })).rejects.toMatchObject({ code: 'turn.agent_busy' });
-    await expect(metadata.read()).resolves.toMatchObject({ lastPrompt: first });
-    expect(agentLoop.snapshot().queue).toEqual([]);
 
-    await expect(agentLoop.submit({
-      input: [{ type: 'text', text: queued }],
-      promptId: 'queued-prompt',
-    })).resolves.toBeUndefined();
+    const queuedSub = agentLoop.submit({ role: 'user', content: [{ type: 'text', text: queued }], attributes: { promptId: 'queued-prompt', origin: { kind: 'user' } } });
+    expect(queuedSub).toMatchObject({ id: 'queued-prompt', acceptedAs: 'queue' });
     expect(agentLoop.promptSnapshot('queued-prompt')).toBeDefined();
+    expect(model.requests('main')).toHaveLength(1);
+
     model.hold('first').release();
-    await expect(agentLoop.waitPrompt('queued-prompt', 'settled')).resolves.toMatchObject({ state: 'completed' });
+    await expect(waitForPrompt(agentLoop, 'queued-prompt', 'settled')).resolves.toMatchObject({ state: 'completed' });
+    expect(model.requests('main')).toHaveLength(2);
     expect(model.requests('main')[1]?.texts('user')).toContain(queued);
-    await expect(metadata.read()).resolves.toMatchObject({ lastPrompt: queued });
+    await agent.expectResumeMatches();
   });
 
   it('fails with the error handler error when recovery throws', async () => {
@@ -1875,10 +1906,10 @@ describe('Agent loop', () => {
       [emit] core.loop.event                 { "time": "<time>", "agentId": "main", "event": { "type": "system_prompt.settled", "systemPrompt": "You are a deterministic test agent." } }
       [emit] prompt.submitted                { "time": "<time>", "agentId": "main", "promptId": "<msg-1>", "userMessageId": "<msg-1>", "status": "running", "content": [ { "type": "text", "text": "Look up moon" } ], "origin": { "kind": "user" }, "createdAt": "<time>" }
       [emit] core.loop.event                 { "time": "<time>", "agentId": "main", "event": { "type": "prompt.submitted", "message": { "role": "user", "content": [ { "type": "text", "text": "Look up moon" } ], "attributes": { "promptId": "<msg-1>", "origin": { "kind": "user" }, "createdAt": "<time>", "userMessageId": "<msg-1>" } } } }
-      [emit] core.loop.event                 { "time": "<time>", "agentId": "main", "event": { "type": "turn.started", "turnId": 0, "trigger": "normal", "message": { "role": "user", "content": [ { "type": "text", "text": "Look up moon" } ], "attributes": { "promptId": "<msg-1>", "origin": { "kind": "user" }, "createdAt": "<time>", "userMessageId": "<msg-1>" } } } }
-      [wire] turn.prompt                     { "agentId": "main", "input": [ { "type": "text", "text": "Look up moon" } ], "origin": { "kind": "user" }, "promptId": "<msg-1>", "turnId": 0, "trigger": "normal", "time": "<time>" }
-      [emit] core.loop.event                 { "time": "<time>", "agentId": "main", "event": { "type": "message.appended", "turnId": 0, "step": 0, "source": "normal", "message": { "role": "user", "content": [ { "type": "text", "text": "Look up moon" } ], "attributes": { "promptId": "<msg-1>", "origin": { "kind": "user" }, "createdAt": "<time>", "userMessageId": "<msg-1>" } } } }
+      [emit] core.loop.event                 { "time": "<time>", "agentId": "main", "event": { "type": "turn.started", "turnId": 0, "trigger": "normal", "message": { "role": "user", "content": [ { "type": "text", "text": "Look up moon" } ], "attributes": { "promptId": "<msg-1>", "origin": { "kind": "user" }, "createdAt": "<time>", "userMessageId": "<msg-1>" } }, "origin": { "kind": "user" }, "promptId": "<msg-1>", "promptIds": [ "<msg-1>" ] } }
+      [emit] core.loop.event                 { "time": "<time>", "agentId": "main", "event": { "type": "message.appended", "turnId": 0, "source": "normal", "promptId": "<msg-1>", "message": { "role": "user", "content": [ { "type": "text", "text": "Look up moon" } ], "attributes": { "promptId": "<msg-1>", "origin": { "kind": "user" }, "createdAt": "<time>", "userMessageId": "<msg-1>" } } } }
       [emit] context.spliced                 { "time": "<time>", "agentId": "main", "start": 0, "deleteCount": 0, "messages": [ { "role": "user", "content": [ { "type": "text", "text": "Look up moon" } ], "id": "<msg-1>", "origin": { "kind": "user" } } ] }
+      [wire] turn.prompt                     { "agentId": "main", "input": [ { "type": "text", "text": "Look up moon" } ], "origin": { "kind": "user" }, "promptId": "<msg-1>", "turnId": 0, "trigger": "normal", "time": "<time>" }
       [wire] context.append_message          { "agentId": "main", "message": { "role": "user", "content": [ { "type": "text", "text": "Look up moon" } ], "toolCalls": [], "id": "<msg-1>", "origin": { "kind": "user" } }, "time": "<time>" }
       [emit] core.loop.event                 { "time": "<time>", "agentId": "main", "event": { "type": "step.started", "turnId": 0, "step": 1, "stepId": "<uuid-1>" } }
       [emit] prompt.started                  { "time": "<time>", "agentId": "main", "promptId": "<msg-1>" }
@@ -1952,7 +1983,7 @@ describe('Agent loop', () => {
       [emit] core.loop.event                     { "time": "<time>", "agentId": "main", "event": { "type": "step.ended", "turnId": 0, "step": 2, "outcome": { "type": "done" }, "timing": {}, "llmTiming": {} } }
       [wire] context.append_loop_event           { "agentId": "main", "event": { "type": "step.end", "uuid": "<uuid-4>", "turnId": "0", "step": 2, "finishReason": "end_turn", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "messageId": "testkit-1", "providerFinishReason": "completed", "rawFinishReason": "stop", "provider": "openai", "model": "mock-model" }, "time": "<time>" }
       [wire] turn.ended                          { "agentId": "main", "turnId": 0, "reason": "completed", "replyModel": { "provider": "openai", "model": "mock-model" }, "modelSteps": [ { "model": "mock-model", "provider": "openai", "isKfc": false, "step": 1, "role": "step" }, { "model": "mock-model", "provider": "openai", "isKfc": false, "step": 2, "role": "step" } ], "continuation": "none", "time": "<time>" }
-      [emit] core.loop.event                     { "time": "<time>", "agentId": "main", "event": { "type": "turn.ended", "turnId": 0, "outcome": { "type": "done" }, "continuation": "none", "stopReason": "completed" }, "committed": { "type": "turn.ended", "time": "<time>", "agentId": "main", "turnId": 0, "reason": "completed", "replyModel": { "provider": "openai", "model": "mock-model" }, "modelSteps": [ { "model": "mock-model", "provider": "openai", "isKfc": false, "step": 1, "role": "step" }, { "model": "mock-model", "provider": "openai", "isKfc": false, "step": 2, "role": "step" } ], "continuation": "none" } }
+      [emit] core.loop.event                     { "time": "<time>", "agentId": "main", "event": { "type": "turn.ended", "turnId": 0, "outcome": { "type": "done" }, "promptIds": [ "<msg-1>" ], "stopReason": "completed", "origin": { "kind": "user" }, "promptId": "<msg-1>", "continuation": "none" }, "committed": { "type": "turn.ended", "time": "<time>", "agentId": "main", "turnId": 0, "reason": "completed", "replyModel": { "provider": "openai", "model": "mock-model" }, "modelSteps": [ { "model": "mock-model", "provider": "openai", "isKfc": false, "step": 1, "role": "step" }, { "model": "mock-model", "provider": "openai", "isKfc": false, "step": 2, "role": "step" } ], "continuation": "none" } }
     `);
     expect(registryRequest).toHaveBeenCalledTimes(1);
     expect(lastModelInput(model())).toMatchInlineSnapshot(`
@@ -2229,7 +2260,7 @@ describe('Agent loop', () => {
     const startedSteps = ctx.allEvents
       .filter((event) => event.type === '[rpc]' && event.event === 'core.loop.event')
       .map((event) => (event.args as unknown as CoreLoopEvent).event)
-      .filter((event) => event.type === 'step.started')
+      .filter((event): event is Extract<LoopEmitted, { type: 'step.started' }> => event.type === 'step.started')
       .map((event) => event.step);
     expect(startedSteps).toEqual([1, 1, 1]);
     const retryingSteps = ctx.allEvents
@@ -2342,12 +2373,23 @@ describe('Agent loop', () => {
     profile.update({ activeToolNames: [] });
     model().script(say('answer'));
 
-    const { id } = loop.submit({ role: 'user', content: [{ type: 'text', text: 'hello' }] });
-    const launched = loop.waitPrompt(id, 'launched');
-    await ctx.untilTurnEnd();
-    const turn = await launched;
-
-    expect(getMaxListeners(turn!.signal)).toBe(64);
+    let turnSignal: AbortSignal | undefined;
+    const capture = loop.addLoopHook({
+      id: 'test-capture-turn-controller-signal',
+      point: 'step.starting',
+      hook: () => {
+        turnSignal = (loop as unknown as { turns: { active?: { controller: { signal: AbortSignal } } } }).turns.active?.controller.signal;
+        return undefined;
+      },
+    });
+    try {
+      loop.submit({ role: 'user', content: [{ type: 'text', text: 'hello' }] });
+      await ctx.untilTurnEnd();
+      expect(turnSignal).toBeDefined();
+      expect(getMaxListeners(turnSignal!)).toBe(64);
+    } finally {
+      capture.dispose();
+    }
   });
 
   it('ends the turn when a step.stopping hook returns done even though the model requested tool calls', async () => {
@@ -2444,11 +2486,6 @@ describe('Agent loop', () => {
       steps: 1,
       truncated: false,
     });
-    await expect(run.turn!.result).resolves.toEqual({
-      type: 'completed',
-      steps: 1,
-      truncated: false,
-    });
 
     const eventOffset = ctx.allEvents.length;
     let followUpSubmitted = false;
@@ -2509,7 +2546,6 @@ describe('Agent loop', () => {
     const events: string[] = [];
     const subscription = subscribeLegacyTurnEvents(ctx.get(IEventBus), {
       agentId: 'main',
-      fallbackMessage: () => lastUserMessage(loop.rawHistory()),
       onEvent: (event) => {
         if (event.type === 'turn.started' || event.type === 'turn.ended') {
           events.push(`${event.type}:${event.turnId}`);
@@ -2996,7 +3032,7 @@ describe('Agent loop', () => {
     await vi.waitFor(() => {
       expect(loop.promptSnapshot('seed-1')).toBeDefined();
     });
-    await expect(loop.waitPrompt('seed-1', 'settled')).resolves.toMatchObject({
+    await expect(waitForPrompt(loop, 'seed-1', 'settled')).resolves.toMatchObject({
       state: 'completed',
     });
     await loop.settled();
@@ -3607,7 +3643,7 @@ describe('interruption reminder', () => {
       new CoreLoopEvent({
         agentId: 'main',
         event: {
-          type: 'turn.ended',
+          type: 'turn.ended', promptIds: [],
           turnId: 99,
           outcome: { type: 'aborted', reason: userCancellationReason() },
         },
@@ -4103,12 +4139,16 @@ describe('request metadata session_mode', () => {
   }
 });
 
-function submitTurn(loop: IAgentLoopService, text: string): { readonly turn: Turn } {
+function submitTurn(loop: IAgentLoopService, text: string): ReturnType<typeof submitPromptTurn> {
   return submitPromptTurn(loop, {
     role: 'user',
     content: [{ type: 'text', text }],
     attributes: { origin: { kind: 'user' } },
   });
+}
+
+function userPrompt(text: string, promptId: string): UserMessage {
+  return { role: 'user', content: [{ type: 'text', text }], attributes: { promptId, origin: { kind: 'user' } } };
 }
 
 function parkedLifecycleStub(): IAgentLifecycleService {
@@ -4201,7 +4241,6 @@ describe('legacy turn event projector integration', () => {
     const events: ProjectedTurnEvent[] = [];
     subscribeLegacyTurnEvents(ctx.get(IEventBus), {
       agentId: 'main',
-      fallbackMessage: () => lastUserMessage(agentLoop.rawHistory()),
       isTurnEnding: () => agentLoop.snapshot().turn?.ending === true,
       snapshot: () => agentLoop.snapshot(),
       onEvent: (event) => events.push(event),
@@ -4219,9 +4258,13 @@ describe('legacy turn event projector integration', () => {
         text: '<hook_result hook_event="UserPromptSubmit">hook-context</hook_result>',
         meta: { contentType: 'text/xml', source: 'user prompt submit hook' },
       };
-      const gate = agentLoop.hooks.onBeforeSubmitPrompt.register('test-hook-part', async (hookCtx, next) => {
-        hookCtx.hookParts.push(hookPart);
-        await next();
+      const gate = agentLoop.addLoopHook({
+        id: 'test-hook-part',
+        point: 'message.appending',
+        hook: (event) => {
+          if (event.item.kind !== 'normal') return undefined;
+          return { message: { ...event.item.message, content: [hookPart, ...event.item.message.content] } };
+        },
       });
       const events = collectAllProjected(agent);
       const imagePart = {
@@ -4236,11 +4279,8 @@ describe('legacy turn event projector integration', () => {
         say('continued done'),
       );
       try {
-        const launched = await agentLoop.submit({
-          input: [{ type: 'text', text: 'describe image' }, imagePart],
-          promptId: 'p-normal',
-        });
-        expect(launched?.turn_id).toBe(0);
+        const launched = agentLoop.submit({ role: 'user', content: [{ type: 'text', text: 'describe image' }, imagePart], attributes: { promptId: 'p-normal', origin: { kind: 'user' } } });
+        expect(launched?.acceptedAs).toBe('turn');
         await model.hold('turn0').reached();
         expect(events.slice(0, 3).map((event) => event.type)).toEqual([
           'turn.prompt',
@@ -4264,8 +4304,8 @@ describe('legacy turn event projector integration', () => {
           prompt: 'describe image',
         });
 
-        await agentLoop.submit({ input: [{ type: 'text', text: 'queued one' }], promptId: 'p-queued-1' });
-        await agentLoop.submit({ input: [{ type: 'text', text: 'queued two' }], promptId: 'p-queued-2' });
+        agentLoop.submit({ role: 'user', content: [{ type: 'text', text: 'queued one' }], attributes: { promptId: 'p-queued-1', origin: { kind: 'user' } } });
+        agentLoop.submit({ role: 'user', content: [{ type: 'text', text: 'queued two' }], attributes: { promptId: 'p-queued-2', origin: { kind: 'user' } } });
         agentLoop.notify({
           role: 'user',
           content: [{ type: 'text', text: 'steered note' }],
@@ -4362,11 +4402,8 @@ describe('legacy turn event projector integration', () => {
         ),
         say('second step reply'),
       );
-      const launched = await agentLoop.submit({
-        input: [{ type: 'text', text: 'start turn' }],
-        promptId: 'p-mid',
-      });
-      expect(launched?.turn_id).toBe(0);
+      const launched = agentLoop.submit({ role: 'user', content: [{ type: 'text', text: 'start turn' }], attributes: { promptId: 'p-mid', origin: { kind: 'user' } } });
+      expect(launched?.acceptedAs).toBe('turn');
       await model.hold('step1').reached();
 
       const lateEvents = collectAllProjected(agent);
@@ -4404,11 +4441,8 @@ describe('legacy turn event projector integration', () => {
         httpError(429, { message: 'slow down', retryAfterMs: 500 }),
         say('after retry'),
       );
-      const launched = await agentLoop.submit({
-        input: [{ type: 'text', text: 'retry turn' }],
-        promptId: 'p-mid-retry',
-      });
-      expect(launched?.turn_id).toBe(0);
+      const launched = agentLoop.submit({ role: 'user', content: [{ type: 'text', text: 'retry turn' }], attributes: { promptId: 'p-mid-retry', origin: { kind: 'user' } } });
+      expect(launched?.acceptedAs).toBe('turn');
       await vi.waitFor(() => expect(agentLoop.snapshot().turn?.phase).toBe('retrying'), {
         timeout: 2_000,
         interval: 5,
@@ -4460,11 +4494,8 @@ describe('legacy turn event projector integration', () => {
         say('final reply'),
       );
       try {
-        const launched = await agentLoop.submit({
-          input: [{ type: 'text', text: 'start turn' }],
-          promptId: 'p-mid-tool',
-        });
-        expect(launched?.turn_id).toBe(0);
+        const launched = agentLoop.submit({ role: 'user', content: [{ type: 'text', text: 'start turn' }], attributes: { promptId: 'p-mid-tool', origin: { kind: 'user' } } });
+        expect(launched?.acceptedAs).toBe('turn');
         await toolBatchEntered.promise;
         expect(agentLoop.snapshot().turn?.phase).toBe('tool_call');
 

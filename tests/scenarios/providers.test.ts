@@ -28,6 +28,20 @@ test('exposes the configured model alias and sends the wire model name through i
   expect((await kap.turns(session.id))[0]).toMatchObject({ outcome: 'completed' });
 });
 
+test('sets a model whose alias includes its provider through the catalog action', async ({ kap, model }) => {
+  const alias = 'lab/blue';
+  await kap.writeConfig(fakeModelConfig(model, { alias, providerAlias: 'lab' }));
+  await kap.restart();
+  expect(await kap.rest.get('/api/v1/auth')).toMatchObject({ models_ready: true });
+  expect(await kap.rest.get('/api/v1/models')).toMatchObject({ items: expect.arrayContaining([expect.objectContaining({ model: alias })]) });
+  expect(await kap.rest.post('/api/v1/models/' + encodeURIComponent(alias) + ':set_default')).toMatchObject({
+    default_model: alias, model: { model: alias },
+  });
+  const provider = { id: 'lab', models: [alias] };
+  expect(await kap.rest.get('/api/v1/providers')).toMatchObject({ items: expect.arrayContaining([expect.objectContaining(provider)]) });
+  expect(await kap.rest.get('/api/v1/providers/lab')).toMatchObject(provider);
+});
+
 const PROVIDERS: ReadonlyArray<{ readonly type: FakeProviderType; readonly protocol: ProtocolName; readonly path: RegExp }> = [
   { type: 'kimi', protocol: 'openai', path: /^\/v1\/chat\/completions$/ },
   { type: 'openai', protocol: 'openai', path: /^\/v1\/chat\/completions$/ },
