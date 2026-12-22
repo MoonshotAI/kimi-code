@@ -81,7 +81,7 @@ const documents = new WeakMap<Element, TuiDocument>();
 export class TuiDocument {
 	/**
 	 * Created with the document and never replaced. Its box is always the viewport, so its own size and flex item
-	 * styles have no effect, while padding, flexDirection and gap do.
+	 * styles have no effect, while padding, flexDirection, flexWrap and the gaps do.
 	 */
 	readonly root: Box;
 	/** The ScrollView that scrolls the whole page. Set by the host. */

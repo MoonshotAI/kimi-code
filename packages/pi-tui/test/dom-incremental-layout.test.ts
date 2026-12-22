@@ -163,6 +163,7 @@ function randomTree(random: Random, depth: number): Element {
 	}
 	const box = random.chance(0.25) ? new ScrollView() : new Box();
 	if (random.chance(0.3)) box.style.flexDirection = "row";
+	if (random.chance(0.3)) box.style.flexWrap = "wrap";
 	if (random.chance(0.5)) box.style.gap = random.int(0, 2);
 	if (random.chance(0.4)) box.style.paddingTop = random.int(0, 2);
 	if (random.chance(0.4)) box.style.paddingLeft = random.int(0, 2);
@@ -269,7 +270,7 @@ function mutate(random: Random, root: Element): void {
 			element.style.flexGrow = random.int(0, 2);
 			return;
 		case 6:
-			if (element instanceof Box) element.style.gap = random.int(0, 2);
+			if (element instanceof Box) element.style[random.pick(["gap", "rowGap", "columnGap"])] = random.int(0, 2);
 			return;
 		case 7:
 			if (element instanceof ScrollView) element.scrollTop = random.int(0, 20);
