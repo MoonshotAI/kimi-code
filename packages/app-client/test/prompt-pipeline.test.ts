@@ -671,9 +671,20 @@ describe('messages queued on the server', () => {
       expect(await run(r)).toBe(failed);
       expect(reported()).toEqual(expected);
       expect(bubbles()).toEqual([]);
-      if (operation === 'reorderQueue') expect(listed()).toEqual(['q1', 'q2']);
       resetStores();
     }
+  });
+
+  it.each([
+    { name: 'the message has already left the queue', error: apiError(NOT_FOUND) },
+    { name: 'the server is unreachable', error: new Error('offline') },
+  ])('keeps the shown order of queued messages when a move fails because $name', async ({ error }) => {
+    const { pipeline } = rig({ api: { moveQueuedPrompt: vi.fn(async () => { throw error; }) } });
+    promptStore().setQueue(SID, [queued('q1'), queued('q2')]);
+
+    await pipeline.reorderQueue('q1', undefined);
+
+    expect(listed()).toEqual(['q1', 'q2']);
   });
 
   it('removes a withdrawn message and its bubble, and keeps both when the server did not withdraw it', async () => {
