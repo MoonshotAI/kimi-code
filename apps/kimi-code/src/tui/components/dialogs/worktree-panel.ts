@@ -7,7 +7,7 @@ import {
   type TuiMouseEvent,
   type TuiMouseEventResult,
 } from '@moonshot-ai/pi-tui';
-import { AnsiComponentElement, Box, themeColor, type Span, type TextBlock } from '@moonshot-ai/pi-tui/dom';
+import { Box, themeColor, type Span, type TextBlock } from '@moonshot-ai/pi-tui/dom';
 import type { KimiWorktree } from '@moonshot-ai/kimi-code-sdk';
 
 import { WORKTREE_SHORT_SHA_LENGTH } from '#/constant/worktree';
@@ -108,6 +108,7 @@ interface HeadElements {
 interface FootElements {
   readonly box: Box;
   readonly status: Box;
+  readonly path: TextBlock;
   readonly count: TextBlock;
 }
 
@@ -144,6 +145,7 @@ export class WorktreePanelComponent extends DockSection implements Focusable {
   private head: HeadElements | undefined;
   private body: BodyElements | undefined;
   private bodyWidth = 0;
+  private footWidth = 0;
   private foot: FootElements | undefined;
 
   constructor(private readonly opts: WorktreePanelOptions) {
@@ -246,11 +248,19 @@ export class WorktreePanelComponent extends DockSection implements Focusable {
   override consumeOverflowChange(): boolean {
     let changed = super.consumeOverflowChange();
     const width = this.body?.box.getBoundingClientRect().width ?? 0;
+    const footWidth = this.foot?.box.getBoundingClientRect().width ?? 0;
+    let needsUpdate = false;
     if (width > 0 && width !== this.bodyWidth) {
       this.bodyWidth = width;
-      this.updateParts();
+      needsUpdate = true;
       changed = true;
     }
+    if (footWidth > 0 && footWidth !== this.footWidth) {
+      this.footWidth = footWidth;
+      needsUpdate = true;
+      changed = true;
+    }
+    if (needsUpdate) this.updateParts();
     return changed;
   }
 
@@ -390,18 +400,18 @@ export class WorktreePanelComponent extends DockSection implements Focusable {
   }
 
   private footElement(): Box {
-    const path = new AnsiComponentElement({
-      render: (width) => [this.selectedPathLine(width)],
-      invalidate: () => {},
+    const path = singleLine('', {
+      color: themeColor('textMuted'),
+      flexBasis: 0,
+      flexGrow: 1,
     });
-    Object.assign(path.style, { flexBasis: 0, flexGrow: 1 });
     const count = singleLine('', { color: themeColor('textMuted'), flexShrink: 0 });
     const status = new Box();
     Object.assign(status.style, { flexDirection: 'row', gap: 2, paddingLeft: 1, paddingRight: 1 });
     status.append(path, count);
     const box = ruledFoot();
     box.append(blankRow(), status);
-    this.foot = { box, status, count };
+    this.foot = { box, status, path, count };
     this.updateParts();
     return box;
   }
@@ -428,7 +438,19 @@ export class WorktreePanelComponent extends DockSection implements Focusable {
       const count = this.counterText(view);
       foot.count.textContent = count;
       foot.count.hidden = count === '';
-      foot.status.hidden = count === '' && view.items[view.selectedIndex] === undefined;
+      const selected = view.items[view.selectedIndex];
+      if (selected === undefined) {
+        foot.path.textContent = '';
+      } else {
+        const width = this.footWidth > 0 ? this.footWidth : foot.box.getBoundingClientRect().width;
+        const rightWidth = count === '' ? 0 : visibleWidth(count) + 1;
+        const leftBudget =
+          width > 0
+            ? Math.max(1, width - 1 - (rightWidth > 0 ? rightWidth + 2 : 1))
+            : Number.MAX_SAFE_INTEGER;
+        foot.path.textContent = truncatePathLeft(abbreviateHome(rowPath(selected)), leftBudget);
+      }
+      foot.status.hidden = count === '' && selected === undefined;
       fadeUnlessFocused(foot.box, this.focused);
     }
   }
@@ -489,14 +511,6 @@ export class WorktreePanelComponent extends DockSection implements Focusable {
       body.box.replaceChildren(...body.rows.slice(0, rows.length).map((item) => item.element));
     }
     fadeUnlessFocused(body.box, this.focused);
-  }
-
-  private selectedPathLine(width: number): string {
-    const view = this.list.view();
-    const selected = view.items[view.selectedIndex];
-    if (selected === undefined) return '';
-    const line = currentTheme.fg('textMuted', truncatePathLeft(abbreviateHome(rowPath(selected)), width));
-    return this.focused ? line : currentTheme.fade(line);
   }
 
   private renderHead(width: number): string[] {

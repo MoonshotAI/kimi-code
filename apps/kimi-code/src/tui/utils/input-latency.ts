@@ -1,6 +1,12 @@
 import { appendFileSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
-import type { Component, TUI } from '@moonshot-ai/pi-tui';
+import { TuiDomScreen, type OverlayOptions, type TUI } from '@moonshot-ai/pi-tui';
+import { Box, DOM_ELEMENT, TextBlock } from '@moonshot-ai/pi-tui/dom';
+
+import {
+  mountDomPersistentOverlay,
+  type DomPersistentOverlayComponent,
+} from '#/tui/tui-renderer';
 
 const MAX_SAMPLES = 500;
 
@@ -66,20 +72,53 @@ export function installInputLatencyProbe(tui: TUI): void {
     return undefined;
   });
 
-  const overlay: Component = {
-    invalidate: () => {},
-    render: () => {
-      if (pending.length > 0) {
-        const now = performance.now();
-        const at = new Date().toISOString().slice(11, 23);
-        for (const t of pending.splice(0)) {
-          const latency = now - t;
-          stats.record(latency, at);
-          if (logPath) appendFileSync(logPath, `${JSON.stringify({ t: new Date().toISOString(), latencyMs: Math.round(latency) })}\n`);
+  const box = new Box();
+  box.style.userSelect = 'none';
+  const block = new TextBlock(stats.formatLines().join('\n'));
+  block.style.textWrap = 'nowrap';
+  box.append(block);
+  let lastText = block.textContent;
+
+  const flushSamples = (): string[] => {
+    if (pending.length > 0) {
+      const now = performance.now();
+      const at = new Date().toISOString().slice(11, 23);
+      for (const t of pending.splice(0)) {
+        const latency = now - t;
+        stats.record(latency, at);
+        if (logPath) {
+          appendFileSync(
+            logPath,
+            `${JSON.stringify({ t: new Date().toISOString(), latencyMs: Math.round(latency) })}\n`,
+          );
         }
       }
-      return stats.formatLines();
-    },
+    }
+    return stats.formatLines();
   };
-  tui.showOverlay(overlay, { nonCapturing: true, anchor: 'top-right', margin: 0 });
+
+  const syncDomOverlay = (): boolean => {
+    const next = flushSamples().join('\n');
+    if (next === lastText) return false;
+    lastText = next;
+    block.textContent = next;
+    return true;
+  };
+
+  const overlay: DomPersistentOverlayComponent = {
+    invalidate: () => {},
+    render: () => flushSamples(),
+    [DOM_ELEMENT]: () => {
+      syncDomOverlay();
+      return box;
+    },
+    syncDomOverlay,
+  };
+
+  const options: OverlayOptions = { nonCapturing: true, anchor: 'top-right', margin: 0 };
+  if (tui instanceof TuiDomScreen && !Object.hasOwn(tui, 'showOverlay')) {
+    mountDomPersistentOverlay(tui, overlay, options);
+    return;
+  }
+  tui.showOverlay(overlay, options);
 }

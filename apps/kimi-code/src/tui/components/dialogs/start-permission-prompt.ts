@@ -7,7 +7,7 @@ import {
   type TuiMouseEvent,
   type TuiMouseEventResult,
 } from '@moonshot-ai/pi-tui';
-import { AnsiComponentElement, Box, TextBlock, themeColor, type Span } from '@moonshot-ai/pi-tui/dom';
+import { Box, TextBlock, themeColor, type Span } from '@moonshot-ai/pi-tui/dom';
 
 import { DockSection, type DockLayout, type DockPart } from '#/tui/components/chrome/dock-section';
 import { SELECT_POINTER } from '#/tui/constant/symbols';
@@ -59,6 +59,7 @@ interface OptionElements {
 interface FootElements {
   readonly box: Box;
   readonly options: readonly OptionElements[];
+  readonly area: Box | undefined;
   readonly hint: TextBlock;
 }
 
@@ -71,6 +72,7 @@ export class StartPermissionPromptComponent<
   private hoverIndex: number | undefined;
   private readonly shownAt = Date.now();
   private readonly press = new PointerPressTracker();
+  private footWidth = 0;
   private foot: FootElements | undefined;
 
   constructor(private readonly opts: StartPermissionPromptOptions<TChoice>) {
@@ -83,10 +85,18 @@ export class StartPermissionPromptComponent<
   }
 
   override consumeOverflowChange(): boolean {
-    const changed = super.consumeOverflowChange();
+    let changed = super.consumeOverflowChange();
     const foot = this.foot;
-    if (changed && foot?.box.isConnected === true) {
-      foot.hint.textContent = footHint(this.bodyOverflows(foot.box.getBoundingClientRect().width));
+    if (foot?.box.isConnected === true) {
+      const width = foot.box.getBoundingClientRect().width;
+      if (width > 0 && width !== this.footWidth) {
+        this.footWidth = width;
+        this.showSelected();
+        changed = true;
+      }
+      if (changed) {
+        foot.hint.textContent = footHint(this.bodyOverflows(width));
+      }
     }
     return changed;
   }
@@ -185,15 +195,27 @@ export class StartPermissionPromptComponent<
     return lines.map((line) => truncateToWidth(line, width));
   }
 
-  private descriptionArea(width: number, shown: number): string[] {
-    const descriptions = this.opts.options.map((option) => wrapPlain(option.description, Math.max(20, width)));
+  private computeDescriptionRows(
+    width: number,
+    shown: number,
+  ): { readonly areaHeight: number; readonly lines: readonly string[] } {
+    const descriptions = this.opts.options.map((option) =>
+      wrapPlain(option.description, Math.max(20, width)),
+    );
     const areaHeight = Math.min(3, Math.max(0, ...descriptions.map((rows) => rows.length)));
     const rows = descriptions[shown] ?? [];
-    return Array.from({ length: areaHeight }, (_, row) => {
+    const lines = Array.from({ length: Math.min(areaHeight, rows.length) }, (_, row) => {
       const cut = row === areaHeight - 1 && rows.length > areaHeight;
-      const text = cut ? `${truncateToWidth(rows[row]!, Math.max(1, width - 1), '')}…` : (rows[row] ?? '');
-      return styleModeNames(text, 'textMuted');
+      return cut ? `${truncateToWidth(rows[row]!, Math.max(1, width - 1), '')}…` : rows[row]!;
     });
+    return { areaHeight, lines };
+  }
+
+  private descriptionArea(width: number, shown: number): string[] {
+    const { areaHeight, lines } = this.computeDescriptionRows(width, shown);
+    return Array.from({ length: areaHeight }, (_, row) =>
+      styleModeNames(lines[row] ?? '', 'textMuted'),
+    );
   }
 
   protected override partElement(part: DockPart): (() => Box) | undefined {
@@ -229,16 +251,10 @@ export class StartPermissionPromptComponent<
 
   private footElement(): Box {
     const options = this.opts.options.map((option) => optionElements(option.label));
-    const area = new Box();
-    area.style.paddingLeft = 4;
-    area.append(
-      new AnsiComponentElement({
-        render: (width) => this.descriptionArea(width, this.selectedIndex).map((line) => truncateToWidth(line, width)),
-        invalidate: () => {},
-      }),
-    );
-    const hint = singleLine(footHint(false), { color: themeColor('textMuted') });
     const hasArea = this.opts.options.some((option) => option.description.trim() !== '');
+    const area = hasArea ? new Box() : undefined;
+    if (area !== undefined) area.style.paddingLeft = 4;
+    const hint = singleLine(footHint(false), { color: themeColor('textMuted') });
     const box = ruledFoot();
     this.press.watch(box);
     options.forEach((option, index) => {
@@ -257,8 +273,13 @@ export class StartPermissionPromptComponent<
         },
       });
     });
-    box.append(...options.map((option) => option.row), ...(hasArea ? [blankRow(), area] : []), blankRow(), indented(1, hint));
-    this.foot = { box, options, hint };
+    box.append(
+      ...options.map((option) => option.row),
+      ...(area !== undefined ? [blankRow(), area] : []),
+      blankRow(),
+      indented(1, hint),
+    );
+    this.foot = { box, options, area, hint };
     this.showSelected();
     return box;
   }
@@ -274,6 +295,27 @@ export class StartPermissionPromptComponent<
         });
       }
     });
+    const area = this.foot?.area;
+    if (area !== undefined && this.foot !== undefined) {
+      const measured = this.footWidth > 0 ? this.footWidth : this.foot.box.getBoundingClientRect().width;
+      const areaWidth = measured > 0 ? Math.max(1, measured - 4) : 74;
+      const { areaHeight, lines } = this.computeDescriptionRows(areaWidth, this.selectedIndex);
+      area.style.height = areaHeight;
+      area.replaceChildren(
+        ...lines.map((line) => {
+          const row = singleLine('');
+          for (const part of line.split(MODE_NAMES)) {
+            if (part.length === 0) continue;
+            row.append(
+              isModeName(part)
+                ? span(part, { color: themeColor('textStrong'), bold: true })
+                : span(part, { color: themeColor('textMuted') }),
+            );
+          }
+          return row;
+        }),
+      );
+    }
   }
 
   protected override handlePartMouse(

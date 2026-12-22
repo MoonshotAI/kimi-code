@@ -183,7 +183,13 @@ export class Markdown extends Container implements DomComponent {
     if (child instanceof PiMarkdown || child instanceof MermaidBlock) return child[DOM_ELEMENT]();
     let element = this.childElements.get(child);
     if (element === undefined) {
-      element = new AnsiComponentElement(child);
+      if (child instanceof Spacer) {
+        const spacer = new Box();
+        Object.assign(spacer.style, { height: 1, userSelect: 'none' });
+        element = spacer;
+      } else {
+        element = new AnsiComponentElement(child);
+      }
       this.childElements.set(child, element);
     }
     return element;
