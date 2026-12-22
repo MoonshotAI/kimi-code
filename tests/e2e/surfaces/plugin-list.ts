@@ -24,7 +24,7 @@ export async function readPlugins(settings: Locator, view: PluginView): Promise<
   if (names.some((value) => !value) || names.length !== (await rows.count())) return undefined;
   if (!names.length) {
     if (view === 'marketplace') return undefined;
-    if (!(await panel.getByText('No plugins installed', { exact: true }).isVisible())) return undefined;
+    if (!(await panel.getByText('No plugins installed yet', { exact: true }).isVisible())) return undefined;
   }
   return { names };
 }

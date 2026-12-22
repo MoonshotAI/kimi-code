@@ -6,7 +6,7 @@ import { answeredMessage, screenOf } from '../surfaces/tui';
 
 const installed = '<button role="tab" aria-selected="true">Installed</button>';
 const marketplace = '<button role="tab" aria-selected="true">Marketplace</button>';
-const empty = '<div class="pp-view">No plugins installed</div>';
+const empty = '<div class="pp-view">No plugins installed yet</div>';
 const listed = '<div class="pp-view"><article class="ext-item"><span class="ext-item__name">Release Kit</span></article></div>';
 
 test('plugin absence needs the right loaded view and a readable list or explicit empty state', async ({ page }) => {

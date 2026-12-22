@@ -169,11 +169,14 @@ const SUBAGENT_MODELS = 'Available models';
 const EXTENSIONS_ENTRY = 'Extensions';
 const MARKETPLACE_TAB = 'Marketplace';
 const INSTALLED_TAB = 'Installed';
+const PLUGINS_TAB = 'Plugins';
+const MCP_TAB = 'MCP';
 const EXTENSIONS_PAGE = 'section.ext-page';
 const INSTALL_PLUGIN = 'Install';
 const PLUGIN_ENABLED = 'Enabled';
 const PLUGIN_MORE_ACTIONS = 'More actions';
 const UNINSTALL_PLUGIN = 'Uninstall';
+const UNINSTALL_PLUGIN_MENU_ITEM = 'Uninstall plugin';
 const UNINSTALL_PLUGIN_CONFIRM = 'Uninstall plugin';
 const PLUGIN_ROW_MAIN = 'button.ext-item__main';
 const PLUGIN_DETAILS = 'section.plugin-details';
@@ -1670,6 +1673,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       await row.hover({ timeout: TIMEOUTS.wait });
       await this.press('installPlugin()', `${INSTALL_PLUGIN} on ${name}`, install);
       const failure = await this.wait(`${name} to finish installing`, async () => {
+        if (await extensions.getByRole('tab', { name: MCP_TAB, exact: true, selected: true }).isVisible()) return [];
         const error = row.getByRole('alert');
         if ((await error.count()) > 0) return (await error.allTextContents()).map(squashed);
         return (await row.getByRole('switch', { name: PLUGIN_ENABLED, exact: true }).isVisible()) && (await install.count()) === 0 ? [] : undefined;
@@ -1710,7 +1714,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       const row = await this.pluginRow(verb, extensions, name, 'installed');
       await row.hover({ timeout: TIMEOUTS.wait });
       await this.press(verb, `${JSON.stringify(PLUGIN_MORE_ACTIONS)} on ${name}`, row.getByRole('button', { name: PLUGIN_MORE_ACTIONS, exact: true }));
-      await this.press(verb, `${JSON.stringify(UNINSTALL_PLUGIN)} in the menu of ${name}`, this.page.getByRole('menuitem', { name: UNINSTALL_PLUGIN, exact: true }));
+      await this.press(verb, `${JSON.stringify(UNINSTALL_PLUGIN_MENU_ITEM)} in the menu of ${name}`, this.page.getByRole('menuitem', { name: UNINSTALL_PLUGIN_MENU_ITEM, exact: true }));
       await this.wait(`the ${JSON.stringify(UNINSTALL_PLUGIN_CONFIRM)} confirmation`, async () => ((await confirm.isVisible()) ? true : undefined));
       await this.press(verb, `${JSON.stringify(UNINSTALL_PLUGIN)} in the confirmation`, confirm.getByRole('button', { name: UNINSTALL_PLUGIN, exact: true }));
       const failure = await this.wait(`${name} to leave the installed plugins`, async () => {
@@ -1834,6 +1838,13 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     }
     const tabName = tab === 'marketplace' ? MARKETPLACE_TAB : INSTALLED_TAB;
     await this.press(verb, `the ${tabName} tab`, extensions.getByRole('tab', { name: tabName, exact: true }));
+    if (tab === 'installed') {
+      const pluginsTab = extensions.getByRole('tab', { name: PLUGINS_TAB, exact: true });
+      await this.wait(`the ${PLUGINS_TAB} tab to appear`, async () => ((await pluginsTab.isVisible()) ? true : undefined));
+      if ((await pluginsTab.getAttribute('aria-selected')) !== 'true') {
+        await this.press(verb, `the ${PLUGINS_TAB} tab`, pluginsTab);
+      }
+    }
     return extensions;
   }
 
@@ -1843,7 +1854,21 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       await this.press(verb, 'the Back button in the plugin details', extensions.locator('.plugin-details__header').getByRole('button', { name: 'Back', exact: true }));
       await this.wait('the plugin details to close', async () => ((await details.isVisible()) ? undefined : true));
     }
-    await this.press(verb, `the ${EXTENSIONS_ENTRY} button`, this.page.getByRole('button', { name: EXTENSIONS_ENTRY, exact: true }).first());
+    const entry = this.page.getByRole('button', { name: EXTENSIONS_ENTRY, exact: true }).first();
+    const openedBefore = new Set(this.browser.opened());
+    await this.press(verb, `the ${EXTENSIONS_ENTRY} button`, entry);
+    if (this.browser.opened().some((opened) => !openedBefore.has(opened))) {
+      let closed = true;
+      try {
+        await until(`the ${EXTENSIONS_ENTRY} page to close`, async () => ((await extensions.isVisible()) ? undefined : true), { timeoutMs: REVEAL_MS });
+      } catch {
+        closed = false;
+      }
+      if (!closed) {
+        await this.page.bringToFront();
+        await this.press(verb, `the ${EXTENSIONS_ENTRY} button`, entry);
+      }
+    }
     await this.wait('the extensions page to close and the message input to come back', async () => (!(await extensions.isVisible()) && (await this.composer().isVisible()) ? true : undefined));
   }
 
