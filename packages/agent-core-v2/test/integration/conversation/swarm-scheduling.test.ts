@@ -94,8 +94,8 @@ async function until(done: () => boolean): Promise<void> {
 async function pass(ms: number, starting = 0): Promise<void> {
   launched += starting;
   await vi.advanceTimersByTimeAsync(ms);
-  // With no start expected, give a wrong one the chance to reach the model before the clock moves on.
-  for (let round = 0; round < (starting > 0 ? 0 : 20); round += 1) await vi.advanceTimersByTimeAsync(0);
+  // With no start expected, let a wrong one reach the model before the clock moves on. A start takes about 50 rounds.
+  for (let round = 0; round < (starting > 0 ? 0 : 400); round += 1) await vi.advanceTimersByTimeAsync(0);
   await until(() => requests().length >= launched);
 }
 
