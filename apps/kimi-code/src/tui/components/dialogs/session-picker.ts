@@ -36,6 +36,7 @@ import {
   span,
 } from './dialog-elements';
 import { ElementButtons } from './element-button';
+import { KeyHints } from './key-hints';
 
 export type SessionsScope = 'cwd' | 'project' | 'all';
 
@@ -463,7 +464,7 @@ export class SessionPickerComponent extends DockSection implements Focusable {
       titleText,
       searchHint,
       tabs,
-      hint: singleLineBlock('', { color: themeColor('textMuted') }),
+      hint: new KeyHints('textMuted', {}),
       resuming,
       spinner,
       gap: blankRow(),
@@ -482,7 +483,7 @@ export class SessionPickerComponent extends DockSection implements Focusable {
       deleteLine: singleLineBlock(''),
       tabsKey: undefined,
     };
-    head.append(title, tabs, elements.hint, resuming, elements.gap, search);
+    head.append(title, tabs, elements.hint.element, resuming, elements.gap, search);
     foot.append(elements.countGap, elements.count, elements.deleteGap, elements.deleteLine);
     this.elements = elements;
     this.updateElements();
@@ -583,7 +584,7 @@ export class SessionPickerComponent extends DockSection implements Focusable {
     elements.searchHint.hidden = loading || empty || view.query.length > 0;
     elements.tabs.hidden = !this.showTabs;
     if (this.showTabs) this.showTabStrip(elements, elements.head.getBoundingClientRect().width);
-    elements.hint.hidden = loading;
+    elements.hint.element.hidden = loading;
     const hintParts = empty
       ? [this.showTabs ? 'Tab switch' : undefined, scopeHint, 'Esc cancel']
       : [
@@ -595,7 +596,7 @@ export class SessionPickerComponent extends DockSection implements Focusable {
           'Enter select',
           'Esc cancel',
         ];
-    elements.hint.textContent = hintParts.filter((item): item is string => item !== undefined).join(' · ');
+    elements.hint.text = hintParts.filter((item): item is string => item !== undefined).join(' · ');
     elements.resuming.hidden = loading || empty || !this.selectInFlight;
     elements.spinner.textContent = `${this.spinner.current} `;
     elements.gap.hidden = loading;
@@ -1142,7 +1143,7 @@ interface SessionPickerElements {
   readonly titleText: Span;
   readonly searchHint: Span;
   readonly tabs: Box;
-  readonly hint: TextBlock;
+  readonly hint: KeyHints;
   readonly resuming: TextBlock;
   readonly spinner: Span;
   readonly gap: Box;
