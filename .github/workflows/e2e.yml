@@ -2,15 +2,20 @@ name: E2E
 
 # Every push to main runs the user scenarios. The driver self-tests, which check
 # the tests' own verbs and take well over half of the case time, run there only
-# when the push changes the suite, testkit or this file, or when its changes
-# cannot be read. Otherwise the nightly run is the next to run them. The gate
+# when the push changes more of the suite than its scenarios, testkit or this
+# file, or when its changes cannot be read. Otherwise the nightly run is the
+# next to run them. The gate
 # decides, and its self_tests output also picks how many shards Desktop and Web
 # take. scripts/test-infra/plan.mjs reads both lists, and the scripts that look
 # back at main pushes tell the two kinds apart by the gate step that says the
 # self-tests were left out.
-# A pull request runs the suite, self-tests included, only when it is
-# ready for review and either carries the e2e label or changes the suite
-# itself, so the shared runner pool is not spent on every push of every PR.
+# A pull request runs the suite only when it is ready for review and either
+# carries the e2e label or changes the suite itself, so the shared runner pool
+# is not spent on every push of every PR. It leaves out the self-tests when the
+# only part of the suite it changes is scenarios, which no self-test loads; the
+# e2e label runs everything.
+# The suite's READMEs, its AGENTS.md, the feature map and the cache catalog do
+# not count as a change to it: no case depends on them, and pnpm lint checks them.
 # A change to testkit counts as a change to the suite, unless it only touches
 # testkit's Vitest preset, its own tests or its docs, which the suite never
 # loads: scripts/checks/e2e-boundary.mjs lets it import only testkit's model
@@ -219,10 +224,13 @@ jobs:
           NOTIFY_RUN_ID: ${{ inputs.notify_run_id }}
         run: |
           set -euo pipefail
-          changes_suite() {
-            local files
-            files=$(grep -vE '^packages/testkit/(src/vitest/|test/|test-fixtures/|docs/|[^/]+\.md$|vitest\.config\.ts$)' <<<"$1" || true)
-            grep -qE '^(tests/e2e/|packages/testkit/|\.github/workflows/e2e\.yml$)' <<<"$files"
+          suite_files() {
+            grep -E '^(tests/e2e/|packages/testkit/|\.github/workflows/e2e\.yml$)' <<<"$1" \
+              | grep -vE '^packages/testkit/(src/vitest/|test/|test-fixtures/|docs/|[^/]+\.md$|vitest\.config\.ts$)' \
+              | grep -vE '^tests/e2e/(feature-map/|scenarios/cache/catalog\.yaml$|(.+/)?(README|AGENTS)\.md$)' || true
+          }
+          reaches_self_tests() {
+            [[ -n "$1" ]] && grep -qvE '^tests/e2e/scenarios/' <<<"$1"
           }
           echo "day=$(( $(date -u +%s) / 86400 ))" >> "$GITHUB_OUTPUT"
           if [[ -n "$NOTIFY_RUN_ID" ]]; then
@@ -241,15 +249,15 @@ jobs:
             # GitHub lists at most 300 files here and does not say when it stops.
             if ! files=$(gh api "repos/$REPO/compare/$BEFORE...$SHA" --jq 'if .status == "ahead" and (.files | length) > 0 and (.files | length) < 300 then .files[] | .filename, (.previous_filename // empty) else error("no complete list of changed files") end') || [[ -z "$files" ]]; then
               echo "### 主线 E2E · 全部执行（读不到完整的改动列表）" >> "$GITHUB_STEP_SUMMARY"
-            elif changes_suite "$files"; then
+            elif reaches_self_tests "$(suite_files "$files")"; then
               echo "### 主线 E2E · 全部执行（E2E 套件、工作流或相关 testkit 变更）" >> "$GITHUB_STEP_SUMMARY"
             else
               self_tests=false
             fi
           fi
-          echo "self_tests=$self_tests" >> "$GITHUB_OUTPUT"
           if [[ "$EVENT" != pull_request || "$HAS_LABEL" == true || "$HAS_MACOS_LABEL" == true || "$HAS_RECORDINGS_LABEL" == true ]]; then
             echo "run=true" >> "$GITHUB_OUTPUT"
+            echo "self_tests=$self_tests" >> "$GITHUB_OUTPUT"
             if [[ "$EVENT" == pull_request ]]; then
               labels=()
               if [[ "$HAS_LABEL" == true ]]; then labels+=(e2e); fi
@@ -260,19 +268,25 @@ jobs:
             exit 0
           fi
           files=$(gh api --paginate "repos/$REPO/pulls/$PR/files?per_page=100" --jq '.[] | .filename, (.previous_filename // empty)')
-          if changes_suite "$files"; then
+          files=$(suite_files "$files")
+          if reaches_self_tests "$files"; then
             echo "run=true" >> "$GITHUB_OUTPUT"
             echo "### PR E2E · 已选中（E2E 套件、工作流或相关 testkit 变更）" >> "$GITHUB_STEP_SUMMARY"
+          elif [[ -n "$files" ]]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            self_tests=false
+            echo "### PR E2E · 已选中（套件里只改了场景，要连驱动自测一起跑就加 \`e2e\` 标签）" >> "$GITHUB_STEP_SUMMARY"
           else
             echo "### PR E2E · 仅选测，实际执行 0 项" >> "$GITHUB_STEP_SUMMARY"
             echo "run=false" >> "$GITHUB_OUTPUT"
             echo "E2E skipped: this pull request does not change the E2E suite or the parts of testkit it loads. Add the \`e2e\` label to run it, or \`e2e-macos\` to run it on macOS as well." >> "$GITHUB_STEP_SUMMARY"
           fi
+          echo "self_tests=$self_tests" >> "$GITHUB_OUTPUT"
 
-      # Scripts look for this step by name to tell which pushes ran no self-tests.
+      # Scripts look for this step by name to tell which runs left out the self-tests.
       - name: Leave the driver self-tests to the nightly run
         if: steps.decide.outputs.self_tests == 'false'
-        run: echo '### 主线 E2E · 只跑用户场景和底层驱动检查，驱动自测留给夜跑' >> "$GITHUB_STEP_SUMMARY"
+        run: echo '### E2E · 只跑用户场景和底层驱动检查，驱动自测留给夜跑' >> "$GITHUB_STEP_SUMMARY"
 
       # Observe the exact merge tree independently of the live PR files API.
       # Neither step supplies outputs to the gate, build or test jobs.
@@ -685,7 +699,7 @@ jobs:
   windows:
     name: Windows ${{ matrix.surface }} (optional${{ matrix.shards > 1 && format(', {0}/{1}', matrix.shard, matrix.shards) || '' }})
     if: ${{ github.event_name != 'push' }}
-    needs: build
+    needs: [gate, build]
     runs-on: windows-latest
     timeout-minutes: 80
     env:
@@ -766,6 +780,7 @@ jobs:
         run: pnpm --filter @moonshot-ai/e2e exec playwright test --project=${{ matrix.surface }} ${{ matrix.extraProjects }} --shard=${{ matrix.shard }}/${{ matrix.shards }}
         env:
           TESTKIT_CLI_BUILD: dist
+          E2E_SCENARIOS_ONLY: ${{ needs.gate.outputs.self_tests == 'false' && '1' || '' }}
           E2E_SUITE_MINUTES: '55'
           E2E_RESULTS_FILE: ${{ runner.temp }}/e2e-results.json
           E2E_PROGRESS_SOURCE: e2e-results-windows-${{ matrix.surface }}${{ matrix.shards > 1 && format('-{0}', matrix.shard) || '' }}
