@@ -149,6 +149,7 @@ export { default as AddPluginDialog } from './extensions/plugins/AddPluginDialog
 export { default as InstalledPlugins } from './extensions/plugins/InstalledPlugins.vue';
 export { default as PluginDetails } from './extensions/plugins/PluginDetails.vue';
 export { default as PluginMarketplace } from './extensions/plugins/PluginMarketplace.vue';
+export { default as PluginDeepLinkInstallDialog } from './extensions/plugins/PluginDeepLinkInstallDialog.vue';
 export { default as PluginPermissionDialog } from './extensions/plugins/PluginPermissionDialog.vue';
 export { default as PluginQuickActionsMenu } from './extensions/plugins/PluginQuickActionsMenu.vue';
 export { default as PluginRuntimePermissionHost } from './extensions/plugins/PluginRuntimePermissionHost.vue';

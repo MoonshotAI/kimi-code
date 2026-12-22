@@ -31,6 +31,7 @@ import { initAutoUpdater } from '../release/updater';
 import { isCanaryVersion, isPreviewVersion, windowsAppId } from '../release/release-channel';
 import { parseLaunchArgs } from '../shell/jump-list';
 import { handleDeepLink, extractDeepLink, registerDeepLinkScheme } from './deep-link';
+import type { PluginInstallRequest } from '@moonshot-ai/app-core/plugin-install-source';
 import { trackDesktopEvent } from '../diagnostics/track';
 import { finalizeWindowLifecycle } from '../window/window-lifecycle';
 import { confirmUpdateRestart, shouldBlockQuit } from './quit-confirm';
@@ -90,6 +91,10 @@ function openDeepLinkPlugin(url: string): void {
   sendLaunchAction({ action: 'plugin-deep-link', url });
 }
 
+function openDeepLinkPluginInstall(request: PluginInstallRequest): void {
+  sendLaunchAction({ action: 'plugin-install', ...request });
+}
+
 function routeDeepLink(url: string): void {
   handleDeepLink(
     url,
@@ -99,6 +104,7 @@ function routeDeepLink(url: string): void {
     openDeepLinkSession,
     openDeepLinkPrPreview,
     openDeepLinkPlugin,
+    openDeepLinkPluginInstall,
   );
 }
 
