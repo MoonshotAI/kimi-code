@@ -22,7 +22,7 @@ import UpdateIndicator from './UpdateIndicator.vue';
 import DebugMenu from './DebugMenu.vue';
 import UserMenu from './UserMenu.vue';
 import HistoryNavButtons from './window/HistoryNavButtons.vue';
-import { RcDeviceSwitcher, SessionListPanel, useAnchoredMenu } from '@moonshot-ai/app-components';
+import { PluginQuickActionsMenu, RcDeviceSwitcher, SessionListPanel, useAnchoredMenu } from '@moonshot-ai/app-components';
 import { hasCustomTitleBar, hasDesktopBridge, isLinuxDesktop, isMacosDesktop } from '@moonshot-ai/app-core/lib';
 import type { WorkspaceView } from '../types';
 import { useVibrancy } from '../composables/useVibrancy';
@@ -103,6 +103,7 @@ const workspaces = workspacesStore();
 const sessionStore = sessionsStore();
 const { pages: pluginPages, activePluginPageKey, openPluginPage, closePluginPage } = useUiPlugins();
 const failedPluginPageIcons = ref<Record<string, string>>({});
+const pluginQuickMenuRef = ref<InstanceType<typeof PluginQuickActionsMenu> | null>(null);
 
 function resolvePluginPageIcon(icon: string | undefined, iconName?: IconName): IconName {
   if (iconName && iconName in ICONS && Object.hasOwn(ICONS, iconName)) return iconName;
@@ -124,6 +125,21 @@ function onPluginPageIconError(page: UiPluginPageEntry): void {
 
 function onSelectPluginPage(page: UiPluginPageEntry): void {
   openPluginPage(page.key);
+}
+
+function onTogglePluginPageMenu(event: MouseEvent, page: UiPluginPageEntry): void {
+  void pluginQuickMenuRef.value?.toggleAnchored(event, {
+    pluginId: page.pluginId,
+    anchorKey: page.key,
+    align: 'left',
+  });
+}
+
+function onPluginPageContextMenu(event: MouseEvent, page: UiPluginPageEntry): void {
+  void pluginQuickMenuRef.value?.openContextMenu(event, {
+    pluginId: page.pluginId,
+    anchorKey: page.key,
+  });
 }
 
 const {
@@ -168,7 +184,7 @@ function onSearchButtonClick(): void {
 const searchWorkspaces = computed(() => workspaceGroups.value.map((g) => g.workspace));
 
 function onSearchSelectSession(sessionId: string): void {
-  closePluginPage();
+  closePluginPage({ syncUrl: false });
   emit('select', { sessionId, source: 'search' });
   panelRef.value?.locateSession(sessionId);
 }
@@ -255,7 +271,7 @@ function selectSibling(delta: 1 | -1): void {
 }
 
 function onSelectSession(sessionId: string): void {
-  closePluginPage();
+  closePluginPage({ syncUrl: false });
   emit('select', { sessionId, source: 'sidebar' });
 }
 
@@ -442,7 +458,7 @@ function onLogoClick(): void {
       <!-- Sidebar actions share one container so New chat and Search are true
            sibling controls. The optional workspace action occupies column 2. -->
       <div class="sidebar-actions">
-        <button class="btn-new-chat" type="button" @click.stop="closePluginPage(); emit('create')">
+        <button class="btn-new-chat" type="button" @click.stop="closePluginPage({ syncUrl: false }); emit('create')">
           <Icon name="chat-new" />
           <span>{{ t('sidebar.newChat') }}</span>
           <Kbd :keys="newChatKeys" />
@@ -452,25 +468,47 @@ function onLogoClick(): void {
           <span class="search-input">{{ t('sidebar.search') }}</span>
           <Kbd :keys="sessionSearchKeys" />
         </button>
-        <button
+        <div
           v-for="page in pluginPages"
           :key="page.key"
-          class="btn-plugin-page"
-          :class="{ 'is-active': activePluginPageKey === page.key }"
-          type="button"
-          :data-plugin-page="page.key"
-          @click.stop="onSelectPluginPage(page)"
+          class="sidebar-plugin-item"
+          :class="{
+            'is-active': activePluginPageKey === page.key,
+            'is-menu-open': pluginQuickMenuRef?.isOpenForKey(page.key) === true,
+          }"
+          :data-plugin-page-row="page.key"
+          @contextmenu.prevent.stop="onPluginPageContextMenu($event, page)"
         >
-          <img
-            v-if="hasValidPluginPageIconUrl(page)"
-            class="sb-plugin-custom-icon"
-            :src="page.iconUrl"
-            alt=""
-            @error="onPluginPageIconError(page)"
+          <button
+            class="btn-plugin-page"
+            :class="{ 'is-active': activePluginPageKey === page.key }"
+            type="button"
+            :data-plugin-page="page.key"
+            @click.stop="onSelectPluginPage(page)"
           >
-          <Icon v-else :name="resolvePluginPageIcon(page.icon, page.iconName)" size="md" />
-          <span>{{ page.title }}</span>
-        </button>
+            <img
+              v-if="hasValidPluginPageIconUrl(page)"
+              class="sb-plugin-custom-icon"
+              :src="page.iconUrl"
+              alt=""
+              @error="onPluginPageIconError(page)"
+            >
+            <Icon v-else :name="resolvePluginPageIcon(page.icon, page.iconName)" size="md" />
+            <span>{{ page.title }}</span>
+          </button>
+          <IconButton
+            class="sb-plugin-more"
+            size="sm"
+            :label="t('settings.plugins.moreActions')"
+            :tooltip="t('settings.plugins.moreActions')"
+            aria-haspopup="menu"
+            :aria-expanded="pluginQuickMenuRef?.isOpenForKey(page.key) === true"
+            :data-testid="`sidebar-plugin-more-${page.key}`"
+            @click.stop="onTogglePluginPageMenu($event, page)"
+          >
+            <Icon name="dots-horizontal" size="sm" />
+          </IconButton>
+        </div>
       </div>
 
       <!-- The 进行中 / 已完成 / 工作空间 tabs are the sidebar's top level when
@@ -557,6 +595,7 @@ function onLogoClick(): void {
         </MenuItem>
       </Menu>
     </Transition>
+    <PluginQuickActionsMenu ref="pluginQuickMenuRef" />
     <!-- Session search dialog (Cmd/Ctrl+K) -->
     <SearchSessionsDialog
       v-if="showSearch"
@@ -745,13 +784,29 @@ function onLogoClick(): void {
 }
 .btn-new-chat :deep(.ui-kbd) { margin-left: auto; }
 
+.sidebar-plugin-item {
+  grid-column: 1 / -1;
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  border-radius: var(--radius-sm);
+}
+.sidebar-plugin-item:hover,
+.sidebar-plugin-item.is-menu-open {
+  background: var(--sb-hover);
+}
+.sidebar-plugin-item.is-active {
+  background: var(--sb-selected);
+}
+
 .btn-plugin-page,
 .search {
-  grid-column: 1 / -1;
   display: flex;
   align-items: center;
   gap: var(--sb-gap);
   width: 100%;
+  min-width: 0;
   margin: 0;
   padding: 8px calc(var(--sb-pad-x) - var(--sb-inset));
   border: none;
@@ -761,10 +816,35 @@ function onLogoClick(): void {
   text-align: left;
   cursor: pointer;
 }
-.btn-plugin-page:hover,
+.search {
+  grid-column: 1 / -1;
+}
 .search:hover { background: var(--sb-hover); }
-.btn-plugin-page.is-active { background: var(--sb-selected); }
+.btn-plugin-page:focus-visible {
+  outline: 2px solid var(--color-accent-bd);
+  outline-offset: -2px;
+}
+.sidebar-plugin-item:hover .btn-plugin-page,
+.sidebar-plugin-item:focus-within .btn-plugin-page,
+.sidebar-plugin-item.is-menu-open .btn-plugin-page {
+  padding-right: calc(var(--icon-button-sm) + var(--sb-action-inset) + var(--space-1));
+}
 .btn-plugin-page svg { flex: none; }
+.sb-plugin-more {
+  position: absolute;
+  right: var(--sb-action-inset);
+  top: 50%;
+  transform: translateY(-50%);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--duration-fast) var(--ease-out);
+}
+.sidebar-plugin-item:hover .sb-plugin-more,
+.sidebar-plugin-item:focus-within .sb-plugin-more,
+.sidebar-plugin-item.is-menu-open .sb-plugin-more {
+  opacity: 1;
+  pointer-events: auto;
+}
 .sb-plugin-custom-icon {
   width: 16px;
   height: 16px;

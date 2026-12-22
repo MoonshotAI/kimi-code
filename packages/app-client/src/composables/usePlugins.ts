@@ -2,7 +2,10 @@ import { getClientApi } from '../client/api';
 import { authStore } from '../stores/auth';
 import { openLoginDialog } from './useAppDialogs';
 import { computed, reactive, toValue, type ComputedRef, type MaybeRefOrGetter } from 'vue';
-import { requestPluginDetailsFocus } from './pluginDetailsFocus';
+import {
+  clearPluginsInstalledListFocus,
+  requestPluginDetailsFocus,
+} from './pluginDetailsFocus';
 import { DaemonNetworkError, isDaemonApiError, isDaemonNetworkError } from '@moonshot-ai/app-core/api';
 import { isCodeMembershipPlan, isMacosDesktop } from '@moonshot-ai/app-core/lib';
 import type {
@@ -125,6 +128,7 @@ export function __resetPluginsForTests(): void {
   governanceChangeListeners.clear();
   pluginMutationListeners.clear();
   requestPluginDetailsFocus(null);
+  clearPluginsInstalledListFocus();
   settleTimeoutMs = 180_000;
   settleReadSliceMs = 5_000;
   pendingForceRefresh = false;

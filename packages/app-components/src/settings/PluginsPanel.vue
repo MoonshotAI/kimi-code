@@ -9,7 +9,9 @@ import {
   Spinner,
 } from '@moonshot-ai/app-ui';
 import {
+  clearPluginsInstalledListFocus,
   getRequestedPluginDetailsFocus,
+  getRequestedPluginsInstalledListFocus,
   requestPluginDetailsFocus,
   usePlugins,
 } from '@moonshot-ai/app-client/composables';
@@ -64,6 +66,19 @@ const { selectedRow, openDetails, closeDetails, clearDetails } = usePluginDetail
 });
 
 const requestedDetailsId = getRequestedPluginDetailsFocus();
+const requestedInstalledList = getRequestedPluginsInstalledListFocus();
+
+watch(
+  requestedInstalledList,
+  (wantInstalledList) => {
+    if (!wantInstalledList) return;
+    clearPluginsInstalledListFocus();
+    requestPluginDetailsFocus(null);
+    clearDetails();
+    activeView.value = 'installed';
+  },
+  { immediate: true },
+);
 
 watch(
   [requestedDetailsId, rows, () => state.loaded],

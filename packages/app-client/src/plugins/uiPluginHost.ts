@@ -39,8 +39,17 @@ import {
   parsePluginDeepLink,
   parseWebPluginCallbackLocation,
   type ParsedPluginDeepLink,
+  type SessionUrlMode,
   type SlashCommand,
 } from '@moonshot-ai/app-core/lib';
+import {
+  activePluginPageKey,
+  isCurrentlyOnPluginPageRoute,
+  notifyPluginPageUrlWrite,
+  registerPluginPageHostCallbacks,
+  restoreSessionFromPluginPageRoute,
+  type PluginPageAvailability,
+} from './pluginPageRouteBridge';
 import { getClientApi } from '../client/api';
 import { newPromptId } from '../client/promptId';
 import { requestPluginDetailsFocus } from '../composables/pluginDetailsFocus';
@@ -579,7 +588,6 @@ function nextCallbackId(): string {
 let diagnosticSeq = 0;
 const instances = shallowReactive<Record<string, PluginSandboxInstance>>({});
 const registryVersion = ref(0);
-const activePluginPageKey = ref<string | null>(null);
 const activeHostTarget = ref<{ pluginId: string; viewKind: 'page' | 'panel'; viewId: string } | null>(null);
 const sessionInfoPanelOpen = ref(false);
 const currentTheme = ref<'light' | 'dark'>('light');
@@ -601,6 +609,7 @@ const globalWatchedSessionVersion = ref(0);
 let bootCounter = 0;
 let delegates: UiPluginHostDelegates = {};
 let hostStarted = false;
+let initialShelfSynced = false;
 let windowListenerAttached = false;
 let attachedEventConn: KimiEventConnection | null = null;
 let stopShelfListeners: Array<() => void> = [];
@@ -2606,7 +2615,7 @@ async function handleRpcRequest(
       const key = `${pluginId}:${id}`;
       instance.pages.delete(id);
       if (activePluginPageKey.value === key) {
-        activePluginPageKey.value = null;
+        closePluginPage({ urlMode: 'replace' });
       }
       if (instance.mountedViewKey === `page:${id}`) {
         instance.mountedViewKey = null;
@@ -2628,10 +2637,10 @@ async function handleRpcRequest(
       const id = typeof params['id'] === 'string' ? params['id'] : '';
       if (!id) {
         if (activePluginPageKey.value?.startsWith(`${pluginId}:`)) {
-          activePluginPageKey.value = null;
+          closePluginPage();
         }
       } else if (activePluginPageKey.value === `${pluginId}:${id}`) {
-        activePluginPageKey.value = null;
+        closePluginPage();
       }
       return null;
     }
@@ -3760,7 +3769,7 @@ function bindingForPort(
 
 export function teardownUiPlugin(
   pluginId: string,
-  options?: { preserveOpenViews?: boolean },
+  options?: { preserveOpenViews?: boolean; suppressRouteSync?: boolean },
 ): void {
   const instance = instances[pluginId];
   installedFingerprints.delete(pluginId);
@@ -3821,7 +3830,11 @@ export function teardownUiPlugin(
 
   if (!options?.preserveOpenViews) {
     if (activePluginPageKey.value?.startsWith(`${pluginId}:`)) {
-      activePluginPageKey.value = null;
+      if (options?.suppressRouteSync) {
+        activePluginPageKey.value = null;
+      } else {
+        closePluginPage({ urlMode: 'replace' });
+      }
     }
     if (activeHostTarget.value?.pluginId === pluginId) {
       activeHostTarget.value = null;
@@ -4258,6 +4271,15 @@ function syncPluginsWithShelf(
     for (const id of Object.keys(instances)) {
       teardownUiPlugin(id);
     }
+    if (shelfState.loaded) {
+      initialShelfSynced = true;
+      if (
+        activePluginPageKey.value !== null &&
+        checkLocalPluginPageAvailability(activePluginPageKey.value) === 'unavailable'
+      ) {
+        closePluginPage({ urlMode: 'replace' });
+      }
+    }
     return;
   }
   const desired = new Map<string, AppPluginSummary>();
@@ -4287,6 +4309,13 @@ function syncPluginsWithShelf(
       instances[id]!.effectivePermissions = summary.uiGovernance.effectivePermissions;
       instances[id]!.declaredPermissions = summary.uiGovernance.declaredPermissions;
     }
+  }
+  initialShelfSynced = true;
+  if (
+    activePluginPageKey.value !== null &&
+    checkLocalPluginPageAvailability(activePluginPageKey.value) === 'unavailable'
+  ) {
+    closePluginPage({ urlMode: 'replace' });
   }
 }
 
@@ -4550,26 +4579,87 @@ export function setActivePluginHostTarget(
   }
 }
 
-export function openPluginPage(pageKey: string): void {
+export interface OpenPluginPageOptions {
+  urlMode?: SessionUrlMode;
+  fromRoute?: boolean;
+}
+
+export interface ClosePluginPageOptions {
+  syncUrl?: boolean;
+  urlMode?: 'push' | 'replace';
+  fromRoute?: boolean;
+}
+
+function checkLocalPluginPageAvailability(pageKey: string): PluginPageAvailability {
+  const sep = pageKey.indexOf(':');
+  if (sep <= 0 || sep === pageKey.length - 1) return 'unavailable';
+  const pluginId = pageKey.slice(0, sep);
+  const pageId = pageKey.slice(sep + 1);
+  const inst = instances[pluginId];
+  if (inst !== undefined) {
+    if (inst.disabledCapabilities.has('pages')) return 'unavailable';
+    if (inst.pages.has(pageId)) return 'available';
+    if (!inst.activated && !inst.needsPermissionApproval && Boolean(inst.assetToken)) {
+      return 'pending';
+    }
+    return 'unavailable';
+  }
+  if (hostStarted && !initialShelfSynced) {
+    return 'pending';
+  }
+  return 'unavailable';
+}
+
+export function openPluginPage(pageKey: string, options?: OpenPluginPageOptions): void {
+  const urlMode: SessionUrlMode =
+    options?.fromRoute === true ? 'none' : (options?.urlMode ?? 'push');
+  if (urlMode !== 'none' && sessionShellStore().mainView !== 'chat') {
+    sessionShellStore().mainView = 'chat';
+  }
   activePluginPageKey.value = pageKey;
   const sep = pageKey.indexOf(':');
   if (sep > 0) {
     const pluginId = pageKey.slice(0, sep);
     const pageId = pageKey.slice(sep + 1);
     const inst = instances[pluginId];
-    if (inst?.needsPermissionApproval && !inst.directPortAttached) {
-      return;
+    if (!(inst?.needsPermissionApproval && !inst.directPortAttached)) {
+      const page = inst?.pages.get(pageId);
+      if (!page || page.usesHostFrame) {
+        void ensurePluginSandboxBooted(pluginId).then(() => {
+          if (
+            activePluginPageKey.value === pageKey &&
+            checkLocalPluginPageAvailability(pageKey) === 'unavailable'
+          ) {
+            closePluginPage({ urlMode: 'replace' });
+          }
+        });
+      }
     }
-    const page = inst?.pages.get(pageId);
-    if (!page || page.usesHostFrame) {
-      void ensurePluginSandboxBooted(pluginId);
-    }
+  }
+  if (urlMode !== 'none') {
+    notifyPluginPageUrlWrite(pageKey, urlMode);
   }
 }
 
-export function closePluginPage(): void {
+export function closePluginPage(options?: ClosePluginPageOptions): void {
+  const wasActive = activePluginPageKey.value !== null;
+  const onPluginRoute = isCurrentlyOnPluginPageRoute();
   activePluginPageKey.value = null;
+  if (options?.fromRoute === true || options?.syncUrl === false) {
+    return;
+  }
+  if (!wasActive && !onPluginRoute) {
+    return;
+  }
+  restoreSessionFromPluginPageRoute(options?.urlMode ?? 'push');
 }
+
+registerPluginPageHostCallbacks({
+  checkAvailability: checkLocalPluginPageAvailability,
+  openFromRoute: (pageKey) => {
+    openPluginPage(pageKey, { fromRoute: true });
+  },
+});
 
 export function emitPluginSessionEvent(ev: {
   type: string;
@@ -5233,6 +5323,7 @@ export function stopUiPluginHost(): void {
   for (const stop of stopShelfListeners) stop();
   stopShelfListeners = [];
   hostStarted = false;
+  initialShelfSynced = false;
   hostEnabledGetter = null;
   if (typeof window !== 'undefined' && windowListenerAttached) {
     window.removeEventListener('message', handleWindowMessage);
@@ -5245,7 +5336,7 @@ export function stopUiPluginHost(): void {
     pendingRuntimePermissionRequest.value = null;
   }
   for (const id of Object.keys(instances)) {
-    teardownUiPlugin(id);
+    teardownUiPlugin(id, { suppressRouteSync: true });
   }
   globalWatchedSessionRefs.clear();
   globalWatchedSessionVersion.value += 1;

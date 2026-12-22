@@ -5,8 +5,22 @@ import { useI18n } from 'vue-i18n';
 import { Favicon, Icon, IconButton, Kbd, Menu, MenuItem, Spinner, Tooltip } from '@moonshot-ai/app-ui';
 import { ICONS, type IconName } from '@moonshot-ai/app-ui/icons';
 import { panelRegistry, type BrowserTabPayload, type PanelLauncherType, type PluginTabPayload, type TermTabPayload } from '@moonshot-ai/app-client/panel';
-import { useIsMobile, usePanelTabDrag, type PanelTab } from '@moonshot-ai/app-client/composables';
-import { useUiPlugins, type UiPluginPanelEntry } from '@moonshot-ai/app-client/plugins';
+import {
+  openAllPluginsManager,
+  openPluginSettings,
+  useIsMobile,
+  usePanelTabDrag,
+  usePlugins,
+  type PanelTab,
+} from '@moonshot-ai/app-client/composables';
+import {
+  doesPluginNeedPermissionApproval,
+  openPluginDebugWindow,
+  reloadPluginSandbox,
+  requestPluginPermissionApproval,
+  useUiPlugins,
+  type UiPluginPanelEntry,
+} from '@moonshot-ai/app-client/plugins';
 import { PanelContextMenu, PanelTabLabel } from '@moonshot-ai/app-components';
 import { panelLauncherItems } from '../../lib/panelLauncher';
 import { registerBrowserOverlayMenu } from '../../lib/browserOverlayMenu';
@@ -50,8 +64,9 @@ const emit = defineEmits<{
   hide: [];
 }>();
 
-const { t } = useI18n();
+const { t, locale } = useI18n();
 const isMobile = useIsMobile();
+const { state: pluginsShelfState, setEnabled: setPluginEnabled } = usePlugins({ locale });
 
 const pendingBrowserIds = computed(() => new Set(browserApprovalBrowserIds.value));
 
@@ -214,19 +229,72 @@ function onTabKeydown(event: KeyboardEvent, index: number): void {
   tabEls.get(next.id)?.focus();
 }
 
+function pluginIdOfTab(tab: PanelTab | undefined): string | undefined {
+  if (!tab) return undefined;
+  if (tab.type === 'plugin') {
+    const pid = (tab.payload as PluginTabPayload | undefined)?.pluginId?.trim();
+    return pid && pid.length > 0 ? pid : undefined;
+  }
+  const maybePid = (tab.payload as { pluginId?: unknown } | undefined)?.pluginId;
+  return typeof maybePid === 'string' && maybePid.trim().length > 0 ? maybePid.trim() : undefined;
+}
+
 const contextMenu = usePanelTabContextMenu({
   id: 'panel-tabs.context',
-  items: (tabId) => panelTabContextItems(t, {
-    index: props.tabs.findIndex(tab => tab.id === tabId),
-    count: props.tabs.length,
-    move: tabId !== null && isMovableTerminal(tabId) ? 'bottom' : undefined,
-  }),
+  items: (tabId) => {
+    const tab = tabId !== null ? props.tabs.find(item => item.id === tabId) : undefined;
+    const pluginId = pluginIdOfTab(tab);
+    const summary = pluginId
+      ? pluginsShelfState.installed.find((item) => item.id === pluginId)
+      : undefined;
+    const managed = summary?.managed === true;
+    return panelTabContextItems(t, {
+      index: props.tabs.findIndex(item => item.id === tabId),
+      count: props.tabs.length,
+      move: tabId !== null && isMovableTerminal(tabId) ? 'bottom' : undefined,
+      ...(pluginId
+        ? {
+            plugin: {
+              pluginId,
+              hasPendingPermissions:
+                !managed && summary !== undefined && doesPluginNeedPermissionApproval(summary),
+              canReload: !managed,
+              canOpenDebugWindow: pluginsShelfState.uiPluginsEnabled && !managed,
+              canDisable: !managed,
+            },
+          }
+        : {}),
+    });
+  },
   select: selectContextAction,
   trigger: (tabId) => tabEls.get(tabId),
 });
 const contextMenuRef = contextMenu.menuRef;
 function selectContextAction(action: string, id: string): void {
-  if (!props.tabs.some(tab => tab.id === id)) return;
+  const tab = props.tabs.find(item => item.id === id);
+  if (!tab) return;
+  if (action.startsWith('plugin:')) {
+    const pluginId = pluginIdOfTab(tab);
+    if (!pluginId) return;
+    const summary = pluginsShelfState.installed.find((item) => item.id === pluginId);
+    if (action === 'plugin:approve') {
+      void requestPluginPermissionApproval(pluginId);
+    } else if (action === 'plugin:settings') {
+      openPluginSettings(pluginId);
+    } else if (action === 'plugin:reload') {
+      void reloadPluginSandbox(pluginId);
+    } else if (action === 'plugin:debug') {
+      void openPluginDebugWindow({
+        pluginId,
+        pluginName: summary?.displayName || tab.title,
+      });
+    } else if (action === 'plugin:disable') {
+      void setPluginEnabled(pluginId, false);
+    } else if (action === 'plugin:manage-all') {
+      openAllPluginsManager();
+    }
+    return;
+  }
   if (action === 'move') { if (isMovableTerminal(id)) emit('moveToBottom', id, terminalStore.tabs.value.length); return; }
   if (action === 'close') emit('close', id);
   else if (action === 'close-others') emit('closeOthers', id);

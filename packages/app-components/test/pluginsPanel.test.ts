@@ -10,6 +10,8 @@ import type {
   AppPluginSummary,
 } from '@moonshot-ai/app-core/api';
 import {
+  requestPluginDetailsFocus,
+  requestPluginsInstalledListFocus,
   usePlugins,
   useMcpAuthorization,
   type McpAuthorizationViewState,
@@ -2788,6 +2790,28 @@ describe('PluginsPanel', () => {
     await settle();
     expect(host.querySelector('.plugin-details__status-badge')).toBeNull();
     expect(host.querySelector('.plugin-details__status-waiting')).toBeNull();
+  });
+
+  it('focuses a specific plugin details view and returns to My plugins installed list on requestPluginsInstalledListFocus', async () => {
+    rowData.push(
+      row('usage-board', {
+        installedPlugin: installed('usage-board', 'custom'),
+        displayName: 'Usage Board',
+      }),
+    );
+    await mountPanel();
+
+    requestPluginDetailsFocus('usage-board');
+    await settle();
+    expect(host.querySelector('.plugin-details')).not.toBeNull();
+    expect(host.querySelector('.plugin-details__name')?.textContent).toBe('Usage Board');
+
+    requestPluginsInstalledListFocus();
+    await settle();
+    expect(host.querySelector('.plugin-details')).toBeNull();
+    const activeSegment = host.querySelector('.ui-seg__item.is-on');
+    expect(activeSegment?.textContent?.trim()).toBe('My plugins');
+    expect(host.textContent).toContain('Usage Board');
   });
 
 });
