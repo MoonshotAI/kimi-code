@@ -2,8 +2,8 @@
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon, Tooltip } from '../../../ui';
-import { basename } from '@moonshot-ai/app-core/lib';
-import { parseReadOutput } from '@moonshot-ai/app-core/lib';
+import { basename } from '../../../core/lib';
+import { parseReadOutput } from '../../../core/lib';
 import { argFilePath, num } from './toolArgs';
 import ToolDisclosure from './ToolDisclosure.vue';
 import ToolPanel from './ToolPanel.vue';

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AttachmentEntry } from '../../../src/renderer/editor/features/attachment';
-import type { TurnAttachment } from '@moonshot-ai/app-core/client';
+import type { TurnAttachment } from '../../../src/renderer/core/client';
 import {
   applyEntryPatch,
   attachmentKind,

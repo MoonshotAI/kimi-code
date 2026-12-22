@@ -2,7 +2,7 @@
 import { createApp, h, nextTick, shallowRef, type App } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '../i18n';
-import { OpenMarkdownImageKey, OpenSessionLinkKey, ResolveImageKey, type OpenMarkdownImagePayload, type ResolveOpenSessionLink } from '@moonshot-ai/app-core/contracts';
+import { OpenMarkdownImageKey, OpenSessionLinkKey, ResolveImageKey, type OpenMarkdownImagePayload, type ResolveOpenSessionLink } from '../core/contracts';
 import Markdown from './Markdown.vue';
 
 vi.mock('markstream-vue', async (importOriginal) => ({

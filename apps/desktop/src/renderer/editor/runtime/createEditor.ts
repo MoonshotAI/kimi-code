@@ -4,7 +4,7 @@ import { EditorView, type ViewMutationRecord } from 'prosemirror-view';
 import type { Node as PMNode } from 'prosemirror-model';
 import { closeHistory } from 'prosemirror-history';
 import { splitBlock } from 'prosemirror-commands';
-import { analyzeLeadingSlashCommand, type SlashCommand } from '@moonshot-ai/app-core/lib';
+import { analyzeLeadingSlashCommand, type SlashCommand } from '../../core/lib';
 import { buildAttachmentWithTextInsertion, buildMentionInsertion, buildQuoteInsertion, buildTextRangeReplacement, collectSkillMentions, composerSchema, degradeForeignAttachmentLinks, docText, docToText, inlineRunEndOffset, inlineRunStartOffset, mayStartWithSlashCommand, normalizedDocText, parseClipboardText, posToTextOffset, serializeClipboardSlice, textOffsetToPos, textToDoc, type AttachmentAttrs, type MentionAttrs, type PastedTextAttrs, type QuoteAttrs, type SkillMentionRef } from '../model';
 import { buildLinkInsertion, isLongPastedText, linkBareSessionUrls, pastedTextNode } from '../model';
 import { buildPastedTextPill, type PastedTextMeta } from '../features/pasted-text/pill';

@@ -1,6 +1,6 @@
 
-import type { Translator } from '@moonshot-ai/app-core/contracts';
-import { hasDesktopBridge } from '@moonshot-ai/app-core/lib';
+import type { Translator } from '../core/contracts';
+import { hasDesktopBridge } from '../core/lib';
 import { panelLauncherOrder, panelRegistry, type PanelLauncherType } from '../client/panel';
 import { resolvedBindingKeys } from '../composables/useShortcuts';
 import { isDebugModeEnabled } from '../client/lib/trace';

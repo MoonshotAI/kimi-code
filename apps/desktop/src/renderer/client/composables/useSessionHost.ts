@@ -1,4 +1,4 @@
-import { MANAGED_KIMI_CODE_PROVIDER_ID } from '@moonshot-ai/app-core/api';
+import { MANAGED_KIMI_CODE_PROVIDER_ID } from '../../core/api';
 import { authStore } from '../stores/auth';
 import { modelsStore } from '../stores/models';
 import { sessionsStore } from '../stores/sessions';

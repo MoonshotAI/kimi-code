@@ -2,7 +2,7 @@
 import { computed, inject, nextTick, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon } from '../../ui';
-import { HistoryStateKey, PinScrollKey } from '@moonshot-ai/app-core/contracts';
+import { HistoryStateKey, PinScrollKey } from '../../core/contracts';
 import BlockList from './BlockList.vue';
 import { Markdown } from '../../markdown';
 import ThinkingBlock from './ThinkingBlock.vue';
@@ -13,10 +13,10 @@ import ContextCueRow from './ContextCueRow.vue';
 import NotificationCard from './NotificationCard.vue';
 import { useAnimatedFoldBody } from './useAnimatedFoldBody';
 import { useDebugContextOverlay } from '../../client/composables';
-import { formatDuration } from '@moonshot-ai/app-core/lib';
+import { formatDuration } from '../../core/lib';
 import { renderBlockKey, toolNoteCue, turnWorkMs, type AssistantRenderBlock } from '../chatTurnRendering';
 import { panelApiKey } from '../../client/panel';
-import type { OpenMediaRequest } from '@moonshot-ai/app-core/client/types';
+import type { OpenMediaRequest } from '../../core/client/types';
 
 const props = withDefaults(
   defineProps<{

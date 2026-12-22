@@ -1,6 +1,6 @@
 
 import { computed, ref, toValue, type MaybeRefOrGetter } from 'vue';
-import { safeGetString, safeSetString, STORAGE_KEYS } from '@moonshot-ai/app-core/lib';
+import { safeGetString, safeSetString, STORAGE_KEYS } from '../../core/lib';
 import { PREVIEW_MIN } from './usePanelTabs';
 import { clampPanelWidth, panelMaxWidth, useViewportWidth } from './useViewportWidth';
 

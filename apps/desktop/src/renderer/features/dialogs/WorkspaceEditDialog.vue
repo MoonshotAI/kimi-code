@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import type { AppHost } from '@moonshot-ai/app-core/api';
-import { basename, hostDisplayName, hostDisplayState, isHostBlocked, nativePath, workspaceRootKey } from '@moonshot-ai/app-core/lib';
+import type { AppHost } from '../../core/api';
+import { basename, hostDisplayName, hostDisplayState, isHostBlocked, nativePath, workspaceRootKey } from '../../core/lib';
 import { Badge, Banner, Button, Dialog, Field, Icon, IconButton, Input, isImeKeyEvent, Select, Spinner, Tooltip } from '../../ui';
 import { hostsStore } from '../../client/stores';
 

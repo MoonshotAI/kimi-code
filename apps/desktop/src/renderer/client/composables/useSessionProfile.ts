@@ -1,4 +1,4 @@
-import { ackPlanPending, ackSwarmPending, ackThinkingPending, ackTowerPending } from '@moonshot-ai/app-core/lib';
+import { ackPlanPending, ackSwarmPending, ackThinkingPending, ackTowerPending } from '../../core/lib';
 import { getClientApi } from '../client/api';
 import type { PersistSessionProfilePatch } from '../client/useModelProviderState';
 import { agentStatesStore } from '../stores/agentStates';

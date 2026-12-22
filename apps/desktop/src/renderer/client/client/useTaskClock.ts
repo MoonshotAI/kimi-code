@@ -1,5 +1,5 @@
 import { computed, getCurrentScope, onScopeDispose, ref, watch, type ComputedRef, type Ref } from 'vue';
-import type { AppTask } from '@moonshot-ai/app-core/api';
+import type { AppTask } from '../../core/api';
 
 export interface UseTaskClock {
   dispose: () => void;

@@ -1,7 +1,7 @@
 import { v4 as randomUUID } from 'uuid';
 import { computed, ref, shallowRef, triggerRef } from 'vue';
-import type { KimiWebApi } from '@moonshot-ai/app-core/api';
-import { turnResult, type ConversationTurnHeader } from '@moonshot-ai/app-core/conversation';
+import type { KimiWebApi } from '../../core/api';
+import { turnResult, type ConversationTurnHeader } from '../../core/conversation';
 import { track } from '../contracts';
 
 export const PROMPT_PREDICTION_MAX_TURN_AGE_MS = 15 * 60 * 1000;

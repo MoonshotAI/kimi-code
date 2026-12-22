@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import type { WorkspaceView } from '@moonshot-ai/app-core/client/types';
+import type { WorkspaceView } from '../../core/client/types';
 import { openHostSettings } from '../../client/composables';
 import { hostsStore, workspacesStore } from '../../client/stores';
 import { Icon, Menu, MenuItem } from '../../ui';

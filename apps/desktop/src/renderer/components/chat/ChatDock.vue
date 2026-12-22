@@ -7,7 +7,7 @@ import type { ApprovalBlock, TaskItem, TodoView, TurnAttachment, UIQuestion } fr
 import type { GlobalShortcutFailureReason } from '../../../shared/global-shortcut';
 import type { QuestionResponse, SessionPlan } from '../../api/types';
 import { useKimiWebClient } from '../../client/client';
-import { useAppearance } from '@moonshot-ai/app-core/composables';
+import { useAppearance } from '../../core/composables';
 import type { AttachmentEntry } from '../../editor/features/attachment';
 import { Composer, type ComposerEmits } from '../../features';
 import { GoalPanel } from '../../features';
@@ -26,7 +26,7 @@ import { tasksStore } from '../../client/stores';
 import { panelApiKey } from '../../client/panel';
 import { createDockMetricsPublisher, dockTasksPillPriority, LIVE_PILL_PRIORITY, planDockPillCollapse, publishDockHeightPx } from '../../client/lib';
 import type { DockPillKey } from '../../client/lib';
-import type { SlashCommand } from '@moonshot-ai/app-core/lib';
+import type { SlashCommand } from '../../core/lib';
 import { formatDuration } from '../../features';
 import { useAppDialogs } from '../../client/composables';
 

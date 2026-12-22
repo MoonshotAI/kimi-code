@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { createApp, h } from 'vue';
 import { describe, expect, it } from 'vitest';
-import type { TurnAttachment } from '@moonshot-ai/app-core/client/types';
+import type { TurnAttachment } from '../../../../src/renderer/core/client/types';
 import ComposerText from '../../../../src/renderer/editor/transcript/ComposerText.vue';
 import type { ComposerDocumentSnapshot } from '../../../../src/renderer/editor/model/snapshot';
 

@@ -1,6 +1,6 @@
 <script setup lang="ts" generic="T">
 import { computed, inject } from 'vue';
-import { HistoryStateKey } from '@moonshot-ai/app-core/contracts';
+import { HistoryStateKey } from '../../core/contracts';
 import HistoryRow from './HistoryRow.vue';
 
 const props = withDefaults(defineProps<{

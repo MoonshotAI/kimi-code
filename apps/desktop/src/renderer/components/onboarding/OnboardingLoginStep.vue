@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { copyTextToClipboard, hasDesktopBridge, resolveOAuthLoginCards } from '@moonshot-ai/app-core/lib';
-import type { OAuthRegionSupport } from '@moonshot-ai/app-core/lib';
+import { copyTextToClipboard, hasDesktopBridge, resolveOAuthLoginCards } from '../../core/lib';
+import type { OAuthRegionSupport } from '../../core/lib';
 import {
   useIsMobile,
   useOAuthLoginFlow,

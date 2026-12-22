@@ -1,14 +1,14 @@
 
 import type { InjectionKey, ComputedRef } from 'vue';
-import type { TaskItem } from '@moonshot-ai/app-core/client/types';
+import type { TaskItem } from '../core/client/types';
 import type {
   AppEvent,
   AppSessionRatingResponse,
   AppSessionRatingView,
   TurnFileHistoryChange,
   TurnFileHistoryContent,
-} from '@moonshot-ai/app-core/api';
-import type { SwarmMember } from '@moonshot-ai/app-core/client';
+} from '../core/api';
+import type { SwarmMember } from '../core/client';
 
 export const LatestNotifyToolCallIdKey: InjectionKey<ComputedRef<string | undefined>> = Symbol('latestNotifyToolCallId');
 export const NotifyUserEnabledKey: InjectionKey<ComputedRef<boolean>> = Symbol('notifyUserEnabled');

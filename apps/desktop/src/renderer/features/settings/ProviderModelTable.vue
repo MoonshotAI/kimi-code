@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import type { AppCatalogModel } from '@moonshot-ai/app-core/api';
+import type { AppCatalogModel } from '../../core/api';
 import {
   applyCatalogDefaults,
   emptyModelRow,
   findCatalogModel,
   type ModelRow,
-} from '@moonshot-ai/app-core/lib';
+} from '../../core/lib';
 import { Button, Icon, IconButton, Input } from '../../ui';
 import ProviderModelAdvancedDialog from './ProviderModelAdvancedDialog.vue';
 

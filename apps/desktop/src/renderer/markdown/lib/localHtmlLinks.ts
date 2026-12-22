@@ -1,4 +1,4 @@
-import { fileUrlPath } from '@moonshot-ai/app-core/lib';
+import { fileUrlPath } from '../../core/lib';
 
 export function localHtmlFileUrl(href: string): string | null {
   if (!/^file:/i.test(href)) return null;

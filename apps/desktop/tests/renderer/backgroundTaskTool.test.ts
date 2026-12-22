@@ -21,7 +21,7 @@ vi.mock('vue-i18n', async (importActual) => {
 });
 
 import { ToolCall } from '../../src/renderer/features';
-import type { ToolCall as ToolCallData } from '@moonshot-ai/app-core/client/types';
+import type { ToolCall as ToolCallData } from '../../src/renderer/core/client/types';
 
 function tool(name: string, arg: object, output: string[]): ToolCallData {
   return { id: `call_${name}`, name, arg: JSON.stringify(arg), status: 'ok', output, defaultExpanded: true } as ToolCallData;

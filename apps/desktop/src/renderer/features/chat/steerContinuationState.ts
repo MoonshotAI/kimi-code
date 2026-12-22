@@ -1,5 +1,5 @@
 import { reactive } from 'vue';
-import type { ChatTurn } from '@moonshot-ai/app-core/client/types';
+import type { ChatTurn } from '../../core/client/types';
 import { turnHasOutput } from '../chatTurnRendering';
 
 const MAX_TRACKED_SESSIONS = 64;

@@ -1,4 +1,4 @@
-import { STORAGE_KEYS } from '@moonshot-ai/app-core/lib';
+import { STORAGE_KEYS } from '../../core/lib';
 import { recoverConnection } from '../client/connectionRecovery';
 import { sessionViewsStore } from '../stores/sessionViews';
 import { sessionsStore } from '../stores/sessions';

@@ -1,6 +1,6 @@
 import { ref, shallowReactive, type Ref } from 'vue';
-import { DaemonApiError, type KimiEventConnection, type KimiWebApi } from '@moonshot-ai/app-core/api';
-import { createConversationProjector } from '@moonshot-ai/app-core/client';
+import { DaemonApiError, type KimiEventConnection, type KimiWebApi } from '../../core/api';
+import { createConversationProjector } from '../../core/client';
 import {
   applyConversationFrame,
   EMPTY_CONVERSATION,
@@ -12,7 +12,7 @@ import {
   type ConversationNotice,
   type ConversationTurn,
   type ConversationView,
-} from '@moonshot-ai/app-core/conversation';
+} from '../../core/conversation';
 import { getClientApi } from '../client/api';
 import { agentStatesStore } from '../stores/agentStates';
 import { promptStore } from '../stores/prompt';

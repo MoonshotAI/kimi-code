@@ -3,13 +3,13 @@ import { createApp, h, type App } from 'vue';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '../../../src/renderer/i18n';
 import { OpenInServiceKey } from '../../../src/renderer/client/contracts';
-import type { FileData } from '@moonshot-ai/app-core/client/types';
-import { OpenMarkdownImageKey, type OpenMarkdownImage } from '@moonshot-ai/app-core/contracts';
+import type { FileData } from '../../../src/renderer/core/client/types';
+import { OpenMarkdownImageKey, type OpenMarkdownImage } from '../../../src/renderer/core/contracts';
 import FilePreview from '../../../src/renderer/features/FilePreview.vue';
 
 vi.mock('../../../src/renderer/markdown', async () => {
   const { inject } = await import('vue');
-  const { OpenMarkdownImageKey } = await import('@moonshot-ai/app-core/contracts');
+  const { OpenMarkdownImageKey } = await import('../../../src/renderer/core/contracts');
   return {
     Markdown: {
       props: ['text', 'resolveMentionPath', 'openFile'],

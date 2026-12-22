@@ -10,7 +10,7 @@ import {
   readRcDeviceId,
   withRcQuery,
   type RcDevice,
-} from '@moonshot-ai/app-core/lib';
+} from '../../core/lib';
 
 const { t } = useI18n();
 

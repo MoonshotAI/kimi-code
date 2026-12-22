@@ -2,7 +2,7 @@
 import { nextTick, type Component } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ToastOptions } from '../../../src/renderer/ui';
-import type { AppWorkspace, WorkspaceGitBranches } from '@moonshot-ai/app-core/api';
+import type { AppWorkspace, WorkspaceGitBranches } from '../../../src/renderer/core/api';
 import { initClientApi, onToast, resetClientApi, resetKimiClientDeps, setKimiClientDeps } from '../../../src/renderer/client/client';
 import { registerWorktreeSettingsOpener, useNewSessionEnvironment } from '../../../src/renderer/client/composables';
 import { noopProductTracker, setProductTracker } from '../../../src/renderer/client/contracts';

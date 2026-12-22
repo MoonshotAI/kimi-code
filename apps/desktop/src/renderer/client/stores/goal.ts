@@ -1,7 +1,7 @@
 import { ref } from 'vue';
 import { defineStore } from 'pinia';
-import type { AppGoal } from '@moonshot-ai/app-core/api';
-import { applyRecordDiff } from '@moonshot-ai/app-core/client';
+import type { AppGoal } from '../../core/api';
+import { applyRecordDiff } from '../../core/client';
 import { clientPinia } from './pinia';
 
 export const useGoalStore = defineStore('kimi.goal', () => {

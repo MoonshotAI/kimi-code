@@ -19,6 +19,8 @@ const UNCHECKED_PREFIXES = [
   'apps/desktop/tests/renderer/editor/',
   'apps/desktop/tests/renderer/ui/',
   'apps/desktop/tests/renderer/i18n/',
+  'apps/desktop/src/renderer/core/',
+  'apps/desktop/tests/renderer/core/',
 ];
 const CHECKED_FILE = /\.(?:css|vue|tsx?|jsx?|mjs|svg|html)$/;
 const TOKEN_SOURCE_FILES = new Set([

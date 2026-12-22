@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { copyTextToClipboard } from '@moonshot-ai/app-core/lib';
+import { copyTextToClipboard } from '../../core/lib';
 import { Button, Favicon, Icon, IconButton, Input, ProgressBar, SegmentedControl, Select, Switch } from '../../ui';
 import { BROWSER_AGENT_DOWNLOAD_LIMITS, BROWSER_AGENT_DOWNLOAD_LIMIT_DEFAULT } from '../../../shared/browser-data';
 import { formatDownloadBytes as formatBytes } from '../../../shared/browser-download-status';

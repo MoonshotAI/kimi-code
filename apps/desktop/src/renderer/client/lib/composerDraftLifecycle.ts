@@ -6,7 +6,7 @@ import {
   safeRemove,
   safeSetJson,
   safeSetString,
-} from '@moonshot-ai/app-core/lib';
+} from '../../core/lib';
 import { sessionListStore } from '../stores/sessionList';
 import { composerAttachmentStore } from './composerAttachmentStore';
 import {

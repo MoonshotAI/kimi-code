@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef, watch } from 'vue';
 
-import type { AppImportableSession } from '@moonshot-ai/app-core/api';
-import { basename } from '@moonshot-ai/app-core/lib';
+import type { AppImportableSession } from '../../core/api';
+import { basename } from '../../core/lib';
 import { nextToastKey, toast, useKimiWebClient } from '../../client/client';
 import { useCliSessionImportActions, useDeviceFs } from '../../client/composables';
 import { cliSessionImportStore, formatTime } from '../../client/stores';

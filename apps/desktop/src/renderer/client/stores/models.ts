@@ -2,14 +2,14 @@
 import { getClientApi, getDeviceApi } from '../client/api';
 import { computed, ref } from 'vue';
 import { defineStore } from 'pinia';
-import type { AppCatalogProvider, AppModel, AppProvider, AppSkill, ReadRequestOptions } from '@moonshot-ai/app-core/api';
+import type { AppCatalogProvider, AppModel, AppProvider, AppSkill, ReadRequestOptions } from '../../core/api';
 import {
   followUiPreferences,
   loadRecentModels,
   PROVIDER_PRESETS,
   saveRecentModels,
   UI_PREFERENCE_KEYS,
-} from '@moonshot-ai/app-core/lib';
+} from '../../core/lib';
 import { resolveChatModel } from '../lib/chatGate';
 import { clientPinia } from './pinia';
 

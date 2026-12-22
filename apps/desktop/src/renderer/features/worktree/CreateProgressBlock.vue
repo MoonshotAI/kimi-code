@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import type { AppSessionWorktree } from '@moonshot-ai/app-core/api';
+import type { AppSessionWorktree } from '../../core/api';
 import { Icon, Spinner } from '../../ui';
 import { useHistoryState } from '../chat/historyState';
 import { recallCreateRun, rememberCreateRun } from './createBlockMemory';

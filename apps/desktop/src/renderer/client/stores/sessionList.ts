@@ -4,7 +4,7 @@ import { defineStore } from 'pinia';
 import {
   isPageTokenMismatchError,
   isPlaceholderSessionUsage,
-} from '@moonshot-ai/app-core/api';
+} from '../../core/api';
 import type {
   AppSession,
   AppWarning,
@@ -14,8 +14,8 @@ import type {
   SessionGroup,
   SessionGroupsPage,
   SessionsPage,
-} from '@moonshot-ai/app-core/api';
-import { logWarn, workspaceRootKey } from '@moonshot-ai/app-core/lib';
+} from '../../core/api';
+import { logWarn, workspaceRootKey } from '../../core/lib';
 import { t } from '../client/deps';
 import type { OperationFailureReporter } from '../contracts';
 import { clientPinia } from './pinia';

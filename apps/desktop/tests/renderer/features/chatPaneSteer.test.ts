@@ -6,7 +6,7 @@ const clipboard = vi.hoisted(() => ({ copy: vi.fn<(text: string) => Promise<bool
 const unqueue = vi.hoisted(() => vi.fn<(id: string) => Promise<boolean>>(async () => true));
 const cancelScheduledCompaction = vi.hoisted(() => vi.fn<() => Promise<boolean>>(() => Promise.resolve(true)));
 
-vi.mock('@moonshot-ai/app-core/lib', async (importOriginal) => ({
+vi.mock('../../../src/renderer/core/lib', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   copyTextToClipboard: (text: string) => clipboard.copy(text),
 }));
@@ -58,9 +58,9 @@ import { IconResolverKey } from '../../../src/renderer/ui';
 import { sessionWorktree } from '../../../src/renderer/client/testing';
 import { FetchTurnFileChangesKey, type FetchTurnFileChanges } from '../../../src/renderer/client/contracts';
 import { panelApiKey, type PanelApi } from '../../../src/renderer/client/panel';
-import { BROWSER_TOOL_NAME } from '@moonshot-ai/app-core/lib';
-import type { AppSessionWorktree, TurnFileHistoryChange } from '@moonshot-ai/app-core/api';
-import type { ChatTurn, QueuedPromptView } from '@moonshot-ai/app-core/client/types';
+import { BROWSER_TOOL_NAME } from '../../../src/renderer/core/lib';
+import type { AppSessionWorktree, TurnFileHistoryChange } from '../../../src/renderer/core/api';
+import type { ChatTurn, QueuedPromptView } from '../../../src/renderer/core/client/types';
 import { createComposerSnapshot, textToDoc, type ComposerDocumentSnapshot } from '../../../src/renderer/editor/model';
 import { useConfirmDialog, useTranscriptScroll, useTurnFolding, type TranscriptScroll } from '../../../src/renderer/client/composables';
 import ChatPane from '../../../src/renderer/features/chat/ChatPane.vue';

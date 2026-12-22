@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import type { AppProvider } from '@moonshot-ai/app-core/api';
-import { providerModelRows } from '@moonshot-ai/app-core/lib';
+import type { AppProvider } from '../../core/api';
+import { providerModelRows } from '../../core/lib';
 import { useKimiWebClient } from '../../client/client';
 import { Badge, Button, Icon, IconButton } from '../../ui';
 import ProviderBrandIcon from './ProviderBrandIcon.vue';

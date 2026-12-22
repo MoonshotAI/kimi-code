@@ -7,8 +7,8 @@ export const MarkdownImageUrlsKey: InjectionKey<(src: string) => { url: string; 
 <script setup lang="ts">
 import { computed, inject, nextTick, onMounted, ref, watch, type ComponentPublicInstance } from 'vue';
 import { ImageNode, type ImageNodeProps } from 'markstream-vue';
-import { retainImageObjectUrl } from '@moonshot-ai/app-core/lib';
-import { OpenMarkdownImageKey } from '@moonshot-ai/app-core/contracts';
+import { retainImageObjectUrl } from '../core/lib';
+import { OpenMarkdownImageKey } from '../core/contracts';
 import { MarkdownImageSizesKey } from './lib/imageSizes';
 
 const props = defineProps<Omit<ImageNodeProps, 'node'> & { node?: ImageNodeProps['node'] }>();

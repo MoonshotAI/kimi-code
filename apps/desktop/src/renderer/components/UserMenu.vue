@@ -18,9 +18,9 @@ import {
   resolveSubmenuPlacement,
   shouldShowUpgrade,
   usagePercent,
-} from '@moonshot-ai/app-core/lib';
+} from '../core/lib';
 import { track } from '../client/contracts';
-import { openUpgrade } from '@moonshot-ai/app-core/lib';
+import { openUpgrade } from '../core/lib';
 import {
   Avatar,
   Badge,

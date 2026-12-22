@@ -4,10 +4,10 @@ import { useI18n } from 'vue-i18n';
 import { Markdown } from '../../../markdown';
 import { StatusDot } from '../../../ui';
 import { panelApiKey } from '../../../client/panel';
-import { HistoryStateKey } from '@moonshot-ai/app-core/contracts';
+import { HistoryStateKey } from '../../../core/contracts';
 import { LatestNotifyToolCallIdKey } from '../../../client/contracts';
-import type { ToolCall } from '@moonshot-ai/app-core/client/types';
-import { formatMessageTime, parseNotifyUserArgs } from '@moonshot-ai/app-core/lib';
+import type { ToolCall } from '../../../core/client/types';
+import { formatMessageTime, parseNotifyUserArgs } from '../../../core/lib';
 import ToolDisclosure from './ToolDisclosure.vue';
 
 const props = withDefaults(defineProps<{ tool: ToolCall; mobile?: boolean; resolveFilePath?: (path: string) => { path: string; assumed: boolean } | null; resolveImage?: (src: string) => Promise<string> }>(), { mobile: false, resolveFilePath: undefined, resolveImage: undefined });

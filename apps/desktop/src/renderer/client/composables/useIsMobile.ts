@@ -1,5 +1,5 @@
 import { computed, getCurrentScope, onScopeDispose, ref, type Ref } from 'vue';
-import { hasDesktopBridge } from '@moonshot-ai/app-core/lib';
+import { hasDesktopBridge } from '../../core/lib';
 
 export const WIDE_MOBILE_MIN_WIDTH = 700;
 export const WIDE_MOBILE_MIN_HEIGHT = 520;

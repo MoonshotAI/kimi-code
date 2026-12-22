@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { AppSession } from '@moonshot-ai/app-core/api';
-import { DaemonApiError, SESSION_BUSY_CODE } from '@moonshot-ai/app-core/api';
+import type { AppSession } from '../../../src/renderer/core/api';
+import { DaemonApiError, SESSION_BUSY_CODE } from '../../../src/renderer/core/api';
 import { initClientApi, resetClientApi } from '../../../src/renderer/client/client/api';
 import { createFakeKimiWebApi } from '../../../src/renderer/client/testing/fakeKimiWebApi';
 import { resetKimiClientDeps, setKimiClientDeps } from '../../../src/renderer/client/client/deps';

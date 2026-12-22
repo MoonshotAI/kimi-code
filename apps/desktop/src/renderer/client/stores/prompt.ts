@@ -1,6 +1,6 @@
 import { computed, reactive, ref } from 'vue';
 import { defineStore } from 'pinia';
-import type { AppMessage, AppQueuedInput, PendingCompaction } from '@moonshot-ai/app-core/api';
+import type { AppMessage, AppQueuedInput, PendingCompaction } from '../../core/api';
 import type { PromptEnvelope, QueuedPrompt } from '../client/types';
 import { clientPinia } from './pinia';
 

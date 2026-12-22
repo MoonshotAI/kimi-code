@@ -1,7 +1,7 @@
 
 import { onMounted, onUnmounted, ref, watch } from 'vue';
-import type { KimiWebApi } from '@moonshot-ai/app-core/api';
-import type { TurnAttachment } from '@moonshot-ai/app-core/client';
+import type { KimiWebApi } from '../../core/api';
+import type { TurnAttachment } from '../../core/client';
 import { track } from '../contracts';
 import { attachmentKind, type AttachmentInputSource } from '../lib/composerAttachments';
 import {
@@ -12,7 +12,7 @@ import {
   safeGetJson,
   safeRemove,
   type DroppedItem,
-} from '@moonshot-ai/app-core/lib';
+} from '../../core/lib';
 import { promptAttachmentToTurnAttachment } from '../client/attachmentsToContent';
 import type { PromptAttachment } from '../client/types';
 

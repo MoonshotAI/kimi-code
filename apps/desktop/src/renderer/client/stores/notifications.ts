@@ -1,7 +1,7 @@
 
 import { ref } from 'vue';
 import { defineStore } from 'pinia';
-import { safeGetString, safeSetString, STORAGE_KEYS } from '@moonshot-ai/app-core/lib';
+import { safeGetString, safeSetString, STORAGE_KEYS } from '../../core/lib';
 import { track } from '../contracts';
 import { t } from '../client/deps';
 import {

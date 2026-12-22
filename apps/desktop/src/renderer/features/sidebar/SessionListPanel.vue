@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, onUpdated, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import '../lib/anchored-menu.css';
-import type { PinnedEntry, WorkspaceView } from '@moonshot-ai/app-core/client/types';
+import type { PinnedEntry, WorkspaceView } from '../../core/client/types';
 import {
   copyTextToClipboard,
   followUiPreferences,
@@ -22,8 +22,8 @@ import {
   type PinnedInsertTarget,
   type SidebarViewMode,
   type WorkspaceSortMode,
-} from '@moonshot-ai/app-core/lib';
-import { useSidebarTabs, useAppearance } from '@moonshot-ai/app-core/composables';
+} from '../../core/lib';
+import { useSidebarTabs, useAppearance } from '../../core/composables';
 import { SESSIONS_EXPAND_BATCH, useKimiWebClient } from '../../client/client';
 import { usePinnedOrdering, useSessionViews, useWorkspaceViews } from '../../client/composables';
 import { cliSessionImportStore, hostsStore, sessionViewsStore, sessionsStore, workspacesStore } from '../../client/stores';

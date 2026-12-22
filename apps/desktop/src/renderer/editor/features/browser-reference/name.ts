@@ -1,4 +1,4 @@
-import type { BrowserCaptureTarget } from '@moonshot-ai/app-core/browser-reference';
+import type { BrowserCaptureTarget } from '../../../core/browserReference';
 import { splitGraphemes, truncateGraphemes } from '../../model/graphemes';
 
 export type BrowserTargetNameKind = 'button' | 'input' | 'image' | 'link' | 'heading' | 'element' | 'region';

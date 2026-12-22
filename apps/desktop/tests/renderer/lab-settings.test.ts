@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createFakeKimiWebApi } from '../../src/renderer/client/testing';
 import { createApp, defineComponent, h, nextTick, ref, type App } from 'vue';
-import { STORAGE_KEYS } from '@moonshot-ai/app-core/lib';
+import { STORAGE_KEYS } from '../../src/renderer/core/lib';
 import { useConfirmDialog } from '../../src/renderer/client/composables';
 import { ConfirmDialogHost } from '../../src/renderer/features';
 
@@ -45,7 +45,7 @@ describe('SettingsDialog Lab two-tier layout', () => {
     const { IconResolverKey } = await import('../../src/renderer/ui');
     const { KimiI18nKey } = await import('../../src/renderer/i18n');
     const { initClientApi, setKimiClientDeps, startKimiClient } = await import('../../src/renderer/client/client');
-    const { useContextInspector, useSidebarTabs } = await import('@moonshot-ai/app-core/composables');
+    const { useContextInspector, useSidebarTabs } = await import('../../src/renderer/core/composables');
     const { clientPinia, configStore } = await import('../../src/renderer/client/stores');
     const { default: i18n } = await import('../../src/renderer/locale');
     const { default: SettingsDialog } = await import(

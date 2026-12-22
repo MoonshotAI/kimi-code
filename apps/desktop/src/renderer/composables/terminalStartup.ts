@@ -1,5 +1,5 @@
 import { computed, nextTick, shallowReactive, watchEffect, type Ref } from 'vue';
-import { effectiveFontPrefs, quoteFontFamily, useFontPrefs, useIsDark } from '@moonshot-ai/app-core/composables';
+import { effectiveFontPrefs, quoteFontFamily, useFontPrefs, useIsDark } from '../core/composables';
 import { readTerminalTheme, TERMINAL_MINIMUM_CONTRAST_RATIO } from '../ui';
 import type { TerminalInstance } from './terminalInstances';
 import { useTerminalScreenReader } from './useTerminalScreenReader';

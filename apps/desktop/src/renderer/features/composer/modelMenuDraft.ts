@@ -1,4 +1,4 @@
-import type { ThinkingLevel } from '@moonshot-ai/app-core/api';
+import type { ThinkingLevel } from '../../core/api';
 
 export interface ModelMenuDraft {
   readonly modelId: string;

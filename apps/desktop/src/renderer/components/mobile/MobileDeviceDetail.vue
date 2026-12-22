@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import type { RcDevice } from '@moonshot-ai/app-core/lib';
-import { copyTextToClipboard, deviceUrl, readDeviceIdFromLocation, withRcQuery } from '@moonshot-ai/app-core/lib';
+import type { RcDevice } from '../../core/lib';
+import { copyTextToClipboard, deviceUrl, readDeviceIdFromLocation, withRcQuery } from '../../core/lib';
 import { useConfirmDialog } from '../../client/composables';
 import { Button, Icon, Input, Spinner } from '../../ui';
 import { remoteControlErrorText, type RemoteControlController } from '../../composables/useRemoteControl';

@@ -44,7 +44,7 @@ vi.mock('../../../src/renderer/client/client', async () => {
 
 import { createKimiI18n } from '../../../src/renderer/i18n';
 import { SessionRatingKey, type SessionRatingBinding } from '../../../src/renderer/client/contracts';
-import type { ChatTurn } from '@moonshot-ai/app-core/client/types';
+import type { ChatTurn } from '../../../src/renderer/core/client/types';
 import ChatPane from '../../../src/renderer/features/chat/ChatPane.vue';
 import { cleanRetryErrorMessage, retryRawReason, retryTooltipText, type ChatTurnRetry } from '../../../src/renderer/features/chat/retryPresentation';
 

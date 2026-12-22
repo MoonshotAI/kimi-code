@@ -3,7 +3,7 @@ import { nextTick, ref } from 'vue';
 import { sessionListStore } from '../../../src/renderer/client/stores/sessionList';
 import { persistComposerDraftSnapshot } from '../../../src/renderer/client/lib/composerDraftLifecycle';
 import { useComposerDraft } from '../../../src/renderer/client/composables';
-import { draftSnapshotStorageKey, draftStorageKey } from '@moonshot-ai/app-core/lib';
+import { draftSnapshotStorageKey, draftStorageKey } from '../../../src/renderer/core/lib';
 import { attachmentNode, composerSchema, composerSnapshotDocument, createComposerSnapshot, quoteNode } from '../../../src/renderer/editor/model';
 
 function memoryStorage(): Storage {

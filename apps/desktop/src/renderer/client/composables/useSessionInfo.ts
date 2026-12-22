@@ -5,9 +5,9 @@ import {
   type PullRequestBatchResult,
   type ReadRequestOptions,
   type SessionContextSummary,
-} from '@moonshot-ai/app-core/api';
-import { workspaceFolders, type WorkspaceFolder } from '@moonshot-ai/app-core/client';
-import { isWorktreeSession } from '@moonshot-ai/app-core/lib';
+} from '../../core/api';
+import { workspaceFolders, type WorkspaceFolder } from '../../core/client';
+import { isWorktreeSession } from '../../core/lib';
 import { getClientApi } from '../client/api';
 import {
   sessionInfoStore,

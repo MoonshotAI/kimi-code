@@ -3,7 +3,7 @@ import { computed, inject, nextTick, onMounted, onUnmounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { OpenInServiceKey, type OpenInAppEntry } from '../../client/contracts';
 import { resolvePreferredOpenInTarget, useDefaultOpenInTarget } from '../lib/openInTarget';
-import { copyTextToClipboard, nativePath } from '@moonshot-ai/app-core/lib';
+import { copyTextToClipboard, nativePath } from '../../core/lib';
 import { Icon, Menu, MenuItem, placeAnchoredMenu, Tooltip } from '../../ui';
 
 const { t } = useI18n();

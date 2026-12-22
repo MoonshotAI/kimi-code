@@ -1,7 +1,7 @@
-import type { SlashCommand } from '@moonshot-ai/app-core/lib';
+import type { SlashCommand } from '../../core/lib';
 import type { AttachmentAttrs, MentionAttrs, QuoteAttrs, SkillMentionRef } from '../model';
 import type { ComposerDocumentSnapshot } from '../model/snapshot';
-import type { BrowserCapture, BrowserReference } from '@moonshot-ai/app-core/browser-reference';
+import type { BrowserCapture, BrowserReference } from '../../core/browserReference';
 import type { AttachmentEntry } from '../features/attachment/entry';
 import type { AttachmentInventoryState } from '../features/attachment/inventory';
 import type { WorkModePillSpec } from './workModePill';

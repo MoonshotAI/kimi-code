@@ -1,7 +1,7 @@
 import { computed, ref } from 'vue';
 import { defineStore } from 'pinia';
-import { STORAGE_KEYS, loadUnread, saveUnread } from '@moonshot-ai/app-core/lib';
-import type { Translator } from '@moonshot-ai/app-core/contracts';
+import { STORAGE_KEYS, loadUnread, saveUnread } from '../../core/lib';
+import type { Translator } from '../../core/contracts';
 import { clientPinia } from './pinia';
 
 export function formatTime(t: Translator, iso: string): string {

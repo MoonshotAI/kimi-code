@@ -1,5 +1,5 @@
 import { computed, shallowRef } from 'vue';
-import { safeGetString, safeRemove, safeSetString, STORAGE_KEYS } from '@moonshot-ai/app-core/lib';
+import { safeGetString, safeRemove, safeSetString, STORAGE_KEYS } from '../../core/lib';
 import { isDebugModeEnabled } from '../lib/trace';
 
 const contextVisible = shallowRef(safeGetString(STORAGE_KEYS.debugContextHidden) !== '1');

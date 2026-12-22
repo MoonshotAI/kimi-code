@@ -6,8 +6,8 @@ import { createApp, h, nextTick, reactive, type App } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '../../../src/renderer/i18n';
 import { IconResolverKey } from '../../../src/renderer/ui';
-import { HistoryStateKey } from '@moonshot-ai/app-core/contracts';
-import type { ToolCall } from '@moonshot-ai/app-core/client/types';
+import { HistoryStateKey } from '../../../src/renderer/core/contracts';
+import type { ToolCall } from '../../../src/renderer/core/client/types';
 import BashTool from '../../../src/renderer/features/chat/tool-calls/BashTool.vue';
 
 const LONG_COMMAND = `rg --hidden --glob '!node_modules' --glob '!dist' -n "resolveToolRenderer" packages apps | head -n 40 && echo "done scanning the workspace for the tool renderer registry"`;

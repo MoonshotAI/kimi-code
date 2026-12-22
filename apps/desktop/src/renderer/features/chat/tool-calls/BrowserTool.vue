@@ -2,7 +2,7 @@
 import { computed, inject, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon } from '../../../ui';
-import type { OpenMediaRequest, ToolCall } from '@moonshot-ai/app-core/client/types';
+import type { OpenMediaRequest, ToolCall } from '../../../core/client/types';
 import { useHistoryState } from '../historyState';
 import { BrowserToolContextKey } from './browserToolContext';
 import { browserToolGlyph, browserToolPresentation, browserToolReceipt } from './browserToolPresentation';

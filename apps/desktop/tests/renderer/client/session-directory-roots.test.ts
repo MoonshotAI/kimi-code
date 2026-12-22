@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import type { AppWorkspace } from '@moonshot-ai/app-core/api';
+import type { AppWorkspace } from '../../../src/renderer/core/api';
 import { sessionsStore } from '../../../src/renderer/client/stores/sessions';
 import { workspacesStore } from '../../../src/renderer/client/stores/workspaces';
 import { appSession, sessionWorktree } from '../../../src/renderer/client/testing/worktreeFixtures';

@@ -3,10 +3,10 @@ import { createApp, defineComponent, h, nextTick, type App } from 'vue';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '../../../src/renderer/i18n';
 import { IconResolverKey } from '../../../src/renderer/ui';
-import { useFontPrefs, type FontTarget } from '@moonshot-ai/app-core/composables';
+import { useFontPrefs, type FontTarget } from '../../../src/renderer/core/composables';
 const platform = vi.hoisted(() => ({ windows: false }));
-vi.mock('@moonshot-ai/app-core/lib', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@moonshot-ai/app-core/lib')>();
+vi.mock('../../../src/renderer/core/lib', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../src/renderer/core/lib')>();
   return { ...actual, get isWindowsDesktop() { return platform.windows; } };
 });
 vi.mock('../../../src/renderer/features/settings/FontSettingsPreview.vue', () => ({

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { useAppearance, type ColorScheme } from '@moonshot-ai/app-core/composables';
+import { useAppearance, type ColorScheme } from '../../core/composables';
 import { Button, Link } from '../../ui';
 import { availableLocales, setLocale, type LocaleCode } from '../../locale';
 import { type OAuthLoginFlowCallbacks, type OAuthRegion } from '../../client/composables';

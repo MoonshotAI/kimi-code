@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import type { FilePreviewRequest } from '@moonshot-ai/app-core/client';
-import { isAbsoluteLocalPath, safeGetString, safeSetString } from '@moonshot-ai/app-core/lib';
+import type { FilePreviewRequest } from '../core/client';
+import { isAbsoluteLocalPath, safeGetString, safeSetString } from '../core/lib';
 import { useKimiWebClient } from '../client/client';
 import { useDeviceFs, useFileDiffs, useFilePreview, useWorkspaceFiles, useWorkspaceViews } from '../client/composables';
 import { filesStore, workspacesStore } from '../client/stores';

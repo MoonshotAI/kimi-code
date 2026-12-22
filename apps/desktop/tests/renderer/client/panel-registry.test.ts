@@ -10,7 +10,7 @@ import {
   type PanelTabType,
   type TermTabPayload,
 } from '../../../src/renderer/client/panel/panelRegistry';
-import type { TurnFileChange } from '@moonshot-ai/app-core/client';
+import type { TurnFileChange } from '../../../src/renderer/core/client';
 
 const t = (key: string) => key;
 

@@ -1,6 +1,6 @@
 import { sessionListStore } from '../stores/sessionList';
 import { nextTick, ref, watch, type Ref } from 'vue';
-import { draftAttachmentsStorageKey, draftSnapshotStorageKey, draftStorageKey, safeGetJson, safeGetString, safeRemove, safeSetJson, safeSetString } from '@moonshot-ai/app-core/lib';
+import { draftAttachmentsStorageKey, draftSnapshotStorageKey, draftStorageKey, safeGetJson, safeGetString, safeRemove, safeSetJson, safeSetString } from '../../core/lib';
 import { isDraftEntryRecoverable, parseDraftAttachmentEntry, serializableAttachmentEntry, type AttachmentEntry } from '../../editor/features/attachment';
 import { degradeForeignAttachmentLinks } from '../../editor/model';
 import type { TextFieldLike } from '../../editor/runtime';

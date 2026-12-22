@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, h, nextTick, ref, type App } from 'vue';
 import { createKimiI18n } from '../../src/renderer/i18n';
 import { IconResolverKey } from '../../src/renderer/ui';
-import type { AppHost, AppWorkspace, WorkspaceGitBranches } from '@moonshot-ai/app-core/api';
+import type { AppHost, AppWorkspace, WorkspaceGitBranches } from '../../src/renderer/core/api';
 import { ModelDisplayKey, SubagentEffortKey } from '../../src/renderer/client/contracts';
 import { hostsStore, workspacesStore } from '../../src/renderer/client/stores';
 import { useNewSessionEnvironment } from '../../src/renderer/client/composables';

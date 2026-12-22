@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { copyTextToClipboard } from '@moonshot-ai/app-core/lib';
+import { copyTextToClipboard } from '../../../core/lib';
 import { Icon, IconButton } from '../../../ui';
 
 const props = withDefaults(

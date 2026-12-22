@@ -35,7 +35,7 @@ await test('reads every workspace pattern of this repository', () => {
 await test('runs a changed package and every package that depends on it, through all dependency fields', () => {
   assert.deepEqual(select(['packages/engine/src/a.ts']), {
     mode: 'some',
-    targets: ['apps/cli/', 'apps/desktop/packages/app-core/test/shortcutKeySources.test.ts', 'packages/engine/', 'packages/server/', 'tests/scenarios/'],
+    targets: ['apps/cli/', 'apps/desktop/tests/renderer/core/shortcutKeySources.test.ts', 'packages/engine/', 'packages/server/', 'tests/scenarios/'],
     reason: '1 changed file(s)',
   });
   assert.deepEqual(select(['apps/desktop/packages/app-core/src/a.ts']).targets, ['apps/desktop/']);
@@ -68,11 +68,11 @@ await test('runs nothing for a package without dependents and without tests', ()
 });
 
 await test('adds the tests that read files of another package without depending on it', () => {
-  assert.deepEqual(select(['tests/scenarios/recordings/first-turn/trace.json']).targets, ['apps/desktop/packages/app-core/test/replay/', 'tests/scenarios/']);
+  assert.deepEqual(select(['tests/scenarios/recordings/first-turn/trace.json']).targets, ['apps/desktop/tests/renderer/core/replay/', 'tests/scenarios/']);
   assert.deepEqual(select(['tests/scenarios/capabilities/conversation.json']).targets, ['packages/acp-server/test/kap-parity.test.ts', 'tests/scenarios/']);
   assert.ok(select(['packages/agent-core-v2/docs/wire-manifest.d.ts']).targets.includes('apps/vis/web/test/renderers.test.ts'));
   assert.ok(select(['packages/kap-server/src/a.ts']).targets.includes('packages/agent-core-v2/test/environment/architectureBoundaries.test.ts'));
-  assert.ok(select(['packages/kap-server/src/a.ts']).targets.includes('apps/desktop/packages/app-core/test/shortcutKeySources.test.ts'));
+  assert.ok(select(['packages/kap-server/src/a.ts']).targets.includes('apps/desktop/tests/renderer/core/shortcutKeySources.test.ts'));
 });
 
 await test('drops a test file already covered by its selected package', () => {

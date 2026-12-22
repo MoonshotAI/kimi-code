@@ -45,8 +45,8 @@ vi.mock('../../../src/renderer/client/client', async () => {
 import { createKimiI18n } from '../../../src/renderer/i18n';
 import { SessionRatingKey } from '../../../src/renderer/client/contracts';
 import type { SessionRatingBinding } from '../../../src/renderer/client/contracts';
-import type { ChatTurn } from '@moonshot-ai/app-core/client/types';
-import type { AppSessionRatingView } from '@moonshot-ai/app-core/api';
+import type { ChatTurn } from '../../../src/renderer/core/client/types';
+import type { AppSessionRatingView } from '../../../src/renderer/core/api';
 import ChatPane from '../../../src/renderer/features/chat/ChatPane.vue';
 
 const OPEN_RATING: AppSessionRatingView = { phase: 'open', appearanceId: 'a1', survey: 'session' };

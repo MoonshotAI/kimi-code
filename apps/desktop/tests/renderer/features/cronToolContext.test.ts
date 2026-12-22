@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { ChatTurn, ToolCall } from '@moonshot-ai/app-core/client/types';
+import type { ChatTurn, ToolCall } from '../../../src/renderer/core/client/types';
 import { cronToolContexts } from '../../../src/renderer/features/chat/tool-calls/cronToolContext';
 
 const turn = (tools: ToolCall[]): ChatTurn => ({ id: 'turn', role: 'assistant', no: 1, text: '', tools });

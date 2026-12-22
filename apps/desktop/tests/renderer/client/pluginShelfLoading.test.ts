@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { DaemonApiError } from '@moonshot-ai/app-core/api';
+import { DaemonApiError } from '../../../src/renderer/core/api';
 import { initClientApi, resetClientApi } from '../../../src/renderer/client/client/api';
 import { resetKimiClientDeps, setKimiClientDeps } from '../../../src/renderer/client/client/deps';
 import { __resetPluginsForTests, handlePluginsShelfEvent, usePlugins } from '../../../src/renderer/client/composables/usePlugins';

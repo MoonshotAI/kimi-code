@@ -9,20 +9,20 @@ import {
   type ManagedWorkspace,
   type ManagedWorkspaceTarget,
   type SessionWorktreeRetryInput,
-} from '@moonshot-ai/app-core/api';
+} from '../../core/api';
 import {
   type WorkspaceSortMode,
-} from '@moonshot-ai/app-core/lib';
-import type { ConnectIssue } from '@moonshot-ai/app-core/lib';
+} from '../../core/lib';
+import type { ConnectIssue } from '../../core/lib';
 import {
   classifySessionEnvironment,
   type SessionEnvironmentKind,
-} from '@moonshot-ai/app-core/lib';
-import { buildApprovalBlock } from '@moonshot-ai/app-core/client';
-import { safeRemove, STORAGE_KEYS } from '@moonshot-ai/app-core/lib';
-import { subagentDisplayName } from '@moonshot-ai/app-core/client';
-import { sessionPlansOf } from '@moonshot-ai/app-core/client';
-import { useAppearance } from '@moonshot-ai/app-core/composables';
+} from '../../core/lib';
+import { buildApprovalBlock } from '../../core/client';
+import { safeRemove, STORAGE_KEYS } from '../../core/lib';
+import { subagentDisplayName } from '../../core/client';
+import { sessionPlansOf } from '../../core/client';
+import { useAppearance } from '../../core/composables';
 import { promptAttachmentToTurnAttachment, queuedContentAttachment } from './attachmentsToContent';
 import type { ManagedMembership } from './types';
 import { setConversationHooks, useConversations } from '../composables/useConversations';
@@ -103,10 +103,10 @@ import type {
   ApprovalDecision,
   ManagedUserInfo,
   ThinkingLevel,
-} from '@moonshot-ai/app-core/api';
-import type { CompactionStatus } from '@moonshot-ai/app-core/api';
+} from '../../core/api';
+import type { CompactionStatus } from '../../core/api';
 
-import { countSwarmMembers } from '@moonshot-ai/app-core/client';
+import { countSwarmMembers } from '../../core/client';
 import type {
   ActivationBadges,
   ApprovalBlock,
@@ -117,9 +117,9 @@ import type {
   TodoView,
   UIQuestion,
   Workspace,
-} from '@moonshot-ai/app-core/client/types';
+} from '../../core/client/types';
 
-export type { ColorScheme, FontScale } from '@moonshot-ai/app-core/composables';
+export type { ColorScheme, FontScale } from '../../core/composables';
 
 const LEGACY_PREFERENCE_KEYS = [
   STORAGE_KEYS.codeFont,

@@ -16,8 +16,8 @@ import {
   useLocalFonts,
   type FontMode,
   type FontTarget,
-} from '@moonshot-ai/app-core/composables';
-import { bundledFontsOfKind, getBundledFont, isDesktop, isWindowsDesktop } from '@moonshot-ai/app-core/lib';
+} from '../../core/composables';
+import { bundledFontsOfKind, getBundledFont, isDesktop, isWindowsDesktop } from '../../core/lib';
 import { movedOrder } from '../../client/lib';
 import { useFontMetadata, useWrapReorderDrag } from '../../client/composables';
 import { track } from '../../client/contracts';

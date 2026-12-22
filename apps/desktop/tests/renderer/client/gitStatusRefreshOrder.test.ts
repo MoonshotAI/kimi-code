@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-import type { AppSession, GitStatusEntry } from '@moonshot-ai/app-core/api';
+import type { AppSession, GitStatusEntry } from '../../../src/renderer/core/api';
 import { initClientApi, resetClientApi } from '../../../src/renderer/client/client/api';
 import { resetKimiClientDeps, setKimiClientDeps } from '../../../src/renderer/client/client/deps';
 import { useWorkspaceFiles } from '../../../src/renderer/client/composables/useWorkspaceFiles';

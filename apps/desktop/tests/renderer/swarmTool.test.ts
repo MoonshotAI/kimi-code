@@ -23,9 +23,9 @@ vi.mock('vue-i18n', async (importActual) => {
 import { ToolCall } from '../../src/renderer/features';
 import { IconResolverKey } from '../../src/renderer/ui';
 import { ResolveSwarmMembersKey } from '../../src/renderer/client/contracts';
-import type { ToolCall as ToolCallData } from '@moonshot-ai/app-core/client/types';
-import type { SwarmMember } from '@moonshot-ai/app-core/client';
-import type { AppSubagentPhase } from '@moonshot-ai/app-core/api';
+import type { ToolCall as ToolCallData } from '../../src/renderer/core/client/types';
+import type { SwarmMember } from '../../src/renderer/core/client';
+import type { AppSubagentPhase } from '../../src/renderer/core/api';
 
 function swarmTool(arg: object, over: Partial<ToolCallData> = {}): ToolCallData {
   return {

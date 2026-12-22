@@ -1,6 +1,6 @@
 import { computed, reactive, ref } from 'vue';
 import { defineStore } from 'pinia';
-import type { ThinkingLevel } from '@moonshot-ai/app-core/api';
+import type { ThinkingLevel } from '../../core/api';
 import {
   markPlanPending,
   markSwarmPending,
@@ -9,7 +9,7 @@ import {
   safeRemove,
   safeSetString,
   STORAGE_KEYS,
-} from '@moonshot-ai/app-core/lib';
+} from '../../core/lib';
 import type { PersistSessionProfilePatch } from '../client/useModelProviderState';
 import { clientPinia } from './pinia';
 import { sessionsStore } from './sessions';

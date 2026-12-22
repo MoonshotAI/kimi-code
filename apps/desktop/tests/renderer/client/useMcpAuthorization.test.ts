@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AppMcpAuthBeginResult } from '@moonshot-ai/app-core/api';
+import type { AppMcpAuthBeginResult } from '../../../src/renderer/core/api';
 import { initClientApi } from '../../../src/renderer/client/client/api';
 import { createFakeKimiWebApi } from '../../../src/renderer/client/testing/fakeKimiWebApi';
 import { setKimiClientDeps } from '../../../src/renderer/client/client/deps';

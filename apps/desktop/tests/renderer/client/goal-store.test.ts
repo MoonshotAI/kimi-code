@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import type { AppGoal } from '@moonshot-ai/app-core/api';
+import type { AppGoal } from '../../../src/renderer/core/api';
 import { goalStore } from '../../../src/renderer/client/stores/goal';
 
 function makeGoal(status: string): AppGoal {

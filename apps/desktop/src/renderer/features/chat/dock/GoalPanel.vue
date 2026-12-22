@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, inject, nextTick, ref, watch } from 'vue';
-import type { AppGoal } from '@moonshot-ai/app-core/api';
-import { GOAL_OBJECTIVE_MAX_LENGTH } from '@moonshot-ai/app-core/api';
+import type { AppGoal } from '../../../core/api';
+import { GOAL_OBJECTIVE_MAX_LENGTH } from '../../../core/api';
 import { Button, Icon, isImeKeyEvent, Textarea } from '../../../ui';
 import { Markdown } from '../../../markdown';
 import { panelApiKey } from '../../../client/panel';

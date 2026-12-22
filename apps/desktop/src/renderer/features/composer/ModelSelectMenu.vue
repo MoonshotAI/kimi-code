@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import type { AppModel } from '@moonshot-ai/app-core/api';
-import type { ModelSelectMenuOption, ModelSelectMenuPayload } from '@moonshot-ai/app-core/model-select-menu';
-import { commitLevel, effectiveThinkingLevel, effortLabel, modelThinkingAvailability, providerDisplayName, segmentsFor } from '@moonshot-ai/app-core/lib';
+import type { AppModel } from '../../core/api';
+import type { ModelSelectMenuOption, ModelSelectMenuPayload } from '../../core/modelSelectMenu';
+import { commitLevel, effectiveThinkingLevel, effortLabel, modelThinkingAvailability, providerDisplayName, segmentsFor } from '../../core/lib';
 import { searchModelsForMenu } from '../../client/lib';
 import { Icon, isImeKeyEvent, Tooltip } from '../../ui';
 import ModelCapabilityInfo from './ModelCapabilityInfo.vue';

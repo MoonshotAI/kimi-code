@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ref } from 'vue';
-import type { BrowserTabTitleSegment } from '@moonshot-ai/app-core/lib';
+import type { BrowserTabTitleSegment } from '../../../src/renderer/core/lib';
 
 import {
   formatDocumentTitle,

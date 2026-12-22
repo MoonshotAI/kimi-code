@@ -3,8 +3,8 @@ import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon, IconButton, Spinner } from '../../ui';
 import { usePanelScroll } from '../../client/composables';
-import { copyTextToClipboard } from '@moonshot-ai/app-core/lib';
-import type { AgentMember } from '@moonshot-ai/app-core/client/types';
+import { copyTextToClipboard } from '../../core/lib';
+import type { AgentMember } from '../../core/client/types';
 import JumpToBottomPill from './JumpToBottomPill.vue';
 
 const props = defineProps<{ member: AgentMember | null }>();

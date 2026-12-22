@@ -3,8 +3,8 @@ import { createApp, h, type App } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '../../../src/renderer/i18n';
 import { FetchTurnFileContentKey, OpenWithDefaultAppKey } from '../../../src/renderer/client/contracts';
-import { OpenHtmlFileInPanelKey } from '@moonshot-ai/app-core/contracts';
-import type { FileData, TurnFileChange } from '@moonshot-ai/app-core/client/types';
+import { OpenHtmlFileInPanelKey } from '../../../src/renderer/core/contracts';
+import type { FileData, TurnFileChange } from '../../../src/renderer/core/client/types';
 import FilePreview from '../../../src/renderer/features/FilePreview.vue';
 import TurnDiffPanel from '../../../src/renderer/features/chat/TurnDiffPanel.vue';
 

@@ -2,7 +2,7 @@
 import { computed, onUnmounted, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Button, Dialog } from '../ui';
-import { formatDuration } from '@moonshot-ai/app-core/lib';
+import { formatDuration } from '../core/lib';
 import { Markdown } from '../markdown';
 import { useUpdateStatus } from '../client/composables';
 import { configStore } from '../client/stores';

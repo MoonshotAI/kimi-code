@@ -1,14 +1,14 @@
 
 import { ref } from 'vue';
 import { defineStore } from 'pinia';
-import { shallowEqualArray, type AppSession } from '@moonshot-ai/app-core/api';
+import { shallowEqualArray, type AppSession } from '../../core/api';
 import {
   followUiPreferences,
   insertSessionByRecency,
   loadPinnedSessions,
   savePinnedSessions,
   UI_PREFERENCE_KEYS,
-} from '@moonshot-ai/app-core/lib';
+} from '../../core/lib';
 import { clientPinia } from './pinia';
 
 export const useSessionsStore = defineStore('kimi.sessions', () => {

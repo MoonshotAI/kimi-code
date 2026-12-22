@@ -1,6 +1,6 @@
 
 import { parseMentionLinks, serializeMention, type ComposerDocumentSnapshot } from '../../model';
-import { parseSlash, skillIdentity, skillRefMatches, type SkillRef } from '@moonshot-ai/app-core/lib';
+import { parseSlash, skillIdentity, skillRefMatches, type SkillRef } from '../../../core/lib';
 
 export interface SkillActivationRef {
   readonly name: string;

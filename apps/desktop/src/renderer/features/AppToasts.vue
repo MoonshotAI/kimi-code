@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import type { AppNotice } from '@moonshot-ai/app-core/api';
+import type { AppNotice } from '../core/api';
 import { dismissToastByKey, onToast, type ToastEvent } from '../client/client';
 import { warningsStore, warningKey } from '../client/stores';
 import { dockHeightPx } from '../client/lib';

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { KimiEventConnection, SessionTask, TaskCommandResult } from '@moonshot-ai/app-core/api';
+import type { KimiEventConnection, SessionTask, TaskCommandResult } from '../../../src/renderer/core/api';
 import { useTaskActions } from '../../../src/renderer/client/composables/useTaskActions';
 import { setEventConn } from '../../../src/renderer/client/stores/connection';
 import { sessionsStore } from '../../../src/renderer/client/stores/sessions';

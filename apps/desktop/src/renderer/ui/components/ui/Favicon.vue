@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue';
-import { knownFaviconInk, readFaviconInk, type FaviconInk } from '@moonshot-ai/app-core/lib';
+import { knownFaviconInk, readFaviconInk, type FaviconInk } from '../../../core/lib';
 
 const props = defineProps<{ src: string }>();
 const ink = ref<FaviconInk | null>(knownFaviconInk(props.src) ?? null);

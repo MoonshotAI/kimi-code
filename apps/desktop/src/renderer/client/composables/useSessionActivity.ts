@@ -1,8 +1,8 @@
 import { computed, watch } from 'vue';
-import type { AppTurnError, AppTurnRetry } from '@moonshot-ai/app-core/api';
-import { conversationTurnError, conversationTurnRetry } from '@moonshot-ai/app-core/client';
-import type { ActivityState } from '@moonshot-ai/app-core/client/types';
-import type { ConversationTurnHeader } from '@moonshot-ai/app-core/conversation';
+import type { AppTurnError, AppTurnRetry } from '../../core/api';
+import { conversationTurnError, conversationTurnRetry } from '../../core/client';
+import type { ActivityState } from '../../core/client/types';
+import type { ConversationTurnHeader } from '../../core/conversation';
 import { closeSessionBusyWindow, openSessionBusyWindow } from '../lib/perfTracking';
 import { approvalsStore } from '../stores/approvals';
 import { promptStore } from '../stores/prompt';

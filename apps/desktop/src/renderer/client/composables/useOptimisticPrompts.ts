@@ -1,5 +1,5 @@
-import type { AppMessage } from '@moonshot-ai/app-core/api';
-import { findPromptTurn } from '@moonshot-ai/app-core/conversation';
+import type { AppMessage } from '../../core/api';
+import { findPromptTurn } from '../../core/conversation';
 import { promptStore } from '../stores/prompt';
 import { useMainConversation } from './useMainConversation';
 

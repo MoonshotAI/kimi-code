@@ -4,7 +4,7 @@ import { onMounted, onUnmounted, ref } from 'vue';
 import { nextBrowserMenuIndex } from '../../lib/browserMenuNavigation';
 import { useI18n } from 'vue-i18n';
 import { Icon, Input } from '../../ui';
-import { isMacosDesktop } from '@moonshot-ai/app-core/lib';
+import { isMacosDesktop } from '../../core/lib';
 import type { BrowserHistoryEntry } from '../../../shared/browser-data';
 import { getNativeBrowserBridge } from '../../lib/nativeBrowser';
 import { registerBrowserOverlayMenu, type BrowserOverlayMenuRegistration } from '../../lib/browserOverlayMenu';

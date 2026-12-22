@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '../../../src/renderer/i18n';
 import { useConfirmDialog } from '../../../src/renderer/client/composables';
 import { hostsStore } from '../../../src/renderer/client/stores';
-import type { AppConfig, SecondaryModelConfigPatch } from '@moonshot-ai/app-core/api';
+import type { AppConfig, SecondaryModelConfigPatch } from '../../../src/renderer/core/api';
 import SecondaryModelSettings from '../../../src/renderer/features/settings/SecondaryModelSettings.vue';
 import ConfirmDialogHost from '../../../src/renderer/features/dialogs/ConfirmDialogHost.vue';
 

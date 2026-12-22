@@ -5,7 +5,7 @@ import { initClientApi, resetClientApi, resetKimiClientDeps, setKimiClientDeps, 
 import { sessionViewsStore } from '../../../src/renderer/client/stores';
 import { useWorkspaceViews } from '../../../src/renderer/client/composables';
 import { appWorkspace, createFakeKimiWebApi } from '../../../src/renderer/client/testing';
-import type { AppWorkspace, KimiWebApi } from '@moonshot-ai/app-core/api';
+import type { AppWorkspace, KimiWebApi } from '../../../src/renderer/core/api';
 import { createKimiI18n } from '../../../src/renderer/i18n';
 import AddWorkspaceDialog from '../../../src/renderer/features/dialogs/AddWorkspaceDialog.vue';
 import WorkspaceEditDialog from '../../../src/renderer/features/dialogs/WorkspaceEditDialog.vue';

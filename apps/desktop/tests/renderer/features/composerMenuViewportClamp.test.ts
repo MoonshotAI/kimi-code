@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import { createApp, h, nextTick, ref, type App } from 'vue';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AppModel } from '@moonshot-ai/app-core/api';
-import type { ConversationStatus } from '@moonshot-ai/app-core/client/types';
-import type { ModelSelectMenuAction } from '@moonshot-ai/app-core/model-select-menu';
+import type { AppModel } from '../../../src/renderer/core/api';
+import type { ConversationStatus } from '../../../src/renderer/core/client/types';
+import type { ModelSelectMenuAction } from '../../../src/renderer/core/modelSelectMenu';
 
 const clientState = vi.hoisted(() => ({
   activeSessionId: null as null | { value: string | null },
@@ -312,7 +312,7 @@ function mockUncrushedToolbar(): void {
 }
 
 async function setContextInspectorEnabled(enabled: boolean): Promise<void> {
-  const { useContextInspector } = await import('@moonshot-ai/app-core/composables');
+  const { useContextInspector } = await import('../../../src/renderer/core/composables');
   useContextInspector().setContextInspectorEnabled(enabled);
 }
 

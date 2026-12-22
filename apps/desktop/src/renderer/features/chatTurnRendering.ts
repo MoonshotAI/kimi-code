@@ -1,7 +1,7 @@
-import type { TurnFileHistoryChange } from '@moonshot-ai/app-core/api';
-import type { ChatTurn, ContextCue, TaskNotification, ToolCall, TurnBlock, TurnFileChange } from '@moonshot-ai/app-core/client/types';
-import type { ConversationRequestDebug } from '@moonshot-ai/app-core/conversation';
-import { isNotifyUserTool, normalizeToolName } from '@moonshot-ai/app-core/lib';
+import type { TurnFileHistoryChange } from '../core/api';
+import type { ChatTurn, ContextCue, TaskNotification, ToolCall, TurnBlock, TurnFileChange } from '../core/client/types';
+import type { ConversationRequestDebug } from '../core/conversation';
+import { isNotifyUserTool, normalizeToolName } from '../core/lib';
 import { stripAttachmentLinks } from '../editor/model';
 import { skillActivationsBubbleText } from '../editor/features/mention';
 
@@ -26,7 +26,7 @@ export function estimateUserTurnHeight(
   return 60 + (expanded ? lines : Math.min(lines, clampLines)) * 24 + attachmentCount * 32;
 }
 
-export { formatTokens, formatDuration } from '@moonshot-ai/app-core/lib';
+export { formatTokens, formatDuration } from '../core/lib';
 
 export function turnBlocks(turn: ChatTurn): TurnBlock[] {
   if (turn.blocks) return turn.blocks;
@@ -415,7 +415,7 @@ export function renderBlockKey(block: AssistantRenderBlock, index: number): stri
   return `${block.kind}-${block.sourceIndex}`;
 }
 
-export type { TurnFileChange } from '@moonshot-ai/app-core/client';
+export type { TurnFileChange } from '../core/client';
 
 export function normalizePathKey(path: string): string {
   const posixAbsolute = path.startsWith('/') && !path.startsWith('//');

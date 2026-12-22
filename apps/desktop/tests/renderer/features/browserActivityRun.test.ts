@@ -8,8 +8,8 @@ vi.mock('../../../src/renderer/markdown', async () => {
 });
 
 import { createKimiI18n } from '../../../src/renderer/i18n';
-import type { ChatTurn, ToolCall } from '@moonshot-ai/app-core/client/types';
-import { OpenSidebarBrowserUrlKey } from '@moonshot-ai/app-core/contracts';
+import type { ChatTurn, ToolCall } from '../../../src/renderer/core/client/types';
+import { OpenSidebarBrowserUrlKey } from '../../../src/renderer/core/contracts';
 import { resetKimiClientDeps, setKimiClientDeps } from '../../../src/renderer/client/client/deps';
 import type { ActivityItem } from '../../../src/renderer/features/chatTurnRendering';
 import ActivityRun from '../../../src/renderer/features/chat/ActivityRun.vue';

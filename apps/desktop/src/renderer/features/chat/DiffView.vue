@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import type { DiffViewLine } from '@moonshot-ai/app-core/client/types';
-import type { DiffFullTexts } from '@moonshot-ai/app-core/client';
-import { loadDiffViewMode, saveDiffViewMode, type DiffViewMode } from '@moonshot-ai/app-core/lib';
+import type { DiffViewLine } from '../../core/client/types';
+import type { DiffFullTexts } from '../../core/client';
+import { loadDiffViewMode, saveDiffViewMode, type DiffViewMode } from '../../core/lib';
 import { useIsMobile } from '../../client/composables';
 import HighlightedCode from '../HighlightedCode.vue';
 import FileTreeRootSelect from '../FileTreeRootSelect.vue';

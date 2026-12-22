@@ -1,6 +1,6 @@
 import { ref } from 'vue';
 import { defineStore } from 'pinia';
-import type { AppAgentState, AppAgentUsage, AppTodoItem } from '@moonshot-ai/app-core/api';
+import type { AppAgentState, AppAgentUsage, AppTodoItem } from '../../core/api';
 import { clientPinia } from './pinia';
 
 const NO_TODOS: readonly AppTodoItem[] = Object.freeze([]);

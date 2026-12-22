@@ -1,5 +1,5 @@
 import { watch } from 'vue';
-import { logWarn } from '@moonshot-ai/app-core/lib';
+import { logWarn } from '../../core/lib';
 import { sessionReadScope } from '../client/observationScope';
 import { filesStore } from '../stores/files';
 import { hostsStore } from '../stores/hosts';

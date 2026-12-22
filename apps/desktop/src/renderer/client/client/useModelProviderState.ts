@@ -3,9 +3,9 @@ import { browserReferenceText, buildPromptContent, buildPromptMetadata } from '.
 import { hasUnresolvedSessionReferences, resolveSessionReferences, withSessionReferences } from '../lib/sessionReferences';
 
 import { computed, watch, type ComputedRef } from 'vue';
-import { DaemonApiError, isSessionOccupiedError } from '@moonshot-ai/app-core/api';
-import type { AddProviderInput, AppCatalogProvider, AppMessage, AppModel, AppProvider, AppProviderDetail, AppSession, DeleteProviderResult, FetchProviderModelsInput, FetchProviderModelsResult, ImportCatalogProviderInput, ImportCustomRegistryInput, KimiWebApi, ManagedQuotaResult, OAuthLoginStartResult, OAuthRegion, ProviderRefreshResult, QuotaResetCardActionOptions, QuotaResetCardEligibilityResult, QuotaResetCardsQuery, QuotaResetCardsResult, QuotaResetCardUseResult, ThinkingLevel, UpdateProviderInput } from '@moonshot-ai/app-core/api';
-import { fetchProviderModels as fetchProviderModelsWithApi, logError, logWarn, providerDisplayName } from '@moonshot-ai/app-core/lib';
+import { DaemonApiError, isSessionOccupiedError } from '../../core/api';
+import type { AddProviderInput, AppCatalogProvider, AppMessage, AppModel, AppProvider, AppProviderDetail, AppSession, DeleteProviderResult, FetchProviderModelsInput, FetchProviderModelsResult, ImportCatalogProviderInput, ImportCustomRegistryInput, KimiWebApi, ManagedQuotaResult, OAuthLoginStartResult, OAuthRegion, ProviderRefreshResult, QuotaResetCardActionOptions, QuotaResetCardEligibilityResult, QuotaResetCardsQuery, QuotaResetCardsResult, QuotaResetCardUseResult, ThinkingLevel, UpdateProviderInput } from '../../core/api';
+import { fetchProviderModels as fetchProviderModelsWithApi, logError, logWarn, providerDisplayName } from '../../core/lib';
 import { attachmentsToContent } from './attachmentsToContent';
 import { newPromptId } from './promptId';
 import {
@@ -14,8 +14,8 @@ import {
   markThinkingPending,
   thinkingLevelForModelSwitch,
   thinkingLevelFromConfig,
-} from '@moonshot-ai/app-core/lib';
-import type { ActivityState } from '@moonshot-ai/app-core/client/types';
+} from '../../core/lib';
+import type { ActivityState } from '../../core/client/types';
 import type { PromptAttachment } from './types';
 import type { ChatGateVerdict } from '../lib/chatGate';
 import { modelsStore } from '../stores/models';

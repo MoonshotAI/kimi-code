@@ -1,4 +1,4 @@
-import { formatDuration } from '@moonshot-ai/app-core/lib';
+import { formatDuration } from '../../core/lib';
 
 export interface ChatTurnRetry {
   nextAttempt: number;

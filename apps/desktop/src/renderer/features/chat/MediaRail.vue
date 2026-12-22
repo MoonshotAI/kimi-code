@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import type { TurnAttachment } from '@moonshot-ai/app-core/client/types';
+import type { TurnAttachment } from '../../core/client/types';
 import MediaThumb from './MediaThumb.vue';
 
 const props = defineProps<{

@@ -2,8 +2,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, h, nextTick, ref, type App } from 'vue';
 import { createKimiI18n } from '../../src/renderer/i18n';
-import { buildWholeFileDiffLines, type ChatTurn, type QueuedPromptView } from '@moonshot-ai/app-core/client';
-import { draftStorageKey } from '@moonshot-ai/app-core/lib';
+import { buildWholeFileDiffLines, type ChatTurn, type QueuedPromptView } from '../../src/renderer/core/client';
+import { draftStorageKey } from '../../src/renderer/core/lib';
 import { deferred } from '@moonshot-ai/testkit/fixtures';
 import { FetchTurnFileContentKey, ModelDisplayKey, SubagentEffortKey } from '../../src/renderer/client/contracts';
 import { panelApiKey } from '../../src/renderer/client/panel';

@@ -1,4 +1,4 @@
-import type { AppSession, AppWorktreeBase } from '@moonshot-ai/app-core/api';
+import type { AppSession, AppWorktreeBase } from '../../core/api';
 
 export interface SessionWorktreeDisplay {
   path: string;

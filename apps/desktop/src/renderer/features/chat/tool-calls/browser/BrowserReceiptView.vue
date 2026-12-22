@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Skeleton } from '../../../../ui';
-import type { OpenMediaRequest } from '@moonshot-ai/app-core/client/types';
+import type { OpenMediaRequest } from '../../../../core/client/types';
 import { useBrowserReceipt } from '../browserReceipts';
 import type { BrowserMark } from '../browserToolView';
 import BrowserShot from './BrowserShot.vue';

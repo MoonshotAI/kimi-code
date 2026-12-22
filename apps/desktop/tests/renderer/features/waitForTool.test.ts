@@ -3,7 +3,7 @@ import { createApp, h, nextTick, type App } from 'vue';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createKimiI18n } from '../../../src/renderer/i18n';
 import { IconResolverKey } from '../../../src/renderer/ui';
-import type { ToolCall } from '@moonshot-ai/app-core/client/types';
+import type { ToolCall } from '../../../src/renderer/core/client/types';
 import WaitForTool from '../../../src/renderer/features/chat/tool-calls/WaitForTool.vue';
 
 let app: App | null = null;

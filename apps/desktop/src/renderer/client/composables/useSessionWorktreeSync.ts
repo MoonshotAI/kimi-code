@@ -1,5 +1,5 @@
 import { watch } from 'vue';
-import { sessionWorktreeBlocksSend, sessionWorktreeHoldsPrompts } from '@moonshot-ai/app-core/lib';
+import { sessionWorktreeBlocksSend, sessionWorktreeHoldsPrompts } from '../../core/lib';
 import { sessionReadScope } from '../client/observationScope';
 import { filesStore } from '../stores/files';
 import { sessionsStore } from '../stores/sessions';

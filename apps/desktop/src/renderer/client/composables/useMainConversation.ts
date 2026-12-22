@@ -1,5 +1,5 @@
 import { watch } from 'vue';
-import { openingItem, type ConversationTurn } from '@moonshot-ai/app-core/conversation';
+import { openingItem, type ConversationTurn } from '../../core/conversation';
 import { sessionReadScope } from '../client/observationScope';
 import { waitForSessionExecution, type SessionExecutionState } from '../lib/sessionExecutionReadiness';
 import { agentStatesStore } from '../stores/agentStates';

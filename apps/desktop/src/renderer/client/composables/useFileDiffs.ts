@@ -1,6 +1,6 @@
-import { isDaemonApiError } from '@moonshot-ai/app-core/api';
-import { buildFullDiffTexts, parseDiff } from '@moonshot-ai/app-core/client';
-import { logWarn, resolveLocalPath } from '@moonshot-ai/app-core/lib';
+import { isDaemonApiError } from '../../core/api';
+import { buildFullDiffTexts, parseDiff } from '../../core/client';
+import { logWarn, resolveLocalPath } from '../../core/lib';
 import { getClientApi } from '../client/api';
 import { filesStore } from '../stores/files';
 import { sessionsStore } from '../stores/sessions';

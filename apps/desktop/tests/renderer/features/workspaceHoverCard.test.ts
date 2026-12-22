@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, effectScope, h, nextTick, type App } from 'vue';
 import { createKimiI18n } from '../../../src/renderer/i18n';
-import type { WorkspaceView } from '@moonshot-ai/app-core/client/types';
+import type { WorkspaceView } from '../../../src/renderer/core/client/types';
 import { hostsStore } from '../../../src/renderer/client/stores';
 
 import WorkspaceHoverCard from '../../../src/renderer/features/sidebar/WorkspaceHoverCard.vue';

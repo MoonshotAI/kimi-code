@@ -2,7 +2,7 @@
 import { computed, inject, nextTick, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon, Tooltip } from '../../ui';
-import { HistoryStateKey, PinScrollKey } from '@moonshot-ai/app-core/contracts';
+import { HistoryStateKey, PinScrollKey } from '../../core/contracts';
 import BlockList from './BlockList.vue';
 import { useHistoryState } from './historyState';
 import { useActivityRunFolding, useDebugContextOverlay } from '../../client/composables';
@@ -17,11 +17,11 @@ import BrowserRetryRun from './tool-calls/browser/BrowserRetryRun.vue';
 import { BrowserToolContextKey } from './tool-calls/browserToolContext';
 import { browserToolFailed } from './tool-calls/browserToolPresentation';
 import { foldBrowserRetries, type ActivityRunItem } from './tool-calls/browserRetries';
-import { formatDuration } from '@moonshot-ai/app-core/lib';
+import { formatDuration } from '../../core/lib';
 import { toolNoteCue, toolStackKey, type ActivityItem } from '../chatTurnRendering';
-import type { OpenMediaRequest } from '@moonshot-ai/app-core/client/types';
+import type { OpenMediaRequest } from '../../core/client/types';
 import { summarizeActivity, summarizeLive, type SummaryClause, type SummaryTone } from '../lib/activitySummary';
-import type { ToolCall as ToolCallData } from '@moonshot-ai/app-core/client/types';
+import type { ToolCall as ToolCallData } from '../../core/client/types';
 
 const props = withDefaults(
   defineProps<{

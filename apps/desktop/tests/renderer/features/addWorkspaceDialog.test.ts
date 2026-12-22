@@ -9,7 +9,7 @@ import {
   FS_PERMISSION_DENIED_CODE,
   FS_VALIDATION_FAILED_CODE,
   type FsBrowseResult,
-} from '@moonshot-ai/app-core/api';
+} from '../../../src/renderer/core/api';
 import AddWorkspaceDialog from '../../../src/renderer/features/dialogs/AddWorkspaceDialog.vue';
 
 let app: App | null = null;

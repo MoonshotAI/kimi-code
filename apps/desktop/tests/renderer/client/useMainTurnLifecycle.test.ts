@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ref } from 'vue';
 
-import type { CompactionItem, ConversationTurn } from '@moonshot-ai/app-core/conversation';
+import type { CompactionItem, ConversationTurn } from '../../../src/renderer/core/conversation';
 import { initClientApi, resetClientApi } from '../../../src/renderer/client/client/api';
 import type { ConversationEntry } from '../../../src/renderer/client/composables/useConversations';
 import { useMainTurnLifecycle } from '../../../src/renderer/client/composables/useMainTurnLifecycle';

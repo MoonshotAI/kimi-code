@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { conversationToTurns } from '@moonshot-ai/app-core/client';
-import type { ConversationItem, ConversationTurn, UserMessageItem } from '@moonshot-ai/app-core/conversation';
+import { conversationToTurns } from '../../src/renderer/core/client';
+import type { ConversationItem, ConversationTurn, UserMessageItem } from '../../src/renderer/core/conversation';
 import { splitAssistantFold } from '../../src/renderer/features/support';
 
 describe('conversationToTurns final answer rounds', () => {

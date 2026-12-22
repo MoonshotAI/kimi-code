@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { ModelSelectMenuOption } from '@moonshot-ai/app-core/model-select-menu';
+import type { ModelSelectMenuOption } from '../../core/modelSelectMenu';
 import { Icon } from '../../ui';
 import './model-menu-caption.css';
 

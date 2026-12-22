@@ -1,7 +1,7 @@
 import type { ComponentPublicInstance } from 'vue';
-import type { AppModel } from '@moonshot-ai/app-core/api';
-import type { ModelSelectMenuAction } from '@moonshot-ai/app-core/model-select-menu';
-import { modelThinkingAvailability, segmentsFor } from '@moonshot-ai/app-core/lib';
+import type { AppModel } from '../../core/api';
+import type { ModelSelectMenuAction } from '../../core/modelSelectMenu';
+import { modelThinkingAvailability, segmentsFor } from '../../core/lib';
 import type { ModelSearchTextRange, modelCapabilityItems } from '../../client/lib';
 
 type Translate = (key: string, params?: Record<string, unknown>) => string;

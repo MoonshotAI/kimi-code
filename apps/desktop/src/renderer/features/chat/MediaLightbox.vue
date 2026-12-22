@@ -8,8 +8,8 @@ import { getClientApi } from '../../client/client';
 import { OpenWithDefaultAppKey, RevealInFolderKey } from '../../client/contracts';
 import { useWorkspaceViews } from '../../client/composables';
 import { useWarningsStore } from '../../client/stores';
-import { copyTextToClipboard } from '@moonshot-ai/app-core/lib';
-import type { ToolMedia } from '@moonshot-ai/app-core/client/types';
+import { copyTextToClipboard } from '../../core/lib';
+import type { ToolMedia } from '../../core/client/types';
 
 const props = defineProps<{
   media: ToolMedia;

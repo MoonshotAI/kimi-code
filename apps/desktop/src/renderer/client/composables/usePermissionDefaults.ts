@@ -1,5 +1,5 @@
 import { watch } from 'vue';
-import { permissionModeFromConfig } from '@moonshot-ai/app-core/lib';
+import { permissionModeFromConfig } from '../../core/lib';
 import { configStore } from '../stores/config';
 import { permissionsStore } from '../stores/permissions';
 

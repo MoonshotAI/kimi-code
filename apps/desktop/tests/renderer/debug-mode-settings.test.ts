@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createApp, defineComponent, h, nextTick, type App } from 'vue';
-import { STORAGE_KEYS } from '@moonshot-ai/app-core/lib';
+import { STORAGE_KEYS } from '../../src/renderer/core/lib';
 import { resetClientApi, resetKimiClientDeps } from '../../src/renderer/client/client';
 import { useDebugContextOverlay } from '../../src/renderer/client/composables';
 import { createFakeKimiWebApi } from '../../src/renderer/client/testing';

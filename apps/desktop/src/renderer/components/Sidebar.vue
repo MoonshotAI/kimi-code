@@ -10,23 +10,23 @@ import {
   type BackendName,
   type DevBackendState,
 } from '../api/devBackend';
-import { logWarn } from '@moonshot-ai/app-core/lib';
+import { logWarn } from '../core/lib';
 import {
   openTabAttention,
   canDropWorkspaceFolders,
   extractDroppedFolderPaths,
   looksLikeFolderDrag,
-} from '@moonshot-ai/app-core/lib';
+} from '../core/lib';
 import { SearchSessionsDialog } from '../features';
 import UpdateIndicator from './UpdateIndicator.vue';
 import DebugMenu from './DebugMenu.vue';
 import UserMenu from './UserMenu.vue';
 import HistoryNavButtons from './window/HistoryNavButtons.vue';
 import { RcDeviceSwitcher, SessionListPanel, useAnchoredMenu } from '../features';
-import { hasCustomTitleBar, hasDesktopBridge, isLinuxDesktop, isMacosDesktop } from '@moonshot-ai/app-core/lib';
+import { hasCustomTitleBar, hasDesktopBridge, isLinuxDesktop, isMacosDesktop } from '../core/lib';
 import type { WorkspaceView } from '../types';
 import { useVibrancy } from '../composables/useVibrancy';
-import { useSessionMentions, useSidebarTabs } from '@moonshot-ai/app-core/composables';
+import { useSessionMentions, useSidebarTabs } from '../core/composables';
 import { resolvedBindingKeys, shortcutTooltip } from '../composables/useShortcuts';
 import { canOpenDirectoryInNative, openDirectoryInNative } from '../lib/nativeOpenIn';
 import { useKimiWebClient } from '../client/client';

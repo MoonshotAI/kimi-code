@@ -30,8 +30,8 @@ vi.mock('../../src/renderer/client/composables', async (importOriginal) => {
   };
 });
 
-vi.mock('@moonshot-ai/app-core/composables', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@moonshot-ai/app-core/composables')>();
+vi.mock('../../src/renderer/core/composables', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/renderer/core/composables')>();
   return { ...actual, useAppearance: () => ({ fontScale: ref('medium') }) };
 });
 
@@ -43,7 +43,7 @@ vi.mock('../../src/renderer/features', async (importOriginal) => {
 vi.mock('../../src/renderer/markdown', () => ({ Markdown: { render: () => null } }));
 
 import { panelApiKey } from '../../src/renderer/client/panel';
-import { buildApprovalBlock } from '@moonshot-ai/app-core/client';
+import { buildApprovalBlock } from '../../src/renderer/core/client';
 import ChatDock from '../../src/renderer/components/chat/ChatDock.vue';
 
 const FEEDBACK = 'Put it in the README instead';

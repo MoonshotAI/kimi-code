@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 
 const fixture = vi.hoisted(() => ({ faces: new Map<string, { blob: () => Promise<Blob> }>() }));
-vi.mock('@moonshot-ai/app-core/composables', () => ({ getLocalFontFace: (family: string) => fixture.faces.get(family) }));
-vi.mock('@moonshot-ai/app-core/lib', () => ({ readFontMetadata: async () => ({ names: [{ id: 1, language: 'en', text: 'Read' }] }) }));
+vi.mock('../../../src/renderer/core/composables', () => ({ getLocalFontFace: (family: string) => fixture.faces.get(family) }));
+vi.mock('../../../src/renderer/core/lib', () => ({ readFontMetadata: async () => ({ names: [{ id: 1, language: 'en', text: 'Read' }] }) }));
 
 describe('font metadata queue', () => {
   it('limits concurrency, prioritizes visible faces, caches results, and survives a failed font', async () => {

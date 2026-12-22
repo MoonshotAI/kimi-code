@@ -2,7 +2,7 @@
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { ManagedWorkspace } from '../api/types';
-import { managedWorkspaceDisplayName } from '@moonshot-ai/app-core/lib';
+import { managedWorkspaceDisplayName } from '../core/lib';
 import { Avatar, Icon, MenuItem, Spinner } from '../ui';
 
 const props = withDefaults(

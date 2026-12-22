@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { provide } from 'vue';
-import { HistoryStateKey } from '@moonshot-ai/app-core/contracts';
+import { HistoryStateKey } from '../../core/contracts';
 
 const props = defineProps<{ state: Map<string, unknown> }>();
 provide(HistoryStateKey, props.state);

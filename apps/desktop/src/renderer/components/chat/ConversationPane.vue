@@ -4,7 +4,7 @@ import { computed, inject, nextTick, onMounted, onUnmounted, provide, ref, watch
 import { useI18n } from 'vue-i18n';
 import type { ChatTurn, ConversationStatus, OpenMediaRequest, QueuedPromptView, TaskItem, TurnAttachment, UIQuestion } from '../../types';
 import type { QuestionResponse } from '../../api/types';
-import { useSidebarTabs } from '@moonshot-ai/app-core/composables';
+import { useSidebarTabs } from '../../core/composables';
 import { BottomSheet, ChatPane, JumpToBottomPill, TurnFailedCard } from '../../features';
 import { HostNotice, resolveCompactPhase, WorkspaceIcon } from '../../features/support';
 import { hostsStore } from '../../client/stores';
@@ -36,7 +36,7 @@ import {
   selectContentsOf,
   STORAGE_KEYS,
   type MainView,
-} from '@moonshot-ai/app-core/lib';
+} from '../../core/lib';
 import { osGlobalFailures, resolvedBindingKeys } from '../../composables/useShortcuts';
 import { OpenShortcutSettingsKey } from '../../lib/shortcutSettings';
 import { sortBashTasks } from '../../lib/bashTaskOrder';
@@ -60,7 +60,7 @@ import type {
   ComposerSubmitPayload,
   TurnFileChange,
 } from '../../features';
-import type { SlashCommand } from '@moonshot-ai/app-core/lib';
+import type { SlashCommand } from '../../core/lib';
 import { feedbackTurnTarget } from '../../composables/useDesktopFeedback';
 import TurnFeedbackActions from '../feedback/TurnFeedbackActions.vue';
 import TurnFeedbackStatus from '../feedback/TurnFeedbackStatus.vue';

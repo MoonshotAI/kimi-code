@@ -2,7 +2,7 @@ import { freeze } from 'immer';
 import { Plugin, PluginKey, TextSelection, type EditorState, type Transaction } from 'prosemirror-state';
 import { Step, StepMap, StepResult } from 'prosemirror-transform';
 import type { Node as PMNode, Schema } from 'prosemirror-model';
-import { parseBrowserCapture, parseBrowserReference, type BrowserCapture, type BrowserReference } from '@moonshot-ai/app-core/browser-reference';
+import { parseBrowserCapture, parseBrowserReference, type BrowserCapture, type BrowserReference } from '../../../core/browserReference';
 import { browserReferenceNode, composerSchema } from '../../model/schema';
 import { textOffsetToPos } from '../../model/positionMapping';
 import { activateAttachmentStep, attachmentInventory, deactivateAttachmentStep } from '../attachment/inventory';

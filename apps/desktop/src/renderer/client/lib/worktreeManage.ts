@@ -1,5 +1,5 @@
-import type { AppWorktree, WorktreeRemoveFailureReason } from '@moonshot-ai/app-core/api';
-import type { Translator } from '@moonshot-ai/app-core/contracts';
+import type { AppWorktree, WorktreeRemoveFailureReason } from '../../core/api';
+import type { Translator } from '../../core/contracts';
 import type { WorktreeRemovalItem, WorktreeRemovalState } from '../stores/worktrees';
 
 const MB = 1024 * 1024;

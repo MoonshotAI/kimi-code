@@ -1,4 +1,4 @@
-import { isApplePlatform } from '@moonshot-ai/app-core/lib';
+import { isApplePlatform } from '../../core/lib';
 import { encodeQuoteSourceHeader, expandPastedTextLinks, parseQuoteLinks } from '../../editor/model';
 
 export { SELECTION_QUOTE_ENABLED } from '../../editor/model';

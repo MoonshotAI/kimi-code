@@ -1,7 +1,7 @@
 import { computed } from 'vue';
-import { pendingPromptTurn } from '@moonshot-ai/app-core/client';
-import type { ChatTurn } from '@moonshot-ai/app-core/client/types';
-import type { ModelContextSnapshot } from '@moonshot-ai/app-core/conversation';
+import { pendingPromptTurn } from '../../core/client';
+import type { ChatTurn } from '../../core/client/types';
+import type { ModelContextSnapshot } from '../../core/conversation';
 import { getClientApi } from '../client/api';
 import { modeStore } from '../stores/mode';
 import { promptStore } from '../stores/prompt';

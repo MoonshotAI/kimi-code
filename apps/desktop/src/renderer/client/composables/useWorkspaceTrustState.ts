@@ -1,5 +1,5 @@
 import { computed, watch } from 'vue';
-import type { ReadRequestOptions } from '@moonshot-ai/app-core/api';
+import type { ReadRequestOptions } from '../../core/api';
 import { t } from '../client/deps';
 import { sessionReadScope, workspaceReadScope } from '../client/observationScope';
 import { sessionsStore } from '../stores/sessions';

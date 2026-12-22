@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { formatStepMs, formatTokens, requestCacheHitRate, requestInputTotal, requestTps } from '@moonshot-ai/app-core/lib';
-import type { ConversationRequestDebug } from '@moonshot-ai/app-core/conversation';
+import { formatStepMs, formatTokens, requestCacheHitRate, requestInputTotal, requestTps } from '../../core/lib';
+import type { ConversationRequestDebug } from '../../core/conversation';
 
 const props = defineProps<{
   debug: ConversationRequestDebug;

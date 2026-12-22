@@ -4,7 +4,7 @@ import type {
   ConfirmMessageBlock,
   ConfirmOptions,
 } from '../client/composables';
-import type { Translator } from '@moonshot-ai/app-core/contracts';
+import type { Translator } from '../core/contracts';
 import {
   updateRestartContent,
   updateRestartMessage,

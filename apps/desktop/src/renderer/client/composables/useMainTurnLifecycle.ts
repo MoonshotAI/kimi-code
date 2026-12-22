@@ -2,13 +2,13 @@ import {
   buildAgentErrorNotice,
   isBusinessMembershipRevokedCode,
   isModelTurnErrorNotice,
-} from '@moonshot-ai/app-core/api';
+} from '../../core/api';
 import {
   turnResult,
   type CompactionItem,
   type ConversationNotice,
   type ConversationTurn,
-} from '@moonshot-ai/app-core/conversation';
+} from '../../core/conversation';
 import { t } from '../client/deps';
 import { clearTurnFileHistorySession } from '../client/turnFileHistory';
 import { openModelPicker } from '../contracts';

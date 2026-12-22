@@ -1,6 +1,6 @@
 import { decode } from '@toon-format/toon';
-import type { ChatTurn, ToolCall, ToolMedia } from '@moonshot-ai/app-core/client/types';
-import { BROWSER_TOOL_NAME } from '@moonshot-ai/app-core/lib';
+import type { ChatTurn, ToolCall, ToolMedia } from '../../../core/client/types';
+import { BROWSER_TOOL_NAME } from '../../../core/lib';
 import { num, parseArgRecord, str, urlHost } from './toolArgs';
 import { BrowserPageTracker, browserPageKey } from './browserPages';
 

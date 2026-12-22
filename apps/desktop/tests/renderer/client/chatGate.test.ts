@@ -1,5 +1,5 @@
 import { describe, expect, it, beforeEach } from 'vitest';
-import { DaemonApiError } from '@moonshot-ai/app-core/api';
+import { DaemonApiError } from '../../../src/renderer/core/api';
 import {
   computeGateVerdict,
   mapDaemonAuthError,

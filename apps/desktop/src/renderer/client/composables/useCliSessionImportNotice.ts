@@ -7,7 +7,7 @@ import {
   loadCliSessionImportNoticeDismissed,
   saveCliSessionImportNoticeDismissed,
   UI_PREFERENCE_KEYS,
-} from '@moonshot-ai/app-core/lib';
+} from '../../core/lib';
 import { useKimiI18n } from '../../i18n';
 
 import { cliSessionImportStore } from '../stores/cliSessionImport';

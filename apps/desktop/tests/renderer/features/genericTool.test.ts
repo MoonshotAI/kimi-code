@@ -17,7 +17,7 @@ import { createKimiI18n } from '../../../src/renderer/i18n';
 import { IconResolverKey } from '../../../src/renderer/ui';
 import { resetKimiClientDeps, setKimiClientDeps } from '../../../src/renderer/client/client';
 import { panelApiKey } from '../../../src/renderer/client/panel';
-import type { ToolCall } from '@moonshot-ai/app-core/client/types';
+import type { ToolCall } from '../../../src/renderer/core/client/types';
 import ActivityRun from '../../../src/renderer/features/chat/ActivityRun.vue';
 import GenericTool from '../../../src/renderer/features/chat/tool-calls/GenericTool.vue';
 import GrepTool from '../../../src/renderer/features/chat/tool-calls/GrepTool.vue';

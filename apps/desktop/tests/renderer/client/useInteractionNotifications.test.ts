@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { AppQuestionRequest } from '@moonshot-ai/app-core/api';
+import type { AppQuestionRequest } from '../../../src/renderer/core/api';
 import { initClientApi, resetClientApi } from '../../../src/renderer/client/client/api';
 import { useInteractionNotifications } from '../../../src/renderer/client/composables/useInteractionNotifications';
 import { goalStore } from '../../../src/renderer/client/stores/goal';

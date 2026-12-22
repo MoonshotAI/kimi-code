@@ -5,8 +5,8 @@ import { useConfirmDialog, useFileDiffs, useIsMobile, useIsWideMobile, useWarnin
 import { filesStore } from '../../client/stores';
 import { useKimiWebClient } from '../../client/client';
 import type { useFilePreview, usePanelTabs } from '../../client/composables';
-import type { FilePreviewRequest } from '@moonshot-ai/app-core/client';
-import { hasDesktopBridge } from '@moonshot-ai/app-core/lib';
+import type { FilePreviewRequest } from '../../core/client';
+import { hasDesktopBridge } from '../../core/lib';
 import { ResizeHandle, useFileStaleness } from '../../features';
 import { useTerminalArea } from '../../composables/terminalStartup';
 import { useNativeTerminal } from '../../composables/useNativeTerminal';

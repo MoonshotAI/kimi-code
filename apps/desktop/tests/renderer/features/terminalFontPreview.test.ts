@@ -39,7 +39,7 @@ vi.mock('@xterm/xterm', () => {
   return { Terminal: MockTerminal };
 });
 vi.mock('@xterm/addon-fit', () => ({ FitAddon: class { fit(): void {} } }));
-vi.mock('@moonshot-ai/app-core/composables', () => ({
+vi.mock('../../../src/renderer/core/composables', () => ({
   useIsDark: () => {
     mocks.isDark ??= ref(false);
     return mocks.isDark;

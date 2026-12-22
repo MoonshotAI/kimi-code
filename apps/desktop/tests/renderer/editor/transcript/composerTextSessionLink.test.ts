@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { createApp, h, nextTick, ref, type App } from 'vue';
 import { afterEach, expect, it, vi } from 'vitest';
-import { OpenSessionLinkKey, type OpenSessionLink, type ResolveOpenSessionLink } from '@moonshot-ai/app-core/contracts';
+import { OpenSessionLinkKey, type OpenSessionLink, type ResolveOpenSessionLink } from '../../../../src/renderer/core/contracts';
 import ComposerText from '../../../../src/renderer/editor/transcript/ComposerText.vue';
 
 const TEXT = 'compare with [Fix login](kimi-code://sessions/session_1)';

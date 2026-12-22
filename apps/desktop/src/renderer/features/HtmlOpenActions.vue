@@ -5,7 +5,7 @@ import { Icon, IconButton } from '../ui';
 import { OpenWithDefaultAppKey } from '../client/contracts';
 import { useWorkspaceViews } from '../client/composables';
 import { useWarningsStore } from '../client/stores';
-import { OpenHtmlFileInPanelKey } from '@moonshot-ai/app-core/contracts';
+import { OpenHtmlFileInPanelKey } from '../core/contracts';
 
 const props = defineProps<{ path: string }>();
 

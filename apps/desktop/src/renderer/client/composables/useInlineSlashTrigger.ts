@@ -1,5 +1,5 @@
 import { ref } from 'vue';
-import { safeGetString, safeSetString } from '@moonshot-ai/app-core/lib';
+import { safeGetString, safeSetString } from '../../core/lib';
 
 const KEY_INLINE_SLASH_TRIGGER = 'kimi-web.inline-slash-trigger';
 

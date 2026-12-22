@@ -1,4 +1,4 @@
-import type { KimiEventConnection, TaskCommandResult } from '@moonshot-ai/app-core/api';
+import type { KimiEventConnection, TaskCommandResult } from '../../core/api';
 import { getEventConn } from '../stores/connection';
 import { sessionsStore } from '../stores/sessions';
 import { tasksStore } from '../stores/tasks';

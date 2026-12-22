@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { createApp, h, nextTick, type App } from 'vue';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import type { ToolMedia } from '@moonshot-ai/app-core/client/types';
+import type { ToolMedia } from '../../../src/renderer/core/client/types';
 
 const workspaceLocation = vi.hoisted(() => ({ local: { value: true } }));
 const preview = vi.hoisted(() => ({

@@ -2,10 +2,10 @@
 import { computed, inject, onActivated, onDeactivated, ref, shallowRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Button, Icon, IconButton, PanelHeader, Spinner } from '../../ui';
-import { MAX_TURN_DIFF_CHARS } from '@moonshot-ai/app-core/client';
-import type { DiffViewLine, TurnFileChange } from '@moonshot-ai/app-core/client/types';
+import { MAX_TURN_DIFF_CHARS } from '../../core/client';
+import type { DiffViewLine, TurnFileChange } from '../../core/client/types';
 import type { TurnDiffResult } from './turnDiff.worker';
-import { logWarn } from '@moonshot-ai/app-core/lib';
+import { logWarn } from '../../core/lib';
 import { FetchTurnFileContentKey } from '../../client/contracts';
 import { useIsMobile } from '../../client/composables';
 import HighlightedCode from '../HighlightedCode.vue';

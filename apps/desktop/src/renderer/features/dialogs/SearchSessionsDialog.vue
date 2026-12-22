@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import type { Session, WorkspaceView } from '@moonshot-ai/app-core/client/types';
-import { highlightHtml, pathSearchKey, snippet } from '@moonshot-ai/app-core/lib';
+import type { Session, WorkspaceView } from '../../core/client/types';
+import { highlightHtml, pathSearchKey, snippet } from '../../core/lib';
 import { Dialog, EmptyState, Icon, Input, isImeKeyEvent, Kbd, Tooltip } from '../../ui';
 
 const { t } = useI18n();

@@ -2,8 +2,8 @@
 import { createApp, h, nextTick, type App } from 'vue';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createKimiI18n } from '../../../src/renderer/i18n';
-import { normalizeToolOutput, toolResultText } from '@moonshot-ai/app-core/client';
-import type { ToolCall } from '@moonshot-ai/app-core/client/types';
+import { normalizeToolOutput, toolResultText } from '../../../src/renderer/core/client';
+import type { ToolCall } from '../../../src/renderer/core/client/types';
 import BrowserToolDetails from '../../../src/renderer/features/chat/tool-calls/browser/BrowserToolDetails.vue';
 import type { BrowserToolContext } from '../../../src/renderer/features/chat/tool-calls/browserToolPresentation';
 import { browserToolView } from '../../../src/renderer/features/chat/tool-calls/browserToolView';

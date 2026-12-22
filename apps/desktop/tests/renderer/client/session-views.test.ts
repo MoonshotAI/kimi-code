@@ -10,9 +10,9 @@ beforeEach(() => {
   });
 });
 
-import type { AppApprovalRequest, AppQuestionRequest, AppSession } from '@moonshot-ai/app-core/api';
-import { STORAGE_KEYS } from '@moonshot-ai/app-core/lib';
-import { setServerHostProfile } from '@moonshot-ai/app-core/composables';
+import type { AppApprovalRequest, AppQuestionRequest, AppSession } from '../../../src/renderer/core/api';
+import { STORAGE_KEYS } from '../../../src/renderer/core/lib';
+import { setServerHostProfile } from '../../../src/renderer/core/composables';
 import { initClientApi, resetClientApi } from '../../../src/renderer/client/client/api';
 import { approvalsStore } from '../../../src/renderer/client/stores/approvals';
 import { hostsStore } from '../../../src/renderer/client/stores/hosts';

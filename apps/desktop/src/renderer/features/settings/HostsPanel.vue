@@ -2,8 +2,8 @@
 import { v4 as randomUUID } from 'uuid';
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import type { AppHost, AppHostConnectFailure, AppHostDefinition, AppSshConfigHost, AppSshConfigHosts } from '@moonshot-ai/app-core/api';
-import { hostDisplayName, hostDisplayState, providerDisplayName } from '@moonshot-ai/app-core/lib';
+import type { AppHost, AppHostConnectFailure, AppHostDefinition, AppSshConfigHost, AppSshConfigHosts } from '../../core/api';
+import { hostDisplayName, hostDisplayState, providerDisplayName } from '../../core/lib';
 import { useConfirmDialog } from '../../client/composables';
 import { hostDefinition, hostsStore, type HostAccount, type HostProviderCopy, modelsStore } from '../../client/stores';
 import { Banner, Button, Field, Icon, IconButton, Input, isImeKeyEvent, Menu, MenuItem, SegmentedControl, StatusDot, Switch, Tooltip } from '../../ui';

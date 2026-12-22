@@ -4,9 +4,9 @@ import { computed, inject } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Card, Icon, Skeleton } from '../../ui';
 import { panelApiKey } from '../../client/panel';
-import type { TurnFileChange } from '@moonshot-ai/app-core/client/types';
-import { basename } from '@moonshot-ai/app-core/lib';
-import { pathRelativeTo } from '@moonshot-ai/app-core/lib';
+import type { TurnFileChange } from '../../core/client/types';
+import { basename } from '../../core/lib';
+import { pathRelativeTo } from '../../core/lib';
 
 const props = withDefaults(
   defineProps<{

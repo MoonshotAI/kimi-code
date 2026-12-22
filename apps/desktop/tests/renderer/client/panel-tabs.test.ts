@@ -14,8 +14,8 @@ import type {
   BtwTabPayload,
   TurnDiffTabPayload,
 } from '../../../src/renderer/client/panel/panelRegistry';
-import type { AppTask } from '@moonshot-ai/app-core/api';
-import type { ChatTurn, TurnFileChange } from '@moonshot-ai/app-core/client';
+import type { AppTask } from '../../../src/renderer/core/api';
+import type { ChatTurn, TurnFileChange } from '../../../src/renderer/core/client';
 
 const fileActions = vi.hoisted(() => ({
   loadGitStatus: vi.fn(async () => {}),
@@ -1383,7 +1383,7 @@ describe('browser control lifetime', () => {
 
 describe('durable browser panels', () => {
   function persistence() {
-    let saved: import('@moonshot-ai/app-core/client').BrowserPanelSession[] = [];
+    let saved: import('../../../src/renderer/core/client').BrowserPanelSession[] = [];
     return {
       load: vi.fn(async () => structuredClone(saved)),
       save: vi.fn(async (sessions: typeof saved) => { saved = structuredClone(sessions); }),
@@ -1523,7 +1523,7 @@ describe('durable browser panels', () => {
   });
 
   it('does not save an empty startup layout before hydration completes', async () => {
-    let resolve!: (value: import('@moonshot-ai/app-core/client').BrowserPanelSession[]) => void;
+    let resolve!: (value: import('../../../src/renderer/core/client').BrowserPanelSession[]) => void;
     const save = vi.fn(async () => {});
     const panel = usePanelTabs({ client: createClient(), sideWidth: ref(280), t, browserPersistence: { load: () => new Promise(done => { resolve = done; }), save, onError: vi.fn() } });
     await nextTick();
@@ -1651,8 +1651,8 @@ it('destroys the active workspace draft and ignores its late persisted layout', 
   const client = createClient();
   client.activeSessionId.value = null;
   showOnlyWorkspace('workspace-1');
-  let finish!: (sessions: import('@moonshot-ai/app-core/client').BrowserPanelSession[]) => void;
-  const storage = { load: () => new Promise<import('@moonshot-ai/app-core/client').BrowserPanelSession[]>(resolve => { finish = resolve; }), save: vi.fn(async () => {}), onError: vi.fn() };
+  let finish!: (sessions: import('../../../src/renderer/core/client').BrowserPanelSession[]) => void;
+  const storage = { load: () => new Promise<import('../../../src/renderer/core/client').BrowserPanelSession[]>(resolve => { finish = resolve; }), save: vi.fn(async () => {}), onError: vi.fn() };
   const removed = vi.fn();
   const panel = usePanelTabs({ client, sideWidth: ref(280), t, onTabRemoved: removed, browserPersistence: storage });
   panel.openTab('browser', { browserId: 'draft-current' });
@@ -1722,7 +1722,7 @@ describe('panel tab persistence', () => {
 
   it('restores mixed browser and terminal ordering alongside native browser persistence', async () => {
     const storage = memoryStorage();
-    let saved: import('@moonshot-ai/app-core/client').BrowserPanelSession[] = [];
+    let saved: import('../../../src/renderer/core/client').BrowserPanelSession[] = [];
     const native = { load: async () => structuredClone(saved), save: async (value: typeof saved) => { saved = structuredClone(value); }, onError: vi.fn() };
     const scope = effectScope();
     const panel = scope.run(() => usePanelTabs({ client: createClient(), sideWidth: ref(280), t, storage, browserPersistence: native }))!;

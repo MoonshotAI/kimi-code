@@ -4,7 +4,7 @@ import { useI18n } from 'vue-i18n';
 import { Button, Icon, isImeKeyEvent, Kbd, Menu, MenuItem } from '../../ui';
 import { clampOverlayAxis, constrainOverlayViewport, isContextClick, nextMenuIndex, selectionHitByPointer, type SelectionActionKind, type SelectionActionPayload } from '../../client/lib';
 import { resolveComposerBinding } from '../../client/contracts';
-import { isApplePlatform, isSelectAllKeyEvent } from '@moonshot-ai/app-core/lib';
+import { isApplePlatform, isSelectAllKeyEvent } from '../../core/lib';
 import { useIsMobile } from '../../client/composables';
 
 const props = defineProps<{

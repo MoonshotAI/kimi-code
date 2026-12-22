@@ -1,4 +1,4 @@
-import { undoableOpener } from '@moonshot-ai/app-core/conversation';
+import { undoableOpener } from '../../core/conversation';
 import { createSessionActions } from '../client/sessionActions';
 import { sessionsStore } from '../stores/sessions';
 import { useMainConversation } from './useMainConversation';

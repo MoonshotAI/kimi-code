@@ -6,7 +6,7 @@ import {
   type QuotaResetCardsQuery,
   type QuotaResetCardsResult,
   type QuotaResetCardUseResult,
-} from '@moonshot-ai/app-core/api';
+} from '../../core/api';
 
 import { authStore, type AccountDataStatus } from '../stores/auth';
 import { useModelProvider } from './useModelProvider';

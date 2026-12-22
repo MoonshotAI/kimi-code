@@ -1,4 +1,4 @@
-import type { BrowserReference } from '@moonshot-ai/app-core/browser-reference';
+import type { BrowserReference } from '../../../core/browserReference';
 import type { BrowserReferenceAttrs } from '../../model/wireCodec';
 import { truncateGraphemes } from '../../model/graphemes';
 import { iconSvg } from '../../shared/icons';

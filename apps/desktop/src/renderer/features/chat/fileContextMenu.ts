@@ -1,5 +1,5 @@
 import { reactive } from 'vue';
-import { expandWorkspacePathTilde } from '@moonshot-ai/app-core/lib';
+import { expandWorkspacePathTilde } from '../../core/lib';
 import { absoluteFilePath } from '../lib/displayPath';
 
 export interface FileContextMenuState {

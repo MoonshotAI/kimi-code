@@ -3,7 +3,7 @@ import { createApp, h, nextTick, ref, type App } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '../../../src/renderer/i18n';
 import { OpenInServiceKey, OpenWithDefaultAppKey } from '../../../src/renderer/client/contracts';
-import type { FileData } from '@moonshot-ai/app-core/client/types';
+import type { FileData } from '../../../src/renderer/core/client/types';
 import FilePreview from '../../../src/renderer/features/FilePreview.vue';
 
 vi.mock('../../../src/renderer/markdown', () => ({

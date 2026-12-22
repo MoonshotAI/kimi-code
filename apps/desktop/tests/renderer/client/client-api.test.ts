@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { HostRoutingControls, KimiWebApi } from '@moonshot-ai/app-core/api';
+import type { HostRoutingControls, KimiWebApi } from '../../../src/renderer/core/api';
 import { getClientApi, getDeviceApi, initClientApi, resetClientApi } from '../../../src/renderer/client/client/api';
 import { resetKimiClientDeps } from '../../../src/renderer/client/client/deps';
 import { sessionReadScope, workspaceReadScope } from '../../../src/renderer/client/client/observationScope';

@@ -7,7 +7,7 @@ import {
   parseTaskOutputResult,
   parseTaskStopResult,
   type TaskFields,
-} from '@moonshot-ai/app-core/lib';
+} from '../../../core/lib';
 import { str } from './toolArgs';
 import ToolDisclosure from './ToolDisclosure.vue';
 import ToolPanel from './ToolPanel.vue';

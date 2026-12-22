@@ -4,7 +4,7 @@ import { computed, createApp, defineComponent, h, nextTick, ref, type App, type 
 import { createKimiI18n } from '../../src/renderer/i18n';
 import { IconResolverKey } from '../../src/renderer/ui';
 import { clientPinia, type SwitchManagedWorkspaceOutcome } from '../../src/renderer/client/stores';
-import { BUSINESS_WORKSPACE_DISABLED_ERROR_CODE } from '@moonshot-ai/app-core/api';
+import { BUSINESS_WORKSPACE_DISABLED_ERROR_CODE } from '../../src/renderer/core/api';
 import type { ManagedUserInfo, ManagedWorkspace, ManagedWorkspaceTarget } from '../../src/renderer/api/types';
 import type { ConversationStatus } from '../../src/renderer/types';
 

@@ -1,5 +1,5 @@
-import type { AppSession, AppWorkspace } from '@moonshot-ai/app-core/api';
-import { workspaceRootKey } from '@moonshot-ai/app-core/lib';
+import type { AppSession, AppWorkspace } from '../../core/api';
+import { workspaceRootKey } from '../../core/lib';
 import { sessionReadScope, workspaceReadScope } from '../client/observationScope';
 import { sessionsStore } from '../stores/sessions';
 import { workspacesStore } from '../stores/workspaces';

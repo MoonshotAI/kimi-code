@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { createApp, h, nextTick, ref, type App } from 'vue';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { AppProvider } from '@moonshot-ai/app-core/api';
+import type { AppProvider } from '../../../src/renderer/core/api';
 
 const client = vi.hoisted(() => ({ current: undefined as unknown }));
 

@@ -1,7 +1,7 @@
 import { h, type Component } from 'vue';
-import { classifySessionEnvironment, isDesktop } from '@moonshot-ai/app-core/lib';
-import { useSidebarTabs } from '@moonshot-ai/app-core/composables';
-import type { AppSessionWorktree } from '@moonshot-ai/app-core/api';
+import { classifySessionEnvironment, isDesktop } from '../../core/lib';
+import { useSidebarTabs } from '../../core/composables';
+import type { AppSessionWorktree } from '../../core/api';
 import type { ToastOptions } from '../../ui';
 import { planAdminBatchToast, undoBatchDirectionOf, type AdminBatchToastPlan } from '../client/adminBatchToast';
 import { t } from '../client/deps';

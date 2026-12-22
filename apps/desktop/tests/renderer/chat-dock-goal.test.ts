@@ -3,7 +3,7 @@ import { createApp, h, nextTick, ref, type App } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '../../src/renderer/i18n';
 import { IconResolverKey } from '../../src/renderer/ui';
-import type { AppGoal } from '@moonshot-ai/app-core/api';
+import type { AppGoal } from '../../src/renderer/core/api';
 
 const goal = ref<AppGoal | null>(null);
 const controlGoal = vi.fn();
@@ -35,8 +35,8 @@ vi.mock('../../src/renderer/client/composables', async (importOriginal) => {
   };
 });
 
-vi.mock('@moonshot-ai/app-core', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@moonshot-ai/app-core')>();
+vi.mock('../../src/renderer/core', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/renderer/core')>();
   return { ...actual, useAppearance: () => ({ fontScale: ref('medium') }) };
 });
 

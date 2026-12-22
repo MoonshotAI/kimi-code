@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { ConversationTurn } from '@moonshot-ai/app-core/conversation';
+import type { ConversationTurn } from '../../../src/renderer/core/conversation';
 import { initClientApi, resetClientApi } from '../../../src/renderer/client/client/api';
 import { setConversationHooks, useConversations } from '../../../src/renderer/client/composables/useConversations';
 import { useSessionActions } from '../../../src/renderer/client/composables/useSessionActions';

@@ -3,14 +3,14 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, h, nextTick, reactive, type App } from 'vue';
-import { useContextInspector } from '@moonshot-ai/app-core/composables';
+import { useContextInspector } from '../../src/renderer/core/composables';
 import { createKimiI18n } from '../../src/renderer/i18n';
 import { Icon, IconResolverKey } from '../../src/renderer/ui';
 import { getIcon, type IconName } from '../../src/renderer/ui/icons/icons';
 import { noopProductTracker, setProductTracker } from '../../src/renderer/client/contracts';
 import type { SessionContextInfoState, SessionFolderInfoRow } from '../../src/renderer/client/stores';
 import { appSession, sessionWorktree } from '../../src/renderer/client/testing';
-import type { AppSession, AppSessionWorktree, AppWorktreeSetup, GitStatusEntry } from '@moonshot-ai/app-core/api';
+import type { AppSession, AppSessionWorktree, AppWorktreeSetup, GitStatusEntry } from '../../src/renderer/core/api';
 import type { SessionWorktreeDisplay } from '../../src/renderer/features/support';
 
 import SessionInfoContext from '../../src/renderer/components/chat/SessionInfoContext.vue';

@@ -1,6 +1,6 @@
 import { effectScope } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ManagedUserInfo, ManagedWorkspace, ManagedWorkspacesResult } from '@moonshot-ai/app-core/api';
+import type { ManagedUserInfo, ManagedWorkspace, ManagedWorkspacesResult } from '../../../src/renderer/core/api';
 import { initClientApi, resetClientApi } from '../../../src/renderer/client/client/api';
 import { resetKimiClientDeps, setKimiClientDeps } from '../../../src/renderer/client/client/deps';
 import { useAccount } from '../../../src/renderer/client/composables/useAccount';

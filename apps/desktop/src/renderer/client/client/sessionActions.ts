@@ -1,7 +1,7 @@
 import { getClientApi } from './api';
-import type { AppSession } from '@moonshot-ai/app-core/api';
-import { isDaemonApiError, isPlaceholderSessionUsage, isSessionOccupiedError, SESSION_BUSY_CODE, SESSION_EXPORT_TOO_LARGE_CODE } from '@moonshot-ai/app-core/api';
-import { isDesktop } from '@moonshot-ai/app-core/lib';
+import type { AppSession } from '../../core/api';
+import { isDaemonApiError, isPlaceholderSessionUsage, isSessionOccupiedError, SESSION_BUSY_CODE, SESSION_EXPORT_TOO_LARGE_CODE } from '../../core/api';
+import { isDesktop } from '../../core/lib';
 import { t } from './deps';
 import { notifySessionForked } from './sessionLifecycle';
 import { sessionExportTraceToJsonl, traceKeyEvent } from '../lib/trace';

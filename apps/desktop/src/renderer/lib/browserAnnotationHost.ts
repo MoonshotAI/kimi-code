@@ -5,8 +5,8 @@ import { ANNOTATION_DETAIL_LABELS, type BrowserAnnotationDetails } from '../../s
 import { nextTick, ref } from 'vue';
 import { registerExternalMenuSurface } from '../ui';
 import { browserTargetName } from '../editor/features/browser-reference';
-import { browserCaptureBindingId, removedBrowserCaptureBindings, parseBrowserCapture, type BrowserCapture, type BrowserReference } from '@moonshot-ai/app-core/browser-reference';
-import { formatShortcutText, isMacosDesktop } from '@moonshot-ai/app-core/lib';
+import { browserCaptureBindingId, removedBrowserCaptureBindings, parseBrowserCapture, type BrowserCapture, type BrowserReference } from '../core/browserReference';
+import { formatShortcutText, isMacosDesktop } from '../core/lib';
 import type { ComposerEditorApi } from '../editor/runtime';
 import type { BrowserReferenceComposerTarget, BrowserReferenceEditResult, BrowserReferenceScreenshotState, ComposerBrowserReferenceHost } from '../features';
 import type { BrowserAnnotationAsset, BrowserAnnotationLocation, BrowserAnnotationPickOptions, BrowserAnnotationPickResult } from '../../shared/browser-annotation';

@@ -5,10 +5,10 @@ import { Icon, Spinner } from '../../ui';
 
 import { usePanelScroll } from '../../client/composables';
 import { ModelDisplayKey, SubagentEffortKey } from '../../client/contracts';
-import { PinScrollKey } from '@moonshot-ai/app-core/contracts';
+import { PinScrollKey } from '../../core/contracts';
 import { panelApiKey } from '../../client/panel';
 import { ComposerText } from '../../editor/transcript';
-import type { AgentMember, ChatTurn, OpenMediaRequest } from '@moonshot-ai/app-core/client/types';
+import type { AgentMember, ChatTurn, OpenMediaRequest } from '../../core/client/types';
 import ChatPane from './ChatPane.vue';
 import JumpToBottomPill from './JumpToBottomPill.vue';
 import OutputPanel from './tool-calls/OutputPanel.vue';

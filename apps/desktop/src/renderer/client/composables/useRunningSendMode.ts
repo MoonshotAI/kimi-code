@@ -7,11 +7,11 @@ import {
   saveRunningSendSteerTipSeen,
   UI_PREFERENCE_KEYS,
   type RunningSendMode,
-} from '@moonshot-ai/app-core/lib';
+} from '../../core/lib';
 
 import { uiPreferencesStore } from '../stores/uiPreferences';
 
-export type { RunningSendMode } from '@moonshot-ai/app-core/lib';
+export type { RunningSendMode } from '../../core/lib';
 
 const runningSendMode = ref<RunningSendMode>(loadRunningSendMode());
 const runningSendTipVisible = ref<boolean>(false);

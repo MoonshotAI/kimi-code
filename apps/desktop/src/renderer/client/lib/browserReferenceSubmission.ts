@@ -1,4 +1,4 @@
-import type { AppMessageContent, AppSkillAttachment } from '@moonshot-ai/app-core/api';
+import type { AppMessageContent, AppSkillAttachment } from '../../core/api';
 import { composerSnapshotDocument, parseBrowserReferenceLinks, stripAttachmentLinks, type ComposerDocumentSnapshot } from '../../editor/model';
 import type { PromptEnvelope } from '../client/types';
 import { attachmentsToContent, contentToAttachments } from '../client/attachmentsToContent';

@@ -1,5 +1,5 @@
 import type { Node as PMNode } from 'prosemirror-model';
-import type { SourceMappedText } from '@moonshot-ai/app-core/lib';
+import type { SourceMappedText } from '../../core/lib';
 import { submitNormalizedText } from './inlineLinks';
 import { docToText } from './documentCodec';
 import { ATTACHMENT_LINK_BASE } from './wireCodec';

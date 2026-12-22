@@ -15,7 +15,7 @@ export function resolveCompactPhase(
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Button, Icon, Skeleton, Spinner } from '../../ui';
-import type { SessionContextSummary } from '@moonshot-ai/app-core/api';
+import type { SessionContextSummary } from '../../core/api';
 import ContextComposition from './ContextComposition.vue';
 
 const SKELETON_ROWS = [

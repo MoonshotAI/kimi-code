@@ -1,6 +1,6 @@
 import type { ComposerDocumentSnapshot } from '../../editor/model';
 import type { AttachmentEntry } from '../../editor/features/attachment';
-import { draftAttachmentsStorageKey, draftSnapshotStorageKey, draftStorageKey, safeGetJson, safeGetString } from '@moonshot-ai/app-core/lib';
+import { draftAttachmentsStorageKey, draftSnapshotStorageKey, draftStorageKey, safeGetJson, safeGetString } from '../../core/lib';
 import { persistComposerDraftSnapshot } from './composerDraftLifecycle';
 import type { PromptAttachment } from '../client/types';
 

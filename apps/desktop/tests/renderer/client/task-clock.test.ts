@@ -1,6 +1,6 @@
 import { computed, effectScope, getCurrentScope, watchEffect, type EffectScope } from 'vue';
 import { afterEach, assert, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AppTask, KimiEventConnection } from '@moonshot-ai/app-core/api';
+import type { AppTask, KimiEventConnection } from '../../../src/renderer/core/api';
 import { useTaskClock as createTaskClock } from '../../../src/renderer/client/client/useTaskClock';
 import { useTaskOutputStream } from '../../../src/renderer/client/client/useTaskOutputStream';
 

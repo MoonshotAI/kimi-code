@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from 'vitest';
-import { buildSlashItems } from '@moonshot-ai/app-core/lib';
+import { buildSlashItems } from '../../../../src/renderer/core/lib';
 import { createComposerEditor } from '../../../../src/renderer/editor/runtime/createEditor';
 import type { ComposerEditorApi, ComposerEditorOptions } from '../../../../src/renderer/editor/runtime/contracts';
 

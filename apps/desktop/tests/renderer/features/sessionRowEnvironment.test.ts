@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { nextTick, reactive } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Session } from '@moonshot-ai/app-core/client/types';
-import { OpenSidebarBrowserUrlKey } from '@moonshot-ai/app-core/contracts';
+import type { Session } from '../../../src/renderer/core/client/types';
+import { OpenSidebarBrowserUrlKey } from '../../../src/renderer/core/contracts';
 import { initClientApi, resetClientApi } from '../../../src/renderer/client/client';
 import { checkOperationFailures, createFakeKimiWebApi } from '../../../src/renderer/client/testing';
 import { clientPinia, sessionsStore, warningsStore } from '../../../src/renderer/client/stores';

@@ -1,6 +1,6 @@
 import { ref } from 'vue';
 import { defineStore } from 'pinia';
-import type { MainView } from '@moonshot-ai/app-core/lib';
+import type { MainView } from '../../core/lib';
 import { clientPinia } from './pinia';
 
 export const useSessionShellStore = defineStore('kimi.sessionShell', () => {

@@ -1,4 +1,4 @@
-import type { AppSession } from '@moonshot-ai/app-core/api';
+import type { AppSession } from '../../core/api';
 import { approvalsStore } from '../stores/approvals';
 import { connectionStore, type SessionWorkBaselineRun } from '../stores/connection';
 import { sessionListStore } from '../stores/sessionList';

@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
-import type { Session } from '@moonshot-ai/app-core/client/types';
-import { basename, summarizeGitStatus } from '@moonshot-ai/app-core/lib';
+import type { Session } from '../../core/client/types';
+import { basename, summarizeGitStatus } from '../../core/lib';
 import { useWorkspaceViews } from '../../client/composables';
 import { sessionInfoStore, sessionsStore, workspacesStore } from '../../client/stores';
 import { track } from '../../client/contracts';

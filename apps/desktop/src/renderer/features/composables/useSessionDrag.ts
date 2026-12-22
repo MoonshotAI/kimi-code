@@ -7,7 +7,7 @@ import {
   pinnedWorkspaceKey,
   type DropPosition,
   type PinnedInsertTarget,
-} from '@moonshot-ai/app-core/lib';
+} from '../../core/lib';
 
 export interface PinnedDragSession {
   id: string;

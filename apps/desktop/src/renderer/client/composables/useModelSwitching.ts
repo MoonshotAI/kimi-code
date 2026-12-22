@@ -1,4 +1,4 @@
-import { MANAGED_KIMI_CODE_PROVIDER_ID, type ThinkingLevel } from '@moonshot-ai/app-core/api';
+import { MANAGED_KIMI_CODE_PROVIDER_ID, type ThinkingLevel } from '../../core/api';
 import {
   effectiveThinkingLevel,
   matchEffortSwitchRule,
@@ -10,7 +10,7 @@ import {
   upstreamModelIdFromConfigModels,
   type ModelSwitchAction,
   type ModelSwitchRule,
-} from '@moonshot-ai/app-core/lib';
+} from '../../core/lib';
 import { detect as detectKimiLocale } from '../../i18n';
 import { t } from '../client/deps';
 import { configStore } from '../stores/config';

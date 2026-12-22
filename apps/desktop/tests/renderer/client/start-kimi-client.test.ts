@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import { afterEach, expect, it, vi } from 'vitest';
-import { STORAGE_KEYS } from '@moonshot-ai/app-core/lib';
+import { STORAGE_KEYS } from '../../../src/renderer/core/lib';
 
 const NOT_STARTED = 'Call startKimiClient() before useKimiWebClient().';
 const cleanups: (() => void)[] = [];

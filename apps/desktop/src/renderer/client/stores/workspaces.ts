@@ -1,9 +1,9 @@
 import { computed, ref } from 'vue';
 import { defineStore } from 'pinia';
 import { v4 as uuidv4 } from 'uuid';
-import type { AppSession, AppWorkspace } from '@moonshot-ai/app-core/api';
-import { shallowEqualArray } from '@moonshot-ai/app-core/api';
-import { errorInfo } from '@moonshot-ai/app-core/client';
+import type { AppSession, AppWorkspace } from '../../core/api';
+import { shallowEqualArray } from '../../core/api';
+import { errorInfo } from '../../core/client';
 import {
   followUiPreferences,
   loadActiveWorkspace,
@@ -29,7 +29,7 @@ import {
   workspaceRootKey,
   type PanelRoots,
   type WorkspaceSortMode,
-} from '@moonshot-ai/app-core/lib';
+} from '../../core/lib';
 import { clientPinia } from './pinia';
 
 export const SESSIONS_INITIAL_PAGE_SIZE = 5;

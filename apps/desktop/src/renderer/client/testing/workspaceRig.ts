@@ -1,4 +1,4 @@
-import type { AppSession } from '@moonshot-ai/app-core/api';
+import type { AppSession } from '../../core/api';
 import { t } from '../client/deps';
 import { getDraftPromotion } from '../client/draftPromotion';
 import { createWorkspaceBoot } from '../client/boot';

@@ -24,6 +24,8 @@
     "tests/renderer/editor",
     "tests/renderer/ui",
     "src/renderer/ui/**/*.test.ts",
-    "tests/renderer/i18n"
+    "tests/renderer/i18n",
+    "tests/renderer/core",
+    "src/renderer/core/**/*.test.ts"
   ]
 }

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { AppApprovalRequest } from '@moonshot-ai/app-core/api';
+import type { AppApprovalRequest } from '../../../src/renderer/core/api';
 import { initClientApi, resetClientApi } from '../../../src/renderer/client/client/api';
 import { useKimiEvents } from '../../../src/renderer/client/composables/useKimiEvents';
 import { approvalsStore } from '../../../src/renderer/client/stores/approvals';

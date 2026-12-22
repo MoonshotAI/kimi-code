@@ -4,8 +4,8 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { nextTick } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Session } from '@moonshot-ai/app-core/client/types';
-import { OpenSidebarBrowserUrlKey } from '@moonshot-ai/app-core/contracts';
+import type { Session } from '../../../src/renderer/core/client/types';
+import { OpenSidebarBrowserUrlKey } from '../../../src/renderer/core/contracts';
 
 const stores = vi.hoisted(() => ({
   sessions: [] as Array<Record<string, unknown>>,

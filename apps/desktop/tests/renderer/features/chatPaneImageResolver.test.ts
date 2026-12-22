@@ -38,7 +38,7 @@ vi.mock('../../../src/renderer/client/client', async () => {
 });
 
 import { createKimiI18n } from '../../../src/renderer/i18n';
-import type { ChatTurn, ToolCall } from '@moonshot-ai/app-core/client/types';
+import type { ChatTurn, ToolCall } from '../../../src/renderer/core/client/types';
 import ChatPane from '../../../src/renderer/features/chat/ChatPane.vue';
 
 const read = (id: string, path: string): ToolCall => ({ id, name: 'ReadMediaFile', arg: JSON.stringify({ path }), status: 'ok', output: ['done'] });

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { SESSION_ROW_DRAG_MIME, WORKSPACE_DRAG_MIME } from '@moonshot-ai/app-core/lib';
+import { SESSION_ROW_DRAG_MIME, WORKSPACE_DRAG_MIME } from '../../../src/renderer/core/lib';
 
 import {
   useSessionDrag,

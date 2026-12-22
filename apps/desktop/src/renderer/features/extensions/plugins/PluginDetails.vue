@@ -13,7 +13,7 @@ import {
   useMcpAuthorization,
   type PluginViewModel,
 } from '../../../client/composables';
-import type { AppPluginCapabilities } from '@moonshot-ai/app-core/api';
+import type { AppPluginCapabilities } from '../../../core/api';
 import PluginActions from './PluginActions.vue';
 import PluginCapabilities from './PluginCapabilities.vue';
 import PluginIcon from './PluginIcon.vue';

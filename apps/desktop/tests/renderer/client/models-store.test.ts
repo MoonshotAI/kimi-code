@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it } from 'vitest';
-import { STORAGE_KEYS } from '@moonshot-ai/app-core/lib';
+import { STORAGE_KEYS } from '../../../src/renderer/core/lib';
 import { modelsStore } from '../../../src/renderer/client/stores/models';
 
 beforeEach(() => {

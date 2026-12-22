@@ -4,7 +4,7 @@ import { DOMSerializer, type Node as PMNode } from 'prosemirror-model';
 import { history, redo, undo } from 'prosemirror-history';
 import { keymap } from 'prosemirror-keymap';
 import { baseKeymap, selectTextblockEnd, selectTextblockStart } from 'prosemirror-commands';
-import { analyzeLeadingSlashCommand, type SlashCommand } from '@moonshot-ai/app-core/lib';
+import { analyzeLeadingSlashCommand, type SlashCommand } from '../../core/lib';
 import { composerSchema, docText, extendToTextblock, mayStartWithSlashCommand, normalizedDocText, textOffsetToPos, type AttachmentAttrs, type PastedTextAttrs, type QuoteAttrs } from '../model';
 import { buildComposerClipboardCopy, COMPOSER_CLIPBOARD_MIME, stashComposerFlavor } from '../features/attachment/clipboard';
 import type { AttachmentEntry } from '../features/attachment/entry';

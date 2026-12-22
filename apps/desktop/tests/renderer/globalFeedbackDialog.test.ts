@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, defineComponent, effectScope, h, nextTick, provide, shallowRef, watch, type App, type EffectScope } from 'vue';
 import { createKimiI18n } from '../../src/renderer/i18n';
-import { DaemonApiError } from '@moonshot-ai/app-core/api';
+import { DaemonApiError } from '../../src/renderer/core/api';
 
 import GlobalFeedbackDialog from '../../src/renderer/components/feedback/GlobalFeedbackDialog.vue';
 import appSource from '../../src/renderer/App.vue?raw';

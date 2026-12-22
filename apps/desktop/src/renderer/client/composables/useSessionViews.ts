@@ -1,5 +1,5 @@
 import { computed } from 'vue';
-import type { AppSession } from '@moonshot-ai/app-core/api';
+import type { AppSession } from '../../core/api';
 import {
   basename,
   filterListedSessions,
@@ -9,10 +9,10 @@ import {
   reconcilePinnedOrder,
   sessionDisplayStatus,
   sessionEnvironmentTag,
-} from '@moonshot-ai/app-core/lib';
-import type { PinnedEntry, Session, WorkspaceGroup } from '@moonshot-ai/app-core/client/types';
-import { createSessionRowMemo, createWorkspaceGroupMemo } from '@moonshot-ai/app-core/client';
-import { useHostProfile } from '@moonshot-ai/app-core/composables';
+} from '../../core/lib';
+import type { PinnedEntry, Session, WorkspaceGroup } from '../../core/client/types';
+import { createSessionRowMemo, createWorkspaceGroupMemo } from '../../core/client';
+import { useHostProfile } from '../../core/composables';
 import { t } from '../client/deps';
 import { approvalsStore } from '../stores/approvals';
 import { hostsStore } from '../stores/hosts';

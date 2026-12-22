@@ -3,7 +3,7 @@
 import { createApp, defineComponent, h, nextTick, ref, type Ref } from 'vue';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('@moonshot-ai/app-core/lib', () => ({
+vi.mock('../../../src/renderer/core/lib', () => ({
   isDesktop: true,
   hasDesktopBridge: () => (globalThis as { kimiDesktop?: unknown }).kimiDesktop !== undefined,
 }));

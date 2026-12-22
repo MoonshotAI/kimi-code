@@ -4,21 +4,21 @@ import {
   findFilePathLinks,
   parseFilePathLinkCandidate,
 } from '../../src/renderer/markdown/lib/filePathLinks';
-import { parseDiff } from '@moonshot-ai/app-core/client';
-import { buildDiffLines, buildWholeFileDiffLines, buildVerbatimDiffLines, splitLines } from '@moonshot-ai/app-core/client';
-import { buildEditDiffLines, buildWriteContent, toolFilePath } from '@moonshot-ai/app-core/client';
-import { parseReadOutput } from '@moonshot-ai/app-core/lib';
-import { codeLanguageFromPath } from '@moonshot-ai/app-core/lib';
-import { createCoalescedAsyncRunner } from '@moonshot-ai/app-core/lib';
+import { parseDiff } from '../../src/renderer/core/client';
+import { buildDiffLines, buildWholeFileDiffLines, buildVerbatimDiffLines, splitLines } from '../../src/renderer/core/client';
+import { buildEditDiffLines, buildWriteContent, toolFilePath } from '../../src/renderer/core/client';
+import { parseReadOutput } from '../../src/renderer/core/lib';
+import { codeLanguageFromPath } from '../../src/renderer/core/lib';
+import { createCoalescedAsyncRunner } from '../../src/renderer/core/lib';
 import { normalizeToolName, toolSummary } from '../../src/renderer/features';
-import { collapsePrompt } from '@moonshot-ai/app-core/lib';
+import { collapsePrompt } from '../../src/renderer/core/lib';
 import {
   currentValidatedWorkspacePath,
   isWorkspacePathInput,
   joinWorkspacePathCandidate,
   parseWorkspacePathInput,
-} from '@moonshot-ai/app-core/lib';
-import { normalizeRelativePath, pathRelativeTo } from '@moonshot-ai/app-core/lib';
+} from '../../src/renderer/core/lib';
+import { normalizeRelativePath, pathRelativeTo } from '../../src/renderer/core/lib';
 import {
   commitLevel,
   defaultThinkingLevelFor,
@@ -28,7 +28,7 @@ import {
   segmentsFor,
   thinkingLevelFromConfig,
   thinkingLevelToConfig,
-} from '@moonshot-ai/app-core/lib';
+} from '../../src/renderer/core/lib';
 import type { AppModel } from '../../src/renderer/api/types';
 import { resolveToolRenderer } from '../../src/renderer/features';
 import { AgentTool } from '../../src/renderer/features';

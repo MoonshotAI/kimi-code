@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const clipboard = vi.hoisted(() => ({ copy: vi.fn<(text: string) => Promise<boolean>>() }));
 
-vi.mock('@moonshot-ai/app-core/lib', async (importOriginal) => ({
+vi.mock('../../../src/renderer/core/lib', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   copyTextToClipboard: (text: string) => clipboard.copy(text),
 }));
@@ -51,7 +51,7 @@ vi.mock('../../../src/renderer/client/client', async () => {
 });
 
 import { createKimiI18n } from '../../../src/renderer/i18n';
-import type { ChatTurn } from '@moonshot-ai/app-core/client/types';
+import type { ChatTurn } from '../../../src/renderer/core/client/types';
 import { useTranscriptScroll, useTurnFolding, type TranscriptScroll } from '../../../src/renderer/client/composables';
 import ChatPane from '../../../src/renderer/features/chat/ChatPane.vue';
 

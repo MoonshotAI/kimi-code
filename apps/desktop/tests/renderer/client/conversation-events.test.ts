@@ -8,14 +8,14 @@ import type {
   KimiWebApi,
   PromptSubmission,
   PromptSubmitResult,
-} from '@moonshot-ai/app-core/api';
+} from '../../../src/renderer/core/api';
 import type {
   ConversationFrame,
   ConversationOutcome,
   ConversationTurn,
   ConversationTurnHeader,
   UserMessageItem,
-} from '@moonshot-ai/app-core/conversation';
+} from '../../../src/renderer/core/conversation';
 import { deferred } from '@moonshot-ai/testkit/fixtures';
 import { initClientApi, resetClientApi } from '../../../src/renderer/client/client/api';
 import { createFakeKimiWebApi } from '../../../src/renderer/client/testing/fakeKimiWebApi';
@@ -853,7 +853,7 @@ describe('conversation events in the client', () => {
       setItem: (key: string, value: string) => { storage.set(key, value); },
       removeItem: (key: string) => { storage.delete(key); },
     });
-    const { draftStorageKey, safeGetString, safeRemove, safeSetString } = await import('@moonshot-ai/app-core/lib');
+    const { draftStorageKey, safeGetString, safeRemove, safeSetString } = await import('../../../src/renderer/core/lib');
     safeSetString(draftStorageKey('s1'), 'draft');
     expect(safeGetString(draftStorageKey('s1'))).toBe('draft');
     h.startTurn('s1', 3, 'msg_draft', 'draft');
@@ -1476,7 +1476,7 @@ describe('session continuation', () => {
   it('refreshes server experimental metadata and context inspector override on configChanged', async () => {
     const h = await boot();
     const { configStore } = await import('../../../src/renderer/client/stores/config');
-    const { useContextInspector } = await import('@moonshot-ai/app-core');
+    const { useContextInspector } = await import('../../../src/renderer/core');
     useContextInspector().setContextInspectorEnabled(false);
     expect(useContextInspector().contextInspectorEnabled.value).toBe(false);
 

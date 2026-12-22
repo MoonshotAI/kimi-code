@@ -5,8 +5,8 @@ import { Icon, Link } from '../../../ui';
 import { Markdown } from '../../../markdown';
 import { panelApiKey } from '../../../client/panel';
 import { useKimiWebClient } from '../../../client/client';
-import type { SessionPlan } from '@moonshot-ai/app-core/api';
-import type {  } from '@moonshot-ai/app-core/client/types';
+import type { SessionPlan } from '../../../core/api';
+import type {  } from '../../../core/client/types';
 import { createCwdAssumedResolver } from '../turnFilePathIndex';
 
 const props = defineProps<{

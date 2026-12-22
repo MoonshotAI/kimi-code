@@ -5,7 +5,7 @@ import {
   parseModelSwitchConfirmConfig,
   type ModelSwitchAction,
   type ModelSwitchConfirmConfig,
-} from '@moonshot-ai/app-core/lib';
+} from '../../core/lib';
 import { clientPinia } from './pinia';
 import { createClientConfigLoader } from './clientConfigLoader';
 

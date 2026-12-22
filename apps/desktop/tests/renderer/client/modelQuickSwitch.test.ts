@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { AppModel } from '@moonshot-ai/app-core/api';
+import type { AppModel } from '../../../src/renderer/core/api';
 import { orderedModelProviders, providerModelsForMenu, recentModelsForMenu } from '../../../src/renderer/client/lib/modelQuickSwitch';
 
 function model(id: string, provider: string): AppModel {

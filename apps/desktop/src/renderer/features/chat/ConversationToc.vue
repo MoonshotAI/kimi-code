@@ -3,7 +3,7 @@ import { computed, nextTick, onBeforeUnmount, ref, useId, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Card } from '../../ui';
 import VirtualList from './VirtualList.vue';
-import type { ChatTurn } from '@moonshot-ai/app-core/client/types';
+import type { ChatTurn } from '../../core/client/types';
 
 export interface ConversationTocItem {
   id: string;

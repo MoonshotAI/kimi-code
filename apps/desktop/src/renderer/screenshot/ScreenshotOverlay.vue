@@ -5,7 +5,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n';
 import { ScreenshotEditor } from './editor';
 import { exportScreenshot } from './export';
-import { bindingKeyNames } from '@moonshot-ai/app-core/lib';
+import { bindingKeyNames } from '../core/lib';
 import ScreenshotLoupe from './ScreenshotLoupe.vue';
 import { LatestFrameScheduler } from './latest-frame';
 import {

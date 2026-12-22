@@ -5,7 +5,7 @@ import {
   setKimiClientDeps, initClientApi, resetClientApi,
 } from '../../src/renderer/client/client';
 import { createFakeKimiWebApi, createWorkspaceRig } from '../../src/renderer/client/testing';
-import type { AppSession, SessionsPage } from '@moonshot-ai/app-core/api';
+import type { AppSession, SessionsPage } from '../../src/renderer/core/api';
 import { sessionListStore, sessionsStore, setSessionListHooks } from '../../src/renderer/client/stores';
 
 

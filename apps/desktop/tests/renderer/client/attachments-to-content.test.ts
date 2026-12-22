@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { pendingPromptTurn } from '@moonshot-ai/app-core/client';
+import { pendingPromptTurn } from '../../../src/renderer/core/client';
 import {
   buildMessageCopyFlavor,
   parseComposerClipboardPayload,

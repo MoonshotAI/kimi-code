@@ -1,4 +1,4 @@
-import type { ReadRequestOptions } from '@moonshot-ai/app-core/api';
+import type { ReadRequestOptions } from '../../core/api';
 import { getClientApi } from '../client/api';
 import { t } from '../client/deps';
 import { connectionStore } from '../stores/connection';

@@ -7,8 +7,8 @@ import {
   type GitStatusEntry,
   type ReadRequestOptions,
   type SessionContextSummary,
-} from '@moonshot-ai/app-core/api';
-import type { WorkspaceFolder } from '@moonshot-ai/app-core/client';
+} from '../../core/api';
+import type { WorkspaceFolder } from '../../core/client';
 import { clientPinia } from './pinia';
 
 export type SessionFolderGitState =

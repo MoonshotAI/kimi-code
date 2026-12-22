@@ -5,9 +5,9 @@ import { usePanelTabs } from '../../../src/renderer/client/composables';
 import type { ConversationEntry } from '../../../src/renderer/client/composables/useConversations';
 import type { AgentTabPayload } from '../../../src/renderer/client/panel/panelRegistry';
 import type { TaskOutputState } from '../../../src/renderer/client/client/useTaskOutputStream';
-import type { AppTask } from '@moonshot-ai/app-core/api';
-import type { ChatTurn } from '@moonshot-ai/app-core/client';
-import type { ConversationAttachment, ConversationItem, ConversationTurn } from '@moonshot-ai/app-core/conversation';
+import type { AppTask } from '../../../src/renderer/core/api';
+import type { ChatTurn } from '../../../src/renderer/core/client';
+import type { ConversationAttachment, ConversationItem, ConversationTurn } from '../../../src/renderer/core/conversation';
 
 const t = (key: string) => key;
 

@@ -1,5 +1,5 @@
 import { computed, ref } from 'vue';
-import { isDaemonApiError, MANAGED_KIMI_CODE_PROVIDER_ID } from '@moonshot-ai/app-core/api';
+import { isDaemonApiError, MANAGED_KIMI_CODE_PROVIDER_ID } from '../../core/api';
 import { getClientApi } from '../client/api';
 import { useModelProviderState } from '../client/useModelProviderState';
 import {

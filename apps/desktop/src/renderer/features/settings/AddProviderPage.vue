@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import type { AppCatalogProvider } from '@moonshot-ai/app-core/api';
+import type { AppCatalogProvider } from '../../core/api';
 import {
   buildAddProviderInput,
   catalogModelToRow,
@@ -15,7 +15,7 @@ import {
   PROVIDER_PRESETS,
   providerDisplayName,
   type ModelRow,
-} from '@moonshot-ai/app-core/lib';
+} from '../../core/lib';
 import { useKimiWebClient } from '../../client/client';
 import { Badge, Banner, Button, Icon, IconButton, Input, Spinner } from '../../ui';
 import ProviderBrandIcon from './ProviderBrandIcon.vue';

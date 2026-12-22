@@ -1,7 +1,7 @@
 import { createRenderer, defineComponent, h, nextTick, ref, ssrContextKey } from 'vue';
 import { afterEach, expect, it, vi } from 'vitest';
 import { deferred } from '@moonshot-ai/testkit/fixtures';
-import { copyTextToClipboard } from '@moonshot-ai/app-core/lib';
+import { copyTextToClipboard } from '../../src/renderer/core/lib';
 import ChatHeader from '../../src/renderer/components/chat/ChatHeader.vue';
 import type { BrowserOverlayMenuRegistration } from '../../src/renderer/lib/browserOverlayMenu';
 const mocks = vi.hoisted(() => ({ client: null as unknown, archive: vi.fn(), reload: vi.fn(), registration: null as BrowserOverlayMenuRegistration | null, sessionLinks: true }));
@@ -21,8 +21,8 @@ vi.mock('../../src/renderer/lib/browserOverlayMenu', () => ({
     };
   },
 }));
-vi.mock('@moonshot-ai/app-core/lib',async(importOriginal)=>({sessionLink:(await importOriginal<typeof import('@moonshot-ai/app-core/lib')>()).sessionLink,copyTextToClipboard:vi.fn(),sessionLinksSupported:()=>mocks.sessionLinks,isMacosDesktop:true,safeGetJson:vi.fn(()=>null),safeSetJson:vi.fn(),STORAGE_KEYS:{shortcutOverrides:'kimi.shortcutOverrides'}}));
-vi.mock('@moonshot-ai/app-core/composables',()=>({useSidebarTabs:()=>({sidebarTabs:ref(false)})}));
+vi.mock('../../src/renderer/core/lib',async(importOriginal)=>({sessionLink:(await importOriginal<typeof import('../../src/renderer/core/lib')>()).sessionLink,copyTextToClipboard:vi.fn(),sessionLinksSupported:()=>mocks.sessionLinks,isMacosDesktop:true,safeGetJson:vi.fn(()=>null),safeSetJson:vi.fn(),STORAGE_KEYS:{shortcutOverrides:'kimi.shortcutOverrides'}}));
+vi.mock('../../src/renderer/core/composables',()=>({useSidebarTabs:()=>({sidebarTabs:ref(false)})}));
 vi.mock('../../src/renderer/features',()=>({OpenInMenu:{}}));
 vi.mock('../../src/renderer/client/contracts',()=>({track(){}}));
 vi.mock('../../src/renderer/client/client',()=>({useKimiWebClient:()=>mocks.client}));

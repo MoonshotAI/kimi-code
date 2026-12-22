@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, useId, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { worktreeAvailabilityId, type NewSessionEnvironment } from '@moonshot-ai/app-core/lib';
+import { worktreeAvailabilityId, type NewSessionEnvironment } from '../../core/lib';
 import { toastWithManage, useIsMobile, useNewSessionEnvironment } from '../../client/composables';
 import { track } from '../../client/contracts';
 import { formatWorktreeSize } from '../../client/lib';

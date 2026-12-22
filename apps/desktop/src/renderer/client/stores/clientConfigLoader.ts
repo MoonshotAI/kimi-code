@@ -1,6 +1,6 @@
 import { getClientApi } from '../client/api';
 import { shallowRef } from 'vue';
-import type { ReadRequestOptions } from '@moonshot-ai/app-core/api';
+import type { ReadRequestOptions } from '../../core/api';
 
 export function createClientConfigLoader<T>(
   name: string,

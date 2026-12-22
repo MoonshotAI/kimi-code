@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ref } from 'vue';
-import { DaemonApiError } from '@moonshot-ai/app-core/api';
+import { DaemonApiError } from '../../../src/renderer/core/api';
 import { useFilePreview, type FilePreviewClient } from '../../../src/renderer/client/composables/useFilePreview';
 
 function makeClient(overrides: Partial<FilePreviewClient>): FilePreviewClient {

@@ -1,4 +1,4 @@
-import { DaemonApiError, DaemonNetworkError } from '@moonshot-ai/app-core/api';
+import { DaemonApiError, DaemonNetworkError } from '../../../src/renderer/core/api';
 
 export function networkError(): DaemonNetworkError {
   return new DaemonNetworkError({

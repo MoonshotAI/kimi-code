@@ -2,7 +2,7 @@
 import { createApp, nextTick } from 'vue';
 import { expect, it, vi } from 'vitest';
 import { createKimiI18n } from '../../src/renderer/i18n';
-import { clearCredential, getCredential, initServerAuth, onAuthRequired } from '@moonshot-ai/app-core/lib';
+import { clearCredential, getCredential, initServerAuth, onAuthRequired } from '../../src/renderer/core/lib';
 import { api } from '../../src/renderer/api/bootstrap';
 import ServerAuthDialog from '../../src/renderer/components/ServerAuthDialog.vue';
 

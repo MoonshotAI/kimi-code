@@ -1,6 +1,6 @@
 import { createApp } from 'vue';
-import { useAppearance, useFontPrefs } from '@moonshot-ai/app-core';
-import { STORAGE_KEYS } from '@moonshot-ai/app-core/lib';
+import { useAppearance, useFontPrefs } from './core';
+import { STORAGE_KEYS } from './core/lib';
 import { IconResolverKey } from './ui';
 import { createKimiI18n, detect } from './i18n';
 import { getIcon, type IconName } from './ui/icons/icons';

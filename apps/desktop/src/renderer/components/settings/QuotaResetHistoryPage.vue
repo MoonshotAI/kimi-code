@@ -5,7 +5,7 @@ import type { QuotaResetCardsController } from '../../composables/useQuotaResetC
 import {
   formatQuotaResetCardRowTitle,
   formatQuotaResetTimestamp,
-} from '@moonshot-ai/app-core/lib';
+} from '../../core/lib';
 import { SettingsSubpage } from '../../features';
 import { Button, Spinner, StatusDot } from '../../ui';
 

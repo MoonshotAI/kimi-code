@@ -1,6 +1,6 @@
 import { resetObservationScopes } from './observationScope';
 
-import type { Translator } from '@moonshot-ai/app-core/contracts';
+import type { Translator } from '../../core/contracts';
 
 export interface KimiClientDeps {
   t: Translator;

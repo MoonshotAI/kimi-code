@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, inject } from 'vue';
-import { OpenFileLinkKey, OpenSessionLinkKey } from '@moonshot-ai/app-core/contracts';
-import type { TurnAttachment } from '@moonshot-ai/app-core/client/types';
+import { OpenFileLinkKey, OpenSessionLinkKey } from '../../core/contracts';
+import type { TurnAttachment } from '../../core/client/types';
 import { mentionActionLine, mentionActionPath, mentionActionSuffix, pastedTextLineCount, pastedTextPillLabel, quotePillLabel, splitInlineSegments, splitQuoteBlocks, unescapeLinkDest, type AttachmentAttrs, type ComposerTextBlock, type InlineSegment, type MentionAttrs } from '../model';
 import { COMPOSER_CLIPBOARD_MIME, stashComposerFlavor } from '../features/attachment/clipboard';
 import { composerSelectionRange, copyComposerSlice, renderedComposerSlice } from './selectionClipboard';
@@ -11,7 +11,7 @@ import { attachmentKindIconSvg } from '../features/attachment/pill';
 import { quoteIconSvg } from '../features/quote/pill';
 import { pastedTextIconSvg } from '../features/pasted-text/pill';
 import { iconSvg } from '../shared/icons';
-import type { BrowserReference } from '@moonshot-ai/app-core/browser-reference';
+import type { BrowserReference } from '../../core/browserReference';
 import type { ComposerDocumentSnapshot } from '../model/snapshot';
 import { snapshotRenderBlocks } from './snapshotBlocks';
 import { truncateMentionName } from '../features/mention/pill';

@@ -8,8 +8,8 @@ import {
   toolSummary as toolSummaryBase,
   type ToolArgField,
   type ToolChipInput,
-} from '@moonshot-ai/app-core/lib';
-import type { Translator } from '@moonshot-ai/app-core/contracts';
+} from '../../core/lib';
+import type { Translator } from '../../core/contracts';
 import { iconSvg, type IconName } from '../../ui/icons/icons';
 
 export { normalizeToolName };

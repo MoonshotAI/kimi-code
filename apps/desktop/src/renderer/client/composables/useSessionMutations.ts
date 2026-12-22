@@ -1,4 +1,4 @@
-import type { AppSession } from '@moonshot-ai/app-core/api';
+import type { AppSession } from '../../core/api';
 import { getClientApi } from '../client/api';
 import { consumeDraftPromotionOnSessionChange } from '../client/draftPromotion';
 import { sessionReadScope } from '../client/observationScope';

@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { createApp, defineComponent, h, inject, nextTick, onMounted, reactive, type App } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '../../../src/renderer/i18n';
-import { HistoryStateKey } from '@moonshot-ai/app-core/contracts';
+import { HistoryStateKey } from '../../../src/renderer/core/contracts';
 import { useTranscriptScroll, type TranscriptScroll } from '../../../src/renderer/client/composables';
 import TranscriptList from '../../../src/renderer/features/chat/TranscriptList.vue';
 

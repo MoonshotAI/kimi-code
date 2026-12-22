@@ -8,7 +8,7 @@ import { useDialogFocus } from '../../features';
 import { useConfirmDialog, useWorkspaceViews } from '../../client/composables';
 import LanguageSwitcher from './LanguageSwitcher.vue';
 import { BrowserTabTitleSetting, FontSettingsPage, FontSettingsRow, GlobalAgentsMdSetting, useSettingsSubpage } from '../../features';
-import type { FontTarget } from '@moonshot-ai/app-core/composables';
+import type { FontTarget } from '../../core/composables';
 import ShortcutsPanel from './ShortcutsPanel.vue';
 import type { ShortcutActionId } from '../../../shared/action-ids';
 import { usePlugins } from '../../client/composables';
@@ -22,12 +22,12 @@ import {
   logWarn,
   nativePath,
   workspaceRootKey,
-} from '@moonshot-ai/app-core/lib';
+} from '../../core/lib';
 import { track } from '../../lib/track';
 import DockIconPicker from './DockIconPicker.vue';
 import BrowserSettingsTab from '../browser/BrowserSettingsTab.vue';
-import { copyTextToClipboard, hasDesktopBridge, isLinuxDesktop, isMacosDesktop, isRcLocation, prefersNativeTitleBar, providerDisplayName } from '@moonshot-ai/app-core/lib';
-import { useContextInspector, useSessionMentions, useSidebarTabs } from '@moonshot-ai/app-core/composables';
+import { copyTextToClipboard, hasDesktopBridge, isLinuxDesktop, isMacosDesktop, isRcLocation, prefersNativeTitleBar, providerDisplayName } from '../../core/lib';
+import { useContextInspector, useSessionMentions, useSidebarTabs } from '../../core/composables';
 import { configStore, hostsStore, workspacesStore, modelsStore } from '../../client/stores';
 import { runningSendModeOptions, useActivityRunFolding, useInlineSlashTrigger, usePasteImageAutoMention, useRunningSendMode, useTurnFolding, type RunningSendMode, type SettingsHighlightKey } from '../../client';
 import { useVibrancy } from '../../composables/useVibrancy';

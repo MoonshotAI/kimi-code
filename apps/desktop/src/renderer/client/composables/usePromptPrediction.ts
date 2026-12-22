@@ -5,7 +5,7 @@ import {
   draftStorageKey,
   safeGetJson,
   safeGetString,
-} from '@moonshot-ai/app-core/lib';
+} from '../../core/lib';
 import { liveComposerEditorFor } from '../../editor/runtime';
 import { getClientApi } from '../client/api';
 import { createPromptPrediction } from '../client/promptPrediction';

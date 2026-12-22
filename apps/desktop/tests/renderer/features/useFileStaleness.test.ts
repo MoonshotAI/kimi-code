@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { effectScope, nextTick, ref } from 'vue';
-import type { ChatTurn, ToolCall } from '@moonshot-ai/app-core/client/types';
+import type { ChatTurn, ToolCall } from '../../../src/renderer/core/client/types';
 
 import { useFileStaleness } from '../../../src/renderer/features/composables/useFileStaleness';
 

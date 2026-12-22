@@ -7,7 +7,7 @@ import { truncateMentionName } from '../features/mention/pill';
 import { dismissComposerNodeSelection, updateComposerLink, updateComposerPastedText, watchAttachmentEntries, watchComposerSelections } from '../runtime/editorRegistry';
 import { linkAttrsFromElement } from '../features/link/pill';
 import type { LinkAttrs } from '../features/link/url';
-import { copyTextToClipboard, ensurePointerTracking, isSyntheticPointerMove, lastPointerPosition } from '@moonshot-ai/app-core/lib';
+import { copyTextToClipboard, ensurePointerTracking, isSyntheticPointerMove, lastPointerPosition } from '../../core/lib';
 import { getAttachmentTooltipResolver, type AttachmentTooltipInfo } from '../features/attachment/tooltipResolver';
 import {
   consumeSelectedMediaEscape,

@@ -4,7 +4,7 @@ import { useIsMobile } from '../../../client/composables';
 import { computed, inject, onBeforeUnmount, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon, IconButton, Tooltip } from '../../../ui';
-import type { ToolCall } from '@moonshot-ai/app-core/client/types';
+import type { ToolCall } from '../../../core/client/types';
 import { ResolveDetachableTaskKey } from '../../../client/contracts';
 import { argFallbackText, parseArgRecord, str } from './toolArgs';
 import { createCodeScrollbars } from '../../../markdown/lib/codeScrollbars';

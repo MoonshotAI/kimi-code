@@ -6,7 +6,7 @@ import {
   saveDefaultOpenInTarget,
   useDefaultOpenInTarget,
 } from '../../../src/renderer/features/lib/openInTarget';
-import { STORAGE_KEYS } from '@moonshot-ai/app-core/lib';
+import { STORAGE_KEYS } from '../../../src/renderer/core/lib';
 
 const globalRef = globalThis as { localStorage?: unknown };
 const originalLocalStorage = globalRef.localStorage;

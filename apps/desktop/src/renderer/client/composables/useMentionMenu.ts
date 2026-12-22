@@ -1,7 +1,7 @@
 import { computed, getCurrentScope, nextTick, onScopeDispose, ref, watch, type Ref } from 'vue';
-import type { FileItem } from '@moonshot-ai/app-core/client';
-import type { AppSkill } from '@moonshot-ai/app-core/api';
-import { skillDirectoryName, skillIdentity, skillSourceKind, type SkillSourceKind } from '@moonshot-ai/app-core/lib';
+import type { FileItem } from '../../core/client';
+import type { AppSkill } from '../../core/api';
+import { skillDirectoryName, skillIdentity, skillSourceKind, type SkillSourceKind } from '../../core/lib';
 import type { AttachmentEntry } from '../../editor/features/attachment';
 import type { TextFieldLike } from '../../editor/runtime';
 import type { SessionMentionCandidate } from '../lib/sessionReferences';

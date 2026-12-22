@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPinia } from 'pinia';
-import { STORAGE_KEYS } from '@moonshot-ai/app-core/lib';
+import { STORAGE_KEYS } from '../../../src/renderer/core/lib';
 import { modeStore, setModeHooks, useModeStore } from '../../../src/renderer/client/stores/mode';
 import { sessionsStore } from '../../../src/renderer/client/stores/sessions';
 

@@ -3,7 +3,7 @@ import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { EmptyState, ScrollArea } from '../../ui';
 import { Markdown } from '../../markdown';
-import type { FilePreviewRequest } from '@moonshot-ai/app-core/client/types';
+import type { FilePreviewRequest } from '../../core/client/types';
 import { createCwdAssumedResolver } from './turnFilePathIndex';
 
 const LEGACY_SUMMARY_PREFIX =

@@ -4,7 +4,7 @@ import { getCurrentScope, onScopeDispose, ref } from 'vue';
 import { track } from '../contracts';
 import type { OAuthAutoOpenDriver } from '../lib/oauthAutoOpen';
 import type { OAuthAuthWakeDriver } from '../lib/oauthAuthWake';
-import type { OAuthRegion } from '@moonshot-ai/app-core/api';
+import type { OAuthRegion } from '../../core/api';
 
 export type { OAuthRegion };
 

@@ -3,7 +3,7 @@ import { createApp, h, nextTick, type App } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '../../../src/renderer/i18n';
 import { IconResolverKey } from '../../../src/renderer/ui';
-import type { AppHost, AppHostDefinition, AppHostTestResult, AppSshConfigHosts } from '@moonshot-ai/app-core/api';
+import type { AppHost, AppHostDefinition, AppHostTestResult, AppSshConfigHosts } from '../../../src/renderer/core/api';
 import { useConfirmDialog } from '../../../src/renderer/client/composables';
 import { hostsStore, type HostAccount } from '../../../src/renderer/client/stores';
 import HostsPanel from '../../../src/renderer/features/settings/HostsPanel.vue';

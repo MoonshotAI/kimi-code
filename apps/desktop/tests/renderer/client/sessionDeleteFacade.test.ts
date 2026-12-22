@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AppSession, AppSessionWorktree } from '@moonshot-ai/app-core/api';
+import type { AppSession, AppSessionWorktree } from '../../../src/renderer/core/api';
 import type { ToastOptions } from '../../../src/renderer/ui';
 import { initClientApi, resetClientApi } from '../../../src/renderer/client/client/api';
 import { createFakeKimiWebApi } from '../../../src/renderer/client/testing/fakeKimiWebApi';

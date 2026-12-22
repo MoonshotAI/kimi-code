@@ -6,8 +6,8 @@ import {
   normalizeAttachmentPath,
 } from '../../editor/features/attachment';
 import type { AttachmentEntry } from '../../editor/features/attachment';
-import type { TurnAttachment } from '@moonshot-ai/app-core/client';
-import { isModelSupportedImageMime } from '@moonshot-ai/app-core/lib';
+import type { TurnAttachment } from '../../core/client';
+import { isModelSupportedImageMime } from '../../core/lib';
 import type { PromptAttachment } from '../client/types';
 
 export interface FileAttachmentPlan {

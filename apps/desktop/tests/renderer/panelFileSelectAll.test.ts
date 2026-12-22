@@ -2,12 +2,12 @@
 import { computed, createApp, h, nextTick, ref, type App, type ComponentPublicInstance } from 'vue';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '../../src/renderer/i18n';
-import { useSidebarTabs } from '@moonshot-ai/app-core/composables';
+import { useSidebarTabs } from '../../src/renderer/core/composables';
 import { ModelDisplayKey, noopProductTracker, setProductTracker, SubagentEffortKey } from '../../src/renderer/client/contracts';
 import { panelApiKey } from '../../src/renderer/client/panel';
 import { AgentPanel, DiffView, FilePreview } from '../../src/renderer/features';
-import { saveDiffViewMode } from '@moonshot-ai/app-core/lib';
-import type { FileData } from '@moonshot-ai/app-core/client/types';
+import { saveDiffViewMode } from '../../src/renderer/core/lib';
+import type { FileData } from '../../src/renderer/core/client/types';
 import ConversationPane from '../../src/renderer/components/chat/ConversationPane.vue';
 import appSource from '../../src/renderer/App.vue?raw';
 import filePreviewSource from '../../src/renderer/features/FilePreview.vue?raw';

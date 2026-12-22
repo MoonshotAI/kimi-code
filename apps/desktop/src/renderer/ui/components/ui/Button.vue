@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { formatShortcutKeys } from '@moonshot-ai/app-core/lib';
+import { formatShortcutKeys } from '../../../core/lib';
 import Icon from './Icon.vue';
 import Spinner from './Spinner.vue';
 

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import type { AppMessage } from '@moonshot-ai/app-core/api';
-import type { ConversationTurn } from '@moonshot-ai/app-core/conversation';
+import type { AppMessage } from '../../../src/renderer/core/api';
+import type { ConversationTurn } from '../../../src/renderer/core/conversation';
 import { initClientApi, resetClientApi } from '../../../src/renderer/client/client/api';
 import { setConversationHooks, useConversations } from '../../../src/renderer/client/composables/useConversations';
 import { useMainTranscript } from '../../../src/renderer/client/composables/useMainTranscript';

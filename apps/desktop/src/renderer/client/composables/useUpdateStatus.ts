@@ -1,7 +1,7 @@
 
 import { computed, ref, type Ref } from 'vue';
 
-import { safeGetString, safeRemove, safeSetString, STORAGE_KEYS } from '@moonshot-ai/app-core/lib';
+import { safeGetString, safeRemove, safeSetString, STORAGE_KEYS } from '../../core/lib';
 import { track } from '../contracts';
 
 export type UpdateState = 'idle' | 'available' | 'downloading' | 'downloaded' | 'error';

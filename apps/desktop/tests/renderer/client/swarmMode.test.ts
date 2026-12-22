@@ -3,7 +3,7 @@ import {
   ackSwarmPending,
   foldDaemonSwarmMode,
   markSwarmPending,
-} from '@moonshot-ai/app-core/lib';
+} from '../../../src/renderer/core/lib';
 
 describe('swarmMode pending marks', () => {
   function state() {

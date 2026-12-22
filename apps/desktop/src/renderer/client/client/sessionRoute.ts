@@ -8,7 +8,7 @@ import {
   withRcQuery,
   type SessionUrlMode,
   type StandaloneMainView,
-} from '@moonshot-ai/app-core/lib';
+} from '../../core/lib';
 import { v4 as randomUUID } from 'uuid';
 import { createRouter, createWebHistory, parseQuery, type RouteLocationNormalized, type Router } from 'vue-router';
 import { useWorkspaceViews } from '../composables/useWorkspaceViews';

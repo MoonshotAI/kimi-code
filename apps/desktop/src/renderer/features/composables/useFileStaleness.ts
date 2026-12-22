@@ -1,6 +1,6 @@
 
 import { computed, reactive, ref, watch, type Ref } from 'vue';
-import type { ChatTurn } from '@moonshot-ai/app-core/client/types';
+import type { ChatTurn } from '../../core/client/types';
 import { completedEditToolIds, editedFileMarkers, isStaleSince, runningEditToolIds } from '../lib/fileStaleness';
 import { normalizePathKey } from '../chatTurnRendering';
 

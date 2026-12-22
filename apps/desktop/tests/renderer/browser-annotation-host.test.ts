@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ref } from 'vue';
 import type { ComposerEditorApi } from '../../src/renderer/editor/runtime';
 import type { BrowserReferenceComposerTarget } from '../../src/renderer/features';
-import type { BrowserCapture } from '@moonshot-ai/app-core/browser-reference';
+import type { BrowserCapture } from '../../src/renderer/core/browserReference';
 import { createKimiI18n } from '../../src/renderer/i18n';
 
 const dialogs = vi.hoisted(() => ({
@@ -12,8 +12,8 @@ const dialogs = vi.hoisted(() => ({
 }));
 
 const hostPlatform = vi.hoisted(() => ({ macos: false }));
-vi.mock('@moonshot-ai/app-core/lib', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@moonshot-ai/app-core/lib')>()),
+vi.mock('../../src/renderer/core/lib', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/renderer/core/lib')>()),
   get isMacosDesktop() { return hostPlatform.macos; },
 }));
 vi.mock('../../src/renderer/ui', () => ({ registerExternalMenuSurface: () => dialogs.release }));

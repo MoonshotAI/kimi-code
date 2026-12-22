@@ -6,7 +6,7 @@ import {
   type KimiEventHandlers,
   type KimiEventMeta,
   type toAppEvent,
-} from '@moonshot-ai/app-core/api';
+} from '../../core/api';
 import { t } from '../client/deps';
 import { notifySessionDestroyed, notifyWorkspaceDestroyed } from '../client/sessionLifecycle';
 import { notifyPluginsShelfEvent, track } from '../contracts';

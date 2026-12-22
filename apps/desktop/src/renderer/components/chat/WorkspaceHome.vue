@@ -5,7 +5,7 @@ import { Badge, Icon } from '../../ui';
 import { WorkspaceIcon } from '../../features/support';
 import { OpenInMenu } from '../../features';
 import { hostsStore } from '../../client/stores';
-import { nativePath } from '@moonshot-ai/app-core/lib';
+import { nativePath } from '../../core/lib';
 import { useNativeTerminal } from '../../composables/useNativeTerminal';
 
 const props = defineProps<{

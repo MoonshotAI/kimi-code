@@ -2,8 +2,8 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { ConversationStatus, PermissionMode, PinnedEntry, Session, WorkspaceGroup } from '../../types';
-import type { FsBrowseResult } from '@moonshot-ai/app-core/api';
-import { copyTextToClipboard, type MainView } from '@moonshot-ai/app-core/lib';
+import type { FsBrowseResult } from '../../core/api';
+import { copyTextToClipboard, type MainView } from '../../core/lib';
 import { toast } from '../../client/client';
 import { useIsWideMobile } from '../../client/composables';
 import { AddWorkspaceDialog, BottomSheet } from '../../features';

@@ -4,7 +4,7 @@ import type { Node as PMNode } from 'prosemirror-model';
 import { composerSchema, attachmentNode, browserReferenceNode, mentionNode, quoteNode } from '../../../../src/renderer/editor/model/schema';
 import { composerSnapshotDocument, createComposerSnapshot, mergeComposerSnapshots, parseComposerSnapshot, withoutComposerSnapshotAttachments } from '../../../../src/renderer/editor/model/snapshot';
 import { docToText } from '../../../../src/renderer/editor/model/documentCodec';
-import type { BrowserCapture } from '@moonshot-ai/app-core/browser-reference';
+import type { BrowserCapture } from '../../../../src/renderer/core/browserReference';
 import { composerPlugins } from '../../../../src/renderer/editor/runtime/plugins';
 import { attachmentInventory } from '../../../../src/renderer/editor/features/attachment/inventory';
 import type { AttachmentEntry } from '../../../../src/renderer/editor/features/attachment/entry';

@@ -1,4 +1,4 @@
-import type { ToolCall } from '@moonshot-ai/app-core/client/types';
+import type { ToolCall } from '../../../core/client/types';
 import type { ActivityItem } from '../../chatTurnRendering';
 import { browserPageKey } from './browserPages';
 import { browserToolData, isBrowserTool, type BrowserToolContext } from './browserToolPresentation';

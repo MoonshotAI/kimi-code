@@ -1,4 +1,4 @@
-import { nativePath } from '@moonshot-ai/app-core/lib';
+import { nativePath } from '../../core/lib';
 
 function isAbsoluteFsPath(path: string): boolean {
   return path.startsWith('/') || /^[a-zA-Z]:[\\/]/.test(path) || path.startsWith('\\\\');

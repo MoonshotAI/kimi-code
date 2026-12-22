@@ -19,7 +19,7 @@ import {
   type PluginRowAction,
   type PluginViewModel,
 } from '../../../client/composables';
-import { openUpgrade } from '@moonshot-ai/app-core/lib';
+import { openUpgrade } from '../../../core/lib';
 import { useAnchoredMenu } from '../../composables/useAnchoredMenu';
 import ConfirmDialog from '../../dialogs/ConfirmDialog.vue';
 import PluginIcon from './PluginIcon.vue';

@@ -1,5 +1,5 @@
 import { useI18n } from 'vue-i18n';
-import type { AppHostConnectFailure } from '@moonshot-ai/app-core/api';
+import type { AppHostConnectFailure } from '../../core/api';
 import { useConfirmDialog } from '../../client/composables';
 
 export function useHostFailureText(): {

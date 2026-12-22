@@ -3,8 +3,8 @@ import type {
   AppWorktreeSetup,
   AppWorktreeSetupStep,
   AppWorktreeSetupStepKind,
-} from '@moonshot-ai/app-core/api';
-import { sessionWorktreeCard, type SessionWorktreeCard } from '@moonshot-ai/app-core/lib';
+} from '../../core/api';
+import { sessionWorktreeCard, type SessionWorktreeCard } from '../../core/lib';
 
 export type CreateTranslate = (key: string, named?: Record<string, unknown>, plural?: number) => string;
 

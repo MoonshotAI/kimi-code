@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import type { AppSession } from '@moonshot-ai/app-core/api';
+import type { AppSession } from '../../../src/renderer/core/api';
 import { initClientApi, resetClientApi } from '../../../src/renderer/client/client/api';
 import { useSessionWorkReconcile } from '../../../src/renderer/client/composables/useSessionWorkReconcile';
 import { connectionStore } from '../../../src/renderer/client/stores/connection';

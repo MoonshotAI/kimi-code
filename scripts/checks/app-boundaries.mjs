@@ -11,7 +11,7 @@ const ROOT = resolve(import.meta.dirname, '../..');
 const CHECK_FILE = 'scripts/checks/app-boundaries.mjs';
 const BASELINE_FILE = 'scripts/checks/baselines/app-boundaries.json';
 const LAYER_DIRS = {
-  'app-core': 'apps/desktop/packages/app-core/src/',
+  'app-core': 'apps/desktop/src/renderer/core/',
   'app-client': 'apps/desktop/src/renderer/client/',
   'app-components': 'apps/desktop/src/renderer/features/',
   'app-composer': 'apps/desktop/src/renderer/editor/',
@@ -226,7 +226,7 @@ export function countBoundaries({ files, readText, resolveTarget }) {
       const target = resolveTarget(specifier, file);
       if (target === undefined) continue;
       const { targetFile, targetPkg } = target;
-      if (fromPkg === 'app-ui' && targetPkg === 'app-core' && specifier.startsWith('@moonshot-ai/app-core/api')) {
+      if (fromPkg === 'app-ui' && targetPkg === 'app-core' && targetFile?.startsWith(`${LAYER_DIRS['app-core']}api/`)) {
         add('upward-package-import', file);
       }
       if (targetPkg !== undefined && targetPkg !== fromPkg && UPWARD_FORBIDDEN[fromPkg]?.test(targetPkg)) {

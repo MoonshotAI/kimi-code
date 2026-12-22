@@ -1,6 +1,6 @@
 import { createComposerSnapshot, mergeComposerSnapshots, parseBrowserReferenceLinks, parseComposerSnapshot, serializeBrowserReference, textToDoc, type ComposerDocumentSnapshot } from '../../editor/model';
 import type { PromptEnvelope } from '../client/types';
-import type { TurnAttachment } from '@moonshot-ai/app-core/client';
+import type { TurnAttachment } from '../../core/client';
 
 export function composerSnapshotFromMetadata(metadata: unknown): ComposerDocumentSnapshot | null {
   if (!Array.isArray(metadata)) return null;

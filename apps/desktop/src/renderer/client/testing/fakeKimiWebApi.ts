@@ -1,4 +1,4 @@
-import type { HostRoutingControls, KimiEventConnection, KimiWebApi } from '@moonshot-ai/app-core/api';
+import type { HostRoutingControls, KimiEventConnection, KimiWebApi } from '../../core/api';
 
 const FAKE_HOME = '/home/user';
 

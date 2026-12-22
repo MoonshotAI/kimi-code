@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { FONT_FOLLOWS, useFontPrefs, type FontTarget } from '@moonshot-ai/app-core/composables';
+import { FONT_FOLLOWS, useFontPrefs, type FontTarget } from '../../core/composables';
 import { Icon } from '../../ui';
 import { FONT_HINT_KEYS, FONT_TITLE_KEYS, useFontFamilyLabel } from './fontSettingsLabels';
 

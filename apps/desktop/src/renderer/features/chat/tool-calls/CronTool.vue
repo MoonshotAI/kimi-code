@@ -3,7 +3,7 @@ import { useHistoryState } from '../historyState';
 import { computed, inject, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon } from '../../../ui';
-import type { ToolCall } from '@moonshot-ai/app-core/client/types';
+import type { ToolCall } from '../../../core/client/types';
 import {
   formatZonedDateTime,
   humanizeCronSchedule,
@@ -12,7 +12,7 @@ import {
   parseCronDeleteResult,
   parseCronListResult,
   type CronJobFields,
-} from '@moonshot-ai/app-core/lib';
+} from '../../../core/lib';
 import { toolIconName, toolLabel, toolSummary } from '../../lib/toolMeta';
 import { parseArgRecord, str } from './toolArgs';
 import ToolDisclosure from './ToolDisclosure.vue';

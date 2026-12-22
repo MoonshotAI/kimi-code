@@ -1,8 +1,8 @@
 import { getClientApi, getDeviceApi } from '../client/api';
 import { computed, ref, shallowReactive } from 'vue';
 import { defineStore } from 'pinia';
-import type { AppHost, AppHostDefinition, AppHostTestResult, AppProviderCopyResult, AppSshConfigHosts, KimiWebApi, OAuthLoginStartResult, OAuthRegion } from '@moonshot-ai/app-core/api';
-import { hostDisplayName, hostDisplayState, isHostBlocked, logWarn, type HostDisplayState } from '@moonshot-ai/app-core/lib';
+import type { AppHost, AppHostDefinition, AppHostTestResult, AppProviderCopyResult, AppSshConfigHosts, KimiWebApi, OAuthLoginStartResult, OAuthRegion } from '../../core/api';
+import { hostDisplayName, hostDisplayState, isHostBlocked, logWarn, type HostDisplayState } from '../../core/lib';
 import { modelsStore } from './models';
 import { clientPinia } from './pinia';
 

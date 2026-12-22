@@ -3,8 +3,8 @@ import {
   isSessionOccupiedError,
   isSessionStaleError,
   sessionOccupiedHolderClient,
-} from '@moonshot-ai/app-core/api';
-import { isDesktop } from '@moonshot-ai/app-core/lib';
+} from '../../core/api';
+import { isDesktop } from '../../core/lib';
 import { track } from '../contracts';
 import { useConfirmDialog } from '../composables/useConfirmDialog';
 import { sessionOccupiedMessage } from '../lib/sessionConflictErrors';

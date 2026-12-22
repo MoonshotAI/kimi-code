@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n';
 import { Icon, Tooltip } from '../../ui';
-import type { Session } from '@moonshot-ai/app-core/client/types';
+import type { Session } from '../../core/client/types';
 import { useKimiWebClient } from '../../client/client';
 import { useWorkspaceViews } from '../../client/composables';
 

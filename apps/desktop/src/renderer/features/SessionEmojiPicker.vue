@@ -12,7 +12,7 @@ import {
   searchEmojis,
   UI_PREFERENCE_KEYS,
   type EmojiGroup,
-} from '@moonshot-ai/app-core/lib';
+} from '../core/lib';
 
 const { t } = useI18n();
 

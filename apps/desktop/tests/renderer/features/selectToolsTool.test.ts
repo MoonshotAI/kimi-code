@@ -3,8 +3,8 @@ import { createApp, h, nextTick, reactive, type App } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '../../../src/renderer/i18n';
 import { IconResolverKey } from '../../../src/renderer/ui';
-import { HistoryStateKey } from '@moonshot-ai/app-core/contracts';
-import type { ToolCall } from '@moonshot-ai/app-core/client/types';
+import { HistoryStateKey } from '../../../src/renderer/core/contracts';
+import type { ToolCall } from '../../../src/renderer/core/client/types';
 import SelectToolsTool from '../../../src/renderer/features/chat/tool-calls/SelectToolsTool.vue';
 import { parseSelectToolsNames, parseSelectToolsResult } from '../../../src/renderer/features/chat/tool-calls/selectToolsTool';
 

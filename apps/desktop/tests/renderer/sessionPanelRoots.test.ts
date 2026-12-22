@@ -2,9 +2,9 @@
 import { computed, createApp, h, nextTick, ref, type App } from 'vue';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '../../src/renderer/i18n';
-import { useSidebarTabs } from '@moonshot-ai/app-core/composables';
-import type { AppSession, AppWorkspace } from '@moonshot-ai/app-core/api';
-import type { ConversationStatus } from '@moonshot-ai/app-core/client/types';
+import { useSidebarTabs } from '../../src/renderer/core/composables';
+import type { AppSession, AppWorkspace } from '../../src/renderer/core/api';
+import type { ConversationStatus } from '../../src/renderer/core/client/types';
 import type { PanelTab } from '../../src/renderer/client/composables';
 import { panelApiKey } from '../../src/renderer/client/panel';
 import { ModelDisplayKey, noopProductTracker, setProductTracker, SubagentEffortKey } from '../../src/renderer/client/contracts';

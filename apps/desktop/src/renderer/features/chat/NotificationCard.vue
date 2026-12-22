@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n';
 import { Icon } from '../../ui';
-import type { TaskNotification } from '@moonshot-ai/app-core/client/types';
+import type { TaskNotification } from '../../core/client/types';
 import {
   cleanNotificationRest,
   compactNotificationOutputPath,
@@ -12,7 +12,7 @@ import {
   splitNotificationWallTime,
   stockNotificationDisplay,
   type NotificationVariant,
-} from '@moonshot-ai/app-core/client';
+} from '../../core/client';
 import MessageTime from './MessageTime.vue';
 import QuestionNotificationCard from './QuestionNotificationCard.vue';
 import ToolDisclosure from './tool-calls/ToolDisclosure.vue';

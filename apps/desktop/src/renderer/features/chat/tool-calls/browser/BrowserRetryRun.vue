@@ -2,8 +2,8 @@
 import { computed, inject } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon } from '../../../../ui';
-import { HistoryStateKey } from '@moonshot-ai/app-core/contracts';
-import type { OpenMediaRequest } from '@moonshot-ai/app-core/client/types';
+import { HistoryStateKey } from '../../../../core/contracts';
+import type { OpenMediaRequest } from '../../../../core/client/types';
 import type { ActivityItem } from '../../../chatTurnRendering';
 import { useHistoryState } from '../../historyState';
 import HistoryRow from '../../HistoryRow.vue';

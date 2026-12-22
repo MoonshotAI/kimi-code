@@ -2,13 +2,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, nextTick, type App } from 'vue';
 
-import type { ListImportableSessionsOptions } from '@moonshot-ai/app-core/api';
+import type { ListImportableSessionsOptions } from '../../../src/renderer/core/api';
 import {
   loadCliSessionImportNoticeDismissed,
   saveCliSessionImportNoticeDismissed,
   UI_PREFERENCE_KEYS,
   uiPreferences,
-} from '@moonshot-ai/app-core/lib';
+} from '../../../src/renderer/core/lib';
 import { createKimiI18n } from '../../../src/renderer/i18n';
 import { deferred } from '@moonshot-ai/testkit/fixtures';
 

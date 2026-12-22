@@ -1,8 +1,8 @@
 import { computed } from 'vue';
-import type { AppTask } from '@moonshot-ai/app-core/api';
-import { buildSwarmGroups, sessionTasksToAppTasks, swarmMembersByToolCall, type SwarmGroup, type SwarmMember } from '@moonshot-ai/app-core/client';
-import type { TaskItem, TaskState } from '@moonshot-ai/app-core/client/types';
-import { formatDuration as formatTaskDuration } from '@moonshot-ai/app-core/lib';
+import type { AppTask } from '../../core/api';
+import { buildSwarmGroups, sessionTasksToAppTasks, swarmMembersByToolCall, type SwarmGroup, type SwarmMember } from '../../core/client';
+import type { TaskItem, TaskState } from '../../core/client/types';
+import { formatDuration as formatTaskDuration } from '../../core/lib';
 import { t, clientLocale } from '../client/deps';
 import { useTaskClock } from '../client/useTaskClock';
 import { sessionRuntimeStore } from '../stores/sessionRuntime';

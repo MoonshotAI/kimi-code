@@ -10,7 +10,7 @@ beforeEach(() => {
   });
 });
 
-import type { AppApprovalRequest, AppQuestionRequest } from '@moonshot-ai/app-core/api';
+import type { AppApprovalRequest, AppQuestionRequest } from '../../../src/renderer/core/api';
 import { approvalsStore } from '../../../src/renderer/client/stores/approvals';
 import { sessionViewsStore } from '../../../src/renderer/client/stores/sessionViews';
 import { useSessionViews } from '../../../src/renderer/client/composables/useSessionViews';

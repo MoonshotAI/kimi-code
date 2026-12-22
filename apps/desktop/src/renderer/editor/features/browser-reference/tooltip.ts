@@ -1,4 +1,4 @@
-import type { BrowserCapture, BrowserReference } from '@moonshot-ai/app-core/browser-reference';
+import type { BrowserCapture, BrowserReference } from '../../../core/browserReference';
 import { parseAttachmentThumbnailUrl } from '../attachment/entry';
 import { browserCaptureTime } from './time';
 

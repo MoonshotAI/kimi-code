@@ -1,6 +1,6 @@
 import { shallowRef } from 'vue';
-import { getLocalFontFace } from '@moonshot-ai/app-core/composables';
-import { readFontMetadata, type FontMetadata } from '@moonshot-ai/app-core/lib';
+import { getLocalFontFace } from '../../core/composables';
+import { readFontMetadata, type FontMetadata } from '../../core/lib';
 
 export interface FontMetadataEntry {
   status: 'loading' | 'ready' | 'unavailable';

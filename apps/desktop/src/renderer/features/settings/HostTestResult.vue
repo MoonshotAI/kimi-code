@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import type { AppHostConnectFailure } from '@moonshot-ai/app-core/api';
-import { copyTextToClipboard } from '@moonshot-ai/app-core/lib';
+import type { AppHostConnectFailure } from '../../core/api';
+import { copyTextToClipboard } from '../../core/lib';
 import { Icon, Spinner, Tooltip } from '../../ui';
 
 const UPDATE_COMMAND = 'kimi upgrade';

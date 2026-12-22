@@ -3,7 +3,7 @@ import { createApp, h, nextTick, ref, type App } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '../../src/renderer/i18n';
 import { IconResolverKey } from '../../src/renderer/ui';
-import type { UIQuestion } from '@moonshot-ai/app-core/client/types';
+import type { UIQuestion } from '../../src/renderer/core/client/types';
 
 vi.mock('../../src/renderer/client/client', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../src/renderer/client/client')>();
@@ -30,8 +30,8 @@ vi.mock('../../src/renderer/client/composables', async (importOriginal) => {
   };
 });
 
-vi.mock('@moonshot-ai/app-core/composables', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@moonshot-ai/app-core/composables')>();
+vi.mock('../../src/renderer/core/composables', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/renderer/core/composables')>();
   return { ...actual, useAppearance: () => ({ fontScale: ref('medium') }) };
 });
 

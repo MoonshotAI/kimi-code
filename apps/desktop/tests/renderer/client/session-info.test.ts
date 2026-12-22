@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { AppSession, AppWorkspace, GitStatusEntry, GitStatusBatchResult, PullRequestBatchResult } from '@moonshot-ai/app-core/api';
-import type { WorkspaceFolder } from '@moonshot-ai/app-core/client';
+import type { AppSession, AppWorkspace, GitStatusEntry, GitStatusBatchResult, PullRequestBatchResult } from '../../../src/renderer/core/api';
+import type { WorkspaceFolder } from '../../../src/renderer/core/client';
 import { initClientApi, resetClientApi } from '../../../src/renderer/client/client/api';
 import { createFakeKimiWebApi } from '../../../src/renderer/client/testing/fakeKimiWebApi';
 import { resetKimiClientDeps, setKimiClientDeps } from '../../../src/renderer/client/client/deps';

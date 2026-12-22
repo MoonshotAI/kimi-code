@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { AppWorkspace, WorktreeLookup } from '@moonshot-ai/app-core/api';
+import type { AppWorkspace, WorktreeLookup } from '../../../src/renderer/core/api';
 import { createKimiI18n } from '../../../src/renderer/i18n';
 import type { ToastOptions } from '../../../src/renderer/ui';
 import { initClientApi, resetClientApi } from '../../../src/renderer/client/client/api';

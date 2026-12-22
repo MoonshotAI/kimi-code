@@ -1,6 +1,6 @@
 
 import { ref } from 'vue';
-import { safeGetString, safeSetString } from '@moonshot-ai/app-core/lib';
+import { safeGetString, safeSetString } from '../../core/lib';
 
 const KEY_PASTE_IMAGE_AUTO_MENTION = 'kimi-web.paste-image-auto-mention';
 

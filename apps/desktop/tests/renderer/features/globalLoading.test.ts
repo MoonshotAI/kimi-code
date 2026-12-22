@@ -2,7 +2,7 @@
 import { createApp, h, nextTick, reactive, type App } from 'vue';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createKimiI18n } from '../../../src/renderer/i18n';
-import type { BootStage, ConnectIssue } from '@moonshot-ai/app-core/lib';
+import type { BootStage, ConnectIssue } from '../../../src/renderer/core/lib';
 
 import GlobalLoading from '../../../src/renderer/features/GlobalLoading.vue';
 

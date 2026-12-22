@@ -1,5 +1,5 @@
 import { computed, nextTick, type ComponentPublicInstance, type Ref } from 'vue';
-import { isEditableTarget, scrollKeyDirection } from '@moonshot-ai/app-core/lib';
+import { isEditableTarget, scrollKeyDirection } from '../core/lib';
 import { TRANSCRIPT_DOCK_FADE_PX, useTranscriptScroll } from '../client/composables';
 import type { ChatTurn } from '../types';
 

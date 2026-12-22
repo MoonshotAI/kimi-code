@@ -1,5 +1,5 @@
 import { Slice, type Node as PMNode } from 'prosemirror-model';
-import type { TurnAttachment } from '@moonshot-ai/app-core/client/types';
+import type { TurnAttachment } from '../../core/client/types';
 import { attachmentNode, browserReferenceNode, composerSchema, linkNode, mentionNode, pastedTextNode, quoteNode } from '../model/schema';
 import { linkAttrsFromElement } from '../features/link/pill';
 import { composerSnapshotDocument, type ComposerDocumentSnapshot } from '../model/snapshot';

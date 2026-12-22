@@ -1,4 +1,4 @@
-import { isDaemonApiError, REQUEST_BODY_TOO_LARGE_CODE } from '@moonshot-ai/app-core/api';
+import { isDaemonApiError, REQUEST_BODY_TOO_LARGE_CODE } from '../../core/api';
 import { AUTH_MODEL_NOT_RESOLVED_CODE, type ChatGateVerdict } from '../lib/chatGate';
 import { t } from './deps';
 import { notifySessionOccupied, notifySessionStale } from './sessionOccupancy';

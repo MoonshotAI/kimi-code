@@ -1,4 +1,4 @@
-import type { ToolCall, ToolMedia } from '@moonshot-ai/app-core/client/types';
+import type { ToolCall, ToolMedia } from '../../../core/client/types';
 import { BROWSER_RECEIPT_ID, browserToolData, type BrowserToolContext } from './browserToolPresentation';
 
 export type BrowserValue =

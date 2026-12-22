@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '../../src/renderer/i18n';
 import { IconResolverKey } from '../../src/renderer/ui';
 import type { ConversationStatus, PinnedEntry, Session, WorkspaceGroup } from '../../src/renderer/types';
-import type { MainView, RcDevice } from '@moonshot-ai/app-core/lib';
+import type { MainView, RcDevice } from '../../src/renderer/core/lib';
 import { parseMobileLocation } from '../../src/renderer/components/mobile/mobileRoute';
 
 vi.mock('../../src/renderer/features', () => ({

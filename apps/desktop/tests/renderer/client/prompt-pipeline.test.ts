@@ -1,8 +1,8 @@
 import { computed, ref } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { DaemonApiError, SESSION_OCCUPIED_CODE, type AppQueuedInput, type AppSession, type PromptSubmission } from '@moonshot-ai/app-core/api';
-import type { ActivityState } from '@moonshot-ai/app-core/client/types';
+import { DaemonApiError, SESSION_OCCUPIED_CODE, type AppQueuedInput, type AppSession, type PromptSubmission } from '../../../src/renderer/core/api';
+import type { ActivityState } from '../../../src/renderer/core/client/types';
 import { initClientApi, resetClientApi } from '../../../src/renderer/client/client/api';
 import { resetKimiClientDeps, setKimiClientDeps } from '../../../src/renderer/client/client/deps';
 import { sideChatDrafts } from '../../../src/renderer/client/client/sideChatDrafts';

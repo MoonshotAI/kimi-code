@@ -1,8 +1,8 @@
 import { computed, effectScope, nextTick, ref, type EffectScope } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { DaemonApiError, type AppConfig, type AppModel, type AppProvider, type AppSession } from '@moonshot-ai/app-core/api';
-import type { ActivityState } from '@moonshot-ai/app-core/client/types';
+import { DaemonApiError, type AppConfig, type AppModel, type AppProvider, type AppSession } from '../../../src/renderer/core/api';
+import type { ActivityState } from '../../../src/renderer/core/client/types';
 import { initClientApi, resetClientApi } from '../../../src/renderer/client/client/api';
 import { resetKimiClientDeps, setKimiClientDeps } from '../../../src/renderer/client/client/deps';
 import { useModelProviderState, type UseModelProviderStateDeps } from '../../../src/renderer/client/client/useModelProviderState';
@@ -18,8 +18,8 @@ import { appSession } from '../../../src/renderer/client/testing/worktreeFixture
 
 const logs = vi.hoisted(() => ({ error: vi.fn(), warn: vi.fn() }));
 
-vi.mock('@moonshot-ai/app-core/lib', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@moonshot-ai/app-core/lib')>();
+vi.mock('../../../src/renderer/core/lib', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../src/renderer/core/lib')>();
   return { ...actual, logError: logs.error, logWarn: logs.warn };
 });
 

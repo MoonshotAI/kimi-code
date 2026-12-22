@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, inject, onBeforeUnmount, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import type { FsEntry } from '@moonshot-ai/app-core/api';
-import { copyTextToClipboard, fileTypeIcon, isWindowsPath } from '@moonshot-ai/app-core/lib';
+import type { FsEntry } from '../core/api';
+import { copyTextToClipboard, fileTypeIcon, isWindowsPath } from '../core/lib';
 import { RevealInFolderKey, InsertPathMentionKey } from '../client/contracts';
 import { useWorkspaceViews } from '../client/composables';
 import { useWarningsStore } from '../client/stores';

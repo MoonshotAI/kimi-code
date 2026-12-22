@@ -2,8 +2,8 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import type { KimiEventConnection } from '@moonshot-ai/app-core/api';
-import { STORAGE_KEYS } from '@moonshot-ai/app-core/lib';
+import type { KimiEventConnection } from '../../../src/renderer/core/api';
+import { STORAGE_KEYS } from '../../../src/renderer/core/lib';
 import { usePageEvents } from '../../../src/renderer/client/composables/usePageEvents';
 import { setEventConn } from '../../../src/renderer/client/stores/connection';
 import { sessionViewsStore } from '../../../src/renderer/client/stores/sessionViews';

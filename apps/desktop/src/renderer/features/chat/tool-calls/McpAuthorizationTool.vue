@@ -2,8 +2,8 @@
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Button, Card, Link } from '../../../ui';
-import { copyTextToClipboard } from '@moonshot-ai/app-core/lib';
-import type { ToolCall } from '@moonshot-ai/app-core/client/types';
+import { copyTextToClipboard } from '../../../core/lib';
+import type { ToolCall } from '../../../core/client/types';
 import { chatMcpOpenBlocked, hasChatMcpDesktopOpener, openChatMcpAuthorization } from '../../../client/composables';
 import OutputPanel from './OutputPanel.vue';
 

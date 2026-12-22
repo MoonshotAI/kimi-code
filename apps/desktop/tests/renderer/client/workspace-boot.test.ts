@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AppSession, KimiWebApi, ReadRequestOptions, SessionGroupsPage } from '@moonshot-ai/app-core/api';
-import { sessionUrl, STORAGE_KEYS, UI_PREFERENCE_KEYS, uiPreferences } from '@moonshot-ai/app-core/lib';
+import type { AppSession, KimiWebApi, ReadRequestOptions, SessionGroupsPage } from '../../../src/renderer/core/api';
+import { sessionUrl, STORAGE_KEYS, UI_PREFERENCE_KEYS, uiPreferences } from '../../../src/renderer/core/lib';
 import { createWorkspaceBoot, type WorkspaceBootDeps, type UseWorkspaceBoot } from '../../../src/renderer/client/client/boot';
 import { initClientApi, resetClientApi } from '../../../src/renderer/client/client/api';
 import { createFakeKimiWebApi } from '../../../src/renderer/client/testing/fakeKimiWebApi';
@@ -37,8 +37,8 @@ const bootLogs = vi.hoisted(() => ({
   error: vi.fn(),
 }));
 
-vi.mock('@moonshot-ai/app-core/lib', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@moonshot-ai/app-core/lib')>();
+vi.mock('../../../src/renderer/core/lib', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../src/renderer/core/lib')>();
   return {
     ...actual,
     logInfo: bootLogs.info,

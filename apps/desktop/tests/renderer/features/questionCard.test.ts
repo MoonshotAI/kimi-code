@@ -15,7 +15,7 @@ vi.mock('../../../src/renderer/markdown', async () => {
 
 import { createKimiI18n } from '../../../src/renderer/i18n';
 import { IconResolverKey } from '../../../src/renderer/ui';
-import type { UIQuestion } from '@moonshot-ai/app-core/client/types';
+import type { UIQuestion } from '../../../src/renderer/core/client/types';
 import QuestionCard from '../../../src/renderer/features/chat/QuestionCard.vue';
 
 let app: App | null = null;

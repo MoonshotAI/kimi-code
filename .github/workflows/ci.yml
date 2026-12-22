@@ -68,7 +68,7 @@ jobs:
             scripts/release-smoke/{cli.mjs,install-path.mjs,install-path.test.mjs,observe-npm.sh} .github/workflows/release-artifacts.yml)
           if [[ -n "$changed" ]]; then bash scripts/release-smoke/observe-npm.sh; fi
       - name: Test automatic reconnect on the built CLI
-        run: pnpm exec vitest run apps/desktop/packages/app-core/test/reconnect/server-restart.test.ts
+        run: pnpm exec vitest run apps/desktop/tests/renderer/core/reconnect/server-restart.test.ts
         env:
           TESTKIT_CLI_BUILD: dist
       - name: Save CLI Web assets for the tested release commit
@@ -123,7 +123,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
         if: fromJSON(steps.select.outputs.shards) >= matrix.shard
       # Keep the KAP server suite and every tests/scenarios case in these shards.
-      - run: pnpm run test ${{ steps.select.outputs.filters }} --shard=${{ matrix.shard }}/${{ steps.select.outputs.shards }} --passWithNoTests --exclude='**/test/reconnect/**' --reporter=default --reporter=github-actions --reporter=./scripts/vitest-ci-evidence.mjs
+      - run: pnpm run test ${{ steps.select.outputs.filters }} --shard=${{ matrix.shard }}/${{ steps.select.outputs.shards }} --passWithNoTests --exclude='**/tests/renderer/core/reconnect/**' --reporter=default --reporter=github-actions --reporter=./scripts/vitest-ci-evidence.mjs
         if: fromJSON(steps.select.outputs.shards) >= matrix.shard
         id: vitest
         env:

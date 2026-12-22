@@ -1,4 +1,4 @@
-import { SESSION_LINK_PREFIX } from '@moonshot-ai/app-core/lib';
+import { SESSION_LINK_PREFIX } from '../../core/lib';
 import { decodeURIComponentOrRaw, encodeWireComponent, escapeLinkDest, escapeLinkText } from './linkCodec';
 import { splitGraphemes, truncateGraphemes } from './graphemes';
 

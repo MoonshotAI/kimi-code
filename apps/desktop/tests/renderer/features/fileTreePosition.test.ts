@@ -2,7 +2,7 @@
 import { createApp, h, nextTick, type App, type Component } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { KimiWebApi } from '@moonshot-ai/app-core/api';
+import type { KimiWebApi } from '../../../src/renderer/core/api';
 import { initClientApi, resetClientApi } from '../../../src/renderer/client/client';
 import { createFakeKimiWebApi } from '../../../src/renderer/client/testing';
 import { InsertPathMentionKey, RevealInFolderKey } from '../../../src/renderer/client/contracts';

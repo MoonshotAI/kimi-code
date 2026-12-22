@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { DaemonApiError, FS_DIRECTORY_NOT_FOUND_CODE, type AppSession } from '@moonshot-ai/app-core/api';
-import { sessionWorktreeBlocksSend, sessionWorktreeCard } from '@moonshot-ai/app-core/lib';
+import { DaemonApiError, FS_DIRECTORY_NOT_FOUND_CODE, type AppSession } from '../../../src/renderer/core/api';
+import { sessionWorktreeBlocksSend, sessionWorktreeCard } from '../../../src/renderer/core/lib';
 import { initClientApi, resetClientApi } from '../../../src/renderer/client/client/api';
 import { resetKimiClientDeps, setKimiClientDeps } from '../../../src/renderer/client/client/deps';
 import { useWorkspaceFiles } from '../../../src/renderer/client/composables/useWorkspaceFiles';

@@ -32,8 +32,8 @@ vi.mock('../../src/renderer/lib/nativeBrowser', () => ({
   }),
 }));
 
-vi.mock('@moonshot-ai/app-core/lib', async (importOriginal) => ({
-  ...await importOriginal<typeof import('@moonshot-ai/app-core/lib')>(),
+vi.mock('../../src/renderer/core/lib', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../../src/renderer/core/lib')>(),
   copyTextToClipboard: mocks.copy,
 }));
 

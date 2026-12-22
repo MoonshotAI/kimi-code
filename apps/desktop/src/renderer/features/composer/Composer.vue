@@ -60,21 +60,21 @@ import ContextSummaryBody, { resolveCompactPhase } from './ContextSummaryBody.vu
 import { useBrowserReferenceDetails } from './browserReferenceDetails';
 import { BrowserScreenshotRecovery } from '../../client/lib';
 import { useComposerBrowserReferenceHost, restoreBrowserCaptureBookmark, browserMentionReference, browserReferenceAnchor, type BrowserCaptureResource } from './browserReferences';
-import type { BrowserCapture, BrowserReference } from '@moonshot-ai/app-core/browser-reference';
+import type { BrowserCapture, BrowserReference } from '../../core/browserReference';
 import { newAttId } from '../../editor/features/attachment';
 import { composerSnapshotDocument, docToText } from '../../editor/model';
-import type { NativeMenuItem } from '@moonshot-ai/app-core/native-menu';
+import type { NativeMenuItem } from '../../core/nativeMenu';
 import { measureNaturalWidth, prepareWithSegments } from '@chenglou/pretext';
 import { v4 as randomUUID } from 'uuid';
 import { computed, h, nextTick, onMounted, onUnmounted, ref, shallowRef, useId, watch, watchEffect } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { MANAGED_KIMI_CODE_PROVIDER_ID, type AppModel, type ReadRequestOptions, type SessionContextSummary, type ThinkingLevel } from '@moonshot-ai/app-core/api';
-import type { ModelSelectMenuAction, ModelSelectMenuPayload } from '@moonshot-ai/app-core/model-select-menu';
-import { analyzeLeadingSlashCommand, basename, buildSlashItems, formatShortcutText, formatTokens, providerDisplayName, type SlashCommand } from '@moonshot-ai/app-core/lib';
-import { placeholderText } from '@moonshot-ai/app-core/lib';
-import { useAppearance, useContextInspector } from '@moonshot-ai/app-core/composables';
+import { MANAGED_KIMI_CODE_PROVIDER_ID, type AppModel, type ReadRequestOptions, type SessionContextSummary, type ThinkingLevel } from '../../core/api';
+import type { ModelSelectMenuAction, ModelSelectMenuPayload } from '../../core/modelSelectMenu';
+import { analyzeLeadingSlashCommand, basename, buildSlashItems, formatShortcutText, formatTokens, providerDisplayName, type SlashCommand } from '../../core/lib';
+import { placeholderText } from '../../core/lib';
+import { useAppearance, useContextInspector } from '../../core/composables';
 import type { IconName } from '../../ui/icons/icons';
-import type { PermissionMode, ToolMedia, TurnAttachment } from '@moonshot-ai/app-core/client/types';
+import type { PermissionMode, ToolMedia, TurnAttachment } from '../../core/client/types';
 import {
   commitLevel,
   effectiveThinkingLevel,
@@ -83,7 +83,7 @@ import {
   levelDeclaredBy,
   resolveEffortDescription,
   thinkingLevelForModelSwitch,
-} from '@moonshot-ai/app-core/lib';
+} from '../../core/lib';
 import { openAgentSettings, openHostSettings, useInlineSlashTrigger, useInputHistory, useIsMobile, useRunningSendMode, useSlashMenu, useWorkspaceFiles, useWorkspaceViews } from '../../client/composables';
 import { useMentionMenu, type MentionEntry } from '../../client/composables';
 import { useComposerDraft } from '../../client/composables';
@@ -135,7 +135,7 @@ import {
   type AttachmentInputSource,
 } from '../../client/lib';
 import { getClientApi, sessionObservationOptions } from '../../client/client';
-import { composerSessionScope } from '@moonshot-ai/app-core/lib';
+import { composerSessionScope } from '../../core/lib';
 import {
   ContextRing,
   Icon,

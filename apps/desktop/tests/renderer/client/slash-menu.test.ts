@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { nextTick, ref, type Ref } from 'vue';
-import type { AppSkill } from '@moonshot-ai/app-core/api';
+import type { AppSkill } from '../../../src/renderer/core/api';
 import { useSlashMenu } from '../../../src/renderer/client/composables';
 import type { TextFieldLike } from '../../../src/renderer/editor/runtime';
 

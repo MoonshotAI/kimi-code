@@ -1,5 +1,5 @@
 
-import type { KimiWebApi } from '@moonshot-ai/app-core/api';
+import type { KimiWebApi } from '../../core/api';
 
 const SAFE_PREVIEW_MIME_RE =
   /^(application\/pdf|image\/(png|jpe?g|gif|webp|avif|bmp|x-icon|vnd\.microsoft\.icon)|video\/[\w.+-]+|audio\/[\w.+-]+)$/i;

@@ -1,5 +1,5 @@
-import type { AppModel } from '@moonshot-ai/app-core/api';
-import { formatTokens } from '@moonshot-ai/app-core/lib';
+import type { AppModel } from '../../core/api';
+import { formatTokens } from '../../core/lib';
 
 export type ModelCapabilityItem =
   | { kind: 'context'; size: string }

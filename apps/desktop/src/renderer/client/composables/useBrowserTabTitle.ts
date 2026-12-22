@@ -9,7 +9,7 @@ import {
   type BrowserTabTitleMode,
   type BrowserTabTitleSegment,
   type BrowserTabTitleToken,
-} from '@moonshot-ai/app-core/lib';
+} from '../../core/lib';
 
 export {
   DEFAULT_BROWSER_TAB_TITLE_SEGMENTS,

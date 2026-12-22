@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { createApp, h, nextTick, type App } from 'vue';
 import { afterEach, expect, it, vi } from 'vitest';
-import { OpenMarkdownImageKey, type OpenMarkdownImagePayload } from '@moonshot-ai/app-core/contracts';
+import { OpenMarkdownImageKey, type OpenMarkdownImagePayload } from '../core/contracts';
 import MarkdownImage from './MarkdownImage.vue';
 
 const node = { type: 'image' as const, src: 'https://example.com/image.png', alt: 'Alternative text', title: null, raw: '' };

@@ -7,7 +7,7 @@ import type {
   BatchSessionResponse,
   ListSessionIdsInput,
   ListSessionsInput,
-} from '@moonshot-ai/app-core/api';
+} from '../../core/api';
 
 export type SessionAdminStatusFilter = 'all' | 'open' | 'done';
 

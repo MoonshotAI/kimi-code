@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { createApp, h, nextTick, type App, type Ref } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AppSkill } from '@moonshot-ai/app-core/api';
+import type { AppSkill } from '../../../src/renderer/core/api';
 
 const clientState = vi.hoisted(() => ({
   activeSessionId: null as null | Ref<string | null>,

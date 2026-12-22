@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
-import type { WorkspaceView } from '@moonshot-ai/app-core/client/types';
-import { workspaceFolders } from '@moonshot-ai/app-core/client';
-import { nativePath } from '@moonshot-ai/app-core/lib';
+import type { WorkspaceView } from '../../core/client/types';
+import { workspaceFolders } from '../../core/client';
+import { nativePath } from '../../core/lib';
 import { Icon, Menu } from '../../ui';
 import { hostsStore } from '../../client/stores';
 import WorkspaceIcon from '../WorkspaceIcon.vue';

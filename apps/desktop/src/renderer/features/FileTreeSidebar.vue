@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import type { FsEntry } from '@moonshot-ai/app-core/api';
-import type { FileItem } from '@moonshot-ai/app-core/client';
-import { fileTypeIcon, pathDirname } from '@moonshot-ai/app-core/lib';
+import type { FsEntry } from '../core/api';
+import type { FileItem } from '../core/client';
+import { fileTypeIcon, pathDirname } from '../core/lib';
 import { filesStore } from '../client/stores';
 import { useWorkspaceFiles } from '../client/composables';
 import { Button, Icon, IconButton, Input, MenuItem, ScrollArea, Spinner } from '../ui';

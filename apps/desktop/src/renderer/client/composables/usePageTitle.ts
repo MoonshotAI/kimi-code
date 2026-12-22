@@ -1,5 +1,5 @@
 import { onUnmounted, toValue, watchEffect, type MaybeRefOrGetter } from 'vue';
-import { hasDesktopBridge, isDesktop } from '@moonshot-ai/app-core/lib';
+import { hasDesktopBridge, isDesktop } from '../../core/lib';
 
 export interface UsePageTitleOptions {
   title?: MaybeRefOrGetter<string>;

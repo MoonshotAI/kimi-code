@@ -1,9 +1,9 @@
 
 import { computed, getCurrentScope, onScopeDispose, ref, type Ref } from 'vue';
-import { isDaemonApiError, isFileTooLargeError } from '@moonshot-ai/app-core/api';
-import type { Translator } from '@moonshot-ai/app-core/contracts';
-import { expandWorkspacePathTilde, isAbsoluteLocalPath, normalizeRelativePath, pathRelativeTo, resolveLocalPath } from '@moonshot-ai/app-core/lib';
-import { FILE_PREVIEW_MAX_BYTES, type FileData, type FilePreviewRequest } from '@moonshot-ai/app-core/client';
+import { isDaemonApiError, isFileTooLargeError } from '../../core/api';
+import type { Translator } from '../../core/contracts';
+import { expandWorkspacePathTilde, isAbsoluteLocalPath, normalizeRelativePath, pathRelativeTo, resolveLocalPath } from '../../core/lib';
+import { FILE_PREVIEW_MAX_BYTES, type FileData, type FilePreviewRequest } from '../../core/client';
 
 export interface FilePreviewClient {
   status: Ref<{ cwd: string }>;

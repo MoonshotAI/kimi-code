@@ -1,4 +1,4 @@
-import { findPromptTurn } from '@moonshot-ai/app-core/conversation';
+import { findPromptTurn } from '../../core/conversation';
 import { createPromptPipeline } from '../client/usePromptPipeline';
 import { modelSwitchConfirmStore } from '../stores/modelSwitchConfirm';
 import { sessionsStore } from '../stores/sessions';

@@ -3,11 +3,11 @@ import { createApp, h, ref, type App } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import HighlightedCode from '../../../src/renderer/features/HighlightedCode.vue';
 
-vi.mock('@moonshot-ai/app-core/composables', () => ({
+vi.mock('../../../src/renderer/core/composables', () => ({
   useIsDark: () => ref(false),
 }));
 
-vi.mock('@moonshot-ai/app-core/lib', () => ({
+vi.mock('../../../src/renderer/core/lib', () => ({
   codeLanguageFromPath: () => undefined,
   logWarn: vi.fn(),
 }));

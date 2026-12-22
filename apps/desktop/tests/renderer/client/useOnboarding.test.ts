@@ -2,7 +2,7 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { loadOnboarded } from '@moonshot-ai/app-core/lib';
+import { loadOnboarded } from '../../../src/renderer/core/lib';
 import { useOnboarding } from '../../../src/renderer/client/composables/useOnboarding';
 
 afterEach(() => {

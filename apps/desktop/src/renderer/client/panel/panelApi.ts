@@ -1,6 +1,6 @@
 
 import type { InjectionKey } from 'vue';
-import type { FilePreviewRequest, TurnFileChange } from '@moonshot-ai/app-core/client';
+import type { FilePreviewRequest, TurnFileChange } from '../../core/client';
 import type { PanelTabType } from './panelRegistry';
 
 export interface PanelApi {

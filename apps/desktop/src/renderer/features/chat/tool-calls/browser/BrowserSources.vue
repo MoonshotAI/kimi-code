@@ -2,9 +2,9 @@
 import { computed, inject, onBeforeUnmount, ref, useId, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Badge, Button, Favicon, Icon, IconButton, Tooltip } from '../../../../ui';
-import { OpenSidebarBrowserUrlKey } from '@moonshot-ai/app-core/contracts';
-import { copyTextToClipboard } from '@moonshot-ai/app-core/lib';
-import type { ChatTurn, ToolCall } from '@moonshot-ai/app-core/client/types';
+import { OpenSidebarBrowserUrlKey } from '../../../../core/contracts';
+import { copyTextToClipboard } from '../../../../core/lib';
+import type { ChatTurn, ToolCall } from '../../../../core/client/types';
 import { turnBlocks } from '../../../chatTurnRendering';
 import { useHistoryState } from '../../historyState';
 import { BROWSER_DIALOG_RECORD_ICONS, browserHandledDialogs, digestBrowserActivity, type BrowserHandledDialog, type BrowserVisitedPage } from '../browserActivity';

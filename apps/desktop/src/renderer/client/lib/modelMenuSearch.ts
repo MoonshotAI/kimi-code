@@ -1,4 +1,4 @@
-import type { AppModel } from '@moonshot-ai/app-core/api';
+import type { AppModel } from '../../core/api';
 
 export interface ModelSearchTextRange {
   start: number;

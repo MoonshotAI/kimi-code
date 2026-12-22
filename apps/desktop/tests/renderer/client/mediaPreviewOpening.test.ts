@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import type { ToolMedia } from '@moonshot-ai/app-core/client';
+import type { ToolMedia } from '../../../src/renderer/core/client';
 
 type Bounds = { x: number; y: number; w: number; innerRect?: { x: number; y: number; w: number; h: number } };
 

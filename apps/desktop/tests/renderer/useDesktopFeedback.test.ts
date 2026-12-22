@@ -1,7 +1,7 @@
 import { effectScope, shallowRef } from 'vue';
 import { afterEach, assert, beforeEach, describe, expect, it, vi } from 'vitest';
 import { dismissToastByKey, onToast, type ToastEvent } from '../../src/renderer/client/client';
-import { DaemonApiError, DaemonNetworkError } from '@moonshot-ai/app-core/api';
+import { DaemonApiError, DaemonNetworkError } from '../../src/renderer/core/api';
 import { FEEDBACK_FORM_STALE_MS, useDesktopFeedback, type FeedbackForm, type TurnFeedbackTarget } from '../../src/renderer/composables/useDesktopFeedback';
 import { i18n } from '../../src/renderer/locale';
 import { rendererTrackEventSchema } from '../../src/shared/track-events';

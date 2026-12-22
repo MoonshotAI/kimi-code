@@ -1,8 +1,8 @@
 import { getClientApi } from './api';
 import { ref } from 'vue';
-import type { ReadRequestOptions } from '@moonshot-ai/app-core/api';
-import type { BootStage } from '@moonshot-ai/app-core/lib';
-import { hasDesktopBridge, logError, logInfo, logWarn, mainViewFromLocation, readSessionIdFromLocation } from '@moonshot-ai/app-core/lib';
+import type { ReadRequestOptions } from '../../core/api';
+import type { BootStage } from '../../core/lib';
+import { hasDesktopBridge, logError, logInfo, logWarn, mainViewFromLocation, readSessionIdFromLocation } from '../../core/lib';
 import { traceKeyEvent } from '../lib/trace';
 import { isMobileDeviceFamily } from '../composables/useIsMobile';
 import { authStore, type AuthCheckResult } from '../stores/auth';
@@ -22,7 +22,7 @@ import type { UseModelProviderState } from './useModelProviderState';
 import type { UseSessionSelection } from './sessionSelection';
 import { routeLocation } from './sessionRoute';
 import { resetObservationScopes } from './observationScope';
-import { followUiPreferences, loadPinnedSessions, UI_PREFERENCE_KEYS } from '@moonshot-ai/app-core/lib';
+import { followUiPreferences, loadPinnedSessions, UI_PREFERENCE_KEYS } from '../../core/lib';
 import { sessionShellStore } from '../stores/sessionShell';
 
 const FIRST_LOAD_AUTH_RETRY_MS = 2000;

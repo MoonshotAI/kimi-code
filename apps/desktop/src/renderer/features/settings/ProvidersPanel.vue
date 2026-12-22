@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import type { AppProvider } from '@moonshot-ai/app-core/api';
-import { MANAGED_KIMI_CODE_PROVIDER_ID } from '@moonshot-ai/app-core/api';
-import { providerDisplayName, providerModelRows, providerRegistryHost } from '@moonshot-ai/app-core/lib';
+import type { AppProvider } from '../../core/api';
+import { MANAGED_KIMI_CODE_PROVIDER_ID } from '../../core/api';
+import { providerDisplayName, providerModelRows, providerRegistryHost } from '../../core/lib';
 import { useKimiWebClient } from '../../client/client';
 import { Badge, Button, Icon, Spinner } from '../../ui';
 import AddProviderPage from './AddProviderPage.vue';

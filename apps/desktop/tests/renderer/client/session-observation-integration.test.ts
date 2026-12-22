@@ -1,8 +1,8 @@
 import { afterEach, beforeAll, expect, it, vi } from 'vitest';
 import { createFakeKimiWebApi } from '../../../src/renderer/client/testing/fakeKimiWebApi';
 import { nextTick } from 'vue';
-import type { AppAgentState, AppConfig, AppEvent, AppGoal, AppSession, AppSkill, KimiEventHandlers, KimiWebApi, PromptSubmission, PromptSubmitResult, ReadRequestOptions } from '@moonshot-ai/app-core/api';
-import type { CompactionItem, ConversationFrame, ConversationTurn, ToolCallItem } from '@moonshot-ai/app-core/conversation';
+import type { AppAgentState, AppConfig, AppEvent, AppGoal, AppSession, AppSkill, KimiEventHandlers, KimiWebApi, PromptSubmission, PromptSubmitResult, ReadRequestOptions } from '../../../src/renderer/core/api';
+import type { CompactionItem, ConversationFrame, ConversationTurn, ToolCallItem } from '../../../src/renderer/core/conversation';
 import clientSource from '../../../src/renderer/client/client/useKimiWebClient.ts?raw';
 import { agentState } from './agentFrames';
 
@@ -209,7 +209,7 @@ async function addRemoteWorkspace() {
 }
 
 async function connectWithUiPreferences(h: Awaited<ReturnType<typeof setup>>, values: Record<string, unknown>) {
-  const { uiPreferences } = await import('@moonshot-ai/app-core/lib');
+  const { uiPreferences } = await import('../../../src/renderer/core/lib');
   const { uiPreferencesStore } = await import('../../../src/renderer/client/stores/uiPreferences');
   const { connectEventsIfNeeded } = await import('../../../src/renderer/client/client/useKimiWebClient');
   Object.assign(h.api, { getUiPreferences: vi.fn(async () => ({ revision: 1, values })) });

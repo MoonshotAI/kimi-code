@@ -8,8 +8,8 @@ import SelectionActionBubble from '../../../src/renderer/features/chat/Selection
 const keyMocks = vi.hoisted(() => ({ apple: null as boolean | null, sendWithModifier: false }));
 const bubbleEnv = vi.hoisted(() => ({ mobile: false }));
 
-vi.mock('@moonshot-ai/app-core/lib', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@moonshot-ai/app-core/lib')>();
+vi.mock('../../../src/renderer/core/lib', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../src/renderer/core/lib')>();
   return { ...actual, isApplePlatform: () => keyMocks.apple ?? actual.isApplePlatform() };
 });
 

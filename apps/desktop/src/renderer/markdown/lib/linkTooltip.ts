@@ -1,7 +1,7 @@
 
 import { effectScope, watch } from 'vue';
 import { anyMenuOpen, isImeKeyEvent, isSyntheticPointerMove, openDialogCount, openSheetCount } from '../../ui';
-import { lastPointerPosition } from '@moonshot-ai/app-core/lib';
+import { lastPointerPosition } from '../../core/lib';
 import { isPointInTooltipHoverRegion } from '../../editor/transcript';
 import { iconSvg } from '../../ui/icons/icons';
 import { linkUrlParts } from './linkUrl';

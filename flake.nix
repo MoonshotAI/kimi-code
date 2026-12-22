@@ -70,7 +70,6 @@
         ./packages/tree-sitter-bash
         ./packages/vite-preset
         ./apps/desktop
-        ./apps/desktop/packages/app-core
         ./apps/kimi-code
         ./apps/vscode
         ./apps/vis
@@ -84,7 +83,6 @@
       workspaceNames = [
         "@moonshot-ai/acp-server"
         "@moonshot-ai/agent-core-v2"
-        "@moonshot-ai/app-core"
         "@moonshot-ai/core"
         "@moonshot-ai/kap-server"
         "@moonshot-ai/migration-legacy"

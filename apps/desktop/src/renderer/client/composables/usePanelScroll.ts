@@ -8,7 +8,7 @@ import {
   type ScrollSnapshot,
   type ScrollState,
   type TranscriptLayout,
-} from '@moonshot-ai/app-core/lib';
+} from '../../core/lib';
 
 const SNAPSHOT_LIMIT = 50;
 const INPUT_EVENTS = ['wheel', 'pointerdown', 'touchstart', 'touchmove', 'touchend', 'touchcancel', 'keydown', 'scrollend'] as const;

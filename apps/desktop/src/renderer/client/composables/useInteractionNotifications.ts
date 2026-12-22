@@ -1,5 +1,5 @@
-import type { AppApprovalRequest, AppQuestionRequest } from '@moonshot-ai/app-core/api';
-import type { ConversationContinuation } from '@moonshot-ai/app-core/conversation';
+import type { AppApprovalRequest, AppQuestionRequest } from '../../core/api';
+import type { ConversationContinuation } from '../../core/conversation';
 import { sessionReadScope } from '../client/observationScope';
 import { approvalsStore } from '../stores/approvals';
 import { filesStore } from '../stores/files';

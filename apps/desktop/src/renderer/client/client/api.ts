@@ -1,4 +1,4 @@
-import type { HostRoutingControls, KimiWebApi } from '@moonshot-ai/app-core/api';
+import type { HostRoutingControls, KimiWebApi } from '../../core/api';
 import { resetObservationScopes } from './observationScope';
 
 let currentApi: KimiWebApi | null = null;

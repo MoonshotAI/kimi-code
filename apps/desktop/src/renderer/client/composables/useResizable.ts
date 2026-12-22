@@ -1,6 +1,6 @@
 
 import { computed, onBeforeUnmount, ref, toValue, watch, type MaybeRefOrGetter, type Ref } from 'vue';
-import { safeGetString, safeSetString } from '@moonshot-ai/app-core/lib';
+import { safeGetString, safeSetString } from '../../core/lib';
 
 export interface UseResizableOptions {
   storageKey: string;

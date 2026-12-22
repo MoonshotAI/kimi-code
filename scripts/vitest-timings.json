@@ -30,7 +30,7 @@
     "desktop-features tests/renderer/features/turnDiffPanel.test.ts": 3800,
     "desktop-features tests/renderer/features/workspaceEditDialog.test.ts": 2500,
     "desktop-features tests/renderer/features/worktreeCreatePickers.test.ts": 2300,
-    "@moonshot-ai/app-core test/transcriptScroll/scrollController.test.ts": 13900,
+    "desktop-core tests/renderer/core/transcriptScroll/scrollController.test.ts": 13900,
     "desktop-markdown src/renderer/markdown/MarkdownAsyncHeight.test.ts": 6000,
     "@moonshot-ai/core test/llm/lifecycle/outcome.test.ts": 5400,
     "@moonshot-ai/core test/llm/lifecycle/retry.test.ts": 2600,

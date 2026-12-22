@@ -1,7 +1,7 @@
 import { computed } from 'vue';
-import type { AppSession } from '@moonshot-ai/app-core/api';
-import { useHostProfile, useSessionMentions } from '@moonshot-ai/app-core/composables';
-import { filterListedSessions } from '@moonshot-ai/app-core/lib';
+import type { AppSession } from '../../core/api';
+import { useHostProfile, useSessionMentions } from '../../core/composables';
+import { filterListedSessions } from '../../core/lib';
 import { getClientApi } from '../client/api';
 import { t } from '../client/deps';
 import {

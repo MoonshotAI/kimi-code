@@ -2,7 +2,7 @@
 import { nextTick, reactive } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { sessionWorktree } from '../../../src/renderer/client/testing';
-import type { AppSessionWorktree, AppWorktreeSetupStep } from '@moonshot-ai/app-core/api';
+import type { AppSessionWorktree, AppWorktreeSetupStep } from '../../../src/renderer/core/api';
 import CreateDecisionCard from '../../../src/renderer/features/worktree/CreateDecisionCard.vue';
 import CreateProgressBlock from '../../../src/renderer/features/worktree/CreateProgressBlock.vue';
 import { forgetCreateRuns } from '../../../src/renderer/features/worktree/createBlockMemory';

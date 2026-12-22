@@ -6,7 +6,7 @@ import {
   isLinuxDesktop,
   isMacosDesktop,
   isWindowsDesktop,
-} from '@moonshot-ai/app-core/lib';
+} from '../../core/lib';
 import { Avatar, Badge, Icon, IconButton } from '../../ui';
 import KimiCodeWordmark from '../KimiCodeWordmark.vue';
 import KimiMascotPeek from '../KimiMascotPeek.vue';

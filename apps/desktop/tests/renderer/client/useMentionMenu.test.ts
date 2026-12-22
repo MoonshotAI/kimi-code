@@ -8,8 +8,8 @@ import {
   type MentionItem,
   type SessionSearch,
 } from '../../../src/renderer/client/composables';
-import type { FileItem } from '@moonshot-ai/app-core/client';
-import type { AppSkill } from '@moonshot-ai/app-core/api';
+import type { FileItem } from '../../../src/renderer/core/client';
+import type { AppSkill } from '../../../src/renderer/core/api';
 import type { TextFieldLike } from '../../../src/renderer/editor/runtime';
 import type { SessionMentionCandidate } from '../../../src/renderer/client/lib/sessionReferences';
 

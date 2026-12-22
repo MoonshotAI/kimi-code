@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import type { SessionTask } from '@moonshot-ai/app-core/api';
+import type { SessionTask } from '../../../src/renderer/core/api';
 
 import { tasksStore } from '../../../src/renderer/client/stores/tasks';
 

@@ -1,5 +1,5 @@
 import { getClientApi } from '../client/api';
-import { isPageTokenMismatchError, type ReadRequestOptions, type SessionsPage } from '@moonshot-ai/app-core/api';
+import { isPageTokenMismatchError, type ReadRequestOptions, type SessionsPage } from '../../core/api';
 import {
   FLAT_SESSIONS_PAGE_SIZE,
   sessionListStore,

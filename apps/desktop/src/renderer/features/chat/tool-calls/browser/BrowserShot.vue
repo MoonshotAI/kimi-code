@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import type { OpenMediaRequest, ToolMedia } from '@moonshot-ai/app-core/client/types';
+import type { OpenMediaRequest, ToolMedia } from '../../../../core/client/types';
 import AuthMedia from '../../AuthMedia.vue';
 import type { BrowserMark } from '../browserToolView';
 

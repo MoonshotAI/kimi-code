@@ -9,7 +9,7 @@ import {
   unpinSessionId,
   type DropPosition,
   type PinnedInsertTarget,
-} from '@moonshot-ai/app-core/lib';
+} from '../../core/lib';
 import { pinnedOrderStore } from '../stores/pinnedOrder';
 import { sessionsStore } from '../stores/sessions';
 import { workspacesStore } from '../stores/workspaces';

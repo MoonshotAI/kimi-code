@@ -9,7 +9,7 @@ import type {
   AppVisibilityClientKind,
   AppWorkspace,
   ListSessionsInput,
-} from '@moonshot-ai/app-core/api';
+} from '../../../src/renderer/core/api';
 import { initClientApi, resetClientApi, startKimiClient } from '../../../src/renderer/client/client';
 import { cliSessionImportStore, sessionsStore, workspacesStore } from '../../../src/renderer/client/stores';
 import { createFakeKimiWebApi } from '../../../src/renderer/client/testing';

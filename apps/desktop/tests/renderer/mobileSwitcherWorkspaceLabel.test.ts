@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { createApp, h, nextTick, reactive, type App } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Session } from '@moonshot-ai/app-core/client/types';
+import type { Session } from '../../src/renderer/core/client/types';
 import { createKimiI18n } from '../../src/renderer/i18n';
 
 vi.mock('../../src/renderer/features', () => ({

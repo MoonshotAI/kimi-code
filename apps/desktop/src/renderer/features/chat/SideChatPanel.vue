@@ -1,6 +1,6 @@
 <script lang="ts">
 import { reactive } from 'vue';
-import type { ScrollSnapshot } from '@moonshot-ai/app-core/lib';
+import type { ScrollSnapshot } from '../../core/lib';
 
 const sideChatInflight = reactive(new Set<string>());
 const sideChatScrollSnapshots = new Map<string, ScrollSnapshot>();
@@ -16,10 +16,10 @@ import { EmptyState, Icon } from '../../ui';
 import { sideChatDrafts } from '../../client/client';
 import { persistComposerDraftSnapshot } from '../../client/lib';
 import { useEscInterrupt, usePanelScroll } from '../../client/composables';
-import { draftAttachmentsStorageKey, draftStorageKey, safeGetJson, safeGetString, type TranscriptLayout } from '@moonshot-ai/app-core/lib';
+import { draftAttachmentsStorageKey, draftStorageKey, safeGetJson, safeGetString, type TranscriptLayout } from '../../core/lib';
 import { FetchTurnFileChangesKey } from '../../client/contracts';
-import { PinScrollKey } from '@moonshot-ai/app-core/contracts';
-import type { ChatTurn, OpenMediaRequest } from '@moonshot-ai/app-core/client/types';
+import { PinScrollKey } from '../../core/contracts';
+import type { ChatTurn, OpenMediaRequest } from '../../core/client/types';
 import type { PromptAttachment, SideChatTurnError } from '../../client/client';
 import type { ComposerDocumentSnapshot } from '../../editor/model';
 import type { AttachmentEntry } from '../../editor/features/attachment';

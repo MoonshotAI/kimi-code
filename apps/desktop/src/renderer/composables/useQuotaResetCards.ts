@@ -11,7 +11,7 @@ import {
   isQuotaResetBusinessErrorCode,
   quotaResetApiLanguage,
   type UsageTranslator,
-} from '@moonshot-ai/app-core/lib';
+} from '../core/lib';
 import { toast } from '../client/client';
 
 const DEFAULT_HISTORY_PAGE_SIZE = 20;

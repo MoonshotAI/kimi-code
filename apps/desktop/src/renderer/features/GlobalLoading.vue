@@ -2,7 +2,7 @@
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Spinner } from '../ui';
-import type { BootStage, ConnectIssue } from '@moonshot-ai/app-core/lib';
+import type { BootStage, ConnectIssue } from '../core/lib';
 
 const props = defineProps<{
   stage?: BootStage;

@@ -14,7 +14,7 @@ import {
   Textarea,
   menuNavigationIndex,
 } from '../../ui';
-import { copyTextToClipboard } from '@moonshot-ai/app-core/lib';
+import { copyTextToClipboard } from '../../core/lib';
 import type { BrowserDataSnapshot, BrowserPreferencesPatch } from '../../../shared/browser-data';
 import {
   BROWSER_USER_AGENT_MAX,

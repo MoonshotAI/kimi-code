@@ -1,4 +1,4 @@
-import { isDaemonApiError, MANAGED_KIMI_CODE_PROVIDER_ID } from '@moonshot-ai/app-core/api';
+import { isDaemonApiError, MANAGED_KIMI_CODE_PROVIDER_ID } from '../../core/api';
 
 export type ChatGateVerdict = 'ok' | 'login' | 'upgrade' | 'pick-model' | 'configure-model';
 

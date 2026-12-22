@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { dimsFromMedia, openImagePreview, previewPadding } from '../../../src/renderer/client/lib/mediaPreview';
-import type { ToolMedia } from '@moonshot-ai/app-core/client';
+import type { ToolMedia } from '../../../src/renderer/core/client';
 
 const readFrom =
   (tokens: Record<string, string>) =>

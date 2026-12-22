@@ -4,7 +4,7 @@ import {
   pruneRecencyFloor,
   reconcileRecencyFloor,
   reconcileWorkspaceOrder,
-} from '@moonshot-ai/app-core/lib';
+} from '../../core/lib';
 import { hostsStore } from '../stores/hosts';
 import { sessionShellStore } from '../stores/sessionShell';
 import { sessionsStore } from '../stores/sessions';

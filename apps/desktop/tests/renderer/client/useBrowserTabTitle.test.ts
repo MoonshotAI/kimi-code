@@ -5,7 +5,7 @@ import {
   formatBrowserTabTitleMode,
   parseBrowserTabTitleSegments,
   STORAGE_KEYS,
-} from '@moonshot-ai/app-core/lib';
+} from '../../../src/renderer/core/lib';
 import { useBrowserTabTitle } from '../../../src/renderer/client/composables/useBrowserTabTitle';
 
 beforeEach(() => {

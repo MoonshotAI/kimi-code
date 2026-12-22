@@ -1,5 +1,5 @@
 import { inject, ref, watch, type Ref } from 'vue';
-import { HistoryStateKey } from '@moonshot-ai/app-core/contracts';
+import { HistoryStateKey } from '../../core/contracts';
 
 export function useHistoryState<T>(key: string, initial: T): Ref<T> {
   const state = inject(HistoryStateKey, undefined);

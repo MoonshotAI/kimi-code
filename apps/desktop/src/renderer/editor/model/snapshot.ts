@@ -2,7 +2,7 @@ import type { Node as PMNode } from 'prosemirror-model';
 import { composerSchema } from './schema';
 import { sessionIdFromMentionPath } from './wireCodec';
 import { parseDraftAttachmentEntry, serializableAttachmentEntry, type AttachmentEntry } from '../features/attachment/entry';
-import { browserCaptureBindingId, isBrowserReferenceId, parseBrowserCapture, parseBrowserReference, type BrowserCapture, type BrowserReference } from '@moonshot-ai/app-core/browser-reference';
+import { browserCaptureBindingId, isBrowserReferenceId, parseBrowserCapture, parseBrowserReference, type BrowserCapture, type BrowserReference } from '../../core/browserReference';
 import { isLinkKind, MAX_LINK_HREF_LENGTH, MAX_LINK_LABEL_LENGTH, parseHttpUrl } from '../features/link/url';
 
 export interface ComposerNodeJson {

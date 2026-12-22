@@ -1,6 +1,6 @@
 import { watch } from 'vue';
-import type { AppSession, AppWorkspace } from '@moonshot-ai/app-core/api';
-import { basename, logWarn } from '@moonshot-ai/app-core/lib';
+import type { AppSession, AppWorkspace } from '../../core/api';
+import { basename, logWarn } from '../../core/lib';
 import { getClientApi } from '../client/api';
 import { sessionsStore } from '../stores/sessions';
 import { workspacesStore } from '../stores/workspaces';

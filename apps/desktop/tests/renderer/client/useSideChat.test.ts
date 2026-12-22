@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import type { AppApprovalRequest, AppQuestionRequest } from '@moonshot-ai/app-core/api';
+import type { AppApprovalRequest, AppQuestionRequest } from '../../../src/renderer/core/api';
 import { initClientApi, resetClientApi } from '../../../src/renderer/client/client/api';
 import { setConversationHooks } from '../../../src/renderer/client/composables/useConversations';
 import { useSideChat } from '../../../src/renderer/client/composables/useSideChat';

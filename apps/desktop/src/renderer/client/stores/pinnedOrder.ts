@@ -1,12 +1,12 @@
 import { ref } from 'vue';
 import { defineStore } from 'pinia';
-import { shallowEqualArray } from '@moonshot-ai/app-core/api';
+import { shallowEqualArray } from '../../core/api';
 import {
   followUiPreferences,
   loadPinnedOrder,
   UI_PREFERENCE_KEYS,
   savePinnedOrder,
-} from '@moonshot-ai/app-core/lib';
+} from '../../core/lib';
 import { clientPinia } from './pinia';
 
 export const usePinnedOrderStore = defineStore('kimi.pinnedOrder', () => {

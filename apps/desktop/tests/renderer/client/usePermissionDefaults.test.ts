@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { nextTick } from 'vue';
 
-import type { AppConfig } from '@moonshot-ai/app-core/api';
+import type { AppConfig } from '../../../src/renderer/core/api';
 import { usePermissionDefaults } from '../../../src/renderer/client/composables/usePermissionDefaults';
 import { configStore } from '../../../src/renderer/client/stores/config';
 import { permissionsStore } from '../../../src/renderer/client/stores/permissions';

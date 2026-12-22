@@ -7,7 +7,7 @@ const lib = vi.hoisted(() => ({
   warning: vi.fn(),
 }));
 
-vi.mock('@moonshot-ai/app-core/lib', async (importOriginal) => ({
+vi.mock('../../../src/renderer/core/lib', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   copyTextToClipboard: (text: string) => lib.copy(text),
 }));

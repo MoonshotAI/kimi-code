@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   draftAttachmentsStorageKey,
   draftStorageKey,
-} from '@moonshot-ai/app-core/lib';
+} from '../../../src/renderer/core/lib';
 import { stashEditorState, takeEditorState } from '../../../src/renderer/editor/runtime/editorStateCache';
 import type { AttachmentEntry } from '../../../src/renderer/editor/features/attachment';
 import {

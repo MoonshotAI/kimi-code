@@ -1,5 +1,5 @@
 import { computed } from 'vue';
-import type { ConversationStatus } from '@moonshot-ai/app-core/client/types';
+import type { ConversationStatus } from '../../core/client/types';
 import { filesStore } from '../stores/files';
 import { modelsStore } from '../stores/models';
 import { permissionsStore } from '../stores/permissions';

@@ -2,7 +2,7 @@
 import { createApp, h, nextTick, ref, type App } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '../../../src/renderer/i18n';
-import type { AppSessionRatingResponse, AppSessionRatingView } from '@moonshot-ai/app-core/api';
+import type { AppSessionRatingResponse, AppSessionRatingView } from '../../../src/renderer/core/api';
 import SessionRatingRow from '../../../src/renderer/features/chat/SessionRatingRow.vue';
 
 type RatingView = Exclude<AppSessionRatingView, { phase: 'closed' }>;

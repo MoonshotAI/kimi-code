@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { DaemonApiError } from '@moonshot-ai/app-core/api';
-import { setSessionMentions } from '@moonshot-ai/app-core/composables';
+import { DaemonApiError } from '../../../src/renderer/core/api';
+import { setSessionMentions } from '../../../src/renderer/core/composables';
 import { initClientApi, resetClientApi } from '../../../src/renderer/client/client/api';
 import { useSessionMentionSearch } from '../../../src/renderer/client/composables/useSessionMentionSearch';
 import { createFakeKimiWebApi } from '../../../src/renderer/client/testing/fakeKimiWebApi';

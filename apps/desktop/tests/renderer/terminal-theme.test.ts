@@ -64,7 +64,7 @@ vi.mock('@xterm/addon-webgl', () => ({
   },
 }));
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }));
-vi.mock('@moonshot-ai/app-core/composables', () => ({
+vi.mock('../../src/renderer/core/composables', () => ({
   useIsDark: () => {
     mocks.isDark ??= ref(false);
     return mocks.isDark;
@@ -73,7 +73,7 @@ vi.mock('@moonshot-ai/app-core/composables', () => ({
   effectiveFontPrefs: () => ({ families: [], size: 13 }),
   quoteFontFamily: (family: string) => family,
 }));
-vi.mock('@moonshot-ai/app-core/lib', () => ({
+vi.mock('../../src/renderer/core/lib', () => ({
   copyTextToClipboard: vi.fn(),
 }));
 vi.mock('../../src/renderer/features', () => ({

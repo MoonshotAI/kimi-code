@@ -1,5 +1,5 @@
-import type { ToolCall } from '@moonshot-ai/app-core/client/types';
-import type { ActivityClauseProvider, ActivitySummaryTool, SummaryClause, SummaryFragment } from '@moonshot-ai/app-core/lib';
+import type { ToolCall } from '../../../core/client/types';
+import type { ActivityClauseProvider, ActivitySummaryTool, SummaryClause, SummaryFragment } from '../../../core/lib';
 import { BrowserPageTracker, browserPageKey, readableBrowserUrl } from './browserPages';
 import { browserToolAction, browserToolClickName, browserToolData, type BrowserToolContext } from './browserToolPresentation';
 import { str, urlHost } from './toolArgs';

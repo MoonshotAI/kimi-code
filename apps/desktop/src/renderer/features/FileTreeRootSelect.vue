@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { basename, nativePath } from '@moonshot-ai/app-core/lib';
+import { basename, nativePath } from '../core/lib';
 import { Icon, Menu, MenuItem, Tooltip } from '../ui';
 import { useAnchoredMenu } from './composables/useAnchoredMenu';
 

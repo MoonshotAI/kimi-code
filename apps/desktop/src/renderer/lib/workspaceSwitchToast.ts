@@ -1,6 +1,6 @@
 import { toast } from '../client/client';
 import type { SwitchManagedWorkspaceOutcome } from '../client/stores';
-import { BUSINESS_WORKSPACE_DISABLED_ERROR_CODE } from '@moonshot-ai/app-core/api';
+import { BUSINESS_WORKSPACE_DISABLED_ERROR_CODE } from '../core/api';
 
 type FailedSwitchManagedWorkspaceOutcome = Extract<SwitchManagedWorkspaceOutcome, { readonly ok: false }>;
 

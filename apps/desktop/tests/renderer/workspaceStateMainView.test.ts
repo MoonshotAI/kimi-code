@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { computed, nextTick, ref } from 'vue';
 
-import { DaemonApiError, type AppSession } from '@moonshot-ai/app-core/api';
+import { DaemonApiError, type AppSession } from '../../src/renderer/core/api';
 import { filesStore, promptStore, sessionListStore, sessionShellStore, sessionsStore, warningsStore, workspacesStore } from '../../src/renderer/client/stores';
 import {
   resetKimiClientDeps,

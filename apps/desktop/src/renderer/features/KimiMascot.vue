@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { useIsDark } from '@moonshot-ai/app-core/composables';
+import { useIsDark } from '../core/composables';
 import rivUrl from './assets/mascot/kimi_avatar_default.riv?inline';
-import { bindRivePlayback, fireTrigger, setInputValue, type RiveLike } from '@moonshot-ai/app-core/lib';
+import { bindRivePlayback, fireTrigger, setInputValue, type RiveLike } from '../core/lib';
 
 const THEME_INPUT = 'light/dark';
 const CLICK_TRIGGER = 'click_avator';

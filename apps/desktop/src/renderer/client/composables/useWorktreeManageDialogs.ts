@@ -1,6 +1,6 @@
 import { computed, ref, watch } from 'vue';
 
-import { WORKTREE_NOT_FOUND_CODE, type WorktreeInspection } from '@moonshot-ai/app-core/api';
+import { WORKTREE_NOT_FOUND_CODE, type WorktreeInspection } from '../../core/api';
 import { t } from '../client/deps';
 import { toast } from '../client/toast';
 import { track } from '../contracts';

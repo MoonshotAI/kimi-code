@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from 'vitest';
-import type { Translator } from '@moonshot-ai/app-core/contracts';
+import type { Translator } from '../../src/renderer/core/contracts';
 import { i18n } from '../../src/renderer/locale';
 import {
   summarizeActivity,

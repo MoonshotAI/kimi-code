@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon, IconButton } from '../../ui';
 import { useCanaryChannel } from '../../client/composables';
-import { useSessionMentions } from '@moonshot-ai/app-core/composables';
+import { useSessionMentions } from '../../core/composables';
 import { shortcutTooltip } from '../../composables/useShortcuts';
 import { focusLeavesMenu, StandaloneAltTracker } from '../../lib/menuAccess';
 import BrandLogo from '../onboarding/BrandLogo.vue';

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { nextTick } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AppWorktree, AppWorktreeRisk, RemoveWorktreeResult } from '@moonshot-ai/app-core/api';
+import type { AppWorktree, AppWorktreeRisk, RemoveWorktreeResult } from '../../../src/renderer/core/api';
 import { initClientApi, resetClientApi, resetKimiClientDeps, setKimiClientDeps } from '../../../src/renderer/client/client';
 import { resetWorktreeManageDialogs, useWorktreeManageDialogs } from '../../../src/renderer/client/composables';
 import { worktreesStore } from '../../../src/renderer/client/stores';

@@ -8,7 +8,7 @@ import type {
   AppPluginMarketplaceEntry,
   AppPluginOrigin,
   AppPluginSummary,
-} from '@moonshot-ai/app-core/api';
+} from '../../../src/renderer/core/api';
 import {
   usePlugins,
   useMcpAuthorization,
@@ -80,8 +80,8 @@ vi.mock('../../../src/renderer/client/contracts', async (importOriginal) => {
   };
 });
 
-vi.mock('@moonshot-ai/app-core/lib', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@moonshot-ai/app-core/lib')>();
+vi.mock('../../../src/renderer/core/lib', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../src/renderer/core/lib')>();
   return {
     ...actual,
     get isMacosDesktop() {

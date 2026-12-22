@@ -9,7 +9,7 @@ import type {
   AppWorktreeSetupStep,
   AppWorktreeSetupStepKind,
   AppWorktreeSetupStepState,
-} from '@moonshot-ai/app-core/api';
+} from '../../../src/renderer/core/api';
 import {
   createBlockView,
   createDecisionCardView,

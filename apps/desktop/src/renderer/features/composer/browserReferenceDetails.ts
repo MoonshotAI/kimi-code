@@ -1,6 +1,6 @@
 import { onScopeDispose, shallowRef, watch } from 'vue';
 import { parseAttachmentThumbnailUrl } from '../../editor/features/attachment';
-import { parseBrowserCapture, type BrowserCapture, type BrowserReference } from '@moonshot-ai/app-core/browser-reference';
+import { parseBrowserCapture, type BrowserCapture, type BrowserReference } from '../../core/browserReference';
 import type { BrowserReferenceEditResult, BrowserReferenceScreenshotState } from './browserReferences';
 
 export interface BrowserReferenceDetailsState {

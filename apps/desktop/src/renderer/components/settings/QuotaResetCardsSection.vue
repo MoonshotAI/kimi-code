@@ -7,7 +7,7 @@ import {
   extractQuotaResetPercent,
   formatQuotaResetCardRowTitle,
   formatQuotaResetTimestamp,
-} from '@moonshot-ai/app-core/lib';
+} from '../../core/lib';
 import { Button, Dialog, Icon, Spinner, Tooltip } from '../../ui';
 
 const props = withDefaults(

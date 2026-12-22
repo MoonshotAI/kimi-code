@@ -6,7 +6,7 @@ import {
   loadMobileSwitcherViewMode,
   saveMobileSwitcherViewMode,
   type SidebarViewMode,
-} from '@moonshot-ai/app-core/lib';
+} from '../../core/lib';
 import { SESSIONS_EXPAND_BATCH } from '../../client/client';
 import { BottomSheet } from '../../features';
 import { Button, Icon, Input, SegmentedControl } from '../../ui';

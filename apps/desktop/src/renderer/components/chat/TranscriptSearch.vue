@@ -6,7 +6,7 @@ import {
   clearSearchHighlights,
   collectMatchRanges,
   setSearchHighlights,
-} from '@moonshot-ai/app-core/lib';
+} from '../../core/lib';
 import { track } from '../../lib/track';
 
 const props = withDefaults(

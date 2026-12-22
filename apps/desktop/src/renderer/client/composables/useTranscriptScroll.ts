@@ -1,5 +1,5 @@
 import { nextTick, onMounted, onUnmounted, provide, ref, shallowRef, watch, type Ref } from 'vue';
-import { PinScrollKey, TranscriptScrollKey, type TranscriptListHandle, type TranscriptScrollHost } from '@moonshot-ai/app-core/contracts';
+import { PinScrollKey, TranscriptScrollKey, type TranscriptListHandle, type TranscriptScrollHost } from '../../core/contracts';
 import {
   createDomScrollAdapter,
   createScrollController,
@@ -13,7 +13,7 @@ import {
   type ScrollSnapshot,
   type ScrollState,
   type TranscriptLayout,
-} from '@moonshot-ai/app-core/lib';
+} from '../../core/lib';
 
 export const TRANSCRIPT_DOCK_FADE_PX = 48;
 export const TRANSCRIPT_FOLLOW_THRESHOLD_PX = 80;

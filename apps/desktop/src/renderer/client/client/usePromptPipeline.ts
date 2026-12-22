@@ -13,7 +13,7 @@ import {
   type PromptDelivery,
   type SessionWorktreeAction,
   type SessionWorktreeRetryInput,
-} from '@moonshot-ai/app-core/api';
+} from '../../core/api';
 import {
   isSessionWorktreeSettingUp,
   markSwarmPending,
@@ -21,8 +21,8 @@ import {
   markTowerPending,
   sessionWorktreeBlocksSend,
   sessionWorktreeHoldsPrompts,
-} from '@moonshot-ai/app-core/lib';
-import type { SessionUrlMode } from '@moonshot-ai/app-core/lib';
+} from '../../core/lib';
+import type { SessionUrlMode } from '../../core/lib';
 import { buildPromptContent, buildPromptMetadata, promptFromSentContent } from '../lib/browserReferenceSubmission';
 import { hasUnresolvedSessionReferences, resolveSessionReferences } from '../lib/sessionReferences';
 import { markDraftPromotion } from './draftPromotion';
@@ -46,7 +46,7 @@ import { useWarningActions } from '../composables/useWarningActions';
 import { useWorkspaceViews } from '../composables/useWorkspaceViews';
 import type { UseModelProviderState, PersistSessionProfilePatch } from './useModelProviderState';
 import type { UseSideChat, SideChatTarget } from './useSideChat';
-import type { ActivityState } from '@moonshot-ai/app-core/client/types';
+import type { ActivityState } from '../../core/client/types';
 import type {
   PromptAttachment,
   PromptEnvelope,

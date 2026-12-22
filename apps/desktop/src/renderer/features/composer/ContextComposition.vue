@@ -1,6 +1,6 @@
 <script lang="ts">
-import type { SessionContextGroup, SessionContextSummary } from '@moonshot-ai/app-core/api';
-import { formatTokenEstimate, formatTokens, formatTokenShare } from '@moonshot-ai/app-core/lib';
+import type { SessionContextGroup, SessionContextSummary } from '../../core/api';
+import { formatTokenEstimate, formatTokens, formatTokenShare } from '../../core/lib';
 
 const DEFAULT_COMPACTION_TRIGGER_RATIO = 0.85;
 const DEFAULT_RESERVED_CONTEXT_SIZE = 50_000;

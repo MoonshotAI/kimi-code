@@ -2,8 +2,8 @@
 import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Badge, Icon, Input } from '../../ui';
-import type { ModelContextSnapshot, ModelContextTool } from '@moonshot-ai/app-core/conversation';
-import { formatTokens } from '@moonshot-ai/app-core/lib';
+import type { ModelContextSnapshot, ModelContextTool } from '../../core/conversation';
+import { formatTokens } from '../../core/lib';
 import { useHistoryState } from './historyState';
 import ToolDisclosure from './tool-calls/ToolDisclosure.vue';
 import ToolPanel from './tool-calls/ToolPanel.vue';

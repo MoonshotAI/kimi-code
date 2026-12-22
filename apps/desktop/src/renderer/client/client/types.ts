@@ -1,7 +1,7 @@
 
 import type { ComposerDocumentSnapshot } from '../../editor/model';
 
-export type { GitStatusEntry } from '@moonshot-ai/app-core/api';
+export type { GitStatusEntry } from '../../core/api';
 
 export type PromptAttachment = {
   clientId?: string;

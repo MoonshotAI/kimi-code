@@ -5,7 +5,7 @@ import { createKimiI18n } from '../../../src/renderer/i18n';
 import { IconResolverKey } from '../../../src/renderer/ui';
 import { panelApiKey } from '../../../src/renderer/client/panel';
 import { ModelDisplayKey, SubagentEffortKey } from '../../../src/renderer/client/contracts';
-import type { TaskItem } from '@moonshot-ai/app-core/client/types';
+import type { TaskItem } from '../../../src/renderer/core/client/types';
 import TasksPane from '../../../src/renderer/features/chat/dock/TasksPane.vue';
 import SubagentGrid from '../../../src/renderer/features/chat/dock/SubagentGrid.vue';
 

@@ -2,7 +2,7 @@
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Badge, Icon } from '../../../ui';
-import { formatDuration, parseWaitForResult, type WaitForResult } from '@moonshot-ai/app-core/lib';
+import { formatDuration, parseWaitForResult, type WaitForResult } from '../../../core/lib';
 import { str } from './toolArgs';
 import ToolDisclosure from './ToolDisclosure.vue';
 import ToolPanel from './ToolPanel.vue';

@@ -46,7 +46,7 @@ import { createKimiI18n } from '../../../src/renderer/i18n';
 import { SessionRatingKey } from '../../../src/renderer/client/contracts';
 import type { SessionRatingBinding } from '../../../src/renderer/client/contracts';
 import { panelApiKey, type PanelApi } from '../../../src/renderer/client/panel';
-import type { ChatTurn } from '@moonshot-ai/app-core/client/types';
+import type { ChatTurn } from '../../../src/renderer/core/client/types';
 import ChatPane from '../../../src/renderer/features/chat/ChatPane.vue';
 import CompactionPanel from '../../../src/renderer/features/chat/CompactionPanel.vue';
 

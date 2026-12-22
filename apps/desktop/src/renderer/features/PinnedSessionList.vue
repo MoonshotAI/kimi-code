@@ -2,13 +2,13 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, onUpdated, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import './lib/anchored-menu.css';
-import type { PinnedEntry, Session } from '@moonshot-ai/app-core/client/types';
+import type { PinnedEntry, Session } from '../core/client/types';
 import type {
   DropPosition,
   PinnedInsertTarget,
   PinnedSessionDisplayMode,
   SessionListRowMeasure,
-} from '@moonshot-ai/app-core/lib';
+} from '../core/lib';
 import {
   followUiPreferences,
   loadPinnedCollapsed,
@@ -28,8 +28,8 @@ import {
   sessionsListMinHeight,
   STORAGE_KEYS,
   UI_PREFERENCE_KEYS,
-} from '@moonshot-ai/app-core/lib';
-import { useAppearance } from '@moonshot-ai/app-core/composables';
+} from '../core/lib';
+import { useAppearance } from '../core/composables';
 import { useResizable } from '../client/composables';
 import SessionRow from './SessionRow.vue';
 import SidebarSectionHeader from './sidebar/SidebarSectionHeader.vue';

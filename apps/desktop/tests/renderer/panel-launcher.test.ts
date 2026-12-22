@@ -5,7 +5,7 @@ import {
   setShortcutBinding,
 } from '../../src/renderer/composables/useShortcuts';
 import { setDebugModeEnabled } from '../../src/renderer/client/lib/trace';
-import { formatShortcutText } from '@moonshot-ai/app-core/lib';
+import { formatShortcutText } from '../../src/renderer/core/lib';
 
 function stubPlatform(platform: string): void {
   vi.stubGlobal('navigator', { platform });

@@ -2,7 +2,7 @@
 
 import { v4 as randomUUID } from 'uuid';
 import { Fragment, Slice, type Node as PMNode } from 'prosemirror-model';
-import { browserCaptureBindingId, parseBrowserCapture, parseBrowserReference, type BrowserCapture, type BrowserReference } from '@moonshot-ai/app-core/browser-reference';
+import { browserCaptureBindingId, parseBrowserCapture, parseBrowserReference, type BrowserCapture, type BrowserReference } from '../../../core/browserReference';
 import { BrowserReferenceStep, browserReferenceKey, type BrowserReferenceInventory } from '../browser-reference/inventory';
 import type { EditorState, Transaction } from 'prosemirror-state';
 import {

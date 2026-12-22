@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '../../../src/renderer/i18n';
 import { IconResolverKey } from '../../../src/renderer/ui';
 import { noopProductTracker, setProductTracker } from '../../../src/renderer/client/contracts';
-import { useFontPrefs, type FontTarget } from '@moonshot-ai/app-core/composables';
+import { useFontPrefs, type FontTarget } from '../../../src/renderer/core/composables';
 
 vi.mock('../../../src/renderer/features/settings/FontSettingsPreview.vue', () => ({
   default: defineComponent({ render: () => h('figure') }),

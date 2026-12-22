@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onActivated, onDeactivated, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import type { UIQuestion } from '@moonshot-ai/app-core/client/types';
-import type { QuestionAnswer, QuestionResponse } from '@moonshot-ai/app-core/api';
+import type { UIQuestion } from '../../core/client/types';
+import type { QuestionAnswer, QuestionResponse } from '../../core/api';
 import { Markdown } from '../../markdown';
 import { Button, Icon, IconButton, isImeKeyEvent, openDialogCount } from '../../ui';
 

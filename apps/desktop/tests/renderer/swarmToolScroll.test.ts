@@ -24,9 +24,9 @@ import { SwarmTool } from '../../src/renderer/features';
 import { IconResolverKey } from '../../src/renderer/ui';
 import { ResolveSwarmMembersKey } from '../../src/renderer/client/contracts';
 import { panelApiKey, type PanelApi } from '../../src/renderer/client/panel';
-import { useAppearance } from '@moonshot-ai/app-core/composables';
-import type { ToolCall } from '@moonshot-ai/app-core/client/types';
-import type { SwarmMember } from '@moonshot-ai/app-core/client';
+import { useAppearance } from '../../src/renderer/core/composables';
+import type { ToolCall } from '../../src/renderer/core/client/types';
+import type { SwarmMember } from '../../src/renderer/core/client';
 
 const tool = {
   id: 'call_swarm',

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { createApp, defineComponent, h, KeepAlive, nextTick, reactive, type App } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ScrollSnapshot } from '@moonshot-ai/app-core/lib';
+import type { ScrollSnapshot } from '../../../src/renderer/core/lib';
 import { usePanelScroll, type PanelScroll } from '../../../src/renderer/client/composables';
 
 const VIEWPORT = 200;

@@ -1,4 +1,4 @@
-import type { AppSession } from '@moonshot-ai/app-core/api';
+import type { AppSession } from '../../../src/renderer/core/api';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { initClientApi, resetClientApi } from '../../../src/renderer/client/client/api';

@@ -1,4 +1,4 @@
-import { isAbsoluteLocalPath } from '@moonshot-ai/app-core/lib';
+import { isAbsoluteLocalPath } from '../../core/lib';
 
 export interface FilePathLink {
   path: string;

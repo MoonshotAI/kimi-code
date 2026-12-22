@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
-import type { OpenMediaRequest } from '@moonshot-ai/app-core/client/types';
+import type { OpenMediaRequest } from '../../../core/client/types';
 import { computerUseArgFields, toolChip, toolGlyph } from '../../lib/toolMeta';
 import MediaTool from './MediaTool.vue';
 import ToolDisclosure from './ToolDisclosure.vue';

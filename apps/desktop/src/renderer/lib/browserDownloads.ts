@@ -1,5 +1,5 @@
 import { computed, readonly, ref, shallowRef, type ComputedRef, type Ref } from 'vue';
-import { formatDuration } from '@moonshot-ai/app-core/lib';
+import { formatDuration } from '../core/lib';
 import type { BrowserDownloadItem } from '../../shared/browser-data';
 import { downloadTimeLeftMs, formatDownloadBytes } from '../../shared/browser-download-status';
 import { getNativeBrowserBridge } from './nativeBrowser';

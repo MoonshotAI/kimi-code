@@ -5,7 +5,7 @@ import { useI18n } from 'vue-i18n';
 import { Markdown } from '../../../markdown';
 import { Tooltip } from '../../../ui';
 import { panelApiKey } from '../../../client/panel';
-import type { ToolCall } from '@moonshot-ai/app-core/client/types';
+import type { ToolCall } from '../../../core/client/types';
 import { toolGlyph, toolLabel } from '../../lib/toolMeta';
 import OutputPanel from './OutputPanel.vue';
 import ToolDisclosure from './ToolDisclosure.vue';

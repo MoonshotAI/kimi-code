@@ -1,5 +1,5 @@
 import type { BrowserOverlayClosed } from '../../src/shared/browser-overlay';
-import type { ModelSelectMenuAction } from '@moonshot-ai/app-core/model-select-menu';
+import type { ModelSelectMenuAction } from '../../src/renderer/core/modelSelectMenu';
 import { effectScope, isProxy, reactive } from 'vue';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 

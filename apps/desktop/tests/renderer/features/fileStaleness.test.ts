@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { ChatTurn, ToolCall } from '@moonshot-ai/app-core/client/types';
+import type { ChatTurn, ToolCall } from '../../../src/renderer/core/client/types';
 
 import { editedFileCount, editedFileMarkers, isStaleSince, turnFileEditCounts } from '../../../src/renderer/features/lib/fileStaleness';
 import { normalizePathKey } from '../../../src/renderer/features/chatTurnRendering';

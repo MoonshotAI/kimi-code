@@ -1,5 +1,5 @@
-import { buildWholeFileDiffLines, type WholeFileDiffUnavailable } from '@moonshot-ai/app-core/client';
-import type { DiffViewLine } from '@moonshot-ai/app-core/client/types';
+import { buildWholeFileDiffLines, type WholeFileDiffUnavailable } from '../../core/client';
+import type { DiffViewLine } from '../../core/client/types';
 
 export interface TurnDiffResult {
   lines: DiffViewLine[] | null;

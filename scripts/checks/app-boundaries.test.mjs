@@ -54,7 +54,7 @@ await test('isCheckedFile scopes the check to Desktop and app-* production sourc
   assert.equal(isCheckedFile('apps/desktop/src/renderer/client/testing/workspaceRig.ts'), false);
   assert.equal(isCheckedFile('apps/desktop/tests/renderer/client/app-dialogs.test.ts'), false);
   assert.equal(isCheckedFile('apps/desktop/src/renderer/features/chat/historyState.test.ts'), false);
-  assert.equal(isCheckedFile('apps/desktop/packages/app-core/src/api/types.d.ts'), false);
+  assert.equal(isCheckedFile('apps/desktop/src/renderer/core/api/types.d.ts'), false);
   assert.equal(isCheckedFile('apps/desktop/e2e/core-turn.spec.ts'), false);
   assert.equal(isCheckedFile('packages/core/src/loop.ts'), false);
   assert.equal(isCheckedFile('scripts/checks/app-boundaries.mjs'), false);
@@ -135,8 +135,8 @@ await test('createDiskResolver resolves package roots and ./subpath exports from
     targetFile: 'apps/desktop/src/renderer/client/stores/index.ts',
     targetPkg: 'app-client',
   });
-  assert.deepEqual(resolveTarget('@moonshot-ai/app-core/lib', CHAT_PANE), {
-    targetFile: 'apps/desktop/packages/app-core/src/lib/index.ts',
+  assert.deepEqual(resolveTarget('../../core/lib', CHAT_PANE), {
+    targetFile: 'apps/desktop/src/renderer/core/lib/index.ts',
     targetPkg: 'app-core',
   });
   assert.deepEqual(resolveTarget('../../markdown', CHAT_PANE), {
@@ -174,11 +174,13 @@ await test('lower-level packages and main/shared processes cannot import upper-l
   const counts = measure({
     [MARKDOWN]: '<script setup lang="ts">import { overlayScrollbarThumb } from "../client/composables";\nimport { Icon } from "../ui";</script>',
     'apps/desktop/src/renderer/client/composables/index.ts': 'export const overlayScrollbarThumb = 1;',
-    [TOAST_TYPES]: 'import type { AppNoticeDetail } from "@moonshot-ai/app-core/api";\nimport { copyTextToClipboard } from "@moonshot-ai/app-core/lib";',
+    [TOAST_TYPES]: 'import type { AppNoticeDetail } from "../../../core/api";\nimport { copyTextToClipboard } from "../../../core/lib";',
+    'apps/desktop/src/renderer/core/api/index.ts': 'export type AppNoticeDetail = {};',
+    'apps/desktop/src/renderer/core/lib/index.ts': 'export const copyTextToClipboard = 1;',
     [MENU]: 'import { Composer } from "../../renderer/features";',
     'apps/desktop/src/renderer/features/index.ts': 'export const Composer = 1;',
-    'apps/desktop/src/shared/browser-panel-state.ts': 'import type { BrowserPanelSession } from "@moonshot-ai/app-core/browser-panel-state";',
-    [CHAT_PANE]: '<script setup lang="ts">import { useKimiWebClient } from "../../client/client";\nimport { formatTokens } from "@moonshot-ai/app-core/lib";</script>',
+    'apps/desktop/src/shared/browser-panel-state.ts': 'import type { BrowserPanelSession } from "../renderer/core/client/browserPanelState";',
+    [CHAT_PANE]: '<script setup lang="ts">import { useKimiWebClient } from "../../client/client";\nimport { formatTokens } from "../../core/lib";</script>',
     'apps/desktop/src/renderer/client/client/index.ts': 'export const useKimiWebClient = 1;',
   });
   assert.deepEqual(counts, {
@@ -243,14 +245,14 @@ await test('runtime cycles only count cross-package cycles and ignore type-only 
   assert.deepEqual(intraPackage, {});
 
   const cyclic = measure({
-    'apps/desktop/packages/app-core/src/lib/a.ts': 'import { b } from "../../../../src/renderer/client/client"; export const a = () => b();',
+    'apps/desktop/src/renderer/core/lib/a.ts': 'import { b } from "../../client/client"; export const a = () => b();',
     'apps/desktop/src/renderer/client/client/index.ts': 'export { b } from "./b";',
     'apps/desktop/src/renderer/client/client/b.ts': 'import { ChatPane } from "../../features"; export const b = () => ChatPane;',
-    'apps/desktop/src/renderer/features/index.ts': 'export { a as ChatPane } from "@moonshot-ai/app-core/lib/a";',
+    'apps/desktop/src/renderer/features/index.ts': 'export { a as ChatPane } from "../core/lib/a";',
   });
   assert.deepEqual(cyclic, {
     'runtime-cycle': {
-      'apps/desktop/packages/app-core/src/lib/a.ts': 4,
+      'apps/desktop/src/renderer/core/lib/a.ts': 4,
       'apps/desktop/src/renderer/client/client/index.ts': 4,
       'apps/desktop/src/renderer/client/client/b.ts': 4,
       'apps/desktop/src/renderer/features/index.ts': 4,
@@ -258,14 +260,14 @@ await test('runtime cycles only count cross-package cycles and ignore type-only 
   });
 
   const typeOnly = measure({
-    'apps/desktop/packages/app-core/src/lib/a.ts': 'import { b } from "../../../../src/renderer/client/client"; export const a = () => b();',
-    'apps/desktop/src/renderer/client/client/index.ts': 'import type { a } from "@moonshot-ai/app-core/lib/a"; export const b = () => 1;',
+    'apps/desktop/src/renderer/core/lib/a.ts': 'import { b } from "../../client/client"; export const a = () => b();',
+    'apps/desktop/src/renderer/client/client/index.ts': 'import type { a } from "../../core/lib/a"; export const b = () => 1;',
   });
   assert.deepEqual(typeOnly, {});
 
   const typeStar = measure({
-    'apps/desktop/packages/app-core/src/lib/a.ts': 'import { b } from "../../../../src/renderer/client/client"; export const a = () => b();',
-    'apps/desktop/src/renderer/client/client/index.ts': 'export type * from "@moonshot-ai/app-core/lib/a"; export const b = () => 1;',
+    'apps/desktop/src/renderer/core/lib/a.ts': 'import { b } from "../../client/client"; export const a = () => b();',
+    'apps/desktop/src/renderer/client/client/index.ts': 'export type * from "../../core/lib/a"; export const b = () => 1;',
   });
   assert.deepEqual(typeStar, {});
 });

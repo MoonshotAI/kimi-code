@@ -2,16 +2,16 @@ import { v4 as randomUUID } from 'uuid';
 import type { PromptEnvelopeContent } from '../client/types';
 
 import { computed, getCurrentScope, onScopeDispose, shallowRef, shallowReactive, ref, readonly, watch, watchEffect, type Ref } from 'vue';
-import type { BrowserPanelSession } from '@moonshot-ai/app-core/client';
+import type { BrowserPanelSession } from '../../core/client';
 import { panelCloseTargets } from '../panel/panelCloseTargets';
 import { reorderedPanelTabs } from '../lib/panelTabDrag';
 import { defaultPanelStorage, onPanelBtwDestroyed, onPanelContextDestroyed, onPanelWorkspaceDestroyed, panelContextsOfWorkspace, readPanelSnapshot, removeStoredBtwTab, writePanelSnapshot, type PanelStorage, type StoredPanelSnapshot } from '../panel/panelPersistence';
 
-import type { AppTask } from '@moonshot-ai/app-core/api';
-import type { AgentMember, ChatTurn, ConversationProjector, ToolStatus, TurnFileChange } from '@moonshot-ai/app-core/client';
-import type { Translator } from '@moonshot-ai/app-core/contracts';
-import { createConversationProjector, toAgentMember } from '@moonshot-ai/app-core/client';
-import { openingItem, turnResult } from '@moonshot-ai/app-core/conversation';
+import type { AppTask } from '../../core/api';
+import type { AgentMember, ChatTurn, ConversationProjector, ToolStatus, TurnFileChange } from '../../core/client';
+import type { Translator } from '../../core/contracts';
+import { createConversationProjector, toAgentMember } from '../../core/client';
+import { openingItem, turnResult } from '../../core/conversation';
 import type { ConversationEntry } from './useConversations';
 import type { SideChatOpenResult, SideChatTarget } from '../client/useSideChat';
 import type { TaskOutputState } from '../client/useTaskOutputStream';

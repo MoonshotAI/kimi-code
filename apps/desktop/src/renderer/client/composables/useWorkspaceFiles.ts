@@ -8,9 +8,9 @@ import {
   type KimiWebApi,
   type ReadRequestOptions,
   type SuggestFilesOptions,
-} from '@moonshot-ai/app-core/api';
-import type { FileItem } from '@moonshot-ai/app-core/client';
-import { createImageObjectUrl, expandWorkspacePathTilde, fileUrlPath, isAbsoluteLocalPath, logWarn, pathRelativeTo, releaseImageObjectUrl, workspaceRootKey } from '@moonshot-ai/app-core/lib';
+} from '../../core/api';
+import type { FileItem } from '../../core/client';
+import { createImageObjectUrl, expandWorkspacePathTilde, fileUrlPath, isAbsoluteLocalPath, logWarn, pathRelativeTo, releaseImageObjectUrl, workspaceRootKey } from '../../core/lib';
 import { getClientApi, getDeviceApi } from '../client/api';
 import { filesStore, type FileTreeWorkspaceScope } from '../stores/files';
 import { sessionsStore } from '../stores/sessions';

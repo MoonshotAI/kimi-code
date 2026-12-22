@@ -13,7 +13,7 @@ import {
 import { createFakeKimiWebApi } from '../../src/renderer/client/testing';
 import { pageItems } from '../../src/renderer/features/support';
 import { sessionListStore, workspacesStore } from '../../src/renderer/client/stores';
-import type { AppSession, SessionsPage } from '@moonshot-ai/app-core/api';
+import type { AppSession, SessionsPage } from '../../src/renderer/core/api';
 
 
 beforeEach(() => {

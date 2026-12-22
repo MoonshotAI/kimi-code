@@ -1,4 +1,4 @@
-import type { AppAgentState } from '@moonshot-ai/app-core/api';
+import type { AppAgentState } from '../../../src/renderer/core/api';
 
 const IDLE: AppAgentState = { status: 'idle', compacting: false, planMode: false, swarmMode: false, towerMode: false };
 

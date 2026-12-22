@@ -1,6 +1,6 @@
 import { computed, ref } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AppSession, AppWorkspace } from '@moonshot-ai/app-core/api';
+import type { AppSession, AppWorkspace } from '../../src/renderer/core/api';
 import { useWorkspaceViews, type PanelTab } from '../../src/renderer/client/composables';
 import { resetKimiClientDeps, setKimiClientDeps, initClientApi, resetClientApi } from '../../src/renderer/client/client';
 import { filesStore, sessionsStore, workspacesStore } from '../../src/renderer/client/stores';

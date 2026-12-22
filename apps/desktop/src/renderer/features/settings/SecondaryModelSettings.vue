@@ -11,7 +11,7 @@ import {
   Textarea,
   Tooltip,
 } from '../../ui';
-import type { AppConfig, SecondaryModelConfigPatch } from '@moonshot-ai/app-core/api';
+import type { AppConfig, SecondaryModelConfigPatch } from '../../core/api';
 import {
   arrangeProviderModels,
   buildSecondaryModelConfig,
@@ -25,7 +25,7 @@ import {
   toSecondaryModelConfigPatch,
   type ModelThinkingInfo,
   type SecondaryModelSelectionItem,
-} from '@moonshot-ai/app-core/lib';
+} from '../../core/lib';
 import { useConfirmDialog } from '../../client/composables';
 import { hostsStore, modelsStore } from '../../client/stores';
 import SecondaryModelPicker, { type SecondaryModelGroup } from './SecondaryModelPicker.vue';

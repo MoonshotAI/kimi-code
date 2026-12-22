@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Badge, Button, Icon, Link, Spinner, Tooltip } from '../../../ui';
-import type { AppPluginCapabilities } from '@moonshot-ai/app-core/api';
+import type { AppPluginCapabilities } from '../../../core/api';
 import type {
   McpAuthorizationTarget,
   McpAuthorizationViewState,

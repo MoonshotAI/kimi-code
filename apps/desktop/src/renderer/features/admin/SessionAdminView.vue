@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Button, Icon, IconButton, Tooltip } from '../../ui';
-import { isMacosDesktop } from '@moonshot-ai/app-core/lib';
+import { isMacosDesktop } from '../../core/lib';
 import { useKimiWebClient } from '../../client/client';
 import { useWorkspaceViews } from '../../client/composables';
 import type { SessionAdminBatchDirection, SessionAdminStatusFilter } from '../../client/client';

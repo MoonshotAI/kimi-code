@@ -237,7 +237,7 @@ async function dialogsOnFreshServer(serverValues: Record<string, unknown>) {
     setItem: (key: string, value: string) => storage.set(key, value),
     removeItem: (key: string) => storage.delete(key),
   });
-  const lib = await import('@moonshot-ai/app-core/lib');
+  const lib = await import('../../../src/renderer/core/lib');
   lib.uiPreferences.bind('http://127.0.0.1:58627');
   onboardedSource.read = () => lib.loadOnboarded();
   const clientApi = await import('../../../src/renderer/client/client/api');

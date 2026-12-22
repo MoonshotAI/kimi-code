@@ -5,7 +5,7 @@ import {
   parseEffortSwitchConfig,
   type EffortSwitchAction,
   type EffortSwitchConfig,
-} from '@moonshot-ai/app-core/lib';
+} from '../../core/lib';
 import { clientPinia } from './pinia';
 import { createClientConfigLoader } from './clientConfigLoader';
 

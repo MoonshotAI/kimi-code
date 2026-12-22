@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { AgentMember, ChatTurn, OpenMediaRequest } from '@moonshot-ai/app-core/client/types';
+import type { AgentMember, ChatTurn, OpenMediaRequest } from '../../core/client/types';
 import AgentDetailPanel from './AgentDetailPanel.vue';
 import BashTaskPanel from './BashTaskPanel.vue';
 

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import type { AppCatalogProvider, AppProvider } from '@moonshot-ai/app-core/api';
+import type { AppCatalogProvider, AppProvider } from '../../core/api';
 import { useKimiWebClient } from '../../client/client';
 import { useConfirmDialog, useProviderRegistryActions } from '../../client/composables';
 import {
@@ -30,7 +30,7 @@ import {
   validateProviderForm,
   type ProviderFormState,
   type ProviderPreset,
-} from '@moonshot-ai/app-core/lib';
+} from '../../core/lib';
 import { Badge, Banner, Button, Icon, IconButton, Input, Link, Select, Spinner } from '../../ui';
 import ProviderBrandIcon from './ProviderBrandIcon.vue';
 import ProviderIdField from './ProviderIdField.vue';

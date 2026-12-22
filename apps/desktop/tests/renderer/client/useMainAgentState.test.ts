@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { nextTick } from 'vue';
 
-import type { AppAgentState } from '@moonshot-ai/app-core/api';
+import type { AppAgentState } from '../../../src/renderer/core/api';
 import { useMainAgentState } from '../../../src/renderer/client/composables/useMainAgentState';
 import { agentStatesStore } from '../../../src/renderer/client/stores/agentStates';
 import { sessionRuntimeStore } from '../../../src/renderer/client/stores/sessionRuntime';

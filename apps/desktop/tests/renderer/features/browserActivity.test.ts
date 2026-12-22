@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '../../../src/renderer/i18n';
-import type { ChatTurn, ToolCall } from '@moonshot-ai/app-core/client/types';
-import { summarizeActivity, summarizeLive, type ActivitySummaryItem, type SummaryClause } from '@moonshot-ai/app-core/lib';
+import type { ChatTurn, ToolCall } from '../../../src/renderer/core/client/types';
+import { summarizeActivity, summarizeLive, type ActivitySummaryItem, type SummaryClause } from '../../../src/renderer/core/lib';
 import zh from '../../../src/renderer/i18n/locales/zh/tools';
 import en from '../../../src/renderer/i18n/locales/en/tools';
 import zhBrowser from '../../../src/renderer/i18n/locales/zh/browser';

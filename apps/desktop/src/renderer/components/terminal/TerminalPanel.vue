@@ -4,7 +4,7 @@ import { useI18n } from 'vue-i18n';
 import { useConfirmDialog, usePanelTabDrag } from '../../client/composables';
 import { panelCloseTargets } from '../../client/panel';
 import { PanelContextMenu } from '../../features';
-import { nativePath } from '@moonshot-ai/app-core/lib';
+import { nativePath } from '../../core/lib';
 import { createTerminalCloseGuard } from '../../lib/terminalCloseGuard';
 import { Icon, IconButton, Tooltip } from '../../ui';
 import type { SelectionActionPayload } from '../../client/lib';

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { createApp, h, nextTick, type App } from 'vue';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { Session, WorkspaceView } from '@moonshot-ai/app-core/client/types';
+import type { Session, WorkspaceView } from '../../../src/renderer/core/client/types';
 import { createKimiI18n } from '../../../src/renderer/i18n';
 import SearchSessionsDialog from '../../../src/renderer/features/dialogs/SearchSessionsDialog.vue';
 

@@ -1,4 +1,4 @@
-import type { AppSessionWorktree } from '@moonshot-ai/app-core/api';
+import type { AppSessionWorktree } from '../../core/api';
 
 const MAX_REMEMBERED = 64;
 const originals = new Map<string, AppSessionWorktree>();

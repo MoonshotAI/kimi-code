@@ -1,7 +1,7 @@
 import { ref } from 'vue';
 import { defineStore } from 'pinia';
-import type { FsEntry } from '@moonshot-ai/app-core/api';
-import type { DiffViewLine, DiffFullTexts, FilePreviewRequest } from '@moonshot-ai/app-core/client';
+import type { FsEntry } from '../../core/api';
+import type { DiffViewLine, DiffFullTexts, FilePreviewRequest } from '../../core/client';
 import type { GitStatusEntry } from '../client/types';
 import { track } from '../contracts';
 import { clientPinia } from './pinia';

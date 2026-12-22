@@ -10,7 +10,7 @@ import {
   quotaUsageRows,
   usagePercent,
   usageSeverity,
-} from '@moonshot-ai/app-core/lib';
+} from '../../core/lib';
 import { track } from '../../lib/track';
 import { PlanUpgradeCard } from '../../features';
 import { Button, Spinner, Tooltip } from '../../ui';

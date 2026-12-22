@@ -32,8 +32,8 @@ vi.mock('../../../src/renderer/client/client', async () => {
 });
 
 import { createKimiI18n } from '../../../src/renderer/i18n';
-import type { ChatTurn } from '@moonshot-ai/app-core/client/types';
-import type { TurnFileHistoryChange } from '@moonshot-ai/app-core/api';
+import type { ChatTurn } from '../../../src/renderer/core/client/types';
+import type { TurnFileHistoryChange } from '../../../src/renderer/core/api';
 import { FetchTurnFileChangesKey, type FetchTurnFileChanges, type TurnFileChangesResult } from '../../../src/renderer/client/contracts';
 import ChatPane from '../../../src/renderer/features/chat/ChatPane.vue';
 

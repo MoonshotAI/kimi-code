@@ -1,4 +1,4 @@
-import { logWarn } from '@moonshot-ai/app-core/lib';
+import { logWarn } from '../../core/lib';
 import { getClientApi } from '../client/api';
 import { track } from '../contracts';
 import { sessionsStore } from '../stores/sessions';

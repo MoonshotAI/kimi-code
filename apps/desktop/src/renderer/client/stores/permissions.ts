@@ -1,6 +1,6 @@
 import { computed, ref } from 'vue';
 import { defineStore } from 'pinia';
-import type { PermissionMode } from '@moonshot-ai/app-core/client/types';
+import type { PermissionMode } from '../../core/client/types';
 import {
   loadPermissionBySession,
   loadStickyPermission,
@@ -9,8 +9,8 @@ import {
   savePermissionBySession,
   saveStickyPermission,
   saveStickyPermissionAt,
-} from '@moonshot-ai/app-core/lib';
-import { safeGetString, safeRemove, safeSetString, STORAGE_KEYS } from '@moonshot-ai/app-core/lib';
+} from '../../core/lib';
+import { safeGetString, safeRemove, safeSetString, STORAGE_KEYS } from '../../core/lib';
 import { sessionsStore } from './sessions';
 import { clientPinia } from './pinia';
 import type { PersistSessionProfilePatch } from '../client/useModelProviderState';

@@ -1,6 +1,6 @@
-import { isDaemonApiError, isDaemonNetworkError, type ReadRequestOptions } from '@moonshot-ai/app-core/api';
-import { errorInfo } from '@moonshot-ai/app-core/client';
-import type { Translator } from '@moonshot-ai/app-core/contracts';
+import { isDaemonApiError, isDaemonNetworkError, type ReadRequestOptions } from '../../core/api';
+import { errorInfo } from '../../core/client';
+import type { Translator } from '../../core/contracts';
 import { getClientApi } from '../client/api';
 import { hostsStore } from '../stores/hosts';
 import {
