@@ -1,25 +1,29 @@
 import type { BrowserContext, Page } from '@playwright/test';
 
-import { describeFrame, pictureProblems, type PictureEvent } from './page-rules';
-import { samplePage, type PageSample } from './page-sampler';
+import { describeFrame, pictureProblems, type PictureEvent, type Withdrawal } from './page-rules';
+import { completeSample, samplePage, type PageReport, type SampledText } from './page-sampler';
+import { DRIVER_SCROLL } from './reach';
 
 const REPORT = '__e2ePageSample';
 const FRAMES_KEPT = 400;
 
 export class PageObserver {
   private readonly pages = new Map<Page, PictureEvent[]>();
+  private readonly texts = new Map<Page, Map<string, readonly SampledText[]>>();
 
   static async attach(context: BrowserContext): Promise<PageObserver> {
     const observer = new PageObserver();
-    await context.exposeBinding(REPORT, ({ page }, sample: PageSample) => {
-      observer.eventsOf(page).push(sample);
+    await context.exposeBinding(REPORT, ({ page }, report: PageReport) => {
+      const texts = observer.texts.get(page) ?? new Map<string, readonly SampledText[]>();
+      observer.texts.set(page, texts);
+      observer.eventsOf(page).push(completeSample(report, texts));
     });
-    await context.addInitScript(samplePage, REPORT);
+    await context.addInitScript(samplePage, { report: REPORT, driverScroll: DRIVER_SCROLL });
     return observer;
   }
 
-  withdrawing(page: Page): void {
-    this.eventsOf(page).push({ withdrawn: true });
+  withdrawing(page: Page, withdrawn: Withdrawal['withdrawn']): void {
+    this.eventsOf(page).push({ withdrawn });
   }
 
   problems(): readonly string[] {

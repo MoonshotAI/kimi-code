@@ -258,7 +258,7 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
   }
 
   stop(evidence?: DriverEvidence): Promise<void> {
-    if (this.page !== undefined) this.picture?.withdrawing(this.page);
+    if (this.page !== undefined) this.picture?.withdrawing(this.page, 'stop');
     return this.window().stop(evidence);
   }
 
@@ -295,7 +295,7 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
   }
 
   undo(): Promise<void> {
-    if (this.page !== undefined) this.picture?.withdrawing(this.page);
+    if (this.page !== undefined) this.picture?.withdrawing(this.page, 'undo');
     return this.window().undo();
   }
 

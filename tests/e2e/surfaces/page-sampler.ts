@@ -1,5 +1,21 @@
 /// <reference lib="dom" />
 
+export interface SampledText {
+  readonly element: number;
+  readonly slot: string;
+  readonly text: string;
+  readonly opacity: number;
+}
+
+export interface SampledArea {
+  readonly name: string;
+  readonly acts: number;
+  readonly left: number;
+  readonly top: number;
+  readonly width: number;
+  readonly texts: readonly SampledText[];
+}
+
 export interface SampledRow {
   readonly key: string;
   readonly position: number;
@@ -8,7 +24,9 @@ export interface SampledRow {
   readonly text: string;
   readonly top: number;
   readonly bottom: number;
+  readonly own: number;
   readonly content: boolean;
+  readonly texts: readonly SampledText[];
 }
 
 export interface PageSample {
@@ -30,16 +48,53 @@ export interface PageSample {
   readonly working: string;
   readonly waiting: string;
   readonly queued: readonly string[];
+  readonly wheeled: number;
+  readonly sends: number;
   readonly rows: readonly SampledRow[];
+  readonly areas: readonly SampledArea[];
 }
 
-export function samplePage(report: string): void {
+type Unread<Item extends { readonly texts: readonly SampledText[] }> = Omit<Item, 'texts'> & { readonly texts?: readonly SampledText[] };
+
+export interface PageReport extends Omit<PageSample, 'rows' | 'areas'> {
+  readonly rows: readonly Unread<SampledRow>[];
+  readonly areas: readonly Unread<SampledArea>[];
+}
+
+export function completeSample(report: PageReport, known: Map<string, readonly SampledText[]>): PageSample {
+  const complete = (name: string, texts: readonly SampledText[] | undefined): readonly SampledText[] => {
+    const place = `${report.document} ${name}`;
+    if (texts !== undefined) known.set(place, texts);
+    return known.get(place) ?? [];
+  };
+  return {
+    ...report,
+    rows: report.rows.map((row) => ({ ...row, texts: complete(`row ${row.key}`, row.texts) })),
+    areas: report.areas.map((area) => ({ ...area, texts: complete(area.name, area.texts) })),
+  };
+}
+
+export function samplePage({ report, driverScroll }: { readonly report: string; readonly driverScroll: string }): void {
   if (window !== window.top) return;
   const TEXT = 60;
   const COLUMNS = [0.5, 0.2, 0.8, 0.95, 0.05];
   const LINE = 10;
   const RESTLESS_FRAMES = 60;
-  const deliver = (window as unknown as Record<string, ((sample: PageSample) => Promise<void>) | undefined>)[report];
+  const HIDDEN = 0.05;
+  const PASSING = '.composer-placeholder-overlay, .sending-placeholder, .se .act, .msg-time, .a-time, svg';
+  const NO_TEXTS: readonly SampledText[] = [];
+  const AREAS: readonly (readonly [name: string, selector: string])[] = [
+    ['popup', '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], .ui-menu-floating'],
+    ['toast', '.app-toasts'],
+    ['sidebar', 'aside.side'],
+    ['header', '.chat-header'],
+    ['info', 'aside.session-info'],
+    ['input', '.composer'],
+    ['dock', '.chat-dock'],
+    ['conversation', '.chat-scroll'],
+    ['panel', '.global-preview, .terminal-panel'],
+  ];
+  const deliver = (window as unknown as Record<string, ((sample: PageReport) => Promise<void>) | undefined>)[report];
   if (deliver === undefined) return;
   const channel = new MessageChannel();
   let touched = true;
@@ -48,8 +103,28 @@ export function samplePage(report: string): void {
   let paintedTop = 0;
   let last = '';
   let inputs = 0;
+  let wheeled = 0;
+  let sends = 0;
   let unsettledFrames = 0;
-  const mutations = new MutationObserver(() => {
+  let pointer = '';
+  let animated = new Set<Element>();
+  const acts = new Map<string, number>();
+  const elements = new WeakMap<Element, number>();
+  let known = 0;
+  const numberOf = (element: Element): number => {
+    const number = elements.get(element) ?? (known += 1);
+    elements.set(element, number);
+    return number;
+  };
+  const readings = new Map<Element, readonly SampledText[]>();
+  const sent = new Map<string, readonly SampledText[]>();
+  const forget = (changes: readonly MutationRecord[]): void => {
+    for (const { target, type } of changes) {
+      for (const root of readings.keys()) if (root.contains(target) || (type === 'attributes' && target.contains(root))) readings.delete(root);
+    }
+  };
+  const mutations = new MutationObserver((changes) => {
+    forget(changes);
     touched = true;
     stale = true;
   });
@@ -79,10 +154,85 @@ export function samplePage(report: string): void {
     return false;
   };
 
+  const areaOf = (node: EventTarget | null): string => {
+    const element = node instanceof Element ? node : node instanceof Node ? node.parentElement : null;
+    return AREAS.find(([, selector]) => (element?.closest(selector) ?? null) !== null)?.[0] ?? 'page';
+  };
+
+  const act = (area: string): void => {
+    acts.set(area, (acts.get(area) ?? 0) + 1);
+  };
+  const actsIn = (area: string): number => (acts.get(area) ?? 0) + (acts.get('popup') ?? 0) + (acts.get('page') ?? 0);
+
   const acted = (event: Event): void => {
-    if (event.target instanceof Node && scroller()?.contains(event.target) === true) inputs += 1;
+    const area = areaOf(event.target);
+    act(area);
+    if (area === 'input' && (event instanceof KeyboardEvent ? event.key === 'Enter' : event.type === 'pointerdown')) sends += 1;
+    if (event.target instanceof Node && scroller()?.contains(event.target) === true) {
+      inputs += 1;
+      if (event instanceof WheelEvent) wheeled += event.deltaY;
+    }
   };
   for (const kind of ['pointerdown', 'wheel', 'touchmove', 'keydown']) window.addEventListener(kind, acted, { capture: true, passive: true });
+  let hovered = 'page';
+  window.addEventListener('pointermove', (event) => {
+    const place = `${event.clientX},${event.clientY}`;
+    if (place === pointer) return;
+    pointer = place;
+    const area = areaOf(event.target);
+    if (area !== 'page') act(area);
+    if (hovered !== area && hovered !== 'page') act(hovered);
+    hovered = area;
+  }, { capture: true, passive: true });
+  window.addEventListener(driverScroll, () => {
+    inputs += 1;
+    act('conversation');
+  });
+
+  const endless = (animation: Animation): boolean => animation.effect?.getComputedTiming().iterations === Infinity;
+  const targetOf = (animation: Animation): Element | null => (animation.effect instanceof KeyframeEffect ? animation.effect.target : null);
+
+  const readTexts = (root: Element): readonly SampledText[] => {
+    const texts: SampledText[] = [];
+    const area = areaOf(root);
+    const nested = AREAS.filter(([name]) => name !== area).map(([, selector]) => selector).join(', ');
+    const pulsing = new Set(document.getAnimations().filter(endless).map(targetOf));
+    const walk = (element: Element, above: number, slot: string): void => {
+      const style = getComputedStyle(element);
+      if (style.display === 'none') return;
+      const opacity = above * (pulsing.has(element) ? 1 : Number(style.opacity));
+      if (opacity < HIDDEN) return;
+      if (style.overflow !== 'visible') {
+        const box = element.getBoundingClientRect();
+        if (box.width <= 1 || box.height <= 1) return;
+      }
+      const own = squash([...element.childNodes].map((node) => (node.nodeType === Node.TEXT_NODE ? node.nodeValue : '')).join(' '));
+      if (own !== '' && style.visibility === 'visible') texts.push({ element: numberOf(element), slot, text: own, opacity: Math.round(opacity * 100) / 100 });
+      for (const child of element.children) if (!child.matches(PASSING) && (area === 'conversation' || !child.matches(nested))) walk(child, opacity, child.getAttribute('data-session-id') ?? slot);
+    };
+    let above = 1;
+    for (let parent = root.parentElement; parent !== null; parent = parent.parentElement) above *= Number(getComputedStyle(parent).opacity);
+    walk(root, above, '');
+    return texts;
+  };
+
+  const textsOf = (root: Element): readonly SampledText[] => {
+    const reading = readings.get(root) ?? readTexts(root);
+    readings.set(root, reading);
+    return reading;
+  };
+
+  const shows = (root: Element): boolean => {
+    for (let element: Element | null = root; element !== null; element = element.parentElement) if (Number(getComputedStyle(element).opacity) < HIDDEN) return false;
+    return true;
+  };
+
+  const sampleAreas = (): SampledArea[] => AREAS.flatMap(([name, selector]) => {
+    const roots = [...document.querySelectorAll(selector)].filter((root) => root.getClientRects().length > 0 && (name === 'popup' || areaOf(root) === name) && (root.parentElement?.closest(selector) ?? null) === null);
+    const box = roots[0]?.getBoundingClientRect();
+    if (box === undefined) return [];
+    return [{ name, acts: actsIn(name), left: Math.round(box.left), top: Math.round(box.top), width: Math.round(box.width), texts: name === 'conversation' ? NO_TEXTS : roots.length === 1 ? textsOf(roots[0]!) : roots.flatMap((root) => textsOf(root)) }];
+  });
 
   const describe = (settled: boolean): PageSample => {
     const area = scroller();
@@ -108,7 +258,9 @@ export function samplePage(report: string): void {
           text: squash((bubble ?? row).textContent),
           top: Math.round(box.top - view.top),
           bottom: Math.round(box.bottom - view.top),
-          content: showsContent(row, view),
+          own: Math.round((bubble ?? row).getBoundingClientRect().height),
+          content: showsContent(row, view) && shows(row),
+          texts: textsOf(row),
         });
       }
     }
@@ -131,37 +283,69 @@ export function samplePage(report: string): void {
       working: squash(document.querySelector('.sending-placeholder .wi-label')?.textContent),
       waiting: squash([...document.querySelectorAll('.empty-hint-title, .chat-loading, .compact-divider--live')].filter((element) => visible(element)).map((element) => element.textContent).join(' | ')),
       queued: [...document.querySelectorAll('.q-stack .q-text')].map((element) => squash(element.textContent)),
+      wheeled: Math.round(wheeled),
+      sends,
       rows,
+      areas: sampleAreas(),
     };
+  };
+
+  const unsent = (name: string, texts: readonly SampledText[]): { readonly texts?: readonly SampledText[] } => {
+    if (sent.get(name) === texts) return {};
+    sent.set(name, texts);
+    return { texts };
   };
 
   const measure = (): string => {
     const area = scroller();
     const list = area?.querySelector('.transcript-list')?.getBoundingClientRect();
-    return [location.pathname, inputs, area?.scrollTop, area?.scrollHeight, area?.clientWidth, area?.clientHeight, list?.top, list?.height].join();
+    return [location.pathname, inputs, [...acts.values()].join('/'), area?.scrollTop, area?.scrollHeight, area?.clientWidth, area?.clientHeight, list?.top, list?.height].join();
+  };
+
+  const followAnimations = (): void => {
+    const running = new Set<Element>();
+    for (const animation of document.getAnimations()) {
+      const target = animation.playState === 'running' && !endless(animation) ? targetOf(animation) : null;
+      if (target !== null) running.add(target);
+    }
+    for (const target of new Set([...running, ...animated])) {
+      for (const root of readings.keys()) if (root.contains(target) || target.contains(root)) readings.delete(root);
+      stale = true;
+    }
+    animated = running;
   };
 
   channel.port1.addEventListener('message', () => {
     if (document.visibilityState !== 'visible' || document.body === null) return;
-    const settled = !touched && mutations.takeRecords().length === 0 && (scroller()?.scrollTop ?? 0) === paintedTop;
+    const late = mutations.takeRecords();
+    forget(late);
+    followAnimations();
+    const settled = !touched && late.length === 0 && (scroller()?.scrollTop ?? 0) === paintedTop;
     unsettledFrames = settled ? 0 : unsettledFrames + 1;
     const measured = measure();
     if (settled && !stale && measured === shape) return;
     stale = !settled;
     shape = measured;
     const sample = describe(settled);
-    const { at: _, ...state } = sample;
-    const text = JSON.stringify(state);
+    const report: PageReport = {
+      ...sample,
+      rows: sample.rows.map(({ texts, ...row }) => ({ ...row, ...unsent(`row ${row.key}`, texts) })),
+      areas: sample.areas.map(({ texts, ...area }) => ({ ...area, ...unsent(area.name, texts) })),
+    };
+    for (const root of readings.keys()) if (!root.isConnected) readings.delete(root);
+    const text = JSON.stringify({ ...report, at: 0 });
     if (text === last) return;
     last = text;
-    void deliver(sample).catch(() => undefined);
+    void deliver(report).catch(() => undefined);
   });
   channel.port1.start();
 
   const frame = (): void => {
     const layout = new ResizeObserver(() => {
       layout.disconnect();
-      if (mutations.takeRecords().length > 0) stale = true;
+      const changes = mutations.takeRecords();
+      forget(changes);
+      if (changes.length > 0) stale = true;
       touched = false;
       paintedTop = scroller()?.scrollTop ?? 0;
     });

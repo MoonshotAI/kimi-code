@@ -1,9 +1,9 @@
-import type { PageSample, SampledRow } from './page-sampler';
+import type { PageSample, SampledArea, SampledRow, SampledText } from './page-sampler';
 
-export type PictureRule = 'blank' | 'message-gone' | 'message-nowhere' | 'jump' | 'flicker' | 'restless';
+export type PictureRule = 'blank' | 'message-gone' | 'reply-gone' | 'message-nowhere' | 'jump' | 'flicker' | 'flash' | 'dim' | 'lost' | 'wrong-conversation' | 'restless';
 
 export interface Withdrawal {
-  readonly withdrawn: true;
+  readonly withdrawn: 'undo' | 'stop';
 }
 
 export type PictureEvent = PageSample | Withdrawal;
@@ -19,72 +19,169 @@ export interface PictureProblem {
 const AT_BOTTOM = 2;
 const SAME = 1;
 const JUMP = 4;
+const LATE_MS = 1000;
+const STILL_MS = 150;
+const SETTLED_MS = 5000;
+const HIDDEN_MS = 300;
+const ACTION_MS = 1000;
+const STEPS = 3;
+const DIMMER = 0.2;
 const FRAMES_BEFORE = 6;
 const FRAMES_AFTER = 4;
+const SHARED_ACTS = new Set(['popup', 'toast', 'panel', 'info']);
+
+interface Member {
+  readonly row: SampledRow;
+  readonly finished: boolean;
+}
+
+interface Seen {
+  height: number;
+  gone: { readonly at: number; readonly counts: boolean } | undefined;
+}
+
+interface Watched {
+  readonly since: string;
+  readonly texts: Map<string, Seen>;
+  readonly opacities: Map<number, { best: number; dimmed: number | undefined }>;
+}
+
+interface LiveRow {
+  readonly since: string;
+  readonly position: number;
+  readonly texts: ReadonlySet<string>;
+  readonly height: number;
+  hidden: { readonly at: number; readonly texts: readonly string[] } | undefined;
+}
 
 interface Conversation {
   readonly document: number;
   readonly path: string;
   shown: boolean;
   blank: boolean;
-  restless: boolean;
-  user: SampledRow | undefined;
-  typed: { readonly text: string; readonly size: number; readonly queued: number } | undefined;
+  empty: { readonly at: number; readonly sends: number } | undefined;
+  members: Map<number, Member>;
   following: boolean;
+  reading: boolean;
+  acts: string;
+  movedAt: number;
+  wheel: { readonly from: number; readonly rows: readonly SampledRow[] } | undefined;
+  actedAt: number;
   last: PageSample | undefined;
+  unanswered: { readonly position: number; readonly at: number } | undefined;
   readonly resting: Map<string, { readonly height: number; left: number | undefined }>;
 }
 
 function begin(sample: PageSample): Conversation {
-  return { document: sample.document, path: sample.path, shown: false, blank: false, restless: false, user: undefined, typed: undefined, following: false, last: undefined, resting: new Map() };
+  return { document: sample.document, path: sample.path, shown: false, blank: false, empty: undefined, members: new Map(), following: false, reading: false, acts: '', movedAt: 0, wheel: undefined, actedAt: 0, last: undefined, unanswered: undefined, resting: new Map() };
 }
 
 const heightOf = (row: SampledRow): number => row.bottom - row.top;
+const ownHeightOf = (row: SampledRow): number => (row.kind === 'user' ? row.own : heightOf(row));
+const idle = (sample: PageSample): boolean => sample.working === '' && sample.waiting === '';
+const actsOf = (sample: PageSample, area: string): number => sample.areas.find(({ name }) => name === area)?.acts ?? 0;
+const allActs = (sample: PageSample): string => sample.areas.map(({ name, acts }) => `${name} ${acts}`).join();
+const listed = (texts: readonly string[]): string => texts.slice(0, 3).map((text) => JSON.stringify(text)).join(', ') + (texts.length > 3 ? ` and ${texts.length - 3} more` : '');
 
 function sameArea(before: PageSample, after: PageSample): boolean {
   return before.width === after.width && before.height === after.height && before.composerTop === after.composerTop;
 }
 
-function sameText(left: string, right: string): boolean {
-  return left !== '' && right !== '' && (left.startsWith(right) || right.startsWith(left));
+function keptRows(before: readonly SampledRow[], after: readonly SampledRow[]): { readonly row: SampledRow; readonly old: SampledRow }[] {
+  return after.flatMap((row) => {
+    const old = before.find((candidate) => candidate.key === row.key);
+    return old === undefined ? [] : [{ row, old }];
+  });
 }
 
 function jumped(before: PageSample, after: PageSample): string | undefined {
   if (!sameArea(before, after) || after.size < before.size || after.queued.length !== before.queued.length) return undefined;
-  const kept = after.rows.flatMap((row) => {
-    const old = before.rows.find((candidate) => candidate.key === row.key);
-    return old === undefined ? [] : [{ row, old }];
-  });
+  const kept = keptRows(before.rows, after.rows);
   if (kept.length === 0) {
     if (after.rows.length === 0 || before.rows.length === 0) return undefined;
     const oldest = Math.min(...before.rows.map((row) => row.position));
     const newest = Math.max(...after.rows.map((row) => row.position));
     return newest < oldest ? `message ${oldest} was on screen, then only older messages up to ${newest} were` : undefined;
   }
-  if (kept.some(({ row, old }) => Math.abs(heightOf(row) - heightOf(old)) > SAME)) return undefined;
+  const shrunk = kept.reduce((sum, { row, old }) => sum + Math.max(0, heightOf(old) - heightOf(row)), 0);
+  if (shrunk > SAME) return undefined;
   const down = Math.min(...kept.map(({ row, old }) => row.top - old.top));
-  return down > JUMP ? `message ${kept[0]!.row.position} moved down by ${down} px although no message on screen changed its size` : undefined;
+  return down > JUMP ? `message ${kept[0]!.row.position} moved down by ${down} px although no message on screen got shorter` : undefined;
+}
+
+function movedByItself(before: PageSample, after: PageSample): string | undefined {
+  if (!sameArea(before, after)) return undefined;
+  const moves = keptRows(before.rows, after.rows).map(({ row, old }) => (Math.abs(row.top - old.top) <= Math.abs(row.bottom - old.bottom) ? row.top - old.top : row.bottom - old.bottom));
+  if (moves.length === 0) return before.rows.length === 0 || after.rows.length === 0 ? undefined : 'the user was reading earlier messages, then other ones were on screen';
+  const least = moves.reduce((left, right) => (Math.abs(right) < Math.abs(left) ? right : left));
+  return Math.abs(least) > JUMP ? `the user was reading earlier messages, and they moved by ${least} px by themselves` : undefined;
+}
+
+function overscrolled(from: { readonly from: number; readonly rows: readonly SampledRow[] }, sample: PageSample): string | undefined {
+  const wheeled = sample.wheeled - from.from;
+  const moves = keptRows(from.rows, sample.rows).filter(({ row, old }) => Math.abs(heightOf(row) - heightOf(old)) <= SAME).map(({ row, old }) => old.top - row.top);
+  if (moves.length === 0 || wheeled === 0) return undefined;
+  const least = Math.min(...moves.map((move) => move * Math.sign(wheeled)));
+  return least > Math.abs(wheeled) * 1.5 + JUMP ? `the user scrolled by ${Math.abs(wheeled)} px, but the conversation moved by ${least} px` : undefined;
 }
 
 function flickered(state: Conversation, sample: PageSample): string | undefined {
   let found: string | undefined;
-  const finished = sample.working === '' && sample.waiting === '';
+  const finished = idle(sample);
   for (const row of sample.rows) {
-    if (row.kind === 'user') continue;
-    const height = heightOf(row);
-    const rest = state.resting.get(row.key);
-    if (rest !== undefined) {
-      if (Math.abs(height - rest.height) > SAME) {
-        if (rest.left === undefined || Math.abs(height - rest.height) > Math.abs(rest.left - rest.height)) rest.left = height;
-        if (!finished) continue;
-      } else if (rest.left !== undefined) {
-        found ??= `finished message ${row.position} went from ${rest.height} px to ${rest.left} px high and back`;
-        rest.left = undefined;
-      }
+    const height = ownHeightOf(row);
+    const id = row.kind === 'user' ? `user ${row.position}` : row.key;
+    const rest = state.resting.get(id);
+    if (rest === undefined) {
+      if (finished || row.kind === 'user') state.resting.set(id, { height, left: undefined });
+    } else if (Math.abs(height - rest.height) > SAME) {
+      if (rest.left === undefined || Math.abs(height - rest.height) > Math.abs(rest.left - rest.height)) rest.left = height;
+    } else if (rest.left !== undefined) {
+      found ??= `${row.kind === 'user' ? "the user's" : 'finished'} message ${row.position} went from ${rest.height} px to ${rest.left} px high and back`;
+      rest.left = undefined;
     }
-    if (rest?.height !== height && finished) state.resting.set(row.key, { height, left: undefined });
   }
   return found;
+}
+
+const keyOf = ({ slot, text }: SampledText): string => `${slot}\n${text}`;
+const textOf = (key: string): string => key.slice(key.indexOf('\n') + 1);
+
+function watch(watched: Watched, texts: readonly SampledText[], at: number, height: number, finished: boolean): { readonly flash: string | undefined; readonly dim: string | undefined } {
+  const now = new Set(texts.map(keyOf));
+  const back: string[] = [];
+  const dimmed: string[] = [];
+  let away = 0;
+  let lowest = 1;
+  for (const { element, text, opacity } of texts) {
+    const seen = watched.opacities.get(element) ?? { best: opacity, dimmed: undefined };
+    watched.opacities.set(element, seen);
+    if (opacity < seen.best - DIMMER) {
+      seen.dimmed = Math.min(seen.dimmed ?? 1, opacity);
+      continue;
+    }
+    if (seen.dimmed !== undefined) {
+      dimmed.push(text);
+      lowest = Math.min(lowest, seen.dimmed);
+    }
+    seen.dimmed = undefined;
+    seen.best = Math.max(seen.best, opacity);
+  }
+  for (const key of now) {
+    const seen = watched.texts.get(key);
+    if (seen?.gone?.counts === true) {
+      back.push(textOf(key));
+      away = Math.max(away, at - seen.gone.at);
+    }
+    watched.texts.set(key, { height, gone: undefined });
+  }
+  for (const [key, seen] of watched.texts) {
+    if (!now.has(key)) seen.gone ??= { at, counts: finished || height < seen.height - JUMP };
+  }
+  return {
+    flash: back.length === 0 ? undefined : `${listed(back)} was shown, then not for ${away} ms, then again, and nobody had acted there`,
+    dim: dimmed.length === 0 ? undefined : `${listed(dimmed)} faded to ${Math.round(lowest * 100)}% and came back, and nobody had acted there`,
+  };
 }
 
 export function describeFrame(sample: PageSample): string {
@@ -102,15 +199,48 @@ export function describeFrame(sample: PageSample): string {
   return `${sample.at} ms ${facts.join(', ')}; on screen: ${rows.length === 0 ? 'nothing' : rows.join(', ')}`;
 }
 
+function liveRow(known: LiveRow | undefined, sample: PageSample): LiveRow | undefined {
+  const row = sample.rows.at(-1);
+  if (row === undefined || row.kind === 'user' || row.position !== sample.size || sample.working === '' || sample.waiting !== '') return undefined;
+  const since = `${sample.path} ${actsOf(sample, 'conversation')} ${sample.width} ${sample.height}`;
+  const texts = new Set(row.texts.map(({ text }) => text));
+  const now: LiveRow = { since, position: row.position, texts, height: heightOf(row), hidden: undefined };
+  if (known === undefined || known.since !== since || known.position !== row.position) return now;
+  const hidden = [...known.texts].filter((text) => !texts.has(text));
+  if (hidden.length >= STEPS && now.height < known.height - JUMP) return { ...known, hidden: known.hidden ?? { at: sample.at, texts: hidden } };
+  return texts.size >= known.texts.size ? now : { ...known, hidden: undefined };
+}
+
+function lostSessions(before: SampledArea | undefined, after: SampledArea | undefined): string | undefined {
+  if (before === undefined || after === undefined || after.texts.length === 0) return undefined;
+  const sessions = (area: SampledArea): Map<string, string> => new Map(area.texts.filter(({ slot }) => slot !== '').map(({ slot, text }) => [slot, text]));
+  const old = sessions(before);
+  const now = sessions(after);
+  const gone = [...old].filter(([slot]) => !now.has(slot)).map(([, text]) => text);
+  return gone.length > 0 && now.size < old.size ? `the sidebar no longer lists ${listed(gone)}, and nobody had acted there` : undefined;
+}
+
 export function pictureProblems(events: readonly PictureEvent[]): readonly PictureProblem[] {
   const problems: PictureProblem[] = [];
   const recent: string[] = [];
   const open: { readonly frames: string[]; left: number }[] = [];
-  let withdrawals = 0;
+  const areas = new Map<string, Watched>();
+  let live: LiveRow | undefined;
+  let undone = 0;
+  let stopped = 0;
   let state: Conversation | undefined;
+  let previous: PageSample | undefined;
+  let elsewhere: { readonly path: string; readonly keys: ReadonlySet<string> } | undefined;
+  let strays: { readonly from: string; readonly keys: ReadonlySet<string>; readonly texts: readonly string[] } | undefined;
+  let sidebarActs = -1;
+  let sidebarActedAt = 0;
+  let restless = false;
+  let typed: { readonly text: string; readonly size: number; readonly queued: number; readonly sends: number } | undefined;
+  let sent: { readonly text: string; readonly size: number; readonly queued: number; readonly at: number } | undefined;
   for (const event of events) {
     if ('withdrawn' in event) {
-      withdrawals += 1;
+      if (event.withdrawn === 'undo') undone += 1;
+      else stopped += 1;
       continue;
     }
     const sample = event;
@@ -120,60 +250,173 @@ export function pictureProblems(events: readonly PictureEvent[]): readonly Pictu
       if (problem.left > 0) problem.frames.push(`then ${recent.at(-1)!}`);
       problem.left -= 1;
     }
-    if (state === undefined || state.document !== sample.document || state.path !== sample.path) state = begin(sample);
-    if (withdrawals > 0 && state.user !== undefined && sample.size < state.user.position) {
-      withdrawals -= 1;
-      state = begin(sample);
-    }
-    const waited = state.user;
-    if (waited !== undefined && sample.settled && !sample.covered && sample.size < waited.position) {
-      const moved = sample.rows.find((row) => row.kind === 'user' && row.text === waited.text);
-      if (moved !== undefined) state.user = moved;
-      else if (sameText(sample.composer ?? '', waited.text) || sample.queued.some((text) => sameText(text, waited.text))) state = begin(sample);
-    }
-    const current: Conversation = state;
     const report = (rule: PictureRule, detail: string | undefined): void => {
       if (detail === undefined) return;
       const frames = [...recent];
       problems.push({ rule, at: sample.at, path: sample.path, detail, frames });
       open.push({ frames, left: FRAMES_AFTER });
     };
-
-    const user = sample.rows.findLast((row) => row.kind === 'user' && row.content);
-    if (user !== undefined && user.position >= (current.user?.position ?? 0)) {
-      if (user.position !== current.user?.position) withdrawals = 0;
-      current.user = user;
+    if (state === undefined || state.document !== sample.document || state.path !== sample.path) {
+      strays = undefined;
+      if (state !== undefined && state.document === sample.document && state.last !== undefined && state.last.rows.length > 0) elsewhere = { path: state.path, keys: new Set(state.last.rows.map(({ key }) => key)) };
+      live = undefined;
+      if (state?.document !== sample.document) {
+        areas.clear();
+        previous = undefined;
+        elsewhere = undefined;
+        typed = undefined;
+        sent = undefined;
+      }
+      state = begin(sample);
     }
-    if (sample.restless && !current.restless) report('restless', 'the page kept changing its layout again after every frame, for dozens of frames in a row');
-    current.restless = sample.restless;
+
+    if (sample.restless && !restless) report('restless', 'the page kept changing its layout again after every frame, for dozens of frames in a row');
+    restless = sample.restless;
+    if (live?.hidden !== undefined && sample.at - live.hidden.at >= HIDDEN_MS) {
+      report('lost', `${listed(live.hidden.texts)} left the running reply for ${sample.at - live.hidden.at} ms, and nobody had acted there`);
+      live = undefined;
+    }
     if (!sample.settled || sample.covered) continue;
 
     const shown = sample.rows.some((row) => row.content);
+    const userTexts = new Set(sample.rows.filter(({ kind, content }) => kind === 'user' && content).map(({ text }) => text));
+    if (strays !== undefined && shown && !sample.rows.some(({ key }) => strays!.keys.has(key))) {
+      report('wrong-conversation', `${sample.path} first showed messages of ${strays.from}: ${listed(strays.texts)}`);
+      strays = undefined;
+      state = begin(sample);
+    }
+    const current: Conversation = state;
+    const first = sample.rows[0]?.position ?? 0;
+    const end = sample.rows.at(-1)?.position ?? 0;
+    const missing = [...current.members.values()].filter(({ row }) => {
+      if (sample.size < row.position) return true;
+      if (row.position < first || row.position > end) return false;
+      const there = sample.rows.find(({ position }) => position === row.position);
+      return there === undefined || there.kind !== row.kind || (row.texts.length > 0 && there.texts.length === 0);
+    }).filter(({ row }) => row.kind !== 'user' || !userTexts.has(row.text));
+    if (missing.length > 0) {
+      const latest = Math.max(0, ...[...current.members.values()].filter(({ row }) => row.kind === 'user').map(({ row }) => row.position));
+      const answered = [...current.members.values()].some(({ row }) => row.kind !== 'user' && row.position > latest);
+      const from = Math.min(...missing.map(({ row }) => row.position));
+      const user = missing.find(({ row }) => row.kind === 'user')?.row;
+      const returned = user !== undefined && (sample.composer === user.text || sample.queued.filter((text) => text === user.text).length > (current.last?.queued.filter((text) => text === user.text).length ?? 0));
+      const takenBack = undone > 0 || (stopped > 0 && from === latest && !answered) || (returned && from === latest);
+      if (takenBack) {
+        if (undone > 0) undone -= 1;
+        else if (!returned) stopped -= 1;
+        for (const position of current.members.keys()) if (position >= from) current.members.delete(position);
+        current.shown = current.members.size > 0;
+      } else {
+        const reply = missing.find(({ row, finished }) => row.kind !== 'user' && (finished || (idle(sample) && sample.size < row.position)))?.row;
+        if (shown && user !== undefined) report('message-gone', `the user's message ${JSON.stringify(user.text)} was in the conversation, then left it`);
+        else if (shown && reply !== undefined) report('reply-gone', `finished message ${reply.position} (${listed(reply.texts.map(({ text }) => text))}) was in the conversation, then left it`);
+        for (const { row } of missing) current.members.delete(row.position);
+      }
+      current.last = undefined;
+      current.wheel = undefined;
+      current.unanswered = undefined;
+      current.resting.clear();
+    }
+
     if (current.shown && !shown && !current.blank) report('blank', `the conversation showed messages, then none${sample.waiting === '' ? '' : ` but ${JSON.stringify(sample.waiting)}`}`);
     current.blank = current.shown && !shown;
+    if (shown && !current.shown && current.empty !== undefined && current.empty.sends === sample.sends && sample.at - current.empty.at > LATE_MS) {
+      report('blank', `the page showed an empty conversation for ${sample.at - current.empty.at} ms and did not say it was loading, then showed its messages`);
+    }
+    if (shown || !idle(sample) || !sample.path.startsWith('/sessions/')) current.empty = undefined;
+    else current.empty ??= { at: sample.at, sends: sample.sends };
     current.shown ||= shown;
+    if (shown && elsewhere !== undefined && elsewhere.path !== sample.path) {
+      const shared = sample.rows.filter(({ key, content }) => content && elsewhere!.keys.has(key));
+      strays = shared.length > 0 ? { from: elsewhere.path, keys: new Set(shared.map(({ key }) => key)), texts: shared.map(({ text }) => text) } : undefined;
+      elsewhere = undefined;
+    }
 
-    if (current.user !== undefined && sample.size < current.user.position) {
-      report('message-gone', `the user's message ${JSON.stringify(current.user.text)} was in the conversation, then left it`);
-      current.user = undefined;
+    const tail = sample.rows.at(-1);
+    if (current.unanswered !== undefined && tail !== undefined && tail.kind !== 'user' && tail.content && tail.position === current.unanswered.position + 1 && idle(sample)) {
+      report('reply-gone', `the page looked idle for ${sample.at - current.unanswered.at} ms without the answer to message ${current.unanswered.position}, then showed it`);
+    }
+    if (missing.length === 0 && tail?.kind === 'user' && tail.content && tail.position === sample.size && idle(sample)) current.unanswered ??= { position: tail.position, at: sample.at };
+    else current.unanswered = undefined;
+
+    const newest = Math.max(0, ...current.members.keys());
+    for (const row of sample.rows) {
+      if (!row.content || (row.kind !== 'user' && row.texts.length === 0)) continue;
+      if (row.kind === 'user' && row.position > newest) {
+        undone = 0;
+        stopped = 0;
+      }
+      current.members.set(row.position, { row, finished: idle(sample) || (current.members.get(row.position)?.finished ?? false) });
     }
 
     if (sample.composer !== undefined && sample.composer !== '') {
-      current.typed = sample.working === '' && !sample.composer.startsWith('/') ? { text: sample.composer, size: sample.size, queued: sample.queued.length } : undefined;
-    } else if (sample.working !== '' && current.typed !== undefined) {
-      const { text, size, queued } = current.typed;
-      if (size > 0 && sample.size <= size && sample.queued.length <= queued) {
-        report('message-nowhere', `${JSON.stringify(text)} left the input and the page says ${JSON.stringify(sample.working)}, but the message is neither in the conversation nor in the queue`);
+      typed = sample.composer.startsWith('/') ? undefined : { text: sample.composer, size: sample.size, queued: sample.queued.length, sends: sample.sends };
+      sent = undefined;
+    } else if (typed !== undefined && sample.composer === '' || typed !== undefined && sample.waiting !== '') {
+      if (sample.sends > typed.sends) sent = { ...typed, at: sample.at };
+      typed = undefined;
+    }
+    if (sent !== undefined) {
+      if (userTexts.has(sent.text) || sample.size > sent.size || sample.queued.length > sent.queued) {
+        sent = undefined;
+      } else if (idle(sample) || (sample.working !== '' && (sent.size > 0 || sample.at - sent.at > LATE_MS))) {
+        report('message-nowhere', `${JSON.stringify(sent.text)} left the input and the page ${sample.working === '' ? 'looks idle' : `says ${JSON.stringify(sample.working)}`}, but the message is neither in the conversation nor in the queue`);
+        sent = undefined;
       }
-      current.typed = undefined;
     }
 
-    if (current.last !== undefined && current.last.inputs !== sample.inputs) current.following = false;
+    const last = current.last;
+    const acts = allActs(sample);
+    const inputs = last !== undefined && last.inputs !== sample.inputs;
+    if (last !== undefined && sample.at - current.movedAt > STILL_MS) {
+      current.wheel = undefined;
+      current.reading = !current.following && last.scrollRange > 0;
+    }
+    if (inputs) current.following = false;
     if (sample.scrollRange - sample.scrollTop <= AT_BOTTOM) current.following = true;
-    if (current.last !== undefined && current.following && current.last.inputs === sample.inputs) report('jump', jumped(current.last, sample));
+    if (last !== undefined && acts !== current.acts) {
+      current.reading = false;
+      current.movedAt = sample.at;
+    }
+    if (last !== undefined && acts !== current.acts) strays = undefined;
+    if (last !== undefined && !inputs) {
+      const jump = current.following ? jumped(last, sample) : current.reading ? movedByItself(last, sample) : undefined;
+      report('jump', jump);
+      if (jump !== undefined) current.reading = false;
+    }
+    if (last !== undefined && last.wheeled !== sample.wheeled) current.wheel ??= { from: last.wheeled, rows: last.rows };
+    if (current.wheel !== undefined && last !== undefined) {
+      const beyond = sameArea(last, sample) ? overscrolled(current.wheel, sample) : undefined;
+      report('jump', beyond);
+      if (beyond !== undefined || !sameArea(last, sample)) current.wheel = undefined;
+    }
+    if (last === undefined || last.scrollTop !== sample.scrollTop) current.movedAt = sample.at;
+    current.acts = acts;
 
-    if (current.last !== undefined && (current.last.inputs !== sample.inputs || current.last.width !== sample.width || current.last.height !== sample.height)) current.resting.clear();
+    if (last !== undefined && (inputs || last.width !== sample.width || last.height !== sample.height)) current.resting.clear();
     report('flicker', flickered(current, sample));
+
+    if (last !== undefined && actsOf(last, 'conversation') !== actsOf(sample, 'conversation')) current.actedAt = sample.at;
+    live = sample.at - current.actedAt > ACTION_MS ? liveRow(live, sample) : undefined;
+    const views = [
+      ...sample.areas.filter(({ name }) => name !== 'conversation').map(({ name, texts, acts: own }) => ({ name, texts, height: 0, since: [SHARED_ACTS.has(name) ? acts : own, name === 'sidebar' ? '' : sample.path].join(' '), finished: true })),
+      ...sample.rows.map((row) => ({ name: `row ${row.position}`, texts: row.texts, height: heightOf(row), since: `${actsOf(sample, 'conversation')} ${sample.path}`, finished: idle(sample) || row.position < sample.size })),
+    ];
+    for (const { name, texts, height, since, finished } of views) {
+      const known = areas.get(name);
+      const place = `${since} ${sample.width} ${sample.height}`;
+      const watched = known?.since === place ? known : { since: place, texts: new Map<string, Seen>(), opacities: new Map() };
+      areas.set(name, watched);
+      const { flash, dim } = watch(watched, texts, sample.at, height, finished);
+      report('flash', flash);
+      report('dim', dim);
+    }
+    if (actsOf(sample, 'sidebar') !== sidebarActs) {
+      sidebarActs = actsOf(sample, 'sidebar');
+      sidebarActedAt = sample.at;
+    }
+    if (previous !== undefined && sample.at - sidebarActedAt > SETTLED_MS) report('lost', lostSessions(previous.areas.find(({ name }) => name === 'sidebar'), sample.areas.find(({ name }) => name === 'sidebar')));
+    previous = sample;
     current.last = sample;
   }
   return problems;
