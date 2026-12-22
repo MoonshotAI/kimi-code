@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildWholeFileDiffLines, followDiffLine, followOldLineRanges, parseDiff } from '../src/client';
+import { buildWholeFileDiffLines, followDiffLine, followDiffLines, followOldLineRanges, parseDiff } from '../src/client';
 import type { DiffViewLine } from '../src/client/types';
 
 const BASE = ['alpha', '}', 'beta', '}', 'gamma', '}', 'delta'];
@@ -34,6 +34,13 @@ describe('followDiffLine', () => {
     const deleted = followDiffLine(context, edited, without);
     expect(deleted).toMatchObject({ type: 'del', text: 'gamma', oldNo: 5 });
     expect(followDiffLine(deleted!, without, edited)).toMatchObject({ type: 'context', newNo: 5 });
+  });
+
+  it('follows several lines at once and marks the lost ones', () => {
+    const before = diffOf(BASE.toSpliced(2, 0, 'one', 'two'));
+    const after = diffOf(['top', ...BASE.toSpliced(2, 0, 'one', 'changed')]);
+    const lines = [3, 4, 5].map((no) => lineOf(before, 'newNo', no));
+    expect(followDiffLines(lines, before, after).map((line) => line?.newNo ?? null)).toEqual([4, null, 6]);
   });
 
   it('matches by text when the old side itself moved', () => {

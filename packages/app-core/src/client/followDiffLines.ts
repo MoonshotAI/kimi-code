@@ -40,20 +40,38 @@ function alignLines(
   return matched;
 }
 
+export function followDiffLines(
+  lines: readonly DiffViewLine[],
+  before: readonly DiffViewLine[],
+  after: readonly DiffViewLine[],
+): (DiffViewLine | null)[] {
+  const lazy = <T>(build: () => T): (() => T) => {
+    let built: { value: T } | null = null;
+    return () => (built ??= { value: build() }).value;
+  };
+  if (hasSameOldSide(before, after)) {
+    const byOldNo = lazy(() => new Map(after.flatMap((line) => (line.oldNo === undefined ? [] : [[line.oldNo, line] as const]))));
+    const byNewNo = lazy(() => alignLines(before, after, 'newNo', (item) => (item.oldNo === undefined ? `+${item.text}` : `#${item.oldNo}`)));
+    return lines.map(({ oldNo, newNo }) => {
+      if (oldNo !== undefined) return byOldNo().get(oldNo) ?? null;
+      return newNo === undefined ? null : byNewNo().get(newNo) ?? null;
+    });
+  }
+  const byNewText = lazy(() => alignLines(before, after, 'newNo', (item) => item.text));
+  const byOldText = lazy(() => alignLines(before, after, 'oldNo', (item) => item.text));
+  return lines.map(({ oldNo, newNo }) => {
+    const onNewSide = newNo === undefined ? undefined : byNewText().get(newNo);
+    if (onNewSide !== undefined || oldNo === undefined) return onNewSide ?? null;
+    return byOldText().get(oldNo) ?? null;
+  });
+}
+
 export function followDiffLine(
   line: DiffViewLine,
   before: readonly DiffViewLine[],
   after: readonly DiffViewLine[],
 ): DiffViewLine | null {
-  const { oldNo, newNo } = line;
-  if (hasSameOldSide(before, after)) {
-    if (oldNo !== undefined) return after.find((candidate) => candidate.oldNo === oldNo) ?? null;
-    if (newNo === undefined) return null;
-    return alignLines(before, after, 'newNo', (item) => (item.oldNo === undefined ? `+${item.text}` : `#${item.oldNo}`)).get(newNo) ?? null;
-  }
-  const onNewSide = newNo === undefined ? undefined : alignLines(before, after, 'newNo', (item) => item.text).get(newNo);
-  if (onNewSide !== undefined || oldNo === undefined) return onNewSide ?? null;
-  return alignLines(before, after, 'oldNo', (item) => item.text).get(oldNo) ?? null;
+  return followDiffLines([line], before, after)[0] ?? null;
 }
 
 export function followOldLineRanges(

@@ -20,6 +20,11 @@ export {
   type ChangesViewState,
   type ChangesFileDiffState,
   type ChangesDisplayPrefs,
+  type ChangesCommentAnchor,
+  type ChangesCommentSession,
+  type ChangesCommentSide,
+  type ChangesPanelState,
+  type ChangesScrollMark,
   type TurnDiffUnavailable,
 } from './changes';
 export { useConfigStore, configStore, setConfigHooks, type ConfigHooks } from './config';

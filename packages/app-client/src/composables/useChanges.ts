@@ -25,6 +25,8 @@ import {
 
 const FS_PATH_NOT_FOUND_CODE = 40409;
 
+export type BaseCheck = 'found' | 'missing' | 'failed';
+
 const viewControllers = new Map<string, AbortController>();
 const diffControllers = new Map<string, AbortController>();
 const summaryMemo = new Map<string, Map<string, ChangeFileSummary>>();
@@ -85,6 +87,10 @@ function isAbort(error: unknown): boolean {
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+function isUnknownCommit(error: unknown): boolean {
+  return isDaemonApiError(error) && error.code === FS_PATH_NOT_FOUND_CODE && error.message.startsWith('unknown commit');
 }
 
 function statusFromCode(code: GitFileStatusCode): ChangeFileSummary['status'] {
@@ -344,10 +350,20 @@ export function useChanges() {
       }
 
       let revision: GitRevisionChanges | null = null;
+      let missingBase: string | null = null;
       if (scope === 'commit') revision = await fetchRevision(api, sessionId, root, { scope, ref: commitSha }, signal);
-      else if (scope === 'branch') revision = await fetchRevision(api, sessionId, root, { scope, base: view.baseRef ?? status.defaultBranch }, signal);
+      else if (scope === 'branch') {
+        const base = view.baseRef ?? status.defaultBranch;
+        try {
+          revision = await fetchRevision(api, sessionId, root, { scope, base }, signal);
+        } catch (error) {
+          if (base === undefined || !isUnknownCommit(error)) throw error;
+          missingBase = base;
+        }
+      }
       if (signal.aborted || !store.isViewSeqCurrent(key, seq)) return false;
-      store.commitStatus(key, seq, status, revision);
+      store.commitStatus(key, seq, status, revision, missingBase);
+      if (missingBase !== null) return false;
       store.applyDefaultCollapse(key, changeFilesOf(key).map((f) => f.path));
       return status.statsError === undefined;
     } catch (error) {
@@ -498,6 +514,11 @@ export function useChanges() {
       });
     } catch (error) {
       if (isAbort(error) || signal.aborted) return;
+      if (scope === 'branch' && isUnknownCommit(error)) {
+        store.failDiff(cacheKey, seq, errorMessage(error));
+        void loadChanges(sessionId, { root: opts?.root });
+        return;
+      }
       if (isDaemonApiError(error) && error.code === FS_PATH_NOT_FOUND_CODE) {
         finishDiff({ lines: [], unavailable: 'missing' });
         return;
@@ -519,6 +540,17 @@ export function useChanges() {
       if (commits && commits.length > 0) store.setScope(key, scope, { commitSha: commits[0]!.sha });
     }
     await loadChanges(sessionId, { root: opts?.root });
+  }
+
+  async function checkBase(sessionId: string, ref: string, opts?: { root?: string }): Promise<BaseCheck> {
+    try {
+      await fetchRevision(getClientApi(), sessionId, opts?.root, { scope: 'commit', ref });
+      return 'found';
+    } catch (error) {
+      if (isUnknownCommit(error)) return 'missing';
+      logWarn('[useChanges] checkBase failed', error);
+      return 'failed';
+    }
   }
 
   function refreshChanges(sessionId: string, opts?: { root?: string }): Promise<boolean> {
@@ -553,8 +585,8 @@ export function useChanges() {
         return false;
       }
       const view = store.viewOf(key);
-      if (view.error === null && view.staleError === null) return false;
-      if (view.error !== null && view.errorSource === 'content') {
+      if (view.error === null && view.staleError === null && view.missingBase === null) return false;
+      if (view.missingBase !== null || (view.error !== null && view.errorSource === 'content')) {
         await fetchContent(sessionId, root);
         if (idle() === null) return false;
       }
@@ -618,6 +650,7 @@ export function useChanges() {
     loadChanges,
     loadChangeDiff,
     selectScope,
+    checkBase,
     refreshChanges,
     probeChanges,
     probeFileChanges,

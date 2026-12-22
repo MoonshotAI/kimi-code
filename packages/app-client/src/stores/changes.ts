@@ -1,4 +1,4 @@
-import { ref } from 'vue';
+import { markRaw, ref } from 'vue';
 import { defineStore } from 'pinia';
 import type {
   GitChangeScope,
@@ -43,7 +43,43 @@ export interface ChangesViewState {
   errorSource: 'status' | 'content' | null;
   staleError: string | null;
   statusVersion: number;
+  missingBase: string | null;
   expandedContextByPath: Record<string, number>;
+}
+
+export type ChangesCommentSide = 'old' | 'new' | 'both';
+
+export interface ChangesCommentAnchor {
+  key: string;
+  path: string;
+  side: ChangesCommentSide;
+  covered: readonly DiffViewLine[];
+  lines: readonly DiffViewLine[];
+}
+
+export interface ChangesCommentSession {
+  id: number;
+  shownId: number;
+  caret: { focused: boolean; start: number; end: number } | null;
+}
+
+export interface ChangesScrollMark {
+  selector: string;
+  index: number;
+  top: number;
+  left: number;
+}
+
+export interface ChangesPanelState {
+  currentPath: string | null;
+  treeOverlayOpen: boolean;
+  treeFilter: string;
+  collapsedDirs: ReadonlySet<string>;
+  commitExpanded: boolean;
+  comment: ChangesCommentAnchor | null;
+  commentDraft: string;
+  commentSession: ChangesCommentSession;
+  scrollMarks: readonly ChangesScrollMark[];
 }
 
 export interface ChangesDisplayPrefs {
@@ -115,8 +151,30 @@ function createViewState(): ChangesViewState {
     errorSource: null,
     staleError: null,
     statusVersion: 0,
+    missingBase: null,
     expandedContextByPath: {},
   };
+}
+
+function createPanelState(): ChangesPanelState {
+  return {
+    currentPath: null,
+    treeOverlayOpen: false,
+    treeFilter: '',
+    collapsedDirs: new Set(),
+    commitExpanded: false,
+    comment: null,
+    commentDraft: '',
+    commentSession: markRaw({ id: 0, shownId: 0, caret: null }),
+    scrollMarks: [],
+  };
+}
+
+function sameLines(a: readonly DiffViewLine[], b: readonly DiffViewLine[]): boolean {
+  return a.length === b.length && a.every((line, index) => {
+    const other = b[index]!;
+    return line.type === other.type && line.text === other.text && line.oldNo === other.oldNo && line.newNo === other.newNo;
+  });
 }
 
 export function changesViewKey(sessionId: string, root?: string): string {
@@ -178,6 +236,8 @@ export const useChangesStore = defineStore('kimi.changes', () => {
   const collapsedByScope = ref<Record<string, Record<string, true>>>({});
   const revealedLines = ref<Record<string, readonly DiffLineRange[]>>({});
   const scrollTopByView = ref<Record<string, number>>({});
+  const panelStates = ref<Record<string, ChangesPanelState>>({});
+  const panelWidth = ref<number | null>(null);
   const prefs = ref<ChangesDisplayPrefs>(loadPrefs());
   let generation = 0;
   const viewSeqs = new Map<string, number>();
@@ -192,6 +252,11 @@ export const useChangesStore = defineStore('kimi.changes', () => {
 
   function peekView(key: string): ChangesViewState | undefined {
     return views.value[key];
+  }
+
+  function panelStateOf(key: string): ChangesPanelState {
+    panelStates.value[key] ??= createPanelState();
+    return panelStates.value[key];
   }
 
   function isViewSeqCurrent(key: string, seq: number): boolean {
@@ -222,6 +287,7 @@ export const useChangesStore = defineStore('kimi.changes', () => {
     if (nextTurns !== undefined) view.turnNumbers = nextTurns;
     if (changed) {
       view.error = null;
+      view.missingBase = null;
       if (scope !== 'commit' && scope !== 'branch') view.revision = null;
       if (scope === 'commit' || scope === 'branch' || scope === 'turn') view.loading = true;
     }
@@ -237,8 +303,8 @@ export const useChangesStore = defineStore('kimi.changes', () => {
       if (!preserve && view.scope !== 'commit' && view.scope !== 'branch') view.loading = false;
     } else {
       view.loading = true;
+      view.error = null;
     }
-    view.error = null;
     return seq;
   }
 
@@ -247,11 +313,13 @@ export const useChangesStore = defineStore('kimi.changes', () => {
     seq: number,
     status: GitStatusEntry,
     revision: GitRevisionChanges | null,
+    missingBase: string | null = null,
   ): void {
     if (!isViewSeqCurrent(key, seq)) return;
     const view = viewOf(key);
     view.status = status;
     view.revision = revision;
+    view.missingBase = missingBase;
     view.statusVersion += 1;
     view.loading = false;
     view.refreshing = false;
@@ -357,6 +425,10 @@ export const useChangesStore = defineStore('kimi.changes', () => {
   function commitDiff(cacheKey: string, seq: number, state: Omit<ChangesFileDiffState, 'loading' | 'refreshing'>): void {
     if (diffSeqs.get(cacheKey) !== seq) return;
     const previous = diffs.value[cacheKey]?.lines ?? [];
+    if (sameLines(previous, state.lines)) {
+      diffs.value[cacheKey] = { ...state, lines: previous, loading: false, refreshing: false };
+      return;
+    }
     const revealed = revealedLines.value[cacheKey];
     if (revealed !== undefined && previous.length > 0 && state.lines.length > 0) {
       revealedLines.value[cacheKey] = followOldLineRanges(revealed, previous, state.lines);
@@ -416,6 +488,9 @@ export const useChangesStore = defineStore('kimi.changes', () => {
     for (const key of Object.keys(scrollTopByView.value)) {
       if (key === sessionId || key.startsWith(prefix)) delete scrollTopByView.value[key];
     }
+    for (const key of Object.keys(panelStates.value)) {
+      if (key.startsWith(prefix)) delete panelStates.value[key];
+    }
     for (const key of Object.keys(revealedLines.value)) {
       if (key.startsWith(prefix)) delete revealedLines.value[key];
     }
@@ -428,6 +503,8 @@ export const useChangesStore = defineStore('kimi.changes', () => {
     collapsedByScope.value = {};
     revealedLines.value = {};
     scrollTopByView.value = {};
+    panelStates.value = {};
+    panelWidth.value = null;
     viewSeqs.clear();
     diffSeqs.clear();
   }
@@ -439,6 +516,8 @@ export const useChangesStore = defineStore('kimi.changes', () => {
     scrollTopByView,
     scrollTopOf,
     setScrollTop,
+    panelStateOf,
+    panelWidth,
     prefs,
     viewOf,
     peekView,

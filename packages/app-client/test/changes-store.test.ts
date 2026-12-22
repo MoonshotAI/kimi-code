@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { GitStatusEntry, KimiWebApi } from '@moonshot-ai/app-core/api';
+import { DaemonApiError, type GitStatusEntry, type KimiWebApi } from '@moonshot-ai/app-core/api';
 import { initClientApi, resetClientApi } from '../src/client/api';
 import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
 import { changesScopeId, changesStore, changesViewKey } from '../src/stores/changes';
@@ -577,6 +577,71 @@ describe('changesStore and useChanges', () => {
       broken = false;
       await expect(probeChanges('s1', { root: '/repo' })).resolves.toBe(true);
       expect(view.error).toBeNull();
+    });
+
+    const unknownCommit = (): DaemonApiError => new DaemonApiError({ code: 40409, msg: 'unknown commit: gone', requestId: 'r1' });
+
+    it('tells a found base, a missing base and a failed check apart without touching the view', async () => {
+      const { loadChanges, checkBase } = useChanges();
+      apiMock.getGitStatus.mockResolvedValue(baseStatus());
+      await loadChanges('s1', { root: '/repo' });
+      const before = JSON.stringify(changesStore().viewOf(key));
+
+      await expect(checkBase('s1', 'main', { root: '/repo' })).resolves.toBe('found');
+      expect(apiMock.getGitStatus.mock.lastCall![1]).toMatchObject({ root: '/repo', revision: { scope: 'commit', ref: 'main' } });
+      apiMock.getGitStatus.mockRejectedValueOnce(unknownCommit());
+      await expect(checkBase('s1', 'gone', { root: '/repo' })).resolves.toBe('missing');
+      apiMock.getGitStatus.mockRejectedValueOnce(new Error('offline'));
+      await expect(checkBase('s1', 'main', { root: '/repo' })).resolves.toBe('failed');
+      expect(JSON.stringify(changesStore().viewOf(key))).toBe(before);
+    });
+
+    it('drops the old files when a base disappears and brings them back when it returns', async () => {
+      let gone = false;
+      apiMock.getGitStatus.mockImplementation(async (_sid: string, input: { revision?: unknown }) => {
+        if (input.revision && gone) throw unknownCommit();
+        return input.revision ? { ...baseStatus(), revision: { files: [{ path: 'src/a.ts', indexStatus: 'modified', worktreeStatus: 'unchanged' }], additions: 1, deletions: 0 } } : baseStatus();
+      });
+      const { selectScope, loadChanges, probeChanges, changeFilesOf } = useChanges();
+      await selectScope('s1', 'branch', { root: '/repo', baseRef: 'gone' });
+      const view = changesStore().viewOf(key);
+      expect(changeFilesOf(key)).toHaveLength(1);
+
+      gone = true;
+      await loadChanges('s1', { root: '/repo' });
+      expect(view).toMatchObject({ missingBase: 'gone', error: null, revision: null });
+      expect(changeFilesOf(key)).toEqual([]);
+
+      gone = false;
+      await expect(probeChanges('s1', { root: '/repo' })).resolves.toBe(true);
+      expect(view.missingBase).toBeNull();
+      expect(changeFilesOf(key)).toHaveLength(1);
+    });
+
+    it('keeps the update error while a retry is running', async () => {
+      const { loadChanges } = useChanges();
+      apiMock.getGitStatus.mockResolvedValueOnce(baseStatus());
+      await loadChanges('s1', { root: '/repo' });
+      apiMock.getGitStatus.mockRejectedValueOnce(new Error('offline'));
+      await loadChanges('s1', { root: '/repo' });
+      const view = changesStore().viewOf(key);
+      const pending = deferred<GitStatusEntry>();
+      apiMock.getGitStatus.mockReturnValueOnce(pending.promise);
+      const retry = loadChanges('s1', { root: '/repo' });
+      expect(view.error).toBe('offline');
+      pending.resolve(baseStatus());
+      await retry;
+      expect(view.error).toBeNull();
+    });
+
+    it('keeps panel state per session and clears it with the session', () => {
+      const store = changesStore();
+      store.panelStateOf(changesViewKey('s1', '/repo')).commentDraft = 'mine';
+      expect(store.panelStateOf(changesViewKey('s2', '/repo')).commentDraft).toBe('');
+      store.panelStateOf(changesViewKey('s2', '/repo')).treeFilter = 'other';
+      store.$resetSession('s1');
+      expect(store.panelStateOf(changesViewKey('s1', '/repo')).commentDraft).toBe('');
+      expect(store.panelStateOf(changesViewKey('s2', '/repo')).treeFilter).toBe('other');
     });
 
     it('does not warn about git for the last turn of a folder that never had a git status', async () => {
