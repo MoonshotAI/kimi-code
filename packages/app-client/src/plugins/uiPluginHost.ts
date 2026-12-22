@@ -668,6 +668,10 @@ export function reportPluginSandboxCrash(pluginId: string, message: string): voi
   recordPluginDiagnostic(pluginId, 'runtime-error', message, undefined, 'crash');
 }
 
+export function dismissPluginCrashError(pluginId: string): void {
+  delete pluginCrashErrors[pluginId];
+}
+
 function isScopeDeclaredInManifest(
   declared: AppPluginUiPermissions | undefined,
   required: AppPluginPermissionScope,
@@ -2511,12 +2515,18 @@ async function handleRpcRequest(
           : typeof params['timeout_ms'] === 'number' && Number.isFinite(params['timeout_ms'])
             ? params['timeout_ms']
             : undefined;
+      const rawRedirect = params['redirect'];
+      const redirect =
+        rawRedirect === 'follow' || rawRedirect === 'manual' || rawRedirect === 'error'
+          ? rawRedirect
+          : undefined;
       const result = await api.pluginNetFetch(pluginId, {
         url,
         ...(reqMethod !== undefined ? { method: reqMethod } : {}),
         ...(Object.keys(headers).length > 0 ? { headers } : {}),
         ...(body !== undefined ? { body } : {}),
         ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+        ...(redirect !== undefined ? { redirect } : {}),
       });
       return {
         status: result.status,
@@ -5366,6 +5376,7 @@ export function useUiPlugins(): {
   dispatchDeepLink: typeof dispatchPluginDeepLink;
   clearPluginDiagnostics: typeof clearPluginDiagnostics;
   reportPluginSandboxCrash: typeof reportPluginSandboxCrash;
+  dismissPluginCrashError: typeof dismissPluginCrashError;
 } {
   return {
     pluginDevMode: activePluginDevMode,
@@ -5408,5 +5419,6 @@ export function useUiPlugins(): {
     dispatchDeepLink: dispatchPluginDeepLink,
     clearPluginDiagnostics,
     reportPluginSandboxCrash,
+    dismissPluginCrashError,
   };
 }

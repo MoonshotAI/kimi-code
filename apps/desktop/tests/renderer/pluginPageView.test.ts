@@ -15,6 +15,9 @@ const fakes = vi.hoisted(() => ({
   pendingRuntimePermissionRequest: { value: null as UiPluginRuntimePermissionRequest | null },
   reloadPluginSandbox: vi.fn(async () => true),
   requestPluginPermissionApproval: vi.fn(async () => true),
+  dismissPluginCrashError: vi.fn((pluginId: string) => {
+    delete fakes.pluginCrashErrors[pluginId];
+  }),
 }));
 
 vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => {
@@ -40,6 +43,7 @@ vi.mock('@moonshot-ai/app-client/plugins', async (importOriginal) => {
       activePluginPageKey: fakes.activePluginPageKey,
       pluginCrashErrors: fakes.pluginCrashErrors,
       pendingRuntimePermissionRequest: fakes.pendingRuntimePermissionRequest,
+      dismissPluginCrashError: fakes.dismissPluginCrashError,
     }),
   };
 });
@@ -181,5 +185,41 @@ describe('PluginPageView', () => {
     await nextTick();
 
     expect(gate?.classList.contains('is-dialog-open')).toBe(true);
+  });
+
+  it('dismisses crash banner when clicking plugin-crash-dismiss-btn', async () => {
+    fakes.pages = [
+      {
+        key: 'acme-board:home',
+        pluginId: 'acme-board',
+        id: 'home',
+        title: 'Board Home',
+        iconName: 'plugin',
+        isLocalAsset: true,
+        hasMount: true,
+        usesHostFrame: true,
+        iframeSandbox: 'allow-scripts',
+        iframeAllow: '',
+        bootNonce: 1,
+        needsPermissionApproval: false,
+      },
+    ];
+    fakes.pluginCrashErrors['acme-board'] = 'Unhandled promise rejection';
+
+    const el = mountView();
+    await nextTick();
+
+    expect(el.querySelector('[data-testid="plugin-page-crash-bar"]')).not.toBeNull();
+    const dismissBtn = el.querySelector<HTMLButtonElement>(
+      '[data-testid="plugin-crash-dismiss-btn"]',
+    );
+    expect(dismissBtn).not.toBeNull();
+
+    dismissBtn?.click();
+    await nextTick();
+
+    expect(fakes.dismissPluginCrashError).toHaveBeenCalledWith('acme-board');
+    expect(fakes.pluginCrashErrors['acme-board']).toBeUndefined();
+    expect(el.querySelector('[data-testid="plugin-page-crash-bar"]')).toBeNull();
   });
 });

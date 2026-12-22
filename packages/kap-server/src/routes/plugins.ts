@@ -1231,6 +1231,7 @@ export function registerPluginsRoutes(
         403: httpErrorSchema(ErrorCode.HOST_NOT_ALLOWED),
         404: httpErrorSchema(ErrorCode.PLUGIN_NOT_FOUND),
         413: httpErrorSchema(ErrorCode.FILE_TOO_LARGE),
+        502: httpErrorSchema(ErrorCode.INTERNAL_ERROR),
       },
       description:
         'Proxy an outbound HTTP/HTTPS fetch on behalf of an enabled UI plugin strictly limited to its granted permissions.network origins',
@@ -1545,7 +1546,7 @@ async function handlePluginWorktreeCheckMerged(
   }
 }
 
-const PLUGIN_NET_FETCH_DEFAULT_TIMEOUT_MS = 15_000;
+const PLUGIN_NET_FETCH_DEFAULT_TIMEOUT_MS = 30_000;
 const PLUGIN_NET_FETCH_MAX_TIMEOUT_MS = 60_000;
 const PLUGIN_NET_FETCH_MAX_BYTES = 5 * 1024 * 1024;
 const PLUGIN_NET_FETCH_MAX_REDIRECTS = 5;
@@ -1571,7 +1572,6 @@ const HOP_BY_HOP_RESPONSE_HEADERS = new Set([
   'keep-alive',
   'proxy-authenticate',
   'proxy-authorization',
-  'set-cookie',
   'te',
   'trailer',
   'transfer-encoding',
@@ -1641,6 +1641,7 @@ async function handlePluginNetFetch(
       headers?: Record<string, string>;
       body?: string;
       timeout_ms?: number;
+      redirect?: 'follow' | 'manual' | 'error';
     };
   },
   reply: PluginsReply,
@@ -1717,6 +1718,7 @@ async function handlePluginNetFetch(
     return;
   }
 
+  const redirectMode = req.body.redirect ?? 'follow';
   const timeoutMs = Math.min(
     PLUGIN_NET_FETCH_MAX_TIMEOUT_MS,
     Math.max(1, req.body.timeout_ms ?? PLUGIN_NET_FETCH_DEFAULT_TIMEOUT_MS),
@@ -1737,41 +1739,54 @@ async function handlePluginNetFetch(
         redirect: 'manual',
         signal,
       });
-      if (
-        upstream.status >= 300 &&
-        upstream.status < 400 &&
-        hop < PLUGIN_NET_FETCH_MAX_REDIRECTS
-      ) {
-        const location = upstream.headers.get('location');
-        if (location) {
+      if (upstream.status >= 300 && upstream.status < 400) {
+        if (redirectMode === 'manual') {
+          break;
+        }
+        if (redirectMode === 'error' && upstream.status !== 304) {
           await upstream.body?.cancel().catch(() => {});
-          let nextUrl: URL;
-          try {
-            nextUrl = new URL(location, currentUrl.href);
-          } catch {
-            reply.code?.(400);
-            reply.send(
-              errEnvelope(ErrorCode.VALIDATION_FAILED, 'Invalid redirect target URL', req.id),
-            );
-            return;
+          reply.code?.(502);
+          reply.send(
+            errEnvelope(
+              ErrorCode.INTERNAL_ERROR,
+              'Redirect encountered while redirect mode is set to error',
+              req.id,
+            ),
+          );
+          return;
+        }
+        if (hop < PLUGIN_NET_FETCH_MAX_REDIRECTS) {
+          const location = upstream.headers.get('location');
+          if (location) {
+            await upstream.body?.cancel().catch(() => {});
+            let nextUrl: URL;
+            try {
+              nextUrl = new URL(location, currentUrl.href);
+            } catch {
+              reply.code?.(400);
+              reply.send(
+                errEnvelope(ErrorCode.VALIDATION_FAILED, 'Invalid redirect target URL', req.id),
+              );
+              return;
+            }
+            if (!isPluginNetworkFetchUrlAllowed(nextUrl.href, effectivePermissions)) {
+              await rejectBlockedUrl(
+                `Redirect target "${nextUrl.href}" is not permitted by plugin "${info.id}" network permissions`,
+              );
+              return;
+            }
+            if (
+              upstream.status === 303 ||
+              ((upstream.status === 301 || upstream.status === 302) && currentMethod === 'POST')
+            ) {
+              currentMethod = 'GET';
+              currentBody = undefined;
+              delete outgoingHeaders['content-type'];
+              delete outgoingHeaders['Content-Type'];
+            }
+            currentUrl = nextUrl;
+            continue;
           }
-          if (!isPluginNetworkFetchUrlAllowed(nextUrl.href, effectivePermissions)) {
-            await rejectBlockedUrl(
-              `Redirect target "${nextUrl.href}" is not permitted by plugin "${info.id}" network permissions`,
-            );
-            return;
-          }
-          if (
-            upstream.status === 303 ||
-            ((upstream.status === 301 || upstream.status === 302) && currentMethod === 'POST')
-          ) {
-            currentMethod = 'GET';
-            currentBody = undefined;
-            delete outgoingHeaders['content-type'];
-            delete outgoingHeaders['Content-Type'];
-          }
-          currentUrl = nextUrl;
-          continue;
         }
       }
       break;
@@ -1797,8 +1812,19 @@ async function handlePluginNetFetch(
 
     const rawResHeaders: Record<string, string> = {};
     upstream.headers.forEach((val, key) => {
+      if (key.toLowerCase() === 'set-cookie') return;
       rawResHeaders[key] = val;
     });
+    const setCookies =
+      typeof upstream.headers.getSetCookie === 'function' ? upstream.headers.getSetCookie() : [];
+    if (setCookies.length > 0) {
+      rawResHeaders['set-cookie'] = setCookies.join(', ');
+    } else {
+      const fallbackSetCookie = upstream.headers.get('set-cookie');
+      if (fallbackSetCookie) {
+        rawResHeaders['set-cookie'] = fallbackSetCookie;
+      }
+    }
     const responseHeaders = stripHopByHopHeaders(rawResHeaders, HOP_BY_HOP_RESPONSE_HEADERS);
 
     reply.send(

@@ -2996,6 +2996,7 @@ POST /api/v1/plugins/{plugin_id}/net:fetch request.body: string optional
 POST /api/v1/plugins/{plugin_id}/net:fetch request.headers: object optional
 POST /api/v1/plugins/{plugin_id}/net:fetch request.headers{*}: string optional
 POST /api/v1/plugins/{plugin_id}/net:fetch request.method: string minLength=1 optional
+POST /api/v1/plugins/{plugin_id}/net:fetch request.redirect: enum "error"|"follow"|"manual" optional
 POST /api/v1/plugins/{plugin_id}/net:fetch request.timeout_ms: integer minimum=1 maximum=120000 optional
 POST /api/v1/plugins/{plugin_id}/net:fetch request.url: string minLength=1
 POST /api/v1/plugins/{plugin_id}/net:fetch request: object closed
@@ -3020,6 +3021,7 @@ POST /api/v1/plugins/{plugin_id}/net:fetch response 400: shape a642160a
 POST /api/v1/plugins/{plugin_id}/net:fetch response 403: shape 159d8045
 POST /api/v1/plugins/{plugin_id}/net:fetch response 404: shape 9284928a
 POST /api/v1/plugins/{plugin_id}/net:fetch response 413: shape b2ce4116
+POST /api/v1/plugins/{plugin_id}/net:fetch response 502: shape c8fef53e
 POST /api/v1/plugins/{plugin_id}/net:fetch: operation
 POST /api/v1/plugins/{plugin_id}/settings:resolve param path:plugin_id: string minLength=1
 POST /api/v1/plugins/{plugin_id}/settings:resolve response 200: oneOf

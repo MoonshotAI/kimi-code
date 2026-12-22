@@ -1008,4 +1008,137 @@ describe('KAP Extension v1 (per-plugin HMAC asset tokens, kimi-ui.css, baked hos
       await removeDirectory(workDir);
     }
   });
+
+  it('supports net:fetch redirect modes (manual, follow, error) while preserving location and set-cookie headers on 3xx responses', async () => {
+    await setUiPluginsFlag(true);
+
+    let ssoHopRequests = 0;
+    const upstreamFixture = await startHttpFixture((req, res) => {
+      if (req.url === '/auth/start') {
+        res.writeHead(
+          302,
+          'Found',
+          {
+            location: 'https://sso.unlisted.example.com/login?state=abc',
+            'set-cookie': [
+              'auth_nonce=nonce-1; Path=/; HttpOnly',
+              'auth_flow=sso; Path=/; SameSite=Lax',
+            ],
+            'content-type': 'text/plain; charset=utf-8',
+          },
+        );
+        res.end('redirecting to sso');
+        return;
+      }
+      if (req.url === '/local-redirect') {
+        res.writeHead(302, 'Found', { location: '/local-target' });
+        res.end();
+        return;
+      }
+      if (req.url === '/local-target') {
+        ssoHopRequests += 1;
+        res.writeHead(200, 'OK', { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ landed: true }));
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    const allowedOrigin = upstreamFixture.origin;
+
+    try {
+      const redirectPluginDir = await writePluginFixture(fixturesDir, 'net-redirect-plugin', {
+        name: 'net-redirect-plugin',
+        version: '0.1.0',
+        main: './dist/index.js',
+        permissions: {
+          network: [allowedOrigin],
+        },
+      });
+      const installRes = await fetch(`${baseUrl}/api/v1/plugins`, {
+        method: 'POST',
+        headers: authHeaders(server, { 'content-type': 'application/json' }),
+        body: JSON.stringify({ source: redirectPluginDir, grant_permissions: true }),
+      });
+      expect(installRes.status).toBe(200);
+
+      const manualRes = await fetch(`${baseUrl}/api/v1/plugins/net-redirect-plugin/net:fetch`, {
+        method: 'POST',
+        headers: authHeaders(server, { 'content-type': 'application/json' }),
+        body: JSON.stringify({
+          url: `${allowedOrigin}/auth/start`,
+          redirect: 'manual',
+        }),
+      });
+      expect(manualRes.status).toBe(200);
+      const manualBody = (await manualRes.json()) as Envelope<{
+        status: number;
+        status_text: string;
+        headers: Record<string, string>;
+        body_text: string;
+      }>;
+      expect(manualBody.code).toBe(0);
+      expect(manualBody.data.status).toBe(302);
+      expect(manualBody.data.headers['location']).toBe(
+        'https://sso.unlisted.example.com/login?state=abc',
+      );
+      expect(manualBody.data.headers['set-cookie']).toContain('auth_nonce=nonce-1');
+      expect(manualBody.data.headers['set-cookie']).toContain('auth_flow=sso');
+      expect(manualBody.data.body_text).toBe('redirecting to sso');
+
+      const defaultFollowDenied = await fetch(
+        `${baseUrl}/api/v1/plugins/net-redirect-plugin/net:fetch`,
+        {
+          method: 'POST',
+          headers: authHeaders(server, { 'content-type': 'application/json' }),
+          body: JSON.stringify({
+            url: `${allowedOrigin}/auth/start`,
+          }),
+        },
+      );
+      expect(defaultFollowDenied.status).toBe(403);
+      const deniedBody = (await defaultFollowDenied.json()) as Envelope<null>;
+      expect(deniedBody.msg).toContain(
+        'Redirect target "https://sso.unlisted.example.com/login?state=abc" is not permitted',
+      );
+
+      const explicitFollowAllowed = await fetch(
+        `${baseUrl}/api/v1/plugins/net-redirect-plugin/net:fetch`,
+        {
+          method: 'POST',
+          headers: authHeaders(server, { 'content-type': 'application/json' }),
+          body: JSON.stringify({
+            url: `${allowedOrigin}/local-redirect`,
+            redirect: 'follow',
+          }),
+        },
+      );
+      expect(explicitFollowAllowed.status).toBe(200);
+      const followAllowedBody = (await explicitFollowAllowed.json()) as Envelope<{
+        status: number;
+        body_text: string;
+      }>;
+      expect(followAllowedBody.data.status).toBe(200);
+      expect(followAllowedBody.data.body_text).toBe(JSON.stringify({ landed: true }));
+      expect(ssoHopRequests).toBe(1);
+
+      const errorModeRes = await fetch(`${baseUrl}/api/v1/plugins/net-redirect-plugin/net:fetch`, {
+        method: 'POST',
+        headers: authHeaders(server, { 'content-type': 'application/json' }),
+        body: JSON.stringify({
+          url: `${allowedOrigin}/local-redirect`,
+          redirect: 'error',
+        }),
+      });
+      expect(errorModeRes.status).toBe(502);
+      const errorModeBody = (await errorModeRes.json()) as Envelope<null>;
+      expect(errorModeBody.code).not.toBe(0);
+      expect(errorModeBody.msg).toContain(
+        'Redirect encountered while redirect mode is set to error',
+      );
+      expect(ssoHopRequests).toBe(1);
+    } finally {
+      await upstreamFixture.close();
+    }
+  });
 });

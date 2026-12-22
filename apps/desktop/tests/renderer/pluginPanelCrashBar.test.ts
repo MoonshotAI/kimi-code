@@ -1,0 +1,244 @@
+// @vitest-environment jsdom
+import { createApp, defineComponent, h, nextTick, ref, type App } from 'vue';
+import { createPinia } from 'pinia';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { IconResolverKey } from '@moonshot-ai/app-ui';
+import { getIcon, type IconName } from '@moonshot-ai/app-ui/icons';
+import { initClientApi } from '@moonshot-ai/app-client/client';
+import { __resetPluginsForTests, usePanelTabs, usePlugins } from '@moonshot-ai/app-client/composables';
+import { panelApiKey } from '@moonshot-ai/app-client/panel';
+import {
+  __resetUiPluginHostForTests,
+  attachUiPluginPort,
+  reportPluginSandboxCrash,
+  startUiPluginHost,
+  useUiPlugins,
+} from '@moonshot-ai/app-client/plugins';
+import { createFakeKimiWebApi, showOnlyWorkspace } from '@moonshot-ai/app-client/testing';
+
+vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@moonshot-ai/app-client/client')>();
+  return {
+    ...actual,
+    useKimiWebClient: () => ({
+      activeSessionId: ref('session-1'),
+      status: ref({ cwd: '/workspace' }),
+      turns: ref([]),
+      sideChatRunningOf: () => false,
+      sideChatSendingOf: () => false,
+      sideChatTurnsOf: () => [],
+      sideChatTargetsOfSession: () => [],
+      closeSideChat: vi.fn(),
+      openSideChatOn: vi.fn(async () => ({ target: null, sent: false })),
+      startSessionAndOpenSideChat: vi.fn(async () => null),
+      auxiliaryConversations: {
+        getEntry: vi.fn(() => undefined),
+        activate: vi.fn(),
+        deactivate: vi.fn(),
+        loadOlder: vi.fn(async () => {}),
+      },
+      activeAppTasks: ref([]),
+    }),
+  };
+});
+
+vi.mock('@moonshot-ai/app-core/composables', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@moonshot-ai/app-core/composables')>();
+  return { ...actual, useAppearance: () => ({ fontScale: ref('medium') }) };
+});
+
+vi.mock('@moonshot-ai/app-markdown', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@moonshot-ai/app-markdown')>()),
+  Markdown: { render: () => null },
+}));
+
+vi.mock('../../src/renderer/composables/useNativeTerminal', () => ({
+  useNativeTerminal: () => ({
+    available: false,
+    allTabs: ref([]),
+    panelTabOf: () => undefined,
+    moveTabToBottom: () => null,
+    inspect: () => ({}),
+  }),
+}));
+
+vi.mock('../../src/renderer/lib/browserOverlayMenu', () => ({
+  registerBrowserOverlayMenu: () => ({
+    available: false,
+    open: ref(false),
+    dispose() {},
+    close() {},
+    toggle() {},
+    show() {},
+    refresh() {},
+  }),
+}));
+
+vi.mock('../../src/renderer/components/terminal/PanelTermTab.vue', () => ({
+  default: defineComponent({ render: () => null }),
+}));
+
+import PanelTabs from '../../src/renderer/components/panel/PanelTabs.vue';
+
+describe('PanelTabs plugin crash bar dismiss', () => {
+  let app: App | null = null;
+  let host: HTMLDivElement | null = null;
+
+  beforeEach(() => {
+    __resetUiPluginHostForTests();
+    __resetPluginsForTests();
+    initClientApi(
+      createFakeKimiWebApi({
+        reportPluginDiagnostic: vi.fn(async () => ({ ok: true as const })),
+      }),
+    );
+    showOnlyWorkspace('workspace-1');
+    localStorage.clear();
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe() {}
+        disconnect() {}
+        unobserve() {}
+      },
+    );
+    vi.stubGlobal('matchMedia', () => ({
+      matches: false,
+      addEventListener() {},
+      removeEventListener() {},
+    }));
+    host = document.createElement('div');
+    document.body.append(host);
+  });
+
+  afterEach(() => {
+    app?.unmount();
+    app = null;
+    host?.remove();
+    host = null;
+    __resetUiPluginHostForTests();
+    __resetPluginsForTests();
+    localStorage.clear();
+  });
+
+  it('clears pluginCrashErrors[pluginId] when clicking plugin-crash-dismiss-btn in PanelTabs', async () => {
+    usePlugins().state.uiPluginsEnabled = true;
+    usePlugins().state.installed = [
+      {
+        id: 'acme-board',
+        displayName: 'Acme Board',
+        version: '1.0.0',
+        enabled: true,
+        state: 'ok',
+        skillCount: 0,
+        mcpServerCount: 0,
+        enabledMcpServerCount: 0,
+        hookCount: 0,
+        commandCount: 0,
+        hasErrors: false,
+        source: 'git',
+        origin: 'custom',
+        installedAt: '2026-12-01T00:00:00.000Z',
+        ui: {
+          panels: [{ id: 'sidebar', title: 'Board Panel' }],
+        },
+      },
+    ];
+
+    startUiPluginHost({ theme: () => 'light', locale: () => 'en' });
+    const fakePort = {
+      postMessage: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      start: vi.fn(),
+      close: vi.fn(),
+    };
+    attachUiPluginPort(
+      {
+        pluginId: 'acme-board',
+        displayName: 'Acme Board',
+        manifest: {
+          panels: [{ id: 'sidebar', title: 'Board Panel' }],
+        },
+      },
+      fakePort,
+    );
+
+    const panel = usePanelTabs({
+      client: {
+        activeSessionId: ref('session-1'),
+        turns: ref([]),
+        activeAppTasks: ref([]),
+        auxiliaryConversations: {
+          getEntry: vi.fn(() => undefined),
+          activate: vi.fn(),
+          deactivate: vi.fn(),
+          loadOlder: vi.fn(async () => {}),
+        },
+        getDraftPromotion: vi.fn(() => null),
+        startSessionAndOpenSideChat: vi.fn(async () => null),
+        openSideChatOn: vi.fn(async () => ({ target: null, sent: false })),
+        closeSideChat: vi.fn(),
+        sideChatTargetsOfSession: vi.fn(() => []),
+      } as never,
+      sideWidth: ref(280),
+      t: (key) => key,
+    });
+
+    const uiPlugins = useUiPlugins();
+    const entry = uiPlugins.panels.value.find((item) => item.key === 'acme-board:sidebar')!;
+    expect(entry).toBeDefined();
+    panel.openPluginPanel({
+      pluginId: entry.pluginId,
+      panelId: entry.id,
+      title: entry.title,
+      expandable: entry.expandable,
+    });
+
+    reportPluginSandboxCrash('acme-board', 'Temporary hydration glitch');
+    expect(uiPlugins.pluginCrashErrors['acme-board']).toBe('Temporary hydration glitch');
+
+    app = createApp(
+      defineComponent({
+        render: () =>
+          h(PanelTabs, {
+            panel,
+            filePreview: {
+              previewLoadStartedSeq: ref(0),
+              previewLoadedSeq: ref(0),
+              previewTarget: ref(null),
+              openFilePreview: vi.fn(async () => {}),
+              closeFilePreview: vi.fn(),
+            } as never,
+            onOpenMedia: vi.fn(),
+            onOpenBtw: vi.fn(),
+            onOpenTerm: vi.fn(),
+            canOpenTerm: false,
+            canOpenBrowser: false,
+            browserOccluded: false,
+            onQuoteAction: vi.fn(),
+          }),
+      }),
+    );
+    app.use(createPinia());
+    app.use(createKimiI18n({ locale: 'en' }));
+    app.provide(IconResolverKey, (name: string) => getIcon(name as IconName)?.component);
+    app.provide(panelApiKey, undefined);
+    app.mount(host!);
+    await nextTick();
+
+    const crashBar = host!.querySelector('.pt-plugin-bar.is-crash');
+    expect(crashBar).not.toBeNull();
+    const dismissBtn = host!.querySelector<HTMLButtonElement>(
+      '[data-testid="plugin-crash-dismiss-btn"]',
+    );
+    expect(dismissBtn).not.toBeNull();
+
+    dismissBtn!.click();
+    await nextTick();
+
+    expect(uiPlugins.pluginCrashErrors['acme-board']).toBeUndefined();
+    expect(host!.querySelector('.pt-plugin-bar.is-crash')).toBeNull();
+  });
+});
