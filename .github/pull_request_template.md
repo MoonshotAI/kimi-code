@@ -14,7 +14,7 @@ See https://github.com/MoonshotAI/kimi-code/blob/main/CONTRIBUTING.md for more.
 
 ## 截图与录屏
 
-<!-- 涉及 Kimi Code 产品的改动必须有。动态的变化用 GIF，静态的用截图，可以在图上标注。 -->
+<!-- 改动涉及 Kimi Code 产品时，必须附上前后对比图：左边是改动前，右边是改动后，每个场景一行。有动态效果时用 GIF，需要时在图上标注。 -->
 
 ## 主要改动
 
