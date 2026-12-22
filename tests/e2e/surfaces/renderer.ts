@@ -50,6 +50,8 @@ import {
   type CustomProvider,
   type FeedbackOptions,
   type FileChange,
+  type ChangesCommentPlace,
+  type ChangesFreshness,
   type ChangesScope,
   type ChangesWidth,
   type GitChanges,
@@ -196,6 +198,16 @@ const CHANGES_SCOPES: { readonly [S in ChangesScope]: string } = { uncommitted: 
 const CHANGES_CONTEXT = '.cdl-row.is-context .cdl-code, .cdl-code.is-context.cdl-left';
 const CHANGES_SPLIT_ROW = '.cdl-srow';
 const CHANGES_UNIFIED_ROW = '.cdl-row';
+const CHANGES_ROW = '.cdl-row, .cdl-srow';
+const CHANGES_GAP = /^\d+ unchanged lines?$/;
+const CHANGES_REFRESH = 'Refresh';
+const CHANGES_REFRESHING = '.ctb-spin';
+const CHANGES_UP_TO_DATE = 'Up to date';
+const CHANGES_OUTDATED = 'Could not update. These changes may be out of date.';
+const COMMENT_ON_LINE = /^Comment on (?:deleted )?line \d+$/;
+const COMMENT_BOX = '.ccb';
+const COMMENTED_CODE = ':is(.cdl-row, .cdl-srow):has(+ .ccb) .cdl-code:not(.cdl-left)';
+const COMMENT_LINE_GONE = 'This line is no longer in the diff. Your comment is kept.';
 const CHANGES_TREE = 'File tree';
 const CHANGES_TREE_OVERLAY = '.cp-tree-frame.is-overlay';
 const CHANGES_OPTIONS = 'Display options';
@@ -1024,6 +1036,8 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     const label = lines.length === 1 ? '1 unchanged line' : `${lines.length} unchanged lines`;
     const context = async (): Promise<string[]> => card.locator(CHANGES_CONTEXT).allTextContents();
     const button = card.getByRole('button', { name: label, exact: true });
+    const gaps = async (): Promise<string[]> => (await card.getByRole('button', { name: CHANGES_GAP }).allTextContents()).map(squashed);
+    const before = await gaps();
     await this.press(verb, JSON.stringify(label), button);
     let shown: string[] = [];
     try {
@@ -1040,6 +1054,92 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
       const missing = lines.filter((line) => !shown.includes(line));
       throw new Error(`${verb} pressed ${JSON.stringify(label)} in ${JSON.stringify(path)}, but it still hides ${JSON.stringify(missing)}.\n${await this.describe()}`, { cause });
     }
+    const others = before.filter((gap) => gap !== label);
+    const left = await gaps();
+    if (JSON.stringify(left) !== JSON.stringify(others)) {
+      throw new Error(`${verb} pressed ${JSON.stringify(label)} in ${JSON.stringify(path)}, and the other folded parts changed from ${JSON.stringify(others)} to ${JSON.stringify(left)}.\n${await this.describe()}`);
+    }
+  }
+
+  async startChangesComment(path: string, line: string, text: string): Promise<void> {
+    const verb = 'startChangesComment()';
+    const panel = await this.openChanges(verb);
+    const row = this.changesRow(panel, path, line);
+    const box = panel.locator(COMMENT_BOX);
+    try {
+      await row.hover({ timeout: TIMEOUTS.wait });
+    } catch (cause) {
+      throw new Error(`${verb} found no line ${JSON.stringify(line)} in the diff of ${JSON.stringify(path)}: ${reasonOf(cause)}\n${await this.describe()}`, { cause });
+    }
+    await this.press(verb, `the comment button on ${JSON.stringify(line)}`, row.getByRole('button', { name: COMMENT_ON_LINE }).last());
+    await this.wait('the comment box to open', async () => ((await box.getByRole('textbox').isVisible()) ? true : undefined));
+    await box.getByRole('textbox').pressSequentially(text, { timeout: TIMEOUTS.wait });
+  }
+
+  async expectChangesComment(text: string, place: ChangesCommentPlace): Promise<void> {
+    const verb = 'expectChangesComment()';
+    const panel = await this.openChanges(verb);
+    const box = panel.locator(COMMENT_BOX);
+    const wanted = place === 'line gone' ? `a note that the line is gone` : `the line ${JSON.stringify(place.line)} of ${JSON.stringify(place.path)}`;
+    let shown = 'no comment box';
+    try {
+      await until(
+        `the comment ${JSON.stringify(text)} to stay open with ${wanted}`,
+        async () => {
+          if ((await box.count()) !== 1) {
+            shown = 'no comment box';
+            return undefined;
+          }
+          const held = await box.getByRole('textbox').inputValue({ timeout: TIMEOUTS.wait });
+          const gone = (await box.getByText(COMMENT_LINE_GONE, { exact: true }).count()) > 0;
+          const above = (await panel.locator(COMMENTED_CODE).allTextContents()).at(-1) ?? null;
+          shown = `${JSON.stringify(held)} ${gone ? 'with a note that the line is gone' : `under ${JSON.stringify(above)}`}`;
+          if (held !== text) return undefined;
+          if (place === 'line gone') return gone ? true : undefined;
+          return !gone && above === place.line && (await panel.locator(`${CHANGES_FILE}[data-path=${JSON.stringify(place.path)}]`).locator(COMMENT_BOX).count()) === 1 ? true : undefined;
+        },
+        { timeoutMs: TIMEOUTS.wait },
+      );
+    } catch (cause) {
+      if (!(cause instanceof WaitTimeoutError)) throw cause;
+      throw new Error(`${verb} wanted the comment ${JSON.stringify(text)} with ${wanted}, but the Changes view shows ${shown}.\n${await this.describe()}`, { cause });
+    }
+  }
+
+  async refreshChanges(outcome: ChangesFreshness): Promise<void> {
+    const verb = 'refreshChanges()';
+    const panel = await this.openChanges(verb);
+    const upToDate = this.page.getByRole('status').getByText(CHANGES_UP_TO_DATE, { exact: true });
+    if ((await upToDate.count()) > 0) await this.wait(`the last ${JSON.stringify(CHANGES_UP_TO_DATE)} to go away`, async () => ((await upToDate.count()) === 0 ? true : undefined));
+    await this.press(verb, CHANGES_REFRESH, panel.getByRole('button', { name: CHANGES_REFRESH, exact: true }));
+    const said = await this.wait('the refresh of the Changes view to end', async () => {
+      if ((await upToDate.count()) > 0) return 'current' as const;
+      return (await panel.locator(CHANGES_REFRESHING).count()) === 0 && (await this.changesOutdated(panel)) ? ('outdated' as const) : undefined;
+    });
+    if (said !== outcome || (await this.changesOutdated(panel)) !== (outcome === 'outdated')) {
+      throw new Error(`${verb} wanted the refresh to end ${outcome}, but it ended ${said}.\n${await this.describe()}`);
+    }
+  }
+
+  async expectChangesFreshness(state: ChangesFreshness): Promise<void> {
+    const verb = 'expectChangesFreshness()';
+    const panel = await this.openChanges(verb);
+    const wanted = state === 'outdated';
+    try {
+      await until(`the Changes view to be ${state}`, async () => ((await this.changesOutdated(panel)) === wanted ? true : undefined), { timeoutMs: TIMEOUTS.wait });
+    } catch (cause) {
+      if (!(cause instanceof WaitTimeoutError)) throw cause;
+      throw new Error(`${verb} wanted the Changes view to ${wanted ? 'warn' : 'stop warning'} that it may be out of date, but it ${wanted ? 'shows no warning' : 'still warns'}.\n${await this.describe()}`, { cause });
+    }
+  }
+
+  private async changesOutdated(panel: Locator): Promise<boolean> {
+    return (await panel.getByRole('alert').getByText(CHANGES_OUTDATED, { exact: true }).count()) > 0;
+  }
+
+  private changesRow(panel: Locator, path: string, line: string): Locator {
+    const code = this.page.locator('.cdl-code').filter({ hasText: new RegExp(`^${line.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`) });
+    return panel.locator(`${CHANGES_FILE}[data-path=${JSON.stringify(path)}]`).locator(CHANGES_ROW).filter({ has: code }).first();
   }
 
   async expectChangesLayout(width: ChangesWidth): Promise<void> {

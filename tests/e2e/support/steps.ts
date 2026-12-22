@@ -90,7 +90,14 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
       ? '用户看 Changes 视图（没开着就按 Ctrl+Shift+G 打开），检查工作区没有改动'
       : `用户看 Changes 视图（没开着就按 Ctrl+Shift+G 打开），检查列出${Object.entries(files).map(([path, change]) => `${GIT_STATUS_WORDS[change.status]}${fileChangeWords(path, change)}`).join('、')}，逐个点开核对改动的行`,
   selectChangesScope: (scope) => `用户在 Changes 视图的范围菜单里选${CHANGES_SCOPE_WORDS[scope]}`,
-  expandUnchangedLines: (path, lines) => `用户在 Changes 视图里点开${quote(path)}收起的 ${lines.length} 行未改动内容，检查这些行一次全部出现`,
+  expandUnchangedLines: (path, lines) => `用户在 Changes 视图里点开${quote(path)}收起的 ${lines.length} 行未改动内容，检查这些行一次全部出现，其他收起的部分不动`,
+  startChangesComment: (path, line, text) => `用户在 Changes 视图里给${quote(path)}的${quote(line)}这一行写评论${quote(text)}，先不发送`,
+  expectChangesComment: (text, place) =>
+    place === 'line gone'
+      ? `检查没写完的评论${quote(text)}还在，并说明这一行已不在差异里`
+      : `检查没写完的评论${quote(text)}还在${quote(place.path)}的${quote(place.line)}这一行下面`,
+  refreshChanges: (outcome) => (outcome === 'current' ? '用户在 Changes 视图里点刷新，检查提示已是最新' : '用户在 Changes 视图里点刷新，检查提示更新失败、改动可能过时，不说已是最新'),
+  expectChangesFreshness: (state) => (state === 'current' ? '检查 Changes 视图不再提示改动可能过时' : '检查 Changes 视图提示改动可能过时'),
   expectCommitButtonsBesideTree: (subject) => `用户把右侧面板拖到最窄，在 Changes 视图里选提交${quote(subject)}并展开提交卡片，再打开文件树，检查卡片上的按钮没被文件树挡住、都能点，然后按 Esc 收起文件树`,
   expectChangesLayout: (width) =>
     width === 'wide'

@@ -206,6 +206,10 @@ export const VERBS = {
   expectGitChanges: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_SHOWS_GIT_CHANGES, checksInterface: true },
   selectChangesScope: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_SHOWS_GIT_CHANGES, checksInterface: false },
   expandUnchangedLines: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_SHOWS_GIT_CHANGES, checksInterface: true },
+  startChangesComment: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_SHOWS_GIT_CHANGES, checksInterface: false },
+  expectChangesComment: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_SHOWS_GIT_CHANGES, checksInterface: true },
+  refreshChanges: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_SHOWS_GIT_CHANGES, checksInterface: true },
+  expectChangesFreshness: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_SHOWS_GIT_CHANGES, checksInterface: true },
   expectCommitButtonsBesideTree: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_SHOWS_GIT_CHANGES, checksInterface: true },
   expectChangesLayout: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_SHOWS_GIT_CHANGES, checksInterface: true },
   stopTask: { on: ['tui', 'desktop', 'web'], absentBecause: NO_TASK_STOP_OVER_ACP, checksInterface: false },
@@ -500,6 +504,10 @@ export type GitChanges = Readonly<Record<string, GitFileChange>>;
 
 export type ChangesScope = 'uncommitted' | 'staged' | 'unstaged' | 'branch';
 
+export type ChangesFreshness = 'current' | 'outdated';
+
+export type ChangesCommentPlace = 'line gone' | { readonly path: string; readonly line: string };
+
 export type ChangesWidth = 'narrow' | 'wide';
 
 export function changedLinesOf({ added, removed }: FileChange): ChangedLines {
@@ -627,6 +635,10 @@ interface VerbSignatures {
   expectGitChanges(files: GitChanges): Promise<void>;
   selectChangesScope(scope: ChangesScope): Promise<void>;
   expandUnchangedLines(path: string, lines: readonly string[]): Promise<void>;
+  startChangesComment(path: string, line: string, text: string): Promise<void>;
+  expectChangesComment(text: string, place: ChangesCommentPlace): Promise<void>;
+  refreshChanges(outcome: ChangesFreshness): Promise<void>;
+  expectChangesFreshness(state: ChangesFreshness): Promise<void>;
   expectCommitButtonsBesideTree(subject: string): Promise<void>;
   expectChangesLayout(width: ChangesWidth): Promise<void>;
   stopTask(description: string): Promise<void>;

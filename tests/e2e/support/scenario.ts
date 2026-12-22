@@ -1303,7 +1303,7 @@ class ScenarioSession {
           async () => {
             const key = workspaceKey(path);
             await seedFiles(root, { [key]: content });
-            this.declared.set(key, contentDigest(content));
+            if (!this.gitWorkspace || !key.startsWith('.git/')) this.declared.set(key, contentDigest(content));
           },
           stepOptions({ action: 'workspace.write', args: [path, content] }, callerLocation()),
         ),
