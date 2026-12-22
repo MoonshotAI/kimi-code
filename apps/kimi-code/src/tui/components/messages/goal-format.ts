@@ -11,3 +11,7 @@ export function formatGoalElapsed(ms: number): string {
 export function pluralizeGoalCount(n: number, singular: string, plural?: string): string {
   return `${String(n)} ${n === 1 ? singular : (plural ?? `${singular}s`)}`;
 }
+
+export function singleSpaced(text: string): string {
+  return text.replaceAll(/\s+/g, ' ').trim();
+}
