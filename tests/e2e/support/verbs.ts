@@ -332,6 +332,7 @@ export const VERBS = {
   answerPageDialog: { on: ['desktop'], absentBecause: ONLY_DESKTOP_HAS_A_BROWSER, checksInterface: false },
   closeBrowserTab: { on: ['desktop'], absentBecause: ONLY_DESKTOP_HAS_A_BROWSER, checksInterface: false },
   setSitePermission: { on: ['desktop'], absentBecause: ONLY_DESKTOP_HAS_A_BROWSER, checksInterface: false },
+  copyFromLinkedPage: { on: ['desktop'], absentBecause: ONLY_DESKTOP_HAS_A_BROWSER, checksInterface: true },
   deleteSiteData: { on: ['desktop'], absentBecause: ONLY_DESKTOP_HAS_A_BROWSER, checksInterface: false },
   runInTerminal: { on: ['desktop'], absentBecause: ONLY_DESKTOP_HAS_A_TERMINAL_PANEL, checksInterface: false },
   expectTerminal: { on: ['desktop'], absentBecause: ONLY_DESKTOP_HAS_A_TERMINAL_PANEL, checksInterface: true },
@@ -760,6 +761,7 @@ interface VerbSignatures {
   answerPageDialog(message: string, button: string): Promise<void>;
   closeBrowserTab(title: string): Promise<void>;
   setSitePermission(permission: string, setting: SitePermissionSetting): Promise<void>;
+  copyFromLinkedPage(link: string, button: string, copied: string): Promise<void>;
   deleteSiteData(): Promise<void>;
   runInTerminal(command: string): Promise<void>;
   expectTerminal(line: string): Promise<void>;
@@ -948,4 +950,5 @@ export interface SurfaceLaunch {
   readonly secondTerminal?: true;
   readonly windowsConsole?: true;
   readonly windowsClipboard?: string;
+  readonly localPages?: true;
 }

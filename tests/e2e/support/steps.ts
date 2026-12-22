@@ -191,6 +191,7 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   answerPageDialog: (message, button) => `用户在写着${quote(message)}的网页对话框里点「${button}」`,
   closeBrowserTab: (title) => `用户关掉内置浏览器里标题为${quote(title)}的标签`,
   setSitePermission: (permission, setting) => `用户在地址栏的站点信息里把「${permission}」设成「${setting}」`,
+  copyFromLinkedPage: (link, button, copied) => `用户点开回复里的本地页面链接${quote(link)}，在页面上按「${button}」，剪贴板里是${quote(copied)}`,
   deleteSiteData: () => '用户在地址栏的站点信息里删除这个站点的数据',
   setPlanMode: (state) => (state === 'on' ? '用户打开计划模式' : '用户关掉计划模式'),
   btw: (question, reply) => `用户用 /btw 问旁路问题${quote(question)}，看到旁路回答${quote(reply)}后回到主对话`,

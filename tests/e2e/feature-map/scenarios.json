@@ -20,6 +20,7 @@
     {"file": "approval/reject-keeps-file.spec.ts", "features": ["32", "A14", "K104", "L03", "T57"]},
     {"file": "approval/reject-with-feedback-tells-the-model.spec.ts", "features": ["32", "K104", "L02", "T57"]},
     {"file": "approval/stop-while-waiting-drops-the-command.spec.ts", "features": ["34", "A17", "K120", "L06"]},
+    {"file": "browser/a-copy-button-in-a-linked-local-page-fills-the-clipboard.spec.ts", "features": ["91"]},
     {"file": "browser/a-dialog-left-open-when-the-turn-ends-reaches-the-next-turns-once.spec.ts", "features": ["95"]},
     {"file": "browser/a-form-the-agent-leaves-is-not-sent-again-until-the-agent-repeats-it.spec.ts", "features": ["95"]},
     {"file": "browser/a-site-permission-prompt-waits-for-the-user-and-block-reaches-the-page.spec.ts", "features": ["91"]},
