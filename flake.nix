@@ -171,7 +171,7 @@
               inherit (finalAttrs) pname version src pnpmWorkspaces;
               inherit pnpm;
               fetcherVersion = 5;
-              hash = "sha256-39ZaLp6WIFOg3lpklHBYybNqW6fPhdoA7LqFBnL/i68=";
+              hash = "sha256-dA0NuwMdrl4m3R9yOzQ5zrnQc88CsXtonRXiibIgLJ0=";
             };
 
             nativeBuildInputs = [
