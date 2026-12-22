@@ -1271,6 +1271,7 @@ export class TowerStore {
       }
       const next = { ...state };
       delete next.handover;
+      if (stopped !== undefined) next.lastHandover = stopped;
       if (nextNeedsRestart) next.handoverNeedsUserRestart = true;
       else delete next.handoverNeedsUserRestart;
       await this.save(next);
@@ -1947,6 +1948,19 @@ export class TowerStore {
       this.inboxItemVisibleTo(callerName, item),
     );
     return items.slice(0, Math.max(1, limit));
+  }
+
+  async completionReportsByMission(): Promise<
+    ReadonlyMap<string, { readonly body: string; readonly from: string; readonly sentAt: string }>
+  > {
+    const byMission = new Map<string, { body: string; from: string; sentAt: string }>();
+    for (const item of await this.listInboxItems()) {
+      if (item.action !== 'complete' || item.scope === undefined || item.from === TOWER_NAME) continue;
+      if (!byMission.has(item.scope)) {
+        byMission.set(item.scope, { body: item.body, from: item.from, sentAt: item.sentAt });
+      }
+    }
+    return byMission;
   }
 
   async readUnreadInbox(callerName: string, limit: number): Promise<readonly TowerInboxItem[]> {

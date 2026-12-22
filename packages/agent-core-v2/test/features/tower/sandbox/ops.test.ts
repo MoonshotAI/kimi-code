@@ -2820,10 +2820,13 @@ describe('handover ops and review gates', () => {
 
     const activeState = await store.load();
     expect(activeState.handover?.inheritedMissionIds).toEqual(['M1']);
+    expect(activeState.handover?.preexistingMissionIds).toEqual(['M1']);
     const journal = await readFile(join(repo, '.tower', 'HANDOVER.md'), 'utf8');
     expect(journal).toContain('## Inherited Live Board');
     expect(journal).toContain('M1 [completed/build] Build engine');
     expect(journal).toContain('w-engine (worker) mission M1');
+    expect(journal).toContain('## Final Handoff Summary');
+    expect(journal).toContain('### 交付结论');
 
     const planned = await run(ix.createInstance(TowerPlanOp), {
       missions: [{ title: 'Follow-up handover bet', scope: ['src/ui/**'] }],
@@ -2833,13 +2836,29 @@ describe('handover ops and review gates', () => {
     const stopped = await run(ix.createInstance(TowerHandoverStopOp), { reason: 'shift done' });
     expect(stopped.isError).toBeFalsy();
     const reportText = typeof stopped.output === 'string' ? stopped.output : JSON.stringify(stopped.output);
-    expect(reportText).toContain('接班时板上已有的 mission（共 1 个');
-    expect(reportText).toContain('交接期间新建的 mission（共 1 个');
-    const inheritedIdx = reportText.indexOf('`M1` **completed** Build engine');
-    const newIdx = reportText.indexOf('`M2` **');
-    expect(inheritedIdx).toBeGreaterThan(0);
-    expect(newIdx).toBeGreaterThan(inheritedIdx);
+    const createdHeaderIdx = reportText.indexOf('交接期间新建的 mission（共 1 个');
+    const inheritedHeaderIdx = reportText.indexOf('接班时未完结的遗留 mission（共 1 个');
+    expect(createdHeaderIdx).toBeGreaterThan(0);
+    expect(inheritedHeaderIdx).toBeGreaterThan(createdHeaderIdx);
+    const newIdx = reportText.indexOf('`M2`', createdHeaderIdx);
+    const inheritedIdx = reportText.indexOf('`M1`', inheritedHeaderIdx);
+    expect(newIdx).toBeGreaterThan(createdHeaderIdx);
+    expect(newIdx).toBeLessThan(inheritedHeaderIdx);
+    expect(inheritedIdx).toBeGreaterThan(inheritedHeaderIdx);
     expect(currentPermissionMode).toBe('yolo');
+
+    const mainStatus = await readStatus();
+    expect(mainStatus.initialized && mainStatus.lastHandover?.vision).toBe(
+      'Continue co-op engine work and converge in-flight branches',
+    );
+    const workerStatus = await readTowerStatus({
+      active: towerActive,
+      cwd: repo,
+      agentId: 'agent-w-engine',
+      toolExecutor: statusToolExecutor(),
+      concurrency: () => ix.get(ITowerRateLimitService).snapshot(),
+    });
+    expect(workerStatus.initialized && workerStatus.lastHandover).toBeUndefined();
   });
 
   it('does not switch permission to auto when handover prerequisites fail to load', async () => {

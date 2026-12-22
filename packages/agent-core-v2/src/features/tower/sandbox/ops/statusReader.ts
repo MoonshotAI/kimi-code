@@ -123,6 +123,15 @@ export interface InitializedTowerStatus extends TowerStateView {
     readonly phase: 'running' | 'closing';
     readonly remainingMinutes: number;
   };
+  readonly lastHandover?: {
+    readonly startedAt: string;
+    readonly vision: string;
+    readonly boundaries: string;
+    readonly directions: readonly string[];
+    readonly forbiddenScopes: readonly string[];
+    readonly verifyCommands: readonly string[];
+    readonly hours?: number;
+  };
 }
 
 export type TowerStatus =
@@ -180,6 +189,11 @@ export async function readTowerStatus(input: ReadTowerStatusInput): Promise<Towe
   const inbox = await store.inboxCounts(caller);
   const concurrency = input.concurrency();
   const recentActivity = await store.recentLog(RECENT_LOG_LINES);
+  const lastHandover = state.lastHandover;
+  const lastHours =
+    lastHandover === undefined
+      ? undefined
+      : (handoverDeadlineMs(lastHandover) - Date.parse(lastHandover.startedAt)) / 3_600_000;
   return {
     ...towerStateView(state, input.includeClosed),
     active: input.active,
@@ -204,6 +218,21 @@ export async function readTowerStatus(input: ReadTowerStatusInput): Promise<Towe
             ),
           },
         }),
+    ...(input.agentId === 'main' && lastHandover !== undefined
+      ? {
+          lastHandover: {
+            startedAt: lastHandover.startedAt,
+            vision: lastHandover.vision,
+            boundaries: lastHandover.boundaries,
+            directions: lastHandover.directions,
+            forbiddenScopes: lastHandover.forbiddenScopes ?? [],
+            verifyCommands: lastHandover.verifyCommands ?? [],
+            ...(lastHours !== undefined && Number.isFinite(lastHours) && lastHours > 0
+              ? { hours: Math.round(lastHours * 10) / 10 }
+              : {}),
+          },
+        }
+      : {}),
   };
 }
 

@@ -1182,7 +1182,7 @@ describe('TowerExecTool', () => {
       });
       const started = await executeTool(execTool, {
         args: {
-          code: 'const r = await tower.handover.start({ vision: "Co-op combat polish", boundaries: "Never push", hours: 2 }); console.log(JSON.stringify({ ok: r.ok, out: r.output }));',
+          code: 'const r = await tower.handover.start({ vision: "Co-op combat polish", boundaries: "Never push or touch schema", forbiddenScopes: ["env/**"], verifyCommands: ["pnpm run lint"], hours: 2 }); console.log(JSON.stringify({ ok: r.ok, out: r.output }));',
         },
         ...execContext('handover_start_policy'),
       });
@@ -1202,7 +1202,40 @@ describe('TowerExecTool', () => {
       expect(stopped.isError, outputText(stopped)).not.toBe(true);
       expect(outputText(stopped)).toContain('"ok":true');
       expect((await store.load()).handover).toBeUndefined();
+      const savedLast = (await store.load()).lastHandover;
+      expect(savedLast?.boundaries).toBe('Never push or touch schema');
+      expect(savedLast?.forbiddenScopes).toEqual(['env/**']);
+      expect(savedLast?.verifyCommands).toEqual(['pnpm run lint']);
       expect(busWarningCodes).toContain('tower.handover_report');
+
+      const statusAfter = await executeTool(execTool, {
+        args: {
+          code: 'const s = await tower.status(); console.log(JSON.stringify({ lastHandover: s.lastHandover ?? null }));',
+        },
+        ...execContext('handover_status_last'),
+      });
+      expect(statusAfter.isError, outputText(statusAfter)).not.toBe(true);
+      const lastPayload = JSON.parse(
+        outputText(statusAfter).slice(
+          outputText(statusAfter).indexOf('{"lastHandover":'),
+          outputText(statusAfter).lastIndexOf('}') + 1,
+        ),
+      ) as {
+        lastHandover: {
+          boundaries?: string;
+          forbiddenScopes?: string[];
+          verifyCommands?: string[];
+          hours?: number;
+          vision?: string;
+          inheritedMissionIds?: string[];
+        } | null;
+      };
+      expect(lastPayload.lastHandover?.boundaries).toBe('Never push or touch schema');
+      expect(lastPayload.lastHandover?.forbiddenScopes).toEqual(['env/**']);
+      expect(lastPayload.lastHandover?.verifyCommands).toEqual(['pnpm run lint']);
+      expect(lastPayload.lastHandover?.vision).toBe('Co-op combat polish');
+      expect(lastPayload.lastHandover?.hours).toBe(2);
+      expect(lastPayload.lastHandover?.inheritedMissionIds).toBeUndefined();
 
       await policy.setSessionDisabledTools(['TowerHandoverStart']);
       const denied = await executeTool(execTool, {
@@ -1215,6 +1248,7 @@ describe('TowerExecTool', () => {
       expect(outputText(denied)).toContain('"ok":false');
       expect(outputText(denied)).toContain('disabled by the active tool policy');
       expect((await store.load()).handover).toBeUndefined();
+      expect((await store.load()).lastHandover?.vision).toBe('Co-op combat polish');
     });
   });
 
