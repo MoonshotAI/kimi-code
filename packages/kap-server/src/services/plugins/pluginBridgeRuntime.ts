@@ -919,6 +919,9 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
     runtime: {
       onDeepLink: onDeepLinkImpl,
       openExternal: openExternalImpl,
+      reload() {
+        return rpc('runtime.reload', {});
+      },
     },
     clipboard: {
       readText() {

@@ -2466,6 +2466,33 @@ async function handleRpcRequest(
       }
       return null;
     }
+    case 'runtime.reload': {
+      const hadOwnClose = Object.prototype.hasOwnProperty.call(binding.port, 'close');
+      const origClose = Reflect.get(binding.port, 'close') as (() => void) | undefined;
+      let closeRequested = false;
+      binding.port.close = () => {
+        closeRequested = true;
+      };
+      try {
+        await reloadPluginSandbox(instance.pluginId);
+      } finally {
+        if (hadOwnClose && origClose !== undefined) {
+          binding.port.close = origClose;
+        } else {
+          delete binding.port.close;
+        }
+        if (closeRequested && typeof origClose === 'function') {
+          void Promise.resolve()
+            .then(() => Promise.resolve())
+            .then(() => {
+              try {
+                origClose.call(binding.port);
+              } catch {}
+            });
+        }
+      }
+      return { ok: true };
+    }
     case 'mcp.callTool': {
       const serverName = typeof params['serverName'] === 'string' ? params['serverName'] : '';
       const toolName = typeof params['toolName'] === 'string' ? params['toolName'] : '';
@@ -3351,8 +3378,14 @@ async function handleRpcRequest(
       };
     }
     case 'plugins.reload': {
-      assertScopePermission(instance, 'plugins:manage', method);
-      const targetId = typeof params['pluginId'] === 'string' ? params['pluginId'].trim() : '';
+      const rawTargetId = typeof params['pluginId'] === 'string' ? params['pluginId'].trim() : '';
+      const isSelfReload =
+        rawTargetId.length === 0 ||
+        rawTargetId.toLowerCase() === instance.pluginId.trim().toLowerCase();
+      if (!isSelfReload) {
+        assertScopePermission(instance, 'plugins:manage', method);
+      }
+      const targetId = isSelfReload ? instance.pluginId : rawTargetId;
       if (!targetId) {
         throw new Error('plugins.reload requires a non-empty pluginId');
       }
@@ -3385,6 +3418,34 @@ async function handleRpcRequest(
               targetId,
             });
           } catch {}
+        }
+      } else if (isSelfReload) {
+        const hadOwnClose = Object.prototype.hasOwnProperty.call(binding.port, 'close');
+        const origClose = Reflect.get(binding.port, 'close') as (() => void) | undefined;
+        let closeRequested = false;
+        binding.port.close = () => {
+          closeRequested = true;
+        };
+        try {
+          registerUiPluginMetadata(nextSummary, {
+            eagerBoot: true,
+            preserveOpenViews: true,
+          });
+        } finally {
+          if (hadOwnClose && origClose !== undefined) {
+            binding.port.close = origClose;
+          } else {
+            delete binding.port.close;
+          }
+          if (closeRequested && typeof origClose === 'function') {
+            void Promise.resolve()
+              .then(() => Promise.resolve())
+              .then(() => {
+                try {
+                  origClose.call(binding.port);
+                } catch {}
+              });
+          }
         }
       } else {
         registerUiPluginMetadata(nextSummary, {

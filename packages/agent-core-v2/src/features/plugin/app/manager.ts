@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto';
-import { chmodSync, mkdirSync } from 'node:fs';
+import { chmodSync, mkdirSync, watch, type FSWatcher } from 'node:fs';
 import { cp, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
+import { parseBooleanEnv } from '#/_base/utils/env';
 import { ManagedPolicyErrors } from '#/app/managedPolicy/errors';
 import {
   blockedErrorMessage,
@@ -28,6 +29,7 @@ import {
 } from './archive';
 import { PluginAvailabilityStore } from './availability';
 import { loadPluginCommand } from './commands';
+import { UI_PLUGINS_FLAG_ENV } from './flag';
 import {
   checkoutGitSource,
   deriveSshFallbackRepoUrl,
@@ -87,6 +89,10 @@ export interface PluginManagerOptions {
     manifestUi: PluginUiManifest | undefined,
     trustLevel: PluginTrustLevel,
   ) => boolean;
+  readonly isUiPluginsEnabled?: () => boolean;
+  readonly onAutoReloadPlugin?: (pluginId: string) => Promise<void>;
+  readonly watchDebounceMs?: number;
+  readonly watchFs?: typeof watch;
 }
 
 export interface PluginInstallOptions {
@@ -129,6 +135,21 @@ type PluginInspection = Pick<
 >;
 
 const INSPECTION_CACHE_LIMIT = 20;
+export const UI_PLUGIN_WATCH_DEBOUNCE_MS = 350;
+const WATCHED_UI_ASSET_EXT_RE = /\.(?:m?js|css|html|svg|png)$/i;
+
+interface ActivePluginUiWatcher {
+  readonly pluginId: string;
+  readonly rootDir: string;
+  readonly watchers: FSWatcher[];
+  readonly watchedDirs: Set<string>;
+  usesRecursiveWatch: boolean;
+  lastDigest: string | undefined;
+  debounceTimer: ReturnType<typeof setTimeout> | undefined;
+  reloading: boolean;
+  pendingRecheck: boolean;
+  closed: boolean;
+}
 
 export class PluginManager {
   private readonly kimiHomeDir: string;
@@ -144,9 +165,16 @@ export class PluginManager {
     manifestUi: PluginUiManifest | undefined,
     trustLevel: PluginTrustLevel,
   ) => boolean;
+  private readonly isUiPluginsEnabled: () => boolean;
+  private readonly onAutoReloadPlugin: ((pluginId: string) => Promise<void>) | undefined;
+  private readonly watchDebounceMs: number;
+  private readonly watchFs: typeof watch;
   private readonly packages: PluginPackageCache;
   private readonly inspections = new Map<string, PluginInspection>();
   private readonly inspectionLoads = new Map<string, Promise<PluginInspection>>();
+  private readonly uiWatchers = new Map<string, ActivePluginUiWatcher>();
+  private readonly pendingWatchFlushes = new Set<Promise<void>>();
+  private disposed = false;
   private userRecords = new Map<string, PluginRecord>();
   private managedRecords = new Map<string, PluginRecord>();
 
@@ -161,7 +189,18 @@ export class PluginManager {
     this.bundledNodePath =
       options.bundledNodePath ?? (() => process.env['KIMI_BUNDLED_NODE_PATH']);
     this.isLocalProcessTrusted = options.isLocalProcessTrusted ?? (() => true);
+    this.isUiPluginsEnabled =
+      options.isUiPluginsEnabled ??
+      (() => parseBooleanEnv(process.env[UI_PLUGINS_FLAG_ENV]) === true);
+    this.onAutoReloadPlugin = options.onAutoReloadPlugin;
+    this.watchDebounceMs = options.watchDebounceMs ?? UI_PLUGIN_WATCH_DEBOUNCE_MS;
+    this.watchFs = options.watchFs ?? watch;
     this.packages = new PluginPackageCache(options.kimiHomeDir);
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    this.closeAllPluginWatchers();
   }
 
   async load(): Promise<void> {
@@ -176,6 +215,7 @@ export class PluginManager {
     }
     this.userRecords = next;
     this.managedRecords = managed;
+    await this.syncUiPluginWatchers();
   }
 
   private recordAvailable(record: PluginRecord): boolean {
@@ -336,6 +376,10 @@ export class PluginManager {
         );
       }
       this.assertMutablePlugin(id);
+      this.closePluginWatcher(id);
+      if (migrateFrom !== undefined) {
+        this.closePluginWatcher(migrateFrom);
+      }
       managedCopy = await copyPluginToManagedRoot(this.kimiHomeDir, id, sourceRoot);
       const normalizedRoot = managedCopy.root;
       const managedParsed = await parseManifest(normalizedRoot);
@@ -411,6 +455,7 @@ export class PluginManager {
         await rm(managedCopy.previousRoot, { recursive: true, force: true }).catch(() => undefined);
       }
       managedCopy = undefined;
+      await this.syncUiPluginWatchers();
       return result;
     } catch (error) {
       const restorationErrors: unknown[] = [];
@@ -455,6 +500,9 @@ export class PluginManager {
 
   async setEnabled(id: string, enabled: boolean): Promise<void> {
     const { key, current } = this.requireMutableUserRecord(id);
+    if (!enabled) {
+      this.closePluginWatcher(key);
+    }
     if (current.enabled === enabled) return;
     const next = new Map(this.userRecords);
     next.set(key, {
@@ -464,6 +512,7 @@ export class PluginManager {
     });
     await this.persist(next);
     this.userRecords = next;
+    await this.syncUiPluginWatchers();
   }
 
   async setMcpServerEnabled(id: string, server: string, enabled: boolean): Promise<void> {
@@ -543,6 +592,11 @@ export class PluginManager {
       );
     }
     const reloadedRecord = this.userRecords.get(key) ?? updatedRecord;
+    const existingWatcher = this.uiWatchers.get(key);
+    if (existingWatcher !== undefined && !existingWatcher.closed) {
+      existingWatcher.lastDigest = await computeWatchedUiFilesDigest(reloadedRecord.root);
+    }
+    await this.syncUiPluginWatchers();
     return { record: reloadedRecord, summary };
   }
 
@@ -567,6 +621,7 @@ export class PluginManager {
 
   async remove(id: string): Promise<void> {
     const { key, current } = this.requireMutableUserRecord(id);
+    this.closePluginWatcher(key);
     const next = new Map(this.userRecords);
     next.delete(key);
     await this.persist(next);
@@ -649,6 +704,7 @@ export class PluginManager {
     }
     this.userRecords = next;
     this.managedRecords = managed;
+    await this.syncUiPluginWatchers();
     const nextIds = new Set(this.list().map((record) => record.id));
     const added: string[] = [];
     for (const id of nextIds) if (!prevIds.has(id)) added.push(id);
@@ -1121,6 +1177,305 @@ export class PluginManager {
       discoverSkills: this.discoverSkills,
     });
   }
+
+  activeWatchedPluginIds(): readonly string[] {
+    return [...this.uiWatchers.keys()].toSorted((a, b) => a.localeCompare(b));
+  }
+
+  async flushWatchChecks(): Promise<void> {
+    while (this.pendingWatchFlushes.size > 0) {
+      const batch = [...this.pendingWatchFlushes];
+      await Promise.allSettled(batch);
+    }
+  }
+
+  async syncUiPluginWatchers(): Promise<void> {
+    if (this.disposed || !this.isUiPluginsEnabled()) {
+      this.closeAllPluginWatchers();
+      return;
+    }
+
+    const desired = new Map<string, PluginRecord>();
+    for (const [id, record] of this.userRecords) {
+      if (record.managed === true || !record.enabled) continue;
+      if (this.managedRecords.has(id)) continue;
+      if (!this.recordAllowed(record) || !this.recordAvailable(record)) continue;
+      if (!hasWatchableUiDeclaration(record.manifest?.ui)) continue;
+      desired.set(id, record);
+    }
+
+    for (const [id, existing] of Array.from(this.uiWatchers.entries())) {
+      const target = desired.get(id);
+      if (target === undefined || target.root !== existing.rootDir) {
+        this.closePluginWatcher(id);
+      }
+    }
+
+    for (const [id, record] of desired) {
+      const existing = this.uiWatchers.get(id);
+      if (existing !== undefined) {
+        if (!existing.usesRecursiveWatch) {
+          this.attachFallbackSubdirWatchers(existing);
+        }
+        continue;
+      }
+      await this.startPluginWatcher(id, record.root);
+    }
+  }
+
+  private async startPluginWatcher(pluginId: string, rootDir: string): Promise<void> {
+    const initialDigest = await computeWatchedUiFilesDigest(rootDir);
+    if (this.disposed || !this.isUiPluginsEnabled()) return;
+    const latest = this.userRecords.get(pluginId);
+    if (
+      latest === undefined ||
+      !latest.enabled ||
+      latest.root !== rootDir ||
+      !hasWatchableUiDeclaration(latest.manifest?.ui)
+    ) {
+      return;
+    }
+    if (this.uiWatchers.has(pluginId)) return;
+
+    const watchers: FSWatcher[] = [];
+    const watchedDirs = new Set<string>();
+    let usesRecursiveWatch = false;
+
+    const entry: ActivePluginUiWatcher = {
+      pluginId,
+      rootDir,
+      watchers,
+      watchedDirs,
+      usesRecursiveWatch: false,
+      lastDigest: initialDigest,
+      debounceTimer: undefined,
+      reloading: false,
+      pendingRecheck: false,
+      closed: false,
+    };
+
+    const onFsEvent = (_eventType: string, filename: string | Buffer | null): void => {
+      this.handleWatcherFsEvent(entry, filename);
+    };
+
+    try {
+      const recursiveWatcher = this.watchFs(
+        rootDir,
+        { persistent: false, recursive: true },
+        onFsEvent,
+      );
+      recursiveWatcher.on('error', () => {});
+      recursiveWatcher.unref?.();
+      watchers.push(recursiveWatcher);
+      watchedDirs.add(rootDir);
+      usesRecursiveWatch = true;
+    } catch {
+      usesRecursiveWatch = false;
+    }
+
+    entry.usesRecursiveWatch = usesRecursiveWatch;
+
+    if (!usesRecursiveWatch) {
+      this.attachFallbackSubdirWatchers(entry);
+    }
+
+    if (entry.watchers.length === 0) {
+      return;
+    }
+
+    this.uiWatchers.set(pluginId, entry);
+  }
+
+  private attachFallbackSubdirWatchers(entry: ActivePluginUiWatcher): void {
+    if (entry.closed || this.disposed) return;
+    const candidates = [
+      entry.rootDir,
+      path.join(entry.rootDir, 'dist'),
+      path.join(entry.rootDir, '.kimi-plugin'),
+    ];
+    for (const dirPath of candidates) {
+      if (entry.watchedDirs.has(dirPath)) continue;
+      try {
+        const subWatcher = this.watchFs(
+          dirPath,
+          { persistent: false },
+          (_eventType, filename) => {
+            const rel =
+              dirPath === entry.rootDir || filename === null || filename === undefined
+                ? filename
+                : path.join(path.relative(entry.rootDir, dirPath), filename);
+            this.handleWatcherFsEvent(entry, rel);
+          },
+        );
+        subWatcher.on('error', () => {});
+        subWatcher.unref?.();
+        entry.watchers.push(subWatcher);
+        entry.watchedDirs.add(dirPath);
+      } catch {}
+    }
+  }
+
+  private handleWatcherFsEvent(
+    entry: ActivePluginUiWatcher,
+    filename: string | Buffer | null | undefined,
+  ): void {
+    if (entry.closed || this.disposed || !this.isUiPluginsEnabled()) return;
+    if (!shouldInspectWatchEventFilename(filename)) return;
+    if (!entry.usesRecursiveWatch) {
+      this.attachFallbackSubdirWatchers(entry);
+    }
+    this.scheduleWatcherDebounce(entry);
+  }
+
+  private scheduleWatcherDebounce(entry: ActivePluginUiWatcher): void {
+    if (entry.closed || this.disposed) return;
+    if (entry.debounceTimer !== undefined) {
+      clearTimeout(entry.debounceTimer);
+    }
+    const timer = setTimeout(() => {
+      entry.debounceTimer = undefined;
+      const task = this.flushWatchedPluginChange(entry);
+      this.pendingWatchFlushes.add(task);
+      void task.finally(() => {
+        this.pendingWatchFlushes.delete(task);
+      });
+    }, this.watchDebounceMs);
+    timer.unref?.();
+    entry.debounceTimer = timer;
+  }
+
+  private async flushWatchedPluginChange(entry: ActivePluginUiWatcher): Promise<void> {
+    if (entry.closed || this.disposed || !this.isUiPluginsEnabled()) return;
+    if (entry.reloading) {
+      entry.pendingRecheck = true;
+      return;
+    }
+    const nextDigest = await computeWatchedUiFilesDigest(entry.rootDir);
+    if (entry.closed || this.disposed || !this.isUiPluginsEnabled()) return;
+    if (nextDigest === undefined || nextDigest === entry.lastDigest) return;
+
+    entry.reloading = true;
+    entry.lastDigest = nextDigest;
+    try {
+      if (this.onAutoReloadPlugin !== undefined) {
+        await this.onAutoReloadPlugin(entry.pluginId);
+      } else {
+        await this.reloadInstalled(entry.pluginId);
+      }
+    } catch {
+    } finally {
+      entry.reloading = false;
+      if (!entry.closed && !this.disposed && entry.pendingRecheck) {
+        entry.pendingRecheck = false;
+        this.scheduleWatcherDebounce(entry);
+      }
+    }
+  }
+
+  private closePluginWatcher(id: string): void {
+    const key = normalizePluginId(id);
+    const entry = this.uiWatchers.get(key);
+    if (entry === undefined) return;
+    this.uiWatchers.delete(key);
+    entry.closed = true;
+    if (entry.debounceTimer !== undefined) {
+      clearTimeout(entry.debounceTimer);
+      entry.debounceTimer = undefined;
+    }
+    for (const watcher of entry.watchers) {
+      try {
+        watcher.close();
+      } catch {}
+    }
+    entry.watchers.length = 0;
+    entry.watchedDirs.clear();
+  }
+
+  private closeAllPluginWatchers(): void {
+    for (const id of Array.from(this.uiWatchers.keys())) {
+      this.closePluginWatcher(id);
+    }
+  }
+}
+
+function hasWatchableUiDeclaration(ui: PluginUiManifest | undefined): boolean {
+  if (ui === undefined) return false;
+  if (typeof ui.main === 'string' && ui.main.trim().length > 0) return true;
+  if (Array.isArray(ui.pages) && ui.pages.length > 0) return true;
+  if (Array.isArray(ui.panels) && ui.panels.length > 0) return true;
+  if (Array.isArray(ui.sessionCards) && ui.sessionCards.length > 0) return true;
+  return false;
+}
+
+function isIgnoredWatchSegment(segment: string): boolean {
+  return segment === '.git' || segment === 'node_modules';
+}
+
+function isIgnoredTempFileName(baseName: string): boolean {
+  if (baseName.length === 0) return true;
+  if (baseName.endsWith('.swp') || baseName.endsWith('~') || baseName.endsWith('.tmp')) {
+    return true;
+  }
+  if (baseName.includes('.tmp.')) return true;
+  if (baseName === '.DS_Store') return true;
+  return false;
+}
+
+function isWatchedUiFileName(baseName: string): boolean {
+  if (isIgnoredTempFileName(baseName)) return false;
+  return baseName === 'kimi.plugin.json' || WATCHED_UI_ASSET_EXT_RE.test(baseName);
+}
+
+function shouldInspectWatchEventFilename(
+  filename: string | Buffer | null | undefined,
+): boolean {
+  if (filename === null || filename === undefined) return true;
+  const text = typeof filename === 'string' ? filename : filename.toString('utf8');
+  const normalized = text.replaceAll('\\', '/').trim();
+  if (normalized.length === 0) return true;
+  const segments = normalized.split('/').filter((seg) => seg.length > 0 && seg !== '.');
+  if (segments.length === 0) return true;
+  for (const seg of segments) {
+    if (isIgnoredWatchSegment(seg)) return false;
+  }
+  const baseName = segments[segments.length - 1]!;
+  if (isIgnoredTempFileName(baseName)) return false;
+  if (baseName === 'dist' || baseName === '.kimi-plugin') return true;
+  return isWatchedUiFileName(baseName);
+}
+
+async function computeWatchedUiFilesDigest(rootDir: string): Promise<string | undefined> {
+  const rootStat = await stat(rootDir).catch(() => undefined);
+  if (rootStat === undefined || !rootStat.isDirectory()) return undefined;
+  const hash = createHash('sha256');
+
+  async function walk(currentDir: string, relPrefix: string, depth: number): Promise<void> {
+    if (depth > 6) return;
+    const entries = await readdir(currentDir, { withFileTypes: true }).catch(() => []);
+    const sorted = [...entries].toSorted((a, b) =>
+      a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
+    );
+    for (const entry of sorted) {
+      if (isIgnoredWatchSegment(entry.name)) continue;
+      if (entry.name.startsWith('.') && entry.name !== '.kimi-plugin') continue;
+      const relPosix = relPrefix === '' ? entry.name : `${relPrefix}/${entry.name}`;
+      const fullPath = path.join(currentDir, entry.name);
+      const st = await lstat(fullPath).catch(() => undefined);
+      if (st === undefined || st.isSymbolicLink()) continue;
+      if (st.isDirectory()) {
+        await walk(fullPath, relPosix, depth + 1);
+      } else if (st.isFile() && isWatchedUiFileName(entry.name)) {
+        const bytes = await readFile(fullPath).catch(() => undefined);
+        if (bytes !== undefined) {
+          hash.update(`F:${relPosix}\0${bytes.byteLength}\0`);
+          hash.update(bytes);
+        }
+      }
+    }
+  }
+
+  await walk(rootDir, '', 0);
+  return hash.digest('hex');
 }
 
 async function installedGithubSha(
