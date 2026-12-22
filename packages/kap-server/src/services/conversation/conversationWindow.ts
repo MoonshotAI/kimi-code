@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 import type { WireRecord } from '@moonshot-ai/agent-core-v2/wire/record';
 
 import type { ConversationTurn } from '../../protocol/conversation';
@@ -11,7 +13,7 @@ import {
 } from './conversationFold';
 import { withModelContext, type DebugConversationTurn, type ModelContextEntry } from './modelContext';
 import { PageChanged } from './pageSubscription';
-import { conversationRecord, type TurnPageSource } from './turnPages';
+import { conversationRecord, snapshotRecords, type TurnPageSource } from './turnPages';
 import type { TurnPageFiles, TurnPageStore } from './turnPageStore';
 
 interface Payload {
@@ -29,7 +31,8 @@ interface Block {
 }
 
 interface Sealed extends ReturnType<typeof describe> {
-  block: Block;
+  block?: Block;
+  digest: string;
   start: number;
   end: number;
   bytes: number;
@@ -48,9 +51,12 @@ function describe(turn: ConversationTurn) {
 }
 
 export class ConversationWindow {
-  private readonly cold = new Map<number, Sealed>();
-  private readonly links = new Map<string, number>();
-  private readonly sizes = new Map<string, number>();
+  private cold = new Map<number, Sealed>();
+  private links = new Map<string, number>();
+  private sizes = new Map<string, number>();
+  private restored?: number;
+  private count = 0;
+  private readonly batch: WireRecord[] = [];
   private revision = 0;
   private writing = false;
   private pending: Block = { text: '', bytes: 0 };
@@ -65,7 +71,7 @@ export class ConversationWindow {
     private state: ConversationState,
     private readonly store: TurnPageStore,
     private readonly files: TurnPageFiles,
-    source: TurnPageSource,
+    private readonly source: TurnPageSource,
   ) {
     this.throughSeq = source.throughSeq;
     this.current = source.isCurrent;
@@ -84,10 +90,11 @@ export class ConversationWindow {
       const state = createConversationState(source.agentId, source.fork, true);
       const window = new ConversationWindow(state, store, files, source);
       try {
-        for await (const { record } of source.stream('restorable', signal)) {
-          signal?.throwIfAborted();
+        for await (const record of snapshotRecords(source, signal)) {
           await window.fold(record);
+          window.count++;
         }
+        window.restored = window.count;
         window.state = settleOrphanTurns(state, { turnNumber: source.runningTurn });
         await window.shrink();
         await window.flushBlock();
@@ -109,19 +116,38 @@ export class ConversationWindow {
     if (throughSeq <= this.throughSeq) throw new PageChanged();
     this.writing = true;
     this.revision++;
-    await this.store.serialize(async () => {
+    try {
+      const next = await this.store.serialize(async () => {
+        if (!this.current()) throw new PageChanged();
+        const draft = new ConversationWindow(structuredClone(this.state), this.store, this.files, this.source);
+        draft.cold = new Map(this.cold);
+        draft.links = new Map(this.links);
+        draft.sizes = new Map(this.sizes);
+        draft.count = this.count;
+        draft.restored = this.restored;
+        draft.throughSeq = this.throughSeq;
+        const initial = draft.pending;
+        try {
+          for (const record of records) {
+            await draft.fold(record);
+            draft.batch.push(record);
+          }
+          await draft.flushBlock();
+          return draft;
+        } finally {
+          if (initial !== draft.pending) await this.store.trim();
+        }
+      });
       if (!this.current()) throw new PageChanged();
-      const initial = this.pending;
-      try {
-        for (const record of records) await this.fold(record);
-        await this.flushBlock();
-      } finally {
-        if (initial !== this.pending) await this.store.trim();
-      }
-    });
-    this.throughSeq = throughSeq;
-    this.writing = false;
-    this.check(this.revision);
+      this.state = next.state;
+      this.cold = next.cold;
+      this.links = next.links;
+      this.sizes = next.sizes;
+      this.count += records.length;
+      this.throughSeq = throughSeq;
+    } finally {
+      this.writing = false;
+    }
   }
 
   private async fold(raw: WireRecord) {
@@ -163,15 +189,15 @@ export class ConversationWindow {
     await this.shrink();
   }
 
-  private payload(turn: ConversationTurn): Payload {
+  private payload(turn: ConversationTurn, state = this.state): Payload {
     const id = turn.turn_id;
     const tools: Payload['tools'] = [];
     for (const item of turn.items) {
-      const track = this.state.tools[item.item_id];
+      const track = state.tools[item.item_id];
       if (item.type === 'tool_call' && track?.turnId === id) tools.push([item.item_id, track]);
     }
-    const context = this.debug ? this.state.modelContext[id] : undefined;
-    return { turn, tools, steps: this.state.steps[id], context, feedback: this.state.feedbackAttribution.get(id) };
+    const context = this.debug ? state.modelContext[id] : undefined;
+    return { turn, tools, steps: state.steps[id], context, feedback: state.feedbackAttribution.get(id) };
   }
 
   private async shrink() {
@@ -204,22 +230,22 @@ export class ConversationWindow {
       }
       bytes += size;
       if (++count <= 20 && bytes <= 4 * PAGE_BYTES) continue;
-      if (turn.items.flatMap(mediaOf).some(media => media.url && !media.url.startsWith('blobref:'))) {
-        throw new Error('Turn contains inline media');
-      }
       const payload = this.payload(turn);
       const text = JSON.stringify(payload);
+      const inline = turn.items.flatMap(mediaOf).some(media => media.url && !media.url.startsWith('blobref:'));
       const length = Buffer.byteLength(text) + 1;
       if (this.pending.bytes + length > PAGE_BYTES) await this.flushBlock();
-      const block = this.pending;
-      const start = block.text.length;
-      block.text += text + '\n';
-      block.bytes += length;
+      const block = inline ? undefined : this.pending;
+      const start = block?.text.length ?? 0;
+      if (block) {
+        block.text += text + '\n';
+        block.bytes += length;
+        if (block.bytes >= PAGE_BYTES) await this.flushBlock();
+      }
       this.cold.set(ordinal, {
-        ...describe(turn), block, start, end: start + text.length,
+        ...describe(turn), block, start, end: start + text.length, digest: createHash('sha256').update(text).digest('hex'),
         bytes: turnBytes(turn), debugBytes: turnBytes(withModelContext(turn, payload.context)),
       });
-      if (block.bytes >= PAGE_BYTES) await this.flushBlock();
       for (const [call] of payload.tools) delete tools[call];
       delete this.state.steps[id];
       delete this.state.modelContext[id];
@@ -236,16 +262,59 @@ export class ConversationWindow {
     this.pending = { text: '', bytes: 0 };
   }
 
-  private async read(ordinal: number, cache: { hash?: string; text?: string } = {}): Promise<Payload> {
+  private async replay(ordinal: number, signal?: AbortSignal) {
+    const { agentId, fork, runningTurn } = this.source;
+    let state = createConversationState(agentId, fork, true);
+    const apply = (raw: WireRecord) => {
+      const record = conversationRecord(agentId, raw);
+      if (record) applyConversationRecord(state, record);
+    };
+    let count = 0;
+    for await (const { record, line } of this.source.stream('restorable', signal)) {
+      signal?.throwIfAborted();
+      if (count === this.count || line > this.throughSeq) break;
+      apply(record);
+      if (++count === this.restored) state = settleOrphanTurns(state, { turnNumber: runningTurn });
+    }
+    if (count !== this.count || !this.current()) throw new PageChanged();
+    for (const raw of this.batch) apply(raw);
+    const recovered = new Map<number, string>();
+    let bytes = 0;
+    for (let i = ordinal; i >= 0 && bytes < PAGE_BYTES; i--) {
+      const sealed = this.cold.get(i);
+      const turn = state.turns[i];
+      if (!sealed || !turn || turn.turn_id !== sealed.id) break;
+      const text = JSON.stringify(this.payload(turn, state));
+      if (createHash('sha256').update(text).digest('hex') !== sealed.digest) break;
+      bytes += Buffer.byteLength(text);
+      if (i === ordinal || bytes <= PAGE_BYTES) recovered.set(i, text);
+    }
+    if (!recovered.has(ordinal)) throw new PageChanged();
+    return recovered;
+  }
+
+  private async read(ordinal: number, cache: { hash?: string; text?: string; recovered?: Map<number, string> } | 'writer', signal?: AbortSignal): Promise<Payload> {
+    const revision = this.revision;
     const sealed = this.cold.get(ordinal);
     if (sealed) {
       const { block, start, end } = sealed;
-      if (!block.hash) return JSON.parse(block.text.slice(start, end)) as Payload;
-      if (cache.hash !== block.hash) {
-        cache.text = await this.files.block(block.hash);
-        cache.hash = block.hash;
+      const data = cache === 'writer' ? {} : cache;
+      const recovered = data.recovered?.get(ordinal);
+      if (recovered) return JSON.parse(recovered) as Payload;
+      if (block) {
+        if (!block.hash) return JSON.parse(block.text.slice(start, end)) as Payload;
+        if (data.hash !== block.hash) {
+          data.text = await this.files.block(block.hash);
+          data.hash = block.hash;
+        }
+        if (data.text) return JSON.parse(data.text.slice(start, end)) as Payload;
       }
-      if (cache.text) return JSON.parse(cache.text.slice(start, end)) as Payload;
+      const rebuild = async () => {
+        this.check(revision, signal);
+        return this.replay(ordinal, signal);
+      };
+      data.recovered = cache === 'writer' ? await rebuild() : await this.store.serialize(rebuild);
+      return JSON.parse(data.recovered.get(ordinal)!) as Payload;
     } else {
       const turn = this.state.turns.find(t => t.ordinal === ordinal);
       if (turn) return JSON.parse(JSON.stringify(this.payload(turn))) as Payload;
@@ -259,7 +328,7 @@ export class ConversationWindow {
       if (hot) this.sizes.delete(hot.turn_id);
       return;
     }
-    const { turn, context, feedback, steps, tools } = await this.read(ordinal);
+    const { turn, context, feedback, steps, tools } = await this.read(ordinal, 'writer');
     const state = this.state;
     this.cold.delete(ordinal);
     state.turns.push(turn);
@@ -306,7 +375,7 @@ export class ConversationWindow {
     this.check(revision);
     const ordinal = this.ordinal(id);
     if (ordinal === undefined) return;
-    const { turn, steps, feedback } = await this.read(ordinal);
+    const { turn, steps, feedback } = await this.read(ordinal, {});
     this.check(revision);
     return feedbackOf(turn, replyId, feedback, steps?.at(-1)?.index);
   }
@@ -316,7 +385,7 @@ export class ConversationWindow {
     this.check(revision);
     const ordinal = this.ordinal(id);
     if (ordinal === undefined) return;
-    const { turn } = await this.read(ordinal);
+    const { turn } = await this.read(ordinal, {});
     this.check(revision);
     const removed = new Set<string>();
     for (let i = ordinal; i < this.state.nextOrdinal; i++) removed.add(this.entry(i).id);
@@ -343,7 +412,7 @@ export class ConversationWindow {
     for (; index >= 0 && turns.length < limit; index--) {
       const entry = this.cold.get(index);
       if (turns.length && entry && (options.debugContext ? entry.debugBytes : entry.bytes) > remaining) break;
-      const { turn, context } = await this.read(index, cache);
+      const { turn, context } = await this.read(index, cache, signal);
       this.check(revision, signal);
       const dto = options.debugContext ? withModelContext(turn, context) : turn;
       if (turns.length && turnBytes(dto) > remaining) break;

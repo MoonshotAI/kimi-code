@@ -91,15 +91,15 @@ export class TurnPageStore {
 export class TurnPageFiles {
   constructor(private readonly dir: string, private readonly view: string) {}
 
-  async index(version: string): Promise<string | undefined> {
+  async index(version: string): Promise<string | null | undefined> {
     const text = await read(join(this.dir, `${this.view}.index`)).catch(() => undefined);
-    if (text === undefined) return undefined;
-    const body = text.slice(64);
-    return text.slice(0, 64) === digest(version + body) ? body : undefined;
+    if (text === undefined || text.slice(0, 64) !== digest(text.slice(64))) return undefined;
+    return text.slice(64, 128) === digest(version) ? text.slice(128) : null;
   }
 
   async commit(version: string, body: string): Promise<void> {
-    await publish(join(this.dir, `${this.view}.index`), digest(version + body) + body);
+    const payload = digest(version) + body;
+    await publish(join(this.dir, `${this.view}.index`), digest(payload) + payload);
   }
 
   async block(hash: string): Promise<string | undefined> {

@@ -7,7 +7,7 @@ import { deferred } from '@moonshot-ai/testkit/fixtures';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 
 import { ConversationWindow } from '../../src/services/conversation/conversationWindow';
-import { subscribePage } from '../../src/services/conversation/pageSubscription';
+import { PageChanged, subscribePage, subscribeSealed } from '../../src/services/conversation/pageSubscription';
 
 import { applyConversationRecord, createConversationState, settleOrphanTurns } from '../../src/services/conversation/conversationFold';
 import { withModelContext } from '../../src/services/conversation/modelContext';
@@ -313,4 +313,98 @@ it('packs a cold page of short replies together and reopens only its block', asy
   const page = await window.page(20, 20);
   expect(page.turns.map(entry => entry.ordinal)).toEqual(Array.from({ length: 20 }, (_, i) => i));
   expect(page.has_more).toBe(false);
+});
+
+function coldHistory(url?: string) {
+  const records = Array.from({ length: 25 }, (_, i) => turn(i + 1, `question ${i}`, i === 0 ? url : undefined)).flat();
+  records.splice(4, 0, loop({ type: 'tool.call', turnId: '1', step: 1, stepUuid: 'p1', toolCallId: 'call', name: 'Read' }));
+  return records;
+}
+
+const delayed = { ...loop({ type: 'tool.result', toolCallId: 'call', result: { output: 'late output' } }), time: 42 };
+
+it('replays evicted turns at the committed boundary before applying a late result', async () => {
+  const records = coldHistory();
+  const window = await ConversationWindow.restore(new TurnPageStore({ cacheDir }, 1024), source(records));
+  expect((await files()).filter(path => path.endsWith('.page'))).toEqual([]);
+  const first = await window.page(5, 5);
+  expect(first.turns.map(t => t.ordinal)).toEqual([0, 1, 2, 3, 4]);
+  const id = first.turns[0]!.turn_id;
+  expect(await window.undoPlan(id)).toMatchObject({ anchors: 25 });
+  records.push(delayed);
+  await window.append(records.length, [delayed]);
+  expect(await window.feedbackTurn(id, 'p1:0')).toMatchObject({ requestId: 'req1' });
+  const actual = await window.page(1, 1);
+  expect(JSON.stringify(actual)).toContain('late output');
+  expect(actual).toStrictEqual(await new TurnPages(store, source(records)).page(1, 1));
+});
+
+it('rejects partial replay and preserves the previous page and summary after a failed batch', async () => {
+  const records = coldHistory();
+  const window = await ConversationWindow.restore(new TurnPageStore({ cacheDir }, 1), source(records));
+  const previous = window.summary();
+  const page = await window.page(undefined, 20);
+  const removed = records.pop()!;
+  const batch = [...turn(26, 'uncommitted'), delayed];
+  const seq = previous.throughSeq + batch.length;
+  await expect(window.append(seq, batch)).rejects.toThrow();
+  expect(window.summary()).toEqual(previous);
+  expect(await window.page(undefined, 20)).toEqual(page);
+  records.push(removed, ...batch);
+  await window.append(seq, batch);
+  expect(window.summary()).toMatchObject({ throughSeq: seq, ownerPromptId: 'p26' });
+});
+
+it('serves inline media outside the hot window without caching the data URL', async () => {
+  const url = 'data:image/png;base64,AA==';
+  const records = coldHistory(url);
+  const window = await ConversationWindow.restore(store, { ...source(records), debug: true });
+  expect(window.retained()).toMatchObject({ sealed: 20, active: 0 });
+  expect(JSON.stringify(await window.page(1, 1))).toContain(url);
+  records.push(delayed);
+  await window.append(records.length, [delayed]);
+  const result = JSON.stringify(await window.page(1, 1, { debugContext: true }));
+  expect(result).toContain(url);
+  expect(result).toContain('late output');
+  const saved = [];
+  for (const path of await files()) if ((await stat(path)).isFile()) saved.push(await readFile(path, 'utf8'));
+  expect(saved.join('')).toContain('question 1');
+  expect(saved.join('')).not.toContain(url);
+});
+
+it('builds a first frame without an index and recovers after block eviction', async () => {
+  const pages = new TurnPages(store, source(turn(1, 'first')));
+  const signal = new AbortController().signal;
+  const snapshot = await pages.firstPage(10, signal);
+  expect(JSON.stringify(snapshot)).toContain('first');
+  await rm((await files()).find(path => path.endsWith('.page'))!);
+  expect(await pages.firstPage(10, signal)).toEqual(snapshot);
+});
+
+it.each([false, true])('reacquires a superseded first frame once and refuses mixed generations (persistent=%s)', async persistent => {
+  const old = new TurnPages(store, source(turn(1, 'obsolete')));
+  await old.page(undefined, 1);
+  const next = new TurnPages(store, { ...source(turn(1, 'replacement')), generation: 'file-2' });
+  const expected = await next.page(undefined, 1);
+  const frames: unknown[] = [];
+  let releases = 0;
+  const sub = subscribeSealed({ debug: false, limit: 1,
+    async acquire() { return { reader: !releases || persistent ? old : next, dispose() { releases++; } }; },
+    onLive: () => ({ dispose() {} }), invalidate: () => frames.push('invalidated'), send: frame => frames.push(frame),
+  });
+  const [outcome] = await Promise.allSettled([sub.ready]);
+  const conflict = { status: 'rejected', reason: expect.any(PageChanged) };
+  expect(outcome).toEqual(persistent ? conflict : { status: 'fulfilled', value: undefined });
+  expect(releases).toBe(2);
+  expect(frames).toEqual(persistent ? [] : [{ type: 'turns', ...expected }]);
+  sub.dispose();
+});
+
+it('refuses to publish a short replay as a complete first frame or window', async () => {
+  const records = turn(1, 'partial');
+  const input = source(records);
+  records.pop();
+  await expect(new TurnPages(store, input).firstPage(10, new AbortController().signal)).rejects.toBeInstanceOf(PageChanged);
+  await expect(ConversationWindow.restore(store, input)).rejects.toBeInstanceOf(PageChanged);
+  expect((await files()).filter(path => path.endsWith('.index'))).toEqual([]);
 });

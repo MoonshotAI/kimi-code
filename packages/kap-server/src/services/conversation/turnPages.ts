@@ -24,6 +24,18 @@ export interface TurnPageSource extends Pick<IWireService, 'stream'> {
   readonly runningTurn?: number;
   readonly loadMedia?: Parameters<typeof withLoadedMedia>[1];
   isCurrent(this: void): boolean;
+  lineCount?: IWireService['lineCount'];
+}
+
+export async function* snapshotRecords(source: TurnPageSource, signal?: AbortSignal) {
+  let last = 0;
+  for await (const { record, line } of source.stream('restorable', signal)) {
+    signal?.throwIfAborted();
+    if (line > source.throughSeq) throw new PageChanged();
+    last = line;
+    yield record;
+  }
+  if ((source.lineCount?.() ?? last) !== source.throughSeq || !source.isCurrent()) throw new PageChanged();
 }
 
 interface TurnEntry {
@@ -99,7 +111,7 @@ export class TurnPages {
     return new TurnPages(store, {
       ...options, throughSeq, branch, generation: JSON.stringify([file, size, generation]), wireVersion: WIRE_PROTOCOL_VERSION,
       isCurrent: () => options.isCurrent() && view.current() && wire.lineCount() === throughSeq,
-      stream: wire.stream.bind(wire),
+      stream: wire.stream.bind(wire), lineCount: wire.lineCount.bind(wire),
     });
   }
 
@@ -137,17 +149,11 @@ export class TurnPages {
   }
 
   async firstPage(limit: number, signal: AbortSignal) {
-    signal.throwIfAborted();
-    this.check();
-    const { sessionId, agentId, debug } = this.source;
-    const files = await this.store.open(sessionId, agentId, debug);
-    const body = await files?.index(this.version);
-    if (!files || !body) throw missingBlock;
-    const directory = JSON.parse(body) as Directory;
-    const page = await this.readPage(directory.entries, this.reader(directory, files), undefined, limit, signal);
-    signal.throwIfAborted();
-    this.check();
-    return { throughSeq: directory.throughSeq, page, context: directory.context };
+    return this.query(async (directory, read) => ({
+      throughSeq: directory.throughSeq,
+      page: await this.readPage(directory.entries, read, undefined, limit, signal),
+      context: structuredClone(directory.context),
+    }), signal);
   }
 
   page(before: number | undefined, limit: number): Promise<DebugConversationTurnsPage> {
@@ -194,17 +200,26 @@ export class TurnPages {
     };
   }
 
-  private async query<T>(run: (directory: Directory, read: ReadTurn) => Promise<T>): Promise<T> {
+  private async query<T>(run: (directory: Directory, read: ReadTurn) => Promise<T>, firstFrame?: AbortSignal): Promise<T> {
+    firstFrame?.throwIfAborted();
     this.check();
     const { sessionId, agentId, debug } = this.source;
     const files = await this.store.open(sessionId, agentId, debug);
-    if (files && !this.directory) {
-      const body = await files.index(this.version);
+    const checkIndex = async () => {
+      const body = await files?.index(this.version);
+      if (firstFrame && body === null) throw new PageChanged();
+      firstFrame?.throwIfAborted();
+      this.check();
+      return body;
+    };
+    if (files && (firstFrame || !this.directory)) {
+      const body = await checkIndex();
       if (body) this.directory = JSON.parse(body) as Directory;
     }
     if (files && this.directory) {
       try {
         const value = await run(this.directory, this.reader(this.directory, files));
+        if (firstFrame) await checkIndex();
         this.check();
         return value;
       } catch (error) {
@@ -214,7 +229,8 @@ export class TurnPages {
     return this.store.serialize(async () => {
       this.check();
       const state = createConversationState(agentId, this.source.fork, true);
-      for await (const { record } of this.source.stream('restorable')) {
+      firstFrame?.throwIfAborted();
+      for await (const record of snapshotRecords(this.source, firstFrame)) {
         const normalized = conversationRecord(agentId, record);
         if (normalized) applyConversationRecord(state, normalized);
       }
@@ -230,6 +246,7 @@ export class TurnPages {
           feedback: settled.feedbackAttribution.get(id), lastStep: settled.steps[id]?.at(-1)?.index });
       }
       if (files) {
+        if (firstFrame) await checkIndex();
         try {
           this.hot = await this.save(files, directory, turns);
           this.directory = directory;
@@ -240,6 +257,7 @@ export class TurnPages {
       }
       this.check();
       const value = await run(directory, async entry => JSON.parse(JSON.stringify(turns.get(entry.id))) as DebugConversationTurn);
+      if (firstFrame) await checkIndex();
       this.check();
       return value;
     });
