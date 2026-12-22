@@ -1,8 +1,7 @@
 
-import { computed, watch } from 'vue';
+import { computed } from 'vue';
 import { getClientApi } from './api';
 import { t } from './deps';
-import { notifySessionDeleted, notifySessionDestroyed } from './sessionLifecycle';
 import { getDraftPromotion } from './draftPromotion';
 import {
   isBusinessMembershipRevokedCode,
@@ -20,7 +19,6 @@ import {
   type SessionEnvironmentKind,
 } from '@moonshot-ai/app-core/lib';
 import { buildApprovalBlock } from '@moonshot-ai/app-core/client';
-import { permissionModeFromConfig } from '@moonshot-ai/app-core/lib';
 import { safeRemove, STORAGE_KEYS } from '@moonshot-ai/app-core/lib';
 import { subagentDisplayName } from '@moonshot-ai/app-core/client';
 import { sessionPlansOf } from '@moonshot-ai/app-core/client';
@@ -35,7 +33,6 @@ import { useMainTurnLifecycle } from '../composables/useMainTurnLifecycle';
 import { useWorkspaceTrustState } from '../composables/useWorkspaceTrustState';
 import { useWorkspaceSkillsRefresh } from '../composables/useWorkspaceSkillsRefresh';
 import { useHostWorkspaceRefresh } from '../composables/useHostWorkspaceRefresh';
-import { useSessionCleanup } from '../composables/useSessionCleanup';
 import { useKimiConnection } from '../composables/useKimiConnection';
 import { useSessionActivity } from '../composables/useSessionActivity';
 import { useChatGate, useModelProvider } from '../composables/useModelProvider';
@@ -47,12 +44,9 @@ import { usePromptPipeline } from '../composables/usePromptPipeline';
 import { useSessionActions } from '../composables/useSessionActions';
 import { useSessionWorktreeSync } from '../composables/useSessionWorktreeSync';
 import { useModelSwitching } from '../composables/useModelSwitching';
-import { createWorkspaceBoot } from './boot';
-import { sessionReadScope } from './observationScope';
 import { useGoalActions } from '../composables/useGoalActions';
 import { usePinnedOrdering } from '../composables/usePinnedOrdering';
 import { useMainAgentState } from '../composables/useMainAgentState';
-import { useWarningActions } from '../composables/useWarningActions';
 import { useWorkspaceFiles } from '../composables/useWorkspaceFiles';
 import { useWorkspaceLoader } from '../composables/useWorkspaceLoader';
 import { useWorkspaceActions } from '../composables/useWorkspaceActions';
@@ -68,26 +62,24 @@ import { usePageEvents } from '../composables/usePageEvents';
 import { useOnboarding } from '../composables/useOnboarding';
 import { useDocumentBaseTitle } from '../composables/useDocumentBaseTitle';
 import { useSessionHost } from '../composables/useSessionHost';
-import { useSessionProfile } from '../composables/useSessionProfile';
-import { persistComposerDraftSnapshot } from '../lib/composerDraftLifecycle';
-import { configureWorkspaceHooks } from '../lib/workspaceHooks';
 import { workspaceModeActions } from '../lib/workspaceModeActions';
 import { useSessionAdmin } from '../composables/useSessionAdmin';
 import { useSessionToasts } from '../composables/useSessionToasts';
+import { useWorkspaceBoot } from '../composables/useWorkspaceBoot';
+import { useStoreHooks } from '../composables/useStoreHooks';
+import { usePermissionDefaults } from '../composables/usePermissionDefaults';
 import { sessionsStore } from '../stores/sessions';
-import { sessionListStore, setSessionListHooks } from '../stores/sessionList';
+import { sessionListStore } from '../stores/sessionList';
 import { workspacesStore } from '../stores/workspaces';
 import { approvalsStore } from '../stores/approvals';
 import { modelsStore } from '../stores/models';
 import { modeStore } from '../stores/mode';
 import { warningsStore } from '../stores/warnings';
 import { goalStore } from '../stores/goal';
-import { configStore, setConfigHooks } from '../stores/config';
-import { setUiPreferencesHooks } from '../stores/uiPreferences';
-import { hostsStore, setHostsHooks } from '../stores/hosts';
+import { configStore } from '../stores/config';
 import { tasksStore } from '../stores/tasks';
 import { agentStatesStore } from '../stores/agentStates';
-import { authStore, setAuthHooks } from '../stores/auth';
+import { authStore } from '../stores/auth';
 import { permissionsStore } from '../stores/permissions';
 import { promptStore } from '../stores/prompt';
 import { connectionStore } from '../stores/connection';
@@ -146,7 +138,6 @@ export type {
 
 const { observeNewSessionAgentState } = useMainAgentState();
 const { isLocalManagedSession } = useSessionHost();
-const { persistSessionProfile } = useSessionProfile();
 const {
   mainConversations,
   auxiliaryConversations,
@@ -185,17 +176,14 @@ const { listenToPageEvents } = usePageEvents();
 const { onboarded, setOnboarded, followOnboarding } = useOnboarding();
 const { documentBaseTitle } = useDocumentBaseTitle();
 
-const { pushOperationFailure } = useWarningActions();
 const { observeSessionMoves, resolveImageUrl } = useWorkspaceFiles();
 const { observeUnseenWorkspaces } = useWorkspaceLoader();
-const { activeWorkspaceId, mergedWorkspaces } = useWorkspaceViews();
-const { reconcileOrder, observeWorkspaceRecency } = useWorkspaceRecency();
+const { activeWorkspaceId } = useWorkspaceViews();
+const { observeWorkspaceRecency, observeWorkspaceOrder } = useWorkspaceRecency();
 const { isMainTurnActive } = useSessionViews();
 const { observeSessionWorktrees } = useSessionWorktreeSync();
 const { ensureFlatSessions } = useFlatSessions();
-const { unpinSessions, unpinWorkspace } = usePinnedOrdering();
-
-const { forgetSession } = useSessionCleanup();
+const { unpinWorkspace } = usePinnedOrdering();
 
 const connectIssue = computed<ConnectIssue | null>(() => authStore().connectIssue);
 
@@ -229,7 +217,7 @@ setConversationHooks({
   main: mainConversationHooks,
 });
 
-const { refreshSkillsForRoots, forgetWorkspaceSkillRoots } = useWorkspaceSkillsRefresh();
+const { refreshSkillsForRoots } = useWorkspaceSkillsRefresh();
 const { observeActiveHostModels } = useHostWorkspaceRefresh();
 
 observeActiveHostModels();
@@ -492,7 +480,6 @@ const {
   activeWorkspaceTrustLoading,
   ensureWorkspaceTrust,
   trustWorkspace,
-  observeWorkspace,
   observeActiveWorkspace,
 } = useWorkspaceTrustState();
 
@@ -517,28 +504,11 @@ async function deleteWorkspace(id: string): Promise<void> {
   }
 }
 
-watch(
-  () => configStore().config,
-  (config) => {
-    if (config === null) return;
-    permissionsStore().setDaemonDefault(permissionModeFromConfig(config.defaultPermissionMode));
-  },
-  { immediate: true },
-);
+const { observeDaemonPermissionDefault } = usePermissionDefaults();
 
-watch(
-  () =>
-    [
-      mergedWorkspaces.value.map((w) => w.id).join('\0'),
-      sessionShellStore().loading,
-      hostsStore().loaded && hostsStore().hosts.every((host) => host.status === 'ready'),
-    ] as const,
-  ([idsKey, loading, everyHostListed]) => {
-    if (loading || !everyHostListed) return;
-    const current = idsKey ? idsKey.split('\0') : [];
-    reconcileOrder(current);
-  },
-);
+observeDaemonPermissionDefault();
+
+observeWorkspaceOrder();
 
 observeActiveWorkspace();
 
@@ -566,23 +536,13 @@ const activeSessionArchived = computed<boolean>(() => {
   return sessionsStore().sessions.find((s) => s.id === id)?.archived === true;
 });
 
-const { selectSession, openSessionLink, refreshSessionSidecars } = useSessionSelection();
-const {
-  leaveToDraft,
-  leaveSession,
-  openSessionAdmin,
-  closeSessionAdmin,
-  bindSessionRoute,
-} = useSessionRoute();
+const { selectSession, openSessionLink } = useSessionSelection();
+const { openSessionAdmin, closeSessionAdmin } = useSessionRoute();
 
 const workspaceNavigation = useSessionNavigation();
 const { openWorkspace, openWorkspaceDraft, openNewSessionDraft, openMostRecentWorkspaceByRoot } =
   useWorkspaceNavigation(workspaceNavigation);
-const {
-  deleteWorkspace: removeWorkspace,
-  removeHostWorkspaces,
-  handleUnavailableHosts,
-} = useWorkspaceLifecycle(workspaceNavigation);
+const { deleteWorkspace: removeWorkspace } = useWorkspaceLifecycle(workspaceNavigation);
 const { addWorkspaceByPath, createWorkspace, saveWorkspace, setWorkspacePrimary, renameWorkspace } = useWorkspaceActions({
   t,
   refreshWorkspaceSkills: refreshSkillsForRoots,
@@ -604,82 +564,10 @@ const activeSessionEnvironment = computed<SessionEnvironmentKind>(() =>
 const sessionActions = useSessionActions();
 const { selectModel, saveModelSelection, setSessionModel, setThinking } = useModelSwitching();
 
-const workspaceBoot = createWorkspaceBoot({
-  connectEventsIfNeeded,
-  modelProvider,
-  bindSessionRoute,
-  leaveToDraft,
-  unpinSessions,
-  sessionSelection: useSessionSelection(),
-  resumeObservationReads: () => {
-    const sid = sessionsStore().activeSessionId;
-    if (sessionReadScope.activate(sid) && sid !== undefined) {
-      refreshSessionSidecars(sid, {
-        skipStatus: sessionRuntimeStore().sessionStatusSettledBySession[sid] === true,
-      });
-    }
-    observeWorkspace(activeWorkspaceId.value);
-  },
-});
+const { initialized, bootStage, bootRetries, load, cancel: cancelWorkspaceBoot } = useWorkspaceBoot();
+const { installStoreHooks } = useStoreHooks();
 
 const { createGoal, controlGoal, editGoalObjective } = useGoalActions({ t, promptPipeline });
-
-function installStoreHooks(): () => void {
-  const resetWorkspaceHooks = configureWorkspaceHooks(persistSessionProfile);
-  setConfigHooks({
-    pushOperationFailure,
-    pushConfigWarnings: warningsStore().pushConfigWarnings,
-  });
-  setUiPreferencesHooks({ pushOperationFailure });
-  setAuthHooks({ reload: () => workspaceBoot.load(), pushOperationFailure });
-  setHostsHooks({
-    onHostsChanged: ({ removed, becameDisabled }) => {
-      if (removed.length > 0) {
-        const removedWorkspaces = removeHostWorkspaces(removed);
-        for (const workspaceId of removedWorkspaces) {
-          forgetWorkspaceSkillRoots(workspaceId);
-          modelProvider.invalidateSkillsForWorkspace(workspaceId);
-        }
-        const removedSessions = sessionListStore().removeHostSessions(removed, removedWorkspaces);
-        for (const sessionId of removedSessions) {
-          modelProvider.invalidateSkillsForSession(sessionId);
-          forgetSession(sessionId);
-        }
-      }
-      if (becameDisabled.length > 0) {
-        handleUnavailableHosts(becameDisabled);
-      }
-    },
-  });
-  setSessionListHooks({
-    pushOperationFailure,
-    onSessionsArchivedLocally: async (ids) => {
-      const idSet = new Set(ids);
-      for (const id of ids) forgetSession(id);
-      const activeSessionId = sessionsStore().activeSessionId;
-      if (activeSessionId !== undefined && idSet.has(activeSessionId)) {
-        await leaveSession();
-      }
-    },
-    onSessionDeletedLocally: async (id) => {
-      persistComposerDraftSnapshot(id, '');
-      forgetSession(id);
-      sessionAdmin.dropSession(id);
-      notifySessionDestroyed(id);
-      notifySessionDeleted(id);
-      if (sessionsStore().activeSessionId === id) await leaveSession();
-    },
-    notify: warningsStore().pushWarning,
-  });
-  return () => {
-    resetWorkspaceHooks();
-    setConfigHooks(null);
-    setUiPreferencesHooks(null);
-    setAuthHooks(null);
-    setHostsHooks(null);
-    setSessionListHooks(null);
-  };
-}
 
 const { observeSessionAdminSeeding, ...sessionAdmin } = useSessionAdmin();
 
@@ -714,7 +602,7 @@ export function startKimiClient(): () => void {
     stopFollowingOnboarded();
     uninstallStoreHooks();
     sessionViewsStore().stopSessionTimeClock();
-    workspaceBoot.cancel();
+    cancelWorkspaceBoot();
   };
   stopKimiClient = stop;
   return stop;
@@ -802,10 +690,10 @@ export function useKimiWebClient() {
     dangerousBypassAuth,
     experimentalFlags,
     clearDangerousBypassAuth,
-    initialized: workspaceBoot.initialized,
+    initialized,
     connectIssue,
-    bootStage: workspaceBoot.bootStage,
-    bootRetries: workspaceBoot.bootRetries,
+    bootStage,
+    bootRetries,
     permission,
     thinking,
     planMode,
@@ -843,7 +731,7 @@ export function useKimiWebClient() {
     onboarded,
     setOnboarded,
 
-    load: workspaceBoot.load,
+    load,
     selectSession,
     openSessionLink,
     openSessionAdmin: (workspaceId?: string) => {
