@@ -14,10 +14,11 @@ scenario(
     model.script(say('Ready.'));
     await product.send('Are you ready?');
     await product.waitIdle();
-    await workspace.write('README.md', '# Demo\nNew intro line.\n');
+    const intro = Array.from({ length: 60 }, (_, i) => `New intro line ${i + 1}.`);
+    await workspace.write('README.md', `# Demo\n${intro.join('\n')}\n`);
     await workspace.write('src/greet.ts', 'export const greet = "Hi";\n');
     const changes = {
-      'README.md': { status: 'modified', added: ['New intro line.'], removed: ['Old intro line.'] },
+      'README.md': { status: 'modified', added: intro, removed: ['Old intro line.'] },
       'src/greet.ts': { status: 'added', added: ['export const greet = "Hi";'] },
     } as const;
     await product.expectGitChanges(changes);
@@ -26,7 +27,7 @@ scenario(
     await product.expectGitChanges(changes);
     await product.expectChangesLayout('wide');
     await product.expectGitChanges(changes);
-    await workspace.expectFile('README.md', '# Demo\nNew intro line.\n');
+    await workspace.expectFile('README.md', `# Demo\n${intro.join('\n')}\n`);
     await workspace.expectFile('src/greet.ts', 'export const greet = "Hi";\n');
   },
 );

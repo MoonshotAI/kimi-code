@@ -202,7 +202,11 @@ const CHANGES_ROW = '.cdl-row, .cdl-srow';
 const CHANGES_GAP = /^\d+ unchanged lines?$/;
 const CHANGES_REFRESH = 'Refresh';
 const CHANGES_REFRESHING = '.ctb-spin';
-const CHANGES_UP_TO_DATE = 'Up to date';
+const CHANGES_REFRESHED = 'Changes refreshed';
+const CHANGES_LIST = '.cp-list';
+const CHANGES_CARD_GAP = 12;
+const JUMP_TO_FILE = 'Jump to file';
+const JUMP_LIST = '#changes-jump-list';
 const CHANGES_OUTDATED = 'Could not update. These changes may be out of date.';
 const COMMENT_ON_LINE = /^Comment on (?:deleted )?line \d+$/;
 const COMMENT_BOX = '.ccb';
@@ -1109,11 +1113,11 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
   async refreshChanges(outcome: ChangesFreshness): Promise<void> {
     const verb = 'refreshChanges()';
     const panel = await this.openChanges(verb);
-    const upToDate = this.page.getByRole('status').getByText(CHANGES_UP_TO_DATE, { exact: true });
-    if ((await upToDate.count()) > 0) await this.wait(`the last ${JSON.stringify(CHANGES_UP_TO_DATE)} to go away`, async () => ((await upToDate.count()) === 0 ? true : undefined));
+    const refreshed = panel.getByRole('status').getByText(CHANGES_REFRESHED, { exact: true });
+    if ((await refreshed.count()) > 0) await this.wait('the check mark of the last refresh to go away', async () => ((await refreshed.count()) === 0 ? true : undefined));
     await this.press(verb, CHANGES_REFRESH, panel.getByRole('button', { name: CHANGES_REFRESH, exact: true }));
     const said = await this.wait('the refresh of the Changes view to end', async () => {
-      if ((await upToDate.count()) > 0) return 'current' as const;
+      if ((await refreshed.count()) > 0) return 'current' as const;
       return (await panel.locator(CHANGES_REFRESHING).count()) === 0 && (await this.changesOutdated(panel)) ? ('outdated' as const) : undefined;
     });
     if (said !== outcome || (await this.changesOutdated(panel)) !== (outcome === 'outdated')) {
@@ -1163,7 +1167,35 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     const repeated = await menu.getByRole('menuitemcheckbox', { name: new RegExp(`^(?:${WORD_WRAP}|${SHOW_FILE_TREE})$`) }).allTextContents();
     if (repeated.length > 0) throw new Error(`${verb} found options in the display menu that the wide toolbar already shows: ${JSON.stringify(repeated.map(squashed))}.\n${await this.describe()}`);
     await this.closeChangesOptions(panel);
+    await this.pickLastFileOfTree(verb, panel, tree);
+    await this.expectExactFindShortcut(verb, panel);
     await this.press(verb, COLLAPSE_DETAIL_PANEL, panel.getByRole('button', { name: COLLAPSE_DETAIL_PANEL, exact: true }));
+  }
+
+  private async pickLastFileOfTree(verb: string, panel: Locator, tree: Locator): Promise<void> {
+    const list = panel.locator(CHANGES_LIST);
+    const card = panel.locator(CHANGES_FILE).last();
+    await list.evaluate((el) => { el.scrollTop = 0; });
+    await this.press(verb, 'the last file of the tree', tree.locator('button:not([aria-expanded])').last());
+    await this.wait('the card of the last file to stop at the top of the Changes view, or in view at its end', async () => {
+      const [view, at] = [await list.boundingBox(), await card.boundingBox()];
+      if (view === null || at === null) return undefined;
+      const atEnd = await list.evaluate((el) => el.scrollTop > 0 && el.scrollTop + el.clientHeight >= el.scrollHeight - 1);
+      const top = at.y - view.y;
+      return Math.abs(top - CHANGES_CARD_GAP) <= 1 || (atEnd && top >= CHANGES_CARD_GAP && top < view.height) ? true : undefined;
+    });
+  }
+
+  private async expectExactFindShortcut(verb: string, panel: Locator): Promise<void> {
+    const matches = panel.locator(JUMP_LIST);
+    const input = panel.getByRole('combobox', { name: JUMP_TO_FILE, exact: true });
+    await this.page.keyboard.press('ControlOrMeta+F');
+    await this.wait('Jump to file to open', async () => ((await matches.isVisible()) ? true : undefined));
+    await input.press('Escape', { timeout: TIMEOUTS.wait });
+    await this.wait('Jump to file to close', async () => ((await matches.count()) === 0 ? true : undefined));
+    await panel.locator(CHANGES_FILE).last().hover({ timeout: TIMEOUTS.wait });
+    await this.page.keyboard.press('ControlOrMeta+Shift+F');
+    if ((await matches.count()) > 0) throw new Error(`${verb} pressed the find shortcut together with Shift, and it opened Jump to file.\n${await this.describe()}`);
   }
 
   private async expectNarrowChanges(verb: string, panel: Locator): Promise<void> {
