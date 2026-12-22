@@ -111,7 +111,7 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   expectChangesLayout: (width) =>
     width === 'wide'
       ? '用户把右侧面板展开到最宽，检查 Changes 视图自动并排显示改动，文件树停靠在旁边，显示选项菜单里没有工具栏上已有的选项；在文件树里先后点列表开头和末尾的文件，检查列表滚到它们的卡片；按查找快捷键打开跳转到文件，同时按住 Shift 则不打开，再收回面板'
-      : '用户把右侧面板拖到最窄，检查 Changes 视图自动用统一视图、文件树默认收起；从显示选项菜单打开文件树后，菜单仍在文件树上层，按 Esc 或选中文件都会收起文件树',
+      : '用户把右侧面板拖到最窄，检查 Changes 视图自动用统一视图、文件树默认收起；从显示选项菜单打开文件树后，菜单仍在文件树上层，按 Esc 或选中文件都会收起文件树；选一个提交再打开文件树，检查它从工具栏下沿开始、占满高度、盖在提交卡片上，再切回未提交的改动',
   stopTask: (description) => `用户在任务列表里停掉${quote(description)}`,
   approve: (options) => (options?.for === 'session' ? '用户批准，本会话内同样的操作不再询问' : '用户批准'),
   reject: () => '用户拒绝',

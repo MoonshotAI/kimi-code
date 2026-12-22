@@ -220,6 +220,7 @@ const OPEN_FILE_IN_TAB = 'Open in a tab';
 const COMMENTED_CODE = ':is(.cdl-row, .cdl-srow):has(+ .ccb) .cdl-code:not(.cdl-left)';
 const COMMENT_LINE_GONE = 'This line is no longer in the diff. Your comment is kept.';
 const CHANGES_TREE = 'File tree';
+const CHANGES_BODY = '.cp-body';
 const CHANGES_TREE_OVERLAY = '.cp-tree-frame.is-overlay';
 const CHANGES_OPTIONS = 'Display options';
 const CHANGES_OPTIONS_MENU = '.ctb-display-menu';
@@ -1333,15 +1334,25 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     await openTree();
     await this.press(verb, 'the first file of the tree', tree.locator('button:not([aria-expanded])').first());
     await treeGone('picking a file');
+
+    await this.pickCommit(verb, panel, this.page.getByRole('option').first());
+    await this.wait('the commit card to show', async () => ((await panel.locator(COMMIT_CARD).isVisible()) ? true : undefined));
+    await openTree();
+    await this.wait('the file tree to start at the top of the Changes view, over the commit card', async () => {
+      const [body, over, card] = [await panel.locator(CHANGES_BODY).boundingBox(), await tree.boundingBox(), await panel.locator(COMMIT_CARD).boundingBox()];
+      if (body === null || over === null || card === null) return undefined;
+      return Math.abs(over.y - body.y) <= 1 && Math.abs(over.height - body.height) <= 1 && over.x < card.x + card.width ? true : undefined;
+    });
+    await tree.getByRole('textbox').press('Escape', { timeout: TIMEOUTS.wait });
+    await treeGone('Esc');
+    await this.selectChangesScope('uncommitted');
   }
 
   async expectCommitButtonsBesideTree(subject: string): Promise<void> {
     const verb = 'expectCommitButtonsBesideTree()';
     const panel = await this.openChanges(verb);
     await this.narrowDetailPanel(panel);
-    await this.press(verb, 'the scope button', panel.locator(CHANGES_SCOPE_BUTTON));
-    await this.press(verb, PICK_COMMIT, this.page.getByRole('menuitemradio', { name: startingWith(PICK_COMMIT) }));
-    await this.press(verb, `the commit ${JSON.stringify(subject)}`, this.page.getByRole('option').filter({ hasText: subject }));
+    await this.pickCommit(verb, panel, this.page.getByRole('option').filter({ hasText: subject }), JSON.stringify(subject));
     const card = panel.locator(COMMIT_CARD);
     await this.press(verb, 'the commit card', card.getByRole('button', { name: subject, exact: true }));
     const copy = card.getByRole('button', { name: COPY_COMMIT_SHA, exact: true });
@@ -1353,6 +1364,12 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     for (const button of await card.getByRole('button').all()) await button.click({ trial: true, timeout: TIMEOUTS.wait });
     await tree.getByRole('textbox').press('Escape', { timeout: TIMEOUTS.wait });
     await this.wait('the file tree to close after Esc', async () => ((await tree.count()) === 0 ? true : undefined));
+  }
+
+  private async pickCommit(verb: string, panel: Locator, option: Locator, name = 'at the top of the list'): Promise<void> {
+    await this.press(verb, 'the scope button', panel.locator(CHANGES_SCOPE_BUTTON));
+    await this.press(verb, PICK_COMMIT, this.page.getByRole('menuitemradio', { name: startingWith(PICK_COMMIT) }));
+    await this.press(verb, `the commit ${name}`, option);
   }
 
   private async narrowDetailPanel(panel: Locator): Promise<void> {
