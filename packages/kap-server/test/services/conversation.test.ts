@@ -1,3 +1,7 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
 import {
   CoreLoopEvent,
   IAgentBlobService,
@@ -39,6 +43,8 @@ import {
 } from '../../src/services/conversation/conversationFold';
 import { ConversationFeed, type ConversationEvent, type FeedEvent } from '../../src/services/conversation/conversationFeed';
 import { withModelContext } from '../../src/services/conversation/modelContext';
+import { TurnPageStore } from '../../src/services/conversation/turnPageStore';
+import { TurnPages } from '../../src/services/conversation/turnPages';
 
 let clock = 1_000;
 
@@ -2158,4 +2164,39 @@ describe('model context for the debug view', () => {
     ]);
     h.dispatcher.dispose();
   });
+});
+
+it('serves the same historical pages as the restored feed, excluding records for other agents', async () => {
+  const records = [
+    turnPrompt(0, 'start'), userMessage('start', 'first'),
+    userMessage(undefined, 'hidden', { kind: 'injection', variant: 'plan_mode' }),
+    stepBegin(0, 1, 'answer'), contentPart(0, 1, 'answer', { type: 'text', text: 'reply' }),
+    stepEnd(0, 1, 'answer', { finishReason: 'end_turn' }), turnEnded(0, 'completed'),
+    { ...record('context.clear', {}), agentId: 'child' },
+    turnPrompt(1, 'next'), userMessage('next', 'second'), turnEnded(1, 'cancelled'),
+  ];
+  const cacheDir = await mkdtemp(join(tmpdir(), 'conversation-pages-'));
+  const store = new TurnPageStore({ cacheDir });
+  const h = feedHarness(records.filter(entry => entry['agentId'] === 'main'));
+  try {
+    await h.dispatcher.restore();
+    await h.feed.ready;
+    for (const debug of [false, true]) {
+      const pages = new TurnPages(store, {
+        sessionId: 'session', agentId: 'main', local: true, generation: 'file', wireVersion: '1',
+        throughSeq: records.length, branch: 'active', debug, isCurrent: () => true,
+        async *stream() {
+          for (const [index, record] of records.entries()) yield { line: index + 1, record };
+        },
+      });
+      for (const before of [undefined, 2, 1, 0]) {
+        const expected = await h.feed.page(before, 2, { debugContext: debug });
+        expect(await pages.page(before, 2)).toStrictEqual(JSON.parse(JSON.stringify(expected)));
+      }
+    }
+  } finally {
+    h.feed.dispose();
+    h.dispatcher.dispose();
+    await rm(cacheDir, { recursive: true, force: true });
+  }
 });

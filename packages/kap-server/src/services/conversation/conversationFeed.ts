@@ -119,7 +119,7 @@ interface LiveTool {
   readonly outputOffset: number;
 }
 
-const RECORD_EVENTS = [
+export const RECORD_EVENTS = [
   TurnPrompt,
   ContextAppendMessage,
   ContextAppendLoopEvent,
@@ -143,8 +143,8 @@ const RECORD_EVENTS = [
 ];
 
 const BLOBREF_PREFIX = 'blobref:';
-const PAGE_BYTES = 1024 * 1024;
-const PAGE_ENVELOPE_BYTES = 4 * 1024;
+export const PAGE_BYTES = 1024 * 1024;
+export const PAGE_ENVELOPE_BYTES = 4 * 1024;
 
 const COMPACTION_CANCELLED_NOTICE: Notice = {
   level: 'warning',
@@ -283,7 +283,7 @@ export class ConversationFeed implements IDisposable {
     for (const turn of selected.toReversed()) {
       const remaining = PAGE_BYTES - PAGE_ENVELOPE_BYTES - bytes;
       if (page.length > 0 && turnBytes(turn) > remaining) break;
-      const loaded = await this.withLoadedMedia(turn);
+      const loaded = await withLoadedMedia(turn, (ref, kind) => this.loadBlob(ref, kind));
       const size = turnBytes(loaded);
       if (page.length > 0 && size > remaining) break;
       bytes += size;
@@ -718,20 +718,6 @@ export class ConversationFeed implements IDisposable {
     }
   }
 
-  private async withLoadedMedia(turn: DebugConversationTurn): Promise<DebugConversationTurn> {
-    const refs = new Map<string, Media['kind']>();
-    for (const media of turn.items.flatMap(mediaOf)) {
-      if (media.kind !== 'file' && media.url?.startsWith(BLOBREF_PREFIX) === true) refs.set(media.url, media.kind);
-    }
-    if (refs.size === 0) return turn;
-    const loaded = new Map<string, string>();
-    await Promise.all([...refs].map(async ([ref, kind]) => {
-      const url = await this.loadBlob(ref, kind);
-      if (url !== undefined) loaded.set(ref, url);
-    }));
-    return loaded.size === 0 ? turn : { ...turn, items: turn.items.map((item) => withLoadedUrls(item, loaded)) };
-  }
-
   private async loadBlob(url: string, kind: Media['kind']): Promise<string | undefined> {
     try {
       const [loaded] = await this.handle.accessor.get(IAgentBlobService).loadParts([mediaPartOf({ kind, url })]);
@@ -797,7 +783,24 @@ function errorNotice(error: {
   };
 }
 
-function mediaOf(item: DebugConversationItem): readonly { readonly kind: Media['kind'] | 'file'; readonly url?: string }[] {
+export async function withLoadedMedia(
+  turn: DebugConversationTurn,
+  loadBlob: (ref: string, kind: Media['kind']) => Promise<string | undefined>,
+): Promise<DebugConversationTurn> {
+  const refs = new Map<string, Media['kind']>();
+  for (const media of turn.items.flatMap(mediaOf)) {
+    if (media.kind !== 'file' && media.url?.startsWith(BLOBREF_PREFIX) === true) refs.set(media.url, media.kind);
+  }
+  if (refs.size === 0) return turn;
+  const loaded = new Map<string, string>();
+  await Promise.all([...refs].map(async ([ref, kind]) => {
+    const url = await loadBlob(ref, kind);
+    if (url !== undefined) loaded.set(ref, url);
+  }));
+  return loaded.size === 0 ? turn : { ...turn, items: turn.items.map((item) => withLoadedUrls(item, loaded)) };
+}
+
+export function mediaOf(item: DebugConversationItem): readonly { readonly kind: Media['kind'] | 'file'; readonly url?: string }[] {
   if (item.type === 'user_message') return item.attachments;
   return item.type === 'tool_call' ? item.media ?? [] : [];
 }
@@ -811,7 +814,7 @@ function withLoadedUrls(item: DebugConversationItem, loaded: ReadonlyMap<string,
   return item.type === 'tool_call' && item.media !== undefined ? { ...item, media: item.media.map(swap) } : item;
 }
 
-function turnBytes(turn: DebugConversationTurn): number {
+export function turnBytes(turn: DebugConversationTurn): number {
   return Buffer.byteLength(JSON.stringify(turn)) + 1;
 }
 
