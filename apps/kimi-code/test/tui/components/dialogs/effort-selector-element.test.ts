@@ -154,7 +154,7 @@ describe('EffortSelectorComponent on the new host', () => {
       '  Light reasoning.',
     ]);
     const hints = after!.slice(from + 1, after!.findIndex((row) => row.includes('Note:')));
-    expect(hints.map((row) => row.trim()).join(' ')).toBe('←→ switch · Enter select · Alt+S session-only · Esc cancel');
+    expect(hints.map((row) => row.trim())).toEqual(['←→ switch · Enter select ·', 'Alt+S session-only ·', 'Esc cancel']);
   });
 
   it('picks an effort on a further row with the pointer, and passes from row to row with ←/→', async () => {
