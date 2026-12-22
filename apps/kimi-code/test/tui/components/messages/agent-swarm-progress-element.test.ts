@@ -720,4 +720,104 @@ describe('AgentSwarmProgressComponent on TuiDomScreen', () => {
       altHost.state.ui.stop();
     }
   });
+
+  it('starts timer when initially empty mounted card adds running members, pauses 80ms sync and render requests while unmounted offscreen, resyncs on remount, and disposes timer if completed offscreen', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    vi.setSystemTime(1_000);
+    const vt = new VirtualTerminal(100, 14);
+    const screen = new TuiDomScreen(vt, { colorMode: 'truecolor' });
+    screen.document.theme = documentTheme(currentTheme.palette);
+    const stage = new Box();
+    Object.assign(stage.style, { flexDirection: 'column', flexGrow: 1, flexBasis: 0 });
+    screen.document.root.append(stage);
+
+    const baselineTimers = vi.getTimerCount();
+    let renderRequests = 0;
+    const progress = createSwarm({
+      description: 'Offscreen lifecycle check',
+      requestRender: () => {
+        renderRequests += 1;
+        screen.requestRender();
+      },
+    });
+    progress.setLayoutWidth(96);
+
+    try {
+      screen.start();
+      stage.append(progress[DOM_ELEMENT]());
+      screen.renderNow();
+      await vt.flush();
+
+      expect(vi.getTimerCount()).toBe(baselineTimers);
+      expect(screenRows(vt).join('\n')).toContain('Orchestrating…');
+
+      progress.updateArgs({
+        description: 'Offscreen lifecycle check',
+        items: ['worker-a.ts', 'worker-b.ts'],
+      });
+      progress.markInputComplete();
+      progress.registerSubagent({ agentId: 'off-1', swarmIndex: 1 });
+      progress.registerSubagent({ agentId: 'off-2', swarmIndex: 2 });
+      progress.markStarted('off-1');
+      vi.setSystemTime(2_000);
+      progress.recordToolCall({ agentId: 'off-1', toolCallId: 'off-tc-1' });
+      screen.renderNow();
+      await vt.flush();
+
+      expect(vi.getTimerCount()).toBe(baselineTimers + 1);
+      renderRequests = 0;
+      vi.advanceTimersByTime(80 * 3);
+      expect(renderRequests).toBeGreaterThan(0);
+
+      const root = progress[DOM_ELEMENT]();
+      root.remove();
+      expect(root.isConnected).toBe(false);
+
+      renderRequests = 0;
+      for (let tick = 1; tick <= 10; tick += 1) {
+        vi.setSystemTime(2_500 + tick * 80);
+        vi.advanceTimersByTime(80);
+      }
+      expect(renderRequests).toBe(0);
+      expect(vi.getTimerCount()).toBe(baselineTimers + 1);
+
+      progress.appendModelDelta({ agentId: 'off-1', delta: 'Updated while offscreen' });
+      expect(renderRequests).toBe(0);
+
+      stage.append(progress[DOM_ELEMENT]());
+      screen.renderNow();
+      await vt.flush();
+      expect(screenRows(vt).join('\n')).toContain('Updated while offscreen');
+
+      renderRequests = 0;
+      vi.setSystemTime(4_000);
+      vi.advanceTimersByTime(80 * 2);
+      expect(renderRequests).toBeGreaterThan(0);
+
+      root.remove();
+      expect(root.isConnected).toBe(false);
+      vi.setSystemTime(5_000);
+      progress.markCompleted('off-1', 'Offscreen worker A done');
+      progress.markCompleted('off-2', 'Offscreen worker B done');
+      progress.markToolCallEnded();
+
+      renderRequests = 0;
+      for (let tick = 1; tick <= 8; tick += 1) {
+        vi.setSystemTime(5_000 + tick * 80);
+        vi.advanceTimersByTime(80);
+      }
+      expect(renderRequests).toBe(0);
+      expect(vi.getTimerCount()).toBe(baselineTimers);
+
+      stage.append(progress[DOM_ELEMENT]());
+      screen.renderNow();
+      await vt.flush();
+      expect(screenRows(vt).join('\n')).toContain('✓ Completed.');
+      expect(screenRows(vt).join('\n')).toContain('✓ Offscreen worker A');
+      expect(vi.getTimerCount()).toBe(baselineTimers);
+    } finally {
+      progress.dispose();
+      screen.stop();
+    }
+  });
 });

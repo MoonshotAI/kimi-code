@@ -1,6 +1,5 @@
 import { truncateToWidth, visibleWidth, type TUI } from '@moonshot-ai/pi-tui';
 import {
-  AnsiComponentElement,
   Box,
   DOM_ELEMENT,
   type DomComponent,
@@ -50,10 +49,12 @@ export class ThinkingComponent implements DomComponent {
   private readonly element = new Box();
   private readonly fullBox = new Box();
   private readonly headerBox = new Box();
+  private readonly headerBlock = new TextBlock();
   private readonly bodyRow = new Box();
   private readonly markerBlock = new TextBlock();
   private readonly bodyBlock = new TextBlock();
   private readonly foldedBox = new Box();
+  private readonly foldedRows: TextBlock[] = [];
   private styledBodySource: string | undefined;
   private markerBulletShown: boolean | undefined;
   private bodyRestyle = true;
@@ -85,12 +86,8 @@ export class ThinkingComponent implements DomComponent {
 
     this.element.style.paddingTop = 1;
     this.headerBox.style.userSelect = 'none';
-    this.headerBox.append(
-      new AnsiComponentElement({
-        render: (width) => [this.renderHeaderLine(width)],
-        invalidate: () => {},
-      }),
-    );
+    this.headerBlock.style.textWrap = 'nowrap';
+    this.headerBox.append(this.headerBlock);
 
     Object.assign(this.markerBlock.style, {
       width: MESSAGE_INDENT.length,
@@ -103,13 +100,11 @@ export class ThinkingComponent implements DomComponent {
     this.bodyRow.style.flexDirection = 'row';
     this.bodyRow.append(this.markerBlock, content);
 
-    Object.assign(this.foldedBox.style, { userSelect: 'none', cursor: 'pointer' });
-    this.foldedBox.append(
-      new AnsiComponentElement({
-        render: (width) => this.renderFoldedLines(width),
-        invalidate: () => {},
-      }),
-    );
+    Object.assign(this.foldedBox.style, {
+      flexDirection: 'column',
+      userSelect: 'none',
+      cursor: 'pointer',
+    });
 
     if (mode === 'live') {
       this.sweep.start(performance.now(), true);
@@ -235,10 +230,22 @@ export class ThinkingComponent implements DomComponent {
       this.standaloneRendered = true;
       this.scheduleFrame();
     }
-    return this.renderCache.render(width, (safeWidth) => [
-      '',
-      ...renderMessageLines(this.formAt(safeWidth), safeWidth, MESSAGE_INDENT.length),
-    ]);
+    return this.renderCache.render(width, (safeWidth) => {
+      if (!this.expanded && this.hidesLinesAt(safeWidth)) {
+        return ['', ...this.renderFoldedLines(safeWidth)];
+      }
+      this.ensureFullBoxSynced(safeWidth);
+      const hasHeader = this.mode === 'live' || this.finishedForm.kind === 'opened';
+      const source = this.bodySource();
+      if (hasHeader) {
+        const bodyLines =
+          source.length > 0
+            ? renderMessageLines(this.bodyRow, safeWidth, MESSAGE_INDENT.length)
+            : [];
+        return ['', this.renderHeaderLine(safeWidth), ...bodyLines];
+      }
+      return ['', ...renderMessageLines(this.bodyRow, safeWidth, MESSAGE_INDENT.length)];
+    });
   }
 
   renderRowDetail(width: number): string[] {
@@ -281,13 +288,17 @@ export class ThinkingComponent implements DomComponent {
     }
   }
 
-  private ensureFullBoxSynced(): Box {
+  private ensureFullBoxSynced(width: number = this.shownWidth): Box {
     const showBullet =
       this.mode === 'finalized' && this.finishedForm.kind === 'standalone' && this.showMarker;
     const canToggle =
-      this.finishedForm.kind === 'opened' || this.expanded || this.hidesLinesAt(this.shownWidth);
+      this.finishedForm.kind === 'opened' || this.expanded || this.hidesLinesAt(width);
+    const hasHeader = this.mode === 'live' || this.finishedForm.kind === 'opened';
     this.headerBox.style.cursor = canToggle ? 'pointer' : undefined;
     this.markerBlock.style.cursor = showBullet && canToggle ? 'pointer' : undefined;
+    if (hasHeader) {
+      this.syncHeaderBlock(width);
+    }
     if (this.bodyRestyle || this.markerBulletShown !== showBullet) {
       this.markerBulletShown = showBullet;
       this.markerBlock.replaceChildren(
@@ -304,13 +315,46 @@ export class ThinkingComponent implements DomComponent {
 
     if (this.fullBoxDirty) {
       this.fullBoxDirty = false;
-      const hasHeader = this.mode === 'live' || this.finishedForm.kind === 'opened';
       setBoxChildren(
         this.fullBox,
         hasHeader ? (source.length > 0 ? [this.headerBox, this.bodyRow] : [this.headerBox]) : [this.bodyRow],
       );
     }
     return this.fullBox;
+  }
+
+  private syncHeaderBlock(width: number): void {
+    const line = this.renderHeaderLine(width);
+    const nodes = line.length > 0 ? spansFromAnsi(line) : [];
+    this.headerBlock.style.height = nodes.length === 0 ? 1 : undefined;
+    this.headerBlock.replaceChildren(...nodes);
+  }
+
+  private syncFoldedBox(width: number): Box {
+    const lines = this.renderFoldedLines(width);
+    for (let index = 0; index < lines.length; index += 1) {
+      let row = this.foldedRows[index];
+      if (row === undefined) {
+        row = new TextBlock();
+        row.style.textWrap = 'nowrap';
+        row.style.userSelect = 'none';
+        this.foldedRows.push(row);
+        this.foldedBox.append(row);
+      }
+      if (row.hidden) row.hidden = false;
+      const line = lines[index] ?? '';
+      const nodes = line.length > 0 ? spansFromAnsi(line) : [];
+      row.style.height = nodes.length === 0 ? 1 : undefined;
+      row.replaceChildren(...nodes);
+    }
+    for (let index = lines.length; index < this.foldedRows.length; index += 1) {
+      const row = this.foldedRows[index];
+      if (row !== undefined && !row.hidden) {
+        row.hidden = true;
+        row.replaceChildren();
+      }
+    }
+    return this.foldedBox;
   }
 
   private syncDetailElement(): void {
@@ -335,7 +379,9 @@ export class ThinkingComponent implements DomComponent {
   }
 
   private formAt(width: number): Box {
-    return !this.expanded && this.hidesLinesAt(width) ? this.foldedBox : this.ensureFullBoxSynced();
+    return !this.expanded && this.hidesLinesAt(width)
+      ? this.syncFoldedBox(width)
+      : this.ensureFullBoxSynced(width);
   }
 
   private hidesLinesAt(width: number): boolean {
@@ -448,6 +494,9 @@ export class ThinkingComponent implements DomComponent {
     if (shown !== this.shownAnimation) {
       this.shownAnimation = shown;
       this.markRenderDirty();
+      if (this.isElementActive()) {
+        this.syncTreeChildren();
+      }
       this.ui?.requestRender();
     }
     this.scheduleFrame();

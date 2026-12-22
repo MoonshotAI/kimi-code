@@ -248,6 +248,7 @@ export class AgentSwarmProgressComponent implements Component, DomComponent, Has
   private projectionVersion = 0;
   private renderCache: AgentSwarmRenderCache | undefined;
   private dom: AgentSwarmDomState | undefined;
+  private legacyRenderedSinceDom = false;
   private layoutWidth = 80;
   private hasExplicitLayoutWidth = false;
 
@@ -294,6 +295,7 @@ export class AgentSwarmProgressComponent implements Component, DomComponent, Has
   }
 
   [DOM_ELEMENT](): Box {
+    this.legacyRenderedSinceDom = false;
     if (this.dom === undefined) {
       const root = new Box();
       root.style.flexDirection = 'column';
@@ -306,16 +308,21 @@ export class AgentSwarmProgressComponent implements Component, DomComponent, Has
         lastPalette: undefined,
         lastGridHeight: undefined,
       };
-      this.syncDom(this.layoutWidth);
-      this.startAnimationIfNeeded();
     }
+    this.syncDom();
+    this.startAnimationIfNeeded();
     return this.dom.root;
   }
 
   private markDirty(): void {
     this.renderVersion += 1;
     if (this.dom !== undefined) {
-      this.syncDom();
+      if (this.dom.root.isConnected || this.dom.lastRowLines.length === 0) {
+        this.syncDom();
+      }
+      if (this.needsAnimationTimer()) {
+        this.startAnimationIfNeeded();
+      }
     }
     if (this.timer !== undefined && !this.needsAnimationTimer()) {
       this.dispose();
@@ -568,6 +575,7 @@ export class AgentSwarmProgressComponent implements Component, DomComponent, Has
   }
 
   render(width: number): string[] {
+    this.legacyRenderedSinceDom = true;
     const outerWidth = Math.max(1, width);
     const innerWidth = Math.max(
       1,
@@ -1004,6 +1012,12 @@ export class AgentSwarmProgressComponent implements Component, DomComponent, Has
   private startAnimationIfNeeded(): void {
     if (this.timer !== undefined || !this.needsAnimationTimer()) return;
     this.timer = setInterval(() => {
+      if (this.dom !== undefined && !this.legacyRenderedSinceDom && !this.dom.root.isConnected) {
+        if (!this.needsAnimationTimer()) {
+          this.dispose();
+        }
+        return;
+      }
       const hadAnimatedMembers = this.hasAnimatedMembers();
       if (this.dom !== undefined) {
         this.syncDom();
