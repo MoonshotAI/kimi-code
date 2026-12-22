@@ -418,6 +418,22 @@ describe('FileSessionIndex (legacy)', () => {
     expect(unarchived.groups.flatMap((g) => g.items.map((s) => s.id))).toEqual(['cli-active']);
   });
 
+  it('pages through sessions updated at the same moment without losing or repeating one', async () => {
+    for (const id of ['a', 'b', 'c']) await seedSession(id, { createdAt: 1, updatedAt: 1 });
+    const store = build();
+    const seen: string[] = [];
+    let before: string | undefined;
+    do {
+      const page = await store.listRecent({ projectIds: [projectId], limit: 1, before });
+      seen.push(...page.items.map((s) => s.id));
+      before = page.nextCursor;
+    } while (before !== undefined && seen.length < 4);
+    expect(seen).toEqual(['c', 'b', 'a']);
+
+    const newer = await store.listRecent({ projectIds: [projectId], after: 'a' });
+    expect(newer.items.map((s) => s.id)).toEqual(['c', 'b']);
+  });
+
   it('listByDirectory groups, searches, and paginates without the read model', async () => {
     await seedSession('a1', { cwd: '/repo/alpha', title: 'alpha one', lastPrompt: 'p', updatedAt: 10, clientKind: 'cli', visibility: ['cli'] });
     await seedSession('a2', { cwd: '/repo/alpha', title: 'alpha two', lastPrompt: 'p', updatedAt: 30, clientKind: 'cli', visibility: ['cli'] });
@@ -1346,6 +1362,16 @@ describe('FileSessionIndex (read model)', () => {
     const after = await store.listRecent({ projectIds: [projectId], limit: 20 });
     expect(after.items.map((s) => s.id)).toEqual(['pending-one', 'a']);
     expect(await store.count({ projectIds: [projectId] })).toBe(2);
+  });
+
+  it('get returns a session as last changed while the change is still queued', async () => {
+    await seedSession('a', { title: 'before', createdAt: 1, updatedAt: 2 });
+    const store = build();
+    await store.prepare();
+    expect((await store.get('a'))?.title).toBe('before');
+
+    mirror.record(summary('a', { title: 'after', updatedAt: 10 }));
+    expect(await store.get('a')).toMatchObject({ title: 'after', updatedAt: 10 });
   });
 
   it('resolves a keyset cursor that is still queued in the mirror', async () => {
