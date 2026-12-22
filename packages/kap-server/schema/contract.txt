@@ -686,8 +686,8 @@ GET /api/v1/plugins response 200.data.plugins[].static_agents[].description: str
 GET /api/v1/plugins response 200.data.plugins[].static_agents[].name: string
 GET /api/v1/plugins response 200.data.plugins[].static_agents[]: object closed
 GET /api/v1/plugins response 200.data.plugins[].trust_level: enum "local-process"|"sandbox" optional
-GET /api/v1/plugins response 200.data.plugins[].ui: shape a7bc67b5 optional
-GET /api/v1/plugins response 200.data.plugins[].ui_governance: shape 40ea89bf optional
+GET /api/v1/plugins response 200.data.plugins[].ui: shape 0dae0ef6 optional
+GET /api/v1/plugins response 200.data.plugins[].ui_governance: shape 62fc504b optional
 GET /api/v1/plugins response 200.data.plugins[].updated_at: string optional
 GET /api/v1/plugins response 200.data.plugins[].version: string optional
 GET /api/v1/plugins response 200.data.plugins[]: object closed
@@ -747,7 +747,7 @@ GET /api/v1/plugins/marketplace response 200: object closed
 GET /api/v1/plugins/marketplace: operation
 GET /api/v1/plugins/{plugin_id}/governance param path:plugin_id: string minLength=1
 GET /api/v1/plugins/{plugin_id}/governance response 200: oneOf
-GET /api/v1/plugins/{plugin_id}/governance response 200<code=0>: shape 00345d50
+GET /api/v1/plugins/{plugin_id}/governance response 200<code=0>: shape a52c472c
 GET /api/v1/plugins/{plugin_id}/governance response 200<code=40419>: shape 9284928a
 GET /api/v1/plugins/{plugin_id}/governance: operation
 GET /api/v1/plugins/{plugin_id}/kv param path:plugin_id: string minLength=1
@@ -846,8 +846,8 @@ GET /api/v1/plugins/{tail} response 200<code=0>.data.static_agents[].description
 GET /api/v1/plugins/{tail} response 200<code=0>.data.static_agents[].name: string
 GET /api/v1/plugins/{tail} response 200<code=0>.data.static_agents[]: object closed
 GET /api/v1/plugins/{tail} response 200<code=0>.data.trust_level: enum "local-process"|"sandbox" optional
-GET /api/v1/plugins/{tail} response 200<code=0>.data.ui: shape a7bc67b5 optional
-GET /api/v1/plugins/{tail} response 200<code=0>.data.ui_governance: shape 40ea89bf optional
+GET /api/v1/plugins/{tail} response 200<code=0>.data.ui: shape 0dae0ef6 optional
+GET /api/v1/plugins/{tail} response 200<code=0>.data.ui_governance: shape 62fc504b optional
 GET /api/v1/plugins/{tail} response 200<code=0>.data.updated_at: string optional
 GET /api/v1/plugins/{tail} response 200<code=0>.data.version: string optional
 GET /api/v1/plugins/{tail} response 200<code=0>.data: object closed
@@ -2804,8 +2804,8 @@ POST /api/v1/plugins response 200<code=0>.data.static_agents[].description: stri
 POST /api/v1/plugins response 200<code=0>.data.static_agents[].name: string
 POST /api/v1/plugins response 200<code=0>.data.static_agents[]: object closed
 POST /api/v1/plugins response 200<code=0>.data.trust_level: enum "local-process"|"sandbox" optional
-POST /api/v1/plugins response 200<code=0>.data.ui: shape a7bc67b5 optional
-POST /api/v1/plugins response 200<code=0>.data.ui_governance: shape 40ea89bf optional
+POST /api/v1/plugins response 200<code=0>.data.ui: shape 0dae0ef6 optional
+POST /api/v1/plugins response 200<code=0>.data.ui_governance: shape 62fc504b optional
 POST /api/v1/plugins response 200<code=0>.data.updated_at: string optional
 POST /api/v1/plugins response 200<code=0>.data.version: string optional
 POST /api/v1/plugins response 200<code=0>.data: object closed
@@ -2868,7 +2868,7 @@ POST /api/v1/plugins/preview response 200<code=0>.data.target.id: string
 POST /api/v1/plugins/preview response 200<code=0>.data.target.version: string optional
 POST /api/v1/plugins/preview response 200<code=0>.data.target: object closed optional
 POST /api/v1/plugins/preview response 200<code=0>.data.trust_level: enum "local-process"|"sandbox" optional
-POST /api/v1/plugins/preview response 200<code=0>.data.ui: shape a7bc67b5 optional
+POST /api/v1/plugins/preview response 200<code=0>.data.ui: shape 0dae0ef6 optional
 POST /api/v1/plugins/preview response 200<code=0>.data: object closed
 POST /api/v1/plugins/preview response 200<code=0>.details: any optional
 POST /api/v1/plugins/preview response 200<code=0>.msg: string
@@ -4829,13 +4829,13 @@ PUT /api/v1/plugins/{plugin_id}/governance request.granted_permissions.network[]
 PUT /api/v1/plugins/{plugin_id}/governance request.granted_permissions.sandbox: array optional
 PUT /api/v1/plugins/{plugin_id}/governance request.granted_permissions.sandbox[]: enum "clipboardRead"|"clipboardWrite"|"downloads"|"media"|"openExternal"
 PUT /api/v1/plugins/{plugin_id}/governance request.granted_permissions.scopes: array optional
-PUT /api/v1/plugins/{plugin_id}/governance request.granted_permissions.scopes[]: enum "commands:register"|"hooks:register"|"mentions:register"|"plugins:manage"|"session:read"|"session:write"|"tools:register"|"workspace:all"|"workspace:read"|"workspace:sessions"
+PUT /api/v1/plugins/{plugin_id}/governance request.granted_permissions.scopes[]: enum "commands:register"|"hooks:register"|"mentions:register"|"plugins:manage"|"session:interactions"|"session:read"|"session:write"|"tools:register"|"workspace:all"|"workspace:read"|"workspace:sessions"
 PUT /api/v1/plugins/{plugin_id}/governance request.granted_permissions: object optional
 PUT /api/v1/plugins/{plugin_id}/governance request.local_process_trusted: boolean optional
 PUT /api/v1/plugins/{plugin_id}/governance request.scope_mode: enum "all"|"workspace" optional
 PUT /api/v1/plugins/{plugin_id}/governance request: object closed
 PUT /api/v1/plugins/{plugin_id}/governance response 200: oneOf
-PUT /api/v1/plugins/{plugin_id}/governance response 200<code=0>: shape 00345d50
+PUT /api/v1/plugins/{plugin_id}/governance response 200<code=0>: shape a52c472c
 PUT /api/v1/plugins/{plugin_id}/governance response 200<code=40001>: shape a642160a
 PUT /api/v1/plugins/{plugin_id}/governance response 200<code=40419>: shape 9284928a
 PUT /api/v1/plugins/{plugin_id}/governance: operation
@@ -4854,7 +4854,7 @@ PUT /api/v1/plugins/{plugin_id}/settings request.values: object
 PUT /api/v1/plugins/{plugin_id}/settings request.values{*}: any optional
 PUT /api/v1/plugins/{plugin_id}/settings request: object closed
 PUT /api/v1/plugins/{plugin_id}/settings response 200: oneOf
-PUT /api/v1/plugins/{plugin_id}/settings response 200<code=0>: shape 00345d50
+PUT /api/v1/plugins/{plugin_id}/settings response 200<code=0>: shape a52c472c
 PUT /api/v1/plugins/{plugin_id}/settings response 200<code=40001>: shape a642160a
 PUT /api/v1/plugins/{plugin_id}/settings response 200<code=40419>: shape 9284928a
 PUT /api/v1/plugins/{plugin_id}/settings: operation
@@ -6032,11 +6032,6 @@ ws server message turns_removed.turn_ids: array
 ws server message turns_removed.turn_ids[]: string minLength=1
 ws server message turns_removed.type: const "turns.removed"
 ws server message turns_removed: object
-shape 00345d50.code: enum 0
-shape 00345d50.data: shape 40ea89bf
-shape 00345d50.details: any optional
-shape 00345d50.msg: string
-shape 00345d50.request_id: string
 shape 00776ba9.code: enum 40111
 shape 00776ba9.data: enum null nullable
 shape 00776ba9.details: any optional
@@ -6069,6 +6064,21 @@ shape 0c8381c8.detail: string optional
 shape 0c8381c8.id: string
 shape 0c8381c8.optional: boolean optional
 shape 0c8381c8.state: enum "failed"|"missing"|"ok"
+shape 0dae0ef6.api_version: integer minimum=-9007199254740991 maximum=9007199254740991 optional
+shape 0dae0ef6.display_name: string optional
+shape 0dae0ef6.entry_path: string optional
+shape 0dae0ef6.icon: string optional
+shape 0dae0ef6.main: string optional
+shape 0dae0ef6.pages: array optional
+shape 0dae0ef6.pages[]: shape 835243b5
+shape 0dae0ef6.panels: array optional
+shape 0dae0ef6.panels[]: shape cf1984ef
+shape 0dae0ef6.permissions: shape 52034522 optional
+shape 0dae0ef6.session_cards: array optional
+shape 0dae0ef6.session_cards[]: shape 43a7e66e
+shape 0dae0ef6.settings: array optional
+shape 0dae0ef6.settings[]: shape b5b46253
+shape 0dae0ef6.trust_level: enum "local-process"|"sandbox" optional
 shape 0efcbe14.config: anyOf
 shape 0efcbe14.config<#0>: shape aca164b0
 shape 0efcbe14.config<#1>: shape a0b6c77b
@@ -6085,12 +6095,6 @@ shape 159d8045.data: enum null nullable
 shape 159d8045.details: any optional
 shape 159d8045.msg: string
 shape 159d8045.request_id: string
-shape 18ac9041.network: array optional
-shape 18ac9041.network[]: string
-shape 18ac9041.sandbox: array optional
-shape 18ac9041.sandbox[]: enum "clipboardRead"|"clipboardWrite"|"downloads"|"media"|"openExternal"
-shape 18ac9041.scopes: array optional
-shape 18ac9041.scopes[]: enum "commands:register"|"hooks:register"|"mentions:register"|"plugins:manage"|"session:read"|"session:write"|"tools:register"|"workspace:all"|"workspace:read"|"workspace:sessions"
 shape 197643f0.code: enum 40409
 shape 197643f0.data: enum null nullable
 shape 197643f0.details: any optional
@@ -6202,26 +6206,6 @@ shape 40b360cd.status: enum "failed"|"local"|"ready"|"running"|"stopped"
 shape 40b360cd.steps: array
 shape 40b360cd.steps[]: shape effe1903
 shape 40b360cd.stopped_step: enum "changes"|"create"|"fetch"|"include"|"prune" optional
-shape 40ea89bf.data_dir_bytes: integer minimum=0 maximum=9007199254740991
-shape 40ea89bf.declared_permissions: shape 18ac9041
-shape 40ea89bf.disabled_capabilities: array
-shape 40ea89bf.disabled_capabilities[]: string
-shape 40ea89bf.effective_permissions: shape 18ac9041
-shape 40ea89bf.enabled_workspace_ids: array
-shape 40ea89bf.enabled_workspace_ids[]: string
-shape 40ea89bf.granted_permissions: shape 18ac9041
-shape 40ea89bf.has_pending_permissions: boolean
-shape 40ea89bf.local_process_trusted: boolean
-shape 40ea89bf.pending_permissions: shape 18ac9041
-shape 40ea89bf.plugin_id: string
-shape 40ea89bf.scope_mode: enum "all"|"workspace"
-shape 40ea89bf.secret_set_keys: array
-shape 40ea89bf.secret_set_keys[]: string
-shape 40ea89bf.settings: object
-shape 40ea89bf.settings_schema: array
-shape 40ea89bf.settings_schema[]: shape b5b46253
-shape 40ea89bf.settings{*}: any optional
-shape 40ea89bf.trust_level: enum "local-process"|"sandbox"
 shape 4235e1c4.message: string
 shape 4235e1c4.name: string
 shape 4235e1c4.status_code: integer minimum=-9007199254740991 maximum=9007199254740991 optional
@@ -6271,6 +6255,12 @@ shape 4d08220b.data: enum null nullable
 shape 4d08220b.details: any optional
 shape 4d08220b.msg: string
 shape 4d08220b.request_id: string
+shape 52034522.network: array optional
+shape 52034522.network[]: string
+shape 52034522.sandbox: array optional
+shape 52034522.sandbox[]: enum "clipboardRead"|"clipboardWrite"|"downloads"|"media"|"openExternal"
+shape 52034522.scopes: array optional
+shape 52034522.scopes[]: enum "commands:register"|"hooks:register"|"mentions:register"|"plugins:manage"|"session:interactions"|"session:read"|"session:write"|"tools:register"|"workspace:all"|"workspace:read"|"workspace:sessions"
 shape 54fae70b.id: string minLength=1 optional
 shape 54fae70b.kind: enum "url"
 shape 54fae70b.url: string minLength=1
@@ -6286,6 +6276,26 @@ shape 5d55ce77.is_error: boolean optional
 shape 5d55ce77.output: any
 shape 5d55ce77.tool_call_id: string minLength=1
 shape 5d55ce77.type: enum "tool_result"
+shape 62fc504b.data_dir_bytes: integer minimum=0 maximum=9007199254740991
+shape 62fc504b.declared_permissions: shape 52034522
+shape 62fc504b.disabled_capabilities: array
+shape 62fc504b.disabled_capabilities[]: string
+shape 62fc504b.effective_permissions: shape 52034522
+shape 62fc504b.enabled_workspace_ids: array
+shape 62fc504b.enabled_workspace_ids[]: string
+shape 62fc504b.granted_permissions: shape 52034522
+shape 62fc504b.has_pending_permissions: boolean
+shape 62fc504b.local_process_trusted: boolean
+shape 62fc504b.pending_permissions: shape 52034522
+shape 62fc504b.plugin_id: string
+shape 62fc504b.scope_mode: enum "all"|"workspace"
+shape 62fc504b.secret_set_keys: array
+shape 62fc504b.secret_set_keys[]: string
+shape 62fc504b.settings: object
+shape 62fc504b.settings_schema: array
+shape 62fc504b.settings_schema[]: shape b5b46253
+shape 62fc504b.settings{*}: any optional
+shape 62fc504b.trust_level: enum "local-process"|"sandbox"
 shape 6367494b.code: enum 40926
 shape 6367494b.data: enum null nullable
 shape 6367494b.details: any optional
@@ -6459,26 +6469,16 @@ shape a34da180.data: shape 432b4abe
 shape a34da180.details: any optional
 shape a34da180.msg: string
 shape a34da180.request_id: string
+shape a52c472c.code: enum 0
+shape a52c472c.data: shape 62fc504b
+shape a52c472c.details: any optional
+shape a52c472c.msg: string
+shape a52c472c.request_id: string
 shape a642160a.code: enum 40001
 shape a642160a.data: enum null nullable
 shape a642160a.details: any optional
 shape a642160a.msg: string
 shape a642160a.request_id: string
-shape a7bc67b5.api_version: integer minimum=-9007199254740991 maximum=9007199254740991 optional
-shape a7bc67b5.display_name: string optional
-shape a7bc67b5.entry_path: string optional
-shape a7bc67b5.icon: string optional
-shape a7bc67b5.main: string optional
-shape a7bc67b5.pages: array optional
-shape a7bc67b5.pages[]: shape 835243b5
-shape a7bc67b5.panels: array optional
-shape a7bc67b5.panels[]: shape cf1984ef
-shape a7bc67b5.permissions: shape 18ac9041 optional
-shape a7bc67b5.session_cards: array optional
-shape a7bc67b5.session_cards[]: shape 43a7e66e
-shape a7bc67b5.settings: array optional
-shape a7bc67b5.settings[]: shape b5b46253
-shape a7bc67b5.trust_level: enum "local-process"|"sandbox" optional
 shape aaa33e5e.client_blocked_ms: number optional
 shape aaa33e5e.client_consume_ms: number optional
 shape aaa33e5e.first_token_ms: number optional

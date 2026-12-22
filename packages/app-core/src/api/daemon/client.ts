@@ -14,6 +14,7 @@ import {
 import type {
   AddProviderInput,
   AddProviderModelInput,
+  AppSessionInteractions,
   AppCatalogProvider,
   AppConfig,
   AppConfigPatch,
@@ -192,6 +193,7 @@ import {
   toAppConfig,
   toAppEvent,
   toAppInteractionEvent,
+  toAppSessionInteractions,
   toAppFsEntry,
   toAppGoal,
   toAppMcpAuthBeginResult,
@@ -256,6 +258,7 @@ import type {
   WireHost,
   WireHostDefinition,
   WireHostTestResult,
+  WirePendingInteraction,
   WireSshConfigHosts,
   WireFileMeta,
   WireFsBrowseResult,
@@ -1194,6 +1197,15 @@ export class DaemonKimiWebApi implements KimiWebApi {
 
   dismissQuestion(sessionId: string, questionId: string): Promise<InteractionRespondResult> {
     return this.respondInteraction(sessionId, questionId, { kind: 'question', dismissed: true });
+  }
+
+  async listInteractions(sessionId: string): Promise<AppSessionInteractions> {
+    const data = await this.http.get<{ items: WirePendingInteraction[] }>(
+      `/sessions/${encodeURIComponent(sessionId)}/interactions`,
+      undefined,
+      { background: true },
+    );
+    return toAppSessionInteractions(data.items ?? []);
   }
 
   private async respondInteraction(

@@ -214,6 +214,7 @@ export default {
     permOpenExternal: '在外部浏览器中打开链接',
     permScopeSessionRead: '读取当前会话消息记录',
     permScopeSessionWrite: '填入草稿、发送提示词或控制当前会话',
+    permScopeSessionInteractions: '查看并回应会话中的工具审批与提问请求',
     permScopeSessionSource: '接入外部 KAP 会话数据源',
     permScopeWorkspaceRead: '读取当前项目名称、Git 分支、PR 号与会话摘要列表',
     permScopeWorkspaceSessions: '在当前项目中创建、切换会话或清理已合入工作树',

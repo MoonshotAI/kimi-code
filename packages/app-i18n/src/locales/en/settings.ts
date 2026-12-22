@@ -214,6 +214,7 @@ export default {
     permOpenExternal: 'Open links in external browser',
     permScopeSessionRead: 'Read current session messages',
     permScopeSessionWrite: 'Fill drafts, send prompts, or control current session',
+    permScopeSessionInteractions: 'View and respond to tool approvals and questions in sessions',
     permScopeSessionSource: 'Connect external KAP session sources',
     permScopeWorkspaceRead: 'Read current project name, Git branch, PR number & session summaries',
     permScopeWorkspaceSessions: 'Create or switch sessions and clean merged worktrees',

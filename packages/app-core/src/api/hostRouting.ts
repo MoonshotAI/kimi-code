@@ -70,6 +70,7 @@ const ROUTES = {
   respondApproval: 'session',
   respondQuestion: 'session',
   dismissQuestion: 'session',
+  listInteractions: 'session',
   listSkills: 'session',
   listSkillsForWorkspace: 'workspace',
   activateSkill: 'session',

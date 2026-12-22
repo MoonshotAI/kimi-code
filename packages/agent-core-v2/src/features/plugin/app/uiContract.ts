@@ -19,6 +19,7 @@ export const PluginSandboxPermissionSchema = z.enum(PLUGIN_SANDBOX_PERMISSIONS);
 export const PLUGIN_PERMISSION_SCOPES = [
   'session:read',
   'session:write',
+  'session:interactions',
   'workspace:read',
   'workspace:sessions',
   'workspace:all',

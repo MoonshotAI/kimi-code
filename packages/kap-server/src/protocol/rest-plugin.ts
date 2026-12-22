@@ -17,6 +17,7 @@ const PLUGIN_SANDBOX_PERMISSIONS_WIRE = [
 const PLUGIN_PERMISSION_SCOPES_WIRE = [
   'session:read',
   'session:write',
+  'session:interactions',
   'workspace:read',
   'workspace:sessions',
   'workspace:all',
