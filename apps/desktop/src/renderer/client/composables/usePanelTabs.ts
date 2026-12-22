@@ -8,6 +8,7 @@ import { reorderedPanelTabs } from '../lib/panelTabDrag';
 import { defaultPanelStorage, onPanelBtwDestroyed, onPanelContextDestroyed, onPanelWorkspaceDestroyed, panelContextsOfWorkspace, readPanelSnapshot, removeStoredBtwTab, writePanelSnapshot, type PanelStorage, type StoredPanelSnapshot } from '../panel/panelPersistence';
 
 import type { AppTask } from '@moonshot-ai/app-core/api';
+import type { MainView } from '@moonshot-ai/app-core/lib';
 import type { AgentMember, ChatTurn, ConversationProjector, ToolStatus, TurnFileChange } from '@moonshot-ai/app-core/client';
 import type { Translator } from '@moonshot-ai/app-core/contracts';
 import { createConversationProjector, toAgentMember } from '@moonshot-ai/app-core/client';
@@ -61,6 +62,7 @@ export interface PanelTabsClient {
   turns: Ref<ChatTurn[]>;
   activeAppTasks: Ref<AppTask[]>;
   activeSessionId: Ref<string | null>;
+  mainView?: Ref<MainView>;
   auxiliaryConversations: PanelTabsConversations;
   getFileUrl: (fileId: string) => string;
   getSessionMediaUrl: (sessionId: string, fileId: string) => string;
@@ -149,6 +151,7 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
   const activeTabId = ref<string | null>(null);
   const panelVisible = ref(false);
   const panelExpanded = ref(false);
+  const panelAllowed = computed(() => client.mainView?.value !== 'extensions');
 
   const conversationWidth = computed(() =>
     Math.max(0, previewAreaWidth.value - (panelVisible.value && !panelExpanded.value ? previewPanelWidth.value : 0)),
@@ -369,7 +372,7 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
   }
 
   function activateTab(id: string): void {
-    if (!panelTabs.value.some((tab) => tab.id === id)) return;
+    if (!panelAllowed.value || !panelTabs.value.some((tab) => tab.id === id)) return;
     activeTabId.value = id;
     panelVisible.value = true;
     panelInteractionVersion.value += 1;
@@ -647,17 +650,22 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
   }
 
   function showPanel(): void {
+    if (!panelAllowed.value) return;
     panelVisible.value = true;
     panelInteractionVersion.value += 1;
     syncAgentConversation();
   }
 
   function toggleExpanded(): void {
-    if (!panelCanExpand.value) return;
+    if (!panelAllowed.value || !panelCanExpand.value) return;
     panelExpanded.value = !panelExpanded.value;
     if (panelExpanded.value) panelVisible.value = true;
     panelInteractionVersion.value += 1;
   }
+
+  watch(panelAllowed, (allowed) => {
+    if (!allowed) hidePanel();
+  }, { immediate: true });
 
   function leaveChatView(): void {
     panelExpanded.value = false;
@@ -1228,12 +1236,12 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
         if (snap.activeIndex === index) restoredActiveId = tab.id;
       });
       if (panelTabs.value.length === 0) {
-        panelVisible.value = snap.tabs.length === 0 && snap.visible;
+        panelVisible.value = panelAllowed.value && snap.tabs.length === 0 && snap.visible;
         panelExpanded.value = panelVisible.value && snap.expanded;
         return;
       }
       activeTabId.value = restoredActiveId ?? panelTabs.value.at(-1)!.id;
-      panelVisible.value = snap.visible;
+      panelVisible.value = panelAllowed.value && snap.visible;
       panelExpanded.value = panelVisible.value && snap.expanded;
       syncAgentConversation();
     });
@@ -1453,6 +1461,7 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
     panelVisible,
     panelExpanded,
     panelCanExpand,
+    panelAllowed,
     panelMotion: readonly(panelMotion),
     withoutMotion,
     conversationWidth,

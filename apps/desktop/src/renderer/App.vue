@@ -24,7 +24,7 @@ import { ResizeHandle } from './features';
 import ConversationPane from './components/chat/ConversationPane.vue';
 import PanelTabs from './components/panel/PanelTabs.vue';
 import { focusAfterTabClose, focusClosedPanelToggle } from './components/panel/tabCloseFocus';
-import { SessionAdminView, useSessionAdminBatch } from './features';
+import { ExtensionsView, SessionAdminView, useSessionAdminBatch } from './features';
 import { SelectionActionBubble } from './features';
 import { MediaLightbox } from './features';
 import { FileContextMenuHost } from './features';
@@ -56,7 +56,7 @@ import { approvalsStore, sessionViewsStore, workspacesStore, modelsStore, notifi
 import { FetchTurnFileContentKey, InsertPathMentionKey, ModelDisplayKey, OpenWithDefaultAppKey, ResolveSwarmMembersKey, RevealInFolderKey, SelectionContextMenuKey, SessionRatingKey, SubagentEffortKey } from './client/contracts';
 import { OpenFileLinkKey, OpenHtmlFileInPanelKey, OpenLocalHtmlFileKey, OpenMarkdownImageKey, OpenSessionLinkKey, OpenSidebarBrowserUrlKey, ResolveImageKey } from '@moonshot-ai/app-core/contracts';
 import { getKimiWebApi } from './api';
-import { useAccount, useConfirmDialog, useSelectionQuoteBubble, useUpdateStatus } from './client/composables';
+import { useAccount, useConfirmDialog, useExtensionsNavigation, useSelectionQuoteBubble, useUpdateStatus } from './client/composables';
 import { runComposerMenuEdit } from '@moonshot-ai/app-composer/runtime';
 import { startMentionTooltip } from '@moonshot-ai/app-composer/transcript';
 import type { AttachmentEntry } from '@moonshot-ai/app-composer/features/attachment';
@@ -68,7 +68,7 @@ import { useSidebarLayout } from './client/composables';
 import { useFilePreview } from './client/composables';
 import { usePanelTabs } from './client/composables';
 import { panelApiKey, type PanelApi, type BrowserTabPayload, type BtwTabPayload, type CompactionTabPayload, type FileTabPayload, type PanelLauncherType, type TermTabPayload, type TurnDiffTabPayload, DRAFT_CONTEXT_KEY_PREFIX } from './client/panel';
-import { panelLauncherItems } from './lib/panelLauncher';
+import { isRightPanelAction, panelLauncherItems } from './lib/panelLauncher';
 import { useIsMobile } from './client/composables';
 import { createAppViewportVarsWriter, openFileAttachment, restoreSendDraftAtOrigin } from './client/lib';
 import type { FilePreviewRequest, SwarmMember } from '@moonshot-ai/app-core/client';
@@ -557,6 +557,7 @@ const MENU_ACTION_TO_SHORTCUT: Record<string, AppActionId> = {
 
 const sidebarRef = ref<InstanceType<typeof Sidebar> | null>(null);
 const settingsDialogRef = ref<InstanceType<typeof SettingsDialog> | null>(null);
+const { openExtensions } = useExtensionsNavigation();
 
 const OPEN_IN_FILE_EXCLUDED_IDS: ReadonlySet<string> = new Set([
   'terminal',
@@ -598,6 +599,7 @@ const SESSION_INTENT_BY_ACTION_SOURCE: Record<'shortcut' | 'menu' | 'button', Se
 };
 
 function runShortcutAction(id: AppActionId, source: 'shortcut' | 'menu' | 'button'): void {
+  if (!panel.panelAllowed.value && isRightPanelAction(id)) return;
   track('action_invoked', { action: id, source });
   switch (id) {
     case 'openSettings':
@@ -1152,8 +1154,8 @@ function reapPanelTabs(ids: readonly string[]): void {
 watch(deadBtwTabIds, reapPanelTabs);
 
 
-const canOpenTermTab = computed(() => terminalStore.available && !isMobile.value);
-const canOpenBrowserTab = computed(() => canUseNativeBrowser() && !isMobile.value);
+const canOpenTermTab = computed(() => terminalStore.available && !isMobile.value && panel.panelAllowed.value);
+const canOpenBrowserTab = computed(() => canUseNativeBrowser() && !isMobile.value && panel.panelAllowed.value);
 const sessionInfoAvailableTabs = computed(() => panelLauncherItems({
   diff: Boolean(client.activeSessionId.value),
   files: Boolean(activeWorkspaceId.value),
@@ -2811,6 +2813,11 @@ function openPr(url: string): void {
       @restore-sessions="(ids) => void runSessionAdminBatch('restore', ids)"
     />
 
+    <ExtensionsView
+      v-show="mainView === 'extensions'"
+      :active="mainView === 'extensions'"
+    />
+
     <PanelTabs
       v-if="!isMobile || panel.panelVisible.value || panelHasTermTabs"
       ref="panelTabsRef"
@@ -2831,7 +2838,7 @@ function openPr(url: string): void {
     />
 
     <IconButton
-      v-if="!isMobile"
+      v-if="!isMobile && panel.panelAllowed.value"
       class="right-panel-toggle"
       size="sm"
       :label="rightPanelToggleLabel"
@@ -2978,6 +2985,7 @@ function openPr(url: string): void {
       @update-config="handleUpdateConfig($event)"
       @open-browser-url="openBrowserUrlFromSettings"
       @create-project="showSettings = false; settingsInitialTab = undefined; requestWorkspaceDialog($event)"
+      @open-extensions="showSettings = false; settingsInitialTab = undefined; settingsBrowserSection = 'settings'; openExtensions()"
       @login="() => { showSettings = false; openLogin(); }"
       @logout="confirmLogout"
       @close="showSettings = false; settingsInitialTab = undefined; settingsBrowserSection = 'settings'"

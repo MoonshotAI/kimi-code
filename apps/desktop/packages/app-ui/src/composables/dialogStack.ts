@@ -9,6 +9,10 @@ const topmostDialogs = new Set<symbol>();
 
 export const topDialogId = computed(() => dialogStack.value[dialogStack.value.length - 1]);
 
+export function dialogStackIndex(id: symbol): number {
+  return dialogStack.value.lastIndexOf(id);
+}
+
 export function pushDialog(id: symbol, topmost = false): void {
   const next = [...dialogStack.value];
   if (topmost) {
