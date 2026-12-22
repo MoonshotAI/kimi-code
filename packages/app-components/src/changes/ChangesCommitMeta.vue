@@ -77,7 +77,6 @@ function openCommit(): void {
     </Transition>
     <div class="ccm-sub">
       <span>{{ commit.author }}<template v-if="expanded && commit.email"> &lt;{{ commit.email }}&gt;</template></span>
-      <span class="ccm-dot">·</span>
       <span class="ccm-sha">
         <span class="ccm-hx cp-text">{{ expanded ? commit.sha : commit.shortSha }}</span>
         <IconButton v-if="expanded" class="ccm-copy" size="xs" :label="copyShaLabel" :tooltip="copyShaLabel" @click="copyText(commit.sha)">
@@ -88,10 +87,8 @@ function openCommit(): void {
           <Icon name="arrow-up-right" size="sm" />
         </IconButton>
       </span>
-      <span class="ccm-dot">·</span>
       <span>{{ dateText }}</span>
       <template v-if="expanded && parentSha">
-        <span class="ccm-dot">·</span>
         <span class="ccm-parent">
           {{ t('diff.parentCommit') }}
           <button type="button" class="ccm-link" @click="emit('selectCommit', parentSha)">{{ parentSha.slice(0, 7) }}</button>
@@ -159,14 +156,22 @@ function openCommit(): void {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 2px 6px;
-  margin-top: 3px;
-  padding-left: 20px;
+  gap: 2px var(--space-3);
+  margin: 3px 0 0 20px;
+  overflow-x: clip;
   font-size: var(--text-xs);
   color: var(--color-text-muted);
   min-width: 0;
 }
-.ccm-dot {
+.ccm-sub > * {
+  position: relative;
+}
+.ccm-sub > *::before {
+  content: '·';
+  position: absolute;
+  left: calc(-1 * var(--space-3));
+  width: var(--space-3);
+  text-align: center;
   color: var(--color-text-quaternary);
 }
 .ccm-sha {

@@ -321,7 +321,7 @@ onBeforeUnmount(() => rowsObserver?.disconnect());
 }
 .cdl-row {
   display: grid;
-  grid-template-columns: calc(var(--cdl-number) + var(--space-1)) calc(var(--cdl-number) + var(--cdl-lane)) 14px minmax(0, 1fr);
+  grid-template-columns: calc(var(--cdl-number) + var(--space-1)) calc(var(--cdl-number) + var(--cdl-lane)) 16px minmax(0, 1fr);
   position: relative;
 }
 .cdl-gut {
