@@ -426,7 +426,8 @@ function addRow(corpus: SearchCorpusBuilder, sources: SpanSource[], row: number,
 				corpus.text(fragment.text, row, col, endCol, fragment.linear);
 				sources.push({ reading, row: elementRow, fragment });
 			}
-			column = Math.max(column, endCol);
+			// Text can be drawn over a barrier, as a title over a border, so the words after it still need their spaces.
+			column = Math.max(column, fragment.kind === BARRIER ? col + 1 : endCol);
 		}
 	}
 }

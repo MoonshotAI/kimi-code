@@ -737,6 +737,31 @@ describe("TuiDomScreen search", () => {
 		tui.stop();
 	});
 
+	it("finds several words of a title that is drawn over a border", async () => {
+		const mounted = new Mounted();
+		const title = new TextBlock(" one two ");
+		Object.assign(title.style, { position: "absolute", top: -1, left: 0 });
+		const framed = new Box();
+		framed.style.borderStyle = "solid";
+		framed.append(title, new TextBlock("three"));
+		mounted.box.append(framed);
+		const tui = new TestTui(40, 8);
+		await tui.start();
+		tui.host.setLayoutRoot(new ScrollView(mounted, { primary: true, scrollbar: "hidden" }));
+		await tui.draw();
+		assert.match(tui.screen()[0]!, /^. one two \S+$/);
+		const find = async (query: string) => {
+			tui.host.openSearch(query);
+			await tui.flush();
+			return tui.screen().join("\n").match(/\d+\/\d+|No matches/)?.[0];
+		};
+
+		assert.strictEqual(await find("one two"), "1/1");
+		assert.strictEqual(await find("onetwo"), "No matches");
+		assert.strictEqual(await find("two three"), "No matches");
+		tui.stop();
+	});
+
 	it("follows text that changes, moves and wraps again while the search is open", async () => {
 		const block = new TextBlock("alpha");
 		const legacy = new Lines("one");
