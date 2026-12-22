@@ -29,6 +29,7 @@ import {
   type TuiPointerEvent,
 } from '@moonshot-ai/pi-tui/dom';
 
+import { renderHeaderContent } from '#/tui/components/messages/truncated-header-line';
 import { currentTheme, type ColorPalette } from '#/tui/theme';
 import { contrastingTextColor } from '#/tui/theme/color-mix';
 import { documentTheme } from '#/tui/theme/dom-color';
@@ -62,6 +63,9 @@ const SINGLE_LINE_WARNING_HEIGHT_THRESHOLD = 13;
 const DEFAULT_FALLBACK_COLS = 120;
 const DEFAULT_FALLBACK_ROWS = 36;
 const DEFAULT_PAGE_STEP = 8;
+const ROW_MARGINS = 6;
+const CURRENT_LABEL = '  ● current ';
+const MIN_CURRENT_NAME_WIDTH = 8;
 
 const GRAPHEME_SEGMENTER = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 
@@ -237,6 +241,10 @@ function buildModelItems(
       searchText: `${name} (${providerLabel}) ${alias}`,
     };
   });
+}
+
+function providerText(item: ModelItem): string {
+  return `  ${item.providerLabel}`;
 }
 
 function buildProviderTabs(items: readonly ModelItem[]): readonly ProviderTab[] {
@@ -455,6 +463,7 @@ class ModelListView extends ScrollView {
   private readonly onCommitIndex: (index: number, altKey: boolean) => void;
   private items: readonly ModelItem[] = [];
   private rowNodes: readonly ModelRowNode[] = [];
+  private paintedWidth = 0;
   private selectedIndex = 0;
   private currentAlias = '';
   private showProvider = false;
@@ -537,6 +546,10 @@ class ModelListView extends ScrollView {
 
   syncAfterLayout(): void {
     if (this.clientWidth <= 0 || this.rowNodes.length === 0) return;
+    if (this.clientWidth !== this.paintedWidth) {
+      this.paintedWidth = this.clientWidth;
+      for (const node of this.rowNodes) this.paintRowNode(node);
+    }
     if (this.pendingReveal) {
       this.pendingReveal = false;
       this.revealSelectedNow();
@@ -669,16 +682,16 @@ class ModelListView extends ScrollView {
     node.markerSpan.style.color = themeColor('primary');
     node.markerSpan.style.bold = isSelected;
 
-    node.nameSpan.textContent = node.item.name;
+    node.nameSpan.textContent = isCurrent ? this.currentName(node.item) : node.item.name;
     node.nameSpan.style.color = themeColor(isSelected ? 'textStrong' : 'text');
     node.nameSpan.style.bold = isSelected;
 
-    node.currentSpan.textContent = isCurrent ? '  ● current ' : ' ';
+    node.currentSpan.textContent = isCurrent ? CURRENT_LABEL : ' ';
     node.leftBlock.style.backgroundColor = rowBg;
 
     if (this.showProvider) {
       node.metaText.hidden = false;
-      node.metaText.textContent = `  ${node.item.providerLabel}`;
+      node.metaText.textContent = providerText(node.item);
       node.metaText.style.color = isSelected ? TEXT_SECONDARY : TEXT_MUTED_UI;
       node.metaText.style.backgroundColor = rowBg;
     } else {
@@ -687,6 +700,13 @@ class ModelListView extends ScrollView {
 
     node.rightGutter.textContent = '   ';
     node.rightGutter.style.backgroundColor = rowBg;
+  }
+
+  private currentName(item: ModelItem): string {
+    const provider = this.showProvider ? providerText(item) : '';
+    const width = this.clientWidth - ROW_MARGINS - visibleWidth(`${CURRENT_LABEL}${provider}`);
+    if (width < MIN_CURRENT_NAME_WIDTH) return item.name;
+    return renderHeaderContent({ head: '', flex: { text: item.name, keep: 'head' }, tail: '' }, width);
   }
 
   private revealSelected(): void {
