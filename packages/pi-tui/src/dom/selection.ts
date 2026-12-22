@@ -37,7 +37,7 @@ import {
 	type Rect,
 	ScrollView,
 } from "./element.ts";
-import { childScreenRect, intersect } from "./layout.ts";
+import { childScreenRect, columnGapOf, intersect } from "./layout.ts";
 import { scrollViewComponentOf } from "./legacy-bridge.ts";
 import { inDocumentFrame, type SelectableText, selectableText, TextBlock, textSweepSymbol } from "./text.ts";
 
@@ -588,9 +588,23 @@ function isInside(element: Element, box: Box): boolean {
 	return false;
 }
 
+/** Whether two elements are in children of a row that touch, so that nothing shows between them. */
+function touchInRow(row: Box, before: Element, after: Element): boolean {
+	if (columnGapOf(row[layoutSymbol].style) > 0) return false;
+	const shown = row[layoutSymbol].children.filter((child) => child[layoutSymbol].inFlow);
+	const holds = (element: Element) => (child: Element) => child === element || (child instanceof Box && isInside(element, child));
+	return shown.findIndex(holds(after)) === shown.findIndex(holds(before)) + 1;
+}
+
 interface CopyPrefix {
 	readonly text: string;
 	readonly box: Box;
+}
+
+interface CopiedLeaf {
+	readonly leaf: Element;
+	readonly bottom: number;
+	readonly text: string;
 }
 
 class TextCollector {
@@ -599,7 +613,7 @@ class TextCollector {
 	private readonly start: ElementPoint;
 	private readonly end: ElementPoint;
 	private readonly bounds: Bounds;
-	private last: { readonly leaf: Element; readonly bottom: number } | undefined;
+	private last: CopiedLeaf | undefined;
 	private separators = "";
 	/** Prefixes of boxes the selection takes from their start, outermost first, until their first text takes them. */
 	private pendingPrefixes: CopyPrefix[] = [];
@@ -683,10 +697,8 @@ class TextCollector {
 
 	private add(leaf: Element, rect: Rect, piece: string, prefixes: CopyPrefix[] = []): void {
 		if (!this.last && piece === "") return;
-		if (this.last) {
-			this.separators = joinSeparators(this.separators, this.separator(this.last.leaf, this.last.bottom, leaf, rect.y));
-		}
-		this.last = { leaf, bottom: rect.y + rect.height };
+		if (this.last) this.separators = joinSeparators(this.separators, this.separator(this.last, leaf, rect.y, piece));
+		this.last = { leaf, bottom: rect.y + rect.height, text: piece };
 		if (piece === "") return;
 		if (this.text === "") {
 			this.heldPrefixes = prefixes;
@@ -700,16 +712,21 @@ class TextCollector {
 		this.separators = "";
 	}
 
-	private separator(previous: Element, bottom: number, next: Element, top: number): string {
-		const ancestor = commonAncestor(previous, next);
+	private separator(previous: CopiedLeaf, next: Element, top: number, piece: string): string {
+		const ancestor = commonAncestor(previous.leaf, next);
 		if (!ancestor) return "\n";
-		if (ancestor[layoutSymbol].style.flexDirection === "row") return "\t";
+		if (ancestor[layoutSymbol].style.flexDirection === "row") {
+			// Two texts that touch with a space between them read as one line, and not as two columns.
+			const spaced = previous.text !== "" && piece !== "" && (previous.text.endsWith(" ") || piece.startsWith(" "));
+			return spaced && touchInRow(ancestor, previous.leaf, next) ? "" : "\t";
+		}
 		const placed = placementIn(this.root, ancestor);
-		return placed && blankRows(ancestor, placed.rect, bottom, top) > 0 ? "\n\n" : "\n";
+		return placed && blankRows(ancestor, placed.rect, previous.bottom, top) > 0 ? "\n\n" : "\n";
 	}
 }
 
 export class ElementSelectionModel implements SelectionModel<ElementPoint> {
+	readonly clickKeepsSelection = true;
 	private readonly document: TuiDocument;
 	private readonly cells: () => CellBuffer | undefined;
 	private readonly linesBeforeEffects = new Map<AnsiComponentElement, readonly string[]>();
