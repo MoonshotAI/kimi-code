@@ -101,7 +101,7 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   expectCommitButtonsBesideTree: (subject) => `用户把右侧面板拖到最窄，在 Changes 视图里选提交${quote(subject)}并展开提交卡片，再打开文件树，检查卡片上的按钮没被文件树挡住、都能点，然后按 Esc 收起文件树`,
   expectChangesLayout: (width) =>
     width === 'wide'
-      ? '用户把右侧面板展开到最宽，检查 Changes 视图自动并排显示改动，文件树停靠在旁边，显示选项菜单里没有工具栏上已有的选项；点文件树里最后一个文件，检查列表滚到它的卡片；按查找快捷键打开跳转到文件，同时按住 Shift 则不打开，再收回面板'
+      ? '用户把右侧面板展开到最宽，检查 Changes 视图自动并排显示改动，文件树停靠在旁边，显示选项菜单里没有工具栏上已有的选项；在文件树里点列表末尾的那个文件，检查列表滚到它的卡片；按查找快捷键打开跳转到文件，同时按住 Shift 则不打开，再收回面板'
       : '用户把右侧面板拖到最窄，检查 Changes 视图自动用统一视图、文件树默认收起；从显示选项菜单打开文件树后，菜单仍在文件树上层，按 Esc 或选中文件都会收起文件树',
   stopTask: (description) => `用户在任务列表里停掉${quote(description)}`,
   approve: (options) => (options?.for === 'session' ? '用户批准，本会话内同样的操作不再询问' : '用户批准'),

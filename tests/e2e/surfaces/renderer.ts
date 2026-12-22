@@ -1167,17 +1167,18 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     const repeated = await menu.getByRole('menuitemcheckbox', { name: new RegExp(`^(?:${WORD_WRAP}|${SHOW_FILE_TREE})$`) }).allTextContents();
     if (repeated.length > 0) throw new Error(`${verb} found options in the display menu that the wide toolbar already shows: ${JSON.stringify(repeated.map(squashed))}.\n${await this.describe()}`);
     await this.closeChangesOptions(panel);
-    await this.pickLastFileOfTree(verb, panel, tree);
+    await this.pickLastFileInTree(verb, panel, tree);
     await this.expectExactFindShortcut(verb, panel);
     await this.press(verb, COLLAPSE_DETAIL_PANEL, panel.getByRole('button', { name: COLLAPSE_DETAIL_PANEL, exact: true }));
   }
 
-  private async pickLastFileOfTree(verb: string, panel: Locator, tree: Locator): Promise<void> {
+  private async pickLastFileInTree(verb: string, panel: Locator, tree: Locator): Promise<void> {
     const list = panel.locator(CHANGES_LIST);
     const card = panel.locator(CHANGES_FILE).last();
     await list.evaluate((el) => { el.scrollTop = 0; });
-    await this.press(verb, 'the last file of the tree', tree.locator('button:not([aria-expanded])').last());
-    await this.wait('the card of the last file to stop at the top of the Changes view, or in view at its end', async () => {
+    const path = (await card.getAttribute('data-path')) ?? '';
+    await this.press(verb, `${path} in the file tree`, tree.locator(`[data-tip="${path}"]`));
+    await this.wait(`the card of ${path} to stop at the top of the Changes view, or in view at its end`, async () => {
       const [view, at] = [await list.boundingBox(), await card.boundingBox()];
       if (view === null || at === null) return undefined;
       const atEnd = await list.evaluate((el) => el.scrollTop > 0 && el.scrollTop + el.clientHeight >= el.scrollHeight - 1);
