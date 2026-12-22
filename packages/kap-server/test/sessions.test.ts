@@ -2411,6 +2411,7 @@ describe('server-v2 /api/v1/sessions', () => {
     try {
       const created = await postJson<SessionWire>('/api/v1/sessions', { cwd: worktree });
       const id = created.body.data.id;
+      await settleSessionIndexReadModel(server as RunningServer);
       await closeSessionById((server as RunningServer).core.accessor, id);
       git(main, 'worktree', 'remove', '--force', worktree);
 
