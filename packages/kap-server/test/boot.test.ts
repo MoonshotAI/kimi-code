@@ -54,7 +54,7 @@ describe('server-v2 boot', () => {
   it('records a local engine sample with silent HTTP logging and stops sampling at close', async () => {
     home = await mkdtemp(join(tmpdir(), 'kimi-server-memory-'));
     vi.stubEnv('KIMI_LOG_LEVEL', 'info');
-    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {
       server = await startServer({ hostIdentity: TEST_HOST_IDENTITY, port: 0, homeDir: home, logLevel: 'silent' });
       const log = server.core.accessor.get(ILogService);

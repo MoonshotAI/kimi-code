@@ -52,9 +52,17 @@ export class EngineMemorySampler {
     if (this.timer || this.closed) return;
     this.lag.enable();
     this.gc.observe({ entryTypes: ['gc'] });
-    this.timer = setInterval(() => this.tick(), MINUTE);
-    this.timer.unref();
     this.tick(true);
+    this.schedule();
+  }
+
+  private schedule(): void {
+    if (this.closed) return;
+    this.timer = setTimeout(() => {
+      this.tick();
+      this.schedule();
+    }, this.ticks === 4 ? MINUTE - 1_000 : MINUTE);
+    this.timer.unref();
   }
 
   observeMajorGc(durationMs: number): void {
@@ -133,7 +141,7 @@ export class EngineMemorySampler {
   dispose(): void {
     if (this.closed) return;
     this.closed = true;
-    clearInterval(this.timer);
+    clearTimeout(this.timer);
     this.gc.disconnect();
     this.lag.disable();
     this.recent.length = 0;

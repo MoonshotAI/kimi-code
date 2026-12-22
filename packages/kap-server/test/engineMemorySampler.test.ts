@@ -53,6 +53,19 @@ it('logs bounded numeric samples across intervals and releases the source and ti
   expect(rows).toHaveLength(3);
 });
 
+it('leaves time for timer drift before the five minute deadline', () => {
+  const { sampler, rows } = fixture();
+  try {
+    sampler.start();
+    vi.advanceTimersByTime(299_000);
+    expect(rows).toHaveLength(2);
+    vi.advanceTimersByTime(60_000);
+    expect(rows).toHaveLength(2);
+  } finally {
+    sampler.dispose();
+  }
+});
+
 it('keeps the latest major GC observations bounded and rate limits heap pressure samples', () => {
   const { sampler, rows, memory } = fixture();
   try {
