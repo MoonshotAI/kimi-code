@@ -472,4 +472,49 @@ describe("TuiDomScreen top layer", () => {
 		assert.ok(tui.screen()[0]!.endsWith("Copied!"));
 		tui.stop();
 	});
+
+	it("keeps flash pinned at screen row 0 and passes clicks through when a tall legacy overlay shifts contentOffset", async () => {
+		const tui = new TestTui(30, 8, { scrollToEndIndicator: () => " ↓ Jump " });
+		let clicked = 0;
+		const topRight = new TextBlock("BTN");
+		topRight.addEventListener("click", () => {
+			clicked++;
+		});
+		const bar = new Box();
+		bar.style.flexDirection = "row";
+		const fill = new Box();
+		Object.assign(fill.style, { flexBasis: 0, flexGrow: 1 });
+		bar.append(fill, topRight);
+		const view = new ScrollView();
+		view.stickToBottom = true;
+		Object.assign(view.style, { flexBasis: 0, flexGrow: 1, scrollbarWidth: "none" });
+		for (let i = 0; i < 20; i++) view.append(new TextBlock(`row ${i}`));
+		tui.document.scrollingElement = view;
+		const mounted = new Mounted();
+		mounted.box.style.flexGrow = 1;
+		mounted.box.append(bar, view);
+		tui.host.setLayoutRoot(mounted);
+		await tui.start();
+		view.scrollTop = 4;
+		const tallOverlay = tui.host.showOverlay(
+			{
+				invalidate: () => {},
+				render: () => Array.from({ length: 12 }, (_, idx) => `ov-${idx}`),
+			},
+			{ nonCapturing: true, anchor: "top-left", width: 8 },
+		);
+		tui.host.flash("Toast!", 60_000);
+		await tui.draw();
+
+		// Despite contentOffset = 4, ScreenRowPopover keeps the flash pinned to screen row 0 top-right.
+		assert.ok(tui.screen()[0]!.endsWith("Toast!"));
+		tallOverlay.hide();
+		await tui.draw();
+		assert.ok(tui.screen()[0]!.endsWith("Toast!"));
+		press(tui, 28, 0);
+		release(tui, 28, 0);
+		await tui.draw();
+		assert.strictEqual(clicked, 1);
+		tui.stop();
+	});
 });

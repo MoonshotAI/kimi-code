@@ -14,7 +14,11 @@ import { describe, expect, onTestFinished, test } from 'vitest';
 
 import { GoalStartPermissionPromptComponent } from '#/tui/components/dialogs/goal-start-permission-prompt';
 import { WorktreePanelComponent } from '#/tui/components/dialogs/worktree-panel';
-import { TuiRendererSession } from '#/tui/tui-renderer';
+import {
+  createInteractiveTui,
+  TuiRendererSession,
+  type ActiveTuiRenderer,
+} from '#/tui/tui-renderer';
 import { installInputLatencyProbe, LatencyStats } from '#/tui/utils/input-latency';
 
 function countAnsiLeaves(root: Element): number {
@@ -162,6 +166,47 @@ describe('LatencyStats (input→render probe)', () => {
     if (!(session.ui instanceof TuiDomScreen)) throw new Error('expected TuiDomScreen');
     expect(session.ui.hasOverlayEntries).toBe(false);
     expect(vt.getViewport()[0]).toContain('n=1');
+  });
+
+  test('migrates across mode switches even when installed directly on a registry-bound renderer instance', async () => {
+    const vt = new VirtualTerminal(90, 12);
+    let initialRenderer: ActiveTuiRenderer | undefined;
+    const session = new TuiRendererSession({
+      terminal: vt,
+      initialMode: 'fullscreen',
+      copyOnSelect: false,
+      tuiDom: true,
+      createRenderer: (options) => {
+        const created = createInteractiveTui(options);
+        initialRenderer ??= created;
+        return created;
+      },
+    });
+    onTestFinished(() => {
+      session.ui.stop();
+    });
+
+    if (initialRenderer === undefined) throw new Error('expected initialRenderer');
+    session.ui.addChild(new Text('transcript line', 0, 0));
+    installInputLatencyProbe(initialRenderer);
+    session.ui.start();
+    await vt.waitForRender();
+
+    expect(initialRenderer).toBeInstanceOf(TuiDomScreen);
+    if (!(initialRenderer instanceof TuiDomScreen)) throw new Error('expected TuiDomScreen');
+    expect(initialRenderer.hasOverlayEntries).toBe(false);
+    expect(vt.getViewport()[0]).toContain('input→render: (type something)');
+
+    expect(
+      session.switchMode('regular', {
+        copyOnSelect: false,
+        onBeforeStart: () => {
+          session.ui.addChild(new Text('regular line', 0, 0));
+        },
+      }),
+    ).toEqual({ status: 'switched', from: 'fullscreen', to: 'regular' });
+    await vt.waitForRender();
+    expect(vt.getViewport().join('\n')).toContain('input→render: (type something)');
   });
 
   test('mounts WorktreePanelComponent and GoalStartPermissionPromptComponent with zero AnsiComponentElement leaves', () => {

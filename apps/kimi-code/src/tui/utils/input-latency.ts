@@ -1,10 +1,10 @@
 import { appendFileSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
-import { TuiDomScreen, type OverlayOptions, type TUI } from '@moonshot-ai/pi-tui';
+import { type OverlayOptions, type TUI } from '@moonshot-ai/pi-tui';
 import { Box, DOM_ELEMENT, TextBlock } from '@moonshot-ai/pi-tui/dom';
 
 import {
-  mountDomPersistentOverlay,
+  showPersistentOverlay,
   type DomPersistentOverlayComponent,
 } from '#/tui/tui-renderer';
 
@@ -116,9 +116,5 @@ export function installInputLatencyProbe(tui: TUI): void {
   };
 
   const options: OverlayOptions = { nonCapturing: true, anchor: 'top-right', margin: 0 };
-  if (tui instanceof TuiDomScreen && !Object.hasOwn(tui, 'showOverlay')) {
-    mountDomPersistentOverlay(tui, overlay, options);
-    return;
-  }
-  tui.showOverlay(overlay, options);
+  showPersistentOverlay(tui, overlay, options);
 }

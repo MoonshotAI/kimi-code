@@ -154,6 +154,7 @@ export class TuiRendererSession {
       () => this.activeRenderer,
       this.createInterceptedMethods(),
     );
+    registryManagedUis.add(this.ui);
     this.activeRenderer = this.createBoundRenderer({
       mode: options.initialMode,
       terminal: options.terminal,
@@ -511,6 +512,23 @@ function isDomPersistentOverlay(
   return DOM_ELEMENT in component;
 }
 
+const registryManagedUis = new WeakSet<TUI>();
+
+export function showPersistentOverlay(
+  tui: TUI,
+  component: DomPersistentOverlayComponent,
+  options?: OverlayOptions,
+): OverlayHandle {
+  if (
+    !registryManagedUis.has(tui) &&
+    tui instanceof TuiDomScreen &&
+    options?.nonCapturing === true
+  ) {
+    return mountDomPersistentOverlay(tui, component, options);
+  }
+  return tui.showOverlay(component, options);
+}
+
 export function mountDomPersistentOverlay(
   renderer: TuiDomScreen,
   component: DomPersistentOverlayComponent,
@@ -737,6 +755,7 @@ class PersistentOverlayRegistry {
     };
     this.boundOps.set(renderer, ops);
     this.stacks.set(renderer, []);
+    registryManagedUis.add(renderer);
     renderer.showOverlay = (component: Component, options?: OverlayOptions) =>
       this.showOverlayOn(renderer, component, options);
     renderer.hideOverlay = () => {
