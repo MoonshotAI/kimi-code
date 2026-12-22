@@ -1054,6 +1054,7 @@ export class TranscriptRowComponent implements DomComponent {
   private rowBox: Box | undefined;
   private markerBlock: TextBlock | undefined;
   private textBlock: TextBlock | undefined;
+  private statusBlock: TextBlock | undefined;
   private rowLook: PointerLook | undefined;
 
   constructor(
@@ -1081,6 +1082,7 @@ export class TranscriptRowComponent implements DomComponent {
     if (hasDetailLayoutWidth(this.item.display)) {
       this.item.display.setDetailLayoutWidth(next);
     }
+    this.syncStatusBlock();
   }
 
   invalidate(): void {
@@ -1138,6 +1140,8 @@ export class TranscriptRowComponent implements DomComponent {
         ...suffixNodes,
       );
     }
+    this.statusBlock!.replaceChildren(...statusSuffixNodes(status, now));
+    this.syncStatusBlock();
 
     const children: Element[] = [this.rowBox!];
     if (shown && hasRowDetailElement(display)) {
@@ -1208,7 +1212,9 @@ export class TranscriptRowComponent implements DomComponent {
     Object.assign(markerBlock.style, { flexShrink: 0, userSelect: 'none' });
     const textBlock = singleLineBlock();
     Object.assign(textBlock.style, { flexGrow: 1, flexBasis: 0 });
-    rowBox.append(markerBlock, textBlock);
+    const statusBlock = nowrapBlock();
+    Object.assign(statusBlock.style, { flexShrink: 0, userSelect: 'none' });
+    rowBox.append(markerBlock, textBlock, statusBlock);
 
     box.addEventListener('click', (event) => {
       if (event.defaultPrevented) return;
@@ -1229,7 +1235,16 @@ export class TranscriptRowComponent implements DomComponent {
     this.rowBox = rowBox;
     this.markerBlock = markerBlock;
     this.textBlock = textBlock;
+    this.statusBlock = statusBlock;
     return box;
+  }
+
+  private syncStatusBlock(): void {
+    const { textBlock, statusBlock } = this;
+    if (textBlock === undefined || statusBlock === undefined) return;
+    const columns = this.lastWidth - visibleWidth(rowMarker(this.item));
+    statusBlock.hidden =
+      isExpandedComponent(this.item.display) || visibleWidth(textBlock.textContent) <= columns;
   }
 
   private applyRowLook(now: Instant): void {
@@ -1237,6 +1252,7 @@ export class TranscriptRowComponent implements DomComponent {
     const background = active ? POINTER_BACKGROUNDS[this.rowLook!] : undefined;
     if (this.markerBlock !== undefined) this.markerBlock.style.backgroundColor = background;
     if (this.textBlock !== undefined) this.textBlock.style.backgroundColor = background;
+    if (this.statusBlock !== undefined) this.statusBlock.style.backgroundColor = background;
   }
 
   private live(now: Instant): boolean {
