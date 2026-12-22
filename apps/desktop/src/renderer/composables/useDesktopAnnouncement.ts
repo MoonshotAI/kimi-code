@@ -10,6 +10,7 @@ export interface DesktopAnnouncementDeps {
   enabled: boolean;
   clientVersion: string;
   openExternal: (url: string) => void;
+  businessMember: () => Promise<boolean | null>;
 }
 
 export function useDesktopAnnouncement(deps: DesktopAnnouncementDeps) {
@@ -18,6 +19,7 @@ export function useDesktopAnnouncement(deps: DesktopAnnouncementDeps) {
 
   async function evaluate(): Promise<boolean> {
     if (!deps.enabled) return false;
+    if ((await deps.businessMember()) !== false) return false;
     const item = await getKimiWebApi()
       .getResourceConfigItem(RESOURCE_CONFIG_NAME, deps.clientVersion)
       .catch(() => null);

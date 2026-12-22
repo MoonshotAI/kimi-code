@@ -56,7 +56,7 @@ import { approvalsStore, sessionViewsStore, workspacesStore, modelsStore, notifi
 import { FetchTurnFileContentKey, InsertPathMentionKey, ModelDisplayKey, OpenWithDefaultAppKey, ResolveSwarmMembersKey, RevealInFolderKey, SelectionContextMenuKey, SessionRatingKey, SubagentEffortKey } from '@moonshot-ai/app-client/contracts';
 import { OpenFileLinkKey, OpenHtmlFileInPanelKey, OpenLocalHtmlFileKey, OpenMarkdownImageKey, OpenSessionLinkKey, OpenSidebarBrowserUrlKey, ResolveImageKey } from '@moonshot-ai/app-core/contracts';
 import { getKimiWebApi } from './api';
-import { useConfirmDialog, useSelectionQuoteBubble, useUpdateStatus } from '@moonshot-ai/app-client/composables';
+import { useAccount, useConfirmDialog, useSelectionQuoteBubble, useUpdateStatus } from '@moonshot-ai/app-client/composables';
 import { runComposerMenuEdit } from '@moonshot-ai/app-composer/runtime';
 import { startMentionTooltip } from '@moonshot-ai/app-composer/transcript';
 import type { AttachmentEntry } from '@moonshot-ai/app-composer/features/attachment';
@@ -1647,10 +1647,15 @@ function openGlobalFeedback(source: GlobalFeedbackTarget['source']): void {
   };
 }
 
+const currentAccount = useAccount();
 const announcement = useDesktopAnnouncement({
   enabled: desktopBridge,
   clientVersion: typeof __KIMI_CLIENT_VERSION__ === 'string' ? __KIMI_CLIENT_VERSION__ : '',
   openExternal: (url) => window.open(url, '_blank', 'noopener'),
+  businessMember: async () => {
+    await currentAccount.whenSettled();
+    return currentAccount.businessMember.value;
+  },
 });
 useStartupPopup({
   ready: computed(() => initialized.value && uiPreferencesSynced.value && authChecked.value),
