@@ -6,12 +6,17 @@ import type {
   KimiOAuthLoginOptions,
   KimiOAuthLoginResult,
   KimiOAuthLogoutResult,
+  KimiOAuthQuotaResetCardsListOptions,
+  KimiOAuthQuotaResetCardsOptions,
   KimiOAuthTokenRef,
   KimiOAuthWorkspaceOptions,
   KimiOAuthWorkspaceSwitchResult,
   KimiRegion,
   KimiTokenIdentity,
   ManagedAccountProfileResult,
+  ManagedQuotaResetCardEligibilityResult,
+  ManagedQuotaResetCardsResult,
+  ManagedQuotaResetCardUseResult,
   ManagedWorkspacesResult,
   WorkspaceTarget,
 } from '@moonshot-ai/kimi-code-account';
@@ -30,10 +35,23 @@ import type {
   OAuthLoginCancelResponse,
   OAuthLogoutResponse,
   OAuthManagedWorkspacesResult,
+  OAuthQuotaResetCardEligibilityResult,
+  OAuthQuotaResetCardsResult,
+  OAuthQuotaResetCardUseResult,
   OAuthWorkspaceSwitchResponse,
   OAuthWorkspaceTarget,
   RefreshOAuthProviderModelsResponse,
 } from './oauthProtocol';
+
+export interface OAuthQuotaResetCardsOptions {
+  readonly provider?: string;
+  readonly language?: string;
+}
+
+export interface OAuthQuotaResetCardsListOptions extends OAuthQuotaResetCardsOptions {
+  readonly pageSize?: number;
+  readonly pageToken?: string;
+}
 
 export interface AuthStatus {
   readonly loggedIn: boolean;
@@ -69,6 +87,17 @@ export interface IOAuthService {
     target: OAuthWorkspaceTarget,
     provider?: string,
   ): Promise<OAuthWorkspaceSwitchResponse>;
+  listQuotaResetCards(
+    options?: OAuthQuotaResetCardsListOptions,
+  ): Promise<OAuthQuotaResetCardsResult>;
+  getQuotaResetCardEligibility(
+    cardId: string,
+    options?: OAuthQuotaResetCardsOptions,
+  ): Promise<OAuthQuotaResetCardEligibilityResult>;
+  useQuotaResetCard(
+    cardId: string,
+    options?: OAuthQuotaResetCardsOptions,
+  ): Promise<OAuthQuotaResetCardUseResult>;
   resolveTokenProvider(provider: string, oauthRef?: OAuthRef): BearerTokenProvider | undefined;
   getCachedAccessToken(provider: string, oauthRef?: OAuthRef): Promise<string | undefined>;
   getTelemetryIdentity(provider?: string, waitForResolution?: boolean): Promise<TelemetryIdentity | null>;
@@ -118,6 +147,20 @@ export interface IOAuthToolkit {
     providerName?: string,
     options?: KimiOAuthWorkspaceOptions,
   ): Promise<KimiOAuthWorkspaceSwitchResult>;
+  listQuotaResetCards(
+    providerName?: string,
+    options?: KimiOAuthQuotaResetCardsListOptions,
+  ): Promise<ManagedQuotaResetCardsResult>;
+  getQuotaResetCardEligibility(
+    cardId: string,
+    providerName?: string,
+    options?: KimiOAuthQuotaResetCardsOptions,
+  ): Promise<ManagedQuotaResetCardEligibilityResult>;
+  useQuotaResetCard(
+    cardId: string,
+    providerName?: string,
+    options?: KimiOAuthQuotaResetCardsOptions,
+  ): Promise<ManagedQuotaResetCardUseResult>;
 }
 
 export const IOAuthToolkit: ServiceIdentifier<IOAuthToolkit> =
