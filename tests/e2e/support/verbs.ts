@@ -208,6 +208,9 @@ export const VERBS = {
   expandUnchangedLines: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_SHOWS_GIT_CHANGES, checksInterface: true },
   startChangesComment: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_SHOWS_GIT_CHANGES, checksInterface: false },
   expectChangesComment: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_SHOWS_GIT_CHANGES, checksInterface: true },
+  sendChangesComment: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_SHOWS_GIT_CHANGES, checksInterface: false },
+  compareChangesWith: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_SHOWS_GIT_CHANGES, checksInterface: true },
+  expectChangesKeptAcrossTabs: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_SHOWS_GIT_CHANGES, checksInterface: true },
   refreshChanges: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_SHOWS_GIT_CHANGES, checksInterface: true },
   expectChangesFreshness: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_SHOWS_GIT_CHANGES, checksInterface: true },
   expectCommitButtonsBesideTree: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_SHOWS_GIT_CHANGES, checksInterface: true },
@@ -506,6 +509,10 @@ export type ChangesScope = 'uncommitted' | 'staged' | 'unstaged' | 'branch';
 
 export type ChangesFreshness = 'current' | 'outdated';
 
+export type ChangesCommentLines = string | { readonly from: string; readonly to: string };
+
+export type ChangesBaseAnswer = 'found' | 'not found';
+
 export type ChangesCommentPlace = 'line gone' | { readonly path: string; readonly line: string };
 
 export type ChangesWidth = 'narrow' | 'wide';
@@ -635,8 +642,11 @@ interface VerbSignatures {
   expectGitChanges(files: GitChanges): Promise<void>;
   selectChangesScope(scope: ChangesScope): Promise<void>;
   expandUnchangedLines(path: string, lines: readonly string[]): Promise<void>;
-  startChangesComment(path: string, line: string, text: string): Promise<void>;
+  startChangesComment(path: string, lines: ChangesCommentLines, text: string): Promise<void>;
   expectChangesComment(text: string, place: ChangesCommentPlace): Promise<void>;
+  sendChangesComment(message: string): Promise<void>;
+  compareChangesWith(ref: string, answer: ChangesBaseAnswer): Promise<void>;
+  expectChangesKeptAcrossTabs(path: string): Promise<void>;
   refreshChanges(outcome: ChangesFreshness): Promise<void>;
   expectChangesFreshness(state: ChangesFreshness): Promise<void>;
   expectCommitButtonsBesideTree(subject: string): Promise<void>;

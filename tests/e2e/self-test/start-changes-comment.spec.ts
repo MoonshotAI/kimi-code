@@ -28,6 +28,7 @@ selfTest('startChangesComment', {
         await product.waitIdle();
         await workspace.write('README.md', '# Demo\nNew intro line.\n');
         await product.expectGitChanges({ 'README.md': { status: 'modified', added: ['New intro line.'], removed: ['Old intro line.'] } });
+        await expect(product.startChangesComment('README.md', { from: 'New intro line.', to: 'Another line.' }, 'Too short')).rejects.toThrow('found no line "Another line."');
         await expect(product.startChangesComment('README.md', 'Another line.', 'Too short')).rejects.toThrow('found no line "Another line."');
       },
     },

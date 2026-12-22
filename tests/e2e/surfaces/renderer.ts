@@ -50,6 +50,8 @@ import {
   type CustomProvider,
   type FeedbackOptions,
   type FileChange,
+  type ChangesBaseAnswer,
+  type ChangesCommentLines,
   type ChangesCommentPlace,
   type ChangesFreshness,
   type ChangesScope,
@@ -210,6 +212,11 @@ const JUMP_LIST = '#changes-jump-list';
 const CHANGES_OUTDATED = 'Could not update. These changes may be out of date.';
 const COMMENT_ON_LINE = /^Comment on (?:deleted )?line \d+$/;
 const COMMENT_BOX = '.ccb';
+const COMMENT_RANGE = /(?:Lines|Old lines) \S+/;
+const ADD_COMMENT = /^Comment/;
+const CHANGES_BASE_BUTTON = '.chdr-base';
+const CHANGES_BASE_SEARCH = 'Search branches or type a ref';
+const OPEN_FILE_IN_TAB = 'Open in a tab';
 const COMMENTED_CODE = ':is(.cdl-row, .cdl-srow):has(+ .ccb) .cdl-code:not(.cdl-left)';
 const COMMENT_LINE_GONE = 'This line is no longer in the diff. Your comment is kept.';
 const CHANGES_TREE = 'File tree';
@@ -1065,9 +1072,10 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     }
   }
 
-  async startChangesComment(path: string, line: string, text: string): Promise<void> {
+  async startChangesComment(path: string, lines: ChangesCommentLines, text: string): Promise<void> {
     const verb = 'startChangesComment()';
     const panel = await this.openChanges(verb);
+    const line = typeof lines === 'string' ? lines : lines.from;
     const row = this.changesRow(panel, path, line);
     const box = panel.locator(COMMENT_BOX);
     try {
@@ -1075,9 +1083,114 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     } catch (cause) {
       throw new Error(`${verb} found no line ${JSON.stringify(line)} in the diff of ${JSON.stringify(path)}: ${reasonOf(cause)}\n${await this.describe()}`, { cause });
     }
-    await this.press(verb, `the comment button on ${JSON.stringify(line)}`, row.getByRole('button', { name: COMMENT_ON_LINE }).last());
+    const button = row.getByRole('button', { name: COMMENT_ON_LINE }).last();
+    if (typeof lines === 'string') await this.press(verb, `the comment button on ${JSON.stringify(line)}`, button);
+    else await this.dragCommentButton(verb, button, this.changesRow(panel, path, lines.to), lines.to);
     await this.wait('the comment box to open', async () => ((await box.getByRole('textbox').isVisible()) ? true : undefined));
     await box.getByRole('textbox').pressSequentially(text, { timeout: TIMEOUTS.wait });
+  }
+
+  private async dragCommentButton(verb: string, button: Locator, last: Locator, to: string): Promise<void> {
+    const [from, end] = [await button.boundingBox(), (await last.count()) === 0 ? null : await last.boundingBox()];
+    if (from === null || end === null) throw new Error(`${verb} found no line ${JSON.stringify(to)} on the screen to drag the comment button to.\n${await this.describe()}`);
+    await this.page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+    await this.page.mouse.down();
+    await this.page.mouse.move(from.x + from.width / 2, end.y + end.height / 2, { steps: 8 });
+    await this.page.mouse.up();
+    await this.wait('the comment box to name a range of lines', async () => ((await this.page.locator(COMMENT_BOX).getByText(COMMENT_RANGE).count()) > 0 ? true : undefined));
+  }
+
+  async sendChangesComment(message: string): Promise<void> {
+    const verb = 'sendChangesComment()';
+    const panel = await this.openChanges(verb);
+    const box = panel.locator(COMMENT_BOX);
+    if ((await box.count()) === 0) throw new Error(`${verb} found no comment to send in the Changes view.\n${await this.describe()}`);
+    await this.assertEmptyInput(verb);
+    await this.press(verb, 'the button that attaches the comment', box.getByRole('button', { name: ADD_COMMENT }));
+    await this.wait('the message input to hold the comment', async () => ((await this.composerText()) !== '' && (await box.count()) === 0 ? true : undefined));
+    const before = await this.conversationSize();
+    await this.press(verb, 'the message input', this.composer());
+    await this.page.keyboard.press('End');
+    await this.page.keyboard.type(message);
+    await this.pressSend();
+    await this.wait('the comment and its message to appear in the conversation', async () => ((await this.conversationSize()) > before ? true : undefined));
+    this.steered = [];
+  }
+
+  async compareChangesWith(ref: string, answer: ChangesBaseAnswer): Promise<void> {
+    const verb = 'compareChangesWith()';
+    const panel = await this.openChanges(verb);
+    const button = panel.locator(CHANGES_BASE_BUTTON);
+    if ((await button.count()) === 0) throw new Error(`${verb} needs the branch scope: the Changes view shows no base to change.\n${await this.describe()}`);
+    const base = async (): Promise<string> => squashed((await button.textContent()) ?? '');
+    const before = await base();
+    await this.press(verb, 'the base button', button);
+    const search = this.page.getByPlaceholder(CHANGES_BASE_SEARCH, { exact: true });
+    await search.fill(ref, { timeout: TIMEOUTS.wait });
+    await search.press('Enter');
+    const problem = this.page.getByRole('status').getByText(`No branch, tag or commit named “${ref}”.`, { exact: true });
+    const said = await this.wait(`the Changes view to answer whether ${JSON.stringify(ref)} exists`, async () => {
+      if ((await problem.count()) > 0) return 'not found' as const;
+      return (await search.count()) === 0 ? ('found' as const) : undefined;
+    });
+    if (said !== answer) throw new Error(`${verb} wanted ${JSON.stringify(ref)} to be ${answer}, but the Changes view says it is ${said}.\n${await this.describe()}`);
+    if (answer === 'not found') {
+      const kept = await search.inputValue();
+      if (kept !== ref) throw new Error(`${verb} wanted the menu to keep ${JSON.stringify(ref)}, but it holds ${JSON.stringify(kept)}.\n${await this.describe()}`);
+      await search.press('Escape');
+      await search.press('Escape');
+      await this.wait('the base menu to close', async () => ((await search.count()) === 0 ? true : undefined));
+    }
+    const wanted = answer === 'found' ? ref : before;
+    await this.wait(`the Changes view to compare with ${wanted}`, async () => ((await base()).endsWith(wanted) ? true : undefined));
+  }
+
+  async expectChangesKeptAcrossTabs(path: string): Promise<void> {
+    const verb = 'expectChangesKeptAcrossTabs()';
+    const panel = await this.openChanges(verb);
+    const card = panel.locator(`${CHANGES_FILE}[data-path=${JSON.stringify(path)}]`);
+    if ((await card.count()) === 0) throw new Error(`${verb} found no ${JSON.stringify(path)} in the Changes view.\n${await this.describe()}`);
+    const name = path.split('/').at(-1) ?? path;
+    const tree = panel.getByRole('complementary', { name: CHANGES_TREE, exact: true });
+    const filter = tree.getByRole('textbox');
+    const toggleTree = panel.getByRole('button', { name: CHANGES_TREE, exact: true });
+    const box = panel.locator(COMMENT_BOX).getByRole('textbox');
+    const fold = card.getByRole('button', { name: `Collapse ${name}`, exact: true });
+    const other = panel.getByRole('tab', { name, exact: true });
+    const fileShown = async (): Promise<true | undefined> => ((await panel.locator(CHANGES_LIST).count()) === 0 ? true : undefined);
+
+    await this.press(verb, OPEN_FILE_IN_TAB, card.getByRole('button', { name: OPEN_FILE_IN_TAB, exact: true }));
+    await this.wait(`the tab of ${JSON.stringify(path)} to open`, fileShown);
+    await this.openChanges(verb);
+    await this.press(verb, `Collapse ${name}`, fold);
+    const treeWasOpen = await tree.isVisible();
+    if (!treeWasOpen) await this.press(verb, CHANGES_TREE, toggleTree);
+    await filter.fill(name, { timeout: TIMEOUTS.wait });
+    const reading = async (): Promise<string> =>
+      JSON.stringify({
+        tree: await tree.boundingBox(),
+        filter: (await filter.count()) > 0 ? await filter.inputValue() : null,
+        folded: (await fold.count()) === 0,
+        card: await card.boundingBox(),
+        comment: (await box.count()) > 0 ? await box.inputValue() : null,
+      });
+    let before = '';
+    await this.wait('the file tree to stop moving', async () => {
+      const last = before;
+      before = await reading();
+      return before === last ? true : undefined;
+    });
+
+    await this.press(verb, `the tab of ${JSON.stringify(path)}`, other);
+    await this.wait(`the tab of ${JSON.stringify(path)} to show`, fileShown);
+    await this.openChanges(verb);
+    const after = await reading();
+    if (after !== before) throw new Error(`${verb} left the Changes view as ${before}, but it came back as ${after}.\n${await this.describe()}`);
+
+    await filter.fill('', { timeout: TIMEOUTS.wait });
+    if (!treeWasOpen) await this.press(verb, CHANGES_TREE, toggleTree);
+    await this.press(verb, `Expand ${name}`, card.getByRole('button', { name: `Expand ${name}`, exact: true }));
+    await this.press(verb, CLOSE_TAB, this.panelTabClose(other));
   }
 
   async expectChangesComment(text: string, place: ChangesCommentPlace): Promise<void> {

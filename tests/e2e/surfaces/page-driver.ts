@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { TIMEOUTS } from '@moonshot-ai/testkit/fixtures';
 import type { BrowserContext, Page } from '@playwright/test';
 
-import type { ApprovalExpectation, ApproveOptions, ChangesCommentPlace, ChangesFreshness, ChangesScope, ChangesWidth, CustomProvider, Diagnostic, FeedbackOptions, Frame, GitChanges, GoalAction, GoalState, KimiAccount, PermissionMode, PlanModeState, ReopenState, ReplyFeedback, ReplyRating, SessionBadge, SignInEnding, SubagentConversation, SubagentExpectation, SurfaceDriver, SwarmMemberStatus, SwarmModeState, TaskExpectation, TaskPanelExpectation, TodoItem, ToolExpectation, TurnChanges } from '../support/verbs';
+import type { ApprovalExpectation, ApproveOptions, ChangesBaseAnswer, ChangesCommentLines, ChangesCommentPlace, ChangesFreshness, ChangesScope, ChangesWidth, CustomProvider, Diagnostic, FeedbackOptions, Frame, GitChanges, GoalAction, GoalState, KimiAccount, PermissionMode, PlanModeState, ReopenState, ReplyFeedback, ReplyRating, SessionBadge, SignInEnding, SubagentConversation, SubagentExpectation, SurfaceDriver, SwarmMemberStatus, SwarmModeState, TaskExpectation, TaskPanelExpectation, TodoItem, ToolExpectation, TurnChanges } from '../support/verbs';
 import { REPLAY_TYPES, TRACE, type Recording } from '../support/replay';
 import { RendererSurface, WELCOME_DIALOG, type MenuPage } from './renderer';
 
@@ -392,8 +392,20 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().expandUnchangedLines(path, lines);
   }
 
-  startChangesComment(path: string, line: string, text: string): Promise<void> {
-    return this.window().startChangesComment(path, line, text);
+  startChangesComment(path: string, lines: ChangesCommentLines, text: string): Promise<void> {
+    return this.window().startChangesComment(path, lines, text);
+  }
+
+  sendChangesComment(message: string): Promise<void> {
+    return this.window().sendChangesComment(message);
+  }
+
+  compareChangesWith(ref: string, answer: ChangesBaseAnswer): Promise<void> {
+    return this.window().compareChangesWith(ref, answer);
+  }
+
+  expectChangesKeptAcrossTabs(path: string): Promise<void> {
+    return this.window().expectChangesKeptAcrossTabs(path);
   }
 
   expectChangesComment(text: string, place: ChangesCommentPlace): Promise<void> {

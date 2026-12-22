@@ -91,7 +91,16 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
       : `用户看 Changes 视图（没开着就按 Ctrl+Shift+G 打开），检查列出${Object.entries(files).map(([path, change]) => `${GIT_STATUS_WORDS[change.status]}${fileChangeWords(path, change)}`).join('、')}，逐个点开核对改动的行`,
   selectChangesScope: (scope) => `用户在 Changes 视图的范围菜单里选${CHANGES_SCOPE_WORDS[scope]}`,
   expandUnchangedLines: (path, lines) => `用户在 Changes 视图里点开${quote(path)}收起的 ${lines.length} 行未改动内容，检查这些行一次全部出现，其他收起的部分不动`,
-  startChangesComment: (path, line, text) => `用户在 Changes 视图里给${quote(path)}的${quote(line)}这一行写评论${quote(text)}，先不发送`,
+  startChangesComment: (path, lines, text) =>
+    typeof lines === 'string'
+      ? `用户在 Changes 视图里给${quote(path)}的${quote(lines)}这一行写评论${quote(text)}，先不发送`
+      : `用户在 Changes 视图里按住${quote(path)}的${quote(lines.from)}这一行的评论按钮，拖到${quote(lines.to)}，检查评论框写着行号范围，再写评论${quote(text)}，先不发送`,
+  sendChangesComment: (message) => `用户提交写好的评论，它进入输入框，再输入${quote(message)}一起发送`,
+  compareChangesWith: (ref, answer) =>
+    answer === 'found'
+      ? `用户在 Changes 视图里把比较基准换成${quote(ref)}，检查菜单关上、基准换成它`
+      : `用户在 Changes 视图里把比较基准换成不存在的${quote(ref)}，检查菜单说明找不到它、输入的文字还在，基准没有变，然后关上菜单`,
+  expectChangesKeptAcrossTabs: (path) => `用户在 Changes 视图里打开文件树并筛选，把${quote(path)}收起，换到别的标签再回来，检查文件树、筛选、收起的文件和滚动位置都没变，再恢复原样`,
   expectChangesComment: (text, place) =>
     place === 'line gone'
       ? `检查没写完的评论${quote(text)}还在，并说明这一行已不在差异里`
