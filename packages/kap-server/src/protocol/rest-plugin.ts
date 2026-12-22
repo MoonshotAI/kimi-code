@@ -260,6 +260,7 @@ export const previewPluginRequestSchema = z.union([
 
 export const listPluginsQuerySchema = z.object({
   installed_only: z.enum(['true', 'false']).optional(),
+  locale: z.string().min(1).optional(),
 });
 export type ListPluginsQuery = z.infer<typeof listPluginsQuerySchema>;
 

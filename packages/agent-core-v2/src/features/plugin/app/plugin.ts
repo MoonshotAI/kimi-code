@@ -58,6 +58,10 @@ export interface RemovePluginInput {
   readonly deleteData?: boolean;
 }
 
+export interface ListPluginsInput {
+  readonly locale?: string;
+}
+
 export interface GetPluginInfoInput {
   readonly id: string;
   readonly locale?: string;
@@ -78,7 +82,7 @@ export type PreviewPluginInput =
 export interface IPluginService {
   readonly _serviceBrand: undefined;
 
-  listPlugins(): Promise<readonly PluginSummary[]>;
+  listPlugins(input?: ListPluginsInput): Promise<readonly PluginSummary[]>;
   installPlugin(input: InstallPluginInput): Promise<PluginSummary>;
   reloadPlugin?(input: ReloadInstalledPluginInput): Promise<PluginSummary>;
   setPluginEnabled(input: SetPluginEnabledInput): Promise<void>;

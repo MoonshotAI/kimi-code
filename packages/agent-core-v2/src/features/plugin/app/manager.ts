@@ -55,6 +55,7 @@ import {
   type PluginGithubMetadata,
   type PluginInfo,
   type PluginInterface,
+  type PluginLocaleEntry,
   type PluginMcpServerEntry,
   type PluginMcpServerInfo,
   type PluginOrigin,
@@ -829,8 +830,8 @@ export class PluginManager {
     return this.isLocalProcessTrusted(record.id, record.manifest?.ui, trustLevel);
   }
 
-  summaries(): readonly PluginSummary[] {
-    return this.list().map((record) => recordToSummary(record));
+  summaries(locale?: string): readonly PluginSummary[] {
+    return this.list().map((record) => recordToSummary(record, locale));
   }
 
   info(id: string, locale?: string): PluginInfo | undefined {
@@ -1626,15 +1627,23 @@ function isMcpServerAllowedByLocalTrust(config: McpServerConfig, localTrusted: b
   return localTrusted;
 }
 
-function recordToSummary(record: PluginRecord): PluginSummary {
+function recordToSummary(record: PluginRecord, locale?: string): PluginSummary {
+  const localized = pluginInterfaceForLocale(record, locale);
   return {
     id: record.id,
     managed: record.managed,
     displayName:
-      record.manifest?.displayName ?? record.manifest?.interface?.displayName ?? record.id,
-    description: record.manifest?.description,
-    shortDescription: record.manifest?.interface?.shortDescription,
-    longDescription: record.manifest?.interface?.longDescription,
+      localized?.displayName ??
+      record.manifest?.displayName ??
+      record.manifest?.interface?.displayName ??
+      record.id,
+    description:
+      localized?.description ??
+      localized?.shortDescription ??
+      localized?.longDescription ??
+      record.manifest?.description,
+    shortDescription: localized?.shortDescription ?? record.manifest?.interface?.shortDescription,
+    longDescription: localized?.longDescription ?? record.manifest?.interface?.longDescription,
     version: record.manifest?.version,
     enabled: record.enabled,
     state: record.state,
@@ -1657,13 +1666,13 @@ function recordToSummary(record: PluginRecord): PluginSummary {
       : {}),
     icon: record.manifest?.icon,
     trustLevel: record.manifest?.trustLevel ?? 'sandbox',
-    ui: record.manifest?.ui,
+    ui: localizeUiManifest(record.manifest?.ui, localized),
   };
 }
 
 function recordToInfo(record: PluginRecord, locale?: string): PluginInfo {
   return {
-    ...recordToSummary(record),
+    ...recordToSummary(record, locale),
     root: record.root,
     installedAt: record.installedAt,
     updatedAt: record.updatedAt,
@@ -1688,6 +1697,7 @@ function pluginCapabilities(
     record.manifest?.ui?.displayName ??
     record.id;
   const description =
+    localized?.description ??
     localized?.shortDescription ??
     localized?.longDescription ??
     record.manifest?.description;
@@ -1707,7 +1717,50 @@ function pluginCapabilities(
       ? { staticAgents: record.staticAgents }
       : {}),
     trustLevel: record.manifest?.trustLevel ?? 'sandbox',
-    ui: record.manifest?.ui,
+    ui: localizeUiManifest(record.manifest?.ui, localized),
+  };
+}
+
+function localizeUiManifest(
+  ui: PluginUiManifest | undefined,
+  localized: PluginLocaleEntry | undefined,
+): PluginUiManifest | undefined {
+  if (ui === undefined || localized === undefined) return ui;
+  const overrides = localized.ui;
+  const retitle = <T extends { readonly id: string; readonly title: string }>(
+    items: readonly T[] | undefined,
+    titles: Readonly<Record<string, string>> | undefined,
+  ): readonly T[] | undefined =>
+    items === undefined || titles === undefined
+      ? items
+      : items.map((item) => {
+          const title = titles[item.id];
+          return title === undefined ? item : { ...item, title };
+        });
+  const settingOverrides = overrides?.settings;
+  return {
+    ...ui,
+    ...(localized.displayName !== undefined && ui.displayName !== undefined
+      ? { displayName: localized.displayName }
+      : {}),
+    ...(ui.pages !== undefined ? { pages: retitle(ui.pages, overrides?.pages) } : {}),
+    ...(ui.panels !== undefined ? { panels: retitle(ui.panels, overrides?.panels) } : {}),
+    ...(ui.sessionCards !== undefined
+      ? { sessionCards: retitle(ui.sessionCards, overrides?.sessionCards) }
+      : {}),
+    ...(ui.settings !== undefined && settingOverrides !== undefined
+      ? {
+          settings: ui.settings.map((setting) => {
+            const override = settingOverrides[setting.key];
+            if (override === undefined) return setting;
+            return {
+              ...setting,
+              ...(override.title !== undefined ? { title: override.title } : {}),
+              ...(override.description !== undefined ? { description: override.description } : {}),
+            };
+          }),
+        }
+      : {}),
   };
 }
 
@@ -1723,7 +1776,10 @@ function pluginSkillsInfo(record: PluginInspection, locale?: string): readonly P
   });
 }
 
-function pluginInterfaceForLocale(record: PluginInspection, locale?: string): PluginInterface | undefined {
+function pluginInterfaceForLocale(
+  record: PluginInspection,
+  locale?: string,
+): PluginLocaleEntry | undefined {
   if (locale === undefined) return undefined;
   const entries = Object.entries(record.interfaceLocales ?? {}).map(
     ([key, value]) => [normalizedLocale(key), value] as const,

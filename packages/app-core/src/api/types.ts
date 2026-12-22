@@ -1905,7 +1905,7 @@ export interface KimiWebApi {
   installCapability(capabilityId: string, options?: AppCapabilityInstallOptions): Promise<AppCapabilityStatus>;
   requestCapabilityPermissions(capabilityId: string): Promise<AppCapabilityStatus>;
   listPlugins(): Promise<AppPluginSummary[]>;
-  listPluginsState(options?: { installedOnly?: boolean }): Promise<AppPluginListState>;
+  listPluginsState(options?: { installedOnly?: boolean; locale?: string }): Promise<AppPluginListState>;
   getPluginInfo(pluginId: string, locale?: string): Promise<AppPluginCapabilities>;
   previewPlugin(input: AppPluginPreviewInput): Promise<AppPluginCapabilities>;
   listPluginMarketplace(): Promise<AppPluginMarketplaceEntry[]>;

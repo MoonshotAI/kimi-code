@@ -56,6 +56,23 @@ export interface PluginInterface {
   readonly skillOverrides?: Readonly<Record<string, PluginInterfaceOverride>>;
 }
 
+export interface PluginUiSettingLocaleOverride {
+  readonly title?: string;
+  readonly description?: string;
+}
+
+export interface PluginUiLocaleOverrides {
+  readonly pages?: Readonly<Record<string, string>>;
+  readonly panels?: Readonly<Record<string, string>>;
+  readonly sessionCards?: Readonly<Record<string, string>>;
+  readonly settings?: Readonly<Record<string, PluginUiSettingLocaleOverride>>;
+}
+
+export interface PluginLocaleEntry extends PluginInterface {
+  readonly description?: string;
+  readonly ui?: PluginUiLocaleOverrides;
+}
+
 export interface PluginManifest {
   readonly name: string;
   readonly displayName?: string;
@@ -207,7 +224,7 @@ export interface PluginRecord {
   readonly staticAgents?: readonly PluginStaticAgentInfo[];
   readonly skillCount: number;
   readonly manifest?: PluginManifest;
-  readonly interfaceLocales?: Readonly<Record<string, PluginInterface>>;
+  readonly interfaceLocales?: Readonly<Record<string, PluginLocaleEntry>>;
   readonly manifestKind?: PluginManifestKind;
   readonly manifestPath?: string;
   readonly shadowedManifestPath?: string;

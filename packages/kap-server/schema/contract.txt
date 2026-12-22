@@ -651,6 +651,7 @@ GET /api/v1/plugin-assets/{asset_token}/{plugin_id}/{*} response 403: string
 GET /api/v1/plugin-assets/{asset_token}/{plugin_id}/{*} response 404: string
 GET /api/v1/plugin-assets/{asset_token}/{plugin_id}/{*}: operation
 GET /api/v1/plugins param query:installed_only: enum "false"|"true" optional
+GET /api/v1/plugins param query:locale: string minLength=1 optional
 GET /api/v1/plugins response 200.code: enum 0
 GET /api/v1/plugins response 200.data.host_version: string optional
 GET /api/v1/plugins response 200.data.plugins: array

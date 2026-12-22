@@ -31,6 +31,7 @@ import {
 import {
     IPluginService,
     type GetPluginInfoInput,
+    type ListPluginsInput,
     type InstallPluginInput,
     type PreviewPluginInput,
     type ReloadInstalledPluginInput,
@@ -190,10 +191,10 @@ export class PluginService extends Service implements IPluginService {
     return this.uiGovernance ?? this.fallbackGovernance;
   }
 
-  listPlugins(): Promise<readonly PluginSummary[]> {
+  listPlugins(input?: ListPluginsInput): Promise<readonly PluginSummary[]> {
     return this.runManagementRead(async () => {
       await this.manager.refreshLocalModificationStates();
-      return this.manager.summaries();
+      return this.manager.summaries(input?.locale);
     });
   }
 
