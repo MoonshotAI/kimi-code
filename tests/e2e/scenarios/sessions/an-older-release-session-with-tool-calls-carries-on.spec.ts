@@ -14,6 +14,7 @@ for (const version of ['2.4.1', '2.7.2']) {
       async ({ product, model, releasedSession }) => {
         model.script(calls('route', read('route.txt')), answer('first', 'You leave from gate 4.'));
 
+        await product.newSession();
         await product.openSession(releasedSession.title);
         await product.expectReply(releasedSession.lastAnswer);
         await product.send('Where do I leave?');
