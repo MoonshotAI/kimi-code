@@ -339,29 +339,25 @@ describe('ChangesPanel', () => {
     }
   });
 
-  it('starts the tree overlay below the commit card and follows it while the list scrolls', async () => {
+  it('opens the tree overlay over the whole commit card and closes it only after a press on a card button', async () => {
     stubPanelWidth(585);
     changesStore().setScope('s1\0/repo', 'commit', { commitSha: 'a'.repeat(40) });
     const el = mountPanel();
     await flush();
     el.querySelector<HTMLButtonElement>('.ccm-head')!.click();
     await flush();
-    const card = el.querySelector<HTMLElement>('.ccm')!;
-    Object.defineProperty(card, 'offsetTop', { value: 10 });
-    Object.defineProperty(card, 'offsetHeight', { value: 180 });
     el.querySelector<HTMLButtonElement>('.ctb-tree')!.click();
     await flush();
-    const overlay = (): HTMLElement => el.querySelector<HTMLElement>('.cp-tree-frame.is-overlay')!;
-    expect(el.querySelector('.ccm-copy')).not.toBeNull();
-    expect(overlay().style.top).toBe('202px');
+    const overlay = (): HTMLElement | null => el.querySelector<HTMLElement>('.cp-tree-frame.is-overlay');
+    expect(overlay()!.style.top).toBe('');
 
-    const list = el.querySelector<HTMLElement>('.cp-list')!;
-    for (const [scrollTop, top] of [[150, '52px'], [400, '0px']] as const) {
-      list.scrollTop = scrollTop;
-      list.dispatchEvent(new Event('scroll'));
-      await flush();
-      expect(overlay().style.top).toBe(top);
-    }
+    const copy = el.querySelector<HTMLButtonElement>('.ccm-copy')!;
+    copy.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    await flush();
+    expect(overlay()).not.toBeNull();
+    copy.click();
+    await flush();
+    expect(overlay()).toBeNull();
   });
 
   it('collapses and expands tree folders by mouse and keyboard and expands them while filtering', async () => {

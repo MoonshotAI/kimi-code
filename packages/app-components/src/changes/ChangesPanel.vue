@@ -108,7 +108,6 @@ const TREE_ALLOWANCE = 240;
 const UNIFIED_MIN_WIDTH = 480;
 const SPLIT_MIN_WIDTH = 760;
 const COMPACT_TOOLBAR_WIDTH = 520;
-const TREE_OVERLAY_GAP = 12;
 const CARD_GAP = 12;
 const REFRESHED_MS = 1500;
 const HEAVY_LIST_ELEMENTS = 5000;
@@ -125,8 +124,6 @@ const treeOverlayOpen = computed({
 });
 const treeFrameRef = ref<HTMLElement>();
 const treeRef = ref<InstanceType<typeof ChangesFileTree>>();
-const commitCardRef = ref<InstanceType<typeof ChangesCommitMeta>>();
-const treeOverlayTop = ref(0);
 let resizeObserver: ResizeObserver | null = null;
 
 function treeDockable(layout: 'unified' | 'split'): boolean {
@@ -187,6 +184,11 @@ function onDocMousedownForTree(event: MouseEvent): void {
   if (!target || !panelEl.value?.contains(target)) return;
   if (treeFrameRef.value?.contains(target)) return;
   if (target.closest?.('.ctb-tree, .ctb-more, .ctb-display-menu')) return;
+  // Closing the tree moves the commit card's buttons, so a press on one of them has to finish first.
+  if (target.closest?.('.ccm button')) {
+    document.addEventListener('click', () => { treeOverlayOpen.value = false; }, { once: true });
+    return;
+  }
   treeOverlayOpen.value = false;
 }
 
@@ -197,21 +199,6 @@ watch(treeOverlayOpen, (open, wasOpen) => {
   document.addEventListener('mousedown', onDocMousedownForTree, true);
   if (wasOpen === false) void nextTick(() => treeRef.value?.focusFilter());
 }, { immediate: true });
-
-function placeTreeOverlay(): void {
-  const list = listEl.value;
-  const card = commitCardRef.value?.$el as HTMLElement | undefined;
-  treeOverlayTop.value = list && card ? Math.max(0, card.offsetTop + card.offsetHeight + TREE_OVERLAY_GAP - list.scrollTop) : 0;
-}
-
-watch([treeOverlayOpen, commitCardRef], ([open, card], _previous, onCleanup) => {
-  if (!open) return;
-  placeTreeOverlay();
-  if (!card || typeof ResizeObserver === 'undefined') return;
-  const observer = new ResizeObserver(placeTreeOverlay);
-  observer.observe(card.$el as HTMLElement);
-  onCleanup(() => { observer.disconnect(); });
-}, { flush: 'post' });
 
 const anyExpanded = computed(() => files.value.some((f) => !store.isFileCollapsed(viewKey.value, f.path)));
 
@@ -433,7 +420,6 @@ function scrollToFile(path: string): void {
 
 let scrollRaf = 0;
 function onListScroll(): void {
-  if (treeOverlayOpen.value) placeTreeOverlay();
   if (scrollRaf) return;
   scrollRaf = requestAnimationFrame(() => {
     scrollRaf = 0;
@@ -948,10 +934,9 @@ onBeforeUnmount(() => {
         <template #icon><Spinner size="md" /></template>
       </EmptyState>
       <template v-else>
-        <div ref="listEl" class="cp-list" :class="{ 'has-tree-overlay': treeOverlayOpen }" @scroll.passive="onListScroll" @wheel.passive="onUserScroll" @touchstart.passive="onUserScroll" @pointerdown.passive="onUserScroll" @keydown="onUserScroll" @mousedown.capture="onListMousedown" @copy="onListCopy">
+        <div ref="listEl" class="cp-list" :class="{ 'has-tree-overlay': treeOverlayOpen && files.length > 0 }" @scroll.passive="onListScroll" @wheel.passive="onUserScroll" @touchstart.passive="onUserScroll" @pointerdown.passive="onUserScroll" @keydown="onUserScroll" @mousedown.capture="onListMousedown" @copy="onListCopy">
           <ChangesCommitMeta
             v-if="scope === 'commit' && selectedCommit"
-            ref="commitCardRef"
             v-model:expanded="panelState.commitExpanded"
             :commit="selectedCommit"
             :repo-url="repoWebUrl"
@@ -1001,7 +986,6 @@ onBeforeUnmount(() => {
             ref="treeFrameRef"
             class="cp-tree-frame"
             :class="{ 'is-overlay': !treeDocked }"
-            :style="treeDocked ? undefined : { top: `${treeOverlayTop}px` }"
           >
             <FileTreeSidebarFrame class="cp-tree-side" position="right" @update:width="treeWidth = $event">
               <ChangesFileTree
@@ -1154,6 +1138,7 @@ onBeforeUnmount(() => {
   min-height: 0;
   display: flex;
   container-type: inline-size;
+  --cp-tree-overlay-w: min(260px, 82cqw);
 }
 .cp-tree-frame {
   flex: none;
@@ -1167,11 +1152,10 @@ onBeforeUnmount(() => {
 }
 .cp-tree-frame.is-overlay {
   position: absolute;
+  top: 0;
   right: 0;
-  bottom: 0;
   z-index: 12;
-  height: auto;
-  width: min(260px, 82%);
+  width: var(--cp-tree-overlay-w);
   box-shadow: var(--shadow-menu);
 }
 .cp-tree-frame.is-overlay > .cp-tree-side {
@@ -1188,8 +1172,25 @@ onBeforeUnmount(() => {
 .cp-list > :first-child {
   margin-top: var(--space-3);
 }
-.cp-list.has-tree-overlay :deep(.ccm-body) {
-  max-height: 20vh;
+/* The tree covers the commit card; its details wrap beside the tree so the buttons stay in reach. */
+.cp-list.has-tree-overlay :deep(.ccm.is-open .ccm-sub) {
+  padding-right: calc(var(--cp-tree-overlay-w) - var(--space-3));
+  white-space: nowrap;
+}
+.cp-list.has-tree-overlay :deep(.ccm.is-open .ccm-hx) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cp-list.has-tree-overlay :deep(.ccm.is-open .ccm-parent) {
+  white-space: normal;
+}
+@container (max-width: 400px) {
+  .cp-list.has-tree-overlay :deep(.ccm.is-open .ccm-sub) {
+    margin-left: 0;
+  }
+  .cp-list.has-tree-overlay :deep(.ccm.is-open .ccm-sha) {
+    flex-wrap: wrap;
+  }
 }
 .cp-group {
   display: flex;
