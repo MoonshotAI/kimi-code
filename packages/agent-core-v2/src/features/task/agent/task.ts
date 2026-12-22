@@ -10,6 +10,14 @@ export type {
   AgentTaskStatus,
 } from './types';
 
+/** Stop reason for a host that ends its tasks because it is closing the session. */
+export class SessionClosedError extends Error {
+  constructor() {
+    super('Session closed');
+    this.name = 'SessionClosedError';
+  }
+}
+
 export interface AgentTaskOutputSnapshot {
   readonly outputPath?: string;
   readonly outputSizeBytes: number;
@@ -73,7 +81,7 @@ export interface IAgentTaskService {
     oldLines?: number,
   ): Promise<AgentTaskIncrementalOutput | undefined>;
   detach(taskId: string, text?: string): AgentTaskInfo | undefined;
-  stop(taskId: string, reason?: string): Promise<AgentTaskInfo | undefined>;
+  stop(taskId: string, reason?: string | SessionClosedError): Promise<AgentTaskInfo | undefined>;
   stopByUser(taskId: string): Promise<AgentTaskInfo | undefined>;
   wait(
     taskId: string,

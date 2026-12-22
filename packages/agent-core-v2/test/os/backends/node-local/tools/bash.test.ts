@@ -9,6 +9,7 @@ import {
   type AgentTaskOutputSnapshot,
   type AgentTaskStatus,
   AgentTaskPersistence,
+  SessionClosedError,
 } from '#/features/task/agent/task';
 import { userCancellationReason } from '#/_base/utils/abort';
 import { Event } from '#/_base/event';
@@ -37,6 +38,7 @@ import {
   channelsByTool,
   createTaskChannel,
 } from '../../../../features/task/stubs';
+import { CLOSED } from '@moonshot-ai/core/loop/contract/outcome';
 import { memoryOutputStore } from '@moonshot-ai/core/tool/output-store';
 import {
   isToolDetachAck,
@@ -48,6 +50,7 @@ import { settledToolNote, toolExecutionMetadata } from '#/agent/toolExecutor/too
 import { prepareNativeTool } from '../../../../tools/fixtures/execute-tool';
 import type { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { AgentTaskRequestService, AgentTaskService } from '#/features/task/agent/taskService';
+import { agentTaskInfo } from '#/features/task/agent/handler';
 import { createTaskCompletionEntry, IAgentTaskOutputService } from '#/features/task/agent/taskOutput';
 
 const posixEnv: IHostEnvironment = {
@@ -1800,6 +1803,37 @@ describe('BashTool background mode', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it.for([
+    { name: 'leaves a background command running when the session closes', background: true, keepAlive: true, writesToFile: true, reason: CLOSED, kept: true },
+    { name: 'leaves it running when the host closes the session itself', background: true, keepAlive: true, writesToFile: true, reason: new SessionClosedError(), kept: true },
+    { name: 'stops it when keep_alive_on_exit is off', background: true, keepAlive: false, writesToFile: true, reason: CLOSED, kept: false },
+    { name: 'stops it when the user asks, even with keep_alive_on_exit', background: true, keepAlive: true, writesToFile: true, reason: userCancellationReason(), kept: false },
+    { name: 'stops a foreground command when the session closes', background: false, keepAlive: true, writesToFile: true, reason: CLOSED, kept: false },
+    { name: 'stops a command whose output needs this process', background: true, keepAlive: true, writesToFile: false, reason: CLOSED, kept: false },
+  ])('$name', async ({ background, keepAlive, writesToFile, reason, kept }) => {
+    const { proc } = pendingProcess();
+    const unref = vi.fn();
+    const { runner } = createTestRunner({ ...proc, exitCode: null, unref, ...(writesToFile ? { outputFile: '/nonexistent/output.log' } : {}) });
+    const { service } = createTaskChannel();
+    const tool = bashTool(runner, createTestEnv(), createTestCtx(), service, stubConfig({ task: { keepAliveOnExit: keepAlive } }));
+    const started = executeTool(tool, context({
+      command: 'npm run dev',
+      ...(background ? { run_in_background: true, description: 'dev server' } : {}),
+    }));
+    await vi.waitFor(() => expect(proc.wait).toHaveBeenCalled());
+    const handler = [...channelsByTool.get(tool)!.handlers.values()][0]!;
+
+    void handler.stop(reason);
+    await handler.wait();
+    await started;
+
+    expect(vi.mocked(proc.kill).mock.calls.length > 0).toBe(!kept);
+    expect(unref).toHaveBeenCalledTimes(kept ? 1 : 0);
+    const info = agentTaskInfo(handler as Parameters<typeof agentTaskInfo>[0]);
+    expect(info.status).toBe(kept ? 'lost' : 'killed');
+    expect(info.stopReason?.includes('pid 125') ?? false).toBe(kept);
   });
 
   it('timeout-stops a background task when an explicit timeout is passed', async () => {
