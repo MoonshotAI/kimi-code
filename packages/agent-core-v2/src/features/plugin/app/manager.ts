@@ -72,7 +72,6 @@ export interface PluginInstallOptions {
 export interface PluginInspectionOptions {
   readonly expectedSha256?: string;
   readonly expectedPluginId: string;
-  readonly expectedVersion?: string;
   readonly locale?: string;
   readonly fetchImpl?: typeof fetch;
 }
@@ -755,10 +754,11 @@ export class PluginManager {
         { details: { source } },
       );
     }
-    const cacheKey =
-      options.expectedSha256 !== undefined
-        ? `${options.expectedSha256.toLowerCase()}:${options.expectedPluginId}`
-        : `source:${source.trim()}:${options.expectedVersion ?? ''}:${options.expectedPluginId}`;
+    if (options.expectedSha256 === undefined) {
+      const record = await this.inspectResolvedSource(resolved, source, options);
+      return pluginCapabilities(record, options.locale);
+    }
+    const cacheKey = `${options.expectedSha256.toLowerCase()}:${options.expectedPluginId}`;
     const cached = this.inspections.get(cacheKey);
     if (cached !== undefined) {
       this.inspections.delete(cacheKey);

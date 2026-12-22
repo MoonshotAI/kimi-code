@@ -358,7 +358,6 @@ export class PluginService extends Service implements IPluginService {
       return this.manager.inspect(resolved.source, {
         expectedSha256: resolved.sha256sum,
         expectedPluginId: resolved.expectedPluginId,
-        expectedVersion: resolved.version,
         locale: input.locale,
         fetchImpl: resolved.fetchImpl,
       });

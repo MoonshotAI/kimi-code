@@ -231,9 +231,13 @@ describe('Git repository and monorepo subdirectory plugin sources', () => {
     });
     await expect(stat(path.join(slashInstalled.root, '.git'))).rejects.toThrow();
 
-    const mainInstalled = await manager.install(
-      `${repo.httpBaseUrl}/acme/team/plugins/-/tree/main/packages/acme-board`,
-    );
+    const mainSubdirUrl = `${repo.httpBaseUrl}/acme/team/plugins/-/tree/main/packages/acme-board`;
+    const mainPreviewBefore = await manager.inspect(mainSubdirUrl, {
+      expectedPluginId: 'acme-board',
+    });
+    expect(mainPreviewBefore.skills.map((skill) => skill.name)).toEqual(['board-skill']);
+
+    const mainInstalled = await manager.install(mainSubdirUrl);
     expect(mainInstalled.manifest?.version).toBe('1.0.0');
     expect(mainInstalled.git?.installedSha).toBe(repo.initialMainSha);
 
@@ -256,6 +260,11 @@ describe('Git repository and monorepo subdirectory plugin sources', () => {
     runGitSync(['commit', '-m', 'feat: release acme-board 1.1.0'], repo.workRepoDir);
     const nextMainSha = runGitSync(['rev-parse', 'HEAD'], repo.workRepoDir);
     runGitSync(['push', 'origin', 'main'], repo.workRepoDir);
+
+    const mainPreviewAfter = await manager.inspect(mainSubdirUrl, {
+      expectedPluginId: 'acme-board',
+    });
+    expect(mainPreviewAfter.skills.map((skill) => skill.name)).toEqual(['board-updated-skill']);
 
     await expect(manager.checkUpdates()).resolves.toEqual([
       {
@@ -280,9 +289,14 @@ describe('Git repository and monorepo subdirectory plugin sources', () => {
     expect(updated.manifest?.version).toBe('1.1.0');
     expect(updated.git?.installedSha).toBe(nextMainSha);
     expect(updated.skills?.map((skill) => skill.name)).toEqual(['board-updated-skill']);
+
+    const shortShaUrl = `${repo.httpBaseUrl}/acme/team/plugins/-/tree/${repo.initialMainSha.slice(0, 8)}/packages/acme-board`;
+    const shortShaInstalled = await manager.install(shortShaUrl);
+    expect(shortShaInstalled.manifest?.version).toBe('1.0.0');
+    expect(shortShaInstalled.git?.installedSha).toBe(repo.initialMainSha);
   });
 
-  it('rejects symlinks escaping the checked-out Git repository root', async () => {
+  it('rejects symlinks escaping the copied plugin root even when target stays inside the Git repository checkout', async () => {
     const outsideDir = await makeTempDir('plugin-outside-target-');
     await writePluginFiles(outsideDir, {
       id: 'outside-secret',
@@ -306,6 +320,16 @@ describe('Git repository and monorepo subdirectory plugin sources', () => {
       skillName: 'safe-skill',
     });
     await symlink(outsideDir, path.join(workDir, 'packages', 'nested-link', 'escaped-child'));
+    await writeFile(path.join(workDir, 'repo-root-secret.txt'), 'in-repo-but-outside-plugin\n', 'utf8');
+    await writePluginFiles(path.join(workDir, 'packages', 'deep', 'nested', 'in-repo-escape'), {
+      id: 'in-repo-escape',
+      version: '1.0.0',
+      skillName: 'safe-skill',
+    });
+    await symlink(
+      '../../../../repo-root-secret.txt',
+      path.join(workDir, 'packages', 'deep', 'nested', 'in-repo-escape', 'leaked.txt'),
+    );
     runGitSync(['add', '.'], workDir);
     runGitSync(['commit', '-m', 'chore: add escaping symlinks'], workDir);
     runGitSync(['push', 'origin', 'main'], workDir);
@@ -319,6 +343,9 @@ describe('Git repository and monorepo subdirectory plugin sources', () => {
     ).rejects.toThrow(/escapes source root/);
     await expect(
       manager.install(`${gitHttp.origin}/evil.git#main:packages/nested-link`),
+    ).rejects.toThrow(/escapes source root/);
+    await expect(
+      manager.install(`${gitHttp.origin}/evil.git#main:packages/deep/nested/in-repo-escape`),
     ).rejects.toThrow(/escapes source root/);
   });
 

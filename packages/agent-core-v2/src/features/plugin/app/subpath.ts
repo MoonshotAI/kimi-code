@@ -95,7 +95,7 @@ export async function resolveContainedPluginSubdir(
     );
   }
 
-  await assertNoEscapingSymlinks(containerReal, targetReal);
+  await assertNoEscapingSymlinks(targetReal, targetReal);
   return targetReal;
 }
 

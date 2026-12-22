@@ -198,6 +198,26 @@ describe('Git tree disambiguation and HTTPS-to-SSH fallback helpers', () => {
       ref: { kind: 'sha', value: fullSha },
       subpath: 'packages/acme-board',
     });
+    expect(
+      disambiguateGitTreeSegments(
+        refs,
+        ['22222222', 'packages', 'acme-board'],
+        'https://git.example.com/acme/plugins.git',
+      ),
+    ).toEqual({
+      ref: { kind: 'sha', value: '2222222222222222222222222222222222222222' },
+      subpath: 'packages/acme-board',
+    });
+    expect(
+      disambiguateGitTreeSegments(
+        refs,
+        ['deadbeef', 'packages', 'acme-board'],
+        'https://git.example.com/acme/plugins.git',
+      ),
+    ).toEqual({
+      ref: { kind: 'sha', value: 'deadbeef' },
+      subpath: 'packages/acme-board',
+    });
   });
 
   it('derives SSH fallback URLs strictly for clean HTTPS URLs and classifies auth/SSO errors', () => {

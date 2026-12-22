@@ -32,6 +32,7 @@ export interface RemoteGitRefs {
 }
 
 const FULL_SHA_RE = /^[0-9a-f]{40}$/i;
+const SHORT_OR_FULL_SHA_RE = /^[0-9a-f]{7,40}$/i;
 const SSH_SAFE_HOST_RE = /^([A-Za-z0-9.-]+|\[[0-9A-Fa-f:]+\])$/;
 const CONTROL_OR_SPACE_RE = /[\u0000-\u0020\u007F]/;
 const LS_REMOTE_TIMEOUT_MS = 60_000;
@@ -237,10 +238,11 @@ export function disambiguateGitTreeSegments(
   }
 
   const first = treeSegments[0];
-  if (first !== undefined && FULL_SHA_RE.test(first)) {
+  if (first !== undefined && SHORT_OR_FULL_SHA_RE.test(first)) {
     const rest = treeSegments.slice(1);
+    const resolvedSha = expandUniqueAdvertisedShaPrefix(remoteRefs, first.toLowerCase());
     return {
-      ref: { kind: 'sha', value: first.toLowerCase() },
+      ref: { kind: 'sha', value: resolvedSha },
       ...(rest.length > 0 ? { subpath: normalizePluginSubpath(rest.join('/')) } : {}),
     };
   }
@@ -250,6 +252,18 @@ export function disambiguateGitTreeSegments(
     `Could not resolve Git ref from "${treeSegments.join('/')}" in ${repoUrl}`,
     { details: { repoUrl, path: treeSegments.join('/') } },
   );
+}
+
+function expandUniqueAdvertisedShaPrefix(remoteRefs: RemoteGitRefs, lowerSha: string): string {
+  if (FULL_SHA_RE.test(lowerSha)) return lowerSha;
+  const matches = new Set<string>();
+  for (const sha of remoteRefs.branches.values()) {
+    if (sha.startsWith(lowerSha)) matches.add(sha);
+  }
+  for (const sha of remoteRefs.tags.values()) {
+    if (sha.startsWith(lowerSha)) matches.add(sha);
+  }
+  return matches.size === 1 ? [...matches][0]! : lowerSha;
 }
 
 export async function resolveRemoteGitBranchSha(
@@ -299,24 +313,15 @@ export async function checkoutGitSource(
     });
   }
 
-  const fetchSpec =
-    resolved.ref.kind === 'branch'
-      ? resolved.ref.value === 'HEAD'
-        ? 'HEAD'
-        : `refs/heads/${resolved.ref.value}`
-      : resolved.ref.kind === 'tag'
-        ? `refs/tags/${resolved.ref.value}`
-        : resolved.ref.value;
-  await runGit(
-    ['fetch', '-q', '--depth', '1', '--no-tags', '--no-recurse-submodules', 'origin', fetchSpec],
-    { cwd: workTreeDir, timeoutMs: GIT_FETCH_TIMEOUT_MS, env },
-  );
-  await runGit(['checkout', '-q', '--detach', 'FETCH_HEAD'], { cwd: workTreeDir, env });
+  await fetchAndCheckoutGitRef(workTreeDir, resolved.ref, env);
 
   const installedSha = (await runGit(['rev-parse', 'HEAD'], { cwd: workTreeDir, env }))
     .trim()
     .toLowerCase();
-  if (!FULL_SHA_RE.test(installedSha)) {
+  if (
+    !FULL_SHA_RE.test(installedSha) ||
+    (resolved.ref.kind === 'sha' && !installedSha.startsWith(resolved.ref.value.toLowerCase()))
+  ) {
     throw new Error2(
       ErrorCodes.PLUGIN_LOAD_FAILED,
       `Failed to resolve checked-out commit SHA for ${input.repoUrl}`,
@@ -342,6 +347,50 @@ export async function checkoutGitSource(
       installedSha,
     },
   };
+}
+
+async function fetchAndCheckoutGitRef(
+  workTreeDir: string,
+  ref: PluginGithubRef,
+  env?: NodeJS.ProcessEnv,
+): Promise<void> {
+  if (ref.kind === 'branch' || ref.kind === 'tag') {
+    const fetchSpec =
+      ref.kind === 'branch'
+        ? ref.value === 'HEAD'
+          ? 'HEAD'
+          : `refs/heads/${ref.value}`
+        : `refs/tags/${ref.value}`;
+    await runGit(
+      ['fetch', '-q', '--depth', '1', '--no-tags', '--no-recurse-submodules', 'origin', fetchSpec],
+      { cwd: workTreeDir, timeoutMs: GIT_FETCH_TIMEOUT_MS, env },
+    );
+    await runGit(['checkout', '-q', '--detach', 'FETCH_HEAD'], { cwd: workTreeDir, env });
+    return;
+  }
+
+  try {
+    await runGit(
+      ['fetch', '-q', '--depth', '1', '--no-tags', '--no-recurse-submodules', 'origin', ref.value],
+      { cwd: workTreeDir, timeoutMs: GIT_FETCH_TIMEOUT_MS, env },
+    );
+    await runGit(['checkout', '-q', '--detach', 'FETCH_HEAD'], { cwd: workTreeDir, env });
+    return;
+  } catch {
+    await runGit(
+      [
+        'fetch',
+        '-q',
+        '--no-tags',
+        '--no-recurse-submodules',
+        'origin',
+        '+refs/heads/*:refs/remotes/origin/*',
+        '+refs/tags/*:refs/tags/*',
+      ],
+      { cwd: workTreeDir, timeoutMs: GIT_FETCH_TIMEOUT_MS, env },
+    );
+    await runGit(['checkout', '-q', '--detach', ref.value], { cwd: workTreeDir, env });
+  }
 }
 
 async function resolveGitTarget(
@@ -380,8 +429,9 @@ async function resolveGitTarget(
     if (refs.tags.has(validatedRef)) {
       return { ref: { kind: 'tag', value: validatedRef }, subpath, effectiveRepoUrl };
     }
-    if (FULL_SHA_RE.test(validatedRef)) {
-      return { ref: { kind: 'sha', value: validatedRef.toLowerCase() }, subpath, effectiveRepoUrl };
+    if (SHORT_OR_FULL_SHA_RE.test(validatedRef)) {
+      const resolvedSha = expandUniqueAdvertisedShaPrefix(refs, validatedRef.toLowerCase());
+      return { ref: { kind: 'sha', value: resolvedSha }, subpath, effectiveRepoUrl };
     }
     throw new Error2(
       ErrorCodes.PLUGIN_LOAD_FAILED,
