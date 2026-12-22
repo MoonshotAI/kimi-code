@@ -1,4 +1,4 @@
-import { anthropicRequestProblems } from '#/model/acceptance/anthropic';
+import { anthropicRejections } from '#/model/acceptance/anthropic';
 import { emissionsOf, type Emission } from '#/model/emission';
 import { jsonResponse, objectArguments, SSE_HEADERS, type ProtocolCodec, type ResolvedUsage } from '#/model/protocols/codec';
 import { pickedFields, promptSegment, type PromptPrefix } from '#/model/prompt-cache';
@@ -10,7 +10,7 @@ export const anthropicCodec: ProtocolCodec = {
   name: 'anthropic',
   matches: (path) => path.endsWith('/messages') && !path.endsWith('/chat/completions'),
   parseRequest,
-  requestProblems: anthropicRequestProblems,
+  rejections: anthropicRejections,
   promptPrefix,
   encodeStream(step, context) {
     const emissions = emissionsOf({ ...step, interleaveCalls: false }, (callIndex, call) => context.callId(callIndex, call));

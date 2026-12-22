@@ -1,5 +1,5 @@
 import { TestkitError } from '#/errors';
-import { googleRequestProblems } from '#/model/acceptance/google';
+import { googleRejections } from '#/model/acceptance/google';
 import { emissionsOf, type Emission } from '#/model/emission';
 import {
   jsonResponse,
@@ -19,7 +19,7 @@ export const googleCodec: ProtocolCodec = {
   name: 'google',
   matches: (path) => path.includes(':streamGenerateContent') || path.includes(':generateContent'),
   parseRequest,
-  requestProblems: googleRequestProblems,
+  rejections: googleRejections,
   promptPrefix,
   encodeStream(step, context) {
     const emissions = emissionsOf({ ...step, interleaveCalls: false }, (callIndex, call) => context.callId(callIndex, call));
@@ -197,7 +197,7 @@ function parseRequest(body: unknown, path: string): RequestView {
         const response = asRecord(part['functionResponse']);
         const name = stringOf(response['name']);
         const text = JSON.stringify(response['response'] ?? {});
-        contentMessages.push({ role: 'tool', text, parts: [{ type: 'text', text }], calls: [], callId: callIds.forResult(name, response['id']) });
+        contentMessages.push({ role: 'tool', text, parts: [{ type: 'text', text }, ...asArray(response['parts']).map((nested) => viewPartOf(asRecord(nested)))], calls: [], callId: callIds.forResult(name, response['id']) });
       } else if (part['thought'] === true) {
         reasoning.push(stringOf(part['text']));
       } else {

@@ -1,17 +1,37 @@
 import type { ReplyStep, ToolCallSpec } from '#/model/types';
 
+export type ThinkingBlock =
+  | { readonly type: 'thinking'; readonly thinking: string; readonly signature: string }
+  | { readonly type: 'redacted_thinking'; readonly data: string };
+
 export class SentReplies {
   private readonly calls = new ReturnedValues<ToolCallSpec>();
   private readonly thinking = new ReturnedValues<string>();
+  private readonly redacted = new ReturnedValues<true>();
+  private readonly runs = new ReturnedValues<readonly ThinkingBlock[]>();
 
   record(model: string | undefined, step: ReplyStep, callId: (callIndex: number, call: ToolCallSpec) => string): void {
     let callIndex = 0;
+    const run: ThinkingBlock[] = [];
+    const anchors: string[] = [];
     for (const part of step.parts) {
-      if (part.type === 'think' && part.signature !== undefined) this.thinking.set(model, part.signature, part.text);
+      if (part.type === 'think' && part.signature !== undefined) {
+        this.thinking.set(model, part.signature, part.text);
+        run.push({ type: 'thinking', thinking: part.text, signature: part.signature });
+        anchors.push(`thinking ${part.signature}`);
+      }
+      if (part.type === 'redacted_think') {
+        this.redacted.set(model, part.data, true);
+        run.push({ type: 'redacted_thinking', data: part.data });
+        anchors.push(`redacted ${part.data}`);
+      }
       if (part.type !== 'call') continue;
-      this.calls.set(model, callId(callIndex, part.call), part.call);
+      const id = callId(callIndex, part.call);
+      this.calls.set(model, id, part.call);
+      anchors.push(`call ${id}`);
       callIndex += 1;
     }
+    for (const anchor of anchors) this.runs.set(model, anchor, run);
   }
 
   call(id: unknown, model: string | undefined): ToolCallSpec | undefined {
@@ -20,6 +40,32 @@ export class SentReplies {
 
   thinkingSignedWith(signature: unknown, model: string | undefined): string | undefined {
     return this.thinking.get(model, signature);
+  }
+
+  redactedAs(data: unknown, model: string | undefined): boolean {
+    return this.redacted.get(model, data) === true;
+  }
+
+  thinkingRunOf(blocks: readonly Readonly<Record<string, unknown>>[], model: string | undefined): readonly ThinkingBlock[] | undefined {
+    for (const block of blocks) {
+      const anchor = anchorOf(block);
+      const run = anchor === undefined ? undefined : this.runs.get(model, anchor);
+      if (run !== undefined) return run;
+    }
+    return undefined;
+  }
+}
+
+function anchorOf(block: Readonly<Record<string, unknown>>): string | undefined {
+  switch (block['type']) {
+    case 'thinking':
+      return `thinking ${String(block['signature'])}`;
+    case 'redacted_thinking':
+      return `redacted ${String(block['data'])}`;
+    case 'tool_use':
+      return `call ${String(block['id'])}`;
+    default:
+      return undefined;
   }
 }
 

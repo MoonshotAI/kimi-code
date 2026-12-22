@@ -1,5 +1,5 @@
 import { TestkitError } from '#/errors';
-import { openaiRequestProblems } from '#/model/acceptance/openai';
+import { openaiRejections } from '#/model/acceptance/openai';
 import { emissionsOf, type Emission } from '#/model/emission';
 import {
   jsonResponse,
@@ -18,7 +18,7 @@ export const openaiCodec: ProtocolCodec = {
   name: 'openai',
   matches: (path) => path.endsWith('/chat/completions'),
   parseRequest,
-  requestProblems: openaiRequestProblems,
+  rejections: openaiRejections,
   promptPrefix,
   encodeStream(step, context) {
     const emissions = emissionsOf(step, (callIndex, call) => context.callId(callIndex, call));

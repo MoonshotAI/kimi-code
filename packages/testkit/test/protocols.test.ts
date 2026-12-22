@@ -323,7 +323,7 @@ describe('anthropic messages', () => {
   it('keeps text placed before a tool result in wire order so the sequence check catches it', async () => {
     const model = fakeModel();
     model.script(say('ok'));
-    await anthropicClient(model).messages.create({
+    await expect(anthropicClient(model).messages.create({
       model: 'testkit-model',
       max_tokens: 10,
       tools: ANTHROPIC_TOOLS,
@@ -332,7 +332,7 @@ describe('anthropic messages', () => {
         { role: 'assistant', content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: {} }] },
         { role: 'user', content: [{ type: 'text', text: 'also this' }, { type: 'tool_result', tool_use_id: 't1', content: 'done' }] },
       ],
-    });
+    })).rejects.toMatchObject({ status: 400, message: expect.stringContaining('`tool_use` ids were found without `tool_result` blocks immediately after: t1') });
     expect(model.request(0).view.messages.map((message) => message.role)).toEqual(['user', 'assistant', 'user', 'tool']);
     expect(() => model.verify()).toThrow(/messages\[2\] \(user\) arrives before the results of tool calls t1/);
   });
@@ -520,7 +520,7 @@ describe('google genai', () => {
   describe('parallel Google function calls of the same name', () => {
     type IDs = (string | undefined)[];
 
-    async function sendHistory(model: FakeModel, ...groups: { calls: IDs; results: IDs }[]): Promise<void> {
+    async function sendHistory(model: FakeModel, ...groups: { calls: IDs; results: IDs }[]): Promise<number> {
       const response = await model.fetch('http://testkit.invalid/v1beta/models/testkit-model:generateContent', {
         method: 'POST',
         body: JSON.stringify({
@@ -534,14 +534,14 @@ describe('google genai', () => {
           ],
         }),
       });
-      expect(response.status).toBe(200);
+      return response.status;
     }
 
     it('pairs each ID-less result in call order and preserves explicit IDs throughout the history', async () => {
       const model = fakeModel();
       model.script(say('done'));
       const anonymousPair = { calls: [undefined, undefined], results: [undefined, undefined] };
-      await sendHistory(model, anonymousPair);
+      expect(await sendHistory(model, anonymousPair)).toBe(200);
       model.verify();
       const previousCalls = model.request(0).view.messages.flatMap((message) => message.calls);
       const reservedId = previousCalls.find((invocation) => invocation.id !== 'Bash')?.id;
@@ -564,15 +564,15 @@ describe('google genai', () => {
     });
 
     it.each([
-      { example: 'a missing ID-less result', calls: [undefined, undefined], results: [undefined], problems: [/tool call .+ has no result/] },
-      { example: 'an extra ID-less result', calls: [undefined, undefined], results: [undefined, undefined, undefined], problems: [/messages\[4\].*answers unknown tool call/] },
-      { example: 'a repeated explicit result ID', calls: ['first', 'second'], results: ['first', 'first'], problems: [/answers unknown tool call first/, /tool call second has no result/] },
-      { example: 'an ID-less result for an explicit call', calls: [undefined, 'Bash'], results: [undefined, undefined], problems: [/answers unknown tool call/, /tool call Bash has no result/] },
-      { example: 'an explicit result for an ID-less call', calls: ['Bash', undefined], results: ['Bash', 'Bash'], problems: [/answers unknown tool call Bash/, /tool call .+ has no result/] },
-    ])('reports $example', async ({ calls, results, problems }) => {
+      { example: 'a missing ID-less result', calls: [undefined, undefined], results: [undefined], status: 400, problems: [/tool call .+ has no result/] },
+      { example: 'an extra ID-less result', calls: [undefined, undefined], results: [undefined, undefined, undefined], status: 400, problems: [/messages\[4\].*answers unknown tool call/] },
+      { example: 'a repeated explicit result ID', calls: ['first', 'second'], results: ['first', 'first'], status: 200, problems: [/answers unknown tool call first/, /tool call second has no result/] },
+      { example: 'an ID-less result for an explicit call', calls: [undefined, 'Bash'], results: [undefined, undefined], status: 200, problems: [/answers unknown tool call/, /tool call Bash has no result/] },
+      { example: 'an explicit result for an ID-less call', calls: ['Bash', undefined], results: ['Bash', 'Bash'], status: 200, problems: [/answers unknown tool call Bash/, /tool call .+ has no result/] },
+    ])('reports $example', async ({ calls, results, status, problems }) => {
       const model = fakeModel();
       model.script(say('done'));
-      await sendHistory(model, { calls, results });
+      expect(await sendHistory(model, { calls, results })).toBe(status);
       expect(() => model.verify()).toThrow();
       expect(model.problems()).toEqual(problems.map((problem) => expect.stringMatching(problem)));
     });

@@ -1,5 +1,5 @@
 import { TestkitError } from '#/errors';
-import { openaiResponsesRequestProblems } from '#/model/acceptance/openai-responses';
+import { openaiResponsesRejections } from '#/model/acceptance/openai-responses';
 import { emissionsOf, type Emission } from '#/model/emission';
 import { jsonResponse, SSE_HEADERS, type EncodeContext, type ProtocolCodec, type ResolvedUsage } from '#/model/protocols/codec';
 import { pickedFields, promptSegment, type PromptPrefix } from '#/model/prompt-cache';
@@ -35,7 +35,7 @@ export const openaiResponsesCodec: ProtocolCodec = {
   name: 'openai-responses',
   matches: (path) => path.endsWith('/responses'),
   parseRequest,
-  requestProblems: openaiResponsesRequestProblems,
+  rejections: openaiResponsesRejections,
   promptPrefix,
   encodeStream(step, context) {
     const writer = new EventWriter(context);

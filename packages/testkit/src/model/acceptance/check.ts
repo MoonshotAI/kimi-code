@@ -8,5 +8,7 @@ export interface AcceptanceOptions {
 }
 
 export function acceptanceProblems(protocol: ProtocolName, body: unknown, options: AcceptanceOptions = {}): string[] {
-  return codecNamed(protocol).requestProblems({ body, dialect: options.dialect ?? 'openai', model: undefined, sent: new SentReplies() });
+  return codecNamed(protocol)
+    .rejections({ body, dialect: options.dialect ?? 'openai', model: undefined, sent: new SentReplies() })
+    .map(({ problem }) => problem);
 }

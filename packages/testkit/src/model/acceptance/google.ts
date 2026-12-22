@@ -1,13 +1,15 @@
-import { nameProblem, type AcceptanceInput } from '#/model/acceptance/shared';
+import { nameProblem, rejection, type AcceptanceInput, type Rejection } from '#/model/acceptance/shared';
 import { asArray, asRecord } from '#/model/protocols/json';
 
 const FUNCTION_NAME = /^[a-zA-Z0-9_:.-]{1,128}$/;
+const MULTIMODAL_RESPONSES = /^gemini-(?:[3-9]|[1-9]\d)/;
+const RESPONSE_IMAGES = new Set(['image/png', 'image/jpeg', 'image/webp']);
 
-export function googleRequestProblems(input: AcceptanceInput): string[] {
-  return [...declarationProblems(input), ...signatureProblems(input)];
+export function googleRejections(input: AcceptanceInput): Rejection[] {
+  return [...declarationProblems(input), ...signatureProblems(input), ...toolMediaProblems(input)];
 }
 
-function signatureProblems(input: AcceptanceInput): string[] {
+function signatureProblems(input: AcceptanceInput): Rejection[] {
   const contents = asArray(asRecord(input.body)['contents']).map(asRecord);
   const turnStart = contents.findLastIndex((content) => content['role'] !== 'model' && asArray(content['parts']).some((part) => asRecord(part)['functionResponse'] === undefined));
   return contents.flatMap((content, index) => {
@@ -19,11 +21,31 @@ function signatureProblems(input: AcceptanceInput): string[] {
     const id = asRecord(part['functionCall'])['id'];
     const signature = input.sent.call(id, input.model)?.extras?.['thought_signature_b64'];
     if (typeof signature !== 'string' || part['thoughtSignature'] === signature) return [];
-    return [`contents[${index}].parts[${partIndex}] replays function call ${JSON.stringify(id)} of the current turn without the thoughtSignature the model returned with it, which Gemini rejects`];
+    return [
+      rejection(
+        `contents[${index}].parts[${partIndex}] replays function call ${JSON.stringify(id)} of the current turn without the thoughtSignature the model returned with it, which Gemini rejects`,
+        part['thoughtSignature'] === undefined ? 'Function call is missing a thought_signature in functionCall parts. This is required for tools to work correctly.' : 'Corrupted thought signature.',
+      ),
+    ];
   });
 }
 
-function declarationProblems(input: AcceptanceInput): string[] {
+function toolMediaProblems(input: AcceptanceInput): Rejection[] {
+  if (!MULTIMODAL_RESPONSES.test(input.model ?? '')) return [];
+  return asArray(asRecord(input.body)['contents']).map(asRecord).flatMap((content, index) => {
+    const parts = asArray(content['parts']).map(asRecord);
+    const partIndex = parts.findIndex((part, position) => parts[position - 1]?.['functionResponse'] !== undefined && RESPONSE_IMAGES.has(String(asRecord(part['inlineData'])['mimeType'])));
+    if (partIndex === -1) return [];
+    return [
+      rejection(
+        `contents[${index}].parts[${partIndex}] puts an image next to the function response it belongs to, which Gemini 3 rejects: it goes into functionResponse.parts`,
+        'Requests ending with a model turn are not supported.',
+      ),
+    ];
+  });
+}
+
+function declarationProblems(input: AcceptanceInput): Rejection[] {
   return asArray(asRecord(input.body)['tools']).flatMap((rawTool, toolIndex) =>
     asArray(asRecord(rawTool)['functionDeclarations']).flatMap((raw, index) => {
       const declaration = asRecord(raw);
@@ -31,7 +53,7 @@ function declarationProblems(input: AcceptanceInput): string[] {
       return [
         nameProblem(where, declaration['name'], FUNCTION_NAME, 'Gemini'),
         isSet(declaration['parameters']) && isSet(declaration['parametersJsonSchema'])
-          ? `${where} ${JSON.stringify(declaration['name'])} sets both parameters and parametersJsonSchema, which Gemini rejects: they are mutually exclusive`
+          ? rejection(`${where} ${JSON.stringify(declaration['name'])} sets both parameters and parametersJsonSchema, which Gemini rejects: they are mutually exclusive`)
           : undefined,
       ].filter((problem) => problem !== undefined);
     }),

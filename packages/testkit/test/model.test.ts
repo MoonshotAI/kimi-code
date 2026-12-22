@@ -593,23 +593,23 @@ describe('requests', () => {
   it('checks every request for malformed message sequences', async () => {
     const model = fakeModel();
     model.script(say('ok'));
-    await collect(clientOf(model), [
+    await expect(collect(clientOf(model), [
       { role: 'user', content: 'run it' },
       { role: 'assistant', content: '', tool_calls: [{ id: 'c1', type: 'function', function: { name: 'Bash', arguments: '{}' } }] },
       { role: 'user', content: 'too early' },
-    ]);
+    ])).rejects.toMatchObject({ status: 400, message: expect.stringContaining('did not have response messages: c1') });
     expect(() => model.verify()).toThrow(/messages\[2\] \(user\) arrives before the results of tool calls c1/);
   });
 
   it.each(['system', 'developer'] as const)('reports an intervening %s message before a tool result', async (role) => {
     const model = fakeModel();
     model.script(say('ok'));
-    await collect(clientOf(model), [
+    await expect(collect(clientOf(model), [
       { role: 'user', content: 'run' },
       { role: 'assistant', tool_calls: [{ id: 'c1', type: 'function', function: { name: 'Bash', arguments: '{}' } }] },
       { role, content: 'An instruction.' },
       { role: 'tool', tool_call_id: 'c1', content: 'done' },
-    ]);
+    ])).rejects.toMatchObject({ status: 400 });
     expect(() => model.verify()).toThrow(/messages\[2\] \(system\) arrives before the results of tool calls c1/);
     expect(model.request(0).view.system).toBe('An instruction.');
     expect(model.request(0).view.messages.map((message) => message.role)).toEqual(['user', 'assistant', 'tool']);

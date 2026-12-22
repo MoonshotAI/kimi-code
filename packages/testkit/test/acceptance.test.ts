@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { acceptanceProblems } from '#/model/acceptance/check';
 import { createFakeModel, type FakeModel, type FakeModelOptions } from '#/model/fake-model';
-import { call, reply, say, thinkSigned } from '#/model/steps';
+import { call, reply, say, thinkRedacted, thinkSigned } from '#/model/steps';
 
 const models: FakeModel[] = [];
 
@@ -46,6 +46,8 @@ describe('Kimi requests', () => {
     ['an enum holding a boolean', kimiParameters({ enum: [true] }), /holds a value that is neither a string nor a number/],
     ['an enum that contradicts its type', kimiParameters({ type: 'object', enum: ['circle'] }), /enum \["circle"\] does not match type "object"/],
     ['a required name that properties does not define', kimiParameters({ type: 'string' }, { required: ['missing'] }), /required names "missing", which properties does not define/],
+    ['a property whose schema is a boolean', kimiParameters({ anyOf: [{ type: 'object', properties: { evidence: true } }] }), /parameters\.properties\.value\.anyOf\[0\]: property schema for 'evidence' must be an object/],
+    ['an image URL that is not http, data or an uploaded file', { messages: [{ role: 'user', content: [{ type: 'image_url', image_url: { url: 'file:///tmp/a.png' } }] }] }, /has the image URL "file:\/\/\/tmp\/a\.png", which Kimi rejects/],
     ['a dynamic tool message with content', { messages: [USER, { role: 'system', content: '', tools: [chatTool('Load', OBJECT)] }] }, /carries content next to its tool declarations/],
     ['unloading a tool nothing declares', { messages: [USER, { role: 'system', unload_tools: ['Ghost'] }] }, /unloads tool "Ghost", which no earlier part of the request declares/],
     ['a tool declared twice', { tools: [chatTool('Read', OBJECT)], messages: [USER, { role: 'system', tools: [chatTool('Read', OBJECT)] }] }, /declares tool "Read" while tools\[0\] still declares it/],
@@ -76,7 +78,7 @@ describe('Kimi requests', () => {
         { role: 'assistant', content: '', reasoning_content: 'Thinking it over' },
         { role: 'system', unload_tools: ['Load'] },
         { role: 'system', tools: [chatTool('Load', OBJECT)] },
-        { role: 'user', content: 'again' },
+        { role: 'user', content: [{ type: 'image_url', image_url: { url: 'ms://file-1' } }, { type: 'image_url', image_url: { url: 'data:image/png;base64,AAAA' } }] },
       ],
     };
     expect(acceptanceProblems('openai', body, { dialect: 'kimi' })).toEqual([]);
@@ -94,6 +96,7 @@ describe('OpenAI chat requests', () => {
     ['a tool name with a dot', { tools: [chatTool('docs.search', OBJECT)], messages: [USER] }, /has the name "docs\.search", which OpenAI rejects/],
     ['a tool name longer than 64 characters', { tools: [chatTool('t'.repeat(65), OBJECT)], messages: [USER] }, /which OpenAI rejects: tool names must match/],
     ['parameters whose root is a union', { tools: [chatTool('Probe', { anyOf: [OBJECT] })], messages: [USER] }, /root is not \{ "type": "object" \}, which an OpenAI-compatible service rejects/],
+    ['an image URL that points to a file uploaded to Kimi', { messages: [{ role: 'user', content: [{ type: 'image_url', image_url: { url: 'ms://file-1' } }] }] }, /has the image URL "ms:\/\/file-1", which an OpenAI-compatible service rejects/],
     ['an assistant message with null content and no tool calls', { messages: [USER, { role: 'assistant', content: null }] }, /has neither content nor tool_calls/],
   ])('rejects %s', (_case, body, problem) => {
     expect(acceptanceProblems('openai', body)).toEqual([expect.stringMatching(problem)]);
@@ -104,6 +107,7 @@ describe('OpenAI chat requests', () => {
       tools: [chatTool('NoArgs'), { type: 'custom', custom: { name: 'code exec', format: { type: 'text' } } }],
       messages: [
         { role: 'user', content: '  ' },
+        { role: 'user', content: [{ type: 'image_url', image_url: { url: 'https://example.com/a.png' } }, { type: 'image_url', image_url: { url: 'data:image/png;base64,AAAA' } }] },
         { role: 'assistant', content: null, tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'NoArgs', arguments: '{}' } }] },
         { role: 'tool', tool_call_id: 'call_1', content: '' },
         { role: 'assistant', content: null, function_call: { name: 'NoArgs', arguments: '{}' } },
@@ -134,6 +138,10 @@ describe('Anthropic requests', () => {
   it.each([
     ['a tool name with a space', { tools: [{ ...tool, name: 'run bash' }], messages: [USER] }, /has the name "run bash", which Anthropic rejects/],
     ['an input_schema whose root is not an object', { tools: [{ ...tool, input_schema: { type: 'string' } }], messages: [USER] }, /root is not \{ "type": "object" \}, which Anthropic rejects/],
+    ['an input_schema with oneOf next to its object type', { tools: [{ ...tool, input_schema: { ...OBJECT, oneOf: [{ required: ['a'] }] } }], messages: [USER] }, /"Bash" has oneOf at the root of its input_schema, which Anthropic rejects/],
+    ['a tool_use input that is an array', { messages: [USER, { role: 'assistant', content: [{ type: 'tool_use', id: 'call_1', name: 'Bash', input: [] }] }] }, /has a tool_use input that is not an object, which Anthropic rejects: got \[\]/],
+    ['a thinking block in a user message', { messages: [{ role: 'user', content: [{ type: 'thinking', thinking: 'Plan', signature: 's' }] }] }, /is a thinking block outside an assistant message/],
+    ['a cache breakpoint on a thinking block', { messages: [USER, { role: 'assistant', content: [{ type: 'thinking', thinking: 'Plan', signature: 's', cache_control: { type: 'ephemeral' } }] }] }, /sets cache_control on a thinking block/],
     ['a tool_use id with a colon', { messages: [USER, { role: 'assistant', content: [{ type: 'tool_use', id: 'functions.Bash:0', name: 'Bash', input: {} }] }, { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'call_1', content: 'ok' }] }] }, /has tool_use id "functions\.Bash:0", which Anthropic rejects/],
     ['a tool_use_id with a dot', { messages: [USER, { role: 'assistant', content: [{ type: 'tool_use', id: 'call_1', name: 'Bash', input: {} }] }, { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'call.1', content: 'ok' }] }] }, /has tool_use_id "call\.1", which Anthropic rejects/],
     ['a whitespace-only text block', { messages: [{ role: 'user', content: [text('hi'), text(' \n')] }] }, /^messages\[0\] \(user\) content\[1\] is a text block without non-whitespace text/],
@@ -300,5 +308,117 @@ describe('what the fake model returned', () => {
     model.script(say('ok'));
     await post(model, '/v1/chat/completions', { model: 'testkit-model', tools: [chatTool('Probe')], messages: [USER] }, KIMI_METADATA);
     expect(model.problems()).toEqual([expect.stringMatching(/^request #0 \(main\): tools\[0\] "Probe" has no parameters, which Kimi rejects$/)]);
+  });
+
+  describe('Anthropic thinking', () => {
+    const ask = { model: 'claude-test', max_tokens: 10, tools: ANTHROPIC_TOOLS, messages: [USER] };
+    const signed = { type: 'thinking', thinking: 'Plan it.', signature: 'signature-1' };
+    const redacted = { type: 'redacted_thinking', data: 'sealed-1' };
+    const toolUse = { type: 'tool_use', id: 'call_1', name: 'Bash', input: {} };
+    const result = { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'call_1', content: 'ok' }] };
+    const continued = (...content: unknown[]) => ({ ...ask, messages: [USER, { role: 'assistant', content }, result] });
+
+    async function afterThinking(body: unknown): Promise<{ status: number; message: string | undefined }> {
+      const model = fakeModel();
+      model.script(thinkSigned('Plan it.', 'signature-1', thinkRedacted('sealed-1', call('Bash', {}, { id: 'call_1', invalid: true }))), say('done'));
+      await post(model, '/v1/messages', ask);
+      const response = await post(model, '/v1/messages', body);
+      const answer = (await response.json()) as { error?: { message: string } };
+      expect(model.problems()).toHaveLength(response.status === 200 ? 0 : 1);
+      return { status: response.status, message: answer.error?.message };
+    }
+
+    it.each([
+      ['a dropped redacted block', continued(signed, toolUse)],
+      ['blocks in another order', continued(redacted, signed, toolUse)],
+      ['a redacted block with other data', continued(signed, { ...redacted, data: 'sealed-2' }, toolUse)],
+    ])('refuses %s in the latest assistant message', async (_case, body) => {
+      expect(await afterThinking(body)).toEqual({ status: 400, message: expect.stringMatching(/^messages\.1\.content\.0: `thinking` or `redacted_thinking` blocks in the latest assistant message cannot be modified/) });
+    });
+
+    it('refuses a thinking block without a signature sent to a Claude model', async () => {
+      expect(await afterThinking(continued({ type: 'thinking', thinking: 'Plan it.' }, toolUse))).toEqual({ status: 400, message: 'messages.1.content.0.thinking.signature: Field required' });
+    });
+
+    it('refuses redacted data sent back as the signature of a thinking block, also in an older message', async () => {
+      const older = { ...ask, messages: [USER, { role: 'assistant', content: [{ type: 'thinking', thinking: '', signature: 'sealed-1' }, toolUse] }, result, { role: 'assistant', content: [{ type: 'text', text: 'done' }] }, { role: 'user', content: 'next' }] };
+      expect(await afterThinking(older)).toEqual({ status: 400, message: 'messages.1.content.0: Invalid `signature` in `thinking` block' });
+    });
+
+    it.each([
+      ['the whole run', continued(signed, redacted, toolUse)],
+      ['no thinking at all', continued(toolUse)],
+      ['part of the run in an older message', { ...ask, messages: [USER, { role: 'assistant', content: [signed, toolUse] }, result, { role: 'assistant', content: [{ type: 'text', text: 'done' }] }, { role: 'user', content: 'next' }] }],
+      ['an unsigned block sent to a model that is not Claude', { ...continued({ type: 'thinking', thinking: 'Plan it.' }, toolUse), model: 'kimi-test' }],
+    ])('accepts %s', async (_case, body) => {
+      expect(await afterThinking(body)).toEqual({ status: 200, message: undefined });
+    });
+  });
+
+  it('refuses an image next to its function response on Gemini 3, and accepts it nested or on Gemini 2', async () => {
+    const image = { inlineData: { mimeType: 'image/png', data: 'AAAA' } };
+    const shown: string[][] = [];
+    const send = async (name: string, parts: unknown[]): Promise<number> => {
+      const model = fakeModel();
+      model.script(say('ok'));
+      const contents = [{ role: 'user', parts: [{ text: 'look' }] }, { role: 'model', parts: [{ functionCall: { id: 'f1', name: 'Bash', args: {} } }] }, { role: 'user', parts }];
+      const { status } = await post(model, `/v1beta/models/${name}:generateContent`, { tools: [{ functionDeclarations: [{ name: 'Bash', parametersJsonSchema: OBJECT }] }], contents });
+      shown.push(model.request(0).view.messages.at(-1)!.parts.map((part) => part.type));
+      return status;
+    };
+    const answered = { id: 'f1', name: 'Bash', response: { output: 'ok' } };
+    expect(await send('gemini-3.7-flash', [{ functionResponse: answered }, image])).toBe(400);
+    expect(await send('gemini-3.7-flash', [{ functionResponse: { ...answered, parts: [image] } }])).toBe(200);
+    expect(await send('gemini-2.5-pro', [{ functionResponse: answered }, image])).toBe(200);
+    expect(shown).toEqual([['text', 'image'], ['text', 'image'], ['text', 'image']]);
+  });
+});
+
+describe('refusing requests', () => {
+  const good = { model: 'testkit-model', messages: [USER], tools: [chatTool('Bash', OBJECT)] };
+  const bad = { ...good, tools: [chatTool('docs.search', OBJECT)] };
+
+  it('answers every request that carries the bad content with 400 and keeps the scripted step for the first good one', async () => {
+    const model = fakeModel();
+    model.script(say('answer'));
+    expect((await post(model, '/v1/chat/completions', bad)).status).toBe(400);
+    expect((await post(model, '/v1/chat/completions', bad)).status).toBe(400);
+    const accepted = await post(model, '/v1/chat/completions', good);
+    expect(accepted.status).toBe(200);
+    expect(await accepted.text()).toContain('answer');
+    expect(model.requests().map((request) => request.state)).toEqual(['failed', 'failed', 'finished']);
+    expect(model.promptCache().map((entry) => entry.rejected)).toEqual([true, true, false]);
+    expect(model.problems()).toHaveLength(2);
+  });
+
+  it.each([
+    ['openai', '/v1/chat/completions', bad, { error: { type: 'invalid_request_error' } }],
+    ['anthropic', '/v1/messages', { model: 'claude-test', messages: [USER], tools: [{ name: 'a b', input_schema: OBJECT }] }, { type: 'error', error: { type: 'invalid_request_error' } }],
+    ['google', '/v1beta/models/gemini-test:generateContent', { contents: [{ role: 'user', parts: [{ text: 'hi' }] }], tools: [{ functionDeclarations: [{ name: 'a b' }] }] }, { error: { code: 400, status: 'INVALID_ARGUMENT' } }],
+  ])('refuses in the error shape of the %s protocol', async (_protocol, path, body, shape) => {
+    const model = fakeModel();
+    const response = await post(model, path, body);
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject(shape);
+  });
+
+  it('refuseWhile() refuses each matching request without a problem and without using a step', async () => {
+    const model = fakeModel();
+    model.refuseWhile('the service cannot decode the image', (request) => request.firstUserText.includes('bad'), { message: 'Could not process image' });
+    model.script(say('answer'));
+    const asked = (content: string) => ({ ...good, messages: [{ role: 'user', content }] });
+    for (const _attempt of [1, 2]) {
+      const refused = await post(model, '/v1/chat/completions', asked('bad'));
+      expect(refused.status).toBe(400);
+      expect(await refused.json()).toMatchObject({ error: { message: 'Could not process image' } });
+    }
+    expect((await post(model, '/v1/chat/completions', asked('fine'))).status).toBe(200);
+    model.verify();
+  });
+
+  it('verify() fails when refuseWhile() never refused a request', () => {
+    const model = fakeModel();
+    model.refuseWhile('a bad image', () => true, { message: 'Could not process image' });
+    expect(() => model.verify()).toThrow(/refuseWhile\("a bad image"\) never refused a request/);
   });
 });
