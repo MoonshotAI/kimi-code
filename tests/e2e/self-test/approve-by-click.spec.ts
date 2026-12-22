@@ -20,6 +20,7 @@ selfTest('approveByClick', {
   },
   negative: {
     'fails when the turn ends without asking for approval': {
+      exceptVariants: { regular: 'In regular mode the terminal itself scrolls and selects with the mouse; the CLI never sees it.' },
       run: async ({ product, model }) => {
         model.script(say('Nothing to approve.'));
         await product.send('Say something.');
