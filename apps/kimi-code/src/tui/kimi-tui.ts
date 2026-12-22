@@ -5143,10 +5143,8 @@ export class KimiTUI {
   updateEditorBorderHighlight(text?: string): void {
     const trimmed = (text ?? this.state.editor.getText()).trimStart();
     const isBash = this.state.appState.inputMode === 'bash';
-    const highlighted = this.state.appState.planMode || isBash || trimmed.startsWith('/');
-    this.state.editor.borderHighlighted = highlighted;
-    const borderToken = isBash ? 'shellMode' : highlighted ? 'primary' : 'border';
-    this.state.editor.borderColor = (s: string) => currentTheme.fg(borderToken, s);
+    this.state.editor.borderHighlighted =
+      this.state.appState.planMode || isBash || trimmed.startsWith('/');
     this.state.ui.requestRender();
   }
 
