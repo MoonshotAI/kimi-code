@@ -5,6 +5,8 @@ export default {
   capabilityToolUse: 'Tool use',
   capabilityThinking: 'Thinking',
   capabilityAlwaysThinking: 'Always thinking',
+  retiring: 'Retiring soon. Switch to {target}.',
+  retiringOn: 'Retires {date}. Switch to {target}.',
   switchConfirmTitle: 'Confirm model switch?',
   switchConfirmPrompt: 'Switch to {model}. How should this session continue?',
   switchEffortConfirmTitle: 'Confirm effort switch from {from} to {to}?',

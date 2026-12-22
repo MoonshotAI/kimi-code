@@ -996,6 +996,12 @@ export interface AppModel {
   capabilities?: string[];
   supportEfforts?: readonly string[];
   defaultEffort?: string;
+  upgrade?: AppModelUpgrade;
+}
+
+export interface AppModelUpgrade {
+  model: string;
+  retirementAt?: string;
 }
 
 export interface AppProvider {

@@ -4,17 +4,22 @@ import { useI18n } from 'vue-i18n';
 import type { AppModel } from '@moonshot-ai/app-core/api';
 import { modelCapabilityItems } from '@moonshot-ai/app-client/lib';
 import { Icon } from '@moonshot-ai/app-ui';
-import { modelCapabilityText } from './modelMenuShared';
+import { modelCapabilityText, modelRetirement, modelRetirementNotice } from './modelMenuShared';
 import './model-menu-caption.css';
 
 const props = defineProps<{
   model: AppModel;
+  models: readonly AppModel[];
   providerName: string;
 }>();
 
-const { t } = useI18n();
+const { t, locale } = useI18n();
 const modelName = computed(() => props.model.displayName ?? props.model.model);
 const capabilities = computed(() => modelCapabilityItems(props.model));
+const retirementNotice = computed(() => {
+  const retirement = modelRetirement(props.model, props.models, locale.value);
+  return retirement === undefined ? undefined : modelRetirementNotice(retirement, t);
+});
 </script>
 
 <template>
@@ -30,6 +35,13 @@ const capabilities = computed(() => modelCapabilityItems(props.model));
         <span>{{ modelCapabilityText(item, t) }}</span>
       </li>
     </ul>
+    <template v-if="retirementNotice !== undefined">
+      <div class="model-cap-info__divider" />
+      <p class="model-cap-info__item model-cap-info__retiring">
+        <Icon name="alert-triangle" size="md" class="model-cap-info__icon" />
+        <span>{{ retirementNotice }}</span>
+      </p>
+    </template>
   </div>
 </template>
 
@@ -84,5 +96,13 @@ const capabilities = computed(() => modelCapabilityItems(props.model));
 .model-cap-info__icon {
   flex: none;
   color: var(--color-text-muted);
+}
+.model-cap-info__retiring {
+  align-items: flex-start;
+  margin: 0;
+  color: var(--color-warning);
+}
+.model-cap-info__retiring .model-cap-info__icon {
+  color: inherit;
 }
 </style>

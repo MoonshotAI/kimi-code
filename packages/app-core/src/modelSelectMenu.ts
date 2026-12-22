@@ -17,6 +17,7 @@ export interface ModelSelectMenuOption {
 
 export interface ModelSelectMenuPayload {
   models: AppModel[];
+  recommendedModels?: AppModel[];
   recentModels: AppModel[];
   providerModels: AppModel[];
   providers: ModelSelectMenuProvider[];

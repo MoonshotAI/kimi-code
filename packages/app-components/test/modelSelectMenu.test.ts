@@ -133,6 +133,25 @@ describe('ModelSelectMenu states', () => {
     expect(card?.textContent).toContain('思考');
   });
 
+  it('warns in the hover card when a model is retiring and names its replacement', async () => {
+    const retiring: AppModel = { ...kimiModels[1]!, upgrade: { model: 'kimi/k2.5' } };
+    mountMenu(initialState({ models: [kimiModels[0]!, retiring, ...otherModels], providerModels: [kimiModels[0]!, retiring] }));
+    host.querySelector<HTMLElement>('[data-row-key="provider:kimi/turbo"]')!.dispatchEvent(new MouseEvent('mouseenter'));
+    await vi.advanceTimersByTimeAsync(501);
+    await nextTick();
+    expect(host.querySelector('.mqm-hover-card .model-cap-info__retiring')?.textContent).toBe('即将下线，建议切换到 Kimi K2.5');
+  });
+
+  it('lists recommended models under their own label above recent models and stages them like any model row', async () => {
+    mountMenu(initialState({ recommendedModels: [kimiModels[1]!] }));
+    const labels = [...host.querySelectorAll('.mqm-label')].map((el) => el.textContent?.trim());
+    expect(labels.slice(0, 2)).toEqual(['推荐切换', '最近使用']);
+    const row = host.querySelector<HTMLElement>('[data-row-key="recommended:kimi/turbo"]')!;
+    expect(row.getAttribute('aria-checked')).toBe('false');
+    row.click();
+    expect(actions).toEqual([{ type: 'select-model', modelId: 'kimi/turbo' }]);
+  });
+
   it('keeps the provider submenu open after choosing a provider and closes it when toggled again', async () => {
     mountMenu(initialState());
     host.querySelector<HTMLElement>('[data-row-key="action:provider"]')!.click();

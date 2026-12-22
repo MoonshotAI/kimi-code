@@ -152,6 +152,15 @@ describe('ModelSelectSheet main page', () => {
     expect(state.open).toBe(true);
   });
 
+  it('lists recommended models under their own label and stages them without closing the sheet', async () => {
+    mountSheet({ recommendedModels: [kimiModels[1]!] });
+    expect(host.querySelector('.mqs-label')?.textContent?.trim()).toBe('推荐切换');
+    host.querySelector<HTMLElement>('[data-row-key="recommended:kimi/turbo"]')!.click();
+    await nextTick();
+    expect(actions).toEqual([{ type: 'select-model', modelId: 'kimi/turbo' }]);
+    expect(state.open).toBe(true);
+  });
+
   it('disables the effort row when the current model does not support thinking', async () => {
     mountSheet({ currentModelId: 'kimi/turbo', currentEffort: undefined });
     const effortRow = host.querySelector<HTMLButtonElement>('[data-row-key="action:effort"]')!;

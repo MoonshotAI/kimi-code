@@ -95,9 +95,16 @@ export function toPlainModelMenuPayload(payload: ModelSelectMenuPayload): ModelS
     ...(model.capabilities === undefined ? {} : { capabilities: [...model.capabilities] }),
     ...(model.supportEfforts === undefined ? {} : { supportEfforts: [...model.supportEfforts] }),
     ...(model.defaultEffort === undefined ? {} : { defaultEffort: model.defaultEffort }),
+    ...(model.upgrade === undefined ? {} : {
+      upgrade: {
+        model: model.upgrade.model,
+        ...(model.upgrade.retirementAt === undefined ? {} : { retirementAt: model.upgrade.retirementAt }),
+      },
+    }),
   });
   return {
     models: payload.models.map(copyModel),
+    ...(payload.recommendedModels === undefined ? {} : { recommendedModels: payload.recommendedModels.map(copyModel) }),
     recentModels: payload.recentModels.map(copyModel),
     providerModels: payload.providerModels.map(copyModel),
     providers: payload.providers.map((provider) => ({ id: provider.id, label: provider.label })),

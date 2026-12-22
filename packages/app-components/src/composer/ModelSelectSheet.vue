@@ -148,6 +148,9 @@ const navItems = computed<NavItem[]>(() => {
     }));
   }
   const items: NavItem[] = optionNavItems(topOptions.value);
+  for (const model of menu.value.recommendedModels ?? []) {
+    items.push({ key: `recommended:${model.id}`, run: () => onModelRowClick(model, false) });
+  }
   for (const model of recentModels.value) {
     items.push({ key: `recent:${model.id}`, run: () => onModelRowClick(model, false) });
   }
@@ -550,6 +553,32 @@ onUnmounted(() => {
               <ModelMenuOptionRow v-for="option in topOptions" :key="option.id" :ref="setRowElement(`option:${option.id}`)" :option="option" variant="sheet" v-bind="optionRowBindings(option)" />
               <div class="mqs-divider" />
             </div>
+            <template v-if="(menu.recommendedModels ?? []).length > 0">
+              <div class="mqs-label">{{ t('status.recommendedModels') }}</div>
+              <div class="mqs-list" role="radiogroup" :aria-label="t('status.recommendedModels')">
+                <button
+                  v-for="model in menu.recommendedModels"
+                  :key="`recommended:${model.id}`"
+                  :ref="setRowElement(`recommended:${model.id}`)"
+                  type="button"
+                  class="mqs-row"
+                  :class="{ 'is-active': activeKey === `recommended:${model.id}` }"
+                  role="radio"
+                  :aria-checked="model.id === menu.currentModelId"
+                  :data-row-key="`recommended:${model.id}`"
+                  @pointerdown="onRowPointerDown($event, model, false)"
+                  @pointermove="onRowPointerMove"
+                  @pointerup="onRowPointerEnd"
+                  @pointercancel="onRowPointerEnd"
+                  @pointerleave="onRowPointerEnd"
+                  @click="onModelRowClick(model, false)"
+                >
+                  <span class="mqs-name">{{ model.displayName ?? model.model }}</span>
+                  <Icon v-if="model.id === menu.currentModelId" name="check" size="md" class="mqs-check" />
+                </button>
+                <div class="mqs-divider" />
+              </div>
+            </template>
             <template v-if="recentModels.length > 0">
               <div class="mqs-label">{{ t('status.recentModels') }}</div>
               <div

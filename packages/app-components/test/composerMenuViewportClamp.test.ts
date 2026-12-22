@@ -118,6 +118,8 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
 
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { createFakeKimiWebApi } from '@moonshot-ai/app-client/testing';
+import { IconResolverKey } from '@moonshot-ai/app-ui';
+import { getIcon, type IconName } from '@moonshot-ai/app-ui/icons';
 
 let app: App | undefined;
 let host: HTMLDivElement;
@@ -256,6 +258,7 @@ async function mountComposer(viewportWidth: number, viewportHeight: number): Pro
     render: () => h(Composer, { ref: (el) => { composerInstance = el as typeof composerInstance; } }),
   });
   app.use(createKimiI18n({ locale: 'zh' }));
+  app.provide(IconResolverKey, (name) => getIcon(name as IconName)?.component);
   app.mount(host);
   await nextTick();
 }
@@ -315,6 +318,20 @@ async function setContextInspectorEnabled(enabled: boolean): Promise<void> {
   const { useContextInspector } = await import('@moonshot-ai/app-core/composables');
   useContextInspector().setContextInspectorEnabled(enabled);
 }
+
+describe('Composer model pill retirement', () => {
+  it('marks the current model while its provider retires it and clears once the catalog drops the upgrade', async () => {
+    isMobileViewport = false;
+    const [astra, sol] = defaultModels();
+    clientState.models!.value = [astra!, { ...sol!, upgrade: { model: astra!.id, retirementAt: '2026-12-22T16:00:00Z' } }];
+    await mountComposer(1200, 820);
+    expect(host.querySelector('.model-pill .mp-retiring')).not.toBeNull();
+
+    clientState.models!.value = [astra!, sol!];
+    await nextTick();
+    expect(host.querySelector('.model-pill .mp-retiring')).toBeNull();
+  });
+});
 
 describe('Composer context ring', () => {
   it('stays a static usage indicator while the context inspector is off', async () => {
@@ -464,6 +481,31 @@ describe('Composer recent model menu', () => {
     modelPill.click();
     await nextTick();
     expect(clientState.refreshAllProviders).toHaveBeenCalledTimes(2);
+  });
+
+  it('recommends the replacement of a retiring current model in its own group and stages it like any model row', async () => {
+    const [astra, sol] = defaultModels();
+    clientState.models!.value = [astra!, { ...sol!, upgrade: { model: astra!.id, retirementAt: '2026-12-22T16:00:00Z' } }];
+    await mountComposer(1200, 820);
+    const modelPill = host.querySelector<HTMLButtonElement>('.model-pill')!;
+    modelPill.click();
+    await nextTick();
+    await nextTick();
+
+    expect(host.querySelector('.model-dropdown .mqm-label')?.textContent).toBe('推荐切换');
+    const row = host.querySelector<HTMLElement>('[data-row-key="recommended:gpt-6-astra"]')!;
+    expect(row.textContent?.trim()).toBe('GPT-6 Astra');
+    row.click();
+    await nextTick();
+
+    expect(modelPill.classList.contains('open')).toBe(true);
+    expect(host.querySelector('[data-row-key="recommended:gpt-6-astra"]')?.getAttribute('aria-checked')).toBe('true');
+    expect(modelPill.querySelector('.mp-name')?.textContent).toBe('GPT-6 Astra');
+    expect(clientState.selectModel).not.toHaveBeenCalled();
+
+    document.body.click();
+    await nextTick();
+    await vi.waitFor(() => expect(clientState.selectModel).toHaveBeenCalledWith('gpt-6-astra'));
   });
 
   it('falls back to the anchor model without committing when refresh removes the staged model', async () => {

@@ -121,6 +121,9 @@ const navRows = computed<NavRow[]>(() => {
     }));
   }
   const rows: NavRow[] = topOptions.value.map(optionRow);
+  for (const model of props.payload.recommendedModels ?? []) {
+    rows.push({ key: `recommended:${model.id}`, kind: 'model', model, hasSubmenu: false });
+  }
   for (const model of props.payload.recentModels) {
     rows.push({ key: `recent:${model.id}`, kind: 'model', model, hasSubmenu: false });
   }
@@ -552,6 +555,29 @@ defineExpose({
         <div class="mqm-divider" />
       </template>
 
+      <template v-if="(props.payload.recommendedModels ?? []).length > 0">
+        <div class="mqm-label model-menu-caption">{{ t('status.recommendedModels') }}</div>
+        <div class="mqm-options">
+          <div
+            v-for="model in props.payload.recommendedModels"
+            :key="`recommended:${model.id}`"
+            :ref="setRowElement(`recommended:${model.id}`)"
+            class="mqm-row"
+            :class="{ 'is-active': activeKey === `recommended:${model.id}` }"
+            role="menuitemradio"
+            :aria-checked="model.id === props.payload.currentModelId"
+            :data-row-key="`recommended:${model.id}`"
+            @mouseenter="onRowEnter({ key: `recommended:${model.id}`, kind: 'model', model, hasSubmenu: false })"
+            @mouseleave="onRowLeave"
+            @click="onRowClick({ key: `recommended:${model.id}`, kind: 'model', model, hasSubmenu: false })"
+          >
+            <span class="mqm-name">{{ model.displayName ?? model.model }}</span>
+            <Icon v-if="model.id === props.payload.currentModelId" name="check" size="sm" class="mqm-trailing-icon" />
+          </div>
+        </div>
+        <div class="mqm-divider" />
+      </template>
+
       <template v-if="props.payload.recentModels.length > 0">
         <div class="mqm-label model-menu-caption">{{ t('status.recentModels') }}</div>
         <div
@@ -748,7 +774,7 @@ defineExpose({
 
       <template v-else-if="activeSubmenuModel !== undefined">
         <div class="mqm-flyout-model-info">
-          <ModelCapabilityInfo :model="activeSubmenuModel" :provider-name="providerLabel(activeSubmenuModel.provider)" />
+          <ModelCapabilityInfo :model="activeSubmenuModel" :models="props.payload.models" :provider-name="providerLabel(activeSubmenuModel.provider)" />
         </div>
         <div class="mqm-divider" />
         <div class="mqm-label model-menu-caption">{{ t('status.statusThinking') }}</div>
@@ -792,7 +818,7 @@ defineExpose({
       role="tooltip"
       :style="flyoutStyle"
     >
-      <ModelCapabilityInfo :model="hoverModel.model" :provider-name="providerLabel(hoverModel.model.provider)" />
+      <ModelCapabilityInfo :model="hoverModel.model" :models="props.payload.models" :provider-name="providerLabel(hoverModel.model.provider)" />
     </div>
   </div>
 </template>
