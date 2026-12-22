@@ -334,7 +334,7 @@ describe('PluginsView MCP tab', () => {
     ).toEqual(['管理所属插件']);
 
     const groupTitles = [...host.querySelectorAll('[data-mcp-group] .ext-group-title')].map((el) => el.textContent?.trim());
-    expect(groupTitles).toEqual(['自定义服务器', '企业', '来自插件']);
+    expect(groupTitles).toEqual(['自定义服务器', '来自插件', '企业']);
 
     const managedRow = rowByTitle('org-policy');
     expect(group('managed')?.contains(managedRow)).toBe(true);

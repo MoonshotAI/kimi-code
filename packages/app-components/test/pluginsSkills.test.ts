@@ -239,12 +239,25 @@ async function mountView(reveal?: (path: string) => Promise<boolean>): Promise<v
 
 describe('PluginsView skills tab', () => {
   it('shows custom, plugin, and builtin groups with switches only on custom skills', async () => {
+    installedPlugins.push({ ...pluginSummary('org-kit', 'Org Kit', true), managed: true });
+    const defaultList = apiMock.listSkillEntries.getMockImplementation()!;
+    apiMock.listSkillEntries.mockImplementation(async (query?: AppSkillEntriesQuery) => {
+      const entries = await defaultList(query);
+      if (query?.sources?.includes('custom')) return entries;
+      return [
+        ...entries,
+        skill({ name: 'org-helper', description: 'From Org', source: 'plugin', toggleable: false, path: '/plugins/org-kit/skills/org-helper/SKILL.md', plugin: { id: 'org-kit', name: 'Org Kit' } }),
+      ];
+    });
     await mountView();
     await openSkillsTab();
 
+    const groupTitles = [...host.querySelectorAll('[data-skill-group] .ext-group-title')].map((el) => el.textContent?.trim());
+    expect(groupTitles).toEqual(['自定义', '来自插件', '内置', '企业']);
     expect(group('custom')?.querySelectorAll('.ext-item')).toHaveLength(1);
     expect(group('plugin')?.querySelectorAll('.ext-item')).toHaveLength(1);
     expect(group('builtin')?.querySelectorAll('.ext-item')).toHaveLength(1);
+    expect(group('managed')?.querySelectorAll('.ext-item')).toHaveLength(1);
     expect(rowByTitle('global-notes').querySelector('[role="switch"]')).not.toBeNull();
     expect(rowByTitle('acme-helper').querySelector('[role="switch"]')).toBeNull();
     expect(rowByTitle('write-goal').querySelector('[role="switch"]')).toBeNull();

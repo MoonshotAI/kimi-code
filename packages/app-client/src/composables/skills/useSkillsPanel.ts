@@ -56,9 +56,9 @@ export function useSkillsPanel(options: {
         rows: groups.custom.filter(filterBy),
         showEmpty: true,
       },
-      { key: 'managed', title: t('settings.plugins.managed'), rows: groups.managed.filter(filterBy) },
       { key: 'plugin', title: t('plugins.skills.fromPlugins'), rows: groups.plugin.filter(filterBy) },
       { key: 'builtin', title: t('plugins.skills.builtin'), rows: groups.builtin.filter(filterBy) },
+      { key: 'managed', title: t('settings.plugins.managed'), rows: groups.managed.filter(filterBy) },
     ];
   });
 

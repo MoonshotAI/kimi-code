@@ -67,8 +67,8 @@ export function useMcpPanel(options: {
       matchesItemQuery(query, [entry.name, displayName(entry), entry.description, entry.summary, entry.plugin?.name]);
     return [
       { key: 'custom', title: t('plugins.mcp.customServers'), rows: groups.custom.filter(filterBy), showEmpty: true },
-      { key: 'managed', title: t('settings.plugins.managed'), rows: groups.managed.filter(filterBy) },
       { key: 'plugin', title: t('plugins.mcp.fromPlugins'), rows: groups.plugin.filter(filterBy) },
+      { key: 'managed', title: t('settings.plugins.managed'), rows: groups.managed.filter(filterBy) },
     ];
   });
 
