@@ -136,9 +136,8 @@ function overscrolled(from: PageSample, sample: PageSample): string | undefined 
   return Number.isFinite(least) && least > Math.abs(wheeled) + OVERSCROLL ? `the user scrolled by ${Math.abs(wheeled)} px, but the conversation moved by ${least} px` : undefined;
 }
 
-function flickered(state: Conversation, sample: PageSample): string | undefined {
+function flickered(state: Conversation, sample: PageSample, finished: boolean): string | undefined {
   let found: string | undefined;
-  const finished = idle(sample);
   for (const row of sample.rows) {
     const height = ownHeightOf(row);
     const id = row.kind === 'user' ? `user ${row.position}` : row.key;
@@ -448,7 +447,7 @@ export function pictureProblems(events: readonly PictureEvent[]): readonly Pictu
     current.acts = acts;
 
     if (last !== undefined && (inputs || last.width !== sample.width || last.height !== sample.height)) current.resting.clear();
-    report('flicker', flickered(current, sample));
+    report('flicker', flickered(current, sample, idle(sample) && sample.at - busyAt > NOTICED_MS));
 
     if (last !== undefined && actsOf(last, 'conversation') !== actsOf(sample, 'conversation')) current.actedAt = sample.at;
     live = sample.at - current.actedAt > ACTION_MS ? liveRow(live, sample) : undefined;
