@@ -1,3 +1,5 @@
+import { join } from 'node:path';
+
 import { DOM_ELEMENT } from '@moonshot-ai/pi-tui/dom';
 import chalk from 'chalk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -463,6 +465,7 @@ describe('PreviewChoicePickerComponent on the new host', () => {
       sessionDir: '/tmp/sessions/ses_feedback',
       files: ['a.jsonl', 'b.jsonl', 'c.jsonl', 'd.jsonl', 'e.jsonl', 'f.jsonl'],
     };
+    const filePath = (name: string) => join(session.sessionDir, name);
     let mounted: Shown | undefined;
     const host = {
       state: { dockContainer: {} },
@@ -478,11 +481,11 @@ describe('PreviewChoicePickerComponent on the new host', () => {
       expect(firstPage).toBe(
         [
           '6 session files · showing 1–5',
-          '/tmp/sessions/ses_feedback/a.jsonl',
-          '/tmp/sessions/ses_feedback/b.jsonl',
-          '/tmp/sessions/ses_feedback/c.jsonl',
-          '/tmp/sessions/ses_feedback/d.jsonl',
-          '/tmp/sessions/ses_feedback/e.jsonl',
+          filePath('a.jsonl'),
+          filePath('b.jsonl'),
+          filePath('c.jsonl'),
+          filePath('d.jsonl'),
+          filePath('e.jsonl'),
           '1 more files',
           '',
           'session.zip also includes the application log, which may mention other sessions.',
@@ -494,11 +497,11 @@ describe('PreviewChoicePickerComponent on the new host', () => {
       expect(secondPage).toBe(
         [
           '6 session files · showing 2–6',
-          '/tmp/sessions/ses_feedback/b.jsonl',
-          '/tmp/sessions/ses_feedback/c.jsonl',
-          '/tmp/sessions/ses_feedback/d.jsonl',
-          '/tmp/sessions/ses_feedback/e.jsonl',
-          '/tmp/sessions/ses_feedback/f.jsonl',
+          filePath('b.jsonl'),
+          filePath('c.jsonl'),
+          filePath('d.jsonl'),
+          filePath('e.jsonl'),
+          filePath('f.jsonl'),
           '',
           'session.zip also includes the application log, which may mention other sessions.',
         ].join('\n'),
