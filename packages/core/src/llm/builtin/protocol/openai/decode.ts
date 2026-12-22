@@ -6,7 +6,14 @@ import {
 } from 'openai';
 import { v4 as randomUUID } from 'uuid';
 
+import {
+  mergePassthrough,
+  type PassthroughFields,
+  type StreamedMessagePart,
+  type ThinkPart,
+} from '#/llm/message';
 import { headersToRecord, parseRetryAfterMs } from '#/llm/protocol/kit/http';
+import type { DecodeSink, Decoder } from '#/llm/protocol/protocol';
 import {
   isTransientHttpStatus,
   toLlmStatusErrorMessage,
@@ -21,13 +28,6 @@ import {
   type FinishReason,
   type TokenUsage,
 } from '#/llm/response';
-import {
-  mergePassthrough,
-  type PassthroughFields,
-  type StreamedMessagePart,
-  type ThinkPart,
-} from '#/llm/message';
-import type { DecodeSink, Decoder } from '#/llm/protocol/protocol';
 
 export type RawUsage = {
   prompt_tokens?: number;
@@ -151,7 +151,11 @@ export function convertReasoningDetails(
 ): StreamedMessagePart[] {
   const parts: StreamedMessagePart[] = [];
   for (const element of elements) {
-    if (element.type !== 'encrypted' && element.summary !== undefined && element.summary.length > 0) {
+    if (
+      element.type !== 'encrypted' &&
+      element.summary !== undefined &&
+      element.summary.length > 0
+    ) {
       parts.push({
         type: 'think',
         think: element.summary,
@@ -160,7 +164,11 @@ export function convertReasoningDetails(
         reasoningKey: REASONING_DETAILS_KEY,
       } satisfies ThinkPart);
     }
-    if (element.type !== 'summary' && element.encrypted !== undefined && element.encrypted.length > 0) {
+    if (
+      element.type !== 'summary' &&
+      element.encrypted !== undefined &&
+      element.encrypted.length > 0
+    ) {
       parts.push({
         type: 'think',
         think: '',
@@ -199,7 +207,13 @@ function decodeContent(
   if (!Array.isArray(content)) return [];
   const parts: StreamedMessagePart[] = [];
   for (const part of content) {
-    if (part === null || typeof part !== 'object' || part.type !== 'text' || typeof part.text !== 'string') continue;
+    if (
+      part === null ||
+      typeof part !== 'object' ||
+      part.type !== 'text' ||
+      typeof part.text !== 'string'
+    )
+      continue;
     const passthrough = collectPassthrough(part, CONTENT_PART_FIELDS, modelKey);
     if (part.text.length === 0 && passthrough === undefined) continue;
     parts.push({
@@ -299,15 +313,26 @@ export function createDecoder(
     lastActiveIndex = undefined;
   };
 
-  function convertStreamToolCall(
-    toolCall: RawStreamToolCallDelta,
-  ): StreamedMessagePart[] {
+  function convertStreamToolCall(toolCall: RawStreamToolCallDelta): StreamedMessagePart[] {
     const passthrough = collectPassthrough(toolCall, TOOL_CALL_FIELDS, passthroughKey);
-    if ((toolCall.function === undefined || toolCall.function === null) && passthrough === undefined) {
+    const streamIndex = toolCall.index;
+    const extras =
+      toolCall.extras !== undefined && toolCall.extras !== null ? toolCall.extras : undefined;
+    if (streamIndex !== undefined && toolCall.id !== undefined) {
+      const buffered = bufferedToolCalls.get(streamIndex) ?? {
+        arguments: '',
+        emitted: false,
+      };
+      buffered.id = toolCall.id;
+      bufferedToolCalls.set(streamIndex, buffered);
+    }
+
+    if (
+      (toolCall.function === undefined || toolCall.function === null) &&
+      passthrough === undefined
+    ) {
       return [];
     }
-    const streamIndex = toolCall.index;
-    const extras = toolCall.extras !== undefined && toolCall.extras !== null ? toolCall.extras : undefined;
     const functionName = toolCall.function?.name;
     const functionArguments = toolCall.function?.arguments;
     const hasConcreteName = typeof functionName === 'string' && functionName.length > 0;
@@ -332,10 +357,10 @@ export function createDecoder(
       return [];
     }
 
-    const buffered = bufferedToolCalls.get(streamIndex) ?? { arguments: '', emitted: false };
-    if (toolCall.id !== undefined) {
-      buffered.id = toolCall.id;
-    }
+    const buffered = bufferedToolCalls.get(streamIndex) ?? {
+      arguments: '',
+      emitted: false,
+    };
     if (extras !== undefined) {
       buffered.extras = extras;
     }
@@ -371,7 +396,13 @@ export function createDecoder(
     if (!hasArguments) {
       return [];
     }
-    return [{ type: 'tool_call_part', argumentsPart: functionArguments, index: streamIndex }];
+    return [
+      {
+        type: 'tool_call_part',
+        argumentsPart: functionArguments,
+        index: streamIndex,
+      },
+    ];
   }
 
   return {
@@ -475,21 +506,19 @@ export function decodeError(error: unknown, source?: 'stream'): LlmRemoteErrorMe
       message: cause instanceof Error ? cause.message : error.message,
       retryable: !isUnreachableConnection(error),
       code:
-        typeof cause === 'object' && cause !== null && typeof (cause as { code?: unknown }).code === 'string'
+        typeof cause === 'object' &&
+        cause !== null &&
+        typeof (cause as { code?: unknown }).code === 'string'
           ? (cause as { code: string }).code
           : undefined,
       name: cause instanceof Error ? cause.name : undefined,
     };
   }
   if (error instanceof RawOpenAISDKAPIError) {
-    const body = error.error as
-      | { code?: unknown; message?: unknown; type?: unknown }
-      | undefined;
+    const body = error.error as { code?: unknown; message?: unknown; type?: unknown } | undefined;
     const message = typeof body?.message === 'string' ? body.message : '';
-    const code =
-      error.code ?? (typeof body?.code === 'string' ? body.code : undefined);
-    const type =
-      error.type ?? (typeof body?.type === 'string' ? body.type : undefined);
+    const code = error.code ?? (typeof body?.code === 'string' ? body.code : undefined);
+    const type = error.type ?? (typeof body?.type === 'string' ? body.type : undefined);
     const statusCode = source === 'stream' ? undefined : error.status;
     const statusInfo = {
       requestId: error.requestID ?? null,
@@ -497,13 +526,31 @@ export function decodeError(error: unknown, source?: 'stream'): LlmRemoteErrorMe
       headers: headersToRecord(error.headers),
     };
     if (isOpenAIInsufficientQuotaError(error)) {
-      return { kind: 'quota_exhausted', message, statusCode, retryable: false, ...statusInfo };
+      return {
+        kind: 'quota_exhausted',
+        message,
+        statusCode,
+        retryable: false,
+        ...statusInfo,
+      };
     }
     if (isOpenAIOverloadedErrorCode(code) || isOpenAIOverloadedErrorCode(type)) {
-      return { kind: 'overloaded', message, statusCode, retryable: true, ...statusInfo };
+      return {
+        kind: 'overloaded',
+        message,
+        statusCode,
+        retryable: true,
+        ...statusInfo,
+      };
     }
     if (isContextOverflowErrorCode(code) || isContextOverflowErrorCode(type)) {
-      return { kind: 'context_overflow', message, statusCode, retryable: false, ...statusInfo };
+      return {
+        kind: 'context_overflow',
+        message,
+        statusCode,
+        retryable: false,
+        ...statusInfo,
+      };
     }
     if (statusCode !== undefined) {
       return toLlmStatusErrorMessage({
@@ -543,7 +590,11 @@ export function decodeError(error: unknown, source?: 'stream'): LlmRemoteErrorMe
     return toLlmTransportErrorMessage(error.message);
   }
   if (error instanceof RawOpenAISDKError) {
-    return { kind: 'provider', message: `Error: ${error.message}`, retryable: true };
+    return {
+      kind: 'provider',
+      message: `Error: ${error.message}`,
+      retryable: true,
+    };
   }
   if (error instanceof Error) {
     return toLlmTransportErrorMessage(error.message);
