@@ -122,7 +122,7 @@ const TERMINAL_SIGN_IN = 'kimi acp --login';
 
 const COMPACT_COMMAND = '/compact';
 const COMPACTION_DONE = 'Compaction completed.';
-const COMPACTION_FAILURES = ['Compaction cancelled.', 'Compaction is blocked'];
+const COMPACTION_FAILURES = ['Compaction cancelled.', 'Compaction failed:'];
 const SKILL_COMMAND = 'skill:';
 
 const MODEL_OPTION = 'model';
@@ -788,7 +788,7 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
       return COMPACTION_FAILURES.some((failure) => said.includes(failure)) ? ('failed' as const) : undefined;
     });
     this.assertPromptValid();
-    if (outcome === 'failed') throw new Error(`compact() saw the compaction cancelled or blocked.\n${this.describe()}`);
+    if (outcome === 'failed') throw new Error(`compact() saw the compaction cancelled or failed.\n${this.describe()}`);
   }
 
   async fork(): Promise<void> {
