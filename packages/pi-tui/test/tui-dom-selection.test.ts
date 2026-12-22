@@ -559,6 +559,17 @@ describe("TuiDomScreen text selection", () => {
 		}
 	});
 
+	it("adds no tab after a child of a row whose text ends in a space, also where the next one wrapped", async () => {
+		const screen = new Screen(20, 4);
+		try {
+			const row = box({ flexDirection: "row", flexWrap: "wrap" }, block("Low  "), block("Medium  "), block("High  "), block("Max"), block("On"));
+			assert.deepStrictEqual((await screen.show(row)).slice(0, 2), ["Low  Medium  High", "MaxOn"]);
+			assert.strictEqual(await screen.select([0, 0], [19, 1]), "Low  Medium  High  Max\tOn");
+		} finally {
+			screen.stop();
+		}
+	});
+
 	it("copies an empty table cell as an empty column, at the start, middle or end of its row", async () => {
 		const screen = new Screen(40, 10);
 		try {
