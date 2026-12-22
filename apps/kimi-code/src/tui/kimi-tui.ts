@@ -1621,6 +1621,7 @@ export class KimiTUI {
     if (this.state.editorReplacementMounted || this.state.activeDialog !== null) {
       return { status: 'blocked', reason: 'editor-replacement' };
     }
+    const { editor } = this.state;
     const result = this.state.rendererSession.switchMode(mode, {
       copyOnSelect: this.state.appState.copyOnSelect !== false,
       wheelScrollLines: resolveWheelScrollLines(this.state.appState.wheelScrollLines),
@@ -1630,6 +1631,9 @@ export class KimiTUI {
       },
     });
     if (result.status === 'switched') {
+      if (this.state.editor !== editor && this.state.ui.getFocusedComponent() === editor) {
+        this.state.ui.setFocus(this.state.editor);
+      }
       if (result.from === 'fullscreen' && this.terminalFocusTrackingDispose !== undefined) {
         this.state.ui.terminal.write(ENABLE_TERMINAL_FOCUS_REPORTING);
       }
