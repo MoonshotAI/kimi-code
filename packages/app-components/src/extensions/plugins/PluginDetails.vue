@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Badge, Icon, IconButton, Link, Spinner } from '@moonshot-ai/app-ui';
+import { Badge, Button, Icon, IconButton, Link, Spinner } from '@moonshot-ai/app-ui';
 import {
   isKimiCuMacCapability,
   isKimiCuPermissionMissing,
@@ -13,6 +13,7 @@ import {
   useMcpAuthorization,
   type PluginViewModel,
 } from '@moonshot-ai/app-client/composables';
+import { openPluginDebugWindow } from '@moonshot-ai/app-client/plugins';
 import type { AppPluginCapabilities } from '@moonshot-ai/app-core/api';
 import PluginActions from './PluginActions.vue';
 import PluginCapabilities from './PluginCapabilities.vue';
@@ -35,7 +36,24 @@ const emit = defineEmits<{
   requestCuPermissions: [];
 }>();
 const { t, locale } = useI18n();
-const { loadPluginCapabilities } = usePlugins({ locale });
+const { state, loadPluginCapabilities } = usePlugins({ locale });
+
+const canOpenDebugWindow = computed(
+  () =>
+    state.uiPluginsEnabled &&
+    props.row.installedPlugin !== undefined &&
+    !props.row.installedPlugin.managed &&
+    !props.row.capabilityRequired,
+);
+
+async function onOpenDebugWindow(): Promise<void> {
+  const id = props.row.installedPlugin?.id;
+  if (!id) return;
+  await openPluginDebugWindow({
+    pluginId: id,
+    pluginName: props.row.displayName,
+  });
+}
 
 const originLabel = computed(() => {
   if (props.sourceView === 'installed' && props.row.installedPlugin?.origin === 'custom') {
@@ -195,7 +213,19 @@ watch([pluginId, () => props.row.installedPlugin?.version], () => {
         </div>
         <p v-if="row.shortDescription" class="plugin-details__tagline">{{ row.shortDescription }}</p>
       </div>
-      <PluginActions :row="row" @installed="emit('installed', $event)" />
+      <div class="plugin-details__hero-actions">
+        <Button
+          v-if="canOpenDebugWindow"
+          size="xs"
+          variant="secondary"
+          data-testid="plugin-details-debug-window-btn"
+          @click="onOpenDebugWindow"
+        >
+          <Icon name="terminal" size="sm" />
+          {{ t('settings.plugins.openDebugWindow') }}
+        </Button>
+        <PluginActions :row="row" @installed="emit('installed', $event)" />
+      </div>
     </div>
 
     <PluginStatus :row="row" />
@@ -268,7 +298,14 @@ watch([pluginId, () => props.row.installedPlugin?.version], () => {
   gap: var(--space-3);
 }
 
-.plugin-details__hero > :deep(.plugin-actions) {
+.plugin-details__hero-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: none;
+}
+
+.plugin-details__hero :deep(.plugin-actions) {
   flex: none;
   padding: 0;
 }

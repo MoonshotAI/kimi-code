@@ -209,6 +209,11 @@ export type WindowBridge = {
   setVibrancy: (enabled: boolean) => void;
   getVibrancy: () => Promise<boolean>;
   setLinuxNativeTitleBar: (enabled: boolean) => Promise<LinuxNativeTitleBarResult>;
+  openPluginDebugWindow: (payload: {
+    pluginId: string;
+    pluginName?: string;
+  }) => Promise<{ opened: boolean; reused?: boolean }>;
+  togglePluginDebugDevTools: () => Promise<{ opened: boolean }>;
 };
 
 export const windowBridge: WindowBridge = {
@@ -358,5 +363,34 @@ export const windowBridge: WindowBridge = {
     return ipcRenderer
       .invoke('kimi:linux-native-titlebar', enabled)
       .then((result) => asLinuxNativeTitleBarResult(result) ?? { status: 'unavailable' as const });
+  },
+  openPluginDebugWindow: async (payload) => {
+    if (typeof payload !== 'object' || payload === null) {
+      return { opened: false };
+    }
+    const rawId = (payload as { pluginId?: unknown }).pluginId;
+    if (typeof rawId !== 'string' || rawId.trim() === '') {
+      return { opened: false };
+    }
+    const rawName = (payload as { pluginName?: unknown }).pluginName;
+    const result: unknown = await ipcRenderer.invoke('kimi:plugin-debug-open-window', {
+      pluginId: rawId.trim(),
+      ...(typeof rawName === 'string' && rawName.trim() !== '' ? { pluginName: rawName.trim() } : {}),
+    });
+    if (typeof result !== 'object' || result === null) {
+      return { opened: false };
+    }
+    const candidate = result as { opened?: unknown; reused?: unknown };
+    return {
+      opened: candidate.opened === true,
+      ...(typeof candidate.reused === 'boolean' ? { reused: candidate.reused } : {}),
+    };
+  },
+  togglePluginDebugDevTools: async () => {
+    const result: unknown = await ipcRenderer.invoke('kimi:plugin-debug-toggle-devtools');
+    if (typeof result !== 'object' || result === null) {
+      return { opened: false };
+    }
+    return { opened: (result as { opened?: unknown }).opened === true };
   },
 };

@@ -23,6 +23,7 @@ import Sidebar from './components/Sidebar.vue';
 import { ResizeHandle } from '@moonshot-ai/app-components';
 import ConversationPane from './components/chat/ConversationPane.vue';
 import PanelTabs from './components/panel/PanelTabs.vue';
+import PluginDebugBanner from './components/plugins/PluginDebugBanner.vue';
 import PluginPageView from './components/plugins/PluginPageView.vue';
 import PluginSandboxStage from './components/plugins/PluginSandboxStage.vue';
 import { focusAfterTabClose, focusClosedPanelToggle } from './components/panel/tabCloseFocus';
@@ -59,6 +60,9 @@ import { FetchTurnFileContentKey, InsertPathMentionKey, ModelDisplayKey, OpenWit
 import { OpenFileLinkKey, OpenHtmlFileInPanelKey, OpenLocalHtmlFileKey, OpenMarkdownImageKey, OpenPluginLinkKey, OpenSessionLinkKey, OpenSidebarBrowserUrlKey, ResolveImageKey } from '@moonshot-ai/app-core/contracts';
 import {
   dispatchPluginDeepLink,
+  ensurePluginSandboxBooted,
+  openPluginPage,
+  parsePluginDebugQuery,
   runPluginSlashCommand,
   startUiPluginHost,
   stopUiPluginHost,
@@ -122,7 +126,7 @@ import { canUseBrowserOverlayDialog } from './lib/browserOverlayDialog';
 import { matchShortcutAction, shortcutTooltip, terminalPassesChordToPty } from './composables/useShortcuts';
 import { OpenShortcutSettingsKey } from './lib/shortcutSettings';
 import type { ShortcutActionId } from '../shared/action-ids';
-import { openPluginSettings, useAppDialogs, useCliSessionImportNotice, useDebugContextOverlay, useWorkspaceFolderPicker } from '@moonshot-ai/app-client/composables';
+import { openPluginSettings, useAppDialogs, useCliSessionImportNotice, useDebugContextOverlay, usePlugins, useWorkspaceFolderPicker } from '@moonshot-ai/app-client/composables';
 import { useWorkspaceTrust } from '@moonshot-ai/app-client/composables';
 import { useDeviceFs, useFileDiffs, usePinnedOrdering, useSessionViews, useWorkspaceFiles, useWorkspaceViews } from '@moonshot-ai/app-client/composables';
 import { isHistoryNavigationAction, shortcutActionById } from './lib/keymap';
@@ -144,6 +148,8 @@ import { createBrowserId } from '../shared/browser';
 import type { BrowserUiCommandRequest, BrowserUiState } from '../shared/browser-automation';
 import type { BrowserSettingsSection } from '../shared/browser-data';
 
+const pluginDebugId = parsePluginDebugQuery(window.location.search);
+const isPluginDebugMode = pluginDebugId !== null;
 clearEmbeddedServerCredential(window.location.search);
 initServerAuth();
 {
@@ -577,6 +583,57 @@ const {
   activePluginPageKey,
   closePluginPage,
 } = useUiPlugins();
+let pluginDebugBootRequested = false;
+let pluginDebugAutoFocused = false;
+if (pluginDebugId !== null) {
+  const { state: debugPluginsShelf } = usePlugins();
+  watch(
+    () =>
+      [
+        initialized.value,
+        client.experimentalFlags.value['ui_plugins'] === true,
+        debugPluginsShelf.installed.some((item) => item.id === pluginDebugId && item.enabled),
+      ] as const,
+    ([ready, uiEnabled, targetInstalled]) => {
+      if (!ready || !uiEnabled || !targetInstalled || pluginDebugBootRequested) return;
+      pluginDebugBootRequested = true;
+      void ensurePluginSandboxBooted(pluginDebugId);
+    },
+    { immediate: true },
+  );
+  watch(
+    () =>
+      [
+        initialized.value,
+        registeredPluginPages.value,
+        registeredPluginPanels.value,
+        client.activeSessionId.value,
+        client.mainView.value,
+      ] as const,
+    ([ready, pagesList, panelsList, sessionId, view]) => {
+      if (pluginDebugAutoFocused || !ready) return;
+      const firstPage = pagesList.find((entry) => entry.pluginId === pluginDebugId);
+      if (firstPage !== undefined) {
+        pluginDebugAutoFocused = true;
+        openPluginPage(firstPage.key);
+        return;
+      }
+      const firstPanel = panelsList.find((entry) => entry.pluginId === pluginDebugId);
+      if (firstPanel !== undefined && Boolean(sessionId) && view === 'chat') {
+        pluginDebugAutoFocused = true;
+        closeDockWorkPanel();
+        panel.openPluginPanel({
+          pluginId: firstPanel.pluginId,
+          panelId: firstPanel.id,
+          title: firstPanel.title,
+          icon: firstPanel.icon,
+          expandable: firstPanel.expandable,
+        });
+      }
+    },
+    { immediate: true },
+  );
+}
 const systemPrefersDark = ref(
   typeof window !== 'undefined' && typeof window.matchMedia === 'function'
     ? window.matchMedia('(prefers-color-scheme: dark)').matches
@@ -1724,7 +1781,7 @@ const offQuitConfirm = useQuitConfirm({
   confirmWithCheckbox,
   cancelCurrent: () => settleConfirm(false),
   isBusy: () => confirmBusy.value,
-  isBlockingOverlayOpen: () => showOnboarding.value || showLogin.value || showServerAuth.value,
+  isBlockingOverlayOpen: () => (!isPluginDebugMode && showOnboarding.value) || showLogin.value || showServerAuth.value,
   t: (key, params) => (params === undefined ? t(key) : t(key, params)),
 });
 onUnmounted(offQuitConfirm);
@@ -1801,7 +1858,7 @@ function openGlobalFeedback(source: GlobalFeedbackTarget['source']): void {
 
 const currentAccount = useAccount();
 const announcement = useDesktopAnnouncement({
-  enabled: desktopBridge,
+  enabled: desktopBridge && !isPluginDebugMode,
   clientVersion: typeof __KIMI_CLIENT_VERSION__ === 'string' ? __KIMI_CLIENT_VERSION__ : '',
   openExternal: (url) => window.open(url, '_blank', 'noopener'),
   inBusinessWorkspace: async () => {
@@ -1810,7 +1867,7 @@ const announcement = useDesktopAnnouncement({
   },
 });
 useStartupPopup({
-  ready: computed(() => initialized.value && uiPreferencesSynced.value && authChecked.value),
+  ready: computed(() => !isPluginDebugMode && initialized.value && uiPreferencesSynced.value && authChecked.value),
   onboarding: showOnboarding,
   candidates: [
     {
@@ -2819,6 +2876,11 @@ function openPr(url: string): void {
 <template>
   <div class="app-shell" :data-ui-preferences="uiPreferencesSynced ? 'synced' : 'syncing'">
     <ServerAuthDialog v-if="showServerAuth" />
+    <PluginDebugBanner
+      v-if="pluginDebugId !== null"
+      :plugin-id="pluginDebugId"
+      @open-settings="openPluginSettings($event)"
+    />
     <div
       class="app"
       :class="{
@@ -2834,7 +2896,7 @@ function openPr(url: string): void {
         'right-panel-open': panel.panelVisible.value,
         'layout-moving': layoutMotion.layoutMoving.value,
       }"
-      :inert="showOnboarding"
+      :inert="showOnboarding && !isPluginDebugMode"
       @transitionend="layoutMotion.onTransitionEnd"
     >
     <CustomTitleBar
@@ -3261,7 +3323,7 @@ function openPr(url: string): void {
          the connecting splash. Outside `.app` like LoginDialog — `.app` goes
          inert while the wizard is up, and the wizard must stay focusable. -->
     <OnboardingWizard
-      v-if="initialized && showOnboarding"
+      v-if="initialized && showOnboarding && !isPluginDebugMode"
       :signed-in="signedIn"
       :on-start-o-auth-login="handleStartOAuthLogin"
       :on-poll-o-auth-login="handlePollOAuthLogin"
@@ -3310,7 +3372,7 @@ function openPr(url: string): void {
     <PluginRuntimePermissionHost />
     <ForcedUpgradeDialog ref="forcedUpgradeDialogRef" @update:visible="forcedUpgradeVisible = $event" />
     <DesktopAnnouncementDialog
-      v-if="announcement.current.value"
+      v-if="!isPluginDebugMode && announcement.current.value"
       :announcement="announcement.current.value"
       @button="announcement.clickButton"
       @dismiss="announcement.dismiss"
@@ -3322,7 +3384,7 @@ function openPr(url: string): void {
       :active-host-view="activePluginHostView"
       :occluded="anyOverlayOpen"
       :layout-moving="layoutMotion.layoutMoving.value || panel.panelDragging.value"
-      :layout-sync-key="`${panel.panelVisible.value}:${panel.panelExpanded.value}:${panel.previewPanelWidth.value}:${sidebarCollapsed}:${sessionColWidth}`"
+      :layout-sync-key="`${pluginDebugId ?? ''}:${panel.panelVisible.value}:${panel.panelExpanded.value}:${panel.previewPanelWidth.value}:${sidebarCollapsed}:${sessionColWidth}`"
     />
   </div>
 </template>

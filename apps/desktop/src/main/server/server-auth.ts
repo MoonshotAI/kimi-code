@@ -76,6 +76,11 @@ export function registerAppWebContents(contents: WebContents): void {
   });
 }
 
+export function isRegisteredAppWebContents(contents: WebContents | undefined): boolean {
+  if (contents === undefined || typeof contents.id !== 'number') return false;
+  return appWebContents.has(contents.id);
+}
+
 function isEmbeddedServerUrl(url: string, origin: string): boolean {
   let target: URL;
   let base: URL;

@@ -162,6 +162,7 @@ const WHITELIST = [
   'onUpdateStatus',
   'openExternal',
   'openInApp',
+  'openPluginDebugWindow',
   'setDockIconChoice',
   'setGlobalShortcut',
   'setGlobalShortcutSuspended',
@@ -182,6 +183,7 @@ const WHITELIST = [
   'showSaveDialog',
   'showSelectionContextMenu',
   'showWindow',
+  'togglePluginDebugDevTools',
   'track',
   'updateServerCredential',
   'writeClipboardText',
@@ -494,6 +496,23 @@ describe('kimiDesktop preload bridge', () => {
 
     await exposed.openInApp('ghostty', '/work/dir');
     expect(invoke).toHaveBeenCalledWith('kimi:open-in', 'ghostty', '/work/dir');
+
+    invoke.mockResolvedValueOnce({ opened: true, reused: false });
+    await expect(
+      exposed.openPluginDebugWindow({ pluginId: ' acme-board ', pluginName: ' Acme Board ' }),
+    ).resolves.toEqual({ opened: true, reused: false });
+    expect(invoke).toHaveBeenCalledWith('kimi:plugin-debug-open-window', {
+      pluginId: 'acme-board',
+      pluginName: 'Acme Board',
+    });
+    await expect(exposed.openPluginDebugWindow({ pluginId: '   ' })).resolves.toEqual({ opened: false });
+    await expect(exposed.openPluginDebugWindow(null)).resolves.toEqual({ opened: false });
+
+    invoke.mockResolvedValueOnce({ opened: true });
+    await expect(exposed.togglePluginDebugDevTools()).resolves.toEqual({ opened: true });
+    expect(invoke).toHaveBeenCalledWith('kimi:plugin-debug-toggle-devtools');
+    invoke.mockResolvedValueOnce('invalid');
+    await expect(exposed.togglePluginDebugDevTools()).resolves.toEqual({ opened: false });
 
     await exposed.isFullscreen();
     expect(invoke).toHaveBeenCalledWith('kimi:is-fullscreen');

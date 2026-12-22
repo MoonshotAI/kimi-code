@@ -15,6 +15,7 @@ import { screenLocale, type ScreenAction } from './screens';
 import { getColorScheme } from './ui-state';
 import { stopShellEnvProbe } from '../system/shell-env';
 import { createWindow, reloadMainWindow, reportIfStillRunning, selectSessionInRenderer, sendLaunchAction, sendMenuActionWhenReady, setScreenActionHandler, showMainWindow, showStartupScreen } from '../window/main-window';
+import { closeAllPluginDebugWindows } from '../window/plugin-debug-window';
 import { cancelQuitting, getMainWindow, isQuitConfirmSkipped, markQuitting, sendToRenderer, type MainWindow } from '../window/window-registry';
 import { createTray, destroyTray } from '../shell/tray';
 import { initDockIcon } from '../shell/dock-icon';
@@ -216,6 +217,7 @@ export function main(): void {
     log.info('[kimi-desktop] quitting');
     markQuitStarted();
     for (const cleanup of [
+      closeAllPluginDebugWindows,
       destroyBrowserView,
       flushBrowserRecords,
       finalizeWindowLifecycle,
