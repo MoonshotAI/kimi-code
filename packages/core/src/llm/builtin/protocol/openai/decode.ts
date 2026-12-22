@@ -29,9 +29,12 @@ import {
 } from '#/llm/message';
 import type { DecodeSink, Decoder } from '#/llm/protocol/protocol';
 
-import type { OpenAIRawUsage } from './contract';
-
-export type RawUsage = OpenAIRawUsage;
+export type RawUsage = {
+  prompt_tokens?: number;
+  completion_tokens?: number;
+  cached_tokens?: number;
+  prompt_tokens_details?: { cached_tokens?: number; cache_write_tokens?: number } | null;
+};
 
 export type RawStreamToolCallDelta = {
   index?: number | string;
@@ -238,63 +241,20 @@ function normalizeFinishReason(raw: string | null | undefined): FinishInfo {
   return { finishReason, rawFinishReason: raw };
 }
 
-function finiteTokens(value: unknown): number | undefined {
-  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
-}
-
 export function parseUsage(usage: RawUsage | null | undefined): Partial<TokenUsage> | undefined {
   if (usage === null || usage === undefined) {
     return undefined;
   }
-  const prompt = finiteTokens(usage.prompt_tokens);
-  const completion = finiteTokens(usage.completion_tokens);
-  const total = finiteTokens(usage.total_tokens);
-  const cacheRead =
-    finiteTokens(usage.cached_tokens) ??
-    finiteTokens(usage.prompt_tokens_details?.cached_tokens) ??
-    finiteTokens(usage.prompt_cache_hit_tokens) ??
-    finiteTokens(usage.cache_read_input_tokens);
-  const detailedCacheWrite = finiteTokens(usage.prompt_tokens_details?.cache_write_tokens);
-  const topLevelCacheWrite = finiteTokens(usage.cache_creation_input_tokens);
-  const reasoning = finiteTokens(usage.completion_tokens_details?.reasoning_tokens) ?? 0;
-  const read = cacheRead ?? 0;
-  const detailedWrite = detailedCacheWrite ?? 0;
-  const output = completion ?? 0;
-  const raw = usage as Record<string, unknown>;
-  const split = (inputOther: number, inputCacheCreation: number): Partial<TokenUsage> => ({
-    inputOther,
-    output,
-    inputCacheRead: cacheRead,
-    inputCacheCreation,
-    raw,
-  });
-
-  if (prompt === undefined) {
-    if (total === undefined || completion === undefined) return { output, raw };
-    const uncached = total - completion - read - detailedWrite;
-    if (uncached < 0) return { output, raw };
-    return split(uncached, detailedWrite);
-  }
-
-  const exclusiveWrite = detailedCacheWrite ?? topLevelCacheWrite ?? 0;
-  const tokensOnlyInTotal =
-    total === undefined || completion === undefined ? undefined : total - prompt - completion;
-  const totalCountsCacheBesidePrompt =
-    read + exclusiveWrite > 0 &&
-    tokensOnlyInTotal === read + exclusiveWrite &&
-    !(reasoning > 0 && tokensOnlyInTotal === reasoning);
-  if (read + detailedWrite > prompt || totalCountsCacheBesidePrompt) {
-    return split(prompt, exclusiveWrite);
-  }
-
-  const writeOnlyInTotal =
-    detailedCacheWrite === undefined &&
-    topLevelCacheWrite !== undefined &&
-    topLevelCacheWrite > 0 &&
-    tokensOnlyInTotal === topLevelCacheWrite
-      ? topLevelCacheWrite
-      : 0;
-  return split(prompt - read - detailedWrite, detailedWrite + writeOnlyInTotal);
+  const promptTokens = usage.prompt_tokens ?? 0;
+  const cached = usage.cached_tokens ?? usage.prompt_tokens_details?.cached_tokens;
+  const cacheWrite = usage.prompt_tokens_details?.cache_write_tokens ?? 0;
+  return {
+    inputOther: promptTokens - (cached ?? 0) - cacheWrite,
+    output: usage.completion_tokens ?? 0,
+    inputCacheRead: cached,
+    inputCacheCreation: cacheWrite,
+    raw: usage as Record<string, unknown>,
+  };
 }
 
 export function replay(response: RawResponse): RawChunk[] {
