@@ -199,6 +199,10 @@ function nowrapBlock(): TextBlock {
   return block;
 }
 
+function isUnmountedDomOnly(element: Element | undefined, legacyFrame: unknown): boolean {
+  return element !== undefined && !element.isConnected && legacyFrame === undefined;
+}
+
 export class TranscriptGroupComponent implements DomComponent {
   private model: TranscriptGroupModel;
   private readonly header = new TruncatedHeaderLine('');
@@ -1001,7 +1005,7 @@ export class TranscriptGroupComponent implements DomComponent {
 
   private readonly onFrame = (time: number): void => {
     this.frameRequest = undefined;
-    if (this.disposed) return;
+    if (this.disposed || isUnmountedDomOnly(this.element, this.frame)) return;
     const domConnected = this.element?.isConnected === true;
     const lastKey = domConnected ? this.lastElementKey : this.frame?.key;
     const checkWidth = domConnected
@@ -1104,6 +1108,7 @@ export class TranscriptRowComponent implements DomComponent {
   [DOM_ELEMENT](): Box {
     const box = this.ensureElementShell();
     this.syncElement();
+    this.syncFrames();
     return box;
   }
 
@@ -1268,7 +1273,7 @@ export class TranscriptRowComponent implements DomComponent {
 
   private readonly onFrame = (time: number): void => {
     this.frameRequest = undefined;
-    if (this.disposed) return;
+    if (this.disposed || isUnmountedDomOnly(this.element, this.frame)) return;
     const now = instant(time);
     const nextStatus = statusKey(rowStatusOf(this.item, this.timeline, now), now);
     const domConnected = this.element?.isConnected === true;

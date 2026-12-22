@@ -100,6 +100,7 @@ interface PendingScrollToIndex {
 	readonly index: number;
 	readonly block: ScrollLogicalPosition;
 	readonly offset: number;
+	readonly originTop: number;
 }
 
 interface PendingRelativeStep {
@@ -359,12 +360,34 @@ export class VirtualList<T = unknown> extends ScrollView {
 		const block = options?.block ?? "start";
 		const rawOffset = options?.offset ?? 0;
 		const offset = Number.isFinite(rawOffset) ? Math.trunc(rawOffset) : 0;
-		this.pendingScrollToIndex = { index: Math.trunc(index), block, offset };
+		const targetIndex = Math.trunc(index);
+		const originTop = this.scrollTop;
+		this.pendingScrollToIndex = { index: targetIndex, block, offset, originTop };
 		this.virtualPendingBottom = false;
 		this.explicitUnmeasuredTop = undefined;
 		this.pendingRelativeStep = undefined;
 		this.followSuppressed = false;
-		this[scrollControlSymbol].consumePending();
+		const ctrl = this[scrollControlSymbol];
+		ctrl.consumePending();
+		if (ctrl.hasLaidOut() && this.lastLayoutWidth > 0 && this.currentItems.length > 0) {
+			this.ensureIndex(this.lastLayoutWidth);
+			const n = this.currentItems.length;
+			const clampedIdx = Math.max(0, Math.min(n - 1, targetIndex));
+			const insets = insetsOf(this[layoutSymbol].style);
+			const shownHeight = Math.max(0, this[scrollMetricsSymbol].viewportHeight - insets.top - insets.bottom);
+			const totalItemsHeight = this.getItemOffset(n);
+			const maxTop = Math.max(0, totalItemsHeight - shownHeight);
+			const base = scrollTarget(
+				block,
+				originTop,
+				this.getItemOffset(clampedIdx),
+				this.heights[clampedIdx]!,
+				shownHeight,
+			);
+			const estTop = Math.max(0, Math.min(maxTop, base + offset));
+			ctrl.syncScrollTop(estTop, insets.top + totalItemsHeight + insets.bottom);
+			if (ctrl.isStick()) ctrl.setFollowingBottom(estTop >= maxTop);
+		}
 		invalidateLayout(this)?.requestRender();
 	}
 
@@ -702,34 +725,34 @@ export class VirtualList<T = unknown> extends ScrollView {
 		let prevWinEnd = -1;
 		let desiredIndices: number[] = [];
 
-		for (let round = 0; round < MAX_CONVERGENCE_ROUNDS; round++) {
+		const maxRounds = Math.min(
+			n + 2,
+			Math.max(MAX_CONVERGENCE_ROUNDS, shownHeight + this.currentOverscan * 2 + 8),
+		);
+		let lastHeightChanged = false;
+		for (let round = 0; round < maxRounds; round++) {
 			const resolved = this.resolveTargetTop(n, shownHeight, resizeAnchor, ctrl);
 			desiredTop = resolved.top;
 			const { winStart, winEnd } = this.computeMountWindow(n, desiredTop, shownHeight, resolved.pinnedIndex);
 			desiredIndices = buildDesiredIndices(winStart, winEnd, selRange);
-
-			let anyHeightChanged = false;
-			for (let k = 0; k < desiredIndices.length; k++) {
-				const idx = desiredIndices[k]!;
-				const key = this.keys[idx]!;
-				const entry = this.ensureMounted(idx, key);
-				const childNode = entry.element[layoutSymbol];
-				const h = childNode.inFlow ? flowHeight(entry.element, columnChildWidth(entry.element, innerWidth)) : 0;
-				if (this.measured[idx] === 0 || this.heights[idx] !== h) {
-					if (this.setMeasuredHeight(idx, key, h)) {
-						anyHeightChanged = true;
-						this.searchCacheByKey.delete(key);
-						this.contentVersion++;
-					}
-				}
-			}
+			const anyHeightChanged = this.measureDesiredIndices(desiredIndices, innerWidth);
 
 			const settled = this.resolveTargetTop(n, shownHeight, resizeAnchor, ctrl).top;
 			const sameWindow = winStart === prevWinStart && winEnd === prevWinEnd;
 			desiredTop = settled;
 			prevWinStart = winStart;
 			prevWinEnd = winEnd;
+			lastHeightChanged = anyHeightChanged;
 			if (!anyHeightChanged && sameWindow) break;
+		}
+
+		if (lastHeightChanged) {
+			const finalResolved = this.resolveTargetTop(n, shownHeight, resizeAnchor, ctrl);
+			desiredTop = finalResolved.top;
+			const { winStart, winEnd } = this.computeMountWindow(n, desiredTop, shownHeight, finalResolved.pinnedIndex);
+			desiredIndices = buildDesiredIndices(winStart, winEnd, selRange);
+			this.measureDesiredIndices(desiredIndices, innerWidth);
+			desiredTop = this.resolveTargetTop(n, shownHeight, resizeAnchor, ctrl).top;
 		}
 
 		const detached = this.commitMountedChildren(desiredIndices);
@@ -782,6 +805,25 @@ export class VirtualList<T = unknown> extends ScrollView {
 		if (detached) leaveTopLayerIfRemoved(rootOf(this));
 	}
 
+	private measureDesiredIndices(desiredIndices: readonly number[], innerWidth: number): boolean {
+		let anyHeightChanged = false;
+		for (let k = 0; k < desiredIndices.length; k++) {
+			const idx = desiredIndices[k]!;
+			const key = this.keys[idx]!;
+			const entry = this.ensureMounted(idx, key);
+			const childNode = entry.element[layoutSymbol];
+			const h = childNode.inFlow ? flowHeight(entry.element, columnChildWidth(entry.element, innerWidth)) : 0;
+			if (this.measured[idx] === 0 || this.heights[idx] !== h) {
+				if (this.setMeasuredHeight(idx, key, h)) {
+					anyHeightChanged = true;
+					this.searchCacheByKey.delete(key);
+					this.contentVersion++;
+				}
+			}
+		}
+		return anyHeightChanged;
+	}
+
 	private measureDirtyMountedItems(innerWidth: number): void {
 		for (const [key, entry] of this.mountedByKey) {
 			const idx = this.keyToIndex.get(key);
@@ -812,7 +854,13 @@ export class VirtualList<T = unknown> extends ScrollView {
 			const idx = Math.max(0, Math.min(n - 1, this.pendingScrollToIndex.index));
 			const itemStart = this.getItemOffset(idx);
 			const itemH = this.heights[idx]!;
-			const base = scrollTarget(this.pendingScrollToIndex.block, this.scrollTop, itemStart, itemH, shownHeight);
+			const base = scrollTarget(
+				this.pendingScrollToIndex.block,
+				this.pendingScrollToIndex.originTop,
+				itemStart,
+				itemH,
+				shownHeight,
+			);
 			return {
 				top: Math.max(0, Math.min(maxTop, base + this.pendingScrollToIndex.offset)),
 				pinnedIndex: idx,
@@ -1466,7 +1514,9 @@ function buildDesiredIndices(
 	}
 	const out: number[] = [];
 	if (selRange.min < winStart) out.push(selRange.min);
+	if (selRange.max < winStart && selRange.max !== selRange.min) out.push(selRange.max);
 	for (let i = winStart; i <= winEnd; i++) out.push(i);
+	if (selRange.min > winEnd) out.push(selRange.min);
 	if (selRange.max > winEnd && selRange.max !== selRange.min) out.push(selRange.max);
 	return out;
 }

@@ -717,9 +717,10 @@ export class DocumentPointer implements PointerCaptureController {
 		if (common === previous.length && common === next.length) return;
 		this.hovered = next;
 		const init = { x: position?.x ?? -1, y: position?.y ?? -1 };
+		// Unlike Chrome, where CSS :hover clears without an event on DOM removal, terminal elements clear hover styles in
+		// pointerleave listeners, so detached subtrees (including VirtualList offscreen items) receive pointerleave too.
 		for (let index = previous.length - 1; index >= common; index--) {
-			const element = previous[index]!;
-			if (element.isConnected) dispatchEvent(element, new TuiPointerEvent("pointerleave", init), false);
+			dispatchEvent(previous[index]!, new TuiPointerEvent("pointerleave", init), false);
 		}
 		for (let index = common; index < next.length; index++) {
 			dispatchEvent(next[index]!, new TuiPointerEvent("pointerenter", init), false);

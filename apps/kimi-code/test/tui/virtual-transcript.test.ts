@@ -31,6 +31,7 @@ import { createMarkdownTheme } from '#/tui/theme/pi-tui-theme';
 import { mountFooter } from '#/tui/tui-state';
 import type { AppState } from '#/tui/types';
 import { markTranscriptComponent } from '#/tui/utils/transcript-component-metadata';
+import { isToolCallId, TurnTimeline } from '#/tui/utils/turn-timeline';
 import { copyTextToClipboard } from '#/utils/clipboard/clipboard-text';
 
 vi.mock('#/utils/clipboard/clipboard-text', () => ({
@@ -560,6 +561,100 @@ describe('10,000-item virtualized transcript on TuiDomScreen', () => {
       expect(renderSpy).not.toHaveBeenCalled();
     } finally {
       screen.stop();
+    }
+  });
+
+  it('pauses offscreen TranscriptGroupComponent animation frames when unmounted and resumes on scroll back', async () => {
+    vi.useFakeTimers();
+    const state = createTUIState({
+      initialAppState: appState(),
+      startup: { continueLast: false, yolo: false, auto: false, plan: false },
+      tuiDom: true,
+    });
+    const vt = new VirtualTerminal(WIDTH, HEIGHT);
+    (state.ui as { terminal: Terminal }).terminal = vt;
+    mountFooter(state);
+    state.editorContainer.addChild(state.editor);
+    state.ui.setFocus(state.editor);
+    const screen = state.ui as TuiDomScreen;
+    const view = state.transcriptView!;
+    const transcript = state.transcriptContainer;
+    transcript.setHost({
+      withScrollAnchor: (toggle) => {
+        view.withAnchoredScroll(toggle);
+      },
+      withBottomAnchor: (toggle, removedLines) => {
+        view.withBottomAnchor(toggle, removedLines);
+      },
+      viewportRows: () => view.viewportRows,
+      track: () => {},
+      foldingChanged: () => {},
+    });
+
+    try {
+      for (let i = 0; i < 40; i++) {
+        addUserPrompt(state, `u-fill-${String(i)}`, `Filler prompt ${String(i)}`);
+        addAssistantReply(state, `Filler response ${String(i)}\nline two\nline three`);
+      }
+      addUserPrompt(state, 'u-live', 'Inspect live pending tools');
+      const rafSpy = vi.spyOn(screen, 'requestAnimationFrame');
+      transcript.setPresentationOptions({
+        fullscreen: true,
+        toolCallDensity: 'compact',
+        thinking: 'grouped',
+      });
+      const timeline = new TurnTimeline();
+      timeline.turnStarted();
+      const doneId = 'tc-done-1';
+      const liveId = 'tc-live-2';
+      if (isToolCallId(doneId)) {
+        timeline.callStarted(doneId, 'Read');
+        timeline.callResult(doneId);
+      }
+      if (isToolCallId(liveId)) {
+        timeline.callStarted(liveId, 'Read');
+      }
+      transcript.setTimeline(timeline);
+      transcript.addChild(
+        new ToolCallComponent(
+          { id: doneId, name: 'Read', args: { path: '/repo/src/done-1.ts' } },
+          { tool_call_id: doneId, output: 'ok', is_error: false },
+          screen,
+          '/repo',
+        ),
+      );
+      transcript.addChild(
+        new ToolCallComponent(
+          { id: liveId, name: 'Read', args: { path: '/repo/src/live-2.ts' } },
+          undefined,
+          screen,
+          '/repo',
+        ),
+      );
+
+      screen.start();
+      screen.renderNow();
+
+      const virtualList = transcript.activeVirtualList!;
+      expect(virtualList).toBeDefined();
+      expect(screen.isFollowingOutput).toBe(true);
+      expect(rafSpy).toHaveBeenCalled();
+
+      virtualList.scrollToIndex(0, { block: 'start' });
+      screen.renderNow();
+      vi.advanceTimersByTime(50);
+      rafSpy.mockClear();
+      vi.advanceTimersByTime(80);
+      expect(rafSpy).not.toHaveBeenCalled();
+
+      screen.scrollToBottom();
+      screen.renderNow();
+      expect(view.viewportRows).toBeGreaterThan(0);
+      expect(rafSpy).toHaveBeenCalled();
+      rafSpy.mockRestore();
+    } finally {
+      screen.stop();
+      vi.useRealTimers();
     }
   });
 });

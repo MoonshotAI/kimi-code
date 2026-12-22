@@ -555,6 +555,11 @@ describe("VirtualList DOM engine and TuiDomScreen integration", () => {
 		assert.deepStrictEqual(promptKeyEvents, ["prev", "prev", "next"]);
 		assert.strictEqual(tui.screen()[0], "PROMPT-76-L0");
 
+		// Batched prompt-jump keystrokes in a single stdin chunk advance scrollTop synchronously across multiple prompts
+		tui.terminal.sendInput(KEYS.previousPrompt + KEYS.previousPrompt + KEYS.previousPrompt);
+		await tui.flush();
+		assert.strictEqual(tui.screen()[0], "PROMPT-64-L0");
+
 		tui.stop();
 		await tui.start();
 		await tui.draw();
@@ -915,6 +920,156 @@ describe("VirtualList DOM engine and TuiDomScreen integration", () => {
 		await tui.draw();
 		assert.strictEqual(list.scrollTop, 10);
 		assert.ok(tui.screen()[0]?.includes("lead row 10"));
+
+		tui.stop();
+	});
+
+	it("preserves > 64-item selections scrolled completely above or below the viewport, clears hover on virtual unmount, and converges under 20x height overestimation", async (t: TestContext) => {
+		t.mock.timers.enable({ apis: ["setInterval"] });
+		const copied: string[] = [];
+		const tui = new TestTui(50, 10, {
+			copyOnSelect: false,
+			copySelection: async (text) => {
+				copied.push(text);
+				return true;
+			},
+		});
+		const root = new Box();
+		Object.assign(root.style, { flexGrow: 1, flexBasis: 0 });
+		const list = new VirtualList<{ readonly id: number; readonly box: Box; readonly block: TextBlock }>();
+		Object.assign(list.style, { flexGrow: 1, flexBasis: 0, scrollbarWidth: "none" });
+		list.stickToBottom = true;
+		list.overscan = 4;
+
+		const hoverState = new Map<number, boolean>();
+		const items = Array.from({ length: 220 }, (_, id) => {
+			const box = new Box();
+			const block = new TextBlock(`row-${id}-content`);
+			box.append(block);
+			box.addEventListener("pointerenter", () => {
+				hoverState.set(id, true);
+				box.style.backgroundColor = { kind: "rgb", r: 40, g: 80, b: 120 };
+			});
+			box.addEventListener("pointerleave", () => {
+				hoverState.set(id, false);
+				box.style.backgroundColor = undefined;
+			});
+			return { id, box, block };
+		});
+
+		list.items = items;
+		list.itemKey = (item) => item.id;
+		// 20x height overestimation (actual height is 1)
+		list.estimateHeight = () => 20;
+		list.renderItem = (item) => item.box;
+		root.append(list);
+		tui.host.setLayoutRoot(mountedRoot(root));
+		tui.document.scrollingElement = list;
+		await tui.start();
+		await tui.draw();
+
+		// Verify 20x height overestimation converged completely on frame 1 with all 10 viewport rows populated
+		assert.strictEqual(list.isAtBottom, true);
+		for (let r = 0; r < 10; r++) {
+			assert.strictEqual(tui.screen()[r], `row-${210 + r}-content`);
+		}
+
+		// Hover row 210, then wheel up 40 rows so row 210 unmounts offscreen; pointerleave must clear its hover style
+		tui.terminal.sendInput("\x1b[<35;5;1M"); // move(4, 0) -> row 210
+		await tui.draw();
+		assert.strictEqual(hoverState.get(210), true);
+		assert.ok(items[210]!.box.style.backgroundColor !== undefined);
+
+		list.scrollToIndex(0, { block: "start" });
+		await tui.draw();
+		assert.strictEqual(items[210]!.box.isConnected, false);
+		assert.strictEqual(hoverState.get(210), false);
+		assert.strictEqual(items[210]!.box.style.backgroundColor, undefined);
+
+		// Move pointer off row 0, scroll back to bottom, and confirm row 210 remounts with clean undefined background
+		tui.terminal.sendInput("\x1b[<35;5;10M");
+		list.scrollToBottom();
+		await tui.draw();
+		assert.strictEqual(items[210]!.box.isConnected, true);
+		assert.strictEqual(items[210]!.box.style.backgroundColor, undefined);
+
+		// Select > 64 items near top (items 0..80), then scroll all the way to bottom (items 210..219)
+		// so BOTH selection endpoints (0 and 80) sit completely ABOVE winStart!
+		list.scrollToIndex(0, { block: "start" });
+		await tui.draw();
+		tui.terminal.sendInput(press(1, 1));
+		tui.terminal.sendInput(drag(20, 10));
+		await tui.draw();
+		for (let step = 0; step < 80; step++) {
+			t.mock.timers.tick(50);
+		}
+		await tui.draw();
+		const upperMaxIdx = list.indexAtOffset(list.scrollTop + 9);
+		assert.ok(upperMaxIdx >= 70 && upperMaxIdx < 160, `expected > 64 span, got 0..${upperMaxIdx}`);
+		tui.terminal.sendInput(release(20, 10));
+		await tui.draw();
+		assert.strictEqual(tui.host.hasActiveSelection(), true);
+
+		// Scroll down to bottom so winStart > upperMaxIdx (entire selection is offscreen above!)
+		list.scrollToIndex(210, { block: "start" });
+		await tui.draw();
+		assert.strictEqual(tui.host.hasActiveSelection(), true, "selection completely above viewport must stay attached");
+		assert.strictEqual(items[0]!.box.isConnected, true);
+		assert.strictEqual(items[upperMaxIdx]!.box.isConnected, true);
+		// Verify strictly ascending index order in list.children
+		let prevChildIdx = -1;
+		for (const child of list.children) {
+			const idx = items.findIndex((it) => it.box === child);
+			assert.ok(idx > prevChildIdx, `children must stay sorted ascending: ${idx} after ${prevChildIdx}`);
+			prevChildIdx = idx;
+		}
+		// Copy while entire > 64 selection is offscreen above
+		assert.strictEqual(await tui.host.copyActiveSelectionToClipboard(), true);
+		assert.strictEqual(copied.length, 1);
+		assert.strictEqual(
+			copied[0],
+			Array.from({ length: upperMaxIdx + 1 }, (_, i) => `row-${i}-content`).join("\n"),
+		);
+
+		// Clear selection, then create a > 64 selection near bottom (items 120..219) and scroll to top (0..9)
+		// so BOTH selection endpoints sit completely BELOW winEnd!
+		tui.terminal.sendInput(KEYS.escape);
+		await tui.draw();
+		assert.strictEqual(tui.host.hasActiveSelection(), false);
+
+		list.scrollToIndex(120, { block: "start" });
+		await tui.draw();
+		tui.terminal.sendInput(press(1, 1));
+		tui.terminal.sendInput(drag(20, 10));
+		await tui.draw();
+		for (let step = 0; step < 110; step++) {
+			t.mock.timers.tick(50);
+		}
+		await tui.draw();
+		const lowerEndIdx = list.indexAtOffset(list.scrollTop + 9);
+		assert.ok(lowerEndIdx - 120 > 64, `expected > 64 span near bottom, got 120..${lowerEndIdx}`);
+		tui.terminal.sendInput(release(20, 10));
+		await tui.draw();
+		assert.strictEqual(tui.host.hasActiveSelection(), true);
+
+		// Scroll back to 0 so entire 120..lowerEndIdx selection is completely below winEnd!
+		list.scrollToIndex(0, { block: "start" });
+		await tui.draw();
+		assert.strictEqual(tui.host.hasActiveSelection(), true, "selection completely below viewport must stay attached");
+		assert.strictEqual(items[120]!.box.isConnected, true);
+		assert.strictEqual(items[lowerEndIdx]!.box.isConnected, true);
+		prevChildIdx = -1;
+		for (const child of list.children) {
+			const idx = items.findIndex((it) => it.box === child);
+			assert.ok(idx > prevChildIdx, `children must stay sorted ascending: ${idx} after ${prevChildIdx}`);
+			prevChildIdx = idx;
+		}
+		assert.strictEqual(await tui.host.copyActiveSelectionToClipboard(), true);
+		assert.strictEqual(copied.length, 2);
+		assert.strictEqual(
+			copied[1],
+			Array.from({ length: lowerEndIdx - 120 + 1 }, (_, i) => `row-${120 + i}-content`).join("\n"),
+		);
 
 		tui.stop();
 	});
