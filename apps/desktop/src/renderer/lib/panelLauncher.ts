@@ -4,6 +4,19 @@ import { hasDesktopBridge } from '../core/lib';
 import { panelLauncherOrder, panelRegistry, type PanelLauncherType } from '../client/panel';
 import { resolvedBindingKeys } from '../composables/useShortcuts';
 import { isDebugModeEnabled } from '../client/lib/trace';
+import type { AppActionId } from '../../shared/action-ids';
+
+const RIGHT_PANEL_ACTIONS: ReadonlySet<AppActionId> = new Set([
+  'toggleRightPanel',
+  'toggleFilesPanel',
+  'openDiffTab',
+  'toggleSideChat',
+  'newTerminalTab',
+]);
+
+export function isRightPanelAction(id: AppActionId): boolean {
+  return RIGHT_PANEL_ACTIONS.has(id);
+}
 
 export function panelLauncherShortcutKeys(type: PanelLauncherType): string[] {
   switch (type) {

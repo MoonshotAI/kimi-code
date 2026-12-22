@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { DaemonApiError } from '../../../src/renderer/core/api';
 import { initClientApi, resetClientApi } from '../../../src/renderer/client/client/api';
 import { resetKimiClientDeps, setKimiClientDeps } from '../../../src/renderer/client/client/deps';
-import { __resetPluginsForTests, handlePluginsShelfEvent, usePlugins } from '../../../src/renderer/client/composables/usePlugins';
+import { __resetPluginsForTests, handlePluginsShelfEvent, usePlugins } from '../../../src/renderer/client/composables';
 import { createFakeKimiWebApi } from '../../../src/renderer/client/testing/fakeKimiWebApi';
 
 const entry = { id: 'tracker', displayName: 'Tracker', tier: 'official', source: 'https://example.com/tracker.zip' };
