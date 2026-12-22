@@ -6,7 +6,7 @@ export async function recentRuns({ get, repo, workflow, event, status, currentRu
   return runs
     .filter(entry => String(entry.id) !== String(currentRunId))
     .slice(0, most)
-    .map(entry => ({ id: entry.id, attempt: entry.run_attempt, sha: entry.head_sha, url: entry.html_url, event: entry.event, createdAt: entry.created_at }));
+    .map(entry => ({ id: entry.id, attempt: entry.run_attempt, sha: entry.head_sha, url: entry.html_url, event: entry.event, createdAt: entry.created_at, completed: entry.status === 'completed' }));
 }
 
 export async function commitsBetween({ get, repo, base, head }) {
@@ -14,6 +14,13 @@ export async function commitsBetween({ get, repo, base, head }) {
   return {
     status,
     total: total ?? commits.length,
-    commits: commits.map(entry => ({ sha: entry.sha, subject: entry.commit.message.split('\n')[0] })),
+    commits: commits.map(entry => ({ sha: entry.sha, subject: entry.commit.message.split('\n')[0], author: entry.author?.login ?? entry.commit.author?.name })),
   };
+}
+
+export async function newestMainArtifactRun({ get, repo, name }) {
+  const { artifacts } = await get(`repos/${repo}/actions/artifacts?name=${name}&per_page=20`);
+  return artifacts
+    .filter(({ expired, workflow_run: run }) => !expired && run.head_branch === 'main' && run.head_repository_id === run.repository_id)
+    .toSorted((a, b) => b.created_at.localeCompare(a.created_at))[0]?.workflow_run.id;
 }

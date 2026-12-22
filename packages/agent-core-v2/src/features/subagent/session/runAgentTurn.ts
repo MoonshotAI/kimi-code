@@ -8,7 +8,7 @@ import { IEventBus } from '#/app/event/eventBus';
 import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
 import { IAgentTaskService } from '#/features/task/agent/task';
 import { TaskTerminatedNotice } from '#/features/task/agent/taskOps';
-import { Error2, ErrorCodes, toKimiErrorPayload, type KimiErrorPayload } from '#/errors';
+import { Error2, ErrorCodes, fromErrorPayload, toKimiErrorPayload, type KimiErrorPayload } from '#/errors';
 import {
   IAgentLoopService,
   isMaxStepsExceededError,
@@ -309,7 +309,7 @@ function classifyTurnResult(result: TurnResult): CompletedTurnResult {
     case 'failed':
     case 'blocked': {
       const error = result.error;
-      if (isProviderRateLimitError(error)) throw error;
+      if (isProviderRateLimitError(error)) throw toRunError(error);
       const payload = toKimiErrorPayload(error);
       if (payload.code === ErrorCodes.PROVIDER_RATE_LIMIT) {
         throw providerRateLimitErrorFromPayload(payload);
@@ -342,12 +342,8 @@ function maxStepsErrorFromPayload(payload: KimiErrorPayload): Error2 {
 function toRunError(error: unknown): Error {
   if (error instanceof Error) return error;
   if (error === undefined || error === null) return new Error('Agent turn failed');
-  return new Error(stringifyRunError(error));
-}
-
-function stringifyRunError(value: unknown): string {
-  if (typeof value === 'string') return value;
-  return String(value);
+  if (typeof error === 'string') return new Error(error);
+  return fromErrorPayload(toKimiErrorPayload(error));
 }
 
 function providerRateLimitErrorFromPayload(error: KimiErrorPayload): APIProviderRateLimitError {
