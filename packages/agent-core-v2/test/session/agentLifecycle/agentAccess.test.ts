@@ -71,17 +71,25 @@ it('does not let an old release unpin a replacement child', async () => {
   expect(release).toHaveBeenCalledExactlyOnceWith({ agentId: 'a', generation: 2, cold: true });
 });
 
-it.each(['cancel', 'missing', 'error'])('releases failed history reservations: %s', async (mode) => {
+it('releases a missing history reservation', async () => {
+  const { session, access, metadata } = setup();
+  const result = acquireAgent(session, 'a', 'read');
+  metadata.resolve({});
+  await expect(result).resolves.toBeUndefined();
+  expect(access.held('a')).toBe(false);
+  expect(access.retained).toBe(false);
+});
+
+it.each(['cancel', 'error'])('releases failed history reservations: %s', async (mode) => {
   const { session, access, metadata } = setup();
   const controller = new AbortController();
   const result = acquireAgent(session, 'a', 'read', controller.signal);
   if (mode === 'error') metadata.reject(new Error('metadata'));
-  else if (mode === 'cancel') {
+  else {
     controller.abort();
     metadata.resolve({ agents: { a: {} } });
-  } else metadata.resolve({});
-  if (mode === 'missing') await expect(result).resolves.toBeUndefined();
-  else await expect(result).rejects.toThrow();
+  }
+  await expect(result).rejects.toThrow();
   expect(access.held('a')).toBe(false);
   expect(access.retained).toBe(false);
 });

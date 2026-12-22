@@ -1180,12 +1180,10 @@ describe('WsConnectionV1 task output', () => {
     const address = { session_id: 's1', agent_id: 'main', task_id: output.taskId };
     if (reason === 'tail failure') output.failTailRead();
     send(socket, { type: 'task.watch', request_id: 'r1', ...address });
-    if (reason !== 'tail failure') {
-      await vi.waitFor(() => expect(taskFrames(socket)).toHaveLength(2));
-      expect(dispose).not.toHaveBeenCalled();
-      if (reason === 'unwatch') send(socket, { type: 'task.unwatch', request_id: 'r2', ...address });
-      else conn.close();
-    }
+    await vi.waitFor(() => expect(taskFrames(socket)).toHaveLength(reason === 'tail failure' ? 1 : 2));
+    expect(dispose).toHaveBeenCalledTimes(reason === 'tail failure' ? 1 : 0);
+    if (reason === 'unwatch') send(socket, { type: 'task.unwatch', request_id: 'r2', ...address });
+    if (reason === 'close') conn.close();
     await vi.waitFor(() => expect(dispose).toHaveBeenCalledTimes(1));
     conn.close();
     expect(dispose).toHaveBeenCalledTimes(1);

@@ -51,8 +51,7 @@ it.each([
       await vi.waitFor(() => expect(frames).toContainEqual(expect.objectContaining({ request_id: requestId, code: 0 })));
       expect(agentAccessOf(agents)?.held(agentId) ?? false).toBe(false);
     }
-    if (enabled) await vi.waitFor(() => expect(agents.handleOf('child-a')).toBeUndefined());
-    else expect(agents.handleOf('child-a')).toBeDefined();
+    await vi.waitFor(() => expect(agents.handleOf('child-a') === undefined).toBe(enabled));
     expect(agents.handleOf('child-b')).toBeDefined();
     expect(agents.handleOf('main')).toBeDefined();
   } finally {
