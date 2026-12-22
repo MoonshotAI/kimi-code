@@ -694,6 +694,51 @@ describe('ModelPickerDialog on TuiDomScreen', () => {
     state.ui.stop();
   });
 
+  it('cuts a model name that is too long, and keeps the provider name', async () => {
+    const { state, dom, vt } = await startDomHost({ width: 60, height: 30 });
+    const longModel = 'Meta: Llama 4 Maverick 17B 128E Instruct FP8 (extended context, free)';
+    const longProvider = 'Example Cloud Inference Gateway Europe';
+    const dialog = new ModelPickerDialog(dom, state, {
+      models: {
+        short: makeModel('GPT-5.5', 'openai'),
+        openai: makeModel(longModel, 'openai'),
+        openrouter: makeModel(longModel, 'openrouter'),
+        gateway: makeModel(longModel, 'gateway'),
+      },
+      providers: { gateway: { displayName: longProvider } },
+      currentValue: 'short',
+      currentThinkingEffort: 'high',
+      onSelect: vi.fn(),
+      onCancel: vi.fn(),
+    });
+    dialog.open();
+    await settle(vt, (s) => s.some((r) => r.includes('Select a model')));
+
+    const modelRows = (): string[] =>
+      rows(vt)
+        .filter((row) => /GPT-5\.5|Meta: /.test(row))
+        .map((row) => row.split('│')[1]!.replace('▪', '').trim());
+    const cutProvider = /^Meta: .*… {2}Example Cloud .*…$/;
+    const wholeProvider = /^Meta: .*… {2}Example Cloud Inference Gateway Europe$/;
+    for (const [columns, gateway] of [
+      [44, cutProvider],
+      [60, cutProvider],
+      [100, wholeProvider],
+      [130, wholeProvider],
+    ] as const) {
+      vt.resize(columns, 30);
+      await vt.waitForRender();
+      expect(modelRows()).toEqual([
+        expect.stringMatching(/^GPT-5\.5 .* {2}openai$/),
+        expect.stringMatching(/^Meta: .*… {2}openai$/),
+        expect.stringMatching(/^Meta: .*… {2}openrouter$/),
+        expect.stringMatching(gateway),
+      ]);
+    }
+
+    state.ui.stop();
+  });
+
   it('keeps header, at least 2 model rows, Thinking pills, Session only, and Apply visible on short 60x20 and 60x16 terminals with warning and 10 providers', async () => {
     const { state, dom, vt } = await startDomHost({ width: 60, height: 20 });
     const { models, providers } = buildTenProviderCatalog();
