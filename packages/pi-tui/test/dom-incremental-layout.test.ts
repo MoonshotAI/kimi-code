@@ -178,6 +178,8 @@ function randomTree(random: Random, depth: number): Element {
 		if (random.chance(0.3)) child.style.flexGrow = random.int(0, 2);
 		if (random.chance(0.3)) child.style.flexBasis = random.chance(0.5) ? "auto" : random.int(0, 6);
 		if (random.chance(0.2)) child.style.maxHeight = random.int(0, 6);
+		if (random.chance(0.3)) child.style.flexShrink = random.int(0, 2);
+		if (random.chance(0.2)) child.style.minHeight = random.int(0, 3);
 		if (random.chance(0.1)) child.hidden = true;
 		box.append(child);
 	}
@@ -246,7 +248,7 @@ function mutate(random: Random, root: Element): void {
 	const element = random.pick(elements);
 	const moves =
 		element !== root && !(element.parent instanceof WidthSwitch || element.parent instanceof MarkdownQuote);
-	switch (random.int(0, 8)) {
+	switch (random.int(0, 9)) {
 		case 0:
 			if (element instanceof TextCanvas) element.setLines(...randomLines(random));
 			return;
@@ -274,6 +276,9 @@ function mutate(random: Random, root: Element): void {
 			return;
 		case 7:
 			if (element instanceof ScrollView) element.scrollTop = random.int(0, 20);
+			return;
+		case 8:
+			element.style.flexShrink = random.chance(0.3) ? undefined : random.int(0, 2);
 			return;
 		default:
 			if (element instanceof Box) element.style.paddingTop = random.int(0, 2);
