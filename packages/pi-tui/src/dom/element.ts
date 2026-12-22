@@ -40,6 +40,14 @@ export class PlacedRect implements Rect {
 
 export const EMPTY_RECT: Rect = new PlacedRect(0, 0, 0, 0);
 
+export function intersect(a: Rect, b: Rect): Rect {
+	const x = Math.max(a.x, b.x);
+	const y = Math.max(a.y, b.y);
+	const right = Math.min(a.x + a.width, b.x + b.width);
+	const bottom = Math.min(a.y + a.height, b.y + b.height);
+	return { x, y, width: Math.max(0, right - x), height: Math.max(0, bottom - y) };
+}
+
 /** The smallest box around `rects`, or undefined when there are none. */
 export function boxAround(rects: readonly Rect[]): Rect | undefined {
 	if (rects.length === 0) return undefined;
@@ -292,10 +300,8 @@ export class LayoutExtras {
 	listeners: Listeners | undefined = undefined;
 	/** On a document root: the elements shown in its top layer, the last shown on top. */
 	topLayer: Element[] | undefined = undefined;
-	/** On a document root: the last scrollIntoView() call on an element that was not laid out yet. */
-	scrollRequest:
-		| { readonly element: Element; readonly block: ScrollLogicalPosition; readonly inline: ScrollLogicalPosition }
-		| undefined = undefined;
+	/** On a document root: what the views scroll to once they are laid out again, in the order it was asked for. */
+	scrollRequests: Map<Element, ScrollAlignment> | undefined = undefined;
 }
 
 const HIDDEN = 1;
@@ -869,23 +875,17 @@ export abstract class Element {
 	}
 
 	/**
-	 * Scrolls the closest ScrollView around the element so that the element shows, as a browser does: `block` says where
-	 * it goes up and down, and `inline` where it goes across. "nearest" scrolls only when the element does not show yet,
-	 * and only as far as it takes. Both default to "nearest", as inline does in a browser, where block defaults to
-	 * "start". Unlike a browser, which scrolls each scrolling ancestor in turn, it scrolls only the closest ScrollView.
+	 * Scrolls every ScrollView around the element so that the element shows, as a browser does: `block` says where it
+	 * goes up and down, and `inline` where it goes across. "nearest" scrolls only when the element does not show yet, and
+	 * only as far as it takes. Both default to "nearest", as inline does in a browser, where block defaults to "start".
 	 * An element that is not laid out yet is scrolled to after the next layout.
 	 */
 	scrollIntoView(
 		options: { readonly block?: ScrollLogicalPosition; readonly inline?: ScrollLogicalPosition } = {},
 	): void {
-		const block = options.block ?? "nearest";
-		const inline = options.inline ?? "nearest";
-		if (!scrollIntoViewNow(this, block, inline)) {
-			const root = rootOf(this);
-			if (root[layoutSymbol].extras?.host) {
-				ensureExtras(root[layoutSymbol]).scrollRequest = { element: this, block, inline };
-			}
-		}
+		const alignment = { block: options.block ?? "nearest", inline: options.inline ?? "nearest" };
+		const root = rootOf(this);
+		if (!scrollIntoViewNow(this, alignment) || scrollsAfterLayout(root)) requestScroll(root, this, alignment);
 		hostOf(this)?.requestRender();
 	}
 
@@ -1174,35 +1174,89 @@ export function scrollbarRows(view: ScrollView): number {
 /** Where scrollIntoView() puts an element in the view on one axis, as in a browser. */
 export type ScrollLogicalPosition = "start" | "center" | "end" | "nearest";
 
-/** Scrolls the closest ScrollView around a laid-out element to show it; false when the element is not laid out. */
-export function scrollIntoViewNow(
+/** Where scrollIntoView() puts an element up and down, and across. */
+export interface ScrollAlignment {
+	readonly block: ScrollLogicalPosition;
+	readonly inline: ScrollLogicalPosition;
+}
+
+/** Scrolls every ScrollView around a laid-out element to show it; false when the element is not laid out. */
+export function scrollIntoViewNow(element: Element, alignment: ScrollAlignment): boolean {
+	return visitViewsAround(element, wholeOf(element), (view, part) => {
+		scrollPartIntoView(view, part, alignment);
+		return true;
+	});
+}
+
+/** Whether something waits for the next layout to scroll to it. What asks after it has to wait too, to go last. */
+function scrollsAfterLayout(root: Element): boolean {
+	return (root[layoutSymbol].extras?.scrollRequests?.size ?? 0) > 0;
+}
+
+function requestScroll(root: Element, target: Element, alignment: ScrollAlignment): void {
+	const extras = root[layoutSymbol].extras;
+	if (!extras?.host) return;
+	extras.scrollRequests ??= new Map();
+	extras.scrollRequests.delete(target);
+	extras.scrollRequests.set(target, alignment);
+}
+
+function wholeOf(element: Element): Rect {
+	const { width, height } = element[layoutSymbol].rect;
+	return { x: 0, y: 0, width, height };
+}
+
+/**
+ * Calls `visit` for each ScrollView around a laid-out element, from the closest one out, until it returns false. It
+ * gets where `part` of the element is in the view: from the view's top left corner, as if the view were not scrolled.
+ * As in a browser, a view further out gets only what the ones inside it show of the part, or the whole part when they
+ * show none of it. Returns false when the element is not laid out.
+ */
+function visitViewsAround(
 	element: Element,
-	block: ScrollLogicalPosition,
-	inline: ScrollLogicalPosition,
+	part: Rect,
+	visit: (view: ScrollView, part: Rect) => boolean,
 ): boolean {
 	const node = element[layoutSymbol];
 	if (node.rect === EMPTY_RECT || node.hidden) return false;
-	let left = 0;
-	let top = 0;
-	for (let child: Element = element; ; ) {
-		const { rect, parent } = child[layoutSymbol];
-		left += rect.x + child[layoutSymbol].shiftX;
-		top += rect.y + child[layoutSymbol].shiftY;
-		if (!parent || child[layoutSymbol].topLayer) return true;
+	let { x, y, width, height } = part;
+	for (let child = element; ; ) {
+		const { rect, parent, shiftX, shiftY, topLayer } = child[layoutSymbol];
+		x += rect.x + shiftX;
+		y += rect.y + shiftY;
+		if (!parent || topLayer) return true;
 		if (parent instanceof ScrollView) {
-			const { contentWidth, contentHeight, viewportWidth, viewportHeight } = parent[scrollMetricsSymbol];
-			const insets = insetsOf(parent[layoutSymbol].style);
-			const shownWidth = viewportWidth - insets.left - insets.right;
-			const shownHeight = viewportHeight - insets.top - insets.bottom;
-			const scrollLeft = scrollTarget(inline, parent.scrollLeft, left - insets.left, node.rect.width, shownWidth);
-			const scrollTop = scrollTarget(block, parent.scrollTop, top - insets.top, node.rect.height, shownHeight);
-			parent.scrollLeft = Math.max(0, Math.min(contentWidth - viewportWidth, scrollLeft));
-			parent.scrollTop = Math.max(0, Math.min(contentHeight - viewportHeight, scrollTop));
-			return true;
-		}
-		if (parent[layoutSymbol].rect === EMPTY_RECT) return false;
+			const inView = { x, y, width, height };
+			if (!visit(parent, inView)) return true;
+			const shown = intersect(inView, windowOf(parent));
+			if (shown.width > 0 && shown.height > 0) ({ x, y, width, height } = shown);
+			x -= parent.scrollLeft;
+			y -= parent.scrollTop;
+		} else if (parent[layoutSymbol].rect === EMPTY_RECT) return false;
 		child = parent;
 	}
+}
+
+/** The part of its content that a view shows, from the view's top left corner, as if the view were not scrolled. */
+function windowOf(view: ScrollView): Rect {
+	const { viewportWidth, viewportHeight } = view[scrollMetricsSymbol];
+	const insets = insetsOf(view[layoutSymbol].style);
+	return {
+		x: insets.left + view.scrollLeft,
+		y: insets.top + view.scrollTop,
+		width: viewportWidth - insets.left - insets.right,
+		height: viewportHeight - insets.top - insets.bottom,
+	};
+}
+
+function scrollPartIntoView(view: ScrollView, part: Rect, { block, inline }: ScrollAlignment): void {
+	const { contentWidth, contentHeight, viewportWidth, viewportHeight } = view[scrollMetricsSymbol];
+	const { left, top } = insetsOf(view[layoutSymbol].style);
+	const { width, height } = windowOf(view);
+	const scrollLeft = scrollTarget(inline, view.scrollLeft, part.x - left, part.width, width);
+	const scrollTop = scrollTarget(block, view.scrollTop, part.y - top, part.height, height);
+	view.scrollLeft = Math.max(0, Math.min(contentWidth - viewportWidth, scrollLeft));
+	view.scrollTop = Math.max(0, Math.min(contentHeight - viewportHeight, scrollTop));
 }
 
 /**

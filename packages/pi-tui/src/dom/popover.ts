@@ -6,6 +6,7 @@ import {
 	hooksSymbol,
 	hostOf,
 	insetsOf,
+	intersect,
 	invalidateLayout,
 	layoutSymbol,
 	type Rect,
@@ -16,7 +17,7 @@ import {
 	topLayerOf,
 } from "./element.ts";
 import { type ElementEventMap, type ListenerOptions, type TuiCancelEvent, TuiEvent } from "./events.ts";
-import { clearLayout, intersect, intrinsicWidth, limitSize, naturalHeight } from "./layout.ts";
+import { clearLayout, intrinsicWidth, limitSize, naturalHeight } from "./layout.ts";
 
 /** Something a popover can be placed against that is not an element, such as a range of text or a point. */
 export interface VirtualAnchor {

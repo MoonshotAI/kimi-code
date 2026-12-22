@@ -10,6 +10,7 @@ import {
 	ensureExtras,
 	hooksSymbol,
 	insetsOf,
+	intersect,
 	invalidateLayout,
 	type LayoutExtras,
 	type LayoutHooks,
@@ -64,14 +65,6 @@ export interface ContentFrame {
 	readonly clip: Rect;
 }
 
-export function intersect(a: Rect, b: Rect): Rect {
-	const x = Math.max(a.x, b.x);
-	const y = Math.max(a.y, b.y);
-	const right = Math.min(a.x + a.width, b.x + b.width);
-	const bottom = Math.min(a.y + a.height, b.y + b.height);
-	return { x, y, width: Math.max(0, right - x), height: Math.max(0, bottom - y) };
-}
-
 /**
  * Lays out the elements that changed since the last layout, and those that cannot say whether they changed. Polled
  * leaves are measured again first, unless `pollLeaves` is false because nothing they show can have changed since the
@@ -88,7 +81,7 @@ export function layoutDocument(document: TuiDocument, columns: number, rows: num
 		if (pollLeaves) poll(root);
 		placeOrForget(root, 0, 0, columns, rows);
 		layoutTopLayer(root, columns, rows);
-		applyScrollRequest(root);
+		applyScrollRequests(root);
 	});
 }
 
@@ -103,12 +96,14 @@ function layoutTopLayer(root: Box, columns: number, rows: number): void {
 	}
 }
 
-function applyScrollRequest(root: Box): void {
+function applyScrollRequests(root: Box): void {
 	const extras = root[layoutSymbol].extras;
-	const request = extras?.scrollRequest;
-	if (!extras || !request) return;
-	extras.scrollRequest = undefined;
-	if (rootOf(request.element) === root) scrollIntoViewNow(request.element, request.block, request.inline);
+	const requests = extras?.scrollRequests;
+	if (!extras || !requests) return;
+	extras.scrollRequests = undefined;
+	for (const [target, alignment] of requests) {
+		if (rootOf(target) === root) scrollIntoViewNow(target, alignment);
+	}
 }
 
 export function withStandaloneLayout<T>(element: Element, width: number, use: (rect: Rect) => T): T {

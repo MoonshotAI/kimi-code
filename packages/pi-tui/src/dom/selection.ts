@@ -32,12 +32,13 @@ import {
 	type Element,
 	EMPTY_RECT,
 	hasDisplacedChildren,
+	intersect,
 	layoutSymbol,
 	overflows,
 	type Rect,
 	ScrollView,
 } from "./element.ts";
-import { childScreenRect, columnGapOf, intersect } from "./layout.ts";
+import { childScreenRect, columnGapOf } from "./layout.ts";
 import { scrollViewComponentOf } from "./legacy-bridge.ts";
 import { inDocumentFrame, type SelectableText, selectableText, TextBlock, textSweepSymbol } from "./text.ts";
 
