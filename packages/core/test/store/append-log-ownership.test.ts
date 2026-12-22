@@ -11,6 +11,32 @@ import { FileStorageService } from '#/store/backend/node';
 const scope = 'agents/main';
 const key = 'wire.jsonl';
 
+it('withholds byte ranges while the guard declines and isolates a failed confirmation', async () => {
+  const storage = new InMemoryStorageService();
+  const errors: unknown[] = [];
+  const log = new AppendLogStore(storage, { onUnexpectedError: (error) => errors.push(error) });
+  let allowed = false;
+  const guard = log.bindWriteGuard(scope, key, () => allowed);
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  onTestFinished(() => {
+    warn.mockRestore();
+    guard.dispose();
+    log.dispose();
+  });
+  const commits: unknown[] = [];
+  log.append(scope, key, 1, { onCommit: () => { throw new Error('observer failed'); } });
+  log.append(scope, key, 2, { onCommit: (span) => commits.push(span) });
+  await log.flush();
+  expect(commits).toEqual([]);
+  expect(errors).toEqual([]);
+  allowed = true;
+  await log.flush();
+  await log.flush();
+  expect(errors).toEqual([new Error('observer failed')]);
+  expect(commits).toMatchObject([{ start: 2, end: 4 }]);
+  expect(new TextDecoder().decode(await storage.read(scope, key))).toBe('1\n2\n');
+});
+
 it('keeps a stale writer fenced when a separate reader inspects the new version', async () => {
   const storage = new InMemoryStorageService();
   const log = new AppendLogStore(storage);

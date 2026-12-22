@@ -6,6 +6,7 @@ import { IAgentBlobService, type PendingBlob } from '#/agent/blob/agentBlobServi
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import type { ContentPart, Message } from '@moonshot-ai/core/llm/message';
+import type { AppendLogSpan } from '@moonshot-ai/core/store/append-log';
 import type { Entry } from '@moonshot-ai/core/store/projection';
 import { createReplica, type MutableReplica } from '@moonshot-ai/core/store/replica';
 import {
@@ -39,6 +40,7 @@ import {
   type SwitchedBranch,
   type SwitchBranchInput,
 } from './journal';
+import { WireSpans, type WireSpanView } from './wireSpans';
 import { repairWireJournal } from './repair';
 import {
   activeChain,
@@ -86,6 +88,7 @@ interface ScannedRecord {
 }
 
 interface JournalScan {
+  readonly spans: WireSpans | undefined;
   readonly entries: Entry<WireReplicaRecord>[];
   readonly lines: number;
   readonly lastClearLine: number | undefined;
@@ -101,6 +104,7 @@ export class WireService extends Service implements IWireService, IAgentJournal 
   declare readonly _serviceBrand: undefined;
 
   private readonly wireScope: string;
+  private spans: WireSpans | undefined;
   private lines = 0;
   private lastClearLine: number | undefined;
   private readonly agentId: string;
@@ -108,6 +112,7 @@ export class WireService extends Service implements IWireService, IAgentJournal 
   private writeDrain: Promise<void> | undefined;
   private lastWriteError: Error | undefined;
   private treeSnapshot: WireTree | undefined;
+  private pendingSwitch = false;
   private readonly replica: MutableReplica<WireReplicaRecord> = createReplica<WireReplicaRecord>();
   private replicaRevision = 0;
   private restoreChainsCache:
@@ -138,6 +143,7 @@ export class WireService extends Service implements IWireService, IAgentJournal 
     super();
     this.wireScope = scopeContext.scope();
     this.agentId = scopeContext.agentId;
+    this.spans = this.createSpans();
     this._register(this.log.acquire(this.wireScope, AGENT_WIRE_RECORD_KEY));
     this._register(
       this.log.bindWriteGuard(this.wireScope, AGENT_WIRE_RECORD_KEY, () =>
@@ -206,6 +212,7 @@ export class WireService extends Service implements IWireService, IAgentJournal 
       this.appendsDuringScan = undefined;
     }
     if (rescan) this.writeBuffer.length = 0;
+    this.spans = scan.spans;
     this.replica.reset(scan.entries);
     this.replicaRevision += 1;
     this.lines = scan.lines;
@@ -227,6 +234,23 @@ export class WireService extends Service implements IWireService, IAgentJournal 
     }
   }
 
+  private createSpans(): WireSpans | undefined {
+    return this.journalPath() === undefined ? undefined : new WireSpans();
+  }
+
+  spanView(): WireSpanView | undefined {
+    if (this.pendingSwitch) this.updateTreeSnapshot(this.runtimeLines(), this.lines);
+    return this.spans?.view(this.replicaRevision, this.journalRef.branch, (revision) => {
+      if (revision.generation !== this.replicaRevision || revision.branch !== this.journalRef.branch) return false;
+      try {
+        const disk = this.storage.revisionSync?.(this.wireScope, AGENT_WIRE_RECORD_KEY);
+        return disk?.revision === revision.file && disk.size === revision.size;
+      } catch {
+        return false;
+      }
+    });
+  }
+
   async ensureOpened(): Promise<void> {
     if (this.opened && !this.externallyModified()) return;
     await this.open();
@@ -239,6 +263,7 @@ export class WireService extends Service implements IWireService, IAgentJournal 
   private updateTreeSnapshot(entries: readonly WireLine[], lastLine: number): WireTree {
     const tree = parseTree(entries, lastLine);
     this.treeSnapshot = tree;
+    this.pendingSwitch = false;
     this.reportTreeDiagnostics(tree);
     return tree;
   }
@@ -269,10 +294,12 @@ export class WireService extends Service implements IWireService, IAgentJournal 
     this.replica.append(toReplicaEntry(item.persistent, this.lines, item.runtime));
     this.replicaRevision += 1;
     if (item.persistent.type === 'context.clear') this.lastClearLine = this.lines;
+    if (item.persistent.type === AGENT_SWITCHED_TYPE) this.pendingSwitch = true;
     if (this.observing) return;
     if (item.blobs.length === 0 && this.writeBuffer.length === 0) {
       this.log.append(this.wireScope, AGENT_WIRE_RECORD_KEY, item.persistent, {
         onError: onUnexpectedError,
+        onCommit: this.spans?.commit,
       });
       return;
     }
@@ -312,6 +339,7 @@ export class WireService extends Service implements IWireService, IAgentJournal 
       if (this.externallyModified()) return false;
       this.log.append(this.wireScope, AGENT_WIRE_RECORD_KEY, task.item.persistent, {
         onError: onUnexpectedError,
+        onCommit: this.spans?.commit,
       });
     } else if (task.truncation !== undefined) {
       await this.repairJournal(task.records, task.truncation);
@@ -550,8 +578,13 @@ export class WireService extends Service implements IWireService, IAgentJournal 
 
   private async readStableEntries(): Promise<JournalScan> {
     let truncation: AppendLogTruncation | undefined;
+    const spans = this.createSpans();
+    let span: AppendLogSpan | undefined;
+    let rawLine = 0;
     const source = this.log.read<WireRecord>(this.wireScope, AGENT_WIRE_RECORD_KEY, {
       adoptRevision: true,
+      onSpan: spans && ((value) => { span = value; }),
+      onScanned: spans && ((disk, lines, terminated) => spans.scanned(disk, rawLine, lines, terminated)),
       onTruncate: (info) => {
         truncation = info;
       },
@@ -560,7 +593,6 @@ export class WireService extends Service implements IWireService, IAgentJournal 
     let needsRewrite = false;
     let newerWireVersion = false;
     let recordIndex = 0;
-    let rawLine = 0;
     let hasRecords = false;
     let lastClearRaw: number | undefined;
     let lastClearIndex: number | undefined;
@@ -632,6 +664,7 @@ export class WireService extends Service implements IWireService, IAgentJournal 
         needsRewrite && normalized.type === 'metadata'
           ? { ...normalized, min_protocol_version: WIRE_MIN_READER_VERSION }
           : normalized;
+      if (span !== undefined) spans?.add(rawLine, span);
       push(outputRecord, fromPersistentWireRecord(outputRecord), rawLine);
       if (outputRecord.type !== 'metadata') {
         recordIndex++;
@@ -655,6 +688,7 @@ export class WireService extends Service implements IWireService, IAgentJournal 
     );
     return {
       entries,
+      spans: compacted ? this.createSpans() : spans,
       lines: compacted ? scanned.length : rawLine,
       lastClearLine: compacted ? lastClearIndex : lastClearRaw,
       rewriteRecords: compacted ? scanned.map((item) => item.persistent) : undefined,
@@ -691,6 +725,7 @@ export class WireService extends Service implements IWireService, IAgentJournal 
     }
     let failure: { readonly error: unknown } | undefined;
     await this.log.rewrite(this.wireScope, AGENT_WIRE_RECORD_KEY, records, {
+      onCommit: this.spans?.commit,
       onError: (error) => {
         failure = { error };
       },
@@ -714,6 +749,7 @@ export class WireService extends Service implements IWireService, IAgentJournal 
         AGENT_WIRE_RECORD_KEY,
         records,
         truncation,
+        { onCommit: this.spans?.commit },
       );
       if (outcome !== 'failed') return;
     }

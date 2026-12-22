@@ -67,6 +67,37 @@ describe('AppendLogStore', () => {
     return out;
   }
 
+  it('locates complete JSONL bytes across split UTF-8, blanks, CRLF and an unterminated tail', async () => {
+    const bytes = enc.encode('"你"\r\n\n"好"');
+    const log = appendLog(chunkedStorage(Array.from(bytes, (byte) => Uint8Array.of(byte))));
+    const spans: unknown[] = [];
+    const records = [];
+    for await (const item of log.read(SCOPE, KEY, { onSpan: (span) => spans.push(span) })) {
+      records.push(item);
+    }
+    expect(records).toEqual(['你', '好']);
+    expect(spans).toEqual([{ rawLine: 1, start: 0, end: 7 }, { rawLine: 3, start: 8, end: 13 }]);
+  });
+
+  it('confirms each byte range once after a partial batch is durably retried', async () => {
+    const append = storage.append.bind(storage);
+    storage.append = async (scope, key, bytes, options) => {
+      await append(scope, key, bytes.subarray(0, 3), options);
+      throw new Error('partial');
+    };
+    const commits: unknown[] = [];
+    const onCommit = (span: unknown) => commits.push(span);
+    record.append(SCOPE, KEY, '你', { onCommit });
+    record.append(SCOPE, KEY, '好', { onCommit });
+    await expect(record.flush()).rejects.toThrow('partial');
+    expect(commits).toEqual([]);
+    storage.append = append;
+    record.append(SCOPE, KEY, 1, { onCommit });
+    await record.flush();
+    expect(commits).toMatchObject([{ start: 0, end: 6 }, { start: 6, end: 12 }, { start: 12, end: 14 }]);
+    expect(await collect(SCOPE, KEY)).toEqual(['你', '好', 1]);
+  });
+
   it('reads nothing from an empty log', async () => {
     expect(await collect<Rec>(SCOPE, KEY)).toEqual([]);
   });

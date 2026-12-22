@@ -1,6 +1,7 @@
 import type { ILogService } from '#/_base/log/log';
 import type { ITelemetryService } from '#/app/telemetry/telemetry';
 import type {
+  AppendLogRewriteOptions,
   AppendLogTruncation,
   IAppendLogStore,
 } from '#/persistence/interface/appendLogStore';
@@ -23,6 +24,7 @@ export async function repairWireJournal(
   key: string,
   records: readonly unknown[],
   truncation: AppendLogTruncation,
+  options?: AppendLogRewriteOptions,
 ): Promise<'repaired' | 'failed'> {
   const { appendLog, storage, log, telemetry } = services;
   let backupCreated = false;
@@ -39,7 +41,7 @@ export async function repairWireJournal(
         backupCreated = true;
       }
     }
-    await appendLog.rewrite(scope, key, records);
+    await appendLog.rewrite(scope, key, records, options);
   } catch (error) {
     outcome = 'failed';
     repairError = error;

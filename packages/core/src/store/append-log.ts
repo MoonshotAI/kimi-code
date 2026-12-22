@@ -23,7 +23,21 @@ export class AppendLogCorruptedError extends StorageError {
   }
 }
 
+export interface AppendLogSpan {
+  readonly rawLine: number;
+  readonly start: number;
+  readonly end: number;
+}
+
+export interface AppendLogCommit {
+  readonly start: number;
+  readonly end: number;
+  readonly disk: StorageRevision;
+  readonly base: StorageRevision | undefined;
+}
+
 export interface AppendLogOptions {
+  readonly onCommit?: (commit: AppendLogCommit) => void;
   readonly onError?: (error: unknown) => void;
 }
 
@@ -34,6 +48,8 @@ export interface AppendLogTruncation {
 }
 
 export interface AppendLogReadOptions {
+  readonly onSpan?: (span: AppendLogSpan) => void;
+  readonly onScanned?: (disk: StorageRevision, lines: number, terminated: boolean) => void;
   readonly onTruncate?: (truncation: AppendLogTruncation) => void;
   readonly adoptRevision?: boolean;
 }
@@ -43,9 +59,7 @@ export interface AppendLogWrite {
   readonly key: string;
 }
 
-export interface AppendLogRewriteOptions {
-  readonly onError?: (error: unknown) => void;
-}
+export type AppendLogRewriteOptions = AppendLogOptions;
 
 export interface AppendLogDisposable {
   dispose(): void;
@@ -97,8 +111,8 @@ export async function drainAppendLogRetirements(): Promise<void> {
 
 interface AppendRecovery {
   readonly batch: unknown[];
+  readonly base: StorageRevision;
   readonly encoded: Uint8Array;
-  readonly baseLength: number;
   readonly externallyModifiedAtStart: boolean;
 }
 
@@ -124,6 +138,7 @@ interface LogState {
   inFlightBytes: number;
   rewriteInFlight: number | undefined;
   guardWarned: boolean;
+  confirmations?: AppendLogOptions['onCommit'][];
   onError?: (error: unknown) => void;
 }
 
@@ -168,22 +183,30 @@ export class AppendLogStore {
     this.listeners.clear();
   }
 
+  private reportListenerError(error: unknown): void {
+    try {
+      this.unexpectedError(error);
+    } catch (handlerError) {
+      log.error({ err: error, handlerError }, 'append log error handler failed');
+    }
+  }
+
   private publish(write: AppendLogWrite): void {
     for (const entry of Array.from(this.listeners)) {
       try {
         entry.listener.call(entry.thisArg, write);
       } catch (error) {
-        try {
-          this.unexpectedError(error);
-        } catch (handlerError) {
-          log.error({ err: error, handlerError }, 'append log error handler failed');
-        }
+        this.reportListenerError(error);
       }
     }
   }
 
   append<R>(scope: string, key: string, record: R, options?: AppendLogOptions): void {
     const state = this.state(scope, key);
+    if (options?.onCommit !== undefined) {
+      state.confirmations ??= [];
+      state.confirmations[state.pending.length] = options.onCommit;
+    }
     state.pending.push(record);
     if (state.storageFailure !== undefined && !state.failureWarned) {
       state.failureWarned = true;
@@ -212,6 +235,7 @@ export class AppendLogStore {
       const textDecoder = new TextDecoder();
       let carry: Uint8Array[] = [];
       let lineNumber = 0;
+      let position = 0;
       for await (const chunk of this.storage.readStream(scope, key)) {
         let start = 0;
         for (
@@ -237,22 +261,33 @@ export class AppendLogStore {
             onTruncate({ lineNumber, reason: 'corrupted', cause: error });
             return;
           }
-          if (record !== undefined) yield record;
+          const end = position + bytes.byteLength;
+          if (record !== undefined) {
+            options?.onSpan?.({ rawLine: lineNumber, start: position, end });
+            yield record;
+          }
+          position = end;
         }
         if (start < chunk.byteLength) carry.push(chunk.subarray(start));
       }
       if (carry.length > 0) {
-        const pending = textDecoder.decode(concatBytes(carry));
+        const bytes = concatBytes(carry);
+        const pending = textDecoder.decode(bytes);
         if (pending.length > 0) {
           lineNumber++;
           const record = this.parseLine<R>(pending, scope, key, lineNumber, true);
           if (record !== undefined) {
+            options?.onSpan?.({ rawLine: lineNumber, start: position, end: position + bytes.byteLength });
             yield record;
           } else if (onTruncate !== undefined) {
             const line = pending.endsWith('\r') ? pending.slice(0, -1) : pending;
             if (line.length > 0) onTruncate({ lineNumber, reason: 'truncated' });
           }
         }
+        position += bytes.byteLength;
+      }
+      if (atStart?.size === position && state.cutoverEpoch === cutoverEpochAtStart && readEpoch === state.readEpoch) {
+        options?.onScanned?.(atStart, lineNumber, carry.length === 0);
       }
     } finally {
       if (
@@ -317,7 +352,11 @@ export class AppendLogStore {
         state.committedBeforeRewrite = 0;
         state.guardWarned = false;
         state.knownLength = encoded.length;
-        state.knownRevision = this.diskState(scope, key)?.revision;
+        const disk = this.diskState(scope, key);
+        state.knownRevision = disk?.revision;
+        if (options?.onCommit !== undefined && disk?.size === encoded.length) {
+          this.confirm(encoded, disk, undefined, () => options.onCommit);
+        }
         return true;
       } catch (error) {
         state.rewriteInFlight = undefined;
@@ -392,7 +431,7 @@ export class AppendLogStore {
       const modified = this.modified(state, disk);
       if (guard === undefined || !modified) {
         state.guardWarned = false;
-        return { length: disk?.size, modified };
+        return { disk, modified };
       }
     }
     if (!state.guardWarned) {
@@ -561,6 +600,31 @@ export class AppendLogStore {
     if (failure !== undefined) throw failure.error;
   }
 
+  private confirm(
+    encoded: Uint8Array,
+    disk: StorageRevision,
+    base: StorageRevision | undefined,
+    listener: (index: number) => AppendLogOptions['onCommit'],
+  ): void {
+    const offset = disk.size - encoded.length;
+    let start = 0;
+    let index = 0;
+    for (let lf = encoded.indexOf(LF); lf !== -1; lf = encoded.indexOf(LF, start)) {
+      const end = lf + 1;
+      try {
+        listener(index++)?.({ start: offset + start, end: offset + end, disk, base });
+      } catch (error) {
+        this.reportListenerError(error);
+      }
+      start = end;
+    }
+  }
+
+  private dequeue(state: LogState, count: number): void {
+    state.pending.splice(0, count);
+    state.confirmations?.splice(0, count);
+  }
+
   private async drain(
     scope: string,
     key: string,
@@ -571,7 +635,7 @@ export class AppendLogStore {
     await state.ready;
     if (state.cutoverEpoch !== cutoverEpoch) return false;
     if (state.committedBeforeRewrite > 0) {
-      state.pending.splice(0, state.committedBeforeRewrite);
+      this.dequeue(state, state.committedBeforeRewrite);
       state.committedBeforeRewrite = 0;
     }
     let wrote = false;
@@ -597,7 +661,7 @@ export class AppendLogStore {
       }
       const start = this.checkAppend(scope, key, state);
       if (start === undefined) return wrote;
-      const baseLength = recovery?.baseLength ?? start.length;
+      const base = recovery?.base ?? start.disk;
       const externallyModifiedAtStart = recovery?.externallyModifiedAtStart ?? start.modified;
       try {
         state.inFlightBytes = encoded.length - offset;
@@ -606,42 +670,46 @@ export class AppendLogStore {
         state.recovery = undefined;
         wrote = true;
         if (state.knownLength !== undefined) state.knownLength += encoded.length;
-        if (!externallyModifiedAtStart && (state.readEpoch > 0 || state.knownLength !== undefined)) {
-          state.knownRevision = this.diskState(scope, key)?.revision;
+        const confirmations = state.confirmations;
+        const adopt = !externallyModifiedAtStart && (state.readEpoch > 0 || state.knownLength !== undefined);
+        const disk = adopt || confirmations !== undefined ? this.diskState(scope, key) : undefined;
+        if (adopt) state.knownRevision = disk?.revision;
+        if (confirmations !== undefined && base !== undefined && disk?.size === base.size + encoded.length) {
+          this.confirm(encoded, disk, base, (index) => confirmations[index]);
         }
         state.appendedBytes += encoded.length;
         if (wroteBox !== undefined) wroteBox.value = true;
       } catch (error) {
         state.inFlightBytes = 0;
-        if (baseLength === undefined) {
+        if (base === undefined) {
           if (state.storageFailure === undefined) {
             state.storageFailure = { error };
             state.failureWarned = false;
           }
           throw state.storageFailure.error;
         }
-        state.recovery = { batch, encoded, baseLength, externallyModifiedAtStart };
+        state.recovery = { batch, encoded, base, externallyModifiedAtStart };
         throw error;
       }
       if (state.cutoverEpoch !== cutoverEpoch) {
         state.committedBeforeRewrite = batch.length;
         return wrote;
       }
-      state.pending.splice(0, batch.length);
+      this.dequeue(state, batch.length);
     }
     return wrote;
   }
 
   private async recoveryOffset(scope: string, key: string, recovery: AppendRecovery): Promise<number> {
     const diskLength = (await this.storage.size(scope, key)) ?? 0;
-    const suffixLength = diskLength - recovery.baseLength;
+    const suffixLength = diskLength - recovery.base.size;
     if (suffixLength < 0 || suffixLength > recovery.encoded.length) {
       throw this.recoveryConflict(scope, key, recovery);
     }
     if (suffixLength === 0) return 0;
     let offset = 0;
     for await (const chunk of this.storage.readStream(scope, key, {
-      start: recovery.baseLength,
+      start: recovery.base.size,
       end: diskLength - 1,
     })) {
       for (const byte of chunk) {
@@ -659,7 +727,7 @@ export class AppendLogStore {
     return this.createStorageError(
       StorageErrors.codes.STORAGE_CORRUPTED,
       `append-log ${scope}/${key}: unexpected content during append recovery`,
-      { details: { scope, key, baseLength: recovery.baseLength } },
+      { details: { scope, key, baseLength: recovery.base.size } },
     );
   }
 }

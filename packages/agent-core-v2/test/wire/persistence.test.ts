@@ -14,6 +14,7 @@ import {
   type WireRecord,
 } from '#/index';
 import { IWireService } from '#/wire/wire';
+import { WireService } from '#/wire/wireService';
 import type { IAgentBlobService } from '#/agent/blob/agentBlobService';
 import { noopTelemetryService } from '#/app/telemetry/telemetry';
 import { FileStorageService } from '#/persistence/backends/node-fs/fileStorageService';
@@ -299,6 +300,113 @@ describe('wire record append-log persistence', () => {
         created_at: 1,
       },
     ]);
+  });
+});
+
+describe('durable wire spans', () => {
+  const prompt: WireRecord = { type: 'turn.prompt', input: [{ type: 'text', text: '你好' }], origin: { kind: 'user' } };
+
+  it('locates committed physical lines and rejects stale views after undo and same-size replacement', async () => {
+    const { dir, log, storage } = await createFileAppendLogHarness();
+    const svc = createAgentWireHarness(log, storage);
+    await svc.seal();
+    const path = join(dir, SCOPE, KEY);
+    const header = await readFile(path, 'utf8');
+    const first = `${header}\r\n${JSON.stringify(prompt)}\r\n`;
+    await writeFile(path, first);
+    await svc.open();
+    const initial = svc.spanView?.();
+    expect(initial?.get(2)).toMatchObject({ rawLine: 3, start: Buffer.byteLength(header) + 2, end: Buffer.byteLength(first) });
+    svc.appendRecord(prompt);
+    expect(initial?.get(2)).toBeUndefined();
+    expect(svc.spanView?.()?.get(3)).toBeUndefined();
+    await svc.flush();
+    const appended = svc.spanView?.();
+    const bytes = await readFile(path);
+    expect(appended?.get(3)).toMatchObject({ rawLine: 4, start: Buffer.byteLength(first), end: bytes.length });
+    await svc.switchBranch({ turns: 1 });
+    expect(appended?.get(3)).toBeUndefined();
+    const switched = svc.spanView?.();
+    expect(switched?.get(2)?.revision.branch).toBe('b1');
+    await writeFile(path, (await readFile(path, 'utf8')).replace('你好', '世界'));
+    expect(switched?.get(2)).toBeUndefined();
+    expect(svc.spanView?.()).toBeUndefined();
+  });
+
+  it('reads an unterminated tail as an observer and never publishes its local append', async () => {
+    const { log, storage, dir } = await createFileAppendLogHarness();
+    const svc = createAgentWireHarness(log, storage);
+    await svc.seal();
+    const path = join(dir, SCOPE, KEY);
+    const header = await readFile(path, 'utf8');
+    const content = header + JSON.stringify(prompt);
+    await writeFile(path, content);
+    if (!(svc instanceof WireService)) throw new Error('Expected a file wire');
+    await svc.openReadOnly();
+    expect(svc.spanView()?.get(2)).toMatchObject({ start: Buffer.byteLength(header), end: Buffer.byteLength(content) });
+    svc.appendRecord(prompt);
+    await svc.flush();
+    expect(svc.spanView()?.get(3)).toBeUndefined();
+    expect(await readFile(path, 'utf8')).toBe(content);
+  });
+
+  it('reads a concurrent append by exact byte range without rescanning the journal', async () => {
+    const { log, storage } = await createFileAppendLogHarness();
+    const svc = createAgentWireHarness(log, storage);
+    await svc.seal();
+    let scans = 0;
+    const stream = storage.readStream.bind(storage);
+    storage.readStream = async function* (scope, key, range) {
+      yield* stream(scope, key, range);
+      if (!range && ++scans === 1) svc.appendRecord(prompt);
+    };
+    await svc.open();
+    await svc.flush();
+    const chains = svc.readRestoreChains();
+    const view = svc.spanView?.();
+    const { start, end } = view!.get(2)!;
+    const chunks = [];
+    for await (const chunk of storage.readStream(SCOPE, KEY, { start, end: end - 1 })) chunks.push(chunk);
+    expect(Buffer.concat(chunks).toString()).toBe(`${JSON.stringify(prompt)}\n`);
+    expect(view?.current()).toBe(true);
+    expect(svc.readRestoreChains()).toBe(chains);
+    expect(scans).toBe(1);
+  });
+
+  it('binds the view to a directly appended switch before any chain reader runs', async () => {
+    const { log, storage } = await createFileAppendLogHarness();
+    const svc = createAgentWireHarness(log, storage);
+    await svc.open();
+    svc.appendRecord({ type: 'agent.switched', branch: 'side', base: { branch: 'main', line: 1 } });
+    await svc.flush();
+    expect(svc.spanView?.()?.revision.branch).toBe('side');
+  });
+
+  it('rejects a mixed batch with a foreign record between local appends', async () => {
+    const { log, storage } = await createFileAppendLogHarness();
+    const svc = createAgentWireHarness(log, storage);
+    await svc.open();
+    svc.appendRecord(prompt);
+    log.append(SCOPE, KEY, { type: 'context.clear' });
+    svc.appendRecord(prompt);
+    await svc.flush();
+    expect(svc.spanView?.()).toBeUndefined();
+    await svc.open();
+    expect(svc.spanView?.()?.get(4)?.rawLine).toBe(4);
+  });
+
+  it.each(['', 'broken\n'])('locates the rewritten journal after migration or repair: %j', async (tail) => {
+    const { dir, log, storage } = await createFileAppendLogHarness();
+    const svc = createAgentWireHarness(log, storage);
+    await log.rewrite(SCOPE, KEY, [prompt]);
+    const path = join(dir, SCOPE, KEY);
+    if (tail) await writeFile(path, tail, { flag: 'a' });
+    await svc.open();
+    const bytes = await readFile(path);
+    const view = svc.spanView?.();
+    expect(view?.get(2)).toMatchObject({ rawLine: 2, start: bytes.indexOf(10) + 1, end: bytes.length });
+    expect(view?.get(3)).toBeUndefined();
+    expect(JSON.parse(bytes.subarray(view!.get(2)!.start).toString())).toEqual((await drainJournal(svc))[1]);
   });
 });
 

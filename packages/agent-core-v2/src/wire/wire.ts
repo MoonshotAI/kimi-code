@@ -1,6 +1,7 @@
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
 
 import type { IAgentJournal } from './journal';
+import type { WireSpanView } from './wireSpans';
 import type { RecordDehydrator, WireRecord } from './record';
 
 export { ForkLineError, type ForkLineFailure } from './tree';
@@ -20,6 +21,7 @@ export interface IWireService extends IAgentJournal {
   readonly _serviceBrand: undefined;
   readonly readOnly?: boolean;
   beginClose?(): void;
+  spanView?(): WireSpanView | undefined;
 
   seal(): Promise<void>;
   open(): Promise<void>;
