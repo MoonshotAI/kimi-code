@@ -1773,6 +1773,7 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
   private bellsSeen = 0;
   private bellTail = '';
   private reportsFocus = false;
+  private behindSessionList: readonly string[] | undefined;
   private recalled: string | undefined;
   private readonly keyboardStack: number[] = [];
   private keyboardTail = '';
@@ -2979,12 +2980,19 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     await this.waitForStop('interrupt()', screen);
   }
 
-  async glanceAtSessions(): Promise<void> {
+  async openSessionList(): Promise<void> {
     const before = await this.readPainted();
-    this.assertEmptyInput('glanceAtSessions()', before);
-    const shown = rowsAboveEditor(before);
+    if (!this.turnOver(before)) throw this.failure('openSessionList() needs an idle product: the CLI refuses /sessions while a turn runs.', before);
+    this.assertEmptyInput('openSessionList()', before);
     await this.command(SESSIONS_COMMAND);
     await this.wait('/sessions to list the sessions', (screen) => sessionCards(screen));
+    this.behindSessionList = rowsAboveEditor(before);
+  }
+
+  async leaveSessionList(): Promise<void> {
+    const shown = this.behindSessionList;
+    if (shown === undefined) throw this.failure('leaveSessionList() needs the session list open; open it with openSessionList() first.', await this.read());
+    this.behindSessionList = undefined;
     this.write(KEYS.escape);
     await this.wait('Esc to close the session list and give the input box back', (screen) => (screen.input === 'editor' && sessionCards(screen) === undefined ? true : undefined));
     let now: readonly string[] = [];
@@ -2995,7 +3003,7 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
       });
     } catch (cause) {
       const missing = shown.filter((row) => !now.includes(row));
-      throw new Error(this.failure(`glanceAtSessions() closed the session list with Esc, but the conversation no longer looks as before; these rows are gone: ${JSON.stringify(missing)}.`, await this.read()).message, { cause });
+      throw new Error(this.failure(`leaveSessionList() closed the session list with Esc, but the conversation no longer looks as before; these rows are gone: ${JSON.stringify(missing)}.`, await this.read()).message, { cause });
     }
   }
 
