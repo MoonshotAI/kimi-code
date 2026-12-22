@@ -239,6 +239,22 @@ describe('EnvironmentRegistry', () => {
     remote.dispose();
   });
 
+  it('leaves a process that asks to be kept running when the host exits', () => {
+    registry.register(fakeEnvironment('local', 'one'));
+    const lease = registry.acquire({ environmentId: 'local' });
+    const forceKillSync = vi.fn();
+    let kept = true;
+    lease.track({ dispose: () => {}, forceKillSync }, 'session-1', { keepOnExit: () => kept });
+
+    registry.killTrackedProcessesSync();
+    expect(forceKillSync).not.toHaveBeenCalled();
+
+    kept = false;
+    registry.killTrackedProcessesSync();
+    expect(forceKillSync).toHaveBeenCalledOnce();
+    lease.dispose();
+  });
+
   it('keeps force-killing tracked processes while a dispose is still waiting on their owners', async () => {
     registry.register(fakeEnvironment('local', 'one'));
     const lease = registry.acquire({ environmentId: 'local' });

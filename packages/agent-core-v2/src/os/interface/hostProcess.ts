@@ -33,6 +33,8 @@ export interface IHostProcess {
    * Returns false once none are left.
    */
   signalLeftovers?(signal: NodeJS.Signals | 0): boolean;
+  /** Stops the running process from keeping this one alive. */
+  unref?(): void;
   dispose(): void | Promise<void>;
 }
 

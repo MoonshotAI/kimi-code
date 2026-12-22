@@ -327,6 +327,10 @@ class HostProcess implements IHostProcess {
     return signalReaches(-this.pid, signal);
   }
 
+  unref(): void {
+    this._child.unref();
+  }
+
   dispose(): void {
     if (this._disposed) return;
     this._disposed = true;

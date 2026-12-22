@@ -174,7 +174,9 @@ export class EnvironmentRegistry {
         };
         entry.resources.add(record);
         if (forceKillSync !== undefined) {
-          this.rememberKillable(record, forceKillSync);
+          this.rememberKillable(record, () => {
+            if (options?.keepOnExit?.() !== true) forceKillSync();
+          });
           const release = (): void => {
             this.forgetKillable(record);
             if (signalLeftovers !== undefined) this.adoptLeftovers({ sessionId, signal: signalLeftovers });

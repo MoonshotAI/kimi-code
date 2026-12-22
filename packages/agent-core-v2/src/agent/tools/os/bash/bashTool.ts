@@ -1,6 +1,7 @@
 import { open, stat, type FileHandle } from 'node:fs/promises';
 import type { Readable } from 'node:stream';
 
+import { CLOSED } from '@moonshot-ai/core/loop/contract/outcome';
 import { textToolContent } from '@moonshot-ai/core/tool/tool-executor';
 import type {
   ToolExecuteContext,
@@ -22,6 +23,7 @@ import {
 } from '#/agent/toolExecutor/toolPrepared';
 import { IAgentTaskOutputService } from '#/features/task/agent/taskOutput';
 import { resolveAgentTaskConfig } from '#/features/task/agent/configSection';
+import { SessionClosedError } from '#/features/task/agent/task';
 import { IConfigService } from '#/app/config/config';
 import type { IHostProcess, IHostProcessService } from '#/os/interface/hostProcess';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
@@ -250,12 +252,21 @@ export class BashTool implements IBashTool {
     prepared.stop = (context) => {
       stopWhileStarting = context;
     };
+    let detached = startsInBackground;
+    // Only a command that writes straight to its output file can outlive this process.
+    const keepsRunning = (): boolean =>
+      detached && proc.outputFile !== undefined && resolveAgentTaskConfig(this.config)?.keepAliveOnExit === true;
+    const leavesRunning = (reason: unknown): boolean =>
+      (reason === CLOSED || reason instanceof SessionClosedError) && keepsRunning();
     let proc: IHostProcess;
     try {
       proc = lease.track(
         await this.spawn(lease.environment.process!, view, args.cwd, command, candidateOutputFile),
         this.ctx.sessionId,
-        { endLeftovers: resolveAgentTaskConfig(this.config)?.keepAliveOnExit !== true },
+        {
+          endLeftovers: resolveAgentTaskConfig(this.config)?.keepAliveOnExit !== true,
+          keepOnExit: keepsRunning,
+        },
       );
     } catch (error) {
       lease.dispose();
@@ -265,9 +276,9 @@ export class BashTool implements IBashTool {
 
     const outputFile = proc.outputFile;
     const directOutput = outputFile !== undefined ? ctx.useOutputFile() : undefined;
-    let detached = startsInBackground;
     let timedOut = false;
     let stopReason: string | undefined;
+    let leftRunning = false;
     let outputLimitTripped = false;
     let outputBytes = 0;
     let detachScenario: 'foreground_detached' | 'foreground_detached_by_user' = 'foreground_detached_by_user';
@@ -323,6 +334,7 @@ export class BashTool implements IBashTool {
           timeoutMs,
           timedOut: status === 'timed_out' || undefined,
           stopReason,
+          leftRunning: leftRunning || undefined,
         },
       });
     };
@@ -386,6 +398,15 @@ export class BashTool implements IBashTool {
       };
     });
     const stop = ({ reason, abandon }: BashStopContext): void => {
+      if (proc.exitCode === null && leavesRunning(reason)) {
+        leftRunning = true;
+        stopReason = `The session closed and left this command running (pid ${String(proc.pid)}). It is no longer tracked; stop it with kill when it is not needed.`;
+        setFields('running', null);
+        proc.unref?.();
+        lease.dispose();
+        abandon();
+        return;
+      }
       if (!detached && isBashUserCancellation(reason)) {
         prepared.interruptionResult = (abort) => {
           if (builder.nChars === 0) return undefined;
@@ -435,7 +456,7 @@ export class BashTool implements IBashTool {
       try {
         const outcome = await executeProcess(proc, signal, onProcessOutput, (text) => {
           ctx.write(text);
-        });
+        }, leavesRunning);
         status = timedOut ? 'timed_out' : outcome.exitCode === 0 ? 'completed' : 'failed';
       } catch (error) {
         status = timedOut ? 'timed_out' : signal.aborted ? 'killed' : 'failed';
@@ -701,6 +722,7 @@ async function executeProcess(
   signal: AbortSignal,
   onOutput: (kind: ProcessOutputKind, text: string) => void,
   write: (text: string) => void,
+  leavesRunning: (reason: unknown) => boolean,
 ): Promise<{ readonly exitCode: number | null }> {
   const forwardOutput = (kind: ProcessOutputKind, text: string): void => {
     if (text.length === 0) return;
@@ -714,6 +736,7 @@ async function executeProcess(
   void streamDrained.catch(() => {});
 
   const requestStop = (): void => {
+    if (leavesRunning(signal.reason)) return;
     void proc.kill('SIGTERM').catch(() => {});
   };
   if (signal.aborted) requestStop();
