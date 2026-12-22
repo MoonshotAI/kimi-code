@@ -141,7 +141,9 @@ function createTaskViews() {
 
   const tasks = computed<TaskItem[]>(() => {
     const _trackedTick = taskClock.tick.value;
-    const items = activeAppTasks.value.map(toUiTask);
+    const items = activeAppTasks.value
+      .filter((task) => !(task.kind === 'subagent' && task.runInBackground === true && task.agentId === undefined))
+      .map(toUiTask);
     const sid = sessionsStore().activeSessionId;
     if (sid) {
       const runtime = sessionRuntimeStore().runtimeFor(sid);

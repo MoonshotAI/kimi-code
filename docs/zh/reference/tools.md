@@ -90,7 +90,7 @@ Plan 模式是一种受约束的工作状态，只能由用户打开（`Shift-Ta
 | 工具 | 默认审批 | 说明 |
 | --- | --- | --- |
 | `Agent` | 自动放行 | 派生 subagent 执行子任务 |
-| `AgentSwarm` | 自动放行；仅在 swarm mode 中可用 | 启动基于 item 的 subagent，或恢复已有 subagent |
+| `AgentSwarm` | 自动放行 | 在后台并行启动异构 subagent 任务，或恢复已有 subagent |
 | `AskUserQuestion` | 自动放行 | 向用户提问以获取结构化输入 |
 | `NotifyUser` | 自动放行 | 在轮次进行中向用户展示一条简短的进展更新 |
 | `Skill` | 自动放行 | 调用已注册的 inline Skill |
@@ -114,27 +114,29 @@ Agent 任务默认 2 小时超时，可通过 `config.toml` 的 `[subagent] time
 
 多个前台 `Agent` 调用在同一步运行时，TUI 会合并展示，并为每个 subagent 显示运行、等待、完成或失败状态以及已耗时长。subagent 体系细节见 [Agent 与 subagent](../customization/agents.md)。
 
-**`AgentSwarm`** 可以从共享的 `prompt_template` 和 `items` 数组启动 subagent，也可以通过 `resume_agent_ids` 恢复已有 subagent，或在一次调用中同时使用两者。本工具仅在开启 swarm mode 后运行，可输入 `/swarm` 或将 [`KIMI_CODE_SWARM`](../configuration/env-vars.md#运行时开关) 设为真值让新会话默认进入。swarm mode 未开启时，调用会被拒绝，不会启动任何 subagent。
+**`AgentSwarm`** 由 main agent 作为协调者自由拆解任务：通过 `tasks` 数组为每个新 subagent 指定独立的 `prompt`，并可单独指定 `subagent_type` 和 `model`；也可以通过 `resume_agent_ids` 恢复已有 subagent，或在一次调用中同时混用两者。本工具不要求开启 swarm mode，agent 可在任何时候自行调用（例如用户说「swarm it」时直接调用），也可在同一响应中多次调用或与其他工具混用，连续启动多批 subagent。
 
 | 参数 | 是否必填 | 说明 |
 | --- | --- | --- |
-| `prompt_template` | 启动新 subagent 时必填 | 必须包含 <code v-pre>{{item}}</code> 占位符的模板 |
-| `items` | 启动新 subagent 时必填 | 每个 item 替换占位符并启动一个新的 subagent |
-| `resume_agent_ids` | 可选 | 要恢复的已有 subagent，可与 `items` 同时使用 |
-| `subagent_type` | 可选 | 所有新启动 subagent 使用的类型，默认 `coder` |
-| `model` | 可选 | 新启动 subagent 使用的 [subagent 模型池](../configuration/config-files.md#subagent-模型池) 别名；未配置模型池时传入会报错 |
+| `description` | 必填 | 本批 swarm 的简短说明 |
+| `tasks` | 可选 | 新 subagent 任务数组，每项含 `prompt`，可选 `description`（成员列表中的短标签）、`subagent_type`、`model`；与 `resume_agent_ids` 至少提供一项 |
+| `resume_agent_ids` | 可选 | 要恢复的已有 subagent `agent_id` 到提示词的映射；恢复的 subagent 先于 `tasks` 启动，并保持原有模型和类型 |
+| `subagent_type` | 可选 | `tasks` 中未单独指定 `subagent_type` 项的默认类型，默认 `coder` |
+| `model` | 可选 | `tasks` 中未单独指定 `model` 项的默认 [subagent 模型池](../configuration/config-files.md#subagent-模型池) 别名；未配置模型池时传入会报错 |
 
-未传入 `model` 时，新启动的 subagent 自动绑定池中唯一的候选；候选有 2 个及以上时必须传入 `model`。未配置模型池时则继承调用方模型。恢复的 subagent 保持其原有模型。未传 `items` 时传入 `model` 会报错。
+模型选择：未指定 `model` 时，新 subagent 自动绑定池中唯一候选；候选有 2 个及以上时，每个新 subagent 都必须通过 `tasks` 项的 `model` 或顶层 `model` 指定池内别名。未配置模型池时继承调用方模型；恢复的 subagent 保持原有模型。只对已有 subagent 做恢复（无 `tasks`）时传入顶层 `model` 会报错。
 
-不传 `resume_agent_ids` 时，本工具要求至少 2 个 item；传入时可以恢复 1 个或多个已有 subagent。本工具最多支持 128 个 subagent，会等待全部 subagent 完成并返回聚合报告。
+不传 `resume_agent_ids` 时 `tasks` 至少要有 1 项；同一调用中 `tasks` 与 `resume_agent_ids` 合计最多 128 个 subagent。新任务的 `prompt` 不能重复；参数、模型、subagent 类型或 `KIMI_CODE_AGENT_SWARM_MAX_CONCURRENCY` 校验失败会在启动任何子 Agent 之前直接报错，不会启动部分 subagent。
 
-每个 subagent 默认 2 小时超时，可通过 `config.toml` 的 [`[swarm] timeout_ms`](../configuration/config-files.md#swarm) 或 `KIMI_CODE_SWARM_TIMEOUT_MS` 环境变量配置。设为 `0` 表示不限制时间。使用 `kimi -p` 启动的 print 模式默认不限制时间。超时的 subagent 会被中止，并在聚合报告中标记为失败。
+所有 subagent 都在后台运行。工具立即返回启动回执（含批次 `task_id` 和成员清单），不阻塞 main agent 当前轮次。整批全部结束（含排队启动和供应商限流自动重试）后，系统通过任务完成 `<notification>` 自动唤醒 main agent，通知中带有 `<agent_swarm_result>` 汇总报告预览；完整报告可用 `TaskOutput(task_id=..., timeout=0)` 读取，协调者中途也可用它查看进度，或用 `TaskStop(task_id=...)` 提前停止整批（停止时报告会同时列出已完成和中止的成员）。后续可用报告中的 `agent_id` 通过 `resume_agent_ids` 让特定成员返工。
 
-在 TUI 中，前台 swarm 会在输入框上方显示实时 `Agent swarm` 进度面板。若一次模型响应调用 `AgentSwarm`，该调用必须是响应中的唯一工具调用。如需运行多个 swarm，应先调用一个并等待结果，再调用下一个；若单个模板可以覆盖这些工作，也可以合并为一个 swarm。
+每个 subagent 默认 2 小时超时，可通过 `config.toml` 的 [`[swarm] timeout_ms`](../configuration/config-files.md#swarm) 或 `KIMI_CODE_SWARM_TIMEOUT_MS` 环境变量配置。设为 `0` 表示不限制时间。使用 `kimi -p` 启动的 print 模式默认不限制时间。超时的 subagent 会被中止，并在汇总报告中标记为失败。
 
-swarm mode 开启期间，`AgentSwarm` 会自动放行。权限规则只能按工具名 `AgentSwarm` 匹配，不支持 `AgentSwarm(swarm)` 这类参数模式。
+在 Desktop 中，`AgentSwarm` 卡片按实时成员状态显示排队、运行、限流暂停和完成进度，每行展示各自的任务标签、类型和模型；点击已启动的成员可打开其子 Agent 详情面板查看过程并继续交互，无法打开面板的已结束成员点击可展开结果详情。
 
-默认情况下，本工具会逐步提升并发且不设上限：立即启动 5 个 subagent，之后每 700 毫秒再启动 1 个。将 `KIMI_CODE_AGENT_SWARM_MAX_CONCURRENCY` 设为正整数可限制同时运行的 subagent 数量，不设置则不限制。若设置为非正整数的值，本次 AgentSwarm 调用会立即失败。
+`AgentSwarm` 默认自动放行。权限规则只能按工具名 `AgentSwarm` 匹配，不支持 `AgentSwarm(swarm)` 这类参数模式。
+
+默认情况下，本工具会逐步提升并发且不设上限：立即启动 5 个 subagent，之后每 700 毫秒再启动 1 个。将 `KIMI_CODE_AGENT_SWARM_MAX_CONCURRENCY` 设为正整数可限制同时运行的 subagent 数量，不设置则不限制。若设置为非正整数的值，本次 AgentSwarm 调用会在启动子 Agent 前立即失败。
 
 **`AskUserQuestion`** 以结构化多选题的形式向用户提问，适用于需要消歧或选择方案的场景。`questions` 参数接受 1–4 道题，每道题需提供 `question`（以 `?` 结尾）、`options`（2–4 个选项，每项含 `label` 和 `description`）以及可选的 `header`（最多 12 字符）和 `multi_select`（默认 false）。系统自动附加 "其他" 选项。在 Kimi Code for VS Code 中，包含多道题的提问支持 Back 导航，并在题目之间切换时保留已选择或自定义的答案。`background` 为 true 时启动后台问题任务并立即返回任务 ID；问题在本轮结束后仍保持待答，用户作答后答案会以通知形式直接送回 Agent。宿主未实现交互式提问能力时返回失败提示，Agent 应改为在文本回复中直接提问。
 

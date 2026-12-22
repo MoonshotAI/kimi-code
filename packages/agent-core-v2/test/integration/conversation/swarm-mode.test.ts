@@ -1,5 +1,5 @@
 import { deferred } from '@moonshot-ai/testkit/fixtures';
-import { bash, batch, call, held, httpError, say, type ScriptedStep } from '@moonshot-ai/testkit/model';
+import { bash, batch, call, held, say, type ScriptedStep } from '@moonshot-ai/testkit/model';
 import { afterEach, expect, it, vi } from 'vitest';
 
 import { recordingTelemetry, type TelemetryRecord } from '../../app/telemetry/stubs';
@@ -17,10 +17,16 @@ import {
 } from '../../harness';
 
 const model = useTestkitModel();
-const OFF = 'Swarm mode is off, so AgentSwarm did not run and no subagents were started.';
-const REVIEW = { description: 'Review files', prompt_template: 'Review {{item}}', items: ['src/a.ts', 'src/b.ts'] };
+const REVIEW = {
+  description: 'Review files',
+  tasks: [
+    { prompt: 'Review src/a.ts', description: 'Review A' },
+    { prompt: 'Review src/b.ts', description: 'Review B' },
+  ],
+};
 const PROMPT = 'Review the files.';
-const swarm = (args: Record<string, unknown> = {}) => call('AgentSwarm', { ...REVIEW, ...args });
+const swarm = (args: Record<string, unknown> = {}, id = 'swarm-1') =>
+  call('AgentSwarm', { ...REVIEW, ...args }, { id });
 
 let session: TestAgentContext;
 let telemetry: TelemetryRecord[];
@@ -54,6 +60,19 @@ async function ask(...steps: ScriptedStep[]): Promise<string[]> {
   return model().requests('main').at(-1)!.texts('tool').slice(earlier);
 }
 
+function toolResult(request: { view: { messages: readonly { role: string; callId?: string; text: string }[] } }, callId: string): string {
+  return request.view.messages
+    .filter((message) => message.role === 'tool' && message.callId === callId)
+    .map((message) => message.text)
+    .join('\n');
+}
+
+function taskIdFrom(ack: string): string {
+  const id = /^task_id: (\S+)$/m.exec(ack)?.[1];
+  if (id === undefined) throw new Error(`Missing task_id in launch acknowledgement: ${ack}`);
+  return id;
+}
+
 const questions = () => session.allEvents.filter(({ event }) => event === 'requestApproval').map(({ args }) => args);
 const announced = () =>
   session.allEvents.flatMap(({ type, event, args }) => {
@@ -63,136 +82,190 @@ const announced = () =>
 const tracked = () => telemetry.filter(({ event }) => event.startsWith('swarm_mode_')).map(({ event, properties }) => [event, properties?.['trigger']]);
 const delegated = () => model().requests().filter(({ firstUserText }) => firstUserText !== PROMPT);
 const delegatedTo = () => delegated().map(({ firstUserText, view }) => [firstUserText, view.model]).toSorted();
+const decodeEntities = (text: string): string =>
+  text.replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&quot;', '"').replaceAll('&amp;', '&');
+const allMainUserTexts = () => decodeEntities(model().requests('main').flatMap((request) => request.userTextsSinceReply).join('\n'));
 
-const HINT = '<resume_hint>Call AgentSwarm with resume_agent_ids using the agent_id values in this result to continue unfinished work.</resume_hint>';
+it('an agent can call a heterogeneous swarm in background without swarm mode, get notified on completion, and resume members', async () => {
+  await open(pool('fast', 'mock-model'));
+  model().scriptFor('Review src/a.ts', held('holdA', say('a is fine')), say('a is still fine'));
+  model().scriptFor('Fix src/b.ts', held('holdB', say('b is fixed')));
+  model().scriptFor('Review "c" & <d>', say('c is fine'));
 
-function idsIn(text: string | undefined): string[] {
-  return [...(text ?? '').matchAll(/ agent_id="([^"]+)"/g)].map(([, id]) => id!);
-}
-
-function report(text: string | undefined): string[] {
-  const lines = (text ?? '').replaceAll(/ agent_id="[^"]+"/g, ' agent_id="…"').split('\n');
-  return lines.slice(lines.indexOf('<agent_swarm_result>') + 1, lines.indexOf('</agent_swarm_result>'));
-}
-
-it('a swarm runs one subagent per item, reports each of them, and can continue them later', async () => {
-  await open(permissionRulesServices([{ decision: 'deny', scope: 'user', pattern: 'AgentSwarm(src/*)' }]));
-  await session.rpc.enterSwarm({ trigger: 'manual' });
-  model().scriptFor('Review src/a.ts', say('a is fine'), say('a is still fine'));
-  model().scriptFor('Review src/b.ts', httpError(400, { message: 'Bad request.' }), say('b is fine now'), say('b again'));
-  model().scriptFor('Review "c" & <d>, only "c" & <d>', say('c is fine'));
-
-  const [first] = await ask(swarm({ subagent_type: 'plan' }));
-  expect(report(first)).toEqual([
-    '<summary>completed: 1, failed: 1</summary>',
-    HINT,
-    '<subagent agent_id="…" item="src/a.ts" outcome="completed">a is fine</subagent>',
-    expect.stringMatching(/^<subagent agent_id="…" item="src\/b.ts" state="started" outcome="failed">.+<\/subagent>$/),
-  ]);
-  expect(first).not.toContain('ERROR');
-  expect(delegatedTo()).toEqual([['Review src/a.ts', 'mock-model'], ['Review src/b.ts', 'mock-model']]);
-  const [finished, failed] = idsIn(first);
-  expect(finished).not.toBe(failed);
-
-  const [mixed, alone] = await ask(
-    swarm({ prompt_template: 'Review {{item}}, only {{item}}', items: ['"c" & <d>'], resume_agent_ids: { [failed!]: 'Continue.', [finished!]: 'Look again.' } }),
-    call('AgentSwarm', { description: 'Resume review', resume_agent_ids: { [failed!]: 'Once more.' } }),
+  model().script(
+    swarm({
+      tasks: [
+        { prompt: 'Review src/a.ts', description: 'Review A', subagent_type: 'plan', model: 'mock-model' },
+        { prompt: 'Fix src/b.ts', description: 'Fix B', subagent_type: 'coder', model: 'fast' },
+      ],
+    }),
+    say('Launched first batch.'),
   );
-  expect(report(mixed)).toEqual([
-    '<summary>completed: 3</summary>',
-    '<subagent mode="resume" agent_id="…" item="src/b.ts" outcome="completed">b is fine now</subagent>',
-    '<subagent mode="resume" agent_id="…" item="src/a.ts" outcome="completed">a is still fine</subagent>',
-    '<subagent agent_id="…" item="&quot;c&quot; &amp; &lt;d&gt;" outcome="completed">c is fine</subagent>',
+  await session.rpc.prompt({ input: [{ type: 'text', text: PROMPT }] });
+  await session.untilTurnEnd();
+  await model().hold('holdA').reached();
+  await model().hold('holdB').reached();
+
+  const launched = model().requests('main').at(-1)!;
+  const ack = toolResult(launched, 'swarm-1');
+  expect(ack).toContain('started in the background');
+  const batchTaskId = taskIdFrom(ack);
+  expect(await session.rpc.getSwarmMode({})).toBe(false);
+  expect(delegatedTo()).toEqual([
+    ['Fix src/b.ts', 'fast-model'],
+    ['Review src/a.ts', 'mock-model'],
   ]);
-  expect(report(alone)).toEqual([
-    '<summary>completed: 1</summary>',
-    '<subagent mode="resume" agent_id="…" item="src/b.ts" outcome="completed">b again</subagent>',
-  ]);
-  expect([...idsIn(mixed).slice(0, 2), ...idsIn(alone)]).toEqual([failed, finished, failed]);
-  const resumed = delegated().filter(({ firstUserText }) => firstUserText?.includes('src/b.ts'));
-  expect(resumed.at(-1)!.texts('user')).toEqual(expect.arrayContaining(['Continue.', 'Once more.']));
+
+  model().script(held('done-1', say('Batch 1 reviewed.')));
+  const firstDone = model().hold('done-1');
+  model().hold('holdA').release();
+  model().hold('holdB').release();
+  const firstReq = await firstDone.reached();
+  model().hold('done-1').release();
+  await expect.poll(() => firstReq.state).toBe('finished');
+
+  const notification = decodeEntities(firstReq.userTextsSinceReply.join('\n'));
+  expect(notification).toContain(`source_id="${batchTaskId}"`);
+  expect(notification).toContain('<summary>completed: 2</summary>');
+  expect(notification).toContain('item="Review A"');
+  expect(notification).toContain('subagent_type="plan"');
+  expect(notification).toContain('>a is fine</subagent>');
+  expect(notification).toContain('>b is fixed</subagent>');
+  const firstIds = [...notification.matchAll(/<subagent[^>]* agent_id="([^"]+)"/g)].map((m) => m[1]!);
+  expect(firstIds).toHaveLength(2);
+
+  model().script(
+    swarm({
+      description: 'Follow-up batch',
+      model: 'mock-model',
+      tasks: [{ prompt: 'Review "c" & <d>', description: 'Special chars' }],
+      resume_agent_ids: { [firstIds[0]!]: 'Look again.' },
+    }, 'swarm-2'),
+    say('Launched resume batch.'),
+    held('done-2', say('Batch 2 reviewed.')),
+  );
+  const secondDone = model().hold('done-2');
+  await session.rpc.prompt({ input: [{ type: 'text', text: 'Continue swarm' }] });
+  const secondReq = await secondDone.reached();
+  model().hold('done-2').release();
+  await expect.poll(() => secondReq.state).toBe('finished');
+
+  const secondNotification = decodeEntities(secondReq.userTextsSinceReply.join('\n'));
+  expect(secondNotification).toContain('<summary>completed: 2</summary>');
+  expect(secondNotification).toContain(`<subagent mode="resume" agent_id="${firstIds[0]}" item="Review A" outcome="completed">a is still fine</subagent>`);
+  expect(secondNotification).toContain('item="Special chars"');
 
   const started = session.allEvents.flatMap(({ type, event, args }) => type !== '[wire]' && event === 'subagent.spawned'
     ? [args as { readonly subagentName: string; readonly description: string; readonly swarmIndex: number }]
     : []);
-  expect(started.map(({ subagentName, description, swarmIndex }) => [description, swarmIndex, subagentName]).toSorted()).toEqual([
-    ['Resume review #1 (resume)', 1, 'plan'],
-    ['Review files #1 (plan)', 1, 'plan'],
-    ['Review files #1 (resume)', 1, 'plan'],
-    ['Review files #2 (plan)', 2, 'plan'],
-    ['Review files #2 (resume)', 2, 'plan'],
-    ['Review files #3 (coder)', 3, 'coder'],
+  expect(started.map(({ subagentName, swarmIndex }) => [subagentName, swarmIndex]).toSorted()).toEqual([
+    ['coder', 2],
+    ['coder', 2],
+    ['plan', 1],
+    ['plan', 1],
   ]);
 });
 
-it('a swarm call that cannot work starts no subagent', async () => {
+it('a swarm call that fails validation starts no subagent', async () => {
   await open();
-  await session.rpc.enterSwarm({ trigger: 'manual' });
-  const many = Array.from({ length: 129 }, (_, index) => `src/${index}.ts`);
+  const many = Array.from({ length: 129 }, (_, index) => ({ prompt: `Review src/${String(index)}.ts` }));
 
   const results = await ask(
-    swarm({ items: ['src/only.ts'] }),
-    call('AgentSwarm', { description: 'Review files', items: REVIEW.items }),
-    swarm({ prompt_template: 'Review files' }),
-    swarm({ items: ['same', 'same'] }),
-    call('AgentSwarm', { ...REVIEW, items: many }, { invalid: true }),
-    call('AgentSwarm', { ...REVIEW, items: ['src/a.ts', ''] }, { invalid: true }),
-    swarm({ items: many.slice(1), resume_agent_ids: { 'agent-0': 'Continue.' } }),
-    swarm({ subagent_type: 'nobody' }),
-    call('AgentSwarm', { description: 'Resume', resume_agent_ids: { 'agent-0': 'Continue.' }, model: 'mock-model' }),
-    call('AgentSwarm', { description: 'Resume', resume_agent_ids: { main: 'Continue.' } }),
+    swarm({ tasks: [] }, 's1'),
+    call('AgentSwarm', { description: 'Review files', tasks: [{ prompt: '' }] }, { id: 's2', invalid: true }),
+    swarm({ tasks: [{ prompt: 'same' }, { prompt: 'same' }] }, 's3'),
+    call('AgentSwarm', { description: 'Review files', tasks: many }, { id: 's4', invalid: true }),
+    swarm({ tasks: many.slice(1), resume_agent_ids: { 'agent-0': 'Continue.' } }, 's5'),
+    swarm({ tasks: [{ prompt: 'a', subagent_type: 'nobody' }] }, 's6'),
+    call('AgentSwarm', { description: 'Resume', resume_agent_ids: { 'agent-0': 'Continue.' }, model: 'mock-model' }, { id: 's7' }),
   );
-  const notSubagent = results.pop();
 
-  expect(results).toEqual([
-    expect.stringContaining('AgentSwarm requires at least 2 items unless resume_agent_ids is provided.'),
-    expect.stringContaining('prompt_template is required when items are provided.'),
-    expect.stringContaining('prompt_template must include the {{item}} placeholder.'),
-    expect.stringContaining('Duplicate subagent prompts from items 1 and 2.'),
-    expect.stringContaining('must NOT have more than 128 items'),
+  expect(results.slice(0, 7)).toEqual([
+    expect.stringContaining('AgentSwarm requires at least one task in tasks unless resume_agent_ids is provided.'),
     expect.stringContaining('must NOT have fewer than 1 characters'),
+    expect.stringContaining('Duplicate prompts in tasks 1 and 2.'),
+    expect.stringContaining('must NOT have more than 128 items'),
     expect.stringContaining('AgentSwarm supports at most 128 subagents.'),
     expect.stringContaining('Subagent type "nobody" is not allowed for this agent.'),
-    expect.stringContaining('Cannot set model when resuming existing agents without items.'),
-  ]);
-  for (const text of results) expect(text).toContain('ERROR');
-  expect(report(notSubagent)).toEqual([
-    '<summary>failed: 1</summary>',
-    '<subagent mode="resume" state="not_started" outcome="failed">Agent instance "main" is not a subagent</subagent>',
+    expect.stringContaining('Cannot set model when resuming existing agents without tasks.'),
   ]);
   expect(delegated()).toEqual([]);
 });
 
-it('a swarm must be the only call in a reply while swarm mode is on, and never runs while it is off', async () => {
+it('a failed resume entry is reported in the completion notification without blocking new tasks', async () => {
+  await open();
+  model().scriptFor('Review src/a.ts', say('a is fine'));
+  model().script(
+    swarm({ description: 'Mixed run', tasks: [{ prompt: 'Review src/a.ts', description: 'Review A' }], resume_agent_ids: { main: 'Continue.' } }, 'mixed'),
+    say('Launched mixed batch.'),
+    held('mixed-done', say('Mixed done.')),
+  );
+  const mixedDone = model().hold('mixed-done');
+  await session.rpc.prompt({ input: [{ type: 'text', text: PROMPT }] });
+  const req = await mixedDone.reached();
+  model().hold('mixed-done').release();
+  await expect.poll(() => req.state).toBe('finished');
+
+  const notification = decodeEntities(req.userTextsSinceReply.join('\n'));
+  expect(notification).toContain('<summary>completed: 1, failed: 1</summary>');
+  expect(notification).toContain('<subagent mode="resume" state="not_started" outcome="failed">Agent instance "main" is not a subagent</subagent>');
+});
+
+it('the agent can issue multiple AgentSwarm calls together with other tools in one response without swarm mode', async () => {
+  await open();
+  for (const prompt of ['Review a', 'Review b', 'Fix c', 'Fix d']) {
+    model().scriptFor(prompt, say(`${prompt} done`));
+  }
+
+  model().script(
+    batch(
+      swarm({ tasks: [{ prompt: 'Review a' }, { prompt: 'Review b' }] }, 'swarm-1'),
+      swarm({ description: 'Fix batch', tasks: [{ prompt: 'Fix c' }, { prompt: 'Fix d' }] }, 'swarm-2'),
+      bash('git status'),
+    ),
+    say('All launched.'),
+  );
+  await session.rpc.prompt({ input: [{ type: 'text', text: PROMPT }] });
+  await session.untilTurnEnd();
+
+  const launched = model().requests('main').at(-1)!;
+  const task1 = taskIdFrom(toolResult(launched, 'swarm-1'));
+  const task2 = taskIdFrom(toolResult(launched, 'swarm-2'));
+  expect(toolResult(launched, 'swarm-1')).toContain('started in the background');
+  expect(toolResult(launched, 'swarm-2')).toContain('started in the background');
+  expect(launched.texts('tool').join('\n')).toContain('the command ran');
+  expect(task1).not.toBe(task2);
+
+  model().script(say('Batch progress.'));
+  await expect.poll(() => {
+    const texts = allMainUserTexts();
+    return texts.includes(`task:${task1}:completed`) && texts.includes(`task:${task2}:completed`);
+  }, { timeout: 10_000 }).toBe(true);
+  expect(allMainUserTexts().match(/<summary>completed: 2<\/summary>/g)).toHaveLength(2);
+});
+
+it('approves a model-requested AgentSwarm call via normal permission rules while swarm mode stays off', async () => {
   await open(permissionModeServices('manual'), permissionRulesServices([
-    { decision: 'allow', scope: 'user', pattern: 'Bash' },
     { decision: 'ask', scope: 'user', pattern: 'AgentSwarm' },
   ]));
-  const [off, ran] = await ask(batch(swarm(), bash('git status')));
-  expect(off).toContain(OFF);
-  expect(off).toContain('they can turn it on with /swarm, or run /swarm <task>');
-  expect(ran).toContain('the command ran');
+  model().scriptFor('Review src/a.ts', say('a is fine'));
+  model().scriptFor('Review src/b.ts', say('b is fine'));
 
-  await session.rpc.enterSwarm({ trigger: 'manual' });
-  const results = await ask(batch(swarm(), swarm()), batch(swarm(), bash('git status')), batch(bash('git status'), bash('git log')));
-  expect(results).toEqual([
-    expect.stringContaining('one swarm at a time'),
-    expect.stringContaining('one swarm at a time'),
-    expect.stringContaining('AgentSwarm must be the only tool call'),
-    expect.stringContaining('AgentSwarm must be the only tool call'),
-    expect.stringContaining('the command ran'),
-    expect.stringContaining('the command ran'),
-  ]);
-  expect(questions()).toEqual([]);
-
+  model().script(swarm(), say('Launched after approval.'), held('notified', say('Notified.')));
+  const notified = model().hold('notified');
+  const prompted = session.rpc.prompt({ input: [{ type: 'text', text: PROMPT }] });
   const approval = session.takeApprovalRequest();
-  const late = ask(swarm());
   const { respond } = await approval;
-  await session.rpc.exitSwarm({});
-  respond({ decision: 'approved' });
-  expect(await late).toEqual([expect.stringContaining(OFF)]);
   expect(questions()).toMatchObject([{ toolName: 'AgentSwarm', display: { kind: 'agent_call', agent_name: 'swarm (2 subagents)' } }]);
-  expect(delegated()).toEqual([]);
+  respond({ decision: 'approved' });
+  await prompted;
+  const doneReq = await notified.reached();
+  model().hold('notified').release();
+  await expect.poll(() => doneReq.state).toBe('finished');
+
+  expect(doneReq.view.messages.filter((m) => m.role === 'tool').map((m) => m.text).join('\n')).toContain('started in the background');
+  expect(await session.rpc.getSwarmMode({})).toBe(false);
+  expect(decodeEntities(doneReq.userTextsSinceReply.join('\n'))).toContain('b is fine');
 });
 
 it('swarm mode started for one task ends with it, and otherwise lasts until the user turns it off', async () => {
@@ -262,7 +335,19 @@ it('only the user turns swarm mode on, also in sessions saved by versions that l
     { type: 'swarm_mode.enter', trigger: 'tool' },
   ]);
   expect(await session.rpc.getSwarmMode({})).toBe(false);
-  expect(await ask(swarm())).toEqual([expect.stringContaining(OFF)]);
+  model().scriptFor('Review src/a.ts', say('a is fine'));
+  model().scriptFor('Review src/b.ts', say('b is fine'));
+  model().script(swarm(), say('Turn 1 done.'), held('notified', say('Notified.')));
+  const notified = model().hold('notified');
+  const firstTurn = session.untilTurnEnd();
+  await session.rpc.prompt({ input: [{ type: 'text', text: PROMPT }] });
+  await firstTurn;
+  const doneReq = await notified.reached();
+  model().hold('notified').release();
+  await expect.poll(() => doneReq.state).toBe('finished');
+
+  expect(decodeEntities(doneReq.userTextsSinceReply.join('\n'))).toContain('b is fine');
+  expect(await session.rpc.getSwarmMode({})).toBe(false);
   expect(model().requests('main').at(-1)!.rawBody.match(/You are now in/g)).toHaveLength(1);
 
   await session.rpc.enterSwarm({ trigger: 'manual' });
@@ -272,7 +357,7 @@ it('only the user turns swarm mode on, also in sessions saved by versions that l
   });
 });
 
-it.each([false, true])('the model sees the same AgentSwarm tool whether swarm mode is on or off (dynamic tools: %s)', async (dynamically_loaded_tools) => {
+it.each([false, true])('the model sees the same AgentSwarm task schema whether swarm mode is on or off (dynamic tools: %s)', async (dynamically_loaded_tools) => {
   await open({
     modelCapabilities: { image_in: false, video_in: false, audio_in: false, thinking: false, tool_use: true, maxContextSize: 128_000, dynamically_loaded_tools },
   });
@@ -284,10 +369,15 @@ it.each([false, true])('the model sees the same AgentSwarm tool whether swarm mo
 
   const offered = model().requests('main').map(({ view }) => view.tools.find(({ name }) => name === 'AgentSwarm'));
   expect(offered).toEqual([offered[0], offered[0], offered[0]]);
-  expect(offered[0]?.description).toContain('{{item}}');
-  expect(offered[0]?.description).not.toContain('Available models');
-  expect(offered[0]?.parameters).toMatchObject({ properties: { subagent_type: { type: 'string' }, model: { type: 'string' } } });
-  expect(model().requests('main').at(-1)!.rawBody).not.toContain('has an update, but the update is not applied');
+  expect(offered[0]?.description).toContain('"swarm it"');
+  expect(offered[0]?.description).toContain('You are the coordinator');
+  expect(offered[0]?.parameters).toMatchObject({
+    properties: {
+      tasks: { type: 'array' },
+      subagent_type: { type: 'string' },
+      model: { type: 'string' },
+    },
+  });
 });
 
 const pool = (...aliases: string[]): TestAgentInput => ({
@@ -298,57 +388,82 @@ const pool = (...aliases: string[]): TestAgentInput => ({
   },
 });
 
-it('a swarm runs on the configured subagent model and gives up on a subagent after its own time limit', async () => {
+it('swarm members time out on their own clock and report failure in the completion notification', async () => {
   await open(pool('fast'));
-  await session.rpc.enterSwarm({ trigger: 'manual' });
   model().scriptFor('Review src/a.ts', say('a is fine'));
   model().scriptFor('Review src/b.ts', held('slow', say('too late')));
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   const oneFinished = session.once('subagent.completed');
-  const asked = ask(swarm());
+  model().script(swarm(), say('Launched with timeout.'), say('Handled timeout.'));
+  await session.rpc.prompt({ input: [{ type: 'text', text: PROMPT }] });
+  await session.untilTurnEnd();
   await model().hold('slow').reached();
   await oneFinished;
-  vi.advanceTimersByTime(5_000);
+  await vi.advanceTimersByTimeAsync(5_000);
+  vi.useRealTimers();
 
-  expect(report((await asked)[0])).toEqual([
-    '<summary>completed: 1, failed: 1</summary>',
-    HINT,
-    '<subagent agent_id="…" item="src/a.ts" outcome="completed">a is fine</subagent>',
-    '<subagent agent_id="…" item="src/b.ts" state="started" outcome="failed">Subagent timed out.</subagent>',
-  ]);
+  await expect.poll(() => allMainUserTexts(), { timeout: 10_000 }).toContain('Subagent timed out.');
+  expect(allMainUserTexts()).toContain('<summary>completed: 1, failed: 1</summary>');
   expect(delegatedTo()).toEqual([['Review src/a.ts', 'fast-model'], ['Review src/b.ts', 'fast-model']]);
 });
 
-it('with several subagent models the swarm has to name one, which may be the main model', async () => {
+it('with several subagent models each task must name a valid model, and tasks can use different models', async () => {
   await open(pool('fast', 'mock-model'));
-  await session.rpc.enterSwarm({ trigger: 'manual' });
-  model().scriptFor('Review src/a.ts', say('a is fine'));
-  model().scriptFor('Review src/b.ts', say('b is fine'));
-  const [unnamed, unknown, named] = await ask(swarm(), swarm({ model: 'nope' }), swarm({ model: 'mock-model' }));
+  const [unnamed, unknown] = await ask(
+    swarm({ model: undefined }, 'unnamed'),
+    swarm({ tasks: [{ prompt: 'Review src/a.ts', model: 'nope' }, { prompt: 'Review src/b.ts', model: 'fast' }] }, 'unknown'),
+  );
 
   expect(unnamed).toContain('The model parameter is required because multiple subagent models are configured. Available models: mock-model, fast.');
   expect(unknown).toContain('Invalid model "nope". Available models: mock-model, fast.');
-  expect(named).toContain('<summary>completed: 2</summary>');
-  expect(delegatedTo()).toEqual([['Review src/a.ts', 'mock-model'], ['Review src/b.ts', 'mock-model']]);
+  expect(delegated()).toEqual([]);
+
+  model().scriptFor('Review src/a.ts', say('a is fine'));
+  model().scriptFor('Review src/b.ts', say('b is fine'));
+  model().script(
+    swarm({
+      tasks: [
+        { prompt: 'Review src/a.ts', model: 'mock-model' },
+        { prompt: 'Review src/b.ts', model: 'fast' },
+      ],
+    }, 'mixed-models'),
+    say('Launched mixed models.'),
+    held('models-done', say('Mixed models finished.')),
+  );
+  const modelsDone = model().hold('models-done');
+  await session.rpc.prompt({ input: [{ type: 'text', text: 'Run with two models' }] });
+  const req = await modelsDone.reached();
+  model().hold('models-done').release();
+  await expect.poll(() => req.state).toBe('finished');
+
+  expect(decodeEntities(req.userTextsSinceReply.join('\n'))).toContain('<summary>completed: 2</summary>');
+  expect(delegatedTo()).toEqual([['Review src/a.ts', 'mock-model'], ['Review src/b.ts', 'fast-model']]);
 });
 
-it('stopping the turn reports which subagents finished', async () => {
+it('TaskStop stops a running background swarm batch and reports completed and aborted members', async () => {
   await open();
-  await session.rpc.enterSwarm({ trigger: 'manual' });
   model().scriptFor('Review src/a.ts', say('a is fine'));
   model().scriptFor('Review src/b.ts', held('unfinished', say('too late')));
   const oneFinished = session.once('subagent.completed');
-  const ended = session.untilTurnEnd();
-  await send(swarm());
-  await model().hold('unfinished').reached();
-  await oneFinished;
-  await session.rpc.cancel({});
-  await ended;
 
-  expect(report((await ask())[0])).toEqual([
-    '<summary>completed: 1, aborted: 1</summary>',
-    HINT,
-    '<subagent agent_id="…" item="src/a.ts" outcome="completed">a is fine</subagent>',
-    '<subagent agent_id="…" item="src/b.ts" state="started" outcome="aborted">The user stopped this subagent.</subagent>',
-  ]);
+  model().script(swarm({}, 'swarm-stop'), say('Batch running.'));
+  await session.rpc.prompt({ input: [{ type: 'text', text: PROMPT }] });
+  await session.untilTurnEnd();
+  await oneFinished;
+  await model().hold('unfinished').reached();
+
+  const taskId = taskIdFrom(toolResult(model().requests('main').at(-1)!, 'swarm-stop'));
+  model().script(
+    call('TaskStop', { task_id: taskId }, { id: 'stop-swarm' }),
+    held('stopped-done', say('Batch stopped.')),
+  );
+  const stopDone = model().hold('stopped-done');
+  await session.rpc.prompt({ input: [{ type: 'text', text: 'Stop the swarm' }] });
+  const stopReq = await stopDone.reached();
+  model().hold('stopped-done').release();
+  await expect.poll(() => stopReq.state).toBe('finished');
+
+  await expect.poll(() => allMainUserTexts(), { timeout: 10_000 }).toContain('<summary>completed: 1, aborted: 1</summary>');
+  expect(toolResult(stopReq, 'stop-swarm')).toContain(taskId);
+  model().hold('unfinished').release();
 });

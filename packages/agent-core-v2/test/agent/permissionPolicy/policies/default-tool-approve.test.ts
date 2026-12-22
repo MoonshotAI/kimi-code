@@ -46,8 +46,7 @@ describe('DefaultToolApprovePermissionPolicyService', () => {
       'AgentSwarm',
       {
         description: 'Check files',
-        prompt_template: 'Check {{item}}',
-        items: ['a.ts', 'b.ts'],
+        tasks: [{ prompt: 'Check a.ts' }, { prompt: 'Check b.ts' }],
       },
     ],
     ['AskUserQuestion', { questions: [] }],

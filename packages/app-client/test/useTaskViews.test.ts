@@ -67,3 +67,19 @@ describe('useTaskViews', () => {
     expect(useTaskViews()).toBe(useTaskViews());
   });
 });
+
+describe('dock task rows for background swarms', () => {
+  it('keeps batch pseudo-tasks out of dock rows while exposing swarm members by tool call', () => {
+    sessionsStore().setActiveSessionId(SID);
+    useConversations().mainConversations.activate(SID, 'main');
+    const swarmTasks: SessionTask[] = [
+      { taskId: 'agentswarm-batch', kind: 'subagent', state: 'running', detached: true, description: 'Ship batch', startedAt: AT },
+      { taskId: 'agent-member-1', agentId: 'agent-member-1', kind: 'subagent', state: 'running', detached: false, description: 'Member one', parentToolCallId: 'call-swarm-ui', swarmIndex: 1, startedAt: AT },
+    ];
+    for (const task of swarmTasks) tasksStore().upsertTask(SID, 'main', task);
+    const { tasks: rows, swarmMembersByToolCallId } = useTaskViews();
+
+    expect(rows.value.map((row) => row.id)).toEqual(['agent-member-1']);
+    expect(swarmMembersByToolCallId.value.get('call-swarm-ui')?.map((m) => m.agentId)).toEqual(['agent-member-1']);
+  });
+});

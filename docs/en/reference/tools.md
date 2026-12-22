@@ -90,7 +90,7 @@ Collaboration tools handle inter-Agent coordination, user interaction, and Skill
 | Tool | Default Approval | Description |
 | --- | --- | --- |
 | `Agent` | Auto-allow | Spawn a sub-Agent to execute a subtask |
-| `AgentSwarm` | Auto-allow; runs only in swarm mode | Launch item-based subagents or resume existing subagents |
+| `AgentSwarm` | Auto-allow | Launch heterogeneous subagent tasks in background or resume existing subagents |
 | `AskUserQuestion` | Auto-allow | Ask the user a question to gather structured input |
 | `NotifyUser` | Auto-allow | Show the user a short progress update mid-turn |
 | `Skill` | Auto-allow | Invoke a registered inline Skill |
@@ -114,27 +114,29 @@ In foreground mode, the parent Agent waits for the sub-Agent to complete before 
 
 When several foreground `Agent` calls run in the same step, the TUI groups them and shows each subagent's running, waiting, completed, or failed status with elapsed time. See [Agent & Sub-Agents](../customization/agents.md) for details.
 
-**`AgentSwarm`** launches subagents from a shared `prompt_template` and an `items` array, resumes existing subagents through `resume_agent_ids`, or combines both in one call. It runs only while swarm mode is on, which you enable with `/swarm` or by setting [`KIMI_CODE_SWARM`](../configuration/env-vars.md#runtime-switches) to a truthy value so new sessions start with swarm mode on. Calls made while swarm mode is off are rejected and no subagents start.
+**`AgentSwarm`** lets the main agent act as a coordinator that decomposes work freely: pass a `tasks` array where each new subagent gets its own `prompt` plus optional `subagent_type` and `model`, resume existing subagents through `resume_agent_ids`, or combine both in one call. It does not require swarm mode: the agent can call it at any time (for example, directly when the user says "swarm it"), call it multiple times in one response, or mix it with other tools to launch several batches while earlier batches are still running.
 
 | Parameter | Requirement | Description |
 | --- | --- | --- |
-| `prompt_template` | Required for new items | Template that must contain the <code v-pre>{{item}}</code> placeholder |
-| `items` | Required for new items | Each item replaces the placeholder and launches one new subagent |
-| `resume_agent_ids` | Optional | Existing subagents to resume; can be combined with `items` |
-| `subagent_type` | Optional | Profile used by every spawned subagent; defaults to `coder` |
-| `model` | Optional | A [subagent model pool](../configuration/config-files.md#subagent-model-pool) alias for item-spawned subagents; rejected without a configured pool |
+| `description` | Required | Short label for this swarm batch |
+| `tasks` | Optional | New subagent tasks; each entry has `prompt` and optional `description` (short label in the member list), `subagent_type`, and `model`. At least one of `tasks` or `resume_agent_ids` is required |
+| `resume_agent_ids` | Optional | Map of existing subagent `agent_id` to follow-up prompt. Resumed subagents launch before `tasks` and keep their original model and type |
+| `subagent_type` | Optional | Default profile for `tasks` entries that omit it; defaults to `coder` |
+| `model` | Optional | Default [subagent model pool](../configuration/config-files.md#subagent-model-pool) alias for `tasks` entries that omit `model`; rejected without a configured pool |
 
-Without `model`, item-spawned subagents bind the pool's only candidate; when the pool has two or more candidates, `model` is required. Without a configured pool, they inherit the caller's model. Resumed subagents keep their own model. Passing `model` without `items` is rejected.
+Model selection: without a specified `model`, new subagents bind the pool's only candidate automatically. When the pool has two or more candidates, every new subagent must get a pool alias through either `tasks[].model` or top-level `model`. Without a configured pool they inherit the caller's model; resumed subagents keep their own model. Passing top-level `model` when resuming without `tasks` fails with an error.
 
-Without `resume_agent_ids`, the tool requires at least 2 items. With `resume_agent_ids`, it can resume one or more existing subagents. The tool supports up to 128 total subagents, waits for all of them to finish, and returns an aggregated report.
+Without `resume_agent_ids`, `tasks` must contain at least 1 entry. A single call supports up to 128 subagents in total across `tasks` and `resume_agent_ids`, and `prompt` values in `tasks` must be distinct. Validation failures for arguments, models, subagent types, or `KIMI_CODE_AGENT_SWARM_MAX_CONCURRENCY` abort the call before any subagent starts, so a rejected call never starts a partial batch.
+
+All subagents run in the background. The tool immediately returns a launch receipt with a batch `task_id` and member list instead of blocking the main agent's turn. Once every subagent in the batch has finished (including queued launches and automatic retries after provider rate limits), a task completion `<notification>` wakes the main agent automatically with a preview of the `<agent_swarm_result>` report. Use `TaskOutput(task_id=..., timeout=0)` to read the full report or check progress mid-run, and `TaskStop(task_id=...)` to stop the batch early (the report then lists completed members alongside aborted ones). Follow up on a specific member via `resume_agent_ids` with its `agent_id` from the report.
 
 Each subagent times out after 2 hours by default. Configure the limit with [`[swarm] timeout_ms`](../configuration/config-files.md#swarm) in `config.toml` or the `KIMI_CODE_SWARM_TIMEOUT_MS` environment variable. A value of `0` means no timeout. Print mode started with `kimi -p` defaults to no timeout. A timed-out subagent is aborted and marked as failed in the aggregated report.
 
-In the TUI, foreground swarms show a live `Agent swarm` progress panel above the input box. If a model response calls `AgentSwarm`, that call must be the only tool call in the response. To run multiple swarms, call one, wait for its result, then call the next, or combine the work into one swarm when a single template can cover it.
+In Desktop, the `AgentSwarm` card tracks live member states (queued, working, rate-limited, completed) and shows each member's label, subagent type, and model on its row. Clicking a launched member opens its subagent detail panel to inspect progress and continue interacting; clicking a finished member that cannot open a panel expands its inline result detail.
 
-While swarm mode is on, `AgentSwarm` is auto-approved. Permission rules match it by tool name only; argument patterns such as `AgentSwarm(swarm)` are not supported.
+`AgentSwarm` is auto-approved by default. Permission rules match it by tool name only; argument patterns such as `AgentSwarm(swarm)` are not supported.
 
-By default, the tool ramps up concurrency without an upper limit: 5 subagents start immediately, then 1 more starts every 700 ms. Set `KIMI_CODE_AGENT_SWARM_MAX_CONCURRENCY` to a positive integer to cap how many subagents run at the same time, or leave it unset for no cap. A value that is not a positive integer makes the AgentSwarm call fail fast.
+By default, the tool ramps up concurrency without an upper limit: 5 subagents start immediately, then 1 more starts every 700 ms. Set `KIMI_CODE_AGENT_SWARM_MAX_CONCURRENCY` to a positive integer to cap how many subagents run at the same time, or leave it unset for no cap. A value that is not a positive integer fails the AgentSwarm call immediately before any subagent starts.
 
 **`AskUserQuestion`** asks the user a structured multiple-choice question — useful for disambiguation or option selection. The `questions` parameter accepts 1–4 questions; each question requires `question` (ending with `?`), `options` (2–4 choices, each with a `label` and `description`), and optional `header` (max 12 characters) and `multi_select` (defaults to false). An "Other" option is appended automatically. In Kimi Code for VS Code, multi-question prompts provide Back navigation and preserve previously selected or custom answers while moving between questions. Setting `background` to true starts a background question task and returns a task ID immediately; the question stays open after the turn ends, and the answer is delivered to the Agent as a notification once the user responds. When the host does not support interactive questioning, a failure message is returned and the Agent should ask the user directly in a text reply instead.
 

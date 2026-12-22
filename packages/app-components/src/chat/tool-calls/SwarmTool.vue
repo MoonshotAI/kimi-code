@@ -7,7 +7,7 @@ import { ModelDisplayKey, ResolveSwarmMembersKey, SubagentEffortKey } from '@moo
 import { panelApiKey } from '@moonshot-ai/app-client/panel';
 import { toolLabel } from '../../lib/toolMeta';
 import { parseSwarmResult } from '@moonshot-ai/app-core/lib';
-import { buildSwarmCardRows, type SwarmCardRow } from '@moonshot-ai/app-core/client';
+import { buildSwarmCardRows, parseSwarmInputPlan, type SwarmCardRow } from '@moonshot-ai/app-core/client';
 import { Icon, ScrollArea, Spinner, Tooltip } from '@moonshot-ai/app-ui';
 import ToolDisclosure from './ToolDisclosure.vue';
 import ToolPanel from './ToolPanel.vue';
@@ -18,31 +18,23 @@ const props = withDefaults(defineProps<{ tool: ToolCall; mobile?: boolean }>(), 
 
 const panelApi = inject(panelApiKey, undefined);
 
-interface SwarmInput {
-  description?: string;
-  itemCount?: number;
-}
-
-function parseInput(arg: string): SwarmInput {
-  if (!arg) return {};
+function streamingDescription(arg: string): string | undefined {
+  const match = /"description"\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(arg);
+  if (match === null) return undefined;
   try {
-    const obj = JSON.parse(arg) as Record<string, unknown>;
-    const items = Array.isArray(obj['items']) ? obj['items'] : undefined;
-    return {
-      description: typeof obj['description'] === 'string' ? obj['description'] : undefined,
-      itemCount: items?.length,
-    };
+    const parsed: unknown = JSON.parse(`"${match[1]!}"`);
+    return typeof parsed === 'string' ? parsed : undefined;
   } catch {
-    return {};
+    return undefined;
   }
 }
 
 const resolveSwarmMembers =
   inject(ResolveSwarmMembersKey, undefined);
 
-const input = computed(() => parseInput(props.tool.arg));
+const plan = computed(() => parseSwarmInputPlan(props.tool.arg));
 const label = computed(() => toolLabel(t, props.tool.name));
-const description = computed(() => input.value.description ?? '');
+const description = computed(() => plan.value?.description ?? streamingDescription(props.tool.arg) ?? '');
 const members = computed(() => resolveSwarmMembers?.(props.tool.id) ?? []);
 const result = computed(() => parseSwarmResult(props.tool.output));
 
@@ -74,11 +66,6 @@ const swarmAgentType = computed(() => {
 const headerMeta = computed(() => [swarmAgentType.value, swarmModelLabel.value].filter(Boolean).join(' · '));
 
 const status = computed<'running' | 'ok' | 'error'>(() => props.tool.status as 'running' | 'ok' | 'error');
-const aggregateStatus = computed<'running' | 'ok' | 'error'>(() => {
-  if (status.value === 'running') return 'running';
-  if (status.value === 'error' || (result.value?.failed ?? 0) > 0) return 'error';
-  return 'ok';
-});
 
 interface PhaseCounts {
   completed: number;
@@ -89,7 +76,12 @@ interface PhaseCounts {
   cancelled: number;
 }
 
-const rows = computed<SwarmCardRow[]>(() => buildSwarmCardRows(members.value, result.value));
+const plannedItems = computed(() =>
+  status.value === 'error' && result.value === null ? undefined : plan.value?.items,
+);
+const rows = computed<SwarmCardRow[]>(() =>
+  buildSwarmCardRows(members.value, result.value, plannedItems.value),
+);
 
 const counts = computed<PhaseCounts>(() => {
   const c: PhaseCounts = { completed: 0, working: 0, suspended: 0, queued: 0, failed: 0, cancelled: 0 };
@@ -97,7 +89,15 @@ const counts = computed<PhaseCounts>(() => {
   return c;
 });
 
-const total = computed(() => Math.max(rows.value.length, input.value.itemCount ?? 0));
+const aggregateStatus = computed<'running' | 'ok' | 'error' | 'cancelled'>(() => {
+  if (status.value === 'running') return 'running';
+  if (counts.value.working + counts.value.queued + counts.value.suspended > 0) return 'running';
+  if (status.value === 'error' || counts.value.failed > 0 || (result.value?.failed ?? 0) > 0) return 'error';
+  if (counts.value.cancelled > 0) return 'cancelled';
+  return 'ok';
+});
+
+const total = computed(() => Math.max(rows.value.length, plannedItems.value?.length ?? 0));
 const done = computed(() => counts.value.completed + counts.value.failed + counts.value.cancelled);
 
 const open = useHistoryState(`tool:${props.tool.id}:open`, true);
@@ -155,6 +155,12 @@ function errorDetail(row: SwarmCardRow): string {
     .join('\n');
   if (!detail) return row.activity;
   return clipHint(detail, !detail.startsWith(row.activity));
+}
+
+function rowMeta(row: SwarmCardRow): string {
+  const model = modelDisplay?.(row.model);
+  const effort = subagentEffort?.(row.thinkingEffort);
+  return [row.subagentType, model, effort].filter((part): part is string => Boolean(part)).join(' · ');
 }
 
 function pausedReason(row: SwarmCardRow): string {
@@ -280,9 +286,12 @@ function statusIcon(status: RowStatus): string | undefined {
                 :title="statusLabel(rowStatus(row))"
                 @click="openMember(row)"
               >
-                <Tooltip :text="row.name">
-                  <span class="sw-name">{{ row.name }}</span>
-                </Tooltip>
+                <span class="sw-main">
+                  <Tooltip :text="row.name">
+                    <span class="sw-name">{{ row.name }}</span>
+                  </Tooltip>
+                  <span v-if="rowMeta(row)" class="sw-meta">{{ rowMeta(row) }}</span>
+                </span>
                 <span class="sw-tail">
                   <Tooltip v-if="rowStatus(row) === 'error'" :text="errorDetail(row) || statusLabel('error')" :max-lines="20">
                     <span
@@ -488,13 +497,25 @@ div.sw-row {
   border-radius: var(--radius-xs);
   box-shadow: var(--p-focus-ring);
 }
+.sw-main {
+  display: flex;
+  flex-direction: column;
+  flex: 0 1 auto;
+  min-width: 0;
+}
 .sw-name {
   display: block;
-  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   color: var(--color-text);
+  white-space: nowrap;
+}
+.sw-meta {
+  overflow: hidden;
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 .sw-tail {

@@ -41,6 +41,7 @@ export function sessionTasksToAppTasks(tasks: readonly SessionTask[], sessionId:
       text: task.resultSummary,
       subagentPhase: task.kind === 'subagent' ? toSubagentPhase(task, status) : undefined,
       suspendedReason: status === 'running' ? task.stateReason : undefined,
+      stopReason: task.stopReason,
       model: task.model,
       thinkingEffort: task.thinkingEffort,
       runInBackground: task.detached,

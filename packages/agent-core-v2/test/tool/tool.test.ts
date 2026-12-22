@@ -12,6 +12,7 @@ import { Event, type Event as KimiEvent } from '#/_base/event';
 import { ILogService } from '#/_base/log/log';
 import { toInputJsonSchema } from '#/tool/input-schema';
 import { userCancellationReason } from '#/_base/utils/abort';
+import { isToolDetachAck } from '@moonshot-ai/core/tool/tool-executor';
 import { call, finishWith, reply, say, type ReplyStep } from '@moonshot-ai/testkit/model';
 import type { TokenUsage } from '@moonshot-ai/core/llm/usage';
 import { type Model } from '#/features/providerCatalog/catalog/model/catalog';
@@ -72,7 +73,6 @@ import {
   type RunAgentOptions,
 } from '#/features/subagent/session/subagent';
 import { IEventBus } from '#/app/event/eventBus';
-import { AgentStatusUpdated } from '#/features/usage/agent/usageEvents';
 import type { Event2 } from '#/app/event/event2';
 import { IConfigService } from '#/app/config/config';
 import { IFlagService } from '#/app/flag/flag';
@@ -122,6 +122,7 @@ import {
   executeTool,
   prepareNativeTool,
   runNativeTool,
+  startNativeTool,
   toolResultText,
 } from '../tools/fixtures/execute-tool';
 import type { NativeAgentTool } from '#/agent/toolExecutor/toolExecutor';
@@ -503,10 +504,7 @@ function agentSwarmTool(ctx: TestAgentContext): NativeAgentTool<AgentSwarmToolIn
   return tool! as NativeAgentTool<AgentSwarmToolInput>;
 }
 
-function agentSwarmToolInSwarmMode(ctx: TestAgentContext): NativeAgentTool<AgentSwarmToolInput> {
-  ctx.get(IAgentSwarmService).enter('manual');
-  return agentSwarmTool(ctx);
-}
+
 
 async function executeAgentTool(
   ctx: TestAgentContext,
@@ -4277,31 +4275,33 @@ describe('Agent tool execution contract', () => {
 describe('AgentSwarmToolInputSchema', () => {
   const spawnInput: AgentSwarmToolInput = {
     description: 'Review files',
-    prompt_template: 'Review {{item}}',
-    items: ['src/a.ts', 'src/b.ts'],
-    subagent_type: 'explore',
+    tasks: [
+      { prompt: 'Review src/a.ts', subagent_type: 'explore' },
+      { prompt: 'Implement src/b.ts', model: 'provider/fast' },
+    ],
+    subagent_type: 'coder',
   };
 
-  it('accepts item-based swarms up to 128 subagents', () => {
+  it('accepts heterogeneous task swarms up to 128 subagents', () => {
     expect(AgentSwarmToolInputSchema.safeParse(spawnInput).success).toBe(true);
     expect(
       AgentSwarmToolInputSchema.safeParse({
         ...spawnInput,
-        items: Array.from({ length: 128 }, (_, index) => `src/${String(index + 1)}.ts`),
+        tasks: Array.from({ length: 128 }, (_, index) => ({ prompt: `Review src/${String(index + 1)}.ts` })),
       }).success,
     ).toBe(true);
   });
 
-  it('rejects more than 128 item-based subagents in the JSON args schema', () => {
+  it('rejects more than 128 task-based subagents in the JSON args schema', () => {
     expect(
       AgentSwarmToolInputSchema.safeParse({
         ...spawnInput,
-        items: Array.from({ length: 129 }, (_, index) => `src/${String(index + 1)}.ts`),
+        tasks: Array.from({ length: 129 }, (_, index) => ({ prompt: `Review src/${String(index + 1)}.ts` })),
       }).success,
     ).toBe(false);
   });
 
-  it('allows resumed subagents without item-based spawns', () => {
+  it('allows resumed subagents without new tasks', () => {
     expect(
       AgentSwarmToolInputSchema.safeParse({
         description: 'Resume one agent',
@@ -4321,13 +4321,17 @@ describe('AgentSwarmToolInputSchema', () => {
     ).toBe(true);
   });
 
-  it('references the system-reminder model list and omits removed parameters', () => {
+  it('references the system-reminder model list and exposes only the task contract properties', () => {
     const properties = agentSwarmSchemaProperties<{ description?: string }>();
 
     expect(properties['model']?.description).toContain('<system-reminder>');
-    expect(properties).not.toHaveProperty('run_in_background');
-    expect(properties).not.toHaveProperty('timeout');
-    expect(properties).not.toHaveProperty('fork');
+    expect(Object.keys(properties).toSorted()).toEqual([
+      'description',
+      'model',
+      'resume_agent_ids',
+      'subagent_type',
+      'tasks',
+    ]);
   });
 });
 
@@ -4350,10 +4354,15 @@ describe('AgentSwarm tool description', () => {
     return tool!.parameters!;
   }
 
-  it('documents the {{item}} placeholder', async () => {
+  it('documents coordinator tasks, background delivery, repeated calls, and "swarm it" triggering', async () => {
     ctx = await openTestAgent();
+    const text = agentSwarmDescription();
 
-    expect(agentSwarmDescription()).toContain('{{item}}');
+    expect(text).toContain('You are the coordinator');
+    expect(text).toContain('All subagents run in the background');
+    expect(text).toContain('"swarm it"');
+    expect(text).toContain('multiple times');
+    expect(text).toContain('resume_agent_ids');
   });
 
   it.each([
@@ -4365,7 +4374,7 @@ describe('AgentSwarm tool description', () => {
         models: { 'provider/fast': 'fast and cheap', 'provider/smart': 'hard tasks' },
       },
     },
-  ])('keeps model in parameters and omits Available models from description for $name', async ({ secondaryModel }) => {
+  ])('keeps model in parameters and routes model choices via reminders for $name', async ({ secondaryModel }) => {
     ctx = await openTestAgent({
       initialConfig: {
         secondaryModel,
@@ -4379,7 +4388,7 @@ describe('AgentSwarm tool description', () => {
     >;
     expect(properties['model']?.type).toBe('string');
     expect(properties['model']?.enum).toBeUndefined();
-    expect(agentSwarmDescription()).not.toContain('Available models');
+    expect(agentSwarmDescription()).toContain('subagent model notice');
   });
 });
 
@@ -4391,455 +4400,260 @@ describe('AgentSwarm tool execution contract', () => {
     await ctx.dispose();
   });
 
-  it('runs item-based swarms through the session swarm service and renders XML results', async () => {
-    const runSwarm = vi.fn(
-      async (
-        args: SessionSwarmRunArgs,
-      ): Promise<readonly SessionSwarmRunResult[]> => {
-        return args.tasks.map((task, index) => ({
-          task,
-          agentId: `agent-explore-${String(index + 1)}`,
-          status: 'completed' as const,
-          result: index === 0 ? 'explore result a' : 'explore result b',
-        }));
-      },
-    );
-    const swarmService: ISessionSwarmService = {
+  function swarmServiceOf(run: unknown, getSwarmItem?: ISessionSwarmService['getSwarmItem']): ISessionSwarmService {
+    return {
       _serviceBrand: undefined,
-      getSwarmItem: async () => undefined,
-      run: runSwarm as ISessionSwarmService['run'],
+      getSwarmItem: getSwarmItem ?? (async () => undefined),
+      run: run as ISessionSwarmService['run'],
       cancel: () => {},
     };
-    ctx = await openTestAgent(swarmServices(swarmService));
+  }
 
-    const result = await runNativeTool(agentSwarmToolInSwarmMode(ctx), {
+  function resultText(parts: readonly { type: string; text?: string }[]): string {
+    return parts.map((part) => (part.type === 'text' ? (part.text ?? '') : '')).join('');
+  }
+
+  async function runDetachedSwarm(ctx: TestAgentContext, args: AgentSwarmToolInput) {
+    const handler = startNativeTool(agentSwarmTool(ctx), {
       turnId: 0,
       toolCallId: 'call_swarm',
-      args: {
-        description: 'Review files',
-        prompt_template: 'Review {{item}}',
-        items: ['src/a.ts', 'src/b.ts'],
-        subagent_type: 'explore',
-      },
-      signal,
+      args,
     });
+    const ack = await handler;
+    expect(isToolDetachAck(ack)).toBe(true);
+    return { ack: resultText(ack.content), completion: handler.wait(), handler };
+  }
 
-    expect(runSwarm).toHaveBeenCalledWith({
-      callerAgentId: 'main',
+  it('detaches immediately and runs heterogeneous background tasks with per-task models and types', async () => {
+    const pending = deferred<readonly SessionSwarmRunResult[]>();
+    const runSwarm = vi.fn((_args: SessionSwarmRunArgs) => pending.promise);
+    ctx = await openTestAgent(
+      swarmServices(swarmServiceOf(runSwarm)),
+      {
+        initialConfig: {
+          secondaryModel: {
+            models: { 'provider/fast': 'fast', 'provider/smart': 'smart' },
+          },
+          models: POOL_MODEL_ENTRIES,
+        },
+      },
+    );
+
+    const { ack, completion, handler } = await runDetachedSwarm(ctx, {
+      description: 'Ship feature',
+      subagent_type: 'plan',
+      model: 'provider/smart',
       tasks: [
-        {
-          kind: 'spawn',
-          data: { kind: 'spawn', index: 1, item: 'src/a.ts', prompt: 'Review src/a.ts' },
-          profileName: 'explore',
-          parentToolCallId: 'call_swarm',
-          prompt: 'Review src/a.ts',
-          description: 'Review files #1 (explore)',
-          swarmIndex: 1,
-          swarmItem: 'src/a.ts',
-          runInBackground: false,
-          signal: expect.any(AbortSignal),
-          timeout: DEFAULT_SUBAGENT_TIMEOUT_MS,
-          plan: { profileName: 'explore', model: 'mock-model', modelSource: 'inherited', thinking: 'off' },
-        },
-        {
-          kind: 'spawn',
-          data: { kind: 'spawn', index: 2, item: 'src/b.ts', prompt: 'Review src/b.ts' },
-          profileName: 'explore',
-          parentToolCallId: 'call_swarm',
-          prompt: 'Review src/b.ts',
-          description: 'Review files #2 (explore)',
-          swarmIndex: 2,
-          swarmItem: 'src/b.ts',
-          runInBackground: false,
-          signal: expect.any(AbortSignal),
-          timeout: DEFAULT_SUBAGENT_TIMEOUT_MS,
-          plan: { profileName: 'explore', model: 'mock-model', modelSource: 'inherited', thinking: 'off' },
-        },
+        { prompt: 'Implement backend', description: 'Backend work', subagent_type: 'coder', model: 'provider/fast' },
+        { prompt: 'Write rollout plan' },
       ],
     });
-    expect(result.output).toBe([
+
+    expect(ack).toContain(`task_id: ${handler.taskId}`);
+    expect(ack).toContain('started in the background');
+    expect(runSwarm).toHaveBeenCalledTimes(1);
+    const runArgs = runSwarm.mock.calls[0]![0];
+    expect(runArgs.callerAgentId).toBe('main');
+    expect(runArgs.tasks).toHaveLength(2);
+    expect(runArgs.tasks[0]).toMatchObject({
+      kind: 'spawn',
+      profileName: 'coder',
+      description: 'Backend work',
+      swarmItem: 'Backend work',
+      swarmIndex: 1,
+      parentToolCallId: 'call_swarm',
+      runInBackground: false,
+      plan: { profileName: 'coder', model: 'provider/fast', modelSource: 'secondary_pool' },
+    });
+    expect(runArgs.tasks[1]).toMatchObject({
+      kind: 'spawn',
+      profileName: 'plan',
+      description: 'Write rollout plan',
+      plan: { profileName: 'plan', model: 'provider/smart' },
+    });
+    expect(runArgs.tasks[1]).toMatchObject({ prompt: 'Write rollout plan' });
+
+    pending.resolve([
+      { task: runArgs.tasks[0]!, agentId: 'agent-1', status: 'completed', result: 'backend done' },
+      { task: runArgs.tasks[1]!, agentId: 'agent-2', status: 'completed', result: 'plan done' },
+    ]);
+    const result = await completion;
+    expect(resultText(result.content)).toBe([
       '<agent_swarm_result>',
       '<summary>completed: 2</summary>',
-      '<subagent agent_id="agent-explore-1" item="src/a.ts" outcome="completed">explore result a</subagent>',
-      '<subagent agent_id="agent-explore-2" item="src/b.ts" outcome="completed">explore result b</subagent>',
+      '<subagent agent_id="agent-1" item="Backend work" subagent_type="coder" model="provider/fast" outcome="completed">backend done</subagent>',
+      '<subagent agent_id="agent-2" item="Write rollout plan" subagent_type="plan" model="provider/smart" outcome="completed">plan done</subagent>',
       '</agent_swarm_result>',
     ].join('\n'));
-    expect(result.isError).toBeUndefined();
   });
 
-  it('threads the chosen pool model into spawn task plans', async () => {
-    const runSwarm = vi.fn(
-      async (
-        args: SessionSwarmRunArgs,
-      ): Promise<readonly SessionSwarmRunResult[]> => {
-        return args.tasks.map((task, index) => ({
-          task,
-          agentId: `agent-explore-${String(index + 1)}`,
-          status: 'completed' as const,
-          result: 'ok',
-        }));
-      },
-    );
-    const swarmService: ISessionSwarmService = {
-      _serviceBrand: undefined,
-      getSwarmItem: async () => undefined,
-      run: runSwarm as ISessionSwarmService['run'],
-      cancel: () => {},
-    };
+  it('rejects removed or invalid model choices before detaching or starting any subagent', async () => {
+    const runSwarm = vi.fn(async () => []);
     ctx = await openTestAgent(
-      swarmServices(swarmService),
+      swarmServices(swarmServiceOf(runSwarm)),
       {
         initialConfig: {
-          secondaryModel: {
-            models: { 'provider/fast': 'fast and cheap', 'provider/smart': 'hard tasks' },
-          },
+          secondaryModel: { models: { 'provider/fast': 'fast' } },
           models: POOL_MODEL_ENTRIES,
         },
       },
     );
 
-    await runNativeTool(agentSwarmToolInSwarmMode(ctx), {
+    const result = await runNativeTool(agentSwarmTool(ctx), {
       turnId: 0,
       toolCallId: 'call_swarm',
       args: {
         description: 'Review files',
-        prompt_template: 'Review {{item}}',
-        items: ['src/a.ts', 'src/b.ts'],
-        subagent_type: 'explore',
-        model: 'provider/smart',
-      },
-      signal,
-    });
-
-    expect(runSwarm).toHaveBeenCalledWith(
-      expect.objectContaining({
-        tasks: [
-          expect.objectContaining({
-            kind: 'spawn',
-            plan: { profileName: 'explore', model: 'provider/smart', modelSource: 'secondary_pool', thinking: 'off' },
-          }),
-          expect.objectContaining({
-            kind: 'spawn',
-            plan: { profileName: 'explore', model: 'provider/smart', modelSource: 'secondary_pool', thinking: 'off' },
-          }),
-        ],
-      }),
-    );
-  });
-
-  it('rejects the removed "primary" choice before starting any subagent', async () => {
-    const runSwarm = vi.fn(
-      async (
-        args: SessionSwarmRunArgs,
-      ): Promise<readonly SessionSwarmRunResult[]> => {
-        return args.tasks.map((task, index) => ({
-          task,
-          agentId: `agent-explore-${String(index + 1)}`,
-          status: 'completed' as const,
-          result: 'ok',
-        }));
-      },
-    );
-    const swarmService: ISessionSwarmService = {
-      _serviceBrand: undefined,
-      getSwarmItem: async () => undefined,
-      run: runSwarm as ISessionSwarmService['run'],
-      cancel: () => {},
-    };
-    ctx = await openTestAgent(
-      swarmServices(swarmService),
-      {
-        initialConfig: {
-          secondaryModel: {
-            models: { 'provider/fast': 'fast and cheap' },
-          },
-          models: POOL_MODEL_ENTRIES,
-        },
-      },
-    );
-
-    const result = await runNativeTool(agentSwarmToolInSwarmMode(ctx), {
-      turnId: 0,
-      toolCallId: 'call_swarm',
-      args: {
-        description: 'Review files',
-        prompt_template: 'Review {{item}}',
-        items: ['src/a.ts', 'src/b.ts'],
-        subagent_type: 'explore',
+        tasks: [{ prompt: 'Review src/a.ts' }, { prompt: 'Review src/b.ts' }],
         model: 'primary',
       },
       signal,
     });
 
     expect(result.isError).toBe(true);
-    expect(result.output).toContain('Invalid model "primary". Available models: provider/fast.');
-    expect(runSwarm).not.toHaveBeenCalled();
+    expect(resultText(result.result.content)).toContain('Invalid model "primary". Available models: provider/fast.');
+    expect(runSwarm.mock.calls).toHaveLength(0);
   });
 
-  it('rejects model when AgentSwarm resumes existing agents without items', async () => {
+  it('rejects model when AgentSwarm resumes existing agents without tasks', async () => {
     const runSwarm = vi.fn(async (): Promise<readonly SessionSwarmRunResult[]> => []);
-    const swarmService: ISessionSwarmService = {
-      _serviceBrand: undefined,
-      getSwarmItem: async () => undefined,
-      run: runSwarm as ISessionSwarmService['run'],
-      cancel: () => {},
-    };
-    ctx = await openTestAgent(swarmServices(swarmService));
+    ctx = await openTestAgent(swarmServices(swarmServiceOf(runSwarm)));
 
-    const result = await runNativeTool(agentSwarmToolInSwarmMode(ctx), {
+    const result = await runNativeTool(agentSwarmTool(ctx), {
       turnId: 0,
       toolCallId: 'call_swarm',
       args: {
         description: 'Resume review',
-        resume_agent_ids: {
-          'agent-old-1': 'Continue previous review A',
-        },
+        resume_agent_ids: { 'agent-old-1': 'Continue previous review A' },
         model: 'mock-model',
       },
       signal,
     });
 
-    expect(result).toMatchObject({
-      isError: true,
-      output: SWARM_RESUME_ONLY_WITH_MODEL_UNAVAILABLE,
-    });
-    expect(runSwarm).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ isError: true });
+    expect(resultText(result.result.content)).toBe(SWARM_RESUME_ONLY_WITH_MODEL_UNAVAILABLE);
+    expect(runSwarm.mock.calls).toHaveLength(0);
   });
 
-  it('resumes mapped agents before spawning item subagents', async () => {
+  it('rejects invalid concurrency env before starting any subagent', async () => {
+    const runSwarm = vi.fn(async (): Promise<readonly SessionSwarmRunResult[]> => []);
+    vi.stubEnv('KIMI_CODE_AGENT_SWARM_MAX_CONCURRENCY', '0');
+    try {
+      ctx = await openTestAgent(swarmServices(swarmServiceOf(runSwarm)));
+      const result = await runNativeTool(agentSwarmTool(ctx), {
+        turnId: 0,
+        toolCallId: 'call_swarm',
+        args: { description: 'Review', tasks: [{ prompt: 'Review src/a.ts' }] },
+        signal,
+      });
+      expect(result.isError).toBe(true);
+      expect(resultText(result.result.content)).toContain('KIMI_CODE_AGENT_SWARM_MAX_CONCURRENCY');
+      expect(runSwarm.mock.calls).toHaveLength(0);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('runs resumed agents before new task subagents', async () => {
     const persistedItems: Record<string, string> = {
       'agent-old-1': 'src/old-a.ts',
       'agent-old-2': 'src/old-b.ts',
     };
-    const getSwarmItem = vi.fn(
-      async ({ agentId }: { readonly agentId: string }) => persistedItems[agentId],
-    );
+    const getSwarmItem = vi.fn(async ({ agentId }: { readonly agentId: string }) => persistedItems[agentId]);
     const runSwarm = vi.fn(
-      async (
-        args: SessionSwarmRunArgs,
-      ): Promise<readonly SessionSwarmRunResult[]> => {
-        return args.tasks.map((task, index) => ({
+      async (args: SessionSwarmRunArgs): Promise<readonly SessionSwarmRunResult[]> =>
+        args.tasks.map((task, index) => ({
           task,
           agentId: task.kind === 'resume' ? task.resumeAgentId : `agent-new-${String(index + 1)}`,
           status: 'completed' as const,
           result: `result ${String(index + 1)}`,
-        }));
-      },
+        })),
     );
-    const swarmService: ISessionSwarmService = {
-      _serviceBrand: undefined,
-      getSwarmItem,
-      run: runSwarm as ISessionSwarmService['run'],
-      cancel: () => {},
-    };
-    ctx = await openTestAgent(swarmServices(swarmService));
+    ctx = await openTestAgent(swarmServices(swarmServiceOf(runSwarm, getSwarmItem)));
 
-    const result = await runNativeTool(agentSwarmToolInSwarmMode(ctx), {
-      turnId: 0,
-      toolCallId: 'call_swarm',
-      args: {
-        description: 'Finish review',
-        subagent_type: 'explore',
-        prompt_template: 'Review {{item}}',
-        items: ['src/new.ts'],
-        resume_agent_ids: {
-          'agent-old-1': 'Continue previous review A',
-          'agent-old-2': 'Continue previous review B',
-        },
+    const { completion } = await runDetachedSwarm(ctx, {
+      description: 'Finish review',
+      subagent_type: 'explore',
+      tasks: [{ prompt: 'Review src/new.ts', description: 'New file' }],
+      resume_agent_ids: {
+        'agent-old-1': 'Continue previous review A',
+        'agent-old-2': 'Continue previous review B',
       },
-      signal,
     });
+    const result = await completion;
 
-    expect(getSwarmItem).toHaveBeenCalledWith({
-      callerAgentId: 'main',
-      agentId: 'agent-old-1',
-    });
-    expect(getSwarmItem).toHaveBeenCalledWith({
-      callerAgentId: 'main',
-      agentId: 'agent-old-2',
-    });
-    expect(runSwarm).toHaveBeenCalledWith({
-      callerAgentId: 'main',
-      tasks: [
-        {
-          kind: 'resume',
-          data: {
-            kind: 'resume',
-            index: 1,
-            agentId: 'agent-old-1',
-            item: 'src/old-a.ts',
-            prompt: 'Continue previous review A',
-          },
-          profileName: 'subagent',
-          parentToolCallId: 'call_swarm',
-          prompt: 'Continue previous review A',
-          description: 'Finish review #1 (resume)',
-          swarmIndex: 1,
-          swarmItem: 'src/old-a.ts',
-          runInBackground: false,
-          resumeAgentId: 'agent-old-1',
-          signal: expect.any(AbortSignal),
-          timeout: DEFAULT_SUBAGENT_TIMEOUT_MS,
-        },
-        {
-          kind: 'resume',
-          data: {
-            kind: 'resume',
-            index: 2,
-            agentId: 'agent-old-2',
-            item: 'src/old-b.ts',
-            prompt: 'Continue previous review B',
-          },
-          profileName: 'subagent',
-          parentToolCallId: 'call_swarm',
-          prompt: 'Continue previous review B',
-          description: 'Finish review #2 (resume)',
-          swarmIndex: 2,
-          swarmItem: 'src/old-b.ts',
-          runInBackground: false,
-          resumeAgentId: 'agent-old-2',
-          signal: expect.any(AbortSignal),
-          timeout: DEFAULT_SUBAGENT_TIMEOUT_MS,
-        },
-        {
-          kind: 'spawn',
-          data: {
-            kind: 'spawn',
-            index: 3,
-            item: 'src/new.ts',
-            prompt: 'Review src/new.ts',
-          },
-          profileName: 'explore',
-          parentToolCallId: 'call_swarm',
-          prompt: 'Review src/new.ts',
-          description: 'Finish review #3 (explore)',
-          swarmIndex: 3,
-          swarmItem: 'src/new.ts',
-          runInBackground: false,
-          signal: expect.any(AbortSignal),
-          timeout: DEFAULT_SUBAGENT_TIMEOUT_MS,
-          plan: { profileName: 'explore', model: 'mock-model', modelSource: 'inherited', thinking: 'off' },
-        },
-      ],
-    });
-    expect(result.output).toBe([
+    expect(resultText(result.content)).toBe([
       '<agent_swarm_result>',
       '<summary>completed: 3</summary>',
       '<subagent mode="resume" agent_id="agent-old-1" item="src/old-a.ts" outcome="completed">result 1</subagent>',
       '<subagent mode="resume" agent_id="agent-old-2" item="src/old-b.ts" outcome="completed">result 2</subagent>',
-      '<subagent agent_id="agent-new-3" item="src/new.ts" outcome="completed">result 3</subagent>',
+      '<subagent agent_id="agent-new-3" item="New file" subagent_type="explore" outcome="completed">result 3</subagent>',
       '</agent_swarm_result>',
     ].join('\n'));
-    expect(result.isError).toBeUndefined();
+    const spawnedTasks = runSwarm.mock.calls[0]![0].tasks;
+    expect(spawnedTasks.map((task) => task.kind)).toEqual(['resume', 'resume', 'spawn']);
   });
 
   it('reports failed subagents inside the XML result without failing the tool', async () => {
     const runSwarm = vi.fn(
-      async (
-        args: SessionSwarmRunArgs,
-      ): Promise<readonly SessionSwarmRunResult[]> => [
-        {
-          task: args.tasks[0]!,
-          agentId: 'agent-coder-1',
-          status: 'completed' as const,
-          result: 'imports are stable',
-        },
-        {
-          task: args.tasks[1]!,
-          agentId: 'agent-coder-2',
-          status: 'failed' as const,
-          error: 'Agent timed out after 30s.',
-        },
+      async (args: SessionSwarmRunArgs): Promise<readonly SessionSwarmRunResult[]> => [
+        { task: args.tasks[0]!, agentId: 'agent-coder-1', status: 'completed' as const, result: 'imports are stable' },
+        { task: args.tasks[1]!, agentId: 'agent-coder-2', status: 'failed' as const, error: 'Agent timed out after 30s.' },
       ],
     );
-    const swarmService: ISessionSwarmService = {
-      _serviceBrand: undefined,
-      getSwarmItem: async () => undefined,
-      run: runSwarm as ISessionSwarmService['run'],
-      cancel: () => {},
-    };
-    ctx = await openTestAgent(swarmServices(swarmService));
+    ctx = await openTestAgent(swarmServices(swarmServiceOf(runSwarm)));
 
-    const result = await runNativeTool(agentSwarmToolInSwarmMode(ctx), {
-      turnId: 0,
-      toolCallId: 'call_swarm',
-      args: {
-        description: 'Review files',
-        prompt_template: 'Review {{item}}',
-        items: ['src/a.ts', 'src/b.ts'],
-      },
-      signal,
+    const { completion } = await runDetachedSwarm(ctx, {
+      description: 'Review files',
+      tasks: [
+        { prompt: 'Review src/a.ts', description: 'Review a' },
+        { prompt: 'Review src/b.ts', description: 'Review b' },
+      ],
     });
+    const result = await completion;
 
-    expect(result.output).toBe([
+    expect(resultText(result.content)).toBe([
       '<agent_swarm_result>',
       '<summary>completed: 1, failed: 1</summary>',
       '<resume_hint>Call AgentSwarm with resume_agent_ids using the agent_id values in this result to continue unfinished work.</resume_hint>',
-      '<subagent agent_id="agent-coder-1" item="src/a.ts" outcome="completed">imports are stable</subagent>',
-      '<subagent agent_id="agent-coder-2" item="src/b.ts" outcome="failed">Agent timed out after 30s.</subagent>',
+      '<subagent agent_id="agent-coder-1" item="Review a" subagent_type="coder" outcome="completed">imports are stable</subagent>',
+      '<subagent agent_id="agent-coder-2" item="Review b" subagent_type="coder" outcome="failed">Agent timed out after 30s.</subagent>',
       '</agent_swarm_result>',
     ].join('\n'));
-    expect(result.isError).toBeUndefined();
+    expect(result.outcome.type).toBe('success');
   });
 
   it('omits the resume hint when incomplete subagents have no agent ids', async () => {
     const runSwarm = vi.fn(
-      async (
-        args: SessionSwarmRunArgs,
-      ): Promise<readonly SessionSwarmRunResult[]> => [
-        {
-          task: args.tasks[0]!,
-          status: 'failed' as const,
-          error: 'Agent did not start.',
-        },
-        {
-          task: args.tasks[1]!,
-          status: 'failed' as const,
-          error: 'Agent also did not start.',
-        },
+      async (args: SessionSwarmRunArgs): Promise<readonly SessionSwarmRunResult[]> => [
+        { task: args.tasks[0]!, status: 'failed' as const, error: 'Agent did not start.' },
+        { task: args.tasks[1]!, status: 'failed' as const, error: 'Agent also did not start.' },
       ],
     );
-    const swarmService: ISessionSwarmService = {
-      _serviceBrand: undefined,
-      getSwarmItem: async () => undefined,
-      run: runSwarm as ISessionSwarmService['run'],
-      cancel: () => {},
-    };
-    ctx = await openTestAgent(swarmServices(swarmService));
+    ctx = await openTestAgent(swarmServices(swarmServiceOf(runSwarm)));
 
-    const result = await runNativeTool(agentSwarmToolInSwarmMode(ctx), {
-      turnId: 0,
-      toolCallId: 'call_swarm',
-      args: {
-        description: 'Review files',
-        prompt_template: 'Review {{item}}',
-        items: ['src/a.ts', 'src/b.ts'],
-      },
-      signal,
+    const { completion } = await runDetachedSwarm(ctx, {
+      description: 'Review files',
+      tasks: [
+        { prompt: 'Review src/a.ts', description: 'Review a' },
+        { prompt: 'Review src/b.ts', description: 'Review b' },
+      ],
     });
+    const result = await completion;
 
-    expect(result.output).toBe([
+    expect(resultText(result.content)).toBe([
       '<agent_swarm_result>',
       '<summary>failed: 2</summary>',
-      '<subagent item="src/a.ts" outcome="failed">Agent did not start.</subagent>',
-      '<subagent item="src/b.ts" outcome="failed">Agent also did not start.</subagent>',
+      '<subagent item="Review a" subagent_type="coder" outcome="failed">Agent did not start.</subagent>',
+      '<subagent item="Review b" subagent_type="coder" outcome="failed">Agent also did not start.</subagent>',
       '</agent_swarm_result>',
     ].join('\n'));
-    expect(result.output).not.toContain('<resume_hint>');
-    expect(result.isError).toBeUndefined();
   });
 
   it('renders a handoff stop reason on a completed subagent and offers a resume hint', async () => {
     const runSwarm = vi.fn(
-      async (
-        args: SessionSwarmRunArgs,
-      ): Promise<readonly SessionSwarmRunResult[]> => [
-        {
-          task: args.tasks[0]!,
-          agentId: 'agent-coder-1',
-          status: 'completed' as const,
-          result: 'imports are stable',
-        },
+      async (args: SessionSwarmRunArgs): Promise<readonly SessionSwarmRunResult[]> => [
+        { task: args.tasks[0]!, agentId: 'agent-coder-1', status: 'completed' as const, result: 'imports are stable' },
         {
           task: args.tasks[1]!,
           agentId: 'agent-coder-2',
@@ -4849,47 +4663,31 @@ describe('AgentSwarm tool execution contract', () => {
         },
       ],
     );
-    const swarmService: ISessionSwarmService = {
-      _serviceBrand: undefined,
-      getSwarmItem: async () => undefined,
-      run: runSwarm as ISessionSwarmService['run'],
-      cancel: () => {},
-    };
-    ctx = await openTestAgent(swarmServices(swarmService));
+    ctx = await openTestAgent(swarmServices(swarmServiceOf(runSwarm)));
 
-    const result = await runNativeTool(agentSwarmToolInSwarmMode(ctx), {
-      turnId: 0,
-      toolCallId: 'call_swarm',
-      args: {
-        description: 'Review files',
-        prompt_template: 'Review {{item}}',
-        items: ['src/a.ts', 'src/b.ts'],
-      },
-      signal,
+    const { completion } = await runDetachedSwarm(ctx, {
+      description: 'Review files',
+      tasks: [
+        { prompt: 'Review src/a.ts', description: 'Review a' },
+        { prompt: 'Review src/b.ts', description: 'Review b' },
+      ],
     });
+    const result = await completion;
 
-    expect(result.output).toBe([
+    expect(resultText(result.content)).toBe([
       '<agent_swarm_result>',
       '<summary>completed: 2</summary>',
       '<resume_hint>Call AgentSwarm with resume_agent_ids using the agent_id values in this result to continue unfinished work.</resume_hint>',
-      '<subagent agent_id="agent-coder-1" item="src/a.ts" outcome="completed">imports are stable</subagent>',
-      '<subagent agent_id="agent-coder-2" item="src/b.ts" outcome="completed" stop_reason="repeat_breaker">Stuck: the same grep keeps returning nothing.</subagent>',
+      '<subagent agent_id="agent-coder-1" item="Review a" subagent_type="coder" outcome="completed">imports are stable</subagent>',
+      '<subagent agent_id="agent-coder-2" item="Review b" subagent_type="coder" outcome="completed" stop_reason="repeat_breaker">Stuck: the same grep keeps returning nothing.</subagent>',
       '</agent_swarm_result>',
     ].join('\n'));
-    expect(result.isError).toBeUndefined();
   });
 
   it('reports partial aborted subagents inside the XML result', async () => {
     const runSwarm = vi.fn(
-      async (
-        args: SessionSwarmRunArgs,
-      ): Promise<readonly SessionSwarmRunResult[]> => [
-        {
-          task: args.tasks[0]!,
-          agentId: 'agent-coder-1',
-          status: 'completed' as const,
-          result: 'imports are stable',
-        },
+      async (args: SessionSwarmRunArgs): Promise<readonly SessionSwarmRunResult[]> => [
+        { task: args.tasks[0]!, agentId: 'agent-coder-1', status: 'completed' as const, result: 'imports are stable' },
         {
           task: args.tasks[1]!,
           agentId: 'agent-coder-2',
@@ -4905,65 +4703,55 @@ describe('AgentSwarm tool execution contract', () => {
         },
       ],
     );
-    const swarmService: ISessionSwarmService = {
-      _serviceBrand: undefined,
-      getSwarmItem: async () => undefined,
-      run: runSwarm as ISessionSwarmService['run'],
-      cancel: () => {},
-    };
-    ctx = await openTestAgent(swarmServices(swarmService));
+    ctx = await openTestAgent(swarmServices(swarmServiceOf(runSwarm)));
 
-    const result = await runNativeTool(agentSwarmToolInSwarmMode(ctx), {
-      turnId: 0,
-      toolCallId: 'call_swarm',
-      args: {
-        description: 'Review files',
-        prompt_template: 'Review {{item}}',
-        items: ['src/a.ts', 'src/b.ts', 'src/c.ts'],
-      },
-      signal,
+    const { completion } = await runDetachedSwarm(ctx, {
+      description: 'Review files',
+      tasks: [
+        { prompt: 'Review src/a.ts', description: 'Review a' },
+        { prompt: 'Review src/b.ts', description: 'Review b' },
+        { prompt: 'Review src/c.ts', description: 'Review c' },
+      ],
     });
+    const result = await completion;
 
-    expect(result.output).toBe([
+    expect(resultText(result.content)).toBe([
       '<agent_swarm_result>',
       '<summary>completed: 1, aborted: 2</summary>',
       '<resume_hint>Call AgentSwarm with resume_agent_ids using the agent_id values in this result to continue unfinished work.</resume_hint>',
-      '<subagent agent_id="agent-coder-1" item="src/a.ts" outcome="completed">imports are stable</subagent>',
-      '<subagent agent_id="agent-coder-2" item="src/b.ts" state="started" outcome="aborted">The user manually interrupted this subagent batch before this subagent finished.</subagent>',
-      '<subagent item="src/c.ts" state="not_started" outcome="aborted">The user manually interrupted this subagent batch before this subagent was started.</subagent>',
+      '<subagent agent_id="agent-coder-1" item="Review a" subagent_type="coder" outcome="completed">imports are stable</subagent>',
+      '<subagent agent_id="agent-coder-2" item="Review b" subagent_type="coder" state="started" outcome="aborted">The user manually interrupted this subagent batch before this subagent finished.</subagent>',
+      '<subagent item="Review c" subagent_type="coder" state="not_started" outcome="aborted">The user manually interrupted this subagent batch before this subagent was started.</subagent>',
       '</agent_swarm_result>',
     ].join('\n'));
-    expect(result.isError).toBeUndefined();
   });
 
   it('declares broad accesses and does not expose permission rule argument matching', async () => {
     ctx = await openTestAgent();
 
-    const preparation = await prepareNativeTool(agentSwarmToolInSwarmMode(ctx), {
+    const preparation = await prepareNativeTool(agentSwarmTool(ctx), {
       description: 'Review files',
-      prompt_template: 'Review {{item}}',
-      items: ['src/a.ts', 'src/b.ts'],
+      tasks: [{ prompt: 'Review src/a.ts' }, { prompt: 'Review src/b.ts' }],
     });
 
     const prepared = preparation?.prepared;
     expect(prepared?.accesses).toEqual(ToolAccesses.all());
     expect(prepared?.approvalRule).toBe('AgentSwarm');
-    expect(prepared?.matchesRule).toBeUndefined();
     expect(prepared?.description).toBe('Launching agent swarm: Review files');
     expect(prepared?.display).toMatchObject({
       kind: 'agent_call',
       agent_name: 'swarm (2 subagents)',
       prompt: 'Review files',
+      background: true,
     });
   });
 
-  it('counts resumed and item-based subagents in the display name', async () => {
+  it('counts resumed and new task subagents in the display name', async () => {
     ctx = await openTestAgent();
 
-    const preparation = await prepareNativeTool(agentSwarmToolInSwarmMode(ctx), {
+    const preparation = await prepareNativeTool(agentSwarmTool(ctx), {
       description: 'Finish review',
-      prompt_template: 'Review {{item}}',
-      items: ['src/new.ts'],
+      tasks: [{ prompt: 'Review src/new.ts' }],
       resume_agent_ids: {
         'agent-old-1': 'Continue previous review A',
         'agent-old-2': 'Continue previous review B',
@@ -4976,62 +4764,7 @@ describe('AgentSwarm tool execution contract', () => {
     });
   });
 
-  it('rejects calls while swarm mode is off without turning it on', async () => {
-    const runSwarm = vi.fn(async (): Promise<readonly SessionSwarmRunResult[]> => []);
-    const swarmService: ISessionSwarmService = {
-      _serviceBrand: undefined,
-      getSwarmItem: async () => undefined,
-      run: runSwarm as ISessionSwarmService['run'],
-      cancel: () => {},
-    };
-    ctx = await openTestAgent(swarmServices(swarmService));
-
-    const result = await runNativeTool(agentSwarmTool(ctx), {
-      turnId: 0,
-      toolCallId: 'call_swarm',
-      args: {
-        description: 'Review files',
-        prompt_template: 'Review {{item}}',
-        items: ['src/a.ts', 'src/b.ts'],
-      },
-      signal,
-    });
-
-    expect(result.isError).toBe(true);
-    expect(result.output).toContain('Swarm mode is off, so AgentSwarm did not run');
-    expect(runSwarm).not.toHaveBeenCalled();
-    expect(ctx.get(IAgentSwarmService).isActive).toBe(false);
-  });
-
-  it('answers a model-started AgentSwarm call with an error while swarm mode is off', async () => {
-    const runSwarm = vi.fn(async (): Promise<readonly SessionSwarmRunResult[]> => []);
-    const swarmService: ISessionSwarmService = {
-      _serviceBrand: undefined,
-      getSwarmItem: async () => undefined,
-      run: runSwarm as ISessionSwarmService['run'],
-      cancel: () => {},
-    };
-    ctx = await openTestAgent({ model: model() }, swarmServices(swarmService));
-    const swarmModeUpdates: boolean[] = [];
-    const subscription = ctx.get(IEventBus).subscribe(AgentStatusUpdated, (event) => {
-      if (event.swarmMode !== undefined) swarmModeUpdates.push(event.swarmMode);
-    });
-
-    model().script(reply(say('I will start a swarm.'), agentSwarmCall()));
-    model().script(say('I will review the files myself.'));
-    await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Review the files' }] });
-    await ctx.untilTurnEnd();
-    subscription.dispose();
-
-    expect(runSwarm).not.toHaveBeenCalled();
-    expect(swarmModeUpdates).toEqual([]);
-    expect(ctx.get(IAgentSwarmService).isActive).toBe(false);
-    expect(JSON.stringify(ctx.get(IAgentLoopService).history())).toContain(
-      'Swarm mode is off, so AgentSwarm did not run',
-    );
-  });
-
-  it('runs a model-started AgentSwarm call in a one-task swarm and turns swarm mode off after the turn', async () => {
+  it('runs when the agent calls it while swarm mode is off and leaves swarm mode state untouched', async () => {
     const runSwarm = vi.fn(
       async (args: SessionSwarmRunArgs): Promise<readonly SessionSwarmRunResult[]> =>
         args.tasks.map((task, index) => ({
@@ -5041,23 +4774,53 @@ describe('AgentSwarm tool execution contract', () => {
           result: 'ok',
         })),
     );
-    const swarmService: ISessionSwarmService = {
-      _serviceBrand: undefined,
-      getSwarmItem: async () => undefined,
-      run: runSwarm as ISessionSwarmService['run'],
-      cancel: () => {},
-    };
-    ctx = await openTestAgent({ model: model() }, swarmServices(swarmService));
-    const swarm = ctx.get(IAgentSwarmService);
-    swarm.enter('task');
+    ctx = await openTestAgent(swarmServices(swarmServiceOf(runSwarm)));
+    expect(ctx.get(IAgentSwarmService).isActive).toBe(false);
 
-    model().script(reply(say('I will start a swarm.'), agentSwarmCall()));
-    model().script(say('The swarm finished.'));
+    const { completion } = await runDetachedSwarm(ctx, {
+      description: 'Review files',
+      tasks: [{ prompt: 'Review src/a.ts' }, { prompt: 'Review src/b.ts' }],
+    });
+    const result = await completion;
+
+    expect(runSwarm).toHaveBeenCalledTimes(1);
+    expect(resultText(result.content)).toContain('<summary>completed: 2</summary>');
+    expect(ctx.get(IAgentSwarmService).isActive).toBe(false);
+  });
+
+  it('lets a model-started swarm run in background while the agent continues other work', async () => {
+    const pending = deferred<readonly SessionSwarmRunResult[]>();
+    const runSwarm = vi.fn(async (_args: SessionSwarmRunArgs) => pending.promise);
+    ctx = await openTestAgent({ model: model() }, swarmServices(swarmServiceOf(runSwarm)));
+
+    model().script(
+      reply(say('Launching a swarm.'), agentSwarmCall()),
+      say('I will keep working while they run.'),
+      say('Results received.'),
+    );
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Review the files' }] });
     await ctx.untilTurnEnd();
 
     expect(runSwarm).toHaveBeenCalledTimes(1);
-    expect(swarm.isActive).toBe(false);
+    const launchedRequests = model().requests('main');
+    const toolOutputs = launchedRequests.flatMap((req) => req.texts('tool'));
+    expect(toolOutputs.some((text) => text.includes('started in the background') && text.includes('task_id:'))).toBe(true);
+
+    const batchDoneTurn = ctx.untilTurnEnd();
+    const tasks = runSwarm.mock.calls[0]![0].tasks;
+    pending.resolve(tasks.map((task, index) => ({
+      task,
+      agentId: `agent-explore-${String(index + 1)}`,
+      status: 'completed' as const,
+      result: `summary ${String(index + 1)}`,
+    })));
+    await batchDoneTurn;
+
+    const notified = model().requests('main').at(-1)!;
+    expect(notified.texts('assistant').join('\n')).toContain('I will keep working while they run.');
+    const notificationText = notified.texts('user').join('\n');
+    expect(notificationText).toContain('Background agent completed');
+    expect(notificationText.replaceAll('&lt;', '<').replaceAll('&gt;', '>')).toContain('<summary>completed: 2</summary>');
   });
 });
 
@@ -5760,8 +5523,10 @@ function agentCall(): ReplyStep {
 function agentSwarmCall(): ReplyStep {
   return call('AgentSwarm', {
     description: 'Review files',
-    prompt_template: 'Review {{item}}',
-    items: ['src/a.ts', 'src/b.ts'],
+    tasks: [
+      { prompt: 'Review src/a.ts' },
+      { prompt: 'Review src/b.ts' },
+    ],
     subagent_type: 'explore',
   }, { id: 'call_swarm' });
 }

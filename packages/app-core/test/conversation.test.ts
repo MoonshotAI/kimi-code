@@ -426,14 +426,14 @@ describe('conversationToTurns', () => {
     expect(assistant?.text).toBe('Trying swarm\nSwarm mode is off.');
   });
 
-  it('hides a running AgentSwarm call only while swarm mode is off', () => {
+  it('shows a running AgentSwarm call regardless of swarm mode', () => {
     const swarm = tool('swarm-running', { ...running, name: 'AgentSwarm', output: undefined });
     const input = [turn(0, [opener('p0', 'delegate'), swarm], running)];
     const off = conversationToTurns(input, { sessionId: 'session-1', swarmMode: false });
     const on = conversationToTurns(input, { sessionId: 'session-1', swarmMode: true });
 
-    expect(toolsOf(off)).toEqual([]);
-    expect(toolsOf(on)).toEqual([expect.objectContaining({ id: 'swarm-running', name: 'AgentSwarm', status: 'running' })]);
+    expect(toolsOf(off)).toEqual([expect.objectContaining({ id: 'swarm-running', name: 'AgentSwarm', status: 'running' })]);
+    expect(toolsOf(on)).toEqual(toolsOf(off));
   });
 
   it('keeps AgentSwarm calls with subagents and cancellations', () => {
@@ -1424,7 +1424,6 @@ describe('incremental projection', () => {
     { name: 'the session', next: { sessionId: 'other' }, seen: (chat: ChatTurn | undefined) => chat?.sessionId, expected: 'other' },
     { name: 'the file address', next: { getFileUrl: (id: string) => `/new/${id}` }, seen: (chat: ChatTurn | undefined) => chat?.attachments?.[0]?.url, expected: '/new/f_doc' },
     { name: 'the media address', next: { getSessionMediaUrl: (sid: string, id: string) => `/new/${sid}/${id}` }, seen: (chat: ChatTurn | undefined) => chat?.attachments?.[1]?.url, expected: '/new/s/f_img' },
-    { name: 'swarm mode', next: { swarmMode: false }, seen: (chat: ChatTurn | undefined) => chat?.tools, expected: undefined },
   ])('projects unchanged turns again when $name changes', ({ next, seen, expected }) => {
     const projector = createConversationProjector();
     const base = { ...options, getFileUrl: (id: string) => `/old/${id}`, getSessionMediaUrl: (sid: string, id: string) => `/old/${sid}/${id}`, swarmMode: true };
@@ -1435,7 +1434,7 @@ describe('incremental projection', () => {
       ] }),
       tool('swarm', { ...running, name: 'AgentSwarm', output: undefined }),
     ], running)];
-    const row = next.sessionId !== undefined || next.swarmMode !== undefined ? 1 : 0;
+    const row = next.sessionId !== undefined ? 1 : 0;
     expect(seen(projector(turns, base)[row])).not.toEqual(expected);
 
     expect(seen(projector(turns, { ...base, ...next })[row])).toEqual(expected);

@@ -1,14 +1,12 @@
 import { ref, type LiveRef } from '#/_base/di/instantiation';
 import { Service } from '#/_base/di/service';
 import { onCoreTurnLifecycle } from '#/agent/loop/coreLoopEvent';
-import { IAgentToolApprovalService } from '#/agent/toolApproval/toolApproval';
-import { IAgentLoopService } from '#/agent/loop/loop';
-import { IEventBus } from '#/app/event/eventBus';
-import type { SwarmModeTransitionEvent } from '#/app/telemetry/events';
-import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { IAgentModeMutexService } from '#/agent/modeMutex/modeMutex';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
+import { IEventBus } from '#/app/event/eventBus';
+import type { SwarmModeTransitionEvent } from '#/app/telemetry/events';
+import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { Error2, ErrorCodes } from '#/errors';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 
@@ -21,8 +19,6 @@ export class AgentSwarmService extends Service implements IAgentSwarmService {
   constructor(
     @IEventDispatcher private readonly dispatcher: IEventDispatcher,
     @IEventBus eventBus: IEventBus,
-    @IAgentToolApprovalService private readonly toolApproval: IAgentToolApprovalService,
-    @IAgentLoopService loop: IAgentLoopService,
     @IAgentScopeContext private readonly agentCtx: IAgentScopeContext,
     @IAgentStateService private readonly agentState: IAgentStateService,
     @ITelemetryService private readonly telemetry: ITelemetryService,
@@ -38,30 +34,6 @@ export class AgentSwarmService extends Service implements IAgentSwarmService {
         },
       }),
     );
-    this._register(loop.addLoopHook({
-      id: 'swarm',
-      point: 'tool.batch-starting',
-      hook: (event) => {
-        if (!this.isActive) return undefined;
-        const agentSwarmCount = event.toolCalls.filter(
-          (toolCall) => toolCall.name === 'AgentSwarm',
-        ).length;
-        if (agentSwarmCount === 0 || (agentSwarmCount === 1 && event.toolCalls.length === 1)) {
-          return undefined;
-        }
-        return {
-          blocked: {
-            by: 'swarm',
-            reason: 'agent_swarm_batch',
-            message: this.toolApproval.formatDenyMessage(
-              agentSwarmCount > 1
-                ? multipleAgentSwarmDeniedMessage(event.toolCalls.length > agentSwarmCount)
-                : mixedAgentSwarmDeniedMessage(),
-            ),
-          },
-        };
-      },
-    }));
   }
 
   enter(trigger: SwarmModeTrigger): void {
@@ -90,22 +62,4 @@ export class AgentSwarmService extends Service implements IAgentSwarmService {
     const trigger = this.agentState.get(swarmKey);
     return trigger === 'task' || trigger === 'tool';
   }
-}
-
-function multipleAgentSwarmDeniedMessage(hasOtherToolCalls: boolean): string {
-  const suffix = hasOtherToolCalls
-    ? ' AgentSwarm also must not be combined with other tools in the same response.'
-    : '';
-  return (
-    'AgentSwarm must be called one swarm at a time. Multiple AgentSwarm calls are not forbidden, ' +
-    'but issue them sequentially: call one AgentSwarm, wait for its result, then call the next; ' +
-    `or merge the work into a single AgentSwarm when one swarm can cover it.${suffix}`
-  );
-}
-
-function mixedAgentSwarmDeniedMessage(): string {
-  return (
-    'AgentSwarm must be the only tool call in a model response. Retry with a single AgentSwarm ' +
-    'call by itself, then call any other tools after it returns.'
-  );
 }

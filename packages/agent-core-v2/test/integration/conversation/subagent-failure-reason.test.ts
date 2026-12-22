@@ -12,7 +12,9 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-const swarm = () => call('AgentSwarm', { description: 'Review files', prompt_template: 'Review {{item}}', items: ['a.ts', 'b.ts'] });
+const swarm = () => call('AgentSwarm', { description: 'Review files', tasks: [{ prompt: 'Review a.ts' }, { prompt: 'Review b.ts' }] });
+const decodeEntities = (text: string): string =>
+  text.replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&quot;', '"').replaceAll('&amp;', '&');
 
 async function ask(agent: TestAgentContext, text: string): Promise<void> {
   await agent.rpc.prompt({ input: [{ type: 'text', text }] });
@@ -48,13 +50,15 @@ for (const { status, message } of REJECTIONS) {
   });
 
   test(`swarm members rejected with ${status} tell the parent model and the client why`, async ({ agent, model }) => {
-    await agent.rpc.enterSwarm({ trigger: 'manual' });
-    model.script(swarm(), say('Reported.'));
+    model.script(swarm(), say('Launched.'), held('done', say('Reported.')));
     model.lane('subagent').script(httpError(status, { message }), httpError(status, { message }));
+    const done = model.hold('done');
 
     await ask(agent, 'Review both files.');
+    const doneReq = await done.reached();
+    model.hold('done').release();
 
-    const result = model.requests('main').at(-1)!.texts('tool').at(-1)!;
+    const result = decodeEntities(doneReq.userTextsSinceReply.join('\n'));
     expect(result.split(`outcome="failed">${message}</subagent>`)).toHaveLength(3);
     expect(clientReasons(agent)).toEqual([message, message]);
   });
@@ -97,39 +101,42 @@ test('the notification for a failed background subagent tells the parent model w
 
 test('a rate-limited swarm member is queued again and finishes', async ({ agent, model }) => {
   await agent.get(IConfigService).set(LOOP_CONTROL_SECTION, { maxAttemptsPerStep: 1 });
-  await agent.rpc.enterSwarm({ trigger: 'manual' });
-  model.script(swarm(), say('Reported.'));
+  model.script(swarm(), say('Launched.'), held('done', say('Reported.')));
   model.lane('subagent').script(
     httpError(429, { message: 'Slow down.' }),
     held('second member', say('No problems in this file.')),
     say('Found one problem in this file.'),
   );
   const suspended = agent.once('subagent.suspended');
+  const done = model.hold('done');
   vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'], now: Date.now() });
 
   await agent.rpc.prompt({ input: [{ type: 'text', text: 'Review both files.' }] });
-  const ended = agent.untilTurnEnd();
   await suspended;
   const otherFinished = agent.once('subagent.completed');
   model.hold('second member').release();
   await otherFinished;
   await vi.advanceTimersByTimeAsync(10_000);
   vi.useRealTimers();
-  await ended;
 
-  const result = model.requests('main').at(-1)!.texts('tool').at(-1)!;
+  const doneReq = await done.reached();
+  model.hold('done').release();
+  const result = decodeEntities(doneReq.userTextsSinceReply.join('\n'));
   expect(result).toContain('<summary>completed: 2</summary>');
   expect(clientReasons(agent)).toEqual([]);
 });
 
 test('a swarm member rejected with 403 is not queued again when the message mentions a rate limit', async ({ agent, model }) => {
   const message = 'Your plan has no rate limit for this model.';
-  await agent.rpc.enterSwarm({ trigger: 'manual' });
-  model.script(swarm(), say('Reported.'));
+  model.script(swarm(), say('Launched.'), held('done', say('Reported.')));
   model.lane('subagent').script(httpError(403, { message }), httpError(403, { message }));
+  const done = model.hold('done');
 
   await ask(agent, 'Review both files.');
+  const doneReq = await done.reached();
+  model.hold('done').release();
 
+  expect(decodeEntities(doneReq.userTextsSinceReply.join('\n'))).toContain('<summary>failed: 2</summary>');
   expect(model.requests('subagent')).toHaveLength(2);
   expect(clientEvents(agent, 'subagent.suspended')).toEqual([]);
   expect(clientReasons(agent)).toEqual([message, message]);

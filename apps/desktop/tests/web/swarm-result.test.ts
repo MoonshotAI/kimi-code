@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseSwarmResult } from '@moonshot-ai/app-core/lib';
+import { isSwarmRejection, parseSwarmResult } from '@moonshot-ai/app-core/lib';
 
 describe('parseSwarmResult', () => {
   it('returns null when the payload is not an agent_swarm_result', () => {
@@ -68,5 +68,22 @@ describe('parseSwarmResult', () => {
     expect(result?.subagents[0]?.body).toContain('<subagent item="x"');
     expect(result?.subagents[0]?.body).toContain('inner');
     expect(result?.subagents[1]?.body).toBe('just B');
+  });
+});
+
+describe('background swarm result parsing', () => {
+  it('reads per-member type and model attributes', () => {
+    const parsed = parseSwarmResult([
+      '<agent_swarm_result>',
+      '<summary>completed: 1</summary>',
+      '<subagent agent_id="a1" item="Task A" subagent_type="explore" model="fast" outcome="completed">ok</subagent>',
+      '</agent_swarm_result>',
+    ].join('\n'));
+    expect(parsed?.subagents[0]).toMatchObject({ subagentType: 'explore', model: 'fast', agentId: 'a1' });
+  });
+
+  it('treats launch acknowledgements as non-rejections and preflight errors as rejections', () => {
+    expect(isSwarmRejection('Agent swarm "X" started in the background (2 subagents queued/launching).\ntask_id: abc')).toBe(false);
+    expect(isSwarmRejection('Invalid model "nope". Available models: fast.')).toBe(true);
   });
 });

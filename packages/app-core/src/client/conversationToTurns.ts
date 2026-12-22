@@ -444,7 +444,7 @@ function projectTurns(
           break;
         }
         case 'tool_call': {
-          if (hidesRejectedSwarmCall(item, options)) break;
+          if (hidesRejectedSwarmCall(item)) break;
           const g = assistantGroup(turn, promptId, item.item_id, item.started_at);
           const tool = toolCallOf(item, options);
           g.candidate = undefined;
@@ -666,9 +666,9 @@ function compactionErrorOf(error: ConversationError): TurnCompactionError {
   };
 }
 
-function hidesRejectedSwarmCall(item: ToolCallItem, options: ConversationProjectionOptions): boolean {
+function hidesRejectedSwarmCall(item: ToolCallItem): boolean {
   if (normalizeToolName(item.name) !== 'agentswarm' || (item.agent_refs?.length ?? 0) > 0) return false;
-  if (item.status !== 'ended') return options.swarmMode === false;
+  if (item.status !== 'ended') return false;
   return item.outcome === 'failed' && isSwarmRejection(item.error ?? item.output);
 }
 

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { AppSubagentPhase } from '../src/api/types';
 import type { SwarmMember } from '../src/client';
 import type { SwarmResult } from '../src/lib';
-import { buildSwarmCardRows, swarmMemberActivity } from '../src/client';
+import { buildSwarmCardRows, parseSwarmInputPlan, swarmMemberActivity, swarmMemberDetail } from '../src/client';
 
 function member(
   id: string,
@@ -199,5 +199,92 @@ describe('buildSwarmCardRows', () => {
       result([{ outcome: 'aborted', item: 'unused exports', state: 'not_started', body: 'x' }]),
     );
     expect(rows.map((r) => r.id)).toEqual(['a1']);
+  });
+});
+
+describe('planned swarm rows and heterogeneous metadata', () => {
+  it('parses resume entries first and task defaults/overrides for planned items', () => {
+    const plan = parseSwarmInputPlan(JSON.stringify({
+      description: 'Ship feature',
+      subagent_type: 'plan',
+      model: 'default-alias',
+      resume_agent_ids: { 'agent-old': 'Keep going on auth' },
+      tasks: [
+        { prompt: 'Build API', description: 'API work', subagent_type: 'coder', model: 'fast-alias' },
+        { prompt: 'Write tests' },
+      ],
+    }));
+
+    expect(plan).toEqual({
+      description: 'Ship feature',
+      items: [
+        { index: 1, name: 'Keep going on auth', resume: true, agentId: 'agent-old' },
+        { index: 2, name: 'API work', subagentType: 'coder', model: 'fast-alias' },
+        { index: 3, name: 'Write tests', subagentType: 'plan', model: 'default-alias' },
+      ],
+    });
+  });
+
+  it('shows planned queued rows before members spawn and merges live phases with per-member type and model', () => {
+    const plan = parseSwarmInputPlan(JSON.stringify({
+      description: 'Ship',
+      tasks: [
+        { prompt: 'Build API', description: 'Backend', subagent_type: 'coder', model: 'fast-alias' },
+        { prompt: 'Audit security', description: 'Security', subagent_type: 'explore', model: 'smart-alias' },
+      ],
+    }))!;
+    const initial = buildSwarmCardRows([], null, plan.items);
+    expect(initial.map((r) => [r.name, r.phase, r.subagentType, r.model])).toEqual([
+      ['Backend', 'queued', 'coder', 'fast-alias'],
+      ['Security', 'queued', 'explore', 'smart-alias'],
+    ]);
+
+    const live: SwarmMember[] = [
+      {
+        id: 'agent-2',
+        agentId: 'agent-2',
+        name: 'Security',
+        phase: 'completed',
+        text: 'No issues',
+        subagentType: 'explore',
+        model: 'smart-alias',
+        swarmIndex: 2,
+      },
+      {
+        id: 'agent-1',
+        agentId: 'agent-1',
+        name: 'Backend',
+        phase: 'suspended',
+        suspendedReason: 'Provider rate limit',
+        subagentType: 'coder',
+        model: 'fast-alias',
+        swarmIndex: 1,
+      },
+    ];
+    const merged = buildSwarmCardRows(live, null, plan.items);
+    expect(merged.map((r) => [r.name, r.phase, r.agentId, r.suspendedReason])).toEqual([
+      ['Backend', 'suspended', 'agent-1', 'Provider rate limit'],
+      ['Security', 'completed', 'agent-2', undefined],
+    ]);
+  });
+
+  it('fills unstarted slots from the result report and surfaces stopReason in member detail', () => {
+    const plan = parseSwarmInputPlan(JSON.stringify({
+      description: 'Batch',
+      tasks: [{ prompt: 'A', description: 'Task A' }, { prompt: 'B', description: 'Task B' }],
+    }))!;
+    const r = result([
+      { outcome: 'aborted', item: 'Task A', body: 'Stopped before launch', state: 'not_started' },
+      { outcome: 'failed', item: 'Task B', body: 'Provider error', agentId: 'agent-2' },
+    ]);
+    const rows = buildSwarmCardRows([], r, plan.items);
+    expect(rows.map((row) => [row.name, row.phase, row.detail])).toEqual([
+      ['Task A', 'cancelled', 'Stopped before launch'],
+      ['Task B', 'failed', 'Provider error'],
+    ]);
+
+    expect(swarmMemberDetail({
+      id: 'm1', name: 'Failed', phase: 'failed', swarmIndex: 1, stopReason: 'Out of quota',
+    })).toBe('Out of quota');
   });
 });

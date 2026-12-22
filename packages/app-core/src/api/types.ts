@@ -724,6 +724,7 @@ export interface AppTask {
   thinkingEffort?: string;
   parentToolCallId?: string;
   suspendedReason?: string;
+  stopReason?: string;
   swarmIndex?: number;
   runInBackground?: boolean;
 }
@@ -742,6 +743,7 @@ export interface SessionTask {
   readonly startedAt?: string;
   readonly endedAt?: string;
   readonly resultSummary?: string;
+  readonly stopReason?: string;
   readonly stateReason?: string;
   readonly model?: string;
   readonly thinkingEffort?: string;

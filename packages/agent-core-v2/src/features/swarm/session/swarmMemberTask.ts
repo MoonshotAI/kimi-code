@@ -8,6 +8,7 @@ import type { SessionSwarmRunResult, SessionSwarmTask } from './sessionSwarm';
 type MemberProjection = {
   info: SubagentTaskInfo;
   control?: TaskControl;
+  settled?: boolean;
 };
 
 export class SwarmMemberTasks {
@@ -70,9 +71,13 @@ export class SwarmMemberTasks {
 
   settled(result: SessionSwarmRunResult): void {
     const entry = this.members.get(result.task);
-    if (entry === undefined || entry.control?.started !== true) return;
+    if (entry === undefined || entry.settled === true) return;
+    entry.settled = true;
     entry.info = {
       ...entry.info,
+      taskId:
+        entry.info.taskId ||
+        `swarm:${entry.info.parentToolCallId ?? 'batch'}:${String(entry.info.swarmIndex ?? 0)}`,
       agentId: result.agentId ?? entry.info.agentId,
       status: statusOf(result),
       endedAt: Date.now(),
@@ -80,7 +85,8 @@ export class SwarmMemberTasks {
       stateReason: undefined,
       resultSummary: result.result,
     };
-    entry.control.seal();
+    if (entry.control !== undefined) entry.control.seal();
+    else this.bridge?.terminated(entry.info);
   }
 
   failAll(error: unknown): void {

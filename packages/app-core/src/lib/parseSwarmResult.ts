@@ -6,6 +6,8 @@ export interface SwarmResultSubagent {
   agentId?: string;
   mode?: string;
   state?: string;
+  subagentType?: string;
+  model?: string;
   body: string;
 }
 
@@ -59,6 +61,8 @@ function parseSubagent(attrs: string, body: string): SwarmResultSubagent {
     agentId: parsed['agent_id'],
     mode: parsed['mode'],
     state: parsed['state'],
+    subagentType: parsed['subagent_type'],
+    model: parsed['model'],
     body: body.trim(),
   };
 }
@@ -89,7 +93,11 @@ function parseSubagents(text: string): SwarmResultSubagent[] {
 
 export function isSwarmRejection(output: string[] | string | undefined | null): boolean {
   const text = Array.isArray(output) ? output.join('\n') : (output ?? '');
-  return parseSwarmResult(text) === null && !/\b(?:aborted|cancelled|interrupted)\b/i.test(text);
+  return (
+    parseSwarmResult(text) === null &&
+    !/\b(?:aborted|cancelled|interrupted)\b/i.test(text) &&
+    !/^Agent swarm .* started in the background/m.test(text)
+  );
 }
 
 export function parseSwarmResult(output: string[] | string | undefined | null): SwarmResult | null {

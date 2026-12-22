@@ -1,35 +1,40 @@
-import type { ToolExecuteContext, ToolPrepareContext, ToolPreparation, ToolReturn } from '@moonshot-ai/core/tool/types';
+import type {
+  ToolExecuteContext,
+  ToolPrepareContext,
+  ToolPreparation,
+  ToolReturn,
+  ToolStoppingContext,
+} from '@moonshot-ai/core/tool/types';
 import type { AgentToolContext, AgentToolFields } from '#/agent/toolExecutor/toolExecutor';
+import { textToolContent } from '@moonshot-ai/core/tool/tool-executor';
 import {
   failedToolReturn,
-  syntheticToolFailure,
+  stopPreparedTool,
   textToolReturn,
-  type AgentToolPrepared,
 } from '#/agent/toolExecutor/toolPrepared';
 import { ToolAccesses } from '#/tool/toolContract';
+import { userCancellationReason } from '#/_base/utils/abort';
 import { Error2, ErrorCodes } from '#/errors';
 import { toInputJsonSchema } from '#/tool/input-schema';
 import { IConfigService } from '#/app/config/config';
 import { ISessionSwarmService, type SessionSwarmTask } from '#/features/swarm/session/sessionSwarm';
-import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
-import { IAgentSwarmService } from '#/features/swarm/agent/swarm';
+import { resolveSwarmMaxConcurrency } from '#/features/swarm/session/agentRunBatch';
 import { resolveSwarmTimeoutMs } from '#/features/swarm/configSection';
 import { ISessionSubagentService } from '#/features/subagent/session/subagent';
 import type { SubagentSpawnPlan } from '#/features/subagent/session/spawn';
+import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import {
   AgentSwarmToolInputSchema,
   IAgentSwarmTool,
   MAX_AGENT_SWARM_SUBAGENTS,
-  PROMPT_TEMPLATE_PLACEHOLDER,
   SWARM_RESUME_ONLY_WITH_MODEL_UNAVAILABLE,
+  type AgentSwarmPrepared,
   type AgentSwarmToolInput,
 } from './agent-swarm';
 import AGENT_SWARM_DESCRIPTION from './agent-swarm.md?raw';
 
 const DEFAULT_SUBAGENT_TYPE = 'coder';
-
-const SWARM_MODE_OFF_MESSAGE =
-  'Swarm mode is off, so AgentSwarm did not run and no subagents were started. Only the user can turn swarm mode on; do not call AgentSwarm again until they do. If the user asked for a swarm, tell them swarm mode is off and that they can turn it on with /swarm, or run /swarm <task> to start the task as a swarm. Otherwise, continue without AgentSwarm and do not mention swarm mode.';
+const LAUNCH_SUMMARY_MAX_LISTED = 20;
 
 const AGENT_SWARM_PARAMETERS = toInputJsonSchema(AgentSwarmToolInputSchema);
 
@@ -38,6 +43,8 @@ interface AgentSwarmSpawnSpec {
   readonly index: number;
   readonly item: string;
   readonly prompt: string;
+  readonly profileName: string;
+  readonly model?: string;
 }
 
 interface AgentSwarmResumeSpec {
@@ -73,7 +80,6 @@ export class AgentSwarmTool implements IAgentSwarmTool {
   constructor(
     @ISessionSwarmService private readonly swarmService: ISessionSwarmService,
     @IAgentScopeContext scopeContext: IAgentScopeContext,
-    @IAgentSwarmService private readonly swarmMode: IAgentSwarmService,
     @IConfigService private readonly config: IConfigService,
     @ISessionSubagentService private readonly subagents: ISessionSubagentService,
   ) {
@@ -84,11 +90,8 @@ export class AgentSwarmTool implements IAgentSwarmTool {
     return AGENT_SWARM_DESCRIPTION;
   }
 
-  prepare({ args }: ToolPrepareContext<AgentSwarmToolInput>): ToolPreparation<AgentToolPrepared> {
-    if (!this.swarmMode.isActive) {
-      return syntheticToolFailure(SWARM_MODE_OFF_MESSAGE, { approvalRule: this.name });
-    }
-    const agentCount = (args.items?.length ?? 0) + Object.keys(args.resume_agent_ids ?? {}).length;
+  prepare({ args }: ToolPrepareContext<AgentSwarmToolInput>): ToolPreparation<AgentSwarmPrepared> {
+    const agentCount = (args.tasks?.length ?? 0) + Object.keys(args.resume_agent_ids ?? {}).length;
     return {
       type: 'execute',
       prepared: {
@@ -98,79 +101,126 @@ export class AgentSwarmTool implements IAgentSwarmTool {
           kind: 'agent_call',
           agent_name: `swarm (${agentCount} subagents)`,
           prompt: args.description,
+          background: true,
         },
         approvalRule: this.name,
       },
     };
   }
 
+  stopping(context: ToolStoppingContext<AgentToolFields, AgentSwarmPrepared>): void {
+    stopPreparedTool(context);
+  }
+
   async execute(
-    ctx: ToolExecuteContext<AgentSwarmToolInput, AgentToolContext, AgentToolFields, AgentToolPrepared>,
+    ctx: ToolExecuteContext<AgentSwarmToolInput, AgentToolContext, AgentToolFields, AgentSwarmPrepared>,
   ): Promise<ToolReturn> {
-    if (!this.swarmMode.isActive) return failedToolReturn(SWARM_MODE_OFF_MESSAGE);
+    let tasks: SessionSwarmTask<AgentSwarmSpec>[];
     try {
-      const result = await this.runSwarm(ctx.args, ctx.signal, ctx.call.id);
-      return textToolReturn(result);
+      tasks = await this.buildTasks(ctx.args, ctx.call.id);
     } catch (error) {
       return failedToolReturn(error instanceof Error ? error.message : String(error));
     }
+
+    const launchText = renderLaunchAcknowledgement(ctx.args.description, ctx.taskId, tasks);
+    const controller = new AbortController();
+    const abortBatch = (): void => {
+      controller.abort(userCancellationReason());
+    };
+    ctx.set({ task: { kind: 'agent', description: ctx.args.description } });
+    ctx.prepared.stop = () => {
+      abortBatch();
+    };
+    if (ctx.signal.aborted) {
+      abortBatch();
+    } else {
+      ctx.signal.addEventListener('abort', abortBatch, { once: true });
+    }
+
+    const detached = ctx.detach(launchText, { content: textToolContent(launchText) });
+    if (detached === undefined) {
+      ctx.signal.removeEventListener('abort', abortBatch);
+      abortBatch();
+      return failedToolReturn('AgentSwarm did not start because the tool call was cancelled.');
+    }
+
+    const linkedTasks = tasks.map((task) => ({ ...task, signal: controller.signal }));
+    try {
+      const results = await this.swarmService.run({
+        callerAgentId: this.callerAgentId,
+        tasks: linkedTasks,
+      });
+      const report = renderSwarmResults(
+        results.map(({ task, ...result }) => ({ spec: task.data, ...result })),
+      );
+      ctx.write(report);
+      return textToolReturn(report);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      ctx.write(message);
+      return failedToolReturn(message);
+    } finally {
+      ctx.signal.removeEventListener('abort', abortBatch);
+    }
   }
 
-  private async runSwarm(
+  private async buildTasks(
     args: AgentSwarmToolInput,
-    signal: AbortSignal,
     toolCallId: string,
-  ): Promise<string> {
-    if ((args.items?.length ?? 0) === 0 && args.model !== undefined) {
+  ): Promise<SessionSwarmTask<AgentSwarmSpec>[]> {
+    if ((args.tasks?.length ?? 0) === 0 && args.model !== undefined) {
       throw new Error2(ErrorCodes.VALIDATION_FAILED, SWARM_RESUME_ONLY_WITH_MODEL_UNAVAILABLE);
     }
-    let plan: SubagentSpawnPlan | undefined;
-    if ((args.items?.length ?? 0) > 0) {
-      plan = await this.subagents.planSpawn({
-        callerAgentId: this.callerAgentId,
-        profileName: args.subagent_type,
-        model: args.model,
-      });
-    }
-    const profileName = plan?.profileName ?? DEFAULT_SUBAGENT_TYPE;
+    resolveSwarmMaxConcurrency();
     const timeoutMs = resolveSwarmTimeoutMs(this.config);
     const specs = await createAgentSwarmSpecs(args, (agentId) =>
       this.swarmService.getSwarmItem({ callerAgentId: this.callerAgentId, agentId }),
     );
-    const tasks: SessionSwarmTask<AgentSwarmSpec>[] = specs.map((spec) => {
-      const descriptionName = spec.kind === 'resume' ? 'resume' : profileName;
+
+    const plans = new Map<string, SubagentSpawnPlan>();
+    for (const spec of specs) {
+      if (spec.kind !== 'spawn') continue;
+      const key = `${spec.profileName}\n${spec.model ?? ''}`;
+      if (!plans.has(key)) {
+        plans.set(
+          key,
+          await this.subagents.planSpawn({
+            callerAgentId: this.callerAgentId,
+            profileName: spec.profileName,
+            model: spec.model,
+          }),
+        );
+      }
+    }
+
+    return specs.map((spec) => {
       const common = {
         data: spec,
-        profileName: spec.kind === 'resume' ? 'subagent' : profileName,
         parentToolCallId: toolCallId,
         prompt: spec.prompt,
-        description: childDescription(args.description, spec.index, descriptionName),
         swarmIndex: spec.index,
         runInBackground: false,
-        swarmItem: spec.item,
-        signal,
         timeout: timeoutMs,
       };
       if (spec.kind === 'resume') {
         return {
           ...common,
           kind: 'resume' as const,
+          profileName: 'subagent',
           resumeAgentId: spec.agentId,
+          description: `${args.description} #${String(spec.index)} (resume)`,
+          swarmItem: spec.item,
         };
       }
       return {
         ...common,
         kind: 'spawn' as const,
-        plan: plan!,
+        profileName: spec.profileName,
+        description: spec.item || childDescription(args.description, spec.index, spec.profileName),
+        swarmItem: spec.item || childDescription(args.description, spec.index, spec.profileName),
+        plan: plans.get(`${spec.profileName}\n${spec.model ?? ''}`)!,
       };
     });
-    const results = await this.swarmService.run({
-      callerAgentId: this.callerAgentId,
-      tasks,
-    });
-    return renderSwarmResults(
-      results.map(({ task, ...result }) => ({ spec: task.data, ...result })),
-    );
   }
 }
 
@@ -182,14 +232,17 @@ async function createAgentSwarmSpecs(
     agentId: agentId.trim(),
     prompt: prompt.trim(),
   }));
-  const items = (args.items ?? []).map((item) => item.trim());
-  const itemCount = items.length;
-  const resumeCount = resumeEntries.length;
-  const totalCount = resumeCount + itemCount;
-  if (!hasMinimumAgentSwarmInputs(itemCount, resumeCount)) {
+  const tasks = (args.tasks ?? []).map((task) => ({
+    prompt: task.prompt.trim(),
+    description: normalizeOptionalString(task.description),
+    subagentType: normalizeOptionalString(task.subagent_type) ?? normalizeOptionalString(args.subagent_type) ?? DEFAULT_SUBAGENT_TYPE,
+    model: normalizeOptionalString(task.model) ?? normalizeOptionalString(args.model),
+  }));
+  const totalCount = resumeEntries.length + tasks.length;
+  if (totalCount === 0) {
     throw new Error2(
       ErrorCodes.VALIDATION_FAILED,
-      'AgentSwarm requires at least 2 items unless resume_agent_ids is provided.',
+      'AgentSwarm requires at least one task in tasks unless resume_agent_ids is provided.',
     );
   }
   if (totalCount > MAX_AGENT_SWARM_SUBAGENTS) {
@@ -199,22 +252,20 @@ async function createAgentSwarmSpecs(
       { details: { total: totalCount, max: MAX_AGENT_SWARM_SUBAGENTS } },
     );
   }
-  const promptTemplate = normalizeOptionalString(args.prompt_template);
-  if (items.length > 0 && promptTemplate === undefined) {
-    throw new Error2(
-      ErrorCodes.VALIDATION_FAILED,
-      'prompt_template is required when items are provided.',
-    );
-  }
-  if (promptTemplate !== undefined && !promptTemplate.includes(PROMPT_TEMPLATE_PLACEHOLDER)) {
-    throw new Error2(
-      ErrorCodes.VALIDATION_FAILED,
-      `prompt_template must include the ${PROMPT_TEMPLATE_PLACEHOLDER} placeholder.`,
-      { details: { placeholder: PROMPT_TEMPLATE_PLACEHOLDER } },
-    );
-  }
 
   const seenPrompts = new Map<string, number>();
+  for (let i = 0; i < tasks.length; i += 1) {
+    const prompt = tasks[i]!.prompt;
+    const previous = seenPrompts.get(prompt);
+    if (previous !== undefined) {
+      throw new Error2(
+        ErrorCodes.VALIDATION_FAILED,
+        `Duplicate prompts in tasks ${String(previous)} and ${String(i + 1)}. Give each new subagent a distinct prompt.`,
+      );
+    }
+    seenPrompts.set(prompt, i + 1);
+  }
+
   const specs: AgentSwarmSpec[] = [];
   for (const entry of resumeEntries) {
     specs.push({
@@ -225,36 +276,55 @@ async function createAgentSwarmSpecs(
       prompt: entry.prompt,
     });
   }
-  if (items.length > 0) {
-    const itemPromptTemplate = promptTemplate!;
-    items.forEach((item, index) => {
-      const prompt = itemPromptTemplate.split(PROMPT_TEMPLATE_PLACEHOLDER).join(item);
-      const previousIndex = seenPrompts.get(prompt);
-      if (previousIndex !== undefined) {
-        throw new Error2(
-          ErrorCodes.VALIDATION_FAILED,
-          `Duplicate subagent prompts from items ${String(previousIndex)} and ${String(index + 1)}. AgentSwarm requires distinct subagents.`,
-          { details: { previousIndex, index: index + 1 } },
-        );
-      }
-      seenPrompts.set(prompt, index + 1);
-      specs.push({
-        kind: 'spawn',
-        index: specs.length + 1,
-        item,
-        prompt,
-      });
+  for (let i = 0; i < tasks.length; i += 1) {
+    const task = tasks[i]!;
+    specs.push({
+      kind: 'spawn',
+      index: specs.length + 1,
+      item: task.description ?? shortPromptLabel(task.prompt),
+      prompt: task.prompt,
+      profileName: task.subagentType,
+      ...(task.model === undefined ? {} : { model: task.model }),
     });
   }
   return specs;
 }
 
-function hasMinimumAgentSwarmInputs(itemCount: number, resumeCount: number): boolean {
-  return resumeCount > 0 || itemCount >= 2;
+function shortPromptLabel(prompt: string): string {
+  const line = prompt.split(/\r?\n/).map((l) => l.trim()).find((l) => l.length > 0) ?? prompt;
+  return line.length > 60 ? `${line.slice(0, 59)}…` : line;
 }
 
 function childDescription(swarmDescription: string, index: number, profileName: string): string {
   return `${swarmDescription} #${String(index)} (${profileName})`;
+}
+
+function renderLaunchAcknowledgement(
+  description: string,
+  taskId: string,
+  tasks: readonly SessionSwarmTask<AgentSwarmSpec>[],
+): string {
+  const lines = [
+    `Agent swarm "${description}" started in the background (${String(tasks.length)} subagent${tasks.length === 1 ? '' : 's'} queued/launching).`,
+    `task_id: ${taskId}`,
+  ];
+  for (const task of tasks.slice(0, LAUNCH_SUMMARY_MAX_LISTED)) {
+    const spec = task.data;
+    if (spec.kind === 'resume') {
+      lines.push(`- #${String(spec.index)} resume ${spec.agentId}: ${task.prompt.split('\n')[0]?.slice(0, 100) ?? ''}`);
+    } else if (task.kind === 'spawn') {
+      lines.push(
+        `- #${String(spec.index)} [${task.plan.profileName} · ${task.plan.model}] ${task.description}`,
+      );
+    }
+  }
+  if (tasks.length > LAUNCH_SUMMARY_MAX_LISTED) {
+    lines.push(`- ... and ${String(tasks.length - LAUNCH_SUMMARY_MAX_LISTED)} more`);
+  }
+  lines.push(
+    'All subagents run in background; results arrive in a task notification when the whole batch finishes. Continue with other work or respond to the user without fabricating results. Use TaskOutput(task_id="' + taskId + '", timeout=0) to check progress or read the full report, TaskStop(task_id="' + taskId + '") to stop the batch.',
+  );
+  return lines.join('\n');
 }
 
 function renderSwarmResults(results: readonly SwarmRunResult[]): string {
@@ -279,12 +349,19 @@ function renderSwarmResults(results: readonly SwarmRunResult[]): string {
     const agentId = result.agentId === undefined ? '' : ` agent_id="${result.agentId}"`;
     const mode = result.spec.kind === 'resume' ? ' mode="resume"' : '';
     const item = result.spec.item === undefined ? '' : ` item="${escapeXmlAttribute(result.spec.item)}"`;
+    const type =
+      result.spec.kind === 'spawn'
+        ? ` subagent_type="${escapeXmlAttribute(result.spec.profileName)}"`
+        : '';
+    const model = result.spec.kind === 'spawn' && result.spec.model !== undefined
+      ? ` model="${escapeXmlAttribute(result.spec.model)}"`
+      : '';
     const state = result.state === undefined ? '' : ` state="${result.state}"`;
     const stopReason =
       result.stopReason === undefined ? '' : ` stop_reason="${escapeXmlAttribute(result.stopReason)}"`;
     const body = result.status === 'completed' ? (result.result ?? '') : (result.error ?? 'unknown error');
     lines.push(
-      `<subagent${mode}${agentId}${item}${state} outcome="${result.status}"${stopReason}>${body}</subagent>`,
+      `<subagent${mode}${agentId}${item}${type}${model}${state} outcome="${result.status}"${stopReason}>${body}</subagent>`,
     );
   }
 

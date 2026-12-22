@@ -11,6 +11,7 @@ export interface SwarmMember {
   outputLines?: string[];
   text?: string;
   suspendedReason?: string;
+  stopReason?: string;
   swarmIndex: number;
 }
 
@@ -59,6 +60,7 @@ export function buildSwarmGroups(tasks: AppTask[]): SwarmGroup[] {
       outputLines: task.outputLines,
       text: task.text,
       suspendedReason: task.suspendedReason,
+      stopReason: task.stopReason,
       swarmIndex: task.swarmIndex,
     });
     buckets.set(key, list);
@@ -108,6 +110,7 @@ export function swarmMembersByToolCall(tasks: AppTask[]): Map<string, SwarmMembe
       outputLines: task.outputLines,
       text: task.text,
       suspendedReason: task.suspendedReason,
+      stopReason: task.stopReason,
       swarmIndex: task.swarmIndex ?? Number.MAX_SAFE_INTEGER,
     });
     buckets.set(task.parentToolCallId, list);
