@@ -40,6 +40,7 @@ import { recordMode, REPLAY_TYPES, WireRecorder, type Recording } from '../suppo
 import { quote, TOOL_STATUS_WORDS } from '../support/steps';
 import {
   APPROVAL_PENDING,
+  APPROVAL_SUBAGENT,
   PLAN_REVIEW_PENDING,
   describeApproval,
   describeTodos,
@@ -53,6 +54,7 @@ import {
   wantedOutput,
   describeChanges,
   missingChanges,
+  wrongSubagent,
   type ApprovalExpectation,
   type Control,
   type ChangedLines,
@@ -281,7 +283,7 @@ function entriesOf(updates: readonly SessionUpdate[]): Entry[] {
   return entries;
 }
 
-const WAIT_STATUS = 'wait_status: ';
+const WAIT_STATUS = 'output_status: ';
 const ACP_WAIT_STATUS: { readonly [O in WaitOutcome]: string } = { finished: 'completed', interrupted: 'interrupted', 'timed out': 'timed_out' };
 
 export function repliesOf(updates: readonly SessionUpdate[]): string[] {
@@ -313,6 +315,11 @@ function approvalShows(toolCall: ToolCallUpdate, { name, target }: ApprovalExpec
   const texts = approvalTexts(toolCall);
   if (name !== 'Bash') return [...texts, ...approvalPaths(toolCall)].some((shown) => namesFile(shown, target, workspace));
   return property(toolCall.rawInput, 'command') === target || texts.some((text) => text === target || text.endsWith(`: ${target}`));
+}
+
+function approvalSubagent(toolCall: ToolCallUpdate): string | undefined {
+  const line = approvalTexts(toolCall).find((text) => text.startsWith(APPROVAL_SUBAGENT));
+  return line?.slice(APPROVAL_SUBAGENT.length);
 }
 
 function approvalChanges(toolCall: ToolCallUpdate): ChangedLines {
@@ -657,6 +664,10 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
     if (!approvalShows(toolCall, expectation, this.home.workspace)) {
       const shown = { title: toolCall.title, content: toolCall.content, rawInput: toolCall.rawInput, locations: toolCall.locations };
       throw new Error(`expectApproval() found an approval, but it does not show ${wanted}. The approval request shows:\n${JSON.stringify(shown, null, 2)}\n${this.describe()}`);
+    }
+    const from = approvalSubagent(toolCall);
+    if (expectation.from !== undefined && from !== expectation.from) {
+      throw new Error(`expectApproval() found the approval, but ${wrongSubagent(expectation.from, from)}. The approval request shows:\n${JSON.stringify(toolCall, null, 2)}\n${this.describe()}`);
     }
     const changes = approvalChanges(toolCall);
     const missing = missingChanges(expectation, changes);
@@ -1550,7 +1561,7 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
   }
 
   private missingEditorEvidence(tool: ToolView, expectation: ToolExpectation): string | undefined {
-    if (expectation.name === 'WaitFor' || expectation.status === 'rejected' || this.replayedTurn() || this.bare) return undefined;
+    if (expectation.name === 'TaskOutput' || expectation.status === 'rejected' || this.replayedTurn() || this.bare) return undefined;
     if (expectation.name === 'AskUserQuestion') {
       const reply = this.questionReplies.get(tool.id);
       return reply !== undefined && this.served.has(reply) ? undefined : 'the editor never answered a question for it';
@@ -1580,7 +1591,7 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
     const output = wantedOutput(expectation);
     return toolsOf(this.turnUpdates()).filter((tool) => {
       if (tool.name !== expectation.name || tool.status !== expectation.status) return false;
-      if (expectation.name === 'WaitFor') {
+      if (expectation.name === 'TaskOutput') {
         const outcome = waitOutcome(expectation);
         return outcome === undefined || tool.shownText.split('\n').some((line) => line.trim() === `${WAIT_STATUS}${ACP_WAIT_STATUS[outcome]}`);
       }

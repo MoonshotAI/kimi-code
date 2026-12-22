@@ -94,7 +94,6 @@ function fakeSession(id: string, overrides: Record<string, unknown>): FakeSessio
       contextTokens: 0,
       maxContextTokens: 100,
       contextUsage: 0,
-      loopLifecycleEvents: true,
     }),
     getGoal: async () => ({ goal: null }),
     getCronTasks: async () => ({ tasks: [] }),

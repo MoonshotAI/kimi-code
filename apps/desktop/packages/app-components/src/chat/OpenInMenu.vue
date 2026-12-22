@@ -4,7 +4,7 @@ import { useI18n } from 'vue-i18n';
 import { OpenInServiceKey, type OpenInAppEntry } from '@moonshot-ai/app-client/contracts';
 import { resolvePreferredOpenInTarget, useDefaultOpenInTarget } from '../lib/openInTarget';
 import { copyTextToClipboard, nativePath } from '@moonshot-ai/app-core/lib';
-import { Icon, Menu, MenuItem, Tooltip } from '@moonshot-ai/app-ui';
+import { Icon, Menu, MenuItem, placeAnchoredMenu, Tooltip } from '@moonshot-ai/app-ui';
 
 const { t } = useI18n();
 
@@ -99,21 +99,7 @@ async function openMenu(): Promise<void> {
   const btn = triggerRef.value;
   const menu = menuRef.value?.el;
   if (!btn || !menu) return;
-  const r = btn.getBoundingClientRect();
-  const gap = 4;
-  const margin = 8;
-  const menuW = menu.offsetWidth;
-  const menuH = menu.offsetHeight;
-  let top = r.bottom + gap;
-  if (top + menuH > window.innerHeight - margin) {
-    top = Math.max(margin, r.top - menuH - gap);
-  }
-  let left = r.right - menuW;
-  if (left < margin) left = margin;
-  menuStyle.value = {
-    top: `${Math.round(top)}px`,
-    left: `${Math.round(left)}px`,
-  };
+  menuStyle.value = placeAnchoredMenu(btn, menu, 'end').style;
 }
 
 function closeMenu(): void {

@@ -35,7 +35,7 @@ describe('MCP server status', () => {
     ['needs-auth', {}, 'MCP server "docs" needs OAuth — run /mcp-config login docs'],
     ['disabled', {}, 'MCP server "docs" disabled'],
     ['removed', {}, 'MCP server "docs" removed'],
-  ])('replaces the connecting row with the outcome: %s', async (status, detail, shown) => {
+  ])('replaces the connecting row with the outcome: %s %j', async (status, detail, shown) => {
     const live = await startLiveTui();
     report(live, 'docs', 'pending');
     live.emit({ type: 'warning', message: 'Printed after the row.' });
@@ -262,14 +262,14 @@ describe('goal progress', () => {
     live.emit(...turn, ...explained, blocked);
     expect(live.screen()).not.toContain('Goal blocked');
 
-    live.emit({ type: 'turn.ended', turnId: 1, reason: 'completed' });
+    live.emit({ type: 'turn.ended', turnId: 1, reason: 'completed', continuation: 'none' });
     expect(occurrences(live, 'Goal blocked')).toBe(markers);
   });
 
   it('forgets that a goal was stuck when it goes on before the turn ends', async () => {
     const live = await startLiveTui();
 
-    live.emit(...turn, blocked, update(goal, { kind: 'lifecycle', status: 'active', actor: 'user' }), { type: 'turn.ended', turnId: 1, reason: 'completed' });
+    live.emit(...turn, blocked, update(goal, { kind: 'lifecycle', status: 'active', actor: 'user' }), { type: 'turn.ended', turnId: 1, reason: 'completed', continuation: 'none' });
 
     expect(live.screen()).not.toContain('Goal blocked');
   });

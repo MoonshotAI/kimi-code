@@ -74,7 +74,6 @@
     "packages/agent-core-v2/test/features/task/rpc-events.test.ts": 3,
     "packages/agent-core-v2/test/features/task/taskManager.test.ts": 4,
     "packages/agent-core-v2/test/features/task/taskService.test.ts": 1,
-    "packages/agent-core-v2/test/features/task/tools/task-tools.test.ts": 3,
     "packages/agent-core-v2/test/agent/toolExecutor/toolExecutor.test.ts": 9,
     "packages/agent-core-v2/test/agent/toolExecutor/toolScheduler.test.ts": 1,
     "packages/agent-core-v2/test/app/capability/capabilityService.test.ts": 5,
@@ -128,7 +127,6 @@
     "apps/desktop/packages/app-client/test/conversation-events.test.ts": 1,
     "apps/desktop/packages/app-client/test/mediaPreview.test.ts": 1,
     "apps/desktop/packages/app-client/test/perf-tracking.test.ts": 1,
-
     "apps/desktop/packages/app-client/test/session-actions.test.ts": 1,
     "apps/desktop/packages/app-client/test/session-list-store.test.ts": 3,
     "apps/desktop/packages/app-client/test/session-observation-integration.test.ts": 15,

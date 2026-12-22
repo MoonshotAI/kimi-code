@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'pathe';
@@ -257,7 +257,13 @@ describe('AgentTaskService — readOutput / getOutputSnapshot', () => {
     const freshFixture = createTaskService(sessionDir);
     const fresh = restoredTaskService(freshFixture.channel, [info]);
     const result = await runNativeTool(
-      new TaskOutputTool(freshFixture.channel.toolExecutor, fresh.history, freshFixture.channel.outputs),
+      new TaskOutputTool(
+        freshFixture.channel.toolExecutor,
+        fresh.manager,
+        { track2: () => {} } as never,
+        { getGoal: () => ({ goal: null }) } as never,
+        { agentId: 'main' } as never,
+      ),
       toolContext('task_output_restored', { task_id: taskId }),
     );
     const output = outputString(result);
@@ -266,6 +272,41 @@ describe('AgentTaskService — readOutput / getOutputSnapshot', () => {
     expect(output).toContain('status: completed');
     expect(output).toContain('output_path:');
     expect(output).toContain('persisted output');
+
+    const logPath = freshFixture.channel.outputs.taskOutputPhysicalPath(taskId);
+    const emoji = Buffer.from('🙂', 'utf8');
+    appendFileSync(logPath, emoji.subarray(0, 2));
+    const partial = await fresh.manager.readIncrementalOutput(taskId);
+    expect(partial).toBeDefined();
+    expect(partial!.newOutput).not.toContain('\uFFFD');
+    expect(partial!.newOutput).toBe('');
+
+    appendFileSync(logPath, emoji.subarray(2));
+    appendFileSync(logPath, Buffer.from(' done\n', 'utf8'));
+    const completed = await fresh.manager.readIncrementalOutput(taskId);
+    expect(completed).toBeDefined();
+    expect(completed!.newOutput).toBe('🙂 done\n');
+    expect(completed!.newOutput).not.toContain('\uFFFD');
+    expect(completed!.oldOutput).toContain('persisted output');
+  });
+
+  it('counts the full unread prefix as omitted on the first incremental read of a large persisted log', async () => {
+    const taskId = await registerProcess(fixture.channel, 'seed\n', 'large persisted log');
+    await waitForOutput(manager, taskId, 'seed');
+    const info = await manager.wait(taskId);
+    if (info === undefined) throw new Error('missing completed task');
+
+    const freshFixture = createTaskService(sessionDir);
+    const fresh = restoredTaskService(freshFixture.channel, [info]);
+    const logPath = freshFixture.channel.outputs.taskOutputPhysicalPath(taskId);
+    const totalBytes = 100 * 1024;
+    writeFileSync(logPath, `${'x'.repeat(totalBytes - 5)}TAIL\n`);
+
+    const first = await fresh.manager.readIncrementalOutput(taskId);
+    expect(first).toBeDefined();
+    expect(first!.newStartBytes).toBe(totalBytes - 32 * 1024);
+    expect(first!.omittedBytes).toBe(totalBytes - 32 * 1024);
+    expect(first!.newOutput).toContain('TAIL\n');
   });
 
   it('handler observation reports contiguous UTF-8 byte offsets', async () => {

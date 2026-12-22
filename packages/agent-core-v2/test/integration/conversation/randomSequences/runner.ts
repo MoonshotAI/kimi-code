@@ -563,6 +563,7 @@ export class Conversation {
   readonly executed: unknown[] = [];
   readonly compactedTools = new Map<number, CompactedTools>();
   private readonly answers: ApprovalAnswer[] = [];
+  private readonly endedTurns = new Set<number>();
   private readonly lanes = new Map<number, Lane>();
   private readonly keptReminders = new Set<string>();
   readonly reportedLeftovers = new Map<number, string>();
@@ -1182,6 +1183,7 @@ export class Conversation {
     if (entry === undefined) return false;
     this.cursor += 1;
     if (entry.type === '[wire]') this.trackSettledTools(entry.event);
+    if (entry.type === '[wire]' && entry.event === 'turn.ended') this.endedTurns.add((entry.args as { readonly turnId: number }).turnId);
     if (entry.type === '[rpc]' && entry.event === 'requestApproval') this.answerApproval(entry);
     if (entry.type === '[rpc]' && entry.event === 'requestQuestion') this.agent.snapshots.respond(entry, questionAnswer(entry.args as QuestionRequest));
     return true;
@@ -1195,6 +1197,11 @@ export class Conversation {
   }
 
   private answerApproval(entry: RecordedEventEntry): void {
+    const { turnId } = entry.args as { readonly turnId: number };
+    if (this.endedTurns.has(turnId)) {
+      this.log.push(`  turn ${String(turnId)} asked for an approval after it ended; no answer of a later prompt is spent on it`);
+      return;
+    }
     const answer = this.answers.shift() ?? 'approve';
     if (answer === 'stop') {
       this.stopAnswers += 1;

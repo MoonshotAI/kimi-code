@@ -7,7 +7,10 @@ import { CoreLoopEvent, getLiveSessionById, IAgentLifecycleService, IAgentLoopSe
 import { PromptSubmitted } from '@moonshot-ai/agent-core-v2/agent/prompt/promptEvents';
 import { ToolUpdated } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/toolExecutorEvents';
 import {
+  agent,
   askUserQuestion,
+  bash,
+  batch,
   call,
   createFakeModel,
   exitPlanMode,
@@ -99,12 +102,13 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
     clientCapabilities: Record<string, unknown> = {},
     imageInput = false,
     defaults?: Pick<KimiConfig, 'defaultPlanMode' | 'defaultPermissionMode' | 'extra'>,
+    protocol: 'openai' | 'kimi' = 'openai',
   ): Promise<TestClient> {
     homeDir = await mkdtemp(join(tmpdir(), 'acp-e2e-turn-'));
     model = createFakeModel();
     await model.listen();
     await writeKimiConfig(homeDir, {
-      ...fakeModelConfig(model, { type: 'openai', capabilities: imageInput ? ['image_in'] : undefined }),
+      ...fakeModelConfig(model, { type: protocol, capabilities: imageInput ? ['image_in'] : undefined }),
       ...defaults,
     });
     client = await createTestClient({ homeDir });
@@ -544,6 +548,68 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
     expect(terminal).toBeDefined();
     expect(model!.requests()[1]?.rawBody).toContain('hello_from_bash');
   }, 30_000);
+
+  describe('when sub agents ask for approval', () => {
+    const audit = { prompt: 'Audit the workspace files', description: 'Audit files' };
+    const lint = { prompt: 'Lint the workspace sources', description: 'Lint sources' };
+
+    function approvalTexts(params: unknown): { title: unknown; texts: string[] } {
+      const { toolCall } = params as RequestPermissionRequest;
+      const texts = (toolCall.content ?? []).flatMap((part) => (part.type === 'content' && part.content.type === 'text' ? [part.content.text] : []));
+      return { title: toolCall.title, texts };
+    }
+
+    async function promptAndCollect(c: TestClient, approvals: number): Promise<Array<{ title: unknown; texts: string[] }>> {
+      const asked: Array<{ title: unknown; texts: string[] }> = [];
+      c.onRequest('session/request_permission', (params) => {
+        asked.push(approvalTexts(params));
+        return { outcome: { outcome: 'selected', optionId: 'reject' } };
+      });
+      const created = (await c.send('session/new', { cwd: homeDir, mcpServers: [] })) as NewSessionResponse;
+      await c.waitForSessionUpdate('available_commands_update', 10_000);
+      await c.send('session/prompt', { sessionId: created.sessionId, prompt: [{ type: 'text', text: 'Use helpers.' }] });
+      await vi.waitFor(() => { expect(asked).toHaveLength(approvals); }, 10_000);
+      return asked;
+    }
+
+    it('names each parallel sub agent and leaves the title and the rest of the request as they are', async () => {
+      const c = await boot({}, false, undefined, 'kimi');
+      model!.script(batch(agent(audit), agent(lint)), say('Both helpers are done.'));
+      model!.scriptFor(audit.prompt, bash('echo audited > audit.txt'), say('Audit skipped.'));
+      model!.scriptFor(lint.prompt, bash('echo linted > lint.txt'), say('Lint skipped.'));
+
+      const asked = await promptAndCollect(c, 2);
+      const byCommand = new Map(asked.map((approval) => [approval.texts[0], approval]));
+      const requested = (command: string, name: string) => ({
+        title: 'Bash',
+        texts: [command, expect.stringMatching(/^Working directory\n/), `sub agent · ${name}`, expect.stringMatching(/^Requesting approval to /)],
+      });
+      expect(byCommand.get('echo audited > audit.txt')).toEqual(requested('echo audited > audit.txt', 'Audit files'));
+      expect(byCommand.get('echo linted > lint.txt')).toEqual(requested('echo linted > lint.txt', 'Lint sources'));
+    }, 30_000);
+
+    it('still names a background sub agent after the editor loads the session again', async () => {
+      const c = await boot({}, false, undefined, 'kimi');
+      model!.script(agent({ ...audit, run_in_background: true }), say('Started a helper.'), say('The helper is done.'));
+      model!.scriptFor(audit.prompt, held('audit', bash('echo audited > audit.txt')), say('Audit skipped.'));
+      const asked: string[][] = [];
+      c.onRequest('session/request_permission', (params) => {
+        asked.push(approvalTexts(params).texts);
+        return { outcome: { outcome: 'selected', optionId: 'reject' } };
+      });
+      const created = (await c.send('session/new', { cwd: homeDir, mcpServers: [] })) as NewSessionResponse;
+      await c.waitForSessionUpdate('available_commands_update', 10_000);
+      await c.send('session/prompt', { sessionId: created.sessionId, prompt: [{ type: 'text', text: 'Audit in the background.' }] });
+      await model!.hold('audit').reached();
+
+      await c.send('session/load', { sessionId: created.sessionId, cwd: homeDir, mcpServers: [] });
+      model!.hold('audit').release();
+
+      await vi.waitFor(() => { expect(asked).toHaveLength(1); }, 10_000);
+      expect(asked[0]).toContain('sub agent · Audit files');
+      await vi.waitFor(() => { expect(model!.requests('main')).toHaveLength(3); }, 10_000);
+    }, 30_000);
+  });
 
   it('keeps a command card on the editor terminal, without repeating its output as text, when the editor offers terminals', async () => {
     const c = await boot({ terminal: true });

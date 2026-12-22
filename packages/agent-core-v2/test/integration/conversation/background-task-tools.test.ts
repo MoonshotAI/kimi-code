@@ -75,12 +75,14 @@ test('keeps live output, stop receipts and completion notifications with the sel
         `description: Watch the ${route} route`, 'status: running',
       ]));
     }
-    for (const [callId, status, retrieval] of [['live', 'running', 'not_ready'], ['final', 'killed', 'success']] as const) {
-      const snapshot = result(callId);
-      expect(snapshot.split('\n')).toEqual(expect.arrayContaining([`task_id: ${north}`, `status: ${status}`, `retrieval_status: ${retrieval}`]));
-      expect(snapshot.split('[output]\n')[1]?.trim()).toBe('north-open');
-      expect(snapshot).not.toContain('south-open');
-    }
+    const live = result('live');
+    expect(live.split('\n')).toEqual(expect.arrayContaining([`task_id: ${north}`, 'status: running', 'retrieval_status: not_ready']));
+    expect(live.match(/^\[new_output\](?: \(.*\))?\n([\s\S]*?)(?:\n\n\[still_running\]|$)/m)?.[1]?.trim()).toBe('north-open');
+
+    const final = result('final');
+    expect(final.split('\n')).toEqual(expect.arrayContaining([`task_id: ${north}`, 'status: killed', 'retrieval_status: success']));
+    expect(final.match(/^\[old_output\](?: \(.*\))?\n([\s\S]*?)(?:\n\n\[new_output\]|$)/m)?.[1]?.trim()).toBe('north-open');
+    expect(final).toContain('[new_output] (no new output since last check)');
     expect(result('stop').split('\n')).toEqual(expect.arrayContaining([`task_id: ${north}`, 'status: killed', 'reason: Route retired']));
     expect(requests.flatMap(request => request.userTextsSinceReply).filter(text => text.includes(`task:${north}:killed`))).toHaveLength(1);
     const remaining = result('after').split('\n');
