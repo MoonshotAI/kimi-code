@@ -11,6 +11,7 @@ import {
 	type Listeners,
 	removeListener,
 	type TuiEvent,
+	TuiFocusEvent,
 } from "./events.ts";
 
 export interface Rect {
@@ -300,8 +301,15 @@ export class LayoutExtras {
 	listeners: Listeners | undefined = undefined;
 	/** On a document root: the elements shown in its top layer, the last shown on top. */
 	topLayer: Element[] | undefined = undefined;
-	/** On a document root: what the views scroll to once they are laid out again, in the order it was asked for. */
-	scrollRequests: Map<Element, ScrollAlignment> | undefined = undefined;
+	/** On an element shown in the top layer: what had the focus before, which gets it back once the element is gone. */
+	savedFocus: SavedFocus | undefined = undefined;
+	/** On a document root: the element that currently holds keyboard focus. */
+	activeElement: Element | null = null;
+	/**
+	 * On a document root: what the views scroll to once they are laid out again, in the order it was asked for: an
+	 * element, or null for what has the focus by then.
+	 */
+	scrollRequests: Map<Element | null, ScrollAlignment> | undefined = undefined;
 }
 
 const HIDDEN = 1;
@@ -310,6 +318,8 @@ const DIRTY = 4;
 const TOP_LAYER = 8;
 const ABSOLUTE = 16;
 const INSET = 32;
+const FOCUSABLE = 64;
+const AUTO_FOCUS = 128;
 const SHRINKS = 256;
 
 export class LayoutNode {
@@ -423,6 +433,22 @@ export class LayoutNode {
 	set dirty(dirty: boolean) {
 		this.flags = dirty ? this.flags | DIRTY : this.flags & ~DIRTY;
 	}
+
+	get focusable(): boolean {
+		return (this.flags & FOCUSABLE) !== 0;
+	}
+
+	set focusable(focusable: boolean) {
+		this.flags = focusable ? this.flags | FOCUSABLE : this.flags & ~FOCUSABLE;
+	}
+
+	get autoFocus(): boolean {
+		return (this.flags & AUTO_FOCUS) !== 0;
+	}
+
+	set autoFocus(autoFocus: boolean) {
+		this.flags = autoFocus ? this.flags | AUTO_FOCUS : this.flags & ~AUTO_FOCUS;
+	}
 }
 
 export function ensureExtras(node: LayoutNode): LayoutExtras {
@@ -495,6 +521,15 @@ export function recountChildren(box: Box): void {
 
 export interface LayoutHooks {
 	beforeLayout?(rect: Rect): void;
+	/** Called when the element got the focus. */
+	tookFocus?(): void;
+	/** On a text control: scrolls its text to the caret. */
+	scrollToCaret?(): void;
+	/**
+	 * On a text control: the cell of the caret, from the control's top left corner, or undefined while its text is not
+	 * laid out or scrolled away from the caret. Any other element shows the focus as a whole.
+	 */
+	caretCell?(): Rect | undefined;
 }
 
 export interface CanvasHooks extends LayoutHooks {
@@ -517,6 +552,11 @@ export interface ScrollHooks extends BoxHooks {
 	afterLayout(contentHeight: number, viewportHeight: number): void;
 }
 
+type SavedFocus =
+	| { readonly kind: "element"; readonly element: Element; readonly fallback: (() => void) | undefined }
+	| { readonly kind: "host"; readonly restore: () => void }
+	| { readonly kind: "none" };
+
 export interface TopLayerHooks extends BoxHooks {
 	/** Whether the element makes everything under it inert and fades it while it shows, as a modal dialog does. */
 	readonly modal?: boolean;
@@ -527,6 +567,10 @@ export interface TopLayerHooks extends BoxHooks {
 	 * events, as a browser does.
 	 */
 	leaveTopLayer(): void;
+}
+
+export function topLayerHooksOf(layer: Element): TopLayerHooks {
+	return layer[hooksSymbol] as TopLayerHooks;
 }
 
 export function createDocumentRoot(host: DocumentHost): Box {
@@ -570,15 +614,180 @@ function inTopLayer(element: Element): boolean {
 	return rootOf(element)[layoutSymbol].extras?.topLayer?.includes(element) === true;
 }
 
-/** Takes the elements that are no longer in the document out of its top layer, after a removal from it. */
-function leaveTopLayerIfRemoved(root: Element): void {
-	const stack = root[layoutSymbol].extras?.topLayer;
-	if (!stack || stack.length === 0) return;
-	for (const element of stack.slice()) {
-		if (rootOf(element) === root) continue;
-		stack.splice(stack.indexOf(element), 1);
-		(element[hooksSymbol] as TopLayerHooks).leaveTopLayer();
+export function nearestTopLayerOf(element: Element): Element | undefined {
+	for (let current: Element | null = element; current; current = current.parent) {
+		if (current[layoutSymbol].topLayer) return current;
 	}
+	return undefined;
+}
+
+export function topModalOf(root: Element): Element | undefined {
+	const stack = root[layoutSymbol].extras?.topLayer;
+	return stack?.[topModalIndexOf(stack)];
+}
+
+function topModalIndexOf(stack: readonly Element[]): number {
+	return stack.findLastIndex((layer) => topLayerHooksOf(layer).modal === true && rendered(layer));
+}
+
+/** Whether `element` is focusable, shown in a document, and not inside an inert subtree below a modal dialog. */
+export function canFocusElement(element: Element): boolean {
+	if (!element[layoutSymbol].focusable) return false;
+	let root = element;
+	let nearestLayer: Element | undefined;
+	for (let current: Element | null = element; current; current = current.parent) {
+		const node = current[layoutSymbol];
+		if (node.hidden) return false;
+		if (node.topLayer) {
+			nearestLayer ??= current;
+			if (!inTopLayer(current)) return false;
+		}
+		root = current;
+	}
+	const extras = root[layoutSymbol].extras;
+	if (!extras?.host) return false;
+	const stack = extras.topLayer;
+	if (!stack || stack.length === 0) return true;
+	const topModalIndex = topModalIndexOf(stack);
+	if (topModalIndex < 0) return true;
+	if (!nearestLayer) return false;
+	return stack.indexOf(nearestLayer) >= topModalIndex;
+}
+
+/** Moves the focus to an element without scrolling to it; false when the element has it already, or may not have it. */
+export function giveFocus(element: Element): boolean {
+	if (!canFocusElement(element)) return false;
+	const root = rootOf(element);
+	const extras = ensureExtras(root[layoutSymbol]);
+	const previous = extras.activeElement;
+	if (previous === element) return false;
+	extras.activeElement = element;
+	extras.scrollRequests?.delete(null);
+	extras.host?.onDomFocusChange?.(element);
+	extras.host?.requestRender();
+	if (previous !== null && rootOf(previous) === root) {
+		dispatchEvent(previous, new TuiFocusEvent("blur", element), false);
+		dispatchEvent(previous, new TuiFocusEvent("focusout", element), true);
+	}
+	if (extras.activeElement === element) {
+		dispatchEvent(element, new TuiFocusEvent("focus", previous), false);
+		dispatchEvent(element, new TuiFocusEvent("focusin", previous), true);
+	}
+	if (extras.activeElement !== element) return false;
+	element[hooksSymbol]?.tookFocus?.();
+	return true;
+}
+
+export function clearActiveElement(root: Element, fireEvents = false): void {
+	const extras = root[layoutSymbol].extras;
+	const previous = extras?.activeElement ?? null;
+	if (!extras || previous === null) return;
+	extras.activeElement = null;
+	extras.host?.onDomFocusChange?.(null);
+	extras.host?.requestRender();
+	if (fireEvents) {
+		dispatchEvent(previous, new TuiFocusEvent("blur", null), false);
+		dispatchEvent(previous, new TuiFocusEvent("focusout", null), true);
+	}
+}
+
+export function findInitialFocus(container: Element, requireAutoFocus: boolean): Element | undefined {
+	let firstFocusable: Element | undefined;
+	const visit = (parent: Element): Element | undefined => {
+		for (const child of parent[layoutSymbol].children) {
+			const node = child[layoutSymbol];
+			if (node.hidden || node.topLayer) continue;
+			if (node.focusable) {
+				if (node.autoFocus) return child;
+				if (!requireAutoFocus && !firstFocusable) firstFocusable = child;
+			}
+			const found = visit(child);
+			if (found) return found;
+		}
+		return undefined;
+	};
+	return visit(container) ?? firstFocusable;
+}
+
+function currentFocus(root: Element): SavedFocus {
+	const extras = root[layoutSymbol].extras;
+	const restore = extras?.host?.captureLegacyFocus?.();
+	if (extras?.activeElement) return { kind: "element", element: extras.activeElement, fallback: restore };
+	return restore ? { kind: "host", restore } : { kind: "none" };
+}
+
+/** Puts an element of the document on top of its top layer, and remembers what has the focus for when it leaves. */
+export function showInTopLayer(layer: Element): void {
+	const root = rootOf(layer);
+	ensureExtras(layer[layoutSymbol]).savedFocus = currentFocus(root);
+	topLayerOf(root).push(layer);
+}
+
+/** Closes an element of the top layer, and with `hadFocus` gives the focus back to what had it before. */
+export function hideFromTopLayer(layer: Element, hadFocus: boolean): void {
+	const root = rootOf(layer);
+	const saved = takeOutOfTopLayer(root, layer);
+	hostOf(layer)?.requestRender();
+	topLayerHooksOf(layer).leaveTopLayer();
+	if (hadFocus) restoreFocus(root, saved);
+}
+
+/**
+ * Returns what gets the focus back from the layer. The layers that would give it back to something in this one get
+ * that instead.
+ */
+function takeOutOfTopLayer(root: Element, layer: Element): SavedFocus {
+	const extras = ensureExtras(layer[layoutSymbol]);
+	const saved = extras.savedFocus ?? { kind: "none" };
+	extras.savedFocus = undefined;
+	const stack = topLayerOf(root);
+	const index = stack.indexOf(layer);
+	if (index >= 0) stack.splice(index, 1);
+	for (const other of stack) {
+		const otherExtras = ensureExtras(other[layoutSymbol]);
+		const target = otherExtras.savedFocus;
+		if (target?.kind === "element" && nearestTopLayerOf(target.element) === layer) otherExtras.savedFocus = saved;
+	}
+	return saved;
+}
+
+function restoreFocus(root: Element, saved: SavedFocus): void {
+	clearActiveElement(root, true);
+	if (saved.kind === "element") {
+		if (canFocusElement(saved.element)) {
+			giveFocus(saved.element);
+			return;
+		}
+		if (saved.fallback && topModalOf(root) === undefined) {
+			saved.fallback();
+			return;
+		}
+	}
+	if (saved.kind === "host" && topModalOf(root) === undefined) {
+		saved.restore();
+		return;
+	}
+	const remainingModal = topModalOf(root);
+	if (remainingModal) (findInitialFocus(remainingModal, false) ?? remainingModal).focus();
+}
+
+/** Takes the elements that are no longer in the document out of its top layer, after a removal from it. */
+export function leaveTopLayerIfRemoved(root: Element): void {
+	const stack = root[layoutSymbol].extras?.topLayer;
+	if (stack && stack.length > 0) {
+		for (const element of stack.slice()) {
+			if (rootOf(element) === root) continue;
+			takeOutOfTopLayer(root, element);
+			topLayerHooksOf(element).leaveTopLayer();
+		}
+	}
+	dropLostFocus(root);
+}
+
+/** Takes the focus from an element that can no longer have it, once it is hidden or out of the document. */
+export function dropLostFocus(root: Element): void {
+	const active = root[layoutSymbol].extras?.activeElement ?? null;
+	if (active !== null && !canFocusElement(active)) clearActiveElement(root, true);
 }
 
 /** Sends the event to the target and its ancestors; returns false when a listener cancelled it. */
@@ -842,6 +1051,65 @@ export abstract class Element {
 		if (node.hidden === hidden) return;
 		node.hidden = hidden;
 		invalidateLayout(this)?.requestRender();
+		if (hidden) dropLostFocus(rootOf(this));
+	}
+
+	/**
+	 * Whether the element can have the focus, as tabindex="-1" makes it in a browser: a press on it, or in it on
+	 * something that is not focusable, gives it the focus. An Input, a TextArea and a Dialog are from the start.
+	 */
+	get focusable(): boolean {
+		return this[layoutSymbol].focusable;
+	}
+
+	set focusable(focusable: boolean) {
+		const node = this[layoutSymbol];
+		if (node.focusable === focusable) return;
+		node.focusable = focusable;
+		if (!focusable && this.isFocused) this.blur();
+	}
+
+	/**
+	 * Whether a Dialog or a Popover gives the element the focus when it opens. Without one, a Dialog gives it to its
+	 * first focusable element, and a Popover does not move it. In a component that TuiDomScreen gives the focus, the
+	 * element gets it once the component shows, unless something in the document has it.
+	 */
+	get autoFocus(): boolean {
+		return this[layoutSymbol].autoFocus;
+	}
+
+	set autoFocus(autoFocus: boolean) {
+		this[layoutSymbol].autoFocus = autoFocus;
+	}
+
+	/** Whether the element itself has the focus, as document.activeElement === element says in a browser. */
+	get isFocused(): boolean {
+		return rootOf(this)[layoutSymbol].extras?.activeElement === this;
+	}
+
+	/**
+	 * Whether the element or anything inside it has the focus, as :focus-within says in a browser. The document tree
+	 * decides what is inside, so an element holds the focus of an open Dialog or Popover that is its child.
+	 */
+	get hasFocusWithin(): boolean {
+		return this.contains(rootOf(this)[layoutSymbol].extras?.activeElement ?? null);
+	}
+
+	/**
+	 * Gives the element the focus: keys and pastes go to it. Does nothing while it has the focus already, is not
+	 * focusable or not shown, or is under an open modal dialog. As in a browser, every ScrollView around it scrolls to
+	 * show it, or the caret of an Input or a TextArea, but here no further than it takes. A press that gives the focus,
+	 * and a Dialog or Popover that gives it back, scroll nothing.
+	 */
+	focus(): void {
+		if (giveFocus(this)) revealFocus(this);
+	}
+
+	/** Takes the focus from the element, if it has it. Nothing in the document has it then. */
+	blur(): void {
+		const root = rootOf(this);
+		if (root[layoutSymbol].extras?.activeElement !== this) return;
+		clearActiveElement(root, true);
 	}
 
 	remove(): void {
@@ -1180,6 +1448,8 @@ export interface ScrollAlignment {
 	readonly inline: ScrollLogicalPosition;
 }
 
+const NEAREST: ScrollAlignment = { block: "nearest", inline: "nearest" };
+
 /** Scrolls every ScrollView around a laid-out element to show it; false when the element is not laid out. */
 export function scrollIntoViewNow(element: Element, alignment: ScrollAlignment): boolean {
 	return visitViewsAround(element, wholeOf(element), (view, part) => {
@@ -1188,17 +1458,66 @@ export function scrollIntoViewNow(element: Element, alignment: ScrollAlignment):
 	});
 }
 
+/** Scrolls to the element that has the focus, or to its caret: now, or else after the next layout that has room for it. */
+export function revealFocus(element: Element): void {
+	element[hooksSymbol]?.scrollToCaret?.();
+	if (!scrollViewsToFocus(element) || scrollsAfterLayout(rootOf(element))) requestFocusReveal(element);
+}
+
+/** Makes the next layout scroll the views around the element that has the focus to show it, or its caret. */
+export function requestFocusReveal(element: Element): void {
+	requestScroll(rootOf(element), null, NEAREST);
+}
+
 /** Whether something waits for the next layout to scroll to it. What asks after it has to wait too, to go last. */
 function scrollsAfterLayout(root: Element): boolean {
 	return (root[layoutSymbol].extras?.scrollRequests?.size ?? 0) > 0;
 }
 
-function requestScroll(root: Element, target: Element, alignment: ScrollAlignment): void {
+function requestScroll(root: Element, target: Element | null, alignment: ScrollAlignment): void {
 	const extras = root[layoutSymbol].extras;
 	if (!extras?.host) return;
 	extras.scrollRequests ??= new Map();
 	extras.scrollRequests.delete(target);
 	extras.scrollRequests.set(target, alignment);
+}
+
+/**
+ * Scrolls every ScrollView around the element that has the focus no further than it takes to show it, or its caret.
+ * Returns false when it cannot show yet: it is not laid out, or a view around it has no room for anything.
+ */
+export function scrollViewsToFocus(element: Element): boolean {
+	const part = focusedPart(element);
+	let hasRoom = true;
+	const laidOut =
+		part !== undefined &&
+		visitViewsAround(element, part, (view, inView) => {
+			const { width, height } = windowOf(view);
+			if (width <= 0 || height <= 0) hasRoom = false;
+			else scrollPartIntoView(view, inView, NEAREST);
+			return true;
+		});
+	return laidOut && hasRoom;
+}
+
+/** Whether every ScrollView around the element that has the focus shows it, or its caret, as of the last layout. */
+export function viewsShowFocus(element: Element): boolean {
+	const part = focusedPart(element);
+	let shown = part !== undefined;
+	const laidOut =
+		part !== undefined &&
+		visitViewsAround(element, part, (view, { x, y, width, height }) => {
+			const window = windowOf(view);
+			const inWidth = x >= window.x && x + width <= window.x + window.width;
+			shown = inWidth && y >= window.y && y + height <= window.y + window.height;
+			return shown;
+		});
+	return laidOut && shown;
+}
+
+function focusedPart(element: Element): Rect | undefined {
+	const hooks = element[hooksSymbol];
+	return hooks?.caretCell ? hooks.caretCell() : wholeOf(element);
 }
 
 function wholeOf(element: Element): Rect {

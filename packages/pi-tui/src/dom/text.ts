@@ -8,6 +8,7 @@ import {
 	boxAround,
 	type CanvasHooks,
 	type CharStyle,
+	dropLostFocus,
 	Element,
 	hooksSymbol,
 	hostOf,
@@ -16,6 +17,7 @@ import {
 	NO_CHILDREN,
 	type PaintContext,
 	type Rect,
+	rootOf,
 	type SpanStyle,
 	styleChangedSymbol,
 	type TextBlockStyle,
@@ -654,6 +656,7 @@ export class Span extends Element {
 		if (hidden === this[layoutSymbol].hidden) return;
 		this[layoutSymbol].hidden = hidden;
 		relayoutText(this);
+		if (hidden) dropLostFocus(rootOf(this));
 	}
 
 	/** The spans among the children, in one array that changes as they do; strings are text, which is not an element. */

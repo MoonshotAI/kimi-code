@@ -2,15 +2,17 @@ import {
 	Box,
 	type BoxStyle,
 	dispatchEvent,
+	findInitialFocus,
+	hideFromTopLayer,
 	hooksSymbol,
-	hostOf,
 	invalidateLayout,
 	layoutSymbol,
 	type Rect,
 	rendered,
 	rootOf,
+	showInTopLayer,
 	type TopLayerHooks,
-	topLayerOf,
+	topModalOf,
 } from "./element.ts";
 import { type ElementEventMap, type ListenerOptions, type TuiCancelEvent, TuiEvent } from "./events.ts";
 import { clearLayout, intrinsicWidth, limitSize, naturalHeight } from "./layout.ts";
@@ -43,8 +45,8 @@ const SCREEN_GAP_ROWS = 1;
  * the dialog toward it, and images under it do not show. Its own text can be selected as the page's: a press in it with
  * the main button that no pointerdown listener cancelled starts a selection, which stays in the dialog.
  *
- * The document has no keyboard events yet, so the dialog does not take the keyboard: whoever shows it handles the keys,
- * such as Escape to close it.
+ * showModal() focuses the first visible focusable descendant with autoFocus, or the first focusable descendant, or the
+ * dialog itself, and close() restores the focus that was active before showModal().
  */
 export class Dialog extends Box {
 	declare readonly style: DialogStyle;
@@ -64,6 +66,7 @@ export class Dialog extends Box {
 	constructor() {
 		super();
 		this[layoutSymbol].topLayer = true;
+		this[layoutSymbol].focusable = true;
 	}
 
 	get open(): boolean {
@@ -79,17 +82,19 @@ export class Dialog extends Box {
 		const root = rootOf(this);
 		if (!root[layoutSymbol].extras?.host) throw new Error("A Dialog has to be in a document to be shown");
 		this.shown = true;
-		topLayerOf(root).push(this);
+		showInTopLayer(this);
+		(findInitialFocus(this, false) ?? this).focus();
 		invalidateLayout(this)?.requestRender();
 	}
 
-	/** Closes the dialog and sends close. Closing a closed dialog does nothing. */
+	/** Closes the dialog, restores prior focus when focus was in it, and sends close. */
 	close(): void {
 		if (!this.shown) return;
-		const stack = topLayerOf(rootOf(this));
-		stack.splice(stack.indexOf(this), 1);
-		hostOf(this)?.requestRender();
-		this.leaveTopLayer();
+		const root = rootOf(this);
+		const active = root[layoutSymbol].extras?.activeElement ?? null;
+		const wasTopModal = topModalOf(root) === this;
+		const hadFocus = this.contains(active) || (active === null && wasTopModal);
+		hideFromTopLayer(this, hadFocus);
 		dispatchEvent(this, new TuiEvent("close"), false);
 	}
 

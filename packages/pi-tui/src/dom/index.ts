@@ -24,6 +24,9 @@ export {
 	type PointerButton,
 	TuiCancelEvent,
 	TuiEvent,
+	TuiFocusEvent,
+	TuiKeyboardEvent,
+	TuiPasteEvent,
 	TuiPointerEvent,
 	TuiWheelEvent,
 } from "./events.ts";

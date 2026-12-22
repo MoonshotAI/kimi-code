@@ -182,6 +182,36 @@ describe("ScrollView scrolled sideways", () => {
 		assert.deepStrictEqual([inner.scrollTop, outer.scrollTop], [5, 0]);
 	});
 
+	it("scrolls in the order it was asked to before a layout, so that the last to ask has its way", () => {
+		const { document, render } = createDocument(10, 3);
+		const field = new Box();
+		field.focusable = true;
+		field.style.height = 1;
+		const late = text("late");
+		const view = scrollView({ height: 3, scrollbarWidth: "none" }, field, text("a\nb\nc\nd"));
+		document.root.append(view);
+		field.focus();
+		render();
+		view.append(late);
+		late.scrollIntoView();
+		assert.deepStrictEqual(render(), ["c", "d", "late"]);
+
+		const later = text("later");
+		view.append(later);
+		field.blur();
+		later.scrollIntoView();
+		field.focus();
+		render();
+		assert.strictEqual(view.scrollTop, 0);
+
+		const last = text("last");
+		view.append(last);
+		field.blur();
+		field.focus();
+		last.scrollIntoView();
+		assert.deepStrictEqual(render(), ["late", "later", "last"]);
+	});
+
 	describe("on TuiDomScreen", () => {
 		before(() => setCapabilities({ images: null, trueColor: true, hyperlinks: true }));
 		after(() => resetCapabilitiesCache());
@@ -424,6 +454,34 @@ describe("The wheel over a ScrollView", () => {
 			assert.strictEqual(scrollByWheel(tui.document, blocks[6]!, undefined, 0, -9), true);
 			assert.strictEqual(page.scrollTop, 0);
 			assert.strictEqual(scrollByWheel(tui.document, blocks[6]!, undefined, 0, -1), false);
+			tui.stop();
+		});
+
+		it("scrolls the page to an element of it, or to the focus, and says how far the page scrolls", async () => {
+			const blocks = Array.from({ length: 12 }, (_, index) => text(`row ${index}`));
+			const field = new Box();
+			field.focusable = true;
+			field.style.height = 1;
+			const view = scrollView({ height: 2, scrollbarWidth: "none" }, text("a\nb\nc"), field);
+			const root = new Box();
+			root.append(...blocks, view);
+			const tui = await mount(root, 10, 4);
+			const page = tui.document.scrollingElement!;
+			await tui.draw();
+			assert.deepStrictEqual([page.scrollHeight, page.clientHeight], [14, 4]);
+
+			page.scrollTop = 8;
+			blocks[9]!.scrollIntoView();
+			assert.strictEqual(page.scrollTop, 8);
+			blocks[3]!.scrollIntoView();
+			assert.deepStrictEqual(await tui.draw(), ["row 3", "row 4", "row 5", "row 6"]);
+
+			field.focus();
+			await tui.draw();
+			assert.deepStrictEqual([page.scrollTop, view.scrollTop], [10, 2]);
+			view.scrollTop = 0;
+			await tui.draw();
+			assert.strictEqual(view.scrollTop, 0);
 			tui.stop();
 		});
 	});
