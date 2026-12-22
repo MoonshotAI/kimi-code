@@ -395,6 +395,7 @@ function positionSubmenu(): void {
     top: `${Math.round(top)}px`,
     left: `${Math.round(left)}px`,
     maxWidth: `${Math.round(maxWidth)}px`,
+    '--submenu-max-width': `${Math.round(maxWidth)}px`,
     transformOrigin: flipped ? 'top right' : 'top left',
     '--menu-pop-shift': '-2px',
   };
@@ -795,6 +796,7 @@ html.macos-desktop.vibrancy .user-menu-trigger :deep(.ui-avatar) {
 .user-submenu {
   --menu-pop-shift: 2px;
   width: max-content;
+  min-width: min(180px, var(--submenu-max-width, 180px));
   max-height: calc(100vh - 16px);
   overflow-y: auto;
   overflow-x: hidden;
@@ -861,37 +863,34 @@ html.macos-desktop.vibrancy .user-menu-trigger :deep(.ui-avatar) {
 }
 .user-menu-usage-row {
   display: grid;
-  grid-template-columns: auto 1fr;
+  grid-template-columns: minmax(min-content, max-content) minmax(0, 1fr);
   column-gap: var(--space-3);
   row-gap: var(--space-05);
 }
 .user-menu-usage-label {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   font-size: var(--text-sm);
   line-height: var(--leading-tight);
   color: var(--color-text);
+  overflow-wrap: break-word;
 }
 .user-menu-usage-hint {
   grid-column: 1 / -1;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   font-size: var(--text-xs);
   line-height: var(--leading-tight);
   color: var(--color-text-faint);
+  overflow-wrap: break-word;
 }
 .user-menu-usage-value {
   justify-self: end;
+  min-width: 0;
   font-size: var(--text-sm);
   line-height: var(--leading-tight);
   font-weight: var(--weight-medium);
   color: var(--color-text);
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
+  text-align: right;
+  word-break: keep-all;
 }
 
 .user-menu-item-label {

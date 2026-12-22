@@ -71,6 +71,7 @@ vi.mock('@moonshot-ai/app-client/contracts', () => ({
 }));
 
 import UserMenu from '../../src/renderer/components/UserMenu.vue';
+import userMenuSource from '../../src/renderer/components/UserMenu.vue?raw';
 
 let app: App | undefined;
 let host: HTMLDivElement | undefined;
@@ -679,5 +680,64 @@ describe('UserMenu enterprise workspace behavior', () => {
     expect(submenuRetry.disabled).toBe(false);
     inlineRetry.click();
     expect(mockReloadManagedWorkspaces).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('UserMenu usage submenu', () => {
+  let styleEl: HTMLStyleElement;
+
+  beforeEach(() => {
+    const css = [...userMenuSource.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)]
+      .map((match) => match[1] ?? '')
+      .join('\n');
+    styleEl = document.createElement('style');
+    styleEl.textContent = css;
+    document.head.append(styleEl);
+  });
+
+  afterEach(() => {
+    styleEl.remove();
+    mockGetUsage.mockResolvedValue({ kind: 'ok', quota: [] });
+  });
+
+  it('capitalizes English reset hints and lets quota labels and reset hints wrap instead of truncating', async () => {
+    const resetAt = new Date(Date.now() + (21 * 86400 + 20 * 3600 + 28 * 60 + 30) * 1000).toISOString();
+    mockGetUsage.mockResolvedValue({
+      kind: 'ok',
+      quota: {
+        usages: {
+          limit5h: { usedRatio: 0.32, resetAt },
+          limit7d: { usedRatio: 0.58, resetAt },
+          monthTotal: { usedRatio: 0.11, resetAt },
+        },
+        extraUsage: null,
+      },
+    });
+
+    const { el } = mountUserMenu('en');
+    const menu = await openMenu(el);
+    const usageRow = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((row) =>
+      row.textContent?.includes('Plan Usage'),
+    );
+    if (!usageRow) throw new Error('Expected Plan Usage menu item');
+    usageRow.click();
+    await nextTick();
+    await Promise.resolve();
+    await nextTick();
+
+    const rows = [...document.body.querySelectorAll<HTMLElement>('.user-menu-usage-row')];
+    expect(rows.map((row) => row.querySelector('.user-menu-usage-label')?.textContent?.trim())).toEqual([
+      '5h limit',
+      'Weekly limit',
+      'Monthly limit',
+    ]);
+    const monthlyRow = rows[2]!;
+    const label = monthlyRow.querySelector<HTMLElement>('.user-menu-usage-label')!;
+    const hint = monthlyRow.querySelector<HTMLElement>('.user-menu-usage-hint')!;
+    expect(getComputedStyle(label).textOverflow).not.toBe('ellipsis');
+    expect(getComputedStyle(hint).whiteSpace).not.toBe('nowrap');
+    expect(getComputedStyle(hint).overflowWrap).toBe('break-word');
+    expect(getComputedStyle(hint).textOverflow).not.toBe('ellipsis');
+    expect(hint.textContent?.trim()).toMatch(/^Resets in 21d 20h 28m$/);
   });
 });
