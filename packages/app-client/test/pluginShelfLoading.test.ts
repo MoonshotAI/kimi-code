@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { DaemonApiError } from '@moonshot-ai/app-core/api';
 import { initClientApi, resetClientApi } from '../src/client/api';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
-import { __resetPluginsForTests, handlePluginsShelfEvent, usePlugins } from '../src/composables/usePlugins';
+import { __resetPluginsForTests, handlePluginsShelfEvent, usePlugins } from '../src/composables';
 import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
 
 const entry = { id: 'tracker', displayName: 'Tracker', tier: 'official', source: 'https://example.com/tracker.zip' };
