@@ -706,6 +706,47 @@ describe('SessionSubagentScopeCacheService', () => {
     expect(svc.handleOf('agent-1')).toBeDefined();
   });
 
+  it('keeps a replacement generation when the old scope finishes flushing', async () => {
+    cacheService('1');
+    const svc = ix.get(IAgentLifecycleService);
+    const first = await svc.create({ agentId: 'agent-1' });
+    const second = await svc.create({ agentId: 'agent-2' });
+    const third = await svc.create({ agentId: 'agent-3' });
+    const flushing = createControlledPromise<void>();
+    const release = createControlledPromise<void>();
+    const dispatcher = svc.handleOf(first.agentId)!.accessor.get(IEventDispatcher);
+    vi.spyOn(dispatcher, 'flush').mockImplementationOnce(() => {
+      flushing.resolve();
+      return release;
+    });
+
+    completed(first.agentId);
+    completed(second.agentId);
+    await flushing;
+    await svc.remove(first);
+    const replacement = await svc.create({ agentId: first.agentId });
+    expect(replacement.generation).not.toBe(first.generation);
+    release.resolve();
+    completed(third.agentId);
+    await vi.waitFor(() => expect(svc.get(second.agentId)).toBeUndefined());
+    expect(svc.get(first.agentId)).toBe(replacement);
+    expect(svc.get(third.agentId)).toBe(third);
+  });
+
+  it('stops retiring scopes when the session cache is disposed', async () => {
+    vi.stubEnv(SUBAGENT_SCOPE_CACHE_SIZE_ENV, '1');
+    const cache = ix.createInstance(SessionSubagentScopeCacheService);
+    const svc = ix.get(IAgentLifecycleService);
+    const first = await svc.create({ agentId: 'agent-1' });
+    const second = await svc.create({ agentId: 'agent-2' });
+    completed(first.agentId);
+    cache.dispose();
+    completed(second.agentId);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(svc.get(first.agentId)).toBe(first);
+    expect(svc.get(second.agentId)).toBe(second);
+  });
+
   it('rebuild waits out an in-flight eviction remove and recreates the scope', async () => {
     vi.stubEnv(SUBAGENT_SCOPE_EVICT_TIMEOUT_ENV, '50');
     cacheService('1');
@@ -885,6 +926,7 @@ describe('SessionSubagentScopeCacheService eviction guards', () => {
       adopt: () => stubAgentContext('unused'),
     } as unknown as IAgentLifecycleService);
     ix.stub(ISessionEventBus, bus);
+    ix.stub(ISessionContext, { sessionId: 'sess_test' });
     ix.stub(ILogService, logs.log);
     vi.stubEnv(SUBAGENT_SCOPE_CACHE_SIZE_ENV, '1');
   });
@@ -1073,6 +1115,28 @@ describe('SessionSubagentScopeCacheService eviction guards', () => {
     expect(removeAgent.mock.calls.some((call) => call[0].agentId === 'agent-later')).toBe(false);
     expect(removeAgent.mock.calls.filter((call) => call[0].agentId === 'agent-old')).toHaveLength(1);
     expect(handles.has('agent-later')).toBe(true);
+  });
+
+  it('stops retrying after three remove timeouts but still counts the scope toward capacity', async () => {
+    vi.useFakeTimers();
+    try {
+      startCache();
+      const remove = removeAgent.getMockImplementation()!;
+      removeAgent.mockImplementation((context) =>
+        context.agentId === 'stuck' ? new Promise<void>(() => {}) : remove(context),
+      );
+      for (const subagentId of ['stuck', 'a', 'b', 'c', 'd']) {
+        handles.set(subagentId, idleHandle(subagentId));
+        bus.publish(new SubagentCompleted({ subagentId, resultSummary: 'done' }));
+        await vi.runAllTimersAsync();
+      }
+      expect(removeAgent.mock.calls.map(([agent]) => agent.agentId)).toEqual([
+        'stuck', 'a', 'stuck', 'b', 'stuck', 'c', 'd',
+      ]);
+      expect([...handles.keys()]).toEqual(['stuck']);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('times out a hung remove, keeps tracking the closing scope, and keeps the queue moving', async () => {
