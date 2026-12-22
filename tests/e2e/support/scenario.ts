@@ -281,7 +281,7 @@ type FramePolicy = 'every-step' | 'on-failure';
 
 type CaseKind = 'scenario' | 'self-test';
 
-const REBUILDS: ReadonlySet<Verb> = new Set<Verb>(['restart', 'restartDuringTurn', 'reopenOnAnotherPort', 'reconnect', 'relaunch', 'reload', 'reloadPage', 'startServer', 'openSession', 'searchSession', 'followSessionLink', 'fork']);
+const REBUILDS: ReadonlySet<Verb> = new Set<Verb>(['restart', 'restartDuringTurn', 'reopenOnAnotherPort', 'reconnect', 'relaunch', 'reload', 'reloadPage', 'startServer', 'openSession', 'searchSession', 'followSessionLink', 'fork', 'forkAfter']);
 
 const TRUST_PROMPTS: Readonly<Record<NonNullable<SurfaceLaunch['workspaceTrust']>, { readonly on: readonly Surface[]; readonly elsewhere: string }>> = {
   trust: { on: ['tui', 'desktop', 'web'], elsewhere: 'kimi acp never asks whether to trust the folder an editor opens.' },
@@ -365,7 +365,7 @@ async function readIfPresent(path: string): Promise<string | undefined> {
   }
 }
 
-function promptCheck(verb: 'send' | 'importCliSession' | 'sendWhileInUse' | 'mention' | 'attach' | 'pasteImage' | 'queue' | 'steer' | 'openSession' | 'searchSession' | 'btw' | 'startGoal' | 'quoteTerminalOutput' | 'rateReply'): (text: string) => void {
+function promptCheck(verb: 'send' | 'importCliSession' | 'sendWhileInUse' | 'mention' | 'attach' | 'pasteImage' | 'queue' | 'steer' | 'openSession' | 'searchSession' | 'btw' | 'startGoal' | 'quoteTerminalOutput' | 'rateReply' | 'undo'): (text: string) => void {
   return (text) => {
     const lines = text.split('\n');
     if (verb === 'send' && lines.length > 1) {
@@ -414,7 +414,7 @@ function assertToolExpectation(expectation: ToolExpectation): void {
   }
 }
 
-function lineCheck(verb: 'expectError' | 'expectAbsent' | 'rejectWithFeedback' | 'revisePlan' | 'expectPlanReview' | 'approvePlan' | 'answer' | 'answerOther' | 'switchModel' | 'setSubagentModel' | 'installPlugin' | 'setPluginEnabled' | 'uninstallPlugin' | 'btw' | 'searchSession' | 'runInTerminal' | 'expectTerminal' | 'quoteTerminalOutput' | 'runShell' | 'expectShellOutput' | 'expectPageDialog' | 'answerPageDialog' | 'closeBrowserTab' | 'setSitePermission' | 'copyFromLinkedPage' | 'expectSubagents' | 'expectSubagentConversation' | 'openTask' | 'expectTaskPanel'): (text: string) => void {
+function lineCheck(verb: 'expectError' | 'expectAbsent' | 'rejectWithFeedback' | 'revisePlan' | 'expectPlanReview' | 'approvePlan' | 'answer' | 'answerSeveral' | 'answerOther' | 'compact' | 'forkAfter' | 'logOutOfProvider' | 'switchModel' | 'switchModelForSession' | 'setSubagentModel' | 'installPlugin' | 'setPluginEnabled' | 'uninstallPlugin' | 'btw' | 'searchSession' | 'runInTerminal' | 'expectTerminal' | 'quoteTerminalOutput' | 'runShell' | 'expectShellOutput' | 'expectPageDialog' | 'answerPageDialog' | 'closeBrowserTab' | 'setSitePermission' | 'copyFromLinkedPage' | 'expectSubagents' | 'expectSubagentConversation' | 'openTask' | 'expectTaskPanel'): (text: string) => void {
   return (text) => {
     if (!/^[ -~]+$/.test(text) || text !== text.trim()) {
       throw new Error(`${verb}() takes one line of printable ASCII without surrounding spaces, got ${JSON.stringify(text)}`);
@@ -633,7 +633,20 @@ const PRECHECKS: { readonly [V in Verb]?: (...args: Parameters<Actions[V]>) => v
   revisePlan: lineCheck('revisePlan'),
   expectPlanReview: lineCheck('expectPlanReview'),
   answer: lineCheck('answer'),
+  answerSeveral: (options) => {
+    if (options.length < 2 || new Set(options).size !== options.length) throw new Error(`answerSeveral() takes at least two different options, got ${JSON.stringify(options)}`);
+    options.forEach(lineCheck('answerSeveral'));
+  },
   answerOther: lineCheck('answerOther'),
+  undo: (prompt) => {
+    if (prompt !== undefined) promptCheck('undo')(prompt);
+  },
+  compact: (instruction) => {
+    if (instruction !== undefined) lineCheck('compact')(instruction);
+  },
+  forkAfter: lineCheck('forkAfter'),
+  logOutOfProvider: lineCheck('logOutOfProvider'),
+  switchModelForSession: lineCheck('switchModelForSession'),
   expectApproval: assertApprovalExpectation,
   expectTurnChanges: assertTurnChanges,
   expectGitChanges: assertGitChanges,
@@ -1286,8 +1299,9 @@ class ScenarioSession {
       this.conversation = this.conversations.find((item) => item.title === recovered) ?? { title: recovered };
     }
     if (verb === 'removeWorkspace') this.conversation = {};
-    if (verb === 'fork') {
-      const { title, lastPrompt } = this.conversation;
+    if (verb === 'fork' || verb === 'forkAfter') {
+      const { title } = this.conversation;
+      const lastPrompt = verb === 'fork' ? this.conversation.lastPrompt : undefined;
       this.conversation = { ...(title === undefined ? {} : { title: `Fork: ${title}` }), ...(lastPrompt === undefined ? {} : { lastPrompt }) };
       this.conversations.push(this.conversation);
     }

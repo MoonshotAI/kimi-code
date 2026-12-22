@@ -785,11 +785,11 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
     await this.setConfigOption('setThinkingEffort()', option, effort);
   }
 
-  async compact(): Promise<void> {
+  async compact(instruction?: string): Promise<void> {
     if (!this.turnOver() || this.permissions.length > 0) {
       throw new Error(`compact() needs an idle product, but a turn is running or an approval is pending.\n${this.describe()}`);
     }
-    await this.send(COMPACT_COMMAND);
+    await this.send(instruction === undefined ? COMPACT_COMMAND : `${COMPACT_COMMAND} ${instruction}`);
     const turn = this.turn;
     if (turn === undefined) throw new Error(`compact() lost the /compact prompt.\n${this.describe()}`);
     const outcome = await this.wait('the agent to report that the compaction finished', () => {

@@ -110,6 +110,7 @@ const KITTY_LEGACY_RELEASES: Readonly<Record<string, string>> = {
 const KITTY_SEQUENCE_LONGEST = 16;
 const KITTY_KEYS: Readonly<Record<string, { readonly code: number; readonly modifiers: number }>> = {
   '\x1b': { code: 27, modifiers: 1 },
+  '\x1bs': { code: 115, modifiers: 3 },
   '\x03': { code: 99, modifiers: 5 },
   '\x04': { code: 100, modifiers: 5 },
   '\x0f': { code: 111, modifiers: 5 },
@@ -155,6 +156,7 @@ const KEYS = {
   deleteWorktree: '\x18',
   confirmDelete: 'y',
   pasteImage: '\x16',
+  sessionOnly: '\x1bs',
   nextTab: '\t',
   togglePlugin: ' ',
   removePlugin: 'd',
@@ -184,6 +186,7 @@ const SHELL_MODE_KEY = '!';
 const SHELL_RUNNING_HINT = '(ctrl+b to run in background)';
 const SHELL_OUTPUT_INDENT = '   ';
 const IMAGE_PLACEHOLDER = /^\[image #\d+ \(\d+×\d+\)\]$/;
+const UNDO_PICKER_TITLE = 'Select messages to undo';
 const UNDO_PICKER = 'Enter select · Esc cancel';
 const UNDO_FAILED = 'Failed to undo:';
 const ACTIVITY = /^[\u{1F311}-\u{1F318}\u2800-\u28FF]/u;
@@ -261,6 +264,7 @@ const CUT_SHORT = '…';
 const QUESTION_TITLE = 'question';
 const QUESTION_TAB_GAP = /\s{2,}/;
 const QUESTION_OPTION = /^(?:→ )?\[(\d+)\] (.*)$/;
+const QUESTION_CHECKBOX = /^\[([✓ ])\] (.*)$/;
 const QUESTION_FOCUSED = 'esc cancel';
 const QUESTION_SEVERAL_CHOICES = '↵ toggle';
 const QUESTION_TYPING = 'type answer';
@@ -1732,7 +1736,7 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
   private readonly kitty: boolean;
   private readonly fullscreen: boolean;
   private readonly floatingMenu: boolean;
-  private readonly models: readonly string[];
+  private models: readonly string[];
   private readonly clipboard: string | undefined;
   private readonly account: KimiAccount | undefined;
   private readonly browser: StandInBrowser | undefined;
@@ -1940,11 +1944,11 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     }
   }
 
-  async compact(): Promise<void> {
+  async compact(instruction?: string): Promise<void> {
     const before = await this.read();
     if (!this.turnOver(before)) throw this.failure('compact() needs an idle product: a turn is running, a message is queued or an approval is pending.', before);
     this.queued = [];
-    this.write(paste(COMPACT_COMMAND));
+    this.write(paste(instruction === undefined ? COMPACT_COMMAND : `${COMPACT_COMMAND} ${instruction}`));
     this.write(KEYS.enter);
     const outcome = await this.wait('the CLI to finish compacting the context', (screen) => {
       if (this.appeared(before, screen, (shown) => compactionNotices(shown, COMPACTION_CANCELLED))) return 'cancelled' as const;
@@ -2810,7 +2814,7 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     });
   }
 
-  async undo(): Promise<void> {
+  async undo(prompt?: string): Promise<void> {
     const screen = await this.read();
     if (!this.turnOver(screen)) {
       throw this.failure('undo() needs an idle product: the terminal UI refuses /undo while a turn runs, a message is queued or an approval is pending.', screen);
@@ -2818,22 +2822,40 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     this.assertEmptyInput('undo()', screen);
     const latest = this.fullscreen ? latestUserMessage(screen) : blocksOf(screen).findLast((block) => block.mark === USER_MARK)?.text;
     if (latest === undefined) throw this.failure('undo() found no user message to withdraw.', screen);
-    const shown = userMessages(screen, latest);
+    const target = prompt ?? latest;
+    const shown = userMessages(screen, target);
     this.write(paste('/undo'));
     this.write(KEYS.enter);
     await this.wait('the terminal UI to list the prompts it can undo', (current) => (current.text.includes(UNDO_PICKER) ? true : undefined));
+    if (prompt !== undefined) await this.pickPromptToUndo(prompt);
     this.write(KEYS.enter);
-    const outcome = await this.wait(`the user message ${JSON.stringify(latest.split('\n')[0])} to leave the transcript and come back to the input box`, (current) => {
+    const outcome = await this.wait(`the user message ${JSON.stringify(target.split('\n')[0])} to leave the transcript and come back to the input box`, (current) => {
       if (current.text.includes(UNDO_FAILED)) return 'failed' as const;
       const restored = composerText(current) ?? '';
       if (current.text.includes(UNDO_PICKER) || restored === '') return undefined;
       const undone = this.fullscreen
-        ? mayRead(latest, restored) && scrolledTranscript(current).join('\n') !== scrolledTranscript(screen).join('\n')
-        : userMessages(current, latest) < shown;
+        ? mayRead(target, restored) && scrolledTranscript(current).join('\n') !== scrolledTranscript(screen).join('\n')
+        : userMessages(current, target) < shown;
       return undone ? ('undone' as const) : undefined;
     });
-    if (outcome === 'failed') throw this.failure('undo() picked the latest prompt, but the terminal UI could not undo it.', await this.read());
+    if (outcome === 'failed') throw this.failure(`undo() picked ${JSON.stringify(target)}, but the terminal UI could not undo it.`, await this.read());
     this.recalled = undefined;
+  }
+
+  private async pickPromptToUndo(prompt: string): Promise<void> {
+    const choices = (screen: Screen): readonly string[] => pickerRegion(screen, (line) => line.startsWith(UNDO_PICKER_TITLE)) ?? [];
+    const pointer = (screen: Screen): string | undefined => choices(screen).find((line) => line.startsWith(PICKER_CURSOR));
+    let current = await this.read();
+    if (!choices(current).some((line) => line.replace(PICKER_CURSOR, '') === prompt)) {
+      this.write(KEYS.escape);
+      await this.wait('the list of prompts to close', (screen) => (screen.input === 'editor' && !screen.text.includes(UNDO_PICKER) ? true : undefined));
+      throw this.failure(`undo() found no message ${JSON.stringify(prompt)} among the latest prompts the terminal UI can undo:\n${choices(current).join('\n')}`, current);
+    }
+    while (pointer(current) !== `${PICKER_CURSOR}${prompt}`) {
+      const from = pointer(current);
+      this.write(KEYS.up);
+      current = await this.wait('the list of prompts to move its cursor', (screen) => (pointer(screen) !== undefined && pointer(screen) !== from ? screen : undefined));
+    }
   }
 
   private async enter(text: string, screen: Screen): Promise<void> {
@@ -3148,6 +3170,29 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     await this.submitAnswer(option);
   }
 
+  async answerSeveral(options: readonly string[]): Promise<void> {
+    const { dialog, screen } = await this.pendingQuestion('answerSeveral()');
+    if (dialog.questions !== 1 || dialog.singleChoice) {
+      throw this.failure('answerSeveral() answers one question that lets the user pick several options.', screen);
+    }
+    const boxes = (shown: QuestionDialog | undefined): readonly { readonly checked: boolean; readonly label: string }[] =>
+      (shown?.rows ?? []).flatMap((row) => {
+        const box = QUESTION_CHECKBOX.exec(row);
+        return box?.[2] === undefined ? [] : [{ checked: box[1] === '✓', label: box[2] }];
+      });
+    const offered = boxes(dialog).map((box) => box.label);
+    const missing = options.find((option) => !offered.includes(option));
+    if (missing !== undefined) {
+      throw this.failure(`answerSeveral() found no option ${JSON.stringify(missing)}. The question offers: ${offered.map((label) => JSON.stringify(label)).join(', ')}.`, screen);
+    }
+    for (const option of options) {
+      this.write(String(offered.indexOf(option) + 1));
+      await this.wait(`the option ${JSON.stringify(option)} to be ticked`, (current) => (boxes(questionDialog(current)).some((box) => box.checked && box.label === option) ? true : undefined));
+    }
+    this.write(KEYS.right);
+    await this.submitAnswer(options.join(', '));
+  }
+
   async answerOther(text: string): Promise<void> {
     const { dialog, screen } = await this.singleChoiceQuestion('answerOther()');
     const other = dialog.options.at(-1);
@@ -3231,7 +3276,15 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
   }
 
   async switchModel(name: string): Promise<void> {
-    const screen = await this.idleScreen('switchModel()');
+    await this.pickModel('switchModel()', name, KEYS.enter, '.');
+  }
+
+  async switchModelForSession(name: string): Promise<void> {
+    await this.pickModel('switchModelForSession()', name, KEYS.sessionOnly, ' for this session only.');
+  }
+
+  private async pickModel(verb: string, name: string, confirm: string, ending: string): Promise<void> {
+    const screen = await this.idleScreen(verb);
     this.write(paste(MODEL_COMMAND));
     this.write(KEYS.enter);
     let picker = await this.wait('the model picker to open', (current) => modelPicker(current));
@@ -3239,7 +3292,7 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
       this.write(KEYS.escape);
       await this.wait('the model picker to close', (current) => (current.input === 'editor' && modelPicker(current) === undefined ? true : undefined));
       const problem = picker.current === name ? 'that is already the model' : `the picker offers only ${picker.names.map((offered) => JSON.stringify(offered)).join(', ')}`;
-      throw this.failure(`switchModel() asked for ${JSON.stringify(name)}, but ${problem}.`, await this.read());
+      throw this.failure(`${verb} asked for ${JSON.stringify(name)}, but ${problem}.`, await this.read());
     }
     while (picker.cursor !== name) {
       const from = picker.cursor;
@@ -3249,11 +3302,12 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
         return moved !== undefined && moved.cursor !== from ? moved : undefined;
       });
     }
-    this.write(KEYS.enter);
+    this.write(confirm);
     const notice = await this.switchNotice('the transcript to record the model switch', screen);
-    if (!notice.startsWith(`${MODEL_SWITCHED}${name} with thinking `)) {
-      throw this.failure(`switchModel() chose ${JSON.stringify(name)}, but the transcript recorded ${JSON.stringify(notice)}.`, await this.read());
+    if (!notice.startsWith(`${MODEL_SWITCHED}${name} with thinking `) || !notice.endsWith(ending) || (ending === '.' && notice.includes(' for this session only'))) {
+      throw this.failure(`${verb} chose ${JSON.stringify(name)}, but the transcript recorded ${JSON.stringify(notice)}.`, await this.read());
     }
+    if (!this.models.includes(name)) this.models = [...this.models, name];
   }
 
   async setSubagentModel(name: string): Promise<void> {
@@ -3600,6 +3654,34 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     this.write(KEYS.enter);
     await this.wait(`the CLI to report ${JSON.stringify(LOGGED_OUT)}`, (screen) =>
       screen.input === 'editor' && this.appeared(before, screen, (shown) => commandNoteCount(shown, LOGGED_OUT)) ? true : undefined,
+    );
+  }
+
+  async logOutOfProvider(name: string): Promise<void> {
+    const before = await this.idleScreen('logOutOfProvider()');
+    this.assertEmptyInput('logOutOfProvider()', before);
+    const offered = (screen: Screen): readonly string[] | undefined => pickerRegion(screen, (line) => line === LOGOUT_PICKER);
+    const pointer = (screen: Screen): string | undefined => offered(screen)?.find((line) => line.startsWith(PICKER_CURSOR));
+    const names = (line: string | undefined): boolean => line !== undefined && line.replace(PICKER_CURSOR, '').split(/ {2,}| ← /)[0] === name;
+    this.write(paste(LOGOUT_COMMAND));
+    this.write(KEYS.enter);
+    let screen = await this.wait('the CLI to ask which provider to log out of', (current) => (pointer(current) === undefined ? undefined : current));
+    if (!(offered(screen) ?? []).some(names)) {
+      this.write(KEYS.escape);
+      await this.wait('the list of providers to close', (current) => (current.input === 'editor' && offered(current) === undefined ? true : undefined));
+      throw this.failure(`logOutOfProvider() found no provider ${JSON.stringify(name)}. The CLI offers:\n${(offered(screen) ?? []).join('\n')}`, screen);
+    }
+    const from = (offered(screen) ?? []).findIndex((line) => line.startsWith(PICKER_CURSOR));
+    const key = (offered(screen) ?? []).findIndex(names) > from ? KEYS.down : KEYS.up;
+    while (!names(pointer(screen))) {
+      const left = pointer(screen);
+      this.write(key);
+      screen = await this.wait('the list of providers to move its cursor', (current) => (pointer(current) !== undefined && pointer(current) !== left ? current : undefined));
+    }
+    this.write(KEYS.enter);
+    const done = `Logged out from ${name}.`;
+    await this.wait(`the CLI to report ${JSON.stringify(done)}`, (current) =>
+      current.input === 'editor' && this.appeared(before, current, (shown) => commandNoteCount(shown, done)) ? true : undefined,
     );
   }
 

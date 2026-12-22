@@ -30,6 +30,7 @@ const NO_REASON_OVER_ACP = 'ACP permission options carry only an option id, so a
 const ONE_PROMPT_AT_A_TIME_OVER_ACP =
   'ACP has no way to send a message while a turn runs: a second session/prompt is refused (-32600, another turn is already in progress).';
 const NO_FREE_TEXT_OVER_ACP = "ACP's permission request carries only option ids, so an editor cannot send a free-text answer.";
+const ONE_CHOICE_OVER_ACP = "The editor answers questions through ACP's permission request, which takes a single option id, so it cannot send several choices.";
 const INPUT_IN_THE_EDITOR = "An editor writes prompts in its own input and keeps its own prompt history; the agent behind ACP never sees the user's input.";
 const NO_UNDO_OVER_ACP = 'ACP has no request to withdraw a message from the conversation.';
 const NO_STOP_MARK_OVER_ACP =
@@ -224,6 +225,7 @@ export const VERBS = {
   rejectPlanAndExit: { on: ['desktop', 'web', 'acp'], absentBecause: NO_REJECT_AND_EXIT_IN_THE_TERMINAL, checksInterface: false },
   expectPlanReview: { on: SURFACES, checksInterface: true },
   answer: { on: SURFACES, checksInterface: false },
+  answerSeveral: { on: ['tui', 'desktop', 'web'], absentBecause: ONE_CHOICE_OVER_ACP, checksInterface: false },
   answerOther: { on: ['tui', 'desktop', 'web'], absentBecause: NO_FREE_TEXT_OVER_ACP, checksInterface: false },
   dismissQuestion: { on: SURFACES, checksInterface: false },
   setPermissionMode: { on: SURFACES, checksInterface: false },
@@ -269,6 +271,7 @@ export const VERBS = {
     checksInterface: true,
   },
   fork: { on: SURFACES, checksInterface: false },
+  forkAfter: { on: ['desktop', 'web'], absentBecause: 'The terminal UI and an ACP editor fork a session only as a whole; only the windows have a fork button under each reply.', checksInterface: false },
   deleteSession: { on: SURFACES, checksInterface: false },
   archiveSession: { on: ['desktop', 'web'], absentBecause: NO_ARCHIVE, checksInterface: false },
   restoreSession: { on: ['desktop', 'web'], absentBecause: NO_ARCHIVE, checksInterface: false },
@@ -307,6 +310,7 @@ export const VERBS = {
   init: { on: ['tui'], absentBecause: ONLY_THE_TERMINAL_UI_INITS, checksInterface: false },
   useSkill: { on: SURFACES, checksInterface: false },
   switchModel: { on: SURFACES, checksInterface: false },
+  switchModelForSession: { on: ['tui'], absentBecause: 'Only the terminal UI has a separate key (Alt+S) that switches the model without saving it as the default.', checksInterface: true },
   editGlobalInstructions: {
     on: ['desktop', 'web'],
     absentBecause: 'Only Desktop and Web have a settings editor for the global AGENTS.md file.',
@@ -362,6 +366,7 @@ export const VERBS = {
   sendWithoutServer: { on: ['desktop', 'web'], absentBecause: NO_SEPARATE_SERVER, checksInterface: true },
   signIn: { on: SURFACES, checksInterface: false },
   signOut: { on: SURFACES, checksInterface: false },
+  logOutOfProvider: { on: ['tui'], absentBecause: { desktop: 'Desktop deletes a provider in Settings, with deleteProvider().', web: 'Web deletes a provider in Settings, with deleteProvider().', acp: PROVIDERS_IN_SETTINGS.acp }, checksInterface: false },
   sendFeedback: { on: ['desktop', 'web'], absentBecause: FEEDBACK_IN_A_DIALOG, checksInterface: true },
   rateReply: { on: ['desktop', 'web'], absentBecause: RATINGS_UNDER_REPLIES, checksInterface: true },
 } as const satisfies Readonly<Record<string, VerbSpec>>;
@@ -690,6 +695,7 @@ interface VerbSignatures {
   rejectPlanAndExit(): Promise<void>;
   expectPlanReview(text: string, control?: Control<readonly string[]>): Promise<void>;
   answer(option: string): Promise<void>;
+  answerSeveral(options: readonly string[]): Promise<void>;
   answerOther(text: string): Promise<void>;
   dismissQuestion(): Promise<void>;
   setPermissionMode(mode: PermissionMode): Promise<void>;
@@ -707,7 +713,7 @@ interface VerbSignatures {
   continue(): Promise<void>;
   restart(): Promise<void>;
   restartDuringTurn(): Promise<void>;
-  undo(): Promise<void>;
+  undo(prompt?: string): Promise<void>;
   recallPrevious(): Promise<void>;
   recallNext(): Promise<void>;
   submit(text: string): Promise<void>;
@@ -727,6 +733,7 @@ interface VerbSignatures {
   refreshWorktrees(sizesMB: Readonly<Record<string, number>>, totalMB: number, open?: string): Promise<void>;
   deleteWorktree(choice: 'keep' | 'delete', uncommittedFiles: number): Promise<void>;
   fork(): Promise<void>;
+  forkAfter(reply: string): Promise<void>;
   deleteSession(title: string): Promise<void>;
   archiveSession(title: string): Promise<void>;
   restoreSession(title: string): Promise<void>;
@@ -741,7 +748,7 @@ interface VerbSignatures {
   reopenFilesPanel(line: string): Promise<void>;
   sendTreeFile(path: string, text: string): Promise<void>;
   addWorkspace(): Promise<void>;
-  compact(): Promise<void>;
+  compact(instruction?: string): Promise<void>;
   resize(size: WindowSize): Promise<void>;
   reloadPage(): Promise<void>;
   expectTranscript(text: string, expectedCount?: 0 | 1): Promise<void>;
@@ -749,11 +756,12 @@ interface VerbSignatures {
   expectTerminalRestored(): Promise<void>;
   openSession(title: string): Promise<void>;
   openBrokenSession(title: string, problem: string): Promise<void>;
-  searchSession(query: string, title: string): Promise<void>;
+  searchSession(query: string, title: string, open?: 'click' | 'keyboard'): Promise<void>;
   reload(): Promise<void>;
   init(): Promise<void>;
   useSkill(name: string): Promise<void>;
   switchModel(name: string): Promise<void>;
+  switchModelForSession(name: string): Promise<void>;
   editGlobalInstructions(previous: string, draft: string, action: 'save' | 'discard'): Promise<void>;
   setSubagentModel(name: string): Promise<void>;
   setThinkingEffort(effort: string): Promise<void>;
@@ -801,6 +809,7 @@ interface VerbSignatures {
   sendWithoutServer(text: string): Promise<void>;
   signIn(ending?: SignInEnding): Promise<void>;
   signOut(): Promise<void>;
+  logOutOfProvider(name: string): Promise<void>;
   sendFeedback(text: string, options?: FeedbackOptions): Promise<void>;
   rateReply(reply: string, rating: ReplyRating, feedback?: ReplyFeedback): Promise<void>;
 }
