@@ -4880,6 +4880,45 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     this.steered = [];
   }
 
+  async submitPastes(text: string, times: number): Promise<void> {
+    const verb = 'submitPastes()';
+    if (!(await this.idle())) throw new Error(`${verb} needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
+    await this.assertEmptyInput(verb);
+    const pasted = this.composer().locator('.pasted-text-pill');
+    const before = await this.conversationSize();
+    await usingClipboard(async () => {
+      await this.pastePlainText(verb, text);
+      for (let shown = 1; ; shown += 1) {
+        await this.wait(`the message input to hold ${String(shown)} pasted block(s)`, async () => ((await pasted.count()) === shown ? true : undefined));
+        if (shown === times) return;
+        await this.page.keyboard.press('ControlOrMeta+v');
+      }
+    });
+    await this.pressSend();
+    await this.wait('the pasted message to appear in the conversation, or to come back to the message input', async () => {
+      if (!(await this.composer().isEnabled())) return undefined;
+      return (await this.conversationSize()) > before || ((await pasted.count()) > 0 && (await this.notices(/\S/).count()) > 0) ? true : undefined;
+    });
+    this.steered = [];
+  }
+
+  async resendFewerPastes(kept: number): Promise<void> {
+    const verb = 'resendFewerPastes()';
+    const pasted = this.composer().locator('.pasted-text-pill');
+    const before = await this.conversationSize();
+    const held = await pasted.count();
+    if (held <= kept) throw new Error(`${verb} needs more than ${String(kept)} pasted block(s) still in the message input, but it holds ${String(held)}.\n${await this.describe()}`);
+    await this.focusComposer(verb);
+    await this.page.keyboard.press('ControlOrMeta+End');
+    for (let left = held; left > kept; ) {
+      await this.page.keyboard.press('Backspace');
+      left = await pasted.count();
+    }
+    await this.pressSend();
+    await this.wait('the shortened message to appear in the conversation', async () => ((await this.conversationSize()) > before ? true : undefined));
+    this.steered = [];
+  }
+
   async openLinkedFile(link: string, line: string): Promise<void> {
     const verb = 'openLinkedFile()';
     const shown = this.replies().locator('.md-file-link, a').filter({ hasText: link });

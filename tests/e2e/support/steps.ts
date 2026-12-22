@@ -176,6 +176,8 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   stopByKey: () => '用户连按两次 Esc 停止回合',
   answerByKey: (options) => `用户按数字键选中${options.map(quote).join('、')}，再按 Enter 提交`,
   dropFile: (path, text) => `用户把${quote(path)}拖进输入框，再发送${quote(text)}`,
+  submitPastes: (text, times) => `用户连续粘贴 ${times} 次一段 ${text.length} 字的长文本，再按 Enter 发送`,
+  resendFewerPastes: (kept) => `用户按 Backspace 删到只剩 ${kept} 段粘贴的长文本，再按 Enter 发送`,
   openLinkedFile: (link, line) => `用户点击回复里的文件链接${quote(link)}，检查打开的文件里有${quote(line)}`,
   previewTreeFile: (path, line, switchTo) => `用户${switchTo ? `切换文件树到${quote(switchTo)}，` : ''}打开${quote(path)}，检查预览中有${quote(line)}`,
   reopenFilesPanel: (line) => `用户收起再打开右侧面板，检查预览恢复了${quote(line)}`,

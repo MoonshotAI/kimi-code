@@ -305,6 +305,8 @@ export const VERBS = {
   stopByKey: { on: ['desktop', 'web'], absentBecause: ONLY_THE_WINDOWS_ARE_DRIVEN_THIS_WAY, checksInterface: true },
   answerByKey: { on: ['desktop', 'web'], absentBecause: ONLY_THE_WINDOWS_ARE_DRIVEN_THIS_WAY, checksInterface: true },
   dropFile: { on: ['desktop', 'web'], absentBecause: ONLY_THE_WINDOWS_ARE_DRIVEN_THIS_WAY, checksInterface: false },
+  submitPastes: { on: ['desktop', 'web'], absentBecause: ONLY_THE_WINDOWS_ARE_DRIVEN_THIS_WAY, checksInterface: false },
+  resendFewerPastes: { on: ['desktop', 'web'], absentBecause: ONLY_THE_WINDOWS_ARE_DRIVEN_THIS_WAY, checksInterface: false },
   openLinkedFile: { on: ['desktop', 'web'], absentBecause: ONLY_THE_WINDOWS_ARE_DRIVEN_THIS_WAY, checksInterface: true },
   previewTreeFile: { on: ['desktop', 'web'], absentBecause: 'Only the app and Web show a project file tree and preview.', checksInterface: true },
   reopenFilesPanel: { on: ['desktop', 'web'], absentBecause: 'Only the app and Web keep file previews in a side panel.', checksInterface: true },
@@ -786,6 +788,8 @@ interface VerbSignatures {
   stopByKey(): Promise<void>;
   answerByKey(options: readonly string[]): Promise<void>;
   dropFile(path: string, text: string): Promise<void>;
+  submitPastes(text: string, times: number): Promise<void>;
+  resendFewerPastes(kept: number): Promise<void>;
   openLinkedFile(link: string, line: string): Promise<void>;
   previewTreeFile(path: string, line: string, switchTo?: string): Promise<void>;
   reopenFilesPanel(line: string): Promise<void>;

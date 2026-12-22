@@ -653,6 +653,12 @@ const PRECHECKS: { readonly [V in Verb]?: (...args: Parameters<Actions[V]>) => v
   revisePlan: lineCheck('revisePlan'),
   expectPlanReview: lineCheck('expectPlanReview'),
   answer: lineCheck('answer'),
+  submitPastes: (text, times) => {
+    if (text.length < 2000 || !Number.isInteger(times) || times < 1) throw new Error('submitPastes() takes a text long enough to become a pasted block, and how many times to paste it.');
+  },
+  resendFewerPastes: (kept) => {
+    if (!Number.isInteger(kept) || kept < 1) throw new Error('resendFewerPastes() keeps at least one pasted block.');
+  },
   answerByKey: (options) => {
     if (options.length === 0) throw new Error('answerByKey() needs at least one option to pick.');
   },

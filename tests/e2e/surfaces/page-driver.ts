@@ -446,6 +446,14 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().dropFile(path, text);
   }
 
+  submitPastes(text: string, times: number): Promise<void> {
+    return this.window().submitPastes(text, times);
+  }
+
+  resendFewerPastes(kept: number): Promise<void> {
+    return this.window().resendFewerPastes(kept);
+  }
+
   openLinkedFile(link: string, line: string): Promise<void> {
     return this.window().openLinkedFile(link, line);
   }

@@ -2480,6 +2480,7 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
         screen,
       );
     }
+    this.turn = undefined;
     const name = path.slice(path.lastIndexOf('/') + 1);
     const menu = (current: Screen) => mentionChoices(current, this.floatingMenu);
     const names = (choice: MentionChoice): boolean => choice.label === name && choice.path.replaceAll('\\', '/') === path;

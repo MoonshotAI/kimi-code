@@ -113,6 +113,7 @@
     {"file": "conversation/undo-puts-the-prompt-back.spec.ts", "features": ["61", "K128", "L01", "L03", "T34"]},
     {"file": "conversation/undo-an-earlier-prompt-withdraws-every-later-turn.spec.ts", "features": ["61", "K128", "T34"]},
     {"file": "conversation/unsent-prompt-stays-with-its-session.spec.ts", "features": ["26"]},
+    {"file": "conversation/message-over-the-size-limit-can-be-shortened-and-sent.spec.ts", "features": ["20"]},
     {"file": "errors/reconnect-keeps-the-draft-and-reads-the-current-file.spec.ts", "features": ["05", "32", "38", "39", "K032", "K046", "K104", "L01", "L03"]},
     {"file": "errors/continue-a-failed-turn-after-restart.spec.ts", "features": ["37", "38", "K032", "K046", "K122"]},
     {"file": "errors/continue-finishes-a-failed-turn.spec.ts", "features": ["37", "K122"]},

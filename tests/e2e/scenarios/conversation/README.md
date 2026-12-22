@@ -31,6 +31,7 @@
 | `recalls-the-prompt-that-started-the-conversation` | 新对话的第一条提示也进输入历史，回复之后在空输入框里按上键能调回它 | 修 bug #5600（Desktop、Web 上新对话的第一条提示在会话建立之前发出，没有记进输入历史） | 契约。ACP 排除：输入框和输入历史归编辑器 |
 | `unsent-prompt-stays-with-its-session` | 没发出去的提示留在写它的会话里：切到别的会话输入框是空的，切回来和重启后都还在，发出去只进这个会话 | #5079 | 契约。草稿用撤回造出来，不需要额外的输入动作。重启后打开的是最近活动的会话，所以先切回去再查。TUI 只有一个输入框，ACP 的输入在编辑器里 |
 | `reopening-with-an-unfinished-background-task-waits-for-the-user` | 重开一个后台子 agent 还在跑的会话时，产品不自己调模型；用户再发消息时，模型只收到一次「任务已停止」的通知 | 修 bug #5583（会话关闭时后台子 agent 没停干净）；守 #4949（恢复时擅自调模型，花用户的钱）、#4836（通知重复） | 契约：用户发消息前不发请求；通知恰好一次；不出现 `[object Object]` |
+| `message-over-the-size-limit-can-be-shortened-and-sent` | 粘贴的长文本超过 8 MB 时，提示说明上限，原文留在输入框；用户删短后再发，模型收到剩下的内容 | #6818 | 守住 #6582。契约：上限的数字是现状 |
 
 ## 不在这里
 
