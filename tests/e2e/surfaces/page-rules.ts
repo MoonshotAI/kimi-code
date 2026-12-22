@@ -272,6 +272,7 @@ export function pictureProblems(events: readonly PictureEvent[]): readonly Pictu
   let sidebarActs = -1;
   let sidebarActedAt = 0;
   let restless = false;
+  let busyAt = -NOTICED_MS - 1;
   let typed: { readonly text: string; readonly size: number; readonly queued: number; readonly sends: number; readonly patience: number } | undefined;
   let sent: { readonly text: string; readonly size: number; readonly queued: number; readonly patience: number; since: number | undefined; working: string } | undefined;
   for (const [index, event] of events.entries()) {
@@ -299,6 +300,7 @@ export function pictureProblems(events: readonly PictureEvent[]): readonly Pictu
       live = undefined;
       if (state?.document !== sample.document) {
         areas.clear();
+        busyAt = -NOTICED_MS - 1;
         titles = { sessions: new Map(), headers: new Map() };
         previous = undefined;
         elsewhere = undefined;
@@ -389,7 +391,7 @@ export function pictureProblems(events: readonly PictureEvent[]): readonly Pictu
     }
 
     if (sample.composer !== undefined && sample.composer !== '') {
-      typed = sample.composer.startsWith('/') ? undefined : { text: sample.composer, size: sample.size, queued: sample.queued.length, sends: sample.sends, patience: sample.size > 0 && idle(sample) ? 0 : NOTICED_MS };
+      typed = sample.composer.startsWith('/') ? undefined : { text: sample.composer, size: sample.size, queued: sample.queued.length, sends: sample.sends, patience: sample.size > 0 && idle(sample) ? 0 : LATE_MS };
       sent = undefined;
     } else if (typed !== undefined && sample.composer === '' || typed !== undefined && sample.waiting !== '') {
       if (sample.sends > typed.sends) sent = { ...typed, since: undefined, working: '' };
@@ -444,9 +446,10 @@ export function pictureProblems(events: readonly PictureEvent[]): readonly Pictu
     if (last !== undefined && actsOf(last, 'conversation') !== actsOf(sample, 'conversation')) current.actedAt = sample.at;
     live = sample.at - current.actedAt > ACTION_MS ? liveRow(live, sample) : undefined;
     if (actsOf(sample, 'dock') !== answeredAt.acts) Object.assign(answeredAt, { acts: actsOf(sample, 'dock'), at: answeredAt.acts === -1 ? -ACTION_MS : sample.at });
+    if (!idle(sample)) busyAt = sample.at;
     const views = [
       ...sample.areas.filter(({ name }) => name !== 'conversation').map((area) => ({ ...area, texts: keepTitles(titles, sample, area) })).map(({ name, texts, acts: own }) => ({ name, texts, height: 0, since: [SHARED_ACTS.has(name) ? acts : own, name === 'sidebar' ? '' : sample.path].join(' '), finished: true })),
-      ...sample.rows.map((row) => ({ name: `row ${row.position}`, texts: row.texts, height: heightOf(row), since: `${actsOf(sample, 'conversation')} ${sample.path}`, finished: idle(sample) || row.position < sample.size })),
+      ...sample.rows.map((row) => ({ name: `row ${row.position}`, texts: row.texts, height: heightOf(row), since: `${actsOf(sample, 'conversation')} ${sample.path}`, finished: sample.at - busyAt > NOTICED_MS || row.position < sample.size })),
     ];
     for (const { name, texts, height, since, finished } of views) {
       const known = areas.get(name);
