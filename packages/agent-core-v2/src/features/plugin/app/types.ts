@@ -189,6 +189,7 @@ export interface PluginSummary {
   readonly hookCount: number;
   readonly commandCount: number;
   readonly hasErrors: boolean;
+  readonly diagnostics?: readonly PluginDiagnostic[];
   readonly source: PluginSource;
   readonly origin: PluginOrigin;
   readonly catalogId?: string;
