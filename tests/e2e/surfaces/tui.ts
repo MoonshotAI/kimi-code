@@ -271,6 +271,7 @@ const PERMISSION_PICKER_ITEM = /^(❯ )?(.+?)( ← current)?$/;
 const PERMISSION_SET = 'Permission mode: ';
 const PERMISSION_NOTICES = ['Permission mode', 'Failed to set permission mode'] as const;
 const REJECTION_NOTICE = 'was not run because the user rejected the approval request';
+const TASK_WAIT = /^(?:● )?(?:Using (?:TaskOutput|WaitFor)|Checking \d+ tasks?|Waiting for (?:any )?background task)/;
 const UNFINISHED_TOOL = /^(?:Running a command|Using [A-Za-z]|Waiting for (?:any )?background task)/;
 const TRANSCRIPT_NOTES = [APPROVED, APPROVED_FOR_SESSION, REJECTED, TURN_STOPPED, TURN_FAILED, PERMISSION_SET] as const;
 const EARLIER_LINES_HIDDEN = '… ';
@@ -1431,6 +1432,10 @@ function backgroundWork(screen: Screen): string | undefined {
   if (bottom < 0) return undefined;
   const badges = lines.slice(bottom + 1).flatMap((line) => line.match(BACKGROUND_WORK) ?? []);
   return badges.length > 0 ? badges.join(' ') : undefined;
+}
+
+function showsTaskWait(screen: Screen): boolean {
+  return screen.viewport.some((row) => TASK_WAIT.test(row.trim()));
 }
 
 function queuedMessages(screen: Screen): string[] {
@@ -3125,7 +3130,7 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
       throw this.failure(`queue() found ${JSON.stringify(text)} already in the queue; queue each message once.`, screen);
     }
     await this.type(text);
-    this.write(KEYS.enter);
+    this.write(showsTaskWait(await this.read()) ? KEYS.queue : KEYS.enter);
     if (evidence) evidence.input = 'queue-key';
     const settled = await this.settle(`the message ${JSON.stringify(text)} to wait in the queue`, (current) => {
       if (queuedMessages(current).includes(text)) return 'queued' as const;
