@@ -445,7 +445,7 @@ describe('FileSessionIndex (legacy)', () => {
       }
     }
     const store = build(new SortedStorage(homeDir));
-    const page = await store.listByDirectory({ clientKinds: ['cli'], target: 'desktop', limit: 10 });
+    const page = await store.listByDirectory({ includeArchived: true, clientKinds: ['cli'], target: 'desktop', limit: 10 });
     expect(page.groups.map((g) => [g.key, g.items.map((s) => s.id)])).toEqual([
       ['/repo/alpha', ['a2', 'a1']],
       ['/repo/beta', ['b1']],
