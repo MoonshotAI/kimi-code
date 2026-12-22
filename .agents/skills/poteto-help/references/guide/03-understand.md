@@ -2,7 +2,7 @@
 
 Editing code you don't understand is how subtle regressions ship, and that's as true for the agent as for you. Agents usually fail in one of two ways. They misread what you want, or they don't have the context to do the work right. [What goes in a prompt](./02-poteto-mode.md#what-goes-in-a-prompt) handles the first. This page handles the second.
 
-pstack gives you four ways in. `/how` explains what the code does now. `/why` digs up the reasons it's shaped that way. `/teach` blends both into one explanation. `/recall` rebuilds your own recent context on a topic. Each one also makes the agent explain itself in words you can check. That's how you supervise an agent that may know the code better than you do.
+pstack gives you two ways in. `/how` explains what the code does now. `/why` digs up the reasons it's shaped that way. Each one also makes the agent explain itself in words you can check. That's how you supervise an agent that may know the code better than you do.
 
 ## Start with a read-only investigation
 
@@ -31,36 +31,6 @@ Ask the question you actually have. [`/how`](../../../how/SKILL.md) reads the co
 [`/why`](../../../why/SKILL.md) answers from the record, not the code. It reads the commits and PR discussions that introduced the code and each later change, and looks at other sources when that trail is thin. The answer cites what the authors wrote, marks the agent's own inferences as inferences, and says what the record does not answer, because "nobody wrote down why" is itself an answer.
 
 The two compose naturally. `do why first then how` is a good prompt when you suspect the history explains the mess.
-
-## Actually understand it with `/teach`
-
-```text
-/teach me how this PR changes retries. convince me it fixes the cause and not the symptom.
-```
-
-[`/teach`](../../../teach/SKILL.md) is for when a summary isn't enough. It runs `/how` and `/why`, for a small change maybe just one of them, and weaves the findings into a plain explanation that builds up diagram by diagram. The "convince me" framing is worth reusing. It turns the explanation into an argument you can test instead of a tour.
-
-It works on the agent's own choices too:
-
-```text
-/teach me why you implemented it this way and not with a queue. what did you trade off, and why?
-```
-
-Teaching helps the agent as much as you. An agent that has to explain its work must read the code and back each claim with evidence, instead of stating it confidently and moving on.
-
-## Rebuild your own context with `/recall`
-
-```text
-/recall catch me up on the export work from last week
-```
-
-[`/recall`](../../../recall/SKILL.md) mines your own recent chats plus the shared record (issues, prior fixes, errors still firing) and hands back a brief on where things stand and what's next. Your old chats hold context that a fresh agent lacks, so start new work on an old topic by loading it first, then hand over the new input:
-
-```text
-/recall my work on the virtualized list from yesterday, then read this bug report.
-```
-
-If you want to resume one specific chat, that's the Session pickup playbook below, not `/recall`.
 
 ## Take over prior work with Session pickup
 
