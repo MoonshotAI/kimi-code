@@ -48,6 +48,13 @@ function toCapabilityStatusWire(status: CapabilityStatus): CapabilityStatusWire 
       note: status.install.note,
       confirmation_required: status.install.confirmationRequired,
     },
+    ...(status.unsupportedReason === undefined
+      ? {}
+      : {
+          unsupported_reason: 'minVersion' in status.unsupportedReason
+            ? { code: status.unsupportedReason.code, min_version: status.unsupportedReason.minVersion }
+            : { code: status.unsupportedReason.code },
+        }),
   };
 }
 

@@ -84,7 +84,7 @@ GET /api/v1/auth response 200: object closed
 GET /api/v1/auth: operation
 GET /api/v1/capabilities response 200.code: enum 0
 GET /api/v1/capabilities response 200.data.capabilities: array
-GET /api/v1/capabilities response 200.data.capabilities[]: shape 432b4abe
+GET /api/v1/capabilities response 200.data.capabilities[]: shape 1ee3e4b4
 GET /api/v1/capabilities response 200.data: object closed
 GET /api/v1/capabilities response 200.details: any optional
 GET /api/v1/capabilities response 200.msg: string
@@ -92,7 +92,7 @@ GET /api/v1/capabilities response 200.request_id: string
 GET /api/v1/capabilities response 200: object closed
 GET /api/v1/capabilities/{capability_id} param path:capability_id: string minLength=1
 GET /api/v1/capabilities/{capability_id} response 200: oneOf
-GET /api/v1/capabilities/{capability_id} response 200<code=0>: shape a34da180
+GET /api/v1/capabilities/{capability_id} response 200<code=0>: shape 6f527ec7
 GET /api/v1/capabilities/{capability_id} response 200<code=40418>: shape 5a5da7e1
 GET /api/v1/capabilities/{capability_id}: operation
 GET /api/v1/capabilities: operation
@@ -617,6 +617,10 @@ GET /api/v1/plugins response 200.data.plugins: array
 GET /api/v1/plugins response 200.data.plugins[].catalog_id: string optional
 GET /api/v1/plugins response 200.data.plugins[].command_count: number
 GET /api/v1/plugins response 200.data.plugins[].description: string optional
+GET /api/v1/plugins response 200.data.plugins[].diagnostics: array optional
+GET /api/v1/plugins response 200.data.plugins[].diagnostics[].message: string
+GET /api/v1/plugins response 200.data.plugins[].diagnostics[].severity: enum "error"|"info"|"warn"
+GET /api/v1/plugins response 200.data.plugins[].diagnostics[]: object closed
 GET /api/v1/plugins response 200.data.plugins[].display_name: string
 GET /api/v1/plugins response 200.data.plugins[].enabled: boolean
 GET /api/v1/plugins response 200.data.plugins[].enabled_mcp_server_count: number
@@ -1845,7 +1849,7 @@ POST /api/v1/capabilities/{capability_id}:install param path:capability_id: stri
 POST /api/v1/capabilities/{capability_id}:install request.stop_running_processes: boolean optional
 POST /api/v1/capabilities/{capability_id}:install request: object
 POST /api/v1/capabilities/{capability_id}:install response 200: oneOf
-POST /api/v1/capabilities/{capability_id}:install response 200<code=0>: shape a34da180
+POST /api/v1/capabilities/{capability_id}:install response 200<code=0>: shape 6f527ec7
 POST /api/v1/capabilities/{capability_id}:install response 200<code=40001>: shape a642160a
 POST /api/v1/capabilities/{capability_id}:install response 200<code=40418>: shape 5a5da7e1
 POST /api/v1/capabilities/{capability_id}:install response 200<code=40924>.code: enum 40924
@@ -1863,7 +1867,7 @@ POST /api/v1/capabilities/{capability_id}:install response 200<code=40925>: obje
 POST /api/v1/capabilities/{capability_id}:install: operation
 POST /api/v1/capabilities/{capability_id}:request-permissions param path:capability_id: string minLength=1
 POST /api/v1/capabilities/{capability_id}:request-permissions response 200: oneOf
-POST /api/v1/capabilities/{capability_id}:request-permissions response 200<code=0>: shape a34da180
+POST /api/v1/capabilities/{capability_id}:request-permissions response 200<code=0>: shape 6f527ec7
 POST /api/v1/capabilities/{capability_id}:request-permissions response 200<code=40001>: shape a642160a
 POST /api/v1/capabilities/{capability_id}:request-permissions response 200<code=40418>: shape 5a5da7e1
 POST /api/v1/capabilities/{capability_id}:request-permissions response 200<code=40924>.code: enum 40924
@@ -2657,17 +2661,23 @@ POST /api/v1/oauth/workspaces/switch response 200<code=0>: object closed
 POST /api/v1/oauth/workspaces/switch response 200<code=40001>: shape a642160a
 POST /api/v1/oauth/workspaces/switch: operation
 POST /api/v1/plugins request: anyOf
+POST /api/v1/plugins request<#0>.overwrite: boolean optional
 POST /api/v1/plugins request<#0>.source: string minLength=1
 POST /api/v1/plugins request<#0>: object closed
 POST /api/v1/plugins request<#1>.expected_sha256: string pattern="^[A-Fa-f0-9]{64}$" optional
 POST /api/v1/plugins request<#1>.expected_version: string minLength=1 optional
 POST /api/v1/plugins request<#1>.marketplace_id: string minLength=1
+POST /api/v1/plugins request<#1>.overwrite: boolean optional
 POST /api/v1/plugins request<#1>: object closed
 POST /api/v1/plugins response 200: oneOf
 POST /api/v1/plugins response 200<code=0>.code: enum 0
 POST /api/v1/plugins response 200<code=0>.data.catalog_id: string optional
 POST /api/v1/plugins response 200<code=0>.data.command_count: number
 POST /api/v1/plugins response 200<code=0>.data.description: string optional
+POST /api/v1/plugins response 200<code=0>.data.diagnostics: array optional
+POST /api/v1/plugins response 200<code=0>.data.diagnostics[].message: string
+POST /api/v1/plugins response 200<code=0>.data.diagnostics[].severity: enum "error"|"info"|"warn"
+POST /api/v1/plugins response 200<code=0>.data.diagnostics[]: object closed
 POST /api/v1/plugins response 200<code=0>.data.display_name: string
 POST /api/v1/plugins response 200<code=0>.data.enabled: boolean
 POST /api/v1/plugins response 200<code=0>.data.enabled_mcp_server_count: number
@@ -2700,6 +2710,16 @@ POST /api/v1/plugins response 200<code=40934>.details: any optional
 POST /api/v1/plugins response 200<code=40934>.msg: string
 POST /api/v1/plugins response 200<code=40934>.request_id: string
 POST /api/v1/plugins response 200<code=40934>: object closed
+POST /api/v1/plugins response 200<code=40947>.code: enum 40947
+POST /api/v1/plugins response 200<code=40947>.data: enum null nullable
+POST /api/v1/plugins response 200<code=40947>.details.display_name: string
+POST /api/v1/plugins response 200<code=40947>.details.incoming_display_name: string optional
+POST /api/v1/plugins response 200<code=40947>.details.incoming_version: string optional
+POST /api/v1/plugins response 200<code=40947>.details.plugin_id: string
+POST /api/v1/plugins response 200<code=40947>.details: object nullable closed optional
+POST /api/v1/plugins response 200<code=40947>.msg: string
+POST /api/v1/plugins response 200<code=40947>.request_id: string
+POST /api/v1/plugins response 200<code=40947>: object closed
 POST /api/v1/plugins/preview request.expected_sha256: string pattern="^[A-Fa-f0-9]{64}$" optional
 POST /api/v1/plugins/preview request.expected_version: string minLength=1 optional
 POST /api/v1/plugins/preview request.locale: string minLength=1 optional
@@ -2751,6 +2771,11 @@ POST /api/v1/plugins/{tail} response 200<code=40001>: shape a642160a
 POST /api/v1/plugins/{tail} response 200<code=40419>: shape 9284928a
 POST /api/v1/plugins/{tail}: operation
 POST /api/v1/plugins: operation
+POST /api/v1/plugins{reload} param path:reload: string
+POST /api/v1/plugins{reload} response 200: oneOf
+POST /api/v1/plugins{reload} response 200<code=0>: shape 9526339b
+POST /api/v1/plugins{reload} response 200<code=40001>: shape a642160a
+POST /api/v1/plugins{reload}: operation
 POST /api/v1/providers request.api_key: string optional
 POST /api/v1/providers request.api_key_env: string optional
 POST /api/v1/providers request.base_url: string optional
@@ -5668,6 +5693,26 @@ shape 1a42e90c.request_id: string
 shape 1b0e86ef.number: integer minimum=-9007199254740991 maximum=9007199254740991
 shape 1b0e86ef.state: enum "closed"|"merged"|"open"
 shape 1b0e86ef.url: string
+shape 1ee3e4b4.description: string
+shape 1ee3e4b4.display_name: string
+shape 1ee3e4b4.id: string
+shape 1ee3e4b4.install: shape 0b27fa07
+shape 1ee3e4b4.plugin_id: string optional
+shape 1ee3e4b4.state: enum "not_installed"|"partial"|"ready"|"unsupported"
+shape 1ee3e4b4.steps: array
+shape 1ee3e4b4.steps[]: shape 0c8381c8
+shape 1ee3e4b4.supported: boolean
+shape 1ee3e4b4.unsupported_reason: oneOf optional
+shape 1ee3e4b4.unsupported_reason<code="macos">.code: enum "macos"
+shape 1ee3e4b4.unsupported_reason<code="macos">: object closed
+shape 1ee3e4b4.unsupported_reason<code="macos-version">.code: enum "macos-version"
+shape 1ee3e4b4.unsupported_reason<code="macos-version">.min_version: string
+shape 1ee3e4b4.unsupported_reason<code="macos-version">: object closed
+shape 1ee3e4b4.unsupported_reason<code="platform">.code: enum "platform"
+shape 1ee3e4b4.unsupported_reason<code="platform">: object closed
+shape 1ee3e4b4.unsupported_reason<code="windows-x64">.code: enum "windows-x64"
+shape 1ee3e4b4.unsupported_reason<code="windows-x64">: object closed
+shape 1ee3e4b4.version: string optional
 shape 2128f315.id: string minLength=1 optional
 shape 2128f315.kind: enum "url"
 shape 2128f315.url: string minLength=1
@@ -5768,16 +5813,6 @@ shape 40b360cd.stopped_step: enum "changes"|"create"|"fetch"|"include"|"prune" o
 shape 4235e1c4.message: string
 shape 4235e1c4.name: string
 shape 4235e1c4.status_code: integer minimum=-9007199254740991 maximum=9007199254740991 optional
-shape 432b4abe.description: string
-shape 432b4abe.display_name: string
-shape 432b4abe.id: string
-shape 432b4abe.install: shape 0b27fa07
-shape 432b4abe.plugin_id: string optional
-shape 432b4abe.state: enum "not_installed"|"partial"|"ready"|"unsupported"
-shape 432b4abe.steps: array
-shape 432b4abe.steps[]: shape 0c8381c8
-shape 432b4abe.supported: boolean
-shape 432b4abe.version: string optional
 shape 43377fc6.code: enum 40943
 shape 43377fc6.data: enum null nullable
 shape 43377fc6.details: any optional
@@ -5848,6 +5883,11 @@ shape 6c14572c.data: enum null nullable
 shape 6c14572c.details: any optional
 shape 6c14572c.msg: string
 shape 6c14572c.request_id: string
+shape 6f527ec7.code: enum 0
+shape 6f527ec7.data: shape 1ee3e4b4
+shape 6f527ec7.details: any optional
+shape 6f527ec7.msg: string
+shape 6f527ec7.request_id: string
 shape 73b4450c.code: enum 40927
 shape 73b4450c.data: enum null nullable
 shape 73b4450c.details: any optional
@@ -5988,11 +6028,6 @@ shape a1ffb7b0.modified_at: any
 shape a1ffb7b0.name: string
 shape a1ffb7b0.path: string
 shape a1ffb7b0.size: integer minimum=0 maximum=9007199254740991 optional
-shape a34da180.code: enum 0
-shape a34da180.data: shape 432b4abe
-shape a34da180.details: any optional
-shape a34da180.msg: string
-shape a34da180.request_id: string
 shape a642160a.code: enum 40001
 shape a642160a.data: enum null nullable
 shape a642160a.details: any optional

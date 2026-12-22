@@ -28,6 +28,7 @@ import { ErrorCode } from '../protocol/error-codes';
 import {
   installPluginRequestSchema,
   listPluginsResponseSchema,
+  pluginAlreadyInstalledDetailsSchema,
   pluginCapabilitiesSchema,
   pluginInfoSchema,
   pluginMarketplaceResponseSchema,
@@ -77,6 +78,20 @@ const CAPABILITY_ROW_IDS: Readonly<Record<string, string>> = {
   'kimi-browser-extension': 'kimi-webbridge',
 };
 
+type MarketplaceCapabilityDescriptor = ReturnType<ICapabilityService['describeCapabilities']>[number];
+
+export function isVisibleMarketplaceCapability(
+  descriptor: MarketplaceCapabilityDescriptor,
+  capabilityId: string | undefined,
+  pluginId: string,
+): boolean {
+  return (
+    descriptor.id === capabilityId &&
+    descriptor.pluginId === pluginId &&
+    (descriptor.supported || descriptor.unsupportedReason?.code === 'macos-version')
+  );
+}
+
 function toPluginSummaryWire(summary: PluginSummary): PluginSummaryWire {
   return {
     id: summary.id,
@@ -93,6 +108,10 @@ function toPluginSummaryWire(summary: PluginSummary): PluginSummaryWire {
     hook_count: summary.hookCount,
     command_count: summary.commandCount,
     has_errors: summary.hasErrors,
+    diagnostics: summary.diagnostics?.map((diagnostic) => ({
+      severity: diagnostic.severity,
+      message: diagnostic.message,
+    })),
     managed: summary.managed,
     source: summary.source,
     origin: summary.origin,
@@ -240,11 +259,8 @@ export function registerPluginsRoutes(
         if (!marketplaceEntryVisibleOnHost(entry, client, bootstrap.platform)) continue;
         const capabilityId =
           marketplaceIsDefault ? CAPABILITY_ROW_IDS[entry.id] : undefined;
-        const capability = capabilities.find(
-          (descriptor) =>
-            descriptor.supported &&
-            descriptor.id === capabilityId &&
-            descriptor.pluginId === entry.id,
+        const capability = capabilities.find((descriptor) =>
+          isVisibleMarketplaceCapability(descriptor, capabilityId, entry.id),
         );
         if (capabilityId !== undefined && capability === undefined) continue;
 
@@ -395,8 +411,10 @@ export function registerPluginsRoutes(
         [ErrorCode.FS_PATH_NOT_FOUND]: {},
         [ErrorCode.PLUGIN_NOT_FOUND]: {},
         [ErrorCode.PLUGIN_CATALOG_CHANGED]: {},
+        [ErrorCode.PLUGIN_ALREADY_INSTALLED]: { detailsSchema: pluginAlreadyInstalledDetailsSchema },
       },
-      description: 'Install a custom plugin or a marketplace entry at an expected version',
+      description:
+        'Install a custom plugin or a marketplace entry at an expected version. Installs fail with `40947` (details name the installed and incoming plugins) when they would replace an existing plugin — any same-ID plugin for custom `source` installs, or a same-ID custom plugin for marketplace installs — unless `overwrite` is true. Updating or reinstalling a marketplace plugin from the marketplace never conflicts.',
       tags: ['plugins'],
       operationId: 'installPlugin',
     },
@@ -404,11 +422,12 @@ export function registerPluginsRoutes(
       try {
         const input =
           'source' in req.body
-            ? { source: req.body.source }
+            ? { source: req.body.source, rejectIfInstalled: req.body.overwrite !== true }
             : {
                 marketplaceId: req.body.marketplace_id,
                 expectedVersion: req.body.expected_version,
                 expectedSha256: req.body.expected_sha256,
+                rejectIfInstalled: req.body.overwrite !== true,
               };
         const plugin = await core.accessor.get(IPluginService).installPlugin(input);
         reply.send(okEnvelope(toPluginSummaryWire(plugin), req.id));
@@ -421,6 +440,31 @@ export function registerPluginsRoutes(
     installRoute.path,
     installRoute.options,
     installRoute.handler as Parameters<PluginsRouteHost['post']>[2],
+  );
+
+  const reloadRoute = defineRoute(
+    {
+      method: 'POST',
+      path: '/plugins:reload',
+      success: { data: z.object({ ok: z.literal(true) }) },
+      errors: { [ErrorCode.VALIDATION_FAILED]: {} },
+      description: 'Reload installed plugins from disk',
+      tags: ['plugins'],
+      operationId: 'reloadPlugins',
+    },
+    async (req, reply) => {
+      try {
+        await core.accessor.get(IPluginService).reloadPlugins();
+        reply.send(okEnvelope({ ok: true as const }, req.id));
+      } catch (error) {
+        reply.send(mapPluginError(error, req.id));
+      }
+    },
+  );
+  app.post(
+    reloadRoute.path,
+    reloadRoute.options,
+    reloadRoute.handler as Parameters<PluginsRouteHost['post']>[2],
   );
 
   const actionRoute = defineRoute(
@@ -468,14 +512,40 @@ const PLUGIN_ERROR_MAP: Readonly<Record<string, ErrorCode>> = {
   [PluginErrors.codes.PLUGIN_NOT_FOUND]: ErrorCode.PLUGIN_NOT_FOUND,
   [PluginErrors.codes.PLUGIN_LOAD_FAILED]: ErrorCode.VALIDATION_FAILED,
   [PluginErrors.codes.PLUGIN_CATALOG_CHANGED]: ErrorCode.PLUGIN_CATALOG_CHANGED,
+  [PluginErrors.codes.PLUGIN_ALREADY_INSTALLED]: ErrorCode.PLUGIN_ALREADY_INSTALLED,
   [ManagedPolicyErrors.codes.MANAGED_POLICY_BLOCKED]: ErrorCode.VALIDATION_FAILED,
   [DomainErrorCodes.VALIDATION_FAILED]: ErrorCode.VALIDATION_FAILED,
   [DomainErrorCodes.FS_PATH_NOT_FOUND]: ErrorCode.FS_PATH_NOT_FOUND,
 };
 
+function alreadyInstalledDetails(details: unknown): {
+  plugin_id: string;
+  display_name: string;
+  incoming_display_name?: string;
+  incoming_version?: string;
+} | undefined {
+  if (typeof details !== 'object' || details === null) return undefined;
+  const { pluginId, displayName, incomingDisplayName, incomingVersion } = details as {
+    pluginId?: unknown;
+    displayName?: unknown;
+    incomingDisplayName?: unknown;
+    incomingVersion?: unknown;
+  };
+  if (typeof pluginId !== 'string') return undefined;
+  return {
+    plugin_id: pluginId,
+    display_name: typeof displayName === 'string' ? displayName : pluginId,
+    ...(typeof incomingDisplayName === 'string' ? { incoming_display_name: incomingDisplayName } : {}),
+    ...(typeof incomingVersion === 'string' ? { incoming_version: incomingVersion } : {}),
+  };
+}
+
 function mapPluginError(error: unknown, requestId: string) {
   const mapped = isError2(error) ? PLUGIN_ERROR_MAP[error.code] : undefined;
   if (mapped !== undefined && isError2(error)) {
+    if (mapped === ErrorCode.PLUGIN_ALREADY_INSTALLED) {
+      return errEnvelope(mapped, error.message, requestId, alreadyInstalledDetails(error.details));
+    }
     return errEnvelope(mapped, error.message, requestId);
   }
   return errEnvelope(
