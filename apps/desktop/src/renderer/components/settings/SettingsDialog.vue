@@ -11,8 +11,7 @@ import { BrowserTabTitleSetting, FontSettingsPage, FontSettingsRow, GlobalAgents
 import type { FontTarget } from '@moonshot-ai/app-core/composables';
 import ShortcutsPanel from './ShortcutsPanel.vue';
 import type { ShortcutActionId } from '../../../shared/action-ids';
-import { usePlugins } from '@moonshot-ai/app-client/composables';
-import { PluginsPanel, ProvidersPanel, HostsPanel, WorktreesPanel } from '@moonshot-ai/app-components';
+import { ProvidersPanel, HostsPanel, WorktreesPanel } from '@moonshot-ai/app-components';
 import { canOpenInNative, listNativeOpenInApps, openInAppIcon, openTextFileInNative } from '../../lib/nativeOpenIn';
 import { canPickWorkspaceDirectory, pickNativeFile } from '../../lib/nativeWorkspacePicker';
 import { saveDefaultOpenInTarget, useDefaultOpenInTarget } from '@moonshot-ai/app-components';
@@ -373,6 +372,7 @@ const emit = defineEmits<{
   updateConfig: [patch: AppConfigPatch];
   openBrowserUrl: [url: string];
   createProject: [hostId: string];
+  openExtensions: [];
   close: [];
 }>();
 
@@ -454,18 +454,8 @@ function onBodyScroll(): void {
   }, 900);
 }
 
-const { state: pluginsState, probeSupport: probePluginSupport } = usePlugins();
 const remoteControl = useRemoteControl();
-onMounted(() => {
-  void probePluginSupport();
-});
-const visibleTabs = computed(() => visibleSettingsTabs(desktopBridge, pluginsState.unsupported));
-watch(
-  () => pluginsState.unsupported,
-  (unsupported) => {
-    if (unsupported && activeTab.value === 'plugins') activeTab.value = 'general';
-  },
-);
+const visibleTabs = computed(() => visibleSettingsTabs(desktopBridge));
 
 const USER_AGREEMENT_URL = 'https://www.kimi.com/user/agreement/modelUse?version=v2';
 const PRIVACY_POLICY_URL = 'https://www.kimi.com/user/agreement/userPrivacy?version=v2';
@@ -710,6 +700,12 @@ async function requestClose(): Promise<void> {
   emit('close');
 }
 
+async function openExtensionsInMainWindow(): Promise<void> {
+  if (!(await confirmDiscard())) return;
+  track('extension_manage_viewed', { source: 'settings' });
+  emit('openExtensions');
+}
+
 const bodyRef = ref<HTMLElement | null>(null);
 const settingsSubpage = useSettingsSubpage<FontTarget | 'quotaResetHistory'>(() => bodyRef.value);
 const fontPageTarget = computed<FontTarget | null>(() =>
@@ -862,19 +858,38 @@ defineExpose({ confirmDiscard });
           <h2 class="settings-dialog-title">{{ t('settings.title') }}</h2>
         </header>
         <div class="settings-tab-list">
-          <button
-            v-for="tb in visibleTabs"
-            :key="tb.id"
-            type="button"
-            class="tab"
-            role="tab"
-            :aria-selected="activeTab === tb.id"
-            :class="{ on: activeTab === tb.id }"
-            @click="setTab(tb.id)"
-          >
-            <Icon :name="tb.icon" size="md" />
-            <span>{{ t(tb.labelKey) }}</span>
-          </button>
+          <template v-for="tb in visibleTabs" :key="tb.id">
+            <button
+              type="button"
+              class="tab"
+              role="tab"
+              :aria-selected="activeTab === tb.id"
+              :class="{ on: activeTab === tb.id }"
+              @click="setTab(tb.id)"
+            >
+              <Icon :name="tb.icon" size="md" />
+              <span>{{ t(tb.labelKey) }}</span>
+            </button>
+            <div
+              v-if="tb.id === 'worktrees'"
+              class="tab tab--external"
+              data-settings-link="extensions"
+              @click="openExtensionsInMainWindow"
+            >
+              <Icon name="plugin" size="md" />
+              <span>{{ t('settings.tabs.extensions') }}</span>
+              <IconButton
+                size="sm"
+                class="tab__external-btn"
+                :label="t('settings.openExtensionsInMainWindow')"
+                :tooltip="t('settings.openExtensionsInMainWindow')"
+                tooltip-arrow
+                @click.stop="openExtensionsInMainWindow"
+              >
+                <Icon name="arrow-up-right" size="sm" />
+              </IconButton>
+            </div>
+          </template>
         </div>
       </nav>
 
@@ -1663,10 +1678,6 @@ defineExpose({ confirmDiscard });
           <ProvidersPanel @login="emit('login')" />
         </section>
 
-        <section v-if="activeTab === 'plugins'" class="panel">
-          <PluginsPanel />
-        </section>
-
         <section v-if="activeTab === 'worktrees'" class="panel">
           <WorktreesPanel @open-session="openWorktreeSession" />
         </section>
@@ -1763,6 +1774,8 @@ defineExpose({ confirmDiscard });
 .tab:hover { background: var(--color-hover); color: var(--color-text-strong); }
 .tab.on { background: var(--color-hover); color: var(--color-text); }
 .tab:focus-visible { outline: none; box-shadow: var(--p-focus-ring); }
+.tab--external { padding-block: 5px; }
+.tab__external-btn { margin-left: auto; }
 
 .body { display: flex; flex-direction: column; overflow-y: auto; scrollbar-gutter: stable; padding: var(--space-2) 32px var(--space-5); flex: 1; min-width: 0; }
 .body::-webkit-scrollbar { width: 4px; }

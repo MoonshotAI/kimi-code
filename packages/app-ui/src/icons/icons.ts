@@ -68,6 +68,8 @@ import KimiHand from '~icons/kimi/hand';
 import KimiHistogram from '~icons/kimi/histogram';
 import KimiImage from '~icons/kimi/image';
 import KimiImageFailed from '~icons/kimi/image-failed';
+import KimiExclamation from '~icons/kimi/exclamation';
+import KimiBan from '~icons/kimi/ban';
 import KimiInfo from '~icons/kimi/info';
 import KimiKeyboard from '~icons/kimi/keyboard';
 import KimiLeftBar from '~icons/kimi/left-panel';
@@ -92,6 +94,7 @@ import KimiPencil from '~icons/kimi/pencil';
 import KimiPlay from '~icons/kimi/play';
 import KimiPower from '~icons/kimi/power';
 import KimiQuestion from '~icons/kimi/question';
+import KimiRefresh from '~icons/kimi/refresh';
 import KimiBrowserPointer from '~icons/kimi/browser-pointer';
 import KimiRobot from '~icons/kimi/robot';
 import KimiMark from '~icons/kimi/kimi';
@@ -157,7 +160,6 @@ import TablerTypography from '~icons/tabler/typography';
 import TablerListNumbers from '~icons/tabler/list-numbers';
 import TablerZoomScan from '~icons/tabler/zoom-scan';
 import TablerCrosshair from '~icons/tabler/crosshair';
-import TablerRefresh from '~icons/tabler/refresh';
 import TablerTower from '~icons/tabler/tower';
 
 import RiBracesLine from '~icons/ri/braces-line';
@@ -320,6 +322,8 @@ import RawKimiHand from '~icons/kimi/hand?raw';
 import RawKimiHistogram from '~icons/kimi/histogram?raw';
 import RawKimiImage from '~icons/kimi/image?raw';
 import RawKimiImageFailed from '~icons/kimi/image-failed?raw';
+import RawKimiExclamation from '~icons/kimi/exclamation?raw';
+import RawKimiBan from '~icons/kimi/ban?raw';
 import RawKimiInfo from '~icons/kimi/info?raw';
 import RawKimiKeyboard from '~icons/kimi/keyboard?raw';
 import RawKimiLeftBar from '~icons/kimi/left-panel?raw';
@@ -344,6 +348,7 @@ import RawKimiPencil from '~icons/kimi/pencil?raw';
 import RawKimiPlay from '~icons/kimi/play?raw';
 import RawKimiPower from '~icons/kimi/power?raw';
 import RawKimiQuestion from '~icons/kimi/question?raw';
+import RawKimiRefresh from '~icons/kimi/refresh?raw';
 import RawKimiBrowserPointer from '~icons/kimi/browser-pointer?raw';
 import RawKimiRobot from '~icons/kimi/robot?raw';
 import RawKimiMark from '~icons/kimi/kimi?raw';
@@ -402,7 +407,6 @@ import RawTablerTypography from '~icons/tabler/typography?raw';
 import RawTablerListNumbers from '~icons/tabler/list-numbers?raw';
 import RawTablerZoomScan from '~icons/tabler/zoom-scan?raw';
 import RawTablerCrosshair from '~icons/tabler/crosshair?raw';
-import RawTablerRefresh from '~icons/tabler/refresh?raw';
 import RawTablerTower from '~icons/tabler/tower?raw';
 
 import RawBracesLine from '~icons/ri/braces-line?raw';
@@ -655,6 +659,8 @@ export type IconName =
   | 'mail'
   | 'user'
   | 'info'
+  | 'exclamation'
+  | 'ban'
   | 'help-circle'
   | 'alert-triangle'
   | 'clock'
@@ -818,7 +824,7 @@ export const ICONS: Record<IconName, IconEntry> = {
   'text-wrap': entry(TablerTextWrap, RawTablerTextWrap),
   'text-wrap-disabled': entry(TablerTextWrapDisabled, RawTablerTextWrapDisabled),
   'list-numbers': entry(TablerListNumbers, RawTablerListNumbers),
-  'refresh': entry(TablerRefresh, RawTablerRefresh),
+  'refresh': entry(KimiRefresh, RawKimiRefresh),
   link: entry(KimiLink, RawKimiLink),
   'external-link': entry(RiExternalLinkLine, RawExternalLinkLine),
   'link-off': entry(TablerLinkOff, RawTablerLinkOff),
@@ -917,6 +923,8 @@ export const ICONS: Record<IconName, IconEntry> = {
   mail: entry(KimiMail, RawKimiMail),
   user: entry(KimiUser, RawKimiUser),
   info: entry(KimiInfo, RawKimiInfo),
+  exclamation: entry(KimiExclamation, RawKimiExclamation),
+  ban: entry(KimiBan, RawKimiBan),
   'help-circle': entry(KimiQuestion, RawKimiQuestion),
   'alert-triangle': entry(KimiWarning, RawKimiWarning),
   clock: entry(KimiClock, RawKimiClock),
