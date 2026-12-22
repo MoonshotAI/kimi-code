@@ -209,7 +209,7 @@ describe('HostProcessService', () => {
     }
   });
 
-  it.skipIf(process.platform === 'win32')('rejects a missing command with outputFile without an unhandled rejection', async () => {
+  it('rejects a missing command with outputFile without an unhandled rejection', async () => {
     const dir = await mkdtemp(nativeJoin(tmpdir(), 'host-proc-enoent-'));
     const unhandled: unknown[] = [];
     const onUnhandled = (reason: unknown): void => {
@@ -228,7 +228,7 @@ describe('HostProcessService', () => {
     }
   });
 
-  it.skipIf(process.platform === 'win32')('keeps a detached background writer alive without SIGPIPE after the parent disposes the process handle', async () => {
+  it('keeps a detached background writer alive without SIGPIPE after the parent disposes the process handle', async () => {
     const dir = await mkdtemp(nativeJoin(tmpdir(), 'host-proc-detach-'));
     try {
       const outputFile = nativeJoin(dir, 'output.log');
