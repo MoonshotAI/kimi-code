@@ -1,3 +1,4 @@
+import type { ToolInputDisplay } from '@moonshot-ai/kap-server/contract';
 import type { AppApprovalRequest, AppTask } from '../api/types';
 import { detectShellDanger } from '../lib/shellDanger';
 import type { AgentMember, ApprovalBlock, DiffViewLine, ToolMedia } from './types';
@@ -322,6 +323,8 @@ export function toAgentMember(task: AppTask, recoveredCommand?: string): AgentMe
   };
 }
 
+type DisplayOf<K extends ToolInputDisplay['kind']> = Extract<ToolInputDisplay, { kind: K }>;
+
 export function buildApprovalBlock(a: AppApprovalRequest): ApprovalBlock {
   const core = buildApprovalBlockBody(a);
   return a.approvalDetail === undefined ? core : { ...core, review: a.approvalDetail };
@@ -416,13 +419,19 @@ function buildApprovalBlockBody(a: AppApprovalRequest): ApprovalBlock {
     };
   }
 
-  if (kind === 'invocation' || kind === 'agent_call' || kind === 'skill_call') {
-    return {
-      kind: 'invocation',
-      kind2: typeof d['kind'] === 'string' ? d['kind'] : kind,
-      name: typeof d['name'] === 'string' ? d['name'] : a.toolName,
-      description: typeof d['description'] === 'string' ? d['description'] : undefined,
-    };
+  if (kind === 'skill_call') {
+    const skill = a.display as DisplayOf<'skill_call'>;
+    return { kind: 'invocation', target: 'skill', name: skill.skill_name, description: skill.args };
+  }
+
+  if (kind === 'agent_call') {
+    const agent = a.display as DisplayOf<'agent_call'>;
+    return { kind: 'invocation', target: 'agent', name: agent.agent_name, description: agent.prompt };
+  }
+
+  if (kind === 'goal_start') {
+    const goal = a.display as DisplayOf<'goal_start'>;
+    return { kind: 'goal', objective: goal.objective, completionCriterion: goal.completionCriterion };
   }
 
   if (kind === 'todo' || kind === 'todo_list') {
