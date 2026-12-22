@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { execFileSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -376,6 +377,30 @@ describe('HostProcessService on Windows', () => {
     }
   });
 
+  it('sweeps orphans of a killed shell without counting this process as killed', async () => {
+    const { HostProcessService: WindowsHostProcessService } = await import(
+      '#/os/backends/node-local/hostProcessService'
+    );
+    const proc = await new WindowsHostProcessService().spawn('C:\\Git\\bin\\bash.exe', ['-c', 'true']);
+    const kill = proc.kill('SIGTERM');
+
+    const taskkill = taskkills[0] as unknown as EventEmitter & { stdout: PassThrough };
+    taskkill.stdout.emit(
+      'data',
+      Buffer.from(
+        `SUCCESS: The process with PID 5001 (child process of PID 4242) has been terminated.\r\n` +
+          `SUCCESS: The process with PID 4242 (child process of PID ${process.pid}) has been terminated.\r\n`,
+      ),
+    );
+    taskkill.emit('close', 0);
+    await vi.advanceTimersByTimeAsync(5_000);
+    await kill;
+
+    const sweep = spawnedCommands.find((command) => command.startsWith('powershell.exe'))!;
+    const killed = /\$killed = @\(([\d,]+)\)/.exec(sweep)![1]!.split(',').map(Number);
+    expect(killed.toSorted((a, b) => a - b)).toEqual([4242, 5001]);
+  });
+
   it('stops waiting for a taskkill that never exits and terminates it', async () => {
     const { HostProcessService: WindowsHostProcessService } = await import(
       '#/os/backends/node-local/hostProcessService'
@@ -533,3 +558,32 @@ describe('HostProcessService on Windows', () => {
     await proc.dispose();
   });
 });
+
+describe.runIf(process.platform === 'win32')('HostProcessService killing a Git Bash loop on Windows', () => {
+  const msysPids = (): number[] =>
+    execFileSync(
+      'powershell.exe',
+      ['-NoProfile', '-Command', 'Get-Process bash, sleep -ErrorAction SilentlyContinue | ForEach-Object { $_.Id }; exit 0'],
+      { encoding: 'utf8' },
+    )
+      .split(/\s+/)
+      .filter(Boolean)
+      .map(Number);
+
+  it('leaves no forked shell behind', async () => {
+    const bash = 'C:\\Program Files\\Git\\usr\\bin\\bash.exe';
+    const before = new Set(msysPids());
+    const service = new HostProcessService();
+
+    for (let round = 0; round < 20; round++) {
+      const proc = await service.spawn(bash, ['-c', 'while :; do /usr/bin/sleep 0.01; done']);
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      await proc.kill('SIGTERM');
+      await proc.wait();
+      await proc.dispose();
+    }
+
+    expect(msysPids().filter((pid) => !before.has(pid))).toEqual([]);
+  }, 120_000);
+});
+
