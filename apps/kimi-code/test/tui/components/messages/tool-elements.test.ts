@@ -345,7 +345,7 @@ describe('native span links and group rows on the DOM host', () => {
     await vt.flush();
 
     const transcriptRoot = state.transcriptContainer[DOM_ELEMENT]();
-    const groupElement = transcriptRoot.children[2]!;
+    const groupElement = transcriptRoot.children[3]!;
     expect(countAnsiLeaves(groupElement)).toBe(0);
 
     const hovered = backgroundAt(vt, [CHROME_GUTTER, rowOf(vt, 'hovered swatch')]);
@@ -400,7 +400,7 @@ describe('native span links and group rows on the DOM host', () => {
     await vt.flush();
 
     const transcriptRoot = state.transcriptContainer[DOM_ELEMENT]();
-    const rowElement = transcriptRoot.children[1]!;
+    const rowElement = transcriptRoot.children[2]!;
     expect(rowElement).toBeInstanceOf(Box);
 
     const hovered = backgroundAt(vt, [CHROME_GUTTER, rowOf(vt, 'hovered swatch')]);

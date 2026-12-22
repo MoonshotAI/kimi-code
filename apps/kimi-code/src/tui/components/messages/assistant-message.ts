@@ -2,6 +2,7 @@ import { Container, visibleWidth, type TuiMouseDispatchResult, type TuiMouseEven
 import { Box, DOM_ELEMENT, type DomComponent, spansFromAnsi, TextBlock } from '@moonshot-ai/pi-tui/dom';
 
 import { Markdown } from '#/tui/components/markdown/markdown';
+import { estimateTextRows } from '#/tui/components/messages/user-message';
 import { MESSAGE_INDENT } from '#/tui/constant/rendering';
 import { STATUS_BULLET } from '#/tui/constant/symbols';
 import { currentTheme } from '#/tui/theme';
@@ -115,6 +116,12 @@ export class AssistantMessageComponent implements DomComponent {
 
   get hasVisibleContent(): boolean {
     return this.lastText.length > 0;
+  }
+
+  estimateRows(width: number): number {
+    if (!this.hasVisibleContent) return 0;
+    const contentWidth = Math.max(1, width - visibleWidth(this.prefix()));
+    return 1 + estimateTextRows(this.lastText, contentWidth);
   }
 
   invalidate(): void {

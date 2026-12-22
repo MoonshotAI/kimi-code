@@ -13,6 +13,7 @@ import {
   DOM_ELEMENT,
   type DomComponent,
   renderElementToAnsiLines,
+  ScrollView,
   TextBlock,
   themeColor,
   withAlpha,
@@ -214,9 +215,9 @@ describe('transcript elements on the DOM host', () => {
 
     const box = transcriptBox(state);
     expect(box.isConnected).toBe(true);
-    expect(box.children).toHaveLength(2);
-    expect(box.children[0]).toBe(user[DOM_ELEMENT]());
-    expect(box.children[1]).toBe(native[DOM_ELEMENT]());
+    expect(box.children).toHaveLength(3);
+    expect(box.children[1]).toBe(user[DOM_ELEMENT]());
+    expect(box.children[2]).toBe(native[DOM_ELEMENT]());
     expect(screenRows(vt)[rowOf(vt, 'question')]!.indexOf('❯ question')).toBe(CHROME_GUTTER);
     const nativeRow = screenRows(vt)[rowOf(vt, 'native answer')]!;
     expect(nativeRow.indexOf('native answer')).toBe(CHROME_GUTTER);
@@ -354,11 +355,11 @@ describe('transcript elements on the DOM host', () => {
     addBody(state, 'second');
     screen.renderNow();
     await vt.flush();
-    const box = transcriptBox(state);
+    const box = transcriptBox(state) as ScrollView;
     const contentRow = (component: DomComponent): number => {
       const element = box.children.find((child) => child === component[DOM_ELEMENT]());
       if (element === undefined) throw new Error('message element missing');
-      return element.getBoundingClientRect().y - box.parent!.getBoundingClientRect().y;
+      return element.getBoundingClientRect().y - box.getBoundingClientRect().y + box.scrollTop;
     };
 
     vt.sendInput('\u001B[1;6A');
@@ -383,6 +384,10 @@ describe('transcript elements on the DOM host', () => {
     }
     screen.renderNow();
     await vt.flush();
+    screen.scrollBy(-25);
+    await vt.waitForRender();
+    screen.scrollToBottom();
+    await vt.waitForRender();
     screen.scrollBy(-5);
     await vt.waitForRender();
     const transcriptRender = vi.spyOn(state.transcriptContainer, 'render');
@@ -442,8 +447,8 @@ describe('transcript elements on the DOM host', () => {
       await vt.flush();
 
       const box = transcriptBox(state);
-      expect(box.children[0]).toBe(user[DOM_ELEMENT]());
-      expect(box.children[1]).toBe(assistant[DOM_ELEMENT]());
+      expect(box.children[1]).toBe(user[DOM_ELEMENT]());
+      expect(box.children[2]).toBe(assistant[DOM_ELEMENT]());
       expect(screenRows(vt)[rowOf(vt, 'question')]!.indexOf('❯ question')).toBe(CHROME_GUTTER);
       expect(screenRows(vt)[rowOf(vt, 'first answer')]!.indexOf('● first answer')).toBe(CHROME_GUTTER);
 

@@ -149,6 +149,12 @@ export class UserMessageComponent implements DomComponent {
     for (const thumbnail of this.thumbnails) thumbnail.invalidate();
   }
 
+  estimateRows(width: number): number {
+    const contentWidth = Math.max(1, width - visibleWidth(this.marker));
+    const mediaRows = this.attachments.length * 4;
+    return 1 + estimateTextRows(this.text, contentWidth) + mediaRows;
+  }
+
   [DOM_ELEMENT](): Box {
     if (this.domTree === undefined) this.domTree = this.messageTree(this.attachments.map(thumbnailImage));
     return this.domTree.element;
@@ -186,6 +192,22 @@ function thumbnailImage(attachment: ImageAttachment): Image {
 
 function normalizeSkillTokenName(name: string): string {
   return name.startsWith('skill:') ? name.slice('skill:'.length) : name;
+}
+
+export function estimateTextRows(text: string, width: number): number {
+  if (text.length === 0) return 1;
+  const cols = Math.max(1, width);
+  let rows = 0;
+  let lineStart = 0;
+  while (lineStart <= text.length) {
+    const nextBreak = text.indexOf('\n', lineStart);
+    const lineEnd = nextBreak < 0 ? text.length : nextBreak;
+    const len = lineEnd - lineStart;
+    rows += len <= cols ? 1 : Math.ceil(len / cols);
+    if (nextBreak < 0) break;
+    lineStart = nextBreak + 1;
+  }
+  return Math.max(1, rows);
 }
 
 export class ReplayTurnBoundaryComponent implements Component, DomComponent {

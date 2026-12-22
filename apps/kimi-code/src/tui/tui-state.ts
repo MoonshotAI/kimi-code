@@ -89,6 +89,7 @@ export class TuiLayoutShell {
   mount(state: TUIState): void {
     this.disposeLayoutEffect?.();
     this.disposeLayoutEffect = undefined;
+    state.transcriptView?.dispose();
     state.editor.disposeDomLayoutEffect();
     this.completionMenu?.dispose();
     this.completionMenu = undefined;
