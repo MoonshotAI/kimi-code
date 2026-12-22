@@ -600,6 +600,7 @@ class TextCollector {
 	private readonly end: ElementPoint;
 	private readonly bounds: Bounds;
 	private last: { readonly leaf: Element; readonly bottom: number } | undefined;
+	private endsInSpace = false;
 	private separators = "";
 	/** Prefixes of boxes the selection takes from their start, outermost first, until their first text takes them. */
 	private pendingPrefixes: CopyPrefix[] = [];
@@ -684,10 +685,11 @@ class TextCollector {
 	private add(leaf: Element, rect: Rect, piece: string, prefixes: CopyPrefix[] = []): void {
 		if (!this.last && piece === "") return;
 		if (this.last) {
-			this.separators = joinSeparators(this.separators, this.separator(this.last.leaf, this.last.bottom, leaf, rect.y));
+			this.separators = joinSeparators(this.separators, this.separator(this.last.leaf, this.last.bottom, leaf, rect.y, piece));
 		}
 		this.last = { leaf, bottom: rect.y + rect.height };
 		if (piece === "") return;
+		this.endsInSpace = /\s$/.test(piece);
 		if (this.text === "") {
 			this.heldPrefixes = prefixes;
 			this.text = this.separators + piece;
@@ -700,11 +702,13 @@ class TextCollector {
 		this.separators = "";
 	}
 
-	private separator(previous: Element, bottom: number, next: Element, top: number): string {
+	private separator(previous: Element, bottom: number, next: Element, top: number, piece: string): string {
 		const ancestor = commonAncestor(previous, next);
 		if (!ancestor) return "\n";
-		// A space at the end of the text already separates the two.
-		if (ancestor[layoutSymbol].style.flexDirection === "row") return /\s$/.test(this.text) ? "" : "\t";
+		if (ancestor[layoutSymbol].style.flexDirection === "row") {
+			// A space on either side already separates the two.
+			return this.endsInSpace || /^\s/.test(piece) ? "" : "\t";
+		}
 		const placed = placementIn(this.root, ancestor);
 		return placed && blankRows(ancestor, placed.rect, bottom, top) > 0 ? "\n\n" : "\n";
 	}
