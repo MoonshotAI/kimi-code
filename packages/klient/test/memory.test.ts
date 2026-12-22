@@ -216,11 +216,15 @@ describe('memory dispatcher specifics', () => {
       },
     });
     const klient = createKlient({ scope: app, validate: false });
+    let sessionId: string | undefined;
+    let releaseTurn: (() => void) | undefined;
+    let hold: { dispose(): void } | undefined;
     try {
       const created = await klient.global.sessions.create({
         workDir: homeDir,
         mcpServers: { slow: { transport: 'http', url: mcp.url } },
       });
+      sessionId = created.id;
       const session = getLiveSessionById(app.accessor, created.id);
       if (session === undefined) throw new Error('expected live session');
       await ensureMainAgent(session);
@@ -230,6 +234,12 @@ describe('memory dispatcher specifics', () => {
       if (main === undefined) throw new Error('expected main agent');
       const loop = main.accessor.get(IAgentLoopService);
       expect(loop.canDispatchImmediately()).toBe(false);
+      const turnGate = new Promise<void>((resolve) => { releaseTurn = resolve; });
+      hold = loop.addLoopHook({
+        id: 'hold-mcp-startup-first-prompt',
+        point: 'turn.starting',
+        hook: () => turnGate,
+      });
       const readySpy = vi.spyOn(loop, 'ready');
       const submitSpy = vi.spyOn(loop, 'submit');
       readySpy.mockClear();
@@ -258,8 +268,11 @@ describe('memory dispatcher specifics', () => {
       });
       expect(submitSpy).toHaveBeenCalledTimes(1);
     } finally {
+      hold?.dispose();
+      releaseTurn?.();
       vi.restoreAllMocks();
       releaseMcp();
+      if (sessionId !== undefined) await klient.session(sessionId).close();
       await mcp.close();
       await klient.close();
       app.dispose();
