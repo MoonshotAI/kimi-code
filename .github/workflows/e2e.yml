@@ -146,7 +146,7 @@ on:
   push:
     branches: [main]
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review, labeled]
+    types: [opened, synchronize, reopened, ready_for_review, labeled, closed]
 
 permissions:
   contents: read
@@ -156,6 +156,9 @@ permissions:
 # cannot hold them up or push them out of the queue.
 # Adding a label other than e2e, e2e-macos or e2e-recordings gets a throwaway
 # group so it cannot cancel a running suite.
+# Merging or closing a pull request starts a run that skips every job. It joins
+# the pull request's group, so it stops the suite still running or queued there
+# and frees those runners. A merge is tested again by the push to main.
 concurrency:
   group: e2e-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name == 'push' && github.sha || (github.event_name == 'schedule' || inputs.notify_run_id != '') && github.run_id || (github.event.action == 'labeled' && github.event.label.name != 'e2e' && github.event.label.name != 'e2e-macos' && github.event.label.name != 'e2e-recordings') && github.run_id || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -174,7 +177,7 @@ jobs:
     name: Decide whether E2E runs
     if: >-
       github.event_name != 'pull_request' ||
-      (!github.event.pull_request.draft &&
+      (github.event.action != 'closed' && !github.event.pull_request.draft &&
        (github.event.action != 'labeled' || github.event.label.name == 'e2e' || github.event.label.name == 'e2e-macos' || github.event.label.name == 'e2e-recordings'))
     runs-on: ubuntu-latest
     timeout-minutes: 5

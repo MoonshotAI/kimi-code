@@ -4,16 +4,57 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { runInNewContext } from 'node:vm';
 
 import { parse } from 'yaml';
 
-const { jobs } = parse(readFileSync(new URL('../../.github/workflows/e2e.yml', import.meta.url), 'utf8'));
+const workflow = parse(readFileSync(new URL('../../.github/workflows/e2e.yml', import.meta.url), 'utf8'));
+const { jobs } = workflow;
 
 function temp(t) {
   const dir = mkdtempSync(join(tmpdir(), 'pr-execution-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   return dir;
 }
+
+function evaluate(expression, github) {
+  const code = expression.replaceAll(/\b(github|inputs)((?:\.\w+)+)/g, (_, root, path) => root + path.replaceAll('.', '?.'));
+  return runInNewContext(code, { github, inputs: { notify_run_id: '' } });
+}
+
+function pullRequestRun(action, { number = 7, draft = false, label } = {}) {
+  assert.ok(workflow.on.pull_request.types.includes(action), `E2E does not start on ${action}`);
+  const github = { event_name: 'pull_request', ref: `refs/pull/${number}/merge`, sha: 'merge', run_id: action, event: { action, label: label && { name: label }, pull_request: { number, draft } } };
+  const { group, 'cancel-in-progress': cancels } = workflow.concurrency;
+  return {
+    group: group.replaceAll(/\$\{\{(.+?)\}\}/g, (_, expression) => evaluate(expression, github)),
+    cancels: evaluate(/^\$\{\{(.+)\}\}$/.exec(cancels)[1], github),
+    tests: evaluate(jobs.gate.if, github),
+  };
+}
+
+await test('closing or merging a pull request stops its own suite, and starts no job itself', () => {
+  const closed = pullRequestRun('closed');
+  assert.equal(closed.cancels, true);
+  assert.equal(closed.tests, false);
+  for (const suite of [pullRequestRun('opened'), pullRequestRun('synchronize'), pullRequestRun('labeled', { label: 'e2e' })]) {
+    assert.equal(suite.tests, true);
+    assert.equal(closed.group, suite.group);
+  }
+  assert.notEqual(closed.group, pullRequestRun('synchronize', { number: 8 }).group);
+  assert.notEqual(closed.group, pullRequestRun('labeled', { label: 'docs' }).group);
+});
+
+await test('no job runs without the gate, so a run that only stops others takes no runner', () => {
+  const event = { action: 'closed', pull_request: { number: 7, draft: false } };
+  const github = { event_name: 'pull_request', event };
+  const ignoresSkippedNeeds = Object.entries(jobs).filter(([id, { needs, if: condition }]) => id !== 'gate' && (needs === undefined || /always\(\)|!cancelled\(\)/.test(condition ?? '')));
+  for (const [id, { if: condition }] of ignoresSkippedNeeds) {
+    const expression = /^\$\{\{(.+)\}\}$/.exec(condition)[1].replaceAll(/always\(\)|!cancelled\(\)/g, 'true').replaceAll(/needs\.\w+\.(?:outputs\.\w+|result)/g, "'skipped'");
+    assert.equal(Boolean(evaluate(expression, github)), false, id);
+  }
+  assert.ok(ignoresSkippedNeeds.length > 0);
+});
 
 await test('the actual gate distinguishes zero execution, suite selection and labels without changing its outputs', t => {
   const gate = jobs.gate.steps.find(step => step.id === 'decide');
