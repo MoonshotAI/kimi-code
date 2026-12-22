@@ -67,9 +67,6 @@ const BACKGROUND_GUIDANCE =
 const TIMEOUT_MOVES_TO_BACKGROUND =
   'Set `timeout` for possibly long-running commands. A foreground command that hits its timeout is moved to the background instead of being killed, and you are notified when it completes. The user can also move a running foreground command to the background at any time.';
 
-const TIMEOUT_KILLS_WITH_BACKGROUND =
-  'Set `timeout` for possibly long-running commands. A foreground command that hits its timeout is killed. The user can also move a running foreground command to the background at any time.';
-
 interface BashStopContext {
   readonly reason: unknown;
   readonly abandon: (result?: ToolReturn) => void;
@@ -99,10 +96,7 @@ async function disposeProcess(proc: IHostProcess): Promise<void> {
 export class BashTool implements IBashTool {
   declare readonly _serviceBrand: undefined;
   readonly name = 'Bash' as const;
-  private cachedParameters?: {
-    readonly autoBackgroundOnTimeout: boolean;
-    readonly schema: Record<string, unknown>;
-  };
+  readonly parameters: Record<string, unknown> = toInputJsonSchema(createBashInputSchema());
 
   constructor(
     @IAgentEnvironmentService private readonly environment: IAgentEnvironmentService,
@@ -114,33 +108,16 @@ export class BashTool implements IBashTool {
     @IBashParserService private readonly bashParser?: IBashParserService,
   ) {}
 
-  private autoBackgroundOnTimeout(): boolean {
-    return resolveAgentTaskConfig(this.config)?.bashAutoBackgroundOnTimeout ?? true;
-  }
-
   private detachTimeoutMs(): number {
     const configuredS = resolveAgentTaskConfig(this.config)?.bashTaskTimeoutS;
     if (configuredS === undefined) return 0;
     return configuredS * MS_PER_SECOND;
   }
 
-  get parameters(): Record<string, unknown> {
-    const autoBackgroundOnTimeout = this.autoBackgroundOnTimeout();
-    if (this.cachedParameters?.autoBackgroundOnTimeout !== autoBackgroundOnTimeout) {
-      this.cachedParameters = {
-        autoBackgroundOnTimeout,
-        schema: toInputJsonSchema(createBashInputSchema(autoBackgroundOnTimeout)),
-      };
-    }
-    return this.cachedParameters.schema;
-  }
-
   get description(): string {
     return renderPrompt(bashDescriptionTemplate, {
       SHELL_NAME: this.environment.inspect().host?.shellName ?? 'sh',
-      TIMEOUT_GUIDANCE: this.autoBackgroundOnTimeout()
-        ? TIMEOUT_MOVES_TO_BACKGROUND
-        : TIMEOUT_KILLS_WITH_BACKGROUND,
+      TIMEOUT_GUIDANCE: TIMEOUT_MOVES_TO_BACKGROUND,
       BACKGROUND_GUIDANCE,
     });
   }
@@ -356,7 +333,7 @@ export class BashTool implements IBashTool {
       if (duration === undefined || duration <= 0) return;
       timeoutHandle = setTimeout(() => {
         timeoutHandle = undefined;
-        if (this.autoBackgroundOnTimeout() && !detached) {
+        if (!detached) {
           detachScenario = 'foreground_detached';
           detached = true;
           unfollow?.();
