@@ -338,16 +338,7 @@ class CallControl<TContext> {
       }
       result = this.errorResult(error, [{ type: 'text', text: error.reason }]);
     } finally {
-      const unsubscribe = this.unsubscribeOutput;
-      this.unsubscribeOutput = undefined;
-      try {
-        unsubscribe?.();
-      } catch (error) {
-        log.warn({
-          ...this.logContext('tool.output_unsubscribe_failed'),
-          reason: errorMessage(error),
-        }, 'tool event');
-      }
+      this.releaseOutputListener();
     }
     this.change(() => {
       this.settledResult = result;
@@ -610,11 +601,31 @@ class CallControl<TContext> {
   private outputLog(): ToolOutput {
     if (this.log === undefined) {
       this.log = this.store.open(this.taskId);
-      this.unsubscribeOutput = this.log.onAppend?.((chunk, offset) => {
-        this.emit({ type: 'output', offset, text: chunk });
+      const ref = new WeakRef(this);
+      let active = true;
+      const unsubscribe = this.log.onAppend?.((chunk, offset) => {
+        if (!active) return;
+        ref.deref()?.emit({ type: 'output', offset, text: chunk });
       });
+      this.unsubscribeOutput = () => {
+        active = false;
+        unsubscribe?.();
+      };
     }
     return this.log;
+  }
+
+  private releaseOutputListener(): void {
+    const unsubscribe = this.unsubscribeOutput;
+    this.unsubscribeOutput = undefined;
+    try {
+      unsubscribe?.();
+    } catch (error) {
+      log.warn({
+        ...this.logContext('tool.output_unsubscribe_failed'),
+        reason: errorMessage(error),
+      }, 'tool event');
+    }
   }
 
   useOutputFile(): ExternalToolOutput | undefined {
@@ -668,6 +679,8 @@ class CallControl<TContext> {
         ...this.logContext('tool.output_close_failed'),
         reason: this.closeError,
       }, 'tool event');
+    } finally {
+      this.releaseOutputListener();
     }
     return this.closeError ?? this.log.error();
   }

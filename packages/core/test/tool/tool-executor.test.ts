@@ -1903,4 +1903,71 @@ describe('tool output subscriptions', () => {
     expect(output).toEqual(['a', reason === 'abandoned' ? 'partial' : 'done']);
     expect(events).toEqual(['subscribe', 'close', 'unsubscribe']);
   });
+
+  it('stops forwarding external appends after output closes while afterExecute is still running', async () => {
+    const store = memoryOutputStore();
+    const afterExecuteEntered = deferred();
+    const finishAfterExecute = deferred();
+    const tool = defineTool('stream', {
+      execute: (ctx) => {
+        ctx.write('own');
+        return { content: textToolContent('done') };
+      },
+    });
+    const handler = new ToolExecutor([tool], {
+      outputStore: store,
+      hook: {
+        afterExecute: async () => {
+          afterExecuteEntered.resolve();
+          await finishAfterExecute.promise;
+        },
+      },
+    }).execute(toolCall('stream-1', 'stream'), undefined);
+    const forwarded: [string, number][] = [];
+    handler.observe((event) => {
+      if (event.type === 'output') forwarded.push([event.text, event.offset]);
+    });
+    await afterExecuteEntered.promise;
+    const other = store.open(handler.taskId);
+    other.append('external');
+    finishAfterExecute.resolve();
+    expect((await handler.wait()).outcome.type).toBe('success');
+    expect(forwarded).toEqual([['own', 0]]);
+  });
+
+  it('stops forwarding and preserves the result when unsubscribe throws without detaching', async () => {
+    const backing = memoryOutputStore();
+    const outputStore = {
+      open: (taskId: string) => {
+        const handle = backing.open(taskId);
+        const subscribe = handle.onAppend!.bind(handle);
+        handle.onAppend = (listener) => {
+          subscribe(listener);
+          return () => {
+            throw new Error('unsubscribe failed');
+          };
+        };
+        return handle;
+      },
+    };
+    const tool = defineTool('stream', {
+      execute: (ctx) => {
+        ctx.write('a');
+        return { content: textToolContent('done') };
+      },
+    });
+    const handler = new ToolExecutor([tool], { outputStore }).execute(toolCall('stream-1', 'stream'), undefined);
+    const forwarded: string[] = [];
+    handler.observe((event) => {
+      if (event.type === 'output') forwarded.push(event.text);
+    });
+    const result = await handler.wait();
+    expect(result.outcome.type).toBe('success');
+    expect(result.content).toEqual(textToolContent('done'));
+    expect(forwarded).toEqual(['a']);
+    const writer = backing.open(handler.taskId);
+    writer.append('b');
+    await writer.close();
+    expect(forwarded).toEqual(['a']);
+  });
 });
