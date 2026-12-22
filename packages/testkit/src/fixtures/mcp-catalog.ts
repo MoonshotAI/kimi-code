@@ -2,7 +2,7 @@ import { appendFileSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { CallToolRequestSchema, ListToolsRequestSchema, type CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import { CallToolRequestSchema, ErrorCode, ListToolsRequestSchema, McpError, type CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 
 export type FakeMcpText =
   | string
@@ -31,6 +31,7 @@ export interface FakeMcpCatalog<Tool extends FakeMcpTool = FakeMcpTool> {
   readonly tools: readonly Tool[];
   readonly callLog?: string;
   readonly hangListTools?: boolean;
+  readonly toolsPerPage?: number;
 }
 
 export interface McpCall {
@@ -50,14 +51,18 @@ export const FAKE_MCP_CAPABILITIES = { tools: { listChanged: true } } as const;
 
 export function serveFakeMcpCatalog<Tool extends FakeMcpTool>(mcp: McpServer, served: ServedCatalog<Tool>): void {
   mcp.server.registerCapabilities(FAKE_MCP_CAPABILITIES);
-  mcp.server.setRequestHandler(ListToolsRequestSchema, () => {
+  mcp.server.setRequestHandler(ListToolsRequestSchema, (request) => {
     if (served.catalog.hangListTools === true) return new Promise<never>(() => {});
+    const tools = served.tools();
+    const start = pageStart(request.params?.cursor);
+    const end = start + (served.catalog.toolsPerPage ?? tools.length);
     return {
-      tools: served.tools().map((tool) => ({
+      tools: tools.slice(start, end).map((tool) => ({
         name: tool.name,
         description: tool.description,
         inputSchema: { type: 'object' as const, properties: {}, ...tool.inputSchema },
       })),
+      ...(end < tools.length ? { nextCursor: `from-${end}` } : {}),
     };
   });
   mcp.server.setRequestHandler(CallToolRequestSchema, async (request) => {
@@ -74,6 +79,13 @@ export function serveFakeMcpCatalog<Tool extends FakeMcpTool>(mcp: McpServer, se
     served.afterReply?.(tool);
     return result;
   });
+}
+
+function pageStart(cursor: string | undefined): number {
+  if (cursor === undefined) return 0;
+  const start = /^from-(\d+)$/.exec(cursor)?.[1];
+  if (start === undefined) throw new McpError(ErrorCode.InvalidParams, `Unknown cursor ${cursor}`);
+  return Number(start);
 }
 
 function resultOf(tool: FakeMcpTool, args: Readonly<Record<string, unknown>>, mcp: McpServer): CallToolResult {
