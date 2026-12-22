@@ -208,6 +208,10 @@ export function describeFrame(sample: PageSample): string {
   return `${sample.at} ms ${facts.join(', ')}; on screen: ${rows.length === 0 ? 'nothing' : rows.join(', ')}`;
 }
 
+function asksUser(sample: PageSample): boolean {
+  return sample.composer === undefined && sample.areas.some(({ name, texts }) => name === 'dock' && texts.length > 0);
+}
+
 function liveRow(known: LiveRow | undefined, sample: PageSample): LiveRow | undefined {
   const row = sample.rows.at(-1);
   if (row === undefined || row.kind === 'user' || row.position !== sample.size || sample.working === '' || sample.waiting !== '') return undefined;
@@ -216,7 +220,7 @@ function liveRow(known: LiveRow | undefined, sample: PageSample): LiveRow | unde
   const now: LiveRow = { since, position: row.position, texts, height: heightOf(row), hidden: undefined };
   if (known === undefined || known.since !== since || known.position !== row.position) return now;
   const hidden = [...known.texts].filter((text) => !texts.has(text));
-  if (hidden.length >= STEPS && now.height < known.height - JUMP) return { ...known, hidden: known.hidden ?? { at: sample.at, texts: hidden } };
+  if (hidden.length >= STEPS && asksUser(sample) && now.height < known.height - JUMP) return { ...known, hidden: known.hidden ?? { at: sample.at, texts: hidden } };
   return texts.size >= known.texts.size ? now : { ...known, hidden: undefined };
 }
 
@@ -310,8 +314,8 @@ export function pictureProblems(events: readonly PictureEvent[]): readonly Pictu
 
     if (sample.restless && !restless) report('restless', 'the page kept changing its layout again after every frame, for dozens of frames in a row');
     restless = sample.restless;
-    if (live?.hidden !== undefined && !idle(sample) && sample.at - live.hidden.at >= NOTICED_MS) {
-      report('lost', `${listed(live.hidden.texts)} left the running reply for ${sample.at - live.hidden.at} ms, and nobody had acted there`);
+    if (live?.hidden !== undefined && sample.at - live.hidden.at >= NOTICED_MS) {
+      report('lost', `${listed(live.hidden.texts)} left the running reply for ${sample.at - live.hidden.at} ms while the page was asking the user something, and nobody had acted there`);
       live = undefined;
     }
     if (sample.covered) state.empty = undefined;
@@ -455,7 +459,7 @@ export function pictureProblems(events: readonly PictureEvent[]): readonly Pictu
     if (!idle(sample)) busyAt = sample.at;
     const views = [
       ...sample.areas.filter(({ name }) => name !== 'conversation').map((area) => ({ ...area, texts: keepTitles(titles, sample, area) })).map(({ name, texts, acts: own }) => ({ name, texts, height: 0, since: [SHARED_ACTS.has(name) ? acts : own, name === 'sidebar' ? '' : sample.path].join(' '), finished: true })),
-      ...sample.rows.map((row) => ({ name: `row ${row.position}`, texts: row.texts, height: heightOf(row), since: `${actsOf(sample, 'conversation')} ${sample.path}`, finished: sample.at - busyAt > NOTICED_MS || row.position < sample.size })),
+      ...sample.rows.map((row) => ({ name: row.kind === 'user' ? `user ${row.text}` : `row ${row.position}`, texts: row.texts, height: heightOf(row), since: `${actsOf(sample, 'conversation')} ${sample.path}`, finished: sample.at - busyAt > NOTICED_MS || row.position < sample.size })),
     ];
     for (const { name, texts, height, since, finished } of views) {
       const known = areas.get(name);
