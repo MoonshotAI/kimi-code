@@ -343,6 +343,14 @@ describe('durable wire spans', () => {
     expect(svc.spanView?.()).toBeUndefined();
   });
 
+  const expectFlushFailure = async (flush: Promise<void>) => {
+    await expect(flush).rejects.toBeInstanceOf(Error);
+  };
+  const expectPartialWrite = async (flush: Promise<void>) => {
+    await expectFlushFailure(flush);
+    await expect(flush).rejects.toThrow('partial write');
+  };
+
   it.each([
     { mode: 'success', rewrite: true, failFirstSync: false },
     { mode: 'retry', rewrite: true, failFirstSync: true },
@@ -360,7 +368,6 @@ describe('durable wire spans', () => {
     const proto: FileHandle = Object.getPrototypeOf(editor);
     const sync = proto.sync;
     let synced = false;
-    let firstFlush: unknown;
     try {
       const { ino } = await editor.stat();
       proto.sync = async function () {
@@ -374,12 +381,7 @@ describe('durable wire spans', () => {
         if (failFirstSync) throw new Error('sync failed');
       };
       svc.appendRecord(prompt);
-      try {
-        await svc.flush();
-      } catch (error) {
-        firstFlush = error;
-      }
-      expect(firstFlush instanceof Error).toBe(failFirstSync);
+      if (failFirstSync) await expectFlushFailure(svc.flush());
       await svc.flush();
     } finally {
       proto.sync = sync;
@@ -429,14 +431,8 @@ describe('durable wire spans', () => {
       if (replaceAt === 'after append') await replaceJournal(path);
     };
     svc.appendRecord(prompt);
-    let firstFlush: unknown;
-    try {
-      await svc.flush();
-    } catch (error) {
-      firstFlush = error;
-    }
-    expect(firstFlush).toEqual(partial ? new Error('partial write') : undefined);
     if (partial) {
+      await expectPartialWrite(svc.flush());
       storage.append = append;
       if (replaceAt === 'between retries') await replaceJournal(path);
     }
