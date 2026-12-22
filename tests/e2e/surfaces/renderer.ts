@@ -1167,23 +1167,24 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     const repeated = await menu.getByRole('menuitemcheckbox', { name: new RegExp(`^(?:${WORD_WRAP}|${SHOW_FILE_TREE})$`) }).allTextContents();
     if (repeated.length > 0) throw new Error(`${verb} found options in the display menu that the wide toolbar already shows: ${JSON.stringify(repeated.map(squashed))}.\n${await this.describe()}`);
     await this.closeChangesOptions(panel);
-    await this.pickLastFileInTree(verb, panel, tree);
+    await this.pickFileInTree(verb, panel, tree, panel.locator(CHANGES_FILE).first());
+    await this.pickFileInTree(verb, panel, tree, panel.locator(CHANGES_FILE).last());
     await this.expectExactFindShortcut(verb, panel);
     await this.press(verb, COLLAPSE_DETAIL_PANEL, panel.getByRole('button', { name: COLLAPSE_DETAIL_PANEL, exact: true }));
   }
 
-  private async pickLastFileInTree(verb: string, panel: Locator, tree: Locator): Promise<void> {
+  private async pickFileInTree(verb: string, panel: Locator, tree: Locator, card: Locator): Promise<void> {
     const list = panel.locator(CHANGES_LIST);
-    const card = panel.locator(CHANGES_FILE).last();
-    await list.evaluate((el) => { el.scrollTop = 0; });
     const path = (await card.getAttribute('data-path')) ?? '';
-    await this.press(verb, `${path} in the file tree`, tree.locator(`[data-tip="${path}"]`));
-    await this.wait(`the card of ${path} to stop at the top of the Changes view, or in view at its end`, async () => {
+    const place = async (): Promise<{ top: number; bottom: number; height: number } | undefined> => {
       const [view, at] = [await list.boundingBox(), await card.boundingBox()];
-      if (view === null || at === null) return undefined;
-      const atEnd = await list.evaluate((el) => el.scrollTop > 0 && el.scrollTop + el.clientHeight >= el.scrollHeight - 1);
-      const top = at.y - view.y;
-      return Math.abs(top - CHANGES_CARD_GAP) <= 1 || (atEnd && top >= CHANGES_CARD_GAP && top < view.height) ? true : undefined;
+      return view === null || at === null ? undefined : { top: at.y - view.y, bottom: at.y + at.height - view.y, height: view.height };
+    };
+    await this.press(verb, `${path} in the file tree`, tree.locator(`[data-tip="${path}"]`));
+    await this.wait(`the card of ${path} to stop at the top of the Changes view, or whole at its end`, async () => {
+      const now = await place();
+      if (now === undefined) return undefined;
+      return Math.abs(now.top - CHANGES_CARD_GAP) <= 1 || (now.top > CHANGES_CARD_GAP && now.bottom <= now.height) ? true : undefined;
     });
   }
 
