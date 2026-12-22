@@ -73,7 +73,7 @@ export function waitProgressUpdate(
   };
 }
 
-export function startTaskWaitProgress(
+export function startWaitProgress(
   timeoutS: number,
   tasks: { list(activeOnly?: boolean): readonly AgentTaskInfo[] },
   onUpdate: ((update: AgentToolUpdate) => void) | undefined,
@@ -239,7 +239,7 @@ export async function executeTaskWait<Input>(
   const signal = steerSignal === undefined
     ? ctx.signal
     : AbortSignal.any([ctx.signal, steerSignal]);
-  const progress = startTaskWaitProgress(
+  const progress = startWaitProgress(
     timeoutS,
     { list: () => listRunningTasks(toolExecutor) },
     (update) => applyToolUpdate(ctx, update),

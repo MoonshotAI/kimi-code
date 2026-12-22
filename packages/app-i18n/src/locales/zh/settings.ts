@@ -90,8 +90,6 @@ export default {
     lockedByEnv: '由环境变量 {env} 控制',
     notifyUser: '进展更新',
     notifyUserHint: '让 agent 在对话中发布进展更新，仅对之后新建的会话生效',
-    waitFor: '等待后台任务',
-    waitForHint: '让 agent 通过 WaitFor 在当前回合内等待后台任务完成，无需先结束回合',
     readMediaMerged: '统一读取图片和视频',
     readMediaMergedHint: '让 agent 在新会话中用同一个工具读取文本、图片和视频',
     sessionMentions: '引用会话',

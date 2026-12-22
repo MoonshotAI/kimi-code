@@ -61,7 +61,6 @@ export {
   taskStop,
   todoList,
   updateGoal,
-  waitFor,
   write,
   writePlan,
   type AgentArgs,
@@ -76,9 +75,9 @@ export {
   type QuestionOption,
   type ReadArgs,
   type SkillArgs,
+  type TaskOutputArgs,
   type TaskStopArgs,
   type TodoItem,
-  type WaitForArgs,
   type WriteArgs,
 } from '#/model/tools';
 export type * from '#/model/types';

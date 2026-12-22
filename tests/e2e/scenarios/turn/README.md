@@ -22,7 +22,7 @@ ACP 上编辑器在一个回合里只能发一个 `session/prompt`，所以排�
 | `queued-message-is-steered-into-the-running-turn` | 把排队的消息改成插话后，它进入正在跑的回合，跟在命令结果后面 | #5623，迁自旧 Desktop journey | 契约 |
 | `steer-reaches-the-running-turn` | 模型输出时插话：这次请求被中止，带着插话重发；命令运行时插话：不中止，插话排在工具结果后面随下一次请求送出 | #5373 | 契约：两种时机的处理方式。插话早到、晚到两种时序都合法，剧本两种都接受 |
 | `steer-twice-while-thinking` | 模型思考时连续插话两次，每条提示和最终回复都只出现一次，重启后也是 | #5423，迁自 P0 journey | 契约：恰好一次。被中止的思考不进上下文是现状 |
-| `steered-message-ends-a-wait-for-a-background-command` | 等后台命令（WaitFor）时排队的消息先留在队列里；改成插话后结束等待，命令继续在后台跑，完成后再通知 | #5623 | 契约。依赖实验开关 `wait_for`：开关转正后删掉场景里的 `config`；开关被撤掉时这条场景要随之处理 |
+| `steered-message-ends-a-wait-for-a-background-command` | 等后台命令（TaskOutput 带正数 `timeout`）时排队的消息先留在队列里；改成插话后结束等待，命令继续在后台跑，完成后再通知 | #5623 | 契约。`WaitFor` 已合并进 `TaskOutput`，默认常驻可用 |
 | `steer-tip-aligns-with-composer-under-work-pills` | 底部有后台任务的工作栏时，插话流程照常；插话提示和输入框对齐 | 修 bug #5707（插话提示和输入框对不齐） | 对齐由插话前后的 `expectComposerLayout()` 检查（插话前工作栏和输入框隔 4px；插话后宽度一致、上下 8px），像素值是现状，见 [`layout/README.md`](../layout/README.md) |
 | `background-subagent-notification-keeps-the-earlier-reply` | 后台子 agent 完成、产品自己开回合报告时，上一回合的回复不消失 | #5582；守 #3799、#3154（同一个问题修过两次） | 契约。ACP 排除：由下一条覆盖 |
 | `background-task-reply-reaches-acp-editor` | 两次提示之间，后台任务的回复和工具卡片也送到 ACP 编辑器 | 修 bug #5447 | 契约 |

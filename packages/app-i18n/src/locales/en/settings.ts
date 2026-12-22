@@ -90,8 +90,6 @@ export default {
     lockedByEnv: 'Controlled by environment variable {env}',
     notifyUser: 'Progress updates',
     notifyUserHint: 'Let the agent post progress updates in the conversation. Only applies to sessions created afterwards.',
-    waitFor: 'Wait for background tasks',
-    waitForHint: 'Let the agent use WaitFor to wait for background tasks within the current turn instead of ending the turn first.',
     readMediaMerged: 'Unified image and video reading',
     readMediaMergedHint: 'In new sessions, let the agent read text, images, and videos with a single tool.',
     sessionMentions: 'Session mentions',

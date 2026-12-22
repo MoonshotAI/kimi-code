@@ -647,14 +647,12 @@ Within either sub-table, `beta = true` enables all `Beta`-stage features for tha
 [experimental.cli]
 beta = true
 notify_user = true
-wait_for = true
 tower = true
 
 [experimental.desktop]
 beta = false
 context_inspector = true
 notify_user = true
-wait_for = true
 ```
 
 ## `services`

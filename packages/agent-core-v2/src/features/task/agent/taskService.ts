@@ -18,8 +18,6 @@ import { ToolTimeoutError } from '@moonshot-ai/core/tool/types';
 import type { WireRecord } from '#/wire/record';
 import { IWireService } from '#/wire/wire';
 import { agentTaskInfo } from './handler';
-import { WAIT_FOR_FLAG_ID } from '#/features/task/tools/task-wait/flag';
-import { IFlagService } from '#/app/flag/flag';
 import { type AgentTaskIncrementalOutput, type AgentTaskOutputSnapshot, type AgentTaskOutputTail, IAgentTaskService } from './task';
 import { taskKey, TaskStarted, TaskTerminated } from './taskOps';
 import { emptyOutputSnapshot, IAgentTaskOutputService } from './taskOutput';
@@ -99,7 +97,7 @@ export interface IAgentTaskHistoryService {
 export const IAgentTaskHistoryService = createDecorator<IAgentTaskHistoryService>('agentTaskHistoryService');
 
 const SUBAGENT_BACKGROUND_TASK_NOTICE =
-  'You are running as a subagent: ending your turn is your final hand-off to the parent agent, and completion notifications that arrive after it reach no one. Do not end your turn while a background task whose result you need is still running. Keep waiting for it with WaitFor, calling it again after a timeout if needed, or run the command in the foreground with a suitable timeout instead. Still use the waiting time for other useful work on your task when you can.';
+  'You are running as a subagent: ending your turn is your final hand-off to the parent agent, and completion notifications that arrive after it reach no one. Do not end your turn while a background task whose result you need is still running. Keep waiting for it with TaskOutput(task_id=..., timeout=...), calling it again after a timeout if needed, or run the command in the foreground with a suitable timeout instead. Still use the waiting time for other useful work on your task when you can.';
 
 export class AgentTaskHistoryService extends Service implements IAgentTaskHistoryService {
   declare readonly _serviceBrand: undefined;
@@ -112,7 +110,6 @@ export class AgentTaskHistoryService extends Service implements IAgentTaskHistor
     @IWireService private readonly wire: IWireService,
     @IAgentStateService private readonly states: IAgentStateService,
     @IAgentReminderService reminder: IAgentReminderService,
-    @IFlagService flags: IFlagService,
     @IAgentToolRegistryService tools: IAgentToolRegistryService,
     @IAgentToolPolicyService policy: IAgentToolPolicyService,
     @IAgentLoopService loop: IAgentLoopService,
@@ -127,9 +124,8 @@ export class AgentTaskHistoryService extends Service implements IAgentTaskHistor
         reminder.register('subagent_background_task', ({ lastInjectedAt }) => {
           if (
             lastInjectedAt !== null ||
-            !flags.enabled(WAIT_FOR_FLAG_ID) ||
-            tools.resolve('WaitFor') === undefined ||
-            !policy.isToolActive('WaitFor')
+            tools.resolve('TaskOutput') === undefined ||
+            !policy.isToolActive('TaskOutput')
           ) return undefined;
           return SUBAGENT_BACKGROUND_TASK_NOTICE;
         }),
@@ -196,7 +192,7 @@ export class AgentTaskRequestService extends Service implements IAgentTaskServic
         return [
           'Background tasks are still running after context compaction:',
           ...taskLines,
-          'They remain running in the harness and each sends a <notification> when it completes. Use TaskList or TaskOutput to check their status; do not start duplicate tasks.',
+          'They remain running in the harness and each sends a <notification> when it completes. Use TaskList to list them, or TaskOutput(task_id=..., timeout=0) for a non-blocking status and incremental-output snapshot; do not start duplicate tasks.',
         ].join('\n');
       }),
     );

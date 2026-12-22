@@ -418,6 +418,13 @@ export interface WaitForCompletedEvent {
   extra_completed_count: number;
 }
 
+export interface DeprecatedToolCalledEvent {
+  turn_id?: number;
+  tool_call_id: string;
+  tool_name: string;
+  request_id?: string;
+}
+
 export interface ModelSwitchEvent {
   model: string;
 }
@@ -1462,7 +1469,7 @@ export const telemetryEventDefinitions = {
   }),
   wait_for_completed: defineAgentTelemetryEvent<WaitForCompletedEvent>({
     owner: 'kimi-code',
-    comment: 'A WaitFor tool call returns.',
+    comment: 'A legacy WaitFor tool call returns in a session created before WaitFor was retired.',
     properties: {
       outcome:
         'How the wait ended: the waited task finished, the wait timed out, the task id was unknown, or the wait was aborted',
@@ -1470,6 +1477,16 @@ export const telemetryEventDefinitions = {
       waited_ms: 'Actual wall-clock wait time in milliseconds',
       has_task_id: 'Whether a specific task id was given',
       extra_completed_count: 'Number of additional tasks that finished within the wait window',
+    },
+  }),
+  deprecated_tool_called: defineAgentTelemetryEvent<DeprecatedToolCalledEvent>({
+    owner: 'kimi-code',
+    comment: 'A retired built-in tool starts executing in a restored legacy session.',
+    properties: {
+      turn_id: 'Per-agent turn index (main or subagent); pair with agent_id to locate a turn within a session',
+      tool_call_id: 'Provider-assigned tool call id',
+      tool_name: 'Retired tool name',
+      request_id: 'Trace id of the LLM request that produced the tool call; absent for non-Kimi protocols',
     },
   }),
   model_switch: defineAgentTelemetryEvent<ModelSwitchEvent>({
