@@ -1193,6 +1193,78 @@ describe('GrepTool', () => {
     expect(result.output).toContain('Use offset=3 to see more');
   });
 
+  it.each(['files_with_matches', 'content', 'count_matches'] as const)(
+    'pages through every file exactly once in %s mode when ripgrep changes its output order',
+    async (output_mode) => {
+      const files = Array.from({ length: 12 }, (_, index) => `/workspace/src/f${String(index)}.ts`);
+      const orders = [files, files.toReversed(), [...files.slice(5), ...files.slice(0, 5)]];
+      const render = (path: string): string =>
+        output_mode === 'files_with_matches'
+          ? nullRecord(path)
+          : output_mode === 'count_matches'
+            ? `${nullRecord(path, '2')}\n`
+            : `${nullRecord(path, '3:hit')}\n${nullRecord(path, '9:hit')}\n`;
+      const exec = vi.fn();
+      for (const order of orders) {
+        exec.mockResolvedValueOnce(processWithOutput(order.map(render).join('')));
+      }
+      const tool = new GrepTool(createFakeKaos({ exec, stat: async () => statResult(1) }), {
+        workspaceDir: '/workspace',
+        additionalDirs: [],
+      });
+
+      const pageSize = output_mode === 'content' ? 8 : 4;
+      const seen: string[] = [];
+      for (const page of [0, 1, 2]) {
+        const result = await executeTool(
+          tool,
+          context({ pattern: 'hit', output_mode, head_limit: pageSize, offset: page * pageSize }),
+        );
+        seen.push(...toolContentString(result).split('\n').filter((line) => line.startsWith('src/')));
+      }
+
+      const expected = files.map((path) => path.slice('/workspace/'.length));
+      expect(seen).toEqual(
+        output_mode === 'files_with_matches'
+          ? expected
+          : output_mode === 'count_matches'
+            ? expected.map((path) => `${path}:2`)
+            : expected.flatMap((path) => [`${path}:3:hit`, `${path}:9:hit`]),
+      );
+    },
+  );
+
+  it('keeps context groups with their file when it orders content by path', async () => {
+    const stdout = [
+      nullRecord('/workspace/src/b.ts', '1:hit'),
+      nullRecord('/workspace/src/b.ts', '2-after'),
+      '--',
+      nullRecord('/workspace/src/b.ts', '8:hit'),
+      '--',
+      nullRecord('/workspace/src/a.ts', '4-before'),
+      nullRecord('/workspace/src/a.ts', '5:hit'),
+      '',
+    ].join('\n');
+    const tool = new GrepTool(
+      createFakeKaos({ exec: vi.fn().mockResolvedValue(processWithOutput(stdout)) }),
+      { workspaceDir: '/workspace', additionalDirs: [] },
+    );
+
+    const result = await executeTool(tool, context({ pattern: 'hit', output_mode: 'content', '-C': 1 }));
+
+    expect(toolContentString(result)).toBe(
+      [
+        'src/a.ts-4-before',
+        'src/a.ts:5:hit',
+        '--',
+        'src/b.ts:1:hit',
+        'src/b.ts-2-after',
+        '--',
+        'src/b.ts:8:hit',
+      ].join('\n'),
+    );
+  });
+
   it('limits grep output to 250 lines by default', async () => {
     const paths = Array.from({ length: 251 }, (_, index) => `/workspace/src/${String(index)}.ts`);
     const displayPaths = Array.from({ length: 251 }, (_, index) => `src/${String(index)}.ts`);
