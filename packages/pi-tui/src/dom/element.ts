@@ -636,10 +636,35 @@ const LONGHANDS: ReadonlyMap<PropertyKey, readonly PropertyKey[]> = new Map([
 	["borderColor", ["borderTopColor", "borderRightColor", "borderBottomColor", "borderLeftColor"]],
 ]);
 
+function isStyleColor(value: unknown): value is StyleColor {
+	if (typeof value !== "object" || value === null) return false;
+	const kind = (value as { readonly kind?: unknown }).kind;
+	return kind === "theme" || kind === "alpha" || kind === "rgb" || kind === "indexed" || kind === "oklch";
+}
+
+function sameStyleColor(color: StyleColor, other: StyleColor): boolean {
+	if (color === other) return true;
+	if (color.kind === "theme") return other.kind === "theme" && color.name === other.name;
+	if (color.kind === "indexed") return other.kind === "indexed" && color.index === other.index;
+	if (color.kind === "rgb") {
+		return other.kind === "rgb" && color.r === other.r && color.g === other.g && color.b === other.b;
+	}
+	if (color.kind === "oklch") {
+		const { l, c, h } = color;
+		return other.kind === "oklch" && Object.is(l, other.l) && Object.is(c, other.c) && Object.is(h, other.h);
+	}
+	return other.kind === "alpha" && Object.is(color.alpha, other.alpha) && sameStyleColor(color.color, other.color);
+}
+
+function sameStyleValue(prev: unknown, next: unknown): boolean {
+	if (Object.is(prev, next)) return true;
+	return isStyleColor(prev) && isStyleColor(next) && sameStyleColor(prev, next);
+}
+
 const notifyingHandler: ProxyHandler<OwnedStyle> = {
 	set(target, key, value) {
 		clearLonghands(target, key);
-		if (!Object.is(Reflect.get(target, key), value)) {
+		if (!sameStyleValue(Reflect.get(target, key), value)) {
 			Reflect.set(target, key, value);
 			target[ownerSymbol][styleChangedSymbol](key);
 		}
