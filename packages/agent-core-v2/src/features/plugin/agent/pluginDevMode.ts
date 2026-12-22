@@ -1,0 +1,1116 @@
+import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+
+import type { ContextMessage } from '#/agent/contextMemory/types';
+import { IAgentLoopService } from '#/agent/loop/loop';
+import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
+import type { AgentCoreTool } from '#/agent/toolExecutor/toolExecutor';
+import { failedToolReturn, textToolReturn } from '#/agent/toolExecutor/toolPrepared';
+import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
+import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
+import { type IDisposable } from '#/_base/di/lifecycle';
+import { Service } from '#/_base/di/service';
+import { isPlainRecord } from '#/_base/utils/canonical-args';
+import { IConfigService } from '#/app/config/config';
+import { IFlagService } from '#/app/flag/flag';
+import { IAgentReminderService } from '#/features/reminder/reminderService';
+import { CREATE_KIMI_PLUGIN_SKILL } from '#/features/skill/catalog/builtin/create-kimi-plugin';
+import { AgentStatusUpdated } from '#/features/usage/agent/usageEvents';
+import { ISessionContext } from '#/session/sessionContext/sessionContext';
+import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
+import { IEventDispatcher } from '#/state/eventDispatcher';
+import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
+
+import { UI_PLUGINS_FLAG_ID } from '../app/flag';
+import { KIMI_PLUGIN_DIR_PATH, KIMI_PLUGIN_ROOT_PATH, parseManifest } from '../app/manifest';
+import { IPluginService } from '../app/plugin';
+import { normalizePluginId, PLUGIN_NAME_REGEX } from '../app/types';
+import { IPluginUiGovernanceService } from '../app/uiGovernance';
+
+export const PLUGIN_DEV_TOOL_NAMES = [
+  'plugin_scaffold',
+  'plugin_validate',
+  'plugin_install_or_reload',
+  'plugin_read_diagnostics',
+] as const;
+
+export type PluginDevToolName = (typeof PLUGIN_DEV_TOOL_NAMES)[number];
+
+const PLUGIN_DEV_METADATA_KEY = 'plugin_dev_mode';
+const PLUGIN_DEV_INJECTION_VARIANT = 'plugin_dev_mode';
+const PLUGIN_DEV_EXIT_DISCLOSURE = 'exit';
+const PLUGIN_DEV_DEDUP_MIN_TURNS = 2;
+const PLUGIN_DEV_FULL_REFRESH_TURNS = 5;
+
+const REMOVED_MANIFEST_TOP_KEYS = [
+  'browser',
+  'contributes',
+  'engines',
+  'tools',
+  'mentions',
+  'chatRenderers',
+  'agentProfiles',
+  'slashCommands',
+  'optionalScopes',
+  'optionalNetwork',
+] as const;
+
+const REMOVED_PERMISSION_KEYS = [
+  'connectableOrigins',
+  'optionalScopes',
+  'optionalNetwork',
+] as const;
+
+const REMOVED_RUNTIME_API_PATTERNS: ReadonlyArray<{
+  readonly pattern: RegExp;
+  readonly label: string;
+}> = [
+  { pattern: /\bconnectKimiHost\s*\(/, label: 'connectKimiHost()' },
+  { pattern: /\bctx\.workspace\.readFile\s*\(/, label: 'ctx.workspace.readFile()' },
+  { pattern: /\bctx\.llm\.completeFast\s*\(/, label: 'ctx.llm.completeFast()' },
+  { pattern: /\bctx\.agents\.registerProfile\s*\(/, label: 'ctx.agents.registerProfile()' },
+  { pattern: /\bctx\.permissions\.request\s*\(/, label: 'ctx.permissions.request()' },
+  { pattern: /\bctx\.workspaceStorage\b/, label: 'ctx.workspaceStorage' },
+  { pattern: /\bctx\.workspaceFs\b/, label: 'ctx.workspaceFs' },
+];
+
+const SCOPE_USAGE_RULES: ReadonlyArray<{
+  readonly scope: string;
+  readonly pattern: RegExp;
+}> = [
+  {
+    scope: 'session:read',
+    pattern: /\bctx\.session\.(?:getCurrent|get|getMessages|listTurns|onEvent)\s*\(/,
+  },
+  {
+    scope: 'session:write',
+    pattern:
+      /\b(?:ctx\.session\.(?:sendPrompt|fillDraft|steer|cancel)|ctx\.composer\.insertReference)\s*\(/,
+  },
+  {
+    scope: 'workspace:read',
+    pattern: /\bctx\.workspace\.(?:getCurrent|listSessions)\s*\(/,
+  },
+  {
+    scope: 'workspace:sessions',
+    pattern: /\bctx\.workspace\.(?:createSession|openSession|activateSession|removeMergedWorktree|removeWorktree)\s*\(/,
+  },
+  {
+    scope: 'workspace:all',
+    pattern: /\bctx\.workspace\.listWorkspaces\s*\(/,
+  },
+  {
+    scope: 'tools:register',
+    pattern: /\bctx\.tools\.register\s*\(/,
+  },
+  {
+    scope: 'hooks:register',
+    pattern: /\bctx\.hooks\.on\s*\(/,
+  },
+  {
+    scope: 'commands:register',
+    pattern: /\bctx\.commands\.register\s*\(/,
+  },
+  {
+    scope: 'mentions:register',
+    pattern: /\bctx\.composer\.registerMention(?:Source)?\s*\(/,
+  },
+  {
+    scope: 'plugins:manage',
+    pattern: /\bctx\.plugins\.(?:list|onChange|install|reload|openDetails)\s*\(/,
+  },
+];
+
+const SECRET_LEAK_PATTERNS: ReadonlyArray<{
+  readonly pattern: RegExp;
+  readonly label: string;
+}> = [
+  { pattern: /\bsk-[A-Za-z0-9_-]{20,}\b/, label: 'API secret key (sk-...)' },
+  { pattern: /\bghp_[A-Za-z0-9]{20,}\b/, label: 'GitHub personal access token (ghp_...)' },
+  { pattern: /\bglpat-[A-Za-z0-9_-]{20,}\b/, label: 'GitLab personal access token (glpat-...)' },
+  { pattern: /\bAKIA[0-9A-Z]{16}\b/, label: 'AWS access key ID (AKIA...)' },
+  {
+    pattern: /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/,
+    label: 'Embedded PEM private key',
+  },
+  {
+    pattern: /['"]Bearer\s+[A-Za-z0-9._-]{24,}['"]/,
+    label: 'Hardcoded Bearer credential token',
+  },
+];
+
+const CREATE_KIMI_PLUGIN_GUIDE = CREATE_KIMI_PLUGIN_SKILL.content.trim();
+
+const PLUGIN_DEV_FULL_REMINDER = [
+  'Plugin Dev mode is active across turns until the user dismisses it.',
+  '',
+  'You have 4 dedicated host tools mounted exclusively in Plugin Dev mode:',
+  '- `plugin_scaffold`: Generate a clean flat-manifest (`kimi.plugin.json`) + minimalist `.kc-*` (`dist/index.js`) skeleton with zero comments.',
+  '- `plugin_validate`: Statically validate `kimi.plugin.json`, entry module paths, least-privilege scopes, and zero hardcoded secrets.',
+  '- `plugin_install_or_reload`: Install or hot-reload the local plugin directory into Kimi Code so the user can test immediately.',
+  '- `plugin_read_diagnostics`: Read recent runtime errors, crashes, and blocked network/permission records from `plugin-data/<pluginId>/diagnostics.log`.',
+  '',
+  '### Dual Workflows (Select Automatically Based on User Intent)',
+  '1. **Create Workflow (building a new extension)**:',
+  '   - Clarify target UI slots (`pages`, `panels`, `sessionCards`), needed `ctx` capabilities, and external origins.',
+  '   - Run `plugin_scaffold` to generate the skeleton, then implement zero-comment ES module code in `dist/index.js` following the minimalist `.kc-*` hairline-row principles and `ctx.composer.insertReference` where helpful.',
+  '   - Run `plugin_validate` until `valid: true` with 0 errors and 0 leaked secrets, then call `plugin_install_or_reload`.',
+  '2. **Update & Debug Workflow (iterating on or fixing an existing extension)**:',
+  '   - Call `plugin_read_diagnostics` first to inspect actual runtime errors, network blocks, or permission denials in `diagnostics.log`, and read the existing `kimi.plugin.json` + `dist/index.js`.',
+  '   - Apply targeted fixes (keep JS/TS code comment-free, declare only required `permissions`, use `type: "secret"` settings for credentials).',
+  '   - Run `plugin_validate`, then call `plugin_install_or_reload` to hot-reload the updated extension.',
+  '',
+  CREATE_KIMI_PLUGIN_GUIDE,
+].join('\n');
+
+const PLUGIN_DEV_SPARSE_REMINDER =
+  'Plugin Dev mode remains active. Keep using `plugin_read_diagnostics` before debugging, `plugin_validate` before installing, and `plugin_install_or_reload` to hot-reload local changes; follow the flat `kimi.plugin.json` contract, zero-comment JS, and minimalist `.kc-*` hairline-row architecture.';
+
+const PLUGIN_DEV_EXIT_REMINDER =
+  'Plugin Dev mode is now off, and the `plugin_scaffold`, `plugin_validate`, `plugin_install_or_reload`, and `plugin_read_diagnostics` tools have been unmounted.';
+
+export interface IAgentPluginDevService {
+  readonly _serviceBrand: undefined;
+  readonly isActive: boolean;
+  setActive(active: boolean): Promise<void>;
+  enter(): Promise<void>;
+  exit(): Promise<void>;
+}
+
+export const IAgentPluginDevService: ServiceIdentifier<IAgentPluginDevService> =
+  createDecorator<IAgentPluginDevService>('agentPluginDevService');
+
+export class AgentPluginDevService extends Service implements IAgentPluginDevService {
+  declare readonly _serviceBrand: undefined;
+
+  private active = false;
+  private restoredPromise: Promise<void> | null = null;
+  private lastPublished: boolean | undefined;
+  private readonly mountedTools = new Map<string, IDisposable>();
+
+  constructor(
+    @IAgentScopeContext private readonly agentCtx: IAgentScopeContext,
+    @ISessionContext private readonly sessionCtx: ISessionContext,
+    @ISessionMetadata private readonly sessionMetadata: ISessionMetadata,
+    @IAgentToolRegistryService private readonly toolRegistry: IAgentToolRegistryService,
+    @IAgentLoopService private readonly loop: IAgentLoopService,
+    @IAgentReminderService reminder: IAgentReminderService,
+    @IPluginService private readonly pluginService: IPluginService,
+    @IPluginUiGovernanceService private readonly governance: IPluginUiGovernanceService,
+    @IFlagService private readonly flags: IFlagService,
+    @IConfigService config: IConfigService,
+    @IEventDispatcher private readonly dispatcher: IEventDispatcher,
+  ) {
+    super();
+
+    this._register({
+      dispose: () => {
+        this.unmountTools();
+      },
+    });
+
+    if (this.agentCtx.agentId === 'main') {
+      this.restoredPromise = this.restoreFromMetadata();
+      this._register(
+        this.dispatcher.afterRestore('pluginDevMode', async () => {
+          await this.restoreFromMetadata();
+        }),
+      );
+      this._register(
+        this.sessionMetadata.onDidChangeMetadata((ev) => {
+          if (ev.changed.includes('custom')) {
+            void this.restoreFromMetadata();
+          }
+        }),
+      );
+      this._register(
+        config.onDidChangeConfiguration(() => {
+          this.reconcileToolsAndBroadcast();
+        }),
+      );
+      this._register(
+        this.loop.addLoopHook({
+          id: 'pluginDevMode',
+          point: 'step.starting',
+          hook: async () => {
+            if (this.restoredPromise !== null) {
+              await this.restoredPromise;
+            }
+            this.syncMountedTools();
+          },
+        }),
+      );
+      this._register(
+        reminder.register<typeof PLUGIN_DEV_EXIT_DISCLOSURE>(
+          PLUGIN_DEV_INJECTION_VARIANT,
+          ({ injectedPositions, lastInjectedAt, lastDisclosure }) => {
+            if (!this.isActive) {
+              if (injectedPositions.length === 0 || lastDisclosure === PLUGIN_DEV_EXIT_DISCLOSURE) {
+                return undefined;
+              }
+              return {
+                content: PLUGIN_DEV_EXIT_REMINDER,
+                disclosure: PLUGIN_DEV_EXIT_DISCLOSURE,
+              };
+            }
+            if (injectedPositions.length === 0 || lastDisclosure === PLUGIN_DEV_EXIT_DISCLOSURE) {
+              return PLUGIN_DEV_FULL_REMINDER;
+            }
+            const variant = selectReminderVariant(lastInjectedAt, this.loop.history());
+            if (variant === 'full') return PLUGIN_DEV_FULL_REMINDER;
+            if (variant === 'sparse') return PLUGIN_DEV_SPARSE_REMINDER;
+            return undefined;
+          },
+        ),
+      );
+    }
+  }
+
+  get isActive(): boolean {
+    return (
+      this.agentCtx.agentId === 'main' &&
+      this.flags.enabled(UI_PLUGINS_FLAG_ID) &&
+      this.active
+    );
+  }
+
+  async enter(): Promise<void> {
+    await this.setActive(true);
+  }
+
+  async exit(): Promise<void> {
+    await this.setActive(false);
+  }
+
+  async setActive(nextActive: boolean): Promise<void> {
+    if (this.agentCtx.agentId !== 'main') return;
+    if (this.restoredPromise !== null) {
+      await this.restoredPromise.catch(() => undefined);
+    }
+    const desired = nextActive && this.flags.enabled(UI_PLUGINS_FLAG_ID);
+    this.active = desired;
+    this.reconcileToolsAndBroadcast();
+    await this.persistToMetadata(desired);
+  }
+
+  private async restoreFromMetadata(): Promise<void> {
+    if (this.agentCtx.agentId !== 'main') return;
+    try {
+      await this.sessionMetadata.ready;
+      const meta = await this.sessionMetadata.read();
+      const persisted = meta.custom?.[PLUGIN_DEV_METADATA_KEY] === true;
+      if (this.active !== persisted) {
+        this.active = persisted;
+      }
+      this.reconcileToolsAndBroadcast();
+    } catch {
+    } finally {
+      this.restoredPromise = null;
+    }
+  }
+
+  private async persistToMetadata(on: boolean): Promise<void> {
+    try {
+      await this.sessionMetadata.ready;
+      const current = await this.sessionMetadata.read();
+      const existingFlag = current.custom?.[PLUGIN_DEV_METADATA_KEY] === true;
+      if (existingFlag === on) return;
+      const nextCustom: Record<string, unknown> = { ...current.custom };
+      if (on) {
+        nextCustom[PLUGIN_DEV_METADATA_KEY] = true;
+      } else {
+        delete nextCustom[PLUGIN_DEV_METADATA_KEY];
+      }
+      await this.sessionMetadata.update({ custom: nextCustom }, { touchUpdatedAt: false });
+    } catch {}
+  }
+
+  private reconcileToolsAndBroadcast(): void {
+    this.syncMountedTools();
+    const effective = this.isActive;
+    if (this.lastPublished === effective) return;
+    this.lastPublished = effective;
+    void this.dispatcher.dispatch(
+      new AgentStatusUpdated({
+        agentId: this.agentCtx.agentId,
+        pluginDevMode: effective,
+      }),
+    );
+  }
+
+  private syncMountedTools(): void {
+    if (!this.isActive) {
+      this.unmountTools();
+      return;
+    }
+    const tools = this.buildDedicatedTools();
+    for (const tool of tools) {
+      if (this.mountedTools.has(tool.name)) {
+        this.loop.addActiveTool(tool.name);
+        continue;
+      }
+      if (
+        this.toolRegistry.resolve(tool.name) !== undefined ||
+        this.toolRegistry.isReserved(tool.name)
+      ) {
+        continue;
+      }
+      const disposable = this.toolRegistry.register(tool, { source: 'user' });
+      this.mountedTools.set(tool.name, disposable);
+      this.loop.addActiveTool(tool.name);
+    }
+  }
+
+  private unmountTools(): void {
+    if (this.mountedTools.size === 0) return;
+    for (const [name, disposable] of this.mountedTools) {
+      disposable.dispose();
+      this.loop.removeActiveTool(name);
+    }
+    this.mountedTools.clear();
+  }
+
+  private resolveTargetDir(rawDir: unknown): string {
+    const text = typeof rawDir === 'string' ? rawDir.trim() : '';
+    if (!text) {
+      throw new Error('A non-empty directory path is required');
+    }
+    return path.isAbsolute(text) ? path.resolve(text) : path.resolve(this.sessionCtx.cwd, text);
+  }
+
+  private buildDedicatedTools(): readonly AgentCoreTool[] {
+    return [
+      this.createScaffoldTool(),
+      this.createValidateTool(),
+      this.createInstallOrReloadTool(),
+      this.createReadDiagnosticsTool(),
+    ];
+  }
+
+  private createScaffoldTool(): AgentCoreTool {
+    return {
+      name: 'plugin_scaffold',
+      description:
+        'Generate a standard Kimi Code extension skeleton using the flat top-level kimi.plugin.json contract and minimalist .kc-* hairline-row UI primitives with zero JS comments.',
+      parameters: {
+        type: 'object',
+        properties: {
+          pluginDir: {
+            type: 'string',
+            description: 'Target directory path for the extension package.',
+          },
+          name: {
+            type: 'string',
+            description: 'Extension id matching /^[A-Za-z0-9_-]+$/ (lowercase recommended).',
+          },
+          displayName: {
+            type: 'string',
+            description: 'Human-readable extension title.',
+          },
+          description: {
+            type: 'string',
+            description: 'Short extension description.',
+          },
+          slots: {
+            type: 'array',
+            items: { type: 'string', enum: ['page', 'panel', 'sessionCard'] },
+            description: 'UI slots to scaffold (defaults to ["page"]).',
+          },
+          includeMention: {
+            type: 'boolean',
+            description: 'Include an @ mention source and ctx.composer.insertReference button.',
+          },
+          overwrite: {
+            type: 'boolean',
+            description: 'Overwrite existing files when true (defaults to false).',
+          },
+        },
+        required: ['pluginDir', 'name'],
+      },
+      prepare: (ctx) => {
+        const args = isPlainRecord(ctx.args) ? ctx.args : {};
+        const name = typeof args['name'] === 'string' ? args['name'] : 'extension';
+        const display: ToolInputDisplay = {
+          kind: 'generic',
+          summary: `Scaffold extension "${name}"`,
+          detail: args,
+        };
+        return {
+          type: 'execute',
+          prepared: {
+            approvalRule: 'plugin_scaffold',
+            description: `Scaffold extension "${name}"`,
+            display,
+          },
+        };
+      },
+      execute: async (ctx) => {
+        try {
+          const args = isPlainRecord(ctx.args) ? ctx.args : {};
+          const rawName = typeof args['name'] === 'string' ? args['name'].trim() : '';
+          if (!rawName || !PLUGIN_NAME_REGEX.test(rawName)) {
+            return failedToolReturn(
+              `Invalid extension name "${rawName}". Must match ${String(PLUGIN_NAME_REGEX)}.`,
+            );
+          }
+          const pluginId = normalizePluginId(rawName);
+          const targetDir = this.resolveTargetDir(
+            args['pluginDir'] ?? args['targetDir'] ?? args['directory'],
+          );
+          const displayName =
+            typeof args['displayName'] === 'string' && args['displayName'].trim().length > 0
+              ? args['displayName'].trim()
+              : pluginId
+                  .split(/[-_.]/)
+                  .filter(Boolean)
+                  .map((part) => part[0]!.toUpperCase() + part.slice(1))
+                  .join(' ');
+          const description =
+            typeof args['description'] === 'string' && args['description'].trim().length > 0
+              ? args['description'].trim()
+              : `${displayName} extension for Kimi Code`;
+          const rawSlots = Array.isArray(args['slots'])
+            ? args['slots'].filter(
+                (item): item is 'page' | 'panel' | 'sessionCard' =>
+                  item === 'page' || item === 'panel' || item === 'sessionCard',
+              )
+            : [];
+          const slots: ReadonlyArray<'page' | 'panel' | 'sessionCard'> =
+            rawSlots.length > 0 ? [...new Set(rawSlots)] : ['page'];
+          const includeMention = args['includeMention'] === true;
+          const overwrite = args['overwrite'] === true;
+
+          const manifestPath = path.join(targetDir, KIMI_PLUGIN_ROOT_PATH);
+          const entryPath = path.join(targetDir, 'dist', 'index.js');
+          if (!overwrite) {
+            const existingManifest = await stat(manifestPath).catch(() => undefined);
+            const existingEntry = await stat(entryPath).catch(() => undefined);
+            if (existingManifest !== undefined || existingEntry !== undefined) {
+              return failedToolReturn(
+                `Target directory "${targetDir}" already contains extension files. Pass overwrite: true to replace them.`,
+              );
+            }
+          }
+
+          const scopes = ['session:write', 'workspace:read'];
+          if (includeMention) scopes.push('mentions:register');
+
+          const manifestObj: Record<string, unknown> = {
+            name: pluginId,
+            displayName,
+            version: '0.1.0',
+            apiVersion: 1,
+            description,
+            icon: 'plugin',
+            main: './dist/index.js',
+            ...(slots.includes('page')
+              ? { pages: [{ id: 'home', title: displayName, icon: 'plugin' }] }
+              : {}),
+            ...(slots.includes('panel')
+              ? { panels: [{ id: 'inspector', title: `${displayName} Panel`, keepAlive: true }] }
+              : {}),
+            ...(slots.includes('sessionCard')
+              ? {
+                  sessionCards: [
+                    { id: 'status', title: displayName, order: 20, collapsed: true },
+                  ],
+                }
+              : {}),
+            settings: [],
+            permissions: {
+              scopes,
+            },
+          };
+
+          const entryCode = buildScaffoldEntryJs({
+            pluginId,
+            displayName,
+            slots,
+            includeMention,
+          });
+
+          await mkdir(path.join(targetDir, 'dist'), { recursive: true });
+          await writeFile(manifestPath, `${JSON.stringify(manifestObj, null, 2)}\n`, 'utf8');
+          await writeFile(entryPath, entryCode, 'utf8');
+
+          return textToolReturn(
+            JSON.stringify(
+              {
+                ok: true,
+                pluginId,
+                targetDir,
+                files: [manifestPath, entryPath],
+              },
+              null,
+              2,
+            ),
+          );
+        } catch (error) {
+          return failedToolReturn(
+            error instanceof Error ? error.message : String(error),
+          );
+        }
+      },
+    };
+  }
+
+  private defineDevTool(spec: {
+    readonly name: (typeof PLUGIN_DEV_TOOL_NAMES)[number];
+    readonly description: string;
+    readonly parameters: AgentCoreTool['parameters'];
+    readonly summarize: (args: Record<string, unknown>) => string;
+    readonly run: (args: Record<string, unknown>) => Promise<ReturnType<typeof textToolReturn>>;
+  }): AgentCoreTool {
+    return {
+      name: spec.name,
+      description: spec.description,
+      parameters: spec.parameters,
+      prepare: (ctx) => {
+        const args = isPlainRecord(ctx.args) ? ctx.args : {};
+        const summary = spec.summarize(args);
+        const display: ToolInputDisplay = {
+          kind: 'generic',
+          summary,
+          detail: args,
+        };
+        return {
+          type: 'execute',
+          prepared: {
+            approvalRule: spec.name,
+            description: summary,
+            display,
+          },
+        };
+      },
+      execute: async (ctx) => {
+        try {
+          const args = isPlainRecord(ctx.args) ? ctx.args : {};
+          return await spec.run(args);
+        } catch (error) {
+          return failedToolReturn(error instanceof Error ? error.message : String(error));
+        }
+      },
+    };
+  }
+
+  private createValidateTool(): AgentCoreTool {
+    return this.defineDevTool({
+      name: 'plugin_validate',
+      description:
+        'Statically validate a local Kimi Code extension directory: checks flat kimi.plugin.json schema, entry module existence, least-privilege scopes, and zero hardcoded secrets.',
+      parameters: {
+        type: 'object',
+        properties: {
+          pluginDir: {
+            type: 'string',
+            description: 'Local directory path containing kimi.plugin.json.',
+          },
+        },
+        required: ['pluginDir'],
+      },
+      summarize: (args) =>
+        `Validate extension at "${typeof args['pluginDir'] === 'string' ? args['pluginDir'] : '.'}"`,
+      run: async (args) => {
+        const pluginDir = this.resolveTargetDir(
+          args['pluginDir'] ?? args['targetDir'] ?? args['directory'],
+        );
+        const report = await runStaticPluginValidation(pluginDir);
+        return textToolReturn(JSON.stringify(report, null, 2));
+      },
+    });
+  }
+
+  private createInstallOrReloadTool(): AgentCoreTool {
+    return this.defineDevTool({
+      name: 'plugin_install_or_reload',
+      description:
+        'Install or hot-reload a local extension directory into Kimi Code after validation passes.',
+      parameters: {
+        type: 'object',
+        properties: {
+          pluginDir: {
+            type: 'string',
+            description: 'Local extension directory path.',
+          },
+          grantPermissions: {
+            type: 'boolean',
+            description:
+              'Grant declared sandbox/scope permissions for local development testing (defaults to true). Local child-process trust remains preserved from user confirmation.',
+          },
+        },
+        required: ['pluginDir'],
+      },
+      summarize: (args) =>
+        `Install or reload extension from "${typeof args['pluginDir'] === 'string' ? args['pluginDir'] : '.'}"`,
+      run: async (args) => {
+        const pluginDir = this.resolveTargetDir(
+          args['pluginDir'] ?? args['targetDir'] ?? args['directory'],
+        );
+        const validation = await runStaticPluginValidation(pluginDir);
+        if (!validation.valid || !validation.pluginId) {
+          return failedToolReturn(
+            `Extension validation failed before install:\n${JSON.stringify(validation, null, 2)}`,
+          );
+        }
+
+        const existingList = await this.pluginService.listPlugins();
+        const existing = existingList.find((item) => item.id === validation.pluginId);
+        let preserveLocalTrust = false;
+        if (existing !== undefined && validation.trustLevel === 'local-process') {
+          preserveLocalTrust = await this.governance.isLocalProcessTrusted(
+            existing.id,
+            existing.ui,
+            existing.trustLevel,
+          );
+        }
+
+        const summary = await this.pluginService.installPlugin({
+          source: pluginDir,
+          grantPermissions: args['grantPermissions'] !== false,
+          trustLocalProcess:
+            validation.trustLevel === 'local-process' ? preserveLocalTrust : false,
+        });
+        const governanceSnap = await this.governance.getSnapshot(
+          summary.id,
+          summary.ui,
+          summary.trustLevel,
+        );
+
+        return textToolReturn(
+          JSON.stringify(
+            {
+              ok: true,
+              action: existing ? 'reloaded' : 'installed',
+              pluginId: summary.id,
+              version: summary.version ?? '0.0.0',
+              enabled: summary.enabled,
+              trustLevel: summary.trustLevel ?? 'sandbox',
+              localProcessTrusted: governanceSnap.localProcessTrusted,
+              requiresUserLocalProcessConfirmation:
+                (summary.trustLevel ?? 'sandbox') === 'local-process' &&
+                !governanceSnap.localProcessTrusted,
+              warnings: validation.warnings,
+            },
+            null,
+            2,
+          ),
+        );
+      },
+    });
+  }
+
+  private createReadDiagnosticsTool(): AgentCoreTool {
+    return this.defineDevTool({
+      name: 'plugin_read_diagnostics',
+      description:
+        'Read recent runtime errors, crashes, and blocked network/permission entries from plugin-data/<pluginId>/diagnostics.log.',
+      parameters: {
+        type: 'object',
+        properties: {
+          pluginId: {
+            type: 'string',
+            description: 'Target installed or tested plugin id.',
+          },
+          tailLines: {
+            type: 'number',
+            description: 'Maximum number of recent lines to return (1-200, default 50).',
+          },
+        },
+        required: ['pluginId'],
+      },
+      summarize: (args) =>
+        `Read diagnostics.log for "${typeof args['pluginId'] === 'string' ? args['pluginId'] : ''}"`,
+      run: async (args) => {
+        const rawId = typeof args['pluginId'] === 'string' ? args['pluginId'].trim() : '';
+        if (!rawId) {
+          return failedToolReturn('pluginId is required');
+        }
+        const tailLines =
+          typeof args['tailLines'] === 'number' && Number.isFinite(args['tailLines'])
+            ? args['tailLines']
+            : 50;
+        const result = await this.governance.readDiagnostics(rawId, tailLines);
+        return textToolReturn(JSON.stringify(result, null, 2));
+      },
+    });
+  }
+}
+
+interface StaticPluginValidationReport {
+  readonly valid: boolean;
+  readonly pluginId?: string;
+  readonly trustLevel?: string;
+  readonly errors: readonly string[];
+  readonly warnings: readonly string[];
+}
+
+async function collectPluginJsFiles(rootDir: string): Promise<string[]> {
+  const results: string[] = [];
+  async function walk(currentDir: string, depth: number): Promise<void> {
+    if (depth > 4) return;
+    const entries = await readdir(currentDir, { withFileTypes: true }).catch(() => []);
+    for (const entry of entries) {
+      if (entry.name === 'node_modules' || entry.name.startsWith('.')) continue;
+      const fullPath = path.join(currentDir, entry.name);
+      if (entry.isDirectory()) {
+        await walk(fullPath, depth + 1);
+      } else if (entry.isFile() && /\.(?:m?js|ts)$/i.test(entry.name)) {
+        results.push(fullPath);
+      }
+    }
+  }
+  await walk(rootDir, 0);
+  return results;
+}
+
+async function runStaticPluginValidation(pluginDir: string): Promise<StaticPluginValidationReport> {
+  const errors: string[] = [];
+  const warnings: string[] = [];
+
+  const parsed = await parseManifest(pluginDir);
+  for (const diag of parsed.diagnostics) {
+    if (diag.severity === 'error') {
+      errors.push(diag.message);
+    } else {
+      warnings.push(diag.message);
+    }
+  }
+
+  const rawManifestPath =
+    parsed.manifestPath ??
+    path.join(pluginDir, KIMI_PLUGIN_ROOT_PATH);
+  const fallbackManifestPath = path.join(pluginDir, KIMI_PLUGIN_DIR_PATH);
+  const rawJsonText = await readFile(rawManifestPath, 'utf8').catch(() =>
+    readFile(fallbackManifestPath, 'utf8').catch(() => ''),
+  );
+
+  if (rawJsonText) {
+    try {
+      const rawObj = JSON.parse(rawJsonText) as Record<string, unknown>;
+      for (const removedKey of REMOVED_MANIFEST_TOP_KEYS) {
+        if (rawObj[removedKey] !== undefined) {
+          errors.push(
+            `Manifest uses removed top-level field "${removedKey}". Use the flat top-level contract (apiVersion, main, pages, panels, sessionCards, settings, permissions).`,
+          );
+        }
+      }
+      if (isPlainRecord(rawObj['permissions'])) {
+        for (const removedPermKey of REMOVED_PERMISSION_KEYS) {
+          if (rawObj['permissions'][removedPermKey] !== undefined) {
+            errors.push(
+              `Manifest "permissions.${removedPermKey}" has been removed. Declare static network, sandbox, and scopes only.`,
+            );
+          }
+        }
+      }
+      if (Array.isArray(rawObj['settings'])) {
+        for (const item of rawObj['settings']) {
+          if (!isPlainRecord(item)) continue;
+          const key = typeof item['key'] === 'string' ? item['key'] : '';
+          const type = typeof item['type'] === 'string' ? item['type'] : '';
+          if (
+            /(?:secret|token|apikey|api_key|password|passwd|private_key)/i.test(key) &&
+            type !== 'secret'
+          ) {
+            errors.push(
+              `Setting "${key}" looks like a credential and must use "type": "secret" without a plaintext default.`,
+            );
+          }
+        }
+      }
+    } catch {}
+
+    for (const rule of SECRET_LEAK_PATTERNS) {
+      if (rule.pattern.test(rawJsonText)) {
+        errors.push(`Potential secret leaked in manifest: ${rule.label}`);
+      }
+    }
+  }
+
+  const jsFiles = await collectPluginJsFiles(pluginDir);
+  let combinedCode = '';
+  for (const file of jsFiles) {
+    const rel = path.relative(pluginDir, file);
+    const content = await readFile(file, 'utf8').catch(() => '');
+    combinedCode += `\n${content}`;
+    for (const rule of SECRET_LEAK_PATTERNS) {
+      if (rule.pattern.test(content)) {
+        errors.push(`Potential hardcoded secret in "${rel}": ${rule.label}`);
+      }
+    }
+    for (const removedApi of REMOVED_RUNTIME_API_PATTERNS) {
+      if (removedApi.pattern.test(content)) {
+        errors.push(`"${rel}" calls removed runtime API ${removedApi.label}`);
+      }
+    }
+  }
+
+  if (parsed.manifest !== undefined && combinedCode.length > 0) {
+    const declaredScopes = new Set<string>(parsed.manifest.ui?.permissions?.scopes ?? []);
+    const hasWorkspaceAll = declaredScopes.has('workspace:all');
+    const usedScopes = new Set<string>();
+
+    for (const rule of SCOPE_USAGE_RULES) {
+      if (rule.pattern.test(combinedCode)) {
+        usedScopes.add(rule.scope);
+        const coveredByAll =
+          hasWorkspaceAll &&
+          (rule.scope === 'workspace:read' || rule.scope === 'workspace:sessions');
+        if (!declaredScopes.has(rule.scope) && !coveredByAll) {
+          errors.push(
+            `Code uses APIs requiring scope "${rule.scope}", which is missing from permissions.scopes.`,
+          );
+        }
+      }
+    }
+
+    for (const scope of declaredScopes) {
+      if (scope === 'workspace:all') continue;
+      if (!usedScopes.has(scope)) {
+        warnings.push(
+          `Scope "${scope}" is declared in permissions.scopes without matching ctx API usage in local scripts (verify least-privilege).`,
+        );
+      }
+    }
+  }
+
+  return {
+    valid: errors.length === 0 && parsed.manifest !== undefined,
+    ...(parsed.manifest !== undefined
+      ? {
+          pluginId: normalizePluginId(parsed.manifest.name),
+          trustLevel: parsed.manifest.trustLevel ?? 'sandbox',
+        }
+      : {}),
+    errors,
+    warnings,
+  };
+}
+
+function buildScaffoldEntryJs(input: {
+  readonly pluginId: string;
+  readonly displayName: string;
+  readonly slots: ReadonlyArray<'page' | 'panel' | 'sessionCard'>;
+  readonly includeMention: boolean;
+}): string {
+  const lines: string[] = [
+    `const SAMPLE_ITEMS = [`,
+    `  { id: 'item-1', title: 'Release Readiness', meta: 'v0.1.0', status: 'Ready', tone: 'success', summary: 'All contract and UI checks are green.', details: 'Verified flat manifest fields, hairline row spacing, and least-privilege scopes.' },`,
+    `  { id: 'item-2', title: 'Diagnostics Audit', meta: '2 notes', status: 'Review', tone: 'info', summary: 'Review sandbox network allowlist before packaging.', details: 'Confirm every external origin is listed in permissions.network.' }`,
+    `];`,
+    ``,
+    `export async function activate(ctx) {`,
+  ];
+
+  if (input.includeMention) {
+    lines.push(
+      `  ctx.composer.registerMention({`,
+      `    id: 'items',`,
+      `    title: ${JSON.stringify(input.displayName)},`,
+      `    async search(query) {`,
+      `      const q = String(query || '').trim().toLowerCase();`,
+      `      return SAMPLE_ITEMS.filter((it) => !q || it.title.toLowerCase().includes(q)).map((it) => ({`,
+      `        id: it.id,`,
+      `        label: it.title,`,
+      `        meta: it.meta`,
+      `      }));`,
+      `    },`,
+      `    async resolve(id) {`,
+      `      const hit = SAMPLE_ITEMS.find((it) => it.id === id);`,
+      `      return hit ? hit.title + ': ' + hit.details : '';`,
+      `    }`,
+      `  });`,
+      ``,
+    );
+  }
+
+  if (input.slots.includes('page')) {
+    lines.push(
+      `  ctx.ui.registerPage({`,
+      `    id: 'home',`,
+      `    title: ${JSON.stringify(input.displayName)},`,
+      `    mount(el) {`,
+      `      let query = '';`,
+      `      let selected = null;`,
+      ``,
+      `      function render() {`,
+      `        el.textContent = '';`,
+      `        const page = document.createElement('div');`,
+      `        page.className = 'kc-container';`,
+      ``,
+      `        if (selected) {`,
+      `          const nav = document.createElement('div');`,
+      `          nav.className = 'kc-breadcrumb';`,
+      `          const back = document.createElement('button');`,
+      `          back.type = 'button';`,
+      `          back.className = 'kc-breadcrumb-back';`,
+      `          back.textContent = ${JSON.stringify(input.displayName)};`,
+      `          back.addEventListener('click', () => { selected = null; render(); });`,
+      `          const sep = document.createElement('span');`,
+      `          sep.className = 'kc-breadcrumb-sep';`,
+      `          sep.textContent = '/';`,
+      `          const cur = document.createElement('span');`,
+      `          cur.className = 'kc-breadcrumb-current';`,
+      `          cur.textContent = selected.title;`,
+      `          nav.append(back, sep, cur);`,
+      ``,
+      `          const group = document.createElement('div');`,
+      `          group.className = 'kc-group';`,
+      `          const row = document.createElement('div');`,
+      `          row.className = 'kc-group-row';`,
+      `          const desc = document.createElement('span');`,
+      `          desc.textContent = selected.details;`,
+      `          const citeBtn = document.createElement('button');`,
+      `          citeBtn.type = 'button';`,
+      `          citeBtn.className = 'kc-btn';`,
+      `          citeBtn.textContent = 'Cite in Composer';`,
+      `          citeBtn.addEventListener('click', () => {`,
+      input.includeMention
+        ? `            void ctx.composer.insertReference({ mentionId: 'items', itemId: selected.id, label: selected.title });`
+        : `            void ctx.composer.insertReference({ label: selected.title, content: selected.details });`,
+      `          });`,
+      `          row.append(desc, citeBtn);`,
+      `          group.appendChild(row);`,
+      `          page.append(nav, group);`,
+      `          el.appendChild(page);`,
+      `          return;`,
+      `        }`,
+      ``,
+      `        const toolbar = document.createElement('div');`,
+      `        toolbar.className = 'kc-toolbar';`,
+      `        const searchWrap = document.createElement('label');`,
+      `        searchWrap.className = 'kc-search';`,
+      `        const inputEl = document.createElement('input');`,
+      `        inputEl.className = 'kc-search-input';`,
+      `        inputEl.placeholder = 'Filter items...';`,
+      `        inputEl.value = query;`,
+      `        inputEl.addEventListener('input', (ev) => { query = ev.target.value; render(); });`,
+      `        searchWrap.appendChild(inputEl);`,
+      `        toolbar.appendChild(searchWrap);`,
+      ``,
+      `        const list = document.createElement('div');`,
+      `        list.className = 'kc-row-list';`,
+      `        const visible = SAMPLE_ITEMS.filter((it) => !query || it.title.toLowerCase().includes(query.toLowerCase()));`,
+      `        for (const item of visible) {`,
+      `          const row = document.createElement('div');`,
+      `          row.className = 'kc-row';`,
+      `          row.addEventListener('click', () => { selected = item; render(); });`,
+      `          const main = document.createElement('div');`,
+      `          main.className = 'kc-row-main';`,
+      `          const icon = document.createElement('div');`,
+      `          icon.className = 'kc-item-icon';`,
+      `          icon.textContent = item.title.slice(0, 1);`,
+      `          const body = document.createElement('div');`,
+      `          body.className = 'kc-row-body';`,
+      `          const head = document.createElement('div');`,
+      `          head.className = 'kc-row-head';`,
+      `          const title = document.createElement('span');`,
+      `          title.className = 'kc-row-title';`,
+      `          title.textContent = item.title;`,
+      `          const meta = document.createElement('span');`,
+      `          meta.className = 'kc-row-meta';`,
+      `          meta.textContent = item.meta;`,
+      `          head.append(title, meta);`,
+      `          const desc = document.createElement('div');`,
+      `          desc.className = 'kc-row-desc';`,
+      `          desc.textContent = item.summary;`,
+      `          body.append(head, desc);`,
+      `          main.append(icon, body);`,
+      `          const actions = document.createElement('div');`,
+      `          actions.className = 'kc-row-actions';`,
+      `          const status = document.createElement('span');`,
+      `          status.className = 'kc-status kc-status--' + item.tone;`,
+      `          status.textContent = item.status;`,
+      `          actions.appendChild(status);`,
+      `          row.append(main, actions);`,
+      `          list.appendChild(row);`,
+      `        }`,
+      `        page.append(toolbar, list);`,
+      `        el.appendChild(page);`,
+      `      }`,
+      ``,
+      `      render();`,
+      `    }`,
+      `  });`,
+      ``,
+    );
+  }
+
+  if (input.slots.includes('panel')) {
+    lines.push(
+      `  ctx.ui.registerPanel({`,
+      `    id: 'inspector',`,
+      `    title: ${JSON.stringify(`${input.displayName} Panel`)},`,
+      `    keepAlive: true,`,
+      `    mount(el) {`,
+      `      const list = document.createElement('div');`,
+      `      list.className = 'kc-row-list';`,
+      `      for (const item of SAMPLE_ITEMS) {`,
+      `        const row = document.createElement('div');`,
+      `        row.className = 'kc-row';`,
+      `        const body = document.createElement('div');`,
+      `        body.className = 'kc-row-body';`,
+      `        const title = document.createElement('div');`,
+      `        title.className = 'kc-row-title';`,
+      `        title.textContent = item.title;`,
+      `        const desc = document.createElement('div');`,
+      `        desc.className = 'kc-row-desc';`,
+      `        desc.textContent = item.summary;`,
+      `        body.append(title, desc);`,
+      `        row.appendChild(body);`,
+      `        list.appendChild(row);`,
+      `      }`,
+      `      el.appendChild(list);`,
+      `    }`,
+      `  });`,
+      ``,
+    );
+  }
+
+  if (input.slots.includes('sessionCard')) {
+    lines.push(
+      `  ctx.ui.registerSessionCard({`,
+      `    id: 'status',`,
+      `    mount(el, card) {`,
+      `      card.setSummary(String(SAMPLE_ITEMS.length) + ' active', 'success');`,
+      `      const list = document.createElement('div');`,
+      `      list.className = 'kc-row-list';`,
+      `      for (const item of SAMPLE_ITEMS) {`,
+      `        const row = document.createElement('div');`,
+      `        row.className = 'kc-row';`,
+      `        const title = document.createElement('span');`,
+      `        title.className = 'kc-row-title';`,
+      `        title.textContent = item.title;`,
+      `        const meta = document.createElement('span');`,
+      `        meta.className = 'kc-row-meta';`,
+      `        meta.textContent = item.status;`,
+      `        row.append(title, meta);`,
+      `        list.appendChild(row);`,
+      `      }`,
+      `      el.appendChild(list);`,
+      `    }`,
+      `  });`,
+    );
+  }
+
+  lines.push(`}`, ``);
+  return lines.join('\n');
+}
+
+function selectReminderVariant(
+  injectedAt: number | null,
+  history: readonly ContextMessage[],
+): 'full' | 'sparse' | null {
+  if (injectedAt === null) return 'full';
+  let assistantTurnsSince = 0;
+  for (let i = injectedAt + 1; i < history.length; i += 1) {
+    const message = history[i];
+    if (message === undefined) continue;
+    if (message.role === 'assistant') {
+      assistantTurnsSince += 1;
+    }
+  }
+  if (assistantTurnsSince >= PLUGIN_DEV_FULL_REFRESH_TURNS) return 'full';
+  if (assistantTurnsSince >= PLUGIN_DEV_DEDUP_MIN_TURNS) return 'sparse';
+  return null;
+}

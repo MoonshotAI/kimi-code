@@ -1,0 +1,1593 @@
+export interface RenderPluginHostHtmlOptions {
+  readonly bridgeSrc?: string;
+  readonly cssSrc?: string;
+  readonly pluginId?: string;
+  readonly entrySrc?: string;
+  readonly theme?: 'light' | 'dark';
+}
+
+function escapeHtmlAttr(value: string): string {
+  return value
+    .replaceAll('&', '&amp;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;');
+}
+
+export function renderPluginHostHtml(
+  optionsOrBridgeSrc: RenderPluginHostHtmlOptions | string = './bridge.js',
+): string {
+  const opts: RenderPluginHostHtmlOptions =
+    typeof optionsOrBridgeSrc === 'string'
+      ? { bridgeSrc: optionsOrBridgeSrc }
+      : optionsOrBridgeSrc;
+  const bridgeSrc = opts.bridgeSrc ?? './bridge.js';
+  const cssSrc =
+    opts.cssSrc ??
+    (bridgeSrc.startsWith('../_runtime/') ? '../_runtime/kimi-ui.css' : './kimi-ui.css');
+  const theme = opts.theme === 'dark' ? 'dark' : 'light';
+  const pluginAttr =
+    opts.pluginId !== undefined ? ` data-plugin-id="${escapeHtmlAttr(opts.pluginId)}"` : '';
+  const entryAttr =
+    opts.entrySrc !== undefined ? ` data-entry-src="${escapeHtmlAttr(opts.entrySrc)}"` : '';
+
+  return `<!doctype html>
+<html data-color-scheme="${theme}">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="stylesheet" href="${escapeHtmlAttr(cssSrc)}" />
+    <style>
+      html, body, #kimi-plugin-root {
+        width: 100%;
+        height: 100%;
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+      }
+      html[data-kimi-view-mode="sessionCard"],
+      html[data-kimi-view-mode="sessionCard"] body {
+        height: auto;
+        min-height: 0;
+        background: transparent;
+        overflow-x: hidden;
+      }
+      html[data-kimi-view-mode="sessionCard"] #kimi-plugin-root {
+        height: auto;
+        min-height: 0;
+        background: transparent;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="kimi-plugin-root"${pluginAttr}${entryAttr}></div>
+    <script type="module" src="${escapeHtmlAttr(bridgeSrc)}"></script>
+  </body>
+</html>
+`;
+}
+
+export const PLUGIN_HOST_HTML = renderPluginHostHtml({ bridgeSrc: './bridge.js' });
+
+export const PLUGIN_BRIDGE_JS = `const SESSION_CARD_MAX_HEIGHT = 260;
+
+function createMemoryStorageShim() {
+  const store = new Map();
+  return {
+    get length() {
+      return store.size;
+    },
+    clear() {
+      store.clear();
+    },
+    getItem(key) {
+      const k = String(key);
+      return store.has(k) ? store.get(k) : null;
+    },
+    key(index) {
+      const idx = Number(index);
+      if (!Number.isInteger(idx) || idx < 0) return null;
+      return Array.from(store.keys())[idx] ?? null;
+    },
+    removeItem(key) {
+      store.delete(String(key));
+    },
+    setItem(key, value) {
+      store.set(String(key), String(value));
+    },
+  };
+}
+
+function installOpaqueOriginStorageShims() {
+  if (typeof globalThis === 'undefined') return;
+  for (const prop of ['localStorage', 'sessionStorage']) {
+    let blocked = false;
+    try {
+      const candidate = globalThis[prop];
+      if (!candidate) {
+        blocked = true;
+      } else {
+        void candidate.length;
+      }
+    } catch {
+      blocked = true;
+    }
+    if (blocked) {
+      const shim = createMemoryStorageShim();
+      try {
+        Object.defineProperty(globalThis, prop, {
+          configurable: true,
+          enumerable: true,
+          get() {
+            return shim;
+          },
+        });
+      } catch {}
+    }
+  }
+}
+
+installOpaqueOriginStorageShims();
+
+function syncDocumentTheme(theme) {
+  if (typeof document === 'undefined' || !document.documentElement) return;
+  const normalized = theme === 'dark' ? 'dark' : 'light';
+  document.documentElement.setAttribute('data-color-scheme', normalized);
+}
+
+function bytesToBase64(input) {
+  const bytes = input instanceof Uint8Array
+    ? input
+    : input instanceof ArrayBuffer
+      ? new Uint8Array(input)
+      : ArrayBuffer.isView(input)
+        ? new Uint8Array(input.buffer, input.byteOffset, input.byteLength)
+        : new Uint8Array(0);
+  if (typeof Buffer !== 'undefined' && typeof Buffer.from === 'function') {
+    return Buffer.from(bytes).toString('base64');
+  }
+  let binary = '';
+  for (let i = 0; i < bytes.byteLength; i += 1) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary);
+}
+
+function base64ToBytes(b64) {
+  if (typeof b64 !== 'string' || b64.length === 0) return new Uint8Array(0);
+  if (typeof Buffer !== 'undefined' && typeof Buffer.from === 'function') {
+    const buf = Buffer.from(b64, 'base64');
+    return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+  }
+  const binary = atob(b64);
+  const out = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    out[i] = binary.charCodeAt(i);
+  }
+  return out;
+}
+
+function toHybridDisposable(cleanup) {
+  let disposed = false;
+  const run = () => {
+    if (disposed) return;
+    disposed = true;
+    cleanup();
+  };
+  run.dispose = run;
+  return run;
+}
+
+function createNoopDisposable() {
+  return toHybridDisposable(() => {});
+}
+
+let nextSeq = 1;
+function nextId(prefix) {
+  const n = nextSeq++;
+  return prefix + '_' + Date.now().toString(36) + '_' + n.toString(36) + '_' + Math.random().toString(36).slice(2, 8);
+}
+
+function resolveStorageScope(opts) {
+  return opts && typeof opts === 'object' && opts.scope === 'workspace' ? 'workspace' : 'global';
+}
+
+function renderLegacySessionCardDom(container, data) {
+  if (!container || typeof document === 'undefined') return;
+  container.replaceChildren();
+  if (!data || typeof data !== 'object') return;
+
+  const wrap = document.createElement('div');
+  wrap.style.display = 'flex';
+  wrap.style.flexDirection = 'column';
+  wrap.style.gap = '6px';
+  wrap.style.fontSize = '12px';
+
+  if (data.progress && typeof data.progress.ratio === 'number') {
+    const track = document.createElement('div');
+    track.style.height = '4px';
+    track.style.borderRadius = '999px';
+    track.style.overflow = 'hidden';
+    track.style.background = 'var(--color-line)';
+    const fill = document.createElement('div');
+    const clamped = Math.min(1, Math.max(0, Number.isFinite(data.progress.ratio) ? data.progress.ratio : 0));
+    fill.style.height = '100%';
+    fill.style.width = Math.round(clamped * 100) + '%';
+    fill.style.borderRadius = '999px';
+    fill.style.background =
+      data.progress.tone === 'danger'
+        ? 'var(--color-danger)'
+        : data.progress.tone === 'warning'
+          ? 'var(--color-warning)'
+          : 'var(--color-accent)';
+    track.append(fill);
+    wrap.append(track);
+  }
+
+  if (Array.isArray(data.rows)) {
+    for (const row of data.rows) {
+      if (!row || typeof row !== 'object') continue;
+      const line = document.createElement('div');
+      line.style.display = 'flex';
+      line.style.alignItems = 'center';
+      line.style.justifyContent = 'space-between';
+      line.style.gap = '12px';
+      line.style.minHeight = '20px';
+      const label = document.createElement('span');
+      label.style.color = 'var(--color-text-muted)';
+      label.style.overflow = 'hidden';
+      label.style.textOverflow = 'ellipsis';
+      label.style.whiteSpace = 'nowrap';
+      label.textContent = String(row.label ?? '');
+      const val = document.createElement('span');
+      val.style.fontVariantNumeric = 'tabular-nums';
+      val.style.color =
+        row.tone === 'success'
+          ? 'var(--color-success)'
+          : row.tone === 'warning'
+            ? 'var(--color-warning)'
+            : row.tone === 'danger'
+              ? 'var(--color-danger)'
+              : 'var(--color-text)';
+      val.textContent = String(row.value ?? '');
+      line.append(label, val);
+      wrap.append(line);
+    }
+  }
+
+  if (Array.isArray(data.toggles)) {
+    for (const toggle of data.toggles) {
+      if (!toggle || typeof toggle !== 'object') continue;
+      const line = document.createElement('label');
+      line.style.display = 'flex';
+      line.style.alignItems = 'center';
+      line.style.justifyContent = 'space-between';
+      line.style.gap = '12px';
+      line.style.minHeight = '22px';
+      line.style.cursor = 'pointer';
+      const text = document.createElement('span');
+      text.style.color = 'var(--color-text-muted)';
+      text.textContent = String(toggle.label ?? '');
+      const input = document.createElement('input');
+      input.type = 'checkbox';
+      input.checked = Boolean(toggle.checked);
+      if (typeof toggle.onChange === 'function') {
+        input.addEventListener('change', () => {
+          void toggle.onChange(input.checked);
+        });
+      }
+      line.append(text, input);
+      wrap.append(line);
+    }
+  }
+
+  if (typeof data.summary === 'string' && data.summary.trim().length > 0) {
+    const p = document.createElement('p');
+    p.style.margin = '0';
+    p.style.color = 'var(--color-text-muted)';
+    p.style.lineHeight = '1.5';
+    p.textContent = data.summary;
+    wrap.append(p);
+  }
+
+  if (Array.isArray(data.actions) && data.actions.length > 0) {
+    const bar = document.createElement('div');
+    bar.style.display = 'flex';
+    bar.style.alignItems = 'center';
+    bar.style.gap = '8px';
+    bar.style.marginTop = '2px';
+    for (const action of data.actions.slice(0, 3)) {
+      if (!action || typeof action !== 'object') continue;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'kc-btn';
+      btn.style.flex = '1 1 0';
+      btn.textContent = String(action.label ?? '');
+      if (typeof action.onClick === 'function') {
+        btn.addEventListener('click', () => {
+          void action.onClick();
+        });
+      }
+      bar.append(btn);
+    }
+    wrap.append(bar);
+  }
+
+  container.append(wrap);
+}
+
+function normalizeFetchHeaders(rawHeaders) {
+  const out = {};
+  if (!rawHeaders) return out;
+  if (typeof Headers !== 'undefined' && rawHeaders instanceof Headers) {
+    rawHeaders.forEach((value, key) => {
+      out[key] = value;
+    });
+    return out;
+  }
+  if (Array.isArray(rawHeaders)) {
+    for (const pair of rawHeaders) {
+      if (Array.isArray(pair) && pair.length >= 2) {
+        out[String(pair[0])] = String(pair[1]);
+      }
+    }
+    return out;
+  }
+  if (typeof rawHeaders === 'object') {
+    for (const [key, value] of Object.entries(rawHeaders)) {
+      if (value !== undefined && value !== null) {
+        out[key] = String(value);
+      }
+    }
+  }
+  return out;
+}
+
+async function normalizeNetFetchArgs(input, init = {}) {
+  let url = '';
+  let method = typeof init?.method === 'string' ? init.method : undefined;
+  let headers = {};
+  let body;
+  if (typeof Request !== 'undefined' && input instanceof Request) {
+    url = input.url;
+    if (!method) method = input.method;
+    headers = normalizeFetchHeaders(input.headers);
+    if (init?.headers) {
+      Object.assign(headers, normalizeFetchHeaders(init.headers));
+    }
+    if (init?.body === undefined && method !== 'GET' && method !== 'HEAD') {
+      try {
+        const text = await input.clone().text();
+        if (text.length > 0) body = text;
+      } catch {}
+    }
+  } else {
+    url = String(input ?? '');
+    headers = normalizeFetchHeaders(init?.headers);
+  }
+  if (url && !url.includes('://') && typeof window !== 'undefined' && window.location?.href) {
+    try {
+      url = new URL(url, window.location.href).href;
+    } catch {}
+  }
+  if (init?.body !== undefined && init?.body !== null) {
+    const rawBody = init.body;
+    if (typeof rawBody === 'string') {
+      body = rawBody;
+    } else if (typeof URLSearchParams !== 'undefined' && rawBody instanceof URLSearchParams) {
+      body = rawBody.toString();
+      const hasCt = Object.keys(headers).some((k) => k.toLowerCase() === 'content-type');
+      if (!hasCt) headers['content-type'] = 'application/x-www-form-urlencoded;charset=UTF-8';
+    } else if (typeof Blob !== 'undefined' && rawBody instanceof Blob) {
+      body = await rawBody.text();
+    } else if (typeof ArrayBuffer !== 'undefined' && (rawBody instanceof ArrayBuffer || ArrayBuffer.isView(rawBody))) {
+      body = new TextDecoder().decode(rawBody);
+    } else {
+      body = String(rawBody);
+    }
+  }
+  const timeoutMs = typeof init?.timeoutMs === 'number' && Number.isFinite(init.timeoutMs) ? init.timeoutMs : undefined;
+  return { url, method, headers, body, timeoutMs };
+}
+
+function isExternalHttpUrlForProxy(rawUrl) {
+  if (typeof rawUrl !== 'string' || rawUrl.length === 0) return false;
+  let resolved = rawUrl;
+  if (!resolved.includes('://') && typeof window !== 'undefined' && window.location?.href) {
+    try {
+      resolved = new URL(resolved, window.location.href).href;
+    } catch {
+      return false;
+    }
+  }
+  let parsed;
+  try {
+    parsed = new URL(resolved);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+  if (parsed.pathname.includes('/api/v1/plugin-assets/')) return false;
+  return true;
+}
+
+export function createPluginFetch(
+  ctx,
+  origFetch = typeof globalThis.fetch === 'function' ? globalThis.fetch.bind(globalThis) : null,
+) {
+  return async function pluginFetch(input, init) {
+    const rawUrl = typeof Request !== 'undefined' && input instanceof Request ? input.url : String(input ?? '');
+    if (!isExternalHttpUrlForProxy(rawUrl)) {
+      if (typeof origFetch !== 'function') {
+        throw new TypeError('Failed to fetch');
+      }
+      return origFetch(input, init);
+    }
+    if (typeof origFetch !== 'function') {
+      return ctx.net.fetch(input, init);
+    }
+    const backupInput = typeof Request !== 'undefined' && input instanceof Request ? input.clone() : input;
+    try {
+      return await origFetch(input, init);
+    } catch (error) {
+      if (init?.signal?.aborted || (error && typeof error === 'object' && error.name === 'AbortError')) {
+        throw error;
+      }
+      if (error instanceof TypeError) {
+        return ctx.net.fetch(backupInput, init);
+      }
+      throw error;
+    }
+  };
+}
+
+export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
+  const viewMode = initialEnv.viewMode === 'sessionCard' ? 'sessionCard' : 'primary';
+  const targetCardId = typeof initialEnv.targetCardId === 'string' ? initialEnv.targetCardId : '';
+
+  const pendingRpc = new Map();
+  const eventListeners = new Map();
+  const pages = new Map();
+  const panels = new Map();
+  const sessionCards = new Map();
+  const sessionCardHandles = new Map();
+  const sessionCardActions = new Map();
+  const sessionCardToggles = new Map();
+  const tools = new Map();
+  const hooks = new Map();
+  const commands = new Map();
+  const mentionSources = new Map();
+  const activeMountCleanups = new Map();
+  const subscriptions = [];
+  const pendingCardMountPromises = [];
+  const watchedSessionCounts = new Map();
+
+  let currentEnv = {
+    pluginId: typeof initialEnv.pluginId === 'string' ? initialEnv.pluginId : '',
+    version: typeof initialEnv.version === 'string' ? initialEnv.version : '0.0.0',
+    hostVersion: typeof initialEnv.hostVersion === 'string' ? initialEnv.hostVersion : '0.0.0',
+    sdkVersion: '1.0',
+    theme: initialEnv.theme === 'dark' ? 'dark' : 'light',
+    locale: typeof initialEnv.locale === 'string' ? initialEnv.locale : 'en',
+    hostKind: initialEnv.hostKind === 'web' ? 'web' : 'desktop',
+    uriScheme: initialEnv.uriScheme === 'kimi-code-canary' ? 'kimi-code-canary' : 'kimi-code',
+  };
+
+  syncDocumentTheme(currentEnv.theme);
+
+  let effectiveScopes = Array.isArray(initialEnv.effectiveScopes)
+    ? [...initialEnv.effectiveScopes]
+    : null;
+  let sessionEventsSubscribed = false;
+  let pluginsChangesSubscribed = false;
+
+  function disposeAllSubscriptions() {
+    while (subscriptions.length > 0) {
+      const sub = subscriptions.pop();
+      try {
+        if (typeof sub === 'function') {
+          sub();
+        } else if (sub && typeof sub.dispose === 'function') {
+          sub.dispose();
+        }
+      } catch {}
+    }
+    for (const [key] of Array.from(activeMountCleanups.entries())) {
+      const sep = key.indexOf(':');
+      if (sep > 0) {
+        unmountRegisteredView(key.slice(0, sep), key.slice(sep + 1));
+      }
+    }
+  }
+
+  function addChannelListener(channel, cb) {
+    let set = eventListeners.get(channel);
+    if (!set) {
+      set = new Set();
+      eventListeners.set(channel, set);
+    }
+    set.add(cb);
+    return toHybridDisposable(() => {
+      set.delete(cb);
+    });
+  }
+
+  function emitChannel(channel, payload) {
+    const set = eventListeners.get(channel);
+    if (!set) return;
+    for (const cb of Array.from(set)) {
+      try {
+        cb(payload);
+      } catch {}
+    }
+  }
+
+  function rpc(method, params = {}) {
+    const id = nextId('rpc');
+    return new Promise((resolve, reject) => {
+      pendingRpc.set(id, { resolve, reject });
+      port.postMessage({ type: 'rpc.request', id, method, params });
+    });
+  }
+
+  async function mountRegisteredView(viewKind, viewId, targetContainer) {
+    const key = viewKind + ':' + viewId;
+    const prevCleanup = activeMountCleanups.get(key);
+    if (typeof prevCleanup === 'function') {
+      try {
+        prevCleanup();
+      } catch {}
+      activeMountCleanups.delete(key);
+    }
+    const store =
+      viewKind === 'panel'
+        ? panels
+        : viewKind === 'sessionCard'
+          ? sessionCards
+          : pages;
+    const def = store.get(viewId);
+    const container =
+      targetContainer ??
+      rootContainer ??
+      (typeof document !== 'undefined' ? document.getElementById('kimi-plugin-root') : null);
+    if (!def || !container) return false;
+    if (
+      typeof def.html === 'string' &&
+      typeof def.mount !== 'function' &&
+      typeof def.render !== 'function'
+    ) {
+      container.innerHTML = def.html;
+      activeMountCleanups.set(key, () => {
+        container.replaceChildren();
+      });
+      return true;
+    }
+    const fn = typeof def.mount === 'function' ? def.mount : def.render;
+    if (typeof fn === 'function') {
+      const secondArg = viewKind === 'sessionCard' ? sessionCardHandles.get(viewId) : undefined;
+      const cleanup = secondArg !== undefined ? await fn(container, secondArg) : await fn(container);
+      if (typeof cleanup === 'function') {
+        activeMountCleanups.set(key, cleanup);
+      } else if (cleanup && typeof cleanup.dispose === 'function') {
+        activeMountCleanups.set(key, () => cleanup.dispose());
+      }
+      return true;
+    }
+    return false;
+  }
+
+  function unmountRegisteredView(viewKind, viewId) {
+    const key = viewKind + ':' + viewId;
+    const cleanup = activeMountCleanups.get(key);
+    activeMountCleanups.delete(key);
+    if (typeof cleanup === 'function') {
+      try {
+        cleanup();
+      } catch {}
+    }
+    const container =
+      rootContainer ??
+      (typeof document !== 'undefined' ? document.getElementById('kimi-plugin-root') : null);
+    if (container) {
+      container.replaceChildren();
+    }
+    return true;
+  }
+
+  async function dispatchCallback(msg) {
+    const { kind, targetId, args, context } = msg;
+    switch (kind) {
+      case 'sandbox.dispose': {
+        disposeAllSubscriptions();
+        return null;
+      }
+      case 'tool.execute': {
+        const tool = tools.get(targetId);
+        if (!tool || typeof tool.execute !== 'function') {
+          throw new Error('Tool not registered: ' + targetId);
+        }
+        return await tool.execute(args ?? {}, context ?? {});
+      }
+      case 'tool.present': {
+        const tool = tools.get(targetId);
+        if (!tool) return null;
+        let label;
+        let summary;
+        if (typeof tool.title === 'function') {
+          const t = await tool.title(args ?? {});
+          if (typeof t === 'string' && t.trim().length > 0) {
+            label = t.trim();
+          }
+        }
+        if (typeof tool.present === 'function') {
+          const p = await tool.present(args ?? {});
+          if (p && typeof p === 'object') {
+            if (!label && typeof p.label === 'string') label = p.label;
+            if (typeof p.summary === 'string') summary = p.summary;
+          }
+        }
+        return label || summary ? { label, summary } : null;
+      }
+      case 'hook.invoke': {
+        const hook = hooks.get(targetId);
+        if (!hook || typeof hook.fn !== 'function') {
+          return null;
+        }
+        return await hook.fn(args ?? {});
+      }
+      case 'command.run': {
+        const cmd = commands.get(targetId);
+        if (!cmd || typeof cmd.run !== 'function') {
+          throw new Error('Command not registered: ' + targetId);
+        }
+        await cmd.run(typeof args?.argsText === 'string' ? args.argsText : '');
+        return null;
+      }
+      case 'mention.search': {
+        const src = mentionSources.get(targetId);
+        if (!src || typeof src.search !== 'function') {
+          return [];
+        }
+        return await src.search(typeof args?.query === 'string' ? args.query : '');
+      }
+      case 'mention.resolveContext': {
+        const src = mentionSources.get(targetId);
+        if (!src) return '';
+        const fn = typeof src.resolve === 'function' ? src.resolve : src.resolveContext;
+        if (typeof fn !== 'function') return '';
+        const resolved = await fn(typeof args?.id === 'string' ? args.id : '', args?.item);
+        if (typeof resolved === 'string') return resolved;
+        if (resolved && typeof resolved === 'object' && typeof resolved.content === 'string') {
+          return resolved.content;
+        }
+        return '';
+      }
+      case 'sessionCard.action': {
+        const handler = sessionCardActions.get(targetId);
+        if (typeof handler === 'function') {
+          await handler();
+        }
+        return null;
+      }
+      case 'sessionCard.toggle': {
+        const handler = sessionCardToggles.get(targetId);
+        if (typeof handler === 'function') {
+          await handler(Boolean(args?.checked));
+        }
+        return null;
+      }
+      case 'ui.mount': {
+        const viewKind =
+          args?.viewKind === 'panel'
+            ? 'panel'
+            : args?.viewKind === 'sessionCard'
+              ? 'sessionCard'
+              : 'page';
+        return await mountRegisteredView(viewKind, targetId);
+      }
+      case 'ui.unmount': {
+        const viewKind =
+          args?.viewKind === 'panel'
+            ? 'panel'
+            : args?.viewKind === 'sessionCard'
+              ? 'sessionCard'
+              : 'page';
+        return unmountRegisteredView(viewKind, targetId);
+      }
+      default:
+        throw new Error('Unsupported callback kind: ' + String(kind));
+    }
+  }
+
+  port.addEventListener('message', (event) => {
+    const msg = event.data;
+    if (!msg || typeof msg.type !== 'string') return;
+
+    if (msg.type === 'rpc.response') {
+      const pending = pendingRpc.get(msg.id);
+      if (!pending) return;
+      pendingRpc.delete(msg.id);
+      if (msg.ok) {
+        pending.resolve(msg.result);
+      } else {
+        const err = new Error(msg.error?.message ?? 'Bridge RPC failed');
+        if (msg.error?.code !== undefined) err.code = msg.error.code;
+        pending.reject(err);
+      }
+      return;
+    }
+
+    if (msg.type === 'event') {
+      if (msg.channel === 'env.change' && msg.payload && typeof msg.payload === 'object') {
+        currentEnv = {
+          ...currentEnv,
+          pluginId: typeof msg.payload.pluginId === 'string' ? msg.payload.pluginId : currentEnv.pluginId,
+          version: typeof msg.payload.version === 'string' ? msg.payload.version : currentEnv.version,
+          hostVersion: typeof msg.payload.hostVersion === 'string' ? msg.payload.hostVersion : currentEnv.hostVersion,
+          theme: msg.payload.theme === 'dark' ? 'dark' : msg.payload.theme === 'light' ? 'light' : currentEnv.theme,
+          locale: typeof msg.payload.locale === 'string' ? msg.payload.locale : currentEnv.locale,
+          hostKind: msg.payload.hostKind === 'web' ? 'web' : msg.payload.hostKind === 'desktop' ? 'desktop' : currentEnv.hostKind,
+          uriScheme: msg.payload.uriScheme === 'kimi-code-canary' ? 'kimi-code-canary' : msg.payload.uriScheme === 'kimi-code' ? 'kimi-code' : currentEnv.uriScheme,
+        };
+        if (Array.isArray(msg.payload.effectiveScopes)) {
+          effectiveScopes = [...msg.payload.effectiveScopes];
+        }
+        syncDocumentTheme(currentEnv.theme);
+        emitChannel('env.change', { ...currentEnv });
+        return;
+      }
+      if (msg.channel === 'permissions.change' && msg.payload && typeof msg.payload === 'object') {
+        if (Array.isArray(msg.payload.effectiveScopes)) {
+          effectiveScopes = [...msg.payload.effectiveScopes];
+        }
+        return;
+      }
+      emitChannel(msg.channel, msg.payload);
+      return;
+    }
+
+    if (msg.type === 'callback.invoke') {
+      const callId = msg.id;
+      Promise.resolve()
+        .then(() => dispatchCallback(msg))
+        .then(
+          (result) => {
+            port.postMessage({ type: 'callback.result', id: callId, ok: true, result });
+          },
+          (error) => {
+            port.postMessage({
+              type: 'callback.result',
+              id: callId,
+              ok: false,
+              error: { message: error instanceof Error ? error.message : String(error) },
+            });
+          },
+        );
+    }
+  });
+
+  if (typeof port.start === 'function') {
+    port.start();
+  }
+
+  const storageApi = {
+    get(key, opts) {
+      return rpc('storage.get', { key, scope: resolveStorageScope(opts) });
+    },
+    set(key, value, opts) {
+      return rpc('storage.set', { key, value, scope: resolveStorageScope(opts) }).then(() => undefined);
+    },
+    delete(key, opts) {
+      return rpc('storage.delete', { key, scope: resolveStorageScope(opts) }).then(() => undefined);
+    },
+    keys(opts) {
+      return rpc('storage.listKeys', { scope: resolveStorageScope(opts) });
+    },
+  };
+
+  const fsApi = {
+    readText(filePath, opts) {
+      return rpc('fs.readText', { path: filePath, scope: resolveStorageScope(opts) });
+    },
+    writeText(filePath, content, opts) {
+      return rpc('fs.writeText', {
+        path: filePath,
+        content: String(content ?? ''),
+        scope: resolveStorageScope(opts),
+      }).then(() => undefined);
+    },
+    async readBytes(filePath, opts) {
+      const b64 = await rpc('fs.readBytes', { path: filePath, scope: resolveStorageScope(opts) });
+      return base64ToBytes(b64);
+    },
+    writeBytes(filePath, data, opts) {
+      return rpc('fs.writeBytes', {
+        path: filePath,
+        base64: bytesToBase64(data),
+        scope: resolveStorageScope(opts),
+      }).then(() => undefined);
+    },
+    list(dirOrOpts = '', maybeOpts) {
+      if (dirOrOpts && typeof dirOrOpts === 'object' && !Array.isArray(dirOrOpts)) {
+        return rpc('fs.list', { path: '', scope: resolveStorageScope(dirOrOpts) });
+      }
+      return rpc('fs.list', {
+        path: typeof dirOrOpts === 'string' ? dirOrOpts : '',
+        scope: resolveStorageScope(maybeOpts),
+      });
+    },
+    delete(targetPath, opts = {}) {
+      return rpc('fs.delete', {
+        path: targetPath,
+        recursive: opts?.recursive === true,
+        scope: resolveStorageScope(opts),
+      }).then(() => undefined);
+    },
+  };
+
+  function registerMentionImpl(def) {
+    if (viewMode === 'sessionCard') {
+      return createNoopDisposable();
+    }
+    mentionSources.set(def.id, def);
+    void rpc('composer.registerMentionSource', {
+      id: def.id,
+      title: def.title,
+      icon: def.icon,
+    }).catch(() => {});
+    return {
+      dispose() {
+        if (mentionSources.get(def.id) === def) {
+          mentionSources.delete(def.id);
+          void rpc('composer.unregisterMentionSource', { id: def.id }).catch(() => {});
+        }
+      },
+    };
+  }
+
+  function onDeepLinkImpl(cb) {
+    return addChannelListener('runtime.deepLink', cb);
+  }
+
+  function openExternalImpl(url) {
+    return rpc('runtime.openExternal', { url }).then(() => undefined);
+  }
+
+  const ctx = {
+    get pluginId() {
+      return currentEnv.pluginId;
+    },
+    get version() {
+      return currentEnv.version;
+    },
+    get hostVersion() {
+      return currentEnv.hostVersion;
+    },
+    sdkVersion: '1.0',
+    subscriptions,
+    env: {
+      get() {
+        return { ...currentEnv };
+      },
+      get pluginId() {
+        return currentEnv.pluginId;
+      },
+      get version() {
+        return currentEnv.version;
+      },
+      get hostVersion() {
+        return currentEnv.hostVersion;
+      },
+      get sdkVersion() {
+        return '1.0';
+      },
+      get theme() {
+        return currentEnv.theme;
+      },
+      get locale() {
+        return currentEnv.locale;
+      },
+      get hostKind() {
+        return currentEnv.hostKind;
+      },
+      get uriScheme() {
+        return currentEnv.uriScheme;
+      },
+      onChange(cb) {
+        return addChannelListener('env.change', cb);
+      },
+    },
+    storage: storageApi,
+    fs: fsApi,
+    settings: {
+      get() {
+        return rpc('settings.get', {});
+      },
+      set(patchOrKey, maybeValue) {
+        if (patchOrKey && typeof patchOrKey === 'object' && !Array.isArray(patchOrKey)) {
+          return rpc('settings.set', { values: patchOrKey }).then(() => undefined);
+        }
+        return rpc('settings.set', { key: patchOrKey, value: maybeValue }).then(() => undefined);
+      },
+      onChange(cb) {
+        return addChannelListener('settings.change', cb);
+      },
+    },
+    onDeepLink: onDeepLinkImpl,
+    openExternal: openExternalImpl,
+    runtime: {
+      onDeepLink: onDeepLinkImpl,
+      openExternal: openExternalImpl,
+    },
+    clipboard: {
+      readText() {
+        return rpc('clipboard.readText', {});
+      },
+      writeText(text) {
+        return rpc('clipboard.writeText', { text: String(text ?? '') }).then(() => undefined);
+      },
+    },
+    permissions: {
+      contains(query) {
+        return rpc('permissions.contains', { query });
+      },
+    },
+    net: {
+      async fetch(input, init = {}) {
+        if (init?.signal?.aborted) {
+          throw init.signal.reason ?? new DOMException('The operation was aborted.', 'AbortError');
+        }
+        const normalized = await normalizeNetFetchArgs(input, init);
+        const res = await rpc('net.fetch', normalized);
+        const status = typeof res?.status === 'number' ? res.status : 200;
+        const nullBody = status === 101 || status === 204 || status === 205 || status === 304;
+        const bodyText = typeof res?.body_text === 'string'
+          ? res.body_text
+          : typeof res?.bodyText === 'string'
+            ? res.bodyText
+            : '';
+        const statusText = typeof res?.status_text === 'string'
+          ? res.status_text
+          : typeof res?.statusText === 'string'
+            ? res.statusText
+            : '';
+        return new Response(nullBody ? null : bodyText, {
+          status,
+          statusText,
+          headers: res?.headers ?? {},
+        });
+      },
+    },
+    mcp: {
+      callTool(serverName, toolName, args = {}) {
+        return rpc('mcp.callTool', { serverName, toolName, args });
+      },
+    },
+    ui: {
+      async pickFile(opts = {}) {
+        const res = await rpc('ui.pickFile', {
+          ...(opts?.accept !== undefined ? { accept: opts.accept } : {}),
+        });
+        if (!res || typeof res !== 'object') return null;
+        const bytes = typeof res.bytesBase64 === 'string' ? base64ToBytes(res.bytesBase64) : new Uint8Array(0);
+        return {
+          name: String(res.name ?? ''),
+          size: typeof res.size === 'number' ? res.size : bytes.byteLength,
+          type: String(res.type ?? ''),
+          text: typeof res.text === 'string' ? res.text : new TextDecoder().decode(bytes),
+          bytes,
+        };
+      },
+      registerPage(def) {
+        if (viewMode === 'sessionCard') {
+          return createNoopDisposable();
+        }
+        pages.set(def.id, def);
+        void rpc('ui.registerPage', {
+          id: def.id,
+          title: def.title,
+          icon: def.icon,
+          url: def.url,
+          html: def.html,
+          hasMount: typeof (def.mount ?? def.render) === 'function',
+        }).catch(() => {});
+        return {
+          dispose() {
+            pages.delete(def.id);
+            unmountRegisteredView('page', def.id);
+            void rpc('ui.unregisterPage', { id: def.id }).catch(() => {});
+          },
+        };
+      },
+      openPage(id) {
+        return rpc('ui.openPage', { id }).then(() => undefined);
+      },
+      closePage(id) {
+        return rpc('ui.closePage', { id }).then(() => undefined);
+      },
+      registerPanel(def) {
+        if (viewMode === 'sessionCard') {
+          return createNoopDisposable();
+        }
+        panels.set(def.id, def);
+        void rpc('ui.registerPanel', {
+          id: def.id,
+          title: def.title,
+          icon: def.icon,
+          expandable: def.expandable,
+          keepAlive: def.keepAlive,
+          url: def.url,
+          html: def.html,
+          hasMount: typeof (def.mount ?? def.render) === 'function',
+        }).catch(() => {});
+        return {
+          dispose() {
+            panels.delete(def.id);
+            unmountRegisteredView('panel', def.id);
+            void rpc('ui.unregisterPanel', { id: def.id }).catch(() => {});
+          },
+        };
+      },
+      openPanel(id) {
+        return rpc('ui.openPanel', { id }).then(() => undefined);
+      },
+      registerSessionCard(def) {
+        const cardId = String(def?.id ?? '');
+        if (viewMode === 'sessionCard' && cardId !== targetCardId) {
+          return {
+            setSummary() {},
+            update() {},
+            dispose() {},
+          };
+        }
+
+        const hasMount = typeof (def.mount ?? def.render) === 'function';
+        const cardPrefix = cardId + ':';
+        sessionCards.set(cardId, def);
+
+        void rpc('ui.registerSessionCard', {
+          id: cardId,
+          ...(typeof def.title === 'string' && def.title.trim().length > 0
+            ? { title: def.title }
+            : {}),
+          ...(typeof def.order === 'number' ? { order: def.order } : {}),
+          ...(typeof def.collapsed === 'boolean' ? { collapsed: def.collapsed } : {}),
+          ...(typeof def.url === 'string' ? { url: def.url } : {}),
+          ...(typeof def.html === 'string' ? { html: def.html } : {}),
+          hasMount,
+        }).catch(() => {});
+
+        const cardHandle = {
+          setSummary(text, tone) {
+            void rpc('ui.setSessionCardSummary', {
+              id: cardId,
+              text: text === undefined || text === null ? '' : String(text),
+              ...(typeof tone === 'string' ? { tone } : {}),
+            }).catch(() => {});
+          },
+          update(data) {
+            for (const key of Array.from(sessionCardActions.keys())) {
+              if (key.startsWith(cardPrefix)) sessionCardActions.delete(key);
+            }
+            for (const key of Array.from(sessionCardToggles.keys())) {
+              if (key.startsWith(cardPrefix)) sessionCardToggles.delete(key);
+            }
+            let serialized = null;
+            if (data !== null && data !== undefined && typeof data === 'object') {
+              const actions = Array.isArray(data.actions)
+                ? data.actions.map((action, index) => {
+                    const actionId =
+                      typeof action.id === 'string' && action.id.length > 0
+                        ? action.id
+                        : 'action_' + index;
+                    const targetKey = cardPrefix + actionId;
+                    if (typeof action.onClick === 'function') {
+                      sessionCardActions.set(targetKey, action.onClick);
+                    }
+                    return { id: actionId, label: action.label, targetId: targetKey };
+                  })
+                : undefined;
+              const toggles = Array.isArray(data.toggles)
+                ? data.toggles.map((toggle, index) => {
+                    const toggleId =
+                      typeof toggle.id === 'string' && toggle.id.length > 0
+                        ? toggle.id
+                        : 'toggle_' + index;
+                    const targetKey = cardPrefix + toggleId;
+                    if (typeof toggle.onChange === 'function') {
+                      sessionCardToggles.set(targetKey, toggle.onChange);
+                    }
+                    return {
+                      id: toggleId,
+                      label: toggle.label,
+                      checked: Boolean(toggle.checked),
+                      targetId: targetKey,
+                    };
+                  })
+                : undefined;
+              const defaultExpanded =
+                typeof data.defaultExpanded === 'boolean'
+                  ? data.defaultExpanded
+                  : typeof data.collapsed === 'boolean'
+                    ? !data.collapsed
+                    : typeof def.collapsed === 'boolean'
+                      ? !def.collapsed
+                      : undefined;
+              serialized = {
+                badge: data.badge,
+                tone: data.tone,
+                defaultExpanded,
+                progress: data.progress,
+                rows: data.rows,
+                summary: data.summary,
+                toggles,
+                actions,
+              };
+            }
+            if (viewMode === 'sessionCard' && !hasMount && typeof def.url !== 'string') {
+              const container =
+                rootContainer ??
+                (typeof document !== 'undefined'
+                  ? document.getElementById('kimi-plugin-root')
+                  : null);
+              renderLegacySessionCardDom(container, data);
+            }
+            void rpc('ui.updateSessionCard', { id: cardId, data: serialized }).catch(() => {});
+          },
+          dispose() {
+            sessionCards.delete(cardId);
+            sessionCardHandles.delete(cardId);
+            if (viewMode === 'sessionCard') {
+              unmountRegisteredView('sessionCard', cardId);
+              return;
+            }
+            for (const key of Array.from(sessionCardActions.keys())) {
+              if (key.startsWith(cardPrefix)) sessionCardActions.delete(key);
+            }
+            for (const key of Array.from(sessionCardToggles.keys())) {
+              if (key.startsWith(cardPrefix)) sessionCardToggles.delete(key);
+            }
+            void rpc('ui.unregisterSessionCard', { id: cardId }).catch(() => {});
+          },
+        };
+
+        sessionCardHandles.set(cardId, cardHandle);
+
+        if (viewMode === 'sessionCard' && cardId === targetCardId && (hasMount || typeof def.html === 'string')) {
+          pendingCardMountPromises.push(mountRegisteredView('sessionCard', cardId));
+        }
+
+        return cardHandle;
+      },
+    },
+    session: {
+      getCurrent() {
+        return rpc('session.getCurrent', {});
+      },
+      getMessages(opts = {}) {
+        return rpc('session.getMessages', opts);
+      },
+      get(sessionId) {
+        return rpc('session.get', { sessionId });
+      },
+      listTurns(opts = {}) {
+        return rpc('session.listTurns', opts);
+      },
+      onEvent(sessionIdOrCb, maybeCbOrOpts) {
+        const hasFirstSessionId = typeof sessionIdOrCb === 'string';
+        const cb = hasFirstSessionId ? maybeCbOrOpts : sessionIdOrCb;
+        if (typeof cb !== 'function') {
+          throw new TypeError('ctx.session.onEvent requires a callback function');
+        }
+        const filterSessionId = hasFirstSessionId
+          ? sessionIdOrCb.trim()
+          : typeof maybeCbOrOpts?.sessionId === 'string'
+            ? maybeCbOrOpts.sessionId.trim()
+            : '';
+        const wrapped = filterSessionId
+          ? (ev) => {
+              if (!ev || !ev.sessionId || ev.sessionId === filterSessionId) {
+                cb(ev);
+              }
+            }
+          : cb;
+        const sub = addChannelListener('session.event', wrapped);
+        if (filterSessionId) {
+          const count = (watchedSessionCounts.get(filterSessionId) ?? 0) + 1;
+          watchedSessionCounts.set(filterSessionId, count);
+          if (count === 1) {
+            void rpc('session.subscribeEvents', { sessionId: filterSessionId }).catch(() => {});
+          }
+        } else if (!sessionEventsSubscribed) {
+          sessionEventsSubscribed = true;
+          void rpc('session.subscribeEvents', {}).catch(() => {});
+        }
+        return toHybridDisposable(() => {
+          sub();
+          if (filterSessionId) {
+            const next = (watchedSessionCounts.get(filterSessionId) ?? 1) - 1;
+            if (next <= 0) {
+              watchedSessionCounts.delete(filterSessionId);
+              void rpc('session.unsubscribeEvents', { sessionId: filterSessionId }).catch(() => {});
+            } else {
+              watchedSessionCounts.set(filterSessionId, next);
+            }
+          } else {
+            const set = eventListeners.get('session.event');
+            if (sessionEventsSubscribed && (!set || set.size === 0)) {
+              sessionEventsSubscribed = false;
+              void rpc('session.unsubscribeEvents', {}).catch(() => {});
+            }
+          }
+        });
+      },
+      sendPrompt(inputOrSessionId, maybeText) {
+        if (typeof inputOrSessionId === 'string' && typeof maybeText === 'string') {
+          return rpc('session.sendPrompt', { sessionId: inputOrSessionId, text: maybeText });
+        }
+        const payload = typeof inputOrSessionId === 'string' ? { text: inputOrSessionId } : inputOrSessionId;
+        return rpc('session.sendPrompt', payload);
+      },
+      fillDraft(input) {
+        const payload = typeof input === 'string' ? { text: input } : input;
+        return rpc('session.fillDraft', payload).then(() => undefined);
+      },
+      steer(inputOrSessionId, maybeText) {
+        if (typeof inputOrSessionId === 'string' && typeof maybeText === 'string') {
+          return rpc('session.steer', { sessionId: inputOrSessionId, text: maybeText }).then(() => undefined);
+        }
+        const payload = typeof inputOrSessionId === 'string' ? { text: inputOrSessionId } : inputOrSessionId;
+        return rpc('session.steer', payload).then(() => undefined);
+      },
+      cancel(opts = {}) {
+        const payload = typeof opts === 'string' ? { sessionId: opts } : opts;
+        return rpc('session.cancel', payload).then(() => undefined);
+      },
+    },
+    workspace: {
+      getCurrent() {
+        return rpc('workspace.getCurrent', {});
+      },
+      listWorkspaces() {
+        return rpc('workspace.listWorkspaces', {});
+      },
+      listSessions(opts = {}) {
+        return rpc('workspace.listSessions', opts);
+      },
+      createSession(input = {}) {
+        return rpc('workspace.createSession', input);
+      },
+      openSession(input) {
+        const sessionId = typeof input === 'string' ? input : input?.sessionId;
+        return rpc('workspace.activateSession', { sessionId }).then(() => undefined);
+      },
+      activateSession(input) {
+        const sessionId = typeof input === 'string' ? input : input?.sessionId;
+        return rpc('workspace.activateSession', { sessionId }).then(() => undefined);
+      },
+      removeMergedWorktree(input) {
+        const sessionId = typeof input === 'string' ? input : input?.sessionId;
+        return rpc('workspace.removeWorktree', { sessionId });
+      },
+      removeWorktree(input) {
+        const sessionId = typeof input === 'string' ? input : input?.sessionId;
+        return rpc('workspace.removeWorktree', { sessionId });
+      },
+    },
+    tools: {
+      register(def) {
+        if (viewMode === 'sessionCard') {
+          return createNoopDisposable();
+        }
+        tools.set(def.name, def);
+        void rpc('tools.register', {
+          name: def.name,
+          overwrite: def.overwrite === true,
+          description: def.description,
+          parameters: def.parameters ?? { type: 'object', properties: {} },
+          hasPresent: typeof def.present === 'function',
+          hasTitle: typeof def.title === 'function',
+        }).catch(() => {});
+        return {
+          dispose() {
+            if (tools.get(def.name) === def) {
+              tools.delete(def.name);
+              void rpc('tools.unregister', { name: def.name }).catch(() => {});
+            }
+          },
+        };
+      },
+    },
+    hooks: {
+      on(event, matcherOrFn, maybeFn) {
+        const fn = typeof matcherOrFn === 'function' ? matcherOrFn : maybeFn;
+        if (typeof fn !== 'function') {
+          throw new TypeError('ctx.hooks.on requires a callback function');
+        }
+        if (viewMode === 'sessionCard') {
+          return createNoopDisposable();
+        }
+        const matcher =
+          typeof matcherOrFn === 'string'
+            ? matcherOrFn
+            : typeof matcherOrFn === 'object' && matcherOrFn !== null && typeof matcherOrFn.matcher === 'string'
+              ? matcherOrFn.matcher
+              : undefined;
+        const hookId = nextId('hook');
+        hooks.set(hookId, { event, matcher, fn });
+        void rpc('hooks.register', { hookId, event, matcher }).catch(() => {});
+        return toHybridDisposable(() => {
+          if (hooks.delete(hookId)) {
+            void rpc('hooks.unregister', { hookId }).catch(() => {});
+          }
+        });
+      },
+    },
+    commands: {
+      register(def) {
+        if (viewMode === 'sessionCard') {
+          return createNoopDisposable();
+        }
+        commands.set(def.name, def);
+        void rpc('commands.register', {
+          name: def.name,
+          description: def.description,
+        }).catch(() => {});
+        return {
+          dispose() {
+            if (commands.get(def.name) === def) {
+              commands.delete(def.name);
+              void rpc('commands.unregister', { name: def.name }).catch(() => {});
+            }
+          },
+        };
+      },
+    },
+    composer: {
+      registerMention: registerMentionImpl,
+      registerMentionSource: registerMentionImpl,
+      insertReference(input) {
+        if (!input || typeof input !== 'object' || Array.isArray(input)) {
+          throw new TypeError('ctx.composer.insertReference requires an options object');
+        }
+        return rpc('composer.insertReference', { ...input }).then(() => undefined);
+      },
+    },
+    plugins: Object.freeze({
+      list() {
+        return rpc('plugins.list', {});
+      },
+      onChange(cb) {
+        if (typeof cb !== 'function') {
+          throw new TypeError('ctx.plugins.onChange requires a callback function');
+        }
+        if (Array.isArray(effectiveScopes) && !effectiveScopes.includes('plugins:manage')) {
+          void rpc('plugins.subscribeChanges', {}).catch(() => {});
+          const err = new Error('Plugin "' + currentEnv.pluginId + '" lacks permission scope "plugins:manage"');
+          err.code = 'PERMISSION_DENIED';
+          throw err;
+        }
+        const listener = () => {
+          cb();
+        };
+        const sub = addChannelListener('plugins.change', listener);
+        if (!pluginsChangesSubscribed) {
+          pluginsChangesSubscribed = true;
+          void rpc('plugins.subscribeChanges', {}).catch(() => {
+            pluginsChangesSubscribed = false;
+            sub();
+          });
+        }
+        return toHybridDisposable(() => {
+          sub();
+          const set = eventListeners.get('plugins.change');
+          if (pluginsChangesSubscribed && (!set || set.size === 0)) {
+            pluginsChangesSubscribed = false;
+            void rpc('plugins.unsubscribeChanges', {}).catch(() => {});
+          }
+        });
+      },
+      install(opts) {
+        const source =
+          opts && typeof opts === 'object' && typeof opts.source === 'string' ? opts.source : '';
+        return rpc('plugins.install', { source });
+      },
+      reload(pluginId) {
+        return rpc('plugins.reload', {
+          pluginId: typeof pluginId === 'string' ? pluginId : '',
+        }).then(() => undefined);
+      },
+      openDetails(pluginId) {
+        return rpc('plugins.openDetails', {
+          pluginId: typeof pluginId === 'string' ? pluginId : '',
+        }).then(() => undefined);
+      },
+    }),
+  };
+
+  Object.defineProperty(ctx, '__awaitPendingCardMounts', {
+    enumerable: false,
+    configurable: false,
+    value: async () => {
+      if (pendingCardMountPromises.length > 0) {
+        await Promise.all(pendingCardMountPromises.splice(0, pendingCardMountPromises.length));
+      }
+    },
+  });
+
+  Object.defineProperty(ctx, '__reportSessionCardHeight', {
+    enumerable: false,
+    configurable: false,
+    value: (id, height, contentHeight) =>
+      rpc('ui.reportSessionCardHeight', { id, height, contentHeight }).catch(() => {}),
+  });
+
+  return Object.freeze(ctx);
+}
+
+function attachSessionCardAutoHeightObserver(root, cardId, reportHeight) {
+  if (!root || typeof document === 'undefined') return;
+  let lastClamped = -1;
+  let lastRaw = -1;
+
+  const measureAndSync = () => {
+    const rawHeight = Math.max(
+      0,
+      Math.ceil(root.scrollHeight || root.getBoundingClientRect?.().height || 0),
+    );
+    const clamped = Math.min(rawHeight, SESSION_CARD_MAX_HEIGHT);
+    const overflowY = rawHeight > SESSION_CARD_MAX_HEIGHT ? 'auto' : 'hidden';
+    if (document.documentElement) {
+      document.documentElement.style.overflowY = overflowY;
+    }
+    if (document.body) {
+      document.body.style.overflowY = overflowY;
+    }
+    if (clamped !== lastClamped || rawHeight !== lastRaw) {
+      lastClamped = clamped;
+      lastRaw = rawHeight;
+      reportHeight(cardId, clamped, rawHeight);
+    }
+  };
+
+  if (typeof ResizeObserver !== 'undefined') {
+    const ro = new ResizeObserver(() => {
+      measureAndSync();
+    });
+    ro.observe(root);
+  }
+  if (typeof MutationObserver !== 'undefined') {
+    const mo = new MutationObserver(() => {
+      measureAndSync();
+    });
+    mo.observe(root, { childList: true, subtree: true, characterData: true, attributes: true });
+  }
+  measureAndSync();
+  if (typeof requestAnimationFrame === 'function') {
+    requestAnimationFrame(() => measureAndSync());
+  }
+}
+
+function setupHostBootstrap() {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return;
+  const root = document.getElementById('kimi-plugin-root');
+  if (!root) return;
+
+  const bakedPluginId = root.getAttribute('data-plugin-id') || '';
+  const bakedEntrySrc = root.getAttribute('data-entry-src') || '';
+  const params = new URLSearchParams(window.location.search);
+  const handshakeNonce = params.get('nonce') || '';
+  const initialTheme = params.get('theme');
+  const viewMode = params.get('mode') === 'sessionCard' ? 'sessionCard' : 'primary';
+  const targetCardId = params.get('cardId') || '';
+
+  if (viewMode === 'sessionCard' && document.documentElement) {
+    document.documentElement.setAttribute('data-kimi-view-mode', 'sessionCard');
+  }
+  if (initialTheme === 'dark' || initialTheme === 'light') {
+    syncDocumentTheme(initialTheme);
+  }
+
+  let initialized = false;
+  let hostPort = null;
+
+  window.addEventListener('error', (ev) => {
+    if (!hostPort) return;
+    const msg = ev?.error instanceof Error ? ev.error.message : String(ev?.message ?? 'Uncaught sandbox error');
+    try {
+      hostPort.postMessage({ type: 'kimi.plugin.runtimeError', message: msg });
+    } catch {}
+  });
+
+  window.addEventListener('unhandledrejection', (ev) => {
+    if (!hostPort) return;
+    const reason = ev?.reason;
+    const msg = reason instanceof Error ? reason.message : String(reason ?? 'Unhandled promise rejection');
+    try {
+      hostPort.postMessage({ type: 'kimi.plugin.runtimeError', message: msg });
+    } catch {}
+  });
+
+  window.addEventListener('message', async (event) => {
+    if (initialized) return;
+    if (window.parent && event.source !== window.parent) return;
+    const data = event.data;
+    if (!data || data.type !== 'kimi.plugin.init') return;
+    const port = event.ports && event.ports[0];
+    if (!port) return;
+    initialized = true;
+    hostPort = port;
+
+    const initEnv = {
+      ...data,
+      viewMode,
+      targetCardId,
+      pluginId: bakedPluginId || (typeof data.pluginId === 'string' ? data.pluginId : ''),
+    };
+    const ctx = createKimiBridge(port, initEnv, root);
+    if (typeof globalThis.fetch === 'function') {
+      const origFetch = globalThis.fetch.bind(globalThis);
+      globalThis.fetch = createPluginFetch(ctx, origFetch);
+    } else {
+      globalThis.fetch = createPluginFetch(ctx, null);
+    }
+    try {
+      if (!bakedEntrySrc) {
+        throw new Error('Plugin host HTML has no server-verified entry module');
+      }
+      const entryUrl = new URL(bakedEntrySrc, window.location.href).href;
+      const mod = await import(entryUrl);
+      const activate = typeof mod.activate === 'function' ? mod.activate : mod.default;
+      if (typeof activate === 'function') {
+        await activate(ctx);
+      }
+      if (typeof ctx.__awaitPendingCardMounts === 'function') {
+        await ctx.__awaitPendingCardMounts();
+      }
+      if (viewMode === 'sessionCard' && targetCardId) {
+        attachSessionCardAutoHeightObserver(root, targetCardId, (id, height, raw) => {
+          ctx.__reportSessionCardHeight(id, height, raw);
+        });
+        port.postMessage({
+          type: 'kimi.plugin.card.activated',
+          pluginId: ctx.pluginId,
+          cardId: targetCardId,
+        });
+      } else {
+        port.postMessage({ type: 'kimi.plugin.activated', pluginId: ctx.pluginId });
+      }
+    } catch (error) {
+      port.postMessage({
+        type: 'kimi.plugin.error',
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
+  });
+
+  if (window.parent && window.parent !== window) {
+    if (viewMode === 'sessionCard' && targetCardId) {
+      window.parent.postMessage(
+        {
+          type: 'kimi.plugin.card.ready',
+          pluginId: bakedPluginId || undefined,
+          cardId: targetCardId,
+          nonce: handshakeNonce,
+        },
+        '*',
+      );
+    } else {
+      window.parent.postMessage(
+        {
+          type: 'kimi.plugin.ready',
+          pluginId: bakedPluginId || undefined,
+          nonce: handshakeNonce,
+        },
+        '*',
+      );
+    }
+  }
+}
+
+setupHostBootstrap();
+`;

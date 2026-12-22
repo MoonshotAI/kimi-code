@@ -19,25 +19,53 @@ import {
   type PluginRowAction,
   type PluginViewModel,
 } from '@moonshot-ai/app-client/composables';
-import { openUpgrade } from '@moonshot-ai/app-core/lib';
+import { reloadPluginSandbox } from '@moonshot-ai/app-client/plugins';
+import { openUpgrade, hasDeclaredPluginUiPermissions } from '@moonshot-ai/app-core/lib';
+import type {
+  AppPluginTrustLevel,
+  AppPluginUiManifest,
+  AppPluginUiPermissions,
+} from '@moonshot-ai/app-core/api';
 import { useAnchoredMenu } from '../../composables/useAnchoredMenu';
 import ConfirmDialog from '../../dialogs/ConfirmDialog.vue';
 import PluginIcon from './PluginIcon.vue';
+import PluginPermissionDialog from './PluginPermissionDialog.vue';
 
 const props = defineProps<{
   row: PluginViewModel;
   installVariant?: 'primary' | 'secondary';
 }>();
 const emit = defineEmits<{ installed: [row: PluginViewModel] }>();
-const { t } = useI18n();
-const { state, installRow, remove, setEnabled, busyKey } = usePlugins();
+const { t, locale } = useI18n();
+const {
+  state,
+  installRow,
+  reinstallPlugin,
+  loadPluginCapabilities,
+  approvePendingPermissions,
+  remove,
+  setEnabled,
+  busyKey,
+} = usePlugins({ locale });
 const { authorizePlugin } = useMcpAuthorization();
 
 const menuRef = ref<InstanceType<typeof Menu> | null>(null);
 const { open, menuStyle, toggleAnchored, close } = useAnchoredMenu(menuRef);
 let returnFocus: HTMLElement | undefined;
 
-const installBusy = computed(() => isBusy(props.row.installId, 'install'));
+const installBusy = computed(
+  () =>
+    isBusy(props.row.installId, 'install') ||
+    (props.row.installedPlugin !== undefined && isBusy(props.row.installedPlugin.id, 'install')),
+);
+const reloadBusy = computed(() =>
+  props.row.installedPlugin === undefined ? false : isBusy(props.row.installedPlugin.id, 'reload'),
+);
+const governanceBusy = computed(() =>
+  props.row.installedPlugin === undefined
+    ? false
+    : isBusy(props.row.installedPlugin.id, 'governance'),
+);
 const removeBusy = computed(() =>
   props.row.installedPlugin === undefined ? false : isBusy(props.row.installedPlugin.id, 'remove'),
 );
@@ -46,17 +74,54 @@ const toggleBusy = computed(() =>
 );
 const running = computed(() => props.row.capability?.install.running === true);
 const managed = computed(() => props.row.installedPlugin?.managed === true);
-const rowBusy = computed(() =>
-  installBusy.value || removeBusy.value || toggleBusy.value || running.value,
+const isLocalPathPlugin = computed(
+  () =>
+    !managed.value &&
+    props.row.installedPlugin?.source === 'local-path' &&
+    Boolean(props.row.installedPlugin.originalSource),
+);
+const canReinstall = computed(
+  () =>
+    !managed.value &&
+    !props.row.capabilityRequired &&
+    Boolean(props.row.installedPlugin?.originalSource),
+);
+const installedTrustLevel = computed<AppPluginTrustLevel | undefined>(
+  () =>
+    props.row.installedPlugin?.trustLevel ??
+    props.row.installedPlugin?.uiGovernance?.trustLevel ??
+    props.row.installedPlugin?.ui?.trustLevel,
+);
+const needsLocalProcessTrust = computed(
+  () =>
+    !managed.value &&
+    installedTrustLevel.value === 'local-process' &&
+    props.row.installedPlugin?.uiGovernance?.localProcessTrusted !== true,
+);
+const hasPendingPermissions = computed(
+  () =>
+    !managed.value &&
+    (props.row.installedPlugin?.uiGovernance?.hasPendingPermissions === true ||
+      needsLocalProcessTrust.value),
+);
+const rowBusy = computed(
+  () =>
+    installBusy.value ||
+    reloadBusy.value ||
+    removeBusy.value ||
+    toggleBusy.value ||
+    governanceBusy.value ||
+    running.value,
 );
 const showInstall = computed(() => !managed.value && pluginRowShowsInstall(props.row));
 const installing = computed(() => showInstall.value && (installBusy.value || running.value));
-const installDisabled = computed(() =>
-  managed.value ||
-  rowBusy.value ||
-  props.row.capabilityUnavailable ||
-  props.row.cloudOnly ||
-  props.row.capability?.supported === false,
+const installDisabled = computed(
+  () =>
+    managed.value ||
+    rowBusy.value ||
+    props.row.capabilityUnavailable ||
+    props.row.cloudOnly ||
+    props.row.capability?.supported === false,
 );
 const installLabel = computed(() => {
   if (running.value || installBusy.value) return t('settings.plugins.installing');
@@ -95,8 +160,59 @@ const creditDialogCopy = computed(() => {
   };
 });
 
+const permissionConfirmOpen = ref(false);
+const permissionProbePending = ref(false);
+const permissionDialogPermissions = ref<AppPluginUiPermissions | undefined>(undefined);
+const permissionDialogUi = ref<AppPluginUiManifest | undefined>(undefined);
+const permissionDialogTrustLevel = ref<AppPluginTrustLevel | undefined>(undefined);
+const permissionDialogMode = ref<'install' | 'approve' | 'enable'>('install');
+
+async function installWithPermissionCheck(): Promise<void> {
+  const entry = props.row.catalogEntry;
+  if (
+    state.uiPluginsEnabled &&
+    entry !== undefined &&
+    entry.capabilityId === undefined &&
+    !props.row.capabilityRequired
+  ) {
+    permissionProbePending.value = true;
+    try {
+      const preview = await loadPluginCapabilities(props.row, 'marketplace');
+      const previewTrust = preview.trustLevel ?? preview.ui?.trustLevel;
+      if (
+        hasDeclaredPluginUiPermissions(preview.ui?.permissions) ||
+        previewTrust === 'local-process'
+      ) {
+        permissionDialogPermissions.value = preview.ui?.permissions;
+        permissionDialogUi.value = preview.ui;
+        permissionDialogTrustLevel.value = previewTrust;
+        permissionDialogMode.value = 'install';
+        permissionConfirmOpen.value = true;
+        return;
+      }
+    } catch {
+      await install(false, false);
+      return;
+    } finally {
+      permissionProbePending.value = false;
+    }
+  }
+  await install(
+    state.uiPluginsEnabled ? true : undefined,
+    state.uiPluginsEnabled ? false : undefined,
+  );
+}
+
 async function requestInstall(): Promise<void> {
-  if (installDisabled.value || installBusy.value || running.value || creditProbePending.value) return;
+  if (
+    installDisabled.value ||
+    installBusy.value ||
+    running.value ||
+    creditProbePending.value ||
+    permissionProbePending.value
+  ) {
+    return;
+  }
   const firstInstall = props.row.installedPlugin === undefined && !props.row.updateAvailable;
   if (firstInstall && isMembershipCreditPlugin(props.row)) {
     creditProbePending.value = true;
@@ -108,7 +224,7 @@ async function requestInstall(): Promise<void> {
     creditConfirmOpen.value = true;
     return;
   }
-  await install();
+  await installWithPermissionCheck();
 }
 
 async function confirmCreditAction(): Promise<void> {
@@ -127,53 +243,152 @@ async function confirmCreditAction(): Promise<void> {
     return;
   }
   if (installBusy.value) return;
-  await install();
+  await installWithPermissionCheck();
 }
 
 async function continueInstallAfterLogin(rowId: string): Promise<void> {
   await refreshMembership();
-  if (disposed || props.row.id !== rowId || props.row.installedPlugin !== undefined || installDisabled.value) return;
+  if (
+    disposed ||
+    props.row.id !== rowId ||
+    props.row.installedPlugin !== undefined ||
+    installDisabled.value
+  ) {
+    return;
+  }
   if (hasCodeMembership.value) {
-    await install();
+    await installWithPermissionCheck();
     return;
   }
   creditConfirmOpen.value = true;
 }
 
-async function install(): Promise<void> {
+async function install(grantPermissions?: boolean, trustLocalProcess?: boolean): Promise<void> {
   const firstInstall = props.row.installedPlugin === undefined;
-  const result = await installRow(props.row, { confirmStopProcesses });
+  const result = await installRow(props.row, {
+    confirmStopProcesses,
+    ...(grantPermissions === undefined ? {} : { grantPermissions }),
+    ...(trustLocalProcess === undefined ? {} : { trustLocalProcess }),
+  });
   if (firstInstall && result === 'installed') emit('installed', props.row);
   if (!firstInstall || result !== 'installed') return;
   const entry = props.row.catalogEntry;
   if (entry === undefined || entry.capabilityId !== undefined) return;
   if (state.rowErrors[entry.id] !== undefined) return;
-  const installed = state.installed.find((plugin) => plugin.catalogId === entry.id) ??
+  const installed =
+    state.installed.find((plugin) => plugin.catalogId === entry.id) ??
     state.installed.find((plugin) => plugin.id === entry.id);
   if (installed === undefined) return;
   await authorizePlugin(installed.id);
+}
+
+function openApprovePendingDialog(): void {
+  const pending = props.row.installedPlugin?.uiGovernance?.pendingPermissions ?? {};
+  permissionDialogPermissions.value = pending;
+  permissionDialogUi.value = props.row.installedPlugin?.ui;
+  permissionDialogTrustLevel.value = needsLocalProcessTrust.value ? 'local-process' : 'sandbox';
+  permissionDialogMode.value = 'approve';
+  permissionConfirmOpen.value = true;
+}
+
+async function onToggleEnabled(nextEnabled: boolean): Promise<void> {
+  const id = props.row.installedPlugin?.id;
+  if (!id) return;
+  if (nextEnabled && needsLocalProcessTrust.value) {
+    permissionDialogPermissions.value =
+      props.row.installedPlugin?.uiGovernance?.pendingPermissions ?? {};
+    permissionDialogUi.value = props.row.installedPlugin?.ui;
+    permissionDialogTrustLevel.value = 'local-process';
+    permissionDialogMode.value = 'enable';
+    permissionConfirmOpen.value = true;
+    return;
+  }
+  await setEnabled(id, nextEnabled);
+}
+
+async function confirmPermissionDialog(payload?: { trustLocalProcess: boolean }): Promise<void> {
+  const trustLocal = payload?.trustLocalProcess === true;
+  if (permissionDialogMode.value === 'approve') {
+    const id = props.row.installedPlugin?.id;
+    if (!id) return;
+    const updated = await approvePendingPermissions(
+      id,
+      trustLocal ? { localProcessTrusted: true } : undefined,
+    );
+    if (updated) permissionConfirmOpen.value = false;
+    return;
+  }
+  if (permissionDialogMode.value === 'enable') {
+    const id = props.row.installedPlugin?.id;
+    if (!id) return;
+    const updated = await approvePendingPermissions(id, { localProcessTrusted: trustLocal });
+    if (updated) {
+      permissionConfirmOpen.value = false;
+      await setEnabled(id, true);
+    }
+    return;
+  }
+  permissionConfirmOpen.value = false;
+  await install(
+    true,
+    permissionDialogTrustLevel.value === 'local-process' ? trustLocal : false,
+  );
+}
+
+async function requestReload(): Promise<void> {
+  const id = props.row.installedPlugin?.id;
+  if (!id || rowBusy.value) return;
+  close();
+  await reloadPluginSandbox(id);
+}
+
+async function requestReinstall(): Promise<void> {
+  const id = props.row.installedPlugin?.id;
+  if (!id || rowBusy.value) return;
+  close();
+  const updated = await reinstallPlugin(id);
+  const updatedTrust =
+    updated?.trustLevel ?? updated?.uiGovernance?.trustLevel ?? updated?.ui?.trustLevel;
+  const needsTrust =
+    updatedTrust === 'local-process' && updated?.uiGovernance?.localProcessTrusted !== true;
+  if (updated?.uiGovernance?.hasPendingPermissions || needsTrust) {
+    permissionDialogPermissions.value = updated?.uiGovernance?.pendingPermissions ?? {};
+    permissionDialogUi.value = updated?.ui;
+    permissionDialogTrustLevel.value = needsTrust ? 'local-process' : 'sandbox';
+    permissionDialogMode.value = 'approve';
+    permissionConfirmOpen.value = true;
+  }
 }
 
 const stopProcessesConfirmOpen = ref(false);
 const stopProcessesConfirmCopy = computed(() => {
   const webbridge = props.row.updateAvailable && props.row.capability?.id === 'kimi-webbridge';
   return {
-    title: t(webbridge
-      ? 'settings.plugins.webbridgeStopProcessesConfirmTitle'
-      : 'settings.plugins.stopProcessesConfirmTitle'),
-    message: t(webbridge
-      ? 'settings.plugins.webbridgeStopProcessesConfirmMessage'
-      : 'settings.plugins.stopProcessesConfirmMessage', { name: props.row.displayName }),
-    action: t(webbridge
-      ? 'settings.plugins.webbridgeStopProcessesConfirmAction'
-      : 'settings.plugins.stopProcessesConfirmAction'),
+    title: t(
+      webbridge
+        ? 'settings.plugins.webbridgeStopProcessesConfirmTitle'
+        : 'settings.plugins.stopProcessesConfirmTitle',
+    ),
+    message: t(
+      webbridge
+        ? 'settings.plugins.webbridgeStopProcessesConfirmMessage'
+        : 'settings.plugins.stopProcessesConfirmMessage',
+      { name: props.row.displayName },
+    ),
+    action: t(
+      webbridge
+        ? 'settings.plugins.webbridgeStopProcessesConfirmAction'
+        : 'settings.plugins.stopProcessesConfirmAction',
+    ),
   };
 });
 let resolveStopProcesses: ((confirmed: boolean) => void) | undefined;
 
 function confirmStopProcesses(): Promise<boolean> {
   stopProcessesConfirmOpen.value = true;
-  return new Promise((resolve) => { resolveStopProcesses = resolve; });
+  return new Promise((resolve) => {
+    resolveStopProcesses = resolve;
+  });
 }
 
 function finishStopProcessesConfirmation(confirmed: boolean): void {
@@ -223,11 +438,13 @@ function onMenuKeydown(event: KeyboardEvent): void {
 }
 
 const removeConfirmOpen = ref(false);
+const deleteDataOnRemove = ref(false);
 
 function requestRemove(): void {
   if (props.row.installedPlugin === undefined) return;
   close();
   if (returnFocus?.isConnected) returnFocus.focus();
+  deleteDataOnRemove.value = false;
   removeConfirmOpen.value = true;
 }
 
@@ -242,7 +459,11 @@ async function removePlugin(): Promise<void> {
   const id = props.row.installedPlugin?.id;
   if (id === undefined || removeBusy.value) return;
   try {
-    await remove(id);
+    if (deleteDataOnRemove.value) {
+      await remove(id, { deleteData: true });
+    } else {
+      await remove(id);
+    }
   } finally {
     removeConfirmOpen.value = false;
     void nextTick(() => {
@@ -254,11 +475,33 @@ async function removePlugin(): Promise<void> {
 
 <template>
   <div class="plugin-actions" @click.stop>
+    <button
+      v-if="hasPendingPermissions"
+      type="button"
+      class="plugin-actions__authorize-pill"
+      :disabled="rowBusy"
+      data-testid="plugin-row-authorize-btn"
+      @click="openApprovePendingDialog"
+    >
+      {{ t('settings.plugins.authorizePermissions') }}
+    </button>
+    <Button
+      v-if="isLocalPathPlugin && !installing"
+      size="xs"
+      variant="secondary"
+      :loading="reloadBusy"
+      :disabled="rowBusy"
+      data-testid="plugin-reload-btn"
+      @click="requestReload"
+    >
+      <Icon name="refresh" size="sm" />
+      {{ reloadBusy ? t('settings.plugins.reloadingPlugin') : t('settings.plugins.reloadPlugin') }}
+    </Button>
     <Button
       v-if="showInstall"
       size="xs"
       :variant="installVariant ?? (row.installedPlugin ? 'secondary' : 'primary')"
-      :loading="installBusy || running"
+      :loading="installBusy || running || permissionProbePending"
       :disabled="installDisabled"
       @click="requestInstall"
     >
@@ -269,7 +512,7 @@ async function removePlugin(): Promise<void> {
         :model-value="row.installedPlugin.enabled"
         :disabled="rowBusy || managed"
         :label="t('settings.plugins.enabled')"
-        @update:model-value="setEnabled(row.installedPlugin!.id, $event)"
+        @update:model-value="onToggleEnabled($event)"
       />
       <IconButton
         v-if="!managed"
@@ -292,6 +535,14 @@ async function removePlugin(): Promise<void> {
           @click.stop
           @keydown="onMenuKeydown"
         >
+          <MenuItem v-if="isLocalPathPlugin" :disabled="rowBusy" @click="requestReload">
+            <Icon name="refresh" size="sm" />
+            {{ t('settings.plugins.reloadPlugin') }}
+          </MenuItem>
+          <MenuItem v-if="canReinstall" :disabled="rowBusy" @click="requestReinstall">
+            <Icon name="refresh" size="sm" />
+            {{ t('settings.plugins.reinstall') }}
+          </MenuItem>
           <MenuItem danger :disabled="rowBusy || managed" @click="requestRemove">
             <Icon name="trash" size="sm" />
             {{ t('settings.plugins.remove') }}
@@ -299,6 +550,22 @@ async function removePlugin(): Promise<void> {
         </Menu>
       </Transition>
     </template>
+    <PluginPermissionDialog
+      :open="permissionConfirmOpen"
+      :plugin-name="row.displayName"
+      :icon-url="row.iconUrl"
+      :permissions="permissionDialogPermissions"
+      :ui="permissionDialogUi"
+      :trust-level="permissionDialogTrustLevel"
+      :confirm-label="
+        permissionDialogMode === 'install'
+          ? t('settings.plugins.permissionConfirmAction')
+          : t('settings.plugins.permissionApproveAction')
+      "
+      :loading="installBusy || governanceBusy"
+      @confirm="confirmPermissionDialog"
+      @cancel="permissionConfirmOpen = false"
+    />
     <ConfirmDialog
       :open="creditConfirmOpen"
       :title="row.displayName"
@@ -335,10 +602,13 @@ async function removePlugin(): Promise<void> {
       :title="t('settings.plugins.removeConfirmTitle')"
       :message="t('settings.plugins.removeConfirmMessage', { name: row.displayName })"
       :confirm-label="t('settings.plugins.remove')"
+      :checkbox-label="t('settings.plugins.removeDeleteDataCheck')"
+      :checked="deleteDataOnRemove"
       :loading="removeBusy"
       variant="danger"
       initial-focus="cancel"
       @update:open="removeConfirmOpen = $event"
+      @update:checked="deleteDataOnRemove = $event"
       @confirm="removePlugin"
       @cancel="cancelRemove"
     />
@@ -367,6 +637,28 @@ async function removePlugin(): Promise<void> {
   font-weight: var(--weight-medium);
   line-height: 24px;
   overflow-wrap: anywhere;
+}
+
+.plugin-actions__authorize-pill {
+  height: 26px;
+  padding: 0 var(--space-2-5);
+  border-radius: var(--radius-md);
+  border: var(--p-hairline) solid var(--color-warning-bd);
+  background: var(--color-warning-soft);
+  color: var(--color-warning);
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+}
+
+.plugin-actions__authorize-pill:hover:not(:disabled) {
+  border-color: var(--color-warning);
+}
+
+.plugin-actions__authorize-pill:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 </style>
 

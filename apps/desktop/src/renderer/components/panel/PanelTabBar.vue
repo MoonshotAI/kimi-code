@@ -3,8 +3,10 @@ import { browserApprovalBrowserIds } from '../../lib/browserPageDialogs';
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Favicon, Icon, IconButton, Kbd, Menu, MenuItem, Spinner, Tooltip } from '@moonshot-ai/app-ui';
-import { panelRegistry, type BrowserTabPayload, type PanelLauncherType, type TermTabPayload } from '@moonshot-ai/app-client/panel';
+import { ICONS, type IconName } from '@moonshot-ai/app-ui/icons';
+import { panelRegistry, type BrowserTabPayload, type PanelLauncherType, type PluginTabPayload, type TermTabPayload } from '@moonshot-ai/app-client/panel';
 import { useIsMobile, usePanelTabDrag, type PanelTab } from '@moonshot-ai/app-client/composables';
+import { useUiPlugins, type UiPluginPanelEntry } from '@moonshot-ai/app-client/plugins';
 import { PanelContextMenu, PanelTabLabel } from '@moonshot-ai/app-components';
 import { panelLauncherItems } from '../../lib/panelLauncher';
 import { registerBrowserOverlayMenu } from '../../lib/browserOverlayMenu';
@@ -36,6 +38,7 @@ const emit = defineEmits<{
   moveToBottom: [id: string, index: number];
   close: [id: string];
   add: [type: PanelLauncherType];
+  addPlugin: [entry: UiPluginPanelEntry];
   browserTabAction: [
     tabId: string,
     action: BrowserTabAction,
@@ -56,8 +59,13 @@ function awaitsPermission(tab: PanelTab): boolean {
   return tab.type === 'browser' && pendingBrowserIds.value.has((tab.payload as BrowserTabPayload).browserId);
 }
 
-function iconOf(tab: PanelTab): string {
-  return panelRegistry[tab.type].icon;
+function iconOf(tab: PanelTab): IconName {
+  if (tab.type === 'plugin') {
+    const raw = (tab.payload as PluginTabPayload | undefined)?.icon;
+    if (raw && raw in ICONS) return raw as IconName;
+    return 'plugin';
+  }
+  return panelRegistry[tab.type].icon as IconName;
 }
 
 function controlStatus(tab: PanelTab): 'running' | 'paused' | 'unknown' | undefined {
@@ -240,22 +248,49 @@ const fallbackAddOpen = ref(false);
 const addBtnRef = ref<InstanceType<typeof IconButton> | null>(null);
 const addMenuRef = ref<InstanceType<typeof Menu> | null>(null);
 
+const { panels: pluginPanels } = useUiPlugins();
+
+function resolvePluginIcon(raw: string | undefined): IconName {
+  if (raw && raw in ICONS) return raw as IconName;
+  return 'plugin';
+}
+
+function pickAddPlugin(entry: UiPluginPanelEntry): void {
+  closeAddMenu({ refocus: true });
+  emit('addPlugin', entry);
+}
+
 const addOverlayMenu = registerBrowserOverlayMenu({
   id: 'panel-tabs.add',
   width: 220,
   placement: 'bottom-end',
 
   offset: 4,
-  items: () =>
-    addItems.value.map((item) => ({
-      kind: 'item',
+  items: () => [
+    ...addItems.value.map((item) => ({
+      kind: 'item' as const,
       id: item.type,
       label: item.label,
       icon: item.icon,
       shortcut: item.keys,
       disabled: item.disabled,
     })),
+    ...pluginPanels.value.map((entry) => ({
+      kind: 'item' as const,
+      id: `plugin:${entry.key}`,
+      label: entry.title,
+      icon: resolvePluginIcon(entry.icon),
+      shortcut: [],
+      disabled: false,
+    })),
+  ],
   onSelect: (itemId) => {
+    if (itemId.startsWith('plugin:')) {
+      const key = itemId.slice('plugin:'.length);
+      const found = pluginPanels.value.find((p) => p.key === key);
+      if (found) pickAddPlugin(found);
+      return;
+    }
     const item = addItems.value.find((candidate) => candidate.type === itemId);
     if (item !== undefined) pickAdd(item.type);
   },
@@ -584,6 +619,15 @@ const addMenuItems = computed(() =>
         <Icon :name="item.icon" />
         {{ item.label }}
         <Kbd v-if="item.keys.length > 0" class="ptb-kbd" :keys="item.keys" />
+      </MenuItem>
+      <MenuItem
+        v-for="entry in pluginPanels"
+        :key="`plugin:${entry.key}`"
+        :size="isMobile ? 'lg' : 'md'"
+        @click="pickAddPlugin(entry)"
+      >
+        <Icon :name="resolvePluginIcon(entry.icon)" />
+        {{ entry.title }}
       </MenuItem>
     </Menu>
   </div>

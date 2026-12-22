@@ -1,3 +1,4 @@
+import { type LiveRef, ref } from '#/_base/di/instantiation';
 import { Service } from '#/_base/di/service';
 import { AsyncEmitter, Emitter, type Event } from '#/_base/event';
 import { ILogService } from '#/_base/log/log';
@@ -36,7 +37,26 @@ import {
     type SetPluginEnabledInput,
     type SetPluginMcpServerEnabledInput,
 } from './plugin';
-import { type EnabledPluginSessionStart, type EnabledPluginSystemPrompt, type PluginAgentRoot, type PluginCapabilities, type PluginCommandDef, type PluginInfo, type PluginMcpServerEntry, type PluginMutation, type PluginMutationSummary, type PluginReloadEvent, type PluginSummary, type PluginUpdateStatus, type ReloadSummary, normalizePluginId } from './types';
+import {
+  type EnabledPluginSessionStart,
+  type EnabledPluginSystemPrompt,
+  type PluginAgentRoot,
+  type PluginCapabilities,
+  type PluginCommandDef,
+  type PluginInfo,
+  type PluginMcpServerEntry,
+  type PluginMutation,
+  type PluginMutationSummary,
+  type PluginReloadEvent,
+  type PluginSummary,
+  type PluginUpdateStatus,
+  type ReloadSummary,
+  normalizePluginId,
+} from './types';
+import {
+  IPluginUiGovernanceService,
+  PluginUiGovernanceManager,
+} from './uiGovernance';
 
 const KIMI_CODE_BASE_URL_ENV = 'KIMI_CODE_BASE_URL';
 const KIMI_CODE_OAUTH_HOST_ENV = 'KIMI_CODE_OAUTH_HOST';
@@ -76,6 +96,7 @@ export class PluginService extends Service implements IPluginService {
   private readonly manager: PluginManager;
   private readonly marketplace: PluginMarketplaceService;
   private readonly availability: PluginAvailabilityStore;
+  private readonly fallbackGovernance: PluginUiGovernanceManager;
   private readonly client: PluginClient;
   private readonly platform: NodeJS.Platform;
   private initialLoadPromise: Promise<void> | undefined;
@@ -99,6 +120,8 @@ export class PluginService extends Service implements IPluginService {
     @IMcpOAuthService private readonly oauth: McpOAuthService,
     @ILogService private readonly log: ILogService,
     @IManagedPolicyService private readonly managedPolicy?: IManagedPolicyService,
+    @ref(IPluginUiGovernanceService)
+    private readonly uiGovernanceRef?: LiveRef<IPluginUiGovernanceService>,
   ) {
     super();
     this.homeDir = bootstrap.homeDir;
@@ -107,6 +130,7 @@ export class PluginService extends Service implements IPluginService {
       bootstrap.getEnv(KIMI_CODE_OAUTH_HOST_ENV) ?? bootstrap.getEnv(KIMI_OAUTH_HOST_ENV);
     this.hostIdentityEnv = hostIdentityEnvForPlugins(bootstrap);
     this.availability = new PluginAvailabilityStore(this.homeDir);
+    this.fallbackGovernance = new PluginUiGovernanceManager(this.homeDir);
     this.client = pluginClientForIdentity(bootstrap.clientIdentity.platform);
     this.platform = bootstrap.platform;
     this.manager = new PluginManager({
@@ -117,6 +141,10 @@ export class PluginService extends Service implements IPluginService {
       discoverSkills: (roots) => discovery.discover(roots),
       managedPlugins: () => this.managedPolicy?.managedPlugins ?? [],
       pluginsPolicy: () => this.managedPolicy?.policy.plugins ?? {},
+      bundledNodePath: () =>
+        bootstrap.getEnv('KIMI_BUNDLED_NODE_PATH') ?? process.env['KIMI_BUNDLED_NODE_PATH'],
+      isLocalProcessTrusted: (pluginId, manifestUi, trustLevel) =>
+        this.activeGovernance.isLocalProcessTrustedSync(pluginId, manifestUi, trustLevel),
     });
     this.marketplace = new PluginMarketplaceService(bootstrap, providers, regions, this.availability);
     if (this.managedPolicy !== undefined) {
@@ -128,6 +156,37 @@ export class PluginService extends Service implements IPluginService {
         }),
       );
     }
+    const attachUiGovernance = (governance: IPluginUiGovernanceService): void => {
+      this._register(
+        governance.onDidChange((event) => {
+          if (event.kind !== 'governance') return;
+          void this.reloadPlugins().catch((error: unknown) => {
+            this.log.warn(`plugin reload after ui governance change failed: ${String(error)}`);
+          });
+        }),
+      );
+    };
+    if (this.uiGovernanceRef?.current !== undefined) {
+      attachUiGovernance(this.uiGovernanceRef.current);
+    } else if (this.uiGovernanceRef !== undefined) {
+      let attached = false;
+      this._register(
+        this.uiGovernanceRef.onDidChange(() => {
+          if (!attached && this.uiGovernanceRef?.current !== undefined) {
+            attached = true;
+            attachUiGovernance(this.uiGovernanceRef.current);
+          }
+        }),
+      );
+    }
+  }
+
+  private get uiGovernance(): IPluginUiGovernanceService | undefined {
+    return this.uiGovernanceRef?.current;
+  }
+
+  private get activeGovernance(): IPluginUiGovernanceService | PluginUiGovernanceManager {
+    return this.uiGovernance ?? this.fallbackGovernance;
   }
 
   listPlugins(): Promise<readonly PluginSummary[]> {
@@ -203,13 +262,28 @@ export class PluginService extends Service implements IPluginService {
                 fetchImpl: resolved.fetchImpl,
               });
             })();
-      const info = this.manager.info(record.id);
-      if (info === undefined)
+      const migrateFrom = 'migrateFrom' in input ? input.migrateFrom : undefined;
+      await this.activeGovernance.recordInstall(record.id, record.manifest?.ui, {
+        grantPermissions: input.grantPermissions,
+        trustLocalProcess: input.trustLocalProcess,
+        trustLevel: record.manifest?.trustLevel,
+        migrateFrom,
+      });
+      await this.activeGovernance.warmCache();
+      const reloadedSummary = await this.manager.reload();
+      const mergedSummary: ReloadSummary = {
+        added: summary.added.length > 0 ? summary.added : reloadedSummary.added,
+        removed: summary.removed.length > 0 ? summary.removed : reloadedSummary.removed,
+        errors: reloadedSummary.errors,
+      };
+      const updatedInfo = this.manager.info(record.id);
+      if (updatedInfo === undefined) {
         throw new BugIndicatingError(`Plugin "${record.id}" missing right after install`);
-      const notification = this.notifyReload(summary, {
+      }
+      const notification = this.notifyReload(mergedSummary, {
         mutation: { kind: installedIds.has(record.id) ? 'update' : 'install', id: record.id },
       });
-      return { result: info, notification };
+      return { result: updatedInfo, notification };
     });
   }
 
@@ -246,6 +320,8 @@ export class PluginService extends Service implements IPluginService {
     await this.runNotifiedMutation(async () => {
       removedServers = this.manager.mcpServerEntries().filter((entry) => entry.pluginId === id);
       await this.manager.remove(input.id);
+      await this.activeGovernance.removePlugin(id, { deleteData: input.deleteData });
+      await this.activeGovernance.warmCache();
       const notification = await this.reloadAndNotify({
         mutation: { kind: 'remove', id: input.id },
       });
@@ -309,6 +385,7 @@ export class PluginService extends Service implements IPluginService {
   private async reloadAndNotify(options?: {
     readonly mutation: PluginMutation;
   }): Promise<PluginReloadNotification> {
+    await this.activeGovernance.warmCache().catch(() => undefined);
     return this.notifyReload(await this.manager.reload(), options);
   }
 
@@ -351,6 +428,11 @@ export class PluginService extends Service implements IPluginService {
 
   previewPlugin(input: PreviewPluginInput): Promise<PluginCapabilities> {
     return this.runManagementRead(async () => {
+      if ('source' in input) {
+        return this.manager.inspect(input.source, {
+          locale: input.locale,
+        });
+      }
       const resolved = await this.marketplace.resolveInstall(
         input.marketplaceId,
         input.expectedVersion,
@@ -489,6 +571,7 @@ export class PluginService extends Service implements IPluginService {
 
   private async loadOnce(): Promise<void> {
     try {
+      await this.activeGovernance.warmCache().catch(() => undefined);
       await this.manager.load();
       this.snapshotLoaded = true;
       this.loadError = undefined;

@@ -12,7 +12,7 @@ import { useKimiI18n } from '@moonshot-ai/app-i18n';
 import { MarkdownRender, enableKatex, enableMermaid, languageMap } from 'markstream-vue';
 import { ensureMarkdownWorkers } from './lib/markdownWorkers';
 import { useIsDark } from '@moonshot-ai/app-core/composables';
-import { HistoryStateKey, OpenFileLinkKey, OpenLocalHtmlFileKey, OpenMarkdownImageKey, OpenSessionLinkKey, OpenSidebarBrowserUrlKey, PinScrollKey, ResolveImageKey } from '@moonshot-ai/app-core/contracts';
+import { HistoryStateKey, OpenFileLinkKey, OpenLocalHtmlFileKey, OpenMarkdownImageKey, OpenPluginLinkKey, OpenSessionLinkKey, OpenSidebarBrowserUrlKey, PinScrollKey, ResolveImageKey } from '@moonshot-ai/app-core/contracts';
 import { fileUrlPath, hasDesktopBridge, isAbsoluteLocalPath } from '@moonshot-ai/app-core/lib';
 import { classifyMentionHref, decodeSessionMention, decodeSkillMention, mentionActionLine, mentionActionPath, mentionActionSuffix, unescapeLinkDest, unescapeRenderedLinkText } from '@moonshot-ai/app-composer/model';
 import { mentionHrefToPath, mentionIconSvg, truncateMentionName } from '@moonshot-ai/app-composer/features/mention';
@@ -80,6 +80,7 @@ const openSidebarBrowserUrl = inject(OpenSidebarBrowserUrlKey, undefined);
 const resolveOpenLocalHtmlFile = inject(OpenLocalHtmlFileKey, undefined);
 const openFileLink = inject(OpenFileLinkKey, undefined);
 const resolveOpenSessionLink = inject(OpenSessionLinkKey, undefined);
+const resolveOpenPluginLink = inject(OpenPluginLinkKey, undefined);
 const pinScroll = inject(PinScrollKey, undefined);
 const mdRef = ref<HTMLElement | null>(null);
 const props = withDefaults(
@@ -442,7 +443,10 @@ function processMarkdownLinks(): void {
     const openSession = sessionId === null || resolveOpenSessionLink?.() === undefined
       ? undefined
       : () => resolveOpenSessionLink?.()?.(sessionId);
-    const path = skill?.path ?? sessionId ?? mentionHrefToPath(href);
+    const openPlugin = kind === 'plugin' && resolveOpenPluginLink?.() !== undefined
+      ? () => resolveOpenPluginLink?.()?.(href)
+      : undefined;
+    const path = skill?.path ?? sessionId ?? (kind === 'plugin' ? href : mentionHrefToPath(href));
     const name = unescapeRenderedLinkText(link.textContent ?? '');
     link.classList.add('mention-pill', `mention-${kind}`);
     link.dataset.mentionKind = kind;
@@ -455,7 +459,7 @@ function processMarkdownLinks(): void {
       if (actionPath !== link.dataset.mentionPath) link.dataset.mentionActionPath = actionPath;
     }
     if (!pathLike || props.openFile) link.removeAttribute('href');
-    if (kind === 'skill' || (kind === 'file' && props.openFile) || openSession !== undefined) {
+    if (kind === 'skill' || (kind === 'file' && props.openFile) || openSession !== undefined || openPlugin !== undefined) {
       link.tabIndex = 0;
       link.setAttribute('role', 'button');
     }
@@ -487,18 +491,22 @@ function processMarkdownLinks(): void {
       }
     }
     link.addEventListener('click', (event) => {
-      if (kind !== 'skill' && !props.openFile && openSession === undefined) return;
+      if (kind !== 'skill' && !props.openFile && openSession === undefined && openPlugin === undefined) return;
       event.preventDefault();
       event.stopPropagation();
       if (kind === 'file') openFileTarget({ ...fileTarget, ...resolvedOpenTarget(fileTarget.path) });
       openSession?.();
+      openPlugin?.();
     });
-    if (openSession !== undefined) {
+    if (openSession !== undefined || openPlugin !== undefined) {
       link.addEventListener('keydown', (event) => {
         if (event.key !== 'Enter' && event.key !== ' ') return;
         event.preventDefault();
         event.stopPropagation();
-        if (!event.repeat) openSession();
+        if (!event.repeat) {
+          openSession?.();
+          openPlugin?.();
+        }
       });
     }
     if (kind === 'file' && props.openFile) {

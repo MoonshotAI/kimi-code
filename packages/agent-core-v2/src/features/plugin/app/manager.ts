@@ -1,4 +1,5 @@
-import { cp, mkdir, mkdtemp, realpath, rename, rm, stat } from 'node:fs/promises';
+import { chmodSync, mkdirSync } from 'node:fs';
+import { cp, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -15,6 +16,7 @@ import type { SkillDiscoveryResult } from '#/features/skill/catalog/skillDiscove
 import type { SkillRoot } from '#/features/skill/catalog/types';
 import { BugIndicatingError, Error2, ErrorCodes, PluginErrors } from '#/errors';
 import type { McpServerConfig } from '#/mcpCore/config-schema';
+import { parseAgentFileText } from '#/project/projectAgentProfileLoader/internal/agentFile';
 
 import {
   assertValidZipBuffer,
@@ -56,12 +58,19 @@ import {
   type PluginMcpServerInfo,
   type PluginOrigin,
   type PluginSkillInfo,
+  type PluginStaticAgentInfo,
   type PluginRecord,
   type PluginSource,
   type PluginSummary,
   type PluginUpdateStatus,
   type ReloadSummary,
 } from './types';
+import {
+  isPluginApiVersionSupported,
+  type PluginTrustLevel,
+  type PluginUiManifest,
+} from './uiContract';
+import { resolvePluginDataDirPath } from './uiGovernance';
 
 export interface PluginManagerOptions {
   readonly kimiHomeDir: string;
@@ -71,6 +80,12 @@ export interface PluginManagerOptions {
   readonly discoverSkills?: (roots: readonly SkillRoot[]) => Promise<SkillDiscoveryResult>;
   readonly managedPlugins?: () => readonly ManagedPluginDescriptor[];
   readonly pluginsPolicy?: () => ManagedPluginsPolicy;
+  readonly bundledNodePath?: () => string | undefined;
+  readonly isLocalProcessTrusted?: (
+    pluginId: string,
+    manifestUi: PluginUiManifest | undefined,
+    trustLevel: PluginTrustLevel,
+  ) => boolean;
 }
 
 export interface PluginInstallOptions {
@@ -86,7 +101,8 @@ export interface PluginInstallOptions {
 
 export interface PluginInspectionOptions {
   readonly expectedSha256?: string;
-  readonly expectedPluginId: string;
+  readonly expectedPluginId?: string;
+  readonly expectedVersion?: string;
   readonly locale?: string;
   readonly fetchImpl?: typeof fetch;
 }
@@ -108,7 +124,7 @@ export interface PluginInstallReloadResult {
 
 type PluginInspection = Pick<
   PluginRecord,
-  'id' | 'capabilities' | 'manifest' | 'interfaceLocales' | 'skills'
+  'id' | 'capabilities' | 'manifest' | 'interfaceLocales' | 'skills' | 'staticAgents'
 >;
 
 const INSPECTION_CACHE_LIMIT = 20;
@@ -121,6 +137,12 @@ export class PluginManager {
   private readonly discoverSkills: (roots: readonly SkillRoot[]) => Promise<SkillDiscoveryResult>;
   private readonly managedPlugins: () => readonly ManagedPluginDescriptor[];
   private readonly pluginsPolicy: () => ManagedPluginsPolicy;
+  private readonly bundledNodePath: () => string | undefined;
+  private readonly isLocalProcessTrusted: (
+    pluginId: string,
+    manifestUi: PluginUiManifest | undefined,
+    trustLevel: PluginTrustLevel,
+  ) => boolean;
   private readonly packages: PluginPackageCache;
   private readonly inspections = new Map<string, PluginInspection>();
   private readonly inspectionLoads = new Map<string, Promise<PluginInspection>>();
@@ -135,6 +157,9 @@ export class PluginManager {
     this.discoverSkills = options.discoverSkills ?? discoverFileSkills;
     this.managedPlugins = options.managedPlugins ?? (() => []);
     this.pluginsPolicy = options.pluginsPolicy ?? (() => ({}));
+    this.bundledNodePath =
+      options.bundledNodePath ?? (() => process.env['KIMI_BUNDLED_NODE_PATH']);
+    this.isLocalProcessTrusted = options.isLocalProcessTrusted ?? (() => true);
     this.packages = new PluginPackageCache(options.kimiHomeDir);
   }
 
@@ -299,21 +324,7 @@ export class PluginManager {
           { details: { sourceType } },
         );
       }
-      if (
-        options.expectedPluginId !== undefined &&
-        normalizePluginId(parsed.manifest.name) !== normalizePluginId(options.expectedPluginId)
-      ) {
-        throw new Error2(
-          ErrorCodes.PLUGIN_LOAD_FAILED,
-          `Plugin manifest ID mismatch: expected "${options.expectedPluginId}", got "${parsed.manifest.name}"`,
-          {
-            details: {
-              expectedPluginId: options.expectedPluginId,
-              actualPluginId: parsed.manifest.name,
-            },
-          },
-        );
-      }
+      this.assertExpectedManifestId(parsed.manifest.name, options.expectedPluginId);
 
       const id = normalizePluginId(parsed.manifest.name);
       if (migrateFrom === id) {
@@ -471,11 +482,15 @@ export class PluginManager {
   }
 
   async remove(id: string): Promise<void> {
-    const { key } = this.requireMutableUserRecord(id);
+    const { key, current } = this.requireMutableUserRecord(id);
     const next = new Map(this.userRecords);
     next.delete(key);
     await this.persist(next);
     this.userRecords = next;
+    const managedRoot = path.join(this.kimiHomeDir, 'plugins', 'managed', key);
+    if (current.root === managedRoot || current.root.startsWith(`${managedRoot}${path.sep}`)) {
+      await rm(managedRoot, { recursive: true, force: true }).catch(() => undefined);
+    }
   }
 
   async checkUpdates(): Promise<readonly PluginUpdateStatus[]> {
@@ -563,6 +578,8 @@ export class PluginManager {
     for (const record of this.activeRecords().values()) {
       if ((record.managed === true) !== managed) continue;
       if (!record.enabled || record.state !== 'ok' || record.manifest === undefined) continue;
+      if (!isPluginApiVersionSupported(record.manifest.apiVersion)) continue;
+      if (!managed && !this.isLocalProcessAllowed(record)) continue;
       for (const hook of record.manifest.hooks ?? []) {
         out.push({
           ...hook,
@@ -585,6 +602,7 @@ export class PluginManager {
     const out: PluginCommandDef[] = [];
     for (const record of this.activeRecords().values()) {
       if (!record.enabled || record.state !== 'ok' || record.manifest === undefined) continue;
+      if (!isPluginApiVersionSupported(record.manifest.apiVersion)) continue;
       for (const entry of record.manifest.commands ?? []) {
         const def = await loadPluginCommand({
           commandPath: entry.path,
@@ -602,6 +620,7 @@ export class PluginManager {
     for (const record of this.activeRecords().values()) {
       if ((record.managed === true) !== managed) continue;
       if (!record.enabled || record.state !== 'ok' || record.manifest === undefined) continue;
+      if (!isPluginApiVersionSupported(record.manifest.apiVersion)) continue;
       for (const dir of record.manifest.skills ?? []) {
         roots.push({
           path: dir,
@@ -623,6 +642,7 @@ export class PluginManager {
     for (const record of this.activeRecords().values()) {
       if ((record.managed === true) !== managed) continue;
       if (!record.enabled || record.state !== 'ok' || record.manifest === undefined) continue;
+      if (!isPluginApiVersionSupported(record.manifest.apiVersion)) continue;
       for (const dir of record.manifest.agents ?? []) {
         roots.push({ path: dir, source: 'plugin' });
       }
@@ -638,6 +658,7 @@ export class PluginManager {
     const out: EnabledPluginSessionStart[] = [];
     for (const record of this.activeRecords().values()) {
       if (!record.enabled || record.state !== 'ok') continue;
+      if (!isPluginApiVersionSupported(record.manifest?.apiVersion)) continue;
       const skill = record.manifest?.sessionStart?.skill;
       if (skill === undefined) continue;
       out.push({ pluginId: record.id, skillName: skill });
@@ -650,6 +671,7 @@ export class PluginManager {
     for (const record of this.activeRecords().values()) {
       if (record.managed === true) continue;
       if (!record.enabled || record.state !== 'ok') continue;
+      if (!isPluginApiVersionSupported(record.manifest?.apiVersion)) continue;
       const content = record.manifest?.systemPrompt;
       if (content === undefined) continue;
       out.push({ pluginId: record.id, content });
@@ -662,13 +684,20 @@ export class PluginManager {
     for (const record of this.activeRecords().values()) {
       if ((record.managed === true) !== managed) continue;
       if (!record.enabled || record.state !== 'ok' || record.manifest === undefined) continue;
+      if (!isPluginApiVersionSupported(record.manifest.apiVersion)) continue;
+      const localTrusted = managed || this.isLocalProcessAllowed(record);
       for (const [name, config] of Object.entries(record.manifest.mcpServers ?? {})) {
         if (!isMcpServerEnabled(record, name, config)) continue;
-        out[pluginMcpRuntimeName(record.id, name)] = withPluginMcpRuntime(
-          withMcpServerEnabled(config, true),
-          record.root,
-          this.kimiHomeDir,
-        );
+        if (!isMcpServerAllowedByLocalTrust(config, localTrusted)) continue;
+        out[pluginMcpRuntimeName(record.id, name)] = withPluginMcpRuntime({
+          config: withMcpServerEnabled(config, true),
+          pluginId: record.id,
+          pluginRoot: record.root,
+          kimiHomeDir: this.kimiHomeDir,
+          ensureDataDir: true,
+          bundledNodePath: this.bundledNodePath(),
+          allowBundledNode: localTrusted,
+        });
       }
     }
     return out;
@@ -682,13 +711,19 @@ export class PluginManager {
     const out: PluginMcpServerEntry[] = [];
     for (const record of this.activeRecords().values()) {
       if (record.state !== 'ok' || record.manifest === undefined) continue;
+      const localTrusted = record.managed === true || this.isLocalProcessAllowed(record);
       for (const [name, config] of Object.entries(record.manifest.mcpServers ?? {})) {
-        const enabled = record.enabled && isMcpServerEnabled(record, name, config);
-        const effective = withPluginMcpRuntime(
-          withMcpServerEnabled(config, enabled),
-          record.root,
-          this.kimiHomeDir,
-        );
+        const allowedByTrust = isMcpServerAllowedByLocalTrust(config, localTrusted);
+        const enabled = record.enabled && allowedByTrust && isMcpServerEnabled(record, name, config);
+        const effective = withPluginMcpRuntime({
+          config: withMcpServerEnabled(config, enabled),
+          pluginId: record.id,
+          pluginRoot: record.root,
+          kimiHomeDir: this.kimiHomeDir,
+          ensureDataDir: enabled,
+          bundledNodePath: this.bundledNodePath(),
+          allowBundledNode: localTrusted,
+        });
         out.push({
           name: pluginMcpRuntimeName(record.id, name),
           config: effective,
@@ -699,6 +734,13 @@ export class PluginManager {
       }
     }
     return out;
+  }
+
+  private isLocalProcessAllowed(record: PluginRecord): boolean {
+    if (record.managed === true) return true;
+    const trustLevel = record.manifest?.trustLevel ?? 'sandbox';
+    if (trustLevel !== 'local-process') return true;
+    return this.isLocalProcessTrusted(record.id, record.manifest?.ui, trustLevel);
   }
 
   summaries(): readonly PluginSummary[] {
@@ -726,7 +768,7 @@ export class PluginManager {
       const record = await this.inspectResolvedSource(resolved, source, options);
       return pluginCapabilities(record, options.locale);
     }
-    const cacheKey = `${options.expectedSha256.toLowerCase()}:${options.expectedPluginId}`;
+    const cacheKey = `${options.expectedSha256.toLowerCase()}:${options.expectedPluginId ?? ''}`;
     const cached = this.inspections.get(cacheKey);
     if (cached !== undefined) {
       this.inspections.delete(cacheKey);
@@ -776,18 +818,7 @@ export class PluginManager {
           { details: { source: rawSource } },
         );
       }
-      if (normalizePluginId(parsed.manifest.name) !== normalizePluginId(options.expectedPluginId)) {
-        throw new Error2(
-          ErrorCodes.PLUGIN_LOAD_FAILED,
-          `Plugin manifest ID mismatch: expected "${options.expectedPluginId}", got "${parsed.manifest.name}"`,
-          {
-            details: {
-              expectedPluginId: options.expectedPluginId,
-              actualPluginId: parsed.manifest.name,
-            },
-          },
-        );
-      }
+      this.assertExpectedManifestId(parsed.manifest.name, options.expectedPluginId);
       const record = await recordFrom({
         id: normalizePluginId(parsed.manifest.name),
         root: sourceRoot,
@@ -811,11 +842,33 @@ export class PluginManager {
         manifest: record.manifest,
         interfaceLocales: record.interfaceLocales,
         skills: record.skills,
+        staticAgents: record.staticAgents,
       };
     } finally {
       for (const dir of cleanupDirs) {
         await rm(dir, { recursive: true, force: true });
       }
+    }
+  }
+
+  private assertExpectedManifestId(
+    actualName: string,
+    expectedPluginId: string | undefined,
+  ): void {
+    if (
+      expectedPluginId !== undefined &&
+      normalizePluginId(actualName) !== normalizePluginId(expectedPluginId)
+    ) {
+      throw new Error2(
+        ErrorCodes.PLUGIN_LOAD_FAILED,
+        `Plugin manifest ID mismatch: expected "${expectedPluginId}", got "${actualName}"`,
+        {
+          details: {
+            expectedPluginId,
+            actualPluginId: actualName,
+          },
+        },
+      );
     }
   }
 
@@ -1281,6 +1334,7 @@ async function recordFrom(input: {
     );
   }
   const discovered = await discoverPluginSkills(input.id, parsed.manifest, input.discoverSkills);
+  const staticAgents = await discoverPluginStaticAgents(parsed.manifest?.agents);
   if (
     input.requiredSkill !== undefined &&
     !discovered.skills.some(
@@ -1323,6 +1377,7 @@ async function recordFrom(input: {
         overrideKey: path.basename(skill.dir),
       };
     }),
+    ...(staticAgents.length > 0 ? { staticAgents } : {}),
     skillCount: discovered.skills.length,
     manifest: parsed.manifest,
     interfaceLocales: parsed.interfaceLocales,
@@ -1335,11 +1390,56 @@ async function recordFrom(input: {
   };
 }
 
+async function discoverPluginStaticAgents(
+  agentDirs: readonly string[] | undefined,
+): Promise<readonly PluginStaticAgentInfo[]> {
+  if (agentDirs === undefined || agentDirs.length === 0) return [];
+  const byName = new Map<string, PluginStaticAgentInfo>();
+
+  async function walk(dirPath: string, depth: number): Promise<void> {
+    if (depth > 8) return;
+    let entries;
+    try {
+      entries = await readdir(dirPath, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    const sorted = [...entries].toSorted((a, b) => a.name.localeCompare(b.name));
+    for (const entry of sorted) {
+      if (entry.name.startsWith('.') || entry.name === 'node_modules') continue;
+      const entryPath = path.join(dirPath, entry.name);
+      if (entry.isDirectory()) {
+        await walk(entryPath, depth + 1);
+      } else if (entry.isFile() && entry.name.endsWith('.md')) {
+        try {
+          const text = await readFile(entryPath, 'utf8');
+          const parsed = parseAgentFileText({ path: entryPath, source: 'plugin', text });
+          if (!byName.has(parsed.name)) {
+            byName.set(parsed.name, { name: parsed.name, description: parsed.description });
+          }
+        } catch {
+        }
+      }
+    }
+  }
+
+  for (const dir of agentDirs) {
+    await walk(dir, 0);
+  }
+  return [...byName.values()].toSorted((a, b) => a.name.localeCompare(b.name));
+}
+
+function isMcpServerAllowedByLocalTrust(config: McpServerConfig, localTrusted: boolean): boolean {
+  if (config.transport === 'http' || config.transport === 'sse') return true;
+  return localTrusted;
+}
+
 function recordToSummary(record: PluginRecord): PluginSummary {
   return {
     id: record.id,
     managed: record.managed,
-    displayName: record.manifest?.interface?.displayName ?? record.id,
+    displayName:
+      record.manifest?.displayName ?? record.manifest?.interface?.displayName ?? record.id,
     description: record.manifest?.description,
     shortDescription: record.manifest?.interface?.shortDescription,
     longDescription: record.manifest?.interface?.longDescription,
@@ -1358,6 +1458,12 @@ function recordToSummary(record: PluginRecord): PluginSummary {
     installedAt: record.installedAt,
     originalSource: record.originalSource,
     github: record.github,
+    ...(record.staticAgents !== undefined && record.staticAgents.length > 0
+      ? { staticAgents: record.staticAgents }
+      : {}),
+    icon: record.manifest?.icon,
+    trustLevel: record.manifest?.trustLevel ?? 'sandbox',
+    ui: record.manifest?.ui,
   };
 }
 
@@ -1381,9 +1487,33 @@ function pluginCapabilities(
   record: PluginInspection,
   locale?: string,
 ): PluginCapabilities {
+  const localized = pluginInterfaceForLocale(record, locale);
+  const displayName =
+    localized?.displayName ??
+    record.manifest?.interface?.displayName ??
+    record.manifest?.ui?.displayName ??
+    record.id;
+  const description =
+    localized?.shortDescription ??
+    localized?.longDescription ??
+    record.manifest?.description;
+  const icon = record.manifest?.icon ?? record.manifest?.ui?.icon;
   return {
+    target: {
+      id: record.id,
+      displayName,
+      ...(record.manifest?.version !== undefined ? { version: record.manifest.version } : {}),
+      ...(description !== undefined ? { description } : {}),
+      ...(icon !== undefined ? { icon } : {}),
+      hookCount: record.manifest?.hooks?.length ?? 0,
+    },
     skills: pluginSkillsInfo(record, locale),
     mcpServers: pluginMcpServersInfo(record, locale),
+    ...(record.staticAgents !== undefined && record.staticAgents.length > 0
+      ? { staticAgents: record.staticAgents }
+      : {}),
+    trustLevel: record.manifest?.trustLevel ?? 'sandbox',
+    ui: record.manifest?.ui,
   };
 }
 
@@ -1484,20 +1614,47 @@ function withMcpServerEnabled(config: McpServerConfig, enabled: boolean): McpSer
   return { ...config, enabled };
 }
 
-function withPluginMcpRuntime(
-  config: McpServerConfig,
-  pluginRoot: string,
-  kimiHomeDir: string,
-): McpServerConfig {
+function withPluginMcpRuntime(input: {
+  readonly config: McpServerConfig;
+  readonly pluginId: string;
+  readonly pluginRoot: string;
+  readonly kimiHomeDir: string;
+  readonly ensureDataDir: boolean;
+  readonly bundledNodePath?: string;
+  readonly allowBundledNode: boolean;
+}): McpServerConfig {
+  const { config, pluginId, pluginRoot, kimiHomeDir } = input;
   if (config.transport === 'http' || config.transport === 'sse') return config;
+
+  const pluginDataDir = resolvePluginDataDirPath(kimiHomeDir, pluginId);
+  if (input.ensureDataDir) {
+    ensurePluginDataDirSync(kimiHomeDir, pluginDataDir);
+  }
 
   const env = {
     ...config.env,
     KIMI_CODE_HOME: kimiHomeDir,
     KIMI_PLUGIN_ROOT: pluginRoot,
+    KIMI_PLUGIN_DATA_DIR: pluginDataDir,
   };
 
-  if (config.command === 'node' && isElectron()) {
+  const trimmedBundledNode = input.bundledNodePath?.trim();
+  if (
+    config.command === 'node' &&
+    input.allowBundledNode &&
+    trimmedBundledNode !== undefined &&
+    trimmedBundledNode.length > 0
+  ) {
+    return {
+      ...config,
+      command: trimmedBundledNode,
+      args: config.args ?? [],
+      cwd: config.cwd ?? pluginRoot,
+      env: { ...env, ELECTRON_RUN_AS_NODE: '1' },
+    };
+  }
+
+  if (config.command === 'node' && input.allowBundledNode && isElectron()) {
     return {
       ...config,
       command: process.execPath,
@@ -1507,7 +1664,7 @@ function withPluginMcpRuntime(
     };
   }
 
-  if (config.command === 'node' && isKimiNativeBinary()) {
+  if (config.command === 'node' && input.allowBundledNode && isKimiNativeBinary()) {
     return {
       ...config,
       command: process.execPath,
@@ -1518,6 +1675,17 @@ function withPluginMcpRuntime(
   }
 
   return { ...config, cwd: config.cwd ?? pluginRoot, env };
+}
+
+function ensurePluginDataDirSync(kimiHomeDir: string, pluginDataDir: string): void {
+  try {
+    const parentDir = path.join(kimiHomeDir, 'plugin-data');
+    mkdirSync(path.join(pluginDataDir, 'global'), { recursive: true, mode: 0o700 });
+    if (process.platform !== 'win32') {
+      chmodSync(parentDir, 0o700);
+      chmodSync(pluginDataDir, 0o700);
+    }
+  } catch {}
 }
 
 function isElectron(): boolean {

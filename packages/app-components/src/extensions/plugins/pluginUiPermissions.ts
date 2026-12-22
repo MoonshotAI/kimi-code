@@ -1,0 +1,182 @@
+import type {
+  AppPluginPermissionScope,
+  AppPluginSandboxPermission,
+  AppPluginUiManifest,
+  AppPluginUiPermissions,
+} from '@moonshot-ai/app-core/api';
+
+export interface PluginUiCapabilityRow {
+  capabilityKey: string;
+  label: string;
+  code: string;
+  granted: boolean;
+}
+
+export interface PluginHumanSummaryItem {
+  key: string;
+  label: string;
+  code?: string;
+}
+
+export type PluginUiSlotDescriptors = Pick<
+  AppPluginUiManifest,
+  'pages' | 'panels' | 'sessionCards'
+>;
+
+type TranslateFn = (key: string, params?: Record<string, unknown>) => string;
+
+const SANDBOX_PERMISSION_I18N_KEY: Record<AppPluginSandboxPermission, string> = {
+  clipboardRead: 'settings.plugins.permClipboardRead',
+  clipboardWrite: 'settings.plugins.permClipboardWrite',
+  downloads: 'settings.plugins.permDownloads',
+  media: 'settings.plugins.permMedia',
+  openExternal: 'settings.plugins.permOpenExternal',
+};
+
+const SCOPE_PERMISSION_I18N_KEY: Record<AppPluginPermissionScope, string> = {
+  'session:read': 'settings.plugins.permScopeSessionRead',
+  'session:write': 'settings.plugins.permScopeSessionWrite',
+  'workspace:read': 'settings.plugins.permScopeWorkspaceRead',
+  'workspace:sessions': 'settings.plugins.permScopeWorkspaceSessions',
+  'workspace:all': 'settings.plugins.permScopeWorkspaceAll',
+  'tools:register': 'settings.plugins.permScopeToolsRegister',
+  'hooks:register': 'settings.plugins.permScopeHooksRegister',
+  'commands:register': 'settings.plugins.permScopeCommandsRegister',
+  'mentions:register': 'settings.plugins.permScopeMentionsRegister',
+  'plugins:manage': 'settings.plugins.permScopePluginsManage',
+};
+
+export function formatPluginBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
+  if (bytes < 1024) return `${Math.round(bytes)} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+export function buildPluginHumanSummaryItems(input: {
+  permissions?: AppPluginUiPermissions;
+  ui?: PluginUiSlotDescriptors;
+  t: TranslateFn;
+}): PluginHumanSummaryItem[] {
+  const { permissions, ui, t } = input;
+  const items: PluginHumanSummaryItem[] = [];
+
+  for (const page of ui?.pages ?? []) {
+    items.push({
+      key: `slot:page:${page.id}`,
+      label: t('settings.plugins.contribPageSummary', { title: page.title }),
+      code: `pages:${page.id}`,
+    });
+  }
+  for (const panel of ui?.panels ?? []) {
+    items.push({
+      key: `slot:panel:${panel.id}`,
+      label: t('settings.plugins.contribPanelSummary', { title: panel.title }),
+      code: `panels:${panel.id}`,
+    });
+  }
+  for (const card of ui?.sessionCards ?? []) {
+    items.push({
+      key: `slot:card:${card.id}`,
+      label: t('settings.plugins.contribSessionCardSummary', { title: card.title }),
+      code: `sessionCards:${card.id}`,
+    });
+  }
+
+  for (const origin of permissions?.network ?? []) {
+    items.push({
+      key: `network:${origin}`,
+      label: t('settings.plugins.permNetworkOrigin', { origin }),
+      code: origin,
+    });
+  }
+  for (const sb of permissions?.sandbox ?? []) {
+    const key = SANDBOX_PERMISSION_I18N_KEY[sb];
+    items.push({
+      key: `sandbox:${sb}`,
+      label: key ? t(key) : sb,
+      code: sb,
+    });
+  }
+  for (const scope of permissions?.scopes ?? []) {
+    const key = SCOPE_PERMISSION_I18N_KEY[scope];
+    items.push({
+      key: `scope:${scope}`,
+      label: key ? t(key) : scope,
+      code: scope,
+    });
+  }
+
+  return items;
+}
+
+export function buildPluginPermissionRows(
+  permissions: AppPluginUiPermissions | undefined,
+  t: TranslateFn,
+  granted?: AppPluginUiPermissions,
+  ui?: PluginUiSlotDescriptors,
+): PluginUiCapabilityRow[] {
+  const rows: PluginUiCapabilityRow[] = [];
+
+  if ((ui?.pages?.length ?? 0) > 0) {
+    rows.push({
+      capabilityKey: 'pages',
+      label: t('settings.plugins.capPages'),
+      code: 'pages',
+      granted: true,
+    });
+  }
+  if ((ui?.panels?.length ?? 0) > 0) {
+    rows.push({
+      capabilityKey: 'panels',
+      label: t('settings.plugins.capPanels'),
+      code: 'panels',
+      granted: true,
+    });
+  }
+  if ((ui?.sessionCards?.length ?? 0) > 0) {
+    rows.push({
+      capabilityKey: 'sessionCards',
+      label: t('settings.plugins.capSessionCards'),
+      code: 'sessionCards',
+      granted: true,
+    });
+  }
+
+  if (!permissions) return rows;
+
+  const grantedNetwork = new Set(granted?.network ?? permissions.network ?? []);
+  const grantedSandbox = new Set(granted?.sandbox ?? permissions.sandbox ?? []);
+  const grantedScopes = new Set(granted?.scopes ?? permissions.scopes ?? []);
+
+  for (const origin of permissions.network ?? []) {
+    rows.push({
+      capabilityKey: `network:${origin}`,
+      label: t('settings.plugins.permNetworkOrigin', { origin }),
+      code: origin,
+      granted: granted === undefined ? true : grantedNetwork.has(origin),
+    });
+  }
+
+  for (const sb of permissions.sandbox ?? []) {
+    const key = SANDBOX_PERMISSION_I18N_KEY[sb];
+    rows.push({
+      capabilityKey: sb,
+      label: key ? t(key) : sb,
+      code: sb,
+      granted: granted === undefined ? true : grantedSandbox.has(sb),
+    });
+  }
+
+  for (const scope of permissions.scopes ?? []) {
+    const key = SCOPE_PERMISSION_I18N_KEY[scope];
+    rows.push({
+      capabilityKey: scope,
+      label: key ? t(key) : scope,
+      code: scope,
+      granted: granted === undefined ? true : grantedScopes.has(scope),
+    });
+  }
+
+  return rows;
+}

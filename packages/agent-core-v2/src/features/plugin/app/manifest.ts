@@ -9,11 +9,30 @@ import {
   PLUGIN_NAME_REGEX,
   type PluginCommandEntry,
   type PluginDiagnostic,
+  type PluginDiagnosticSeverity,
   type PluginInterface,
   type PluginInterfaceOverride,
   type PluginManifest,
   type PluginManifestKind,
 } from './types';
+import {
+  CURRENT_PLUGIN_API_VERSION,
+  normalizeUiPermissions,
+  PluginApiVersionSchema,
+  PluginContributedPageSchema,
+  PluginContributedPanelSchema,
+  PluginContributedSessionCardSchema,
+  PluginMainEntrySchema,
+  PluginPermissionsSchema,
+  PluginUiSettingsArraySchema,
+  type PluginContributedPage,
+  type PluginContributedPanel,
+  type PluginContributedSessionCard,
+  type PluginTrustLevel,
+  type PluginUiManifest,
+  type PluginUiPermissions,
+  type PluginUiSetting,
+} from './uiContract';
 
 export const KIMI_PLUGIN_ROOT_PATH = 'kimi.plugin.json';
 export const KIMI_PLUGIN_DIR_PATH = '.kimi-plugin/plugin.json';
@@ -24,7 +43,10 @@ const relativePathListSchema = z.union([z.string(), z.array(z.string())]);
 
 export const PluginManifestFileSchema = z.object({
   name: z.string().trim().min(1).regex(PLUGIN_NAME_REGEX),
+  displayName: z.string().trim().min(1).optional(),
+  icon: z.string().trim().min(1).optional(),
   version: z.string().optional(),
+  apiVersion: PluginApiVersionSchema.optional(),
   description: z.string().optional(),
   keywords: z.array(z.string()).optional(),
   author: z
@@ -32,6 +54,12 @@ export const PluginManifestFileSchema = z.object({
     .optional(),
   homepage: z.string().optional(),
   license: z.string().optional(),
+  main: PluginMainEntrySchema.optional(),
+  pages: z.array(PluginContributedPageSchema).optional(),
+  panels: z.array(PluginContributedPanelSchema).optional(),
+  sessionCards: z.array(PluginContributedSessionCardSchema).optional(),
+  settings: PluginUiSettingsArraySchema.optional(),
+  permissions: PluginPermissionsSchema.optional(),
   skills: relativePathListSchema.optional(),
   rootSkillFallback: z.boolean().optional(),
   agents: relativePathListSchema.optional(),
@@ -56,6 +84,16 @@ const UNSUPPORTED_RUNTIME_FIELDS = [
   'bootstrap',
 ] as const;
 
+const TOP_LEVEL_UI_KEYS = [
+  'main',
+  'apiVersion',
+  'pages',
+  'panels',
+  'sessionCards',
+  'settings',
+  'permissions',
+] as const;
+
 export interface ParsedManifestResult {
   readonly manifest?: PluginManifest;
   readonly interfaceLocales?: Readonly<Record<string, PluginInterface>>;
@@ -63,6 +101,23 @@ export interface ParsedManifestResult {
   readonly manifestPath?: string;
   readonly shadowedManifestPath?: string;
   readonly diagnostics: readonly PluginDiagnostic[];
+}
+
+export function computePluginTrustLevel(
+  mcpServers: Readonly<Record<string, McpServerConfig>> | undefined,
+  hooks: readonly HookDefConfig[] | undefined,
+): PluginTrustLevel {
+  if (hooks !== undefined && hooks.length > 0) {
+    return 'local-process';
+  }
+  if (mcpServers !== undefined) {
+    for (const config of Object.values(mcpServers)) {
+      if (config.transport !== 'http' && config.transport !== 'sse') {
+        return 'local-process';
+      }
+    }
+  }
+  return 'sandbox';
 }
 
 export async function parseManifest(pluginRoot: string): Promise<ParsedManifestResult> {
@@ -127,6 +182,8 @@ export async function parseManifest(pluginRoot: string): Promise<ParsedManifestR
     return { manifestKind, manifestPath, shadowedManifestPath, diagnostics };
   }
 
+  const apiVersion = readApiVersionField(raw['apiVersion'], diagnostics);
+
   let skills = await resolveDirListField(pluginRoot, 'skills', raw['skills'], diagnostics);
   let rootSkillFallback: boolean | undefined;
   if (raw['skills'] === undefined) {
@@ -152,8 +209,32 @@ export async function parseManifest(pluginRoot: string): Promise<ParsedManifestR
 
   recordUnsupportedRuntimeFields(raw, diagnostics);
 
+  const mcpServers = await readMcpServers(pluginRoot, raw['mcpServers'], diagnostics);
+  const hooks = readHooks(raw['hooks'], diagnostics);
+  const commands = await readCommands(pluginRoot, raw['commands'], diagnostics);
+  const trustLevel = computePluginTrustLevel(mcpServers, hooks);
+  const displayName = stringField(raw, 'displayName');
+  const icon = await readIconField(pluginRoot, raw['icon'], diagnostics);
+  const ui = await readExtensionManifest({
+    pluginRoot,
+    raw,
+    apiVersion,
+    displayName,
+    icon,
+    trustLevel,
+    diagnostics,
+  });
+  const baseInterface = readInterface(raw['interface']);
+  const mergedInterface =
+    displayName !== undefined
+      ? { ...baseInterface, displayName: displayName ?? baseInterface?.displayName }
+      : baseInterface;
+
   const manifest: PluginManifest = {
     name,
+    displayName,
+    icon,
+    apiVersion,
     version: stringField(raw, 'version'),
     description: stringField(raw, 'description'),
     keywords: stringArrayField(raw, 'keywords'),
@@ -164,16 +245,49 @@ export async function parseManifest(pluginRoot: string): Promise<ParsedManifestR
     rootSkillFallback,
     agents,
     sessionStart: readSessionStart(raw['sessionStart'], diagnostics),
-    mcpServers: await readMcpServers(pluginRoot, raw['mcpServers'], diagnostics),
-    hooks: readHooks(raw['hooks'], diagnostics),
-    commands: await readCommands(pluginRoot, raw['commands'], diagnostics),
-    interface: readInterface(raw['interface']),
+    mcpServers,
+    hooks,
+    commands,
+    interface: mergedInterface,
     skillInstructions,
     systemPrompt,
+    main: ui?.main,
+    pages: ui?.pages,
+    panels: ui?.panels,
+    sessionCards: ui?.sessionCards,
+    settings: ui?.settings,
+    permissions: ui?.permissions,
+    trustLevel,
+    ui,
   };
 
   const interfaceLocales = await readInterfaceLocales(pluginRoot, manifest, diagnostics);
   return { manifest, interfaceLocales, manifestKind, manifestPath, shadowedManifestPath, diagnostics };
+}
+
+function readApiVersionField(
+  rawApiVersion: unknown,
+  diagnostics: PluginDiagnostic[],
+): number | undefined {
+  if (rawApiVersion === undefined) return undefined;
+  if (
+    typeof rawApiVersion !== 'number' ||
+    !Number.isInteger(rawApiVersion) ||
+    rawApiVersion < 1
+  ) {
+    diagnostics.push({
+      severity: 'error',
+      message: `"apiVersion" must be a positive integer (got ${JSON.stringify(rawApiVersion)})`,
+    });
+    return undefined;
+  }
+  if (rawApiVersion > CURRENT_PLUGIN_API_VERSION) {
+    diagnostics.push({
+      severity: 'warn',
+      message: `Plugin requires apiVersion ${rawApiVersion}, which is newer than this Kimi Code client (supports apiVersion ${CURRENT_PLUGIN_API_VERSION}); upgrade Kimi Code to activate this plugin`,
+    });
+  }
+  return rawApiVersion;
 }
 
 function recordUnsupportedRuntimeFields(
@@ -189,6 +303,235 @@ function recordUnsupportedRuntimeFields(
   }
 }
 
+async function readIconField(
+  pluginRoot: string,
+  rawIcon: unknown,
+  diagnostics: PluginDiagnostic[],
+): Promise<string | undefined> {
+  if (rawIcon === undefined) return undefined;
+  if (typeof rawIcon !== 'string' || rawIcon.trim().length === 0) {
+    diagnostics.push({ severity: 'error', message: '"icon" must be a non-empty string' });
+    return undefined;
+  }
+  const trimmed = rawIcon.trim();
+  if (trimmed.startsWith('./')) {
+    const resolved = await resolvePluginPathField({
+      pluginRoot,
+      field: 'icon',
+      value: trimmed,
+      diagnostics,
+      severity: 'error',
+    });
+    if (resolved === undefined) return undefined;
+    if (!(await isFile(resolved))) {
+      diagnostics.push({ severity: 'error', message: `"icon" is not a file (${trimmed})` });
+      return undefined;
+    }
+    const rootReal = await realpath(pluginRoot).catch(() => pluginRoot);
+    const rel = path.relative(rootReal, resolved).split(path.sep).join('/');
+    return `./${rel}`;
+  }
+  if (!/^[A-Za-z0-9_-]{1,64}$/.test(trimmed)) {
+    diagnostics.push({
+      severity: 'error',
+      message: `"icon" must be an icon name or "./" relative file path (got "${trimmed}")`,
+    });
+    return undefined;
+  }
+  return trimmed;
+}
+
+async function resolveEntryModulePath(
+  pluginRoot: string,
+  field: string,
+  rawEntry: string,
+  diagnostics: PluginDiagnostic[],
+): Promise<{ readonly main: string; readonly entryPath: string } | undefined> {
+  const trimmed = rawEntry.trim();
+  if (!trimmed.startsWith('./')) {
+    diagnostics.push({
+      severity: 'error',
+      message: `"${field}" path must start with "./" (got "${trimmed}")`,
+    });
+    return undefined;
+  }
+  const resolved = await resolvePluginPathField({
+    pluginRoot,
+    field,
+    value: trimmed,
+    diagnostics,
+    severity: 'error',
+  });
+  if (resolved === undefined) return undefined;
+  if (!/\.(?:m?js)$/i.test(trimmed) || !/\.(?:m?js)$/i.test(resolved)) {
+    diagnostics.push({
+      severity: 'error',
+      message: `"${field}" must be a .js or .mjs file (${trimmed})`,
+    });
+    return undefined;
+  }
+  if (!(await isFile(resolved))) {
+    diagnostics.push({
+      severity: 'error',
+      message: `"${field}" is not a file (${trimmed})`,
+    });
+    return undefined;
+  }
+  const rootReal = await realpath(pluginRoot).catch(() => pluginRoot);
+  const entryPath = path.relative(rootReal, resolved).split(path.sep).join('/');
+  return { main: `./${entryPath}`, entryPath };
+}
+
+function parseTopLevelField<T>(
+  raw: Record<string, unknown>,
+  field: string,
+  schema: z.ZodType<T>,
+  diagnostics: PluginDiagnostic[],
+): { readonly ok: true; readonly value: T | undefined } | { readonly ok: false } {
+  const candidate = raw[field];
+  if (candidate === undefined) {
+    return { ok: true, value: undefined };
+  }
+  const parsed = schema.safeParse(candidate);
+  if (!parsed.success) {
+    diagnostics.push({
+      severity: 'error',
+      message: `Invalid "${field}": ${parsed.error.issues.map((i) => `${i.path.join('.') || field}: ${i.message}`).join('; ')}`,
+    });
+    return { ok: false };
+  }
+  return { ok: true, value: parsed.data };
+}
+
+function validateUniqueIds(
+  field: string,
+  items: readonly { readonly id: string }[] | undefined,
+  diagnostics: PluginDiagnostic[],
+): boolean {
+  if (items === undefined) return true;
+  const seen = new Set<string>();
+  for (const item of items) {
+    if (seen.has(item.id)) {
+      diagnostics.push({
+        severity: 'error',
+        message: `Duplicate "${field}" id "${item.id}"`,
+      });
+      return false;
+    }
+    seen.add(item.id);
+  }
+  return true;
+}
+
+async function readExtensionManifest(input: {
+  readonly pluginRoot: string;
+  readonly raw: Record<string, unknown>;
+  readonly apiVersion?: number;
+  readonly displayName?: string;
+  readonly icon?: string;
+  readonly trustLevel: PluginTrustLevel;
+  readonly diagnostics: PluginDiagnostic[];
+}): Promise<PluginUiManifest | undefined> {
+  const { pluginRoot, raw, diagnostics } = input;
+  const hasTopLevelExtension = TOP_LEVEL_UI_KEYS.some((key) => raw[key] !== undefined);
+  if (!hasTopLevelExtension) {
+    return undefined;
+  }
+
+  const errorCountBefore = diagnostics.filter((d) => d.severity === 'error').length;
+
+  let entryResolved: { readonly main: string; readonly entryPath: string } | undefined;
+  if (raw['main'] !== undefined) {
+    if (typeof raw['main'] !== 'string' || raw['main'].trim().length === 0) {
+      diagnostics.push({ severity: 'error', message: '"main" must be a non-empty string' });
+      return undefined;
+    }
+    entryResolved = await resolveEntryModulePath(pluginRoot, 'main', raw['main'], diagnostics);
+    if (entryResolved === undefined) return undefined;
+  }
+
+  const pagesRes = parseTopLevelField<readonly PluginContributedPage[]>(
+    raw,
+    'pages',
+    z.array(PluginContributedPageSchema),
+    diagnostics,
+  );
+  if (!pagesRes.ok || !validateUniqueIds('pages', pagesRes.value, diagnostics)) {
+    return undefined;
+  }
+
+  const panelsRes = parseTopLevelField<readonly PluginContributedPanel[]>(
+    raw,
+    'panels',
+    z.array(PluginContributedPanelSchema),
+    diagnostics,
+  );
+  if (!panelsRes.ok || !validateUniqueIds('panels', panelsRes.value, diagnostics)) {
+    return undefined;
+  }
+
+  const cardsRes = parseTopLevelField<readonly PluginContributedSessionCard[]>(
+    raw,
+    'sessionCards',
+    z.array(PluginContributedSessionCardSchema),
+    diagnostics,
+  );
+  if (!cardsRes.ok || !validateUniqueIds('sessionCards', cardsRes.value, diagnostics)) {
+    return undefined;
+  }
+
+  const settingsRes = parseTopLevelField<readonly PluginUiSetting[]>(
+    raw,
+    'settings',
+    PluginUiSettingsArraySchema,
+    diagnostics,
+  );
+  if (!settingsRes.ok) {
+    return undefined;
+  }
+
+  let permissions: PluginUiPermissions | undefined;
+  if (raw['permissions'] !== undefined) {
+    const parsedPerm = PluginPermissionsSchema.safeParse(raw['permissions']);
+    if (!parsedPerm.success) {
+      diagnostics.push({
+        severity: 'error',
+        message: `Invalid "permissions": ${parsedPerm.error.issues.map((i) => `${i.path.join('.') || 'permissions'}: ${i.message}`).join('; ')}`,
+      });
+      return undefined;
+    }
+    permissions = normalizeUiPermissions(parsedPerm.data);
+  }
+
+  if (diagnostics.filter((d) => d.severity === 'error').length > errorCountBefore) {
+    return undefined;
+  }
+
+  return {
+    ...(input.apiVersion !== undefined ? { apiVersion: input.apiVersion } : {}),
+    ...(entryResolved !== undefined
+      ? {
+          main: entryResolved.main,
+          entryPath: entryResolved.entryPath,
+        }
+      : {}),
+    ...(input.displayName !== undefined ? { displayName: input.displayName } : {}),
+    ...(input.icon !== undefined ? { icon: input.icon } : {}),
+    ...(pagesRes.value !== undefined ? { pages: [...pagesRes.value] } : {}),
+    ...(panelsRes.value !== undefined ? { panels: [...panelsRes.value] } : {}),
+    ...(cardsRes.value !== undefined ? { sessionCards: [...cardsRes.value] } : {}),
+    ...(settingsRes.value !== undefined ? { settings: [...settingsRes.value] } : {}),
+    ...(permissions !== undefined ? { permissions } : {}),
+    trustLevel: input.trustLevel,
+  };
+}
+
+function parseStringOrArrayField(raw: unknown): string[] | null {
+  if (typeof raw === 'string') return [raw];
+  if (Array.isArray(raw) && raw.every((entry) => typeof entry === 'string')) return [...raw];
+  return null;
+}
+
 async function resolveDirListField(
   pluginRoot: string,
   field: string,
@@ -196,12 +539,8 @@ async function resolveDirListField(
   diagnostics: PluginDiagnostic[],
 ): Promise<readonly string[]> {
   if (raw === undefined) return [];
-  const entries: string[] = [];
-  if (typeof raw === 'string') {
-    entries.push(raw);
-  } else if (Array.isArray(raw) && raw.every((entry) => typeof entry === 'string')) {
-    entries.push(...raw);
-  } else {
+  const entries = parseStringOrArrayField(raw);
+  if (entries === null) {
     diagnostics.push({ severity: 'error', message: `"${field}" must be a string or string[]` });
     return [];
   }
@@ -247,10 +586,12 @@ async function resolvePluginPathField(input: {
   readonly field: string;
   readonly value: string;
   readonly diagnostics: PluginDiagnostic[];
+  readonly severity?: PluginDiagnosticSeverity;
 }): Promise<string | undefined> {
+  const severity = input.severity ?? 'warn';
   if (!input.value.startsWith('./')) {
     input.diagnostics.push({
-      severity: 'warn',
+      severity,
       message: `"${input.field}" path must start with "./" (got "${input.value}")`,
     });
     return undefined;
@@ -265,7 +606,7 @@ async function resolvePluginPathField(input: {
   const rootReal = await realpath(input.pluginRoot).catch(() => input.pluginRoot);
   if (!isWithin(real, rootReal)) {
     input.diagnostics.push({
-      severity: 'warn',
+      severity,
       message: `"${input.field}" path resolves outside the plugin (${input.value})`,
     });
     return undefined;
@@ -432,12 +773,8 @@ async function readCommands(
   diagnostics: PluginDiagnostic[],
 ): Promise<readonly PluginCommandEntry[] | undefined> {
   if (raw === undefined) return undefined;
-  const entries: string[] = [];
-  if (typeof raw === 'string') {
-    entries.push(raw);
-  } else if (Array.isArray(raw) && raw.every((entry) => typeof entry === 'string')) {
-    entries.push(...raw);
-  } else {
+  const entries = parseStringOrArrayField(raw);
+  if (entries === null) {
     diagnostics.push({ severity: 'warn', message: '"commands" must be a string or string[]' });
     return undefined;
   }

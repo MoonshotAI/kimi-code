@@ -54,6 +54,7 @@ export * from './pointerMovement';
 export * from './placeholderHtml';
 export * from './planMode';
 export * from './planUsage';
+export * from './pluginLinks';
 export * from './providerForm';
 export * from './providerModelsFetch';
 export * from './providerPresets';

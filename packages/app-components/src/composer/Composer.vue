@@ -55,6 +55,7 @@ let composerMenuSequence = 0;
 import { useComposerNativeMenuHost } from './nativeMenus';
 import { applyModelMenuDraft } from './modelMenuDraft';
 import BrowserReferenceDetails from './BrowserReferenceDetails.vue';
+import ComposerAgentProfilePill from './ComposerAgentProfilePill.vue';
 import { resolveContextUsageParts } from './ContextComposition.vue';
 import ContextSummaryBody, { resolveCompactPhase } from './ContextSummaryBody.vue';
 import { useBrowserReferenceDetails } from './browserReferenceDetails';
@@ -86,6 +87,7 @@ import {
 } from '@moonshot-ai/app-core/lib';
 import { openAgentSettings, openHostSettings, useInlineSlashTrigger, useInputHistory, useIsMobile, useRunningSendMode, useSlashMenu, useWorkspaceFiles, useWorkspaceViews } from '@moonshot-ai/app-client/composables';
 import { useMentionMenu, type MentionEntry } from '@moonshot-ai/app-client/composables';
+import { useUiPlugins } from '@moonshot-ai/app-client/plugins';
 import { useComposerDraft } from '@moonshot-ai/app-client/composables';
 import { useAttachmentUpload, usePasteImageAutoMention } from '@moonshot-ai/app-client/composables';
 import { useKimiWebClient } from '@moonshot-ai/app-client/client';
@@ -260,6 +262,10 @@ const browserReferences = ref<BrowserReference[]>([]);
 const browserCaptures = ref<BrowserCapture[]>([]);
 
 const towerEnabled = computed(() => client.experimentalFlags.value['tower'] === true);
+const uiPluginsEnabled = computed(() => client.experimentalFlags.value['ui_plugins'] === true);
+const builtinPluginDevCommands = computed<readonly SlashCommand[]>(() =>
+  uiPluginsEnabled.value ? [{ name: '/plugin-dev', desc: 'commands.pluginDev.desc', noArgs: true }] : [],
+);
 
 const attachmentEntries = ref<AttachmentEntry[]>([]);
 const attachmentInventoryState = shallowRef<AttachmentInventoryState>({
@@ -333,7 +339,12 @@ watch(promptPredictionSuggestion, (suggestion) => {
   handleInput();
 });
 
-const highlightCommands = computed(() => buildSlashItems([], { towerEnabled: towerEnabled.value, extraBuiltins: props.extraBuiltinCommands }));
+const highlightCommands = computed(() =>
+  buildSlashItems([], {
+    towerEnabled: towerEnabled.value,
+    extraBuiltins: [...(props.extraBuiltinCommands ?? []), ...builtinPluginDevCommands.value],
+  }),
+);
 
 const pendingCommandArgument = computed(() => {
   if (isSideChat.value || !mayStartWithSlashCommand(text.value)) return null;
@@ -954,6 +965,21 @@ function insertMentionEntry(entry: MentionEntry, range: { start: number; end: nu
 }
 
 const { inlineSlashTrigger } = useInlineSlashTrigger();
+const {
+  pluginDevMode,
+  togglePluginDevMode,
+  slashCommands: pluginSlashCommands,
+  mentionSources: pluginMentionSources,
+  findSlashCommand: findPluginSlashCommand,
+  runSlashCommand: runPluginSlashCommand,
+  searchMentionSource: searchPluginMentionSource,
+} = useUiPlugins();
+
+const mergedExtraBuiltinCommands = computed<readonly SlashCommand[]>(() => [
+  ...(props.extraBuiltinCommands ?? []),
+  ...builtinPluginDevCommands.value,
+  ...pluginSlashCommands.value,
+]);
 
 const {
   open: slashOpen,
@@ -977,8 +1003,21 @@ const {
   inlineSlashEnabled: () => inlineSlashTrigger.value,
   insertSkillMention: insertMentionEntry,
   replaceText: (value, range) => editor?.replaceTextRange(range, value),
-  beforeExecute: (cmd) => props.sessionSubmitBlockedReason === undefined || !commandNeedsProjectTrust(cmd),
+  extraBuiltins: () => mergedExtraBuiltinCommands.value,
+  beforeExecute: (cmd) =>
+    findPluginSlashCommand(cmd) !== undefined ||
+    props.sessionSubmitBlockedReason === undefined ||
+    !commandNeedsProjectTrust(cmd),
   emitCommand: (cmd) => {
+    if (findPluginSlashCommand(cmd) !== undefined) {
+      void runPluginSlashCommand(cmd).catch((error: unknown) => {
+        client.notify({
+          severity: 'warning',
+          title: error instanceof Error ? error.message : String(error),
+        });
+      });
+      return;
+    }
     if (cmd === '/plan') {
       armPlanMode();
       return;
@@ -995,12 +1034,15 @@ const {
       void client.toggleTowerMode();
       return;
     }
+    if (cmd === '/plugin-dev') {
+      togglePluginDevMode();
+      return;
+    }
     emit('command', { cmd, attachments: [] });
   },
   historyPush: (entry) => history.push(entry),
   clearDraft,
   towerEnabled: () => towerEnabled.value,
-  extraBuiltins: () => props.extraBuiltinCommands,
   resolveDesc: (item) => (item.isSkill ? item.desc : t(item.desc)),
 });
 
@@ -1022,6 +1064,8 @@ const {
   loading: mentionLoading,
   query: mentionQuery,
   sessionMenuOpen: mentionSessionMenuOpen,
+  pluginSubmenuSource: mentionPluginSubmenu,
+  submenuOpen: mentionSubmenuOpen,
   update: updateMentionMenu,
   close: closeMentionMenu,
   dismiss: dismissMentionMenu,
@@ -1037,6 +1081,8 @@ const {
   skills: () => skills.value,
   sessions: () => client.sessionMentionCandidates.value,
   searchSessions: client.searchSessionMentions,
+  pluginSources: () => pluginMentionSources.value,
+  searchPluginSource: searchPluginMentionSource,
   attachments: () => attachmentMentionCandidates.value,
   browsers: () => browserCaptures.value.map((capture) => ({
     captureId: capture.id, label: capture.label, title: capture.page.title, url: capture.page.url,
@@ -1051,7 +1097,10 @@ const {
   },
 });
 
-const mentionSubmenuTitle = computed(() => (mentionSessionMenuOpen.value ? t('mention.sessions') : undefined));
+const mentionSubmenuTitle = computed(() =>
+  mentionPluginSubmenu.value?.title ??
+  (mentionSessionMenuOpen.value ? t('mention.sessions') : undefined),
+);
 
 const slashSheetQuery = computed<string>({
   get: () => slashQuery.value,
@@ -1828,7 +1877,7 @@ function submitCommandContext() {
     queueLength: queued.value.length,
     goalMode: goalMode.value,
     towerEnabled: towerEnabled.value,
-    extraBuiltins: props.extraBuiltinCommands,
+    extraBuiltins: [...(props.extraBuiltinCommands ?? []), ...builtinPluginDevCommands.value],
   };
 }
 
@@ -1860,11 +1909,14 @@ function isBlockedByProjectTrust(decision: SubmitDecision): boolean {
 
 const canSend = computed(() => {
   if (props.submitDisabled === true) return false;
+  const trimmed = text.value.trim();
+  if (!isSideChat.value && findPluginSlashCommand(trimmed) !== undefined) {
+    return true;
+  }
   if (props.sessionSubmitBlockedReason !== undefined) {
     const decision = currentSubmitDecision();
     return decision.kind !== 'noop' && !isBlockedByProjectTrust(decision);
   }
-  const trimmed = text.value.trim();
   const assembly = submitAssembly();
   const blocked = pillGate.value.uploading || pillGate.value.errored || pillGate.value.missing;
   if (isSideChat.value) return (trimmed !== '' || assembly.promptAttachments.length > 0) && !blocked;
@@ -1942,15 +1994,41 @@ function dispatchBuiltinCommand(
   }
   const restorePills = preserveAttachmentPills();
   restorePills();
+  if (decision.cmd === '/plugin-dev') {
+    togglePluginDevMode();
+    return;
+  }
   emit('command', { cmd: decision.cmd, attachments: [], restoreText: decision.restoreText, restoreEntries, snapshot, editText: decision.editText });
 }
 
+function executeInstantPluginCommandIfMatched(): boolean {
+  if (isSideChat.value) return false;
+  const trimmed = text.value.trim();
+  if (findPluginSlashCommand(trimmed) === undefined) return false;
+  const snapshot = editor?.getSnapshot();
+  history.push(trimmed, snapshot);
+  historyEntrySnapshot = null;
+  const restorePills = preserveAttachmentPills();
+  resetAfterDispatch(preserveDispatchPolicy);
+  restorePills();
+  void runPluginSlashCommand(trimmed).catch((error: unknown) => {
+    client.notify({
+      severity: 'warning',
+      title: error instanceof Error ? error.message : String(error),
+    });
+  });
+  return true;
+}
+
 function handleRunningSend(delivery: 'steer' | 'queue'): void {
+  if (executeInstantPluginCommandIfMatched()) return;
   if (sending.value) return;
   const decision = currentSubmitDecision();
   const isCompact = decision.kind === 'builtin-command' && (decision.cmd === '/compact' || decision.cmd.startsWith('/compact '));
+  const isPluginDevToggle = decision.kind === 'builtin-command' && decision.cmd === '/plugin-dev';
   if (
     !isCompact &&
+    !isPluginDevToggle &&
     decision.kind !== 'submit' &&
     decision.kind !== 'multi-skill-activation' &&
     !(decision.kind === 'prompt-command' && decision.target === 'main')
@@ -1987,6 +2065,7 @@ function handleQueue(): void {
 }
 
 function handleSubmit(): void {
+  if (executeInstantPluginCommandIfMatched()) return;
   const decision = currentSubmitDecision();
   if (decision.kind === 'noop' || isBlockedByProjectTrust(decision)) return;
   if (decision.kind === 'invalid-command') {
@@ -2206,7 +2285,7 @@ function handleKeydown(e: KeyboardEvent): boolean {
       dismissMentionMenu();
       return true;
     }
-    if (e.key === 'Backspace' && !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey && mentionSessionMenuOpen.value && getMentionToken()?.token === '') {
+    if (e.key === 'Backspace' && !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey && mentionSubmenuOpen.value && getMentionToken()?.token === '') {
       e.preventDefault();
       leaveMentionSessionMenu();
       return true;
@@ -2459,7 +2538,15 @@ function rememberInHistory(text: string, snapshot?: ComposerDocumentSnapshot): v
   history.push(text, snapshot);
 }
 
-defineExpose({ loadForEdit, rememberInHistory, insertQuote, insertScreenshotAnnotation, insertPathMention, addFiles, loadAttachmentsForEdit, restoreDraftEntries, focus, openModelMenu: (targetSid?: string) => { if (!dropdownOpen.value) toggleDropdown(targetSid); }, closeOverlays, anyPopupOpen, isEmpty, clearAfterDispatch });
+function fillDraft(value: string, mode: 'replace' | 'append' = 'replace'): void {
+  const next =
+    mode === 'append' && text.value.length > 0
+      ? `${text.value}${text.value.endsWith(' ') || text.value.endsWith('\n') ? '' : ' '}${value}`
+      : value;
+  loadForEdit(next);
+}
+
+defineExpose({ loadForEdit, fillDraft, rememberInHistory, insertQuote, insertScreenshotAnnotation, insertPathMention, addFiles, loadAttachmentsForEdit, restoreDraftEntries, focus, openModelMenu: (targetSid?: string) => { if (!dropdownOpen.value) toggleDropdown(targetSid); }, closeOverlays, anyPopupOpen, isEmpty, clearAfterDispatch });
 
 function hasAnyToolbarMenuOpen(): boolean {
   return dropdownOpen.value || permDropdownOpen.value || ctxCardOpen.value || addMenuOpen.value;
@@ -2645,6 +2732,9 @@ const addItems = computed(() => {
   if (towerEnabled.value) {
     items.push({ id: 'tower', icon: 'tower', nameKey: 'status.towerLabel', descKey: 'composer.addTowerDesc', action: onAddTowerMode });
   }
+  if (uiPluginsEnabled.value) {
+    items.push({ id: 'plugin-dev', icon: 'plugin', nameKey: 'status.pluginDevLabel', descKey: 'composer.addPluginDevDesc', action: onAddPluginDevMode });
+  }
   if (isSideChat.value) {
     return items.filter((item) => item.id === 'files');
   }
@@ -2745,6 +2835,11 @@ function onAddSwarmMode(): void {
 function onAddTowerMode(): void {
   closeAddMenu();
   if (!towerOn.value) void client.toggleTowerMode();
+}
+
+function onAddPluginDevMode(): void {
+  closeAddMenu();
+  if (!pluginDevOn.value) togglePluginDevMode();
 }
 
 function onDocClick(e: MouseEvent): void {
@@ -2893,6 +2988,7 @@ const thinkingSuffix = computed(() => formatThinkingSuffix(currentModel.value, t
 const planOn = computed(() => planArmed.value === true || planMode.value === true);
 const swarmOn = computed(() => swarmMode.value === true);
 const towerOn = computed(() => towerMode.value === true);
+const pluginDevOn = computed(() => pluginDevMode.value === true);
 const goalStatus = computed(() => goal.value?.status ?? activationBadges.value?.goal?.status ?? null);
 const goalActive = computed(() => goalStatus.value !== null && goalStatus.value !== 'complete');
 
@@ -3200,6 +3296,7 @@ watch(
     permLabel,
     swarmOn,
     towerOn,
+    pluginDevOn,
     pillThinkingSuffix,
     pillModelLabel,
     () => stopButtonVisible.value,
@@ -3825,6 +3922,25 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
               <Icon name="close" size="sm" />
             </IconButton>
           </span>
+
+          <span v-if="pluginDevOn && uiPluginsEnabled && !isSideChat" class="plugin-dev-chip">
+            <Tooltip :text="t('status.pluginDevTooltip')">
+              <Icon class="plugin-dev-ic" name="plugin" size="md" />
+              <span class="plugin-dev-label">{{ t('status.pluginDevLabel') }}</span>
+            </Tooltip>
+            <IconButton
+              class="plugin-dev-x"
+              size="sm"
+              :label="t('status.pluginDevDismiss')"
+              :tooltip="t('status.pluginDevDismiss')"
+              @mousedown.prevent
+              @click.stop="togglePluginDevMode()"
+            >
+              <Icon name="close" size="sm" />
+            </IconButton>
+          </span>
+
+          <ComposerAgentProfilePill v-if="!isSideChat" />
 
         </div>
 
@@ -4897,6 +5013,7 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
 .perm-pill,
 .swarm-chip,
 .tower-chip,
+.plugin-dev-chip,
 .model-pill {
   position: relative;
   display: inline-flex;
@@ -4924,6 +5041,7 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
 .perm-pill::after,
 .swarm-chip::after,
 .tower-chip::after,
+.plugin-dev-chip::after,
 .model-pill::after {
   content: "";
   position: absolute;
@@ -4937,6 +5055,7 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
 .perm-pill:hover::after,
 .swarm-chip:hover::after,
 .tower-chip:hover::after,
+.plugin-dev-chip:hover::after,
 .model-pill:hover::after {
   opacity: 1;
 }
@@ -4945,24 +5064,29 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
   background: var(--color-accent-soft);
 }
 .swarm-chip,
-.tower-chip {
+.tower-chip,
+.plugin-dev-chip {
   cursor: default;
 }
 .swarm-x,
-.tower-x {
+.tower-x,
+.plugin-dev-x {
   margin-right: calc(var(--composer-control-size) / 2 - var(--space-3) - var(--icon-button-sm) / 2);
   color: inherit;
   opacity: 0;
   transition: opacity var(--duration-base) var(--ease-out);
 }
 .swarm-chip .swarm-x,
-.tower-chip .tower-x {
+.tower-chip .tower-x,
+.plugin-dev-chip .plugin-dev-x {
   border-radius: var(--radius-full);
 }
 .swarm-chip:hover .swarm-x,
 .swarm-x:focus-visible,
 .tower-chip:hover .tower-x,
-.tower-x:focus-visible {
+.tower-x:focus-visible,
+.plugin-dev-chip:hover .plugin-dev-x,
+.plugin-dev-x:focus-visible {
   opacity: 1;
 }
 @media (hover: none) {
@@ -4970,16 +5094,19 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
     padding-right: var(--space-2);
   }
   .swarm-chip,
-  .tower-chip {
+  .tower-chip,
+  .plugin-dev-chip {
     margin-right: calc((var(--touch-target-min) - var(--icon-button-sm)) / 2 - var(--space-1));
   }
   .swarm-x,
-  .tower-x {
+  .tower-x,
+  .plugin-dev-x {
     opacity: 1;
     position: relative;
   }
   .swarm-x::before,
-  .tower-x::before {
+  .tower-x::before,
+  .plugin-dev-x::before {
     content: '';
     position: absolute;
     inset: calc(-1 * (var(--touch-target-min) - var(--icon-button-sm)) / 2);
@@ -5001,14 +5128,17 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
 
 .perm-pill,
 .swarm-chip,
-.tower-chip {
+.tower-chip,
+.plugin-dev-chip {
   flex: none;
   padding-left: var(--space-2);
 }
 .swarm-ic,
 .swarm-x,
 .tower-ic,
-.tower-x {
+.tower-x,
+.plugin-dev-ic,
+.plugin-dev-x {
   flex: none;
 }
 
@@ -5021,7 +5151,8 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
 }
 .labels-collapsed .perm-pill-label { display: none; }
 .labels-collapsed .swarm-chip,
-.labels-collapsed .tower-chip {
+.labels-collapsed .tower-chip,
+.labels-collapsed .plugin-dev-chip {
   position: relative;
   width: var(--composer-control-size);
   height: var(--composer-control-size);
@@ -5030,13 +5161,17 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
   flex: none;
 }
 .labels-collapsed .swarm-label,
-.labels-collapsed .tower-label { display: none; }
+.labels-collapsed .tower-label,
+.labels-collapsed .plugin-dev-label { display: none; }
 .labels-collapsed .swarm-ic,
-.labels-collapsed .tower-ic { transition: opacity var(--duration-base) var(--ease-out); }
+.labels-collapsed .tower-ic,
+.labels-collapsed .plugin-dev-ic { transition: opacity var(--duration-base) var(--ease-out); }
 .labels-collapsed .swarm-chip:hover .swarm-ic,
-.labels-collapsed .tower-chip:hover .tower-ic { opacity: 0; }
+.labels-collapsed .tower-chip:hover .tower-ic,
+.labels-collapsed .plugin-dev-chip:hover .plugin-dev-ic { opacity: 0; }
 .labels-collapsed .swarm-x,
-.labels-collapsed .tower-x {
+.labels-collapsed .tower-x,
+.labels-collapsed .plugin-dev-x {
   position: absolute;
   inset: 0;
   width: auto;
@@ -5045,14 +5180,17 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
 }
 @media (hover: none) {
   .labels-collapsed .swarm-chip,
-  .labels-collapsed .tower-chip {
+  .labels-collapsed .tower-chip,
+  .labels-collapsed .plugin-dev-chip {
     width: var(--touch-target-min);
     height: var(--touch-target-min);
   }
   .labels-collapsed .swarm-chip:hover .swarm-ic,
-  .labels-collapsed .tower-chip:hover .tower-ic { opacity: 1; }
+  .labels-collapsed .tower-chip:hover .tower-ic,
+  .labels-collapsed .plugin-dev-chip:hover .plugin-dev-ic { opacity: 1; }
   .labels-collapsed .swarm-x,
-  .labels-collapsed .tower-x {
+  .labels-collapsed .tower-x,
+  .labels-collapsed .plugin-dev-x {
     inset: 0;
     width: auto;
     height: auto;
@@ -5060,7 +5198,8 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
     background: transparent;
   }
   .labels-collapsed .swarm-x::before,
-  .labels-collapsed .tower-x::before {
+  .labels-collapsed .tower-x::before,
+  .labels-collapsed .plugin-dev-x::before {
     inset: auto;
     top: 0;
     right: 0;
@@ -5070,7 +5209,8 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
     background: var(--color-selected);
   }
   .labels-collapsed .swarm-x :deep(svg),
-  .labels-collapsed .tower-x :deep(svg) {
+  .labels-collapsed .tower-x :deep(svg),
+  .labels-collapsed .plugin-dev-x :deep(svg) {
     position: absolute;
     top: calc(var(--space-1-5) / 2);
     right: calc(var(--space-1-5) / 2);

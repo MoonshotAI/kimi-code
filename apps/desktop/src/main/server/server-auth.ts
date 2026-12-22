@@ -106,6 +106,9 @@ export function installEmbeddedServerAuthInjection(ses: Session): void {
       origin !== undefined &&
       contents !== undefined &&
       appWebContents.has(contents.id) &&
+      details.frame !== null &&
+      details.frame !== undefined &&
+      details.frame === contents.mainFrame &&
       isEmbeddedServerUrl(details.url, origin)
     ) {
       callback({

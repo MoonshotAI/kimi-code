@@ -1,0 +1,1023 @@
+---
+name: create-kimi-plugin
+description: "Create or iteratively update a Kimi Code extension plugin using the flat top-level kimi.plugin.json (apiVersion 1 + main) + activate(ctx) ES module + native minimalist .kc-* UI (borderless hairline rows, restrained monochrome icons, and breadcrumb drill-down details) + unified mount(el) pages, panels, and sessionCards. Use whenever the user asks to create, scaffold, customize, reload, or update a Kimi Code plugin or UI extension."
+---
+
+# Create & Update Kimi Code Extensions (`create-kimi-plugin`)
+
+Use this guide to build a new Kimi Code extension from scratch (**Create**) or iterate on an existing extension (**Update**) against the flat top-level `kimi.plugin.json` contract (`apiVersion: 1` + `"main": "./dist/index.js"` + `export async function activate(ctx)`).
+
+---
+
+## 1. Workflow Branching: Create vs. Update
+
+First check whether the target plugin directory already exists or is already installed (`kimi plugin list`).
+
+### Branch A — Create a New Extension from Scratch
+1. **Enable UI Extensions**: Ensure the `ui_plugins` experimental feature is turned on in **Settings > Experimental > UI Extensions** (or `ui_plugins = true` under `[experimental.desktop]` / `[experimental.cli]` in `config.toml`).
+2. **Declare Flat Top-Level UI Slots & Minimal Permissions**: Declare static UI slots (`pages`, `panels`, `sessionCards`, `settings`) and `permissions` (`network`, `sandbox`, `scopes`) directly at the top level of `kimi.plugin.json` alongside `apiVersion: 1` and `main`. The host renders navigation icons, panel launchers, collapsible session card headers, and settings forms lazily without booting any `iframe` until needed, and generates the 360px install confirmation summary directly from UI slots + `permissions`.
+3. **Author Minimalist Breathing UI & Runtime Logic**: Build the local entry module (`./dist/index.js`) using the pre-injected minimalist `.kc-*` primitives from `/_runtime/kimi-ui.css` and `export async function activate(ctx)`. Push all disposables into `ctx.subscriptions`.
+4. **Install via CLI**: Run the idempotent CLI installer against the plugin directory (or HTTP(S) `.zip` URL / GitHub repository):
+   ```bash
+   kimi plugin install /path/to/team-board
+   ```
+   Then approve the 360px permission confirmation dialog in the Kimi Code client.
+
+### Branch B — Update & Reload an Existing Extension
+1. **Inspect Existing Manifest & Preserve State Keys**: Read the existing `kimi.plugin.json`, entry module, and `~/.kimi-code/plugin-data/<plugin-id>/diagnostics.log` if troubleshooting errors or blocked permissions. Keep existing `settings` keys, `ctx.storage` keys, and `ctx.fs` file paths stable unless migrating intentionally.
+2. **Apply Code or Manifest Changes**: Edit source files (rebuild to `dist/` if the project uses a build step) and bump `"version"` in `kimi.plugin.json` when adding capabilities or permissions.
+3. **Sync & Hot-Reload Cleanly**:
+   - Re-run `kimi plugin install /path/to/team-board` or click **Reload** in the extension header / **Settings > Plugins** detail view.
+   - Reloading disposes `ctx.subscriptions` in the old sandbox, syncs updated files from `originalSource`, preserves saved `settings`, encrypted `secret` values, and `~/.kimi-code/plugin-data/<plugin-id>/`, and re-activates cleanly.
+   - All permissions are confirmed once at install time; if an upgrade adds new `permissions`, the host requires incremental re-approval in **Settings > Plugins** before activating new scopes (strictly Fail-Closed).
+4. **Operational Rule**: Always use `kimi plugin install <dir|zipUrl>`, `ctx.plugins.install({ source })`, or the client **Reload** button. Never read internal server credential files or hand-craft raw loopback management HTTP requests with bearer tokens.
+
+---
+
+## 2. Flat Top-Level Manifest (`kimi.plugin.json`) & Two-Tier Trust
+
+Place `kimi.plugin.json` at the root of the plugin directory. All UI slots and permissions sit flat at the top level alongside `skills`, `mcpServers`, `hooks`, static `commands` (`"./commands"`), and static `agents` (`"./agents"`):
+
+```json
+{
+  "name": "team-board",
+  "displayName": "Team Board",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "description": "Minimalist sprint board, split inspector, and live session status card",
+  "icon": "plugin",
+  "main": "./dist/index.js",
+  "pages": [
+    { "id": "overview", "title": "Team Board", "icon": "plugin" }
+  ],
+  "panels": [
+    { "id": "inspector", "title": "Task Inspector", "expandable": true, "keepAlive": false }
+  ],
+  "sessionCards": [
+    { "id": "quota", "title": "Sprint Quota", "order": 10, "collapsed": false }
+  ],
+  "settings": [
+    { "key": "endpoint", "title": "Service Endpoint", "type": "string", "default": "https://board.example.com" },
+    { "key": "refreshSec", "title": "Refresh Interval (s)", "type": "number", "default": 30 },
+    { "key": "compactView", "title": "Compact Rows", "type": "boolean", "default": false },
+    {
+      "key": "channel",
+      "title": "Release Track",
+      "type": "select",
+      "default": "stable",
+      "options": [
+        { "label": "Stable", "value": "stable" },
+        { "label": "Preview", "value": "preview" }
+      ]
+    },
+    { "key": "apiKey", "title": "Access Token", "type": "secret" }
+  ],
+  "permissions": {
+    "network": ["https://board.example.com/*"],
+    "sandbox": ["clipboardWrite", "openExternal"],
+    "scopes": [
+      "session:read",
+      "session:write",
+      "workspace:read",
+      "workspace:sessions",
+      "tools:register",
+      "commands:register",
+      "mentions:register"
+    ]
+  }
+}
+```
+
+### Manifest Fields, Permission Scopes & Security Boundaries
+- **`apiVersion`**: Positive integer (optional, defaults to `1`). If a plugin declares `apiVersion > 1`, the host blocks activation and prompts the user to upgrade Kimi Code.
+- **`main`**: Local ES module entry path starting with `"./"` and ending with `.js` or `.mjs` (such as `"./dist/index.js"`). The host activates only local packaged `main` scripts.
+- **No Duplicate Top-Level Runtime Declarations**: Do **not** declare top-level `tools`, `mentions`, `chatRenderers`, `agentProfiles`, or object-array `commands` in `kimi.plugin.json`. Register runtime tools, slash commands, and `@` mentions in `activate(ctx)` via `permissions.scopes`. Top-level `commands` (`string | string[]`) is reserved exclusively for static Markdown command directories (`"./commands"`), and custom Agent Profiles are contributed exclusively via static `agents/*.md` files inside the plugin package.
+- **Two-Tier Extension Trust**:
+  - `trustLevel: "sandbox"` (automatic default for pure `main` / HTTP MCP extensions): Runs inside an isolated opaque-origin `<iframe sandbox="allow-scripts">` without `allow-same-origin` or `allow-popups` and with zero access to host tokens.
+  - `trustLevel: "local-process"` (automatically assigned whenever `mcpServers` with `stdio` transport or shell `hooks` are declared): Requires explicit high-risk user checkbox confirmation before any local process spawns.
+- **`permissions.network`**: Outbound HTTP(S) / WS(S) origin allowlist for `ctx.net.fetch` (or global `fetch`). Supports origins (`https://board.example.com` or `https://board.example.com/*`), multi-label HTTPS subdomain wildcards (`https://*.studio.example.com`), and `http://localhost:<port>` / `http://127.0.0.1:<port>`.
+- **`permissions.sandbox`**: Subset of `"clipboardRead" | "clipboardWrite" | "downloads" | "media" | "openExternal"`.
+- **`permissions.scopes`** (confirmed at install time; no runtime dynamic permission requests):
+  - `"session:read"`: Read current session metadata, turns, and subscribe to session events (`ctx.session.getCurrent / get / listTurns / onEvent`).
+  - `"session:write"`: Fill drafts, send prompts, steer, or cancel turns (`ctx.session.fillDraft / sendPrompt / steer / cancel`).
+  - `"workspace:read"`: Read current project name, Git branch, pull request number, and session summaries (`ctx.workspace.getCurrent / listSessions`). **Never** grants background access to project source files; for single-file user imports, call `ctx.ui.pickFile({ accept? })`.
+  - `"workspace:sessions"`: Create visible or hidden background sessions (`ctx.workspace.createSession({ hidden?, model?, tools? })`), switch active sessions, or clean up merged clean worktrees (`ctx.workspace.removeMergedWorktree`).
+  - `"workspace:all"`: List all workspaces and access non-active workspaces (`ctx.workspace.listWorkspaces`).
+  - `"tools:register"`: Register runtime tools (`ctx.tools.register`) with dynamic `title(args)` presentation in the chat stream.
+  - `"hooks:register"`: Subscribe to lifecycle hooks (`ctx.hooks.on`).
+  - `"commands:register"`: Register runtime slash commands (`ctx.commands.register`).
+  - `"mentions:register"`: Register `@` mention data sources (`ctx.composer.registerMention`).
+  - `"plugins:manage"`: Query installed plugins, listen for changes, open details, reload, or trigger guarded `.zip` / directory installation (`ctx.plugins`).
+- **Secrets & Diagnostics**:
+  - Declare `"type": "secret"` in top-level `settings`; values are encrypted in `ui-secrets.json`, resolved in memory via `await ctx.settings.get()`, and destroyed automatically on uninstall.
+  - All sandbox runtime errors, crashes, blocked network calls, and denied permission checks are appended automatically to `~/.kimi-code/plugin-data/<plugin-id>/diagnostics.log`.
+
+---
+
+## 3. Unified UI Surfaces & Runtime SDK (`activate(ctx)`)
+
+All three UI locations (`pages`, `panels`, `sessionCards`) share **one unified mounting model** (`mount(el, ...)` or local relative `url` inside a sandboxed `iframe` pre-loaded with `/_runtime/kimi-ui.css`):
+
+- **Position ① Full Navigation Page**:
+  `ctx.ui.registerPage({ id, title?, icon?, url?, mount(el) { ...; return cleanup; } })`, `ctx.ui.openPage(id)`, `ctx.ui.closePage(id?)`.
+- **Position ② Split Panel**:
+  `ctx.ui.registerPanel({ id, title?, icon?, expandable?, keepAlive?, url?, mount(el) { ...; return cleanup; } })`, `ctx.ui.openPanel(id)` (host enforces an LRU cap of at most 3 hidden keep-alive panel iframes).
+- **Position ③ Session Info Card (Host Collapsible Header + Auto-Height Sandbox `iframe`)**:
+  ```js
+  ctx.ui.registerSessionCard({
+    id: 'quota',
+    mount(el, card) {
+      card.setSummary('26.6%', 'success');
+      el.innerHTML = `...`;
+    }
+  });
+  ```
+  - **Outer chrome belongs to the host**: Kimi Code renders the borderless `13px` collapsible header, right-aligned single-line summary + `6px` status dot, chevron, and indented bottom hairline divider natively (never draw an outer gray card box around `el`).
+  - **Zero `iframe` overhead when collapsed**: Collapsed cards mount **0** `iframe` elements; the transparent borderless sandbox `iframe` mounts lazily only when expanded.
+  - **`ResizeObserver` auto-fit capped at `260px`**: The sandbox automatically measures `el` via `ResizeObserver` and resizes the host `iframe` seamlessly (`Math.min(contentHeight, 260)`), hiding internal scrollbars below `260px` to prevent double scrollbars.
+  - **`card.setSummary(text, tone?)`**: Updates the host header's right-aligned summary text and `6px` status dot (`"neutral" | "info" | "success" | "warning" | "danger"`).
+- **User-Triggered Single-File Picker (Zero Permanent File Permission)**:
+  `const picked = await ctx.ui.pickFile({ accept: '.json,.md' })` -> `{ name, size, type, text, bytes } | null`.
+- **Two Unified Storage Objects (`scope?: "global" | "workspace"`, default `"global"`)**:
+  - `ctx.storage`: `get(key, { scope? })`, `set(key, value, { scope? })`, `delete(key, { scope? })`, `keys({ scope? })` (5 MB JSON KV quota per plugin).
+  - `ctx.fs`: `readText(path, { scope? })`, `writeText(path, text, { scope? })`, `readBytes(path, { scope? })`, `writeBytes(path, bytes, { scope? })`, `list(dir?, { scope? })`, `delete(path, { recursive?, scope? })` (200 MB quota, physically confined to `~/.kimi-code/plugin-data/<plugin-id>/global/` and `workspaces/<workspace-id>/`).
+- **Lightweight Background LLM Tasks via Hidden Tool-Free Sessions**:
+  Instead of a separate fast-LLM API, create a hidden session (`hidden: true`, `tools: "none"`, requires `"workspace:sessions"` + `"session:write"` + `"session:read"`):
+  ```js
+  const hidden = await ctx.workspace.createSession({ hidden: true, tools: 'none' });
+  const done = new Promise((resolve) => {
+    const sub = ctx.session.onEvent(hidden.id, (ev) => {
+      if (ev.type === 'turn.end') {
+        sub.dispose();
+        resolve();
+      }
+    });
+  });
+  await ctx.session.sendPrompt(hidden.id, 'Summarize these release items in 3 bullets...');
+  await done;
+  const turns = await ctx.session.listTurns({ sessionId: hidden.id });
+  ```
+- **Proactive Native Reference Pill Insertion (`ctx.composer.insertReference`, reuses `"session:write"`)**:
+  Inserts native reference pills directly at the composer caret without overwriting the user's existing draft (and switches focus back from a full-page plugin view when `focus !== false`):
+  - **Form ① Quote / Snapshot Pill**:
+    ```js
+    await ctx.composer.insertReference({
+      label: 'Release Checklist #18',
+      content: 'Verify database migration rollback before cutting v1.8.0.',
+      comment: 'Please audit against current migration files'
+    });
+    ```
+  - **Form ② Registered `@` Entity Mention Pill**:
+    ```js
+    await ctx.composer.insertReference({
+      mentionId: 'issues',
+      itemId: 'ISS-108',
+      label: 'ISS-108 Flaky WebSocket reconnect'
+    });
+    ```
+    Inserts a native `kimi-code://plugins/<pluginId>/<mentionId>/<itemId>` mention pill that expands automatically through `resolve(itemId)` when the user sends the message.
+- **Environment, Runtime & Guarded Plugin Catalog APIs**:
+  - `ctx.env.get()` / `ctx.env.onChange(cb)`, `ctx.onDeepLink(cb)`, `ctx.openExternal(url)`, `ctx.clipboard.{readText, writeText}`.
+  - `ctx.settings.{get, set, onChange}`, `ctx.permissions.contains(query)`.
+  - `ctx.tools.register({ name, description, parameters, title?(args), execute(args, context) })`, `ctx.hooks.on`, `ctx.commands.register`, `ctx.composer.{registerMention, insertReference}`, `ctx.mcp.callTool`.
+  - `ctx.plugins.{list, onChange, install, reload, openDetails}` (requires `"plugins:manage"`, forces the native 360px host permission confirmation dialog on every install/upgrade).
+- **Create & Update Dual Workflows in `Plugin Dev` Mode**:
+  When **Plugin Dev** mode is active (via the composer `+` menu or `/plugin-dev`), four dedicated host tools are mounted on demand:
+  1. `plugin_scaffold`: Generate a zero-comment, flat-manifest, minimalist `.kc-*` extension skeleton.
+  2. `plugin_validate`: Statically validate `kimi.plugin.json`, entry modules, least-privilege scopes, and zero hardcoded secrets.
+  3. `plugin_install_or_reload`: Install or hot-reload a local plugin directory while preserving existing trust boundaries.
+  4. `plugin_read_diagnostics`: Inspect `~/.kimi-code/plugin-data/<plugin-id>/diagnostics.log` for runtime errors, crashes, and blocked network/permission calls during iterative debugging.
+
+---
+
+## 4. Native Minimalist Information Architecture & `.kc-*` Primitives (Mandatory)
+
+Every sandbox frame loads `/_runtime/kimi-ui.css` and syncs `<html data-color-scheme="light|dark">` live. Extensions **must** match Kimi Code's minimalist, high-breathing-room native aesthetic.
+
+### Three Core Minimalist Architecture Principles (Strictly Enforced)
+
+1. **Principle ① — Default to Borderless Hairline Rows (`.kc-row-list` / `.kc-row-grid`) and Borderless Groups (`.kc-group`); NEVER Draw Box-in-Box Card Matrices**
+   - Separate list items purely with `1px` (`0.5px` on Retina) top hairlines (`--color-line`) on a transparent background with subtle `-8px` hover wash (`--color-fill-1`).
+   - Group form/detail rows inside borderless `--color-surface` `.kc-group` containers (`border-radius: 16px`, zero outer border).
+   - **Anti-Pattern Forbidden**: Never fill a page with 4-sided bordered card grids, nested bordered boxes inside cards, or dashed wrapper boxes.
+
+2. **Principle ② — Strictly Cap Primary-View Information Density; Drill Down via `.kc-breadcrumb` or `.kc-modal`**
+   - Each primary list row (`.kc-row`) may contain **at most four elements**:
+     1. A `32×32` transparent hairline `.kc-item-icon`;
+     2. Title (`.kc-row-title`, `14px` medium) + subtle version/count (`.kc-row-meta`, `12px` faint);
+     3. A **single-line** truncated description (`.kc-row-desc`, `12px` muted);
+     4. **One** compact `28px` secondary action button (`.kc-btn`) or hover-revealed action (`.kc-reveal`).
+   - Move long introductions, permission breakdowns, setup guides, hashes, directory structures, and raw configuration into a **second-level `.kc-breadcrumb` (`< Back / Current Item`) drill-down detail view** on row click, or a clean `380px` `.kc-modal` opened from a top-right button.
+   - **Anti-Pattern Forbidden**: Never stack permanent instructional hero banners at the top of a page, never embed "structure preview boxes" inside list items, and never render walls of multi-colored pill tags on rows.
+
+3. **Principle ③ — Restrained Color & Chrome**
+   - At most **one** solid blue `.kc-btn-primary` button per screen (such as a primary dialog confirmation or detail-view install button). Every row-level action uses secondary `.kc-btn` or `.kc-btn-ghost`.
+   - Represent statuses with borderless, background-free `6px` dot indicators (`.kc-status` + `.kc-status--success|--warning|--danger|--info`), never bright colored pill backgrounds.
+   - All item icons use `.kc-item-icon` (`32×32`, or `.kc-item-icon--lg` `48×48` in detail heroes): transparent background + `1px` `--color-line` border + `--color-text-muted` glyph. Never render loud solid-blue icon squares.
+
+### Canonical `.kc-*` Class Reference
+- **Layout**: `.kc-page` / `.kc-container` (centered `max-width: 928px; padding: 24px 24px 48px;`, thin `4px` scrollbar), `.kc-page--full` (full-width canvas/wide tables only).
+- **Top Navigation & Search**:
+  - `.kc-header` + `.kc-page-tabs` + `.kc-page-tab` (`.is-active`): Borderless `16px` medium top tabs with `20px` gap and **no bottom divider line**.
+  - `.kc-toolbar` + `.kc-search` (`.kc-search-icon` + `.kc-search-input`): Borderless `--color-fill-1` `32px` search bar (`border-color: var(--color-accent)` on `:focus-within`).
+  - `.kc-pills` + `.kc-pill` (`.is-active`): Borderless `32px` filter pills (`background: var(--color-fill-1)` when active, zero border, zero shadow).
+- **Lists & Rows**:
+  - `.kc-section` + `.kc-section-title`
+  - `.kc-row-list` (1-column hairline rows) & `.kc-row-grid` (2-column `repeat(2, minmax(0, 1fr)); column-gap: 32px;`, top two items borderless)
+  - `.kc-row` + `.kc-row-main` + `.kc-item-icon` + `.kc-row-body` + `.kc-row-head` + `.kc-row-title` + `.kc-row-meta` + `.kc-row-desc` + `.kc-row-actions` + `.kc-reveal`
+- **Drill-Down Details, Groups & Controls**:
+  - `.kc-breadcrumb` + `.kc-breadcrumb-back` + `.kc-breadcrumb-sep` + `.kc-breadcrumb-current`
+  - `.kc-detail-hero` + `.kc-item-icon--lg` + `.kc-detail-identity` + `.kc-detail-title` + `.kc-detail-tagline` + `.kc-detail-content` + `.kc-detail-section` + `.kc-detail-section-title`
+  - `.kc-group` + `.kc-group-row` (borderless `16px`-radius `--color-surface` group divided by hairlines)
+  - `.kc-status` (`.kc-status--success`, `.kc-status--warning`, `.kc-status--danger`, `.kc-status--info`, `.kc-status--muted`)
+  - `.kc-btn` (`28px` secondary), `.kc-btn--md` (`32px`), `.kc-btn-outline`, `.kc-btn-primary`, `.kc-btn-ghost`, `.kc-btn-danger`, `.kc-input`, `.kc-select`, `.kc-table` (`tabular-nums`), `.kc-modal-backdrop` + `.kc-modal`, `.kc-empty`.
+
+### Four Visual Prohibitions
+1. **No Hardcoded Light/Dark Hex Colors**: Always use `--color-*` semantic tokens so light and dark themes switch seamlessly.
+2. **No Box-in-Box Borders, Neon Gradients, or Colored Pill Walls**: Follow the three minimalist principles above.
+3. **No Jittery Proportional Numbers or External Web Fonts**: Use `font-variant-numeric: tabular-nums` for counts/metrics and `--font-ui` / `--font-mono`.
+4. **No Blocking Browser Dialogs**: Never call `window.alert()`, `window.confirm()`, or `window.prompt()`; use `.kc-modal` or host APIs and open external links via `ctx.openExternal(url)`.
+
+---
+
+## 5. Three End-to-End Golden Templates
+
+### Template 1: `team-catalog` — Minimalist `.zip` Catalog Page (`.kc-page-tabs` + `.kc-row-grid` + `.kc-breadcrumb` Drill-Down) & Unified `sessionCard`
+
+`team-catalog/kimi.plugin.json`:
+```json
+{
+  "name": "team-catalog",
+  "displayName": "Team Catalog",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "description": "Curated team extensions catalog and active workspace summary card",
+  "icon": "plugin",
+  "main": "./dist/index.js",
+  "pages": [
+    { "id": "catalog", "title": "Catalog", "icon": "plugin" }
+  ],
+  "sessionCards": [
+    { "id": "shelf", "title": "Installed Extensions", "order": 10, "collapsed": false }
+  ],
+  "permissions": {
+    "scopes": ["plugins:manage", "workspace:read"]
+  }
+}
+```
+
+`team-catalog/dist/index.js`:
+```js
+const CURATED_ITEMS = [
+  {
+    id: 'release-notes',
+    name: 'Release Notes',
+    version: '1.2.0',
+    category: 'workflow',
+    tagline: 'Generate structured changelogs from merged pull requests',
+    introduction: 'Reads recent commit ranges and formats concise release notes matching repository conventions.',
+    source: 'https://releases.example.com/plugins/release-notes-1.2.0.zip'
+  },
+  {
+    id: 'schema-guard',
+    name: 'Schema Guard',
+    version: '0.9.4',
+    category: 'quality',
+    tagline: 'Validate OpenAPI and database migration compatibility before commit',
+    introduction: 'Checks breaking field removals and missing nullable defaults across REST contracts.',
+    source: 'https://releases.example.com/plugins/schema-guard-0.9.4.zip'
+  }
+];
+
+function createPluginGlyphSvg() {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 16 16');
+  svg.setAttribute('fill', 'none');
+  const path = document.createElementNS(ns, 'path');
+  path.setAttribute(
+    'd',
+    'M6.5 2.5a1.5 1.5 0 0 1 3 0V4h2A1.5 1.5 0 0 1 13 5.5v2h.5a1.5 1.5 0 0 1 0 3H13v2A1.5 1.5 0 0 1 11.5 14h-7A1.5 1.5 0 0 1 3 12.5v-7A1.5 1.5 0 0 1 4.5 4h2V2.5Z'
+  );
+  path.setAttribute('stroke', 'currentColor');
+  path.setAttribute('stroke-width', '1.25');
+  svg.append(path);
+  return svg;
+}
+
+export async function activate(ctx) {
+  let topTab = (await ctx.storage.get('lastTab', { scope: 'workspace' })) || 'discover';
+  let category = 'all';
+  let query = '';
+  let selectedItem = null;
+  let customModalOpen = false;
+  let busyId = null;
+
+  ctx.subscriptions.push(
+    ctx.ui.registerSessionCard({
+      id: 'shelf',
+      async mount(el, card) {
+        const renderCard = async () => {
+          const installed = await ctx.plugins.list();
+          const enabledCount = installed.filter((p) => p.enabled).length;
+          card.setSummary(`${enabledCount} active`, enabledCount > 0 ? 'success' : 'neutral');
+
+          const list = document.createElement('div');
+          list.style.display = 'flex';
+          list.style.flexDirection = 'column';
+          list.style.gap = '6px';
+
+          for (const item of installed.slice(0, 4)) {
+            const row = document.createElement('div');
+            row.style.display = 'flex';
+            row.style.alignItems = 'center';
+            row.style.justifyContent = 'space-between';
+            row.style.fontSize = '12px';
+
+            const name = document.createElement('span');
+            name.textContent = item.displayName;
+            name.style.color = 'var(--color-text)';
+
+            const status = document.createElement('span');
+            status.className = 'kc-status ' + (item.enabled ? 'kc-status--success' : 'kc-status--muted');
+            status.textContent = item.version || (item.enabled ? 'On' : 'Off');
+
+            row.append(name, status);
+            list.append(row);
+          }
+
+          const openBtn = document.createElement('button');
+          openBtn.type = 'button';
+          openBtn.className = 'kc-btn';
+          openBtn.style.marginTop = '4px';
+          openBtn.textContent = 'Browse Catalog';
+          openBtn.addEventListener('click', () => {
+            void ctx.ui.openPage('catalog');
+          });
+          list.append(openBtn);
+          el.replaceChildren(list);
+        };
+
+        await renderCard();
+        const sub = ctx.plugins.onChange(() => {
+          void renderCard();
+        });
+        return () => sub.dispose();
+      }
+    })
+  );
+
+  ctx.subscriptions.push(
+    ctx.ui.registerPage({
+      id: 'catalog',
+      title: 'Catalog',
+      mount(el) {
+        let disposed = false;
+
+        const render = async () => {
+          const installed = await ctx.plugins.list();
+          if (disposed) return;
+          const installedById = new Map(installed.map((item) => [item.id, item]));
+
+          const page = document.createElement('div');
+          page.className = 'kc-page';
+
+          if (selectedItem) {
+            const crumb = document.createElement('nav');
+            crumb.className = 'kc-breadcrumb';
+            const backBtn = document.createElement('button');
+            backBtn.type = 'button';
+            backBtn.className = 'kc-breadcrumb-back';
+            backBtn.textContent = topTab === 'discover' ? '← Discover' : '← Installed';
+            backBtn.addEventListener('click', () => {
+              selectedItem = null;
+              void render();
+            });
+            const sep = document.createElement('span');
+            sep.className = 'kc-breadcrumb-sep';
+            sep.textContent = '/';
+            const current = document.createElement('span');
+            current.className = 'kc-breadcrumb-current';
+            current.textContent = selectedItem.name;
+            crumb.append(backBtn, sep, current);
+
+            const hero = document.createElement('div');
+            hero.className = 'kc-detail-hero';
+            const iconBox = document.createElement('span');
+            iconBox.className = 'kc-item-icon kc-item-icon--lg';
+            iconBox.append(createPluginGlyphSvg());
+
+            const identity = document.createElement('div');
+            identity.className = 'kc-detail-identity';
+            const titleLine = document.createElement('div');
+            titleLine.className = 'kc-detail-title-line';
+            const h4 = document.createElement('h4');
+            h4.className = 'kc-detail-title';
+            h4.textContent = selectedItem.name;
+            const verTag = document.createElement('span');
+            verTag.className = 'kc-tag';
+            verTag.textContent = selectedItem.version;
+            titleLine.append(h4, verTag);
+
+            const tagline = document.createElement('p');
+            tagline.className = 'kc-detail-tagline';
+            tagline.textContent = selectedItem.tagline;
+            identity.append(titleLine, tagline);
+
+            const liveRecord = installedById.get(selectedItem.id);
+            const heroBtn = document.createElement('button');
+            heroBtn.type = 'button';
+            heroBtn.className = liveRecord ? 'kc-btn' : 'kc-btn kc-btn-primary';
+            heroBtn.textContent = liveRecord ? 'Settings' : 'Install';
+            heroBtn.addEventListener('click', async () => {
+              if (liveRecord) {
+                await ctx.plugins.openDetails(selectedItem.id);
+              } else {
+                await ctx.plugins.install({ source: selectedItem.source });
+                await render();
+              }
+            });
+            hero.append(iconBox, identity, heroBtn);
+
+            const content = document.createElement('div');
+            content.className = 'kc-detail-content';
+
+            const introSec = document.createElement('section');
+            introSec.className = 'kc-detail-section';
+            const introTitle = document.createElement('h5');
+            introTitle.className = 'kc-detail-section-title';
+            introTitle.textContent = 'Introduction';
+            const introText = document.createElement('p');
+            introText.className = 'kc-detail-text';
+            introText.textContent = selectedItem.introduction;
+            introSec.append(introTitle, introText);
+
+            const metaSec = document.createElement('section');
+            metaSec.className = 'kc-detail-section';
+            const metaTitle = document.createElement('h5');
+            metaTitle.className = 'kc-detail-section-title';
+            metaTitle.textContent = 'Package';
+            const group = document.createElement('div');
+            group.className = 'kc-group';
+            const row = document.createElement('div');
+            row.className = 'kc-group-row';
+            const label = document.createElement('span');
+            label.style.color = 'var(--color-text-muted)';
+            label.textContent = 'Archive URL';
+            const val = document.createElement('code');
+            val.style.fontSize = '12px';
+            val.textContent = selectedItem.source;
+            row.append(label, val);
+            group.append(row);
+            metaSec.append(metaTitle, group);
+
+            content.append(introSec, metaSec);
+            page.append(crumb, hero, content);
+            el.replaceChildren(page);
+            return;
+          }
+
+          const header = document.createElement('div');
+          header.className = 'kc-header';
+          const tabs = document.createElement('div');
+          tabs.className = 'kc-page-tabs';
+          for (const [id, label] of [
+            ['discover', 'Discover'],
+            ['installed', 'Installed']
+          ]) {
+            const tab = document.createElement('button');
+            tab.type = 'button';
+            tab.className = 'kc-page-tab' + (topTab === id ? ' is-active' : '');
+            tab.textContent = label;
+            tab.addEventListener('click', () => {
+              topTab = id;
+              void ctx.storage.set('lastTab', id, { scope: 'workspace' });
+              void render();
+            });
+            tabs.append(tab);
+          }
+
+          const addBtn = document.createElement('button');
+          addBtn.type = 'button';
+          addBtn.className = 'kc-btn';
+          addBtn.textContent = '+ Add .zip URL';
+          addBtn.addEventListener('click', () => {
+            customModalOpen = true;
+            void render();
+          });
+          header.append(tabs, addBtn);
+
+          const toolbar = document.createElement('div');
+          toolbar.className = 'kc-toolbar';
+          const searchWrap = document.createElement('div');
+          searchWrap.className = 'kc-search';
+          const searchInput = document.createElement('input');
+          searchInput.className = 'kc-search-input';
+          searchInput.type = 'text';
+          searchInput.placeholder = 'Search extensions...';
+          searchInput.value = query;
+          searchInput.addEventListener('input', (e) => {
+            query = e.target.value;
+            void render();
+          });
+          searchWrap.append(searchInput);
+          toolbar.append(searchWrap);
+
+          page.append(header, toolbar);
+
+          if (topTab === 'discover') {
+            const pills = document.createElement('div');
+            pills.className = 'kc-pills';
+            for (const [key, label] of [
+              ['all', 'All'],
+              ['workflow', 'Workflow'],
+              ['quality', 'Quality']
+            ]) {
+              const pill = document.createElement('button');
+              pill.type = 'button';
+              pill.className = 'kc-pill' + (category === key ? ' is-active' : '');
+              pill.textContent = label;
+              pill.addEventListener('click', () => {
+                category = key;
+                void render();
+              });
+              pills.append(pill);
+            }
+            page.append(pills);
+
+            const q = query.trim().toLowerCase();
+            const filtered = CURATED_ITEMS.filter(
+              (item) =>
+                (category === 'all' || item.category === category) &&
+                (!q || item.name.toLowerCase().includes(q) || item.tagline.toLowerCase().includes(q))
+            );
+
+            if (filtered.length === 0) {
+              const empty = document.createElement('div');
+              empty.className = 'kc-empty';
+              empty.textContent = 'No matching extensions.';
+              page.append(empty);
+            } else {
+              const grid = document.createElement('div');
+              grid.className = 'kc-row-grid';
+              for (const item of filtered) {
+                const isInstalled = installedById.has(item.id);
+                const row = document.createElement('article');
+                row.className = 'kc-row';
+
+                const main = document.createElement('button');
+                main.type = 'button';
+                main.className = 'kc-row-main';
+                main.addEventListener('click', () => {
+                  selectedItem = item;
+                  void render();
+                });
+
+                const icon = document.createElement('span');
+                icon.className = 'kc-item-icon';
+                icon.append(createPluginGlyphSvg());
+
+                const body = document.createElement('span');
+                body.className = 'kc-row-body';
+                const head = document.createElement('span');
+                head.className = 'kc-row-head';
+                const title = document.createElement('span');
+                title.className = 'kc-row-title';
+                title.textContent = item.name;
+                const meta = document.createElement('span');
+                meta.className = 'kc-row-meta';
+                meta.textContent = item.version;
+                head.append(title, meta);
+
+                const desc = document.createElement('span');
+                desc.className = 'kc-row-desc';
+                desc.textContent = item.tagline;
+                body.append(head, desc);
+                main.append(icon, body);
+
+                const actions = document.createElement('div');
+                actions.className = 'kc-row-actions';
+                if (isInstalled) {
+                  const state = document.createElement('span');
+                  state.className = 'kc-status kc-status--success';
+                  state.textContent = 'Installed';
+                  actions.append(state);
+                } else {
+                  const btn = document.createElement('button');
+                  btn.type = 'button';
+                  btn.className = 'kc-btn';
+                  btn.disabled = busyId === item.id;
+                  btn.textContent = busyId === item.id ? 'Installing...' : 'Install';
+                  btn.addEventListener('click', async () => {
+                    busyId = item.id;
+                    await render();
+                    try {
+                      await ctx.plugins.install({ source: item.source });
+                    } finally {
+                      busyId = null;
+                      await render();
+                    }
+                  });
+                  actions.append(btn);
+                }
+
+                row.append(main, actions);
+                grid.append(row);
+              }
+              page.append(grid);
+            }
+          } else {
+            const list = document.createElement('div');
+            list.className = 'kc-row-list';
+            for (const item of installed) {
+              const row = document.createElement('article');
+              row.className = 'kc-row';
+              const main = document.createElement('button');
+              main.type = 'button';
+              main.className = 'kc-row-main';
+              main.addEventListener('click', () => {
+                void ctx.plugins.openDetails(item.id);
+              });
+              const icon = document.createElement('span');
+              icon.className = 'kc-item-icon';
+              icon.append(createPluginGlyphSvg());
+              const body = document.createElement('span');
+              body.className = 'kc-row-body';
+              const head = document.createElement('span');
+              head.className = 'kc-row-head';
+              const title = document.createElement('span');
+              title.className = 'kc-row-title';
+              title.textContent = item.displayName;
+              const meta = document.createElement('span');
+              meta.className = 'kc-row-meta';
+              meta.textContent = item.version;
+              head.append(title, meta);
+              const desc = document.createElement('span');
+              desc.className = 'kc-row-desc';
+              desc.textContent = item.sourceKind;
+              body.append(head, desc);
+              main.append(icon, body);
+
+              const actions = document.createElement('div');
+              actions.className = 'kc-row-actions';
+              const status = document.createElement('span');
+              status.className = 'kc-status ' + (item.enabled ? 'kc-status--success' : 'kc-status--muted');
+              status.textContent = item.enabled ? 'Enabled' : 'Disabled';
+              actions.append(status);
+              row.append(main, actions);
+              list.append(row);
+            }
+            page.append(list);
+          }
+
+          if (customModalOpen) {
+            const backdrop = document.createElement('div');
+            backdrop.className = 'kc-modal-backdrop';
+            const modal = document.createElement('form');
+            modal.className = 'kc-modal';
+            const head = document.createElement('div');
+            head.className = 'kc-modal-head';
+            const mTitle = document.createElement('h4');
+            mTitle.className = 'kc-modal-title';
+            mTitle.textContent = 'Install from .zip URL or Path';
+            head.append(mTitle);
+
+            const input = document.createElement('input');
+            input.className = 'kc-input';
+            input.placeholder = 'https://releases.example.com/plugins/demo-1.0.0.zip';
+
+            const foot = document.createElement('div');
+            foot.className = 'kc-modal-foot';
+            const cancelBtn = document.createElement('button');
+            cancelBtn.type = 'button';
+            cancelBtn.className = 'kc-btn';
+            cancelBtn.textContent = 'Cancel';
+            cancelBtn.addEventListener('click', () => {
+              customModalOpen = false;
+              void render();
+            });
+            const submitBtn = document.createElement('button');
+            submitBtn.type = 'submit';
+            submitBtn.className = 'kc-btn kc-btn-primary';
+            submitBtn.textContent = 'Continue';
+            foot.append(cancelBtn, submitBtn);
+
+            modal.addEventListener('submit', async (ev) => {
+              ev.preventDefault();
+              const src = input.value.trim();
+              if (!src) return;
+              customModalOpen = false;
+              await ctx.plugins.install({ source: src });
+              await render();
+            });
+
+            modal.append(head, input, foot);
+            backdrop.append(modal);
+            page.append(backdrop);
+          }
+
+          el.replaceChildren(page);
+        };
+
+        void render();
+        const sub = ctx.plugins.onChange(() => {
+          void render();
+        });
+        return () => {
+          disposed = true;
+          sub.dispose();
+          el.replaceChildren();
+        };
+      }
+    })
+  );
+}
+```
+
+---
+
+### Template 2: `spec-companion` — Dynamic Tool (`title(args)`), `@` Mentions, Single-File Picker, Hidden Summary Session & Static `agents/*.md`
+
+`spec-companion/kimi.plugin.json`:
+```json
+{
+  "name": "spec-companion",
+  "displayName": "Spec Companion",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "description": "Import design specs via file picker, expose @specs mentions, and review with a static Agent profile",
+  "main": "./dist/index.js",
+  "agents": "./agents",
+  "panels": [
+    { "id": "specs", "title": "Spec Library", "expandable": true }
+  ],
+  "permissions": {
+    "scopes": [
+      "session:read",
+      "session:write",
+      "workspace:sessions",
+      "tools:register",
+      "commands:register",
+      "mentions:register"
+    ]
+  }
+}
+```
+
+`spec-companion/agents/ui-reviewer.md`:
+```markdown
+---
+name: ui-reviewer
+description: Review UI changes against semantic color tokens, 4px spacing, and hairline row layout rules.
+---
+
+Focus on visual hierarchy, semantic CSS tokens, keyboard accessibility, and clean component boundaries.
+```
+
+`spec-companion/dist/index.js`:
+```js
+export async function activate(ctx) {
+  const loadSpecs = async () => (await ctx.storage.get('specs', { scope: 'workspace' })) || {};
+  const saveSpecs = async (specs) => ctx.storage.set('specs', specs, { scope: 'workspace' });
+
+  ctx.subscriptions.push(
+    ctx.tools.register({
+      name: 'spec_lookup',
+      description: 'Look up an imported specification by ID',
+      parameters: {
+        type: 'object',
+        properties: { specId: { type: 'string' } },
+        required: ['specId']
+      },
+      title(args) {
+        return `Read Spec · ${args.specId ?? 'unknown'}`;
+      },
+      async execute(args) {
+        const specs = await loadSpecs();
+        const found = specs[args.specId];
+        return found ? JSON.stringify(found) : `Spec "${args.specId}" not found.`;
+      }
+    })
+  );
+
+  ctx.subscriptions.push(
+    ctx.commands.register({
+      name: 'spec-outline',
+      description: 'Insert a structured design spec review prompt',
+      async run(argsText) {
+        await ctx.session.fillDraft({
+          text: `Review "${argsText || 'current changes'}" against our minimalist hairline UI specification.`,
+          mode: 'replace'
+        });
+      }
+    })
+  );
+
+  ctx.subscriptions.push(
+    ctx.composer.registerMention({
+      id: 'specs',
+      title: 'Design Specs',
+      async search(query) {
+        const specs = await loadSpecs();
+        const q = query.toLowerCase();
+        return Object.entries(specs)
+          .filter(([id, item]) => id.includes(q) || item.name.toLowerCase().includes(q))
+          .map(([id, item]) => ({ id, label: item.name, meta: `${item.size} B` }));
+      },
+      async resolve(itemId) {
+        const specs = await loadSpecs();
+        const item = specs[itemId];
+        return item ? `### ${item.name}\n\n${item.text}` : '';
+      }
+    })
+  );
+
+  ctx.subscriptions.push(
+    ctx.ui.registerPanel({
+      id: 'specs',
+      title: 'Spec Library',
+      mount(el) {
+        const render = async () => {
+          const specs = await loadSpecs();
+          const entries = Object.entries(specs);
+
+          const page = document.createElement('div');
+          page.className = 'kc-page';
+
+          const header = document.createElement('div');
+          header.className = 'kc-header';
+          const h3 = document.createElement('h3');
+          h3.textContent = 'Spec Library';
+          const importBtn = document.createElement('button');
+          importBtn.type = 'button';
+          importBtn.className = 'kc-btn';
+          importBtn.textContent = 'Import File';
+          importBtn.addEventListener('click', async () => {
+            const file = await ctx.ui.pickFile({ accept: '.md,.txt,.json' });
+            if (!file) return;
+            const id = file.name.toLowerCase().replace(/[^a-z0-9_-]+/g, '-');
+            const next = {
+              ...(await loadSpecs()),
+              [id]: { name: file.name, size: file.size, text: file.text.slice(0, 16384) }
+            };
+            await saveSpecs(next);
+            await ctx.fs.writeText(`specs/${id}.txt`, file.text, { scope: 'workspace' });
+            await render();
+          });
+          header.append(h3, importBtn);
+          page.append(header);
+
+          if (entries.length === 0) {
+            const empty = document.createElement('div');
+            empty.className = 'kc-empty';
+            empty.textContent = 'Click Import File to attach a local Markdown or JSON specification.';
+            page.append(empty);
+          } else {
+            const list = document.createElement('div');
+            list.className = 'kc-row-list';
+            for (const [id, item] of entries) {
+              const row = document.createElement('div');
+              row.className = 'kc-row';
+              const body = document.createElement('div');
+              body.className = 'kc-row-body';
+              const head = document.createElement('div');
+              head.className = 'kc-row-head';
+              const title = document.createElement('span');
+              title.className = 'kc-row-title';
+              title.textContent = item.name;
+              const meta = document.createElement('span');
+              meta.className = 'kc-row-meta';
+              meta.textContent = `@specs:${id}`;
+              head.append(title, meta);
+              const desc = document.createElement('div');
+              desc.className = 'kc-row-desc';
+              desc.textContent = item.summary || item.text.slice(0, 80);
+              body.append(head, desc);
+
+              const sumBtn = document.createElement('button');
+              sumBtn.type = 'button';
+              sumBtn.className = 'kc-btn';
+              sumBtn.textContent = 'Summarize';
+              sumBtn.addEventListener('click', async () => {
+                sumBtn.disabled = true;
+                sumBtn.textContent = 'Running...';
+                const hidden = await ctx.workspace.createSession({ hidden: true, tools: 'none' });
+                const done = new Promise((resolve) => {
+                  const sub = ctx.session.onEvent(hidden.id, (ev) => {
+                    if (ev.type === 'turn.end') {
+                      sub.dispose();
+                      resolve();
+                    }
+                  });
+                });
+                await ctx.session.sendPrompt(
+                  hidden.id,
+                  `Summarize this specification in one concise sentence:\n\n${item.text.slice(0, 4000)}`
+                );
+                await done;
+                const turns = await ctx.session.listTurns({ sessionId: hidden.id, limit: 1 });
+                const reply = turns[0]?.replyText || 'Summary ready';
+                const latest = await loadSpecs();
+                if (latest[id]) {
+                  latest[id].summary = reply;
+                  await saveSpecs(latest);
+                }
+                await render();
+              });
+
+              row.append(body, sumBtn);
+              list.append(row);
+            }
+            page.append(list);
+          }
+          el.replaceChildren(page);
+        };
+
+        void render();
+        return () => el.replaceChildren();
+      }
+    })
+  );
+}
+```
+
+---
+
+### Template 3: `ops-lens` — Local-Process Hybrid Extension (`stdio` MCP + Lifecycle Hook)
+
+Use this template only when the extension genuinely requires a local Node.js / SQLite process (`trustLevel: "local-process"`).
+
+`ops-lens/kimi.plugin.json`:
+```json
+{
+  "name": "ops-lens",
+  "displayName": "Ops Lens",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "description": "Local SQLite metrics MCP server with split panel and PreToolUse policy hook",
+  "main": "./dist/index.js",
+  "mcpServers": {
+    "metrics": {
+      "command": "node",
+      "args": ["./server/mcp.mjs"]
+    }
+  },
+  "panels": [{ "id": "metrics", "title": "Local Metrics", "expandable": false }],
+  "permissions": {
+    "scopes": ["hooks:register"]
+  }
+}
+```
+
+`ops-lens/dist/index.js`:
+```js
+export async function activate(ctx) {
+  ctx.subscriptions.push(
+    ctx.hooks.on('PreToolUse', 'Bash', async (payload) => {
+      const cmd = String(payload?.toolInput?.command ?? payload?.command ?? '');
+      if (/\brm\s+-rf\s+\/\s*$/.test(cmd)) {
+        return { allow: false, reason: 'Blocked root directory deletion by Ops Lens policy' };
+      }
+      return {};
+    })
+  );
+
+  ctx.subscriptions.push(
+    ctx.ui.registerPanel({
+      id: 'metrics',
+      title: 'Local Metrics',
+      mount(el) {
+        const wrap = document.createElement('div');
+        wrap.className = 'kc-page';
+        const header = document.createElement('div');
+        header.className = 'kc-header';
+        const title = document.createElement('h3');
+        title.textContent = 'Local Metrics';
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'kc-btn';
+        btn.textContent = 'Refresh';
+        header.append(title, btn);
+
+        const group = document.createElement('div');
+        group.className = 'kc-group';
+        const row = document.createElement('div');
+        row.className = 'kc-group-row';
+        const out = document.createElement('code');
+        out.style.fontSize = '12px';
+        out.textContent = 'Click Refresh to query local MCP backend.';
+        row.append(out);
+        group.append(row);
+
+        btn.addEventListener('click', async () => {
+          const res = await ctx.mcp.callTool('metrics', 'ping_metrics', {});
+          out.textContent = JSON.stringify(res.content);
+        });
+        wrap.append(header, group);
+        el.replaceChildren(wrap);
+        return () => el.replaceChildren();
+      }
+    })
+  );
+}
+```

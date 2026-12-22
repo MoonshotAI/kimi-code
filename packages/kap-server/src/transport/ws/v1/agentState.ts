@@ -2,6 +2,7 @@ import {
   IAgentFullCompactionService,
   IAgentGoalService,
   IAgentPermissionModeService,
+  IAgentPluginDevService,
   IAgentLoopService,
   IAgentStateService,
   IAgentSwarmService,
@@ -41,6 +42,7 @@ export function readAgentState(handle: IAgentScopeHandle | undefined, running: b
       plan_mode: false,
       swarm_mode: false,
       tower_mode: false,
+      plugin_dev_mode: false,
     };
   }
   const profile = optionalService(handle, IAgentLoopService);
@@ -56,6 +58,7 @@ export function readAgentState(handle: IAgentScopeHandle | undefined, running: b
     plan_mode: planActive(handle),
     swarm_mode: optionalService(handle, IAgentSwarmService)?.isActive === true,
     tower_mode: optionalService(handle, IAgentTowerService)?.isActive === true,
+    plugin_dev_mode: optionalService(handle, IAgentPluginDevService)?.isActive === true,
   };
   const compaction = optionalService(handle, IAgentFullCompactionService);
   const compacting = compaction?.compacting ?? null;

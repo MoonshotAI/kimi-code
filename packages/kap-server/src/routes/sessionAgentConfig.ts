@@ -5,6 +5,7 @@ import {
   IAgentGoalService,
   IAgentLoopService,
   IAgentPlanService,
+  IAgentPluginDevService,
   IAgentSwarmService,
   IAgentTowerService,
   ISessionPermissionModeCoordinator,
@@ -137,6 +138,9 @@ export async function applyAgentConfigToSession(
     } else {
       await tower.exit();
     }
+  }
+  if (agentConfig.plugin_dev_mode !== undefined) {
+    await agent.accessor.get(IAgentPluginDevService).setActive(agentConfig.plugin_dev_mode);
   }
   if (agentConfig.goal_objective !== undefined && agentConfig.goal_control !== 'edit') {
     await agent.accessor

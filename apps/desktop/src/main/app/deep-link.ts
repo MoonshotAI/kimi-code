@@ -15,9 +15,36 @@ export const DEEP_LINK_SCHEME = 'kimi-code';
 export const CANARY_DEEP_LINK_SCHEME = 'kimi-code-canary';
 
 const SESSION_PATH = /^\/([A-Za-z0-9_-]{1,128})$/;
+const PLUGIN_ID_SEGMENT = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const PR_PATH = /^\/([1-9]\d{0,8})$/;
 const PR_PARAM = /^[1-9]\d{0,8}$/;
 const DEEP_LINK_PREFIXES = [`${DEEP_LINK_SCHEME}://`, `${CANARY_DEEP_LINK_SCHEME}://`];
+
+function decodeDeepLinkSegment(raw: string): string | null {
+  try {
+    const decoded = decodeURIComponent(raw);
+    return decoded.includes('\0') ? null : decoded;
+  } catch {
+    return null;
+  }
+}
+
+function isValidPluginDeepLink(parsed: URL, rawUrl: string): boolean {
+  if (rawUrl.includes('\0')) return false;
+  if (parsed.username !== '' || parsed.password !== '' || parsed.hash !== '') return false;
+  const rawMatch = /^[A-Za-z][A-Za-z0-9+.-]*:\/\/[^/?#]+(\/[^?#]*)?/.exec(rawUrl);
+  const rawPathname = rawMatch?.[1] ?? '';
+  if (!rawPathname.startsWith('/') || rawPathname.includes('//')) return false;
+  const rawSegments = rawPathname.split('/').filter((segment) => segment.length > 0);
+  if (rawSegments.length === 0) return false;
+  const pluginId = decodeDeepLinkSegment(rawSegments[0]!);
+  if (pluginId === null || !PLUGIN_ID_SEGMENT.test(pluginId)) return false;
+  for (const segment of rawSegments.slice(1)) {
+    const decoded = decodeDeepLinkSegment(segment);
+    if (decoded === null || decoded === '.' || decoded === '..' || decoded.includes('/')) return false;
+  }
+  return true;
+}
 
 function deepLinkSessionId(parsed: URL): string | null {
   if (parsed.search !== '' || parsed.hash !== '' || parsed.username !== '' || parsed.password !== '') return null;
@@ -52,7 +79,11 @@ export function isKnownDeepLink(url: string): boolean {
   try {
     const parsed = new URL(url);
     if (parsed.protocol === `${CANARY_DEEP_LINK_SCHEME}:`) {
-      return canaryDeepLinkAllowed() && deepLinkPrPreviewNumber(parsed) !== null;
+      if (!canaryDeepLinkAllowed()) return false;
+      if (parsed.host.toLowerCase() === 'plugins') {
+        return isValidPluginDeepLink(parsed, url);
+      }
+      return deepLinkPrPreviewNumber(parsed) !== null;
     }
     if (parsed.protocol !== `${DEEP_LINK_SCHEME}:` || !stableDeepLinkAllowed()) {
       return false;
@@ -60,6 +91,9 @@ export function isKnownDeepLink(url: string): boolean {
     const host = parsed.host.toLowerCase();
     if (host === 'sessions') {
       return deepLinkSessionId(parsed) !== null;
+    }
+    if (host === 'plugins') {
+      return isValidPluginDeepLink(parsed, url);
     }
     if (host === 'open') {
       const root = parsed.searchParams.get('root');
@@ -129,6 +163,7 @@ export function handleDeepLink(
   openWorkspace?: (root: string) => void,
   openSession?: (sessionId: string) => void,
   openPrPreview?: (pr: number) => void,
+  openPluginDeepLink?: (url: string) => void,
 ): void {
   if (!isKnownDeepLink(url)) {
     log.warn(`[kimi-desktop] ignoring unknown deep link: ${redactUrlForLog(url)}`);
@@ -137,12 +172,20 @@ export function handleDeepLink(
   showMainWindow();
   const parsed = new URL(url);
   if (parsed.protocol === `${CANARY_DEEP_LINK_SCHEME}:`) {
-    openPrPreview?.(deepLinkPrPreviewNumber(parsed)!);
+    if (parsed.host.toLowerCase() === 'plugins') {
+      log.info(`[kimi-desktop] routing canary plugin deep link: ${redactUrlForLog(url)}`);
+      openPluginDeepLink?.(url);
+    } else {
+      openPrPreview?.(deepLinkPrPreviewNumber(parsed)!);
+    }
     return;
   }
   const host = parsed.host.toLowerCase();
   if (host === 'sessions') {
     openSession?.(deepLinkSessionId(parsed)!);
+  } else if (host === 'plugins') {
+    log.info(`[kimi-desktop] routing plugin deep link: ${redactUrlForLog(url)}`);
+    openPluginDeepLink?.(url);
   } else if (host === 'open') {
     openWorkspace?.(parsed.searchParams.get('root')!);
   } else {

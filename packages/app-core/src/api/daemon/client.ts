@@ -42,8 +42,25 @@ import type {
   AppMcpAuthStatus,
   AppMcpServerLocator,
   AppPluginCapabilities,
+  AppPluginDiagnosticReportInput,
+  AppPluginFsEntry,
+  AppPluginGovernancePatch,
+  AppPluginInstallInput,
+  AppPluginListState,
   AppPluginMarketplaceEntry,
+  AppPluginMcpToolCallResult,
+  AppPluginNetFetchInput,
+  AppPluginNetFetchResult,
+  AppPluginPreviewInput,
   AppPluginSummary,
+  AppPluginUiGovernance,
+  PluginWsBridgeHandlers,
+  PluginWsHookRegisterInput,
+  PluginWsHookResultInput,
+  PluginWsHookUnregisterInput,
+  PluginWsToolRegisterInput,
+  PluginWsToolResultInput,
+  PluginWsToolUnregisterInput,
   AppSession,
   AppSessionProfileUpdate,
   UpdateSessionInput,
@@ -167,6 +184,8 @@ import {
   toAppPluginCapabilities,
   toAppPluginMarketplaceEntry,
   toAppPluginSummary,
+  toAppPluginUiGovernance,
+  toWirePluginUiPermissions,
   toAppProvider,
   toAppQueuedInput,
   toAppSession,
@@ -242,9 +261,22 @@ import type {
   WireOAuthRegionResult,
   WireWorkspaceSwitchResult,
   WirePage,
+  WireListPluginsResponse,
   WirePluginCapabilities,
+  WirePluginDiagnosticReportResponse,
+  WirePluginFsListResponse,
+  WirePluginFsMutationResponse,
+  WirePluginFsReadResponse,
+  WirePluginInfo,
+  WirePluginKvGet,
+  WirePluginKvList,
   WirePluginMarketplaceEntry,
+  WirePluginMcpToolCallResponse,
+  WirePluginNetFetchResponse,
   WirePluginSummary,
+  WirePluginUiGovernance,
+  WirePluginWorktreeCheckMergedResponse,
+  WireResolvedPluginSettings,
   WirePromptSubmitResult,
   WirePromptSteerResult,
   WireProvider,
@@ -580,17 +612,25 @@ export class DaemonKimiWebApi implements KimiWebApi {
     model?: string;
     workspaceId?: string;
     planMode?: boolean;
+    hidden?: boolean;
+    tools?: 'none' | 'default';
     worktree?: AppWorktreeSetupRequest;
+    agentProfileId?: string;
   }): Promise<AppSession> {
+    const metadata: Record<string, unknown> = {};
+    if (input.cwd !== undefined) metadata['cwd'] = input.cwd;
     const body: Record<string, unknown> = {
-      metadata: input.cwd !== undefined ? { cwd: input.cwd } : {},
+      metadata,
     };
     if (input.workspaceId !== undefined) body['workspace_id'] = input.workspaceId;
     if (input.title !== undefined) body['title'] = input.title;
+    if (input.hidden !== undefined) body['hidden'] = input.hidden;
     if (input.worktree !== undefined) body['worktree'] = toWireWorktreeSetupRequest(input.worktree);
     const agentConfig: Record<string, unknown> = {};
     if (input.model !== undefined) agentConfig['model'] = input.model;
     if (input.planMode !== undefined) agentConfig['plan_mode'] = input.planMode;
+    if (input.agentProfileId !== undefined) agentConfig['profile'] = input.agentProfileId;
+    if (input.tools !== undefined) agentConfig['tools'] = input.tools;
     if (Object.keys(agentConfig).length > 0) body['agent_config'] = agentConfig;
     const data = await this.http.post<WireSession>('/sessions', body);
     return toAppSession(data);
@@ -621,6 +661,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
     if (input.swarmMode !== undefined) agentConfig['swarm_mode'] = input.swarmMode;
     if (input.towerMode !== undefined) agentConfig['tower_mode'] = input.towerMode;
     if (input.towerBase !== undefined) agentConfig['tower_base'] = input.towerBase;
+    if (input.pluginDevMode !== undefined) agentConfig['plugin_dev_mode'] = input.pluginDevMode;
     if (input.goalObjective !== undefined) agentConfig['goal_objective'] = input.goalObjective;
     if (input.goalControl !== undefined) agentConfig['goal_control'] = input.goalControl;
     if (input.thinking !== undefined) agentConfig['thinking'] = input.thinking;
@@ -1234,25 +1275,37 @@ export class DaemonKimiWebApi implements KimiWebApi {
   }
 
   async listPlugins(): Promise<AppPluginSummary[]> {
-    const data = await this.http.get<{ plugins: WirePluginSummary[] }>('/plugins');
-    return (data.plugins ?? []).map(toAppPluginSummary);
+    const state = await this.listPluginsState();
+    return state.plugins;
+  }
+
+  async listPluginsState(): Promise<AppPluginListState> {
+    const data = await this.http.get<WireListPluginsResponse>('/plugins');
+    return {
+      plugins: (data.plugins ?? []).map(toAppPluginSummary),
+      uiPluginsEnabled: data.ui_plugins_enabled === true,
+      ...(data.host_version !== undefined ? { hostVersion: data.host_version } : {}),
+    };
   }
 
   async getPluginInfo(pluginId: string, locale?: string): Promise<AppPluginCapabilities> {
-    const data = await this.http.get<WirePluginCapabilities>(`/plugins/${encodeURIComponent(pluginId)}`, { locale });
+    const data = await this.http.get<WirePluginInfo>(`/plugins/${encodeURIComponent(pluginId)}`, { locale });
     return toAppPluginCapabilities(data);
   }
 
-  async previewPlugin(input: {
-    marketplaceId: string;
-    expectedVersion?: string;
-    expectedSha256?: string;
-    locale?: string;
-  }): Promise<AppPluginCapabilities> {
-    const body: Record<string, unknown> = { marketplace_id: input.marketplaceId };
-    if (input.expectedVersion !== undefined) body['expected_version'] = input.expectedVersion;
-    if (input.expectedSha256 !== undefined) body['expected_sha256'] = input.expectedSha256;
-    if (input.locale !== undefined) body['locale'] = input.locale;
+  async previewPlugin(input: AppPluginPreviewInput): Promise<AppPluginCapabilities> {
+    const body: Record<string, unknown> =
+      'source' in input
+        ? {
+            source: input.source,
+            ...(input.locale !== undefined ? { locale: input.locale } : {}),
+          }
+        : {
+            marketplace_id: input.marketplaceId,
+            ...(input.expectedVersion !== undefined ? { expected_version: input.expectedVersion } : {}),
+            ...(input.expectedSha256 !== undefined ? { expected_sha256: input.expectedSha256 } : {}),
+            ...(input.locale !== undefined ? { locale: input.locale } : {}),
+          };
     const data = await this.http.post<WirePluginCapabilities>('/plugins/preview', body, { timeoutMs: 180_000 });
     return toAppPluginCapabilities(data);
   }
@@ -1264,15 +1317,31 @@ export class DaemonKimiWebApi implements KimiWebApi {
     return (data.entries ?? []).map(toAppPluginMarketplaceEntry);
   }
 
-  async installPlugin(input: string | { marketplaceId: string; expectedVersion?: string; expectedSha256?: string }): Promise<AppPluginSummary> {
+  async installPlugin(input: AppPluginInstallInput): Promise<AppPluginSummary> {
     const body: Record<string, unknown> =
       typeof input === 'string'
         ? { source: input }
-        : {
-            marketplace_id: input.marketplaceId,
-            ...(input.expectedVersion === undefined ? {} : { expected_version: input.expectedVersion }),
-            ...(input.expectedSha256 === undefined ? {} : { expected_sha256: input.expectedSha256 }),
-          };
+        : 'source' in input
+          ? {
+              source: input.source,
+              ...(input.grantPermissions === undefined
+                ? {}
+                : { grant_permissions: input.grantPermissions }),
+              ...(input.trustLocalProcess === undefined
+                ? {}
+                : { trust_local_process: input.trustLocalProcess }),
+            }
+          : {
+              marketplace_id: input.marketplaceId,
+              ...(input.expectedVersion === undefined ? {} : { expected_version: input.expectedVersion }),
+              ...(input.expectedSha256 === undefined ? {} : { expected_sha256: input.expectedSha256 }),
+              ...(input.grantPermissions === undefined
+                ? {}
+                : { grant_permissions: input.grantPermissions }),
+              ...(input.trustLocalProcess === undefined
+                ? {}
+                : { trust_local_process: input.trustLocalProcess }),
+            };
     const data = await this.http.post<WirePluginSummary>(
       '/plugins',
       body,
@@ -1288,10 +1357,273 @@ export class DaemonKimiWebApi implements KimiWebApi {
     );
   }
 
-  async removePlugin(pluginId: string): Promise<{ ok: true }> {
+  async removePlugin(pluginId: string, options?: { deleteData?: boolean }): Promise<{ ok: true }> {
     return this.http.post<{ ok: true }>(
       `/plugins/${encodeURIComponent(pluginId)}:remove`,
-      {},
+      options?.deleteData !== undefined ? { delete_data: options.deleteData } : {},
+    );
+  }
+
+  async getPluginGovernance(pluginId: string): Promise<AppPluginUiGovernance> {
+    const data = await this.http.get<WirePluginUiGovernance>(
+      `/plugins/${encodeURIComponent(pluginId)}/governance`,
+    );
+    return toAppPluginUiGovernance(data);
+  }
+
+  async updatePluginGovernance(
+    pluginId: string,
+    patch: AppPluginGovernancePatch,
+  ): Promise<AppPluginUiGovernance> {
+    const body: Record<string, unknown> = {};
+    if (patch.approvePermissions !== undefined) {
+      body['approve_permissions'] = patch.approvePermissions;
+    }
+    if (patch.grantedPermissions !== undefined) {
+      body['granted_permissions'] = toWirePluginUiPermissions(patch.grantedPermissions);
+    }
+    if (patch.localProcessTrusted !== undefined) {
+      body['local_process_trusted'] = patch.localProcessTrusted;
+    }
+    if (patch.disabledCapabilities !== undefined) {
+      body['disabled_capabilities'] = [...patch.disabledCapabilities];
+    }
+    if (patch.scopeMode !== undefined) {
+      body['scope_mode'] = patch.scopeMode;
+    }
+    if (patch.enabledWorkspaceIds !== undefined) {
+      body['enabled_workspace_ids'] = [...patch.enabledWorkspaceIds];
+    }
+    const data = await this.http.put<WirePluginUiGovernance>(
+      `/plugins/${encodeURIComponent(pluginId)}/governance`,
+      body,
+    );
+    return toAppPluginUiGovernance(data);
+  }
+
+  async updatePluginSettings(
+    pluginId: string,
+    values: Record<string, unknown>,
+  ): Promise<AppPluginUiGovernance> {
+    const data = await this.http.put<WirePluginUiGovernance>(
+      `/plugins/${encodeURIComponent(pluginId)}/settings`,
+      { values },
+    );
+    return toAppPluginUiGovernance(data);
+  }
+
+  async resolvePluginSettings(
+    pluginId: string,
+  ): Promise<{ pluginId: string; settings: Record<string, unknown> }> {
+    const data = await this.http.post<WireResolvedPluginSettings>(
+      `/plugins/${encodeURIComponent(pluginId)}/settings:resolve`,
+      undefined,
+      { sensitive: true },
+    );
+    return {
+      pluginId: data.plugin_id,
+      settings: { ...data.settings },
+    };
+  }
+
+  async listPluginKvKeys(
+    pluginId: string,
+    options?: { workspaceId?: string },
+  ): Promise<{ namespace: string; keys: string[] }> {
+    const data = await this.http.get<WirePluginKvList>(
+      `/plugins/${encodeURIComponent(pluginId)}/kv`,
+      options?.workspaceId !== undefined ? { workspace_id: options.workspaceId } : undefined,
+    );
+    return { namespace: data.namespace, keys: [...data.keys] };
+  }
+
+  async getPluginKvValue(
+    pluginId: string,
+    key: string,
+    options?: { workspaceId?: string },
+  ): Promise<{ key: string; value: unknown }> {
+    const data = await this.http.get<WirePluginKvGet>(
+      `/plugins/${encodeURIComponent(pluginId)}/kv/${encodeURIComponent(key)}`,
+      options?.workspaceId !== undefined ? { workspace_id: options.workspaceId } : undefined,
+    );
+    return { key: data.key, value: data.value };
+  }
+
+  async setPluginKvValue(
+    pluginId: string,
+    key: string,
+    value: unknown,
+    options?: { workspaceId?: string },
+  ): Promise<{ ok: true }> {
+    const query =
+      options?.workspaceId !== undefined
+        ? `?workspace_id=${encodeURIComponent(options.workspaceId)}`
+        : '';
+    return this.http.put<{ ok: true }>(
+      `/plugins/${encodeURIComponent(pluginId)}/kv/${encodeURIComponent(key)}${query}`,
+      { value },
+    );
+  }
+
+  async deletePluginKvValue(
+    pluginId: string,
+    key: string,
+    options?: { workspaceId?: string },
+  ): Promise<{ ok: true }> {
+    const query =
+      options?.workspaceId !== undefined
+        ? `?workspace_id=${encodeURIComponent(options.workspaceId)}`
+        : '';
+    return this.http.delete<{ ok: true }>(
+      `/plugins/${encodeURIComponent(pluginId)}/kv/${encodeURIComponent(key)}${query}`,
+    );
+  }
+
+  async pluginFsRead(
+    pluginId: string,
+    input: { path: string; encoding?: 'utf8' | 'base64'; workspaceId?: string },
+  ): Promise<{ content: string; encoding: 'utf8' | 'base64' }> {
+    const data = await this.http.post<WirePluginFsReadResponse>(
+      `/plugins/${encodeURIComponent(pluginId)}/fs:read`,
+      {
+        path: input.path,
+        ...(input.encoding !== undefined ? { encoding: input.encoding } : {}),
+        ...(input.workspaceId !== undefined ? { workspace_id: input.workspaceId } : {}),
+      },
+    );
+    return { content: data.content, encoding: data.encoding };
+  }
+
+  async pluginFsWrite(
+    pluginId: string,
+    input: { path: string; content: string; encoding?: 'utf8' | 'base64'; workspaceId?: string },
+  ): Promise<{ ok: true; dataDirBytes: number }> {
+    const data = await this.http.post<WirePluginFsMutationResponse>(
+      `/plugins/${encodeURIComponent(pluginId)}/fs:write`,
+      {
+        path: input.path,
+        content: input.content,
+        ...(input.encoding !== undefined ? { encoding: input.encoding } : {}),
+        ...(input.workspaceId !== undefined ? { workspace_id: input.workspaceId } : {}),
+      },
+    );
+    return { ok: true, dataDirBytes: data.data_dir_bytes };
+  }
+
+  async pluginFsList(
+    pluginId: string,
+    input?: { path?: string; workspaceId?: string },
+  ): Promise<{ entries: AppPluginFsEntry[] }> {
+    const data = await this.http.post<WirePluginFsListResponse>(
+      `/plugins/${encodeURIComponent(pluginId)}/fs:list`,
+      {
+        ...(input?.path !== undefined ? { path: input.path } : {}),
+        ...(input?.workspaceId !== undefined ? { workspace_id: input.workspaceId } : {}),
+      },
+    );
+    return {
+      entries: data.entries.map((entry) => ({
+        name: entry.name,
+        path: entry.path,
+        isDirectory: entry.is_directory,
+        size: entry.size,
+        updatedAt: entry.updated_at,
+      })),
+    };
+  }
+
+  async pluginFsDelete(
+    pluginId: string,
+    input: { path: string; recursive?: boolean; workspaceId?: string },
+  ): Promise<{ ok: true; dataDirBytes: number }> {
+    const data = await this.http.post<WirePluginFsMutationResponse>(
+      `/plugins/${encodeURIComponent(pluginId)}/fs:delete`,
+      {
+        path: input.path,
+        ...(input.recursive !== undefined ? { recursive: input.recursive } : {}),
+        ...(input.workspaceId !== undefined ? { workspace_id: input.workspaceId } : {}),
+      },
+    );
+    return { ok: true, dataDirBytes: data.data_dir_bytes };
+  }
+
+  async pluginWorktreeCheckMerged(
+    pluginId: string,
+    input: { path: string; baseRef?: string },
+  ): Promise<{ merged: boolean; dirty: boolean }> {
+    const data = await this.http.post<WirePluginWorktreeCheckMergedResponse>(
+      `/plugins/${encodeURIComponent(pluginId)}/worktrees:check-merged`,
+      {
+        path: input.path,
+        ...(input.baseRef !== undefined ? { base_ref: input.baseRef } : {}),
+      },
+    );
+    return { merged: data.merged, dirty: data.dirty };
+  }
+
+  async reportPluginDiagnostic(
+    pluginId: string,
+    input: AppPluginDiagnosticReportInput,
+  ): Promise<{ ok: true }> {
+    const data = await this.http.post<WirePluginDiagnosticReportResponse>(
+      `/plugins/${encodeURIComponent(pluginId)}/diagnostics`,
+      {
+        kind: input.kind,
+        message: input.message,
+        ...(input.timestamp !== undefined ? { timestamp: input.timestamp } : {}),
+      },
+    );
+    return { ok: data.ok };
+  }
+
+  async callPluginMcpTool(
+    pluginId: string,
+    serverName: string,
+    toolName: string,
+    args?: Record<string, unknown>,
+  ): Promise<AppPluginMcpToolCallResult> {
+    const data = await this.http.post<WirePluginMcpToolCallResponse>(
+      `/plugins/${encodeURIComponent(pluginId)}/mcp/${encodeURIComponent(serverName)}/tools/${encodeURIComponent(toolName)}:call`,
+      { arguments: args ?? {} },
+    );
+    return {
+      content: data.content,
+      isError: data.is_error,
+      ...(data.structured_content !== undefined
+        ? { structuredContent: data.structured_content }
+        : {}),
+    };
+  }
+
+  async pluginNetFetch(
+    pluginId: string,
+    input: AppPluginNetFetchInput,
+  ): Promise<AppPluginNetFetchResult> {
+    const timeoutMs = input.timeoutMs ?? 15_000;
+    const data = await this.http.post<WirePluginNetFetchResponse>(
+      `/plugins/${encodeURIComponent(pluginId)}/net:fetch`,
+      {
+        url: input.url,
+        ...(input.method !== undefined ? { method: input.method } : {}),
+        ...(input.headers !== undefined ? { headers: input.headers } : {}),
+        ...(input.body !== undefined ? { body: input.body } : {}),
+        ...(input.timeoutMs !== undefined ? { timeout_ms: input.timeoutMs } : {}),
+      },
+      { timeoutMs: Math.max(30_000, timeoutMs + 5_000) },
+    );
+    return {
+      status: data.status,
+      statusText: data.status_text,
+      headers: { ...data.headers },
+      bodyText: data.body_text,
+    };
+  }
+
+  getPluginAssetUrl(assetToken: string, assetPath: string): string {
+    const cleanPath = assetPath.replace(/^\/+/, '');
+    return buildRestUrl(
+      this.opts.origin,
+      `/plugin-assets/${encodeURIComponent(assetToken)}/${cleanPath}`,
     );
   }
 
@@ -2484,6 +2816,27 @@ export class DaemonKimiWebApi implements KimiWebApi {
       },
       backgroundTask(sessionId: string, agentId: string, taskId: string): Promise<TaskCommandResult> {
         return socket.sendTaskCommand('task.background', sessionId, agentId, taskId);
+      },
+      registerPluginTool(input: PluginWsToolRegisterInput): Promise<TaskCommandResult> {
+        return socket.registerPluginTool(input);
+      },
+      unregisterPluginTool(input: PluginWsToolUnregisterInput): Promise<TaskCommandResult> {
+        return socket.unregisterPluginTool(input);
+      },
+      sendPluginToolResult(input: PluginWsToolResultInput): void {
+        socket.sendPluginToolResult(input);
+      },
+      registerPluginHook(input: PluginWsHookRegisterInput): Promise<TaskCommandResult> {
+        return socket.registerPluginHook(input);
+      },
+      unregisterPluginHook(input: PluginWsHookUnregisterInput): Promise<TaskCommandResult> {
+        return socket.unregisterPluginHook(input);
+      },
+      sendPluginHookResult(input: PluginWsHookResultInput): void {
+        socket.sendPluginHookResult(input);
+      },
+      setPluginBridgeHandlers(pluginHandlers: PluginWsBridgeHandlers | null): void {
+        socket.setPluginBridgeHandlers(pluginHandlers);
       },
       health(): { connected: boolean; open: boolean; stale: boolean } {
         return socket.health();

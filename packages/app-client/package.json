@@ -10,6 +10,7 @@
     "./contracts": "./src/contracts.ts",
     "./lib": "./src/lib/index.ts",
     "./panel": "./src/panel/index.ts",
+    "./plugins": "./src/plugins/index.ts",
     "./stores": "./src/stores/index.ts",
     "./testing": "./src/testing/index.ts",
     "./trace": "./src/lib/trace.ts",

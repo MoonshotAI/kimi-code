@@ -124,7 +124,8 @@ export type LaunchActionPayload =
   | { action: 'new-chat' }
   | { action: 'open-workspace'; root: string; newChat?: boolean }
   | { action: 'open-session'; sessionId: string }
-  | { action: 'pr-preview'; pr: number };
+  | { action: 'pr-preview'; pr: number }
+  | { action: 'plugin-deep-link'; url: string };
 
 function asLaunchActionPayload(value: unknown): LaunchActionPayload | null {
   if (typeof value !== 'object' || value === null) {
@@ -136,6 +137,7 @@ function asLaunchActionPayload(value: unknown): LaunchActionPayload | null {
     newChat?: unknown;
     sessionId?: unknown;
     pr?: unknown;
+    url?: unknown;
   };
   if (candidate.action === 'new-chat') {
     return { action: 'new-chat' };
@@ -154,6 +156,15 @@ function asLaunchActionPayload(value: unknown): LaunchActionPayload | null {
     candidate.pr > 0
   ) {
     return { action: 'pr-preview', pr: candidate.pr };
+  }
+  if (
+    candidate.action === 'plugin-deep-link' &&
+    typeof candidate.url === 'string' &&
+    (candidate.url.toLowerCase().startsWith('kimi-code://plugins/') ||
+      candidate.url.toLowerCase().startsWith('kimi-code-canary://plugins/')) &&
+    !candidate.url.includes('\0')
+  ) {
+    return { action: 'plugin-deep-link', url: candidate.url };
   }
   return null;
 }

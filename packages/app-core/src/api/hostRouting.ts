@@ -78,12 +78,30 @@ const ROUTES = {
   installCapability: 'local',
   requestCapabilityPermissions: 'local',
   listPlugins: 'local',
+  listPluginsState: 'local',
   getPluginInfo: 'local',
   previewPlugin: 'local',
   listPluginMarketplace: 'local',
   installPlugin: 'local',
   setPluginEnabled: 'local',
   removePlugin: 'local',
+  getPluginGovernance: 'local',
+  updatePluginGovernance: 'local',
+  updatePluginSettings: 'local',
+  resolvePluginSettings: 'local',
+  listPluginKvKeys: 'local',
+  getPluginKvValue: 'local',
+  setPluginKvValue: 'local',
+  deletePluginKvValue: 'local',
+  pluginFsRead: 'local',
+  pluginFsWrite: 'local',
+  pluginFsList: 'local',
+  pluginFsDelete: 'local',
+  pluginWorktreeCheckMerged: 'local',
+  reportPluginDiagnostic: 'local',
+  callPluginMcpTool: 'local',
+  pluginNetFetch: 'local',
+  getPluginAssetUrl: 'local',
   getMcpAuthStatuses: 'local',
   inspectMcpAuthStatuses: 'local',
   beginMcpAuth: 'local',
@@ -501,6 +519,31 @@ export class HostRouter implements HostRoutingControls {
       },
       stopTask: (sessionId, agentId, taskId) => requireForSession(sessionId).stopTask(sessionId, agentId, taskId),
       backgroundTask: (sessionId, agentId, taskId) => requireForSession(sessionId).backgroundTask(sessionId, agentId, taskId),
+      registerPluginTool: (input) =>
+        local.registerPluginTool
+          ? local.registerPluginTool(input)
+          : Promise.reject(new Error('Plugin tool registration is unsupported')),
+      unregisterPluginTool: (input) =>
+        local.unregisterPluginTool
+          ? local.unregisterPluginTool(input)
+          : Promise.reject(new Error('Plugin tool unregistration is unsupported')),
+      sendPluginToolResult: (input) => {
+        local.sendPluginToolResult?.(input);
+      },
+      registerPluginHook: (input) =>
+        local.registerPluginHook
+          ? local.registerPluginHook(input)
+          : Promise.reject(new Error('Plugin hook registration is unsupported')),
+      unregisterPluginHook: (input) =>
+        local.unregisterPluginHook
+          ? local.unregisterPluginHook(input)
+          : Promise.reject(new Error('Plugin hook unregistration is unsupported')),
+      sendPluginHookResult: (input) => {
+        local.sendPluginHookResult?.(input);
+      },
+      setPluginBridgeHandlers: (pluginHandlers) => {
+        local.setPluginBridgeHandlers?.(pluginHandlers);
+      },
       health: () => local.health(),
       reconnect: () => {
         local.reconnect();

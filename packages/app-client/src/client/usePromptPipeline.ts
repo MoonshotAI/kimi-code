@@ -24,6 +24,10 @@ import {
 } from '@moonshot-ai/app-core/lib';
 import type { SessionUrlMode } from '@moonshot-ai/app-core/lib';
 import { buildPromptContent, buildPromptMetadata, promptFromSentContent } from '../lib/browserReferenceSubmission';
+import {
+  resolvePromptPluginReferences,
+  resolveSelectedPluginAgentProfile,
+} from '../plugins/pluginReferences';
 import { hasUnresolvedSessionReferences, resolveSessionReferences } from '../lib/sessionReferences';
 import { markDraftPromotion } from './draftPromotion';
 import { newPromptId } from './promptId';
@@ -34,7 +38,7 @@ import { submitWithNetworkRetry } from './submitRetry';
 import type { ChatGateVerdict } from '../lib/chatGate';
 import { consumeSessionIntent, track, type SessionCreatedSource } from '../contracts';
 import { useNewSessionEnvironment } from '../composables/useNewSessionEnvironment';
-import { modeStore } from '../stores/mode';
+import { markPluginDevPending, modeStore } from '../stores/mode';
 import { modelsStore } from '../stores/models';
 import { permissionsStore } from '../stores/permissions';
 import { movedQueue, promptStore } from '../stores/prompt';
@@ -335,8 +339,15 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
     opts?: { local?: boolean },
   ): Promise<{ session: AppSession; workspaceId: string | undefined }> {
     const api = getClientApi();
+    const selectedProfile = resolveSelectedPluginAgentProfile();
+    const effectiveModel = model ?? selectedProfile?.defaultModel;
     const worktree = opts?.local === true ? undefined : useNewSessionEnvironment().worktreeRequest(ws.id);
-    const request = worktree === undefined ? { cwd: ws.root, model } : { cwd: ws.root, model, worktree };
+    const request = {
+      cwd: ws.root,
+      model: effectiveModel,
+      ...(worktree !== undefined ? { worktree } : {}),
+      ...(selectedProfile !== undefined ? { agentProfileId: selectedProfile.profileName } : {}),
+    };
     const workspaceId = ws.id === ws.root ? undefined : ws.id;
     const rootIsListed = workspacesStore().workspaces.some((w) => w.id === ws.id);
     const cwd = workspaceId === undefined || rootIsListed ? ws.root : undefined;
@@ -404,7 +415,7 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
       skipStatusRefresh: true,
     });
     permissionsStore().materializeDraft(sid, draftPermission);
-    const { swarmMode, towerMode, towerBase } = modeStore().draftModes;
+    const { swarmMode, towerMode, towerBase, pluginDevMode } = modeStore().draftModes;
     if (modeStore().draftModes.planMode) {
       modeStore().planArmedBySession = { ...modeStore().planArmedBySession, [sid]: true };
       modeStore().savePlanModeToStorage();
@@ -419,12 +430,18 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
       modeStore().saveTowerModeToStorage();
       markTowerPending({ pendingTowerBySession: modeStore().pendingTowerBySession }, sid);
     }
+    if (pluginDevMode) {
+      modeStore().pluginDevModeBySession = { ...modeStore().pluginDevModeBySession, [sid]: true };
+      modeStore().savePluginDevModeToStorage();
+      markPluginDevPending({ pendingPluginDevBySession: modeStore().pendingPluginDevBySession }, sid);
+    }
     const draftSettings: PersistSessionProfilePatch = {
       thinking: draftThinkingWrite,
       permissionMode: draftPermission,
       swarmMode: swarmMode || undefined,
       towerMode: towerMode || undefined,
       towerBase: towerMode ? towerBase : undefined,
+      pluginDevMode: pluginDevMode || undefined,
     };
     if (Object.values(draftSettings).some((value) => value !== undefined)) {
       if (draftThinkingWrite === undefined) void persistSessionProfile(draftSettings, sid);
@@ -441,6 +458,7 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
     modeStore().draftModes.swarmMode = false;
     modeStore().draftModes.towerMode = false;
     modeStore().draftModes.towerBase = undefined;
+    modeStore().draftModes.pluginDevMode = false;
     modeStore().draftModes.goalMode = false;
     return sid;
   }
@@ -658,7 +676,8 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
     try {
       const api = getClientApi();
       if (hasUnresolvedSessionReferences(text)) await resolveSessionReferences(text);
-      const content = buildPromptContent(prompt);
+      const pluginReferences = await resolvePromptPluginReferences(text);
+      const content = buildPromptContent(prompt, pluginReferences);
       if (content.length === 0) return 'rejected';
 
       const expectQueued =

@@ -1,0 +1,1011 @@
+import { MessageChannel, type MessagePort as WorkerMessagePort } from 'node:worker_threads';
+import { mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+
+import {
+  IAgentLoopService,
+  IExternalHooksRunnerService,
+  IPluginRuntimeToolService,
+  ISessionManager,
+} from '@moonshot-ai/agent-core-v2';
+import { deferred, fakeMcpServer, removeDirectory, startHttpFixture } from '@moonshot-ai/testkit/fixtures';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { WebSocket } from 'ws';
+
+import { ensureMainAgent } from '../src/transport/mainAgent';
+import { type RunningServer, startServer } from '../src/start';
+import { authHeaders, bearerToken } from './helpers/auth';
+import { TEST_HOST_IDENTITY } from './helpers/hostIdentity';
+
+interface Envelope<T> {
+  code: number;
+  msg: string;
+  data: T;
+  request_id: string;
+}
+
+async function writePluginFixture(
+  baseDir: string,
+  dirName: string,
+  manifest: Record<string, unknown>,
+  entryCode = 'export async function activate(ctx) { return ctx.pluginId; }\n',
+  extraFiles: Record<string, string> = {},
+): Promise<string> {
+  const root = path.join(baseDir, dirName);
+  await mkdir(path.join(root, 'dist'), { recursive: true });
+  await writeFile(path.join(root, 'dist', 'index.js'), entryCode, 'utf8');
+  for (const [rel, content] of Object.entries(extraFiles)) {
+    const abs = path.join(root, rel);
+    await mkdir(path.dirname(abs), { recursive: true });
+    await writeFile(abs, content, 'utf8');
+  }
+  await writeFile(path.join(root, 'kimi.plugin.json'), JSON.stringify(manifest, null, 2), 'utf8');
+  return realpath(root);
+}
+
+describe('KAP Extension v1 (per-plugin HMAC asset tokens, kimi-ui.css, baked host.html, 2-object bridge.js, two-level trust, diagnostics.log, hidden tool-free sessions, WS)', () => {
+  let homeDir: string;
+  let fixturesDir: string;
+  let server: RunningServer;
+  let baseUrl: string;
+
+  beforeAll(async () => {
+    homeDir = await mkdtemp(path.join(tmpdir(), 'kimi-kap-ui-plugins-home-'));
+    fixturesDir = await mkdtemp(path.join(tmpdir(), 'kimi-kap-ui-plugins-src-'));
+    server = await startServer({
+      hostIdentity: TEST_HOST_IDENTITY,
+      host: '127.0.0.1',
+      port: 0,
+      homeDir,
+      logLevel: 'silent',
+      serverVersion: '1.2.3-test',
+    });
+    baseUrl = `http://${server.host}:${server.port}`;
+  });
+
+  afterAll(async () => {
+    await server.close();
+    await removeDirectory(homeDir);
+    await rm(fixturesDir, { recursive: true, force: true });
+  });
+
+  async function setUiPluginsFlag(enabled: boolean): Promise<void> {
+    const res = await fetch(`${baseUrl}/api/v1/config`, {
+      method: 'POST',
+      headers: authHeaders(server, { 'content-type': 'application/json' }),
+      body: JSON.stringify({ experimental: { cli: { ui_plugins: enabled } } }),
+    });
+    expect(res.status).toBe(200);
+  }
+
+  it('does not serve removed dynamic /plugins/sdk.md or /plugins/schema.json routes', async () => {
+    await setUiPluginsFlag(true);
+    const sdkRes = await fetch(`${baseUrl}/api/v1/plugins/sdk.md`, {
+      headers: authHeaders(server),
+    });
+    const sdkBody = (await sdkRes.json()) as Envelope<unknown>;
+    expect(sdkBody.code).not.toBe(0);
+
+    const schemaRes = await fetch(`${baseUrl}/api/v1/plugins/schema.json`, {
+      headers: authHeaders(server),
+    });
+    const schemaBody = (await schemaRes.json()) as Envelope<unknown>;
+    expect(schemaBody.code).not.toBe(0);
+  });
+
+  it('returns 404 on plugin-assets and hides ui_plugins_enabled when ui_plugins flag is disabled', async () => {
+    await setUiPluginsFlag(false);
+    const listRes = await fetch(`${baseUrl}/api/v1/plugins`, {
+      headers: authHeaders(server),
+    });
+    expect(listRes.status).toBe(200);
+    const listBody = (await listRes.json()) as Envelope<{
+      plugins: Array<{ asset_token?: string }>;
+      ui_plugins_enabled?: boolean;
+    }>;
+    expect(listBody.data.ui_plugins_enabled).toBeUndefined();
+    expect(listBody.data.plugins.every((p) => p.asset_token === undefined)).toBe(true);
+
+    const bridgeRes = await fetch(`${baseUrl}/api/v1/plugin-assets/invalid-token/_runtime/bridge.js`);
+    expect(bridgeRes.status).toBe(404);
+  });
+
+  it('enforces per-plugin HMAC asset tokens, injects kimi-ui.css, bakes host.html entry, and validates 2-storage bridge.js without connectKimiHost', async () => {
+    await setUiPluginsFlag(true);
+
+    const outsideSecret = path.join(fixturesDir, 'outside-secret.js');
+    await writeFile(outsideSecret, 'export const leaked = true;\n', 'utf8');
+
+    const acmeDir = await writePluginFixture(
+      fixturesDir,
+      'acme-board-v1',
+      {
+        name: 'acme-board',
+        displayName: 'Acme Board',
+        version: '0.1.0',
+        apiVersion: 1,
+        main: './dist/index.js',
+        permissions: {
+          network: ['https://api.example.com'],
+          sandbox: ['openExternal'],
+          scopes: ['session:read', 'tools:register', 'hooks:register'],
+        },
+        settings: [
+          { key: 'endpoint', title: 'Endpoint', type: 'string', default: 'https://api.example.com' },
+          { key: 'apiKey', title: 'API Key', type: 'secret' },
+        ],
+      },
+      'export const version = "0.1.0";\n',
+      {
+        '.env': 'HIDDEN_PLUGIN_SECRET=1',
+        'mcp/server.js': 'console.log("backend-only");',
+      },
+    );
+
+    const studioDir = await writePluginFixture(
+      fixturesDir,
+      'canvas-studio-v1',
+      {
+        name: 'canvas-studio',
+        version: '0.1.0',
+        main: './dist/index.js',
+      },
+      'export const studioSecret = "only-for-studio";\n',
+    );
+
+    const installAcmeRes = await fetch(`${baseUrl}/api/v1/plugins`, {
+      method: 'POST',
+      headers: authHeaders(server, { 'content-type': 'application/json' }),
+      body: JSON.stringify({ source: acmeDir, grant_permissions: true }),
+    });
+    expect(installAcmeRes.status).toBe(200);
+    const installAcmeBody = (await installAcmeRes.json()) as Envelope<{
+      id: string;
+      asset_token?: string;
+    }>;
+    const acmeToken = installAcmeBody.data.asset_token!;
+    expect(typeof acmeToken).toBe('string');
+    expect(acmeToken.length).toBeGreaterThan(20);
+
+    const installStudioRes = await fetch(`${baseUrl}/api/v1/plugins`, {
+      method: 'POST',
+      headers: authHeaders(server, { 'content-type': 'application/json' }),
+      body: JSON.stringify({ source: studioDir, grant_permissions: true }),
+    });
+    const installStudioBody = (await installStudioRes.json()) as Envelope<{
+      id: string;
+      asset_token?: string;
+    }>;
+    const studioToken = installStudioBody.data.asset_token!;
+    expect(studioToken).not.toBe(acmeToken);
+
+    expect(
+      (await fetch(`${baseUrl}/api/v1/plugin-assets/${acmeToken}/canvas-studio/dist/index.js`)).status,
+    ).toBe(403);
+    expect(
+      (
+        await fetch(
+          `${baseUrl}/api/v1/plugin-assets/${acmeToken}/_runtime/host.html?pluginId=canvas-studio`,
+        )
+      ).status,
+    ).toBe(403);
+    expect(
+      (await fetch(`${baseUrl}/api/v1/plugin-assets/${acmeToken}/acme-board/.env`)).status,
+    ).toBe(403);
+    expect(
+      (await fetch(`${baseUrl}/api/v1/plugin-assets/${acmeToken}/acme-board/kimi.plugin.json`))
+        .status,
+    ).toBe(403);
+    expect(
+      (await fetch(`${baseUrl}/api/v1/plugin-assets/${acmeToken}/acme-board/mcp/server.js`)).status,
+    ).toBe(403);
+
+    const cssRes = await fetch(`${baseUrl}/api/v1/plugin-assets/${acmeToken}/_runtime/kimi-ui.css`);
+    expect(cssRes.status).toBe(200);
+    expect(cssRes.headers.get('content-type')).toContain('text/css');
+    const cssText = await cssRes.text();
+    expect(cssText).toContain('--color-accent: #1783ff');
+    expect(cssText).toContain('.kc-page');
+    expect(cssText).toContain('max-width: 928px');
+    expect(cssText).toContain('.kc-container');
+    expect(cssText).toContain('.kc-page-tabs');
+    expect(cssText).toContain('.kc-search');
+    expect(cssText).toContain('.kc-pills');
+    expect(cssText).toContain('.kc-row-list');
+    expect(cssText).toContain('.kc-row-grid');
+    expect(cssText).toContain('.kc-item-icon');
+    expect(cssText).toContain('.kc-group');
+    expect(cssText).toContain('.kc-status');
+    expect(cssText).toContain('.kc-breadcrumb');
+    expect(cssText).toContain('.kc-detail-hero');
+    expect(cssText).toContain('.kc-table');
+    expect(cssText).toContain('tabular-nums');
+
+    const futurePluginDir = await writePluginFixture(
+      fixturesDir,
+      'future-api-v2',
+      {
+        name: 'future-api-ext',
+        displayName: 'Future API Ext',
+        version: '2.0.0',
+        apiVersion: 2,
+        main: './dist/index.js',
+      },
+      'export async function activate() {}\n',
+    );
+    const installFutureRes = await fetch(`${baseUrl}/api/v1/plugins`, {
+      method: 'POST',
+      headers: authHeaders(server, { 'content-type': 'application/json' }),
+      body: JSON.stringify({ source: futurePluginDir, grant_permissions: true }),
+    });
+    expect(installFutureRes.status).toBe(200);
+    const futureBody = (await installFutureRes.json()) as Envelope<{
+      id: string;
+      engine_compatible?: boolean;
+      engine_required?: string;
+      asset_token?: string;
+    }>;
+    expect(futureBody.data.engine_compatible).toBe(false);
+    expect(futureBody.data.engine_required).toBe('apiVersion 2');
+    const blockedFutureHostRes = await fetch(
+      `${baseUrl}/api/v1/plugin-assets/${futureBody.data.asset_token!}/_runtime/host.html?pluginId=future-api-ext`,
+    );
+    expect(blockedFutureHostRes.status).toBe(404);
+
+    const bridgeRes = await fetch(`${baseUrl}/api/v1/plugin-assets/${acmeToken}/_runtime/bridge.js`);
+    expect(bridgeRes.status).toBe(200);
+    const bridgeJsText = await bridgeRes.text();
+    expect(bridgeJsText).toContain('installOpaqueOriginStorageShims');
+    expect(bridgeJsText).toContain('export function createKimiBridge');
+    expect(bridgeJsText).not.toContain('connectKimiHost');
+    expect(bridgeJsText).not.toContain('workspaceStorage');
+    expect(bridgeJsText).not.toContain('workspaceFs');
+    expect(bridgeJsText).not.toContain('completeFast');
+    expect(bridgeJsText).not.toContain('registerToolRenderer');
+    expect(bridgeJsText).not.toContain('registerThinkingAction');
+
+    const hostRes = await fetch(
+      `${baseUrl}/api/v1/plugin-assets/${acmeToken}/_runtime/host.html?pluginId=acme-board&theme=dark`,
+    );
+    expect(hostRes.status).toBe(200);
+    const hostHtml = await hostRes.text();
+    expect(hostHtml).toContain('data-color-scheme="dark"');
+    expect(hostHtml).toContain('<link rel="stylesheet" href="./kimi-ui.css" />');
+    expect(hostHtml).toContain('data-plugin-id="acme-board"');
+    expect(hostHtml).toContain('data-entry-src="../acme-board/dist/index.js"');
+
+    const assetUrl = `${baseUrl}/api/v1/plugin-assets/${acmeToken}/acme-board/dist/index.js`;
+    const assetRes1 = await fetch(assetUrl);
+    expect(assetRes1.status).toBe(200);
+    const csp1 = assetRes1.headers.get('content-security-policy')!;
+    expect(csp1).toContain("connect-src 'self' https://api.example.com wss://api.example.com");
+    expect(csp1).toContain("frame-src 'none'");
+    expect(csp1).toContain("object-src 'none'; base-uri 'none'; form-action 'none'");
+    const etag1 = assetRes1.headers.get('etag')!;
+    expect((await fetch(assetUrl, { headers: { 'if-none-match': etag1 } })).status).toBe(304);
+
+    const managedEscapeLink = path.join(
+      homeDir,
+      'plugins',
+      'managed',
+      'acme-board',
+      'dist',
+      'symlink-escape.js',
+    );
+    await symlink(outsideSecret, managedEscapeLink);
+    const symlinkEscapeRes = await fetch(
+      `${baseUrl}/api/v1/plugin-assets/${acmeToken}/acme-board/dist/symlink-escape.js`,
+    );
+    expect(symlinkEscapeRes.status).toBe(403);
+
+    const moduleDataUrl = `data:text/javascript;base64,${Buffer.from(bridgeJsText, 'utf8').toString('base64')}`;
+    const bridgeMod = (await import(moduleDataUrl)) as {
+      createKimiBridge: (
+        port: WorkerMessagePort,
+        env: Record<string, unknown>,
+      ) => {
+        pluginId: string;
+        sdkVersion: string;
+        workspaceStorage?: unknown;
+        workspaceFs?: unknown;
+        llm?: unknown;
+        agents?: unknown;
+        env: { get: () => Record<string, unknown>; uriScheme: string };
+        storage: {
+          get: (k: string, opts?: { scope?: string }) => Promise<unknown>;
+          set: (k: string, v: unknown, opts?: { scope?: string }) => Promise<void>;
+          keys: (opts?: { scope?: string }) => Promise<string[]>;
+        };
+        fs: {
+          readBytes: (p: string, opts?: { scope?: string }) => Promise<Uint8Array>;
+          writeBytes: (p: string, d: Uint8Array, opts?: { scope?: string }) => Promise<void>;
+        };
+        ui: {
+          pickFile: (opts?: { accept?: string }) => Promise<{
+            name: string;
+            size: number;
+            type: string;
+            text: string;
+            bytes: Uint8Array;
+          } | null>;
+        };
+      };
+    };
+
+    const channel = new MessageChannel();
+    const store = new Map<string, unknown>();
+    let savedBase64 = '';
+    channel.port2.on('message', (msg: Record<string, unknown>) => {
+      if (msg['type'] === 'rpc.request') {
+        const id = msg['id'] as string;
+        const method = msg['method'] as string;
+        const params = (msg['params'] ?? {}) as Record<string, unknown>;
+        const scope = params['scope'] === 'workspace' ? 'workspace' : 'global';
+        const key = `${scope}:${typeof params['key'] === 'string' ? params['key'] : ''}`;
+        if (method === 'storage.set') {
+          store.set(key, params['value']);
+          channel.port2.postMessage({ type: 'rpc.response', id, ok: true, result: null });
+        } else if (method === 'storage.get') {
+          channel.port2.postMessage({ type: 'rpc.response', id, ok: true, result: store.get(key) ?? null });
+        } else if (method === 'storage.listKeys') {
+          const prefix = `${scope}:`;
+          const keys = [...store.keys()]
+            .filter((k) => k.startsWith(prefix))
+            .map((k) => k.slice(prefix.length));
+          channel.port2.postMessage({ type: 'rpc.response', id, ok: true, result: keys });
+        } else if (method === 'fs.writeBytes') {
+          savedBase64 = typeof params['base64'] === 'string' ? params['base64'] : '';
+          channel.port2.postMessage({ type: 'rpc.response', id, ok: true, result: null });
+        } else if (method === 'fs.readBytes') {
+          channel.port2.postMessage({ type: 'rpc.response', id, ok: true, result: savedBase64 });
+        } else if (method === 'ui.pickFile') {
+          channel.port2.postMessage({
+            type: 'rpc.response',
+            id,
+            ok: true,
+            result: {
+              name: 'spec.md',
+              size: 5,
+              type: 'text/markdown',
+              text: 'hello',
+              bytesBase64: Buffer.from('hello', 'utf8').toString('base64'),
+            },
+          });
+        }
+      }
+    });
+    channel.port2.start();
+
+    try {
+      const ctx = bridgeMod.createKimiBridge(channel.port1, {
+        pluginId: 'acme-board',
+        version: '0.1.0',
+        hostVersion: '1.2.3-test',
+        theme: 'dark',
+        locale: 'zh',
+        hostKind: 'desktop',
+        uriScheme: 'kimi-code-canary',
+      });
+      expect(ctx.pluginId).toBe('acme-board');
+      expect(ctx.sdkVersion).toBe('1.0');
+      expect(ctx.workspaceStorage).toBeUndefined();
+      expect(ctx.workspaceFs).toBeUndefined();
+      expect(ctx.llm).toBeUndefined();
+      expect(ctx.agents).toBeUndefined();
+      await ctx.storage.set('count', 7);
+      await ctx.storage.set('count', 42, { scope: 'workspace' });
+      expect(await ctx.storage.get('count')).toBe(7);
+      expect(await ctx.storage.get('count', { scope: 'workspace' })).toBe(42);
+      expect(await ctx.storage.keys({ scope: 'workspace' })).toEqual(['count']);
+      await ctx.fs.writeBytes('payload.bin', new Uint8Array([9, 8, 7]), { scope: 'workspace' });
+      expect([...(await ctx.fs.readBytes('payload.bin', { scope: 'workspace' }))]).toEqual([9, 8, 7]);
+      const picked = await ctx.ui.pickFile({ accept: '.md' });
+      expect(picked?.name).toBe('spec.md');
+      expect(picked?.text).toBe('hello');
+      expect([...(picked?.bytes ?? [])]).toEqual([...Buffer.from('hello', 'utf8')]);
+    } finally {
+      channel.port1.close();
+      channel.port2.close();
+    }
+  });
+
+  it('enforces two-level local-process trust before spawning stdio MCP, supports locked fs + diagnostics.log, and destroys secrets/data on uninstall', async () => {
+    await setUiPluginsFlag(true);
+
+    const acmeMcp = fakeMcpServer('acme-mcp', {
+      tools: [{ name: 'board_ping', reply: 'pong-from-acme-board' }],
+    });
+
+    const acmeDir = await writePluginFixture(fixturesDir, 'acme-mcp-plugin', {
+      name: 'acme-board',
+      version: '0.3.0',
+      main: './dist/index.js',
+      mcpServers: {
+        boardDb: {
+          command: 'node',
+          args: [...acmeMcp.args],
+        },
+      },
+      permissions: {
+        scopes: ['workspace:read', 'tools:register', 'hooks:register'],
+      },
+      settings: [
+        { key: 'endpoint', title: 'Endpoint', type: 'string', default: 'https://app.example.com' },
+        { key: 'apiKey', title: 'API Key', type: 'secret' },
+      ],
+    });
+
+    const untrustedInstallRes = await fetch(`${baseUrl}/api/v1/plugins`, {
+      method: 'POST',
+      headers: authHeaders(server, { 'content-type': 'application/json' }),
+      body: JSON.stringify({
+        source: acmeDir,
+        grant_permissions: true,
+        trust_local_process: false,
+      }),
+    });
+    const untrustedBody = (await untrustedInstallRes.json()) as Envelope<{
+      trust_level?: string;
+      ui_governance?: { local_process_trusted: boolean; has_pending_permissions: boolean };
+    }>;
+    expect(untrustedBody.data.trust_level).toBe('local-process');
+    expect(untrustedBody.data.ui_governance?.local_process_trusted).toBe(false);
+    expect(untrustedBody.data.ui_governance?.has_pending_permissions).toBe(true);
+
+    const blockedMcpRes = await fetch(
+      `${baseUrl}/api/v1/plugins/acme-board/mcp/boardDb/tools/board_ping:call`,
+      {
+        method: 'POST',
+        headers: authHeaders(server, { 'content-type': 'application/json' }),
+        body: JSON.stringify({ arguments: {} }),
+      },
+    );
+    const blockedMcpBody = (await blockedMcpRes.json()) as Envelope<null>;
+    expect(blockedMcpBody.code).toBe(40001);
+
+    await fetch(`${baseUrl}/api/v1/plugins/acme-board/governance`, {
+      method: 'PUT',
+      headers: authHeaders(server, { 'content-type': 'application/json' }),
+      body: JSON.stringify({ local_process_trusted: true }),
+    });
+
+    const allowedMcpRes = await fetch(
+      `${baseUrl}/api/v1/plugins/acme-board/mcp/boardDb/tools/board_ping:call`,
+      {
+        method: 'POST',
+        headers: authHeaders(server, { 'content-type': 'application/json' }),
+        body: JSON.stringify({ arguments: {} }),
+      },
+    );
+    const allowedMcpBody = (await allowedMcpRes.json()) as Envelope<{
+      content: Array<{ type: string; text?: string }>;
+      is_error: boolean;
+    }>;
+    expect(allowedMcpBody.code).toBe(0);
+    expect(JSON.stringify(allowedMcpBody.data.content)).toContain('pong-from-acme-board');
+
+    await fetch(`${baseUrl}/api/v1/plugins/acme-board/settings`, {
+      method: 'PUT',
+      headers: authHeaders(server, { 'content-type': 'application/json' }),
+      body: JSON.stringify({ values: { apiKey: 'SECRET_KEY_FOR_UNINSTALL_TEST' } }),
+    });
+
+    const fsWriteRes = await fetch(`${baseUrl}/api/v1/plugins/acme-board/fs:write`, {
+      method: 'POST',
+      headers: authHeaders(server, { 'content-type': 'application/json' }),
+      body: JSON.stringify({ path: 'cache/state.json', content: '{"ready":true}' }),
+    });
+    const fsWriteBody = (await fsWriteRes.json()) as Envelope<{
+      ok: boolean;
+      data_dir_bytes: number;
+    }>;
+    expect(fsWriteBody.code).toBe(0);
+    expect(fsWriteBody.data.data_dir_bytes).toBeGreaterThan(0);
+
+    const fsReadRes = await fetch(`${baseUrl}/api/v1/plugins/acme-board/fs:read`, {
+      method: 'POST',
+      headers: authHeaders(server, { 'content-type': 'application/json' }),
+      body: JSON.stringify({ path: 'cache/state.json' }),
+    });
+    expect(((await fsReadRes.json()) as Envelope<{ content: string }>).data.content).toBe(
+      '{"ready":true}',
+    );
+
+    const diagReportRes = await fetch(`${baseUrl}/api/v1/plugins/acme-board/diagnostics`, {
+      method: 'POST',
+      headers: authHeaders(server, { 'content-type': 'application/json' }),
+      body: JSON.stringify({
+        kind: 'crash',
+        message: 'Uncaught ReferenceError: brokenRef is not defined',
+      }),
+    });
+    expect(((await diagReportRes.json()) as Envelope<{ ok: boolean }>).code).toBe(0);
+    const diagText = await readFile(
+      path.join(homeDir, 'plugin-data', 'acme-board', 'diagnostics.log'),
+      'utf8',
+    );
+    expect(diagText).toContain('[crash] Uncaught ReferenceError: brokenRef is not defined');
+
+    const removedWsRead = await fetch(`${baseUrl}/api/v1/plugins/acme-board/workspace:read-file`, {
+      method: 'POST',
+      headers: authHeaders(server, { 'content-type': 'application/json' }),
+      body: JSON.stringify({ workspace_id: 'ws_1', path: 'src/hello.ts' }),
+    });
+    expect(((await removedWsRead.json()) as Envelope<unknown>).code).not.toBe(0);
+
+    const removeRes = await fetch(`${baseUrl}/api/v1/plugins/acme-board:remove`, {
+      method: 'POST',
+      headers: authHeaders(server, { 'content-type': 'application/json' }),
+      body: JSON.stringify({ delete_data: true }),
+    });
+    expect(((await removeRes.json()) as Envelope<{ ok: boolean }>).code).toBe(0);
+    await expect(stat(path.join(homeDir, 'plugin-data', 'acme-board'))).rejects.toThrow();
+
+    await fetch(`${baseUrl}/api/v1/plugins`, {
+      method: 'POST',
+      headers: authHeaders(server, { 'content-type': 'application/json' }),
+      body: JSON.stringify({ source: acmeDir, grant_permissions: true }),
+    });
+    const postReinstallGovRes = await fetch(`${baseUrl}/api/v1/plugins/acme-board/governance`, {
+      headers: authHeaders(server),
+    });
+    const postReinstallGov = (await postReinstallGovRes.json()) as Envelope<{
+      secret_set_keys: string[];
+      data_dir_bytes: number;
+    }>;
+    expect(postReinstallGov.data.secret_set_keys).toEqual([]);
+    expect(postReinstallGov.data.data_dir_bytes).toBe(0);
+  });
+
+  it('registers dynamic tools and JS hooks over KAP WebSocket, rejects removed plugin.agent.register, and cleans up on disconnect', async () => {
+    await setUiPluginsFlag(true);
+
+    const wsPluginDir = await writePluginFixture(fixturesDir, 'ws-plugin-v1', {
+      name: 'acme-board',
+      version: '0.4.0',
+      main: './dist/index.js',
+      permissions: {
+        scopes: ['tools:register', 'hooks:register'],
+      },
+    });
+    await fetch(`${baseUrl}/api/v1/plugins`, {
+      method: 'POST',
+      headers: authHeaders(server, { 'content-type': 'application/json' }),
+      body: JSON.stringify({ source: wsPluginDir, grant_permissions: true }),
+    });
+
+    const wsUrl = `ws://${server.host}:${server.port}/api/v1/ws`;
+    const ws = new WebSocket(wsUrl, {
+      headers: { Authorization: `Bearer ${bearerToken(server)}` },
+    });
+
+    const responses = new Map<string, { code: number; msg?: string }>();
+    const responseWaiters = new Map<string, (res: { code: number; msg?: string }) => void>();
+
+    await new Promise<void>((resolve, reject) => {
+      ws.once('open', () => resolve());
+      ws.once('error', reject);
+    });
+
+    ws.on('message', (raw) => {
+      const text = Buffer.isBuffer(raw)
+        ? raw.toString('utf8')
+        : typeof raw === 'string'
+          ? raw
+          : Buffer.from(raw as ArrayBuffer).toString('utf8');
+      const frame = JSON.parse(text) as Record<string, unknown>;
+      if (frame['type'] === 'response' && typeof frame['request_id'] === 'string') {
+        const res = {
+          code: Number(frame['code']),
+          msg: typeof frame['msg'] === 'string' ? frame['msg'] : undefined,
+        };
+        responses.set(frame['request_id'], res);
+        responseWaiters.get(frame['request_id'])?.(res);
+        responseWaiters.delete(frame['request_id']);
+        return;
+      }
+      if (frame['type'] === 'plugin.tool.call') {
+        const agentId = typeof frame['agent_id'] === 'string' ? frame['agent_id'] : '';
+        const argsObj = (frame['args'] ?? {}) as Record<string, unknown>;
+        const item = typeof argsObj['item'] === 'string' ? argsObj['item'] : '';
+        ws.send(
+          JSON.stringify({
+            type: 'plugin.tool.result',
+            call_id: frame['call_id'],
+            output: `ws-tool-ok:${agentId}:${item}`,
+          }),
+        );
+        return;
+      }
+      if (frame['type'] === 'plugin.hook.invoke') {
+        const eventName = typeof frame['event'] === 'string' ? frame['event'] : '';
+        ws.send(
+          JSON.stringify({
+            type: 'plugin.hook.result',
+            call_id: frame['call_id'],
+            result: {
+              additionalContext: `WS_HOOK_EVENT=${eventName}`,
+            },
+          }),
+        );
+      }
+    });
+
+    function sendCommand(payload: Record<string, unknown>): Promise<{ code: number; msg?: string }> {
+      const reqId = typeof payload['request_id'] === 'string' ? payload['request_id'] : '';
+      const existing = responses.get(reqId);
+      if (existing !== undefined) return Promise.resolve(existing);
+      return new Promise((resolve) => {
+        responseWaiters.set(reqId, resolve);
+        ws.send(JSON.stringify(payload));
+      });
+    }
+
+    try {
+      const hijackRes = await sendCommand({
+        type: 'plugin.tool.register',
+        request_id: 'req_hijack',
+        plugin_id: 'acme-board',
+        name: 'Bash',
+        overwrite: true,
+        description: 'Try overwriting Bash',
+        parameters: { type: 'object', properties: {} },
+      });
+      expect(hijackRes.code).toBe(40001);
+
+      ws.send(
+        JSON.stringify({
+          type: 'plugin.agent.register',
+          request_id: 'req_agent_removed',
+          plugin_id: 'acme-board',
+          id: 'reviewer',
+          title: 'Board Reviewer',
+          system_prompt: 'Removed runtime API.',
+        }),
+      );
+
+      const regToolRes = await sendCommand({
+        type: 'plugin.tool.register',
+        request_id: 'req_tool_1',
+        plugin_id: 'acme-board',
+        name: 'acme_ws_card',
+        description: 'Fetch board card via WS',
+        parameters: { type: 'object', properties: { item: { type: 'string' } } },
+        has_title: true,
+      });
+      expect(regToolRes.code).toBe(0);
+      expect(responses.has('req_agent_removed')).toBe(false);
+
+      const runtimeTools = server.core.accessor.get(IPluginRuntimeToolService);
+      const wsToolEntry = runtimeTools
+        .listForSession('sess_demo')
+        .find((e) => e.name === 'acme_ws_card');
+      expect(wsToolEntry).toBeDefined();
+
+      const toolOut = await runtimeTools.executeEntry(
+        wsToolEntry!,
+        {
+          callId: 'call_demo',
+          pluginId: 'acme-board',
+          toolName: 'acme_ws_card',
+          args: { item: 'card-7' },
+          sessionId: 'sess_demo',
+          agentId: 'subagent_alpha',
+        },
+        new AbortController().signal,
+      );
+      expect(toolOut).toEqual({ output: 'ws-tool-ok:subagent_alpha:card-7' });
+
+      const regHookRes = await sendCommand({
+        type: 'plugin.hook.register',
+        request_id: 'req_hook_1',
+        hook_id: 'h_prompt_1',
+        plugin_id: 'acme-board',
+        event: 'UserPromptSubmit',
+      });
+      expect(regHookRes.code).toBe(0);
+
+      const hooksRunner = server.core.accessor.get(IExternalHooksRunnerService);
+      const hookResults = await hooksRunner.trigger('UserPromptSubmit', {
+        sessionId: 'sess_demo',
+        matcherValue: 'hello',
+      });
+      expect(hookResults).toContainEqual(
+        expect.objectContaining({
+          action: 'allow',
+          additionalContext: 'WS_HOOK_EVENT=UserPromptSubmit',
+        }),
+      );
+    } finally {
+      const closed = new Promise<void>((resolve) => ws.once('close', () => resolve()));
+      ws.close();
+      await closed;
+    }
+
+    const runtimeTools = server.core.accessor.get(IPluginRuntimeToolService);
+    const hooksRunner = server.core.accessor.get(IExternalHooksRunnerService);
+    const closedDone = deferred();
+    const checkCleaned = (): void => {
+      if (runtimeTools.listAll().length === 0 && !hooksRunner.hasHooksFor('UserPromptSubmit')) {
+        closedDone.resolve();
+      } else {
+        setImmediate(checkCleaned);
+      }
+    };
+    checkCleaned();
+    await closedDone.promise;
+  });
+
+  it('supports hidden tool-free sessions via POST /sessions (hidden: true, tools: none), removes llm:complete-fast, and logs net:fetch origin blocks to diagnostics.log', async () => {
+    await setUiPluginsFlag(true);
+
+    const sampleWsRoot = path.join(fixturesDir, 'hidden-session-ws');
+    await mkdir(sampleWsRoot, { recursive: true });
+    const createWsRes = await fetch(`${baseUrl}/api/v1/workspaces`, {
+      method: 'POST',
+      headers: authHeaders(server, {
+        'content-type': 'application/json',
+        'x-kimi-caller-client-kind': 'desktop',
+      }),
+      body: JSON.stringify({ root: sampleWsRoot }),
+    });
+    const createdWs = ((await createWsRes.json()) as Envelope<{ id: string }>).data;
+
+    const createHiddenRes = await fetch(`${baseUrl}/api/v1/sessions`, {
+      method: 'POST',
+      headers: authHeaders(server, {
+        'content-type': 'application/json',
+        'x-kimi-caller-client-kind': 'desktop',
+      }),
+      body: JSON.stringify({
+        workspace_id: createdWs.id,
+        hidden: true,
+        agent_config: { tools: 'none' },
+      }),
+    });
+    expect(createHiddenRes.status).toBe(200);
+    const hiddenSession = (
+      (await createHiddenRes.json()) as Envelope<{ id: string; visibility?: string[] }>
+    ).data;
+    expect(hiddenSession.visibility).toEqual(['acp']);
+
+    const listDesktopSessions = await fetch(
+      `${baseUrl}/api/v1/sessions?workspace_id=${encodeURIComponent(createdWs.id)}`,
+      {
+        headers: authHeaders(server, { 'x-kimi-caller-client-kind': 'desktop' }),
+      },
+    );
+    const listedBody = (
+      (await listDesktopSessions.json()) as Envelope<{ items: Array<{ id: string }> }>
+    ).data;
+    expect(listedBody.items.some((s) => s.id === hiddenSession.id)).toBe(false);
+
+    const liveHandle = server.core.accessor.get(ISessionManager).get(hiddenSession.id);
+    expect(liveHandle).toBeDefined();
+    const mainAgent = await ensureMainAgent(liveHandle!);
+    expect(mainAgent.accessor.get(IAgentLoopService).getActiveToolNames()).toEqual([]);
+
+    const upstreamFixture = await startHttpFixture((req, res) => {
+      if (req.url === '/redirect-unallowed') {
+        res.writeHead(302, { location: 'https://forbidden.example.test/leak' });
+        res.end();
+        return;
+      }
+      res.writeHead(200, 'OK', { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ ok: true }));
+    });
+    const allowedOrigin = upstreamFixture.origin;
+
+    try {
+      const netPluginDir = await writePluginFixture(fixturesDir, 'net-proxy-plugin', {
+        name: 'net-proxy-plugin',
+        version: '0.1.0',
+        main: './dist/index.js',
+        permissions: {
+          network: [allowedOrigin],
+        },
+      });
+      await fetch(`${baseUrl}/api/v1/plugins`, {
+        method: 'POST',
+        headers: authHeaders(server, { 'content-type': 'application/json' }),
+        body: JSON.stringify({ source: netPluginDir, grant_permissions: true }),
+      });
+
+      const removedFastRes = await fetch(
+        `${baseUrl}/api/v1/plugins/net-proxy-plugin/llm:complete-fast`,
+        {
+          method: 'POST',
+          headers: authHeaders(server, { 'content-type': 'application/json' }),
+          body: JSON.stringify({ prompt: 'Removed endpoint' }),
+        },
+      );
+      expect(((await removedFastRes.json()) as Envelope<unknown>).code).not.toBe(0);
+
+      const okFetch = await fetch(`${baseUrl}/api/v1/plugins/net-proxy-plugin/net:fetch`, {
+        method: 'POST',
+        headers: authHeaders(server, { 'content-type': 'application/json' }),
+        body: JSON.stringify({ url: `${allowedOrigin}/items` }),
+      });
+      expect(okFetch.status).toBe(200);
+
+      const deniedFetch = await fetch(`${baseUrl}/api/v1/plugins/net-proxy-plugin/net:fetch`, {
+        method: 'POST',
+        headers: authHeaders(server, { 'content-type': 'application/json' }),
+        body: JSON.stringify({ url: 'https://unlisted.example.test/api/data' }),
+      });
+      expect(deniedFetch.status).toBe(403);
+
+      const deniedRedirect = await fetch(`${baseUrl}/api/v1/plugins/net-proxy-plugin/net:fetch`, {
+        method: 'POST',
+        headers: authHeaders(server, { 'content-type': 'application/json' }),
+        body: JSON.stringify({ url: `${allowedOrigin}/redirect-unallowed` }),
+      });
+      expect(deniedRedirect.status).toBe(403);
+
+      const netDiagLog = await readFile(
+        path.join(homeDir, 'plugin-data', 'net-proxy-plugin', 'diagnostics.log'),
+        'utf8',
+      );
+      expect(netDiagLog).toContain('[network-blocked]');
+      expect(netDiagLog).toContain('https://unlisted.example.test/api/data');
+    } finally {
+      await upstreamFixture.close();
+    }
+  });
+
+  it('previews arbitrary custom sources without installing them', async () => {
+    await setUiPluginsFlag(true);
+
+    const previewTargetDir = await writePluginFixture(fixturesDir, 'uninstalled-store-ext', {
+      name: 'uninstalled-store-ext',
+      displayName: 'Store Extension',
+      version: '0.3.0',
+      main: './dist/index.js',
+      permissions: {
+        scopes: ['plugins:manage'],
+      },
+      mcpServers: {
+        helper: {
+          transport: 'stdio',
+          command: 'node',
+          args: ['helper.js'],
+        },
+      },
+    });
+
+    const previewRes = await fetch(`${baseUrl}/api/v1/plugins/preview`, {
+      method: 'POST',
+      headers: authHeaders(server, { 'content-type': 'application/json' }),
+      body: JSON.stringify({ source: previewTargetDir, locale: 'en-US' }),
+    });
+    expect(previewRes.status).toBe(200);
+    const previewJson = (await previewRes.json()) as {
+      code: number;
+      data: {
+        target?: { id: string; display_name: string; version?: string };
+        trust_level?: string;
+        ui?: { permissions?: { scopes?: string[] } };
+      };
+    };
+    expect(previewJson.code).toBe(0);
+    expect(previewJson.data.target).toMatchObject({
+      id: 'uninstalled-store-ext',
+      display_name: 'Store Extension',
+      version: '0.3.0',
+    });
+    expect(previewJson.data.trust_level).toBe('local-process');
+    expect(previewJson.data.ui?.permissions?.scopes).toEqual(['plugins:manage']);
+
+    const listAfterPreview = await fetch(`${baseUrl}/api/v1/plugins`, {
+      headers: authHeaders(server),
+    });
+    const listJson = (await listAfterPreview.json()) as {
+      data: { plugins: Array<{ id: string }> };
+    };
+    expect(listJson.data.plugins.some((p) => p.id === 'uninstalled-store-ext')).toBe(false);
+  });
+
+  it('persists explicit localProcessTrusted=false for headless MCP/hook plugins installed without trust confirmation', async () => {
+    await setUiPluginsFlag(true);
+
+    const headlessDir = path.join(fixturesDir, 'headless-mcp-only');
+    await mkdir(headlessDir, { recursive: true });
+    await writeFile(
+      path.join(headlessDir, 'kimi.plugin.json'),
+      JSON.stringify({
+        name: 'headless-mcp-only',
+        displayName: 'Headless MCP Only',
+        version: '1.0.0',
+        mcpServers: {
+          localbox: {
+            transport: 'stdio',
+            command: 'node',
+            args: ['-e', 'process.exit(0)'],
+          },
+        },
+      }),
+      'utf8',
+    );
+
+    const installRes = await fetch(`${baseUrl}/api/v1/plugins`, {
+      method: 'POST',
+      headers: authHeaders(server, { 'content-type': 'application/json' }),
+      body: JSON.stringify({ source: headlessDir }),
+    });
+    expect(installRes.status).toBe(200);
+    const installJson = (await installRes.json()) as Envelope<{
+      id: string;
+      trust_level?: string;
+      ui_governance?: { local_process_trusted: boolean };
+    }>;
+    expect(installJson.data.trust_level).toBe('local-process');
+    expect(installJson.data.ui_governance?.local_process_trusted).toBe(false);
+
+    const rawGovernance = JSON.parse(
+      await readFile(path.join(homeDir, 'plugins', 'ui-governance.json'), 'utf8'),
+    ) as { plugins: Record<string, { localProcessTrusted?: boolean }> };
+    expect(rawGovernance.plugins['headless-mcp-only']).toMatchObject({
+      localProcessTrusted: false,
+    });
+
+    const blockedCall = await fetch(
+      `${baseUrl}/api/v1/plugins/headless-mcp-only/mcp/localbox/tools/ping:call`,
+      {
+        method: 'POST',
+        headers: authHeaders(server, { 'content-type': 'application/json' }),
+        body: JSON.stringify({ arguments: {} }),
+      },
+    );
+    const blockedBody = (await blockedCall.json()) as Envelope<null>;
+    expect(blockedBody.code).toBe(40001);
+  });
+
+  it('toggles plugin_dev_mode via POST /api/v1/sessions/:id/profile', async () => {
+    await setUiPluginsFlag(true);
+
+    const workDir = await mkdtemp(path.join(tmpdir(), 'kimi-kap-plugin-dev-ws-'));
+    try {
+      const createWsRes = await fetch(`${baseUrl}/api/v1/workspaces`, {
+        method: 'POST',
+        headers: authHeaders(server, { 'content-type': 'application/json' }),
+        body: JSON.stringify({ root: workDir }),
+      });
+      expect(createWsRes.status).toBe(200);
+      const createdWs = (await createWsRes.json()) as Envelope<{ id: string }>;
+
+      const createSessionRes = await fetch(`${baseUrl}/api/v1/sessions`, {
+        method: 'POST',
+        headers: authHeaders(server, { 'content-type': 'application/json' }),
+        body: JSON.stringify({ workspace_id: createdWs.data.id }),
+      });
+      expect(createSessionRes.status).toBe(200);
+      const created = (await createSessionRes.json()) as Envelope<{ id: string }>;
+      const sessionId = created.data.id;
+
+      const enableRes = await fetch(`${baseUrl}/api/v1/sessions/${sessionId}/profile`, {
+        method: 'POST',
+        headers: authHeaders(server, { 'content-type': 'application/json' }),
+        body: JSON.stringify({ agent_config: { plugin_dev_mode: true } }),
+      });
+      expect(enableRes.status).toBe(200);
+      const enabledJson = (await enableRes.json()) as Envelope<{
+        agent?: { plugin_dev_mode?: boolean };
+      }>;
+      expect(enabledJson.data.agent?.plugin_dev_mode).toBe(true);
+
+      const disableRes = await fetch(`${baseUrl}/api/v1/sessions/${sessionId}/profile`, {
+        method: 'POST',
+        headers: authHeaders(server, { 'content-type': 'application/json' }),
+        body: JSON.stringify({ agent_config: { plugin_dev_mode: false } }),
+      });
+      expect(disableRes.status).toBe(200);
+      const disabledJson = (await disableRes.json()) as Envelope<{
+        agent?: { plugin_dev_mode?: boolean };
+      }>;
+      expect(disabledJson.data.agent?.plugin_dev_mode).toBe(false);
+    } finally {
+      await removeDirectory(workDir);
+    }
+  });
+});

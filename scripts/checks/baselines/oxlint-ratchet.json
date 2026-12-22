@@ -867,7 +867,6 @@
     "packages/agent-core-v2/src/program/program.ts": 1,
     "packages/agent-core-v2/src/project/projectAgentProfileLoader/explicitAgentProfileLoaderService.ts": 1,
     "packages/agent-core-v2/src/project/projectAgentProfileLoader/extraAgentProfileLoaderService.ts": 2,
-    "packages/agent-core-v2/src/project/projectAgentProfileLoader/pluginAgentProfileLoaderService.ts": 1,
     "packages/agent-core-v2/src/project/projectAgentProfileLoader/projectAgentProfileLoaderService.ts": 2,
     "packages/agent-core-v2/src/project/projectDirs/projectDirsService.ts": 2,
     "packages/agent-core-v2/src/project/projectInstance/projectInstanceManagerService.ts": 1,

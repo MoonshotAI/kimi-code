@@ -170,6 +170,13 @@ const towerToggleEnabled = computed(
 const towerLockedByEnv = computed(() => towerFeature.value?.source === 'env');
 const towerLocked = computed(() => towerLockedByEnv.value || labProfilePending.value);
 
+const uiPluginsFeature = computed(() => findExperimentalFeature('ui_plugins'));
+const uiPluginsToggleEnabled = computed(
+  () => uiPluginsFeature.value?.enabled ?? configStore().experimentalFlags['ui_plugins'] === true,
+);
+const uiPluginsLockedByEnv = computed(() => uiPluginsFeature.value?.source === 'env');
+const uiPluginsLocked = computed(() => uiPluginsLockedByEnv.value || labProfilePending.value);
+
 const autoReviewFeature = computed(() => findExperimentalFeature('auto_review'));
 const autoReviewToggleEnabled = computed(
   () => autoReviewFeature.value?.enabled ?? configStore().experimentalFlags['auto_review'] === true,
@@ -237,6 +244,13 @@ async function onSidebarTabsChange(on: boolean): Promise<void> {
 async function onTowerChange(on: boolean): Promise<void> {
   if (await configStore().setExperimentalFlag('tower', on)) {
     track('settings_changed', { key: 'tower', value: on ? 'on' : 'off', source_panel: 'settings' });
+  }
+}
+
+async function onUiPluginsChange(on: boolean): Promise<void> {
+  if (await configStore().setExperimentalFlag('ui_plugins', on)) {
+    track('settings_changed', { key: 'ui-plugins', value: on ? 'on' : 'off', source_panel: 'settings' });
+    void usePlugins().refresh(true);
   }
 }
 
@@ -1555,6 +1569,22 @@ defineExpose({ confirmDiscard });
                 :disabled="towerLocked"
                 :label="t('settings.lab.tower')"
                 @update:model-value="onTowerChange"
+              />
+            </label>
+            <label class="row">
+              <span class="rlabel">
+                {{ t('settings.lab.uiPlugins') }}
+                <span class="hint">{{ t('settings.lab.uiPluginsHint') }}</span>
+                <span v-if="uiPluginsLockedByEnv && uiPluginsFeature" class="hint">
+                  {{ t('settings.lab.lockedByEnv', { env: uiPluginsFeature.env }) }}
+                </span>
+              </span>
+              <Switch
+                :model-value="uiPluginsToggleEnabled"
+                :disabled="uiPluginsLocked"
+                :label="t('settings.lab.uiPlugins')"
+                data-testid="settings-lab-ui-plugins-switch"
+                @update:model-value="onUiPluginsChange"
               />
             </label>
             <label class="row">

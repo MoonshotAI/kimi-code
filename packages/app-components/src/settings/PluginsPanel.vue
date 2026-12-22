@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import {
   Button,
@@ -8,7 +8,11 @@ import {
   SegmentedControl,
   Spinner,
 } from '@moonshot-ai/app-ui';
-import { usePlugins } from '@moonshot-ai/app-client/composables';
+import {
+  getRequestedPluginDetailsFocus,
+  requestPluginDetailsFocus,
+  usePlugins,
+} from '@moonshot-ai/app-client/composables';
 import { connectEventsIfNeeded } from '@moonshot-ai/app-client/client';
 import { hostsStore } from '@moonshot-ai/app-client/stores';
 import AddPluginDialog from '../extensions/plugins/AddPluginDialog.vue';
@@ -58,6 +62,35 @@ const { selectedRow, openDetails, closeDetails, clearDetails } = usePluginDetail
     customOpen.value = false;
   },
 });
+
+const requestedDetailsId = getRequestedPluginDetailsFocus();
+
+watch(
+  [requestedDetailsId, rows, () => state.loaded],
+  ([targetId]) => {
+    if (!targetId) return;
+    const installedMatch = rows.value.find(
+      (row) => row.installedPlugin?.id === targetId || (row.installedPlugin !== undefined && row.id === targetId),
+    );
+    if (installedMatch) {
+      activeView.value = 'installed';
+      requestPluginDetailsFocus(null);
+      void openDetails(installedMatch);
+      return;
+    }
+    const marketplaceMatch = rows.value.find((row) => row.id === targetId);
+    if (marketplaceMatch) {
+      activeView.value = 'marketplace';
+      requestPluginDetailsFocus(null);
+      void openDetails(marketplaceMatch);
+      return;
+    }
+    if (state.loaded && !state.loading) {
+      requestPluginDetailsFocus(null);
+    }
+  },
+  { immediate: true },
+);
 
 const viewOptions = computed(() => [
   { value: 'marketplace', label: t('settings.plugins.marketplace') },

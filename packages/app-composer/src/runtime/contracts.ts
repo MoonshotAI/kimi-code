@@ -60,7 +60,11 @@ export interface ComposerEditorApi extends TextFieldLike {
   setPlaceholder(text: string, opts?: { allowWhitespace?: boolean }): void;
   setSlashCommands(commands: ReadonlyArray<SlashCommand>): void;
   insertNewlineAtCaret(): void;
-  insertMention(attrs: MentionAttrs, range: { start: number; end: number }): void;
+  insertMention(
+    attrs: MentionAttrs,
+    range?: { start: number; end: number },
+    opts?: { focus?: boolean },
+  ): void;
   insertTextAt(offset: number, text: string, opts?: { reviveMentions?: boolean }): void;
   replaceTextRange(range: { start: number; end: number }, text: string, opts?: { focus?: boolean }): void;
   getSkillMentions(): SkillMentionRef[];
@@ -79,7 +83,7 @@ export interface ComposerEditorApi extends TextFieldLike {
   reorderAttachment(attId: string, to: number): void;
   deactivateAttachment(attId: string): void;
   removeAttachmentReferences(attId: string): void;
-  insertQuote(attrs: QuoteAttrs, comment?: string): void;
+  insertQuote(attrs: QuoteAttrs, comment?: string, opts?: { focus?: boolean }): void;
   upsertAttachmentEntry(entry: AttachmentEntry): void;
   updateAttachmentEntry(attId: string, patch: Partial<Omit<AttachmentEntry, 'attId' | 'key' | 'refCount'>>): void;
   refreshAttachmentLabels(): void;

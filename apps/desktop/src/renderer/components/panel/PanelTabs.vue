@@ -1,7 +1,16 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { useConfirmDialog, useFileDiffs, useIsMobile, useIsWideMobile, useWarningActions, useWorkspaceViews } from '@moonshot-ai/app-client/composables';
+import { Button, Icon, IconButton } from '@moonshot-ai/app-ui';
+import { useConfirmDialog, useFileDiffs, useIsMobile, useIsWideMobile, usePlugins, useWarningActions, useWorkspaceViews } from '@moonshot-ai/app-client/composables';
+import {
+  isPluginPanelKeptAlive,
+  reloadPluginSandbox,
+  removeKeepAlivePluginPanel,
+  touchKeepAlivePluginPanel,
+  useUiPlugins,
+  type UiPluginPanelEntry,
+} from '@moonshot-ai/app-client/plugins';
 import { filesStore } from '@moonshot-ai/app-client/stores';
 import { useKimiWebClient } from '@moonshot-ai/app-client/client';
 import type { useFilePreview, usePanelTabs } from '@moonshot-ai/app-client/composables';
@@ -19,6 +28,7 @@ import PanelBrowserTab from '../browser/PanelBrowserTab.vue';
 import type {
   BrowserTabPayload,
   PanelLauncherType,
+  PluginTabPayload,
   TermTabPayload,
   TurnDiffTabPayload,
 } from '@moonshot-ai/app-client/panel';
@@ -167,7 +177,8 @@ const activeBinding = computed(() => {
   if (
     !tab ||
     tab.type === 'term' ||
-    tab.type === 'browser'
+    tab.type === 'browser' ||
+    tab.type === 'plugin'
   ) {
     return null;
   }
@@ -424,7 +435,115 @@ async function browserShortcut(action: 'reload' | 'new-tab' | 'focus-address'): 
 }
 
 const pfcHostEl = ref<HTMLElement | null>(null);
-defineExpose({ focusSideChatInput, openBrowserUrl, browserShortcut, requestClose, openLauncherTab: onAddTab, syncActiveBrowserBounds, rootEl, pfcHostEl });
+const pluginHostSlotEl = ref<HTMLElement | null>(null);
+const { state: pluginsShelfState, setEnabled: setPluginEnabled, busyKey: pluginBusyKey } = usePlugins();
+const { panels: registeredPluginPanels, pluginCrashErrors } = useUiPlugins();
+
+const activePluginEntry = computed<UiPluginPanelEntry | null>(() => {
+  if (!contentVisible.value) return null;
+  const tab = props.panel.activeTab.value;
+  if (!tab || tab.type !== 'plugin' || tab.payload === undefined) return null;
+  const payload = tab.payload as PluginTabPayload;
+  const key = `${payload.pluginId}:${payload.panelId}`;
+  return registeredPluginPanels.value.find((entry) => entry.key === key) ?? null;
+});
+
+const activePluginUrlKey = computed<string | null>(() =>
+  activePluginEntry.value?.resolvedUrl !== undefined ? activePluginEntry.value.key : null,
+);
+
+const activePluginHostEntry = computed<UiPluginPanelEntry | null>(() =>
+  activePluginEntry.value?.usesHostFrame === true ? activePluginEntry.value : null,
+);
+
+const activePluginIsLocalPath = computed<boolean>(() => {
+  const pid = activePluginEntry.value?.pluginId;
+  if (!pid) return false;
+  const summary = pluginsShelfState.installed.find((p) => p.id === pid);
+  return summary?.source === 'local-path' && Boolean(summary.originalSource);
+});
+
+const activePluginReloadBusy = computed<boolean>(() => {
+  const pid = activePluginEntry.value?.pluginId;
+  if (!pid) return false;
+  return pluginsShelfState.busy[pluginBusyKey(pid, 'reload')] === true;
+});
+
+const activePluginCrashMessage = computed<string | null>(() => {
+  const pid = activePluginEntry.value?.pluginId;
+  if (!pid) return null;
+  return pluginCrashErrors[pid] ?? null;
+});
+
+async function onReloadActivePluginPanel(): Promise<void> {
+  const pid = activePluginEntry.value?.pluginId;
+  if (!pid || activePluginReloadBusy.value) return;
+  await reloadPluginSandbox(pid);
+}
+
+async function onDisableActivePluginPanel(): Promise<void> {
+  const pid = activePluginEntry.value?.pluginId;
+  if (!pid) return;
+  await setPluginEnabled(pid, false);
+}
+
+const showPluginHostSlot = computed<boolean>(
+  () =>
+    activePluginHostEntry.value !== null ||
+    (props.panel.panelVisible.value &&
+      props.panel.activeTab.value?.type === 'plugin' &&
+      activePluginUrlKey.value === null),
+);
+
+let previousActivePluginKey: string | null = null;
+watch(
+  [() => props.panel.panelTabs.value, () => activePluginEntry.value?.key ?? null],
+  ([tabs, currentActiveKey]) => {
+    const openPluginKeys = new Set<string>();
+    for (const tab of tabs) {
+      if (tab.type !== 'plugin' || tab.payload === undefined) continue;
+      const p = tab.payload as PluginTabPayload;
+      openPluginKeys.add(`${p.pluginId}:${p.panelId}`);
+    }
+    if (previousActivePluginKey && previousActivePluginKey !== currentActiveKey) {
+      if (openPluginKeys.has(previousActivePluginKey)) {
+        touchKeepAlivePluginPanel(previousActivePluginKey, false);
+      } else {
+        removeKeepAlivePluginPanel(previousActivePluginKey);
+      }
+    }
+    if (currentActiveKey) {
+      touchKeepAlivePluginPanel(currentActiveKey, true);
+    }
+    for (const entry of registeredPluginPanels.value) {
+      if (!openPluginKeys.has(entry.key)) {
+        removeKeepAlivePluginPanel(entry.key);
+      }
+    }
+    previousActivePluginKey = currentActiveKey;
+  },
+  { immediate: true },
+);
+
+const mountedUrlPluginPanels = computed<UiPluginPanelEntry[]>(() =>
+  registeredPluginPanels.value.filter(
+    (entry) =>
+      entry.resolvedUrl !== undefined &&
+      (entry.key === activePluginUrlKey.value || isPluginPanelKeptAlive(entry.key)),
+  ),
+);
+
+function onOpenPluginPanel(entry: UiPluginPanelEntry): void {
+  props.panel.openPluginPanel({
+    pluginId: entry.pluginId,
+    panelId: entry.id,
+    title: entry.title,
+    icon: entry.icon,
+    expandable: entry.expandable,
+  });
+}
+
+defineExpose({ focusSideChatInput, openBrowserUrl, browserShortcut, requestClose, openLauncherTab: onAddTab, syncActiveBrowserBounds, rootEl, pfcHostEl, pluginHostSlotEl, activePluginHostEntry });
 const pfcHostH = ref(0);
 const terminalArea = ref<HTMLElement | null>(null);
 useTerminalArea('panelTabs', terminalArea, () => !props.panel.panelVisible.value || props.layoutMoving, pfcHostH);
@@ -523,6 +642,7 @@ watch(
         @close-to-right="requestClose('right', $event)"
         @close-all="requestClose('all')"
         @add="onAddTab"
+        @add-plugin="onOpenPluginPanel"
         @browser-tab-action="onBrowserTabAction"
         @toggle-expanded="panel.toggleExpanded()"
         @hide="panel.hidePanel()"
@@ -552,6 +672,64 @@ watch(
           :error="binding.error"
           :active="panel.panelVisible.value && binding.tabId === panel.activeTabId.value"
           @quote-action="onQuoteAction"
+        />
+        <div
+          v-if="activePluginEntry && (activePluginCrashMessage || activePluginIsLocalPath)"
+          class="pt-plugin-bar"
+          :class="{ 'is-crash': Boolean(activePluginCrashMessage) }"
+        >
+          <span v-if="activePluginCrashMessage" class="pt-plugin-crash-msg">
+            {{ t('settings.plugins.sandboxCrashBanner', { message: activePluginCrashMessage }) }}
+          </span>
+          <span v-else />
+          <div class="pt-plugin-bar-btns">
+            <Button
+              v-if="activePluginCrashMessage"
+              size="xs"
+              variant="secondary"
+              :loading="activePluginReloadBusy"
+              @click="onReloadActivePluginPanel"
+            >
+              {{ t('settings.plugins.reloadPlugin') }}
+            </Button>
+            <Button
+              v-if="activePluginCrashMessage"
+              size="xs"
+              variant="secondary"
+              @click="onDisableActivePluginPanel"
+            >
+              {{ t('settings.plugins.disablePlugin') }}
+            </Button>
+            <IconButton
+              v-else-if="activePluginIsLocalPath"
+              size="sm"
+              :label="t('settings.plugins.reloadPlugin')"
+              :tooltip="t('settings.plugins.reloadPlugin')"
+              :disabled="activePluginReloadBusy"
+              data-testid="plugin-panel-reload-btn"
+              @click="onReloadActivePluginPanel"
+            >
+              <Icon name="refresh" size="sm" />
+            </IconButton>
+          </div>
+        </div>
+        <iframe
+          v-for="entry in mountedUrlPluginPanels"
+          v-show="activePluginUrlKey === entry.key"
+          :key="`plugin-url:${entry.key}`"
+          class="pt-plugin-frame"
+          :class="{ 'has-bar': Boolean(activePluginCrashMessage || activePluginIsLocalPath) }"
+          :src="entry.resolvedUrl"
+          :sandbox="entry.iframeSandbox"
+          :allow="entry.iframeAllow || undefined"
+          :title="entry.title"
+          :data-plugin-panel-frame="entry.key"
+        />
+        <div
+          v-show="showPluginHostSlot"
+          ref="pluginHostSlotEl"
+          class="pt-plugin-host-slot"
+          :class="{ 'has-bar': Boolean(activePluginCrashMessage || activePluginIsLocalPath) }"
         />
         <KeepAlive :max="6">
           <component
@@ -586,6 +764,7 @@ watch(
           :can-open-browser="canOpenBrowser"
           :can-open-btw="Boolean(client.activeSessionId.value)"
           @open="onAddTab"
+          @open-plugin="onOpenPluginPanel"
         />
       </div>
       <div ref="pfcHostEl" class="pfc-host" />
@@ -671,7 +850,9 @@ watch(
   border-left: none;
 }
 .pt-body {
+  position: relative;
   flex: 1;
+  min-width: 0;
   min-height: 0;
 }
 .pfc-host {
@@ -692,5 +873,56 @@ watch(
 .pt-body > * {
   height: 100%;
   box-sizing: border-box;
+}
+.pt-plugin-bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 32px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: 0 var(--space-3);
+  border-bottom: var(--p-hairline) solid var(--color-line);
+  background: var(--color-surface);
+  font-size: var(--text-xs);
+}
+.pt-plugin-bar.is-crash {
+  background: var(--color-danger-soft, var(--color-warning-soft));
+  border-bottom-color: var(--color-danger-bd, var(--color-warning-bd));
+}
+.pt-plugin-crash-msg {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-text);
+}
+.pt-plugin-bar-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex: none;
+}
+.pt-plugin-frame,
+.pt-plugin-host-slot {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  border: none;
+  display: block;
+}
+.pt-plugin-frame.has-bar,
+.pt-plugin-host-slot.has-bar {
+  top: 32px;
+  height: calc(100% - 32px);
+}
+.pt-plugin-host-slot {
+  pointer-events: none;
 }
 </style>

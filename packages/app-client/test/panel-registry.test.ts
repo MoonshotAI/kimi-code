@@ -8,6 +8,7 @@ import {
   type CompactionTabPayload,
   type FileTabPayload,
   type PanelTabType,
+  type PluginTabPayload,
   type TermTabPayload,
 } from '../src/panel/panelRegistry';
 import type { TurnFileChange } from '@moonshot-ai/app-core/client';
@@ -32,6 +33,7 @@ describe('panel registry', () => {
         'file',
         'files',
         'inspector',
+        'plugin',
         'term',
         'turn-diff',
       ].sort(),
@@ -55,6 +57,7 @@ describe('panel registry', () => {
       term: { policy: 'always', restorable: true },
       browser: { policy: 'always', restorable: true },
       inspector: { policy: 'singleton', restorable: true },
+      plugin: { policy: 'keyed', restorable: true },
     };
     for (const [type, want] of Object.entries(expected)) {
       const def = panelRegistry[type as PanelTabType];
@@ -62,6 +65,17 @@ describe('panel registry', () => {
       expect(def.restorable, `${type} restorable`).toBe(want.restorable);
       if (want.policy === 'keyed') expect(def.keyOf, `${type} keyOf`).toBeTypeOf('function');
     }
+  });
+
+  it('keys plugin tabs by pluginId:panelId', () => {
+    const keyOf = panelRegistry.plugin.keyOf!;
+    const payload: PluginTabPayload = {
+      pluginId: 'acme-board',
+      panelId: 'sprint-view',
+      title: 'Sprint View',
+    };
+    expect(keyOf(payload)).toBe('acme-board:sprint-view');
+    expect(panelRegistry.plugin.title(payload, t)).toBe('Sprint View');
   });
 
   it('keys file tabs by path', () => {

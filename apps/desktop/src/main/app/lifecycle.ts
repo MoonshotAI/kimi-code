@@ -85,6 +85,10 @@ function openDeepLinkPrPreview(pr: number): void {
   sendLaunchAction({ action: 'pr-preview', pr });
 }
 
+function openDeepLinkPlugin(url: string): void {
+  sendLaunchAction({ action: 'plugin-deep-link', url });
+}
+
 function routeDeepLink(url: string): void {
   handleDeepLink(
     url,
@@ -93,6 +97,7 @@ function routeDeepLink(url: string): void {
     openDeepLinkWorkspace,
     openDeepLinkSession,
     openDeepLinkPrPreview,
+    openDeepLinkPlugin,
   );
 }
 

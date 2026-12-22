@@ -11,6 +11,7 @@ import { resolveUpgradeRegion } from '@moonshot-ai/app-core/lib';
 import type { AttachmentEntry } from '@moonshot-ai/app-composer/features/attachment';
 import { hostsStore } from '../stores/hosts';
 import { uiPreferencesStore } from '../stores/uiPreferences';
+import { requestPluginDetailsFocus } from './pluginDetailsFocus';
 
 export type PendingWorkspaceSubmit = {
   prompt: PromptEnvelope;
@@ -36,7 +37,7 @@ const authRequired = ref(false);
 
 export type SettingsHighlightKey = 'running-send-mode';
 
-const settingsInitialTab = ref<'providers' | 'archived' | 'agent' | 'hosts' | 'worktrees' | undefined>(undefined);
+const settingsInitialTab = ref<'providers' | 'archived' | 'agent' | 'hosts' | 'worktrees' | 'plugins' | undefined>(undefined);
 const mobileSettingsInitialTab = ref<'providers' | undefined>(undefined);
 const settingsHighlightKey = ref<SettingsHighlightKey | undefined>(undefined);
 const configSaving = ref(false);
@@ -57,6 +58,7 @@ watch([showSettings, showMobileSettings], ([settingsOpen, mobileOpen]) => {
   if (!settingsOpen && !mobileOpen) {
     settingsHighlightKey.value = undefined;
     hostsStore().requestFocus(null);
+    requestPluginDetailsFocus(null);
   }
 });
 
@@ -145,6 +147,25 @@ export function openHostSettings(hostId?: string, options?: { addIfEmpty?: boole
       if (seq !== dialogOpenSeq) return;
       hostsStore().requestFocus(hostId ?? null, options);
       settingsInitialTab.value = 'hosts';
+      showSettings.value = true;
+    });
+  } else {
+    showSettings.value = true;
+  }
+}
+
+export function openPluginSettings(pluginId?: string): void {
+  const seq = ++dialogOpenSeq;
+  showMobileSettings.value = false;
+  settingsHighlightKey.value = undefined;
+  requestPluginDetailsFocus(pluginId ?? null);
+  settingsInitialTab.value = 'plugins';
+  if (showSettings.value) {
+    showSettings.value = false;
+    void nextTick(() => {
+      if (seq !== dialogOpenSeq) return;
+      requestPluginDetailsFocus(pluginId ?? null);
+      settingsInitialTab.value = 'plugins';
       showSettings.value = true;
     });
   } else {
@@ -313,6 +334,7 @@ export function useAppDialogs(dialogDeps?: AppDialogsDeps) {
     openProviderSettings,
     openArchivedSettings,
     openHostSettings,
+    openPluginSettings,
     openAgentSettings: () => openAgentSettings(isMobile.value),
     dropPendingWorkspaceSubmit,
     completeWorkspaceCreation,

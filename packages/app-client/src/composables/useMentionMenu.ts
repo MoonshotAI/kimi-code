@@ -1,7 +1,7 @@
 import { computed, getCurrentScope, nextTick, onScopeDispose, ref, watch, type Ref } from 'vue';
 import type { FileItem } from '@moonshot-ai/app-core/client';
 import type { AppSkill } from '@moonshot-ai/app-core/api';
-import { skillDirectoryName, skillIdentity, skillSourceKind, type SkillSourceKind } from '@moonshot-ai/app-core/lib';
+import { encodePluginItemUrl, skillDirectoryName, skillIdentity, skillSourceKind, type SkillSourceKind } from '@moonshot-ai/app-core/lib';
 import type { AttachmentEntry } from '@moonshot-ai/app-composer/features/attachment';
 import type { TextFieldLike } from '@moonshot-ai/app-composer/runtime';
 import type { SessionMentionCandidate } from '../lib/sessionReferences';
@@ -11,12 +11,36 @@ export interface AttachmentMentionCandidate {
   label: string;
 }
 
+export function mentionItemKey(item: MentionItem, includeFileKind = true): string {
+  if (item.kind === 'browser') return `browser:${item.browser.captureId}`;
+  if (item.kind === 'attachment') return `attachment:${item.attachment.entry.attId}`;
+  if (item.kind === 'session-group') return 'session-group';
+  if (item.kind === 'session') return `session:${item.session.id}`;
+  if (item.kind === 'plugin-group') return `plugin-group:${item.source.key}`;
+  if (item.kind === 'plugin-item') return `plugin-item:${item.sourceKey}:${item.itemId}`;
+  if (item.kind === 'skill') return `skill:${skillIdentity(item.skill)}`;
+  return includeFileKind ? `${item.kind}:${item.file.path}` : item.file.path;
+}
+
 export interface BrowserMentionCandidate {
   captureId: string;
   label: string;
   title: string;
   url: string;
   thumbnail?: string;
+}
+
+export interface MentionPluginSource {
+  key: string;
+  pluginId: string;
+  id: string;
+  title: string;
+}
+
+export interface MentionPluginCandidate {
+  id: string;
+  label: string;
+  meta?: string;
 }
 
 export type MentionItem =
@@ -40,6 +64,16 @@ export type MentionItem =
       kind: 'session';
       session: SessionMentionCandidate;
       matchPositions?: number[];
+    }
+  | { kind: 'plugin-group'; source: MentionPluginSource }
+  | {
+      kind: 'plugin-item';
+      pluginId: string;
+      sourceKey: string;
+      itemId: string;
+      label: string;
+      meta?: string;
+      matchPositions?: number[];
     };
 
 export type MentionEntry =
@@ -52,7 +86,8 @@ export type MentionEntry =
     }
   | { kind: 'file' | 'folder'; path: string; name: string }
   | { kind: 'skill'; name: string; path: string }
-  | { kind: 'session'; name: string; path: string };
+  | { kind: 'session'; name: string; path: string }
+  | { kind: 'plugin'; name: string; path: string };
 
 export interface FileSearchOptions {
   signal?: AbortSignal;
@@ -79,6 +114,8 @@ export interface MentionMenuDeps {
   browsers?: () => BrowserMentionCandidate[];
   sessions?: () => SessionMentionCandidate[];
   searchSessions?: SessionSearch;
+  pluginSources?: () => MentionPluginSource[];
+  searchPluginSource?: (sourceKey: string, query: string) => Promise<MentionPluginCandidate[]>;
   insertMention?: (entry: MentionEntry, range: { start: number; end: number }) => void;
   completeMention?: (text: string, range: { start: number; end: number }) => void;
 }
@@ -250,7 +287,7 @@ function rankSessions(sessions: readonly SessionMentionCandidate[], token: strin
 }
 
 export function useMentionMenu(deps: MentionMenuDeps) {
-  const { text, editorRef, searchFiles, skills, attachments, browsers, sessions, searchSessions, insertMention, completeMention } = deps;
+  const { text, editorRef, searchFiles, skills, attachments, browsers, sessions, searchSessions, pluginSources, searchPluginSource, insertMention, completeMention } = deps;
 
   const open = ref(false);
   const fileItems = ref<FileItem[]>([]);
@@ -263,15 +300,39 @@ export function useMentionMenu(deps: MentionMenuDeps) {
   const sessionMenuOpen = ref(false);
   const foundSessions = ref<SessionMentionCandidate[]>([]);
   const sessionSearching = ref(false);
+  const pluginSubmenuSource = ref<MentionPluginSource | null>(null);
+  const foundPluginItems = ref<MentionPluginCandidate[]>([]);
+  const pluginSearching = ref(false);
+  let pluginSearchSeq = 0;
   const attachmentItems = computed<MentionItem[]>(() =>
     localItemsEnabled.value ? rankAttachments(attachments?.() ?? [], query.value) : [],
   );
   const sessionItems = computed<MentionItem[]>(() =>
     localItemsEnabled.value ? rankSessions(mergeSessions(sessions?.() ?? [], foundSessions.value), query.value) : [],
   );
-  const menuLoading = computed(() => (sessionMenuOpen.value ? sessionSearching.value : loading.value));
+  const pluginSubmenuItems = computed<MentionItem[]>(() => {
+    const src = pluginSubmenuSource.value;
+    if (!src) return [];
+    return foundPluginItems.value.map((candidate) => ({
+      kind: 'plugin-item' as const,
+      pluginId: src.pluginId,
+      sourceKey: src.key,
+      itemId: candidate.id,
+      label: candidate.label,
+      ...(candidate.meta !== undefined ? { meta: candidate.meta } : {}),
+      matchPositions: contiguousMatchPositions(candidate.label, query.value),
+    }));
+  });
+  const menuLoading = computed(() =>
+    pluginSubmenuSource.value !== null
+      ? pluginSearching.value
+      : sessionMenuOpen.value
+        ? sessionSearching.value
+        : loading.value,
+  );
 
   const items = computed<MentionItem[]>(() => {
+    if (pluginSubmenuSource.value !== null) return pluginSubmenuItems.value;
     if (sessionMenuOpen.value) return sessionItems.value;
     const q = fileQuery.value;
     const strongFiles: MentionItem[] = [];
@@ -327,9 +388,13 @@ export function useMentionMenu(deps: MentionMenuDeps) {
       ? (browsers?.() ?? []).filter((browser) => [browser.label, browser.title, browser.url].some((value) => value.toLowerCase().includes(query.value.toLowerCase()))).map((browser) => ({ kind: 'browser', browser }))
       : [];
     const sessionGroup: MentionItem[] = sessionItems.value.length > 0 ? [{ kind: 'session-group' }] : [];
+    const pluginGroups: MentionItem[] = localItemsEnabled.value
+      ? (pluginSources?.() ?? []).map((source) => ({ kind: 'plugin-group' as const, source }))
+      : [];
+    const secondaryGroups: MentionItem[] = [...sessionGroup, ...pluginGroups];
     return query.value === ''
-      ? [...mediaAttachments, ...browserItems, ...sessionGroup, ...groupedLocalItems]
-      : [...mediaAttachments, ...browserItems, ...groupedLocalItems, ...sessionGroup];
+      ? [...mediaAttachments, ...browserItems, ...secondaryGroups, ...groupedLocalItems]
+      : [...mediaAttachments, ...browserItems, ...groupedLocalItems, ...secondaryGroups];
   });
 
   let searchSeq = 0;
@@ -363,13 +428,7 @@ export function useMentionMenu(deps: MentionMenuDeps) {
     return { token: word.slice(trigger + 1), start: start + trigger, end: pos };
   }
 
-  function itemKey(item: MentionItem): string {
-    if (item.kind === 'browser') return `browser:${item.browser.captureId}`;
-    if (item.kind === 'attachment') return `attachment:${item.attachment.entry.attId}`;
-    if (item.kind === 'session-group') return 'session-group';
-    if (item.kind === 'session') return `session:${item.session.id}`;
-    return item.kind === 'skill' ? `skill:${skillIdentity(item.skill)}` : `${item.kind}:${item.file.path}`;
-  }
+  const itemKey = (item: MentionItem): string => mentionItemKey(item, true);
 
   let userNavigated = false;
   let activeGuard = false;
@@ -456,6 +515,45 @@ export function useMentionMenu(deps: MentionMenuDeps) {
     }
   }
 
+  async function runPluginSearch(source: MentionPluginSource, token: string): Promise<void> {
+    if (!searchPluginSource) {
+      foundPluginItems.value = [];
+      pluginSearching.value = false;
+      return;
+    }
+    const seq = ++pluginSearchSeq;
+    pluginSearching.value = true;
+    open.value = true;
+    try {
+      const results = await searchPluginSource(source.key, token);
+      if (seq !== pluginSearchSeq || pluginSubmenuSource.value?.key !== source.key) return;
+      const current = items.value[active.value];
+      const key = current ? itemKey(current) : null;
+      foundPluginItems.value = results;
+      restoreActive(key);
+    } catch {
+      if (seq === pluginSearchSeq) foundPluginItems.value = [];
+    } finally {
+      if (seq === pluginSearchSeq) pluginSearching.value = false;
+    }
+  }
+
+  function resetPluginSearch(): void {
+    pluginSearchSeq += 1;
+    pluginSearching.value = false;
+    foundPluginItems.value = [];
+  }
+
+  function openPluginMenu(source: MentionPluginSource): void {
+    sessionMenuOpen.value = false;
+    pluginSubmenuSource.value = source;
+    stopFileSearch();
+    userNavigated = false;
+    setActive(0);
+    open.value = true;
+    void runPluginSearch(source, query.value);
+  }
+
   function update(): void {
     const mt = getMentionToken();
     if (mt !== null && mt.start === dismissedStart) {
@@ -471,14 +569,23 @@ export function useMentionMenu(deps: MentionMenuDeps) {
       lastToken = null;
       localItemsEnabled.value = false;
       sessionMenuOpen.value = false;
+      pluginSubmenuSource.value = null;
       query.value = '';
       open.value = false;
       resetSessionSearch();
+      resetPluginSearch();
       return;
     }
     const token = mt.token;
     localItemsEnabled.value = true;
     query.value = token;
+    if (pluginSubmenuSource.value !== null) {
+      stopFileSearch();
+      setActive(0);
+      open.value = true;
+      void runPluginSearch(pluginSubmenuSource.value, token);
+      return;
+    }
     scheduleSessionSearch(token);
     if (sessionMenuOpen.value) {
       stopFileSearch();
@@ -568,6 +675,12 @@ export function useMentionMenu(deps: MentionMenuDeps) {
   }
 
   function leaveSessionMenu(): void {
+    if (pluginSubmenuSource.value !== null) {
+      pluginSubmenuSource.value = null;
+      resetPluginSearch();
+      update();
+      return;
+    }
     if (!sessionMenuOpen.value) return;
     sessionMenuOpen.value = false;
     update();
@@ -591,22 +704,42 @@ export function useMentionMenu(deps: MentionMenuDeps) {
   );
 
   watch(
-    () => [attachments?.(), browsers?.()],
+    () => [attachments?.(), browsers?.(), pluginSources?.()],
     () => {
       if (dismissed) return;
+      if (
+        pluginSubmenuSource.value !== null &&
+        !(pluginSources?.() ?? []).some((s) => s.key === pluginSubmenuSource.value?.key)
+      ) {
+        pluginSubmenuSource.value = null;
+        resetPluginSearch();
+      }
       const mt = getMentionToken();
       if (!mt) return;
       const current = items.value[active.value];
       const key = current ? itemKey(current) : null;
       query.value = mt.token;
       restoreActive(key);
-      open.value = sessionMenuOpen.value || items.value.length > 0 || loading.value;
+      open.value =
+        pluginSubmenuSource.value !== null ||
+        sessionMenuOpen.value ||
+        items.value.length > 0 ||
+        loading.value;
     },
   );
 
-  function toEntry(item: Exclude<MentionItem, { kind: 'session-group' }>): MentionEntry {
+  function toEntry(
+    item: Exclude<MentionItem, { kind: 'session-group' | 'plugin-group' }>,
+  ): MentionEntry {
     if (item.kind === 'browser') return { kind: 'browser', captureId: item.browser.captureId, name: item.browser.label };
     if (item.kind === 'session') return { kind: 'session', name: item.session.title, path: item.session.id };
+    if (item.kind === 'plugin-item') {
+      return {
+        kind: 'plugin',
+        name: item.label,
+        path: encodePluginItemUrl(item.pluginId, item.itemId),
+      };
+    }
     if (item.kind === 'attachment') {
       return {
         kind: 'attachment',
@@ -632,10 +765,12 @@ export function useMentionMenu(deps: MentionMenuDeps) {
     query.value = '';
     localItemsEnabled.value = false;
     sessionMenuOpen.value = false;
+    pluginSubmenuSource.value = null;
     skillItems.value = [];
     lastToken = null;
     stopFileSearch();
     resetSessionSearch();
+    resetPluginSearch();
   }
 
   function dismiss(): void {
@@ -651,12 +786,16 @@ export function useMentionMenu(deps: MentionMenuDeps) {
       openSessionMenu();
       return;
     }
+    if (item.kind === 'plugin-group') {
+      openPluginMenu(item.source);
+      return;
+    }
     close();
     if (insertMention) {
       insertMention(toEntry(item), { start: mt.start, end: mt.end });
       return;
     }
-    if (item.kind === 'skill' || item.kind === 'attachment' || item.kind === 'browser' || item.kind === 'session') return;
+    if (item.kind === 'skill' || item.kind === 'attachment' || item.kind === 'browser' || item.kind === 'session' || item.kind === 'plugin-item') return;
     const val = text.value;
     text.value = val.slice(0, mt.start) + item.file.path + val.slice(mt.end);
     void nextTick(() => {
@@ -680,7 +819,7 @@ export function useMentionMenu(deps: MentionMenuDeps) {
   function complete(item: MentionItem): void {
     const mt = getMentionToken();
     if (!mt) return;
-    if (item.kind === 'attachment' || item.kind === 'browser' || item.kind === 'session-group' || item.kind === 'session') {
+    if (item.kind === 'attachment' || item.kind === 'browser' || item.kind === 'session-group' || item.kind === 'session' || item.kind === 'plugin-group' || item.kind === 'plugin-item') {
       select(item);
       return;
     }
@@ -717,5 +856,7 @@ export function useMentionMenu(deps: MentionMenuDeps) {
     });
   }
 
-  return { open, items, fileItems, skillItems, active, loading: menuLoading, query, sessionMenuOpen, update, close, dismiss, select, complete, navigate, leaveSessionMenu, getToken: getMentionToken };
+  const submenuOpen = computed(() => sessionMenuOpen.value || pluginSubmenuSource.value !== null);
+
+  return { open, items, fileItems, skillItems, active, loading: menuLoading, query, sessionMenuOpen, pluginSubmenuSource, submenuOpen, update, close, dismiss, select, complete, navigate, leaveSessionMenu, getToken: getMentionToken };
 }
