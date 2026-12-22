@@ -48,7 +48,7 @@ export interface SelfTestTarget {
 
 export interface DriverEvidence {
   input?: 'queue-key' | 'interrupt-click' | 'escape' | 'cancel-notification';
-  observed?: 'queued' | 'stopped' | 'reply-found' | 'reply-missing' | 'reply-repeated';
+  observed?: 'queued' | 'stopped' | 'reply-found' | 'reply-missing' | 'reply-hidden' | 'reply-repeated';
 }
 
 export interface ActionCall extends DriverEvidence {

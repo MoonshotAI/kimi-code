@@ -66,6 +66,7 @@ import {
 import { mismatch, observe, ObservedMismatch, sameRows } from './observation';
 import { MissingPlugin, MY_PLUGINS, PLUGIN_ROW, PLUGIN_ROW_NAME, readPlugins, type PluginView } from './plugin-list';
 import { terminalPrompt, waitForTerminalEcho } from './terminal-echo';
+import { visibleTexts } from './visible-text';
 import { type SessionRowReading, type SessionTarget, waitForSessionBadge, waitForSessionTitles, waitForSidebarSessions } from './session-list';
 
 const REJECTION_NOTICE = 'was not run because the user rejected the approval request';
@@ -91,6 +92,7 @@ const LOADING_EARLIER = 'Loading earlier messages…';
 const LATEST_MESSAGES = 'Jump to latest message';
 const SCROLLER = '.chat-scroll';
 const WHEEL_GUTTER_PX = 6;
+const REVEAL_MS = 5_000;
 const WHEEL_HEIGHT = 0.25;
 const WHEEL_UP_STEP = 3;
 const WHEEL_DOWN_STEP = 0.8;
@@ -139,7 +141,8 @@ const DISCLOSURE = 'button[aria-expanded]';
 const FOLDED = 'button[aria-expanded="false"]';
 const MARKDOWN = 'p, h1, h2, h3, h4, h5, h6, ul, ol, pre, blockquote, table';
 const BLOCK = `${ROW}${SHOWN}:not(:has(${LIST}))`;
-const REPLY = `:not(:has(${DISCLOSURE})):not(:has(${STATE})):has(${MARKDOWN})`;
+const SILENT_ANNOUNCER = '[aria-live]:empty:not([aria-label])';
+const REPLY = `:not(:has(${DISCLOSURE})):not(:has(${STATE}:not(${SILENT_ANNOUNCER}))):has(${MARKDOWN})`;
 const SIDE_CHAT_REPLY = `:is(${MARKDOWN})${SHOWN}:not([role="combobox"] *)`;
 const ON_A_CARD = `${SHOWN}:not(:is(${MARKDOWN}), :is(${MARKDOWN}) *)`;
 const DESCRIBED_LINES = 80;
@@ -1937,9 +1940,9 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
   async expectReply(text: string, evidence?: DriverEvidence): Promise<void> {
     const settled = await this.settleConversation(
       `the reply ${JSON.stringify(text)}`,
-      async () => (await this.replies().filter({ hasText: containing(text) }).count()) > 0,
+      () => this.shows(this.replies(), containing(text), text),
     );
-    if (settled === 'over') {
+    if (settled === 'over' && !(await this.revealed('expectReply()', this.replies(), containing(text), text, evidence))) {
       if (evidence) evidence.observed = 'reply-missing';
       throw new Error(`expectReply() did not find ${JSON.stringify(text)} in an assistant reply. The turn ended and it shows:\n${await this.describe()}`);
     }
@@ -1954,10 +1957,10 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
   async expectError(text: string): Promise<void> {
     const settled = await this.settleConversation(
       `a failure that mentions ${JSON.stringify(text)}`,
-      async () => (await this.failureCards().filter({ hasText: containing(text) }).count()) > 0,
+      () => this.shows(this.failureCards(), containing(text), text),
       [this.failureCards()],
     );
-    if (settled === 'found') return;
+    if (settled === 'found' || (await this.revealed('expectError()', this.failureCards(), containing(text), text))) return;
     const failures = await this.failureCards().allInnerTexts();
     if (failures.length === 0) throw new Error(`expectError() found no failure: the latest turn ended without one.\n${await this.describe()}`);
     throw new Error(
@@ -2044,8 +2047,8 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
 
   async expectNotice(text: string): Promise<void> {
     const shown = this.page.getByRole('status').and(this.page.locator(SHOWN));
-    const settled = await this.settle(`a notice showing ${JSON.stringify(text)}`, async () => (await this.notices(text).count()) > 0, [shown]);
-    if (settled === 'over') {
+    const settled = await this.settle(`a notice showing ${JSON.stringify(text)}`, () => this.shows(shown, text, text), [shown]);
+    if (settled === 'over' && !(await this.revealed('expectNotice()', shown, text, text))) {
       throw new Error(`expectNotice() found no notice showing ${JSON.stringify(text)}; the notices on screen are ${JSON.stringify(await shown.allTextContents())}.\n${await this.describe()}`);
     }
     const times = await this.notices(text).count();
@@ -4692,6 +4695,21 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       await control.click({ timeout: TIMEOUTS.wait });
     } catch (cause) {
       throw new Error(`${verb} could not press ${name}: ${reasonOf(cause)}\n${await this.describe()}`, { cause });
+    }
+  }
+
+  private async shows(areas: Locator, hasText: string | RegExp, text: string): Promise<boolean> {
+    const wanted = squashed(text).toLowerCase();
+    return (await visibleTexts(areas.filter({ hasText }))).some((shown) => squashed(shown).toLowerCase().includes(wanted));
+  }
+
+  private async revealed(verb: string, areas: Locator, hasText: string | RegExp, text: string, evidence?: DriverEvidence): Promise<boolean> {
+    if ((await areas.filter({ hasText }).count()) === 0) return false;
+    try {
+      return await until(`${JSON.stringify(text)} to become visible`, () => this.shows(areas, hasText, text), { timeoutMs: REVEAL_MS });
+    } catch (cause) {
+      if (evidence) evidence.observed = 'reply-hidden';
+      throw new Error(`${verb} found ${JSON.stringify(text)} on the page, but the user cannot see it: it is transparent, hidden or has no size.\n${await this.describe()}`, { cause });
     }
   }
 
