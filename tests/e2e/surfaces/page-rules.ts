@@ -459,7 +459,13 @@ export function pictureProblems(events: readonly PictureEvent[]): readonly Pictu
     if (!idle(sample)) busyAt = sample.at;
     const views = [
       ...sample.areas.filter(({ name }) => name !== 'conversation').map((area) => ({ ...area, texts: keepTitles(titles, sample, area) })).map(({ name, texts, acts: own }) => ({ name, texts, height: 0, since: [SHARED_ACTS.has(name) ? acts : own, name === 'sidebar' ? '' : sample.path].join(' '), finished: true })),
-      ...sample.rows.map((row) => ({ name: row.kind === 'user' ? `user ${row.text}` : `row ${row.position}`, texts: row.texts, height: heightOf(row), since: `${actsOf(sample, 'conversation')} ${sample.path}`, finished: sample.at - busyAt > NOTICED_MS || row.position < sample.size })),
+      ...sample.rows.filter((row, at) => row.kind !== 'user' || sample.rows.findIndex(({ kind, text }) => kind === 'user' && text === row.text) === at).map((row) => ({
+        name: row.kind === 'user' ? `user ${row.text}` : `row ${row.position}`,
+        texts: row.kind === 'user' ? sample.rows.filter(({ kind, text }) => kind === 'user' && text === row.text).flatMap(({ texts }) => texts) : row.texts,
+        height: heightOf(row),
+        since: `${actsOf(sample, 'conversation')} ${sample.path} ${row.kind === 'user' ? sample.sends : ''}`,
+        finished: sample.at - busyAt > NOTICED_MS || row.position < sample.size,
+      })),
     ];
     for (const { name, texts, height, since, finished } of views) {
       const known = areas.get(name);
