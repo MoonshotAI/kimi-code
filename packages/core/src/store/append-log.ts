@@ -23,6 +23,11 @@ export class AppendLogCorruptedError extends StorageError {
   }
 }
 
+export interface AppendLogOptions {
+  readonly onCommit?: (commit: AppendLogCommit) => void;
+  readonly onError?: (error: unknown) => void;
+}
+
 export interface AppendLogSpan {
   readonly rawLine: number;
   readonly start: number;
@@ -34,11 +39,6 @@ export interface AppendLogCommit {
   readonly end: number;
   readonly disk: StorageRevision;
   readonly base: StorageRevision | undefined;
-}
-
-export interface AppendLogOptions {
-  readonly onCommit?: (commit: AppendLogCommit) => void;
-  readonly onError?: (error: unknown) => void;
 }
 
 export interface AppendLogTruncation {
@@ -181,14 +181,6 @@ export class AppendLogStore {
     if (this.disposed) return;
     this.disposed = true;
     this.listeners.clear();
-  }
-
-  private reportListenerError(error: unknown): void {
-    try {
-      this.unexpectedError(error);
-    } catch (handlerError) {
-      log.error({ err: error, handlerError }, 'append log error handler failed');
-    }
   }
 
   private publish(write: AppendLogWrite): void {
@@ -598,6 +590,14 @@ export class AppendLogStore {
     }
     if (wroteBox.value) this.publish({ scope, key });
     if (failure !== undefined) throw failure.error;
+  }
+
+  private reportListenerError(error: unknown): void {
+    try {
+      this.unexpectedError(error);
+    } catch (handlerError) {
+      log.error({ err: error, handlerError }, 'append log error handler failed');
+    }
   }
 
   private confirm(

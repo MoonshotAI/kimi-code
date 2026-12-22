@@ -11,6 +11,31 @@ import { FileStorageService } from '#/store/backend/node';
 const scope = 'agents/main';
 const key = 'wire.jsonl';
 
+it('keeps a stale writer fenced when a separate reader inspects the new version', async () => {
+  const storage = new InMemoryStorageService();
+  const log = new AppendLogStore(storage);
+  const holder = log.acquire(scope, key);
+  const binding = log.bindWriteGuard(scope, key, () => true);
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  onTestFinished(async () => {
+    holder.dispose();
+    binding.dispose();
+    await log.drainRetirements();
+    warn.mockRestore();
+    log.dispose();
+  });
+  await log.rewrite(scope, key, [{ n: 1 }]);
+  await storage.write(scope, key, new TextEncoder().encode('{"n":2}\n'));
+  const observed: unknown[] = [];
+  for await (const record of log.read(scope, key)) observed.push(record);
+  expect(observed).toEqual([{ n: 2 }]);
+  expect(log.externallyModified(scope, key)).toBe(true);
+  log.append(scope, key, { n: 3 });
+  await log.flush();
+  expect(new TextDecoder().decode(await storage.read(scope, key))).toBe('{"n":2}\n');
+  expect(warn).toHaveBeenCalledWith(expect.stringContaining('write guard declined'));
+});
+
 it('withholds byte ranges while the guard declines and isolates a failed confirmation', async () => {
   const storage = new InMemoryStorageService();
   const errors: unknown[] = [];
@@ -35,31 +60,6 @@ it('withholds byte ranges while the guard declines and isolates a failed confirm
   expect(errors).toEqual([new Error('observer failed')]);
   expect(commits).toMatchObject([{ start: 2, end: 4 }]);
   expect(new TextDecoder().decode(await storage.read(scope, key))).toBe('1\n2\n');
-});
-
-it('keeps a stale writer fenced when a separate reader inspects the new version', async () => {
-  const storage = new InMemoryStorageService();
-  const log = new AppendLogStore(storage);
-  const holder = log.acquire(scope, key);
-  const binding = log.bindWriteGuard(scope, key, () => true);
-  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-  onTestFinished(async () => {
-    holder.dispose();
-    binding.dispose();
-    await log.drainRetirements();
-    warn.mockRestore();
-    log.dispose();
-  });
-  await log.rewrite(scope, key, [{ n: 1 }]);
-  await storage.write(scope, key, new TextEncoder().encode('{"n":2}\n'));
-  const observed: unknown[] = [];
-  for await (const record of log.read(scope, key)) observed.push(record);
-  expect(observed).toEqual([{ n: 2 }]);
-  expect(log.externallyModified(scope, key)).toBe(true);
-  log.append(scope, key, { n: 3 });
-  await log.flush();
-  expect(new TextDecoder().decode(await storage.read(scope, key))).toBe('{"n":2}\n');
-  expect(warn).toHaveBeenCalledWith(expect.stringContaining('write guard declined'));
 });
 
 it('does not duplicate the committed prefix if a queued replacement loses ownership', async () => {
