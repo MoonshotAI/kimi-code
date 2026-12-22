@@ -3683,7 +3683,6 @@ export class KimiTUI {
       planMode: status.planMode,
       swarmMode: status.swarmMode ?? false,
       towerMode: status.towerMode ?? false,
-      loopLifecycleEvents: status.loopLifecycleEvents === true,
       contextTokens: status.contextTokens,
       maxContextTokens: status.maxContextTokens,
       contextUsage: status.contextUsage,
@@ -3980,6 +3979,7 @@ export class KimiTUI {
     this.surveyController.reset();
     this.streamingUI.discardPending();
     this.streamingUI.resetContinuation();
+    this.state.terminalState.notificationKeys.clear();
     this.resetSteerDeliveries();
     if (options?.keepQueuedMessages !== true) this.clearQueuedMessages();
     this.programStatus.resetSession();
