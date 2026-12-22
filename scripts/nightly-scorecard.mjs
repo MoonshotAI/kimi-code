@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 
+import { interactionProblems, interactionSummary } from './interaction-evidence.mjs';
 import { featureCoverage, featureCoverageMarkdown } from './e2e-feature-coverage.mjs';
 import { crossNight, EARLIER_NIGHTS, nightIndex, resultPart } from './nightly-history.mjs';
 import { checkExecution, checkRepeats, executionMarkdown } from './test-infra/integrity.mjs';
@@ -236,6 +237,7 @@ export function scorecard({ record: original, history, metricDocuments = [], pro
   const record = { ...original, execution };
   const nights = [record, ...history.slice(0, EARLIER_NIGHTS)];
   const problems = [...readProblems, ...(execution?.problems ?? []), ...(map?.problems ?? []).map(problem => `功能地图：${problem}`)];
+  problems.push(...interactionProblems(record, metricDocuments));
   if (mismatch) problems.push('功能地图与运行的提交不一致，未计算旅程覆盖');
   const runCatalog = catalog?.commit === record.run.sha ? catalog : undefined;
   if (featureMap !== undefined && runCatalog === undefined) problems.push('用例目录缺失、无法读取或不属于这次运行的提交，旅程覆盖待核实');
@@ -338,7 +340,7 @@ export function scorecardMarkdown(card) {
   const headlineNames = new Set(['nightly.jobs.ran', 'nightly.jobs.failed', 'nightly.green', 'nightly.green_nights', 'nightly.green_rate', 'nightly.red_streak', 'e2e.cases.ran', 'e2e.cases.failed', 'e2e.cases.pass_rate', 'e2e.repeat.cases.ran', 'e2e.repeat.cases.failed', 'e2e.cases.unstable', 'e2e.cases.unstable_rate', 'nightly.failures', 'unit.files.ran', 'unit.tests.ran', 'unit.tests.failed', 'unit.coverage.tests_ran', 'unit.coverage.tests_failed']);
   const versions = card.metrics.filter(item => item.name === 'artifacts.checks.ran' && item.labels.artifact === 'desktop');
   const own = card.metrics.filter(entry => headlineNames.has(entry.name));
-  const others = card.metrics.filter(entry => !headlineNames.has(entry.name) && !COVERAGE_METRICS.has(entry.name));
+  const others = card.metrics.filter(entry => !entry.name.startsWith('interaction.') && !headlineNames.has(entry.name) && !COVERAGE_METRICS.has(entry.name));
   const counts = new Map();
   for (const entry of others) counts.set(`${entry.labels.source ?? 'e2e'} · ${entry.name}`, (counts.get(`${entry.labels.source ?? 'e2e'} · ${entry.name}`) ?? 0) + 1);
   const lines = [
@@ -369,6 +371,7 @@ export function scorecardMarkdown(card) {
       '| 消费者 → 依赖 | 行数 | 涉及的测试文件 |', '|---|---:|---|',
       ...card.missingServices.map(([pair, count, files = []]) => `| ${pair} | ${count} | ${files.join('、') || '未定位'} |`), '',
     ] : []),
+    ...interactionSummary(card.metrics, card.problems),
     `前几晚：${card.nights.map(night => `${night.createdAt.slice(0, 10)} ${NIGHT_STATES[String(night.green)]}`).join('，')}`,
     '',
     '| 指标 | 维度 | 值 |',

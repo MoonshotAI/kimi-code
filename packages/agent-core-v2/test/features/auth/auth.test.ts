@@ -2,7 +2,8 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
+import { createKimiServices, type KimiServicesOptions } from '@moonshot-ai/testkit/services';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi, type Mock } from 'vitest';
 import {
   BUSINESS_MEMBERSHIP_REVOKED_MESSAGE,
   BUSINESS_WORKSPACE_DISABLED_ERROR_CODE,
@@ -99,6 +100,20 @@ interface FakeToolkit {
   readonly tokenProvider: ReturnType<typeof vi.fn>;
   readonly getManagedUsage: ReturnType<typeof vi.fn>;
   readonly getManagedUserInfo: ReturnType<typeof vi.fn>;
+}
+
+function serveAccount(options: KimiServicesOptions) {
+  const account = createKimiServices(options);
+  const fetchMock = vi.fn(account.fetch);
+  vi.stubGlobal('fetch', fetchMock);
+  onTestFinished(async () => {
+    try {
+      account.verify();
+    } finally {
+      await account.close();
+    }
+  });
+  return { fetchMock, account };
 }
 
 describe('OAuthService', () => {
@@ -241,22 +256,15 @@ describe('OAuthService', () => {
     return { providers, models, services, defaultModel, thinking };
   }
 
-  function stubManagedModelsFetch(): ReturnType<typeof vi.fn> {
-    const fetchMock = vi.fn().mockResolvedValue({
-      ok: true,
-      json: async () => ({
-        data: [
-          {
-            id: 'kimi-k2',
-            limit: { context: 131072 },
-            reasoning: { type: 'both' },
-            display_name: 'Kimi K2',
-          },
-        ],
-      }),
-    });
-    vi.stubGlobal('fetch', fetchMock);
-    return fetchMock;
+  const k2 = { id: 'kimi-k2', limit: { context: 131072 }, reasoning: { type: 'both' }, display_name: 'Kimi K2' };
+  const managedModels = [
+    k2,
+    { id: 'kimi-k2.5', limit: { context: 262144 }, reasoning: { type: 'both' }, display_name: 'Kimi K2.5' },
+    { id: 'kimi-k3', limit: { context: 1048576 }, reasoning: { type: 'both' }, display_name: 'Kimi K3' },
+  ];
+
+  function stubManagedModelsFetch() {
+    return serveAccount({ managedModels: [k2] }).fetchMock;
   }
 
   const managedK2Alias: ModelRecord = {
@@ -275,44 +283,9 @@ describe('OAuthService', () => {
     displayName: 'Kimi K2.5',
   };
 
-  function stubGatedManagedModelsFetch(): {
-    fetchMock: ReturnType<typeof vi.fn>;
-    releaseFetch: () => void;
-  } {
-    let releaseFetch!: () => void;
-    const gate = new Promise<void>((resolve) => {
-      releaseFetch = resolve;
-    });
-    const fetchMock = vi.fn().mockImplementation(async () => {
-      await gate;
-      return {
-        ok: true,
-        json: async () => ({
-          data: [
-            {
-              id: 'kimi-k2',
-              limit: { context: 131072 },
-              reasoning: { type: 'both' },
-              display_name: 'Kimi K2',
-            },
-            {
-              id: 'kimi-k2.5',
-              limit: { context: 262144 },
-              reasoning: { type: 'both' },
-              display_name: 'Kimi K2.5',
-            },
-            {
-              id: 'kimi-k3',
-              limit: { context: 1048576 },
-              reasoning: { type: 'both' },
-              display_name: 'Kimi K3',
-            },
-          ],
-        }),
-      };
-    });
-    vi.stubGlobal('fetch', fetchMock);
-    return { fetchMock, releaseFetch };
+  function stubGatedManagedModelsFetch(models = managedModels) {
+    const { account, fetchMock } = serveAccount({ managedModels: models });
+    return { fetchMock, gate: account.holdNext('models') };
   }
 
   it('startLogin resolves a device-code flow and flips to authenticated on success', async () => {
@@ -1056,20 +1029,7 @@ describe('OAuthService', () => {
   });
 
   it('refreshOAuthProviderModels fetches models and writes back the changed sections', async () => {
-    const fetchMock = vi.fn().mockResolvedValue({
-      ok: true,
-      json: async () => ({
-        data: [
-          {
-            id: 'kimi-k2',
-            limit: { context: 131072 },
-            reasoning: { type: 'both' },
-            display_name: 'Kimi K2',
-          },
-        ],
-      }),
-    });
-    vi.stubGlobal('fetch', fetchMock);
+    stubManagedModelsFetch();
     const svc = createService();
 
     const result = await svc.refreshOAuthProviderModels();
@@ -1106,59 +1066,40 @@ describe('OAuthService', () => {
   it('serializes concurrent refreshOAuthProviderModels runs so they never overlap', async () => {
     let inFlight = 0;
     let maxInFlight = 0;
-    const fetchMock = vi.fn().mockImplementation(async () => {
+    const { fetchMock, account } = serveAccount({ managedModels: [k2] });
+    const first = account.holdNext('models');
+    fetchMock.mockImplementation(async (input, init) => {
       inFlight++;
       maxInFlight = Math.max(maxInFlight, inFlight);
-      await new Promise((resolve) => setTimeout(resolve, 20));
-      inFlight--;
-      return {
-        ok: true,
-        json: async () => ({
-          data: [
-            {
-              id: 'kimi-k2',
-              limit: { context: 131072 },
-              reasoning: { type: 'both' },
-              display_name: 'Kimi K2',
-            },
-          ],
-        }),
-      };
+      try {
+        return await account.fetch(input, init);
+      } finally {
+        inFlight--;
+      }
     });
-    vi.stubGlobal('fetch', fetchMock);
     const svc = createService();
 
-    await Promise.all([svc.refreshOAuthProviderModels(), svc.refreshOAuthProviderModels()]);
+    const refreshes = Promise.all([svc.refreshOAuthProviderModels(), svc.refreshOAuthProviderModels()]);
+    await first.reached();
+    first.release();
+    await refreshes;
 
     expect(maxInFlight).toBe(1);
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it('aborts the refresh write when the managed provider was edited mid-fetch', async () => {
-    let resolveFetch!: (value: unknown) => void;
-    const fetchMock = vi.fn(() => new Promise((resolve) => { resolveFetch = resolve; }));
-    vi.stubGlobal('fetch', fetchMock);
+    const { fetchMock, gate } = stubGatedManagedModelsFetch([k2]);
     const svc = createService();
 
     const pending = svc.refreshOAuthProviderModels();
-    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    await gate.reached();
+    expect(fetchMock).toHaveBeenCalled();
     providers = {
       ...providers,
       [OAUTH_PROVIDER]: { ...providers[OAUTH_PROVIDER]!, baseUrl: 'https://api.changed.example.com' },
     };
-    resolveFetch({
-      ok: true,
-      json: async () => ({
-        data: [
-          {
-            id: 'kimi-k2',
-            limit: { context: 131072 },
-            reasoning: { type: 'both' },
-            display_name: 'Kimi K2',
-          },
-        ],
-      }),
-    });
+    gate.release();
 
     await expect(pending).resolves.toEqual({ changed: [], unchanged: [], failed: [] });
     expect(configReplace).not.toHaveBeenCalled();
@@ -1217,7 +1158,7 @@ describe('OAuthService', () => {
   });
 
   it('keeps the default model the user selects while a refresh is in flight', async () => {
-    const { fetchMock, releaseFetch } = stubGatedManagedModelsFetch();
+    const { fetchMock, gate } = stubGatedManagedModelsFetch();
     models = {
       'kimi-code/kimi-k2': managedK2Alias,
       'kimi-code/kimi-k2.5': managedK25Alias,
@@ -1226,9 +1167,10 @@ describe('OAuthService', () => {
     const svc = createService();
 
     const refresh = svc.refreshOAuthProviderModels();
-    await vi.waitFor(() => { expect(fetchMock).toHaveBeenCalled(); });
+    await gate.reached();
+    expect(fetchMock).toHaveBeenCalled();
     await configReplace('defaultModel', 'kimi-code/kimi-k2.5');
-    releaseFetch();
+    gate.release();
     const result = await refresh;
 
     expect(result.failed).toEqual([]);
@@ -1245,7 +1187,7 @@ describe('OAuthService', () => {
   });
 
   it('writes back the refreshed catalog and default when the user does not intervene mid-flight', async () => {
-    const { fetchMock, releaseFetch } = stubGatedManagedModelsFetch();
+    const { fetchMock, gate } = stubGatedManagedModelsFetch();
     models = {
       'kimi-code/kimi-k2': managedK2Alias,
       'kimi-code/kimi-k2.5': managedK25Alias,
@@ -1254,8 +1196,9 @@ describe('OAuthService', () => {
     const svc = createService();
 
     const refresh = svc.refreshOAuthProviderModels();
-    await vi.waitFor(() => { expect(fetchMock).toHaveBeenCalled(); });
-    releaseFetch();
+    await gate.reached();
+    expect(fetchMock).toHaveBeenCalled();
+    gate.release();
     const result = await refresh;
 
     expect(result.failed).toEqual([]);
@@ -1278,7 +1221,7 @@ describe('OAuthService', () => {
   });
 
   it('keeps the thinking selection the user makes while a refresh is in flight', async () => {
-    const { fetchMock, releaseFetch } = stubGatedManagedModelsFetch();
+    const { fetchMock, gate } = stubGatedManagedModelsFetch();
     models = {
       'kimi-code/kimi-k2': managedK2Alias,
       'kimi-code/kimi-k2.5': managedK25Alias,
@@ -1288,9 +1231,10 @@ describe('OAuthService', () => {
     const svc = createService();
 
     const refresh = svc.refreshOAuthProviderModels();
-    await vi.waitFor(() => { expect(fetchMock).toHaveBeenCalled(); });
+    await gate.reached();
+    expect(fetchMock).toHaveBeenCalled();
     await configReplace('thinking', { enabled: false });
-    releaseFetch();
+    gate.release();
     const result = await refresh;
 
     expect(result.failed).toEqual([]);
@@ -1306,10 +1250,7 @@ describe('OAuthService', () => {
       ok: true,
       target: { kind: 'business', businessId: 'biz_1' },
     });
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async () => new Response('upstream unavailable', { status: 503 })),
-    );
+    serveAccount({}).account.accountReply('models', { status: 503, body: { message: 'upstream unavailable' } });
     const svc = createService();
 
     const response = await svc.switchManagedWorkspace(
@@ -1734,13 +1675,7 @@ describe('WebSearchProviderService', () => {
         customHeaders: { 'X-Custom': 'yes' },
       },
     };
-    const fetchMock = vi.fn().mockResolvedValue({
-      status: 200,
-      json: async () => ({
-        search_results: [{ title: 'Title', url: 'https://example.com', snippet: 'Snippet' }],
-      }),
-    });
-    vi.stubGlobal('fetch', fetchMock);
+    const { fetchMock } = serveAccount({ searchResults: [{ title: 'Title', url: 'https://example.com', snippet: 'Snippet' }] });
 
     const provider = createService().getWebSearchProvider();
     expect(provider).not.toBeUndefined();
@@ -1771,13 +1706,7 @@ describe('WebSearchProviderService', () => {
         customHeaders: { 'X-Custom': 'yes' },
       },
     };
-    const fetchMock = vi.fn().mockResolvedValue({
-      status: 200,
-      json: async () => ({
-        search_results: [{ title: 'Title', url: 'https://example.com', snippet: 'Snippet' }],
-      }),
-    });
-    vi.stubGlobal('fetch', fetchMock);
+    const { fetchMock } = serveAccount({ searchResults: [{ title: 'Title', url: 'https://example.com', snippet: 'Snippet' }] });
 
     const provider = createService().getWebSearchProvider();
     expect(provider).not.toBeUndefined();
@@ -1807,11 +1736,7 @@ describe('WebSearchProviderService', () => {
         oauth: { storage: 'file', key: 'oauth/kimi-code' },
       },
     };
-    const fetchMock = vi.fn().mockResolvedValue({
-      status: 200,
-      json: async () => ({ search_results: [] }),
-    });
-    vi.stubGlobal('fetch', fetchMock);
+    const { fetchMock } = serveAccount({ searchResults: [] });
 
     const provider = createService().getWebSearchProvider();
     expect(provider).not.toBeUndefined();
@@ -1831,11 +1756,7 @@ describe('WebSearchProviderService', () => {
         oauth: { storage: 'file', key: 'oauth/kimi-code' },
       },
     };
-    const fetchMock = vi.fn().mockResolvedValue({
-      status: 200,
-      json: async () => ({ search_results: [] }),
-    });
-    vi.stubGlobal('fetch', fetchMock);
+    const { fetchMock } = serveAccount({ searchResults: [] });
 
     const provider = createService().getWebSearchProvider();
     expect(provider).not.toBeUndefined();
@@ -1934,11 +1855,7 @@ describe('WebSearchProviderService', () => {
       },
     };
 
-    const fetchMock = vi.fn().mockResolvedValue({
-      status: 200,
-      json: async () => ({ search_results: [] }),
-    });
-    vi.stubGlobal('fetch', fetchMock);
+    const { fetchMock } = serveAccount({ searchResults: [] });
 
     const svc = createService();
     expect(svc.hasWebSearchProvider('registry-kimi/k3')).toBe(true);
@@ -1995,11 +1912,7 @@ describe('WebSearchProviderService', () => {
       },
     };
 
-    const fetchMock = vi.fn().mockResolvedValue({
-      status: 200,
-      json: async () => ({ search_results: [] }),
-    });
-    vi.stubGlobal('fetch', fetchMock);
+    const { fetchMock } = serveAccount({ searchResults: [] });
 
     const svc = createService();
     expect(svc.hasWebSearchProvider()).toBe(true);

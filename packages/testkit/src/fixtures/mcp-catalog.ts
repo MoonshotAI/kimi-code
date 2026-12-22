@@ -8,6 +8,7 @@ export type FakeMcpText =
   | string
   | { readonly argument: string }
   | { readonly envNamedBy: string }
+  | { readonly asciiBytes: number }
   | { readonly cwd: true }
   | { readonly clientName: true };
 
@@ -89,6 +90,7 @@ function textOf(text: FakeMcpText, args: Readonly<Record<string, unknown>>, mcp:
   if (typeof text === 'string') return text;
   if ('argument' in text) return stringArgument(args, text.argument);
   if ('envNamedBy' in text) return process.env[stringArgument(args, text.envNamedBy)] ?? '';
+  if ('asciiBytes' in text) return 'a'.repeat(text.asciiBytes);
   if ('cwd' in text) return process.cwd();
   return mcp.server.getClientVersion()?.name ?? '';
 }

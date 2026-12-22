@@ -1,3 +1,4 @@
+import { TestkitError } from '#/errors';
 import { googleRequestProblems } from '#/model/acceptance/google';
 import { emissionsOf, type Emission } from '#/model/emission';
 import {
@@ -74,6 +75,8 @@ function partOfEmission(emission: Emission): Record<string, unknown> | undefined
       return { text: emission.text };
     case 'think':
       return { text: emission.text, thought: true, thoughtSignature: emission.signature };
+    case 'redacted_think':
+      throw new TestkitError('thinkRedacted() is only supported by the anthropic protocol');
     case 'call-start':
       return { functionCall: { id: emission.id, name: emission.call.name, args: objectArguments(emission.call, 'google') }, ...thoughtSignatureOf(emission.call) };
     case 'call-arguments':
@@ -136,6 +139,8 @@ function modelOfPath(path: string): string | undefined {
 
 function promptPrefix(body: unknown, path: string): PromptPrefix {
   const record = asRecord(body);
+  const contents = asArray(record['contents']);
+  const callIds = new GoogleToolCallIds(contents);
   const declarations = asArray(record['tools']).flatMap((tool) => {
     const functions = asRecord(tool)['functionDeclarations'];
     return functions === undefined ? [tool] : asArray(functions);
@@ -149,13 +154,16 @@ function promptPrefix(body: unknown, path: string): PromptPrefix {
       }),
       ...(record['systemInstruction'] === undefined ? [] : [promptSegment('system', 'systemInstruction', record['systemInstruction'])]),
       ...declarations.map((declaration, index) => promptSegment('tools', `tools[${index}] ${stringOf(asRecord(declaration)['name'])}`, declaration)),
-      ...asArray(record['contents']).flatMap((raw, index) => {
+      ...contents.flatMap((raw, index) => {
         const content = asRecord(raw);
         const label = `contents[${index}] ${stringOf(content['role'])}`;
         const fromModel = content['role'] === 'model';
         return [
           promptSegment('messages', label, { ...content, parts: undefined }, fromModel),
-          ...asArray(content['parts']).map((part, position) => promptSegment('messages', `${label} parts[${position}]`, part, fromModel)),
+          ...asArray(content['parts']).map((part, position) => {
+            const resultId = callIds.resultIdForPart(asRecord(part));
+            return promptSegment('messages', `${label} parts[${position}]`, part, fromModel, resultId);
+          }),
         ];
       }),
     ],
@@ -250,6 +258,17 @@ class GoogleToolCallIds {
         if (typeof id === 'string') this.used.add(id);
       }
     }
+  }
+
+  resultIdForPart(part: Record<string, unknown>): string | undefined {
+    if (part['functionCall'] !== undefined) {
+      const call = asRecord(part['functionCall']);
+      this.forCall(stringOf(call['name']), call['id']);
+    } else if (part['functionResponse'] !== undefined) {
+      const response = asRecord(part['functionResponse']);
+      return this.forResult(stringOf(response['name']), response['id']);
+    }
+    return undefined;
   }
 
   forCall(name: string, wireId: unknown): string {

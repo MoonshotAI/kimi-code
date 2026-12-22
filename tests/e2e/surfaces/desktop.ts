@@ -33,6 +33,7 @@ interface DesktopLaunch {
 }
 
 class DesktopDriver extends PageDriver {
+  readonly processExit: Promise<number>;
   private readonly app: ElectronApplication;
   private readonly child: ReturnType<ElectronApplication['process']>;
   private readonly workspace: string;
@@ -69,9 +70,12 @@ class DesktopDriver extends PageDriver {
     };
     this.child.stdout?.on('data', collect);
     this.child.stderr?.on('data', collect);
-    this.child.once('exit', (code, signal) => {
-      this.exit = { code, signal };
-      this.shutdown?.exited(code, signal);
+    this.processExit = new Promise((resolve) => {
+      this.child.once('exit', (code, signal) => {
+        this.exit = { code, signal };
+        this.shutdown?.exited(code, signal);
+        resolve(performance.now());
+      });
     });
     this.child.once('close', () => this.shutdown?.processClosed());
   }

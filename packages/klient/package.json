@@ -1,6 +1,6 @@
 {
   "name": "@moonshot-ai/klient",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "private": true,
   "description": "Kimi client SDK — contract-driven facade over agent-core-v2, routable over ipc or in-memory transports.",
   "license": "MIT",
@@ -39,6 +39,7 @@
     "smoke:select-tools": "tsx --tsconfig ./tsconfig.examples.json --import ../../build/register-raw-text-loader.mjs examples/kimi-select-tools.ts",
     "stress:kosong-config": "tsx --tsconfig ./tsconfig.examples.json --import ../../build/register-raw-text-loader.mjs examples/kosong-config-stress.ts",
     "clean": "rm -rf dist",
+    "test:v1": "node ../../tests/scenarios/run-v1.mjs",
     "docker:e2e": "bash scripts/run-docker-e2e.sh"
   },
   "dependencies": {

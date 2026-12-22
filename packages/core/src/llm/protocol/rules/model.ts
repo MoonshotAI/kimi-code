@@ -32,6 +32,7 @@ export interface ModelLegality {
   readonly sampling: readonly (keyof LlmSampling)[];
   readonly responseFormats?: readonly ResponseFormat['type'][];
   readonly clampMaxOutputTokens?: (maxOutputTokens: number, model: LlmModelSpec) => number;
+  readonly clampToRemainingWindow?: boolean;
   readonly fillMaxOutputTokens?: (model: LlmModelSpec, usedTokens: number | undefined) => number | undefined;
   readonly verify?: (model: LlmRequestModel, ctx: PassContext) => void;
 }
@@ -66,7 +67,9 @@ function legalOutputCap(module: LlmModule, legality: ModelLegality): number | un
   if (requested === undefined) return undefined;
   const window = spec.maxContextSize;
   const room =
-    window === undefined || window <= 0 || usedTokens === undefined ? requested : window - usedTokens;
+    legality.clampToRemainingWindow === false || window === undefined || window <= 0 || usedTokens === undefined
+      ? requested
+      : window - usedTokens;
   const cap = Math.max(1, Math.min(requested, room));
   return legality.clampMaxOutputTokens?.(cap, spec) ?? cap;
 }

@@ -421,7 +421,7 @@ describe('model switch confirm gate', () => {
     clientApiMock.compactSession = vi.fn(async () => ({ acceptedAs: 'compact' as const, promptId: 'cmd_compact' }));
     clientApiMock.submitPrompt = vi.fn(async (_sid: string, req: { promptId: string }) => {
       order.push('submit');
-      return { promptId: req.promptId, userMessageId: req.promptId, acceptedAs: 'turn' as const, status: 'running' as const };
+      return { promptId: req.promptId, userMessageId: req.promptId, acceptedAs: 'turn' as const };
     });
     let releaseModelUpdate!: (value: Record<string, never>) => void;
     const updateSession = vi.fn(() => {
@@ -469,7 +469,6 @@ describe('model switch confirm gate', () => {
       promptId: req.promptId,
       userMessageId: req.promptId,
       acceptedAs: 'turn' as const,
-      status: 'running' as const,
     }));
 
     try {
@@ -863,6 +862,96 @@ describe('effort switch confirm gate', () => {
     expect(gate.effort.pending).toMatchObject({ fromEffort: 'high', toEffort: 'max', sessionType: 'old' });
     gate.effort.settle('cancel');
     await pending;
+  });
+
+  it('matches effort confirmation rules by upstream model_id', async () => {
+    const matchedConfig = {
+      ...EFFORT_CLOUD_CONFIG,
+      confirm: {
+        enable: true,
+        rules: [
+          {
+            from: '*',
+            to: '*',
+            session_type: 'all',
+            model_id: 'k3',
+            hint: { en: 'K3 only.', zh: '仅 K3。' },
+          },
+        ],
+      },
+    };
+    const matched = await freshGate({ effortConfig: matchedConfig });
+    activateSession(matched);
+    await setCurrentHigh(matched);
+
+    const pending = matched.client.setThinking('max');
+    expect(matched.effort.pending).toMatchObject({ hint: 'K3 only.' });
+    matched.effort.settle('continue');
+    await expect(pending).resolves.toBe(true);
+
+    const unmatchedConfig = {
+      ...matchedConfig,
+      confirm: {
+        enable: true,
+        rules: [
+          {
+            from: '*',
+            to: '*',
+            session_type: 'all',
+            model_id: 'k3-256k',
+            hint: { en: 'K3-256k only.', zh: '仅 K3-256k。' },
+          },
+        ],
+      },
+    };
+    const unmatched = await freshGate({ effortConfig: unmatchedConfig });
+    activateSession(unmatched);
+    await setCurrentHigh(unmatched);
+
+    await expect(unmatched.client.setThinking('max')).resolves.toBe(true);
+    expect(unmatched.effort.pending).toBeNull();
+    expect(unmatched.client.thinking.value).toBe('max');
+  });
+
+  it('matches effort confirmation rules by upstream model_id on an SSH host', async () => {
+    const gate = await freshGate({
+      effortConfig: {
+        ...EFFORT_CLOUD_CONFIG,
+        confirm: {
+          enable: true,
+          rules: [
+            {
+              from: '*',
+              to: '*',
+              session_type: 'all',
+              model_id: 'remote-k3',
+              hint: { en: 'Remote K3 only.' },
+            },
+          ],
+        },
+      },
+    });
+    activateSession(gate, { model: 'remote/k3' });
+    useEffortModels(gate, 'kimi-code');
+    await gate.client.setThinking('high');
+
+    const remoteModels = [
+      { id: 'remote/k3', provider: 'managed:kimi-code', model: 'remote/k3', displayName: 'Remote K3', capabilities: ['thinking'], supportEfforts: ['low', 'high', 'max'], defaultEffort: 'high', maxContextSize: 1048576 },
+    ];
+    clientApiMock.deviceApi = vi.fn(() => ({
+      ...clientApiMock,
+      listModels: async () => remoteModels,
+      getConfig: async () => ({ models: { 'remote/k3': { provider: 'managed:kimi-code', model: 'remote-k3' } } }),
+      listProviders: async () => [],
+    }));
+    await gate.models.loadHostCatalog('host-1');
+    gate.models.setActiveHost('host-1');
+
+    const pending = gate.client.setThinking('max');
+    expect(gate.effort.pending).toMatchObject({ hint: 'Remote K3 only.' });
+    gate.effort.settle('continue');
+    await expect(pending).resolves.toBe(true);
+    expect(gate.client.thinking.value).toBe('max');
   });
 
   it('discards an effort selection when the session changes while config is loading', async () => {

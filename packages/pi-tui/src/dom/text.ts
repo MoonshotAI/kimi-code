@@ -2,7 +2,7 @@ import type { TextAttributes } from "../colors.ts";
 import { getCapabilities, MAX_HYPERLINK_URL_LENGTH } from "../terminal-image.ts";
 import { graphemesOf, graphemeWidth, normalizeTerminalOutput, THAI_LAO_AM_REGEX } from "../utils.ts";
 import type { ParsedLine } from "./ansi-line.ts";
-import { CellAttr, CONTINUATION, cellColor, SPACE } from "./cell-buffer.ts";
+import { backgroundOver, CellAttr, CONTINUATION, cellColor, SPACE } from "./cell-buffer.ts";
 import {
 	type BoxStyle,
 	type CanvasHooks,
@@ -63,6 +63,8 @@ class BlockContent implements CanvasHooks {
 	readonly block: TextBlock;
 	nodes: InlineNode[] = [];
 	stale = true;
+	/** Counts the changes to the text and its styles; releasing the layout is not a change. */
+	changes = 0;
 	renderedText = "";
 	runs: readonly StyleRun[] = NO_RUNS;
 	fill = 0;
@@ -117,7 +119,8 @@ function resolveStyle(
 		if (value !== undefined) attrs = value ? attrs | attr : attrs & ~attr;
 	}
 	const fg = style.color === undefined ? outer.fg : cellColor(style.color);
-	const bg = style.backgroundColor === undefined ? outer.bg : cellColor(style.backgroundColor);
+	const bg =
+		style.backgroundColor === undefined ? outer.bg : backgroundOver(cellColor(style.backgroundColor), outer.bg);
 	const link = href ? linkOpening(href) : outer.link;
 	const userSelect = style.userSelect ?? outer.userSelect;
 	if (
@@ -295,17 +298,30 @@ function blockAround(node: TextBlock | Span): TextBlock | undefined {
 	return element instanceof TextBlock ? element : undefined;
 }
 
+function changed(content: BlockContent): void {
+	content.stale = true;
+	content.changes++;
+}
+
+/**
+ * Counts the changes to the block's text and styles, so that code that keeps what it read from the text can tell
+ * whether it is still current without laying the text out again.
+ */
+export function textChangesOf(block: TextBlock): number {
+	return block[contentSymbol].changes;
+}
+
 function relayoutText(node: TextBlock | Span): void {
 	const block = blockAround(node);
 	if (!block) return;
-	block[contentSymbol].stale = true;
+	changed(block[contentSymbol]);
 	invalidateLayout(block)?.requestRender();
 }
 
 function repaintText(node: Span): void {
 	const block = blockAround(node);
 	if (!block) return;
-	block[contentSymbol].stale = true;
+	changed(block[contentSymbol]);
 	hostOf(block)?.requestRender();
 }
 
@@ -401,7 +417,7 @@ export function replaceTextWhileLayingOut(container: TextBlock | Span, nodes: re
 	appendNodes(container, nodes);
 	const block = blockAround(container);
 	if (!block) return;
-	block[contentSymbol].stale = true;
+	changed(block[contentSymbol]);
 	invalidateLayout(block);
 }
 
@@ -602,7 +618,7 @@ export class TextBlock extends Element {
 
 	/** @internal */
 	override [styleChangedSymbol](key: PropertyKey): void {
-		this[contentSymbol].stale = true;
+		changed(this[contentSymbol]);
 		super[styleChangedSymbol](key);
 	}
 }

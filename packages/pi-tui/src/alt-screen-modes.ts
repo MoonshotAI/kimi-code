@@ -45,9 +45,13 @@ export class AltScreenModes {
 		return this.entered;
 	}
 
+	get mouseTracking(): string {
+		return this.mouse ? mouseTrackingSequence() : "";
+	}
+
 	enter(): string {
 		this.entered = true;
-		return `${ENTER_ALT_SCREEN}${DISABLE_AUTOWRAP}${this.mouse ? mouseTrackingSequence() : ""}\x1b[2J\x1b[H\x1b[?25l`;
+		return `${ENTER_ALT_SCREEN}${DISABLE_AUTOWRAP}\x1b[2J\x1b[H\x1b[?25l`;
 	}
 
 	restore(cleanup: string): string | undefined {

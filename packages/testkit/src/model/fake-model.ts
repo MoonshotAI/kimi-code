@@ -16,14 +16,16 @@ import { codecForPath } from '#/model/protocols/registry';
 import { factsOf, RecordedRequest, type RequestFacts } from '#/model/record';
 import { held, say } from '#/model/steps';
 import type { IncomingRequest } from '#/model/transport';
-import { fileObjectOf, uploadFactsOf, type FileUpload } from '#/model/uploads';
+import { fileObjectOf, uploadFactsOf, type FileHandlers, type FileReply, type FileUpload } from '#/model/uploads';
 import type { ErrorSpec, ModelRequest, ReplyStep, ScriptedStep, Step, WaitOptions } from '#/model/types';
 import { waitForModelEvent } from '#/model/wait';
 
 export interface FakeModelOptions {
+  readonly onStreamUnit?: (request: ModelRequest, unit: number) => void;
   readonly chunking?: ChunkingOptions;
   readonly apiKey?: string;
   readonly models?: readonly string[];
+  readonly files?: FileHandlers;
   readonly intervalMs?: number;
   readonly checkMessages?: boolean;
   readonly checkRequests?: boolean;
@@ -448,6 +450,7 @@ export class FakeModelImpl implements FakeModel {
       holds: this.holds,
       context,
       defaultIntervalMs: this.options.intervalMs ?? 0,
+      onStreamUnit: this.options.onStreamUnit,
       sink,
       split: this.options.chunking === undefined ? undefined : byteSplitter(this.options.chunking, record.lane, record.laneIndex),
       problem: (message) => this.problem(`request #${record.index}: ${message}`),
@@ -495,11 +498,14 @@ export class FakeModelImpl implements FakeModel {
       respondPlain(sink, 401, { error: { message: 'Invalid API key', type: 'invalid_request_error', code: 'invalid_api_key' } });
       return;
     }
+    const facts = uploadFactsOf(incoming);
+    const reply = this.options.files?.upload?.(facts);
+    const body = reply && 'body' in reply ? reply.body : undefined;
     const index = this.fileUploads.length;
     const upload = {
       index,
-      id: `file-${index}`,
-      ...uploadFactsOf(incoming),
+      id: typeof body === 'object' && body !== null && 'id' in body && typeof body.id === 'string' ? body.id : `file-${index}`,
+      ...facts,
       contentType: incoming.headers['content-type'] ?? '',
       rawBody: incoming.body,
       state: this.uploadsHeld ? ('held' as const) : ('stored' as const),
@@ -517,7 +523,12 @@ export class FakeModelImpl implements FakeModel {
       sink.resetConnection();
       return;
     }
-    respondPlain(sink, 200, fileObjectOf(upload));
+    if (reply) {
+      if ('disconnect' in reply || reply.status < 200 || reply.status >= 300) {
+        this.fileUploads[index] = { ...upload, state: 'disconnect' in reply ? 'aborted' : 'rejected' };
+      }
+      respondFileReply(sink, reply);
+    } else respondPlain(sink, 200, fileObjectOf(upload));
   }
 
   private respondFile(incoming: IncomingRequest, id: string, sink: PlaybackSink): void {
@@ -526,13 +537,15 @@ export class FakeModelImpl implements FakeModel {
       respondPlain(sink, 401, { error: { message: 'Invalid API key', type: 'invalid_request_error', code: 'invalid_api_key' } });
       return;
     }
-    const upload = this.fileUploads.find((candidate) => candidate.id === id);
+    const upload = this.fileUploads.findLast((candidate) => candidate.id === id && candidate.state === 'stored');
     if (upload === undefined) {
       this.problem(`request GET ${incoming.path} asked for a file that was never uploaded`);
       respondPlain(sink, 404, { error: { message: `No file ${id}`, type: 'not_found' } });
       return;
     }
-    respondPlain(sink, 200, fileObjectOf(upload));
+    const reply = this.options.files?.read?.(id);
+    if (reply) respondFileReply(sink, reply);
+    else respondPlain(sink, 200, fileObjectOf(upload));
   }
 
   private claimHold(step: Step): void {
@@ -573,6 +586,11 @@ function respondEncoded(sink: PlaybackSink, codec: ProtocolCodec, error: ErrorSp
   sink.head(response.status, response.headers);
   sink.write(response.body);
   sink.end();
+}
+
+function respondFileReply(sink: PlaybackSink, reply: FileReply): void {
+  if ('disconnect' in reply) sink.resetConnection();
+  else respondPlain(sink, reply.status, reply.body);
 }
 
 function respondPlain(sink: PlaybackSink, status: number, payload: unknown): void {

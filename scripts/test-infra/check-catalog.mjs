@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { main } from '../e2e-catalog.mjs';
+import { targetProblems } from '../e2e-targets.mjs';
 import { expectedCases } from './plan.mjs';
 
 const dir = mkdtempSync(join(tmpdir(), 'test-infra-catalog-'));
@@ -11,6 +12,7 @@ try {
   if (main(['--out', out]) !== 0) throw new Error('Playwright discovery failed');
   const catalog = JSON.parse(readFileSync(out, 'utf8'));
   const { expected, combinations, problems } = expectedCases(catalog);
+  problems.push(...targetProblems(catalog));
   const planned = new Set(catalog.reports.flatMap(report => report.projects));
   for (const { name } of catalog.projects) {
     if (!planned.has(name)) problems.push(`No nightly job covers project ${name}`);

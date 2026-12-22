@@ -1,10 +1,11 @@
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { IConfigService } from '@moonshot-ai/agent-core-v2';
 import { FETCH_MODELS_MAX_BODY_BYTES } from '@moonshot-ai/kimi-code-product/provider-models';
+import { startHttpFixture, type HttpEndpoint } from '@moonshot-ai/testkit/fixtures';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { type RunningServer, startServer } from '../src/start';
@@ -24,21 +25,6 @@ type WireModelsResult =
 
 type UpstreamHandler = (req: IncomingMessage, res: ServerResponse) => void;
 
-async function listen(handler: UpstreamHandler): Promise<{ server: Server; url: string }> {
-  const server = createServer(handler);
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const address = server.address();
-  if (address === null || typeof address === 'string') throw new Error('no port');
-  return { server, url: `http://127.0.0.1:${address.port}` };
-}
-
-function closeServer(server: Server): Promise<void> {
-  return new Promise((resolve) => {
-    server.closeAllConnections();
-    server.close(() => resolve());
-  });
-}
-
 function json(res: ServerResponse, status: number, payload: unknown): void {
   res.writeHead(status, { 'content-type': 'application/json' });
   res.end(JSON.stringify(payload));
@@ -48,7 +34,7 @@ describe('POST /api/v1/providers:fetch_models', () => {
   let server: RunningServer | undefined;
   let home: string | undefined;
   let base: string;
-  const upstreams: Server[] = [];
+  const upstreams: HttpEndpoint[] = [];
 
   beforeAll(async () => {
     home = await mkdtemp(join(tmpdir(), 'kimi-kap-fetch-models-'));
@@ -63,15 +49,15 @@ describe('POST /api/v1/providers:fetch_models', () => {
   });
 
   afterAll(async () => {
-    await Promise.all(upstreams.map(closeServer));
+    await Promise.all(upstreams.map((endpoint) => endpoint.close()));
     await server?.close();
     if (home !== undefined) await rm(home, { recursive: true, force: true });
   });
 
   async function upstream(handler: UpstreamHandler): Promise<string> {
-    const started = await listen(handler);
-    upstreams.push(started.server);
-    return started.url;
+    const started = await startHttpFixture(handler);
+    upstreams.push(started);
+    return started.origin;
   }
 
   async function boot(toml = ''): Promise<void> {
@@ -408,9 +394,9 @@ describe('POST /api/v1/providers:fetch_models', () => {
 
   it('maps refused connections to network details', async () => {
     await boot();
-    const closed = await listen(() => {});
-    await closeServer(closed.server);
-    const { body } = await postModels({ type: 'openai', base_url: closed.url });
+    const closed = await startHttpFixture(() => {});
+    await closed.close();
+    const { body } = await postModels({ type: 'openai', base_url: closed.origin });
     expect(body.data).toMatchObject({
       ok: false,
       kind: 'network',

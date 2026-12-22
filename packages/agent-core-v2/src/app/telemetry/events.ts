@@ -1,4 +1,5 @@
 import type { DegradedLocation } from '#/app/git/workTree';
+import type { AutoReviewFailureReason } from '#/features/autoReview/review';
 import type { CoreWorktreeErrorCode, UnpushedCommitsBucket, WorktreeOrigin } from '#/features/worktree/app/worktreeTelemetry';
 import type { PromptPredictionCancelReason } from '#/features/promptPrediction/promptPrediction';
 import type { TowerExitReason } from '#/features/tower/tower';
@@ -226,7 +227,13 @@ export interface AutoReviewDecisionEvent {
   decision: 'allow' | 'deny' | 'escalate' | 'failed';
   risk?: 'low' | 'medium' | 'high';
   failure_kind?: 'unavailable' | 'config';
+  failure_reason?: AutoReviewFailureReason;
   duration_ms: number;
+  input_tokens?: number;
+  output_tokens?: number;
+  input_cache_read?: number;
+  input_cache_creation?: number;
+  request_id?: string;
 }
 
 export interface PermissionApprovalResultEvent {
@@ -249,6 +256,7 @@ export interface PlanSubmittedEvent {
 
 export interface PlanResolvedEvent {
   outcome:
+    | 'error'
     | 'approved'
     | 'dismissed'
     | 'rejected_and_exited'
@@ -404,6 +412,17 @@ export interface WaitForCompletedEvent {
 
 export interface ModelSwitchEvent {
   model: string;
+}
+
+export interface ModelSystemPromptAppliedEvent {
+  model: string;
+  config_version?: number;
+}
+
+export interface ClientConfigRefreshEvent {
+  name: string;
+  outcome: 'success' | 'http_error' | 'timeout' | 'network_error' | 'invalid_schema';
+  duration_ms: number;
 }
 
 export interface ThinkingToggleEvent {
@@ -1186,7 +1205,16 @@ export const telemetryEventDefinitions = {
       decision: 'Whether the reviewer allowed, denied, escalated, or failed to decide',
       risk: 'Reviewer risk classification; absent when review failed',
       failure_kind: 'Whether a failed review was unavailable (fell back to native policy) or a config/auth error',
+      failure_reason:
+        "Bounded cause of a failed review: an api_error error_type for reviewer request failures ('other' also covers failures before the request, such as a missing main model), 'deadline' when the review timeout fired, 'config' for invalid review configuration, 'invalid_response' when every attempt returned an unparseable decision, or 'tool_call' when the reviewer attempted a tool call",
       duration_ms: 'Total review time in milliseconds',
+      input_tokens:
+        'Provider-reported reviewer input tokens summed over all attempts (other + cache read + cache creation); absent when no attempt reported usage',
+      output_tokens: 'Provider-reported reviewer output tokens summed over all attempts; absent when no attempt reported usage',
+      input_cache_read: 'Provider-reported reviewer cache-read input tokens summed over all attempts; absent when not reported',
+      input_cache_creation:
+        'Provider-reported reviewer cache-creation input tokens summed over all attempts; absent when no attempt reported usage',
+      request_id: 'Provider request id of the last reviewer attempt that returned one; absent when no attempt returned a request id',
     },
   }),
   permission_approval_result: defineAgentTelemetryEvent<PermissionApprovalResultEvent>({
@@ -1428,6 +1456,25 @@ export const telemetryEventDefinitions = {
     owner: 'kimi-code',
     comment: 'The active model is bound or switched.',
     properties: { model: 'Model alias' },
+  }),
+  model_system_prompt_applied: defineAgentTelemetryEvent<ModelSystemPromptAppliedEvent>({
+    owner: 'kimi-code',
+    comment:
+      'The main agent system prompt uses cloud built-in instructions from the model_system_prompt client config at session bind.',
+    properties: {
+      model: 'Model alias',
+      config_version: 'version field of the model_system_prompt config; absent when the config omits it',
+    },
+  }),
+  client_config_refresh: defineTelemetryEvent<ClientConfigRefreshEvent>({
+    owner: 'kimi-code',
+    comment: 'A network fetch of a client config with the Kimi Code OAuth identity finished.',
+    properties: {
+      name: 'Client config name, such as business_system_prompt or model_system_prompt',
+      outcome:
+        'How the fetch ended: success, http_error for a non-OK status, timeout, network_error for other transport failures, or invalid_schema for an unusable payload',
+      duration_ms: 'Fetch duration in milliseconds',
+    },
   }),
   thinking_toggle: defineAgentTelemetryEvent<ThinkingToggleEvent>({
     owner: 'kimi-code',

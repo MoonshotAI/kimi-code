@@ -8,9 +8,12 @@ import {
   type TuiMouseEvent,
   type Terminal,
   TuiAltScreen,
+  TuiDomScreen,
   TuiMainScreen,
   type WheelScrollLines,
 } from '@moonshot-ai/pi-tui';
+import type { WorkspaceTrustInfo } from '@moonshot-ai/kimi-code-sdk';
+import chalk from 'chalk';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { currentTuiConfig, showSettingsSelector } from '#/tui/commands/config';
@@ -28,6 +31,7 @@ import { UserMessageComponent } from '#/tui/components/messages/user-message';
 import * as userMessages from '#/tui/components/messages/user-message';
 import { ActivityPaneComponent } from '#/tui/components/panes/activity-pane';
 import { BtwPanelComponent } from '#/tui/components/panes/btw-panel';
+import { SurveyPanelComponent } from '#/tui/components/panes/survey-panel';
 import { CHROME_GUTTER } from '#/tui/constant/rendering';
 import { ENABLE_TERMINAL_FOCUS_REPORTING } from '#/tui/constant/terminal';
 import { TRANSCRIPT_GROUPING_TIP } from '#/tui/constant/tips';
@@ -36,6 +40,7 @@ import { ApprovalPanelComponent } from '#/tui/components/dialogs/approval-panel'
 import { ChoicePickerComponent } from '#/tui/components/dialogs/choice-picker';
 import { GoalStartPermissionPromptComponent } from '#/tui/components/dialogs/goal-start-permission-prompt';
 import { SettingsSelectorComponent } from '#/tui/components/dialogs/settings-selector';
+import { TrustPromptComponent } from '#/tui/components/dialogs/trust-prompt';
 import { WorkspaceSelectorComponent } from '#/tui/components/dialogs/workspace-selector';
 import { NotifyController } from '#/tui/controllers/notify';
 import {
@@ -54,6 +59,7 @@ import {
   TERMINAL_FOCUS_OUT,
 } from '#/tui/utils/terminal-focus';
 import { markTranscriptComponent } from '#/tui/utils/transcript-component-metadata';
+import { clipboardHasImage } from '#/utils/clipboard/clipboard-has-image';
 
 import { VirtualTerminal } from '../../../../packages/pi-tui/test/virtual-terminal';
 
@@ -61,6 +67,7 @@ const clipboardText = vi.hoisted(() => ({
   copyTextToClipboard: vi.fn<(text: string) => Promise<'native' | 'osc52'>>(async () => 'native'),
 }));
 vi.mock('#/utils/clipboard/clipboard-text', () => clipboardText);
+vi.mock('#/utils/clipboard/clipboard-has-image', () => ({ clipboardHasImage: vi.fn(async () => false) }));
 
 const WIDTH = 120;
 const HEIGHT = 30;
@@ -129,6 +136,13 @@ async function mountFullscreen(height = HEIGHT): Promise<{
 
 function screenRows(vt: VirtualTerminal): string[] {
   return vt.getViewport().map((row) => stripAnsi(row).trimEnd());
+}
+
+function sameBackgrounds(vt: VirtualTerminal, a: number, b: number): boolean {
+  return Array.from({ length: vt.columns }, (_, x) => vt.getCell(x, a)).every((cell, x) => {
+    const other = vt.getCell(x, b);
+    return cell.bgMode === other.bgMode && cell.bg === other.bg;
+  });
 }
 
 function editorReplacementHost(state: ReturnType<typeof createTUIState>): SlashCommandHost {
@@ -1320,11 +1334,15 @@ describe('fullscreen layout', () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(10_000);
     currentTheme.setTerminalBackground('#282C34');
+    const chalkLevel = chalk.level;
+    chalk.level = 3;
     onTestFinished(() => {
+      chalk.level = chalkLevel;
       currentTheme.setTerminalBackground(undefined);
       vi.useRealTimers();
     });
     const { state, vt } = await mountFullscreen(24);
+    const domHost = state.ui instanceof TuiDomScreen;
     vt.resize(80, 24);
     const onSelect = vi.fn();
     const panel = new GoalStartPermissionPromptComponent({
@@ -1351,7 +1369,11 @@ describe('fullscreen layout', () => {
     await vt.waitForRender();
     rows = screenRows(vt);
     expect(rows.findIndex((row) => row.includes('Switch to Ask When Needed and start'))).toBe(secondChoice);
-    expect(rows[secondChoice - 1]).toContain('❯ Switch to Never Ask and start');
+    expect(rows[domHost ? secondChoice : secondChoice - 1]).toContain(
+      domHost ? '❯ Switch to Ask When Needed and start' : '❯ Switch to Never Ask and start',
+    );
+    expect(!domHost || !rows[secondChoice - 1]!.includes('❯')).toBe(true);
+    expect(!domHost || sameBackgrounds(vt, secondChoice, secondChoice - 1)).toBe(true);
     expect(rows.join('\n')).toContain('Tools are approved automatically. Kimi Code may still ask you questions.');
     expect(rows.join('\n')).not.toContain('Best if you want Kimi Code to keep working while you are away');
 
@@ -1822,12 +1844,47 @@ describe('fullscreen layout', () => {
     expect(onSelect).toHaveBeenCalledTimes(1);
     expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ businessId: 'biz-active' }));
   });
+
+  it.skipIf(TuiAltScreen.prototype instanceof TuiDomScreen)(
+    'lays out the line host once per frame while a trust prompt and a survey are shown',
+    async () => {
+      const { state, vt } = await mountFullscreen();
+      const alt = state.ui as TuiAltScreen;
+      let passes = 0;
+      const dispose = alt.addLayoutEffect(() => {
+        passes++;
+      });
+      const info: WorkspaceTrustInfo = {
+        trusted: false,
+        projectRoot: '/tmp/example-project',
+        gatedMcpServers: [{ name: 'github', transport: 'stdio', command: 'npx', origin: '/tmp/example-project/.mcp.json' }],
+        gatedAdditionalDirs: [],
+        additionalDirSources: [],
+        instructionSources: { agentsMdPaths: [], skills: [], agentProfiles: [], paths: [] },
+        warnings: [],
+      };
+      setEditorSlot(state, new TrustPromptComponent({ info, onSelect: vi.fn() }));
+      state.surveyContainer.addChild(new SurveyPanelComponent({ phase: 'open' }));
+      alt.renderNow();
+      await vt.flush();
+      expect(screenRows(vt).join('\n')).toContain('Trust this project?');
+      expect(screenRows(vt).join('\n')).toContain('How is Kimi doing this session?');
+      expect(passes).toBe(1);
+      passes = 0;
+      vt.resize(WIDTH - 20, HEIGHT - 4);
+      alt.renderNow();
+      await vt.flush();
+      expect(passes).toBe(1);
+      dispose();
+      alt.stop();
+    },
+  );
 });
 
 describe('runtime TUI mode switching', () => {
   function mountKimiTui(
     initialMode: 'regular' | 'fullscreen',
-    options: { copyOnSelect?: boolean; height?: number; wheelScrollLines?: WheelScrollLines } = {},
+    options: { copyOnSelect?: boolean; height?: number; wheelScrollLines?: WheelScrollLines; startEventLoop?: boolean } = {},
   ): {
     tui: KimiTUI;
     vt: VirtualTerminal;
@@ -1872,10 +1929,14 @@ describe('runtime TUI mode switching', () => {
     mountFooter(tui.state);
     setEditorSlot(tui.state, tui.state.editor);
     tui.state.ui.setFocus(tui.state.editor);
-    tui.state.ui.start();
-    onTestFinished(() => {
-      tui.state.ui.stop();
-    });
+    if (options.startEventLoop) {
+      const loop = tui as unknown as { startEventLoop(): void; disposeTerminalTracking(): void };
+      loop.startEventLoop();
+      onTestFinished(() => loop.disposeTerminalTracking());
+    } else {
+      tui.state.ui.start();
+    }
+    onTestFinished(() => tui.state.ui.stop());
     return { tui, vt, setProgress };
   }
 
@@ -2043,6 +2104,90 @@ describe('runtime TUI mode switching', () => {
     vt.sendInput('\u0003');
     expect(clipboardText.copyTextToClipboard).toHaveBeenLastCalledWith('selectable phrase');
     expect((tui.state.ui as TuiAltScreen).hasActiveSelection()).toBe(false);
+  });
+
+  it.each(['regular', 'fullscreen'] as const)('recovers a missed FocusIn on the first key in %s mode', async (mode) => {
+    const { tui, vt } = mountKimiTui(mode, { startEventLoop: true });
+    const { editor, terminalState } = tui.state;
+    const acknowledge = vi.spyOn(tui.programStatus, 'acknowledgeResults');
+    const writes = vi.spyOn(vt, 'write');
+    const expectRecoveries = (count: number) => {
+      expect(acknowledge).toHaveBeenCalledTimes(count);
+      expect(writes.mock.calls.filter(([data]) => data === ENABLE_TERMINAL_FOCUS_REPORTING)).toHaveLength(count);
+    };
+    const cursorVisible = async (text: string) => {
+      await vt.waitForRender();
+      const rows = vt.getViewport();
+      const y = rows.findIndex((line) => line.includes(text));
+      expect(y).toBeGreaterThanOrEqual(0);
+      return vt.getCell(rows[y]!.indexOf(text) + text.length, y).inverse;
+    };
+    const submit = vi.fn();
+    editor.onSubmit = submit;
+    editor.setText('draft');
+    vt.sendInput(TERMINAL_FOCUS_OUT);
+    expect(await cursorVisible('draft')).toBe(false);
+    vt.sendInput('x');
+    expect(await cursorVisible('draftx')).toBe(true);
+    expect(terminalState.focused).toBe(true);
+    expect(editor.terminalFocused).toBe(true);
+    vt.sendInput('y');
+    vt.sendInput(TERMINAL_FOCUS_IN);
+    expect(editor.getText()).toBe('draftxy');
+    expectRecoveries(1);
+
+    vt.sendInput(TERMINAL_FOCUS_OUT);
+    vt.sendInput('\u001B[200~paste\u001B[201~');
+    expect(editor.getText()).toBe('draftxypaste');
+    expectRecoveries(2);
+    vt.sendInput(TERMINAL_FOCUS_OUT);
+    vt.sendInput('\r');
+    expect(submit).toHaveBeenCalledExactlyOnceWith('draftxypaste');
+    expectRecoveries(3);
+  });
+
+  it('recovers before Page Up scrolls a newly switched viewport', async () => {
+    const { tui, vt } = mountKimiTui('regular', { startEventLoop: true });
+    const acknowledge = vi.spyOn(tui.programStatus, 'acknowledgeResults');
+    tui.state.transcriptContainer.addChild(new Text('line\n'.repeat(80), 0, 0));
+    vt.sendInput(TERMINAL_FOCUS_OUT);
+    expect(tui.switchTuiMode('fullscreen').status).toBe('switched');
+    await vt.waitForRender();
+    const viewport = tui.state.ui as TuiAltScreen;
+    const before = viewport.viewportTop;
+    vt.sendInput('\u001B[5~');
+    await vt.waitForRender();
+    expect(viewport.viewportTop).toBeLessThan(before);
+    expect(tui.state.terminalState.focused).toBe(true);
+    expect(acknowledge).toHaveBeenCalledOnce();
+  });
+
+  it('shows the clipboard image hint when Esc restores focus after a missed FocusIn', async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => { vi.useRealTimers(); });
+    const { tui, vt } = mountKimiTui('regular', { startEventLoop: true });
+    await vi.advanceTimersByTimeAsync(0);
+    vt.sendInput(TERMINAL_FOCUS_OUT);
+    vi.mocked(clipboardHasImage).mockResolvedValueOnce(true);
+    const escape = vi.fn();
+    tui.state.editor.onEscape = escape;
+    vt.sendInput('\u001B');
+    expect(escape).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(tui.state.footer.getTransientHint()).toEqual(expect.stringContaining('Image in clipboard'));
+  });
+
+  it('does not re-enable focus reporting on input after tracking stops', () => {
+    const { tui, vt } = mountKimiTui('regular');
+    const dispose = installTerminalFocusTracking(tui.state);
+    vt.sendInput(TERMINAL_FOCUS_OUT);
+    vt.sendInput('\u001B[<0;5;3M');
+    expect(tui.state.terminalState.focused).toBe(false);
+    dispose();
+    const writes = vi.spyOn(vt, 'write');
+    vt.sendInput('x');
+    expect(tui.state.editor.getText()).toBe('x');
+    expect(writes).not.toHaveBeenCalledWith(ENABLE_TERMINAL_FOCUS_REPORTING);
   });
 
   it('re-enables DECSET 1004 after fullscreen -> regular while preserving listener order (ClipboardImageHint before TerminalFocus)', async () => {

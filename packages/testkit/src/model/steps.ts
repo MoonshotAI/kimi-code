@@ -40,6 +40,10 @@ export function thinkSigned(text: string, signature: string, then?: ReplyStep): 
   return prepend([{ type: 'think', text, signature }], `thinkSigned(${JSON.stringify(text)})`, then);
 }
 
+export function thinkRedacted(data: string, then?: ReplyStep): ReplyStep {
+  return prepend([{ type: 'redacted_think', data }], `thinkRedacted(${JSON.stringify(data)})`, then);
+}
+
 export interface CallOptions {
   readonly text?: string;
   readonly id?: string;

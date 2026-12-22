@@ -2411,6 +2411,7 @@ describe('server-v2 /api/v1/sessions', () => {
     try {
       const created = await postJson<SessionWire>('/api/v1/sessions', { cwd: worktree });
       const id = created.body.data.id;
+      await settleSessionIndexReadModel(server as RunningServer);
       await closeSessionById((server as RunningServer).core.accessor, id);
       git(main, 'worktree', 'remove', '--force', worktree);
 
@@ -2794,6 +2795,21 @@ describe('server-v2 /api/v1/sessions', () => {
     await new Promise<void>((resolve) => {
       setImmediate(resolve);
     });
+
+    const coldCreated = await postJson<SessionWire>('/api/v1/sessions', { metadata: { cwd } });
+    const coldId = coldCreated.body.data.id;
+    await closeSessionById((server as RunningServer).core.accessor, coldId);
+    const coldPredicted = await postJson<{ prediction: string | null }>(`/api/v1/sessions/${coldId}:predict-prompt`, {
+      prediction_id: 'cold-prediction',
+      expected_turn_id: 0,
+    });
+    expect(coldPredicted.body.data).toEqual({ prediction: null });
+    expect(getLiveSessionById((server as RunningServer).core.accessor, coldId)).toBeUndefined();
+    const coldCancelled = await postJson<{ cancelled: boolean }>(`/api/v1/sessions/${coldId}:cancel-prompt-prediction`, {
+      prediction_id: 'cold-prediction',
+    });
+    expect(coldCancelled.body.data).toEqual({ cancelled: false });
+    expect(getLiveSessionById((server as RunningServer).core.accessor, coldId)).toBeUndefined();
   });
 
   it('cold-loads a persisted session on :undo and reports an unknown turn instead of 40401', async () => {
@@ -4969,7 +4985,9 @@ describe('POST /api/v1/sessions/{id}:wait and live turns buffer flush', () => {
       expect(JSON.stringify(forkedLoop.history())).not.toContain('second question');
 
       model.hold('fork-second-gate').release();
-      await expect(loop.waitPrompt(queuedPromptId, 'settled')).resolves.toMatchObject({ state: 'completed' });
+      await vi.waitFor(() => {
+        expect(loop.promptSnapshot(queuedPromptId)?.state).toBe('completed');
+      });
       expect(
         loop.history()
           .filter((message) => message.role === 'assistant')
@@ -5144,6 +5162,112 @@ kapTest(':wait reports a finished turn only after the session wrote it to disk, 
   const sessionDir = sessionDirOf(kap.server.core.accessor.get(IBootstrapService).homeDir, `sessions/${session.workspace_id}`, session.id);
   const wire = await readFile(join(sessionDir, 'agents', MAIN_AGENT_ID, 'wire.jsonl'), 'utf8');
   expect(wire.split('\n').filter((line) => line !== '').map((line) => (JSON.parse(line) as { type: string }).type)).toContain('turn.ended');
+});
+
+kapTest(':wait keeps waiting for received prompts that have not started, wakes on a pending approval, while the legacy POST still answers running only once it starts', { timeout: 30_000 }, async ({ kap, model }) => {
+  model.script(say('Answer after the hook.'), say('Answer for the other client.'), say('Answer for the queued prompt.'), say('Legacy answer.'));
+  const session = await kap.createSession();
+  const agent = await ensureMainAgent((await resumeSessionById(kap.server.core.accessor, session.id))!);
+  const loop = agent.accessor.get(IAgentLoopService);
+  await loop.ready();
+  const entries: Array<() => void> = [];
+  const hook = loop.addLoopHook({
+    id: 'test-hold-turn-start',
+    point: 'turn.starting',
+    hook: () => new Promise<undefined>((resolve) => {
+      entries.push(() => resolve(undefined));
+    }),
+  });
+  try {
+    const ack = await kap.prompt(session.id, 'Received but not started.', { promptId: 'wait-pending' });
+    expect(ack).toMatchObject({ prompt_id: 'wait-pending', submitted: true, accepted_as: 'turn' });
+    await vi.waitFor(() => expect(entries).toHaveLength(1));
+    const pending = await kap.wait(session.id, 200);
+    expect(pending.timed_out).toBe(true);
+    expect(pending.pending_interactions).toEqual([]);
+
+    const waiting = kap.wait(session.id, 10_000);
+    entries[0]!();
+    const settled = await waiting;
+    expect(settled.timed_out).toBe(false);
+    expect(settled.session.activity).toBe('idle');
+    expect(model.requests('main')).toHaveLength(1);
+
+    loop.submit({
+      role: 'user',
+      content: [{ type: 'text', text: 'From another client.' }],
+      attributes: { promptId: 'other-client', origin: { kind: 'user' } },
+    });
+    await vi.waitFor(() => expect(entries).toHaveLength(2));
+    loop.submit({
+      role: 'user',
+      content: [{ type: 'text', text: 'Queued behind it.' }],
+      attributes: { promptId: 'queued-behind', origin: { kind: 'user' } },
+    });
+    expect((await kap.wait(session.id, 200)).timed_out).toBe(true);
+    let pendingWaitSettled = false;
+    const pendingWait = kap.wait(session.id, 10_000).then((result) => {
+      pendingWaitSettled = true;
+      return result;
+    });
+    entries[1]!();
+    await vi.waitFor(() => expect(entries).toHaveLength(3));
+    expect(model.requests('main')).toHaveLength(2);
+    expect(pendingWaitSettled).toBe(false);
+    const parked = interactions.enqueue({
+      id: 'approval_wait_pending_input',
+      kind: 'approval',
+      payload: { toolCallId: 'tc_wait_pending_input', toolName: 'Bash', action: 'run', display: { command: 'echo ok' } },
+      tags: { agentId: MAIN_AGENT_ID, sessionId: session.id, toolCallId: 'tc_wait_pending_input' },
+    });
+    const woke = await pendingWait;
+    expect(woke.timed_out).toBe(false);
+    expect(woke.pending_interactions.map((item) => item.interaction_id)).toEqual([parked.id]);
+    await kap.rest.post(`/api/v1/sessions/${session.id}/interactions/${parked.id}`, { kind: 'approval', decision: 'approved' });
+    const queuedWait = kap.wait(session.id, 10_000);
+    entries[2]!();
+    expect((await queuedWait).timed_out).toBe(false);
+    expect(model.requests('main')).toHaveLength(3);
+
+    let releaseSettings!: () => void;
+    const settingsGate = new Promise<void>((resolve) => { releaseSettings = resolve; });
+    const setModel = vi.spyOn(loop, 'setModel').mockImplementationOnce(async () => {
+      await settingsGate;
+      throw new Error2(ErrorCodes.REQUEST_INVALID, 'model is not available');
+    });
+    const rejected = kap.rest.put(`/api/v1/sessions/${session.id}/prompts/other-client-preparing`, {
+      content: [{ type: 'text', text: 'Still being prepared by another client.' }],
+      model: 'example-model',
+    }).catch((error: unknown) => error);
+    await vi.waitFor(() => expect(setModel).toHaveBeenCalledOnce());
+    expect((await kap.wait(session.id, 200)).timed_out).toBe(true);
+    const preparingWait = kap.wait(session.id, 10_000);
+    releaseSettings();
+    await expect(rejected).resolves.toMatchObject({ code: 40001 });
+    const afterRejection = await preparingWait;
+    expect(afterRejection.timed_out).toBe(false);
+    expect(afterRejection.session.activity).toBe('idle');
+    expect(entries).toHaveLength(3);
+    setModel.mockRestore();
+
+    let legacySettled = false;
+    const legacy = kap.rest.post<{ readonly status: string }>(`/api/v1/sessions/${session.id}/prompts`, {
+      prompt_id: 'legacy-pending',
+      content: [{ type: 'text', text: 'Legacy prompt.' }],
+    }).then((item) => {
+      legacySettled = true;
+      return item;
+    });
+    await vi.waitFor(() => expect(entries).toHaveLength(4));
+    expect(legacySettled).toBe(false);
+    entries[3]!();
+    await expect(legacy).resolves.toMatchObject({ prompt_id: 'legacy-pending', status: 'running' });
+    expect((await kap.wait(session.id, 10_000)).session.activity).toBe('idle');
+    expect(model.requests('main')).toHaveLength(4);
+  } finally {
+    hook.dispose();
+    for (const release of entries) release();
+  }
 });
 
 kapTest('continues a failed turn woken by an injection prompt', { timeout: 30_000 }, async ({ kap, model }) => {
@@ -5488,6 +5612,66 @@ kapTest('a session with no default model opens with no displayed model and a mod
     modelFrames.findIndex((frame) => frame['type'] === 'notice'),
   );
   await channel.close();
+});
+
+const webSessionTest = base.extend<KapFixtures<RunningServer>>(kapFixtures({
+  startServer,
+  env: PRODUCT_DEFAULT_READ_MODEL,
+  serverOptions: { clientKind: 'cli/web' },
+}));
+
+webSessionTest('keeps the first Web session title when two turns finish during the visibility refresh', async ({ kap, model, signal }) => {
+  const first = 'Ask the earlier question.';
+  const followUp = 'Ask for a long answer.';
+  const { id } = await kap.createSession();
+  const core = kap.server.core.accessor;
+  const session = getLiveSessionById(core, id)!;
+  const main = await ensureMainAgent(session);
+  const loop = main.accessor.get(IAgentLoopService);
+  await drainSessionMetadataWrites();
+
+  const scope = session.accessor.get(ISessionContext).metaScope;
+  const store = core.get(IAtomicDocumentStore);
+  const get = store.get.bind(store);
+  const visibility = vi.spyOn(session.accessor.get(ISessionMetadata), 'addVisibleClients');
+  const started = deferred();
+  const resume = deferred();
+  signal.addEventListener('abort', () => resume.resolve(), { once: true });
+  const reads = vi.spyOn(store, 'get').mockImplementation(async (s, key) => {
+    const refreshing = s === scope && key === 'state.json' && visibility.mock.calls.length > 0;
+    const snapshot = await get(s, key);
+    if (refreshing && !started.settled) {
+      started.resolve();
+      await resume.promise;
+    }
+    return snapshot;
+  });
+  try {
+    core.get(ISessionLockService).release(id);
+    model.script(say('Earlier answer.'), say('Follow-up answer.'));
+    for (const [index, prompt] of [first, followUp].entries()) {
+      await kap.prompt(id, prompt);
+      await until('the turn to finish during the visibility read', () => {
+        const state = loop.snapshot();
+        return started.settled && model.requests('main')[index]?.state === 'finished' &&
+          state.state === 'idle' && !state.hasPendingRequests;
+      });
+      expect(await kap.session(id)).toMatchObject({ title: first, last_prompt: prompt });
+    }
+  } finally {
+    resume.resolve();
+    reads.mockRestore();
+    visibility.mockRestore();
+    await drainSessionMetadataWrites();
+  }
+
+  expect(model.requests('main').map(request => request.state)).toEqual(['finished', 'finished']);
+  expect(await kap.session(id)).toMatchObject({ title: first, last_prompt: followUp });
+  const page = await kap.rest.get<PageWire>('/api/v1/sessions');
+  expect(page.items.find(item => item.id === id)).toMatchObject({ title: first, last_prompt: followUp });
+  expect(await store.get(scope, 'state.json')).toMatchObject({
+    title: first, titleKind: 'replaceable', lastPrompt: followUp,
+  });
 });
 
 kapTest('lists a quick turn prompt as the session title before its metadata write reaches the disk', { timeout: 30_000 }, async ({ kap, model }) => {
