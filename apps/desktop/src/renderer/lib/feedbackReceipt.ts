@@ -1,7 +1,7 @@
 import { dismissToastByKey, nextToastKey, onToast, toast } from '../client/client';
 import type { ToastOptions } from '../ui';
 import { getKimiWebApi } from '../api';
-import { i18n } from '../i18n/instance';
+import { i18n } from '../locale';
 import { collectFeedbackDiagnostics } from './feedbackDiagnostics';
 import { classifyFeedbackClientError } from './feedbackTelemetry';
 import { track } from './track';

@@ -1,4 +1,4 @@
-import { createKimiI18n, detect } from './index';
+import { createKimiI18n, detect } from './i18n';
 import { safeSetString, STORAGE_KEYS } from '@moonshot-ai/app-core/lib';
 
 export const availableLocales = [

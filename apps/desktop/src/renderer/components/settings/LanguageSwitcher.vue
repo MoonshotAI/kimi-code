@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n';
-import { availableLocales, setLocale, type LocaleCode } from '../../i18n/instance';
+import { availableLocales, setLocale, type LocaleCode } from '../../locale';
 import { track } from '../../lib/track';
 import { SegmentedControl } from '../../ui';
 

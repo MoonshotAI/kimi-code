@@ -7,7 +7,7 @@ import type { ManagedQuotaResult, ManagedWorkspace } from '../api/types';
 import { showWorkspaceSwitchFailureToast } from '../lib/workspaceSwitchToast';
 import { toast, useKimiWebClient, type ColorScheme } from '../client/client';
 import { useConfirmDialog } from '../client/composables';
-import { availableLocales, setLocale, type LocaleCode } from '../i18n/instance';
+import { availableLocales, setLocale, type LocaleCode } from '../locale';
 import { resolvedBindingKeys } from '../composables/useShortcuts';
 import {
   formatQuotaLabel,

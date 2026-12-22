@@ -19,7 +19,6 @@ const LAYER_DIRS = {
   'app-ui': 'apps/desktop/src/renderer/ui/',
   'app-i18n': 'apps/desktop/src/renderer/i18n/',
 };
-const DESKTOP_RENDERER_FILES = new Set(['apps/desktop/src/renderer/i18n/instance.ts']);
 const APP_PACKAGES_DIR = 'apps/desktop/packages';
 const APP_PACKAGES = Object.entries(LAYER_DIRS)
   .filter(([layer, dir]) => dir === `${APP_PACKAGES_DIR}/${layer}/src/`)
@@ -87,7 +86,6 @@ export function isCheckedFile(file) {
 }
 
 export function packageOfFile(file) {
-  if (DESKTOP_RENDERER_FILES.has(file)) return 'desktop:renderer';
   const layer = Object.keys(LAYER_DIRS).find((key) => file.startsWith(LAYER_DIRS[key]));
   if (layer !== undefined) return layer;
   if (file.startsWith('apps/desktop/src/main/')) return 'desktop:main';

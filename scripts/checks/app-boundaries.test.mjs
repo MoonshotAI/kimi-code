@@ -118,7 +118,6 @@ await test('packageOfFile maps flattened layer directories to their layer before
 await test('packageOfFile recognizes app-i18n and enforces its upward boundary while allowing self-imports', () => {
   const file = 'apps/desktop/src/renderer/i18n/createKimiI18n.ts';
   assert.equal(packageOfFile(file), 'app-i18n');
-  assert.equal(packageOfFile('apps/desktop/src/renderer/i18n/instance.ts'), 'desktop:renderer');
   const counts = measure({
     [file]: 'import { sessionsStore } from "../client/stores";\nimport { zh } from "./index";',
     'apps/desktop/src/renderer/i18n/index.ts': 'export const zh = 1;',

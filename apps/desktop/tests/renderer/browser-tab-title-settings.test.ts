@@ -38,7 +38,7 @@ describe('BrowserTabTitleSetting placement and interactions', () => {
     const { KimiI18nKey } = await import('../../src/renderer/i18n');
     const { initClientApi, setKimiClientDeps, startKimiClient } = await import('../../src/renderer/client/client');
     const { clientPinia } = await import('../../src/renderer/client/stores');
-    const { default: i18n } = await import('../../src/renderer/i18n/instance');
+    const { default: i18n } = await import('../../src/renderer/locale');
     const { default: SettingsDialog } = await import(
       '../../src/renderer/components/settings/SettingsDialog.vue'
     );
@@ -75,7 +75,7 @@ describe('BrowserTabTitleSetting placement and interactions', () => {
     const { initClientApi, setKimiClientDeps, startKimiClient } = await import('../../src/renderer/client/client');
     const { useBrowserTabTitle } = await import('../../src/renderer/client/composables');
     const { clientPinia } = await import('../../src/renderer/client/stores');
-    const { default: i18n } = await import('../../src/renderer/i18n/instance');
+    const { default: i18n } = await import('../../src/renderer/locale');
     const { default: SettingsDialog } = await import(
       '../../src/renderer/components/settings/SettingsDialog.vue'
     );

@@ -84,7 +84,7 @@ async function mountAccountSettings(options: MountOptions = {}): Promise<{
 }> {
   const { IconResolverKey } = await import('../../src/renderer/ui');
   const { KimiI18nKey } = await import('../../src/renderer/i18n');
-  const { default: i18n } = await import('../../src/renderer/i18n/instance');
+  const { default: i18n } = await import('../../src/renderer/locale');
   const { default: SettingsDialog } = await import(
     '../../src/renderer/components/settings/SettingsDialog.vue'
   );
