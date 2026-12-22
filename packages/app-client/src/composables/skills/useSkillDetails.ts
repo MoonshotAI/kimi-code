@@ -50,9 +50,7 @@ export function useSkillDetails(options: {
 
   const scopeText = computed(() => {
     const current = skill.value;
-    if (current.source === 'builtin') return t('plugins.skills.scopeBuiltin');
-    if (current.source === 'plugin') return t('plugins.skills.followPlugin', { name: current.plugin?.name ?? '' });
-    if (current.scope === 'project') {
+    if (current.source === 'custom' && current.scope === 'project') {
       return t('plugins.skills.scopeProject', { name: projectName.value ?? current.projectDir ?? '' });
     }
     return t('plugins.skills.scopeGlobal');

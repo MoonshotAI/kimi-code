@@ -414,6 +414,10 @@ describe('PluginsView', () => {
         shortDescription: 'Organization standards',
         installedPlugin: installed('acme-org', 'custom', { displayName: 'Acme Org', managed: true }),
       }),
+      row('market-kit', {
+        displayName: 'Market Kit',
+        installedPlugin: installed('market-kit', 'marketplace', { displayName: 'Market Kit' }),
+      }),
     );
     await mountPanel();
     const tabs = [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
@@ -421,20 +425,24 @@ describe('PluginsView', () => {
     await settle();
 
     const pluginRow = host.querySelector<HTMLElement>('[data-plugin-row="acme-org"]')!;
+    const managedRow = pluginRow.closest<HTMLElement>('.ext-item')!;
     expect(pluginRow.textContent).toContain('Enterprise');
     expect(host.querySelector('[data-origin="managed"]')?.contains(pluginRow)).toBe(true);
     const sectionTitles = [...host.querySelectorAll<HTMLElement>('.pp-installed-section')]
       .filter((section) => section.style.display !== 'none')
       .map((section) => section.querySelector('.ext-group-title')?.textContent?.trim());
-    expect(sectionTitles).toEqual(['Custom', 'Enterprise']);
-    const toggle = host.querySelector<HTMLButtonElement>('.plugin-actions [role="switch"]');
+    expect(sectionTitles).toEqual(['Custom', 'From marketplace', 'Enterprise']);
+    const toggle = managedRow.querySelector<HTMLButtonElement>('.plugin-actions [role="switch"]');
     expect(toggle?.disabled).toBe(true);
-    const moreActions = buttons().find((button) => button.getAttribute('aria-label') === 'More actions');
-    expect(moreActions).toBeUndefined();
     expect(buttons().some((button) => button.textContent?.trim() === 'Update')).toBe(false);
 
-    pluginRow.click();
+    managedRow.querySelector<HTMLButtonElement>('[aria-label="More actions"]')!.click();
     await settle();
+    [...managedRow.querySelectorAll<HTMLElement>('.plugin-actions__menu .ui-menu-item')]
+      .find((item) => item.textContent?.trim() === 'View details')!
+      .click();
+    await settle();
+    expect(host.querySelector('.plugin-details')?.textContent).toContain('Acme Org');
     expect(host.querySelector('.plugin-details')?.textContent).toContain('Enterprise');
     expect(host.querySelector('.plugin-details__tagline')?.textContent?.trim()).toBe('Organization standards');
     const detailsToggle = host.querySelector<HTMLButtonElement>('.plugin-details .plugin-actions [role="switch"]');

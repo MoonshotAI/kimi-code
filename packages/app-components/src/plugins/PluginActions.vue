@@ -217,7 +217,7 @@ async function removePlugin(): Promise<void> {
     </span>
     <template v-else-if="row.installedPlugin && !installing">
       <span
-        v-if="!managed"
+        v-if="!managed || surface !== 'detail'"
         :class="surface === 'detail' ? undefined : 'ext-reveal'"
       >
         <IconButton
@@ -378,11 +378,13 @@ async function removePlugin(): Promise<void> {
             <Icon name="info" size="sm" />
             {{ t('plugins.viewDetails') }}
           </MenuItem>
-          <MenuItem v-if="surface !== 'detail'" separator />
-          <MenuItem danger :disabled="rowBusy || managed" @click="requestRemove">
-            <Icon name="trash" size="sm" />
-            {{ t('plugins.uninstallPlugin') }}
-          </MenuItem>
+          <template v-if="!managed">
+            <MenuItem v-if="surface !== 'detail'" separator />
+            <MenuItem danger :disabled="rowBusy" @click="requestRemove">
+              <Icon name="trash" size="sm" />
+              {{ t('plugins.uninstallPlugin') }}
+            </MenuItem>
+          </template>
         </Menu>
       </Transition>
     </template>

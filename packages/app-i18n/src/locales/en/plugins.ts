@@ -125,8 +125,6 @@ export default {
     filePath: 'File path',
     scopeGlobal: 'Global',
     scopeProject: 'Project · {name}',
-    followPlugin: 'Follows plugin {name}',
-    scopeBuiltin: 'Built-in',
     enableSkill: 'Enable skill',
     download: 'Download',
     emptyFiles: 'No files to preview',

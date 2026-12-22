@@ -592,7 +592,7 @@ describe('PluginsView skills tab', () => {
     rowByTitle('acme-helper').querySelector<HTMLButtonElement>('.ext-item__main')!.click();
     await settle();
     expect(host.querySelector('.skill-details__note')?.textContent).toBe('由插件 Acme Tools 提供，停用或删除请到插件详情');
-    expect(host.querySelector('.skill-details__meta')?.textContent).toContain('跟随插件 Acme Tools');
+    expect(host.querySelector('.skill-details__meta dd')?.textContent?.trim()).toBe('全局');
     expect(host.querySelector('.skill-details [role="switch"]')).toBeNull();
     expect(host.querySelector('.skill-details .ext-row-menu')).not.toBeNull();
 
@@ -601,6 +601,7 @@ describe('PluginsView skills tab', () => {
     rowByTitle('write-goal').querySelector<HTMLButtonElement>('.ext-item__main')!.click();
     await settle();
     expect(apiMock.listSkillFiles).toHaveBeenCalledWith({ builtin: 'write-goal' });
+    expect(host.querySelector('.skill-details__meta dd')?.textContent?.trim()).toBe('全局');
     expect(host.querySelector('.skill-details__meta')?.textContent).not.toContain('文件路径');
     expect(host.querySelector('.skill-details .ext-row-menu')).toBeNull();
   });

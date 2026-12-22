@@ -36,8 +36,8 @@ const { installedRows, installedGroups } = usePlugins({ locale });
 
 const sections = computed(() => [
   { key: 'custom', title: t('settings.plugins.custom'), rows: installedGroups.value.custom.filter((row) => matchesPluginSearch(row, props.search)) },
-  { key: 'managed', title: t('settings.plugins.managed'), rows: installedGroups.value.managed.filter((row) => matchesPluginSearch(row, props.search)) },
   { key: 'marketplace', title: t('settings.plugins.marketplaceGroup'), rows: installedGroups.value.marketplace.filter((row) => matchesPluginSearch(row, props.search)) },
+  { key: 'managed', title: t('settings.plugins.managed'), rows: installedGroups.value.managed.filter((row) => matchesPluginSearch(row, props.search)) },
 ]);
 const hasVisibleRows = computed(() => sections.value.some((section) => section.rows.length > 0));
 const searching = computed(() => props.search.trim() !== '');

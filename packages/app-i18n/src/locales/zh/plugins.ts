@@ -125,8 +125,6 @@ export default {
     filePath: '文件路径',
     scopeGlobal: '全局',
     scopeProject: '项目 · {name}',
-    followPlugin: '跟随插件 {name}',
-    scopeBuiltin: '内置',
     enableSkill: '启用技能',
     download: '下载',
     emptyFiles: '暂无可查看的文件',
