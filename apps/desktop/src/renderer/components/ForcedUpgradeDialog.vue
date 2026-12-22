@@ -3,7 +3,7 @@ import { computed, onUnmounted, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Button, Dialog } from '@moonshot-ai/app-ui';
 import { formatDuration } from '@moonshot-ai/app-core/lib';
-import { Markdown } from '@moonshot-ai/app-markdown';
+import { Markdown } from '../markdown';
 import { useUpdateStatus } from '../client/composables';
 import { configStore } from '../client/stores';
 import { createForcedUpgradeController, resolveForcedUpgradeChannel } from '../lib/forcedUpgrade';

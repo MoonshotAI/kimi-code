@@ -174,9 +174,6 @@ importers:
       '@moonshot-ai/app-i18n':
         specifier: workspace:*
         version: link:packages/app-i18n
-      '@moonshot-ai/app-markdown':
-        specifier: workspace:*
-        version: link:packages/app-markdown
       '@moonshot-ai/app-ui':
         specifier: workspace:*
         version: link:packages/app-ui
@@ -237,6 +234,9 @@ importers:
       katex:
         specifier: ^0.17.0
         version: 0.17.0
+      markstream-vue:
+        specifier: 2.0.19
+        version: 2.0.19(patch_hash=e379fa73cafd4b419eba05e1f2666d9749b11ca264bb8384635b219c60356a1d)(katex@0.17.0)(mermaid@11.15.0)(stream-diffs@0.0.2(@shikijs/themes@4.6.0)(react-dom@19.2.5(react@19.2.5))(react@19.2.5)(vue@3.5.35(typescript@6.0.2)))(vue-i18n@11.4.22(vue@3.5.35(typescript@6.0.2)))(vue@3.5.35(typescript@6.0.2))
       mermaid:
         specifier: ^11.15.0
         version: 11.15.0
@@ -258,6 +258,12 @@ importers:
       shiki:
         specifier: 4.3.1
         version: 4.3.1
+      stream-diffs:
+        specifier: 0.0.2
+        version: 0.0.2(@shikijs/themes@4.6.0)(react-dom@19.2.5(react@19.2.5))(react@19.2.5)(vue@3.5.35(typescript@6.0.2))
+      stream-markdown-parser:
+        specifier: ~1.2.20
+        version: 1.2.27
       tar:
         specifier: ^7.5.13
         version: 7.5.19
@@ -291,6 +297,9 @@ importers:
       vue-tsc:
         specifier: ~3.2.0
         version: 3.2.9(typescript@6.0.2)
+      yaml:
+        specifier: ^2.9.0
+        version: 2.9.1
       yauzl:
         specifier: ^3.3.0
         version: 3.3.0
@@ -438,58 +447,6 @@ importers:
       vue:
         specifier: ^3.5.35
         version: 3.5.35(typescript@6.0.2)
-      vue-tsc:
-        specifier: ~3.2.0
-        version: 3.2.9(typescript@6.0.2)
-
-  apps/desktop/packages/app-markdown:
-    dependencies:
-      '@moonshot-ai/app-composer':
-        specifier: workspace:^
-        version: link:../app-composer
-      '@moonshot-ai/app-core':
-        specifier: workspace:*
-        version: link:../app-core
-      '@moonshot-ai/app-i18n':
-        specifier: workspace:*
-        version: link:../app-i18n
-      '@moonshot-ai/app-ui':
-        specifier: workspace:*
-        version: link:../app-ui
-      katex:
-        specifier: ^0.17.0
-        version: 0.17.0
-      markstream-vue:
-        specifier: 2.0.19
-        version: 2.0.19(patch_hash=e379fa73cafd4b419eba05e1f2666d9749b11ca264bb8384635b219c60356a1d)(katex@0.17.0)(mermaid@11.15.0)(stream-diffs@0.0.2(@shikijs/themes@4.6.0)(react-dom@19.2.5(react@19.2.5))(react@19.2.5)(vue@3.5.35(typescript@6.0.2)))(vue-i18n@11.4.22(vue@3.5.35(typescript@6.0.2)))(vue@3.5.35(typescript@6.0.2))
-      stream-diffs:
-        specifier: 0.0.2
-        version: 0.0.2(@shikijs/themes@4.6.0)(react-dom@19.2.5(react@19.2.5))(react@19.2.5)(vue@3.5.35(typescript@6.0.2))
-      yaml:
-        specifier: ^2.9.0
-        version: 2.9.1
-    devDependencies:
-      '@moonshot-ai/testkit':
-        specifier: workspace:^
-        version: link:../../../../packages/testkit
-      '@moonshot-ai/vite-preset':
-        specifier: workspace:*
-        version: link:../../../../packages/vite-preset
-      stream-markdown-parser:
-        specifier: ~1.2.20
-        version: 1.2.27
-      typescript:
-        specifier: 6.0.2
-        version: 6.0.2
-      vitest:
-        specifier: 4.1.4
-        version: 4.1.4(@types/node@24.19.2)(@vitest/coverage-v8@4.1.4)(jsdom@26.1.0)(msw@2.15.0(@types/node@24.19.2)(typescript@6.0.2))(vite@8.1.7(@types/node@24.19.2)(esbuild@0.27.7)(jiti@2.6.1)(tsx@4.21.0)(yaml@2.9.1))
-      vue:
-        specifier: ^3.5.35
-        version: 3.5.35(typescript@6.0.2)
-      vue-i18n:
-        specifier: ^11.4.5
-        version: 11.4.22(vue@3.5.35(typescript@6.0.2))
       vue-tsc:
         specifier: ~3.2.0
         version: 3.2.9(typescript@6.0.2)

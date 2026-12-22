@@ -52,7 +52,7 @@ import 'markstream-vue/index.px.css';
 import './codeScrollbars.css';
 import 'katex/dist/katex.min.css';
 
-interface FilePreviewRequest {
+export interface FilePreviewRequest {
   path: string;
   line?: number;
   urlSuffix?: string;

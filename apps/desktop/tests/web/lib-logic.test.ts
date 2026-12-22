@@ -3,7 +3,7 @@ import {
   collectFilePathAliases,
   findFilePathLinks,
   parseFilePathLinkCandidate,
-} from '@moonshot-ai/app-markdown/lib/filePathLinks';
+} from '../../src/renderer/markdown/lib/filePathLinks';
 import { parseDiff } from '@moonshot-ai/app-core/client';
 import { buildDiffLines, buildWholeFileDiffLines, buildVerbatimDiffLines, splitLines } from '@moonshot-ai/app-core/client';
 import { buildEditDiffLines, buildWriteContent, toolFilePath } from '@moonshot-ai/app-core/client';

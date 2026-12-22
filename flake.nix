@@ -73,7 +73,6 @@
         ./apps/desktop/packages/app-composer
         ./apps/desktop/packages/app-core
         ./apps/desktop/packages/app-i18n
-        ./apps/desktop/packages/app-markdown
         ./apps/desktop/packages/app-ui
         ./apps/kimi-code
         ./apps/vscode
@@ -91,7 +90,6 @@
         "@moonshot-ai/app-composer"
         "@moonshot-ai/app-core"
         "@moonshot-ai/app-i18n"
-        "@moonshot-ai/app-markdown"
         "@moonshot-ai/app-ui"
         "@moonshot-ai/core"
         "@moonshot-ai/kap-server"

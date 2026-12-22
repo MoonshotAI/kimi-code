@@ -4,7 +4,7 @@ import { useI18n } from 'vue-i18n';
 import { Icon } from '@moonshot-ai/app-ui';
 import { HistoryStateKey, PinScrollKey } from '@moonshot-ai/app-core/contracts';
 import BlockList from './BlockList.vue';
-import { Markdown } from '@moonshot-ai/app-markdown';
+import { Markdown } from '../../markdown';
 import ThinkingBlock from './ThinkingBlock.vue';
 import RequestDebugRow from './RequestDebugRow.vue';
 import ActivityRun from './ActivityRun.vue';

@@ -2,7 +2,7 @@
 import { computed, createApp, h, nextTick, reactive, type App } from 'vue';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('@moonshot-ai/app-markdown', async () => {
+vi.mock('../../../src/renderer/markdown', async () => {
   const vue = await import('vue');
   return { Markdown: vue.defineComponent({ name: 'Markdown', props: { text: String }, setup: (props) => () => vue.h('div', { class: 'md-stub' }, props.text) }) };
 });

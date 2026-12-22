@@ -6,7 +6,7 @@ import { STORAGE_KEYS } from '@moonshot-ai/app-core/lib';
 import { useConfirmDialog } from '../../src/renderer/client/composables';
 import { ConfirmDialogHost } from '../../src/renderer/features';
 
-vi.mock('@moonshot-ai/app-markdown', () => ({
+vi.mock('../../src/renderer/markdown', () => ({
   Markdown: defineComponent({ render: () => h('div') }),
   HistoryImageCacheKey: Symbol('HistoryImageCache'),
   createHistoryImageCache: () => ({}),

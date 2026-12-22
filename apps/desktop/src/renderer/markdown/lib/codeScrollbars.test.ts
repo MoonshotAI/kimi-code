@@ -294,7 +294,7 @@ describe('code block overlay chrome', () => {
 
   it('keeps code block overlay styles and tokens free of edge mask compositing', () => {
     const styles = readFileSync(resolve(__dirname, '../codeScrollbars.css'), 'utf8');
-    const tokens = readFileSync(resolve(__dirname, '../../../app-ui/src/markdown-tokens.css'), 'utf8');
+    const tokens = readFileSync(resolve(__dirname, '../../../../packages/app-ui/src/markdown-tokens.css'), 'utf8');
     expect(styles).not.toContain('.md-code-edges');
     expect(styles).not.toContain('mask-image');
     expect(styles).not.toContain('mask-composite');

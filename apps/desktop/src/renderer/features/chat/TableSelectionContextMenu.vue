@@ -3,7 +3,7 @@ import { nextTick, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useWarningsStore } from '../../client/stores';
 import { copyTextToClipboard } from '@moonshot-ai/app-core/lib';
-import { selectEntireTable, tableSelectionText, type TableCopyFormat } from '@moonshot-ai/app-markdown';
+import { selectEntireTable, tableSelectionText, type TableCopyFormat } from '../../markdown';
 import { Icon, Menu, MenuItem, menuNavigationIndex } from '@moonshot-ai/app-ui';
 import { useAnchoredMenu } from '../composables/useAnchoredMenu';
 

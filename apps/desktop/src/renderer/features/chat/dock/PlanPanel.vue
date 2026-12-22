@@ -2,7 +2,7 @@
 import { useI18n } from 'vue-i18n';
 import { computed, inject } from 'vue';
 import { Icon, Link } from '@moonshot-ai/app-ui';
-import { Markdown } from '@moonshot-ai/app-markdown';
+import { Markdown } from '../../../markdown';
 import { panelApiKey } from '../../../client/panel';
 import { useKimiWebClient } from '../../../client/client';
 import type { SessionPlan } from '@moonshot-ai/app-core/api';

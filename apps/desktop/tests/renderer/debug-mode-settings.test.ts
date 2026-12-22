@@ -7,7 +7,7 @@ import { useDebugContextOverlay } from '../../src/renderer/client/composables';
 import { createFakeKimiWebApi } from '../../src/renderer/client/testing';
 import { setDebugModeEnabled } from '../../src/renderer/client/lib/trace';
 
-vi.mock('@moonshot-ai/app-markdown', () => ({
+vi.mock('../../src/renderer/markdown', () => ({
   Markdown: defineComponent({ render: () => h('div') }),
   HistoryImageCacheKey: Symbol('HistoryImageCache'),
   createHistoryImageCache: () => ({}),

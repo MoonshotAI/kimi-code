@@ -1,5 +1,5 @@
 import { onScopeDispose, type Ref } from 'vue';
-import { clearTableSelection } from '@moonshot-ai/app-markdown';
+import { clearTableSelection } from '../markdown';
 import { anyMenuOpen, isImeKeyEvent, openDialogCount } from '@moonshot-ai/app-ui';
 import { openBrowserOverlayDialogCount } from '../lib/browserOverlayDialog';
 

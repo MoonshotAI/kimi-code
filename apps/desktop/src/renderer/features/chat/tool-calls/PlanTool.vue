@@ -2,7 +2,7 @@
 import { useHistoryState } from '../historyState';
 import { computed, inject } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Markdown } from '@moonshot-ai/app-markdown';
+import { Markdown } from '../../../markdown';
 import { Tooltip } from '@moonshot-ai/app-ui';
 import { panelApiKey } from '../../../client/panel';
 import type { ToolCall } from '@moonshot-ai/app-core/client/types';

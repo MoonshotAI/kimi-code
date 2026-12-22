@@ -66,7 +66,7 @@ vi.mock('../../src/renderer/components/browser/PanelBrowserTab.vue', async () =>
   };
 });
 
-vi.mock('@moonshot-ai/app-markdown', () => ({
+vi.mock('../../src/renderer/markdown', () => ({
   Markdown: { render: () => null },
 }));
 

@@ -5,7 +5,7 @@ import { STORAGE_KEYS } from '@moonshot-ai/app-core/lib';
 import { resetClientApi, resetKimiClientDeps } from '../../src/renderer/client/client';
 import { createFakeKimiWebApi } from '../../src/renderer/client/testing';
 
-vi.mock('@moonshot-ai/app-markdown', () => ({
+vi.mock('../../src/renderer/markdown', () => ({
   Markdown: defineComponent({ render: () => h('div') }),
   HistoryImageCacheKey: Symbol('HistoryImageCache'),
   createHistoryImageCache: () => ({}),

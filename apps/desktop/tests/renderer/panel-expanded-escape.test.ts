@@ -47,8 +47,8 @@ vi.mock('@moonshot-ai/app-core/composables', async (importOriginal) => {
   return { ...actual, useAppearance: () => ({ fontScale: ref('medium') }) };
 });
 
-vi.mock('@moonshot-ai/app-markdown', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@moonshot-ai/app-markdown')>()),
+vi.mock('../../src/renderer/markdown', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/renderer/markdown')>()),
   Markdown: { render: () => null },
 }));
 
@@ -97,8 +97,8 @@ import PanelTabs from '../../src/renderer/components/panel/PanelTabs.vue';
 import ApprovalCard from '../../src/renderer/components/chat/ApprovalCard.vue';
 import { usePanelExpandedEscape } from '../../src/renderer/composables/usePanelExpandedEscape';
 import { openBrowserOverlayDialogCount } from '../../src/renderer/lib/browserOverlayDialog';
-import { destroyTableSelections, ensureTableSelection } from '../../packages/app-markdown/src/lib/tableSelection';
-import { ensureLinkTooltip, hideLinkTooltipIfAnchorWithin } from '../../packages/app-markdown/src/lib/linkTooltip';
+import { destroyTableSelections, ensureTableSelection } from '../../src/renderer/markdown/lib/tableSelection';
+import { ensureLinkTooltip, hideLinkTooltipIfAnchorWithin } from '../../src/renderer/markdown/lib/linkTooltip';
 import { startMentionTooltip } from '@moonshot-ai/app-composer/transcript';
 
 const PLAN_BLOCK = {

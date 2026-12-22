@@ -6,7 +6,7 @@ import { OpenInServiceKey, OpenWithDefaultAppKey } from '../../../src/renderer/c
 import type { FileData } from '@moonshot-ai/app-core/client/types';
 import FilePreview from '../../../src/renderer/features/FilePreview.vue';
 
-vi.mock('@moonshot-ai/app-markdown', () => ({
+vi.mock('../../../src/renderer/markdown', () => ({
   Markdown: { template: '<div />' },
 }));
 

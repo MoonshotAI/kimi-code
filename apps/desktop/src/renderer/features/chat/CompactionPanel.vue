@@ -2,7 +2,7 @@
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { EmptyState, ScrollArea } from '@moonshot-ai/app-ui';
-import { Markdown } from '@moonshot-ai/app-markdown';
+import { Markdown } from '../../markdown';
 import type { FilePreviewRequest } from '@moonshot-ai/app-core/client/types';
 import { createCwdAssumedResolver } from './turnFilePathIndex';
 

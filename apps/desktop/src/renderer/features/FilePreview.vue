@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, inject, nextTick, onUnmounted, provide, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Markdown } from '@moonshot-ai/app-markdown';
+import { Markdown } from '../markdown';
 import type { FileData, FilePreviewRequest } from '@moonshot-ai/app-core/client/types';
 import { copyTextToClipboard, fileTypeIcon, pathDirname, resolveRelativePath } from '@moonshot-ai/app-core/lib';
 import { MAX_HIGHLIGHT_CHARS, FILE_PREVIEW_MAX_BYTES } from '@moonshot-ai/app-core/client';

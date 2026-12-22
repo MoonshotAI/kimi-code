@@ -3,7 +3,7 @@ import { computed, nextTick, onActivated, onDeactivated, onMounted, onUnmounted,
 import { useI18n } from 'vue-i18n';
 import type { UIQuestion } from '@moonshot-ai/app-core/client/types';
 import type { QuestionAnswer, QuestionResponse } from '@moonshot-ai/app-core/api';
-import { Markdown } from '@moonshot-ai/app-markdown';
+import { Markdown } from '../../markdown';
 import { Button, Icon, IconButton, isImeKeyEvent, openDialogCount } from '@moonshot-ai/app-ui';
 
 const props = defineProps<{

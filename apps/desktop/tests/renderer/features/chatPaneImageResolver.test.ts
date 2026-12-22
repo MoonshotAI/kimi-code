@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 const markdownResolvers: ((src: string) => Promise<string>)[] = [];
 const resolveImageUrl = vi.fn(async (src: string) => `data:image/png;base64,${src}`);
 
-vi.mock('@moonshot-ai/app-markdown', async () => {
+vi.mock('../../../src/renderer/markdown', async () => {
   const vue = await import('vue');
   return {
     Markdown: vue.defineComponent({

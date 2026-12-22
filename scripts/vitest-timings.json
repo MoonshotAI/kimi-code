@@ -31,7 +31,7 @@
     "desktop-features tests/renderer/features/workspaceEditDialog.test.ts": 2500,
     "desktop-features tests/renderer/features/worktreeCreatePickers.test.ts": 2300,
     "@moonshot-ai/app-core test/transcriptScroll/scrollController.test.ts": 13900,
-    "@moonshot-ai/app-markdown src/MarkdownAsyncHeight.test.ts": 6000,
+    "desktop-markdown src/renderer/markdown/MarkdownAsyncHeight.test.ts": 6000,
     "@moonshot-ai/core test/llm/lifecycle/outcome.test.ts": 5400,
     "@moonshot-ai/core test/llm/lifecycle/retry.test.ts": 2600,
     "@moonshot-ai/core test/llm/settle.test.ts": 3100,

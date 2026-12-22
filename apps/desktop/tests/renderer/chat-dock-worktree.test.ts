@@ -51,7 +51,7 @@ vi.mock('../../src/renderer/features', async (importOriginal) => {
   return { ...actual, Composer: { render: () => vue.h('div', { class: 'composer-stub' }) } };
 });
 
-vi.mock('@moonshot-ai/app-markdown', () => ({ Markdown: { render: () => null } }));
+vi.mock('../../src/renderer/markdown', () => ({ Markdown: { render: () => null } }));
 
 import { registerWorktreeSettingsOpener } from '../../src/renderer/client/composables';
 import { panelApiKey } from '../../src/renderer/client/panel';

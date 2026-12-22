@@ -71,7 +71,7 @@ vi.mock('../../src/renderer/client/composables', async (importOriginal) => {
   };
 });
 
-vi.mock('@moonshot-ai/app-markdown', () => ({
+vi.mock('../../src/renderer/markdown', () => ({
   Markdown: { render: () => null },
 }));
 

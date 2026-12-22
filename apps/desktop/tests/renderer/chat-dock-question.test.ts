@@ -40,7 +40,7 @@ vi.mock('../../src/renderer/features', async (importOriginal) => {
   return { ...actual, Composer: { render: () => null } };
 });
 
-vi.mock('@moonshot-ai/app-markdown', () => ({ Markdown: { render: () => null } }));
+vi.mock('../../src/renderer/markdown', () => ({ Markdown: { render: () => null } }));
 
 import { panelApiKey } from '../../src/renderer/client/panel';
 import ChatDock from '../../src/renderer/components/chat/ChatDock.vue';

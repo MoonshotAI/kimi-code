@@ -52,7 +52,7 @@ vi.mock('../../src/renderer/components/chat/ChatDock.vue', () => ({
   default: { render: () => h('div', { class: 'chat-dock' }) },
 }));
 
-vi.mock('@moonshot-ai/app-markdown', () => ({
+vi.mock('../../src/renderer/markdown', () => ({
   Markdown: { template: '<div />' },
 }));
 

@@ -6,7 +6,7 @@ import { compareCounts } from './ratchet.mjs';
 import { countBoundaries, createDiskResolver, extractImports, findRuntimeCycles, formatReport, isCheckedFile, packageOfFile } from './app-boundaries.mjs';
 
 const CHAT_PANE = 'apps/desktop/src/renderer/features/chat/ChatPane.vue';
-const MARKDOWN = 'apps/desktop/packages/app-markdown/src/Markdown.vue';
+const MARKDOWN = 'apps/desktop/src/renderer/markdown/Markdown.vue';
 const TOAST_TYPES = 'apps/desktop/packages/app-ui/src/components/ui/toastTypes.ts';
 const SESSIONS_STORE = 'apps/desktop/src/renderer/client/stores/sessions.ts';
 const WORKSPACES_STORE = 'apps/desktop/src/renderer/client/stores/workspaces.ts';
@@ -138,8 +138,8 @@ await test('createDiskResolver resolves package roots and ./subpath exports from
     targetFile: 'apps/desktop/packages/app-core/src/lib/index.ts',
     targetPkg: 'app-core',
   });
-  assert.deepEqual(resolveTarget('@moonshot-ai/app-markdown', CHAT_PANE), {
-    targetFile: 'apps/desktop/packages/app-markdown/src/index.ts',
+  assert.deepEqual(resolveTarget('../../markdown', CHAT_PANE), {
+    targetFile: 'apps/desktop/src/renderer/markdown/index.ts',
     targetPkg: 'app-markdown',
   });
   assert.deepEqual(resolveTarget('./tool-calls/toolRegistry', 'apps/desktop/src/renderer/features/chat/ToolCall.vue'), {
@@ -171,7 +171,7 @@ await test('self-package imports and intra-package barrel cycles are allowed', (
 
 await test('lower-level packages and main/shared processes cannot import upper-level packages', () => {
   const counts = measure({
-    [MARKDOWN]: '<script setup lang="ts">import { overlayScrollbarThumb } from "../../../src/renderer/client/composables";\nimport { Icon } from "@moonshot-ai/app-ui";</script>',
+    [MARKDOWN]: '<script setup lang="ts">import { overlayScrollbarThumb } from "../client/composables";\nimport { Icon } from "@moonshot-ai/app-ui";</script>',
     'apps/desktop/src/renderer/client/composables/index.ts': 'export const overlayScrollbarThumb = 1;',
     [TOAST_TYPES]: 'import type { AppNoticeDetail } from "@moonshot-ai/app-core/api";\nimport { copyTextToClipboard } from "@moonshot-ai/app-core/lib";',
     [MENU]: 'import { Composer } from "../../renderer/features";',

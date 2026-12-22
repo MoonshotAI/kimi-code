@@ -143,7 +143,7 @@
     "apps/desktop/tests/renderer/features/sessionRatingStandalone.test.ts": 1,
     "apps/desktop/tests/renderer/features/tableSelectionContextMenu.test.ts": 2,
     "apps/desktop/packages/app-core/test/upgrade.test.ts": 1,
-    "apps/desktop/packages/app-markdown/src/lib/tableSelection.test.ts": 1,
+    "apps/desktop/src/renderer/markdown/lib/tableSelection.test.ts": 1,
     "packages/core/test/store/append-log.test.ts": 1,
     "packages/kap-server/test/boot.test.ts": 1,
     "packages/kap-server/test/config.test.ts": 2,

@@ -14,10 +14,10 @@ vi.mock('@moonshot-ai/app-core/lib', async (importOriginal) => ({
 vi.mock('../../../src/renderer/client/stores', () => ({
   useWarningsStore: () => ({ pushWarning: lib.warning }),
 }));
-vi.mock('@moonshot-ai/app-markdown', async () => await import('../../../packages/app-markdown/src/lib/tableSelection'));
+vi.mock('../../../src/renderer/markdown', async () => await import('../../../src/renderer/markdown/lib/tableSelection'));
 
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import { destroyTableSelections, ensureTableSelection } from '../../../packages/app-markdown/src/lib/tableSelection';
+import { destroyTableSelections, ensureTableSelection } from '../../../src/renderer/markdown/lib/tableSelection';
 import TableSelectionContextMenu from '../../../src/renderer/features/chat/TableSelectionContextMenu.vue';
 
 let app: App | null = null;

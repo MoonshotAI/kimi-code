@@ -3,7 +3,7 @@ import { useI18n } from 'vue-i18n';
 import type { FontTarget } from '@moonshot-ai/app-core/composables';
 import type { FontPreviewChrome } from './fontPreviewChrome';
 import { formatMessageTime } from '@moonshot-ai/app-core/lib';
-import { Markdown } from '@moonshot-ai/app-markdown';
+import { Markdown } from '../../markdown';
 import { Icon } from '@moonshot-ai/app-ui';
 import FontUiPreview from './FontUiPreview.vue';
 import TerminalFontPreview from './TerminalFontPreview.vue';

@@ -30,7 +30,7 @@ function parseRgba(value: string): { rgb: Rgb; alpha: number } {
   return { rgb: [Number(m[1]), Number(m[2]), Number(m[3])], alpha: Number(m[4]) };
 }
 
-const css = readFileSync(new URL('../../../app-ui/src/style.css', import.meta.url), 'utf8');
+const css = readFileSync(new URL('../../../../packages/app-ui/src/style.css', import.meta.url), 'utf8');
 
 function tokenValues(name: string): string[] {
   return [...css.matchAll(new RegExp(`${name}:\\s*([^;]+);`, 'g'))].map((m) => m[1]!.trim());

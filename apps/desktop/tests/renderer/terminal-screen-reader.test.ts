@@ -12,7 +12,7 @@ import TerminalView from '../../src/renderer/components/terminal/TerminalView.vu
 
 const terminals = vi.hoisted(() => [] as ITerminalOptions[]);
 
-vi.mock('@moonshot-ai/app-markdown', () => ({
+vi.mock('../../src/renderer/markdown', () => ({
   Markdown: defineComponent({ render: () => h('div') }),
   HistoryImageCacheKey: Symbol('HistoryImageCache'),
   createHistoryImageCache: () => ({}),

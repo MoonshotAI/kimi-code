@@ -11,7 +11,7 @@ vi.mock('@moonshot-ai/app-core/lib', async (importOriginal) => ({
   copyTextToClipboard: (text: string) => clipboard.copy(text),
 }));
 
-vi.mock('@moonshot-ai/app-markdown', async () => {
+vi.mock('../../../src/renderer/markdown', async () => {
   const vue = await import('vue');
   return {
     Markdown: vue.defineComponent({

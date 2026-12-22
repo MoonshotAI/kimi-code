@@ -8,7 +8,7 @@ import type { FileData, TurnFileChange } from '@moonshot-ai/app-core/client/type
 import FilePreview from '../../../src/renderer/features/FilePreview.vue';
 import TurnDiffPanel from '../../../src/renderer/features/chat/TurnDiffPanel.vue';
 
-vi.mock('@moonshot-ai/app-markdown', () => ({
+vi.mock('../../../src/renderer/markdown', () => ({
   Markdown: { template: '<div />' },
 }));
 

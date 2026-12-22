@@ -2,7 +2,7 @@
   "eslint/accessor-pairs": {
     "apps/desktop/tests/renderer/client/mediaPreview.test.ts": 1,
     "apps/desktop/tests/renderer/client/mediaPreviewOpening.test.ts": 1,
-    "apps/desktop/packages/app-markdown/src/lib/tableWide.test.ts": 1
+    "apps/desktop/src/renderer/markdown/lib/tableWide.test.ts": 1
   },
   "eslint/array-callback-return": {
     "packages/kap-server/test/services/conversation.test.ts": 1
@@ -22,8 +22,8 @@
     "apps/desktop/src/renderer/features/AppToasts.vue": 1,
     "apps/desktop/src/renderer/features/FilePreview.vue": 1,
     "apps/desktop/packages/app-composer/src/transcript/mentionTooltip.ts": 2,
-    "apps/desktop/packages/app-markdown/src/Markdown.vue": 1,
-    "apps/desktop/packages/app-markdown/src/lib/codePreview.ts": 1
+    "apps/desktop/src/renderer/markdown/Markdown.vue": 1,
+    "apps/desktop/src/renderer/markdown/lib/codePreview.ts": 1
   },
   "eslint/no-console": {
     "apps/desktop/src/main/shell/taskbar.ts": 1,
@@ -47,7 +47,7 @@
   },
   "eslint/no-empty": {
     "packages/agent-core-v2/test/os/backends/node-local/hostFsService.test.ts": 1,
-    "apps/desktop/packages/app-markdown/src/lib/inlineMath.ts": 2
+    "apps/desktop/src/renderer/markdown/lib/inlineMath.ts": 2
   },
   "eslint/no-regex-spaces": {
     "apps/kimi-code/test/tui/components/messages/transcript-container.test.ts": 1,
@@ -60,7 +60,7 @@
     "packages/remote-control/test/remote-control.test.ts": 3
   },
   "eslint/no-setter-return": {
-    "apps/desktop/packages/app-markdown/src/lib/codeScrollbars.test.ts": 2
+    "apps/desktop/src/renderer/markdown/lib/codeScrollbars.test.ts": 2
   },
   "eslint/no-unneeded-ternary": {
     "apps/desktop/src/main/release/stable-settings-import.ts": 1
@@ -153,7 +153,7 @@
     "packages/agent-core-v2/test/wire/resume.test.ts": 1,
     "packages/agent-core-v2/test/wire/store-event.test.ts": 1,
     "packages/agent-core-v2/test/wire/wire-compat.test.ts": 1,
-    "apps/desktop/packages/app-markdown/src/MarkdownFilePathLinks.test.ts": 3,
+    "apps/desktop/src/renderer/markdown/MarkdownFilePathLinks.test.ts": 3,
     "packages/core/test/llm/kimi/fixtures/types.ts": 2,
     "packages/kap-server/test/config.test.ts": 1,
     "packages/kap-server/test/fs.test.ts": 1,
@@ -212,7 +212,7 @@
     "apps/desktop/tests/renderer/client/session-observation-integration.test.ts": 1
   },
   "import/namespace": {
-    "apps/desktop/packages/app-markdown/src/lib/markdownWorkers.ts": 1
+    "apps/desktop/src/renderer/markdown/lib/markdownWorkers.ts": 1
   },
   "import/no-duplicates": {
     "apps/desktop/src/main/app/ui-state.ts": 1,
@@ -337,7 +337,7 @@
     "apps/desktop/packages/app-composer/src/transcript/clipboardBridge.ts": 2,
     "apps/desktop/packages/app-core/src/lib/clipboard.ts": 2,
     "apps/desktop/packages/app-core/test/daemon-client.test.ts": 2,
-    "apps/desktop/packages/app-markdown/src/lib/clipboard.ts": 2,
+    "apps/desktop/src/renderer/markdown/lib/clipboard.ts": 2,
     "packages/kap-server/src/middleware/defineRoute.ts": 24,
     "packages/kap-server/src/middleware/schema.ts": 10,
     "packages/kap-server/src/protocol/asyncapi.ts": 2,
@@ -437,7 +437,7 @@
     "apps/desktop/tests/renderer/features/actionToastReplace.test.ts": 1,
     "apps/desktop/tests/renderer/features/useAnchoredMenu.test.ts": 1,
     "apps/desktop/packages/app-composer/test/features/mention/selection-sync.test.ts": 1,
-    "apps/desktop/packages/app-markdown/src/lib/markdownWorkers.test.ts": 3
+    "apps/desktop/src/renderer/markdown/lib/markdownWorkers.test.ts": 3
   },
   "typescript/no-floating-promises": {
     "apps/desktop/src/main/ipc/handlers/systemTerminalIpc.ts": 1,
@@ -591,7 +591,6 @@
     "packages/agent-core-v2/src/agent/agentContext/agentSpace.ts": 2,
     "packages/agent-core-v2/src/state/agentModel.ts": 1,
     "apps/desktop/packages/app-core/src/api/daemon/mappers.ts": 5,
-    "apps/desktop/packages/app-markdown/src/lib/markdownWorkers.ts": 2,
     "packages/core/src/llm/builtin/protocol/anthropic/decode.ts": 2,
     "packages/core/src/llm/builtin/protocol/openai/decode.ts": 4,
     "packages/kap-server/src/services/hosts/hostProxy.ts": 1,
@@ -640,7 +639,7 @@
     "apps/desktop/packages/app-core/src/api/daemon/ws.ts": 2,
     "apps/desktop/packages/app-core/src/client/toolCalls.ts": 1,
     "apps/desktop/packages/app-core/src/lib/desktopFlag.ts": 3,
-    "apps/desktop/packages/app-markdown/src/lib/taskListSpacing.ts": 2,
+    "apps/desktop/src/renderer/markdown/lib/taskListSpacing.ts": 2,
     "packages/core/src/llm/builtin/protocol/anthropic/decode.ts": 7,
     "packages/core/src/llm/builtin/protocol/openai/decode.ts": 7,
     "packages/core/src/llm/builtin/provider/kimi/protocol.ts": 1,
@@ -658,8 +657,7 @@
     "apps/desktop/src/shared/terminal-activity.ts": 1,
     "packages/agent-core-v2/src/agent/agentContext/agentSpace.ts": 1,
     "apps/desktop/packages/app-core/src/api/daemon/mappers.ts": 1,
-    "apps/desktop/packages/app-markdown/src/lib/markdownWorkers.ts": 4,
-    "apps/desktop/packages/app-markdown/src/lib/taskListSpacing.ts": 2
+    "apps/desktop/src/renderer/markdown/lib/taskListSpacing.ts": 2
   },
   "typescript/no-unsafe-enum-comparison": {
     "packages/agent-core-v2/test/harness/agent.ts": 1
@@ -688,8 +686,7 @@
     "packages/agent-core-v2/src/remote/server/processManager.ts": 1,
     "apps/desktop/packages/app-composer/src/runtime/createEditor.ts": 1,
     "apps/desktop/packages/app-core/src/api/daemon/mappers.ts": 19,
-    "apps/desktop/packages/app-markdown/src/lib/markdownWorkers.ts": 4,
-    "apps/desktop/packages/app-markdown/src/lib/taskListSpacing.ts": 6,
+    "apps/desktop/src/renderer/markdown/lib/taskListSpacing.ts": 6,
     "packages/core/src/llm/endpoint.ts": 4,
     "packages/session-import/src/rollout.ts": 6
   },
@@ -963,9 +960,9 @@
     "apps/desktop/packages/app-core/src/lib/fontMetadata.ts": 1,
     "apps/desktop/packages/app-core/src/lib/slashCommands.ts": 4,
     "apps/desktop/packages/app-core/src/lib/sourceMappedText.ts": 1,
-    "apps/desktop/packages/app-markdown/src/lib/codeWrap.test.ts": 2,
-    "apps/desktop/packages/app-markdown/src/lib/filePathLinks.ts": 1,
-    "apps/desktop/packages/app-markdown/src/lib/tableSelection.ts": 4,
+    "apps/desktop/src/renderer/markdown/lib/codeWrap.test.ts": 2,
+    "apps/desktop/src/renderer/markdown/lib/filePathLinks.ts": 1,
+    "apps/desktop/src/renderer/markdown/lib/tableSelection.ts": 4,
     "packages/kap-server/test/instanceRegistry.test.ts": 2,
     "packages/migration-legacy/test/detect.test.ts": 1,
     "packages/migration-legacy/test/golden.test.ts": 1,
@@ -1058,7 +1055,7 @@
     "apps/desktop/packages/app-core/test/api.test.ts": 3,
     "apps/desktop/packages/app-core/test/pinnedSectionLayout.test.ts": 1,
     "apps/desktop/packages/app-core/test/submenuPlacement.test.ts": 4,
-    "apps/desktop/packages/app-markdown/src/MarkdownImage.test.ts": 1,
+    "apps/desktop/src/renderer/markdown/MarkdownImage.test.ts": 1,
     "apps/desktop/packages/app-ui/test/icons.test.ts": 1,
     "packages/core/test/llm/harness.ts": 4,
     "packages/kap-server/test/hostAggregation.test.ts": 2,

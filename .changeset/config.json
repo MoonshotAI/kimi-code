@@ -18,7 +18,6 @@
     "@moonshot-ai/vite-preset",
     "@moonshot-ai/app-core",
     "@moonshot-ai/app-i18n",
-    "@moonshot-ai/app-markdown",
     "@moonshot-ai/app-ui",
     "@moonshot-ai/app-composer"
   ],

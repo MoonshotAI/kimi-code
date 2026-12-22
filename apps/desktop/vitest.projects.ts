@@ -32,6 +32,7 @@ function layerProject(name: string, layer: string, globalSetup: string[] = []) {
 const layerProjects = [
   layerProject('desktop-features', 'features'),
   layerProject('desktop-client', 'client', ['tests/renderer/client/globalSetup.ts']),
+  layerProject('desktop-markdown', 'markdown'),
 ];
 
 export const desktopProjects = [

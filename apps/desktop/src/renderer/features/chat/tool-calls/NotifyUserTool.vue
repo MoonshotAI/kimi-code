@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, inject, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Markdown } from '@moonshot-ai/app-markdown';
+import { Markdown } from '../../../markdown';
 import { StatusDot } from '@moonshot-ai/app-ui';
 import { panelApiKey } from '../../../client/panel';
 import { HistoryStateKey } from '@moonshot-ai/app-core/contracts';

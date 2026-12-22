@@ -22,7 +22,7 @@ import WebFetchTool from '../../../src/renderer/features/chat/tool-calls/WebFetc
 import SubagentGrid from '../../../src/renderer/features/chat/dock/SubagentGrid.vue';
 import TasksPane from '../../../src/renderer/features/chat/dock/TasksPane.vue';
 
-vi.mock('@moonshot-ai/app-markdown', async () => {
+vi.mock('../../../src/renderer/markdown', async () => {
   const vue = await import('vue');
   return {
     Markdown: vue.defineComponent({

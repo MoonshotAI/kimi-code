@@ -7,7 +7,7 @@ import type { FileData } from '@moonshot-ai/app-core/client/types';
 import { OpenMarkdownImageKey, type OpenMarkdownImage } from '@moonshot-ai/app-core/contracts';
 import FilePreview from '../../../src/renderer/features/FilePreview.vue';
 
-vi.mock('@moonshot-ai/app-markdown', async () => {
+vi.mock('../../../src/renderer/markdown', async () => {
   const { inject } = await import('vue');
   const { OpenMarkdownImageKey } = await import('@moonshot-ai/app-core/contracts');
   return {
