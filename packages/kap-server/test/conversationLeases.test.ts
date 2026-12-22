@@ -31,7 +31,11 @@ it.each([
     const agents = session.accessor.get(IAgentLifecycleService);
     await agents.create({ agentId: 'main' });
     const frames: unknown[] = [];
-    ws.on('message', (raw) => frames.push(JSON.parse(raw.toString())));
+    const decoder = new TextDecoder();
+    ws.on('message', (raw) => {
+      const bytes = Array.isArray(raw) ? Buffer.concat(raw) : raw;
+      frames.push(JSON.parse(decoder.decode(bytes)));
+    });
     for (const agentId of ['child-a', 'child-b']) {
       const child = await agents.create({ agentId });
       await agents.remove(child);
