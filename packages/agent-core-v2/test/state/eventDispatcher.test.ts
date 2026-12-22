@@ -88,6 +88,8 @@ function stubWireJournal(journal: WireRecord[]): IWireService {
     lineCount: () => journal.length,
     lastContextClearLine: () => undefined,
     journalPath: () => undefined,
+    lengthSnapshot: () => ({ bytes: 0, pending: false }),
+    confirmedLength: async () => 0,
     externallyModified: () => false,
   };
 }

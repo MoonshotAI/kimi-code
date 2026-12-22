@@ -735,6 +735,19 @@ export class WireService extends Service implements IWireService, IAgentJournal 
     await this.waitForWrites();
   }
 
+  lengthSnapshot(): { bytes: number | undefined; pending: boolean } {
+    const snapshot = this.log.lengthSnapshot?.(this.wireScope, AGENT_WIRE_RECORD_KEY);
+    return { bytes: snapshot?.bytes, pending: this.writeBuffer.length > 0 || !!snapshot?.pending };
+  }
+
+  async confirmedLength(): Promise<number | undefined> {
+    const { bytes, pending } = this.lengthSnapshot();
+    if (pending) throw new Error('Wire writes still pending after flush');
+    if (bytes !== undefined) return bytes;
+    const size = await this.storage.size(this.wireScope, AGENT_WIRE_RECORD_KEY);
+    return size === undefined && this.lines === 0 ? 0 : size;
+  }
+
   async flush(): Promise<void> {
     await this.openPromise;
     await this.drainWriteBuffer();

@@ -107,6 +107,7 @@ import {
     SUBAGENT_SCOPE_CACHE_SIZE_ENV,
     SUBAGENT_SCOPE_EVICT_TIMEOUT_ENV,
 } from '#/features/subagent/session/subagentScopeCache';
+import { processScopeBudget } from '#/features/subagent/+app/scopeBudget';
 import { SessionSubagentScopeCacheService } from '#/features/subagent/session/subagentScopeCacheService';
 import { ISessionWorkdir } from '#/session/workdir/workdir';
 import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
@@ -184,7 +185,9 @@ const pluginServiceStub = {
 } as unknown as IPluginService;
 
 function recordingAppendLog() {
-  const store = new ScopedAppendLogStore();
+  const store = Object.assign(new ScopedAppendLogStore(), {
+    lengthSnapshot: vi.fn((): { bytes: number | undefined; pending: boolean } => ({ bytes: 1024, pending: false })),
+  });
   return { store, flushAll: vi.spyOn(store, 'flush'), flushLog: vi.spyOn(store, 'flushLog') };
 }
 
@@ -711,6 +714,54 @@ describe('SessionSubagentScopeCacheService', () => {
     enableAgentAccess(ix.get(IBootstrapService));
     cacheService('1');
   }
+
+  it('cools a single oversized child only after its last reader leaves', async () => {
+    enableLeases();
+    const svc = ix.get(IAgentLifecycleService);
+    const child = await svc.create({ agentId: 'large' });
+    const reader = agentAccessOf(svc)!.reserve(child.agentId, 'read');
+    appendLog.store.lengthSnapshot.mockReturnValue({ bytes: undefined, pending: false });
+    vi.spyOn(ix.get(IFileSystemStorageService), 'size').mockResolvedValue(129 * 1024 ** 2);
+    completed(child.agentId);
+    await processScopeBudget.drain();
+    expect(svc.get(child.agentId)).toBe(child);
+    reader.dispose();
+    await processScopeBudget.drain();
+    expect(svc.get(child.agentId)).toBeUndefined();
+  });
+
+  it('waits for pending compaction and a reader arriving during flush without a new terminal event', async () => {
+    enableLeases();
+    const svc = ix.get(IAgentLifecycleService);
+    const child = await svc.create({ agentId: 'large' });
+    const handle = svc.handleOf(child.agentId)!;
+    const changed = disposables.add(new Emitter<null>());
+    const compaction = Object.assign(handle.accessor.get(IAgentFullCompactionService), {
+      busy: true,
+      onDidChangePendingManual: changed.event,
+      onDidFinishCompaction: Event.None,
+    });
+    appendLog.store.lengthSnapshot.mockReturnValue({ bytes: 129 * 1024 ** 2, pending: false });
+    const started = createControlledPromise<void>();
+    const flushed = createControlledPromise<void>();
+    const flush = vi.spyOn(handle.accessor.get(IEventDispatcher), 'flush').mockImplementationOnce(() => {
+      started.resolve();
+      return flushed;
+    });
+    completed(child.agentId);
+    await processScopeBudget.drain();
+    expect(flush).not.toHaveBeenCalled();
+    compaction.busy = false;
+    changed.fire(null);
+    await started;
+    const reader = agentAccessOf(svc)!.reserve(child.agentId, 'subscribe');
+    flushed.resolve();
+    await processScopeBudget.drain();
+    expect(svc.handleOf(child.agentId)).toBe(handle);
+    reader.dispose();
+    await processScopeBudget.drain();
+    expect(svc.get(child.agentId)).toBeUndefined();
+  });
 
   it('releases 100 cold views without retiring main or a child still held by another reader', async () => {
     enableLeases();

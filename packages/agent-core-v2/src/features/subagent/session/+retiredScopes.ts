@@ -1,4 +1,4 @@
-const MAX_EVICT_ATTEMPTS = 3;
+export const MAX_EVICT_ATTEMPTS = 3;
 
 export type EvictOutcome = 'removed' | 'missing' | 'closing' | 'deferred' | 'timeout' | 'failed';
 
@@ -17,7 +17,7 @@ interface ScopeState {
 
 type ScopeEvent =
   | { type: 'retire'; generation: number | undefined }
-  | { type: 'revive' | 'created' | 'didClose' }
+  | { type: 'revive' | 'didClose' }
   | { type: 'willClose'; generation: number };
 
 function transition(
@@ -37,7 +37,6 @@ function transition(
       return { closing: state.closing };
     case 'willClose':
       return { ...state, closing: event.generation };
-    case 'created':
     case 'didClose':
       return {};
   }
@@ -66,15 +65,11 @@ export class RetiredScopes {
     return this.closing.has(agentId) ? 'closing' : 'missing';
   }
 
-  current(scope: RetiredScope): boolean {
-    return this.retired.get(scope.agentId) === scope;
-  }
-
-  takeOverflow(capacity: number, skipped: ReadonlySet<string>, keep = false): RetiredScope | undefined {
+  takeOverflow(capacity: number, skipped: ReadonlySet<string>): RetiredScope | undefined {
     if (this.retired.size <= capacity) return undefined;
     for (const scope of this.retired.values()) {
       if (scope.attempts >= MAX_EVICT_ATTEMPTS || skipped.has(scope.agentId)) continue;
-      if (!keep) this.retired.delete(scope.agentId);
+      this.retired.delete(scope.agentId);
       return scope;
     }
     return undefined;

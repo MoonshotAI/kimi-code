@@ -41,6 +41,7 @@ export interface IAppendLogStore {
   read<R>(scope: string, key: string, options?: AppendLogReadOptions): AsyncIterable<R>;
   rewrite<R>(scope: string, key: string, records: readonly R[], options?: AppendLogRewriteOptions): Promise<void>;
   flush(): Promise<void>;
+  lengthSnapshot?(scope: string, key: string): { bytes: number | undefined; pending: boolean };
   flushLog(scope: string, key: string): Promise<void>;
   close(): Promise<void>;
   acquire(scope: string, key: string): IDisposable;

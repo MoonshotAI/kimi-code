@@ -451,6 +451,14 @@ export class AppendLogStore {
     });
   }
 
+  lengthSnapshot(scope: string, key: string): { bytes: number | undefined; pending: boolean } {
+    const state = this.logs.get(logId(scope, key));
+    return {
+      bytes: state?.knownLength,
+      pending: !!state && (state.pending.length > 0 || state.rewriteInFlight !== undefined || state.flushPromise !== undefined),
+    };
+  }
+
   flushLog(scope: string, key: string): Promise<void> {
     const state = this.state(scope, key);
     return this.flushState(scope, key, state);

@@ -33,6 +33,8 @@ export interface IWireService extends IAgentJournal {
   readHumanChain(): readonly WireLine[];
   readLoopChain(): readonly WireLine[];
   readHumanJournal(): readonly WireLine[];
+  lengthSnapshot(): { bytes: number | undefined; pending: boolean };
+  confirmedLength(): Promise<number | undefined>;
   flush(): Promise<void>;
   drainPersisted(): Promise<void>;
   lineCount(): number;

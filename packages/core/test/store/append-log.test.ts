@@ -67,6 +67,16 @@ describe('AppendLogStore', () => {
     return out;
   }
 
+  it('distinguishes unknown, pending and confirmed UTF-8 wire lengths without reading the file again', async () => {
+    expect(record.lengthSnapshot(SCOPE, KEY)).toEqual({ bytes: undefined, pending: false });
+    await storage.write(SCOPE, KEY, enc.encode('"a"\n'));
+    await collect(SCOPE, KEY);
+    record.append(SCOPE, KEY, '乙');
+    expect(record.lengthSnapshot(SCOPE, KEY)).toEqual({ bytes: 4, pending: true });
+    await record.flushLog(SCOPE, KEY);
+    expect(record.lengthSnapshot(SCOPE, KEY)).toEqual({ bytes: 10, pending: false });
+  });
+
   it('reads nothing from an empty log', async () => {
     expect(await collect<Rec>(SCOPE, KEY)).toEqual([]);
   });

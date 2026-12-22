@@ -190,6 +190,8 @@ export function stubAgentWire(
     readLoopChain: () => [],
     readHumanJournal: () => [],
     flush,
+    lengthSnapshot: () => ({ bytes: 0, pending: false }),
+    confirmedLength: async () => 0,
     drainPersisted: async () => {},
     lineCount: () => 0,
     lastContextClearLine: () => undefined,
