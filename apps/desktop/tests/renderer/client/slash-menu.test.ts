@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { nextTick, ref, type Ref } from 'vue';
 import type { AppSkill } from '@moonshot-ai/app-core/api';
 import { useSlashMenu } from '../../../src/renderer/client/composables';
-import type { TextFieldLike } from '@moonshot-ai/app-composer/runtime';
+import type { TextFieldLike } from '../../../src/renderer/editor/runtime';
 
 interface MockEditor {
   value: string;

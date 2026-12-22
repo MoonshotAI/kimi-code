@@ -1451,7 +1451,7 @@ describe('useWorkspaceState — createGoal from an empty composer', () => {
   }
 
   it('stores a readable objective for a goal that cites a browser reference', async () => {
-    const { browserReferenceNode, composerSchema, createComposerSnapshot, docToText } = await import('@moonshot-ai/app-composer/model');
+    const { browserReferenceNode, composerSchema, createComposerSnapshot, docToText } = await import('../../../src/renderer/editor/model');
     const doc = composerSchema.node('doc', null, [composerSchema.node('paragraph', null, [
       composerSchema.text('Fix '),
       browserReferenceNode({ refId: 'ref-a', label: 'Button: Save' }),

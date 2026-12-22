@@ -4,8 +4,8 @@ import {
   newAttId,
   nextAttachmentMediaOrdinal,
   normalizeAttachmentPath,
-} from '@moonshot-ai/app-composer/features/attachment';
-import type { AttachmentEntry } from '@moonshot-ai/app-composer/features/attachment';
+} from '../../editor/features/attachment';
+import type { AttachmentEntry } from '../../editor/features/attachment';
 import type { TurnAttachment } from '@moonshot-ai/app-core/client';
 import { isModelSupportedImageMime } from '@moonshot-ai/app-core/lib';
 import type { PromptAttachment } from '../client/types';

@@ -165,9 +165,6 @@ importers:
       '@moonshot-ai/agent-core-v2':
         specifier: workspace:^
         version: link:../../packages/agent-core-v2
-      '@moonshot-ai/app-composer':
-        specifier: workspace:*
-        version: link:packages/app-composer
       '@moonshot-ai/app-core':
         specifier: workspace:*
         version: link:packages/app-core
@@ -231,15 +228,24 @@ importers:
       fabric:
         specifier: ^7.4.0
         version: 7.4.0
+      immer:
+        specifier: ^11.1.0
+        version: 11.1.11
       katex:
         specifier: ^0.17.0
         version: 0.17.0
+      linkedom:
+        specifier: 0.18.12
+        version: 0.18.12
       markstream-vue:
         specifier: 2.0.19
         version: 2.0.19(patch_hash=e379fa73cafd4b419eba05e1f2666d9749b11ca264bb8384635b219c60356a1d)(katex@0.17.0)(mermaid@11.15.0)(stream-diffs@0.0.2(@shikijs/themes@4.6.0)(react-dom@19.2.5(react@19.2.5))(react@19.2.5)(vue@3.5.35(typescript@6.0.2)))(vue-i18n@11.4.22(vue@3.5.35(typescript@6.0.2)))(vue@3.5.35(typescript@6.0.2))
       mermaid:
         specifier: ^11.15.0
         version: 11.15.0
+      micromark:
+        specifier: ^4.0.2
+        version: 4.0.2
       node-pty-for-tests:
         specifier: npm:node-pty@1.2.0-beta.19
         version: node-pty@1.2.0-beta.19
@@ -252,6 +258,27 @@ importers:
       proper-lockfile:
         specifier: ^4.1.2
         version: 4.1.2
+      prosemirror-commands:
+        specifier: ^1.7.2
+        version: 1.7.2
+      prosemirror-history:
+        specifier: ^1.5.0
+        version: 1.5.1
+      prosemirror-keymap:
+        specifier: ^1.2.3
+        version: 1.2.3
+      prosemirror-model:
+        specifier: ^1.25.11
+        version: 1.25.13
+      prosemirror-state:
+        specifier: ^1.4.4
+        version: 1.4.4
+      prosemirror-transform:
+        specifier: ^1.12.0
+        version: 1.12.6
+      prosemirror-view:
+        specifier: ^1.42.2
+        version: 1.42.9
       qrcode:
         specifier: ^1.5.4
         version: 1.5.4
@@ -309,67 +336,6 @@ importers:
       zod:
         specifier: 4.3.6
         version: 4.3.6
-
-  apps/desktop/packages/app-composer:
-    dependencies:
-      '@lobehub/icons-static-svg':
-        specifier: ^1.95.0
-        version: 1.103.0
-      '@moonshot-ai/app-core':
-        specifier: workspace:^
-        version: link:../app-core
-      immer:
-        specifier: ^11.1.0
-        version: 11.1.11
-      micromark:
-        specifier: ^4.0.2
-        version: 4.0.2
-      prosemirror-commands:
-        specifier: ^1.7.2
-        version: 1.7.2
-      prosemirror-history:
-        specifier: ^1.5.0
-        version: 1.5.1
-      prosemirror-keymap:
-        specifier: ^1.2.3
-        version: 1.2.3
-      prosemirror-model:
-        specifier: ^1.25.11
-        version: 1.25.13
-      prosemirror-state:
-        specifier: ^1.4.4
-        version: 1.4.4
-      prosemirror-transform:
-        specifier: ^1.12.0
-        version: 1.12.6
-      prosemirror-view:
-        specifier: ^1.42.2
-        version: 1.42.9
-      uuid:
-        specifier: 14.0.1
-        version: 14.0.1
-    devDependencies:
-      '@moonshot-ai/app-ui':
-        specifier: workspace:*
-        version: link:../app-ui
-      '@moonshot-ai/testkit':
-        specifier: workspace:^
-        version: link:../../../../packages/testkit
-      '@moonshot-ai/vite-preset':
-        specifier: workspace:*
-        version: link:../../../../packages/vite-preset
-      linkedom:
-        specifier: 0.18.12
-        version: 0.18.12
-      typescript:
-        specifier: 6.0.2
-        version: 6.0.2
-      vitest:
-        specifier: 4.1.4
-        version: 4.1.4(@types/node@24.19.2)(@vitest/coverage-v8@4.1.4)(jsdom@26.1.0)(msw@2.15.0(@types/node@24.19.2)(typescript@6.0.2))(vite@8.1.7(@types/node@24.19.2)(esbuild@0.27.7)(jiti@2.6.1)(tsx@4.21.0)(yaml@2.9.1))
-      vue:
-        specifier: ^3.5.35
-        version: 3.5.35(typescript@6.0.2)
 
   apps/desktop/packages/app-core:
     dependencies:

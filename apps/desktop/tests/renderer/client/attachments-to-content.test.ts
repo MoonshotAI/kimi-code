@@ -3,8 +3,8 @@ import { pendingPromptTurn } from '@moonshot-ai/app-core/client';
 import {
   buildMessageCopyFlavor,
   parseComposerClipboardPayload,
-} from '@moonshot-ai/app-composer/features/attachment';
-import { serializeAttachment } from '@moonshot-ai/app-composer/model';
+} from '../../../src/renderer/editor/features/attachment';
+import { serializeAttachment } from '../../../src/renderer/editor/model';
 
 import {
   attachmentsToContent,

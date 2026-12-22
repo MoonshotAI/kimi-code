@@ -21,7 +21,7 @@
     "apps/desktop/tests/renderer/client/startSessionAndActivateSkill.test.ts": 1,
     "apps/desktop/src/renderer/features/AppToasts.vue": 1,
     "apps/desktop/src/renderer/features/FilePreview.vue": 1,
-    "apps/desktop/packages/app-composer/src/transcript/mentionTooltip.ts": 2,
+    "apps/desktop/src/renderer/editor/transcript/mentionTooltip.ts": 2,
     "apps/desktop/src/renderer/markdown/Markdown.vue": 1,
     "apps/desktop/src/renderer/markdown/lib/codePreview.ts": 1
   },
@@ -255,10 +255,10 @@
     "apps/desktop/src/renderer/features/chat/tool-calls/ReadTool.vue": 1,
     "apps/desktop/src/renderer/features/composer/Composer.vue": 6,
     "apps/desktop/tests/renderer/features/slashMenuPointer.test.ts": 1,
-    "apps/desktop/packages/app-composer/src/model/inlineLinks.ts": 2,
-    "apps/desktop/packages/app-composer/src/model/positionMapping.ts": 2,
-    "apps/desktop/packages/app-composer/src/model/schema.ts": 2,
-    "apps/desktop/packages/app-composer/src/runtime/createEditor.ts": 1,
+    "apps/desktop/src/renderer/editor/model/inlineLinks.ts": 2,
+    "apps/desktop/src/renderer/editor/model/positionMapping.ts": 2,
+    "apps/desktop/src/renderer/editor/model/schema.ts": 2,
+    "apps/desktop/src/renderer/editor/runtime/createEditor.ts": 1,
     "apps/desktop/packages/app-core/test/diffFullTexts.test.ts": 1
   },
   "import/no-empty-named-blocks": {
@@ -334,7 +334,7 @@
     "packages/agent-core-v2/test/session/agentLifecycle/agentLifecycle.test.ts": 1,
     "packages/agent-core-v2/test/session/workspaceContext/agentWorkspaceContext.test.ts": 1,
     "apps/desktop/src/renderer/client/composables/useIsMobile.ts": 3,
-    "apps/desktop/packages/app-composer/src/transcript/clipboardBridge.ts": 2,
+    "apps/desktop/src/renderer/editor/transcript/clipboardBridge.ts": 2,
     "apps/desktop/packages/app-core/src/lib/clipboard.ts": 2,
     "apps/desktop/packages/app-core/test/daemon-client.test.ts": 2,
     "apps/desktop/src/renderer/markdown/lib/clipboard.ts": 2,
@@ -436,7 +436,7 @@
     "apps/desktop/tests/renderer/client/sessionRowRefresh.test.ts": 3,
     "apps/desktop/tests/renderer/features/actionToastReplace.test.ts": 1,
     "apps/desktop/tests/renderer/features/useAnchoredMenu.test.ts": 1,
-    "apps/desktop/packages/app-composer/test/features/mention/selection-sync.test.ts": 1,
+    "apps/desktop/tests/renderer/editor/features/mention/selection-sync.test.ts": 1,
     "apps/desktop/src/renderer/markdown/lib/markdownWorkers.test.ts": 3
   },
   "typescript/no-floating-promises": {
@@ -463,7 +463,7 @@
   "typescript/no-misused-spread": {
     "apps/desktop/src/renderer/client/composables/useMentionMenu.ts": 1,
     "apps/desktop/tests/renderer/client/composer-draft-attachments.test.ts": 1,
-    "apps/desktop/packages/app-composer/test/features/mention/pill.test.ts": 1
+    "apps/desktop/tests/renderer/editor/features/mention/pill.test.ts": 1
   },
   "typescript/no-namespace": {
     "packages/agent-core-v2/src/_base/di/instantiation.ts": 1,
@@ -562,8 +562,8 @@
     "packages/agent-core-v2/src/persistence/interface/appendLogStore.ts": 2,
     "packages/agent-core-v2/src/persistence/interface/atomicDocumentStore.ts": 1,
     "packages/agent-core-v2/src/persistence/interface/queryStore.ts": 1,
-    "apps/desktop/packages/app-composer/src/features/attachment/clipboard.ts": 2,
-    "apps/desktop/packages/app-composer/src/features/attachment/target.ts": 1,
+    "apps/desktop/src/renderer/editor/features/attachment/clipboard.ts": 2,
+    "apps/desktop/src/renderer/editor/features/attachment/target.ts": 1,
     "apps/desktop/packages/app-core/src/lib/storage.ts": 1,
     "apps/desktop/packages/app-core/src/lib/workspaceOrder.ts": 1,
     "packages/core/src/store/append-log.ts": 3
@@ -633,8 +633,8 @@
     "packages/agent-core-v2/src/project/projectMcpConfig/projectMcpConfigService.ts": 1,
     "apps/desktop/src/renderer/client/lib/trace.ts": 1,
     "apps/desktop/src/renderer/features/chat/tool-calls/browserToolPresentation.ts": 1,
-    "apps/desktop/packages/app-composer/src/features/attachment/clipboard.ts": 2,
-    "apps/desktop/packages/app-composer/src/model/schema.ts": 1,
+    "apps/desktop/src/renderer/editor/features/attachment/clipboard.ts": 2,
+    "apps/desktop/src/renderer/editor/model/schema.ts": 1,
     "apps/desktop/packages/app-core/src/api/daemon/mappers.ts": 6,
     "apps/desktop/packages/app-core/src/api/daemon/ws.ts": 2,
     "apps/desktop/packages/app-core/src/client/toolCalls.ts": 1,
@@ -684,7 +684,6 @@
     "packages/agent-core-v2/src/agent/agentContext/agentSpace.ts": 1,
     "packages/agent-core-v2/src/features/providerCatalog/config/modelsDev.ts": 5,
     "packages/agent-core-v2/src/remote/server/processManager.ts": 1,
-    "apps/desktop/packages/app-composer/src/runtime/createEditor.ts": 1,
     "apps/desktop/packages/app-core/src/api/daemon/mappers.ts": 19,
     "apps/desktop/src/renderer/markdown/lib/taskListSpacing.ts": 6,
     "packages/core/src/llm/endpoint.ts": 4,
@@ -893,7 +892,7 @@
     "apps/desktop/src/renderer/client/composables/useInputHistory.ts": 3,
     "apps/desktop/tests/renderer/features/selectToolsTool.test.ts": 1,
     "apps/desktop/tests/renderer/features/sessionRowUnread.test.ts": 1,
-    "apps/desktop/packages/app-composer/src/features/attachment/inventory.ts": 2,
+    "apps/desktop/src/renderer/editor/features/attachment/inventory.ts": 2,
     "apps/desktop/packages/app-core/src/client/toolCalls.ts": 1
   },
   "unicorn/no-array-sort": {
@@ -953,8 +952,8 @@
     "apps/desktop/src/renderer/features/panel/InspectorHttpDetail.vue": 1,
     "apps/desktop/src/renderer/features/panel/InspectorPane.vue": 1,
     "apps/desktop/src/renderer/features/settings/ProvidersPanel.vue": 1,
-    "apps/desktop/packages/app-composer/src/model/wireCodec.ts": 1,
-    "apps/desktop/packages/app-composer/test/features/attachment/clipboard.test.ts": 1,
+    "apps/desktop/src/renderer/editor/model/wireCodec.ts": 1,
+    "apps/desktop/tests/renderer/editor/features/attachment/clipboard.test.ts": 1,
     "apps/desktop/packages/app-core/src/client/conversationToTurns.ts": 1,
     "apps/desktop/packages/app-core/src/composables/useLocalFonts.ts": 1,
     "apps/desktop/packages/app-core/src/lib/fontMetadata.ts": 1,
@@ -970,7 +969,7 @@
   },
   "unicorn/no-new-array": {
     "apps/desktop/tests/perf/layout-jitter/replay.mjs": 4,
-    "apps/desktop/packages/app-composer/src/model/quoteBlocks.ts": 1
+    "apps/desktop/src/renderer/editor/model/quoteBlocks.ts": 1
   },
   "unicorn/no-this-assignment": {
     "apps/desktop/tests/renderer/loupe-pixels.test.ts": 1,
@@ -1051,7 +1050,7 @@
     "apps/desktop/tests/renderer/client/sessionSelectionSource.test.ts": 1,
     "apps/desktop/tests/renderer/client/usePlugins.test.ts": 1,
     "apps/desktop/tests/renderer/features/videoRailPreview.test.ts": 2,
-    "apps/desktop/packages/app-composer/test/model/mention-matrix.test.ts": 7,
+    "apps/desktop/tests/renderer/editor/model/mention-matrix.test.ts": 7,
     "apps/desktop/packages/app-core/test/api.test.ts": 3,
     "apps/desktop/packages/app-core/test/pinnedSectionLayout.test.ts": 1,
     "apps/desktop/packages/app-core/test/submenuPlacement.test.ts": 4,

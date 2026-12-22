@@ -8,7 +8,7 @@ import { useWorkspaceViews } from './useWorkspaceViews';
 import { registerWorktreeSettingsOpener } from './useWorktreeManageDialogs';
 import { openDialogCount } from '@moonshot-ai/app-ui';
 import { resolveUpgradeRegion } from '@moonshot-ai/app-core/lib';
-import type { AttachmentEntry } from '@moonshot-ai/app-composer/features/attachment';
+import type { AttachmentEntry } from '../../editor/features/attachment';
 import { hostsStore } from '../stores/hosts';
 import { uiPreferencesStore } from '../stores/uiPreferences';
 

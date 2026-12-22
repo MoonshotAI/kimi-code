@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ref } from 'vue';
-import type { ComposerEditorApi } from '@moonshot-ai/app-composer/runtime';
+import type { ComposerEditorApi } from '../../src/renderer/editor/runtime';
 import type { BrowserReferenceComposerTarget } from '../../src/renderer/features';
 import type { BrowserCapture } from '@moonshot-ai/app-core/browser-reference';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';

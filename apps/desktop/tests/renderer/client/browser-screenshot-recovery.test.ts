@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { parseDraftAttachmentEntry, serializableAttachmentEntry, type AttachmentEntry } from '@moonshot-ai/app-composer/features/attachment';
+import { parseDraftAttachmentEntry, serializableAttachmentEntry, type AttachmentEntry } from '../../../src/renderer/editor/features/attachment';
 import { ComposerAttachmentStore } from '../../../src/renderer/client/lib/composerAttachmentStore';
 import { BrowserScreenshotRecovery, browserScreenshotFile, type BrowserScreenshotAsset } from '../../../src/renderer/client/lib/browserScreenshotRecovery';
 

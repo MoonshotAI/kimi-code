@@ -1,6 +1,6 @@
 import { commandArgumentText, commandPromptContent } from '../../../src/renderer/client/lib/commandPrompt';
 import { describe, expect, it } from 'vitest';
-import { browserReferenceNode, composerSchema, createComposerSnapshot, docToText, parseComposerSnapshot } from '@moonshot-ai/app-composer/model';
+import { browserReferenceNode, composerSchema, createComposerSnapshot, docToText, parseComposerSnapshot } from '../../../src/renderer/editor/model';
 import type { BrowserCapture } from '@moonshot-ai/app-core/browser-reference';
 import { buildPromptContent, buildPromptMetadata } from '../../../src/renderer/client/lib/browserReferenceSubmission';
 import { prepareMergedPromptSnapshots } from '../../../src/renderer/client/lib/composerMessageSnapshot';

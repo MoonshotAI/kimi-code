@@ -2,7 +2,7 @@
 import {
   attachmentReferenceName,
   type AttachmentEntry,
-} from '@moonshot-ai/app-composer/features/attachment';
+} from '../../editor/features/attachment';
 import { nextTick, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import MediaThumb from '../chat/MediaThumb.vue';

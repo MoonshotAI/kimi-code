@@ -1,7 +1,7 @@
 import { nextTick, ref, watch, type Ref } from 'vue';
 import type { AppSkill } from '@moonshot-ai/app-core/api';
 import { buildSlashItems, filterCommandMatches, sortSkillsForMenu, stripSkillPrefix, type SlashCommand, type SlashMatchRanges } from '@moonshot-ai/app-core/lib';
-import type { TextFieldLike } from '@moonshot-ai/app-composer/runtime';
+import type { TextFieldLike } from '../../editor/runtime';
 
 export interface SlashMenuDeps {
   text: Ref<string>;

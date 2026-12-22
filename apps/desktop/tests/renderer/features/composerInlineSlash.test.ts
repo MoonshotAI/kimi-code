@@ -61,7 +61,7 @@ import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { initClientApi, resetClientApi } from '../../../src/renderer/client/client';
 import { createFakeKimiWebApi, showOnlyWorkspace } from '../../../src/renderer/client/testing';
 import { useInlineSlashTrigger } from '../../../src/renderer/client/composables';
-import { liveComposerEditorFor, runComposerMenuEdit, type ComposerEditorApi } from '@moonshot-ai/app-composer/runtime';
+import { liveComposerEditorFor, runComposerMenuEdit, type ComposerEditorApi } from '../../../src/renderer/editor/runtime';
 import Composer from '../../../src/renderer/features/composer/Composer.vue';
 
 const SKILLS: AppSkill[] = [

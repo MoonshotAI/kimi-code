@@ -1,4 +1,4 @@
-import { createComposerSnapshot, mergeComposerSnapshots, parseBrowserReferenceLinks, parseComposerSnapshot, serializeBrowserReference, textToDoc, type ComposerDocumentSnapshot } from '@moonshot-ai/app-composer/model';
+import { createComposerSnapshot, mergeComposerSnapshots, parseBrowserReferenceLinks, parseComposerSnapshot, serializeBrowserReference, textToDoc, type ComposerDocumentSnapshot } from '../../editor/model';
 import type { PromptEnvelope } from '../client/types';
 import type { TurnAttachment } from '@moonshot-ai/app-core/client';
 

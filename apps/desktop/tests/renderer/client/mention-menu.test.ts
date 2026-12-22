@@ -3,7 +3,7 @@ import { nextTick, ref, type Ref } from 'vue';
 import type { FileItem } from '@moonshot-ai/app-core/client';
 import type { AppSkill } from '@moonshot-ai/app-core/api';
 import { useMentionMenu, type FileSearch } from '../../../src/renderer/client/composables';
-import type { TextFieldLike } from '@moonshot-ai/app-composer/runtime';
+import type { TextFieldLike } from '../../../src/renderer/editor/runtime';
 
 interface MockEditor {
   selectionStart: number;

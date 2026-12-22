@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { docToText, composerSnapshotDocument, parseComposerSnapshot, type ComposerDocumentSnapshot } from '@moonshot-ai/app-composer/model';
+import { docToText, composerSnapshotDocument, parseComposerSnapshot, type ComposerDocumentSnapshot } from '../../editor/model';
 import { browserReferenceAnchor, useComposerBrowserReferenceHost } from '../composer/browserReferences';
 import BrowserReferenceDetails from '../composer/BrowserReferenceDetails.vue';
 import { useBrowserReferenceDetails } from '../composer/browserReferenceDetails';
@@ -55,10 +55,10 @@ import { panelApiKey } from '../../client/panel';
 import { copyTextToClipboard, formatMessageTime, formatTokens, sessionWorktreeHoldsPrompts } from '@moonshot-ai/app-core/lib';
 import { editRefillAttachments } from '../../client/lib';
 import { SELECTION_QUOTE_ENABLED, isContextClick, selectionHitByPointer, selectionOwnedByRoot, selectionQuoteAnchor, type SelectionActionPayload, type SelectionQuoteAnchor } from '../../client/lib';
-import { parseAttachmentLinks, serializeMention, stripAttachmentLinks } from '@moonshot-ai/app-composer/model';
-import { attachmentIconSvg, attachmentTargetFor, buildMessageCopyFlavor } from '@moonshot-ai/app-composer/features/attachment';
-import { canUndoSkillActivation, canUndoSkillActivations, skillActivationEditText, skillActivationsBubbleText, skillActivationsEditText, skillSnapshotWithVariantPaths, skillActivationHasPill, startMentionSelectionSync, truncateMentionName } from '@moonshot-ai/app-composer/features/mention';
-import { ComposerText, copyComposerSnapshot, copyTextWithFlavor } from '@moonshot-ai/app-composer/transcript';
+import { parseAttachmentLinks, serializeMention, stripAttachmentLinks } from '../../editor/model';
+import { attachmentIconSvg, attachmentTargetFor, buildMessageCopyFlavor } from '../../editor/features/attachment';
+import { canUndoSkillActivation, canUndoSkillActivations, skillActivationEditText, skillActivationsBubbleText, skillActivationsEditText, skillSnapshotWithVariantPaths, skillActivationHasPill, startMentionSelectionSync, truncateMentionName } from '../../editor/features/mention';
+import { ComposerText, copyComposerSnapshot, copyTextWithFlavor } from '../../editor/transcript';
 import {
   activityRunTailIndex as getActivityRunTailIndex,
   canCopyUserTurn,

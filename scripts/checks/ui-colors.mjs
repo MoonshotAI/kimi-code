@@ -15,11 +15,11 @@ const CHECKED_PREFIXES = [
   'apps/desktop/src/',
   'apps/desktop/tests/',
   'apps/desktop/packages/app-ui/src/',
-  'apps/desktop/packages/app-composer/src/',
+  'apps/desktop/src/renderer/editor/',
   'apps/desktop/src/renderer/client/',
   'apps/desktop/src/renderer/markdown/',
 ];
-const UNCHECKED_PREFIXES = ['apps/desktop/tests/renderer/features/', 'apps/desktop/tests/renderer/client/', 'apps/desktop/tests/renderer/markdown/'];
+const UNCHECKED_PREFIXES = ['apps/desktop/tests/renderer/features/', 'apps/desktop/tests/renderer/client/', 'apps/desktop/tests/renderer/markdown/', 'apps/desktop/tests/renderer/editor/'];
 const CHECKED_FILE = /\.(?:css|vue|tsx?|jsx?|mjs|svg|html)$/;
 const TOKEN_SOURCE_FILES = new Set([
   'apps/desktop/packages/app-ui/src/style.css',

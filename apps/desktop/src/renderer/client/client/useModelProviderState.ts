@@ -1,4 +1,4 @@
-import { stripAttachmentLinks, type ComposerDocumentSnapshot } from '@moonshot-ai/app-composer/model';
+import { stripAttachmentLinks, type ComposerDocumentSnapshot } from '../../editor/model';
 import { browserReferenceText, buildPromptContent, buildPromptMetadata } from '../lib/browserReferenceSubmission';
 import { hasUnresolvedSessionReferences, resolveSessionReferences, withSessionReferences } from '../lib/sessionReferences';
 

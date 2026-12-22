@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Button, Checkbox, Dialog, Textarea } from '@moonshot-ai/app-ui';
-import { browserCaptureTime } from '@moonshot-ai/app-composer/features/browser-reference';
+import { browserCaptureTime } from '../../editor/features/browser-reference';
 import type { BrowserReferenceDetailsState } from './browserReferenceDetails';
 import type { BrowserReferenceEditResult } from './browserReferences';
 

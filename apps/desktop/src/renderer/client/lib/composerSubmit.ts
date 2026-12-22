@@ -1,6 +1,6 @@
 
 import { parseSlash, matchSlashItem, buildSlashItems, modeCommandFor, SKILL_COMMAND_PREFIX, stripSkillPrefix, skillIdentity, skillRefMatches, defaultSkillPath, type SlashCommand, type SlashModeCommand } from '@moonshot-ai/app-core/lib';
-import { removeAttachmentLinks, stripAttachmentLinks, type SkillMentionRef } from '@moonshot-ai/app-composer/model';
+import { removeAttachmentLinks, stripAttachmentLinks, type SkillMentionRef } from '../../editor/model';
 import { rewriteInlineLinksForSubmit } from './quoteSelection';
 import type { PromptAttachment } from '../client/types';
 

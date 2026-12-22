@@ -1,4 +1,4 @@
-import type { AttachmentEntry } from '@moonshot-ai/app-composer/features/attachment';
+import type { AttachmentEntry } from '../../editor/features/attachment';
 import { ComposerAttachmentStore } from './composerAttachmentStore';
 
 export interface BrowserScreenshotAsset {

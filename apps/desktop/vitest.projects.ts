@@ -33,6 +33,7 @@ const layerProjects = [
   layerProject('desktop-features', 'features'),
   layerProject('desktop-client', 'client', ['tests/renderer/client/globalSetup.ts']),
   layerProject('desktop-markdown', 'markdown'),
+  layerProject('desktop-editor', 'editor'),
 ];
 
 export const desktopProjects = [

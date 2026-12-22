@@ -1,5 +1,5 @@
 import type { AppSession } from '@moonshot-ai/app-core/api';
-import { mayContainSessionLink, parseMentionLinks } from '@moonshot-ai/app-composer/model';
+import { mayContainSessionLink, parseMentionLinks } from '../../editor/model';
 import { getClientApi } from '../client/api';
 import { configStore } from '../stores/config';
 import { sessionsStore } from '../stores/sessions';

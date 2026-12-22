@@ -1,6 +1,6 @@
 import { inject, type InjectionKey } from 'vue';
 import type { BrowserCapture, BrowserCaptureRect, BrowserReference } from '@moonshot-ai/app-core/browser-reference';
-import type { ComposerEditorApi } from '@moonshot-ai/app-composer/runtime';
+import type { ComposerEditorApi } from '../../editor/runtime';
 
 export interface BrowserCaptureResource {
   capture: BrowserCapture;

@@ -1,4 +1,4 @@
-import type { ComposerDocumentSnapshot } from '@moonshot-ai/app-composer/model';
+import type { ComposerDocumentSnapshot } from '../../editor/model';
 
 import type { Ref } from 'vue';
 import type { ChatTurn, FilePreviewRequest } from '@moonshot-ai/app-core/client';

@@ -1,7 +1,7 @@
 import { isApplePlatform } from '@moonshot-ai/app-core/lib';
-import { encodeQuoteSourceHeader, expandPastedTextLinks, parseQuoteLinks } from '@moonshot-ai/app-composer/model';
+import { encodeQuoteSourceHeader, expandPastedTextLinks, parseQuoteLinks } from '../../editor/model';
 
-export { SELECTION_QUOTE_ENABLED } from '@moonshot-ai/app-composer/model';
+export { SELECTION_QUOTE_ENABLED } from '../../editor/model';
 
 export type SelectionActionKind = 'comment' | 'quote';
 

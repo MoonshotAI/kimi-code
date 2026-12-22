@@ -2,8 +2,8 @@ import { computed, getCurrentScope, nextTick, onScopeDispose, ref, watch, type R
 import type { FileItem } from '@moonshot-ai/app-core/client';
 import type { AppSkill } from '@moonshot-ai/app-core/api';
 import { skillDirectoryName, skillIdentity, skillSourceKind, type SkillSourceKind } from '@moonshot-ai/app-core/lib';
-import type { AttachmentEntry } from '@moonshot-ai/app-composer/features/attachment';
-import type { TextFieldLike } from '@moonshot-ai/app-composer/runtime';
+import type { AttachmentEntry } from '../../editor/features/attachment';
+import type { TextFieldLike } from '../../editor/runtime';
 import type { SessionMentionCandidate } from '../lib/sessionReferences';
 
 export interface AttachmentMentionCandidate {

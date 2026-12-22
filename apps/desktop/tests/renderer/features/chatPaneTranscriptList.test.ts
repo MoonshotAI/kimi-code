@@ -22,7 +22,7 @@ vi.mock('../../../src/renderer/markdown', async () => {
   };
 });
 
-vi.mock('@moonshot-ai/app-composer/transcript', async () => {
+vi.mock('../../../src/renderer/editor/transcript', async () => {
   const vue = await import('vue');
   return {
     ComposerText: vue.defineComponent({

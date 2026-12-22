@@ -1,7 +1,7 @@
 <script lang="ts">
 import type { PromptAttachment } from '../../client/client';
-import type { AttachmentEntry } from '@moonshot-ai/app-composer/features/attachment';
-import type { ComposerDocumentSnapshot } from '@moonshot-ai/app-composer/model';
+import type { AttachmentEntry } from '../../editor/features/attachment';
+import type { ComposerDocumentSnapshot } from '../../editor/model';
 
 export interface ComposerSubmitPayload {
   text: string;
@@ -61,8 +61,8 @@ import { useBrowserReferenceDetails } from './browserReferenceDetails';
 import { BrowserScreenshotRecovery } from '../../client/lib';
 import { useComposerBrowserReferenceHost, restoreBrowserCaptureBookmark, browserMentionReference, browserReferenceAnchor, type BrowserCaptureResource } from './browserReferences';
 import type { BrowserCapture, BrowserReference } from '@moonshot-ai/app-core/browser-reference';
-import { newAttId } from '@moonshot-ai/app-composer/features/attachment';
-import { composerSnapshotDocument, docToText } from '@moonshot-ai/app-composer/model';
+import { newAttId } from '../../editor/features/attachment';
+import { composerSnapshotDocument, docToText } from '../../editor/model';
 import type { NativeMenuItem } from '@moonshot-ai/app-core/native-menu';
 import { measureNaturalWidth, prepareWithSegments } from '@chenglou/pretext';
 import { v4 as randomUUID } from 'uuid';
@@ -96,16 +96,16 @@ import {
   liveComposerEditorFor,
   registerLiveComposerEditor,
   type ComposerEditorApi,
-} from '@moonshot-ai/app-composer/runtime';
+} from '../../editor/runtime';
 import {
   adoptAttachment,
   attachmentReferenceName,
   rebaseAttachmentMediaOrdinals,
   type AttachmentInventoryState,
-} from '@moonshot-ai/app-composer/features/attachment';
-import { startMentionSelectionSync } from '@moonshot-ai/app-composer/features/mention';
+} from '../../editor/features/attachment';
+import { startMentionSelectionSync } from '../../editor/features/mention';
 import { resolveComposerLinkTitle } from './linkTitleResolver';
-import { mayStartWithSlashCommand, parseAttachmentLinks, removeAttachmentLinks, rewriteAttachmentLinksForSubmit, serializeAttachment, stripAttachmentLinks, submitNormalizedText } from '@moonshot-ai/app-composer/model';
+import { mayStartWithSlashCommand, parseAttachmentLinks, removeAttachmentLinks, rewriteAttachmentLinksForSubmit, serializeAttachment, stripAttachmentLinks, submitNormalizedText } from '../../editor/model';
 import {
   applyEntryPatch,
   attachmentKind,

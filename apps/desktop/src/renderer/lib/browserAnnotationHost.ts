@@ -4,10 +4,10 @@ import type { BrowserAnnotationCaptureAction } from '../../shared/browser-annota
 import { ANNOTATION_DETAIL_LABELS, type BrowserAnnotationDetails } from '../../shared/browser-annotation-details';
 import { nextTick, ref } from 'vue';
 import { registerExternalMenuSurface } from '@moonshot-ai/app-ui';
-import { browserTargetName } from '@moonshot-ai/app-composer/features/browser-reference';
+import { browserTargetName } from '../editor/features/browser-reference';
 import { browserCaptureBindingId, removedBrowserCaptureBindings, parseBrowserCapture, type BrowserCapture, type BrowserReference } from '@moonshot-ai/app-core/browser-reference';
 import { formatShortcutText, isMacosDesktop } from '@moonshot-ai/app-core/lib';
-import type { ComposerEditorApi } from '@moonshot-ai/app-composer/runtime';
+import type { ComposerEditorApi } from '../editor/runtime';
 import type { BrowserReferenceComposerTarget, BrowserReferenceEditResult, BrowserReferenceScreenshotState, ComposerBrowserReferenceHost } from '../features';
 import type { BrowserAnnotationAsset, BrowserAnnotationLocation, BrowserAnnotationPickOptions, BrowserAnnotationPickResult } from '../../shared/browser-annotation';
 import { registerBrowserOverlayDialog } from './browserOverlayDialog';

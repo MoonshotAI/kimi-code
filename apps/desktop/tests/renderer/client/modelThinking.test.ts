@@ -1,4 +1,4 @@
-import { browserReferenceNode, composerSchema, createComposerSnapshot } from '@moonshot-ai/app-composer/model';
+import { browserReferenceNode, composerSchema, createComposerSnapshot } from '../../../src/renderer/editor/model';
 import type { BrowserCapture } from '@moonshot-ai/app-core/browser-reference';
 import { computed, effectScope, nextTick, watch, type EffectScope } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';

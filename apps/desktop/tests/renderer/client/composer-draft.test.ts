@@ -4,7 +4,7 @@ import { sessionListStore } from '../../../src/renderer/client/stores/sessionLis
 import { persistComposerDraftSnapshot } from '../../../src/renderer/client/lib/composerDraftLifecycle';
 import { useComposerDraft } from '../../../src/renderer/client/composables';
 import { draftSnapshotStorageKey, draftStorageKey } from '@moonshot-ai/app-core/lib';
-import { attachmentNode, composerSchema, composerSnapshotDocument, createComposerSnapshot, quoteNode } from '@moonshot-ai/app-composer/model';
+import { attachmentNode, composerSchema, composerSnapshotDocument, createComposerSnapshot, quoteNode } from '../../../src/renderer/editor/model';
 
 function memoryStorage(): Storage {
   const map = new Map<string, string>();

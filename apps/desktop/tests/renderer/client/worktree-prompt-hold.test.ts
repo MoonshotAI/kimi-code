@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { DaemonApiError } from '@moonshot-ai/app-core/api';
 import type { BrowserCapture } from '@moonshot-ai/app-core/browser-reference';
-import { browserReferenceNode, composerSchema, createComposerSnapshot, docToText } from '@moonshot-ai/app-composer/model';
+import { browserReferenceNode, composerSchema, createComposerSnapshot, docToText } from '../../../src/renderer/editor/model';
 import type { AppSession, AppSessionWorktree, AppWorktreeHeldPrompt } from '@moonshot-ai/app-core/api';
 import { initClientApi, resetClientApi } from '../../../src/renderer/client/client/api';
 import { createFakeKimiWebApi } from '../../../src/renderer/client/testing/fakeKimiWebApi';

@@ -1,8 +1,8 @@
 
 import { computed, nextTick, ref, watch, type Ref } from 'vue';
 import { STORAGE_KEYS, safeGetJson, safeSetJson } from '@moonshot-ai/app-core/lib';
-import type { TextFieldLike } from '@moonshot-ai/app-composer/runtime';
-import { composerSnapshotDocument, docToText, parseComposerSnapshot, type ComposerDocumentSnapshot } from '@moonshot-ai/app-composer/model';
+import type { TextFieldLike } from '../../editor/runtime';
+import { composerSnapshotDocument, docToText, parseComposerSnapshot, type ComposerDocumentSnapshot } from '../../editor/model';
 import { getDraftPromotion } from '../client/draftPromotion';
 
 const MAX_HISTORY = 100;

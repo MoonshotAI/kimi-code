@@ -3,8 +3,8 @@ import {
   draftAttachmentsStorageKey,
   draftStorageKey,
 } from '@moonshot-ai/app-core/lib';
-import { stashEditorState, takeEditorState } from '../../../packages/app-composer/src/runtime/editorStateCache';
-import type { AttachmentEntry } from '@moonshot-ai/app-composer/features/attachment';
+import { stashEditorState, takeEditorState } from '../../../src/renderer/editor/runtime/editorStateCache';
+import type { AttachmentEntry } from '../../../src/renderer/editor/features/attachment';
 import {
   persistComposerDraftSnapshot,
   resetComposerAfterDispatch,

@@ -1,5 +1,5 @@
 
-import type { ComposerDocumentSnapshot } from '@moonshot-ai/app-composer/model';
+import type { ComposerDocumentSnapshot } from '../../editor/model';
 
 export type { GitStatusEntry } from '@moonshot-ai/app-core/api';
 

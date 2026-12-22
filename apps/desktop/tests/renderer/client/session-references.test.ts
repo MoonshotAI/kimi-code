@@ -12,7 +12,7 @@ beforeEach(() => {
 
 import { setServerHostProfile, useSessionMentions } from '@moonshot-ai/app-core/composables';
 import type { AppSession } from '@moonshot-ai/app-core/api';
-import { serializeMention } from '@moonshot-ai/app-composer/model';
+import { serializeMention } from '../../../src/renderer/editor/model';
 import { initClientApi, resetClientApi } from '../../../src/renderer/client/client/api';
 import { createFakeKimiWebApi } from '../../../src/renderer/client/testing/fakeKimiWebApi';
 import { resetKimiClientDeps, setKimiClientDeps } from '../../../src/renderer/client/client/deps';

@@ -21,8 +21,8 @@ import { FetchTurnFileChangesKey } from '../../client/contracts';
 import { PinScrollKey } from '@moonshot-ai/app-core/contracts';
 import type { ChatTurn, OpenMediaRequest } from '@moonshot-ai/app-core/client/types';
 import type { PromptAttachment, SideChatTurnError } from '../../client/client';
-import type { ComposerDocumentSnapshot } from '@moonshot-ai/app-composer/model';
-import type { AttachmentEntry } from '@moonshot-ai/app-composer/features/attachment';
+import type { ComposerDocumentSnapshot } from '../../editor/model';
+import type { AttachmentEntry } from '../../editor/features/attachment';
 
 const props = defineProps<{
   turns: ChatTurn[];

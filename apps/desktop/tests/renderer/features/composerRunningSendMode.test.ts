@@ -63,7 +63,7 @@ vi.mock('../../../src/renderer/client/client', async (importOriginal) => {
 });
 
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import { createComposerSnapshot, textToDoc } from '@moonshot-ai/app-composer/model';
+import { createComposerSnapshot, textToDoc } from '../../../src/renderer/editor/model';
 
 let app: App | undefined;
 let host: HTMLDivElement;
@@ -116,7 +116,7 @@ async function mountFreshComposer(locale: 'zh' | 'en' = 'zh', componentProps: Re
   const [{ default: Composer }, { useAppDialogs, useRunningSendMode }, { liveComposerEditorFor }] = await Promise.all([
     import('../../../src/renderer/features/composer/Composer.vue'),
     import('../../../src/renderer/client/composables'),
-    import('@moonshot-ai/app-composer/runtime'),
+    import('../../../src/renderer/editor/runtime'),
   ]);
   let composerRef!: InstanceType<typeof Composer>;
   let dialogs!: ReturnType<typeof useAppDialogs>;

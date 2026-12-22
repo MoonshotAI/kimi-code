@@ -1,5 +1,5 @@
 import { shallowRef } from 'vue';
-import type { LinkCardMount } from '@moonshot-ai/app-composer/transcript';
+import type { LinkCardMount } from '../../editor/transcript';
 
 export interface LinkCardEntry {
   id: number;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ATTACHMENT_LINK_BASE, rewriteAttachmentLinksForSubmit, serializeAttachment, serializePastedText, serializeQuote } from '@moonshot-ai/app-composer/model';
+import { ATTACHMENT_LINK_BASE, rewriteAttachmentLinksForSubmit, serializeAttachment, serializePastedText, serializeQuote } from '../../../src/renderer/editor/model';
 import { commandNeedsProjectTrust, decideComposerSubmit, decideSubmitKind, isSessionBoundSubmit, type SubmitDecisionInput } from '../../../src/renderer/client/lib/composerSubmit';
 import type { PromptAttachment } from '../../../src/renderer/client/client/types';
 

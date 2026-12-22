@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { composerSchema, attachmentNode, quoteNode, createComposerSnapshot, composerSnapshotDocument } from '@moonshot-ai/app-composer/model';
+import { composerSchema, attachmentNode, quoteNode, createComposerSnapshot, composerSnapshotDocument } from '../../../src/renderer/editor/model';
 import { composerSnapshotFromMetadata, mergePromptSnapshots, rebindComposerSnapshotMedia } from '../../../src/renderer/client/lib/composerMessageSnapshot';
-import type { AttachmentEntry } from '@moonshot-ai/app-composer/features/attachment';
+import type { AttachmentEntry } from '../../../src/renderer/editor/features/attachment';
 
 function snapshot(fileId: string, comment: string) {
   const entry: AttachmentEntry = { attId: 'shared', key: 'blob:shared', kind: 'image', name: 'Image', refCount: 1, uploading: false, fileId };

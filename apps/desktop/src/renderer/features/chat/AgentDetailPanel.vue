@@ -7,7 +7,7 @@ import { usePanelScroll } from '../../client/composables';
 import { ModelDisplayKey, SubagentEffortKey } from '../../client/contracts';
 import { PinScrollKey } from '@moonshot-ai/app-core/contracts';
 import { panelApiKey } from '../../client/panel';
-import { ComposerText } from '@moonshot-ai/app-composer/transcript';
+import { ComposerText } from '../../editor/transcript';
 import type { AgentMember, ChatTurn, OpenMediaRequest } from '@moonshot-ai/app-core/client/types';
 import ChatPane from './ChatPane.vue';
 import JumpToBottomPill from './JumpToBottomPill.vue';

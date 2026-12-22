@@ -70,7 +70,6 @@
         ./packages/tree-sitter-bash
         ./packages/vite-preset
         ./apps/desktop
-        ./apps/desktop/packages/app-composer
         ./apps/desktop/packages/app-core
         ./apps/desktop/packages/app-i18n
         ./apps/desktop/packages/app-ui
@@ -87,7 +86,6 @@
       workspaceNames = [
         "@moonshot-ai/acp-server"
         "@moonshot-ai/agent-core-v2"
-        "@moonshot-ai/app-composer"
         "@moonshot-ai/app-core"
         "@moonshot-ai/app-i18n"
         "@moonshot-ai/app-ui"

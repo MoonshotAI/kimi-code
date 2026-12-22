@@ -10,7 +10,7 @@ import {
 } from '../../../src/renderer/client/composables';
 import type { FileItem } from '@moonshot-ai/app-core/client';
 import type { AppSkill } from '@moonshot-ai/app-core/api';
-import type { TextFieldLike } from '@moonshot-ai/app-composer/runtime';
+import type { TextFieldLike } from '../../../src/renderer/editor/runtime';
 import type { SessionMentionCandidate } from '../../../src/renderer/client/lib/sessionReferences';
 
 interface MockEditor {

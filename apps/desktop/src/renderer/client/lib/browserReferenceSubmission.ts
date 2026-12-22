@@ -1,5 +1,5 @@
 import type { AppMessageContent, AppSkillAttachment } from '@moonshot-ai/app-core/api';
-import { composerSnapshotDocument, parseBrowserReferenceLinks, stripAttachmentLinks, type ComposerDocumentSnapshot } from '@moonshot-ai/app-composer/model';
+import { composerSnapshotDocument, parseBrowserReferenceLinks, stripAttachmentLinks, type ComposerDocumentSnapshot } from '../../editor/model';
 import type { PromptEnvelope } from '../client/types';
 import { attachmentsToContent, contentToAttachments } from '../client/attachmentsToContent';
 import { withSessionReferences } from './sessionReferences';

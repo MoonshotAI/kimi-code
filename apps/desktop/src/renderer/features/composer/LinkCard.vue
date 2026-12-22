@@ -2,8 +2,8 @@
 import { computed, nextTick, onMounted, ref, useId } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Button, Icon, IconButton, Input, Tooltip, isImeKeyEvent } from '@moonshot-ai/app-ui';
-import { parseEditedLink, parseHttpUrl } from '@moonshot-ai/app-composer/features/link';
-import type { LinkCardMount } from '@moonshot-ai/app-composer/transcript';
+import { parseEditedLink, parseHttpUrl } from '../../editor/features/link';
+import type { LinkCardMount } from '../../editor/transcript';
 
 const props = defineProps<{ mount: LinkCardMount }>();
 

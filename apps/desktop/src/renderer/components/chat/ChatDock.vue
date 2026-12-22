@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { ComposerDocumentSnapshot } from '@moonshot-ai/app-composer/model';
+import type { ComposerDocumentSnapshot } from '../../editor/model';
 import { computed, inject, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { storeToRefs } from 'pinia';
 import { useI18n } from 'vue-i18n';
@@ -8,7 +8,7 @@ import type { GlobalShortcutFailureReason } from '../../../shared/global-shortcu
 import type { QuestionResponse, SessionPlan } from '../../api/types';
 import { useKimiWebClient } from '../../client/client';
 import { useAppearance } from '@moonshot-ai/app-core/composables';
-import type { AttachmentEntry } from '@moonshot-ai/app-composer/features/attachment';
+import type { AttachmentEntry } from '../../editor/features/attachment';
 import { Composer, type ComposerEmits } from '../../features';
 import { GoalPanel } from '../../features';
 import { PlanPanel } from '../../features';

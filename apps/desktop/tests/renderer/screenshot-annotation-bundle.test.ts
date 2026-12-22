@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 import { createApp, type App } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createComposerEditor, runComposerMenuEdit, type ComposerEditorApi } from '@moonshot-ai/app-composer/runtime';
-import { ComposerText, startMentionTooltip } from '@moonshot-ai/app-composer/transcript';
-import { degradeForeignAttachmentLinks, parseAttachmentLinks, reviveQuoteBlockLinks, rewriteAttachmentLinksForSubmit, serializeAttachment, type AttachmentAttrs } from '@moonshot-ai/app-composer/model';
-import type { AttachmentEntry } from '@moonshot-ai/app-composer/features/attachment';
+import { createComposerEditor, runComposerMenuEdit, type ComposerEditorApi } from '../../src/renderer/editor/runtime';
+import { ComposerText, startMentionTooltip } from '../../src/renderer/editor/transcript';
+import { degradeForeignAttachmentLinks, parseAttachmentLinks, reviveQuoteBlockLinks, rewriteAttachmentLinksForSubmit, serializeAttachment, type AttachmentAttrs } from '../../src/renderer/editor/model';
+import type { AttachmentEntry } from '../../src/renderer/editor/features/attachment';
 import { rewriteQuoteLinks } from '../../src/renderer/client/lib';
 
 const attrs: AttachmentAttrs = { attId: 'shot1', name: 'Screenshot.png', kind: 'image' };

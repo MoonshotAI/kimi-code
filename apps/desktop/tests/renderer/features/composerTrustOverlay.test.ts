@@ -54,7 +54,7 @@ vi.mock('../../../src/renderer/client/client', async (importOriginal) => {
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { initClientApi, resetClientApi } from '../../../src/renderer/client/client';
 import { createFakeKimiWebApi, showOnlyWorkspace } from '../../../src/renderer/client/testing';
-import { createComposerSnapshot, textToDoc } from '@moonshot-ai/app-composer/model';
+import { createComposerSnapshot, textToDoc } from '../../../src/renderer/editor/model';
 import Composer from '../../../src/renderer/features/composer/Composer.vue';
 
 let app: App | undefined;

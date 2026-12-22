@@ -6,7 +6,7 @@ import {
   safeGetJson,
   safeGetString,
 } from '@moonshot-ai/app-core/lib';
-import { liveComposerEditorFor } from '@moonshot-ai/app-composer/runtime';
+import { liveComposerEditorFor } from '../../editor/runtime';
 import { getClientApi } from '../client/api';
 import { createPromptPrediction } from '../client/promptPrediction';
 import { approvalsStore } from '../stores/approvals';

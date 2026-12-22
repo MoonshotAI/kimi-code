@@ -1,6 +1,6 @@
 import type { BrowserCapture } from '@moonshot-ai/app-core/browser-reference';
 import { describe, expect, it, vi } from 'vitest';
-import type { ComposerEditorApi } from '@moonshot-ai/app-composer/runtime';
+import type { ComposerEditorApi } from '../../../src/renderer/editor/runtime';
 import { browserMentionReference, removedBrowserCaptureBindings, restoreBrowserCaptureBookmark } from '../../../src/renderer/features/composer/browserReferences';
 
 function editor(restored: boolean, connected = true) {

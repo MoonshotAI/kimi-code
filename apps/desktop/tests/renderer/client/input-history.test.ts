@@ -3,8 +3,8 @@ import { nextTick, ref, type Ref } from 'vue';
 import { useComposerDraft, useInputHistory, forgetInputHistory, settleDraftInputHistory } from '../../../src/renderer/client/composables';
 import { markDraftPromotion, resetDraftPromotion } from '../../../src/renderer/client/client/draftPromotion';
 import { STORAGE_KEYS } from '@moonshot-ai/app-core/lib';
-import type { TextFieldLike } from '@moonshot-ai/app-composer/runtime';
-import { browserReferenceNode, composerSchema, createComposerSnapshot, type ComposerDocumentSnapshot } from '@moonshot-ai/app-composer/model';
+import type { TextFieldLike } from '../../../src/renderer/editor/runtime';
+import { browserReferenceNode, composerSchema, createComposerSnapshot, type ComposerDocumentSnapshot } from '../../../src/renderer/editor/model';
 import type { BrowserCapture } from '@moonshot-ai/app-core/browser-reference';
 
 interface MockEditor {

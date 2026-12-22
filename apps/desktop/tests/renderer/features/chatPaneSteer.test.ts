@@ -24,7 +24,7 @@ vi.mock('../../../src/renderer/markdown', async () => {
   };
 });
 
-vi.mock('@moonshot-ai/app-composer/transcript', async () => {
+vi.mock('../../../src/renderer/editor/transcript', async () => {
   const vue = await import('vue');
   return {
     ComposerText: vue.defineComponent({
@@ -61,7 +61,7 @@ import { panelApiKey, type PanelApi } from '../../../src/renderer/client/panel';
 import { BROWSER_TOOL_NAME } from '@moonshot-ai/app-core/lib';
 import type { AppSessionWorktree, TurnFileHistoryChange } from '@moonshot-ai/app-core/api';
 import type { ChatTurn, QueuedPromptView } from '@moonshot-ai/app-core/client/types';
-import { createComposerSnapshot, textToDoc, type ComposerDocumentSnapshot } from '@moonshot-ai/app-composer/model';
+import { createComposerSnapshot, textToDoc, type ComposerDocumentSnapshot } from '../../../src/renderer/editor/model';
 import { useConfirmDialog, useTranscriptScroll, useTurnFolding, type TranscriptScroll } from '../../../src/renderer/client/composables';
 import ChatPane from '../../../src/renderer/features/chat/ChatPane.vue';
 import { resetInMemorySettledSteerTurnIds } from '../../../src/renderer/features/chat/steerContinuationState';

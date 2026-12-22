@@ -3,7 +3,7 @@ import { createApp, defineComponent, h, nextTick, type App } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { IconResolverKey } from '@moonshot-ai/app-ui';
-import type { LinkCardMount } from '@moonshot-ai/app-composer/transcript';
+import type { LinkCardMount } from '../../../src/renderer/editor/transcript';
 import LinkCardHost from '../../../src/renderer/features/composer/LinkCardHost.vue';
 import { mountLinkCard } from '../../../src/renderer/features/composer/linkCard';
 

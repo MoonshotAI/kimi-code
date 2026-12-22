@@ -2,8 +2,8 @@ import type { TurnFileHistoryChange } from '@moonshot-ai/app-core/api';
 import type { ChatTurn, ContextCue, TaskNotification, ToolCall, TurnBlock, TurnFileChange } from '@moonshot-ai/app-core/client/types';
 import type { ConversationRequestDebug } from '@moonshot-ai/app-core/conversation';
 import { isNotifyUserTool, normalizeToolName } from '@moonshot-ai/app-core/lib';
-import { stripAttachmentLinks } from '@moonshot-ai/app-composer/model';
-import { skillActivationsBubbleText } from '@moonshot-ai/app-composer/features/mention';
+import { stripAttachmentLinks } from '../editor/model';
+import { skillActivationsBubbleText } from '../editor/features/mention';
 
 export function userTurnDisplayText(turn: ChatTurn): string {
   if (turn.skillActivations && turn.skillActivations.length > 0) {

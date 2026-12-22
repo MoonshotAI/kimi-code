@@ -55,8 +55,8 @@ vi.mock('../../../src/renderer/client/client', async (importOriginal) => {
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { initClientApi, resetClientApi } from '../../../src/renderer/client/client';
 import { createFakeKimiWebApi, showOnlyWorkspace } from '../../../src/renderer/client/testing';
-import { composerSchema, createComposerSnapshot, textToDoc, type ComposerDocumentSnapshot } from '@moonshot-ai/app-composer/model';
-import { createComposerEditor } from '@moonshot-ai/app-composer/runtime';
+import { composerSchema, createComposerSnapshot, textToDoc, type ComposerDocumentSnapshot } from '../../../src/renderer/editor/model';
+import { createComposerEditor } from '../../../src/renderer/editor/runtime';
 import Composer from '../../../src/renderer/features/composer/Composer.vue';
 
 const LONG_TEXT = '撤回后必须保留的大段输入\n'.repeat(200);

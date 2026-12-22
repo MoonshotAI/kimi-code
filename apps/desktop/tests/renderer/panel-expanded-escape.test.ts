@@ -99,7 +99,7 @@ import { usePanelExpandedEscape } from '../../src/renderer/composables/usePanelE
 import { openBrowserOverlayDialogCount } from '../../src/renderer/lib/browserOverlayDialog';
 import { destroyTableSelections, ensureTableSelection } from '../../src/renderer/markdown/lib/tableSelection';
 import { ensureLinkTooltip, hideLinkTooltipIfAnchorWithin } from '../../src/renderer/markdown/lib/linkTooltip';
-import { startMentionTooltip } from '@moonshot-ai/app-composer/transcript';
+import { startMentionTooltip } from '../../src/renderer/editor/transcript';
 
 const PLAN_BLOCK = {
   kind: 'plan_review' as const,

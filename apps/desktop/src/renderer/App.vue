@@ -9,7 +9,7 @@ import { browserControlOutOfView, createBrowserLiveView } from './lib/browserLiv
 import { browserFaviconSignature, createBrowserFaviconSource } from './lib/browserFavicons';
 import { setBrowserSeeThroughCovered } from './lib/browserSeeThrough';
 import { commandArgumentText, commandPromptContent, composerSnapshotFromMetadata } from './client/lib';
-import type { ComposerDocumentSnapshot } from '@moonshot-ai/app-composer/model';
+import type { ComposerDocumentSnapshot } from './editor/model';
 import { BrowserFaviconSourceKey, BrowserLiveViewKey, BrowserReceiptReaderKey, ComposerBrowserReferenceHostKey, ComposerNativeMenuHostKey } from './features';
 import { registerBrowserOverlayMenu } from './lib/browserOverlayMenu';
 import { createBrowserAnnotationHost } from './lib/browserAnnotationHost';
@@ -57,9 +57,9 @@ import { FetchTurnFileContentKey, InsertPathMentionKey, ModelDisplayKey, OpenWit
 import { OpenFileLinkKey, OpenHtmlFileInPanelKey, OpenLocalHtmlFileKey, OpenMarkdownImageKey, OpenSessionLinkKey, OpenSidebarBrowserUrlKey, ResolveImageKey } from '@moonshot-ai/app-core/contracts';
 import { getKimiWebApi } from './api';
 import { useAccount, useConfirmDialog, useSelectionQuoteBubble, useUpdateStatus } from './client/composables';
-import { runComposerMenuEdit } from '@moonshot-ai/app-composer/runtime';
-import { startMentionTooltip } from '@moonshot-ai/app-composer/transcript';
-import type { AttachmentEntry } from '@moonshot-ai/app-composer/features/attachment';
+import { runComposerMenuEdit } from './editor/runtime';
+import { startMentionTooltip } from './editor/transcript';
+import type { AttachmentEntry } from './editor/features/attachment';
 import { sweepPendingQuotes, captureQuoteSource, PANEL_QUOTE_CONTAINER, type SelectionActionPayload } from './client/lib';
 import type { ColorScheme, FontScale, PromptAttachment, ChatGateVerdict } from './client/client';
 import type { OpenMediaRequest, ToolMedia, TurnAttachment, WorkspaceView } from './types';

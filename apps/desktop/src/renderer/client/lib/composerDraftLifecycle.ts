@@ -13,9 +13,9 @@ import {
   isDraftEntryRecoverable,
   serializableAttachmentEntry,
   type AttachmentEntry,
-} from '@moonshot-ai/app-composer/features/attachment';
-import { composerSnapshotDocument, docToText, type ComposerDocumentSnapshot } from '@moonshot-ai/app-composer/model';
-import { discardStashedEditorState } from '@moonshot-ai/app-composer/runtime';
+} from '../../editor/features/attachment';
+import { composerSnapshotDocument, docToText, type ComposerDocumentSnapshot } from '../../editor/model';
+import { discardStashedEditorState } from '../../editor/runtime';
 
 export interface ComposerDispatchResetEffects {
   setText(value: string): void;

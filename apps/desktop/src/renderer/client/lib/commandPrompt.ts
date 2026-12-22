@@ -1,4 +1,4 @@
-import { composerSnapshotDocument, createComposerSnapshot, docToText, textOffsetToPos, type ComposerDocumentSnapshot } from '@moonshot-ai/app-composer/model';
+import { composerSnapshotDocument, createComposerSnapshot, docToText, textOffsetToPos, type ComposerDocumentSnapshot } from '../../editor/model';
 import type { PromptAttachment, PromptEnvelopeContent } from '../client/types';
 import { composerDisplayText } from './browserReferenceSubmission';
 
