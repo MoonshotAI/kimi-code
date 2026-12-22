@@ -63,9 +63,7 @@ import { isDirectoryAsync, resumeElsewhereHint } from '#/utils/session-directory
 import { quoteShellArg } from '#/utils/shell-quote';
 import { restoreTerminalModes } from '#/utils/terminal-restore';
 
-import { BannerProvider } from './banner/banner-provider';
-import { resolveBannerAudienceContext, type BannerAudienceContext } from './banner/audience';
-import { readBannerDisplayState, writeBannerDisplayState } from './banner/state';
+import { ClientBannerLoader } from './banner/client-banner';
 import {
   buildPluginSlashCommands,
   buildSkillSlashCommands,
@@ -968,33 +966,17 @@ export class KimiTUI {
   }
 
   private async loadBanner(): Promise<void> {
-    const provider = new BannerProvider(this.state.appState.version);
-    const displayState = await readBannerDisplayState();
-    const now = new Date();
-    const audience = this.harness.auth.getCachedAccessToken().then(
-      (accessToken) => resolveBannerAudienceContext(accessToken),
-      (): BannerAudienceContext => ({ login: 'unknown' }),
-    );
-    const banner = await provider.load({
-      state: displayState,
-      now,
-      audience,
-    });
-    this.state.appState.banner = banner;
-    if (banner === null) return;
+    const loader = new ClientBannerLoader(this.state.appState.version, this.harness.auth);
+    const item = await loader.load();
+    this.state.appState.banner = item?.content ?? null;
+    if (item === null) return;
 
     this.renderBanner();
     this.state.ui.requestRender();
 
-    if (banner.display === 'always') return;
+    if (item.content.display === 'always') return;
     try {
-      await writeBannerDisplayState({
-        version: 1,
-        shown: {
-          ...displayState.shown,
-          [banner.key]: { lastShownAt: now.toISOString() },
-        },
-      });
+      await loader.markShown(item.id);
     } catch {}
   }
 
