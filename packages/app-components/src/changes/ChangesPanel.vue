@@ -21,6 +21,7 @@ import ChangesFileTree from './ChangesFileTree.vue';
 import ChangesFileCard from './ChangesFileCard.vue';
 import ChangesCommitMeta from './ChangesCommitMeta.vue';
 import type { DiffCommentTarget } from './ChangesDiffLines.vue';
+import { countBranchCommits, formatCommitCount } from './branchCommits';
 import { baseOfPath, groupChangeFiles, orderChangeFiles } from './changesNavigation';
 import FileTreeSidebarFrame from '../FileTreeSidebarFrame.vue';
 import { useAnchoredMenu } from '../composables/useAnchoredMenu';
@@ -181,7 +182,7 @@ const scopeCounts = computed(() => {
   const gitFiles = gitStatus.value?.files ?? [];
   const countFor = (s: ChangesPanelScope): number => {
     if (s === 'turn') return Array.isArray(view.value?.turnChanges) ? view.value.turnChanges.length : 0;
-    if (s === 'branch') return scope.value === 'branch' ? raw.length : localCommitsCount.value;
+    if (s === 'branch') return scope.value === 'branch' ? raw.length : 0;
     if (s === 'staged') return gitFiles.filter((f) => f.indexStatus !== 'unchanged' && f.indexStatus !== 'untracked').length;
     if (s === 'unstaged') return gitFiles.filter((f) => f.worktreeStatus !== 'unchanged').length;
     return gitFiles.length || (scope.value === 'uncommitted' ? raw.length : 0);
@@ -604,7 +605,17 @@ const emptyCopy = computed(() => {
 const stagedFilesCount = computed(() =>
   (gitStatus.value?.files ?? []).filter((f) => f.indexStatus !== 'unchanged' && f.indexStatus !== 'untracked').length,
 );
-const localCommitsCount = computed(() => (gitStatus.value?.commits ?? []).filter((c) => c.local).length);
+const branchCommits = computed(() => {
+  const revision = scope.value === 'branch' ? view.value?.revision ?? null : null;
+  return countBranchCommits(gitStatus.value, effectiveBaseRef(viewKey.value), revision);
+});
+const branchFooter = computed(() => {
+  const base = effectiveBaseRef(viewKey.value) ?? 'main';
+  const commits = branchCommits.value;
+  return commits === null
+    ? t('diff.branchFooterNoCount', { base })
+    : t('diff.branchFooter', { commits: formatCommitCount(commits, t), base });
+});
 const stagingScope = computed(() => {
   const current = scope.value;
   return current === 'uncommitted' || current === 'staged' || current === 'unstaged' ? current : null;
@@ -794,7 +805,7 @@ onBeforeUnmount(() => {
         <span> · {{ t('diff.turnSource') }}</span>
       </template>
       <template v-else-if="scope === 'branch'">
-        <span>{{ t('diff.branchFooter', { commits: t(localCommitsCount === 1 ? 'diff.commitsCountOne' : 'diff.commitsCountOther', { number: localCommitsCount }), base: effectiveBaseRef(viewKey) ?? 'main' }) }}</span>
+        <span>{{ branchFooter }}</span>
       </template>
     </div>
 
@@ -812,7 +823,7 @@ onBeforeUnmount(() => {
         :counts="scopeCounts"
         :commits="gitStatus?.commits ?? []"
         :refs="gitStatus?.refs ?? []"
-        :ahead="gitStatus?.ahead ?? 0"
+        :branch-commits="branchCommits"
         @select-scope="onSelectScope"
         @select-commit="onSelectCommit"
       />
@@ -831,7 +842,7 @@ onBeforeUnmount(() => {
         :counts="scopeCounts"
         :commits="gitStatus?.commits ?? []"
         :refs="gitStatus?.refs ?? []"
-        :ahead="gitStatus?.ahead ?? 0"
+        :branch-commits="branchCommits"
         @select-base="onSelectBase"
       />
     </Transition>

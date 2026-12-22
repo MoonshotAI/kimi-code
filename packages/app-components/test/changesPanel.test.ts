@@ -561,6 +561,26 @@ describe('ChangesPanel', () => {
     });
   });
 
+  it('counts the commits of a branch without an upstream in the footer and the scope menu', async () => {
+    const commits = ['3', '2', '1', '0'].map((n) => ({
+      ...statusFixture().commits![0]!, sha: n.repeat(40), parents: n === '0' ? [] : [String(Number(n) - 1).repeat(40)], local: false,
+    }));
+    const status = { ...statusFixture(), ahead: 0, upstream: undefined, commits, refs: [{ ...statusFixture().refs![0]!, sha: '0'.repeat(40) }] };
+    apiMock.getGitStatus.mockImplementation(async (_sid, input) => ({
+      ...status,
+      ...(input?.revision ? { revision: { files: status.files, additions: 0, deletions: 0, base: 'origin/main', mergeBase: '0'.repeat(40) } } : {}),
+    }));
+    const el = mountPanel();
+    await flush();
+    el.querySelector<HTMLButtonElement>('.chdr-scope')!.click();
+    await flush();
+    expect([...document.querySelectorAll('.csm .csm-row')].at(-1)!.querySelector('.csm-right')!.textContent).toBe('3 commits');
+    el.querySelector<HTMLButtonElement>('.chdr-scope')!.click();
+    await flush();
+    await pickScope(el, 'Branch');
+    expect(el.querySelector('.cp-dock')!.textContent!.trim()).toBe('3 commits and uncommitted work, compared with origin/main');
+  });
+
   it('opens the Changes panel on the turn scope from the turn files summary card', async () => {
     const openDiff = vi.fn();
     host = document.createElement('div');

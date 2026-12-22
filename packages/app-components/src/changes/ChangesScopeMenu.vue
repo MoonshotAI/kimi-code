@@ -13,6 +13,7 @@ import {
   menuNavigationIndex,
   MenuSearch,
 } from '@moonshot-ai/app-ui';
+import { formatCommitCount, type BranchCommits } from './branchCommits';
 
 export interface ScopeMenuCounts {
   turn: number;
@@ -31,7 +32,7 @@ const props = defineProps<{
   counts: ScopeMenuCounts;
   commits: readonly GitCommitSummary[];
   refs: readonly GitRefSummary[];
-  ahead?: number;
+  branchCommits: BranchCommits | null;
 }>();
 
 const emit = defineEmits<{
@@ -178,8 +179,9 @@ function formatCount(n: number): string {
 
 function formatBranchCount(): string {
   if (props.scope === 'branch') return formatCount(props.counts.branch);
-  const ahead = props.ahead ?? 0;
-  return ahead > 0 ? t(ahead === 1 ? 'diff.commitsCountOne' : 'diff.commitsCountOther', { number: ahead }) : t('diff.none');
+  const commits = props.branchCommits;
+  if (commits === null) return '';
+  return commits.count > 0 ? formatCommitCount(commits, t) : t('diff.none');
 }
 
 const scopeRows = computed(() => [
