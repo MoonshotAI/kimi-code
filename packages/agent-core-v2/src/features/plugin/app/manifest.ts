@@ -12,8 +12,11 @@ import {
   type PluginDiagnosticSeverity,
   type PluginInterface,
   type PluginInterfaceOverride,
+  type PluginLocaleEntry,
   type PluginManifest,
   type PluginManifestKind,
+  type PluginUiLocaleOverrides,
+  type PluginUiSettingLocaleOverride,
 } from './types';
 import {
   CURRENT_PLUGIN_API_VERSION,
@@ -84,6 +87,7 @@ export const PluginManifestFileSchema = z.object({
   mcpServers: z.record(z.string().trim().min(1), McpServerConfigSchema).optional(),
   hooks: z.array(HookDefSchema).optional(),
   commands: relativePathListSchema.optional(),
+  locales: z.string().optional(),
   interface: z.object({ locales: z.string().optional() }).optional(),
   skillInstructions: z.string().optional(),
   systemPrompt: z.string().optional(),
@@ -113,7 +117,7 @@ const TOP_LEVEL_UI_KEYS = [
 
 export interface ParsedManifestResult {
   readonly manifest?: PluginManifest;
-  readonly interfaceLocales?: Readonly<Record<string, PluginInterface>>;
+  readonly interfaceLocales?: Readonly<Record<string, PluginLocaleEntry>>;
   readonly manifestKind?: PluginManifestKind;
   readonly manifestPath?: string;
   readonly shadowedManifestPath?: string;
@@ -278,7 +282,11 @@ export async function parseManifest(pluginRoot: string): Promise<ParsedManifestR
     ui,
   };
 
-  const interfaceLocales = await readInterfaceLocales(pluginRoot, manifest, diagnostics);
+  const interfaceLocales = await readInterfaceLocales(
+    pluginRoot,
+    readLocalesField(raw, manifest, diagnostics),
+    diagnostics,
+  );
   return { manifest, interfaceLocales, manifestKind, manifestPath, shadowedManifestPath, diagnostics };
 }
 
@@ -1080,22 +1088,42 @@ function readInterfaceOverrides(raw: unknown): PluginInterface['mcpOverrides'] {
   return entries.length === 0 ? undefined : Object.fromEntries(entries);
 }
 
-async function readInterfaceLocales(
-  pluginRoot: string,
+interface LocalesFieldRef {
+  readonly field: 'locales' | 'interface.locales';
+  readonly value: string;
+}
+
+function readLocalesField(
+  raw: Record<string, unknown>,
   manifest: PluginManifest,
   diagnostics: PluginDiagnostic[],
-): Promise<Readonly<Record<string, PluginInterface>> | undefined> {
-  const value = manifest.interface?.locales;
-  if (value === undefined) return undefined;
+): LocalesFieldRef | undefined {
+  const topLevel = raw['locales'];
+  if (topLevel !== undefined) {
+    const value = typeof topLevel === 'string' ? topLevel.trim() : '';
+    if (value.length > 0) return { field: 'locales', value };
+    diagnostics.push({ severity: 'warn', message: '"locales" must be a non-empty relative path' });
+  }
+  const nested = manifest.interface?.locales;
+  return nested === undefined ? undefined : { field: 'interface.locales', value: nested };
+}
+
+async function readInterfaceLocales(
+  pluginRoot: string,
+  ref: LocalesFieldRef | undefined,
+  diagnostics: PluginDiagnostic[],
+): Promise<Readonly<Record<string, PluginLocaleEntry>> | undefined> {
+  if (ref === undefined) return undefined;
+  const { field, value } = ref;
   const localeRoot = await resolvePluginPathField({
     pluginRoot,
-    field: 'interface.locales',
+    field,
     value,
     diagnostics,
   });
   if (localeRoot === undefined) return undefined;
   if (!(await isDir(localeRoot))) {
-    diagnostics.push({ severity: 'warn', message: '"interface.locales" path is not a directory' });
+    diagnostics.push({ severity: 'warn', message: `"${field}" path is not a directory` });
     return undefined;
   }
   let files: string[];
@@ -1104,26 +1132,26 @@ async function readInterfaceLocales(
   } catch (error) {
     diagnostics.push({
       severity: 'warn',
-      message: `Failed to read "interface.locales": ${(error as Error).message}`,
+      message: `Failed to read "${field}": ${(error as Error).message}`,
     });
     return undefined;
   }
-  const entries: Array<[string, PluginInterface]> = [];
+  const entries: Array<[string, PluginLocaleEntry]> = [];
   for (const file of files) {
     if (!file.endsWith('.json')) continue;
     const locale = file.slice(0, -'.json'.length);
     const real = await realpath(path.join(localeRoot, file)).catch(() => undefined);
     if (real === undefined || !isWithin(real, localeRoot) || !(await isFile(real))) {
-      diagnostics.push({ severity: 'warn', message: `"interface.locales" file is invalid (${file})` });
+      diagnostics.push({ severity: 'warn', message: `"${field}" file is invalid (${file})` });
       continue;
     }
     try {
       const raw: unknown = JSON.parse(await readFile(real, 'utf8'));
-      const localized = readInterface(raw);
+      const localized = readLocaleEntry(raw);
       if (localized === undefined) {
         diagnostics.push({
           severity: 'warn',
-          message: `"interface.locales" file has no supported display fields (${file})`,
+          message: `"${field}" file has no supported display fields (${file})`,
         });
         continue;
       }
@@ -1133,6 +1161,63 @@ async function readInterfaceLocales(
         severity: 'warn',
         message: `Failed to parse interface locale "${locale}": ${(error as Error).message}`,
       });
+    }
+  }
+  return entries.length === 0 ? undefined : Object.fromEntries(entries);
+}
+
+function readLocaleEntry(raw: unknown): PluginLocaleEntry | undefined {
+  if (!isObject(raw)) return undefined;
+  const base = readInterface(raw);
+  const description = stringField(raw, 'description');
+  const ui = readUiLocaleOverrides(raw);
+  if (base === undefined && description === undefined && ui === undefined) return undefined;
+  return {
+    ...base,
+    ...(description !== undefined ? { description } : {}),
+    ...(ui !== undefined ? { ui } : {}),
+  };
+}
+
+function readUiLocaleOverrides(raw: Record<string, unknown>): PluginUiLocaleOverrides | undefined {
+  const out: PluginUiLocaleOverrides = {
+    pages: readTitleOverrides(raw['pages']),
+    panels: readTitleOverrides(raw['panels']),
+    sessionCards: readTitleOverrides(raw['sessionCards']),
+    settings: readSettingOverrides(raw['settings']),
+  };
+  return Object.values(out).some((value) => value !== undefined) ? out : undefined;
+}
+
+function readTitleOverrides(raw: unknown): Readonly<Record<string, string>> | undefined {
+  if (!isObject(raw)) return undefined;
+  const entries: Array<[string, string]> = [];
+  for (const [id, value] of Object.entries(raw)) {
+    const title =
+      typeof value === 'string'
+        ? value.trim()
+        : isObject(value)
+          ? (stringField(value, 'title') ?? '')
+          : '';
+    if (title.length > 0) entries.push([id, title]);
+  }
+  return entries.length === 0 ? undefined : Object.fromEntries(entries);
+}
+
+function readSettingOverrides(
+  raw: unknown,
+): Readonly<Record<string, PluginUiSettingLocaleOverride>> | undefined {
+  if (!isObject(raw)) return undefined;
+  const entries: Array<[string, PluginUiSettingLocaleOverride]> = [];
+  for (const [key, value] of Object.entries(raw)) {
+    const override: PluginUiSettingLocaleOverride =
+      typeof value === 'string'
+        ? { title: value.trim() || undefined }
+        : isObject(value)
+          ? { title: stringField(value, 'title'), description: stringField(value, 'description') }
+          : {};
+    if (override.title !== undefined || override.description !== undefined) {
+      entries.push([key, override]);
     }
   }
   return entries.length === 0 ? undefined : Object.fromEntries(entries);

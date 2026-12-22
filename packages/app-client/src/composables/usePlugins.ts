@@ -12,6 +12,7 @@ import type {
   AppCapabilityInstallProgress,
   AppCapabilityStatus,
   AppPluginCapabilities,
+  AppPluginListState,
   AppPluginMarketplaceEntry,
   AppPluginSummary,
   AppPluginUiGovernance,
@@ -132,6 +133,7 @@ export function __resetPluginsForTests(): void {
   settleTimeoutMs = 180_000;
   settleReadSliceMs = 5_000;
   pendingForceRefresh = false;
+  pluginListLocale = undefined;
   installedReadGeneration += 1;
   capabilityReadGenerations.clear();
   state.uiPluginsEnabled = false;
@@ -270,6 +272,22 @@ function clearInstalledSnapshot(): void {
   state.loaded = false;
 }
 
+let pluginListLocale: string | undefined;
+
+function setPluginListLocale(locale: string | undefined): void {
+  pluginListLocale = locale !== undefined && locale.trim().length > 0 ? locale : undefined;
+}
+
+function fetchInstalledState(installedOnly: boolean): Promise<AppPluginListState> {
+  const api = getClientApi();
+  if (pluginListLocale === undefined) {
+    return installedOnly ? api.listPluginsState({ installedOnly: true }) : api.listPluginsState();
+  }
+  return api.listPluginsState(
+    installedOnly ? { installedOnly: true, locale: pluginListLocale } : { locale: pluginListLocale },
+  );
+}
+
 async function refresh(force = false): Promise<void> {
   if (state.loading) {
     if (force) pendingForceRefresh = true;
@@ -284,7 +302,7 @@ async function refresh(force = false): Promise<void> {
     const [marketplaceResult, installedResult, capabilitiesResult] =
       await Promise.allSettled([
         api.listPluginMarketplace(),
-        api.listPluginsState(),
+        fetchInstalledState(false),
         api.listCapabilities(),
       ]);
 
@@ -423,7 +441,7 @@ async function reconcilePlugins(opts?: { markStale?: boolean; errorId?: string }
   if ((opts?.markStale ?? true) && state.loading) pendingForceRefresh = true;
   const generation = ++installedReadGeneration;
   try {
-    const installedState = await getClientApi().listPluginsState();
+    const installedState = await fetchInstalledState(false);
     if (generation !== installedReadGeneration) return;
     state.installed = installedState.plugins;
     state.uiPluginsEnabled = installedState.uiPluginsEnabled;
@@ -439,10 +457,11 @@ async function reconcilePlugins(opts?: { markStale?: boolean; errorId?: string }
   }
 }
 
-async function refreshInstalledOnly(): Promise<void> {
+async function refreshInstalledOnly(locale?: string): Promise<void> {
+  if (locale !== undefined) setPluginListLocale(locale);
   const generation = ++installedReadGeneration;
   try {
-    const installedState = await getClientApi().listPluginsState({ installedOnly: true });
+    const installedState = await fetchInstalledState(true);
     if (generation !== installedReadGeneration) return;
     state.installed = installedState.plugins;
     state.uiPluginsEnabled = installedState.uiPluginsEnabled;
@@ -1086,6 +1105,7 @@ export function usePlugins(options: { locale?: MaybeRefOrGetter<string> } = {}) 
     },
     refresh,
     refreshInstalledOnly,
+    setPluginListLocale,
     previewSource: async (source: string) => {
       const api = getClientApi();
       return typeof api.previewPlugin === 'function'

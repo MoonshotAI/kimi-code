@@ -1299,10 +1299,17 @@ export class DaemonKimiWebApi implements KimiWebApi {
     return state.plugins;
   }
 
-  async listPluginsState(options?: { installedOnly?: boolean }): Promise<AppPluginListState> {
+  async listPluginsState(options?: {
+    installedOnly?: boolean;
+    locale?: string;
+  }): Promise<AppPluginListState> {
+    const query: Record<string, string> = {
+      ...(options?.installedOnly ? { installed_only: 'true' } : {}),
+      ...(options?.locale ? { locale: options.locale } : {}),
+    };
     const data = await this.http.get<WireListPluginsResponse>(
       '/plugins',
-      options?.installedOnly ? { installed_only: 'true' } : undefined,
+      Object.keys(query).length > 0 ? query : undefined,
     );
     return {
       plugins: (data.plugins ?? []).map(toAppPluginSummary),

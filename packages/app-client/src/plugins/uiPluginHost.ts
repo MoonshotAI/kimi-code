@@ -1065,7 +1065,6 @@ function fingerprintFor(summary: AppPluginSummary): string {
   const ui = summary.ui;
   return JSON.stringify([
     summary.id,
-    summary.displayName,
     summary.icon ?? '',
     ui?.icon ?? '',
     summary.version ?? '',
@@ -1084,10 +1083,9 @@ function fingerprintFor(summary: AppPluginSummary): string {
     eff.network ?? [],
     eff.sandbox ?? [],
     eff.scopes ?? [],
-    (ui?.pages ?? []).map((p) => [p.id, p.title, p.icon ?? '', p.url ?? '']),
+    (ui?.pages ?? []).map((p) => [p.id, p.icon ?? '', p.url ?? '']),
     (ui?.panels ?? []).map((p) => [
       p.id,
-      p.title,
       p.icon ?? '',
       p.url ?? '',
       p.expandable !== false,
@@ -1095,7 +1093,6 @@ function fingerprintFor(summary: AppPluginSummary): string {
     ]),
     (ui?.sessionCards ?? []).map((c) => [
       c.id,
-      c.title,
       c.url ?? '',
       c.order ?? 0,
       c.collapsed ?? null,
@@ -4305,9 +4302,13 @@ function syncPluginsWithShelf(
         eagerBoot: options?.eagerBootPluginId === id,
         preserveOpenViews: options?.preserveOpenViews ?? hadExistingInstance,
       });
-    } else if (summary.uiGovernance !== undefined && instances[id] !== undefined) {
-      instances[id]!.effectivePermissions = summary.uiGovernance.effectivePermissions;
-      instances[id]!.declaredPermissions = summary.uiGovernance.declaredPermissions;
+    } else if (instances[id] !== undefined) {
+      const instance = instances[id]!;
+      if (summary.uiGovernance !== undefined) {
+        instance.effectivePermissions = summary.uiGovernance.effectivePermissions;
+        instance.declaredPermissions = summary.uiGovernance.declaredPermissions;
+      }
+      applySummaryPresentation(instance, summary);
     }
   }
   initialShelfSynced = true;
@@ -4317,6 +4318,51 @@ function syncPluginsWithShelf(
   ) {
     closePluginPage({ urlMode: 'replace' });
   }
+}
+
+function retitleStaticEntries<E extends { title: string }>(
+  entries: Map<string, E>,
+  previous: ReadonlyArray<{ id: string; title: string }> | undefined,
+  next: ReadonlyArray<{ id: string; title: string }> | undefined,
+): boolean {
+  const previousTitles = new Map((previous ?? []).map((item) => [item.id, item.title]));
+  let changed = false;
+  for (const item of next ?? []) {
+    const entry = entries.get(item.id);
+    if (!entry || entry.title === item.title) continue;
+    if (entry.title !== previousTitles.get(item.id)) continue;
+    entries.set(item.id, { ...entry, title: item.title });
+    changed = true;
+  }
+  return changed;
+}
+
+function applySummaryPresentation(
+  instance: PluginSandboxInstance,
+  summary: AppPluginSummary,
+): void {
+  const nextUi = summary.ui;
+  if (!nextUi) return;
+  const previousUi = instance.manifest;
+  let changed = false;
+  const displayName = summary.displayName || summary.id;
+  if (instance.displayName !== displayName) {
+    const previousDisplayName = instance.displayName;
+    instance.displayName = displayName;
+    for (const [name, command] of instance.commands) {
+      if (command.pluginDisplayName === previousDisplayName) {
+        instance.commands.set(name, { ...command, pluginDisplayName: displayName });
+      }
+    }
+    changed = true;
+  }
+  if (retitleStaticEntries(instance.pages, previousUi.pages, nextUi.pages)) changed = true;
+  if (retitleStaticEntries(instance.panels, previousUi.panels, nextUi.panels)) changed = true;
+  if (retitleStaticEntries(instance.sessionCards, previousUi.sessionCards, nextUi.sessionCards)) {
+    changed = true;
+  }
+  instance.manifest = nextUi;
+  if (changed) bumpRegistry();
 }
 
 async function reRegisterAllWsExtensions(): Promise<void> {
@@ -4991,9 +5037,14 @@ export function updateUiPluginEnvironment(env: {
     currentTheme.value = env.theme;
     changed = true;
   }
-  if (env.locale !== undefined && env.locale !== currentLocale.value) {
-    currentLocale.value = env.locale;
-    changed = true;
+  let localeChanged = false;
+  if (env.locale !== undefined) {
+    usePlugins().setPluginListLocale(env.locale);
+    if (env.locale !== currentLocale.value) {
+      currentLocale.value = env.locale;
+      changed = true;
+      localeChanged = true;
+    }
   }
   if (env.hostKind !== undefined && env.hostKind !== currentHostKind.value) {
     currentHostKind.value = env.hostKind;
@@ -5014,6 +5065,17 @@ export function updateUiPluginEnvironment(env: {
       sendEventToInstance(instance, 'env.change', buildEnvPayload(instance));
     }
   }
+  if (localeChanged && env.locale !== undefined) {
+    refreshLocalizedPluginMetadata(env.locale);
+  }
+}
+
+function refreshLocalizedPluginMetadata(locale: string): void {
+  const plugins = usePlugins();
+  if (!hostStarted || !isUiPluginHostEnabled() || plugins.state.installed.length === 0) return;
+  void plugins.refreshInstalledOnly(locale).then(() => {
+    if (currentLocale.value === locale) syncPluginsWithShelf();
+  });
 }
 
 export function configureUiPluginHostDelegates(next: UiPluginHostDelegates): void {
@@ -5325,6 +5387,7 @@ export function stopUiPluginHost(): void {
   hostStarted = false;
   initialShelfSynced = false;
   hostEnabledGetter = null;
+  usePlugins().setPluginListLocale(undefined);
   if (typeof window !== 'undefined' && windowListenerAttached) {
     window.removeEventListener('message', handleWindowMessage);
     windowListenerAttached = false;

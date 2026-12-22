@@ -154,8 +154,14 @@ All three UI locations (`pages`, `panels`, `sessionCards`) share **one unified m
 - **Two Unified Storage Objects (`scope?: "global" | "workspace"`, default `"global"`)**:
   - `ctx.storage`: `get(key, { scope? })`, `set(key, value, { scope? })`, `delete(key, { scope? })`, `keys({ scope? })` (5 MB JSON KV quota per plugin).
   - `ctx.fs`: `readText(path, { scope? })`, `writeText(path, text, { scope? })`, `readBytes(path, { scope? })`, `writeBytes(path, bytes, { scope? })`, `list(dir?, { scope? })`, `delete(path, { recursive?, scope? })` (200 MB quota, physically confined to `~/.kimi-code/plugin-data/<plugin-id>/global/` and `workspaces/<workspace-id>/`).
+- **Session & Agent Capabilities — Standard APIs (`ctx.workspace` + `ctx.session`)**:
+  Every interaction with conversations and the Agent goes through these two objects:
+  - `ctx.workspace.getCurrent()` / `listSessions()` (`"workspace:read"`): current project, branch, and session summaries.
+  - `ctx.workspace.createSession({ hidden?, model?, tools? })` / `openSession(...)` / `activateSession(...)` (`"workspace:sessions"`): open a visible or hidden session for the Agent.
+  - `ctx.session.getCurrent()` / `get(id)` / `listTurns({ sessionId })` / `onEvent(id, cb)` (`"session:read"`): read turns and follow `turn.start` / `turn.end` events.
+  - `ctx.session.fillDraft(...)` / `sendPrompt(id, text)` / `steer(...)` / `cancel(...)` (`"session:write"`): hand work to the Agent and steer it.
 - **Lightweight Background LLM Tasks via Hidden Tool-Free Sessions**:
-  Instead of a separate fast-LLM API, create a hidden session (`hidden: true`, `tools: "none"`, requires `"workspace:sessions"` + `"session:write"` + `"session:read"`):
+  Create a hidden session (`hidden: true`, `tools: "none"`, requires `"workspace:sessions"` + `"session:write"` + `"session:read"`):
   ```js
   const hidden = await ctx.workspace.createSession({ hidden: true, tools: 'none' });
   const done = new Promise((resolve) => {
@@ -200,6 +206,63 @@ All three UI locations (`pages`, `panels`, `sessionCards`) share **one unified m
   2. `plugin_validate`: Statically validate `kimi.plugin.json`, entry modules, least-privilege scopes, and zero hardcoded secrets.
   3. `plugin_install_or_reload`: Install or hot-reload a local plugin directory while preserving existing trust boundaries.
   4. `plugin_read_diagnostics`: Inspect `~/.kimi-code/plugin-data/<plugin-id>/diagnostics.log` for runtime errors, crashes, and blocked network/permission calls during iterative debugging.
+
+### Theme & Locale Responsiveness (`ctx.env.onChange` + optional `./locales/`)
+
+Kimi Code users switch between light/dark themes and between languages at runtime. The host never restarts a running sandbox for either change, so respond to both in `activate(ctx)`.
+
+**Static names and slot titles (optional)**: add a top-level `"locales": "./locales"` to `kimi.plugin.json` and one JSON file per language. The host picks the file that matches the client language (exact tag first, then the base language, such as `zh-CN` -> `zh`) and falls back to the manifest values. Settings > Plugins, the left sidebar page entry, right panel tabs, session card headers, and setting labels switch immediately without a reload.
+
+`locales/zh-CN.json`:
+
+```json
+{
+  "displayName": "团队看板",
+  "description": "极简冲刺看板与会话状态卡片",
+  "pages": { "overview": "团队看板" },
+  "panels": { "inspector": { "title": "任务检查器" } },
+  "sessionCards": { "quota": "冲刺配额" },
+  "settings": { "endpoint": { "title": "服务地址", "description": "看板服务的 HTTPS 地址" } }
+}
+```
+
+Every key is optional. `pages` / `panels` / `sessionCards` accept a title string or `{ "title": "..." }`, keyed by slot `id`; `settings` is keyed by setting `key`. A single-language internal tool can skip `locales/` completely.
+
+**Runtime content**: read `ctx.env.locale` once, then keep one `onChange` listener that handles both `theme` and `locale`:
+
+```js
+export async function activate(ctx) {
+  let isZh = String(ctx.env.locale || '').toLowerCase().startsWith('zh');
+  const tr = (zh, en) => (isZh ? zh : en);
+  const renders = new Map();
+
+  ctx.ui.registerPage({
+    id: 'overview',
+    title: tr('团队看板', 'Team Board'),
+    mount(el) {
+      const render = () => {
+        el.textContent = '';
+        const empty = document.createElement('div');
+        empty.className = 'kc-empty';
+        empty.textContent = tr('暂无任务', 'No tasks yet');
+        el.appendChild(empty);
+      };
+      renders.set('overview', render);
+      render();
+      return () => renders.delete('overview');
+    }
+  });
+
+  ctx.env.onChange((nextEnv) => {
+    isZh = String(nextEnv.locale || '').toLowerCase().startsWith('zh');
+    for (const render of renders.values()) render();
+  });
+}
+```
+
+- `.kc-*` classes and `--color-*` tokens follow `<html data-color-scheme>` automatically; re-render on `onChange` only for content you draw yourself (canvas, charts, computed colors).
+- To change a title from JavaScript, call `ctx.ui.registerPage` / `registerPanel` / `registerSessionCard` again with the same `id` and the new `title`. A title set from JavaScript takes priority over `locales/` for that slot.
+- `plugin_scaffold` generates this `isZh` / `tr` / `ctx.env.onChange` pattern by default.
 
 ---
 

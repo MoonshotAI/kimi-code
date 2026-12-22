@@ -580,7 +580,9 @@ export function registerPluginsRoutes(
       operationId: 'listPlugins',
     },
     async (req, reply) => {
-      const plugins = await core.accessor.get(IPluginService).listPlugins();
+      const plugins = await core.accessor
+        .get(IPluginService)
+        .listPlugins(req.query.locale !== undefined ? { locale: req.query.locale } : undefined);
       const governance = core.accessor.get(IPluginUiGovernanceService);
       const ctx = wireCtx();
       const wires = await Promise.all(

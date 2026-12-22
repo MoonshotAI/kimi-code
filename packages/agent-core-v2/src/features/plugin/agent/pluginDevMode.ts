@@ -1012,6 +1012,10 @@ function buildScaffoldEntryJs(input: {
     `];`,
     ``,
     `export async function activate(ctx) {`,
+    `  let isZh = String(ctx.env.locale || '').toLowerCase().startsWith('zh');`,
+    `  const tr = (zh, en) => (isZh ? zh : en);`,
+    `  const renders = new Map();`,
+    ``,
   ];
 
   if (input.includeMention) {
@@ -1038,9 +1042,10 @@ function buildScaffoldEntryJs(input: {
 
   if (input.slots.includes('page')) {
     lines.push(
-      `  ctx.ui.registerPage({`,
+      `  const PAGE_TITLE = { zh: ${JSON.stringify(input.displayName)}, en: ${JSON.stringify(input.displayName)} };`,
+      `  const registerHomePage = () => ctx.ui.registerPage({`,
       `    id: 'home',`,
-      `    title: ${JSON.stringify(input.displayName)},`,
+      `    title: tr(PAGE_TITLE.zh, PAGE_TITLE.en),`,
       `    mount(el) {`,
       `      let query = '';`,
       `      let selected = null;`,
@@ -1056,7 +1061,7 @@ function buildScaffoldEntryJs(input: {
       `          const back = document.createElement('button');`,
       `          back.type = 'button';`,
       `          back.className = 'kc-breadcrumb-back';`,
-      `          back.textContent = ${JSON.stringify(input.displayName)};`,
+      `          back.textContent = tr(PAGE_TITLE.zh, PAGE_TITLE.en);`,
       `          back.addEventListener('click', () => { selected = null; render(); });`,
       `          const sep = document.createElement('span');`,
       `          sep.className = 'kc-breadcrumb-sep';`,
@@ -1075,7 +1080,7 @@ function buildScaffoldEntryJs(input: {
       `          const citeBtn = document.createElement('button');`,
       `          citeBtn.type = 'button';`,
       `          citeBtn.className = 'kc-btn';`,
-      `          citeBtn.textContent = 'Cite in Composer';`,
+      `          citeBtn.textContent = tr('引用到输入框', 'Cite in Composer');`,
       `          citeBtn.addEventListener('click', () => {`,
       input.includeMention
         ? `            void ctx.composer.insertReference({ mentionId: 'items', itemId: selected.id, label: selected.title });`
@@ -1094,7 +1099,7 @@ function buildScaffoldEntryJs(input: {
       `        searchWrap.className = 'kc-search';`,
       `        const inputEl = document.createElement('input');`,
       `        inputEl.className = 'kc-search-input';`,
-      `        inputEl.placeholder = 'Filter items...';`,
+      `        inputEl.placeholder = tr('筛选条目...', 'Filter items...');`,
       `        inputEl.value = query;`,
       `        inputEl.addEventListener('input', (ev) => { query = ev.target.value; render(); });`,
       `        searchWrap.appendChild(inputEl);`,
@@ -1141,9 +1146,11 @@ function buildScaffoldEntryJs(input: {
       `        el.appendChild(page);`,
       `      }`,
       ``,
+      `      renders.set('home', render);`,
       `      render();`,
       `    }`,
       `  });`,
+      `  registerHomePage();`,
       ``,
     );
   }
@@ -1184,7 +1191,11 @@ function buildScaffoldEntryJs(input: {
       `  ctx.ui.registerSessionCard({`,
       `    id: 'status',`,
       `    mount(el, card) {`,
-      `      card.setSummary(String(SAMPLE_ITEMS.length) + ' active', 'success');`,
+      `      const render = () => {`,
+      `        card.setSummary(String(SAMPLE_ITEMS.length) + tr(' 项进行中', ' active'), 'success');`,
+      `      };`,
+      `      renders.set('status', render);`,
+      `      render();`,
       `      const list = document.createElement('div');`,
       `      list.className = 'kc-row-list';`,
       `      for (const item of SAMPLE_ITEMS) {`,
@@ -1202,10 +1213,24 @@ function buildScaffoldEntryJs(input: {
       `      el.appendChild(list);`,
       `    }`,
       `  });`,
+      ``,
     );
   }
 
-  lines.push(`}`, ``);
+  lines.push(
+    `  ctx.env.onChange((nextEnv) => {`,
+    `    const nextZh = String(nextEnv.locale || '').toLowerCase().startsWith('zh');`,
+    `    if (nextZh !== isZh) {`,
+    `      isZh = nextZh;`,
+    ...(input.slots.includes('page')
+      ? [`      if (PAGE_TITLE.zh !== PAGE_TITLE.en) registerHomePage();`]
+      : []),
+    `    }`,
+    `    for (const render of renders.values()) render();`,
+    `  });`,
+    `}`,
+    ``,
+  );
   return lines.join('\n');
 }
 
