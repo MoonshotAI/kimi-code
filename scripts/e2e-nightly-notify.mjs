@@ -8,7 +8,7 @@ import { partialEvidence } from './test-infra/shard-progress.mjs';
 import { journeyCatalog, previousCatalog, withHistoricalCatalog } from './test-infra/journey-history.mjs';
 import { readCaseCatalog } from './e2e-catalog.mjs';
 import { COVERAGE_NIGHTS, loadRunMap } from './e2e-feature-coverage.mjs';
-import { commitsBetween, recentRuns } from './main-history.mjs';
+import { commitsBetween, newestMainArtifactRun, recentRuns } from './main-history.mjs';
 import { crossNight, downloadHistory, EARLIER_NIGHTS, ghDownload, markText, MOST_NIGHTS, nightIndex, nightRecord, resultPart, validCase } from './nightly-history.mjs';
 import { PERF_JOB, readMetricDocuments, REPEAT_JOB, scorecard, scorecardMarkdown } from './nightly-scorecard.mjs';
 
@@ -193,9 +193,10 @@ export function button(text, url, type = 'default') {
   return { tag: 'button', type, text: { tag: 'plain_text', content: text }, url };
 }
 
-function commitLine({ sha, subject }) {
+function commitLine({ sha, subject, by }) {
   const pull = PULL_REQUEST.exec(subject);
-  return pull === null ? `· ${sha.slice(0, 9)} ${shortened(subject)}` : `· #${pull[2]} ${shortened(pull[1])}`;
+  const line = pull === null ? `· ${sha.slice(0, 9)} ${shortened(subject)}` : `· #${pull[2]} ${shortened(pull[1])}`;
+  return by === undefined ? line : `${line}（${by}）`;
 }
 
 function runLink(base) {
@@ -325,8 +326,8 @@ export async function send({ webhook, secret, card, now = Date.now, fetchImpl = 
 }
 
 export function githubClient({ token, repo, apiUrl = 'https://api.github.com', fetchImpl = fetch }) {
+  const headers = { Accept: 'application/vnd.github+json', Authorization: `Bearer ${token}`, 'X-GitHub-Api-Version': '2022-11-28' };
   async function get(path, text = false) {
-    const headers = { Accept: 'application/vnd.github+json', Authorization: `Bearer ${token}`, 'X-GitHub-Api-Version': '2022-11-28' };
     const response = await fetchImpl(`${apiUrl}/${path}`, { headers, ...(text && { signal: AbortSignal.timeout(15000) }) });
     if (!response.ok) throw new Error(`GET ${path} failed with HTTP ${response.status}: ${(await response.text()).slice(0, 300)}`);
     return text ? response.text() : response.json();
@@ -337,6 +338,12 @@ export function githubClient({ token, repo, apiUrl = 'https://api.github.com', f
     jobs: async (runId, attempt) => (await get(`repos/${repo}/actions/runs/${runId}/attempts/${attempt}/jobs?per_page=100`)).jobs,
     recentRuns: options => recentRuns({ get, repo, ...options }),
     commitsBetween: (base, head) => commitsBetween({ get, repo, base, head }),
+    newestMainArtifactRun: name => newestMainArtifactRun({ get, repo, name }),
+    rerunFailedJobs: async runId => {
+      const path = `repos/${repo}/actions/runs/${runId}/rerun-failed-jobs`;
+      const response = await fetchImpl(`${apiUrl}/${path}`, { method: 'POST', headers });
+      if (!response.ok) throw new Error(`POST ${path} failed with HTTP ${response.status}: ${(await response.text()).slice(0, 300)}`);
+    },
   };
 }
 
