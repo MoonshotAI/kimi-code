@@ -6,7 +6,9 @@ import type { DiffLineRange } from '@moonshot-ai/app-core/client';
 import type { ChangeFileSummary } from '@moonshot-ai/app-client/composables';
 import type { ChangesFileDiffState } from '@moonshot-ai/app-client/stores';
 import { buildHunks, CONTEXT_RADIUS, fileStatsFromDiff, type ChangeHunk, type DiffLayout, type HiddenContextGap, type HunkStaging } from './diffModel';
-import ChangesDiffLines, { type DiffCommentTarget } from './ChangesDiffLines.vue';
+import ChangesDiffLines from './ChangesDiffLines.vue';
+import { oldLinesOf, pickableRuns, type CommentPick, type DiffCommentTarget } from './commentRange';
+import { useCommentRange } from './useCommentRange';
 import { useDiffHighlighter } from './useDiffHighlighter';
 import { isOnScreen, useSlide } from './changesMotion';
 
@@ -23,9 +25,10 @@ const props = withDefaults(
     current?: boolean;
     revealed?: readonly DiffLineRange[];
     commentTarget?: DiffCommentTarget | null;
+    commentPick?: CommentPick | null;
     commentDraft?: string;
   }>(),
-  { diff: undefined, stagingScope: null, current: false, revealed: () => [], commentTarget: null, commentDraft: '' },
+  { diff: undefined, stagingScope: null, current: false, revealed: () => [], commentTarget: null, commentPick: null, commentDraft: '' },
 );
 
 const emit = defineEmits<{
@@ -35,6 +38,8 @@ const emit = defineEmits<{
   more: [event: MouseEvent];
   revealLines: [range: DiffLineRange, contextLines?: number];
   startComment: [target: DiffCommentTarget];
+  startRangeComment: [pick: CommentPick];
+  previewRange: [pick: CommentPick | null, byKeyboard: boolean];
   updateCommentDraft: [value: string];
   submitComment: [];
   cancelComment: [];
@@ -84,15 +89,17 @@ function onToggle(): void {
 const rawLines = computed(() => props.diff?.lines ?? []);
 const { tokensFor } = useDiffHighlighter(toRef(props.file, 'path'), rawLines);
 
-const commentedLines = computed<readonly DiffLineRange[]>(() => {
-  const target = props.commentTarget;
-  if (!target) return [];
-  const oldNo = target.side === 'old' ? target.line : rawLines.value.find((line) => line.newNo === target.line)?.oldNo;
-  return oldNo === undefined ? [] : [[oldNo, oldNo]];
-});
+const commentedLines = computed(() => oldLinesOf(props.commentPick?.covered ?? []));
 const hunks = computed<ChangeHunk[]>(() =>
   buildHunks(rawLines.value, props.diff?.stagingPatches, [...props.revealed, ...commentedLines.value]),
 );
+
+const cardEl = ref<HTMLElement>();
+const { onPointerdown, onMousedown, onClickCapture, onKeydown, onFocusout } = useCommentRange(cardEl, {
+  runs: (mode) => pickableRuns(hunks.value, mode, props.hideWhitespace),
+  onPreview: (pick, byKeyboard) => emit('previewRange', pick, byKeyboard),
+  onPick: (pick) => emit('startRangeComment', pick),
+});
 
 const stagingBadge = computed(() => {
   if (props.stagingScope === null || props.file.status === 'conflicted') return null;
@@ -152,7 +159,7 @@ function gapLabel(count: number): string {
 </script>
 
 <template>
-  <section class="cfc" :class="{ 'is-open': expanded, 'is-current': current }" :data-path="file.path" :data-file-path="file.sourcePath ?? file.path">
+  <section ref="cardEl" class="cfc" :class="{ 'is-open': expanded, 'is-current': current }" :data-path="file.path" :data-file-path="file.sourcePath ?? file.path">
     <div class="cfc-head">
       <button
         type="button"
@@ -191,7 +198,15 @@ function gapLabel(count: number): string {
     </div>
 
     <Transition v-bind="bodySlide">
-      <div v-if="expanded" class="cfc-body">
+      <div
+        v-if="expanded"
+        class="cfc-body"
+        @pointerdown="onPointerdown"
+        @mousedown="onMousedown"
+        @click.capture="onClickCapture"
+        @keydown="onKeydown"
+        @focusout="onFocusout"
+      >
         <div v-if="!diff || (diff.loading && rawLines.length === 0 && !diff.unavailable)" class="cfc-loading">
           <Spinner v-if="diff?.loading" size="sm" />
           <Skeleton width="62%" height="12px" />
@@ -245,6 +260,7 @@ function gapLabel(count: number): string {
               :tokens-for="tokensFor"
               :line-digits="lineDigits"
               :comment-target="commentTarget"
+              :comment-pick="commentPick"
               :comment-draft="commentDraft"
               @start-comment="emit('startComment', $event)"
               @update-comment-draft="emit('updateCommentDraft', $event)"
@@ -262,14 +278,14 @@ function gapLabel(count: number): string {
 <style scoped>
 .cfc {
   container-type: inline-size;
-  border: var(--p-hairline) solid var(--color-line);
+  border: 1px solid var(--color-line);
   border-radius: var(--radius-lg);
   margin: 0 var(--space-3) var(--space-3);
   overflow: clip;
   background: var(--color-bg);
 }
 .cfc.is-current {
-  border-color: var(--color-accent-bd, var(--color-accent));
+  border-color: color-mix(in srgb, var(--color-accent) 60%, var(--color-line));
 }
 .cfc-head {
   position: sticky;
@@ -405,8 +421,15 @@ function gapLabel(count: number): string {
   flex: none;
 }
 .cfc-refresh-spinner {
-  margin-right: 4px;
+  margin: 0 6px 0 -22px;
+  background: var(--color-bg);
   color: var(--color-text-faint);
+  animation: cfc-refresh-in 0s 600ms backwards;
+}
+@keyframes cfc-refresh-in {
+  from {
+    visibility: hidden;
+  }
 }
 .cfc-body {
   min-width: 0;
@@ -425,7 +448,7 @@ function gapLabel(count: number): string {
   align-items: center;
   gap: var(--space-2);
   padding: var(--space-1) var(--space-3);
-  border-bottom: var(--p-hairline) solid var(--color-line);
+  border-bottom: 1px solid var(--color-line);
   background: var(--color-warning-soft);
   color: var(--color-warning);
   font-size: var(--text-xs);
@@ -449,7 +472,7 @@ function gapLabel(count: number): string {
   padding: 14px 16px;
 }
 .cfc-hunk + .cfc-hunk .cfc-hh {
-  border-top: var(--p-hairline) solid var(--color-line);
+  border-top: 1px solid var(--color-line);
 }
 .cfc-hh {
   display: flex;
@@ -458,7 +481,7 @@ function gapLabel(count: number): string {
   min-height: 28px;
   padding-right: 8px;
   background: color-mix(in srgb, var(--color-surface) 70%, var(--color-bg));
-  border-bottom: var(--p-hairline) solid var(--color-line);
+  border-bottom: 1px solid var(--color-line);
   font-size: var(--text-xs);
   color: var(--color-text-faint);
 }

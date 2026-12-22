@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { GitCommitSummary, GitRefSummary } from '@moonshot-ai/app-core/api';
+import type { BaseCheck } from '@moonshot-ai/app-client/composables';
 import type { ChangesPanelScope } from '@moonshot-ai/app-client/stores';
 import {
   Badge,
@@ -12,6 +13,7 @@ import {
   MenuItem,
   menuNavigationIndex,
   MenuSearch,
+  Spinner,
 } from '@moonshot-ai/app-ui';
 import { formatCommitCount, type BranchCommits } from './branchCommits';
 
@@ -33,6 +35,7 @@ const props = defineProps<{
   commits: readonly GitCommitSummary[];
   refs: readonly GitRefSummary[];
   branchCommits: BranchCommits | null;
+  checkBase?: (ref: string) => Promise<BaseCheck>;
 }>();
 
 const emit = defineEmits<{
@@ -106,8 +109,33 @@ const optionCount = computed(() => {
   return baseOptions.value.length + (typedRef.value ? 1 : 0);
 });
 
+const checkingBase = ref<string | null>(null);
+const baseProblem = ref<string | null>(null);
+let baseTicket = 0;
+
+function forgetBaseCheck(): void {
+  baseTicket += 1;
+  checkingBase.value = null;
+  baseProblem.value = null;
+}
+
+async function chooseBase(name: string): Promise<void> {
+  if (checkingBase.value === name) return;
+  forgetBaseCheck();
+  const ticket = baseTicket;
+  checkingBase.value = name;
+  const result = (await props.checkBase?.(name)) ?? 'found';
+  if (ticket !== baseTicket) return;
+  checkingBase.value = null;
+  if (result === 'found') emit('selectBase', name);
+  else baseProblem.value = t(result === 'missing' ? 'diff.baseNotFound' : 'diff.baseCheckFailed', { ref: name });
+}
+
+onBeforeUnmount(forgetBaseCheck);
+
 watch(query, () => {
   activeIndex.value = 0;
+  forgetBaseCheck();
 });
 
 watch(optionCount, (count) => {
@@ -167,9 +195,9 @@ function onSearchKeydown(event: KeyboardEvent): void {
   }
   if (activeIndex.value < baseOptions.value.length) {
     const name = baseOptions.value[activeIndex.value];
-    if (name) emit('selectBase', name);
+    if (name) void chooseBase(name);
   } else if (typedRef.value) {
-    emit('selectBase', typedRef.value);
+    void chooseBase(typedRef.value);
   }
 }
 
@@ -291,9 +319,10 @@ const scopeRows = computed(() => [
           :aria-selected="baseRef === name"
           :active="activeIndex === index"
           @mousemove="activeIndex = index"
-          @click="emit('selectBase', name)"
+          :aria-busy="checkingBase === name"
+          @click="chooseBase(name)"
         >
-          <span class="csm-check-slot"><Icon v-if="baseRef === name" name="check" size="sm" /></span>
+          <span class="csm-check-slot"><Spinner v-if="checkingBase === name" size="sm" /><Icon v-else-if="baseRef === name" name="check" size="sm" /></span>
           <span class="csm-label" :data-tip="name" data-tip-when="cut">{{ name }}</span>
           <Badge v-if="name === defaultBranch" size="sm" variant="info">{{ t('diff.defaultBranch') }}</Badge>
         </MenuItem>
@@ -302,11 +331,15 @@ const scopeRows = computed(() => [
           role="option"
           :active="activeIndex === baseOptions.length"
           @mousemove="activeIndex = baseOptions.length"
-          @click="emit('selectBase', typedRef!)"
+          :aria-busy="checkingBase === typedRef"
+          @click="chooseBase(typedRef!)"
         >
-          <Icon name="git-branch-cloud" size="sm" />
+          <span class="csm-check-slot"><Spinner v-if="checkingBase === typedRef" size="sm" /><Icon v-else name="git-branch-cloud" size="sm" /></span>
           <span class="csm-label">{{ t('diff.compareWith', { ref: typedRef }) }}</span>
         </MenuItem>
+      </div>
+      <div class="csm-problem" role="status">
+        <template v-if="baseProblem"><Icon name="alert-triangle" size="sm" /><span>{{ baseProblem }}</span></template>
       </div>
     </template>
   </Menu>
@@ -317,7 +350,11 @@ const scopeRows = computed(() => [
   width: 320px;
   max-width: calc(100vw - 16px);
   max-height: min(460px, calc(100vh - 16px));
-  overflow: hidden;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+.csm > * {
+  flex: none;
 }
 .csm-commit {
   display: flex;
@@ -367,10 +404,30 @@ const scopeRows = computed(() => [
 .csm-search {
   flex: none;
 }
-.csm-list {
+.csm > .csm-list {
+  flex: 0 1 auto;
+  min-height: 32px;
   max-height: 280px;
   overflow-y: auto;
   overscroll-behavior: contain;
+}
+.csm-problem {
+  display: flex;
+  gap: var(--space-2);
+  color: var(--color-text);
+  font-size: var(--text-xs);
+  line-height: 16px;
+  overflow-wrap: anywhere;
+}
+.csm-problem:not(:empty) {
+  padding: var(--menu-item-padding-block) var(--menu-item-padding-inline);
+}
+.csm-problem > :deep(svg) {
+  flex: none;
+  color: var(--color-warning);
+}
+.csm-problem > span {
+  min-width: 0;
 }
 .csm-empty {
   padding: 12px 8px;

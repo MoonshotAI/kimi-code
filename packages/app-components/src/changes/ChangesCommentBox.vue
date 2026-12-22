@@ -12,6 +12,7 @@ const props = defineProps<{
   line: number;
   draft: string;
   deleted?: boolean;
+  range?: string;
   lostCode?: string;
 }>();
 
@@ -102,9 +103,9 @@ const enterHintKeys = computed(composerSendHintKeys);
 <template>
   <div class="ccb" :data-session="sessionId">
     <div class="ccb-card">
-      <div class="ccb-head">{{ t('diff.commentOn') }} <b>{{ fileName }}:{{ line }}</b><template v-if="deleted"> ({{ t('diff.deletedLine') }})</template></div>
+      <div class="ccb-head">{{ t('diff.commentOn') }} <template v-if="range"><b>{{ fileName }}</b> · {{ range }}</template><template v-else><b>{{ fileName }}:{{ line }}</b><template v-if="deleted"> ({{ t('diff.deletedLine') }})</template></template></div>
       <div v-if="lostCode !== undefined" class="ccb-lost" role="status">
-        <span class="ccb-lost-note"><Icon name="alert-triangle" size="sm" />{{ t('diff.commentLineGone') }}</span>
+        <span class="ccb-lost-note"><Icon name="alert-triangle" size="sm" />{{ t(range ? 'diff.commentLinesGone' : 'diff.commentLineGone') }}</span>
         <code v-if="lostCode.trim()" class="ccb-lost-code cp-text">{{ lostCode }}</code>
       </div>
       <textarea
@@ -135,12 +136,17 @@ const enterHintKeys = computed(composerSendHintKeys);
   box-sizing: border-box;
   width: min(520px, calc(100cqw - 24px));
   margin: 6px 12px 10px;
-  border: var(--p-hairline) solid var(--color-line-strong);
+  border: 1px solid var(--color-line-strong);
   border-radius: var(--radius-md);
   background: var(--color-surface-raised);
   box-shadow: var(--shadow-menu);
-  padding: var(--space-2) var(--space-3);
+  padding: var(--space-2);
   font-family: var(--font-ui);
+}
+.ccb-head,
+.ccb-lost,
+.ccb textarea {
+  padding-inline: var(--space-1);
 }
 .ccb-head {
   font-size: var(--text-xs);
@@ -172,6 +178,7 @@ const enterHintKeys = computed(composerSendHintKeys);
 }
 .ccb textarea {
   display: block;
+  box-sizing: border-box;
   width: 100%;
   min-height: 44px;
   border: none;
@@ -183,7 +190,7 @@ const enterHintKeys = computed(composerSendHintKeys);
   font: inherit;
   font-size: var(--text-sm);
   line-height: var(--leading-normal);
-  padding: 0;
+  padding-block: 0;
 }
 .ccb-actions {
   display: flex;

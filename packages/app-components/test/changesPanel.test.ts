@@ -4,7 +4,7 @@ import { createApp, h, nextTick, type App } from 'vue';
 import { createTwoFilesPatch } from 'diff';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { IconResolverKey } from '@moonshot-ai/app-ui';
-import type { GitStatusEntry, KimiWebApi } from '@moonshot-ai/app-core/api';
+import { DaemonApiError, type GitStatusEntry, type KimiWebApi } from '@moonshot-ai/app-core/api';
 import { initClientApi, resetClientApi } from '../../app-client/src/client/api';
 import { createFakeKimiWebApi } from '../../app-client/src/testing/fakeKimiWebApi';
 import { onToast, type ToastEvent } from '../../app-client/src/client/toast';
@@ -137,10 +137,10 @@ async function openDisplayMenu(el: HTMLElement): Promise<void> {
   await flush();
 }
 
-function mountPanel(turnNumber: number | null = 4) {
+function mountPanel(turnNumber: number | null = 4, over: Record<string, unknown> = {}) {
   host = document.createElement('div');
   document.body.append(host);
-  app = createApp(ChangesPanel, { sessionId: 's1', cwd: '/repo', root: '/repo', roots: ['/repo'], turnNumber });
+  app = createApp(ChangesPanel, { sessionId: 's1', cwd: '/repo', root: '/repo', roots: ['/repo'], turnNumber, ...over });
   app.use(createKimiI18n({ locale: 'en' }));
   app.provide(IconResolverKey, (name) => () => h('svg', { 'data-icon': name }));
   app.mount(host);
@@ -1097,5 +1097,129 @@ describe('ChangesPanel', () => {
     resolveDiff({ path: 'src/gitService.ts', diff: '@@ -10,1 +10,2 @@\n-old line\n+new line\n+another line\n', truncated: false });
     await flush();
     expect(remounted.querySelector('.cp-list')!.scrollTop).toBe(180);
+  });
+
+  it('checks a typed base before using it and ignores an answer for older text', async () => {
+    const answers = new Map<string, { resolve: (value: unknown) => void; reject: (error: Error) => void }>();
+    apiMock.getGitStatus.mockImplementation((_sid, input) => {
+      const revision = input?.revision;
+      if (revision?.scope === 'commit') return new Promise((resolve, reject) => answers.set(revision.ref, { resolve, reject }));
+      return Promise.resolve({ ...statusFixture(), ...(revision ? { revision: { files: statusFixture().files, additions: 6, deletions: 2 } } : {}) });
+    });
+    changesStore().setScope('s1\u0000/repo', 'branch', { baseRef: 'origin/main' });
+    const el = mountPanel();
+    await flush();
+    el.querySelector<HTMLButtonElement>('.chdr-base')!.click();
+    await flush();
+    const input = document.querySelector<HTMLInputElement>('.csm input')!;
+    const type = async (text: string): Promise<void> => {
+      input.value = text;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      await flush();
+    };
+    const submit = async (text: string): Promise<void> => {
+      await type(text);
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      await flush();
+    };
+    const problem = (): string => document.querySelector('.csm-problem')!.textContent!.trim();
+    const base = (): string => el.querySelector('.chdr-base')!.textContent!;
+
+    await submit('test');
+    expect(document.querySelector('.csm [aria-busy="true"]')).not.toBeNull();
+    answers.get('test')!.reject(new DaemonApiError({ code: 40409, msg: 'unknown commit: test', requestId: 'r' }));
+    await flush();
+    expect(problem()).toBe('No branch, tag or commit named “test”.');
+    expect(input.value).toBe('test');
+    expect(base()).toContain('origin/main');
+    expect(el.querySelectorAll('.cfc')).toHaveLength(2);
+
+    await submit('slow');
+    expect(problem()).toBe('');
+    await type('slower');
+    answers.get('slow')!.resolve(statusFixture());
+    await flush();
+    expect(base()).toContain('origin/main');
+    expect(document.querySelector('.csm')).not.toBeNull();
+
+    await submit('offline');
+    answers.get('offline')!.reject(new Error('socket closed'));
+    await flush();
+    expect(problem()).toBe('Couldn’t check “offline” just now. Try again.');
+
+    await submit('v1');
+    answers.get('v1')!.resolve(statusFixture());
+    await flush();
+    expect(base()).toContain('v1');
+    expect(changesStore().viewOf('s1\u0000/repo').baseRef).toBe('v1');
+  });
+
+  it('names a base that disappeared and offers another one instead of old files', async () => {
+    apiMock.getGitStatus.mockImplementation(async (_sid, input) => {
+      if (input?.revision) throw new DaemonApiError({ code: 40409, msg: 'unknown commit: gone', requestId: 'r' });
+      return statusFixture();
+    });
+    changesStore().setScope('s1\u0000/repo', 'branch', { baseRef: 'gone' });
+    const el = mountPanel();
+    await flush();
+    expect(el.querySelector('.cp-empty')!.textContent).toContain('“gone” no longer exists');
+    expect(el.querySelector('.cfc')).toBeNull();
+    expect(el.querySelector('.chdr-tot')).toBeNull();
+    expect(el.querySelector('.cp-banner')).toBeNull();
+    el.querySelector<HTMLButtonElement>('.cp-choose-base')!.click();
+    await flush();
+    expect(document.querySelector('.csm input')).not.toBeNull();
+  });
+
+  it('comments on a range from the keyboard, keeps it across tabs and sends all of it', async () => {
+    Element.prototype.scrollIntoView = vi.fn();
+    const attached = vi.fn();
+    let el = mountPanel(4, { onAttachComment: attached });
+    await flush();
+    el.querySelector<HTMLButtonElement>('.ctb-tree')!.click();
+    await flush();
+    const plus = [...el.querySelector('.cfc')!.querySelectorAll<HTMLButtonElement>('.cdl-plus')];
+    const press = async (key: string, shiftKey = false): Promise<void> => {
+      plus[0]!.dispatchEvent(new KeyboardEvent('keydown', { key, shiftKey, bubbles: true, cancelable: true }));
+      await flush();
+    };
+    await press('ArrowDown', true);
+    await press('ArrowDown', true);
+    expect(el.querySelectorAll('[data-marking]')).toHaveLength(3);
+    await press('Escape');
+    expect(el.querySelectorAll('[data-marking]')).toHaveLength(0);
+    await press('ArrowDown', true);
+    await press('ArrowDown', true);
+    plus[0]!.click();
+    await flush();
+    expect(el.querySelector('.ccb-head')!.textContent).toContain('Lines −10 to +11');
+    const box = el.querySelector<HTMLTextAreaElement>('.ccb textarea')!;
+    box.value = 'why?';
+    box.dispatchEvent(new Event('input', { bubbles: true }));
+    await flush();
+
+    app!.unmount();
+    host!.remove();
+    el = mountPanel(4, { sessionId: 's2' });
+    await flush();
+    expect(el.querySelector('.ccb')).toBeNull();
+    app!.unmount();
+    host!.remove();
+
+    el = mountPanel(4, { onAttachComment: attached });
+    await nextTick();
+    expect(el.querySelector<HTMLTextAreaElement>('.ccb textarea')!.value).toBe('why?');
+    expect(el.querySelectorAll('.cdl-row.is-marked')).toHaveLength(3);
+    expect(el.querySelector('.cp-tree-frame')).toBeNull();
+    el.querySelector<HTMLTextAreaElement>('.ccb textarea')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    await flush();
+    expect(attached).toHaveBeenCalledExactlyOnceWith({
+      path: 'src/gitService.ts',
+      line: 11,
+      side: 'new',
+      code: '-old line\n+new line\n+another line',
+      comment: 'why?',
+      range: { side: 'both', oldLines: [10, 10], newLines: [10, 11] },
+    });
   });
 });

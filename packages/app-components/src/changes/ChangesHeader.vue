@@ -11,6 +11,7 @@ const props = defineProps<{
   scope: ChangesPanelScope;
   commitSha: string | null;
   baseRef: string | null;
+  baseMissing?: boolean;
   files: ChangeFileSummary[];
   gitStatus: GitStatusEntry | null;
   loading?: boolean;
@@ -129,8 +130,8 @@ const prStateLabel = computed(() => {
       />
       <button type="button" class="chdr-scope" aria-haspopup="menu" @click="emit('openScopeMenu', $event)">
         <b>{{ scopeLabel }}</b>
-        <span class="chdr-fc">{{ fileCountLabel }}</span>
-        <span class="chdr-tot">
+        <span v-if="!baseMissing" class="chdr-fc">{{ fileCountLabel }}</span>
+        <span v-if="!baseMissing" class="chdr-tot">
           <span v-if="totals.pending" class="chdr-wait">{{ t('diff.counting') }}</span>
           <template v-else-if="totals.known">
             <span class="chdr-add">+{{ totals.additions.toLocaleString() }}</span>

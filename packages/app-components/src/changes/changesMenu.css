@@ -24,6 +24,11 @@
   user-select: text;
 }
 
+.cp-list[data-select-side='old'] :is(.cp-text, .cdl-code:not(.cdl-left)),
+.cp-list[data-select-side='new'] :is(.cp-text, .cdl-code.cdl-left) {
+  user-select: none;
+}
+
 .cm-mark,
 .cm-box {
   width: 16px;

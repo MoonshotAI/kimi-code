@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, useId, watch } from 'vue';
+import { computed, useId, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { GitCommitSummary } from '@moonshot-ai/app-core/api';
 import { Badge, Icon, IconButton } from '@moonshot-ai/app-ui';
@@ -16,7 +16,7 @@ const emit = defineEmits<{
 }>();
 
 const { t, locale } = useI18n();
-const expanded = ref(false);
+const expanded = defineModel<boolean>('expanded', { default: false });
 const body = computed(() => props.commit.body.trim());
 const parentSha = computed(() => props.commit.parents[0]);
 
@@ -101,7 +101,7 @@ function openCommit(): void {
 <style scoped>
 .ccm {
   margin: 0 var(--space-3) var(--space-3);
-  border: var(--p-hairline) solid var(--color-line);
+  border: 1px solid var(--color-line);
   border-radius: var(--radius-lg);
   padding: 8px 10px;
   background: var(--color-bg);

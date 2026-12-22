@@ -50,7 +50,7 @@ const {
   menuStyle: displayMenuStyle,
   toggleAnchored: toggleDisplayMenu,
   close: closeDisplayMenu,
-} = useAnchoredMenu(displayMenuRef);
+} = useAnchoredMenu(displayMenuRef, undefined, { followSize: true });
 
 const layoutOptions = computed(() => [
   { value: 'unified', label: t('diff.unified'), icon: 'list' },
@@ -338,7 +338,7 @@ function pathParts(path: string): { base: string; dir: string } {
   justify-content: space-between;
   gap: 8px;
   padding: 0 12px 8px;
-  border-bottom: var(--p-hairline) solid var(--color-line);
+  border-bottom: 1px solid var(--color-line);
   position: relative;
   z-index: 20;
 }
@@ -455,8 +455,11 @@ function pathParts(path: string): { base: string; dir: string } {
 }
 .ctb-display-menu {
   min-width: 250px;
-  max-height: min(420px, 70vh);
+  max-height: min(420px, calc(100vh - 16px));
   overflow-y: auto;
+}
+.ctb-display-menu > * {
+  flex: none;
 }
 .ctb-refresh {
   display: grid;

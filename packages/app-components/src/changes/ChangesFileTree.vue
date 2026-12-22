@@ -12,13 +12,14 @@ const props = defineProps<{
   collapsedDirs: ReadonlySet<string>;
 }>();
 
+const filter = defineModel<string>('filter', { default: '' });
+
 const emit = defineEmits<{
   select: [path: string];
   toggleDir: [path: string, collapsed: boolean];
 }>();
 
 const { t } = useI18n();
-const filter = ref('');
 const filterRef = ref<InstanceType<typeof Input>>();
 defineExpose({ focusFilter: () => filterRef.value?.el?.focus({ preventScroll: true }) });
 const rows = computed(() => buildChangeTreeRows(props.files, filter.value, props.collapsedDirs));
@@ -128,7 +129,7 @@ const STATUS_DOT: Record<ChangeFileSummary['status'], string> = {
 }
 .ctree-filter {
   padding: 8px;
-  border-bottom: var(--p-hairline) solid var(--color-line);
+  border-bottom: 1px solid var(--color-line);
   flex: none;
 }
 .ctree-list {

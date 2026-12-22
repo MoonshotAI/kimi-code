@@ -1,4 +1,4 @@
-import { computed, onUnmounted, ref, watch, type Ref } from 'vue';
+import { computed, onUnmounted, shallowRef, toRaw, watch, type Ref } from 'vue';
 import type { ThemedToken } from 'shiki';
 import { useIsDark } from '@moonshot-ai/app-core/composables';
 import { codeLanguageFromPath, logWarn } from '@moonshot-ai/app-core/lib';
@@ -7,11 +7,15 @@ import type { DiffViewLine } from '@moonshot-ai/app-core/client/types';
 export type DiffSide = 'old' | 'new';
 export type DiffTokensLookup = (side: DiffSide, lineNo: number | undefined) => readonly ThemedToken[] | null;
 
+type TokenMap = ReadonlyMap<number, readonly ThemedToken[]>;
+
+const highlighted = new WeakMap<readonly DiffViewLine[], { source: string; before: TokenMap; after: TokenMap }>();
+
 export function useDiffHighlighter(path: Ref<string>, lines: Ref<readonly DiffViewLine[]>) {
   const isDark = useIsDark();
   const language = computed(() => codeLanguageFromPath(path.value));
-  const oldMap = ref<ReadonlyMap<number, readonly ThemedToken[]> | null>(null);
-  const newMap = ref<ReadonlyMap<number, readonly ThemedToken[]> | null>(null);
+  const oldMap = shallowRef<TokenMap | null>(null);
+  const newMap = shallowRef<TokenMap | null>(null);
 
   let ticket = 0;
   let timer: ReturnType<typeof setTimeout> | null = null;
@@ -29,6 +33,8 @@ export function useDiffHighlighter(path: Ref<string>, lines: Ref<readonly DiffVi
   async function run(): Promise<void> {
     const mine = ++ticket;
     const lang = language.value;
+    const source = sourceKey.value;
+    const rows = toRaw(lines.value);
     if (!lang || lines.value.length === 0) {
       oldMap.value = null;
       newMap.value = null;
@@ -68,6 +74,7 @@ export function useDiffHighlighter(path: Ref<string>, lines: Ref<readonly DiffVi
       });
       oldMap.value = nextOld;
       newMap.value = nextNew;
+      highlighted.set(rows, { source, before: nextOld, after: nextNew });
     } catch (error) {
       if (mine !== ticket) return;
       oldMap.value = null;
@@ -78,9 +85,15 @@ export function useDiffHighlighter(path: Ref<string>, lines: Ref<readonly DiffVi
 
   function schedule(): void {
     ticket++;
+    if (timer !== null) clearTimeout(timer);
+    const known = highlighted.get(toRaw(lines.value));
+    if (known?.source === sourceKey.value) {
+      oldMap.value = known.before;
+      newMap.value = known.after;
+      return;
+    }
     oldMap.value = null;
     newMap.value = null;
-    if (timer !== null) clearTimeout(timer);
     timer = setTimeout(() => {
       timer = null;
       void run();

@@ -13,12 +13,8 @@ import {
 import type { DiffSide, DiffTokensLookup } from './useDiffHighlighter';
 import ChangesCommentBox from './ChangesCommentBox.vue';
 import { CommentSessionKey } from './commentSession';
+import { lineKey, pickKey, rangeLabel, targetOf, type CommentPick, type DiffCommentTarget } from './commentRange';
 import { prefersReducedMotion, useSlide } from './changesMotion';
-
-export interface DiffCommentTarget {
-  line: number;
-  side: DiffSide;
-}
 
 const props = withDefaults(
   defineProps<{
@@ -31,9 +27,10 @@ const props = withDefaults(
     tokensFor: DiffTokensLookup;
     lineDigits?: number;
     commentTarget?: DiffCommentTarget | null;
+    commentPick?: CommentPick | null;
     commentDraft?: string;
   }>(),
-  { lineDigits: 3, commentTarget: null, commentDraft: '' },
+  { lineDigits: 3, commentTarget: null, commentPick: null, commentDraft: '' },
 );
 
 const emit = defineEmits<{
@@ -95,11 +92,19 @@ function cellNo(cell: DiffCell | null, side: DiffSide): number | undefined {
 }
 
 function commentOn(cell: DiffCell, side: DiffSide): void {
-  const onOldSide = side === 'old' && cell.kind !== 'context';
-  const line = onOldSide ? cell.oldNo : cell.newNo;
-  if (line === undefined) return;
-  emit('startComment', { line, side: onOldSide ? 'old' : 'new' });
+  if (cellNo(cell, side) !== undefined) emit('startComment', targetOf(cell, 'new'));
 }
+
+const markedKeys = computed(() => new Set(props.commentPick?.covered.map(lineKey)));
+
+function isMarked(cell: DiffCell | null, side?: DiffSide): boolean {
+  if (!cell || (side !== undefined && props.commentPick?.side !== 'both' && props.commentPick?.side !== side)) return false;
+  return markedKeys.value.has(lineKey(cell));
+}
+
+const commentRangeLabel = computed(() =>
+  props.commentPick && props.commentPick.covered.length > 1 ? rangeLabel(props.commentPick, t) : undefined,
+);
 
 function isCommentTarget(oldNo: number | undefined, newNo: number | undefined): boolean {
   const target = props.commentTarget;
@@ -188,7 +193,7 @@ onBeforeUnmount(() => rowsObserver?.disconnect());
     <div ref="rowsEl" class="cdl-rows" @scroll.capture.passive="onRowsScrollCapture">
       <template v-if="layout === 'unified'">
         <template v-for="row in unifiedRows" :key="row.key">
-          <div class="cdl-row" :class="`is-${row.kind}`" :data-line="row.newNo ?? row.oldNo">
+          <div class="cdl-row" :class="[`is-${row.kind}`, { 'is-marked': isMarked(row) }]" :data-line="row.newNo ?? row.oldNo">
             <span class="cdl-gut cdl-old">{{ row.oldNo ?? '' }}</span>
             <span class="cdl-gut cdl-new">
               {{ row.newNo ?? '' }}
@@ -196,6 +201,8 @@ onBeforeUnmount(() => rowsObserver?.disconnect());
                 v-if="(row.newNo ?? row.oldNo) !== undefined"
                 type="button"
                 class="cdl-plus"
+                :data-pick="pickKey(row, 'unified')"
+                aria-keyshortcuts="Shift+ArrowUp Shift+ArrowDown"
                 :aria-label="commentLabel(row)"
                 @click.stop="commentOn(row, row.kind === 'del' ? 'old' : 'new')"
               ><Icon name="plus" size="sm" /></button>
@@ -209,6 +216,7 @@ onBeforeUnmount(() => rowsObserver?.disconnect());
               :file-name="fileName"
               :line="commentTarget?.line ?? 0"
               :deleted="commentTarget?.side === 'old'"
+              :range="commentRangeLabel"
               :draft="commentDraft"
               @update-draft="emit('updateCommentDraft', $event)"
               @submit="emit('submitComment')"
@@ -221,28 +229,32 @@ onBeforeUnmount(() => rowsObserver?.disconnect());
       <template v-else>
         <template v-for="row in splitRows" :key="row.key">
           <div class="cdl-srow">
-            <span class="cdl-gut" :class="row.left ? `is-${row.left.kind}` : 'is-empty'">
+            <span class="cdl-gut" :class="[row.left ? `is-${row.left.kind}` : 'is-empty', { 'is-marked': isMarked(row.left, 'old') }]">
               {{ cellNo(row.left, 'old') ?? '' }}
               <button
                 v-if="row.left && row.left.oldNo !== undefined"
                 type="button"
                 class="cdl-plus cdl-plus-left"
+                :data-pick="pickKey(row.left, 'old')"
+                aria-keyshortcuts="Shift+ArrowUp Shift+ArrowDown"
                 :aria-label="commentLabel(row.left)"
                 @click.stop="commentOn(row.left, 'old')"
               ><Icon name="plus" size="sm" /></button>
             </span>
-            <span class="cdl-code cdl-left" :class="row.left ? `is-${row.left.kind}` : 'is-empty'" :data-line="cellNo(row.left, 'old')"><template v-if="row.left"><template v-for="(seg, si) in segmentsOf(row.left, 'old')" :key="si"><mark v-if="seg.marked" :style="{ '--cdl-token': seg.color }">{{ seg.text }}</mark><span v-else :style="{ color: seg.color }">{{ seg.text }}</span></template></template></span>
-            <span class="cdl-gut cdl-right-gut" :class="row.right ? `is-${row.right.kind}` : 'is-empty'">
+            <span class="cdl-code cdl-left" :class="[row.left ? `is-${row.left.kind}` : 'is-empty', { 'is-marked': isMarked(row.left, 'old') }]" :data-line="cellNo(row.left, 'old')"><template v-if="row.left"><template v-for="(seg, si) in segmentsOf(row.left, 'old')" :key="si"><mark v-if="seg.marked" :style="{ '--cdl-token': seg.color }">{{ seg.text }}</mark><span v-else :style="{ color: seg.color }">{{ seg.text }}</span></template></template></span>
+            <span class="cdl-gut cdl-right-gut" :class="[row.right ? `is-${row.right.kind}` : 'is-empty', { 'is-marked': isMarked(row.right, 'new') }]">
               {{ cellNo(row.right, 'new') ?? '' }}
               <button
                 v-if="row.right && row.right.newNo !== undefined"
                 type="button"
                 class="cdl-plus"
+                :data-pick="pickKey(row.right, 'new')"
+                aria-keyshortcuts="Shift+ArrowUp Shift+ArrowDown"
                 :aria-label="commentLabel(row.right)"
                 @click.stop="commentOn(row.right, 'new')"
               ><Icon name="plus" size="sm" /></button>
             </span>
-            <span class="cdl-code" :class="row.right ? `is-${row.right.kind}` : 'is-empty'" :data-line="cellNo(row.right, 'new')"><template v-if="row.right"><template v-for="(seg, si) in segmentsOf(row.right, 'new')" :key="si"><mark v-if="seg.marked" :style="{ '--cdl-token': seg.color }">{{ seg.text }}</mark><span v-else :style="{ color: seg.color }">{{ seg.text }}</span></template></template></span>
+            <span class="cdl-code" :class="[row.right ? `is-${row.right.kind}` : 'is-empty', { 'is-marked': isMarked(row.right, 'new') }]" :data-line="cellNo(row.right, 'new')"><template v-if="row.right"><template v-for="(seg, si) in segmentsOf(row.right, 'new')" :key="si"><mark v-if="seg.marked" :style="{ '--cdl-token': seg.color }">{{ seg.text }}</mark><span v-else :style="{ color: seg.color }">{{ seg.text }}</span></template></template></span>
           </div>
           <Transition v-bind="boxSlide">
             <ChangesCommentBox
@@ -251,6 +263,7 @@ onBeforeUnmount(() => rowsObserver?.disconnect());
               :file-name="fileName"
               :line="commentTarget?.line ?? 0"
               :deleted="commentTarget?.side === 'old'"
+              :range="commentRangeLabel"
               :draft="commentDraft"
               @update-draft="emit('updateCommentDraft', $event)"
               @submit="emit('submitComment')"
@@ -417,6 +430,19 @@ onBeforeUnmount(() => rowsObserver?.disconnect());
 .cdl-plus:focus-visible {
   opacity: 1;
 }
+.cp-list[data-picking] .cdl-gut .cdl-plus {
+  opacity: 0;
+}
+.cp-list .cdl-gut[data-pick-head] .cdl-plus {
+  opacity: 1;
+}
+.cp-list[data-picking] .cdl-code {
+  user-select: none;
+}
+.cdl :is(.is-marked, [data-marking]):is(.cdl-gut, .cdl-code),
+.cdl .cdl-row:is(.is-marked, [data-marking]) > * {
+  box-shadow: inset 0 0 0 100vmax color-mix(in srgb, var(--color-accent) 18%, transparent);
+}
 .cdl-srow {
   display: grid;
   grid-column: 1 / -1;
@@ -426,7 +452,7 @@ onBeforeUnmount(() => rowsObserver?.disconnect());
   padding-left: 2px;
 }
 .cdl-srow .cdl-left {
-  border-right: var(--p-hairline) solid var(--color-line);
+  border-right: 1px solid var(--color-line);
 }
 .cdl-split .cdl-rows {
   background: repeating-linear-gradient(135deg, var(--color-bg) 0 5px, var(--color-surface) 5px 6px);

@@ -13,6 +13,7 @@ import {
   filterHunkLines,
 } from '../src/changes/diffModel';
 import { buildLineSegments } from '../src/changes/diffSegments';
+import { splitSelectionText } from '../src/changes/splitSelection';
 import ChangesDiffLines from '../src/changes/ChangesDiffLines.vue';
 import ChangesFileCard from '../src/changes/ChangesFileCard.vue';
 import type { ChangeFileSummary } from '@moonshot-ai/app-client/composables';
@@ -462,5 +463,36 @@ describe('ChangesDiffLines and ChangesFileCard', () => {
     expect(await mountIn(null)).toEqual({ badge: undefined, hunks: [] });
     expect(await mountIn('staged', { stagedState: 'all' })).toMatchObject({ badge: undefined });
     expect(await mountIn('uncommitted', { status: 'conflicted' })).toMatchObject({ badge: undefined });
+  });
+});
+
+describe('side-by-side selection', () => {
+  it('copies one side only, without rows the side does not have', () => {
+    const el = mount(ChangesDiffLines, {
+      hunk: buildHunks(parseDiff('@@ -1,4 +1,5 @@\n one\n-two\n+TWO\n+extra\n \n four\n'))[0]!,
+      fileName: 'a.txt',
+      layout: 'split',
+      wrap: false,
+      wordHighlight: true,
+      hideWhitespace: false,
+      tokensFor: () => null,
+    });
+    const selection = window.getSelection()!;
+    const cells = (side: string): Element[] => [...el.querySelectorAll(`.cdl-srow > ${side}`)];
+    const rows = [...el.querySelectorAll('.cdl-srow')];
+    selection.setBaseAndExtent(rows[0]!, 0, rows.at(-1)!, rows.at(-1)!.childNodes.length);
+    expect(splitSelectionText(el, selection, 'new')).toBe('one\nTWO\nextra\n\nfour');
+    expect(splitSelectionText(el, selection, 'old')).toBe('one\ntwo\n\nfour');
+
+    const right = cells('.cdl-code:not(.cdl-left)');
+    const text = (cell: Element): Node => {
+      const walker = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
+      while (walker.nextNode()!.textContent === '');
+      return walker.currentNode;
+    };
+    selection.setBaseAndExtent(text(right[2]!), 3, text(right[0]!), 1);
+    expect(splitSelectionText(el, selection, 'new')).toBe('ne\nTWO\next');
+    selection.removeAllRanges();
+    expect(splitSelectionText(el, selection, 'new')).toBeNull();
   });
 });

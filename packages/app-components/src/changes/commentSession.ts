@@ -1,9 +1,4 @@
 import type { InjectionKey } from 'vue';
+import type { ChangesCommentSession } from '@moonshot-ai/app-client/stores';
 
-export interface CommentSession {
-  id: number;
-  shownId: number;
-  caret: { focused: boolean; start: number; end: number } | null;
-}
-
-export const CommentSessionKey: InjectionKey<CommentSession> = Symbol('changes-comment-session');
+export const CommentSessionKey: InjectionKey<ChangesCommentSession> = Symbol('changes-comment-session');
