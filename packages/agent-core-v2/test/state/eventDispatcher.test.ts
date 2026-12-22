@@ -1,4 +1,5 @@
 /* oxlint-disable typescript-eslint/no-unsafe-declaration-merging -- Event2 class+payload-interface declaration merging is the sanctioned event-declaration idiom. */
+import { deferred } from '@moonshot-ai/testkit/fixtures';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
@@ -38,7 +39,7 @@ import { IWireService } from '#/wire/wire';
 import type { WireRecord } from '#/wire/record';
 
 import { registerAppendLogStore } from '../persistence/appendLog';
-import { noopLogger, registerTestAgentWire, registerTestEventDispatcher, stubAgentWire, testWireScope } from '../wire/stubs';
+import { noopLogger, recordingWireLog, registerTestAgentWire, registerTestEventDispatcher, stubAgentWire, testWireScope } from '../wire/stubs';
 
 const noopBlob: IAgentBlobService = {
   _serviceBrand: undefined,
@@ -1198,9 +1199,11 @@ describe('EventDispatcherService', () => {
     wire.appendRecord({
       type: 'usage.record', agentId: 'test-agent', model: 'example', usage: { inputOther: 7, inputCacheCreation: 0, output: 0 },
     });
-    if (when === 'before') expect(read()).toBeUndefined();
+    const early: (number | undefined)[] = [];
+    if (when === 'before') early.push(read());
     const restoring = scoped.restore();
-    if (when === 'during') expect(read()).toBeUndefined();
+    if (when === 'during') early.push(read());
+    expect(early).toStrictEqual(when === 'after' ? [] : [undefined]);
     await restoring;
     expect(read()).toBe(7);
     await scoped.restore();
@@ -1239,6 +1242,57 @@ describe('EventDispatcherService', () => {
     }));
     expect(read()).toBe(10);
     expect(total).toBe(10);
+  });
+
+  it('delivers usage exactly once to late subscribers across repeated journal scans', async () => {
+    const isolated = disposables.add(new TestInstantiationService());
+    const records: WireRecord[] = [];
+    const log = recordingWireLog(records);
+    const wire = registerTestAgentWire(isolated, 'wire/usage-rescan', { log });
+    const scoped = registerTestEventDispatcher(isolated);
+    await scoped.restore();
+    const dispatch = (inputOther: number) => scoped.dispatch(new UsageRecord({
+      agentId: 'test-agent', model: 'example', usage: { inputOther, output: 0, inputCacheCreation: 0 },
+    }));
+    const read = log.read;
+    const totals = [0, 0];
+    for (const [index, amount] of [77, 5].entries()) {
+      const entered = deferred();
+      const release = deferred();
+      log.read = async function* <R>(...args: Parameters<IAppendLogStore['read']>) {
+        entered.resolve();
+        await release.promise;
+        yield* read<R>(...args);
+      };
+      const scans = [wire.open()];
+      await entered.promise;
+      try {
+        const prepared = wire.withReplayView((view) => {
+          scoped.attach({
+            id: `runtime.test.usage.${index}`,
+            undoable: false,
+            events: [UsageRecord],
+            getState: () => ({ total: totals[index]! }),
+            commit: (next: { total: number }) => { totals[index] = next.total; },
+            transition: (draft: { total: number }, event) => {
+              if (event instanceof UsageRecord) draft.total += event.usage.inputOther;
+            },
+          });
+          return view.journal.filter((record) => record.type === 'usage.record').length;
+        });
+        scans.push(wire.open());
+        await dispatch(amount);
+        const count = await prepared;
+        expect(totals[index]).toBe(index === 0 ? 77 : 82);
+        expect(count).toBe(index + 1);
+      } finally {
+        release.resolve();
+        await Promise.all(scans);
+      }
+    }
+    await dispatch(1);
+    expect(totals).toEqual([83, 83]);
+    expect(records.filter((record) => record.type === 'usage.record')).toHaveLength(3);
   });
 
   it('catches up a reattached participant in the same view as the last live dispatch', async () => {

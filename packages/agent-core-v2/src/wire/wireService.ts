@@ -210,7 +210,7 @@ export class WireService extends Service implements IWireService, IAgentJournal 
       }
       scan = await this.readStableEntries();
     } catch (error) {
-      for (const item of concurrent) this.appendOpened(item);
+      for (const item of concurrent) this.persistAppend(item);
       throw error;
     } finally {
       this.appendsDuringScan = undefined;
@@ -292,10 +292,6 @@ export class WireService extends Service implements IWireService, IAgentJournal 
       runtime: output,
       blobs,
     };
-    if (this.appendsDuringScan !== undefined) {
-      this.appendsDuringScan.push(prepared);
-      return;
-    }
     this.appendOpened(prepared);
   }
 
@@ -307,6 +303,11 @@ export class WireService extends Service implements IWireService, IAgentJournal 
     this.replayIndex.append(item.runtime);
     if (item.persistent.type === 'context.clear') this.lastClearLine = this.lines;
     if (item.persistent.type === AGENT_SWITCHED_TYPE) this.pendingSwitch = true;
+    if (this.appendsDuringScan !== undefined) this.appendsDuringScan.push(item);
+    else this.persistAppend(item);
+  }
+
+  private persistAppend(item: PreparedAppend): void {
     if (this.observing) return;
     if (item.blobs.length === 0 && this.writeBuffer.length === 0) {
       this.log.append(this.wireScope, AGENT_WIRE_RECORD_KEY, item.persistent, {
