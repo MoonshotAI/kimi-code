@@ -4,7 +4,6 @@ import { defineState } from '#/state/state';
 import { escapeXmlAttr } from '#/_base/utils/xml-escape';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import type { ContextInjectionContext } from '#/features/reminder/types';
-import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { systemReminderContent } from '#/features/reminder/systemReminder';
@@ -31,6 +30,7 @@ const PLUGIN_CHANGE_INJECTION_VARIANT = 'plugin_change';
 
 const PLUGIN_CHANGE_VERBS: Record<PluginMutation['kind'], string> = {
   install: 'installed',
+  update: 'updated',
   enable: 'enabled',
   disable: 'disabled',
   remove: 'removed',
@@ -63,11 +63,11 @@ export class AgentPluginService extends Service implements IAgentPluginService {
   private readonly warnedMissingSessionStartSkills = new Set<string>();
 
   private pendingMutationCatalogChanges = 0;
+  private mutationCatalogReleaseScheduled = false;
 
   constructor(
     @IAgentScopeContext private readonly scopeContext: IAgentScopeContext,
     @IAgentReminderService private readonly reminder: IAgentReminderService,
-    @IAgentLoopService private readonly context: IAgentLoopService,
     @IPluginService private readonly plugins: IPluginService,
     @ISessionSkillCatalog private readonly skillCatalog: ISessionSkillCatalog,
     @ISessionContext private readonly sessionContext: ISessionContext,
@@ -90,7 +90,16 @@ export class AgentPluginService extends Service implements IAgentPluginService {
           return;
         }
         if (this.pendingMutationCatalogChanges > 0) {
-          this.pendingMutationCatalogChanges--;
+          if (!this.mutationCatalogReleaseScheduled) {
+            this.mutationCatalogReleaseScheduled = true;
+            queueMicrotask(() => {
+              this.mutationCatalogReleaseScheduled = false;
+              this.pendingMutationCatalogChanges = Math.max(
+                0,
+                this.pendingMutationCatalogChanges - 1,
+              );
+            });
+          }
           return;
         }
         this.refreshPending = true;
@@ -99,9 +108,11 @@ export class AgentPluginService extends Service implements IAgentPluginService {
     this._register(
       this.plugins.onDidMutate(({ mutation }) => {
         this.pendingMutationCatalogChanges++;
-        this.reminder.notify(renderPluginChangeReminder(mutation), {
-          variant: PLUGIN_CHANGE_INJECTION_VARIANT,
-        });
+        if (mutation.kind !== 'update') {
+          this.reminder.notify(renderPluginChangeReminder(mutation), {
+            variant: PLUGIN_CHANGE_INJECTION_VARIANT,
+          });
+        }
       }),
     );
   }
@@ -137,13 +148,14 @@ export class AgentPluginService extends Service implements IAgentPluginService {
     injection: ContextInjectionContext,
   ): Promise<string | undefined> {
     const forceRefresh = this.refreshPending;
+    const previousSnapshot = this.states.get(pluginSessionStartSnapshotKey);
     const desired = await this.resolveDesiredSessionStart(injection, forceRefresh);
     this.refreshPending = false;
     const latest = injection.lastInjection;
     if (desired === undefined) {
       if (
         latest === undefined &&
-        (!forceRefresh || !shouldNeutralizePluginSessionStart(this.context.history()))
+        (!forceRefresh || previousSnapshot.content === undefined)
       ) {
         return undefined;
       }
@@ -231,18 +243,6 @@ function renderPluginSessionStartReminder(
     );
   }
   return blocks.length > 0 ? blocks.join('\n') : undefined;
-}
-
-function shouldNeutralizePluginSessionStart(
-  history: readonly { readonly origin?: { readonly kind: string; readonly variant?: string } }[],
-): boolean {
-  return history.some((message) => {
-    const kind = message.origin?.kind;
-    if (kind === 'injection') {
-      return message.origin?.variant === SESSION_START_INJECTION_VARIANT;
-    }
-    return kind === 'compaction_summary';
-  });
 }
 
 function renderSessionStartBlock(

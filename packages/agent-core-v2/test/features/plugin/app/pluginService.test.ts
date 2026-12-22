@@ -527,6 +527,33 @@ describe('PluginService (plugin boundary)', () => {
     }
   });
 
+  it('distinguishes a reinstall of an existing plugin id from a fresh install in onDidMutate', async () => {
+    const home = await makeHome();
+    await writeValidInstalledFile(home);
+    const pluginRoot = await makePluginDir('reinstall-demo', { description: 'v1' });
+    createdDirs.push(pluginRoot);
+    const host = makeHost(home);
+    try {
+      const svc = host.app.accessor.get(IPluginService);
+      const mutations: PluginMutationSummary['mutation'][] = [];
+      svc.onDidMutate((summary) => mutations.push(summary.mutation));
+
+      await svc.installPlugin({ source: pluginRoot });
+      await svc.installPlugin({ source: pluginRoot });
+      await svc.removePlugin({ id: 'reinstall-demo' });
+      await svc.installPlugin({ source: pluginRoot });
+
+      expect(mutations).toEqual([
+        { kind: 'install', id: 'reinstall-demo' },
+        { kind: 'update', id: 'reinstall-demo' },
+        { kind: 'remove', id: 'reinstall-demo' },
+        { kind: 'install', id: 'reinstall-demo' },
+      ]);
+    } finally {
+      host.dispose();
+    }
+  });
+
   it('tracks plugin enable and disable toggles', async () => {
     const home = await makeHome();
     await writeValidInstalledFile(home);
