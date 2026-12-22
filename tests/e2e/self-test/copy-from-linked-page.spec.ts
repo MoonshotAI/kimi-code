@@ -18,6 +18,16 @@ selfTest('copyFromLinkedPage', {
         await product.copyFromLinkedPage('the copy page', 'Copy', 'blue');
       },
     },
+    'keeps pasting while the clipboard is still empty after the button press': {
+      ...options(`navigator.clipboard.writeText('').then(() => setTimeout(() => navigator.clipboard.writeText('blue'), 1500));`),
+      run: async ({ product, model, workspace }) => {
+        model.script(say(`Open [the copy page](${localPageUrl(workspace.path('copy.html'))}).`));
+        await product.send('Link the copy page.');
+        await product.waitIdle();
+        await product.expectReply('Open the copy page.');
+        await product.copyFromLinkedPage('the copy page', 'Copy', 'blue');
+      },
+    },
   },
   negative: {
     'fails when the page says it copied but the clipboard is unchanged': {

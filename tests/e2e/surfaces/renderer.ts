@@ -3361,17 +3361,19 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       try {
         await until(`pasting to give ${JSON.stringify(copied)}`, async () => {
           await this.focusComposer(verb);
-          await this.page.keyboard.press('ControlOrMeta+v');
-          await this.wait('the paste to reach the message input', async () => (await this.composerText()) !== '' || undefined);
-          pasted = await this.composerText();
           await this.page.keyboard.press('ControlOrMeta+a');
           await this.page.keyboard.press('Backspace');
           await this.wait('the message input to be empty again', async () => (await this.composerText()) === '' || undefined);
+          await this.page.keyboard.press('ControlOrMeta+v');
+          pasted = await this.composerText();
           return pasted === copied ? true : undefined;
         }, { timeoutMs: TIMEOUTS.wait });
       } catch (cause) {
         throw new Error(`${verb} pressed the button, but pasting gives ${JSON.stringify(pasted)}.\n${await this.describe()}`, { cause });
       }
+      await this.page.keyboard.press('ControlOrMeta+a');
+      await this.page.keyboard.press('Backspace');
+      await this.wait('the message input to be empty again', async () => (await this.composerText()) === '' || undefined);
     });
   }
 
