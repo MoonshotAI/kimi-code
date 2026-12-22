@@ -3335,6 +3335,48 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.wait(`the tab ${JSON.stringify(title)} to close`, async () => ((await tab.count()) === 0 ? true : undefined));
   }
 
+  async copyFromLinkedPage(pages: () => readonly Page[], link: string, button: string, copied: string): Promise<void> {
+    const verb = `copyFromLinkedPage(${JSON.stringify(link)}, ${JSON.stringify(button)}, ${JSON.stringify(copied)})`;
+    await this.assertEmptyInput(verb);
+    const anchor = this.replies().getByRole('button', { name: /^Link: / }).or(this.replies().getByRole('link')).filter({ hasText: link });
+    if ((await anchor.count()) !== 1) throw new Error(`${verb} needs one link ${JSON.stringify(link)} in the replies.\n${await this.describe()}`);
+    await this.press(verb, 'the link in the reply', anchor);
+    const control = await this.wait(`a local page with the button ${JSON.stringify(button)} to open from the link`, async () => {
+      for (const page of pages()) {
+        if (!page.url().startsWith('file:')) continue;
+        const found = page.getByRole('button', { name: button, exact: true });
+        if ((await found.count()) === 1) return found;
+      }
+      return undefined;
+    });
+    const before = 'copied before the page was opened';
+    await usingClipboard(async () => {
+      await this.focusComposer(verb);
+      await this.page.keyboard.type(before);
+      await this.page.keyboard.press('ControlOrMeta+a');
+      await this.page.keyboard.press('ControlOrMeta+x');
+      await this.wait('the message input to be cut empty', async () => (await this.composerText()) === '' || undefined);
+      await this.press(verb, button, control);
+      let pasted = '';
+      try {
+        await until(`pasting to give ${JSON.stringify(copied)}`, async () => {
+          await this.focusComposer(verb);
+          await this.page.keyboard.press('ControlOrMeta+a');
+          await this.page.keyboard.press('Backspace');
+          await this.wait('the message input to be empty again', async () => (await this.composerText()) === '' || undefined);
+          await this.page.keyboard.press('ControlOrMeta+v');
+          pasted = await this.composerText();
+          return pasted === copied ? true : undefined;
+        }, { timeoutMs: TIMEOUTS.wait });
+      } catch (cause) {
+        throw new Error(`${verb} pressed the button, but pasting gives ${JSON.stringify(pasted)}.\n${await this.describe()}`, { cause });
+      }
+      await this.page.keyboard.press('ControlOrMeta+a');
+      await this.page.keyboard.press('Backspace');
+      await this.wait('the message input to be empty again', async () => (await this.composerText()) === '' || undefined);
+    });
+  }
+
   async setSitePermission(pages: () => readonly Page[], permission: string, setting: SitePermissionSetting): Promise<void> {
     const verb = `setSitePermission(${JSON.stringify(permission)}, ${JSON.stringify(setting)})`;
     const menu = await this.openSiteMenu(pages, verb);

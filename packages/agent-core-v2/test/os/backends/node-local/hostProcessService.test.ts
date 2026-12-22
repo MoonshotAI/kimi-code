@@ -228,7 +228,7 @@ describe('HostProcessService', () => {
     }
   });
 
-  it.skipIf(process.platform === 'win32')('keeps a detached background writer alive without SIGPIPE after the parent disposes the process handle', async () => {
+  it('keeps a detached background writer alive without SIGPIPE after the parent disposes the process handle', async () => {
     const dir = await mkdtemp(nativeJoin(tmpdir(), 'host-proc-detach-'));
     try {
       const outputFile = nativeJoin(dir, 'output.log');

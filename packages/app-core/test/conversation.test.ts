@@ -9,6 +9,7 @@ import {
   sessionPlansOf,
   type ChatTurn,
 } from '../src/client';
+import type { AppMessage, AppMessageContent } from '../src/api/types';
 import {
   applyConversationFrame,
   EMPTY_CONVERSATION,
@@ -1157,5 +1158,495 @@ describe('model context in the debug projection', () => {
     expect(after[1]).toBe(before[1]);
     expect(after[3]).not.toBe(before[3]);
     expect(projector([earlier, later('xy')], { ...options, debugContext: false })[0]).not.toBe(after[0]);
+  });
+});
+
+const at = (seconds: number): string => new Date(Date.parse(AT) + seconds * 1000).toISOString();
+
+const steer = (id: string, text: string, extra: Partial<UserMessageItem> = {}): UserMessageItem =>
+  opener(id, text, { placement: 'steer', ...extra });
+
+const notice = (id: string, extra: Partial<NotificationItem> = {}): NotificationItem => ({
+  type: 'notification',
+  item_id: id,
+  status: 'ended',
+  outcome: 'completed',
+  created_at: AT,
+  notification_id: id,
+  notification_type: 'task.completed',
+  source: { kind: 'background_task', id: 'b1' },
+  title: 'Done',
+  body: 'done',
+  severity: 'info',
+  ...extra,
+});
+
+const compaction = (id: string, extra: Record<string, unknown> = {}): ConversationItem => ({
+  type: 'system',
+  kind: 'compaction',
+  item_id: id,
+  status: 'ended',
+  outcome: 'completed',
+  created_at: AT,
+  trigger: 'auto',
+  ...extra,
+});
+
+const finalTexts = (chat: ChatTurn | undefined): string[] =>
+  (chat?.blocks ?? []).flatMap((block) => (block.kind === 'text' && block.final === true ? [block.text] : []));
+
+describe('reply boundaries', () => {
+  it('reports no failure for a turn that is running, succeeded, or failed without details', () => {
+    const error = { code: 'provider.api_error', message: 'boom' };
+    expect(conversationTurnError(undefined)).toBeUndefined();
+    expect(conversationTurnError(turn(0, [], { status: 'running', outcome: 'failed', error }))).toBeUndefined();
+    expect(conversationTurnError(turn(0, [], { outcome: 'interrupted', error }))).toBeUndefined();
+    expect(conversationTurnError(turn(0, [], { outcome: 'failed' }))).toBeUndefined();
+    expect(conversationTurnError(turn(0, [], { outcome: 'failed', error }))).toMatchObject(error);
+  });
+
+  it('keeps a reply row for a goal that has not answered yet and drops it once something else follows in the turn', () => {
+    const start = opener('g0', 'Continue', { prompt_ids: [], origin: { kind: 'goal' } });
+
+    const waiting = project([turn(0, [start], running)]);
+    expect(waiting.map((chat) => chat.role)).toEqual(['goal', 'assistant']);
+    expect(waiting[1]).toMatchObject({ text: '', daemonTurnState: 'running' });
+    expect(waiting[1]?.blocks).toBeUndefined();
+    expect(waiting[1]?.thinking).toBeUndefined();
+    expect(waiting[1]?.tools).toBeUndefined();
+
+    expect(project([turn(0, [start, steer('p1', 'stop')], running)]).map((chat) => chat.role)).toEqual(['goal', 'user']);
+    expect(project([turn(0, [start, compaction('c1')], running)]).map((chat) => chat.role)).toEqual(['goal', 'compaction']);
+    const cron = { kind: 'cron', job_id: 'j', schedule: '* * * * *', recurring: true, coalesced_count: 1, stale: false } as const;
+    expect(project([turn(0, [start, steer('r1', 'run', { prompt_ids: [], origin: cron })], running)]).map((chat) => chat.role)).toEqual(['goal', 'cron']);
+    expect(project([turn(0, [start, steer('g1', 'Again', { prompt_ids: [], origin: { kind: 'goal' } })], running)]).map((chat) => chat.role))
+      .toEqual(['goal', 'goal', 'assistant']);
+  });
+
+  it('numbers replies and feedback by the engine turns, skipping turns that have no number', () => {
+    const [, reply] = project([
+      turn(0, [opener('p0', 'go'), answer('a0', 'first')]),
+      turn(1, [answer('a1', 'more')], { turn_number: undefined, continuation: 'background' }),
+    ]);
+
+    expect(reply).toMatchObject({ daemonTurnId: 1, forkTurnIndex: 1, daemonTurnState: 'completed' });
+    expect(reply?.daemonTurnContinuation).toBeUndefined();
+  });
+
+  it('counts every row once and leaves a compaction divider out of the numbering', () => {
+    const turns = project([
+      turn(0, [opener('p0', 'one'), answer('a0', 'first')]),
+      turn(1, [compaction('c0')], { kind: 'system', turn_number: undefined }),
+      turn(2, [opener('p2', 'run', { prompt_ids: [], origin: { kind: 'cron', job_id: 'j', schedule: '* * * * *', recurring: true, coalesced_count: 1, stale: false } }), answer('a2', 'second')]),
+      turn(3, [opener('p3', 'three'), answer('a3', 'third')]),
+    ]);
+
+    expect(turns.filter((chat) => chat.role !== 'compaction').map((chat) => [chat.role, chat.no])).toEqual([
+      ['user', 1], ['assistant', 2], ['cron', 3], ['assistant', 4], ['user', 5], ['assistant', 6],
+    ]);
+  });
+
+  it('shows a user message that carries only attachments or only skills and nothing for an empty one', () => {
+    const turns = project([
+      turn(0, [opener('p0', '', { attachments: [{ kind: 'image', url: 'data:image/png;base64,AAAA', ordinal: 1 }] }), answer('a0', 'a picture')]),
+      turn(1, [opener('p1', '', { skills: [{ name: 'review' }] }), answer('a1', 'reviewed')]),
+      turn(2, [opener('p2', ''), answer('a2', 'nothing asked')]),
+    ]);
+
+    expect(turns.filter((chat) => chat.role === 'user').map((chat) => chat.id)).toEqual(['p0', 'p1']);
+    expect(turns.at(-1)?.text).toBe('nothing asked');
+  });
+
+  it.each([
+    { name: 'hook', origin: { kind: 'hook', hook_event: 'Stop' } as const },
+    { name: 'system', origin: { kind: 'system' } as const },
+  ])('ends the reply at a hidden $name opener but not at one injected into the running turn', ({ origin }) => {
+    const hidden = { prompt_ids: [], origin };
+    const split = project([
+      turn(0, [opener('p0', 'go'), answer('a0', 'first')]),
+      turn(1, [opener('h1', '', hidden), answer('a1', 'second')]),
+    ]);
+    expect(split.map((chat) => [chat.role, chat.text])).toEqual([['user', 'go'], ['assistant', 'first'], ['assistant', 'second']]);
+
+    const joined = project([turn(0, [opener('p0', 'go'), answer('a0', 'first'), steer('h1', '', hidden), answer('a1', 'second')])]);
+    expect(joined.map((chat) => [chat.role, chat.text])).toEqual([['user', 'go'], ['assistant', 'first\nsecond']]);
+    expect(finalTexts(joined[1])).toEqual([]);
+  });
+
+  it('shows a system message that carries only an attachment', () => {
+    const [user] = project([turn(0, [opener('s0', '', {
+      prompt_ids: [], origin: { kind: 'system' }, attachments: [{ kind: 'image', url: 'data:image/png;base64,AAAA', ordinal: 1 }],
+    })])]);
+
+    expect(user).toMatchObject({ role: 'user', attachments: [{ kind: 'image', url: 'data:image/png;base64,AAAA' }] });
+  });
+
+  it('settles the answer given before a notification that starts a new round', () => {
+    const between = project([turn(0, [
+      opener('p0', 'go'),
+      answer('a0', 'Waiting for the build.'),
+      notice('n0'),
+      { ...answer('a1', 'The build passed.'), step_index: 2 },
+    ])]);
+    expect(finalTexts(between[1])).toEqual(['Waiting for the build.']);
+
+    const atTheEnd = project([turn(0, [opener('p0', 'go'), answer('a0', 'Waiting for the build.'), notice('n0')])]);
+    expect(finalTexts(atTheEnd[1])).toEqual(['Waiting for the build.']);
+
+    const twoAtOnce = project([turn(0, [
+      opener('p0', 'go'), answer('a0', 'Waiting for the build.'), notice('n0'), notice('n1'), { ...answer('a1', 'Both passed.'), step_index: 2 },
+    ])]);
+    expect(finalTexts(twoAtOnce[1])).toEqual(['Waiting for the build.']);
+
+    for (const followUp of [[notice('n0'), answer('a1', 'Passed.')], [notice('n0')]]) {
+      const nextTurn = project([turn(0, [opener('p0', 'go'), answer('a0', 'Waiting for the build.')]), turn(1, followUp)]);
+      expect(finalTexts(nextTurn[1])).toEqual(['Waiting for the build.']);
+    }
+  });
+
+  it('keeps a text open when a notification lands inside the step that goes on to call a tool', () => {
+    const [, reply] = project([turn(0, [
+      opener('p0', 'go'),
+      answer('a0', 'Let me look.'),
+      notice('n0'),
+      notice('n1'),
+      tool('c0'),
+    ])]);
+
+    expect(reply?.blocks?.map((block) => block.kind)).toEqual(['text', 'notification', 'notification', 'tool']);
+    expect(finalTexts(reply)).toEqual([]);
+  });
+
+  it('starts a reply of its own for a notification nobody was answering', () => {
+    const turns = project([turn(0, [notice('n0', { created_at: at(5) }), answer('a0', 'The build passed.')])]);
+
+    expect(turns).toHaveLength(1);
+    expect(turns[0]).toMatchObject({ id: 'n0', role: 'assistant', createdAt: at(5), text: 'The build passed.' });
+    expect(finalTexts(turns[0])).toEqual([]);
+  });
+
+  it('does not take blank text for the answer', () => {
+    const [, reply] = project([
+      turn(0, [opener('p0', 'go'), answer('a0', 'The answer.')]),
+      turn(1, [tool('c1'), { ...answer('a1', ' \n'), step_index: 2 }]),
+    ]);
+
+    expect(reply).toMatchObject({ sourceTurnId: 't0', sourceReplyId: 'a0' });
+  });
+});
+
+describe('reply timing', () => {
+  const live = (items: ConversationItem[], extra: Partial<ConversationTurnHeader> = {}): ChatTurn | undefined =>
+    project([turn(0, [opener('p0', 'go'), ...items], { ...running, ...extra })])[1];
+
+  it('ends a reply at its latest text or reasoning while the turn is still running', () => {
+    expect(live([answer('a0', 'first')])?.endedAt).toBeUndefined();
+    expect(live([reasoning('r0', 'thinking')])?.endedAt).toBeUndefined();
+    expect(live([answer('a0', 'first'), { ...answer('a1', 'second'), created_at: at(4) }])?.endedAt).toBe(at(4));
+    expect(live([answer('a0', 'first'), reasoning('r1', 'thinking', 'ended', { created_at: at(3) })])?.endedAt).toBe(at(3));
+  });
+
+  it('ends a reply at the end of its latest tool call, or at its start while the tool runs', () => {
+    const started = { started_at: at(2) };
+    expect(live([tool('c0', { ...started, ended_at: at(5) })])?.endedAt).toBe(at(5));
+    expect(live([tool('c0', started)], { steps: [{ index: 1, outcome: 'completed', started_at: AT, ended_at: at(7) }] })?.endedAt).toBe(at(7));
+    expect(live([tool('c0', started)], { steps: [{ index: 2, outcome: 'completed', started_at: AT, ended_at: at(7) }] })?.endedAt).toBe(at(2));
+    expect(live([tool('c0', { ...running, ...started, output: undefined })])?.endedAt).toBe(at(2));
+  });
+
+  it('keeps the time of the parts when the turn reports no duration or end of its own', () => {
+    const [, reply] = project([
+      turn(0, [opener('p0', 'go'), answer('a0', 'first'), { ...answer('a1', 'second'), created_at: at(4) }], { duration_ms: 9000 }),
+      turn(1, [notice('n0')], { duration_ms: 1, ended_at: at(20) }),
+    ]);
+
+    expect(reply).toMatchObject({ durationMs: 9000, endedAt: at(4) });
+  });
+
+  it.each([
+    { name: 'the second part starts later', a: { started_at: at(0), duration_ms: 1000 }, b: { started_at: at(2), duration_ms: 1000 }, startedAt: at(0), durationMs: 3000 },
+    { name: 'the second part starts and ends inside the first', a: { started_at: at(0), duration_ms: 9000 }, b: { started_at: at(2), duration_ms: 1000 }, startedAt: at(0), durationMs: 9000 },
+    { name: 'the parts arrive out of order', a: { started_at: at(5), duration_ms: 1000 }, b: { started_at: at(2), duration_ms: 1000 }, startedAt: at(2), durationMs: 4000 },
+    { name: 'the first part has no start', a: { started_at: undefined, duration_ms: 500 }, b: { started_at: at(2), duration_ms: 1000 }, startedAt: at(2), durationMs: 1000 },
+    { name: 'the second part has no start', a: { started_at: at(0), duration_ms: 1000 }, b: { started_at: undefined, duration_ms: undefined }, startedAt: at(0), durationMs: 1000 },
+    { name: 'one part has no duration yet', a: { started_at: at(0), duration_ms: 1000 }, b: { started_at: at(2), duration_ms: undefined }, startedAt: at(0), durationMs: undefined },
+    { name: 'neither part has a start', a: { started_at: undefined, duration_ms: 1000 }, b: { started_at: undefined, duration_ms: 1000 }, startedAt: undefined, durationMs: undefined },
+  ])('spans merged reasoning when $name', ({ a, b, startedAt, durationMs }) => {
+    const [, reply] = project([turn(0, [
+      opener('p0', 'think'),
+      reasoning('r0', 'one', 'ended', a as Partial<ReasoningItem>),
+      reasoning('r1', 'two', 'ended', b as Partial<ReasoningItem>),
+    ])]);
+
+    expect(reply?.blocks).toEqual([{ kind: 'thinking', thinking: 'one\ntwo', startedAt, durationMs }]);
+  });
+
+  it('shows no block for reasoning or text that is still empty', () => {
+    const reply = live([reasoning('r0', '', 'running'), answer('a0', 'hi'), answer('a1', '', 'running')]);
+
+    expect(reply?.blocks).toEqual([{ kind: 'text', text: 'hi' }]);
+    expect(reply?.thinking).toBeUndefined();
+  });
+});
+
+describe('incremental projection', () => {
+  const options = { sessionId: 's' };
+  const first = turn(0, [opener('p0', 'one'), answer('a0', 'first')]);
+  const second = turn(1, [opener('p1', 'two'), answer('a1', 'second')]);
+
+  it('drops the rows of turns that were undone and returns the same rows when nothing changed', () => {
+    const projector = createConversationProjector();
+    const all = projector([first, second], options);
+
+    expect(projector([first, second], options)).toBe(all);
+    expect(projector([first], options).map((chat) => chat.id)).toEqual(['p0', 'a0']);
+    expect(projector([], options)).toEqual([]);
+  });
+
+  it('follows a turn that continues the last reply while it starts, grows, ends and is undone', () => {
+    const projector = createConversationProjector();
+    projector([first, second], options);
+
+    expect(projector([first, second, turn(2, [], running)], options).at(-1)).toMatchObject({ id: 'a1', text: 'second' });
+    expect(projector([first, second, turn(2, [answer('a2', 'thi')], running)], options).at(-1)).toMatchObject({ id: 'a1', text: 'second\nthi' });
+    expect(projector([first, second, turn(2, [answer('a2', 'third')])], options).at(-1)).toMatchObject({ id: 'a1', text: 'second\nthird' });
+    expect(projector([first, second], options).at(-1)).toMatchObject({ id: 'a1', text: 'second' });
+  });
+
+  it('renumbers the rows already shown when an older page is put in front', () => {
+    const projector = createConversationProjector();
+    expect(projector([second], options).map((chat) => chat.no)).toEqual([1, 2]);
+
+    expect(projector([first, second], options).map((chat) => chat.no)).toEqual([1, 2, 3, 4]);
+  });
+
+  it.each([
+    { name: 'the session', next: { sessionId: 'other' }, seen: (chat: ChatTurn | undefined) => chat?.sessionId, expected: 'other' },
+    { name: 'the file address', next: { getFileUrl: (id: string) => `/new/${id}` }, seen: (chat: ChatTurn | undefined) => chat?.attachments?.[0]?.url, expected: '/new/f_doc' },
+    { name: 'the media address', next: { getSessionMediaUrl: (sid: string, id: string) => `/new/${sid}/${id}` }, seen: (chat: ChatTurn | undefined) => chat?.attachments?.[1]?.url, expected: '/new/s/f_img' },
+    { name: 'swarm mode', next: { swarmMode: false }, seen: (chat: ChatTurn | undefined) => chat?.tools, expected: undefined },
+  ])('projects unchanged turns again when $name changes', ({ next, seen, expected }) => {
+    const projector = createConversationProjector();
+    const base = { ...options, getFileUrl: (id: string) => `/old/${id}`, getSessionMediaUrl: (sid: string, id: string) => `/old/${sid}/${id}`, swarmMode: true };
+    const turns = [turn(0, [
+      opener('p0', 'look', { attachments: [
+        { kind: 'file', file_id: 'f_doc', name: 'notes.md', ordinal: 1 },
+        { kind: 'image', file_id: 'f_img', ordinal: 2 },
+      ] }),
+      tool('swarm', { ...running, name: 'AgentSwarm', output: undefined }),
+    ], running)];
+    const row = next.sessionId !== undefined || next.swarmMode !== undefined ? 1 : 0;
+    expect(seen(projector(turns, base)[row])).not.toEqual(expected);
+
+    expect(seen(projector(turns, { ...base, ...next })[row])).toEqual(expected);
+  });
+});
+
+describe('user bubbles', () => {
+  it('tells a steer that reached the model from one still on its way', () => {
+    const turns = project([turn(0, [
+      opener('p0', 'go'),
+      answer('a0', 'working'),
+      steer('i1', 'also this', { prompt_ids: ['q1', 'q2'] }),
+      steer('i2', 'and that', { prompt_ids: [] }),
+    ])]);
+    const users = turns.filter((chat) => chat.role === 'user');
+
+    expect(users.map((chat) => [chat.text, chat.steered, chat.steerPhase, chat.promptIds])).toEqual([
+      ['go', undefined, undefined, ['p0']],
+      ['also this', true, 'injected', ['q1', 'q2']],
+      ['and that', true, 'sending', ['p0']],
+    ]);
+  });
+
+  it('leaves out what a plain message does not have', () => {
+    const [user] = project([turn(0, [opener('p0', 'hello')])]);
+
+    for (const field of ['clientMetadata', 'skillActivation', 'skillActivations', 'pluginCommand', 'attachments', 'inlineAttachments', 'steered'] as const) {
+      expect(user?.[field], field).toBeUndefined();
+    }
+  });
+
+  it('shows what the user typed after a plugin command, not the text the command expands to', () => {
+    const origin = { kind: 'plugin_command', plugin_id: 'gh', command: 'pr' } as const;
+    const [withArgs, withoutArgs] = project([
+      turn(0, [opener('p0', 'expanded command text', { origin: { ...origin, args: '42' } })]),
+      turn(1, [opener('p1', 'expanded command text', { origin })]),
+    ]);
+
+    expect(withArgs?.text).toBe('42');
+    expect(withoutArgs?.text).toBe('');
+  });
+
+  it('keeps only the files the text does not link to and numbers media on its own', () => {
+    const file = (name: string, ordinal: number) => ({ kind: 'file', file_id: name, name, ordinal }) as const;
+    const image = (name: string, ordinal: number) => ({ kind: 'image', file_id: name, ordinal }) as const;
+    const link = (target: string) => `[x](kimi-code-composer://attachments/${target})`;
+    const attachments = [image('i1', 1), file('f1', 2), file('f2', 3), image('i2', 4)];
+    const bubble = (text: string) => project([turn(0, [opener('p0', text, { attachments })])])[0];
+
+    const linkedFile = bubble(`see ${link('2')}`);
+    expect(linkedFile?.attachments?.map((value) => value.fileId)).toEqual(['i1', 'f1', 'i2']);
+    expect(linkedFile?.inlineAttachments?.map((value) => [value.fileId, value.mediaOrdinal])).toEqual([
+      ['i1', 1], ['f1', undefined], ['f2', undefined], ['i2', 2],
+    ]);
+    const linkedMedia = bubble(`see ${link('m2')}`);
+    expect(linkedMedia?.attachments?.map((value) => value.fileId)).toEqual(['i1', 'f1', 'f2', 'i2']);
+    expect(linkedMedia?.inlineAttachments).toHaveLength(4);
+    const oneOfTwo = bubble(`see ${link('1')} and ${link('9')}`);
+    expect(oneOfTwo?.attachments?.map((value) => value.fileId)).toEqual(['i1', 'f2', 'i2']);
+
+    for (const missing of [link('3'), link('m3')]) {
+      expect(bubble(`see ${missing}`)?.attachments).toHaveLength(4);
+      expect(bubble(`see ${missing}`)?.inlineAttachments).toBeUndefined();
+    }
+  });
+
+  it('shows the attachments it can open and leaves out the rest', () => {
+    const [user] = project([turn(0, [opener('p0', 'look', { attachments: [
+      { kind: 'audio', file_id: 'f_voice', ordinal: 1 },
+      { kind: 'image', ordinal: 2 },
+      { kind: 'image', url: 'https://example.test/a.png', ordinal: 3 },
+      { kind: 'image', file_id: 'f_img', ordinal: 4 },
+      { kind: 'file', name: 'gone.txt', ordinal: 5 },
+    ] })])]);
+
+    expect(user?.attachments?.map(({ kind, url, fileId, sessionId }) => ({ kind, url, fileId, sessionId }))).toEqual([
+      { kind: 'image', url: 'https://example.test/a.png', fileId: undefined, sessionId: undefined },
+      { kind: 'image', url: '/sessions/session-1/media/f_img', fileId: 'f_img', sessionId: 'session-1' },
+      { kind: 'file', url: '', fileId: undefined, sessionId: undefined },
+    ]);
+  });
+});
+
+describe('pending prompt bubbles', () => {
+  const pending = (content: AppMessageContent[], metadata?: Record<string, unknown>, extra: Partial<AppMessage> = {}): ChatTurn =>
+    pendingPromptTurn({ id: 'm1', sessionId: 'session-1', role: 'user', createdAt: AT, content, metadata, ...extra }, 1, {
+      sessionId: 'session-1',
+      getFileUrl: (id) => `/files/${id}`,
+      getSessionMediaUrl: (sid, id) => `/sessions/${sid}/media/${id}`,
+    });
+
+  it('shows an ordinary message as typed, without a steer mark, skill or prompt id', () => {
+    const bubble = pending([{ type: 'text', text: 'one' }, { type: 'thinking', thinking: 'hidden' }, { type: 'text', text: 'two' }]);
+
+    expect(bubble.text).toBe('one\ntwo');
+    for (const field of ['clientMetadata', 'steered', 'steerPhase', 'promptIds', 'skillActivation', 'skillActivations', 'attachments'] as const) {
+      expect(bubble[field], field).toBeUndefined();
+    }
+  });
+
+  it('keeps the composer content so that the message can be edited before the server echoes it', () => {
+    const snapshot = { version: 1 };
+    expect(pending([], { 'kimiWeb.composerSnapshot': snapshot }).clientMetadata).toEqual([{ kimi_code_composer: snapshot }]);
+  });
+
+  it('shows the arguments of a slash skill and falls back to sending for a steer without a phase', () => {
+    const origin = { kind: 'skill_activation', skillName: 'review' };
+    expect(pending([{ type: 'text', text: '/review src' }], { origin: { ...origin, skillArgs: 'src' } }).text).toBe('src');
+    expect(pending([{ type: 'text', text: '/review' }], { origin }).text).toBe('');
+    expect(pending([{ type: 'text', text: '/review' }], { origin: { kind: 'skill_activation' } }).skillActivation).toBeUndefined();
+    expect(pending([], { 'kimiWeb.steered': true })).toMatchObject({ steered: true, steerPhase: 'sending' });
+  });
+
+  it('opens images and videos from wherever the composer kept them', () => {
+    const bubble = pending([
+      { type: 'image', source: { kind: 'url', url: 'https://example.test/a.png' }, name: 'a.png' },
+      { type: 'image', source: { kind: 'base64', mediaType: 'image/png', data: 'AAAA' }, name: 'b.png' },
+      { type: 'video', source: { kind: 'file', fileId: 'f_clip' }, name: 'c.mp4' },
+      { type: 'file', fileId: 'f_img', name: 'd.png', mediaType: 'image/png', size: 1 },
+      { type: 'file', fileId: 'f_vid', name: 'e.mp4', mediaType: 'video/mp4', size: 2 },
+      { type: 'file', fileId: 'f_doc', name: 'f.txt', mediaType: 'text/plain', size: 3 },
+      { type: 'file', fileId: 'f_raw', name: 'g', mediaType: '', size: 4 },
+    ]);
+
+    expect(bubble.attachments).toEqual([
+      { kind: 'image', url: 'https://example.test/a.png', name: 'a.png', mediaOrdinal: 1 },
+      { kind: 'image', url: 'data:image/png;base64,AAAA', name: 'b.png', mediaOrdinal: 2 },
+      { kind: 'video', url: '/files/f_clip', fileId: 'f_clip', name: 'c.mp4', mediaOrdinal: 3 },
+      { kind: 'image', url: '/files/f_img', fileId: 'f_img', name: 'd.png', mediaOrdinal: 4 },
+      { kind: 'video', url: '/files/f_vid', fileId: 'f_vid', name: 'e.mp4', mediaOrdinal: 5 },
+      { kind: 'file', url: '/files/f_doc', fileId: 'f_doc', name: 'f.txt', mediaType: 'text/plain', size: 3 },
+      { kind: 'file', url: '/files/f_raw', fileId: 'f_raw', name: 'g', mediaType: undefined, size: 4 },
+    ]);
+  });
+});
+
+describe('tool and compaction cards', () => {
+  const only = (item: ToolCallItem) => toolsOf(project([turn(0, [opener('p0', 'go'), item])]))[0];
+
+  it('shows the input while it streams, then the parsed input, then what the tool displays', () => {
+    const typing = { ...running, output: undefined, input: undefined };
+    expect(only(tool('c0', { ...typing, stage: 'input', input_text: '{"command":"pn' }))?.arg).toBe('{"command":"pn');
+    expect(only(tool('c1', { ...typing, stage: 'executing', input_text: '{"command":"pn', display: { kind: 'command' } }))?.arg).toBe('{"kind":"command"}');
+    expect(only(tool('c2', { input: { command: 'ls' }, input_text: 'raw', display: { kind: 'command' } }))?.arg).toBe('{"command":"ls"}');
+    expect(only(tool('c3', { input: 'plain text' }))?.arg).toBe('plain text');
+    expect(only(tool('c4', { input: undefined }))?.arg).toBe('{}');
+  });
+
+  it('opens the subagent an Agent call started, not a member of its swarm', () => {
+    const member = { agent_id: 'member-1', role: 'member' } as const;
+    const child = { agent_id: 'child-1', role: 'child' } as const;
+    expect(only(tool('c0', { name: 'Agent', agent_refs: [member, child] }))?.agentId).toBe('child-1');
+    expect(only(tool('c1', { name: 'Agent', agent_refs: [member] }))?.agentId).toBe('member-1');
+    expect(only(tool('c2', { name: 'Bash', agent_refs: [child] }))?.agentId).toBeUndefined();
+  });
+
+  it('links the plan file only from a finished ExitPlanMode call', () => {
+    const output = 'Plan saved to: /work/plan.md';
+    expect(only(tool('c0', { name: 'ExitPlanMode', output }))?.planPath).toBe('/work/plan.md');
+    expect(only(tool('c1', { name: 'ExitPlanMode', ...running, output }))?.planPath).toBeUndefined();
+    expect(only(tool('c2', { name: 'Bash', output }))?.planPath).toBeUndefined();
+    const plan = { kind: 'plan_review', plan: '# Plan', options: [], review: { state: 'approved' } } satisfies PlanReviewDisplay;
+    expect(only(tool('c3', { name: 'Bash', display: plan }))?.plan).toBeUndefined();
+  });
+
+  it('keeps an AgentSwarm call that completed or whose error says it was interrupted', () => {
+    const swarm = { name: 'AgentSwarm', output: 'Swarm mode is off.' };
+    expect(only(tool('c0', swarm))).toMatchObject({ id: 'c0', status: 'ok' });
+    expect(only(tool('c1', { ...swarm, outcome: 'failed', error: 'Interrupted by user' }))).toMatchObject({ id: 'c1', status: 'error' });
+    expect(only(tool('c2', { ...swarm, outcome: 'failed' }))).toBeUndefined();
+  });
+
+  it('shows tool media only when it can be opened', () => {
+    const shot = (media: Record<string, unknown>) => only(tool('c0', { name: 'mcp__shots__take', output: 'done', media: [{ kind: 'image', ...media }] }))?.media;
+    expect(shot({})).toBeUndefined();
+    expect(shot({ url: 'https://example.test/a.png' })).toEqual({ kind: 'image', url: 'https://example.test/a.png' });
+    expect(shot({ file_id: 'f_1' })).toMatchObject({ url: '/sessions/session-1/media/f_1', fileId: 'f_1', sessionId: 'session-1' });
+  });
+
+  it('carries the reason a compaction failed onto its divider', () => {
+    const divider = (error?: Record<string, unknown>) => project([turn(0, [compaction('c0', { error })])])[0]?.compaction;
+
+    expect(divider()).not.toHaveProperty('error');
+    expect(divider({ code: 'provider.api_error', message: 'boom' })?.error).toStrictEqual({ code: 'provider.api_error', message: 'boom' });
+    expect(divider({ code: 'provider.api_error', message: 'boom', status_code: 500, request_id: 'req-1' })?.error)
+      .toStrictEqual({ code: 'provider.api_error', message: 'boom', statusCode: 500, requestId: 'req-1' });
+  });
+
+  it('attaches request details to a block only when the request reported them', () => {
+    const [, reply] = project([turn(0, [
+      opener('p0', 'go'),
+      { ...answer('a0', 'one'), debug: { finish_reason: 'length' } },
+      { ...answer('a1', 'two'), step_index: 2 },
+      tool('c0', { step_index: 3 }),
+      { ...answer('a3', ''), step_index: undefined, debug: { finish_reason: 'error' } },
+    ])]);
+
+    expect(reply?.blocks?.map((block) => block.debug)).toEqual([[{ finish_reason: 'length' }], undefined]);
+    const [, plain] = project([turn(0, [opener('p0', 'go'), answer('a0', 'one'), answer('a1', 'two')])]);
+    expect(plain?.blocks?.[0]).not.toHaveProperty('debug');
+  });
+
+  it('shows the text behind a plugin command in the debug projection', () => {
+    const origin = { kind: 'plugin_command', plugin_id: 'gh', command: 'pr' } as const;
+    const [user, plain] = conversationToTurns([
+      turn(0, [opener('p0', 'expanded command text', { origin })]),
+      turn(1, [opener('p1', 'typed by the user')]),
+    ], { sessionId: 'session-1', debugContext: true });
+
+    expect(user?.contextAfter).toEqual([{ id: 'p0:context', kind: 'command', name: 'gh:pr', text: 'expanded command text' }]);
+    expect(user?.contextBefore).toBeUndefined();
+    expect(plain?.contextAfter).toBeUndefined();
   });
 });

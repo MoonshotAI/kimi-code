@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, normalize, sep } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import {
   childProcessTree,
@@ -120,6 +120,8 @@ export type { SecondTerminal };
 
 export { solidPng } from '@moonshot-ai/testkit/fixtures';
 export { offersPluginSkill, publishPlugin, type MarketplacePlugin } from './plugins';
+export const localPageUrl = (path: string): string => pathToFileURL(path).href;
+
 export { BROWSER_PERMISSION, browse, browserTab, browserElement, browserDialog, lastBrowserText, openBrowserPage, showsBrowserPage, uploadBrowserFile } from './browser';
 
 export interface SurfaceOptions {
@@ -175,6 +177,7 @@ export interface ScenarioOptions {
   readonly clipboard?: true;
   readonly windowsConsole?: true;
   readonly windowsClipboard?: string;
+  readonly localPages?: true;
   readonly serverToken?: NonNullable<SurfaceLaunch['serverToken']>;
   readonly withoutProject?: true;
   readonly serverFolderTaken?: true;
@@ -410,7 +413,7 @@ function assertToolExpectation(expectation: ToolExpectation): void {
   }
 }
 
-function lineCheck(verb: 'expectError' | 'expectAbsent' | 'rejectWithFeedback' | 'revisePlan' | 'expectPlanReview' | 'approvePlan' | 'answer' | 'answerOther' | 'switchModel' | 'setSubagentModel' | 'installPlugin' | 'setPluginEnabled' | 'uninstallPlugin' | 'btw' | 'searchSession' | 'runInTerminal' | 'expectTerminal' | 'quoteTerminalOutput' | 'runShell' | 'expectShellOutput' | 'expectPageDialog' | 'answerPageDialog' | 'closeBrowserTab' | 'setSitePermission' | 'expectSubagents' | 'expectSubagentConversation' | 'openTask' | 'expectTaskPanel'): (text: string) => void {
+function lineCheck(verb: 'expectError' | 'expectAbsent' | 'rejectWithFeedback' | 'revisePlan' | 'expectPlanReview' | 'approvePlan' | 'answer' | 'answerOther' | 'switchModel' | 'setSubagentModel' | 'installPlugin' | 'setPluginEnabled' | 'uninstallPlugin' | 'btw' | 'searchSession' | 'runInTerminal' | 'expectTerminal' | 'quoteTerminalOutput' | 'runShell' | 'expectShellOutput' | 'expectPageDialog' | 'answerPageDialog' | 'closeBrowserTab' | 'setSitePermission' | 'copyFromLinkedPage' | 'expectSubagents' | 'expectSubagentConversation' | 'openTask' | 'expectTaskPanel'): (text: string) => void {
   return (text) => {
     if (!/^[ -~]+$/.test(text) || text !== text.trim()) {
       throw new Error(`${verb}() takes one line of printable ASCII without surrounding spaces, got ${JSON.stringify(text)}`);
@@ -643,6 +646,11 @@ const PRECHECKS: { readonly [V in Verb]?: (...args: Parameters<Actions[V]>) => v
   },
   closeBrowserTab: lineCheck('closeBrowserTab'),
   setSitePermission: lineCheck('setSitePermission'),
+  copyFromLinkedPage: (link, button, copied) => {
+    lineCheck('copyFromLinkedPage')(link);
+    lineCheck('copyFromLinkedPage')(button);
+    lineCheck('copyFromLinkedPage')(copied);
+  },
   runInTerminal: lineCheck('runInTerminal'),
   expectTerminal: lineCheck('expectTerminal'),
   runShell: lineCheck('runShell'),
@@ -854,6 +862,7 @@ class ScenarioSession {
           model,
           workspaceTrust: this.workspaceTrust,
           ...(options.windowsConsole ? { windowsConsole: true as const } : {}),
+          ...(options.localPages ? { localPages: true as const } : {}),
           ...(options.windowsClipboard ? { windowsClipboard: workspaceKey(options.windowsClipboard) } : {}),
           ...(options.args === undefined ? {} : { args: options.args }),
           ...(options.kimiCliSession === undefined ? {} : { kimiCliMigration: 'with-sessions' }),

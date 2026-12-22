@@ -6,6 +6,7 @@ import { useMainAgentState } from './useMainAgentState';
 import { useMainConversation } from './useMainConversation';
 import { useModelProvider } from './useModelProvider';
 import { useSessionMutations } from './useSessionMutations';
+import type { WorkspaceNavigation } from './useWorkspaceNavigation';
 
 const MAIN_AGENT_ID = 'main';
 
@@ -52,4 +53,23 @@ export function useSessionSelection() {
 export function useSessionRoute() {
   sharedRoute ??= createSharedSessionRoute();
   return sharedRoute;
+}
+
+const sessionNavigation: WorkspaceNavigation = {
+  selectSession: (sessionId, opts) => {
+    const { selectSession } = useSessionSelection();
+    return selectSession(sessionId, opts);
+  },
+  openDraft: (entry) => {
+    const { openDraft } = useSessionRoute();
+    openDraft(entry);
+  },
+  leaveToDraft: () => {
+    const { leaveToDraft } = useSessionRoute();
+    leaveToDraft();
+  },
+};
+
+export function useSessionNavigation(): WorkspaceNavigation {
+  return sessionNavigation;
 }

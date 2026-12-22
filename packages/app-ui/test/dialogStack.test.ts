@@ -47,4 +47,16 @@ describe('dialogStack', () => {
     expect(openDialogCount.value).toBe(before + 1);
     removeDialog(a);
   });
+
+  it('keeps a topmost dialog on top when another dialog opens after it', () => {
+    const announcement = Symbol('announcement');
+    const settings = Symbol('settings');
+    pushDialog(announcement, true);
+    pushDialog(settings);
+    expect(topDialogId.value).toBe(announcement);
+    removeDialog(announcement);
+    expect(topDialogId.value).toBe(settings);
+    removeDialog(settings);
+    expect(topDialogId.value).toBeUndefined();
+  });
 });

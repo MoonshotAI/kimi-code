@@ -20,6 +20,8 @@ import { modelsStore } from './models';
 
 export type AuthCheckResult = 'proceed' | 'retry' | 'server-auth-required';
 
+export type AccountDataStatus = 'idle' | 'loading' | 'ready' | 'error';
+
 export type SwitchManagedWorkspaceOutcome =
   | { readonly ok: true; readonly warning?: string }
   | {
@@ -56,6 +58,7 @@ function normalizeWorkspacesWithNickname(
 export const useAuthStore = defineStore('kimi.auth', () => {
   const managedProviderStatus = ref<string | null>(null);
   const managedUserInfo = ref<ManagedUserInfo | null>(null);
+  const userInfoState = ref<AccountDataStatus>('idle');
   const managedMembership = ref<ManagedMembership>(null);
   const managedWorkspaces = ref<readonly ManagedWorkspace[]>([]);
   const managedWorkspacesLoaded = ref(false);
@@ -77,6 +80,13 @@ export const useAuthStore = defineStore('kimi.auth', () => {
   const currentManagedWorkspace = computed<ManagedWorkspace | null>(
     () => managedWorkspaces.value.find((entry) => entry.current) ?? null,
   );
+  const userInfoStatus = computed<AccountDataStatus>(() => (signedIn.value ? userInfoState.value : 'idle'));
+  const workspacesStatus = computed<AccountDataStatus>(() => {
+    if (!signedIn.value) return 'idle';
+    if (managedWorkspacesLoading.value) return 'loading';
+    if (managedWorkspacesLoaded.value) return 'ready';
+    return managedWorkspacesError.value === null ? 'idle' : 'error';
+  });
 
   let checkAuthFlight: Promise<AuthCheckResult> | null = null;
   let checkAuthDirty = false;
@@ -133,6 +143,7 @@ export const useAuthStore = defineStore('kimi.auth', () => {
       if (managedProviderStatus.value !== 'authenticated') return;
       if (infoResult.kind === 'ok') {
         managedUserInfo.value = infoResult.userInfo;
+        userInfoState.value = 'ready';
         managedMembership.value = isFreePlan(
           infoResult.userInfo.userLevel,
           infoResult.userInfo.goodsVersion,
@@ -147,6 +158,7 @@ export const useAuthStore = defineStore('kimi.auth', () => {
         }
       } else {
         managedUserInfo.value = null;
+        userInfoState.value = 'error';
         managedMembership.value = infoResult.status === 402 ? 'free' : null;
         if (isBusinessMembershipRevokedCode(infoResult.errorCode)) {
           revoked = true;
@@ -156,6 +168,7 @@ export const useAuthStore = defineStore('kimi.auth', () => {
       if (generation !== userInfoFetchGeneration) return;
       if (managedProviderStatus.value !== 'authenticated') return;
       managedUserInfo.value = null;
+      userInfoState.value = 'error';
       managedMembership.value = null;
     }
 
@@ -165,6 +178,7 @@ export const useAuthStore = defineStore('kimi.auth', () => {
   }
 
   function trackMembershipFlight(generation: number): Promise<void> {
+    userInfoState.value = 'loading';
     const flight = fetchUserInfo(generation).finally(() => {
       if (membershipFlight === flight) membershipFlight = null;
     });
@@ -461,6 +475,7 @@ export const useAuthStore = defineStore('kimi.auth', () => {
         userInfoFetchGeneration += 1;
         workspacesFetchGeneration += 1;
         managedUserInfo.value = null;
+        userInfoState.value = 'idle';
         managedMembership.value = null;
         clearWorkspaceState();
       }
@@ -521,6 +536,7 @@ export const useAuthStore = defineStore('kimi.auth', () => {
     switchWorkspaceFlight = null;
     managedProviderStatus.value = null;
     managedUserInfo.value = null;
+    userInfoState.value = 'idle';
     managedMembership.value = null;
     clearWorkspaceState();
     if (!options?.keepRevokedModal) {
@@ -558,6 +574,8 @@ export const useAuthStore = defineStore('kimi.auth', () => {
     isFree,
     hasBusinessWorkspace,
     currentManagedWorkspace,
+    userInfoStatus,
+    workspacesStatus,
     checkAuth,
     probeMembership,
     reloadManagedWorkspaces,
