@@ -523,6 +523,7 @@ export class HostRouter implements HostRoutingControls {
     return {
       ...handlers,
       onEvent: (event, meta) => {
+        if (event.type === 'hostsChanged') return;
         handlers.onEvent(this.rewriteEvent(hostId, event), { ...meta, hostId });
       },
       onError: () => {},
