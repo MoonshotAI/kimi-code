@@ -43,12 +43,15 @@ export function samplePage(report: string): void {
   if (deliver === undefined) return;
   const channel = new MessageChannel();
   let touched = true;
+  let stale = true;
+  let shape = '';
   let paintedTop = 0;
   let last = '';
   let inputs = 0;
   let unsettledFrames = 0;
   const mutations = new MutationObserver(() => {
     touched = true;
+    stale = true;
   });
   mutations.observe(document, { subtree: true, childList: true, characterData: true, attributes: true });
 
@@ -132,10 +135,20 @@ export function samplePage(report: string): void {
     };
   };
 
+  const measure = (): string => {
+    const area = scroller();
+    const list = area?.querySelector('.transcript-list')?.getBoundingClientRect();
+    return [location.pathname, inputs, area?.scrollTop, area?.scrollHeight, area?.clientWidth, area?.clientHeight, list?.top, list?.height].join();
+  };
+
   channel.port1.addEventListener('message', () => {
     if (document.visibilityState !== 'visible' || document.body === null) return;
     const settled = !touched && mutations.takeRecords().length === 0 && (scroller()?.scrollTop ?? 0) === paintedTop;
     unsettledFrames = settled ? 0 : unsettledFrames + 1;
+    const measured = measure();
+    if (settled && !stale && measured === shape) return;
+    stale = !settled;
+    shape = measured;
     const sample = describe(settled);
     const { at: _, ...state } = sample;
     const text = JSON.stringify(state);
@@ -148,7 +161,7 @@ export function samplePage(report: string): void {
   const frame = (): void => {
     const layout = new ResizeObserver(() => {
       layout.disconnect();
-      mutations.takeRecords();
+      if (mutations.takeRecords().length > 0) stale = true;
       touched = false;
       paintedTop = scroller()?.scrollTop ?? 0;
     });
