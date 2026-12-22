@@ -3,7 +3,9 @@ import { type SelectionScrollView, TextSelection } from "./alt-screen-selection.
 import type { TerminalColorMode } from "./colors.ts";
 import type { ScrollView } from "./components/scroll-view.ts";
 import { applyEscapeCodes, type ParsedLine, type Pen, parseAnsiLine } from "./dom/ansi-line.ts";
+import { spansFromAnsi } from "./dom/ansi-style.ts";
 import { CellBuffer, CONTINUATION, SPACE } from "./dom/cell-buffer.ts";
+import { type StyleColor, themeColor, withAlpha } from "./dom/color.ts";
 import { Dialog } from "./dom/dialog.ts";
 import {
 	endDocumentFrame,
@@ -47,6 +49,7 @@ import { DocumentPointer, type PointerRoute } from "./dom/pointer.ts";
 import { Popover } from "./dom/popover.ts";
 import { scrollbarGeometry } from "./dom/scrollbar.ts";
 import { type ElementPoint, ElementSelectionModel, elementOf, placementIn } from "./dom/selection.ts";
+import { TextBlock } from "./dom/text.ts";
 import { collapseSelectionSymbol, handleKeySymbol, handlePasteSymbol, TextControl } from "./dom/text-control.ts";
 import { describeKeyEvent, isKeyRelease, matchesKey, normalizeCapsLockedCtrl } from "./keys.ts";
 import {
@@ -82,7 +85,7 @@ import {
 	type TuiAltScreenOptions,
 } from "./tui-alt-screen.ts";
 import { ElementSearchIndex, SearchBoxElement, type SearchBoxPart } from "./tui-dom-search.ts";
-import { ansiCodeLength } from "./utils.ts";
+import { ansiCodeLength, truncateToWidth, visibleWidth } from "./utils.ts";
 
 export interface TuiDomScreenOptions
 	extends Pick<
@@ -101,10 +104,50 @@ export interface TuiDomScreenOptions
 
 /** How long a terminal has to report its colors before frames are painted without the ones it has not reported. */
 const TERMINAL_COLORS_TIMEOUT_MS = 1000;
+const DEFAULT_FLASH_DURATION_MS = 1000;
+const JUMP_INDICATOR_HOVER_BG = withAlpha(themeColor("text"), 0.08);
+const JUMP_INDICATOR_PRESS_BG = withAlpha(themeColor("text"), 0.14);
 const BRACKETED_PASTE_START = "\x1b[200~";
 const BRACKETED_PASTE_END = "\x1b[201~";
 const RESET_POINTER_CURSOR = "\x1b]22;\x07";
 const TMUX_PASTED_NEWLINE_RE = /\x1b\[(?:13(?:;1)?(?::1)?u|27;1;13~)/g;
+
+/** A top-layer Popover pinned to a screen row even when a tall legacy overlay shifts contentOffset. */
+class ScreenRowPopover extends Popover {
+	rowOffset = 0;
+
+	constructor() {
+		super();
+		const base = this[hooksSymbol];
+		Object.defineProperty(this, hooksSymbol, {
+			value: {
+				...base,
+				ignoresPointer: true,
+				placeInTopLayer: (columns: number, rows: number) => {
+					const rect = base.placeInTopLayer(columns, rows);
+					return rect && this.rowOffset !== 0 ? { ...rect, y: rect.y + this.rowOffset } : rect;
+				},
+			},
+		});
+	}
+}
+
+interface DomFlashEntry {
+	readonly id: number;
+	readonly message: string;
+	readonly timer: NodeJS.Timeout;
+	readonly popover: ScreenRowPopover;
+	readonly block: TextBlock;
+	renderedLine: string;
+}
+
+interface DomJumpIndicator {
+	readonly popover: Popover;
+	readonly block: TextBlock;
+	renderedText: string;
+	hovered: boolean;
+	pressed: boolean;
+}
 
 class StyleCodes {
 	private readonly codes: string;
@@ -147,9 +190,8 @@ interface DrawnScrollbar extends ScrollbarPaint {
 
 /** What a frame drew over the elements of the document that takes the pointer there in their place. */
 interface DrawnCovers {
-	/** The overlays and the jump-to-end label, in the rows of the screen. */
+	/** The legacy showOverlay patches, in the rows of the screen. */
 	readonly overlays: readonly ScreenPatch[];
-	readonly indicator: ScreenPatch | undefined;
 	readonly scrollbars: readonly DrawnScrollbar[];
 }
 
@@ -182,26 +224,22 @@ class FrameCache<T> {
 /**
  * Alternate-screen TUI that lays out and paints a TuiDocument into terminal cells.
  *
- * The component tree the TUI itself holds - the layout root, or its children inside a scrolling viewport - is
- * projected onto elements of the document, which lay it out into the frame TuiAltScreen lays out for the same tree.
- * Everything else works as in TuiAltScreen, on that frame, except text selection and search. Selection selects the
- * text of the elements, as a browser selects the text of a page, and of a dialog. Search finds matches in the text of
- * the elements in the primary scroll view and highlights them where the elements show that text, and its box is an
- * element of the top layer, above all else there. Each frame paints the rows of the components, then the document's
- * own elements over them and the search highlights on their text, then the scroll bars and selection, then the
- * jump-to-end label and overlays, then the document's top layer, with the selection in a dialog right over the
- * dialog, and the flash messages over all of them. Pointer events go to the element under the pointer: in the top
- * layer first; then the root under an overlay, the scrolling element under the jump-to-end label, and a scroll view's
- * element under its scroll bar, where TuiAltScreen gives the event to them; then the rest of the document. Those over
- * the rest then go on as in TuiAltScreen, unless a listener cancelled them: a press selects text and goes to the
- * components, a click opens a link, and the wheel scrolls up and down. In the top layer or not, a press on the scroll
- * bar of a view of the document drags the bar instead, unless a listener cancelled its pointerdown, and over a view
- * that scrolls sideways, the sideways wheel and the wheel with Shift held scroll it sideways.
+ * The component tree the TUI holds is projected onto elements of the document, while selection, transcript search, the
+ * jump-to-end indicator, and transient flash messages run directly as elements of the document and its top layer. Each
+ * frame paints the rows of legacy components, the document's elements and search highlights, scroll bars and page
+ * selection, any legacy showOverlay patches, and finally the document's top layer (with the jump-to-end indicator at
+ * the bottom of the stack, dialogs and popovers above it, dialog text selection over its dialog, and transient flashes
+ * at the top). Pointer events hit the top layer first, then legacy covers, then the rest of the document.
  */
 export class TuiDomScreen extends AltScreenTuiBase {
 	readonly document: TuiDocument;
 	private readonly presenter: FramePresenter;
 	private readonly bridge = new LegacyComponentBridge({ requestViewRender: () => this.requestViewRender() });
+	private readonly domScrollToEndIndicator: (() => string) | undefined;
+	private readonly domFlashEntries: DomFlashEntry[] = [];
+	private nextDomFlashId = 0;
+	private jumpIndicator: DomJumpIndicator | undefined;
+	private syncedChromeContentOffset = 0;
 	private buffer: CellBuffer | undefined;
 	private previousBuffer: CellBuffer | undefined;
 	private presentedWidth = 0;
@@ -211,7 +249,7 @@ export class TuiDomScreen extends AltScreenTuiBase {
 	private readonly scrollbarGlyphs = new FrameCache(parseScrollbarGlyph);
 	private images: readonly ImagePlacement[] = [];
 	private contentOffset = 0;
-	private covers: DrawnCovers = { overlays: [], indicator: undefined, scrollbars: [] };
+	private covers: DrawnCovers = { overlays: [], scrollbars: [] };
 	/** Counts the layouts that read the content anew, rather than the output of the frame before. */
 	private contentLayouts = 0;
 	private searchBox: SearchBoxElement | undefined;
@@ -228,7 +266,9 @@ export class TuiDomScreen extends AltScreenTuiBase {
 	protected override readonly textSelection: TextSelection<ElementPoint>;
 
 	constructor(terminal: Terminal, options: TuiDomScreenOptions = {}) {
-		super(terminal, undefined, undefined, options);
+		const { scrollToEndIndicator, ...baseOptions } = options;
+		super(terminal, undefined, undefined, baseOptions);
+		this.domScrollToEndIndicator = scrollToEndIndicator;
 		const colorMode = options.colorMode ?? getTerminalColorMode();
 		this.presenter = new FramePresenter(colorMode);
 		this.document = new TuiDocument({
@@ -609,20 +649,48 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		return this.pointer.clickCancelled;
 	}
 
+	override flash(message: string, durationMs = DEFAULT_FLASH_DURATION_MS): void {
+		const id = this.nextDomFlashId++;
+		const popover = new ScreenRowPopover();
+		popover.closeOnEscape = false;
+		popover.closeOnOutsideClick = false;
+		Object.assign(popover.style, { top: 0, right: 0, height: 1, userSelect: "none" });
+		const block = new TextBlock("");
+		block.style.textWrap = "nowrap";
+		popover.append(block);
+		const timer = setTimeout(
+			() => {
+				const index = this.domFlashEntries.findIndex((entry) => entry.id === id);
+				if (index === -1) return;
+				const [removed] = this.domFlashEntries.splice(index, 1);
+				removed?.popover.close();
+				removed?.popover.remove();
+				if (!this.stopped) this.requestRender();
+			},
+			Math.max(0, durationMs),
+		);
+		timer.unref();
+		this.domFlashEntries.push({ id, message, timer, popover, block, renderedLine: "" });
+		if (!this.stopped) this.requestRender();
+	}
+
 	/**
 	 * The element that takes the pointer at a cell of the document where the last frame drew over the elements: the
-	 * root under an overlay, the scrolling element under the jump-to-end label, and a scroll view's element under its
-	 * scroll bar, which TuiAltScreen leaves to the content while an overlay is shown.
+	 * root under a legacy overlay, and a scroll view's element under its scroll bar while no legacy overlay is shown.
 	 */
 	private coverAt(x: number, y: number): Element | undefined {
-		const { root, scrollingElement } = this.document;
-		const { overlays, indicator, scrollbars } = this.covers;
+		const { root } = this.document;
+		const { overlays, scrollbars } = this.covers;
 		const row = y - this.contentOffset;
 		if (overlays.some((patch) => patchCovers(patch, x, row))) return root;
-		if (indicator && patchCovers(indicator, x, row)) return scrollingElement ?? root;
 		if (this.hasOverlay()) return undefined;
 		const bar = scrollbarAt(scrollbars, y, x);
 		return bar && (this.bridge.elementOf(bar.view) ?? root);
+	}
+
+	protected override beforeTerminalStart(): void {
+		this.disposeDomChrome();
+		super.beforeTerminalStart();
 	}
 
 	protected override afterTerminalStart(): void {
@@ -642,8 +710,25 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		this.domPasteBuffer = "";
 		this.pointer.leave();
 		this.resetPointerCursor();
+		this.disposeDomChrome();
 		super.beforeTerminalStop(options);
 		this.bridge.detach(this.document);
+	}
+
+	private disposeDomChrome(): void {
+		for (const entry of this.domFlashEntries) {
+			clearTimeout(entry.timer);
+			entry.popover.close();
+			entry.popover.remove();
+		}
+		this.domFlashEntries.length = 0;
+		if (this.jumpIndicator) {
+			this.jumpIndicator.hovered = false;
+			this.jumpIndicator.pressed = false;
+			this.jumpIndicator.block.style.backgroundColor = undefined;
+			this.jumpIndicator.popover.close();
+			this.jumpIndicator.popover.remove();
+		}
 	}
 
 	protected override getExitRestorePrefix(): string {
@@ -679,9 +764,226 @@ export class TuiDomScreen extends AltScreenTuiBase {
 	): LayoutFrame {
 		if (reusableOutput === undefined) this.contentLayouts++;
 		const projected = this.getLayoutRoot() === undefined && this.children.length === 0 ? undefined : root;
-		const frame = this.bridge.layout(this.document, projected, width, height, reusableOutput);
-		if (!this.activateInitialDomFocus()) return frame;
-		return this.bridge.layout(this.document, projected, width, height, frame.renderCache);
+		let frame = this.bridge.layout(this.document, projected, width, height, reusableOutput);
+		if (this.activateInitialDomFocus()) {
+			frame = this.bridge.layout(this.document, projected, width, height, frame.renderCache);
+		}
+		this.syncDomChrome(frame, width, height, 0);
+		return frame;
+	}
+
+	private ensureJumpIndicator(): DomJumpIndicator {
+		if (this.jumpIndicator) return this.jumpIndicator;
+		const popover = new Popover();
+		popover.closeOnEscape = false;
+		popover.closeOnOutsideClick = false;
+		Object.assign(popover.style, { cursor: "pointer", userSelect: "none" });
+		const block = new TextBlock("");
+		block.style.textWrap = "nowrap";
+		popover.append(block);
+		const indicator: DomJumpIndicator = {
+			popover,
+			block,
+			renderedText: "",
+			hovered: false,
+			pressed: false,
+		};
+		popover.addEventListener("pointerenter", () => {
+			indicator.hovered = true;
+			this.syncJumpIndicatorBackground(indicator);
+		});
+		popover.addEventListener("pointerleave", () => {
+			indicator.hovered = false;
+			indicator.pressed = false;
+			this.syncJumpIndicatorBackground(indicator);
+		});
+		popover.addEventListener("pointerup", () => {
+			if (!indicator.pressed) return;
+			indicator.pressed = false;
+			this.syncJumpIndicatorBackground(indicator);
+		});
+		popover.addEventListener("pointerdown", (event) => {
+			if (event.button !== "left" || event.defaultPrevented) return;
+			indicator.pressed = true;
+			this.syncJumpIndicatorBackground(indicator);
+			this.scrollToBottom();
+		});
+		this.jumpIndicator = indicator;
+		return indicator;
+	}
+
+	private jumpIndicatorBackground(indicator: DomJumpIndicator): StyleColor | undefined {
+		if (this.document.theme?.colors["text"] === undefined) return undefined;
+		if (indicator.pressed) return JUMP_INDICATOR_PRESS_BG;
+		if (indicator.hovered) return JUMP_INDICATOR_HOVER_BG;
+		return undefined;
+	}
+
+	private syncJumpIndicatorBackground(indicator: DomJumpIndicator): boolean {
+		const next = this.jumpIndicatorBackground(indicator);
+		if (indicator.block.style.backgroundColor === next) return false;
+		indicator.block.style.backgroundColor = next;
+		return true;
+	}
+
+	private syncDomChrome(layout: LayoutFrame, width: number, height: number, contentOffset: number): void {
+		const previousInLayoutPass = this.inLayoutPass;
+		this.inLayoutPass = true;
+		try {
+			let needsLayout = false;
+			const scroller = this.domScrollToEndIndicator ? this[primaryScrollerSymbol](layout) : undefined;
+			const clip =
+				scroller &&
+				scroller.followEnd &&
+				!scroller.isFollowingEnd &&
+				(!scroller.native || scroller.canScroll)
+					? scroller.clip
+					: undefined;
+			let jumpSpec:
+				| { readonly column: number; readonly row: number; readonly width: number; readonly text: string }
+				| undefined;
+			if (this.domScrollToEndIndicator && scroller && clip && clip.width > 0 && clip.height > 0) {
+				const row = clip.y + clip.height - 1;
+				if (row >= contentOffset && row - contentOffset < height) {
+					const label = truncateToWidth(this.domScrollToEndIndicator(), clip.width, "");
+					const labelWidth = visibleWidth(label);
+					const column = clip.x + Math.floor((clip.width - labelWidth) / 2);
+					const rightEdge = scroller.scrollbarColumn ?? clip.x + clip.width;
+					const text = truncateToWidth(label, Math.max(0, rightEdge - column), "");
+					const textWidth = visibleWidth(text);
+					if (textWidth > 0) jumpSpec = { column, row, width: textWidth, text };
+				}
+			}
+
+			if (!jumpSpec) {
+				const indicator = this.jumpIndicator;
+				if (indicator && (indicator.popover.open || indicator.popover.isConnected)) {
+					indicator.hovered = false;
+					indicator.pressed = false;
+					indicator.block.style.backgroundColor = undefined;
+					indicator.popover.close();
+					indicator.popover.remove();
+					needsLayout = true;
+				}
+			} else {
+				const indicator = this.ensureJumpIndicator();
+				if (!indicator.popover.isConnected) {
+					this.document.root.append(indicator.popover);
+					needsLayout = true;
+				}
+				if (indicator.renderedText !== jumpSpec.text) {
+					indicator.renderedText = jumpSpec.text;
+					indicator.block.replaceChildren(...spansFromAnsi(jumpSpec.text));
+					needsLayout = true;
+				}
+				if (this.syncJumpIndicatorBackground(indicator)) needsLayout = true;
+				const { style } = indicator.popover;
+				if (
+					style.left !== jumpSpec.column ||
+					style.top !== jumpSpec.row ||
+					style.width !== jumpSpec.width ||
+					style.height !== 1
+				) {
+					style.left = jumpSpec.column;
+					style.top = jumpSpec.row;
+					style.width = jumpSpec.width;
+					style.height = 1;
+					needsLayout = true;
+				}
+				if (!indicator.popover.open) {
+					indicator.popover.show();
+					needsLayout = true;
+				}
+				const stack = topLayerOf(this.document.root);
+				const jumpIndex = stack.indexOf(indicator.popover);
+				if (jumpIndex > 0) {
+					stack.splice(jumpIndex, 1);
+					stack.unshift(indicator.popover);
+				}
+				if (indicator.popover[layoutSymbol].dirty || indicator.popover[layoutSymbol].rect === EMPTY_RECT) {
+					needsLayout = true;
+				}
+			}
+
+			if (this.domFlashEntries.length > 0) {
+				const visibleStart = Math.max(0, this.domFlashEntries.length - height);
+				for (let index = 0; index < visibleStart; index++) {
+					const entry = this.domFlashEntries[index]!;
+					if (entry.popover.open || entry.popover.isConnected) {
+						entry.popover.close();
+						entry.popover.remove();
+						needsLayout = true;
+					}
+				}
+				const shownPopovers: ScreenRowPopover[] = [];
+				for (let index = visibleStart; index < this.domFlashEntries.length; index++) {
+					const entry = this.domFlashEntries[index]!;
+					const truncated = truncateToWidth(` ${entry.message} `, width, "");
+					const flashWidth = visibleWidth(truncated);
+					if (flashWidth <= 0) {
+						if (entry.popover.open || entry.popover.isConnected) {
+							entry.popover.close();
+							entry.popover.remove();
+							needsLayout = true;
+						}
+						continue;
+					}
+					const row = shownPopovers.length;
+					const ansiLine = `\x1b[7m${truncated}\x1b[27m`;
+					if (!entry.popover.isConnected) {
+						this.document.root.append(entry.popover);
+						needsLayout = true;
+					}
+					if (entry.renderedLine !== ansiLine) {
+						entry.renderedLine = ansiLine;
+						entry.block.replaceChildren(...spansFromAnsi(ansiLine));
+						needsLayout = true;
+					}
+					if (entry.popover.rowOffset !== contentOffset) {
+						entry.popover.rowOffset = contentOffset;
+						needsLayout = true;
+					}
+					if (entry.popover.style.top !== row || entry.popover.style.width !== flashWidth) {
+						entry.popover.style.top = row;
+						entry.popover.style.width = flashWidth;
+						needsLayout = true;
+					}
+					if (!entry.popover.open) {
+						entry.popover.show();
+						needsLayout = true;
+					}
+					if (entry.popover[layoutSymbol].dirty || entry.popover[layoutSymbol].rect === EMPTY_RECT) {
+						needsLayout = true;
+					}
+					shownPopovers.push(entry.popover);
+				}
+				if (shownPopovers.length > 0) {
+					const stack = topLayerOf(this.document.root);
+					let atTail = stack.length >= shownPopovers.length;
+					if (atTail) {
+						const tailStart = stack.length - shownPopovers.length;
+						for (let index = 0; index < shownPopovers.length; index++) {
+							if (stack[tailStart + index] !== shownPopovers[index]) {
+								atTail = false;
+								break;
+							}
+						}
+					}
+					if (!atTail) {
+						for (const popover of shownPopovers) {
+							const existing = stack.indexOf(popover);
+							if (existing >= 0) stack.splice(existing, 1);
+						}
+						stack.push(...shownPopovers);
+					}
+				}
+			}
+
+			this.syncedChromeContentOffset = contentOffset;
+			if (needsLayout) layoutDocument(this.document, width, height, false);
+		} finally {
+			this.inLayoutPass = previousInLayoutPass;
+		}
 	}
 
 	private activateInitialDomFocus(): boolean {
@@ -928,15 +1230,16 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		const selectedLayer = selected && this.selectionModel.layerOf(selected);
 		if (selected && !selectedLayer) this.selectionModel.highlight(selected, buffer, contentOffset);
 		const layers: FrameLayer[] = [{ images: contentImages, boxes: [] }];
-		if (frame.scrollToEndIndicator) this.drawPatch(buffer, frame.scrollToEndIndicator);
 		for (const overlay of frame.overlays) layers.push(this.drawPatch(buffer, overlay));
+		if (contentOffset !== this.syncedChromeContentOffset) {
+			this.syncDomChrome(frame.layout, width, height, contentOffset);
+		}
 		const screen = { x: 0, y: 0, width, height };
 		const popovers = topLayerRects(this.document, contentOffset).map(({ rect, modal }) => (modal ? screen : rect));
 		const topLayerCursor = paintTopLayer(this.document, buffer, contentOffset, layers, (element) => {
 			if (selected && element === selectedLayer) this.selectionModel.highlight(selected, buffer, contentOffset);
 		});
 		endDocumentFrame(this.document);
-		for (const flash of frame.flashes) this.drawPatch(buffer, flash);
 		const images = uncoveredImages(layers);
 
 		let cursor: { row: number; col: number } | null;
@@ -975,7 +1278,7 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		this.presentedHeight = height;
 		this.images = images;
 		this.contentOffset = contentOffset;
-		this.covers = { overlays: frame.overlays, indicator: frame.scrollToEndIndicator, scrollbars };
+		this.covers = { overlays: frame.overlays, scrollbars };
 		this.contentRows.endFrame();
 		this.patchLines.endFrame();
 		this.scrollbarGlyphs.endFrame();
@@ -1080,8 +1383,7 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		content.forEach((line, row) => {
 			if (line.includes(CURSOR_MARKER)) markerRows.add(row);
 		});
-		const patches = frame.scrollToEndIndicator ? [frame.scrollToEndIndicator] : [];
-		for (const patch of [...patches, ...frame.overlays, ...frame.flashes]) {
+		for (const patch of frame.overlays) {
 			patch.lines.forEach((line, index) => {
 				if (line.includes(CURSOR_MARKER)) markerRows.add(contentOffset + patch.row + index);
 			});

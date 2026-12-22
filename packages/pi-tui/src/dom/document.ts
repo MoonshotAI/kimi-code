@@ -197,6 +197,8 @@ export interface TopLayerRect {
 	readonly rect: Rect;
 	/** Whether it makes everything under it inert, as a modal dialog does. */
 	readonly modal: boolean;
+	/** Whether pointer hit testing skips this layer. */
+	readonly ignoresPointer?: boolean;
 }
 
 /** The boxes of the elements the top layer shows, bottom first, `rowOffset` rows higher than they are laid out. */
@@ -206,10 +208,12 @@ export function topLayerRects(document: TuiDocument, rowOffset = 0): TopLayerRec
 	for (const element of stack) {
 		const { rect } = element[layoutSymbol];
 		if (rect === EMPTY_RECT) continue;
+		const hooks = element[hooksSymbol] as TopLayerHooks;
 		rects.push({
 			element,
 			rect: { x: rect.x, y: rect.y - rowOffset, width: rect.width, height: rect.height },
-			modal: (element[hooksSymbol] as TopLayerHooks).modal === true,
+			modal: hooks.modal === true,
+			ignoresPointer: hooks.ignoresPointer === true,
 		});
 	}
 	return rects;

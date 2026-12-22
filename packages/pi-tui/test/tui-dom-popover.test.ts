@@ -3,7 +3,9 @@ import { after, before, describe, it } from "node:test";
 import { ScrollView as LegacyScrollView } from "../src/components/scroll-view.ts";
 import { VStack } from "../src/components/v-stack.ts";
 import { DOM_ELEMENT, type DomComponent } from "../src/dom/ansi-component-element.ts";
+import { Theme } from "../src/dom/color.ts";
 import { Dialog } from "../src/dom/dialog.ts";
+import { setTerminalColors } from "../src/dom/document.ts";
 import { Box, ScrollView } from "../src/dom/element.ts";
 import { Popover } from "../src/dom/popover.ts";
 import { TextBlock } from "../src/dom/text.ts";
@@ -400,6 +402,74 @@ describe("TuiDomScreen top layer", () => {
 		await tui.draw();
 		assert.strictEqual(tui.host.viewportTop, beforeTop);
 		assert.ok(popArea.selectionStart < popEnd);
+		tui.stop();
+	});
+
+	it("keeps top-layer flashes above modal dialog backdrops and keeps Jump to bottom inert below modal dialogs and popovers", async () => {
+		const tui = new TestTui(30, 8, { scrollToEndIndicator: () => "\x1b[38;2;0;120;255m ↓ Jump \x1b[39m" });
+		const view = new ScrollView();
+		view.stickToBottom = true;
+		Object.assign(view.style, { flexBasis: 0, flexGrow: 1, scrollbarWidth: "none" });
+		for (let i = 0; i < 20; i++) view.append(new TextBlock(`row ${i}`));
+		tui.document.scrollingElement = view;
+		const mounted = new Mounted();
+		mounted.box.style.flexGrow = 1;
+		mounted.box.append(view);
+		tui.host.setLayoutRoot(mounted);
+		await tui.start();
+		tui.document.theme = new Theme({ text: { kind: "rgb", r: 240, g: 240, b: 240 } });
+		setTerminalColors(tui.document, { background: { r: 20, g: 20, b: 20 }, foreground: { r: 240, g: 240, b: 240 } });
+		await tui.draw();
+
+		view.scrollTop = 5;
+		await tui.draw();
+		const jumpCol = tui.screen()[7]!.indexOf("↓");
+		assert.ok(jumpCol > 0);
+		const restBg = tui.cell(jumpCol, 7).bg;
+
+		// Hovering Jump to bottom applies the S1 hover tint when a document theme is present.
+		tui.terminal.sendInput(`\x1b[<35;${jumpCol + 1};8M`);
+		await tui.draw();
+		const hoveredBg = tui.cell(jumpCol, 7).bg;
+		assert.notStrictEqual(hoveredBg, restBg);
+
+		// Opening a modal dialog dims Jump to bottom under its backdrop and blocks clicks on Jump to bottom.
+		const dialog = new Dialog();
+		dialog.closeOnOutsideClick = true;
+		Object.assign(dialog.style, { width: 12, height: 3, borderStyle: "rounded" });
+		dialog.append(new TextBlock("Modal"));
+		tui.document.root.append(dialog);
+		dialog.showModal();
+		tui.host.flash("Copied!", 60_000);
+		await tui.draw();
+
+		// Flash stays bright and inverse at row 0 top-right above the modal backdrop.
+		assert.ok(tui.screen()[0]!.endsWith("Copied!"));
+		assert.strictEqual(tui.cell(28, 0).inverse, true);
+
+		// Clicking directly through the active flash pill on row 0 still hits the modal backdrop underneath.
+		press(tui, 28, 0);
+		release(tui, 28, 0);
+		await tui.draw();
+		assert.strictEqual(dialog.open, false);
+
+		// Re-open the modal dialog and verify clicking over Jump to bottom on row 7 hits the modal backdrop instead of jumping.
+		dialog.showModal();
+		await tui.draw();
+		press(tui, jumpCol, 7);
+		release(tui, jumpCol, 7);
+		await tui.draw();
+		assert.strictEqual(dialog.open, false);
+		assert.strictEqual(view.scrollTop, 5);
+
+		// Re-open the modal dialog and verify Escape still closes the dialog while the flash remains on top.
+		dialog.showModal();
+		await tui.draw();
+		assert.strictEqual(dialog.open, true);
+		tui.terminal.sendInput("\x1b");
+		await tui.draw();
+		assert.strictEqual(dialog.open, false);
+		assert.ok(tui.screen()[0]!.endsWith("Copied!"));
 		tui.stop();
 	});
 });

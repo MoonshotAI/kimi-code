@@ -231,7 +231,8 @@ function treeOrder(a: Element, b: Element): number | undefined {
 function dialogAt(document: TuiDocument, x: number, y: number): Dialog | null | undefined {
 	const layers = topLayerRects(document);
 	for (let index = layers.length - 1; index >= 0; index--) {
-		const { element, rect, modal } = layers[index]!;
+		const { element, rect, modal, ignoresPointer } = layers[index]!;
+		if (ignoresPointer) continue;
 		if (contains(rect, x, y)) return element instanceof Dialog ? element : null;
 		if (modal) return null;
 	}

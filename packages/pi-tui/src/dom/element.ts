@@ -511,6 +511,8 @@ export type SavedFocus =
 export interface TopLayerHooks extends BoxHooks {
 	/** Whether the element makes everything under it inert and fades it while it shows, as a modal dialog does. */
 	readonly modal?: boolean;
+	/** Whether pointer hit testing skips this layer so clicks and text selection pass through transient toasts. */
+	readonly ignoresPointer?: boolean;
 	/** Where the element goes in a viewport of `columns` by `rows`, or undefined when it does not show this frame. */
 	placeInTopLayer(columns: number, rows: number): Rect | undefined;
 	/**

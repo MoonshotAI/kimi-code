@@ -375,7 +375,7 @@ describe("TuiDomScreen pointer events outside the top layer", () => {
 		}
 	});
 
-	it("sends a press on the Jump to end label to the scrolling element, and jumps only when its pointerdown was not cancelled", async () => {
+	it("renders the Jump to end label as a top-layer Popover, leaves underlying hover, and jumps only when its pointerdown was not cancelled", async () => {
 		const screen = new Screen(20, 4, { scrollToEndIndicator: () => "[end]" });
 		const content = column(...lines(20));
 		const names = new Map<Element, string>();
@@ -385,8 +385,10 @@ describe("TuiDomScreen pointer events outside the top layer", () => {
 			await screen.show(view);
 			await screen.input(wheel("up", [0, 0]));
 			const label = screen.locate("[end]");
-			const page = screen.tui.document.scrollingElement!;
-			names.set(page, "page");
+			const jumpPopover = screen.root.children.find((child) => child instanceof Popover && child.open)!;
+			assert.ok(jumpPopover, "expected an open top-layer Popover for Jump to end");
+			const jumpText = jumpPopover.children[0]!;
+			names.set(jumpText, "jump");
 			record(events, "root", screen.root, names, { types: ["pointerdown"] });
 			const hover = hovers(content.children[view.scrollTop + label[1]]!);
 			await screen.input(move([0, label[1]]), move([label[0] + 1, label[1]]));
@@ -398,9 +400,11 @@ describe("TuiDomScreen pointer events outside the top layer", () => {
 			uncancel();
 			await screen.click([label[0] + 1, label[1]]);
 			assert.strictEqual(view.isFollowingEnd, true);
+			assert.strictEqual(jumpPopover.open, false);
+			assert.strictEqual(jumpPopover.isConnected, false);
 			assert.deepStrictEqual(events, [
-				`root pointerdown page ${label[0] + 1},${label[1]}`,
-				`root pointerdown page ${label[0] + 1},${label[1]}`,
+				`root pointerdown jump ${label[0] + 1},${label[1]}`,
+				`root pointerdown jump ${label[0] + 1},${label[1]}`,
 			]);
 		} finally {
 			screen.stop();

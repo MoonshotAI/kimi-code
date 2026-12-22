@@ -92,7 +92,8 @@ const BUTTON_BITS: Readonly<Record<PointerButton, number>> = { left: 1, right: 2
 export function hitTest(document: TuiDocument, x: number, y: number): Hit | undefined {
 	const layers = topLayerRects(document);
 	for (let index = layers.length - 1; index >= 0; index--) {
-		const { element, rect, modal } = layers[index]!;
+		const { element, rect, modal, ignoresPointer } = layers[index]!;
+		if (ignoresPointer) continue;
 		if (contains(rect, x, y)) return { element: hitWithin(element, rect, x, y), layer: element };
 		if (modal) return { element, layer: element };
 	}

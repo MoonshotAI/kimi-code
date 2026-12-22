@@ -397,7 +397,7 @@ describe("TuiDomScreen images", () => {
 		tui.stop();
 	});
 
-	it("keeps an image that the scroll-to-end indicator or a flash draws over, as TuiAltScreen does", async () => {
+	it("hides an image covered by a top-layer flash or scroll-to-end indicator, and draws it again once uncovered", async () => {
 		setCapabilities(KITTY);
 		const transcript = new ScrollView(new Lines(["top", ...imageLines(0), "bottom"]), {
 			follow: "end",
@@ -405,16 +405,41 @@ describe("TuiDomScreen images", () => {
 			scrollbar: "hidden",
 		});
 		const tui = new TestTui(10, 4, { scrollToEndIndicator: () => "jump" });
+		const waitUntilGone = async (label: string): Promise<string> => {
+			let lastWrite = tui.writes.at(-1) ?? "";
+			for (let frame = 0; frame < 60 && tui.screen().some((row) => row.includes(label)); frame++) {
+				await tui.terminal.waitForRender();
+				lastWrite = tui.writes.at(-1) ?? "";
+			}
+			assert.ok(!tui.screen().some((row) => row.includes(label)), `"${label}" never expired`);
+			return lastWrite;
+		};
 		await tui.start();
 		tui.host.setLayoutRoot(new VStack([{ component: transcript, basis: 0, grow: 1, minSize: 1 }]));
 		await tui.draw();
+		assert.match(tui.writes.at(-1)!, /\x1b\[1;1H\x1b_Ga=(?:T[^;]*|p),q=2,C=1,c=4,r=3,i=\d+(?:;AAAA)?\x1b\\/);
 
-		tui.host.flash("copied");
+		// A short flash ("ok" -> " ok " at cols 6..9) sits beside the 4-col image without covering it.
+		tui.host.flash("ok", 15);
+		assert.strictEqual((await tui.draw())[0], "       ok");
+		await waitUntilGone("ok");
+
+		// A wider flash ("copied" -> " copied " at cols 2..9) overlaps cols 2..3 of the image, hiding it.
+		tui.host.flash("copied", 15);
 		assert.strictEqual((await tui.draw())[0], "   copied");
-		assert.match(tui.writes.at(-1)!, /\x1b\[1;1H\x1b_Ga=p,q=2,C=1,c=4,r=3,i=\d+\x1b\\/);
+		assert.doesNotMatch(tui.writes.at(-1)!, /\x1b_Ga=p,q=2,C=1,c=4,r=3,i=\d+\x1b\\/);
+
+		const restoredAfterFlash = await waitUntilGone("copied");
+		assert.match(restoredAfterFlash, /\x1b\[1;1H\x1b_Ga=p,q=2,C=1,c=4,r=3,i=\d+\x1b\\/);
+
+		// Scrolling up shows "jump" centered at cols 3..6 on row 3, overlapping col 3 of the image at rows 1..3.
 		transcript.scrollBy(-1);
 		assert.strictEqual((await tui.draw())[3], "   jump");
-		assert.match(tui.writes.at(-1)!, /\x1b\[2;1H\x1b_Ga=p,q=2,C=1,c=4,r=3,i=\d+\x1b\\/);
+		assert.doesNotMatch(tui.writes.at(-1)!, /\x1b_Ga=p,q=2,C=1,c=4,r=3,i=\d+\x1b\\/);
+
+		transcript.scrollToEnd();
+		await tui.draw();
+		assert.match(tui.writes.at(-1)!, /\x1b\[1;1H\x1b_Ga=p,q=2,C=1,c=4,r=3,i=\d+\x1b\\/);
 		tui.stop();
 	});
 
