@@ -69,7 +69,7 @@ export class StreamingUIController {
   private _activeThinkingComponent: ThinkingComponent | undefined = undefined;
   private _activeCompaction: { instruction: string | undefined } | undefined = undefined;
   private _activeToolCalls = new Map<string, ToolCallBlockData>();
-  private _runningWaitForCalls = new Set<string>();
+  private _runningTaskOutputWaitCalls = new Set<string>();
   private _foregroundTaskStarts = new Map<string, number>();
   private _foregroundTaskEnded = new Set<string>();
   private _streamingToolCallArguments = new Map<
@@ -156,15 +156,19 @@ export class StreamingUIController {
     return this._activeToolCalls.has(id);
   }
 
-  markWaitForRunning(toolCallId: string): boolean {
-    if (this._activeToolCalls.get(toolCallId)?.name !== 'WaitFor') return false;
-    if (this._runningWaitForCalls.has(toolCallId)) return false;
-    this._runningWaitForCalls.add(toolCallId);
+  markTaskOutputWaitRunning(toolCallId: string): boolean {
+    const call = this._activeToolCalls.get(toolCallId);
+    if (call === undefined) return false;
+    if (call.name !== 'WaitFor' && (call.name !== 'TaskOutput' || (call.args['timeout'] ?? 0) === 0)) {
+      return false;
+    }
+    if (this._runningTaskOutputWaitCalls.has(toolCallId)) return false;
+    this._runningTaskOutputWaitCalls.add(toolCallId);
     return true;
   }
 
-  isWaitForRunning(): boolean {
-    return this._runningWaitForCalls.size > 0;
+  isTaskOutputWaitRunning(): boolean {
+    return this._runningTaskOutputWaitCalls.size > 0;
   }
 
   markForegroundTaskRunning(toolCallId: string, startedAtMs: number = Date.now()): boolean {
@@ -437,7 +441,7 @@ export class StreamingUIController {
       this.onToolCallEnd(toolCallId, result);
     }
     this._activeToolCalls.delete(toolCallId);
-    this._runningWaitForCalls.delete(toolCallId);
+    this._runningTaskOutputWaitCalls.delete(toolCallId);
     this._streamingToolCallArguments.delete(toolCallId);
     this._foregroundTaskStarts.delete(toolCallId);
     this._foregroundTaskEnded.delete(toolCallId);
@@ -634,7 +638,7 @@ export class StreamingUIController {
 
   resetToolCallState(): void {
     this._activeToolCalls.clear();
-    this._runningWaitForCalls.clear();
+    this._runningTaskOutputWaitCalls.clear();
     if (this.clearAllForegroundTaskState()) {
       this.host.updateActivityPaneForTranscriptGrouping();
     }

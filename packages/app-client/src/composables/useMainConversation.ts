@@ -26,6 +26,12 @@ function openerPromptId(turn: ConversationTurn | undefined): string | undefined 
   return opener?.type === 'user_message' && opener.placement === 'opener' ? opener.prompt_ids[0] : undefined;
 }
 
+function isBlockingTaskOutput(input: unknown): boolean {
+  if (typeof input !== 'object' || input === null) return false;
+  const timeout = (input as { timeout?: unknown }).timeout;
+  return typeof timeout === 'number' && timeout > 0;
+}
+
 export function useMainConversation() {
   const { mainConversations, auxiliaryConversations } = useConversations();
 
@@ -104,7 +110,11 @@ export function useMainConversation() {
     const tail = mainTurnsOf(sessionId).at(-1);
     if (tail?.status !== 'running') return undefined;
     const wait = tail.items.findLast(
-      (item) => item.type === 'tool_call' && item.name === 'WaitFor' && item.status === 'running' && item.input !== undefined,
+      (item) =>
+        item.type === 'tool_call' &&
+        item.status === 'running' &&
+        item.input !== undefined &&
+        (item.name === 'WaitFor' || (item.name === 'TaskOutput' && isBlockingTaskOutput(item.input))),
     );
     return wait?.item_id;
   }
