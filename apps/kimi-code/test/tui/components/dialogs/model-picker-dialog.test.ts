@@ -250,7 +250,7 @@ async function openGatewayPicker(gatewayName: string, models: Record<string, Mod
   await settle(vt, (s) => s.some((r) => r.includes('Select a model')));
   const modelRows = (): string[] =>
     rows(vt)
-      .filter((row) => /GPT-5\.5|Meta: /.test(row))
+      .filter((row) => /GPT-5\.5|Met/.test(row))
       .map((row) => row.split('│')[1]!.replace('▪', '').trim());
   return { state, vt, modelRows };
 }
@@ -897,14 +897,17 @@ describe('ModelPickerDialog on TuiDomScreen', () => {
       shown: [
         [60, /^Meta: .*… {2}● current +openrouter$/],
         [44, /^Meta: .*… {2}● current +openrouter$/],
+        [40, /^Met… {2}● current +openrouter$/],
+        [36, /^Met… {2}● current +openr…$/],
         [100, /^Meta: Llama 4 Maverick 17B 128E Instruct {2}● current +openrouter$/],
       ],
     },
     {
       provider: 'Example Cloud Inference Gateway Europe',
       shown: [
-        [60, /^Meta: Llama .*… {2}Example Cloud .*…$/],
-        [44, /^Meta: Llama .*… {2}Example Cloud .*…$/],
+        [60, /^Met… {2}● current +Example Cloud .*…$/],
+        [44, /^Met… {2}● current +Example Cloud…$/],
+        [36, /^Met… {2}● current +Examp…$/],
         [100, /^Meta: .*… {2}● current +Example Cloud Inference Gateway Europe$/],
       ],
     },
@@ -917,6 +920,7 @@ describe('ModelPickerDialog on TuiDomScreen', () => {
       vt.resize(columns, 30);
       await vt.waitForRender();
       expect(modelRows()[0]).toMatch(row);
+      expect(modelRows()[1]).toMatch(/^GPT-5\.5 +openai$/);
     }
 
     vt.resize(44, 30);
