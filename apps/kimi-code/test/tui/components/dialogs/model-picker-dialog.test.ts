@@ -739,6 +739,55 @@ describe('ModelPickerDialog on TuiDomScreen', () => {
     state.ui.stop();
   });
 
+  it.each([
+    {
+      provider: 'openrouter',
+      shown: [
+        [60, /^Meta: .*… {2}● current +openrouter$/],
+        [44, /^Meta: .*… {2}● current +openrouter$/],
+        [100, /^Meta: Llama 4 Maverick 17B 128E Instruct {2}● current +openrouter$/],
+      ],
+    },
+    {
+      provider: 'Example Cloud Inference Gateway Europe',
+      shown: [
+        [60, /^Meta: Llama .*… {2}Example Cloud .*…$/],
+        [44, /^Meta: Llama .*… {2}Example Cloud .*…$/],
+        [100, /^Meta: .*… {2}● current +Example Cloud Inference Gateway Europe$/],
+      ],
+    },
+  ] as const)('cuts a long current model name before its mark and the provider $provider', async ({ provider, shown }) => {
+    const { state, dom, vt } = await startDomHost({ width: 60, height: 30 });
+    const dialog = new ModelPickerDialog(dom, state, {
+      models: {
+        current: makeModel('Meta: Llama 4 Maverick 17B 128E Instruct', 'gateway'),
+        other: makeModel('GPT-5.5', 'openai'),
+      },
+      providers: { gateway: { displayName: provider } },
+      currentValue: 'current',
+      currentThinkingEffort: 'high',
+      onSelect: vi.fn(),
+      onCancel: vi.fn(),
+    });
+    dialog.open();
+    await settle(vt, (s) => s.some((r) => r.includes('Select a model')));
+
+    const currentRow = (): string =>
+      rows(vt).find((row) => row.includes('Meta: '))!.split('│')[1]!.replace('▪', '').trim();
+    for (const [columns, row] of shown) {
+      vt.resize(columns, 30);
+      await vt.waitForRender();
+      expect(currentRow()).toMatch(row);
+    }
+
+    vt.resize(44, 30);
+    vt.sendInput('\t');
+    await settle(vt, (s) => s.every((r) => !r.includes('GPT-5.5')));
+    expect(currentRow()).toMatch(/^Meta: Llama .*… {2}● current$/);
+
+    state.ui.stop();
+  });
+
   it('keeps header, at least 2 model rows, Thinking pills, Session only, and Apply visible on short 60x20 and 60x16 terminals with warning and 10 providers', async () => {
     const { state, dom, vt } = await startDomHost({ width: 60, height: 20 });
     const { models, providers } = buildTenProviderCatalog();
