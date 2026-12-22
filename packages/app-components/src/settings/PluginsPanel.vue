@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import {
   Button,
@@ -19,10 +19,16 @@ import WebBridgeGuideDialog from '../extensions/plugins/WebBridgeGuideDialog.vue
 import { usePluginCapabilityGuides } from '../extensions/plugins/usePluginCapabilityGuides';
 import { usePluginDetails, type PluginSourceView } from '../extensions/plugins/usePluginDetails';
 
+const props = defineProps<{
+  initialView?: PluginSourceView;
+  initialPluginId?: string;
+}>();
+
 const { t, locale } = useI18n();
 const {
   state,
   rows,
+  marketplaceRows,
   refresh,
   clearRowErrors,
 } = usePlugins({ locale });
@@ -43,9 +49,10 @@ onMounted(() => {
   clearRowErrors();
   connectEventsIfNeeded();
   void refresh(true);
+  if (props.initialPluginId !== undefined) openInitialDetails(props.initialPluginId);
 });
 
-const activeView = ref<PluginSourceView>('marketplace');
+const activeView = ref<PluginSourceView>(props.initialView ?? 'marketplace');
 const search = ref('');
 const customOpen = ref(false);
 const panelRef = ref<HTMLElement | null>(null);
@@ -58,6 +65,20 @@ const { selectedRow, openDetails, closeDetails, clearDetails } = usePluginDetail
     customOpen.value = false;
   },
 });
+
+function openInitialDetails(pluginId: string): void {
+  let stop: (() => void) | undefined;
+  stop = watch(
+    [() => state.loaded, () => state.loading, marketplaceRows],
+    ([loaded, loading, available]) => {
+      if (!loaded || loading) return;
+      stop?.();
+      const row = available.find((item) => item.id === pluginId);
+      if (row !== undefined) void openDetails(row);
+    },
+    { immediate: true },
+  );
+}
 
 const viewOptions = computed(() => [
   { value: 'marketplace', label: t('settings.plugins.marketplace') },

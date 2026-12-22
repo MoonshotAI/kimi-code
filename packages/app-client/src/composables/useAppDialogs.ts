@@ -36,7 +36,18 @@ const authRequired = ref(false);
 
 export type SettingsHighlightKey = 'running-send-mode';
 
-const settingsInitialTab = ref<'providers' | 'archived' | 'agent' | 'hosts' | 'worktrees' | undefined>(undefined);
+const settingsInitialTab = ref<
+  | 'account'
+  | 'general'
+  | 'providers'
+  | 'archived'
+  | 'agent'
+  | 'hosts'
+  | 'worktrees'
+  | 'shortcuts'
+  | 'lab'
+  | undefined
+>(undefined);
 const mobileSettingsInitialTab = ref<'providers' | undefined>(undefined);
 const settingsHighlightKey = ref<SettingsHighlightKey | undefined>(undefined);
 const configSaving = ref(false);

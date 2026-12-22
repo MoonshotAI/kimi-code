@@ -371,6 +371,8 @@ const props = defineProps<{
   highlightKey?: SettingsHighlightKey;
   initialBrowserSection?: BrowserSettingsSection;
   initialShortcutAction?: ShortcutActionId;
+  initialPluginsView?: 'marketplace' | 'installed';
+  initialPluginId?: string;
   serverVersion?: string;
 }>();
 
@@ -1652,7 +1654,7 @@ defineExpose({ confirmDiscard });
         </section>
 
         <section v-if="activeTab === 'plugins'" class="panel">
-          <PluginsPanel />
+          <PluginsPanel :initial-view="props.initialPluginsView" :initial-plugin-id="props.initialPluginId" />
         </section>
 
         <section v-if="activeTab === 'worktrees'" class="panel">
