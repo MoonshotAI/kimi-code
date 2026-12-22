@@ -8,12 +8,14 @@ export class SentReplies {
   private readonly calls = new ReturnedValues<ToolCallSpec>();
   private readonly thinking = new ReturnedValues<string>();
   private readonly redacted = new ReturnedValues<true>();
+  private readonly reasoned = new ReturnedValues<boolean>();
   private readonly runs = new ReturnedValues<readonly ThinkingBlock[]>();
 
   record(model: string | undefined, step: ReplyStep, callId: (callIndex: number, call: ToolCallSpec) => string): void {
     let callIndex = 0;
     const run: ThinkingBlock[] = [];
     const anchors: string[] = [];
+    const reasoned = step.parts.some((part) => part.type === 'think' && part.text !== '');
     for (const part of step.parts) {
       if (part.type === 'think' && part.signature !== undefined) {
         this.thinking.set(model, part.signature, part.text);
@@ -28,6 +30,7 @@ export class SentReplies {
       if (part.type !== 'call') continue;
       const id = callId(callIndex, part.call);
       this.calls.set(model, id, part.call);
+      this.reasoned.set(model, id, reasoned);
       anchors.push(`call ${id}`);
       callIndex += 1;
     }
@@ -36,6 +39,10 @@ export class SentReplies {
 
   call(id: unknown, model: string | undefined): ToolCallSpec | undefined {
     return this.calls.get(model, id);
+  }
+
+  reasonedBefore(callId: unknown, model: string | undefined): boolean {
+    return this.reasoned.get(model, callId) === true;
   }
 
   thinkingSignedWith(signature: unknown, model: string | undefined): string | undefined {

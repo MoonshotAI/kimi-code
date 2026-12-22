@@ -1,4 +1,4 @@
-import { call, reply, say, thinkRedacted, thinkSigned, type ReplyStep } from '@moonshot-ai/testkit/model';
+import { call, reply, say, think, thinkRedacted, thinkSigned, type ReplyStep } from '@moonshot-ai/testkit/model';
 
 import type { ScenarioProvider } from './scenario';
 
@@ -21,6 +21,14 @@ function signedCalls(step: string, calls: readonly ReplyStep[]): ReplyStep {
   const signed = call(name, args, { ...options, extras: { thought_signature_b64: base64(step) } });
   return { ...reply(...calls), parts: [...signed.parts, ...rest] };
 }
+
+export const KIMI: ProtocolCase = {
+  name: 'Kimi',
+  provider: { type: 'kimi', modelName: 'kimi-k3', capabilities: ['thinking', 'tool_use', 'image_in', 'video_in'] },
+  calls: (step, ...calls) => think(`Working on ${step}.`, reply(...calls)),
+  answer: (step, text) => think(`Answering ${step}.`, say(text)),
+  carries: (body, step) => body.includes(`"reasoning_content":"Working on ${step}."`),
+};
 
 export const PROTOCOLS: readonly ProtocolCase[] = [
   {

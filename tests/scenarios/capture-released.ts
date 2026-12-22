@@ -40,10 +40,10 @@ function templated(content: string, paths: CapturedPaths, machinePaths: readonly
   return template;
 }
 
-const { positionals, values } = parseArgs({ allowPositionals: true, options: { out: { type: 'string' }, interactive: { type: 'boolean', default: false } } });
+const { positionals, values } = parseArgs({ allowPositionals: true, options: { out: { type: 'string' }, interactive: { type: 'boolean', default: false }, 'no-argument-call': { type: 'boolean', default: false } } });
 const [version] = positionals;
 if (version === undefined || positionals.length !== 1 || !/^\d+\.\d+\.\d+$/.test(version)) {
-  throw new Error('Usage: pnpm qa:capture-released <released version> [--interactive] [--out <directory>]');
+  throw new Error('Usage: pnpm qa:capture-released <released version> [--interactive [--no-argument-call]] [--out <directory>]');
 }
 if (process.env['CI'] !== undefined && process.env['CI'] !== '') throw new Error('Capture released corpora locally; CI only reads them');
 if (process.platform === 'win32') throw new Error('Capture released corpora on macOS or Linux; templating only knows POSIX paths');
@@ -61,7 +61,7 @@ try {
   const entry = join(work.root, 'install', 'node_modules', ...RELEASED_PACKAGE.split('/'), 'dist', 'main.mjs');
 
   const writer = values.interactive ? writeInteractiveSession : writeRichSession;
-  const { session, workspace } = await writer({ spec, entry, work, model });
+  const { session, workspace } = await writer({ spec, entry, work, model, noArgumentCall: values['no-argument-call'] });
 
   const sessionDir = `sessions/${session.workspaceKey}/${session.id}`;
   const sessionFiles = (await filesUnder(join(work.dataDir, sessionDir))).filter((file) => !file.split('/').some((part) => SESSION_FOLDERS_LEFT_OUT.has(part)));
@@ -97,9 +97,9 @@ try {
     `The npm distribution of ${spec} wrote this session. The package integrity in manifest.json comes from its registry entry and matched the downloaded package.`,
     '',
     ...(values.interactive ? [
-      `\`pnpm qa:capture-released ${version} --interactive\` installed the release without install scripts and started its KAP server in an isolated test home with a loopback provider.`,
+      `\`pnpm qa:capture-released ${version} --interactive${values['no-argument-call'] ? ' --no-argument-call' : ''}\` installed the release without install scripts and started its KAP server in an isolated test home with a loopback provider.`,
       '',
-      'The server created a titled session, completed one user turn, and shut down normally. Its persisted state includes the title and last prompt used by session lists, and the wire retains the original question and reply.',
+      `The server created a titled session, completed one user turn${values['no-argument-call'] ? ', in which the model called a tool with an empty argument string' : ''}, and shut down normally. Its persisted state includes the title and last prompt used by session lists, and the wire retains the original question and reply.`,
       '',
     ] : [
       `\`pnpm qa:capture-released ${version}\` installed the package without install scripts and drove its dist/main.mjs in an \`${RELEASED_WORKSPACE}\` workspace, with a temporary HOME, a separate KIMI_CODE_HOME, TZ=UTC and a loopback testkit provider. The first \`-p\` run created the session; every later step used the same session:`,

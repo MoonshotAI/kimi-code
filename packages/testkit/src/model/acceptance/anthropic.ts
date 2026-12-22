@@ -1,3 +1,4 @@
+import { imageTypeOf } from '#/model/acceptance/media';
 import { sameJson, type ThinkingBlock } from '#/model/acceptance/sent';
 import { nameProblem, objectRootProblem, preview, rejection, rootUnionOf, type AcceptanceInput, type Rejection } from '#/model/acceptance/shared';
 import { asArray, asRecord } from '#/model/protocols/json';
@@ -6,6 +7,12 @@ const TOOL_NAME = /^[a-zA-Z0-9_-]{1,128}$/;
 const TOOL_USE_ID = /^[a-zA-Z0-9_-]+$/;
 const CLAUDE_MODEL = /claude/i;
 const MAX_CACHE_BREAKPOINTS = 4;
+const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'];
+const OUTPUT_LIMITS: readonly (readonly [model: RegExp, tokens: number])[] = [
+  [/(?:fable|mythos|opus|sonnet|haiku)-5(?!\d)/i, 128_000],
+  [/(?:opus-4[-.][678]|sonnet-4[-.]6)(?!\d)/i, 128_000],
+  [/(?:opus|sonnet|haiku)-4[-.]5(?!\d)/i, 64_000],
+];
 
 type Json = Record<string, unknown>;
 
@@ -14,6 +21,7 @@ export function anthropicRejections(input: AcceptanceInput): Rejection[] {
   const messages = asArray(record['messages']).map(asRecord);
   const latest = messages.findLastIndex((message) => message['role'] === 'assistant');
   return [
+    ...outputLimitProblems(record, input),
     ...toolProblems(record),
     ...messages.flatMap((message, index) => [
       ...blocksOf(message).flatMap((block, blockIndex) => blockProblems(message, block, index, blockIndex, input)),
@@ -21,6 +29,13 @@ export function anthropicRejections(input: AcceptanceInput): Rejection[] {
     ]),
     ...cacheProblems(record, messages),
   ];
+}
+
+function outputLimitProblems(record: Json, input: AcceptanceInput): Rejection[] {
+  const requested = record['max_tokens'];
+  const limit = OUTPUT_LIMITS.find(([model]) => model.test(input.model ?? ''))?.[1];
+  if (typeof requested !== 'number' || limit === undefined || requested <= limit) return [];
+  return [rejection(`the request asks for ${requested} output tokens, which Anthropic rejects: ${input.model} writes at most ${limit}`, `max_tokens: ${requested} > ${limit}, which is the maximum allowed number of output tokens for ${input.model}`)];
 }
 
 function toolProblems(record: Json): Rejection[] {
@@ -55,11 +70,28 @@ function blockProblems(message: Json, block: Json, index: number, blockIndex: nu
         ...(idMatches(block['id']) ? [] : [idProblem(`${at} has tool_use id`, `${path}.tool_use.id`, block['id'])]),
         ...(isObject(block['input']) ? [] : [rejection(`${at} has a tool_use input that is not an object, which Anthropic rejects: got ${preview(block['input'])}`, `${path}.tool_use.input: Input should be an object`)]),
       ];
+    case 'image':
+      return imageProblems(block, at, `${path}.image`);
     case 'tool_result':
-      return idMatches(block['tool_use_id']) ? [] : [idProblem(`${at} has tool_use_id`, `${path}.tool_result.tool_use_id`, block['tool_use_id'])];
+      return [
+        ...(idMatches(block['tool_use_id']) ? [] : [idProblem(`${at} has tool_use_id`, `${path}.tool_result.tool_use_id`, block['tool_use_id'])]),
+        ...asArray(block['content']).map(asRecord).flatMap((nested, nestedIndex) => (nested['type'] === 'image' ? imageProblems(nested, `${at}.content[${nestedIndex}]`, `${path}.tool_result.content.${nestedIndex}.image`) : [])),
+      ];
     default:
       return [];
   }
+}
+
+function imageProblems(block: Json, at: string, path: string): Rejection[] {
+  const source = asRecord(block['source']);
+  if (source['type'] !== 'base64') return [];
+  const declared = source['media_type'];
+  if (!IMAGE_TYPES.includes(String(declared))) {
+    return [rejection(`${at} is an image of the type ${preview(declared)}, which Anthropic rejects: it accepts JPEG, PNG, GIF and WebP`, `${path}.source.base64.media_type: Input should be 'image/jpeg', 'image/png', 'image/gif' or 'image/webp'`)];
+  }
+  const actual = imageTypeOf(String(source['data']));
+  if (actual === undefined || actual === declared) return [];
+  return [rejection(`${at} is declared as ${String(declared)} but its bytes are ${actual}, which Anthropic rejects`, `${path}.source.base64.data: Image does not match the provided media type ${String(declared)}`)];
 }
 
 function thinkingProblems(message: Json, block: Json, at: string, path: string, input: AcceptanceInput): Rejection[] {

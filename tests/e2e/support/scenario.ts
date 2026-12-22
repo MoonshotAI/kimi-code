@@ -117,10 +117,10 @@ export { feedbackArchive } from './feedback-archive';
 export { occupyImportedSession } from './imported-session';
 export { expect };
 export { expectCompactionChain, expectSummary, expectTrailingStub } from './compaction-cache';
-export { PROTOCOLS, type ProtocolCase } from './protocols';
+export { KIMI, PROTOCOLS, type ProtocolCase } from './protocols';
 export type { SecondTerminal };
 
-export { solidPng } from '@moonshot-ai/testkit/fixtures';
+export { mp4Video, solidPng } from '@moonshot-ai/testkit/fixtures';
 export { offersPluginSkill, publishPlugin, type MarketplacePlugin } from './plugins';
 export const localPageUrl = (path: string): string => pathToFileURL(path).href;
 
@@ -836,7 +836,7 @@ class ScenarioSession {
     if (options.kimiCliSession !== undefined) await installKimiCliSession(home, options.kimiCliSession);
     if (options.git !== undefined) await createGitRepository(home.workspace, { branches: options.git.branches });
     this.gitWorkspace = options.git !== undefined;
-    const model = await startFakeModel({ requirePromptCacheKey: true, roleOf: compactionRoleOf });
+    const model = await startFakeModel({ requirePromptCacheKey: true, checkFileReferences: true, spacedArguments: true, roleOf: compactionRoleOf });
     this.model = model;
     const kimi = options.kimiAccount === undefined ? undefined : await startKimiServices({ accessToken: SIGNED_IN_TOKEN, model });
     this.kimi = kimi;

@@ -3,7 +3,7 @@ import { join } from 'node:path';
 
 import { kimiCliEnv, kimiServiceStubs, RELEASED_ANSWER, RELEASED_PROMPT, RELEASED_WORKSPACE, RICH_FINAL_ANSWER, RICH_FIRST_PROMPT, TestProcess, TIMEOUTS, until, writeKimiConfig, type TestHome } from '@moonshot-ai/testkit/fixtures';
 import { KapProcess, type KapTurn } from '@moonshot-ai/testkit/kap';
-import { agent, batch, bash, edit, fakeModelConfig, httpError, read, say, todoList, updateGoal, write, type FakeModel, type ModelRequest } from '@moonshot-ai/testkit/model';
+import { agent, batch, bash, call, edit, fakeModelConfig, httpError, read, say, todoList, updateGoal, write, type FakeModel, type ModelRequest } from '@moonshot-ai/testkit/model';
 
 import { contextOf, type ContextMessage } from './released-corpus';
 
@@ -114,6 +114,7 @@ interface ReleasedWriterOptions {
   readonly work: TestHome;
   readonly model: FakeModel;
   readonly env?: Readonly<Record<string, string | undefined>>;
+  readonly noArgumentCall?: boolean;
 }
 
 async function prepareReleasedWriter(work: TestHome, model: FakeModel, workspace: string): Promise<void> {
@@ -123,16 +124,18 @@ async function prepareReleasedWriter(work: TestHome, model: FakeModel, workspace
   await mkdir(writerEnv(work).TMPDIR);
 }
 
-export async function writeInteractiveSession({ spec, entry, work, model, env }: ReleasedWriterOptions): Promise<{ session: CapturedSession; workspace: string }> {
+export async function writeInteractiveSession({ spec, entry, work, model, env, noArgumentCall = false }: ReleasedWriterOptions): Promise<{ session: CapturedSession; workspace: string }> {
   const workspace = work.workspace;
   await prepareReleasedWriter(work, model, workspace);
+  if (noArgumentCall) model.script(call('TodoList', {}, { rawArguments: '' }));
   model.script(say(RELEASED_ANSWER));
   const server = await KapProcess.start({ home: work, command: { entry }, env: { ...writerEnv(work), ...env } });
   let id: string;
   try {
     const session = await server.createSession({ cwd: workspace, title: RELEASED_PROMPT });
     id = session.id;
-    await server.prompt(id, RELEASED_PROMPT);
+    if (noArgumentCall) await server.rest.post(`/api/v1/sessions/${id}/prompts`, { content: [{ type: 'text', text: RELEASED_PROMPT }] });
+    else await server.prompt(id, RELEASED_PROMPT);
     const settled = await server.waitIdle(id);
     if (settled.last_turn_outcome !== 'completed') throw new Error(`${spec} did not complete the interactive turn`);
     await server.rest.post(`/api/v1/sessions/${id}/profile`, { title: RELEASED_PROMPT });

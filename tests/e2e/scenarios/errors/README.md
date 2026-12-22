@@ -16,6 +16,7 @@
 | `output-cut-near-the-window-compacts-and-answers` | 上下文快满时模型还没写出正文就用完额度，产品先压缩再回答，不停在失败上 | 修 bug #6707 | 契约：压缩一次，原问题保留一次。造景：模型报告的用量离窗口上限 100 个 token |
 | `reply-cut-by-the-output-limit-leaves-a-usable-conversation` | 工具调用写到一半被输出上限截断后，模型重新调用并完成；重启后继续对话，请求仍被服务接受。Kimi 和 Anthropic 各一遍 | 延伸 #5288 的坏参数历史 | 契约：每个请求都被接受。造景：参数停在 JSON 字符串中间 |
 | `image-the-service-refuses-is-left-out-of-later-requests` | 模型服务一直拒绝某张图片时，产品去掉图片后回答，后面几问和重启之后也不再卡住 | #4863 | 契约：每个问题都得到回答，原问题还在。造景：假服务只要看到图片就拒绝，错误是产品能认出的图片解码失败 |
+| `gateway-error-page-shows-its-status` | 中间的网关返回 HTML 错误页时，界面写明状态，不贴网页源码；下一条消息正常。Kimi、Anthropic 和 Google 各一遍 | 守 #6760 | 契约：看得到 `403 Forbidden`，不重试。选 403 是因为 5xx 会重试，跑得久 |
 | `fatal-error-fails-the-turn-visibly` | 400 让回合失败、界面上看得到原因；下一条消息带着上一句一起发出 | #5373 | 契约：下一次请求的用户消息是失败的那句加新的一句 |
 | `cut-reply-fails-after-retrying` | 回复每次都被截断就判失败；下一条消息里原问题只出现一次 | #5623 | 契约：原问题只出现一次。造景：`max_attempts_per_step: 2` 只为缩短场景 |
 | `retry-leaves-only-the-final-reply` | 回复流到一半被截断、重试成功后，界面上只留重试后的回复 | 修 bug #5460（TUI 留下了半截回复） | 契约：截断的那段消失。ACP 排除是现状（Product gap）：编辑器把两段收成一条消息，负责人定了 ACP 怎么区分之后，去掉 `except` |

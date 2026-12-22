@@ -8,9 +8,14 @@
 
 | 场景 | 保障什么 | 来源 | 改动须知 |
 |---|---|---|---|
-| `tools-and-follow-up-after-restart` | 一步里同时读图片和文件，再编辑，重启后继续调用工具。Anthropic 和 Google 各一遍 | 守 #6716（隐藏的思考块原样发回）、#4827（Gemini 的签名和工具图片） | 契约：请求都被接受，签名、图片和文件内容重启后仍在 |
+| `tools-and-follow-up-after-restart` | 一步里同时读图片和文件，再编辑，重启后继续调用工具。Kimi、Anthropic 和 Google 各一遍 | 守 #6716（隐藏的思考块原样发回）、#4827（Gemini 的签名和工具图片）、#5097（Kimi 收到工具图片）、#5986（重启后的大图）、#5268（工具参数逐字节不变） | 契约：请求都被接受，签名、图片和文件内容重启后仍在 |
 | `follow-up-after-compaction` | 手动压缩后从摘要接着调用工具，再追问一次。Anthropic 和 Google 各一遍 | 延伸 #5423 的压缩场景 | 契约：压缩前的工具结果不单独留下，新一步的签名照常发回 |
 | `switching-between-protocols-midway` | 带着工具历史从 Anthropic 或 Google 模型切到 Kimi 模型，再切回来 | 延伸 #5623 的切换场景 | 契约：每次切换后的请求都被接受，工具结果一个不少。造景：先改配置再重启，加上第二个服务商 |
+| `stopping-a-reply-ends-the-request` | 用户停下正在写的回复，模型服务那头的连接也断开，不再继续生成；追问照常回答。Kimi、Anthropic 和 Google 各一遍 | 守 #5377 | 契约：请求以取消结束。造景：回复停在第二段文字前 |
+| `blank-text-in-the-history-is-not-sent` | 模型在工具调用前只写了空行，之后的对话、压缩和追问都被接受。Kimi、Anthropic 和 Google 各一遍 | 守 #5238 | 契约：每个请求都被接受 |
+| `linked-image-from-a-tool-does-not-block-the-conversation` | MCP 工具返回一个下载不了的图片链接，对话继续，重启后也继续 | 守 #6272 | 契约：请求都被接受，模型看得到链接。造景：链接指向本机没人监听的端口 |
+| `long-videos-do-not-block-the-conversation` | 两段视频合计超过 Kimi 的 500 秒上限后，对话继续，重启后也继续 | 守 #6505 | 契约：请求都被接受，新的一段留下。造景：只有文件头的 300 秒 MP4 |
+| `compaction-asks-for-no-more-than-the-model-can-write` | Claude 模型的长对话自动压缩，请求的输出长度不超过模型上限 | 守 #5096 | 契约：压缩一次就被接受。造景：模型报告的用量离窗口上限约 13 万 token |
 | `tool-with-a-complex-schema-is-accepted` | MCP 工具的参数用了联合、引用和混合取值，Kimi 模型接受并能调用 | 守 #5761、#6273 | 契约：带这个工具的请求被接受。造景：联合和类型写在同一层 |
 
 ## 不在这里

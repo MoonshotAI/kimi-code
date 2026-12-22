@@ -74,7 +74,7 @@ it.each([
   model.script(say('ok'));
   await send([text('go'), calls, result('t1'), empty, result('t2'), image, text(''), text('  ')]);
   expect(model.request(1).view.messages[3]).toEqual({ role: 'user', text: '', parts: [], calls: [] });
-  expect(model.problems()).toEqual([
+  expect(model.problems().filter((problem) => problem.includes(' messages['))).toEqual([
     'request #1 (main): messages[3] (user) is empty',
     'request #1 (main): messages[3] (user) arrives before the results of tool calls t2',
     'request #1 (main): messages[6] (user) is empty',

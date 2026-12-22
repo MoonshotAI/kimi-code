@@ -19,7 +19,7 @@ for (const { name, provider, calls, answer, carries } of PROTOCOLS) {
       await configure((config) => ({
         ...config,
         providers: { ...config.providers, kimi: { type: 'kimi', apiKey: 'sk-testkit', baseUrl: model.baseUrl } },
-        models: { ...config.models, second: { provider: 'kimi', model: 'second-model', maxContextSize: 262_144 } },
+        models: { ...config.models, second: { provider: 'kimi', model: 'second-model', maxContextSize: 262_144, capabilities: ['thinking', 'tool_use'] } },
       }));
       await product.restart();
       await product.send('When and where do I leave?');

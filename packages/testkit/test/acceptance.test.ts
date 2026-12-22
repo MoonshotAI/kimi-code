@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { dataUrl, mp4Video, ONE_PIXEL_PNG_BASE64 } from '#/fixtures/media';
 import { acceptanceProblems } from '#/model/acceptance/check';
 import { createFakeModel, type FakeModel, type FakeModelOptions } from '#/model/fake-model';
-import { call, reply, say, thinkRedacted, thinkSigned } from '#/model/steps';
+import { call, reply, say, think, thinkRedacted, thinkSigned } from '#/model/steps';
 
 const models: FakeModel[] = [];
 
@@ -34,6 +35,10 @@ const USER = { role: 'user', content: 'hi' };
 
 const ANTHROPIC_TOOLS = [{ name: 'Bash', input_schema: OBJECT }];
 
+function videoMessage(seconds: number): Record<string, unknown> {
+  return { role: 'user', content: [{ type: 'video_url', video_url: { url: dataUrl('video/mp4', mp4Video(seconds)) } }] };
+}
+
 describe('Kimi requests', () => {
   it.each([
     ['a tool name that starts with a digit', { tools: [chatTool('1tool', OBJECT)], messages: [USER] }, /^tools\[0\] has the name "1tool", which Kimi rejects/],
@@ -47,7 +52,10 @@ describe('Kimi requests', () => {
     ['an enum that contradicts its type', kimiParameters({ type: 'object', enum: ['circle'] }), /enum \["circle"\] does not match type "object"/],
     ['a required name that properties does not define', kimiParameters({ type: 'string' }, { required: ['missing'] }), /required names "missing", which properties does not define/],
     ['a property whose schema is a boolean', kimiParameters({ anyOf: [{ type: 'object', properties: { evidence: true } }] }), /parameters\.properties\.value\.anyOf\[0\]: property schema for 'evidence' must be an object/],
-    ['an image URL that is not http, data or an uploaded file', { messages: [{ role: 'user', content: [{ type: 'image_url', image_url: { url: 'file:///tmp/a.png' } }] }] }, /has the image URL "file:\/\/\/tmp\/a\.png", which Kimi rejects/],
+    ['an image URL that is neither data nor an uploaded file', { messages: [{ role: 'user', content: [{ type: 'image_url', image_url: { url: 'file:///tmp/a.png' } }] }] }, /has the image URL "file:\/\/\/tmp\/a\.png", which Kimi rejects/],
+    ['an image URL on the web', { messages: [{ role: 'user', content: [{ type: 'image_url', image_url: { url: 'https://example.com/a.png' } }] }] }, /has the image URL "https:\/\/example\.com\/a\.png", which Kimi rejects/],
+    ['an inline SVG image', { messages: [{ role: 'user', content: [{ type: 'image_url', image_url: { url: 'data:image/svg+xml;base64,AAAA' } }] }] }, /has the image URL "data:image\/svg\+xml;base64,AAAA", which Kimi rejects/],
+    ['more than 500 seconds of video over all messages', { messages: [videoMessage(300), videoMessage(201)] }, /^the videos of the request last 501 seconds together, which Kimi rejects/],
     ['a dynamic tool message with content', { messages: [USER, { role: 'system', content: '', tools: [chatTool('Load', OBJECT)] }] }, /carries content next to its tool declarations/],
     ['unloading a tool nothing declares', { messages: [USER, { role: 'system', unload_tools: ['Ghost'] }] }, /unloads tool "Ghost", which no earlier part of the request declares/],
     ['a tool declared twice', { tools: [chatTool('Read', OBJECT)], messages: [USER, { role: 'system', tools: [chatTool('Read', OBJECT)] }] }, /declares tool "Read" while tools\[0\] still declares it/],
@@ -79,6 +87,8 @@ describe('Kimi requests', () => {
         { role: 'system', unload_tools: ['Load'] },
         { role: 'system', tools: [chatTool('Load', OBJECT)] },
         { role: 'user', content: [{ type: 'image_url', image_url: { url: 'ms://file-1' } }, { type: 'image_url', image_url: { url: 'data:image/png;base64,AAAA' } }] },
+        videoMessage(250),
+        videoMessage(250),
       ],
     };
     expect(acceptanceProblems('openai', body, { dialect: 'kimi' })).toEqual([]);
@@ -99,7 +109,7 @@ describe('OpenAI chat requests', () => {
     ['an image URL that points to a file uploaded to Kimi', { messages: [{ role: 'user', content: [{ type: 'image_url', image_url: { url: 'ms://file-1' } }] }] }, /has the image URL "ms:\/\/file-1", which an OpenAI-compatible service rejects/],
     ['an assistant message with null content and no tool calls', { messages: [USER, { role: 'assistant', content: null }] }, /has neither content nor tool_calls/],
   ])('rejects %s', (_case, body, problem) => {
-    expect(acceptanceProblems('openai', body)).toEqual([expect.stringMatching(problem)]);
+    expect(acceptanceProblems('openai', body, { checkFileReferences: true })).toEqual([expect.stringMatching(problem)]);
   });
 
   it('accepts custom tools, a tool without parameters, call-only assistants and content Kimi would reject', () => {
@@ -133,6 +143,7 @@ describe('OpenAI Responses requests', () => {
 
 describe('Anthropic requests', () => {
   const tool = { name: 'Bash', input_schema: OBJECT };
+  const image = (mediaType: string) => ({ type: 'image', source: { type: 'base64', media_type: mediaType, data: ONE_PIXEL_PNG_BASE64 } });
   const text = (value: string, cached = false) => ({ type: 'text', text: value, ...(cached ? { cache_control: { type: 'ephemeral' } } : {}) });
 
   it.each([
@@ -144,6 +155,8 @@ describe('Anthropic requests', () => {
     ['a cache breakpoint on a thinking block', { messages: [USER, { role: 'assistant', content: [{ type: 'thinking', thinking: 'Plan', signature: 's', cache_control: { type: 'ephemeral' } }] }] }, /sets cache_control on a thinking block/],
     ['a tool_use id with a colon', { messages: [USER, { role: 'assistant', content: [{ type: 'tool_use', id: 'functions.Bash:0', name: 'Bash', input: {} }] }, { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'call_1', content: 'ok' }] }] }, /has tool_use id "functions\.Bash:0", which Anthropic rejects/],
     ['a tool_use_id with a dot', { messages: [USER, { role: 'assistant', content: [{ type: 'tool_use', id: 'call_1', name: 'Bash', input: {} }] }, { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'call.1', content: 'ok' }] }] }, /has tool_use_id "call\.1", which Anthropic rejects/],
+    ['a PNG declared as JPEG inside a tool result', { messages: [USER, { role: 'assistant', content: [{ type: 'tool_use', id: 'call_1', name: 'Bash', input: {} }] }, { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'call_1', content: [image('image/jpeg')] }] }] }, /content\[0\]\.content\[0\] is declared as image\/jpeg but its bytes are image\/png/],
+    ['an SVG image', { messages: [{ role: 'user', content: [image('image/svg+xml')] }] }, /is an image of the type "image\/svg\+xml", which Anthropic rejects/],
     ['a whitespace-only text block', { messages: [{ role: 'user', content: [text('hi'), text(' \n')] }] }, /^messages\[0\] \(user\) content\[1\] is a text block without non-whitespace text/],
     ['five cache breakpoints', { system: [text('system', true)], tools: [{ ...tool, cache_control: { type: 'ephemeral' } }], messages: [{ role: 'user', content: [text('a', true), text('b', true), text('c', true)] }] }, /sets cache_control on 5 blocks, which Anthropic rejects: at most 4/],
   ])('rejects %s', (_case, body, problem) => {
@@ -154,9 +167,24 @@ describe('Anthropic requests', () => {
     const body = {
       system: [text('system', true)],
       tools: [{ type: 'web_search_20250305', name: 'web_search' }, { ...tool, cache_control: { type: 'ephemeral' } }],
-      messages: [{ role: 'user', content: [text('a', true), text('b', true), { ...text('c'), cache_control: null }] }],
+      messages: [{ role: 'user', content: [text('a', true), text('b', true), { ...text('c'), cache_control: null }, image('image/png')] }],
     };
     expect(acceptanceProblems('anthropic', body)).toEqual([]);
+  });
+
+  it.each([
+    ['claude-opus-5-5', 128_000],
+    ['claude-haiku-5-5', 128_000],
+    ['anthropic/claude-sonnet-4.6', 128_000],
+    ['claude-haiku-4-5-20251001', 64_000],
+  ])('refuses more output tokens than %s can write', async (name, limit) => {
+    const model = fakeModel();
+    model.script(say('ok'));
+    const ask = (max_tokens: number) => post(model, '/v1/messages', { model: name, max_tokens, messages: [USER] });
+    const refused = await ask(limit + 1);
+    expect(refused.status).toBe(400);
+    expect(await refused.json()).toMatchObject({ error: { message: expect.stringContaining(`max_tokens: ${limit + 1} > ${limit}`) } });
+    expect((await ask(limit)).status).toBe(200);
   });
 });
 
@@ -166,6 +194,13 @@ describe('Google requests', () => {
     ['both parameters and parametersJsonSchema', { name: 'Bash', parameters: OBJECT, parametersJsonSchema: OBJECT }, /"Bash" sets both parameters and parametersJsonSchema, which Gemini rejects/],
   ])('rejects a declaration with %s', (_case, declaration, problem) => {
     expect(acceptanceProblems('google', { tools: [{ functionDeclarations: [declaration] }], contents: [] })).toEqual([expect.stringMatching(problem)]);
+  });
+
+  it.each([
+    ['a content without parts', [{ role: 'user', parts: [{ text: 'hi' }] }, { role: 'model', parts: [] }], /^contents\[1\] \(model\) has no parts, which Gemini rejects$/],
+    ['a function call that follows a model turn', [{ role: 'user', parts: [{ text: 'hi' }] }, { role: 'model', parts: [{ text: 'Let me look.' }] }, { role: 'model', parts: [{ functionCall: { name: 'Bash', args: {} } }] }], /^contents\[2\] \(model\) calls functions without following a user turn/],
+  ])('rejects %s', (_case, contents, problem) => {
+    expect(acceptanceProblems('google', { contents })).toEqual([expect.stringMatching(problem)]);
   });
 
   it('accepts dots and colons in function names and a null parameters field next to parametersJsonSchema', () => {
@@ -308,6 +343,37 @@ describe('what the fake model returned', () => {
     model.script(say('ok'));
     await post(model, '/v1/chat/completions', { model: 'testkit-model', tools: [chatTool('Probe')], messages: [USER] }, KIMI_METADATA);
     expect(model.problems()).toEqual([expect.stringMatching(/^request #0 \(main\): tools\[0\] "Probe" has no parameters, which Kimi rejects$/)]);
+  });
+
+  it('requires the reasoning_content that came with a tool call back from Kimi while thinking is on', async () => {
+    const answer = async (reasoning: Record<string, unknown>, options: Record<string, unknown> = {}): Promise<number> => {
+      const model = fakeModel();
+      model.script(think('Plan it.', call('Bash', {}, { id: 'call_1', invalid: true })), say('done'));
+      await post(model, '/v1/chat/completions', { model: 'kimi-test', messages: [USER] }, KIMI_METADATA);
+      const calls = [{ id: 'call_1', type: 'function', function: { name: 'Bash', arguments: '{}' } }];
+      const messages = [USER, { role: 'assistant', content: '', tool_calls: calls, ...reasoning }, { role: 'tool', tool_call_id: 'call_1', content: 'ok' }];
+      return (await post(model, '/v1/chat/completions', { model: 'kimi-test', messages, ...options }, KIMI_METADATA)).status;
+    };
+    expect(await answer({})).toBe(400);
+    expect(await answer({ reasoning_content: 'Plan it.' })).toBe(200);
+    expect(await answer({}, { thinking: { type: 'disabled' } })).toBe(200);
+  });
+
+  it('refuses a file Kimi never received, and counts the seconds of an uploaded video', async () => {
+    const model = fakeModel({ checkFileReferences: true });
+    model.script(say('ok'));
+    const ask = async (type: string, id: string): Promise<number> =>
+      (await post(model, '/v1/chat/completions', { model: 'kimi-test', messages: [{ role: 'user', content: [{ type, [type]: { url: `ms://${id}` } }] }] }, KIMI_METADATA)).status;
+    const upload = async (seconds: number): Promise<string> => {
+      const form = new FormData();
+      form.set('purpose', 'video');
+      form.set('file', new Blob([mp4Video(seconds)], { type: 'video/mp4' }), 'clip.mp4');
+      const stored = await model.fetch('http://testkit.invalid/v1/files', { method: 'POST', body: form });
+      return ((await stored.json()) as { id: string }).id;
+    };
+    expect(await ask('image_url', 'file-gone')).toBe(400);
+    expect(await ask('video_url', await upload(501))).toBe(400);
+    expect(await ask('video_url', await upload(500))).toBe(200);
   });
 
   describe('Anthropic thinking', () => {

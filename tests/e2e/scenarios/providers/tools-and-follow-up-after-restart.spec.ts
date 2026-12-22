@@ -1,12 +1,12 @@
 import { bash, call, edit, read, type ModelRequest } from '@moonshot-ai/testkit/model';
 
-import { expect, PROTOCOLS, scenario, solidPng } from '../../support/scenario';
+import { expect, KIMI, PROTOCOLS, scenario, solidPng } from '../../support/scenario';
 
 function toolImages(request: ModelRequest | undefined): number {
   return (request?.view.messages ?? []).filter((message) => message.role === 'tool').flatMap((message) => message.parts).filter((part) => part.type === 'image').length;
 }
 
-for (const { name, provider, calls, answer, carries } of PROTOCOLS) {
+for (const { name, provider, calls, answer, carries } of [KIMI, ...PROTOCOLS]) {
   scenario(
     `reads an image and a file, edits the file and goes on with tools after a restart, on a model with the ${name} protocol`,
     {

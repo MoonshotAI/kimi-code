@@ -1,3 +1,4 @@
+import type { StoredFileOf } from '#/model/acceptance/media';
 import type { SentReplies } from '#/model/acceptance/sent';
 import { asRecord } from '#/model/protocols/json';
 
@@ -17,6 +18,8 @@ export interface AcceptanceInput {
   readonly dialect: ChatDialect;
   readonly model: string | undefined;
   readonly sent: SentReplies;
+  readonly fileOf?: StoredFileOf;
+  readonly checkFileReferences?: boolean;
 }
 
 export function nameProblem(where: string, name: unknown, pattern: RegExp, provider: string): Rejection | undefined {

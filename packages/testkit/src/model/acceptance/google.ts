@@ -6,7 +6,18 @@ const MULTIMODAL_RESPONSES = /^gemini-(?:[3-9]|[1-9]\d)/;
 const RESPONSE_IMAGES = new Set(['image/png', 'image/jpeg', 'image/webp']);
 
 export function googleRejections(input: AcceptanceInput): Rejection[] {
-  return [...declarationProblems(input), ...signatureProblems(input), ...toolMediaProblems(input)];
+  return [...contentProblems(input), ...declarationProblems(input), ...signatureProblems(input), ...toolMediaProblems(input)];
+}
+
+function contentProblems(input: AcceptanceInput): Rejection[] {
+  const contents = asArray(asRecord(input.body)['contents']).map(asRecord);
+  return contents.flatMap((content, index) => {
+    const parts = asArray(content['parts']).map(asRecord);
+    if (parts.length === 0) return [rejection(`contents[${index}] (${String(content['role'])}) has no parts, which Gemini rejects`, `* GenerateContentRequest.contents[${index}].parts: contents.parts must not be empty.`)];
+    if (content['role'] !== 'model' || parts.every((part) => part['functionCall'] === undefined)) return [];
+    if (index > 0 && contents[index - 1]?.['role'] !== 'model') return [];
+    return [rejection(`contents[${index}] (model) calls functions without following a user turn or a function response, which Gemini rejects`, 'Please ensure that function call turn comes immediately after a user turn or after a function response turn.')];
+  });
 }
 
 function signatureProblems(input: AcceptanceInput): Rejection[] {

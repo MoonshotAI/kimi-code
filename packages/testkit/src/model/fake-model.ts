@@ -33,7 +33,9 @@ export interface FakeModelOptions {
   readonly checkCalls?: boolean;
   readonly checkPromptCache?: boolean;
   readonly requirePromptCacheKey?: boolean;
+  readonly checkFileReferences?: boolean;
   readonly reportCachedTokens?: boolean;
+  readonly spacedArguments?: boolean;
   readonly sideReply?: string;
   readonly roleOf?: RoleOf;
 }
@@ -110,6 +112,7 @@ export class FakeModelImpl implements FakeModel {
   private readonly stateListeners = new Set<() => void>();
   private readonly activeSinks = new Set<PlaybackSink>();
   private readonly fileUploads: { -readonly [K in keyof FileUpload]: FileUpload[K] }[] = [];
+  private readonly fileOf = (id: string): FileUpload | undefined => this.fileUploads.findLast((upload) => upload.id === id && upload.state === 'stored');
   private uploadsHeld = false;
   private endpoint: HttpEndpoint | undefined;
   private starting: Promise<HttpEndpoint> | undefined;
@@ -376,7 +379,8 @@ export class FakeModelImpl implements FakeModel {
     );
     this.notify(this.arrivalListeners);
     const refused = this.refusalOf(record, facts, codec, view);
-    const step = refused ?? (await this.resolveStep(lane, record, codec, sink));
+    const resolved = refused ?? (await this.resolveStep(lane, record, codec, sink));
+    const step = resolved?.kind === 'reply' && this.options.spacedArguments === true ? withSpacedArguments(resolved, codec.name) : resolved;
     if (step === undefined) {
       if (record.state === 'failed') this.cache.reject(record.index);
       return;
@@ -409,7 +413,7 @@ export class FakeModelImpl implements FakeModel {
       }
     }
     if (this.options.checkRequests !== false) {
-      for (const { problem, message } of codec.rejections({ body: facts.body, dialect, model: view.model, sent: this.sent })) {
+      for (const { problem, message } of codec.rejections({ body: facts.body, dialect, model: view.model, sent: this.sent, fileOf: this.fileOf, checkFileReferences: this.options.checkFileReferences })) {
         report(problem);
         messages.push(message);
       }
@@ -667,4 +671,12 @@ function summarize(records: readonly ModelRequest[]): string {
     (request) => `\n  #${request.index} ${request.lane} ${request.state} first user text ${JSON.stringify(request.firstUserText.slice(0, 80))}`,
   );
   return `; latest:${lines.join('')}`;
+}
+
+function withSpacedArguments(step: ReplyStep, protocol: string): ReplyStep {
+  if (!protocol.startsWith('openai')) return step;
+  return {
+    ...step,
+    parts: step.parts.map((part) => (part.type === 'call' && part.call.rawArguments === undefined ? { ...part, call: { ...part.call, rawArguments: JSON.stringify(part.call.args, null, 1).replaceAll(/\n\s*/g, ' ') } } : part)),
+  };
 }
