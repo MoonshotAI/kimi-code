@@ -4,6 +4,7 @@ import { defineState } from '#/state/state';
 import { escapeXmlAttr } from '#/_base/utils/xml-escape';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import type { ContextInjectionContext } from '#/features/reminder/types';
+import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { systemReminderContent } from '#/features/reminder/systemReminder';
@@ -68,6 +69,7 @@ export class AgentPluginService extends Service implements IAgentPluginService {
   constructor(
     @IAgentScopeContext private readonly scopeContext: IAgentScopeContext,
     @IAgentReminderService private readonly reminder: IAgentReminderService,
+    @IAgentLoopService _loop: IAgentLoopService,
     @IPluginService private readonly plugins: IPluginService,
     @ISessionSkillCatalog private readonly skillCatalog: ISessionSkillCatalog,
     @ISessionContext private readonly sessionContext: ISessionContext,
