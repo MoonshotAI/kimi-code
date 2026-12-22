@@ -8,6 +8,7 @@ import {
   type ConversationFork, type ConversationState, type FeedbackTurnAttribution,
 } from './conversationFold';
 import { withModelContext, type DebugConversationTurn, type DebugConversationTurnsPage } from './modelContext';
+import { PageChanged } from './pageSubscription';
 import type { TurnPageFiles, TurnPageStore } from './turnPageStore';
 
 export interface TurnPageSource extends Pick<IWireService, 'stream'> {
@@ -22,7 +23,7 @@ export interface TurnPageSource extends Pick<IWireService, 'stream'> {
   readonly fork?: ConversationFork;
   readonly runningTurn?: number;
   readonly loadMedia?: Parameters<typeof withLoadedMedia>[1];
-  isCurrent(): boolean;
+  isCurrent(this: void): boolean;
 }
 
 interface TurnEntry {
@@ -53,6 +54,7 @@ interface Directory {
   readonly latestAgentTurnId?: string;
   readonly ownerPromptId?: string;
   readonly continuable: boolean;
+  readonly context?: ConversationState['modelContextSnapshot'];
 }
 
 function project(source: TurnPageSource, state: ConversationState): Directory {
@@ -65,7 +67,7 @@ function project(source: TurnPageSource, state: ConversationState): Directory {
   }
   return {
     generation: source.generation, branch: source.branch, throughSeq: source.throughSeq,
-    blocks: [], entries: [], anchors: state.anchors,
+    blocks: [], entries: [], anchors: state.anchors, context: source.debug ? state.modelContextSnapshot : undefined,
     tools: Object.entries(state.tools).flatMap(([id, tool]) => tool.turnId ? [[id, tool.turnId]] : []),
     interactions: state.interactions, latestAgentTurnId: last?.turn_id,
     ownerPromptId: state.trailingRejectedPrompt || !last ? undefined : ownerPromptId,
@@ -75,6 +77,12 @@ function project(source: TurnPageSource, state: ConversationState): Directory {
 }
 
 const events = new Map<string, Event2Class>(RECORD_EVENTS.map(event => [event.type, event]));
+export function conversationRecord(agentId: string, record: Parameters<typeof event2FromRecord>[1]) {
+  const cls = events.get(record.type);
+  if (!cls || (cls.agentDomain && record['agentId'] !== undefined && record['agentId'] !== agentId)) return;
+  return event2FromRecord(cls, cls.agentDomain ? { ...record, agentId } : record)?.serialize();
+}
+
 const missingBlock = new Error('Missing turn page');
 type ReadTurn = (entry: TurnEntry) => Promise<DebugConversationTurn>;
 
@@ -101,7 +109,19 @@ export class TurnPages {
 
   constructor(private readonly store: TurnPageStore, private readonly source: TurnPageSource) {
     const { sessionId, agentId, generation, branch, throughSeq, wireVersion, debug, fork, runningTurn } = source;
-    this.version = JSON.stringify([1, sessionId, agentId, generation, branch, throughSeq, wireVersion, debug, fork, runningTurn]);
+    this.version = JSON.stringify([2, sessionId, agentId, generation, branch, throughSeq, wireVersion, debug, fork, runningTurn]);
+  }
+
+  get generation() {
+    return this.source.generation;
+  }
+
+  get branch() {
+    return this.source.branch;
+  }
+
+  get debug() {
+    return this.source.debug;
   }
 
   summary(): Promise<Directory> {
@@ -116,27 +136,46 @@ export class TurnPages {
     });
   }
 
+  async firstPage(limit: number, signal: AbortSignal) {
+    signal.throwIfAborted();
+    this.check();
+    const { sessionId, agentId, debug } = this.source;
+    const files = await this.store.open(sessionId, agentId, debug);
+    const body = await files?.index(this.version);
+    if (!files || !body) throw missingBlock;
+    const directory = JSON.parse(body) as Directory;
+    const page = await this.readPage(directory.entries, this.reader(directory, files), undefined, limit, signal);
+    signal.throwIfAborted();
+    this.check();
+    return { throughSeq: directory.throughSeq, page, context: directory.context };
+  }
+
   page(before: number | undefined, limit: number): Promise<DebugConversationTurnsPage> {
-    return this.query(async ({ entries }, read) => {
-      let index = before === undefined ? entries.length - 1 : entries.findLastIndex(entry => entry.ordinal < before);
-      const turns: DebugConversationTurn[] = [];
-      let remaining = PAGE_BYTES - PAGE_ENVELOPE_BYTES;
-      for (; index >= 0 && turns.length < limit; index--) {
-        const entry = entries[index]!;
-        if (turns.length > 0 && entry.bytes > remaining) break;
-        const turn = await read(entry);
-        const loaded = this.source.loadMedia ? await withLoadedMedia(turn, this.source.loadMedia) : turn;
-        const bytes = loaded === turn ? entry.bytes : turnBytes(loaded);
-        if (turns.length > 0 && bytes > remaining) break;
-        turns.unshift(loaded);
-        remaining -= bytes;
-      }
-      return { turns, has_more: index >= 0 };
-    });
+    return this.query(({ entries }, read) => this.readPage(entries, read, before, limit));
+  }
+
+  private async readPage(entries: TurnEntry[], read: ReadTurn, before: number | undefined, limit: number, signal?: AbortSignal) {
+    let index = before === undefined ? entries.length - 1 : entries.findLastIndex(entry => entry.ordinal < before);
+    const turns: DebugConversationTurn[] = [];
+    let remaining = PAGE_BYTES - PAGE_ENVELOPE_BYTES;
+    for (; index >= 0 && turns.length < limit; index--) {
+      signal?.throwIfAborted();
+      const entry = entries[index]!;
+      if (turns.length > 0 && entry.bytes > remaining) break;
+      const turn = await read(entry);
+      signal?.throwIfAborted();
+      const loaded = this.source.loadMedia ? await withLoadedMedia(turn, this.source.loadMedia) : turn;
+      const bytes = loaded === turn ? entry.bytes : turnBytes(loaded);
+      if (turns.length > 0 && bytes > remaining) break;
+      turns.unshift(loaded);
+      remaining -= bytes;
+    }
+    return { turns, has_more: index >= 0 };
   }
 
   private check(): void {
-    if (!this.source.local || !this.source.isCurrent()) throw new Error('Turn page source unavailable');
+    if (!this.source.local) throw new Error('Turn page source unavailable');
+    if (!this.source.isCurrent()) throw new PageChanged();
   }
 
   private reader(directory: Directory, files: TurnPageFiles): ReadTurn {
@@ -176,11 +215,8 @@ export class TurnPages {
       this.check();
       const state = createConversationState(agentId, this.source.fork, true);
       for await (const { record } of this.source.stream('restorable')) {
-        const cls = events.get(record.type);
-        if (!cls) continue;
-        if (cls.agentDomain && record['agentId'] !== undefined && record['agentId'] !== agentId) continue;
-        const event = event2FromRecord(cls, cls.agentDomain ? { ...record, agentId } : record);
-        if (event) applyConversationRecord(state, event.serialize());
+        const normalized = conversationRecord(agentId, record);
+        if (normalized) applyConversationRecord(state, normalized);
       }
       this.check();
       const settled = settleOrphanTurns(state, { turnNumber: this.source.runningTurn });

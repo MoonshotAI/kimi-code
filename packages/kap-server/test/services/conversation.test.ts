@@ -45,6 +45,9 @@ import { ConversationFeed, type ConversationEvent, type FeedEvent } from '../../
 import { withModelContext } from '../../src/services/conversation/modelContext';
 import { TurnPageStore } from '../../src/services/conversation/turnPageStore';
 import { TurnPages } from '../../src/services/conversation/turnPages';
+import { ConversationWindow } from '../../src/services/conversation/conversationWindow';
+import { subscribeSealed } from '../../src/services/conversation/pageSubscription';
+import { deferred } from '@moonshot-ai/testkit/fixtures';
 
 let clock = 1_000;
 
@@ -2198,5 +2201,92 @@ it('serves the same historical pages as the restored feed, excluding records for
     h.feed.dispose();
     h.dispatcher.dispose();
     await rm(cacheDir, { recursive: true, force: true });
+  }
+});
+
+it.each([false, true])('hands off a cold first page before concurrent live writes without removing evicted turns (debug=%s)', async debug => {
+  const records = Array.from({ length: 25 }, (_, i) => [
+    turnPrompt(i, `p${i}`), userMessage(`p${i}`, 'first'),
+    userMessage(undefined, 'hidden', { kind: 'injection', variant: 'plan_mode' }), turnEnded(i, 'completed'),
+  ]).flat();
+  const cacheDir = await mkdtemp(join(tmpdir(), 'feed-window-'));
+  const h = feedHarness(records);
+  const gate = deferred();
+  try {
+    const reader = await ConversationWindow.restore(new TurnPageStore({ cacheDir }), {
+      sessionId: 'session', agentId: 'main', local: true, generation: 'file', wireVersion: '1',
+      throughSeq: records.length, branch: 'active', debug, isCurrent: () => true,
+      async *stream() {
+        for (const [index, record] of records.entries()) yield { line: index + 1, record };
+      },
+    });
+    await h.dispatcher.restore();
+    await h.feed.ready;
+    const expected = await h.feed.page(undefined, 20, { debugContext: debug });
+    const frames: unknown[] = [];
+    const released = vi.fn();
+    const sub = subscribeSealed({
+      debug, limit: 20,
+      async acquire() {
+        await gate.promise;
+        return { reader, dispose: released };
+      },
+      onLive(attach) {
+        attach(h.feed, { throughSeq: records.length, generation: 'file', branch: 'active' });
+        return { dispose() {} };
+      },
+      invalidate: () => { throw new Error('unexpected generation change'); },
+      send: frame => frames.push(frame),
+    });
+    await h.dispatcher.dispatch(prompt(25, 'new'));
+    await h.dispatcher.dispatch(userPrompt('new', 'later'));
+    await flushed();
+    expect(frames).toEqual([]);
+    expect(h.events[0]?.type).toBe('turn.started');
+    gate.resolve();
+    await sub.ready;
+    expect(released).toHaveBeenCalledTimes(1);
+    expect(frames).toEqual([{ type: 'turns', ...JSON.parse(JSON.stringify(expected)) }, ...h.events]);
+    expect(h.feed.turns()).toHaveLength(26);
+    const sent = frames.length;
+    sub.dispose();
+    await h.dispatcher.dispatch(new TurnEnded({ agentId: 'main', turnId: 25, reason: 'completed' }));
+    await flushed();
+    expect(frames).toHaveLength(sent);
+  } finally {
+    gate.resolve();
+    h.feed.dispose();
+    h.dispatcher.dispose();
+    await rm(cacheDir, { recursive: true, force: true });
+  }
+});
+
+it('invalidates a cold subscription when a replacement feed has the same sequence in another generation', async () => {
+  const h = feedHarness([]);
+  try {
+    await h.dispatcher.restore();
+    await h.feed.ready;
+    const send = vi.fn();
+    const invalidate = vi.fn();
+    const sub = subscribeSealed({
+      debug: false, limit: 20, send, invalidate,
+      async acquire() {
+        return {
+          reader: { generation: 'old', branch: 'active', debug: false, async firstPage() { return { throughSeq: 1, page: { turns: [], has_more: false } }; } },
+          dispose() {},
+        };
+      },
+      onLive(attach) {
+        attach(h.feed, { throughSeq: 1, generation: 'new', branch: 'active' });
+        return { dispose() {} };
+      },
+    });
+    await sub.ready;
+    expect(invalidate).toHaveBeenCalledOnce();
+    expect(send).not.toHaveBeenCalled();
+    sub.dispose();
+  } finally {
+    h.feed.dispose();
+    h.dispatcher.dispose();
   }
 });

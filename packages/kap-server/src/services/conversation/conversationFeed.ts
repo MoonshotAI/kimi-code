@@ -199,30 +199,7 @@ export class ConversationFeed implements IDisposable {
 
   feedbackTurn(turnId: string, replyId?: string): FeedbackTurnAttribution | undefined {
     const turn = this.state.turns.find((entry) => entry.turn_id === turnId);
-    if (turn?.kind !== 'agent' || turn.status !== 'ended') return undefined;
-    const replyIndex = turn.items.findLastIndex((item) =>
-      item.type === 'assistant_message' && item.text.trim().length > 0 &&
-      (replyId === undefined || item.item_id === replyId),
-    );
-    if (replyIndex === -1) return undefined;
-    const saved = this.state.feedbackAttribution.get(turnId);
-    const stepIndex = turn.items[replyIndex]?.step_index;
-    const step = saved?.modelSteps?.find(entry => entry.step === stepIndex && entry.role === 'step');
-    if (step !== undefined) return {
-      requestId: step.requestId,
-      replyModel: step,
-      modelSteps: saved?.modelSteps?.filter(entry => entry.step <= step.step),
-    };
-    const lastStep = this.state.steps[turnId]?.at(-1);
-    const finalRequest = lastStep === undefined
-      ? turn.outcome === 'completed' && replyIndex === turn.items.length - 1
-      : lastStep.index === stepIndex;
-    if (!finalRequest || saved?.modelSteps !== undefined) return {};
-    const lastReplyIndex = turn.items.findLastIndex(item =>
-      (item.type === 'assistant_message' && item.text.trim().length > 0) || (item.type === 'user_message' && item.placement === 'steer'),
-    );
-    if (replyIndex !== lastReplyIndex) return {};
-    return saved ?? {};
+    return feedbackOf(turn, replyId, this.state.feedbackAttribution.get(turnId), this.state.steps[turnId]?.at(-1)?.index);
   }
 
   undo(turnId: string): Promise<readonly string[]> {
@@ -755,7 +732,37 @@ function isModelContextEvent(event: FeedEvent): event is ModelContextEvent {
   return event.type === 'model_context.snapshot' || (event.type === 'item.ended' && event.item.type === 'model_context');
 }
 
-function opensWithUserInput(turn: ConversationTurn): boolean {
+export function feedbackOf(
+  turn: ConversationTurn | undefined,
+  replyId: string | undefined,
+  saved: FeedbackTurnAttribution | undefined,
+  lastStep: number | undefined,
+): FeedbackTurnAttribution | undefined {
+  if (turn?.kind !== 'agent' || turn.status !== 'ended') return undefined;
+  const replyIndex = turn.items.findLastIndex((item) =>
+    item.type === 'assistant_message' && item.text.trim().length > 0 &&
+    (replyId === undefined || item.item_id === replyId),
+  );
+  if (replyIndex === -1) return undefined;
+  const stepIndex = turn.items[replyIndex]?.step_index;
+  const step = saved?.modelSteps?.find(entry => entry.step === stepIndex && entry.role === 'step');
+  if (step !== undefined) return {
+    requestId: step.requestId,
+    replyModel: step,
+    modelSteps: saved?.modelSteps?.filter(entry => entry.step <= step.step),
+  };
+  const finalRequest = lastStep === undefined
+    ? turn.outcome === 'completed' && replyIndex === turn.items.length - 1
+    : lastStep === stepIndex;
+  if (!finalRequest || saved?.modelSteps !== undefined) return {};
+  const lastReplyIndex = turn.items.findLastIndex(item =>
+    (item.type === 'assistant_message' && item.text.trim().length > 0) || (item.type === 'user_message' && item.placement === 'steer'),
+  );
+  if (replyIndex !== lastReplyIndex) return {};
+  return saved ?? {};
+}
+
+export function opensWithUserInput(turn: ConversationTurn): boolean {
   const opener = turn.items.find((item) => item.type === 'user_message' && item.placement === 'opener');
   return turn.kind === 'agent' && opener?.type === 'user_message' && UNDOABLE_ORIGINS.has(opener.origin.kind);
 }

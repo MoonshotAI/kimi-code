@@ -3,7 +3,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import type { WireRecord } from '@moonshot-ai/agent-core-v2/wire/record';
+import { deferred } from '@moonshot-ai/testkit/fixtures';
 import { afterEach, beforeEach, expect, it } from 'vitest';
+
+import { ConversationWindow } from '../../src/services/conversation/conversationWindow';
+import { subscribePage } from '../../src/services/conversation/pageSubscription';
 
 import { applyConversationRecord, createConversationState, settleOrphanTurns } from '../../src/services/conversation/conversationFold';
 import { withModelContext } from '../../src/services/conversation/modelContext';
@@ -170,4 +174,143 @@ it('discards a generation that changed during replay without publishing it', asy
   });
   await expect(pages.page(undefined, 1)).rejects.toThrow();
   expect((await files()).filter(f => f.endsWith('.index'))).toEqual([]);
+});
+
+it('keeps old replies, tools and undo anchors addressable across the hot boundary without replay', async () => {
+  const first = turn(1, 'first');
+  first.splice(4, 0, loop({ type: 'tool.call', turnId: '1', step: 1, stepUuid: 'p1', toolCallId: 'call', name: 'Read' }));
+  const records = [...first, ...turn(2, 'x'.repeat(4200000)), ...Array.from({ length: 22 }, (_, i) => turn(i + 3, 'next')).flat()];
+  const input = { ...source(records), debug: true };
+  const window = await ConversationWindow.restore(store, input);
+  expect(window.retained()).toMatchObject({ sealed: 20, active: 0 });
+  const firstPage = await window.page(1, 1);
+  const id = firstPage.turns[0]!.turn_id;
+  expect(await window.feedbackTurn(id, 'p1:0')).toMatchObject({ requestId: 'req1' });
+  expect(await window.feedbackTurn(id, 'absent')).toBeUndefined();
+  expect(await window.undoPlan(id)).toMatchObject({ anchors: 24, removed: expect.arrayContaining([id]) });
+  const late = { ...loop({ type: 'tool.result', toolCallId: 'call', result: { output: 'late' } }), time: 42 };
+  await window.append(input.throughSeq + 1, [late]);
+  expect(JSON.stringify(firstPage)).not.toContain('late');
+  for (const debug of [false, true]) {
+    const full = new TurnPages(store, { ...source([...records, late]), debug });
+    for (const before of [1, 2, 7, undefined]) {
+      expect(await window.page(before, 20, { debugContext: debug })).toStrictEqual(await full.page(before, 20));
+    }
+  }
+  await window.append(input.throughSeq + 2, [{ type: 'context.undo', count: 23 }]);
+  expect(window.summary()).toMatchObject({ latestAgentTurnId: id, ownerPromptId: 'p1' });
+  expect(await window.page(undefined, 20)).toMatchObject({ turns: [{ turn_id: id }], has_more: false });
+  await window.append(input.throughSeq + 3, turn(25, 'after undo').slice(0, -1));
+  expect((await window.page(undefined, 1)).turns[0]).toMatchObject({ ordinal: 1, status: 'running' });
+});
+
+it('evicts oversized ended turns while keeping an active turn and rejects a page overtaken by undo', async () => {
+  const start = deferred();
+  const finish = deferred<string>();
+  const input = source([...turn(1, 'x'.repeat(4200000)), ...turn(2, 'open', 'blobref:image').slice(0, -1)]);
+  const window = await ConversationWindow.restore(store, { ...input, runningTurn: 2, loadMedia: () => { start.resolve(); return finish.promise; } });
+  expect(window.retained()).toMatchObject({ sealed: 0, active: 1 });
+  const pending = window.page(undefined, 1);
+  await start.promise;
+  await window.append(input.throughSeq + 1, [{ type: 'context.undo', count: 1 }]);
+  finish.resolve('data:image/png;base64,AA');
+  await expect(pending).rejects.toThrow(/changed/);
+  expect((await window.page(undefined, 1)).turns[0]?.ordinal).toBe(0);
+});
+
+it('sends the initial turns before later deltas, drops covered events and releases a cancelled read', async () => {
+  const frames: string[] = [];
+  const gate = deferred();
+  const sub = subscribePage(async signal => {
+    await gate.promise;
+    signal.throwIfAborted();
+    return { throughSeq: 2, page: { turns: [], has_more: false } };
+  }, frame => frames.push(frame.type === 'notice' ? frame.title : frame.type));
+  sub.push({ type: 'notice', level: 'warning', title: 'covered' }, 2);
+  sub.push({ type: 'notice', level: 'warning', title: 'next' }, 3);
+  sub.push({ type: 'notice', level: 'warning', title: 'live' });
+  expect(frames).toEqual([]);
+  gate.resolve();
+  await sub.ready;
+  sub.push({ type: 'notice', level: 'warning', title: 'duplicate' }, 2);
+  expect(frames).toEqual(['turns', 'next', 'live']);
+  sub.dispose();
+  const cancelled = subscribePage(signal => new Promise((_, reject) => {
+    signal.addEventListener('abort', () => reject(new Error('cancelled')));
+  }), frame => frames.push(frame.type));
+  cancelled.dispose();
+  await cancelled.ready;
+  expect(frames).toEqual(['turns', 'next', 'live']);
+});
+
+it('keeps restricted model context out of ordinary local pages and handles parallel readers independently', async () => {
+  const input = source(Array.from({ length: 24 }, (_, i) => turn(i + 1, 'x')).flat());
+  const window = await ConversationWindow.restore(store, input);
+  const controller = new AbortController();
+  const first = window.page(1, 1, {}, controller.signal);
+  const second = window.page(1, 1);
+  controller.abort();
+  await expect(first).rejects.toMatchObject({ name: 'AbortError' });
+  expect((await second).turns[0]).toMatchObject({ ordinal: 0 });
+  await expect(window.page(1, 1, { debugContext: true })).rejects.toThrow(/debug/i);
+  const blocks = (await files()).filter(path => path.endsWith('.page'));
+  expect(blocks.length).toBeGreaterThan(0);
+  for (const path of blocks) expect(await readFile(path, 'utf8')).not.toContain('debug only');
+});
+
+it('retries a changed first page once, drains live events after turns and releases both reads', async () => {
+  const input = { ...source(turn(1, 'from disk')), agentId: 'child' };
+  const expected = await new TurnPages(store, input).page(undefined, 20);
+  const frames: unknown[] = [];
+  let opened = 0;
+  let released = 0;
+  const sub = subscribePage(async signal => {
+    const attempt = ++opened;
+    const pages = new TurnPages(store, { ...input, isCurrent: () => attempt === 2, stream: () => { throw new Error('unexpected replay'); } });
+    try {
+      return await pages.firstPage(20, signal);
+    } finally {
+      released++;
+    }
+  }, frame => frames.push(frame));
+  const notice = { type: 'notice', level: 'warning', title: 'after' } as const;
+  sub.push(notice, input.throughSeq + 1);
+  await sub.ready;
+  expect(frames).toEqual([{ type: 'turns', ...expected }, notice]);
+  expect(released).toBe(2);
+  sub.dispose();
+});
+
+it('keeps the last ended agent and its continuation owner across cold system turns and undo', async () => {
+  const records = [
+    ...turn(1, 'before').slice(0, -1), { type: 'turn.ended', turnId: 1, reason: 'cancelled' },
+    ...Array.from({ length: 22 }, () => [
+      { type: 'full_compaction.begin', source: 'manual' }, { type: 'full_compaction.cancel', error: { message: 'failed' } },
+    ]).flat(), ...turn(2, 'removed'), { type: 'context.undo', count: 1 },
+  ];
+  const input = source(records);
+  const window = await ConversationWindow.restore(store, input);
+  const turnId = (await window.page(1, 1)).turns[0]!.turn_id;
+  expect((await window.page(undefined, 20)).turns.every(entry => entry.kind === 'system')).toBe(true);
+  expect(window.summary()).toMatchObject({ latestAgentTurnId: turnId, latestAgentEnded: true, ownerPromptId: 'p1', continuable: true });
+});
+
+it('keeps a pending approval resident until resolution even when the turn has ended', async () => {
+  const first = turn(1, 'before');
+  first.splice(4, 0, { type: 'interaction.request', id: 'approval', kind: 'approval', toolCallId: 'call', request: { toolName: 'Read', turnId: 1 } });
+  const input = source([...first, ...Array.from({ length: 24 }, (_, i) => turn(i + 2, 'next')).flat()]);
+  const window = await ConversationWindow.restore(store, input);
+  expect(window.retained()).toMatchObject({ active: 1, sealed: 20 });
+  await window.append(input.throughSeq + 1, [{ type: 'interaction.resolved', id: 'approval', response: { decision: 'approved' } }]);
+  expect(window.retained()).toMatchObject({ active: 0, sealed: 20 });
+});
+
+it('packs a cold page of short replies together and reopens only its block', async () => {
+  const records = Array.from({ length: 60 }, (_, i) => turn(i, `item ${i}`)).flat();
+  const window = await ConversationWindow.restore(store, source(records));
+  const blocks = (await files()).filter(path => path.endsWith('.page'));
+  expect(blocks).toHaveLength(1);
+  const page = await window.page(20, 20);
+  expect(page.turns.map(entry => entry.ordinal)).toEqual(Array.from({ length: 20 }, (_, i) => i));
+  expect(page.has_more).toBe(false);
 });
