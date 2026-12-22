@@ -227,6 +227,11 @@ export class DocumentPointer {
 		return this.cancelledClick;
 	}
 
+	/** Whether a listener cancelled the pointerdown of the active press. */
+	get pressCancelled(): boolean {
+		return this.pressed?.cancelled === true;
+	}
+
 	/**
 	 * Takes a pointer event, sends it to the elements, and returns where it goes then. The document takes one over the
 	 * top layer, a press on the scroll bar of a view, one other than the wheel that goes on with a press that started

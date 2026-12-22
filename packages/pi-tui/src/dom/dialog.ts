@@ -21,7 +21,7 @@ import { clearLayout, intrinsicWidth, limitSize, naturalHeight } from "./layout.
 export type DialogStyle = Omit<BoxStyle, "position" | "top" | "right" | "bottom" | "left">;
 
 export interface DialogEventMap<TSelf = Dialog> extends ElementEventMap<TSelf> {
-	/** Sent when a click on the backdrop is about to close the dialog; preventDefault() keeps it open. Does not bubble. */
+	/** Sent when Escape or a click on the backdrop is about to close the dialog; preventDefault() keeps it open. Does not bubble. */
 	cancel: TuiCancelEvent<TSelf>;
 	/** Sent after the dialog closed, whatever closed it except leaving its document. Does not bubble. */
 	close: TuiEvent<TSelf, TSelf>;
