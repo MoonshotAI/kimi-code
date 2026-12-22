@@ -645,35 +645,33 @@ export class StreamingUIController {
     this.finalizeAssistantStream();
   }
 
-  finalizeTurn(sendQueued: (item: QueuedMessage) => void): void {
-    this.finalizeRequest(sendQueued, this.host.state.appState.loopLifecycleEvents === true);
+  finalizeTurn(): void {
+    if (this.completeRequest('waiting') === undefined) return;
+    this.host.setAppState({ streamingPhase: 'waiting' });
   }
 
-  finalizeTurnlessRequest(sendQueued: (item: QueuedMessage) => void): void {
-    this.finalizeRequest(sendQueued, false);
-  }
-
-  private finalizeRequest(sendQueued: (item: QueuedMessage) => void, awaitLoopEnd: boolean): void {
+  private completeRequest(nextMode: 'waiting' | 'idle'): string | undefined {
     this.timeline.turnEnded();
     const { state } = this.host;
     if (state.appState.streamingPhase === 'idle') {
       this._currentTurnId = undefined;
-      return;
+      return undefined;
     }
     this.host.deferUserMessages = false;
     const completedTurnKey =
       this._currentTurnId ?? `local:${String(state.appState.streamingStartTime)}`;
     this.lastCompletedTurnKey = completedTurnKey;
-    this.finalizeLiveTextBuffers(awaitLoopEnd ? 'waiting' : 'idle');
+    this.finalizeLiveTextBuffers(nextMode);
     this.host.mergeCompletedTurnAssistants();
     this.resetToolCallState();
     this._currentTurnId = undefined;
+    return completedTurnKey;
+  }
 
-    if (awaitLoopEnd) {
-      this.host.setAppState({ streamingPhase: 'waiting' });
-      return;
-    }
-
+  finalizeTurnlessRequest(sendQueued: (item: QueuedMessage) => void): void {
+    const completedTurnKey = this.completeRequest('idle');
+    if (completedTurnKey === undefined) return;
+    const { state } = this.host;
     if (state.scheduledCompaction !== undefined) {
       this.heldContinuation = 'none';
       this.host.setAppState({ streamingPhase: 'waiting' });
@@ -711,7 +709,6 @@ export class StreamingUIController {
     turnId: number,
   ): void {
     const { state } = this.host;
-    if (state.appState.loopLifecycleEvents !== true) return;
     if (this.endedTurnId !== undefined && turnId <= this.endedTurnId) return;
     this.endedTurnId = turnId;
     if (state.appState.isCompacting || state.scheduledCompaction !== undefined) {
@@ -722,8 +719,8 @@ export class StreamingUIController {
   }
 
   settlePromptWithoutTurn(sendQueued: (item: QueuedMessage) => void): void {
-    this.finalizeTurn(sendQueued);
-    if (this.host.state.appState.loopLifecycleEvents === true) this.settleContinuation(sendQueued, 'none');
+    this.finalizeTurn();
+    this.settleContinuation(sendQueued, 'none');
   }
 
   resumeContinuation(sendQueued: (item: QueuedMessage) => void): void {
@@ -736,7 +733,6 @@ export class StreamingUIController {
       this.settleContinuation(sendQueued, held);
       return;
     }
-    if (state.appState.loopLifecycleEvents !== true) return;
     const next = this.host.shiftQueuedMessage();
     if (next === undefined) return;
     this.dispatchQueuedAfterContinuation(sendQueued, next);
