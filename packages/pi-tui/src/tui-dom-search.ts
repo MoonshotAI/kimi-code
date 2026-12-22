@@ -11,7 +11,6 @@ import {
 } from "./alt-screen-search.ts";
 import { AnsiComponentElement, renderedSymbol } from "./dom/ansi-component-element.ts";
 import { CellAttr } from "./dom/cell-buffer.ts";
-import { type StyleColor, themeColor, withAlpha } from "./dom/color.ts";
 import { forEachVisibleChild, type TuiDocument } from "./dom/document.ts";
 import {
 	Box,
@@ -38,6 +37,7 @@ import { selectableText, TextBlock, textChangesOf, withTemporaryText } from "./d
 import { Input } from "./dom/text-control.ts";
 import type { LayoutBox } from "./layout.ts";
 import type { SearchIndex } from "./tui-alt-screen.ts";
+import { lightUpUnderPointer } from "./tui-dom-layers.ts";
 import { stripTerminalSequences } from "./utils.ts";
 
 const TEXT = 0;
@@ -578,9 +578,6 @@ function samePlaced(a: readonly (Reading | number)[], b: readonly (Reading | num
 	return true;
 }
 
-const HOVERED_BUTTON = withAlpha(themeColor("text"), 0.08);
-const PRESSED_BUTTON = withAlpha(themeColor("text"), 0.14);
-
 /** The part of the search box a press is on. */
 export type SearchBoxPart = "previous" | "next" | "input" | "box";
 
@@ -640,28 +637,14 @@ export class SearchBoxElement extends Box {
 		Object.assign(this.navigation.style, { position: "absolute", right: 2, bottom: 0, flexDirection: "row" });
 		this.navigation.append(new TextBlock(" "), this.previous, this.separator, this.next, new TextBlock(" "));
 		this.append(frame, this.navigation);
-		this.lightUpUnderPointer(this.previous);
-		this.lightUpUnderPointer(this.next);
+		lightUpUnderPointer(this.previous, () => this.document);
+		lightUpUnderPointer(this.next, () => this.document);
 		this.addEventListener("pointerdown", (event) => {
 			const { target } = event;
 			const part =
 				target === this.previous ? "previous" : target === this.next ? "next" : target === this.input ? "input" : "box";
 			onPress(event, part);
 		});
-	}
-
-	/** Gives a button a background under the pointer, and a stronger one while the main button is down on it. */
-	private lightUpUnderPointer(button: TextBlock): void {
-		const paint = (background: StyleColor | undefined): void => {
-			const themed = this.document?.theme?.colors["text"] !== undefined;
-			button.style.backgroundColor = themed ? background : undefined;
-		};
-		button.addEventListener("pointerenter", () => paint(HOVERED_BUTTON));
-		button.addEventListener("pointerleave", () => paint(undefined));
-		button.addEventListener("pointerdown", (event) => {
-			if (event.button === "left") paint(PRESSED_BUTTON);
-		});
-		button.addEventListener("pointerup", () => paint(HOVERED_BUTTON));
 	}
 
 	/** Puts the box in the document, shows it on top of its top layer, and focuses its input. */
