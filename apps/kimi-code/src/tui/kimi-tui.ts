@@ -3980,6 +3980,7 @@ export class KimiTUI {
     this.surveyController.reset();
     this.streamingUI.discardPending();
     this.streamingUI.resetContinuation();
+    this.state.terminalState.notificationKeys.clear();
     this.resetSteerDeliveries();
     if (options?.keepQueuedMessages !== true) this.clearQueuedMessages();
     this.programStatus.resetSession();
