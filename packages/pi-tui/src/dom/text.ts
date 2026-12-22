@@ -5,6 +5,7 @@ import type { ParsedLine } from "./ansi-line.ts";
 import { backgroundOver, CellAttr, CONTINUATION, cellColor, SPACE } from "./cell-buffer.ts";
 import {
 	type BoxStyle,
+	boxAround,
 	type CanvasHooks,
 	type CharStyle,
 	Element,
@@ -523,28 +524,27 @@ function paintDecomposed(grapheme: string, x: number, style: RunStyle): void {
 	}
 }
 
-function textBounds(layout: TextLayout, start: number, end: number): Rect | undefined {
+/** One rect for each row the text between two rendered offsets takes, from the text's top left corner. */
+function textRects(layout: TextLayout, start: number, end: number): Rect[] {
 	const { lines } = layout;
-	let left = Number.POSITIVE_INFINITY;
-	let right = 0;
-	let top = -1;
-	let bottom = -1;
+	const rects: Rect[] = [];
 	for (let line = layout.lineIndexAt(start); line < lines.length && lines[line]!.start < end; line++) {
 		const { start: lineStart, end: lineEnd } = lines[line]!;
+		let left = -1;
+		let right = 0;
 		let x = 0;
 		for (let index = layout.graphemeIndexAt(lineStart); layout.graphemeStart(index) < lineEnd; index++) {
 			const offset = layout.graphemeStart(index);
 			const width = layout.graphemeWidth(index);
 			if (offset >= start && offset < end && width > 0) {
-				left = Math.min(left, x);
-				right = Math.max(right, x + width);
-				if (top < 0) top = line;
-				bottom = line;
+				if (left < 0) left = x;
+				right = x + width;
 			}
 			x += width;
 		}
+		if (left >= 0) rects.push({ x: left, y: line, width: right - left, height: 1 });
 	}
-	return top < 0 ? undefined : { x: left, y: top, width: right - left, height: bottom - top + 1 };
+	return rects;
 }
 
 export interface SelectableText {
@@ -687,23 +687,26 @@ export class Span extends Element {
 		repaintText(this);
 	}
 
-	/** The smallest box around the cells the span's text covers, which can take more than one row. */
-	override getBoundingClientRect(): Rect {
-		const empty = { x: 0, y: 0, width: 0, height: 0 };
+	/** One rect for each row the span's text takes, as a browser gives an inline element that wraps. */
+	override getClientRects(): readonly Rect[] {
 		let block: Element | null = this;
 		for (; block instanceof Span; block = block.parent) {
-			if (block.hidden) return empty;
+			if (block.hidden) return [];
 		}
-		if (!(block instanceof TextBlock)) return empty;
-		const blockRect = block.getBoundingClientRect();
-		if (blockRect.width === 0) return empty;
+		if (!(block instanceof TextBlock)) return [];
+		const { x, y, width } = block.getBoundingClientRect();
+		if (width === 0) return [];
 		const content = block[contentSymbol];
-		const bounds = withTemporaryText(() => {
-			const layout = layOut(content, blockRect.width);
+		const rects = withTemporaryText(() => {
+			const layout = layOut(content, width);
 			const { renderedStart, renderedEnd } = this[contentSymbol];
-			return textBounds(layout, renderedStart, renderedEnd);
+			return textRects(layout, renderedStart, renderedEnd);
 		});
-		if (!bounds) return empty;
-		return { ...bounds, x: blockRect.x + bounds.x, y: blockRect.y + bounds.y };
+		return rects.map((rect) => ({ ...rect, x: x + rect.x, y: y + rect.y }));
+	}
+
+	/** The smallest box around getClientRects(); all zeros when there are none. */
+	override getBoundingClientRect(): Rect {
+		return boxAround(this.getClientRects()) ?? { x: 0, y: 0, width: 0, height: 0 };
 	}
 }
