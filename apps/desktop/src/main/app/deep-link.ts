@@ -1,6 +1,11 @@
 import { isAbsolute } from 'node:path';
 
 import { app } from 'electron';
+import {
+  isAllowedRemotePluginInstallSource,
+  isValidPluginCatalogId,
+  type PluginInstallRequest,
+} from '@moonshot-ai/app-core/plugin-install-source';
 
 import { e2eWindowMode } from './e2e-mode';
 import { log, redactUrlForLog } from '../diagnostics/log';
@@ -65,6 +70,25 @@ function deepLinkPrPreviewNumber(parsed: URL): number | null {
   return PR_PARAM.test(raw) ? Number(raw) : null;
 }
 
+function deepLinkPluginInstall(parsed: URL, rawUrl: string): PluginInstallRequest | null {
+  if (parsed.host.toLowerCase() !== 'plugin-install') return null;
+  if (rawUrl.includes('\0')) return null;
+  if (parsed.username !== '' || parsed.password !== '' || parsed.hash !== '') return null;
+  if (parsed.pathname !== '' && parsed.pathname !== '/') return null;
+  const keys = [...parsed.searchParams.keys()];
+  if (keys.length !== 1) return null;
+  const key = keys[0];
+  if (key === 'source') {
+    const source = parsed.searchParams.get('source');
+    return isAllowedRemotePluginInstallSource(source) ? { source } : null;
+  }
+  if (key === 'id') {
+    const catalogId = parsed.searchParams.get('id');
+    return isValidPluginCatalogId(catalogId) ? { catalogId } : null;
+  }
+  return null;
+}
+
 function stableDeepLinkAllowed(): boolean {
   const version = app.getVersion();
   return !isCanaryVersion(version) && !isPreviewVersion(version);
@@ -83,6 +107,9 @@ export function isKnownDeepLink(url: string): boolean {
       if (parsed.host.toLowerCase() === 'plugins') {
         return isValidPluginDeepLink(parsed, url);
       }
+      if (parsed.host.toLowerCase() === 'plugin-install') {
+        return deepLinkPluginInstall(parsed, url) !== null;
+      }
       return deepLinkPrPreviewNumber(parsed) !== null;
     }
     if (parsed.protocol !== `${DEEP_LINK_SCHEME}:` || !stableDeepLinkAllowed()) {
@@ -94,6 +121,9 @@ export function isKnownDeepLink(url: string): boolean {
     }
     if (host === 'plugins') {
       return isValidPluginDeepLink(parsed, url);
+    }
+    if (host === 'plugin-install') {
+      return deepLinkPluginInstall(parsed, url) !== null;
     }
     if (host === 'open') {
       const root = parsed.searchParams.get('root');
@@ -164,6 +194,7 @@ export function handleDeepLink(
   openSession?: (sessionId: string) => void,
   openPrPreview?: (pr: number) => void,
   openPluginDeepLink?: (url: string) => void,
+  openPluginInstall?: (request: PluginInstallRequest) => void,
 ): void {
   if (!isKnownDeepLink(url)) {
     log.warn(`[kimi-desktop] ignoring unknown deep link: ${redactUrlForLog(url)}`);
@@ -171,6 +202,12 @@ export function handleDeepLink(
   }
   showMainWindow();
   const parsed = new URL(url);
+  const pluginInstall = deepLinkPluginInstall(parsed, url);
+  if (pluginInstall !== null) {
+    log.info(`[kimi-desktop] routing plugin install deep link: ${redactUrlForLog(url)}`);
+    openPluginInstall?.(pluginInstall);
+    return;
+  }
   if (parsed.protocol === `${CANARY_DEEP_LINK_SCHEME}:`) {
     if (parsed.host.toLowerCase() === 'plugins') {
       log.info(`[kimi-desktop] routing canary plugin deep link: ${redactUrlForLog(url)}`);

@@ -55,6 +55,7 @@ export * from './placeholderHtml';
 export * from './planMode';
 export * from './planUsage';
 export * from './pluginLinks';
+export * from './pluginInstallSource';
 export * from './providerForm';
 export * from './providerModelsFetch';
 export * from './providerPresets';

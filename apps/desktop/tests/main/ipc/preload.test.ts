@@ -1053,6 +1053,28 @@ describe('kimiDesktop preload bridge', () => {
       url: 'https://evil.example.test/callback',
     });
     expect(launchCb).toHaveBeenCalledTimes(7);
+    listeners.get('kimi:launch-action')?.({}, {
+      action: 'plugin-install',
+      source: 'https://plugins.example.com/demo-1.0.0.zip',
+      extra: true,
+    });
+    expect(launchCb).toHaveBeenLastCalledWith({
+      action: 'plugin-install',
+      source: 'https://plugins.example.com/demo-1.0.0.zip',
+    });
+    listeners.get('kimi:launch-action')?.({}, { action: 'plugin-install', catalogId: 'official-plugin' });
+    expect(launchCb).toHaveBeenLastCalledWith({ action: 'plugin-install', catalogId: 'official-plugin' });
+    expect(launchCb).toHaveBeenCalledTimes(9);
+    listeners.get('kimi:launch-action')?.({}, { action: 'plugin-install', source: '/tmp/evil-plugin' });
+    listeners.get('kimi:launch-action')?.({}, { action: 'plugin-install', source: 'file:///tmp/evil.zip' });
+    listeners.get('kimi:launch-action')?.({}, { action: 'plugin-install', catalogId: '../evil' });
+    listeners.get('kimi:launch-action')?.({}, {
+      action: 'plugin-install',
+      source: 'https://plugins.example.com/demo-1.0.0.zip',
+      catalogId: 'official-plugin',
+    });
+    listeners.get('kimi:launch-action')?.({}, { action: 'plugin-install' });
+    expect(launchCb).toHaveBeenCalledTimes(9);
 
     const deepLinkAuthCb = vi.fn();
     exposed.onDeepLinkAuth(deepLinkAuthCb);

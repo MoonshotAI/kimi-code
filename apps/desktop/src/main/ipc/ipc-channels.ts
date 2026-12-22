@@ -219,7 +219,8 @@ export type LaunchActionPayload =
   | { action: 'open-workspace'; root: string; newChat?: boolean }
   | { action: 'open-session'; sessionId: string }
   | { action: 'pr-preview'; pr: number }
-  | { action: 'plugin-deep-link'; url: string };
+  | { action: 'plugin-deep-link'; url: string }
+  | { action: 'plugin-install'; source?: string; catalogId?: string };
 
 export type RendererEventChannel =
   | typeof IPC.failureToast

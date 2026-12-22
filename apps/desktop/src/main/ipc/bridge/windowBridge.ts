@@ -125,7 +125,11 @@ export type LaunchActionPayload =
   | { action: 'open-workspace'; root: string; newChat?: boolean }
   | { action: 'open-session'; sessionId: string }
   | { action: 'pr-preview'; pr: number }
-  | { action: 'plugin-deep-link'; url: string };
+  | { action: 'plugin-deep-link'; url: string }
+  | { action: 'plugin-install'; source?: string; catalogId?: string };
+
+const LAUNCH_PLUGIN_CATALOG_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+const LAUNCH_PLUGIN_SOURCE = /^(?:https?:\/\/[^/?#\s\\]|git@[A-Za-z0-9.-]+:)[^\0\r\n]{0,2040}$/i;
 
 function asLaunchActionPayload(value: unknown): LaunchActionPayload | null {
   if (typeof value !== 'object' || value === null) {
@@ -138,6 +142,8 @@ function asLaunchActionPayload(value: unknown): LaunchActionPayload | null {
     sessionId?: unknown;
     pr?: unknown;
     url?: unknown;
+    source?: unknown;
+    catalogId?: unknown;
   };
   if (candidate.action === 'new-chat') {
     return { action: 'new-chat' };
@@ -165,6 +171,15 @@ function asLaunchActionPayload(value: unknown): LaunchActionPayload | null {
     !candidate.url.includes('\0')
   ) {
     return { action: 'plugin-deep-link', url: candidate.url };
+  }
+  if (candidate.action === 'plugin-install') {
+    if (candidate.source !== undefined && candidate.catalogId !== undefined) return null;
+    if (typeof candidate.source === 'string' && LAUNCH_PLUGIN_SOURCE.test(candidate.source)) {
+      return { action: 'plugin-install', source: candidate.source };
+    }
+    if (typeof candidate.catalogId === 'string' && LAUNCH_PLUGIN_CATALOG_ID.test(candidate.catalogId)) {
+      return { action: 'plugin-install', catalogId: candidate.catalogId };
+    }
   }
   return null;
 }

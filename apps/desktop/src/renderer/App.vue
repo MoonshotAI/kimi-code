@@ -27,7 +27,7 @@ import PluginDebugBanner from './components/plugins/PluginDebugBanner.vue';
 import PluginPageView from './components/plugins/PluginPageView.vue';
 import PluginSandboxStage from './components/plugins/PluginSandboxStage.vue';
 import { focusAfterTabClose, focusClosedPanelToggle } from './components/panel/tabCloseFocus';
-import { SessionAdminView, useSessionAdminBatch, PluginRuntimePermissionHost } from '@moonshot-ai/app-components';
+import { SessionAdminView, useSessionAdminBatch, PluginDeepLinkInstallDialog, PluginRuntimePermissionHost } from '@moonshot-ai/app-components';
 import { SelectionActionBubble } from '@moonshot-ai/app-components';
 import { MediaLightbox } from '@moonshot-ai/app-components';
 import { FileContextMenuHost } from '@moonshot-ai/app-components';
@@ -93,6 +93,7 @@ import { pickWorkspaceDirectoryWithFallback } from './lib/nativeWorkspacePicker'
 import type { AppConfig, AppConfigPatch, OAuthRegion } from './api/types';
 import { isPurePreviewFile, modelDisplayName, subagentEffortSuffix } from '@moonshot-ai/app-core/lib';
 import { stripSkillPrefix, skillCommandArgs } from '@moonshot-ai/app-core/lib';
+import { isAllowedRemotePluginInstallSource, parsePluginInstallQuery, stripPluginInstallQuery } from '@moonshot-ai/app-core/lib';
 import { TOWER_STATUS_PROMPT, TOWER_TEARDOWN_PROMPT } from '@moonshot-ai/app-core/lib';
 import { useSessionMentions } from '@moonshot-ai/app-core/composables';
 import { sessionDisplayStatus, type SessionDisplayStatus } from '@moonshot-ai/app-core/lib';
@@ -150,6 +151,13 @@ import type { BrowserSettingsSection } from '../shared/browser-data';
 
 const pluginDebugId = parsePluginDebugQuery(window.location.search);
 const isPluginDebugMode = pluginDebugId !== null;
+const startupPluginInstallSource = isPluginDebugMode ? null : parsePluginInstallQuery(window.location.search);
+{
+  const urlWithoutPluginInstall = stripPluginInstallQuery(window.location.href);
+  if (urlWithoutPluginInstall !== null) {
+    window.history.replaceState(window.history.state, '', urlWithoutPluginInstall);
+  }
+}
 clearEmbeddedServerCredential(window.location.search);
 initServerAuth();
 {
@@ -348,7 +356,38 @@ watch(
 
 useTrayAttention(client);
 
+const pluginInstallSource = ref<string | null>(null);
+
+function requestPluginInstall(source: string): void {
+  if (isPluginDebugMode || !isAllowedRemotePluginInstallSource(source)) return;
+  runWhenInitialized(client.initialized, () => {
+    pluginInstallSource.value = source;
+  });
+}
+
+function onPluginDeepLinkInstalled(payload: { plugin: { id: string; displayName: string }; updated: boolean }): void {
+  warningsStore().pushWarning({
+    severity: 'success',
+    title: t(payload.updated ? 'settings.plugins.deepLinkUpdateSuccess' : 'settings.plugins.deepLinkInstallSuccess', {
+      name: payload.plugin.displayName || payload.plugin.id,
+    }),
+  });
+}
+
+if (startupPluginInstallSource !== null) {
+  requestPluginInstall(startupPluginInstallSource);
+}
+
 useJumpList(client, (payload) => {
+  if (payload.action === 'plugin-install') {
+    const { source, catalogId } = payload;
+    if (source !== undefined) {
+      requestPluginInstall(source);
+    } else if (catalogId !== undefined) {
+      runWhenInitialized(client.initialized, () => openPluginSettings(catalogId));
+    }
+    return;
+  }
   if (payload.action === 'pr-preview') {
     prPreview.openModal(String(payload.pr));
     return;
@@ -3370,6 +3409,12 @@ function openPr(url: string): void {
     />
     <FileContextMenuHost />
     <PluginRuntimePermissionHost />
+    <PluginDeepLinkInstallDialog
+      v-if="!isPluginDebugMode"
+      :source="pluginInstallSource"
+      @close="pluginInstallSource = null"
+      @installed="onPluginDeepLinkInstalled"
+    />
     <ForcedUpgradeDialog ref="forcedUpgradeDialogRef" @update:visible="forcedUpgradeVisible = $event" />
     <DesktopAnnouncementDialog
       v-if="!isPluginDebugMode && announcement.current.value"
