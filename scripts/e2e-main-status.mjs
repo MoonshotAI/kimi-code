@@ -10,6 +10,7 @@ import { button, candidateSection, githubClient, heading, plain, readResults, se
 export const STATE_ARTIFACT = 'e2e-main-status';
 export const IN_A_ROW = 2;
 const RUNS_READ = 12;
+const BUILD = 'Build';
 const MOST_CASES = 8;
 const DOWNLOAD_TIMEOUT = 60_000;
 const OUTCOMES = { success: 'green', failure: 'red', timed_out: 'red', cancelled: 'red' };
@@ -51,7 +52,8 @@ export function decide(runs, state = { red: {}, recovered: [] }) {
       delete red[surface];
     }
   }
-  for (const surface of Object.keys(red)) if (!names.has(surface)) delete red[surface];
+  const built = ordered.filter(({ surfaces }) => surfaces.get(BUILD)?.outcome === 'green');
+  if (built.length >= IN_A_ROW) for (const surface of Object.keys(red)) if (!names.has(surface)) delete red[surface];
   const over = Object.keys(red).length === 0 && recovered.length > 0;
   return { broken, recovered: over ? recovered : [], state: { red, recovered: over ? [] : recovered } };
 }

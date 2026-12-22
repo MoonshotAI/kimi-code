@@ -28,7 +28,7 @@ function world(runs, { results = async () => [], commits = async () => ({ status
     visit: async (visible, options = {}) => {
       const outcome = await report({
         github: {
-          recentRuns: async () => runs.slice(0, visible).toReversed(),
+          recentRuns: async ({ most }) => runs.slice(0, visible).toReversed().slice(0, most),
           run: async id => {
             const found = runs.find(entry => String(entry.id) === String(id));
             return { id: found.id, run_attempt: 1, head_sha: found.sha, html_url: found.url, event: 'push', created_at: found.createdAt };
@@ -110,10 +110,20 @@ await test('announces another surface that breaks during a red spell, and the re
   assert.match(textOf(posted[1]), /还没恢复：TUI/);
 });
 
-await test('forgets a surface that no longer runs, so it does not hold back the recovery of the others', () => {
-  const { recovered, state } = decide(acp('success', 'success'), { red: { ACP: { since: '2026-11-30T00:00:00Z' }, 'Old surface': { since: '2026-11-30T00:00:00Z' } }, recovered: [] });
+await test('forgets a surface that no longer runs in builds that worked, so it does not hold back the recovery of the others', () => {
+  const since = '2026-11-30T00:00:00Z';
+  const green = [1, 2].map(id => run(id, { 'Build (optional)': 'success', 'ACP (optional)': 'success' }));
+  const { recovered, state } = decide(green, { red: { ACP: { since }, 'Old surface': { since } }, recovered: [] });
   assert.deepEqual(recovered.map(({ surface }) => surface), ['ACP']);
   assert.deepEqual(state, { red: {}, recovered: [] });
+});
+
+await test('does not announce a red surface again after a build outage longer than the runs it reads', async () => {
+  const jobs = (build, tests) => ({ 'Build (optional)': build, 'ACP (optional)': tests });
+  const runs = [jobs('success', 'success'), jobs('success', 'failure'), jobs('success', 'failure'), ...Array.from({ length: 12 }, () => jobs('failure', 'skipped')), jobs('success', 'failure'), jobs('success', 'failure')].map((conclusions, index) => run(index + 1, conclusions));
+  const { visit, posted } = world(runs);
+  for (let visible = 1; visible <= runs.length; visible += 1) await visit(visible);
+  assert.deepEqual(posted.map(card => card.header.title.content), ['主线 E2E 连续没通过 · ACP', '主线 E2E 连续没通过 · Build']);
 });
 
 await test('reads the run that triggered it even when the list does not show it yet', async () => {
@@ -148,5 +158,6 @@ await test('listens to the E2E workflow by its name and keeps the state under th
   const status = read('e2e-main-status.yml');
   assert.ok(status.includes(`workflows: [${e2e}]`));
   assert.ok(status.includes(`name: ${STATE_ARTIFACT}\n`));
+  assert.match(read('e2e.yml'), /\n {2}build:\n {4}name: Build \(optional\)\n/);
   assert.equal(read('e2e.yml').match(/if: .*github\.event_name == 'push' && failure\(\).*\n.*\n {8}with:\n {10}name: e2e-results-/g)?.length, 4);
 });
