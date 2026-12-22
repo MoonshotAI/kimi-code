@@ -47,6 +47,7 @@ import {
 	intersect,
 	invalidateLayout,
 	layoutSymbol,
+	leaveTopLayerIfRemoved,
 	markContainsPolled,
 	type Rect,
 	recountChildren,
@@ -487,7 +488,7 @@ export class LegacyComponentBridge implements LegacyMeasures {
 				? undefined
 				: this.project(component, { definite: true, insideScroll: false, measureMode: "stack", sizing: FILL });
 		this.attachRoot(document.root, root?.element);
-		this.unmountRemovedBoxes();
+		this.unmountRemovedBoxes(document.root);
 		layoutDocument(document, width, height, reusableOutput === undefined);
 		document.scrollingElement = this.primaryElement ?? null;
 		const rootBox: LayoutBox = root
@@ -554,10 +555,15 @@ export class LegacyComponentBridge implements LegacyMeasures {
 		this.attached = element;
 	}
 
-	private unmountRemovedBoxes(): void {
+	private unmountRemovedBoxes(documentRoot: Box): void {
+		let removed = false;
 		for (const node of this.previousMounted) {
-			if (this.nodes.get(node.component)?.element !== node.element) unmount(node.element);
+			if (this.nodes.get(node.component)?.element !== node.element) {
+				unmount(node.element);
+				removed = true;
+			}
 		}
+		if (removed) leaveTopLayerIfRemoved(documentRoot);
 	}
 
 	private project(component: Component, placement: Placement): BridgeNode {

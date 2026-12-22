@@ -1,10 +1,13 @@
 import { elementAt, type TuiDocument, topLayerRects } from "./document.ts";
 import {
 	bordersOf,
+	canFocusElement,
 	dispatchEvent,
 	type Element,
 	EMPTY_RECT,
+	giveFocus,
 	layoutSymbol,
+	nearestTopLayerOf,
 	type Rect,
 	ScrollView,
 	scrollMetricsSymbol,
@@ -220,6 +223,9 @@ export class DocumentPointer {
 					break;
 				}
 				const outside = layer !== undefined && onBackdrop(layer, input);
+				if (allowed && input.button === "left" && !outside) {
+					focusOnPress(this.document, target, layer);
+				}
 				const selects = allowed && input.button === "left" && layer instanceof Dialog;
 				this.pressed = { target, layer, button: input.button, onBackdrop: outside, selects, cancelled: !allowed };
 				if (selects) route = "selection";
@@ -518,4 +524,20 @@ function clamp(scroll: number, max: number): number {
 /** Whether the pointer is outside `layer`, on its backdrop, when the layer is a dialog. */
 function onBackdrop(layer: Element, input: PointerInput): boolean {
 	return layer instanceof Dialog && !contains(layer[layoutSymbol].rect, input.x, input.y);
+}
+
+/**
+ * Focuses the nearest focusable ancestor on a left press, and as in a browser scrolls nothing to it. Unlike a browser,
+ * pressing non-focusable display content keeps the current activeElement so terminal users can continue typing after
+ * scrolling or selecting output.
+ */
+function focusOnPress(document: TuiDocument, target: Element, layer: Element | undefined): void {
+	const current = document.activeElement;
+	const currentLayer = current ? nearestTopLayerOf(current) : undefined;
+	for (let element: Element | null = target; element; element = element === layer ? null : element.parent) {
+		if (!canFocusElement(element)) continue;
+		if (element instanceof Dialog && currentLayer === element) return;
+		giveFocus(element);
+		return;
+	}
 }

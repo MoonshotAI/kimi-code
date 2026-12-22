@@ -23,7 +23,6 @@ import {
 	type Element,
 	EMPTY_RECT,
 	hasDisplacedChildren,
-	hooksSymbol,
 	hostOf,
 	intersect,
 	layoutSymbol,
@@ -33,7 +32,7 @@ import {
 	rootOf,
 	ScrollView,
 	scrollMetricsSymbol,
-	type TopLayerHooks,
+	topLayerHooksOf,
 } from "./element.ts";
 import type { FrameLayer, ImagePlacement } from "./image-placement.ts";
 import { canvasHooksOf, childScreenRect, contentFrame, screenRect, withStandaloneLayout } from "./layout.ts";
@@ -43,6 +42,8 @@ import { inDocumentFrame, TextSweep, textSweepSymbol, withTemporaryText } from "
 export interface DocumentHost {
 	requestRender(): void;
 	readonly colorMode?: TerminalColorMode;
+	onDomFocusChange?(activeElement: Element | null): void;
+	captureLegacyFocus?(): (() => void) | undefined;
 }
 
 export interface CursorPosition {
@@ -88,6 +89,11 @@ export class TuiDocument {
 	constructor(host: DocumentHost) {
 		this.root = createDocumentRoot(host);
 		documents.set(this.root, this);
+	}
+
+	/** The element that currently holds keyboard focus in this document, or null when none does. */
+	get activeElement(): Element | null {
+		return this.root[layoutSymbol].extras?.activeElement ?? null;
 	}
 
 	/** The colors that elements name with themeColor(). Assigning another theme repaints the document. */
@@ -183,7 +189,7 @@ export function topLayerRects(document: TuiDocument, rowOffset = 0): TopLayerRec
 		rects.push({
 			element,
 			rect: { x: rect.x, y: rect.y - rowOffset, width: rect.width, height: rect.height },
-			modal: (element[hooksSymbol] as TopLayerHooks).modal === true,
+			modal: topLayerHooksOf(element).modal === true,
 		});
 	}
 	return rects;

@@ -20,12 +20,15 @@ import {
 	NOT_MEASURED,
 	PlacedRect,
 	type Rect,
+	requestFocusReveal,
 	rootOf,
 	ScrollView,
 	scrollbarRows,
 	scrollMetricsSymbol,
 	scrollIntoViewNow,
-	type TopLayerHooks,
+	scrollViewsToFocus,
+	topLayerHooksOf,
+	viewsShowFocus,
 } from "./element.ts";
 import { inDocumentFrame, textSweepSymbol } from "./text.ts";
 
@@ -70,6 +73,9 @@ export interface ContentFrame {
  * leaves are measured again first, unless `pollLeaves` is false because nothing they show can have changed since the
  * last layout. A ScrollView lays its content out as if it were not scrolled; painting subtracts its scrollLeft and
  * scrollTop.
+ *
+ * The views around the element that has the focus scroll with a layout that would take it, or its caret, out of them. One
+ * that the user scrolled away stays away.
  */
 export function layoutDocument(document: TuiDocument, columns: number, rows: number, pollLeaves = true): void {
 	const { root } = document;
@@ -78,10 +84,15 @@ export function layoutDocument(document: TuiDocument, columns: number, rows: num
 		return;
 	}
 	inDocumentFrame(document[textSweepSymbol], () => {
+		const extras = root[layoutSymbol].extras;
+		const focused = extras?.activeElement ?? undefined;
+		const followsFocus = focused !== undefined && viewsShowFocus(focused);
 		if (pollLeaves) poll(root);
 		placeOrForget(root, 0, 0, columns, rows);
 		layoutTopLayer(root, columns, rows);
+		const waitsForRoom = followsFocus && !scrollViewsToFocus(focused);
 		applyScrollRequests(root);
+		if (waitsForRoom) requestFocusReveal(focused);
 	});
 }
 
@@ -90,7 +101,7 @@ function layoutTopLayer(root: Box, columns: number, rows: number): void {
 	const stack = root[layoutSymbol].extras?.topLayer;
 	if (!stack) return;
 	for (const element of stack) {
-		const rect = (element[hooksSymbol] as TopLayerHooks).placeInTopLayer(columns, rows);
+		const rect = topLayerHooksOf(element).placeInTopLayer(columns, rows);
 		if (rect === undefined || rect.width <= 0 || rect.height <= 0) clearLayout(element);
 		else placeOrForget(element, rect.x, rect.y, rect.width, rect.height);
 	}
@@ -101,8 +112,11 @@ function applyScrollRequests(root: Box): void {
 	const requests = extras?.scrollRequests;
 	if (!extras || !requests) return;
 	extras.scrollRequests = undefined;
+	const { activeElement } = extras;
 	for (const [target, alignment] of requests) {
-		if (rootOf(target) === root) scrollIntoViewNow(target, alignment);
+		if (target !== null) {
+			if (rootOf(target) === root) scrollIntoViewNow(target, alignment);
+		} else if (activeElement && !scrollViewsToFocus(activeElement)) requestFocusReveal(activeElement);
 	}
 }
 
