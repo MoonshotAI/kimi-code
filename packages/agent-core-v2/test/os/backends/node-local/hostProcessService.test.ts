@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { execFileSync } from 'node:child_process';
-import { EventEmitter } from 'node:events';
+import { EventEmitter, once } from 'node:events';
 import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join as nativeJoin } from 'node:path';
@@ -575,13 +575,9 @@ describe.runIf(process.platform === 'win32')('HostProcessService killing a Git B
     const before = new Set(msysPids());
     const service = new HostProcessService();
 
-    for (let round = 0; round < 20; round++) {
-      const proc = await service.spawn(bash, ['-c', 'while :; do /usr/bin/sleep 0.01; echo; done']);
-      let lines = 0;
-      for await (const chunk of proc.stdout) {
-        lines += String(chunk).split('\n').length - 1;
-        if (lines >= 20) break;
-      }
+    for (let round = 0; round < 40; round++) {
+      const proc = await service.spawn(bash, ['-c', 'echo ready; while :; do ( : ); done']);
+      await once(proc.stdout, 'data');
       await proc.kill('SIGTERM');
       await proc.wait();
       await proc.dispose();
