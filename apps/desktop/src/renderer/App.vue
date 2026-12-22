@@ -1652,9 +1652,9 @@ const announcement = useDesktopAnnouncement({
   enabled: desktopBridge,
   clientVersion: typeof __KIMI_CLIENT_VERSION__ === 'string' ? __KIMI_CLIENT_VERSION__ : '',
   openExternal: (url) => window.open(url, '_blank', 'noopener'),
-  businessMember: async () => {
+  inBusinessWorkspace: async () => {
     await currentAccount.whenSettled();
-    return currentAccount.businessMember.value;
+    return currentAccount.inBusinessWorkspace.value;
   },
 });
 useStartupPopup({

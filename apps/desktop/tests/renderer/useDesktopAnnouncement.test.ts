@@ -37,7 +37,7 @@ function setup(overrides: Partial<DesktopAnnouncementDeps> = {}) {
     enabled: true,
     clientVersion: '1.7.1',
     openExternal,
-    businessMember: async () => false,
+    inBusinessWorkspace: async () => false,
     ...overrides,
   }))!;
   return { ...state, openExternal };
@@ -95,12 +95,12 @@ describe('useDesktopAnnouncement', () => {
     expect(mediaFailed.current.value).toBeNull();
   });
 
-  it('is never a candidate for a business member', async () => {
-    await expect(setup({ businessMember: async () => true }).evaluate()).resolves.toBe(false);
+  it('is never a candidate while working in a business workspace', async () => {
+    await expect(setup({ inBusinessWorkspace: async () => true }).evaluate()).resolves.toBe(false);
   });
 
-  it('is not a candidate while business membership cannot be told', async () => {
-    await expect(setup({ businessMember: async () => null }).evaluate()).resolves.toBe(false);
+  it('is not a candidate while the current workspace cannot be told', async () => {
+    await expect(setup({ inBusinessWorkspace: async () => null }).evaluate()).resolves.toBe(false);
   });
 
   it('is never a candidate outside the desktop app', async () => {

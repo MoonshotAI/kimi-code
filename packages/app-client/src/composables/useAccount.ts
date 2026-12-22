@@ -18,6 +18,15 @@ export function useAccount() {
     if (auth.workspacesStatus === 'ready') return auth.hasBusinessWorkspace;
     return auth.managedUserInfo?.workspaceName ? true : null;
   });
+  const inBusinessWorkspace = computed<boolean | null>(() => {
+    if (!auth.signedIn) return false;
+    if (auth.workspacesStatus === 'ready') {
+      const current = auth.currentManagedWorkspace;
+      if (current !== null) return current.kind === 'business';
+      if (!auth.hasBusinessWorkspace) return false;
+    }
+    return auth.managedUserInfo?.workspaceName ? true : null;
+  });
   const settled = computed(
     () => auth.authChecked && auth.userInfoStatus !== 'loading' && auth.workspacesStatus !== 'loading',
   );
@@ -38,5 +47,14 @@ export function useAccount() {
     for (const stop of stopWatchers) stop();
   });
 
-  return { signedIn, userInfo, isFree, userInfoStatus, workspacesStatus, businessMember, whenSettled };
+  return {
+    signedIn,
+    userInfo,
+    isFree,
+    userInfoStatus,
+    workspacesStatus,
+    businessMember,
+    inBusinessWorkspace,
+    whenSettled,
+  };
 }

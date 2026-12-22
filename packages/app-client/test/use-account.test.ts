@@ -100,6 +100,7 @@ describe('useAccount', () => {
     expect(state.userInfoStatus.value).toBe('idle');
     expect(state.workspacesStatus.value).toBe('idle');
     expect(state.businessMember.value).toBe(false);
+    expect(state.inBusinessWorkspace.value).toBe(false);
   });
 
   it('settles a personal account once both the profile and the workspaces load', async () => {
@@ -113,6 +114,7 @@ describe('useAccount', () => {
     expect(state.userInfoStatus.value).toBe('ready');
     expect(state.workspacesStatus.value).toBe('ready');
     expect(state.businessMember.value).toBe(false);
+    expect(state.inBusinessWorkspace.value).toBe(false);
   });
 
   it('waits for a slow workspaces list before settling', async () => {
@@ -158,6 +160,7 @@ describe('useAccount', () => {
 
     expect(state.workspacesStatus.value).toBe('error');
     expect(state.businessMember.value).toBeNull();
+    expect(state.inBusinessWorkspace.value).toBeNull();
   });
 
   it('falls back to the business workspace name on the profile when the workspaces list fails', async () => {
@@ -171,6 +174,38 @@ describe('useAccount', () => {
     await state.whenSettled();
 
     expect(state.businessMember.value).toBe(true);
+    expect(state.inBusinessWorkspace.value).toBe(true);
+  });
+
+  it('is in a business workspace only while a business workspace is current', async () => {
+    mockApi({ workspaces: { kind: 'ok', workspaces: [{ ...personal, current: false }, business({ current: true })] } });
+    const state = account();
+
+    await authStore().checkAuth();
+    await state.whenSettled();
+
+    expect(state.inBusinessWorkspace.value).toBe(true);
+  });
+
+  it('is not in a business workspace when a business member works in the personal workspace', async () => {
+    mockApi({ workspaces: { kind: 'ok', workspaces: [personal, business()] } });
+    const state = account();
+
+    await authStore().checkAuth();
+    await state.whenSettled();
+
+    expect(state.businessMember.value).toBe(true);
+    expect(state.inBusinessWorkspace.value).toBe(false);
+  });
+
+  it('is not in a business workspace when the list marks no current entry and has no business', async () => {
+    mockApi({ workspaces: { kind: 'ok', workspaces: [{ ...personal, current: false }] } });
+    const state = account();
+
+    await authStore().checkAuth();
+    await state.whenSettled();
+
+    expect(state.inBusinessWorkspace.value).toBe(false);
   });
 
   it('reports a failed profile fetch', async () => {
