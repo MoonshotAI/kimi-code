@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs, stripVTControlCharacters } from 'node:util';
 
-import { button, candidateSection, githubClient, heading, plain, readResults, send, shortened, triageRequest, triageUser } from './e2e-nightly-notify.mjs';
+import { CASE_STATUSES, button, candidateSection, githubClient, heading, plain, readResults, send, shortened, triageRequest, triageUser } from './e2e-nightly-notify.mjs';
 
 export const WATCHED = {
   E2E: { label: '主线 E2E', workflow: 'e2e.yml', state: 'main-status-e2e', greensToRecover: 2, builtBy: 'Build' },
@@ -117,13 +117,13 @@ function card(template, title, elements) {
 
 function caseLines(results) {
   const cases = new Map();
-  for (const { project, title, note } of results.flatMap(result => result.failures ?? [])) {
-    const seen = cases.get(title) ?? { projects: new Set(), note };
+  for (const { project, title, status, note } of results.flatMap(result => result.failures ?? [])) {
+    const seen = cases.get(title) ?? { projects: new Set(), status, note };
     seen.projects.add(project);
     cases.set(title, seen);
   }
   const errors = [...new Set(results.flatMap(result => [...(result.errors ?? []), ...(result.unreadable === undefined ? [] : [result.unreadable])]))].slice(0, MOST_CASES).map(error => `· 用例以外的错误：${shortened(error)}`);
-  const lines = [...cases].slice(0, MOST_CASES).map(([title, { projects, note }]) => `· ${title}（${[...projects].join('、')}）${note ? `：${shortened(note)}` : ''}`);
+  const lines = [...cases].slice(0, MOST_CASES).map(([title, { projects, status, note }]) => `· ${title}（${[...projects].join('、')}）${CASE_STATUSES[status] ?? ''}${note ? `：${shortened(note)}` : ''}`);
   return [...lines, ...(cases.size > MOST_CASES ? [`……另有 ${cases.size - MOST_CASES} 条，完整的在运行页的摘要里`] : []), ...errors];
 }
 

@@ -19,11 +19,17 @@ export function repeatPlan(day) {
 const extendedRun = "(github.event_name == 'schedule' || inputs.notify || inputs.recordings || contains(github.event.pull_request.labels.*.name, 'e2e-recordings'))";
 const tuiVariant = "${{ matrix.variant && format(' {0}', matrix.variant) || '' }}";
 
-function pushJob(job, name) {
+function jobLimit(job) {
   const limit = job['timeout-minutes'];
-  if (Number.isInteger(limit)) return { name, minutes: limit };
+  if (Number.isInteger(limit)) return limit;
   const expression = /^\$\{\{\s*(.+?)\s+&&\s+\d+\s+\|\|\s+(\d+)\s*\}\}$/.exec(limit);
-  return { name, minutes: expression?.[1] === extendedRun ? Number(expression[2]) : null };
+  return expression?.[1] === extendedRun ? Number(expression[2]) : null;
+}
+
+function pushJob(job, name) {
+  const limit = jobLimit(job);
+  const suite = Number(job.steps.find(step => step.id === 'suite').env?.E2E_SUITE_MINUTES ?? Infinity);
+  return { name, minutes: limit === null ? null : Math.min(limit, suite) };
 }
 
 export function reportPlan({ macos = true, yaml = readFileSync(workflow, 'utf8') } = {}) {
