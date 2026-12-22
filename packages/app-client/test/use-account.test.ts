@@ -52,10 +52,6 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-function flush(): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, 0));
-}
-
 function mockApi(options: {
   auth?: unknown;
   userInfo?: ManagedUserInfo;
@@ -124,14 +120,14 @@ describe('useAccount', () => {
     let settled = false;
 
     await authStore().checkAuth();
-    void state.whenSettled().then(() => { settled = true; });
-    await flush();
+    const whenSettled = state.whenSettled().then(() => { settled = true; });
+    await vi.waitFor(() => expect(state.userInfoStatus.value).toBe('ready'));
 
     expect(state.workspacesStatus.value).toBe('loading');
     expect(settled).toBe(false);
 
     workspaces.resolve({ kind: 'ok', workspaces: [personal, business()] });
-    await flush();
+    await whenSettled;
 
     expect(settled).toBe(true);
     expect(state.businessMember.value).toBe(true);
