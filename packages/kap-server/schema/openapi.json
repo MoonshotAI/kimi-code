@@ -7391,6 +7391,7 @@
           "enum": [
             "session:read",
             "session:write",
+            "session:interactions",
             "workspace:read",
             "workspace:sessions",
             "workspace:all",

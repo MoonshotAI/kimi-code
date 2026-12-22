@@ -97,6 +97,7 @@ import type {
   promptSubmitResultSchema,
   providerCatalogItemSchema,
   providerCollectionActionBodySchema,
+  pendingInteractionSchema,
   providerConfigResponseSchema,
   pushEventSchema,
   questionAnswerSchema,
@@ -283,6 +284,8 @@ export type WireQuestionAnswer = z.infer<typeof questionAnswerSchema>;
 export type WireQuestionResponse = z.infer<typeof questionResponseSchema>;
 
 export type WireInteraction = z.infer<typeof interactionEventMessageSchema>;
+
+export type WirePendingInteraction = z.infer<typeof pendingInteractionSchema>;
 
 export type WireTaskState = z.infer<typeof taskStateSchema>;
 

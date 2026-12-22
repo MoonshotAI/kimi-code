@@ -80,12 +80,16 @@ const SCOPE_USAGE_RULES: ReadonlyArray<{
 }> = [
   {
     scope: 'session:read',
-    pattern: /\bctx\.session\.(?:getCurrent|get|getMessages|listTurns|onEvent)\s*\(/,
+    pattern: /\bctx\.session\.(?:getCurrent|get|getMessages|listTurns|onEvent|runPrompt|ask)\s*\(/,
   },
   {
     scope: 'session:write',
     pattern:
-      /\b(?:ctx\.session\.(?:sendPrompt|fillDraft|steer|cancel)|ctx\.composer\.insertReference)\s*\(/,
+      /\b(?:ctx\.session\.(?:sendPrompt|runPrompt|ask|fillDraft|steer|cancel|rename|generateTitle|compact|undo)|ctx\.composer\.insertReference)\s*\(/,
+  },
+  {
+    scope: 'session:interactions',
+    pattern: /\bctx\.session\.(?:respondApproval|respondQuestion)\s*\(/,
   },
   {
     scope: 'workspace:read',
@@ -93,7 +97,8 @@ const SCOPE_USAGE_RULES: ReadonlyArray<{
   },
   {
     scope: 'workspace:sessions',
-    pattern: /\bctx\.workspace\.(?:createSession|openSession|activateSession|removeMergedWorktree|removeWorktree)\s*\(/,
+    pattern:
+      /\b(?:ctx\.workspace\.(?:createSession|openSession|activateSession|removeMergedWorktree|removeWorktree|forkSession|archiveSession|restoreSession|deleteSession)|ctx\.session\.fork)\s*\(/,
   },
   {
     scope: 'workspace:all',

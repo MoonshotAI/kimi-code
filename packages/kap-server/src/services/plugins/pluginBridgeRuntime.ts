@@ -442,6 +442,87 @@ export function createPluginFetch(
   };
 }
 
+const RUN_PROMPT_DEFAULT_TIMEOUT_MS = 300000;
+const RUN_PROMPT_STREAM_TYPES = new Set(['message.delta', 'thinking.delta', 'tool.call', 'interaction.pending']);
+
+function createRunPromptAbortError(signal) {
+  const reason = signal ? signal.reason : undefined;
+  if (reason instanceof Error && reason.name === 'AbortError') return reason;
+  const err = new Error('ctx.session.runPrompt was aborted');
+  err.name = 'AbortError';
+  err.code = 'ABORT_ERR';
+  if (reason !== undefined) err.cause = reason;
+  return err;
+}
+
+function createRunPromptTimeoutError(timeoutMs, sessionId) {
+  const err = new Error(
+    'ctx.session.runPrompt timed out after ' + timeoutMs + 'ms waiting for session "' + sessionId + '" to finish its turn',
+  );
+  err.name = 'TimeoutError';
+  err.code = 'TIMEOUT';
+  return err;
+}
+
+function waitMs(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function turnIncludesPrompt(turn, promptId) {
+  if (Array.isArray(turn.prompt_ids) && turn.prompt_ids.includes(promptId)) return true;
+  const items = Array.isArray(turn.items) ? turn.items : [];
+  return items.some(
+    (item) =>
+      item &&
+      item.type === 'user_message' &&
+      Array.isArray(item.prompt_ids) &&
+      item.prompt_ids.includes(promptId),
+  );
+}
+
+function pickRunPromptTurn(turns, promptId) {
+  const candidates = (Array.isArray(turns) ? turns : [])
+    .filter((turn) => turn && typeof turn === 'object' && turn.kind !== 'system')
+    .slice()
+    .sort((a, b) => (Number(a.ordinal) || 0) - (Number(b.ordinal) || 0));
+  if (promptId) {
+    for (let i = candidates.length - 1; i >= 0; i -= 1) {
+      if (turnIncludesPrompt(candidates[i], promptId)) return candidates[i];
+    }
+    return null;
+  }
+  return candidates.length > 0 ? candidates[candidates.length - 1] : null;
+}
+
+function extractTurnText(turn) {
+  const texts = [];
+  const thoughts = [];
+  const items = turn && Array.isArray(turn.items) ? turn.items : [];
+  for (const item of items) {
+    if (!item || typeof item.text !== 'string' || item.text.length === 0) continue;
+    if (item.type === 'assistant_message') texts.push(item.text);
+    else if (item.type === 'reasoning') thoughts.push(item.text);
+  }
+  return { text: texts.join('\\n\\n'), thinking: thoughts.join('\\n\\n') };
+}
+
+function toRunPromptStreamChunk(ev) {
+  const data = ev.data && typeof ev.data === 'object' ? ev.data : {};
+  const chunk = { type: ev.type };
+  if (ev.type === 'message.delta' || ev.type === 'thinking.delta') {
+    chunk.delta = typeof ev.delta === 'string' ? ev.delta : typeof data.delta === 'string' ? data.delta : '';
+    chunk.fullText =
+      typeof ev.fullText === 'string' ? ev.fullText : typeof data.fullText === 'string' ? data.fullText : '';
+  } else if (ev.type === 'tool.call') {
+    chunk.toolCallId = typeof data.toolCallId === 'string' ? data.toolCallId : ev.toolCallId;
+    chunk.toolName = typeof data.toolName === 'string' ? data.toolName : ev.toolName;
+    chunk.status = typeof data.status === 'string' ? data.status : ev.status;
+  } else {
+    chunk.interaction = ev.data ?? null;
+  }
+  return chunk;
+}
+
 export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
   const viewMode = initialEnv.viewMode === 'sessionCard' ? 'sessionCard' : 'primary';
   const targetCardId = typeof initialEnv.targetCardId === 'string' ? initialEnv.targetCardId : '';
@@ -529,6 +610,221 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
       pendingRpc.set(id, { resolve, reject });
       port.postMessage({ type: 'rpc.request', id, method, params });
     });
+  }
+
+  function retainSessionWatch(sessionId, forceSubscribe) {
+    const count = (watchedSessionCounts.get(sessionId) ?? 0) + 1;
+    watchedSessionCounts.set(sessionId, count);
+    if (count === 1 || forceSubscribe) {
+      return rpc('session.subscribeEvents', { sessionId });
+    }
+    return Promise.resolve(null);
+  }
+
+  function releaseSessionWatch(sessionId) {
+    const next = (watchedSessionCounts.get(sessionId) ?? 1) - 1;
+    if (next <= 0) {
+      watchedSessionCounts.delete(sessionId);
+      void rpc('session.unsubscribeEvents', { sessionId }).catch(() => {});
+    } else {
+      watchedSessionCounts.set(sessionId, next);
+    }
+  }
+
+  async function resolveRunPromptTurn(sessionId, promptId) {
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const turns = await rpc('session.listTurns', { sessionId, limit: 2 });
+      const turn = pickRunPromptTurn(turns, promptId);
+      if (turn && turn.status !== 'running') {
+        const extracted = extractTurnText(turn);
+        return {
+          sessionId,
+          text: extracted.text,
+          thinking: extracted.thinking,
+          outcome: typeof turn.outcome === 'string' ? turn.outcome : 'completed',
+          turn,
+          ...(promptId ? { promptId } : {}),
+        };
+      }
+      if (!turn && promptId) return null;
+      await waitMs(150);
+    }
+    return null;
+  }
+
+  async function runPromptImpl(input) {
+    const opts =
+      typeof input === 'string'
+        ? { prompt: input }
+        : input && typeof input === 'object'
+          ? input
+          : null;
+    if (!opts) {
+      throw new TypeError('ctx.session.runPrompt requires a prompt string or an options object');
+    }
+    const promptText =
+      typeof opts.prompt === 'string' ? opts.prompt : typeof opts.text === 'string' ? opts.text : '';
+    if (!promptText.trim()) {
+      throw new TypeError('ctx.session.runPrompt requires a non-empty prompt');
+    }
+    const onStream = typeof opts.onStream === 'function' ? opts.onStream : null;
+    const signal =
+      opts.signal && typeof opts.signal === 'object' && typeof opts.signal.addEventListener === 'function'
+        ? opts.signal
+        : null;
+    const navigateToChat = opts.navigateToChat === true;
+    const timeoutMs =
+      typeof opts.timeoutMs === 'number' && Number.isFinite(opts.timeoutMs) && opts.timeoutMs > 0
+        ? opts.timeoutMs
+        : RUN_PROMPT_DEFAULT_TIMEOUT_MS;
+    if (signal && signal.aborted) throw createRunPromptAbortError(signal);
+
+    let sessionId = typeof opts.sessionId === 'string' ? opts.sessionId.trim() : '';
+    if (!sessionId) {
+      const hidden = opts.hidden !== false;
+      const hasWorktree = Boolean(opts.worktree && typeof opts.worktree === 'object');
+      const tools =
+        opts.tools === 'none' || opts.tools === 'default'
+          ? opts.tools
+          : hidden && !hasWorktree
+            ? 'none'
+            : undefined;
+      const createPayload = { hidden };
+      if (tools) createPayload.tools = tools;
+      for (const key of ['title', 'workspaceId', 'model', 'agentProfileId']) {
+        if (typeof opts[key] === 'string' && opts[key].trim().length > 0) createPayload[key] = opts[key];
+      }
+      if (opts.permissionMode === 'manual' || opts.permissionMode === 'auto') {
+        createPayload.permissionMode = opts.permissionMode;
+      }
+      if (hasWorktree) {
+        createPayload.worktree =
+          typeof opts.worktree.sourceBranch === 'string' ? { sourceBranch: opts.worktree.sourceBranch } : {};
+      }
+      const created = await rpc('workspace.createSession', createPayload);
+      sessionId = created && typeof created.id === 'string' ? created.id : '';
+      if (!sessionId) throw new Error('ctx.session.runPrompt could not create a session');
+      if (signal && signal.aborted) throw createRunPromptAbortError(signal);
+    }
+
+    let promptId = '';
+    let sent = false;
+    let settled = false;
+    let checking = false;
+    let recheck = false;
+    let endSeenBeforeSend = false;
+    let watching = false;
+    let timer = null;
+    let abortListener = null;
+    let streamSub = null;
+    let resolveRun;
+    let rejectRun;
+    const done = new Promise((resolve, reject) => {
+      resolveRun = resolve;
+      rejectRun = reject;
+    });
+
+    const cleanup = () => {
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      if (abortListener && signal) {
+        signal.removeEventListener('abort', abortListener);
+        abortListener = null;
+      }
+      if (streamSub) {
+        streamSub.dispose();
+        streamSub = null;
+      }
+      if (watching) {
+        watching = false;
+        releaseSessionWatch(sessionId);
+      }
+    };
+    const fail = (err) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      rejectRun(err);
+    };
+    const succeed = (value) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolveRun(value);
+    };
+    const checkTurnEnd = async () => {
+      if (settled) return;
+      if (checking) {
+        recheck = true;
+        return;
+      }
+      checking = true;
+      try {
+        do {
+          recheck = false;
+          const result = await resolveRunPromptTurn(sessionId, promptId);
+          if (result) {
+            succeed(result);
+            return;
+          }
+        } while (recheck && !settled);
+      } catch (err) {
+        fail(err);
+      } finally {
+        checking = false;
+      }
+    };
+
+    streamSub = addChannelListener('session.event', (ev) => {
+      if (settled || !ev || ev.sessionId !== sessionId) return;
+      if (ev.type === 'turn.end') {
+        if (!sent) {
+          endSeenBeforeSend = true;
+          return;
+        }
+        void checkTurnEnd();
+        return;
+      }
+      if (!onStream || !RUN_PROMPT_STREAM_TYPES.has(ev.type)) return;
+      if (typeof ev.agentId === 'string' && ev.agentId !== 'main') return;
+      try {
+        onStream(toRunPromptStreamChunk(ev));
+      } catch {}
+    });
+    watching = true;
+
+    if (signal) {
+      abortListener = () => {
+        if (settled) return;
+        if (opts.cancelOnAbort !== false) {
+          void rpc('session.cancel', { sessionId }).catch(() => {});
+        }
+        fail(createRunPromptAbortError(signal));
+      };
+      signal.addEventListener('abort', abortListener, { once: true });
+    }
+    timer = setTimeout(() => {
+      fail(createRunPromptTimeoutError(timeoutMs, sessionId));
+    }, timeoutMs);
+
+    try {
+      await retainSessionWatch(sessionId, true);
+      if (settled) return await done;
+      const sendResult = await rpc('session.sendPrompt', {
+        sessionId,
+        text: promptText,
+        background: !navigateToChat,
+        navigateToChat,
+      });
+      promptId = sendResult && typeof sendResult.promptId === 'string' ? sendResult.promptId : '';
+      sent = true;
+      if (endSeenBeforeSend) void checkTurnEnd();
+    } catch (err) {
+      fail(err);
+    }
+    return done;
   }
 
   async function mountRegisteredView(viewKind, viewId, targetContainer) {
@@ -1194,11 +1490,7 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
           : cb;
         const sub = addChannelListener('session.event', wrapped);
         if (filterSessionId) {
-          const count = (watchedSessionCounts.get(filterSessionId) ?? 0) + 1;
-          watchedSessionCounts.set(filterSessionId, count);
-          if (count === 1) {
-            void rpc('session.subscribeEvents', { sessionId: filterSessionId }).catch(() => {});
-          }
+          void retainSessionWatch(filterSessionId, false).catch(() => {});
         } else if (!sessionEventsSubscribed) {
           sessionEventsSubscribed = true;
           void rpc('session.subscribeEvents', {}).catch(() => {});
@@ -1206,13 +1498,7 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
         return toHybridDisposable(() => {
           sub();
           if (filterSessionId) {
-            const next = (watchedSessionCounts.get(filterSessionId) ?? 1) - 1;
-            if (next <= 0) {
-              watchedSessionCounts.delete(filterSessionId);
-              void rpc('session.unsubscribeEvents', { sessionId: filterSessionId }).catch(() => {});
-            } else {
-              watchedSessionCounts.set(filterSessionId, next);
-            }
+            releaseSessionWatch(filterSessionId);
           } else {
             const set = eventListeners.get('session.event');
             if (sessionEventsSubscribed && (!set || set.size === 0)) {
@@ -1224,10 +1510,20 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
       },
       sendPrompt(inputOrSessionId, maybeText) {
         if (typeof inputOrSessionId === 'string' && typeof maybeText === 'string') {
-          return rpc('session.sendPrompt', { sessionId: inputOrSessionId, text: maybeText });
+          return rpc('session.sendPrompt', {
+            sessionId: inputOrSessionId,
+            text: maybeText,
+            background: true,
+          });
         }
         const payload = typeof inputOrSessionId === 'string' ? { text: inputOrSessionId } : inputOrSessionId;
         return rpc('session.sendPrompt', payload);
+      },
+      runPrompt(input) {
+        return runPromptImpl(input);
+      },
+      ask(input) {
+        return runPromptImpl(input);
       },
       fillDraft(input) {
         const payload = typeof input === 'string' ? { text: input } : input;
@@ -1243,6 +1539,64 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
       cancel(opts = {}) {
         const payload = typeof opts === 'string' ? { sessionId: opts } : opts;
         return rpc('session.cancel', payload).then(() => undefined);
+      },
+      rename(sessionIdOrOpts, maybeTitle) {
+        const payload =
+          typeof sessionIdOrOpts === 'string'
+            ? { sessionId: sessionIdOrOpts, title: typeof maybeTitle === 'string' ? maybeTitle : '' }
+            : { ...(sessionIdOrOpts || {}) };
+        return rpc('session.rename', payload);
+      },
+      generateTitle(sessionIdOrOpts, maybeOpts) {
+        const payload =
+          typeof sessionIdOrOpts === 'string'
+            ? { ...(maybeOpts || {}), sessionId: sessionIdOrOpts }
+            : { ...(sessionIdOrOpts || {}) };
+        return rpc('session.generateTitle', payload);
+      },
+      compact(sessionIdOrOpts, maybeOpts) {
+        const payload =
+          typeof sessionIdOrOpts === 'string'
+            ? typeof maybeOpts === 'string'
+              ? { sessionId: sessionIdOrOpts, instruction: maybeOpts }
+              : { ...(maybeOpts || {}), sessionId: sessionIdOrOpts }
+            : { ...(sessionIdOrOpts || {}) };
+        return rpc('session.compact', payload);
+      },
+      undo(sessionIdOrOpts, maybeTurnId) {
+        const payload =
+          typeof sessionIdOrOpts === 'string'
+            ? typeof maybeTurnId === 'string'
+              ? { sessionId: sessionIdOrOpts, turnId: maybeTurnId }
+              : { ...(maybeTurnId || {}), sessionId: sessionIdOrOpts }
+            : { ...(sessionIdOrOpts || {}) };
+        return rpc('session.undo', payload);
+      },
+      fork(sessionIdOrOpts, maybeOpts) {
+        const payload =
+          typeof sessionIdOrOpts === 'string'
+            ? { ...(maybeOpts || {}), sessionId: sessionIdOrOpts }
+            : { ...(sessionIdOrOpts || {}) };
+        return rpc('session.fork', payload);
+      },
+      listInteractions(sessionIdOrOpts) {
+        const payload =
+          typeof sessionIdOrOpts === 'string'
+            ? { sessionId: sessionIdOrOpts }
+            : { ...(sessionIdOrOpts || {}) };
+        return rpc('session.listInteractions', payload);
+      },
+      respondApproval(input) {
+        if (!input || typeof input !== 'object') {
+          throw new TypeError('ctx.session.respondApproval requires an options object');
+        }
+        return rpc('session.respondApproval', { ...input });
+      },
+      respondQuestion(input) {
+        if (!input || typeof input !== 'object') {
+          throw new TypeError('ctx.session.respondQuestion requires an options object');
+        }
+        return rpc('session.respondQuestion', { ...input });
       },
     },
     workspace: {
@@ -1273,6 +1627,28 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
       removeWorktree(input) {
         const sessionId = typeof input === 'string' ? input : input?.sessionId;
         return rpc('workspace.removeWorktree', { sessionId });
+      },
+      forkSession(sessionIdOrOpts, maybeOpts) {
+        const payload =
+          typeof sessionIdOrOpts === 'string'
+            ? { ...(maybeOpts || {}), sessionId: sessionIdOrOpts }
+            : { ...(sessionIdOrOpts || {}) };
+        return rpc('workspace.forkSession', payload);
+      },
+      archiveSession(input) {
+        const sessionId = typeof input === 'string' ? input : input?.sessionId;
+        return rpc('workspace.archiveSession', { sessionId });
+      },
+      restoreSession(input) {
+        const sessionId = typeof input === 'string' ? input : input?.sessionId;
+        return rpc('workspace.restoreSession', { sessionId });
+      },
+      deleteSession(input, maybeOpts) {
+        const payload =
+          typeof input === 'string'
+            ? { ...(maybeOpts || {}), sessionId: input }
+            : { ...(input || {}) };
+        return rpc('workspace.deleteSession', payload);
       },
     },
     tools: {

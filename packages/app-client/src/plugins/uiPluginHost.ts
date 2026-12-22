@@ -13,6 +13,7 @@ import { serializeMention, serializeQuote } from '@moonshot-ai/app-composer/mode
 import { liveComposerEditorFor } from '@moonshot-ai/app-composer/runtime';
 import { ICONS, type IconName } from '@moonshot-ai/app-ui/icons';
 import type {
+  AppApprovalRequest,
   AppPluginCapabilities,
   AppPluginDiagnosticLogKind,
   AppPluginPermissionScope,
@@ -22,13 +23,21 @@ import type {
   AppPluginUiGovernance,
   AppPluginUiManifest,
   AppPluginUiPermissions,
+  AppQuestionRequest,
+  AppSessionInteractions,
+  ApprovalDecision,
   GitStatusEntry,
   KimiEventConnection,
   KimiWebApi,
   PluginWsHookEventType,
   PluginWsHookInvokeFrame,
   PluginWsToolCallFrame,
+  QuestionAnswer,
 } from '@moonshot-ai/app-core/api';
+import type {
+  ConversationFrame,
+  ConversationItem,
+} from '@moonshot-ai/app-core/conversation';
 import {
   composerSessionScope,
   encodePluginItemUrl,
@@ -62,6 +71,7 @@ import { sessionInfoStore } from '../stores/sessionInfo';
 import { sessionShellStore } from '../stores/sessionShell';
 import { sessionsStore } from '../stores/sessions';
 import { workspacesStore } from '../stores/workspaces';
+import { onPluginConversationFrame } from './pluginConversationTap';
 import {
   PLUGIN_RESOLVE_CONTEXT_TIMEOUT_MS,
   registerPluginMentionContextResolver,
@@ -1258,6 +1268,7 @@ function releaseWatchedSession(instance: PluginSandboxInstance, sessionId: strin
   if (next <= 0) {
     globalWatchedSessionRefs.delete(sessionId);
     globalWatchedSessionVersion.value += 1;
+    forgetPluginStreamSession(sessionId);
     const isActiveInApp = sessionsStore().activeSessionId === sessionId;
     if (!isActiveInApp) {
       getEventConn()?.unsubscribeConversation(sessionId, ['main']);
@@ -1283,6 +1294,321 @@ function flushPendingDeepLinks(instance: PluginSandboxInstance): void {
       query: link.query,
       rawUrl: link.rawUrl,
     });
+  }
+}
+
+function resolvePluginTargetSessionId(params: Record<string, unknown>): string {
+  const explicit = typeof params['sessionId'] === 'string' ? params['sessionId'].trim() : '';
+  return explicit || sessionsStore().activeSessionId || '';
+}
+
+function requirePluginTargetSessionId(params: Record<string, unknown>, method: string): string {
+  const sessionId = resolvePluginTargetSessionId(params);
+  if (!sessionId) throw new Error(`${method} requires sessionId (no active session)`);
+  return sessionId;
+}
+
+function requireExplicitPluginSessionId(params: Record<string, unknown>, method: string): string {
+  const sessionId = typeof params['sessionId'] === 'string' ? params['sessionId'].trim() : '';
+  if (!sessionId) throw new Error(`${method} requires sessionId`);
+  return sessionId;
+}
+
+function readPluginInteractionId(params: Record<string, unknown>, alias: string): string {
+  const primary = params['interactionId'];
+  if (typeof primary === 'string' && primary.trim().length > 0) return primary.trim();
+  const fallback = params[alias];
+  return typeof fallback === 'string' ? fallback.trim() : '';
+}
+
+function toPluginApprovalInteraction(approval: AppApprovalRequest): Record<string, unknown> {
+  return {
+    kind: 'approval',
+    interactionId: approval.approvalId,
+    approvalId: approval.approvalId,
+    sessionId: approval.sessionId,
+    ...(approval.agentId !== undefined ? { agentId: approval.agentId } : {}),
+    ...(approval.turnId !== undefined ? { turnId: approval.turnId } : {}),
+    toolCallId: approval.toolCallId,
+    toolName: approval.toolName,
+    action: approval.action,
+    display: approval.display ?? null,
+    ...(approval.approvalDetail !== undefined ? { approvalDetail: approval.approvalDetail } : {}),
+  };
+}
+
+function toPluginQuestionInteraction(question: AppQuestionRequest): Record<string, unknown> {
+  return {
+    kind: 'question',
+    interactionId: question.questionId,
+    questionId: question.questionId,
+    sessionId: question.sessionId,
+    ...(question.agentId !== undefined ? { agentId: question.agentId } : {}),
+    ...(question.turnId !== undefined ? { turnId: question.turnId } : {}),
+    ...(question.toolCallId !== undefined ? { toolCallId: question.toolCallId } : {}),
+    questions: question.questions,
+  };
+}
+
+function normalizePluginQuestionAnswer(raw: unknown): QuestionAnswer | null {
+  if (typeof raw === 'string') {
+    return raw.length > 0 ? { kind: 'single', optionId: raw } : null;
+  }
+  if (Array.isArray(raw)) {
+    const optionIds = raw.filter((v): v is string => typeof v === 'string' && v.length > 0);
+    return optionIds.length > 0 ? { kind: 'multi', optionIds } : null;
+  }
+  if (typeof raw !== 'object' || raw === null) return null;
+  const obj = raw as Record<string, unknown>;
+  const strings = (value: unknown): string[] =>
+    Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : [];
+  switch (obj['kind']) {
+    case 'single':
+      return typeof obj['optionId'] === 'string' ? { kind: 'single', optionId: obj['optionId'] } : null;
+    case 'multi':
+      return { kind: 'multi', optionIds: strings(obj['optionIds']) };
+    case 'other':
+      return typeof obj['text'] === 'string' ? { kind: 'other', text: obj['text'] } : null;
+    case 'multiWithOther':
+      return typeof obj['otherText'] === 'string'
+        ? { kind: 'multiWithOther', optionIds: strings(obj['optionIds']), otherText: obj['otherText'] }
+        : null;
+    case 'skipped':
+      return { kind: 'skipped' };
+    default:
+      return typeof obj['text'] === 'string' ? { kind: 'other', text: obj['text'] } : null;
+  }
+}
+
+function normalizePluginQuestionAnswers(raw: unknown): Record<string, QuestionAnswer> {
+  const answers: Record<string, QuestionAnswer> = {};
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return answers;
+  for (const [questionId, value] of Object.entries(raw as Record<string, unknown>)) {
+    const answer = normalizePluginQuestionAnswer(value);
+    if (answer !== null) answers[questionId] = answer;
+  }
+  return answers;
+}
+
+type PluginStreamItemKind = 'message' | 'thinking' | 'tool';
+
+interface PluginStreamItemState {
+  kind: PluginStreamItemKind;
+  text: string;
+  toolName?: string;
+  status?: string;
+}
+
+interface PluginStreamState {
+  turnId: string | null;
+  order: string[];
+  items: Map<string, PluginStreamItemState>;
+}
+
+const pluginStreamStates = new Map<string, PluginStreamState>();
+
+function pluginStreamKey(sessionId: string, agentId: string): string {
+  return `${sessionId}\0${agentId}`;
+}
+
+function forgetPluginStreamSession(sessionId: string): void {
+  const prefix = `${sessionId}\0`;
+  for (const key of Array.from(pluginStreamStates.keys())) {
+    if (key.startsWith(prefix)) pluginStreamStates.delete(key);
+  }
+}
+
+function hasPluginSessionListener(sessionId: string): boolean {
+  for (const instance of Object.values(instances)) {
+    if (
+      instance &&
+      (instance.sessionSubscribed || instance.watchedSessionIds.has(sessionId)) &&
+      hasScopePermission(instance.effectivePermissions, 'session:read')
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function resetPluginStreamState(sessionId: string, agentId: string, turnId: string | null): PluginStreamState {
+  const state: PluginStreamState = { turnId, order: [], items: new Map() };
+  pluginStreamStates.set(pluginStreamKey(sessionId, agentId), state);
+  return state;
+}
+
+function pluginStreamStateFor(sessionId: string, agentId: string, turnId: string): PluginStreamState {
+  const existing = pluginStreamStates.get(pluginStreamKey(sessionId, agentId));
+  if (existing && (existing.turnId === turnId || existing.turnId === null)) {
+    existing.turnId = turnId;
+    return existing;
+  }
+  return resetPluginStreamState(sessionId, agentId, turnId);
+}
+
+function pluginStreamItemKind(item: ConversationItem): PluginStreamItemKind | null {
+  if (item.type === 'assistant_message') return 'message';
+  if (item.type === 'reasoning') return 'thinking';
+  if (item.type === 'tool_call') return 'tool';
+  return null;
+}
+
+function pluginStreamFullText(state: PluginStreamState, kind: 'message' | 'thinking'): string {
+  const parts: string[] = [];
+  for (const itemId of state.order) {
+    const entry = state.items.get(itemId);
+    if (entry && entry.kind === kind && entry.text.length > 0) parts.push(entry.text);
+  }
+  return parts.join('\n\n');
+}
+
+function emitPluginTextDelta(
+  sessionId: string,
+  agentId: string,
+  state: PluginStreamState,
+  kind: 'message' | 'thinking',
+  delta: string,
+): void {
+  if (!delta) return;
+  const fullText = pluginStreamFullText(state, kind);
+  emitPluginSessionEvent({
+    type: kind === 'message' ? 'message.delta' : 'thinking.delta',
+    sessionId,
+    agentId,
+    delta,
+    fullText,
+    data: { delta, fullText },
+  });
+}
+
+function emitPluginToolCall(
+  sessionId: string,
+  agentId: string,
+  toolCallId: string,
+  entry: PluginStreamItemState,
+  status: string,
+): void {
+  if (entry.status === status) return;
+  entry.status = status;
+  const toolName = entry.toolName ?? '';
+  emitPluginSessionEvent({
+    type: 'tool.call',
+    sessionId,
+    agentId,
+    toolCallId,
+    toolName,
+    status,
+    data: { toolCallId, toolName, status },
+  });
+}
+
+function applyPluginStreamItem(
+  sessionId: string,
+  agentId: string,
+  state: PluginStreamState,
+  item: ConversationItem,
+  phase: 'seed' | 'started' | 'ended',
+): void {
+  const kind = pluginStreamItemKind(item);
+  if (kind === null) return;
+  let entry = state.items.get(item.item_id);
+  if (!entry) {
+    entry = { kind, text: '' };
+    state.items.set(item.item_id, entry);
+    state.order.push(item.item_id);
+  }
+  if (item.type === 'tool_call') {
+    entry.toolName = item.name;
+    const status =
+      phase === 'ended'
+        ? (item.outcome ?? (item.error !== undefined ? 'failed' : 'completed'))
+        : (item.stage ?? 'started');
+    if (phase === 'seed') {
+      entry.status = status;
+      return;
+    }
+    emitPluginToolCall(sessionId, agentId, item.item_id, entry, status);
+    return;
+  }
+  if (item.type !== 'assistant_message' && item.type !== 'reasoning') return;
+  const text = item.text ?? '';
+  if (phase === 'seed') {
+    entry.text = text;
+    return;
+  }
+  if (text.length > entry.text.length && text.startsWith(entry.text)) {
+    const delta = text.slice(entry.text.length);
+    entry.text = text;
+    emitPluginTextDelta(sessionId, agentId, state, kind === 'message' ? 'message' : 'thinking', delta);
+  } else if (text.length > 0 && !text.startsWith(entry.text)) {
+    entry.text = text;
+  }
+}
+
+export function handlePluginConversationFrame(
+  sessionId: string,
+  agentId: string,
+  frame: ConversationFrame,
+): void {
+  if (!hasPluginSessionListener(sessionId)) {
+    forgetPluginStreamSession(sessionId);
+    return;
+  }
+  switch (frame.type) {
+    case 'turns': {
+      const last = frame.turns[frame.turns.length - 1];
+      if (!last || last.status !== 'running') {
+        pluginStreamStates.delete(pluginStreamKey(sessionId, agentId));
+        return;
+      }
+      const state = resetPluginStreamState(sessionId, agentId, last.turn_id);
+      for (const item of last.items) {
+        applyPluginStreamItem(sessionId, agentId, state, item, 'seed');
+      }
+      return;
+    }
+    case 'turn.started':
+      resetPluginStreamState(sessionId, agentId, frame.turn.turn_id);
+      return;
+    case 'turn.ended':
+      pluginStreamStates.delete(pluginStreamKey(sessionId, agentId));
+      return;
+    case 'item.started':
+    case 'item.ended': {
+      const state = pluginStreamStateFor(sessionId, agentId, frame.turn_id);
+      applyPluginStreamItem(
+        sessionId,
+        agentId,
+        state,
+        frame.item,
+        frame.type === 'item.started' ? 'started' : 'ended',
+      );
+      return;
+    }
+    case 'item.updated': {
+      const state = pluginStreamStateFor(sessionId, agentId, frame.turn_id);
+      const entry = state.items.get(frame.item_id);
+      if (entry?.kind === 'tool' && typeof frame.set.stage === 'string') {
+        emitPluginToolCall(sessionId, agentId, frame.item_id, entry, frame.set.stage);
+      }
+      return;
+    }
+    case 'item.delta': {
+      if (frame.field !== 'text' || !frame.delta) return;
+      const state = pluginStreamStateFor(sessionId, agentId, frame.turn_id);
+      const entry = state.items.get(frame.item_id);
+      if (!entry || entry.kind === 'tool') return;
+      entry.text += frame.delta;
+      emitPluginTextDelta(sessionId, agentId, state, entry.kind, frame.delta);
+      return;
+    }
+    case 'turn.updated':
+    case 'item.removed':
+    case 'turns.removed':
+    case 'turns.failed':
+    case 'model_context.snapshot':
+    case 'notice':
+      return;
   }
 }
 
@@ -2857,12 +3183,11 @@ async function handleRpcRequest(
       const background = params['background'] === true;
       if (!text.trim()) throw new Error('session.sendPrompt requires non-empty text');
 
-      const currentActiveSid = sessionsStore().activeSessionId;
       const navigateToChat =
-        !background &&
-        (explicitSid === undefined || explicitSid === currentActiveSid);
+        params['navigateToChat'] === true ||
+        (params['navigateToChat'] !== false && !background && explicitSid === undefined);
 
-      let targetSid = explicitSid ?? currentActiveSid;
+      let targetSid = explicitSid ?? sessionsStore().activeSessionId;
       if (!targetSid) {
         targetSid = await resolveOrCreateActiveWorkspaceSession(api);
         if (targetSid) {
@@ -2879,22 +3204,31 @@ async function handleRpcRequest(
       if (navigateToChat) {
         activePluginPageKey.value = null;
         sessionShellStore().mainView = 'chat';
+        if (targetSid && targetSid !== sessionsStore().activeSessionId) {
+          if (delegates.selectSession) {
+            await delegates.selectSession(targetSid);
+          } else {
+            sessionsStore().setActiveSessionId(targetSid);
+          }
+        }
       }
 
       if (
         !background &&
         delegates.sendPrompt &&
-        (!explicitSid || explicitSid === sessionsStore().activeSessionId)
+        targetSid !== undefined &&
+        targetSid === sessionsStore().activeSessionId
       ) {
         return delegates.sendPrompt({ text, sessionId: targetSid });
       }
       if (!targetSid) throw new Error('No active session');
+      const promptId = newPromptId();
       const res = await api.submitPrompt(targetSid, {
-        promptId: newPromptId(),
+        promptId,
         delivery: 'queue',
         content: [{ type: 'text', text }],
       });
-      return { status: res.status ?? res.acceptedAs };
+      return { status: res.status ?? res.acceptedAs, promptId, sessionId: targetSid };
     }
     case 'session.fillDraft': {
       assertScopePermission(instance, 'session:write', method);
@@ -2933,6 +3267,170 @@ async function handleRpcRequest(
       if (!sessionId) return null;
       await api.cancelSession(sessionId);
       return null;
+    }
+    case 'session.rename': {
+      assertScopePermission(instance, 'session:write', method);
+      const sessionId = requirePluginTargetSessionId(params, method);
+      const title = typeof params['title'] === 'string' ? params['title'].trim() : '';
+      if (!title) throw new Error('session.rename requires a non-empty title');
+      await api.updateSession(sessionId, { title });
+      if (sessionsStore().sessions.some((s) => s.id === sessionId)) {
+        sessionsStore().updateSession(sessionId, (s) => ({ ...s, title }));
+      }
+      return { id: sessionId, title };
+    }
+    case 'session.generateTitle': {
+      assertScopePermission(instance, 'session:write', method);
+      const sessionId = requirePluginTargetSessionId(params, method);
+      const source =
+        params['source'] === 'user_prompts' ||
+        params['source'] === 'first_turn' ||
+        params['source'] === 'digest'
+          ? params['source']
+          : undefined;
+      const title = await api.generateSessionTitle(sessionId, {
+        ...(params['force'] === true ? { force: true } : {}),
+        ...(source !== undefined ? { source } : {}),
+      });
+      if (typeof title === 'string' && sessionsStore().sessions.some((s) => s.id === sessionId)) {
+        sessionsStore().updateSession(sessionId, (s) => ({ ...s, title }));
+      }
+      return { id: sessionId, title: title ?? null };
+    }
+    case 'session.compact': {
+      assertScopePermission(instance, 'session:write', method);
+      const sessionId = requirePluginTargetSessionId(params, method);
+      const instruction =
+        typeof params['instruction'] === 'string' && params['instruction'].trim().length > 0
+          ? params['instruction'].trim()
+          : undefined;
+      const res = await api.compactSession(sessionId, instruction);
+      return { sessionId, acceptedAs: res.acceptedAs, promptId: res.promptId };
+    }
+    case 'session.undo': {
+      assertScopePermission(instance, 'session:write', method);
+      const sessionId = requirePluginTargetSessionId(params, method);
+      const turnId = typeof params['turnId'] === 'string' ? params['turnId'].trim() : '';
+      if (!turnId) throw new Error('session.undo requires turnId');
+      const agentId =
+        typeof params['agentId'] === 'string' && params['agentId'].trim().length > 0
+          ? params['agentId'].trim()
+          : undefined;
+      const removedTurnIds = await api.undoSession(sessionId, turnId, agentId);
+      return { sessionId, removedTurnIds: [...removedTurnIds] };
+    }
+    case 'session.fork':
+    case 'workspace.forkSession': {
+      assertAnyScopePermission(instance, ['workspace:sessions', 'workspace:all'], method);
+      const sessionId = requirePluginTargetSessionId(params, method);
+      const title =
+        typeof params['title'] === 'string' && params['title'].trim().length > 0
+          ? params['title'].trim()
+          : undefined;
+      const turnIndex =
+        typeof params['turnIndex'] === 'number' && Number.isInteger(params['turnIndex'])
+          ? params['turnIndex']
+          : undefined;
+      const forked = await api.forkSession(sessionId, {
+        ...(title !== undefined ? { title } : {}),
+        ...(turnIndex !== undefined ? { turnIndex } : {}),
+      });
+      return {
+        id: forked.id,
+        title: forked.title,
+        workspaceId: forked.workspaceId ?? '',
+        cwd: forked.cwd,
+      };
+    }
+    case 'workspace.archiveSession': {
+      assertAnyScopePermission(instance, ['workspace:sessions', 'workspace:all'], method);
+      const sessionId = requireExplicitPluginSessionId(params, method);
+      await api.archiveSession(sessionId);
+      return { id: sessionId, archived: true };
+    }
+    case 'workspace.restoreSession': {
+      assertAnyScopePermission(instance, ['workspace:sessions', 'workspace:all'], method);
+      const sessionId = requireExplicitPluginSessionId(params, method);
+      const restored = await api.restoreSession(sessionId);
+      return {
+        id: restored.id,
+        title: restored.title,
+        workspaceId: restored.workspaceId ?? '',
+        cwd: restored.cwd,
+        archived: false,
+      };
+    }
+    case 'workspace.deleteSession': {
+      assertAnyScopePermission(instance, ['workspace:sessions', 'workspace:all'], method);
+      const sessionId = requireExplicitPluginSessionId(params, method);
+      const res = await api.deleteSession(sessionId, {
+        ...(params['removeWorktree'] === true ? { removeWorktree: true } : {}),
+        ...(params['deleteBranch'] === true ? { deleteBranch: true } : {}),
+      });
+      return { id: sessionId, deleted: true, ...(res.worktree ? { worktree: res.worktree } : {}) };
+    }
+    case 'session.listInteractions': {
+      assertAnyScopePermission(instance, ['session:interactions', 'session:read'], method);
+      const sessionId = resolvePluginTargetSessionId(params);
+      if (!sessionId) return { sessionId: null, approvals: [], questions: [] };
+      let pending: AppSessionInteractions;
+      try {
+        pending = await api.listInteractions(sessionId);
+      } catch {
+        pending = {
+          approvals: [...(approvalsStore().approvalsBySession[sessionId] ?? [])],
+          questions: [...(approvalsStore().questionsBySession[sessionId] ?? [])],
+        };
+      }
+      return {
+        sessionId,
+        approvals: pending.approvals.map(toPluginApprovalInteraction),
+        questions: pending.questions.map(toPluginQuestionInteraction),
+      };
+    }
+    case 'session.respondApproval': {
+      assertScopePermission(instance, 'session:interactions', method);
+      const sessionId = requirePluginTargetSessionId(params, method);
+      const interactionId = readPluginInteractionId(params, 'approvalId');
+      if (!interactionId) throw new Error('session.respondApproval requires interactionId');
+      const decision = params['decision'];
+      if (decision !== 'approved' && decision !== 'rejected' && decision !== 'cancelled') {
+        throw new Error('session.respondApproval requires decision "approved" | "rejected" | "cancelled"');
+      }
+      const feedback =
+        typeof params['feedback'] === 'string' && params['feedback'].trim().length > 0
+          ? params['feedback']
+          : undefined;
+      const result = await api.respondApproval(sessionId, interactionId, {
+        decision: decision satisfies ApprovalDecision,
+        ...(params['scope'] === 'session' ? { scope: 'session' as const } : {}),
+        ...(feedback !== undefined ? { feedback } : {}),
+      });
+      return { sessionId, interactionId, outcome: result.outcome, endedAt: result.endedAt };
+    }
+    case 'session.respondQuestion': {
+      assertScopePermission(instance, 'session:interactions', method);
+      const sessionId = requirePluginTargetSessionId(params, method);
+      const interactionId = readPluginInteractionId(params, 'questionId');
+      if (!interactionId) throw new Error('session.respondQuestion requires interactionId');
+      if (params['dismissed'] === true) {
+        const dismissed = await api.dismissQuestion(sessionId, interactionId);
+        return { sessionId, interactionId, outcome: dismissed.outcome, endedAt: dismissed.endedAt };
+      }
+      const answers = normalizePluginQuestionAnswers(params['answers']);
+      if (Object.keys(answers).length === 0) {
+        throw new Error('session.respondQuestion requires answers or dismissed: true');
+      }
+      const note =
+        typeof params['note'] === 'string' && params['note'].trim().length > 0
+          ? params['note']
+          : undefined;
+      const result = await api.respondQuestion(sessionId, interactionId, {
+        answers,
+        method: 'click',
+        ...(note !== undefined ? { note } : {}),
+      });
+      return { sessionId, interactionId, outcome: result.outcome, endedAt: result.endedAt };
     }
     case 'workspace.getCurrent': {
       assertAnyScopePermission(instance, ['workspace:read', 'workspace:sessions', 'workspace:all'], method);
@@ -4506,6 +5004,11 @@ export function emitPluginSessionEvent(ev: {
   agentId?: string;
   turn?: unknown;
   data?: unknown;
+  delta?: string;
+  fullText?: string;
+  toolCallId?: string;
+  toolName?: string;
+  status?: string;
 }): void {
   if (ev.type === 'turn.start') {
     activateSessionHookAndToolPlugins();
@@ -5021,6 +5524,8 @@ export function startUiPluginHost(options?: {
     }),
   );
 
+  stops.push(onPluginConversationFrame(handlePluginConversationFrame));
+
   let previousBusyBySession = new Map<string, boolean>();
   stops.push(
     watch(
@@ -5130,6 +5635,40 @@ export function startUiPluginHost(options?: {
 
   stops.push(
     watch(
+      () => {
+        const snap: Array<readonly [string, number, number]> = [];
+        const activeSid = sessionsStore().activeSessionId;
+        for (const sid of globalWatchedSessionRefs.keys()) {
+          if (sid === activeSid || sessionsStore().sessions.some((s) => s.id === sid)) continue;
+          snap.push([
+            sid,
+            approvalsStore().approvalsBySession[sid]?.length ?? 0,
+            approvalsStore().questionsBySession[sid]?.length ?? 0,
+          ] as const);
+        }
+        return { version: globalWatchedSessionVersion.value, snap };
+      },
+      ({ snap }, prev) => {
+        const prevCounts = new Map<string, readonly [number, number]>();
+        for (const [sid, approvals, questions] of prev?.snap ?? []) {
+          prevCounts.set(sid, [approvals, questions] as const);
+        }
+        for (const [sid, approvals, questions] of snap) {
+          const [prevApprovals, prevQuestions] = prevCounts.get(sid) ?? [0, 0];
+          if (approvals > prevApprovals || questions > prevQuestions) {
+            emitPluginSessionEvent({
+              type: 'interaction.pending',
+              sessionId: sid,
+              data: { approvals, questions },
+            });
+          }
+        }
+      },
+    ),
+  );
+
+  stops.push(
+    watch(
       isUiPluginHostEnabled,
       (enabled) => {
         if (!enabled) {
@@ -5178,6 +5717,7 @@ export function stopUiPluginHost(): void {
   }
   globalWatchedSessionRefs.clear();
   globalWatchedSessionVersion.value += 1;
+  pluginStreamStates.clear();
 }
 
 export function __resetUiPluginHostForTests(): void {
@@ -5198,6 +5738,7 @@ export function __resetUiPluginHostForTests(): void {
   installedFingerprints.clear();
   globalWatchedSessionRefs.clear();
   globalWatchedSessionVersion.value = 0;
+  pluginStreamStates.clear();
   keepAliveHiddenPanelsLru.value = [];
   sessionInfoPanelOpen.value = false;
   activePluginPageKey.value = null;

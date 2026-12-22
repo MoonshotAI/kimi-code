@@ -99,6 +99,7 @@ describe('extension v1 minimalist flat manifest contract, CSP hardening, fail-cl
     expect(PLUGIN_PERMISSION_SCOPES).toEqual([
       'session:read',
       'session:write',
+      'session:interactions',
       'workspace:read',
       'workspace:sessions',
       'workspace:all',

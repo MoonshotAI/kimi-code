@@ -87,6 +87,7 @@ function emptyDaemon(): KimiWebApi {
     respondApproval: () => notScripted('respondApproval'),
     respondQuestion: () => notScripted('respondQuestion'),
     dismissQuestion: () => notScripted('dismissQuestion'),
+    listInteractions: async () => ({ approvals: [], questions: [] }),
     listSkills: async () => [],
     listSkillsForWorkspace: async () => [],
     activateSkill: () => notScripted('activateSkill'),

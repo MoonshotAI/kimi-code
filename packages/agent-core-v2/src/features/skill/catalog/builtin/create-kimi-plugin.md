@@ -111,10 +111,11 @@ Place `kimi.plugin.json` at the root of the plugin directory. All UI slots and p
 - **`permissions.network`**: Outbound HTTP(S) / WS(S) origin allowlist for `ctx.net.fetch` (or global `fetch`). Supports origins (`https://board.example.com` or `https://board.example.com/*`), multi-label HTTPS subdomain wildcards (`https://*.studio.example.com`), and `http://localhost:<port>` / `http://127.0.0.1:<port>`.
 - **`permissions.sandbox`**: Subset of `"clipboardRead" | "clipboardWrite" | "downloads" | "media" | "openExternal"`.
 - **`permissions.scopes`** (confirmed at install time; no runtime dynamic permission requests):
-  - `"session:read"`: Read current session metadata, turns, and subscribe to session events (`ctx.session.getCurrent / get / listTurns / onEvent`).
-  - `"session:write"`: Fill drafts, send prompts, steer, or cancel turns (`ctx.session.fillDraft / sendPrompt / steer / cancel`).
+  - `"session:read"`: Read session metadata, turns, pending interactions, and stream session events (`ctx.session.getCurrent / get / listTurns / onEvent / listInteractions`).
+  - `"session:write"`: Fill drafts, send or run prompts, steer, cancel, rename, generate titles, compact, or undo turns (`ctx.session.fillDraft / sendPrompt / runPrompt / steer / cancel / rename / generateTitle / compact / undo`).
+  - `"session:interactions"`: View and respond to tool approvals and questions in sessions (`ctx.session.listInteractions / respondApproval / respondQuestion`). Declare it only for approval desks.
   - `"workspace:read"`: Read current project name, Git branch, pull request number, and session summaries (`ctx.workspace.getCurrent / listSessions`). **Never** grants background access to project source files; for single-file user imports, call `ctx.ui.pickFile({ accept? })`.
-  - `"workspace:sessions"`: Create visible or hidden background sessions (`ctx.workspace.createSession({ hidden?, model?, tools? })`), switch active sessions, or clean up merged clean worktrees (`ctx.workspace.removeMergedWorktree`).
+  - `"workspace:sessions"`: Create visible or hidden background sessions (`ctx.workspace.createSession({ hidden?, model?, tools? })`), fork, archive, restore, or delete sessions (`ctx.session.fork`, `ctx.workspace.forkSession / archiveSession / restoreSession / deleteSession`), switch active sessions, or clean up merged clean worktrees (`ctx.workspace.removeMergedWorktree`).
   - `"workspace:all"`: List all workspaces and access non-active workspaces (`ctx.workspace.listWorkspaces`).
   - `"tools:register"`: Register runtime tools (`ctx.tools.register`) with dynamic `title(args)` presentation in the chat stream.
   - `"hooks:register"`: Subscribe to lifecycle hooks (`ctx.hooks.on`).
@@ -128,6 +129,76 @@ Place `kimi.plugin.json` at the root of the plugin directory. All UI slots and p
 ---
 
 ## 3. Unified UI Surfaces & Runtime SDK (`activate(ctx)`)
+
+### 4-Layer Session & Agent Guide
+
+Every session or agent feature maps to exactly one layer. Pick the row that matches the job and use only that layer's calls; each layer already wraps subscription, delivery, and cleanup for you.
+
+| Layer | Use it when | Calls | Scopes |
+| --- | --- | --- | --- |
+| **1 — Composer Handoff** | The user should review the context and press Send in the main chat (foreground workbench actions). | `ctx.composer.insertReference`, `ctx.session.fillDraft` | `session:write` |
+| **2 — One-Call Agent Execution** | Run one agent round and use its answer (hidden summarizer, classifier, tool-enabled sub-task). Covers most background AI calls. | `ctx.session.runPrompt` (alias `ctx.session.ask`) | `session:read` + `session:write` (+ `workspace:sessions` when it creates the session) |
+| **3 — Fine-Grained Streaming & Turn Control** | Long-lived monitors, token-by-token mirrors, multi-round loops, mid-turn correction. | `ctx.session.onEvent` + `sendPrompt` / `steer` / `cancel` | `session:read` + `session:write` |
+| **4 — Session Lifecycle & Guarded Interactions** | Session management panels and remote approval desks. | `ctx.session.{rename, generateTitle, compact, undo, fork}`, `ctx.workspace.{forkSession, archiveSession, restoreSession, deleteSession}`, `ctx.session.{listInteractions, respondApproval, respondQuestion}` | `session:write`, `workspace:sessions`, `session:interactions` |
+
+**Layer 1 — Composer Handoff**
+```js
+await ctx.composer.insertReference({ label: 'Release Checklist #18', content: checklistText });
+await ctx.session.fillDraft({ text: 'Review the checklist above and flag risky steps.', mode: 'append' });
+```
+
+**Layer 2 — One-Call Agent Execution**
+```js
+const { text, thinking, sessionId } = await ctx.session.runPrompt({
+  prompt: 'Summarize these release items in 3 bullets:\n' + items.join('\n'),
+  onStream: (chunk) => {
+    if (chunk.type === 'message.delta') preview.textContent = chunk.fullText;
+  },
+});
+```
+- `runPrompt('...')` or `runPrompt({ prompt })` creates a hidden session (`hidden: true`, `tools: "none"`) so the sidebar stays clean. Pass `tools: "default"` (or a `worktree`) for a full coding agent, `hidden: false` for a visible session, and `title`, `workspaceId`, `model`, `permissionMode`, `agentProfileId` to shape the new session.
+- Pass `sessionId` to run the prompt in an existing session instead.
+- The SDK subscribes to the session before it sends the prompt, waits for the turn that carries this prompt, releases the subscription, and returns `{ sessionId, text, thinking, outcome, turn, promptId }`. `text` joins every assistant message of the turn; `thinking` joins the reasoning blocks.
+- `onStream(chunk)` receives `message.delta` / `thinking.delta` (`delta`, `fullText`), `tool.call` (`toolCallId`, `toolName`, `status`), and `interaction.pending` (`interaction`).
+- `timeoutMs` (default `300000`) rejects with `name: "TimeoutError"`; `signal` (an `AbortSignal`) rejects with `name: "AbortError"` and cancels the turn (set `cancelOnAbort: false` to keep it running).
+- `navigateToChat` defaults to `false`, so the plugin page stays open.
+
+**Layer 3 — Fine-Grained Streaming & Turn Control**
+```js
+const sub = ctx.session.onEvent(sessionId, (ev) => {
+  if (ev.type === 'message.delta') mirror.textContent = ev.fullText;
+  if (ev.type === 'thinking.delta') thoughts.textContent = ev.fullText;
+  if (ev.type === 'tool.call') log(ev.data.toolName + ': ' + ev.data.status);
+  if (ev.type === 'turn.end') sub.dispose();
+});
+await ctx.session.sendPrompt(sessionId, 'Continue with step 2.');
+await ctx.session.steer(sessionId, 'Skip the flaky test and keep going.');
+```
+- Session events: `turn.start`, `turn.end`, `message.delta`, `thinking.delta`, `tool.call`, `interaction.pending`, `goal.updated`, `session.activated`. Delta events carry `delta` and `fullText` both at the top level and in `ev.data`.
+- `sendPrompt(sessionId, text)` delivers in the background and keeps the plugin page open. `sendPrompt(text)` (no session id) targets the current chat and switches to it. The object form `{ sessionId?, text, background?, navigateToChat? }` switches to the chat only when `navigateToChat: true`, or when no `sessionId` is given and `background` is not `true`.
+- Dispose every subscription; the host stops streaming that session to the plugin when the last subscription is gone.
+
+**Layer 4 — Session Lifecycle & Guarded Interactions**
+```js
+await ctx.session.rename(sessionId, 'Release v1.8 checklist');
+const { title } = await ctx.session.generateTitle(sessionId, { force: true });
+await ctx.session.compact(sessionId, 'Keep the API decisions');
+await ctx.session.undo({ sessionId, turnId });
+const branch = await ctx.session.fork(sessionId, { title: 'Try plan B', turnIndex: 3 });
+await ctx.workspace.archiveSession(oldId);
+await ctx.workspace.restoreSession(oldId);
+await ctx.workspace.deleteSession(oldId, { removeWorktree: true });
+
+const { approvals, questions } = await ctx.session.listInteractions(sessionId);
+await ctx.session.respondApproval({ sessionId, interactionId: approvals[0].interactionId, decision: 'approved', scope: 'once' });
+await ctx.session.respondQuestion({ sessionId, interactionId: questions[0].interactionId, answers: { [questions[0].questions[0].id]: 'option-id' } });
+await ctx.session.respondQuestion({ sessionId, interactionId: otherQuestionId, dismissed: true });
+```
+- `rename`, `generateTitle`, `compact`, and `undo` need `session:write`; `fork` / `ctx.workspace.forkSession`, `archiveSession`, `restoreSession`, and `deleteSession` need `workspace:sessions` (or `workspace:all`). When `sessionId` is omitted, single-session calls target the active session.
+- `listInteractions(sessionId?)` needs `session:interactions` or `session:read` and returns `{ sessionId, approvals, questions }` for any session, including hidden background sessions. Each entry carries `interactionId`.
+- `respondApproval({ sessionId?, interactionId | approvalId, decision: "approved" | "rejected" | "cancelled", scope?: "once" | "session", feedback? })` and `respondQuestion({ sessionId?, interactionId | questionId, answers?, note?, dismissed? })` need `session:interactions`. Answer values accept an option id string, an array of option ids, `{ kind: "other", text }`, or the full `{ kind, ... }` answer object.
+
+### UI Surfaces
 
 All three UI locations (`pages`, `panels`, `sessionCards`) share **one unified mounting model** (`mount(el, ...)` or local relative `url` inside a sandboxed `iframe` pre-loaded with `/_runtime/kimi-ui.css`):
 
@@ -154,22 +225,7 @@ All three UI locations (`pages`, `panels`, `sessionCards`) share **one unified m
 - **Two Unified Storage Objects (`scope?: "global" | "workspace"`, default `"global"`)**:
   - `ctx.storage`: `get(key, { scope? })`, `set(key, value, { scope? })`, `delete(key, { scope? })`, `keys({ scope? })` (5 MB JSON KV quota per plugin).
   - `ctx.fs`: `readText(path, { scope? })`, `writeText(path, text, { scope? })`, `readBytes(path, { scope? })`, `writeBytes(path, bytes, { scope? })`, `list(dir?, { scope? })`, `delete(path, { recursive?, scope? })` (200 MB quota, physically confined to `~/.kimi-code/plugin-data/<plugin-id>/global/` and `workspaces/<workspace-id>/`).
-- **Lightweight Background LLM Tasks via Hidden Tool-Free Sessions**:
-  Instead of a separate fast-LLM API, create a hidden session (`hidden: true`, `tools: "none"`, requires `"workspace:sessions"` + `"session:write"` + `"session:read"`):
-  ```js
-  const hidden = await ctx.workspace.createSession({ hidden: true, tools: 'none' });
-  const done = new Promise((resolve) => {
-    const sub = ctx.session.onEvent(hidden.id, (ev) => {
-      if (ev.type === 'turn.end') {
-        sub.dispose();
-        resolve();
-      }
-    });
-  });
-  await ctx.session.sendPrompt(hidden.id, 'Summarize these release items in 3 bullets...');
-  await done;
-  const turns = await ctx.session.listTurns({ sessionId: hidden.id });
-  ```
+- **Lightweight Background LLM Tasks**: Use Layer 2 (`ctx.session.runPrompt`) from the 4-Layer Session & Agent Guide above.
 - **Proactive Native Reference Pill Insertion (`ctx.composer.insertReference`, reuses `"session:write"`)**:
   Inserts native reference pills directly at the composer caret without overwriting the user's existing draft (and switches focus back from a full-page plugin view when `focus !== false`):
   - **Form ① Quote / Snapshot Pill**:
@@ -914,22 +970,10 @@ export async function activate(ctx) {
               sumBtn.addEventListener('click', async () => {
                 sumBtn.disabled = true;
                 sumBtn.textContent = 'Running...';
-                const hidden = await ctx.workspace.createSession({ hidden: true, tools: 'none' });
-                const done = new Promise((resolve) => {
-                  const sub = ctx.session.onEvent(hidden.id, (ev) => {
-                    if (ev.type === 'turn.end') {
-                      sub.dispose();
-                      resolve();
-                    }
-                  });
-                });
-                await ctx.session.sendPrompt(
-                  hidden.id,
+                const { text } = await ctx.session.runPrompt(
                   `Summarize this specification in one concise sentence:\n\n${item.text.slice(0, 4000)}`
                 );
-                await done;
-                const turns = await ctx.session.listTurns({ sessionId: hidden.id, limit: 1 });
-                const reply = turns[0]?.replyText || 'Summary ready';
+                const reply = text || 'Summary ready';
                 const latest = await loadSpecs();
                 if (latest[id]) {
                   latest[id].summary = reply;

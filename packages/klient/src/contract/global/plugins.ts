@@ -49,6 +49,7 @@ const pluginSandboxPermissionSchema = z.enum([
 const pluginPermissionScopeSchema = z.enum([
   'session:read',
   'session:write',
+  'session:interactions',
   'workspace:read',
   'workspace:sessions',
   'workspace:all',

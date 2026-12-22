@@ -689,6 +689,11 @@ export interface AppQuestionRequest {
   questions: QuestionItem[];
 }
 
+export interface AppSessionInteractions {
+  approvals: AppApprovalRequest[];
+  questions: AppQuestionRequest[];
+}
+
 export type QuestionAnswer =
   | { kind: 'single'; optionId: string }
   | { kind: 'multi'; optionIds: string[] }
@@ -1408,6 +1413,7 @@ export type AppPluginSandboxPermission =
 export type AppPluginPermissionScope =
   | 'session:read'
   | 'session:write'
+  | 'session:interactions'
   | 'workspace:read'
   | 'workspace:sessions'
   | 'workspace:all'
@@ -1897,6 +1903,7 @@ export interface KimiWebApi {
   respondApproval(sessionId: string, approvalId: string, response: ApprovalResponse): Promise<InteractionRespondResult>;
   respondQuestion(sessionId: string, questionId: string, response: QuestionResponse): Promise<InteractionRespondResult>;
   dismissQuestion(sessionId: string, questionId: string): Promise<InteractionRespondResult>;
+  listInteractions(sessionId: string): Promise<AppSessionInteractions>;
   listSkills(sessionId: string, options?: ReadRequestOptions): Promise<AppSkill[]>;
   listSkillsForWorkspace(workspaceId: string, options?: ReadRequestOptions): Promise<AppSkill[]>;
   activateSkill(sessionId: string, skillName: string, args?: string, attachments?: AppSkillAttachment[], options?: AppSkillActivationOptions): Promise<{ activated: true; skillName: string }>;

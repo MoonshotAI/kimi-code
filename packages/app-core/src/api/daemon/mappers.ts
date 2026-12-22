@@ -5,6 +5,7 @@ import type {
   AppCatalogProvider,
   AppConfig,
   AppEvent,
+  AppSessionInteractions,
   AppHost,
   AppAgentState,
   AppGoal,
@@ -112,6 +113,7 @@ import type {
   WireHost,
   WireConfig,
   WireInteraction,
+  WirePendingInteraction,
 } from './wire';
 
 export function isPlaceholderSessionUsage(usage: AppSessionUsage): boolean {
@@ -533,6 +535,34 @@ function toAppQuestionItem(wire: WireQuestionItem): QuestionItem {
     otherLabel: wire.other_label,
     otherDescription: wire.other_description,
   };
+}
+
+export function toAppSessionInteractions(items: readonly WirePendingInteraction[]): AppSessionInteractions {
+  const approvals: AppSessionInteractions['approvals'] = [];
+  const questions: AppSessionInteractions['questions'] = [];
+  for (const item of items) {
+    if (item.kind === 'approval') {
+      approvals.push({
+        approvalId: item.interaction_id,
+        sessionId: item.session_id,
+        agentId: item.agent_id,
+        toolCallId: item.tool_call_id ?? item.interaction_id,
+        toolName: item.request.tool_name,
+        action: item.request.action,
+        display: item.request.tool_input_display,
+        approvalDetail: item.request.approval_detail,
+      });
+    } else {
+      questions.push({
+        questionId: item.interaction_id,
+        sessionId: item.session_id,
+        agentId: item.agent_id,
+        toolCallId: item.tool_call_id,
+        questions: item.request.questions.map(toAppQuestionItem),
+      });
+    }
+  }
+  return { approvals, questions };
 }
 
 export function toAppInteractionEvent(interaction: WireInteraction): AppEvent {

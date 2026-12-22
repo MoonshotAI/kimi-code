@@ -46,6 +46,7 @@ const SANDBOX_PERMISSION_ICON: Record<AppPluginSandboxPermission, IconName> = {
 const SCOPE_PERMISSION_I18N_KEY: Record<AppPluginPermissionScope, string> = {
   'session:read': 'settings.plugins.permScopeSessionRead',
   'session:write': 'settings.plugins.permScopeSessionWrite',
+  'session:interactions': 'settings.plugins.permScopeSessionInteractions',
   'workspace:read': 'settings.plugins.permScopeWorkspaceRead',
   'workspace:sessions': 'settings.plugins.permScopeWorkspaceSessions',
   'workspace:all': 'settings.plugins.permScopeWorkspaceAll',
@@ -59,6 +60,7 @@ const SCOPE_PERMISSION_I18N_KEY: Record<AppPluginPermissionScope, string> = {
 const SCOPE_PERMISSION_ICON: Record<AppPluginPermissionScope, IconName> = {
   'session:read': 'message',
   'session:write': 'message',
+  'session:interactions': 'shield-question',
   'workspace:read': 'folder',
   'workspace:sessions': 'folder',
   'workspace:all': 'folder',
