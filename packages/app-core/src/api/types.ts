@@ -1688,6 +1688,15 @@ export interface KimiWebApi {
   getUserInfo(): Promise<ManagedUserInfoResult>;
   listManagedWorkspaces(): Promise<ManagedWorkspacesResult>;
   switchManagedWorkspace(target: ManagedWorkspaceTarget): Promise<ManagedWorkspaceSwitchResult>;
+  listQuotaResetCards(query?: QuotaResetCardsQuery): Promise<QuotaResetCardsResult>;
+  getQuotaResetCardEligibility(
+    cardId: string,
+    options?: QuotaResetCardActionOptions,
+  ): Promise<QuotaResetCardEligibilityResult>;
+  useQuotaResetCard(
+    cardId: string,
+    options?: QuotaResetCardActionOptions,
+  ): Promise<QuotaResetCardUseResult>;
   getOAuthRegion(): Promise<OAuthRegion | null>;
   getClientConfig(name: string, options?: ReadRequestOptions): Promise<unknown>;
   getResourceConfigItem(
@@ -1842,6 +1851,78 @@ export type ManagedWorkspaceSwitchResult =
       readonly warning?: string;
     }
   | { readonly kind: 'error'; readonly message: string; readonly status?: number; readonly errorCode?: string };
+
+export type QuotaResetCardStatus = 'available' | 'used' | 'expired';
+
+export interface QuotaResetCard {
+  readonly id: string;
+  readonly cardName: string;
+  readonly status: QuotaResetCardStatus;
+  readonly expiredAt: string;
+  readonly usedAt?: string;
+}
+
+export type QuotaResetIneligibleReason =
+  | 'none'
+  | 'not_paid_member'
+  | 'no_quota_used'
+  | 'card_expired'
+  | 'card_used'
+  | 'processing'
+  | 'unspecified';
+
+export interface QuotaResetCardsQuery {
+  readonly pageSize?: number;
+  readonly pageToken?: string;
+  readonly language?: string;
+}
+
+export interface QuotaResetCardActionOptions {
+  readonly language?: string;
+}
+
+export type QuotaResetCardsResult =
+  | {
+      readonly kind: 'ok';
+      readonly availableCards: readonly QuotaResetCard[];
+      readonly historyCards: readonly QuotaResetCard[];
+      readonly nextPageToken?: string;
+    }
+  | {
+      readonly kind: 'error';
+      readonly message: string;
+      readonly status?: number;
+      readonly errorCode?: string;
+    };
+
+export type QuotaResetCardEligibilityResult =
+  | {
+      readonly kind: 'ok';
+      readonly usable: boolean;
+      readonly reason: QuotaResetIneligibleReason;
+      readonly isLegacyPlan: boolean;
+      readonly resetCode5h: boolean;
+      readonly resetCode7d: boolean;
+    }
+  | {
+      readonly kind: 'error';
+      readonly message: string;
+      readonly status?: number;
+      readonly errorCode?: string;
+    };
+
+export type QuotaResetCardUseResult =
+  | {
+      readonly kind: 'ok';
+      readonly card: QuotaResetCard;
+      readonly quotaRefreshed: boolean;
+    }
+  | {
+      readonly kind: 'error';
+      readonly message: string;
+      readonly status?: number;
+      readonly errorCode?: string;
+    };
 
 export const BUSINESS_WORKSPACE_DISABLED_ERROR_CODE = 'business_workspace_disabled';
 
