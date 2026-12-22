@@ -19,11 +19,7 @@ const LAYER_DIRS = {
   'app-ui': 'apps/desktop/src/renderer/ui/',
   'app-i18n': 'apps/desktop/src/renderer/i18n/',
 };
-const APP_PACKAGES_DIR = 'apps/desktop/packages';
-const APP_PACKAGES = Object.entries(LAYER_DIRS)
-  .filter(([layer, dir]) => dir === `${APP_PACKAGES_DIR}/${layer}/src/`)
-  .map(([layer]) => layer);
-const SCAN_PREFIXES = ['apps/desktop/src/', ...Object.values(LAYER_DIRS)];
+const SCAN_PREFIX = 'apps/desktop/src/';
 const SOURCE_FILE = /\.(?:ts|tsx|vue)$/;
 const TEST_FILE = /(?:^|\/)(?:test|tests|e2e|__tests__|testing)\/|\.(?:test|spec)\.[cm]?[jt]sx?$/;
 const STORES_PREFIX = `${LAYER_DIRS['app-client']}stores/`;
@@ -81,7 +77,7 @@ export function isCheckedFile(file) {
     !file.endsWith('.d.ts') &&
     !TEST_FILE.test(file) &&
     !file.includes('node_modules/') &&
-    SCAN_PREFIXES.some((prefix) => file.startsWith(prefix))
+    file.startsWith(SCAN_PREFIX)
   );
 }
 
@@ -285,25 +281,12 @@ function resolveOnDisk(root, base) {
   return undefined;
 }
 
-export function createDiskResolver(root, packages = APP_PACKAGES) {
-  const entries = packages.map((pkg) => {
-    const manifest = JSON.parse(readFileSync(join(root, APP_PACKAGES_DIR, pkg, 'package.json'), 'utf8'));
-    return [`@moonshot-ai/${pkg}`, pkg, manifest.exports ?? {}];
-  });
+export function createDiskResolver(root) {
   return (specifier, fromFile) => {
-    if (specifier.startsWith('.')) {
-      const targetFile = resolveOnDisk(root, resolve(dirname(join(root, fromFile)), specifier));
-      if (targetFile === undefined) return undefined;
-      return { targetFile, targetPkg: packageOfFile(targetFile) };
-    }
-    for (const [prefix, pkg, exportsMap] of entries) {
-      if (specifier !== prefix && !specifier.startsWith(`${prefix}/`)) continue;
-      const subpath = specifier === prefix ? '.' : `.${specifier.slice(prefix.length)}`;
-      const entry = exportsMap[subpath];
-      const targetFile = typeof entry === 'string' ? resolveOnDisk(root, resolve(root, APP_PACKAGES_DIR, pkg, entry)) : undefined;
-      return { targetFile, targetPkg: pkg };
-    }
-    return undefined;
+    if (!specifier.startsWith('.')) return undefined;
+    const targetFile = resolveOnDisk(root, resolve(dirname(join(root, fromFile)), specifier));
+    if (targetFile === undefined) return undefined;
+    return { targetFile, targetPkg: packageOfFile(targetFile) };
   };
 }
 

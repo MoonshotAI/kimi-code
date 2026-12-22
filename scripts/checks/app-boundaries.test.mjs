@@ -22,15 +22,7 @@ function measure(sources) {
     files,
     readText: (file) => sources[file],
     resolveTarget: (specifier, fromFile) => {
-      if (!specifier.startsWith('.')) {
-        const match = /^@moonshot-ai\/(app-[a-z0-9]+)(\/[^'"]*)?$/.exec(specifier);
-        if (!match) return undefined;
-        const targetPkg = match[1];
-        const subpath = match[2]?.slice(1) ?? '';
-        const base = subpath === '' ? `apps/desktop/packages/${targetPkg}/src` : `apps/desktop/packages/${targetPkg}/src/${subpath}`;
-        const targetFile = [`${base}.ts`, `${base}/index.ts`].find((candidate) => candidate in sources);
-        return { targetFile, targetPkg };
-      }
+      if (!specifier.startsWith('.')) return undefined;
       const fromDir = fromFile.split('/').slice(0, -1);
       const parts = [...fromDir, ...specifier.split('/')];
       const normalized = [];
@@ -128,7 +120,7 @@ await test('packageOfFile recognizes app-i18n and enforces its upward boundary w
   });
 });
 
-await test('createDiskResolver resolves package roots and ./subpath exports from real manifests', () => {
+await test('createDiskResolver resolves relative imports on disk to their layer and ignores bare specifiers', () => {
   const root = resolve(import.meta.dirname, '../..');
   const resolveTarget = createDiskResolver(root);
   assert.deepEqual(resolveTarget('../../client/stores', CHAT_PANE), {
@@ -147,6 +139,7 @@ await test('createDiskResolver resolves package roots and ./subpath exports from
     targetFile: 'apps/desktop/src/renderer/features/chat/tool-calls/toolRegistry.ts',
     targetPkg: 'app-components',
   });
+  assert.equal(resolveTarget('@moonshot-ai/kap-server/contract', CHAT_PANE), undefined);
 });
 
 await test('extractImports reads every Vue script block and ignores template text', () => {

@@ -12,9 +12,9 @@ const manifests = {
   'packages/server': { name: '@x/server', dependencies: { '@x/engine': 'workspace:^' } },
   'packages/kap-server': { name: '@x/kap-server' },
   'packages/agent-core-v2': { name: '@x/agent-core-v2' },
-  'apps/desktop/packages/app-core': { name: '@x/app-core' },
+  'packages/ui': { name: '@x/ui' },
   'apps/cli': { name: 'cli', devDependencies: { '@x/server': 'workspace:^', react: '^19' } },
-  'apps/desktop': { name: 'desktop', peerDependencies: { '@x/app-core': 'workspace:*' } },
+  'apps/desktop': { name: 'desktop', peerDependencies: { '@x/ui': 'workspace:*' } },
   'tests/scenarios': { name: '@x/scenarios', devDependencies: { '@x/server': 'workspace:^' } },
   docs: { name: 'docs' },
 };
@@ -38,7 +38,7 @@ await test('runs a changed package and every package that depends on it, through
     targets: ['apps/cli/', 'apps/desktop/tests/renderer/core/shortcutKeySources.test.ts', 'packages/engine/', 'packages/server/', 'tests/scenarios/'],
     reason: '1 changed file(s)',
   });
-  assert.deepEqual(select(['apps/desktop/packages/app-core/src/a.ts']).targets, ['apps/desktop/']);
+  assert.deepEqual(select(['packages/ui/src/a.ts']).targets, ['apps/desktop/', 'packages/ui/']);
 });
 
 await test('runs only the leaf package when nothing depends on it', () => {
@@ -76,7 +76,6 @@ await test('adds the tests that read files of another package without depending 
 });
 
 await test('drops a test file already covered by its selected package', () => {
-  assert.deepEqual(select(['apps/desktop/packages/app-core/src/a.ts']).targets, ['apps/desktop/']);
   assert.deepEqual(select(['apps/desktop/src/renderer/a.vue']).targets, ['apps/desktop/']);
 });
 
