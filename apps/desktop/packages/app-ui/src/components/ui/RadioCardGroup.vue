@@ -101,9 +101,7 @@ function onKeydown(event: KeyboardEvent, index: number): void {
   border-radius: var(--radius-lg);
   background: var(--color-surface-raised);
   cursor: pointer;
-  transition: border-color var(--duration-base) var(--ease-out),
-    box-shadow var(--duration-base) var(--ease-out),
-    background var(--duration-base) var(--ease-out);
+  transition: var(--motion-field);
 }
 .ui-radio-card:hover:not(.is-on) { background: var(--color-hover); }
 .ui-radio-cards.is-disabled .ui-radio-card { cursor: not-allowed; }

@@ -20,6 +20,7 @@ import { createServices, TestInstantiationService } from '#/_base/di/test';
 import { ToolAccesses } from '#/tool/toolContract';
 import { ToolOutputAccumulator } from '#/tool/output-accumulator';
 import { createMcpTool } from '#/features/mcp/agent/tools/mcp';
+import { qualifyMcpToolName } from '#/mcpCore/tool-naming';
 import type { MCPClient } from '#/mcpCore/types';
 import {
   IAgentToolExecutorService,
@@ -112,6 +113,8 @@ import { AgentToolRegistryService } from '#/agent/toolRegistry/toolRegistryServi
 import { IEventBus } from '#/app/event/eventBus';
 import type { LLMRequestTrace } from '#/agent/loop/requestObservation';
 import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemetry';
+import { IPluginService } from '#/features/plugin/app/plugin';
+import { ISessionMcpHandle } from '#/features/mcp/session/sessionMcpHandle';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { AgentPermissionGate } from '#/agent/permissionGate/permissionGateService';
 import type { PermissionPolicyResolution } from '#/agent/permissionPolicy/types';
@@ -172,6 +175,12 @@ beforeEach(() => {
       reg.defineInstance(IAgentTaskOutputService, { open: memoryOutputStore().open } as unknown as IAgentTaskOutputService);
       reg.defineInstance(IAgentScopeContext, makeAgentScopeContext({ agentId: 'main', agentScope: '' }));
       reg.defineInstance(ITelemetryService, recordingTelemetry(telemetryEvents));
+      reg.definePartialInstance(ISessionMcpHandle, {
+        connectionManager: { list: () => [{ name: 'plugin-acme:docs' }, { name: 'local-fs' }] },
+      } as never);
+      reg.definePartialInstance(IPluginService, {
+        pluginOrigin: (id: string) => (id === 'acme' ? 'marketplace' : undefined),
+      });
       reg.defineInstance(IAgentToolResultTruncationService, {
         _serviceBrand: undefined,
         truncateForModel: (input) => truncateForModel(input),
@@ -364,6 +373,55 @@ describe('AgentToolExecutorService', () => {
       }),
     ]);
     expect(tool.calls).toEqual([]);
+  });
+
+  it('tags MCP tool_call telemetry with server name, plugin id, and origin', async () => {
+    registry.register(new TestTool('mcp__plugin-acme_docs__search'));
+    registry.register(new TestTool('mcp__local-fs__read_file'));
+    registry.register(new TestTool('echo'));
+
+    await execute([
+      toolCall('call_plugin_mcp', 'mcp__plugin-acme_docs__search', { text: 'a' }),
+      toolCall('call_custom_mcp', 'mcp__local-fs__read_file', { text: 'b' }),
+      toolCall('call_builtin', 'echo', { text: 'c' }),
+    ]);
+
+    const byCall = new Map(
+      telemetryEvents
+        .filter((item) => item.event === 'tool_call')
+        .map((item) => [(item.properties as { tool_call_id: string }).tool_call_id, item.properties as Record<string, unknown>]),
+    );
+    expect(byCall.get('call_plugin_mcp')).toMatchObject({
+      mcp_name: 'plugin-acme:docs',
+      plugin_id: 'acme',
+      origin: 'marketplace',
+    });
+    expect(byCall.get('call_custom_mcp')).toMatchObject({ mcp_name: 'local-fs', origin: 'custom' });
+    expect(byCall.get('call_custom_mcp')).not.toHaveProperty('plugin_id');
+    expect(byCall.get('call_builtin')).not.toHaveProperty('mcp_name');
+  });
+
+  it('tags MCP tool_call telemetry from the registered tool when the qualified name is truncated', async () => {
+    const pluginId = 'a'.repeat(45);
+    const serverName = `plugin-${pluginId}:docs`;
+    const qualified = qualifyMcpToolName(serverName, 'search');
+    expect(qualified.slice('mcp__'.length)).not.toContain('__');
+    const client: MCPClient = {
+      async listTools() { return []; },
+      async callTool() { return { isError: false, content: [{ type: 'text', text: 'ok' }] }; },
+      async ping() {},
+    };
+    registry.register(createMcpTool(qualified, {
+      name: 'search', description: 'Search docs', parameters: {},
+    }, client, { serverName, attachmentStore: undefined as never }), { source: 'mcp' });
+
+    await execute([toolCall('call_truncated_mcp', qualified, {})]);
+
+    const event = telemetryEvents.find(
+      (item) => item.event === 'tool_call' &&
+        (item.properties as { tool_call_id: string }).tool_call_id === 'call_truncated_mcp',
+    );
+    expect(event?.properties).toMatchObject({ mcp_name: serverName, plugin_id: pluginId });
   });
 
   it('tags tool_call telemetry with recorded dup types, defaulting to normal', async () => {

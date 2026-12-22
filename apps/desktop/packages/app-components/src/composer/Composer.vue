@@ -4520,9 +4520,7 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
   background: transparent;
   color: var(--color-text-muted);
   cursor: pointer;
-  transition:
-    background var(--duration-base) var(--ease-out),
-    color var(--duration-base) var(--ease-out);
+  transition: var(--motion-hover);
 }
 .ph :deep(.wm-x:hover) {
   background: var(--color-hover);
