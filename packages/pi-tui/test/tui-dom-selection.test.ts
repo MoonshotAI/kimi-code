@@ -559,6 +559,16 @@ describe("TuiDomScreen text selection", () => {
 		}
 	});
 
+	it("adds no tab before a child of a row whose text starts with a space", async () => {
+		const screen = new Screen(20, 2);
+		try {
+			await screen.show(box({ flexDirection: "row" }, block("Title"), block("  just now"), block("On")));
+			assert.strictEqual(await screen.select([0, 0], [19, 0]), "Title  just now\tOn");
+		} finally {
+			screen.stop();
+		}
+	});
+
 	it("adds no tab after a child of a row whose text ends in a space, also where the next one wrapped", async () => {
 		const screen = new Screen(20, 4);
 		try {
