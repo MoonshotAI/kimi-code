@@ -194,7 +194,6 @@ class CallControl<TContext> {
   private readonly total: TimeSpan;
   private execution: TimeSpan | undefined;
   private log: ToolOutput | undefined;
-  private unsubscribeOutput: (() => void) | undefined;
   private currentPhase: ToolPhase = 'resolve';
   private currentArgs: unknown;
   private outcome: ToolOutcome | undefined;
@@ -337,8 +336,6 @@ class CallControl<TContext> {
         throw failure;
       }
       result = this.errorResult(error, [{ type: 'text', text: error.reason }]);
-    } finally {
-      this.releaseOutputListener();
     }
     this.change(() => {
       this.settledResult = result;
@@ -594,38 +591,13 @@ class CallControl<TContext> {
   private appendOutput(text: string): number | undefined {
     const log = this.outputLog();
     const offset = log.append(text);
-    if (offset !== undefined && log.onAppend === undefined) this.emit({ type: 'output', offset, text });
+    if (offset !== undefined) this.emit({ type: 'output', offset, text });
     return offset;
   }
 
   private outputLog(): ToolOutput {
-    if (this.log === undefined) {
-      this.log = this.store.open(this.taskId);
-      const ref = new WeakRef(this);
-      let active = true;
-      const unsubscribe = this.log.onAppend?.((chunk, offset) => {
-        if (!active) return;
-        ref.deref()?.emit({ type: 'output', offset, text: chunk });
-      });
-      this.unsubscribeOutput = () => {
-        active = false;
-        unsubscribe?.();
-      };
-    }
+    this.log ??= this.store.open(this.taskId);
     return this.log;
-  }
-
-  private releaseOutputListener(): void {
-    const unsubscribe = this.unsubscribeOutput;
-    this.unsubscribeOutput = undefined;
-    try {
-      unsubscribe?.();
-    } catch (error) {
-      log.warn({
-        ...this.logContext('tool.output_unsubscribe_failed'),
-        reason: errorMessage(error),
-      }, 'tool event');
-    }
   }
 
   useOutputFile(): ExternalToolOutput | undefined {
@@ -679,8 +651,6 @@ class CallControl<TContext> {
         ...this.logContext('tool.output_close_failed'),
         reason: this.closeError,
       }, 'tool event');
-    } finally {
-      this.releaseOutputListener();
     }
     return this.closeError ?? this.log.error();
   }

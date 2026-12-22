@@ -2,4 +2,4 @@
 "@moonshot-ai/core": patch
 ---
 
-Release a tool's output subscription when its output closes so post-close appends are not forwarded during teardown hooks, and avoid retaining completed calls when a custom output's unsubscribe fails without detaching.
+Emit tool output events directly for each tool's own writes instead of subscribing to the shared output body, so completed calls never hold or receive listeners on external output stores.
