@@ -2,7 +2,7 @@
 import { computed, watch, type ComputedRef, type Ref } from 'vue';
 import { useSessionViews } from '../client/composables';
 
-import { i18n } from '../i18n';
+import { i18n } from '../i18n/instance';
 import type { SessionCreatedSource } from '../../shared/track-events';
 
 export interface TrayAttentionItem {

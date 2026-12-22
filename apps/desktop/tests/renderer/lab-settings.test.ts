@@ -47,7 +47,7 @@ describe('SettingsDialog Lab two-tier layout', () => {
     const { initClientApi, setKimiClientDeps, startKimiClient } = await import('../../src/renderer/client/client');
     const { useContextInspector, useSidebarTabs } = await import('@moonshot-ai/app-core/composables');
     const { clientPinia, configStore } = await import('../../src/renderer/client/stores');
-    const { default: i18n } = await import('../../src/renderer/i18n');
+    const { default: i18n } = await import('../../src/renderer/i18n/instance');
     const { default: SettingsDialog } = await import(
       '../../src/renderer/components/settings/SettingsDialog.vue'
     );
@@ -406,7 +406,7 @@ describe('SettingsDialog Lab two-tier layout', () => {
     const { KimiI18nKey } = await import('@moonshot-ai/app-i18n');
     const { initClientApi, setKimiClientDeps, startKimiClient } = await import('../../src/renderer/client/client');
     const { clientPinia, configStore } = await import('../../src/renderer/client/stores');
-    const { default: i18n } = await import('../../src/renderer/i18n');
+    const { default: i18n } = await import('../../src/renderer/i18n/instance');
     const { default: SettingsDialog } = await import(
       '../../src/renderer/components/settings/SettingsDialog.vue'
     );
@@ -481,7 +481,7 @@ describe('SettingsDialog Lab two-tier layout', () => {
     const { KimiI18nKey } = await import('@moonshot-ai/app-i18n');
     const { initClientApi, setKimiClientDeps, startKimiClient } = await import('../../src/renderer/client/client');
     const { clientPinia, configStore } = await import('../../src/renderer/client/stores');
-    const { default: i18n } = await import('../../src/renderer/i18n');
+    const { default: i18n } = await import('../../src/renderer/i18n/instance');
     const { default: SettingsDialog } = await import(
       '../../src/renderer/components/settings/SettingsDialog.vue'
     );

@@ -5,7 +5,7 @@ import { KimiI18nKey, type KimiI18nApi } from '@moonshot-ai/app-i18n';
 import App from './App.vue';
 import BrandLogo from './components/onboarding/BrandLogo.vue';
 import { FontPreviewBrandKey } from './features';
-import i18n from './i18n';
+import i18n from './i18n/instance';
 import { initClientApi, setKimiClientDeps, setSessionLifecycleHandlers, startKimiClient } from './client/client';
 import { createKimiToast } from './client/client';
 import { AppToasts } from './features';

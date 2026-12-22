@@ -3,7 +3,7 @@ import { afterEach, assert, beforeEach, describe, expect, it, vi } from 'vitest'
 import { dismissToastByKey, onToast, type ToastEvent } from '../../src/renderer/client/client';
 import { DaemonApiError, DaemonNetworkError } from '@moonshot-ai/app-core/api';
 import { FEEDBACK_FORM_STALE_MS, useDesktopFeedback, type FeedbackForm, type TurnFeedbackTarget } from '../../src/renderer/composables/useDesktopFeedback';
-import { i18n } from '../../src/renderer/i18n';
+import { i18n } from '../../src/renderer/i18n/instance';
 import { rendererTrackEventSchema } from '../../src/shared/track-events';
 
 const { api, getClientConfig, track } = vi.hoisted(() => ({

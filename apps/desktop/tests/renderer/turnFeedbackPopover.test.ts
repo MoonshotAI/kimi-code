@@ -9,7 +9,7 @@ import TurnFeedbackActions from '../../src/renderer/components/feedback/TurnFeed
 import TurnFeedbackPopover from '../../src/renderer/components/feedback/TurnFeedbackPopover.vue';
 import { DesktopFeedbackKey, FEEDBACK_DESCRIPTION_LIMIT, useDesktopFeedback, type FeedbackForm, type TurnFeedbackTarget } from '../../src/renderer/composables/useDesktopFeedback';
 import { rendererTrackEventSchema } from '../../src/shared/track-events';
-import { i18n } from '../../src/renderer/i18n';
+import { i18n } from '../../src/renderer/i18n/instance';
 
 const { api, getClientConfig, track } = vi.hoisted(() => ({
   api: {
