@@ -63,7 +63,7 @@ export class AgentPluginService extends Service implements IAgentPluginService {
   declare readonly _serviceBrand: undefined;
   private readonly warnedMissingSessionStartSkills = new Set<string>();
 
-  private mutationBatchPending = false;
+  private readonly pendingMutationSourceEvents = new Map<string, number>();
 
   constructor(
     @IAgentScopeContext private readonly scopeContext: IAgentScopeContext,
@@ -90,10 +90,9 @@ export class AgentPluginService extends Service implements IAgentPluginService {
         if (sourceId !== PLUGIN_SKILL_SOURCE_ID && sourceId !== MANAGED_PLUGIN_SKILL_SOURCE_ID) {
           return;
         }
-        if (this.mutationBatchPending) {
-          queueMicrotask(() => {
-            this.mutationBatchPending = false;
-          });
+        const pending = this.pendingMutationSourceEvents.get(sourceId) ?? 0;
+        if (pending > 0) {
+          this.pendingMutationSourceEvents.set(sourceId, pending - 1);
           return;
         }
         this.refreshPending = true;
@@ -101,7 +100,12 @@ export class AgentPluginService extends Service implements IAgentPluginService {
     );
     this._register(
       this.plugins.onDidMutate(({ mutation }) => {
-        this.mutationBatchPending = true;
+        for (const sourceId of [PLUGIN_SKILL_SOURCE_ID, MANAGED_PLUGIN_SKILL_SOURCE_ID]) {
+          this.pendingMutationSourceEvents.set(
+            sourceId,
+            (this.pendingMutationSourceEvents.get(sourceId) ?? 0) + 1,
+          );
+        }
         if (mutation.kind !== 'update') {
           this.reminder.notify(renderPluginChangeReminder(mutation), {
             variant: PLUGIN_CHANGE_INJECTION_VARIANT,

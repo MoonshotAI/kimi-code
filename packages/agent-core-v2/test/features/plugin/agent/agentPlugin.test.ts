@@ -575,6 +575,47 @@ describe('AgentPluginService plugin-change reminder', () => {
     mutateEmitter.dispose();
   });
 
+  it('suppresses mutation catalog changes across separate batches without retaining credits', async () => {
+    const catalog = new InMemorySkillCatalog();
+    catalog.register(pluginSkill());
+    const sinkChange = new Emitter<string>();
+    const mutateEmitter = new Emitter<PluginMutationSummary>();
+    ctx = await openTestAgent(
+      { autoConfigure: true },
+      appService(
+        IPluginService,
+        stubPluginService({
+          sessionStarts: [{ pluginId: 'demo', skillName: 'demo-skill' }],
+          mutateEmitter,
+        }),
+      ),
+      skillServices(skillCatalogWithChange(catalog, sinkChange)),
+      agentService(IAgentPluginService, new SyncDescriptor(AgentPluginService)),
+    );
+    ctx.get(IAgentPluginService);
+    await runInjectionBoundary(ctx);
+    expect(findPluginSessionStartEventMessages(ctx)).toHaveLength(1);
+
+    fireMutation(mutateEmitter, 'demo');
+    fireMutation(mutateEmitter, 'demo');
+    sinkChange.fire('plugin');
+    sinkChange.fire('managed-plugin');
+    await runInjectionBoundary(ctx);
+    expect(findPluginSessionStartEventMessages(ctx)).toHaveLength(1);
+
+    sinkChange.fire('plugin');
+    sinkChange.fire('managed-plugin');
+    await runInjectionBoundary(ctx);
+    expect(findPluginSessionStartEventMessages(ctx)).toHaveLength(1);
+
+    sinkChange.fire('plugin');
+    await runInjectionBoundary(ctx);
+    expect(findPluginSessionStartEventMessages(ctx)).toHaveLength(2);
+
+    sinkChange.dispose();
+    mutateEmitter.dispose();
+  });
+
   it('neutralizes compacted session-start guidance after an explicit refresh removes it', async () => {
     const catalog = new InMemorySkillCatalog();
     catalog.register(pluginSkill());
