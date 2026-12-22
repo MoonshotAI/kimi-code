@@ -21,7 +21,7 @@ import {
   type WorkspaceSortMode,
 } from '@moonshot-ai/app-core/lib';
 import type { ConnectIssue } from '@moonshot-ai/app-core/lib';
-import { notifyPluginsShelfEvent, openArchivedSettings, openModelPicker, track } from '../contracts';
+import { notifyPluginsShelfEvent, openArchivedSettings, track } from '../contracts';
 import { isDesktop, logWarn, workspaceRootKey } from '@moonshot-ai/app-core/lib';
 import {
   classifySessionEnvironment,
@@ -29,27 +29,20 @@ import {
 } from '@moonshot-ai/app-core/lib';
 import { buildApprovalBlock } from '@moonshot-ai/app-core/client';
 import { permissionModeFromConfig } from '@moonshot-ai/app-core/lib';
-import { clearTurnFileHistorySession } from './turnFileHistory';
-import { modelSwitchConfirmStore } from '../stores/modelSwitchConfirm';
 import { safeRemove, STORAGE_KEYS } from '@moonshot-ai/app-core/lib';
 import { subagentDisplayName } from '@moonshot-ai/app-core/client';
 import { sessionPlansOf } from '@moonshot-ai/app-core/client';
-import {
-  turnResult,
-  type CompactionItem,
-  type ConversationNotice,
-  type ConversationTurn,
-} from '@moonshot-ai/app-core/conversation';
 import { useAppearance, useSidebarTabs } from '@moonshot-ai/app-core/composables';
 import { promptAttachmentToTurnAttachment, queuedContentAttachment } from './attachmentsToContent';
 import { useTaskOutputStream } from './useTaskOutputStream';
 import type { ManagedMembership } from './types';
-import { setConversationHooks, useConversations, type ConversationEntry } from '../composables/useConversations';
+import { setConversationHooks, useConversations } from '../composables/useConversations';
 import { useMainConversation } from '../composables/useMainConversation';
 import { useOptimisticPrompts } from '../composables/useOptimisticPrompts';
 import { useMainTranscript } from '../composables/useMainTranscript';
 import { usePromptPrediction } from '../composables/usePromptPrediction';
 import { useInteractionNotifications } from '../composables/useInteractionNotifications';
+import { useMainTurnLifecycle } from '../composables/useMainTurnLifecycle';
 import { useSessionActivity } from '../composables/useSessionActivity';
 import { useChatGate, useModelProvider } from '../composables/useModelProvider';
 import { useConversationStatus } from '../composables/useConversationStatus';
@@ -117,7 +110,6 @@ import {
 } from '../stores/connection';
 import { sessionRuntimeStore } from '../stores/sessionRuntime';
 import { sessionShellStore } from '../stores/sessionShell';
-import { sessionRatingStore } from '../stores/sessionRating';
 import { sessionInfoStore } from '../stores/sessionInfo';
 import { worktreesStore } from '../stores/worktrees';
 import { composerAttachmentStore } from '../lib/composerAttachmentStore';
@@ -146,8 +138,6 @@ import type {
 } from '@moonshot-ai/app-core/api';
 import {
   reduceAppEvent,
-  buildAgentErrorNotice,
-  isModelTurnErrorNotice,
   toAppEvent,
   shallowEqualArray,
   type CompactionStatus,
@@ -202,23 +192,15 @@ const {
 } = useConversations();
 const {
   mainConversationOf,
-  mainTurnsOf,
   mainTurnRunning,
-  mainCompacting,
   isMainCompactingOrStarting,
   activeMainConversation,
   sessionExecutionState,
   awaitSessionExecutionState,
-  openerPromptId,
   observeActiveMainConversation,
   observeDebugContext,
 } = useMainConversation();
-const {
-  promptIdOf,
-  pruneEchoedPrompts: pruneEchoedOptimisticPrompts,
-  pruneSettledOptimisticPrompts,
-  keepQueuedOptimisticPrompts,
-} = useOptimisticPrompts();
+const { pruneSettledOptimisticPrompts } = useOptimisticPrompts();
 const { turns, activeModelContext, getFileUrl, getSessionMediaUrl } = useMainTranscript();
 const {
   inFlight,
@@ -264,7 +246,6 @@ const {
   markInteractionNotified,
   clearInteractionNotified,
   forgetInteractionNotifications,
-  onMainTurnEnd,
   onQuestionRequested,
   onApprovalRequested,
 } = useInteractionNotifications();
@@ -288,8 +269,7 @@ function forgetSession(sessionId: string): void {
   sessionInfoStore().$resetSession(sessionId);
   promptStore().clearOptimisticMessages(sessionId);
   forgetInteractionNotifications(sessionId);
-  failedCompactionSettled.delete(sessionId);
-  failedCompactionErrorDue.delete(sessionId);
+  forgetMainTurnState(sessionId);
   promptStore().forgetLocalTurnState(sessionId);
   warningsStore().forgetSessionWarnings(sessionId);
   promptStore().clearQueued(sessionId);
@@ -324,9 +304,6 @@ const {
   acceptPromptPrediction,
   handlePromptPredictionInput,
   handlePromptPredictionSubmit,
-  handlePredictionTurnStarted,
-  reducePredictionTurnEnded,
-  handlePredictionTurnsRemoved,
   observePromptPrediction,
 } = usePromptPrediction();
 
@@ -339,84 +316,18 @@ function conversationConnection(): ReturnType<typeof getEventConn> {
 
 const { showDebugContext } = useDebugContextOverlay();
 
+const {
+  mainConversationHooks,
+  auxiliaryConversationHooks,
+  observeMainCompaction,
+  forgetMainTurnState,
+} = useMainTurnLifecycle();
+
 setConversationHooks({
   connection: conversationConnection,
-  auxiliary: {
-    onChange: (entry) => sideChat.pruneEchoedMessages(entry.sessionId, entry.agentId),
-    onTurnEnded: (entry, turn) => {
-      if (isBusinessMembershipRevokedCode(turn.error?.provider_error_code) && isLocalManagedSession(entry.sessionId)) {
-        void authStore().handleBusinessMembershipRevoked();
-      }
-    },
-    onNotice: (entry, notice) => {
-      if (
-        notice.level === 'error' &&
-        isBusinessMembershipRevokedCode(extractNoticeProviderErrorCode(notice.detail)) &&
-        isLocalManagedSession(entry.sessionId)
-      ) {
-        void authStore().handleBusinessMembershipRevoked();
-      }
-    },
-  },
-  main: {
-    onPage: onMainPage,
-    onTurnStarted: onMainTurnStarted,
-    onTurnEnded: onMainTurnEnded,
-    onTurnsRemoved: onMainTurnsRemoved,
-    onItem: (entry, item) => {
-      if (item.type === 'user_message') pruneEchoedPrompts(entry.sessionId);
-      if (item.type === 'system' && item.kind === 'compaction') settleMainCompaction(entry, false);
-    },
-    onChange: (entry) => observeMainRating(entry.sessionId),
-    onNotice: (entry, notice) => onMainNotice(entry.sessionId, notice),
-  },
+  auxiliary: auxiliaryConversationHooks,
+  main: mainConversationHooks,
 });
-
-function observeMainCompaction(sessionId: string): void {
-  if (!mainCompacting(sessionId)) return;
-  failedCompactionSettled.delete(sessionId);
-  failedCompactionErrorDue.delete(sessionId);
-  promptStore().noteCompactionStarted(sessionId);
-}
-
-const failedCompactionSettled = new Set<string>();
-const failedCompactionErrorDue = new Set<string>();
-
-const latestCompactionKeyByEntry = new WeakMap<ConversationEntry, string | undefined>();
-
-function settleMainCompaction(entry: ConversationEntry, initial: boolean): void {
-  const latest = latestCompactionOf(entry.view.turns);
-  const seen = latestCompactionKeyByEntry.get(entry);
-  latestCompactionKeyByEntry.set(entry, latest?.key);
-  if (initial || latest === undefined || latest.key === seen) return;
-  if (latest.item.error === undefined) {
-    settleCompaction(entry.sessionId, 'completed');
-    return;
-  }
-  failedCompactionSettled.add(entry.sessionId);
-  settleCompaction(entry.sessionId, 'cancelled');
-}
-
-function settleCompaction(
-  sessionId: string,
-  outcome: 'completed' | 'cancelled',
-): void {
-  promptStore().noteCompactionSettled(sessionId);
-  if (modelSwitchConfirmStore().hasCompactionWait(sessionId)) {
-    modelSwitchConfirmStore().noteCompactionSettled(sessionId, outcome);
-  }
-}
-
-function latestCompactionOf(turns: readonly ConversationTurn[]): { key: string; item: CompactionItem } | undefined {
-  for (let index = turns.length - 1; index >= 0; index -= 1) {
-    const turn = turns[index]!;
-    const item = turn.items.findLast(
-      (candidate): candidate is CompactionItem => candidate.type === 'system' && candidate.kind === 'compaction',
-    );
-    if (item !== undefined) return { key: `${turn.turn_id}\u0000${item.item_id}`, item };
-  }
-  return undefined;
-}
 
 function applyEvent(event: ReturnType<typeof toAppEvent>, sessionId: string): void {
   if (event.type === 'sessionDeleted') {
@@ -1056,106 +967,6 @@ observeNewSessionAgentState();
 
 observeActiveMainConversation();
 
-function observeMainRating(sessionId: string): void {
-  const last = mainTurnsOf(sessionId).findLast((turn) => turn.kind === 'agent');
-  sessionRatingStore().observeTurn(sessionId, last?.turn_id, last?.status === 'running');
-}
-
-const turnPhasesByEntry = new WeakMap<ConversationEntry, Map<string, 'running' | 'settled'>>();
-
-function turnPhasesOf(entry: ConversationEntry): Map<string, 'running' | 'settled'> {
-  let phases = turnPhasesByEntry.get(entry);
-  if (phases === undefined) {
-    phases = new Map();
-    turnPhasesByEntry.set(entry, phases);
-  }
-  return phases;
-}
-
-function pruneEchoedPrompts(sid: string): void {
-  if (promptStore().hasHeldFirstPrompt(sid)) promptPipeline.syncWorktreeHold(sid);
-  pruneEchoedOptimisticPrompts(sid);
-}
-
-function onMainPage(entry: ConversationEntry, previous: readonly ConversationTurn[], initial: boolean): void {
-  const sessionId = entry.sessionId;
-  settleMainCompaction(entry, initial);
-  if (!initial) {
-    if (promptStore().hasUnsettledCompaction(sessionId) && !mainCompacting(sessionId)) {
-      settleCompaction(sessionId, 'cancelled');
-    }
-    clearTurnFileHistorySession(sessionId);
-  }
-  const phases = turnPhasesOf(entry);
-  const frontier = initial ? Infinity : Math.max(-1, ...previous.map((turn) => turn.ordinal));
-  const pending = new Set((promptStore().optimisticMessagesBySession[sessionId] ?? []).map(promptIdOf));
-  for (const turn of entry.view.turns) {
-    const phase = phases.get(turn.turn_id);
-    const opener = openerPromptId(turn);
-    const ours = opener !== undefined && pending.has(opener);
-    const fresh = phase === 'running' || (phase === undefined && (turn.ordinal > frontier || ours));
-    if (turn.status === 'running') phases.set(turn.turn_id, 'running');
-    else if (fresh) settleMainTurnEnd(entry, turn);
-    else phases.set(turn.turn_id, 'settled');
-  }
-  const tail = entry.view.turns.findLast((turn) => turn.kind === 'agent');
-  if (tail !== undefined) {
-    if (tail.status === 'running') handlePredictionTurnStarted(sessionId);
-    else reducePredictionTurnEnded(sessionId, tail);
-  }
-  if (
-    initial ||
-    mainTurnRunning(sessionId) ||
-    mainCompacting(sessionId) ||
-    promptStore().pendingCompactionBySession[sessionId] !== undefined ||
-    promptStore().inFlightBySession[sessionId] === true
-  ) {
-    pruneEchoedPrompts(sessionId);
-    return;
-  }
-  keepQueuedOptimisticPrompts(sessionId);
-  promptPipeline.resumeQueueIfIdle(sessionId);
-}
-
-function onMainTurnsRemoved(entry: ConversationEntry, turnIds: readonly string[]): void {
-  promptStore().settleContinueTurnStart(entry.sessionId);
-  handlePredictionTurnsRemoved(entry.sessionId, turnIds);
-  const phases = turnPhasesOf(entry);
-  for (const turnId of turnIds) phases.delete(turnId);
-  clearTurnFileHistorySession(entry.sessionId);
-  pruneEchoedPrompts(entry.sessionId);
-}
-
-function onMainTurnStarted(entry: ConversationEntry, turn: ConversationTurn): void {
-  handlePredictionTurnStarted(entry.sessionId);
-  turnPhasesOf(entry).set(turn.turn_id, 'running');
-  scheduleSessionRowRefresh(entry.sessionId);
-}
-
-function onMainTurnEnded(entry: ConversationEntry, turn: ConversationTurn): void {
-  if (turnPhasesOf(entry).get(turn.turn_id) === 'running') settleMainTurnEnd(entry, turn);
-}
-
-function settleMainTurnEnd(entry: ConversationEntry, turn: ConversationTurn): void {
-  const sessionId = entry.sessionId;
-  promptStore().settleContinueTurnStart(sessionId);
-  turnPhasesOf(entry).set(turn.turn_id, 'settled');
-  pruneEchoedPrompts(sessionId);
-  promptPipeline.resumeQueueIfIdle(sessionId);
-  reducePredictionTurnEnded(sessionId, turn);
-  if (isBusinessMembershipRevokedCode(turn.error?.provider_error_code) && isLocalManagedSession(sessionId)) {
-    void authStore().handleBusinessMembershipRevoked();
-  }
-  if (turn.kind !== 'agent') return;
-  scheduleSessionRowRefresh(sessionId);
-  onMainTurnEnd(sessionId, turnResult(turn) === 'completed' ? 'idle' : 'aborted', {
-    firstTurn: turn.ordinal === 0,
-    promptId: openerPromptId(turn),
-    ratingTurnId: turn.turn_id,
-    continuation: turn.continuation,
-  });
-}
-
 function hasActiveLocalManagedWork(): boolean {
   if (!authStore().signedIn) return false;
   if (promptStore().isStartingFirstPrompt) {
@@ -1174,57 +985,6 @@ function hasActiveLocalManagedWork(): boolean {
   return false;
 }
 
-function extractNoticeProviderErrorCode(detail: string | undefined): string | undefined {
-  if (!detail) return undefined;
-  try {
-    const parsed: unknown = JSON.parse(detail);
-    if (typeof parsed !== 'object' || parsed === null) return undefined;
-    const details = (parsed as { details?: unknown }).details;
-    if (typeof details !== 'object' || details === null) return undefined;
-    const code = (details as { providerErrorCode?: unknown }).providerErrorCode;
-    return typeof code === 'string' && code.length > 0 ? code : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-function onMainNotice(sessionId: string, notice: ConversationNotice): void {
-  if (notice.level === 'error' && isLocalManagedSession(sessionId)) {
-    const providerErrorCode = extractNoticeProviderErrorCode(notice.detail);
-    if (isBusinessMembershipRevokedCode(providerErrorCode)) {
-      void authStore().handleBusinessMembershipRevoked();
-      return;
-    }
-  }
-  if (notice.code === 'model.not_configured') {
-    sessionRuntimeStore().unavailableModelBySession = { ...sessionRuntimeStore().unavailableModelBySession, [sessionId]: notice.title };
-    void confirm({
-      title: t('warnings.modelUnavailable.title'),
-      message: t('warnings.modelUnavailable.message', { model: notice.title }),
-      confirmLabel: t('warnings.modelUnavailable.change'),
-      variant: 'primary',
-      action: () => openModelPicker(sessionId),
-    });
-    return;
-  }
-  if (notice.code === 'compaction.cancelled') {
-    if (failedCompactionSettled.delete(sessionId)) {
-      failedCompactionErrorDue.add(sessionId);
-      return;
-    }
-    settleCompaction(sessionId, 'cancelled');
-  }
-  warningsStore().markSessionWarningShown(sessionId, `${notice.code ?? ''} ${notice.title}`);
-  if (notice.level === 'error') {
-    const compactionFailure = failedCompactionErrorDue.delete(sessionId);
-    if (!compactionFailure && isModelTurnErrorNotice(notice)) return;
-    if (sessionId === sessionsStore().activeSessionId) return;
-    const toast = buildAgentErrorNotice(notice, t);
-    warningsStore().pushWarning(compactionFailure ? { ...toast, title: t('warnings.agentError.compactionFailed') } : toast);
-    return;
-  }
-  warningsStore().pushWarning({ severity: notice.level, title: t('warnings.noteLabel'), message: notice.title });
-}
 const goal = computed<AppGoal | null>(() => {
   const sid = sessionsStore().activeSessionId;
   if (!sid) return null;

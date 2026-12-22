@@ -85,6 +85,7 @@ export * from './useSessionWorktreeSync';
 export * from './useModelSwitching';
 export * from './usePromptPrediction';
 export * from './useInteractionNotifications';
+export * from './useMainTurnLifecycle';
 export * from './useWorktreeManageDialogs';
 export * from './useCliSessionImportNotice';
 export * from './useCliSessionImportActions';
