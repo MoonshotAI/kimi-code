@@ -1,5 +1,5 @@
 
-import { computed, h, watch, watchEffect, type Component } from 'vue';
+import { computed, h, watch, type Component } from 'vue';
 import { getClientApi } from './api';
 import { t } from './deps';
 import { notifySessionDeleted, notifySessionDestroyed, notifyWorkspaceDestroyed } from './sessionLifecycle';
@@ -31,29 +31,16 @@ import { buildApprovalBlock } from '@moonshot-ai/app-core/client';
 import { permissionModeFromConfig } from '@moonshot-ai/app-core/lib';
 import { clearTurnFileHistorySession } from './turnFileHistory';
 import { modelSwitchConfirmStore } from '../stores/modelSwitchConfirm';
-import {
-  composerSessionScope,
-  draftSnapshotStorageKey,
-  draftStorageKey,
-  safeGetJson,
-  safeGetString,
-  safeRemove,
-  STORAGE_KEYS,
-} from '@moonshot-ai/app-core/lib';
-import { liveComposerEditorFor } from '@moonshot-ai/app-composer/runtime';
-import { createPromptPrediction } from './promptPrediction';
+import { safeRemove, STORAGE_KEYS } from '@moonshot-ai/app-core/lib';
 import { subagentDisplayName } from '@moonshot-ai/app-core/client';
 import { sessionPlansOf } from '@moonshot-ai/app-core/client';
 import {
   turnResult,
   type CompactionItem,
-  type ConversationContinuation,
   type ConversationNotice,
   type ConversationTurn,
 } from '@moonshot-ai/app-core/conversation';
 import { useAppearance, useSidebarTabs } from '@moonshot-ai/app-core/composables';
-import { shouldNotifyCompletion } from '../composables/useNotification';
-import { notificationsStore } from '../stores/notifications';
 import { promptAttachmentToTurnAttachment, queuedContentAttachment } from './attachmentsToContent';
 import { useTaskOutputStream } from './useTaskOutputStream';
 import type { ManagedMembership } from './types';
@@ -61,6 +48,8 @@ import { setConversationHooks, useConversations, type ConversationEntry } from '
 import { useMainConversation } from '../composables/useMainConversation';
 import { useOptimisticPrompts } from '../composables/useOptimisticPrompts';
 import { useMainTranscript } from '../composables/useMainTranscript';
+import { usePromptPrediction } from '../composables/usePromptPrediction';
+import { useInteractionNotifications } from '../composables/useInteractionNotifications';
 import { useSessionActivity } from '../composables/useSessionActivity';
 import { useChatGate, useModelProvider } from '../composables/useModelProvider';
 import { useConversationStatus } from '../composables/useConversationStatus';
@@ -78,7 +67,6 @@ import { createChatMcpAutoOpen } from '../composables/chatMcpAuthorization';
 import { useConfirmDialog } from '../composables/useConfirmDialog';
 import { useGoalActions } from '../composables/useGoalActions';
 import { usePinnedOrdering } from '../composables/usePinnedOrdering';
-import { useSessionInfo } from '../composables/useSessionInfo';
 import { useSessionMutations } from '../composables/useSessionMutations';
 import { useMainAgentState } from '../composables/useMainAgentState';
 import { useWarningActions } from '../composables/useWarningActions';
@@ -140,7 +128,6 @@ const MAIN_AGENT_ID = 'main';
 const appearance = useAppearance();
 import type {
   AppEvent,
-  AppApprovalRequest,
   AppCatalogProvider,
   AppConfig,
   AppGoal,
@@ -255,8 +242,7 @@ const { listenToPageEvents } = usePageEvents();
 const { onboarded, setOnboarded, followOnboarding } = useOnboarding();
 const { documentBaseTitle } = useDocumentBaseTitle();
 
-const { refresh: refreshSessionInfo } = useSessionInfo();
-const { pushOperationFailure, refreshSessionWarnings } = useWarningActions();
+const { pushOperationFailure } = useWarningActions();
 const { loadGitStatus, refreshFileTree, observeSessionMoves, resolveImageUrl } = useWorkspaceFiles();
 const {
   ensureWorkspaceTrust: requestWorkspaceTrust,
@@ -273,6 +259,15 @@ const { sessionsForView, isMainTurnActive } = useSessionViews();
 const { observeSessionWorktrees } = useSessionWorktreeSync();
 const { ensureFlatSessions } = useFlatSessions();
 const { unpinSession, unpinSessions, unpinWorkspace } = usePinnedOrdering();
+const {
+  isUserWatching,
+  markInteractionNotified,
+  clearInteractionNotified,
+  forgetInteractionNotifications,
+  onMainTurnEnd,
+  onQuestionRequested,
+  onApprovalRequested,
+} = useInteractionNotifications();
 
 function forgetSession(sessionId: string): void {
   sessionReadScope.forget(sessionId);
@@ -292,7 +287,7 @@ function forgetSession(sessionId: string): void {
   filesStore().clearSessionFileTree(sessionId);
   sessionInfoStore().$resetSession(sessionId);
   promptStore().clearOptimisticMessages(sessionId);
-  notifiedInteractionIdsBySession.delete(sessionId);
+  forgetInteractionNotifications(sessionId);
   failedCompactionSettled.delete(sessionId);
   failedCompactionErrorDue.delete(sessionId);
   promptStore().forgetLocalTurnState(sessionId);
@@ -322,44 +317,20 @@ function forgetSession(sessionId: string): void {
 
 const connectIssue = computed<ConnectIssue | null>(() => authStore().connectIssue);
 
-function hasEmptyPromptPredictionInput(sessionId: string): boolean {
-  const editor = liveComposerEditorFor(composerSessionScope(sessionId));
-  if (editor !== undefined) {
-    return editor.getText().trim().length === 0 && editor.getAttachmentInventory().activeIds.size === 0;
-  }
-  if ((safeGetString(draftStorageKey(sessionId)) ?? '').trim().length > 0) return false;
-  const snapshot = safeGetJson<{ attachmentOrder?: unknown }>(draftSnapshotStorageKey(sessionId));
-  return !Array.isArray(snapshot?.attachmentOrder) || snapshot.attachmentOrder.length === 0;
-}
+const {
+  promptPrediction,
+  promptPredictionHasTurn,
+  promptPredictionPending,
+  acceptPromptPrediction,
+  handlePromptPredictionInput,
+  handlePromptPredictionSubmit,
+  handlePredictionTurnStarted,
+  reducePredictionTurnEnded,
+  handlePredictionTurnsRemoved,
+  observePromptPrediction,
+} = usePromptPrediction();
 
-function canUsePromptPrediction(sessionId: string): boolean {
-  return (
-    configStore().experimentalFlags?.['prompt_prediction'] === true &&
-    sessionId === sessionsStore().activeSessionId &&
-    sessionShellStore().mainView === 'chat' &&
-    !sessionShellStore().sessionLoading &&
-    typeof document !== 'undefined' &&
-    document.visibilityState === 'visible' &&
-    !modeStore().planMode &&
-    !modeStore().planArmed &&
-    !modeStore().goalMode &&
-    !hasPendingLocalWork(sessionId) &&
-    (approvalsStore().approvalsBySession[sessionId] ?? []).length === 0 &&
-    (approvalsStore().questionsBySession[sessionId] ?? []).length === 0
-  );
-}
-
-const promptPredictionController = createPromptPrediction({
-  api: getClientApi,
-  activeSessionId: () => sessionsStore().activeSessionId,
-  isActiveSession: (sessionId) => sessionId === sessionsStore().activeSessionId,
-  canPredict: canUsePromptPrediction,
-  hasEmptyInput: hasEmptyPromptPredictionInput,
-});
-
-watchEffect(() => {
-  promptPredictionController.refresh();
-});
+observePromptPrediction();
 
 function conversationConnection(): ReturnType<typeof getEventConn> {
   connectEventsIfNeeded();
@@ -503,19 +474,6 @@ function applyEvent(event: ReturnType<typeof toAppEvent>, sessionId: string): vo
   }
 }
 
-const notifiedInteractionIdsBySession = new Map<string, Set<string>>();
-
-function markInteractionNotified(sessionId: string, interactionId: string): boolean {
-  let notified = notifiedInteractionIdsBySession.get(sessionId);
-  if (notified === undefined) {
-    notified = new Set();
-    notifiedInteractionIdsBySession.set(sessionId, notified);
-  }
-  if (notified.has(interactionId)) return false;
-  notified.add(interactionId);
-  return true;
-}
-
 function processEvent(appEvent: AppEvent, meta: KimiEventMeta): void {
   connectionStore().noteSessionEvent(meta.sessionId);
   const requestedAgentId =
@@ -546,7 +504,7 @@ function processEvent(appEvent: AppEvent, meta: KimiEventMeta): void {
     scheduleSessionRowRefresh(meta.sessionId);
     onQuestionRequested(meta.sessionId, appEvent.question);
   } else if (appEvent.type === 'interactionEnded') {
-    notifiedInteractionIdsBySession.get(meta.sessionId)?.delete(appEvent.interactionId);
+    clearInteractionNotified(meta.sessionId, appEvent.interactionId);
   }
 
   if (
@@ -1142,8 +1100,8 @@ function onMainPage(entry: ConversationEntry, previous: readonly ConversationTur
   }
   const tail = entry.view.turns.findLast((turn) => turn.kind === 'agent');
   if (tail !== undefined) {
-    if (tail.status === 'running') promptPredictionController.handleTurnStarted(sessionId);
-    else promptPredictionController.reduceTurnEnded(sessionId, tail);
+    if (tail.status === 'running') handlePredictionTurnStarted(sessionId);
+    else reducePredictionTurnEnded(sessionId, tail);
   }
   if (
     initial ||
@@ -1161,7 +1119,7 @@ function onMainPage(entry: ConversationEntry, previous: readonly ConversationTur
 
 function onMainTurnsRemoved(entry: ConversationEntry, turnIds: readonly string[]): void {
   promptStore().settleContinueTurnStart(entry.sessionId);
-  promptPredictionController.handleTurnsRemoved(entry.sessionId, turnIds);
+  handlePredictionTurnsRemoved(entry.sessionId, turnIds);
   const phases = turnPhasesOf(entry);
   for (const turnId of turnIds) phases.delete(turnId);
   clearTurnFileHistorySession(entry.sessionId);
@@ -1169,7 +1127,7 @@ function onMainTurnsRemoved(entry: ConversationEntry, turnIds: readonly string[]
 }
 
 function onMainTurnStarted(entry: ConversationEntry, turn: ConversationTurn): void {
-  promptPredictionController.handleTurnStarted(entry.sessionId);
+  handlePredictionTurnStarted(entry.sessionId);
   turnPhasesOf(entry).set(turn.turn_id, 'running');
   scheduleSessionRowRefresh(entry.sessionId);
 }
@@ -1184,7 +1142,7 @@ function settleMainTurnEnd(entry: ConversationEntry, turn: ConversationTurn): vo
   turnPhasesOf(entry).set(turn.turn_id, 'settled');
   pruneEchoedPrompts(sessionId);
   promptPipeline.resumeQueueIfIdle(sessionId);
-  promptPredictionController.reduceTurnEnded(sessionId, turn);
+  reducePredictionTurnEnded(sessionId, turn);
   if (isBusinessMembershipRevokedCode(turn.error?.provider_error_code) && isLocalManagedSession(sessionId)) {
     void authStore().handleBusinessMembershipRevoked();
   }
@@ -1865,100 +1823,6 @@ async function exportSessionWithToast(id?: string): Promise<void> {
   }
 }
 
-function isUserWatching(sid: string): boolean {
-  return (
-    sid === sessionsStore().activeSessionId &&
-    typeof document !== 'undefined' &&
-    document.visibilityState === 'visible' &&
-    document.hasFocus()
-  );
-}
-
-function isWindowHidden(): boolean {
-  return typeof document !== 'undefined' && document.visibilityState !== 'visible';
-}
-
-function onMainTurnEnd(
-  sid: string,
-  status: 'idle' | 'aborted',
-  opts: {
-    firstTurn: boolean;
-    promptId?: string;
-    ratingTurnId?: string;
-    continuation?: ConversationContinuation;
-  },
-): void {
-  const goalActive = goalStore().goalBySession[sid]?.status === 'active';
-  const compactionPending = promptStore().pendingCompactionBySession[sid] !== undefined || isMainCompactingOrStarting(sid);
-
-  if (opts.firstTurn) {
-    sessionListStore().maybeGenerateSessionTitle(sid);
-  }
-  if (opts.ratingTurnId !== undefined) {
-    sessionRatingStore().noteMainTurnEnded(sid, opts.ratingTurnId, () => isUserWatching(sid));
-  }
-
-  const readOptions = sid === sessionsStore().activeSessionId
-    ? sessionReadScope.options(sid)
-    : sessionReadScope.offscreenOptions(sid);
-  void loadGitStatus(sid, readOptions);
-  void refreshSessionInfo(sid, readOptions);
-  refreshSessionWarnings(sid, readOptions);
-  void modelsStore().loadSkillsForSession(sid, readOptions);
-  if (sid === sessionsStore().activeSessionId) {
-    const diffRoot = filesStore().selectedDiffRoot;
-    if (diffRoot !== undefined) void loadGitStatus(sid, { ...readOptions, root: diffRoot });
-    if (status === 'idle' && !goalActive && !compactionPending && isWindowHidden()) {
-      sessionViewsStore().markUnread(sid);
-    }
-  } else if (status === 'idle' && !goalActive && !compactionPending) {
-    sessionViewsStore().markUnread(sid);
-  }
-
-  const hasPendingApproval = (approvalsStore().approvalsBySession[sid] ?? []).length > 0;
-  const hasPendingQuestion = (approvalsStore().questionsBySession[sid] ?? []).length > 0;
-  if (!goalActive && !compactionPending && shouldNotifyCompletion(status, hasPendingApproval, hasPendingQuestion, opts.continuation)) {
-    notificationsStore().maybeNotifyCompletion(sid, {
-      isUserWatching: isUserWatching(sid),
-      sessionTitle: sessionsStore().sessions.find((s) => s.id === sid)?.title ?? '',
-      promptId: opts.promptId,
-      onClick: () => {
-        void selectSession(sid, { source: 'notification' });
-      },
-    });
-  }
-}
-
-function onQuestionRequested(sid: string, question: AppQuestionRequest): void {
-  const first = question.questions[0];
-  const header = first?.header?.trim() ?? '';
-  const questionText = first?.question?.trim() ?? '';
-  const preview =
-    header && questionText ? `${header}: ${questionText}` : questionText || header;
-
-  notificationsStore().maybeNotifyQuestion({
-    isUserWatching: isUserWatching(sid),
-    sessionTitle: sessionsStore().sessions.find((s) => s.id === sid)?.title ?? '',
-    questionPreview: preview,
-    questionId: question.questionId,
-    onClick: () => {
-      void selectSession(sid, { source: 'notification' });
-    },
-  });
-}
-
-function onApprovalRequested(sid: string, approval: AppApprovalRequest): void {
-  notificationsStore().maybeNotifyApproval({
-    isUserWatching: isUserWatching(sid),
-    sessionTitle: sessionsStore().sessions.find((s) => s.id === sid)?.title ?? '',
-    toolName: approval.toolName,
-    approvalId: approval.approvalId,
-    onClick: () => {
-      void selectSession(sid, { source: 'notification' });
-    },
-  });
-}
-
 let stopKimiClient: (() => void) | null = null;
 
 export function startKimiClient(): () => void {
@@ -2077,25 +1941,12 @@ export function useKimiWebClient() {
     towerMode,
     goalMode,
     queued,
-    promptPrediction: computed(() => {
-      const current = promptPredictionController.suggestion.value;
-      return current !== null && canUsePromptPrediction(current.sessionId) ? current : null;
-    }),
-    promptPredictionHasTurn: computed(() => {
-      const target = promptPredictionController.predictionTarget.value;
-      if (target === undefined || target.sessionId !== sessionsStore().activeSessionId) return false;
-      if (promptPredictionController.active.value !== undefined || promptPredictionController.suggestion.value !== null) return true;
-      return promptPredictionController.canAttemptPrediction();
-    }),
-    promptPredictionPending: computed(() => {
-      const current = promptPredictionController.active.value;
-      return current !== undefined && canUsePromptPrediction(current.sessionId) && hasEmptyPromptPredictionInput(current.sessionId)
-        ? { sessionId: current.sessionId, parked: current.parked }
-        : null;
-    }),
-    acceptPromptPrediction: (key: 'tab' | 'right') => promptPredictionController.accept(key),
-    handlePromptPredictionInput: () => promptPredictionController.handleInput(),
-    handlePromptPredictionSubmit: (text: string) => promptPredictionController.handleSubmit(text),
+    promptPrediction,
+    promptPredictionHasTurn,
+    promptPredictionPending,
+    acceptPromptPrediction,
+    handlePromptPredictionInput,
+    handlePromptPredictionSubmit,
     questions,
     activity,
     turnActive,
