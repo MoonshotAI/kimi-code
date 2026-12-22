@@ -542,6 +542,7 @@ export class SessionPickerComponent extends DockSection implements Focusable {
       box,
       pointer,
       title,
+      trailing,
       time,
       badge,
       idSpan,
@@ -677,6 +678,7 @@ export class SessionPickerComponent extends DockSection implements Focusable {
       });
       showText(card.time, time.length > 0 ? `  ${time}` : '');
       showText(card.badge, badge.length > 0 ? `  ${badge}` : '');
+      card.trailing.style.userSelect = time.length > 0 ? 'text' : 'none';
 
       const fullId = session.id;
       const idWidth = visibleWidth(fullId);
@@ -1119,6 +1121,7 @@ interface SessionCardElements {
   readonly box: Box;
   readonly pointer: TextBlock;
   readonly title: TextBlock;
+  readonly trailing: TextBlock;
   readonly time: Span;
   readonly badge: Span;
   readonly idSpan: Span;

@@ -236,7 +236,7 @@ function rowGapOf({ rowGap, gap }: BoxStyle): number {
 	return rowGap ?? gap ?? 0;
 }
 
-function columnGapOf({ columnGap, gap }: BoxStyle): number {
+export function columnGapOf({ columnGap, gap }: BoxStyle): number {
 	return columnGap ?? gap ?? 0;
 }
 

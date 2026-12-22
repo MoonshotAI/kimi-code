@@ -1322,7 +1322,7 @@ describe('native span links and group rows on the DOM host', () => {
         );
       const bash = (id: string, done: boolean): ToolCallComponent =>
         new ToolCallComponent(
-          { id, name: 'Bash', args: { command: `${id} ${command}` } },
+          { id, name: 'Bash', args: { command: `${id} ${command}\r\nsecond line` } },
           done ? { tool_call_id: id, output: 'exit 1', is_error: true } : undefined,
           undefined,
           '/work',
@@ -1342,7 +1342,7 @@ describe('native span links and group rows on the DOM host', () => {
 
       const toolRows = (): string[] =>
         screenRows(vt)
-          .filter((row) => /^ . (?:Edit|Bash) /.test(row))
+          .filter((row) => /^ . (?:Edit|Bash) | · failed$/.test(row))
           .map((row) => row.slice(3));
       for (const columns of [60, 44]) {
         vt.resize(columns, 24);

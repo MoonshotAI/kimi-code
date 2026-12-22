@@ -611,6 +611,38 @@ describe("TuiDomScreen text selection", () => {
 		}
 	});
 
+	it("copies cells that start or end with a space, or follow one that does, as columns of their own", async () => {
+		const screen = new Screen(40, 12);
+		try {
+			const rows = [
+				["pad", " foo", "ok"],
+				["trail", "bar ", "ok"],
+				["last", "", "z "],
+				["", "bar", "7"],
+			];
+			await screen.show(table([5, 4, 2], rows, [1, 1, 1, 1]));
+			assert.strictEqual(await screen.select([0, 1], [39, 7]), "pad\t foo\tok\ntrail\tbar \tok\nlast\t\tz \n\tbar\t7");
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("adds a tab after a space between children of a row with a gap or an empty child between them", async () => {
+		const screen = new Screen(20, 3);
+		try {
+			await screen.show(
+				box(
+					{},
+					box({ flexDirection: "row", columnGap: 1 }, block("a "), block("b")),
+					box({ flexDirection: "row" }, block("a "), block(""), block("b")),
+				),
+			);
+			assert.strictEqual(await screen.select([0, 0], [39, 1]), "a \tb\na \t\tb");
+		} finally {
+			screen.stop();
+		}
+	});
+
 	it("copies a quote, a legacy component and a paragraph, with blank lines between them", async () => {
 		const screen = new Screen(40, 10);
 		try {

@@ -542,7 +542,7 @@ export class TranscriptGroupComponent implements DomComponent {
           textWrap: 'nowrap',
           textOverflow: 'ellipsis',
         });
-        slot.subjectBlock.replaceChildren(styledSpan(oneLine(subject), { dim: true }));
+        slot.subjectBlock.replaceChildren(styledSpan(firstLine(subject), { dim: true }));
       } else {
         slot.subjectBlock.hidden = true;
         slot.subjectBlock.replaceChildren();
@@ -1138,7 +1138,7 @@ export class TranscriptRowComponent implements DomComponent {
     );
     textBlock.replaceChildren(
       ...(beside ? [] : [verbSpan, ...(subject === undefined ? [] : [' '])]),
-      ...(subject === undefined ? [] : [styledSpan(open ? subject : oneLine(subject), { dim: true })]),
+      ...(subject === undefined ? [] : [styledSpan(open ? subject : firstLine(subject), { dim: true })]),
       ...statusSuffixNodes(status, now),
     );
     this.statusBlock!.replaceChildren(...statusSuffixNodes(status, now));
@@ -1451,6 +1451,10 @@ function diffNodes(added: number, removed: number): (Span | string)[] {
 
 function rowHead(item: LogicalTranscriptItem, status: RowStatus): string {
   return currentTheme.boldFg(status.kind === 'failed' ? 'error' : 'textDim', item.label.rowVerb);
+}
+
+function firstLine(subject: string): string {
+  return oneLine(subject.replaceAll('\r\n', '\n'));
 }
 
 function rowMarker(item: LogicalTranscriptItem): string {

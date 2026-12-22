@@ -422,6 +422,25 @@ describe('SessionPickerComponent head and foot on the new host', () => {
     }
   });
 
+  it('copies the title of a session without a time as it is, also of the current one', async () => {
+    const untimed = sessions(2).map((session) => ({ ...session, updated_at: 0 }));
+    const screen = await showOnDomHost(new SessionPickerComponent(options({ sessions: untimed })), { width: 60, height: 40 });
+    try {
+      await settle(screen);
+      const from = find(screen, 'Refactor the session list');
+      const to = find(screen, 'Session 1');
+      send(screen, 0, 'M', from);
+      send(screen, 32, 'M', { x: 59, y: to.y });
+      send(screen, 0, 'm', { x: 59, y: to.y });
+      for (let frame = 0; frame < 20 && copies.length === 0; frame++) await screen.vt.waitForRender();
+      expect(copies).toEqual([
+        ['Refactor the session list', 'ses_0   /tmp/project-0', 'prompt 0', '', 'Session 1'].join('\n'),
+      ]);
+    } finally {
+      screen.state.ui.stop();
+    }
+  });
+
   it('updates the selected session under a stationary pointer on wheel scroll, loads sessions past 50 on scroll, and preserves keyboard navigation', async () => {
     const onSelect = vi.fn();
     const picker = new SessionPickerComponent(
