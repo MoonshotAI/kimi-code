@@ -1,7 +1,14 @@
-import type { Component } from '@moonshot-ai/pi-tui';
 import { truncateToWidth, visibleWidth } from '@moonshot-ai/pi-tui';
+import type { Element } from '@moonshot-ai/pi-tui/dom';
 
+import { blankRow } from '#/tui/components/dialogs/dialog-elements';
+import {
+  framedBox,
+  truncatedLine,
+  WidthAwareMessageComponent,
+} from '#/tui/components/messages/message-elements';
 import { currentTheme } from '#/tui/theme';
+import { toTerminalHyperlink } from '#/utils/terminal-hyperlink';
 
 export interface DeviceCodeBoxParams {
   readonly title: string;
@@ -10,40 +17,45 @@ export interface DeviceCodeBoxParams {
   readonly hint?: string;
 }
 
-export class DeviceCodeBoxComponent implements Component {
-  private readonly params: DeviceCodeBoxParams;
-
-  constructor(params: DeviceCodeBoxParams) {
-    this.params = params;
+export class DeviceCodeBoxComponent extends WidthAwareMessageComponent {
+  constructor(private readonly params: DeviceCodeBoxParams) {
+    super({ paddingTop: 1 });
   }
 
-  invalidate(): void {}
+  protected buildElements(width: number): Element[] {
+    const innerWidth = width - 4;
+    const boxed = innerWidth > 0;
+    const { url } = this.params;
+    const content = this.contentLines(toTerminalHyperlink(url, url)).map((line) =>
+      line === '' ? blankRow() : truncatedLine(line, boxed ? innerWidth : width),
+    );
+    if (!boxed) return content;
+    return [framedBox({ paddingTop: 1, paddingBottom: 1, paddingLeft: 2 }, ...content), blankRow()];
+  }
+
+  private contentLines(url: string): string[] {
+    const { title, code, hint } = this.params;
+    const lines = [
+      currentTheme.boldFg('textStrong', title),
+      '',
+      currentTheme.fg('textDim', 'Visit the URL below in your browser to authorize:'),
+      currentTheme.fg('primary', url),
+      '',
+      currentTheme.boldFg('textDim', 'Verification code:  ') + currentTheme.boldFg('accent', code),
+    ];
+    if (hint !== undefined && hint.length > 0) lines.push('', currentTheme.fg('textDim', hint));
+    return lines;
+  }
 
   render(width: number): string[] {
-    const { title, url, code, hint } = this.params;
     const border = (s: string): string => currentTheme.fg('primary', s);
     const safeWidth = Math.max(0, width);
     if (safeWidth <= 0) return [''];
     const innerWidth = Math.max(1, safeWidth - 4);
     const pad = '  ';
-
-    const titleLine = truncateToWidth(currentTheme.boldFg('textStrong', title), innerWidth, '…');
-    const promptLine = truncateToWidth(
-      currentTheme.fg('textDim', 'Visit the URL below in your browser to authorize:'),
-      innerWidth,
-      '…',
+    const contentLines = this.contentLines(this.params.url).map((line) =>
+      truncateToWidth(line, innerWidth, '…'),
     );
-    const urlLine = truncateToWidth(currentTheme.fg('primary', url), innerWidth, '…');
-
-    const codeLabel = currentTheme.boldFg('textDim', 'Verification code:  ');
-    const codeValue = currentTheme.boldFg('accent', code);
-    const codeLine = truncateToWidth(`${codeLabel}${codeValue}`, innerWidth, '…');
-
-    const contentLines: string[] = [titleLine, '', promptLine, urlLine, '', codeLine];
-    if (hint !== undefined && hint.length > 0) {
-      contentLines.push('');
-      contentLines.push(truncateToWidth(currentTheme.fg('textDim', hint), innerWidth, '…'));
-    }
 
     if (safeWidth < 4) {
       return ['', ...contentLines.map((line) => truncateToWidth(line, safeWidth, '…'))];
