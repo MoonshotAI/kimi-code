@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
-import type * as T from "./types.ts";
-import { nonEmpty, parsePrNumber } from "./types.ts";
+import type * as T from "./types.mts";
+import { nonEmpty, parsePrNumber } from "./types.mts";
 export const REVIEW_THREADS_QUERY =
   "\nquery ReviewThreads($owner: String!, $repo: String!, $pr: Int!, $after: String) {\n  repository(owner: $owner, name: $repo) {\n    pullRequest(number: $pr) {\n      reviewThreads(first: 100, after: $after) {\n        pageInfo {\n          hasNextPage\n          endCursor\n        }\n        nodes {\n          id\n          isResolved\n          comments(first: 10) {\n            nodes {\n              body\n              createdAt\n              path\n              line\n              author { login }\n            }\n          }\n        }\n      }\n    }\n  }\n}\n";
 export const PR_COMMIT_STATUS_QUERY =
@@ -61,6 +61,12 @@ function parseJson(text: string, label: string): unknown {
 }
 async function runJson(argv: readonly [string, ...string[]]): Promise<unknown> {
   const result = await run(argv);
+  if (result.stderr.includes("Could not resolve to a "))
+    throw new WatcherQueryError({
+      kind: "not-found",
+      retryable: false,
+      detail: firstLine(result.stderr),
+    });
   if (result.code !== 0)
     throw new WatcherQueryError({
       kind: "command-exit",
@@ -152,9 +158,6 @@ const REVIEW_DECISIONS = [
   "CHANGES_REQUESTED",
   "REVIEW_REQUIRED",
 ] as const;
-// `gh pr view` reports no review decision as "", not null. Only this field does
-// it, so the normalization stays here rather than in nullableEnum, where it
-// would stop a genuinely unexpected rollup state from failing closed.
 const reviewDecision = (value: unknown): T.ReviewDecision =>
   nullableEnum(
     value === "" ? null : value,
@@ -247,9 +250,6 @@ export function parseFastCheck(value: unknown): T.Check {
     return { ...details, kind: "skipped", reportedState: state };
   return { ...details, kind: "failed", reportedState: state };
 }
-// Every read path classifies the owner-approval gate here, so the rule has one
-// home. A gate that is pending or waits on an owner approval must not count as
-// pending or failed, or the watcher waits on a human.
 function gateOr(
   kind: "pending" | "failed",
   details: {
@@ -326,33 +326,8 @@ function parseComment(value: unknown): T.ReviewComment {
     createdAt: string(object.createdAt, "review comment.createdAt"),
   };
 }
-function isBugbot(comment: T.ReviewComment | null): boolean {
-  if (comment === null) return false;
-  const author = (comment.authorLogin ?? "").toLowerCase();
-  const body = comment.body.toLowerCase();
-  return (
-    author.includes("bugbot") ||
-    (author === "cursor" &&
-      [
-        "bugbot",
-        "cursor_automation_id",
-        "agentic security review",
-        "description start",
-        "severity",
-      ].some((token) => body.includes(token)))
-  );
-}
-function passKey(comment: T.ReviewComment | null): string | null {
-  if (comment === null) return null;
-  for (const pattern of [
-    /RUN_ID:\s*([a-zA-Z0-9_.:-]+)/,
-    /CURSOR_AUTOMATION_ID:\s*([a-zA-Z0-9_.:-]+)/,
-  ]) {
-    const match = pattern.exec(comment.body);
-    if (match?.[1]) return match[1];
-  }
-  return null;
-}
+const isCodex = (login: string | null): boolean =>
+  login !== null && login.toLowerCase().startsWith("chatgpt-codex");
 export function parseReviewThreadPage(value: unknown): T.ReviewThreadPage {
   const reviewThreads = record(
     at(value, ["data", "repository", "pullRequest", "reviewThreads"]),
@@ -383,26 +358,70 @@ export function parseReviewThreadPage(value: unknown): T.ReviewThreadPage {
   );
   return { threads, endCursor: page.hasNextPage && cursor ? cursor : null };
 }
-export function buildReviewThreads(
+export const buildReviewThreads = (
   threads: readonly T.RawReviewThread[]
-): readonly T.ReviewThread[] {
-  const keys = new Set<string>();
-  let keyless = false;
-  for (const thread of threads) {
-    if (!isBugbot(thread.firstComment)) continue;
-    const key = passKey(thread.firstComment);
-    if (key === null) keyless = true;
-    else keys.add(key);
-  }
-  const passes = keys.size > 0 ? keys.size : keyless ? 1 : 0;
-  return threads
+): readonly T.ReviewThread[] =>
+  threads
     .filter((thread) => !thread.resolved)
     .map(({ id, firstComment }) => ({
       id,
       firstComment,
-      isBugbot: isBugbot(firstComment),
-      bugbotReviewPasses: passes,
+      isCodex: isCodex(firstComment?.authorLogin ?? null),
     }));
+const CODEX_STATE = /<!--\s*codex-review-state:v1\s+(\{[\s\S]*?\})\s*-->/;
+const CODEX_STATE_TIME = /\*\*Code Review\*\*[^\n]*?datetime="([^"]+)"/;
+const CODEX_REQUEST = /^\s*@codex\s+review\b/i;
+const CODEX_RESULT = "Codex Review:";
+const CODEX_AUTO_START_MS = 60_000;
+function parseCodexState(comment: T.IssueComment, json: string) {
+  const label = "Codex summary.code_review";
+  const review = record(
+    at(parseJson(json, "Codex summary"), ["code_review"]),
+    label
+  );
+  return {
+    commit: optionalString(review.commit_sha, `${label}.commit_sha`),
+    status: optionalString(review.status, `${label}.status`),
+    at: Date.parse(CODEX_STATE_TIME.exec(comment.body)?.[1] ?? comment.createdAt),
+  };
+}
+export function evaluateCodexReview(
+  comments: readonly T.IssueComment[],
+  pr: Pick<T.PullRequestFacts, "headRefOid" | "createdAt" | "isDraft">,
+  now = Date.now()
+): T.CodexReview {
+  let summary: ReturnType<typeof parseCodexState> | null = null;
+  let refusal = { at: 0, detail: "" };
+  let requestedAt = 0;
+  for (const comment of comments) {
+    const createdAt = Date.parse(comment.createdAt);
+    if (!isCodex(comment.authorLogin)) {
+      if (CODEX_REQUEST.test(comment.body))
+        requestedAt = Math.max(requestedAt, createdAt);
+      continue;
+    }
+    const json = CODEX_STATE.exec(comment.body)?.[1];
+    if (json !== undefined) summary = parseCodexState(comment, json);
+    else if (!comment.body.includes(CODEX_RESULT) && createdAt > refusal.at)
+      refusal = { at: createdAt, detail: firstLine(comment.body) };
+  }
+  const status = summary?.status ?? null;
+  const settled =
+    status === null || status === "completed" || status === "failed";
+  if (!settled) return { state: "running" };
+  const summaryAt = status === null ? 0 : (summary?.at ?? 0);
+  if (requestedAt > Math.max(summaryAt, refusal.at))
+    return { state: "requested" };
+  const coversHead = pr.headRefOid !== null && summary?.commit === pr.headRefOid;
+  if (coversHead && status === "completed") return { state: "reviewed" };
+  if (refusal.at > summaryAt)
+    return { state: "unavailable", detail: refusal.detail };
+  if (coversHead && status === "failed") return { state: "failed" };
+  const autoStarting =
+    summary === null &&
+    !pr.isDraft &&
+    now - Date.parse(pr.createdAt) < CODEX_AUTO_START_MS;
+  return { state: autoStarting ? "requested" : "not-requested" };
 }
 export function parsePullRequest(
   value: unknown,
@@ -433,6 +452,7 @@ export function parsePullRequest(
       "pull request.state"
     ),
     mergedAt: optionalString(object.mergedAt, "pull request.mergedAt"),
+    createdAt: string(object.createdAt, "pull request.createdAt"),
     isDraft: object.isDraft,
   };
 }
@@ -481,7 +501,7 @@ export class GhGitHubReader implements T.GitHubReader {
         "--repo",
         `${context.owner}/${context.repo}`,
         "--json",
-        "mergeable,mergeStateStatus,reviewDecision,headRefOid,headRefName,baseRefName,state,mergedAt,isDraft",
+        "mergeable,mergeStateStatus,reviewDecision,headRefOid,headRefName,baseRefName,state,mergedAt,createdAt,isDraft",
       ]),
       context
     );
@@ -584,6 +604,30 @@ export class GhGitHubReader implements T.GitHubReader {
     if (after !== null) argv.push("-f", `after=${after}`);
     return parseReviewThreadPage(await runJson(argv));
   }
+  async issueComments(
+    context: T.PrContext
+  ): Promise<readonly T.IssueComment[]> {
+    const pages = await runJson([
+      "gh",
+      "api",
+      "--paginate",
+      "--slurp",
+      `repos/${context.owner}/${context.repo}/issues/${context.number}/comments?per_page=100`,
+    ]);
+    return list(pages, "issue comments")
+      .flatMap((page) => list(page, "issue comments page"))
+      .map((item) => {
+        const comment = record(item, "issue comment");
+        return {
+          authorLogin:
+            comment.user === null
+              ? null
+              : string(at(comment, ["user", "login"]), "issue comment.user"),
+          body: string(comment.body ?? "", "issue comment.body"),
+          createdAt: string(comment.created_at, "issue comment.created_at"),
+        };
+      });
+  }
   async commitRollups(
     context: T.PrContext
   ): Promise<readonly T.CommitRollup[]> {
@@ -674,8 +718,6 @@ export function orderStack(
   open: readonly T.OpenPullRequest[]
 ): T.NonEmpty<T.PrContext> {
   const byNumber = new Map(open.map((pr) => [pr.number, pr]));
-  // A base ref belongs to this repository. A fork head with the same name
-  // cannot be its parent, even when that name is the default branch.
   const byHead = new Map(
     open.filter((pr) => !pr.isCrossRepository).map((pr) => [pr.headRefName, pr])
   );
@@ -711,7 +753,7 @@ export function orderStack(
   visit(start);
   return (
     nonEmpty(
-      [...down.reverse(), start, ...up].map((pr) => ({
+      [...down.toReversed(), start, ...up].map((pr) => ({
         ...context,
         number: pr.number,
       }))

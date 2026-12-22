@@ -1,4 +1,4 @@
-import type * as T from "./types.ts";
+import type * as T from "./types.mts";
 export const renderJson = (verdict: T.WatcherVerdict): string =>
   `${JSON.stringify(verdict)}\n`;
 function ciCell(row: T.PrSnapshot): string {
@@ -22,13 +22,9 @@ function ciCell(row: T.PrSnapshot): string {
 function reviewCell(row: T.PrSnapshot): string {
   if (row.kind !== "open") return "\u2014";
   const open = row.threads.length;
-  return row.reviewAutomationRunning
-    ? open
-      ? `🤖 running, ${open} open`
-      : "🤖 running"
-    : open
-      ? `📝 ${open} open`
-      : "✅";
+  const codex = row.codex.state === "reviewed" ? "" : `🤖 ${row.codex.state}`;
+  if (codex && open) return `${codex}, ${open} open`;
+  return codex || (open ? `📝 ${open} open` : "✅");
 }
 function mergeCell(row: T.PrSnapshot): string {
   if (row.kind === "merged") return "✅ merged";
@@ -59,8 +55,7 @@ function threadLine(thread: T.ReviewThread): string {
     comment?.path ?? "None",
     comment?.line ?? "None",
     comment?.authorLogin ?? "None",
-    `isBugBot=${thread.isBugbot}`,
-    `bugbotReviewPasses=${thread.bugbotReviewPasses}`,
+    `isCodex=${thread.isCodex}`,
     (comment?.body ?? "").split(/\r?\n/, 1)[0]?.slice(0, 180) ?? "",
   ].join(" ");
 }
@@ -107,16 +102,23 @@ function renderBlocker(blocker: T.MergeBlocker | StatusQueryBlocker): string {
     case "merge-gate": {
       const action =
         blocker.reason === "closed-without-merge"
-          ? "restore or remove the closed PR from the queued stack"
+          ? "reopen the PR, or stop watching it"
           : blocker.reason === "draft-pr"
-            ? "mark the PR ready for review before waiting for the merge queue"
-            : "resolve the changes-requested review before waiting for the merge queue";
+            ? "mark the PR ready for review"
+            : "resolve the changes-requested review";
       return [
         `BLOCKER: ${blocker.reason}`,
         `pr=${blocker.pr.number}`,
         `action=${action}`,
       ].join("\n");
     }
+    case "codex-review":
+      return [
+        "BLOCKER: codex-review",
+        `pr=${blocker.pr.number}`,
+        `state=${blocker.codex.state}`,
+        "action=comment `@codex review` to review the head commit",
+      ].join("\n");
     case "status-query":
       return [
         "BLOCKER: status-query",
@@ -132,16 +134,13 @@ function renderBlocker(blocker: T.MergeBlocker | StatusQueryBlocker): string {
 }
 export function renderPretty(verdict: T.WatcherVerdict): string {
   switch (verdict.kind) {
-    case "QUEUE":
-      return `QUEUE: captured ${verdict.queue.length} PR${verdict.queue.length === 1 ? "" : "s"} bottom-to-top: ${verdict.queue.map((pr) => `#${pr.number}`).join(",")}\n`;
     case "STATUS":
       return renderStatusTable(verdict.rows);
     case "WAITING":
-      return verdict.reason.kind === "pending-checks"
-        ? `WAITING: frontier=#${verdict.frontier.number}; ${verdict.reason.pending.length} check${verdict.reason.pending.length === 1 ? "" : "s"} pending\n`
-        : `WAITING: frontier=#${verdict.frontier.number} is blocker-free; waiting for merge queue (${verdict.reason.unmergedCount} PR${verdict.reason.unmergedCount === 1 ? "" : "s"} unmerged)\n`;
-    case "ADVANCE":
-      return `ADVANCE: merged #${verdict.merged.number}; next=#${verdict.frontier.number}; remaining=${verdict.remaining}\n`;
+      if (verdict.reason.kind === "codex-review")
+        return `WAITING: frontier=#${verdict.frontier.number}; Codex review ${verdict.reason.state}\n`;
+      return `WAITING: frontier=#${verdict.frontier.number}; ${verdict.reason.pending.length} check${verdict.reason.pending.length === 1 ? "" : "s"} pending
+`;
     case "RETRY":
       return `RETRY: GitHub status query failed; retrying in ${verdict.retryInSeconds}s\ndetail=${verdict.failure.detail}\n`;
     case "BLOCKER":
@@ -149,18 +148,16 @@ export function renderPretty(verdict: T.WatcherVerdict): string {
     case "READY": {
       const detail =
         verdict.scope.kind === "single" && verdict.scope.pr.kind === "ready-pr"
-          ? `\nmergeStateStatus=${verdict.scope.pr.proof.ci.github.mergeStateStatus}\nreviewDecision=${verdict.scope.pr.proof.gate.reviewDecision}\nisDraft=${verdict.scope.pr.proof.gate.draft === "draft-allowed"}${verdict.scope.pr.proof.gate.draft === "draft-allowed" ? "\nnote=draft allowed (--allow-draft); leave draft \u2014 do not mark ready" : ""}`
+          ? `\ncodex=${verdict.scope.pr.proof.codex.state}${verdict.scope.pr.proof.codex.state === "unavailable" ? `\ncodexDetail=${verdict.scope.pr.proof.codex.detail}` : ""}\nmergeStateStatus=${verdict.scope.pr.proof.ci.github.mergeStateStatus}\nreviewDecision=${verdict.scope.pr.proof.gate.reviewDecision}\nisDraft=${verdict.scope.pr.proof.gate.draft === "draft-allowed"}${verdict.scope.pr.proof.gate.draft === "draft-allowed" ? "\nnote=draft allowed (--allow-draft); leave draft \u2014 do not mark ready" : ""}`
           : "";
       return `READY: no merge conflicts, no unresolved review threads, no failing or pending checks${detail}\n`;
     }
-    case "COMPLETE":
-      return `COMPLETE: queued stack merged (${verdict.queue.length} PR${verdict.queue.length === 1 ? "" : "s"})\n`;
     case "TIMEOUT":
       if (verdict.reason.kind === "pending-checks")
         return "TIMEOUT: checks still pending\n";
-      if (verdict.reason.kind === "status-unavailable")
-        return "TIMEOUT: GitHub status remained unavailable\n";
-      return `TIMEOUT: queued stack still has ${verdict.reason.unmergedCount} PR${verdict.reason.unmergedCount === 1 ? "" : "s"} unmerged; frontier=#${verdict.reason.frontier.number}\n`;
+      if (verdict.reason.kind === "codex-review")
+        return `TIMEOUT: Codex review still ${verdict.reason.state}\n`;
+      return "TIMEOUT: GitHub status remained unavailable\n";
     default: {
       const exhaustive: never = verdict;
       return exhaustive;
