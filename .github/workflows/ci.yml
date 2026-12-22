@@ -143,6 +143,7 @@ jobs:
   # so they share one runner instead of holding one each.
   test-standalone-suites:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
 
     steps:
       - uses: actions/checkout@v4
@@ -162,6 +163,7 @@ jobs:
 
   lint:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     outputs:
       infrastructure: ${{ steps.infrastructure.outputs.selection }}
 
@@ -238,6 +240,7 @@ jobs:
 
   typecheck:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
 
     steps:
       - uses: actions/checkout@v4
@@ -250,18 +253,29 @@ jobs:
           cache: pnpm
 
       - run: pnpm install --frozen-lockfile
+      # Every program is checked even when an earlier one failed, so one run
+      # reports every type error.
       - name: Typecheck
         run: |
           pnpm exec tsc --version
+          failed=()
           for config in packages/*/tsconfig.json apps/kimi-code/tsconfig.json tests/scenarios/tsconfig.json tests/e2e/tsconfig.json; do
             echo "Typechecking ${config}"
-            pnpm exec tsc -p "${config}" --noEmit
+            pnpm exec tsc -p "${config}" --noEmit || failed+=("${config}")
           done
+          if (( ${#failed[@]} > 0 )); then
+            printf 'Type errors in %s\n' "${failed[@]}"
+            exit 1
+          fi
       - name: Typecheck desktop
+        if: ${{ !cancelled() }}
         run: pnpm --filter kimi-code-app run typecheck
       - name: Typecheck VS Code extension
+        if: ${{ !cancelled() }}
         run: pnpm --filter kimi-code run typecheck
       - name: Typecheck vis-server
+        if: ${{ !cancelled() }}
         run: pnpm --filter @moonshot-ai/vis-server run typecheck
       - name: Typecheck vis-web
+        if: ${{ !cancelled() }}
         run: pnpm --filter @moonshot-ai/vis-web run typecheck

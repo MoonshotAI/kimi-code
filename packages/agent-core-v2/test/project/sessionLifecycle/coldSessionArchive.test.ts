@@ -64,6 +64,7 @@ interface ColdPathOptions {
   readonly onStoreSet?: (scope: string, key: string, value: unknown) => void;
   readonly onStoreDelete?: (scope: string, key: string) => void;
   readonly resumeError?: Error;
+  readonly onDrainSession?: (sessionId: string) => void;
   readonly manager?: ISessionManager;
 }
 
@@ -103,6 +104,7 @@ function coldPathAccessor(options: ColdPathOptions): ServicesAccessor {
     [IEventService, { publish: () => {} }],
     [ISessionLockService, new InMemorySessionLockService()],
     [IProjectService, { get: async () => ({ root: '/workspace' }) }],
+    [IEnvironmentService, { drainSession: async (id: string) => options.onDrainSession?.(id) }],
   ]);
 }
 
@@ -129,6 +131,22 @@ describe('setSessionArchivedBatch', () => {
     expect(outcomes).toEqual([
       { id: 's1', ok: false, reason: 'not_found', message: 'session s1 does not exist' },
     ]);
+  });
+
+  it.each([
+    { archived: true, drained: ['s1'] },
+    { archived: false, drained: [] },
+  ])('ends what a reclaimed session left running only when archiving (archived: $archived)', async ({ archived, drained }) => {
+    const seen: string[] = [];
+    await setSessionArchivedBatch(
+      coldPathAccessor({
+        storeGet: async () => ({ id: 's1', createdAt: 1, updatedAt: 1, archived: !archived }),
+        onDrainSession: (id) => { seen.push(id); },
+      }),
+      ['s1'],
+      archived,
+    );
+    expect(seen).toEqual(drained);
   });
 
   it('mirrors the persisted metadata, not a stale index summary', async () => {

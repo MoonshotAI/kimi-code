@@ -18,7 +18,7 @@ import { ToolTimeoutError } from '@moonshot-ai/core/tool/types';
 import type { WireRecord } from '#/wire/record';
 import { IWireService } from '#/wire/wire';
 import { agentTaskInfo } from './handler';
-import { type AgentTaskIncrementalOutput, type AgentTaskOutputSnapshot, type AgentTaskOutputTail, IAgentTaskService } from './task';
+import { type AgentTaskIncrementalOutput, type AgentTaskOutputSnapshot, type AgentTaskOutputTail, IAgentTaskService, type SessionClosedError } from './task';
 import { taskKey, TaskStarted, TaskTerminated } from './taskOps';
 import { emptyOutputSnapshot, IAgentTaskOutputService } from './taskOutput';
 import { type AgentTaskInfo, type AgentTaskStatus, TERMINAL_STATUSES } from './types';
@@ -258,8 +258,8 @@ export class AgentTaskRequestService extends Service implements IAgentTaskServic
     return this.getTask(taskId);
   }
 
-  async stop(taskId: string, reason?: string): Promise<AgentTaskInfo | undefined> {
-    const trimmed = reason?.trim();
+  async stop(taskId: string, reason?: string | SessionClosedError): Promise<AgentTaskInfo | undefined> {
+    const trimmed = typeof reason === 'string' ? reason.trim() : reason;
     await this.toolExecutor.handler(taskId)?.stop(trimmed === '' ? undefined : trimmed);
     return this.getTask(taskId);
   }
