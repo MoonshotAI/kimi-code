@@ -398,7 +398,7 @@ export function pictureProblems(events: readonly PictureEvent[]): readonly Pictu
     }
 
     if (sample.composer !== undefined && sample.composer !== '') {
-      typed = sample.composer.startsWith('/') ? undefined : { text: sample.composer, size: sample.size, queued: sample.queued.length, sends: sample.sends, patience: sample.size > 0 && idle(sample) ? 0 : LATE_MS };
+      typed = sample.composer.startsWith('/') ? undefined : { text: sample.composer, size: sample.size, queued: sample.queued.length, sends: sample.sends, patience: sample.size === 0 ? LATE_MS : idle(sample) ? 0 : SETTLED_MS };
       sent = undefined;
     } else if (typed !== undefined && sample.composer === '' || typed !== undefined && sample.waiting !== '') {
       if (sample.sends > typed.sends) sent = { ...typed, since: undefined, working: '' };
