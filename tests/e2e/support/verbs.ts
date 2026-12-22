@@ -29,8 +29,7 @@ const ONLY_IN_A_SHELL = "Only the terminal UI runs inside the user's own shell, 
 const NO_REASON_OVER_ACP = 'ACP permission options carry only an option id, so an editor cannot send a reason with a rejection.';
 const NO_QUEUE_OVER_ACP =
   'ACP has no way to leave a message for the next turn: a second session/prompt is refused while a turn runs (-32600, another turn is already in progress), and _session/steering puts the message into the running turn.';
-const NO_FREE_TEXT_OVER_ACP = "ACP's permission request carries only option ids, so an editor cannot send a free-text answer.";
-const ONE_CHOICE_OVER_ACP = "The editor answers questions through ACP's permission request, which takes a single option id, so it cannot send several choices.";
+const NO_FREE_TEXT_OVER_ACP = "The form and the permission request that ACP editors get for a question offer only its options, so an editor cannot send a free-text answer.";
 const INPUT_IN_THE_EDITOR = "An editor writes prompts in its own input and keeps its own prompt history; the agent behind ACP never sees the user's input.";
 const NO_UNDO_OVER_ACP = 'ACP has no request to withdraw a message from the conversation.';
 const NO_STOP_MARK_OVER_ACP =
@@ -240,7 +239,7 @@ export const VERBS = {
   rejectPlanAndExit: { on: ['desktop', 'web', 'acp'], absentBecause: NO_REJECT_AND_EXIT_IN_THE_TERMINAL, checksInterface: false },
   expectPlanReview: { on: SURFACES, checksInterface: true },
   answer: { on: SURFACES, checksInterface: false },
-  answerSeveral: { on: ['tui', 'desktop', 'web'], absentBecause: ONE_CHOICE_OVER_ACP, checksInterface: false },
+  answerSeveral: { on: SURFACES, checksInterface: false },
   answerOther: { on: ['tui', 'desktop', 'web'], absentBecause: NO_FREE_TEXT_OVER_ACP, checksInterface: false },
   dismissQuestion: { on: SURFACES, checksInterface: false },
   setPermissionMode: { on: SURFACES, checksInterface: false },

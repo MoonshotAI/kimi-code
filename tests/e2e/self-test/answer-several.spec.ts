@@ -9,6 +9,7 @@ const ASK = askUserQuestion({ questions: [{ question: QUESTION, header: 'Checks'
 selfTest('answerSeveral', {
   positive: {
     'ticks the options and the model gets them all as the answer': {
+      exceptVariants: { 'bare-editor': 'An editor without forms gets a permission request, which takes a single option.' },
       run: async ({ product, model }) => {
         model.script(ASK, say('Noted the choices.'));
         await product.send('Help me choose the checks.');
@@ -21,6 +22,7 @@ selfTest('answerSeveral', {
   },
   negative: {
     'fails without ticking anything when the question does not offer one of the options': {
+      exceptVariants: { 'bare-editor': 'An editor without forms gets a permission request, which takes a single option.' },
       run: async ({ product, model }) => {
         model.script(ASK, say('Noted the choices.'));
         await product.send('Help me choose the checks.');
@@ -32,6 +34,7 @@ selfTest('answerSeveral', {
       },
     },
     'fails when the question takes a single option': {
+      exceptVariants: { 'bare-editor': 'An editor without forms gets a permission request, which takes a single option.' },
       run: async ({ product, model }) => {
         model.script(askUserQuestion({ questions: [{ question: QUESTION, header: 'Checks', options: OPTIONS, multi_select: false }] }), say('I will decide later.'));
         await product.send('Help me choose one check.');

@@ -20,6 +20,8 @@ import {
   type NewSessionResponse,
   type PermissionOption,
   type ReadTextFileRequest,
+  type CreateElicitationRequest,
+  type CreateElicitationResponse,
   type RequestPermissionRequest,
   type RequestPermissionResponse,
   type SessionConfigOption,
@@ -134,6 +136,7 @@ const THINKING_OPTION = 'thought_level';
 const SESSION_METHODS = [methods.client.session.update, methods.client.session.requestPermission];
 
 const EDITOR_CAPABILITY_METHODS = [
+  methods.client.elicitation.create,
   methods.client.fs.readTextFile,
   methods.client.fs.writeTextFile,
   methods.client.terminal.create,
@@ -155,7 +158,14 @@ interface Turn {
 interface PendingPermission {
   readonly params: RequestPermissionRequest;
   readonly requestId: JsonRpcId;
+  readonly form?: QuestionForm;
   answer(response: RequestPermissionResponse): void;
+}
+
+interface QuestionForm {
+  readonly message: string;
+  readonly fields: readonly { readonly key: string; readonly several: boolean; readonly choices: readonly { readonly value: string; readonly title: string }[] }[];
+  submit(response: CreateElicitationResponse): void;
 }
 
 interface Terminal {
@@ -233,6 +243,29 @@ function questionsOf(rawInput: unknown): string[] {
     const text = property(question, 'question');
     return typeof text === 'string' ? [text] : [];
   });
+}
+
+function questionForm(params: CreateElicitationRequest): Pick<QuestionForm, 'message' | 'fields'> & { readonly sessionId: string; readonly toolCallId: string } {
+  const { sessionId, toolCallId } = params as { sessionId?: unknown; toolCallId?: unknown };
+  if (params.mode !== 'form' || typeof sessionId !== 'string' || typeof toolCallId !== 'string') {
+    throw new Error(`The editor can show only a form for a tool call in a session, but got ${JSON.stringify(params)}.`);
+  }
+  const { requestedSchema, message } = params as { requestedSchema: { properties?: Record<string, unknown> }; message: string };
+  const fields = Object.entries(requestedSchema.properties ?? {}).map(([key, schema]) => {
+    const several = property(schema, 'type') === 'array';
+    const offered: unknown = several ? property(property(schema, 'items'), 'anyOf') : property(schema, 'oneOf');
+    const choices = (Array.isArray(offered) ? offered : []).map((choice: unknown) => ({ value: String(property(choice, 'const')), title: String(property(choice, 'title')) }));
+    return { key, several, choices };
+  });
+  if (fields.length === 0 || fields.some(({ choices }) => choices.length === 0)) throw new Error(`The editor got a form with nothing to pick: ${JSON.stringify(requestedSchema)}.`);
+  return { sessionId, toolCallId, message, fields };
+}
+
+function filledForm({ fields }: QuestionForm, picked: readonly string[] | undefined): CreateElicitationResponse {
+  const [field] = fields;
+  if (picked === undefined || field === undefined) return { action: 'cancel' };
+  const values = field.choices.filter(({ title }) => picked.includes(title)).map(({ value }) => value);
+  return { action: 'accept', content: { [field.key]: field.several ? values : (values[0] ?? '') } };
 }
 
 function asksQuestion(pending: PendingPermission): boolean {
@@ -432,7 +465,27 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
           this.permissions.push({ params, requestId, answer });
         });
       });
-    this.connection = (bare ? session : this.withEditorCapabilities(session)).connect(this.stream());
+    this.connection = (bare ? session : this.withEditorCapabilities(this.withForms(session))).connect(this.stream());
+  }
+
+  private withForms(session: ReturnType<typeof client>): ReturnType<typeof client> {
+    return session.onRequest(methods.client.elicitation.create, ({ params, requestId }) => {
+      const form = questionForm(params);
+      if (!this.belongsToSession(form.sessionId, methods.client.elicitation.create)) return { action: 'cancel' };
+      return new Promise<CreateElicitationResponse>((submit) => {
+        const [field] = form.fields;
+        this.permissions.push({
+          params: {
+            sessionId: form.sessionId,
+            toolCall: { toolCallId: form.toolCallId, title: QUESTION_TOOL },
+            options: [...(field?.choices ?? []).map(({ title }, index) => ({ optionId: `q0_opt_${index}`, name: title, kind: 'allow_once' as const })), QUESTION_SKIP],
+          },
+          requestId,
+          form: { message: form.message, fields: form.fields, submit },
+          answer: () => submit({ action: 'cancel' }),
+        });
+      });
+    });
   }
 
   private belongsToSession(sessionId: string, message: string): boolean {
@@ -495,7 +548,7 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
       'the agent to answer initialize',
       this.connection.agent.request(methods.agent.initialize, {
         protocolVersion: PROTOCOL_VERSION,
-        clientCapabilities: this.bare ? { auth: { terminal: true } } : { fs: { readTextFile: true, writeTextFile: true }, terminal: true, session: { notices: {} }, auth: { terminal: true } },
+        clientCapabilities: this.bare ? { auth: { terminal: true } } : { fs: { readTextFile: true, writeTextFile: true }, elicitation: { form: {} }, terminal: true, session: { notices: {} }, auth: { terminal: true } },
       }),
     );
     if (initialized.protocolVersion !== PROTOCOL_VERSION) {
@@ -737,11 +790,28 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
     if (choice === undefined) {
       throw new Error(`answer() found no option ${JSON.stringify(option)}. The question offers: ${offered.map((candidate) => JSON.stringify(candidate.name)).join(', ')}.\n${this.describe()}`);
     }
-    await this.answerQuestion(pending, choice.optionId);
+    if (pending.form?.fields[0]?.several === true) {
+      throw new Error(`answer() picks one option, but the form lets the user pick several options; use answerSeveral().\n${this.describe()}`);
+    }
+    await this.answerQuestion(pending, choice.optionId, [option]);
+  }
+
+  async answerSeveral(options: readonly string[]): Promise<void> {
+    const pending = await this.pendingQuestion('answerSeveral()');
+    const field = pending.form?.fields[0];
+    if (field === undefined) throw new Error(`answerSeveral() needs an editor that shows forms; a permission request takes a single option.\n${this.describe()}`);
+    if (this.askedQuestions(pending).length > 1) throw new Error(`answerSeveral() answers one question at a time, but the model asked several at once.\n${this.describe()}`);
+    if (!field.several) throw new Error(`answerSeveral() needs a question that lets the user pick several options, but this one takes one.\n${this.describe()}`);
+    for (const option of options) {
+      if (!field.choices.some(({ title }) => title === option)) {
+        throw new Error(`answerSeveral() found no option ${JSON.stringify(option)}. The question offers: ${field.choices.map(({ title }) => JSON.stringify(title)).join(', ')}.\n${this.describe()}`);
+      }
+    }
+    await this.answerQuestion(pending, '', options);
   }
 
   async dismissQuestion(): Promise<void> {
-    await this.answerQuestion(await this.pendingQuestion('dismissQuestion()'), QUESTION_SKIP.optionId);
+    await this.answerQuestion(await this.pendingQuestion('dismissQuestion()'), QUESTION_SKIP.optionId, undefined);
   }
 
   async setPermissionMode(mode: PermissionMode): Promise<void> {
@@ -1570,13 +1640,17 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
     if (asked.length === 0) {
       throw new Error(`answer() got a question for tool call ${toolCallId}, but the agent asked it before showing that tool call with its questions.\n${this.describe()}`);
     }
+    if (pending.form !== undefined && pending.form.message !== asked.join('\n')) {
+      throw new Error(`The form reads ${JSON.stringify(pending.form.message)}, but the model asked ${JSON.stringify(asked)}.\n${this.describe()}`);
+    }
     return asked;
   }
 
-  private async answerQuestion(pending: PendingPermission, optionId: string): Promise<void> {
+  private async answerQuestion(pending: PendingPermission, optionId: string, picked: readonly string[] | undefined): Promise<void> {
     this.permissions.shift();
     this.questionReplies.set(pending.params.toolCall.toolCallId, pending.requestId);
-    pending.answer({ outcome: { outcome: 'selected', optionId } });
+    if (pending.form === undefined) pending.answer({ outcome: { outcome: 'selected', optionId } });
+    else pending.form.submit(filledForm(pending.form, picked));
     await this.wait('the answer to the question to be sent', () => (this.answered.has(pending.requestId) ? true : undefined));
   }
 

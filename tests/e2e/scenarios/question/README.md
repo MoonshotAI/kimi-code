@@ -9,8 +9,8 @@
 | 场景 | 保障什么 | 来源 | 改动须知 |
 |---|---|---|---|
 | `chosen-option-reaches-the-model` | 模型收到用户选的那一项，不含没选的 | #5373 | 契约：工具结果的 JSON 形状 `{"answers":{"<问题>":"<答案>"}}` 是发给模型的格式 |
-| `other-answer-reaches-the-model` | 用户不选选项、自己填的文字原样到达模型 | #5373 | 契约，形状同上。ACP 排除是协议如此：权限请求只带选项 id |
-| `several-chosen-options-reach-the-model` | 允许多选的问题里，用户勾的每一项都交给模型，没勾的不出现 | #5079 | 契约，多个答案用 `, ` 连接。ACP 排除：测试里的编辑器通过权限请求作答，一次只带一个选项 |
+| `other-answer-reaches-the-model` | 用户不选选项、自己填的文字原样到达模型 | #5373 | 契约，形状同上。ACP 排除：编辑器收到的表单和权限请求都只给选项，没有自填的地方 |
+| `several-chosen-options-reach-the-model` | 允许多选的问题里，用户勾的每一项都交给模型，没勾的不出现 | #5079 | 契约，多个答案用 `, ` 连接。ACP 上编辑器用表单（`elicitation/create`）作答；不支持表单的编辑器（`acp-bare`）排除，权限请求一次只带一个选项 |
 | `dismissed-question-tells-the-model` | 用户关掉问题时，模型被告知没有回答 | #5373 | 契约：`{"answers":{},"note":"User dismissed the question without answering."}` 是发给模型的文字 |
 | `answered-question-stays-after-restart` | 重启后，回答过的问题仍显示在对话里 | #5623，迁自旧 Desktop journey | 契约 |
 | `dismissed-question-stays-after-restart` | 重启后，被关掉的问题仍显示在对话里 | #5623 | 契约。TUI 排除是现状：TUI 关掉的问题只显示「已关闭」，不显示问题本身 |
