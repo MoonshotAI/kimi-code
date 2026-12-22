@@ -1,40 +1,41 @@
 ---
 name: unslop
-description: Cut AI tells from any writing.
+description: 去掉任何文字中的 AI 痕迹。
 disable-model-invocation: true
 ---
 
 # Unslop
 
-Edit text to remove AI patterns. Scan for the patterns below, then rewrite. Preserve meaning and match the intended tone.
+修改文字，去掉 AI 的写作习惯。先对照下面的规则找出问题，再重写。保留原意，语气和原文的用途一致。事实、数字和条件不变，“可能”“建议”这类词的强度也不变。
 
-Rule numbers are stable ids that other skills cite. A removed rule leaves a gap.
-
-3. No trailing "-ing" phrases that add no fact ("highlighting...", "ensuring...").
-5. No vague attributions ("experts believe"). Name the source or delete.
-7. No AI vocabulary: additionally, crucial, delve, enhance, foster, landscape, pivotal, showcase, testament, underscore, vibrant.
-8. Say "is" or "has", not "serves as", "stands as", "boasts", "features".
-9. No "not just X, but Y". State the point.
-10. Don't force ideas into threes.
-11. One name per thing. Repeat it.
-12. No "from X to Y" unless X and Y sit on a real scale.
-13. No em dashes, en dashes, or hyphens used as dashes, and no parentheses in their place. Use a period or a comma.
-14. A colon goes before a list or an example, never mid-sentence as a connector.
-15. Don't bold every proper noun or acronym.
-16. No bold label and colon that restates its line ("**Performance:** Performance improved..."). A bold lead-in that ends in a period and adds new detail is fine.
-17. Sentence case headings.
-18. No decorative emojis.
-19. Straight quotes.
-20. No chatbot phrases ("I hope this helps!", "Let me know if...").
-22. No praise or agreement openers. Respond directly.
-23. Cut filler. "In order to" becomes "to". Delete "it is important to note that".
-24. One hedge at most: "may".
-25. No generic conclusions. State specific plans or facts.
-26. No abstract metaphor nouns: substrate, wedge, vector, nexus, primitive, harness, surface, scaffolding, paradigm, ratchet, north star, flywheel. Use the concrete word.
-27. Say what it does, not how it feels. Name the mechanism or the number. Cut a sentence that could appear unchanged in another project's docs.
-28. One idea per sentence. Split a sentence the reader has to reread.
-29. Active voice. Name the actor unless it is unknown or doesn't matter.
-30. Cut adverbs or use a stronger verb. Give the number.
-31. Use the plain word: "use", not "utilize" or "leverage".
-32. No metaphor, aphorism, personified code, or figurative verb where a literal phrase exists.
-33. Write whole sentences with their articles and verbs. Spell out arrows and abbreviations.
+1. 句尾不加没有新事实的话（“从而提升体验”“确保稳定可靠”）。
+2. 不写模糊的出处（“专家认为”“研究表明”）。写明来源，或者删掉。
+3. 不用 AI 常用词：赋能、助力、彰显、至关重要、不可或缺、深入探讨、全方位、无缝、显著提升。
+4. 直接写“是”“有”“能”，不写“作为”“扮演……的角色”“具备……的能力”。
+5. 不写“不仅……更……”“不是……而是……”。直接说重点。
+6. 不要硬凑三项。
+7. 一个事物只用一个名字，重复使用它。
+8. 不写“从 X 到 Y”，除非 X 和 Y 在同一个真实的尺度上。
+9. 不用破折号，也不要改用括号。用句号或逗号。
+10. 冒号用在列表或例子之前，不用来连接前后两句话。不写“核心是：”“一句话总结：”。
+11. 不要给每个专有名词或缩写加粗。
+12. 不写重复本行内容的粗体标签（“**性能：** 性能提升了……”）。粗体开头以句号结束，后面补充新内容，这种写法可以用。
+13. 不用装饰性的 emoji。
+14. 中文用“”，代码和英文原文用直引号。
+15. 不写聊天机器人的客套话（“希望对你有帮助”“如果需要，我可以……”）。
+16. 开头不夸奖，也不附和（“你说得对”“这是个好问题”）。直接回答。
+17. 删掉填充语。“为了能够”改成“为了”。“值得注意的是”直接删掉。
+18. 表示不确定的词最多用一个，例如“可能”。
+19. 不写空泛的结尾。写具体的计划或事实。
+20. 不用抽象的隐喻词：抓手、闭环、链路、沉淀、收口、兜底、落盘、透传、底座、护栏、北极星、飞轮。用具体的词。如果它就是这个领域的准确术语，可以保留。
+21. 写它做什么，不写它给人的感觉。写出具体的机制或数字。如果一句话原样放进其他项目的文档也成立，就删掉。
+22. 一句话只说一个意思。读者要重读的句子就拆开。
+23. 用主动语态，写明是谁做的。不知道是谁，或者是谁不重要时除外。上下文清楚时，可以省略主语。
+24. 删掉副词，或者换一个更准确的动词。有数字就写数字。
+25. 用普通的词：写“用”，不写“利用”“借助”。
+26. 能直接说的，就不用隐喻、格言、拟人的代码或比喻性的动词。
+27. 写完整的句子，不要省到读者需要猜。不用箭头和自造的缩写。
+28. 拆开很长的定语。名词前面的修饰太长，就分成两句，或者把修饰放到后面。
+29. 去掉翻译腔。“对于……来说”“当……的时候”“对……进行……”，能直接说就直接说。
+30. 少分小标题。短的内容用一两段话写完，不要每段配一个标题。
+31. 中文用全角标点，中文和英文、数字之间空一格。代码和英文原文除外。
