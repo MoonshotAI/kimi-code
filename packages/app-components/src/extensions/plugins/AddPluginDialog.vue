@@ -37,6 +37,7 @@ const previewPending = ref(false);
 const pendingConfirm = ref<{
   source: string;
   pluginDisplayName: string;
+  iconUrl?: string;
   installed?: AppPluginSummary;
   wasPreviouslyInstalled: boolean;
   preInstallOnly: boolean;
@@ -80,6 +81,7 @@ async function performInstallFlow(value: string): Promise<void> {
     pendingConfirm.value = {
       source: value,
       pluginDisplayName: installed.displayName || installed.id,
+      iconUrl: installed.icon ?? installed.ui?.icon,
       installed,
       wasPreviouslyInstalled: preExistingIds.has(installed.id),
       preInstallOnly: false,
@@ -118,6 +120,11 @@ async function submit(): Promise<void> {
         pendingConfirm.value = {
           source: value,
           pluginDisplayName: preview?.target?.displayName || existing.displayName || existing.id,
+          iconUrl:
+            preview?.target?.icon ??
+            preview?.ui?.icon ??
+            existing.icon ??
+            existing.ui?.icon,
           wasPreviouslyInstalled: true,
           preInstallOnly: true,
           overwriteWarning: true,
@@ -229,6 +236,7 @@ async function cancelPermissions(): Promise<void> {
   <PluginPermissionDialog
     :open="pendingConfirm !== null"
     :plugin-name="pendingConfirm?.pluginDisplayName ?? ''"
+    :icon-url="pendingConfirm?.iconUrl"
     :permissions="pendingConfirm?.permissions"
     :ui="pendingConfirm?.ui"
     :trust-level="pendingConfirm?.trustLevel"

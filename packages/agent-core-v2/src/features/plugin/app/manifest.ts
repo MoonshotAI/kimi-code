@@ -38,6 +38,23 @@ export const KIMI_PLUGIN_ROOT_PATH = 'kimi.plugin.json';
 export const KIMI_PLUGIN_DIR_PATH = '.kimi-plugin/plugin.json';
 
 export const PLUGIN_SYSTEM_PROMPT_MAX_BYTES = 32 * 1024;
+export const PLUGIN_ICON_MAX_BYTES = 256 * 1024;
+
+const PLUGIN_ICON_MIME_BY_EXT: Readonly<Record<string, string>> = {
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+  '.ico': 'image/x-icon',
+  '.avif': 'image/avif',
+};
+
+const SAFE_INLINE_DATA_IMAGE_ICON_RE =
+  /^data:image\/(?:svg\+xml|png|jpeg|jpg|gif|webp|avif|x-icon|vnd\.microsoft\.icon);(?:base64,[A-Za-z0-9+/=]+|utf8,.+)$/;
+
+const BUILTIN_ICON_NAME_RE = /^[A-Za-z0-9_-]{1,64}$/;
 
 const relativePathListSchema = z.union([z.string(), z.array(z.string())]);
 
@@ -307,34 +324,146 @@ async function readIconField(
   pluginRoot: string,
   rawIcon: unknown,
   diagnostics: PluginDiagnostic[],
+  field = 'icon',
 ): Promise<string | undefined> {
   if (rawIcon === undefined) return undefined;
   if (typeof rawIcon !== 'string' || rawIcon.trim().length === 0) {
-    diagnostics.push({ severity: 'error', message: '"icon" must be a non-empty string' });
+    diagnostics.push({ severity: 'warn', message: `"${field}" must be a non-empty string` });
     return undefined;
   }
   const trimmed = rawIcon.trim();
   if (trimmed.startsWith('./')) {
-    const resolved = await resolvePluginPathField({
-      pluginRoot,
-      field: 'icon',
-      value: trimmed,
-      diagnostics,
-      severity: 'error',
-    });
-    if (resolved === undefined) return undefined;
-    if (!(await isFile(resolved))) {
-      diagnostics.push({ severity: 'error', message: `"icon" is not a file (${trimmed})` });
+    if (/[\0?#]/.test(trimmed)) {
+      diagnostics.push({
+        severity: 'warn',
+        message: `"${field}" relative path must not contain query, hash, or null characters (${trimmed})`,
+      });
       return undefined;
     }
-    const rootReal = await realpath(pluginRoot).catch(() => pluginRoot);
-    const rel = path.relative(rootReal, resolved).split(path.sep).join('/');
-    return `./${rel}`;
+    const requestedExt = path.extname(trimmed).toLowerCase();
+    if (PLUGIN_ICON_MIME_BY_EXT[requestedExt] === undefined) {
+      diagnostics.push({
+        severity: 'warn',
+        message: `"${field}" has unsupported image extension (${trimmed})`,
+      });
+      return undefined;
+    }
+    const lexicalRoot = path.resolve(pluginRoot);
+    const lexicalTarget = path.resolve(pluginRoot, trimmed);
+    if (lexicalTarget === lexicalRoot || !isWithin(lexicalTarget, lexicalRoot)) {
+      diagnostics.push({
+        severity: 'warn',
+        message: `"${field}" path resolves outside the plugin (${trimmed})`,
+      });
+      return undefined;
+    }
+    let rootReal: string;
+    try {
+      rootReal = await realpath(pluginRoot);
+    } catch {
+      diagnostics.push({
+        severity: 'warn',
+        message: `"${field}" plugin root cannot be resolved (${trimmed})`,
+      });
+      return undefined;
+    }
+    let targetReal: string;
+    try {
+      targetReal = await realpath(lexicalTarget);
+    } catch {
+      const parentReal = await realpath(path.dirname(lexicalTarget)).catch(() => undefined);
+      if (parentReal !== undefined && !isWithin(parentReal, rootReal)) {
+        diagnostics.push({
+          severity: 'warn',
+          message: `"${field}" path resolves outside the plugin (${trimmed})`,
+        });
+        return undefined;
+      }
+      diagnostics.push({
+        severity: 'warn',
+        message: `"${field}" file does not exist (${trimmed})`,
+      });
+      return undefined;
+    }
+    if (targetReal === rootReal || !isWithin(targetReal, rootReal)) {
+      diagnostics.push({
+        severity: 'warn',
+        message: `"${field}" path resolves outside the plugin (${trimmed})`,
+      });
+      return undefined;
+    }
+    const fileStat = await stat(targetReal).catch(() => undefined);
+    if (fileStat === undefined || !fileStat.isFile()) {
+      diagnostics.push({
+        severity: 'warn',
+        message: `"${field}" is not a file (${trimmed})`,
+      });
+      return undefined;
+    }
+    const resolvedExt = path.extname(targetReal).toLowerCase();
+    const mime = PLUGIN_ICON_MIME_BY_EXT[resolvedExt];
+    if (mime === undefined) {
+      diagnostics.push({
+        severity: 'warn',
+        message: `"${field}" target has unsupported image extension (${trimmed})`,
+      });
+      return undefined;
+    }
+    if (fileStat.size > PLUGIN_ICON_MAX_BYTES) {
+      diagnostics.push({
+        severity: 'warn',
+        message: `"${field}" is ${fileStat.size} bytes, exceeding the ${PLUGIN_ICON_MAX_BYTES / 1024} KB limit (${trimmed})`,
+      });
+      return undefined;
+    }
+    let bytes: Buffer;
+    try {
+      bytes = await readFile(targetReal);
+    } catch (error) {
+      diagnostics.push({
+        severity: 'warn',
+        message: `Failed to read "${field}" (${trimmed}): ${(error as Error).message}`,
+      });
+      return undefined;
+    }
+    if (bytes.byteLength > PLUGIN_ICON_MAX_BYTES) {
+      diagnostics.push({
+        severity: 'warn',
+        message: `"${field}" is ${bytes.byteLength} bytes, exceeding the ${PLUGIN_ICON_MAX_BYTES / 1024} KB limit (${trimmed})`,
+      });
+      return undefined;
+    }
+    return `data:${mime};base64,${bytes.toString('base64')}`;
   }
-  if (!/^[A-Za-z0-9_-]{1,64}$/.test(trimmed)) {
+  if (trimmed.startsWith('data:')) {
+    const byteLength = Buffer.byteLength(trimmed, 'utf8');
+    if (trimmed.length > PLUGIN_ICON_MAX_BYTES || byteLength > PLUGIN_ICON_MAX_BYTES) {
+      diagnostics.push({
+        severity: 'warn',
+        message: `"${field}" data URI exceeds the ${PLUGIN_ICON_MAX_BYTES / 1024} KB limit`,
+      });
+      return undefined;
+    }
+    if (!SAFE_INLINE_DATA_IMAGE_ICON_RE.test(trimmed)) {
+      diagnostics.push({
+        severity: 'warn',
+        message: `"${field}" data URI must be a safe data:image/*;base64,... or data:image/*;utf8,... URI`,
+      });
+      return undefined;
+    }
+    return trimmed;
+  }
+  if (trimmed.startsWith('../') || trimmed.startsWith('..\\') || path.isAbsolute(trimmed)) {
     diagnostics.push({
-      severity: 'error',
-      message: `"icon" must be an icon name or "./" relative file path (got "${trimmed}")`,
+      severity: 'warn',
+      message: `"${field}" path resolves outside the plugin (${trimmed})`,
+    });
+    return undefined;
+  }
+  if (!BUILTIN_ICON_NAME_RE.test(trimmed)) {
+    diagnostics.push({
+      severity: 'warn',
+      message: `"${field}" must be an icon name, "./" relative image file path, or safe data:image/* URI (got "${trimmed}")`,
     });
     return undefined;
   }
@@ -507,6 +636,38 @@ async function readExtensionManifest(input: {
     return undefined;
   }
 
+  let normalizedPages: PluginContributedPage[] | undefined;
+  if (pagesRes.value !== undefined) {
+    normalizedPages = [];
+    for (const [index, page] of pagesRes.value.entries()) {
+      const resolvedIcon =
+        page.icon !== undefined
+          ? await readIconField(pluginRoot, page.icon, diagnostics, `pages[${index}].icon`)
+          : undefined;
+      const { icon: _rawPageIcon, ...rest } = page;
+      normalizedPages.push({
+        ...rest,
+        ...(resolvedIcon !== undefined ? { icon: resolvedIcon } : {}),
+      });
+    }
+  }
+
+  let normalizedPanels: PluginContributedPanel[] | undefined;
+  if (panelsRes.value !== undefined) {
+    normalizedPanels = [];
+    for (const [index, panel] of panelsRes.value.entries()) {
+      const resolvedIcon =
+        panel.icon !== undefined
+          ? await readIconField(pluginRoot, panel.icon, diagnostics, `panels[${index}].icon`)
+          : undefined;
+      const { icon: _rawPanelIcon, ...rest } = panel;
+      normalizedPanels.push({
+        ...rest,
+        ...(resolvedIcon !== undefined ? { icon: resolvedIcon } : {}),
+      });
+    }
+  }
+
   return {
     ...(input.apiVersion !== undefined ? { apiVersion: input.apiVersion } : {}),
     ...(entryResolved !== undefined
@@ -517,8 +678,8 @@ async function readExtensionManifest(input: {
       : {}),
     ...(input.displayName !== undefined ? { displayName: input.displayName } : {}),
     ...(input.icon !== undefined ? { icon: input.icon } : {}),
-    ...(pagesRes.value !== undefined ? { pages: [...pagesRes.value] } : {}),
-    ...(panelsRes.value !== undefined ? { panels: [...panelsRes.value] } : {}),
+    ...(normalizedPages !== undefined ? { pages: normalizedPages } : {}),
+    ...(normalizedPanels !== undefined ? { panels: normalizedPanels } : {}),
     ...(cardsRes.value !== undefined ? { sessionCards: [...cardsRes.value] } : {}),
     ...(settingsRes.value !== undefined ? { settings: [...settingsRes.value] } : {}),
     ...(permissions !== undefined ? { permissions } : {}),

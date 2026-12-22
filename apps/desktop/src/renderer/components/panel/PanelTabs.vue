@@ -89,7 +89,23 @@ const presentedTabs = computed(() => props.panel.panelTabs.value.filter(tab => {
     const liveEntry = registeredPluginPanels.value.find(
       (entry) => entry.key === `${payload.pluginId}:${payload.panelId}`,
     );
-    return liveEntry && liveEntry.title !== tab.title ? { ...tab, title: liveEntry.title } : tab;
+    if (!liveEntry) return tab;
+    const nextPresentation = liveEntry.iconUrl
+      ? { title: liveEntry.title, favicon: liveEntry.iconUrl }
+      : { title: liveEntry.title, icon: liveEntry.iconName };
+    if (
+      liveEntry.title === tab.title &&
+      tab.presentation?.title === nextPresentation.title &&
+      tab.presentation?.favicon === nextPresentation.favicon &&
+      tab.presentation?.icon === nextPresentation.icon
+    ) {
+      return tab;
+    }
+    return {
+      ...tab,
+      title: liveEntry.title,
+      presentation: nextPresentation,
+    };
   }
   if (tab.type !== 'term') return tab;
   const payload = tab.payload as TermTabPayload | undefined;
@@ -564,6 +580,7 @@ function onOpenPluginPanel(entry: UiPluginPanelEntry): void {
     panelId: entry.id,
     title: entry.title,
     icon: entry.icon,
+    iconUrl: entry.iconUrl,
     expandable: entry.expandable,
   });
 }

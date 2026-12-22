@@ -134,7 +134,12 @@ function payloadOf(type: PanelTabType, value: unknown): Record<string, unknown> 
             pluginId: value['pluginId'],
             panelId: value['panelId'],
             title: value['title'],
-            ...(string('icon') ? { icon: value['icon'] } : {}),
+            ...(string('icon') && (value['icon'] as string).length <= INLINE_CONTENT_LIMIT
+              ? { icon: value['icon'] }
+              : {}),
+            ...(string('iconUrl') && (value['iconUrl'] as string).length <= INLINE_CONTENT_LIMIT
+              ? { iconUrl: value['iconUrl'] }
+              : {}),
             ...(typeof value['expandable'] === 'boolean' ? { expandable: value['expandable'] } : {}),
           }
         : null;

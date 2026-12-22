@@ -617,6 +617,8 @@ function pluginAssetMimeType(filePath: string): string {
       return 'image/gif';
     case '.webp':
       return 'image/webp';
+    case '.avif':
+      return 'image/avif';
     case '.ico':
       return 'image/x-icon';
     case '.woff':

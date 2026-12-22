@@ -1,6 +1,28 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { Icon } from '@moonshot-ai/app-ui';
+import { ICONS, type IconName } from '@moonshot-ai/app-ui/icons';
+
+const SAFE_DATA_IMAGE_SRC_RE =
+  /^data:image\/(?:svg\+xml|png|jpeg|jpg|gif|webp|avif|x-icon|vnd\.microsoft\.icon);(?:base64,[A-Za-z0-9+/=]+|utf8,.+)$/i;
+
+function isSafePluginImageUrl(value: string): boolean {
+  if (value.startsWith('data:')) {
+    return value.length <= 256 * 1024 && SAFE_DATA_IMAGE_SRC_RE.test(value);
+  }
+  if (value.startsWith('/api/') || value.startsWith('blob:')) {
+    return true;
+  }
+  if (value.startsWith('https://') || value.startsWith('http://')) {
+    try {
+      const parsed = new URL(value);
+      return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
 
 const props = withDefaults(defineProps<{
   src?: string;
@@ -11,18 +33,40 @@ const failed = ref(false);
 watch(() => props.src, () => {
   failed.value = false;
 });
+
+const trimmedSrc = computed(() => (typeof props.src === 'string' ? props.src.trim() : ''));
+
+const builtinIconName = computed<IconName | null>(() => {
+  const candidate = trimmedSrc.value;
+  if (candidate && candidate in ICONS && Object.hasOwn(ICONS, candidate)) {
+    return candidate as IconName;
+  }
+  return null;
+});
+
+const validImageSrc = computed<string | null>(() => {
+  if (builtinIconName.value !== null) return null;
+  const candidate = trimmedSrc.value;
+  if (!candidate || !isSafePluginImageUrl(candidate)) return null;
+  return candidate;
+});
+
+const iconSize = computed<'sm' | 'md' | 'lg'>(() =>
+  props.size === 'lg' ? 'lg' : props.size === 'sm' ? 'sm' : 'md',
+);
 </script>
 
 <template>
   <span class="plugin-icon" :class="`plugin-icon--${size}`">
+    <Icon v-if="builtinIconName !== null" :name="builtinIconName" :size="iconSize" />
     <img
-      v-if="src && !failed"
+      v-else-if="validImageSrc && !failed"
       class="plugin-icon__image"
-      :src="src"
+      :src="validImageSrc"
       alt=""
       @error="failed = true"
     >
-    <Icon v-else name="plugin" :size="size === 'lg' ? 'lg' : size === 'sm' ? 'sm' : 'md'" />
+    <Icon v-else name="plugin" :size="iconSize" />
   </span>
 </template>
 

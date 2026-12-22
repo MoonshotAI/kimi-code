@@ -85,6 +85,44 @@ const MAIN_AGENT_ID = 'main';
 const PREVIEW_WIDTH_KEY = 'kimi-web.file-preview-width';
 export const PREVIEW_MIN = 320;
 const MAX_PARKED_BROWSER_TABS = 16;
+
+const SAFE_PLUGIN_TAB_DATA_IMAGE_RE =
+  /^data:image\/(?:svg\+xml|png|jpeg|jpg|gif|webp|avif|x-icon|vnd\.microsoft\.icon);(?:base64,[A-Za-z0-9+/=]+|utf8,.+)$/i;
+
+function isPluginTabCustomIconUrl(raw: string | undefined): raw is string {
+  if (!raw) return false;
+  const trimmed = raw.trim();
+  if (!trimmed) return false;
+  if (trimmed.startsWith('data:')) {
+    return trimmed.length <= 256 * 1024 && SAFE_PLUGIN_TAB_DATA_IMAGE_RE.test(trimmed);
+  }
+  if (trimmed.startsWith('/api/') || trimmed.startsWith('blob:')) return true;
+  if (trimmed.startsWith('https://') || trimmed.startsWith('http://')) {
+    try {
+      const parsed = new URL(trimmed);
+      return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+export function buildPluginTabPresentation(payload: PluginTabPayload): PanelTabPresentation | undefined {
+  const customFavicon = isPluginTabCustomIconUrl(payload.iconUrl)
+    ? payload.iconUrl.trim()
+    : isPluginTabCustomIconUrl(payload.icon)
+      ? payload.icon.trim()
+      : undefined;
+  if (customFavicon !== undefined) {
+    return { title: payload.title, favicon: customFavicon };
+  }
+  const rawIcon = typeof payload.icon === 'string' ? payload.icon.trim() : '';
+  if (rawIcon.length > 0 && /^[A-Za-z0-9_-]{1,64}$/.test(rawIcon)) {
+    return { title: payload.title, icon: rawIcon };
+  }
+  return undefined;
+}
 export function panelDraftContextKey(workspaceId: string): string { return `__draft__:${workspaceId}`; }
 
 let activePanelSessionSnapshotDestroyer: ((sessionId: string) => void) | null = null;
@@ -962,9 +1000,7 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
 
   function openPluginPanel(payload: PluginTabPayload): PanelTab {
     const tab = openTab('plugin', { ...payload } satisfies PluginTabPayload);
-    if (payload.icon) {
-      updateTabPresentation(tab.id, { title: payload.title, icon: payload.icon });
-    }
+    updateTabPresentation(tab.id, buildPluginTabPresentation(payload));
     return tab;
   }
 
@@ -1271,7 +1307,11 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
         }
         const tab = createTab(entry.type, payload);
         tab.id = entry.id;
-        tab.presentation = entry.presentation;
+        tab.presentation =
+          entry.presentation ??
+          (entry.type === 'plugin' && payload !== undefined
+            ? buildPluginTabPresentation(payload as PluginTabPayload)
+            : undefined);
         if (entry.type === 'browser') suspendedBrowsers.delete((payload as BrowserTabPayload).browserId);
         if (dedupKey !== null) survivorByKey.set(dedupKey, tab.id);
         if (snap.activeIndex === index) restoredActiveId = tab.id;

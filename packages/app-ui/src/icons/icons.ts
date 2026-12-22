@@ -159,6 +159,10 @@ import TablerZoomScan from '~icons/tabler/zoom-scan';
 import TablerCrosshair from '~icons/tabler/crosshair';
 import TablerRefresh from '~icons/tabler/refresh';
 import TablerTower from '~icons/tabler/tower';
+import TablerBlocks from '~icons/tabler/blocks';
+import TablerDatabase from '~icons/tabler/database';
+import TablerLayoutGrid from '~icons/tabler/layout-grid';
+import TablerLayoutKanban from '~icons/tabler/layout-kanban';
 
 import RiBracesLine from '~icons/ri/braces-line';
 import RiCalendarCloseLine from '~icons/ri/calendar-close-line';
@@ -404,6 +408,10 @@ import RawTablerZoomScan from '~icons/tabler/zoom-scan?raw';
 import RawTablerCrosshair from '~icons/tabler/crosshair?raw';
 import RawTablerRefresh from '~icons/tabler/refresh?raw';
 import RawTablerTower from '~icons/tabler/tower?raw';
+import RawTablerBlocks from '~icons/tabler/blocks?raw';
+import RawTablerDatabase from '~icons/tabler/database?raw';
+import RawTablerLayoutGrid from '~icons/tabler/layout-grid?raw';
+import RawTablerLayoutKanban from '~icons/tabler/layout-kanban?raw';
 
 import RawBracesLine from '~icons/ri/braces-line?raw';
 import RawCalendarCloseLine from '~icons/ri/calendar-close-line?raw';
@@ -641,6 +649,10 @@ export type IconName =
   | 'mcp'
   | 'plugin'
   | 'skill'
+  | 'blocks'
+  | 'database'
+  | 'layout-grid'
+  | 'kanban'
   | 'bolt'
   | 'keyboard'
   | 'trash'
@@ -902,6 +914,10 @@ export const ICONS: Record<IconName, IconEntry> = {
   mcp: entry(KimiMcp, RawKimiMcp),
   plugin: entry(KimiPlugin, RawKimiPlugin),
   skill: entry(KimiSkill, RawKimiSkill),
+  blocks: entry(TablerBlocks, RawTablerBlocks),
+  database: entry(TablerDatabase, RawTablerDatabase),
+  'layout-grid': entry(TablerLayoutGrid, RawTablerLayoutGrid),
+  kanban: entry(TablerLayoutKanban, RawTablerLayoutKanban),
   bolt: entry(RiFlashlightLine, RawFlashlightLine),
   sparkling: entry(RiSparklingLine, RawSparklingLine),
   keyboard: entry(KimiKeyboard, RawKimiKeyboard),

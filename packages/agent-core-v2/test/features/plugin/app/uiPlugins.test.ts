@@ -37,6 +37,7 @@ import {
   PLUGIN_DATA_DIR_MAX_BYTES,
   PLUGIN_DEV_TOOL_NAMES,
   PLUGIN_DIAGNOSTICS_LOG_MAX_BYTES,
+  PLUGIN_ICON_MAX_BYTES,
   PLUGIN_PERMISSION_SCOPES,
   PLUGIN_SANDBOX_PERMISSIONS,
   PluginManager,
@@ -477,6 +478,8 @@ describe('extension v1 minimalist flat manifest contract, CSP hardening, fail-cl
     expect(visibleBuiltinSkills(true, flagsOff).map((s) => s.name)).not.toContain('create-kimi-plugin');
     expect(visibleBuiltinSkills(true, flagsOn).map((s) => s.name)).toContain('create-kimi-plugin');
     expect(CREATE_KIMI_PLUGIN_SKILL.content).toContain('"apiVersion": 1');
+    expect(CREATE_KIMI_PLUGIN_SKILL.content).toContain('"icon": "./icon.svg"');
+    expect(CREATE_KIMI_PLUGIN_SKILL.content).toContain('data:image/');
     expect(CREATE_KIMI_PLUGIN_SKILL.content).toContain('"main": "./dist/index.js"');
     expect(CREATE_KIMI_PLUGIN_SKILL.content).toContain('.kc-row-list');
     expect(CREATE_KIMI_PLUGIN_SKILL.content).toContain('.kc-breadcrumb');
@@ -578,6 +581,114 @@ describe('extension v1 minimalist flat manifest contract, CSP hardening, fail-cl
         message: expect.stringContaining('"apiVersion" must be a positive integer'),
       }),
     );
+  });
+
+  it('encodes local "./" custom icons to data:image/*;base64 URIs across manifest, summary, info, and preview, while blocking symlink escape, traversal, oversize files, and unsafe data URIs without crashing', async () => {
+    expect(PLUGIN_ICON_MAX_BYTES).toBe(256 * 1024);
+
+    const rootSvg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/></svg>';
+    const pageSvg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="12" height="12" x="2" y="2"/></svg>';
+    const inlineGifUri = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+    const expectedRootDataUri = `data:image/svg+xml;base64,${Buffer.from(rootSvg, 'utf8').toString('base64')}`;
+    const expectedPageDataUri = `data:image/svg+xml;base64,${Buffer.from(pageSvg, 'utf8').toString('base64')}`;
+
+    const customIconDir = await writeUiPluginDir(
+      tempRoot,
+      {
+        name: 'custom-icon-board',
+        displayName: 'Custom Icon Board',
+        version: '1.0.0',
+        apiVersion: 1,
+        icon: './icon.svg',
+        main: './dist/index.js',
+        pages: [
+          { id: 'overview', title: 'Overview', icon: './assets/page.svg' },
+          { id: 'inline', title: 'Inline', icon: inlineGifUri },
+          { id: 'inherited', title: 'Inherited' },
+        ],
+        panels: [
+          { id: 'inspector', title: 'Inspector', icon: 'blocks' },
+        ],
+      },
+      'export async function activate() {}\n',
+      {
+        'icon.svg': rootSvg,
+        'assets/page.svg': pageSvg,
+      },
+    );
+
+    const parsedGood = await parseManifest(customIconDir);
+    expect(parsedGood.diagnostics).toEqual([]);
+    expect(parsedGood.manifest?.icon).toBe(expectedRootDataUri);
+    expect(parsedGood.manifest?.ui?.icon).toBe(expectedRootDataUri);
+    expect(parsedGood.manifest?.pages).toEqual([
+      { id: 'overview', title: 'Overview', icon: expectedPageDataUri },
+      { id: 'inline', title: 'Inline', icon: inlineGifUri },
+      { id: 'inherited', title: 'Inherited' },
+    ]);
+    expect(parsedGood.manifest?.panels).toEqual([
+      { id: 'inspector', title: 'Inspector', icon: 'blocks' },
+    ]);
+
+    const homeIcons = path.join(tempRoot, 'home-custom-icons');
+    const mgr = new PluginManager({ kimiHomeDir: homeIcons });
+    await mgr.load();
+
+    const previewCaps = await mgr.inspect(customIconDir, {});
+    expect(previewCaps.target?.icon).toBe(expectedRootDataUri);
+    expect(previewCaps.ui?.icon).toBe(expectedRootDataUri);
+    expect(previewCaps.ui?.pages?.[0]?.icon).toBe(expectedPageDataUri);
+
+    await mgr.install(customIconDir);
+    const summary = mgr.summaries().find((item) => item.id === 'custom-icon-board');
+    expect(summary?.state).toBe('ok');
+    expect(summary?.icon).toBe(expectedRootDataUri);
+    expect(summary?.ui?.pages?.[0]?.icon).toBe(expectedPageDataUri);
+    expect(mgr.info('custom-icon-board')?.icon).toBe(expectedRootDataUri);
+
+    const outsideSvgPath = path.join(tempRoot, 'outside-secret.svg');
+    await writeFile(outsideSvgPath, '<svg>secret</svg>', 'utf8');
+
+    const guardedDir = await writeUiPluginDir(
+      tempRoot,
+      {
+        name: 'guarded-icons-ext',
+        version: '1.0.0',
+        apiVersion: 1,
+        icon: './linked-outside.svg',
+        main: './dist/index.js',
+        pages: [
+          { id: 'traversal', title: 'Traversal', icon: './../outside-secret.svg' },
+          { id: 'parent-rel', title: 'Parent Rel', icon: '../outside-secret.svg' },
+          { id: 'dir-icon', title: 'Dir Icon', icon: './assets' },
+          { id: 'oversize', title: 'Oversize', icon: './assets/huge.svg' },
+          { id: 'xss-js', title: 'XSS JS', icon: 'javascript:alert(1)' },
+          { id: 'xss-html', title: 'XSS HTML', icon: 'data:text/html;base64,PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0Pg==' },
+        ],
+        panels: [
+          { id: 'missing', title: 'Missing', icon: './assets/not-found.png' },
+        ],
+      },
+      'export async function activate() {}\n',
+      {
+        'assets/huge.svg': `<svg>${'x'.repeat(PLUGIN_ICON_MAX_BYTES + 64)}</svg>`,
+      },
+    );
+    await symlink(outsideSvgPath, path.join(guardedDir, 'linked-outside.svg'));
+
+    const parsedGuarded = await parseManifest(guardedDir);
+    expect(parsedGuarded.diagnostics.some((d) => d.severity === 'error')).toBe(false);
+    expect(parsedGuarded.diagnostics.filter((d) => d.severity === 'warn').length).toBe(8);
+    expect(parsedGuarded.manifest?.icon).toBeUndefined();
+    expect(parsedGuarded.manifest?.ui).toBeDefined();
+    for (const page of parsedGuarded.manifest?.pages ?? []) {
+      expect(page.icon).toBeUndefined();
+    }
+    expect(parsedGuarded.manifest?.panels?.[0]?.icon).toBeUndefined();
+
+    const guardedRecord = await mgr.install(guardedDir);
+    expect(guardedRecord.state).toBe('ok');
+    expect(mgr.summaries().find((item) => item.id === 'guarded-icons-ext')?.icon).toBeUndefined();
   });
 
   it('normalizes legacy ui-governance.json records (openExternal: true, kimi: [...]) without throwing and flags newly added scopes as pending', async () => {

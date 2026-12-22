@@ -17,6 +17,7 @@ import { PLUGIN_BRIDGE_JS } from '../../kap-server/src/services/plugins/pluginBr
 import { initClientApi } from '../src/client/api';
 import { setKimiClientDeps } from '../src/client/deps';
 import { getRequestedPluginDetailsFocus } from '../src/composables/pluginDetailsFocus';
+import { buildPluginTabPresentation } from '../src/composables/usePanelTabs';
 import { __resetPluginsForTests, usePlugins } from '../src/composables/usePlugins';
 import {
   __resetUiPluginHostForTests,
@@ -33,6 +34,7 @@ import {
   registerUiPluginMetadata,
   reloadUiPlugin,
   requestPluginPermissionApproval,
+  resolvePluginContributionIcon,
   resolvePluginToolPresentation,
   resolvePluginViewUrl,
   resolvePromptPluginReferences,
@@ -2347,6 +2349,163 @@ describe('UI Plugin Sandbox Host + PLUGIN_BRIDGE_JS MessageChannel integration',
       expect(listPluginsStateSpy).toHaveBeenCalledWith({ installedOnly: true });
     } finally {
       stopHost();
+    }
+  });
+
+  it('resolves dynamic "./" custom icons to authenticated plugin asset URLs, inherits top-level plugin icons, gates external https icons by network permissions, and maps panel favicons', async () => {
+    const topLevelDataIcon =
+      'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxNiAxNiI+PGNpcmNsZSBjeD0iOCIgY3k9IjgiIHI9IjYiLz48L3N2Zz4=';
+
+    const customPluginSummary: AppPluginSummary = {
+      ...installedPluginSummary,
+      id: 'icon-studio',
+      displayName: 'Icon Studio',
+      icon: topLevelDataIcon,
+      assetToken: 'tok-icon-studio',
+      ui: {
+        apiVersion: 1,
+        main: './dist/index.js',
+        entryPath: 'dist/index.js',
+        icon: topLevelDataIcon,
+        pages: [
+          { id: 'inherited-page', title: 'Inherited Page' },
+          { id: 'builtin-page', title: 'Builtin Page', icon: 'blocks' },
+        ],
+        panels: [
+          { id: 'inherited-panel', title: 'Inherited Panel' },
+        ],
+        permissions: {
+          network: ['https://cdn.example.com'],
+        },
+      },
+      uiGovernance: {
+        ...baseGovernance,
+        pluginId: 'icon-studio',
+        declaredPermissions: { network: ['https://cdn.example.com'] },
+        grantedPermissions: { network: ['https://cdn.example.com'] },
+        effectivePermissions: { network: ['https://cdn.example.com'] },
+      },
+    };
+
+    const pluginsComposable = usePlugins();
+    pluginsComposable.state.uiPluginsEnabled = true;
+    pluginsComposable.state.installed = [customPluginSummary];
+    expect(pluginsComposable.installedRows.value.find((r) => r.id === 'icon-studio')?.iconUrl).toBe(
+      topLevelDataIcon,
+    );
+
+    teardownUiPlugin('acme-board');
+    registerUiPluginMetadata(customPluginSummary);
+
+    const uiPlugins = useUiPlugins();
+    const inheritedPage = uiPlugins.pages.value.find((p) => p.key === 'icon-studio:inherited-page')!;
+    expect(inheritedPage.iconUrl).toBe(topLevelDataIcon);
+    expect(inheritedPage.iconName).toBe('plugin');
+
+    const builtinPage = uiPlugins.pages.value.find((p) => p.key === 'icon-studio:builtin-page')!;
+    expect(builtinPage.iconName).toBe('blocks');
+    expect(builtinPage.iconUrl).toBeUndefined();
+
+    const inheritedPanel = uiPlugins.panels.value.find((p) => p.key === 'icon-studio:inherited-panel')!;
+    expect(inheritedPanel.iconUrl).toBe(topLevelDataIcon);
+    expect(inheritedPanel.iconName).toBe('plugin');
+
+    const { ctx, channel } = await bootConnectedBridge(
+      { network: ['https://cdn.example.com'] },
+      'icon-studio',
+      'Icon Studio',
+    );
+    try {
+      ctx.ui.registerPage({
+        id: 'dynamic-rel',
+        title: 'Dynamic Relative SVG',
+        icon: './assets/custom.svg',
+        mount() {},
+      });
+      ctx.ui.registerPage({
+        id: 'dynamic-inherited',
+        title: 'Dynamic Inherited',
+        mount() {},
+      });
+      ctx.ui.registerPage({
+        id: 'dynamic-allowed-https',
+        title: 'Allowed HTTPS Icon',
+        icon: 'https://cdn.example.com/icons/board.png',
+        mount() {},
+      });
+      ctx.ui.registerPage({
+        id: 'dynamic-blocked-https',
+        title: 'Blocked HTTPS Icon',
+        icon: 'https://unlisted.example.com/icons/board.png',
+        mount() {},
+      });
+      ctx.ui.registerPanel({
+        id: 'dynamic-panel',
+        title: 'Dynamic Panel',
+        icon: './assets/panel-icon.webp',
+        mount() {},
+      });
+
+      await vi.waitFor(() => {
+        expect(uiPlugins.pages.value.some((p) => p.key === 'icon-studio:dynamic-rel')).toBe(true);
+        expect(uiPlugins.panels.value.some((p) => p.key === 'icon-studio:dynamic-panel')).toBe(true);
+      });
+
+      const relPage = uiPlugins.pages.value.find((p) => p.key === 'icon-studio:dynamic-rel')!;
+      expect(relPage.iconUrl).toContain('/tok-icon-studio/icon-studio/assets/custom.svg');
+      expect(relPage.iconName).toBe('plugin');
+
+      const dynInherited = uiPlugins.pages.value.find((p) => p.key === 'icon-studio:dynamic-inherited')!;
+      expect(dynInherited.iconUrl).toBe(topLevelDataIcon);
+
+      const allowedHttps = uiPlugins.pages.value.find((p) => p.key === 'icon-studio:dynamic-allowed-https')!;
+      expect(allowedHttps.iconUrl).toBe('https://cdn.example.com/icons/board.png');
+
+      const blockedHttps = uiPlugins.pages.value.find((p) => p.key === 'icon-studio:dynamic-blocked-https')!;
+      expect(blockedHttps.iconUrl).toBeUndefined();
+      expect(blockedHttps.iconName).toBe('plugin');
+
+      const dynPanel = uiPlugins.panels.value.find((p) => p.key === 'icon-studio:dynamic-panel')!;
+      expect(dynPanel.iconUrl).toContain('/tok-icon-studio/icon-studio/assets/panel-icon.webp');
+
+      expect(
+        buildPluginTabPresentation({
+          pluginId: dynPanel.pluginId,
+          panelId: dynPanel.id,
+          title: dynPanel.title,
+          icon: dynPanel.icon,
+          iconUrl: dynPanel.iconUrl,
+        }),
+      ).toEqual({
+        title: 'Dynamic Panel',
+        favicon: dynPanel.iconUrl,
+      });
+
+      expect(
+        buildPluginTabPresentation({
+          pluginId: 'icon-studio',
+          panelId: 'blocks-panel',
+          title: 'Blocks Panel',
+          icon: 'blocks',
+        }),
+      ).toEqual({
+        title: 'Blocks Panel',
+        icon: 'blocks',
+      });
+
+      expect(
+        resolvePluginContributionIcon({
+          pluginId: 'icon-studio',
+          rawIcon: './../escape.svg',
+          assetToken: 'tok-icon-studio',
+        }),
+      ).toEqual({
+        icon: undefined,
+        iconName: 'plugin',
+      });
+    } finally {
+      channel.port1.close();
+      channel.port2.close();
     }
   });
 });

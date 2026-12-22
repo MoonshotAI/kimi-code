@@ -11,6 +11,7 @@ import {
 } from 'vue';
 import { serializeMention, serializeQuote } from '@moonshot-ai/app-composer/model';
 import { liveComposerEditorFor } from '@moonshot-ai/app-composer/runtime';
+import { ICONS, type IconName } from '@moonshot-ai/app-ui/icons';
 import type {
   AppPluginCapabilities,
   AppPluginDiagnosticLogKind,
@@ -152,7 +153,10 @@ export interface UiPluginPageEntry {
   pluginId: string;
   id: string;
   title: string;
+  rawIcon?: string;
   icon?: string;
+  iconName: IconName;
+  iconUrl?: string;
   url?: string;
   resolvedUrl?: string;
   isLocalAsset: boolean;
@@ -170,7 +174,10 @@ export interface UiPluginPanelEntry {
   pluginId: string;
   id: string;
   title: string;
+  rawIcon?: string;
   icon?: string;
+  iconName: IconName;
+  iconUrl?: string;
   expandable: boolean;
   keepAlive: boolean;
   url?: string;
@@ -308,6 +315,7 @@ export interface UiPluginHostDelegates {
     targetDisplayName: string;
     targetVersion?: string;
     previousVersion?: string;
+    iconUrl?: string;
     kind: 'plugin-install' | 'plugin-upgrade';
     permissions: AppPluginUiPermissions;
     ui?: AppPluginUiManifest;
@@ -376,6 +384,7 @@ interface ActivationWaiter {
 interface PluginSandboxInstance {
   pluginId: string;
   displayName: string;
+  pluginIcon?: string;
   version: string;
   source: AppPluginSummary['source'];
   originalSource?: string;
@@ -891,6 +900,101 @@ export function resolvePluginViewUrl(input: {
   return { resolvedUrl: rawUrl, isLocalAsset: false };
 }
 
+const PLUGIN_ICON_DATA_URI_MAX_LENGTH = 256 * 1024;
+const SAFE_PLUGIN_ICON_DATA_URI_RE =
+  /^data:image\/(?:svg\+xml|png|jpeg|jpg|gif|webp|avif|x-icon|vnd\.microsoft\.icon);(?:base64,[A-Za-z0-9+/=]+|utf8,.+)$/i;
+const SUPPORTED_PLUGIN_LOCAL_ICON_EXT_RE = /\.(?:svg|png|jpe?g|webp|gif|ico|avif)$/i;
+
+export interface ResolvedPluginContributionIcon {
+  icon?: string;
+  iconName: IconName;
+  iconUrl?: string;
+}
+
+export function resolvePluginContributionIcon(input: {
+  pluginId: string;
+  rawIcon?: string;
+  fallbackPluginIcon?: string;
+  assetToken?: string;
+  bootNonce?: number;
+  effectivePermissions?: AppPluginUiPermissions;
+}): ResolvedPluginContributionIcon {
+  const explicit = typeof input.rawIcon === 'string' ? input.rawIcon.trim() : '';
+  const fallback =
+    typeof input.fallbackPluginIcon === 'string' ? input.fallbackPluginIcon.trim() : '';
+  const candidate = explicit.length > 0 ? explicit : fallback;
+  if (!candidate) {
+    return { icon: undefined, iconName: 'plugin' };
+  }
+  if (candidate in ICONS && Object.hasOwn(ICONS, candidate)) {
+    return {
+      icon: candidate,
+      iconName: candidate as IconName,
+    };
+  }
+  if (candidate.startsWith('data:')) {
+    if (
+      candidate.length <= PLUGIN_ICON_DATA_URI_MAX_LENGTH &&
+      SAFE_PLUGIN_ICON_DATA_URI_RE.test(candidate)
+    ) {
+      return {
+        icon: candidate,
+        iconName: 'plugin',
+        iconUrl: candidate,
+      };
+    }
+    return { icon: undefined, iconName: 'plugin' };
+  }
+  if (candidate.startsWith('./')) {
+    if (!SUPPORTED_PLUGIN_LOCAL_ICON_EXT_RE.test(candidate)) {
+      return { icon: undefined, iconName: 'plugin' };
+    }
+    try {
+      const resolved = resolvePluginViewUrl({
+        pluginId: input.pluginId,
+        effectivePermissions: input.effectivePermissions ?? {},
+        rawUrl: candidate,
+        assetToken: input.assetToken,
+        bootNonce: input.bootNonce,
+      });
+      if (resolved.isLocalAsset && resolved.resolvedUrl) {
+        return {
+          icon: resolved.resolvedUrl,
+          iconName: 'plugin',
+          iconUrl: resolved.resolvedUrl,
+        };
+      }
+    } catch {
+    }
+    return { icon: undefined, iconName: 'plugin' };
+  }
+  if (candidate.startsWith('https://')) {
+    try {
+      const parsed = new URL(candidate);
+      if (
+        parsed.protocol === 'https:' &&
+        !targetsProtectedHostOrLoopbackAlias(parsed) &&
+        isUrlAllowedByPluginNetwork(candidate, input.effectivePermissions?.network ?? [])
+      ) {
+        return {
+          icon: candidate,
+          iconName: 'plugin',
+          iconUrl: candidate,
+        };
+      }
+    } catch {
+    }
+    return { icon: undefined, iconName: 'plugin' };
+  }
+  if (/^[A-Za-z0-9_-]{1,64}$/.test(candidate)) {
+    return {
+      icon: candidate,
+      iconName: 'plugin',
+    };
+  }
+  return { icon: undefined, iconName: 'plugin' };
+}
+
 function effectivePermissionsFor(summary: AppPluginSummary): AppPluginUiPermissions {
   if (summary.uiGovernance !== undefined) {
     return summary.uiGovernance.effectivePermissions;
@@ -948,6 +1052,8 @@ function fingerprintFor(summary: AppPluginSummary): string {
   return JSON.stringify([
     summary.id,
     summary.displayName,
+    summary.icon ?? '',
+    ui?.icon ?? '',
     summary.version ?? '',
     summary.installedAt,
     summary.updatedAt ?? '',
@@ -1583,6 +1689,7 @@ async function promptPluginInstallConfirmation(
     targetDisplayName: string;
     targetVersion?: string;
     previousVersion?: string;
+    iconUrl?: string;
     kind: 'plugin-install' | 'plugin-upgrade';
     permissions: AppPluginUiPermissions;
     ui?: AppPluginUiManifest;
@@ -1615,6 +1722,7 @@ async function promptPluginInstallConfirmation(
           kind: input.kind,
           pluginId: input.targetPluginId,
           pluginDisplayName: input.targetDisplayName,
+          ...(input.iconUrl !== undefined ? { iconUrl: input.iconUrl } : {}),
           requesterPluginId: requester.pluginId,
           requesterDisplayName: requester.displayName,
           targetVersion: input.targetVersion,
@@ -1751,12 +1859,23 @@ function makePageEntry(
     hasMount: boolean;
   },
 ): UiPluginPageEntry {
+  const resolvedIcon = resolvePluginContributionIcon({
+    pluginId: instance.pluginId,
+    rawIcon: input.icon,
+    fallbackPluginIcon: instance.pluginIcon ?? instance.manifest.icon,
+    assetToken: instance.assetToken,
+    bootNonce: instance.bootNonce,
+    effectivePermissions: instance.effectivePermissions,
+  });
   return {
     key: `${instance.pluginId}:${input.id}`,
     pluginId: instance.pluginId,
     id: input.id,
     title: input.title,
-    icon: input.icon,
+    ...(input.icon !== undefined ? { rawIcon: input.icon } : {}),
+    icon: resolvedIcon.icon,
+    iconName: resolvedIcon.iconName,
+    ...(resolvedIcon.iconUrl !== undefined ? { iconUrl: resolvedIcon.iconUrl } : {}),
     url: input.url,
     html: input.html,
     hasMount: input.hasMount,
@@ -1777,12 +1896,23 @@ function makePanelEntry(
     hasMount: boolean;
   },
 ): UiPluginPanelEntry {
+  const resolvedIcon = resolvePluginContributionIcon({
+    pluginId: instance.pluginId,
+    rawIcon: input.icon,
+    fallbackPluginIcon: instance.pluginIcon ?? instance.manifest.icon,
+    assetToken: instance.assetToken,
+    bootNonce: instance.bootNonce,
+    effectivePermissions: instance.effectivePermissions,
+  });
   return {
     key: `${instance.pluginId}:${input.id}`,
     pluginId: instance.pluginId,
     id: input.id,
     title: input.title,
-    icon: input.icon,
+    ...(input.icon !== undefined ? { rawIcon: input.icon } : {}),
+    icon: resolvedIcon.icon,
+    iconName: resolvedIcon.iconName,
+    ...(resolvedIcon.iconUrl !== undefined ? { iconUrl: resolvedIcon.iconUrl } : {}),
     expandable: input.expandable !== false,
     keepAlive: input.keepAlive === true,
     url: input.url,
@@ -2406,10 +2536,15 @@ async function handleRpcRequest(
       const rawUrl = typeof params['url'] === 'string' ? params['url'] : undefined;
       const hasMount = params['hasMount'] === true;
       const html = typeof params['html'] === 'string' ? params['html'] : undefined;
+      const prev = instance.pages.get(id);
+      const paramIcon =
+        typeof params['icon'] === 'string' && params['icon'].trim().length > 0
+          ? params['icon']
+          : undefined;
       const entry = makePageEntry(instance, {
         id,
         title,
-        icon: typeof params['icon'] === 'string' ? params['icon'] : undefined,
+        icon: paramIcon ?? prev?.rawIcon,
         url: rawUrl,
         html,
         hasMount,
@@ -2468,10 +2603,14 @@ async function handleRpcRequest(
       const hasMount = params['hasMount'] === true;
       const html = typeof params['html'] === 'string' ? params['html'] : undefined;
       const prev = instance.panels.get(id);
+      const paramIcon =
+        typeof params['icon'] === 'string' && params['icon'].trim().length > 0
+          ? params['icon']
+          : undefined;
       const entry = makePanelEntry(instance, {
         id,
         title,
-        icon: typeof params['icon'] === 'string' ? params['icon'] : prev?.icon,
+        icon: paramIcon ?? prev?.rawIcon,
         expandable: params['expandable'] !== undefined ? params['expandable'] !== false : prev?.expandable,
         keepAlive: params['keepAlive'] !== undefined ? params['keepAlive'] === true : prev?.keepAlive,
         url: rawUrl,
@@ -3171,6 +3310,11 @@ async function handleRpcRequest(
         targetDisplayName,
         targetVersion,
         previousVersion: existing?.version,
+        iconUrl:
+          preview.target?.icon ??
+          preview.ui?.icon ??
+          existing?.icon ??
+          existing?.ui?.icon,
         kind: existing ? 'plugin-upgrade' : 'plugin-install',
         permissions: permissionsToConfirm,
         ui: existing ? undefined : preview.ui,
@@ -3626,6 +3770,7 @@ export function teardownUiPlugin(
 function createSandboxInstanceRecord(init: {
   pluginId: string;
   displayName: string;
+  pluginIcon?: string;
   version: string;
   source: AppPluginSummary['source'];
   originalSource?: string;
@@ -3645,6 +3790,7 @@ function createSandboxInstanceRecord(init: {
   const instance: PluginSandboxInstance = {
     pluginId: init.pluginId,
     displayName: init.displayName,
+    pluginIcon: init.pluginIcon,
     version: init.version,
     source: init.source,
     originalSource: init.originalSource,
@@ -3707,6 +3853,7 @@ export function registerUiPluginMetadata(
   const instance = createSandboxInstanceRecord({
     pluginId: summary.id,
     displayName: summary.displayName || summary.id,
+    pluginIcon: summary.icon ?? summary.ui?.icon,
     version: summary.version ?? '0.0.0',
     source: summary.source,
     originalSource: summary.originalSource,
@@ -3826,6 +3973,8 @@ export function attachUiPluginPort(
   input: {
     pluginId: string;
     displayName?: string;
+    icon?: string;
+    assetToken?: string;
     version?: string;
     manifest?: AppPluginUiManifest;
     declaredPermissions?: AppPluginUiPermissions;
@@ -3833,13 +3982,19 @@ export function attachUiPluginPort(
   },
   port: PluginMessagePortLike,
 ): PluginSandboxInstance {
+  const shelfSummary = usePlugins().state.installed.find((p) => p.id === input.pluginId);
+  const resolvedAssetToken = input.assetToken ?? shelfSummary?.assetToken;
+  const resolvedPluginIcon =
+    input.icon ?? input.manifest?.icon ?? shelfSummary?.icon ?? shelfSummary?.ui?.icon;
   let instance = instances[input.pluginId];
   if (!instance) {
     instance = createSandboxInstanceRecord({
       pluginId: input.pluginId,
       displayName: input.displayName ?? input.pluginId,
+      pluginIcon: resolvedPluginIcon,
       version: input.version ?? '0.0.0',
       source: 'local-path',
+      assetToken: resolvedAssetToken,
       bootNonce: ++bootCounter,
       handshakeNonce: generateHandshakeNonce(),
       booted: false,
@@ -3856,6 +4011,17 @@ export function attachUiPluginPort(
   } else {
     instance.directPortAttached = true;
     instance.needsPermissionApproval = false;
+    if (resolvedAssetToken !== undefined && instance.assetToken === undefined) {
+      instance.assetToken = resolvedAssetToken;
+    }
+    if (input.icon !== undefined || input.manifest?.icon !== undefined) {
+      instance.pluginIcon = input.icon ?? input.manifest?.icon;
+    } else if (instance.pluginIcon === undefined && resolvedPluginIcon !== undefined) {
+      instance.pluginIcon = resolvedPluginIcon;
+    }
+    if (input.manifest !== undefined) {
+      instance.manifest = input.manifest;
+    }
     if (input.effectivePermissions !== undefined) {
       instance.effectivePermissions = input.effectivePermissions;
     }

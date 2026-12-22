@@ -53,10 +53,10 @@ Place `kimi.plugin.json` at the root of the plugin directory. All UI slots and p
   "version": "1.0.0",
   "apiVersion": 1,
   "description": "Minimalist sprint board, split inspector, and live session status card",
-  "icon": "plugin",
+  "icon": "./icon.svg",
   "main": "./dist/index.js",
   "pages": [
-    { "id": "overview", "title": "Team Board", "icon": "plugin" }
+    { "id": "overview", "title": "Team Board" }
   ],
   "panels": [
     { "id": "inspector", "title": "Task Inspector", "expandable": true, "keepAlive": false }
@@ -99,6 +99,11 @@ Place `kimi.plugin.json` at the root of the plugin directory. All UI slots and p
 ### Manifest Fields, Permission Scopes & Security Boundaries
 - **`apiVersion`**: Positive integer (optional, defaults to `1`). If a plugin declares `apiVersion > 1`, the host blocks activation and prompts the user to upgrade Kimi Code.
 - **`main`**: Local ES module entry path starting with `"./"` and ending with `.js` or `.mjs` (such as `"./dist/index.js"`). The host activates only local packaged `main` scripts.
+- **`icon` (Top-Level, `pages[].icon`, `panels[].icon`, and `ctx.ui.registerPage` / `registerPanel`)**:
+  - **Packaged relative image path (recommended)**: `"./icon.svg"` or `"./assets/icon.png"` inside the plugin directory (supports `.svg`, `.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`, `.ico`, `.avif`, file size `<= 256 KB`). Static manifest paths are validated against symlink traversal and encoded automatically as `data:<mime>;base64,...` Data URIs across Settings > Plugins, the 360px permission dialog, the left sidebar rail, and right split-panel tabs/launchers; runtime `ctx.ui.registerPage` / `registerPanel` `"./..."` paths resolve through the authenticated same-origin plugin asset route.
+  - **Inline `data:image/...` Data URI**: Safe `data:image/(svg+xml|png|jpeg|jpg|gif|webp|avif|x-icon|vnd.microsoft.icon);base64,...` (or `;utf8,...`) string up to `256 KB`.
+  - **Host built-in icon name**: Built-in monochrome glyph name such as `"plugin"`, `"blocks"`, `"database"`, `"layout-grid"`, `"kanban"`, `"globe"`, `"terminal"`, or `"sparkles"`.
+  - **Automatic inheritance**: When `pages[].icon` or `panels[].icon` (or `registerPage` / `registerPanel` `icon`) is omitted, it inherits the plugin's top-level `icon` before falling back to `"plugin"`.
 - **No Duplicate Top-Level Runtime Declarations**: Do **not** declare top-level `tools`, `mentions`, `chatRenderers`, `agentProfiles`, or object-array `commands` in `kimi.plugin.json`. Register runtime tools, slash commands, and `@` mentions in `activate(ctx)` via `permissions.scopes`. Top-level `commands` (`string | string[]`) is reserved exclusively for static Markdown command directories (`"./commands"`), and subagents are contributed exclusively via static `agents/*.md` files inside the plugin package.
 - **Two-Tier Extension Trust**:
   - `trustLevel: "sandbox"` (automatic default for pure `main` / HTTP MCP extensions): Runs inside an isolated opaque-origin `<iframe sandbox="allow-scripts">` without `allow-same-origin` or `allow-popups` and with zero access to host tokens.
@@ -127,9 +132,9 @@ Place `kimi.plugin.json` at the root of the plugin directory. All UI slots and p
 All three UI locations (`pages`, `panels`, `sessionCards`) share **one unified mounting model** (`mount(el, ...)` or local relative `url` inside a sandboxed `iframe` pre-loaded with `/_runtime/kimi-ui.css`):
 
 - **Position ① Full Navigation Page**:
-  `ctx.ui.registerPage({ id, title?, icon?, url?, mount(el) { ...; return cleanup; } })`, `ctx.ui.openPage(id)`, `ctx.ui.closePage(id?)`.
+  `ctx.ui.registerPage({ id, title?, icon?, url?, mount(el) { ...; return cleanup; } })` (`icon` accepts `"./assets/custom.svg"`, `data:image/...`, or a host icon name, and inherits top-level `icon` when omitted), `ctx.ui.openPage(id)`, `ctx.ui.closePage(id?)`.
 - **Position ② Split Panel**:
-  `ctx.ui.registerPanel({ id, title?, icon?, expandable?, keepAlive?, url?, mount(el) { ...; return cleanup; } })`, `ctx.ui.openPanel(id)` (host enforces an LRU cap of at most 3 hidden keep-alive panel iframes).
+  `ctx.ui.registerPanel({ id, title?, icon?, expandable?, keepAlive?, url?, mount(el) { ...; return cleanup; } })` (`icon` follows the same custom image / inheritance rules and renders in panel tabs and launchers), `ctx.ui.openPanel(id)` (host enforces an LRU cap of at most 3 hidden keep-alive panel iframes).
 - **Position ③ Session Info Card (Host Collapsible Header + Auto-Height Sandbox `iframe`)**:
   ```js
   ctx.ui.registerSessionCard({

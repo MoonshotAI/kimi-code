@@ -90,6 +90,7 @@ export interface PluginTabPayload {
   panelId: string;
   title: string;
   icon?: string;
+  iconUrl?: string;
   expandable?: boolean;
 }
 

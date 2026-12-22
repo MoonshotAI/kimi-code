@@ -62,7 +62,7 @@ function awaitsPermission(tab: PanelTab): boolean {
 function iconOf(tab: PanelTab): IconName {
   if (tab.type === 'plugin') {
     const raw = (tab.payload as PluginTabPayload | undefined)?.icon;
-    if (raw && raw in ICONS) return raw as IconName;
+    if (raw && raw in ICONS && Object.hasOwn(ICONS, raw)) return raw as IconName;
     return 'plugin';
   }
   return panelRegistry[tab.type].icon as IconName;
@@ -249,10 +249,24 @@ const addBtnRef = ref<InstanceType<typeof IconButton> | null>(null);
 const addMenuRef = ref<InstanceType<typeof Menu> | null>(null);
 
 const { panels: pluginPanels } = useUiPlugins();
+const failedAddMenuPluginIcons = ref<Record<string, string>>({});
 
-function resolvePluginIcon(raw: string | undefined): IconName {
-  if (raw && raw in ICONS) return raw as IconName;
+function resolvePluginIcon(raw: string | undefined, iconName?: IconName): IconName {
+  if (iconName && iconName in ICONS && Object.hasOwn(ICONS, iconName)) return iconName;
+  if (raw && raw in ICONS && Object.hasOwn(ICONS, raw)) return raw as IconName;
   return 'plugin';
+}
+
+function hasValidAddMenuPluginIconUrl(entry: UiPluginPanelEntry): boolean {
+  return Boolean(entry.iconUrl && failedAddMenuPluginIcons.value[entry.key] !== entry.iconUrl);
+}
+
+function onAddMenuPluginIconError(entry: UiPluginPanelEntry): void {
+  if (!entry.iconUrl) return;
+  failedAddMenuPluginIcons.value = {
+    ...failedAddMenuPluginIcons.value,
+    [entry.key]: entry.iconUrl,
+  };
 }
 
 function pickAddPlugin(entry: UiPluginPanelEntry): void {
@@ -279,7 +293,7 @@ const addOverlayMenu = registerBrowserOverlayMenu({
       kind: 'item' as const,
       id: `plugin:${entry.key}`,
       label: entry.title,
-      icon: resolvePluginIcon(entry.icon),
+      icon: resolvePluginIcon(entry.icon, entry.iconName),
       shortcut: [],
       disabled: false,
     })),
@@ -626,7 +640,14 @@ const addMenuItems = computed(() =>
         :size="isMobile ? 'lg' : 'md'"
         @click="pickAddPlugin(entry)"
       >
-        <Icon :name="resolvePluginIcon(entry.icon)" />
+        <Favicon
+          v-if="hasValidAddMenuPluginIconUrl(entry)"
+          class="ptb-menu-custom-icon"
+          :src="entry.iconUrl!"
+          draggable="false"
+          @error="onAddMenuPluginIconError(entry)"
+        />
+        <Icon v-else :name="resolvePluginIcon(entry.icon, entry.iconName)" />
         {{ entry.title }}
       </MenuItem>
     </Menu>
@@ -846,6 +867,13 @@ const addMenuItems = computed(() =>
 .ptb-kbd {
   margin-left: auto;
   padding-left: var(--space-4);
+}
+.ptb-menu-custom-icon {
+  width: var(--p-ic-md);
+  height: var(--p-ic-md);
+  flex: none;
+  object-fit: contain;
+  border-radius: 3px;
 }
 @media (hover: none), (max-width: 640px) {
   .ptb-x,

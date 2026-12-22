@@ -102,10 +102,24 @@ const sessionViews = sessionViewsStore();
 const workspaces = workspacesStore();
 const sessionStore = sessionsStore();
 const { pages: pluginPages, activePluginPageKey, openPluginPage, closePluginPage } = useUiPlugins();
+const failedPluginPageIcons = ref<Record<string, string>>({});
 
-function resolvePluginPageIcon(icon: string | undefined): IconName {
-  if (icon && icon in ICONS) return icon as IconName;
+function resolvePluginPageIcon(icon: string | undefined, iconName?: IconName): IconName {
+  if (iconName && iconName in ICONS && Object.hasOwn(ICONS, iconName)) return iconName;
+  if (icon && icon in ICONS && Object.hasOwn(ICONS, icon)) return icon as IconName;
   return 'plugin';
+}
+
+function hasValidPluginPageIconUrl(page: UiPluginPageEntry): boolean {
+  return Boolean(page.iconUrl && failedPluginPageIcons.value[page.key] !== page.iconUrl);
+}
+
+function onPluginPageIconError(page: UiPluginPageEntry): void {
+  if (!page.iconUrl) return;
+  failedPluginPageIcons.value = {
+    ...failedPluginPageIcons.value,
+    [page.key]: page.iconUrl,
+  };
 }
 
 function onSelectPluginPage(page: UiPluginPageEntry): void {
@@ -447,7 +461,14 @@ function onLogoClick(): void {
           :data-plugin-page="page.key"
           @click.stop="onSelectPluginPage(page)"
         >
-          <Icon :name="resolvePluginPageIcon(page.icon)" />
+          <img
+            v-if="hasValidPluginPageIconUrl(page)"
+            class="sb-plugin-custom-icon"
+            :src="page.iconUrl"
+            alt=""
+            @error="onPluginPageIconError(page)"
+          >
+          <Icon v-else :name="resolvePluginPageIcon(page.icon, page.iconName)" size="md" />
           <span>{{ page.title }}</span>
         </button>
       </div>
@@ -744,6 +765,13 @@ function onLogoClick(): void {
 .search:hover { background: var(--sb-hover); }
 .btn-plugin-page.is-active { background: var(--sb-selected); }
 .btn-plugin-page svg { flex: none; }
+.sb-plugin-custom-icon {
+  width: 16px;
+  height: 16px;
+  object-fit: contain;
+  border-radius: 3px;
+  flex: none;
+}
 .btn-plugin-page,
 .search-input {
   font-family: var(--font-ui);

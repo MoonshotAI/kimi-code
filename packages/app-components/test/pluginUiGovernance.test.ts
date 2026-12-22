@@ -135,9 +135,11 @@ vi.mock('@moonshot-ai/app-client/plugins', async (importOriginal) => {
 import AddPluginDialog from '../src/extensions/plugins/AddPluginDialog.vue';
 import PluginActions from '../src/extensions/plugins/PluginActions.vue';
 import PluginDetails from '../src/extensions/plugins/PluginDetails.vue';
+import PluginIcon from '../src/extensions/plugins/PluginIcon.vue';
 import PluginPermissionDialog from '../src/extensions/plugins/PluginPermissionDialog.vue';
 import PluginRuntimePermissionHost from '../src/extensions/plugins/PluginRuntimePermissionHost.vue';
 import SessionInfoPluginCards from '../src/extensions/plugins/SessionInfoPluginCards.vue';
+import PanelTabLabel from '../src/panel/PanelTabLabel.vue';
 
 describe('UI Plugin Governance, Human Summary, Local-Process Trust, and Position ③ Cards', () => {
   let app: App | null = null;
@@ -780,5 +782,52 @@ describe('UI Plugin Governance, Human Summary, Local-Process Trust, and Position
     confirmBtn.click();
     await settle();
     expect(approved).toBe(true);
+  });
+
+  it('renders built-in icon names via <Icon> and data:image/* URIs via <img> in PluginIcon and PanelTabLabel with graceful fallback', async () => {
+    mountComponent(PluginIcon, { src: 'blocks', size: 'md' });
+    await settle();
+
+    expect(host!.querySelector('img.plugin-icon__image')).toBeNull();
+    expect(host!.querySelector('svg.kw-icon')).not.toBeNull();
+
+    app?.unmount();
+    host?.remove();
+
+    const svgDataUri =
+      'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxNiAxNiI+PGNpcmNsZSBjeD0iOCIgY3k9IjgiIHI9IjYiLz48L3N2Zz4=';
+    mountComponent(PluginIcon, { src: svgDataUri, size: 'lg' });
+    await settle();
+
+    const img = host!.querySelector<HTMLImageElement>('img.plugin-icon__image');
+    expect(img).not.toBeNull();
+    expect(img?.getAttribute('src')).toBe(svgDataUri);
+
+    img!.dispatchEvent(new Event('error'));
+    await settle();
+    expect(host!.querySelector('img.plugin-icon__image')).toBeNull();
+    expect(host!.querySelector('svg.kw-icon')).not.toBeNull();
+
+    app?.unmount();
+    host?.remove();
+
+    mountComponent(PluginIcon, { src: 'data:text/html;base64,PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0Pg==' });
+    await settle();
+    expect(host!.querySelector('img.plugin-icon__image')).toBeNull();
+    expect(host!.querySelector('svg.kw-icon')).not.toBeNull();
+
+    app?.unmount();
+    host?.remove();
+
+    mountComponent(PanelTabLabel, {
+      title: 'Custom Inspector',
+      icon: 'plugin',
+      presentation: { title: 'Custom Inspector', favicon: svgDataUri },
+    });
+    await settle();
+
+    const tabFavicon = host!.querySelector<HTMLImageElement>('img.panel-tab-favicon');
+    expect(tabFavicon).not.toBeNull();
+    expect(tabFavicon?.getAttribute('src')).toBe(svgDataUri);
   });
 });

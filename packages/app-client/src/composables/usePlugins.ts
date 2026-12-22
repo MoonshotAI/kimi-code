@@ -753,7 +753,10 @@ function makeRow(
       nonEmptyString(installedPlugin?.longDescription) ??
       nonEmptyString(installedPlugin?.description) ??
       nonEmptyString(capability?.description),
-    iconUrl: catalogEntry?.iconUrl,
+    iconUrl:
+      catalogEntry?.iconUrl ??
+      nonEmptyString(installedPlugin?.icon) ??
+      nonEmptyString(installedPlugin?.ui?.icon),
     updateAvailable:
       installedPlugin !== undefined && catalogEntry?.updateAvailable === true && !sameVersion,
   };

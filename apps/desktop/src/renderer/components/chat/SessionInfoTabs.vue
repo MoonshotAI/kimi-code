@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, inject } from 'vue';
+import { computed, inject, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Icon } from '@moonshot-ai/app-ui';
+import { Favicon, Icon } from '@moonshot-ai/app-ui';
 import { ICONS, type IconName } from '@moonshot-ai/app-ui/icons';
 import { panelApiKey, panelRegistry, type PanelLauncherType } from '@moonshot-ai/app-client/panel';
 import type { PanelTab } from '@moonshot-ai/app-client/composables';
@@ -30,10 +30,32 @@ const availableItems = computed(() => props.available.filter(item =>
   props.browserOnly ? item.type === 'browser' : item.type !== 'diff' && item.type !== 'inspector',
 ));
 const availablePluginPanels = computed(() => (props.browserOnly ? [] : pluginPanels.value));
+const failedIcons = ref<Record<string, string>>({});
 
-function resolvePluginIcon(raw: string | undefined): IconName {
-  if (raw && raw in ICONS) return raw as IconName;
+function resolvePluginIcon(raw: string | undefined, iconName?: IconName): IconName {
+  if (iconName && iconName in ICONS && Object.hasOwn(ICONS, iconName)) return iconName;
+  if (raw && raw in ICONS && Object.hasOwn(ICONS, raw)) return raw as IconName;
   return 'plugin';
+}
+
+function resolveOpenedTabIcon(tab: PanelTab): IconName {
+  const presIcon = tab.presentation?.icon;
+  if (presIcon && presIcon in ICONS && Object.hasOwn(ICONS, presIcon)) {
+    return presIcon as IconName;
+  }
+  return panelRegistry[tab.type].icon as IconName;
+}
+
+function hasValidIconUrl(key: string, iconUrl: string | undefined): iconUrl is string {
+  return Boolean(iconUrl && failedIcons.value[key] !== iconUrl);
+}
+
+function markIconFailed(key: string, iconUrl: string | undefined): void {
+  if (!iconUrl) return;
+  failedIcons.value = {
+    ...failedIcons.value,
+    [key]: iconUrl,
+  };
 }
 
 function openPlugin(entry: UiPluginPanelEntry): void {
@@ -42,6 +64,7 @@ function openPlugin(entry: UiPluginPanelEntry): void {
     panelId: entry.id,
     title: entry.title,
     icon: entry.icon,
+    iconUrl: entry.iconUrl,
     expandable: entry.expandable,
   });
 }
@@ -58,7 +81,14 @@ function openPlugin(entry: UiPluginPanelEntry): void {
         class="sit-link sit-opened"
         @click="emit('activate', tab.id)"
       >
-        <Icon :name="panelRegistry[tab.type].icon" size="md" />
+        <Favicon
+          v-if="hasValidIconUrl(`tab:${tab.id}`, tab.presentation?.favicon)"
+          class="sit-custom-icon"
+          :src="tab.presentation!.favicon!"
+          draggable="false"
+          @error="markIconFailed(`tab:${tab.id}`, tab.presentation?.favicon)"
+        />
+        <Icon v-else :name="resolveOpenedTabIcon(tab)" size="md" />
         <span class="sit-name">{{ tab.presentation?.title ?? tab.title }}</span>
       </button>
       <button
@@ -92,7 +122,14 @@ function openPlugin(entry: UiPluginPanelEntry): void {
         :data-plugin-panel-open="pluginPanel.key"
         @click="openPlugin(pluginPanel)"
       >
-        <Icon :name="resolvePluginIcon(pluginPanel.icon)" size="md" />
+        <Favicon
+          v-if="hasValidIconUrl(`avail:${pluginPanel.key}`, pluginPanel.iconUrl)"
+          class="sit-custom-icon"
+          :src="pluginPanel.iconUrl"
+          draggable="false"
+          @error="markIconFailed(`avail:${pluginPanel.key}`, pluginPanel.iconUrl)"
+        />
+        <Icon v-else :name="resolvePluginIcon(pluginPanel.icon, pluginPanel.iconName)" size="md" />
         <span class="sit-name">{{ pluginPanel.title }}</span>
       </button>
     </section>
@@ -125,6 +162,7 @@ function openPlugin(entry: UiPluginPanelEntry): void {
 .sit-link:focus-visible { outline: none; box-shadow: var(--p-focus-ring); }
 .sit-link:disabled { color: var(--color-text-faint); cursor: default; }
 .sit-link > .kw-icon { flex: none; color: var(--color-text-faint); }
+.sit-custom-icon { width: var(--p-ic-md); height: var(--p-ic-md); flex: none; object-fit: contain; border-radius: 3px; }
 .sit-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sit-more { color: var(--color-text-faint); font-size: var(--text-xs); }
 </style>
