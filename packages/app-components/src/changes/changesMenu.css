@@ -6,6 +6,24 @@
   user-select: none;
 }
 
+.cp-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.cp,
+.cp :is(button, a) {
+  user-select: none;
+}
+
+.cp :is(input, textarea, .cp-text, .cdl-code) {
+  user-select: text;
+}
+
 .cm-mark,
 .cm-box {
   width: 16px;

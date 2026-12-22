@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n';
 import type { ChangeFileSummary } from '@moonshot-ai/app-client/composables';
 import { Icon, Input } from '@moonshot-ai/app-ui';
 import { buildChangeTreeRows, type ChangeTreeRow } from './changesNavigation';
+import { isOnScreen, useSlide } from './changesMotion';
 
 const props = defineProps<{
   files: ChangeFileSummary[];
@@ -19,9 +20,18 @@ const emit = defineEmits<{
 const { t } = useI18n();
 const filter = ref('');
 const filterRef = ref<InstanceType<typeof Input>>();
-defineExpose({ focusFilter: () => filterRef.value?.focus() });
+defineExpose({ focusFilter: () => filterRef.value?.el?.focus({ preventScroll: true }) });
 const rows = computed(() => buildChangeTreeRows(props.files, filter.value, props.collapsedDirs));
 const listRef = ref<HTMLElement>();
+
+const slide = useSlide({ kind: 'height', fade: true, skip: (el) => filter.value.trim() !== '' || !isOnScreen(el) });
+const rowSlide = {
+  ...slide,
+  onLeave(el: Element, done: () => void): void {
+    (el as HTMLElement).inert = true;
+    slide.onLeave(el, done);
+  },
+};
 
 function toggleDir(row: ChangeTreeRow): void {
   if (filter.value.trim() === '') emit('toggleDir', row.path, row.expanded === true);
@@ -29,7 +39,7 @@ function toggleDir(row: ChangeTreeRow): void {
 
 function onTreeKeydown(event: KeyboardEvent): void {
   if (event.altKey || event.ctrlKey || event.metaKey) return;
-  const items = [...(listRef.value?.querySelectorAll<HTMLElement>('.ctree-row') ?? [])];
+  const items = [...(listRef.value?.querySelectorAll<HTMLElement>('.ctree-row:not([inert])') ?? [])];
   const index = items.indexOf(event.target as HTMLElement);
   const row = rows.value[index];
   if (!row) return;
@@ -68,36 +78,40 @@ const STATUS_DOT: Record<ChangeFileSummary['status'], string> = {
       />
     </div>
     <div ref="listRef" class="ctree-list" @keydown="onTreeKeydown">
-      <template v-for="row in rows" :key="row.key">
-        <button
-          v-if="row.kind === 'dir'"
-          type="button"
-          class="ctree-row is-dir"
-          :style="{ paddingLeft: `${10 + row.depth * 12}px` }"
-          :title="row.path"
-          :aria-expanded="row.expanded"
-          @click="toggleDir(row)"
-        >
-          <Icon name="chevron-down" size="sm" />
-          <span class="ctree-name">{{ row.label }}</span>
-        </button>
-        <button
-          v-else
-          type="button"
-          class="ctree-row is-file"
-          :class="{ 'is-current': currentPath === row.file!.path }"
-          :style="{ paddingLeft: `${12 + row.depth * 12}px` }"
-          :title="row.file!.path"
-          @click="emit('select', row.file!.path)"
-        >
-          <span class="ctree-dot" :class="`is-${STATUS_DOT[row.file!.status]}`" />
-          <span class="ctree-name">{{ row.label }}</span>
-          <span v-if="row.file!.additions !== null && row.file!.deletions !== null" class="ctree-cnt">
-            <span v-if="row.file!.additions! > 0" class="ctree-add">+{{ row.file!.additions }}</span>
-            <span v-if="row.file!.deletions! > 0" class="ctree-del">−{{ row.file!.deletions }}</span>
-          </span>
-        </button>
-      </template>
+      <TransitionGroup v-bind="rowSlide">
+        <template v-for="row in rows" :key="row.key">
+          <button
+            v-if="row.kind === 'dir'"
+            type="button"
+            class="ctree-row is-dir"
+            :style="{ paddingLeft: `${10 + row.depth * 12}px` }"
+            :data-tip="row.path"
+            data-tip-when="cut"
+            :aria-expanded="row.expanded"
+            @click="toggleDir(row)"
+          >
+            <Icon name="chevron-down" size="sm" />
+            <span class="ctree-name">{{ row.label }}</span>
+          </button>
+          <button
+            v-else
+            type="button"
+            class="ctree-row is-file"
+            :class="{ 'is-current': currentPath === row.file!.path }"
+            :style="{ paddingLeft: `${12 + row.depth * 12}px` }"
+            :data-tip="row.file!.path"
+            data-tip-when="cut"
+            @click="emit('select', row.file!.path)"
+          >
+            <span class="ctree-dot" :class="`is-${STATUS_DOT[row.file!.status]}`" />
+            <span class="ctree-name">{{ row.label }}</span>
+            <span v-if="row.file!.additions !== null && row.file!.deletions !== null" class="ctree-cnt">
+              <span v-if="row.file!.additions! > 0" class="ctree-add">+{{ row.file!.additions }}</span>
+              <span v-if="row.file!.deletions! > 0" class="ctree-del">−{{ row.file!.deletions }}</span>
+            </span>
+          </button>
+        </template>
+      </TransitionGroup>
       <div v-if="rows.length === 0" class="ctree-empty">{{ t('diff.noMatchingFiles') }}</div>
     </div>
   </aside>

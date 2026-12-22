@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, ref, useId, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { GitCommitSummary } from '@moonshot-ai/app-core/api';
 import { Badge, Icon, IconButton } from '@moonshot-ai/app-ui';
 import { useCopyFeedback } from '../composables/useCopyFeedback';
+import { useSlide } from './changesMotion';
 
 const props = defineProps<{
   commit: GitCommitSummary;
@@ -42,7 +43,12 @@ const copyShaLabel = computed(() => {
   return shaCopy.value === 'failed' ? t('sidebar.copyFailed') : t('diff.copySha');
 });
 
-function toggleExpanded(): void {
+const subjectId = useId();
+const bodySlide = useSlide({ kind: 'height', fade: true });
+
+function onHeadClick(event: MouseEvent): void {
+  const onButton = (event.target as Element).closest('button') !== null;
+  if (!onButton && window.getSelection()?.isCollapsed === false) return;
   expanded.value = !expanded.value;
 }
 
@@ -53,23 +59,27 @@ function openCommit(): void {
 
 <template>
   <section class="ccm" :class="{ 'is-open': expanded }">
-    <button
-      type="button"
-      class="ccm-head"
-      :aria-expanded="expanded"
-      :title="expanded ? t('diff.collapseCommit') : t('diff.expandCommit')"
-      @click="toggleExpanded"
-    >
-      <span class="ccm-chev"><Icon name="chevron-right" size="sm" /></span>
-      <span class="ccm-subj">{{ commit.subject }}</span>
+    <div class="ccm-head" @click="onHeadClick">
+      <button
+        type="button"
+        class="ccm-chev"
+        :aria-expanded="expanded"
+        :aria-labelledby="subjectId"
+        :data-tip="expanded ? t('diff.collapseCommit') : t('diff.expandCommit')"
+      >
+        <Icon name="chevron-right" size="sm" />
+      </button>
+      <span :id="subjectId" class="ccm-subj cp-text" :data-tip="commit.subject" data-tip-when="cut">{{ commit.subject }}</span>
       <Badge v-if="commit.local" size="sm" variant="info">{{ t('diff.notPushed') }}</Badge>
-    </button>
-    <div v-if="expanded && body" class="ccm-body">{{ body }}</div>
+    </div>
+    <Transition v-bind="bodySlide">
+      <div v-if="expanded && body" class="ccm-body cp-text">{{ body }}</div>
+    </Transition>
     <div class="ccm-sub">
       <span>{{ commit.author }}<template v-if="expanded && commit.email"> &lt;{{ commit.email }}&gt;</template></span>
       <span class="ccm-dot">·</span>
       <span class="ccm-sha">
-        <span class="ccm-hx">{{ expanded ? commit.sha : commit.shortSha }}</span>
+        <span class="ccm-hx cp-text">{{ expanded ? commit.sha : commit.shortSha }}</span>
         <IconButton v-if="expanded" class="ccm-copy" size="xs" :label="copyShaLabel" :tooltip="copyShaLabel" @click="copyText(commit.sha)">
           <Icon :name="shaCopy === 'copied' ? 'check' : 'copy'" size="sm" />
         </IconButton>
@@ -93,7 +103,7 @@ function openCommit(): void {
 
 <style scoped>
 .ccm {
-  margin: 10px 12px;
+  margin: 0 var(--space-3) var(--space-3);
   border: var(--p-hairline) solid var(--color-line);
   border-radius: var(--radius-lg);
   padding: 8px 10px;
@@ -103,19 +113,17 @@ function openCommit(): void {
   display: flex;
   align-items: center;
   gap: 6px;
-  width: 100%;
-  text-align: left;
   min-width: 0;
-  border: none;
-  background: transparent;
-  color: var(--color-text);
-  font: inherit;
-  padding: 0;
   cursor: pointer;
 }
 .ccm-chev {
   display: grid;
   place-items: center;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  cursor: pointer;
   color: var(--color-text-faint);
   flex: none;
 }

@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed, inject, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, provide, ref, shallowRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { EmptyState, focusMenuContainerItem, Icon, Menu, MenuItem, Spinner } from '@moonshot-ai/app-ui';
+import { EmptyState, focusMenuContainerItem, Icon, isImeKeyEvent, Menu, MenuItem, Spinner } from '@moonshot-ai/app-ui';
 import { followDiffLine, type DiffLineRange } from '@moonshot-ai/app-core/client';
 import type { DiffViewLine } from '@moonshot-ai/app-core/client/types';
-import { isWindowsPath, normalizeRelativePath, pathRelativeTo, resolveLocalPath } from '@moonshot-ai/app-core/lib';
+import { isFindKeyEvent, isWindowsPath, normalizeRelativePath, pathRelativeTo, resolveLocalPath } from '@moonshot-ai/app-core/lib';
 import { toast } from '@moonshot-ai/app-client/client';
 import { OpenInServiceKey, type OpenInAppEntry } from '@moonshot-ai/app-client/contracts';
 import { useChanges, type ChangeFileSummary } from '@moonshot-ai/app-client/composables';
@@ -24,10 +24,13 @@ import ChangesFileTree from './ChangesFileTree.vue';
 import ChangesFileCard from './ChangesFileCard.vue';
 import ChangesCommitMeta from './ChangesCommitMeta.vue';
 import ChangesCommentBox from './ChangesCommentBox.vue';
+import ChangesTip from './ChangesTip.vue';
 import type { DiffCommentTarget } from './ChangesDiffLines.vue';
 import { countBranchCommits, formatCommitCount } from './branchCommits';
 import { CommentSessionKey, type CommentSession } from './commentSession';
 import { baseOfPath, groupChangeFiles, orderChangeFiles } from './changesNavigation';
+import { useSlide } from './changesMotion';
+import { useSmoothScroll } from './useSmoothScroll';
 import FileTreeSidebarFrame from '../FileTreeSidebarFrame.vue';
 import { useAnchoredMenu } from '../composables/useAnchoredMenu';
 import { useCopyFeedback } from '../composables/useCopyFeedback';
@@ -69,6 +72,7 @@ const listEl = ref<HTMLElement>();
 const toolbarRef = ref<InstanceType<typeof ChangesToolbar>>();
 const currentPath = ref<string | null>(null);
 const pointerInside = ref(false);
+const focusInside = ref(false);
 
 const viewKey = computed(() => changesViewKey(props.sessionId ?? '', props.root));
 const view = computed(() => (props.sessionId ? store.viewOf(viewKey.value) : null));
@@ -97,13 +101,16 @@ const TREE_ALLOWANCE = 240;
 const UNIFIED_MIN_WIDTH = 480;
 const SPLIT_MIN_WIDTH = 760;
 const COMPACT_TOOLBAR_WIDTH = 520;
-const TREE_OVERLAY_GAP = 10;
+const TREE_OVERLAY_GAP = 12;
+const CARD_GAP = 12;
+const REFRESHED_MS = 1500;
+const HEAVY_LIST_ELEMENTS = 5000;
 
 const panelWidth = ref<number | null>(null);
 const treeWidth = ref(TREE_ALLOWANCE);
 const treeOverlayOpen = ref(false);
 const collapsedDirs = ref<ReadonlySet<string>>(new Set());
-const treeFrameRef = ref<InstanceType<typeof FileTreeSidebarFrame>>();
+const treeFrameRef = ref<HTMLElement>();
 const treeRef = ref<InstanceType<typeof ChangesFileTree>>();
 const commitCardRef = ref<InstanceType<typeof ChangesCommitMeta>>();
 const treeOverlayTop = ref(0);
@@ -129,6 +136,18 @@ watch(treeDocked, () => {
   treeOverlayOpen.value = false;
 });
 
+function listIsHeavy(): boolean {
+  return (listEl.value?.getElementsByTagName('*').length ?? 0) > HEAVY_LIST_ELEMENTS;
+}
+
+const treeSlide = useSlide({
+  kind: () => (treeDocked.value && !listIsHeavy() ? 'width' : 'overlay'),
+  enter: '--duration-slow',
+  leave: '--duration-slow',
+  easing: '--ease-in-out',
+});
+const bannerSlide = useSlide({ kind: 'height', fade: true });
+
 function toggleTree(): void {
   if (treeDocked.value) {
     store.updatePrefs({ showTree: !prefs.value.showTree });
@@ -152,7 +171,7 @@ function onTreeSelect(path: string): void {
 function onDocMousedownForTree(event: MouseEvent): void {
   const target = event.target as Element | null;
   if (!target) return;
-  if (treeFrameRef.value?.$el instanceof Element && treeFrameRef.value.$el.contains(target)) return;
+  if (treeFrameRef.value?.contains(target)) return;
   if (target.closest?.('.ctb-tree, .ctb-more, .ctb-display-menu')) return;
   treeOverlayOpen.value = false;
 }
@@ -375,13 +394,23 @@ function revealLines(file: ChangeFileSummary, range: DiffLineRange, contextLines
   requestFileDiff(file, true);
 }
 
+const smoothScroll = useSmoothScroll(listEl);
+let followScroll = true;
+
+function onUserScroll(event: Event): void {
+  if (event instanceof KeyboardEvent && !smoothScroll.isScrollKey(event)) return;
+  followScroll = true;
+  smoothScroll.stop();
+}
+
 function scrollToFile(path: string): void {
   const list = listEl.value;
   if (!list) return;
   const target = [...list.querySelectorAll<HTMLElement>('.cfc[data-path]')].find((el) => el.dataset.path === path);
   if (!target) return;
   currentPath.value = path;
-  list.scrollTop = target.offsetTop - 6;
+  followScroll = false;
+  smoothScroll.scrollTo(() => (target.isConnected ? target.offsetTop - CARD_GAP : null));
   if (store.isFileCollapsed(viewKey.value, path)) {
     const file = files.value.find((f) => f.path === path);
     if (file) toggleFile(file);
@@ -397,10 +426,11 @@ function onListScroll(): void {
     const list = listEl.value;
     if (!list) return;
     store.setScrollTop(viewKey.value, list.scrollTop);
+    if (!followScroll) return;
     const cards = list.querySelectorAll<HTMLElement>('.cfc[data-path]');
     let active: string | null = null;
     for (const card of cards) {
-      if (card.offsetTop <= list.scrollTop + 12) active = card.dataset.path ?? null;
+      if (card.offsetTop <= list.scrollTop + CARD_GAP) active = card.dataset.path ?? null;
       else break;
     }
     if (active) currentPath.value = active;
@@ -504,7 +534,7 @@ function onFileMenuKeydown(event: KeyboardEvent): void {
 
 const comment = shallowRef<{ key: string; path: string; line: DiffViewLine; lines: readonly DiffViewLine[] } | null>(null);
 const commentDraft = ref('');
-const commentSession: CommentSession = { id: 0, caret: null };
+const commentSession: CommentSession = { id: 0, shownId: 0, caret: null };
 provide(CommentSessionKey, commentSession);
 
 function targetOf(line: DiffViewLine): DiffCommentTarget {
@@ -592,15 +622,27 @@ function diffsSettled(): Promise<void> {
   });
 }
 
+const refreshed = ref(false);
+let refreshedTimer: ReturnType<typeof setTimeout> | null = null;
+
+function setRefreshed(value: boolean): void {
+  if (refreshedTimer) clearTimeout(refreshedTimer);
+  refreshedTimer = value ? setTimeout(() => setRefreshed(false), REFRESHED_MS) : null;
+  refreshed.value = value;
+}
+
+watch(() => (view.value ? `${viewKey.value} ${changesScopeToken(view.value)}` : ''), () => setRefreshed(false));
+
 async function onRefresh(): Promise<void> {
   closeMenus();
+  setRefreshed(false);
   if (!props.sessionId) return;
   const key = viewKey.value;
   if (!(await refreshChanges(props.sessionId, { root: props.root }))) return;
   await nextTick();
   await diffsSettled();
   if (key !== viewKey.value || updateError.value !== null || expandedDiffs.value.some((diff) => diff?.error)) return;
-  notify(t('diff.upToDateToast'));
+  setRefreshed(true);
 }
 
 const updateError = computed(() => {
@@ -614,6 +656,7 @@ function updatePrefs(patch: Partial<ChangesDisplayPrefs>): void {
 
 function onKeydown(event: KeyboardEvent): void {
   if (event.key === 'Escape') {
+    if (isImeKeyEvent(event) || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
     if (openComment.value) {
       setComment(null);
       event.preventDefault();
@@ -635,7 +678,7 @@ function onKeydown(event: KeyboardEvent): void {
   }
   const target = event.target as HTMLElement | null;
   const typing = target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA' || target?.isContentEditable;
-  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'f') {
+  if (isFindKeyEvent(event)) {
     event.preventDefault();
     event.stopPropagation();
     void toolbarRef.value?.openJump(true);
@@ -652,8 +695,8 @@ function onKeydown(event: KeyboardEvent): void {
 }
 
 function onWindowKeydown(event: KeyboardEvent): void {
-  if (!pointerInside.value) return;
-  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'f') {
+  if (!pointerInside.value && !focusInside.value) return;
+  if (isFindKeyEvent(event)) {
     const target = event.target as HTMLElement | null;
     if (target && panelEl.value?.contains(target)) return;
     event.preventDefault();
@@ -746,6 +789,7 @@ onBeforeUnmount(() => {
     window.removeEventListener('focus', probeNow);
   }
   if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisibilityChange);
+  setRefreshed(false);
   stopProbing();
   resizeObserver?.disconnect();
   if (typeof document !== 'undefined') document.removeEventListener('mousedown', onDocMousedownForTree, true);
@@ -761,8 +805,8 @@ onBeforeUnmount(() => {
     @keydown="onKeydown"
     @mouseenter="pointerInside = true"
     @mouseleave="pointerInside = false"
-    @focusin="pointerInside = true"
-    @focusout="pointerInside = false"
+    @focusin="focusInside = true"
+    @focusout="focusInside = false"
     @compositionstart="onCompositionStart"
     @compositionend="onCompositionEnd"
     @contextmenu="openFileContextMenu($event, root ?? cwd)"
@@ -787,6 +831,7 @@ onBeforeUnmount(() => {
       :files="files"
       :prefs="prefs"
       :refreshing="view?.refreshing === true"
+      :refreshed="refreshed"
       :any-expanded="anyExpanded"
       :compact="compactToolbar"
       :effective-layout="effectiveLayout"
@@ -798,14 +843,16 @@ onBeforeUnmount(() => {
       @toggle-tree="toggleTree"
     />
 
-    <div v-if="updateError && gitStatus" class="cp-banner is-error" role="alert" :title="updateError.full">
-      <Icon name="alert-triangle" size="sm" />
-      <span class="cp-banner-text">
-        <span>{{ t('diff.updateFailed') }}</span>
-        <span class="cp-banner-reason">{{ updateError.reason }}</span>
-      </span>
-      <button type="button" class="cp-banner-retry" @click="onRefresh">{{ t('diff.retry') }}</button>
-    </div>
+    <Transition v-bind="bannerSlide">
+      <div v-if="updateError && gitStatus" class="cp-banner is-error" role="alert">
+        <Icon name="alert-triangle" size="sm" />
+        <span class="cp-banner-text">
+          <span>{{ t('diff.updateFailed') }}</span>
+          <span class="cp-banner-reason cp-text" :data-tip="updateError.full" data-tip-when="cut">{{ updateError.reason }}</span>
+        </span>
+        <button type="button" class="cp-banner-retry" @click="onRefresh">{{ t('diff.retry') }}</button>
+      </div>
+    </Transition>
 
     <ChangesCommentBox
       v-if="openComment?.lost"
@@ -831,7 +878,7 @@ onBeforeUnmount(() => {
         <template #icon><Spinner size="md" /></template>
       </EmptyState>
       <template v-else>
-        <div ref="listEl" class="cp-list" :class="{ 'has-tree-overlay': treeOverlayOpen }" @scroll.passive="onListScroll">
+        <div ref="listEl" class="cp-list" :class="{ 'has-tree-overlay': treeOverlayOpen }" @scroll.passive="onListScroll" @wheel.passive="onUserScroll" @touchstart.passive="onUserScroll" @pointerdown.passive="onUserScroll" @keydown="onUserScroll">
           <ChangesCommitMeta
             v-if="scope === 'commit' && selectedCommit"
             ref="commitCardRef"
@@ -842,7 +889,7 @@ onBeforeUnmount(() => {
           <EmptyState v-if="files.length === 0" class="cp-empty" :title="emptyCopy[0]" :hint="emptyCopy[1]" />
           <template v-else>
             <template v-for="section in sections" :key="section.key">
-              <div v-if="section.label" class="cp-group" :title="section.label"><span class="cp-group-name">{{ section.label }}</span></div>
+              <div v-if="section.label" class="cp-group" :data-tip="section.label" data-tip-when="cut"><span class="cp-group-name">{{ section.label }}</span></div>
               <ChangesFileCard
                 v-for="file in section.files"
                 :key="file.path"
@@ -871,24 +918,26 @@ onBeforeUnmount(() => {
             </template>
           </template>
         </div>
-        <FileTreeSidebarFrame
-          v-if="treeVisible && files.length > 0"
-          ref="treeFrameRef"
-          class="cp-tree-frame"
-          :class="{ 'is-overlay': !treeDocked }"
-          :style="treeDocked ? undefined : { top: `${treeOverlayTop}px` }"
-          position="right"
-          @update:width="treeWidth = $event"
-        >
-          <ChangesFileTree
-            ref="treeRef"
-            :files="files"
-            :current-path="currentPath"
-            :collapsed-dirs="collapsedDirs"
-            @select="onTreeSelect"
-            @toggle-dir="onToggleDir"
-          />
-        </FileTreeSidebarFrame>
+        <Transition v-bind="treeSlide">
+          <div
+            v-if="treeVisible && files.length > 0"
+            ref="treeFrameRef"
+            class="cp-tree-frame"
+            :class="{ 'is-overlay': !treeDocked }"
+            :style="treeDocked ? undefined : { top: `${treeOverlayTop}px` }"
+          >
+            <FileTreeSidebarFrame class="cp-tree-side" position="right" @update:width="treeWidth = $event">
+              <ChangesFileTree
+                ref="treeRef"
+                :files="files"
+                :current-path="currentPath"
+                :collapsed-dirs="collapsedDirs"
+                @select="onTreeSelect"
+                @toggle-dir="onToggleDir"
+              />
+            </FileTreeSidebarFrame>
+          </div>
+        </Transition>
       </template>
     </div>
 
@@ -968,6 +1017,7 @@ onBeforeUnmount(() => {
         </template>
       </Menu>
     </Transition>
+    <ChangesTip :root="panelEl" />
   </div>
 </template>
 
@@ -1038,9 +1088,12 @@ onBeforeUnmount(() => {
 }
 .cp-tree-frame {
   flex: none;
-  max-width: 45%;
+  height: 100%;
 }
-.cp-tree-frame > :deep(.fts-frame-resize) {
+.cp-tree-side {
+  max-width: 45cqw;
+}
+.cp-tree-side > :deep(.fts-frame-resize) {
   left: 0;
 }
 .cp-tree-frame.is-overlay {
@@ -1049,17 +1102,22 @@ onBeforeUnmount(() => {
   bottom: 0;
   z-index: 12;
   height: auto;
-  width: min(260px, 82%) !important;
-  max-width: none;
+  width: min(260px, 82%);
   box-shadow: var(--shadow-menu);
+}
+.cp-tree-frame.is-overlay > .cp-tree-side {
+  width: 100% !important;
+  max-width: none;
 }
 .cp-list {
   position: relative;
   flex: 1;
   min-width: 0;
   overflow: auto;
-  padding-top: 2px;
   padding-bottom: max(12px, var(--pfc-host-h, 0px));
+}
+.cp-list > :first-child {
+  margin-top: var(--space-3);
 }
 .cp-list.has-tree-overlay :deep(.ccm-body) {
   max-height: 20vh;
@@ -1068,11 +1126,15 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 9px 12px 5px;
+  margin-bottom: var(--space-3);
+  padding: 0 var(--space-3) var(--space-1-5);
   border-bottom: var(--p-hairline) solid var(--color-line);
   color: var(--color-text-muted);
   font-size: var(--text-xs);
   font-weight: var(--weight-medium);
+}
+.cfc + .cp-group {
+  padding-top: var(--space-2);
 }
 .cp-group-name {
   min-width: 0;

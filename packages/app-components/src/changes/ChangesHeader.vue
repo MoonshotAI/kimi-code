@@ -122,6 +122,7 @@ const prStateLabel = computed(() => {
       <FileTreeRootSelect
         v-if="roots.length > 1 && (root ?? cwd)"
         class="chdr-root dv-root-select"
+        panel-tips
         :roots="roots"
         :root="root ?? cwd!"
         @select="(next) => emit('selectRoot', next)"

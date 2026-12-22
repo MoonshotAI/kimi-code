@@ -8,6 +8,7 @@ import type { ChangesFileDiffState } from '@moonshot-ai/app-client/stores';
 import { buildHunks, CONTEXT_RADIUS, fileStatsFromDiff, type ChangeHunk, type DiffLayout, type HiddenContextGap, type HunkStaging } from './diffModel';
 import ChangesDiffLines, { type DiffCommentTarget } from './ChangesDiffLines.vue';
 import { useDiffHighlighter } from './useDiffHighlighter';
+import { isOnScreen, useSlide } from './changesMotion';
 
 const props = withDefaults(
   defineProps<{
@@ -125,6 +126,14 @@ const stats = computed(() => {
   return null;
 });
 
+const lineDigits = computed(() => {
+  let last = 0;
+  for (const line of rawLines.value) last = Math.max(last, line.oldNo ?? 0, line.newNo ?? 0);
+  return Math.max(2, String(last).length);
+});
+
+const bodySlide = useSlide({ kind: 'height', skip: (el) => !isOnScreen(el) });
+
 const contextRadius = computed(() => props.diff?.contextLines ?? CONTEXT_RADIUS);
 
 function canReveal(gap: HiddenContextGap): boolean {
@@ -154,12 +163,12 @@ function gapLabel(count: number): string {
       >
         <Icon name="chevron-down" size="sm" />
       </button>
-      <span class="cfc-stg" :class="`is-${file.status}`" :title="t(`diff.${file.status}`)">{{ STATUS_GLYPH[file.status] }}</span>
-      <button type="button" class="cfc-path" :title="file.path" :data-file-path="file.sourcePath ?? file.path" :data-file-deleted="file.status === 'deleted' ? '' : undefined" @click="onToggle">
-        <span v-if="dirName" class="cfc-dir"><bdi>{{ dirName }}</bdi></span>
+      <span class="cfc-stg" :class="`is-${file.status}`" role="img" :aria-label="t(`diff.${file.status}`)" :data-tip="t(`diff.${file.status}`)">{{ STATUS_GLYPH[file.status] }}</span>
+      <button type="button" class="cfc-path" :data-tip="file.path" data-tip-when="cut" :data-file-path="file.sourcePath ?? file.path" :data-file-deleted="file.status === 'deleted' ? '' : undefined" @click="onToggle">
+        <span v-if="dirName" class="cfc-dir" data-tip-part><bdi>{{ dirName }}</bdi></span>
         <span class="cfc-name">{{ baseName }}</span>
       </button>
-      <span v-if="renamedFromBase" class="cfc-from" :title="t('diff.renamedFrom', { path: file.originalPath })"><Icon class="cfc-from-icon" name="arrow-left" size="sm" /><span class="cfc-from-name">{{ renamedFromBase }}</span></span>
+      <span v-if="renamedFromBase" class="cfc-from" :data-tip="t('diff.renamedFrom', { path: file.originalPath })"><Icon class="cfc-from-icon" name="arrow-left" size="sm" /><span class="cfc-from-name">{{ renamedFromBase }}</span></span>
       <span class="cfc-sp" />
       <span v-if="stats" class="cfc-cnt">
         <span v-if="stats.additions > 0" class="cfc-add">+{{ stats.additions }}</span>
@@ -181,69 +190,72 @@ function gapLabel(count: number): string {
       </span>
     </div>
 
-    <div v-if="expanded" class="cfc-body">
-      <div v-if="!diff || (diff.loading && rawLines.length === 0 && !diff.unavailable)" class="cfc-loading">
-        <Spinner v-if="diff?.loading" size="sm" />
-        <Skeleton width="62%" height="12px" />
-        <Skeleton width="78%" height="12px" />
-        <Skeleton width="45%" height="12px" />
-      </div>
-      <div v-else-if="diff.unavailable === 'binary' || diff.binary" class="cfc-placeholder">
-        <Icon name="image" size="md" />
-        <span>{{ t('diff.binaryFile') }}</span>
-      </div>
-      <div v-else-if="diff.unavailable === 'oversize'" class="cfc-placeholder">{{ t('diff.diffOversize') }}</div>
-      <div v-else-if="diff.unavailable === 'missing' || diff.unavailable === 'timeout'" class="cfc-placeholder">{{ t('diff.diffUnavailable') }}</div>
-      <div v-else-if="diff.error && rawLines.length === 0" class="cfc-placeholder">
-        <span>{{ t('diff.loadFailed') }}</span>
-        <button type="button" class="cfc-link" @click="emit('loadDiff')">{{ t('diff.retry') }}</button>
-      </div>
-      <div v-else-if="hunks.length === 0" class="cfc-placeholder">
-        {{ diff.emptyFile ? t('diff.emptyFile') : t('diff.noDiff') }}
-      </div>
-      <template v-else>
-        <div v-if="diff.error" class="cfc-stale" role="status">
-          <Icon name="alert-triangle" size="sm" />
-          <span>{{ t('diff.fileUpdateFailed') }}</span>
+    <Transition v-bind="bodySlide">
+      <div v-if="expanded" class="cfc-body">
+        <div v-if="!diff || (diff.loading && rawLines.length === 0 && !diff.unavailable)" class="cfc-loading">
+          <Spinner v-if="diff?.loading" size="sm" />
+          <Skeleton width="62%" height="12px" />
+          <Skeleton width="78%" height="12px" />
+          <Skeleton width="45%" height="12px" />
+        </div>
+        <div v-else-if="diff.unavailable === 'binary' || diff.binary" class="cfc-placeholder">
+          <Icon name="image" size="md" />
+          <span>{{ t('diff.binaryFile') }}</span>
+        </div>
+        <div v-else-if="diff.unavailable === 'oversize'" class="cfc-placeholder">{{ t('diff.diffOversize') }}</div>
+        <div v-else-if="diff.unavailable === 'missing' || diff.unavailable === 'timeout'" class="cfc-placeholder">{{ t('diff.diffUnavailable') }}</div>
+        <div v-else-if="diff.error && rawLines.length === 0" class="cfc-placeholder">
+          <span>{{ t('diff.loadFailed') }}</span>
           <button type="button" class="cfc-link" @click="emit('loadDiff')">{{ t('diff.retry') }}</button>
         </div>
-        <div v-for="hunk in hunks" :key="hunk.id" class="cfc-hunk">
-          <div v-if="hunk.gapBefore || hunkStaging(hunk)" class="cfc-hh" :class="hunkStaging(hunk) ? `is-${hunkStaging(hunk)}` : undefined">
-            <Tooltip v-if="hunk.gapBefore" :text="hunk.header">
-              <button
-                type="button"
-                class="cfc-exp"
-                :disabled="!canReveal(hunk.gapBefore)"
-                @click="expandGap(hunk.gapBefore)"
-              >
-                <Icon name="expand" size="sm" />
-                <span>{{ gapLabel(hunk.gapBefore.count) }}</span>
-              </button>
-            </Tooltip>
-            <span v-if="hunkStaging(hunk)" class="cfc-hstaging">
-              <Icon v-if="hunkStaging(hunk) === 'staged'" name="check" size="sm" />
-              {{ t(HUNK_STAGING_LABEL[hunkStaging(hunk)!]) }}
-            </span>
-          </div>
-          <ChangesDiffLines
-            :hunk="hunk"
-            :file-name="baseName"
-            :layout="layout"
-            :wrap="wrap"
-            :word-highlight="wordHighlight"
-            :hide-whitespace="hideWhitespace"
-            :tokens-for="tokensFor"
-            :comment-target="commentTarget"
-            :comment-draft="commentDraft"
-            @start-comment="emit('startComment', $event)"
-            @update-comment-draft="emit('updateCommentDraft', $event)"
-            @submit-comment="emit('submitComment')"
-            @cancel-comment="emit('cancelComment')"
-          />
+        <div v-else-if="hunks.length === 0" class="cfc-placeholder">
+          {{ diff.emptyFile ? t('diff.emptyFile') : t('diff.noDiff') }}
         </div>
-        <div v-if="diff.truncated" class="cfc-placeholder">{{ t('diff.diffTruncated') }}</div>
-      </template>
-    </div>
+        <template v-else>
+          <div v-if="diff.error" class="cfc-stale" role="status">
+            <Icon name="alert-triangle" size="sm" />
+            <span>{{ t('diff.fileUpdateFailed') }}</span>
+            <button type="button" class="cfc-link" @click="emit('loadDiff')">{{ t('diff.retry') }}</button>
+          </div>
+          <div v-for="hunk in hunks" :key="hunk.id" class="cfc-hunk">
+            <div v-if="hunk.gapBefore || hunkStaging(hunk)" class="cfc-hh" :class="hunkStaging(hunk) ? `is-${hunkStaging(hunk)}` : undefined">
+              <Tooltip v-if="hunk.gapBefore" :text="hunk.header">
+                <button
+                  type="button"
+                  class="cfc-exp"
+                  :disabled="!canReveal(hunk.gapBefore)"
+                  @click="expandGap(hunk.gapBefore)"
+                >
+                  <Icon name="expand" size="sm" />
+                  <span>{{ gapLabel(hunk.gapBefore.count) }}</span>
+                </button>
+              </Tooltip>
+              <span v-if="hunkStaging(hunk)" class="cfc-hstaging">
+                <Icon v-if="hunkStaging(hunk) === 'staged'" name="check" size="sm" />
+                {{ t(HUNK_STAGING_LABEL[hunkStaging(hunk)!]) }}
+              </span>
+            </div>
+            <ChangesDiffLines
+              :hunk="hunk"
+              :file-name="baseName"
+              :layout="layout"
+              :wrap="wrap"
+              :word-highlight="wordHighlight"
+              :hide-whitespace="hideWhitespace"
+              :tokens-for="tokensFor"
+              :line-digits="lineDigits"
+              :comment-target="commentTarget"
+              :comment-draft="commentDraft"
+              @start-comment="emit('startComment', $event)"
+              @update-comment-draft="emit('updateCommentDraft', $event)"
+              @submit-comment="emit('submitComment')"
+              @cancel-comment="emit('cancelComment')"
+            />
+          </div>
+          <div v-if="diff.truncated" class="cfc-placeholder">{{ t('diff.diffTruncated') }}</div>
+        </template>
+      </div>
+    </Transition>
   </section>
 </template>
 
@@ -252,7 +264,7 @@ function gapLabel(count: number): string {
   container-type: inline-size;
   border: var(--p-hairline) solid var(--color-line);
   border-radius: var(--radius-lg);
-  margin: 0 12px 10px;
+  margin: 0 var(--space-3) var(--space-3);
   overflow: clip;
   background: var(--color-bg);
 }

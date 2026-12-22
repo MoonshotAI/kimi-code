@@ -22,6 +22,7 @@ const props = defineProps<{
   files: ChangeFileSummary[];
   prefs: ChangesDisplayPrefs;
   refreshing: boolean;
+  refreshed?: boolean;
   anyExpanded: boolean;
   compact?: boolean;
   effectiveLayout: 'unified' | 'split';
@@ -188,7 +189,8 @@ function pathParts(path: string): { base: string; dir: string } {
             v-else
             :key="match.file.path"
             class="ctb-qi"
-            :title="match.file.path"
+            :data-tip="match.file.path"
+            data-tip-when="cut"
             role="option"
             :active="i === selectedIndex"
             :aria-selected="i === selectedIndex"
@@ -209,8 +211,12 @@ function pathParts(path: string): { base: string; dir: string } {
 
     <div class="ctb-actions">
       <IconButton size="sm" :label="t('diff.refresh')" :tooltip="t('diff.refresh')" @click="emit('refresh')">
-        <Icon name="refresh" size="md" :class="{ 'ctb-spin': refreshing }" />
+        <span class="ctb-refresh" :class="{ 'is-done': refreshed }">
+          <Icon name="refresh" size="md" :class="{ 'ctb-spin': refreshing }" />
+          <Icon name="check" size="md" />
+        </span>
       </IconButton>
+      <span class="cp-sr-only" role="status">{{ refreshed ? t('diff.refreshed') : '' }}</span>
       <template v-if="!compact">
         <IconButton
           size="sm"
@@ -451,6 +457,30 @@ function pathParts(path: string): { base: string; dir: string } {
   min-width: 250px;
   max-height: min(420px, 70vh);
   overflow-y: auto;
+}
+.ctb-refresh {
+  display: grid;
+  place-items: center;
+}
+.ctb-refresh > :deep(*) {
+  grid-area: 1 / 1;
+}
+.ctb-refresh > :deep(:last-child) {
+  color: var(--color-success);
+}
+.ctb-refresh > :deep(:last-child),
+.ctb-refresh.is-done > :deep(:first-child) {
+  opacity: 0;
+  scale: 0.5;
+}
+.ctb-refresh.is-done > :deep(:last-child) {
+  opacity: 1;
+  scale: 1;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ctb-refresh > :deep(*) {
+    transition: opacity var(--duration-base) var(--ease-out), scale var(--duration-base) var(--ease-out);
+  }
 }
 .ctb-spin {
   animation: ctb-rotate 0.8s linear infinite;

@@ -13,6 +13,7 @@ import { useChanges } from '../../app-client/src/composables/useChanges';
 import { orderChangeFiles, fuzzyFilterFiles, buildChangeTreeRows, groupChangeFiles } from '../src/changes/changesNavigation';
 import ChangesPanel from '../src/changes/ChangesPanel.vue';
 import TurnFilesSummary from '../src/chat/TurnFilesSummary.vue';
+import { isApplePlatform } from '@moonshot-ai/app-core/lib';
 import { panelApiKey } from '@moonshot-ai/app-client/panel';
 
 const apiMock = {
@@ -293,7 +294,7 @@ describe('ChangesPanel', () => {
     expect([...el.querySelectorAll('.cfc-stg')].map((badge) => badge.textContent)).toEqual(['A', 'A']);
   });
 
-  it('confirms copying a SHA or a path on the control itself and sends other notices to the app toast', async () => {
+  it('confirms copying a SHA or a path on the control itself without a toast', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
     const events: ToastEvent[] = [];
@@ -331,11 +332,6 @@ describe('ChangesPanel', () => {
       await flush();
       expect(el.querySelector('.ccm-sha')!.textContent).not.toContain('Copied');
       expect(events).toEqual([]);
-
-      el.querySelector<HTMLButtonElement>('.ctb-actions [aria-label="Refresh"]')!.click();
-      await flush();
-      expect(events.map((event) => event.options?.title)).toEqual(['Up to date']);
-      expect(el.querySelector('.cp-toast')).toBeNull();
     } finally {
       vi.useRealTimers();
       off();
@@ -357,10 +353,10 @@ describe('ChangesPanel', () => {
     await flush();
     const overlay = (): HTMLElement => el.querySelector<HTMLElement>('.cp-tree-frame.is-overlay')!;
     expect(el.querySelector('.ccm-copy')).not.toBeNull();
-    expect(overlay().style.top).toBe('200px');
+    expect(overlay().style.top).toBe('202px');
 
     const list = el.querySelector<HTMLElement>('.cp-list')!;
-    for (const [scrollTop, top] of [[150, '50px'], [400, '0px']] as const) {
+    for (const [scrollTop, top] of [[150, '52px'], [400, '0px']] as const) {
       list.scrollTop = scrollTop;
       list.dispatchEvent(new Event('scroll'));
       await flush();
@@ -651,6 +647,34 @@ describe('ChangesPanel', () => {
       expect(el.querySelector('.ccb')).toBeNull();
     });
 
+    it('slides the comment box open once, and not again when a live refresh moves it', async () => {
+      const slid: string[] = [];
+      Element.prototype.animate = function (this: Element) {
+        if (this.classList.contains('ccb')) slid.push(this.querySelector('.ccb-head')!.textContent!);
+        const animation = Object.assign(new EventTarget(), { cancel: vi.fn(), effect: null });
+        queueMicrotask(() => animation.dispatchEvent(new Event('finish')));
+        return animation as unknown as Animation;
+      };
+      document.documentElement.style.setProperty('--duration-slow', '260ms');
+      try {
+        let after: readonly string[] = EDITED;
+        serveFile(OLD, () => after);
+        const el = mountCommenting();
+        await flush();
+        await commentOn(el, 'fifty', 'half written');
+        for (const next of [['top', 'fifty', ...EDITED.with(47, 'forty-eight')], EDITED.with(49, 'rewritten'), EDITED]) {
+          after = next;
+          await reload();
+          expect(el.querySelectorAll('.ccb')).toHaveLength(1);
+        }
+        expect(card(el).querySelector('.ccb')).not.toBeNull();
+        expect(slid).toEqual(['Comment on gitService.ts:50']);
+      } finally {
+        Reflect.deleteProperty(Element.prototype, 'animate');
+        document.documentElement.style.removeProperty('--duration-slow');
+      }
+    });
+
     it('keeps the comment when the file leaves the list and puts it back on its line when the file returns', async () => {
       serveFile(OLD, () => EDITED);
       const el = mountCommenting();
@@ -696,29 +720,78 @@ describe('ChangesPanel', () => {
     });
   });
 
-  describe('when git fails', () => {
-    const titles: unknown[] = [];
-    let off: () => void;
-    beforeEach(() => {
-      titles.length = 0;
-      off = onToast((event) => { titles.push(event.options?.title); });
-    });
-    afterEach(() => { off(); });
+  async function refresh(el: HTMLElement): Promise<void> {
+    el.querySelector<HTMLButtonElement>('.ctb-actions [aria-label="Refresh"]')!.click();
+    await flush();
+  }
 
-    async function refresh(el: HTMLElement): Promise<void> {
-      el.querySelector<HTMLButtonElement>('.ctb-actions [aria-label="Refresh"]')!.click();
+  function refreshNote(el: HTMLElement): string {
+    const done = el.querySelector('.ctb-refresh.is-done') !== null;
+    const note = el.querySelector('.ctb-actions [role="status"]')!.textContent!;
+    expect(done).toBe(note !== '');
+    return note;
+  }
+
+  it('shows a check mark on the refresh button for a moment after each refresh, and no toast', async () => {
+    const events: ToastEvent[] = [];
+    const off = onToast((event) => { events.push(event); });
+    const el = mountPanel();
+    await flush();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      expect(refreshNote(el)).toBe('');
+      await refresh(el);
+      expect(refreshNote(el)).toBe('Changes refreshed');
+      vi.advanceTimersByTime(1000);
+      await refresh(el);
+      vi.advanceTimersByTime(1000);
+      await flush();
+      expect(refreshNote(el)).toBe('Changes refreshed');
+      vi.advanceTimersByTime(500);
+      await flush();
+      expect(refreshNote(el)).toBe('');
+      expect(events).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+      off();
+    }
+  });
+
+  it('opens Jump to file with the exact find shortcut only', async () => {
+    const el = mountPanel();
+    await flush();
+    const press = async (target: EventTarget, init: KeyboardEventInit): Promise<boolean> => {
+      const event = new KeyboardEvent('keydown', { key: 'f', code: 'KeyF', bubbles: true, cancelable: true, ...init });
+      target.dispatchEvent(event);
+      await flush();
+      return event.defaultPrevented;
+    };
+    const find = isApplePlatform() ? { metaKey: true } : { ctrlKey: true };
+    const panel = el.querySelector<HTMLElement>('.cp')!;
+    panel.dispatchEvent(new MouseEvent('mouseenter'));
+    for (const target of [panel, document.body]) {
+      for (const extra of [{ shiftKey: true, key: 'F' }, { altKey: true }, { metaKey: true, ctrlKey: true }]) {
+        expect(await press(target, { ...find, ...extra })).toBe(false);
+        expect(el.querySelector('#changes-jump-list')).toBeNull();
+      }
+      expect(await press(target, find)).toBe(true);
+      expect(el.querySelector('#changes-jump-list')).not.toBeNull();
+      el.querySelector('.ctb-jump input')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
       await flush();
     }
+  });
+
+  describe('when git fails', () => {
 
     it.each([
       ['the status', () => apiMock.getGitStatus.mockRejectedValue(new Error('git unavailable at /repo: fatal: bad index')), 'fatal: bad index'],
       ['the line counts', () => apiMock.getGitStatus.mockResolvedValue({ ...statusFixture(), statsError: 'git diff-files: fatal' }), 'git diff-files: fatal'],
-    ])('warns instead of saying "Up to date" when %s cannot be read, until a refresh works', async (_name, breakGit, reason) => {
+    ])('warns instead of confirming when %s cannot be read, until a refresh works', async (_name, breakGit, reason) => {
       const el = mountPanel();
       await flush();
       breakGit();
       await refresh(el);
-      expect(titles).toEqual([]);
+      expect(refreshNote(el)).toBe('');
       const banner = el.querySelector('.cp-banner')!;
       expect(banner.querySelector('.cp-banner-text')!.firstElementChild!.textContent).toBe('Could not update. These changes may be out of date.');
       expect(banner.querySelector('.cp-banner-reason')!.textContent).toBe(reason);
@@ -727,27 +800,27 @@ describe('ChangesPanel', () => {
       apiMock.getGitStatus.mockResolvedValue(statusFixture());
       await refresh(el);
       expect(el.querySelector('.cp-banner')).toBeNull();
-      expect(titles).toEqual(['Up to date']);
+      expect(refreshNote(el)).toBe('Changes refreshed');
     });
 
-    it('marks a file whose diff could not be updated and holds back "Up to date"', async () => {
+    it('marks a file whose diff could not be updated and shows no check mark', async () => {
       const el = mountPanel();
       await flush();
       apiMock.getFileDiff.mockRejectedValue(new Error('fatal: bad object'));
       await refresh(el);
-      expect(titles).toEqual([]);
+      expect(refreshNote(el)).toBe('');
       expect(el.querySelector('.cfc-stale')!.textContent).toContain('Could not update this diff. It may be out of date.');
       expect(el.querySelector('.cfc')!.textContent).toContain('new line');
     });
 
-    it('does not say "Up to date" in Last turn while git is broken', async () => {
+    it('shows no check mark in Last turn while git is broken', async () => {
       apiMock.getTurnFileChanges.mockResolvedValue([]);
       const el = mountPanel();
       await flush();
       apiMock.getGitStatus.mockRejectedValue(new Error('fatal: bad index'));
       await pickScope(el, 'Last turn');
       await refresh(el);
-      expect(titles).toEqual([]);
+      expect(refreshNote(el)).toBe('');
       expect(el.querySelector('.cp-banner')).not.toBeNull();
     });
   });

@@ -37,11 +37,12 @@ function autosize(): void {
 const session = inject(CommentSessionKey, null);
 const sessionId = session?.id;
 
+
 onMounted(() => {
   const caret = session?.caret;
   autosize();
   if (!caret) {
-    input.value?.focus();
+    input.value?.focus({ preventScroll: true });
   } else if (caret.focused) {
     input.value?.focus({ preventScroll: true });
     input.value?.setSelectionRange(caret.start, caret.end);
@@ -63,7 +64,7 @@ function submit(): void {
 }
 
 function onKeydown(event: KeyboardEvent): void {
-  if (event.key === 'Escape') {
+  if (event.key === 'Escape' && !isImeKeyEvent(event)) {
     event.preventDefault();
     event.stopPropagation();
     emit('cancel');
@@ -99,31 +100,36 @@ const enterHintKeys = computed(composerSendHintKeys);
 </script>
 
 <template>
-  <div class="ccb">
-    <div class="ccb-head">{{ t('diff.commentOn') }} <b>{{ fileName }}:{{ line }}</b><template v-if="deleted"> ({{ t('diff.deletedLine') }})</template></div>
-    <div v-if="lostCode !== undefined" class="ccb-lost" role="status">
-      <span class="ccb-lost-note"><Icon name="alert-triangle" size="sm" />{{ t('diff.commentLineGone') }}</span>
-      <code v-if="lostCode.trim()" class="ccb-lost-code">{{ lostCode }}</code>
-    </div>
-    <textarea
-      ref="input"
-      rows="2"
-      :value="draft"
-      :placeholder="t('diff.commentPlaceholder')"
-      @input="emit('updateDraft', ($event.target as HTMLTextAreaElement).value)"
-      @keydown="onKeydown"
-    />
-    <div class="ccb-actions">
-      <Button variant="secondary" size="xs" @click="emit('cancel')">{{ t('diff.cancel') }}</Button>
-      <Button variant="primary" size="xs" :disabled="draft.trim().length === 0" @click="submit">
-        {{ t('diff.addComment') }}<Kbd v-if="enterHintKeys !== null" class="ccb-enter" :keys="enterHintKeys" variant="button" />
-      </Button>
+  <div class="ccb" :data-session="sessionId">
+    <div class="ccb-card">
+      <div class="ccb-head">{{ t('diff.commentOn') }} <b>{{ fileName }}:{{ line }}</b><template v-if="deleted"> ({{ t('diff.deletedLine') }})</template></div>
+      <div v-if="lostCode !== undefined" class="ccb-lost" role="status">
+        <span class="ccb-lost-note"><Icon name="alert-triangle" size="sm" />{{ t('diff.commentLineGone') }}</span>
+        <code v-if="lostCode.trim()" class="ccb-lost-code cp-text">{{ lostCode }}</code>
+      </div>
+      <textarea
+        ref="input"
+        rows="2"
+        :value="draft"
+        :placeholder="t('diff.commentPlaceholder')"
+        @input="emit('updateDraft', ($event.target as HTMLTextAreaElement).value)"
+        @keydown="onKeydown"
+      />
+      <div class="ccb-actions">
+        <Button variant="secondary" size="xs" @click="emit('cancel')">{{ t('diff.cancel') }}</Button>
+        <Button variant="primary" size="xs" :disabled="draft.trim().length === 0" @click="submit">
+          {{ t('diff.addComment') }}<Kbd v-if="enterHintKeys !== null" class="ccb-enter" :keys="enterHintKeys" variant="button" />
+        </Button>
+      </div>
     </div>
   </div>
 </template>
 
 <style scoped>
 .ccb {
+  display: flow-root;
+}
+.ccb-card {
   position: sticky;
   left: 12px;
   box-sizing: border-box;

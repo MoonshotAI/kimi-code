@@ -142,6 +142,6 @@ export default {
   commitsCountOther: '{number} commits',
   commitsCountMore: '{number}+ commits',
   reviewChanges: 'Review changes',
-  upToDateToast: 'Up to date',
+  refreshed: 'Changes refreshed',
   dismiss: 'Dismiss',
 } as const;

@@ -259,6 +259,16 @@ describe('ChangesDiffLines and ChangesFileCard', () => {
     expect(startComment).toHaveBeenCalledWith({ line: 10, side: 'new' });
   });
 
+  it('leaves the colour of highlighted words to the stylesheet, which keeps it readable', async () => {
+    const props = { hunk: buildHunks(parseDiff('@@ -10,1 +10,1 @@\n-commit aaaa\n+commit bbbb\n'))[0]!, fileName: 'sub', layout: 'unified', wrap: false, wordHighlight: true, hideWhitespace: false };
+    const plain = mount(ChangesDiffLines, { ...props, tokensFor: () => null });
+    const coloured = mount(ChangesDiffLines, { ...props, tokensFor: () => [{ content: 'commit bbbb', color: '#6A737D', offset: 0 }] });
+    await nextTick();
+    const marks = (el: HTMLElement): string[] => [...el.querySelectorAll<HTMLElement>('mark')].map((mark) => `${mark.style.color}|${mark.style.getPropertyValue('--cdl-token')}`);
+    expect(new Set(marks(plain))).toEqual(new Set(['|']));
+    expect(new Set(marks(coloured))).toEqual(new Set(['|#6A737D']));
+  });
+
   it('keeps an open comment anchored to its line across layout switches and supports old-side split comments', async () => {
     const startComment = vi.fn();
     const hunk = buildHunks(parseDiff('@@ -10,2 +10,2 @@\n-old\n+new\n context line\n'))[0]!;

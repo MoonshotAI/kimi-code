@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon } from '@moonshot-ai/app-ui';
 import { buildLineSegments, type DiffTextSegment } from './diffSegments';
@@ -12,6 +12,8 @@ import {
 } from './diffModel';
 import type { DiffSide, DiffTokensLookup } from './useDiffHighlighter';
 import ChangesCommentBox from './ChangesCommentBox.vue';
+import { CommentSessionKey } from './commentSession';
+import { prefersReducedMotion, useSlide } from './changesMotion';
 
 export interface DiffCommentTarget {
   line: number;
@@ -27,10 +29,11 @@ const props = withDefaults(
     wordHighlight: boolean;
     hideWhitespace: boolean;
     tokensFor: DiffTokensLookup;
+    lineDigits?: number;
     commentTarget?: DiffCommentTarget | null;
     commentDraft?: string;
   }>(),
-  { commentTarget: null, commentDraft: '' },
+  { lineDigits: 3, commentTarget: null, commentDraft: '' },
 );
 
 const emit = defineEmits<{
@@ -41,6 +44,29 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18n();
+
+const session = inject(CommentSessionKey, null);
+const slide = useSlide({
+  kind: 'height',
+  fade: true,
+  enter: '--duration-slow',
+  skip: (_el, phase) => phase === 'enter' && session !== null && session.shownId === session.id,
+});
+const boxSlide = {
+  ...slide,
+  onEnter(el: Element, done: () => void): void {
+    const fresh = session?.shownId !== session?.id;
+    slide.onEnter(el, () => {
+      done();
+      if (fresh) el.scrollIntoView?.({ block: 'nearest', behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
+    });
+    if (session) session.shownId = session.id;
+  },
+  onLeave(el: Element, done: () => void): void {
+    if (session && Number((el as HTMLElement).dataset.session) === session.id) done();
+    else slide.onLeave(el, done);
+  },
+};
 
 const unifiedRows = computed(() =>
   props.layout === 'unified'
@@ -158,7 +184,7 @@ onBeforeUnmount(() => rowsObserver?.disconnect());
 </script>
 
 <template>
-  <div class="cdl" :class="{ 'cdl-wrap': wrap, 'cdl-split': layout === 'split' }">
+  <div class="cdl" :class="{ 'cdl-wrap': wrap, 'cdl-split': layout === 'split' }" :style="{ '--cdl-digits': lineDigits }">
     <div ref="rowsEl" class="cdl-rows" @scroll.capture.passive="onRowsScrollCapture">
       <template v-if="layout === 'unified'">
         <template v-for="row in unifiedRows" :key="row.key">
@@ -175,18 +201,20 @@ onBeforeUnmount(() => rowsObserver?.disconnect());
               ><Icon name="plus" size="sm" /></button>
             </span>
             <span class="cdl-marker" aria-hidden="true">{{ row.kind === 'add' ? '+' : row.kind === 'del' ? '−' : '' }}</span>
-            <span class="cdl-code"><template v-for="(seg, si) in segmentsOf(row, row.kind === 'del' ? 'old' : 'new')" :key="si"><mark v-if="seg.marked" :style="{ color: seg.color }">{{ seg.text }}</mark><span v-else :style="{ color: seg.color }">{{ seg.text }}</span></template></span>
+            <span class="cdl-code"><template v-for="(seg, si) in segmentsOf(row, row.kind === 'del' ? 'old' : 'new')" :key="si"><mark v-if="seg.marked" :style="{ '--cdl-token': seg.color }">{{ seg.text }}</mark><span v-else :style="{ color: seg.color }">{{ seg.text }}</span></template></span>
           </div>
-          <ChangesCommentBox
-            v-if="isCommentTarget(row.oldNo, row.newNo)"
-            :file-name="fileName"
-            :line="commentTarget?.line ?? 0"
-            :deleted="commentTarget?.side === 'old'"
-            :draft="commentDraft"
-            @update-draft="emit('updateCommentDraft', $event)"
-            @submit="emit('submitComment')"
-            @cancel="emit('cancelComment')"
-          />
+          <Transition v-bind="boxSlide">
+            <ChangesCommentBox
+              v-if="isCommentTarget(row.oldNo, row.newNo)"
+              :file-name="fileName"
+              :line="commentTarget?.line ?? 0"
+              :deleted="commentTarget?.side === 'old'"
+              :draft="commentDraft"
+              @update-draft="emit('updateCommentDraft', $event)"
+              @submit="emit('submitComment')"
+              @cancel="emit('cancelComment')"
+            />
+          </Transition>
         </template>
       </template>
 
@@ -203,7 +231,7 @@ onBeforeUnmount(() => rowsObserver?.disconnect());
                 @click.stop="commentOn(row.left, 'old')"
               ><Icon name="plus" size="sm" /></button>
             </span>
-            <span class="cdl-code cdl-left" :class="row.left ? `is-${row.left.kind}` : 'is-empty'" :data-line="cellNo(row.left, 'old')"><template v-if="row.left"><template v-for="(seg, si) in segmentsOf(row.left, 'old')" :key="si"><mark v-if="seg.marked" :style="{ color: seg.color }">{{ seg.text }}</mark><span v-else :style="{ color: seg.color }">{{ seg.text }}</span></template></template></span>
+            <span class="cdl-code cdl-left" :class="row.left ? `is-${row.left.kind}` : 'is-empty'" :data-line="cellNo(row.left, 'old')"><template v-if="row.left"><template v-for="(seg, si) in segmentsOf(row.left, 'old')" :key="si"><mark v-if="seg.marked" :style="{ '--cdl-token': seg.color }">{{ seg.text }}</mark><span v-else :style="{ color: seg.color }">{{ seg.text }}</span></template></template></span>
             <span class="cdl-gut cdl-right-gut" :class="row.right ? `is-${row.right.kind}` : 'is-empty'">
               {{ cellNo(row.right, 'new') ?? '' }}
               <button
@@ -214,19 +242,21 @@ onBeforeUnmount(() => rowsObserver?.disconnect());
                 @click.stop="commentOn(row.right, 'new')"
               ><Icon name="plus" size="sm" /></button>
             </span>
-            <span class="cdl-code" :class="row.right ? `is-${row.right.kind}` : 'is-empty'" :data-line="cellNo(row.right, 'new')"><template v-if="row.right"><template v-for="(seg, si) in segmentsOf(row.right, 'new')" :key="si"><mark v-if="seg.marked" :style="{ color: seg.color }">{{ seg.text }}</mark><span v-else :style="{ color: seg.color }">{{ seg.text }}</span></template></template></span>
+            <span class="cdl-code" :class="row.right ? `is-${row.right.kind}` : 'is-empty'" :data-line="cellNo(row.right, 'new')"><template v-if="row.right"><template v-for="(seg, si) in segmentsOf(row.right, 'new')" :key="si"><mark v-if="seg.marked" :style="{ '--cdl-token': seg.color }">{{ seg.text }}</mark><span v-else :style="{ color: seg.color }">{{ seg.text }}</span></template></template></span>
           </div>
-          <ChangesCommentBox
-            v-if="isCommentTarget(row.left?.oldNo, row.right?.newNo)"
-            class="cdl-cbox-split"
-            :file-name="fileName"
-            :line="commentTarget?.line ?? 0"
-            :deleted="commentTarget?.side === 'old'"
-            :draft="commentDraft"
-            @update-draft="emit('updateCommentDraft', $event)"
-            @submit="emit('submitComment')"
-            @cancel="emit('cancelComment')"
-          />
+          <Transition v-bind="boxSlide">
+            <ChangesCommentBox
+              v-if="isCommentTarget(row.left?.oldNo, row.right?.newNo)"
+              class="cdl-cbox-split"
+              :file-name="fileName"
+              :line="commentTarget?.line ?? 0"
+              :deleted="commentTarget?.side === 'old'"
+              :draft="commentDraft"
+              @update-draft="emit('updateCommentDraft', $event)"
+              @submit="emit('submitComment')"
+              @cancel="emit('cancelComment')"
+            />
+          </Transition>
         </template>
       </template>
     </div>
@@ -255,6 +285,8 @@ onBeforeUnmount(() => rowsObserver?.disconnect());
   font-family: var(--font-mono);
   font-size: var(--text-xs);
   line-height: 20px;
+  --cdl-number: calc(var(--cdl-digits) * 1ch + var(--space-2));
+  --cdl-lane: 24px;
 }
 .cdl-rows {
   min-width: max-content;
@@ -268,7 +300,7 @@ onBeforeUnmount(() => rowsObserver?.disconnect());
 .cdl-split .cdl-rows,
 .cdl-hscrolls {
   display: grid;
-  grid-template-columns: 40px minmax(0, 1fr) 40px minmax(0, 1fr);
+  grid-template-columns: repeat(2, calc(var(--cdl-number) + var(--cdl-lane)) minmax(0, 1fr));
   width: 100%;
   min-width: 0;
 }
@@ -289,13 +321,13 @@ onBeforeUnmount(() => rowsObserver?.disconnect());
 }
 .cdl-row {
   display: grid;
-  grid-template-columns: 40px 40px 18px minmax(0, 1fr);
+  grid-template-columns: calc(var(--cdl-number) + var(--space-1)) calc(var(--cdl-number) + var(--cdl-lane)) 14px minmax(0, 1fr);
   position: relative;
 }
 .cdl-gut {
-  color: var(--color-text-quaternary);
+  color: var(--color-text-faint);
   text-align: right;
-  padding-right: 8px;
+  padding-right: var(--cdl-lane);
   user-select: none;
   font-family: var(--font-ui);
   font-variant-numeric: tabular-nums;
@@ -307,9 +339,10 @@ onBeforeUnmount(() => rowsObserver?.disconnect());
 }
 .cdl-row .cdl-old {
   left: 0;
+  padding-right: 0;
 }
 .cdl-row .cdl-new {
-  left: 40px;
+  left: calc(var(--cdl-number) + var(--space-1));
 }
 .cdl-marker {
   user-select: none;
@@ -331,7 +364,7 @@ onBeforeUnmount(() => rowsObserver?.disconnect());
 }
 .cdl-row.is-add .cdl-gut,
 .cdl-gut.is-add {
-  background: color-mix(in srgb, var(--color-diff-add-bg) 82%, var(--color-bg));
+  background: linear-gradient(color-mix(in srgb, var(--color-diff-add-bg) 82%, transparent) 0 0), var(--color-bg);
 }
 .cdl-row.is-add .cdl-marker {
   color: var(--color-diff-add-fg);
@@ -342,27 +375,28 @@ onBeforeUnmount(() => rowsObserver?.disconnect());
 }
 .cdl-row.is-del .cdl-gut,
 .cdl-gut.is-del {
-  background: color-mix(in srgb, var(--color-diff-del-bg) 82%, var(--color-bg));
+  background: linear-gradient(color-mix(in srgb, var(--color-diff-del-bg) 82%, transparent) 0 0), var(--color-bg);
 }
 .cdl-row.is-del .cdl-marker {
   color: var(--color-diff-del-fg);
 }
 .cdl-code mark {
-  background: color-mix(in srgb, var(--color-diff-add-fg) 28%, transparent);
+  background: color-mix(in srgb, var(--color-diff-add-fg) 22%, transparent);
+  color: color-mix(in srgb, var(--cdl-token, var(--color-text-strong)) 58%, var(--color-text-strong));
   border-radius: 2px;
   padding: 0 1px;
   margin: 0 -1px;
 }
 .cdl-code.is-del mark,
 .cdl-row.is-del .cdl-code mark {
-  background: color-mix(in srgb, var(--color-diff-del-fg) 28%, transparent);
+  background: color-mix(in srgb, var(--color-diff-del-fg) 22%, transparent);
 }
 .cdl-plus {
   position: absolute;
-  right: -10px;
-  top: 2px;
+  right: 2px;
+  top: 1px;
   width: 18px;
-  height: 16px;
+  height: 18px;
   border: none;
   border-radius: var(--radius-xs);
   background: var(--color-accent);
@@ -374,12 +408,12 @@ onBeforeUnmount(() => rowsObserver?.disconnect());
   opacity: 0;
   z-index: 3;
 }
-.cdl-plus-left {
-  right: auto;
-  left: -8px;
+.cdl-plus:hover {
+  background: var(--color-accent-hover);
 }
 .cdl-row:hover .cdl-plus,
-.cdl-srow:hover .cdl-plus,
+.cdl-srow .cdl-gut:hover .cdl-plus,
+.cdl-srow .cdl-gut:has(+ .cdl-code:hover) .cdl-plus,
 .cdl-plus:focus-visible {
   opacity: 1;
 }
@@ -389,13 +423,26 @@ onBeforeUnmount(() => rowsObserver?.disconnect());
   grid-template-columns: subgrid;
 }
 .cdl-srow .cdl-code {
-  padding-left: 6px;
+  padding-left: 2px;
 }
 .cdl-srow .cdl-left {
   border-right: var(--p-hairline) solid var(--color-line);
 }
+.cdl-split .cdl-rows {
+  background: repeating-linear-gradient(135deg, var(--color-bg) 0 5px, var(--color-surface) 5px 6px);
+}
+.cdl-srow .is-context,
+.cdl-cbox-split {
+  background: var(--color-bg);
+}
+.cdl-srow .cdl-code.is-add {
+  background: linear-gradient(var(--color-diff-add-bg) 0 0), var(--color-bg);
+}
+.cdl-srow .cdl-code.is-del {
+  background: linear-gradient(var(--color-diff-del-bg) 0 0), var(--color-bg);
+}
 .cdl-srow .is-empty {
-  background: repeating-linear-gradient(-45deg, transparent 0 5px, var(--color-surface) 5px 6px);
+  background: none;
 }
 .cdl-cbox-split {
   grid-column: 1 / -1;

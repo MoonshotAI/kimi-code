@@ -142,6 +142,6 @@ export default {
   commitsCountOther: '{number} 个提交',
   commitsCountMore: '{number}+ 个提交',
   reviewChanges: '查看更改',
-  upToDateToast: '已是最新',
+  refreshed: '改动已刷新',
   dismiss: '关闭',
 } as const;

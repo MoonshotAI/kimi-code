@@ -266,7 +266,7 @@ const scopeRows = computed(() => [
               <span class="csm-sha">{{ commit.shortSha }}</span>
               <Badge v-if="commit.local" size="sm" variant="info">{{ t('diff.thisBranch') }}</Badge>
             </span>
-            <span class="csm-desc" :title="commit.subject">{{ commit.subject }}</span>
+            <span class="csm-desc" :data-tip="commit.subject" data-tip-when="cut">{{ commit.subject }}</span>
           </span>
         </MenuItem>
       </div>
@@ -294,7 +294,7 @@ const scopeRows = computed(() => [
           @click="emit('selectBase', name)"
         >
           <span class="csm-check-slot"><Icon v-if="baseRef === name" name="check" size="sm" /></span>
-          <span class="csm-label" :title="name">{{ name }}</span>
+          <span class="csm-label" :data-tip="name" data-tip-when="cut">{{ name }}</span>
           <Badge v-if="name === defaultBranch" size="sm" variant="info">{{ t('diff.defaultBranch') }}</Badge>
         </MenuItem>
         <MenuItem
