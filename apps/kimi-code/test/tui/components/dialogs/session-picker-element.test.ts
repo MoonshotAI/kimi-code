@@ -383,6 +383,64 @@ describe('SessionPickerComponent head and foot on the new host', () => {
     }
   });
 
+  it('cuts a long title before the time and the current mark, and a long prompt at the end, as the lines did', async () => {
+    const title = '请列出所有接口的名称、参数和返回值，并说明每个接口在什么情况下会返回错误，以及调用方应该如何处理';
+    const prompt = 'Now compare the list with the documentation page by page, and write down every difference that you find on the way';
+    const long: SessionRow[] = [
+      { id: 'ses_zh', title, last_prompt: prompt, work_dir: '/tmp/project', updated_at: NOW },
+      { id: 'ses_en', title: prompt, last_prompt: title, work_dir: '/tmp/project', updated_at: NOW - 3_600_000 },
+    ];
+    for (const width of [100, 80, 60, 44, 36]) {
+      const [lines, elements] = await Promise.all(
+        [LineSessionPicker, SessionPickerComponent].map(async (Picker) => {
+          const screen = await showOnDomHost(new Picker(options({ sessions: long, currentSessionId: 'ses_zh' })), { width, height: 40 });
+          try {
+            await settle(screen);
+            return screen.vt.getViewport().map((row) => row.replaceAll(/… {3}(?=\S)/g, '…  ').trimEnd());
+          } finally {
+            screen.state.ui.stop();
+          }
+        }),
+      );
+      expect(elements!.find((row) => row.includes('请列出')), String(width)).toMatch(/… {2}just now {2}← current$/);
+      expect(elements, String(width)).toEqual(lines);
+    }
+
+    const screen = await showOnDomHost(new SessionPickerComponent(options({ sessions: long })), { width: 60, height: 40 });
+    try {
+      await settle(screen);
+      const from = find(screen, '请列出');
+      const to = find(screen, 'Now compare the list with');
+      send(screen, 0, 'M', from);
+      send(screen, 32, 'M', { x: 59, y: from.y + 2 });
+      send(screen, 0, 'm', { x: 59, y: from.y + 2 });
+      for (let frame = 0; frame < 20 && copies.length === 0; frame++) await screen.vt.waitForRender();
+      expect(to.y).toBe(from.y + 2);
+      expect(copies).toEqual([[`${title}  just now`, 'ses_zh   /tmp/project', prompt].join('\n')]);
+    } finally {
+      screen.state.ui.stop();
+    }
+  });
+
+  it('copies the title of a session without a time as it is, also of the current one', async () => {
+    const untimed = sessions(2).map((session) => ({ ...session, updated_at: 0 }));
+    const screen = await showOnDomHost(new SessionPickerComponent(options({ sessions: untimed })), { width: 60, height: 40 });
+    try {
+      await settle(screen);
+      const from = find(screen, 'Refactor the session list');
+      const to = find(screen, 'Session 1');
+      send(screen, 0, 'M', from);
+      send(screen, 32, 'M', { x: 59, y: to.y });
+      send(screen, 0, 'm', { x: 59, y: to.y });
+      for (let frame = 0; frame < 20 && copies.length === 0; frame++) await screen.vt.waitForRender();
+      expect(copies).toEqual([
+        ['Refactor the session list', 'ses_0   /tmp/project-0', 'prompt 0', '', 'Session 1'].join('\n'),
+      ]);
+    } finally {
+      screen.state.ui.stop();
+    }
+  });
+
   it('updates the selected session under a stationary pointer on wheel scroll, loads sessions past 50 on scroll, and preserves keyboard navigation', async () => {
     const onSelect = vi.fn();
     const picker = new SessionPickerComponent(
