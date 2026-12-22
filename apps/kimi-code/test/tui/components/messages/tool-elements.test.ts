@@ -1376,6 +1376,59 @@ describe('native span links and group rows on the DOM host', () => {
     }
   });
 
+  it('lays out an opened tool row as its lines do, with the path or command in a column beside the verb', async () => {
+    const { state, vt, screen } = await mount(50, 60);
+    try {
+      state.transcriptContainer.setPresentationOptions({
+        fullscreen: true,
+        toolCallDensity: 'balanced',
+        thinking: 'grouped',
+      });
+      const deep = 'packages/core/src/services/session/transcript/projection.ts';
+      const command = 'pnpm --filter=@scope/some-package run build --mode production &&\n  node 脚本/检查渲染器.mjs --all\ntrue';
+      addUser(state, 'u-open', 'edit the file');
+      state.transcriptContainer.addChild(
+        new ToolCallComponent(
+          { id: 'open-edit', name: 'Edit', args: { path: `/work/${deep}`, old_string: 'a = 1;', new_string: 'a = 2;\nb = 3;' } },
+          { tool_call_id: 'open-edit', output: 'Updated file', is_error: false },
+          undefined,
+          '/work',
+        ),
+      );
+      state.transcriptContainer.addChild(
+        new ToolCallComponent(
+          { id: 'open-bash', name: 'Bash', args: { command } },
+          { tool_call_id: 'open-bash', output: 'exit 1', is_error: true },
+          undefined,
+          '/work',
+        ),
+      );
+      state.transcriptContainer.toggleToolOutputExpansion();
+      screen.renderNow();
+      await vt.flush();
+
+      const edit = rowOf(vt, 'Edit packages');
+      expect(screenRows(vt).slice(edit, edit + 2)).toEqual([
+        ' ● Edit packages/core/src/services/session/transcript/proje',
+        '        ction.ts · +2 -1',
+      ]);
+      expect(await drag(vt, [0, edit], [59, edit + 1])).toBe(`Edit ${deep} · +2 -1`);
+      const bash = rowOf(vt, 'Bash pnpm');
+      expect(await drag(vt, [0, bash], [59, rowOf(vt, '· failed')])).toBe(`Bash ${command} · failed`);
+
+      for (const columns of [100, 72, 60, 44, 36, 24, 17, 16, 15, 14, 12, 44]) {
+        vt.resize(columns, 50);
+        await vt.waitForRender();
+        const lines = state.transcriptContainer.render(columns).map((line) => stripAnsi(line).trimEnd());
+        const from = lines.findIndex((line) => line.includes(' Edit'));
+        const top = screenRows(vt).findIndex((row) => row.includes(' Edit'));
+        expect(screenRows(vt).slice(top, top + lines.length - from), String(columns)).toEqual(lines.slice(from));
+      }
+    } finally {
+      screen.stop();
+    }
+  });
+
   it('lights and opens a cut tool row from its status', async () => {
     const { state, vt, screen } = await mount(24, 60);
     try {
