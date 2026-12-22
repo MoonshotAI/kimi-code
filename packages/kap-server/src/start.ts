@@ -11,6 +11,7 @@ import {
   IEventService,
   IFeatureManager,
   IFlagService,
+  ILogService,
   IMcpOAuthService,
   IProviderDiscoveryService,
   ISessionIndex,
@@ -40,6 +41,7 @@ import {
   type KimiHostIdentity,
 } from '@moonshot-ai/kimi-code-account';
 import type { ServiceClassRecipe } from '@moonshot-ai/agent-core-v2/_base/di/fiber';
+import { EngineMemory } from '@moonshot-ai/agent-core-v2/app/diagnostics/engineMemory';
 import { RemoteEnvironmentProviderFactory } from '@moonshot-ai/agent-core-v2/remote';
 import { createAsyncApiDocument } from './protocol/asyncapi';
 import Fastify, { type FastifyInstance } from 'fastify';
@@ -92,6 +94,7 @@ import { ModelCatalogRefreshScheduler } from './services/modelCatalog/modelCatal
 import { HostBridgeManager, hostSnapshots } from './services/hosts/hostBridgeManager';
 import { matchHostProxyPath, proxyHostWebSocket, registerHostProxyRoutes } from './services/hosts/hostProxy';
 import { DEFAULT_MANAGED_IDLE_EXIT_MS, ManagedIdleExit } from './services/managedIdleExit';
+import { EngineMemorySampler } from './services/engineMemorySampler';
 import { SessionIdleReaper, closeIdleSessions, resolveSessionIdleReclaimMs } from './services/sessionIdleReaper';
 import { heldPromptDispatcher } from './routes/heldPromptDispatcher';
 import { SessionWorktreeService } from './services/worktrees/sessionWorktreeService';
@@ -406,8 +409,10 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
   const sessionIndexMirror = core.accessor.get(ISessionIndexMirror);
   const mcpOAuth = core.accessor.get(IMcpOAuthService);
   const appendLogStore = core.accessor.get(IAppendLogStore);
+  let memorySampler: EngineMemorySampler | undefined;
 
   const close = async (): Promise<void> => {
+    memorySampler?.dispose();
     await rpcServer?.close();
     configChangedPublisher.close();
     await remoteControlManager.close();
@@ -749,6 +754,20 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
   });
   sessionIdleReaper.start();
   managedIdleExit?.start();
+  const engineLog = core.accessor.get(ILogService);
+  if (engineLog.level === 'info' || engineLog.level === 'debug') {
+    try {
+      memorySampler = new EngineMemorySampler({
+        source: new EngineMemory(sessionManager),
+        append: () => appendLogStore.memoryStats?.(),
+        log: engineLog,
+      });
+      memorySampler.start();
+    } catch {
+      memorySampler?.dispose();
+      engineLog.warn('engine memory sampling unavailable');
+    }
+  }
 
   process.on('unhandledRejection', onUnhandledRejection);
   process.on('uncaughtException', onUncaughtException);

@@ -101,6 +101,22 @@ describe('AgentTaskPersistence', () => {
     expect(await writer.read(0, 5)).toBe('first');
   });
 
+  it('attributes active output handles, writers and readers independently', async () => {
+    const taskId = 'bash-sample01';
+    const stop = persistence.followTaskOutput(taskId, 0, () => {});
+    const writer = persistence.open(taskId);
+    const second = writer.onAppend!(() => {});
+    writer.append('private-output');
+    expect(persistence.memoryStats()).toEqual({ bodies: 1, handles: 1, writers: 1, readers: 2, queues: 0 });
+    const closing = writer.close();
+    expect(persistence.memoryStats()).toMatchObject({ handles: 1, writers: 0 });
+    await closing;
+    second();
+    expect(persistence.memoryStats()).toEqual({ bodies: 0, handles: 0, writers: 0, readers: 1, queues: 0 });
+    stop();
+    expect(persistence.memoryStats()).toEqual({ bodies: 0, handles: 0, writers: 0, readers: 0, queues: 0 });
+  });
+
   it('keeps both readers across writer close until each one leaves', async () => {
     const taskId = 'bash-readers1';
     const first: string[] = [];

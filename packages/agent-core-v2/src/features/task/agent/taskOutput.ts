@@ -34,6 +34,7 @@ export interface AgentTaskNotification extends Record<string, unknown> {
 
 export interface IAgentTaskOutputService extends ToolOutputStore {
   readonly _serviceBrand: undefined;
+  memoryStats?(): ReturnType<AgentTaskPersistence['memoryStats']>;
   taskOutputPhysicalPath(taskId: string): string;
   appendTaskOutput(taskId: string, chunk: string): Promise<void>;
   readTaskOutputSnapshot(taskId: string, maxPreviewBytes: number): ReturnType<AgentTaskPersistence['readTaskOutputSnapshot']>;
@@ -69,6 +70,10 @@ export class AgentTaskOutputService implements IAgentTaskOutputService {
       fallbackRoot,
       () => environment === undefined ? undefined : environmentTempTarget(environment, 'task-output'),
     );
+  }
+
+  memoryStats() {
+    return this.persistence.memoryStats();
   }
 
   open(taskId: string): ToolOutput {

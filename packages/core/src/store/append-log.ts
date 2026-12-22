@@ -102,8 +102,20 @@ interface AppendRecovery {
   readonly externallyModifiedAtStart: boolean;
 }
 
+export interface AppendLogMemoryStats {
+  readonly pendingRecords: number;
+  readonly inFlightBytes: number;
+  readonly retryBytes: number;
+  readonly failedLogs: number;
+  readonly oldestFlushMs: number;
+  readonly flushErrors: number;
+  readonly maxFlushMs: number;
+  readonly maxInFlightBytes: number;
+}
+
 interface LogState {
   pending: unknown[];
+  flushStartedAt?: number;
   flushPromise: Promise<void> | undefined;
   flushScheduled: boolean;
   storageFailure: { readonly error: unknown } | undefined;
@@ -133,6 +145,9 @@ const STUCK_FLUSH_REPEAT_MS = 10 * 60_000;
 
 export class AppendLogStore {
   private readonly logs = new Map<string, LogState>();
+  private flushErrors = 0;
+  private maxFlushMs = 0;
+  private maxInFlightBytes = 0;
   private readonly listeners = new Set<ListenerEntry>();
   private readonly logger: Pick<LogImpl, 'warn'>;
   private readonly createStorageError: StorageErrorFactory;
@@ -166,6 +181,26 @@ export class AppendLogStore {
     if (this.disposed) return;
     this.disposed = true;
     this.listeners.clear();
+  }
+
+  memoryStats(): AppendLogMemoryStats {
+    const now = Date.now();
+    let pendingRecords = 0;
+    let inFlightBytes = 0;
+    let retryBytes = 0;
+    let failedLogs = 0;
+    let oldestFlushMs = 0;
+    for (const state of this.logs.values()) {
+      pendingRecords += state.pending.length - state.committedBeforeRewrite;
+      inFlightBytes += state.inFlightBytes + (state.rewriteInFlight ?? 0);
+      if (state.recovery && !state.inFlightBytes) retryBytes += state.recovery.encoded.byteLength;
+      if (state.storageFailure || state.recovery) failedLogs++;
+      if (state.flushStartedAt !== undefined) oldestFlushMs = Math.max(oldestFlushMs, now - state.flushStartedAt);
+    }
+    return {
+      pendingRecords, inFlightBytes, retryBytes, failedLogs, oldestFlushMs,
+      flushErrors: this.flushErrors, maxFlushMs: this.maxFlushMs, maxInFlightBytes: this.maxInFlightBytes,
+    };
   }
 
   private publish(write: AppendLogWrite): void {
@@ -310,6 +345,7 @@ export class AppendLogStore {
       }
       try {
         state.rewriteInFlight = encoded.length;
+        this.maxInFlightBytes = Math.max(this.maxInFlightBytes, encoded.length);
         await this.storage.write(scope, key, encoded, { atomic: true });
         state.rewriteInFlight = undefined;
         state.storageFailure = undefined;
@@ -504,6 +540,7 @@ export class AppendLogStore {
   private watchStuckFlush(scope: string, key: string, state: LogState, owned: Promise<void>): void {
     if (state.stuckWatch !== undefined) clearInterval(state.stuckWatch);
     const startedAt = Date.now();
+    state.flushStartedAt = startedAt;
     let lastWarnAt = 0;
     state.stuckWatch = setInterval(() => {
       if (state.flushPromise !== owned) {
@@ -546,11 +583,16 @@ export class AppendLogStore {
         }
       }
     } catch (error) {
+      this.flushErrors++;
       failure ??= { error };
     } finally {
       const owned = owner();
       if (state.flushPromise === owned) {
         state.flushPromise = undefined;
+        if (state.flushStartedAt !== undefined) {
+          this.maxFlushMs = Math.max(this.maxFlushMs, Date.now() - state.flushStartedAt);
+        }
+        state.flushStartedAt = undefined;
         if (state.stuckWatch !== undefined) {
           clearInterval(state.stuckWatch);
           state.stuckWatch = undefined;
@@ -601,6 +643,7 @@ export class AppendLogStore {
       const externallyModifiedAtStart = recovery?.externallyModifiedAtStart ?? start.modified;
       try {
         state.inFlightBytes = encoded.length - offset;
+        this.maxInFlightBytes = Math.max(this.maxInFlightBytes, state.inFlightBytes);
         await this.storage.append(scope, key, encoded.subarray(offset), { durable: true });
         state.inFlightBytes = 0;
         state.recovery = undefined;

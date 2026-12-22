@@ -11,6 +11,41 @@ import { FileStorageService } from '#/store/backend/node';
 const scope = 'agents/main';
 const key = 'wire.jsonl';
 
+it('reports stalled and retryable writes until the queued bytes reach storage', async () => {
+  const storage = new InMemoryStorageService();
+  const log = new AppendLogStore(storage, { logger: { warn: () => {} } });
+  vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+  let fail!: () => void;
+  let started!: () => void;
+  const entered = new Promise<void>(resolve => { started = resolve; });
+  const pending = new Promise<void>(resolve => { fail = resolve; });
+  onTestFinished(() => {
+    fail();
+    vi.useRealTimers();
+    log.dispose();
+  });
+  vi.spyOn(storage, 'append').mockImplementationOnce(async () => {
+    started();
+    await pending;
+    throw new Error('ENOSPC');
+  });
+  log.append(scope, key, { n: 1 });
+  const flush = log.flushLog(scope, key);
+  await entered;
+  log.append(scope, key, { n: 2 });
+  vi.advanceTimersByTime(45_000);
+  expect(log.memoryStats()).toEqual({ pendingRecords: 2, inFlightBytes: 8, retryBytes: 0, failedLogs: 0, oldestFlushMs: 45_000,
+    flushErrors: 0, maxFlushMs: 0, maxInFlightBytes: 8 });
+  fail();
+  await expect(flush).rejects.toThrow('ENOSPC');
+  expect(log.memoryStats()).toEqual({ pendingRecords: 2, inFlightBytes: 0, retryBytes: 8, failedLogs: 1, oldestFlushMs: 0,
+    flushErrors: 1, maxFlushMs: 45_000, maxInFlightBytes: 8 });
+  await log.flushLog(scope, key);
+  expect(log.memoryStats()).toEqual({ pendingRecords: 0, inFlightBytes: 0, retryBytes: 0, failedLogs: 0, oldestFlushMs: 0,
+    flushErrors: 1, maxFlushMs: 45_000, maxInFlightBytes: 8 });
+  expect(new TextDecoder().decode(await storage.read(scope, key))).toBe('{"n":1}\n{"n":2}\n');
+});
+
 it('keeps a stale writer fenced when a separate reader inspects the new version', async () => {
   const storage = new InMemoryStorageService();
   const log = new AppendLogStore(storage);
