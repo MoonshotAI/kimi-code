@@ -174,6 +174,7 @@
     {"file": "sessions/each-session-keeps-its-summary-and-later-replies.spec.ts", "features": ["38", "40", "56", "A02", "A20", "K046", "K121", "T16", "T25"]},
     {"file": "sessions/fork-keeps-its-own-file-results-after-restart.spec.ts", "features": ["38", "62", "A02", "A05", "K032", "K046", "K124", "L01", "T16", "T28"]},
     {"file": "sessions/another-tab-sends-while-the-last-reply-is-folded.spec.ts", "features": ["35", "K107", "K152"]},
+    {"file": "sessions/long-conversations-stay-on-screen-while-the-user-switches-between-them.spec.ts", "features": ["38", "A02", "K032", "K046"]},
     {"file": "sessions/two-tabs-take-turns-queueing-messages.spec.ts", "features": ["35", "K107", "K152"]},
     {"file": "sessions/fork-and-source-continue-apart.spec.ts", "features": ["62", "A05", "K124", "T28"]},
     {"file": "sessions/removed-project-keeps-its-folder-and-comes-back-empty.spec.ts", "features": ["68", "69", "K065", "K142"]},

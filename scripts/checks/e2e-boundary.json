@@ -46,19 +46,19 @@
       "file": "tests/e2e/surfaces/session-load-lag.ts",
       "rule": "backdoor",
       "pattern": ".routeWebSocket(",
-      "reason": "holdSessionSubscribe() relays the browser's WebSocket to the local server unchanged except for holding each subscribe frame by the sessionLoadLagMs a scenario gives, the way a loaded machine answers a reopened session late. It never fakes, edits or answers protocol frames: the real product and server still produce and consume every message, and only scenarios limited to Web can set the option."
+      "reason": "slowDownSocket() relays the browser's WebSocket to the local server unchanged and in order except for holding each subscribe frame by the sessionLoadLagMs a scenario gives, the way a loaded machine answers a reopened session late, and for keeping the serverMessageGapMs a scenario gives between two messages to the page, the way a slow connection delivers them one by one. It never fakes, edits or answers protocol frames: the real product and server still produce and consume every message, and only scenarios limited to Web can set the options."
     },
     {
       "file": "tests/e2e/surfaces/session-load-lag.ts",
       "rule": "backdoor",
       "pattern": "WebSocket",
-      "reason": "holdSessionSubscribe() relays the browser's WebSocket to the local server unchanged except for holding each subscribe frame by the sessionLoadLagMs a scenario gives, the way a loaded machine answers a reopened session late. It never fakes, edits or answers protocol frames: the real product and server still produce and consume every message, and only scenarios limited to Web can set the option."
+      "reason": "slowDownSocket() relays the browser's WebSocket to the local server unchanged and in order except for holding each subscribe frame by the sessionLoadLagMs a scenario gives, the way a loaded machine answers a reopened session late, and for keeping the serverMessageGapMs a scenario gives between two messages to the page, the way a slow connection delivers them one by one. It never fakes, edits or answers protocol frames: the real product and server still produce and consume every message, and only scenarios limited to Web can set the options."
     },
     {
       "file": "tests/e2e/surfaces/session-load-lag.ts",
       "rule": "no-flake-masking",
       "pattern": "setTimeout(",
-      "reason": "holdSessionSubscribe() postpones forwarding each subscribe frame by the sessionLoadLagMs a scenario gives, the way a loaded machine answers a reopened session late. No test or driver waits on this timer: the delay only makes a driver read that leans on timing instead of waiting for the loaded conversation fail, so it uncovers flakiness instead of hiding it. Only scenarios limited to Web can set the option."
+      "reason": "slowDownSocket() postpones forwarding each subscribe frame by the sessionLoadLagMs a scenario gives, the way a loaded machine answers a reopened session late, and spaces the messages to the page by its serverMessageGapMs, the way a slow connection does. No test or driver waits on these timers: the delays only make a driver read that leans on timing instead of waiting for the loaded conversation fail, or a picture that depends on two messages arriving together, so it uncovers flakiness instead of hiding it. Only scenarios limited to Web can set the option."
     }
   ],
   "testSwitches": [

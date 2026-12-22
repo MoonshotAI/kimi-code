@@ -29,9 +29,10 @@ export class PageObserver {
   }
 
   describe(): string {
-    return [...this.pages.values()]
+    const frames = [...this.pages.values()]
       .map((events, index) => [`page ${index + 1}`, ...events.slice(-FRAMES_KEPT).map((event) => ('withdrawn' in event ? 'the user takes a message back' : describeFrame(event)))].join('\n'))
       .join('\n\n');
+    return [...this.problems(), frames].join('\n\n');
   }
 
   private eventsOf(page: Page): PictureEvent[] {
