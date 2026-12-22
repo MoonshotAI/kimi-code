@@ -21,6 +21,7 @@ export function stubPluginService(options: StubPluginServiceOptions): IPluginSer
     onDidMutate: options.mutateEmitter?.event ?? (Event.None as IPluginService['onDidMutate']),
     withMcpServersSuspended: async (_id, task) => task(),
     listPlugins: async () => [],
+    pluginOrigin: () => undefined,
     installPlugin: async () => ({ id: '' }) as never,
     setPluginEnabled: async () => {},
     setPluginMcpServerEnabled: async () => {},

@@ -1,4 +1,5 @@
 import { effectScope, ref, watch } from 'vue';
+import { safeGetString, safeSetString } from '../lib/safeStorage';
 import { loadBundledFonts } from './loadBundledFonts';
 
 export type FontTarget = 'ui' | 'transcript' | 'code' | 'terminal';
@@ -42,22 +43,6 @@ export function systemFontKeyword(target: FontTarget): string {
 }
 
 const KEY_FONT_PREFS = 'kimi-web.fonts';
-
-function storageGet(key: string): string | null {
-  try {
-    return globalThis.localStorage.getItem(key);
-  } catch {
-    return null;
-  }
-}
-
-function storageSet(key: string, value: string): void {
-  try {
-    globalThis.localStorage.setItem(key, value);
-  } catch {
-    return;
-  }
-}
 
 function sanitizeFamily(input: unknown): string {
   if (typeof input !== 'string') return '';
@@ -161,7 +146,7 @@ export function fontCssVars(target: FontTarget, prefs: FontPrefs): [string, stri
 
 function loadFontPrefs(): FontPrefsMap {
   let stored: unknown = null;
-  const raw = storageGet(KEY_FONT_PREFS);
+  const raw = safeGetString(KEY_FONT_PREFS);
   if (raw !== null) {
     try {
       stored = JSON.parse(raw);
@@ -211,7 +196,7 @@ export function useFontPrefs() {
       [target]: sanitizeFontPrefs({ ...fontPrefs.value[target], ...patch }, target),
     };
     fontPrefs.value = next;
-    storageSet(KEY_FONT_PREFS, JSON.stringify(next));
+    safeSetString(KEY_FONT_PREFS, JSON.stringify(next));
   }
 
   return { fontPrefs, setFontPref };
