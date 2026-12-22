@@ -794,10 +794,14 @@ describe('SessionSubagentScopeCacheService', () => {
     const second = await svc.create({ agentId: 'agent-2' });
     completed(first.agentId);
     cache.dispose();
+
+    cacheService('1');
+    const third = await svc.create({ agentId: 'agent-3' });
     completed(second.agentId);
-    await new Promise<void>((resolve) => setImmediate(resolve));
+    completed(third.agentId);
+    await vi.waitFor(() => expect(svc.get(second.agentId)).toBeUndefined());
     expect(svc.get(first.agentId)).toBe(first);
-    expect(svc.get(second.agentId)).toBe(second);
+    expect(svc.get(third.agentId)).toBe(third);
   });
 
   it('reads and resumes share the replacement when the old generation is already closing', async () => {
