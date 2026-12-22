@@ -1,3 +1,5 @@
+import { join } from 'node:path';
+
 import {
   resetCapabilitiesCache,
   setCapabilities,
@@ -912,7 +914,9 @@ describe('native span links and group rows on the DOM host', () => {
     const detailRow = rowOf(vt, 'src/one.ts:1:export const one = 1;');
     expect(detailRow).toBeGreaterThan(grepRow);
 
-    const copied = await drag(vt, [0, rowOf(vt, '├ Read src/one.ts')], [WIDTH - 1, detailRow]);
+    const readRow = rowOf(vt, `├ Read ${join('src', 'one.ts')}`);
+    expect(readRow).toBeGreaterThan(summaryRow);
+    const copied = await drag(vt, [0, readRow], [WIDTH - 1, detailRow]);
     expect(copied).toBe('src/one.ts:1:export const one = 1;');
 
     state.transcriptContainer.setPresentationOptions({
