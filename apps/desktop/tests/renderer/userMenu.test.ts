@@ -733,11 +733,72 @@ describe('UserMenu usage submenu', () => {
     ]);
     const monthlyRow = rows[2]!;
     const label = monthlyRow.querySelector<HTMLElement>('.user-menu-usage-label')!;
+    const value = monthlyRow.querySelector<HTMLElement>('.user-menu-usage-value')!;
     const hint = monthlyRow.querySelector<HTMLElement>('.user-menu-usage-hint')!;
-    expect(getComputedStyle(label).textOverflow).not.toBe('ellipsis');
+    for (const item of [label, value]) {
+      expect(getComputedStyle(item).whiteSpace).toBe('nowrap');
+      expect(getComputedStyle(item).textOverflow).not.toBe('ellipsis');
+    }
     expect(getComputedStyle(hint).whiteSpace).not.toBe('nowrap');
+    expect(getComputedStyle(hint).wordBreak).toBe('keep-all');
     expect(getComputedStyle(hint).overflowWrap).toBe('break-word');
     expect(getComputedStyle(hint).textOverflow).not.toBe('ellipsis');
     expect(hint.textContent?.trim()).toMatch(/^Resets in 21d 20h 28m$/);
+  });
+
+  it('shows full text in a hover tooltip only when menu labels or row values are truncated', async () => {
+    const observers: ResizeObserverCallback[] = [];
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(private readonly cb: ResizeObserverCallback) {}
+        observe(): void {
+          observers.push(this.cb);
+        }
+        unobserve(): void {}
+        disconnect(): void {}
+      },
+    );
+    vi.useFakeTimers();
+    try {
+      mockManagedUserInfo.value = { ...baseUserInfo, userLevel: 10 };
+      const { el } = mountUserMenu('en');
+      const menu = await openMenu(el);
+      const upgrade = [...menu.querySelectorAll<HTMLElement>('.user-menu-item-label')].find(
+        (node) => node.textContent?.trim() === 'Upgrade membership',
+      );
+      if (!upgrade) throw new Error('Expected Upgrade membership menu item');
+      const values = [...menu.querySelectorAll<HTMLElement>('.user-menu-row-value')];
+      expect(values.map((node) => node.textContent?.trim())).toEqual(['System', 'English']);
+
+      let x = 0;
+      const hoverTooltip = async (target: HTMLElement): Promise<string | null> => {
+        for (let i = 0; i < 2; i++) {
+          x += 17;
+          target.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: x, clientY: 15 }));
+        }
+        await vi.advanceTimersByTimeAsync(200);
+        await nextTick();
+        const text = document.body.querySelector('.ui-tip__bubble')?.textContent?.trim() ?? null;
+        target.dispatchEvent(new MouseEvent('mouseout', { bubbles: true }));
+        await nextTick();
+        return text;
+      };
+
+      expect(await hoverTooltip(upgrade)).toBeNull();
+
+      for (const target of [upgrade, ...values]) {
+        Object.defineProperty(target, 'clientWidth', { value: 24, configurable: true });
+        Object.defineProperty(target, 'scrollWidth', { value: 120, configurable: true });
+      }
+      for (const cb of observers) cb([], {} as ResizeObserver);
+      await nextTick();
+
+      expect(await hoverTooltip(upgrade)).toBe('Upgrade membership');
+      expect(await hoverTooltip(values[0]!)).toBe('System');
+      expect(await hoverTooltip(values[1]!)).toBe('English');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
