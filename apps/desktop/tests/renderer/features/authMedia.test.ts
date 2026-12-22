@@ -7,7 +7,7 @@ const api = vi.hoisted(() => ({
   getSessionMediaBlob: vi.fn(),
 }));
 
-vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => ({
+vi.mock('../../../src/renderer/client/client', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   getClientApi: () => api,
 }));

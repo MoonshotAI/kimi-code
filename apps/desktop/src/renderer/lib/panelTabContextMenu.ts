@@ -1,5 +1,5 @@
 import { computed, ref, type Ref } from 'vue';
-import type { PanelCloseAction } from '@moonshot-ai/app-client/panel';
+import type { PanelCloseAction } from '../client/panel';
 import { registerBrowserOverlayMenu } from './browserOverlayMenu';
 
 export interface PanelTabContextItem {

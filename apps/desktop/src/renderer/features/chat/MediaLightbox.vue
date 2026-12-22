@@ -3,11 +3,11 @@ import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } fr
 import { useI18n } from 'vue-i18n';
 import AuthMedia from './AuthMedia.vue';
 import { Icon, IconButton, Menu, MenuItem, Tooltip, openDialogCount } from '@moonshot-ai/app-ui';
-import { openImagePreview, type ImagePreviewHandle } from '@moonshot-ai/app-client/lib';
-import { getClientApi } from '@moonshot-ai/app-client/client';
-import { OpenWithDefaultAppKey, RevealInFolderKey } from '@moonshot-ai/app-client/contracts';
-import { useWorkspaceViews } from '@moonshot-ai/app-client/composables';
-import { useWarningsStore } from '@moonshot-ai/app-client/stores';
+import { openImagePreview, type ImagePreviewHandle } from '../../client/lib';
+import { getClientApi } from '../../client/client';
+import { OpenWithDefaultAppKey, RevealInFolderKey } from '../../client/contracts';
+import { useWorkspaceViews } from '../../client/composables';
+import { useWarningsStore } from '../../client/stores';
 import { copyTextToClipboard } from '@moonshot-ai/app-core/lib';
 import type { ToolMedia } from '@moonshot-ai/app-core/client/types';
 

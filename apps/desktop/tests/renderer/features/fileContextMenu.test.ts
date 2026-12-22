@@ -9,10 +9,10 @@ vi.mock('@moonshot-ai/app-core/lib', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   copyTextToClipboard: (text: string) => lib.copy(text),
 }));
-vi.mock('@moonshot-ai/app-client/stores', () => ({
+vi.mock('../../../src/renderer/client/stores', () => ({
   useWarningsStore: () => ({ pushWarning: vi.fn() }),
 }));
-vi.mock('@moonshot-ai/app-client/composables', async () => {
+vi.mock('../../../src/renderer/client/composables', async () => {
   const { toRef } = await import('vue');
   return {
     useDeviceFs: () => ({ getFsHome: workspaceLocation.getFsHome }),
@@ -24,7 +24,7 @@ vi.mock('@moonshot-ai/app-client/composables', async () => {
 });
 
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import { OpenInServiceKey, OpenWithDefaultAppKey, RevealInFolderKey, type OpenInService } from '@moonshot-ai/app-client/contracts';
+import { OpenInServiceKey, OpenWithDefaultAppKey, RevealInFolderKey, type OpenInService } from '../../../src/renderer/client/contracts';
 import FileContextMenuHost from '../../../src/renderer/features/chat/FileContextMenuHost.vue';
 import {
   closeFileContextMenu,

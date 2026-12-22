@@ -1,5 +1,5 @@
 import { onScopeDispose, ref, watch } from 'vue';
-import type { FetchTurnFileChanges } from '@moonshot-ai/app-client/contracts';
+import type { FetchTurnFileChanges } from '../../client/contracts';
 import type { TurnFileHistoryChange } from '@moonshot-ai/app-core/api';
 import { logWarn } from '@moonshot-ai/app-core/lib';
 

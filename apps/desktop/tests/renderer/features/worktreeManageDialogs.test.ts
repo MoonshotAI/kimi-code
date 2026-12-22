@@ -2,9 +2,9 @@
 import { nextTick } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppWorktree, AppWorktreeRisk, RemoveWorktreeResult } from '@moonshot-ai/app-core/api';
-import { initClientApi, resetClientApi, resetKimiClientDeps, setKimiClientDeps } from '@moonshot-ai/app-client/client';
-import { resetWorktreeManageDialogs, useWorktreeManageDialogs } from '@moonshot-ai/app-client/composables';
-import { worktreesStore } from '@moonshot-ai/app-client/stores';
+import { initClientApi, resetClientApi, resetKimiClientDeps, setKimiClientDeps } from '../../../src/renderer/client/client';
+import { resetWorktreeManageDialogs, useWorktreeManageDialogs } from '../../../src/renderer/client/composables';
+import { worktreesStore } from '../../../src/renderer/client/stores';
 import {
   createFakeKimiWebApi,
   appWorktree,
@@ -13,7 +13,7 @@ import {
   worktreeManageApi,
   worktreeRemoveFailed,
   worktreeRisk,
-} from '@moonshot-ai/app-client/testing';
+} from '../../../src/renderer/client/testing';
 import ManageDialogHost from '../../../src/renderer/features/worktree/ManageDialogHost.vue';
 import { cleanup, msg, render, screen, textOf, within } from './helpers/dom';
 

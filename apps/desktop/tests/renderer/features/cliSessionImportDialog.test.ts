@@ -10,9 +10,9 @@ import type {
   AppWorkspace,
   ListSessionsInput,
 } from '@moonshot-ai/app-core/api';
-import { initClientApi, resetClientApi, startKimiClient } from '@moonshot-ai/app-client/client';
-import { cliSessionImportStore, sessionsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
-import { createFakeKimiWebApi } from '@moonshot-ai/app-client/testing';
+import { initClientApi, resetClientApi, startKimiClient } from '../../../src/renderer/client/client';
+import { cliSessionImportStore, sessionsStore, workspacesStore } from '../../../src/renderer/client/stores';
+import { createFakeKimiWebApi } from '../../../src/renderer/client/testing';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { deferred } from '@moonshot-ai/testkit/fixtures';
 
@@ -21,8 +21,8 @@ const { selectSession, toastSpy } = vi.hoisted(() => ({
   toastSpy: vi.fn(),
 }));
 
-vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@moonshot-ai/app-client/client')>()),
+vi.mock('../../../src/renderer/client/client', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../src/renderer/client/client')>()),
   useKimiWebClient: () => ({ selectSession }),
   toast: toastSpy,
 }));

@@ -2,8 +2,8 @@
 import { useI18n } from 'vue-i18n';
 import type { WorkspaceView } from '@moonshot-ai/app-core/client/types';
 import { nativePath } from '@moonshot-ai/app-core/lib';
-import { useSessionViews, useWorkspaceViews } from '@moonshot-ai/app-client/composables';
-import { hostsStore } from '@moonshot-ai/app-client/stores';
+import { useSessionViews, useWorkspaceViews } from '../../client/composables';
+import { hostsStore } from '../../client/stores';
 import WorkspaceIcon from '../WorkspaceIcon.vue';
 import { useWorkspaceRename } from './useWorkspaceRename';
 import { Icon, IconButton, isImeKeyEvent } from '@moonshot-ai/app-ui';

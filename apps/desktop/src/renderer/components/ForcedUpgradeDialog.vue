@@ -4,8 +4,8 @@ import { useI18n } from 'vue-i18n';
 import { Button, Dialog } from '@moonshot-ai/app-ui';
 import { formatDuration } from '@moonshot-ai/app-core/lib';
 import { Markdown } from '@moonshot-ai/app-markdown';
-import { useUpdateStatus } from '@moonshot-ai/app-client/composables';
-import { configStore } from '@moonshot-ai/app-client/stores';
+import { useUpdateStatus } from '../client/composables';
+import { configStore } from '../client/stores';
 import { createForcedUpgradeController, resolveForcedUpgradeChannel } from '../lib/forcedUpgrade';
 import { getKimiWebApi } from '../api';
 

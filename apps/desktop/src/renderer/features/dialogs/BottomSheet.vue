@@ -2,7 +2,7 @@
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon, openDialogCount, openSheetCount } from '@moonshot-ai/app-ui';
-import { settleDraggedElement, usePointerDragSession } from '@moonshot-ai/app-client/composables';
+import { settleDraggedElement, usePointerDragSession } from '../../client/composables';
 
 const FOCUSABLE =
   'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';

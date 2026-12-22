@@ -1,5 +1,5 @@
 import { computed, nextTick, ref, watch, type MaybeRefOrGetter, type Ref } from 'vue';
-import { usePlugins, type PluginViewModel } from '@moonshot-ai/app-client/composables';
+import { usePlugins, type PluginViewModel } from '../../../client/composables';
 
 export type PluginSourceView = 'marketplace' | 'installed';
 

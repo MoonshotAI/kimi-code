@@ -12,7 +12,7 @@ import {
   usePlugins,
   useMcpAuthorization,
   type PluginViewModel,
-} from '@moonshot-ai/app-client/composables';
+} from '../../../client/composables';
 import type { AppPluginCapabilities } from '@moonshot-ai/app-core/api';
 import PluginActions from './PluginActions.vue';
 import PluginCapabilities from './PluginCapabilities.vue';

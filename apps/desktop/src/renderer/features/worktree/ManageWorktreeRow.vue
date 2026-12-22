@@ -2,7 +2,7 @@
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Badge, Checkbox, Icon, IconButton, Link, Spinner, Tooltip } from '@moonshot-ai/app-ui';
-import { formatWorktreeSize, worktreeFailureText, type WorktreeManageRow } from '@moonshot-ai/app-client/lib';
+import { formatWorktreeSize, worktreeFailureText, type WorktreeManageRow } from '../../client/lib';
 import WorktreeOutput from './WorktreeOutput.vue';
 
 const props = defineProps<{

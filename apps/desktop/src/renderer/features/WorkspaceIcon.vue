@@ -2,7 +2,7 @@
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon, StatusDot, type IconSize } from '@moonshot-ai/app-ui';
-import { hostsStore } from '@moonshot-ai/app-client/stores';
+import { hostsStore } from '../client/stores';
 
 const props = withDefaults(defineProps<{
   hostId?: string;

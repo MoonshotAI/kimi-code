@@ -33,17 +33,17 @@ const fakes = vi.hoisted(() => ({
   staleness: null as unknown as Record<string, unknown>,
 }));
 
-vi.mock('@moonshot-ai/app-client/client', () => ({
+vi.mock('../../../src/renderer/client/client', () => ({
   useKimiWebClient: () => fakes.client,
 }));
 
-vi.mock('@moonshot-ai/app-client/stores', () => ({
+vi.mock('../../../src/renderer/client/stores', () => ({
   filesStore: () => fakes.files,
   workspacesStore: () => fakes.workspaces,
 }));
 
-vi.mock('@moonshot-ai/app-client/contracts', () => ({ track: vi.fn() }));
-vi.mock('@moonshot-ai/app-client/composables', async () => {
+vi.mock('../../../src/renderer/client/contracts', () => ({ track: vi.fn() }));
+vi.mock('../../../src/renderer/client/composables', async () => {
   const { toRef } = await import('vue');
   return {
     useWorkspaceViews: () => ({

@@ -2,7 +2,7 @@
 import { createApp, h, nextTick, ref, type App } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import { useSelectionQuoteBubble } from '../../../packages/app-client/src/composables/useSelectionQuoteBubble';
+import { useSelectionQuoteBubble } from '../../../src/renderer/client/composables/useSelectionQuoteBubble';
 import SelectionActionBubble from '../../../src/renderer/features/chat/SelectionActionBubble.vue';
 
 const keyMocks = vi.hoisted(() => ({ apple: null as boolean | null, sendWithModifier: false }));
@@ -13,8 +13,8 @@ vi.mock('@moonshot-ai/app-core/lib', async (importOriginal) => {
   return { ...actual, isApplePlatform: () => keyMocks.apple ?? actual.isApplePlatform() };
 });
 
-vi.mock('@moonshot-ai/app-client/contracts', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@moonshot-ai/app-client/contracts')>();
+vi.mock('../../../src/renderer/client/contracts', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../src/renderer/client/contracts')>();
   return {
     ...actual,
     resolveComposerBinding: ((name, ctx) =>
@@ -24,8 +24,8 @@ vi.mock('@moonshot-ai/app-client/contracts', async (importOriginal) => {
   };
 });
 
-vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@moonshot-ai/app-client/composables')>();
+vi.mock('../../../src/renderer/client/composables', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../src/renderer/client/composables')>();
   const vue = await import('vue');
   return { ...actual, useIsMobile: () => vue.ref(bubbleEnv.mobile) };
 });

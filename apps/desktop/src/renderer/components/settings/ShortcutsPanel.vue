@@ -30,7 +30,7 @@ import {
   useShortcutOverrides,
 } from '../../composables/useShortcuts';
 import { track } from '../../lib/track';
-import { isDebugModeEnabled } from '@moonshot-ai/app-client/trace';
+import { isDebugModeEnabled } from '../../client/lib/trace';
 import type { ShortcutActionId } from '../../../shared/action-ids';
 
 const { t } = useI18n();

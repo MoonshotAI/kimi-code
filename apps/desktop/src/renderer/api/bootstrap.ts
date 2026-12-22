@@ -10,7 +10,7 @@ import {
   traceWsLifecycle,
   traceWsOut,
   traceKeyEvent as recordKeyEvent,
-} from '@moonshot-ai/app-client/trace';
+} from '../client/lib/trace';
 import { getCredential, markAuthRequired } from '@moonshot-ai/app-core/lib';
 import { readKimiApiConfig } from './config';
 import type { KimiWebApi } from './types';

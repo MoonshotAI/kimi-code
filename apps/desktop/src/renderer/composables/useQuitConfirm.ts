@@ -3,7 +3,7 @@ import type {
   ConfirmCheckboxResult,
   ConfirmMessageBlock,
   ConfirmOptions,
-} from '@moonshot-ai/app-client/composables';
+} from '../client/composables';
 import type { Translator } from '@moonshot-ai/app-core/contracts';
 import {
   updateRestartContent,

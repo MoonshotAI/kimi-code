@@ -3,10 +3,10 @@ import { computed, inject, nextTick, onBeforeUnmount, provide, ref, watch } from
 import { useI18n } from 'vue-i18n';
 import { Icon, Spinner } from '@moonshot-ai/app-ui';
 
-import { usePanelScroll } from '@moonshot-ai/app-client/composables';
-import { ModelDisplayKey, SubagentEffortKey } from '@moonshot-ai/app-client/contracts';
+import { usePanelScroll } from '../../client/composables';
+import { ModelDisplayKey, SubagentEffortKey } from '../../client/contracts';
 import { PinScrollKey } from '@moonshot-ai/app-core/contracts';
-import { panelApiKey } from '@moonshot-ai/app-client/panel';
+import { panelApiKey } from '../../client/panel';
 import { ComposerText } from '@moonshot-ai/app-composer/transcript';
 import type { AgentMember, ChatTurn, OpenMediaRequest } from '@moonshot-ai/app-core/client/types';
 import ChatPane from './ChatPane.vue';

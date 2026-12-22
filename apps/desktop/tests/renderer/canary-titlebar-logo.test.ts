@@ -5,7 +5,7 @@ import { createApp, h, type App } from 'vue';
 const mocks = vi.hoisted(() => ({ isCanaryBuild: { value: false } }));
 
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }));
-vi.mock('@moonshot-ai/app-client/composables', () => ({
+vi.mock('../../src/renderer/client/composables', () => ({
   useCanaryChannel: () => ({ isCanaryBuild: mocks.isCanaryBuild }),
 }));
 vi.mock('@moonshot-ai/app-ui', () => ({

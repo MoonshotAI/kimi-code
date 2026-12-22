@@ -2,16 +2,16 @@
 import { createApp, h, type App } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import { OpenWithDefaultAppKey } from '@moonshot-ai/app-client/contracts';
+import { OpenWithDefaultAppKey } from '../../../src/renderer/client/contracts';
 import { OpenHtmlFileInPanelKey } from '@moonshot-ai/app-core/contracts';
 import HtmlOpenActions from '../../../src/renderer/features/HtmlOpenActions.vue';
 
 const warnings = vi.hoisted(() => ({ pushWarning: vi.fn() }));
 const workspaces = vi.hoisted(() => ({ isLocalWorkspace: true }));
-vi.mock('@moonshot-ai/app-client/stores', () => ({
+vi.mock('../../../src/renderer/client/stores', () => ({
   useWarningsStore: () => warnings,
 }));
-vi.mock('@moonshot-ai/app-client/composables', async () => {
+vi.mock('../../../src/renderer/client/composables', async () => {
   const { toRef } = await import('vue');
   return { useWorkspaceViews: () => ({ isLocalWorkspace: toRef(() => workspaces.isLocalWorkspace) }) };
 });

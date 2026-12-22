@@ -12,8 +12,8 @@ import SessionHoverCard from './worktree/SessionHoverCard.vue';
 import SessionWorktreeIcon from './worktree/SessionWorktreeIcon.vue';
 import { pullRequestIcon, pullRequestStateKey } from './worktree/sessionDirectoryDisplay';
 import { useSessionHoverCard } from './sidebar/useSessionHoverCard';
-import { track } from '@moonshot-ai/app-client/contracts';
-import { configStore, sessionsStore, sessionViewsStore } from '@moonshot-ai/app-client/stores';
+import { track } from '../client/contracts';
+import { configStore, sessionsStore, sessionViewsStore } from '../client/stores';
 import { useSidebarTabs } from '@moonshot-ai/app-core/composables';
 import { sessionDisplayStatus } from '@moonshot-ai/app-core/lib';
 

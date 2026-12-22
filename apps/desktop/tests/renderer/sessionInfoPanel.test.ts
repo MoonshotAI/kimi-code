@@ -7,9 +7,9 @@ import { useContextInspector } from '@moonshot-ai/app-core/composables';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { Icon, IconResolverKey } from '@moonshot-ai/app-ui';
 import { getIcon, type IconName } from '@moonshot-ai/app-ui/icons';
-import { noopProductTracker, setProductTracker } from '@moonshot-ai/app-client/contracts';
-import type { SessionContextInfoState, SessionFolderInfoRow } from '@moonshot-ai/app-client/stores';
-import { appSession, sessionWorktree } from '@moonshot-ai/app-client/testing';
+import { noopProductTracker, setProductTracker } from '../../src/renderer/client/contracts';
+import type { SessionContextInfoState, SessionFolderInfoRow } from '../../src/renderer/client/stores';
+import { appSession, sessionWorktree } from '../../src/renderer/client/testing';
 import type { AppSession, AppSessionWorktree, AppWorktreeSetup, GitStatusEntry } from '@moonshot-ai/app-core/api';
 import type { SessionWorktreeDisplay } from '../../src/renderer/features/support';
 
@@ -63,15 +63,15 @@ const sessionState = vi.hoisted(() => ({
   workspaceIdForSession: (session: { workspaceId?: string }) => session.workspaceId ?? '',
 }));
 
-vi.mock('@moonshot-ai/app-client/stores', () => ({
+vi.mock('../../src/renderer/client/stores', () => ({
   sessionsStore: () => sessionState,
   workspacesStore: () => sessionState,
 }));
 
-vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => {
+vi.mock('../../src/renderer/client/composables', async (importOriginal) => {
   const { toRef } = await import('vue');
   return {
-    ...(await importOriginal<typeof import('@moonshot-ai/app-client/composables')>()),
+    ...(await importOriginal<typeof import('../../src/renderer/client/composables')>()),
     useSessionInfo: () => store,
     useWorkspaceViews: () => ({ mergedWorkspaces: toRef(() => sessionState.mergedWorkspaces) }),
   };

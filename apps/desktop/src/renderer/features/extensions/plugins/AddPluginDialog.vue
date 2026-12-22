@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Button, Dialog, Input } from '@moonshot-ai/app-ui';
-import { CUSTOM_INSTALL_ROW_ID, usePlugins } from '@moonshot-ai/app-client/composables';
+import { CUSTOM_INSTALL_ROW_ID, usePlugins } from '../../../client/composables';
 import { pluginErrorMessage } from './pluginErrorMessage';
 
 defineProps<{ open: boolean }>();

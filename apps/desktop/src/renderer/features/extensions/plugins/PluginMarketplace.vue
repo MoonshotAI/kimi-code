@@ -2,7 +2,7 @@
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { EmptyState } from '@moonshot-ai/app-ui';
-import { usePlugins, type PluginViewModel } from '@moonshot-ai/app-client/composables';
+import { usePlugins, type PluginViewModel } from '../../../client/composables';
 import PluginSectionList from './PluginSectionList.vue';
 
 const props = withDefaults(defineProps<{ search?: string }>(), { search: '' });

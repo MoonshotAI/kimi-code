@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, type ComponentPublicInstance } from 'vue';
 import { HistoryStateKey } from '@moonshot-ai/app-core/contracts';
-import { NotifyUserEnabledKey } from '@moonshot-ai/app-client/contracts';
+import { NotifyUserEnabledKey } from '../../client/contracts';
 import type { OpenMediaRequest, ToolCall } from '@moonshot-ai/app-core/client/types';
 import { resolveToolRenderer } from './tool-calls/toolRegistry';
 import NotifyUserTool from './tool-calls/NotifyUserTool.vue';

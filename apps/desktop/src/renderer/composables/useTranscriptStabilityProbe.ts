@@ -1,5 +1,5 @@
 import { onBeforeUnmount, watch, type Ref } from 'vue';
-import { useCanaryChannel } from '@moonshot-ai/app-client/composables';
+import { useCanaryChannel } from '../client/composables';
 import { createStabilityProbe, logWarn, type StabilityEvent, type StabilityProbe } from '@moonshot-ai/app-core/lib';
 
 const LOG_WINDOW_MS = 60_000;

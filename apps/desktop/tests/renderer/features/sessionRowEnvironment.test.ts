@@ -3,10 +3,10 @@ import { nextTick, reactive } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Session } from '@moonshot-ai/app-core/client/types';
 import { OpenSidebarBrowserUrlKey } from '@moonshot-ai/app-core/contracts';
-import { initClientApi, resetClientApi } from '@moonshot-ai/app-client/client';
-import { checkOperationFailures, createFakeKimiWebApi } from '@moonshot-ai/app-client/testing';
-import { clientPinia, sessionsStore, warningsStore } from '@moonshot-ai/app-client/stores';
-import { noopProductTracker, setProductTracker } from '@moonshot-ai/app-client/contracts';
+import { initClientApi, resetClientApi } from '../../../src/renderer/client/client';
+import { checkOperationFailures, createFakeKimiWebApi } from '../../../src/renderer/client/testing';
+import { clientPinia, sessionsStore, warningsStore } from '../../../src/renderer/client/stores';
+import { noopProductTracker, setProductTracker } from '../../../src/renderer/client/contracts';
 import SessionRow from '../../../src/renderer/features/SessionRow.vue';
 import { cleanup, msg, render, screen, within, type Rendered } from './helpers/dom';
 

@@ -1,4 +1,4 @@
-import { dismissToastByKey, nextToastKey, onToast, toast } from '@moonshot-ai/app-client/client';
+import { dismissToastByKey, nextToastKey, onToast, toast } from '../client/client';
 import type { ToastOptions } from '@moonshot-ai/app-ui';
 import { getKimiWebApi } from '../api';
 import { i18n } from '../i18n';

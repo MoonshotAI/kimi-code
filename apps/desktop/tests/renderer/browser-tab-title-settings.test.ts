@@ -2,8 +2,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createApp, defineComponent, h, nextTick, type App } from 'vue';
 import { STORAGE_KEYS } from '@moonshot-ai/app-core/lib';
-import { resetClientApi, resetKimiClientDeps } from '@moonshot-ai/app-client/client';
-import { createFakeKimiWebApi } from '@moonshot-ai/app-client/testing';
+import { resetClientApi, resetKimiClientDeps } from '../../src/renderer/client/client';
+import { createFakeKimiWebApi } from '../../src/renderer/client/testing';
 
 vi.mock('@moonshot-ai/app-markdown', () => ({
   Markdown: defineComponent({ render: () => h('div') }),
@@ -36,8 +36,8 @@ describe('BrowserTabTitleSetting placement and interactions', () => {
     });
     const { IconResolverKey } = await import('@moonshot-ai/app-ui');
     const { KimiI18nKey } = await import('@moonshot-ai/app-i18n');
-    const { initClientApi, setKimiClientDeps, startKimiClient } = await import('@moonshot-ai/app-client/client');
-    const { clientPinia } = await import('@moonshot-ai/app-client/stores');
+    const { initClientApi, setKimiClientDeps, startKimiClient } = await import('../../src/renderer/client/client');
+    const { clientPinia } = await import('../../src/renderer/client/stores');
     const { default: i18n } = await import('../../src/renderer/i18n');
     const { default: SettingsDialog } = await import(
       '../../src/renderer/components/settings/SettingsDialog.vue'
@@ -72,9 +72,9 @@ describe('BrowserTabTitleSetting placement and interactions', () => {
     vi.stubGlobal('kimiDesktop', undefined);
     const { IconResolverKey } = await import('@moonshot-ai/app-ui');
     const { KimiI18nKey } = await import('@moonshot-ai/app-i18n');
-    const { initClientApi, setKimiClientDeps, startKimiClient } = await import('@moonshot-ai/app-client/client');
-    const { useBrowserTabTitle } = await import('@moonshot-ai/app-client/composables');
-    const { clientPinia } = await import('@moonshot-ai/app-client/stores');
+    const { initClientApi, setKimiClientDeps, startKimiClient } = await import('../../src/renderer/client/client');
+    const { useBrowserTabTitle } = await import('../../src/renderer/client/composables');
+    const { clientPinia } = await import('../../src/renderer/client/stores');
     const { default: i18n } = await import('../../src/renderer/i18n');
     const { default: SettingsDialog } = await import(
       '../../src/renderer/components/settings/SettingsDialog.vue'

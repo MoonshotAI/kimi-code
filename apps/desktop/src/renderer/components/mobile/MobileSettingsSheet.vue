@@ -4,10 +4,10 @@ import { useI18n } from 'vue-i18n';
 import type { ConversationStatus, PermissionMode } from '../../types';
 import type { ManagedUserInfo, ManagedWorkspace, ThinkingLevel } from '../../api/types';
 import { showWorkspaceSwitchFailureToast } from '../../lib/workspaceSwitchToast';
-import type { ColorScheme, FontScale } from '@moonshot-ai/app-client/client';
-import { toast, useKimiWebClient } from '@moonshot-ai/app-client/client';
-import { effortSwitchStore } from '@moonshot-ai/app-client/stores';
-import { runningSendModeOptions, useAccount, useActivityRunFolding, useBrowserTabTitle, useConfirmDialog, useRunningSendMode, useTurnFolding, type RunningSendMode, type SettingsHighlightKey } from '@moonshot-ai/app-client/composables';
+import type { ColorScheme, FontScale } from '../../client/client';
+import { toast, useKimiWebClient } from '../../client/client';
+import { effortSwitchStore } from '../../client/stores';
+import { runningSendModeOptions, useAccount, useActivityRunFolding, useBrowserTabTitle, useConfirmDialog, useRunningSendMode, useTurnFolding, type RunningSendMode, type SettingsHighlightKey } from '../../client/composables';
 import {
   isRcLocation,
   managedWorkspaceDisplayName,

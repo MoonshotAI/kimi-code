@@ -5,19 +5,19 @@ import type { AppProvider } from '@moonshot-ai/app-core/api';
 
 const client = vi.hoisted(() => ({ current: undefined as unknown }));
 
-vi.mock('@moonshot-ai/app-client/client', () => ({
+vi.mock('../../../src/renderer/client/client', () => ({
   useKimiWebClient: () => client.current,
 }));
 
-vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@moonshot-ai/app-client/composables')>()),
+vi.mock('../../../src/renderer/client/composables', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../src/renderer/client/composables')>()),
   useProviderRegistryActions: () => ({
     deleteProviderRegistry: (id: string) =>
       (client.current as { deleteProviderRegistry: (id: string) => Promise<boolean> }).deleteProviderRegistry(id),
   }),
 }));
 
-import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
+import { useConfirmDialog } from '../../../src/renderer/client/composables';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { IconResolverKey } from '@moonshot-ai/app-ui';
 

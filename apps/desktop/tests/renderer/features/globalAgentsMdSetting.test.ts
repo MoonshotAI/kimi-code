@@ -11,7 +11,7 @@ const fakes = vi.hoisted(() => ({
   confirm: vi.fn(),
 }));
 
-vi.mock('@moonshot-ai/app-client/client', () => ({
+vi.mock('../../../src/renderer/client/client', () => ({
   useKimiWebClient: () => ({
     loadServerHome: async () => '/home/.kimi-code',
     readHostTextFile: fakes.readHostTextFile,
@@ -20,7 +20,7 @@ vi.mock('@moonshot-ai/app-client/client', () => ({
   toast: fakes.toast,
 }));
 
-vi.mock('@moonshot-ai/app-client/composables', () => ({
+vi.mock('../../../src/renderer/client/composables', () => ({
   useConfirmDialog: () => ({ confirm: fakes.confirm }),
 }));
 

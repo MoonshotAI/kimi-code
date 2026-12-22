@@ -51,7 +51,7 @@ import {
   traceRestRequest,
   traceToJsonl,
   traceWsIn,
-} from '@moonshot-ai/app-client/trace';
+} from '../../src/renderer/client/lib/trace';
 
 describe('bounded Web trace', () => {
   beforeEach(() => {

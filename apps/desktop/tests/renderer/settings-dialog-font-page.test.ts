@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest';
 import { createApp, defineComponent, h, nextTick, type App } from 'vue';
-import { resetClientApi, resetKimiClientDeps } from '@moonshot-ai/app-client/client';
-import { createFakeKimiWebApi } from '@moonshot-ai/app-client/testing';
+import { resetClientApi, resetKimiClientDeps } from '../../src/renderer/client/client';
+import { createFakeKimiWebApi } from '../../src/renderer/client/testing';
 
 vi.mock('@moonshot-ai/app-markdown', () => ({
   Markdown: defineComponent({ render: () => h('div') }),
@@ -28,8 +28,8 @@ async function flush(): Promise<void> {
 it('grows the real Settings dialog to fit a font page and handles Escape from its focused back button', async () => {
   const { IconResolverKey } = await import('@moonshot-ai/app-ui');
   const { KimiI18nKey } = await import('@moonshot-ai/app-i18n');
-  const { initClientApi, setKimiClientDeps, startKimiClient } = await import('@moonshot-ai/app-client/client');
-  const { clientPinia } = await import('@moonshot-ai/app-client/stores');
+  const { initClientApi, setKimiClientDeps, startKimiClient } = await import('../../src/renderer/client/client');
+  const { clientPinia } = await import('../../src/renderer/client/stores');
   const { default: i18n } = await import('../../src/renderer/i18n');
   const { default: SettingsDialog } = await import('../../src/renderer/components/settings/SettingsDialog.vue');
   initClientApi(createFakeKimiWebApi());
@@ -90,9 +90,9 @@ it('opens Agent & Sessions on initialTab="agent", scrolls to and highlights runn
   });
   const { IconResolverKey } = await import('@moonshot-ai/app-ui');
   const { KimiI18nKey } = await import('@moonshot-ai/app-i18n');
-  const { initClientApi, setKimiClientDeps, startKimiClient } = await import('@moonshot-ai/app-client/client');
-  const { useRunningSendMode } = await import('@moonshot-ai/app-client');
-  const { clientPinia } = await import('@moonshot-ai/app-client/stores');
+  const { initClientApi, setKimiClientDeps, startKimiClient } = await import('../../src/renderer/client/client');
+  const { useRunningSendMode } = await import('../../src/renderer/client');
+  const { clientPinia } = await import('../../src/renderer/client/stores');
   const { default: i18n } = await import('../../src/renderer/i18n');
   const { default: SettingsDialog } = await import('../../src/renderer/components/settings/SettingsDialog.vue');
   initClientApi(createFakeKimiWebApi());
@@ -155,9 +155,9 @@ it('exposes confirmDiscard so external shortcut or menu toggles respect unsaved 
   });
   const { IconResolverKey } = await import('@moonshot-ai/app-ui');
   const { KimiI18nKey } = await import('@moonshot-ai/app-i18n');
-  const { initClientApi, setKimiClientDeps, startKimiClient } = await import('@moonshot-ai/app-client/client');
-  const { useConfirmDialog } = await import('@moonshot-ai/app-client/composables');
-  const { clientPinia } = await import('@moonshot-ai/app-client/stores');
+  const { initClientApi, setKimiClientDeps, startKimiClient } = await import('../../src/renderer/client/client');
+  const { useConfirmDialog } = await import('../../src/renderer/client/composables');
+  const { clientPinia } = await import('../../src/renderer/client/stores');
   const { default: i18n } = await import('../../src/renderer/i18n');
   const { default: SettingsDialog } = await import('../../src/renderer/components/settings/SettingsDialog.vue');
   initClientApi(createFakeKimiWebApi({
@@ -216,8 +216,8 @@ it('exposes confirmDiscard so external shortcut or menu toggles respect unsaved 
 it('groups and filters archived sessions by project under its name, and by session directory when the project is not listed', async () => {
   const { IconResolverKey } = await import('@moonshot-ai/app-ui');
   const { KimiI18nKey } = await import('@moonshot-ai/app-i18n');
-  const { initClientApi, setKimiClientDeps, startKimiClient } = await import('@moonshot-ai/app-client/client');
-  const { clientPinia, workspacesStore } = await import('@moonshot-ai/app-client/stores');
+  const { initClientApi, setKimiClientDeps, startKimiClient } = await import('../../src/renderer/client/client');
+  const { clientPinia, workspacesStore } = await import('../../src/renderer/client/stores');
   const { default: i18n } = await import('../../src/renderer/i18n');
   const { default: SettingsDialog } = await import('../../src/renderer/components/settings/SettingsDialog.vue');
   const archived = (title: string, workspaceId: string, cwd: string) => ({
@@ -278,8 +278,8 @@ it('groups and filters archived sessions by project under its name, and by sessi
 it('shows each archived project path beside its name so two projects named alike stay apart', async () => {
   const { IconResolverKey } = await import('@moonshot-ai/app-ui');
   const { KimiI18nKey } = await import('@moonshot-ai/app-i18n');
-  const { initClientApi, setKimiClientDeps, startKimiClient } = await import('@moonshot-ai/app-client/client');
-  const { clientPinia, workspacesStore } = await import('@moonshot-ai/app-client/stores');
+  const { initClientApi, setKimiClientDeps, startKimiClient } = await import('../../src/renderer/client/client');
+  const { clientPinia, workspacesStore } = await import('../../src/renderer/client/stores');
   const { default: i18n } = await import('../../src/renderer/i18n');
   const { default: SettingsDialog } = await import('../../src/renderer/components/settings/SettingsDialog.vue');
   const archived = (title: string, workspaceId: string, cwd: string) => ({

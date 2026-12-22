@@ -9,7 +9,7 @@ const preview = vi.hoisted(() => ({
   contextMenu: null as null | ((pos: { x: number; y: number }) => void),
 }));
 
-vi.mock('@moonshot-ai/app-client/lib', async (importOriginal) => ({
+vi.mock('../../../src/renderer/client/lib', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   openImagePreview: (options: { images: unknown; index: unknown; onOpen?: () => void; onImageContextMenu: (pos: { x: number; y: number }) => void }) => {
     preview.open({ images: options.images, index: options.index });
@@ -18,18 +18,18 @@ vi.mock('@moonshot-ai/app-client/lib', async (importOriginal) => ({
     return { close: () => {}, currentIndex: () => 0, currentSrc: () => null };
   },
 }));
-vi.mock('@moonshot-ai/app-client/stores', () => ({
+vi.mock('../../../src/renderer/client/stores', () => ({
   useWarningsStore: () => ({ push: () => {} }),
 }));
-vi.mock('@moonshot-ai/app-client/composables', async () => {
+vi.mock('../../../src/renderer/client/composables', async () => {
   const { toRef } = await import('vue');
   return { useWorkspaceViews: () => ({ isLocalWorkspace: toRef(() => workspaceLocation.local.value) }) };
 });
 
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import { initClientApi, resetClientApi } from '@moonshot-ai/app-client/client';
-import { createFakeKimiWebApi } from '@moonshot-ai/app-client/testing';
-import { OpenWithDefaultAppKey, RevealInFolderKey } from '@moonshot-ai/app-client/contracts';
+import { initClientApi, resetClientApi } from '../../../src/renderer/client/client';
+import { createFakeKimiWebApi } from '../../../src/renderer/client/testing';
+import { OpenWithDefaultAppKey, RevealInFolderKey } from '../../../src/renderer/client/contracts';
 import MediaLightbox from '../../../src/renderer/features/chat/MediaLightbox.vue';
 
 let app: App | null = null;

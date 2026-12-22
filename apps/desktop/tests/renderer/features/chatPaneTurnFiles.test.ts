@@ -15,7 +15,7 @@ vi.mock('@moonshot-ai/app-markdown', async () => {
   };
 });
 
-vi.mock('@moonshot-ai/app-client/client', async () => {
+vi.mock('../../../src/renderer/client/client', async () => {
   const vue = await import('vue');
   return {
     useKimiWebClient: () => ({
@@ -34,7 +34,7 @@ vi.mock('@moonshot-ai/app-client/client', async () => {
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import type { ChatTurn } from '@moonshot-ai/app-core/client/types';
 import type { TurnFileHistoryChange } from '@moonshot-ai/app-core/api';
-import { FetchTurnFileChangesKey, type FetchTurnFileChanges, type TurnFileChangesResult } from '@moonshot-ai/app-client/contracts';
+import { FetchTurnFileChangesKey, type FetchTurnFileChanges, type TurnFileChangesResult } from '../../../src/renderer/client/contracts';
 import ChatPane from '../../../src/renderer/features/chat/ChatPane.vue';
 
 const write = (id: string, path: string) => ({ id, name: 'write', arg: JSON.stringify({ path, content: '' }), status: 'ok', output: ['done'] });

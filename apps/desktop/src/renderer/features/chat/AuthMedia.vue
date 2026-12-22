@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { getClientApi } from '@moonshot-ai/app-client/client';
+import { getClientApi } from '../../client/client';
 
 const props = withDefaults(
   defineProps<{

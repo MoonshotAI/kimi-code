@@ -3,10 +3,10 @@ import { createApp, h, nextTick, type App, type Component } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { KimiWebApi } from '@moonshot-ai/app-core/api';
-import { initClientApi, resetClientApi } from '@moonshot-ai/app-client/client';
-import { createFakeKimiWebApi } from '@moonshot-ai/app-client/testing';
-import { InsertPathMentionKey, RevealInFolderKey } from '@moonshot-ai/app-client/contracts';
-import { clientPinia, filesStore, workspacesStore } from '@moonshot-ai/app-client/stores';
+import { initClientApi, resetClientApi } from '../../../src/renderer/client/client';
+import { createFakeKimiWebApi } from '../../../src/renderer/client/testing';
+import { InsertPathMentionKey, RevealInFolderKey } from '../../../src/renderer/client/contracts';
+import { clientPinia, filesStore, workspacesStore } from '../../../src/renderer/client/stores';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { IconResolverKey } from '@moonshot-ai/app-ui';
 import FileTree from '../../../src/renderer/features/FileTree.vue';

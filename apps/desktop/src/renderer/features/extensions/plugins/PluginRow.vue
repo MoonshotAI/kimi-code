@@ -2,7 +2,7 @@
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Badge } from '@moonshot-ai/app-ui';
-import { isMembershipCreditPlugin, type PluginViewModel } from '@moonshot-ai/app-client/composables';
+import { isMembershipCreditPlugin, type PluginViewModel } from '../../../client/composables';
 import PluginActions from './PluginActions.vue';
 import PluginIcon from './PluginIcon.vue';
 import PluginMembershipBadge from './PluginMembershipBadge.vue';

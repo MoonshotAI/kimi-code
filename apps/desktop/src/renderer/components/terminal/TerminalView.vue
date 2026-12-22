@@ -9,7 +9,7 @@ import { useIsDark } from '@moonshot-ai/app-core/composables';
 import { copyTextToClipboard } from '@moonshot-ai/app-core/lib';
 import { SelectionActionBubble } from '../../features';
 import { readTerminalTheme } from '@moonshot-ai/app-ui';
-import type { SelectionActionPayload } from '@moonshot-ai/app-client/lib';
+import type { SelectionActionPayload } from '../../client/lib';
 import { loadTerminal, terminalFonts } from '../../composables/terminalStartup';
 import { useNativeTerminal } from '../../composables/useNativeTerminal';
 import {

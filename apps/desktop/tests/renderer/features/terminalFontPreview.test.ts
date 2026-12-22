@@ -45,7 +45,7 @@ vi.mock('@moonshot-ai/app-core/composables', () => ({
     return mocks.isDark;
   },
 }));
-vi.mock('@moonshot-ai/app-client/composables', () => ({
+vi.mock('../../../src/renderer/client/composables', () => ({
   useTerminalFonts: () => ({
     readOptions: () => ({ fontFamily: 'monospace', fontSize: 13 }),
   }),

@@ -4,7 +4,7 @@ import { useI18n } from 'vue-i18n';
 import { useAppearance, type ColorScheme } from '@moonshot-ai/app-core/composables';
 import { Button, Link } from '@moonshot-ai/app-ui';
 import { availableLocales, setLocale, type LocaleCode } from '../../i18n';
-import { type OAuthLoginFlowCallbacks, type OAuthRegion } from '@moonshot-ai/app-client/composables';
+import { type OAuthLoginFlowCallbacks, type OAuthRegion } from '../../client/composables';
 import { track } from '../../lib/track';
 import BrandLogo from './BrandLogo.vue';
 import OnboardingLoginStep from './OnboardingLoginStep.vue';

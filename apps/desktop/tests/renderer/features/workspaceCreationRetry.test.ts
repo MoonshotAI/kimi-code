@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 import { createApp, h, type App } from 'vue';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { initClientApi, resetClientApi, resetKimiClientDeps, setKimiClientDeps, startKimiClient, useKimiWebClient } from '@moonshot-ai/app-client/client';
-import { sessionViewsStore } from '@moonshot-ai/app-client/stores';
-import { useWorkspaceViews } from '@moonshot-ai/app-client/composables';
-import { appWorkspace, createFakeKimiWebApi } from '@moonshot-ai/app-client/testing';
+import { initClientApi, resetClientApi, resetKimiClientDeps, setKimiClientDeps, startKimiClient, useKimiWebClient } from '../../../src/renderer/client/client';
+import { sessionViewsStore } from '../../../src/renderer/client/stores';
+import { useWorkspaceViews } from '../../../src/renderer/client/composables';
+import { appWorkspace, createFakeKimiWebApi } from '../../../src/renderer/client/testing';
 import type { AppWorkspace, KimiWebApi } from '@moonshot-ai/app-core/api';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import AddWorkspaceDialog from '../../../src/renderer/features/dialogs/AddWorkspaceDialog.vue';

@@ -3,7 +3,7 @@ import { createPinia } from 'pinia';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { IconResolverKey } from '@moonshot-ai/app-ui';
 import { getIcon } from '@moonshot-ai/app-ui/icons';
-import { useActivityRunFolding, useTurnFolding } from '@moonshot-ai/app-client/composables';
+import { useActivityRunFolding, useTurnFolding } from '../../../src/renderer/client/composables';
 import { ChatPane } from '../../../src/renderer/features';
 
 export async function verifySpacing() {

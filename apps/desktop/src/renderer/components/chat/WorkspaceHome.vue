@@ -4,7 +4,7 @@ import { useI18n } from 'vue-i18n';
 import { Badge, Icon } from '@moonshot-ai/app-ui';
 import { WorkspaceIcon } from '../../features/support';
 import { OpenInMenu } from '../../features';
-import { hostsStore } from '@moonshot-ai/app-client/stores';
+import { hostsStore } from '../../client/stores';
 import { nativePath } from '@moonshot-ai/app-core/lib';
 import { useNativeTerminal } from '../../composables/useNativeTerminal';
 

@@ -22,8 +22,8 @@ const { api, getClientConfig, track } = vi.hoisted(() => ({
 }));
 vi.mock('../../src/renderer/api', () => ({ getKimiWebApi: () => api }));
 vi.mock('../../src/renderer/lib/track', () => ({ track }));
-vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@moonshot-ai/app-client/client')>();
+vi.mock('../../src/renderer/client/client', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/renderer/client/client')>();
   return {
     ...actual,
     getDeviceApi: (hostId?: string) => ({

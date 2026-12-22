@@ -7,8 +7,8 @@ import { IconResolverKey, openDialogCount, openMenuCount } from '@moonshot-ai/ap
 
 const isMobile = ref(false);
 
-vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@moonshot-ai/app-client/client')>();
+vi.mock('../../src/renderer/client/client', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/renderer/client/client')>();
   return {
     ...actual,
     useKimiWebClient: () => ({
@@ -33,8 +33,8 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
   };
 });
 
-vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@moonshot-ai/app-client/composables')>();
+vi.mock('../../src/renderer/client/composables', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/renderer/client/composables')>();
   return {
     ...actual,
     useConfirmDialog: () => ({ confirm: vi.fn(async () => true), isConfirmOpen: ref(false) }),
@@ -89,10 +89,10 @@ vi.mock('../../src/renderer/components/panel/panelAdapters', () => ({
   panelTabProps: () => ({}),
 }));
 
-import { usePanelTabs } from '@moonshot-ai/app-client/composables';
-import { panelApiKey } from '@moonshot-ai/app-client/panel';
-import { initClientApi } from '@moonshot-ai/app-client/client';
-import { createFakeKimiWebApi, showOnlyWorkspace } from '@moonshot-ai/app-client/testing';
+import { usePanelTabs } from '../../src/renderer/client/composables';
+import { panelApiKey } from '../../src/renderer/client/panel';
+import { initClientApi } from '../../src/renderer/client/client';
+import { createFakeKimiWebApi, showOnlyWorkspace } from '../../src/renderer/client/testing';
 import PanelTabs from '../../src/renderer/components/panel/PanelTabs.vue';
 import ApprovalCard from '../../src/renderer/components/chat/ApprovalCard.vue';
 import { usePanelExpandedEscape } from '../../src/renderer/composables/usePanelExpandedEscape';

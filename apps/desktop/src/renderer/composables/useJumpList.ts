@@ -1,6 +1,6 @@
 
 import { computed, watch, type ComputedRef, type Ref } from 'vue';
-import { useWorkspaceViews } from '@moonshot-ai/app-client/composables';
+import { useWorkspaceViews } from '../client/composables';
 import { nativePath } from '@moonshot-ai/app-core/lib';
 
 export interface JumpListWorkspaceEntry {

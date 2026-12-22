@@ -1,17 +1,17 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { useKimiWebClient } from '@moonshot-ai/app-client/client';
+import { useKimiWebClient } from '../../client/client';
 import type { AppSession } from '../../api/types';
 import { serverEndpointLabel } from '../../api/config';
 import { useDialogFocus } from '../../features';
-import { useConfirmDialog, useWorkspaceViews } from '@moonshot-ai/app-client/composables';
+import { useConfirmDialog, useWorkspaceViews } from '../../client/composables';
 import LanguageSwitcher from './LanguageSwitcher.vue';
 import { BrowserTabTitleSetting, FontSettingsPage, FontSettingsRow, GlobalAgentsMdSetting, useSettingsSubpage } from '../../features';
 import type { FontTarget } from '@moonshot-ai/app-core/composables';
 import ShortcutsPanel from './ShortcutsPanel.vue';
 import type { ShortcutActionId } from '../../../shared/action-ids';
-import { usePlugins } from '@moonshot-ai/app-client/composables';
+import { usePlugins } from '../../client/composables';
 import { PluginsPanel, ProvidersPanel, HostsPanel, WorktreesPanel } from '../../features';
 import { canOpenInNative, listNativeOpenInApps, openInAppIcon, openTextFileInNative } from '../../lib/nativeOpenIn';
 import { canPickWorkspaceDirectory, pickNativeFile } from '../../lib/nativeWorkspacePicker';
@@ -28,15 +28,15 @@ import DockIconPicker from './DockIconPicker.vue';
 import BrowserSettingsTab from '../browser/BrowserSettingsTab.vue';
 import { copyTextToClipboard, hasDesktopBridge, isLinuxDesktop, isMacosDesktop, isRcLocation, prefersNativeTitleBar, providerDisplayName } from '@moonshot-ai/app-core/lib';
 import { useContextInspector, useSessionMentions, useSidebarTabs } from '@moonshot-ai/app-core/composables';
-import { configStore, hostsStore, workspacesStore, modelsStore } from '@moonshot-ai/app-client/stores';
-import { runningSendModeOptions, useActivityRunFolding, useInlineSlashTrigger, usePasteImageAutoMention, useRunningSendMode, useTurnFolding, type RunningSendMode, type SettingsHighlightKey } from '@moonshot-ai/app-client';
+import { configStore, hostsStore, workspacesStore, modelsStore } from '../../client/stores';
+import { runningSendModeOptions, useActivityRunFolding, useInlineSlashTrigger, usePasteImageAutoMention, useRunningSendMode, useTurnFolding, type RunningSendMode, type SettingsHighlightKey } from '../../client';
 import { useVibrancy } from '../../composables/useVibrancy';
 import { usePreventSystemSleep } from '../../composables/usePreventSystemSleep';
 import { useTerminalScreenReader } from '../../composables/useTerminalScreenReader';
 import { isSleepPreventionMode } from '../../../shared/prevent-sleep';
-import { debugModeLockSource, downloadTraceLog, isDebugModeEnabled, setDebugModeEnabled } from '@moonshot-ai/app-client/trace';
-import { useAccount, useDebugContextOverlay, useUpdateStatus, type UpdateCheckResult } from '@moonshot-ai/app-client/composables';
-import type { ColorScheme, FontScale } from '@moonshot-ai/app-client/client';
+import { debugModeLockSource, downloadTraceLog, isDebugModeEnabled, setDebugModeEnabled } from '../../client/lib/trace';
+import { useAccount, useDebugContextOverlay, useUpdateStatus, type UpdateCheckResult } from '../../client/composables';
+import type { ColorScheme, FontScale } from '../../client/client';
 import type {
   AppConfig,
   AppConfigPatch,

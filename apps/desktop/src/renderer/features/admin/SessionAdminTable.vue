@@ -5,7 +5,7 @@ import { Button, Checkbox, Icon, IconButton, Spinner } from '@moonshot-ai/app-ui
 import { basename } from '@moonshot-ai/app-core/lib';
 import type { AppSession } from '@moonshot-ai/app-core/api';
 import type { WorkspaceView } from '@moonshot-ai/app-core/client';
-import { useKimiWebClient, type SessionAdminBatchDirection } from '@moonshot-ai/app-client/client';
+import { useKimiWebClient, type SessionAdminBatchDirection } from '../../client/client';
 import { formatAdminTime, formatAdminTimeCompact } from './formatAdminTime';
 import SessionAdminMenu, {
   type SessionAdminMenuAction,

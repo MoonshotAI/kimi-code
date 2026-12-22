@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { useWorktreeManageDialogs } from '@moonshot-ai/app-client/composables';
+import { useWorktreeManageDialogs } from '../../client/composables';
 import ConfirmDialog from '../dialogs/ConfirmDialog.vue';
 import type { ConfirmDialogCancelSource, ConfirmDialogRow } from '../dialogs/confirmDialogRow';
 import ManageDeleteDialog from './ManageDeleteDialog.vue';

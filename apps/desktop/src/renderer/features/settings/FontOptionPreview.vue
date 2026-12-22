@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { useFontMetadata } from '@moonshot-ai/app-client/composables';
+import { useFontMetadata } from '../../client/composables';
 import { loadBundledFont, quoteFontFamily } from '@moonshot-ai/app-core/composables';
 import { fontMetadataText, getBundledFont } from '@moonshot-ai/app-core/lib';
 

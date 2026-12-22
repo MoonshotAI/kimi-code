@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
-import type { WorktreeDeleteDialogState } from '@moonshot-ai/app-client/composables';
+import type { WorktreeDeleteDialogState } from '../../client/composables';
 import {
   worktreeDeleteRows,
   worktreeRemovalStateText,
@@ -10,7 +10,7 @@ import {
   type WorktreeDeleteListItem,
   type WorktreeDeleteRow,
   type WorktreeRemovalProgress,
-} from '@moonshot-ai/app-client/lib';
+} from '../../client/lib';
 import ConfirmDialog from '../dialogs/ConfirmDialog.vue';
 import type { ConfirmDialogCancelSource, ConfirmDialogRow } from '../dialogs/confirmDialogRow';
 import ManageDeleteList from './ManageDeleteList.vue';

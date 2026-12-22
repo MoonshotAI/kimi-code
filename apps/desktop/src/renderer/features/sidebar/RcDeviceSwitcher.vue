@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon, Menu, MenuItem, Spinner, StatusDot } from '@moonshot-ai/app-ui';
-import { useIsMobile } from '@moonshot-ai/app-client/composables';
+import { useIsMobile } from '../../client/composables';
 import {
   deviceUrl,
   fetchRcDevices,

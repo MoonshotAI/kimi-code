@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Button, Dialog, Icon, Textarea } from '@moonshot-ai/app-ui';
-import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
+import { useConfirmDialog } from '../../client/composables';
 import { copyTextToClipboard } from '@moonshot-ai/app-core/lib';
 import { pastedTextCharCount, pastedTextLineCount } from '@moonshot-ai/app-composer/model';
 import { closePastedTextDialog, pastedTextDialogState, usePastedTextStats } from './pastedTextDialog';

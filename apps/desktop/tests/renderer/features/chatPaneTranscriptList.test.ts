@@ -35,7 +35,7 @@ vi.mock('@moonshot-ai/app-composer/transcript', async () => {
   };
 });
 
-vi.mock('@moonshot-ai/app-client/client', async () => {
+vi.mock('../../../src/renderer/client/client', async () => {
   const vue = await import('vue');
   return {
     useKimiWebClient: () => ({
@@ -52,7 +52,7 @@ vi.mock('@moonshot-ai/app-client/client', async () => {
 
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import type { ChatTurn } from '@moonshot-ai/app-core/client/types';
-import { useTranscriptScroll, useTurnFolding, type TranscriptScroll } from '@moonshot-ai/app-client/composables';
+import { useTranscriptScroll, useTurnFolding, type TranscriptScroll } from '../../../src/renderer/client/composables';
 import ChatPane from '../../../src/renderer/features/chat/ChatPane.vue';
 
 const turns = [

@@ -14,7 +14,7 @@ vi.mock('vue-i18n', async (importActual) => {
   return { ...actual, useI18n: () => ({ t: (key: string) => key }) };
 });
 
-import { panelApiKey } from '@moonshot-ai/app-client/panel';
+import { panelApiKey } from '../../src/renderer/client/panel';
 import { ChatPane } from '../../src/renderer/features';
 import { TurnFilesSummary } from '../../src/renderer/features';
 import type { TurnFileChange } from '../../src/renderer/features';

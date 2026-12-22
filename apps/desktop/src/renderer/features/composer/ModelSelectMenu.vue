@@ -4,7 +4,7 @@ import { useI18n } from 'vue-i18n';
 import type { AppModel } from '@moonshot-ai/app-core/api';
 import type { ModelSelectMenuOption, ModelSelectMenuPayload } from '@moonshot-ai/app-core/model-select-menu';
 import { commitLevel, effectiveThinkingLevel, effortLabel, modelThinkingAvailability, providerDisplayName, segmentsFor } from '@moonshot-ai/app-core/lib';
-import { searchModelsForMenu } from '@moonshot-ai/app-client/lib';
+import { searchModelsForMenu } from '../../client/lib';
 import { Icon, isImeKeyEvent, Tooltip } from '@moonshot-ai/app-ui';
 import ModelCapabilityInfo from './ModelCapabilityInfo.vue';
 import ModelMenuOptionRow from './ModelMenuOptionRow.vue';

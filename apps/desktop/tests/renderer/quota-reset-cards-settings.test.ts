@@ -8,10 +8,10 @@ import {
   resetKimiClientDeps,
   setKimiClientDeps,
   startKimiClient,
-} from '@moonshot-ai/app-client/client';
+} from '../../src/renderer/client/client';
 import { AppToasts } from '../../src/renderer/features';
-import { authStore, clientPinia } from '@moonshot-ai/app-client/stores';
-import { createFakeKimiWebApi } from '@moonshot-ai/app-client/testing';
+import { authStore, clientPinia } from '../../src/renderer/client/stores';
+import { createFakeKimiWebApi } from '../../src/renderer/client/testing';
 import type {
   KimiWebApi,
   ManagedQuotaResult,

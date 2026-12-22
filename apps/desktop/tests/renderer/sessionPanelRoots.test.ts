@@ -5,12 +5,12 @@ import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { useSidebarTabs } from '@moonshot-ai/app-core/composables';
 import type { AppSession, AppWorkspace } from '@moonshot-ai/app-core/api';
 import type { ConversationStatus } from '@moonshot-ai/app-core/client/types';
-import type { PanelTab } from '@moonshot-ai/app-client/composables';
-import { panelApiKey } from '@moonshot-ai/app-client/panel';
-import { ModelDisplayKey, noopProductTracker, setProductTracker, SubagentEffortKey } from '@moonshot-ai/app-client/contracts';
-import { filesStore, sessionsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
-import { initClientApi, resetClientApi } from '../../packages/app-client/src/client/api';
-import { createFakeKimiWebApi } from '../../packages/app-client/src/testing/fakeKimiWebApi';
+import type { PanelTab } from '../../src/renderer/client/composables';
+import { panelApiKey } from '../../src/renderer/client/panel';
+import { ModelDisplayKey, noopProductTracker, setProductTracker, SubagentEffortKey } from '../../src/renderer/client/contracts';
+import { filesStore, sessionsStore, workspacesStore } from '../../src/renderer/client/stores';
+import { initClientApi, resetClientApi } from '../../src/renderer/client/client/api';
+import { createFakeKimiWebApi } from '../../src/renderer/client/testing/fakeKimiWebApi';
 import ChatHeader from '../../src/renderer/components/chat/ChatHeader.vue';
 import ConversationPane from '../../src/renderer/components/chat/ConversationPane.vue';
 import { panelTabProps, type PanelAdapterCtx } from '../../src/renderer/components/panel/panelAdapters';
@@ -20,7 +20,7 @@ const mocks = vi.hoisted(() => ({
   terminalToggle: null as unknown as ReturnType<typeof vi.fn>,
 }));
 
-vi.mock('@moonshot-ai/app-client/client', () => ({
+vi.mock('../../src/renderer/client/client', () => ({
   sessionObservationOptions: () => ({}),
   turnFileChangesFetcher: () => async () => [],
   useKimiWebClient: () => mocks.client,
@@ -46,8 +46,8 @@ vi.mock('../../src/renderer/features', async (importOriginal) => ({
   WorkspaceRecentSessions: { render: () => null },
   WorkspaceTrustDialog: { render: () => null },
 }));
-vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@moonshot-ai/app-client/composables')>()),
+vi.mock('../../src/renderer/client/composables', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/renderer/client/composables')>()),
   useComposerAutoFocus: vi.fn(),
   useEscInterrupt: () => ({ armed: ref(false), reset: vi.fn() }),
   useWorkspaceTrust: () => ({

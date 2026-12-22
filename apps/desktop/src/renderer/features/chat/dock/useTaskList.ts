@@ -1,7 +1,7 @@
 import { inject, toValue, type MaybeRefOrGetter } from 'vue';
 import type { TaskItem } from '@moonshot-ai/app-core/client/types';
-import { panelApiKey } from '@moonshot-ai/app-client/panel';
-import { ModelDisplayKey, SubagentEffortKey } from '@moonshot-ai/app-client/contracts';
+import { panelApiKey } from '../../../client/panel';
+import { ModelDisplayKey, SubagentEffortKey } from '../../../client/contracts';
 import { formatDuration } from '@moonshot-ai/app-core/lib';
 
 export interface TaskListProps {

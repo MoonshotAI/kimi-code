@@ -1,12 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { effectScope, nextTick, ref, shallowRef, type EffectScope, type Ref } from 'vue';
-import type { FetchTurnFileChanges, TurnFileChangesResult } from '@moonshot-ai/app-client/contracts';
+import type { FetchTurnFileChanges, TurnFileChangesResult } from '../../../src/renderer/client/contracts';
 import type { KimiWebApi, TurnFileHistoryChange } from '@moonshot-ai/app-core/api';
-import { initClientApi, resetClientApi } from '../../../packages/app-client/src/client/api';
-import { createFakeKimiWebApi } from '../../../packages/app-client/src/testing/fakeKimiWebApi';
-import { resetKimiClientDeps, setKimiClientDeps } from '../../../packages/app-client/src/client/deps';
-import { createObservationScope } from '../../../packages/app-client/src/client/observationScope';
-import { clearTurnFileHistorySession, turnFileChangesFetcher } from '../../../packages/app-client/src/client/turnFileHistory';
+import { initClientApi, resetClientApi } from '../../../src/renderer/client/client/api';
+import { createFakeKimiWebApi } from '../../../src/renderer/client/testing/fakeKimiWebApi';
+import { resetKimiClientDeps, setKimiClientDeps } from '../../../src/renderer/client/client/deps';
+import { createObservationScope } from '../../../src/renderer/client/client/observationScope';
+import { clearTurnFileHistorySession, turnFileChangesFetcher } from '../../../src/renderer/client/client/turnFileHistory';
 import { useTurnFileStats } from '../../../src/renderer/features/chat/useTurnFileStats';
 
 const scopes: EffectScope[] = [];

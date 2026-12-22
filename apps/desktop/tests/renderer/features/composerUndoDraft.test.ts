@@ -6,7 +6,7 @@ const clientState = vi.hoisted(() => ({
   activeSessionId: null as null | { value: string | null },
 }));
 
-vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
+vi.mock('../../../src/renderer/client/client', async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   const vue = await import('vue');
   clientState.activeSessionId = vue.ref<string | null>(null);
@@ -53,8 +53,8 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
 });
 
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import { initClientApi, resetClientApi } from '@moonshot-ai/app-client/client';
-import { createFakeKimiWebApi, showOnlyWorkspace } from '@moonshot-ai/app-client/testing';
+import { initClientApi, resetClientApi } from '../../../src/renderer/client/client';
+import { createFakeKimiWebApi, showOnlyWorkspace } from '../../../src/renderer/client/testing';
 import { composerSchema, createComposerSnapshot, textToDoc, type ComposerDocumentSnapshot } from '@moonshot-ai/app-composer/model';
 import { createComposerEditor } from '@moonshot-ai/app-composer/runtime';
 import Composer from '../../../src/renderer/features/composer/Composer.vue';

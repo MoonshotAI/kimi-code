@@ -6,9 +6,9 @@ import type { FileData, FilePreviewRequest } from '@moonshot-ai/app-core/client/
 import { copyTextToClipboard, fileTypeIcon, pathDirname, resolveRelativePath } from '@moonshot-ai/app-core/lib';
 import { MAX_HIGHLIGHT_CHARS, FILE_PREVIEW_MAX_BYTES } from '@moonshot-ai/app-core/client';
 import { OpenFileLinkKey, OpenMarkdownImageKey, ResolveImageKey } from '@moonshot-ai/app-core/contracts';
-import { OpenInServiceKey, OpenWithDefaultAppKey } from '@moonshot-ai/app-client/contracts';
-import { useIsMobile, useWorkspaceViews } from '@moonshot-ai/app-client/composables';
-import { useWarningsStore } from '@moonshot-ai/app-client/stores';
+import { OpenInServiceKey, OpenWithDefaultAppKey } from '../client/contracts';
+import { useIsMobile, useWorkspaceViews } from '../client/composables';
+import { useWarningsStore } from '../client/stores';
 import { isOfficeDocumentPath } from '@moonshot-ai/app-core/preview';
 import { Button, Icon, IconButton, Menu, MenuItem, PanelHeader, placeAnchoredMenu, SegmentedControl, Spinner } from '@moonshot-ai/app-ui';
 import { stripLeadingSlash } from './lib/displayPath';

@@ -8,13 +8,13 @@ import { countBoundaries, createDiskResolver, extractImports, findRuntimeCycles,
 const CHAT_PANE = 'apps/desktop/src/renderer/features/chat/ChatPane.vue';
 const MARKDOWN = 'apps/desktop/packages/app-markdown/src/Markdown.vue';
 const TOAST_TYPES = 'apps/desktop/packages/app-ui/src/components/ui/toastTypes.ts';
-const SESSIONS_STORE = 'apps/desktop/packages/app-client/src/stores/sessions.ts';
-const WORKSPACES_STORE = 'apps/desktop/packages/app-client/src/stores/workspaces.ts';
-const PINIA_STORE = 'apps/desktop/packages/app-client/src/stores/pinia.ts';
+const SESSIONS_STORE = 'apps/desktop/src/renderer/client/stores/sessions.ts';
+const WORKSPACES_STORE = 'apps/desktop/src/renderer/client/stores/workspaces.ts';
+const PINIA_STORE = 'apps/desktop/src/renderer/client/stores/pinia.ts';
 const MENU = 'apps/desktop/src/main/shell/menu.ts';
 const BROWSER_TAB = 'apps/desktop/src/renderer/components/browser/PanelBrowserTab.vue';
 const CONVERSATION = 'apps/desktop/src/renderer/components/chat/ConversationPane.vue';
-const CLIENT_FACADE = 'apps/desktop/packages/app-client/src/client/useKimiWebClient.ts';
+const CLIENT_FACADE = 'apps/desktop/src/renderer/client/client/useKimiWebClient.ts';
 
 function measure(sources) {
   const files = Object.keys(sources).toSorted();
@@ -50,9 +50,9 @@ await test('isCheckedFile scopes the check to Desktop and app-* production sourc
   assert.equal(isCheckedFile(CHAT_PANE), true);
   assert.equal(isCheckedFile('apps/desktop/src/main/browser/browser-view.ts'), true);
   assert.equal(isCheckedFile('apps/desktop/packages/app-ui/src/components/ui/Icon.vue'), true);
-  assert.equal(isCheckedFile('apps/desktop/packages/app-client/src/client/deps.ts'), true);
-  assert.equal(isCheckedFile('apps/desktop/packages/app-client/src/testing/workspaceRig.ts'), false);
-  assert.equal(isCheckedFile('apps/desktop/packages/app-client/test/app-dialogs.test.ts'), false);
+  assert.equal(isCheckedFile('apps/desktop/src/renderer/client/client/deps.ts'), true);
+  assert.equal(isCheckedFile('apps/desktop/src/renderer/client/testing/workspaceRig.ts'), false);
+  assert.equal(isCheckedFile('apps/desktop/tests/renderer/client/app-dialogs.test.ts'), false);
   assert.equal(isCheckedFile('apps/desktop/src/renderer/features/chat/historyState.test.ts'), false);
   assert.equal(isCheckedFile('apps/desktop/packages/app-core/src/api/types.d.ts'), false);
   assert.equal(isCheckedFile('apps/desktop/e2e/core-turn.spec.ts'), false);
@@ -111,7 +111,7 @@ await test('packageOfFile maps flattened layer directories to their layer before
   assert.equal(packageOfFile('apps/desktop/src/renderer/featuresExtra.ts'), 'desktop:renderer');
   assert.equal(packageOfFile(CONVERSATION), 'desktop:renderer');
   assert.equal(packageOfFile(MENU), 'desktop:main');
-  assert.equal(packageOfFile('apps/desktop/packages/app-client/src/client/deps.ts'), 'app-client');
+  assert.equal(packageOfFile('apps/desktop/src/renderer/client/client/deps.ts'), 'app-client');
   assert.equal(packageOfFile('apps/desktop/tests/renderer/features/chatPane.test.ts'), undefined);
 });
 
@@ -119,7 +119,8 @@ await test('packageOfFile recognizes app-i18n and enforces its upward boundary w
   const file = 'apps/desktop/packages/app-i18n/src/createKimiI18n.ts';
   assert.equal(packageOfFile(file), 'app-i18n');
   const counts = measure({
-    [file]: 'import { sessionsStore } from "@moonshot-ai/app-client/stores";\nimport { zh } from "@moonshot-ai/app-i18n";',
+    [file]: 'import { sessionsStore } from "../../../src/renderer/client/stores";\nimport { zh } from "@moonshot-ai/app-i18n";',
+    'apps/desktop/src/renderer/client/stores/index.ts': 'export const sessionsStore = 1;',
   });
   assert.deepEqual(counts, {
     'upward-package-import': { [file]: 1 },
@@ -129,8 +130,8 @@ await test('packageOfFile recognizes app-i18n and enforces its upward boundary w
 await test('createDiskResolver resolves package roots and ./subpath exports from real manifests', () => {
   const root = resolve(import.meta.dirname, '../..');
   const resolveTarget = createDiskResolver(root);
-  assert.deepEqual(resolveTarget('@moonshot-ai/app-client/stores', CHAT_PANE), {
-    targetFile: 'apps/desktop/packages/app-client/src/stores/index.ts',
+  assert.deepEqual(resolveTarget('../../client/stores', CHAT_PANE), {
+    targetFile: 'apps/desktop/src/renderer/client/stores/index.ts',
     targetPkg: 'app-client',
   });
   assert.deepEqual(resolveTarget('@moonshot-ai/app-core/lib', CHAT_PANE), {
@@ -170,12 +171,14 @@ await test('self-package imports and intra-package barrel cycles are allowed', (
 
 await test('lower-level packages and main/shared processes cannot import upper-level packages', () => {
   const counts = measure({
-    [MARKDOWN]: '<script setup lang="ts">import { overlayScrollbarThumb } from "@moonshot-ai/app-client/composables";\nimport { Icon } from "@moonshot-ai/app-ui";</script>',
+    [MARKDOWN]: '<script setup lang="ts">import { overlayScrollbarThumb } from "../../../src/renderer/client/composables";\nimport { Icon } from "@moonshot-ai/app-ui";</script>',
+    'apps/desktop/src/renderer/client/composables/index.ts': 'export const overlayScrollbarThumb = 1;',
     [TOAST_TYPES]: 'import type { AppNoticeDetail } from "@moonshot-ai/app-core/api";\nimport { copyTextToClipboard } from "@moonshot-ai/app-core/lib";',
     [MENU]: 'import { Composer } from "../../renderer/features";',
     'apps/desktop/src/renderer/features/index.ts': 'export const Composer = 1;',
     'apps/desktop/src/shared/browser-panel-state.ts': 'import type { BrowserPanelSession } from "@moonshot-ai/app-core/browser-panel-state";',
-    [CHAT_PANE]: '<script setup lang="ts">import { useKimiWebClient } from "@moonshot-ai/app-client/client";\nimport { formatTokens } from "@moonshot-ai/app-core/lib";</script>',
+    [CHAT_PANE]: '<script setup lang="ts">import { useKimiWebClient } from "../../client/client";\nimport { formatTokens } from "@moonshot-ai/app-core/lib";</script>',
+    'apps/desktop/src/renderer/client/client/index.ts': 'export const useKimiWebClient = 1;',
   });
   assert.deepEqual(counts, {
     'upward-package-import': {
@@ -191,8 +194,8 @@ await test('stores cannot import each other, while stores/index.ts, stores/pinia
     [SESSIONS_STORE]: 'import { clientPinia } from "./pinia";\nimport { workspacesStore } from "./workspaces";',
     [WORKSPACES_STORE]: 'export const workspacesStore = () => ({});',
     [PINIA_STORE]: 'export const clientPinia = {};',
-    'apps/desktop/packages/app-client/src/stores/index.ts': 'export { useSessionsStore } from "./sessions";\nexport { useWorkspacesStore } from "./workspaces";',
-    'apps/desktop/packages/app-client/src/client/sessionRoute.ts': 'import { sessionsStore } from "../stores/sessions";',
+    'apps/desktop/src/renderer/client/stores/index.ts': 'export { useSessionsStore } from "./sessions";\nexport { useWorkspacesStore } from "./workspaces";',
+    'apps/desktop/src/renderer/client/client/sessionRoute.ts': 'import { sessionsStore } from "../stores/sessions";',
   });
   assert.deepEqual(counts, { 'store-cross-import': { [SESSIONS_STORE]: 1 } });
 });
@@ -200,7 +203,7 @@ await test('stores cannot import each other, while stores/index.ts, stores/pinia
 await test('a store importing the stores barrel is allowed as an intra-package cycle', () => {
   const counts = measure({
     [SESSIONS_STORE]: 'import "../stores/index";',
-    'apps/desktop/packages/app-client/src/stores/index.ts': 'export { useSessionsStore } from "./sessions";',
+    'apps/desktop/src/renderer/client/stores/index.ts': 'export { useSessionsStore } from "./sessions";',
   });
   assert.deepEqual(counts, {});
 });
@@ -239,29 +242,29 @@ await test('runtime cycles only count cross-package cycles and ignore type-only 
   assert.deepEqual(intraPackage, {});
 
   const cyclic = measure({
-    'apps/desktop/packages/app-core/src/lib/a.ts': 'import { b } from "@moonshot-ai/app-client/client"; export const a = () => b();',
-    'apps/desktop/packages/app-client/src/client/index.ts': 'export { b } from "./b";',
-    'apps/desktop/packages/app-client/src/client/b.ts': 'import { ChatPane } from "../../../../src/renderer/features"; export const b = () => ChatPane;',
+    'apps/desktop/packages/app-core/src/lib/a.ts': 'import { b } from "../../../../src/renderer/client/client"; export const a = () => b();',
+    'apps/desktop/src/renderer/client/client/index.ts': 'export { b } from "./b";',
+    'apps/desktop/src/renderer/client/client/b.ts': 'import { ChatPane } from "../../features"; export const b = () => ChatPane;',
     'apps/desktop/src/renderer/features/index.ts': 'export { a as ChatPane } from "@moonshot-ai/app-core/lib/a";',
   });
   assert.deepEqual(cyclic, {
     'runtime-cycle': {
       'apps/desktop/packages/app-core/src/lib/a.ts': 4,
-      'apps/desktop/packages/app-client/src/client/index.ts': 4,
-      'apps/desktop/packages/app-client/src/client/b.ts': 4,
+      'apps/desktop/src/renderer/client/client/index.ts': 4,
+      'apps/desktop/src/renderer/client/client/b.ts': 4,
       'apps/desktop/src/renderer/features/index.ts': 4,
     },
   });
 
   const typeOnly = measure({
-    'apps/desktop/packages/app-core/src/lib/a.ts': 'import { b } from "@moonshot-ai/app-client/client"; export const a = () => b();',
-    'apps/desktop/packages/app-client/src/client/index.ts': 'import type { a } from "@moonshot-ai/app-core/lib/a"; export const b = () => 1;',
+    'apps/desktop/packages/app-core/src/lib/a.ts': 'import { b } from "../../../../src/renderer/client/client"; export const a = () => b();',
+    'apps/desktop/src/renderer/client/client/index.ts': 'import type { a } from "@moonshot-ai/app-core/lib/a"; export const b = () => 1;',
   });
   assert.deepEqual(typeOnly, {});
 
   const typeStar = measure({
-    'apps/desktop/packages/app-core/src/lib/a.ts': 'import { b } from "@moonshot-ai/app-client/client"; export const a = () => b();',
-    'apps/desktop/packages/app-client/src/client/index.ts': 'export type * from "@moonshot-ai/app-core/lib/a"; export const b = () => 1;',
+    'apps/desktop/packages/app-core/src/lib/a.ts': 'import { b } from "../../../../src/renderer/client/client"; export const a = () => b();',
+    'apps/desktop/src/renderer/client/client/index.ts': 'export type * from "@moonshot-ai/app-core/lib/a"; export const b = () => 1;',
   });
   assert.deepEqual(typeStar, {});
 });
@@ -278,14 +281,14 @@ await test('the legacy client facade counts its lines and the fields useKimiWebC
       '}',
       '',
     ].join('\n'),
-    'apps/desktop/packages/app-client/src/client/other.ts': 'export function useKimiWebClient() {\n  return { a: 1 };\n}\n',
+    'apps/desktop/src/renderer/client/client/other.ts': 'export function useKimiWebClient() {\n  return { a: 1 };\n}\n',
   });
   assert.deepEqual(counts, {
     'facade-lines': { [CLIENT_FACADE]: 7 },
     'facade-fields': { [CLIENT_FACADE]: 4 },
   });
   const report = formatReport(compareCounts(counts, { ...counts, 'facade-fields': { [CLIENT_FACADE]: 5 } })).join('\n');
-  assert.match(report, /facade-fields in apps\/desktop\/packages\/app-client\/src\/client\/useKimiWebClient\.ts: 4 → 5/);
+  assert.match(report, /facade-fields in apps\/desktop\/src\/renderer\/client\/client\/useKimiWebClient\.ts: 4 → 5/);
   assert.match(report, /let components destructure that hook/);
 });
 
@@ -307,7 +310,7 @@ await test('formatReport explains new violations and asks to lower the baseline 
   const baseline = { 'store-cross-import': { [SESSIONS_STORE]: 1 } };
   const added = formatReport(compareCounts(baseline, { 'store-cross-import': { [SESSIONS_STORE]: 2 } })).join('\n');
   assert.match(added, /new Desktop \/ app-\* boundary violations/);
-  assert.match(added, /store-cross-import in apps\/desktop\/packages\/app-client\/src\/stores\/sessions\.ts: 1 → 2/);
+  assert.match(added, /store-cross-import in apps\/desktop\/src\/renderer\/client\/stores\/sessions\.ts: 1 → 2/);
   assert.match(added, /compose them in business hooks/);
   const removed = formatReport(compareCounts(baseline, {})).join('\n');
   assert.match(removed, /allows more violations than the code has/);

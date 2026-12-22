@@ -29,10 +29,10 @@ import { useVibrancy } from '../composables/useVibrancy';
 import { useSessionMentions, useSidebarTabs } from '@moonshot-ai/app-core/composables';
 import { resolvedBindingKeys, shortcutTooltip } from '../composables/useShortcuts';
 import { canOpenDirectoryInNative, openDirectoryInNative } from '../lib/nativeOpenIn';
-import { useKimiWebClient } from '@moonshot-ai/app-client/client';
-import { useSessionViews, useWorkspaceViews } from '@moonshot-ai/app-client/composables';
-import { sessionViewsStore, sessionsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
-import { track } from '@moonshot-ai/app-client/contracts';
+import { useKimiWebClient } from '../client/client';
+import { useSessionViews, useWorkspaceViews } from '../client/composables';
+import { sessionViewsStore, sessionsStore, workspacesStore } from '../client/stores';
+import { track } from '../client/contracts';
 import type { SessionCreatedSource } from '../../shared/track-events';
 import { Icon, IconButton, Kbd, Menu, MenuItem, Pill, SegmentedControl } from '@moonshot-ai/app-ui';
 

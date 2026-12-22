@@ -17,7 +17,7 @@ import {
   traceVersion,
   type HttpExchange,
   type TraceEntry,
-} from '@moonshot-ai/app-client/trace';
+} from '../../client/lib/trace';
 import InspectorHttpDetail from './InspectorHttpDetail.vue';
 import InspectorJson from './InspectorJson.vue';
 

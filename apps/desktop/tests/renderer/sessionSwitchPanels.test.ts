@@ -5,11 +5,11 @@ import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { buildWholeFileDiffLines, type ChatTurn, type QueuedPromptView } from '@moonshot-ai/app-core/client';
 import { draftStorageKey } from '@moonshot-ai/app-core/lib';
 import { deferred } from '@moonshot-ai/testkit/fixtures';
-import { FetchTurnFileContentKey, ModelDisplayKey, SubagentEffortKey } from '@moonshot-ai/app-client/contracts';
-import { panelApiKey } from '@moonshot-ai/app-client/panel';
-import { usePanelTabs } from '@moonshot-ai/app-client/composables';
-import { sessionsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
-import { showOnlyWorkspace } from '@moonshot-ai/app-client/testing';
+import { FetchTurnFileContentKey, ModelDisplayKey, SubagentEffortKey } from '../../src/renderer/client/contracts';
+import { panelApiKey } from '../../src/renderer/client/panel';
+import { usePanelTabs } from '../../src/renderer/client/composables';
+import { sessionsStore, workspacesStore } from '../../src/renderer/client/stores';
+import { showOnlyWorkspace } from '../../src/renderer/client/testing';
 
 interface QueueActions {
   queued?: QueuedPromptView[];
@@ -24,7 +24,7 @@ const mocks = vi.hoisted(() => ({
   syncBounds: (() => {}) as () => void,
 }));
 
-vi.mock('@moonshot-ai/app-client/client', () => ({
+vi.mock('../../src/renderer/client/client', () => ({
   sessionObservationOptions: () => ({}),
   turnFileChangesFetcher: () => async () => [],
   useKimiWebClient: () => mocks.client,
@@ -101,8 +101,8 @@ vi.mock('../../src/renderer/features', async (importOriginal) => {
   };
 });
 
-vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@moonshot-ai/app-client/composables')>()),
+vi.mock('../../src/renderer/client/composables', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/renderer/client/composables')>()),
   useComposerAutoFocus: vi.fn(),
   useEscInterrupt: () => ({ armed: ref(false), press: vi.fn(), reset: vi.fn() }),
   useWorkspaceTrust: () => ({

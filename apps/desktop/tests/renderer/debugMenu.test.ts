@@ -6,8 +6,8 @@ import { IconResolverKey } from '@moonshot-ai/app-ui';
 
 const confirmMock = vi.fn().mockResolvedValue(true);
 
-vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@moonshot-ai/app-client/composables')>();
+vi.mock('../../src/renderer/client/composables', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/renderer/client/composables')>();
   return { ...actual, useConfirmDialog: () => ({ confirm: confirmMock }) };
 });
 

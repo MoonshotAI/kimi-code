@@ -21,7 +21,7 @@ vi.mock('@moonshot-ai/app-markdown', async () => {
   };
 });
 
-vi.mock('@moonshot-ai/app-client/client', async () => {
+vi.mock('../../../src/renderer/client/client', async () => {
   const vue = await import('vue');
   return {
     useKimiWebClient: () => ({

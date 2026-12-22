@@ -9,10 +9,10 @@ import {
   setKimiClientDeps,
   createSessionAdmin,
   type SessionAdminFilters, initClientApi, resetClientApi,
-} from '@moonshot-ai/app-client/client';
-import { createFakeKimiWebApi } from '@moonshot-ai/app-client/testing';
+} from '../../src/renderer/client/client';
+import { createFakeKimiWebApi } from '../../src/renderer/client/testing';
 import { pageItems } from '../../src/renderer/features/support';
-import { sessionListStore, workspacesStore } from '@moonshot-ai/app-client/stores';
+import { sessionListStore, workspacesStore } from '../../src/renderer/client/stores';
 import type { AppSession, SessionsPage } from '@moonshot-ai/app-core/api';
 
 

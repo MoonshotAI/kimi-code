@@ -3,8 +3,8 @@ import { computed, createApp, h, nextTick, ref, type App, type ComponentPublicIn
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { useSidebarTabs } from '@moonshot-ai/app-core/composables';
-import { ModelDisplayKey, noopProductTracker, setProductTracker, SubagentEffortKey } from '@moonshot-ai/app-client/contracts';
-import { panelApiKey } from '@moonshot-ai/app-client/panel';
+import { ModelDisplayKey, noopProductTracker, setProductTracker, SubagentEffortKey } from '../../src/renderer/client/contracts';
+import { panelApiKey } from '../../src/renderer/client/panel';
 import { AgentPanel, DiffView, FilePreview } from '../../src/renderer/features';
 import { saveDiffViewMode } from '@moonshot-ai/app-core/lib';
 import type { FileData } from '@moonshot-ai/app-core/client/types';
@@ -34,7 +34,7 @@ function setApplePlatform(value: boolean): void {
   });
 }
 
-vi.mock('@moonshot-ai/app-client/client', () => ({
+vi.mock('../../src/renderer/client/client', () => ({
   sessionObservationOptions: () => ({}),
   turnFileChangesFetcher: () => async () => [],
   useKimiWebClient: () => mocks.client,
@@ -68,8 +68,8 @@ vi.mock('../../src/renderer/features', async (importOriginal) => ({
   WorkspaceTrustDialog: { render: () => null },
 }));
 
-vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@moonshot-ai/app-client/composables')>()),
+vi.mock('../../src/renderer/client/composables', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/renderer/client/composables')>()),
   useComposerAutoFocus: vi.fn(),
   useEscInterrupt: () => ({ armed: ref(false), reset: vi.fn() }),
   useWorkspaceTrust: () => ({

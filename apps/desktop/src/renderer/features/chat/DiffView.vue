@@ -4,7 +4,7 @@ import { useI18n } from 'vue-i18n';
 import type { DiffViewLine } from '@moonshot-ai/app-core/client/types';
 import type { DiffFullTexts } from '@moonshot-ai/app-core/client';
 import { loadDiffViewMode, saveDiffViewMode, type DiffViewMode } from '@moonshot-ai/app-core/lib';
-import { useIsMobile } from '@moonshot-ai/app-client/composables';
+import { useIsMobile } from '../../client/composables';
 import HighlightedCode from '../HighlightedCode.vue';
 import FileTreeRootSelect from '../FileTreeRootSelect.vue';
 import { openFileContextMenu } from './fileContextMenu';

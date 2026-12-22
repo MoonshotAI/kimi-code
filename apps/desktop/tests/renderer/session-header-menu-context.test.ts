@@ -24,10 +24,10 @@ vi.mock('../../src/renderer/lib/browserOverlayMenu', () => ({
 vi.mock('@moonshot-ai/app-core/lib',async(importOriginal)=>({sessionLink:(await importOriginal<typeof import('@moonshot-ai/app-core/lib')>()).sessionLink,copyTextToClipboard:vi.fn(),sessionLinksSupported:()=>mocks.sessionLinks,isMacosDesktop:true,safeGetJson:vi.fn(()=>null),safeSetJson:vi.fn(),STORAGE_KEYS:{shortcutOverrides:'kimi.shortcutOverrides'}}));
 vi.mock('@moonshot-ai/app-core/composables',()=>({useSidebarTabs:()=>({sidebarTabs:ref(false)})}));
 vi.mock('../../src/renderer/features',()=>({OpenInMenu:{}}));
-vi.mock('@moonshot-ai/app-client/contracts',()=>({track(){}}));
-vi.mock('@moonshot-ai/app-client/client',()=>({useKimiWebClient:()=>mocks.client}));
-vi.mock('@moonshot-ai/app-client/composables',()=>({useWorkspaceViews:()=>({visibleWorkspace:ref(null),activePanelRoot:ref(''),isLocalWorkspace:ref(true)}),useSessionViews:()=>({activeSessionTitle:ref('A'),activeSessionPinned:ref(false)})}));
-vi.mock('@moonshot-ai/app-client/panel',()=>({panelApiKey:Symbol()}));
+vi.mock('../../src/renderer/client/contracts',()=>({track(){}}));
+vi.mock('../../src/renderer/client/client',()=>({useKimiWebClient:()=>mocks.client}));
+vi.mock('../../src/renderer/client/composables',()=>({useWorkspaceViews:()=>({visibleWorkspace:ref(null),activePanelRoot:ref(''),isLocalWorkspace:ref(true)}),useSessionViews:()=>({activeSessionTitle:ref('A'),activeSessionPinned:ref(false)})}));
+vi.mock('../../src/renderer/client/panel',()=>({panelApiKey:Symbol()}));
 vi.mock('../../src/renderer/composables/useNativeTerminal',()=>({useNativeTerminal:()=>({})}));
 vi.mock('@moonshot-ai/app-ui',()=>({Icon:{},IconButton:{},isImeKeyEvent:()=>false,Menu:{},MenuItem:{},Tooltip:{}}));
 interface HostNode {

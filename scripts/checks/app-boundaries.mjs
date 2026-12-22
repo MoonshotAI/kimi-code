@@ -12,7 +12,7 @@ const CHECK_FILE = 'scripts/checks/app-boundaries.mjs';
 const BASELINE_FILE = 'scripts/checks/baselines/app-boundaries.json';
 const LAYER_DIRS = {
   'app-core': 'apps/desktop/packages/app-core/src/',
-  'app-client': 'apps/desktop/packages/app-client/src/',
+  'app-client': 'apps/desktop/src/renderer/client/',
   'app-components': 'apps/desktop/src/renderer/features/',
   'app-composer': 'apps/desktop/packages/app-composer/src/',
   'app-markdown': 'apps/desktop/packages/app-markdown/src/',

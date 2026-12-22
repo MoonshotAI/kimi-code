@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { PluginViewModel } from '@moonshot-ai/app-client/composables';
+import type { PluginViewModel } from '../../../client/composables';
 import PluginRow from './PluginRow.vue';
 
 export interface PluginListSection {

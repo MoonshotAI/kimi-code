@@ -7,10 +7,10 @@ vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }));
 vi.mock('../../src/renderer/features/chat/ChatPane.vue', () => ({ default: {} }));
 vi.mock('../../src/renderer/features/chat/WorkingIndicator.vue', () => ({ default: {} }));
 vi.mock('../../src/renderer/features/composer/Composer.vue', () => ({ default: {} }));
-vi.mock('@moonshot-ai/app-client/client', () => ({ sideChatDrafts: new Map() }));
-vi.mock('@moonshot-ai/app-client/lib', () => ({ persistComposerDraftSnapshot: persist }));
+vi.mock('../../src/renderer/client/client', () => ({ sideChatDrafts: new Map() }));
+vi.mock('../../src/renderer/client/lib', () => ({ persistComposerDraftSnapshot: persist }));
 const panelScroll = vi.hoisted(() => ({ follow: vi.fn(), hold: vi.fn() }));
-vi.mock('@moonshot-ai/app-client/composables', async () => {
+vi.mock('../../src/renderer/client/composables', async () => {
   const { ref } = await import('vue');
   return {
     usePanelScroll: () => ({ scroller: ref(null), dock: ref(null), showJump: ref(false), following: ref(true), onScroll: vi.fn(), follow: panelScroll.follow, hold: panelScroll.hold }),

@@ -2,7 +2,7 @@
 import { createApp, h, type App } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import { FetchTurnFileContentKey, OpenWithDefaultAppKey } from '@moonshot-ai/app-client/contracts';
+import { FetchTurnFileContentKey, OpenWithDefaultAppKey } from '../../../src/renderer/client/contracts';
 import { OpenHtmlFileInPanelKey } from '@moonshot-ai/app-core/contracts';
 import type { FileData, TurnFileChange } from '@moonshot-ai/app-core/client/types';
 import FilePreview from '../../../src/renderer/features/FilePreview.vue';
@@ -13,10 +13,10 @@ vi.mock('@moonshot-ai/app-markdown', () => ({
 }));
 
 const workspaceLocation = vi.hoisted(() => ({ local: { value: true } }));
-vi.mock('@moonshot-ai/app-client/stores', () => ({
+vi.mock('../../../src/renderer/client/stores', () => ({
   useWarningsStore: () => ({ pushWarning: () => {} }),
 }));
-vi.mock('@moonshot-ai/app-client/composables', async () => {
+vi.mock('../../../src/renderer/client/composables', async () => {
   const { toRef } = await import('vue');
   return {
     useWorkspaceViews: () => ({ isLocalWorkspace: toRef(() => workspaceLocation.local.value) }),

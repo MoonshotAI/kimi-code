@@ -15,7 +15,7 @@ import {
   type McpAuthorizationViewState,
   type PluginsShelfState,
   type PluginViewModel,
-} from '@moonshot-ai/app-client/composables';
+} from '../../../src/renderer/client/composables';
 
 const fakes = vi.hoisted(() => ({
   current: null as unknown as ReturnType<typeof usePlugins>,
@@ -28,8 +28,8 @@ const fakes = vi.hoisted(() => ({
   toast: vi.fn(),
 }));
 
-vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@moonshot-ai/app-client/composables')>();
+vi.mock('../../../src/renderer/client/composables', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../src/renderer/client/composables')>();
   return {
     ...actual,
     usePlugins: (options?: { locale?: MaybeRefOrGetter<string> }) => {
@@ -72,8 +72,8 @@ vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => {
   };
 });
 
-vi.mock('@moonshot-ai/app-client/contracts', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@moonshot-ai/app-client/contracts')>();
+vi.mock('../../../src/renderer/client/contracts', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../src/renderer/client/contracts')>();
   return {
     ...actual,
     track: (event: string, payload?: Record<string, unknown>) => fakes.track(event, payload),
@@ -91,8 +91,8 @@ vi.mock('@moonshot-ai/app-core/lib', async (importOriginal) => {
   };
 });
 
-vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@moonshot-ai/app-client/client')>();
+vi.mock('../../../src/renderer/client/client', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../src/renderer/client/client')>();
   return {
     ...actual,
     connectEventsIfNeeded: vi.fn(),

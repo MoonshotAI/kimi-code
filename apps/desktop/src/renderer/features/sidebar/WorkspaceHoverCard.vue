@@ -5,7 +5,7 @@ import type { WorkspaceView } from '@moonshot-ai/app-core/client/types';
 import { workspaceFolders } from '@moonshot-ai/app-core/client';
 import { nativePath } from '@moonshot-ai/app-core/lib';
 import { Icon, Menu } from '@moonshot-ai/app-ui';
-import { hostsStore } from '@moonshot-ai/app-client/stores';
+import { hostsStore } from '../../client/stores';
 import WorkspaceIcon from '../WorkspaceIcon.vue';
 import { useHostFailureText } from '../composables/useHostFailureText';
 

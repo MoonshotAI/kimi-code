@@ -1,5 +1,5 @@
 import { onScopeDispose, shallowReactive, shallowRef, watch, type InjectionKey } from 'vue';
-import { getDeviceApi } from '@moonshot-ai/app-client/client';
+import { getDeviceApi } from '../client/client';
 import type { ChatTurn } from '@moonshot-ai/app-core/client';
 import { isDaemonApiError, KIMI_AUTH_REJECTED_CODE, KIMI_AUTH_REQUIRED_CODE, type CreateFeedbackInput } from '@moonshot-ai/app-core/api';
 import { isDesktop, safeGetJson, safeRemove, safeSetJson, STORAGE_KEYS } from '@moonshot-ai/app-core/lib';

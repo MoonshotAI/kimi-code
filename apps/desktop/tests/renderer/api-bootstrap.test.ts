@@ -15,7 +15,7 @@ function loadBootstrap(rawSource: string, dev: boolean) {
   const dependencies: Record<string, unknown> = {
     '@moonshot-ai/app-core/api': { createKimiWebApi: createApi },
     '@moonshot-ai/app-core/lib': { getCredential: () => undefined, markAuthRequired: vi.fn() },
-    '@moonshot-ai/app-client/trace': {
+    '../client/lib/trace': {
       traceRestRequest: vi.fn(), traceRestResponse: vi.fn(), traceRestFailure: vi.fn(),
       traceWsIn: vi.fn(), traceWsLifecycle: vi.fn(), traceWsOut: vi.fn(), traceKeyEvent: vi.fn(),
     },

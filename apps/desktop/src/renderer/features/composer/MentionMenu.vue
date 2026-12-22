@@ -3,7 +3,7 @@ import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { attachmentKindIconSvg } from '@moonshot-ai/app-composer/features/attachment';
 import { fileMentionIconSvg, mentionIconSvg, mentionMatchSpans, type MentionMatchSpan } from '@moonshot-ai/app-composer/features/mention';
-import type { MentionItem } from '@moonshot-ai/app-client/composables';
+import type { MentionItem } from '../../client/composables';
 import { iconSvg } from '@moonshot-ai/app-ui/icons';
 import type { FileItem } from '@moonshot-ai/app-core/client/types';
 import { formatSkillSourceLabel, skillIdentity, skillSourceKind } from '@moonshot-ai/app-core/lib';

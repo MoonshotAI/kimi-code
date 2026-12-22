@@ -7,8 +7,8 @@ const media = vi.hoisted(() => ({
   getSessionMediaBlob: vi.fn(),
   createVideoThumbnail: vi.fn(),
 }));
-vi.mock('@moonshot-ai/app-client/client', () => ({ getClientApi: () => media }));
-vi.mock('@moonshot-ai/app-client/lib', () => ({ createVideoThumbnail: media.createVideoThumbnail }));
+vi.mock('../../../src/renderer/client/client', () => ({ getClientApi: () => media }));
+vi.mock('../../../src/renderer/client/lib', () => ({ createVideoThumbnail: media.createVideoThumbnail }));
 const Preview = defineComponent({
   props: { fileId: { type: String, required: true }, sessionId: String },
   setup(props) {

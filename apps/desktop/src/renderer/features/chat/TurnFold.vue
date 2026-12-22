@@ -12,10 +12,10 @@ import ToolCall from './ToolCall.vue';
 import ContextCueRow from './ContextCueRow.vue';
 import NotificationCard from './NotificationCard.vue';
 import { useAnimatedFoldBody } from './useAnimatedFoldBody';
-import { useDebugContextOverlay } from '@moonshot-ai/app-client/composables';
+import { useDebugContextOverlay } from '../../client/composables';
 import { formatDuration } from '@moonshot-ai/app-core/lib';
 import { renderBlockKey, toolNoteCue, turnWorkMs, type AssistantRenderBlock } from '../chatTurnRendering';
-import { panelApiKey } from '@moonshot-ai/app-client/panel';
+import { panelApiKey } from '../../client/panel';
 import type { OpenMediaRequest } from '@moonshot-ai/app-core/client/types';
 
 const props = withDefaults(

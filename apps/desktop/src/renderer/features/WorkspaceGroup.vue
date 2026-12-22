@@ -5,7 +5,7 @@ import type { WorkspaceGroup, WorkspaceView } from '@moonshot-ai/app-core/client
 import SessionRow from './SessionRow.vue';
 import { useSessionDrag, usePinnedReturnTarget } from './composables/useSessionDrag';
 import { Icon, IconButton, isImeKeyEvent, Tooltip } from '@moonshot-ai/app-ui';
-import { hostsStore } from '@moonshot-ai/app-client/stores';
+import { hostsStore } from '../client/stores';
 import { nativePath } from '@moonshot-ai/app-core/lib';
 import WorkspaceIcon from './WorkspaceIcon.vue';
 

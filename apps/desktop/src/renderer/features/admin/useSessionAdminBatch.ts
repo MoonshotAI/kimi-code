@@ -1,7 +1,7 @@
 import { ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { useKimiWebClient } from '@moonshot-ai/app-client/client';
-import { planAdminBatchToast, type SessionAdminBatchDirection } from '@moonshot-ai/app-client/client';
+import { useKimiWebClient } from '../../client/client';
+import { planAdminBatchToast, type SessionAdminBatchDirection } from '../../client/client';
 
 export function useSessionAdminBatch() {
   const client = useKimiWebClient();

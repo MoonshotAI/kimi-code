@@ -7,7 +7,7 @@ import {
   saveMobileSwitcherViewMode,
   type SidebarViewMode,
 } from '@moonshot-ai/app-core/lib';
-import { SESSIONS_EXPAND_BATCH } from '@moonshot-ai/app-client/client';
+import { SESSIONS_EXPAND_BATCH } from '../../client/client';
 import { BottomSheet } from '../../features';
 import { Button, Icon, Input, SegmentedControl } from '@moonshot-ai/app-ui';
 import MobileSessionRow from './MobileSessionRow.vue';

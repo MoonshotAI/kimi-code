@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, useId, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { useIsMobile, useNewSessionEnvironment } from '@moonshot-ai/app-client/composables';
+import { useIsMobile, useNewSessionEnvironment } from '../../client/composables';
 import { Icon, isImeKeyEvent, MenuItem, MenuSearch, StatusDot, Switch, menuNavigationIndex } from '@moonshot-ai/app-ui';
 import CreatePicker from './CreatePicker.vue';
 

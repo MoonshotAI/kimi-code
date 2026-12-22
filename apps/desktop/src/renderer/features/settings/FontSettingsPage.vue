@@ -18,9 +18,9 @@ import {
   type FontTarget,
 } from '@moonshot-ai/app-core/composables';
 import { bundledFontsOfKind, getBundledFont, isDesktop, isWindowsDesktop } from '@moonshot-ai/app-core/lib';
-import { movedOrder } from '@moonshot-ai/app-client/lib';
-import { useFontMetadata, useWrapReorderDrag } from '@moonshot-ai/app-client/composables';
-import { track } from '@moonshot-ai/app-client/contracts';
+import { movedOrder } from '../../client/lib';
+import { useFontMetadata, useWrapReorderDrag } from '../../client/composables';
+import { track } from '../../client/contracts';
 import {
   Badge,
   Icon,

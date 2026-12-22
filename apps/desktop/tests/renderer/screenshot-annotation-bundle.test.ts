@@ -5,7 +5,7 @@ import { createComposerEditor, runComposerMenuEdit, type ComposerEditorApi } fro
 import { ComposerText, startMentionTooltip } from '@moonshot-ai/app-composer/transcript';
 import { degradeForeignAttachmentLinks, parseAttachmentLinks, reviveQuoteBlockLinks, rewriteAttachmentLinksForSubmit, serializeAttachment, type AttachmentAttrs } from '@moonshot-ai/app-composer/model';
 import type { AttachmentEntry } from '@moonshot-ai/app-composer/features/attachment';
-import { rewriteQuoteLinks } from '@moonshot-ai/app-client/lib';
+import { rewriteQuoteLinks } from '../../src/renderer/client/lib';
 
 const attrs: AttachmentAttrs = { attId: 'shot1', name: 'Screenshot.png', kind: 'image' };
 const entry: AttachmentEntry = { ...attrs, key: 'blob:shot1', refCount: 0, uploading: false, fileId: 'image1' };

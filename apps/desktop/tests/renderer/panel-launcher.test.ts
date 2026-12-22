@@ -4,7 +4,7 @@ import {
   resetAllShortcutBindings,
   setShortcutBinding,
 } from '../../src/renderer/composables/useShortcuts';
-import { setDebugModeEnabled } from '@moonshot-ai/app-client/trace';
+import { setDebugModeEnabled } from '../../src/renderer/client/lib/trace';
 import { formatShortcutText } from '@moonshot-ai/app-core/lib';
 
 function stubPlatform(platform: string): void {

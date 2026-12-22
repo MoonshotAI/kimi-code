@@ -3,8 +3,8 @@ import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Badge, Icon, Skeleton, Spinner, Tooltip } from '@moonshot-ai/app-ui';
 import { basename, summarizeGitStatus } from '@moonshot-ai/app-core/lib';
-import type { SessionFolderInfoRow } from '@moonshot-ai/app-client/stores';
-import { track } from '@moonshot-ai/app-client/contracts';
+import type { SessionFolderInfoRow } from '../../client/stores';
+import { track } from '../../client/contracts';
 import {
   SessionInfoPopover,
   SessionPullRequestState,

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onScopeDispose, ref, watch } from 'vue';
-import { useIsMobile } from '@moonshot-ai/app-client/composables';
+import { useIsMobile } from '../../client/composables';
 import { Icon, Menu } from '@moonshot-ai/app-ui';
 import BottomSheet from '../dialogs/BottomSheet.vue';
 

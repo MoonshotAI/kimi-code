@@ -30,8 +30,8 @@
 
 | # | 实现在哪 | 放哪 |
 |---|---|---|
-| L1 | 每个面各自实现的部分：TUI 的事件处理和渲染、`apps/desktop/packages/app-core` 和 `apps/desktop/packages/app-client` 的状态、ACP 的事件映射；或者宿主的接线：配置怎么读进来、agent 按什么顺序建起来、恢复时先做什么（TUI 经 SDK，Desktop 和 Web 经 kap-server，ACP 经 acp-server，各有一份） | 满足下面「进新 E2E 的条件」时放新 E2E：`tests/e2e/scenarios/<业务>/<行为>.spec.ts`。进不了的放那个宿主自己的测试：`apps/kimi-code/test/tui/`、`apps/desktop/packages/app-core/test/`、`apps/desktop/packages/app-client/test/`、`packages/node-sdk/test/`、`packages/kap-server/test/`、`packages/acp-server/test/`。不放 L5：引擎会话测试用 testkit 自己的引导，恰好绕过了宿主的接线 |
-| L2 | 只有一个面有，或只在一个面上出错（渲染、布局、按键） | 那个面上看得到问题的最低一层：`apps/kimi-code/test/tui/`、`apps/desktop/packages/app-client/test/`、`apps/desktop/tests/renderer/features/`、`apps/desktop/tests/`。必须经过真窗口或真终端才看得到的，写新 E2E 的 `onlyOn` 场景 |
+| L1 | 每个面各自实现的部分：TUI 的事件处理和渲染、`apps/desktop/packages/app-core` 和 `apps/desktop/src/renderer/client` 的状态、ACP 的事件映射；或者宿主的接线：配置怎么读进来、agent 按什么顺序建起来、恢复时先做什么（TUI 经 SDK，Desktop 和 Web 经 kap-server，ACP 经 acp-server，各有一份） | 满足下面「进新 E2E 的条件」时放新 E2E：`tests/e2e/scenarios/<业务>/<行为>.spec.ts`。进不了的放那个宿主自己的测试：`apps/kimi-code/test/tui/`、`apps/desktop/packages/app-core/test/`、`apps/desktop/tests/renderer/client/`、`packages/node-sdk/test/`、`packages/kap-server/test/`、`packages/acp-server/test/`。不放 L5：引擎会话测试用 testkit 自己的引导，恰好绕过了宿主的接线 |
+| L2 | 只有一个面有，或只在一个面上出错（渲染、布局、按键） | 那个面上看得到问题的最低一层：`apps/kimi-code/test/tui/`、`apps/desktop/tests/renderer/client/`、`apps/desktop/tests/renderer/features/`、`apps/desktop/tests/`。必须经过真窗口或真终端才看得到的，写新 E2E 的 `onlyOn` 场景 |
 | L3 | 四个面之外的入口：VS Code 扩展、`kimi -p`、SDK | `apps/vscode/test/`、`apps/kimi-code/test/cli/`、`packages/node-sdk/test/` |
 | L4 | 协议服务端：KAP 的字段、错误码、帧，ACP 的消息 | `packages/kap-server/test/apiSurface.test.ts`、`tests/scenarios/`、`packages/acp-server/test/` |
 | L5 | 引擎的回合编排或工具，结果是模型收到的请求或回合的结局 | 引擎会话测试 `packages/agent-core-v2/test/integration/conversation/`：经会话 RPC 驱动（`testkitAgentFixtures()`），断言下一次模型请求和回合结果，不断言内部事件名；要精确交错时用 `held` 等待点先卡住。对引擎来说「模块公开接口」就是会话 RPC，内部服务的单测只用来列变体 |

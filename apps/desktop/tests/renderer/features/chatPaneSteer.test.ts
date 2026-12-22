@@ -37,7 +37,7 @@ vi.mock('@moonshot-ai/app-composer/transcript', async () => {
   };
 });
 
-vi.mock('@moonshot-ai/app-client/client', async () => {
+vi.mock('../../../src/renderer/client/client', async () => {
   const vue = await import('vue');
   return {
     useKimiWebClient: () => ({
@@ -55,14 +55,14 @@ vi.mock('@moonshot-ai/app-client/client', async () => {
 
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { IconResolverKey } from '@moonshot-ai/app-ui';
-import { sessionWorktree } from '@moonshot-ai/app-client/testing';
-import { FetchTurnFileChangesKey, type FetchTurnFileChanges } from '@moonshot-ai/app-client/contracts';
-import { panelApiKey, type PanelApi } from '@moonshot-ai/app-client/panel';
+import { sessionWorktree } from '../../../src/renderer/client/testing';
+import { FetchTurnFileChangesKey, type FetchTurnFileChanges } from '../../../src/renderer/client/contracts';
+import { panelApiKey, type PanelApi } from '../../../src/renderer/client/panel';
 import { BROWSER_TOOL_NAME } from '@moonshot-ai/app-core/lib';
 import type { AppSessionWorktree, TurnFileHistoryChange } from '@moonshot-ai/app-core/api';
 import type { ChatTurn, QueuedPromptView } from '@moonshot-ai/app-core/client/types';
 import { createComposerSnapshot, textToDoc, type ComposerDocumentSnapshot } from '@moonshot-ai/app-composer/model';
-import { useConfirmDialog, useTranscriptScroll, useTurnFolding, type TranscriptScroll } from '@moonshot-ai/app-client/composables';
+import { useConfirmDialog, useTranscriptScroll, useTurnFolding, type TranscriptScroll } from '../../../src/renderer/client/composables';
 import ChatPane from '../../../src/renderer/features/chat/ChatPane.vue';
 import { resetInMemorySettledSteerTurnIds } from '../../../src/renderer/features/chat/steerContinuationState';
 import { forgetCreateRuns } from '../../../src/renderer/features/worktree/createBlockMemory';

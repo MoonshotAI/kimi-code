@@ -3,9 +3,9 @@ import { computed, ref, shallowRef, watch } from 'vue';
 
 import type { AppImportableSession } from '@moonshot-ai/app-core/api';
 import { basename } from '@moonshot-ai/app-core/lib';
-import { nextToastKey, toast, useKimiWebClient } from '@moonshot-ai/app-client/client';
-import { useCliSessionImportActions, useDeviceFs } from '@moonshot-ai/app-client/composables';
-import { cliSessionImportStore, formatTime } from '@moonshot-ai/app-client/stores';
+import { nextToastKey, toast, useKimiWebClient } from '../../client/client';
+import { useCliSessionImportActions, useDeviceFs } from '../../client/composables';
+import { cliSessionImportStore, formatTime } from '../../client/stores';
 import { useKimiI18n } from '@moonshot-ai/app-i18n';
 import { Button, Checkbox, Dialog, Icon, Spinner } from '@moonshot-ai/app-ui';
 

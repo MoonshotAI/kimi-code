@@ -18,7 +18,7 @@ import {
   useMcpAuthorization,
   type PluginRowAction,
   type PluginViewModel,
-} from '@moonshot-ai/app-client/composables';
+} from '../../../client/composables';
 import { openUpgrade } from '@moonshot-ai/app-core/lib';
 import { useAnchoredMenu } from '../../composables/useAnchoredMenu';
 import ConfirmDialog from '../../dialogs/ConfirmDialog.vue';

@@ -2,9 +2,9 @@
 import type { ITerminalOptions } from '@xterm/xterm';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createApp, defineComponent, h, nextTick, ref, type App } from 'vue';
-import { initClientApi, resetClientApi, startKimiClient } from '@moonshot-ai/app-client/client';
-import { clientPinia } from '@moonshot-ai/app-client/stores';
-import { createFakeKimiWebApi } from '@moonshot-ai/app-client/testing';
+import { initClientApi, resetClientApi, startKimiClient } from '../../src/renderer/client/client';
+import { clientPinia } from '../../src/renderer/client/stores';
+import { createFakeKimiWebApi } from '../../src/renderer/client/testing';
 import { createKimiI18n, KimiI18nKey } from '@moonshot-ai/app-i18n';
 import { IconResolverKey } from '@moonshot-ai/app-ui';
 import SettingsDialog from '../../src/renderer/components/settings/SettingsDialog.vue';

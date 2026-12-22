@@ -4,8 +4,8 @@ import type { AppGoal } from '@moonshot-ai/app-core/api';
 import { GOAL_OBJECTIVE_MAX_LENGTH } from '@moonshot-ai/app-core/api';
 import { Button, Icon, isImeKeyEvent, Textarea } from '@moonshot-ai/app-ui';
 import { Markdown } from '@moonshot-ai/app-markdown';
-import { panelApiKey } from '@moonshot-ai/app-client/panel';
-import { useKimiWebClient } from '@moonshot-ai/app-client/client';
+import { panelApiKey } from '../../../client/panel';
+import { useKimiWebClient } from '../../../client/client';
 import { useI18n } from 'vue-i18n';
 import { createCwdAssumedResolver } from '../turnFilePathIndex';
 

@@ -2,7 +2,7 @@
 import { computed } from 'vue';
 import { MANAGED_KIMI_CODE_PROVIDER_ID } from '@moonshot-ai/app-core/api';
 import { matchProviderPreset, matchProviderPresetByBaseUrl } from '@moonshot-ai/app-core/lib';
-import { useKimiWebClient } from '@moonshot-ai/app-client/client';
+import { useKimiWebClient } from '../../client/client';
 import kimiSvg from '@lobehub/icons-static-svg/icons/kimi.svg?raw';
 import zaiSvg from '@lobehub/icons-static-svg/icons/zai.svg?raw';
 import zhipuSvg from '@lobehub/icons-static-svg/icons/zhipu.svg?raw';

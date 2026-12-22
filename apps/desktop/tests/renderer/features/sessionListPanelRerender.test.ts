@@ -34,7 +34,7 @@ const fakes = vi.hoisted(() => ({
   },
 }));
 
-vi.mock('@moonshot-ai/app-client/stores', () => ({
+vi.mock('../../../src/renderer/client/stores', () => ({
   sessionViewsStore: () => fakes.views,
   sessionsStore: () => fakes.sessions,
   workspacesStore: () => fakes.workspaces,
@@ -42,7 +42,7 @@ vi.mock('@moonshot-ai/app-client/stores', () => ({
   cliSessionImportStore: () => fakes.cliImport,
 }));
 
-vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => {
+vi.mock('../../../src/renderer/client/composables', async (importOriginal) => {
   const { computed, toRef } = await import('vue');
   return {
     ...(await importOriginal<Record<string, unknown>>()),
@@ -58,7 +58,7 @@ vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => {
     usePinnedOrdering: () => fakes.pinned,
   };
 });
-vi.mock('@moonshot-ai/app-client/client', () => ({
+vi.mock('../../../src/renderer/client/client', () => ({
   SESSIONS_EXPAND_BATCH: 20,
   useKimiWebClient: () => fakes.client,
 }));

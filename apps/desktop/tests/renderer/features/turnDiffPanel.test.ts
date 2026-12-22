@@ -2,7 +2,7 @@
 import { createApp, h, ref, nextTick, KeepAlive, type App } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import { FetchTurnFileContentKey } from '@moonshot-ai/app-client/contracts';
+import { FetchTurnFileContentKey } from '../../../src/renderer/client/contracts';
 import { buildWholeFileDiffLines, type WholeFileDiffUnavailable } from '@moonshot-ai/app-core/client';
 import type { TurnDiffResult } from '../../../src/renderer/features/chat/turnDiff.worker';
 import TurnDiffPanel from '../../../src/renderer/features/chat/TurnDiffPanel.vue';

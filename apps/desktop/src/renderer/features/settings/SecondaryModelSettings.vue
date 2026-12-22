@@ -26,8 +26,8 @@ import {
   type ModelThinkingInfo,
   type SecondaryModelSelectionItem,
 } from '@moonshot-ai/app-core/lib';
-import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
-import { hostsStore, modelsStore } from '@moonshot-ai/app-client/stores';
+import { useConfirmDialog } from '../../client/composables';
+import { hostsStore, modelsStore } from '../../client/stores';
 import SecondaryModelPicker, { type SecondaryModelGroup } from './SecondaryModelPicker.vue';
 
 const props = defineProps<{

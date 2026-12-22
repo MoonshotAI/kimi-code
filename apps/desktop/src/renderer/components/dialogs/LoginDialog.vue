@@ -7,9 +7,9 @@ import {
   useOAuthLoginFlow,
   type OAuthLoginFlowCallbacks,
   type OAuthRegion,
-} from '@moonshot-ai/app-client/composables';
+} from '../../client/composables';
 import { withDesktopLoginSource } from '../../lib/loginSource';
-import { createDesktopAuthWake, createDesktopOAuthAutoOpen, createWebAuthWake, createWebOAuthAutoOpen, isHttpUrl } from '@moonshot-ai/app-client/lib';
+import { createDesktopAuthWake, createDesktopOAuthAutoOpen, createWebAuthWake, createWebOAuthAutoOpen, isHttpUrl } from '../../client/lib';
 import { ActionCard, AuthStateIcon, Button, Dialog, Icon, Link, Spinner } from '@moonshot-ai/app-ui';
 import BrandLogo from '../onboarding/BrandLogo.vue';
 

@@ -6,8 +6,8 @@ import { IconResolverKey } from '@moonshot-ai/app-ui';
 
 const cancelTask = vi.fn();
 
-vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@moonshot-ai/app-client/client')>();
+vi.mock('../../src/renderer/client/client', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/renderer/client/client')>();
   return {
     ...actual,
     useKimiWebClient: () => ({
@@ -23,8 +23,8 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
   };
 });
 
-vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@moonshot-ai/app-client/composables')>();
+vi.mock('../../src/renderer/client/composables', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/renderer/client/composables')>();
   return {
     ...actual,
     useConfirmDialog: () => ({ confirm: vi.fn(), isConfirmOpen: ref(false) }),
@@ -45,7 +45,7 @@ vi.mock('../../src/renderer/features', async (importOriginal) => {
 
 vi.mock('@moonshot-ai/app-markdown', () => ({ Markdown: { render: () => null } }));
 
-import { panelApiKey } from '@moonshot-ai/app-client/panel';
+import { panelApiKey } from '../../src/renderer/client/panel';
 import type { TaskItem } from '@moonshot-ai/app-core/client/types';
 import ChatDock from '../../src/renderer/components/chat/ChatDock.vue';
 

@@ -13,8 +13,8 @@ const actions = {
   recreateSessionWorktree: vi.fn(async () => true),
 };
 
-vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@moonshot-ai/app-client/client')>();
+vi.mock('../../src/renderer/client/client', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/renderer/client/client')>();
   return {
     ...actual,
     useKimiWebClient: () => ({
@@ -31,8 +31,8 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
   };
 });
 
-vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@moonshot-ai/app-client/composables')>();
+vi.mock('../../src/renderer/client/composables', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/renderer/client/composables')>();
   return {
     ...actual,
     useConfirmDialog: () => ({ confirm: vi.fn(), isConfirmOpen: ref(false) }),
@@ -53,9 +53,9 @@ vi.mock('../../src/renderer/features', async (importOriginal) => {
 
 vi.mock('@moonshot-ai/app-markdown', () => ({ Markdown: { render: () => null } }));
 
-import { registerWorktreeSettingsOpener } from '@moonshot-ai/app-client/composables';
-import { panelApiKey } from '@moonshot-ai/app-client/panel';
-import { worktreeSetup } from '@moonshot-ai/app-client/testing';
+import { registerWorktreeSettingsOpener } from '../../src/renderer/client/composables';
+import { panelApiKey } from '../../src/renderer/client/panel';
+import { worktreeSetup } from '../../src/renderer/client/testing';
 import DesktopChatDock from '../../src/renderer/components/chat/ChatDock.vue';
 
 let app: App | null = null;

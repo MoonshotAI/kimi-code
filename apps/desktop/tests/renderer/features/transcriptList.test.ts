@@ -6,7 +6,7 @@ import { createApp, defineComponent, h, inject, nextTick, onMounted, reactive, t
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { HistoryStateKey } from '@moonshot-ai/app-core/contracts';
-import { useTranscriptScroll, type TranscriptScroll } from '@moonshot-ai/app-client/composables';
+import { useTranscriptScroll, type TranscriptScroll } from '../../../src/renderer/client/composables';
 import TranscriptList from '../../../src/renderer/features/chat/TranscriptList.vue';
 
 const VIEWPORT = 300;

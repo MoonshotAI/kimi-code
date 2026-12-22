@@ -1,6 +1,6 @@
 
 import { computed, watch, type ComputedRef, type Ref } from 'vue';
-import { useSessionViews } from '@moonshot-ai/app-client/composables';
+import { useSessionViews } from '../client/composables';
 
 import { i18n } from '../i18n';
 import type { SessionCreatedSource } from '../../shared/track-events';

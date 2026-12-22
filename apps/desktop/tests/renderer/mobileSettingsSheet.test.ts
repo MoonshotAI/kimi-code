@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { computed, createApp, defineComponent, h, nextTick, ref, type App, type Ref } from 'vue';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { IconResolverKey } from '@moonshot-ai/app-ui';
-import { clientPinia, type SwitchManagedWorkspaceOutcome } from '@moonshot-ai/app-client/stores';
+import { clientPinia, type SwitchManagedWorkspaceOutcome } from '../../src/renderer/client/stores';
 import { BUSINESS_WORKSPACE_DISABLED_ERROR_CODE } from '@moonshot-ai/app-core/api';
 import type { ManagedUserInfo, ManagedWorkspace, ManagedWorkspaceTarget } from '../../src/renderer/api/types';
 import type { ConversationStatus } from '../../src/renderer/types';
@@ -31,7 +31,7 @@ const mockGetUsage = vi.fn().mockResolvedValue({ kind: 'ok', quota: { usages: {}
 const mockUpdateConfig = vi.fn().mockResolvedValue(undefined);
 const mockNotify = vi.fn();
 
-vi.mock('@moonshot-ai/app-client/client', () => ({
+vi.mock('../../src/renderer/client/client', () => ({
   toast: (...args: unknown[]) => mockToast(...args),
   useKimiWebClient: () => ({
     config: mockConfig,
@@ -51,15 +51,15 @@ vi.mock('@moonshot-ai/app-client/client', () => ({
   }),
 }));
 
-vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@moonshot-ai/app-client/composables')>();
+vi.mock('../../src/renderer/client/composables', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/renderer/client/composables')>();
   return {
     ...actual,
     useConfirmDialog: () => ({ confirm: vi.fn(), isConfirmOpen: ref(false) }),
   };
 });
 
-vi.mock('@moonshot-ai/app-client/contracts', () => ({
+vi.mock('../../src/renderer/client/contracts', () => ({
   track: vi.fn(),
 }));
 

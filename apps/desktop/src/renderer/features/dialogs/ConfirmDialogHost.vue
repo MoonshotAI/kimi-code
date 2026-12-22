@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
+import { useConfirmDialog } from '../../client/composables';
 import ConfirmDialog from './ConfirmDialog.vue';
 
 const { current, busy, settle, runAction, setCheckboxChecked } = useConfirmDialog();

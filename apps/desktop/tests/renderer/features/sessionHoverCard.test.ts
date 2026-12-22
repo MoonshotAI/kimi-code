@@ -19,12 +19,12 @@ const stores = vi.hoisted(() => ({
   refresh: vi.fn(),
 }));
 
-vi.mock('@moonshot-ai/app-client/composables', async () => {
+vi.mock('../../../src/renderer/client/composables', async () => {
   const { toRef } = await import('vue');
   return { useWorkspaceViews: () => ({ mergedWorkspaces: toRef(() => stores.workspaces) }) };
 });
 
-vi.mock('@moonshot-ai/app-client/stores', () => ({
+vi.mock('../../../src/renderer/client/stores', () => ({
   sessionsStore: () => ({ sessions: stores.sessions }),
   workspacesStore: () => ({
     fsHome: stores.fsHome,
@@ -39,7 +39,7 @@ vi.mock('@moonshot-ai/app-client/stores', () => ({
 }));
 
 import SessionHoverCard from '../../../src/renderer/features/worktree/SessionHoverCard.vue';
-import { noopProductTracker, setProductTracker } from '@moonshot-ai/app-client/contracts';
+import { noopProductTracker, setProductTracker } from '../../../src/renderer/client/contracts';
 import { cleanup, render, textOf, translator, within } from './helpers/dom';
 
 const hoverCardSource = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), '../../../src/renderer/features/worktree/SessionHoverCard.vue'), 'utf8');

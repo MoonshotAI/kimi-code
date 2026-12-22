@@ -2,8 +2,8 @@
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { AppCatalogProvider, AppProvider } from '@moonshot-ai/app-core/api';
-import { useKimiWebClient } from '@moonshot-ai/app-client/client';
-import { useConfirmDialog, useProviderRegistryActions } from '@moonshot-ai/app-client/composables';
+import { useKimiWebClient } from '../../client/client';
+import { useConfirmDialog, useProviderRegistryActions } from '../../client/composables';
 import {
   adaptBaseUrlForType,
   applyCatalogDefaults,

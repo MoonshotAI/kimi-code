@@ -10,9 +10,9 @@ import {
   toast,
   useKimiWebClient,
   type ToastEvent, initClientApi, resetClientApi,
-} from '@moonshot-ai/app-client/client';
-import { createFakeKimiWebApi } from '@moonshot-ai/app-client/testing';
-import { warningsStore } from '@moonshot-ai/app-client/stores';
+} from '../../../src/renderer/client/client';
+import { createFakeKimiWebApi } from '../../../src/renderer/client/testing';
+import { warningsStore } from '../../../src/renderer/client/stores';
 import AppToasts from '../../../src/renderer/features/AppToasts.vue';
 
 const clientApiMock: Record<string, unknown> = {};

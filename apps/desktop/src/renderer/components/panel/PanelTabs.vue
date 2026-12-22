@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { useConfirmDialog, useFileDiffs, useIsMobile, useIsWideMobile, useWarningActions, useWorkspaceViews } from '@moonshot-ai/app-client/composables';
-import { filesStore } from '@moonshot-ai/app-client/stores';
-import { useKimiWebClient } from '@moonshot-ai/app-client/client';
-import type { useFilePreview, usePanelTabs } from '@moonshot-ai/app-client/composables';
+import { useConfirmDialog, useFileDiffs, useIsMobile, useIsWideMobile, useWarningActions, useWorkspaceViews } from '../../client/composables';
+import { filesStore } from '../../client/stores';
+import { useKimiWebClient } from '../../client/client';
+import type { useFilePreview, usePanelTabs } from '../../client/composables';
 import type { FilePreviewRequest } from '@moonshot-ai/app-core/client';
 import { hasDesktopBridge } from '@moonshot-ai/app-core/lib';
 import { ResizeHandle, useFileStaleness } from '../../features';
@@ -21,10 +21,10 @@ import type {
   PanelLauncherType,
   TermTabPayload,
   TurnDiffTabPayload,
-} from '@moonshot-ai/app-client/panel';
-import { isDebugModeEnabled, setTraceEnabled } from '@moonshot-ai/app-client/trace';
-import { createSideChatCloseGuard, panelCloseTargets, type PanelCloseAction } from '@moonshot-ai/app-client/panel';
-import type { SelectionActionPayload } from '@moonshot-ai/app-client/lib';
+} from '../../client/panel';
+import { isDebugModeEnabled, setTraceEnabled } from '../../client/lib/trace';
+import { createSideChatCloseGuard, panelCloseTargets, type PanelCloseAction } from '../../client/panel';
+import type { SelectionActionPayload } from '../../client/lib';
 import { panelComponents } from './panelComponents';
 import { panelTabProps, type PanelAdapterCtx } from './panelAdapters';
 import type { OpenMediaRequest } from '../../types';

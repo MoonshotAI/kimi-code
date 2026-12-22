@@ -11,7 +11,7 @@ vi.mock('@moonshot-ai/app-core/lib', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   copyTextToClipboard: (text: string) => lib.copy(text),
 }));
-vi.mock('@moonshot-ai/app-client/stores', () => ({
+vi.mock('../../../src/renderer/client/stores', () => ({
   useWarningsStore: () => ({ pushWarning: lib.warning }),
 }));
 vi.mock('@moonshot-ai/app-markdown', async () => await import('../../../packages/app-markdown/src/lib/tableSelection'));

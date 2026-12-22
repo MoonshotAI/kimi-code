@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { usePlugins, type PluginViewModel } from '@moonshot-ai/app-client/composables';
+import { usePlugins, type PluginViewModel } from '../../../client/composables';
 import { pluginErrorMessage } from './pluginErrorMessage';
 
 const props = defineProps<{ row: PluginViewModel }>();

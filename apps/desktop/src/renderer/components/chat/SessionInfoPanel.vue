@@ -2,10 +2,10 @@
 import { computed, onScopeDispose, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useContextInspector } from '@moonshot-ai/app-core/composables';
-import { sessionsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
+import { sessionsStore, workspacesStore } from '../../client/stores';
 import { sessionWorktreeDisplay, type CompactPhase } from '../../features/support';
-import { useSessionInfo, useWorkspaceViews, type PanelTab } from '@moonshot-ai/app-client/composables';
-import type { PanelLauncherType } from '@moonshot-ai/app-client/panel';
+import { useSessionInfo, useWorkspaceViews, type PanelTab } from '../../client/composables';
+import type { PanelLauncherType } from '../../client/panel';
 import SessionInfoContext from './SessionInfoContext.vue';
 import SessionInfoFolder from './SessionInfoFolder.vue';
 import SessionInfoTabs from './SessionInfoTabs.vue';

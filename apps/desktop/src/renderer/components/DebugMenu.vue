@@ -7,7 +7,7 @@ import {
   useCanaryChannel,
   useConfirmDialog,
   useUpdateStatus,
-} from '@moonshot-ai/app-client/composables';
+} from '../client/composables';
 import {
   formatRuntimeEnvironmentOverrides,
   useRuntimeEnvironment,

@@ -1,7 +1,7 @@
 import { computed, onBeforeUnmount, ref, watch, type ComputedRef } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { toast } from '@moonshot-ai/app-client/client';
-import { track } from '@moonshot-ai/app-client/contracts';
+import { toast } from '../../../client/client';
+import { track } from '../../../client/contracts';
 import {
   isKimiCuMacCapability,
   isKimiCuPermissionMissing,
@@ -9,7 +9,7 @@ import {
   readKimiCuPermissions,
   usePlugins,
   type PluginViewModel,
-} from '@moonshot-ai/app-client/composables';
+} from '../../../client/composables';
 import { WEBBRIDGE_EXTENSION_LINKS, type WebBridgeBrowser } from './webBridgeExtension';
 
 const GUIDE_POLL_INTERVAL_MS = 2_000;

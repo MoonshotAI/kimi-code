@@ -12,7 +12,7 @@ import {
   quotaResetApiLanguage,
   type UsageTranslator,
 } from '@moonshot-ai/app-core/lib';
-import { toast } from '@moonshot-ai/app-client/client';
+import { toast } from '../client/client';
 
 const DEFAULT_HISTORY_PAGE_SIZE = 20;
 

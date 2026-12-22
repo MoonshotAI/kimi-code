@@ -4,9 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import WorkspaceEditDialog from '../../../src/renderer/features/dialogs/WorkspaceEditDialog.vue';
 import type { AppHost } from '@moonshot-ai/app-core/api';
-import { resetKimiClientDeps, setKimiClientDeps, initClientApi, resetClientApi } from '@moonshot-ai/app-client/client';
-import { createFakeKimiWebApi } from '@moonshot-ai/app-client/testing';
-import { hostsStore } from '@moonshot-ai/app-client/stores';
+import { resetKimiClientDeps, setKimiClientDeps, initClientApi, resetClientApi } from '../../../src/renderer/client/client';
+import { createFakeKimiWebApi } from '../../../src/renderer/client/testing';
+import { hostsStore } from '../../../src/renderer/client/stores';
 
 
 

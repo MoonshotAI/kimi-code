@@ -2,9 +2,9 @@
 import { computed, inject } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon, IconButton } from '@moonshot-ai/app-ui';
-import { OpenWithDefaultAppKey } from '@moonshot-ai/app-client/contracts';
-import { useWorkspaceViews } from '@moonshot-ai/app-client/composables';
-import { useWarningsStore } from '@moonshot-ai/app-client/stores';
+import { OpenWithDefaultAppKey } from '../client/contracts';
+import { useWorkspaceViews } from '../client/composables';
+import { useWarningsStore } from '../client/stores';
 import { OpenHtmlFileInPanelKey } from '@moonshot-ai/app-core/contracts';
 
 const props = defineProps<{ path: string }>();

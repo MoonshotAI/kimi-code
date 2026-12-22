@@ -1,5 +1,5 @@
 import { nextTick, ref } from 'vue';
-import { useKimiWebClient } from '@moonshot-ai/app-client/client';
+import { useKimiWebClient } from '../../client/client';
 
 const renamingId = ref<string | null>(null);
 const renameValue = ref('');

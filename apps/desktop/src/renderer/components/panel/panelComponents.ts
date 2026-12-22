@@ -1,5 +1,5 @@
 import type { Component } from 'vue';
-import type { PanelTabType } from '@moonshot-ai/app-client/panel';
+import type { PanelTabType } from '../../client/panel';
 import {
   AgentPanel,
   CompactionPanel,

@@ -165,9 +165,6 @@ importers:
       '@moonshot-ai/agent-core-v2':
         specifier: workspace:^
         version: link:../../packages/agent-core-v2
-      '@moonshot-ai/app-client':
-        specifier: workspace:*
-        version: link:packages/app-client
       '@moonshot-ai/app-composer':
         specifier: workspace:*
         version: link:packages/app-composer
@@ -288,6 +285,9 @@ importers:
       vue-i18n:
         specifier: ^11.4.5
         version: 11.4.22(vue@3.5.35(typescript@6.0.2))
+      vue-router:
+        specifier: 4.6.5
+        version: 4.6.5(vue@3.5.35(typescript@6.0.2))
       vue-tsc:
         specifier: ~3.2.0
         version: 3.2.9(typescript@6.0.2)
@@ -300,55 +300,6 @@ importers:
       zod:
         specifier: 4.3.6
         version: 4.3.6
-
-  apps/desktop/packages/app-client:
-    dependencies:
-      '@moonshot-ai/app-composer':
-        specifier: workspace:^
-        version: link:../app-composer
-      '@moonshot-ai/app-core':
-        specifier: workspace:^
-        version: link:../app-core
-      '@moonshot-ai/app-i18n':
-        specifier: workspace:^
-        version: link:../app-i18n
-      '@moonshot-ai/app-ui':
-        specifier: workspace:^
-        version: link:../app-ui
-      photoswipe:
-        specifier: ^5.4.4
-        version: 5.4.4
-      pinia:
-        specifier: 4.0.3
-        version: 4.0.3(@vue/devtools-api@8.2.1)(typescript@6.0.2)(vue@3.5.35(typescript@6.0.2))
-      uuid:
-        specifier: 14.0.1
-        version: 14.0.1
-      vue-router:
-        specifier: 4.6.5
-        version: 4.6.5(vue@3.5.35(typescript@6.0.2))
-    devDependencies:
-      '@moonshot-ai/testkit':
-        specifier: workspace:^
-        version: link:../../../../packages/testkit
-      '@moonshot-ai/vite-preset':
-        specifier: workspace:*
-        version: link:../../../../packages/vite-preset
-      typescript:
-        specifier: 6.0.2
-        version: 6.0.2
-      unplugin-icons:
-        specifier: ^23.0.0
-        version: 23.0.1(@vue/compiler-sfc@3.5.35)
-      vitest:
-        specifier: 4.1.4
-        version: 4.1.4(@types/node@24.19.2)(@vitest/coverage-v8@4.1.4)(jsdom@26.1.0)(msw@2.15.0(@types/node@24.19.2)(typescript@6.0.2))(vite@8.1.7(@types/node@24.19.2)(esbuild@0.27.7)(jiti@2.6.1)(tsx@4.21.0)(yaml@2.9.1))
-      vue:
-        specifier: ^3.5.35
-        version: 3.5.35(typescript@6.0.2)
-      vue-tsc:
-        specifier: ~3.2.0
-        version: 3.2.9(typescript@6.0.2)
 
   apps/desktop/packages/app-composer:
     dependencies:

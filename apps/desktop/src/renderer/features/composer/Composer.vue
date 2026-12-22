@@ -1,5 +1,5 @@
 <script lang="ts">
-import type { PromptAttachment } from '@moonshot-ai/app-client/client';
+import type { PromptAttachment } from '../../client/client';
 import type { AttachmentEntry } from '@moonshot-ai/app-composer/features/attachment';
 import type { ComposerDocumentSnapshot } from '@moonshot-ai/app-composer/model';
 
@@ -58,7 +58,7 @@ import BrowserReferenceDetails from './BrowserReferenceDetails.vue';
 import { resolveContextUsageParts } from './ContextComposition.vue';
 import ContextSummaryBody, { resolveCompactPhase } from './ContextSummaryBody.vue';
 import { useBrowserReferenceDetails } from './browserReferenceDetails';
-import { BrowserScreenshotRecovery } from '@moonshot-ai/app-client/lib';
+import { BrowserScreenshotRecovery } from '../../client/lib';
 import { useComposerBrowserReferenceHost, restoreBrowserCaptureBookmark, browserMentionReference, browserReferenceAnchor, type BrowserCaptureResource } from './browserReferences';
 import type { BrowserCapture, BrowserReference } from '@moonshot-ai/app-core/browser-reference';
 import { newAttId } from '@moonshot-ai/app-composer/features/attachment';
@@ -84,12 +84,12 @@ import {
   resolveEffortDescription,
   thinkingLevelForModelSwitch,
 } from '@moonshot-ai/app-core/lib';
-import { openAgentSettings, openHostSettings, useInlineSlashTrigger, useInputHistory, useIsMobile, useRunningSendMode, useSlashMenu, useWorkspaceFiles, useWorkspaceViews } from '@moonshot-ai/app-client/composables';
-import { useMentionMenu, type MentionEntry } from '@moonshot-ai/app-client/composables';
-import { useComposerDraft } from '@moonshot-ai/app-client/composables';
-import { useAttachmentUpload, usePasteImageAutoMention } from '@moonshot-ai/app-client/composables';
-import { useKimiWebClient } from '@moonshot-ai/app-client/client';
-import { effortSwitchStore, hostsStore, sessionsStore, modelsStore } from '@moonshot-ai/app-client/stores';
+import { openAgentSettings, openHostSettings, useInlineSlashTrigger, useInputHistory, useIsMobile, useRunningSendMode, useSlashMenu, useWorkspaceFiles, useWorkspaceViews } from '../../client/composables';
+import { useMentionMenu, type MentionEntry } from '../../client/composables';
+import { useComposerDraft } from '../../client/composables';
+import { useAttachmentUpload, usePasteImageAutoMention } from '../../client/composables';
+import { useKimiWebClient } from '../../client/client';
+import { effortSwitchStore, hostsStore, sessionsStore, modelsStore } from '../../client/stores';
 import {
   createComposerEditor,
   discardStashedEditorState,
@@ -133,8 +133,8 @@ import {
   unreferencedSeedFiles,
   type SubmitDecision,
   type AttachmentInputSource,
-} from '@moonshot-ai/app-client/lib';
-import { getClientApi, sessionObservationOptions } from '@moonshot-ai/app-client/client';
+} from '../../client/lib';
+import { getClientApi, sessionObservationOptions } from '../../client/client';
 import { composerSessionScope } from '@moonshot-ai/app-core/lib';
 import {
   ContextRing,
@@ -148,7 +148,7 @@ import {
   Tooltip,
   trackMenuSurface,
 } from '@moonshot-ai/app-ui';
-import { resolveComposerBinding } from '@moonshot-ai/app-client/contracts';
+import { resolveComposerBinding } from '../../client/contracts';
 import BottomSheet from '../dialogs/BottomSheet.vue';
 import MediaLightbox from '../chat/MediaLightbox.vue';
 import ComposerMediaRail from './ComposerMediaRail.vue';

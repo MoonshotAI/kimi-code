@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { createApp, h, nextTick, ref, type App } from 'vue';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createFakeKimiWebApi } from '@moonshot-ai/app-client/testing';
+import { createFakeKimiWebApi } from '../../../src/renderer/client/testing';
 
 const clientState = vi.hoisted(() => ({
   activeSessionId: null as null | { value: string | null },
@@ -11,7 +11,7 @@ const clientState = vi.hoisted(() => ({
   searchFiles: null as null | ((query: string) => Promise<unknown[]>),
 }));
 
-vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
+vi.mock('../../../src/renderer/client/client', async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   const vue = await import('vue');
   clientState.activeSessionId = vue.ref<string | null>('sess-1');
@@ -111,11 +111,11 @@ afterEach(() => {
 });
 
 async function mountFreshComposer(locale: 'zh' | 'en' = 'zh', componentProps: Record<string, unknown> = {}) {
-  const { initClientApi } = await import('@moonshot-ai/app-client/client');
+  const { initClientApi } = await import('../../../src/renderer/client/client');
   initClientApi(createFakeKimiWebApi());
   const [{ default: Composer }, { useAppDialogs, useRunningSendMode }, { liveComposerEditorFor }] = await Promise.all([
     import('../../../src/renderer/features/composer/Composer.vue'),
-    import('@moonshot-ai/app-client/composables'),
+    import('../../../src/renderer/client/composables'),
     import('@moonshot-ai/app-composer/runtime'),
   ]);
   let composerRef!: InstanceType<typeof Composer>;
@@ -387,9 +387,9 @@ describe('Composer running send mode and first-time steer tip', () => {
   });
 
   it('shows the host model setup pill and gates submit when the ready SSH host has no models', async () => {
-    const { hostsStore } = await import('@moonshot-ai/app-client/stores');
-    const { showOnlyWorkspace } = await import('@moonshot-ai/app-client/testing');
-    const { initClientApi } = await import('../../../packages/app-client/src/client/api');
+    const { hostsStore } = await import('../../../src/renderer/client/stores');
+    const { showOnlyWorkspace } = await import('../../../src/renderer/client/testing');
+    const { initClientApi } = await import('../../../src/renderer/client/client/api');
     const hostApi = createFakeKimiWebApi({ listModels: async () => [], getConfig: async () => ({ providers: {} }) } as never);
     initClientApi(createFakeKimiWebApi({ deviceApi: () => hostApi } as never));
     const { setDraft, submits, dialogs } = await mountFreshComposer('en');
@@ -543,11 +543,11 @@ describe('Composer mention menu while file results are pending', () => {
         resolveSearch = resolve;
       });
     };
-    const { initClientApi } = await import('../../../packages/app-client/src/client/api');
+    const { initClientApi } = await import('../../../src/renderer/client/client/api');
     initClientApi(createFakeKimiWebApi({
       suggestFiles: async (_workspaceId: string, input: { query: string }) => ({ items: await clientState.searchFiles!(input.query) }),
     } as never));
-    const { showOnlyWorkspace } = await import('@moonshot-ai/app-client/testing');
+    const { showOnlyWorkspace } = await import('../../../src/renderer/client/testing');
     showOnlyWorkspace('ws-1');
     const { setDraft, steers } = await mountFreshComposer('en');
     clientState.activity!.value = 'running';

@@ -5,7 +5,7 @@ import type { ApprovalBlock } from '../../types';
 import type { ApprovalDecision } from '../../api/types';
 import { useAppearance } from '@moonshot-ai/app-core/composables';
 import { Markdown } from '@moonshot-ai/app-markdown';
-import { panelApiKey } from '@moonshot-ai/app-client/panel';
+import { panelApiKey } from '../../client/panel';
 import { Badge, Button, Icon, IconButton, isImeKeyEvent, Link, openDialogCount, Spinner, Textarea, Tooltip } from '@moonshot-ai/app-ui';
 import {
   browserApprovalPresentation,
@@ -14,14 +14,14 @@ import {
   createCwdAssumedResolver,
   type StatusGlyphStatus,
 } from '../../features';
-import { useKimiWebClient } from '@moonshot-ai/app-client/client';
+import { useKimiWebClient } from '../../client/client';
 import { basename, isApplePlatform } from '@moonshot-ai/app-core/lib';
 import {
   approvalDecisionName,
   type ApprovalTelemetryAction,
   type ApprovalVia,
 } from '../../lib/approvalTelemetry';
-import { track } from '@moonshot-ai/app-client/contracts';
+import { track } from '../../client/contracts';
 
 const props = defineProps<{
   block: ApprovalBlock;

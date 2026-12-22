@@ -2,11 +2,11 @@
 import { nextTick } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppWorktree } from '@moonshot-ai/app-core/api';
-import { initClientApi, resetClientApi, resetKimiClientDeps, setKimiClientDeps } from '@moonshot-ai/app-client/client';
-import { resetWorktreeManageDialogs, useWorktreeManageDialogs } from '@moonshot-ai/app-client/composables';
-import { noopProductTracker, setProductTracker } from '@moonshot-ai/app-client/contracts';
-import { worktreesStore, type WorktreeRemovalItem } from '@moonshot-ai/app-client/stores';
-import { createFakeKimiWebApi, appWorktree, memoryStorage, sessionRef, worktreeManageApi, worktreeRisk } from '@moonshot-ai/app-client/testing';
+import { initClientApi, resetClientApi, resetKimiClientDeps, setKimiClientDeps } from '../../../src/renderer/client/client';
+import { resetWorktreeManageDialogs, useWorktreeManageDialogs } from '../../../src/renderer/client/composables';
+import { noopProductTracker, setProductTracker } from '../../../src/renderer/client/contracts';
+import { worktreesStore, type WorktreeRemovalItem } from '../../../src/renderer/client/stores';
+import { createFakeKimiWebApi, appWorktree, memoryStorage, sessionRef, worktreeManageApi, worktreeRisk } from '../../../src/renderer/client/testing';
 import WorktreesPanel from '../../../src/renderer/features/settings/WorktreesPanel.vue';
 import { cleanup, msg, render, screen, settle, textOf, within, type Rendered } from './helpers/dom';
 

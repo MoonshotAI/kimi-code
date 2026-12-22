@@ -2,7 +2,7 @@
 import { createApp, h, nextTick, type App } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import { warningsStore } from '@moonshot-ai/app-client/stores';
+import { warningsStore } from '../../../src/renderer/client/stores';
 import AppToasts from '../../../src/renderer/features/AppToasts.vue';
 
 let app: App | null = null;

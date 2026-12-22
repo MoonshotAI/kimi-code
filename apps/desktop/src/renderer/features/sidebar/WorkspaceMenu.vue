@@ -2,8 +2,8 @@
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { WorkspaceView } from '@moonshot-ai/app-core/client/types';
-import { openHostSettings } from '@moonshot-ai/app-client/composables';
-import { hostsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
+import { openHostSettings } from '../../client/composables';
+import { hostsStore, workspacesStore } from '../../client/stores';
 import { Icon, Menu, MenuItem } from '@moonshot-ai/app-ui';
 import { useAnchoredMenu } from '../composables/useAnchoredMenu';
 

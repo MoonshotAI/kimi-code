@@ -2,7 +2,7 @@
 import { createApp, h, nextTick, ref, type App } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
+vi.mock('../../../src/renderer/client/client', async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   const vue = await import('vue');
   return {
@@ -52,8 +52,8 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
 });
 
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import { initClientApi, resetClientApi } from '@moonshot-ai/app-client/client';
-import { createFakeKimiWebApi, showOnlyWorkspace } from '@moonshot-ai/app-client/testing';
+import { initClientApi, resetClientApi } from '../../../src/renderer/client/client';
+import { createFakeKimiWebApi, showOnlyWorkspace } from '../../../src/renderer/client/testing';
 import { createComposerSnapshot, textToDoc } from '@moonshot-ai/app-composer/model';
 import Composer from '../../../src/renderer/features/composer/Composer.vue';
 

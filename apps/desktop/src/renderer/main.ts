@@ -6,14 +6,14 @@ import App from './App.vue';
 import BrandLogo from './components/onboarding/BrandLogo.vue';
 import { FontPreviewBrandKey } from './features';
 import i18n from './i18n';
-import { initClientApi, setKimiClientDeps, setSessionLifecycleHandlers, startKimiClient } from '@moonshot-ai/app-client/client';
-import { createKimiToast } from '@moonshot-ai/app-client/client';
+import { initClientApi, setKimiClientDeps, setSessionLifecycleHandlers, startKimiClient } from './client/client';
+import { createKimiToast } from './client/client';
 import { AppToasts } from './features';
-import { clientPinia } from '@moonshot-ai/app-client/stores';
+import { clientPinia } from './client/stores';
 import { initVibrancy } from './composables/useVibrancy';
 import { useFontPrefs } from '@moonshot-ai/app-core/composables';
 import { isDesktop, hasCustomTitleBar, isMacosDesktop, isWindowsDesktop } from '@moonshot-ai/app-core/lib';
-import { destroyPanelSessionSnapshot, panelDraftContextKey, forkPanelBrowserTabs } from '@moonshot-ai/app-client/composables';
+import { destroyPanelSessionSnapshot, panelDraftContextKey, forkPanelBrowserTabs } from './client/composables';
 import { getNativeBrowserBridge } from './lib/nativeBrowser';
 import { copyBrowserReceipts, deleteBrowserReceipts } from './lib/browserReceipts';
 import { createBrowserId } from '../shared/browser';
@@ -23,19 +23,19 @@ import {
   configureTrace,
   installClientErrorCapture,
   reportRendererException,
-} from '@moonshot-ai/app-client/trace';
+} from './client/lib/trace';
 import { isBenignWindowError, reportRendererError } from './debug/rendererErrors';
 import {
   setPluginsShelfEventHandler,
   setProductTracker,
   setSessionIntentConsumer,
-} from '@moonshot-ai/app-client/contracts';
+} from './client/contracts';
 import { productTracker } from './lib/track';
-import { setComposerKeymapResolver } from '@moonshot-ai/app-client/contracts';
+import { setComposerKeymapResolver } from './client/contracts';
 import { desktopComposerKeymapResolver } from './lib/composerKeymap';
 import { getKimiWebApi as getDaemonApi } from './api';
 import { nativeTerminalDraftKey, useNativeTerminal } from './composables/useNativeTerminal';
-import { handlePluginsShelfEvent } from '@moonshot-ai/app-client/composables';
+import { handlePluginsShelfEvent } from './client/composables';
 import { consumeSessionIntent } from './lib/session-intent';
 import { reportStartupMilestone } from './lib/startupMilestones';
 import './style.css';

@@ -3,7 +3,7 @@ import { createApp, h, nextTick, ref } from 'vue';
 import { describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 
-import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
+import { useConfirmDialog } from '../../../src/renderer/client/composables';
 import { Dialog } from '@moonshot-ai/app-ui';
 import ConfirmDialog from '../../../src/renderer/features/dialogs/ConfirmDialog.vue';
 import ConfirmDialogHost from '../../../src/renderer/features/dialogs/ConfirmDialogHost.vue';

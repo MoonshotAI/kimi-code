@@ -2,7 +2,7 @@
 import { createApp, h, type App } from 'vue';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import { OpenInServiceKey } from '@moonshot-ai/app-client/contracts';
+import { OpenInServiceKey } from '../../../src/renderer/client/contracts';
 import type { FileData } from '@moonshot-ai/app-core/client/types';
 import { OpenMarkdownImageKey, type OpenMarkdownImage } from '@moonshot-ai/app-core/contracts';
 import FilePreview from '../../../src/renderer/features/FilePreview.vue';
@@ -21,7 +21,7 @@ vi.mock('@moonshot-ai/app-markdown', async () => {
   };
 });
 
-vi.mock('@moonshot-ai/app-client/stores', () => ({ useWarningsStore: () => ({ pushWarning: () => {} }) }));
+vi.mock('../../../src/renderer/client/stores', () => ({ useWarningsStore: () => ({ pushWarning: () => {} }) }));
 
 let app: App | null = null;
 let host: HTMLDivElement;

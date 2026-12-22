@@ -28,7 +28,7 @@ vi.mock('@moonshot-ai/app-composer/transcript', async () => {
   };
 });
 
-vi.mock('@moonshot-ai/app-client/client', async () => {
+vi.mock('../../../src/renderer/client/client', async () => {
   const vue = await import('vue');
   return {
     useKimiWebClient: () => ({
@@ -43,7 +43,7 @@ vi.mock('@moonshot-ai/app-client/client', async () => {
 });
 
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import { SessionRatingKey, type SessionRatingBinding } from '@moonshot-ai/app-client/contracts';
+import { SessionRatingKey, type SessionRatingBinding } from '../../../src/renderer/client/contracts';
 import type { ChatTurn } from '@moonshot-ai/app-core/client/types';
 import ChatPane from '../../../src/renderer/features/chat/ChatPane.vue';
 import { cleanRetryErrorMessage, retryRawReason, retryTooltipText, type ChatTurnRetry } from '../../../src/renderer/features/chat/retryPresentation';

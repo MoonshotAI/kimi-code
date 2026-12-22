@@ -4,7 +4,7 @@ import { useI18n } from 'vue-i18n';
 import { Button, Card, Link } from '@moonshot-ai/app-ui';
 import { copyTextToClipboard } from '@moonshot-ai/app-core/lib';
 import type { ToolCall } from '@moonshot-ai/app-core/client/types';
-import { chatMcpOpenBlocked, hasChatMcpDesktopOpener, openChatMcpAuthorization } from '@moonshot-ai/app-client/composables';
+import { chatMcpOpenBlocked, hasChatMcpDesktopOpener, openChatMcpAuthorization } from '../../../client/composables';
 import OutputPanel from './OutputPanel.vue';
 
 const props = defineProps<{ tool: ToolCall }>();

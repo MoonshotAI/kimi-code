@@ -2,7 +2,7 @@
 import { onBeforeUnmount, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Button, Checkbox, Dialog, Icon, Spinner } from '@moonshot-ai/app-ui';
-import type { ConfirmMessageBlock } from '@moonshot-ai/app-client/composables';
+import type { ConfirmMessageBlock } from '../../client/composables';
 import type { ConfirmDialogCancelSource, ConfirmDialogRow } from './confirmDialogRow';
 
 const props = withDefaults(defineProps<{

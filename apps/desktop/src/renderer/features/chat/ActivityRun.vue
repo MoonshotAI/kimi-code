@@ -5,7 +5,7 @@ import { Icon, Tooltip } from '@moonshot-ai/app-ui';
 import { HistoryStateKey, PinScrollKey } from '@moonshot-ai/app-core/contracts';
 import BlockList from './BlockList.vue';
 import { useHistoryState } from './historyState';
-import { useActivityRunFolding, useDebugContextOverlay } from '@moonshot-ai/app-client/composables';
+import { useActivityRunFolding, useDebugContextOverlay } from '../../client/composables';
 import ThinkingBlock from './ThinkingBlock.vue';
 import ToolCall from './ToolCall.vue';
 import ContextCueRow from './ContextCueRow.vue';

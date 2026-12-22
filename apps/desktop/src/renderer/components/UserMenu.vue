@@ -5,8 +5,8 @@ import FeedbackIcon from '~icons/kimi/feedback';
 import UserMenuWorkspaceItem from './UserMenuWorkspaceItem.vue';
 import type { ManagedQuotaResult, ManagedWorkspace } from '../api/types';
 import { showWorkspaceSwitchFailureToast } from '../lib/workspaceSwitchToast';
-import { toast, useKimiWebClient, type ColorScheme } from '@moonshot-ai/app-client/client';
-import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
+import { toast, useKimiWebClient, type ColorScheme } from '../client/client';
+import { useConfirmDialog } from '../client/composables';
 import { availableLocales, setLocale, type LocaleCode } from '../i18n';
 import { resolvedBindingKeys } from '../composables/useShortcuts';
 import {
@@ -19,7 +19,7 @@ import {
   shouldShowUpgrade,
   usagePercent,
 } from '@moonshot-ai/app-core/lib';
-import { track } from '@moonshot-ai/app-client/contracts';
+import { track } from '../client/contracts';
 import { openUpgrade } from '@moonshot-ai/app-core/lib';
 import {
   Avatar,

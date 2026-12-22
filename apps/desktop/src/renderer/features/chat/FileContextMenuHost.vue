@@ -7,9 +7,9 @@ import {
   OpenWithDefaultAppKey,
   RevealInFolderKey,
   type OpenInAppEntry,
-} from '@moonshot-ai/app-client/contracts';
-import { useDeviceFs, useWorkspaceViews } from '@moonshot-ai/app-client/composables';
-import { useWarningsStore } from '@moonshot-ai/app-client/stores';
+} from '../../client/contracts';
+import { useDeviceFs, useWorkspaceViews } from '../../client/composables';
+import { useWarningsStore } from '../../client/stores';
 import { copyTextToClipboard } from '@moonshot-ai/app-core/lib';
 import { Icon, Menu, MenuItem } from '@moonshot-ai/app-ui';
 import {

@@ -24,11 +24,11 @@ import {
   type WorkspaceSortMode,
 } from '@moonshot-ai/app-core/lib';
 import { useSidebarTabs, useAppearance } from '@moonshot-ai/app-core/composables';
-import { SESSIONS_EXPAND_BATCH, useKimiWebClient } from '@moonshot-ai/app-client/client';
-import { usePinnedOrdering, useSessionViews, useWorkspaceViews } from '@moonshot-ai/app-client/composables';
-import { cliSessionImportStore, hostsStore, sessionViewsStore, sessionsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
+import { SESSIONS_EXPAND_BATCH, useKimiWebClient } from '../../client/client';
+import { usePinnedOrdering, useSessionViews, useWorkspaceViews } from '../../client/composables';
+import { cliSessionImportStore, hostsStore, sessionViewsStore, sessionsStore, workspacesStore } from '../../client/stores';
 import WorkspaceIcon from '../WorkspaceIcon.vue';
-import { track } from '@moonshot-ai/app-client/contracts';
+import { track } from '../../client/contracts';
 import { Icon, IconButton, Menu, MenuItem, Tooltip, useOverlayScrollbar } from '@moonshot-ai/app-ui';
 import PinnedSessionList from '../PinnedSessionList.vue';
 import SessionRow from '../SessionRow.vue';

@@ -4,7 +4,7 @@ import { computed, inject } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Markdown } from '@moonshot-ai/app-markdown';
 import { Tooltip } from '@moonshot-ai/app-ui';
-import { panelApiKey } from '@moonshot-ai/app-client/panel';
+import { panelApiKey } from '../../../client/panel';
 import type { ToolCall } from '@moonshot-ai/app-core/client/types';
 import { toolGlyph, toolLabel } from '../../lib/toolMeta';
 import OutputPanel from './OutputPanel.vue';

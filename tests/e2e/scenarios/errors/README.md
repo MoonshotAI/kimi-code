@@ -25,8 +25,8 @@
 
 - 哪些状态码重试、退避多久、最多试几次：引擎的单元测试（`packages/agent-core-v2/test/agent/stepRetry/`）。E2E 的用例限时 120 秒，而默认重试最多约 128 秒，所以这里每个场景只造一两次可重试的失败。
 - 错误文案的分类（例如超限、限流）：`tests/e2e/AGENTS.md` 要求场景里的错误消息用中性文字，避免改变产品的分类。
-- 发送失败提示的详情（操作名、会话 ID、连接状态、失败阶段）：`apps/desktop/packages/app-client/test/warnings-store.test.ts`。「Copy diagnostics」复制出的文字要读剪贴板，E2E 读不到。
-- 页面在服务停着时刷新，启动画面上的「Connecting…」和「(retry N)」：组件测试 `apps/desktop/tests/renderer/features/globalLoading.test.ts` 和启动流程的单元测试 `apps/desktop/packages/app-client/test/workspace-boot.test.ts`。刷新时 kimi web 停着，浏览器连页面都打不开，E2E 走不到这个画面。
+- 发送失败提示的详情（操作名、会话 ID、连接状态、失败阶段）：`apps/desktop/tests/renderer/client/warnings-store.test.ts`。「Copy diagnostics」复制出的文字要读剪贴板，E2E 读不到。
+- 页面在服务停着时刷新，启动画面上的「Connecting…」和「(retry N)」：组件测试 `apps/desktop/tests/renderer/features/globalLoading.test.ts` 和启动流程的单元测试 `apps/desktop/tests/renderer/client/workspace-boot.test.ts`。刷新时 kimi web 停着，浏览器连页面都打不开，E2E 走不到这个画面。
 - Desktop 菜单里的「Retry Connection」：主进程单元测试 `apps/desktop/tests/main/shell/menu.test.ts`。它是 Electron 原生菜单，E2E 点不到。
 
 ## 红了先看

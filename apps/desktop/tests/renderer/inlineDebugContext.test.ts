@@ -9,9 +9,9 @@ import type { KimiWebApi } from '@moonshot-ai/app-core/api';
 import { STORAGE_KEYS } from '@moonshot-ai/app-core/lib';
 import { conversationToTurns } from '@moonshot-ai/app-core/client';
 import type { ConversationTurn, ModelContextSnapshot } from '@moonshot-ai/app-core/conversation';
-import { initClientApi, resetClientApi, startKimiClient } from '@moonshot-ai/app-client/client';
-import { debugModeLockSource, isTraceEnabled, setDebugModeEnabled } from '@moonshot-ai/app-client/trace';
-import { useDebugContextOverlay } from '@moonshot-ai/app-client/composables';
+import { initClientApi, resetClientApi, startKimiClient } from '../../src/renderer/client/client';
+import { debugModeLockSource, isTraceEnabled, setDebugModeEnabled } from '../../src/renderer/client/lib/trace';
+import { useDebugContextOverlay } from '../../src/renderer/client/composables';
 import { ChatPane } from '../../src/renderer/features';
 
 const AT = '2026-01-01T00:00:00.000Z';
@@ -350,7 +350,7 @@ describe('ChatPane in debug mode', () => {
     window.history.replaceState(null, '', '/?kimi_debug=1');
     try {
       vi.resetModules();
-      const trace = await import('@moonshot-ai/app-client/trace');
+      const trace = await import('../../src/renderer/client/lib/trace');
       window.history.replaceState(null, '', '/sessions/s_debug');
       expect(trace.debugModeLockSource()).toBe('KIMI_CODE_DEBUG');
       expect(trace.isDebugModeEnabled()).toBe(true);
