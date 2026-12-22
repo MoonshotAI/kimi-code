@@ -1,5 +1,6 @@
 
 import { ref, watch } from 'vue';
+import { safeGetString, safeRemove, safeSetString } from '../lib/safeStorage';
 
 export type ColorScheme = 'light' | 'dark' | 'system';
 
@@ -13,28 +14,8 @@ const KEY_COLOR_SCHEME = 'kimi-web.color-scheme';
 const KEY_FONT_SCALE = 'kimi-web.font-scale';
 const LEGACY_KEY_UI_FONT_SIZE = 'kimi-web.ui-font-size';
 
-function storageGet(key: string): string | null {
-  try {
-    return globalThis.localStorage.getItem(key);
-  } catch {
-    return null;
-  }
-}
-
-function storageSet(key: string, value: string): void {
-  try {
-    globalThis.localStorage.setItem(key, value);
-  } catch {}
-}
-
-function storageRemove(key: string): void {
-  try {
-    globalThis.localStorage.removeItem(key);
-  } catch {}
-}
-
 function loadColorScheme(): ColorScheme {
-  const v = storageGet(KEY_COLOR_SCHEME);
+  const v = safeGetString(KEY_COLOR_SCHEME);
   if (v && COLOR_SCHEME_VALUES.includes(v)) return v as ColorScheme;
   return 'system';
 }
@@ -67,15 +48,15 @@ function pxToFontScale(px: number): FontScale {
 }
 
 function loadFontScale(): FontScale {
-  const v = storageGet(KEY_FONT_SCALE);
+  const v = safeGetString(KEY_FONT_SCALE);
   if (v === 'xxlarge') return 'xlarge';
   if (v !== null) return isFontScale(v) ? v : FONT_SCALE_DEFAULT;
-  const legacy = storageGet(LEGACY_KEY_UI_FONT_SIZE);
+  const legacy = safeGetString(LEGACY_KEY_UI_FONT_SIZE);
   if (legacy === null) return FONT_SCALE_DEFAULT;
   const px = Number(legacy);
   const migrated = Number.isFinite(px) ? pxToFontScale(px) : FONT_SCALE_DEFAULT;
-  storageSet(KEY_FONT_SCALE, migrated);
-  storageRemove(LEGACY_KEY_UI_FONT_SIZE);
+  safeSetString(KEY_FONT_SCALE, migrated);
+  safeRemove(LEGACY_KEY_UI_FONT_SIZE);
   return migrated;
 }
 
@@ -98,13 +79,13 @@ function startDomSync(): void {
 function setColorScheme(c: ColorScheme): void {
   if (!COLOR_SCHEME_VALUES.includes(c)) return;
   colorScheme.value = c;
-  storageSet(KEY_COLOR_SCHEME, c);
+  safeSetString(KEY_COLOR_SCHEME, c);
 }
 
 function setFontScale(scale: FontScale): void {
   if (!isFontScale(scale)) return;
   fontScale.value = scale;
-  storageSet(KEY_FONT_SCALE, scale);
+  safeSetString(KEY_FONT_SCALE, scale);
 }
 
 export function useAppearance() {
