@@ -179,6 +179,7 @@ export interface ScenarioOptions {
   readonly terminalLagMs?: number;
   readonly sessionLoadLagMs?: number;
   readonly clipboard?: true;
+  readonly copyOnSelect?: false;
   readonly windowsConsole?: true;
   readonly windowsClipboard?: string;
   readonly localPages?: true;
@@ -567,6 +568,31 @@ function assertFeedbackOptions(_text: string, options?: FeedbackOptions): void {
   if (new Set(names).size !== names.length) throw new Error(`sendFeedback() needs media with distinct file names, so each one names a single picked file. Got ${JSON.stringify(media)}`);
 }
 
+function assertTyped(text: string): void {
+  if (!text.split('\n').every((line) => /^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+$/u.test(line))) {
+    throw new Error(`typeInComposer() takes printable text; its lines are joined by "\\n" and none is empty. Got ${JSON.stringify(text)}`);
+  }
+  if (/^!|(^|\s)[/@]/.test(text)) {
+    throw new Error(`typeInComposer() cannot type a leading "!" or a word that starts with "/" or "@": the product opens shell mode or a menu for those. Got ${JSON.stringify(text)}`);
+  }
+}
+
+function assertPressed(key: string, times = 1): void {
+  if (!Number.isInteger(times) || times < 1) throw new Error(`pressInComposer() presses ${key} a whole number of times, at least once, got ${times}`);
+}
+
+function assertPastedBlock(text: string): void {
+  if (!text.split('\n').every((line) => /^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]*$/u.test(line))) {
+    throw new Error(`pasteBlock() takes printable lines joined by "\\n", got ${JSON.stringify(text)}`);
+  }
+}
+
+function assertSelected(text: string): void {
+  if (!/^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]{2,}$/u.test(text)) {
+    throw new Error(`selectInComposer() drags over two or more printable characters on one line, got ${JSON.stringify(text)}`);
+  }
+}
+
 function assertPastedImage(path: string, text: string): void {
   imageFileCheck('pasteImage', 'pastes')(path);
   promptCheck('pasteImage')(text);
@@ -611,6 +637,10 @@ const PRECHECKS: { readonly [V in Verb]?: (...args: Parameters<Actions[V]>) => v
   sendWhileInUse: (text) => promptCheck('sendWhileInUse')(text),
   pasteWindowsImage: promptCheck('pasteImage'),
   pasteImage: assertPastedImage,
+  typeInComposer: assertTyped,
+  pressInComposer: assertPressed,
+  pasteBlock: assertPastedBlock,
+  selectInComposer: assertSelected,
   previewTreeFile: workspaceFileCheck('previewTreeFile'),
   sendTreeFile: (path, text) => {
     workspaceFileCheck('sendTreeFile')(path);
@@ -847,6 +877,7 @@ class ScenarioSession {
     await writeKimiConfig(home.dataDir, config, options.configFile);
     await this.startMcpServers(home, options.mcp);
     if (options.clock !== undefined) await writeFile(clockFileOf(home), timeOf(options.clock));
+    if (options.copyOnSelect === false) await writeFile(join(home.dataDir, 'tui.toml'), 'copy_on_select = false\n');
     if (options.serverFolderTaken !== undefined) {
       const folder = serverFolderOf(home);
       await mkdir(dirname(folder), { recursive: true });
@@ -1224,6 +1255,9 @@ class ScenarioSession {
       throw new Error(
         `${verb}() does not exist on ${this.surface}: ${absenceReason(verb, this.surface)} Leave ${this.surface} out of the scenario with except or onlyOn.`,
       );
+    }
+    if (verb === 'selectInComposer' && this.options.copyOnSelect !== false) {
+      throw new Error('selectInComposer() drags the mouse, and by default the terminal UI copies what a drag selects, which overwrites the system clipboard. Give the scenario copyOnSelect: false.');
     }
     if (verb === 'reopenOnAnotherPort') {
       await this.reopenOnAnotherPort();

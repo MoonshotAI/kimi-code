@@ -174,6 +174,17 @@ const PROVIDERS_IN_SETTINGS = {
   acp: 'An ACP editor only picks among the models the agent offers; ACP has no request that adds or deletes a provider.',
 };
 
+const AT_THE_TERMINAL_CURSOR = {
+  absentBecause: {
+    acp: INPUT_IN_THE_EDITOR,
+    desktop: 'Desktop takes keys, pastes and the mouse in a text field that the browser edits; packages/app-composer/test covers what the composer adds to it.',
+    web: 'Web takes keys, pastes and the mouse in a text field that the browser edits; packages/app-composer/test covers what the composer adds to it.',
+  },
+  unavailableOn: {
+    win32: 'The default fullscreen mode hides the terminal cursor and draws its own, and the Windows console does not tell the driver where a hidden cursor stands.',
+  },
+} as const;
+
 const WINDOWS_CONSOLE = {
   absentBecause: ONLY_IN_A_SHELL,
   unavailableOn: { linux: 'This action needs the Windows console.', darwin: 'This action needs the Windows console.' },
@@ -246,6 +257,11 @@ export const VERBS = {
   recallNext: { on: ['tui'], absentBecause: 'The driver only walks forward through directory-scoped input history in the terminal UI.', checksInterface: false },
   submit: { on: ['tui', 'desktop', 'web'], absentBecause: INPUT_IN_THE_EDITOR, checksInterface: false },
   expectComposer: { on: ['tui', 'desktop', 'web'], absentBecause: INPUT_IN_THE_EDITOR, checksInterface: true },
+  typeInComposer: { on: ['tui'], ...AT_THE_TERMINAL_CURSOR, checksInterface: false },
+  pressInComposer: { on: ['tui'], ...AT_THE_TERMINAL_CURSOR, checksInterface: false },
+  pasteBlock: { on: ['tui'], ...AT_THE_TERMINAL_CURSOR, checksInterface: false },
+  selectInComposer: { on: ['tui'], ...AT_THE_TERMINAL_CURSOR, checksInterface: false },
+  expectCaret: { on: ['tui'], ...AT_THE_TERMINAL_CURSOR, checksInterface: true },
   reopenOnAnotherPort: { on: ['web'], absentBecause: ONLY_THE_WEB_UI_HAS_AN_ADDRESS, checksInterface: false, bySession: true },
   reconnect: { on: ['acp'], absentBecause: ONLY_AN_EDITOR_RESUMES, checksInterface: false, bySession: true },
   relaunch: { on: ['tui'], absentBecause: ONLY_THE_TERMINAL_UI_IS_RELAUNCHED_FROM_A_SHELL, checksInterface: false, bySession: true },
@@ -652,6 +668,14 @@ export interface Control<T> {
   readonly against: T;
 }
 
+export type ComposerKey = 'left' | 'right' | 'up' | 'down' | 'backspace';
+
+export interface CaretExpectation {
+  readonly before: string;
+  readonly after: string;
+  readonly outOfView?: string;
+}
+
 interface VerbSignatures {
   quoteReply(word: string, text: string): Promise<void>;
   cancelBusySend(): Promise<void>;
@@ -712,6 +736,11 @@ interface VerbSignatures {
   recallNext(): Promise<void>;
   submit(text: string): Promise<void>;
   expectComposer(text: string): Promise<void>;
+  typeInComposer(text: string): Promise<void>;
+  pressInComposer(key: ComposerKey, times?: number): Promise<void>;
+  pasteBlock(text: string): Promise<void>;
+  selectInComposer(text: string): Promise<void>;
+  expectCaret(expectation: CaretExpectation): Promise<void>;
   reopenOnAnotherPort(): Promise<void>;
   reconnect(): Promise<void>;
   relaunch(how: Relaunch): Promise<void>;
