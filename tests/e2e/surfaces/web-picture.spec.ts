@@ -54,6 +54,7 @@ const steady: Record<string, readonly PictureEvent[]> = {
   'a session the user archived': [frame({ areas: [area('sidebar', sessions('One', 'Two'), 1)] }), frame({ areas: [area('sidebar', sessions('One'), 2)] })],
   'a fork that shows the messages of its source': [frame({ rows: asked }), frame({ path: '/sessions/b', rows: asked }), frame({ path: '/sessions/b', rows: followed })],
   'a user who scrolls up and reads': [frame({ rows: asked, scrollTop: 500, scrollRange: 500 }), frame({ rows: asked.map((item) => ({ ...item, top: item.top + 40, bottom: item.bottom + 40 })), scrollTop: 460, scrollRange: 500, wheeled: -40, inputs: 1, areas: [area('conversation', [], 1)] })],
+  'a scroll that is painted before its wheel event arrives': [frame({ rows: asked, scrollTop: 500, scrollRange: 500 }), frame({ rows: asked.map((item) => ({ ...item, top: item.top + 40, bottom: item.bottom + 40 })), scrollTop: 460, scrollRange: 500 }), frame({ rows: asked.map((item) => ({ ...item, top: item.top + 40, bottom: item.bottom + 40 })), scrollTop: 460, scrollRange: 500, wheeled: -40, inputs: 1, areas: [area('conversation', [], 1)] })],
   'a step the user opened and closed': [frame({ rows: asked }), frame({ rows: [asked[0]!, row(2, 'assistant', 80, 400)], inputs: 1 }), frame({ rows: asked, inputs: 2 })],
 };
 

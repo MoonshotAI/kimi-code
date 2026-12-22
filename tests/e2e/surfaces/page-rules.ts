@@ -19,6 +19,7 @@ export interface PictureProblem {
 const AT_BOTTOM = 2;
 const SAME = 1;
 const JUMP = 4;
+const OVERSCROLL = 16;
 const LATE_MS = 1000;
 const STILL_MS = 150;
 const SETTLED_MS = 5000;
@@ -65,7 +66,7 @@ interface Conversation {
   reading: boolean;
   acts: string;
   movedAt: number;
-  wheel: { readonly from: number; readonly rows: readonly SampledRow[] } | undefined;
+  wheel: { readonly from: PageSample; at: number } | undefined;
   actedAt: number;
   last: PageSample | undefined;
   unanswered: { readonly position: number; readonly at: number } | undefined;
@@ -117,12 +118,13 @@ function movedByItself(before: PageSample, after: PageSample): string | undefine
   return Math.abs(least) > JUMP ? `the user was reading earlier messages, and they moved by ${least} px by themselves` : undefined;
 }
 
-function overscrolled(from: { readonly from: number; readonly rows: readonly SampledRow[] }, sample: PageSample): string | undefined {
-  const wheeled = sample.wheeled - from.from;
+function overscrolled(from: PageSample, sample: PageSample): string | undefined {
+  const wheeled = sample.wheeled - from.wheeled;
+  if (wheeled === 0 || sample.size !== from.size) return undefined;
   const moves = keptRows(from.rows, sample.rows).filter(({ row, old }) => Math.abs(heightOf(row) - heightOf(old)) <= SAME).map(({ row, old }) => old.top - row.top);
-  if (moves.length === 0 || wheeled === 0) return undefined;
+  if (moves.length === 0 && sample.scrollRange === from.scrollRange) moves.push(sample.scrollTop - from.scrollTop);
   const least = Math.min(...moves.map((move) => move * Math.sign(wheeled)));
-  return least > Math.abs(wheeled) * 1.5 + JUMP ? `the user scrolled by ${Math.abs(wheeled)} px, but the conversation moved by ${least} px` : undefined;
+  return Number.isFinite(least) && least > Math.abs(wheeled) + OVERSCROLL ? `the user scrolled by ${Math.abs(wheeled)} px, but the conversation moved by ${least} px` : undefined;
 }
 
 function flickered(state: Conversation, sample: PageSample): string | undefined {
@@ -237,7 +239,7 @@ export function pictureProblems(events: readonly PictureEvent[]): readonly Pictu
   let restless = false;
   let typed: { readonly text: string; readonly size: number; readonly queued: number; readonly sends: number } | undefined;
   let sent: { readonly text: string; readonly size: number; readonly queued: number; readonly at: number } | undefined;
-  for (const event of events) {
+  for (const [index, event] of events.entries()) {
     if ('withdrawn' in event) {
       if (event.withdrawn === 'undo') undone += 1;
       else stopped += 1;
@@ -369,8 +371,8 @@ export function pictureProblems(events: readonly PictureEvent[]): readonly Pictu
     const acts = allActs(sample);
     const inputs = last !== undefined && last.inputs !== sample.inputs;
     if (last !== undefined && sample.at - current.movedAt > STILL_MS) {
-      current.wheel = undefined;
-      current.reading = !current.following && last.scrollRange > 0;
+      if (current.wheel !== undefined && sample.at - current.wheel.at > LATE_MS) current.wheel = undefined;
+      current.reading = current.wheel === undefined && !current.following && last.scrollRange > 0;
     }
     if (inputs) current.following = false;
     if (sample.scrollRange - sample.scrollTop <= AT_BOTTOM) current.following = true;
@@ -381,12 +383,15 @@ export function pictureProblems(events: readonly PictureEvent[]): readonly Pictu
     if (last !== undefined && acts !== current.acts) strays = undefined;
     if (last !== undefined && !inputs) {
       const jump = current.following ? jumped(last, sample) : current.reading ? movedByItself(last, sample) : undefined;
-      report('jump', jump);
+      const next = events[index + 1];
+      const wheeled = next !== undefined && !('withdrawn' in next) && next.document === sample.document ? next.wheeled - sample.wheeled : 0;
+      if (jump !== undefined && wheeled !== 0 && Math.sign(wheeled) === Math.sign(sample.scrollTop - last.scrollTop)) current.wheel ??= { from: last, at: sample.at };
+      else report('jump', jump);
       if (jump !== undefined) current.reading = false;
     }
-    if (last !== undefined && last.wheeled !== sample.wheeled) current.wheel ??= { from: last.wheeled, rows: last.rows };
+    if (last !== undefined && last.wheeled !== sample.wheeled) current.wheel = { from: current.wheel?.from ?? last, at: sample.at };
     if (current.wheel !== undefined && last !== undefined) {
-      const beyond = sameArea(last, sample) ? overscrolled(current.wheel, sample) : undefined;
+      const beyond = sameArea(last, sample) ? overscrolled(current.wheel.from, sample) : undefined;
       report('jump', beyond);
       if (beyond !== undefined || !sameArea(last, sample)) current.wheel = undefined;
     }
