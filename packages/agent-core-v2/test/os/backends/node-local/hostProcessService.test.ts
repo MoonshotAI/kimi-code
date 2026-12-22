@@ -576,8 +576,12 @@ describe.runIf(process.platform === 'win32')('HostProcessService killing a Git B
     const service = new HostProcessService();
 
     for (let round = 0; round < 20; round++) {
-      const proc = await service.spawn(bash, ['-c', 'while :; do /usr/bin/sleep 0.01; done']);
-      await new Promise((resolve) => setTimeout(resolve, 500));
+      const proc = await service.spawn(bash, ['-c', 'while :; do /usr/bin/sleep 0.01; echo; done']);
+      let lines = 0;
+      for await (const chunk of proc.stdout) {
+        lines += String(chunk).split('\n').length - 1;
+        if (lines >= 20) break;
+      }
       await proc.kill('SIGTERM');
       await proc.wait();
       await proc.dispose();
