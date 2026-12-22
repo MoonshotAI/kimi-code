@@ -57,7 +57,7 @@ export interface PopoverStyle extends BoxStyle {
 }
 
 export interface PopoverEventMap<TSelf = Popover> extends ElementEventMap<TSelf> {
-	/** Sent when a click outside is about to close the popover; preventDefault() keeps it open. Does not bubble. */
+	/** Sent when Escape or a click outside is about to close the popover; preventDefault() keeps it open. Does not bubble. */
 	cancel: TuiCancelEvent<TSelf>;
 	/** Sent after the popover closed, whatever closed it except leaving its document. Does not bubble. */
 	close: TuiEvent<TSelf, TSelf>;
@@ -89,6 +89,8 @@ export class Popover extends Box {
 	};
 	/** Whether a click outside the popover and its anchor closes it, after a cancel event nobody cancelled. */
 	closeOnOutsideClick = false;
+	/** Whether pressing Escape dispatches cancel ("escape") and closes the popover when not prevented. */
+	closeOnEscape = false;
 	private currentAnchor: Element | VirtualAnchor | null = null;
 	private currentPlacement: Placement = "bottom-start";
 	private matchesAnchorWidth = false;

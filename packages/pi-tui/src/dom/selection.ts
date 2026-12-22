@@ -2,6 +2,7 @@ import {
 	type SelectionModel,
 	type SelectionRange,
 	selectionColumns,
+	TextSelection,
 	topPaddingDelta,
 	wordAround,
 } from "../alt-screen-selection.ts";
@@ -29,6 +30,7 @@ import {
 import {
 	Box,
 	type BoxStyle,
+	collapseSelectionSymbol,
 	type Element,
 	EMPTY_RECT,
 	hasDisplacedChildren,
@@ -37,6 +39,8 @@ import {
 	overflows,
 	type Rect,
 	ScrollView,
+	type SelectionHolder,
+	takeSelection,
 } from "./element.ts";
 import { childScreenRect, columnGapOf } from "./layout.ts";
 import { scrollViewComponentOf } from "./legacy-bridge.ts";
@@ -1034,5 +1038,24 @@ function highlightRows(
 		if (isImageLine(line)) continue;
 		const columns = rowColumns(line, row, start, end);
 		invertCells(buffer, rect.y + shown - rowShift, rect.x + columns.start, rect.x + columns.end, clip);
+	}
+}
+
+/** The selection in the text of a document, outside its text controls. */
+export class PageSelection extends TextSelection<ElementPoint> implements SelectionHolder {
+	private readonly document: TuiDocument;
+
+	constructor(document: TuiDocument, model: ElementSelectionModel) {
+		super(model);
+		this.document = document;
+	}
+
+	override pressAt(x: number, y: number, overOverlay: boolean): void {
+		takeSelection(this.document.root, this);
+		super.pressAt(x, y, overOverlay);
+	}
+
+	[collapseSelectionSymbol](): void {
+		this.clear();
 	}
 }

@@ -23,7 +23,7 @@ import {
 	type StackLayoutNode,
 } from "../layout-node.ts";
 import { isImageLine } from "../terminal-image.ts";
-import { type Component, SEGMENT_RESET } from "../tui.ts";
+import { type Component, isFocusable, SEGMENT_RESET } from "../tui.ts";
 import { sliceWithWidth } from "../utils.ts";
 import {
 	AnsiComponentElement,
@@ -448,6 +448,16 @@ function rootBoxOf(documentRoot: Box, root: BridgeNode): LayoutBox {
 	return layoutBoxOf(root, undefined, rootRect, intersect(frame.clip, rootRect), frame.clip);
 }
 
+function focusableOwnerIn(component: Component, element: Element): Component | undefined {
+	const { children } = component as { readonly children?: unknown };
+	for (const child of Array.isArray(children) ? (children as readonly Component[]) : []) {
+		const owner = focusableOwnerIn(child, element);
+		if (owner) return owner;
+	}
+	if (!isFocusable(component) || !isDomComponent(component)) return undefined;
+	return component[DOM_ELEMENT]().contains(element) ? component : undefined;
+}
+
 const NO_COMPONENT: Component = { render: () => NO_LINES, invalidate: () => {} };
 
 export class LegacyComponentBridge implements LegacyMeasures {
@@ -544,9 +554,18 @@ export class LegacyComponentBridge implements LegacyMeasures {
 		document.scrollingElement = null;
 	}
 
-	/** The element that shows the component in the last frame, if it showed. */
+	/** The element that shows the component, in the layout itself or in another component of it, if one does. */
 	elementOf(component: Component): Element | undefined {
-		return this.nodes.get(component)?.element;
+		const element = this.nodes.get(component)?.element;
+		if (element || !isDomComponent(component)) return element;
+		const box = component[DOM_ELEMENT]();
+		return box.isConnected ? box : undefined;
+	}
+
+	/** The innermost focusable component whose element holds `element`. */
+	focusableOwnerOf(element: Element): Component | undefined {
+		const node = this.mounted.find((mounted) => mounted.element.contains(element));
+		return node && focusableOwnerIn(node.component, element);
 	}
 
 	private attachRoot(parent: Box, element: Element | undefined): void {
