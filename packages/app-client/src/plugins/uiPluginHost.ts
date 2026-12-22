@@ -64,7 +64,6 @@ import { workspacesStore } from '../stores/workspaces';
 import {
   PLUGIN_RESOLVE_CONTEXT_TIMEOUT_MS,
   registerPluginMentionContextResolver,
-  registerSelectedPluginAgentProfileResolver,
 } from './pluginReferences';
 
 export const PLUGIN_HOOK_INVOKE_TIMEOUT_MS = 3000;
@@ -238,18 +237,6 @@ export interface UiPluginMentionSearchItem {
 export interface UiPluginToolPresentation {
   label: string;
   summary?: string;
-}
-
-export interface UiPluginAgentProfileEntry {
-  key: string;
-  profileName: string;
-  pluginId: string;
-  pluginDisplayName: string;
-  id: string;
-  title: string;
-  description?: string;
-  icon?: string;
-  defaultModel?: string;
 }
 
 export interface UiPluginPickedFilePayload {
@@ -589,7 +576,6 @@ const currentTheme = ref<'light' | 'dark'>('light');
 const currentLocale = ref<string>('en');
 const currentHostKind = ref<'desktop' | 'web'>('desktop');
 const currentUriScheme = ref<'kimi-code' | 'kimi-code-canary'>('kimi-code');
-const selectedAgentProfileKey = ref<string | null>(null);
 const pendingRuntimePermissionRequest = ref<UiPluginRuntimePermissionRequest | null>(null);
 const keepAliveHiddenPanelsLru = ref<string[]>([]);
 const pluginDiagnostics = reactive<Record<string, UiPluginDiagnosticEntry[]>>({});
@@ -3603,9 +3589,6 @@ export function teardownUiPlugin(
   for (const hook of instance.hooks.values()) {
     void conn?.unregisterPluginHook?.({ hookId: hook.hookId }).catch(() => {});
   }
-  if (selectedAgentProfileKey.value?.startsWith(`${pluginId}:`)) {
-    selectedAgentProfileKey.value = null;
-  }
 
   for (const key of Array.from(mentionItemSourceByKey.keys())) {
     if (key.startsWith(`${pluginId}\0`)) {
@@ -4581,10 +4564,6 @@ export async function resolvePluginMentionItemContext(
 }
 
 registerPluginMentionContextResolver(resolvePluginMentionItemContext);
-registerSelectedPluginAgentProfileResolver(() => {
-  if (selectedAgentProfileKey.value === null) return undefined;
-  return registeredAgentProfiles.value.find((item) => item.key === selectedAgentProfileKey.value);
-});
 
 function findMatchedDynamicTool(toolName: string): {
   instance: PluginSandboxInstance;
@@ -5045,7 +5024,6 @@ export function __resetUiPluginHostForTests(): void {
   globalWatchedSessionVersion.value = 0;
   keepAliveHiddenPanelsLru.value = [];
   sessionInfoPanelOpen.value = false;
-  selectedAgentProfileKey.value = null;
   activePluginPageKey.value = null;
   activeHostTarget.value = null;
   delegates = {};
@@ -5138,32 +5116,6 @@ const pluginMentionSources: ComputedRef<UiPluginMentionSourceEntry[]> = computed
   return list;
 });
 
-const registeredAgentProfiles: ComputedRef<UiPluginAgentProfileEntry[]> = computed(() => {
-  if (registryVersion.value < 0) return [];
-  const { state: shelfState } = usePlugins();
-  const list: UiPluginAgentProfileEntry[] = [];
-  for (const summary of shelfState.installed) {
-    if (!summary.enabled || summary.state !== 'ok' || summary.engineCompatible === false) continue;
-    if (!isPluginEnabledInActiveWorkspace(summary)) continue;
-    const trustLevel = summary.trustLevel ?? summary.uiGovernance?.trustLevel ?? summary.ui?.trustLevel ?? 'sandbox';
-    if (trustLevel === 'local-process' && summary.uiGovernance?.localProcessTrusted !== true) {
-      continue;
-    }
-    for (const agent of summary.staticAgents ?? []) {
-      list.push({
-        key: `${summary.id}:${agent.name}`,
-        profileName: agent.name,
-        pluginId: summary.id,
-        pluginDisplayName: summary.displayName || summary.id,
-        id: agent.name,
-        title: agent.name,
-        description: agent.description,
-      });
-    }
-  }
-  return list;
-});
-
 const activeHostFrames: ComputedRef<UiPluginHostFrameDescriptor[]> = computed(() => {
   if (registryVersion.value < 0) return [];
   const list: UiPluginHostFrameDescriptor[] = [];
@@ -5206,8 +5158,6 @@ export function useUiPlugins(): {
   sessionCards: ComputedRef<UiPluginSessionCardEntry[]>;
   slashCommands: ComputedRef<SlashCommand[]>;
   mentionSources: ComputedRef<UiPluginMentionSourceEntry[]>;
-  agentProfiles: ComputedRef<UiPluginAgentProfileEntry[]>;
-  selectedAgentProfileKey: Ref<string | null>;
   pendingRuntimePermissionRequest: Ref<UiPluginRuntimePermissionRequest | null>;
   hostFrames: ComputedRef<UiPluginHostFrameDescriptor[]>;
   keptAlivePanelKeys: ComputedRef<readonly string[]>;
@@ -5250,8 +5200,6 @@ export function useUiPlugins(): {
     sessionCards: registeredSessionCards,
     slashCommands: pluginSlashCommands,
     mentionSources: pluginMentionSources,
-    agentProfiles: registeredAgentProfiles,
-    selectedAgentProfileKey,
     pendingRuntimePermissionRequest,
     hostFrames: activeHostFrames,
     keptAlivePanelKeys,

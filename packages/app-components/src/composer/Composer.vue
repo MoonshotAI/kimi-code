@@ -55,7 +55,6 @@ let composerMenuSequence = 0;
 import { useComposerNativeMenuHost } from './nativeMenus';
 import { applyModelMenuDraft } from './modelMenuDraft';
 import BrowserReferenceDetails from './BrowserReferenceDetails.vue';
-import ComposerAgentProfilePill from './ComposerAgentProfilePill.vue';
 import { resolveContextUsageParts } from './ContextComposition.vue';
 import ContextSummaryBody, { resolveCompactPhase } from './ContextSummaryBody.vue';
 import { useBrowserReferenceDetails } from './browserReferenceDetails';
@@ -3939,8 +3938,6 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
               <Icon name="close" size="sm" />
             </IconButton>
           </span>
-
-          <ComposerAgentProfilePill v-if="!isSideChat" />
 
         </div>
 

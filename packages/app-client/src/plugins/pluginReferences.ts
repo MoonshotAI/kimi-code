@@ -17,24 +17,6 @@ export function registerPluginMentionContextResolver(
   registeredResolver = resolver;
 }
 
-export type SelectedPluginAgentProfileResolver = () =>
-  | { readonly profileName: string; readonly defaultModel?: string }
-  | undefined;
-
-let registeredAgentProfileResolver: SelectedPluginAgentProfileResolver | null = null;
-
-export function registerSelectedPluginAgentProfileResolver(
-  resolver: SelectedPluginAgentProfileResolver | null,
-): void {
-  registeredAgentProfileResolver = resolver;
-}
-
-export function resolveSelectedPluginAgentProfile():
-  | { readonly profileName: string; readonly defaultModel?: string }
-  | undefined {
-  return registeredAgentProfileResolver?.();
-}
-
 export interface ReferencedPluginItem {
   readonly pluginId: string;
   readonly itemId: string;

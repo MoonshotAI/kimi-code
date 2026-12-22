@@ -119,8 +119,6 @@ vi.mock('@moonshot-ai/app-client/plugins', async (importOriginal) => {
       setPluginDevMode: vi.fn(),
       togglePluginDevMode: vi.fn(),
       sessionCards: computed(() => fakes.sessionCards),
-      agentProfiles: computed(() => []),
-      selectedAgentProfileKey: ref<string | null>(null),
       pendingRuntimePermissionRequest: fakes.pendingRuntimePermissionRequest,
       pluginDiagnostics: fakes.pluginDiagnostics,
       pluginCrashErrors: reactive({}),

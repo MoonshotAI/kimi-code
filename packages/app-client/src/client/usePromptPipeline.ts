@@ -27,7 +27,6 @@ import { buildPromptContent, buildPromptMetadata, promptFromSentContent } from '
 import {
   hasUnresolvedPluginReferences,
   resolvePromptPluginReferences,
-  resolveSelectedPluginAgentProfile,
 } from '../plugins/pluginReferences';
 import { hasUnresolvedSessionReferences, resolveSessionReferences } from '../lib/sessionReferences';
 import { markDraftPromotion } from './draftPromotion';
@@ -340,14 +339,11 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
     opts?: { local?: boolean },
   ): Promise<{ session: AppSession; workspaceId: string | undefined }> {
     const api = getClientApi();
-    const selectedProfile = resolveSelectedPluginAgentProfile();
-    const effectiveModel = model ?? selectedProfile?.defaultModel;
     const worktree = opts?.local === true ? undefined : useNewSessionEnvironment().worktreeRequest(ws.id);
     const request = {
       cwd: ws.root,
-      model: effectiveModel,
+      model,
       ...(worktree !== undefined ? { worktree } : {}),
-      ...(selectedProfile !== undefined ? { agentProfileId: selectedProfile.profileName } : {}),
     };
     const workspaceId = ws.id === ws.root ? undefined : ws.id;
     const rootIsListed = workspacesStore().workspaces.some((w) => w.id === ws.id);

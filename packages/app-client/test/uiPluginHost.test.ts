@@ -562,7 +562,6 @@ describe('UI Plugin Sandbox Host + PLUGIN_BRIDGE_JS MessageChannel integration',
     expect(uiPlugins.hostFrames.value).toHaveLength(0);
     expect(uiPlugins.pages.value.map((p) => p.key)).toEqual(['acme-board:overview']);
     expect(uiPlugins.panels.value.map((p) => p.id)).toEqual(['p1', 'p2', 'p3', 'p4']);
-    expect(uiPlugins.agentProfiles.value.map((a) => a.profileName)).toEqual(['reviewer']);
 
     touchKeepAlivePluginPanel('acme-board:p1', false);
     touchKeepAlivePluginPanel('acme-board:p2', false);
