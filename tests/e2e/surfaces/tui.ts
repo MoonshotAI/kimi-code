@@ -111,6 +111,7 @@ const KITTY_SEQUENCE_LONGEST = 16;
 const KITTY_KEYS: Readonly<Record<string, { readonly code: number; readonly modifiers: number }>> = {
   '\n': { code: 13, modifiers: 2 },
   '\x1b': { code: 27, modifiers: 1 },
+  '\x1b[Z': { code: 9, modifiers: 2 },
   '\x1bs': { code: 115, modifiers: 3 },
   '\x03': { code: 99, modifiers: 5 },
   '\x04': { code: 100, modifiers: 5 },
@@ -138,10 +139,8 @@ const KEYS = {
   down: '\x1b[B',
   right: '\x1b[C',
   left: '\x1b[D',
-  approveOnce: '1',
-  approveForSession: '2',
-  reject: '3',
   rejectWithFeedback: '4',
+  togglePlanMode: '\x1b[Z',
   toggleDetails: '\x0f',
   backspace: '\x7f',
   pageUp: '\x1b[5~',
@@ -179,6 +178,10 @@ const TRANSCRIPT_MARKS = [USER_MARK, DONE_MARK, FAILED_MARK, SHELL_MARK] as cons
 const ENTRY_INDENT = ' ';
 
 const APPROVAL_HINT = '↵ confirm';
+const PLAN_MODE_BADGE = /^(?:(?:Never Ask|Ask When Needed) )?plan(?: |$)/;
+const APPROVAL_CHOICE = /^(▶ )?\d+\. (.+)$/;
+const APPROVE_ONCE_CHOICE = 'Approve once';
+const APPROVE_FOR_SESSION_CHOICE = 'Approve for this session';
 const APPROVAL_RULE = /^─+$/;
 const EDITOR_TOP = /^╭─+╮$/;
 const EDITOR_PROMPT = '│ >';
@@ -270,6 +273,7 @@ const QUESTION_CHECKBOX = /^\[([✓ ])\] (.*)$/;
 const QUESTION_FOCUSED = 'esc cancel';
 const QUESTION_SEVERAL_CHOICES = '↵ toggle';
 const QUESTION_TYPING = 'type answer';
+const INTERRUPT_AGAIN = 'Press Ctrl+C again to exit';
 const QUIT_AGAIN = 'Press Ctrl+D again to exit';
 const QUESTION_REVIEW = 'Ready to submit your answers?';
 const QUESTION_SUBMIT = '→ [1] Submit';
@@ -654,6 +658,18 @@ function inUsePrompt(screen: Screen): { readonly title: string; readonly said: s
   return { title: rows[at] ?? '', said: rows.slice(at + 1, pointer).join(' ').replaceAll(/\s+/g, ' '), onRetry: rows[pointer] === RETRY_CHOICE };
 }
 
+function showsPlanMode(screen: Screen): boolean {
+  const rows = screen.viewport.map((row) => row.trim());
+  return rows.slice(rows.findLastIndex((row) => EDITOR_BOTTOM.test(row)) + 1).some((row) => PLAN_MODE_BADGE.test(row));
+}
+
+function approvalChoices(screen: Screen): readonly { readonly label: string; readonly selected: boolean }[] {
+  return (approvalPanel(screen)?.rows ?? []).flatMap((row) => {
+    const match = APPROVAL_CHOICE.exec(row.trim());
+    return match?.[2] === undefined ? [] : [{ label: match[2], selected: match[1] !== undefined }];
+  });
+}
+
 function composerText(screen: Pick<Screen, 'viewport'>): string | undefined {
   const lines = screen.viewport.map((row) => row.trim());
   const top = lines.findLastIndex((line, index) => EDITOR_TOP.test(line) && lines[index + 1]?.startsWith(EDITOR_PROMPT) === true);
@@ -918,7 +934,7 @@ function shellRuns(screen: Screen, command: string): ShellRun[] {
   });
 }
 
-function shellModeText(screen: Screen): string | undefined {
+function shellModeText(screen: Pick<Screen, 'viewport'>): string | undefined {
   const lines = screen.viewport.map((row) => row.trim());
   const top = lines.findLastIndex((line) => SHELL_MODE_TOP.test(line));
   const bottom = lines.findIndex((line, index) => index > top && EDITOR_BOTTOM.test(line));
@@ -2524,8 +2540,13 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     });
   }
 
-  exit(): Promise<void> {
-    return this.leave('exit()');
+  async exit(): Promise<void> {
+    await this.idleToLeave('exit()');
+    const { key, name, again } = this.kitty ? { key: KEYS.quit, name: 'Ctrl+D', again: QUIT_AGAIN } : { key: KEYS.interrupt, name: 'Ctrl+C', again: INTERRUPT_AGAIN };
+    this.write(key);
+    await this.wait(`the terminal UI to ask for ${name} again`, (current) => (current.text.includes(again) ? true : undefined));
+    this.write(key);
+    await this.waitForExit(`${name} was pressed twice`);
   }
 
   async runShell(command: string): Promise<void> {
@@ -2536,7 +2557,7 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     this.assertEmptyInput('runShell()', screen);
     this.write(SHELL_MODE_KEY);
     await this.wait('the input box to switch to shell mode', (current) => (shellModeText(current) === '' ? true : undefined));
-    this.write(paste(command));
+    await this.type(command, '', shellModeText);
     await this.wait(`the shell mode input box to hold ${JSON.stringify(command)}`, (current) => (shellModeText(current) === command ? true : undefined));
     const before = await this.read();
     this.write(KEYS.enter);
@@ -2815,7 +2836,12 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     if (latest === undefined) throw this.failure('undo() found no user message to withdraw.', screen);
     const target = prompt ?? latest;
     const shown = userMessages(screen, target);
-    await this.command('/undo');
+    if (prompt === undefined && this.kitty) {
+      this.write(KEYS.escape);
+      this.write(KEYS.escape);
+    } else {
+      await this.command('/undo');
+    }
     await this.wait('the terminal UI to list the prompts it can undo', (current) => (current.text.includes(UNDO_PICKER) ? true : undefined));
     if (prompt !== undefined) await this.pickPromptToUndo(prompt);
     this.write(KEYS.enter);
@@ -2848,23 +2874,23 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     }
   }
 
-  private async type(text: string, after = ''): Promise<void> {
+  private async type(text: string, after = '', held = composerText): Promise<void> {
     let typed = after;
     for (const key of text) {
       this.write(key);
       typed += key;
       const wanted = squash(typed);
-      let held: string | undefined;
+      let shown: string | undefined;
       let echoed = false;
       try {
         await until(`the input box to show ${JSON.stringify(typed)}`, async () => {
           const previouslyEchoed = echoed;
-          held = composerText({ viewport: await this.readViewport() });
-          echoed = held !== undefined && squash(held).startsWith(wanted);
+          shown = held({ viewport: await this.readViewport() });
+          echoed = shown !== undefined && squash(shown).startsWith(wanted);
           return previouslyEchoed && echoed;
         }, { timeoutMs: TIMEOUTS.server, intervalMs: KEY_INTERVAL_MS });
       } catch (cause) {
-        throw new Error(this.failure(`The user typed ${JSON.stringify(typed)}, but the input box holds ${JSON.stringify(held)}.`, await this.read()).message, { cause });
+        throw new Error(this.failure(`The user typed ${JSON.stringify(typed)}, but the input box holds ${JSON.stringify(shown)}.`, await this.read()).message, { cause });
       }
     }
   }
@@ -2900,7 +2926,7 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
       throw this.failure(`queue() found ${JSON.stringify(text)} already in the queue; queue each message once.`, screen);
     }
     await this.type(text);
-    this.write(KEYS.queue);
+    this.write(KEYS.enter);
     if (evidence) evidence.input = 'queue-key';
     const settled = await this.settle(`the message ${JSON.stringify(text)} to wait in the queue`, (current) => {
       if (queuedMessages(current).includes(text)) return 'queued' as const;
@@ -3064,12 +3090,12 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
   }
 
   approve(options?: ApproveOptions): Promise<void> {
-    if (options?.for === 'session') return this.answerApproval('approve()', KEYS.approveForSession, APPROVED_FOR_SESSION);
-    return this.answerApproval('approve()', KEYS.approveOnce, APPROVED);
+    if (options?.for === 'session') return this.answerApproval('approve()', APPROVE_FOR_SESSION_CHOICE, APPROVED_FOR_SESSION);
+    return this.answerApproval('approve()', APPROVE_ONCE_CHOICE, APPROVED);
   }
 
   reject(): Promise<void> {
-    return this.answerApproval('reject()', KEYS.reject, REJECTED);
+    return this.answerApproval('reject()', undefined, REJECTED);
   }
 
   async rejectWithFeedback(feedback: string): Promise<void> {
@@ -3547,11 +3573,12 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     if (current === 'none') throw this.failure(`controlGoal() found no goal to ${action}: the footer shows none.`, before);
     this.assertEmptyInput('controlGoal()', before);
     if (action === 'resume') {
-      if (!this.turnOver(before)) throw this.failure('controlGoal() resumes a goal only on an idle product: the CLI runs /goal resume only when no turn runs.', before);
-      this.prompted = true;
-      this.turn = { since: before };
-      this.queued = [];
-      this.recalled = undefined;
+      if (this.turnOver(before)) {
+        this.prompted = true;
+        this.turn = { since: before };
+        this.queued = [];
+        this.recalled = undefined;
+      }
     }
     const failures = goalCommandFailures(before);
     await this.command(`${GOAL_COMMAND} ${action}`);
@@ -3577,7 +3604,8 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
       throw this.failure('setPlanMode() needs an idle product, but a turn is running, a message is queued or an approval is pending.', screen);
     }
     this.assertEmptyInput('setPlanMode()', screen);
-    await this.command(`${PLAN_COMMAND} ${state}`);
+    if (state === 'on' && !showsPlanMode(screen)) this.write(KEYS.togglePlanMode);
+    else await this.command(`${PLAN_COMMAND} ${state}`);
     const answered = await this.wait('the transcript to record the plan mode', (current) =>
       current.input === 'editor' && this.appeared(screen, current, planNotices) ? current : undefined,
     );
@@ -3882,12 +3910,16 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     throw new Error(`${reason}\n${await this.describe()}`);
   }
 
-  private async leave(who: string): Promise<void> {
+  private async idleToLeave(who: string): Promise<void> {
     await this.requireRunning(`${who} closed it`);
     const screen = await this.read();
     if (!this.turnOver(screen)) {
       throw this.failure(`${who} left while a turn was running or an approval was pending; end the turn with waitIdle() first.`, screen);
     }
+  }
+
+  private async leave(who: string): Promise<void> {
+    await this.idleToLeave(who);
     this.write(KEYS.interrupt);
     this.write(paste('/exit'));
     this.write(KEYS.enter);
@@ -4108,12 +4140,30 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     }
   }
 
-  private async answerApproval(verb: string, key: string, recorded: string): Promise<void> {
+  private async answerApproval(verb: string, choice: string | undefined, recorded: string): Promise<void> {
     const screen = await this.pendingApproval(verb);
-    this.write(key);
+    if (choice === undefined) {
+      this.write(KEYS.escape);
+    } else {
+      await this.pointAtApprovalChoice(verb, choice, screen);
+      this.write(KEYS.enter);
+    }
     await this.wait(`the transcript to record "${recorded.trim()}"`, (current) =>
       this.appeared(screen, current, (shown) => statusLines(shown, recorded)) ? true : undefined,
     );
+  }
+
+  private async pointAtApprovalChoice(verb: string, choice: string, screen: Screen): Promise<void> {
+    const rows = approvalChoices(screen);
+    const target = rows.findIndex((row) => row.label === choice);
+    if (target < 0) throw this.failure(`${verb} found no ${JSON.stringify(choice)} among the choices of the approval: ${rows.map((row) => JSON.stringify(row.label)).join(', ')}.`, screen);
+    let at = rows.findIndex((row) => row.selected);
+    while (at !== target) {
+      const next = at + (target > at ? 1 : -1);
+      this.write(target > at ? KEYS.down : KEYS.up);
+      await this.wait(`the approval to point at ${JSON.stringify(rows[next]?.label)}`, (current) => (approvalChoices(current)[next]?.selected === true ? true : undefined));
+      at = next;
+    }
   }
 
   private async pendingApproval(verb: string): Promise<Screen> {
