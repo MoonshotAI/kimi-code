@@ -72,6 +72,7 @@ import {
   type FeedbackOptions,
   absenceReason,
   changedLinesOf,
+  LONGEST_SUBAGENT_NAME,
   SECOND_CLIENT_VERBS,
   SECOND_TERMINAL_VERBS,
   StartupFailure,
@@ -445,7 +446,10 @@ function rebuildsHistory(verb: Verb, args: readonly unknown[]): boolean {
 }
 
 function assertApprovalExpectation(expectation: ApprovalExpectation): void {
-  const { name, target } = expectation;
+  const { name, target, from } = expectation;
+  if (from !== undefined && (!/^[ -~]+$/.test(from) || from !== from.trim() || from.length > LONGEST_SUBAGENT_NAME)) {
+    throw new Error(`expectApproval() takes the sub agent's description as one line of printable ASCII without surrounding spaces, at most ${LONGEST_SUBAGENT_NAME} characters because Desktop shortens longer ones, got ${JSON.stringify(from)}`);
+  }
   if (!/^[ -~]+$/.test(target) || target !== target.trim()) {
     throw new Error(`expectApproval() takes the target as one line of printable ASCII without surrounding spaces, got ${JSON.stringify(target)}`);
   }
