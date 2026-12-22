@@ -304,6 +304,10 @@ describe('Git repository and monorepo subdirectory plugin sources', () => {
       skillName: 'outside-skill',
     });
 
+    vi.stubEnv('GIT_CONFIG_COUNT', '1');
+    vi.stubEnv('GIT_CONFIG_KEY_0', 'core.symlinks');
+    vi.stubEnv('GIT_CONFIG_VALUE_0', 'true');
+
     const gitRoot = await makeTempDir('plugin-git-symlink-root-');
     const bareRepo = path.join(gitRoot, 'evil.git');
     await mkdir(bareRepo, { recursive: true });
