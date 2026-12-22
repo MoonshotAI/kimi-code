@@ -94,6 +94,7 @@ const LONGEST_FRAME_LINE = 300;
 const UTF8_CONTINUATION_MASK = 0xc0;
 const UTF8_CONTINUATION_BITS = 0x80;
 
+const STEERING_METHOD = '_session/steering';
 const APPROVE_ONCE = 'approve_once';
 const APPROVE_ALWAYS = 'approve_always';
 const REJECT = 'reject';
@@ -397,6 +398,7 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
   private sessionProblem: string | undefined;
   private turn: Turn | undefined;
   private readonly kimi: TerminalSignIn | undefined;
+  private steers = false;
   private terminalAuth: TerminalAuthMethod | undefined;
   private signedOut = false;
   private readonly wireLog: { readonly recorder: WireRecorder; readonly file: string } | undefined;
@@ -508,6 +510,7 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
       fork: (sessions?.fork ?? undefined) !== undefined,
       delete: (sessions?.delete ?? undefined) !== undefined,
     };
+    this.steers = property(property(initialized['_meta'], 'steering'), 'supported') === true;
     this.terminalAuth = initialized.authMethods?.find(offersTerminalSignIn);
     if (resume === undefined) {
       const session = await this.createSession('the agent to create a session');
@@ -622,6 +625,23 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
         ? { type: 'resource', resource: { uri: pathToFileURL(file).href, mimeType: 'text/plain', text: await readFile(file, 'utf8') } }
         : { type: 'image', mimeType: image, data: (await readFile(file)).toString('base64') };
     await this.prompt(text, [attachment, { type: 'text', text }]);
+  }
+
+  async steer(text: string): Promise<void> {
+    if (this.turnOver()) throw new Error(`steer() needs a running turn, but the product is idle.\n${this.describe()}`);
+    if (this.permissions.some(asksQuestion)) throw new Error(`steer() cannot reach the turn: ${QUESTION_PENDING}.\n${this.describe()}`);
+    if (this.permissions.length > 0) {
+      throw new Error(`steer() cannot send a message while an approval is pending; answer it with approve() or reject() first.\n${this.describe()}`);
+    }
+    if (!this.steers) throw new Error(`steer() needs ${STEERING_METHOD}, but kimi acp does not advertise it in initialize, so an editor offers no way to send a message while a turn runs.\n${this.describe()}`);
+    const answer = await this.response(
+      'the agent to take the message into the running turn',
+      this.connection.agent.request(STEERING_METHOD, { sessionId: this.sessionId, prompt: [{ type: 'text', text }] }),
+    );
+    if (property(answer, 'outcome') !== 'injected') {
+      throw new Error(`steer() sent ${JSON.stringify(text)}, but the agent did not take it into the running turn; it answered ${JSON.stringify(answer)}.\n${this.describe()}`);
+    }
+    this.prompts.push(text);
   }
 
   private async prompt(text: string, prompt: ContentBlock[]): Promise<void> {

@@ -1,6 +1,6 @@
 import { bash, held, say, think, type ReplyStep } from '@moonshot-ai/testkit/model';
 
-import { expect, selfTest } from '../support/scenario';
+import { expect, selfTest, selfTestCase } from '../support/scenario';
 
 const PROMPT = 'Draft the release notes.';
 const STEERED = 'Use the release profile.';
@@ -126,8 +126,9 @@ selfTest('steer', {
         await workspace.expectMissing('marker.txt');
       },
     },
-    'fails while messages wait in the queue': {
-      run: async ({ product, model }) => {
+    'fails while messages wait in the queue': selfTestCase(
+      { except: { acp: 'ACP has no way to leave a message in a queue: _session/steering puts it into the running turn.' } },
+      async ({ product, model }) => {
         const queued = 'Then answer this.';
         model.script(held('drafting', say(['Drafting the ', 'notes now.']), 1), say('Queued message answered.'));
         await product.send(PROMPT);
@@ -141,6 +142,6 @@ selfTest('steer', {
         expect(requests.map((request) => request.userTextsSinceReply)).toEqual([[PROMPT], [queued]]);
         await product.expectReply('Queued message answered.');
       },
-    },
+    ),
   },
 });
