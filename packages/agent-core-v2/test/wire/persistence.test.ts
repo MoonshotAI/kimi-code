@@ -305,6 +305,16 @@ describe('wire record append-log persistence', () => {
 
 describe('durable wire spans', () => {
   const prompt: WireRecord = { type: 'turn.prompt', input: [{ type: 'text', text: '你好' }], origin: { kind: 'user' } };
+  const sameSizeRewrite = (text: string) => {
+    const changed = text.replace('你好', '你').replace('你好', '你好好');
+    expect(Buffer.byteLength(changed)).toBe(Buffer.byteLength(text));
+    expect(changed).not.toBe(text);
+    return changed;
+  };
+  const replaceJournal = async (path: string) => {
+    await writeFile(`${path}.swap`, sameSizeRewrite(await readFile(path, 'utf8')));
+    await rename(`${path}.swap`, path);
+  };
 
   it('locates committed physical lines and rejects stale views after undo and same-size replacement', async () => {
     const { dir, log, storage } = await createFileAppendLogHarness();
@@ -333,104 +343,112 @@ describe('durable wire spans', () => {
     expect(svc.spanView?.()).toBeUndefined();
   });
 
-  it.each(['success', 'retry', 'clean retry'])(
-    'only keeps journal spans when the prefix survives sync: %s',
-    async (mode) => {
-      const { dir, log, storage } = await createFileAppendLogHarness();
-      const svc = createAgentWireHarness(log, storage);
-      await svc.open();
-      svc.appendRecord(prompt);
-      svc.appendRecord(prompt);
-      await svc.flush();
-      const path = join(dir, SCOPE, KEY);
-      const prefix = await readFile(path, 'utf8');
-      const changed = prefix.replace('你好', '你').replace('你好', '你好好');
-      expect(Buffer.byteLength(changed)).toBe(Buffer.byteLength(prefix));
-      expect(changed).not.toBe(prefix);
-      const editor = await open(path, 'r+');
-      const proto: FileHandle = Object.getPrototypeOf(editor);
-      const sync = proto.sync;
-      let synced = false;
-      try {
-        const { ino } = await editor.stat();
-        proto.sync = async function () {
-          await sync.call(this);
-          if (synced || (await this.stat()).ino !== ino) return;
-          synced = true;
-          if (mode !== 'clean retry') {
-            await editor.write(changed, 0);
-            await editor.utimes(1, 1);
-          }
-          if (mode !== 'success') throw new Error('sync failed');
-        };
-        svc.appendRecord(prompt);
-        if (mode !== 'success') await expect(svc.flush()).rejects.toThrow();
-        await svc.flush();
-      } finally {
-        proto.sync = sync;
-        await editor.close();
-      }
-      expect(synced).toBe(true);
-      expect(svc.externallyModified()).toBe(mode !== 'clean retry');
-      if (mode === 'clean retry') expect(svc.spanView?.()?.get(4)).toBeDefined();
-      else expect(svc.spanView?.()).toBeUndefined();
-    },
-  );
-
-  it.each(['before append', 'after append', 'between retries', 'after migration', 'normal retry'])(
-    'only locates records on the journal that received the write: %s',
-    async (when) => {
-      const { dir, log, storage } = await createFileAppendLogHarness();
-      const svc = createAgentWireHarness(log, storage);
-      const path = join(dir, SCOPE, KEY);
-      const replace = async () => {
-        const bytes = await readFile(path);
-        const changed = bytes.toString().replace('你好', '你').replace('你好', '你好好');
-        expect(Buffer.byteLength(changed)).toBe(bytes.length);
-        expect(changed).not.toBe(bytes.toString());
-        await writeFile(`${path}.swap`, changed);
-        await rename(`${path}.swap`, path);
-      };
-      if (when === 'after migration') {
-        await log.rewrite(SCOPE, KEY, [prompt, prompt]);
-        const write = storage.write.bind(storage);
-        storage.write = async (scope, key, bytes, options) => {
-          await write(scope, key, bytes, options);
-          if (key === KEY) await replace();
-        };
-        await svc.open();
-      } else {
-        await svc.open();
-        svc.appendRecord(prompt);
-        svc.appendRecord(prompt);
-        await svc.flush();
-        expect(svc.spanView?.()?.get(2)).toBeDefined();
-        const append = storage.append.bind(storage);
-        const partial = when === 'between retries' || when === 'normal retry';
-        storage.append = async (scope, key, bytes, options) => {
-          if (when === 'before append') await replace();
-          await append(scope, key, partial ? bytes.subarray(0, 19) : bytes, options);
-          if (partial) throw new Error('partial write');
-          if (when === 'after append') await replace();
-        };
-        svc.appendRecord(prompt);
-        if (partial) {
-          await expect(svc.flush()).rejects.toThrow('partial write');
-          storage.append = append;
-          if (when === 'between retries') await replace();
+  it.each([
+    { mode: 'success', rewrite: true, failFirstSync: false },
+    { mode: 'retry', rewrite: true, failFirstSync: true },
+    { mode: 'clean retry', rewrite: false, failFirstSync: true },
+  ])('only keeps journal spans when the prefix survives sync: $mode', async ({ rewrite, failFirstSync }) => {
+    const { dir, log, storage } = await createFileAppendLogHarness();
+    const svc = createAgentWireHarness(log, storage);
+    await svc.open();
+    svc.appendRecord(prompt);
+    svc.appendRecord(prompt);
+    await svc.flush();
+    const path = join(dir, SCOPE, KEY);
+    const changed = sameSizeRewrite(await readFile(path, 'utf8'));
+    const editor = await open(path, 'r+');
+    const proto: FileHandle = Object.getPrototypeOf(editor);
+    const sync = proto.sync;
+    let synced = false;
+    let firstFlush: unknown;
+    try {
+      const { ino } = await editor.stat();
+      proto.sync = async function () {
+        await sync.call(this);
+        if (synced || (await this.stat()).ino !== ino) return;
+        synced = true;
+        if (rewrite) {
+          await editor.write(changed, 0);
+          await editor.utimes(1, 1);
         }
+        if (failFirstSync) throw new Error('sync failed');
+      };
+      svc.appendRecord(prompt);
+      try {
+        await svc.flush();
+      } catch (error) {
+        firstFlush = error;
       }
+      expect(firstFlush instanceof Error).toBe(failFirstSync);
       await svc.flush();
-      if (when === 'normal retry') {
-        const span = svc.spanView?.()?.get(4);
-        if (!span) throw new Error('Missing retried record');
-        expect((await readFile(path)).subarray(span.start, span.end).toString()).toBe(`${JSON.stringify(prompt)}\n`);
-      } else {
-        expect(svc.spanView?.()).toBeUndefined();
-        expect(svc.externallyModified()).toBe(true);
-      }
-    },
-  );
+    } finally {
+      proto.sync = sync;
+      await editor.close();
+    }
+    expect(synced).toBe(true);
+    expect(svc.externallyModified()).toBe(rewrite);
+    const view = svc.spanView?.();
+    expect(view && view.get(4) !== undefined).toBe(rewrite ? undefined : true);
+  });
+
+  it('only locates records on the journal that received the write: after migration', async () => {
+    const { dir, log, storage } = await createFileAppendLogHarness();
+    const svc = createAgentWireHarness(log, storage);
+    const path = join(dir, SCOPE, KEY);
+    await log.rewrite(SCOPE, KEY, [prompt, prompt]);
+    const write = storage.write.bind(storage);
+    storage.write = async (scope, key, bytes, options) => {
+      await write(scope, key, bytes, options);
+      if (key === KEY) await replaceJournal(path);
+    };
+    await svc.open();
+    await svc.flush();
+    expect(svc.spanView?.()).toBeUndefined();
+    expect(svc.externallyModified()).toBe(true);
+  });
+
+  it.each([
+    { when: 'before append', partial: false, replaceAt: 'before append' },
+    { when: 'after append', partial: false, replaceAt: 'after append' },
+    { when: 'between retries', partial: true, replaceAt: 'between retries' },
+    { when: 'normal retry', partial: true, replaceAt: undefined },
+  ])('only locates records on the journal that received the write: $when', async ({ partial, replaceAt }) => {
+    const { dir, log, storage } = await createFileAppendLogHarness();
+    const svc = createAgentWireHarness(log, storage);
+    const path = join(dir, SCOPE, KEY);
+    await svc.open();
+    svc.appendRecord(prompt);
+    svc.appendRecord(prompt);
+    await svc.flush();
+    expect(svc.spanView?.()?.get(2)).toBeDefined();
+    const append = storage.append.bind(storage);
+    storage.append = async (scope, key, bytes, options) => {
+      if (replaceAt === 'before append') await replaceJournal(path);
+      await append(scope, key, partial ? bytes.subarray(0, 19) : bytes, options);
+      if (partial) throw new Error('partial write');
+      if (replaceAt === 'after append') await replaceJournal(path);
+    };
+    svc.appendRecord(prompt);
+    let firstFlush: unknown;
+    try {
+      await svc.flush();
+    } catch (error) {
+      firstFlush = error;
+    }
+    expect(firstFlush).toEqual(partial ? new Error('partial write') : undefined);
+    if (partial) {
+      storage.append = append;
+      if (replaceAt === 'between retries') await replaceJournal(path);
+    }
+    await svc.flush();
+    const view = svc.spanView?.();
+    const span = view?.get(4);
+    expect(view === undefined).toBe(replaceAt !== undefined);
+    expect(svc.externallyModified()).toBe(replaceAt !== undefined);
+    expect(span && (await readFile(path)).subarray(span.start, span.end).toString()).toBe(
+      replaceAt === undefined ? `${JSON.stringify(prompt)}\n` : undefined,
+    );
+  });
 
   it('reads an unterminated tail as an observer and never publishes its local append', async () => {
     const { log, storage, dir } = await createFileAppendLogHarness();
