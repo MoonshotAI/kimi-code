@@ -1,3 +1,6 @@
+import { basename } from 'node:path';
+import { stripVTControlCharacters } from 'node:util';
+
 import type { KimiWorktree, WorktreeListing, WorktreeRemovalCheck } from '@moonshot-ai/kimi-code-sdk';
 import { ErrorCodes, KimiError } from '@moonshot-ai/kimi-code-sdk/lite';
 import type { Component, Focusable } from '@moonshot-ai/pi-tui';
@@ -6,6 +9,7 @@ import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { WorktreePanelController, type WorktreePanelHost } from '#/tui/controllers/worktree-panel';
 
 const ENTER = '\r';
+const ESC = '\u001B';
 const ARROW_DOWN = '[B';
 const CTRL_X = '';
 
@@ -229,5 +233,76 @@ describe('WorktreePanelController telemetry', () => {
     });
     expect(JSON.stringify(removalCalls(failedRun.host))).not.toContain('manual-secret');
     expect(JSON.stringify(removalCalls(failedRun.host))).not.toContain('/tmp/manual-wt');
+  });
+});
+
+describe('WorktreePanelController deletes', () => {
+  const text = (panel: Component): string => stripVTControlCharacters(panel.render(160).join('\n'));
+  const paths = ['first', 'second'].map((name) => `/home/me/.kimi-code/worktrees/wd_repo/${name}`);
+
+  it('says why a worktree could not be checked and asks nothing', async () => {
+    const { host, controller, panel } = makeHost();
+    host.harness.inspectWorktreeRemoval.mockRejectedValue(
+      new KimiError(ErrorCodes.WORKTREE_IN_USE, 'git status failed', { details: { stderr: 'index.lock exists\n' } }),
+    );
+    await controller.open();
+    const list = await panel();
+
+    list.handleInput?.(ARROW_DOWN);
+    list.handleInput?.(CTRL_X);
+
+    await vi.waitFor(() => {
+      expect(text(list)).toMatch(/git status failed\s+index\.lock exists/);
+    });
+    expect(await panel()).toBe(list);
+    expect(host.harness.removeWorktree).not.toHaveBeenCalled();
+  });
+
+  it('counts the ones under way and reports each result after the panel is closed', async () => {
+    const { host, controller, panel, displace } = makeHost();
+    const worktrees = paths.map((path) => worktree({ path, name: basename(path), branch: undefined }));
+    host.harness.listWorktrees.mockResolvedValue({ ...listing(worktree()), worktrees });
+    host.harness.inspectWorktreeRemoval.mockImplementation((async (input: { path: string }) =>
+      check({ path: input.path, branch: undefined, uncommittedFiles: 0, uniqueCommits: 0 })) as never);
+    const settle: Array<{ done: () => void; fail: (error: Error) => void }> = [];
+    host.harness.removeWorktree.mockImplementation(
+      () =>
+        new Promise<void>((done, fail) => {
+          settle.push({ done, fail });
+        }),
+    );
+    await controller.open();
+    const list = await panel();
+    for (const [index] of paths.entries()) {
+      list.handleInput?.(ARROW_DOWN);
+      list.handleInput?.(CTRL_X);
+      const confirm = await vi.waitFor(async () => {
+        const current = await panel();
+        expect(current).not.toBe(list);
+        return current;
+      });
+      confirm.handleInput?.(ARROW_DOWN);
+      confirm.handleInput?.(ENTER);
+      await vi.waitFor(() => {
+        expect(settle).toHaveLength(index + 1);
+      });
+    }
+
+    expect(controller.pendingDeleteLabel).toBe('Deleting 2 worktrees…');
+    expect(text(list)).toContain('Deleting 2 worktrees…');
+
+    list.handleInput?.(ESC);
+    expect(host.restoreEditor).toHaveBeenCalledOnce();
+    displace();
+    settle[0]?.done();
+    await vi.waitFor(() => {
+      expect(host.showStatus.mock.calls.map(([message]) => message)).toEqual([
+        expect.stringMatching(/first.*Deleting second…/),
+      ]);
+    });
+    settle[1]?.fail(new Error('permission denied'));
+    await controller.waitForPendingDeletes();
+    expect(host.showError.mock.calls).toEqual([['permission denied']]);
+    expect(controller.pendingDeleteLabel).toBeUndefined();
   });
 });

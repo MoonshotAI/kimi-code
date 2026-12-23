@@ -445,13 +445,10 @@ describe('runShell', () => {
         '1.2.3-test',
       );
       const [, , startupInput] = mocks.kimiTuiConstructor.mock.calls[0]!;
-      expect(startupInput).toMatchObject({
-        agentProfile: 'local-agent',
-        cliOptions: {
-          worktree: 'fix-login',
-          agentFiles: [normalize(join(launchDir, 'local.md'))],
-        },
-      });
+      expect(startupInput).toMatchObject({ agentProfile: 'local-agent', cliOptions: { worktree: 'fix-login' } });
+      expect(mocks.kimiHarnessConstructor).toHaveBeenCalledWith(
+        expect.objectContaining({ agentFiles: [normalize(join(launchDir, 'local.md'))] }),
+      );
     } finally {
       cwdSpy.mockRestore();
       await rm(launchDir, { recursive: true, force: true });
