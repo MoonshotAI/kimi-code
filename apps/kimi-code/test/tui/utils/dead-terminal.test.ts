@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events';
 
 import { describe, expect, it } from 'vitest';
 
-import { ignoreDeadTerminalErrorsUntilExit, isDeadTerminalError } from '#/tui/utils/dead-terminal';
+import { ignoreDeadTerminalErrorsDuringExit, isDeadTerminalError } from '#/tui/utils/dead-terminal';
 
 describe('isDeadTerminalError', () => {
   it('returns false for null', () => {
@@ -51,13 +51,13 @@ describe('isDeadTerminalError', () => {
   });
 });
 
-describe('ignoreDeadTerminalErrorsUntilExit', () => {
+describe('ignoreDeadTerminalErrorsDuringExit', () => {
   const eio = Object.assign(new Error('write EIO'), { code: 'EIO' });
   const enoent = Object.assign(new Error('not found'), { code: 'ENOENT' });
 
   it('swallows dead-terminal errors and rethrows anything else when it is the only listener', () => {
     const stream = new EventEmitter();
-    ignoreDeadTerminalErrorsUntilExit([stream]);
+    ignoreDeadTerminalErrorsDuringExit([stream]);
 
     expect(() => stream.emit('error', eio)).not.toThrow();
     expect(() => stream.emit('error', enoent)).toThrow(enoent);
@@ -69,7 +69,7 @@ describe('ignoreDeadTerminalErrorsUntilExit', () => {
     stream.on('error', (error: unknown) => {
       seen.push(error);
     });
-    ignoreDeadTerminalErrorsUntilExit([stream]);
+    ignoreDeadTerminalErrorsDuringExit([stream]);
 
     expect(() => stream.emit('error', enoent)).not.toThrow();
     expect(seen).toEqual([enoent]);
@@ -77,9 +77,29 @@ describe('ignoreDeadTerminalErrorsUntilExit', () => {
 
   it('installs a single listener per stream however often it is called', () => {
     const stream = new EventEmitter();
-    ignoreDeadTerminalErrorsUntilExit([stream]);
-    ignoreDeadTerminalErrorsUntilExit([stream, stream]);
+    const release = ignoreDeadTerminalErrorsDuringExit([stream]);
+    const releaseAgain = ignoreDeadTerminalErrorsDuringExit([stream, stream]);
 
     expect(stream.listenerCount('error')).toBe(1);
+    releaseAgain();
+    expect(stream.listenerCount('error')).toBe(1);
+    release();
+    expect(stream.listenerCount('error')).toBe(0);
+  });
+
+  it('removes its listeners when released so the streams can be guarded again', () => {
+    const stdout = new EventEmitter();
+    const stderr = new EventEmitter();
+    const release = ignoreDeadTerminalErrorsDuringExit([stdout, stderr]);
+    release();
+    release();
+
+    expect(stdout.listenerCount('error')).toBe(0);
+    expect(stderr.listenerCount('error')).toBe(0);
+    expect(() => stdout.emit('error', eio)).toThrow(eio);
+
+    const releaseAgain = ignoreDeadTerminalErrorsDuringExit([stdout]);
+    expect(() => stdout.emit('error', eio)).not.toThrow();
+    releaseAgain();
   });
 });

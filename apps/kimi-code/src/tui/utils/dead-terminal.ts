@@ -12,13 +12,22 @@ export function isDeadTerminalError(error: unknown): boolean {
   return code !== undefined && DEAD_TERMINAL_ERROR_CODES.has(code);
 }
 
-export function ignoreDeadTerminalErrorsUntilExit(streams: readonly EventEmitter[]): void {
+export function ignoreDeadTerminalErrorsDuringExit(streams: readonly EventEmitter[]): () => void {
+  const disposers: Array<() => void> = [];
   for (const stream of streams) {
     if (exitGuardedStreams.has(stream)) continue;
     exitGuardedStreams.add(stream);
-    stream.on('error', (error: unknown) => {
+    const listener = (error: unknown): void => {
       if (isDeadTerminalError(error)) return;
       if (stream.listenerCount('error') === 1) throw error;
+    };
+    stream.on('error', listener);
+    disposers.push(() => {
+      stream.off('error', listener);
+      exitGuardedStreams.delete(stream);
     });
   }
+  return () => {
+    for (const dispose of disposers.splice(0)) dispose();
+  };
 }
