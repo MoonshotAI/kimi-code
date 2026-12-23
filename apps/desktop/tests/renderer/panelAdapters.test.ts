@@ -9,10 +9,15 @@ import { createFakeKimiWebApi, appSession, sessionWorktree } from '../../src/ren
 import { panelTabProps, type PanelAdapterCtx } from '../../src/renderer/components/panel/panelAdapters';
 
 const fileDiffs = vi.hoisted(() => ({ loadFileDiff: vi.fn() }));
+const trust = vi.hoisted(() => ({ gateSubmitForTrust: vi.fn(() => true) }));
 
 vi.mock('../../src/renderer/client/composables', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../src/renderer/client/composables')>();
-  return { ...actual, useFileDiffs: () => ({ ...actual.useFileDiffs(), loadFileDiff: fileDiffs.loadFileDiff }) };
+  return {
+    ...actual,
+    useFileDiffs: () => ({ ...actual.useFileDiffs(), loadFileDiff: fileDiffs.loadFileDiff }),
+    useWorkspaceTrust: () => trust,
+  };
 });
 
 interface TreeProps {
@@ -240,4 +245,65 @@ describe('diff panel adapter workspace roots', () => {
     expect(fileDiffs.loadFileDiff).toHaveBeenCalledExactlyOnceWith('src/a.ts', { preserveCurrent: true, root: '/b' });
     expect(panel.openFilePreview).toHaveBeenCalledExactlyOnceWith({ path: '/b/src/a.ts' });
   });
+});
+
+describe('choosing a file in the tree next to an open file', () => {
+  it.each([
+    ['the same path', '/a', 'src/x.ts', 'src/x.ts', true],
+    ['its full path', '/a', '/a/src/x.ts', 'src/x.ts', true],
+    ['its path inside the project', '/a', 'src/x.ts', '/a/src/x.ts', true],
+    ['another spelling on Windows', 'C:\\Work', 'C:\\Work\\SRC\\X.ts', 'src/x.ts', true],
+    ['another spelling elsewhere', '/a', 'src/X.ts', 'src/x.ts', false],
+    ['the same name in another folder', '/a', '/b/src/x.ts', 'src/x.ts', false],
+  ])('shows the tab that already has the file under %s, or reuses this one', (_name, cwd, openPath, picked, shared) => {
+    sessionsStore().setSessions([makeSession('s1', 'wm_1', cwd)]);
+    openSession('s1');
+    const { tab, panel, ctx } = makeCtx();
+    panel.panelTabs.value.push(
+      { id: 'files-1', type: 'files' } as PanelTab,
+      { id: 'file-2', type: 'file', payload: { path: openPath } } as PanelTab,
+    );
+    treeProps(tab, ctx).onSelectFile(picked);
+    expect(panel.activateTab.mock.calls).toEqual(shared ? [['file-2']] : []);
+    expect(panel.updateTabPayload.mock.calls).toEqual(shared ? [] : [['file-1', { path: picked }]]);
+  });
+});
+
+it('returns from one change to the list of changes', () => {
+  filesStore().selectedDiffPath = 'src/a.ts';
+  const panel = { detailDiffMode: ref('detail'), detailDiffPath: ref<string | null>('src/a.ts') };
+  const props = panelTabProps({ id: 'diff-1', type: 'diff', payload: {} } as PanelTab, {
+    panel,
+    client: { ...storeBackedClient(), changes: ref([]), gitInfo: ref(null) },
+    diffStale: ref(false),
+  } as unknown as PanelAdapterCtx) as { onBack: () => void };
+  props.onBack();
+  expect(panel.detailDiffMode.value).toBe('list');
+  expect(panel.detailDiffPath.value).toBeNull();
+  expect(filesStore().selectedDiffPath).toBeNull();
+});
+
+it('sends and stops a side chat of its own conversation, and only in a trusted project', async () => {
+  const send = vi.fn(async () => true);
+  const cancel = vi.fn(async () => true);
+  const props = panelTabProps({ id: 'btw-1', type: 'btw', payload: { parentId: 's2', agentId: 'side-1', seq: 1 } } as PanelTab, {
+    panel: {},
+    client: {
+      ...storeBackedClient(),
+      sideChatRunningOf: () => false,
+      sideChatSendingOf: () => false,
+      sideChatTurnErrorOf: () => null,
+      sideChatTurnsOf: () => [],
+      sendSideChatPromptOn: send,
+      cancelSideChatOn: cancel,
+    },
+  } as unknown as PanelAdapterCtx) as { onSend: (text: string) => Promise<boolean>; onInterrupt: () => void };
+
+  trust.gateSubmitForTrust.mockReturnValueOnce(false);
+  expect(await props.onSend('why?')).toBe(false);
+  expect(send).not.toHaveBeenCalled();
+  expect(await props.onSend('why?')).toBe(true);
+  expect(send).toHaveBeenCalledExactlyOnceWith('s2', 'side-1', { text: 'why?', attachments: undefined, snapshot: undefined });
+  props.onInterrupt();
+  expect(cancel).toHaveBeenCalledExactlyOnceWith('s2', 'side-1');
 });
