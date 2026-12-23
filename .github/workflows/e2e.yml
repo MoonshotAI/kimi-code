@@ -712,7 +712,7 @@ jobs:
       matrix:
         include:
           - { surface: tui, shard: 1, shards: 1 }
-          - { surface: acp, shard: 1, shards: 1 }
+          - { surface: acp, shard: 1, shards: 1, extraProjects: '--project=acp-bare' }
           - { surface: desktop, shard: 1, shards: 4 }
           - { surface: desktop, shard: 2, shards: 4 }
           - { surface: desktop, shard: 3, shards: 4 }

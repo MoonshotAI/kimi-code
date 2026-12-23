@@ -1,10 +1,11 @@
 import { once } from 'node:events';
-import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { createConnection, createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
 import { createRequire } from 'node:module';
 
+import { programStandIn } from '@moonshot-ai/testkit/fixtures';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { isSshAskpassEnvironment, runSshAskpass, SSH_ASKPASS_PORT_ENV, SSH_ASKPASS_TOKEN_ENV } from '#/remote/askpass';
@@ -118,35 +119,30 @@ describe('RemoteSession over a subprocess loopback', () => {
     await expect(session.process.spawn(process.execPath)).rejects.toThrow(ConnectionClosedError);
   });
 
-  it.skipIf(process.platform === 'win32')('uses the real askpass helper for a password retry', { timeout: 60_000 }, async () => {
+  it('uses the real askpass helper for a password retry', { timeout: 60_000 }, async () => {
     const binDir = await mkdtemp(join(tmpdir(), 'remote-ssh-password-'));
     const password = 'päss "word"';
     const argsPath = join(binDir, 'args');
-    const fakeSsh = join(binDir, 'ssh');
-    await writeFile(fakeSsh, `#!/bin/sh
-printf '%s\\n' "$@" > "$TEST_ARGS_FILE"
-if [ -z "\${SSH_ASKPASS:-}" ]; then
-  printf 'Permission denied (publickey,password)\\n' >&2
-  exit 255
-fi
-provided="$("$SSH_ASKPASS" 'Password:')"
-if [ "$provided" != "$EXPECTED_SSH_PASSWORD" ]; then
-  printf 'Permission denied (publickey,password)\\n' >&2
-  exit 255
-fi
-for command in "$@"; do :; done
-if [ "$command" = 'uname -s' ]; then
-  printf 'Linux\\n'
-  exit 0
-fi
-exec "$TEST_NODE" "$TEST_TSX" "$TEST_SERVER"
+    await programStandIn(binDir, 'ssh', `import { spawnSync } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
+const args = process.argv.slice(2);
+writeFileSync(process.env.TEST_ARGS_FILE, args.join('\\n'));
+const askpass = process.env.SSH_ASKPASS;
+const answer = askpass ? spawnSync(askpass, ["me@dev-box's password: "], { encoding: 'utf8' }) : undefined;
+if (answer?.status !== 0 || answer.stdout.replace(/\\r?\\n$/, '') !== process.env.EXPECTED_SSH_PASSWORD) {
+  process.stderr.write('Permission denied (publickey,password)\\n' + (answer?.stderr ?? ''));
+  process.exit(255);
+}
+if (args.at(-1) === 'uname -s') {
+  process.stdout.write('Linux\\n');
+} else {
+  process.exit(spawnSync(process.execPath, [process.env.TEST_TSX, process.env.TEST_SERVER], { stdio: 'inherit' }).status ?? 1);
+}
 `);
-    await chmod(fakeSsh, 0o700);
-    vi.stubEnv('PATH', `${binDir}:${process.env['PATH'] ?? ''}`);
+    vi.stubEnv('PATH', `${binDir}${delimiter}${process.env['PATH'] ?? ''}`);
     vi.stubEnv('SSH_ASKPASS', '');
     vi.stubEnv('TEST_ARGS_FILE', argsPath);
     vi.stubEnv('EXPECTED_SSH_PASSWORD', password);
-    vi.stubEnv('TEST_NODE', process.execPath);
     vi.stubEnv('TEST_TSX', tsxCli());
     vi.stubEnv('TEST_SERVER', join(here, 'fixtures', 'exec-server-child.ts'));
     vi.stubEnv('EXEC_SERVER_VERSION', TEST_VERSION);
@@ -326,16 +322,14 @@ describe('SSH askpass helper', () => {
   });
 });
 
-describe.skipIf(process.platform === 'win32')('SSH platform detection before executor launch', () => {
+describe('SSH platform detection before executor launch', () => {
   let binDir: string;
   let callsPath: string;
 
   beforeEach(async () => {
     binDir = await mkdtemp(join(tmpdir(), 'kimi-ssh-probe-'));
     callsPath = join(binDir, 'calls');
-    const fakeSsh = join(binDir, 'ssh');
-    await writeFile(fakeSsh, `#!${process.execPath}
-import { appendFileSync } from 'node:fs';
+    await programStandIn(binDir, 'ssh', `import { appendFileSync } from 'node:fs';
 const command = process.argv.at(-1);
 appendFileSync(process.env.TEST_SSH_CALLS, JSON.stringify(command) + '\\n');
 const mode = process.env.TEST_SSH_MODE;
@@ -356,8 +350,7 @@ if (mode === 'timeout') {
   process.exit(23);
 }
 `);
-    await chmod(fakeSsh, 0o700);
-    vi.stubEnv('PATH', `${binDir}:${process.env['PATH'] ?? ''}`);
+    vi.stubEnv('PATH', `${binDir}${delimiter}${process.env['PATH'] ?? ''}`);
     vi.stubEnv('TEST_SSH_CALLS', callsPath);
   });
 
