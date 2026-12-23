@@ -386,7 +386,8 @@ it('a session saved by an earlier version goes on with its plan', async () => {
     { type: 'plan_mode.enter', agentId: 'main', id: 'existing-plan' },
   ]);
 
-  expect(await session.rpc.getPlan({})).toMatchObject({ id: 'existing-plan', path: join(plans, 'existing-plan.md'), content: PLAN });
+  expect(await session.rpc.getPlan({})).toMatchObject({ id: 'existing-plan', content: PLAN });
+  expect(normalize(await planPath())).toBe(join(plans, 'existing-plan.md'));
   await ask('Continue.');
   expect(planNotes()).toEqual(['plan exists']);
   expect(model().request(0).remindersSinceReply.join()).toContain('Read the existing plan file');

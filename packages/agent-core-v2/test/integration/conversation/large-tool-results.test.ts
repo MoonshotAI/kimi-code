@@ -16,6 +16,7 @@ import {
   createCommandRunner,
   execEnvServices,
   homeDirServices,
+  hostEnvironmentServices,
   mcpServices,
   openTestAgent,
   permissionModeServices,
@@ -62,6 +63,7 @@ async function open(reports: Readonly<Record<string, FakeMcpReply>> = {}, ...inp
   await manager.connect('docs', { transport: 'http', url: server.url });
   session = await openTestAgent(
     homeDirServices(home),
+    hostEnvironmentServices(home),
     mcpServices({ manager }),
     permissionModeServices('yolo'),
     execEnvServices({ hostFs: new HostFileSystem(), processRunner: { spawn: async (...args) => createCommandRunner(printed.stdout, printed.exitCode).spawn(...args) } }),
