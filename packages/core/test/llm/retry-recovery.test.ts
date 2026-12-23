@@ -2,7 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createMediaDegradeRecovery } from '#/llm/builtin/policy/media-degrade';
 import { credentialRecovery, runWithCredentialRecovery } from '#/llm/policy/credentials';
-import { createUserMessage, type StreamedMessagePart, type ToolCall } from '#/llm/message';
+import { createThinkingSignatureRecovery } from '#/llm/policy/thinking';
+import { createRequester } from '#/llm/requester';
+import { createUserMessage, type Message, type StreamedMessagePart, type ToolCall } from '#/llm/message';
 import type { LlmModule, Protocol } from '#/llm/protocol/protocol';
 import type { LlmCredentialProvider } from '#/llm/request';
 import type { FinishInfo, LlmRemoteErrorMessage } from '#/llm/response';
@@ -460,5 +462,95 @@ describe('LLM streamed blocks', () => {
 
     expect(parts.map((part) => part.type)).toEqual(['text', 'think', 'function', 'text']);
     expect(blocks).toEqual([0, 1, undefined, 2]);
+  });
+});
+
+describe('thinking signature recovery', () => {
+  it('strips rejected historic thinking blocks on HTTP 400 and reuses the recovery without dropping newer thinking', async () => {
+    const sentMessages: (readonly Message[])[] = [];
+    let shouldFailOnOldSig = true;
+    const protocol = protocolWith({
+      sendStream: async (_client, encoded) => {
+        const messages = encoded as readonly Message[];
+        sentMessages.push(messages);
+        const hasOldSig = messages.some(
+          (msg) =>
+            msg.role === 'assistant' &&
+            msg.content.some((part) => part.type === 'think' && part.encrypted === 'sig-stale'),
+        );
+        if (shouldFailOnOldSig && hasOldSig) {
+          throw new Error('messages.1.content.0: Invalid `signature` in `thinking` block.');
+        }
+        shouldFailOnOldSig = false;
+        return { body: asyncChunks(successfulChunks('ok')) };
+      },
+      decodeError: (error): LlmRemoteErrorMessage => ({
+        kind: 'status',
+        statusCode: 400,
+        message: error instanceof Error ? error.message : String(error),
+        retryable: false,
+        ...NULL_STATUS,
+      }),
+    });
+
+    const requester = createRequester().with({
+      protocol: { base: protocol },
+      policy: {
+        retry: { maxAttemptsPerStep: 1 },
+        recoveries: [createThinkingSignatureRecovery()],
+      },
+    });
+    const staleAssistant: Message = {
+      role: 'assistant',
+      content: [
+        { type: 'think', think: 'stale plan', encrypted: 'sig-stale' },
+        { type: 'text', text: 'stale answer' },
+      ],
+      toolCalls: [],
+    };
+    const baseModule = testModule();
+    const first = await requester.generate(
+      {
+        model: baseModule.model,
+        content: { messages: [createUserMessage('q1'), staleAssistant, createUserMessage('q2')] },
+      },
+      { signal: new AbortController().signal },
+    );
+
+    expect(doneOutcome(first).message.content).toEqual([{ type: 'text', text: 'ok' }]);
+    expect(sentMessages).toHaveLength(2);
+    expect(sentMessages[1]![1]?.content).toEqual([{ type: 'text', text: 'stale answer' }]);
+
+    const freshAssistant: Message = {
+      role: 'assistant',
+      content: [
+        { type: 'think', think: 'fresh plan', encrypted: 'sig-fresh' },
+        { type: 'text', text: 'fresh answer' },
+      ],
+      toolCalls: [],
+    };
+    const second = await requester.generate(
+      {
+        model: baseModule.model,
+        content: {
+          messages: [
+            createUserMessage('q1'),
+            staleAssistant,
+            createUserMessage('q2'),
+            freshAssistant,
+            createUserMessage('q3'),
+          ],
+        },
+      },
+      { signal: new AbortController().signal },
+    );
+
+    expect(doneOutcome(second).message.content).toEqual([{ type: 'text', text: 'ok' }]);
+    expect(sentMessages).toHaveLength(3);
+    expect(sentMessages[2]![1]?.content).toEqual([{ type: 'text', text: 'stale answer' }]);
+    expect(sentMessages[2]![3]?.content).toEqual([
+      { type: 'think', think: 'fresh plan', encrypted: 'sig-fresh' },
+      { type: 'text', text: 'fresh answer' },
+    ]);
   });
 });

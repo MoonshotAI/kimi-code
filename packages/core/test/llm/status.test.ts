@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest';
 import {
   isImageFormatStatusError,
   isRequestStructureStatusError,
+  isThinkingSignatureError,
+  isThinkingSignatureStatusError,
   isToolExchangeAdjacencyStatusError,
   toLlmStatusErrorMessage,
 } from '#/llm/protocol/rules/status';
@@ -333,5 +335,34 @@ describe('toLlmStatusErrorMessage', () => {
     expect(error).toMatchObject({ statusCode });
     expect(error.kind).not.toBe('request_too_large');
     expect(error.kind).not.toBe('context_overflow');
+  });
+});
+
+describe('isThinkingSignatureStatusError', () => {
+  it.each([
+    [
+      400,
+      'messages.1.content.0: Invalid `signature` in `thinking` block. The block is bound to a different conversation.',
+    ],
+    [400, 'messages.2.content.0: Invalid `data` in `redacted_thinking` block'],
+    [400, 'messages.1.content.0.thinking.signature: Field required'],
+    [
+      400,
+      'messages.1.content.0: `thinking` or `redacted_thinking` blocks in the latest assistant message cannot be modified.',
+    ],
+    [422, 'Invalid signature in thinking block'],
+  ])('matches %i "%s"', (statusCode, message) => {
+    expect(isThinkingSignatureStatusError(statusCode, message)).toBe(true);
+    expect(isThinkingSignatureError(classifyStatus(statusCode, message))).toBe(true);
+  });
+
+  it.each([
+    [400, 'thinking.type.disabled is not supported for this model'],
+    [400, 'adaptive thinking is not supported on this model'],
+    [500, 'Invalid `signature` in `thinking` block'],
+    [401, 'Invalid signature in authorization header'],
+  ])('does not match %i "%s"', (statusCode, message) => {
+    expect(isThinkingSignatureStatusError(statusCode, message)).toBe(false);
+    expect(isThinkingSignatureError(classifyStatus(statusCode, message))).toBe(false);
   });
 });

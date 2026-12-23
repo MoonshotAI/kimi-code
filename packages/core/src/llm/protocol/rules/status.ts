@@ -1,6 +1,6 @@
 import { summarizeUnparsedErrorBody } from '#/llm/protocol/errors';
 import { headersToRecord, parseRetryAfterMs } from '#/llm/protocol/kit/http';
-import type { LlmRemoteErrorMessage, LlmStatusErrorInfo } from '#/llm/response';
+import type { LlmErrorMessage, LlmRemoteErrorMessage, LlmStatusErrorInfo } from '#/llm/response';
 
 const NETWORK_RE = /network|connection|connect|disconnect|terminated/i;
 const TIMEOUT_RE = /timed?\s*out|timeout|deadline/i;
@@ -91,9 +91,30 @@ const IMAGE_FORMAT_STATUS_MESSAGE_PATTERNS = [
 
 const MEDIA_TYPE_FIELD_PATTERN = /(?:media|mime)_?type/;
 
+const THINKING_SIGNATURE_STATUS_MESSAGE_PATTERNS = [
+  /invalid\s+['"`]?signature['"`]?\s+in\s+['"`]?thinking['"`]?\s+block/,
+  /invalid\s+['"`]?data['"`]?\s+in\s+['"`]?redacted_thinking['"`]?\s+block/,
+  /thinking\.signature\b/,
+  /redacted_thinking\.data\b/,
+  /['"`]?(?:thinking|redacted_thinking)['"`]?\s+blocks?\b[\s\S]*(?:cannot be modified|bound to a different conversation)/,
+] as const;
+
 function matchesAny(message: string, patterns: readonly RegExp[]): boolean {
   const lowerMessage = message.toLowerCase();
   return patterns.some((pattern) => pattern.test(lowerMessage));
+}
+
+export function isThinkingSignatureStatusError(statusCode: number, message: string): boolean {
+  if (statusCode !== 400 && statusCode !== 422) return false;
+  return matchesAny(message, THINKING_SIGNATURE_STATUS_MESSAGE_PATTERNS);
+}
+
+export function isThinkingSignatureError(error: LlmErrorMessage): boolean {
+  if (error.kind !== 'status') return false;
+  if (error.statusCode !== undefined && error.statusCode !== 400 && error.statusCode !== 422) {
+    return false;
+  }
+  return matchesAny(error.message, THINKING_SIGNATURE_STATUS_MESSAGE_PATTERNS);
 }
 
 export function isContextOverflowStatusError(statusCode: number, message: string): boolean {

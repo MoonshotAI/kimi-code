@@ -241,6 +241,23 @@ function shouldPreserveUnsignedThinking(model: string): boolean {
   );
 }
 
+export function hasPrefixBoundThinking(model: string): boolean {
+  const version = parseAnthropicModelVersion(model);
+  if (version === null) return false;
+  if (version.major > 5) return true;
+  if (version.major < 5 || version.minor === null) return false;
+  switch (version.family) {
+    case 'mythos':
+      return version.minor >= 1;
+    case 'fable':
+      return version.minor >= 2;
+    case 'opus':
+    case 'sonnet':
+    case 'haiku':
+      return version.minor >= 6;
+  }
+}
+
 function requiresAdaptiveThinking(efforts: readonly string[]): boolean {
   return efforts.some((effort) => effort !== 'low' && effort !== 'medium' && effort !== 'high');
 }
@@ -278,7 +295,10 @@ export function resolveThinkingProfile(model: LlmModelSpec): AnthropicModelProfi
   };
 }
 
-function stripUnsignedThinking(options: { readonly preserve: boolean }): Pattern<Message> {
+function stripUnsignedThinking(options: {
+  readonly preserve: boolean;
+  readonly stripPrefixInvalidated: boolean;
+}): Pattern<Message> {
   return {
     name: 'stripUnsignedThinking',
     rewrite(items, index) {
@@ -286,6 +306,7 @@ function stripUnsignedThinking(options: { readonly preserve: boolean }): Pattern
       if (message === undefined) return null;
       const content = message.content.filter((part) => {
         if (part.type !== 'think') return true;
+        if (part.prefixInvalidated === true && options.stripPrefixInvalidated) return false;
         if (part.encrypted !== undefined) return true;
         return options.preserve;
       });
@@ -296,7 +317,12 @@ function stripUnsignedThinking(options: { readonly preserve: boolean }): Pattern
 }
 
 export function anthropicThinkingHistoryPatterns(model: LlmModelSpec): readonly Pattern<Message>[] {
-  return [stripUnsignedThinking({ preserve: shouldPreserveUnsignedThinking(model.name) })];
+  return [
+    stripUnsignedThinking({
+      preserve: shouldPreserveUnsignedThinking(model.name),
+      stripPrefixInvalidated: hasPrefixBoundThinking(model.name),
+    }),
+  ];
 }
 
 export const anthropicModelLegality: ModelLegality = {

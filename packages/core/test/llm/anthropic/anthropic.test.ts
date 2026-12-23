@@ -63,3 +63,83 @@ describe('Anthropic output token ceilings', () => {
     expect(maxTokens('claude-unknown-5-5')).toBe(64_000);
   });
 });
+
+describe('Anthropic prefix-invalidated thinking legalization', () => {
+  const historyWithInvalidatedThinking = [
+    { role: 'user' as const, content: [{ type: 'text' as const, text: 'Compacted summary' }] },
+    {
+      role: 'assistant' as const,
+      content: [
+        { type: 'think' as const, think: 'old plan', encrypted: 'sig-old', prefixInvalidated: true as const },
+        { type: 'think' as const, think: '', encrypted: 'redacted-old', redacted: true, prefixInvalidated: true as const },
+        { type: 'text' as const, text: 'Preserved reply' },
+      ],
+      toolCalls: [],
+    },
+    { role: 'user' as const, content: [{ type: 'text' as const, text: 'Next prompt' }] },
+    {
+      role: 'assistant' as const,
+      content: [
+        { type: 'think' as const, think: 'fresh plan', encrypted: 'sig-fresh' },
+        { type: 'text' as const, text: 'Fresh reply' },
+      ],
+      toolCalls: [],
+    },
+    { role: 'user' as const, content: [{ type: 'text' as const, text: 'Follow up' }] },
+  ];
+
+  it.each(['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-mythos-5-1', 'claude-fable-5-2'])(
+    'strips prefixInvalidated thinking blocks on %s while preserving fresh thinking',
+    (model) => {
+      const request = anthropicProtocol.encode(
+        testModule({
+          model: {
+            ...TEST_MODEL,
+            spec: { ...TEST_MODEL.spec, provider: 'anthropic', name: model },
+            thinking: { effort: 'medium' },
+          },
+          messages: historyWithInvalidatedThinking,
+        }),
+      );
+
+      expect(acceptanceProblems('anthropic', request.params)).toEqual([]);
+      expect(request.params.messages[1]).toEqual({
+        role: 'assistant',
+        content: [{ type: 'text', text: 'Preserved reply' }],
+      });
+      expect(request.params.messages[3]).toEqual({
+        role: 'assistant',
+        content: [
+          { type: 'thinking', thinking: 'fresh plan', signature: 'sig-fresh' },
+          { type: 'text', text: 'Fresh reply' },
+        ],
+      });
+    },
+  );
+
+  it.each(['claude-opus-5-5', 'claude-sonnet-4-5'])(
+    'retains signed thinking blocks on non-prefix-bound %s',
+    (model) => {
+      const request = anthropicProtocol.encode(
+        testModule({
+          model: {
+            ...TEST_MODEL,
+            spec: { ...TEST_MODEL.spec, provider: 'anthropic', name: model },
+            thinking: { effort: 'medium' },
+          },
+          messages: historyWithInvalidatedThinking,
+        }),
+      );
+
+      expect(acceptanceProblems('anthropic', request.params)).toEqual([]);
+      expect(request.params.messages[1]).toEqual({
+        role: 'assistant',
+        content: [
+          { type: 'thinking', thinking: 'old plan', signature: 'sig-old' },
+          { type: 'redacted_thinking', data: 'redacted-old' },
+          { type: 'text', text: 'Preserved reply' },
+        ],
+      });
+    },
+  );
+});
