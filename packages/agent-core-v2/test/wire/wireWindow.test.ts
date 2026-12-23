@@ -1,0 +1,199 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'pathe';
+import { afterEach, expect, it } from 'vitest';
+
+import { z } from 'zod';
+
+import { IAgentStateService } from '#/agent/state/agentState';
+import { defineState } from '#/state/state';
+import { TestInstantiationService } from '#/_base/di/test';
+import { FileStorageService } from '#/persistence/backends/node-fs/fileStorageService';
+import { InMemorySessionLockService } from '#/persistence/backends/memory/sessionLockService';
+import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
+import { ISessionLockService } from '#/persistence/interface/sessionLock';
+import { IFileSystemStorageService } from '#/persistence/interface/storage';
+import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
+import { UsageAgentModelDefinition } from '#/features/usage/session/usageAgentModel';
+import { UsageRecord } from '#/features/usage/agent/usageOps';
+import { WireService } from '#/wire/wireService';
+import { registerAppendLogStore } from '../persistence/appendLog';
+import { registerTestAgentWire, registerTestEventDispatcher } from './stubs';
+
+const cleanup: (() => Promise<void>)[] = [];
+afterEach(async () => { for (const dispose of cleanup.splice(0)) await dispose(); });
+
+async function session(recordUsage = true) {
+  const dir = await mkdtemp(join(tmpdir(), 'wire-window-'));
+  const ix = new TestInstantiationService();
+  cleanup.push(async () => { ix.dispose(); await rm(dir, { recursive: true, force: true }); });
+  const storage = new FileStorageService(dir);
+  const locks = new InMemorySessionLockService();
+  ix.stub(ISessionLockService, locks);
+  ix.stub(IFileSystemStorageService, storage);
+  registerAppendLogStore(ix);
+  const wire = registerTestAgentWire(ix, 'example', { log: ix.get(IAppendLogStore), storage });
+  if (!(wire instanceof WireService)) throw new Error('Expected file wire');
+  const dispatcher = registerTestEventDispatcher(ix);
+  await dispatcher.restore();
+  const usage = (inputOther: number) => new UsageRecord({ agentId: 'test-agent', model: 'example', usage: { inputOther, output: 0, inputCacheCreation: 0 } });
+  if (recordUsage) await dispatcher.dispatch(usage(7));
+  else wire.appendRecord({ type: 'task.example' });
+  for (let i = 3; i <= 260; i++) wire.appendRecord({ type: 'task.example', text: `记录${i}` });
+  await wire.flush();
+  const view = wire.spanView()!;
+  expect(view.get(260)).toBeDefined();
+  const space = ix.get(IAgentScopeContext).agentContext.space;
+  const total = () => space.use(UsageAgentModelDefinition, (model) => model.status().byModel?.['example']?.inputOther);
+  return { wire, dispatcher, storage, locks, usage, view, total, states: ix.get(IAgentStateService) };
+}
+
+it('limits retirement by publication, runtime readiness, session ownership and the first leased line', async () => {
+  const { wire, view, locks } = await session();
+  const publish = (throughSeq: number, ready: number) => wire.confirmPublished({ view, throughSeq }, ready);
+  const hold = locks.tryHold;
+  locks.tryHold = () => false;
+  expect(publish(260, 260)).toBe(0);
+  locks.tryHold = hold;
+  expect(publish(127, 260)).toBe(0);
+  expect(publish(260, 128)).toBe(128);
+  const stream = wire.stream('raw')[Symbol.asyncIterator]();
+  expect((await stream.next()).value.line).toBe(1);
+  expect(publish(260, 260)).toBe(128);
+  await stream.return?.();
+  expect(publish(260, 260)).toBe(256);
+  expect(() => wire.readJournalChain()).toThrow(/replay view/i);
+  expect((await wire.readTaskRestore()).journal).toHaveLength(258);
+});
+
+it('rehydrates the exact prefix and commits a synchronous late attachment with concurrent tail events', async () => {
+  const { wire, dispatcher, usage, view, storage, total } = await session();
+  const before = wire.readRestoreChains();
+  expect(wire.confirmPublished({ view, throughSeq: 260 }, 260)).toBe(256);
+  const read = storage.readStream.bind(storage);
+  let entered = false;
+  storage.readStream = async function* (scope, key, range) {
+    if (!entered) {
+      entered = true;
+      expect(range).toEqual({ start: 0, end: view.get(256)!.end - 1 });
+      await dispatcher.dispatch(usage(4));
+    }
+    yield* read(scope, key, range);
+  };
+  let state = { sum: 0 };
+  await dispatcher.prepareAttach!(() => {
+    expect(wire.readRestoreChains().journal.slice(0, 260)).toEqual(before.journal);
+    dispatcher.attach({ id: 'example', events: [UsageRecord], undoable: true,
+      getState: () => state, commit: (next: typeof state) => { state = next; },
+      transition: (draft: typeof state, event) => { if (event instanceof UsageRecord) draft.sum += event.usage.inputOther; },
+    });
+    expect(state.sum).toBe(11);
+    expect(total()).toBe(11);
+  });
+  expect(entered).toBe(true);
+  await dispatcher.dispatch(usage(1));
+  expect(state.sum).toBe(12);
+  await dispatcher.restore();
+  expect(state.sum).toBe(12);
+  expect(() => wire.readRestoreChains()).toThrow(/replay view/i);
+});
+
+it('rejects replaced or short prefixes before delivering history and releases failed reader leases', async () => {
+  const { wire, view, storage } = await session();
+  expect(wire.confirmPublished({ view, throughSeq: 260 }, 128)).toBe(128);
+  const read = storage.readStream.bind(storage);
+  storage.readStream = async function* () { yield new Uint8Array(0); };
+  await expect(wire.withReplayView(() => 'partial')).rejects.toThrow();
+  expect(wire.confirmPublished({ view, throughSeq: 260 }, 260)).toBe(256);
+  storage.readStream = async function* (...args) {
+    yield* read(...args);
+    await writeFile(wire.journalPath()!, '');
+  };
+  await expect(wire.withReplayView(() => 'stale')).rejects.toThrow();
+  storage.readStream = read;
+  await wire.open();
+  expect(wire.confirmPublished({ view, throughSeq: 260 }, 260)).toBe(0);
+  expect(wire.readJournalChain()).toHaveLength(1);
+});
+
+it('accepts the first synchronous usage event after retirement without reading the prefix', async () => {
+  const { wire, view, total, dispatcher, usage } = await session(false);
+  expect(wire.confirmPublished({ view, throughSeq: 260 }, 260)).toBe(256);
+  const dispatched = dispatcher.dispatch(usage(9));
+  await dispatched;
+  expect(total()).toBe(9);
+});
+
+it('invalidates a reader across a rescan even when its file is identical', async () => {
+  const { wire, view } = await session();
+  expect(wire.confirmPublished({ view, throughSeq: 260 }, 260)).toBe(256);
+  const stream = wire.stream('journal')[Symbol.asyncIterator]();
+  await stream.next();
+  await wire.open();
+  await expect(stream.next()).rejects.toThrow(/changed/);
+  expect(wire.confirmPublished({ view, throughSeq: 260 }, 260)).toBe(0);
+  expect(wire.readRestoreChains().journal).toHaveLength(260);
+});
+
+it('recovers branch history and global line numbers after switching across a retired block', async () => {
+  const { wire } = await session();
+  const input = [{ type: 'text', text: 'example' }];
+  const origin = { kind: 'user' };
+  wire.appendRecord({ type: 'turn.prompt', input, origin, promptId: 'p', turnId: 1, trigger: 'normal', time: 1 });
+  wire.appendRecord({ type: 'context.append_message', message: { role: 'user', content: input, toolCalls: [], origin, id: 'p' }, time: 2 });
+  for (let i = 0; i < 130; i++) wire.appendRecord({ type: 'task.example', text: 'removed' });
+  await wire.flush();
+  const view = wire.spanView()!;
+  expect(wire.confirmPublished({ view, throughSeq: 392 }, 392)).toBe(384);
+  const switched = await wire.switchBranch({ turns: 1 });
+  expect(switched.forkLine).toBe(260);
+  expect(view.current()).toBe(false);
+  const read = async () => {
+    const lines = [];
+    for await (const line of wire.stream('restorable')) lines.push(line);
+    return lines;
+  };
+  const branch = await read();
+  expect(branch.some(({record}) => record['text'] === 'removed')).toBe(false);
+  await wire.open();
+  expect(await read()).toEqual(branch);
+});
+
+it('replays a late state key synchronously and releases the view after a failed attachment', async () => {
+  const { wire, view, dispatcher, usage, states } = await session();
+  expect(wire.confirmPublished({ view, throughSeq: 260 }, 128)).toBe(128);
+  await expect(dispatcher.prepareAttach!(() => { throw new Error('attach failed'); })).rejects.toThrow('attach failed');
+  expect(() => wire.readRestoreChains()).toThrow(/replay view/i);
+  expect(wire.confirmPublished({ view, throughSeq: 260 }, 260)).toBe(256);
+  const key = defineState('wire.test.usage', () => ({ sum: 0 }))
+    .replayable({ schema: z.object({ sum: z.number() }) })
+    .on(UsageRecord, (draft, event) => { draft.sum += event.usage.inputOther; });
+  await dispatcher.prepareAttach!(() => {
+    states.contributeState(key);
+    expect(states.get(key).sum).toBe(7);
+  });
+  await dispatcher.dispatch(usage(3));
+  expect(states.get(key).sum).toBe(10);
+  await wire.flush();
+});
+
+it('retains uncommitted lines, rejects old publications and releases cancelled streams', async () => {
+  const { wire, view } = await session();
+  for (let i = 0; i < 130; i++) wire.appendRecord({ type: 'task.example', text: 'tail' });
+  expect(wire.confirmPublished({ view, throughSeq: 260 }, 260)).toBe(0);
+  const current = wire.spanView();
+  if (current) expect(wire.confirmPublished({ view: current, throughSeq: 390 }, 390)).toBe(256);
+  await wire.flush();
+  const published = { view: wire.spanView()!, throughSeq: 390 };
+  expect(wire.confirmPublished(published, 256)).toBe(256);
+  const abort = new AbortController();
+  const stream = wire.stream('active', abort.signal)[Symbol.asyncIterator]();
+  await stream.next();
+  abort.abort();
+  await expect(stream.next()).rejects.toMatchObject({ name: 'AbortError' });
+  expect(wire.confirmPublished(published, 390)).toBe(384);
+  await wire.withReplayView(({journal}) => {
+    expect(journal).toHaveLength(390);
+    expect(journal.at(-1)?.['text']).toBe('tail');
+  });
+});

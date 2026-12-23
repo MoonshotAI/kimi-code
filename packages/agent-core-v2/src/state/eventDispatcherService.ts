@@ -327,11 +327,18 @@ export class EventDispatcherService extends Service implements IEventDispatcher 
           this.withdrawnModelIds.delete(definition.id);
         }
         this.refoldModels(modelView.items);
-        this.materializeUndoableModels();
+        this.materializeModels();
       }),
     );
     this.space()?._attachHost(this.spaceHost);
-    this.materializeUndoableModels();
+    this.materializeModels();
+    if (wire.bindRetirementGuard) {
+      this._register(wire.bindRetirementGuard(() => {
+        if (this.disposed || this.restorePhase !== 'ready' || this.dispatching) return false;
+        this.materializeModels(true);
+        return true;
+      }));
+    }
   }
 
   private space(): AgentSpaceImpl | undefined {
@@ -515,11 +522,11 @@ export class EventDispatcherService extends Service implements IEventDispatcher 
     this.modelTargets = targets;
   }
 
-  private materializeUndoableModels(): void {
+  private materializeModels(includeJournal = false): void {
     const space = this.space();
     if (space === undefined) return;
     for (const definition of this.activeModelDefs.values()) {
-      if (!definition.undoable || this.modelAttachments.has(definition)) continue;
+      if ((!definition.undoable && !includeJournal) || this.modelAttachments.has(definition)) continue;
       space.ensureModel(definition);
     }
   }
@@ -848,6 +855,11 @@ export class EventDispatcherService extends Service implements IEventDispatcher 
     super.dispose();
   }
 
+  async prepareAttach<T>(attach: () => T): Promise<T> {
+    if (this.restorePhase !== 'ready' || !this.wire.retiredThrough) return attach();
+    return this.wire.withReplayView(attach);
+  }
+
   async restore(): Promise<void> {
     if (this.restorePhase === 'restoring') {
       throw new BugIndicatingError(
@@ -868,10 +880,14 @@ export class EventDispatcherService extends Service implements IEventDispatcher 
       } else {
         await this.wire.ensureOpened();
       }
-      this.didResetInitialReplay = true;
-      this.resetReplayState(!rerun);
-      useReplayView(this.wire.readRestoreChains(), (chains) => this.replayRecords(chains));
-      this.restorePhase = 'ready';
+      const replay = (chains: WireRestoreChains) => {
+        this.didResetInitialReplay = true;
+        this.resetReplayState(!rerun);
+        this.replayRecords(chains);
+        this.restorePhase = 'ready';
+      };
+      if (this.wire.retiredThrough) await this.wire.withReplayView(replay);
+      else useReplayView(this.wire.readRestoreChains(), replay);
       if (!this.afterRestoreStarted) {
         await this.runAfterRestoreBarrier();
       }

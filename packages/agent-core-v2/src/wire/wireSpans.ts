@@ -18,7 +18,7 @@ export interface WireSpanView {
   current(): boolean;
 }
 
-const BLOCK_LINES = 128;
+export const BLOCK_LINES = 128;
 const STRIDE = 3;
 
 export class WireSpans {
@@ -62,23 +62,40 @@ export class WireSpans {
     this.add(++this.line, { rawLine: ++this.rawLine, start, end });
   };
 
+  private readonly views = new WeakSet<WireSpanView>();
+
+  owns(view: WireSpanView): boolean {
+    return this.views.has(view);
+  }
+
+  get durableThrough(): number {
+    return this.disk && this.nextOffset === this.disk.size ? this.line : 0;
+  }
+
+  at(line: number): AppendLogSpan | undefined {
+    if (!Number.isSafeInteger(line) || line < 1 || line > this.line) return undefined;
+    const block = this.blocks[Math.floor((line - 1) / BLOCK_LINES)];
+    const pos = ((line - 1) % BLOCK_LINES) * STRIDE;
+    const rawLine = block?.[pos];
+    if (!block || !rawLine) return undefined;
+    return { rawLine, start: block[pos + 1]!, end: block[pos + 2]! };
+  }
+
   view(generation: number, branch: string, validate: (revision: WireRevision) => boolean): WireSpanView | undefined {
     const disk = this.disk;
     if (typeof disk?.revision !== 'string') return undefined;
     const revision = { file: disk.revision, size: disk.size, generation, branch };
     const current = () => this.disk === disk && validate(revision);
     if (!current()) return undefined;
-    return {
+    const view: WireSpanView = {
       revision,
       current,
       get: (line) => {
-        if (!Number.isSafeInteger(line) || line < 1 || line > this.line || !current()) return undefined;
-        const block = this.blocks[Math.floor((line - 1) / BLOCK_LINES)];
-        const pos = ((line - 1) % BLOCK_LINES) * STRIDE;
-        const rawLine = block?.[pos];
-        if (!block || !rawLine) return undefined;
-        return { revision, rawLine, start: block[pos + 1]!, end: block[pos + 2]! };
+        const span = this.at(line);
+        return span && current() ? { revision, ...span } : undefined;
       },
     };
+    this.views.add(view);
+    return view;
   }
 }

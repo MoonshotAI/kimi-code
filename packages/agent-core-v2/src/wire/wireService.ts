@@ -42,6 +42,7 @@ import {
 } from './journal';
 import { ReplayIndex, type ReplayKind, useReplayView } from './replaySource';
 import { WireSpans, type WireSpanView } from './wireSpans';
+import { WireWindow } from './wireWindow';
 import { repairWireJournal } from './repair';
 import {
   activeChain,
@@ -106,6 +107,9 @@ export class WireService extends Service implements IWireService, IAgentJournal 
 
   private readonly wireScope: string;
   private spans: WireSpans | undefined;
+  private window = new WireWindow();
+  private epoch = 0;
+  private prefix: readonly Entry<WireReplicaRecord>[] | undefined;
   private lines = 0;
   private lastClearLine: number | undefined;
   private readonly agentId: string;
@@ -154,6 +158,10 @@ export class WireService extends Service implements IWireService, IAgentJournal 
         !this.observing && this.sessionLocks.tryHold(this.sessionContext.sessionId),
       ),
     );
+  }
+
+  get retiredThrough(): number {
+    return this.window.through;
   }
 
   get readOnly(): boolean {
@@ -216,10 +224,12 @@ export class WireService extends Service implements IWireService, IAgentJournal 
       this.appendsDuringScan = undefined;
     }
     if (rescan) this.writeBuffer.length = 0;
+    this.window = new WireWindow();
+    this.epoch++;
     this.spans = scan.spans;
     this.replica.reset(scan.entries);
     this.replicaRevision += 1;
-    this.projections.clear();
+    this.clearCaches();
     this.replayIndex = new ReplayIndex(this.agentId);
     this.lines = scan.lines;
     this.lastClearLine = scan.lastClearLine;
@@ -249,7 +259,10 @@ export class WireService extends Service implements IWireService, IAgentJournal 
   }
 
   spanView(): WireSpanView | undefined {
-    if (this.pendingSwitch) this.updateTreeSnapshot(this.runtimeLines(), this.lines);
+    if (this.pendingSwitch) {
+      if (this.window.through && !this.prefix) return undefined;
+      this.updateTreeSnapshot(this.runtimeLines(), this.lines);
+    }
     return this.spans?.view(this.replicaRevision, this.journalRef.branch, (revision) => {
       if (revision.generation !== this.replicaRevision || revision.branch !== this.journalRef.branch) return false;
       try {
@@ -266,8 +279,68 @@ export class WireService extends Service implements IWireService, IAgentJournal 
     await this.open();
   }
 
+  private clearCaches(): void {
+    this.restoreChainsCache = undefined;
+    this.restorableChainCache = undefined;
+    this.journalChainCache = undefined;
+    this.projections.clear();
+  }
+
+  private retirementGuard: (() => boolean) | undefined;
+
+  bindRetirementGuard(guard: () => boolean): { dispose(): void } {
+    this.retirementGuard = guard;
+    return { dispose: () => { if (this.retirementGuard === guard) this.retirementGuard = undefined; } };
+  }
+
+  confirmPublished({ view, throughSeq }: { view: WireSpanView; throughSeq: number }, runtimeReadyThrough: number): number {
+    const previous = this.window.through;
+    if (!this.opened || this.observing || this.openPromise || this.pendingSwitch ||
+        this.writeBuffer.length || this.writeDrain || this.lastWriteError ||
+        !this.spans?.owns(view) || !view.current() || this.externallyModified() ||
+        !this.sessionLocks.tryHold(this.sessionContext.sessionId) ||
+        !this.retirementGuard?.() || !view.current()) return previous;
+    const cut = this.window.retire(this.spans.durableThrough, throughSeq, runtimeReadyThrough);
+    if (cut > previous) {
+      this.replica.reset(this.replica.entries().filter((entry) => entry.seq > cut));
+      this.clearCaches();
+      this.replayIndex.releaseUsage();
+    }
+    return cut;
+  }
+
+  private completeEntries(): readonly Entry<WireReplicaRecord>[] {
+    if (!this.window.through) return this.replica.entries();
+    if (!this.prefix) throw new BugIndicatingError('Complete wire history requires a replay view');
+    return this.prefix.concat(this.replica.entries());
+  }
+
+  private async withHistory<T>(run: () => T, signal?: AbortSignal): Promise<T> {
+    const release = this.window.pin();
+    const epoch = this.epoch;
+    try {
+      if (!this.window.through) return run();
+      const spans = this.spans;
+      if (!spans || spans.durableThrough < this.window.through) throw new Error('Missing durable wire prefix');
+      const lines = await this.window.read(this.storage, this.wireScope, spans, signal);
+      signal?.throwIfAborted();
+      if (epoch !== this.epoch || this.openPromise || this.externallyModified() || spans.durableThrough < this.window.through) {
+        throw new Error('Wire journal changed during replay');
+      }
+      this.prefix = lines.map(({ record, line }) => toReplicaEntry(record, line));
+      try {
+        return run();
+      } finally {
+        this.prefix = undefined;
+        this.clearCaches();
+      }
+    } finally {
+      release();
+    }
+  }
+
   private runtimeLines(): WireLine[] {
-    return this.replica.entries().map(runtimeLineOf);
+    return this.completeEntries().map(runtimeLineOf);
   }
 
   private updateTreeSnapshot(entries: readonly WireLine[], lastLine: number): WireTree {
@@ -299,10 +372,13 @@ export class WireService extends Service implements IWireService, IAgentJournal 
     this.lines += 1;
     this.replica.append(toReplicaEntry(item.persistent, this.lines, item.runtime));
     this.replicaRevision += 1;
-    this.projections.clear();
+    this.clearCaches();
     this.replayIndex.append(item.runtime);
     if (item.persistent.type === 'context.clear') this.lastClearLine = this.lines;
-    if (item.persistent.type === AGENT_SWITCHED_TYPE) this.pendingSwitch = true;
+    if (item.persistent.type === AGENT_SWITCHED_TYPE) {
+      this.epoch++;
+      this.pendingSwitch = true;
+    }
     if (this.appendsDuringScan !== undefined) this.appendsDuringScan.push(item);
     else this.persistAppend(item);
   }
@@ -383,28 +459,42 @@ export class WireService extends Service implements IWireService, IAgentJournal 
     signal?.throwIfAborted();
     await this.ensureOpened();
     signal?.throwIfAborted();
-    if (kind === 'raw' || kind === 'journal') {
-      const entries = this.replica.entries();
-      for (const entry of entries) {
+    const release = this.window.pin();
+    const epoch = this.epoch;
+    const cold = this.window.through > 0;
+    try {
+      const snapshot = cold ? await this.withHistory(() => this.completeEntries(), signal) : this.completeEntries();
+      const check = () => {
         signal?.throwIfAborted();
-        yield kind === 'raw' ? { record: entry.event.persistent, line: entry.seq } : runtimeLineOf(entry);
+        if (cold && epoch !== this.epoch) throw new Error('Wire journal changed during replay');
+      };
+      check();
+      if (kind === 'raw' || kind === 'journal') {
+        for (const entry of snapshot) {
+          check();
+          yield kind === 'raw' ? { record: entry.event.persistent, line: entry.seq } : runtimeLineOf(entry);
+        }
+      } else {
+        const entries = snapshot.map(runtimeLineOf);
+        const tree = parseTree(entries, snapshot.at(-1)?.seq ?? 0);
+        const chain = kind === 'active' ? activeChain(entries, tree) : restorableChain(entries, tree);
+        const indexes: number[] = [];
+        const records = normalizeLegacyTurnSteerRecords(chain.map(({ record }) => record), indexes);
+        for (const [i, record] of records.entries()) {
+          check();
+          yield { record, line: chain[indexes[i]!]!.line };
+        }
       }
-      return;
-    }
-    const entries = this.runtimeLines();
-    const tree = this.updateTreeSnapshot(entries, this.lines);
-    const chain = kind === 'active' ? activeChain(entries, tree) : restorableChain(entries, tree);
-    const indexes: number[] = [];
-    const records = normalizeLegacyTurnSteerRecords(chain.map(({ record }) => record), indexes);
-    for (const [i, record] of records.entries()) {
-      signal?.throwIfAborted();
-      yield { record, line: chain[indexes[i]!]!.line };
+      check();
+      if (cold && this.externallyModified()) throw new Error('Wire journal changed during replay');
+    } finally {
+      release();
     }
   }
 
   async withReplayView<T>(run: (view: WireRestoreChains) => T): Promise<T> {
     await this.ensureOpened();
-    return useReplayView(this.readRestoreChains(), run);
+    return this.withHistory(() => useReplayView(this.readRestoreChains(), run));
   }
 
   project<T>(kind: 'loop' | 'undo', fold: (lines: readonly WireLine[]) => T): T {
@@ -436,7 +526,7 @@ export class WireService extends Service implements IWireService, IAgentJournal 
   }
 
   readHumanChain(): readonly WireLine[] {
-    const entries = this.replica.entries()
+    const entries = this.completeEntries()
       .filter((entry) => isHumanRecordType(entry.event.type))
       .map(runtimeLineOf);
     const tree = parseTree(entries, this.lines);
@@ -447,7 +537,7 @@ export class WireService extends Service implements IWireService, IAgentJournal 
     if (!this.opened) {
       throw new BugIndicatingError('WireService.readLoopChain() requires open() first');
     }
-    const entries = this.replica.entries()
+    const entries = this.completeEntries()
       .filter((entry) => isHumanRecordType(entry.event.type) || isLoopProfileRecordType(entry.event.type))
       .map(runtimeLineOf);
     const tree = parseTree(entries, this.lines);
@@ -455,7 +545,7 @@ export class WireService extends Service implements IWireService, IAgentJournal 
   }
 
   readHumanJournal(): readonly WireLine[] {
-    return this.replica.entries()
+    return this.completeEntries()
       .filter((entry) => isHumanRecordType(entry.event.type))
       .map(runtimeLineOf);
   }
@@ -504,8 +594,12 @@ export class WireService extends Service implements IWireService, IAgentJournal 
 
   async readTaskRestore(): Promise<WireTaskRestore> {
     await this.ensureOpened();
+    return this.withHistory(() => this.taskRestore());
+  }
+
+  private taskRestore(): WireTaskRestore {
     const entries: WireLine[] = [];
-    for (const entry of this.replica.entries()) {
+    for (const entry of this.completeEntries()) {
       const record = entry.event.persistent;
       if (record.type !== AGENT_SWITCHED_TYPE && !record.type.startsWith('task.')) continue;
       entries.push({ record, line: entry.seq });
@@ -526,6 +620,13 @@ export class WireService extends Service implements IWireService, IAgentJournal 
       await this.open();
       if (this.writeBuffer.length > 0) await this.flush();
     }
+    const { records, result } = await this.withHistory(() => this.appendSwitch(input));
+    await this.flush();
+    await this.assertSwitchTripleAppended(records, result.edgeLine);
+    return result;
+  }
+
+  private appendSwitch(input: SwitchBranchInput): { records: UndoSwitchRecords; result: SwitchedBranch } {
     const entries = this.runtimeLines();
     const tree = this.updateTreeSnapshot(entries, this.lines);
     const forkLine = computeForkLine(
@@ -549,10 +650,8 @@ export class WireService extends Service implements IWireService, IAgentJournal 
     this.appendRecord(records.switched);
     this.appendRecord(records.legacyUndo);
     this.appendRecord(records.undone);
-    await this.flush();
-    await this.assertSwitchTripleAppended(records, edgeLine);
     this.updateTreeSnapshot(this.runtimeLines(), this.lines);
-    return { branch, base, edgeLine, forkLine };
+    return { records, result: { branch, base, edgeLine, forkLine } };
   }
 
   private async assertSwitchTripleAppended(
@@ -822,6 +921,7 @@ export class WireService extends Service implements IWireService, IAgentJournal 
     await this.openPromise;
     await this.drainWriteBuffer();
     await this.log.flushLog(this.wireScope, AGENT_WIRE_RECORD_KEY);
+    this.lastWriteError = undefined;
   }
 
   private normalizePlanRevisionRecord(

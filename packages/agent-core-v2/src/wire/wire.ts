@@ -22,8 +22,11 @@ export interface WireTaskRestore {
 export interface IWireService extends IAgentJournal, ReplaySource {
   readonly _serviceBrand: undefined;
   readonly readOnly?: boolean;
+  readonly retiredThrough?: number;
   beginClose?(): void;
   spanView?(): WireSpanView | undefined;
+  bindRetirementGuard?(guard: () => boolean): { dispose(): void };
+  confirmPublished?(published: { view: WireSpanView; throughSeq: number }, runtimeReadyThrough: number): number;
 
   seal(): Promise<void>;
   open(): Promise<void>;

@@ -21,13 +21,20 @@ export function useReplayView<T>(chains: WireRestoreChains, run: (view: WireRest
 }
 
 export class ReplayIndex {
-  private readonly usage: WireRecord[] = [];
+  private usage: WireRecord[] | undefined = [];
   readonly delivered = new Set<string>();
 
   constructor(private readonly agentId: string) {}
 
+  releaseUsage(): void {
+    this.usage = undefined;
+  }
+
   append(record: WireRecord): void {
-    if (record.type === 'usage.record') this.usage.push(record);
+    if (record.type === 'usage.record' && this.usage) {
+      if (this.usage.length >= 1024) this.releaseUsage();
+      else this.usage.push(record);
+    }
     if (record.type !== 'context.append_message') return;
     if (record['agentId'] !== undefined && record['agentId'] !== this.agentId) return;
     const origin = (record['message'] as ContextMessage | undefined)?.origin;
@@ -36,7 +43,7 @@ export class ReplayIndex {
 
   journal(types: ReadonlySet<string>): readonly WireRecord[] | undefined {
     if (types.size === 0) return [];
-    if (types.size === 1 && types.has('usage.record')) return this.usage.slice();
+    if (types.size === 1 && types.has('usage.record')) return this.usage?.slice();
     return undefined;
   }
 }
