@@ -426,10 +426,13 @@ export class AcpServer {
   private async assertSessionDirectory(sessionId: string, cwd: string): Promise<void> {
     const sessionCwd = (await this.klient.global.sessions.get(sessionId))?.cwd;
     if (sessionCwd === undefined || sameDir(sessionCwd, cwd)) return;
-    if (sameDir(await realpathOrSelf(sessionCwd), await realpathOrSelf(cwd))) return;
+    const [sessionTarget, target] = await Promise.all([realpathOrUndefined(sessionCwd), realpathOrUndefined(cwd)]);
+    if (sessionTarget !== undefined && target !== undefined && sameDir(sessionTarget, target)) return;
     throw RequestError.invalidParams(
       { sessionId, cwd, sessionCwd },
-      `Session ${sessionId} belongs to ${sessionCwd}, not ${cwd}. Load it with cwd set to ${sessionCwd}.`,
+      sessionTarget === undefined
+        ? `Session ${sessionId} belongs to ${sessionCwd}, which no longer exists. If that folder was moved or renamed, create a link at ${sessionCwd} that points to its new location and load the session again.`
+        : `Session ${sessionId} belongs to ${sessionCwd}, not ${cwd}. Load it with cwd set to ${sessionCwd}.`,
     );
   }
 
@@ -576,11 +579,11 @@ export function createAcpAgentApp(getServer: () => AcpServer | Promise<AcpServer
     );
 }
 
-async function realpathOrSelf(path: string): Promise<string> {
+async function realpathOrUndefined(path: string): Promise<string | undefined> {
   try {
     return await realpath(path);
   } catch {
-    return path;
+    return undefined;
   }
 }
 
