@@ -11,6 +11,7 @@ import type { SkillSummary } from '@moonshot-ai/agent-core-v2';
 import { ACP_BUILTIN_SLASH_COMMANDS } from '../src/builtin-commands';
 import { buildAcpSkillSlashCommands } from '../src/slash';
 import { createTestClient, type TestClient } from './_helpers/acpClient';
+import { solidPngBase64 } from './_helpers/png';
 
 interface AvailableCommand {
   readonly name: string;
@@ -117,11 +118,11 @@ describe('acp-server skills / available commands', () => {
     return client;
   }
 
-  async function bootWithFixtureSkill(): Promise<TestClient> {
+  async function bootWithFixtureSkill(capabilities?: readonly string[]): Promise<TestClient> {
     homeDir = await mkdtemp(join(tmpdir(), 'acp-skills-turn-'));
     model = createFakeModel();
     await model.listen();
-    await writeKimiConfig(homeDir, fakeModelConfig(model, { type: 'openai' }));
+    await writeKimiConfig(homeDir, fakeModelConfig(model, { type: 'openai', capabilities }));
     await mkdir(join(homeDir, '.kimi-code', 'skills', 'acp-fixture'), { recursive: true });
     await writeFile(
       join(homeDir, '.kimi-code', 'skills', 'acp-fixture', 'SKILL.md'),
@@ -260,6 +261,31 @@ describe('acp-server skills / available commands', () => {
     expect(history).toContain('Always answer with the word FIXTURE');
     expect(history).toContain('ARGUMENTS: some args');
     expect(history).not.toContain('/skill:acp-fixture');
+  }, 30_000);
+
+  it('sends the images, files and text that follow a skill command to the model with the skill', async () => {
+    const c = await bootWithFixtureSkill(['image_in']);
+    model!.script(say('FIXTURE'));
+    const sessionId = await newSession(c);
+    const images = [solidPngBase64(16, 16), solidPngBase64(24, 24)];
+
+    await c.send('session/prompt', {
+      sessionId,
+      prompt: [
+        { type: 'text', text: '/skill:acp-fixture ' },
+        { type: 'image', data: images[0], mimeType: 'image/png' },
+        { type: 'text', text: ' ' },
+        { type: 'image', data: images[1], mimeType: 'image/png' },
+        { type: 'resource', resource: { uri: 'file:///notes.md', text: 'the attached notes' } },
+        { type: 'text', text: 'compare the two pictures' },
+      ],
+    });
+
+    const sent = model!.requests()[0]!.rawBody;
+    expect(sent).toContain('Always answer with the word FIXTURE');
+    expect(sent.match(/data:image\/png;base64,/g)).toHaveLength(2);
+    expect(sent).toContain('the attached notes');
+    expect(sent).toContain('compare the two pictures');
   }, 30_000);
 
   it('a builtin-source skill activates through its bare command name', async () => {
