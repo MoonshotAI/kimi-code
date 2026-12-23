@@ -86,7 +86,7 @@ describe('HostProcessService', () => {
     expect(code).not.toBe(0);
   });
 
-  it.skipIf(process.platform === 'win32')('force-kills the whole process group synchronously, including children that ignore SIGTERM', async () => {
+  it('force-kills the whole process group synchronously, including children that ignore SIGTERM', async () => {
     const svc = ix.get(IHostProcessService);
     const grandchild = "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)";
     const proc = await svc.spawn('node', [

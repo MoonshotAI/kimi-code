@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { createApp, h, nextTick, ref, type App } from 'vue';
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createFakeKimiWebApi } from '../../../src/renderer/client/testing';
 
 const clientState = vi.hoisted(() => ({
@@ -64,17 +64,14 @@ vi.mock('../../../src/renderer/client/client', async (importOriginal) => {
 
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { createComposerSnapshot, textToDoc } from '@moonshot-ai/app-composer/model';
+import '../../../src/renderer/features/composer/Composer.vue';
 
 let app: App | undefined;
 let host: HTMLDivElement;
 let storage: Map<string, string>;
 
-beforeAll(async () => {
-  await import('../../../src/renderer/features/composer/Composer.vue');
-  vi.resetModules();
-});
-
 beforeEach(() => {
+  vi.resetModules();
   storage = new Map<string, string>();
   vi.stubGlobal('localStorage', {
     getItem: (key: string) => storage.get(key) ?? null,
