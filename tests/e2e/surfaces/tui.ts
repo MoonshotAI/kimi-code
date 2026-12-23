@@ -65,6 +65,7 @@ import {
   StartupFailure,
   type SurfaceLaunch,
   type SwarmModeState,
+  type SessionMode,
   type ToolExpectation,
   type ToolName,
   type ToolStatus,
@@ -421,6 +422,7 @@ const GOAL_COMMAND = '/goal';
 const SWARM_COMMAND = '/swarm';
 const SWARM_START = 'Start a swarm task with approvals on?';
 const SWARM_KEEP_MODE = 'Start in Always Ask';
+const MODE_LABELS: Readonly<Record<SessionMode, string>> = { auto: PERMISSION_MODE_NAMES.auto, yolo: PERMISSION_MODE_NAMES.yolo, plan: 'plan', swarm: 'swarm' };
 const SWARM_MARKERS: Record<SwarmModeState, string> = { on: 'Swarm activated', off: 'Swarm deactivated' };
 const GOAL_START_TITLES = ['Start a goal with approvals on?', 'Start a goal in Ask When Needed mode?'];
 const GOAL_START_CHOICES = ['Switch to Never Ask and start', 'Switch to Ask When Needed and start', 'Keep Ask When Needed and start', 'Start in Always Ask', 'Do not start'];
@@ -857,6 +859,24 @@ function rowsShowing(screen: Screen, text: string, whole: boolean): number {
 function goalState(screen: Screen): GoalState {
   const badge = screen.viewport.map((row) => GOAL_BADGE.exec(row)?.[1]).find((state) => state !== undefined);
   return badge === 'active' || badge === 'paused' || badge === 'blocked' ? badge : 'none';
+}
+
+function footerModes(screen: Screen, models: readonly string[]): readonly SessionMode[] | undefined {
+  let rest = screen.viewport.findLast((row) => namesSessionModel(row, models))?.trimStart();
+  if (rest === undefined) return undefined;
+  const modes: SessionMode[] = [];
+  for (;;) {
+    const words: string = rest;
+    const mode = (Object.keys(MODE_LABELS) as SessionMode[]).find((name) => words.startsWith(`${MODE_LABELS[name]} `));
+    if (mode === undefined) return modes;
+    modes.push(mode);
+    rest = words.slice(MODE_LABELS[mode].length).trimStart();
+  }
+}
+
+function modesPhrase(modes: readonly SessionMode[] | undefined): string {
+  if (modes === undefined) return 'no status line';
+  return modes.length === 0 ? 'no mode' : modes.map((mode) => JSON.stringify(MODE_LABELS[mode])).join(', ');
 }
 
 function goalPhrase(state: GoalState): string {
@@ -4023,6 +4043,14 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     const settled = await this.settle(`the footer to show ${goalPhrase(state)}`, (screen) => (goalState(screen) === state ? true : undefined));
     if ('over' in settled) {
       throw this.failure(`expectGoal() expected ${goalPhrase(state)}, but the footer shows ${goalPhrase(goalState(settled.over))}.`, settled.over);
+    }
+  }
+
+  async expectModes(modes: readonly SessionMode[]): Promise<void> {
+    const shown = (screen: Screen): readonly SessionMode[] | undefined => footerModes(screen, this.models);
+    const settled = await this.settle(`the footer to show ${modesPhrase(modes)}`, (screen) => (shown(screen)?.join() === modes.join() ? true : undefined));
+    if ('over' in settled) {
+      throw this.failure(`expectModes() expected ${modesPhrase(modes)}, but the footer shows ${modesPhrase(shown(settled.over))}.`, settled.over);
     }
   }
 

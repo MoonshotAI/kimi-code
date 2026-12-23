@@ -10,6 +10,7 @@ import {
   nativeInstallCommandWin,
 } from '#/constant/app';
 import { loadTuiConfig } from '#/tui/config';
+import { packageManagerCommand, type PackageManagerCommand } from '#/utils/process/package-manager';
 import { resolveCommandPath } from '#/utils/process/resolve-command';
 
 import { readUpdateCache } from './cache';
@@ -158,29 +159,23 @@ function formatErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-function resolveSpawnCommand(cmd: string, platform: NodeJS.Platform): string | undefined {
-  const resolved = resolveCommandPath(cmd);
-  if (resolved === undefined) return undefined;
-  return platform === 'win32' ? `"${resolved}"` : resolved;
-}
-
 function resolveInstallSpawn(
   source: InstallSource,
   plan: ActionableUpdatePlan,
   platform: NodeJS.Platform,
   options?: { readonly manual?: boolean },
-): { readonly resolvedCmd: string; readonly args: readonly string[]; readonly shell: boolean } | undefined {
+): (PackageManagerCommand & { readonly executable: string }) | undefined {
   const { cmd, args } = spawnForSource(source, plan.target.version, platform);
   if (source === 'native') {
     const nativeArgs = [...args];
     if (plan.target.channel !== 'latest') nativeArgs.push('--channel', plan.target.channel);
     if (options?.manual === true) nativeArgs.push('--manual');
     if (plan.kind === 'switch-channel') nativeArgs.push('--switch-channel');
-    return { resolvedCmd: cmd, args: nativeArgs, shell: false };
+    return { executable: cmd, command: cmd, args: nativeArgs, shell: false, cwd: undefined };
   }
-  const resolvedCmd = resolveSpawnCommand(cmd, platform);
-  if (resolvedCmd === undefined) return undefined;
-  return { resolvedCmd, args, shell: platform === 'win32' };
+  const executable = resolveCommandPath(cmd);
+  if (executable === undefined) return undefined;
+  return { executable, ...packageManagerCommand(executable, args, platform) };
 }
 
 function thirdPartySourceNote(): string {
@@ -597,15 +592,16 @@ export async function installUpdate(
       `${spawnForSource(source, plan.target.version, platform).cmd} was not found in PATH; cannot install the update`,
     );
   }
-  if (source === 'npm-global' && platform !== 'win32') {
+  if (source === 'npm-global') {
     try {
-      await checkNpmUpdateTarget(spawnTarget.resolvedCmd);
+      await checkNpmUpdateTarget(spawnTarget.executable);
     } catch (error) {
       throw new NpmActivationError(formatErrorMessage(error), 'Could not verify the npm command before updating.');
     }
   }
   await new Promise<void>((resolve, reject) => {
-    const child = spawn(spawnTarget.resolvedCmd, [...spawnTarget.args], {
+    const child = spawn(spawnTarget.command, [...spawnTarget.args], {
+      cwd: spawnTarget.cwd,
       stdio: 'inherit',
       shell: spawnTarget.shell ? true : undefined,
     });
@@ -619,7 +615,7 @@ export async function installUpdate(
       reject(new Error(`update install exited with ${detail}`));
     });
   });
-  if (source === 'npm-global' && platform !== 'win32') {
+  if (source === 'npm-global') {
     try {
       verifyNpmUpdate(plan.target.version);
     } catch (error) {
@@ -731,16 +727,17 @@ async function startBackgroundInstall(
       finish(false);
       return;
     }
-    if (source === 'npm-global' && platform !== 'win32') {
+    if (source === 'npm-global') {
       try {
-        await checkNpmUpdateTarget(spawnTarget.resolvedCmd);
+        await checkNpmUpdateTarget(spawnTarget.executable);
       } catch (error) {
         logUpdateWarn(logger, 'could not verify the npm command before updating', { error: formatErrorMessage(error) });
         finish(false);
         return;
       }
     }
-    const child = spawn(spawnTarget.resolvedCmd, [...spawnTarget.args], {
+    const child = spawn(spawnTarget.command, [...spawnTarget.args], {
+      cwd: spawnTarget.cwd,
       detached: true,
       stdio: 'ignore',
       shell: spawnTarget.shell ? true : undefined,
@@ -750,7 +747,7 @@ async function startBackgroundInstall(
     child.once('exit', (code) => {
       if (settled || code !== 0) return finish(false);
       try {
-        if (source === 'npm-global' && platform !== 'win32') verifyNpmUpdate(target.version);
+        if (source === 'npm-global') verifyNpmUpdate(target.version);
         finish(true);
       } catch (error) {
         logUpdateWarn(logger, 'could not verify the npm update', { error: formatErrorMessage(error) });
