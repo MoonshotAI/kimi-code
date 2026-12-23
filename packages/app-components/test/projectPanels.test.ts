@@ -234,6 +234,39 @@ describe('Projects Beta UI panels', () => {
     expect(rolePrompts[0]).toContain('custom role');
   });
 
+  it('sends the role creation prompt in the current app language, also after switching it', async () => {
+    const store = projectsStore();
+    const detail = makeProjectDetail({ name: 'Launch Plan' });
+    store.detailById = { [detail.id]: detail };
+    vi.spyOn(store, 'loadProject').mockResolvedValue(detail);
+    const i18n = createKimiI18n({ locale: 'zh' });
+    const inLocale = (locale: 'en' | 'zh', key: string) => i18n.global.t(key, {}, { locale });
+    const prompt = { en: inLocale('en', 'projects.panel.roles.createRolePrompt'), zh: inLocale('zh', 'projects.panel.roles.createRolePrompt') };
+    expect(prompt.zh).not.toBe(prompt.en);
+    const rolePrompts: string[] = [];
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const app = createApp({
+      render: () =>
+        h(ProjectPanel, { projectId: detail.id, onRequestCreateRole: (prompt: string) => rolePrompts.push(prompt) }),
+    });
+    app.use(i18n);
+    app.mount(host);
+    mountedApps.push({ unmount: () => app.unmount(), host });
+    await nextTick();
+
+    const addRoleButton = (label: string) =>
+      Array.from(host.querySelectorAll<HTMLButtonElement>('.pp-roles-section button')).find((btn) =>
+        btn.textContent?.includes(label),
+      );
+    addRoleButton(inLocale('zh', 'projects.panel.roles.addRole'))?.click();
+    i18n.global.locale.value = 'en';
+    await nextTick();
+    addRoleButton(inLocale('en', 'projects.panel.roles.addRole'))?.click();
+
+    expect(rolePrompts).toEqual([prompt.zh, prompt.en]);
+  });
+
   it('renders ProjectOverviewPanel with status groups and model display names (never raw IDs)', async () => {
     const store = projectsStore();
     vi.spyOn(store, 'loadSessionThreads').mockResolvedValue([]);

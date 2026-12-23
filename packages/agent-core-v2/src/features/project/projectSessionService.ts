@@ -285,7 +285,7 @@ export function buildCoordinatorOpeningMessage(
     'Here is how we can work together:',
     '- **Plan & delegate**: Share your objective and I will break it down or spin up dedicated **Threads** for coding, research, and verification;',
     '- **Direct routing**: Mention `@thread` when addressing a specific worker—I can forward your message verbatim or coordinate across threads;',
-    '- **Custom roles & context**: Pin shared references in Project Context, or click **Add Role** to design specialized thread presets together.',
+    '- **Custom roles & context**: Pin shared references in Project Context, or click **Add role** to design specialized thread presets together.',
     '',
     'What would you like to tackle first?',
   );

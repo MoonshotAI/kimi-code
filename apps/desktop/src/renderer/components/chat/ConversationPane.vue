@@ -45,7 +45,7 @@ import type { AttachmentEntry } from '@moonshot-ai/app-composer/features/attachm
 import { FetchTurnFileChangesKey, ModelDisplayKey, ResolveAgentModelKey, ResolveAgentTaskIdKey, ResolveAgentTaskStateKey, ResolveDetachableTaskKey, SubagentEffortKey } from '@moonshot-ai/app-client/contracts';
 import { sessionObservationOptions, toast, turnFileChangesFetcher } from '@moonshot-ai/app-client/client';
 import { track } from '../../lib/track';
-import { useApprovalActions, useComposerAutoFocus, useDebugContextOverlay, useEscInterrupt, useWorkspaceTrust, useWorkspaceViews } from '@moonshot-ai/app-client/composables';
+import { useApprovalActions, useComposerAutoFocus, useDebugContextOverlay, useEscInterrupt, useMainTranscript, useWorkspaceTrust, useWorkspaceViews } from '@moonshot-ai/app-client/composables';
 import { useKimiWebClient } from '@moonshot-ai/app-client/client';
 import { sessionRuntimeStore, sessionsStore } from '@moonshot-ai/app-client/stores';
 import { useAppDialogs } from '@moonshot-ai/app-client/composables';
@@ -133,6 +133,7 @@ const { anyOverlayOpen } = useAppDialogs();
 const { debugModeEnabled, showDebugContext, toggleDebugContext } = useDebugContextOverlay();
 
 const turns = client.turns;
+const { revealTurnId } = useMainTranscript();
 const modelContext = client.activeModelContext;
 const approvals = client.pendingApprovals;
 const tasks = client.tasks;
@@ -1108,6 +1109,7 @@ defineExpose({ loadComposerForEdit, fillComposerDraft, insertComposerQuote, inse
               :approvals="approvals"
               :questions="questions"
               :turn-active="turnActive"
+              :reveal-turn-id="revealTurnId"
               :working="working"
               :session-loading="sessionLoading"
               :compaction="compaction"

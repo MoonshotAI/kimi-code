@@ -131,6 +131,7 @@ const props = withDefaults(
     approvals?: { approvalId: string; block: ApprovalBlock; agentName?: string; toolCallId?: string }[];
     questions?: UIQuestion[];
     turnActive?: boolean;
+    revealTurnId?: string | null;
     working?: boolean;
     sessionLoading?: boolean;
     compaction?: CompactionStatus | null;
@@ -159,6 +160,7 @@ const props = withDefaults(
     worktree: null,
     turnFilesInteractive: true,
     turnActive: false,
+    revealTurnId: null,
     working: false,
     compaction: null,
     hasMoreMessages: false,
@@ -266,8 +268,10 @@ function turnStateSettled(state: ChatTurn['daemonTurnState']): boolean {
 }
 
 const streamingTurnId = computed<string | null>(() => {
-  if (!props.turnActive || props.turns.length === 0) return null;
-  const last = props.turns.at(-1)!;
+  const last = props.turns.at(-1);
+  if (last === undefined) return null;
+  if (props.revealTurnId && last.id === props.revealTurnId) return last.id;
+  if (!props.turnActive) return null;
   return last.role === 'assistant' && !turnStateSettled(last.daemonTurnState) ? last.id : null;
 });
 

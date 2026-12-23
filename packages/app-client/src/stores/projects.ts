@@ -30,6 +30,8 @@ import { pendingPromptTurn } from '@moonshot-ai/app-core/client';
 import type { ChatTurn, QueuedPromptView } from '@moonshot-ai/app-core/client/types';
 import { queuedContentAttachment } from '../client/attachmentsToContent';
 import { getClientApi } from '../client/api';
+import { clientLocale } from '../client/deps';
+import { armProjectWelcomeReveal } from '../composables/useProjectWelcomeReveal';
 import { movedQueue } from '../lib/queueOrder';
 import { clientPinia } from './pinia';
 
@@ -259,8 +261,12 @@ export const useProjectsStore = defineStore('kimi.projects', () => {
     projectId: string,
     input?: CreateProjectSessionInput,
   ): Promise<ProjectSessionActionResult> {
-    const result = await getClientApi().createProjectSession(projectId, input);
+    const result = await getClientApi().createProjectSession(projectId, {
+      ...input,
+      locale: input?.locale ?? clientLocale(),
+    });
     upsertSummary(result.project);
+    armProjectWelcomeReveal(result.session.id);
     return result;
   }
 

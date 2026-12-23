@@ -26,7 +26,7 @@ import {
 } from '#/features/project/projectContextInjection';
 import { AgentProjectGuardService } from '#/features/project/projectPermissions';
 import type { ISessionProjectService } from '#/features/project/projectSession';
-import { SessionProjectService } from '#/features/project/projectSessionService';
+import { buildCoordinatorOpeningMessage, SessionProjectService } from '#/features/project/projectSessionService';
 import { ProjectStoreService } from '#/features/project/projectStoreService';
 import {
   PROJECT_MEMORY_INDEX_FILE,
@@ -689,6 +689,9 @@ describe('SessionProjectService & AskUserQuestion recommended option', () => {
     const seeded = await sessionProject.seedCoordinatorOpeningMessage({ locale: 'zh-CN' });
     expect(seeded).toBe(true);
     expect(seededMessages.length).toBe(1);
+    const seededText = (seededMessages[0] as { content: Array<{ text: string }> }).content[0]!.text;
+    expect(seededText).toBe(buildCoordinatorOpeningMessage(await store.getSnapshot(project.id) as never, 'zh-CN'));
+    expect(seededText.startsWith('欢迎来到项目 **Mount Test**')).toBe(true);
     const seededAgain = await sessionProject.seedCoordinatorOpeningMessage({ locale: 'zh-CN' });
     expect(seededAgain).toBe(false);
 
