@@ -309,7 +309,7 @@ kimi doctor tui ./tui.toml
 
 使用入门指南中的恢复命令时，`doctor path --fix` 会核对 Bash 或 Zsh 中的 `kimi` 和 `kimi-legacy`。仅当终端与 PATH 一致、旧命令是标准的用户级 Python 启动器、下一条命令指向这份全局安装且备份名空闲时，才将旧入口保留为 `kimi-legacy`。切换后会再次核对两个命令。冲突时保留原文件。
 
-在 macOS 和 Linux 上，`kimi upgrade` 和后台 npm 更新会在安装前检查写入位置，安装后核对版本和命令。它们不会移动 Python 启动器。
+`kimi upgrade` 和后台 npm 更新会在安装前检查写入位置，安装后核对版本和命令。它们不会移动 Python 启动器。
 
 ### `kimi export`
 

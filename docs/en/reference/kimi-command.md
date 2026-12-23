@@ -309,7 +309,7 @@ For [global npm installs on macOS and Linux](../guides/getting-started.md#check-
 
 The recovery command in Getting Started passes the Bash or Zsh lookup results for `kimi` and `kimi-legacy` to `doctor path --fix`. It saves one standard user-wide Python launcher as `kimi-legacy` only if the shell and PATH agree, this global installation is next and the backup name is free. It checks both names again after switching. Conflicts leave existing files in place.
 
-On macOS and Linux, `kimi upgrade` and background npm updates check the destination before installing and verify the version and command afterward. Neither moves Python launchers.
+`kimi upgrade` and background npm updates check the destination before installing and verify the version and command afterward. Neither moves Python launchers.
 
 ### `kimi export`
 

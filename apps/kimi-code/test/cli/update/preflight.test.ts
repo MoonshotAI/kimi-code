@@ -257,6 +257,12 @@ function npmArgs(version: string): string[] {
   return process.platform === 'win32' ? args : [...args, '--ignore-scripts'];
 }
 
+function installCall(windowsName: string, posixName: string, args: string[], options: object, windowsCwd = '.'): [string, string[], object] {
+  return process.platform === 'win32'
+    ? [[`"${windowsName}"`, ...args].join(' '), [], { ...options, shell: true, cwd: windowsCwd }]
+    : [posixName, args, options];
+}
+
 function mockSpawnExit(code: number, signal: NodeJS.Signals | null = null): void {
   mocks.spawn.mockImplementation(() => {
     const child = Object.assign(new EventEmitter(), { unref: vi.fn() });
@@ -333,14 +339,7 @@ describe('runUpdatePreflight', () => {
     expect(promptForInstallChoice).not.toHaveBeenCalled();
     expect(detectInstallSource).toHaveBeenCalledTimes(1);
     expect(mocks.spawn).toHaveBeenCalledWith(
-      process.platform === 'win32' ? '"npm.cmd"' : 'npm',
-      npmArgs('0.5.0'),
-      {
-        detached: true,
-        stdio: 'ignore',
-        shell: process.platform === 'win32' ? true : undefined,
-        windowsHide: process.platform === 'win32' ? true : undefined,
-      },
+      ...installCall('npm.cmd', 'npm', npmArgs('0.5.0'), { detached: true, stdio: 'ignore', windowsHide: process.platform === 'win32' ? true : undefined }),
     );
   });
 
@@ -405,9 +404,7 @@ describe('runUpdatePreflight', () => {
       }),
     );
     expect(mocks.spawn).toHaveBeenCalledWith(
-      process.platform === 'win32' ? '"npm.cmd"' : 'npm',
-      npmArgs('0.5.0'),
-      { stdio: 'inherit', shell: process.platform === 'win32' ? true : undefined },
+      ...installCall('npm.cmd', 'npm', npmArgs('0.5.0'), { stdio: 'inherit' }),
     );
     expect(stdout.join('')).toContain('Updated @moonshot-ai/kimi-code to 0.5.0');
   });
@@ -431,9 +428,7 @@ describe('runUpdatePreflight', () => {
       }),
     );
     expect(mocks.spawn).toHaveBeenCalledWith(
-      process.platform === 'win32' ? '"npm.cmd"' : 'npm',
-      npmArgs('0.7.0'),
-      { stdio: 'inherit', shell: process.platform === 'win32' ? true : undefined },
+      ...installCall('npm.cmd', 'npm', npmArgs('0.7.0'), { stdio: 'inherit' }),
     );
     expect(stdout.join('')).toContain('Updated @moonshot-ai/kimi-code to 0.7.0');
   });
@@ -474,7 +469,7 @@ describe('runUpdatePreflight', () => {
     expect(mocks.verifyNpmUpdate).not.toHaveBeenCalled();
   });
 
-  it.skipIf(process.platform === 'win32')('stops a background update before npm can replace an unrelated command', async () => {
+  it('stops a background update before npm can replace an unrelated command', async () => {
     mocks.readUpdateCache.mockResolvedValue(cacheWith('0.5.0'));
     mocks.refreshUpdateCache.mockResolvedValue(cacheWith('0.5.0'));
     mocks.detectInstallSource.mockResolvedValue('npm-global');
@@ -500,7 +495,7 @@ describe('runUpdatePreflight', () => {
     });
   });
 
-  it.skipIf(process.platform === 'win32')('does not record a shadowed background install as ready', async () => {
+  it('does not record a shadowed background install as ready', async () => {
     mocks.readUpdateCache.mockResolvedValue(cacheWith('0.5.0'));
     mocks.refreshUpdateCache.mockResolvedValue(cacheWith('0.5.0'));
     mocks.detectInstallSource.mockResolvedValue('npm-global');
@@ -525,9 +520,7 @@ describe('runUpdatePreflight', () => {
     const { options } = captureOutput();
     await runUpdatePreflight('0.4.0', options);
     expect(mocks.spawn).toHaveBeenCalledWith(
-      process.platform === 'win32' ? '"pnpm.cmd"' : 'pnpm',
-      ['add', '-g', '@moonshot-ai/kimi-code@0.5.0'],
-      { stdio: 'inherit', shell: process.platform === 'win32' ? true : undefined },
+      ...installCall('pnpm.cmd', 'pnpm', ['add', '-g', '@moonshot-ai/kimi-code@0.5.0'], { stdio: 'inherit' }),
     );
   });
 
@@ -544,9 +537,9 @@ describe('runUpdatePreflight', () => {
       const { options } = captureOutput();
       await runUpdatePreflight('0.4.0', options);
       expect(mocks.spawn).toHaveBeenCalledWith(
-        '"pnpm.cmd"',
-        ['add', '-g', '@moonshot-ai/kimi-code@0.5.0'],
-        { stdio: 'inherit', shell: true },
+        '"pnpm.cmd" add -g @moonshot-ai/kimi-code@0.5.0',
+        [],
+        { stdio: 'inherit', shell: true, cwd: '.' },
       );
     } finally {
       Object.defineProperty(process, 'platform', { value: originalPlatform });
@@ -563,9 +556,7 @@ describe('runUpdatePreflight', () => {
     const { options } = captureOutput();
     await runUpdatePreflight('0.4.0', options);
     expect(mocks.spawn).toHaveBeenCalledWith(
-      process.platform === 'win32' ? '"yarn.cmd"' : 'yarn',
-      ['global', 'add', '@moonshot-ai/kimi-code@0.5.0'],
-      { stdio: 'inherit', shell: process.platform === 'win32' ? true : undefined },
+      ...installCall('yarn.cmd', 'yarn', ['global', 'add', '@moonshot-ai/kimi-code@0.5.0'], { stdio: 'inherit' }),
     );
   });
 
@@ -579,9 +570,7 @@ describe('runUpdatePreflight', () => {
     const { options } = captureOutput();
     await runUpdatePreflight('0.4.0', options);
     expect(mocks.spawn).toHaveBeenCalledWith(
-      process.platform === 'win32' ? '"bun.exe"' : 'bun',
-      ['add', '-g', '@moonshot-ai/kimi-code@0.5.0'],
-      { stdio: 'inherit', shell: process.platform === 'win32' ? true : undefined },
+      ...installCall('bun.exe', 'bun', ['add', '-g', '@moonshot-ai/kimi-code@0.5.0'], { stdio: 'inherit' }),
     );
   });
 
@@ -717,9 +706,7 @@ describe('runUpdatePreflight', () => {
 
     expect(mocks.resolveCommandPath).toHaveBeenCalledWith(process.platform === 'win32' ? 'npm.cmd' : 'npm');
     expect(mocks.spawn).toHaveBeenCalledWith(
-      process.platform === 'win32' ? `"${resolvedCommand}"` : resolvedCommand,
-      npmArgs('0.5.0'),
-      { stdio: 'inherit', shell: process.platform === 'win32' ? true : undefined },
+      ...installCall(resolvedCommand, resolvedCommand, npmArgs('0.5.0'), { stdio: 'inherit' }, 'C:\\Program Files\\nodejs'),
     );
   });
 
@@ -773,14 +760,7 @@ describe('runUpdatePreflight', () => {
     await expect(runUpdatePreflight('0.4.0', options)).resolves.toBe('continue');
     expect(promptForInstallChoice).not.toHaveBeenCalled();
     expect(mocks.spawn).toHaveBeenCalledWith(
-      process.platform === 'win32' ? '"npm.cmd"' : 'npm',
-      npmArgs('0.5.0'),
-      {
-        detached: true,
-        stdio: 'ignore',
-        shell: process.platform === 'win32' ? true : undefined,
-        windowsHide: process.platform === 'win32' ? true : undefined,
-      },
+      ...installCall('npm.cmd', 'npm', npmArgs('0.5.0'), { detached: true, stdio: 'ignore', windowsHide: process.platform === 'win32' ? true : undefined }),
     );
     expect(writeUpdateInstallState).toHaveBeenCalledWith(expect.objectContaining({
       active: expect.objectContaining({
@@ -815,10 +795,11 @@ describe('runUpdatePreflight', () => {
     try {
       const { options } = captureOutput();
       await expect(runUpdatePreflight('0.4.0', options)).resolves.toBe('continue');
+      await flushBackgroundInstall();
       expect(mocks.spawn).toHaveBeenCalledWith(
-        '"npm.cmd"',
-        npmArgs('0.5.0'),
-        { detached: true, stdio: 'ignore', shell: true, windowsHide: true },
+        '"npm.cmd" install -g @moonshot-ai/kimi-code@0.5.0',
+        [],
+        { detached: true, stdio: 'ignore', shell: true, windowsHide: true, cwd: '.' },
       );
     } finally {
       Object.defineProperty(process, 'platform', { value: originalPlatform });
@@ -931,14 +912,7 @@ describe('runUpdatePreflight', () => {
 
     expect(promptForInstallChoice).not.toHaveBeenCalled();
     expect(mocks.spawn).toHaveBeenCalledWith(
-      process.platform === 'win32' ? '"npm.cmd"' : 'npm',
-      npmArgs('0.5.0'),
-      {
-        detached: true,
-        stdio: 'ignore',
-        shell: process.platform === 'win32' ? true : undefined,
-        windowsHide: process.platform === 'win32' ? true : undefined,
-      },
+      ...installCall('npm.cmd', 'npm', npmArgs('0.5.0'), { detached: true, stdio: 'ignore', windowsHide: process.platform === 'win32' ? true : undefined }),
     );
   });
 
@@ -1249,14 +1223,7 @@ describe('runUpdatePreflight', () => {
       await flushBackgroundInstall();
 
       expect(mocks.spawn).toHaveBeenCalledWith(
-        process.platform === 'win32' ? '"npm.cmd"' : 'npm',
-        npmArgs('0.5.0'),
-        {
-          detached: true,
-          stdio: 'ignore',
-          shell: process.platform === 'win32' ? true : undefined,
-          windowsHide: process.platform === 'win32' ? true : undefined,
-        },
+        ...installCall('npm.cmd', 'npm', npmArgs('0.5.0'), { detached: true, stdio: 'ignore', windowsHide: process.platform === 'win32' ? true : undefined }),
       );
       expect(track).toHaveBeenCalledWith('update_background_install_started', expect.objectContaining({
         target_version: '0.5.0',
@@ -1380,14 +1347,7 @@ describe('runUpdatePreflight', () => {
       await flushBackgroundInstall();
 
       expect(mocks.spawn).toHaveBeenCalledWith(
-        process.platform === 'win32' ? '"npm.cmd"' : 'npm',
-        npmArgs('0.5.0'),
-        {
-          detached: true,
-          stdio: 'ignore',
-          shell: process.platform === 'win32' ? true : undefined,
-          windowsHide: process.platform === 'win32' ? true : undefined,
-        },
+        ...installCall('npm.cmd', 'npm', npmArgs('0.5.0'), { detached: true, stdio: 'ignore', windowsHide: process.platform === 'win32' ? true : undefined }),
       );
       expect(track).toHaveBeenCalledWith('update_background_install_started', expect.objectContaining({
         target_version: '0.5.0',
@@ -1472,14 +1432,7 @@ describe('runUpdatePreflight', () => {
       await flushBackgroundInstall();
 
       expect(mocks.spawn).toHaveBeenCalledWith(
-        process.platform === 'win32' ? '"npm.cmd"' : 'npm',
-        npmArgs(NEXT_CANARY),
-        {
-          detached: true,
-          stdio: 'ignore',
-          shell: process.platform === 'win32' ? true : undefined,
-          windowsHide: process.platform === 'win32' ? true : undefined,
-        },
+        ...installCall('npm.cmd', 'npm', npmArgs(NEXT_CANARY), { detached: true, stdio: 'ignore', windowsHide: process.platform === 'win32' ? true : undefined }),
       );
       expect(refreshUpdateCache).toHaveBeenCalledWith({ channel: 'canary' });
       expect(mocks.appendRolloutDecisionLog).toHaveBeenCalledWith(expect.objectContaining({
@@ -1680,9 +1633,7 @@ describe('runForcedUpgradePreflight', () => {
       canInstall: true,
     }));
     expect(mocks.spawn).toHaveBeenCalledWith(
-      process.platform === 'win32' ? '"npm.cmd"' : 'npm',
-      npmArgs(target),
-      { stdio: 'inherit', shell: process.platform === 'win32' ? true : undefined },
+      ...installCall('npm.cmd', 'npm', npmArgs(target), { stdio: 'inherit' }),
     );
   });
 

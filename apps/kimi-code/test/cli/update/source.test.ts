@@ -1,4 +1,8 @@
-import { describe, expect, it, vi } from 'vitest';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import {
   classifyByPathHeuristic,
@@ -208,5 +212,20 @@ describe('detectInstallSource', () => {
       }),
     ).resolves.toBe('unsupported');
     expect(resolveCommandPath).toHaveBeenCalledWith('npm');
+  });
+
+  it.runIf(process.platform === 'win32')('recognizes a global npm install by running npm.cmd, away from the current folder', async () => {
+    const prefix = mkdtempSync(join(tmpdir(), 'kimi npm prefix-'));
+    onTestFinished(() => rmSync(prefix, { recursive: true, force: true }));
+    const packageRoot = join(prefix, 'node_modules', '@moonshot-ai', 'kimi-code');
+    mkdirSync(packageRoot, { recursive: true });
+    const npm = join(prefix, 'npm.cmd');
+    writeFileSync(npm, '@echo %CD%> "%~dp0started-in.txt"\r\n@echo %*> "%~dp0arguments.txt"\r\n@echo %~dp0.\r\n');
+    vi.mocked(resolveCommandPath).mockReturnValue(npm);
+
+    await expect(detectInstallSource({ getPackageRoot: () => packageRoot, detectNative: () => false })).resolves.toBe('npm-global');
+
+    expect(readFileSync(join(prefix, 'arguments.txt'), 'utf8').trim()).toBe('prefix -g');
+    expect(readFileSync(join(prefix, 'started-in.txt'), 'utf8').trim().toLowerCase()).toBe(prefix.toLowerCase());
   });
 });
