@@ -11,8 +11,10 @@ ACP 上编辑器在一个回合里只能发一个 `session/prompt`，所以排�
 | 场景 | 保障什么 | 来源 | 改动须知 |
 |---|---|---|---|
 | `stop-mid-turn` | 在挂着的编辑执行之前停止回合，文件不动；下一条消息照常回答 | #5327，第一期 | 契约：文件不动 |
+| `stopping-a-reply-does-not-inflate-the-context` | 对话只用了一半窗口时停下一条回复，下一条消息不会引发压缩 | 守 #6257 | 契约：没有压缩请求。造景：两份日志的字数估算比模型报告的用量大，窗口调到 10 万 |
 | `stopped-reply-stays-after-restart` | 停止正在流出的回复后，已经流出的半截和「已停止」标记重启后还在，没流出的部分不出现；之后接着问，模型照常回答 | 守修 bug #5617（TUI 恢复后看不出回合被停止）；迁自旧 Desktop journey `transcript-failures` | 契约：半截回复和停止标记重启后还在。ACP 排除：`session/load` 的回放里没有停止的痕迹 |
 | `stop-running-command` | 停止正在跑的命令后，它已经打印的内容留在卡片上，也交给了模型 | #5365 | 契约。被停的命令显示为 `failed` 是现状 |
+| `stop-right-after-approving` | 刚批准命令就停止，随即关掉重开：没有命令留在后台，卡片显示 `failed`，停止和重启都不自动请求模型，下一条消息照常回答 | 守 #5880 修的 bug（ACP 里命令还在启动时停止，回合先结束，编辑器一关命令就一直跑），原来只有 `expectTool` 自测碰到过 | 契约：回合结束时命令已经停下，由场景的收尾检查判断。停止后要马上重启，中间加别的步骤会给产品补杀命令的时间，就抓不到了。显示为 `failed` 是现状 |
 | `stop-while-the-prompt-hook-runs-drops-the-prompt` | 发出提示后 `UserPromptSubmit` hook 还在跑时立即停止：提示被取消、不发给模型，下一条提示照常回答 | #5587（并入 #5831） | 契约：被停的提示不进任何模型请求，hook 子进程随取消结束 |
 | `stop-in-hook-then-steer-and-restart` | 在 `UserPromptSubmit` hook 运行期停止并撤回首问后，下一问中途插话再重启：被撤回的提示不进任何请求，插话中断旧流，未输出的尾文在重启前后和模型历史中都不出现 | #5831（477 C09b / C11b） | 契约：撤回回合复用编号、插话只进当前回合；ACP 排除是协议不支持插话 |
 | `blocked-first-prompt-allows-follow-up` | 首句被钩子拒绝后，在同一终端直接改问另一条问题 | 守 #5337 至 #6454 之间的终端回归 | 契约：显示本次拒绝原因，首句不触发模型，下一问只送达一次并显示回复。只跑 TUI，覆盖终端撤下回显后的本地提交与排队。 |
@@ -22,7 +24,7 @@ ACP 上编辑器在一个回合里只能发一个 `session/prompt`，所以排�
 | `queued-message-is-steered-into-the-running-turn` | 把排队的消息改成插话后，它进入正在跑的回合，跟在命令结果后面 | #5623，迁自旧 Desktop journey | 契约 |
 | `steer-reaches-the-running-turn` | 模型输出时插话：这次请求被中止，带着插话重发；命令运行时插话：不中止，插话排在工具结果后面随下一次请求送出 | #5373 | 契约：两种时机的处理方式。插话早到、晚到两种时序都合法，剧本两种都接受 |
 | `steer-twice-while-thinking` | 模型思考时连续插话两次，每条提示和最终回复都只出现一次，重启后也是 | #5423，迁自 P0 journey | 契约：恰好一次。被中止的思考不进上下文是现状 |
-| `steered-message-ends-a-wait-for-a-background-command` | 等后台命令（WaitFor）时排队的消息先留在队列里；改成插话后结束等待，命令继续在后台跑，完成后再通知 | #5623 | 契约。依赖实验开关 `wait_for`：开关转正后删掉场景里的 `config`；开关被撤掉时这条场景要随之处理 |
+| `steered-message-ends-a-wait-for-a-background-command` | 等后台命令（TaskOutput 带正数 `timeout`）时排队的消息先留在队列里；改成插话后结束等待，命令继续在后台跑，完成后再通知 | #5623 | 契约。`WaitFor` 已合并进 `TaskOutput`，默认常驻可用 |
 | `steer-tip-aligns-with-composer-under-work-pills` | 底部有后台任务的工作栏时，插话流程照常；插话提示和输入框对齐 | 修 bug #5707（插话提示和输入框对不齐） | 对齐由插话前后的 `expectComposerLayout()` 检查（插话前工作栏和输入框隔 4px；插话后宽度一致、上下 8px），像素值是现状，见 [`layout/README.md`](../layout/README.md) |
 | `background-subagent-notification-keeps-the-earlier-reply` | 后台子 agent 完成、产品自己开回合报告时，上一回合的回复不消失 | #5582；守 #3799、#3154（同一个问题修过两次） | 契约。ACP 排除：由下一条覆盖 |
 | `background-task-reply-reaches-acp-editor` | 两次提示之间，后台任务的回复和工具卡片也送到 ACP 编辑器 | 修 bug #5447 | 契约 |

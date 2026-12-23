@@ -122,7 +122,7 @@ it('in plan mode the model can write the plan and look around, but not change an
   await writeFile(source, 'old');
   await session.rpc.enterPlan({});
   const plan = await planPath();
-  const throughAlias = plan.replace(join(root, 'home'), join(root, 'alias'));
+  const throughAlias = normalize(plan).replace(join(root, 'home'), join(root, 'alias'));
   expect(throughAlias).not.toBe(plan);
 
   const results = await ask(
@@ -251,7 +251,7 @@ it('a saved plan stays readable when the tools run on another machine', async ()
   const remote = new Map<string, string>();
   await open('yolo', agentService(IAgentEnvironmentService, stubPlanEnvironment({ fs: createMapFs(remote), tempDir: '/remote/tmp' })));
   await session.rpc.enterPlan({});
-  const plan = await planPath();
+  const plan = normalize(await planPath());
   await ask('Plan the change.', writePlan(PLAN));
   await submitPlan('Show me.', { decision: 'approved' });
 

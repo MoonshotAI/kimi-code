@@ -62,6 +62,10 @@ import type {
   oauthLogoutResponseSchema,
   oauthManagedWorkspaceSchema,
   oauthManagedWorkspacesResultSchema,
+  oauthQuotaResetCardEligibilityResultSchema,
+  oauthQuotaResetCardSchema,
+  oauthQuotaResetCardsResultSchema,
+  oauthQuotaResetCardUseResultSchema,
   oauthRegionResultSchema,
   oauthWorkspaceSwitchResponseSchema,
   pingMessageSchema,
@@ -99,6 +103,9 @@ import type {
   sessionWarningsResponseSchema,
   sessionWorkspaceGroupSchema,
   sessionWorktreeSchema,
+  skillEntrySchema,
+  skillFileContentSchema,
+  skillFileEntrySchema,
   sshConfigHostsResponseSchema,
   taskEventMessageSchema,
   taskListMessageSchema,
@@ -361,6 +368,16 @@ export type WireManagedWorkspacesResult = z.infer<typeof oauthManagedWorkspacesR
 
 export type WireWorkspaceSwitchResult = z.infer<typeof oauthWorkspaceSwitchResponseSchema>;
 
+export type WireQuotaResetCard = z.infer<typeof oauthQuotaResetCardSchema>;
+
+export type WireQuotaResetCardsResult = z.infer<typeof oauthQuotaResetCardsResultSchema>;
+
+export type WireQuotaResetCardEligibilityResult = z.infer<
+  typeof oauthQuotaResetCardEligibilityResultSchema
+>;
+
+export type WireQuotaResetCardUseResult = z.infer<typeof oauthQuotaResetCardUseResultSchema>;
+
 export type WireFileMeta = z.infer<typeof fileMetaSchema>;
 
 export type WireServerFrame =
@@ -372,6 +389,10 @@ export type WirePing = z.infer<typeof pingMessageSchema>;
 export type WireCapabilityInstallProgress = z.infer<typeof capabilityInstallProgressSchema>;
 
 export type WireCapabilityStatus = z.infer<typeof capabilityStatusSchema>;
+
+export type WireSkillEntry = z.infer<typeof skillEntrySchema>;
+export type WireSkillFileEntry = z.infer<typeof skillFileEntrySchema>;
+export type WireSkillFileContent = z.infer<typeof skillFileContentSchema>;
 
 export type WirePluginSummary = z.infer<typeof pluginSummarySchema>;
 
@@ -390,6 +411,44 @@ export type WireMcpServerAuthInspection = z.infer<typeof mcpServerInspectionSche
 export type WireMcpServerLocator = z.infer<typeof mcpServerLocatorSchema>;
 
 export type WireMcpAuthBeginResult = z.infer<typeof mcpServerAuthBeginResultSchema>;
+
+export interface WireMcpEntry {
+  name: string;
+  source: 'custom' | 'plugin' | 'managed';
+  scope: 'global' | 'project';
+  config_path?: string;
+  project_id?: string;
+  project_dir?: string;
+  plugin?: { id: string; name: string };
+  description?: string;
+  transport: 'stdio' | 'http' | 'sse';
+  summary: string;
+  enabled: boolean;
+  editable: boolean;
+  managed: boolean;
+  overridden_by?: { source: 'managed' };
+}
+
+export type WireMcpEditTarget =
+  | { scope: 'global' }
+  | { scope: 'project'; project_id: string };
+
+export interface WireMcpEntryContent {
+  name: string;
+  scope: 'global' | 'project';
+  config_path: string;
+  entry: Record<string, unknown>;
+}
+
+export interface WireMcpParseResult {
+  servers: { name: string; transport: 'stdio' | 'http' | 'sse'; entry: Record<string, unknown> }[];
+  errors: {
+    server?: string;
+    code: 'invalid-json' | 'empty' | 'missing-name' | 'missing-field' | 'unknown-type' | 'unsupported-type' | 'invalid-value';
+    field?: string;
+    message: string;
+  }[];
+}
 
 export type WireSessionCancelResult = z.infer<typeof sessionCancelResponseSchema>;
 

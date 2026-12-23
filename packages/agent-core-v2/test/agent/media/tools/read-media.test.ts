@@ -46,7 +46,6 @@ import type { ISessionWorkspaceContext } from '#/session/workspaceContext/worksp
 import type { WorkspaceConfig } from '#/tool/path-access';
 import { sniffImageDimensions } from '#/agent/media/file-type';
 import { stubAgentContext } from '../../agentContext/stubs';
-import { stubFlag } from '../../../app/flag/stubs';
 import { ProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 import {
   prepareNativeTool,
@@ -984,8 +983,7 @@ describe('AgentMediaToolsRegistrar', () => {
       recordingTelemetry([]),
       new AgentStateService(),
       attachmentStore ?? testMediaStore(),
-      { _serviceBrand: undefined, merged: () => false },
-      stubFlag(),
+      { _serviceBrand: undefined, merged: () => false, registersMediaTool: () => true },
       undefined,
     );
     const bindModel = (alias: string, caps: ModelCapability | undefined): void => {

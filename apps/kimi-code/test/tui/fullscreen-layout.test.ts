@@ -760,7 +760,7 @@ describe('fullscreen layout', () => {
     emit({ type: 'tool.call.started', toolCallId: 'call_read', name: 'Read', args: { path: 'a.ts' } });
     expect(await dock()).toEqual({ editorTop: idle.editorTop, activity: expect.stringMatching(/^[🌑🌒🌓🌔🌕🌖🌗🌘]/u) });
     emit({ type: 'tool.result', toolCallId: 'call_read', output: 'content' });
-    emit({ type: 'turn.ended', reason: 'completed' });
+    emit({ type: 'turn.ended', reason: 'completed', continuation: 'none' });
     expect(await dock()).toEqual({
       editorTop: idle.editorTop,
       activity: expect.stringMatching(/^Worked for \d+s · done \d{1,2}:\d{2} [AP]M$/u),

@@ -13,6 +13,7 @@ import {
   toLlmStreamErrorMessage,
   isUnreachableConnection,
   toLlmTransportErrorMessage,
+  toLlmUnparsedStatusErrorMessage,
 } from '#/llm/protocol/rules/status';
 import {
   type LlmRemoteErrorMessage,
@@ -482,6 +483,8 @@ export function decodeError(error: unknown, source?: 'stream'): LlmRemoteErrorMe
     };
   }
   if (error instanceof RawOpenAISDKAPIError) {
+    const unparsed = source === 'stream' ? undefined : toLlmUnparsedStatusErrorMessage(error);
+    if (unparsed !== undefined) return unparsed;
     const body = error.error as
       | { code?: unknown; message?: unknown; type?: unknown }
       | undefined;

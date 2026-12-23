@@ -165,6 +165,14 @@
     {"id": "K165", "feature": "新建或编辑全局、项目 MCP 配置条目并按原样落盘", "surfaces": ["kap"], "risk": "P1", "sources": ["kap:POST /api/v1/mcp/entries:save"], "tests": ["packages/kap-server/test/mcpEntries.test.ts"]},
     {"id": "K166", "feature": "在定义 MCP 服务的配置文件里启用或停用它", "surfaces": ["kap"], "risk": "P1", "sources": ["kap:POST /api/v1/mcp/entries:set-enabled"], "tests": ["packages/kap-server/test/mcpEntries.test.ts"]},
     {"id": "K167", "feature": "读取网页标题，供输入框把粘贴的链接显示为标题", "surfaces": ["kap"], "risk": "P2", "sources": ["kap:GET /api/v1/url-metadata"], "tests": ["packages/kap-server/test/urlMetadata.test.ts"]},
-    {"id": "K168", "feature": "移除整个 api.json 源及其服务商和模型", "surfaces": ["kap"], "risk": "P1", "sources": ["kap:DELETE /api/v1/provider_registries/{registry_id}"], "tests": ["packages/kap-server/test/modelCatalogProviderWrite.test.ts"]}
+    {"id": "K168", "feature": "移除整个 api.json 源及其服务商和模型", "surfaces": ["kap"], "risk": "P1", "sources": ["kap:DELETE /api/v1/provider_registries/{registry_id}"], "tests": ["packages/kap-server/test/modelCatalogProviderWrite.test.ts"]},
+    {"id": "K169", "feature": "查询可用与近 90 天历史额度重置卡", "surfaces": ["kap"], "risk": "P1", "sources": ["kap:GET /api/v1/oauth/quota-reset-cards"], "tests": ["packages/kap-server/test/oauthUsage.test.ts"]},
+    {"id": "K170", "feature": "预检额度重置卡的可用资格与清零范围", "surfaces": ["kap"], "risk": "P1", "sources": ["kap:GET /api/v1/oauth/quota-reset-cards/{card_id}/eligibility"], "tests": ["packages/kap-server/test/oauthUsage.test.ts"]},
+    {"id": "K171", "feature": "确认使用额度重置卡恢复套餐额度", "surfaces": ["kap"], "risk": "P1", "sources": ["kap:POST /api/v1/oauth/quota-reset-cards/{card_id}/use"], "tests": ["packages/kap-server/test/oauthUsage.test.ts"]},
+    {"id": "K172", "feature": "按 SKILL.md 路径删除全局、项目自定义技能", "surfaces": ["kap"], "risk": "P1", "sources": ["kap:POST /api/v1/skills:delete"], "tests": ["packages/kap-server/test/skills.test.ts"]},
+    {"id": "K173", "feature": "从定义 MCP 服务的配置文件里删除该条目", "surfaces": ["kap"], "risk": "P1", "sources": ["kap:POST /api/v1/mcp/entries:delete"], "tests": ["packages/kap-server/test/mcpEntries.test.ts"]},
+    {"id": "K174", "feature": "列出技能目录内的文件与文件夹（内置技能返回单个 SKILL.md）", "surfaces": ["kap"], "risk": "P1", "sources": ["kap:GET /api/v1/skills:files"], "tests": ["packages/kap-server/test/skills.test.ts"]},
+    {"id": "K175", "feature": "读取技能目录内的单个文件（限制在目录内、最大 2 MiB、二进制返回 base64）", "surfaces": ["kap"], "risk": "P1", "sources": ["kap:GET /api/v1/skills:file"], "tests": ["packages/kap-server/test/skills.test.ts"]},
+    {"id": "K176", "feature": "从磁盘重新加载已安装插件", "surfaces": ["kap"], "risk": "P1", "sources": ["kap:POST /api/v1/plugins{reload}"], "tests": ["packages/kap-server/test/plugins.test.ts"]}
   ]
 }

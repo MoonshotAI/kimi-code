@@ -245,12 +245,12 @@ entries:
         test: tests/e2e/scenarios/cache/reload-keeps-the-prefix.spec.ts
 
   - id: B9
-    operation: Turn an experimental feature on or off with /experiments in the middle of a session
+    operation: Turn a next-session experimental feature on or off with /experiments in the middle of a session
     promise: keeps
     coverage:
       - kind: kap
         test: tests/scenarios/prompt-cache.test.ts
-        case: turning an experimental feature off and reloading the session
+        case: turning a next-session experimental feature off and reloading the session
 
   - id: B10
     operation: Change the subagent model with /secondary-model between two turns
@@ -275,15 +275,18 @@ entries:
         case: keeps the tool list when a tool is disabled and enabled again in the configuration
 
   - id: B12
-    operation: A catalog refresh changes thinking support or the context window without changing the tool list
+    operation: A catalog refresh changes thinking support, the context window, or image/video input without changing the tool list
     promise: keeps
     coverage:
       - kind: engine
         test: packages/agent-core-v2/test/agent/loop/dynamicActiveTools.verify.test.ts
         case: keeps the prefix when a model catalog refresh changes the thinking support or the context window of the session model
+      - kind: engine
+        test: packages/agent-core-v2/test/agent/loop/dynamicActiveTools.verify.test.ts
+        case: keeps the tool list when a model catalog refresh gives the session model
 
   - id: B13
-    operation: A catalog refresh adds ReadMediaFile or select_tools to the session model's tool list
+    operation: A catalog refresh adds select_tools to the session model's tool list
     promise: breaks
     break:
       at: header
@@ -291,7 +294,7 @@ entries:
     coverage:
       - kind: engine
         test: packages/agent-core-v2/test/agent/loop/dynamicActiveTools.verify.test.ts
-        case: breaks the prefix once when a catalog refresh adds
+        case: breaks the prefix once when a catalog refresh adds select_tools for dynamically_loaded_tools
 
   - id: C1
     operation: An MCP server adds a tool in the middle of a session

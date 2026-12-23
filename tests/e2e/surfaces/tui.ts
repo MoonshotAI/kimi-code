@@ -20,6 +20,7 @@ import type { IPty } from 'node-pty';
 import type { DriverEvidence } from '../support/record-data';
 import {
   APPROVAL_PENDING,
+  APPROVAL_SUBAGENT,
   describeApproval,
   describeTodos,
   describeTool,
@@ -33,6 +34,7 @@ import {
   wantedOutput,
   describeChanges,
   missingChanges,
+  wrongSubagent,
   type ApprovalExpectation,
   type Control,
   type ChangedLines,
@@ -50,6 +52,7 @@ import {
   type PermissionMode,
   type GoalAction,
   type GoalState,
+  type InstallPluginOptions,
   type KimiAccount,
   type SignInEnding,
   type PlanModeState,
@@ -230,8 +233,8 @@ const GROUP_PART = /^(\S+) (?:(\d+) )?(.+)$/;
 const GROUP_FAILED = 'failed';
 const GROUP_INTERRUPTED = 'interrupted';
 const GROUP_ELAPSED = /^(?:\d+(?:\.\d+)?s|\d+m(?: \d+s)?|\d+h(?: \d+m)?)$/;
-const TASK_OUTPUT_ROW = 'Read output of ';
-const WAIT_STATUS = 'wait_status: ';
+const TASK_OUTPUT_LABEL = 'Read output';
+const WAIT_STATUS = 'output_status: ';
 const WAIT_OUTCOMES: Readonly<Record<string, WaitOutcome>> = { completed: 'finished', interrupted: 'interrupted', timed_out: 'timed out' };
 const SCROLLBAR = /[│┃█]$/;
 const TWO_CELL_BMP_CHARACTERS = /[\u1100-\u115f\u2329\u232a\u2e80-\u303e\u3040-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe10-\ufe19\ufe30-\ufe6f\uff00-\uff60\uffe0-\uffe6]/g;
@@ -243,7 +246,7 @@ const GROUPED_TOOLS: Readonly<Record<GroupedTool, GroupedKind>> = {
   Read: { title: 'Read', row: 'Read', past: 'read', present: 'reading', noun: 'file', distinct: true },
   Edit: { title: 'Edit', row: 'Edit', past: 'edited', present: 'editing', noun: 'file', distinct: true },
   Write: { title: 'Write', row: 'Write', past: 'edited', present: 'editing', noun: 'file', distinct: true },
-  WaitFor: { title: 'Wait for', row: 'Wait for', past: 'checked', present: 'checking', noun: 'task', distinct: false },
+  TaskOutput: { title: 'Read output', row: 'Read output', past: 'checked', present: 'checking', noun: 'task', distinct: false },
 };
 const PERMISSION_COMMAND = '/permission';
 const PERMISSION_PICKER = 'Select permission mode';
@@ -252,12 +255,6 @@ const PERMISSION_SET = 'Permission mode: ';
 const PERMISSION_NOTICES = ['Permission mode', 'Failed to set permission mode'] as const;
 const REJECTION_NOTICE = 'was not run because the user rejected the approval request';
 const UNFINISHED_TOOL = /^(?:Running a command|Using [A-Za-z]|Waiting for (?:any )?background task)/;
-const WAIT_HEADS: { readonly [O in WaitOutcome | 'running']: readonly string[] } = {
-  running: ['Waiting for any background task', 'Waiting for background task'],
-  finished: ['Waited for a background task', 'Waited for background task'],
-  interrupted: ['Wait interrupted by new input'],
-  'timed out': ['Wait timed out'],
-};
 const TRANSCRIPT_NOTES = [APPROVED, APPROVED_FOR_SESSION, REJECTED, TURN_STOPPED, TURN_FAILED, PERMISSION_SET] as const;
 const EARLIER_LINES_HIDDEN = '… ';
 const QUEUED_ITEM = `${USER_MARK} `;
@@ -1098,6 +1095,11 @@ function approvalPanel(screen: Screen): ApprovalPanel | undefined {
   return { title, tool: header === undefined ? undefined : APPROVAL_HEADERS[header], rows };
 }
 
+function panelSubagent(panel: ApprovalPanel): string | undefined {
+  const at = panel.title.indexOf(APPROVAL_SUBAGENT);
+  return at < 0 ? undefined : panel.title.slice(at + APPROVAL_SUBAGENT.length);
+}
+
 function panelCommandReadings(panel: ApprovalPanel): string[] {
   const start = panel.rows.findIndex((row) => row.trimStart().startsWith(COMMAND_PROMPT));
   const first = panel.rows[start];
@@ -1403,8 +1405,22 @@ function queuedCutShort(screen: Screen, text: string): boolean {
   return queuedMessages(screen).some((line) => line.endsWith(CUT_SHORT) && text.startsWith(line.slice(0, -CUT_SHORT.length)));
 }
 
-function waitHeads(expectation: WaitExpectation): readonly string[] {
-  return WAIT_HEADS[waitOutcome(expectation) ?? 'running'];
+function isTaskOutputHead(head: string): boolean {
+  return head === TASK_OUTPUT_LABEL
+    || head.startsWith(`${TASK_OUTPUT_LABEL} `)
+    || head.startsWith('Using TaskOutput')
+    || head.startsWith('Used TaskOutput');
+}
+
+function taskOutputStatus(lines: readonly string[]): string | undefined {
+  const statusLine = lines.find((line) => line.startsWith(WAIT_STATUS));
+  return statusLine?.slice(WAIT_STATUS.length).trim().split(/\s+/)[0];
+}
+
+function matchesTaskOutput(lines: readonly string[], expectation: WaitExpectation): boolean {
+  const status = taskOutputStatus(lines);
+  if (expectation.status === 'running') return status === undefined;
+  return status !== undefined && WAIT_OUTCOMES[status] === waitOutcome(expectation);
 }
 
 function turnWithSteered(screen: Screen, steered: readonly string[]): Block[] {
@@ -1413,9 +1429,10 @@ function turnWithSteered(screen: Screen, steered: readonly string[]): Block[] {
   return blocks.slice(start + 1);
 }
 
-function showsWait(screen: Screen, expectation: WaitExpectation, steered: readonly string[]): boolean {
-  const heads = waitHeads(expectation);
-  return turnWithSteered(screen, steered).some((block) => block.mark === DONE_MARK && heads.some((head) => block.head === head || block.head.startsWith(`${head} `)));
+function showsTaskOutput(screen: Screen, expectation: WaitExpectation, steered: readonly string[]): boolean {
+  return turnWithSteered(screen, steered).some(
+    (block) => block.mark === DONE_MARK && isTaskOutputHead(block.head) && matchesTaskOutput(block.text.split('\n'), expectation),
+  );
 }
 
 function todosShown(screen: Screen): readonly string[] | null {
@@ -1454,7 +1471,7 @@ function outputLines(lines: readonly string[]): string[] {
 }
 
 export function showsTool(screen: Screen, expectation: ToolExpectation, steered: readonly string[]): boolean {
-  if (expectation.name === 'WaitFor') return showsWait(screen, expectation, steered);
+  if (expectation.name === 'TaskOutput') return showsTaskOutput(screen, expectation, steered);
   const head = toolHead(expectation);
   const output = wantedOutput(expectation);
   return latestTurn(screen).some(
@@ -1499,11 +1516,12 @@ function groupOf(block: Block): ShownGroup {
   if (!GROUP_SUMMARY.test(block.head)) {
     return { title: block.head, item: true, members: [{ tool: groupedTool(block.head, true), head: block.head, output: lines }] };
   }
-  const branched = lines.some((line) => GROUP_BRANCH.test(line));
+  const isTailLine = (line: string, index: number): boolean =>
+    index === lines.length - 1 && line.startsWith(GROUP_TAIL) && groupedTool(line.slice(GROUP_BRANCH_WIDTH)) === undefined;
+  const branched = lines.some((line, index) => !isTailLine(line, index) && GROUP_BRANCH.test(line));
   const members: { tool: GroupedTool | undefined; head: string; output: string[] }[] = [];
   for (const [index, line] of lines.entries()) {
-    const last = index === lines.length - 1;
-    const tail = last && line.startsWith(GROUP_TAIL) && groupedTool(line.slice(GROUP_BRANCH_WIDTH)) === undefined;
+    const tail = isTailLine(line, index);
     const row = branched ? (GROUP_BRANCH.test(line) && !tail ? line.slice(GROUP_BRANCH_WIDTH) : undefined) : index === 0 ? line : undefined;
     if (row !== undefined) {
       members.push({ tool: groupedTool(row), head: row, output: [] });
@@ -1515,7 +1533,7 @@ function groupOf(block: Block): ShownGroup {
 }
 
 function groupedTool(head: string, item = false): GroupedTool | undefined {
-  if (head.startsWith(TASK_OUTPUT_ROW)) return undefined;
+  if (isTaskOutputHead(head)) return 'TaskOutput';
   return (Object.keys(GROUPED_TOOLS) as GroupedTool[]).find((tool) => head.startsWith(`${item ? GROUPED_TOOLS[tool].title : GROUPED_TOOLS[tool].row} `));
 }
 
@@ -1543,7 +1561,7 @@ function kindProgress(group: ShownGroup, kind: GroupedKind): { readonly working:
   return { working, counted };
 }
 
-function memberStatus(group: ShownGroup, member: GroupMember, tool: Exclude<GroupedTool, 'WaitFor'>, target: string): ToolStatus | undefined {
+function memberStatus(group: ShownGroup, member: GroupMember, tool: Exclude<GroupedTool, 'TaskOutput'>, target: string): ToolStatus | undefined {
   const kind = GROUPED_TOOLS[tool];
   const suffix = memberSuffix(member, `${group.item ? kind.title : kind.row} ${target}`);
   if (suffix === undefined) return undefined;
@@ -1561,17 +1579,18 @@ function memberPath(member: GroupMember, tool: GroupedTool): string {
 }
 
 function waitOutcomeOf(group: ShownGroup, member: GroupMember): WaitOutcome | 'running' | undefined {
-  if (member.tool !== 'WaitFor') return undefined;
-  const status = member.output.find((line) => line.startsWith(WAIT_STATUS))?.slice(WAIT_STATUS.length);
+  if (member.tool !== 'TaskOutput') return undefined;
+  const status = taskOutputStatus(member.output);
   if (status !== undefined) return WAIT_OUTCOMES[status];
+  if (group.item) return 'running';
   const suffix = member.head.split(GROUP_SUFFIX).slice(1).join(GROUP_SUFFIX);
-  if (group.item || settledStatus(member, suffix) !== undefined) return undefined;
-  return kindProgress(group, GROUPED_TOOLS.WaitFor).working ? 'running' : undefined;
+  if (settledStatus(member, suffix) !== undefined) return undefined;
+  return kindProgress(group, GROUPED_TOOLS.TaskOutput).working ? 'running' : undefined;
 }
 
 function showsGroupedTool(screen: Screen, expectation: ToolExpectation, steered: readonly string[], isGroup: IsGroup): boolean {
   if (expectation.name === 'AskUserQuestion') return false;
-  if (expectation.name === 'WaitFor') {
+  if (expectation.name === 'TaskOutput') {
     const wanted = waitOutcome(expectation) ?? 'running';
     return shownGroups(turnWithSteered(screen, steered), isGroup).some((group) => group.members.some((member) => waitOutcomeOf(group, member) === wanted));
   }
@@ -3050,6 +3069,10 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
         await this.read(),
       );
     }
+    const from = panelSubagent(settled.found);
+    if (expectation.from !== undefined && from !== expectation.from) {
+      throw this.failure(`expectApproval() found the approval, but ${wrongSubagent(expectation.from, from)}. The approval shows:\n${settled.found.rows.join('\n').trimEnd()}`, await this.read());
+    }
     const shown = panelChanges(settled.found);
     const missing = missingChanges(expectation, shown);
     if (missing.length > 0) {
@@ -3264,8 +3287,9 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     }
   }
 
-  async installPlugin(name: string): Promise<void> {
+  async installPlugin(name: string, { asksToAuthorize }: InstallPluginOptions = {}): Promise<void> {
     const verb = 'installPlugin()';
+    if (asksToAuthorize !== undefined) throw new Error(`${verb} cannot wait for the authorization page of ${asksToAuthorize}: the terminal UI does not open one after an install.`);
     const { before } = await this.openPlugins(verb);
     const seen: string[] = [];
     let found: PluginsPanel | undefined;
@@ -3860,7 +3884,7 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     const wanted = describeTool(expectation);
     await this.inExpandedView(async (view) => {
       const shows = (screen: Screen): boolean => showsGroupedTool(screen, expectation, this.steered, view.isGroup) || showsTool(screen, expectation, this.steered);
-      const steered = expectation.name === 'WaitFor' ? this.steered : [];
+      const steered = expectation.name === 'TaskOutput' ? this.steered : [];
       const wholeTurn = (shown: Screen): Promise<Screen> => view.whole(shown, (page) => showsTurnStart(page, steered));
       const settled = await this.settleConversation(
         `the tool ${wanted}`,
@@ -4405,7 +4429,7 @@ export async function startTui({ home, reopen, variant, workspaceTrust, kimiAcco
   if (process.platform === 'win32') {
     if (windowsConsole || windowsClipboard) {
       exitMarker = `WIN_EXIT_${randomUUID()}=`;
-      const probe = await windowsLauncher(home, args, exitMarker, windowsClipboard);
+      const probe = await windowsLauncher(home, args, exitMarker, { image: windowsClipboard, readsConsole: windowsConsole === true });
       startup = probe.startup;
       pty = spawn('pwsh.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-STA', '-File', probe.file], options);
     } else {

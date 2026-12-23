@@ -1,0 +1,110 @@
+import type { AppSession } from '@moonshot-ai/app-core/api';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+
+import { initClientApi, resetClientApi } from '../src/client/api';
+import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
+import { sessionListStore, setSessionListHooks } from '../src/stores/sessionList';
+import { sessionsStore } from '../src/stores/sessions';
+import { workspacesStore } from '../src/stores/workspaces';
+import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
+
+const WS = 'ws1';
+let updatedAt: Map<string, number>;
+
+beforeEach(async () => {
+  updatedAt = new Map(Array.from({ length: 20 }, (_, i) => [`s${i + 1}`, 1_700_000_000_000 - i * 1000]));
+  setKimiClientDeps({ t: (key) => key });
+  setSessionListHooks({
+    pushOperationFailure: vi.fn(),
+    onSessionsArchivedLocally: async (ids) => {
+      for (const id of ids) sessionsStore().removeSession(id);
+    },
+  });
+  initClientApi(createFakeKimiWebApi({
+    archiveSession: async (id: string) => {
+      updatedAt.delete(id);
+      return { archived: true };
+    },
+    listSessionGroups: async () => ({
+      groups: [{ workspaceId: WS, sessions: newestFirst().slice(0, 5), total: updatedAt.size }],
+      hasMore: false,
+      nextPageToken: null,
+      total: 1,
+    }),
+    listSessions: async ({ pageSize, beforeId }: { pageSize: number; beforeId?: string }) => {
+      const all = newestFirst();
+      const start = beforeId === undefined ? 0 : all.findIndex((s) => s.id === beforeId) + 1;
+      return { items: all.slice(start, start + pageSize), hasMore: start + pageSize < all.length };
+    },
+  } as never));
+  sessionListStore().resetSessionList();
+  workspacesStore().workspaces = [{ id: WS, root: '/repo', name: 'repo', sessionCount: 20 }];
+  const initial = await sessionListStore().loadInitialSessionsByWorkspace(sessionListStore().fireFirstSessionGroupPage());
+  sessionsStore().setSessions(initial!.sessions);
+});
+
+afterEach(() => {
+  resetClientApi();
+  resetKimiClientDeps();
+  setSessionListHooks(undefined);
+  sessionListStore().resetSessionList();
+  sessionsStore().setSessions([]);
+  workspacesStore().workspaces = [];
+  workspacesStore().resetSessionGroupPagination();
+});
+
+function newestFirst(): AppSession[] {
+  return [...updatedAt]
+    .toSorted(([, a], [, b]) => b - a)
+    .map(([id, ms]) => ({ id, workspaceId: WS, cwd: '/repo', lastPrompt: 'hi', updatedAt: new Date(ms).toISOString() }) as AppSession);
+}
+
+function continueSession(id: string, seenHere = true): void {
+  const latest = Math.max(...updatedAt.values()) + 1000;
+  updatedAt.set(id, latest);
+  if (seenHere) sessionsStore().updateSession(id, (s) => ({ ...s, updatedAt: new Date(latest).toISOString() }));
+}
+
+const showMore = () => sessionListStore().loadMoreSessions(WS);
+const listed = () => sessionsStore().sessions.map((s) => s.id).toSorted((a, b) => Number(a.slice(1)) - Number(b.slice(1)));
+const upTo = (count: number) => Array.from({ length: count }, (_, i) => `s${i + 1}`);
+
+it.each([
+  ['here', true],
+  ['in another window', false],
+])('shows the next sessions after the last listed one is continued %s', async (_where, seenHere) => {
+  continueSession('s5', seenHere);
+  await showMore();
+  expect(listed()).toEqual(upTo(10));
+  continueSession('s10', seenHere);
+  await showMore();
+  expect(listed()).toEqual(upTo(15));
+  await showMore();
+  expect(listed()).toEqual(upTo(20));
+  expect(workspacesStore().sessionsHasMoreByWorkspace[WS]).toBe(false);
+});
+
+it.each([
+  ['last', ['s1', 's4', 's2', 's3', 's5']],
+  ['first', ['s5', 's1', 's4', 's2', 's3']],
+])('shows the next sessions after every listed one is continued, the last listed one %s', async (_when, order) => {
+  for (const id of order) continueSession(id);
+  await showMore();
+  expect(listed()).toEqual(upTo(10));
+});
+
+it('shows a session started elsewhere before every listed one was continued', async () => {
+  updatedAt.set('s21', Math.max(...updatedAt.values()) + 1000);
+  for (const id of ['s5', 's1', 's4', 's2', 's3']) continueSession(id);
+  await showMore();
+  expect(listed()).toEqual([...upTo(9), 's21']);
+  await showMore();
+  expect(listed()).toEqual([...upTo(14), 's21']);
+});
+
+it('fills the gap with the next session after the last listed one is continued and archived', async () => {
+  await showMore();
+  continueSession('s10');
+  await sessionListStore().archiveSession('s10');
+  await vi.waitFor(() => expect(listed()).toEqual(upTo(15).filter((id) => id !== 's10')));
+});

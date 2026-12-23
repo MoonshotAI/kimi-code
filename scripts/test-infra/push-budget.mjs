@@ -3,6 +3,7 @@ import { resolve } from 'node:path';
 
 import { readCaseCatalog } from '../e2e-catalog.mjs';
 import { githubClient } from '../e2e-nightly-notify.mjs';
+import { ranSelfTests } from '../main-history.mjs';
 
 const windowSize = 20;
 const parallelRequests = 3;
@@ -59,6 +60,15 @@ export function budgetRows(reports, runs) {
   return rows;
 }
 
+export function rowsByScope({ reports, scenarioPush = [] }, runs) {
+  const partial = runs.filter(run => Array.isArray(run.jobs) && !ranSelfTests(run.jobs));
+  const full = runs.filter(run => !partial.includes(run));
+  return [
+    ...budgetRows(reports, full).map(row => ({ scope: 'all', ...row })),
+    ...(scenarioPush.length ? budgetRows(scenarioPush, partial).map(row => ({ scope: 'scenarios', ...row })) : []),
+  ];
+}
+
 export async function pushHistory(github, run) {
   const pushes = await github.recentRuns({
     workflow: run.workflow_id, event: 'push', status: 'completed', currentRunId: run.id,
@@ -91,17 +101,19 @@ function render({ status, reason, window, rows }, repoUrl) {
     `选取本次运行之前发起且已结束的最近 ${window.length} 次 main 推送，仅读首次尝试。按本次配置的普通推送时限对照，包含安装和上传时间。仅供排查，不参与夜跑判定。`,
     'P90 和最长耗时仅统计成功作业。接近时限指成功作业用时达到当前时限的 90%。中断包括取消和超时，不能据此推断原因。缺数据包括未执行、名称变更和无法核对的记录。', '',
     '中断时所在步骤和逐次样本见 e2e-push-budget 的 push-budget.json。', '',
-    '| 作业 | 时限（分） | 成功 | 接近时限 | P90（秒） | 最长（秒） | 失败 | 中断 | 缺数据 |',
-    '|---|---:|---:|---:|---:|---:|---:|---:|---:|',
+    '全跑含驱动自测。只跑场景的推送把自测留给夜跑，分片也更少，所以分开统计。', '',
+    '| 范围 | 作业 | 时限（分） | 成功 | 接近时限 | P90（秒） | 最长（秒） | 失败 | 中断 | 缺数据 |',
+    '|---|---|---:|---:|---:|---:|---:|---:|---:|---:|',
   ];
   for (const row of rows) {
+    const scope = row.scope === 'scenarios' ? '只跑场景' : '全跑';
     if (row.unavailable) {
-      lines.push(`| ${row.unavailable} | 作业名无法核对 | — | — | — | — | — | — | ${window.length} |`);
+      lines.push(`| ${scope} | ${row.unavailable} | 作业名无法核对 | — | — | — | — | — | — | ${window.length} |`);
       continue;
     }
     const slowest = row.slowest ? link(row.slowest, row.slowest.seconds) : '—';
     const stopped = row.latestInterruption ? link(row.latestInterruption, row.interrupted) : 0;
-    lines.push(`| ${row.name} | ${row.minutes ?? '未知'} | ${row.passed} | ${row.close ?? '—'} | ${row.p90 ?? '—'} | ${slowest} | ${row.failed} | ${stopped} | ${row.missing} |`);
+    lines.push(`| ${scope} | ${row.name} | ${row.minutes ?? '未知'} | ${row.passed} | ${row.close ?? '—'} | ${row.p90 ?? '—'} | ${slowest} | ${row.failed} | ${stopped} | ${row.missing} |`);
   }
   const stages = rows.flatMap(row => row.samples ?? []).filter(job => job.interruption);
   if (stages.length) {
@@ -123,7 +135,7 @@ export async function collectBudget(github, catalog, context) {
     const runs = await pushHistory(github, run);
     base.window = runs.map(({ id, sha }) => ({ id, sha, attempt: 1 }));
     reason = 'plan_unavailable';
-    const rows = budgetRows(catalog.reports, runs);
+    const rows = rowsByScope(catalog, runs);
     const gaps = rows.some(row => row.unavailable || row.minutes === null || row.missing);
     return { ...base, rows, status: !runs.length ? 'empty' : gaps ? 'partial' : 'complete' };
   } catch {

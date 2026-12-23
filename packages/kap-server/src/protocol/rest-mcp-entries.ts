@@ -6,6 +6,10 @@ export const mcpEntrySourceSchema = z.enum(['custom', 'plugin', 'managed']);
 export const mcpEntryScopeSchema = z.enum(['global', 'project']);
 export const mcpEntryTransportSchema = z.enum(['stdio', 'http', 'sse']);
 
+export const mcpOverrideSchema = z.object({
+  source: z.literal('managed'),
+});
+
 export const mcpEntrySchema = z.object({
   name: z.string().min(1),
   source: mcpEntrySourceSchema,
@@ -14,11 +18,13 @@ export const mcpEntrySchema = z.object({
   project_id: z.string().optional(),
   project_dir: z.string().optional(),
   plugin: z.object({ id: z.string(), name: z.string() }).optional(),
+  description: z.string().optional(),
   transport: mcpEntryTransportSchema,
   summary: z.string(),
   enabled: z.boolean(),
   editable: z.boolean(),
   managed: z.boolean(),
+  overridden_by: mcpOverrideSchema.optional(),
 });
 export type McpEntryWire = z.infer<typeof mcpEntrySchema>;
 
@@ -88,6 +94,7 @@ export const saveMcpEntriesRequestSchema = z.object({
   target: mcpEditTargetSchema,
   mode: z.enum(['create', 'update']),
   servers: z.array(z.object({ name: z.string().min(1), entry: mcpEntryConfigSchema })).min(1),
+  overwrite: z.boolean().optional(),
 });
 
 export const saveMcpEntriesResponseSchema = z.object({
@@ -99,6 +106,12 @@ export const setMcpEntryEnabledRequestSchema = z.object({
   name: z.string().min(1),
   enabled: z.boolean(),
 });
+
+export const deleteMcpEntryRequestSchema = z.object({
+  target: mcpEditTargetSchema,
+  name: z.string().min(1),
+});
+export type DeleteMcpEntryRequest = z.infer<typeof deleteMcpEntryRequestSchema>;
 
 export const mcpServerConflictDetailsSchema = z.object({
   conflicts: z.array(

@@ -1,6 +1,15 @@
 import { computed, onScopeDispose, watch } from 'vue';
+import {
+  isBusinessMembershipRevokedCode,
+  type QuotaResetCardActionOptions,
+  type QuotaResetCardEligibilityResult,
+  type QuotaResetCardsQuery,
+  type QuotaResetCardsResult,
+  type QuotaResetCardUseResult,
+} from '@moonshot-ai/app-core/api';
 
 import { authStore, type AccountDataStatus } from '../stores/auth';
+import { useModelProvider } from './useModelProvider';
 
 export type { AccountDataStatus };
 
@@ -43,6 +52,36 @@ export function useAccount() {
     });
   }
 
+  async function listQuotaResetCards(query?: QuotaResetCardsQuery): Promise<QuotaResetCardsResult> {
+    const result = await useModelProvider().listQuotaResetCards(query);
+    if (result.kind === 'error' && isBusinessMembershipRevokedCode(result.errorCode) && auth.signedIn) {
+      void auth.handleBusinessMembershipRevoked();
+    }
+    return result;
+  }
+
+  async function getQuotaResetCardEligibility(
+    cardId: string,
+    options?: QuotaResetCardActionOptions,
+  ): Promise<QuotaResetCardEligibilityResult> {
+    const result = await useModelProvider().getQuotaResetCardEligibility(cardId, options);
+    if (result.kind === 'error' && isBusinessMembershipRevokedCode(result.errorCode) && auth.signedIn) {
+      void auth.handleBusinessMembershipRevoked();
+    }
+    return result;
+  }
+
+  async function useQuotaResetCard(
+    cardId: string,
+    options?: QuotaResetCardActionOptions,
+  ): Promise<QuotaResetCardUseResult> {
+    const result = await useModelProvider().useQuotaResetCard(cardId, options);
+    if (result.kind === 'error' && isBusinessMembershipRevokedCode(result.errorCode) && auth.signedIn) {
+      void auth.handleBusinessMembershipRevoked();
+    }
+    return result;
+  }
+
   onScopeDispose(() => {
     for (const stop of stopWatchers) stop();
   });
@@ -56,5 +95,8 @@ export function useAccount() {
     businessMember,
     inBusinessWorkspace,
     whenSettled,
+    listQuotaResetCards,
+    getQuotaResetCardEligibility,
+    useQuotaResetCard,
   };
 }

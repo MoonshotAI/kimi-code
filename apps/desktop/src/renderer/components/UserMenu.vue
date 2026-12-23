@@ -435,8 +435,8 @@ watch(overflowWorkspaces, (items) => {
   }
 });
 
-watch([signedIn, client.businessMembershipRevokedOpen], ([nextSignedIn, revokedOpen]) => {
-  if (menuOpen.value && (!nextSignedIn || revokedOpen)) {
+watch(client.businessMembershipRevokedOpen, (revokedOpen) => {
+  if (menuOpen.value && revokedOpen) {
     closeMenu();
   }
 });

@@ -1262,6 +1262,55 @@ export interface AppSkill {
   workspaceDir?: string;
 }
 
+export type AppSkillEntrySource = 'custom' | 'plugin' | 'builtin';
+
+export type AppSkillEntryScope = 'global' | 'project';
+
+export interface AppSkillOverride {
+  source: AppSkillEntrySource;
+  scope?: AppSkillEntryScope;
+  projectId?: string;
+  plugin?: { id: string; name: string };
+}
+
+export interface AppSkillEntry {
+  name: string;
+  description: string;
+  source: AppSkillEntrySource;
+  scope: AppSkillEntryScope;
+  path?: string;
+  projectId?: string;
+  projectDir?: string;
+  plugin?: { id: string; name: string };
+  enabled: boolean;
+  toggleable: boolean;
+  type?: string;
+  overriddenBy?: AppSkillOverride;
+}
+
+export interface AppSkillEntriesQuery {
+  sources?: readonly AppSkillEntrySource[];
+  scopes?: readonly AppSkillEntryScope[];
+  projectId?: string;
+}
+
+export type AppSkillFileTarget =
+  | { path: string; builtin?: never }
+  | { builtin: string; path?: never };
+
+export interface AppSkillFileEntry {
+  path: string;
+  kind: 'file' | 'directory';
+}
+
+export interface AppSkillFileContent {
+  path: string;
+  content: string;
+  encoding: 'utf-8' | 'base64';
+  isBinary: boolean;
+  size: number;
+}
+
 export type AppCapabilityId = 'kimi-cu' | 'kimi-webbridge';
 
 export type AppCapabilityReadiness = 'not_installed' | 'partial' | 'ready' | 'unsupported';
@@ -1286,12 +1335,19 @@ export interface AppCapabilityInstallOptions {
   stopRunningProcesses?: boolean;
 }
 
+export type AppCapabilityUnsupportedReason =
+  | { code: 'macos' }
+  | { code: 'macos-version'; minVersion: string }
+  | { code: 'windows-x64' }
+  | { code: 'platform' };
+
 export interface AppCapabilityStatus {
   id: string;
   pluginId?: string;
   displayName: string;
   description: string;
   supported: boolean;
+  unsupportedReason?: AppCapabilityUnsupportedReason;
   state: AppCapabilityReadiness;
   version?: string;
   steps: AppCapabilityStep[];
@@ -1301,6 +1357,11 @@ export interface AppCapabilityStatus {
 export type AppPluginSource = 'local-path' | 'zip-url' | 'github' | 'git';
 
 export type AppPluginOrigin = 'marketplace' | 'custom' | 'unknown';
+
+export interface AppPluginDiagnostic {
+  severity: 'error' | 'warn' | 'info';
+  message: string;
+}
 
 export interface AppPluginSummary {
   id: string;
@@ -1317,6 +1378,7 @@ export interface AppPluginSummary {
   hookCount: number;
   commandCount: number;
   hasErrors: boolean;
+  diagnostics?: readonly AppPluginDiagnostic[];
   managed?: boolean;
   source: AppPluginSource;
   originalSource?: string;
@@ -1368,6 +1430,87 @@ export interface AppMcpAuthStatus {
 export type AppMcpServerLocator =
   | { source: 'global'; name: string }
   | { source: 'plugin'; pluginId: string; serverName: string };
+
+export type AppMcpEntrySource = 'custom' | 'plugin' | 'managed';
+
+export type AppMcpEntryScope = 'global' | 'project';
+
+export type AppMcpEntryTransport = 'stdio' | 'http' | 'sse';
+
+export type AppMcpEntryConfig = Readonly<Record<string, unknown>>;
+
+export interface AppMcpOverride {
+  source: 'managed';
+}
+
+export interface AppMcpEntry {
+  name: string;
+  source: AppMcpEntrySource;
+  scope: AppMcpEntryScope;
+  configPath?: string;
+  projectId?: string;
+  projectDir?: string;
+  plugin?: { id: string; name: string };
+  description?: string;
+  transport: AppMcpEntryTransport;
+  summary: string;
+  enabled: boolean;
+  editable: boolean;
+  managed: boolean;
+  overriddenBy?: AppMcpOverride;
+}
+
+export interface AppMcpEntriesQuery {
+  sources?: readonly AppMcpEntrySource[];
+  scopes?: readonly AppMcpEntryScope[];
+  projectId?: string;
+}
+
+export type AppMcpEditTarget =
+  | { scope: 'global' }
+  | { scope: 'project'; projectId: string };
+
+export interface AppMcpEntryContent {
+  name: string;
+  scope: AppMcpEntryScope;
+  configPath: string;
+  entry: AppMcpEntryConfig;
+}
+
+export type AppMcpParseErrorCode =
+  | 'invalid-json'
+  | 'empty'
+  | 'missing-name'
+  | 'missing-field'
+  | 'unknown-type'
+  | 'unsupported-type'
+  | 'invalid-value';
+
+export interface AppMcpParsedServer {
+  name: string;
+  transport: AppMcpEntryTransport;
+  entry: AppMcpEntryConfig;
+}
+
+export interface AppMcpParseError {
+  server?: string;
+  code: AppMcpParseErrorCode;
+  field?: string;
+  message: string;
+}
+
+export interface AppMcpParseResult {
+  servers: AppMcpParsedServer[];
+  errors: AppMcpParseError[];
+}
+
+export interface AppMcpServerConflict {
+  name: string;
+  source: AppMcpEntrySource;
+  scope: AppMcpEntryScope;
+  configPath?: string;
+  projectId?: string;
+}
 
 export type AppMcpAuthBeginResult =
   | { status: 'authorization-required'; flowId: string; authorizationUrl: string }
@@ -1588,6 +1731,11 @@ export interface KimiWebApi {
   dismissQuestion(sessionId: string, questionId: string): Promise<InteractionRespondResult>;
   listSkills(sessionId: string, options?: ReadRequestOptions): Promise<AppSkill[]>;
   listSkillsForWorkspace(workspaceId: string, options?: ReadRequestOptions): Promise<AppSkill[]>;
+  listSkillEntries(query?: AppSkillEntriesQuery, options?: ReadRequestOptions): Promise<AppSkillEntry[]>;
+  setSkillEntryEnabled(path: string, enabled: boolean): Promise<AppSkillEntry>;
+  deleteSkillEntry(path: string): Promise<{ ok: true }>;
+  listSkillFiles(target: AppSkillFileTarget): Promise<AppSkillFileEntry[]>;
+  readSkillFile(target: AppSkillFileTarget, file: string): Promise<AppSkillFileContent>;
   activateSkill(sessionId: string, skillName: string, args?: string, attachments?: AppSkillAttachment[], options?: AppSkillActivationOptions): Promise<{ activated: true; skillName: string }>;
   listCapabilities(): Promise<AppCapabilityStatus[]>;
   getCapability(capabilityId: string): Promise<AppCapabilityStatus>;
@@ -1597,15 +1745,30 @@ export interface KimiWebApi {
   getPluginInfo(pluginId: string, locale?: string): Promise<AppPluginCapabilities>;
   previewPlugin(input: { marketplaceId: string; expectedVersion?: string; expectedSha256?: string; locale?: string }): Promise<AppPluginCapabilities>;
   listPluginMarketplace(): Promise<AppPluginMarketplaceEntry[]>;
-  installPlugin(input: string | { marketplaceId: string; expectedVersion?: string; expectedSha256?: string }): Promise<AppPluginSummary>;
+  installPlugin(
+    input: string | { marketplaceId: string; expectedVersion?: string; expectedSha256?: string },
+    options?: { overwrite?: boolean },
+  ): Promise<AppPluginSummary>;
   setPluginEnabled(pluginId: string, enabled: boolean): Promise<{ ok: true }>;
   removePlugin(pluginId: string): Promise<{ ok: true }>;
+  reloadPlugins(): Promise<{ ok: true }>;
   getMcpAuthStatuses(options?: { cwd?: string }): Promise<AppMcpAuthStatus[]>;
   inspectMcpAuthStatuses(locators: AppMcpServerLocator[], options?: { cwd?: string }): Promise<AppMcpAuthStatus[]>;
   beginMcpAuth(locator: AppMcpServerLocator, options?: { cwd?: string }): Promise<AppMcpAuthBeginResult>;
   completeMcpAuth(input: { flowId: string; timeoutMs?: number; signal?: AbortSignal }): Promise<null>;
   cancelMcpAuth(flowId: string): Promise<null>;
   resetMcpAuth(locator: AppMcpServerLocator, options?: { cwd?: string }): Promise<null>;
+  listMcpEntries(query?: AppMcpEntriesQuery, options?: ReadRequestOptions): Promise<AppMcpEntry[]>;
+  readMcpEntry(target: AppMcpEditTarget, name: string): Promise<AppMcpEntryContent>;
+  parseMcpEntries(text: string, options?: ReadRequestOptions): Promise<AppMcpParseResult>;
+  saveMcpEntries(
+    target: AppMcpEditTarget,
+    mode: 'create' | 'update',
+    servers: readonly { name: string; entry: AppMcpEntryConfig }[],
+    options?: { overwrite?: boolean },
+  ): Promise<AppMcpEntry[]>;
+  setMcpEntryEnabled(target: AppMcpEditTarget, name: string, enabled: boolean): Promise<AppMcpEntry>;
+  deleteMcpEntry(target: AppMcpEditTarget, name: string): Promise<{ ok: true }>;
   listDirectory(sessionId: string, input: { path?: string; depth?: number; includeGitStatus?: boolean; showHidden?: boolean; allowIgnoredGlobs?: string[]; allowExternalSymlinks?: boolean }): Promise<{ items: FsEntry[]; childrenByPath?: Record<string, FsEntry[]>; truncated: boolean }>;
   listWorkspaceDirectory(workspace: string, input: { path?: string; depth?: number; showHidden?: boolean; allowIgnoredGlobs?: string[]; allowExternalSymlinks?: boolean }): Promise<{ items: FsEntry[]; childrenByPath?: Record<string, FsEntry[]>; truncated: boolean }>;
   readFile(sessionId: string, input: { path: string; offset?: number; length?: number; allowExternalSymlinks?: boolean }): Promise<{ path: string; content: string; encoding: 'utf-8' | 'base64'; size: number; truncated: boolean; etag: string; mime: string; languageId?: string; lineCount?: number; isBinary: boolean }>;
@@ -1694,6 +1857,15 @@ export interface KimiWebApi {
   getUserInfo(): Promise<ManagedUserInfoResult>;
   listManagedWorkspaces(): Promise<ManagedWorkspacesResult>;
   switchManagedWorkspace(target: ManagedWorkspaceTarget): Promise<ManagedWorkspaceSwitchResult>;
+  listQuotaResetCards(query?: QuotaResetCardsQuery): Promise<QuotaResetCardsResult>;
+  getQuotaResetCardEligibility(
+    cardId: string,
+    options?: QuotaResetCardActionOptions,
+  ): Promise<QuotaResetCardEligibilityResult>;
+  useQuotaResetCard(
+    cardId: string,
+    options?: QuotaResetCardActionOptions,
+  ): Promise<QuotaResetCardUseResult>;
   getOAuthRegion(): Promise<OAuthRegion | null>;
   getClientConfig(name: string, options?: ReadRequestOptions): Promise<unknown>;
   getResourceConfigItem(
@@ -1848,6 +2020,78 @@ export type ManagedWorkspaceSwitchResult =
       readonly warning?: string;
     }
   | { readonly kind: 'error'; readonly message: string; readonly status?: number; readonly errorCode?: string };
+
+export type QuotaResetCardStatus = 'available' | 'used' | 'expired';
+
+export interface QuotaResetCard {
+  readonly id: string;
+  readonly cardName: string;
+  readonly status: QuotaResetCardStatus;
+  readonly expiredAt: string;
+  readonly usedAt?: string;
+}
+
+export type QuotaResetIneligibleReason =
+  | 'none'
+  | 'not_paid_member'
+  | 'no_quota_used'
+  | 'card_expired'
+  | 'card_used'
+  | 'processing'
+  | 'unspecified';
+
+export interface QuotaResetCardsQuery {
+  readonly pageSize?: number;
+  readonly pageToken?: string;
+  readonly language?: string;
+}
+
+export interface QuotaResetCardActionOptions {
+  readonly language?: string;
+}
+
+export type QuotaResetCardsResult =
+  | {
+      readonly kind: 'ok';
+      readonly availableCards: readonly QuotaResetCard[];
+      readonly historyCards: readonly QuotaResetCard[];
+      readonly nextPageToken?: string;
+    }
+  | {
+      readonly kind: 'error';
+      readonly message: string;
+      readonly status?: number;
+      readonly errorCode?: string;
+    };
+
+export type QuotaResetCardEligibilityResult =
+  | {
+      readonly kind: 'ok';
+      readonly usable: boolean;
+      readonly reason: QuotaResetIneligibleReason;
+      readonly isLegacyPlan: boolean;
+      readonly resetCode5h: boolean;
+      readonly resetCode7d: boolean;
+    }
+  | {
+      readonly kind: 'error';
+      readonly message: string;
+      readonly status?: number;
+      readonly errorCode?: string;
+    };
+
+export type QuotaResetCardUseResult =
+  | {
+      readonly kind: 'ok';
+      readonly card: QuotaResetCard;
+      readonly quotaRefreshed: boolean;
+    }
+  | {
+      readonly kind: 'error';
+      readonly message: string;
+      readonly status?: number;
+      readonly errorCode?: string;
+    };
 
 export const BUSINESS_WORKSPACE_DISABLED_ERROR_CODE = 'business_workspace_disabled';
 

@@ -43,13 +43,14 @@ export function quote(text: string): string {
 function approvalCheck(expectation: ApprovalExpectation): string {
   const { added, removed } = wantedChanges(expectation);
   const changes = [...added.map((line) => `新增${quote(line)}`), ...removed.map((line) => `删除${quote(line)}`)];
-  return `检查审批：${expectation.name}${quote(expectation.target)}${changes.length === 0 ? '' : `，改动里${changes.join('、')}`}`;
+  const from = expectation.from === undefined ? '' : `，来自子 agent ${quote(expectation.from)}`;
+  return `检查审批：${expectation.name}${quote(expectation.target)}${from}${changes.length === 0 ? '' : `，改动里${changes.join('、')}`}`;
 }
 
 function toolCheck(expectation: ToolExpectation): string {
-  if (expectation.name === 'WaitFor') {
+  if (expectation.name === 'TaskOutput') {
     const outcome = waitOutcome(expectation);
-    return `检查工具卡：WaitFor ${outcome === undefined ? '正在等后台任务' : `等待结束，${WAIT_OUTCOME_WORDS[outcome]}`}`;
+    return `检查工具卡：TaskOutput ${outcome === undefined ? '正在等后台任务' : `等待结束，${WAIT_OUTCOME_WORDS[outcome]}`}`;
   }
   const output = wantedOutput(expectation);
   const printed = output === undefined ? '' : `，输出里有${quote(output)}`;
@@ -177,7 +178,7 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   editGlobalInstructions: (_, draft, action) => `用户在全局 AGENTS.md 中${action === 'save' ? '保存' : '放弃'}修改${quote(draft)}`,
   setSubagentModel: (name) => `用户在设置里把子 agent 的模型换成${quote(name)}`,
   setThinkingEffort: (effort) => `用户把思考强度调成${quote(effort)}`,
-  installPlugin: (name) => `用户从插件市场安装插件${quote(name)}，被问到是否信任第三方来源时选信任`,
+  installPlugin: (name, options) => `用户从插件市场安装插件${quote(name)}，被问到是否信任第三方来源时选信任${options?.asksToAuthorize === undefined ? '' : `，浏览器随后打开${quote(options.asksToAuthorize)}的授权页`}`,
   setPluginEnabled: (name, enabled) => (enabled ? `用户在已安装的插件里重新打开${quote(name)}` : `用户在已安装的插件里关掉${quote(name)}`),
   uninstallPlugin: (name) => `用户卸载插件${quote(name)}，并在确认框里确认`,
   authorizeMcp: (server) => `产品请用户授权 MCP 服务${quote(server)}，用户在浏览器打开的授权页里点 Approve，产品连上了它`,

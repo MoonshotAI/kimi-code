@@ -16,7 +16,6 @@ import {
   taskStop,
   todoList,
   updateGoal,
-  waitFor,
   write,
   type AgentArgs,
   type AskUserQuestionArgs,
@@ -28,8 +27,8 @@ import {
   type ReadArgs,
   type ReplyStep,
   type SkillArgs,
+  type TaskOutputArgs,
   type TaskStopArgs,
-  type WaitForArgs,
   type WriteArgs,
 } from '@moonshot-ai/testkit/model';
 import { test as base, expect } from 'vitest';
@@ -43,11 +42,6 @@ const test = base.extend<ScenarioFixtures>(
     config: {
       models: { [SECOND_MODEL]: { provider: FAKE_PROVIDER_DEFAULTS.alias, model: 'testkit-model-2', maxContextSize: FAKE_PROVIDER_DEFAULTS.maxContextSize } },
       extra: {
-        experimental: {
-          cli: {
-            wait_for: true,
-          },
-        },
         secondary_model: {
           models: { [FAKE_PROVIDER_DEFAULTS.alias]: 'the default model', [SECOND_MODEL]: 'a second model' },
         },
@@ -86,7 +80,7 @@ const EVERY_ARGUMENT: readonly ReplyStep[] = [
     run_in_background: true,
     model: SECOND_MODEL,
   } satisfies Required<AgentArgs>),
-  waitFor({ timeout: 5, task_id: 'task-1' } satisfies Required<WaitForArgs>),
+  taskOutput({ timeout: 5, task_id: 'task-1' } satisfies Required<TaskOutputArgs>),
   taskOutput('task-1'),
   taskStop({ task_id: 'task-1', reason: 'done' } satisfies Required<TaskStopArgs>),
   todoList([{ title: 't', status: 'in_progress' }]),

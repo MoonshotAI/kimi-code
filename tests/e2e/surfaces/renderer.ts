@@ -8,6 +8,7 @@ import type { Locator, Page } from '@playwright/test';
 import type { DriverEvidence } from '../support/record-data';
 import {
   APPROVAL_PENDING,
+  APPROVAL_SUBAGENT,
   PLAN_REVIEW_PENDING,
   describeApproval,
   describeTodos,
@@ -22,6 +23,7 @@ import {
   changedLinesOf,
   describeChanges,
   missingChanges,
+  wrongSubagent,
   type ApprovalExpectation,
   type Control,
   type ChangedLines,
@@ -47,6 +49,7 @@ import {
   type PermissionMode,
   type GoalAction,
   type GoalState,
+  type InstallPluginOptions,
   type PlanModeState,
   type WorktreeRecovery,
   type ToolExpectation,
@@ -64,18 +67,17 @@ import {
   type TurnChanges,
 } from '../support/verbs';
 import { mismatch, observe, ObservedMismatch, sameRows } from './observation';
-import { MissingPlugin, MY_PLUGINS, PLUGIN_ROW, PLUGIN_ROW_NAME, readPlugins, type PluginView } from './plugin-list';
+import { MissingPlugin, PLUGIN_ROW, PLUGIN_ROW_NAME, readPlugins, type PluginView } from './plugin-list';
 import { terminalPrompt, waitForTerminalEcho } from './terminal-echo';
 import { visibleTexts } from './visible-text';
 import { type SessionRowReading, type SessionTarget, waitForSessionBadge, waitForSessionTitles, waitForSidebarSessions } from './session-list';
 
 const REJECTION_NOTICE = 'was not run because the user rejected the approval request';
-const TOOL_LABELS: Readonly<Record<Exclude<ToolName, 'AskUserQuestion'>, string>> = { Read: 'Read', Edit: 'Edit', Write: 'Write', Bash: 'Run', WaitFor: 'Wait' };
-const WAIT_SHOWS: { readonly [O in WaitOutcome | 'running']: RegExp } = {
-  running: /^Waiting for /,
-  finished: /^A task finished$/,
-  interrupted: /^Wait interrupted by new input$/,
-  'timed out': /^(?:Timed out|\d+ still running)$/,
+const TOOL_LABELS: Readonly<Record<Exclude<ToolName, 'AskUserQuestion'>, string>> = { Read: 'Read', Edit: 'Edit', Write: 'Write', Bash: 'Run', TaskOutput: 'Read Task Output' };
+const WAIT_SHOWS: { readonly [O in WaitOutcome]: RegExp } = {
+  finished: /^output_status: completed\b/,
+  interrupted: /^output_status: interrupted\b/,
+  'timed out': /^output_status: timed_out\b/,
 };
 const OUTPUT_PANEL = 'Output';
 const PANEL_BODY = 'xpath=ancestor::*[2]/following-sibling::*[1]';
@@ -167,20 +169,25 @@ const ARCHIVED_SETTINGS = 'Archived Sessions';
 const AGENT_SETTINGS = 'Agent & Sessions';
 const GLOBAL_INSTRUCTIONS = 'Global AGENTS.md';
 const SUBAGENT_MODELS = 'Available models';
-const PLUGINS_SETTINGS = 'Plugins';
+const EXTENSIONS_ENTRY = 'Extensions';
+const MARKETPLACE_TAB = 'Marketplace';
+const INSTALLED_TAB = 'Installed';
+const PLUGINS_TAB = 'Plugins';
+const MCP_TAB = 'MCP';
+const EXTENSIONS_PAGE = 'section.ext-page';
 const INSTALL_PLUGIN = 'Install';
 const PLUGIN_ENABLED = 'Enabled';
 const PLUGIN_MORE_ACTIONS = 'More actions';
 const UNINSTALL_PLUGIN = 'Uninstall';
+const UNINSTALL_PLUGIN_MENU_ITEM = 'Uninstall plugin';
 const UNINSTALL_PLUGIN_CONFIRM = 'Uninstall plugin';
-const PLUGIN_ROW_MAIN = 'button.plugin-row__main';
+const PLUGIN_ROW_MAIN = 'button.ext-item__main';
 const PLUGIN_DETAILS = 'section.plugin-details';
 const PLUGIN_CAPABILITY_GROUP = 'section.plugin-capabilities__group';
-const PLUGIN_APPS = 'Apps';
-const PLUGIN_APP = 'li.plugin-capabilities__item';
-const PLUGIN_APP_NAME = '.plugin-capabilities__name';
-const CONNECT_PLUGIN_APP = 'Connect';
-const PLUGIN_APP_CONNECTED = 'Connected';
+const PLUGIN_APP = 'li.ext-item';
+const PLUGIN_APP_NAME = '.ext-item__name';
+const CONNECT_PLUGIN_APP = 'Authorize';
+const PLUGIN_APP_CONNECTED = 'Authorized';
 const MCP_AUTH_CARD = '.mcp-auth-card';
 const MCP_AUTH_URL = '.mcp-auth-url';
 const OPEN_MCP_AUTHORIZATION = 'Open authorization page';
@@ -485,6 +492,10 @@ function cardShows(lines: readonly string[], { name, target }: ApprovalExpectati
   if (titles.length !== 1 || titles[0] !== name) return false;
   if (name === 'Bash') return lines.includes(`${COMMAND_PROMPT}${target}`);
   return lines.some((line) => namesFile(line, target, workspace));
+}
+
+function cardSubagent(lines: readonly string[]): string | undefined {
+  return lines.find((line) => line.startsWith(APPROVAL_SUBAGENT))?.slice(APPROVAL_SUBAGENT.length);
 }
 
 function cardChanges(lines: readonly string[]): ChangedLines {
@@ -1463,6 +1474,10 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     if (!cardShows(lines, expectation, this.workspace)) {
       throw new Error(`expectApproval() found an approval, but it does not show ${wanted}. The approval shows:\n${lines.join('\n')}\n${await this.describe()}`);
     }
+    const from = cardSubagent(lines);
+    if (expectation.from !== undefined && from !== expectation.from) {
+      throw new Error(`expectApproval() found the approval, but ${wrongSubagent(expectation.from, from)}. The approval shows:\n${lines.join('\n')}\n${await this.describe()}`);
+    }
     const shown = cardChanges(lines);
     const missing = missingChanges(expectation, shown);
     if (missing.length > 0) {
@@ -1658,32 +1673,34 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.closeSettings(verb, settings);
   }
 
-  async installPlugin(name: string): Promise<void> {
-    const settings = await this.openSettings('installPlugin()', PLUGINS_SETTINGS);
+  async installPlugin(name: string, { asksToAuthorize }: InstallPluginOptions = {}): Promise<void> {
+    const extensions = await this.openPlugins('installPlugin()', 'marketplace');
     try {
-      const row = await this.pluginRow('installPlugin()', settings, name, 'marketplace');
+      const row = await this.pluginRow('installPlugin()', extensions, name, 'marketplace');
       const install = row.getByRole('button', { name: INSTALL_PLUGIN, exact: true });
       if ((await install.count()) === 0) {
         throw new Error(`installPlugin() found ${JSON.stringify(name)} already installed: the row has no ${JSON.stringify(INSTALL_PLUGIN)} button and reads ${JSON.stringify(squashed((await row.textContent()) ?? ''))}.\n${await this.describe()}`);
       }
+      await row.hover({ timeout: TIMEOUTS.wait });
       await this.press('installPlugin()', `${INSTALL_PLUGIN} on ${name}`, install);
       const failure = await this.wait(`${name} to finish installing`, async () => {
+        if (await extensions.getByRole('tab', { name: MCP_TAB, exact: true, selected: true }).isVisible()) return [];
         const error = row.getByRole('alert');
         if ((await error.count()) > 0) return (await error.allTextContents()).map(squashed);
         return (await row.getByRole('switch', { name: PLUGIN_ENABLED, exact: true }).isVisible()) && (await install.count()) === 0 ? [] : undefined;
       });
       if (failure.length > 0) throw new Error(`installPlugin() saw ${name} fail to install: ${JSON.stringify(failure)}\n${await this.describe()}`);
+      if (asksToAuthorize !== undefined) await this.openAuthorizationPage('installPlugin()', asksToAuthorize);
     } finally {
-      await this.closeSettings('installPlugin()', settings);
+      await this.closePlugins('installPlugin()', extensions);
     }
   }
 
   async setPluginEnabled(name: string, enabled: boolean): Promise<void> {
     const verb = 'setPluginEnabled()';
-    const settings = await this.openSettings(verb, PLUGINS_SETTINGS);
+    const extensions = await this.openPlugins(verb, 'installed');
     try {
-      await this.press(verb, `the ${JSON.stringify(MY_PLUGINS)} view`, settings.getByRole('tab', { name: MY_PLUGINS, exact: true }));
-      const row = await this.pluginRow(verb, settings, name, 'installed');
+      const row = await this.pluginRow(verb, extensions, name, 'installed');
       const toggle = row.getByRole('switch', { name: PLUGIN_ENABLED, exact: true });
       const wanted = String(enabled);
       if ((await toggle.getAttribute('aria-checked', { timeout: TIMEOUTS.wait })) === wanted) {
@@ -1697,19 +1714,19 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       });
       if (failure.length > 0) throw new Error(`${verb} saw ${name} fail to turn ${enabled ? 'on' : 'off'}: ${JSON.stringify(failure)}\n${await this.describe()}`);
     } finally {
-      await this.closeSettings(verb, settings);
+      await this.closePlugins(verb, extensions);
     }
   }
 
   async uninstallPlugin(name: string): Promise<void> {
     const verb = 'uninstallPlugin()';
-    const settings = await this.openSettings(verb, PLUGINS_SETTINGS);
+    const extensions = await this.openPlugins(verb, 'installed');
     const confirm = this.page.getByRole('dialog', { name: UNINSTALL_PLUGIN_CONFIRM, exact: true });
     try {
-      await this.press(verb, `the ${JSON.stringify(MY_PLUGINS)} view`, settings.getByRole('tab', { name: MY_PLUGINS, exact: true }));
-      const row = await this.pluginRow(verb, settings, name, 'installed');
+      const row = await this.pluginRow(verb, extensions, name, 'installed');
+      await row.hover({ timeout: TIMEOUTS.wait });
       await this.press(verb, `${JSON.stringify(PLUGIN_MORE_ACTIONS)} on ${name}`, row.getByRole('button', { name: PLUGIN_MORE_ACTIONS, exact: true }));
-      await this.press(verb, `${JSON.stringify(UNINSTALL_PLUGIN)} in the menu of ${name}`, this.page.getByRole('menuitem', { name: UNINSTALL_PLUGIN, exact: true }));
+      await this.press(verb, `${JSON.stringify(UNINSTALL_PLUGIN_MENU_ITEM)} in the menu of ${name}`, this.page.getByRole('menuitem', { name: UNINSTALL_PLUGIN_MENU_ITEM, exact: true }));
       await this.wait(`the ${JSON.stringify(UNINSTALL_PLUGIN_CONFIRM)} confirmation`, async () => ((await confirm.isVisible()) ? true : undefined));
       await this.press(verb, `${JSON.stringify(UNINSTALL_PLUGIN)} in the confirmation`, confirm.getByRole('button', { name: UNINSTALL_PLUGIN, exact: true }));
       const failure = await this.wait(`${name} to leave the installed plugins`, async () => {
@@ -1723,7 +1740,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
         await this.page.keyboard.press('Escape');
         await this.wait('the uninstall confirmation to close', async () => ((await confirm.isVisible()) ? undefined : true));
       }
-      await this.closeSettings(verb, settings);
+      await this.closePlugins(verb, extensions);
     }
   }
 
@@ -1760,6 +1777,10 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
   }
 
   async closeAuthorizationPage(app: string): Promise<void> {
+    await this.browser.close(await this.openAuthorizationPage('closeAuthorizationPage()', app));
+  }
+
+  private async openAuthorizationPage(verb: string, app: string): Promise<string> {
     const wanted = authorizationPageTitle(app);
     const result = await this.wait(`the browser to show the authorization page of ${app}`, async () => {
       const titles: string[] = [];
@@ -1772,19 +1793,18 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       return titles.length > 0 && titles.every((title) => /^Authorize \S/u.test(title)) ? { titles } : undefined;
     });
     if (result.url === undefined) {
-      throw new Error(`closeAuthorizationPage() expected ${JSON.stringify(wanted)}, but the browser shows ${JSON.stringify(result.titles)}.\n${await this.describe()}`);
+      throw new Error(`${verb} expected ${JSON.stringify(wanted)}, but the browser shows ${JSON.stringify(result.titles)}.\n${await this.describe()}`);
     }
-    await this.browser.close(result.url);
+    return result.url;
   }
 
   async connectPluginApp(plugin: string, app: string): Promise<void> {
     const verb = 'connectPluginApp()';
-    const settings = await this.openSettings(verb, PLUGINS_SETTINGS);
+    const extensions = await this.openPlugins(verb, 'installed');
     try {
-      await this.press(verb, `the ${JSON.stringify(MY_PLUGINS)} view`, settings.getByRole('tab', { name: MY_PLUGINS, exact: true }));
-      const row = await this.pluginRow(verb, settings, plugin, 'installed');
+      const row = await this.pluginRow(verb, extensions, plugin, 'installed');
       await this.press(verb, `the details of ${plugin}`, row.locator(PLUGIN_ROW_MAIN));
-      const apps = settings.locator(PLUGIN_DETAILS).locator(PLUGIN_CAPABILITY_GROUP).filter({ has: this.page.getByRole('heading', { name: PLUGIN_APPS, exact: true }) });
+      const apps = extensions.locator(PLUGIN_DETAILS).locator(PLUGIN_CAPABILITY_GROUP).filter({ has: this.page.getByRole('heading', { name: /^MCP/u }) });
       const item = apps.locator(PLUGIN_APP).filter({ has: this.page.locator(PLUGIN_APP_NAME).getByText(app, { exact: true }) });
       const connect = item.getByRole('button', { name: CONNECT_PLUGIN_APP, exact: true });
       const connected = item.getByText(PLUGIN_APP_CONNECTED, { exact: true });
@@ -1807,7 +1827,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       });
       if (failed.length > 0) throw new Error(`${verb} approved the authorization page of ${app}, but the details of ${plugin} say ${JSON.stringify(failed)}.\n${await this.describe()}`);
     } finally {
-      await this.closeSettings(verb, settings);
+      await this.closePlugins(verb, extensions);
     }
   }
 
@@ -1821,6 +1841,51 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
 
   private isSignInPage(url: string): boolean {
     return this.kimi?.account.signIns().some((login) => opensVerification(url, login)) === true;
+  }
+
+  private async openPlugins(verb: string, tab: 'marketplace' | 'installed'): Promise<Locator> {
+    if (!(await this.idle())) {
+      throw new Error(`${verb} needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
+    }
+    const extensions = this.page.locator(EXTENSIONS_PAGE);
+    if (!(await extensions.isVisible())) {
+      await this.press(verb, `the ${EXTENSIONS_ENTRY} button`, this.page.getByRole('button', { name: EXTENSIONS_ENTRY, exact: true }).first());
+      await this.wait(`the ${EXTENSIONS_ENTRY} page to open`, async () => ((await extensions.isVisible()) ? true : undefined));
+    }
+    const tabName = tab === 'marketplace' ? MARKETPLACE_TAB : INSTALLED_TAB;
+    await this.press(verb, `the ${tabName} tab`, extensions.getByRole('tab', { name: tabName, exact: true }));
+    if (tab === 'installed') {
+      const pluginsTab = extensions.getByRole('tab', { name: PLUGINS_TAB, exact: true });
+      await this.wait(`the ${PLUGINS_TAB} tab to appear`, async () => ((await pluginsTab.isVisible()) ? true : undefined));
+      if ((await pluginsTab.getAttribute('aria-selected')) !== 'true') {
+        await this.press(verb, `the ${PLUGINS_TAB} tab`, pluginsTab);
+      }
+    }
+    return extensions;
+  }
+
+  private async closePlugins(verb: string, extensions: Locator): Promise<void> {
+    const details = extensions.locator(PLUGIN_DETAILS);
+    if (await details.isVisible()) {
+      await this.press(verb, 'the Back button in the plugin details', extensions.locator('.plugin-details__header').getByRole('button', { name: 'Back', exact: true }));
+      await this.wait('the plugin details to close', async () => ((await details.isVisible()) ? undefined : true));
+    }
+    const entry = this.page.getByRole('button', { name: EXTENSIONS_ENTRY, exact: true }).first();
+    const openedBefore = new Set(this.browser.opened());
+    await this.press(verb, `the ${EXTENSIONS_ENTRY} button`, entry);
+    if (this.browser.opened().some((opened) => !openedBefore.has(opened))) {
+      let closed = true;
+      try {
+        await until(`the ${EXTENSIONS_ENTRY} page to close`, async () => ((await extensions.isVisible()) ? undefined : true), { timeoutMs: REVEAL_MS });
+      } catch {
+        closed = false;
+      }
+      if (!closed) {
+        await this.page.bringToFront();
+        await this.press(verb, `the ${EXTENSIONS_ENTRY} button`, entry);
+      }
+    }
+    await this.wait('the extensions page to close and the message input to come back', async () => (!(await extensions.isVisible()) && (await this.composer().isVisible()) ? true : undefined));
   }
 
   private async pluginRow(verb: string, settings: Locator, name: string, view: PluginView): Promise<Locator> {
@@ -1922,7 +1987,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     let waitingForApproval = false;
     const observation = this.settleConversation(`the tool ${wanted}`, async () => {
       if (expectation.status === 'running' && (await this.idle()) && !(await this.approvalShown())) return false;
-      stuck.push(...(await this.unfoldGroups(expectation.name === 'WaitFor' ? this.turnWithSteered() : this.turnItems())));
+      stuck.push(...(await this.unfoldGroups(expectation.name === 'TaskOutput' ? this.turnWithSteered() : this.turnItems())));
       if (await this.showsTool(expectation, stuck)) return true;
       waitingForApproval = expectation.status === 'running' && (await this.approvalShown());
       return waitingForApproval;
@@ -4467,7 +4532,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
   }
 
   private async showsTool(expectation: ToolExpectation, stuck: string[]): Promise<boolean> {
-    if (expectation.name === 'WaitFor') return this.showsWait(expectation);
+    if (expectation.name === 'TaskOutput') return this.showsWait(expectation);
     if (expectation.name === 'AskUserQuestion') {
       const asked = [...(await this.askedAnswers()).map((row) => row.question), ...(await this.unansweredQuestions())];
       return asked.includes(expectation.target);
@@ -4489,10 +4554,11 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
   }
 
   private async showsWait(expectation: WaitExpectation): Promise<boolean> {
-    const cards = this.turnWithSteered()
+    const outcome = waitOutcome(expectation);
+    const labelled = this.turnWithSteered()
       .locator(`${BLOCK}:not(${REPLY})`)
-      .filter({ has: this.page.getByText(TOOL_LABELS.WaitFor, { exact: true }).and(this.page.locator(ON_A_CARD)) })
-      .filter({ has: this.page.getByText(WAIT_SHOWS[waitOutcome(expectation) ?? 'running']) });
+      .filter({ has: this.page.getByText(TOOL_LABELS.TaskOutput, { exact: true }).and(this.page.locator(ON_A_CARD)) });
+    const cards = outcome === undefined ? labelled : labelled.filter({ has: this.page.getByText(WAIT_SHOWS[outcome]) });
     const count = await cards.count();
     for (let index = 0; index < count; index += 1) {
       if ((await this.toolStatus(cards.nth(index))) === expectation.status) return true;

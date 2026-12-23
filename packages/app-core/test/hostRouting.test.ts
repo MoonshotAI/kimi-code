@@ -52,11 +52,30 @@ function client(workspaces: AppWorkspace[], overrides: Record<string, unknown> =
       submitPrompt: vi.fn(async () => ({})),
       updateSession: vi.fn(async () => ({})),
       getPluginInfo: vi.fn(async () => ({})),
+      listSkillEntries: vi.fn(async () => []),
+      setSkillEntryEnabled: vi.fn(async () => ({})),
+      deleteSkillEntry: vi.fn(async () => ({ ok: true as const })),
+      listMcpEntries: vi.fn(async () => []),
+      readMcpEntry: vi.fn(async () => ({})),
+      parseMcpEntries: vi.fn(async () => ({ servers: [], errors: [] })),
+      saveMcpEntries: vi.fn(async () => []),
+      setMcpEntryEnabled: vi.fn(async () => ({})),
+      deleteMcpEntry: vi.fn(async () => ({ ok: true as const })),
       listCapabilities: vi.fn(async () => []),
       getAuth: vi.fn(async () => ({})),
       getUserInfo: vi.fn(async () => ({})),
       listManagedWorkspaces: vi.fn(async () => ({ kind: 'ok', workspaces: [] })),
       switchManagedWorkspace: vi.fn(async () => ({ kind: 'ok', provider: 'kimi-code', target: { kind: 'personal' } })),
+      listQuotaResetCards: vi.fn(async () => ({ kind: 'ok', availableCards: [], historyCards: [] })),
+      getQuotaResetCardEligibility: vi.fn(async () => ({
+        kind: 'ok',
+        usable: true,
+        reason: 'none',
+        isLegacyPlan: false,
+        resetCode5h: true,
+        resetCode7d: false,
+      })),
+      useQuotaResetCard: vi.fn(async () => ({ kind: 'error', message: 'unused' })),
       getUsage: vi.fn(async () => ({})),
       deleteWorkspace: vi.fn(async () => undefined),
       openInApp: vi.fn(async () => undefined),
@@ -143,6 +162,15 @@ describe('HostRouter', () => {
     await api.readHostFileContent('/same/path');
     await api.uploadFile({ file: new Blob(['x']) });
     await api.getPluginInfo('plugin');
+    await api.listSkillEntries({ sources: ['custom'], scopes: ['global'] });
+    await api.setSkillEntryEnabled('/skills/notes/SKILL.md', false);
+    await api.deleteSkillEntry('/skills/notes/SKILL.md');
+    await api.listMcpEntries({ sources: ['custom'], scopes: ['global'] });
+    await api.readMcpEntry({ scope: 'global' }, 'pg');
+    await api.parseMcpEntries('{}');
+    await api.saveMcpEntries({ scope: 'global' }, 'create', [{ name: 'pg', entry: { command: 'npx' } }]);
+    await api.setMcpEntryEnabled({ scope: 'global' }, 'pg', false);
+    await api.deleteMcpEntry({ scope: 'global' }, 'pg');
     await api.listCapabilities();
     await api.getAuth();
     await api.getUserInfo();
@@ -151,7 +179,7 @@ describe('HostRouter', () => {
     await api.putHost('dev', { host: 'dev' });
     await api.testHost({ host: 'dev' });
 
-    for (const method of ['listModels', 'readHostFileContent', 'uploadFile', 'getPluginInfo', 'listCapabilities', 'getAuth', 'getUserInfo', 'getUsage', 'setConfig', 'putHost', 'testHost'] as const) {
+    for (const method of ['listModels', 'readHostFileContent', 'uploadFile', 'getPluginInfo', 'listSkillEntries', 'setSkillEntryEnabled', 'deleteSkillEntry', 'listMcpEntries', 'readMcpEntry', 'parseMcpEntries', 'saveMcpEntries', 'setMcpEntryEnabled', 'deleteMcpEntry', 'listCapabilities', 'getAuth', 'getUserInfo', 'getUsage', 'setConfig', 'putHost', 'testHost'] as const) {
       expect(local.api[method]).toHaveBeenCalledTimes(1);
       expect(remote.api[method]).not.toHaveBeenCalled();
     }

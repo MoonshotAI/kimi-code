@@ -1,12 +1,14 @@
 import { TestkitError } from '#/errors';
-import { openaiRequestProblems } from '#/model/acceptance/openai';
-import { emissionsOf, type Emission } from '#/model/emission';
+import { openaiRejections } from '#/model/acceptance/openai';
+import { deltasOf, emissionsOf, unsignedText, type Emission } from '#/model/emission';
 import {
   jsonResponse,
   SSE_HEADERS,
   sseData,
+  type EncodeContext,
   type ProtocolCodec,
   type ResolvedUsage,
+  type StreamEncoding,
 } from '#/model/protocols/codec';
 import { pickedFields, promptSegment, type PromptPrefix } from '#/model/prompt-cache';
 import { asArray, asRecord, contentPartsOf, optionalString, stringOf } from '#/model/protocols/json';
@@ -18,7 +20,7 @@ export const openaiCodec: ProtocolCodec = {
   name: 'openai',
   matches: (path) => path.endsWith('/chat/completions'),
   parseRequest,
-  requestProblems: openaiRequestProblems,
+  rejections: openaiRejections,
   promptPrefix,
   encodeStream(step, context) {
     const emissions = emissionsOf(step, (callIndex, call) => context.callId(callIndex, call));
@@ -28,9 +30,11 @@ export const openaiCodec: ProtocolCodec = {
         object: 'chat.completion.chunk',
         created: 0,
         model: context.model,
+        ...(context.asServed === true ? { system_fingerprint: 'fp_testkit' } : {}),
         choices: [{ index: 0, delta, finish_reason: finishReason }],
-        usage,
+        usage: usage ?? (context.asServed === true ? null : undefined),
       });
+    if (context.asServed === true) return streamAsServed(step, emissions, chunk, context);
     return {
       headers: SSE_HEADERS,
       segments: emissions.map((emission, unit) => ({
@@ -87,10 +91,41 @@ export const openaiCodec: ProtocolCodec = {
   },
 };
 
+function streamAsServed(
+  step: ReplyStep,
+  emissions: readonly Emission[],
+  chunk: (delta: Record<string, unknown>, finishReason: string | null) => string,
+  context: EncodeContext,
+): StreamEncoding {
+  const opening = [': keep-alive\n\n', chunk({ role: 'assistant', content: '' }, null)];
+  const usage = usageOf(context.usage);
+  const usageChunk = usage === undefined ? [] : [sseData({ id: context.responseId, object: 'chat.completion.chunk', created: 0, model: context.model, system_fingerprint: 'fp_testkit', choices: [], usage })];
+  return {
+    headers: SSE_HEADERS,
+    segments: emissions.flatMap((emission, unit) => [...(unit === 0 ? opening : []), ...splitDeltas(emission).map((delta) => chunk(delta, null))].map((data) => ({ unit, data }))),
+    trailer: [...(emissions.length === 0 ? opening : []), chunk({}, finishReasonOf(step)), ...usageChunk, 'data: [DONE]\n\n'],
+    usageOnly: usageChunk[0],
+  };
+}
+
+function splitDeltas(emission: Emission): Record<string, unknown>[] {
+  switch (emission.type) {
+    case 'text':
+      return deltasOf(unsignedText(emission), true).map((content) => ({ content }));
+    case 'think':
+      return emission.signature === undefined ? deltasOf(emission.text, true).map((text) => ({ reasoning_content: text })) : [deltaOf(emission)];
+    case 'call-arguments':
+      return deltasOf(emission.piece, true).map((piece) => ({ tool_calls: [{ index: emission.callIndex, function: { arguments: piece } }] }));
+    case 'redacted_think':
+    case 'call-start':
+      return [deltaOf(emission)];
+  }
+}
+
 function deltaOf(emission: Emission): Record<string, unknown> {
   switch (emission.type) {
     case 'text':
-      return { content: emission.text };
+      return { content: unsignedText(emission) };
     case 'think':
       if (emission.signature === undefined) return { reasoning_content: emission.text };
       return { reasoning_details: signedDetails(emission.text, emission.signature, 0) };
@@ -144,7 +179,7 @@ function usageOf(usage: ResolvedUsage | null): Record<string, unknown> | undefin
 }
 
 function errorBody(error: ErrorSpec): Record<string, unknown> {
-  return { message: error.message, type: error.type ?? 'testkit_error', code: error.code ?? error.status };
+  return { message: error.message, type: error.type ?? 'testkit_error', code: error.code };
 }
 
 const SYSTEM_ROLES: ReadonlySet<unknown> = new Set(['system', 'developer']);

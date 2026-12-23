@@ -11,8 +11,7 @@ import { BrowserTabTitleSetting, FontSettingsPage, FontSettingsRow, GlobalAgents
 import type { FontTarget } from '@moonshot-ai/app-core/composables';
 import ShortcutsPanel from './ShortcutsPanel.vue';
 import type { ShortcutActionId } from '../../../shared/action-ids';
-import { usePlugins } from '@moonshot-ai/app-client/composables';
-import { PluginsPanel, ProvidersPanel, HostsPanel, WorktreesPanel } from '@moonshot-ai/app-components';
+import { ProvidersPanel, HostsPanel, WorktreesPanel } from '@moonshot-ai/app-components';
 import { canOpenInNative, listNativeOpenInApps, openInAppIcon, openTextFileInNative } from '../../lib/nativeOpenIn';
 import { canPickWorkspaceDirectory, pickNativeFile } from '../../lib/nativeWorkspacePicker';
 import { saveDefaultOpenInTarget, useDefaultOpenInTarget } from '@moonshot-ai/app-components';
@@ -35,7 +34,7 @@ import { usePreventSystemSleep } from '../../composables/usePreventSystemSleep';
 import { useTerminalScreenReader } from '../../composables/useTerminalScreenReader';
 import { isSleepPreventionMode } from '../../../shared/prevent-sleep';
 import { debugModeLockSource, downloadTraceLog, isDebugModeEnabled, setDebugModeEnabled } from '@moonshot-ai/app-client/trace';
-import { useDebugContextOverlay, useUpdateStatus, type UpdateCheckResult } from '@moonshot-ai/app-client/composables';
+import { useAccount, useDebugContextOverlay, useUpdateStatus, type UpdateCheckResult } from '@moonshot-ai/app-client/composables';
 import type { ColorScheme, FontScale } from '@moonshot-ai/app-client/client';
 import type {
   AppConfig,
@@ -46,8 +45,10 @@ import type {
   SecondaryModelConfigPatch,
 } from '../../api/types';
 import PlanUsageCard from './PlanUsageCard.vue';
-import { SecondaryModelSettings } from '@moonshot-ai/app-components';
-import { PlanUpgradeCard } from '@moonshot-ai/app-components';
+import QuotaResetCardsSection from './QuotaResetCardsSection.vue';
+import QuotaResetHistoryPage from './QuotaResetHistoryPage.vue';
+import { useQuotaResetCards } from '../../composables/useQuotaResetCards';
+import { PlanUpgradeCard, SecondaryModelSettings } from '@moonshot-ai/app-components';
 import { Avatar, Badge, Button, Dialog, Icon, IconButton, SegmentedControl, Select, Switch, Tooltip } from '@moonshot-ai/app-ui';
 import type { BrowserSettingsSection } from '../../../shared/browser-data';
 import {
@@ -60,7 +61,7 @@ import RuntimeEnvironmentDialog from './RuntimeEnvironmentDialog.vue';
 import { createRuntimeEnvironmentVersionTrigger } from '../../lib/runtimeEnvironment';
 import { useRuntimeEnvironment } from '../../composables/useRuntimeEnvironment';
 
-const { t } = useI18n();
+const { t, locale } = useI18n();
 const providerCatalog = modelsStore();
 
 const { vibrancy, setVibrancy } = useVibrancy();
@@ -129,20 +130,6 @@ const notifyUserEnabled = computed(
 const notifyUserLockedByEnv = computed(() => notifyUserFeature.value?.source === 'env');
 const notifyUserLocked = computed(() => notifyUserLockedByEnv.value || labProfilePending.value);
 
-const waitForFeature = computed(() => findExperimentalFeature('wait_for'));
-const waitForToggleEnabled = computed(
-  () => waitForFeature.value?.enabled ?? configStore().experimentalFlags['wait_for'] === true,
-);
-const waitForLockedByEnv = computed(() => waitForFeature.value?.source === 'env');
-const waitForLocked = computed(() => waitForLockedByEnv.value || labProfilePending.value);
-
-const readMediaMergedFeature = computed(() => findExperimentalFeature('read_media_merged'));
-const readMediaMergedToggleEnabled = computed(
-  () => readMediaMergedFeature.value?.enabled ?? configStore().experimentalFlags['read_media_merged'] === true,
-);
-const readMediaMergedLockedByEnv = computed(() => readMediaMergedFeature.value?.source === 'env');
-const readMediaMergedLocked = computed(() => readMediaMergedLockedByEnv.value || labProfilePending.value);
-
 const sessionMentionsFeature = computed(() => findExperimentalFeature('session_mentions'));
 const sessionMentionsToggleEnabled = computed(
   () => sessionMentionsFeature.value?.enabled ?? sessionMentions.value,
@@ -207,18 +194,6 @@ async function onPromptPredictionChange(on: boolean): Promise<void> {
 async function onNotifyUserChange(on: boolean): Promise<void> {
   if (await configStore().setNotifyUserEnabled(on)) {
     track('settings_changed', { key: 'notify-user', value: on ? 'on' : 'off', source_panel: 'settings' });
-  }
-}
-
-async function onWaitForChange(on: boolean): Promise<void> {
-  if (await configStore().setExperimentalFlag('wait_for', on)) {
-    track('settings_changed', { key: 'wait-for', value: on ? 'on' : 'off', source_panel: 'settings' });
-  }
-}
-
-async function onReadMediaMergedChange(on: boolean): Promise<void> {
-  if (await configStore().setExperimentalFlag('read_media_merged', on)) {
-    track('settings_changed', { key: 'read-media-merged', value: on ? 'on' : 'off', source_panel: 'settings' });
   }
 }
 
@@ -384,6 +359,7 @@ const emit = defineEmits<{
   updateConfig: [patch: AppConfigPatch];
   openBrowserUrl: [url: string];
   createProject: [hostId: string];
+  openExtensions: [];
   close: [];
 }>();
 
@@ -465,18 +441,8 @@ function onBodyScroll(): void {
   }, 900);
 }
 
-const { state: pluginsState, probeSupport: probePluginSupport } = usePlugins();
 const remoteControl = useRemoteControl();
-onMounted(() => {
-  void probePluginSupport();
-});
-const visibleTabs = computed(() => visibleSettingsTabs(desktopBridge, pluginsState.unsupported));
-watch(
-  () => pluginsState.unsupported,
-  (unsupported) => {
-    if (unsupported && activeTab.value === 'plugins') activeTab.value = 'general';
-  },
-);
+const visibleTabs = computed(() => visibleSettingsTabs(desktopBridge));
 
 const USER_AGREEMENT_URL = 'https://www.kimi.com/user/agreement/modelUse?version=v2';
 const PRIVACY_POLICY_URL = 'https://www.kimi.com/user/agreement/userPrivacy?version=v2';
@@ -721,17 +687,47 @@ async function requestClose(): Promise<void> {
   emit('close');
 }
 
+async function openExtensionsInMainWindow(): Promise<void> {
+  if (!(await confirmDiscard())) return;
+  track('extension_manage_viewed', { source: 'settings' });
+  emit('openExtensions');
+}
+
 const bodyRef = ref<HTMLElement | null>(null);
-const fontPage = useSettingsSubpage<FontTarget>(() => bodyRef.value);
-const fontPageTarget = fontPage.page;
+const settingsSubpage = useSettingsSubpage<FontTarget | 'quotaResetHistory'>(() => bodyRef.value);
+const fontPageTarget = computed<FontTarget | null>(() =>
+  settingsSubpage.page.value === 'quotaResetHistory' ? null : settingsSubpage.page.value,
+);
+const quotaResetHistoryOpen = computed(() => settingsSubpage.page.value === 'quotaResetHistory');
 watch(activeTab, () => {
-  fontPage.reset();
+  settingsSubpage.reset();
   globalAgentsMdSettingRef.value?.reset();
 });
 
 const client = useKimiWebClient();
 
 const showPlanUpgrade = computed(() => signedIn.value && client.managedMembership.value === 'free');
+const planUsageCardRef = ref<InstanceType<typeof PlanUsageCard> | null>(null);
+const quotaResetPlanUnsupported = computed(
+  () => showPlanUpgrade.value || planUsageCardRef.value?.isFreeAccountError === true,
+);
+const quotaResetAccountKey = computed(
+  () => `${props.managedUserInfo?.userId ?? ''}:${props.managedUserInfo?.workspaceName ?? ''}`,
+);
+const account = useAccount();
+const quotaResetCards = useQuotaResetCards({
+  api: account,
+  signedIn,
+  active: computed(() => activeTab.value === 'account'),
+  locale,
+  accountKey: quotaResetAccountKey,
+  t,
+  onQuotaChanged: async () => {
+    if (!showPlanUpgrade.value) {
+      await planUsageCardRef.value?.reload();
+    }
+  },
+});
 
 const archivedItems = ref<AppSession[]>([]);
 const archivedLoading = ref(false);
@@ -842,26 +838,45 @@ defineExpose({ confirmDiscard });
 </script>
 
 <template>
-  <Dialog :open="true" :close-on-esc="false" forward-esc :aria-label="t('settings.title')" size="xl" height="fixed" :panel-class="'settings-dialog'" :panel-style="fontPage.fitHeight.value === null ? undefined : { height: `${fontPage.fitHeight.value}px` }" :padded="false" level="grouped" @close="requestClose">
+  <Dialog :open="true" :close-on-esc="false" forward-esc :aria-label="t('settings.title')" size="xl" height="fixed" :panel-class="'settings-dialog'" :panel-style="settingsSubpage.fitHeight.value === null ? undefined : { height: `${settingsSubpage.fitHeight.value}px` }" :padded="false" level="grouped" @close="requestClose">
     <div ref="dialogRef" class="sd">
       <nav class="settings-tabs" role="tablist" :aria-label="t('settings.title')">
         <header class="settings-tabs-header">
           <h2 class="settings-dialog-title">{{ t('settings.title') }}</h2>
         </header>
         <div class="settings-tab-list">
-          <button
-            v-for="tb in visibleTabs"
-            :key="tb.id"
-            type="button"
-            class="tab"
-            role="tab"
-            :aria-selected="activeTab === tb.id"
-            :class="{ on: activeTab === tb.id }"
-            @click="setTab(tb.id)"
-          >
-            <Icon :name="tb.icon" size="md" />
-            <span>{{ t(tb.labelKey) }}</span>
-          </button>
+          <template v-for="tb in visibleTabs" :key="tb.id">
+            <button
+              type="button"
+              class="tab"
+              role="tab"
+              :aria-selected="activeTab === tb.id"
+              :class="{ on: activeTab === tb.id }"
+              @click="setTab(tb.id)"
+            >
+              <Icon :name="tb.icon" size="md" />
+              <span>{{ t(tb.labelKey) }}</span>
+            </button>
+            <div
+              v-if="tb.id === 'worktrees'"
+              class="tab tab--external"
+              data-settings-link="extensions"
+              @click="openExtensionsInMainWindow"
+            >
+              <Icon name="plugin" size="md" />
+              <span>{{ t('settings.tabs.extensions') }}</span>
+              <IconButton
+                size="sm"
+                class="tab__external-btn"
+                :label="t('settings.openExtensionsInMainWindow')"
+                :tooltip="t('settings.openExtensionsInMainWindow')"
+                tooltip-arrow
+                @click.stop="openExtensionsInMainWindow"
+              >
+                <Icon name="arrow-up-right" size="sm" />
+              </IconButton>
+            </div>
+          </template>
         </div>
       </nav>
 
@@ -873,7 +888,7 @@ defineExpose({ confirmDiscard });
         </header>
         <div ref="bodyRef" class="body" :class="{ scrolling: bodyScrolling }" @scroll="onBodyScroll">
         <section v-show="activeTab === 'general'" class="panel">
-          <FontSettingsPage v-if="fontPageTarget" :key="fontPageTarget" :target="fontPageTarget" @back="fontPage.back()" />
+          <FontSettingsPage v-if="fontPageTarget" :key="fontPageTarget" :target="fontPageTarget" @back="settingsSubpage.back()" />
           <div v-show="!fontPageTarget" class="panel-sections">
           <section class="sec">
             <h3 class="sec-title">{{ t('settings.appearance') }}</h3>
@@ -953,10 +968,10 @@ defineExpose({ confirmDiscard });
                 @update:model-value="onFontScale($event as FontScale)"
               />
             </div>
-            <FontSettingsRow target="ui" @open="fontPage.open" />
-            <FontSettingsRow target="transcript" @open="fontPage.open" />
-            <FontSettingsRow target="code" @open="fontPage.open" />
-            <FontSettingsRow v-if="desktopBridge" target="terminal" @open="fontPage.open" />
+            <FontSettingsRow target="ui" @open="settingsSubpage.open" />
+            <FontSettingsRow target="transcript" @open="settingsSubpage.open" />
+            <FontSettingsRow target="code" @open="settingsSubpage.open" />
+            <FontSettingsRow v-if="desktopBridge" target="terminal" @open="settingsSubpage.open" />
             </div>
           </section>
 
@@ -1111,29 +1126,43 @@ defineExpose({ confirmDiscard });
         </section>
 
         <section v-show="activeTab === 'account'" class="panel">
-          <section class="sec">
-            <h3 class="sec-title">{{ t('settings.account') }}</h3>
-            <div class="settings-group">
-            <div class="account-row">
-              <Avatar :src="props.managedUserInfo?.avatar" size="lg" shape="circle" aria-hidden="true" />
-              <span class="account-meta">
-                <span class="account-name-row">
-                  <span class="account-name">{{ accountName }}</span>
-                  <Badge v-if="accountLevel" class="account-level" variant="neutral" size="sm">{{ accountLevel }}</Badge>
-                </span>
-                <span class="account-sub">{{ accountSubtitle }}</span>
-              </span>
-              <Button v-if="signedIn && !rcMode" variant="secondary" danger @click="emit('logout')">{{ t('sidebar.signOut') }}</Button>
-              <Button v-else-if="!signedIn" variant="primary" @click="emit('login')">{{ t('sidebar.signIn') }}</Button>
-            </div>
-            </div>
-          </section>
-          <PlanUpgradeCard v-if="showPlanUpgrade" />
-          <PlanUsageCard
-            v-else-if="signedIn"
-            :on-fetch-usage="props.onFetchUsage"
-            :active="activeTab === 'account'"
+          <QuotaResetHistoryPage
+            v-if="quotaResetHistoryOpen"
+            :controller="quotaResetCards"
+            @back="settingsSubpage.back()"
           />
+          <div v-show="!quotaResetHistoryOpen">
+            <section class="sec">
+              <h3 class="sec-title">{{ t('settings.account') }}</h3>
+              <div class="settings-group">
+              <div class="account-row">
+                <Avatar :src="props.managedUserInfo?.avatar" size="lg" shape="circle" aria-hidden="true" />
+                <span class="account-meta">
+                  <span class="account-name-row">
+                    <span class="account-name">{{ accountName }}</span>
+                    <Badge v-if="accountLevel" class="account-level" variant="neutral" size="sm">{{ accountLevel }}</Badge>
+                  </span>
+                  <span class="account-sub">{{ accountSubtitle }}</span>
+                </span>
+                <Button v-if="signedIn && !rcMode" variant="secondary" danger @click="emit('logout')">{{ t('sidebar.signOut') }}</Button>
+                <Button v-else-if="!signedIn" variant="primary" @click="emit('login')">{{ t('sidebar.signIn') }}</Button>
+              </div>
+              </div>
+            </section>
+            <PlanUpgradeCard v-if="showPlanUpgrade" />
+            <PlanUsageCard
+              v-else-if="signedIn"
+              ref="planUsageCardRef"
+              :on-fetch-usage="props.onFetchUsage"
+              :active="activeTab === 'account' && !quotaResetHistoryOpen"
+            />
+            <QuotaResetCardsSection
+              v-if="signedIn"
+              :controller="quotaResetCards"
+              :plan-unsupported="quotaResetPlanUnsupported"
+              @open-history="settingsSubpage.open('quotaResetHistory', $event)"
+            />
+          </div>
         </section>
 
         <section v-show="activeTab === 'agent'" class="panel">
@@ -1484,36 +1513,6 @@ defineExpose({ confirmDiscard });
             </label>
             <label class="row">
               <span class="rlabel">
-                {{ t('settings.lab.waitFor') }}
-                <span class="hint">{{ t('settings.lab.waitForHint') }}</span>
-                <span v-if="waitForLockedByEnv && waitForFeature" class="hint">
-                  {{ t('settings.lab.lockedByEnv', { env: waitForFeature.env }) }}
-                </span>
-              </span>
-              <Switch
-                :model-value="waitForToggleEnabled"
-                :disabled="waitForLocked"
-                :label="t('settings.lab.waitFor')"
-                @update:model-value="onWaitForChange"
-              />
-            </label>
-            <label class="row">
-              <span class="rlabel">
-                {{ t('settings.lab.readMediaMerged') }}
-                <span class="hint">{{ t('settings.lab.readMediaMergedHint') }}</span>
-                <span v-if="readMediaMergedLockedByEnv && readMediaMergedFeature" class="hint">
-                  {{ t('settings.lab.lockedByEnv', { env: readMediaMergedFeature.env }) }}
-                </span>
-              </span>
-              <Switch
-                :model-value="readMediaMergedToggleEnabled"
-                :disabled="readMediaMergedLocked"
-                :label="t('settings.lab.readMediaMerged')"
-                @update:model-value="onReadMediaMergedChange"
-              />
-            </label>
-            <label class="row">
-              <span class="rlabel">
                 {{ t('settings.lab.sessionMentions') }}
                 <span class="hint">{{ t('settings.lab.sessionMentionsHint') }}</span>
                 <span v-if="sessionMentionsLockedByEnv && sessionMentionsFeature" class="hint">
@@ -1651,10 +1650,6 @@ defineExpose({ confirmDiscard });
           <ProvidersPanel @login="emit('login')" />
         </section>
 
-        <section v-if="activeTab === 'plugins'" class="panel">
-          <PluginsPanel />
-        </section>
-
         <section v-if="activeTab === 'worktrees'" class="panel">
           <WorktreesPanel @open-session="openWorktreeSession" />
         </section>
@@ -1751,6 +1746,8 @@ defineExpose({ confirmDiscard });
 .tab:hover { background: var(--color-hover); color: var(--color-text-strong); }
 .tab.on { background: var(--color-hover); color: var(--color-text); }
 .tab:focus-visible { outline: none; box-shadow: var(--p-focus-ring); }
+.tab--external { padding-block: 5px; }
+.tab__external-btn { margin-left: auto; }
 
 .body { display: flex; flex-direction: column; overflow-y: auto; scrollbar-gutter: stable; padding: var(--space-2) 32px var(--space-5); flex: 1; min-width: 0; }
 .body::-webkit-scrollbar { width: 4px; }
