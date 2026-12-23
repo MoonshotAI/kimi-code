@@ -1,4 +1,4 @@
-import { computed, onBeforeUnmount, ref, type ComputedRef, type Ref } from 'vue';
+import { computed, onBeforeUnmount, reactive, ref, type ComputedRef, type Ref } from 'vue';
 import { useKimiI18n } from '@moonshot-ai/app-i18n';
 import {
   canReinstallBrokenPlugin,
@@ -10,7 +10,16 @@ import {
   type usePlugins,
 } from './usePlugins';
 import type { useMcpAuthorization } from '../mcp/useMcpAuthorization';
-import { openUpgrade } from '@moonshot-ai/app-core/lib';
+import {
+  hasDeclaredPluginUiPermissions,
+  isPluginVersionAhead,
+  openUpgrade,
+} from '@moonshot-ai/app-core/lib';
+import type {
+  AppPluginTrustLevel,
+  AppPluginUiManifest,
+  AppPluginUiPermissions,
+} from '@moonshot-ai/app-core/api';
 import {
   pluginTargetId,
   trackPluginInstallFinished,
@@ -22,19 +31,38 @@ import {
 import { showRetryToast, showSuccessToast } from './retryToast';
 import { buildPluginOverwriteComparison, formatPluginVersion } from './pluginPresentation';
 
+export type PluginPermissionDialogMode = 'install' | 'approve' | 'enable' | 'reinstall';
+
+export interface PluginPermissionDialogState {
+  open: boolean;
+  mode: PluginPermissionDialogMode;
+  permissions: AppPluginUiPermissions | undefined;
+  ui: AppPluginUiManifest | undefined;
+  trustLevel: AppPluginTrustLevel | undefined;
+  overwriteWarning: boolean;
+}
+
+interface PluginInstallGrant {
+  grantPermissions?: boolean;
+  trustLocalProcess?: boolean;
+}
+
 export function usePluginInstallFlow(options: {
   row: Ref<PluginViewModel>;
   installDisabled: ComputedRef<boolean>;
   installBusy: ComputedRef<boolean>;
   running: ComputedRef<boolean>;
-  plugins: Pick<ReturnType<typeof usePlugins>, 'state' | 'installRow' | 'lastErrorFor' | 'lastConflictFor' | 'installedRows'>;
+  plugins: Pick<
+    ReturnType<typeof usePlugins>,
+    'state' | 'installRow' | 'lastErrorFor' | 'lastConflictFor' | 'installedRows' | 'loadPluginCapabilities'
+  >;
   authorizePlugin: ReturnType<typeof useMcpAuthorization>['authorizePlugin'];
   membership: ReturnType<typeof useCodeMembership>;
   onInstalled: (row: PluginViewModel) => void;
 }) {
   const { row, installDisabled, installBusy, running, authorizePlugin, membership, onInstalled } = options;
   const { t } = useKimiI18n();
-  const { state, installRow, lastErrorFor, lastConflictFor, installedRows } = options.plugins;
+  const { state, installRow, lastErrorFor, lastConflictFor, installedRows, loadPluginCapabilities } = options.plugins;
   const { signedIn, hasCodeMembership, refreshMembership, openLogin } = membership;
 
   const creditConfirmOpen = ref(false);
@@ -55,6 +83,109 @@ export function usePluginInstallFlow(options: {
   );
   let resolveStopProcesses: ((confirmed: boolean) => void) | undefined;
   let disposed = false;
+  let lastGrant: PluginInstallGrant = {};
+
+  const permissionProbePending = ref(false);
+  const permissionDialog = reactive<PluginPermissionDialogState>({
+    open: false,
+    mode: 'install',
+    permissions: undefined,
+    ui: undefined,
+    trustLevel: undefined,
+    overwriteWarning: false,
+  });
+
+  function openPermissionDialog(
+    mode: PluginPermissionDialogMode,
+    config: {
+      permissions?: AppPluginUiPermissions;
+      ui?: AppPluginUiManifest;
+      trustLevel?: AppPluginTrustLevel;
+      overwriteWarning?: boolean;
+    } = {},
+  ): void {
+    permissionDialog.mode = mode;
+    permissionDialog.permissions = config.permissions;
+    permissionDialog.ui = config.ui;
+    permissionDialog.trustLevel = config.trustLevel;
+    permissionDialog.overwriteWarning = config.overwriteWarning === true;
+    permissionDialog.open = true;
+  }
+
+  function closePermissionDialog(): void {
+    permissionDialog.open = false;
+    permissionDialog.overwriteWarning = false;
+  }
+
+  const hasLocalDivergence = computed(() => {
+    const installed = row.value.installedPlugin;
+    if (installed === undefined) return false;
+    if (installed.locallyModified === true) return true;
+    return isPluginVersionAhead(
+      installed.version,
+      row.value.catalogEntry?.version ?? row.value.customVersion,
+    );
+  });
+
+  function defaultGrant(): PluginInstallGrant {
+    return state.uiPluginsEnabled ? { grantPermissions: true, trustLocalProcess: false } : {};
+  }
+
+  async function installWithPermissionCheck(): Promise<void> {
+    const entry = row.value.catalogEntry;
+    const warnOverwrite = row.value.installedPlugin !== undefined && hasLocalDivergence.value;
+    if (
+      state.uiPluginsEnabled &&
+      (row.value.customInstallSource !== undefined ||
+        (entry !== undefined && entry.capabilityId === undefined && !row.value.capabilityRequired))
+    ) {
+      permissionProbePending.value = true;
+      try {
+        const preview = await loadPluginCapabilities(row.value, 'marketplace');
+        const previewTrust = preview.trustLevel ?? preview.ui?.trustLevel;
+        const previewWarn =
+          warnOverwrite ||
+          (row.value.installedPlugin !== undefined &&
+            isPluginVersionAhead(row.value.installedPlugin.version, preview.target?.version));
+        if (
+          hasDeclaredPluginUiPermissions(preview.ui?.permissions) ||
+          previewTrust === 'local-process' ||
+          previewWarn
+        ) {
+          openPermissionDialog('install', {
+            permissions: preview.ui?.permissions,
+            ui: preview.ui,
+            trustLevel: previewTrust,
+            overwriteWarning: previewWarn,
+          });
+          return;
+        }
+      } catch {
+        if (warnOverwrite) {
+          openPermissionDialog('install', { overwriteWarning: true });
+          return;
+        }
+        await install(false, { grantPermissions: false, trustLocalProcess: false });
+        return;
+      } finally {
+        permissionProbePending.value = false;
+      }
+    } else if (warnOverwrite) {
+      openPermissionDialog('install', { overwriteWarning: true });
+      return;
+    }
+    await install(false, defaultGrant());
+  }
+
+  async function confirmPermissionInstall(payload?: { trustLocalProcess: boolean }): Promise<void> {
+    const trustLocal = payload?.trustLocalProcess === true;
+    const trustLevel = permissionDialog.trustLevel;
+    closePermissionDialog();
+    await install(false, {
+      ...defaultGrant(),
+      ...(trustLevel === 'local-process' ? { trustLocalProcess: trustLocal } : {}),
+    });
+  }
 
   const creditDialogCopy = computed(() => {
     if (!signedIn.value) {
@@ -124,7 +255,15 @@ export function usePluginInstallFlow(options: {
   }
 
   async function requestInstall(): Promise<void> {
-    if (installDisabled.value || installBusy.value || running.value || creditProbePending.value) return;
+    if (
+      installDisabled.value ||
+      installBusy.value ||
+      running.value ||
+      creditProbePending.value ||
+      permissionProbePending.value
+    ) {
+      return;
+    }
     const firstInstall = row.value.installedPlugin === undefined && !row.value.updateAvailable;
     if (firstInstall && isMembershipCreditPlugin(row.value)) {
       creditProbePending.value = true;
@@ -136,7 +275,7 @@ export function usePluginInstallFlow(options: {
       openCreditGate();
       return;
     }
-    await install();
+    await installWithPermissionCheck();
   }
 
   async function confirmCreditAction(): Promise<void> {
@@ -159,20 +298,21 @@ export function usePluginInstallFlow(options: {
     }
     if (installBusy.value) return;
     trackPluginInstallGateClick(targetId, 'quota_ok', 'install');
-    await install();
+    await installWithPermissionCheck();
   }
 
   async function continueInstallAfterLogin(rowId: string): Promise<void> {
     await refreshMembership();
     if (disposed || row.value.id !== rowId || row.value.installedPlugin !== undefined || installDisabled.value) return;
     if (hasCodeMembership.value) {
-      await install();
+      await installWithPermissionCheck();
       return;
     }
     openCreditGate();
   }
 
-  async function install(overwrite = false): Promise<void> {
+  async function install(overwrite = false, grant: PluginInstallGrant = lastGrant): Promise<void> {
+    lastGrant = grant;
     const firstInstall = row.value.installedPlugin === undefined;
     const reinstalling = canReinstallBrokenPlugin(row.value);
     const repairing = !reinstalling && isCapabilityRepairNeeded(row.value);
@@ -180,6 +320,8 @@ export function usePluginInstallFlow(options: {
     const result = await installRow(row.value, {
       confirmStopProcesses,
       ...(overwrite ? { overwrite: true } : {}),
+      ...(grant.grantPermissions === undefined ? {} : { grantPermissions: grant.grantPermissions }),
+      ...(grant.trustLocalProcess === undefined ? {} : { trustLocalProcess: grant.trustLocalProcess }),
     });
     const errorKey = row.value.catalogEntry?.capabilityId ?? row.value.catalogEntry?.id ?? row.value.installId;
     if (result === 'conflict') {
@@ -203,7 +345,7 @@ export function usePluginInstallFlow(options: {
       showRetryToast(
         t(isCu ? 'plugins.cuInstallFailed' : 'plugins.installFailed'),
         t('plugins.retry'),
-        install,
+        () => install(false, grant),
       );
       return;
     }
@@ -213,7 +355,7 @@ export function usePluginInstallFlow(options: {
       const failureTitle = reinstalling || repairing
         ? t(isCu ? 'plugins.cuInstallFailed' : 'plugins.installFailed')
         : t('plugins.updateFailed');
-      showRetryToast(failureTitle, t('plugins.retry'), install);
+      showRetryToast(failureTitle, t('plugins.retry'), () => install(false, grant));
       return;
     }
     if (!firstInstall) {
@@ -233,6 +375,10 @@ export function usePluginInstallFlow(options: {
       return;
     }
     if (result !== 'installed') return;
+    if (row.value.customInstallSource !== undefined) {
+      if (state.installed.some((plugin) => plugin.id === row.value.id)) await authorizePlugin(row.value.id);
+      return;
+    }
     const entry = row.value.catalogEntry;
     if (entry === undefined || entry.capabilityId !== undefined) return;
     if (state.rowErrors[entry.id] !== undefined) return;
@@ -244,7 +390,7 @@ export function usePluginInstallFlow(options: {
 
   async function confirmOverwrite(): Promise<void> {
     if (pendingOverwrite.value === null || installBusy.value || running.value) return;
-    await install(true);
+    await install(true, lastGrant);
   }
 
   function cancelOverwrite(): void {
@@ -261,6 +407,11 @@ export function usePluginInstallFlow(options: {
     stopProcessesConfirmOpen,
     stopProcessesConfirmCopy,
     finishStopProcessesConfirmation,
+    permissionProbePending,
+    permissionDialog,
+    openPermissionDialog,
+    closePermissionDialog,
+    confirmPermissionInstall,
     overwriteDialogOpen: computed(() => pendingOverwrite.value !== null),
     overwriteComparison,
     confirmOverwrite,

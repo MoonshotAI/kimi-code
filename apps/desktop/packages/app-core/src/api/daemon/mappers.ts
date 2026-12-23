@@ -5,6 +5,7 @@ import type {
   AppCatalogProvider,
   AppConfig,
   AppEvent,
+  AppSessionInteractions,
   AppHost,
   AppAgentState,
   AppGoal,
@@ -17,10 +18,15 @@ import type {
   AppMcpServerLocator,
   AppModel,
   AppPluginCapabilities,
+  AppCustomPluginMarketplace,
   AppPluginMarketplaceEntry,
   AppPluginMcpServerInfo,
   AppPluginSkillInfo,
   AppPluginSummary,
+  AppPluginUiGovernance,
+  AppPluginUiManifest,
+  AppPluginUiPermissions,
+  AppPluginUiSetting,
   AppProvider,
   AppQueuedInput,
   FsEntry,
@@ -72,10 +78,16 @@ import type {
   WireMcpParseResult,
   WireMcpServerLocator,
   WirePluginCapabilities,
+  WirePluginInfo,
+  WireCustomPluginMarketplace,
   WirePluginMarketplaceEntry,
   WirePluginMcpServerInfo,
   WirePluginSkillInfo,
   WirePluginSummary,
+  WirePluginUiGovernance,
+  WirePluginUiManifest,
+  WirePluginUiPermissions,
+  WirePluginUiSetting,
   WireTaskState,
   WireFsEntry,
   WireImageSource,
@@ -113,6 +125,7 @@ import type {
   WireHost,
   WireConfig,
   WireInteraction,
+  WirePendingInteraction,
 } from './wire';
 
 export function isPlaceholderSessionUsage(usage: AppSessionUsage): boolean {
@@ -536,6 +549,34 @@ function toAppQuestionItem(wire: WireQuestionItem): QuestionItem {
   };
 }
 
+export function toAppSessionInteractions(items: readonly WirePendingInteraction[]): AppSessionInteractions {
+  const approvals: AppSessionInteractions['approvals'] = [];
+  const questions: AppSessionInteractions['questions'] = [];
+  for (const item of items) {
+    if (item.kind === 'approval') {
+      approvals.push({
+        approvalId: item.interaction_id,
+        sessionId: item.session_id,
+        agentId: item.agent_id,
+        toolCallId: item.tool_call_id ?? item.interaction_id,
+        toolName: item.request.tool_name,
+        action: item.request.action,
+        display: item.request.tool_input_display,
+        approvalDetail: item.request.approval_detail,
+      });
+    } else {
+      questions.push({
+        questionId: item.interaction_id,
+        sessionId: item.session_id,
+        agentId: item.agent_id,
+        toolCallId: item.tool_call_id,
+        questions: item.request.questions.map(toAppQuestionItem),
+      });
+    }
+  }
+  return { approvals, questions };
+}
+
 export function toAppInteractionEvent(interaction: WireInteraction): AppEvent {
   const sessionId = interaction.session_id;
   if (interaction.status === 'ended') {
@@ -691,6 +732,7 @@ export function toAppAgentState(state: WireAgentState): AppAgentState {
     planMode: state.plan_mode,
     swarmMode: state.swarm_mode,
     towerMode: state.tower_mode,
+    ...(state.plugin_dev_mode !== undefined ? { pluginDevMode: state.plugin_dev_mode } : {}),
     profileRevision: state.profile_revision,
   };
 }
@@ -761,6 +803,117 @@ export function toAppCapabilityStatus(wire: WireCapabilityStatus): AppCapability
   };
 }
 
+export function toAppPluginUiPermissions(
+  wire: WirePluginUiPermissions | undefined,
+): AppPluginUiPermissions {
+  if (wire === undefined) return {};
+  return {
+    ...(wire.network !== undefined ? { network: [...wire.network] } : {}),
+    ...(wire.sandbox !== undefined ? { sandbox: [...wire.sandbox] } : {}),
+    ...(wire.scopes !== undefined ? { scopes: [...wire.scopes] } : {}),
+  };
+}
+
+export function toWirePluginUiPermissions(
+  app: AppPluginUiPermissions | undefined,
+): WirePluginUiPermissions | undefined {
+  if (app === undefined) return undefined;
+  return {
+    ...(app.network !== undefined ? { network: [...app.network] } : {}),
+    ...(app.sandbox !== undefined ? { sandbox: [...app.sandbox] } : {}),
+    ...(app.scopes !== undefined ? { scopes: [...app.scopes] } : {}),
+  };
+}
+
+function toAppPluginUiSetting(wire: WirePluginUiSetting): AppPluginUiSetting {
+  return {
+    key: wire.key,
+    title: wire.title,
+    ...(wire.description !== undefined ? { description: wire.description } : {}),
+    type: wire.type,
+    ...(wire.default !== undefined ? { default: wire.default } : {}),
+    ...(wire.options !== undefined
+      ? { options: wire.options.map((opt) => ({ label: opt.label, value: opt.value })) }
+      : {}),
+  };
+}
+
+export function toAppPluginUiManifest(
+  wire: WirePluginUiManifest | undefined,
+): AppPluginUiManifest | undefined {
+  if (wire === undefined) return undefined;
+  return {
+    ...(wire.api_version !== undefined ? { apiVersion: wire.api_version } : {}),
+    ...(wire.main !== undefined ? { main: wire.main } : {}),
+    ...(wire.entry_path !== undefined ? { entryPath: wire.entry_path } : {}),
+    ...(wire.display_name !== undefined ? { displayName: wire.display_name } : {}),
+    ...(wire.icon !== undefined ? { icon: wire.icon } : {}),
+    ...(wire.pages !== undefined
+      ? {
+          pages: wire.pages.map((p) => ({
+            id: p.id,
+            title: p.title,
+            ...(p.icon !== undefined ? { icon: p.icon } : {}),
+            ...(p.url !== undefined ? { url: p.url } : {}),
+          })),
+        }
+      : {}),
+    ...(wire.panels !== undefined
+      ? {
+          panels: wire.panels.map((p) => ({
+            id: p.id,
+            title: p.title,
+            ...(p.icon !== undefined ? { icon: p.icon } : {}),
+            ...(p.url !== undefined ? { url: p.url } : {}),
+            ...(p.expandable !== undefined ? { expandable: p.expandable } : {}),
+            ...(p.keep_alive !== undefined ? { keepAlive: p.keep_alive } : {}),
+          })),
+        }
+      : {}),
+    ...(wire.session_cards !== undefined
+      ? {
+          sessionCards: wire.session_cards.map((c) => ({
+            id: c.id,
+            title: c.title,
+            ...(c.url !== undefined ? { url: c.url } : {}),
+            ...(c.order !== undefined ? { order: c.order } : {}),
+            ...(c.collapsed !== undefined ? { collapsed: c.collapsed } : {}),
+          })),
+        }
+      : {}),
+    ...(wire.marketplaces !== undefined
+      ? { marketplaces: wire.marketplaces.map((m) => ({ id: m.id, title: m.title, url: m.url })) }
+      : {}),
+    ...(wire.permissions !== undefined
+      ? { permissions: toAppPluginUiPermissions(wire.permissions) }
+      : {}),
+    ...(wire.settings !== undefined
+      ? { settings: wire.settings.map(toAppPluginUiSetting) }
+      : {}),
+    ...(wire.trust_level !== undefined ? { trustLevel: wire.trust_level } : {}),
+  };
+}
+
+export function toAppPluginUiGovernance(wire: WirePluginUiGovernance): AppPluginUiGovernance {
+  return {
+    pluginId: wire.plugin_id,
+    trustLevel: wire.trust_level,
+    localProcessTrusted: wire.local_process_trusted,
+    declaredPermissions: toAppPluginUiPermissions(wire.declared_permissions),
+    grantedPermissions: toAppPluginUiPermissions(wire.granted_permissions),
+    pendingPermissions: toAppPluginUiPermissions(wire.pending_permissions),
+    hasPendingPermissions: wire.has_pending_permissions,
+    disabledCapabilities: [...wire.disabled_capabilities],
+    effectivePermissions: toAppPluginUiPermissions(wire.effective_permissions),
+    scopeMode: wire.scope_mode,
+    enabledWorkspaceIds: [...wire.enabled_workspace_ids],
+    settingsSchema: wire.settings_schema.map(toAppPluginUiSetting),
+    settings: { ...wire.settings },
+    secretSetKeys: [...wire.secret_set_keys],
+    dataDirBytes: wire.data_dir_bytes,
+  };
+}
+
 export function toAppSkillEntry(wire: WireSkillEntry): AppSkillEntry {
   return {
     name: wire.name,
@@ -790,6 +943,7 @@ export function toAppSkillEntry(wire: WireSkillEntry): AppSkillEntry {
 }
 
 export function toAppPluginSummary(wire: WirePluginSummary): AppPluginSummary {
+  const ui = toAppPluginUiManifest(wire.ui);
   return {
     id: wire.id,
     displayName: wire.display_name,
@@ -811,7 +965,27 @@ export function toAppPluginSummary(wire: WirePluginSummary): AppPluginSummary {
     originalSource: wire.original_source,
     origin: wire.origin,
     installedAt: wire.installed_at,
+    ...(wire.updated_at !== undefined ? { updatedAt: wire.updated_at } : {}),
+    ...(wire.locally_modified === true ? { locallyModified: true } : {}),
     catalogId: wire.catalog_id,
+    ...(wire.static_agents !== undefined
+      ? {
+          staticAgents: wire.static_agents.map((a) => ({
+            name: a.name,
+            description: a.description,
+          })),
+        }
+      : {}),
+    ...(wire.icon !== undefined ? { icon: wire.icon } : {}),
+    ...(wire.trust_level !== undefined ? { trustLevel: wire.trust_level } : {}),
+    ...(wire.engine_compatible !== undefined ? { engineCompatible: wire.engine_compatible } : {}),
+    ...(wire.engine_required !== undefined ? { engineRequired: wire.engine_required } : {}),
+    ...(wire.host_version !== undefined ? { hostVersion: wire.host_version } : {}),
+    ...(wire.asset_token !== undefined ? { assetToken: wire.asset_token } : {}),
+    ...(ui !== undefined ? { ui } : {}),
+    ...(wire.ui_governance !== undefined
+      ? { uiGovernance: toAppPluginUiGovernance(wire.ui_governance) }
+      : {}),
   };
 }
 
@@ -841,10 +1015,40 @@ function toAppPluginMcpServerInfo(wire: WirePluginMcpServerInfo): AppPluginMcpSe
   };
 }
 
-export function toAppPluginCapabilities(wire: WirePluginCapabilities): AppPluginCapabilities {
+export function toAppPluginCapabilities(
+  wire: WirePluginCapabilities | WirePluginInfo,
+): AppPluginCapabilities {
+  const ui = toAppPluginUiManifest(wire.ui);
+  const uiGovernance =
+    'ui_governance' in wire && wire.ui_governance !== undefined
+      ? toAppPluginUiGovernance(wire.ui_governance)
+      : undefined;
+  const target =
+    'target' in wire && wire.target !== undefined
+      ? {
+          id: wire.target.id,
+          displayName: wire.target.display_name,
+          ...(wire.target.version !== undefined ? { version: wire.target.version } : {}),
+          ...(wire.target.description !== undefined ? { description: wire.target.description } : {}),
+          ...(wire.target.icon !== undefined ? { icon: wire.target.icon } : {}),
+          hookCount: wire.target.hook_count,
+        }
+      : undefined;
   return {
+    ...(target !== undefined ? { target } : {}),
     skills: wire.skills.map(toAppPluginSkillInfo),
     mcpServers: wire.mcp_servers.map(toAppPluginMcpServerInfo),
+    ...(wire.static_agents !== undefined
+      ? {
+          staticAgents: wire.static_agents.map((a) => ({
+            name: a.name,
+            description: a.description,
+          })),
+        }
+      : {}),
+    ...(wire.trust_level !== undefined ? { trustLevel: wire.trust_level } : {}),
+    ...(ui !== undefined ? { ui } : {}),
+    ...(uiGovernance !== undefined ? { uiGovernance } : {}),
   };
 }
 
@@ -907,6 +1111,29 @@ export function toAppPluginMarketplaceEntry(
             userLevel: wire.distribution.user_level,
           },
     billing: wire.billing,
+  };
+}
+
+export function toAppCustomPluginMarketplace(
+  wire: WireCustomPluginMarketplace,
+): AppCustomPluginMarketplace {
+  return {
+    id: wire.id,
+    pluginId: wire.plugin_id,
+    title: wire.title,
+    url: wire.url,
+    entries: wire.entries.map((entry) => ({
+      id: entry.id,
+      displayName: entry.display_name,
+      shortDescription: entry.short_description,
+      longDescription: entry.long_description,
+      version: entry.version,
+      iconUrl: entry.icon_url,
+      homepage: entry.homepage,
+      sha256sum: entry.sha256sum,
+      installSource: entry.install_source,
+    })),
+    ...(wire.error !== undefined ? { error: wire.error } : {}),
   };
 }
 
