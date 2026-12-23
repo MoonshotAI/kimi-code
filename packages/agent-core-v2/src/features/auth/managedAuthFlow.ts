@@ -1,5 +1,10 @@
 import {
   isBusinessMembershipRevokedCode,
+  KIMI_CODE_PROVIDER_NAME,
+  type KimiOAuthTokenRef,
+  type KimiOAuthWorkspaceOptions,
+  type KimiOAuthWorkspaceSwitchResult,
+  type WorkspaceTarget,
   ManagedKimiCodeModelsAuthError,
   OAuthUnauthorizedError,
   provisionManagedKimiCodeConfig,
@@ -14,15 +19,59 @@ import {
 
 export class ManagedAuthFlow {
   constructor(
-    private readonly toolkit: KimiOAuthToolkit<ManagedKimiConfigShape>,
+    readonly account: KimiOAuthToolkit,
     private readonly adapter: ManagedKimiConfigAdapter<ManagedKimiConfigShape>,
   ) {}
+
+  logout(providerName?: string, oauthRef?: KimiOAuthTokenRef) {
+    return this.account.withLogout(providerName, oauthRef, async (name) => {
+      if (name !== KIMI_CODE_PROVIDER_NAME || this.adapter.remove === undefined) return;
+      const config = await this.adapter.read();
+      this.adapter.remove(config);
+      await this.adapter.write(config);
+    });
+  }
+
+  async switchWorkspace(
+    target: WorkspaceTarget,
+    providerName?: string,
+    options: KimiOAuthWorkspaceOptions = {},
+  ): Promise<KimiOAuthWorkspaceSwitchResult & { provision?: ManagedKimiCodeProvisionResult }> {
+    const { value, ...result } = await this.account.withWorkspaceGrant<ManagedKimiCodeProvisionResult>(
+      target,
+      providerName,
+      options,
+      async (grant) => {
+        try {
+          const provision = await provisionManagedKimiCodeConfig({
+            accessToken: grant.accessToken,
+            adapter: {
+              ...this.adapter,
+              write: async (config) => {
+                if (await grant.isCurrent()) await this.adapter.write(config);
+              },
+            },
+            baseUrl: options.baseUrl,
+            oauthKey: grant.oauthKey,
+            oauthHost: grant.oauthHost,
+            preserveDefaultModel: true,
+            ...grant.requestInit(),
+          });
+          return { value: provision };
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          return { warning: `Failed to refresh model config: ${message}` };
+        }
+      },
+    );
+    return value === undefined ? result : { ...result, provision: value };
+  }
 
   login(
     providerName?: string,
     options: KimiOAuthLoginOptions = {},
   ): Promise<KimiOAuthLoginResult & { provision: ManagedKimiCodeProvisionResult }> {
-    return this.toolkit.withLoginGrant(providerName, options, async (grant) => ({
+    return this.account.withLoginGrant(providerName, options, async (grant) => ({
       providerName: grant.providerName,
       ok: true as const,
       provision: await this.provisionLogin(grant, options.baseUrl),

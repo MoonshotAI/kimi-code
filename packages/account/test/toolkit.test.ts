@@ -6,7 +6,6 @@ import { createKimiServices, type AccountReply, type KimiServicesOptions } from 
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import {
-  applyManagedKimiCodeConfig,
   BUSINESS_MEMBERSHIP_REVOKED_MESSAGE,
   BUSINESS_WORKSPACE_DISABLED_ERROR_CODE,
   BUSINESS_WORKSPACE_DISABLED_MESSAGE,
@@ -17,7 +16,6 @@ import {
   OAuthWorkspaceSwitchError,
   resolveKimiCodeOAuthKey,
   resolveKimiTokenStorageName,
-  type ManagedKimiConfigShape,
   type TokenInfo,
   type TokenStorage,
   type WorkspaceTarget,
@@ -662,140 +660,6 @@ describe('KimiOAuthToolkit', () => {
     });
   });
 
-  it('removes managed config on logout when an adapter supports cleanup', async () => {
-    const storage = new MemoryTokenStorage();
-    storage.tokens.set('kimi-code', token('access-1'));
-    const config = { providers: { [KIMI_CODE_PROVIDER_NAME]: { type: 'kimi' } } };
-    const write = vi.fn();
-    const remove = vi.fn();
-    const toolkit = new KimiOAuthToolkit({
-      homeDir: join('/tmp', 'kimi-oauth-toolkit-test'),
-      identity: TEST_IDENTITY,
-      storage,
-      now: () => 100,
-      configAdapter: {
-        read: () => config,
-        write,
-        apply: () => ({ defaultModel: 'kimi-code/kimi-for-coding', defaultThinking: true }),
-        remove,
-      },
-    });
-
-    await expect(toolkit.logout()).resolves.toMatchObject({
-      providerName: KIMI_CODE_PROVIDER_NAME,
-      ok: true,
-    });
-    expect(remove).toHaveBeenCalledWith(config);
-    expect(write).toHaveBeenCalledWith(config);
-    await expect(storage.load('kimi-code')).resolves.toBeUndefined();
-  });
-
-  it('serializes logout behind an in-flight switchWorkspace so config and credentials end cleared', async () => {
-    const storage = new MemoryTokenStorage();
-    storage.tokens.set('kimi-code', token('initial-access'));
-
-    const account = accountForTest({ managedModels: [{ id: 'kimi-for-coding', limit: { context: 200000 } }] });
-    account.accountReply('user-info', {
-      status: 200,
-      body: {
-        user_id: 'u-1', nickname: 'Alex', status: 'USER_STATUS_NORMAL', region: 'REGION_CN',
-        user_level: 50, user_level_name: 'Premium', domain: 1, domain_name: 'DOMAIN_EXAMPLE', workspace_name: 'Acme AI',
-      },
-    });
-    account.accountReply('workspaces', {
-      status: 200,
-      body: {
-        workspaces: [{
-          kind: 'business', business_id: 'biz-1', name: 'Acme AI', status: 'STATUS_ACTIVE',
-          current: true, disabled: false, roles: ['ROLE_MEMBER'],
-        }],
-      },
-    });
-    const gate = account.holdNext('workspace-switch');
-    account.accountReply('workspace-switch', {
-      status: 200,
-      body: { access_token: 'switched-access', refresh_token: 'switched-refresh', expires_in: 3600, scope: 'kimi-code', token_type: 'Bearer' },
-    });
-    const fetchImpl = account.fetch;
-    vi.stubGlobal('fetch', fetchImpl);
-
-    const config: { providers: Record<string, unknown> } = { providers: {} };
-    const toolkit = new KimiOAuthToolkit({
-      homeDir: join('/tmp', 'kimi-oauth-toolkit-test'),
-      identity: TEST_IDENTITY,
-      storage,
-      fetchImpl,
-      now: () => 100,
-      configAdapter: {
-        read: () => config,
-        write: () => {},
-        apply: (target) => {
-          target.providers[KIMI_CODE_PROVIDER_NAME] = { type: 'kimi', apiKey: '' };
-          return { defaultModel: 'kimi-code/kimi-for-coding', defaultThinking: true };
-        },
-        remove: (target) => {
-          delete target.providers[KIMI_CODE_PROVIDER_NAME];
-        },
-      },
-    });
-
-    const pendingSwitch = toolkit.switchWorkspace({ kind: 'business', businessId: 'biz-1' });
-    expect((await gate.reached()).endpoint).toBe('workspace-switch');
-
-    const pendingLogout = toolkit.logout();
-
-    gate.release();
-
-    await pendingSwitch;
-    await pendingLogout;
-    expect(account.requests().map(({ endpoint }) => endpoint).toSorted()).toEqual(['models', 'user-info', 'workspace-switch', 'workspaces']);
-
-    await expect(storage.load('kimi-code')).resolves.toBeUndefined();
-    expect(config.providers[KIMI_CODE_PROVIDER_NAME]).toBeUndefined();
-  });
-
-  it('skips overwriting provisioned config when another process rotates the token before /models finishes', async () => {
-    const storage = new MemoryTokenStorage();
-    storage.tokens.set('kimi-code', token('initial-access'));
-
-    const account = accountForTest({ managedModels: [{ id: 'workspace-a-only', limit: { context: 200000 } }] });
-    const gate = account.holdNext('models');
-    account.accountReply('workspace-switch', {
-      status: 200,
-      body: { access_token: 'workspace-a-access', refresh_token: 'workspace-a-refresh', expires_in: 3600, scope: 'kimi-code', token_type: 'Bearer' },
-    });
-    const fetchImpl = account.fetch;
-    vi.stubGlobal('fetch', fetchImpl);
-
-    const write = vi.fn();
-    const config: { providers: Record<string, unknown> } = { providers: {} };
-    const toolkit = new KimiOAuthToolkit({
-      homeDir: join('/tmp', 'kimi-oauth-toolkit-test'),
-      identity: TEST_IDENTITY,
-      storage,
-      fetchImpl,
-      now: () => 100,
-      configAdapter: {
-        read: () => config,
-        write,
-        apply: (target) => {
-          target.providers[KIMI_CODE_PROVIDER_NAME] = { type: 'kimi', apiKey: '' };
-          return { defaultModel: 'kimi-code/workspace-a-only', defaultThinking: true };
-        },
-      },
-    });
-
-    const pendingSwitch = toolkit.switchWorkspace({ kind: 'business', businessId: 'biz-a' });
-    expect((await gate.reached()).authorization).toBe('Bearer workspace-a-access');
-
-    storage.tokens.set('kimi-code', token('workspace-b-access'));
-    gate.release();
-
-    await expect(pendingSwitch).resolves.toMatchObject({ ok: true });
-    expect(account.requests().map(({ endpoint }) => endpoint)).toEqual(['workspace-switch', 'models']);
-    expect(write).not.toHaveBeenCalled();
-  });
-
   it('honors custom oauthHost and baseUrl in listWorkspaces and getAccountProfile without an explicit oauthRef', async () => {
     const storage = new MemoryTokenStorage();
     const customOauthHost = 'https://auth.custom.example.test';
@@ -1276,115 +1140,6 @@ describe('KimiOAuthToolkit', () => {
       expect((await storage.load('kimi-code'))?.accessToken).toBe('business-a-access');
     },
   );
-});
-
-describe('KimiOAuthToolkit workspace switch', () => {
-  const profile = {
-    user_id: 'u-1',
-    nickname: 'Ada',
-    status: 'USER_STATUS_NORMAL',
-    region: 'REGION_CN',
-    user_level: 50,
-    user_level_name: 'Premium',
-    domain: 1,
-    domain_name: 'DOMAIN_EXAMPLE',
-    workspace_name: 'Acme',
-  };
-  const acme: WorkspaceTarget = { kind: 'business', businessId: 'biz_1' };
-
-  function switching() {
-    const storage = new MemoryTokenStorage();
-    storage.tokens.set('kimi-code', token('before'));
-    const account = accountForTest();
-    vi.stubGlobal('fetch', account.fetch);
-    const write = vi.fn();
-    const toolkit = new KimiOAuthToolkit<ManagedKimiConfigShape>({
-      homeDir: tempHome(),
-      identity: TEST_IDENTITY,
-      storage,
-      fetchImpl: account.fetch,
-      now: () => 100,
-      configAdapter: { read: () => ({ providers: {} }), write, apply: applyManagedKimiCodeConfig },
-    });
-    const accepted = (access: string): AccountReply => ({
-      status: 200,
-      body: { access_token: access, refresh_token: `refresh-${access}`, expires_in: 3600, scope: '', token_type: 'Bearer' },
-    });
-    return { storage, account, toolkit, write, accepted, endpoints: () => account.requests().map(({ endpoint }) => endpoint) };
-  }
-
-  it('finishes the switch and lists what could not be saved or refreshed', async () => {
-    const { storage, account, toolkit, write, accepted } = switching();
-    account.accountReply('workspace-switch', accepted('after'));
-    account.accountReply('models', { status: 503, body: { error: { message: 'Down for maintenance' } } });
-    account.accountReply('user-info', { status: 200, body: profile });
-    account.accountReply('workspaces', { status: 200, body: workspaces('business') });
-    vi.spyOn(storage, 'save').mockRejectedValueOnce(new Error('disk is full'));
-
-    await expect(toolkit.switchWorkspace(acme)).resolves.toMatchObject({
-      ok: true,
-      target: acme,
-      profile: { activeWorkspaceName: 'Acme' },
-      warning:
-        'Workspace switched, but failed to persist credentials: disk is full Failed to refresh model config: Down for maintenance',
-    });
-    expect(write).not.toHaveBeenCalled();
-    await expect(toolkit.getCachedAccessToken()).resolves.toBe('after');
-    expect(account.requests('workspaces').map(({ authorization }) => authorization)).toEqual(['Bearer after']);
-  });
-
-  it('keeps the current session when the account service refuses the switch for its own reasons', async () => {
-    const { storage, account, toolkit, endpoints } = switching();
-    account.accountReply('workspace-switch', {
-      status: 403,
-      body: { error: 'access_denied', error_description: 'Single sign-on is required' },
-    });
-
-    await expect(toolkit.switchWorkspace(acme)).rejects.toMatchObject({
-      message: expect.stringContaining('Single sign-on is required'),
-      status: 403,
-      oauthError: 'access_denied',
-      committed: false,
-    });
-    expect(endpoints()).toEqual(['workspace-switch']);
-    expect(storage.tokens.get('kimi-code')?.accessToken).toBe('before');
-  });
-
-  it.each([
-    { moment: 'right after the switch', held: undefined, endpoints: ['workspace-switch'] },
-    { moment: 'while models are loading', held: 'models', endpoints: ['workspace-switch', 'models'] },
-    { moment: 'while the profile is loading', held: 'user-info', endpoints: ['workspace-switch', 'models', 'user-info', 'workspaces'] },
-  ] as const)('follows another window that signs out or switches again $moment', async ({ held, endpoints }) => {
-    const signedOut = expect.objectContaining({ message: 'No token for "managed:kimi-code". Run /login to authenticate.' });
-    const switched = { providerName: KIMI_CODE_PROVIDER_NAME, ok: true, target: acme };
-    for (const { other, outcome } of [
-      { other: undefined, outcome: signedOut },
-      { other: token('other-window'), outcome: switched },
-    ]) {
-      const run = switching();
-      run.account.accountReply('workspace-switch', run.accepted('after'));
-      if (held === 'user-info') {
-        run.account.accountReply('user-info', { status: 200, body: profile });
-        run.account.accountReply('workspaces', { status: 200, body: workspaces('business') });
-      }
-      const act = (): void => {
-        if (other === undefined) run.storage.tokens.delete('kimi-code');
-        else run.storage.tokens.set('kimi-code', other);
-      };
-      const gate = held === undefined ? undefined : run.account.holdNext(held);
-      if (gate === undefined) {
-        vi.spyOn(run.storage, 'save').mockImplementationOnce(async () => act());
-      }
-      const result = run.toolkit.switchWorkspace(acme).catch((error: unknown) => error);
-      await gate?.reached();
-      if (gate !== undefined) act();
-      gate?.release();
-
-      expect(await result).toEqual(outcome);
-      expect(run.endpoints().toSorted()).toEqual([...endpoints].toSorted());
-      expect(run.storage.tokens.get('kimi-code')).toEqual(other);
-    }
-  });
 });
 
 describe('KimiOAuthToolkit quota requests', () => {

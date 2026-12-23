@@ -22,11 +22,6 @@ import {
   resolveKimiCodeOAuthKey,
 } from './managed-kimi-code';
 import {
-  provisionManagedKimiCodeConfig,
-  type ManagedKimiCodeProvisionResult,
-  type ManagedKimiConfigAdapter,
-} from './managedModels';
-import {
   fetchManagedUserInfo,
   kimiCodeUserInfoUrl,
   type ManagedUserInfoResult,
@@ -80,13 +75,12 @@ export interface AuthStatus {
   readonly providers: readonly AuthProviderStatus[];
 }
 
-export interface KimiOAuthToolkitOptions<TConfig = unknown> {
+export interface KimiOAuthToolkitOptions {
   readonly identity?: KimiHostIdentity | undefined;
   readonly homeDir?: string | undefined;
   readonly credentialsDir?: string | undefined;
   readonly storage?: TokenStorage | undefined;
   readonly flowConfig?: OAuthFlowConfig | undefined;
-  readonly configAdapter?: ManagedKimiConfigAdapter<TConfig> | undefined;
   readonly fetchImpl?: typeof fetch | undefined;
   readonly now?: OAuthManagerOptions['now'];
   readonly sleep?: OAuthManagerOptions['sleep'];
@@ -112,12 +106,19 @@ export interface KimiOAuthLoginResult {
   readonly ok: true;
 }
 
-export interface LoginGrant {
+interface AccountGrant {
   readonly providerName: string;
   readonly accessToken: string;
   readonly oauthKey: string;
   readonly oauthHost: string;
   requestInit(): Pick<ManagedEndpointFetchOptions, 'fetchImpl' | 'headers'>;
+}
+
+export interface WorkspaceGrant extends AccountGrant {
+  isCurrent(): Promise<boolean>;
+}
+
+export interface LoginGrant extends AccountGrant {
   readonly hadToken: boolean;
   readonly usedDeviceLogin: boolean;
   refresh(): Promise<string>;
@@ -150,27 +151,24 @@ export interface KimiOAuthQuotaResetCardsListOptions extends KimiOAuthQuotaReset
 }
 
 export interface KimiOAuthWorkspaceOptions {
-  readonly oauthRef?: KimiOAuthTokenRef;
-  readonly baseUrl?: string;
-  readonly oauthHost?: string;
-  readonly provisionConfig?: boolean;
+  readonly oauthRef?: KimiOAuthTokenRef | undefined;
+  readonly baseUrl?: string | undefined;
+  readonly oauthHost?: string | undefined;
 }
 
 export interface KimiOAuthWorkspaceSwitchResult {
   readonly providerName: string;
   readonly ok: true;
   readonly target: WorkspaceTarget;
-  readonly provision?: ManagedKimiCodeProvisionResult;
   readonly profile?: ManagedAccountProfile;
   readonly warning?: string;
 }
 
-export class KimiOAuthToolkit<TConfig = unknown> {
+export class KimiOAuthToolkit {
   private readonly homeDir: string;
   private readonly identity: KimiHostIdentity | undefined;
   private readonly storage: TokenStorage;
   private readonly flowConfig: OAuthFlowConfig;
-  private readonly configAdapter: ManagedKimiConfigAdapter<TConfig> | undefined;
   private readonly fetchImpl: typeof fetch | undefined;
   private readonly managerOptions: Pick<
     OAuthManagerOptions,
@@ -184,14 +182,13 @@ export class KimiOAuthToolkit<TConfig = unknown> {
   >();
   private _identityHeaders: Record<string, string> | undefined;
 
-  constructor(options: KimiOAuthToolkitOptions<TConfig>) {
+  constructor(options: KimiOAuthToolkitOptions) {
     this.identity =
       options.identity === undefined ? undefined : assertKimiHostIdentity(options.identity);
     this.homeDir = options.homeDir ?? defaultKimiHome();
     const credentialsDir = options.credentialsDir ?? join(this.homeDir, 'credentials');
     this.storage = options.storage ?? new FileTokenStorage(credentialsDir);
     this.flowConfig = options.flowConfig ?? KIMI_CODE_FLOW_CONFIG;
-    this.configAdapter = options.configAdapter;
     this.fetchImpl = options.fetchImpl;
     this.managerOptions = {
       now: options.now,
@@ -271,13 +268,17 @@ export class KimiOAuthToolkit<TConfig = unknown> {
     providerName?: string,
     oauthRef?: KimiOAuthTokenRef,
   ): Promise<KimiOAuthLogoutResult> {
-    return this.withManagerMutation(providerName, { oauthRef }, async (manager, name) => {
+    return this.withLogout(providerName, oauthRef);
+  }
+
+  withLogout(
+    providerName: string | undefined,
+    oauthRef: KimiOAuthTokenRef | undefined,
+    afterRemoval?: (name: string) => Promise<void>,
+  ): Promise<KimiOAuthLogoutResult> {
+    return this.withManagerMutation(providerName, { oauthRef }, async ({ manager, name }) => {
       await manager.logout();
-      if (this.configAdapter?.remove !== undefined && name === KIMI_CODE_PROVIDER_NAME) {
-        const config = await this.configAdapter.read();
-        this.configAdapter.remove(config);
-        await this.configAdapter.write(config);
-      }
+      if (afterRemoval) await afterRemoval(name);
       return { providerName: name, ok: true };
     });
   }
@@ -311,7 +312,7 @@ export class KimiOAuthToolkit<TConfig = unknown> {
     return this.resolveManager(providerName, { oauthRef }).manager;
   }
 
-  private resolveManager(providerName: string | undefined, options: KimiOAuthLoginOptions) {
+  private resolveManager(providerName: string | undefined, options: KimiOAuthWorkspaceOptions) {
     const name = providerName ?? KIMI_CODE_PROVIDER_NAME;
     const oauthHost = this.oauthHostFor(options.oauthRef, options.oauthHost);
     const oauthKey = options.oauthRef?.key ?? this.defaultOAuthKey(options.baseUrl, oauthHost);
@@ -321,12 +322,11 @@ export class KimiOAuthToolkit<TConfig = unknown> {
   private withManagerMutation<T>(
     providerName: string | undefined,
     options: KimiOAuthWorkspaceOptions,
-    fn: (manager: OAuthManager, name: string) => Promise<T>,
+    fn: (context: ReturnType<KimiOAuthToolkit['resolveManager']>) => Promise<T>,
   ): Promise<T> {
-    const { name, manager, oauthKey, oauthHost } = this.resolveManager(providerName, options);
-    return this.enqueueMutation(this.mutationKeyFor(name, oauthKey, oauthHost), () =>
-      fn(manager, name),
-    );
+    const context = this.resolveManager(providerName, options);
+    const key = this.mutationKeyFor(context.name, context.oauthKey, context.oauthHost);
+    return this.enqueueMutation(key, () => fn(context));
   }
 
   async ensureIdentity(
@@ -417,10 +417,16 @@ export class KimiOAuthToolkit<TConfig = unknown> {
     providerName?: string,
     options: KimiOAuthWorkspaceOptions = {},
   ): Promise<KimiOAuthWorkspaceSwitchResult> {
-    const oauthHost = this.oauthHostFor(options.oauthRef, options.oauthHost);
-    const oauthKey =
-      options.oauthRef?.key ?? this.defaultOAuthKey(options.baseUrl, oauthHost);
-    return this.withManagerMutation(providerName, options, async (manager, name) => {
+    return this.withWorkspaceGrant(target, providerName, options);
+  }
+
+  withWorkspaceGrant<T>(
+    target: WorkspaceTarget,
+    providerName: string | undefined,
+    options: KimiOAuthWorkspaceOptions,
+    use?: (grant: WorkspaceGrant) => Promise<{ value?: T; warning?: string }>,
+  ): Promise<KimiOAuthWorkspaceSwitchResult & { value?: T }> {
+    return this.withManagerMutation(providerName, options, async ({ manager, name, oauthKey, oauthHost }) => {
       const warnings: string[] = [];
       let switchedAccessToken: string;
       try {
@@ -454,57 +460,32 @@ export class KimiOAuthToolkit<TConfig = unknown> {
         );
       }
 
-      const isActiveSwitchToken = async (): Promise<boolean> =>
-        (await manager.getCachedAccessToken()) === switchedAccessToken;
-
-      if (!(await isActiveSwitchToken())) {
+      let superseded = false;
+      const isCurrent = async (): Promise<boolean> => {
+        if ((await manager.getCachedAccessToken()) !== switchedAccessToken) superseded = true;
+        return !superseded;
+      };
+      const supersededResult = async (): Promise<KimiOAuthWorkspaceSwitchResult> => {
         if (!(await manager.hasToken())) {
-          throw new OAuthUnauthorizedError(
-            `No token for "${name}". Run /login to authenticate.`,
-          );
+          throw new OAuthUnauthorizedError(`No token for "${name}". Run /login to authenticate.`);
         }
         return { providerName: name, ok: true, target };
-      }
+      };
+      if (!(await isCurrent())) return supersededResult();
 
-      const shouldProvision = options.provisionConfig ?? this.configAdapter !== undefined;
-      const configAdapter = this.configAdapter;
-      let provision: ManagedKimiCodeProvisionResult | undefined;
-      if (shouldProvision && configAdapter !== undefined) {
-        let supersededDuringProvision = false;
-        const guardedAdapter: ManagedKimiConfigAdapter<TConfig> = {
-          ...configAdapter,
-          write: async (nextConfig) => {
-            if (!(await isActiveSwitchToken())) {
-              supersededDuringProvision = true;
-              return;
-            }
-            await configAdapter.write(nextConfig);
-          },
-        };
-        try {
-          provision = await provisionManagedKimiCodeConfig({
-            accessToken: switchedAccessToken,
-            adapter: guardedAdapter,
-            baseUrl: options.baseUrl,
-            oauthKey,
-            oauthHost,
-            preserveDefaultModel: true,
-            fetchImpl: this.fetchImpl,
-            headers: this.identityHeaders(),
-          });
-        } catch (error) {
-          warnings.push(
-            `Failed to refresh model config: ${error instanceof Error ? error.message : String(error)}`,
-          );
-        }
-        if (supersededDuringProvision || !(await isActiveSwitchToken())) {
-          if (!(await manager.hasToken())) {
-            throw new OAuthUnauthorizedError(
-              `No token for "${name}". Run /login to authenticate.`,
-            );
-          }
-          return { providerName: name, ok: true, target };
-        }
+      let value: T | undefined;
+      if (use) {
+        const result = await use({
+          providerName: name,
+          accessToken: switchedAccessToken,
+          oauthKey,
+          oauthHost,
+          isCurrent,
+          requestInit: () => this.managedRequestInit(),
+        });
+        if (superseded || !(await isCurrent())) return supersededResult();
+        value = result.value;
+        if (result.warning !== undefined) warnings.push(result.warning);
       }
 
       const profileRes = await fetchManagedAccountProfile({
@@ -513,14 +494,7 @@ export class KimiOAuthToolkit<TConfig = unknown> {
         accessToken: switchedAccessToken,
         ...this.managedRequestInit(),
       });
-      if (!(await isActiveSwitchToken())) {
-        if (!(await manager.hasToken())) {
-          throw new OAuthUnauthorizedError(
-            `No token for "${name}". Run /login to authenticate.`,
-          );
-        }
-        return { providerName: name, ok: true, target };
-      }
+      if (!(await isCurrent())) return supersededResult();
       const profile = profileRes.kind === 'ok' ? profileRes.profile : undefined;
       if (profileRes.kind === 'error') {
         warnings.push(profileRes.message);
@@ -531,7 +505,7 @@ export class KimiOAuthToolkit<TConfig = unknown> {
         providerName: name,
         ok: true,
         target,
-        ...(provision !== undefined ? { provision } : {}),
+        ...(value !== undefined ? { value } : {}),
         ...(profile !== undefined ? { profile } : {}),
         ...(warning !== undefined ? { warning } : {}),
       };

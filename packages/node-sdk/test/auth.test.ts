@@ -29,13 +29,11 @@ import type { TelemetryClient } from '#/telemetry';
 import { engineAuthConfigStore } from '#/v2/auth-config-store';
 import { TEST_IDENTITY } from './test-identity';
 
-function loginFlow(facade: KimiAuthFacade) {
-  return Reflect.get(facade, 'flow') as { login: (...args: readonly unknown[]) => Promise<unknown> };
+function managedFlow(facade: KimiAuthFacade) {
+  return Reflect.get(facade, 'flow') as Record<'login' | 'switchWorkspace' | 'logout', (...args: readonly unknown[]) => Promise<unknown>>;
 }
 
 interface ToolkitStub {
-  logout: (...args: readonly unknown[]) => Promise<unknown>;
-  switchWorkspace: (...args: readonly unknown[]) => Promise<unknown>;
   getCachedAccessToken: (...args: readonly unknown[]) => Promise<string | undefined>;
   getCachedIdentity: (
     ...args: readonly unknown[]
@@ -67,7 +65,6 @@ describe('KimiAuthFacade identity notifications', () => {
   let configPath: string;
   let onIdentityChanged: ReturnType<typeof vi.fn<(change: KimiAuthIdentityChange) => void>>;
   let facade: KimiAuthFacade;
-  let toolkit: ToolkitStub;
 
   beforeEach(async () => {
     homeDir = await mkdtemp(join(tmpdir(), 'kimi-auth-facade-'));
@@ -75,7 +72,6 @@ describe('KimiAuthFacade identity notifications', () => {
     await writeFile(configPath, '', 'utf8');
     onIdentityChanged = vi.fn<(change: KimiAuthIdentityChange) => void>();
     facade = new KimiAuthFacade({ homeDir, configPath, onIdentityChanged });
-    toolkit = Reflect.get(facade, 'toolkit') as ToolkitStub;
   });
 
   afterEach(async () => {
@@ -84,7 +80,7 @@ describe('KimiAuthFacade identity notifications', () => {
   });
 
   it('notifies after login provisions the managed config', async () => {
-    vi.spyOn(loginFlow(facade), 'login').mockImplementation(async (_provider, options) => {
+    vi.spyOn(managedFlow(facade), 'login').mockImplementation(async (_provider, options) => {
       (options as { onTokenGranted?: () => void }).onTokenGranted?.();
       return {
         providerName: KIMI_CODE_PROVIDER_NAME,
@@ -111,7 +107,7 @@ describe('KimiAuthFacade identity notifications', () => {
   });
 
   it('clears the previous identity when login provisioning fails after token grant', async () => {
-    vi.spyOn(loginFlow(facade), 'login').mockImplementation(async (_provider, options) => {
+    vi.spyOn(managedFlow(facade), 'login').mockImplementation(async (_provider, options) => {
       (options as { onTokenGranted?: () => void }).onTokenGranted?.();
       throw new Error('config is read-only');
     });
@@ -124,14 +120,14 @@ describe('KimiAuthFacade identity notifications', () => {
   });
 
   it('keeps the previous identity when login fails before token grant', async () => {
-    vi.spyOn(loginFlow(facade), 'login').mockRejectedValue(new Error('device authorization expired'));
+    vi.spyOn(managedFlow(facade), 'login').mockRejectedValue(new Error('device authorization expired'));
 
     await expect(facade.login()).rejects.toThrow('device authorization expired');
     expect(onIdentityChanged).not.toHaveBeenCalled();
   });
 
   it('notifies after logout removes the managed token', async () => {
-    vi.spyOn(toolkit, 'logout').mockResolvedValue({
+    vi.spyOn(managedFlow(facade), 'logout').mockResolvedValue({
       providerName: KIMI_CODE_PROVIDER_NAME,
       ok: true,
     });
@@ -155,7 +151,7 @@ describe('KimiAuthFacade identity notifications', () => {
 
   it('notifies after switching the managed workspace', async () => {
     const target = { kind: 'personal' } as const;
-    vi.spyOn(toolkit, 'switchWorkspace').mockResolvedValue({
+    vi.spyOn(managedFlow(facade), 'switchWorkspace').mockResolvedValue({
       providerName: KIMI_CODE_PROVIDER_NAME,
       ok: true,
       target,
@@ -171,7 +167,7 @@ describe('KimiAuthFacade identity notifications', () => {
 
   it('forwards facade changes into the engine after reloading config', async () => {
     const client = new SDKRpcClientV2({ homeDir, identity: TEST_IDENTITY });
-    vi.spyOn(loginFlow(client.auth), 'login').mockResolvedValue({
+    vi.spyOn(managedFlow(client.auth), 'login').mockResolvedValue({
       providerName: KIMI_CODE_PROVIDER_NAME,
       ok: true,
       provision: {
@@ -229,7 +225,7 @@ describe('KimiAuthFacade telemetry', () => {
 
   it('derives oauth_login_finished already_logged_in from actual device authorization', async () => {
     const onDeviceCode = vi.fn();
-    vi.spyOn(loginFlow(facade), 'login').mockImplementation(async (_provider, options) => {
+    vi.spyOn(managedFlow(facade), 'login').mockImplementation(async (_provider, options) => {
       (options as { onDeviceCode?: (auth: DeviceAuthorization) => void }).onDeviceCode?.(deviceAuth);
       return provisionedLogin;
     });
@@ -244,7 +240,7 @@ describe('KimiAuthFacade telemetry', () => {
       already_logged_in: false,
     });
 
-    vi.spyOn(loginFlow(facade), 'login').mockResolvedValue(provisionedLogin);
+    vi.spyOn(managedFlow(facade), 'login').mockResolvedValue(provisionedLogin);
     await facade.login();
     expect(telemetry.track).toHaveBeenLastCalledWith('oauth_login_finished', {
       provider: KIMI_CODE_PROVIDER_NAME,
@@ -266,7 +262,7 @@ describe('KimiAuthFacade telemetry', () => {
       });
     });
     let releaseLogin!: () => void;
-    vi.spyOn(loginFlow(facade), 'login').mockImplementation(async (_provider, options) => {
+    vi.spyOn(managedFlow(facade), 'login').mockImplementation(async (_provider, options) => {
       await (options as {
         onDeviceCode?: (auth: DeviceAuthorization) => void | Promise<void>;
       }).onDeviceCode?.(deviceAuth);
@@ -295,7 +291,7 @@ describe('KimiAuthFacade telemetry', () => {
       already_logged_in: false,
     }));
 
-    vi.spyOn(loginFlow(facade), 'login').mockImplementation(async (_provider, options) => {
+    vi.spyOn(managedFlow(facade), 'login').mockImplementation(async (_provider, options) => {
       await (options as {
         onDeviceCode?: (auth: DeviceAuthorization) => void | Promise<void>;
       }).onDeviceCode?.(deviceAuth);
@@ -311,7 +307,7 @@ describe('KimiAuthFacade telemetry', () => {
   });
 
   it('reports login failure error_type and omits it when cancelled', async () => {
-    vi.spyOn(loginFlow(facade), 'login').mockRejectedValueOnce(
+    vi.spyOn(managedFlow(facade), 'login').mockRejectedValueOnce(
       new BusinessMembershipRevokedError('REASON_BUSINESS_MEMBER_REMOVED'),
     );
     await expect(facade.login()).rejects.toThrow();
@@ -324,7 +320,7 @@ describe('KimiAuthFacade telemetry', () => {
     });
 
     const controller = new AbortController();
-    vi.spyOn(loginFlow(facade), 'login').mockImplementationOnce(async () => {
+    vi.spyOn(managedFlow(facade), 'login').mockImplementationOnce(async () => {
       controller.abort();
       throw new Error('aborted');
     });
@@ -340,7 +336,7 @@ describe('KimiAuthFacade telemetry', () => {
   });
 
   it('tracks and flushes logout before removing managed credentials', async () => {
-    const logoutSpy = vi.spyOn(toolkit, 'logout').mockResolvedValue({
+    const logoutSpy = vi.spyOn(managedFlow(facade), 'logout').mockResolvedValue({
       providerName: KIMI_CODE_PROVIDER_NAME,
       ok: true,
     });
@@ -376,7 +372,7 @@ describe('KimiAuthFacade telemetry', () => {
   });
 
   it('reports oauth_workspace_switch_finished success and error_type', async () => {
-    vi.spyOn(toolkit, 'switchWorkspace').mockResolvedValueOnce({
+    vi.spyOn(managedFlow(facade), 'switchWorkspace').mockResolvedValueOnce({
       providerName: KIMI_CODE_PROVIDER_NAME,
       ok: true,
       target: { kind: 'business', businessId: 'biz_1' },
@@ -392,7 +388,7 @@ describe('KimiAuthFacade telemetry', () => {
       duration_ms: expect.any(Number),
     });
 
-    vi.spyOn(toolkit, 'switchWorkspace').mockRejectedValueOnce(
+    vi.spyOn(managedFlow(facade), 'switchWorkspace').mockRejectedValueOnce(
       new OAuthWorkspaceSwitchError(BUSINESS_WORKSPACE_DISABLED_MESSAGE, {
         status: 403,
         oauthError: BUSINESS_WORKSPACE_DISABLED_ERROR_CODE,
@@ -444,11 +440,11 @@ describe('KimiAuthFacade telemetry', () => {
     const authToolkit = Reflect.get(authFacade, 'toolkit') as ToolkitStub;
     let identity: { userId: string; businessId: string } | null = null;
     vi.spyOn(authToolkit, 'getCachedIdentity').mockImplementation(async () => identity);
-    vi.spyOn(loginFlow(authFacade), 'login').mockImplementation(async () => {
+    vi.spyOn(managedFlow(authFacade), 'login').mockImplementation(async () => {
       identity = { userId: 'u_biz_1', businessId: 'biz_1' };
       return provisionedLogin;
     });
-    vi.spyOn(authToolkit, 'switchWorkspace').mockImplementation(async (target) => {
+    vi.spyOn(managedFlow(authFacade), 'switchWorkspace').mockImplementation(async (target) => {
       const next = target as { kind: 'personal' } | { kind: 'business'; businessId: string };
       await storage.save('kimi-code', {
         accessToken: 'switched-token',

@@ -352,6 +352,7 @@ export type {
   KimiOAuthToolkitOptions,
   KimiOAuthWorkspaceOptions,
   KimiOAuthWorkspaceSwitchResult,
+  WorkspaceGrant,
 } from './toolkit';
 
 export { refreshProviderModels } from './refreshProviderModels';

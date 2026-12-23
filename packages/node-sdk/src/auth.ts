@@ -103,7 +103,7 @@ const LOGOUT_TELEMETRY_FLUSH_TIMEOUT_MS = 1_500;
 
 export class KimiAuthFacade {
   private readonly flow: ManagedAuthFlow;
-  private readonly toolkit: KimiOAuthToolkit<ManagedKimiConfigShape>;
+  private readonly toolkit: KimiOAuthToolkit;
 
   constructor(private readonly options: KimiAuthFacadeOptions) {
     const store: KimiAuthConfigStore = options.configStore ?? {
@@ -123,7 +123,6 @@ export class KimiAuthFacade {
       homeDir: options.homeDir,
       identity: options.identity,
       onRefresh: options.onRefresh,
-      configAdapter,
     });
     this.flow = new ManagedAuthFlow(this.toolkit, configAdapter);
   }
@@ -231,7 +230,7 @@ export class KimiAuthFacade {
         }
       }
     }
-    const result = await this.toolkit.logout(providerName, oauthRef);
+    const result = await this.flow.logout(providerName, oauthRef);
     if ((providerName ?? KIMI_CODE_PROVIDER_NAME) === KIMI_CODE_PROVIDER_NAME) {
       this.options.telemetry?.setIdentity?.(null);
     }
@@ -284,13 +283,12 @@ export class KimiAuthFacade {
   ): Promise<KimiAuthWorkspaceSwitchResult> {
     const startedAt = Date.now();
     const auth = this.resolveRuntimeManagedAuth(providerName);
-    let result: Awaited<ReturnType<typeof this.toolkit.switchWorkspace>>;
+    let result: Awaited<ReturnType<typeof this.flow.switchWorkspace>>;
     try {
-      result = await this.toolkit.switchWorkspace(target, providerName, {
+      result = await this.flow.switchWorkspace(target, providerName, {
         oauthRef: auth.oauthRef,
         ...(auth.baseUrl !== undefined ? { baseUrl: auth.baseUrl } : {}),
         ...(auth.oauthRef.oauthHost !== undefined ? { oauthHost: auth.oauthRef.oauthHost } : {}),
-        provisionConfig: true,
       });
     } catch (error) {
       const failure = describeManagedOAuthFailure(error);
