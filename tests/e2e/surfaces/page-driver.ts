@@ -5,7 +5,7 @@ import { TIMEOUTS } from '@moonshot-ai/testkit/fixtures';
 import type { BrowserContext, Page } from '@playwright/test';
 
 import type { DriverEvidence } from '../support/record-data';
-import type { ApprovalExpectation, ApproveOptions, Control, CustomProvider, Diagnostic, FeedbackOptions, Frame, GitChanges, GoalAction, GoalState, InstallPluginOptions, KimiAccount, PermissionMode, PlanModeState, ProviderEdit, ReopenState, ReplyFeedback, ReplyRating, SessionBadge, SessionListView, SignInEnding, SubagentConversation, SubagentExpectation, SurfaceDriver, SwarmMemberStatus, SwarmModeState, TaskExpectation, TaskPanelExpectation, TodoItem, ToolExpectation, TurnChanges, WorktreeRecovery } from '../support/verbs';
+import type { ApprovalExpectation, ApproveOptions, Control, CustomProvider, Diagnostic, FeedbackOptions, Frame, GitChanges, GoalAction, GoalState, InstallPluginOptions, KimiAccount, PermissionMode, PlanModeState, ProviderEdit, ReopenState, ReplyFeedback, ReplyRating, SessionBadge, SessionListView, SignInEnding, SubagentConversation, SubagentExpectation, SurfaceDriver, SwarmMemberStatus, SwarmModeState, TakeOverAnswer, TaskExpectation, TaskPanelExpectation, TodoItem, ToolExpectation, TurnChanges, WorktreeRecovery } from '../support/verbs';
 import { REPLAY_TYPES, TRACE, type Recording } from '../support/replay';
 import type { NoticeWindow } from './notices';
 import type { PageObserver } from './page-observer';
@@ -678,6 +678,22 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
 
   retrySend(): Promise<void> {
     return this.window().retrySend();
+  }
+
+  retryStillInUse(): Promise<void> {
+    return this.window().retryStillInUse();
+  }
+
+  takeOver(answer?: TakeOverAnswer): Promise<void> {
+    return this.window().takeOver(answer);
+  }
+
+  expectTakenOver(owner: string, draft: string): Promise<void> {
+    return this.window().expectTakenOver(owner, draft);
+  }
+
+  takeOverHere(): Promise<void> {
+    return this.window().takeOverHere();
   }
 
   idle(): Promise<boolean> {

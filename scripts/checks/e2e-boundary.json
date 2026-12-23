@@ -43,6 +43,12 @@
       "reason": "scenario() reports a surface that a scenario declares as not applicable (except / onlyOn, each with a mandatory reason) as skipped with that reason. Scenarios, self-tests and drivers still cannot skip."
     },
     {
+      "file": "tests/e2e/support/takeover.ts",
+      "rule": "backdoor",
+      "pattern": ".route(",
+      "reason": "This is route() of the testkit fake model, not of a Playwright page: it opens a lane that answers one kind of model request and touches no network traffic of the product. When a takeover stops a background command, the client that gives the session up sometimes still asks the model about the stopped command before it closes the session and sometimes does not. Without a lane of its own, that request would take the reply scripted for the user's next message."
+    },
+    {
       "file": "tests/e2e/self-test/copy-from-linked-page.spec.ts",
       "rule": "no-flake-masking",
       "pattern": "setTimeout(",

@@ -221,11 +221,11 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   addWorkspace: () => '用户把同一个文件夹重新加成项目',
   expectSessions: (titles) => `检查会话列表：${titles.map((title) => quote(title)).join('、')}`,
   compact: (instruction) => (instruction === undefined ? '用户手动压缩上下文（/compact）' : `用户手动压缩上下文，附加要求${quote(instruction)}`),
-  resize: (size) => (size === 'narrow' ? '用户把窗口拉窄' : '用户把窗口拉回原来的大小'),
+  resize: (size) => (size === 'narrow' ? '用户把窗口拉窄' : size === 'tall' ? '用户把窗口拉高' : '用户把窗口拉回原来的大小'),
   reloadPage: () => '用户刷新页面',
   expectTranscript: (text, expectedCount) => expectedCount === 0 ? `检查整段对话里没有${quote(text)}` : `检查整段对话里有${quote(text)}`,
   expectNotice: (text) => `检查有一条提示写着${quote(text)}`,
-  exit: () => '用户退出，回到原来的 shell',
+  exit: (options) => (options?.evenWhileWorking === true ? '用户不等它停下，直接退出，回到原来的 shell' : '用户退出，回到原来的 shell'),
   expectTerminalRestored: () => '检查终端回到了正常的输入模式',
   openSession: (title) => `用户回到之前标题为${quote(title)}的会话`,
   openBrokenSession: (title, problem) => `用户点开这个版本读不了的会话${quote(title)}，产品告诉用户${quote(problem)}`,
@@ -277,6 +277,15 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   importCliSession: (title) => `用户从侧栏导入并打开另一个终端的会话${quote(title)}`,
   sendWhileInUse: (text, holder) => `用户发送${quote(text)}，产品说这个会话正被另一个 ${holder} 使用，没有发出去`,
   retrySend: () => '用户在「Session in use」提示里选 Retry，消息发了出去',
+  retryStillInUse: () => '用户在「Session in use」提示里选 Retry，产品说会话仍被占用，给出「Take over」',
+  takeOver: (answer) => {
+    if (answer === undefined) return '用户点「Take over」，对方交出会话，消息发了出去';
+    if ('refusedBecause' in answer) return `用户点「Take over」，对方没有交出会话，产品说明原因${quote(answer.refusedBecause)}，消息回到输入框`;
+    if ('stopsTasks' in answer) return `用户点「Take over」，产品列出对方的后台任务${answer.stopsTasks.map(quote).join('、')}，用户确认停掉它们再接管，消息发了出去`;
+    return `用户点「Take over」，产品列出对方的后台任务${answer.keepsTasks.map(quote).join('、')}，用户取消，消息回到输入框`;
+  },
+  expectTakenOver: (owner, draft) => `检查窗口标为只读，写明被 ${owner} 接管；用户写下${quote(draft)}按回车，没有发出去，草稿还在`,
+  takeOverHere: () => '用户在只读提示里点「Take over here」，窗口恢复可写，草稿还在',
   sendWithoutProject: (text) => `用户还没有项目时发送${quote(text)}，产品先要求建项目；用户把测试工作区建成项目后，这条消息发了出去`,
   stopServer: () => '用户在终端里按 Ctrl+C 停掉独立的 kimi web 服务，保留聊天窗口',
   startServer: () => '用户在终端里用同一个端口重新启动 kimi web，原窗口自动重连',
@@ -308,6 +317,8 @@ export const CLOCK_TITLE = (time: string): string => `本机的时间变成${quo
 export const CONFIG_TITLE = '用户编辑配置文件';
 
 export const FREE_SERVER_FOLDER_TITLE = '用户删掉占着 server/instances 登记目录位置的文件';
+
+export const IDLE_SESSIONS_RELEASED_TITLE = '等几秒，直到没有客户端还占着空闲的会话';
 
 export const SECOND_CLIENT_TITLE = '用户在浏览器里另开一个标签页，打开同一个会话的地址';
 
