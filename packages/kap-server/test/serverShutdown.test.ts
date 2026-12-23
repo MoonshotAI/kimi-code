@@ -73,6 +73,9 @@ test('leaves a session writable for the next server in the same process when it 
   });
   await kap.prompt(session.id, 'First question.');
   await saving.promise;
+  await vi.waitFor(() => {
+    expect(model.requests('main')).toHaveLength(1);
+  });
 
   const restarted = kap.restart();
   await vi.waitFor(() => {
