@@ -5,6 +5,12 @@ import type { UIQuestion } from '../../core/client/types';
 import type { QuestionAnswer, QuestionResponse } from '../../core/api';
 import { Markdown } from '../../markdown';
 import { Button, Icon, IconButton, isImeKeyEvent, openDialogCount } from '../../ui';
+import {
+  clearQuestionDraft,
+  getQuestionDraft,
+  questionDraftFingerprint,
+  saveQuestionDraft,
+} from './questionDraftState';
 
 const props = defineProps<{
   question: UIQuestion;
@@ -18,14 +24,20 @@ const emit = defineEmits<{
   dismiss: [questionId: string];
 }>();
 
-const step = ref(0);
+const initialDraft = getQuestionDraft(props.question.questionId, questionDraftFingerprint(props.question));
+const step = ref(
+  initialDraft && initialDraft.step >= 0 && initialDraft.step < props.question.questions.length
+    ? initialDraft.step
+    : 0,
+);
 
-const minimized = ref(false);
+const minimized = ref(initialDraft?.minimized ?? false);
 const paneMounted = ref(!minimized.value);
 const paneEl = ref<HTMLElement | null>(null);
 const paneAnimating = ref(false);
 let paneAnim: Animation | undefined;
 let paneTimer: ReturnType<typeof setTimeout> | null = null;
+let switchingQuestion = false;
 
 function settlePane(open: boolean): void {
   const el = paneEl.value;
@@ -61,6 +73,13 @@ watch(minimized, (isMin) => {
   if (paneTimer !== null) {
     clearTimeout(paneTimer);
     paneTimer = null;
+  }
+  if (switchingQuestion) {
+    paneAnim?.cancel();
+    paneAnim = undefined;
+    paneAnimating.value = false;
+    paneMounted.value = !isMin;
+    return;
   }
   if (!isMin) {
     if (paneMounted.value) {
@@ -110,7 +129,8 @@ function isCurrentAnswered(): boolean {
   return isQuestionAnswered(current.value.id);
 }
 
-const answers = ref<Record<string, QuestionAnswer>>({});
+const answers = ref<Record<string, QuestionAnswer>>(initialDraft?.answers ?? {});
+let seededQuestionIds = new Set<string>(initialDraft?.seededQuestionIds ?? []);
 
 function isRecommendedOption(option: { label: string }): boolean {
   return /[(（]\s*(?:recommended|推荐)\s*[)）]\s*$/i.test(option.label);
@@ -120,6 +140,8 @@ function seedRecommendedAnswers(): void {
   const next = { ...answers.value };
   let changed = false;
   for (const q of props.question.questions) {
+    if (seededQuestionIds.has(q.id)) continue;
+    seededQuestionIds.add(q.id);
     if (next[q.id]) continue;
     const recommended = q.options.filter(isRecommendedOption);
     if (recommended.length === 0) continue;
@@ -133,11 +155,30 @@ function seedRecommendedAnswers(): void {
 
 watch(
   () => props.question.questionId,
-  () => {
-    step.value = 0;
-    minimized.value = false;
-    answers.value = {};
-    otherTexts.value = {};
+  (nextId) => {
+    const fingerprint = questionDraftFingerprint(props.question);
+    const restored = getQuestionDraft(nextId, fingerprint);
+    switchingQuestion = true;
+    try {
+      seededQuestionIds = new Set(restored?.seededQuestionIds ?? []);
+      const maxStep = Math.max(0, props.question.questions.length - 1);
+      step.value = restored ? Math.min(Math.max(0, restored.step), maxStep) : 0;
+      minimized.value = restored?.minimized ?? false;
+      paneMounted.value = !minimized.value;
+      answers.value = restored?.answers ?? {};
+      otherTexts.value = restored?.otherTexts ?? {};
+      seedRecommendedAnswers();
+    } finally {
+      switchingQuestion = false;
+    }
+    saveQuestionDraft(nextId, {
+      fingerprint,
+      step: step.value,
+      minimized: minimized.value,
+      answers: answers.value,
+      otherTexts: otherTexts.value,
+      seededQuestionIds: [...seededQuestionIds],
+    });
   },
 );
 
@@ -223,17 +264,44 @@ const submitting = computed(() => props.busyKind === 'answer');
 const dismissing = computed(() => props.busyKind === 'dismiss');
 const busy = computed(() => !!props.busyKind);
 
+if (initialDraft) {
+  otherTexts.value = initialDraft.otherTexts;
+}
+
+function persistCurrentDraft(questionId = props.question.questionId): void {
+  saveQuestionDraft(questionId, {
+    fingerprint: questionDraftFingerprint(props.question),
+    step: step.value,
+    minimized: minimized.value,
+    answers: answers.value,
+    otherTexts: otherTexts.value,
+    seededQuestionIds: [...seededQuestionIds],
+  });
+}
+
+persistCurrentDraft();
+
+watch(
+  [step, minimized, answers, otherTexts],
+  () => {
+    if (!switchingQuestion) persistCurrentDraft();
+  },
+  { deep: true },
+);
+
 function submit(): void {
   if (busy.value || !canSubmit()) return;
   const response: QuestionResponse = {
     answers: answers.value,
     method: 'click',
   };
+  clearQuestionDraft(props.question.questionId);
   emit('answer', props.question.questionId, response);
 }
 
 function dismiss(): void {
   if (busy.value) return;
+  clearQuestionDraft(props.question.questionId);
   emit('dismiss', props.question.questionId);
 }
 
