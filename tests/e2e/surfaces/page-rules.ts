@@ -350,7 +350,8 @@ function runningReply(known: Running | undefined, sample: PageSample): { readonl
     };
   }
   if (known === undefined) return { running: undefined, found: undefined };
-  if (sample.size < known.row.position || (row?.position === known.row.position && row.texts.length === 0)) known.gone ??= sample.at;
+  const atEnd = row !== undefined && sample.scrollRange - sample.scrollTop <= AT_BOTTOM;
+  if (sample.size < known.row.position || (atEnd && (row.position < sample.size || row.texts.length === 0 || !row.content))) known.gone ??= sample.at;
   return { running: known, found: undefined };
 }
 
