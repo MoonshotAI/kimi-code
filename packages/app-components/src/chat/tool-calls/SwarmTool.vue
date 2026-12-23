@@ -157,10 +157,32 @@ function errorDetail(row: SwarmCardRow): string {
   return clipHint(detail, !detail.startsWith(row.activity));
 }
 
+const uniformRowType = computed(() => {
+  const list = rows.value;
+  const first = list[0]?.subagentType;
+  if (first === undefined || list.some((r) => r.subagentType !== first)) return undefined;
+  return first;
+});
+
+const uniformRowModel = computed(() => {
+  const list = rows.value;
+  const first = list[0]?.model;
+  if (
+    first === undefined ||
+    list.some((r) => r.model !== first || r.thinkingEffort !== list[0]?.thinkingEffort)
+  ) {
+    return undefined;
+  }
+  return first;
+});
+
 function rowMeta(row: SwarmCardRow): string {
-  const model = modelDisplay?.(row.model);
-  const effort = subagentEffort?.(row.thinkingEffort);
-  return [row.subagentType, model, effort].filter((part): part is string => Boolean(part)).join(' · ');
+  const parts: (string | undefined)[] = [];
+  if (uniformRowType.value === undefined) parts.push(row.subagentType);
+  if (uniformRowModel.value === undefined) {
+    parts.push(modelDisplay?.(row.model), subagentEffort?.(row.thinkingEffort));
+  }
+  return parts.filter((part): part is string => Boolean(part)).join(' · ');
 }
 
 function pausedReason(row: SwarmCardRow): string {

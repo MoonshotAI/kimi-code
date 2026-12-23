@@ -197,6 +197,19 @@ describe('assistantRenderBlocks progress updates', () => {
     expect(rendered[1]).toMatchObject({ kind: 'tool', tool: { id: 'notify-1' } });
   });
 
+  it('keeps AgentSwarm tool cards out of folded activity runs', () => {
+    const t = assistant([
+      { kind: 'thinking', thinking: 'split work' },
+      tool('swarm-1', 'AgentSwarm'),
+      { kind: 'text', text: '已派出', final: true },
+    ]);
+    expect(assistantRenderBlocks(t).map((b) => b.kind)).toEqual(['thinking', 'tool', 'text']);
+    const fold = splitAssistantFold(t);
+    expect(fold.folded.map((b) => b.kind)).toEqual(['thinking']);
+    expect(fold.visible.map((b) => b.kind)).toEqual(['tool', 'text']);
+    expect(fold.visible[0]).toMatchObject({ kind: 'tool', tool: { id: 'swarm-1', name: 'AgentSwarm' } });
+  });
+
   it('keeps an update that is still being posted on its own row', () => {
     const rendered = assistantRenderBlocks(
       assistant([tool('read-1', 'Read'), tool('notify-1', 'NotifyUser', 'running')]),

@@ -6,6 +6,7 @@ import {
 } from '@moonshot-ai/agent-core-v2';
 import { TaskStarted, TaskTerminatedNotice } from '@moonshot-ai/agent-core-v2/features/task/agent/taskOps';
 import type { AgentTaskInfo } from '@moonshot-ai/agent-core-v2/features/task/agent/types';
+import { IAgentTaskHistoryService } from '@moonshot-ai/agent-core-v2/features/task/agent/taskService';
 
 import type { TaskState } from '../../../protocol/ws-task';
 import { optionalService } from './agentState';
@@ -33,7 +34,17 @@ export class SessionTaskFeed implements IDisposable {
   running(agentId: string): TaskState[] {
     const handle = this.agents.handleOf(agentId);
     const tasks = handle === undefined ? undefined : optionalService(handle, IAgentTaskService);
-    return (tasks?.list(true) ?? []).map(toTaskState);
+    const history = handle === undefined ? undefined : optionalService(handle, IAgentTaskHistoryService);
+    const active = tasks?.list(true) ?? [];
+    const seen = new Set(active.map((info) => info.taskId));
+    const merged = [...active];
+    for (const info of history?.values() ?? []) {
+      if (isSwarmTask(info) && !seen.has(info.taskId)) {
+        seen.add(info.taskId);
+        merged.push(info);
+      }
+    }
+    return merged.map(toTaskState);
   }
 
   dispose(): void {

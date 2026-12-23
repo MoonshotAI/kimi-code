@@ -3,6 +3,7 @@ import {
   cleanNotificationRest,
   compactNotificationOutputPath,
   formatNotificationDuration,
+  isAgentTaskNotification,
   isStockNotificationTitle,
   notificationStatus,
   notificationVariant,
@@ -261,5 +262,18 @@ describe('isStockNotificationTitle / stockNotificationDisplay', () => {
         withFields('Background process failed', 'Background process failed with exit code 1.', 'task.failed'),
       ),
     ).toBeUndefined();
+  });
+});
+
+describe('isAgentTaskNotification', () => {
+  it('identifies swarm batch stock agent notifications as agent even without agentId', () => {
+    expect(isAgentTaskNotification({ sourceKind: 'background_task', title: 'Background agent completed' })).toBe(true);
+    expect(isAgentTaskNotification({ sourceKind: 'background_task', title: 'Background agent failed' })).toBe(true);
+  });
+
+  it('identifies bash process notifications as non-agent and agentId notifications as agent', () => {
+    expect(isAgentTaskNotification({ sourceKind: 'background_task', title: 'Background process completed' })).toBe(false);
+    expect(isAgentTaskNotification({ sourceKind: 'background_task', agentId: 'agent-7', title: 'Background agent completed' })).toBe(true);
+    expect(isAgentTaskNotification({ sourceKind: 'background_task', title: 'Custom title' })).toBe(false);
   });
 });

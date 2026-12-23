@@ -184,10 +184,9 @@ describe('assistantRenderBlocks', () => {
     }
   });
 
-  it('folds interaction and progress card kinds too (todo, question, goals, swarm)', () => {
+  it('folds interaction and progress card kinds too (todo, question, goals)', () => {
     for (const name of [
       'todo',
-      'agentswarm',
       'askuserquestion',
       'creategoal',
       'getgoal',
@@ -199,6 +198,18 @@ describe('assistantRenderBlocks', () => {
       );
       expect(rendered.map((b) => b.kind)).toEqual(['activity-run']);
     }
+  });
+
+  it('renders AgentSwarm cards standalone outside activity runs and turn folds', () => {
+    const turn = assistantTurn([
+      toolBlock('s1', { name: 'AgentSwarm', status: 'ok' }),
+      { kind: 'text', text: '已派出', final: true },
+    ]);
+    expect(assistantRenderBlocks(turn).map((b) => b.kind)).toEqual(['tool', 'text']);
+    const fold = splitAssistantFold(turn);
+    expect(fold.folded).toEqual([]);
+    expect(fold.visible.map((b) => b.kind)).toEqual(['tool', 'text']);
+    expect(fold.visible[0]).toMatchObject({ kind: 'tool', tool: { id: 's1', name: 'AgentSwarm' } });
   });
 
   it('breaks the run when a text block interrupts it', () => {

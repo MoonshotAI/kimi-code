@@ -142,7 +142,7 @@ function createTaskViews() {
   const tasks = computed<TaskItem[]>(() => {
     const _trackedTick = taskClock.tick.value;
     const items = activeAppTasks.value
-      .filter((task) => !(task.kind === 'subagent' && task.runInBackground === true && task.agentId === undefined))
+      .filter((task) => !(task.kind === 'subagent' && (task.swarmIndex !== undefined || (task.runInBackground === true && task.agentId === undefined))))
       .map(toUiTask);
     const sid = sessionsStore().activeSessionId;
     if (sid) {

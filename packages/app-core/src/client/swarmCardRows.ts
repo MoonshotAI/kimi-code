@@ -203,8 +203,26 @@ export function buildSwarmCardRows(
     if (!liveByIndex.has(member.swarmIndex)) liveByIndex.set(member.swarmIndex, member);
   }
   const matched = new Set<string>();
-  const rows = [...planned].toSorted((a, b) => a.index - b.index).map((p) => {
+  const orderedPlanned = [...planned].toSorted((a, b) => a.index - b.index);
+  const pairedByPlan = new Map<number, SwarmMember>();
+  for (const p of orderedPlanned) {
     const live = liveByIndex.get(p.index);
+    if (live !== undefined && !matched.has(live.id)) {
+      pairedByPlan.set(p.index, live);
+      matched.add(live.id);
+    }
+  }
+  const unmatchedLive = members.filter((m) => !matched.has(m.id));
+  for (const p of orderedPlanned) {
+    if (pairedByPlan.has(p.index)) continue;
+    const next = unmatchedLive.shift();
+    if (next === undefined) break;
+    pairedByPlan.set(p.index, next);
+    matched.add(next.id);
+  }
+
+  const rows = orderedPlanned.map((p) => {
+    const live = pairedByPlan.get(p.index);
     if (live !== undefined) {
       matched.add(live.id);
       const row = rowFromMember(live, sharedType, p);

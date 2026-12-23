@@ -28,6 +28,13 @@ export function isStockNotificationTitle(title: string): boolean {
   return STOCK_TITLE_RE.test(title.trim());
 }
 
+export function isAgentTaskNotification(
+  n: Pick<TaskNotification, 'sourceKind' | 'agentId' | 'title'>,
+): boolean {
+  if (n.sourceKind === 'subagent' || (n.agentId !== undefined && n.agentId !== '')) return true;
+  return isStockNotificationTitle(n.title) && /^Background agent /i.test(n.title.trim());
+}
+
 export interface StockNotificationBody {
   status: 'completed' | 'failed' | 'timed_out' | 'killed' | 'lost';
   description: string;

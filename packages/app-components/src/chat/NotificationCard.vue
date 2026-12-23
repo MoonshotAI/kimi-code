@@ -6,6 +6,7 @@ import {
   cleanNotificationRest,
   compactNotificationOutputPath,
   formatNotificationDuration,
+  isAgentTaskNotification,
   isStockNotificationTitle,
   notificationStatus,
   notificationVariant,
@@ -39,8 +40,8 @@ function toggleOpen(n: TaskNotification, index: number): void {
   else openKeys.value.add(key);
 }
 
-function isSubagentNotification(n: TaskNotification): boolean {
-  return n.sourceKind === 'subagent' || (n.agentId !== undefined && n.agentId !== '');
+function isAgentNotification(n: TaskNotification): boolean {
+  return isAgentTaskNotification(n);
 }
 
 function isQuestionReceipt(n: TaskNotification): boolean {
@@ -51,17 +52,17 @@ function isQuestionReceipt(n: TaskNotification): boolean {
 }
 
 function leadingIcon(n: TaskNotification): string {
-  return isSubagentNotification(n) ? 'robot' : 'terminal';
+  return isAgentNotification(n) ? 'robot' : 'terminal';
 }
 
 function senderLabel(n: TaskNotification): string {
-  return isSubagentNotification(n)
+  return isAgentNotification(n)
     ? t('conversation.notification.sentBy.subagent')
     : t('conversation.notification.sentBy.task');
 }
 
 function senderShortLabel(n: TaskNotification): string {
-  return isSubagentNotification(n)
+  return isAgentNotification(n)
     ? t('conversation.notification.senderShort.subagent')
     : t('conversation.notification.senderShort.task');
 }

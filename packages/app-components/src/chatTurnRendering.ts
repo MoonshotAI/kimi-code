@@ -231,7 +231,8 @@ export function assistantRenderBlocks(turn: ChatTurn, options?: { notifyUserEnab
       block.kind === 'tool' &&
       !block.tool.mcpAuth &&
       !rendersProgressRow(block, options?.notifyUserEnabled) &&
-      normalizeToolName(block.tool.name) !== 'task'
+      normalizeToolName(block.tool.name) !== 'task' &&
+      normalizeToolName(block.tool.name) !== 'agentswarm'
     ) {
       run.push({ kind: 'tool', tool: block.tool, sourceIndex, debug: block.debug });
       return;
@@ -300,7 +301,17 @@ function computeAssistantFold(turn: ChatTurn, notifyUserEnabled: boolean): Assis
     }
     if (splitAt === -1) return { folded: rendered, visible: [] };
   }
-  return { folded: rendered.slice(0, splitAt), visible: rendered.slice(splitAt) };
+  const foldedSlice = rendered.slice(0, splitAt);
+  const pinned = foldedSlice.filter(
+    (block) => block.kind === 'tool' && normalizeToolName(block.tool.name) === 'agentswarm',
+  );
+  if (pinned.length === 0) {
+    return { folded: foldedSlice, visible: rendered.slice(splitAt) };
+  }
+  return {
+    folded: foldedSlice.filter((block) => !pinned.includes(block)),
+    visible: [...pinned, ...rendered.slice(splitAt)],
+  };
 }
 
 export function flattenAssistantFold(fold: AssistantFold): AssistantRenderBlock[] {

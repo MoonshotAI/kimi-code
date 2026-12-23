@@ -22,7 +22,7 @@ vi.mock('vue-i18n', async (importActual) => {
 
 import { ToolCall } from '@moonshot-ai/app-components';
 import { IconResolverKey } from '@moonshot-ai/app-ui';
-import { ResolveSwarmMembersKey } from '@moonshot-ai/app-client/contracts';
+import { ModelDisplayKey, ResolveSwarmMembersKey } from '@moonshot-ai/app-client/contracts';
 import type { ToolCall as ToolCallData } from '@moonshot-ai/app-core/client/types';
 import type { SwarmMember } from '@moonshot-ai/app-core/client';
 import type { AppSubagentPhase } from '@moonshot-ai/app-core/api';
@@ -51,6 +51,7 @@ async function renderSwarm(
     defineComponent({ setup: () => () => h('svg', { 'data-icon': name }) }),
   );
   app.provide(ResolveSwarmMembersKey, () => members);
+  app.provide(ModelDisplayKey, (alias: string | undefined) => alias);
   return renderToString(app);
 }
 
@@ -68,7 +69,7 @@ describe('swarm tool row', () => {
 
   it('keeps the progress total at the item count when only some members are known', async () => {
     const html = await renderSwarm(
-      swarmTool({ description: 'd', items: [{ task: 'a' }, { task: 'b' }, { task: 'c' }] }),
+      swarmTool({ description: 'd', tasks: [{ prompt: 'a' }, { prompt: 'b' }, { prompt: 'c' }] }),
       [member('c', 'working')],
     );
     expect(html).toContain('0 / 3');
@@ -215,14 +216,34 @@ describe('swarm tool row', () => {
     expect(html).not.toContain('sw-body');
   });
 
-  it('hides the header type when any member lacks an agent type', async () => {
+  it('hides the header type when any member lacks an agent type and shows types on rows', async () => {
     const html = await renderSwarm(swarmTool({ description: 'd' }), [
       member('a', 'working', { name: 'task A (explore)', subagentType: 'explore' }),
       member('b', 'working', { name: 'task B' }),
     ]);
     expect(html).toContain('task A (explore)');
     expect(html).toContain('task B');
-    expect(html.match(/explore/g)).toHaveLength(1);
+    const meta = [...html.matchAll(/<span class="sw-meta"[^>]*>([^<]*)<\/span>/g)].map((m) => m[1]);
+    expect(meta).toEqual(['explore']);
+  });
+
+  it('shows models per row when models differ and keeps uniform type in the header', async () => {
+    const html = await renderSwarm(swarmTool({ description: 'd' }), [
+      member('a', 'working', { subagentType: 'coder', model: 'model-a' }),
+      member('b', 'working', { subagentType: 'coder', model: 'model-b' }),
+    ]);
+    const meta = [...html.matchAll(/<span class="sw-meta"[^>]*>([^<]*)<\/span>/g)].map((m) => m[1]);
+    expect(meta).toEqual(['model-a', 'model-b']);
+  });
+
+  it('keeps uniform type and model in the header without row meta repetition', async () => {
+    const html = await renderSwarm(swarmTool({ description: 'd' }), [
+      member('a', 'working', { subagentType: 'coder', model: 'model-x' }),
+      member('b', 'working', { subagentType: 'coder', model: 'model-x' }),
+    ]);
+    const meta = [...html.matchAll(/<span class="sw-meta"[^>]*>([^<]*)<\/span>/g)].map((m) => m[1]);
+    expect(meta).toEqual([]);
+    expect(html).toMatch(/<span class="sw-model"[^>]*>coder · model-x<\/span>/);
   });
 
   it('never overrides a row name with the action it performs', async () => {

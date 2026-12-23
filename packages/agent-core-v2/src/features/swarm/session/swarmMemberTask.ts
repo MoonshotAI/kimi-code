@@ -21,11 +21,12 @@ export class SwarmMemberTasks {
     for (const member of members) {
       this.members.set(member, {
         info: {
-          taskId: '',
+          taskId: `${member.parentToolCallId}:${String(member.swarmIndex ?? 0)}`,
           description: member.description,
           kind: 'agent',
           status: 'running',
           detached: member.runInBackground,
+          terminalNotificationSuppressed: true,
           startedAt: 0,
           endedAt: null,
           agentId: member.kind === 'resume' ? member.resumeAgentId : undefined,
@@ -45,7 +46,7 @@ export class SwarmMemberTasks {
     const firstStart = entry.control === undefined;
     entry.info = {
       ...entry.info,
-      taskId: firstStart ? handle.agentId : entry.info.taskId,
+      taskId: entry.info.taskId || handle.agentId,
       agentId: handle.agentId,
       subagentType: handle.profileName,
       model: handle.model ?? entry.info.model,
