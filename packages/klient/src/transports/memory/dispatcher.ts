@@ -519,165 +519,181 @@ export function createMemoryDispatcher(root: ScopeLike): MemoryDispatcher {
     );
   }
 
+  function openStream(
+    resolved: ResolvedRouteScope,
+    service: string,
+    method: string,
+    args: unknown[],
+    signal: AbortSignal,
+  ): AsyncIterable<unknown> {
+    if (service === 'modelResolver' && method === 'generate') {
+      const [modelId, input, params] = args;
+      const providerCatalog = resolved.handle.accessor.get(IProviderCatalogService);
+      const model = providerCatalog.get(modelId as string);
+      const requester = providerCatalog.createRequester(
+        model,
+        wireClone(params) as InitializedLlmRequestPart | undefined,
+      );
+      const resolvedInput = wireClone(input) as LlmRequestProfile &
+        LlmRequestContent &
+        Pick<LlmRequestModel, 'responseFormat'>;
+      return streamLlmRequest(
+        requester.request({
+          model: { responseFormat: resolvedInput.responseFormat },
+          profile: {
+            systemPrompt: resolvedInput.systemPrompt,
+            tools: resolvedInput.tools,
+          },
+          content: { messages: resolvedInput.messages },
+          policy: {
+            retry: { maxAttemptsPerStep: 1 },
+            recoveries: [credentialRecovery],
+          },
+        }),
+        { signal },
+      );
+    }
+    const instance = resolveService(resolved, service);
+    const member = instance[method];
+    if (member === undefined) {
+      throw new RPCError(REQUEST_INVALID, `method not found: ${service}.${method}`);
+    }
+    if (typeof member !== 'function') {
+      throw new RPCError(REQUEST_INVALID, `not a streaming method: ${service}.${method}`);
+    }
+    const clonedArgs = args.map(wireClone);
+    return (member as (...a: unknown[]) => unknown).apply(
+      instance,
+      clonedArgs,
+    ) as AsyncIterable<unknown>;
+  }
+
   return {
     async call(scope, service, method, args) {
       const resolved = await resolveScope(scope);
-      const instance = resolveService(resolved, service);
-      const routes = providerCatalogRoutes[service];
-      const routedMethod = routes === undefined ? method : routes[method];
-      if (service === 'fileService' && method === 'save') {
-        const [data, filename, options] = args as [string, string, SaveOptions | undefined];
-        const files = instance as FileServiceWireTarget;
-        try {
-          const meta = await files.save(
-            Readable.from(Buffer.from(data, 'base64')),
-            filename,
-            options,
-          );
-          return wireClone(meta);
-        } catch (error) {
-          rethrowFileErrorAsRpc(error);
-        }
-      }
-      if (service === 'fileService' && method === 'get') {
-        const [fileId] = args as [string];
-        const files = instance as FileServiceWireTarget;
-        try {
-          const { meta, stream } = await files.get(fileId);
-          const chunks: Buffer[] = [];
-          for await (const chunk of stream()) {
-            chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array));
-          }
-          return { meta: wireClone(meta), data: Buffer.concat(chunks).toString('base64') };
-        } catch (error) {
-          rethrowFileErrorAsRpc(error);
-        }
-      }
-      const member = routedMethod === undefined ? undefined : instance[routedMethod];
-      if (member === undefined) {
-        throw new RPCError(REQUEST_INVALID, `method not found: ${service}.${method}`);
-      }
-      if (typeof member !== 'function') {
-        return wireClone(member);
-      }
-      const clonedArgs = args.map(wireClone);
-      const callArgs = AGENT_CONTEXT_SERVICES.has(service)
-        ? [agentContextOf(resolved.handle as IAgentScopeHandle), ...clonedArgs]
-        : clonedArgs;
       try {
-        const result = await (member as (...a: unknown[]) => unknown).apply(instance, callArgs);
-        return wireClone(result);
-      } catch (error) {
-        if (service === 'modelsDevImport' && error instanceof Error2) {
-          throw new RPCError(REQUEST_INVALID, error.message, error.details);
+        const instance = resolveService(resolved, service);
+        const routes = providerCatalogRoutes[service];
+        const routedMethod = routes === undefined ? method : routes[method];
+        if (service === 'fileService' && method === 'save') {
+          const [data, filename, options] = args as [string, string, SaveOptions | undefined];
+          const files = instance as FileServiceWireTarget;
+          try {
+            const meta = await files.save(
+              Readable.from(Buffer.from(data, 'base64')),
+              filename,
+              options,
+            );
+            return wireClone(meta);
+          } catch (error) {
+            rethrowFileErrorAsRpc(error);
+          }
         }
-        if (service === MCP_MANAGEMENT_SERVICE) {
-          rethrowMcpManagementErrorAsRpc(error);
+        if (service === 'fileService' && method === 'get') {
+          const [fileId] = args as [string];
+          const files = instance as FileServiceWireTarget;
+          try {
+            const { meta, stream } = await files.get(fileId);
+            const chunks: Buffer[] = [];
+            for await (const chunk of stream()) {
+              chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array));
+            }
+            return { meta: wireClone(meta), data: Buffer.concat(chunks).toString('base64') };
+          } catch (error) {
+            rethrowFileErrorAsRpc(error);
+          }
         }
-        if (error instanceof Error2 && error.code === ErrorCodes.PROMPT_ID_CONFLICT) {
-          throw new RPCError(PROMPT_ID_CONFLICT, error.message, error.details);
+        const member = routedMethod === undefined ? undefined : instance[routedMethod];
+        if (member === undefined) {
+          throw new RPCError(REQUEST_INVALID, `method not found: ${service}.${method}`);
         }
-        if (service === 'agentLoopService' && method === 'submit' && error instanceof Error2 && error.code === ErrorCodes.TURN_AGENT_BUSY) {
-          throw new RPCError(REQUEST_INVALID, error.message, { code: error.code });
+        if (typeof member !== 'function') {
+          return wireClone(member);
         }
-        throw error;
+        const clonedArgs = args.map(wireClone);
+        const callArgs = AGENT_CONTEXT_SERVICES.has(service)
+          ? [agentContextOf(resolved.handle as IAgentScopeHandle), ...clonedArgs]
+          : clonedArgs;
+        try {
+          const result = await (member as (...a: unknown[]) => unknown).apply(instance, callArgs);
+          return wireClone(result);
+        } catch (error) {
+          if (service === 'modelsDevImport' && error instanceof Error2) {
+            throw new RPCError(REQUEST_INVALID, error.message, error.details);
+          }
+          if (service === MCP_MANAGEMENT_SERVICE) {
+            rethrowMcpManagementErrorAsRpc(error);
+          }
+          if (error instanceof Error2 && error.code === ErrorCodes.PROMPT_ID_CONFLICT) {
+            throw new RPCError(PROMPT_ID_CONFLICT, error.message, error.details);
+          }
+          if (service === 'agentLoopService' && method === 'submit' && error instanceof Error2 && error.code === ErrorCodes.TURN_AGENT_BUSY) {
+            throw new RPCError(REQUEST_INVALID, error.message, { code: error.code });
+          }
+          throw error;
+        }
+      } finally {
+        resolved.lease?.dispose();
       }
     },
 
     stream(scope, service, method, args): AsyncIterable<unknown> {
-      if (service === 'modelResolver' && method === 'generate') {
-        return {
-          [Symbol.asyncIterator]() {
-            let source: AsyncIterator<unknown> | undefined;
-            let started: Promise<void> | undefined;
-            const controller = new AbortController();
-
-            const ensureStarted = (): Promise<void> => {
-              started ??= (async () => {
-                const resolved = await resolveScope(scope);
-                const [modelId, input, params] = args;
-                const providerCatalog = resolved.handle.accessor.get(IProviderCatalogService);
-                const model = providerCatalog.get(modelId as string);
-                const requester = providerCatalog.createRequester(
-                  model,
-                  wireClone(params) as InitializedLlmRequestPart | undefined,
-                );
-                const resolvedInput = wireClone(input) as LlmRequestProfile &
-                  LlmRequestContent &
-                  Pick<LlmRequestModel, 'responseFormat'>;
-                source = streamLlmRequest(
-                  requester.request({
-                    model: { responseFormat: resolvedInput.responseFormat },
-                    profile: {
-                      systemPrompt: resolvedInput.systemPrompt,
-                      tools: resolvedInput.tools,
-                    },
-                    content: { messages: resolvedInput.messages },
-                    policy: {
-                      retry: { maxAttemptsPerStep: 1 },
-                      recoveries: [credentialRecovery],
-                    },
-                  }),
-                  { signal: controller.signal },
-                )[Symbol.asyncIterator]();
-              })();
-              return started;
-            };
-
-            return {
-              async next() {
-                await ensureStarted();
-                const result = await source!.next();
-                if (result.done) return { done: true, value: undefined };
-                return { done: false, value: wireClone(result.value) };
-              },
-              async return(value?: unknown) {
-                controller.abort();
-                await source?.return?.(value);
-                return { done: true as const, value: undefined };
-              },
-            };
-          },
-        };
-      }
-
       return {
         [Symbol.asyncIterator]() {
           let source: AsyncIterator<unknown> | undefined;
           let started: Promise<void> | undefined;
+          let lease: IDisposable | undefined;
+          const controller = new AbortController();
+          const { signal } = controller;
+          const done = { done: true as const, value: undefined };
 
-          const ensureStarted = (): Promise<void> => {
-            started ??= (async () => {
-              const resolved = await resolveScope(scope);
-              const instance = resolveService(resolved, service);
-              const member = instance[method];
-              if (member === undefined) {
-                throw new RPCError(REQUEST_INVALID, `method not found: ${service}.${method}`);
-              }
-              if (typeof member !== 'function') {
-                throw new RPCError(REQUEST_INVALID, `not a streaming method: ${service}.${method}`);
-              }
-              const clonedArgs = args.map(wireClone);
-              const iterable = (member as (...a: unknown[]) => unknown).apply(
-                instance,
-                clonedArgs,
-              ) as AsyncIterable<unknown>;
-              source = iterable[Symbol.asyncIterator]();
-            })();
-            return started;
-          };
+          async function start() {
+            const resolved = await resolveScope(scope);
+            if (signal.aborted) {
+              resolved.lease?.dispose();
+              return;
+            }
+            lease = resolved.lease;
+            source = openStream(resolved, service, method, args, signal)[Symbol.asyncIterator]();
+          }
+
+          function release() {
+            source = undefined;
+            lease?.dispose();
+            lease = undefined;
+          }
+
+          async function close(value?: unknown) {
+            if (signal.aborted) return done;
+            controller.abort();
+            try {
+              await source?.return?.(value);
+              return done;
+            } finally {
+              release();
+            }
+          }
 
           return {
             async next() {
-              await ensureStarted();
-              const result = await source!.next();
-              if (result.done) return { done: true, value: undefined };
-              return { done: false, value: wireClone(result.value) };
+              if (signal.aborted) return done;
+              try {
+                await (started ??= start());
+                if (!source || signal.aborted) return done;
+                const result = await source.next();
+                if (signal.aborted) return done;
+                if (result.done) {
+                  controller.abort();
+                  release();
+                  return done;
+                }
+                return { done: false, value: wireClone(result.value) };
+              } catch (error) {
+                await close();
+                throw error;
+              }
             },
-            async return(value?: unknown) {
-              await source?.return?.(value);
-              return { done: true as const, value: undefined };
-            },
+            return: close,
           };
         },
       };
@@ -685,26 +701,34 @@ export function createMemoryDispatcher(root: ScopeLike): MemoryDispatcher {
 
     listen(scope, source, handler, onError) {
       let inner: IDisposable | undefined;
+      let lease: IDisposable | undefined;
       let disposed = false;
-      void resolveScope(scope).then(
-        (resolved) => {
-          if (disposed) return;
-          try {
-            inner = subscribeSource(resolved, source, handler);
-          } catch (error) {
-            onError?.(error instanceof Error ? error : new Error(String(error)));
-          }
-        },
-        (error: unknown) => {
-          onError?.(error instanceof Error ? error : new Error(String(error)));
-        },
-      );
-      return {
-        dispose: () => {
-          disposed = true;
+      function dispose() {
+        if (disposed) return;
+        disposed = true;
+        try {
           inner?.dispose();
-        },
-      };
+        } finally {
+          inner = undefined;
+          lease?.dispose();
+          lease = undefined;
+        }
+      }
+      void resolveScope(scope).then((resolved) => {
+        if (disposed) {
+          resolved.lease?.dispose();
+          return;
+        }
+        lease = resolved.lease;
+        const subscription = subscribeSource(resolved, source, handler);
+        if (disposed) subscription.dispose();
+        else inner = subscription;
+      }).catch((error: unknown) => {
+        if (disposed) return;
+        dispose();
+        onError?.(error instanceof Error ? error : new Error(String(error)));
+      });
+      return { dispose };
     },
   };
 }

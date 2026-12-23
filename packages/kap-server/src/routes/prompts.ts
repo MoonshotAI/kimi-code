@@ -4,7 +4,6 @@ import { join } from 'node:path';
 import {
   IBootstrapService,
   visibilityClientKind,
-  getOrRestoreAgent,
   IAgentLoopService,
   IAgentPermissionModeService,
   IAgentEnvironmentBindingService,
@@ -34,10 +33,12 @@ import {
   Error2,
   ErrorCodes,
   isError2,
+  type IAgentScopeHandle,
   type ISessionScopeHandle,
   type ClientKind,
   type Scope,
 } from '@moonshot-ai/agent-core-v2';
+import { acquireAgent, type AgentLease } from '@moonshot-ai/agent-core-v2/session/agentLifecycle/agentAccess';
 import { ErrorCode } from '../protocol/error-codes';
 import { projectPromptContentParts, projectUserContent } from '../services/messages/messageProjection';
 import {
@@ -114,18 +115,17 @@ async function resolveSession(core: Scope, sessionId: string): Promise<ISessionS
   return session;
 }
 
-async function resolvePrompt(core: Scope, sessionId: string, agentId?: string) {
-  return resolvePromptFromSession(await resolveSession(core, sessionId), agentId);
+async function resolvePrompt(core: Scope, sessionId: string) {
+  return promptServices(await ensureMainAgent(await resolveSession(core, sessionId)));
 }
 
-async function resolvePromptFromSession(session: ISessionScopeHandle, agentId?: string) {
-  const agent =
-    agentId === undefined || agentId === MAIN_AGENT_ID
-      ? await ensureMainAgent(session)
-      : await getOrRestoreAgent(session, agentId);
-  if (agent === undefined) {
-    throw new Error2('agent.not_found', `agent ${agentId} does not exist`);
-  }
+async function acquirePromptAgent(session: ISessionScopeHandle, agentId = MAIN_AGENT_ID): Promise<AgentLease> {
+  const lease = await acquireAgent(session, agentId, 'run');
+  if (!lease) throw new Error2('agent.not_found', `agent ${agentId} does not exist`);
+  return lease;
+}
+
+function promptServices(agent: IAgentScopeHandle) {
   return {
     agentId: agent.id,
     prompt: agent.accessor.get(IAgentLoopService),
@@ -460,21 +460,25 @@ export function registerPromptsRoutes(app: PromptRouteHost, core: Scope, _conver
     },
     async (req, reply) => {
       const { session_id, agent_id, tail } = req.params;
+      let lease: AgentLease | undefined;
       try {
         const target = resolveActionTarget({ tail, actions: queueActions, resourceLabel: 'queued prompt' });
         if ('message' in target) {
           reply.send(errEnvelope(ErrorCode.VALIDATION_FAILED, target.message, req.id));
           return;
         }
+        lease = await acquirePromptAgent(await resolveSession(core, session_id), agent_id);
         await runAction({
           action: target.action,
           id: target.id,
           actions: queueActions,
-          extra: { core, resolved: await resolvePrompt(core, session_id, agent_id), session_id, req, reply },
+          extra: { core, resolved: promptServices(lease.handle), session_id, req, reply },
           body: req.body,
         });
       } catch (error) {
         sendMappedError(reply, req, error);
+      } finally {
+        lease?.dispose();
       }
     },
   );
@@ -750,33 +754,34 @@ async function performPromptSubmission(
   };
   const submitOnce = async (): Promise<SubmissionOutcome> => {
     const session = await resolveSession(core, session_id);
-    let resolved: Awaited<ReturnType<typeof resolvePromptFromSession>> | undefined;
-    if (contentHasPathRefs(body.content)) {
-      resolved = await resolvePromptFromSession(session, body.agent_id);
-      if (resolved.binding.current.environmentId !== 'local') {
-        throw new Error2(
-          ErrorCodes.REQUEST_INVALID,
-          'file attachments by server-local path require the local environment',
-        );
-      }
-    }
-    await assertPromptFileRefs(body.content, core.accessor.get(IFileService));
-    await assertPromptPathRefs(body.content);
-    if (body.skills !== undefined) {
-      await assertActivatableSkills(
-        session.accessor.get(ISessionSkillCatalog),
-        body.skills,
-      );
-    }
-    const resolvedSessionMedia = await resolvePromptSessionMediaRefs(
-      body.content,
-      session.accessor.get(ISessionMediaStore),
-      core.accessor.get(IFileService),
-    );
-    resolved ??= await resolvePromptFromSession(session, body.agent_id);
+    let lease: AgentLease | undefined;
     let preparedMedia: PromptMediaPreparation | undefined;
     let enqueued = false;
     try {
+      if (contentHasPathRefs(body.content)) {
+        lease = await acquirePromptAgent(session, body.agent_id);
+        if (lease.handle.accessor.get(IAgentEnvironmentBindingService).current.environmentId !== 'local') {
+          throw new Error2(
+            ErrorCodes.REQUEST_INVALID,
+            'file attachments by server-local path require the local environment',
+          );
+        }
+      }
+      await assertPromptFileRefs(body.content, core.accessor.get(IFileService));
+      await assertPromptPathRefs(body.content);
+      if (body.skills !== undefined) {
+        await assertActivatableSkills(
+          session.accessor.get(ISessionSkillCatalog),
+          body.skills,
+        );
+      }
+      const resolvedSessionMedia = await resolvePromptSessionMediaRefs(
+        body.content,
+        session.accessor.get(ISessionMediaStore),
+        core.accessor.get(IFileService),
+      );
+      lease ??= await acquirePromptAgent(session, body.agent_id);
+      const resolved = promptServices(lease.handle);
       checkpoint();
       const environmentMedia = environmentMediaTargets(resolved.binding.current, resolved.environment);
       try {
@@ -901,6 +906,8 @@ async function performPromptSubmission(
     } catch (error) {
       if (!enqueued) await preparedMedia?.discardStaged();
       throw error;
+    } finally {
+      lease?.dispose();
     }
   };
   return reloadOnStale(core.accessor, session_id, submitOnce);

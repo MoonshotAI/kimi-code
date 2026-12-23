@@ -29,9 +29,7 @@ import { ISessionTitleService } from '#/features/sessionTitle/sessionTitle';
 import { ISessionTokenCountingService } from '#/features/tokenCounting/session/sessionTokenCounting';
 import { ISessionUsageService } from '#/features/usage/session/sessionUsage';
 import { IProjectInstanceManager } from '#/project/projectInstance/projectInstanceManager';
-import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
-import { getOrRestoreAgent } from '#/session/agentLifecycle/getOrRestoreAgent';
-import { ensureMainAgentHandle } from '#/session/agentLifecycle/mainAgent';
+import { acquireAgent, type AgentLease } from '#/session/agentLifecycle/agentAccess';
 import { ISessionActivityView } from '#/session/sessionActivity/sessionActivity';
 import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
 
@@ -55,6 +53,7 @@ export interface RouteScopeRef {
 export interface ResolvedRouteScope {
   readonly kind: ServiceRouteScope;
   readonly handle: Scope | IScopeHandle;
+  readonly lease?: AgentLease;
   readonly sessionId?: string;
 }
 
@@ -141,10 +140,7 @@ export async function resolveRouteScope(
   const session = getLiveSessionById(root.accessor, sessionId);
   if (session === undefined) return undefined;
   if (ref.agentId === undefined) return { kind: 'session', handle: session, sessionId };
-  const agent =
-    ref.agentId === MAIN_AGENT_ID
-      ? await ensureMainAgentHandle(session)
-      : await getOrRestoreAgent(session, ref.agentId);
-  if (agent === undefined) return undefined;
-  return { kind: 'agent', handle: agent, sessionId };
+  const lease = await acquireAgent(session, ref.agentId, 'read');
+  if (!lease) return undefined;
+  return { kind: 'agent', handle: lease.handle, sessionId, lease };
 }

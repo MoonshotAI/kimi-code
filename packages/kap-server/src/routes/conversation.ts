@@ -77,11 +77,15 @@ export function registerConversationRoutes(
     const { session_id, agent_id } = req.params;
     const size = req.query.page_size ?? DEFAULT_PAGE_TURNS;
     try {
-      const feed = await conversations.feed(session_id, agent_id);
-      const page = debugContext
-        ? await feed.page(req.query.before_ordinal, size, { debugContext: true })
-        : await feed.page(req.query.before_ordinal, size);
-      reply.send(okEnvelope(page, req.id));
+      const { feed, lease } = await conversations.acquireFeed(session_id, agent_id, 'read');
+      try {
+        const page = debugContext
+          ? await feed.page(req.query.before_ordinal, size, { debugContext: true })
+          : await feed.page(req.query.before_ordinal, size);
+        reply.send(okEnvelope(page, req.id));
+      } finally {
+        lease.dispose();
+      }
     } catch (error) {
       sendMappedError(reply, req, error);
     }

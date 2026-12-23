@@ -2,7 +2,6 @@ import {
   agentContextOf,
   Error2,
   ErrorCodes,
-  getOrRestoreAgent,
   IAgentLoopService,
   IAgentProfileService,
   ISessionTokenCountingService,
@@ -11,6 +10,7 @@ import {
   type PromptOrigin,
   type Scope,
 } from '@moonshot-ai/agent-core-v2';
+import { acquireAgent, type AgentLease } from '@moonshot-ai/agent-core-v2/session/agentLifecycle/agentAccess';
 import {
   ASSISTANT_MESSAGE_ENVELOPE_TOKENS,
   TOOL_CALL_ENVELOPE_TOKENS,
@@ -301,25 +301,22 @@ function contextItemIndex(itemId: string, prefix: string): number | undefined {
   return /^(0|[1-9]\d*)$/.test(suffix) ? Number(suffix) : undefined;
 }
 
-async function resolveAgent(
+async function acquireContextAgent(
   core: Scope,
   sessionId: string,
   agentId: string | undefined,
-): Promise<{ agent: IAgentScopeHandle; resolvedAgentId: string }> {
+): Promise<AgentLease> {
   const session = await resumeSessionById(core.accessor, sessionId);
   if (session === undefined) {
     throw new Error2(ErrorCodes.SESSION_NOT_FOUND, `Session not found: ${sessionId}`);
   }
-  const mainHandle = await ensureMainAgent(session);
   const resolvedAgentId = agentId ?? MAIN_AGENT_ID;
-  if (resolvedAgentId === MAIN_AGENT_ID) {
-    return { agent: mainHandle, resolvedAgentId };
-  }
-  const agent = await getOrRestoreAgent(session, resolvedAgentId);
-  if (agent === undefined) {
+  if (resolvedAgentId !== MAIN_AGENT_ID) await ensureMainAgent(session);
+  const lease = await acquireAgent(session, resolvedAgentId, 'read');
+  if (!lease) {
     throw new Error2(ErrorCodes.SESSION_NOT_FOUND, `Agent not found: ${resolvedAgentId}`);
   }
-  return { agent, resolvedAgentId };
+  return lease;
 }
 
 export function splitSystemPromptParts(systemPrompt: string): ContextItemPart[] {
@@ -532,13 +529,16 @@ export function registerContextRoutes(app: GetRouteHost, core: Scope): void {
       tags: ['sessions'],
     },
     async (req, reply) => {
+      let lease: AgentLease | undefined;
       try {
         const { session_id } = req.params;
-        const { agent, resolvedAgentId } = await resolveAgent(core, session_id, req.query.agent_id);
-        const sources = readAgentContextSources(agent);
-        reply.send(okEnvelope(buildContextSummary(session_id, resolvedAgentId, sources), req.id));
+        lease = await acquireContextAgent(core, session_id, req.query.agent_id);
+        const sources = readAgentContextSources(lease.handle);
+        reply.send(okEnvelope(buildContextSummary(session_id, lease.handle.id, sources), req.id));
       } catch (error) {
         sendMappedError(reply, req, error);
+      } finally {
+        lease?.dispose();
       }
     },
   );
@@ -564,10 +564,11 @@ export function registerContextRoutes(app: GetRouteHost, core: Scope): void {
       tags: ['sessions'],
     },
     async (req, reply) => {
+      let lease: AgentLease | undefined;
       try {
         const { session_id } = req.params;
-        const { agent, resolvedAgentId } = await resolveAgent(core, session_id, req.query.agent_id);
-        const sources = readAgentContextSources(agent);
+        lease = await acquireContextAgent(core, session_id, req.query.agent_id);
+        const sources = readAgentContextSources(lease.handle);
         const requestedRoles = req.query.role === undefined
           ? []
           : Array.isArray(req.query.role)
@@ -584,7 +585,7 @@ export function registerContextRoutes(app: GetRouteHost, core: Scope): void {
         reply.send(
           okEnvelope(
             {
-              summary: buildContextSummary(session_id, resolvedAgentId, sources),
+              summary: buildContextSummary(session_id, lease.handle.id, sources),
               tools: selection.tools,
               items: pagedItems,
               total: selection.items.length,
@@ -595,6 +596,8 @@ export function registerContextRoutes(app: GetRouteHost, core: Scope): void {
         );
       } catch (error) {
         sendMappedError(reply, req, error);
+      } finally {
+        lease?.dispose();
       }
     },
   );
@@ -621,10 +624,11 @@ export function registerContextRoutes(app: GetRouteHost, core: Scope): void {
       tags: ['sessions'],
     },
     async (req, reply) => {
+      let lease: AgentLease | undefined;
       try {
         const { session_id, item_id } = req.params;
-        const { agent } = await resolveAgent(core, session_id, req.query.agent_id);
-        const detail = readContextItem(readAgentContextSources(agent), item_id);
+        lease = await acquireContextAgent(core, session_id, req.query.agent_id);
+        const detail = readContextItem(readAgentContextSources(lease.handle), item_id);
         if (detail === undefined) {
           reply.send({
             code: ErrorCode.MESSAGE_NOT_FOUND,
@@ -637,6 +641,8 @@ export function registerContextRoutes(app: GetRouteHost, core: Scope): void {
         reply.send(okEnvelope(detail, req.id));
       } catch (error) {
         sendMappedError(reply, req, error);
+      } finally {
+        lease?.dispose();
       }
     },
   );
