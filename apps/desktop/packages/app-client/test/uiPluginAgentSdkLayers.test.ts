@@ -7,7 +7,7 @@ import type {
   KimiEventConnection,
 } from '@moonshot-ai/app-core/api';
 import type { ConversationFrame, ConversationTurn } from '@moonshot-ai/app-core/conversation';
-import { PLUGIN_BRIDGE_JS } from '../../kap-server/src/services/plugins/pluginBridgeRuntime';
+import { PLUGIN_BRIDGE_JS } from '../../../../../packages/kap-server/src/services/plugins/pluginBridgeRuntime';
 import { initClientApi } from '../src/client/api';
 import { setKimiClientDeps } from '../src/client/deps';
 import { __resetPluginsForTests } from '../src/composables/plugins/usePlugins';
