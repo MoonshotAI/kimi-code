@@ -37,6 +37,18 @@ describe('MCP timeout contract validation', () => {
     expect(parse(field, 2_147_483_648).success).toBe(false);
   });
 
+  it('plugin manifest schema accepts optional id alongside free-text name', () => {
+    const parsed = pluginManifestSchema.safeParse({
+      id: 'kimi-code-sprint-board',
+      name: 'Sprint Board（冲刺看板）',
+    });
+    expect(parsed.success).toBe(true);
+    expect(parsed.data).toMatchObject({
+      id: 'kimi-code-sprint-board',
+      name: 'Sprint Board（冲刺看板）',
+    });
+  });
+
   it('session creation options accept ephemeral mcpServers', () => {
     const parsed = createSessionOptionsSchema.safeParse({
       workDir: '/tmp/example',

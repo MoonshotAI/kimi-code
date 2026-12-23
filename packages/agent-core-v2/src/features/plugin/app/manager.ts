@@ -367,9 +367,10 @@ export class PluginManager {
           { details: { sourceType } },
         );
       }
-      this.assertExpectedManifestId(parsed.manifest.id, options.expectedPluginId);
+      const manifestId = parsed.manifest.id ?? parsed.manifest.name;
+      this.assertExpectedManifestId(manifestId, options.expectedPluginId);
 
-      const id = normalizePluginId(parsed.manifest.id);
+      const id = normalizePluginId(manifestId);
       if (migrateFrom === id) {
         throw new Error2(
           ErrorCodes.VALIDATION_FAILED,
@@ -995,9 +996,10 @@ export class PluginManager {
           { details: { source: rawSource } },
         );
       }
-      this.assertExpectedManifestId(parsed.manifest.id, options.expectedPluginId);
+      const manifestId = parsed.manifest.id ?? parsed.manifest.name;
+      this.assertExpectedManifestId(manifestId, options.expectedPluginId);
       const record = await recordFrom({
-        id: normalizePluginId(parsed.manifest.id),
+        id: normalizePluginId(manifestId),
         root: sourceRoot,
         enabled: true,
         installedAt: new Date(0).toISOString(),

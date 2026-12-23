@@ -1041,7 +1041,7 @@ async function runStaticPluginValidation(pluginDir: string): Promise<StaticPlugi
     valid: errors.length === 0 && parsed.manifest !== undefined,
     ...(parsed.manifest !== undefined
       ? {
-          pluginId: normalizePluginId(parsed.manifest.id),
+          pluginId: normalizePluginId(parsed.manifest.id ?? parsed.manifest.name),
           trustLevel: parsed.manifest.trustLevel ?? 'sandbox',
         }
       : {}),
