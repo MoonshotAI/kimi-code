@@ -26,7 +26,7 @@ describe('Toast diagnostics session title', () => {
   it('renders and copies the session title right before Session ID in Chinese diagnostics', async () => {
     const i18n = createKimiI18n({ locale: 'zh' });
     setKimiClientDeps({ t: (key, params) => i18n.global.t(key, params ?? {}) });
-    const writeText = vi.fn(() => Promise.resolve());
+    const writeText = vi.fn((_text: string) => Promise.resolve());
     vi.stubGlobal('navigator', { clipboard: { writeText } });
 
     const notice = operationFailureNotice(
@@ -75,7 +75,7 @@ describe('Toast diagnostics session title', () => {
 
     copyBtn!.click();
     await vi.waitFor(() => expect(writeText).toHaveBeenCalledOnce());
-    const copiedText = String(writeText.mock.calls[0]?.[0] ?? '');
+    const copiedText = writeText.mock.calls[0]?.[0] ?? '';
     expect(copiedText).toContain(
       [
         '诊断信息:',
@@ -90,7 +90,7 @@ describe('Toast diagnostics session title', () => {
   it('omits the session title row from both the panel and copied text when untitled', async () => {
     const i18n = createKimiI18n({ locale: 'en' });
     setKimiClientDeps({ t: (key, params) => i18n.global.t(key, params ?? {}) });
-    const writeText = vi.fn(() => Promise.resolve());
+    const writeText = vi.fn((_text: string) => Promise.resolve());
     vi.stubGlobal('navigator', { clipboard: { writeText } });
 
     const notice = operationFailureNotice(
@@ -127,7 +127,7 @@ describe('Toast diagnostics session title', () => {
 
     links.find((btn) => btn.textContent?.includes('Copy diagnostics'))!.click();
     await vi.waitFor(() => expect(writeText).toHaveBeenCalledOnce());
-    const copiedText = String(writeText.mock.calls[0]?.[0] ?? '');
+    const copiedText = writeText.mock.calls[0]?.[0] ?? '';
     expect(copiedText).toContain('Operation: refreshAllProviders\nSession ID: session_untitled_1');
     expect(copiedText).not.toContain('\nSession: ');
   });
