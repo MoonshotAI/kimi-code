@@ -4,7 +4,7 @@ import { expect, selfTest, selfTestCase } from '../support/scenario';
 
 const QUESTION = 'Which database should we use?';
 const ASK = askUserQuestion({ questions: [{ question: QUESTION, header: 'Database', options: [{ label: 'Postgres' }, { label: 'SQLite' }], multi_select: false }] });
-const NO_QUEUE_ON_ACP = 'ACP has no way to send a message while a turn runs, so nothing ever waits in a queue there.';
+const NO_QUEUE_ON_ACP = 'ACP has no way to queue a message for the next turn while one runs, so nothing ever waits in a queue there.';
 
 selfTest('waitIdle', {
   positive: {

@@ -42,6 +42,8 @@ export default {
   tabPlugins: '插件',
   tabSkills: '技能',
   tabMcp: 'MCP',
+  filterAll: '全部',
+  customMarketplaceUnavailable: '该市场源暂不可达',
   scopeGlobal: '全局',
   scopeProject: '项目',
   searchProjects: '搜索项目',

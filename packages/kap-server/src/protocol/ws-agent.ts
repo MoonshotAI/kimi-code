@@ -29,6 +29,7 @@ export const agentStateSchema = z.object({
   plan_mode: z.boolean(),
   swarm_mode: z.boolean(),
   tower_mode: z.boolean(),
+  plugin_dev_mode: z.boolean().optional(),
   profile_revision: z.number().int().nonnegative().optional(),
 });
 export type AgentState = z.infer<typeof agentStateSchema>;

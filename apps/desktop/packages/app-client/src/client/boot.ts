@@ -2,7 +2,12 @@ import { getClientApi } from './api';
 import { ref } from 'vue';
 import type { ReadRequestOptions } from '@moonshot-ai/app-core/api';
 import type { BootStage } from '@moonshot-ai/app-core/lib';
-import { hasDesktopBridge, logError, logInfo, logWarn, mainViewFromLocation, readSessionIdFromLocation } from '@moonshot-ai/app-core/lib';
+import { hasDesktopBridge, logError, logInfo, logWarn, mainViewFromLocation, readPluginPageFromLocation, readSessionIdFromLocation } from '@moonshot-ai/app-core/lib';
+import {
+  activePluginPageKey,
+  checkPluginPageAvailability,
+  openPluginPageFromRoute,
+} from '../plugins/pluginPageRouteBridge';
 import { traceKeyEvent } from '../lib/trace';
 import { isMobileDeviceFamily } from '../composables/useIsMobile';
 import { authStore, type AuthCheckResult } from '../stores/auth';
@@ -259,10 +264,19 @@ export function createWorkspaceBoot(deps: WorkspaceBootDeps) {
       }
 
       await deps.bindSessionRoute();
-      const deepLinkMainView = typeof window !== 'undefined' ? mainViewFromLocation(routeLocation()) : 'chat';
+      const currentLoc = typeof window !== 'undefined' ? routeLocation() : { pathname: '/' };
+      const deepLinkMainView = mainViewFromLocation(currentLoc);
       sessionShellStore().mainView = deepLinkMainView;
+      const deepLinkPluginPage = readPluginPageFromLocation(currentLoc);
+      if (deepLinkPluginPage !== undefined) {
+        if (checkPluginPageAvailability(deepLinkPluginPage.key) !== 'unavailable') {
+          openPluginPageFromRoute(deepLinkPluginPage.key);
+        } else {
+          activePluginPageKey.value = null;
+        }
+      }
       const urlSessionId =
-        typeof window !== 'undefined' ? readSessionIdFromLocation(routeLocation()) : undefined;
+        typeof window !== 'undefined' ? readSessionIdFromLocation(currentLoc) : undefined;
       let allowMostRecent = true;
       if (!sessionsStore().activeSessionId && urlSessionId !== undefined) {
         const outcome = sessionsStore().sessions.some((s) => s.id === urlSessionId)
@@ -283,6 +297,7 @@ export function createWorkspaceBoot(deps: WorkspaceBootDeps) {
       const mobileRootLanding =
         deepLinkMainView === 'chat' &&
         urlSessionId === undefined &&
+        activePluginPageKey.value === null &&
         isMobileDeviceFamily({
           userAgent: typeof navigator === 'undefined' ? '' : navigator.userAgent,
           maxTouchPoints: typeof navigator === 'undefined' ? 0 : (navigator.maxTouchPoints ?? 0),
@@ -292,11 +307,18 @@ export function createWorkspaceBoot(deps: WorkspaceBootDeps) {
         await hydrateTarget(nextSession.id);
         if (!sessionsStore().activeSessionId && !sessionListStore().hasDeletedTombstone(nextSession.id)) {
           await trace('session', 'select', () => deps.sessionSelection.selectSession(nextSession.id, {
-            urlMode: deepLinkMainView !== 'chat' ? 'none' : 'replace',
+            urlMode: deepLinkMainView !== 'chat' || activePluginPageKey.value !== null ? 'none' : 'replace',
             skipTrack: true,
           }));
           options.signal.throwIfAborted();
         }
+      } else if (
+        firstLoad &&
+        deepLinkPluginPage !== undefined &&
+        activePluginPageKey.value === null &&
+        !sessionsStore().activeSessionId
+      ) {
+        deps.leaveToDraft();
       }
 
       deps.resumeObservationReads?.();

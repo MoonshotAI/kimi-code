@@ -34,8 +34,17 @@ const padAfterNonWhitespace = (beforeChar: string): boolean => beforeChar !== ''
 export function buildMentionInsertion(
   state: EditorState,
   attrs: MentionAttrs,
-  range: { start: number; end: number },
+  range?: { start: number; end: number },
 ): Transaction {
+  if (range === undefined) {
+    return insertPillWithSpacing(
+      state,
+      mentionNode(attrs),
+      state.selection.to,
+      state.selection.to,
+      padAfterNonWhitespace,
+    );
+  }
   const from = textOffsetToPos(state.doc, range.start);
   const to = textOffsetToPos(state.doc, range.end);
   return insertPillWithSpacing(state, mentionNode(attrs), from, to, padAfterTriggerEscape);

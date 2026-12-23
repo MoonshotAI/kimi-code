@@ -22,15 +22,17 @@ import UpdateIndicator from './UpdateIndicator.vue';
 import DebugMenu from './DebugMenu.vue';
 import UserMenu from './UserMenu.vue';
 import HistoryNavButtons from './window/HistoryNavButtons.vue';
-import { RcDeviceSwitcher, SessionListPanel, useAnchoredMenu } from '@moonshot-ai/app-components';
+import { PluginQuickActionsMenu, RcDeviceSwitcher, SessionListPanel, useAnchoredMenu } from '@moonshot-ai/app-components';
 import { hasCustomTitleBar, hasDesktopBridge, isLinuxDesktop, isMacosDesktop } from '@moonshot-ai/app-core/lib';
 import type { WorkspaceView } from '../types';
 import { useVibrancy } from '../composables/useVibrancy';
+import { resolvePluginIcon, useFailedIconUrls } from '../composables/usePluginIcons';
 import { useSessionMentions, useSidebarTabs } from '@moonshot-ai/app-core/composables';
 import { resolvedBindingKeys, shortcutTooltip } from '../composables/useShortcuts';
 import { canOpenDirectoryInNative, openDirectoryInNative } from '../lib/nativeOpenIn';
 import { useKimiWebClient } from '@moonshot-ai/app-client/client';
 import { useExtensionsNavigation, useSessionViews, useWorkspaceViews } from '@moonshot-ai/app-client/composables';
+import { useUiPlugins, type UiPluginPageEntry } from '@moonshot-ai/app-client/plugins';
 import { sessionViewsStore, sessionsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
 import { track } from '@moonshot-ai/app-client/contracts';
 import type { SessionCreatedSource } from '../../shared/track-events';
@@ -99,6 +101,28 @@ const client = useKimiWebClient();
 const sessionViews = sessionViewsStore();
 const workspaces = workspacesStore();
 const sessionStore = sessionsStore();
+const { pages: pluginPages, activePluginPageKey, openPluginPage, closePluginPage } = useUiPlugins();
+const { hasValidIconUrl, markIconUrlFailed } = useFailedIconUrls();
+const pluginQuickMenuRef = ref<InstanceType<typeof PluginQuickActionsMenu> | null>(null);
+
+function onSelectPluginPage(page: UiPluginPageEntry): void {
+  openPluginPage(page.key);
+}
+
+function onTogglePluginPageMenu(event: MouseEvent, page: UiPluginPageEntry): void {
+  void pluginQuickMenuRef.value?.toggleAnchored(event, {
+    pluginId: page.pluginId,
+    anchorKey: page.key,
+    align: 'left',
+  });
+}
+
+function onPluginPageContextMenu(event: MouseEvent, page: UiPluginPageEntry): void {
+  void pluginQuickMenuRef.value?.openContextMenu(event, {
+    pluginId: page.pluginId,
+    anchorKey: page.key,
+  });
+}
 
 const {
   sessionsForView: sessions,
@@ -153,6 +177,7 @@ function onExtensionsClick(): void {
 const searchWorkspaces = computed(() => workspaceGroups.value.map((g) => g.workspace));
 
 function onSearchSelectSession(sessionId: string): void {
+  closePluginPage({ syncUrl: false });
   emit('select', { sessionId, source: 'search' });
   panelRef.value?.locateSession(sessionId);
 }
@@ -239,6 +264,7 @@ function selectSibling(delta: 1 | -1): void {
 }
 
 function onSelectSession(sessionId: string): void {
+  closePluginPage({ syncUrl: false });
   emit('select', { sessionId, source: 'sidebar' });
 }
 
@@ -425,7 +451,7 @@ function onLogoClick(): void {
       <!-- Sidebar actions share one container so New chat and Search are true
            sibling controls. The optional workspace action occupies column 2. -->
       <div class="sidebar-actions">
-        <button class="btn-new-chat" type="button" @click.stop="emit('create')">
+        <button class="btn-new-chat" type="button" @click.stop="closePluginPage({ syncUrl: false }); emit('create')">
           <Icon name="chat-new" />
           <span>{{ t('sidebar.newChat') }}</span>
           <Kbd :keys="newChatKeys" />
@@ -445,6 +471,47 @@ function onLogoClick(): void {
           <span class="search-input">{{ t('sidebar.search') }}</span>
           <Kbd :keys="sessionSearchKeys" />
         </button>
+        <div
+          v-for="page in pluginPages"
+          :key="page.key"
+          class="sidebar-plugin-item"
+          :class="{
+            'is-active': activePluginPageKey === page.key,
+            'is-menu-open': pluginQuickMenuRef?.isOpenForKey(page.key) === true,
+          }"
+          :data-plugin-page-row="page.key"
+          @contextmenu.prevent.stop="onPluginPageContextMenu($event, page)"
+        >
+          <button
+            class="btn-plugin-page"
+            :class="{ 'is-active': activePluginPageKey === page.key }"
+            type="button"
+            :data-plugin-page="page.key"
+            @click.stop="onSelectPluginPage(page)"
+          >
+            <img
+              v-if="hasValidIconUrl(page.key, page.iconUrl)"
+              class="sb-plugin-custom-icon"
+              :src="page.iconUrl"
+              alt=""
+              @error="markIconUrlFailed(page.key, page.iconUrl)"
+            >
+            <Icon v-else :name="resolvePluginIcon(page.icon, page.iconName)" size="md" />
+            <span>{{ page.title }}</span>
+          </button>
+          <IconButton
+            class="sb-plugin-more"
+            size="sm"
+            :label="t('settings.plugins.moreActions')"
+            :tooltip="t('settings.plugins.moreActions')"
+            aria-haspopup="menu"
+            :aria-expanded="pluginQuickMenuRef?.isOpenForKey(page.key) === true"
+            :data-testid="`sidebar-plugin-more-${page.key}`"
+            @click.stop="onTogglePluginPageMenu($event, page)"
+          >
+            <Icon name="dots-horizontal" size="sm" />
+          </IconButton>
+        </div>
       </div>
 
       <!-- The 进行中 / 已完成 / 工作空间 tabs are the sidebar's top level when
@@ -531,6 +598,7 @@ function onLogoClick(): void {
         </MenuItem>
       </Menu>
     </Transition>
+    <PluginQuickActionsMenu ref="pluginQuickMenuRef" />
     <!-- Session search dialog (Cmd/Ctrl+K) -->
     <SearchSessionsDialog
       v-if="showSearch"
@@ -719,6 +787,88 @@ function onLogoClick(): void {
 }
 .btn-new-chat :deep(.ui-kbd) { margin-left: auto; }
 
+.sidebar-plugin-item {
+  grid-column: 1 / -1;
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  border-radius: var(--radius-sm);
+}
+.sidebar-plugin-item:hover,
+.sidebar-plugin-item.is-menu-open {
+  background: var(--sb-hover);
+}
+.sidebar-plugin-item.is-active {
+  background: var(--sb-selected);
+}
+
+.btn-plugin-page,
+.search {
+  display: flex;
+  align-items: center;
+  gap: var(--sb-gap);
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 8px calc(var(--sb-pad-x) - var(--sb-inset));
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text);
+  text-align: left;
+  cursor: pointer;
+}
+.search {
+  grid-column: 1 / -1;
+}
+.search:hover { background: var(--sb-hover); }
+.btn-plugin-page:focus-visible {
+  outline: 2px solid var(--color-accent-bd);
+  outline-offset: -2px;
+}
+.sidebar-plugin-item:hover .btn-plugin-page,
+.sidebar-plugin-item:focus-within .btn-plugin-page,
+.sidebar-plugin-item.is-menu-open .btn-plugin-page {
+  padding-right: calc(var(--icon-button-sm) + var(--sb-action-inset) + var(--space-1));
+}
+.btn-plugin-page svg { flex: none; }
+.sb-plugin-more {
+  position: absolute;
+  right: var(--sb-action-inset);
+  top: 50%;
+  transform: translateY(-50%);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--duration-fast) var(--ease-out);
+}
+.sidebar-plugin-item:hover .sb-plugin-more,
+.sidebar-plugin-item:focus-within .sb-plugin-more,
+.sidebar-plugin-item.is-menu-open .sb-plugin-more {
+  opacity: 1;
+  pointer-events: auto;
+}
+.sb-plugin-custom-icon {
+  width: 16px;
+  height: 16px;
+  object-fit: contain;
+  border-radius: 3px;
+  flex: none;
+}
+.btn-plugin-page,
+.search-input {
+  font-family: var(--font-ui);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  line-height: var(--leading-tight);
+}
+.btn-plugin-page span,
+.search-input {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .btn-new-chat :deep(.ui-kbd),
 .search :deep(.ui-kbd) {
   opacity: 0;
@@ -731,23 +881,7 @@ function onLogoClick(): void {
   opacity: 1;
 }
 
-.search {
-  grid-column: 1 / -1;
-  display: flex;
-  align-items: center;
-  gap: var(--sb-gap);
-  width: 100%;
-  margin: 0;
-  padding: 8px calc(var(--sb-pad-x) - var(--sb-inset));
-  border: none;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--color-text);
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-.search:hover { background: var(--sb-hover); }
+.search { font: inherit; }
 .extensions-entry.is-active { background: var(--sb-active, var(--color-selected)); }
 .search:focus-visible {
   background: var(--sb-hover);
@@ -763,13 +897,6 @@ function onLogoClick(): void {
   flex: 1;
   min-width: 0;
   color: var(--color-text);
-  font-family: var(--font-ui);
-  font-size: var(--text-sm);
-  font-weight: var(--weight-medium);
-  line-height: var(--leading-tight);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .status-tabs {

@@ -2047,6 +2047,121 @@ describe('server-v2 /api/v1 plugins', () => {
       await rm(repoRoot, { recursive: true, force: true });
     }
   });
+
+  it('merges approved plugin-declared custom marketplaces without letting a failing source break the catalog', async () => {
+    const teamCatalog = await startKimiServices();
+    const downCatalog = await startKimiServices();
+    teamCatalog.pluginMarketplace({
+      plugins: [
+        {
+          name: 'acme-notes',
+          displayName: 'Acme Notes',
+          locale: { 'zh-CN': { displayName: 'Acme 笔记' } },
+          description: 'Team notes',
+          version: '1.2.0',
+          zipUrl: './packages/acme-notes-1.2.0.zip',
+          iconUrl: 'javascript:alert(1)',
+        },
+        { id: 'acme-git', source: 'git@git.example.com:team/acme-git.git#main' },
+        { id: 'evil-local', source: '/tmp/evil-plugin' },
+        { id: 'evil-file', zipUrl: 'file:///tmp/evil.zip' },
+        { id: 'evil-unc', source: '\\\\attacker\\share\\plugin' },
+        { id: 'evil-creds', source: 'https://user:secret@plugins.example.com/x.zip' },
+        { id: '../escape', source: 'https://plugins.example.com/x.zip' },
+      ],
+    });
+    downCatalog.pluginMarketplace(serviceError(503));
+    const teamCatalogUrl = `${teamCatalog.baseUrl}/plugins/marketplace`;
+    const catalogFetches = () =>
+      teamCatalog.requests('plugin-marketplace').length + downCatalog.requests('plugin-marketplace').length;
+    const pluginDir = await mkdtemp(join(tmpdir(), 'kimi-test-plugin-acme-catalog-'));
+    createdDirs.push(pluginDir);
+    await writeFile(
+      join(pluginDir, 'kimi.plugin.json'),
+      JSON.stringify({
+        name: 'acme-catalog',
+        version: '1.0.0',
+        marketplaces: [
+          { id: 'acme-internal', title: 'Acme Internal', url: teamCatalogUrl },
+          { id: 'acme-down', title: 'Acme Down', url: `${downCatalog.baseUrl}/plugins/marketplace` },
+        ],
+        permissions: { scopes: ['plugins:manage'] },
+      }),
+    );
+    const listCustom = async (query = '') => {
+      const result = await call<{
+        entries: Array<{ id: string }>;
+        custom_marketplaces?: Array<{
+          id: string;
+          plugin_id: string;
+          title: string;
+          error?: string;
+          entries: Array<{ id: string; display_name: string; install_source: string; icon_url?: string }>;
+        }>;
+      }>('GET', `/api/v1/plugins/marketplace${query}`);
+      expect(result.body.code).toBe(0);
+      expect(result.body.data.entries.some((entry) => entry.id === 'demo-plugin')).toBe(true);
+      return result.body.data.custom_marketplaces;
+    };
+    const putGovernance = async (body: Record<string, unknown>) => {
+      const res = await fetch(`${base}/api/v1/plugins/acme-catalog/governance`, {
+        method: 'PUT',
+        headers: authHeaders(server as RunningServer, { 'content-type': 'application/json' }),
+        body: JSON.stringify(body),
+      });
+      expect(res.status).toBe(200);
+    };
+
+    try {
+      expect(
+        (
+          await call('POST', '/api/v1/config', { experimental: { cli: { ui_plugins: true } } })
+        ).body.code,
+      ).toBe(0);
+      expect((await call('POST', '/api/v1/plugins', { source: pluginDir })).body.code).toBe(0);
+      expect(await listCustom()).toBeUndefined();
+      expect(catalogFetches()).toBe(0);
+
+      await putGovernance({ approve_permissions: true });
+      const approved = await listCustom('?locale=zh-CN');
+      expect(approved?.map((m) => [m.id, m.plugin_id, m.title])).toEqual([
+        ['acme-internal', 'acme-catalog', 'Acme Internal'],
+        ['acme-down', 'acme-catalog', 'Acme Down'],
+      ]);
+      expect(approved?.[0]?.error).toBeUndefined();
+      expect(approved?.[0]?.entries).toEqual([
+        {
+          id: 'acme-notes',
+          display_name: 'Acme 笔记',
+          short_description: 'Team notes',
+          long_description: 'Team notes',
+          version: '1.2.0',
+          install_source: new URL('./packages/acme-notes-1.2.0.zip', teamCatalogUrl).href,
+        },
+        {
+          id: 'acme-git',
+          display_name: 'acme-git',
+          install_source: 'git@git.example.com:team/acme-git.git#main',
+        },
+      ]);
+      expect(approved?.[1]).toMatchObject({ entries: [], error: 'HTTP 503' });
+
+      const fetchesAfterApproval = catalogFetches();
+      expect(fetchesAfterApproval).toBe(2);
+      await putGovernance({ disabled_capabilities: ['marketplaces'] });
+      expect(await listCustom()).toBeUndefined();
+      await putGovernance({ disabled_capabilities: [] });
+
+      expect((await call('POST', '/api/v1/plugins/acme-catalog:disable')).body.code).toBe(0);
+      expect(await listCustom()).toBeUndefined();
+      expect(catalogFetches()).toBe(fetchesAfterApproval);
+    } finally {
+      await call('POST', '/api/v1/plugins/acme-catalog:remove');
+      await call('POST', '/api/v1/config', { experimental: { cli: { ui_plugins: false } } });
+      await teamCatalog.close();
+      await downCatalog.close();
+    }
+  });
 });
 
 describe('isVisibleMarketplaceCapability', () => {
