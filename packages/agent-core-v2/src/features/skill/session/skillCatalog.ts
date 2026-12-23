@@ -23,3 +23,17 @@ export interface ISkillCatalogSink {
 }
 
 export const ISessionSkillCatalog = createDecorator<ISessionSkillCatalog>('sessionSkillCatalog');
+
+export async function getSkillLoadWarnings(service: ISessionSkillCatalog) {
+  await service.ready;
+  const catalog = service.catalog;
+  return catalog.getSkippedByPolicy()
+    .filter((skipped) => skipped.reason !== 'disabled' && !catalog.isDisabled('', skipped.path))
+    .map((skipped) => ({
+      code: 'skill-load-failed',
+      message: skipped.type === 'invalid-frontmatter'
+        ? skipped.reason
+        : `Skill at ${skipped.path} was not loaded: ${skipped.reason}`,
+      severity: 'warning' as const,
+    }));
+}

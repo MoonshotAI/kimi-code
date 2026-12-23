@@ -303,6 +303,20 @@ describe.each(['local', 'environment'] as const)('%s skill discovery', (backend)
     ]);
   });
 
+  it('reports an unquoted colon in a skill description as a skipped file', async () => {
+    await writeSkill('skills/broken/SKILL.md', 'name: broken\ndescription: Explore code. Triggers on: trace callers.');
+    const result = await discover([skillRoot('skills')]);
+
+    expect(result.skills).toEqual([]);
+    expect(result.skipped).toEqual([
+      {
+        path: join(root, 'skills/broken/SKILL.md'),
+        type: 'invalid-frontmatter',
+        reason: expect.stringContaining('Invalid frontmatter'),
+      },
+    ]);
+  });
+
   it('records a skill with an unsupported type as skipped instead of warning', async () => {
     await writeSkill('skills/legacy/SKILL.md', 'name: legacy\ndescription: old\ntype: nope');
 
