@@ -79,6 +79,8 @@ export interface FeedStorage {
   sessionId: string;
 }
 
+const HOT_TURNS = 20;
+
 function version(file: string, fork: TurnPageSource['fork']) {
   return JSON.stringify(['window-2', WIRE_PROTOCOL_VERSION, file, fork]);
 }
@@ -149,18 +151,31 @@ export class ConversationWindow {
       await window.shrink();
       await window.flushBlock();
       if (!current() || !view.current()) return;
+      const blocks = new Set<Block>();
+      const key = version(file, fork);
+      let directory: string | undefined;
       if (hot.turns.every(turn => turn.status === 'ended')) {
         const entries = new Map(window.cold);
         for (const turn of hot.turns) entries.set(turn.ordinal, await window.pack(turn));
         await window.flushBlock();
         if (!current() || !view.current()) return;
-        if ([...entries.values()].every(entry => entry.block?.hash)) {
-          await files.commit(version(file, fork), JSON.stringify({ branch, throughSeq, entries: [...entries] }));
+        for (const entry of entries.values()) if (entry.block) blocks.add(entry.block);
+        if (entries.size === hot.nextOrdinal && [...entries.values()].every(entry => entry.block?.hash && (!entry.context || entry.block.contextHash))) {
+          directory = JSON.stringify({ branch, throughSeq, entries: [...entries] });
+          await files.commit(key, directory);
         }
       }
       await store.trim();
-      if (current() && view.current()) return { window, hot };
-      return;
+      if (!current() || !view.current()) return;
+      let verified = directory !== undefined && await files.index(key) === directory;
+      for (const block of blocks) {
+        if (!verified || !current()) break;
+        verified = !!block.hash && await files.hasBlock(block.hash) &&
+          (!block.contextHash || await contextFiles.hasBlock(block.contextHash));
+      }
+      if (!current() || !view.current()) return;
+      const published = verified && wire.lineCount() === throughSeq ? { view, throughSeq } : undefined;
+      return { window, hot, published };
     });
   }
 
@@ -268,15 +283,41 @@ export class ConversationWindow {
     }
   }
 
-  private async fold(raw: WireRecord) {
+  async applyLive(record: WireRecord, before: number, signal: AbortSignal) {
+    const draft = () => {
+      const window = new ConversationWindow(structuredClone(this.state), this.store, this.files, this.source, this.contextFiles);
+      window.throughSeq = before;
+      window.cold = new Map(this.cold);
+      window.links = new Map(this.links);
+      return window;
+    };
+    let window = draft();
+    if (this.state.turns.length > HOT_TURNS && record.type !== 'context.clear' && record.type !== 'context.undo' && this.touchesCold(record)) {
+      await this.store.serialize(async () => {
+        signal.throwIfAborted();
+        try {
+          await window.shrink();
+          await window.flushBlock();
+        } catch {
+          window = draft();
+        }
+      });
+    }
+    signal.throwIfAborted();
+    await window.fold(record, signal);
+    window.throughSeq++;
+    return { window, hot: window.state };
+  }
+
+  private async fold(raw: WireRecord, live?: AbortSignal) {
     const state = this.state;
-    const record = conversationRecord(state.agentId, raw);
+    const record = live ? raw : conversationRecord(state.agentId, raw);
     if (!record) return;
     const count = record['count'];
     const anchor = record.type === 'context.undo' && typeof count === 'number' && count > 0 && Number.isInteger(count)
       ? state.anchors.at(-count) : undefined;
     const targets = this.targets(record);
-    for (const ordinal of targets) await this.hydrate(ordinal);
+    for (const ordinal of targets) await this.hydrate(ordinal, live);
     const undoTurn = anchor && state.turns.find(turn => turn.turn_id === anchor.turnId);
     applyConversationRecord(state, record);
     if (!this.debug) {
@@ -290,7 +331,7 @@ export class ConversationWindow {
       for (const [key, ordinal] of this.links) if (ordinal >= state.nextOrdinal) this.links.delete(key);
       this.sizes.clear();
     }
-    await this.shrink();
+    if (!live) await this.shrink();
   }
 
   touchesCold(record: WireRecord) {
@@ -311,7 +352,10 @@ export class ConversationWindow {
     };
     add('id', anchor?.turnId);
     add('number', record['turnId'] ?? event?.['turnId'] ?? request?.['turnId']);
-    add('step', event?.['uuid'] ?? event?.['stepUuid']);
+    add('step', event?.['uuid']);
+    add('step', event?.['stepUuid']);
+    const promptId = record['promptId'];
+    if (typeof promptId === 'string') add('number', state.promptTurnNumbers.get(promptId));
     add('message', record['messageId'] ?? record['promptId']);
     add('tool', record['parentToolCallId'] ?? record['toolCallId'] ?? event?.['toolCallId'] ?? message?.['toolCallId'] ?? info?.['parentToolCallId'] ?? info?.['toolCallId']);
     const calls = message?.['toolCalls'] as { id: string }[] | undefined;
@@ -339,7 +383,7 @@ export class ConversationWindow {
     for (let i = turns.length - 1; i >= 0; i--) {
       const turn = turns[i]!;
       const id = turn.turn_id;
-      if (turn.status !== 'ended' || pinned.has(id)) {
+      if (turn.status !== 'ended' || pinned.has(id) || turn.items.some(item => item.type === 'tool_call' && item.status !== 'ended')) {
         this.sizes.delete(id);
         continue;
       }
@@ -360,7 +404,7 @@ export class ConversationWindow {
         for (const [call] of payload.tools) this.links.set(`tool:${call}`, ordinal);
       }
       bytes += size;
-      if (++count <= 20 && bytes <= 4 * PAGE_BYTES) continue;
+      if (++count <= HOT_TURNS && bytes <= 4 * PAGE_BYTES) continue;
       const payload = this.payload(turn);
       this.cold.set(ordinal, await this.pack(turn, payload));
       for (const [call] of payload.tools) delete tools[call];
@@ -423,7 +467,7 @@ export class ConversationWindow {
     let count = 0;
     for await (const { record, line } of this.source.stream('restorable', signal)) {
       signal?.throwIfAborted();
-      if (this.restored !== undefined && (count === this.count || line > this.throughSeq)) break;
+      if (line > this.throughSeq || (this.restored !== undefined && count === this.count)) break;
       apply(record);
       if (++count === this.restored) state = settleOrphanTurns(state, { turnNumber: runningTurn });
     }
@@ -480,13 +524,13 @@ export class ConversationWindow {
     throw new Error('Missing conversation turn');
   }
 
-  private async hydrate(ordinal: number) {
+  private async hydrate(ordinal: number, live?: AbortSignal) {
     if (!this.cold.has(ordinal)) {
       const hot = this.state.turns.find(turn => turn.ordinal === ordinal);
       if (hot) this.sizes.delete(hot.turn_id);
       return;
     }
-    const { turn, context, feedback, steps, tools } = await this.read(ordinal, 'writer');
+    const { turn, context, feedback, steps, tools } = await this.read(ordinal, live ? {} : 'writer', live, this.debug);
     const state = this.state;
     this.cold.delete(ordinal);
     state.turns.push(turn);
