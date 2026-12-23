@@ -6,6 +6,7 @@ import { call, say } from '@moonshot-ai/testkit/model';
 import { Jimp } from 'jimp';
 import { expect, test as base } from 'vitest';
 
+import { IAgentLoopService } from '#/agent/loop/loop';
 import { READ_IMAGE_BYTE_BUDGET } from '#/agent/media/image-compress';
 import { ISessionMediaStore } from '#/agent/media/sessionMediaStore';
 import { mp4WithDuration } from '../../agent/media/stubs';
@@ -94,7 +95,7 @@ inlineBudgetTest(
       const pngPath = join(tempDir, 'screenshot.png');
       writeFileSync(pngPath, png);
 
-      model.script(call('ReadMediaFile', { path: pngPath }), say('image read'));
+      model.script(call('Read', { path: pngPath }), say('image read'));
       await agent.rpc.prompt({ input: [{ type: 'text', text: 'read the screenshot' }] });
       expect(await agent.untilTurnEnd()).toContainEqual(completed);
 
@@ -126,7 +127,7 @@ inlineBudgetTest(
       const pngPath = join(tempDir, 'hidpi.png');
       writeFileSync(pngPath, png);
 
-      model.script(call('ReadMediaFile', { path: pngPath }), say('image read'));
+      model.script(call('Read', { path: pngPath }), say('image read'));
       await agent.rpc.prompt({ input: [{ type: 'text', text: 'read the hidpi screenshot' }] });
       expect(await agent.untilTurnEnd()).toContainEqual(completed);
 
@@ -146,6 +147,7 @@ inlineBudgetTest(
 
 test('gives the model an image above the read byte budget at native resolution when it asks for full resolution', async ({ agent, model }) => {
   agent.configure({ modelCapabilities: visionCapabilities });
+  agent.get(IAgentLoopService).update({ disallowedTools: ['Read'] });
   const tempDir = mkdtempSync(join(tmpdir(), 'read-media-full-resolution-'));
   try {
     const png = await noisePng(512);
@@ -204,7 +206,7 @@ test('uploads an image above the inline read budget untouched when the model upl
     const pngPath = join(tempDir, 'photo.png');
     writeFileSync(pngPath, png);
 
-    model.script(call('ReadMediaFile', { path: pngPath }), say('image read'));
+    model.script(call('Read', { path: pngPath }), say('image read'));
     await agent.rpc.prompt({ input: [{ type: 'text', text: 'read the photo' }] });
     expect(await agent.untilTurnEnd()).toContainEqual(completed);
 
@@ -261,7 +263,7 @@ switchTest(
       writeFileSync(secondPath, second);
 
       await agent.rpc.setModel({ model: 'upload-model' });
-      model.script(call('ReadMediaFile', { path: firstPath }), say('read on upload model'));
+      model.script(call('Read', { path: firstPath }), say('read on upload model'));
       await agent.rpc.prompt({ input: [{ type: 'text', text: 'read the first photo' }] });
       expect(await agent.untilTurnEnd()).toContainEqual(completed);
 
@@ -269,7 +271,7 @@ switchTest(
       expect(model.uploads()).toMatchObject([{ id: 'file-0', fileContentType: 'image/png', state: 'stored' }]);
 
       await agent.rpc.setModel({ model: 'mock-model' });
-      model.script(call('ReadMediaFile', { path: secondPath }), say('read on inline model'));
+      model.script(call('Read', { path: secondPath }), say('read on inline model'));
       await agent.rpc.prompt({ input: [{ type: 'text', text: 'read the second photo' }] });
       expect(await agent.untilTurnEnd()).toContainEqual(completed);
 
@@ -335,6 +337,7 @@ switchTest(
 inlineBudgetTest(
   'fits a plain region crop at request time and omits an over-ceiling full-resolution crop inline',
   async ({ agent, model }) => {
+    agent.get(IAgentLoopService).update({ disallowedTools: ['Read'] });
     const tempDir = mkdtempSync(join(tmpdir(), 'read-media-region-resolver-'));
     try {
       const png = await screenshotPng(2400, 1350);
@@ -390,6 +393,7 @@ inlineBudgetTest(
 
 test('uploads a full_resolution image above the baseline inline ceiling untouched', async ({ agent, model }) => {
   agent.configure({ modelCapabilities: visionCapabilities });
+  agent.get(IAgentLoopService).update({ disallowedTools: ['Read'] });
   const tempDir = mkdtempSync(join(tmpdir(), 'read-media-full-resolution-upload-'));
   try {
     const png = await noisePng(1160);
@@ -421,13 +425,13 @@ test('omits the older video from the wire request when two read videos exceed 50
     writeFileSync(firstPath, mp4WithDuration(300, 1));
     writeFileSync(secondPath, mp4WithDuration(300, 2));
 
-    model.script(call('ReadMediaFile', { path: firstPath }), say('saw first'));
+    model.script(call('Read', { path: firstPath }), say('saw first'));
     await agent.rpc.prompt({ input: [{ type: 'text', text: 'read the first clip' }] });
     expect(await agent.untilTurnEnd()).toContainEqual(completed);
     expect(model.requests('main')[1]!.rawBody).toContain('"url":"ms://file-0"');
 
     model.expectCacheBreak('video duration budget omits the older clip once total duration exceeds 500 seconds', { at: 'history' });
-    model.script(call('ReadMediaFile', { path: secondPath }), say('saw second'));
+    model.script(call('Read', { path: secondPath }), say('saw second'));
     await agent.rpc.prompt({ input: [{ type: 'text', text: 'read the second clip' }] });
     expect(await agent.untilTurnEnd()).toContainEqual(completed);
 
