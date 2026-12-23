@@ -85,6 +85,8 @@ export * from './useSessionSelection';
 export * from './useSideChat';
 export * from './useTaskViews';
 export * from './usePromptPipeline';
+export * from './useQueuedPrompts';
+export * from './useCompactionStatus';
 export * from './useSessionActions';
 export * from './useSessionWorktreeSync';
 export * from './useModelSwitching';

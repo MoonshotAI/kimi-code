@@ -222,7 +222,7 @@ describe('usePinnedOrdering — facade lifecycle integration', () => {
     const { setKimiClientDeps: setFreshKimiClientDeps } = await import('../../../src/renderer/client/client/deps');
     initFreshClientApi(createFakeKimiWebApi(clientApiMock as never));
     setFreshKimiClientDeps({ t: (key) => key });
-    const { startKimiClient, useKimiWebClient, connectEventsIfNeeded } = await import('../../../src/renderer/client/client/useKimiWebClient');
+    const { startKimiClient, connectEventsIfNeeded } = await import('../../../src/renderer/client/client/useKimiWebClient');
     startKimiClient();
     const { loadPinnedOrder: loadFreshPinnedOrder, loadPinnedWorkspaces: loadFreshPinnedWorkspaces } = await import('../../../src/renderer/core/lib');
     const { usePinnedOrdering: useFreshPinnedOrdering } = await import('../../../src/renderer/client/composables/usePinnedOrdering');
@@ -230,13 +230,15 @@ describe('usePinnedOrdering — facade lifecycle integration', () => {
     const { workspacesStore: freshWorkspacesStore } = await import('../../../src/renderer/client/stores/workspaces');
     const { pinnedOrderStore: freshPinnedOrderStore } = await import('../../../src/renderer/client/stores/pinnedOrder');
     const { useWorkspaceLifecycle } = await import('../../../src/renderer/client/composables/useWorkspaceLifecycle');
+    const { sessionListStore } = await import('../../../src/renderer/client/stores/sessionList');
     const { deleteWorkspace } = useWorkspaceLifecycle();
+    const { archiveSession } = sessionListStore();
     const { pinSession, pinWorkspace } = useFreshPinnedOrdering();
     freshSessionsStore().setPinnedSessionIds([]);
     freshWorkspacesStore().setPinnedWorkspaceIds([]);
     freshPinnedOrderStore().commitOrder([]);
     return {
-      client: useKimiWebClient(),
+      archiveSession,
       connectEventsIfNeeded,
       deleteWorkspace,
       loadPinnedOrder: loadFreshPinnedOrder,
@@ -250,12 +252,12 @@ describe('usePinnedOrdering — facade lifecycle integration', () => {
   }
 
   it('unpins an archived session through forgetSession', async () => {
-    const { client, pinSession, sessions, order, loadPinnedOrder: loadFreshOrder } = await freshFacade();
+    const { archiveSession, pinSession, sessions, order, loadPinnedOrder: loadFreshOrder } = await freshFacade();
     sessions.setSessions([makeSession('s1'), makeSession('s2')]);
     pinSession('s1');
     pinSession('s2');
 
-    await client.archiveSession('s1');
+    await archiveSession('s1');
 
     expect(sessions.pinnedSessionIds).toEqual(['s2']);
     expect(order.pinnedOrder).toEqual(['session:s2']);

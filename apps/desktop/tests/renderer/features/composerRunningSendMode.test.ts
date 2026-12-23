@@ -33,6 +33,7 @@ vi.mock('../../../src/renderer/client/composables/useModelProvider', async (impo
   return {
     ...(await importOriginal<typeof import('../../../src/renderer/client/composables/useModelProvider')>()),
     useModelProvider: () => ({ models: vue.ref([]), recentModelIds: vue.ref([]) }),
+    useChatGate: () => ({ chatGateVerdict: vue.ref(null) }),
   };
 });
 vi.mock('../../../src/renderer/client/composables/useActiveSkills', async (importOriginal) => {
@@ -46,6 +47,12 @@ vi.mock('../../../src/renderer/client/composables/useModelSwitching', async (imp
   return {
     ...(await importOriginal<typeof import('../../../src/renderer/client/composables/useModelSwitching')>()),
     useModelSwitching: () => ({ setThinking: vi.fn(), selectModel: vi.fn() }),
+  };
+});
+vi.mock('../../../src/renderer/client/composables/usePromptPipeline', async (importOriginal) => {
+  return {
+    ...(await importOriginal<typeof import('../../../src/renderer/client/composables/usePromptPipeline')>()),
+    usePromptPipeline: () => ({ uploadImage: vi.fn() }),
   };
 });
 vi.mock('../../../src/renderer/client/client', async (importOriginal) => {
@@ -64,26 +71,8 @@ vi.mock('../../../src/renderer/client/client', async (importOriginal) => {
       activeSessionEnvironment: clientState.environment!,
       isStartingFirstPrompt: vue.ref(false),
       inFlight: vue.ref(false),
-      queued: vue.ref([]),
-      uploadImage: vi.fn(),
-      thinking: vue.ref('high'),
-      planMode: vue.ref(false),
-      planArmed: vue.ref(false),
-      swarmMode: vue.ref(false),
-      towerMode: vue.ref(false),
-      goalMode: vue.ref(false),
       goal: vue.ref(null),
       activationBadges: vue.ref([]),
-      chatGateVerdict: vue.ref(null),
-      promptPrediction: vue.ref(null),
-      acceptPromptPrediction: vi.fn(() => null),
-      handlePromptPredictionInput: vi.fn(),
-      handlePromptPredictionSubmit: vi.fn(),
-      toggleGoalMode: vi.fn(),
-      togglePlanMode: vi.fn(),
-      toggleSwarmMode: vi.fn(),
-      toggleTowerMode: vi.fn(),
-      setPermission: vi.fn(),
     }),
   };
 });
@@ -136,6 +125,8 @@ afterEach(() => {
 async function mountFreshComposer(locale: 'zh' | 'en' = 'zh', componentProps: Record<string, unknown> = {}) {
   const { initClientApi } = await import('../../../src/renderer/client/client');
   initClientApi(createFakeKimiWebApi());
+  const { modeStore } = await import('../../../src/renderer/client/stores');
+  modeStore().thinking = 'high';
   const [{ default: Composer }, { useAppDialogs, useRunningSendMode }, { liveComposerEditorFor }] = await Promise.all([
     import('../../../src/renderer/features/composer/Composer.vue'),
     import('../../../src/renderer/client/composables'),

@@ -119,7 +119,7 @@ describe('useKimiWebClient worktree session', () => {
     useNewSessionEnvironment().selectEnvironment('worktree');
     await useNewSessionEnvironment().ensureBranches('workspace-1');
 
-    const started = await client.startSessionAndSendPrompt('workspace-1', client.createPromptEnvelope({ text: 'hello' }));
+    const started = await hooks.usePromptPipeline().startSessionAndSendPrompt('workspace-1', hooks.usePromptPipeline().createPromptEnvelope({ text: 'hello' }));
 
     expect(started).toEqual({ sessionId: SID, promptRejected: false });
     expect(client.activeSessionEnvironment.value).toBe('settingUp');

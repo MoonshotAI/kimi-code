@@ -54,8 +54,8 @@ import MobileAppShell from './components/mobile/MobileAppShell.vue';
 import MobileSettingsSheet from './components/mobile/MobileSettingsSheet.vue';
 import OnboardingWizard from './components/onboarding/OnboardingWizard.vue';
 import { GlobalLoading } from './features';
-import { getDeviceApi, useKimiWebClient, promptAttachmentToTurnAttachment, turnFileContentFetcher } from './client/client';
-import { approvalsStore, sessionShellStore, sessionViewsStore, workspacesStore, modelsStore, notificationsStore, authStore, sessionsStore, warningsStore, filesStore, permissionsStore, enableSessionRating, modelSwitchConfirmStore, effortSwitchStore, hostsStore, uiPreferencesStore, sessionListStore, configStore } from './client/stores';
+import { getDeviceApi, getDraftPromotion, useKimiWebClient, promptAttachmentToTurnAttachment, turnFileContentFetcher } from './client/client';
+import { approvalsStore, sessionShellStore, sessionViewsStore, workspacesStore, modelsStore, notificationsStore, authStore, sessionsStore, warningsStore, filesStore, permissionsStore, enableSessionRating, modelSwitchConfirmStore, effortSwitchStore, hostsStore, uiPreferencesStore, sessionListStore, configStore, modeStore } from './client/stores';
 import { FetchTurnFileContentKey, InsertPathMentionKey, ModelDisplayKey, OpenWithDefaultAppKey, ResolveSwarmMembersKey, RevealInFolderKey, SelectionContextMenuKey, SessionRatingKey, SubagentEffortKey } from './client/contracts';
 import { OpenFileLinkKey, OpenHtmlFileInPanelKey, OpenLocalHtmlFileKey, OpenMarkdownImageKey, OpenPluginLinkKey, OpenSessionLinkKey, OpenSidebarBrowserUrlKey, ResolveImageKey } from './core/contracts';
 import {
@@ -69,7 +69,7 @@ import {
   useUiPlugins,
 } from './client/plugins';
 import { getKimiWebApi } from './api';
-import { useAccount, useConfirmDialog, useExtensionsNavigation, useSelectionQuoteBubble, useUpdateStatus, useSidebarSessionLists, useSessionToasts, useFlatSessions, useSessionActions, useConversationStatus, useDocumentBaseTitle, useModelSwitching, useManagedAccount, useModelProvider, useActiveSkills } from './client/composables';
+import { useAccount, useConfirmDialog, useExtensionsNavigation, useSelectionQuoteBubble, useUpdateStatus, useSidebarSessionLists, useSessionToasts, useFlatSessions, useSessionActions, useConversationStatus, useDocumentBaseTitle, useModelSwitching, useManagedAccount, useModelProvider, useActiveSkills, useQueuedPrompts, usePromptPipeline, useChatGate, useSideChat, useGoalActions } from './client/composables';
 import { runComposerMenuEdit } from './editor/runtime';
 import { startMentionTooltip } from './editor/transcript';
 import type { AttachmentEntry } from './editor/features/attachment';
@@ -174,6 +174,28 @@ let offAuthRequired: (() => void) | null = null;
 
 useMenuDragRegions();
 const client = useKimiWebClient();
+const { planMode, planArmed, swarmMode, goalMode, thinking, towerMode } = storeToRefs(modeStore());
+const { queued } = useQueuedPrompts();
+const { togglePlanMode, toggleGoalMode, toggleSwarmMode, setSwarmMode, setTowerMode, toggleTowerMode } = modeStore();
+const { setPermission } = permissionsStore();
+const {
+  createPromptEnvelope,
+  startSessionAndSendPrompt,
+  startSessionAndActivateSkill,
+  startSessionAndOpenSideChat,
+  sendPrompt,
+  wouldEnqueuePrompt,
+  wouldSteerPrompt,
+  steerPrompt,
+  steerQueued,
+  abortCurrentPrompt,
+  continueSession,
+  activateSkill,
+  sendTowerPrompt,
+} = usePromptPipeline();
+const { ensureChatReady, sendFailureVerdict, dismissSendFailureVerdict } = useChatGate();
+const { closeSideChat, sideChatTargetsOfSession, restoreSideChatTarget, openSideChatOn } = useSideChat();
+const { createGoal, controlGoal } = useGoalActions();
 const { setThinking } = useModelSwitching();
 const { getUsage } = useManagedAccount();
 const { startOAuthLogin, pollOAuthLogin, cancelOAuthLogin, getOAuthRegion } = useModelProvider();
@@ -191,7 +213,7 @@ const { renameSession, regenerateSessionTitle, loadMoreSessions } = sessionListS
 const { archiveSessionWithToast, deleteSessionWithToast, showActionToast, exportSessionWithToast } = useSessionToasts();
 const { ensureFlatSessions } = useFlatSessions();
 const { unreadBySession } = storeToRefs(sessionViewsStore());
-const { forkSession, reloadSession } = useSessionActions();
+const { forkSession, reloadSession, compact, undo } = useSessionActions();
 const {
   activeWorkspaceId,
   visibleWorkspace,
@@ -309,18 +331,8 @@ const {
   initialized,
   bootStage,
   bootRetries,
-  planMode,
-  planArmed,
-  swarmMode,
-  goalMode,
-  thinking,
   working,
-  queued,
   loadMoreMessagesError,
-  togglePlanMode,
-  toggleGoalMode,
-  toggleSwarmMode,
-  setPermission,
 } = client;
 const { openWorkspaceDraft, openNewSessionDraft, openMostRecentWorkspaceByRoot } = useWorkspaceNavigation();
 const { addWorkspaceByPath, createWorkspace, saveWorkspace } = useWorkspaceActions();
@@ -347,7 +359,7 @@ function terminalBucketKey(sessionId: string, workspaceId: string | null): strin
 watch(
   () => [client.activeSessionId.value, activeWorkspaceId.value] as const,
   ([sessionId, workspaceId]) => {
-    const promotion = client.getDraftPromotion();
+    const promotion = getDraftPromotion();
     if (sessionId !== '' && promotion?.sessionId === sessionId) {
       terminalStore.migrateDraftTo(nativeTerminalDraftKey(promotion.workspaceId), sessionId);
     }
@@ -964,7 +976,26 @@ const {
 
 const browserPersistenceBridge = getNativeBrowserBridge();
 const panel = usePanelTabs({
-  client,
+  client: {
+    activeSessionId: client.activeSessionId,
+    mainView: client.mainView,
+    turns: client.turns,
+    activeAppTasks: client.activeAppTasks,
+    findBashCommandForTask: client.findBashCommandForTask,
+    auxiliaryConversations: client.auxiliaryConversations,
+    getFileUrl: client.getFileUrl,
+    getSessionMediaUrl: client.getSessionMediaUrl,
+    agentRunningOf: client.agentRunningOf,
+    watchTaskOutput: client.watchTaskOutput,
+    unwatchTaskOutput: client.unwatchTaskOutput,
+    taskOutputOf: client.taskOutputOf,
+    closeSideChat,
+    sideChatTargetsOfSession,
+    restoreSideChatTarget,
+    openSideChatOn,
+    startSessionAndOpenSideChat,
+    getDraftPromotion,
+  },
   sideWidth: sidebarOccupiedWidth,
   browserPersistence: browserPersistenceBridge === null ? undefined : {
     load: () => browserPersistenceBridge.browserGetSessions(),
@@ -1198,7 +1229,7 @@ function toggleBtwPanel(): void {
   const contextKey =
     client.activeSessionId.value ||
     `${DRAFT_CONTEXT_KEY_PREFIX}${activeWorkspaceId.value ?? 'none'}`;
-  const promotion = client.getDraftPromotion();
+  const promotion = getDraftPromotion();
   const aliasKey =
     promotion !== null && promotion.sessionId === contextKey
       ? `${DRAFT_CONTEXT_KEY_PREFIX}${promotion.workspaceId}`
@@ -1275,7 +1306,7 @@ const deadBtwTabIds = computed(() =>
     .filter((tab) => tab.type === 'btw' && tab.payload !== undefined)
     .filter((tab) => {
       const payload = tab.payload as BtwTabPayload;
-      return !client.sideChatTargetsOfSession(payload.parentId).some(
+      return !sideChatTargetsOfSession(payload.parentId).some(
         (target) => target.agentId === payload.agentId,
       );
     })
@@ -1304,7 +1335,7 @@ const localHtmlOpener = createLocalHtmlOpener({
   bridge: getLocalFileBrowserBridge(),
   enabled: () => canOpenBrowserTab.value && isLocalWorkspace.value,
   context: () => ({ sessionId: client.activeSessionId.value, workspaceId: activeWorkspaceId.value }),
-  draftPromotion: () => client.getDraftPromotion(),
+  draftPromotion: getDraftPromotion,
   interactionVersion: () => panel.panelInteractionVersion.value,
   openTab: (browserId) => {
     closeDockWorkPanel();
@@ -1326,7 +1357,7 @@ function openTermTab(): Promise<void> | void {
   const workspaceAtCall = activeWorkspaceId.value;
   const interactionAtCall = panel.panelInteractionVersion.value;
   const isSpawnContextCurrent = (): boolean => {
-    const promotion = client.getDraftPromotion();
+    const promotion = getDraftPromotion();
     if (
       !sessionAtCall &&
       promotion !== null &&
@@ -1546,17 +1577,17 @@ onMounted(() => {
           sessionShellStore().mainView = 'chat';
         }
         await nextTick();
-        const prompt = client.createPromptEnvelope({ text, attachments: [] });
+        const prompt = createPromptEnvelope({ text, attachments: [] });
         if (!client.activeSessionId.value && activeWorkspaceId.value) {
-          const started = await client.startSessionAndSendPrompt(activeWorkspaceId.value, prompt);
+          const started = await startSessionAndSendPrompt(activeWorkspaceId.value, prompt);
           return { status: started.promptRejected ? 'rejected' : 'sent' };
         }
-        const outcome = await client.sendPrompt(prompt, undefined, { recoverConflicts: true });
+        const outcome = await sendPrompt(prompt, undefined, { recoverConflicts: true });
         return { status: outcome };
       },
       steerPrompt: async ({ text, sessionId }) => {
-        const prompt = client.createPromptEnvelope({ text, attachments: [] });
-        await client.steerPrompt(prompt, undefined, sessionId);
+        const prompt = createPromptEnvelope({ text, attachments: [] });
+        await steerPrompt(prompt, undefined, sessionId);
       },
       selectSession: async (sessionId) => {
         closePluginPage({ syncUrl: false });
@@ -2139,7 +2170,7 @@ async function handleEditMessage(payload: {
   turnId: string;
   snapshot?: ComposerDocumentSnapshot;
 }): Promise<void> {
-  const result = await client.undo(payload.turnId);
+  const result = await undo(payload.turnId);
   if (result === null) return;
   await nextTick();
   conversationPaneRef.value?.loadComposerForEdit(payload.text, payload.attachments, undefined, payload.snapshot);
@@ -2147,20 +2178,20 @@ async function handleEditMessage(payload: {
 }
 
 async function handleInterrupt(): Promise<void> {
-  await client.abortCurrentPrompt();
+  await abortCurrentPrompt();
 }
 
 async function handleContinue(): Promise<void> {
   const gateSid = client.activeSessionId.value;
   if (!gateSid) return;
-  const verdict = await client.ensureChatReady();
+  const verdict = await ensureChatReady();
   if (verdict !== 'ok') {
     if (verdict !== 'server-auth-required') await actOnGateVerdict(verdict);
     return;
   }
   if (client.activeSessionId.value !== gateSid) return;
   ++sendGeneration;
-  await client.continueSession(gateSid);
+  await continueSession(gateSid);
 }
 
 const pendingQuoteInserts = ref<Array<{ quote: string; comment?: string; source?: string; sessionId: string | undefined }>>([]);
@@ -2333,16 +2364,16 @@ async function actOnGateVerdict(verdict: ChatGateVerdict, restore?: () => void, 
   else openProviderSettings();
 }
 
-watch([client.sendFailureVerdict, isConfirmOpen], ([payload, confirmOpen]) => {
+watch([sendFailureVerdict, isConfirmOpen], ([payload, confirmOpen]) => {
   if (payload === null || payload.verdict === 'ok') return;
   if (confirmOpen) return;
-  client.dismissSendFailureVerdict();
+  dismissSendFailureVerdict();
   void actOnGateVerdict(payload.verdict, undefined, payload.sessionId);
 });
 
 async function passAuthGate(text: string, attachments: PromptAttachment[], restoreText?: string, restoreEntries?: AttachmentEntry[], snapshot?: ComposerDocumentSnapshot, preserveDraft = false): Promise<boolean> {
   const originSid = client.activeSessionId.value ?? undefined;
-  const verdict = await client.ensureChatReady();
+  const verdict = await ensureChatReady();
   if (verdict === 'ok') return true;
   if (verdict === 'server-auth-required') {
     if (!preserveDraft) restoreDraftAtOrigin(originSid, text, attachments, restoreText, restoreEntries, snapshot);
@@ -2398,11 +2429,11 @@ const towerEnabled = computed(() => experimentalFlags.value['tower'] === true);
 // Mobile settings sheet's tower toggle: the sheet hides the row while the
 // flag is off, so this only forwards.
 function onToggleTower(): void {
-  void client.toggleTowerMode();
+  void toggleTowerMode();
 }
 
 function enableSwarmMode(): void {
-  if (!client.swarmMode.value) client.toggleSwarmMode();
+  if (!swarmMode.value) toggleSwarmMode();
 }
 
 async function handleCommand(payload: { cmd: string; attachments: PromptAttachment[]; restoreText?: string; skillName?: string; skillPath?: string; restoreEntries?: AttachmentEntry[]; snapshot?: ComposerDocumentSnapshot; editText?: string; delivery?: 'steer' | 'queue'; preserveDraft?: boolean }): Promise<void> {
@@ -2416,7 +2447,7 @@ async function handleCommand(payload: { cmd: string; attachments: PromptAttachme
   }
   if (cmd === '/compact' || cmd.startsWith('/compact ')) {
     if (!(await passCommandGates(cmd, [], restoreText, restoreEntries, snapshot, preserveDraft))) return;
-    const result = client.compact(commandArgumentText(cmd, snapshot) || undefined);
+    const result = compact(commandArgumentText(cmd, snapshot) || undefined);
     if (result === undefined) {
       if (!preserveDraft) {
         conversationPaneRef.value?.loadComposerForEdit(restoreText ?? cmd, toEditableAttachments(attachments), restoreEntries, snapshot);
@@ -2438,66 +2469,66 @@ async function handleCommand(payload: { cmd: string; attachments: PromptAttachme
   if (cmd === '/swarm' || cmd.startsWith('/swarm ')) {
     const arg = cmd.slice('/swarm'.length).trim();
     if (arg === 'on') enableSwarmMode();
-    else if (arg === 'off') client.setSwarmMode(false);
+    else if (arg === 'off') setSwarmMode(false);
     else if (arg) {
       const originSid = client.activeSessionId.value;
       if (!(await passCommandGates(cmd, attachments, restoreText, restoreEntries, snapshot))) return;
       enableSwarmMode();
-      const prompt = client.createPromptEnvelope(commandPromptContent(cmd, attachments, snapshot));
+      const prompt = createPromptEnvelope(commandPromptContent(cmd, attachments, snapshot));
       if (payload.delivery === 'steer') {
         const generation = ++sendGeneration;
-        const outcome = await client.steerPrompt(prompt, payload.editText, originSid ?? undefined);
+        const outcome = await steerPrompt(prompt, payload.editText, originSid ?? undefined);
         if (outcome === 'rejected' || outcome === 'stopped') restoreDraftAfterUnsentPrompt(generation, originSid ?? undefined, cmd, attachments, restoreText, restoreEntries, snapshot);
         return;
       }
       const forceQueue = payload.delivery === 'queue';
       const generation =
-        forceQueue || (client.wouldEnqueuePrompt() && !client.wouldSteerPrompt())
+        forceQueue || (wouldEnqueuePrompt() && !wouldSteerPrompt())
           ? sendGeneration
           : ++sendGeneration;
       const sid = client.activeSessionId.value;
-      const outcome = await client.sendPrompt(
+      const outcome = await sendPrompt(
         prompt,
         payload.editText,
         forceQueue ? { recoverConflicts: true, forceQueue: true } : undefined,
       );
       if (outcome === 'rejected' || outcome === 'stopped') restoreDraftAfterUnsentPrompt(generation, sid ?? undefined, cmd, attachments, restoreText, restoreEntries, snapshot);
     }
-    else void client.toggleSwarmMode();
+    else void toggleSwarmMode();
     return;
   }
   if (cmd === '/tower' || cmd.startsWith('/tower ')) {
     const arg = cmd.slice('/tower'.length).trim();
     if (arg === 'on') {
-      void client.setTowerMode(true);
+      void setTowerMode(true);
     } else if (arg === 'off') {
-      void client.setTowerMode(false);
+      void setTowerMode(false);
     } else if (arg === '') {
-      void client.toggleTowerMode();
+      void toggleTowerMode();
     } else if (arg === 'status') {
       if (!(await passCommandGates(cmd, [], restoreText, restoreEntries, snapshot))) return;
       ++sendGeneration;
-      void client.sendTowerPrompt(TOWER_STATUS_PROMPT);
+      void sendTowerPrompt(TOWER_STATUS_PROMPT);
     } else if (arg === 'teardown') {
       if (!(await passCommandGates(cmd, [], restoreText, restoreEntries, snapshot))) return;
       ++sendGeneration;
-      void client.sendTowerPrompt(TOWER_TEARDOWN_PROMPT);
+      void sendTowerPrompt(TOWER_TEARDOWN_PROMPT);
     } else {
-      void client.setTowerMode(true, commandArgumentText(cmd, snapshot));
+      void setTowerMode(true, commandArgumentText(cmd, snapshot));
     }
     return;
   }
   if (cmd === '/goal' || cmd.startsWith('/goal ')) {
     const arg = cmd.slice('/goal'.length).trim();
-    if (arg === 'pause' || arg === 'resume' || arg === 'cancel') client.controlGoal(arg);
+    if (arg === 'pause' || arg === 'resume' || arg === 'cancel') controlGoal(arg);
     else if (arg) {
       if (!(await passCommandGates(cmd, attachments, restoreText, restoreEntries, snapshot))) return;
       const forceQueue = payload.delivery === 'queue';
       const generation =
-        forceQueue || (payload.delivery !== 'steer' && client.wouldEnqueuePrompt() && !client.wouldSteerPrompt())
+        forceQueue || (payload.delivery !== 'steer' && wouldEnqueuePrompt() && !wouldSteerPrompt())
           ? sendGeneration
           : ++sendGeneration;
-      const started = await client.createGoal(
+      const started = await createGoal(
         commandPromptContent(cmd, attachments, snapshot),
         payload.delivery || payload.editText
           ? { delivery: payload.delivery, editText: payload.editText }
@@ -2507,7 +2538,7 @@ async function handleCommand(payload: { cmd: string; attachments: PromptAttachme
         restoreDraftAfterUnsentPrompt(generation, started.sessionId ?? undefined, cmd, attachments, restoreText, restoreEntries, snapshot);
       }
     }
-    else client.toggleGoalMode();
+    else toggleGoalMode();
     return;
   }
   if (cmd === '/btw' || cmd.startsWith('/btw ')) {
@@ -2549,7 +2580,7 @@ async function handleCommand(payload: { cmd: string; attachments: PromptAttachme
       void exportSessionWithToast();
       break;
     case '/undo':
-      void client.undo();
+      void undo();
       break;
     default: {
       const space = cmd.indexOf(' ');
@@ -2564,7 +2595,7 @@ async function handleCommand(payload: { cmd: string; attachments: PromptAttachme
       if (!(await passCommandGates(cmd, attachments, restoreText, restoreEntries, snapshot))) return;
       if (!client.activeSessionId.value && activeWorkspaceId.value) {
         const workspaceId = activeWorkspaceId.value;
-        const { sessionId: createdId, activated } = await client.startSessionAndActivateSkill(
+        const { sessionId: createdId, activated } = await startSessionAndActivateSkill(
           workspaceId,
           name,
           args,
@@ -2577,7 +2608,7 @@ async function handleCommand(payload: { cmd: string; attachments: PromptAttachme
         }
       } else {
         const sid = client.activeSessionId.value;
-        void client.activateSkill(name, args, attachments, undefined, { snapshot, skillPath: payload.skillPath }).then((ok) => {
+        void activateSkill(name, args, attachments, undefined, { snapshot, skillPath: payload.skillPath }).then((ok) => {
           if (ok) return;
           restoreDraftAfterUnsentPrompt(generation, sid ?? undefined, cmd, attachments, restoreText, restoreEntries, snapshot);
         });
@@ -2615,30 +2646,30 @@ async function handleSteerDispatch(payload: { text: string; attachments: PromptA
   const restore = () => {
     if (generation === sendGeneration) restoreDraftAtOrigin(gateSid ?? undefined, payload.text, payload.attachments, payload.restoreText, payload.restoreEntries, payload.snapshot);
   };
-  const verdict = await client.ensureChatReady();
+  const verdict = await ensureChatReady();
   if (verdict !== 'ok') {
     if (verdict !== 'server-auth-required') await actOnGateVerdict(verdict);
     restore();
     return;
   }
   if ((client.activeSessionId.value ?? undefined) !== gateSid) { restore(); return; }
-  const prompt = client.createPromptEnvelope({ text: payload.text, attachments: payload.attachments, skills: payload.skills, snapshot: payload.snapshot });
+  const prompt = createPromptEnvelope({ text: payload.text, attachments: payload.attachments, skills: payload.skills, snapshot: payload.snapshot });
   releasePromptDispatch(owner);
   conversationPaneRef.value?.clearComposerAfterDispatch(payload.snapshot);
-  const outcome = await client.steerPrompt(prompt, payload.editText ?? payload.restoreText);
+  const outcome = await steerPrompt(prompt, payload.editText ?? payload.restoreText);
   if (outcome === 'rejected' || outcome === 'stopped') restoreDraftAfterUnsentPrompt(generation, gateSid ?? undefined, payload.text, payload.attachments, payload.restoreText, payload.restoreEntries, payload.snapshot);
 }
 
 async function handleSteerQueued(promptId: string): Promise<void> {
   const gateSid = client.activeSessionId.value ?? undefined;
-  const verdict = await client.ensureChatReady();
+  const verdict = await ensureChatReady();
   if (verdict !== 'ok') {
     if (verdict !== 'server-auth-required') await actOnGateVerdict(verdict);
     return;
   }
   if ((client.activeSessionId.value ?? undefined) !== gateSid) return;
   sendGeneration++;
-  void client.steerQueued(promptId);
+  void steerQueued(promptId);
 }
 
 function restoreDraftAtOrigin(originSid: string | undefined, text: string, attachments: PromptAttachment[], restoreText?: string, restoreEntries?: AttachmentEntry[], snapshot?: ComposerDocumentSnapshot): void {
@@ -2678,21 +2709,21 @@ async function handleSubmitDispatch(payload: SubmitPayload, owner: number): Prom
     restoreDraftAtOrigin(gateSid ?? undefined, payload.text, payload.attachments, payload.restoreText, payload.restoreEntries, payload.snapshot);
     return;
   }
-  const prompt = client.createPromptEnvelope({
+  const prompt = createPromptEnvelope({
     text: payload.text,
     attachments: payload.attachments,
     skills: payload.skills,
     snapshot: payload.snapshot,
   });
   const generation =
-    payload.forceQueue || (client.wouldEnqueuePrompt() && !client.wouldSteerPrompt())
+    payload.forceQueue || (wouldEnqueuePrompt() && !wouldSteerPrompt())
       ? sendGeneration
       : ++sendGeneration;
   const wsId = activeWorkspaceId.value;
   if (!client.activeSessionId.value && wsId) {
     releasePromptDispatch(owner);
     conversationPaneRef.value?.clearComposerAfterDispatch(payload.snapshot);
-    const started = await client.startSessionAndSendPrompt(wsId, prompt);
+    const started = await startSessionAndSendPrompt(wsId, prompt);
     if (started.promptRejected || started.promptStopped === true || (started.sessionId === null && started.concurrent !== true)) {
       restoreDraftAfterUnsentPrompt(generation, started.sessionId ?? undefined, payload.text, payload.attachments, payload.restoreText, payload.restoreEntries, payload.snapshot);
     }
@@ -2721,7 +2752,7 @@ async function handleSubmitDispatch(payload: SubmitPayload, owner: number): Prom
   const sid = client.activeSessionId.value;
   releasePromptDispatch(owner);
   conversationPaneRef.value?.clearComposerAfterDispatch(payload.snapshot);
-  const outcome = await client.sendPrompt(
+  const outcome = await sendPrompt(
     prompt,
     payload.editText ?? payload.restoreText,
     { recoverConflicts: true, forceQueue: payload.forceQueue },
@@ -3358,7 +3389,7 @@ function openPr(url: string): void {
       :goal-mode="goalMode"
       :goal-active="mobileGoalActive"
       :swarm-mode="swarmMode"
-      :tower-mode="client.towerMode.value"
+      :tower-mode="towerMode"
       :tower-enabled="towerEnabled"
       :color-scheme="colorScheme"
       :font-scale="fontScale"

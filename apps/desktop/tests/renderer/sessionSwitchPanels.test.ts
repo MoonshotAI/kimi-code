@@ -125,6 +125,16 @@ vi.mock('../../src/renderer/client/composables', async (importOriginal) => ({
   useSidebarSessionLists: () => ({ recentSessionsForWorkspace: mocks.client.recentSessionsForWorkspace }),
   useSessionViews: () => ({ activeSessionArchived: mocks.client.activeSessionArchived }),
   useConversationStatus: () => ({ status: mocks.client.status }),
+  useQueuedPrompts: () => ({ queued: mocks.client.queued }),
+  useSideChat: () => ({
+      sideChatRunningOf: mocks.client.sideChatRunningOf,
+      sideChatSendingOf: mocks.client.sideChatSendingOf,
+      sideChatTargetsOfSession: mocks.client.sideChatTargetsOfSession,
+      sideChatTurnsOf: mocks.client.sideChatTurnsOf,
+      sideChatTurnErrorOf: mocks.client.sideChatTurnErrorOf,
+    }),
+  usePromptPipeline: () => ({ reorderQueue: mocks.client.reorderQueue, unqueue: mocks.client.unqueue }),
+  useCompactionStatus: () => ({ compaction: mocks.client.compaction }),
 }));
 
 import ConversationPane from '../../src/renderer/components/chat/ConversationPane.vue';

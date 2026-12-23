@@ -46,7 +46,7 @@ import type { AttachmentEntry } from '../../editor/features/attachment';
 import { FetchTurnFileChangesKey, ModelDisplayKey, ResolveAgentModelKey, ResolveAgentTaskIdKey, ResolveAgentTaskStateKey, ResolveDetachableTaskKey, SubagentEffortKey } from '../../client/contracts';
 import { sessionObservationOptions, toast, turnFileChangesFetcher } from '../../client/client';
 import { track } from '../../lib/track';
-import { useApprovalActions, useComposerAutoFocus, useDebugContextOverlay, useEscInterrupt, useWorkspaceTrust, useWorkspaceViews, useSidebarSessionLists, useSessionActions } from '../../client/composables';
+import { useApprovalActions, useComposerAutoFocus, useDebugContextOverlay, useEscInterrupt, useWorkspaceTrust, useWorkspaceViews, useSidebarSessionLists, useSessionActions, usePromptPipeline, useCompactionStatus } from '../../client/composables';
 import { useKimiWebClient } from '../../client/client';
 import { sessionRuntimeStore } from '../../client/stores';
 import { useAppDialogs } from '../../client/composables';
@@ -129,6 +129,8 @@ const screenshotProps = computed(() => ({
 }));
 
 const client = useKimiWebClient();
+const { cancelScheduledCompaction, unqueue, reorderQueue } = usePromptPipeline();
+const { compaction, pendingCompaction } = useCompactionStatus();
 const { config } = storeToRefs(configStore());
 const { recentSessionsForWorkspace } = useSidebarSessionLists();
 const { forkSession } = useSessionActions();
@@ -147,8 +149,6 @@ const questions = client.questions;
 const turnActive = client.turnActive;
 const starting = client.isStartingFirstPrompt;
 const sessionLoading = client.sessionLoading;
-const compaction = client.compaction;
-const pendingCompaction = client.pendingCompaction;
 const compactPhase = computed(() => resolveCompactPhase(compaction.value, pendingCompaction?.value));
 const hasMoreMessages = client.hasMoreMessages;
 const loadingMore = client.loadingMoreMessages;
@@ -717,7 +717,7 @@ async function handleEditQueued(promptId: string): Promise<void> {
   const item = props.queued?.find((entry) => entry.id === promptId);
   const originSid = client.activeSessionId.value ?? undefined;
   const wasEmpty = isComposerEmpty();
-  if (item === undefined || item.editable === false || !(await client.unqueue(item.id))) return;
+  if (item === undefined || item.editable === false || !(await unqueue(item.id))) return;
   const text = item.editText ?? item.text;
   const snapshot = parseComposerSnapshot(item.snapshot) ?? undefined;
   if ((client.activeSessionId.value ?? undefined) === originSid) {
@@ -745,11 +745,11 @@ function handleReorderQueue(payload: { from: number; to: number }): void {
   const moved = ids[payload.from];
   if (moved === undefined || payload.from === payload.to) return;
   const rest = ids.filter((id) => id !== moved);
-  void client.reorderQueue(moved, rest[payload.to]);
+  void reorderQueue(moved, rest[payload.to]);
 }
 
 function handleCancelScheduledCompact(): void {
-  void client.cancelScheduledCompaction?.();
+  void cancelScheduledCompaction();
 }
 
 function handleQuestionAnswer(qid: string, resp: QuestionResponse): void {

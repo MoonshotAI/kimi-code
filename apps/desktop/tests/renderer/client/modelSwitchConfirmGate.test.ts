@@ -147,6 +147,7 @@ async function freshGate(options: { config?: unknown; effortConfig?: unknown } =
   return {
     client,
     hooks: await import('../../../src/renderer/client/composables'),
+    stores: await import('../../../src/renderer/client/stores'),
     msc,
     effort,
     sessions: sessionsStore(),
@@ -438,8 +439,8 @@ describe('model switch confirm gate', () => {
       gate.msc.settle('compact');
       await vi.waitFor(() => expect(clientApiMock.compactSession).toHaveBeenCalled());
 
-      await expect(gate.client.sendPrompt(gate.client.createPromptEnvelope({ text: 'follow up' }))).resolves.toBe('queued');
-      await expect(gate.client.steerPrompt(gate.client.createPromptEnvelope({ text: 'steer while compacting' }))).resolves.toBe('queued');
+      await expect(gate.hooks.usePromptPipeline().sendPrompt(gate.hooks.usePromptPipeline().createPromptEnvelope({ text: 'follow up' }))).resolves.toBe('queued');
+      await expect(gate.hooks.usePromptPipeline().steerPrompt(gate.hooks.usePromptPipeline().createPromptEnvelope({ text: 'steer while compacting' }))).resolves.toBe('queued');
       expect(clientApiMock.submitPrompt).not.toHaveBeenCalled();
       expect((promptStore().queuedBySession['sess-1'] ?? []).map((entry) => entry.text)).toEqual([
         'follow up',
@@ -477,7 +478,7 @@ describe('model switch confirm gate', () => {
       gate.msc.settle('compact');
       await vi.waitFor(() => expect(clientApiMock.compactSession).toHaveBeenCalled());
 
-      await expect(gate.client.sendPrompt(gate.client.createPromptEnvelope({ text: 'follow up' }))).resolves.toBe('queued');
+      await expect(gate.hooks.usePromptPipeline().sendPrompt(gate.hooks.usePromptPipeline().createPromptEnvelope({ text: 'follow up' }))).resolves.toBe('queued');
       expect(clientApiMock.submitPrompt).not.toHaveBeenCalled();
 
       promptStore().noteCompactionSettled('sess-1');
@@ -809,10 +810,10 @@ describe('effort switch confirm gate', () => {
       hint: 'Effort hint.',
       warning: 'Effort warning.',
     });
-    expect(cancelled.client.thinking.value).toBe('high');
+    expect(cancelled.stores.modeStore().thinking).toBe('high');
     cancelled.effort.settle('cancel');
     await expect(cancelPending).resolves.toBe(false);
-    expect(cancelled.client.thinking.value).toBe('high');
+    expect(cancelled.stores.modeStore().thinking).toBe('high');
 
     const continued = await freshGate({ effortConfig: EFFORT_CLOUD_CONFIG });
     activateSession(continued);
@@ -820,7 +821,7 @@ describe('effort switch confirm gate', () => {
     const continuePending = continued.hooks.useModelSwitching().setThinking('max');
     continued.effort.settle('continue');
     await expect(continuePending).resolves.toBe(true);
-    expect(continued.client.thinking.value).toBe('max');
+    expect(continued.stores.modeStore().thinking).toBe('max');
   });
 
   it('switches effort directly for a non-OAuth model', async () => {
@@ -832,7 +833,7 @@ describe('effort switch confirm gate', () => {
     await expect(gate.hooks.useModelSwitching().setThinking('max')).resolves.toBe(true);
 
     expect(gate.effort.pending).toBeNull();
-    expect(gate.client.thinking.value).toBe('max');
+    expect(gate.stores.modeStore().thinking).toBe('max');
   });
 
   it('shows hint and warning for a new-session effort confirmation', async () => {
@@ -849,7 +850,7 @@ describe('effort switch confirm gate', () => {
     });
     gate.effort.settle('cancel');
     await pending;
-    expect(gate.client.thinking.value).toBe('high');
+    expect(gate.stores.modeStore().thinking).toBe('high');
   });
 
   it('uses the default OAuth model when the active session has no model yet', async () => {
@@ -911,7 +912,7 @@ describe('effort switch confirm gate', () => {
 
     await expect(unmatched.hooks.useModelSwitching().setThinking('max')).resolves.toBe(true);
     expect(unmatched.effort.pending).toBeNull();
-    expect(unmatched.client.thinking.value).toBe('max');
+    expect(unmatched.stores.modeStore().thinking).toBe('max');
   });
 
   it('matches effort confirmation rules by upstream model_id on an SSH host', async () => {
@@ -952,7 +953,7 @@ describe('effort switch confirm gate', () => {
     expect(gate.effort.pending).toMatchObject({ hint: 'Remote K3 only.' });
     gate.effort.settle('continue');
     await expect(pending).resolves.toBe(true);
-    expect(gate.client.thinking.value).toBe('max');
+    expect(gate.stores.modeStore().thinking).toBe('max');
   });
 
   it('discards an effort selection when the session changes while config is loading', async () => {
@@ -973,6 +974,6 @@ describe('effort switch confirm gate', () => {
     await expect(pending).resolves.toBe(false);
 
     expect(gate.effort.pending).toBeNull();
-    expect(gate.client.thinking.value).toBe('high');
+    expect(gate.stores.modeStore().thinking).toBe('high');
   });
 });

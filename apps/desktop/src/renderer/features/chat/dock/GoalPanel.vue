@@ -5,8 +5,7 @@ import { GOAL_OBJECTIVE_MAX_LENGTH } from '../../../core/api';
 import { Button, Icon, isImeKeyEvent, Textarea } from '../../../ui';
 import { Markdown } from '../../../markdown';
 import { panelApiKey } from '../../../client/panel';
-import { useKimiWebClient } from '../../../client/client';
-import { useConversationStatus } from '../../../client/composables';
+import { useConversationStatus, useGoalActions } from '../../../client/composables';
 import { useI18n } from 'vue-i18n';
 import { createCwdAssumedResolver } from '../turnFilePathIndex';
 
@@ -22,8 +21,7 @@ const emit = defineEmits<{
 const { t } = useI18n();
 
 const panelApi = inject(panelApiKey, undefined);
-
-const client = useKimiWebClient();
+const { editGoalObjective } = useGoalActions();
 const { status } = useConversationStatus();
 const assumedFilePathResolver = computed(() => createCwdAssumedResolver(status.value.cwd));
 
@@ -59,7 +57,7 @@ async function save(): Promise<void> {
   if (!canSave.value) return;
   saving.value = true;
   try {
-    const ok = await client.editGoalObjective(draft.value);
+    const ok = await editGoalObjective(draft.value);
     if (ok) emit('update:editing', false);
   } finally {
     saving.value = false;

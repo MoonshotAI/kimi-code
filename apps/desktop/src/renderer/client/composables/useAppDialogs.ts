@@ -21,6 +21,7 @@ import {
   requestPluginsInstalledListFocus,
 } from './plugins/pluginDetailsFocus';
 import { getStandaloneMainViewRoute } from '../client/sessionRoute';
+import { usePromptPipeline } from './usePromptPipeline';
 import { authStore } from '../stores/auth';
 import { useModelProvider } from './useModelProvider';
 
@@ -186,6 +187,7 @@ export function openAllPluginsManager(): void {
 
 export function useAppDialogs(dialogDeps?: AppDialogsDeps) {
   const client = useKimiWebClient();
+  const { startSessionAndSendPrompt } = usePromptPipeline();
   const { refreshAllProviders, getOAuthRegion } = useModelProvider();
   const { checkAuth } = authStore();
   const { onboarded, setOnboarded } = useOnboarding();
@@ -296,7 +298,7 @@ export function useAppDialogs(dialogDeps?: AppDialogsDeps) {
         return true;
       }
       deps?.beforePendingPromptSend?.(pending);
-      const started = await client.startSessionAndSendPrompt(wsId, pending.prompt);
+      const started = await startSessionAndSendPrompt(wsId, pending.prompt);
       if (started.promptRejected || started.promptStopped === true || (started.sessionId === null && started.concurrent !== true)) {
         deps?.restorePendingComposer(pending, started.sessionId ?? undefined);
       }

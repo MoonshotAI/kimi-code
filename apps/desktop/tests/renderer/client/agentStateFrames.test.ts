@@ -145,6 +145,7 @@ describe('agent state frames', () => {
     const { startKimiClient, useKimiWebClient } = await import('../../../src/renderer/client/client/useKimiWebClient');
     startKimiClient();
     const client = useKimiWebClient();
+    const stores = await import('../../../src/renderer/client/stores');
     const hooks = await import('../../../src/renderer/client/composables');
     await client.load();
     await client.selectSession('s_1');
@@ -159,7 +160,7 @@ describe('agent state frames', () => {
       swarmMode: false,
       towerMode: false,
     });
-    await vi.waitFor(() => expect(client.planMode.value).toBe(true));
+    await vi.waitFor(() => expect(stores.modeStore().planMode).toBe(true));
     expect(hooks.useConversationStatus().status.value.permission).toBe('yolo');
 
     handlersRef.handlers?.onAgentState?.('s_1', 'main', {
@@ -171,7 +172,7 @@ describe('agent state frames', () => {
       swarmMode: false,
       towerMode: false,
     });
-    await vi.waitFor(() => expect(client.planMode.value).toBe(false));
+    await vi.waitFor(() => expect(stores.modeStore().planMode).toBe(false));
     expect(hooks.useConversationStatus().status.value.permission).toBe('manual');
   });
 
@@ -301,6 +302,7 @@ describe('agent state frames', () => {
     const { sessionsStore } = await import('../../../src/renderer/client/stores/sessions');
     const { agentStatesStore } = await import('../../../src/renderer/client/stores/agentStates');
     const client = useKimiWebClient();
+    const stores = await import('../../../src/renderer/client/stores');
     await client.load();
     await client.selectSession('s_1');
     await flush();
@@ -316,17 +318,17 @@ describe('agent state frames', () => {
     });
 
     handlersRef.handlers?.onAgentState?.('s_1', 'main', state('idle', 'model-3', true, 3));
-    await vi.waitFor(() => expect(client.planMode.value).toBe(true));
+    await vi.waitFor(() => expect(stores.modeStore().planMode).toBe(true));
     expect(modelOf()).toBe('model-3');
 
     handlersRef.handlers?.onAgentState?.('s_1', 'main', state('running', 'model-2', false, 2));
     await flush();
     expect(modelOf()).toBe('model-3');
-    expect(client.planMode.value).toBe(true);
+    expect(stores.modeStore().planMode).toBe(true);
     expect(agentStatesStore().running('s_1', 'main')).toBe(true);
 
     handlersRef.handlers?.onAgentState?.('s_1', 'main', state('idle', 'model-4', false, 4));
-    await vi.waitFor(() => expect(client.planMode.value).toBe(false));
+    await vi.waitFor(() => expect(stores.modeStore().planMode).toBe(false));
     expect(modelOf()).toBe('model-4');
     expect(agentStatesStore().running('s_1', 'main')).toBe(false);
   });
@@ -478,9 +480,9 @@ describe('agent state frames', () => {
     await client.load();
     await flush();
     await hooks.useModelSwitching().setThinking('max');
-    const starting = client.startSessionAndSendPrompt(
+    const starting = hooks.usePromptPipeline().startSessionAndSendPrompt(
       'workspace-1',
-      client.createPromptEnvelope({ text: 'hello' }),
+      hooks.usePromptPipeline().createPromptEnvelope({ text: 'hello' }),
     );
     await vi.waitFor(() => expect(clientApiMock.updateSession).toHaveBeenCalled());
     const frame = (thinking: string) => ({

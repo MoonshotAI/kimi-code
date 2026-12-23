@@ -30,7 +30,6 @@ vi.mock('../../src/renderer/client/client', () => ({
     questions: ref([]),
     turnActive: ref(false),
     isStartingFirstPrompt: ref(false),
-    compaction: ref({ state: 'idle' }),
     sessionLoading: ref(false),
     hasMoreMessages: ref(false),
     loadingMoreMessages: ref(false),
@@ -53,6 +52,7 @@ vi.mock('../../src/renderer/client/client', () => ({
 }));
 
 vi.mock('../../src/renderer/client/composables', async (importOriginal) => {
+  const vue = await import('vue');
   const actual = await importOriginal<typeof import('../../src/renderer/client/composables')>();
   return {
     ...actual,
@@ -71,6 +71,7 @@ vi.mock('../../src/renderer/client/composables', async (importOriginal) => {
     useConversationStatus: () => ({
       status: ref({ cwd: '/work/local', modelId: 'k2', contextUsage: 0, tokenUsage: { input: 0, output: 0 } }),
     }),
+    useCompactionStatus: () => ({ compaction: vue.ref({ state: 'idle' }) }),
   };
 });
 

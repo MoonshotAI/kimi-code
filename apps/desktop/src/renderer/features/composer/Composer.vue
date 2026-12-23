@@ -86,13 +86,13 @@ import {
   resolveEffortDescription,
   thinkingLevelForModelSwitch,
 } from '../../core/lib';
-import { openAgentSettings, openHostSettings, useInlineSlashTrigger, useInputHistory, useIsMobile, useRunningSendMode, useSlashMenu, useWorkspaceFiles, useWorkspaceViews, useSessionMentionSearch, useConversationStatus, useModelProvider, useModelSwitching, useActiveSkills } from '../../client/composables';
+import { openAgentSettings, openHostSettings, useInlineSlashTrigger, useInputHistory, useIsMobile, useRunningSendMode, useSlashMenu, useWorkspaceFiles, useWorkspaceViews, useSessionMentionSearch, useConversationStatus, useModelProvider, useModelSwitching, useActiveSkills, usePromptPipeline, usePromptPrediction, useChatGate, useQueuedPrompts, useCompactionStatus } from '../../client/composables';
 import { useMentionMenu, type MentionEntry } from '../../client/composables';
 import { useUiPlugins } from '../../client/plugins';
 import { useComposerDraft } from '../../client/composables';
 import { useAttachmentUpload, usePasteImageAutoMention } from '../../client/composables';
 import { useKimiWebClient } from '../../client/client';
-import { effortSwitchStore, hostsStore, sessionsStore, modelsStore, configStore, warningsStore } from '../../client/stores';
+import { effortSwitchStore, hostsStore, sessionsStore, modelsStore, configStore, warningsStore, modeStore, permissionsStore } from '../../client/stores';
 import {
   createComposerEditor,
   discardStashedEditorState,
@@ -189,6 +189,21 @@ const composerStatusNote = computed(() => props.sessionSubmitBlockedReason ?? pr
 const { t, locale } = useI18n();
 const providerCatalog = modelsStore();
 const client = useKimiWebClient();
+const { uploadImage, cancelScheduledCompaction } = usePromptPipeline();
+const {
+  promptPrediction,
+  promptPredictionHasTurn,
+  promptPredictionPending,
+  acceptPromptPrediction: acceptPrediction,
+  handlePromptPredictionInput,
+  handlePromptPredictionSubmit,
+} = usePromptPrediction();
+const { chatGateVerdict: gateVerdict } = useChatGate();
+const { queued } = useQueuedPrompts();
+const { compaction, pendingCompaction } = useCompactionStatus();
+const { thinking, planMode, planArmed, swarmMode, towerMode, goalMode } = storeToRefs(modeStore());
+const { togglePlanMode, toggleSwarmMode, toggleTowerMode, toggleGoalMode } = modeStore();
+const { setPermission } = permissionsStore();
 const { models, recentModelIds: recentIds, refreshAllProviders } = useModelProvider();
 const { selectModel, saveModelSelection, setSessionModel, setThinking } = useModelSwitching();
 const { skills, skillsLoaded } = useActiveSkills();
@@ -215,20 +230,11 @@ const stopButtonVisible = computed(() =>
 );
 const starting = client.isStartingFirstPrompt;
 const sending = computed(() => !isSideChat.value && client.inFlight.value);
-const queued = client.queued;
-const compacting = computed(() => client.compaction?.value?.status === 'running');
-const compactPhase = computed(() => resolveCompactPhase(client.compaction?.value, client.pendingCompaction?.value));
+const compacting = computed(() => compaction.value?.status === 'running');
+const compactPhase = computed(() => resolveCompactPhase(compaction.value, pendingCompaction.value));
 const { searchFiles } = useWorkspaceFiles();
-const uploadImage = client.uploadImage;
-const thinking = client.thinking;
-const planMode = client.planMode;
-const planArmed = client.planArmed;
-const swarmMode = client.swarmMode;
-const towerMode = client.towerMode;
-const goalMode = client.goalMode;
 const goal = client.goal;
 const activationBadges = client.activationBadges;
-const gateVerdict = client.chatGateVerdict;
 
 const isMobile = useIsMobile();
 const {
@@ -292,7 +298,7 @@ const activeAttachmentEntries = computed(() => {
 
 const promptPredictionIdle = computed(() =>
   experimentalFlags.value['prompt_prediction'] === true &&
-  client.promptPredictionHasTurn?.value === true &&
+  promptPredictionHasTurn.value === true &&
   props.placeholderText === undefined &&
   !starting.value &&
   !isSideChat.value &&
@@ -304,7 +310,7 @@ const promptPredictionIdle = computed(() =>
   activeAttachmentEntries.value.length === 0
 );
 const promptPredictionSuggestion = computed(() => {
-  const suggestion = client.promptPrediction?.value ?? null;
+  const suggestion = promptPrediction.value ?? null;
   if (!promptPredictionIdle.value || suggestion === null || suggestion.sessionId !== sessionId.value) return undefined;
   return suggestion;
 });
@@ -935,8 +941,8 @@ const history = useInputHistory({
 
 function armPlanMode(): void {
   if (planOn.value) return;
-  if (goalMode.value) client.toggleGoalMode();
-  client.togglePlanMode();
+  if (goalMode.value) toggleGoalMode();
+  togglePlanMode();
 }
 function armGoalMode(): void {
   if (goalActive.value) {
@@ -944,8 +950,8 @@ function armGoalMode(): void {
     return;
   }
   if (goalMode.value) return;
-  if (planOn.value) client.togglePlanMode();
-  client.toggleGoalMode();
+  if (planOn.value) togglePlanMode();
+  toggleGoalMode();
 }
 
 function insertMentionEntry(entry: MentionEntry, range: { start: number; end: number }): void {
@@ -1036,11 +1042,11 @@ const {
       return;
     }
     if (cmd === '/swarm') {
-      if (!swarmOn.value) void client.toggleSwarmMode();
+      if (!swarmOn.value) void toggleSwarmMode();
       return;
     }
     if (cmd === '/tower') {
-      void client.toggleTowerMode();
+      void toggleTowerMode();
       return;
     }
     if (cmd === '/plugin-dev') {
@@ -1221,7 +1227,7 @@ function handleEditorBlur(): void {
 function handleInput(): void {
   resetHistoryBrowse();
   if (!isSideChat.value) {
-    client.handlePromptPredictionInput();
+    handlePromptPredictionInput();
     updateSlashMenu();
     updateMentionMenu();
   }
@@ -2082,7 +2088,7 @@ function handleSubmit(): void {
     return;
   }
   if (isSessionBoundSubmit(decision) && !passSubmitGate()) return;
-  if (!isSideChat.value) client.handlePromptPredictionSubmit(text.value);
+  if (!isSideChat.value) handlePromptPredictionSubmit(text.value);
   const snapshot = editor?.getSnapshot();
   const restoreEntries = snapshotAttachmentEntries(activeAttachmentEntries.value);
   history.push(decision.historyText, snapshot);
@@ -2095,9 +2101,9 @@ function handleSubmit(): void {
       if (decision.mode === 'plan') armPlanMode();
       else if (decision.mode === 'goal') armGoalMode();
       else if (decision.mode === 'swarm') {
-        if (!swarmOn.value) void client.toggleSwarmMode();
+        if (!swarmOn.value) void toggleSwarmMode();
       } else if (decision.mode === 'tower') {
-        if (!towerOn.value) void client.toggleTowerMode();
+        if (!towerOn.value) void toggleTowerMode();
       }
       restorePills();
       return;
@@ -2201,8 +2207,8 @@ function isComposingKeyEvent(e: KeyboardEvent): boolean {
 
 function acceptPromptPrediction(key: 'tab' | 'right'): boolean {
   if (!promptPredictionActionAvailable.value) return false;
-  const prediction = client.acceptPromptPrediction(key);
-  return prediction !== null || (client.promptPredictionPending?.value ?? null) !== null;
+  const prediction = acceptPrediction(key);
+  return prediction !== null || (promptPredictionPending.value ?? null) !== null;
 }
 
 function dismissMobilePrediction(): void {
@@ -2838,12 +2844,12 @@ function onAddPlanMode(): void {
 
 function onAddSwarmMode(): void {
   closeAddMenu();
-  if (!swarmOn.value) void client.toggleSwarmMode();
+  if (!swarmOn.value) void toggleSwarmMode();
 }
 
 function onAddTowerMode(): void {
   closeAddMenu();
-  if (!towerOn.value) void client.toggleTowerMode();
+  if (!towerOn.value) void toggleTowerMode();
 }
 
 function onAddPluginDevMode(): void {
@@ -2970,7 +2976,7 @@ function handleCompactFromCard(): void {
 
 function handleCancelScheduledCompact(): void {
   closeCtxCard();
-  void client.cancelScheduledCompaction?.();
+  void cancelScheduledCompaction();
 }
 
 function onCtxCardKeydown(event: KeyboardEvent): void {
@@ -3005,8 +3011,8 @@ const workMode = computed<'plan' | 'goal' | null>(() =>
   isSideChat.value ? null : goalMode.value ? 'goal' : planArmed.value ? 'plan' : null,
 );
 function clearWorkMode(): void {
-  if (workMode.value === 'goal') client.toggleGoalMode();
-  else if (workMode.value === 'plan') client.togglePlanMode();
+  if (workMode.value === 'goal') toggleGoalMode();
+  else if (workMode.value === 'plan') togglePlanMode();
 }
 
 const PERM_MODES: { mode: PermissionMode; icon: IconName; color: string; labelKey: string; descKey: string }[] = [
@@ -3124,7 +3130,7 @@ onUnmounted(() => {
 });
 
 function choosePermission(mode: PermissionMode): void {
-  client.setPermission(mode);
+  setPermission(mode);
   closePermDropdown();
 }
 
@@ -3924,7 +3930,7 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
               :label="t('status.swarmDismiss')"
               :tooltip="t('status.swarmDismiss')"
               @mousedown.prevent
-              @click.stop="void client.toggleSwarmMode()"
+              @click.stop="void toggleSwarmMode()"
             >
               <Icon name="close" size="sm" />
             </IconButton>
@@ -3939,7 +3945,7 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
               :label="t('status.towerDismiss')"
               :tooltip="t('status.towerDismiss')"
               @mousedown.prevent
-              @click.stop="void client.toggleTowerMode()"
+              @click.stop="void toggleTowerMode()"
             >
               <Icon name="close" size="sm" />
             </IconButton>

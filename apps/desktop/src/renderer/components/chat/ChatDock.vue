@@ -21,8 +21,8 @@ import { TodoCard } from '../../features';
 import { WorkPill } from '../../features';
 import { WorkPanelHead } from '../../features';
 import { Icon, IconButton, isImeKeyEvent, StatusDot } from '../../ui';
-import { useApprovalActions, useConfirmDialog, useTaskActions } from '../../client/composables';
-import { tasksStore } from '../../client/stores';
+import { useApprovalActions, useConfirmDialog, useTaskActions, useGoalActions } from '../../client/composables';
+import { tasksStore, modeStore } from '../../client/stores';
 import { panelApiKey } from '../../client/panel';
 import { createDockMetricsPublisher, dockTasksPillPriority, LIVE_PILL_PRIORITY, planDockPillCollapse, publishDockHeightPx } from '../../client/lib';
 import type { DockPillKey } from '../../client/lib';
@@ -71,6 +71,9 @@ const { confirm, isConfirmOpen } = useConfirmDialog();
 const { fontScale } = useAppearance();
 
 const client = useKimiWebClient();
+const { controlGoal } = useGoalActions();
+const { planMode, planArmed } = storeToRefs(modeStore());
+const { togglePlanMode } = modeStore();
 const { anyOverlayOpen } = useAppDialogs();
 const { dismissQuestion } = useApprovalActions();
 const { cancelTask } = useTaskActions();
@@ -80,8 +83,6 @@ const goalEditing = ref(false);
 watch(() => props.dockPanel, (panel) => {
   if (panel !== 'goal') goalEditing.value = false;
 });
-const planMode = client.planMode;
-const planArmed = client.planArmed;
 
 const panelApi = inject(panelApiKey, undefined);
 const focusComposer = computed(
@@ -119,7 +120,7 @@ async function onGoalCancel(): Promise<void> {
     cancelLabel: t('status.goalCancelConfirmNo'),
     variant: 'danger',
   });
-  if (confirmed) client.controlGoal('cancel');
+  if (confirmed) controlGoal('cancel');
 }
 
 const todoAllDone = computed(
@@ -496,7 +497,7 @@ defineExpose({ loadForEdit, fillDraft, rememberInHistory, insertQuote, insertScr
                   size="sm"
                   :label="t('status.goalPause')"
                   :tooltip="t('status.goalPause')"
-                  @click.stop="client.controlGoal('pause')"
+                  @click.stop="controlGoal('pause')"
                 >
                   <Icon name="pause" size="md" />
                 </IconButton>
@@ -505,7 +506,7 @@ defineExpose({ loadForEdit, fillDraft, rememberInHistory, insertQuote, insertScr
                   size="sm"
                   :label="t('status.goalResume')"
                   :tooltip="t('status.goalResume')"
-                  @click.stop="client.controlGoal('resume')"
+                  @click.stop="controlGoal('resume')"
                 >
                   <Icon name="play" size="md" />
                 </IconButton>
@@ -549,7 +550,7 @@ defineExpose({ loadForEdit, fillDraft, rememberInHistory, insertQuote, insertScr
                 size="sm"
                 :label="t('status.workModeDismiss')"
                 :tooltip="t('status.workModeDismiss')"
-                @click.stop="client.togglePlanMode()"
+                @click.stop="togglePlanMode()"
               >
                 <Icon name="power" size="md" />
               </IconButton>

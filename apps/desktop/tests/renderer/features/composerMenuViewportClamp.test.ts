@@ -9,7 +9,6 @@ const clientState = vi.hoisted(() => ({
   activeSessionId: null as null | { value: string | null },
   working: null as null | { value: boolean },
   status: null as null | { value: ConversationStatus | null },
-  thinking: null as null | { value: string },
   models: null as null | { value: AppModel[] },
   recentModelIds: null as null | { value: string[] },
   selectModel: vi.fn(async (id: string) => {
@@ -54,6 +53,7 @@ vi.mock('../../../src/renderer/client/composables/useConversationStatus', async 
   };
 });
 vi.mock('../../../src/renderer/client/composables/useModelProvider', async (importOriginal) => {
+  const vue = await import('vue');
   return {
     ...(await importOriginal<typeof import('../../../src/renderer/client/composables/useModelProvider')>()),
     useModelProvider: () => ({
@@ -61,6 +61,7 @@ vi.mock('../../../src/renderer/client/composables/useModelProvider', async (impo
       recentModelIds: clientState.recentModelIds!,
       refreshAllProviders: clientState.refreshAllProviders,
     }),
+    useChatGate: () => ({ chatGateVerdict: vue.ref('ok') }),
   };
 });
 vi.mock('../../../src/renderer/client/composables/useActiveSkills', async (importOriginal) => {
@@ -81,6 +82,12 @@ vi.mock('../../../src/renderer/client/composables/useModelSwitching', async (imp
     }),
   };
 });
+vi.mock('../../../src/renderer/client/composables/usePromptPipeline', async (importOriginal) => {
+  return {
+    ...(await importOriginal<typeof import('../../../src/renderer/client/composables/usePromptPipeline')>()),
+    usePromptPipeline: () => ({ uploadImage: vi.fn() }),
+  };
+});
 vi.mock('../../../src/renderer/client/client', async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   const vue = await import('vue');
@@ -94,7 +101,6 @@ vi.mock('../../../src/renderer/client/client', async (importOriginal) => {
     ctxUsed: 76200,
     ctxMax: 262144,
   });
-  clientState.thinking = vue.ref('max');
   clientState.recentModelIds = vue.ref<string[]>([]);
   clientState.models = vue.ref<AppModel[]>(defaultModels());
   return {
@@ -105,26 +111,8 @@ vi.mock('../../../src/renderer/client/client', async (importOriginal) => {
       working: clientState.working!,
       isStartingFirstPrompt: vue.ref(false),
       inFlight: vue.ref(false),
-      queued: vue.ref([]),
-      uploadImage: vi.fn(),
-      thinking: clientState.thinking!,
-      planMode: vue.ref(false),
-      planArmed: vue.ref(false),
-      swarmMode: vue.ref(false),
-      towerMode: vue.ref(false),
-      goalMode: vue.ref(false),
       goal: vue.ref(null),
       activationBadges: vue.ref([]),
-      chatGateVerdict: vue.ref('ok'),
-      promptPrediction: vue.ref(null),
-      acceptPromptPrediction: vi.fn(() => null),
-      handlePromptPredictionInput: vi.fn(),
-      handlePromptPredictionSubmit: vi.fn(),
-      toggleGoalMode: vi.fn(),
-      togglePlanMode: vi.fn(),
-      toggleSwarmMode: vi.fn(),
-      toggleTowerMode: vi.fn(),
-      setPermission: vi.fn(),
     }),
     getClientApi: () => ({
       getSessionContextSummary: vi.fn(async () => ({
@@ -271,6 +259,8 @@ async function mountComposer(viewportWidth: number, viewportHeight: number): Pro
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: viewportWidth });
   Object.defineProperty(window, 'innerHeight', { configurable: true, value: viewportHeight });
   await installFakeClientApi();
+  const { modeStore } = await import('../../../src/renderer/client/stores');
+  modeStore().thinking = 'max';
   const { default: Composer } = await import('../../../src/renderer/features/composer/Composer.vue');
   composerInstance = undefined;
   app = createApp({
@@ -430,7 +420,6 @@ describe('Composer recent model menu', () => {
   beforeEach(() => {
     isMobileViewport = false;
     clientState.activeSessionId!.value = 'sess-1';
-    clientState.thinking!.value = 'max';
     clientState.status!.value = {
       connected: true,
       model: 'GPT-6.1 Sol',
@@ -912,7 +901,6 @@ describe('Composer recent model menu', () => {
 describe('Composer toolbar popup viewport clamping', () => {
   beforeEach(() => {
     clientState.activeSessionId!.value = 'sess-1';
-    clientState.thinking!.value = 'max';
     clientState.status!.value = {
       connected: true,
       model: 'GPT-6.1 Sol',

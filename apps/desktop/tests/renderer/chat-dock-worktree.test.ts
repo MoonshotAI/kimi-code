@@ -13,18 +13,21 @@ const actions = {
   recreateSessionWorktree: vi.fn(async () => true),
 };
 
+vi.mock('../../src/renderer/client/stores', async (importOriginal) => {
+  const vue = await import('vue');
+  return {
+    ...(await importOriginal<typeof import('../../src/renderer/client/stores')>()),
+    modeStore: () => vue.reactive({ planMode: vue.ref(false), planArmed: vue.ref(false), togglePlanMode: vi.fn() }),
+  };
+});
 vi.mock('../../src/renderer/client/client', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../src/renderer/client/client')>();
   return {
     ...actual,
     useKimiWebClient: () => ({
       goal: ref(null),
-      planMode: ref(false),
-      planArmed: ref(false),
       activeSessionId: ref('s1'),
       activeSessionWorktree: worktree,
-      controlGoal: vi.fn(),
-      togglePlanMode: vi.fn(),
       ...actions,
     }),
   };
@@ -37,6 +40,7 @@ vi.mock('../../src/renderer/client/composables', async (importOriginal) => {
     useConfirmDialog: () => ({ confirm: vi.fn(), isConfirmOpen: ref(false) }),
     useAppDialogs: () => ({ anyOverlayOpen: ref(false) }),
     useConversationStatus: () => ({ status: ref({ cwd: '/workspace' }) }),
+    useGoalActions: () => ({ controlGoal: vi.fn() }),
   };
 });
 

@@ -40,6 +40,7 @@ vi.mock('../../../src/renderer/client/composables', async (importOriginal) => {
   return {
     ...(await importOriginal<typeof import('../../../src/renderer/client/composables')>()),
     useWorkspaceFiles: () => ({ resolveImageUrl: (src: string) => src }),
+    usePromptPipeline: () => ({ unqueue: vi.fn() }),
   };
 });
 vi.mock('../../../src/renderer/client/client', async () => {
@@ -47,7 +48,6 @@ vi.mock('../../../src/renderer/client/client', async () => {
   return {
     useKimiWebClient: () => ({
       activeSessionId: vue.ref(null),
-      unqueue: vi.fn(),
     }),
     getClientApi: () => ({}),
   };

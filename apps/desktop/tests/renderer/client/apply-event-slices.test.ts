@@ -228,11 +228,12 @@ describe('useKimiWebClient (applyEvent slice isolation)', () => {
       const { startKimiClient, useKimiWebClient } = await import('../../../src/renderer/client/client/useKimiWebClient');
       startKimiClient();
       const client = useKimiWebClient();
+      const hooks = await import('../../../src/renderer/client/composables');
       await client.load();
       expect(handlers).toBeDefined();
       await new Promise((resolve) => setTimeout(resolve, 120));
 
-      await client.openSideChat();
+      await hooks.useSideChat().openSideChat();
       handlers!.onConversation?.(sessionId, 'agent-btw-1', {
         type: 'turns',
         turns: [{
@@ -264,7 +265,7 @@ describe('useKimiWebClient (applyEvent slice isolation)', () => {
         has_more: false,
       });
 
-      expect(client.sideChatTurnErrorOf('agent-btw-1')).toEqual(
+      expect(hooks.useSideChat().sideChatTurnErrorOf('agent-btw-1')).toEqual(
         expect.objectContaining({
           code: 'quota_exhausted',
           message: 'exceeded your current quota',
@@ -272,12 +273,12 @@ describe('useKimiWebClient (applyEvent slice isolation)', () => {
           requestId: 'req-1',
         }),
       );
-      expect(client.sideChatSendingOf('agent-btw-1')).toBe(false);
-      expect(client.sideChatRunningOf('agent-btw-1')).toBe(false);
+      expect(hooks.useSideChat().sideChatSendingOf('agent-btw-1')).toBe(false);
+      expect(hooks.useSideChat().sideChatRunningOf('agent-btw-1')).toBe(false);
 
-      await expect(client.sendSideChatPromptOn(sessionId, 'agent-btw-1', 'again')).resolves.toBe(true);
-      expect(client.sideChatRunningOf('agent-btw-1')).toBe(true);
-      expect(client.sideChatTurnErrorOf('agent-btw-1')).toBeNull();
+      await expect(hooks.useSideChat().sendSideChatPromptOn(sessionId, 'agent-btw-1', 'again')).resolves.toBe(true);
+      expect(hooks.useSideChat().sideChatRunningOf('agent-btw-1')).toBe(true);
+      expect(hooks.useSideChat().sideChatTurnErrorOf('agent-btw-1')).toBeNull();
     } finally {
       connection.close();
     }

@@ -123,6 +123,7 @@ async function setup() {
   const { startKimiClient, useKimiWebClient } = await import('../../../src/renderer/client/client/useKimiWebClient');
   const stopClient = startKimiClient();
   const client = useKimiWebClient();
+  const hooks = await import('../../../src/renderer/client/composables');
   const { useWorkspaceViews } = await import('../../../src/renderer/client/composables/useWorkspaceViews');
   const { activeWorkspaceId } = useWorkspaceViews();
   const { useWorkspaceActions } = await import('../../../src/renderer/client/composables/useWorkspaceActions');
@@ -203,7 +204,7 @@ async function setup() {
   const connection = (connected: boolean) => {
     handlers.onConnectionChange(connected);
   };
-  return { client, workspace, stopClient, useKimiWebClient, activeWorkspaceId, workspaceGroups, api, hostApi, clock, scopes, goal, hostEvent, connection, turn, conversation, agent, compaction, waitFor, baselines, event, filesStore, goalStore, approvalsStore, modelsStore, tasksStore, warningsStore, sessionsStore, sessionListStore, sessionViewsStore, configStore };
+  return { client, hooks, workspace, stopClient, useKimiWebClient, activeWorkspaceId, workspaceGroups, api, hostApi, clock, scopes, goal, hostEvent, connection, turn, conversation, agent, compaction, waitFor, baselines, event, filesStore, goalStore, approvalsStore, modelsStore, tasksStore, warningsStore, sessionsStore, sessionListStore, sessionViewsStore, configStore };
 }
 
 async function addRemoteWorkspace() {
@@ -584,14 +585,14 @@ it('keeps sends queued while the main agent’s TaskOutput waits and steers only
   await new Promise(resolve => setTimeout(resolve, 20));
   expect(api.steerPrompts).not.toHaveBeenCalled();
 
-  expect(await h.client.sendPrompt(h.client.createPromptEnvelope({ text: 'later note' }))).toBe('queued');
+  expect(await h.hooks.usePromptPipeline().sendPrompt(h.hooks.usePromptPipeline().createPromptEnvelope({ text: 'later note' }))).toBe('queued');
   expect(api.submitPrompt).toHaveBeenCalledWith('a', expect.objectContaining({
     content: [{ type: 'text', text: 'later note' }],
     delivery: 'queue',
   }));
   expect(api.steerPrompts).not.toHaveBeenCalled();
 
-  expect(await h.client.steerQueued('p_note')).toBe('ok');
+  expect(await h.hooks.usePromptPipeline().steerQueued('p_note')).toBe('ok');
   expect(api.steerPrompts).toHaveBeenCalledWith('a', ['p_note']);
 });
 
@@ -678,11 +679,11 @@ it('rejects /compact locally while a compaction is running and sends it once idl
   await vi.waitFor(() => expect(h.client.sessionLoading.value).toBe(false));
 
   h.compaction('a', 'started');
-  expect(h.client.compact()).toBe('compacting');
+  expect(h.hooks.useSessionActions().compact()).toBe('compacting');
   expect(api.compactSession).not.toHaveBeenCalled();
 
   h.compaction('a', 'completed');
-  expect(h.client.compact('shorter')).toBe('sent');
+  expect(h.hooks.useSessionActions().compact('shorter')).toBe('sent');
   await vi.waitFor(() => expect(api.compactSession).toHaveBeenLastCalledWith('a', 'shorter'));
 });
 
@@ -699,17 +700,17 @@ it('reports compaction as running immediately while compactSession is in flight 
   await h.client.selectSession('a');
   await vi.waitFor(() => expect(h.client.sessionLoading.value).toBe(false));
 
-  expect(h.client.compaction.value).toBeNull();
-  expect(h.client.wouldEnqueuePrompt()).toBe(false);
-  expect(h.client.compact()).toBe('sent');
-  expect(h.client.compaction.value).toEqual({ status: 'running' });
-  expect(h.client.wouldEnqueuePrompt()).toBe(true);
-  expect(h.client.compact()).toBe('compacting');
+  expect(h.hooks.useCompactionStatus().compaction.value).toBeNull();
+  expect(h.hooks.usePromptPipeline().wouldEnqueuePrompt()).toBe(false);
+  expect(h.hooks.useSessionActions().compact()).toBe('sent');
+  expect(h.hooks.useCompactionStatus().compaction.value).toEqual({ status: 'running' });
+  expect(h.hooks.usePromptPipeline().wouldEnqueuePrompt()).toBe(true);
+  expect(h.hooks.useSessionActions().compact()).toBe('compacting');
   expect(api.compactSession).toHaveBeenCalledTimes(1);
 
   rejectCompact(new Error('network down'));
-  await vi.waitFor(() => expect(h.client.compaction.value).toBeNull());
-  expect(h.client.wouldEnqueuePrompt()).toBe(false);
+  await vi.waitFor(() => expect(h.hooks.useCompactionStatus().compaction.value).toBeNull());
+  expect(h.hooks.usePromptPipeline().wouldEnqueuePrompt()).toBe(false);
 });
 
 it('uses the server compaction start time across session switches and cold opens, and refreshes it for the next compaction', async () => {
@@ -723,36 +724,36 @@ it('uses the server compaction start time across session switches and cold opens
   try {
     vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
 
-    expect(h.client.compact()).toBe('sent');
-    expect(h.client.compaction.value).toEqual({ status: 'running' });
+    expect(h.hooks.useSessionActions().compact()).toBe('sent');
+    expect(h.hooks.useCompactionStatus().compaction.value).toEqual({ status: 'running' });
     await vi.advanceTimersByTimeAsync(100);
     const startedAt = Date.now();
     h.compaction('a', 'started');
-    expect(h.client.compaction.value).toEqual({ status: 'running', startedAt });
+    expect(h.hooks.useCompactionStatus().compaction.value).toEqual({ status: 'running', startedAt });
 
     await vi.advanceTimersByTimeAsync(6_000);
     const coldStartedAt = Date.now();
     h.compaction('c', 'started');
     await h.client.selectSession('b');
     await vi.waitFor(() => expect(h.client.sessionLoading.value).toBe(false));
-    expect(h.client.compaction.value).toBeNull();
+    expect(h.hooks.useCompactionStatus().compaction.value).toBeNull();
 
     await vi.advanceTimersByTimeAsync(4_000);
     await h.client.selectSession('c');
     await vi.waitFor(() => expect(h.client.sessionLoading.value).toBe(false));
-    expect(h.client.compaction.value).toEqual({ status: 'running', startedAt: coldStartedAt });
+    expect(h.hooks.useCompactionStatus().compaction.value).toEqual({ status: 'running', startedAt: coldStartedAt });
 
     await h.client.selectSession('a');
     await vi.waitFor(() => expect(h.client.sessionLoading.value).toBe(false));
-    expect(h.client.compaction.value).toEqual({ status: 'running', startedAt });
+    expect(h.hooks.useCompactionStatus().compaction.value).toEqual({ status: 'running', startedAt });
 
     h.compaction('a', 'completed');
-    await vi.waitFor(() => expect(h.client.compaction.value).toBeNull());
+    await vi.waitFor(() => expect(h.hooks.useCompactionStatus().compaction.value).toBeNull());
 
     await vi.advanceTimersByTimeAsync(5_000);
     const restartedAt = Date.now();
     h.compaction('a', 'started');
-    expect(h.client.compaction.value).toEqual({ status: 'running', startedAt: restartedAt });
+    expect(h.hooks.useCompactionStatus().compaction.value).toEqual({ status: 'running', startedAt: restartedAt });
     expect(restartedAt).toBeGreaterThan(startedAt + 15_000);
   } finally {
     vi.useRealTimers();
@@ -773,22 +774,22 @@ it('mirrors pending_compaction from agent frames separately from queued prompts 
   await vi.waitFor(() => expect(h.client.sessionLoading.value).toBe(false));
 
   h.agent('a', agentState('running'));
-  expect(h.client.compact('keep decisions')).toBe('queued');
-  await vi.waitFor(() => expect(h.client.pendingCompaction.value).toEqual({ promptId: 'p_compact', instruction: 'keep decisions' }));
-  expect(h.client.queued.value).toEqual([]);
+  expect(h.hooks.useSessionActions().compact('keep decisions')).toBe('queued');
+  await vi.waitFor(() => expect(h.hooks.useCompactionStatus().pendingCompaction.value).toEqual({ promptId: 'p_compact', instruction: 'keep decisions' }));
+  expect(h.hooks.useQueuedPrompts().queued.value).toEqual([]);
 
   h.agent('a', agentState('running', { pendingCompaction: { promptId: 'p_compact', instruction: 'updated' } }));
-  expect(h.client.pendingCompaction.value).toEqual({ promptId: 'p_compact', instruction: 'updated' });
+  expect(h.hooks.useCompactionStatus().pendingCompaction.value).toEqual({ promptId: 'p_compact', instruction: 'updated' });
 
-  await h.client.sendPrompt(h.client.createPromptEnvelope({ text: 'queued prompt' }));
+  await h.hooks.usePromptPipeline().sendPrompt(h.hooks.usePromptPipeline().createPromptEnvelope({ text: 'queued prompt' }));
   const { promptStore } = await import('../../../src/renderer/client/stores/prompt');
   promptStore().setQueue('a', [{ promptId: 'p_prompt', content: [{ type: 'text', text: 'queued prompt' }], createdAt: AT }]);
-  expect(h.client.queued.value.map((entry) => entry.id)).toEqual(['p_prompt']);
+  expect(h.hooks.useQueuedPrompts().queued.value.map((entry) => entry.id)).toEqual(['p_prompt']);
 
-  await expect(h.client.cancelScheduledCompaction()).resolves.toBe(true);
+  await expect(h.hooks.usePromptPipeline().cancelScheduledCompaction()).resolves.toBe(true);
   expect(api.abortPrompt).toHaveBeenCalledWith('a', 'p_compact');
-  expect(h.client.pendingCompaction.value).toBeUndefined();
-  expect(h.client.queued.value.map((entry) => entry.id)).toEqual(['p_prompt']);
+  expect(h.hooks.useCompactionStatus().pendingCompaction.value).toBeUndefined();
+  expect(h.hooks.useQueuedPrompts().queued.value.map((entry) => entry.id)).toEqual(['p_prompt']);
 });
 
 it('keeps accepted steer bubbles across the turn-to-compaction gap and compaction turns refresh', async () => {
@@ -799,7 +800,7 @@ it('keeps accepted steer bubbles across the turn-to-compaction gap and compactio
   await vi.waitFor(() => expect(h.client.sessionLoading.value).toBe(false));
   h.agent('a', agentState('running', { pendingCompaction: { promptId: 'p_compact' } }));
 
-  await h.client.steerPrompt(h.client.createPromptEnvelope({ text: 'steer one' }));
+  await h.hooks.usePromptPipeline().steerPrompt(h.hooks.usePromptPipeline().createPromptEnvelope({ text: 'steer one' }));
   const hasSteer = () => h.client.turns.value.some((t) => t.text === 'steer one' && t.steered === true);
   expect(hasSteer()).toBe(true);
 

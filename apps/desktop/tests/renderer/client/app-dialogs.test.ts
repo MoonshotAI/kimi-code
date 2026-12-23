@@ -44,6 +44,12 @@ vi.mock('../../../src/renderer/client/composables/useModelProvider', async (impo
     useModelProvider: () => ({ refreshAllProviders: client.refreshAllProviders, getOAuthRegion: client.getOAuthRegion }),
   };
 });
+vi.mock('../../../src/renderer/client/composables/usePromptPipeline', async (importOriginal) => {
+  return {
+    ...(await importOriginal<typeof import('../../../src/renderer/client/composables/usePromptPipeline')>()),
+    usePromptPipeline: () => ({ startSessionAndSendPrompt: client.startSessionAndSendPrompt }),
+  };
+});
 vi.mock('../../../src/renderer/client/client', () => ({ useKimiWebClient: () => client }));
 vi.mock('../../../src/renderer/client/composables/useIsMobile', () => ({ useIsMobile: () => ref(false) }));
 

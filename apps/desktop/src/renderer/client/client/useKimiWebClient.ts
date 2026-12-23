@@ -1,8 +1,5 @@
 
 import { computed } from 'vue';
-import { getClientApi } from './api';
-import { t } from './deps';
-import { getDraftPromotion } from './draftPromotion';
 import {
   type SessionWorktreeRetryInput,
 } from '../../core/api';
@@ -15,7 +12,6 @@ import { safeRemove, STORAGE_KEYS } from '../../core/lib';
 import { subagentDisplayName } from '../../core/client';
 import { sessionPlansOf } from '../../core/client';
 import { useAppearance } from '../../core/composables';
-import { promptAttachmentToTurnAttachment, queuedContentAttachment } from './attachmentsToContent';
 import { setConversationHooks, useConversations } from '../composables/useConversations';
 import { useMainConversation } from '../composables/useMainConversation';
 import { useMainTranscript } from '../composables/useMainTranscript';
@@ -25,34 +21,27 @@ import { useWorkspaceTrustState } from '../composables/useWorkspaceTrustState';
 import { useHostWorkspaceRefresh } from '../composables/useHostWorkspaceRefresh';
 import { useKimiConnection } from '../composables/useKimiConnection';
 import { useSessionActivity } from '../composables/useSessionActivity';
-import { useChatGate } from '../composables/useModelProvider';
 import { useSessionSelection } from '../composables/useSessionSelection';
-import { useSideChat } from '../composables/useSideChat';
 import { useTaskViews } from '../composables/useTaskViews';
 import { usePromptPipeline } from '../composables/usePromptPipeline';
-import { useSessionActions } from '../composables/useSessionActions';
 import { useSessionWorktreeSync } from '../composables/useSessionWorktreeSync';
-import { useGoalActions } from '../composables/useGoalActions';
 import { useMainAgentState } from '../composables/useMainAgentState';
 import { useWorkspaceFiles } from '../composables/useWorkspaceFiles';
 import { useWorkspaceLoader } from '../composables/useWorkspaceLoader';
 import { useWorkspaceRecency } from '../composables/useWorkspaceRecency';
 import { usePageEvents } from '../composables/usePageEvents';
 import { useOnboarding } from '../composables/useOnboarding';
-import { workspaceModeActions } from '../lib/workspaceModeActions';
 import { useSessionAdmin } from '../composables/useSessionAdmin';
 import { useSessionToasts } from '../composables/useSessionToasts';
 import { useWorkspaceBoot } from '../composables/useWorkspaceBoot';
 import { useStoreHooks } from '../composables/useStoreHooks';
 import { usePermissionDefaults } from '../composables/usePermissionDefaults';
 import { sessionsStore } from '../stores/sessions';
-import { sessionListStore } from '../stores/sessionList';
 import { approvalsStore } from '../stores/approvals';
 import { modeStore } from '../stores/mode';
 import { goalStore } from '../stores/goal';
 import { tasksStore } from '../stores/tasks';
 import { agentStatesStore } from '../stores/agentStates';
-import { permissionsStore } from '../stores/permissions';
 import { promptStore } from '../stores/prompt';
 import { sessionShellStore } from '../stores/sessionShell';
 import { sessionViewsStore } from '../stores/sessionViews';
@@ -68,16 +57,12 @@ import type {
   AppSession,
   SessionPlan,
   ApprovalDecision,
-  ThinkingLevel,
-} from '../../core/api';
-import type { CompactionStatus } from '../../core/api';
+  } from '../../core/api';
 
 import { countSwarmMembers } from '../../core/client';
 import type {
   ActivationBadges,
   ApprovalBlock,
-  PermissionMode,
-  QueuedPromptView,
   TodoView,
   UIQuestion,
 } from '../../core/client/types';
@@ -103,7 +88,6 @@ const { observeNewSessionAgentState } = useMainAgentState();
 const { mainConversations, auxiliaryConversations } = useConversations();
 const {
   mainConversationOf,
-  isMainCompactingOrStarting,
   activeMainConversation,
   sessionExecutionState,
   awaitSessionExecutionState,
@@ -122,12 +106,6 @@ const {
   activity,
   observeSessionBusyWindow,
 } = useSessionActivity();
-const {
-  chatGateVerdict,
-  ensureChatReady,
-  sendFailureVerdict,
-  dismissSendFailureVerdict,
-} = useChatGate();
 
 const { listenToPageEvents } = usePageEvents();
 const { followOnboarding } = useOnboarding();
@@ -137,15 +115,7 @@ const { observeUnseenWorkspaces } = useWorkspaceLoader();
 const { observeWorkspaceRecency, observeWorkspaceOrder } = useWorkspaceRecency();
 const { observeSessionWorktrees } = useSessionWorktreeSync();
 
-const {
-  promptPrediction,
-  promptPredictionHasTurn,
-  promptPredictionPending,
-  acceptPromptPrediction,
-  handlePromptPredictionInput,
-  handlePromptPredictionSubmit,
-  observePromptPrediction,
-} = usePromptPrediction();
+const { observePromptPrediction } = usePromptPrediction();
 
 observePromptPrediction();
 
@@ -198,8 +168,6 @@ function toUiQuestion(q: AppQuestionRequest): UIQuestion {
 
 const activeSessionId = computed<string>(() => sessionsStore().activeSessionId ?? '');
 
-const sideChat = useSideChat();
-
 const {
   activeAppTasks,
   tasks,
@@ -229,30 +197,10 @@ const todos = computed<TodoView[]>(() => {
     .map((item) => ({ title: item.title, status: item.status }));
 });
 
-const compaction = computed<CompactionStatus | null>(() => {
-  const sid = sessionsStore().activeSessionId;
-  if (!sid || !isMainCompactingOrStarting(sid)) return null;
-  const startedAt = agentStatesStore().stateOf(sid, MAIN_AGENT_ID)?.compactingStartedAt;
-  return { status: 'running', ...(startedAt === undefined ? {} : { startedAt }) };
-});
-
-const pendingCompaction = computed(() => {
-  const sid = sessionsStore().activeSessionId;
-  return sid === undefined ? undefined : promptStore().pendingCompactionBySession[sid];
-});
-
 const sessionLoading = computed<boolean>(() => sessionShellStore().sessionLoading);
 const loadingMoreMessages = computed<boolean>(() => activeMainConversation()?.loadingOlder ?? false);
 const hasMoreMessages = computed<boolean>(() => activeMainConversation()?.view.hasMore === true);
 const loadMoreMessagesError = computed<boolean>(() => activeMainConversation()?.loadOlderError ?? false);
-
-const permission = computed<PermissionMode | undefined>(() => permissionsStore().forActive());
-const thinking = computed<ThinkingLevel | undefined>(() => modeStore().thinking);
-const planMode = computed<boolean>(() => modeStore().planMode);
-const planArmed = computed<boolean>(() => modeStore().planArmed);
-const swarmMode = computed<boolean>(() => modeStore().swarmMode);
-const towerMode = computed<boolean>(() => modeStore().towerMode);
-const goalMode = computed<boolean>(() => modeStore().goalMode);
 
 const sessionPlans = computed<Record<string, SessionPlan>>(() => {
   const conversation = activeMainConversation();
@@ -262,7 +210,7 @@ const sessionPlans = computed<Record<string, SessionPlan>>(() => {
 const activationBadges = computed<ActivationBadges>(() => {
   const swarmCounts = countSwarmMembers(swarms.value);
   return {
-    plan: planMode.value,
+    plan: modeStore().planMode,
     goal: goal.value && goal.value.status !== 'complete'
       ? {
           status: goal.value.status,
@@ -272,39 +220,6 @@ const activationBadges = computed<ActivationBadges>(() => {
       : null,
     swarm: swarmCounts.total > 0 ? swarmCounts : null,
   };
-});
-
-const queued = computed<QueuedPromptView[]>(() => {
-  const sid = sessionsStore().activeSessionId;
-  if (!sid) return [];
-  const api = getClientApi();
-  const local = (promptStore().queuedBySession[sid] ?? []).map((q): QueuedPromptView => ({
-    id: q.id ?? q.text,
-    text: q.text,
-    attachmentCount: q.attachments?.length ?? 0,
-    attachments: q.attachments?.map((a) => promptAttachmentToTurnAttachment(api, a)),
-    editText: q.editText,
-    snapshot: q.snapshot,
-    editable: true,
-  }));
-  const mirrored = (promptStore().queueBySession[sid] ?? []).map((input): QueuedPromptView => {
-    const attachments = input.content.flatMap((part) => queuedContentAttachment(api, sid, part));
-    const displayText = input.clientMetadata?.['display_text'];
-    const editText = input.clientMetadata?.['edit_text'];
-    return {
-      id: input.promptId,
-      text: typeof displayText === 'string'
-        ? displayText
-        : input.content.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('\n'),
-      attachmentCount: attachments.length,
-      attachments,
-      editText: typeof editText === 'string' ? editText : undefined,
-      snapshot: input.clientMetadata?.['kimi_code_composer'],
-      editable: input.clientMetadata?.['kimi_code_composer'] !== undefined
-        || ((input.skills?.length ?? 0) === 0 && attachments.every((attachment) => attachment.fileId !== undefined)),
-    };
-  });
-  return [...local, ...mirrored];
 });
 
 const questions = computed<UIQuestion[]>(() => {
@@ -351,12 +266,8 @@ const activeSessionEnvironment = computed<SessionEnvironmentKind>(() =>
   classifySessionEnvironment({ worktree: activeSessionWorktree.value }),
 );
 
-const sessionActions = useSessionActions();
-
 const { initialized, bootStage, bootRetries, load, cancel: cancelWorkspaceBoot } = useWorkspaceBoot();
 const { installStoreHooks } = useStoreHooks();
-
-const { createGoal, controlGoal, editGoalObjective } = useGoalActions({ t, promptPipeline });
 
 const { observeSessionAdminSeeding } = useSessionAdmin();
 
@@ -420,7 +331,6 @@ export function useKimiWebClient() {
     sessionPlans,
     swarmMembersByToolCallId,
     activationBadges,
-    compaction,
     pendingApprovals,
 
     retainSessionExecution(sessionId: string): (() => void) & { ready: Promise<void> } {
@@ -442,20 +352,6 @@ export function useKimiWebClient() {
     initialized,
     bootStage,
     bootRetries,
-    permission,
-    thinking,
-    planMode,
-    planArmed,
-    swarmMode,
-    towerMode,
-    goalMode,
-    queued,
-    promptPrediction,
-    promptPredictionHasTurn,
-    promptPredictionPending,
-    acceptPromptPrediction,
-    handlePromptPredictionInput,
-    handlePromptPredictionSubmit,
     questions,
     activity,
     turnActive,
@@ -475,32 +371,6 @@ export function useKimiWebClient() {
       if (entry !== undefined) await mainConversations.loadOlder(entry);
     },
 
-    createPromptEnvelope: promptPipeline.createPromptEnvelope,
-    startSessionAndSendPrompt: promptPipeline.startSessionAndSendPrompt,
-    startSessionAndActivateSkill: promptPipeline.startSessionAndActivateSkill,
-    startSessionAndOpenSideChat: promptPipeline.startSessionAndOpenSideChat,
-    getDraftPromotion,
-
-    sendPrompt: promptPipeline.sendPrompt,
-    wouldEnqueuePrompt: promptPipeline.wouldEnqueuePrompt,
-    wouldSteerPrompt: promptPipeline.wouldSteerPrompt,
-    steerPrompt: promptPipeline.steerPrompt,
-    steerQueued: promptPipeline.steerQueued,
-    sideChatVisible: sideChat.sideChatVisible,
-    sideChatTurns: sideChat.sideChatTurns,
-    openSideChat: sideChat.openSideChat,
-    closeSideChat: sideChat.closeSideChat,
-    sideChatTargetsOfSession: sideChat.sideChatTargetsOfSession,
-    restoreSideChatTarget: sideChat.restoreSideChatTarget,
-    sideChatTurnsOf: sideChat.sideChatTurnsOf,
-    sideChatRunningOf: sideChat.sideChatRunningOf,
-    sideChatSendingOf: sideChat.sideChatSendingOf,
-    sideChatTurnErrorOf: sideChat.sideChatTurnErrorOf,
-    openSideChatOn: sideChat.openSideChatOn,
-    sendSideChatPromptOn: sideChat.sendSideChatPromptOn,
-    cancelSideChatOn: sideChat.cancelSideChatOn,
-    uploadImage: promptPipeline.uploadImage,
-    abortCurrentPrompt: promptPipeline.abortCurrentPrompt,
     activeSessionWorktree,
     activeSessionEnvironment,
     retrySessionWorktree: (sessionId: string, input?: SessionWorktreeRetryInput) =>
@@ -508,34 +378,10 @@ export function useKimiWebClient() {
     cancelSessionWorktree: (sessionId: string) => promptPipeline.runSessionWorktreeAction(sessionId, 'cancel'),
     useLocalForSessionWorktree: (sessionId: string) => promptPipeline.runSessionWorktreeAction(sessionId, 'useLocal'),
     recreateSessionWorktree: (sessionId: string) => promptPipeline.runSessionWorktreeAction(sessionId, 'recreate'),
-    deleteSession: sessionListStore().deleteSessionWithOptions,
-    continueSession: promptPipeline.continueSession,
     agentRunningOf: (sessionId: string, agentId: string) => agentStatesStore().running(sessionId, agentId),
     watchTaskOutput,
     unwatchTaskOutput,
     taskOutputOf,
-
-    setPermission: permissionsStore().setPermission,
-    ...workspaceModeActions(promptPipeline.sendTowerPrompt),
-    createGoal,
-    controlGoal,
-    editGoalObjective,
-    enqueue: promptPipeline.enqueue,
-    archiveSession: sessionListStore().archiveSession,
-    compact: sessionActions.compact,
-    pendingCompaction,
-    cancelScheduledCompaction: promptPipeline.cancelScheduledCompaction,
-    undo: sessionActions.undo,
-
-    unqueue: promptPipeline.unqueue,
-    reorderQueue: promptPipeline.reorderQueue,
-
-    activateSkill: promptPipeline.activateSkill,
-
-    chatGateVerdict,
-    ensureChatReady,
-    sendFailureVerdict,
-    dismissSendFailureVerdict,
   };
 }
 

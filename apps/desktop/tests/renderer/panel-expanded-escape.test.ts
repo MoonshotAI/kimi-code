@@ -14,13 +14,6 @@ vi.mock('../../src/renderer/client/client', async (importOriginal) => {
     useKimiWebClient: () => ({
       activeSessionId: ref('session-1'),
       turns: ref([]),
-      sideChatRunningOf: () => false,
-      sideChatSendingOf: () => false,
-      sideChatTurnsOf: () => [],
-      sideChatTargetsOfSession: () => [],
-      closeSideChat: vi.fn(),
-      openSideChatOn: vi.fn(async () => ({ target: null, sent: false })),
-      startSessionAndOpenSideChat: vi.fn(async () => null),
       auxiliaryConversations: {
         getEntry: vi.fn(() => undefined),
         activate: vi.fn(),
@@ -39,6 +32,15 @@ vi.mock('../../src/renderer/client/composables', async (importOriginal) => {
     useConfirmDialog: () => ({ confirm: vi.fn(async () => true), isConfirmOpen: ref(false) }),
     useIsMobile: () => isMobile,
     useConversationStatus: () => ({ status: ref({ cwd: '/workspace' }) }),
+    useSideChat: () => ({
+      sideChatRunningOf: () => false,
+      sideChatSendingOf: () => false,
+      sideChatTurnsOf: () => [],
+      sideChatTargetsOfSession: () => [],
+      closeSideChat: vi.fn(),
+      openSideChatOn: vi.fn(async () => ({ target: null, sent: false })),
+    }),
+    usePromptPipeline: () => ({ startSessionAndOpenSideChat: vi.fn(async () => null) }),
   };
 });
 

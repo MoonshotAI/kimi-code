@@ -27,6 +27,16 @@ vi.mock('../../../src/renderer/client/composables', async (importOriginal) => {
     useModelProvider: () => ({ models: vue.ref([]), recentModelIds: vue.ref([]) }),
     useActiveSkills: () => ({ skills: vue.ref([]), skillsLoaded: vue.ref(true) }),
     useModelSwitching: () => ({ setThinking: vi.fn(), selectModel: vi.fn() }),
+    useQueuedPrompts: () => ({ queued: vue.ref([]) }),
+    usePromptPipeline: () => ({ uploadImage: vi.fn() }),
+    useChatGate: () => ({ chatGateVerdict: vue.ref(null) }),
+    usePromptPrediction: () => ({
+      promptPrediction: clientState.promptPrediction,
+      promptPredictionHasTurn: vue.ref(true),
+      acceptPromptPrediction: clientState.acceptPromptPrediction,
+      handlePromptPredictionInput: vi.fn(),
+      handlePromptPredictionSubmit: vi.fn(),
+    }),
   };
 });
 vi.mock('../../../src/renderer/client/stores', async (importOriginal) => {
@@ -35,6 +45,19 @@ vi.mock('../../../src/renderer/client/stores', async (importOriginal) => {
     ...(await importOriginal<typeof import('../../../src/renderer/client/stores')>()),
     configStore: () => vue.reactive({ experimentalFlags: vue.ref({ prompt_prediction: true }) }),
     warningsStore: () => vue.reactive({ pushWarning: vi.fn() }),
+    modeStore: () => vue.reactive({
+      thinking: vue.ref('high'),
+      planMode: vue.ref(false),
+      planArmed: vue.ref(false),
+      swarmMode: vue.ref(false),
+      towerMode: vue.ref(false),
+      goalMode: vue.ref(false),
+      toggleGoalMode: vi.fn(),
+      togglePlanMode: vi.fn(),
+      toggleSwarmMode: vi.fn(),
+      toggleTowerMode: vi.fn(),
+    }),
+    permissionsStore: () => vue.reactive({ setPermission: vi.fn() }),
   };
 });
 vi.mock('../../../src/renderer/client/client', async (importOriginal) => {
@@ -52,27 +75,8 @@ vi.mock('../../../src/renderer/client/client', async (importOriginal) => {
       activeSessionEnvironment: vue.ref('local'),
       isStartingFirstPrompt: vue.ref(false),
       inFlight: vue.ref(false),
-      queued: vue.ref([]),
-      uploadImage: vi.fn(),
-      thinking: vue.ref('high'),
-      planMode: vue.ref(false),
-      planArmed: vue.ref(false),
-      swarmMode: vue.ref(false),
-      towerMode: vue.ref(false),
-      goalMode: vue.ref(false),
       goal: vue.ref(null),
       activationBadges: vue.ref([]),
-      chatGateVerdict: vue.ref(null),
-      promptPrediction: clientState.promptPrediction,
-      promptPredictionHasTurn: vue.ref(true),
-      acceptPromptPrediction: clientState.acceptPromptPrediction,
-      handlePromptPredictionInput: vi.fn(),
-      handlePromptPredictionSubmit: vi.fn(),
-      toggleGoalMode: vi.fn(),
-      togglePlanMode: vi.fn(),
-      toggleSwarmMode: vi.fn(),
-      toggleTowerMode: vi.fn(),
-      setPermission: vi.fn(),
     }),
   };
 });

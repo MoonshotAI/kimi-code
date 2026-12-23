@@ -2,7 +2,7 @@
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Button, Icon, IconButton } from '../../ui';
-import { useConfirmDialog, useFileDiffs, useIsMobile, useIsWideMobile, usePlugins, useWarningActions, useWorkspaceViews, useSessionActions, useConversationStatus } from '../../client/composables';
+import { useConfirmDialog, useFileDiffs, useIsMobile, useIsWideMobile, usePlugins, useWarningActions, useWorkspaceViews, useSessionActions, useConversationStatus, useSideChat } from '../../client/composables';
 import {
   isPluginPanelKeptAlive,
   reloadPluginSandbox,
@@ -69,6 +69,14 @@ const { pushOperationFailure } = useWarningActions();
 const isMobile = useIsMobile();
 const isWideMobile = useIsWideMobile();
 const client = useKimiWebClient();
+const {
+  sideChatTurnsOf,
+  sideChatRunningOf,
+  sideChatSendingOf,
+  sideChatTurnErrorOf,
+  sendSideChatPromptOn,
+  cancelSideChatOn,
+} = useSideChat();
 const { status, changes, gitInfo } = useConversationStatus();
 const { forkSession } = useSessionActions();
 const { activeWorkspaceId } = useWorkspaceViews();
@@ -130,9 +138,9 @@ function moveTerminalToBottom(tabId: string, index: number): void {
 const approveClose = createTerminalCloseGuard({ inspect: ids => terminalStore.inspect(ids), confirm, t });
 const approveSideChatClose = createSideChatCloseGuard({
   hasActivity: (agentId) =>
-    client.sideChatRunningOf(agentId) ||
-    client.sideChatSendingOf(agentId) ||
-    client.sideChatTurnsOf(agentId).length > 0,
+    sideChatRunningOf(agentId) ||
+    sideChatSendingOf(agentId) ||
+    sideChatTurnsOf(agentId).length > 0,
   confirm,
   t,
 });
@@ -203,12 +211,12 @@ const adapterCtx: PanelAdapterCtx = {
     turns: client.turns,
     changes,
     gitInfo,
-    sideChatTurnsOf: client.sideChatTurnsOf,
-    sideChatSendingOf: client.sideChatSendingOf,
-    sideChatRunningOf: client.sideChatRunningOf,
-    sideChatTurnErrorOf: client.sideChatTurnErrorOf,
-    sendSideChatPromptOn: client.sendSideChatPromptOn,
-    cancelSideChatOn: client.cancelSideChatOn,
+    sideChatTurnsOf,
+    sideChatSendingOf,
+    sideChatRunningOf,
+    sideChatTurnErrorOf,
+    sendSideChatPromptOn,
+    cancelSideChatOn,
   },
   filePreview: props.filePreview,
   previewStale: previewTracker.stale,

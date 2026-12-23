@@ -6,6 +6,13 @@ import { IconResolverKey } from '../../src/renderer/ui';
 
 const cancelTask = vi.fn();
 
+vi.mock('../../src/renderer/client/stores', async (importOriginal) => {
+  const vue = await import('vue');
+  return {
+    ...(await importOriginal<typeof import('../../src/renderer/client/stores')>()),
+    modeStore: () => vue.reactive({ planMode: vue.ref(false), planArmed: vue.ref(false), togglePlanMode: vi.fn() }),
+  };
+});
 vi.mock('../../src/renderer/client/client', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../src/renderer/client/client')>();
   return {
@@ -14,10 +21,6 @@ vi.mock('../../src/renderer/client/client', async (importOriginal) => {
       goal: ref(null),
       activeSessionId: ref(undefined),
       activeSessionWorktree: ref(undefined),
-      planMode: ref(false),
-      planArmed: ref(false),
-      controlGoal: vi.fn(),
-      togglePlanMode: vi.fn(),
     }),
   };
 });
@@ -30,6 +33,7 @@ vi.mock('../../src/renderer/client/composables', async (importOriginal) => {
     useAppDialogs: () => ({ anyOverlayOpen: ref(false) }),
     useTaskActions: () => ({ ...actual.useTaskActions(), cancelTask }),
     useConversationStatus: () => ({ status: ref({ cwd: '/workspace' }) }),
+    useGoalActions: () => ({ controlGoal: vi.fn() }),
   };
 });
 

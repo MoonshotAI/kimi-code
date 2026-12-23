@@ -91,6 +91,7 @@ vi.mock('../../src/renderer/client/composables', async (importOriginal) => ({
     gitInfo: mocks.client.gitInfo,
     status: mocks.client.status,
   }),
+  useCompactionStatus: () => ({ compaction: mocks.client.compaction }),
 }));
 
 interface ConversationPaneExposed {

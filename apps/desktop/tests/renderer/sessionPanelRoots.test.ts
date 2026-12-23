@@ -70,6 +70,7 @@ vi.mock('../../src/renderer/client/composables', async (importOriginal) => ({
       gitInfo: mocks.client.gitInfo,
       status: mocks.client.status,
     }),
+  useCompactionStatus: () => ({ compaction: mocks.client.compaction }),
 }));
 vi.mock('../../src/renderer/ui', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/renderer/ui')>()),

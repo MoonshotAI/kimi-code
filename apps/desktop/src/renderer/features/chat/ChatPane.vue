@@ -51,7 +51,7 @@ import { retryDelayLabel, retryRawReason, retryTooltipText, type ChatTurnRetry }
 import SelectionActionBubble from './SelectionActionBubble.vue';
 import TableSelectionContextMenu from './TableSelectionContextMenu.vue';
 import { Icon, IconButton, Spinner, Button, Tooltip } from '../../ui';
-import { useActivityRunFolding, useConfirmDialog, useDebugContextOverlay, useIsMobile, useTaskActions, useTurnFolding, useWorkspaceFiles, useActiveSkills } from '../../client/composables';
+import { useActivityRunFolding, useConfirmDialog, useDebugContextOverlay, useIsMobile, useTaskActions, useTurnFolding, useWorkspaceFiles, useActiveSkills, usePromptPipeline } from '../../client/composables';
 import { panelApiKey } from '../../client/panel';
 import { copyTextToClipboard, formatMessageTime, formatTokens, sessionWorktreeHoldsPrompts } from '../../core/lib';
 import { editRefillAttachments } from '../../client/lib';
@@ -97,6 +97,7 @@ const isMobile = useIsMobile();
 const queueSteerLabel = computed(() => t(isMobile.value ? 'composer.queueSteerMobile' : 'composer.queueSteer'));
 
 const client = useKimiWebClient();
+const { cancelScheduledCompaction, unqueue } = usePromptPipeline();
 const { skills } = useActiveSkills();
 const { resolveImageUrl } = useWorkspaceFiles();
 const { experimentalFlags } = storeToRefs(configStore());
@@ -1564,7 +1565,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
         :compacting="isCompacting"
         :instruction="pendingCompaction?.instruction"
         :started-at="compaction?.startedAt"
-        @cancel="void client.cancelScheduledCompaction()"
+        @cancel="void cancelScheduledCompaction()"
       />
       <div class="chat-row" :data-row-kind="turn.role" :data-row-key="windowHistory ? undefined : turn.id">
       <SessionContextPrelude v-if="ti === 0 && !hasMoreMessages && contextPrelude" :snapshot="contextPrelude" />
@@ -1920,7 +1921,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
       :compacting="isCompacting"
       :instruction="pendingCompaction?.instruction"
       :started-at="compaction?.startedAt"
-      @cancel="void client.cancelScheduledCompaction()"
+      @cancel="void cancelScheduledCompaction()"
     />
 
     <!-- Inline queue — pending user messages shown after the running turn.
@@ -2030,7 +2031,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
             size="xs"
             tone="danger"
             :label="t('composer.remove')"
-            @click.stop="void client.unqueue(item.id)"
+            @click.stop="void unqueue(item.id)"
           >
             <Icon name="close" size="sm" />
           </IconButton>

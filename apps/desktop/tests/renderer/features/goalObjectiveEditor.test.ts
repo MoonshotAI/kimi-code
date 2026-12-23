@@ -9,10 +9,9 @@ vi.mock('../../../src/renderer/client/composables', async (importOriginal) => {
   return {
     ...(await importOriginal<typeof import('../../../src/renderer/client/composables')>()),
     useConversationStatus: () => ({ status: vue.ref({ cwd: '/work' }) }),
+    useGoalActions: () => ({ editGoalObjective }),
   };
 });
-vi.mock('../../../src/renderer/client/client', () => ({ useKimiWebClient: () => ({ editGoalObjective }) }));
-
 vi.mock('../../../src/renderer/markdown', async () => {
   const vue = await import('vue');
   return {
