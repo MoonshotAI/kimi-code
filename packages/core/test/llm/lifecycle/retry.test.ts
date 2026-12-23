@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 
 import { createMediaDegradeRecovery } from '#/llm/builtin/policy/media-degrade';
 import { openAIProtocol } from '#/llm/builtin/protocol/openai/index';
+import { openAIResponsesProtocol } from '#/llm/builtin/protocol/openai-responses/index';
 import { mergeLlmPolicies } from '#/llm/policy/policy';
 import type { LlmRecovery } from '#/llm/policy/recovery';
 
@@ -562,4 +563,46 @@ describe('LLM retry boundaries', () => {
       request: {} as never,
     })).toMatchObject({ message: 'empty' });
   });
+
+  it.each([
+    { status: 429, stream: false, code: 'rate_limit_exceeded' },
+    { status: 429, stream: true, code: 'rate_limit_exceeded' },
+    { status: 503, stream: false, code: 'server_error' },
+    { status: 503, stream: true, code: 'server_error' },
+  ])(
+    'as a Responses API user, I want HTTP $status (stream=$stream) with an HTTP-date Retry-After header to schedule retry after the server timestamp',
+    async ({ status, stream, code }) => {
+      const controller = new AbortController();
+      const targetAtMs = Math.ceil((Date.now() + 60_000) / 1_000) * 1_000;
+      const retryAfter = new Date(targetAtMs).toUTCString();
+      server().llm.on({ predicate: () => true }, rawMockResponse('openai-responses', {
+        status,
+        headers: { 'retry-after': retryAfter },
+        json: { error: { message: 'try again later', type: 'server_error', code } },
+      }));
+
+      let retryEvent: { delayMs: number; retryAfterMs?: number | null } | undefined;
+      const result = await runGenerate(openAIResponsesProtocol, {
+        module: testModule(),
+        endpoint: aimockEndpoint(server().url),
+        stream,
+        signal: controller.signal,
+        policy: { retry: { maxAttemptsPerStep: 2 } },
+        onEvent: (event) => {
+          if (event.type === 'llm.retry' && event.reason === 'backoff') {
+            retryEvent = {
+              delayMs: event.delayMs,
+              retryAfterMs: 'retryAfterMs' in event.error ? event.error.retryAfterMs : undefined,
+            };
+            controller.abort('stop backoff');
+          }
+        },
+      });
+
+      expect(result.outcome).toMatchObject({ type: 'aborted', reason: 'stop backoff' });
+      expect(retryEvent).toBeDefined();
+      expect(retryEvent?.delayMs).toBeGreaterThan(50_000);
+      expect(retryEvent?.retryAfterMs).toBeGreaterThan(50_000);
+    },
+  );
 });
