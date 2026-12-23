@@ -215,6 +215,32 @@ describe('Google requests', () => {
     expect(acceptanceProblems('google', { contents })).toEqual([expect.stringMatching(problem)]);
   });
 
+  it('refuses trailing text after a function response where Gemini rejects the shape, and accepts it split or before', async () => {
+    const toolResult = { functionResponse: { id: 'c1', name: 'Bash', response: { output: 'ok' } } };
+    const call = { role: 'model', parts: [{ functionCall: { id: 'c1', name: 'Bash', args: {} }, thoughtSignature: 'sig' }] };
+    const opening = { role: 'user', parts: [{ text: 'Run Bash.' }] };
+    const send = async (
+      userParts: unknown[][],
+    ): Promise<{ status: number; message: unknown; problems: readonly string[] }> => {
+      const model = fakeModel();
+      model.script(say('ok'));
+      const contents = [opening, call, ...userParts.map((parts) => ({ role: 'user', parts }))];
+      const res = await post(model, '/v1beta/models/gemini-4-neon:generateContent', {
+        tools: [{ functionDeclarations: [{ name: 'Bash', parametersJsonSchema: OBJECT }] }],
+        contents,
+      });
+      const body = (await res.json()) as { error?: { message?: unknown } };
+      return { status: res.status, message: body.error?.message, problems: model.problems() };
+    };
+    expect(await send([[toolResult, { text: 'reminder' }]])).toEqual({
+      status: 400,
+      message: 'Requests ending with a model turn are not supported.',
+      problems: [expect.stringContaining('ends with text after its function responses, which Gemini rejects')],
+    });
+    expect(await send([[toolResult], [{ text: 'reminder' }]])).toEqual({ status: 200, message: undefined, problems: [] });
+    expect(await send([[{ text: 'reminder' }, toolResult]])).toEqual({ status: 200, message: undefined, problems: [] });
+  });
+
   it('accepts dots and colons in function names and a null parameters field next to parametersJsonSchema', () => {
     expect(acceptanceProblems('google', { tools: [{ functionDeclarations: [{ name: 'mcp:docs.search', parameters: null, parametersJsonSchema: OBJECT }] }], contents: [] })).toEqual([]);
   });

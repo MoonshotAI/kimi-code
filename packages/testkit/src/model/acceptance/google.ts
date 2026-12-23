@@ -28,6 +28,15 @@ function turnProblems(input: AcceptanceInput): Rejection[] {
     const previous = contents[index - 1];
     const calls = parts.flatMap((part) => (isSet(part['functionCall']) ? [asRecord(part['functionCall'])] : []));
     if (role === 'model') return calls.length === 0 ? [] : callTurnProblems(at, calls, previous?.role === 'model', input);
+    const lastResponse = parts.findLastIndex((part) => isSet(part['functionResponse']));
+    if (
+      index === contents.length - 1 &&
+      NO_MODEL_ENDING.test(input.model ?? '') &&
+      lastResponse !== -1 &&
+      parts.slice(lastResponse + 1).some((part) => isSet(part['text']))
+    ) {
+      return [rejection(`${at} ends with text after its function responses, which Gemini rejects`, 'Requests ending with a model turn are not supported.')];
+    }
     const asked = contents.slice(0, index).findLast((content) => content.role === 'model')?.parts.map((part) => asRecord(part['functionCall'])) ?? [];
     if (parts.some((part) => isSet(part['functionResponse'])) && !followsCalls(contents, index)) {
       return [rejection(`${at} answers function calls without following the turn that makes them, which Gemini rejects`, 'Please ensure that function response turn comes immediately after a function call turn.')];
