@@ -80,10 +80,11 @@ interface Conversation {
   last: PageSample | undefined;
   unanswered: { readonly position: number; readonly at: number } | undefined;
   readonly resting: Map<string, { readonly height: number; left: number | undefined }>;
+  readonly workedAt: Map<number, number>;
 }
 
 function begin(sample: PageSample): Conversation {
-  return { document: sample.document, path: sample.path, shown: false, blank: false, empty: undefined, members: new Map(), following: false, reading: false, acts: '', movedAt: 0, wheel: undefined, actedAt: 0, last: undefined, unanswered: undefined, resting: new Map() };
+  return { document: sample.document, path: sample.path, shown: false, blank: false, empty: undefined, members: new Map(), following: false, reading: false, acts: '', movedAt: 0, wheel: undefined, actedAt: 0, last: undefined, unanswered: undefined, resting: new Map(), workedAt: new Map() };
 }
 
 const heightOf = (row: SampledRow): number => row.bottom - row.top;
@@ -457,7 +458,10 @@ export function pictureProblems(events: readonly PictureEvent[]): readonly Pictu
     if (last !== undefined && actsOf(last, 'conversation') !== actsOf(sample, 'conversation')) current.actedAt = sample.at;
     live = sample.at - current.actedAt > ACTION_MS ? liveRow(live, sample) : undefined;
     if (actsOf(sample, 'dock') !== answeredAt.acts) Object.assign(answeredAt, { acts: actsOf(sample, 'dock'), at: answeredAt.acts === -1 ? -ACTION_MS : sample.at });
-    if (!idle(sample)) busyAt = sample.at;
+    if (!idle(sample)) {
+      busyAt = sample.at;
+      current.workedAt.set(sample.size, sample.at);
+    }
     const views = [
       ...sample.areas.filter(({ name }) => name !== 'conversation').map((area) => ({ ...area, texts: keepTitles(titles, sample, area) })).map(({ name, texts, acts: own }) => ({ name, texts, height: 0, since: [SHARED_ACTS.has(name) ? acts : own, name === 'sidebar' ? '' : sample.path].join(' '), finished: true })),
       ...sample.rows.filter((row, at) => row.kind !== 'user' || sample.rows.findIndex(({ kind, text }) => kind === 'user' && text === row.text) === at).map((row) => ({
@@ -465,7 +469,7 @@ export function pictureProblems(events: readonly PictureEvent[]): readonly Pictu
         texts: row.kind === 'user' ? sample.rows.filter(({ kind, text }) => kind === 'user' && text === row.text).flatMap(({ texts }) => texts) : row.texts,
         height: heightOf(row),
         since: `${actsOf(sample, 'conversation')} ${sample.path} ${row.kind === 'user' ? sample.sends : ''}`,
-        finished: sample.at - busyAt > NOTICED_MS || row.position < sample.size,
+        finished: sample.at - (current.workedAt.get(row.position) ?? Number.NEGATIVE_INFINITY) > NOTICED_MS,
       })),
     ];
     for (const { name, texts, height, since, finished } of views) {
