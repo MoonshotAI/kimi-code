@@ -900,9 +900,12 @@ describe('KimiTUI resume message replay', () => {
     expect(driver.sessionEventHandler.backgroundTaskTranscriptedTerminal.has('bash-bg1')).toBe(true);
   });
 
-  it('counts the tasks still running and keeps the added folders of a resumed conversation', async () => {
+  it('shows the modes, running tasks and added folders of a resumed conversation', async () => {
     const driver = await makeDriver(makeSession([]));
     const resumed = makeSession([], {
+      permission: { mode: 'auto', rules: [] },
+      plan: { id: 'plan-1', path: '/plans/plan-1.md', content: '' },
+      swarmMode: true,
       background: [
         backgroundTask('agent-bg1', 'Review long-running work'),
         backgroundTask('bash-bg1', 'Build package'),
@@ -914,6 +917,7 @@ describe('KimiTUI resume message replay', () => {
     await driver.switchToSession(resumed, 'Resumed session (ses-replay).');
 
     const footer = stripAnsi(driver.state.footer.render(120).join('\n'));
+    expect(footer).toContain('Never Ask plan swarm');
     expect(footer).toContain('[1 task running]');
     expect(footer).toContain('[1 agent running]');
     expect(driver.state.appState.additionalDirs).toEqual(['/tmp/shared']);
