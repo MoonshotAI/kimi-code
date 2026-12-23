@@ -286,10 +286,16 @@ describe('KimiTUI signal handlers', () => {
       SIGHUP: process.listenerCount('SIGHUP'),
     });
     let before: ReturnType<typeof listenerCounts>;
+    const terminalErrorListenerCounts = () => ({
+      stdout: process.stdout.listenerCount('error'),
+      stderr: process.stderr.listenerCount('error'),
+    });
+    let terminalErrorListenersBefore: ReturnType<typeof terminalErrorListenerCounts>;
 
     beforeEach(() => {
       Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true });
       before = listenerCounts();
+      terminalErrorListenersBefore = terminalErrorListenerCounts();
       const closed = new Promise<void>((resolve) => {
         finishClose = resolve;
       });
@@ -394,6 +400,7 @@ describe('KimiTUI signal handlers', () => {
       await expect(stopping).resolves.toBeUndefined();
       expect(tui.onExit).toHaveBeenCalledOnce();
       expect(exitSpy).not.toHaveBeenCalled();
+      expect(terminalErrorListenerCounts()).toEqual(terminalErrorListenersBefore);
     });
 
     it('keeps swallowing dead-terminal write errors after a forced quit hands off to the exit hook', async () => {
@@ -423,6 +430,7 @@ describe('KimiTUI signal handlers', () => {
       expect(exitSpy).not.toHaveBeenCalled();
       finishClose();
       await stopping;
+      expect(terminalErrorListenerCounts()).toEqual(terminalErrorListenersBefore);
     });
 
     it('drops its handlers once stop() finishes', async () => {
