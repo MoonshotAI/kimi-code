@@ -219,6 +219,15 @@ test.for([
   expect(reported).toMatch(outputFormat === 'text' ? /^Goal \[paused\]: .*key expired \(turns: 2, tokens: \d+\)$/ : /^\{"type":"goal\.summary",.*"status":"paused","reason":"[^"]*key expired","turnsUsed":2,/);
 });
 
+test('kimi -p leaves the exit code to the error when a hook blocks the goal prompt', { timeout: TIMEOUTS.server }, async ({ model, testHome }) => {
+  await prepare(testHome, model, { hooks: [hook('UserPromptSubmit', "process.stderr.write('mentions a secret'); process.exit(2)")] });
+
+  const run = startPrint('/goal Ship the release');
+
+  await expect(run.done).rejects.toThrow('Prompt hook blocked the request.');
+  expect(process.exitCode).toBeUndefined();
+});
+
 test('kimi -p does not report success for a goal that is still unfinished at print_wait_ceiling_s', { timeout: TIMEOUTS.server }, async ({ model, testHome }) => {
   model.script(say('First part'), held('second', say('Never shown')));
   await prepare(testHome, model, { extra: { task: { print_wait_ceiling_s: 1 } } });
