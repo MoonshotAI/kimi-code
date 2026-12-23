@@ -106,6 +106,7 @@ const sessionStore = sessionsStore();
 const {
   sessionsForView: sessions,
   pinnedSessions,
+  projectSessions,
   pendingBySession,
   workspaceGroups,
 } = useSessionViews();
@@ -163,7 +164,7 @@ watch(sidebarTabs, (on) => {
 
 const openAttention = computed(() =>
   openTabAttention(
-    [...pinnedSessions.value, ...flatSessions.value].map((s) => ({
+    [...pinnedSessions.value, ...projectSessions.value, ...flatSessions.value].map((s) => ({
       busy: s.busy,
       unread: unreadBySession.value[s.id] ?? false,
       questionCount: pendingBySession.value[s.id]?.questions ?? 0,

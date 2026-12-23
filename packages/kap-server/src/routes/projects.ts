@@ -8,6 +8,7 @@ import {
   IProjectStoreService,
   ISessionContext,
   ISessionManager,
+  ISessionMessagingService,
   ISessionMetadata,
   ISessionProjectService,
   ISessionThreadsService,
@@ -15,6 +16,7 @@ import {
   SessionCreated,
   resumeSessionById,
   type KimiProjectMeta,
+  type PendingProjectMessage as CorePendingProjectMessage,
   type ProjectFileEntry,
   type ProjectMemoryEntry,
   type ProjectOutputEntry,
@@ -40,6 +42,8 @@ import { ErrorCode } from '../protocol/error-codes';
 import {
   addProjectFileJsonRequestSchema,
   attachProjectSessionRequestSchema,
+  checkProjectPathAccessRequestSchema,
+  checkProjectPathAccessResponseSchema,
   createProjectRequestSchema,
   createProjectSessionRequestSchema,
   createSessionThreadRequestSchema,
@@ -49,6 +53,7 @@ import {
   deleteProjectRoleResponseSchema,
   deleteSessionThreadResponseSchema,
   getProjectMemoryResponseSchema,
+  grantProjectPathAccessRequestSchema,
   listProjectsResponseSchema,
   listSessionThreadsResponseSchema,
   projectDetailSchema,
@@ -70,6 +75,7 @@ import {
   updateProjectInstructionsResponseSchema,
   updateProjectRequestSchema,
   updateSessionThreadRequestSchema,
+  type PendingProjectMessage,
   type ProjectDetail,
   type ProjectFile,
   type ProjectMemoryEntry as WireProjectMemoryEntry,
@@ -528,7 +534,7 @@ export function registerProjectsRoutes(app: ProjectsRouteHost, core: Scope): voi
       success: { data: projectFileSchema },
       consumes: ['multipart/form-data', 'application/json'],
       errors: { [ErrorCode.VALIDATION_FAILED]: {}, [ErrorCode.PROJECT_NOT_FOUND]: {} },
-      description: 'Upload a file (multipart/form-data), save pasted text, or attach a workspace path reference',
+      description: 'Pin a file path, link, or inline text snippet to Project shared context',
       tags: ['projects'],
     },
     async (req, reply) => {
@@ -544,10 +550,10 @@ export function registerProjectsRoutes(app: ProjectsRouteHost, core: Scope): voi
           const bytes = await streamToBuffer(part.file);
           const nameOverride = readMultipartField(part.fields['name']);
           const note = readMultipartField(part.fields['note']);
-          const entry = await store.addUploadedFile(req.params.project_id, {
+          const entry = await store.addContextItem(req.params.project_id, {
+            kind: 'text',
             name: nameOverride ?? part.filename,
-            content: bytes,
-            mimeType: part.mimetype,
+            content: bytes.toString('utf8'),
             note,
           });
           reply.send(okEnvelope(toWireProjectFile(entry), req.id));
@@ -565,19 +571,42 @@ export function registerProjectsRoutes(app: ProjectsRouteHost, core: Scope): voi
           );
           return;
         }
-        const entry =
-          parsed.data.kind === 'uploaded'
-            ? await store.addUploadedFile(req.params.project_id, {
-                name: parsed.data.name,
-                content: parsed.data.content,
-                mimeType: parsed.data.mime_type,
-                note: parsed.data.note,
-              })
-            : await store.addWorkspaceFile(req.params.project_id, {
-                path: parsed.data.path,
-                name: parsed.data.name,
-                note: parsed.data.note,
-              });
+        let entry: ProjectFileEntry;
+        switch (parsed.data.kind) {
+          case 'file':
+          case 'workspace':
+            entry = await store.addContextItem(req.params.project_id, {
+              kind: 'file',
+              path: parsed.data.path,
+              name: parsed.data.name,
+              note: parsed.data.note,
+            });
+            break;
+          case 'link':
+            entry = await store.addContextItem(req.params.project_id, {
+              kind: 'link',
+              path: parsed.data.url,
+              name: parsed.data.name,
+              note: parsed.data.note,
+            });
+            break;
+          case 'text':
+            entry = await store.addContextItem(req.params.project_id, {
+              kind: 'text',
+              content: parsed.data.content,
+              name: parsed.data.name,
+              note: parsed.data.note,
+            });
+            break;
+          case 'uploaded':
+            entry = await store.addContextItem(req.params.project_id, {
+              kind: 'text',
+              name: parsed.data.name,
+              content: parsed.data.content,
+              note: parsed.data.note,
+            });
+            break;
+        }
         reply.send(okEnvelope(toWireProjectFile(entry), req.id));
       } catch (error) {
         sendProjectError(reply, req.id, error);
@@ -588,6 +617,83 @@ export function registerProjectsRoutes(app: ProjectsRouteHost, core: Scope): voi
     addFileRoute.path,
     addFileRoute.options,
     addFileRoute.handler as Parameters<ProjectsRouteHost['post']>[2],
+  );
+
+  const checkFileAccessRoute = defineRoute(
+    {
+      method: 'POST',
+      path: '/projects/{project_id}/access/check',
+      params: projectIdParamSchema,
+      body: checkProjectPathAccessRequestSchema,
+      success: { data: checkProjectPathAccessResponseSchema },
+      errors: { [ErrorCode.VALIDATION_FAILED]: {}, [ErrorCode.PROJECT_NOT_FOUND]: {} },
+      description: 'Inspect whether a local file path is readable and authorized for this Project',
+      tags: ['projects'],
+    },
+    async (req, reply) => {
+      try {
+        const store = core.accessor.get(IProjectStoreService);
+        const project = await store.get(req.params.project_id);
+        if (project === undefined) {
+          reply.send(
+            errEnvelope(ErrorCode.PROJECT_NOT_FOUND, `Project "${req.params.project_id}" not found`, req.id),
+          );
+          return;
+        }
+        const workspace =
+          project.workspaceId !== undefined
+            ? await core.accessor.get(IProjectService).get(project.workspaceId)
+            : undefined;
+        const inspection = await store.inspectPathAccess(
+          project.id,
+          req.body.path,
+          workspace?.additionalDirs,
+        );
+        reply.send(
+          okEnvelope(
+            {
+              status: inspection.status,
+              resolved_path: inspection.path,
+            },
+            req.id,
+          ),
+        );
+      } catch (error) {
+        sendProjectError(reply, req.id, error);
+      }
+    },
+  );
+  app.post(
+    checkFileAccessRoute.path,
+    checkFileAccessRoute.options,
+    checkFileAccessRoute.handler as Parameters<ProjectsRouteHost['post']>[2],
+  );
+
+  const grantFileAccessRoute = defineRoute(
+    {
+      method: 'POST',
+      path: '/projects/{project_id}/access/grant',
+      params: projectIdParamSchema,
+      body: grantProjectPathAccessRequestSchema,
+      success: { data: projectSummarySchema },
+      errors: { [ErrorCode.VALIDATION_FAILED]: {}, [ErrorCode.PROJECT_NOT_FOUND]: {} },
+      description: 'Grant read access to an external local file path for this Project',
+      tags: ['projects'],
+    },
+    async (req, reply) => {
+      try {
+        const store = core.accessor.get(IProjectStoreService);
+        const updated = await store.grantPathAccess(req.params.project_id, req.body.path);
+        reply.send(okEnvelope(toWireProjectSummary(updated), req.id));
+      } catch (error) {
+        sendProjectError(reply, req.id, error);
+      }
+    },
+  );
+  app.post(
+    grantFileAccessRoute.path,
+    grantFileAccessRoute.options,
+    grantFileAccessRoute.handler as Parameters<ProjectsRouteHost['post']>[2],
   );
 
   const getFileContentRoute = defineRoute(
@@ -616,6 +722,13 @@ export function registerProjectsRoutes(app: ProjectsRouteHost, core: Scope): voi
           .type(resolved.mimeType)
           .header('content-length', resolved.size)
           .header('content-disposition', buildContentDisposition(resolved.name, resolved.mimeType));
+        if (resolved.textContent !== undefined) {
+          return streamReply.send(Buffer.from(resolved.textContent, 'utf8')) as unknown as void;
+        }
+        if (resolved.absolutePath === undefined) {
+          reply.send(errEnvelope(ErrorCode.FILE_NOT_FOUND, `Project file "${decodedId}" not found`, req.id));
+          return;
+        }
         return streamReply.send(createReadStream(resolved.absolutePath)) as unknown as void;
       } catch (error) {
         sendProjectError(reply, req.id, error);
@@ -726,6 +839,9 @@ export function registerProjectsRoutes(app: ProjectsRouteHost, core: Scope): voi
           { title, titleKind: 'custom' },
           { touchUpdatedAt: false },
         );
+        await handle.accessor.get(ISessionProjectService).seedCoordinatorOpeningMessage({
+          locale: req.body.locale,
+        });
 
         const shouldSetPrimary =
           req.body.set_as_primary !== false || project.coordinatorSessionId === undefined;
@@ -832,11 +948,20 @@ export function registerProjectsRoutes(app: ProjectsRouteHost, core: Scope): voi
           return;
         }
         const threads = await session.accessor.get(ISessionThreadsService).list();
+        let pendingMessages: PendingProjectMessage[] = [];
+        try {
+          pendingMessages = session.accessor
+            .get(ISessionMessagingService)
+            .listPendingMessages()
+            .map(toWirePendingProjectMessage);
+        } catch {
+        }
         reply.send(
           okEnvelope(
             {
               session_id: req.params.session_id,
               threads: threads.map(toWireProjectThread),
+              pending_messages: pendingMessages,
             },
             req.id,
           ),
@@ -983,6 +1108,7 @@ function toWireProjectFile(file: ProjectFileEntry): ProjectFile {
     kind: file.kind,
     name: file.name,
     path: file.path,
+    ...(file.content === undefined ? {} : { content: file.content }),
     ...(file.size === undefined ? {} : { size: file.size }),
     ...(file.mimeType === undefined ? {} : { mime_type: file.mimeType }),
     ...(file.note === undefined ? {} : { note: file.note }),
@@ -1047,6 +1173,9 @@ export function toWireProjectSummary(meta: KimiProjectMeta): ProjectSummary {
     ...(meta.maxConcurrentThreads === undefined
       ? {}
       : { max_concurrent_threads: meta.maxConcurrentThreads }),
+    ...(meta.authorizedPaths === undefined || meta.authorizedPaths.length === 0
+      ? {}
+      : { authorized_paths: [...meta.authorizedPaths] }),
     files: meta.files.map(toWireProjectFile),
     created_at: new Date(meta.createdAt).toISOString(),
     updated_at: new Date(meta.updatedAt).toISOString(),
@@ -1100,6 +1229,22 @@ function toWireProjectThread(thread: ProjectThreadRecord): ProjectThread {
     ...(thread.thinking === undefined ? {} : { thinking: thread.thinking }),
     created_at: new Date(thread.createdAt).toISOString(),
     updated_at: new Date(thread.updatedAt).toISOString(),
+  };
+}
+
+function toWirePendingProjectMessage(msg: CorePendingProjectMessage): PendingProjectMessage {
+  return {
+    id: msg.id,
+    from: msg.from,
+    from_label: msg.fromLabel,
+    to: msg.to,
+    target_label: msg.targetLabel,
+    summary: msg.summary,
+    content: msg.content,
+    delivery: msg.delivery,
+    ...(msg.forwarded === true ? { forwarded: true } : {}),
+    ...(msg.note === undefined ? {} : { note: msg.note }),
+    created_at: new Date(msg.createdAt).toISOString(),
   };
 }
 

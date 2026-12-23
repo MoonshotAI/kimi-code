@@ -3,7 +3,7 @@ import { createApp, h, nextTick, type Component } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { initClientApi, resetClientApi } from '@moonshot-ai/app-client/client';
-import { modelsStore, projectsStore, sessionsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
+import { agentStatesStore, modelsStore, projectsStore, sessionsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
 import { createFakeKimiWebApi } from '@moonshot-ai/app-client/testing';
 import type { AppProjectDetail, AppProjectSummary, AppProjectThread } from '@moonshot-ai/app-core/api';
 import ProjectsHub from '../src/projects/ProjectsHub.vue';
@@ -47,11 +47,28 @@ function makeProjectDetail(overrides: Partial<AppProjectDetail> = {}): AppProjec
       {
         id: 'file_1',
         name: 'architecture.md',
-        kind: 'uploaded',
-        path: 'files/architecture.md',
-        size: 1024,
+        kind: 'file',
+        path: '/repo/docs/architecture.md',
         mimeType: 'text/markdown',
-        addedAt: '2026-12-20T00:10:00.000Z',
+        createdAt: '2026-12-20T00:10:00.000Z',
+        updatedAt: '2026-12-20T00:10:00.000Z',
+      },
+      {
+        id: 'link_1',
+        name: 'API Spec',
+        kind: 'link',
+        path: 'https://platform.moonshot.cn/docs',
+        createdAt: '2026-12-20T00:12:00.000Z',
+        updatedAt: '2026-12-20T00:12:00.000Z',
+      },
+      {
+        id: 'text_1',
+        name: 'Latency Target',
+        kind: 'text',
+        path: '',
+        content: 'P99 under 150ms',
+        createdAt: '2026-12-20T00:15:00.000Z',
+        updatedAt: '2026-12-20T00:15:00.000Z',
       },
     ],
     instructions: 'Always verify contracts before editing.',
@@ -82,11 +99,10 @@ function makeProjectDetail(overrides: Partial<AppProjectDetail> = {}): AppProjec
     roles: [],
     paths: {
       rootDir: '/tmp/projects/proj_1',
-      instructionsPath: '/tmp/projects/proj_1/instructions.md',
       filesDir: '/tmp/projects/proj_1/files',
       memoryDir: '/tmp/projects/proj_1/memory',
       outputsDir: '/tmp/projects/proj_1/outputs',
-      agentsDir: '/tmp/projects/proj_1/agents',
+      rolesDir: '/tmp/projects/proj_1/roles',
     },
     ...overrides,
   };
@@ -114,6 +130,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   resetClientApi();
   projectsStore().resetProjects();
+  agentStatesStore().$resetSession('sess_1');
   sessionsStore().activeSessionId = undefined;
   modelsStore().models = [];
   workspacesStore().workspaces = [];
@@ -153,46 +170,68 @@ describe('Projects Beta UI panels', () => {
     expect(opened.map((p) => p.id)).toEqual(['proj_alpha']);
   });
 
-  it('renders ProjectPanel with direct metadata edit, memory protection, and outputs', async () => {
+  it('renders ProjectPanel with inline title/description editing, bookmarks context list, outputs, and conversational role creation', async () => {
     const store = projectsStore();
     const detail = makeProjectDetail();
     store.detailById = { [detail.id]: detail };
     vi.spyOn(store, 'loadProject').mockResolvedValue(detail);
     const updateSpy = vi.spyOn(store, 'updateProject').mockResolvedValue(detail);
 
-    const host = mountComponent(ProjectPanel, { projectId: detail.id }, { locale: 'en' });
+    const rolePrompts: string[] = [];
+    const host = mountComponent(
+      ProjectPanel,
+      {
+        projectId: detail.id,
+        onRequestCreateRole: (prompt: string) => rolePrompts.push(prompt),
+      },
+      { locale: 'en' },
+    );
     await nextTick();
 
     expect(host.textContent).toContain('Kimi Research');
+    expect(host.textContent).toContain('Deep synthesis workspace');
+    expect(host.textContent).toContain('Always verify contracts before editing.');
     expect(host.textContent).toContain('architecture.md');
+    expect(host.textContent).toContain('API Spec');
+    expect(host.textContent).toContain('Latency Target');
     expect(host.textContent).toContain('report.md');
-    expect(host.textContent).toContain('MEMORY.md');
-    expect(host.textContent).toContain('design.md');
-    expect(host.textContent).not.toContain('Refresh');
+    expect(host.querySelector('button[aria-label="Edit name and description"]')).toBeNull();
+    expect(host.querySelector('button[aria-label="All projects"]')).toBeNull();
 
-    const editMetaBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Edit name and description"]');
-    expect(editMetaBtn).not.toBeNull();
-    editMetaBtn?.click();
+    const titleEl = host.querySelector<HTMLElement>('.pp-title.pp-inline-editable');
+    expect(titleEl).not.toBeNull();
+    titleEl?.click();
     await nextTick();
 
-    const saveBtn = Array.from(host.querySelectorAll<HTMLButtonElement>('button')).find(
-      (btn) => btn.textContent?.trim() === 'Save',
-    );
-    expect(saveBtn).toBeDefined();
-    saveBtn?.closest('form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    const titleInput = host.querySelector<HTMLInputElement>('.pp-inline-title-input');
+    expect(titleInput).not.toBeNull();
+    titleInput!.value = 'Kimi Research v2';
+    titleInput!.dispatchEvent(new Event('input', { bubbles: true }));
+    titleInput!.dispatchEvent(new Event('blur'));
     await nextTick();
-    expect(updateSpy).toHaveBeenCalledWith('proj_1', {
-      name: 'Kimi Research',
-      description: 'Deep synthesis workspace',
-    });
+    expect(updateSpy).toHaveBeenCalledWith('proj_1', { name: 'Kimi Research v2' });
 
-    const memoryRows = Array.from(host.querySelectorAll<HTMLElement>('.pp-row')).filter((row) =>
-      row.textContent?.includes('MEMORY.md') || row.textContent?.includes('design.md'),
+    const descEl = host.querySelector<HTMLElement>('.pp-desc.pp-inline-editable');
+    expect(descEl).not.toBeNull();
+    descEl?.click();
+    await nextTick();
+
+    const descInput = host.querySelector<HTMLTextAreaElement>('.pp-inline-desc-input');
+    expect(descInput).not.toBeNull();
+    descInput!.value = 'Updated workspace scope';
+    descInput!.dispatchEvent(new Event('input', { bubbles: true }));
+    descInput!.dispatchEvent(new Event('blur'));
+    await nextTick();
+    expect(updateSpy).toHaveBeenCalledWith('proj_1', { description: 'Updated workspace scope' });
+
+    const addRoleBtn = Array.from(host.querySelectorAll<HTMLButtonElement>('.pp-roles-section button')).find(
+      (btn) => btn.textContent?.includes('Add role'),
     );
-    const indexRow = memoryRows.find((r) => r.textContent?.includes('MEMORY.md'));
-    const topicRow = memoryRows.find((r) => r.textContent?.includes('design.md'));
-    expect(indexRow?.querySelector('button[aria-label="Delete note"]')).toBeNull();
-    expect(topicRow?.querySelector('button[aria-label="Delete note"]')).not.toBeNull();
+    expect(addRoleBtn).toBeDefined();
+    addRoleBtn?.click();
+    await nextTick();
+    expect(rolePrompts).toHaveLength(1);
+    expect(rolePrompts[0]).toContain('custom role');
   });
 
   it('renders ProjectOverviewPanel with status groups and model display names (never raw IDs)', async () => {
@@ -236,6 +275,16 @@ describe('Projects Beta UI panels', () => {
       },
     ];
     store.setSessionThreads('sess_1', threads);
+    agentStatesStore().setUsage('sess_1', 'thread_2', {
+      inputTokens: 170000,
+      outputTokens: 2000,
+      cacheReadTokens: 0,
+      cacheCreationTokens: 0,
+      totalCostUsd: 0,
+      contextTokens: 170000,
+      contextLimit: 200000,
+      turnCount: 3,
+    });
 
     const opened: AppProjectThread[] = [];
     const host = mountComponent(
@@ -254,6 +303,8 @@ describe('Projects Beta UI panels', () => {
     expect(host.textContent).toContain('Frontend Polishing');
     expect(host.textContent).toContain('Align headers');
     expect(host.textContent).toContain('Kimi K2.5');
+    expect(host.textContent).toContain('85%');
+    expect(host.textContent).toContain('166k / 195k');
     expect(host.textContent).not.toContain('kimi-k2.5-raw-id');
     expect(host.textContent).not.toContain('thread_1');
 

@@ -10,6 +10,7 @@ import type {
   ProjectMemoryEntry,
   KimiProjectMeta,
   ProjectOutputEntry,
+  ProjectPathAccessInspection,
   ProjectRoleEntry,
   ProjectSnapshot,
 } from './projectTypes';
@@ -36,6 +37,27 @@ export interface UpdateProjectInput {
   readonly defaultThreadThinking?: string | null;
   readonly maxConcurrentThreads?: number | null;
 }
+
+export type AddProjectContextItemInput =
+  | {
+      readonly kind: 'file';
+      readonly path: string;
+      readonly name?: string;
+      readonly note?: string;
+    }
+  | {
+      readonly kind: 'link';
+      readonly path: string;
+      readonly name?: string;
+      readonly note?: string;
+    }
+  | {
+      readonly kind: 'text';
+      readonly content: string;
+      readonly name?: string;
+      readonly path?: string;
+      readonly note?: string;
+    };
 
 export interface AddUploadedProjectFileInput {
   readonly name: string;
@@ -64,10 +86,11 @@ export interface WriteProjectRoleInput {
 export interface ResolvedProjectFileContent {
   readonly id: string;
   readonly name: string;
-  readonly absolutePath: string;
+  readonly absolutePath?: string;
+  readonly textContent?: string;
   readonly mimeType: string;
   readonly size: number;
-  readonly source: 'uploaded' | 'workspace' | 'output';
+  readonly source: 'file' | 'text' | 'output';
 }
 
 export interface IProjectStoreService {
@@ -107,9 +130,17 @@ export interface IProjectStoreService {
   ): Promise<ProjectRoleEntry>;
   deleteRole(projectId: string, roleName: string): Promise<void>;
 
+  addContextItem(projectId: string, input: AddProjectContextItemInput): Promise<ProjectFileEntry>;
   addUploadedFile(projectId: string, input: AddUploadedProjectFileInput): Promise<ProjectFileEntry>;
   addWorkspaceFile(projectId: string, input: AddWorkspaceProjectFileInput): Promise<ProjectFileEntry>;
   deleteFile(projectId: string, fileId: string): Promise<void>;
+
+  inspectPathAccess(
+    projectId: string,
+    targetPath: string,
+    extraAllowedRoots?: readonly string[],
+  ): Promise<ProjectPathAccessInspection>;
+  grantPathAccess(projectId: string, targetPath: string): Promise<KimiProjectMeta>;
 
   listOutputs(projectId: string): Promise<readonly ProjectOutputEntry[]>;
   resolveFileContent(

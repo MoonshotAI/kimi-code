@@ -26,6 +26,7 @@ import {
   ISessionContext,
   ISessionIndex,
   ISessionManager,
+  ISessionMessagingService,
   ISessionMetadata,
   ISessionThreadsService,
   IProjectService,
@@ -645,15 +646,35 @@ export class SessionEventBroadcaster {
     };
     this.workTrackers.set(sessionId, tracker);
     try {
+      const subs: IDisposable[] = [];
       const threads = session.accessor.get(ISessionThreadsService);
-      const sub = threads.onDidChangeThreads((event) => {
-        this.enqueueGlobal('session.threads.updated', () => ({
-          type: 'session.threads.updated',
-          session_id: event.sessionId,
-          ...(event.threadId === undefined ? {} : { thread_id: event.threadId }),
-        }));
-      });
-      this.threadSubscriptions.set(sessionId, sub);
+      subs.push(
+        threads.onDidChangeThreads((event) => {
+          this.enqueueGlobal('session.threads.updated', () => ({
+            type: 'session.threads.updated',
+            session_id: event.sessionId,
+            ...(event.threadId === undefined ? {} : { thread_id: event.threadId }),
+          }));
+        }),
+      );
+      try {
+        const messaging = session.accessor.get(ISessionMessagingService);
+        subs.push(
+          messaging.onDidChangePendingMessages(() => {
+            this.enqueueGlobal('session.threads.updated', () => ({
+              type: 'session.threads.updated',
+              session_id: sessionId,
+            }));
+          }),
+        );
+      } catch {
+      }
+      this.threadSubscriptions.set(
+        sessionId,
+        toDisposable(() => {
+          for (const sub of subs) sub.dispose();
+        }),
+      );
     } catch {
     }
   }

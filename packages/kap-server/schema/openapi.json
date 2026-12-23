@@ -3506,6 +3506,12 @@
       "GetProjectsResponseProject": {
         "additionalProperties": false,
         "properties": {
+          "authorized_paths": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "coordinator_session_id": {
             "type": "string"
           },
@@ -3539,6 +3545,10 @@
             "type": "string"
           },
           "updated_at": {},
+          "workspace_id": {
+            "minLength": 1,
+            "type": "string"
+          },
           "workspace_path": {
             "type": "string"
           }
@@ -5005,7 +5015,7 @@
           }
         ]
       },
-      "PatchProjectsRequestWorkspacePath": {
+      "PatchProjectsRequestWorkspaceId": {
         "anyOf": [
           {
             "type": "string"
@@ -5014,6 +5024,34 @@
             "type": "null"
           }
         ]
+      },
+      "PatchProjectsResponseOk": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "enum": [
+              0
+            ],
+            "type": "number"
+          },
+          "data": {
+            "$ref": "#/components/schemas/GetProjectsResponseProject"
+          },
+          "details": {},
+          "msg": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "msg",
+          "data",
+          "request_id"
+        ],
+        "type": "object"
       },
       "PatchRemoteControlDevicesResponse": {
         "oneOf": [
@@ -5794,6 +5832,9 @@
       "PostProjectsFilesResponseOk": {
         "additionalProperties": false,
         "properties": {
+          "content": {
+            "type": "string"
+          },
           "created_at": {},
           "id": {
             "minLength": 1,
@@ -5801,8 +5842,9 @@
           },
           "kind": {
             "enum": [
-              "uploaded",
-              "workspace"
+              "file",
+              "link",
+              "text"
             ],
             "type": "string"
           },
@@ -5817,7 +5859,6 @@
             "type": "string"
           },
           "path": {
-            "minLength": 1,
             "type": "string"
           },
           "size": {
@@ -5849,6 +5890,12 @@
           "data": {
             "additionalProperties": false,
             "properties": {
+              "authorized_paths": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
               "coordinator_session_id": {
                 "type": "string"
               },
@@ -5967,6 +6014,10 @@
                 "type": "array"
               },
               "updated_at": {},
+              "workspace_id": {
+                "minLength": 1,
+                "type": "string"
+              },
               "workspace_path": {
                 "type": "string"
               }
@@ -14738,6 +14789,10 @@
                     "minLength": 1,
                     "type": "string"
                   },
+                  "workspace_id": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
                   "workspace_path": {
                     "minLength": 1,
                     "type": "string"
@@ -14763,6 +14818,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/ErrorValidationFailed"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorWorkspaceNotFound"
                     }
                   ]
                 }
@@ -14916,13 +14974,13 @@
               "schema": {
                 "properties": {
                   "coordinator_session_id": {
-                    "$ref": "#/components/schemas/PatchProjectsRequestWorkspacePath"
+                    "$ref": "#/components/schemas/PatchProjectsRequestWorkspaceId"
                   },
                   "default_thread_model": {
-                    "$ref": "#/components/schemas/PatchProjectsRequestWorkspacePath"
+                    "$ref": "#/components/schemas/PatchProjectsRequestWorkspaceId"
                   },
                   "default_thread_thinking": {
-                    "$ref": "#/components/schemas/PatchProjectsRequestWorkspacePath"
+                    "$ref": "#/components/schemas/PatchProjectsRequestWorkspaceId"
                   },
                   "description": {
                     "maxLength": 2000,
@@ -14945,11 +15003,69 @@
                     "minLength": 1,
                     "type": "string"
                   },
+                  "workspace_id": {
+                    "$ref": "#/components/schemas/PatchProjectsRequestWorkspaceId"
+                  },
                   "workspace_path": {
-                    "$ref": "#/components/schemas/PatchProjectsRequestWorkspacePath"
+                    "minLength": 1,
+                    "type": "string"
                   }
                 },
                 "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/PatchProjectsResponseOk"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailed"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorWorkspaceNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorProjectNotFound"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "projects"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/access/check": {
+      "post": {
+        "description": "Inspect whether a local file path is readable and authorized for this Project",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PostWorktreesLookupRequest"
               }
             }
           },
@@ -14971,7 +15087,33 @@
                           "type": "number"
                         },
                         "data": {
-                          "$ref": "#/components/schemas/GetProjectsResponseProject"
+                          "additionalProperties": false,
+                          "properties": {
+                            "is_directory": {
+                              "type": "boolean"
+                            },
+                            "reason": {
+                              "type": "string"
+                            },
+                            "resolved_path": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "status": {
+                              "enum": [
+                                "granted",
+                                "outside_workspace",
+                                "os_permission_denied",
+                                "not_found"
+                              ],
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "status",
+                            "resolved_path"
+                          ],
+                          "type": "object"
                         },
                         "details": {},
                         "msg": {
@@ -15007,9 +15149,60 @@
         ]
       }
     },
+    "/api/v1/projects/{project_id}/access/grant": {
+      "post": {
+        "description": "Grant read access to an external local file path for this Project",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PostWorktreesLookupRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/PatchProjectsResponseOk"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailed"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorProjectNotFound"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "projects"
+        ]
+      }
+    },
     "/api/v1/projects/{project_id}/files": {
       "post": {
-        "description": "Upload a file (multipart/form-data), save pasted text, or attach a workspace path reference",
+        "description": "Pin a file path, link, or inline text snippet to Project shared context",
         "parameters": [
           {
             "in": "path",
@@ -15800,10 +15993,18 @@
             "application/json": {
               "schema": {
                 "properties": {
+                  "locale": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
                   "set_as_primary": {
                     "type": "boolean"
                   },
                   "title": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "workspace_id": {
                     "minLength": 1,
                     "type": "string"
                   },
@@ -15829,6 +16030,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/ErrorValidationFailed"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorWorkspaceNotFound"
                     },
                     {
                       "$ref": "#/components/schemas/ErrorProjectNotFound"
@@ -18213,6 +18417,9 @@
                                                       ],
                                                       "type": "string"
                                                     },
+                                                    "forwarded": {
+                                                      "type": "boolean"
+                                                    },
                                                     "from_agent_id": {
                                                       "type": "string"
                                                     },
@@ -18226,6 +18433,9 @@
                                                       "type": "string"
                                                     },
                                                     "message_id": {
+                                                      "type": "string"
+                                                    },
+                                                    "note": {
                                                       "type": "string"
                                                     },
                                                     "summary": {
@@ -21948,6 +22158,67 @@
                         "data": {
                           "additionalProperties": false,
                           "properties": {
+                            "pending_messages": {
+                              "items": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "content": {
+                                    "type": "string"
+                                  },
+                                  "created_at": {},
+                                  "delivery": {
+                                    "enum": [
+                                      "turn",
+                                      "steer"
+                                    ],
+                                    "type": "string"
+                                  },
+                                  "forwarded": {
+                                    "type": "boolean"
+                                  },
+                                  "from": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "from_label": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "id": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "note": {
+                                    "type": "string"
+                                  },
+                                  "summary": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "target_label": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "to": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "from",
+                                  "from_label",
+                                  "to",
+                                  "target_label",
+                                  "summary",
+                                  "content",
+                                  "delivery",
+                                  "created_at"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
                             "session_id": {
                               "minLength": 1,
                               "type": "string"
@@ -22245,7 +22516,7 @@
                     "type": "string"
                   },
                   "status_note": {
-                    "$ref": "#/components/schemas/PatchProjectsRequestWorkspacePath"
+                    "$ref": "#/components/schemas/PatchProjectsRequestWorkspaceId"
                   },
                   "thinking": {
                     "minLength": 1,

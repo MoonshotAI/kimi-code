@@ -151,23 +151,75 @@ describe('kap-server Projects & Threads REST routes', () => {
     const bigPayload = 'X'.repeat(1_050_000);
     form.append('file', new Blob([bigPayload], { type: 'text/plain' }), 'big-spec.txt');
     form.append('note', 'Large pasted spec');
-    const uploaded = await api<{ id: string; name: string; size: number }>(
+    const uploaded = await api<{ id: string; name: string; kind: string; content?: string }>(
       `/api/v1/projects/${projectId}/files`,
       { method: 'POST', body: form },
     );
     expect(uploaded.code).toBe(0);
     expect(uploaded.data.name).toBe('big-spec.txt');
-    expect(uploaded.data.size).toBe(1_050_000);
+    expect(uploaded.data.kind).toBe('text');
+    expect(uploaded.data.content?.length).toBe(1_050_000);
 
-    const wsRef = await api<{ id: string; kind: string }>(
+    const wsRef = await api<{ id: string; kind: string; path: string }>(
       `/api/v1/projects/${projectId}/files`,
       {
         method: 'POST',
-        body: JSON.stringify({ kind: 'workspace', path: 'notes.md', note: 'Repo notes' }),
+        body: JSON.stringify({ kind: 'file', path: 'notes.md', note: 'Repo notes' }),
       },
     );
     expect(wsRef.code).toBe(0);
-    expect(wsRef.data.kind).toBe('workspace');
+    expect(wsRef.data.kind).toBe('file');
+    expect(wsRef.data.path).toContain('notes.md');
+
+    const linkRef = await api<{ id: string; kind: string; path: string }>(
+      `/api/v1/projects/${projectId}/files`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          kind: 'link',
+          url: 'https://platform.moonshot.cn/docs',
+          name: 'Moonshot Docs',
+        }),
+      },
+    );
+    expect(linkRef.code).toBe(0);
+    expect(linkRef.data.kind).toBe('link');
+
+    const externalDir = mkdtempSync(join(tmpdir(), 'kimi-kap-ext-'));
+    const externalFile = join(externalDir, 'external-ref.md');
+    writeFileSync(externalFile, '# External Ref', 'utf8');
+    try {
+      const checkBefore = await api<{
+        status: string;
+        resolved_path: string;
+      }>(`/api/v1/projects/${projectId}/access/check`, {
+        method: 'POST',
+        body: JSON.stringify({ path: externalFile }),
+      });
+      expect(checkBefore.code).toBe(0);
+      expect(checkBefore.data.status).toBe('outside_workspace');
+
+      const grantRes = await api<{ authorized_paths?: string[] }>(
+        `/api/v1/projects/${projectId}/access/grant`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ path: externalFile }),
+        },
+      );
+      expect(grantRes.code).toBe(0);
+      expect(grantRes.data.authorized_paths).toContain(externalFile);
+
+      const checkAfter = await api<{ status: string; resolved_path: string }>(
+        `/api/v1/projects/${projectId}/access/check`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ path: externalFile }),
+        },
+      );
+      expect(checkAfter.data.status).toBe('granted');
+    } finally {
+      rmSync(externalDir, { recursive: true, force: true });
+    }
 
     writeFileSync(join(created.data.paths.outputs_dir, 'deliverable.md'), '# Delivered', 'utf8');
     const outputRes = await fetch(
@@ -186,7 +238,7 @@ describe('kap-server Projects & Threads REST routes', () => {
     }>(`/api/v1/projects/${projectId}`);
     expect(detail.code).toBe(0);
     expect(detail.data.instructions).toBe('Keep all reports concise.');
-    expect(detail.data.files.length).toBe(2);
+    expect(detail.data.files.length).toBe(3);
     expect(detail.data.outputs.map((o) => o.path)).toEqual(['deliverable.md']);
     expect(detail.data.roles.map((r) => r.name)).toEqual(['market-analyst']);
 
@@ -195,13 +247,29 @@ describe('kap-server Projects & Threads REST routes', () => {
       session: { id: string; project_id?: string };
     }>(`/api/v1/projects/${projectId}/sessions`, {
       method: 'POST',
-      body: JSON.stringify({}),
+      body: JSON.stringify({ locale: 'zh-CN' }),
     });
     expect(sessionRes.code).toBe(0);
     expect(sessionRes.data.session.project_id).toBe(projectId);
     expect(sessionRes.data.project.coordinator_session_id).toBe(sessionRes.data.session.id);
 
     const sessionId = sessionRes.data.session.id;
+    const listedSessions = await api<{ items: Array<{ id: string; project_id?: string }> }>(
+      '/api/v1/sessions?exclude_empty=true',
+    );
+    expect(listedSessions.code).toBe(0);
+    expect(listedSessions.data.items.some((s) => s.id === sessionId)).toBe(true);
+
+    const conversation = await api<{ turns: Array<{ items: Array<{ type: string; text?: string }> }> }>(
+      `/api/v1/sessions/${sessionId}/agents/main/turns`,
+    );
+    expect(conversation.code).toBe(0);
+    expect(conversation.data.turns.length).toBeGreaterThanOrEqual(1);
+    expect(
+      conversation.data.turns[0]?.items.some(
+        (item) => item.type === 'assistant_message' && item.text?.includes('Launch Plan v2'),
+      ),
+    ).toBe(true);
     const threadCreated = await api<{ id: string; title: string; status: string }>(
       `/api/v1/sessions/${sessionId}/threads`,
       {
@@ -218,11 +286,15 @@ describe('kap-server Projects & Threads REST routes', () => {
     expect(threadCreated.data.title).toBe('Competitor Research');
     expect(threadCreated.data.status).toBe('idle');
 
-    const threadList = await api<{ threads: Array<{ id: string }> }>(
+    const threadList = await api<{
+      threads: Array<{ id: string }>;
+      pending_messages?: unknown[];
+    }>(
       `/api/v1/sessions/${sessionId}/threads`,
     );
     expect(threadList.code).toBe(0);
     expect(threadList.data.threads.map((t) => t.id)).toEqual([threadCreated.data.id]);
+    expect(Array.isArray(threadList.data.pending_messages)).toBe(true);
 
     const threadPatched = await api<{ title: string; status: string }>(
       `/api/v1/sessions/${sessionId}/threads/${threadCreated.data.id}`,

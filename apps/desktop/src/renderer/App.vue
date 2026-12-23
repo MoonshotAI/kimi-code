@@ -775,6 +775,7 @@ function onShortcutKeydown(e: KeyboardEvent): void {
     }
   }
   if (id === 'toggleTerminal' && !terminalStore.available) return;
+  if (id === 'toggleSideChat' && activeProjectId.value) return;
   if (id === 'toggleDebugContext' && !useDebugContextOverlay().debugModeEnabled.value) return;
   if (id === 'captureScreenshot') {
     const bridge = (window as { kimiDesktop?: { captureScreenshot?: unknown } }).kimiDesktop;
@@ -1037,6 +1038,7 @@ onUnmounted(() => {
 });
 
 function toggleBtwPanel(): void {
+  if (activeProjectId.value) return;
   if (panel.activeTab.value?.type === 'btw' && panel.panelVisible.value) {
     const panelRoot = panelTabsRef.value?.rootEl ?? null;
     const focusInside = panelRoot !== null && panelRoot.contains(document.activeElement);
@@ -1101,6 +1103,9 @@ function toggleBtwPanel(): void {
 }
 
 function openBtwFromPanel(): Promise<{ sessionId: string | null; agentId: string | null }> {
+  if (activeProjectId.value) {
+    return Promise.resolve({ sessionId: null, agentId: null });
+  }
   if (!client.activeSessionId.value) {
     client.notify({ severity: 'warning', title: t('sideChat.requiresSession') });
     return Promise.resolve({ sessionId: null, agentId: null });
@@ -1167,10 +1172,12 @@ watch(
     if (!sid || !pid) return;
     if (seededProjectSessions.has(sid)) return;
     seededProjectSessions.add(sid);
-    if (panel.panelTabs.value.length > 0) return;
+    const hasProjectTab = panel.panelTabs.value.some((tab) => tab.type === 'project');
+    const hasOverviewTab = panel.panelTabs.value.some((tab) => tab.type === 'project-overview');
+    if (hasProjectTab && hasOverviewTab) return;
     panel.withoutMotion(() => {
-      panel.openProjectPanel({ activate: true });
-      panel.openProjectOverviewPanel({ activate: false });
+      if (!hasProjectTab) panel.openProjectPanel({ activate: true });
+      if (!hasOverviewTab) panel.openProjectOverviewPanel({ activate: false });
     });
   },
   { immediate: true, flush: 'post' },
@@ -1195,7 +1202,10 @@ async function pickProjectWorkspaceFolder(): Promise<string | null> {
 
 async function ensureProjectCoordinatorSession(projectId: string): Promise<void> {
   try {
-    const result = await projectsStore().createProjectSession(projectId, { setAsPrimary: true });
+    const result = await projectsStore().createProjectSession(projectId, {
+      setAsPrimary: true,
+      locale: String(locale.value),
+    });
     sessionsStore().upsertSessionSorted(result.session);
     projectsHubOpen.value = false;
     handleSelectSession({ sessionId: result.session.id, source: 'sidebar' });
@@ -1262,11 +1272,24 @@ async function previewProjectManagedFile(
 }
 
 function handlePreviewProjectFile(projectId: string, file: AppProjectFile): void {
-  if (file.kind === 'workspace') {
-    openFileTarget({ path: file.path });
+  if (file.kind === 'link') {
+    const openExt = (window as { kimiDesktop?: { openExternal?: (u: string) => Promise<void> } }).kimiDesktop?.openExternal;
+    if (openExt) void openExt(file.path);
+    else window.open(file.path, '_blank', 'noopener');
+    return;
+  }
+  if (file.kind === 'text') {
+    panel.openFilePreview({ path: file.name, content: file.content ?? '' });
     return;
   }
   void previewProjectManagedFile(projectId, file);
+}
+
+function handleRequestCreateProjectRole(prompt: string): void {
+  conversationPaneRef.value?.loadComposerForEdit(prompt, []);
+  void nextTick(() => {
+    conversationPaneRef.value?.focusComposer();
+  });
 }
 
 function handlePreviewProjectOutput(projectId: string, output: AppProjectOutput): void {
@@ -1278,7 +1301,7 @@ const sessionInfoAvailableTabs = computed(() => panelLauncherItems({
   files: Boolean(activeWorkspaceId.value),
   browser: canOpenBrowserTab.value,
   term: canOpenTermTab.value,
-  btw: Boolean(client.activeSessionId.value),
+  btw: Boolean(client.activeSessionId.value) && !Boolean(activeProjectId.value),
   project: Boolean(activeProjectId.value),
   'project-overview': Boolean(activeProjectId.value),
 }, t));
@@ -2273,7 +2296,11 @@ async function handleCommand(payload: { cmd: string; attachments: PromptAttachme
       cmd === '/goal' ||
       cmd.startsWith('/goal ') ||
       cmd === '/plan' ||
-      cmd.startsWith('/plan '))
+      cmd.startsWith('/plan ') ||
+      cmd === '/btw' ||
+      cmd.startsWith('/btw ') ||
+      cmd === '/fork' ||
+      cmd.startsWith('/fork '))
   ) {
     return;
   }
@@ -2381,7 +2408,7 @@ async function handleCommand(payload: { cmd: string; attachments: PromptAttachme
       handleCreateSession();
       break;
     case '/fork':
-      void client.forkSession();
+      if (!activeProjectId.value) void client.forkSession();
       break;
     case '/reload':
       track('session_menu_action', { action: 'reload' });
@@ -2857,6 +2884,7 @@ function openPr(url: string): void {
       :workspace-name="visibleWorkspace?.name ?? ''"
       :user-avatar="managedUserInfo?.avatar ?? ''"
       :add-project-error="mobileAddWorkspaceError"
+      :allow-fork-and-side-chat="!Boolean(activeProjectId)"
       :add-workspaces="handleMobileAddWorkspaces"
       :browse-fs="(path, signal) => browseFs(path, signal)"
       :search-fs="(root, query, signal) => searchFs(root, query, signal)"
@@ -2879,7 +2907,7 @@ function openPr(url: string): void {
       @toggle-pin="togglePinFromHeader($event)"
       @toggle-pin-workspace="togglePinWorkspace"
       @toggle-unread="toggleSessionUnread"
-      @fork="void client.forkSession()"
+      @fork="!activeProjectId && void client.forkSession()"
       @open-side-chat="toggleBtwPanel"
     />
 
@@ -2959,6 +2987,7 @@ function openPr(url: string): void {
       :on-open-projects-hub="openProjectsHub"
       :on-preview-project-file="handlePreviewProjectFile"
       :on-preview-project-output="handlePreviewProjectOutput"
+      :on-request-create-role="handleRequestCreateProjectRole"
       @open-browser-settings="openBrowserSettings"
       :on-quote-action="handleQuoteAction"
       @mouseup="onPreviewQuoteMouseup"

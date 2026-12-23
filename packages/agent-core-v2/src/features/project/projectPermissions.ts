@@ -14,6 +14,7 @@ import { ISessionStateService } from '#/session/state/sessionState';
 import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
 
 import { ISessionProjectService } from './projectSession';
+import { IProjectStoreService } from './projectStore';
 import {
   PROJECT_THREAD_READ_ONLY_LABEL_KEY,
   type ProjectDirectoryPaths,
@@ -32,6 +33,7 @@ export class AgentProjectGuardService extends Disposable implements IAgentProjec
   constructor(
     @IAgentScopeContext private readonly scopeContext: IAgentScopeContext,
     @ISessionProjectService private readonly sessionProject: ISessionProjectService,
+    @IProjectStoreService private readonly projectStore: IProjectStoreService,
     @ISessionWorkspaceContext private readonly workspaceCtx: ISessionWorkspaceContext,
     @ISessionStateService private readonly sessionState: ISessionStateService,
     @ISessionMetadata private readonly sessionMetadata: ISessionMetadata,
@@ -48,8 +50,9 @@ export class AgentProjectGuardService extends Disposable implements IAgentProjec
     context: AgentToolDecisionContext,
   ): Promise<ToolAuthorizationDecision | undefined> {
     if (context.context.origin === 'shellCommand') return undefined;
+    const projectId = this.sessionProject.projectId;
     const paths = this.sessionProject.paths;
-    if (paths === undefined) return undefined;
+    if (projectId === undefined || paths === undefined) return undefined;
 
     const toolName = context.call.name;
     if (toolName !== 'Write' && toolName !== 'Edit') return undefined;
@@ -61,12 +64,32 @@ export class AgentProjectGuardService extends Disposable implements IAgentProjec
       return { kind: 'approve', final: true };
     }
 
+    if (this.scopeContext.agentId === MAIN_AGENT_ID && isInsideDir(targetPath, paths.rolesDir)) {
+      return { kind: 'approve', final: true };
+    }
+
     if (isProtectedProjectPath(targetPath, paths)) {
       return {
         kind: 'deny',
         result: denyToolExecution(
           this.toolApproval.formatDenyMessage(
-            'Project configuration, instructions, roles, and uploaded reference files are read-only for agents. Write shared notes to memory/ or deliverables to outputs/ instead.',
+            'Project configuration, instructions, roles, and reference files are read-only for threads. Write shared notes to memory/ or deliverables to outputs/ instead.',
+          ),
+        ),
+      };
+    }
+
+    const meta = await this.projectStore.get(projectId).catch(() => undefined);
+    const authorizedPaths = meta?.authorizedPaths ?? [];
+    if (
+      authorizedPaths.some((authorized) => isSameOrInsidePath(targetPath, authorized)) &&
+      !isSameOrInsidePath(targetPath, this.workspaceCtx.workDir)
+    ) {
+      return {
+        kind: 'deny',
+        result: denyToolExecution(
+          this.toolApproval.formatDenyMessage(
+            'Pinned external project context files outside the workspace are read-only.',
           ),
         ),
       };
@@ -77,7 +100,7 @@ export class AgentProjectGuardService extends Disposable implements IAgentProjec
         kind: 'deny',
         result: denyToolExecution(
           this.toolApproval.formatDenyMessage(
-            'As the Project Coordinator, you cannot edit workspace files directly. Delegate workspace edits to a Thread via ThreadCreate, or write notes to memory/ and deliverables to outputs/.',
+            'As the Project Coordinator, you cannot edit workspace files directly. Delegate workspace edits to a Thread via ThreadCreate, or write custom roles to roles/, notes to memory/, and deliverables to outputs/.',
           ),
         ),
       };
@@ -131,4 +154,9 @@ export function isProtectedProjectPath(
 export function isInsideDir(targetPath: string, dirPath: string): boolean {
   const rel = relative(normalize(dirPath), normalize(targetPath));
   return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel);
+}
+
+function isSameOrInsidePath(targetPath: string, rootPath: string): boolean {
+  const rel = relative(normalize(rootPath), normalize(targetPath));
+  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
 }

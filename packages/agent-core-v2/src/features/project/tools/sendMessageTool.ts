@@ -35,7 +35,7 @@ export interface ISendMessageTool extends NativeAgentTool<SendMessageInput> {
 export const ISendMessageTool = createDecorator<ISendMessageTool>('projectSendMessageTool');
 
 const DESCRIPTION =
-  'Send a structured message between the Project Coordinator and a Project Thread. Always provide a short 5–10 word summary for UI preview and clear Markdown content.';
+  'Send a synthesized Markdown message between the Project Coordinator and a Project Thread. For Coordinator: if you want to pass the user message as-is to an existing Thread and finish your turn immediately, prefer ForwardMessage instead. After messaging a Thread, do NOT poll ThreadList—the Thread runs asynchronously and will message you back when done.';
 
 export class SendMessageTool implements ISendMessageTool {
   declare readonly _serviceBrand: undefined;
@@ -81,6 +81,10 @@ export class SendMessageTool implements ISendMessageTool {
           summary: sent.message.summary,
           delivery: sent.message.delivery,
           accepted_as: sent.acceptedAs,
+          note:
+            sent.targetAgentId !== 'main'
+              ? 'Thread will process this asynchronously and report back automatically. Do not poll ThreadList.'
+              : undefined,
         }),
       );
     } catch (error) {

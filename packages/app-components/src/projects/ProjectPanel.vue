@@ -1,16 +1,25 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, nextTick, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type {
   AppProjectDetail,
   AppProjectFile,
-  AppProjectMemoryEntry,
   AppProjectOutput,
   AppProjectRole,
 } from '@moonshot-ai/app-core/api';
-import { Button, Dialog, Field, Icon, IconButton, Input, Select, Textarea, Tooltip } from '@moonshot-ai/app-ui';
-import { modelsStore, projectsStore } from '@moonshot-ai/app-client/stores';
-import { effortLabel } from '@moonshot-ai/app-core/lib';
+import {
+  Button,
+  Dialog,
+  Field,
+  Icon,
+  IconButton,
+  Input,
+  Select,
+  Textarea,
+  isImeKeyEvent,
+} from '@moonshot-ai/app-ui';
+import { formatTime, modelsStore, projectsStore } from '@moonshot-ai/app-client/stores';
+import { effortLabel, hasDesktopBridge, resolveFilePath } from '@moonshot-ai/app-core/lib';
 import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
 
 const props = defineProps<{
@@ -21,6 +30,7 @@ const emit = defineEmits<{
   previewFile: [file: AppProjectFile];
   previewOutput: [output: AppProjectOutput];
   openHub: [];
+  requestCreateRole: [prompt: string];
 }>();
 
 const { t } = useI18n();
@@ -37,33 +47,95 @@ watch(
   { immediate: true },
 );
 
-type SubView = 'main' | 'instructions' | 'memory' | 'role';
+type SubView = 'main' | 'instructions' | 'role';
 const subView = ref<SubView>('main');
 
-const editingMeta = ref(false);
-const metaName = ref('');
-const metaDesc = ref('');
-const savingMeta = ref(false);
+const editingTitle = ref(false);
+const inlineName = ref('');
+const titleInputRef = ref<HTMLInputElement | null>(null);
+const savingTitle = ref(false);
 
-function startEditMeta(): void {
+async function startEditTitle(): Promise<void> {
   if (!project.value) return;
-  metaName.value = project.value.name;
-  metaDesc.value = project.value.description;
-  editingMeta.value = true;
+  inlineName.value = project.value.name;
+  editingTitle.value = true;
+  await nextTick();
+  titleInputRef.value?.focus();
+  titleInputRef.value?.select();
 }
 
-async function saveMeta(): Promise<void> {
-  const name = metaName.value.trim();
-  if (!name || savingMeta.value) return;
-  savingMeta.value = true;
+function cancelEditTitle(): void {
+  editingTitle.value = false;
+}
+
+async function commitEditTitle(): Promise<void> {
+  if (!editingTitle.value || savingTitle.value) return;
+  const nextName = inlineName.value.trim();
+  if (!nextName || nextName === project.value?.name) {
+    editingTitle.value = false;
+    return;
+  }
+  savingTitle.value = true;
   try {
-    await store.updateProject(props.projectId, {
-      name,
-      description: metaDesc.value.trim(),
-    });
-    editingMeta.value = false;
+    await store.updateProject(props.projectId, { name: nextName });
+    editingTitle.value = false;
   } finally {
-    savingMeta.value = false;
+    savingTitle.value = false;
+  }
+}
+
+function onTitleKeydown(event: KeyboardEvent): void {
+  if (isImeKeyEvent(event)) return;
+  if (event.key === 'Enter') {
+    event.preventDefault();
+    void commitEditTitle();
+  } else if (event.key === 'Escape') {
+    event.preventDefault();
+    cancelEditTitle();
+  }
+}
+
+const editingDesc = ref(false);
+const inlineDesc = ref('');
+const descInputRef = ref<HTMLTextAreaElement | null>(null);
+const savingDesc = ref(false);
+
+async function startEditDesc(): Promise<void> {
+  if (!project.value) return;
+  inlineDesc.value = project.value.description;
+  editingDesc.value = true;
+  await nextTick();
+  descInputRef.value?.focus();
+}
+
+function cancelEditDesc(): void {
+  editingDesc.value = false;
+}
+
+async function commitEditDesc(): Promise<void> {
+  if (!editingDesc.value || savingDesc.value) return;
+  const nextDesc = inlineDesc.value.trim();
+  if (nextDesc === (project.value?.description ?? '')) {
+    editingDesc.value = false;
+    return;
+  }
+  savingDesc.value = true;
+  try {
+    await store.updateProject(props.projectId, { description: nextDesc });
+    editingDesc.value = false;
+  } finally {
+    savingDesc.value = false;
+  }
+}
+
+function onDescKeydown(event: KeyboardEvent): void {
+  if (isImeKeyEvent(event)) return;
+  if (event.key === 'Enter' && !event.shiftKey) {
+    event.preventDefault();
+    void commitEditDesc();
+  } else if (event.key === 'Escape') {
+    event.preventDefault();
+    cancelEditDesc();
   }
 }
 
@@ -86,191 +158,338 @@ async function saveInstructions(): Promise<void> {
   }
 }
 
-const activeMemoryFile = ref('');
-const activeMemoryIsIndex = ref(false);
-const activeMemoryIsNew = ref(false);
-const memoryContentDraft = ref('');
-const memoryLoading = ref(false);
-const savingMemory = ref(false);
-
-async function openMemoryEditor(entry: AppProjectMemoryEntry): Promise<void> {
-  activeMemoryFile.value = entry.file;
-  activeMemoryIsIndex.value = entry.isIndex;
-  activeMemoryIsNew.value = false;
-  memoryContentDraft.value = entry.content ?? '';
-  subView.value = 'memory';
-  memoryLoading.value = true;
-  try {
-    const detail = await store.readMemory(props.projectId, entry.file);
-    memoryContentDraft.value = detail.content;
-  } finally {
-    memoryLoading.value = false;
-  }
-}
-
-function openNewMemoryNote(): void {
-  activeMemoryFile.value = '';
-  activeMemoryIsIndex.value = false;
-  activeMemoryIsNew.value = true;
-  memoryContentDraft.value = '';
-  subView.value = 'memory';
-}
-
-async function saveMemory(): Promise<void> {
-  const rawName = activeMemoryFile.value.trim();
-  if (!rawName || savingMemory.value) return;
-  const file = rawName.endsWith('.md') ? rawName : `${rawName}.md`;
-  savingMemory.value = true;
-  try {
-    await store.writeMemory(props.projectId, file, memoryContentDraft.value);
-    subView.value = 'main';
-  } finally {
-    savingMemory.value = false;
-  }
-}
-
-async function deleteMemoryEntry(file: string): Promise<void> {
-  const ok = await confirm({
-    title: t('projects.panel.memory.deleteTopic'),
-    message: t('projects.panel.memory.deleteConfirm', { file }),
-    confirmLabel: t('projects.panel.memory.deleteTopic'),
-    cancelLabel: t('projects.panel.cancel'),
-    variant: 'danger',
-  });
-  if (!ok) return;
-  await store.deleteMemory(props.projectId, file);
-  if (subView.value === 'memory' && activeMemoryFile.value === file) {
-    subView.value = 'main';
-  }
-}
-
-const fileInputRef = ref<HTMLInputElement | null>(null);
 const dragOver = ref(false);
-const uploading = ref(false);
-const pasteNotice = ref('');
-let pasteNoticeTimer: ReturnType<typeof setTimeout> | null = null;
+const dragDepth = ref(0);
+const pinningContext = ref(false);
+const contextNotice = ref('');
+let contextNoticeTimer: ReturnType<typeof setTimeout> | null = null;
 
-function showPasteNotice(name: string): void {
-  pasteNotice.value = t('projects.panel.files.pasteSuccess', { name });
-  if (pasteNoticeTimer !== null) clearTimeout(pasteNoticeTimer);
-  pasteNoticeTimer = setTimeout(() => {
-    pasteNotice.value = '';
-  }, 2800);
+function showContextNotice(message: string): void {
+  contextNotice.value = message;
+  if (contextNoticeTimer !== null) clearTimeout(contextNoticeTimer);
+  contextNoticeTimer = setTimeout(() => {
+    contextNotice.value = '';
+  }, 3200);
 }
 
-async function uploadBlobFiles(fileList: Iterable<File>): Promise<void> {
-  const files = Array.from(fileList);
-  if (files.length === 0) return;
-  uploading.value = true;
+interface DesktopOpenDialogBridge {
+  showOpenDialog?: (opts: Record<string, unknown>) => Promise<{ canceled: boolean; filePaths: string[] }>;
+}
+
+function desktopDialogBridge(): DesktopOpenDialogBridge | undefined {
+  if (typeof window === 'undefined') return undefined;
+  return (window as { kimiDesktop?: DesktopOpenDialogBridge }).kimiDesktop;
+}
+
+async function pickNativeFilePaths(opts: { defaultPath?: string; multiple?: boolean }): Promise<string[]> {
+  const showOpenDialog = desktopDialogBridge()?.showOpenDialog;
+  if (typeof showOpenDialog !== 'function') return [];
   try {
-    for (const file of files) {
-      const saved = await store.uploadFile(props.projectId, { file, name: file.name });
-      showPasteNotice(saved.name);
+    const result = await showOpenDialog({
+      title: t('projects.panel.context.fileInputTitle'),
+      ...(opts.defaultPath !== undefined ? { defaultPath: opts.defaultPath } : {}),
+      properties: opts.multiple
+        ? ['openFile', 'showHiddenFiles', 'multiSelections']
+        : ['openFile', 'showHiddenFiles'],
+    });
+    return result.canceled ? [] : result.filePaths;
+  } catch {
+    return [];
+  }
+}
+
+function extractHttpUrl(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.includes('\n')) return null;
+  if (/^https?:\/\/\S+$/i.test(trimmed)) return trimmed;
+  return null;
+}
+
+async function ensureFileAccessAndPin(rawPath: string, customName?: string): Promise<boolean> {
+  const candidate = rawPath.trim();
+  if (!candidate) return false;
+  let targetPath = candidate;
+  const inspection = await store.checkFileAccess(props.projectId, targetPath);
+
+  if (inspection.status === 'not_found') {
+    showContextNotice(t('projects.panel.context.notFoundError', { path: inspection.resolvedPath }));
+    return false;
+  }
+
+  if (inspection.status === 'outside_workspace') {
+    const granted = await confirm({
+      title: t('projects.panel.context.accessConfirmTitle'),
+      message: t('projects.panel.context.accessConfirmBody', { path: inspection.resolvedPath }),
+      confirmLabel: t('projects.panel.context.accessGrantButton'),
+      cancelLabel: t('projects.panel.cancel'),
+      variant: 'primary',
+    });
+    if (!granted) return false;
+    await store.grantFileAccess(props.projectId, inspection.resolvedPath);
+    targetPath = inspection.resolvedPath;
+  } else if (inspection.status === 'os_permission_denied') {
+    const pick = await confirm({
+      title: t('projects.panel.context.osPermissionTitle'),
+      message: t('projects.panel.context.osPermissionBody', { path: inspection.resolvedPath }),
+      confirmLabel: t('projects.panel.context.osPermissionPickButton'),
+      cancelLabel: t('projects.panel.cancel'),
+      variant: 'primary',
+    });
+    if (!pick) return false;
+    const picked = await pickNativeFilePaths({ defaultPath: inspection.resolvedPath });
+    if (picked.length === 0) return false;
+    targetPath = picked[0]!;
+    await store.grantFileAccess(props.projectId, targetPath);
+  } else {
+    targetPath = inspection.resolvedPath;
+  }
+
+  await store.addFile(props.projectId, {
+    kind: 'file',
+    path: targetPath,
+    ...(customName !== undefined && customName.trim().length > 0 ? { name: customName.trim() } : {}),
+  });
+  return true;
+}
+
+async function handleDroppedOrPastedTransfer(dt: DataTransfer): Promise<boolean> {
+  const files = Array.from(dt.files ?? []);
+  if (files.length > 0) {
+    pinningContext.value = true;
+    try {
+      let handledAny = false;
+      for (const file of files) {
+        const directPath = (file as File & { path?: string }).path || resolveFilePath(file);
+        if (directPath) {
+          await ensureFileAccessAndPin(directPath);
+          handledAny = true;
+        } else if (file.type.startsWith('text/') || /\.(md|txt|json|ya?ml|csv|ts|tsx|js|py|rs|go|vue)$/i.test(file.name)) {
+          const text = await file.text();
+          if (text.trim().length > 0) {
+            await store.addFile(props.projectId, {
+              kind: 'text',
+              name: file.name,
+              content: text,
+            });
+            handledAny = true;
+          }
+        }
+      }
+      if (handledAny) return true;
+    } finally {
+      pinningContext.value = false;
     }
-  } finally {
-    uploading.value = false;
   }
+
+  const uriList = dt.getData('text/uri-list') ?? '';
+  const firstUri = uriList
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .find((line) => line.length > 0 && !line.startsWith('#'));
+  if (firstUri) {
+    const httpUrl = extractHttpUrl(firstUri);
+    if (httpUrl) {
+      await store.addFile(props.projectId, { kind: 'link', url: httpUrl });
+      return true;
+    }
+    if (firstUri.startsWith('file://')) {
+      try {
+        const fileUrl = new URL(firstUri);
+        const decodedPath = decodeURIComponent(fileUrl.pathname);
+        if (decodedPath) {
+          await ensureFileAccessAndPin(decodedPath);
+          return true;
+        }
+      } catch {
+      }
+    }
+  }
+
+  const plainText = dt.getData('text/plain') ?? '';
+  if (plainText.trim().length > 0) {
+    const httpUrl = extractHttpUrl(plainText);
+    if (httpUrl) {
+      await store.addFile(props.projectId, { kind: 'link', url: httpUrl });
+      return true;
+    }
+    await store.addFile(props.projectId, {
+      kind: 'text',
+      content: plainText.trim(),
+    });
+    return true;
+  }
+
+  return false;
 }
 
-function onFileInputChange(event: Event): void {
-  const input = event.target as HTMLInputElement;
-  if (input.files && input.files.length > 0) {
-    void uploadBlobFiles(input.files);
-    input.value = '';
-  }
+function onDragEnter(): void {
+  dragDepth.value += 1;
+  dragOver.value = true;
 }
 
-function onDropFiles(event: DragEvent): void {
+function onDragLeave(): void {
+  dragDepth.value = Math.max(0, dragDepth.value - 1);
+  if (dragDepth.value === 0) dragOver.value = false;
+}
+
+function onDropContext(event: DragEvent): void {
+  dragDepth.value = 0;
   dragOver.value = false;
-  const files = event.dataTransfer?.files;
-  if (files && files.length > 0) {
-    void uploadBlobFiles(files);
-  }
+  if (!event.dataTransfer) return;
+  void handleDroppedOrPastedTransfer(event.dataTransfer);
 }
 
 function onPanelPaste(event: ClipboardEvent): void {
-  if (subView.value !== 'main' || editingMeta.value || textModalOpen.value || linkModalOpen.value) return;
+  if (
+    subView.value !== 'main' ||
+    editingTitle.value ||
+    editingDesc.value ||
+    fileModalOpen.value ||
+    linkModalOpen.value ||
+    textModalOpen.value
+  ) {
+    return;
+  }
   const target = event.target as HTMLElement | null;
   if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
     return;
   }
-  const items = event.clipboardData?.files;
-  if (items && items.length > 0) {
-    event.preventDefault();
-    void uploadBlobFiles(items);
+  if (!event.clipboardData) return;
+  event.preventDefault();
+  void handleDroppedOrPastedTransfer(event.clipboardData);
+}
+
+const fileModalOpen = ref(false);
+const filePathDraft = ref('');
+const savingFileModal = ref(false);
+
+async function handleAddFileClick(): Promise<void> {
+  if (hasDesktopBridge() && typeof desktopDialogBridge()?.showOpenDialog === 'function') {
+    const paths = await pickNativeFilePaths({ multiple: true });
+    if (paths.length === 0) return;
+    pinningContext.value = true;
+    try {
+      for (const path of paths) {
+        await ensureFileAccessAndPin(path);
+      }
+    } finally {
+      pinningContext.value = false;
+    }
     return;
   }
-  const text = event.clipboardData?.getData('text/plain') ?? '';
-  if (text.trim().length >= 64) {
-    event.preventDefault();
-    const stamp = new Date().toISOString().slice(11, 19).replaceAll(':', '');
-    const name = `pasted-${stamp}.txt`;
-    void store.addFile(props.projectId, { kind: 'uploaded', name, content: text }).then((saved) => {
-      showPasteNotice(saved.name);
-    });
-  }
+  filePathDraft.value = '';
+  fileModalOpen.value = true;
 }
 
-const textModalOpen = ref(false);
-const textName = ref('');
-const textContent = ref('');
-const savingTextFile = ref(false);
-
-function openAddTextModal(): void {
-  textName.value = '';
-  textContent.value = '';
-  textModalOpen.value = true;
-}
-
-async function submitTextFile(): Promise<void> {
-  const name = textName.value.trim();
-  if (!name || savingTextFile.value) return;
-  savingTextFile.value = true;
+async function submitFileModal(): Promise<void> {
+  const path = filePathDraft.value.trim();
+  if (!path || savingFileModal.value) return;
+  savingFileModal.value = true;
   try {
-    await store.addFile(props.projectId, {
-      kind: 'uploaded',
-      name,
-      content: textContent.value,
-    });
-    textModalOpen.value = false;
+    const ok = await ensureFileAccessAndPin(path);
+    if (ok) fileModalOpen.value = false;
   } finally {
-    savingTextFile.value = false;
+    savingFileModal.value = false;
   }
 }
 
 const linkModalOpen = ref(false);
-const linkPath = ref('');
-const linkNote = ref('');
-const savingLinkFile = ref(false);
+const linkUrlDraft = ref('');
+const linkNameDraft = ref('');
+const savingLinkModal = ref(false);
 
 function openLinkModal(): void {
-  linkPath.value = '';
-  linkNote.value = '';
+  linkUrlDraft.value = '';
+  linkNameDraft.value = '';
   linkModalOpen.value = true;
 }
 
-async function submitLinkFile(): Promise<void> {
-  const path = linkPath.value.trim();
-  if (!path || savingLinkFile.value) return;
-  savingLinkFile.value = true;
+async function submitLinkModal(): Promise<void> {
+  const url = linkUrlDraft.value.trim();
+  if (!url || savingLinkModal.value) return;
+  savingLinkModal.value = true;
   try {
     await store.addFile(props.projectId, {
-      kind: 'workspace',
-      path,
-      note: linkNote.value.trim() || undefined,
+      kind: 'link',
+      url,
+      ...(linkNameDraft.value.trim().length > 0 ? { name: linkNameDraft.value.trim() } : {}),
     });
     linkModalOpen.value = false;
   } finally {
-    savingLinkFile.value = false;
+    savingLinkModal.value = false;
   }
 }
 
-async function removeProjectFile(fileId: string): Promise<void> {
+const textModalOpen = ref(false);
+const textNameDraft = ref('');
+const textContentDraft = ref('');
+const savingTextModal = ref(false);
+
+function openAddTextModal(): void {
+  textNameDraft.value = '';
+  textContentDraft.value = '';
+  textModalOpen.value = true;
+}
+
+async function submitTextModal(): Promise<void> {
+  const content = textContentDraft.value.trim();
+  if (!content || savingTextModal.value) return;
+  savingTextModal.value = true;
+  try {
+    await store.addFile(props.projectId, {
+      kind: 'text',
+      content,
+      ...(textNameDraft.value.trim().length > 0 ? { name: textNameDraft.value.trim() } : {}),
+    });
+    textModalOpen.value = false;
+  } finally {
+    savingTextModal.value = false;
+  }
+}
+
+async function removeContextItem(fileId: string): Promise<void> {
   await store.deleteFile(props.projectId, fileId);
 }
 
+function contextIconFor(item: AppProjectFile): string {
+  switch (item.kind) {
+    case 'link':
+      return 'globe';
+    case 'text':
+      return 'typography';
+    case 'file':
+    default:
+      return 'file-text';
+  }
+}
+
+function contextKindLabelFor(item: AppProjectFile): string {
+  switch (item.kind) {
+    case 'link':
+      return t('projects.panel.context.kindLink');
+    case 'text':
+      return t('projects.panel.context.kindText');
+    case 'file':
+    default:
+      return t('projects.panel.context.kindFile');
+  }
+}
+
+function contextSubtitleFor(item: AppProjectFile): string {
+  if (item.kind === 'text') {
+    const firstLine = (item.content ?? '').split(/\r?\n/).find((line) => line.trim().length > 0)?.trim() ?? '';
+    return firstLine.length > 72 ? `${firstLine.slice(0, 72)}…` : firstLine;
+  }
+  return item.path;
+}
+
+function formatAddedAt(iso: string): string {
+  return t('projects.panel.context.addedAt', {
+    time: formatTime((key, params) => t(key, params as never), iso),
+  });
+}
+
 const roleName = ref('');
-const roleIsNew = ref(true);
 const roleDesc = ref('');
 const roleModel = ref('');
 const roleThinking = ref('');
@@ -298,22 +517,16 @@ function modelDisplayLabel(modelId: string | undefined): string {
   return found?.displayName || found?.model || modelId;
 }
 
-function openRoleEditor(role?: AppProjectRole): void {
-  if (role) {
-    roleName.value = role.name;
-    roleIsNew.value = false;
-    roleDesc.value = role.description;
-    roleModel.value = role.model ?? '';
-    roleThinking.value = role.thinking ?? '';
-    rolePrompt.value = role.prompt;
-  } else {
-    roleName.value = '';
-    roleIsNew.value = true;
-    roleDesc.value = '';
-    roleModel.value = '';
-    roleThinking.value = '';
-    rolePrompt.value = '';
-  }
+function handleCreateRoleConversational(): void {
+  emit('requestCreateRole', t('projects.panel.roles.createRolePrompt'));
+}
+
+function openExistingRoleEditor(role: AppProjectRole): void {
+  roleName.value = role.name;
+  roleDesc.value = role.description;
+  roleModel.value = role.model ?? '';
+  roleThinking.value = role.thinking ?? '';
+  rolePrompt.value = role.prompt;
   subView.value = 'role';
 }
 
@@ -367,52 +580,61 @@ const instructionsPreview = computed(() => {
     class="pp-root"
     tabindex="-1"
     @paste="onPanelPaste"
-    @dragover.prevent="dragOver = true"
-    @dragleave.self="dragOver = false"
-    @drop.prevent="onDropFiles"
+    @dragenter.prevent="onDragEnter"
+    @dragover.prevent
+    @dragleave.prevent="onDragLeave"
+    @drop.prevent="onDropContext"
   >
-    <input
-      ref="fileInputRef"
-      type="file"
-      multiple
-      class="pp-hidden-input"
-      @change="onFileInputChange"
-    />
-
     <Transition name="proj-slide" mode="out-in">
       <div v-if="subView === 'main'" key="main" class="pp-pane">
         <header class="pp-head">
-          <div v-if="!editingMeta" class="pp-head-row">
-            <div class="pp-title-group">
-              <h2 class="pp-title">{{ project?.name || t('projects.panel.untitled') }}</h2>
-              <p v-if="project?.description" class="pp-desc">{{ project.description }}</p>
-            </div>
-            <div class="pp-head-actions">
-              <Tooltip :text="t('projects.panel.editMeta')">
-                <IconButton size="sm" :label="t('projects.panel.editMeta')" @click="startEditMeta">
-                  <Icon name="pencil" size="sm" />
-                </IconButton>
-              </Tooltip>
-              <Tooltip :text="t('projects.panel.openInHub')">
-                <IconButton size="sm" :label="t('projects.panel.openInHub')" @click="emit('openHub')">
-                  <Icon name="folder-tree" size="sm" />
-                </IconButton>
-              </Tooltip>
-            </div>
-          </div>
+          <div class="pp-title-group">
+            <input
+              v-if="editingTitle"
+              ref="titleInputRef"
+              v-model="inlineName"
+              class="pp-inline-title-input"
+              :placeholder="t('projects.panel.namePlaceholder')"
+              :disabled="savingTitle"
+              @blur="commitEditTitle"
+              @keydown="onTitleKeydown"
+            />
+            <h2
+              v-else
+              class="pp-title pp-inline-editable"
+              role="button"
+              tabindex="0"
+              :title="t('projects.panel.clickToEditName')"
+              @click="startEditTitle"
+              @keydown.enter.prevent="startEditTitle"
+            >
+              {{ project?.name || t('projects.panel.untitled') }}
+            </h2>
 
-          <form v-else class="pp-meta-form" @submit.prevent="saveMeta">
-            <Input v-model="metaName" :placeholder="t('projects.panel.namePlaceholder')" autofocus />
-            <Input v-model="metaDesc" :placeholder="t('projects.panel.descriptionPlaceholder')" />
-            <div class="pp-meta-btns">
-              <Button type="button" variant="secondary" size="xs" @click="editingMeta = false">
-                {{ t('projects.panel.cancel') }}
-              </Button>
-              <Button type="submit" variant="primary" size="xs" :disabled="!metaName.trim() || savingMeta" :loading="savingMeta">
-                {{ t('projects.panel.save') }}
-              </Button>
-            </div>
-          </form>
+            <textarea
+              v-if="editingDesc"
+              ref="descInputRef"
+              v-model="inlineDesc"
+              class="pp-inline-desc-input"
+              rows="2"
+              :placeholder="t('projects.panel.descriptionPlaceholder')"
+              :disabled="savingDesc"
+              @blur="commitEditDesc"
+              @keydown="onDescKeydown"
+            />
+            <p
+              v-else
+              class="pp-desc pp-inline-editable"
+              :class="{ 'is-placeholder': !project?.description }"
+              role="button"
+              tabindex="0"
+              :title="t('projects.panel.clickToEditDescription')"
+              @click="startEditDesc"
+              @keydown.enter.prevent="startEditDesc"
+            >
+              {{ project?.description || t('projects.panel.clickToEditDescription') }}
+            </p>
+          </div>
         </header>
 
         <section class="pp-section">
@@ -430,89 +652,73 @@ const instructionsPreview = computed(() => {
 
         <section class="pp-section">
           <div class="pp-sec-head">
-            <h3 class="pp-sec-title">{{ t('projects.panel.memory.title') }}</h3>
-            <button type="button" class="pp-sec-action" @click="openNewMemoryNote">
-              <Icon name="plus" size="sm" />
-              <span>{{ t('projects.panel.memory.addTopic') }}</span>
-            </button>
-          </div>
-          <div v-if="(project?.memory.length ?? 0) === 0" class="pp-empty-row">
-            {{ t('projects.panel.memory.empty') }}
-          </div>
-          <div v-else class="pp-list">
-            <div
-              v-for="entry in project?.memory ?? []"
-              :key="entry.file"
-              class="pp-row"
-              role="button"
-              tabindex="0"
-              @click="openMemoryEditor(entry)"
-              @keydown.enter.prevent="openMemoryEditor(entry)"
-            >
-              <Icon name="file-text" size="sm" class="pp-row-ic" aria-hidden="true" />
-              <span class="pp-row-name">{{ entry.file }}</span>
-              <span v-if="entry.isIndex" class="pp-pill">{{ t('projects.panel.memory.indexBadge') }}</span>
-              <span class="pp-row-spacer" />
-              <span class="pp-row-meta">{{ formatBytes(entry.size) }}</span>
-              <IconButton
-                v-if="!entry.isIndex"
-                size="sm"
-                class="pp-row-del"
-                :label="t('projects.panel.memory.deleteTopic')"
-                @click.stop="deleteMemoryEntry(entry.file)"
-              >
-                <Icon name="trash" size="sm" />
-              </IconButton>
-            </div>
-          </div>
-        </section>
-
-        <section class="pp-section">
-          <div class="pp-sec-head">
-            <h3 class="pp-sec-title">{{ t('projects.panel.files.title') }}</h3>
+            <h3 class="pp-sec-title">{{ t('projects.panel.context.title') }}</h3>
             <div class="pp-sec-actions">
-              <button type="button" class="pp-sec-action" :disabled="uploading" @click="fileInputRef?.click()">
+              <button
+                type="button"
+                class="pp-sec-action"
+                :disabled="pinningContext"
+                @click="handleAddFileClick"
+              >
                 <Icon name="plus" size="sm" />
-                <span>{{ t('projects.panel.files.upload') }}</span>
-              </button>
-              <button type="button" class="pp-sec-action" @click="openAddTextModal">
-                <span>{{ t('projects.panel.files.addText') }}</span>
+                <span>{{ t('projects.panel.context.addFile') }}</span>
               </button>
               <button type="button" class="pp-sec-action" @click="openLinkModal">
                 <Icon name="link" size="sm" />
-                <span>{{ t('projects.panel.files.linkWorkspace') }}</span>
+                <span>{{ t('projects.panel.context.addLink') }}</span>
+              </button>
+              <button type="button" class="pp-sec-action" @click="openAddTextModal">
+                <span>{{ t('projects.panel.context.addText') }}</span>
               </button>
             </div>
           </div>
 
-          <div v-if="pasteNotice" class="pp-paste-notice" role="status">{{ pasteNotice }}</div>
+          <div v-if="contextNotice" class="pp-paste-notice" role="status">{{ contextNotice }}</div>
 
-          <div class="pp-drop-area" :class="{ active: dragOver }">
-            <div v-if="(project?.files.length ?? 0) === 0" class="pp-empty-row">
-              {{ t('projects.panel.files.empty') }}
+          <div class="pp-bookmarks-box" :class="{ active: dragOver }">
+            <div v-if="dragOver" class="pp-drop-banner">
+              <Icon name="pin" size="sm" />
+              <span>{{ t('projects.panel.context.dropActiveHint') }}</span>
             </div>
-            <div v-else class="pp-list">
+
+            <div v-else-if="(project?.files.length ?? 0) === 0" class="pp-bookmarks-empty">
+              <Icon name="pin" size="sm" class="pp-bookmarks-empty-ic" aria-hidden="true" />
+              <span>{{ t('projects.panel.context.empty') }}</span>
+            </div>
+
+            <div v-else class="pp-bookmark-list">
               <div
-                v-for="file in project?.files ?? []"
-                :key="file.id"
-                class="pp-row"
+                v-for="item in project?.files ?? []"
+                :key="item.id"
+                class="pp-bookmark-row"
                 role="button"
                 tabindex="0"
-                @click="emit('previewFile', file)"
-                @keydown.enter.prevent="emit('previewFile', file)"
+                @click="emit('previewFile', item)"
+                @keydown.enter.prevent="emit('previewFile', item)"
               >
-                <Icon :name="file.kind === 'workspace' ? 'link' : 'file-text'" size="sm" class="pp-row-ic" aria-hidden="true" />
-                <span class="pp-row-name">{{ file.name }}</span>
-                <span class="pp-pill">{{ file.kind === 'workspace' ? t('projects.panel.files.workspaceKind') : t('projects.panel.files.uploadedKind') }}</span>
-                <span class="pp-row-spacer" />
-                <span v-if="file.size !== undefined" class="pp-row-meta">{{ formatBytes(file.size) }}</span>
+                <span class="pp-bookmark-ic" aria-hidden="true">
+                  <Icon :name="contextIconFor(item)" size="sm" />
+                </span>
+                <div class="pp-bookmark-main">
+                  <div class="pp-bookmark-top">
+                    <span class="pp-bookmark-name">{{ item.name }}</span>
+                    <span class="pp-pill">{{ contextKindLabelFor(item) }}</span>
+                  </div>
+                  <div class="pp-bookmark-sub">
+                    <span v-if="contextSubtitleFor(item)" class="pp-bookmark-path" :title="contextSubtitleFor(item)">
+                      {{ contextSubtitleFor(item) }}
+                    </span>
+                    <span v-if="contextSubtitleFor(item)" class="pp-bookmark-dot" aria-hidden="true">·</span>
+                    <span class="pp-bookmark-time">{{ formatAddedAt(item.createdAt) }}</span>
+                  </div>
+                </div>
                 <IconButton
                   size="sm"
                   class="pp-row-del"
-                  :label="t('projects.panel.files.remove')"
-                  @click.stop="removeProjectFile(file.id)"
+                  :label="t('projects.panel.context.remove')"
+                  @click.stop="removeContextItem(item.id)"
                 >
-                  <Icon name="trash" size="sm" />
+                  <Icon name="unpin" size="sm" />
                 </IconButton>
               </div>
             </div>
@@ -544,7 +750,7 @@ const instructionsPreview = computed(() => {
         <section class="pp-section pp-roles-section">
           <div v-if="(project?.roles.length ?? 0) === 0" class="pp-roles-collapsed">
             <span class="pp-roles-collapsed-label">{{ t('projects.panel.roles.emptyRow') }}</span>
-            <button type="button" class="pp-sec-action" @click="openRoleEditor()">
+            <button type="button" class="pp-sec-action" @click="handleCreateRoleConversational">
               <Icon name="plus" size="sm" />
               <span>{{ t('projects.panel.roles.addRole') }}</span>
             </button>
@@ -552,7 +758,7 @@ const instructionsPreview = computed(() => {
           <template v-else>
             <div class="pp-sec-head">
               <h3 class="pp-sec-title">{{ t('projects.panel.roles.title') }}</h3>
-              <button type="button" class="pp-sec-action" @click="openRoleEditor()">
+              <button type="button" class="pp-sec-action" @click="handleCreateRoleConversational">
                 <Icon name="plus" size="sm" />
                 <span>{{ t('projects.panel.roles.addRole') }}</span>
               </button>
@@ -564,8 +770,8 @@ const instructionsPreview = computed(() => {
                 class="pp-row"
                 role="button"
                 tabindex="0"
-                @click="openRoleEditor(role)"
-                @keydown.enter.prevent="openRoleEditor(role)"
+                @click="openExistingRoleEditor(role)"
+                @keydown.enter.prevent="openExistingRoleEditor(role)"
               >
                 <Icon name="robot" size="sm" class="pp-row-ic" aria-hidden="true" />
                 <div class="pp-role-text">
@@ -613,55 +819,17 @@ const instructionsPreview = computed(() => {
         </div>
       </div>
 
-      <div v-else-if="subView === 'memory'" key="memory" class="pp-pane pp-subview">
-        <header class="pp-sub-head">
-          <button type="button" class="pp-back-btn" @click="subView = 'main'">
-            <Icon name="chevron-left" size="sm" />
-            <span>{{ t('projects.panel.back') }}</span>
-          </button>
-          <span class="pp-sub-title">{{ activeMemoryIsNew ? t('projects.panel.memory.addTopic') : activeMemoryFile }}</span>
-        </header>
-        <Input
-          v-if="activeMemoryIsNew"
-          v-model="activeMemoryFile"
-          :placeholder="t('projects.panel.memory.topicNamePlaceholder')"
-          autofocus
-        />
-        <Textarea
-          v-model="memoryContentDraft"
-          class="pp-editor-area"
-          :rows="16"
-          :disabled="memoryLoading"
-          :placeholder="t('projects.panel.memory.contentPlaceholder')"
-        />
-        <div class="pp-sub-foot">
-          <span v-if="activeMemoryIsIndex" class="pp-protected-hint">{{ t('projects.panel.memory.protectedHint') }}</span>
-          <span class="pp-row-spacer" />
-          <Button variant="secondary" @click="subView = 'main'">
-            {{ t('projects.panel.cancel') }}
-          </Button>
-          <Button
-            variant="primary"
-            :disabled="!activeMemoryFile.trim() || savingMemory"
-            :loading="savingMemory"
-            @click="saveMemory"
-          >
-            {{ savingMemory ? t('projects.panel.saving') : t('projects.panel.save') }}
-          </Button>
-        </div>
-      </div>
-
       <div v-else key="role" class="pp-pane pp-subview">
         <header class="pp-sub-head">
           <button type="button" class="pp-back-btn" @click="subView = 'main'">
             <Icon name="chevron-left" size="sm" />
             <span>{{ t('projects.panel.back') }}</span>
           </button>
-          <span class="pp-sub-title">{{ roleIsNew ? t('projects.panel.roles.addRole') : roleName }}</span>
+          <span class="pp-sub-title">{{ roleName }}</span>
         </header>
         <div class="pp-role-form">
           <Field :label="t('projects.panel.roles.nameLabel')">
-            <Input v-model="roleName" :disabled="!roleIsNew" :placeholder="t('projects.panel.roles.namePlaceholder')" />
+            <Input v-model="roleName" disabled :placeholder="t('projects.panel.roles.namePlaceholder')" />
           </Field>
           <Field :label="t('projects.panel.roles.descriptionLabel')">
             <Input v-model="roleDesc" :placeholder="t('projects.panel.roles.descriptionPlaceholder')" />
@@ -708,38 +876,54 @@ const instructionsPreview = computed(() => {
       </div>
     </Transition>
 
-    <Dialog :open="textModalOpen" :title="t('projects.panel.files.textModalTitle')" @close="textModalOpen = false">
-      <form class="pp-modal-form" @submit.prevent="submitTextFile">
-        <Field :label="t('projects.panel.files.textNameLabel')">
-          <Input v-model="textName" :placeholder="t('projects.panel.files.textNamePlaceholder')" autofocus />
-        </Field>
-        <Field :label="t('projects.panel.files.textContentLabel')">
-          <Textarea v-model="textContent" class="pp-editor-area" :rows="8" :placeholder="t('projects.panel.files.textContentPlaceholder')" />
+    <Dialog :open="fileModalOpen" :title="t('projects.panel.context.fileInputTitle')" @close="fileModalOpen = false">
+      <form class="pp-modal-form" @submit.prevent="submitFileModal">
+        <Field :label="t('projects.panel.context.filePathLabel')">
+          <Input v-model="filePathDraft" :placeholder="t('projects.panel.context.filePathPlaceholder')" autofocus />
         </Field>
         <div class="pp-sub-foot">
-          <Button type="button" variant="secondary" @click="textModalOpen = false">
+          <Button type="button" variant="secondary" @click="fileModalOpen = false">
             {{ t('projects.panel.cancel') }}
           </Button>
-          <Button type="submit" variant="primary" :disabled="!textName.trim() || savingTextFile" :loading="savingTextFile">
+          <Button type="submit" variant="primary" :disabled="!filePathDraft.trim() || savingFileModal" :loading="savingFileModal">
             {{ t('projects.panel.save') }}
           </Button>
         </div>
       </form>
     </Dialog>
 
-    <Dialog :open="linkModalOpen" :title="t('projects.panel.files.linkModalTitle')" @close="linkModalOpen = false">
-      <form class="pp-modal-form" @submit.prevent="submitLinkFile">
-        <Field :label="t('projects.panel.files.linkPathLabel')">
-          <Input v-model="linkPath" :placeholder="t('projects.panel.files.linkPathPlaceholder')" autofocus />
+    <Dialog :open="linkModalOpen" :title="t('projects.panel.context.linkModalTitle')" @close="linkModalOpen = false">
+      <form class="pp-modal-form" @submit.prevent="submitLinkModal">
+        <Field :label="t('projects.panel.context.linkUrlLabel')">
+          <Input v-model="linkUrlDraft" :placeholder="t('projects.panel.context.linkUrlPlaceholder')" autofocus />
         </Field>
-        <Field :label="t('projects.panel.files.linkNoteLabel')">
-          <Input v-model="linkNote" :placeholder="t('projects.panel.files.linkNotePlaceholder')" />
+        <Field :label="t('projects.panel.context.linkNameLabel')">
+          <Input v-model="linkNameDraft" :placeholder="t('projects.panel.context.linkNamePlaceholder')" />
         </Field>
         <div class="pp-sub-foot">
           <Button type="button" variant="secondary" @click="linkModalOpen = false">
             {{ t('projects.panel.cancel') }}
           </Button>
-          <Button type="submit" variant="primary" :disabled="!linkPath.trim() || savingLinkFile" :loading="savingLinkFile">
+          <Button type="submit" variant="primary" :disabled="!linkUrlDraft.trim() || savingLinkModal" :loading="savingLinkModal">
+            {{ t('projects.panel.save') }}
+          </Button>
+        </div>
+      </form>
+    </Dialog>
+
+    <Dialog :open="textModalOpen" :title="t('projects.panel.context.textModalTitle')" @close="textModalOpen = false">
+      <form class="pp-modal-form" @submit.prevent="submitTextModal">
+        <Field :label="t('projects.panel.context.textNameLabel')">
+          <Input v-model="textNameDraft" :placeholder="t('projects.panel.context.textNamePlaceholder')" autofocus />
+        </Field>
+        <Field :label="t('projects.panel.context.textContentLabel')">
+          <Textarea v-model="textContentDraft" class="pp-editor-area" :rows="8" :placeholder="t('projects.panel.context.textContentPlaceholder')" />
+        </Field>
+        <div class="pp-sub-foot">
+          <Button type="button" variant="secondary" @click="textModalOpen = false">
+            {{ t('projects.panel.cancel') }}
+          </Button>
+          <Button type="submit" variant="primary" :disabled="!textContentDraft.trim() || savingTextModal" :loading="savingTextModal">
             {{ t('projects.panel.save') }}
           </Button>
         </div>
@@ -756,20 +940,11 @@ const instructionsPreview = computed(() => {
   outline: none;
   font-family: var(--font-ui);
 }
-.pp-hidden-input {
-  display: none;
-}
 .pp-pane {
   padding: var(--space-5) var(--space-5) var(--space-8);
   display: flex;
   flex-direction: column;
   gap: var(--space-5);
-}
-.pp-head-row {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--space-3);
 }
 .pp-title-group {
   min-width: 0;
@@ -777,34 +952,59 @@ const instructionsPreview = computed(() => {
   flex-direction: column;
   gap: var(--space-1);
 }
+.pp-inline-editable {
+  margin: 0 -6px;
+  padding: 2px 6px;
+  border-radius: var(--radius-sm);
+  cursor: text;
+  transition: background var(--duration-fast) var(--ease-out);
+}
+.pp-inline-editable:hover {
+  background: var(--color-fill-1);
+}
+.pp-inline-editable:focus-visible {
+  outline: none;
+  box-shadow: var(--p-focus-ring);
+}
 .pp-title {
-  margin: 0;
   font-size: var(--text-base);
   font-weight: var(--weight-semibold);
   color: var(--color-text-strong);
   line-height: 1.4;
 }
 .pp-desc {
-  margin: 0;
   font-size: var(--text-sm);
   color: var(--color-text-muted);
   line-height: 1.5;
+  white-space: pre-wrap;
 }
-.pp-head-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-05);
-  flex: none;
+.pp-desc.is-placeholder {
+  color: var(--color-text-faint);
 }
-.pp-meta-form {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
+.pp-inline-title-input {
+  width: 100%;
+  margin: 0 -6px;
+  padding: 2px 6px;
+  border: var(--p-hairline) solid var(--color-line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  color: var(--color-text-strong);
+  font: var(--weight-semibold) var(--text-base)/1.4 var(--font-ui);
+  outline: none;
+  box-shadow: var(--p-focus-ring);
 }
-.pp-meta-btns {
-  display: flex;
-  justify-content: flex-end;
-  gap: var(--space-2);
+.pp-inline-desc-input {
+  width: 100%;
+  margin: 0 -6px;
+  padding: 4px 6px;
+  border: var(--p-hairline) solid var(--color-line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: var(--weight-regular) var(--text-sm)/1.5 var(--font-ui);
+  resize: vertical;
+  outline: none;
+  box-shadow: var(--p-focus-ring);
 }
 .pp-section {
   display: flex;
@@ -826,7 +1026,7 @@ const instructionsPreview = computed(() => {
 .pp-sec-actions {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: var(--space-1);
 }
 .pp-sec-action {
   display: inline-flex;
@@ -869,11 +1069,109 @@ const instructionsPreview = computed(() => {
   color: var(--color-text);
   line-height: 1.5;
 }
-.pp-muted-text,
-.pp-empty-row {
+.pp-muted-text {
   font-size: var(--text-sm);
   color: var(--color-text-faint);
   line-height: 1.5;
+}
+.pp-bookmarks-box {
+  border-radius: var(--radius-lg);
+  background: var(--color-fill-1);
+  padding: var(--space-1-5);
+  transition: background var(--duration-fast) var(--ease-out), box-shadow var(--duration-fast) var(--ease-out);
+}
+.pp-bookmarks-box.active {
+  background: var(--color-accent-soft);
+  box-shadow: inset 0 0 0 1.5px var(--color-accent);
+}
+.pp-drop-banner {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  padding: var(--space-4) var(--space-3);
+  color: var(--color-accent);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+}
+.pp-bookmarks-empty {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-2-5) var(--space-2);
+  color: var(--color-text-faint);
+  font-size: var(--text-xs);
+  line-height: 1.5;
+}
+.pp-bookmarks-empty-ic {
+  flex: none;
+  margin-top: 2px;
+}
+.pp-bookmark-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.pp-bookmark-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-out);
+}
+.pp-bookmark-row:hover {
+  background: var(--color-fill-2);
+}
+.pp-bookmark-ic {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--color-accent);
+}
+.pp-bookmark-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.pp-bookmark-top {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  min-width: 0;
+}
+.pp-bookmark-name {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  color: var(--color-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pp-bookmark-sub {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  font-size: var(--text-2xs);
+  color: var(--color-text-faint);
+}
+.pp-bookmark-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.pp-bookmark-dot {
+  flex: none;
+}
+.pp-bookmark-time {
+  flex: none;
+  font-variant-numeric: tabular-nums;
 }
 .pp-list {
   display: flex;
@@ -884,7 +1182,7 @@ const instructionsPreview = computed(() => {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  padding: var(--space-2) var(--space-2);
+  padding: var(--space-2);
   border-radius: var(--radius-md);
   cursor: pointer;
   transition: background var(--duration-fast) var(--ease-out);
@@ -934,20 +1232,15 @@ const instructionsPreview = computed(() => {
   font-variant-numeric: tabular-nums;
 }
 .pp-row-del {
+  flex: none;
   opacity: 0;
   transition: opacity var(--duration-fast) var(--ease-out);
 }
 .pp-row:hover .pp-row-del,
-.pp-row:focus-within .pp-row-del {
+.pp-row:focus-within .pp-row-del,
+.pp-bookmark-row:hover .pp-row-del,
+.pp-bookmark-row:focus-within .pp-row-del {
   opacity: 1;
-}
-.pp-drop-area {
-  border-radius: var(--radius-lg);
-  transition: background var(--duration-fast) var(--ease-out);
-}
-.pp-drop-area.active {
-  background: var(--color-accent-soft);
-  padding: var(--space-2);
 }
 .pp-paste-notice {
   padding: var(--space-1-5) var(--space-3);
@@ -1013,10 +1306,6 @@ const instructionsPreview = computed(() => {
   justify-content: flex-end;
   gap: var(--space-2);
 }
-.pp-protected-hint {
-  font-size: var(--text-xs);
-  color: var(--color-text-faint);
-}
 .pp-role-form,
 .pp-modal-form {
   display: flex;
@@ -1044,6 +1333,7 @@ const instructionsPreview = computed(() => {
   .proj-slide-enter-active,
   .proj-slide-leave-active,
   .pp-row,
+  .pp-bookmark-row,
   .pp-row-del {
     transition: none;
   }

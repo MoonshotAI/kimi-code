@@ -6,6 +6,7 @@ import { OpenThreadLinkKey } from '@moonshot-ai/app-core/contracts';
 import { modelsStore, projectsStore, sessionsStore } from '@moonshot-ai/app-client/stores';
 import type { ToolCall } from '@moonshot-ai/app-core/client/types';
 import ProjectMessageStrip from '../src/chat/ProjectMessageStrip.vue';
+import ForwardMessageTool from '../src/chat/tool-calls/ForwardMessageTool.vue';
 import SendMessageTool from '../src/chat/tool-calls/SendMessageTool.vue';
 import TurnProgressTool from '../src/chat/tool-calls/TurnProgressTool.vue';
 import WrapUpTool from '../src/chat/tool-calls/WrapUpTool.vue';
@@ -198,5 +199,68 @@ describe('Projects Beta renderers', () => {
 
     expect(host.textContent).toContain('来自线程 · Database Schema');
     expect(host.textContent).toContain('推荐');
+  });
+
+  it('renders ForwardMessageTool and forwarded/pending ProjectMessageStrip variants distinctly', async () => {
+    sessionsStore().activeSessionId = 's1';
+    projectsStore().setSessionThreads('s1', [
+      {
+        id: 'thread_api',
+        title: 'API Worker',
+        brief: 'Build API',
+        status: 'working',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        updatedAt: '2026-01-01T00:00:00.000Z',
+      },
+    ]);
+    const opened: string[] = [];
+
+    const forwardCall: ToolCall = {
+      id: 'tc_fwd',
+      name: 'ForwardMessage',
+      arg: JSON.stringify({
+        to: 'thread_api',
+        note: 'Focus on pagination params',
+        delivery: 'queue',
+      }),
+      resultText: JSON.stringify({
+        forwarded: true,
+        summary: 'Forwarded user message: Add cursor pagination to /api/v1/items',
+      }),
+      status: 'ok',
+    };
+    const forwardHost = mountComponent(
+      ForwardMessageTool,
+      { tool: forwardCall },
+      { locale: 'zh', onOpenThread: (id) => opened.push(id) },
+    );
+    await nextTick();
+    expect(forwardHost.textContent).toContain('原样转发');
+    expect(forwardHost.textContent).toContain('API Worker');
+    expect(forwardHost.textContent).toContain('Focus on pagination params');
+    forwardHost.querySelector<HTMLButtonElement>('.fm-target-link')?.click();
+    expect(opened).toEqual(['thread_api']);
+
+    const stripHost = mountComponent(
+      ProjectMessageStrip,
+      {
+        text: '[Forwarded user message from Coordinator]\n[Coordinator note: Focus on pagination params]\nAdd cursor pagination to /api/v1/items',
+        message: {
+          fromAgentId: 'main',
+          fromLabel: 'Coordinator',
+          summary: 'Add cursor pagination',
+          delivery: 'queue',
+          forwarded: true,
+          note: 'Focus on pagination params',
+          pending: true,
+        },
+      },
+      { locale: 'zh' },
+    );
+    await nextTick();
+    expect(stripHost.querySelector('.pms-strip.pms-strip--forwarded.pms-strip--pending')).not.toBeNull();
+    expect(stripHost.textContent).toContain('原样转发');
+    expect(stripHost.textContent).toContain('待处理');
+    expect(stripHost.textContent).toContain('Focus on pagination params');
   });
 });

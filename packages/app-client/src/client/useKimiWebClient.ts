@@ -20,7 +20,7 @@ import {
   type SessionWorktreeRetryInput,
 } from '@moonshot-ai/app-core/api';
 import type { WorkspaceSortMode } from '@moonshot-ai/app-core/lib';
-import { handleProjectPushEvent, projectThreadTitleOf } from '../stores/projects';
+import { handleProjectPushEvent, projectsStore, projectThreadTitleOf } from '../stores/projects';
 import type { ConnectIssue } from '@moonshot-ai/app-core/lib';
 import { notifyPluginsShelfEvent, openArchivedSettings, openModelPicker, track } from '../contracts';
 import { isDesktop, logWarn, workspaceRootKey } from '@moonshot-ai/app-core/lib';
@@ -1031,6 +1031,7 @@ export function connectEventsIfNeeded(): void {
       },
       onAgentQueue: (sessionId, agentId, inputs, canceledPromptIds) => {
         if (agentId === MAIN_AGENT_ID) promptStore().setQueue(sessionId, inputs, canceledPromptIds);
+        else projectsStore().setThreadQueue(sessionId, agentId, inputs, canceledPromptIds);
       },
       onTaskOutput: taskOutputStream.receive,
       onTaskOutputFailed: taskOutputStream.fail,
@@ -1375,9 +1376,19 @@ const turns = computed<ChatTurn[]>(() => {
   const held = promptStore().heldFirstPromptBySession[sid];
   const unechoed = pendingTranscriptOptimisticMessages(sid);
   const uncovered = held === undefined ? unechoed : [held, ...unechoed];
-  if (uncovered.length === 0) return base;
   const startNo = base.filter((turn) => turn.role !== 'compaction').length + 1;
-  return [...base, ...uncovered.map((msg, index) => pendingPromptTurn(msg, startNo + index, options))];
+  const withOptimistic =
+    uncovered.length === 0
+      ? base
+      : [...base, ...uncovered.map((msg, index) => pendingPromptTurn(msg, startNo + index, options))];
+  const pendingAgentTurns = projectsStore().pendingProjectMessageTurnsFor(
+    sid,
+    MAIN_AGENT_ID,
+    withOptimistic,
+    startNo + uncovered.length,
+  );
+  if (pendingAgentTurns.length === 0) return withOptimistic;
+  return [...withOptimistic, ...pendingAgentTurns];
 });
 
 const activeModelContext = computed<ModelContextSnapshot | undefined>(() =>

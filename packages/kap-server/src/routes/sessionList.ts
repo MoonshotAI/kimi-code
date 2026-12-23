@@ -384,11 +384,12 @@ async function listSessionsHere(
       const filtered = page.items.filter((summary) => {
         if (cwdOf(summary) === undefined) return false;
         if (query.archived === 'true' && !summary.archived) return false;
-        if (
-          query.hasPrompt !== undefined &&
-          ((summary.lastPrompt ?? '').length > 0) !== query.hasPrompt
-        ) {
-          return false;
+        if (query.hasPrompt !== undefined) {
+          const effectiveHasPrompt =
+            (summary.lastPrompt ?? '').length > 0 || summary.kimiProjectId !== undefined;
+          if (effectiveHasPrompt !== query.hasPrompt) {
+            return false;
+          }
         }
         if (query.text !== undefined && !matchesText(summary, query.text)) return false;
         if (query.updatedAfter !== undefined && summary.updatedAt < query.updatedAfter) {

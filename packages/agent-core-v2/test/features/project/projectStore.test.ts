@@ -142,42 +142,60 @@ describe('ProjectStoreService', () => {
     expect(afterDelete.map((m) => m.file)).toEqual([PROJECT_MEMORY_INDEX_FILE]);
   });
 
-  it('handles uploaded files with clean filenames, collision suffixes, large payloads, and workspace references', async () => {
-    const project = await store.create({ name: 'Files Test', workspacePath: workspaceDir });
-    const largeText = 'a'.repeat(1_200_000);
-    const first = await store.addUploadedFile(project.id, {
-      name: '设计文档.md',
-      content: largeText,
-      note: 'Core spec',
-    });
-    const second = await store.addUploadedFile(project.id, {
-      name: '设计文档.md',
-      content: Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
-      mimeType: 'image/png',
-    });
+  it('records pinned context items (file, link, text) without copying files and manages external path access', async () => {
+    const externalDir = await mkdtemp(join(tmpdir(), 'kimi-project-ext-'));
+    try {
+      const project = await store.create({ name: 'Context Test', workspacePath: workspaceDir });
+      const wsFilePath = join(workspaceDir, 'README.md');
+      await writeFile(wsFilePath, '# Workspace Readme', 'utf8');
+      const extFilePath = join(externalDir, 'secret-spec.md');
+      await writeFile(extFilePath, '# External Spec', 'utf8');
 
-    expect(first.name).toBe('设计文档.md');
-    expect(first.size).toBe(1_200_000);
-    expect(second.name).toBe('设计文档-2.md');
+      const fileItem = await store.addContextItem(project.id, {
+        kind: 'file',
+        path: wsFilePath,
+        note: 'Repo readme',
+      });
+      expect(fileItem.kind).toBe('file');
+      expect(fileItem.name).toBe('README.md');
+      expect(fileItem.path).toBe(wsFilePath);
 
-    const wsFilePath = join(workspaceDir, 'README.md');
-    await writeFile(wsFilePath, '# Workspace Readme', 'utf8');
-    const wsRef = await store.addWorkspaceFile(project.id, {
-      path: 'README.md',
-      note: 'Repo readme',
-    });
-    expect(wsRef.kind).toBe('workspace');
+      const linkItem = await store.addContextItem(project.id, {
+        kind: 'link',
+        path: 'https://platform.moonshot.cn/docs',
+        name: 'Moonshot Docs',
+      });
+      expect(linkItem.kind).toBe('link');
+      expect(linkItem.path).toBe('https://platform.moonshot.cn/docs');
 
-    const resolvedUploaded = await store.resolveFileContent(project.id, first.id);
-    expect(resolvedUploaded?.size).toBe(1_200_000);
-    const resolvedWs = await store.resolveFileContent(project.id, wsRef.id);
-    expect(resolvedWs?.absolutePath).toBe(wsFilePath);
+      const textItem = await store.addContextItem(project.id, {
+        kind: 'text',
+        name: 'API Note',
+        content: 'Keep latency below 150ms.',
+      });
+      expect(textItem.kind).toBe('text');
+      expect(textItem.content).toBe('Keep latency below 150ms.');
 
-    await store.deleteFile(project.id, first.id);
-    await expect(stat(join(store.pathsOf(project.id).filesDir, first.path))).rejects.toThrow();
+      const beforeGrant = await store.inspectPathAccess(project.id, extFilePath);
+      expect(beforeGrant.status).toBe('outside_workspace');
+      expect(beforeGrant.readable).toBe(true);
 
-    await store.deleteFile(project.id, wsRef.id);
-    expect(await readFile(wsFilePath, 'utf8')).toBe('# Workspace Readme');
+      const afterMeta = await store.grantPathAccess(project.id, extFilePath);
+      expect(afterMeta.authorizedPaths).toContain(extFilePath);
+      const afterGrant = await store.inspectPathAccess(project.id, extFilePath);
+      expect(afterGrant.status).toBe('granted');
+      expect(afterGrant.readable).toBe(true);
+
+      const resolvedWs = await store.resolveFileContent(project.id, fileItem.id);
+      expect(resolvedWs?.absolutePath).toBe(wsFilePath);
+      const resolvedText = await store.resolveFileContent(project.id, textItem.id);
+      expect(resolvedText?.textContent).toBe('Keep latency below 150ms.');
+
+      await store.deleteFile(project.id, fileItem.id);
+      expect(await readFile(wsFilePath, 'utf8')).toBe('# Workspace Readme');
+    } finally {
+      await rm(externalDir, { recursive: true, force: true });
+    }
   });
 
   it('lists outputs recursively and resolves output previews safely', async () => {
@@ -289,10 +307,12 @@ describe('AgentProjectGuardService & Project Permissions', () => {
       onDidChangeProjectBinding: new Emitter<string | undefined>().event,
       bindProject: async () => {},
       sync: () => {},
+      seedCoordinatorOpeningMessage: async () => false,
     };
     const guard = new AgentProjectGuardService(
       { _serviceBrand: undefined, agentId, agentDir: '', agentScope: '' } as never,
       sessionProject,
+      store,
       workspaceCtx,
       sessionState,
       sessionMetadata,
@@ -328,6 +348,10 @@ describe('AgentProjectGuardService & Project Permissions', () => {
         final: true,
       });
       expect(await coord.rule(makeDecisionContext('Edit', join(paths.outputsDir, 'summary.md')))).toEqual({
+        kind: 'approve',
+        final: true,
+      });
+      expect(await coord.rule(makeDecisionContext('Write', join(paths.rolesDir, 'architect.md')))).toEqual({
         kind: 'approve',
         final: true,
       });
@@ -379,7 +403,7 @@ describe('AgentProjectContextInjectionService', () => {
     expect(result.text.split('\n').length).toBe(PROJECT_MEMORY_MAX_LINES);
   });
 
-  it('injects frozen startup context, sends Coordinator delta only on user edits, and keeps Thread frozen', async () => {
+  it('injects startup context and append-only <project_updates> deltas across Coordinator and Threads without breaking KV cache', async () => {
     const project = await store.create({
       name: 'Inject Project',
       description: 'Initial desc',
@@ -387,6 +411,11 @@ describe('AgentProjectContextInjectionService', () => {
     });
     await store.writeInstructions(project.id, 'Rule 1');
     await store.writeMemory(project.id, 'MEMORY.md', '# Memory Index');
+    await store.addContextItem(project.id, {
+      kind: 'link',
+      path: 'https://example.com/spec',
+      name: 'Architecture Spec',
+    });
 
     const providers = new Map<string, ContextInjectionProvider>();
     const makeReminder = (): IAgentReminderService => ({
@@ -405,6 +434,7 @@ describe('AgentProjectContextInjectionService', () => {
       onDidChangeProjectBinding: new Emitter<string | undefined>().event,
       bindProject: async () => {},
       sync: () => {},
+      seedCoordinatorOpeningMessage: async () => false,
     };
 
     const coordSvc = new AgentProjectContextInjectionService(
@@ -427,6 +457,8 @@ describe('AgentProjectContextInjectionService', () => {
     expect(initialResult.content).toContain('<project_context>');
     expect(initialResult.content).toContain('Rule 1');
     expect(initialResult.content).toContain('# Memory Index');
+    expect(initialResult.content).toContain('<project_pinned_context>');
+    expect(initialResult.content).toContain('Architecture Spec');
 
     const unchanged = await coordProvider({
       injectedPositions: [0],
@@ -468,17 +500,33 @@ describe('AgentProjectContextInjectionService', () => {
       isNewTurn: true,
     })) as { content: string; disclosure: unknown };
     expect(threadInit.content).toContain('Rule 1 + Rule 2');
+    expect(threadInit.content).toContain('Architecture Spec');
 
-    await store.writeInstructions(project.id, 'Rule 3');
-    const threadSecond = await threadProvider({
+    await store.addContextItem(project.id, {
+      kind: 'text',
+      name: 'Shared Snippet',
+      content: 'Use semantic CSS tokens only.',
+    });
+    const threadMidTurn = await threadProvider({
+      injectedPositions: [0],
+      lastInjectedAt: 0,
+      lastInjection: undefined,
+      lastDisclosure: threadInit.disclosure,
+      isNewTurn: false,
+    });
+    expect(threadMidTurn).toBeUndefined();
+
+    const threadDelta = (await threadProvider({
       injectedPositions: [0],
       lastInjectedAt: 0,
       lastInjection: undefined,
       lastDisclosure: threadInit.disclosure,
       isNewTurn: true,
-    });
-    expect(threadSecond).toBeUndefined();
+    })) as { content: string; disclosure: unknown };
+    expect(threadDelta.content).toContain('<project_updates>');
+    expect(threadDelta.content).toContain('Shared Snippet');
 
+    await store.writeInstructions(project.id, 'Rule 3');
     const threadAfterCompact = (await threadProvider({
       injectedPositions: [],
       lastInjectedAt: null,
@@ -516,6 +564,7 @@ describe('AgentProjectContextInjectionService', () => {
         onDidChangeProjectBinding: new Emitter<string | undefined>().event,
         bindProject: async () => {},
         sync: () => {},
+        seedCoordinatorOpeningMessage: async () => false,
       };
       const workspaceCtx = {
         workDir: workspaceDir,
@@ -584,6 +633,22 @@ describe('SessionProjectService & AskUserQuestion recommended option', () => {
         extraDirsCalls.push({ source, dirs, env });
       },
     } as unknown as ISessionWorkspaceContext;
+    const seededMessages: unknown[] = [];
+    const mockLoop = {
+      ready: () => Promise.resolve(),
+      snapshot: () => ({ state: 'idle' }),
+      history: () => seededMessages,
+      initializeHistory: async (msgs: unknown[]) => {
+        seededMessages.push(...msgs);
+      },
+    };
+    const mockLifecycle = {
+      handleOf: () => ({
+        accessor: {
+          get: () => mockLoop,
+        },
+      }),
+    };
     const permCoord = new SessionPermissionModeCoordinator();
     const sessionProject = new SessionProjectService(
       {
@@ -601,6 +666,7 @@ describe('SessionProjectService & AskUserQuestion recommended option', () => {
       { get: (key: unknown) => stateMap.get(key) } as unknown as ISessionStateService,
       workspaceCtx,
       store,
+      mockLifecycle as never,
       createMockLog(),
       permCoord,
     );
@@ -611,8 +677,16 @@ describe('SessionProjectService & AskUserQuestion recommended option', () => {
       store.pathsOf(project.id).filesDir,
       store.pathsOf(project.id).memoryDir,
       store.pathsOf(project.id).outputsDir,
+      store.pathsOf(project.id).rolesDir,
     ]);
     expect(extraDirsCalls.at(-1)?.env?.['KIMI_PROJECT_ID']).toBe(project.id);
+    expect(extraDirsCalls.at(-1)?.env?.['KIMI_PROJECT_ROLES']).toBe(store.pathsOf(project.id).rolesDir);
+
+    const seeded = await sessionProject.seedCoordinatorOpeningMessage({ locale: 'zh-CN' });
+    expect(seeded).toBe(true);
+    expect(seededMessages.length).toBe(1);
+    const seededAgain = await sessionProject.seedCoordinatorOpeningMessage({ locale: 'zh-CN' });
+    expect(seededAgain).toBe(false);
 
     const coordConstraint = permCoord.constraintFor({
       agentId: MAIN_AGENT_ID,

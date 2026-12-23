@@ -1723,6 +1723,8 @@ export interface KimiWebApi {
   putProjectRole(projectId: string, role: string, input: PutProjectRoleInput): Promise<AppProjectRole>;
   deleteProjectRole(projectId: string, role: string): Promise<{ deleted: true; role: string }>;
   addProjectFile(projectId: string, input: AddProjectFileInput): Promise<AppProjectFile>;
+  checkProjectFileAccess(projectId: string, path: string): Promise<CheckProjectPathAccessResult>;
+  grantProjectFileAccess(projectId: string, path: string): Promise<AppProjectSummary>;
   uploadProjectFile(
     projectId: string,
     input: { file: Blob; name?: string; note?: string; signal?: AbortSignal },
@@ -1737,6 +1739,7 @@ export interface KimiWebApi {
   createProjectSession(projectId: string, input?: CreateProjectSessionInput): Promise<ProjectSessionActionResult>;
   attachProjectSession(projectId: string, input: AttachProjectSessionInput): Promise<ProjectSessionActionResult>;
   listSessionThreads(sessionId: string, options?: ReadRequestOptions): Promise<AppProjectThread[]>;
+  listSessionThreadsSnapshot(sessionId: string, options?: ReadRequestOptions): Promise<SessionThreadsSnapshot>;
   createSessionThread(sessionId: string, input: CreateProjectThreadInput): Promise<AppProjectThread>;
   updateSessionThread(
     sessionId: string,
@@ -1938,13 +1941,14 @@ export interface AuthResult {
   managedProvider: { status: string } | null;
 }
 
-export type AppProjectFileKind = 'uploaded' | 'workspace';
+export type AppProjectFileKind = 'file' | 'link' | 'text';
 
 export interface AppProjectFile {
   id: string;
   kind: AppProjectFileKind;
   name: string;
   path: string;
+  content?: string;
   size?: number;
   mimeType?: string;
   note?: string;
@@ -2008,6 +2012,7 @@ export interface AppProjectSummary {
   defaultThreadModel?: string;
   defaultThreadThinking?: string;
   maxConcurrentThreads?: number;
+  authorizedPaths?: string[];
   files: AppProjectFile[];
   createdAt: string;
   updatedAt: string;
@@ -2066,6 +2071,24 @@ export interface PutProjectRoleInput {
 
 export type AddProjectFileInput =
   | {
+      kind: 'file';
+      path: string;
+      name?: string;
+      note?: string;
+    }
+  | {
+      kind: 'link';
+      url: string;
+      name?: string;
+      note?: string;
+    }
+  | {
+      kind: 'text';
+      content: string;
+      name?: string;
+      note?: string;
+    }
+  | {
       kind: 'uploaded';
       name: string;
       content: string;
@@ -2079,11 +2102,25 @@ export type AddProjectFileInput =
       note?: string;
     };
 
+export type AppProjectPathAccessStatus =
+  | 'granted'
+  | 'outside_workspace'
+  | 'os_permission_denied'
+  | 'not_found';
+
+export interface CheckProjectPathAccessResult {
+  status: AppProjectPathAccessStatus;
+  resolvedPath: string;
+  isDirectory?: boolean;
+  reason?: string;
+}
+
 export interface CreateProjectSessionInput {
   title?: string;
   workspaceId?: string;
   workspaceRoot?: string;
   setAsPrimary?: boolean;
+  locale?: string;
 }
 
 export interface AttachProjectSessionInput {
@@ -2126,6 +2163,25 @@ export interface AppProjectThread {
   thinking?: string;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface AppPendingProjectMessage {
+  id: string;
+  from: string;
+  fromLabel: string;
+  to: string;
+  targetLabel: string;
+  summary: string;
+  content: string;
+  delivery: 'turn' | 'steer';
+  forwarded?: boolean;
+  note?: string;
+  createdAt: string;
+}
+
+export interface SessionThreadsSnapshot {
+  threads: AppProjectThread[];
+  pendingMessages: AppPendingProjectMessage[];
 }
 
 export interface CreateProjectThreadInput {

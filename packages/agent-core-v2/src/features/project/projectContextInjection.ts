@@ -86,7 +86,7 @@ export class AgentProjectContextInjectionService
       };
     }
 
-    if (!context.isNewTurn || !isCoordinator) {
+    if (!context.isNewTurn) {
       return undefined;
     }
 
@@ -169,9 +169,9 @@ function formatFullProjectContext(
   lines.push(
     '',
     'Project directories (use standard Read/Write/Edit/Glob/Grep/ReadMediaFile tools directly):',
-    `- Reference files (read-only): ${paths.filesDir} ($KIMI_PROJECT_FILES)`,
     `- Project memory (read/write, auto-approved): ${paths.memoryDir} ($KIMI_PROJECT_MEMORY)`,
     `- Project outputs / Library (read/write, auto-approved): ${paths.outputsDir} ($KIMI_PROJECT_OUTPUTS)`,
+    `- Custom roles directory (${isCoordinator ? 'read/write for Coordinator' : 'read-only for Threads'}): ${paths.rolesDir} ($KIMI_PROJECT_ROLES)`,
     `- Memory index file: ${paths.memoryIndexFile}`,
   );
 
@@ -179,9 +179,14 @@ function formatFullProjectContext(
     lines.push(
       '',
       'Role: Project Coordinator.',
-      '- Answer simple questions directly; delegate substantive research, coding, browser tasks, or long-running work to Threads using ThreadCreate.',
-      '- You cannot edit workspace files directly, but you can read files and maintain shared notes in memory/ or deliverables in outputs/.',
-      '- Use TurnProgress for in-turn progress updates and WrapUp at the end of substantive turns.',
+      '- Keep the main Coordinator conversation concise and high-signal. Answer lightweight questions directly; delegate substantive research, coding, browser tasks, or long-running work to Threads via ThreadCreate.',
+      '- STRICT ANTI-POLLING RULE: NEVER call ThreadList repeatedly to poll or wait for running Threads! Threads run asynchronously in parallel and automatically send a message back to you when they finish a turn, hit a blocker, or need input. After launching (ThreadCreate) or messaging (SendMessage) Threads, immediately end your turn with a brief 1–3 sentence update to the user.',
+      '- Forwarding vs Sending: Use ForwardMessage when the user message (including @thread messages, detailed logs, specs, or direct follow-ups) should be delivered verbatim to an existing Thread—ForwardMessage forwards the user text as-is and immediately ends your turn without wasting time paraphrasing. Use SendMessage when you need to synthesize your own instructions, coordinate across multiple threads, or continue speaking to the user in the same turn.',
+      '- Conversational Custom Roles: When the user asks to create or refine a custom role, collaborate conversationally on its system prompt, when-to-use scenario, and preferred model (call ListModels if needed), then write `<kebab-case-name>.md` directly inside `' +
+        paths.rolesDir +
+        '` using YAML frontmatter (`name`, `description`, optional `whenToUse`, `model`, `thinking`) followed by the role system prompt Markdown body.',
+      '- You cannot edit workspace files directly, but you can read files and write custom roles to roles/, shared notes to memory/, or deliverables to outputs/.',
+      '- Use TurnProgress for multi-step Coordinator turns and WrapUp only at the end of substantive turns.',
     );
   } else {
     lines.push(
@@ -195,6 +200,12 @@ function formatFullProjectContext(
 
   if (instructions.trim().length > 0) {
     lines.push('', '<project_instructions>', instructions.trim(), '</project_instructions>');
+  }
+
+  if (meta.files.length > 0) {
+    lines.push('', '<project_pinned_context>');
+    lines.push(...formatPinnedContextLines(meta.files));
+    lines.push('</project_pinned_context>');
   }
 
   const indexResult = truncateMemoryIndex(memoryIndexContent);
@@ -218,16 +229,6 @@ function formatFullProjectContext(
     lines.push('</project_memory_topics>');
   }
 
-  if (meta.files.length > 0) {
-    lines.push('', '<project_files>');
-    for (const file of meta.files) {
-      const fullPath = file.kind === 'uploaded' ? join(paths.filesDir, file.path) : file.path;
-      const noteSuffix = file.note !== undefined ? ` — ${file.note}` : '';
-      lines.push(`- [${file.kind}] ${file.name}: ${fullPath}${noteSuffix}`);
-    }
-    lines.push('</project_files>');
-  }
-
   if (outputs.length > 0) {
     lines.push('', '<project_outputs>');
     for (const output of outputs) {
@@ -240,7 +241,8 @@ function formatFullProjectContext(
     lines.push('', '<project_roles>');
     for (const role of roles) {
       const modelHint = role.model !== undefined ? ` [model: ${role.model}]` : '';
-      lines.push(`- ${role.name}${modelHint}: ${role.description}`);
+      const whenHint = role.whenToUse !== undefined ? ` (when: ${role.whenToUse})` : '';
+      lines.push(`- ${role.name}${modelHint}: ${role.description}${whenHint}`);
     }
     lines.push('</project_roles>');
   }
@@ -265,7 +267,7 @@ function formatProjectDeltaUpdate(
   prev: ProjectContentFingerprint,
   next: ProjectContentFingerprint,
 ): string | undefined {
-  const { meta, paths, instructions, memory, memoryIndexContent, roles } = snapshot;
+  const { meta, instructions, memory, memoryIndexContent, roles } = snapshot;
   const sections: string[] = [];
 
   if (prev.metaHash !== next.metaHash) {
@@ -299,14 +301,13 @@ function formatProjectDeltaUpdate(
 
   if (prev.filesHash !== next.filesHash) {
     if (meta.files.length === 0) {
-      sections.push('Project reference files list is now empty.');
+      sections.push('Project pinned context list is now empty.');
     } else {
-      const fileLines = ['Updated project reference files:'];
-      for (const file of meta.files) {
-        const fullPath = file.kind === 'uploaded' ? join(paths.filesDir, file.path) : file.path;
-        const noteSuffix = file.note !== undefined ? ` — ${file.note}` : '';
-        fileLines.push(`- [${file.kind}] ${file.name}: ${fullPath}${noteSuffix}`);
-      }
+      const fileLines = [
+        '<updated_project_pinned_context>',
+        ...formatPinnedContextLines(meta.files),
+        '</updated_project_pinned_context>',
+      ];
       sections.push(fileLines.join('\n'));
     }
   }
@@ -317,7 +318,9 @@ function formatProjectDeltaUpdate(
     } else {
       const roleLines = ['Updated project custom roles:'];
       for (const role of roles) {
-        roleLines.push(`- ${role.name}: ${role.description}`);
+        const modelHint = role.model !== undefined ? ` [model: ${role.model}]` : '';
+        const whenHint = role.whenToUse !== undefined ? ` (when: ${role.whenToUse})` : '';
+        roleLines.push(`- ${role.name}${modelHint}: ${role.description}${whenHint}`);
       }
       sections.push(roleLines.join('\n'));
     }
@@ -325,6 +328,33 @@ function formatProjectDeltaUpdate(
 
   if (sections.length === 0) return undefined;
   return `<project_updates>\nThe user updated the active Project:\n\n${sections.join('\n\n')}\n</project_updates>`;
+}
+
+function formatPinnedContextLines(items: ProjectSnapshot['meta']['files']): string[] {
+  const lines: string[] = [];
+  for (const item of items) {
+    const addedAt = item.createdAt > 0 ? new Date(item.createdAt).toISOString() : 'unknown';
+    const noteSuffix = item.note !== undefined ? ` — ${item.note}` : '';
+    if (item.kind === 'link') {
+      lines.push(`- [link] ${item.name} | url: ${item.path} | added: ${addedAt}${noteSuffix}`);
+      continue;
+    }
+    if (item.kind === 'text') {
+      const originSuffix = item.path.length > 0 ? ` | source: ${item.path}` : '';
+      lines.push(`- [text] ${item.name}${originSuffix} | added: ${addedAt}${noteSuffix}`);
+      if (item.content !== undefined && item.content.trim().length > 0) {
+        const indented = item.content
+          .trim()
+          .split(/\r?\n/)
+          .map((line) => `  ${line}`)
+          .join('\n');
+        lines.push(indented);
+      }
+      continue;
+    }
+    lines.push(`- [file] ${item.name} | path: ${item.path} | added: ${addedAt}${noteSuffix}`);
+  }
+  return lines;
 }
 
 function resolveLinkedWorkspaceFolders(
@@ -337,6 +367,8 @@ function resolveLinkedWorkspaceFolders(
     normalize(snapshot.paths.filesDir),
     normalize(snapshot.paths.memoryDir),
     normalize(snapshot.paths.outputsDir),
+    normalize(snapshot.paths.rolesDir),
+    ...(snapshot.meta.authorizedPaths ?? []).map((p) => normalize(p)),
   ]);
   if (primaryDir !== undefined) {
     excluded.add(normalize(primaryDir));

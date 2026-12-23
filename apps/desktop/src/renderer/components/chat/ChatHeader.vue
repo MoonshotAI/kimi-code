@@ -26,10 +26,12 @@ const props = withDefaults(defineProps<{
   sessionInfoEnabled?: boolean;
   debugContextEnabled?: boolean;
   debugContextActive?: boolean;
+  forkEnabled?: boolean;
 }>(), {
   sessionInfoEnabled: true,
   debugContextEnabled: false,
   debugContextActive: false,
+  forkEnabled: true,
 });
 
 const emit = defineEmits<{
@@ -74,7 +76,7 @@ const nativeMenu = registerBrowserOverlayMenu({
     ...(sessionId.value ? [
       { kind: 'item' as const, id: 'rename', label: t('header.renameSession'), icon: 'pencil' },
       ...(!archived.value ? [{ kind: 'item' as const, id: 'pin', label: t(pinned.value ? 'header.unpinSession' : 'header.pinSession'), icon: pinned.value ? 'unpin' : 'pin' }] : []),
-      { kind: 'item' as const, id: 'fork', label: t('header.forkSession'), icon: 'git-fork' },
+      ...(props.forkEnabled ? [{ kind: 'item' as const, id: 'fork', label: t('header.forkSession'), icon: 'git-fork' }] : []),
       { kind: 'separator' as const },
     ] : []),
     { kind: 'item', id: 'copy-all', ...copyItem('all', t('header.copyAll'), 'copy'), keepOpen: true },
@@ -121,7 +123,7 @@ watch(nativeMenu.open, value => {
   if (!value) resetCopyFeedback();
 });
 watch(
-  () => [props.debugContextEnabled, props.debugContextActive] as const,
+  () => [props.debugContextEnabled, props.debugContextActive, props.forkEnabled] as const,
   () => { if (menuOpen.value) nativeMenu.refresh(); },
 );
 watch([sessionId, panelRoot], () => { menuContext = randomUUID(); closeMenu(); }, { flush: 'sync' });
@@ -384,7 +386,7 @@ const isDev = import.meta.env.DEV;
             <Icon :name="pinned ? 'unpin' : 'pin'" size="sm" />
             {{ pinned ? t('header.unpinSession') : t('header.pinSession') }}
           </MenuItem>
-          <MenuItem @click="forkSession">
+          <MenuItem v-if="forkEnabled" @click="forkSession">
             <Icon name="git-fork" size="sm" />
             {{ t('header.forkSession') }}
           </MenuItem>

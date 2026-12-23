@@ -3643,6 +3643,9 @@
                         ],
                         "type": "string"
                       },
+                      "forwarded": {
+                        "type": "boolean"
+                      },
                       "from_agent_id": {
                         "type": "string"
                       },
@@ -3654,6 +3657,9 @@
                         "type": "string"
                       },
                       "message_id": {
+                        "type": "string"
+                      },
+                      "note": {
                         "type": "string"
                       },
                       "summary": {

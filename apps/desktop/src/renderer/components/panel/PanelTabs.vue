@@ -53,6 +53,7 @@ const props = defineProps<{
   onOpenProjectsHub?: () => void;
   onPreviewProjectFile?: (projectId: string, file: AppProjectFile) => void;
   onPreviewProjectOutput?: (projectId: string, output: AppProjectOutput) => void;
+  onRequestCreateRole?: (prompt: string) => void;
 }>();
 const emit = defineEmits<{
   openBrowserSettings: [section: BrowserSettingsSection];
@@ -75,6 +76,7 @@ watch([props.panel.panelVisible, () => props.layoutMoving === true], ([visible, 
 const terminalStore = useNativeTerminal();
 const desktopBridge = hasDesktopBridge();
 const presentedTabs = computed(() => props.panel.panelTabs.value.filter(tab => {
+  if (tab.type === 'btw' && props.activeProjectId) return false;
   return desktopBridge || (tab.type !== 'browser' && tab.type !== 'term');
 }).map(tab => {
   if (tab.type === 'project-thread' && tab.payload !== undefined) {
@@ -176,6 +178,7 @@ const adapterCtx: PanelAdapterCtx = {
   onOpenProjectsHub: () => props.onOpenProjectsHub?.(),
   onPreviewProjectFile: (projectId, file) => props.onPreviewProjectFile?.(projectId, file),
   onPreviewProjectOutput: (projectId, output) => props.onPreviewProjectOutput?.(projectId, output),
+  onRequestCreateRole: (prompt) => props.onRequestCreateRole?.(prompt),
 };
 
 const activeBinding = computed(() => {
@@ -535,9 +538,9 @@ watch(
         :can-open-files="Boolean(activeWorkspaceId)"
         :can-open-term="canOpenTerm"
         :can-open-browser="canOpenBrowser"
-        :can-fork-browser="Boolean(client.activeSessionId.value)"
+        :can-fork-browser="Boolean(client.activeSessionId.value) && !Boolean(activeProjectId)"
         :browser-states="browserStates"
-        :can-open-btw="Boolean(client.activeSessionId.value)"
+        :can-open-btw="Boolean(client.activeSessionId.value) && !Boolean(activeProjectId)"
         :can-open-project="Boolean(activeProjectId)"
         :can-open-project-overview="Boolean(activeProjectId)"
         @activate="activatePanelTab"
@@ -610,7 +613,7 @@ watch(
           :can-open-files="Boolean(activeWorkspaceId)"
           :can-open-term="canOpenTerm"
           :can-open-browser="canOpenBrowser"
-          :can-open-btw="Boolean(client.activeSessionId.value)"
+          :can-open-btw="Boolean(client.activeSessionId.value) && !Boolean(activeProjectId)"
           :can-open-project="Boolean(activeProjectId)"
           :can-open-project-overview="Boolean(activeProjectId)"
           @open="onAddTab"

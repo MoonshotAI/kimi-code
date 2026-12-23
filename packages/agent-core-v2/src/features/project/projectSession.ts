@@ -12,6 +12,7 @@ export interface ISessionProjectService {
   readonly onDidChangeProjectBinding: Event<string | undefined>;
 
   bindProject(projectId: string | undefined): Promise<void>;
+  seedCoordinatorOpeningMessage(opts?: { readonly locale?: string }): Promise<boolean>;
   sync(): void;
 }
 

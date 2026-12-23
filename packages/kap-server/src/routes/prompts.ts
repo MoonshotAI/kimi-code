@@ -18,6 +18,7 @@ import {
   IFileService,
   ISessionManager,
   ISessionMediaStore,
+  ISessionMessagingService,
   ISessionMetadata,
   ISessionSkillCatalog,
   isUserActivatableSkillType,
@@ -540,6 +541,7 @@ function projectPromptList(loop: IAgentLoopService) {
   return {
     active: active === undefined ? null : projectPromptSnapshot(active),
     queued: snapshot.queue
+      .filter((item) => (item.attributes?.origin as PromptOrigin | undefined)?.kind !== 'project_message')
       .map((item) => {
         const { attributes: _attributes, ...coreMessage } = item;
         return projectPromptSnapshot({
@@ -750,6 +752,10 @@ async function performPromptSubmission(
   };
   const submitOnce = async (): Promise<SubmissionOutcome> => {
     const session = await resolveSession(core, session_id);
+    try {
+      session.accessor.get(ISessionMessagingService).resetBounceCounter();
+    } catch {
+    }
     let resolved: Awaited<ReturnType<typeof resolvePromptFromSession>> | undefined;
     if (contentHasPathRefs(body.content)) {
       resolved = await resolvePromptFromSession(session, body.agent_id);

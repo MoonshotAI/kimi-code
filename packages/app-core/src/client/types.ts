@@ -188,10 +188,14 @@ export interface TurnCompactionError {
 export type TurnRole = 'user' | 'assistant' | 'compaction' | 'cron' | 'goal' | 'project_message';
 
 export interface ProjectMessageTurnData {
+  messageId?: string;
   fromAgentId: string;
   fromLabel?: string;
   summary?: string;
   delivery?: 'turn' | 'steer';
+  forwarded?: boolean;
+  note?: string;
+  pending?: boolean;
 }
 
 export interface FilePreviewRequest {

@@ -211,6 +211,8 @@ function emptyDaemon(): KimiWebApi {
     putProjectRole: () => notScripted('putProjectRole'),
     deleteProjectRole: () => notScripted('deleteProjectRole'),
     addProjectFile: () => notScripted('addProjectFile'),
+    checkProjectFileAccess: () => notScripted('checkProjectFileAccess'),
+    grantProjectFileAccess: () => notScripted('grantProjectFileAccess'),
     uploadProjectFile: () => notScripted('uploadProjectFile'),
     deleteProjectFile: () => notScripted('deleteProjectFile'),
     getProjectFileContentUrl: () => notScripted('getProjectFileContentUrl'),
@@ -218,6 +220,7 @@ function emptyDaemon(): KimiWebApi {
     createProjectSession: () => notScripted('createProjectSession'),
     attachProjectSession: () => notScripted('attachProjectSession'),
     listSessionThreads: async () => [],
+    listSessionThreadsSnapshot: async () => ({ threads: [], pendingMessages: [] }),
     createSessionThread: () => notScripted('createSessionThread'),
     updateSessionThread: () => notScripted('updateSessionThread'),
     deleteSessionThread: () => notScripted('deleteSessionThread'),
@@ -226,6 +229,13 @@ function emptyDaemon(): KimiWebApi {
 
 export function createFakeKimiWebApi(scripted: Partial<KimiWebApi & HostRoutingControls> = {}): KimiWebApi {
   const daemon = emptyDaemon();
+  if (scripted.listSessionThreads !== undefined && scripted.listSessionThreadsSnapshot === undefined) {
+    const listThreads = scripted.listSessionThreads;
+    daemon.listSessionThreadsSnapshot = async (sessionId, options) => ({
+      threads: await listThreads(sessionId, options),
+      pendingMessages: [],
+    });
+  }
   return new Proxy(scripted as KimiWebApi, {
     get: (target, key, receiver): unknown => (key in target ? Reflect.get(target, key, receiver) : Reflect.get(daemon, key)),
     has: (target, key) => key in target || key in daemon,

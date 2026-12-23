@@ -382,6 +382,7 @@ export * from '#/features/project/tools/threadConfigureTool';
 export * from '#/features/project/tools/threadListTool';
 export * from '#/features/project/tools/threadStopTool';
 export * from '#/features/project/tools/resolveThreadInteractionTool';
+export * from '#/features/project/tools/forwardMessageTool';
 export * from '#/features/project/tools/sendMessageTool';
 export * from '#/features/project/tools/turnProgressTool';
 export * from '#/features/project/tools/wrapUpTool';

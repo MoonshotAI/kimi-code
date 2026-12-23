@@ -42,7 +42,9 @@ import type { ISessionMessagingService } from '#/features/project/sessionMessagi
 import { SessionMessagingService } from '#/features/project/sessionMessagingService';
 import { SessionThreadsService } from '#/features/project/sessionThreadsService';
 import { ResolveThreadInteractionTool } from '#/features/project/tools/resolveThreadInteractionTool';
+import { ForwardMessageTool } from '#/features/project/tools/forwardMessageTool';
 import { SendMessageTool } from '#/features/project/tools/sendMessageTool';
+import { ThreadListTool } from '#/features/project/tools/threadListTool';
 import { TurnProgressTool } from '#/features/project/tools/turnProgressTool';
 import { WrapUpTool } from '#/features/project/tools/wrapUpTool';
 
@@ -70,6 +72,7 @@ interface FakeAgent {
   readonly submitted: UserMessage[];
   readonly steered: UserMessage[];
   readonly cancelled: unknown[];
+  historyMessages: Array<{ role: string; content: unknown; origin?: unknown }>;
   readonly handle: IAgentScopeHandle;
 }
 
@@ -87,9 +90,12 @@ function createFakeAgent(agentId: string, opts: CreateAgentOptions = {}): FakeAg
     submitted: [],
     steered: [],
     cancelled: [],
+    historyMessages: [],
     handle: undefined as unknown as IAgentScopeHandle,
   };
   const loop: Partial<IAgentLoopService> = {
+    ready: () => Promise.resolve(),
+    canDispatchImmediately: () => agent.state === 'idle',
     data: () => ({
       modelAlias: agent.modelAlias,
       modelCapabilities: {
@@ -114,7 +120,7 @@ function createFakeAgent(agentId: string, opts: CreateAgentOptions = {}): FakeAg
       paused: false,
       hasPendingRequests: false,
     }),
-    history: () => [],
+    history: () => agent.historyMessages as never,
     setModel: vi.fn(async (model: string) => {
       agent.modelAlias = model;
       return { model };
@@ -279,6 +285,7 @@ describe('Project Beta Stage 2: Threads, Messaging & Interaction Bridge', () => 
       onDidChangeProjectBinding: new Emitter<string | undefined>().event,
       bindProject: async () => {},
       sync: () => {},
+      seedCoordinatorOpeningMessage: async () => false,
     };
 
     const messagingRef: { current: ISessionMessagingService | undefined } = { current: undefined };
@@ -519,5 +526,74 @@ describe('Project Beta Stage 2: Threads, Messaging & Interaction Bridge', () => 
     expect(alreadyRes.outcome).not.toBe('failed');
     const alreadyText = (alreadyRes.content[0] as { text: string }).text;
     expect(JSON.parse(alreadyText).already_resolved).toBe(true);
+  });
+
+  it('supports ForwardMessage verbatim turn-ending, pending message queue while busy, and ThreadList anti-polling', async () => {
+    const t1 = await threads.create({ title: 'API Builder', brief: 'Build routes', autoStart: false });
+    const workerOne = fakeAgents.get(t1.id)!;
+    const coordinator = fakeAgents.get(MAIN_AGENT_ID)!;
+
+    coordinator.historyMessages = [
+      {
+        role: 'user',
+        content: [{ type: 'text', text: 'Please add rate limiting to /api/v1/login with 5 req/min.' }],
+      },
+    ];
+
+    workerOne.state = 'running';
+    const pendingUpdates: number[] = [];
+    messaging.onDidChangePendingMessages(() => {
+      pendingUpdates.push(messaging.listPendingMessages().length);
+    });
+
+    const forwardTool = new ForwardMessageTool(
+      { _serviceBrand: undefined, agentId: MAIN_AGENT_ID } as never,
+      coordinator.handle.accessor.get(IAgentLoopService),
+      messaging,
+    );
+    const forwardRes = await forwardTool.execute({
+      args: {
+        to: t1.id,
+        note: 'Apply to auth routes only',
+        delivery: 'queue',
+      },
+      context: { turnId: 1 },
+    } as never);
+    expect(forwardRes.outcome).not.toBe('failed');
+    expect(forwardRes.stopTurn).toBe(true);
+
+    expect(workerOne.submitted.length).toBe(0);
+    const pending = messaging.listPendingMessages();
+    expect(pending.length).toBe(1);
+    expect(pending[0]?.forwarded).toBe(true);
+    expect(pending[0]?.note).toBe('Apply to auth routes only');
+    expect(pending[0]?.content).toContain('5 req/min');
+    expect(pendingUpdates).toContain(1);
+
+    const threadListTool = new ThreadListTool(threads, bridge);
+    await threads.configure(t1.id, { status: 'working' });
+    const firstList = await threadListTool.execute({
+      args: {},
+      context: { turnId: 2 },
+    } as never);
+    const firstPayload = JSON.parse((firstList.content[0] as { text: string }).text) as {
+      warning?: string;
+    };
+    expect(firstPayload.warning).toBeUndefined();
+
+    const secondList = await threadListTool.execute({
+      args: {},
+      context: { turnId: 2 },
+    } as never);
+    const secondPayload = JSON.parse((secondList.content[0] as { text: string }).text) as {
+      warning?: string;
+    };
+    expect(secondPayload.warning).toContain('Do NOT poll ThreadList');
+
+    const thirdList = await threadListTool.execute({
+      args: {},
+      context: { turnId: 2 },
+    } as never);
+    expect(thirdList.stopTurn).toBe(true);
   });
 });

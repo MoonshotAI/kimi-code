@@ -121,6 +121,7 @@ describe('Projects Beta runtime E2E', () => {
     const toolNames = firstReq?.view.tools.map((tool) => tool.name) ?? [];
     expect(toolNames).toContain('ThreadCreate');
     expect(toolNames).toContain('SendMessage');
+    expect(toolNames).toContain('ForwardMessage');
     expect(toolNames).toContain('TurnProgress');
     expect(toolNames).toContain('WrapUp');
     expect(toolNames).not.toContain('TodoList');
@@ -342,7 +343,6 @@ describe('Projects Beta runtime E2E', () => {
     await kap.answer(sessionId, interaction.interaction_id, {
       kind: 'question',
       answers: { q_0: { kind: 'single', option_id: 'opt_0_0' } },
-      method: 'click',
     });
 
     await until('Design Worker resumes and settles after answer', async () => {

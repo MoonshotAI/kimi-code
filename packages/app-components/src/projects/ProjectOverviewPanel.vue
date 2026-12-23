@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { AppProjectThread, AppProjectThreadStatus } from '@moonshot-ai/app-core/api';
-import { Button, Dialog, EmptyState, Field, Icon, IconButton, Input, Select, Tooltip } from '@moonshot-ai/app-ui';
+import { Button, ContextRing, Dialog, EmptyState, Field, Icon, IconButton, Input, Select, Tooltip } from '@moonshot-ai/app-ui';
 import { effortLabel, formatTokens } from '@moonshot-ai/app-core/lib';
 import { agentStatesStore, modelsStore, projectsStore } from '@moonshot-ai/app-client/stores';
 
@@ -123,14 +123,36 @@ function thinkingTextFor(thinking: string | undefined): string {
   return effortLabel(thinking);
 }
 
-function threadUsageLabel(threadId: string): string {
+interface ThreadContextUsageView {
+  used: string;
+  limit?: string;
+  pct?: number;
+  level: 'normal' | 'warn' | 'critical';
+  tooltip: string;
+}
+
+function threadUsage(threadId: string): ThreadContextUsageView | null {
   const usage = agentStatesStore().usageOf(props.sessionId, threadId);
-  if (!usage || usage.contextTokens <= 0) return '';
+  if (!usage || usage.contextTokens <= 0) return null;
+  const used = formatTokens(usage.contextTokens);
   if (usage.contextLimit && usage.contextLimit > 0) {
-    const pct = Math.min(100, Math.round((usage.contextTokens / usage.contextLimit) * 100));
-    return `${formatTokens(usage.contextTokens)} (${pct}%)`;
+    const pct = Math.min(100, Math.max(0, Math.round((usage.contextTokens / usage.contextLimit) * 100)));
+    const limit = formatTokens(usage.contextLimit);
+    const level: ThreadContextUsageView['level'] =
+      pct >= 90 ? 'critical' : pct >= 70 ? 'warn' : 'normal';
+    return {
+      used,
+      limit,
+      pct,
+      level,
+      tooltip: t('projects.overview.contextUsageLabel', { used, limit, percent: pct }),
+    };
   }
-  return formatTokens(usage.contextTokens);
+  return {
+    used,
+    level: 'normal',
+    tooltip: t('projects.overview.contextTokensOnly', { used }),
+  };
 }
 
 function progressSummary(thread: AppProjectThread): { done: number; total: number; pct: number; current?: string } | null {
@@ -316,12 +338,28 @@ async function toggleDone(thread: AppProjectThread): Promise<void> {
                     {{ thread.wrapUp?.recap || thread.lastSummary }}
                   </p>
 
-                  <div v-if="modelLabelFor(thread.model) || threadUsageLabel(thread.id)" class="ov-card-meta">
+                  <div v-if="modelLabelFor(thread.model) || threadUsage(thread.id)" class="ov-card-meta">
                     <span v-if="modelLabelFor(thread.model)">{{ modelLabelFor(thread.model) }}</span>
                     <span v-if="thinkingTextFor(thread.thinking)" class="ov-meta-sep" aria-hidden="true">·</span>
                     <span v-if="thinkingTextFor(thread.thinking)">{{ thinkingTextFor(thread.thinking) }}</span>
                     <span class="ov-meta-spacer" />
-                    <span v-if="threadUsageLabel(thread.id)" class="ov-usage">{{ threadUsageLabel(thread.id) }}</span>
+                    <Tooltip v-if="threadUsage(thread.id)" :text="threadUsage(thread.id)!.tooltip">
+                      <span class="ov-ctx-meter" :class="`lvl-${threadUsage(thread.id)!.level}`">
+                        <ContextRing
+                          v-if="threadUsage(thread.id)!.pct !== undefined"
+                          class="ov-ctx-ring"
+                          :pct="threadUsage(thread.id)!.pct!"
+                          weight="regular"
+                        />
+                        <span v-if="threadUsage(thread.id)!.pct !== undefined" class="ov-ctx-pct">
+                          {{ threadUsage(thread.id)!.pct }}%
+                        </span>
+                        <span v-if="threadUsage(thread.id)!.pct !== undefined" class="ov-ctx-sep" aria-hidden="true">·</span>
+                        <span class="ov-ctx-tokens">
+                          {{ threadUsage(thread.id)!.used }}<template v-if="threadUsage(thread.id)!.limit"> / {{ threadUsage(thread.id)!.limit }}</template>
+                        </span>
+                      </span>
+                    </Tooltip>
                   </div>
                 </article>
               </TransitionGroup>
@@ -626,8 +664,53 @@ async function toggleDone(thread: AppProjectThread): Promise<void> {
 .ov-meta-spacer {
   flex: 1 1 auto;
 }
-.ov-usage {
+.ov-ctx-meter {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-full);
+  background: var(--color-fill-2);
+  color: var(--color-text-muted);
+  font-size: var(--text-2xs);
   font-variant-numeric: tabular-nums;
+  line-height: 1.4;
+}
+.ov-ctx-ring {
+  width: 12px;
+  height: 12px;
+}
+.ov-ctx-pct {
+  font-weight: var(--weight-semibold);
+  color: var(--color-text);
+}
+.ov-ctx-sep {
+  opacity: 0.6;
+}
+.ov-ctx-tokens {
+  color: var(--color-text-muted);
+}
+.ov-ctx-meter.lvl-warn {
+  background: var(--color-warning-soft);
+  color: var(--color-warning);
+}
+.ov-ctx-meter.lvl-warn .ov-ctx-pct,
+.ov-ctx-meter.lvl-warn .ov-ctx-tokens {
+  color: var(--color-warning);
+}
+.ov-ctx-meter.lvl-warn .ov-ctx-ring :deep(.ctx-ring-fill) {
+  stroke: var(--color-warning);
+}
+.ov-ctx-meter.lvl-critical {
+  background: var(--color-danger-soft);
+  color: var(--color-danger);
+}
+.ov-ctx-meter.lvl-critical .ov-ctx-pct,
+.ov-ctx-meter.lvl-critical .ov-ctx-tokens {
+  color: var(--color-danger);
+}
+.ov-ctx-meter.lvl-critical .ov-ctx-ring :deep(.ctx-ring-fill) {
+  stroke: var(--color-danger);
 }
 .ov-form {
   display: flex;

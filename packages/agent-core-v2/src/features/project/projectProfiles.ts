@@ -16,6 +16,7 @@ export const PROJECT_COORDINATOR_TOOL_NAMES = [
   'ThreadList',
   'ThreadStop',
   'ResolveThreadInteraction',
+  'ForwardMessage',
 ] as const;
 
 export const PROJECT_SHARED_TOOL_NAMES = [

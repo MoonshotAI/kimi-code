@@ -17,6 +17,7 @@ import type {
   AppPluginMcpServerInfo,
   AppPluginSkillInfo,
   AppPluginSummary,
+  AppPendingProjectMessage,
   AppProjectChangeArea,
   AppProjectDetail,
   AppProjectFile,
@@ -76,6 +77,7 @@ import type {
   WirePluginMcpServerInfo,
   WirePluginSkillInfo,
   WirePluginSummary,
+  WirePendingProjectMessage,
   WireProjectDetail,
   WireProjectFile,
   WireProjectMemoryDetail,
@@ -1162,6 +1164,7 @@ export function toAppProjectFile(wire: WireProjectFile): AppProjectFile {
     kind: wire.kind,
     name: wire.name,
     path: wire.path,
+    ...(wire.content === undefined ? {} : { content: wire.content }),
     ...(wire.size === undefined ? {} : { size: wire.size }),
     ...(wire.mime_type === undefined ? {} : { mimeType: wire.mime_type }),
     ...(wire.note === undefined ? {} : { note: wire.note }),
@@ -1227,6 +1230,7 @@ export function toAppProjectSummary(wire: WireProjectSummary): AppProjectSummary
     ...(wire.default_thread_model === undefined ? {} : { defaultThreadModel: wire.default_thread_model }),
     ...(wire.default_thread_thinking === undefined ? {} : { defaultThreadThinking: wire.default_thread_thinking }),
     ...(wire.max_concurrent_threads === undefined ? {} : { maxConcurrentThreads: wire.max_concurrent_threads }),
+    ...(wire.authorized_paths === undefined ? {} : { authorizedPaths: [...wire.authorized_paths] }),
     files: wire.files.map(toAppProjectFile),
     createdAt: wire.created_at,
     updatedAt: wire.updated_at,
@@ -1278,6 +1282,22 @@ export function toAppProjectThread(wire: WireProjectThread): AppProjectThread {
     ...(wire.thinking === undefined ? {} : { thinking: wire.thinking }),
     createdAt: wire.created_at,
     updatedAt: wire.updated_at,
+  };
+}
+
+export function toAppPendingProjectMessage(wire: WirePendingProjectMessage): AppPendingProjectMessage {
+  return {
+    id: wire.id,
+    from: wire.from,
+    fromLabel: wire.from_label,
+    to: wire.to,
+    targetLabel: wire.target_label,
+    summary: wire.summary,
+    content: wire.content,
+    delivery: wire.delivery,
+    ...(wire.forwarded === true ? { forwarded: true } : {}),
+    ...(wire.note === undefined ? {} : { note: wire.note }),
+    createdAt: wire.created_at,
   };
 }
 

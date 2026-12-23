@@ -34,18 +34,31 @@ export const PROJECT_COORDINATOR_EXCLUDED_TOOLS: readonly string[] = [
   'mcp__desktop_browser__run',
 ];
 
-export type ProjectFileKind = 'uploaded' | 'workspace';
+export type ProjectFileKind = 'file' | 'link' | 'text';
 
 export interface ProjectFileEntry {
   readonly id: string;
   readonly kind: ProjectFileKind;
   readonly name: string;
   readonly path: string;
+  readonly content?: string;
   readonly size?: number;
   readonly mimeType?: string;
   readonly note?: string;
   readonly createdAt: number;
   readonly updatedAt: number;
+}
+
+export type ProjectPathAccessStatus =
+  | 'granted'
+  | 'outside_workspace'
+  | 'os_permission_denied'
+  | 'not_found';
+
+export interface ProjectPathAccessInspection {
+  readonly path: string;
+  readonly status: ProjectPathAccessStatus;
+  readonly readable: boolean;
 }
 
 export interface ProjectOutputEntry {
@@ -90,6 +103,7 @@ export interface KimiProjectMeta {
   readonly defaultThreadModel?: string;
   readonly defaultThreadThinking?: string;
   readonly maxConcurrentThreads?: number;
+  readonly authorizedPaths?: readonly string[];
   readonly files: readonly ProjectFileEntry[];
   readonly createdAt: number;
   readonly updatedAt: number;
@@ -180,7 +194,14 @@ export interface ProjectMessageRecord {
   readonly summary: string;
   readonly content: string;
   readonly delivery: 'turn' | 'steer';
+  readonly forwarded?: boolean;
+  readonly note?: string;
   readonly createdAt: number;
+}
+
+export interface PendingProjectMessage extends ProjectMessageRecord {
+  readonly fromLabel: string;
+  readonly targetLabel: string;
 }
 
 export interface ProjectThreadsChangedEvent {

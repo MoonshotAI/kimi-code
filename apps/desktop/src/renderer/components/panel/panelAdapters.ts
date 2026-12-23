@@ -47,6 +47,7 @@ export interface PanelAdapterCtx {
   onOpenProjectsHub?: () => void;
   onPreviewProjectFile?: (projectId: string, file: AppProjectFile) => void;
   onPreviewProjectOutput?: (projectId: string, output: AppProjectOutput) => void;
+  onRequestCreateRole?: (prompt: string) => void;
 }
 
 export function panelTabProps(tab: PanelTab, ctx: PanelAdapterCtx): Record<string, unknown> | null {
@@ -230,6 +231,7 @@ export function panelTabProps(tab: PanelTab, ctx: PanelAdapterCtx): Record<strin
         onPreviewFile: (file: AppProjectFile) => ctx.onPreviewProjectFile?.(projectId, file),
         onPreviewOutput: (output: AppProjectOutput) => ctx.onPreviewProjectOutput?.(projectId, output),
         onOpenHub: () => ctx.onOpenProjectsHub?.(),
+        onRequestCreateRole: (prompt: string) => ctx.onRequestCreateRole?.(prompt),
       };
     }
     case 'project-overview': {

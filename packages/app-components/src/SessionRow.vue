@@ -58,6 +58,7 @@ const emit = defineEmits<{
   pin: [id: string];
 }>();
 
+const isProject = computed(() => Boolean(props.session.projectId));
 const isFlat = computed(() => !props.compactPinned && props.session.cwdLabel !== undefined);
 const resolvedPinnedWorkspaceLabel = computed(() => {
   if (!props.compactPinned) return null;
@@ -514,6 +515,7 @@ function openPullRequest(): void {
       on: active,
       flat: isFlat,
       'compact-pinned': compactPinned,
+      'is-project': isProject,
       'has-sub': showSubRow,
       'has-compact-pr': showCompactPr,
       'has-badge': hasBadge,
@@ -528,8 +530,9 @@ function openPullRequest(): void {
     <div class="row">
       <Tooltip :text="compactWorkspaceTooltip">
         <div class="row-main">
-          <span v-if="!isFlat" class="lead">
-            <Icon v-if="compactPinned" class="lead-icon" name="message" />
+          <span v-if="!isFlat || isProject" class="lead" :class="{ 'lead--project': isProject }">
+            <Icon v-if="isProject" class="lead-icon project-icon" name="folder-tree" size="sm" />
+            <Icon v-else-if="compactPinned" class="lead-icon" name="message" />
           </span>
 
           <div class="left">
@@ -702,7 +705,7 @@ function openPullRequest(): void {
           <Icon name="mail" size="sm" />
           {{ t(unread ? 'sidebar.markRead' : 'sidebar.markUnread') }}
         </MenuItem>
-        <MenuItem @click="forkRow">
+        <MenuItem v-if="!isProject" @click="forkRow">
           <Icon name="git-fork" size="sm" />
           {{ t('sidebar.fork') }}
         </MenuItem>
@@ -827,6 +830,12 @@ function openPullRequest(): void {
 }
 .lead-icon {
   color: var(--color-text-muted);
+}
+.project-icon {
+  color: var(--color-accent);
+}
+.se.is-project.flat .sub {
+  padding-left: calc(var(--sb-gutter, 16px) + var(--sb-gap, 6px));
 }
 .se.compact-pinned.has-sub {
   padding: var(--space-1-5) var(--se-pad-x);

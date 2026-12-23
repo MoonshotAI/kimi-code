@@ -3,6 +3,8 @@ import { defineStore } from 'pinia';
 import type {
   AddProjectFileInput,
   AppEvent,
+  AppMessage,
+  AppPendingProjectMessage,
   AppProjectChangeArea,
   AppProjectDetail,
   AppProjectFile,
@@ -11,8 +13,10 @@ import type {
   AppProjectRole,
   AppProjectSummary,
   AppProjectThread,
+  AppQueuedInput,
   AppSession,
   AttachProjectSessionInput,
+  CheckProjectPathAccessResult,
   CreateProjectInput,
   CreateProjectSessionInput,
   CreateProjectThreadInput,
@@ -22,8 +26,12 @@ import type {
   UpdateProjectInput,
   UpdateProjectThreadInput,
 } from '@moonshot-ai/app-core/api';
+import { pendingPromptTurn } from '@moonshot-ai/app-core/client';
+import type { ChatTurn, QueuedPromptView } from '@moonshot-ai/app-core/client/types';
+import { queuedContentAttachment } from '../client/attachmentsToContent';
 import { getClientApi } from '../client/api';
 import { clientPinia } from './pinia';
+import { movedQueue } from './prompt';
 
 export const useProjectsStore = defineStore('kimi.projects', () => {
   const projects = ref<AppProjectSummary[]>([]);
@@ -33,6 +41,9 @@ export const useProjectsStore = defineStore('kimi.projects', () => {
   const detailLoadingById = ref<Record<string, boolean>>({});
   const threadsBySession = ref<Record<string, AppProjectThread[]>>({});
   const threadsLoadingBySession = ref<Record<string, boolean>>({});
+  const pendingMessagesBySession = ref<Record<string, AppPendingProjectMessage[]>>({});
+  const threadQueueByKey = ref<Record<string, readonly AppQueuedInput[]>>({});
+  const optimisticThreadPromptsByKey = ref<Record<string, AppMessage[]>>({});
 
   let listRefreshInFlight: Promise<AppProjectSummary[]> | null = null;
   let listDirty = false;
@@ -205,6 +216,19 @@ export const useProjectsStore = defineStore('kimi.projects', () => {
     return added;
   }
 
+  async function checkFileAccess(
+    projectId: string,
+    path: string,
+  ): Promise<CheckProjectPathAccessResult> {
+    return getClientApi().checkProjectFileAccess(projectId, path);
+  }
+
+  async function grantFileAccess(projectId: string, path: string): Promise<AppProjectSummary> {
+    const updated = await getClientApi().grantProjectFileAccess(projectId, path);
+    upsertSummary(updated);
+    return updated;
+  }
+
   async function uploadFile(
     projectId: string,
     input: { file: Blob; name?: string; note?: string; signal?: AbortSignal },
@@ -261,6 +285,21 @@ export const useProjectsStore = defineStore('kimi.projects', () => {
     };
   }
 
+  function pendingMessagesFor(sessionId: string | undefined): readonly AppPendingProjectMessage[] {
+    if (!sessionId) return [];
+    return pendingMessagesBySession.value[sessionId] ?? [];
+  }
+
+  function setSessionPendingMessages(
+    sessionId: string,
+    pendingMessages: AppPendingProjectMessage[],
+  ): void {
+    pendingMessagesBySession.value = {
+      ...pendingMessagesBySession.value,
+      [sessionId]: pendingMessages,
+    };
+  }
+
   async function loadSessionThreads(
     sessionId: string,
     options?: { background?: boolean },
@@ -274,10 +313,11 @@ export const useProjectsStore = defineStore('kimi.projects', () => {
       threadsLoadingBySession.value = { ...threadsLoadingBySession.value, [sessionId]: true };
     }
     const task = getClientApi()
-      .listSessionThreads(sessionId, { background: options?.background })
-      .then((threads) => {
-        setSessionThreads(sessionId, threads);
-        return threads;
+      .listSessionThreadsSnapshot(sessionId, { background: options?.background })
+      .then((snapshot) => {
+        setSessionThreads(sessionId, snapshot.threads);
+        setSessionPendingMessages(sessionId, snapshot.pendingMessages);
+        return snapshot.threads;
       })
       .catch(() => threadsBySession.value[sessionId] ?? [])
       .finally(() => {
@@ -332,11 +372,283 @@ export const useProjectsStore = defineStore('kimi.projects', () => {
     );
   }
 
+  function threadKey(sessionId: string, agentId: string): string {
+    return `${sessionId}:${agentId}`;
+  }
+
+  function setThreadQueue(
+    sessionId: string,
+    agentId: string,
+    inputs: readonly AppQueuedInput[],
+    canceledPromptIds: readonly string[] = [],
+  ): void {
+    const key = threadKey(sessionId, agentId);
+    const previous = threadQueueByKey.value[key] ?? [];
+    if (inputs.length === 0) {
+      if (threadQueueByKey.value[key] !== undefined) {
+        const next = { ...threadQueueByKey.value };
+        delete next[key];
+        threadQueueByKey.value = next;
+      }
+    } else {
+      threadQueueByKey.value = { ...threadQueueByKey.value, [key]: inputs };
+    }
+
+    const current = optimisticThreadPromptsByKey.value[key];
+    if (current === undefined || current.length === 0) return;
+    const listed = new Set(inputs.map((item) => item.promptId));
+    const dequeued = new Set(
+      previous.flatMap((item) => (listed.has(item.promptId) ? [] : [item.promptId])),
+    );
+    const canceled = new Set(canceledPromptIds.filter((id) => !listed.has(id)));
+    let changed = false;
+    const remaining: AppMessage[] = [];
+    for (const message of current) {
+      const promptId = message.metadata?.['kimiWeb.promptId'] as string | undefined;
+      if (promptId !== undefined && !listed.has(promptId) && canceled.has(promptId)) {
+        changed = true;
+        continue;
+      }
+      if (
+        promptId !== undefined &&
+        dequeued.has(promptId) &&
+        message.metadata?.['kimiWeb.queued'] === true &&
+        message.metadata?.['kimiWeb.dequeued'] !== true
+      ) {
+        changed = true;
+        remaining.push({
+          ...message,
+          metadata: { ...message.metadata, 'kimiWeb.dequeued': true },
+        });
+        continue;
+      }
+      remaining.push(message);
+    }
+    if (changed) {
+      optimisticThreadPromptsByKey.value = {
+        ...optimisticThreadPromptsByKey.value,
+        [key]: remaining,
+      };
+    }
+  }
+
   async function submitThreadPrompt(
     sessionId: string,
     request: PromptSubmission,
   ): Promise<void> {
-    await getClientApi().submitPrompt(sessionId, request);
+    const agentId = request.agentId ?? 'main';
+    const key = threadKey(sessionId, agentId);
+    const promptId = request.promptId;
+    const steered = request.delivery === 'steer';
+    const snapshot = request.metadata?.['kimi_code_composer'];
+    const optimistic: AppMessage = {
+      id: `opt_${promptId}`,
+      promptId,
+      sessionId,
+      role: 'user',
+      content: request.content,
+      createdAt: new Date().toISOString(),
+      metadata: {
+        'kimiWeb.promptId': promptId,
+        ...(steered ? { 'kimiWeb.steered': true, 'kimiWeb.steerPhase': 'sending' } : {}),
+        ...(snapshot !== undefined ? { 'kimiWeb.composerSnapshot': snapshot } : {}),
+      },
+    };
+    optimisticThreadPromptsByKey.value = {
+      ...optimisticThreadPromptsByKey.value,
+      [key]: [...(optimisticThreadPromptsByKey.value[key] ?? []), optimistic],
+    };
+
+    try {
+      const ack = await getClientApi().submitPrompt(sessionId, request);
+      const current = optimisticThreadPromptsByKey.value[key] ?? [];
+      if (ack.acceptedAs === 'queue' || ack.acceptedAs === 'steer') {
+        optimisticThreadPromptsByKey.value = {
+          ...optimisticThreadPromptsByKey.value,
+          [key]: current.map((item) =>
+            item.id === optimistic.id
+              ? {
+                  ...item,
+                  metadata: {
+                    ...item.metadata,
+                    ...(ack.acceptedAs === 'queue' ? { 'kimiWeb.queued': true } : {}),
+                    ...(ack.acceptedAs === 'steer' ? { 'kimiWeb.steerPhase': 'accepted' } : {}),
+                  },
+                }
+              : item,
+          ),
+        };
+      }
+    } catch (error) {
+      const current = optimisticThreadPromptsByKey.value[key] ?? [];
+      optimisticThreadPromptsByKey.value = {
+        ...optimisticThreadPromptsByKey.value,
+        [key]: current.filter((item) => item.id !== optimistic.id),
+      };
+      throw error;
+    }
+  }
+
+  function pendingProjectMessageTurnsFor(
+    sessionId: string,
+    agentId: string,
+    baseTurns: readonly ChatTurn[],
+    startNo: number,
+  ): ChatTurn[] {
+    const pending = (pendingMessagesBySession.value[sessionId] ?? []).filter(
+      (msg) => msg.to === agentId,
+    );
+    if (pending.length === 0) return [];
+    const uncovered = pending.filter(
+      (msg) =>
+        !baseTurns.some(
+          (turn) =>
+            turn.id === msg.id ||
+            (turn.role === 'project_message' && turn.projectMessage?.messageId === msg.id),
+        ),
+    );
+    return uncovered.map((msg, index): ChatTurn => ({
+      id: `pending_${msg.id}`,
+      sessionId,
+      role: 'project_message',
+      no: startNo + index,
+      text: msg.content,
+      createdAt: msg.createdAt,
+      projectMessage: {
+        messageId: msg.id,
+        fromAgentId: msg.from,
+        fromLabel: msg.fromLabel,
+        summary: msg.summary,
+        delivery: msg.delivery,
+        ...(msg.forwarded === true ? { forwarded: true } : {}),
+        ...(msg.note !== undefined ? { note: msg.note } : {}),
+        pending: true,
+      },
+    }));
+  }
+
+  function mergedThreadTurns(
+    sessionId: string,
+    threadId: string,
+    baseTurns: readonly ChatTurn[],
+  ): ChatTurn[] {
+    const key = threadKey(sessionId, threadId);
+    const optimistic = optimisticThreadPromptsByKey.value[key] ?? [];
+    const queued = new Set((threadQueueByKey.value[key] ?? []).map((item) => item.promptId));
+    const echoedIds = new Set(baseTurns.flatMap((turn) => turn.promptIds ?? []));
+
+    const visibleOptimistic = optimistic.filter((message) => {
+      const promptId = message.metadata?.['kimiWeb.promptId'] as string | undefined;
+      if (promptId === undefined) return true;
+      if (echoedIds.has(promptId)) return false;
+      const awaitingQueue =
+        queued.has(promptId) ||
+        (message.metadata?.['kimiWeb.queued'] === true &&
+          message.metadata?.['kimiWeb.dequeued'] !== true);
+      if (awaitingQueue) return message.metadata?.['kimiWeb.steered'] === true;
+      return true;
+    });
+
+    const api = getClientApi();
+    const projectionOptions = {
+      sessionId,
+      getFileUrl: (fileId: string) => api.getFileUrl(fileId),
+      getSessionMediaUrl: (sid: string, fileId: string) => api.getSessionMediaUrl(sid, fileId),
+    };
+    const baseCount = baseTurns.filter((turn) => turn.role !== 'compaction').length;
+    const optimisticTurns = visibleOptimistic.map((msg, index) =>
+      pendingPromptTurn(msg, baseCount + 1 + index, projectionOptions),
+    );
+    const withOptimistic =
+      optimisticTurns.length === 0 ? baseTurns : [...baseTurns, ...optimisticTurns];
+    const pendingAgentTurns = pendingProjectMessageTurnsFor(
+      sessionId,
+      threadId,
+      withOptimistic,
+      baseCount + optimisticTurns.length + 1,
+    );
+    if (pendingAgentTurns.length === 0) return [...withOptimistic];
+    return [...withOptimistic, ...pendingAgentTurns];
+  }
+
+  function queuedThreadPromptsFor(sessionId: string, threadId: string): QueuedPromptView[] {
+    const key = threadKey(sessionId, threadId);
+    const entries = threadQueueByKey.value[key] ?? [];
+    if (entries.length === 0) return [];
+    const api = getClientApi();
+    return entries.map((input): QueuedPromptView => {
+      const attachments = input.content.flatMap((part) =>
+        queuedContentAttachment(api, sessionId, part),
+      );
+      const displayText = input.clientMetadata?.['display_text'];
+      const editText = input.clientMetadata?.['edit_text'];
+      return {
+        id: input.promptId,
+        text:
+          typeof displayText === 'string'
+            ? displayText
+            : input.content.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('\n'),
+        attachmentCount: attachments.length,
+        attachments,
+        editText: typeof editText === 'string' ? editText : undefined,
+        snapshot: input.clientMetadata?.['kimi_code_composer'],
+        editable: false,
+      };
+    });
+  }
+
+  async function removeQueuedThreadPrompt(
+    sessionId: string,
+    threadId: string,
+    promptId: string,
+  ): Promise<void> {
+    const key = threadKey(sessionId, threadId);
+    await getClientApi().abortQueuedPrompt(sessionId, threadId, promptId);
+    const current = threadQueueByKey.value[key] ?? [];
+    threadQueueByKey.value = {
+      ...threadQueueByKey.value,
+      [key]: current.filter((entry) => entry.promptId !== promptId),
+    };
+  }
+
+  async function steerQueuedThreadPrompt(
+    sessionId: string,
+    threadId: string,
+    promptId: string,
+  ): Promise<void> {
+    const key = threadKey(sessionId, threadId);
+    const entry = (threadQueueByKey.value[key] ?? []).find((item) => item.promptId === promptId);
+    if (entry === undefined) return;
+    await removeQueuedThreadPrompt(sessionId, threadId, promptId);
+    await submitThreadPrompt(sessionId, {
+      promptId: `thread_steer_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
+      agentId: threadId,
+      delivery: 'steer',
+      content: entry.content,
+      ...(entry.clientMetadata !== undefined ? { metadata: entry.clientMetadata } : {}),
+    });
+  }
+
+  async function reorderQueuedThreadPrompt(
+    sessionId: string,
+    threadId: string,
+    fromIndex: number,
+    toIndex: number,
+  ): Promise<void> {
+    const key = threadKey(sessionId, threadId);
+    const entries = threadQueueByKey.value[key] ?? [];
+    if (fromIndex === toIndex || fromIndex < 0 || fromIndex >= entries.length || toIndex < 0 || toIndex >= entries.length) {
+      return;
+    }
+    const movedEntry = entries[fromIndex];
+    if (movedEntry === undefined) return;
+    const rest = entries.filter((_, idx) => idx !== fromIndex);
+    const beforePromptId = toIndex >= rest.length ? undefined : rest[toIndex]?.promptId;
+    const reordered = movedQueue(entries, movedEntry.promptId, beforePromptId);
+    if (reordered !== undefined) {
+      threadQueueByKey.value = { ...threadQueueByKey.value, [key]: reordered };
+    }
+    await getClientApi().moveQueuedPrompt(sessionId, threadId, movedEntry.promptId, beforePromptId);
   }
 
   async function cancelThread(sessionId: string, threadId: string): Promise<void> {
@@ -362,6 +674,24 @@ export const useProjectsStore = defineStore('kimi.projects', () => {
       delete next[sessionId];
       threadsBySession.value = next;
     }
+    if (pendingMessagesBySession.value[sessionId] !== undefined) {
+      const next = { ...pendingMessagesBySession.value };
+      delete next[sessionId];
+      pendingMessagesBySession.value = next;
+    }
+    const prefix = `${sessionId}:`;
+    const nextQueues = Object.fromEntries(
+      Object.entries(threadQueueByKey.value).filter(([k]) => !k.startsWith(prefix)),
+    );
+    if (Object.keys(nextQueues).length !== Object.keys(threadQueueByKey.value).length) {
+      threadQueueByKey.value = nextQueues;
+    }
+    const nextOptimistic = Object.fromEntries(
+      Object.entries(optimisticThreadPromptsByKey.value).filter(([k]) => !k.startsWith(prefix)),
+    );
+    if (Object.keys(nextOptimistic).length !== Object.keys(optimisticThreadPromptsByKey.value).length) {
+      optimisticThreadPromptsByKey.value = nextOptimistic;
+    }
   }
 
   function resetProjects(): void {
@@ -372,6 +702,9 @@ export const useProjectsStore = defineStore('kimi.projects', () => {
     detailLoadingById.value = {};
     threadsBySession.value = {};
     threadsLoadingBySession.value = {};
+    pendingMessagesBySession.value = {};
+    threadQueueByKey.value = {};
+    optimisticThreadPromptsByKey.value = {};
     listRefreshInFlight = null;
     listDirty = false;
     detailInFlight.clear();
@@ -388,6 +721,9 @@ export const useProjectsStore = defineStore('kimi.projects', () => {
     detailLoadingById,
     threadsBySession,
     threadsLoadingBySession,
+    pendingMessagesBySession,
+    threadQueueByKey,
+    optimisticThreadPromptsByKey,
     loadProjects,
     loadProject,
     createProject,
@@ -400,6 +736,8 @@ export const useProjectsStore = defineStore('kimi.projects', () => {
     putRole,
     deleteRole,
     addFile,
+    checkFileAccess,
+    grantFileAccess,
     uploadFile,
     deleteFile,
     downloadFile,
@@ -407,12 +745,21 @@ export const useProjectsStore = defineStore('kimi.projects', () => {
     createProjectSession,
     attachProjectSession,
     threadsFor,
+    pendingMessagesFor,
     setSessionThreads,
+    setSessionPendingMessages,
     loadSessionThreads,
     createThread,
     updateThread,
     deleteThread,
+    setThreadQueue,
     submitThreadPrompt,
+    pendingProjectMessageTurnsFor,
+    mergedThreadTurns,
+    queuedThreadPromptsFor,
+    removeQueuedThreadPrompt,
+    steerQueuedThreadPrompt,
+    reorderQueuedThreadPrompt,
     cancelThread,
     applyProjectUpdated,
     $resetSession,

@@ -3,14 +3,15 @@ import { z } from 'zod';
 import { isoDateTimeSchema } from './primitives';
 import { sessionSchema } from './session';
 
-export const projectFileKindSchema = z.enum(['uploaded', 'workspace']);
+export const projectFileKindSchema = z.enum(['file', 'link', 'text']);
 export type ProjectFileKind = z.infer<typeof projectFileKindSchema>;
 
 export const projectFileSchema = z.object({
   id: z.string().min(1),
   kind: projectFileKindSchema,
   name: z.string().min(1),
-  path: z.string().min(1),
+  path: z.string(),
+  content: z.string().optional(),
   size: z.number().int().nonnegative().optional(),
   mime_type: z.string().optional(),
   note: z.string().optional(),
@@ -72,6 +73,7 @@ export const projectSummarySchema = z.object({
   default_thread_model: z.string().optional(),
   default_thread_thinking: z.string().optional(),
   max_concurrent_threads: z.number().int().positive().optional(),
+  authorized_paths: z.array(z.string()).optional(),
   files: z.array(projectFileSchema),
   created_at: isoDateTimeSchema,
   updated_at: isoDateTimeSchema,
@@ -192,6 +194,24 @@ export const deleteProjectRoleResponseSchema = z.object({
 
 export const addProjectFileJsonRequestSchema = z.discriminatedUnion('kind', [
   z.object({
+    kind: z.literal('file'),
+    path: z.string().min(1),
+    name: z.string().optional(),
+    note: z.string().optional(),
+  }),
+  z.object({
+    kind: z.literal('link'),
+    url: z.string().min(1),
+    name: z.string().optional(),
+    note: z.string().optional(),
+  }),
+  z.object({
+    kind: z.literal('text'),
+    content: z.string().min(1),
+    name: z.string().optional(),
+    note: z.string().optional(),
+  }),
+  z.object({
     kind: z.literal('uploaded'),
     name: z.string().min(1),
     content: z.string(),
@@ -207,6 +227,32 @@ export const addProjectFileJsonRequestSchema = z.discriminatedUnion('kind', [
 ]);
 export type AddProjectFileJsonRequest = z.infer<typeof addProjectFileJsonRequestSchema>;
 
+export const projectPathAccessStatusSchema = z.enum([
+  'granted',
+  'outside_workspace',
+  'os_permission_denied',
+  'not_found',
+]);
+export type ProjectPathAccessStatus = z.infer<typeof projectPathAccessStatusSchema>;
+
+export const checkProjectPathAccessRequestSchema = z.object({
+  path: z.string().min(1),
+});
+export type CheckProjectPathAccessRequest = z.infer<typeof checkProjectPathAccessRequestSchema>;
+
+export const checkProjectPathAccessResponseSchema = z.object({
+  status: projectPathAccessStatusSchema,
+  resolved_path: z.string().min(1),
+  is_directory: z.boolean().optional(),
+  reason: z.string().optional(),
+});
+export type CheckProjectPathAccessResponse = z.infer<typeof checkProjectPathAccessResponseSchema>;
+
+export const grantProjectPathAccessRequestSchema = z.object({
+  path: z.string().min(1),
+});
+export type GrantProjectPathAccessRequest = z.infer<typeof grantProjectPathAccessRequestSchema>;
+
 export const deleteProjectFileResponseSchema = z.object({
   deleted: z.literal(true),
   file_id: z.string().min(1),
@@ -217,6 +263,7 @@ export const createProjectSessionRequestSchema = z.object({
   workspace_id: z.string().min(1).optional(),
   workspace_root: z.string().min(1).optional(),
   set_as_primary: z.boolean().optional(),
+  locale: z.string().min(1).optional(),
 });
 export type CreateProjectSessionRequest = z.infer<typeof createProjectSessionRequestSchema>;
 
@@ -277,9 +324,25 @@ export const sessionThreadParamSchema = z.object({
   thread_id: z.string().min(1),
 });
 
+export const pendingProjectMessageSchema = z.object({
+  id: z.string().min(1),
+  from: z.string().min(1),
+  from_label: z.string().min(1),
+  to: z.string().min(1),
+  target_label: z.string().min(1),
+  summary: z.string().min(1),
+  content: z.string(),
+  delivery: z.enum(['turn', 'steer']),
+  forwarded: z.boolean().optional(),
+  note: z.string().optional(),
+  created_at: isoDateTimeSchema,
+});
+export type PendingProjectMessage = z.infer<typeof pendingProjectMessageSchema>;
+
 export const listSessionThreadsResponseSchema = z.object({
   session_id: z.string().min(1),
   threads: z.array(projectThreadSchema),
+  pending_messages: z.array(pendingProjectMessageSchema).optional(),
 });
 export type ListSessionThreadsResponse = z.infer<typeof listSessionThreadsResponseSchema>;
 

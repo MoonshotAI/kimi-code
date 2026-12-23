@@ -205,7 +205,9 @@ const activeSession = computed(() => {
 });
 const isProjectSession = computed(() => Boolean(activeSession.value?.projectId));
 const scopeId = computed(() => props.draftScopeKey ?? sessionId.value);
-const running = computed(() => client.activity.value !== 'idle');
+const running = computed(() =>
+  isSecondary.value ? Boolean(props.workingOverride) : client.activity.value !== 'idle',
+);
 const working = client.working;
 const stopButtonVisible = computed(() =>
   isSecondary.value
@@ -1028,7 +1030,7 @@ const {
   extraBuiltins: () => props.extraBuiltinCommands,
   excludedBuiltins: () =>
     isProjectSession.value || isThread.value
-      ? new Set(['/plan', '/goal', '/swarm', '/tower'])
+      ? new Set(['/plan', '/goal', '/swarm', '/tower', '/btw', '/fork'])
       : undefined,
   resolveDesc: (item) => (item.isSkill ? item.desc : t(item.desc)),
 });

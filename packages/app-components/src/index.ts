@@ -92,6 +92,7 @@ export { default as OutputPanel } from './chat/tool-calls/OutputPanel.vue';
 export { default as PlanTool } from './chat/tool-calls/PlanTool.vue';
 export { default as ReadTool } from './chat/tool-calls/ReadTool.vue';
 export { default as SelectToolsTool } from './chat/tool-calls/SelectToolsTool.vue';
+export { default as ForwardMessageTool } from './chat/tool-calls/ForwardMessageTool.vue';
 export { default as SwarmTool } from './chat/tool-calls/SwarmTool.vue';
 export { default as TodoTool } from './chat/tool-calls/TodoTool.vue';
 export { default as ToolDisclosure } from './chat/tool-calls/ToolDisclosure.vue';

@@ -341,10 +341,13 @@ function projectTurns(
           text: item.text,
           createdAt: item.created_at,
           projectMessage: {
+            ...(origin.message_id !== undefined ? { messageId: origin.message_id } : {}),
             fromAgentId: origin.from_agent_id,
             ...(origin.from_label !== undefined ? { fromLabel: origin.from_label } : {}),
             ...(origin.summary !== undefined ? { summary: origin.summary } : {}),
             ...(origin.delivery !== undefined ? { delivery: origin.delivery } : {}),
+            ...(origin.forwarded === true ? { forwarded: true } : {}),
+            ...(origin.note !== undefined ? { note: origin.note } : {}),
           },
         };
         out.push(chat);

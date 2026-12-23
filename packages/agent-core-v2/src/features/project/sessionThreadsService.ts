@@ -184,8 +184,12 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     });
 
     const handle = this.agentLifecycle.handleOf(threadId);
-    if (handle !== undefined && mergedDisallowed !== undefined && mergedDisallowed.length > 0) {
-      handle.accessor.get(IAgentLoopService).update({ disallowedTools: mergedDisallowed });
+    if (handle !== undefined) {
+      const loop = handle.accessor.get(IAgentLoopService);
+      if (mergedDisallowed !== undefined && mergedDisallowed.length > 0) {
+        loop.update({ disallowedTools: mergedDisallowed });
+      }
+      await loop.ready();
     }
 
     const effectiveLoopData = handle?.accessor.get(IAgentLoopService).data();
@@ -364,9 +368,11 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     if (handle === undefined) {
       throw new Error2(ErrorCodes.AGENT_NOT_FOUND, `Failed to restore thread agent "${threadId}"`);
     }
+    const loop = handle.accessor.get(IAgentLoopService);
     if (record.disallowedTools !== undefined && record.disallowedTools.length > 0) {
-      handle.accessor.get(IAgentLoopService).update({ disallowedTools: [...record.disallowedTools] });
+      loop.update({ disallowedTools: [...record.disallowedTools] });
     }
+    await loop.ready();
     return handle;
   }
 

@@ -46,7 +46,7 @@ import { sessionObservationOptions, toast, turnFileChangesFetcher } from '@moons
 import { track } from '../../lib/track';
 import { useApprovalActions, useComposerAutoFocus, useDebugContextOverlay, useEscInterrupt, useWorkspaceTrust, useWorkspaceViews } from '@moonshot-ai/app-client/composables';
 import { useKimiWebClient } from '@moonshot-ai/app-client/client';
-import { sessionRuntimeStore } from '@moonshot-ai/app-client/stores';
+import { sessionRuntimeStore, sessionsStore } from '@moonshot-ai/app-client/stores';
 import { useAppDialogs } from '@moonshot-ai/app-client/composables';
 import { restoreSendDraftAtOrigin, seedEntriesForTurnAttachments, type SelectionActionPayload } from '@moonshot-ai/app-client/lib';
 import type { PanelTab } from '@moonshot-ai/app-client/composables';
@@ -781,8 +781,12 @@ function handleResumeTurn(): void {
   emit('continue');
 }
 
+const isProjectSession = computed(() =>
+  Boolean(props.sessionId && sessionsStore().sessions.find((s) => s.id === props.sessionId)?.projectId),
+);
+
 function handleForkTurn(payload: { turnIndex: number }): void {
-  if (!props.sessionId) return;
+  if (!props.sessionId || isProjectSession.value) return;
   void client.forkSession(props.sessionId, payload.turnIndex);
 }
 
@@ -908,6 +912,7 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
       :session-info-enabled="sessionInfoVisible"
       :debug-context-enabled="debugModeEnabled && Boolean(sessionId)"
       :debug-context-active="showDebugContext"
+      :fork-enabled="!isProjectSession"
       @copy-all="(onCopied) => chatPaneRef?.copyConversation(onCopied)"
       @copy-final-summary="(onCopied) => chatPaneRef?.copyFinalSummary(onCopied)"
       @toggle-pin="(id) => emit('togglePin', id)"
@@ -1077,7 +1082,7 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
               ref="chatPaneRef"
               :key="sessionId ?? 'no-session'"
               :session-id="sessionId"
-              :fork-enabled="sessionId !== undefined"
+              :fork-enabled="sessionId !== undefined && !isProjectSession"
               :fork-pending="forkPending"
               :turns="turns"
               :window-history="true"

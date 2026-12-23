@@ -561,6 +561,7 @@ export class LoopJournal implements IDisposable {
       if (input && this.turn !== undefined) this.turn.prompted = true;
       return;
     }
+    const wasPrompted = this.turn?.prompted === true;
     this.writeTurnPrompt(input ? event.message as UserMessage : undefined);
     if (event.source === 'llm' || event.source === 'partial') {
       const assistant = event.message as AssistantMessage;
@@ -614,7 +615,7 @@ export class LoopJournal implements IDisposable {
       this.appendContextMessage(entry);
       return;
     }
-    this.appendContextMessage(event.message);
+    this.appendContextMessage(event.message, input && wasPrompted);
     if (event.source !== 'notify') return;
     const notifyIndex = this.notify.findIndex((entry) => entryKey(entry) === entryKey(event.message));
     if (notifyIndex >= 0) this.notify.splice(notifyIndex, 1);
@@ -631,8 +632,17 @@ export class LoopJournal implements IDisposable {
     });
   }
 
-  private appendContextMessage(entry: Message): void {
-    this.writeContextMessage(contextFromHistoryEntry(entry));
+  private appendContextMessage(entry: Message, markInTurn = false): void {
+    const context = contextFromHistoryEntry(entry);
+    if (markInTurn && context.role === 'user') {
+      const nextOrigin: PromptOrigin =
+        context.origin === undefined
+          ? { kind: 'user', inTurn: true }
+          : ({ ...context.origin, inTurn: true } as PromptOrigin);
+      this.writeContextMessage({ ...context, origin: nextOrigin });
+      return;
+    }
+    this.writeContextMessage(context);
   }
 
   private writeContextMessage(message: ContextMessage): void {

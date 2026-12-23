@@ -1,5 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { constants as fsConstants } from 'node:fs';
 import {
+  access,
   mkdir,
   readdir,
   readFile,
@@ -24,6 +26,7 @@ import { parseAgentFileText } from '#/project/projectAgentProfileLoader/internal
 
 import {
   IProjectStoreService,
+  type AddProjectContextItemInput,
   type AddUploadedProjectFileInput,
   type AddWorkspaceProjectFileInput,
   type CreateProjectInput,
@@ -38,9 +41,11 @@ import {
   type ProjectContentFingerprint,
   type ProjectDirectoryPaths,
   type ProjectFileEntry,
+  type ProjectFileKind,
   type ProjectMemoryEntry,
   type KimiProjectMeta,
   type ProjectOutputEntry,
+  type ProjectPathAccessInspection,
   type ProjectRoleEntry,
   type ProjectSnapshot,
 } from './projectTypes';
@@ -292,6 +297,9 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
         ...(nextDefaultModel === undefined ? {} : { defaultThreadModel: nextDefaultModel }),
         ...(nextDefaultThinking === undefined ? {} : { defaultThreadThinking: nextDefaultThinking }),
         ...(nextMaxConcurrent === undefined ? {} : { maxConcurrentThreads: nextMaxConcurrent }),
+        ...(existing.authorizedPaths === undefined || existing.authorizedPaths.length === 0
+          ? {}
+          : { authorizedPaths: existing.authorizedPaths }),
         files: existing.files,
         createdAt: existing.createdAt,
         updatedAt: Date.now(),
@@ -479,32 +487,110 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
     });
   }
 
-  async addUploadedFile(
+  async addContextItem(
     projectId: string,
-    input: AddUploadedProjectFileInput,
+    input: AddProjectContextItemInput,
   ): Promise<ProjectFileEntry> {
     assertValidProjectId(projectId);
     return this.withProjectLock(projectId, async () => {
       const meta = await this.requireMeta(projectId);
       const paths = this.pathsOf(projectId);
-      await this.ensureProjectLayout(paths);
-      const cleanName = sanitizeUploadedFileName(input.name);
-      const finalFileName = await resolveUniqueFileName(paths.filesDir, cleanName);
-      const fullPath = join(paths.filesDir, finalFileName);
-      const bytes =
-        typeof input.content === 'string'
-          ? Buffer.from(input.content, 'utf8')
-          : Buffer.from(input.content);
-      await atomicWriteBytes(fullPath, bytes);
       const now = Date.now();
+      const note =
+        input.note !== undefined && input.note.trim().length > 0 ? input.note.trim() : undefined;
+
+      if (input.kind === 'file') {
+        const trimmedPath = input.path.trim();
+        if (trimmedPath.length === 0) {
+          throw new Error2(ErrorCodes.REQUEST_INVALID, 'File path must not be empty');
+        }
+        const normalizedPath = isAbsolute(trimmedPath)
+          ? normalize(trimmedPath)
+          : meta.workspacePath !== undefined
+            ? resolve(meta.workspacePath, trimmedPath)
+            : normalize(trimmedPath);
+        const displayName =
+          input.name !== undefined && input.name.trim().length > 0
+            ? input.name.trim()
+            : basename(normalizedPath) || normalizedPath;
+        const existingIndex = meta.files.findIndex(
+          (item) => item.kind === 'file' && item.path === normalizedPath,
+        );
+        const entry: ProjectFileEntry = {
+          id: existingIndex >= 0 ? meta.files[existingIndex]!.id : `ctx_${randomUUID().slice(0, 12)}`,
+          kind: 'file',
+          name: displayName,
+          path: normalizedPath,
+          mimeType: inferMimeType(displayName),
+          ...(note === undefined ? {} : { note }),
+          createdAt: existingIndex >= 0 ? meta.files[existingIndex]!.createdAt : now,
+          updatedAt: now,
+        };
+        const nextFiles =
+          existingIndex >= 0
+            ? meta.files.map((item, idx) => (idx === existingIndex ? entry : item))
+            : [...meta.files, entry];
+        const updated: KimiProjectMeta = {
+          ...meta,
+          files: nextFiles,
+          updatedAt: now,
+        };
+        await atomicWriteText(paths.projectFile, `${JSON.stringify(updated, null, 2)}\n`);
+        this.emitChange(projectId, ['files', 'meta']);
+        return entry;
+      }
+
+      if (input.kind === 'link') {
+        const trimmedUrl = input.path.trim();
+        if (trimmedUrl.length === 0) {
+          throw new Error2(ErrorCodes.REQUEST_INVALID, 'Link URL must not be empty');
+        }
+        const displayName =
+          input.name !== undefined && input.name.trim().length > 0
+            ? input.name.trim()
+            : deriveLinkDisplayName(trimmedUrl);
+        const existingIndex = meta.files.findIndex(
+          (item) => item.kind === 'link' && item.path === trimmedUrl,
+        );
+        const entry: ProjectFileEntry = {
+          id: existingIndex >= 0 ? meta.files[existingIndex]!.id : `ctx_${randomUUID().slice(0, 12)}`,
+          kind: 'link',
+          name: displayName,
+          path: trimmedUrl,
+          ...(note === undefined ? {} : { note }),
+          createdAt: existingIndex >= 0 ? meta.files[existingIndex]!.createdAt : now,
+          updatedAt: now,
+        };
+        const nextFiles =
+          existingIndex >= 0
+            ? meta.files.map((item, idx) => (idx === existingIndex ? entry : item))
+            : [...meta.files, entry];
+        const updated: KimiProjectMeta = {
+          ...meta,
+          files: nextFiles,
+          updatedAt: now,
+        };
+        await atomicWriteText(paths.projectFile, `${JSON.stringify(updated, null, 2)}\n`);
+        this.emitChange(projectId, ['files', 'meta']);
+        return entry;
+      }
+
+      const content = input.content.trim();
+      if (content.length === 0) {
+        throw new Error2(ErrorCodes.REQUEST_INVALID, 'Pinned text content must not be empty');
+      }
+      const displayName =
+        input.name !== undefined && input.name.trim().length > 0
+          ? input.name.trim()
+          : deriveTextDisplayName(content);
+      const sourcePath = input.path !== undefined ? input.path.trim() : '';
       const entry: ProjectFileEntry = {
-        id: `file_${randomUUID().slice(0, 12)}`,
-        kind: 'uploaded',
-        name: finalFileName,
-        path: finalFileName,
-        size: bytes.byteLength,
-        mimeType: input.mimeType ?? inferMimeType(finalFileName),
-        ...(input.note !== undefined && input.note.trim().length > 0 ? { note: input.note.trim() } : {}),
+        id: `ctx_${randomUUID().slice(0, 12)}`,
+        kind: 'text',
+        name: displayName,
+        path: sourcePath,
+        content: input.content,
+        ...(note === undefined ? {} : { note }),
         createdAt: now,
         updatedAt: now,
       };
@@ -519,54 +605,122 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
     });
   }
 
+  async addUploadedFile(
+    projectId: string,
+    input: AddUploadedProjectFileInput,
+  ): Promise<ProjectFileEntry> {
+    const textContent =
+      typeof input.content === 'string'
+        ? input.content
+        : Buffer.from(input.content).toString('utf8');
+    return this.addContextItem(projectId, {
+      kind: 'text',
+      name: input.name,
+      content: textContent,
+      note: input.note,
+    });
+  }
+
   async addWorkspaceFile(
     projectId: string,
     input: AddWorkspaceProjectFileInput,
   ): Promise<ProjectFileEntry> {
+    return this.addContextItem(projectId, {
+      kind: 'file',
+      path: input.path,
+      name: input.name,
+      note: input.note,
+    });
+  }
+
+  async inspectPathAccess(
+    projectId: string,
+    targetPath: string,
+    extraAllowedRoots?: readonly string[],
+  ): Promise<ProjectPathAccessInspection> {
+    const meta = await this.requireMeta(projectId);
+    const paths = this.pathsOf(projectId);
+    const trimmed = targetPath.trim();
+    if (trimmed.length === 0) {
+      throw new Error2(ErrorCodes.REQUEST_INVALID, 'Target file path must not be empty');
+    }
+    const resolvedPath = isAbsolute(trimmed)
+      ? normalize(trimmed)
+      : meta.workspacePath !== undefined
+        ? resolve(meta.workspacePath, trimmed)
+        : normalize(trimmed);
+
+    try {
+      await stat(resolvedPath);
+      await access(resolvedPath, fsConstants.R_OK);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException | undefined)?.code;
+      if (code === 'EACCES' || code === 'EPERM') {
+        return {
+          path: resolvedPath,
+          status: 'os_permission_denied',
+          readable: false,
+        };
+      }
+      return {
+        path: resolvedPath,
+        status: 'not_found',
+        readable: false,
+      };
+    }
+
+    const allowedRoots = [
+      meta.workspacePath,
+      paths.rootDir,
+      ...(extraAllowedRoots ?? []),
+      ...(meta.authorizedPaths ?? []),
+    ].filter((root): root is string => typeof root === 'string' && root.trim().length > 0);
+
+    const isAllowed = allowedRoots.some((root) => isSameOrInside(resolvedPath, root));
+    return {
+      path: resolvedPath,
+      status: isAllowed ? 'granted' : 'outside_workspace',
+      readable: true,
+    };
+  }
+
+  async grantPathAccess(projectId: string, targetPath: string): Promise<KimiProjectMeta> {
     assertValidProjectId(projectId);
-    const trimmedPath = input.path.trim();
-    if (trimmedPath.length === 0) {
-      throw new Error2(ErrorCodes.REQUEST_INVALID, 'Workspace file path must not be empty');
+    const trimmed = targetPath.trim();
+    if (trimmed.length === 0) {
+      throw new Error2(ErrorCodes.REQUEST_INVALID, 'Target file path must not be empty');
     }
     return this.withProjectLock(projectId, async () => {
       const meta = await this.requireMeta(projectId);
       const paths = this.pathsOf(projectId);
-      const normalizedPath = normalize(trimmedPath);
-      const displayName =
-        input.name !== undefined && input.name.trim().length > 0
-          ? input.name.trim()
-          : basename(normalizedPath) || normalizedPath;
-      const resolvedAbs = isAbsolute(normalizedPath)
-        ? normalizedPath
+      const resolvedPath = isAbsolute(trimmed)
+        ? normalize(trimmed)
         : meta.workspacePath !== undefined
-          ? resolve(meta.workspacePath, normalizedPath)
-          : normalizedPath;
-      let size: number | undefined;
+          ? resolve(meta.workspacePath, trimmed)
+          : normalize(trimmed);
       try {
-        const info = await stat(resolvedAbs);
-        if (info.isFile()) size = info.size;
-      } catch {
+        await stat(resolvedPath);
+        await access(resolvedPath, fsConstants.R_OK);
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException | undefined)?.code;
+        if (code === 'EACCES' || code === 'EPERM') {
+          throw new Error2(
+            ErrorCodes.REQUEST_INVALID,
+            `Read permission denied by OS for path: ${resolvedPath}`,
+          );
+        }
+        throw new Error2(ErrorCodes.REQUEST_INVALID, `File does not exist: ${resolvedPath}`);
       }
-      const now = Date.now();
-      const entry: ProjectFileEntry = {
-        id: `file_${randomUUID().slice(0, 12)}`,
-        kind: 'workspace',
-        name: displayName,
-        path: normalizedPath,
-        ...(size === undefined ? {} : { size }),
-        mimeType: inferMimeType(displayName),
-        ...(input.note !== undefined && input.note.trim().length > 0 ? { note: input.note.trim() } : {}),
-        createdAt: now,
-        updatedAt: now,
-      };
+      const existing = meta.authorizedPaths ?? [];
+      if (existing.includes(resolvedPath)) return meta;
       const updated: KimiProjectMeta = {
         ...meta,
-        files: [...meta.files, entry],
-        updatedAt: now,
+        authorizedPaths: [...existing, resolvedPath],
+        updatedAt: Date.now(),
       };
       await atomicWriteText(paths.projectFile, `${JSON.stringify(updated, null, 2)}\n`);
       this.emitChange(projectId, ['files', 'meta']);
-      return entry;
+      return updated;
     });
   }
 
@@ -588,13 +742,7 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
       }
       const target = meta.files.find((entry) => entry.id === fileId);
       if (target === undefined) {
-        throw new Error2(ErrorCodes.REQUEST_INVALID, `File "${fileId}" not found in project`);
-      }
-      if (target.kind === 'uploaded') {
-        const absPath = safeResolveInside(paths.filesDir, target.path);
-        if (absPath !== undefined) {
-          await rm(absPath, { force: true });
-        }
+        throw new Error2(ErrorCodes.REQUEST_INVALID, `Context item "${fileId}" not found in project`);
       }
       const updated: KimiProjectMeta = {
         ...meta,
@@ -621,14 +769,25 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
 
     const registered = meta.files.find((entry) => entry.id === fileId);
     if (registered !== undefined) {
-      const absPath =
-        registered.kind === 'uploaded'
-          ? safeResolveInside(paths.filesDir, registered.path)
-          : isAbsolute(registered.path)
-            ? normalize(registered.path)
-            : meta.workspacePath !== undefined
-              ? resolve(meta.workspacePath, registered.path)
-              : undefined;
+      if (registered.kind === 'text') {
+        const textContent = registered.content ?? '';
+        return {
+          id: registered.id,
+          name: registered.name,
+          textContent,
+          mimeType: 'text/plain; charset=utf-8',
+          size: Buffer.byteLength(textContent, 'utf8'),
+          source: 'text',
+        };
+      }
+      if (registered.kind === 'link') {
+        return undefined;
+      }
+      const absPath = isAbsolute(registered.path)
+        ? normalize(registered.path)
+        : meta.workspacePath !== undefined
+          ? resolve(meta.workspacePath, registered.path)
+          : undefined;
       if (absPath === undefined) return undefined;
       try {
         const info = await stat(absPath);
@@ -639,7 +798,7 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
           absolutePath: absPath,
           mimeType: registered.mimeType ?? inferMimeType(registered.name),
           size: info.size,
-          source: registered.kind,
+          source: 'file',
         };
       } catch {
         return undefined;
@@ -737,6 +896,7 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
         kind: entry.kind,
         name: entry.name,
         path: entry.path,
+        content: entry.content ?? null,
         note: entry.note ?? null,
       })),
     );
@@ -788,7 +948,7 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
     try {
       const text = await readFile(paths.projectFile, 'utf8');
       const parsed = JSON.parse(text) as Record<string, unknown>;
-      return normalizeKimiProjectMeta(parsed, projectId);
+      return normalizeKimiProjectMeta(parsed, projectId, paths);
     } catch (error) {
       if (isEnoent(error)) return undefined;
       this.log.warn('failed to read project metadata', {
@@ -999,28 +1159,24 @@ function normalizeRoleName(raw: string): string {
   return stripped;
 }
 
-function sanitizeUploadedFileName(raw: string): string {
-  const base = basename(raw.replaceAll('\\', '/')).trim();
-  const cleaned = base
-    .replace(/[\u0000-\u001f\u007f<>:"/\\|?*]/g, '_')
-    .replace(/^\.+/, '')
-    .trim();
-  if (cleaned.length === 0 || cleaned === '.' || cleaned === '..') {
-    return `file-${randomUUID().slice(0, 8)}.txt`;
+function deriveLinkDisplayName(rawUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl);
+    const trimmedPath = parsed.pathname.replace(/\/+$/, '');
+    const segment = trimmedPath.length > 0 ? basename(trimmedPath) : '';
+    return segment.length > 0 ? `${parsed.hostname} / ${segment}` : parsed.hostname;
+  } catch {
+    return rawUrl.slice(0, 80);
   }
-  return cleaned.slice(0, 180);
 }
 
-async function resolveUniqueFileName(dir: string, desiredName: string): Promise<string> {
-  const ext = extname(desiredName);
-  const stem = ext.length > 0 ? desiredName.slice(0, -ext.length) : desiredName;
-  let candidate = desiredName;
-  let index = 2;
-  while (await pathExists(join(dir, candidate))) {
-    candidate = `${stem}-${String(index)}${ext}`;
-    index += 1;
-  }
-  return candidate;
+function deriveTextDisplayName(content: string): string {
+  const firstLine =
+    content
+      .split(/\r?\n/)
+      .map((line) => line.replace(/^#+\s*/, '').trim())
+      .find((line) => line.length > 0) ?? content.trim();
+  return firstLine.length > 48 ? `${firstLine.slice(0, 45)}...` : firstLine;
 }
 
 function safeResolveInside(rootDir: string, relPath: string): string | undefined {
@@ -1050,7 +1206,11 @@ function isSameOrInside(target: string, parent: string): boolean {
   return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
 }
 
-function normalizeKimiProjectMeta(raw: Record<string, unknown>, projectId: string): KimiProjectMeta | undefined {
+function normalizeKimiProjectMeta(
+  raw: Record<string, unknown>,
+  projectId: string,
+  paths: ProjectDirectoryPaths,
+): KimiProjectMeta | undefined {
   const name = typeof raw['name'] === 'string' && raw['name'].trim().length > 0 ? raw['name'].trim() : undefined;
   if (name === undefined) return undefined;
   const rawFiles = Array.isArray(raw['files']) ? raw['files'] : [];
@@ -1059,15 +1219,26 @@ function normalizeKimiProjectMeta(raw: Record<string, unknown>, projectId: strin
     if (item === null || typeof item !== 'object' || Array.isArray(item)) continue;
     const record = item as Record<string, unknown>;
     const id = typeof record['id'] === 'string' ? record['id'] : undefined;
-    const kind = record['kind'] === 'uploaded' || record['kind'] === 'workspace' ? record['kind'] : undefined;
+    const rawKind = record['kind'];
+    let kind: ProjectFileKind | undefined;
+    if (rawKind === 'file' || rawKind === 'link' || rawKind === 'text') {
+      kind = rawKind;
+    } else if (rawKind === 'workspace' || rawKind === 'uploaded') {
+      kind = 'file';
+    }
     const fileName = typeof record['name'] === 'string' ? record['name'] : undefined;
-    const filePath = typeof record['path'] === 'string' ? record['path'] : undefined;
-    if (id === undefined || kind === undefined || fileName === undefined || filePath === undefined) continue;
+    const rawPath = typeof record['path'] === 'string' ? record['path'] : kind === 'text' ? '' : undefined;
+    if (id === undefined || kind === undefined || fileName === undefined || rawPath === undefined) continue;
+    const filePath =
+      rawKind === 'uploaded' && rawPath.length > 0 && !isAbsolute(rawPath)
+        ? join(paths.filesDir, rawPath)
+        : rawPath;
     files.push({
       id,
       kind,
       name: fileName,
       path: filePath,
+      ...(typeof record['content'] === 'string' ? { content: record['content'] } : {}),
       ...(typeof record['size'] === 'number' ? { size: record['size'] } : {}),
       ...(typeof record['mimeType'] === 'string' ? { mimeType: record['mimeType'] } : {}),
       ...(typeof record['note'] === 'string' && record['note'].length > 0 ? { note: record['note'] } : {}),
@@ -1075,6 +1246,14 @@ function normalizeKimiProjectMeta(raw: Record<string, unknown>, projectId: strin
       updatedAt: typeof record['updatedAt'] === 'number' ? record['updatedAt'] : 0,
     });
   }
+  const rawAuthorized = Array.isArray(raw['authorizedPaths']) ? raw['authorizedPaths'] : [];
+  const authorizedPaths = [
+    ...new Set(
+      rawAuthorized
+        .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+        .map((item) => normalize(item.trim())),
+    ),
+  ];
   return {
     id: typeof raw['id'] === 'string' && PROJECT_ID_PATTERN.test(raw['id']) ? raw['id'] : projectId,
     name,
@@ -1097,6 +1276,7 @@ function normalizeKimiProjectMeta(raw: Record<string, unknown>, projectId: strin
     ...(typeof raw['maxConcurrentThreads'] === 'number'
       ? { maxConcurrentThreads: raw['maxConcurrentThreads'] }
       : {}),
+    ...(authorizedPaths.length > 0 ? { authorizedPaths } : {}),
     files,
     createdAt: typeof raw['createdAt'] === 'number' ? raw['createdAt'] : 0,
     updatedAt: typeof raw['updatedAt'] === 'number' ? raw['updatedAt'] : 0,

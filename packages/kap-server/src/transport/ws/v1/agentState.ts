@@ -112,6 +112,7 @@ export function readQueueItems(handle: IAgentScopeHandle): QueuedInput[] {
     const promptId = text(message.attributes?.promptId);
     if (promptId === undefined) return [];
     const origin = message.attributes?.origin as PromptOrigin | undefined;
+    if (origin?.kind === 'project_message') return [];
     const user = origin?.kind === 'user' ? origin : undefined;
     const skills = user?.skillActivations?.map((activation) => ({
       name: activation.skillName,

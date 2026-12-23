@@ -18,6 +18,7 @@ export interface UserPromptOrigin {
   readonly clientMetadata?: readonly Readonly<Record<string, unknown>>[];
   readonly skillActivations?: readonly BundledSkillActivation[];
   readonly attachments?: readonly PromptFileAttachment[];
+  readonly inTurn?: boolean;
 }
 
 export const USER_PROMPT_ORIGIN: UserPromptOrigin = { kind: 'user' };
@@ -42,6 +43,7 @@ export interface SkillActivationOrigin {
   readonly skillPath?: string | undefined;
   readonly skillSource?: SkillSource | undefined;
   readonly attachments?: readonly PromptFileAttachment[];
+  readonly inTurn?: boolean;
 }
 
 export interface PluginCommandOrigin {
@@ -51,6 +53,7 @@ export interface PluginCommandOrigin {
   readonly commandName: string;
   readonly commandArgs?: string | undefined;
   readonly trigger: 'user-slash';
+  readonly inTurn?: boolean;
 }
 
 export interface InjectionOrigin {
@@ -114,6 +117,9 @@ export interface ProjectMessageOrigin {
   readonly fromLabel: string;
   readonly summary: string;
   readonly delivery: 'turn' | 'steer';
+  readonly forwarded?: boolean;
+  readonly note?: string;
+  readonly inTurn?: boolean;
 }
 
 export type PromptOrigin =

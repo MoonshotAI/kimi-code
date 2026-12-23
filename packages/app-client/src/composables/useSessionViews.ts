@@ -40,6 +40,7 @@ function createSessionViews() {
 
   const forViewRows = createSessionRowMemo();
   const flatRows = createSessionRowMemo();
+  const projectRows = createSessionRowMemo();
   const pinnedRows = createSessionRowMemo();
   const desktopGroups = createWorkspaceGroupMemo();
   const desktopPinnedGroups = createWorkspaceGroupMemo();
@@ -111,6 +112,7 @@ function createSessionViews() {
       if (
         s.parentSessionId ||
         s.archived ||
+        Boolean(s.projectId) ||
         pinnedSet.has(s.id) ||
         !visibleWorkspaceIds.value.has(workspaceIdForSession(s))
       ) {
@@ -147,6 +149,34 @@ function createSessionViews() {
     return flatSessionsAll.value.filter((s) => !pinned.has(s.workspaceId ?? ''));
   });
 
+  const projectSessions = computed<Session[]>(() => {
+    const _trackedClock = views.sessionTimeClock;
+    const { workspaceIdForSession } = workspacesStore();
+    const pinnedSet = new Set(sessionsStore().pinnedSessionIds);
+    const byUpdatedDesc = (a: AppSession, b: AppSession) =>
+      new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
+    const rows = listedSessions.value
+      .filter(
+        (s) =>
+          Boolean(s.projectId) &&
+          !s.parentSessionId &&
+          !s.archived &&
+          !pinnedSet.has(s.id) &&
+          visibleWorkspaceIds.value.has(workspaceIdForSession(s)),
+      )
+      .toSorted(byUpdatedDesc);
+    return projectRows(
+      rows.map((s) => ({
+        ...baseRow(s),
+        ...placedRow(s, workspaceById.value, workspaceIdForSession),
+        lastPrompt: s.lastPrompt,
+        updatedAt: s.updatedAt,
+        cwdLabel: s.cwd ? basename(s.cwd) : '-',
+        pullRequest: s.pullRequest,
+      })),
+    );
+  });
+
   function rowTitle(s: { id: string; title: string }): string {
     if (s.title !== '') return s.title;
     const held = promptStore().heldFirstPromptBySession[s.id];
@@ -166,6 +196,7 @@ function createSessionViews() {
       busy: isMainTurnActive(s.id, s.mainTurnActive),
       pendingInteraction: s.pendingInteraction,
       lastTurnReason: s.lastTurnReason,
+      ...(s.projectId ? { projectId: s.projectId } : {}),
       environment: sessionEnvironmentTag(s),
     };
   }
@@ -190,6 +221,7 @@ function createSessionViews() {
     )) {
       if (s.parentSessionId) continue;
       if (s.archived) continue;
+      if (s.projectId) continue;
       const wid = workspacesStore().workspaceIdForSession(s);
       if (excludePinned && pinnedSet.has(s.id)) {
         pinnedCountByWorkspace.set(wid, (pinnedCountByWorkspace.get(wid) ?? 0) + 1);
@@ -328,6 +360,7 @@ function createSessionViews() {
       lastPrompt: s.lastPrompt,
       updatedAt: doneAt ?? s.updatedAt,
       workspaceId,
+      ...(s.projectId ? { projectId: s.projectId } : {}),
       workspaceName: ws?.name,
       hostId: ws?.hostId,
       archived: doneAt !== undefined,
@@ -355,6 +388,7 @@ function createSessionViews() {
     sessionsForView,
     flatSessionsAll,
     unpinnedFlatSessionsAll,
+    projectSessions,
     workspaceGroups,
     unpinnedWorkspaceGroups,
     pinnedWorkspaceGroups,

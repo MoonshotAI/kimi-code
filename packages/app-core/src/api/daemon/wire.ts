@@ -12,6 +12,7 @@ import type {
   capabilityStatusSchema,
   catalogModelItemSchema,
   catalogProviderItemSchema,
+  checkProjectPathAccessResponseSchema,
   configResponseSchema,
   contextEventMessageSchema,
   createProviderModelSchema,
@@ -67,6 +68,7 @@ import type {
   oauthManagedWorkspacesResultSchema,
   oauthRegionResultSchema,
   oauthWorkspaceSwitchResponseSchema,
+  pendingProjectMessageSchema,
   pingMessageSchema,
   pluginCapabilitiesSchema,
   pluginMarketplaceEntrySchema,
@@ -423,6 +425,8 @@ export type WireProjectSessionActionResponse = Omit<
   session: WireSession;
 };
 export type WireProjectThread = z.infer<typeof projectThreadSchema>;
+export type WirePendingProjectMessage = z.infer<typeof pendingProjectMessageSchema>;
 export type WireListSessionThreadsResponse = z.infer<typeof listSessionThreadsResponseSchema>;
+export type WireCheckProjectPathAccessResponse = z.infer<typeof checkProjectPathAccessResponseSchema>;
 
 export type WireEvent = z.infer<typeof pushEventSchema> | { type: string; event_created_at: string };

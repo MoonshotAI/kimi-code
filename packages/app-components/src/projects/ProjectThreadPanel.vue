@@ -48,6 +48,12 @@ const agentState = computed(() => agentStatesStore().stateOf(props.sessionId, pr
 const agentUsage = computed(() => agentStatesStore().usageOf(props.sessionId, props.threadId));
 
 const isWorking = computed(() => props.running || thread.value?.status === 'working');
+const displayedTurns = computed(() =>
+  store.mergedThreadTurns(props.sessionId, props.threadId, props.turns),
+);
+const queuedPrompts = computed(() =>
+  store.queuedThreadPromptsFor(props.sessionId, props.threadId),
+);
 const threadModelId = computed(() => thread.value?.model ?? agentState.value?.model);
 const threadThinking = computed<ThinkingLevel | undefined>(
   () => (thread.value?.thinking ?? agentState.value?.thinking) as ThinkingLevel | undefined,
@@ -146,11 +152,14 @@ function onRootKeydown(event: KeyboardEvent): void {
   pressEsc();
 }
 
-async function handleSubmit(payload: {
-  text: string;
-  attachments: PromptAttachment[];
-  snapshot?: ComposerDocumentSnapshot;
-}): Promise<void> {
+async function dispatchPrompt(
+  payload: {
+    text: string;
+    attachments: PromptAttachment[];
+    snapshot?: ComposerDocumentSnapshot;
+  },
+  delivery: 'queue' | 'steer',
+): Promise<void> {
   const content = buildPromptContent({
     text: payload.text,
     attachments: payload.attachments,
@@ -161,10 +170,38 @@ async function handleSubmit(payload: {
   await store.submitThreadPrompt(props.sessionId, {
     promptId: `thread_${randomUUID()}`,
     agentId: props.threadId,
-    delivery: isWorking.value ? 'steer' : 'queue',
+    delivery,
     content,
     ...(payload.snapshot !== undefined ? { metadata: { kimi_code_composer: payload.snapshot } } : {}),
   });
+}
+
+async function handleSubmit(payload: {
+  text: string;
+  attachments: PromptAttachment[];
+  snapshot?: ComposerDocumentSnapshot;
+}): Promise<void> {
+  await dispatchPrompt(payload, 'queue');
+}
+
+async function handleSteer(payload: {
+  text: string;
+  attachments: PromptAttachment[];
+  snapshot?: ComposerDocumentSnapshot;
+}): Promise<void> {
+  await dispatchPrompt(payload, 'steer');
+}
+
+async function handleRemoveQueued(promptId: string): Promise<void> {
+  await store.removeQueuedThreadPrompt(props.sessionId, props.threadId, promptId);
+}
+
+async function handleSteerQueued(promptId: string): Promise<void> {
+  await store.steerQueuedThreadPrompt(props.sessionId, props.threadId, promptId);
+}
+
+async function handleReorderQueue(payload: { from: number; to: number }): Promise<void> {
+  await store.reorderQueuedThreadPrompt(props.sessionId, props.threadId, payload.from, payload.to);
 }
 
 async function handleModelChange(modelId: string, thinking?: ThinkingLevel): Promise<void> {
@@ -217,7 +254,7 @@ async function handleMarkDone(): Promise<void> {
     </header>
 
     <div ref="bodyRef" class="ptp-body" @scroll="onBodyScroll">
-      <div v-if="!loading && turns.length === 0" class="ptp-empty">
+      <div v-if="!loading && displayedTurns.length === 0 && queuedPrompts.length === 0" class="ptp-empty">
         <EmptyState
           icon="side-chat"
           :title="thread?.title || t('panel.tabs.projectThread')"
@@ -226,11 +263,15 @@ async function handleMarkDone(): Promise<void> {
       </div>
       <ChatPane
         v-else
-        :turns="turns"
+        :turns="displayedTurns"
+        :queued="queuedPrompts"
         :working="isWorking"
         :cwd="cwd"
         :compact="true"
         @open-media="emit('openMedia', $event)"
+        @remove-queued="handleRemoveQueued"
+        @steer-queued="handleSteerQueued"
+        @reorder-queue="handleReorderQueue"
       />
     </div>
 
@@ -263,7 +304,8 @@ async function handleMarkDone(): Promise<void> {
         :compacting-override="agentState?.compacting"
         :on-select-model-override="handleModelChange"
         @submit="handleSubmit"
-        @steer="handleSubmit"
+        @steer="handleSteer"
+        @steer-queued="handleSteerQueued"
         @interrupt="handleInterrupt"
       />
     </div>

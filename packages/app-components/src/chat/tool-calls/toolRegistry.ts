@@ -23,6 +23,7 @@ import WaitForTool from './WaitForTool.vue';
 import BackgroundTaskTool from './BackgroundTaskTool.vue';
 import WebFetchTool from './WebFetchTool.vue';
 import SelectToolsTool from './SelectToolsTool.vue';
+import ForwardMessageTool from './ForwardMessageTool.vue';
 import SendMessageTool from './SendMessageTool.vue';
 import TurnProgressTool from './TurnProgressTool.vue';
 import WrapUpTool from './WrapUpTool.vue';
@@ -81,6 +82,8 @@ export function resolveToolRenderer(tool: ToolCall, options?: { notifyUserEnable
       return SkillTool;
     case 'select_tools':
       return SelectToolsTool;
+    case 'forwardmessage':
+      return ForwardMessageTool as ToolRenderer;
     case 'sendmessage':
       return SendMessageTool as ToolRenderer;
     case 'turnprogress':

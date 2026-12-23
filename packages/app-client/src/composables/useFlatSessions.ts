@@ -30,7 +30,7 @@ export function useFlatSessions() {
   ): number {
     const existing = new Set(sessionsStore().sessions.map((s) => s.id));
     const fresh = page.items
-      .filter((s) => !existing.has(s.id) && !isTombstoned(s.id) && (s.lastPrompt ?? '').length > 0)
+      .filter((s) => !existing.has(s.id) && !isTombstoned(s.id) && ((s.lastPrompt ?? '').length > 0 || Boolean(s.projectId)))
       .map(withFallbackSessionTitle);
     for (const s of fresh) list.notePoolInsert(s.id);
     if (fresh.length > 0) sessionsStore().setSessions([...sessionsStore().sessions, ...fresh]);
@@ -57,7 +57,7 @@ export function useFlatSessions() {
         ? new Set(workspacesStore().pinnedWorkspaceIds)
         : null;
     return page.items.filter((s) => {
-      if ((s.lastPrompt ?? '').length === 0 || isTombstoned(s.id)) return false;
+      if (((s.lastPrompt ?? '').length === 0 && !s.projectId) || isTombstoned(s.id)) return false;
       const wid = workspacesStore().workspaceIdForSession({ workspaceId: s.workspaceId, cwd: s.cwd });
       if (!visibleWorkspaceIds.has(wid)) return false;
       if (pinnedWorkspaceIds?.has(wid)) return false;

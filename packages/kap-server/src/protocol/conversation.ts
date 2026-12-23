@@ -120,6 +120,8 @@ export const userMessageOriginSchema = z.discriminatedUnion('kind', [
     from_label: z.string(),
     summary: z.string(),
     delivery: z.enum(['turn', 'steer']),
+    forwarded: z.boolean().optional(),
+    note: z.string().optional(),
   }),
   z.object({ kind: z.literal('system') }),
 ]);

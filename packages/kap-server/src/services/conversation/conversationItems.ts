@@ -379,6 +379,8 @@ export function userMessageOriginOf(origin: PromptOrigin | undefined): UserMessa
         from_label: origin.fromLabel,
         summary: origin.summary,
         delivery: origin.delivery,
+        ...(origin.forwarded === true ? { forwarded: true } : {}),
+        ...(origin.note !== undefined ? { note: origin.note } : {}),
       };
     default:
       return { kind: 'system' };

@@ -8,6 +8,7 @@ import { sessionsStore } from '../src/stores/sessions';
 import { configStore } from '../src/stores/config';
 import { threadMentionCandidates, withThreadReferences } from '../src/lib/threadReferences';
 import { useMentionMenu } from '../src/composables/useMentionMenu';
+import { useSessionViews } from '../src/composables/useSessionViews';
 
 const SAMPLE_SUMMARY: AppProjectSummary = {
   id: 'proj_1',
@@ -189,5 +190,73 @@ describe('projectsStore and thread references', () => {
         range: { start: 0, end: 6 },
       },
     ]);
+  });
+
+  it('partitions project sessions in sidebar views and merges pending project messages + optimistic thread prompts', () => {
+    const projectSession: AppSession = {
+      id: 'sess_proj',
+      title: 'Alpha Project',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T02:00:00.000Z',
+      busy: false,
+      archived: false,
+      cwd: '/repo',
+      model: 'claude-sonnet',
+      usage: {
+        inputTokens: 0,
+        outputTokens: 0,
+        cacheReadTokens: 0,
+        cacheCreationTokens: 0,
+        totalCostUsd: 0,
+        contextTokens: 0,
+        contextLimit: 0,
+        turnCount: 0,
+      },
+      messageCount: 0,
+      workspaceId: 'ws_1',
+      projectId: 'proj_1',
+    };
+    const regularSession: AppSession = {
+      ...projectSession,
+      id: 'sess_regular',
+      title: 'Normal Chat',
+      lastPrompt: 'Hello',
+      messageCount: 2,
+      projectId: undefined,
+    };
+    sessionsStore().sessions = [projectSession, regularSession];
+
+    const views = useSessionViews();
+    expect(views.projectSessions.value.map((s) => s.id)).toEqual(['sess_proj']);
+    expect(views.flatSessionsAll.value.map((s) => s.id)).toEqual(['sess_regular']);
+
+    initClientApi(createFakeKimiWebApi());
+    projectsStore().setSessionPendingMessages('sess_proj', [
+      {
+        id: 'pmsg_1',
+        from: 'main',
+        fromLabel: 'Coordinator',
+        to: 'thread_fe',
+        targetLabel: 'Frontend UI',
+        summary: 'Forwarded request',
+        content: 'Please update CSS tokens',
+        delivery: 'turn',
+        forwarded: true,
+        note: 'High priority',
+        createdAt: '2026-01-01T02:01:00.000Z',
+      },
+    ]);
+    const pendingTurns = projectsStore().pendingProjectMessageTurnsFor('sess_proj', 'thread_fe', [], 1);
+    expect(pendingTurns).toHaveLength(1);
+    expect(pendingTurns[0]?.projectMessage).toMatchObject({
+      pending: true,
+      forwarded: true,
+      note: 'High priority',
+    });
+
+    projectsStore().setThreadQueue('sess_proj', 'thread_fe', [
+      { promptId: 'q_1', content: [{ type: 'text', text: 'Check dark mode too' }] },
+    ]);
+    expect(projectsStore().queuedThreadPromptsFor('sess_proj', 'thread_fe')).toHaveLength(1);
   });
 });

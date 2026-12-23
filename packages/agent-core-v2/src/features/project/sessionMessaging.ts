@@ -1,6 +1,7 @@
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
+import type { Event } from '#/_base/event';
 
-import type { ProjectMessageRecord } from './projectTypes';
+import type { PendingProjectMessage, ProjectMessageRecord } from './projectTypes';
 
 export interface SendProjectMessageInput {
   readonly fromAgentId: string;
@@ -10,6 +11,8 @@ export interface SendProjectMessageInput {
   readonly delivery?: 'turn' | 'steer';
   readonly turnId?: number;
   readonly isSystemFallback?: boolean;
+  readonly forwarded?: boolean;
+  readonly note?: string;
 }
 
 export interface SendProjectMessageResult {
@@ -22,8 +25,11 @@ export interface SendProjectMessageResult {
 export interface ISessionMessagingService {
   readonly _serviceBrand: undefined;
 
+  readonly onDidChangePendingMessages: Event<void>;
+
   sendMessage(input: SendProjectMessageInput): Promise<SendProjectMessageResult>;
   listMessages(opts?: { readonly limit?: number }): Promise<readonly ProjectMessageRecord[]>;
+  listPendingMessages(targetAgentId?: string): readonly PendingProjectMessage[];
   hasSentToCoordinatorInTurn(agentId: string, turnId: number): boolean;
   clearTurnTracking(agentId: string, turnId: number): void;
   resetBounceCounter(): void;

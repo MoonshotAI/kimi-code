@@ -13,6 +13,7 @@ const props = withDefaults(
     showBack?: boolean;
     canManageSession?: boolean;
     pinned?: boolean;
+    allowForkAndSideChat?: boolean;
   }>(),
   {
     subtitle: '',
@@ -20,6 +21,7 @@ const props = withDefaults(
     showBack: true,
     canManageSession: false,
     pinned: false,
+    allowForkAndSideChat: true,
   },
 );
 
@@ -152,11 +154,11 @@ function submitRename(): void {
             <Icon name="pencil" size="sm" />
             <span>{{ t('sidebar.rename') }}</span>
           </button>
-          <button type="button" class="m-sheet-row" @click="menuOpen = false; emit('fork')">
+          <button v-if="allowForkAndSideChat" type="button" class="m-sheet-row" @click="menuOpen = false; emit('fork')">
             <Icon name="git-fork" size="sm" />
             <span>{{ t('header.forkSession') }}</span>
           </button>
-          <button type="button" class="m-sheet-row" @click="menuOpen = false; emit('openSideChat')">
+          <button v-if="allowForkAndSideChat" type="button" class="m-sheet-row" @click="menuOpen = false; emit('openSideChat')">
             <Icon name="side-chat" size="sm" />
             <span>{{ t('sideChat.title') }}</span>
           </button>

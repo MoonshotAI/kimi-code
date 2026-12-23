@@ -53,11 +53,13 @@ import type {
   AppSession,
   AddProjectFileInput,
   AttachProjectSessionInput,
+  CheckProjectPathAccessResult,
   CreateProjectInput,
   CreateProjectSessionInput,
   CreateProjectThreadInput,
   ProjectSessionActionResult,
   PutProjectRoleInput,
+  SessionThreadsSnapshot,
   UpdateProjectInput,
   UpdateProjectThreadInput,
   AppSessionProfileUpdate,
@@ -182,6 +184,7 @@ import {
   toAppPluginCapabilities,
   toAppPluginMarketplaceEntry,
   toAppPluginSummary,
+  toAppPendingProjectMessage,
   toAppProjectDetail,
   toAppProjectFile,
   toAppProjectMemoryDetail,
@@ -236,6 +239,7 @@ import type {
   WireAuthResult,
   WireCapabilityStatus,
   WireCatalogProvider,
+  WireCheckProjectPathAccessResponse,
   WireConfig,
   WireCreateProviderModel,
   WireCreateProviderRequest,
@@ -2523,26 +2527,79 @@ export class DaemonKimiWebApi implements KimiWebApi {
   }
 
   async addProjectFile(projectId: string, input: AddProjectFileInput): Promise<AppProjectFile> {
-    const body =
-      input.kind === 'uploaded'
-        ? {
-            kind: 'uploaded' as const,
-            name: input.name,
-            content: input.content,
-            ...(input.mimeType !== undefined ? { mime_type: input.mimeType } : {}),
-            ...(input.note !== undefined ? { note: input.note } : {}),
-          }
-        : {
-            kind: 'workspace' as const,
-            path: input.path,
-            ...(input.name !== undefined ? { name: input.name } : {}),
-            ...(input.note !== undefined ? { note: input.note } : {}),
-          };
+    let body: Record<string, unknown>;
+    switch (input.kind) {
+      case 'file':
+        body = {
+          kind: 'file',
+          path: input.path,
+          ...(input.name !== undefined ? { name: input.name } : {}),
+          ...(input.note !== undefined ? { note: input.note } : {}),
+        };
+        break;
+      case 'link':
+        body = {
+          kind: 'link',
+          url: input.url,
+          ...(input.name !== undefined ? { name: input.name } : {}),
+          ...(input.note !== undefined ? { note: input.note } : {}),
+        };
+        break;
+      case 'text':
+        body = {
+          kind: 'text',
+          content: input.content,
+          ...(input.name !== undefined ? { name: input.name } : {}),
+          ...(input.note !== undefined ? { note: input.note } : {}),
+        };
+        break;
+      case 'uploaded':
+        body = {
+          kind: 'uploaded',
+          name: input.name,
+          content: input.content,
+          ...(input.mimeType !== undefined ? { mime_type: input.mimeType } : {}),
+          ...(input.note !== undefined ? { note: input.note } : {}),
+        };
+        break;
+      case 'workspace':
+        body = {
+          kind: 'workspace',
+          path: input.path,
+          ...(input.name !== undefined ? { name: input.name } : {}),
+          ...(input.note !== undefined ? { note: input.note } : {}),
+        };
+        break;
+    }
     const data = await this.http.post<WireProjectFile>(
       `/projects/${encodeURIComponent(projectId)}/files`,
       body,
     );
     return toAppProjectFile(data);
+  }
+
+  async checkProjectFileAccess(
+    projectId: string,
+    path: string,
+  ): Promise<CheckProjectPathAccessResult> {
+    const data = await this.http.post<WireCheckProjectPathAccessResponse>(
+      `/projects/${encodeURIComponent(projectId)}/access/check`,
+      { path },
+    );
+    return {
+      status: data.status,
+      resolvedPath: data.resolved_path,
+      ...(data.is_directory === undefined ? {} : { isDirectory: data.is_directory }),
+      ...(data.reason === undefined ? {} : { reason: data.reason }),
+    };
+  }
+
+  async grantProjectFileAccess(projectId: string, path: string): Promise<AppProjectSummary> {
+    const data = await this.http.post<WireProjectSummary>(
+      `/projects/${encodeURIComponent(projectId)}/access/grant`,
+      { path },
+    );
+    return toAppProjectSummary(data);
   }
 
   async uploadProjectFile(
@@ -2601,6 +2658,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
     if (input?.workspaceId !== undefined) body['workspace_id'] = input.workspaceId;
     if (input?.workspaceRoot !== undefined) body['workspace_root'] = input.workspaceRoot;
     if (input?.setAsPrimary !== undefined) body['set_as_primary'] = input.setAsPrimary;
+    if (input?.locale !== undefined) body['locale'] = input.locale;
     const data = await this.http.post<WireProjectSessionActionResponse>(
       `/projects/${encodeURIComponent(projectId)}/sessions`,
       body,
@@ -2621,16 +2679,27 @@ export class DaemonKimiWebApi implements KimiWebApi {
     return { project: toAppProjectSummary(data.project), session: toAppSession(data.session) };
   }
 
-  async listSessionThreads(
+  async listSessionThreadsSnapshot(
     sessionId: string,
     options?: ReadRequestOptions,
-  ): Promise<AppProjectThread[]> {
+  ): Promise<SessionThreadsSnapshot> {
     const data = await this.http.get<WireListSessionThreadsResponse>(
       `/sessions/${encodeURIComponent(sessionId)}/threads`,
       undefined,
       options,
     );
-    return data.threads.map(toAppProjectThread);
+    return {
+      threads: data.threads.map(toAppProjectThread),
+      pendingMessages: (data.pending_messages ?? []).map(toAppPendingProjectMessage),
+    };
+  }
+
+  async listSessionThreads(
+    sessionId: string,
+    options?: ReadRequestOptions,
+  ): Promise<AppProjectThread[]> {
+    const snapshot = await this.listSessionThreadsSnapshot(sessionId, options);
+    return snapshot.threads;
   }
 
   async createSessionThread(

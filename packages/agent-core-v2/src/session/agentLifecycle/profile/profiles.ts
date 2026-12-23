@@ -44,6 +44,7 @@ const AGENT_TOOLS = [
   'ThreadList',
   'ThreadStop',
   'ResolveThreadInteraction',
+  'ForwardMessage',
   'SendMessage',
   'TurnProgress',
   'WrapUp',

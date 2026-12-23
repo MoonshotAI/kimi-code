@@ -28,7 +28,7 @@ export interface IThreadCreateTool extends NativeAgentTool<ThreadCreateInput> {
 export const IThreadCreateTool = createDecorator<IThreadCreateTool>('projectThreadCreateTool');
 
 const DESCRIPTION =
-  'Create and launch a persistent Project Thread worker for substantive research, coding, analysis, or browser work. Each thread runs independently with its own context, model, and thinking intensity, and can be messaged later via SendMessage.';
+  'Create and launch a persistent Project Thread worker for substantive research, coding, analysis, or browser work. Each thread runs asynchronously in the background with its own context, model, and thinking intensity, and automatically sends a completion message back to you when done—NEVER poll ThreadList after creating threads.';
 
 export class ThreadCreateTool implements IThreadCreateTool {
   declare readonly _serviceBrand: undefined;
@@ -76,6 +76,7 @@ export class ThreadCreateTool implements IThreadCreateTool {
           thinking: created.thinking ?? null,
           role: created.role ?? null,
           read_only: created.readOnly === true,
+          note: 'Thread launched asynchronously. It will automatically message you when finished or blocked—end your turn cleanly without polling ThreadList.',
         }),
       );
     } catch (error) {

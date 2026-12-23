@@ -77,6 +77,7 @@ const workspaces = workspacesStore();
 const sessionStore = sessionsStore();
 
 const {
+  projectSessions,
   workspaceGroups: allGroups,
   unpinnedWorkspaceGroups: groups,
   pinnedWorkspaceGroups,
@@ -84,6 +85,10 @@ const {
   pinnedEntries: viewPinnedEntries,
   pendingBySession,
 } = useSessionViews();
+const projectsSectionCollapsed = ref(false);
+function toggleProjectsSectionCollapsed(): void {
+  projectsSectionCollapsed.value = !projectsSectionCollapsed.value;
+}
 const { pinSession, unpinSession, togglePinSession, pinWorkspace, togglePinWorkspace, reorderPinned } = usePinnedOrdering();
 const pinnedWorkspaceIds = computed(() => workspaces.pinnedWorkspaceIds);
 const pinnedWorkspaceIdsSet = computed(() => new Set(pinnedWorkspaceIds.value));
@@ -122,6 +127,8 @@ function loadMoreSidebarFlat(): void {
   else void client.loadMoreFlatSessions();
 }
 const doneSessions = client.doneSessions;
+const doneProjectSessions = computed(() => doneSessions.value.filter((s) => Boolean(s.projectId)));
+const doneRegularSessions = computed(() => doneSessions.value.filter((s) => !s.projectId));
 const doneHasMore = client.doneSessionsHasMore;
 const doneLoadingMore = client.doneSessionsLoadingMore;
 const initialized = client.initialized;
@@ -385,14 +392,19 @@ const siblingOrder = computed<string[]>(() => {
     const pinnedSiblingIds = pinnedEntries.value.flatMap((entry) =>
       entry.kind === 'workspace' ? visibleGroupRowIds(entry.group) : [entry.session.id],
     );
+    const projectSiblingIds = projectsSectionCollapsed.value
+      ? []
+      : projectSessions.value.map((s) => s.id);
     if (listMode.value === 'flat') {
-      return [...pinnedSiblingIds, ...flatSessions.value.map((s) => s.id)];
+      return [...pinnedSiblingIds, ...projectSiblingIds, ...flatSessions.value.map((s) => s.id)];
     }
-    return [...pinnedSiblingIds, ...groups.value.flatMap((g) => visibleGroupRowIds(g))];
+    return [...pinnedSiblingIds, ...projectSiblingIds, ...groups.value.flatMap((g) => visibleGroupRowIds(g))];
   }
   if (props.statusTab === 'done') {
-    if (listMode.value === 'flat') return doneSessions.value.map((s) => s.id);
-    return doneGroups.value.flatMap((g) => g.sessions.map((s) => s.id));
+    if (listMode.value === 'flat') {
+      return [...doneProjectSessions.value.map((s) => s.id), ...doneRegularSessions.value.map((s) => s.id)];
+    }
+    return [...doneProjectSessions.value.map((s) => s.id), ...doneGroups.value.flatMap((g) => g.sessions.map((s) => s.id))];
   }
   return allGroups.value.map((g) => g.workspace.id);
 });
@@ -452,7 +464,7 @@ const doneGroups = computed(() =>
   allGroups.value
     .map((g) => ({
       workspace: g.workspace,
-      sessions: doneSessions.value
+      sessions: doneRegularSessions.value
         .filter((s) => s.workspaceId === g.workspace.id)
         .map((s) => ({ ...s, cwdLabel: undefined })),
     }))
@@ -616,9 +628,13 @@ function flashSessionRow(sessionId: string, row: HTMLElement): void {
 function locateSession(sessionId: string): void {
   const pinnedGroup = pinnedWorkspaceGroups.value.find((g) => g.sessions.some((s) => s.id === sessionId));
   const pinned = !!pinnedGroup || pinnedSessions.value.some((s) => s.id === sessionId);
+  const inProjectsSection = projectSessions.value.some((s) => s.id === sessionId);
   if (pinned) {
     revealPinnedSection();
     if (pinnedGroup && isCollapsed(pinnedGroup.workspace.id)) toggleCollapse(pinnedGroup.workspace.id);
+  } else if (inProjectsSection) {
+    if (props.statusTab !== 'open') emit('update:statusTab', 'open');
+    projectsSectionCollapsed.value = false;
   } else {
     if (props.statusTab !== 'open') emit('update:statusTab', 'open');
     setSessionsCollapsed(false);
@@ -628,15 +644,21 @@ function locateSession(sessionId: string): void {
     }
   }
   void nextTick(() => {
-    const root = pinned ? (pinnedListRef.value?.$el as HTMLElement | null) : sessionsEl.value;
+    const root = pinned
+      ? (pinnedListRef.value?.$el as HTMLElement | null)
+      : inProjectsSection
+        ? projectsSectionEl.value
+        : sessionsEl.value;
     const row = [...(root?.querySelectorAll<HTMLElement>('[data-session-id]') ?? [])].find(
       (el) => el.dataset.sessionId === sessionId,
     );
     if (!row) return;
-    row.scrollIntoView({ block: pinned ? 'nearest' : 'start', behavior: scrollBehavior() });
+    row.scrollIntoView({ block: pinned || inProjectsSection ? 'nearest' : 'start', behavior: scrollBehavior() });
     flashSessionRow(sessionId, row);
   });
 }
+
+const projectsSectionEl = ref<HTMLElement | null>(null);
 
 const flashWsId = ref<string | null>(null);
 let flashWsTimer: ReturnType<typeof setTimeout> | null = null;
@@ -799,6 +821,49 @@ defineExpose({
           />
         </template>
       </PinnedSessionList>
+      <div
+        v-if="projectSessions.length > 0 && statusTab === 'open'"
+        ref="projectsSectionEl"
+        class="projects-sidebar-section"
+      >
+        <SidebarSectionHeader
+          :title="t('projects.navTitle')"
+          :collapsed="projectsSectionCollapsed"
+          :toggle-label="t('projects.navTitle')"
+          label-class="side-section-label"
+          heading-class="side-section-heading"
+          title-class="side-section-title"
+          toggle-class="side-section-fold"
+          collapsed-toggle-class="side-section-fold--on"
+          actions-class="side-section-actions"
+          @toggle="toggleProjectsSectionCollapsed"
+        />
+        <div v-if="!projectsSectionCollapsed" class="projects-sidebar-list">
+          <SessionRow
+            v-for="s in projectSessions"
+            :key="s.id"
+            :data-session-id="s.id"
+            :class="{ 'se-locate-flash': flashSessionId === s.id }"
+            :session="s"
+            :active="s.id === activeId"
+            :approval-count="pendingBySession[s.id]?.approvals ?? 0"
+            :question-count="pendingBySession[s.id]?.questions ?? 0"
+            :unread="unreadBySession[s.id] ?? false"
+            state-tag="open"
+            :draggable="renamingFlatId !== s.id"
+            @dragstart="startSessionRowDrag"
+            @rename-state-change="renamingFlatId = $event ? s.id : null"
+            @select="onSelectSession"
+            @rename="(id, title) => void client.renameSession(id, title)"
+            @generate-title="(id, done) => emit('generateTitle', id, done)"
+            @archive="(id) => void client.archiveSessionWithToast(id)"
+            @delete="(id) => void client.deleteSessionWithToast(id)"
+            @reload="onReloadSession"
+            @export="(id) => void client.exportSessionWithToast(id)"
+            @pin="onPinSession"
+          />
+        </div>
+      </div>
       <SidebarSectionHeader
         :title="sectionHeaderTitle"
         :collapsed="sessionsCollapsed"
@@ -964,9 +1029,28 @@ defineExpose({
       </template>
 
       <template v-else-if="statusTab === 'done'">
+        <div v-if="doneProjectSessions.length > 0" class="projects-sidebar-done">
+          <div class="projects-done-label">{{ t('projects.navTitle') }}</div>
+          <SessionRow
+            v-for="s in doneProjectSessions"
+            :key="s.id"
+            :session="s"
+            :active="s.id === activeId"
+            :approval-count="pendingBySession[s.id]?.approvals ?? 0"
+            :question-count="pendingBySession[s.id]?.questions ?? 0"
+            :unread="unreadBySession[s.id] ?? false"
+            state-tag="done"
+            @select="onSelectSession"
+            @rename="(id, title) => void client.renameSession(id, title)"
+            @generate-title="(id, done) => emit('generateTitle', id, done)"
+            @restore="(id) => void client.restoreSessionWithToast(id)"
+            @delete="(id) => void client.deleteSessionWithToast(id)"
+            @export="(id) => void client.exportSessionWithToast(id)"
+          />
+        </div>
         <template v-if="listMode === 'flat'">
           <SessionRow
-            v-for="s in doneSessions"
+            v-for="s in doneRegularSessions"
             :key="s.id"
             :session="s"
             :active="s.id === activeId"

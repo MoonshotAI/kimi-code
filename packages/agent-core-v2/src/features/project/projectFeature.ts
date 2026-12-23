@@ -26,6 +26,7 @@ import { ISessionMessagingService } from './sessionMessaging';
 import { SessionMessagingService } from './sessionMessagingService';
 import { ISessionThreadsService } from './sessionThreads';
 import { SessionThreadsService } from './sessionThreadsService';
+import { IForwardMessageTool, ForwardMessageTool } from './tools/forwardMessageTool';
 import { IListModelsTool, ListModelsTool } from './tools/listModelsTool';
 import {
   IResolveThreadInteractionTool,
@@ -111,6 +112,12 @@ export class ProjectFeature extends Feature {
       IResolveThreadInteractionTool,
       ResolveThreadInteractionTool,
       'ResolveThreadInteraction',
+      isProjectCoordinator,
+    );
+    this.registerProjectTool(
+      IForwardMessageTool,
+      ForwardMessageTool,
+      'ForwardMessage',
       isProjectCoordinator,
     );
 
