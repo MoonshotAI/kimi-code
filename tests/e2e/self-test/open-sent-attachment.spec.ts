@@ -25,6 +25,7 @@ selfTest('openSentAttachment', {
         await product.send('Remember notes.txt.');
         await product.waitIdle();
         await expect(product.openSentAttachment('notes.txt', 'Bring the blue folder.')).rejects.toThrow('needs one attachment');
+        await product.expectReply('Noted.');
       },
     },
     'fails when the opened file does not show the line': {
@@ -34,6 +35,7 @@ selfTest('openSentAttachment', {
         await product.attach('notes.txt', 'Keep this in mind.');
         await product.waitIdle();
         await expect(product.openSentAttachment('notes.txt', 'Bring the red folder.')).rejects.toThrow('the opened attachment to show');
+        await product.expectReply('Noted.');
       },
     },
   },

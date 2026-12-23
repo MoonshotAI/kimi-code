@@ -26,6 +26,7 @@ selfTest('chooseDraftProject', {
         await product.newProject('api');
         await product.newSessionIn('api');
         await expect(product.chooseDraftProject('api')).rejects.toThrow('already in that project');
+        await product.expectComposer('');
       },
     },
     'fails once the conversation has messages': {

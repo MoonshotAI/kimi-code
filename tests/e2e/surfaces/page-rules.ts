@@ -312,12 +312,13 @@ interface Room {
   left: { readonly at: number; box: readonly number[] } | undefined;
 }
 
+const sizeOf = ([width, height, input]: readonly number[]): string => `${width}×${height} px with the input at ${input} px`;
 const furthest = (box: readonly number[], other: readonly number[]): number => Math.max(...box.map((side, at) => Math.abs(side - other[at]!)));
 
 function resized(room: Room | undefined, sample: PageSample): { readonly room: Room; readonly found: string | undefined } {
   const situation = situationOf(sample);
   const around = JSON.stringify([sample.working, sample.waiting, sample.composer, sample.queued, sample.areas.filter(({ name }) => name !== 'popup' && name !== 'toast').map(({ name, texts }) => [name, name === 'dock' || name === 'input' ? texts.map(({ text }) => text.replaceAll(/\d+/g, '0')) : ''])]);
-  const box = [sample.outer, sample.height];
+  const box = [sample.outer, sample.height, sample.composerTop];
   if (room === undefined || room.situation !== situation || room.around !== around) return { room: { situation, around, box, left: undefined }, found: undefined };
   const away = furthest(room.box, box);
   if (away > HALF_LINE) {
@@ -325,7 +326,7 @@ function resized(room: Room | undefined, sample: PageSample): { readonly room: R
     else if (away > furthest(room.box, room.left.box)) room.left.box = box;
     return { room, found: undefined };
   }
-  const found = room.left === undefined ? undefined : `the conversation went from ${room.box.join('×')} px to ${room.left.box.join('×')} px for ${sample.at - room.left.at} ms and back, and nothing around it had changed`;
+  const found = room.left === undefined ? undefined : `the conversation went from ${sizeOf(room.box)} to ${sizeOf(room.left.box)} for ${sample.at - room.left.at} ms and back, and nothing around it had changed`;
   room.left = undefined;
   return { room, found };
 }
@@ -342,8 +343,7 @@ function runningReply(known: Running | undefined, sample: PageSample): { readonl
   const live = row !== undefined && row.kind !== 'user' && row.position === sample.size && row.texts.length > 0 && row.content ? row : undefined;
   if (known !== undefined && (known.since !== since || sample.size > known.row.position)) known = undefined;
   if (live !== undefined) {
-    const shown = new Set(live.texts.map(({ text }) => text));
-    const back = known?.gone !== undefined && live.position === known.row.position && known.row.texts.every(({ text }) => shown.has(text)) && heightOf(live) >= heightOf(known.row) - JUMP;
+    const back = known?.gone !== undefined && live.position === known.row.position && known.row.texts.every(({ text }) => live.texts.some((entry) => entry.text.startsWith(text))) && heightOf(live) >= heightOf(known.row) - JUMP;
     return {
       running: sample.working === '' ? undefined : { since, row: live, gone: undefined },
       found: back ? `the running reply (${listed(known!.row.texts.map(({ text }) => text))}) was in the conversation, then not for ${sample.at - known!.gone!} ms, then again` : undefined,
@@ -351,7 +351,7 @@ function runningReply(known: Running | undefined, sample: PageSample): { readonl
   }
   if (known === undefined) return { running: undefined, found: undefined };
   const atEnd = row !== undefined && sample.scrollRange - sample.scrollTop <= AT_BOTTOM;
-  if (sample.size < known.row.position || (atEnd && (row.position < sample.size || row.texts.length === 0 || !row.content))) known.gone ??= sample.at;
+  if (sample.size < known.row.position || (atEnd && (row.position < sample.size || !row.content))) known.gone ??= sample.at;
   return { running: known, found: undefined };
 }
 
@@ -608,7 +608,7 @@ export function pictureProblems(events: readonly PictureEvent[]): readonly Pictu
       current.movedAt = sample.at;
     }
     if (last !== undefined && last.searches !== sample.searches) current.searchedAt = sample.at;
-    const searchOver = last !== undefined && last.searches === sample.searches && last.frames > current.searchedFrame && sample.frames - current.searchedFrame > SEARCHED_FRAMES;
+    const searchOver = last !== undefined && last.searches === sample.searches && sample.frames - current.searchedFrame > SEARCHED_FRAMES;
     if (sample.searching || last === undefined || last.searches !== sample.searches || (!searchOver && last.scrollTop !== sample.scrollTop)) current.searchedFrame = sample.frames;
     if (sample.at - current.searchedAt < SEARCH_MS && !searchOver) {
       current.following = false;
