@@ -9,7 +9,7 @@ import { usePanelTabs } from '../../src/renderer/client/composables';
 import type { BrowserTabPayload, PanelLauncherType, TermTabPayload } from '../../src/renderer/client/panel';
 import { warningsStore } from '../../src/renderer/client/stores';
 import { checkOperationFailures, createFakeKimiWebApi, showOnlyWorkspace } from '../../src/renderer/client/testing';
-import { cleanup, containing, getByRole, msg, press, render, screen, settle, textOf, within } from './features/helpers/dom';
+import { cleanup, containing, getByRole, msg, nextMillisecond, press, render, screen, settle, textOf, within } from './features/helpers/dom';
 import { overlayWindow } from './panelOverlayWindow';
 
 interface BrowserPage {
@@ -243,6 +243,7 @@ async function click(target: HTMLElement): Promise<void> {
 }
 
 async function rightClick(name: string): Promise<void> {
+  await nextMillisecond();
   tab(name).dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 30, clientY: 12 }));
   await settle();
 }

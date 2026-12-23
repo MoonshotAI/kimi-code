@@ -64,14 +64,15 @@ beforeEach(() => {
   installComposerBrowser();
   __resetUiPluginHostForTests();
 });
-afterEach(() => {
+afterEach(async () => {
   for (const channel of channels.splice(0)) {
     channel.port1.close();
     channel.port2.close();
   }
-  warningsStore().warnings = [];
   closeComposer();
   __resetUiPluginHostForTests();
+  await settle();
+  warningsStore().warnings = [];
 });
 
 const suggestFiles = async () => ({ truncated: false, items: [{ path: 'src/board.ts', name: 'board.ts', kind: 'file' as const, score: 1, matchPositions: [] }] });

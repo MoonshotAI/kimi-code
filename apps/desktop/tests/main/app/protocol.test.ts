@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { mkdtemp, writeFile, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { mimeFor, rendererUrl, rendererDevBase, handleRendererRequest, registerAppSchemes, registerRendererProtocol, createAssetFailureReporter } from '../../../src/main/app/protocol';
 
 const electronMocks = vi.hoisted(() => ({ registerSchemesAsPrivileged: vi.fn(), handle: vi.fn() }));
@@ -194,6 +194,8 @@ describe('handleRendererRequest', () => {
     const root = await makeRoot();
     await writeFile(join(root, 'index.html'), 'the app');
     await writeFile(join(root, '..', 'kimi-renderer-secret.txt'), 'leaked');
+    await mkdir(`${root}-old`);
+    await writeFile(join(`${root}-old`, 'notes.txt'), 'leaked');
     registerRendererProtocol(() => root);
     const [scheme, answer] = electronMocks.handle.mock.lastCall as [string, (request: Request) => Promise<Response>];
     const open = async (path: string) => {
@@ -203,6 +205,7 @@ describe('handleRendererRequest', () => {
     expect(scheme).toBe('app');
     expect(await open('sessions/s1')).toEqual([200, 'the app']);
     expect(await open('assets%2f..%2f..%2fkimi-renderer-secret.txt')).toEqual([403, 'forbidden']);
+    expect(await open(`..%2f${basename(root)}-old%2fnotes.txt`)).toEqual([403, 'forbidden']);
     expect(await open('assets/gone.js')).toEqual([404, 'not found']);
   });
 

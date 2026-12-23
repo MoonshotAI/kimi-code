@@ -16,7 +16,7 @@ import Composer, {
   type ComposerSteerPayload,
   type ComposerSubmitPayload,
 } from '../../../../src/renderer/features/composer/Composer.vue';
-import { cleanup, msg, render, screen, settle, type RenderOptions } from './dom';
+import { cleanup, msg, nextMillisecond, render, screen, settle, type RenderOptions } from './dom';
 
 export const WORKSPACE = 'ws-1';
 
@@ -218,6 +218,7 @@ export async function dropFiles(files: File[], target: EventTarget = field(), da
   Object.defineProperty(event, 'dataTransfer', { value: fileTransfer(files, data) });
   target.dispatchEvent(event);
   await settle();
+  await nextMillisecond();
 }
 
 export async function pasteFiles(files: File[], target: EventTarget = field(), data?: Record<string, string>): Promise<void> {
@@ -225,4 +226,5 @@ export async function pasteFiles(files: File[], target: EventTarget = field(), d
   Object.defineProperty(event, 'clipboardData', { value: fileTransfer(files, data) });
   target.dispatchEvent(event);
   await settle();
+  await nextMillisecond();
 }
