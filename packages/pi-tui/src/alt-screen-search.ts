@@ -286,6 +286,10 @@ export class AltScreenSearchComponent implements Component, Focusable {
 		this.input.setCursor(query.length);
 	}
 
+	getQuery(): string {
+		return this.input.getValue();
+	}
+
 	setResult(index: number, count: number): void {
 		this.resultIndex = index;
 		this.resultCount = count;

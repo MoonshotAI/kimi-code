@@ -1,22 +1,25 @@
 import {
-  Input,
   matchesKey,
   Key,
   decodeKittyPrintable,
-  type Focusable,
   type TuiMouseEvent,
   type TuiMouseEventResult,
   truncateToWidth,
   visibleWidth,
   wrapTextWithAnsi,
 } from '@moonshot-ai/pi-tui';
-import { DockSection, type DockLayout, type DockPart } from '#/tui/components/chrome/dock-section';
-import { normalizeCapsLockedCtrl } from '#/tui/components/editor/custom-editor';
-import { currentTheme } from '#/tui/theme';
-import { sanitizeShellOutput } from '#/tui/utils/shell-output';
-import { isSettlingClick } from '#/tui/utils/terminal-focus';
+import {
+  Box,
+  type Element,
+  Input as DomInput,
+  Span,
+  spansFromAnsi,
+  TextBlock,
+  themeColor,
+  type TuiPointerEvent,
+} from '@moonshot-ai/pi-tui/dom';
 
-import { paintHoverRow } from './hover-row';
+import type { DockLayout, DockPart } from '#/tui/components/chrome/dock-section';
 import { highlightLines, langFromPath } from '#/tui/components/media/code-highlight';
 import { renderDiffLinesClustered } from '#/tui/components/media/diff-preview';
 import type {
@@ -26,6 +29,32 @@ import type {
   FileContentDisplayBlock,
   PendingApproval,
 } from '#/tui/reverse-rpc/types';
+import { currentTheme, type ColorPalette } from '#/tui/theme';
+import { sanitizeShellOutput } from '#/tui/utils/shell-output';
+import { isSettlingClick } from '#/tui/utils/terminal-focus';
+
+import {
+  blankRow,
+  fadeUnlessFocused,
+  indented,
+  multiLine,
+  PointerPressTracker,
+  showText,
+  singleLine,
+  span,
+} from './dialog-elements';
+import { KeyHints } from './key-hints';
+import {
+  bindPanelKeys,
+  DockInputSection,
+  focusOnPress,
+  handleDockKey,
+  HOVER_BG,
+  laidOutWidth,
+  syncControlFocus,
+} from './form-elements';
+import { paintHoverRow } from './hover-row';
+import { legacyInput, TextField } from './text-field';
 
 export interface ApprovalPanelResponse {
   readonly response: 'approved' | 'approved_for_session' | 'rejected' | 'cancelled';
@@ -42,6 +71,7 @@ const DIFF_SUMMARY_MAX_LINES = 10;
 const DESCRIPTION_AREA_MAX_ROWS = 3;
 const REVIEW_DETAIL_MAX_LINES = 2;
 const CONTENT_SUMMARY_MAX_LINES = 10;
+const ANSI_SGR_RE = /\u001B\[[0-9;]*m/g;
 
 interface BlockStyles {
   strong: (s: string) => string;
@@ -193,6 +223,259 @@ function reviewDetail(detail: string, contentWidth: number, dim: (text: string) 
   return shown.map((line) => dim(line));
 }
 
+function splitAnsiPrefixUnselectable(
+  nodes: readonly (Span | string)[],
+  prefixChars: number,
+): (Span | string)[] {
+  if (prefixChars <= 0) return [...nodes];
+  const out: (Span | string)[] = [];
+  let remaining = prefixChars;
+  for (const node of nodes) {
+    const text = typeof node === 'string' ? node : node.textContent;
+    const baseStyle = typeof node === 'string' ? {} : { ...node.style };
+    if (remaining <= 0) {
+      out.push(node);
+      continue;
+    }
+    if (text.length <= remaining) {
+      out.push(span(text, { ...baseStyle, userSelect: 'none' }));
+      remaining -= text.length;
+      continue;
+    }
+    out.push(span(text.slice(0, remaining), { ...baseStyle, userSelect: 'none' }));
+    const rest = text.slice(remaining);
+    out.push(typeof node === 'string' ? rest : span(rest, baseStyle));
+    remaining = 0;
+  }
+  return out;
+}
+
+function buildDisplayBlockElements(block: DisplayBlock): Box[] {
+  switch (block.type) {
+    case 'diff': {
+      const rendered = renderDiffLinesClustered(block.old_text, block.new_text, block.path, {
+        contextLines: 3,
+        expandKeyHint: 'ctrl+e to preview',
+        maxLines: DIFF_SUMMARY_MAX_LINES,
+      });
+      if (rendered.length === 0) return [];
+      const header = singleLine('');
+      header.append(...spansFromAnsi(rendered[0]!));
+      const out: Box[] = [];
+      const wrap = new Box();
+      wrap.append(header);
+      const bodyLines = rendered.slice(1);
+      if (bodyLines.length > 0) {
+        const diffBlock = new TextBlock('');
+        diffBlock.style.textWrap = 'nowrap';
+        diffBlock.style.textOverflow = 'ellipsis';
+        bodyLines.forEach((ansiLine, index) => {
+          const plain = ansiLine.replaceAll(ANSI_SGR_RE, '');
+          const isMeta = plain.trimStart().startsWith('… ');
+          if (index > 0) {
+            diffBlock.append(isMeta ? span('\n', { userSelect: 'none' }) : '\n');
+          }
+          if (isMeta) {
+            for (const part of spansFromAnsi(ansiLine)) {
+              if (typeof part === 'string') {
+                diffBlock.append(span(part, { userSelect: 'none' }));
+              } else {
+                part.style.userSelect = 'none';
+                diffBlock.append(part);
+              }
+            }
+            return;
+          }
+          const gutterMatch = /^(\s*\d+ )/.exec(plain);
+          const gutterLen = gutterMatch?.[1]?.length ?? 0;
+          diffBlock.append(...splitAnsiPrefixUnselectable(spansFromAnsi(ansiLine), gutterLen));
+        });
+        wrap.append(diffBlock);
+      }
+      out.push(wrap);
+      return out;
+    }
+    case 'file_content': {
+      const lang = block.language ?? langFromPath(block.path);
+      const allLines = highlightLines(block.content, lang);
+      const shown = allLines.slice(0, CONTENT_SUMMARY_MAX_LINES);
+      const wrap = new Box();
+      wrap.append(singleLine(block.path, { color: themeColor('textStrong') }));
+      if (shown.length > 0) {
+        const codeBlock = new TextBlock('');
+        codeBlock.style.textWrap = 'nowrap';
+        codeBlock.style.textOverflow = 'ellipsis';
+        shown.forEach((codeLine, index) => {
+          if (index > 0) codeBlock.append('\n');
+          codeBlock.append(
+            span(`${String(index + 1).padStart(4)}  `, {
+              color: themeColor('diffGutter'),
+              userSelect: 'none',
+            }),
+            ...spansFromAnsi(codeLine),
+          );
+        });
+        wrap.append(codeBlock);
+      }
+      const remaining = allLines.length - shown.length;
+      if (remaining > 0) {
+        wrap.append(
+          indented(
+            5,
+            multiLine(
+              `… ${String(remaining)} more line${remaining > 1 ? 's' : ''} hidden (ctrl+e to preview)`,
+              { color: themeColor('textDim'), userSelect: 'none' },
+            ),
+          ),
+        );
+      }
+      return [wrap];
+    }
+    case 'shell': {
+      const wrap = new Box();
+      if (block.cwd !== undefined && block.cwd.length > 0) {
+        wrap.append(singleLine(`cwd: ${block.cwd}`, { color: themeColor('textDim') }));
+      }
+      if (block.danger !== undefined) {
+        wrap.append(
+          multiLine(`Dangerous: ${block.danger}`, { color: themeColor('error'), bold: true }),
+        );
+      }
+      const cmdLines = block.command.length > 0 ? block.command.split('\n') : [''];
+      cmdLines.forEach((cmdLine, idx) => {
+        const row = new Box();
+        row.style.flexDirection = 'row';
+        const marker = singleLine(idx === 0 ? '$ ' : '· ', {
+          color: themeColor(idx === 0 ? 'accent' : 'textDim'),
+          flexShrink: 0,
+          userSelect: 'none',
+        });
+        const cmdText = new TextBlock(cmdLine);
+        Object.assign(cmdText.style, {
+          flexGrow: 1,
+          flexBasis: 0,
+          color: themeColor('textStrong'),
+        });
+        row.append(marker, cmdText);
+        wrap.append(row);
+      });
+      if (block.description !== undefined && block.description.length > 0) {
+        const desc = new TextBlock(block.description);
+        desc.style.color = themeColor('textDim');
+        wrap.append(indented(2, desc));
+      }
+      return [wrap];
+    }
+    case 'file_op': {
+      const wrap = new Box();
+      const head = singleLine('');
+      head.append(
+        span(`${block.operation.padEnd(5)} `, { color: themeColor('accent') }),
+        span(block.path, { color: themeColor('textStrong') }),
+      );
+      wrap.append(head);
+      if (block.detail !== undefined && block.detail.length > 0) {
+        const detail = new TextBlock(block.detail);
+        detail.style.color = themeColor('textDim');
+        wrap.append(detail);
+      }
+      return [wrap];
+    }
+    case 'url_fetch': {
+      const wrap = new Box();
+      const line = singleLine('');
+      line.append(
+        span(`${(block.method ?? 'GET').toUpperCase().padEnd(5)} `, { color: themeColor('accent') }),
+        span(block.url, { color: themeColor('textStrong') }),
+      );
+      wrap.append(line);
+      return [wrap];
+    }
+    case 'search': {
+      const wrap = new Box();
+      const line = singleLine('');
+      line.append(
+        span('search ', { color: themeColor('accent') }),
+        span(block.query, { color: themeColor('textStrong') }),
+      );
+      wrap.append(line);
+      if (block.scope !== undefined && block.scope.length > 0) {
+        wrap.append(singleLine(`scope: ${block.scope}`, { color: themeColor('textDim') }));
+      }
+      return [wrap];
+    }
+    case 'invocation': {
+      const wrap = new Box();
+      const line = singleLine('');
+      line.append(
+        span(`${block.kind.padEnd(5)} `, { color: themeColor('accent') }),
+        span(block.name, { color: themeColor('textStrong') }),
+      );
+      wrap.append(line);
+      if (block.description !== undefined && block.description.length > 0) {
+        wrap.append(
+          multiLine(truncateOneLine(block.description, 200), { color: themeColor('textDim') }),
+        );
+      }
+      return [wrap];
+    }
+    case 'review': {
+      const wrap = new Box();
+      const cleaned = sanitizeShellOutput(block.detail);
+      if (block.title !== undefined) {
+        wrap.append(multiLine(block.title, { color: themeColor('warning') }));
+        const detailBlock = new TextBlock(cleaned);
+        Object.assign(detailBlock.style, {
+          color: themeColor('textDim'),
+          maxHeight: REVIEW_DETAIL_MAX_LINES,
+        });
+        wrap.append(detailBlock);
+      } else {
+        const detailBlock = new TextBlock(cleaned);
+        Object.assign(detailBlock.style, {
+          color: themeColor('warning'),
+          maxHeight: REVIEW_DETAIL_MAX_LINES,
+        });
+        wrap.append(detailBlock);
+      }
+      return [wrap];
+    }
+    case 'brief': {
+      if (!block.text) return [];
+      const wrap = new Box();
+      for (const line of block.text.split('\n')) {
+        wrap.append(
+          line.length > 0
+            ? multiLine(line, { color: themeColor('textStrong') })
+            : blankRow(),
+        );
+      }
+      return [wrap];
+    }
+    case 'background_task': {
+      const wrap = new Box();
+      wrap.append(
+        singleLine(
+          `${block.status} ${block.kind} task ${block.task_id}: ${block.description}`,
+          { color: themeColor('textStrong') },
+        ),
+      );
+      return [wrap];
+    }
+    case 'todo': {
+      const wrap = new Box();
+      for (const item of block.items) {
+        wrap.append(
+          singleLine(`- [${item.status}] ${item.title}`, { color: themeColor('textStrong') }),
+        );
+      }
+      return [wrap];
+    }
+    default:
+      return [];
+  }
+}
+
 function normalizeApprovalText(text: string): string {
   return text.replaceAll('\r\n', '\n').trim();
 }
@@ -206,6 +489,19 @@ function isDuplicateBriefBlock(block: DisplayBlock, description: string): boolea
   const blockLines = normalizedBlockText.split('\n');
   if (blockLines.length <= 1) return false;
   return normalizeApprovalText(blockLines.slice(1).join('\n')) === normalizedDescription;
+}
+
+function descriptionRows(choice: ApprovalPanelChoice | undefined, width: number): string[] {
+  return choice?.description === undefined || choice.description.length === 0
+    ? []
+    : wrapTextWithAnsi(choice.description, width);
+}
+
+function descriptionAreaHeight(choices: readonly ApprovalPanelChoice[], width: number): number {
+  return Math.min(
+    DESCRIPTION_AREA_MAX_ROWS,
+    Math.max(0, ...choices.map((choice) => descriptionRows(choice, width).length)),
+  );
 }
 
 function headerFor(toolName: string): string {
@@ -231,11 +527,49 @@ export interface ApprovalPanelOptions {
   readonly onFocusUpdates?: () => boolean;
 }
 
-export class ApprovalPanelComponent extends DockSection implements Focusable {
-  focused = false;
+interface ApprovalOptionDom {
+  readonly container: Box;
+  readonly normalRow: Box;
+  readonly choiceLine: TextBlock;
+  readonly pointer: Span;
+  readonly label: Span;
+  readonly inlineDesc: Box | undefined;
+  readonly feedbackRow: Box;
+}
+
+interface ApprovalDomElements {
+  readonly head: Box;
+  readonly body: Box;
+  readonly foot: Box;
+  readonly choices: Box;
+  readonly options: readonly ApprovalOptionDom[];
+  readonly descSpacer: Box;
+  readonly descArea: Box;
+  readonly descLines: readonly TextBlock[];
+  readonly hint: KeyHints;
+  laidOutWidth: number;
+  lastTerminalFocused: boolean;
+  renderedPalette: ColorPalette;
+  renderedTerminalBg: string;
+}
+
+export class ApprovalPanelComponent extends DockInputSection<ApprovalDomElements> {
   private selectedIndex = 0;
   private feedbackMode = false;
-  private readonly feedbackInput = new Input();
+  private readonly feedback = new TextField({
+    element: () => {
+      const input = new DomInput();
+      Object.assign(input.style, {
+        flexGrow: 1,
+        flexBasis: 0,
+        minWidth: 6,
+        paddingLeft: 2,
+        color: themeColor('text'),
+      });
+      return input;
+    },
+    legacy: () => legacyInput(() => this.submitFeedback()),
+  });
   private onResponse: (response: ApprovalPanelResponse) => void;
   private request: PendingApproval;
   private readonly onToggleToolOutput: (() => void) | undefined;
@@ -245,8 +579,10 @@ export class ApprovalPanelComponent extends DockSection implements Focusable {
   private readonly isTerminalFocused: () => boolean;
   private readonly onFocusUpdates: (() => boolean) | undefined;
   private readonly shownAt = Date.now();
+  private readonly press = new PointerPressTracker();
   private choiceRows: readonly number[] = [];
   private hoverIndex: number | undefined;
+  private domHoverIndex: number | undefined;
 
   constructor(
     request: PendingApproval,
@@ -262,13 +598,271 @@ export class ApprovalPanelComponent extends DockSection implements Focusable {
     this.onOpenPreview = onOpenPreview;
     this.isTerminalFocused = options.isTerminalFocused ?? (() => true);
     this.onFocusUpdates = options.onFocusUpdates;
-    this.feedbackInput.onSubmit = (value) => {
-      this.submit(this.selectedIndex, value);
+  }
+
+  protected override onFocusStateChanged(focused: boolean): void {
+    if (!focused) this.domHoverIndex = undefined;
+  }
+
+  override consumeOverflowChange(): boolean {
+    let changed = super.consumeOverflowChange();
+    const dom = this.dom;
+    if (dom?.foot.isConnected === true) {
+      const width = dom.foot.getBoundingClientRect().width;
+      const termFocused = this.isTerminalFocused();
+      if (
+        (width > 0 && width !== dom.laidOutWidth) ||
+        termFocused !== dom.lastTerminalFocused ||
+        changed
+      ) {
+        if (width > 0) dom.laidOutWidth = width;
+        dom.lastTerminalFocused = termFocused;
+        changed = true;
+        this.syncDom(false);
+      }
+    }
+    return changed;
+  }
+
+  protected override createDom(): ApprovalDomElements {
+    const body = new Box();
+    body.style.paddingLeft = 2;
+    this.populateDomBody(body);
+
+    const foot = new Box();
+    Object.assign(foot.style, { borderBottomStyle: 'solid' });
+    this.press.watch(foot);
+    const options = this.request.data.choices.map((choice, index) =>
+      this.buildChoiceDom(choice, index),
+    );
+    const choices = new Box();
+    choices.append(...options.map((entry) => entry.container));
+    const descSpacer = blankRow();
+    const descLines = Array.from({ length: DESCRIPTION_AREA_MAX_ROWS }, () =>
+      singleLine('', { color: themeColor('text'), height: 1 }),
+    );
+    const descArea = new Box();
+    descArea.style.paddingLeft = 2;
+    descArea.append(...descLines);
+    const hint = new KeyHints('textDim', { paddingLeft: 2, flexShrink: 0, userSelect: 'none' });
+    foot.append(
+      blankRow(),
+      choices,
+      descSpacer,
+      descArea,
+      blankRow(),
+      hint.element,
+    );
+    bindPanelKeys(foot, (data) => {
+      if (!this.handleKey(data)) {
+        if (!matchesKey(data, Key.enter)) return false;
+        this.submitFeedback();
+      }
+      this.syncDom(true);
+      return true;
+    });
+
+    return {
+      head: this.buildHead(),
+      body,
+      foot,
+      choices,
+      options,
+      descSpacer,
+      descArea,
+      descLines,
+      hint,
+      laidOutWidth: 0,
+      lastTerminalFocused: this.isTerminalFocused(),
+      renderedPalette: currentTheme.palette,
+      renderedTerminalBg: currentTheme.terminalBackground(),
     };
-    this.feedbackInput.onEscape = () => {
-      this.feedbackMode = false;
-      this.feedbackInput.setValue('');
+  }
+
+  private buildHead(): Box {
+    const { tool_name: toolName, environment, subagent, description } = this.request.data;
+    const title = singleLine('');
+    title.append(
+      span('▶ ', { color: themeColor('borderFocus'), bold: true, userSelect: 'none' }),
+      span(headerFor(toolName), { color: themeColor('borderFocus'), bold: true }),
+    );
+    if (environment !== undefined) {
+      title.append(span(`  ${environment}`, { color: themeColor('textDim') }));
+    }
+    if (subagent !== undefined) {
+      title.append(span(`  sub agent · ${subagent}`, { color: themeColor('textDim') }));
+    }
+    const head = new Box();
+    Object.assign(head.style, { borderTopStyle: 'solid' });
+    head.append(indented(2, title));
+    if (this.visibleBlocks().length > 0 || description) head.append(blankRow());
+    return head;
+  }
+
+  private buildChoiceDom(choice: ApprovalPanelChoice, index: number): ApprovalOptionDom {
+    const number = `${String(index + 1)}. `;
+    const pointer = span('  ', { color: themeColor('accent'), bold: true, userSelect: 'none' });
+    const label = new Span();
+    label.append(span(number, { userSelect: 'none' }), choice.label);
+    const choiceLine = singleLine('');
+    choiceLine.append(pointer, label);
+    const normalRow = indented(2, choiceLine);
+    this.bindChoicePointer(normalRow, index);
+
+    let inlineDesc: Box | undefined;
+    if (choice.description !== undefined && choice.description.length > 0) {
+      const description = new TextBlock(choice.description);
+      description.style.color = themeColor('textDim');
+      inlineDesc = indented(7, description);
+    }
+
+    const feedbackRow = new Box();
+    Object.assign(feedbackRow.style, { flexDirection: 'row', paddingLeft: 2 });
+    feedbackRow.append(
+      singleLine(`▶ ${number}${choice.label}`, {
+        color: themeColor('accent'),
+        bold: true,
+        flexShrink: 0,
+        userSelect: 'none',
+      }),
+    );
+    focusOnPress(feedbackRow, this.feedback.element());
+
+    const container = new Box();
+    container.append(normalRow, ...(inlineDesc === undefined ? [] : [inlineDesc]), feedbackRow);
+    return { container, normalRow, choiceLine, pointer, label, inlineDesc, feedbackRow };
+  }
+
+  private bindChoicePointer(row: Box, index: number): void {
+    const hover = (event: TuiPointerEvent): void => {
+      if (event.buttons !== 0 || !this.isFocused || this.feedbackMode) return;
+      if (this.domHoverIndex === index) return;
+      this.domHoverIndex = index;
+      this.syncDom(false);
     };
+    row.addEventListener('pointerenter', hover);
+    row.addEventListener('pointermove', hover);
+    row.addEventListener('pointerleave', () => {
+      if (this.domHoverIndex !== index) return;
+      this.domHoverIndex = undefined;
+      this.syncDom(false);
+    });
+    this.press.bind(row, {
+      active: () => this.isFocused,
+      selectOnHover: () => false,
+      shownAt: this.shownAt,
+      select: () => {},
+      activate: () => {
+        this.domHoverIndex = undefined;
+        this.clickChoice(index);
+        this.syncDom(true);
+      },
+    });
+  }
+
+  private populateDomBody(body: Box): void {
+    const blocks = this.visibleBlocks();
+    const children: Element[] = [];
+    for (const block of blocks) {
+      children.push(...buildDisplayBlockElements(block));
+    }
+    if (this.request.data.description && blocks.every((block) => block.type === 'review')) {
+      for (const descLine of this.request.data.description.split('\n')) {
+        children.push(
+          descLine === '' ? blankRow() : multiLine(descLine, { color: themeColor('textDim') }),
+        );
+      }
+    }
+    body.replaceChildren(...children);
+  }
+
+  protected override syncDom(moveFocus: boolean): void {
+    const dom = this.dom;
+    if (dom === undefined) return;
+    this.ensureValidSelection();
+
+    const terminalBg = currentTheme.terminalBackground();
+    if (dom.renderedPalette !== currentTheme.palette || dom.renderedTerminalBg !== terminalBg) {
+      dom.renderedPalette = currentTheme.palette;
+      dom.renderedTerminalBg = terminalBg;
+      this.populateDomBody(dom.body);
+    }
+
+    this.syncFrameDom(dom);
+    const width = laidOutWidth(dom.foot, dom.laidOutWidth);
+    this.syncChoicesDom(dom);
+    this.syncDescriptionDom(dom, Math.max(1, width - 2));
+    dom.hint.text = this.hintText(width);
+    syncControlFocus(
+      [{ element: this.feedback.element(), active: this.feedbackMode }],
+      moveFocus && this.isFocused,
+    );
+  }
+
+  private syncFrameDom(dom: ApprovalDomElements): void {
+    dom.lastTerminalFocused = this.isTerminalFocused();
+    const active = this.isFocused && dom.lastTerminalFocused;
+    const borderColor = themeColor(this.isFocused ? 'borderFocus' : 'border');
+    dom.head.style.borderColor = borderColor;
+    dom.foot.style.borderColor = borderColor;
+    fadeUnlessFocused(dom.head, active);
+    fadeUnlessFocused(dom.body, active);
+    fadeUnlessFocused(dom.foot, active);
+  }
+
+  private hoveredChoice(): number | undefined {
+    return this.isFocused && !this.feedbackMode ? this.domHoverIndex : undefined;
+  }
+
+  private syncChoicesDom(dom: ApprovalDomElements): void {
+    const input = this.feedback.element();
+    const hovered = this.hoveredChoice();
+    dom.options.forEach((option, index) => {
+      const isSelected = index === this.selectedIndex;
+      const typing = this.feedbackMode && isSelected;
+      option.normalRow.hidden = typing;
+      option.feedbackRow.hidden = !typing;
+      if (option.inlineDesc !== undefined) {
+        option.inlineDesc.hidden = this.layout !== undefined || typing;
+      }
+      if (typing) {
+        if (input.parent !== option.feedbackRow) option.feedbackRow.append(input);
+        return;
+      }
+      showText(option.pointer, isSelected ? '▶ ' : '  ');
+      Object.assign(option.label.style, {
+        color: themeColor(isSelected ? 'accent' : 'textStrong'),
+        bold: isSelected,
+      });
+      option.choiceLine.style.backgroundColor = index === hovered ? HOVER_BG : undefined;
+    });
+  }
+
+  private syncDescriptionDom(dom: ApprovalDomElements, width: number): void {
+    const { choices } = this.request.data;
+    const height = this.layout === undefined ? 0 : descriptionAreaHeight(choices, width);
+    dom.descSpacer.hidden = height === 0;
+    dom.descArea.hidden = height === 0;
+    if (height === 0) return;
+
+    const rows = descriptionRows(choices[this.hoveredChoice() ?? this.selectedIndex], width);
+    dom.descLines.forEach((line, index) => {
+      const row = rows[index] ?? '';
+      const isCut = index === height - 1 && rows.length > height;
+      line.hidden = index >= height;
+      showText(line, isCut ? `${truncateToWidth(row, Math.max(1, width - 1), '')}…` : row);
+    });
+  }
+
+  private hintText(width: number): string {
+    if (!this.isFocused) return 'esc back to approval';
+    if (this.feedbackMode) return 'Type feedback · ↵ submit.';
+    const canPreview = this.visibleBlocks().some(
+      (block) => block.type === 'diff' || block.type === 'file_content',
+    );
+    const previewHint = canPreview ? ' · ctrl+e preview' : '';
+    const scrollHint = this.bodyOverflows(width) ? ' · shift+↑/↓ scroll' : '';
+    return `↑/↓ select · ${buildNumericHint(this.choiceCount())} choose · ↵ confirm${previewHint}${scrollHint}`;
   }
 
   private submit(index: number, feedback: string = ''): void {
@@ -292,73 +886,70 @@ export class ApprovalPanelComponent extends DockSection implements Focusable {
     }
   }
 
+  private submitFeedback(): void {
+    this.submit(this.selectedIndex, this.feedback.value);
+  }
+
   handleInput(data: string): void {
     this.hoverIndex = undefined;
-    if (matchesKey(normalizeCapsLockedCtrl(data), Key.ctrl('n')) && this.onFocusUpdates?.() === true) {
-      return;
-    }
+    this.domHoverIndex = undefined;
+    if (!this.handleKey(data) && this.feedbackMode) this.feedback.legacy().handleInput(data);
+    this.syncDom(true);
+  }
 
+  private handleKey(data: string): boolean {
     if (
-      matchesKey(data, Key.escape) ||
-      matchesKey(data, Key.ctrl('c')) ||
-      matchesKey(data, Key.ctrl('d'))
+      handleDockKey(data, {
+        onFocusUpdates: this.onFocusUpdates,
+        onCancel: () => this.onResponse({ response: 'rejected' }),
+        onToggleToolOutput: this.onToggleToolOutput,
+        onScroll: (lines) => this.scrollByKey(lines),
+      })
     ) {
-      this.onResponse({ response: 'rejected' });
-      return;
+      return true;
     }
-
     if (matchesKey(data, Key.ctrl('e'))) {
       const previewable = this.findPreviewableBlock();
-      if (previewable !== undefined && this.onOpenPreview !== undefined) {
-        this.onOpenPreview(previewable);
-      }
-      return;
+      if (previewable !== undefined) this.onOpenPreview?.(previewable);
+      return true;
     }
-
-    if (matchesKey(data, Key.ctrl('o'))) {
-      this.onToggleToolOutput?.();
-      return;
-    }
-
-    if (matchesKey(data, 'shift+up') || matchesKey(data, 'shift+down')) {
-      this.scrollBody(matchesKey(data, 'shift+up') ? -1 : 1);
-      return;
-    }
-
-    if (this.feedbackMode) {
-      if (matchesKey(data, Key.up)) {
-        this.feedbackMode = false;
-        this.selectedIndex = (this.selectedIndex - 1 + this.choiceCount()) % this.choiceCount();
-        return;
-      }
-      if (matchesKey(data, Key.down)) {
-        this.feedbackMode = false;
-        this.selectedIndex = (this.selectedIndex + 1) % this.choiceCount();
-        return;
-      }
-      this.feedbackInput.handleInput(data);
-      return;
-    }
-
-    if (this.choiceCount() === 0) return;
     if (matchesKey(data, Key.up)) {
-      this.selectedIndex = (this.selectedIndex - 1 + this.choiceCount()) % this.choiceCount();
-      return;
+      this.moveSelection(-1);
+      return true;
     }
     if (matchesKey(data, Key.down)) {
-      this.selectedIndex = (this.selectedIndex + 1) % this.choiceCount();
-      return;
+      this.moveSelection(1);
+      return true;
     }
+    return !this.feedbackMode && this.handleChoiceKey(data);
+  }
+
+  private moveSelection(step: 1 | -1): void {
+    const count = this.choiceCount();
+    if (count === 0) return;
+    this.feedbackMode = false;
+    this.selectedIndex = (this.selectedIndex + step + count) % count;
+    this.showChoices();
+  }
+
+  protected override onPanelCut(): void {
+    this.showChoices();
+  }
+
+  private showChoices(): void {
+    this.dom?.choices.scrollIntoView({ block: 'nearest' });
+    this.dom?.options[this.selectedIndex]?.container.scrollIntoView({ block: 'nearest' });
+  }
+
+  private handleChoiceKey(data: string): boolean {
     if (matchesKey(data, Key.enter)) {
       this.selectAndSubmit(this.selectedIndex);
-      return;
+      return true;
     }
-
-    const printable = decodeKittyPrintable(data) ?? data;
-    const numericIndex = Number(printable) - 1;
-    if (Number.isInteger(numericIndex) && numericIndex >= 0 && numericIndex < this.choiceCount()) {
-      this.selectAndSubmit(numericIndex);
-    }
+    const index = Number(decodeKittyPrintable(data) ?? data) - 1;
+    if (!Number.isInteger(index) || index < 0 || index >= this.choiceCount()) return false;
+    this.selectAndSubmit(index);
+    return true;
   }
 
   protected renderPart(part: DockPart, width: number): string[] {
@@ -368,22 +959,23 @@ export class ApprovalPanelComponent extends DockSection implements Focusable {
         : part === 'body'
           ? this.renderBody(width)
           : this.renderFoot(width);
-    return this.focused && this.isTerminalFocused() ? lines : lines.map((line) => currentTheme.fade(line));
+    return this.isFocused && this.isTerminalFocused() ? lines : lines.map((line) => currentTheme.fade(line));
   }
 
   protected override handlePartMouse(
     part: DockPart,
     event: TuiMouseEvent,
   ): TuiMouseEventResult | undefined {
+    if (this.dom?.foot.isConnected === true) return undefined;
     const index = part === 'foot' ? this.choiceRows.indexOf(event.y) : -1;
     if (event.type === 'move') {
-      const hovered = index === -1 || this.feedbackMode || !this.focused ? undefined : index;
+      const hovered = index === -1 || this.feedbackMode || !this.isFocused ? undefined : index;
       if (hovered === this.hoverIndex) return index === -1 ? undefined : { handled: true };
       this.hoverIndex = hovered;
       return { handled: true, render: true };
     }
     if (event.button !== 'left') return undefined;
-    if (event.type === 'click' && !this.focused) return { handled: true, focus: true };
+    if (event.type === 'click' && !this.isFocused) return { handled: true, focus: true };
     if (index === -1) return undefined;
     if (event.type === 'click' && !isSettlingClick(this.shownAt)) {
       this.clickChoice(index);
@@ -405,7 +997,7 @@ export class ApprovalPanelComponent extends DockSection implements Focusable {
     const dim = (text: string) => currentTheme.fg('textDim', text);
     const { environment, subagent } = this.request.data;
     const lines = [
-      currentTheme.fg(this.focused ? 'borderFocus' : 'border', '─'.repeat(width)),
+      currentTheme.fg(this.isFocused ? 'borderFocus' : 'border', '─'.repeat(width)),
       `  ${borderColorBold('▶')} ${borderColorBold(headerFor(this.request.data.tool_name))}` +
         (environment === undefined ? '' : `  ${dim(environment)}`) +
         (subagent === undefined ? '' : `  ${dim(`sub agent · ${subagent}`)}`),
@@ -436,19 +1028,14 @@ export class ApprovalPanelComponent extends DockSection implements Focusable {
 
   private renderFoot(width: number): string[] {
     this.ensureValidSelection();
-    this.feedbackInput.focused = this.focused && this.feedbackMode;
     const { data } = this.request;
     const dim = (text: string) => currentTheme.fg('textDim', text);
     const strong = (text: string) => currentTheme.fg('textStrong', text);
     const selectColorBold = (text: string) => currentTheme.boldFg('accent', text);
     const indent = (text: string): string => `  ${text}`;
     const docked = this.layout !== undefined;
-    const hoverBackground = this.focused && !this.feedbackMode ? currentTheme.hoverBackground() : undefined;
+    const hoverBackground = this.isFocused && !this.feedbackMode ? currentTheme.hoverBackground() : undefined;
     const hovered = hoverBackground === undefined ? undefined : this.hoverIndex;
-    const descriptionRows = (option: ApprovalPanelChoice, rowWidth: number): string[] =>
-      option.description === undefined || option.description.length === 0
-        ? []
-        : wrapTextWithAnsi(option.description, rowWidth);
 
     const lines: string[] = [''];
     const choiceRows: number[] = [];
@@ -478,13 +1065,9 @@ export class ApprovalPanelComponent extends DockSection implements Focusable {
 
     if (docked) {
       const areaWidth = Math.max(1, width - 2);
-      const areaHeight = Math.min(
-        DESCRIPTION_AREA_MAX_ROWS,
-        Math.max(0, ...data.choices.map((choice) => descriptionRows(choice, areaWidth).length)),
-      );
+      const areaHeight = descriptionAreaHeight(data.choices, areaWidth);
       if (areaHeight > 0) {
-        const shown = data.choices[hovered ?? this.selectedIndex];
-        const rows = shown === undefined ? [] : descriptionRows(shown, areaWidth);
+        const rows = descriptionRows(data.choices[hovered ?? this.selectedIndex], areaWidth);
         lines.push('');
         for (let row = 0; row < areaHeight; row++) {
           const cut = row === areaHeight - 1 && rows.length > areaHeight;
@@ -495,26 +1078,8 @@ export class ApprovalPanelComponent extends DockSection implements Focusable {
     }
 
     lines.push('');
-    if (!this.focused) {
-      lines.push(indent(dim('esc back to approval')));
-    } else if (this.feedbackMode) {
-      lines.push(indent(dim('Type feedback · ↵ submit.')));
-    } else {
-      const expandHint = this.visibleBlocks().some(
-        (block) => block.type === 'diff' || block.type === 'file_content',
-      )
-        ? ' · ctrl+e preview'
-        : '';
-      const scrollHint = this.bodyOverflows(width) ? ' · shift+↑/↓ scroll' : '';
-      lines.push(
-        indent(
-          dim(
-            `↑/↓ select · ${buildNumericHint(data.choices.length)} choose · ↵ confirm${expandHint}${scrollHint}`,
-          ),
-        ),
-      );
-    }
-    lines.push(currentTheme.fg(this.focused ? 'borderFocus' : 'border', '─'.repeat(width)));
+    lines.push(indent(dim(this.hintText(width))));
+    lines.push(currentTheme.fg(this.isFocused ? 'borderFocus' : 'border', '─'.repeat(width)));
     return lines.map((line) => truncateToWidth(line, width));
   }
 
@@ -554,14 +1119,16 @@ export class ApprovalPanelComponent extends DockSection implements Focusable {
   private renderInlineFeedbackLine(width: number, labelWithNum: string): string {
     const prefix = `${currentTheme.boldFg('accent', '▶')} ${currentTheme.boldFg('accent', labelWithNum)}  `;
     const inputWidth = Math.max(4, width - visibleWidth(prefix) + 2);
-    const inputLine = this.feedbackInput.render(inputWidth)[0] ?? '> ';
+    const input = this.feedback.legacy();
+    input.focused = this.isFocused;
+    const inputLine = input.render(inputWidth)[0] ?? '> ';
     const inlineInput = inputLine.startsWith('> ') ? inputLine.slice(2) : inputLine;
     return prefix + inlineInput;
   }
 
   override invalidate(): void {
     super.invalidate();
-    this.feedbackInput.invalidate();
+    this.syncDom(false);
   }
 }
 

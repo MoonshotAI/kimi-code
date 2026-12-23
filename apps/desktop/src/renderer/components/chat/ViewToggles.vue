@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed, inject, nextTick } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { track } from '@moonshot-ai/app-client/contracts';
-import { panelApiKey } from '@moonshot-ai/app-client/panel';
-import { useWorkspaceViews } from '@moonshot-ai/app-client/composables';
-import { Icon, IconButton } from '@moonshot-ai/app-ui';
+import { track } from '../../client/contracts';
+import { panelApiKey } from '../../client/panel';
+import { useWorkspaceViews } from '../../client/composables';
+import { Icon, IconButton } from '../../ui';
 import { useNativeTerminal } from '../../composables/useNativeTerminal';
 import { shortcutTooltip } from '../../composables/useShortcuts';
 

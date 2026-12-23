@@ -1,8 +1,9 @@
 import type { ToolResult } from '@moonshot-ai/core/tool/types';
 import { toDisposable, type IDisposable } from '#/_base/di/lifecycle';
 import { Service } from '#/_base/di/service';
+import { IAgentTaskOutputService } from '#/features/task/agent/taskOutput';
 import { IAgentToolDedupeService } from '#/agent/toolDedupe/toolDedupe';
-import { IAgentToolResultTruncationService } from '#/agent/toolResultTruncation/toolResultTruncation';
+import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { IAgentExternalHooksService } from '#/features/externalHooks/agent/agentExternalHooks';
 import { IAgentToolSelectService } from '#/features/toolSelect/toolSelect';
 
@@ -22,6 +23,7 @@ import {
   toolResultDataToToolResult,
   type AgentToolResultData,
 } from './toolResult';
+import { defaultToolResultLimiter, preserveInTaskOutputs } from './toolResultLimit';
 import { IAgentToolResultPipelineService, type AgentToolResultReplacement } from './toolResultPipeline';
 
 export class AgentToolResultPipelineService extends Service implements IAgentToolResultPipelineService {
@@ -31,7 +33,8 @@ export class AgentToolResultPipelineService extends Service implements IAgentToo
 
   constructor(
     @IAgentToolExecutorService private readonly toolExecutor: IAgentToolExecutorService,
-    @IAgentToolResultTruncationService private readonly truncation: IAgentToolResultTruncationService,
+    @IAgentToolRegistryService private readonly toolRegistry: IAgentToolRegistryService,
+    @IAgentTaskOutputService private readonly taskOutputs: IAgentTaskOutputService,
     @IAgentToolSelectService private readonly toolSelect: IAgentToolSelectService,
     @IAgentToolDedupeService private readonly toolDedupe: IAgentToolDedupeService,
     @IAgentExternalHooksService private readonly externalHooks: IAgentExternalHooksService,
@@ -82,17 +85,24 @@ export class AgentToolResultPipelineService extends Service implements IAgentToo
     if (replacedOutput !== undefined) data = { ...data, output: replacedOutput };
 
     if (hasResult || partial !== undefined || replacedOutput !== undefined) {
-      data = await this.truncation.truncateForModel({
-        toolName: context.call.name,
-        toolCallId: context.call.id,
-        result: data,
-      });
-      data = normalizeToolResultData(data);
+      data = normalizeToolResultData(await this.limit(context, data));
     }
 
     writeSettledOpenFields(context, openFieldsFromResultData(data));
     const settled = this.applyReplacements(context, toolResultDataToToolResult(working, data));
     const durationMs = nativeToolDurationMs(snapshot, settled);
     return durationMs === undefined ? settled : { ...settled, durationMs };
+  }
+
+  private async limit(context: AgentToolAfterContext, data: AgentToolResultData): Promise<AgentToolResultData> {
+    const limiter = this.toolRegistry.resolve(context.call.name)?.resultLimiter ?? defaultToolResultLimiter;
+    const { body, truncated } = await limiter.limit(data.output, {
+      call: context.call,
+      ...(data.spill === undefined ? {} : { spill: data.spill }),
+      preserve: preserveInTaskOutputs(this.taskOutputs, context.call.name),
+    });
+    if (!truncated) return data;
+    const { spill: _spill, ...rest } = data;
+    return { ...rest, output: body, truncated: true };
   }
 }

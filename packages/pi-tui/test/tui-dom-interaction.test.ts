@@ -417,6 +417,31 @@ describe("TuiDomScreen interaction", () => {
 		}
 	});
 
+	it("closes the search with the first Escape while text is selected, and only while it has the focus, as TuiAltScreen does", async () => {
+		const pair = new Pair();
+		const searching = () => [pair.alt, pair.dom].map((side) => screenOf(side).some((line) => line.includes("↓ Next")));
+		try {
+			await pair.step("first frame", () => {});
+			await pair.input("open search", KEYS.search);
+			await pair.input("type a query", "alpha");
+			await pair.input("select transcript text", press(2, 7), drag(5, 8), release(5, 8));
+			assert.strictEqual(pair.dom.tui.hasActiveSelection(), true);
+			await pair.input("close search over the selection", KEYS.escape);
+			assert.deepStrictEqual(searching(), [false, false]);
+			assert.strictEqual(pair.dom.tui.hasActiveSelection(), true);
+
+			await pair.input("open search again", KEYS.search);
+			for (const side of [pair.alt, pair.dom]) {
+				side.tui.setFocus(side.fixture.slider);
+				side.terminal.sendInput(KEYS.escape);
+				await side.terminal.waitForRender();
+			}
+			assert.deepStrictEqual(searching(), [true, true]);
+		} finally {
+			pair.stop();
+		}
+	});
+
 	it("takes the pointer over the search box as TuiAltScreen does", async () => {
 		const pair = new Pair();
 		const platform = Object.getOwnPropertyDescriptor(process, "platform");
@@ -442,7 +467,19 @@ describe("TuiDomScreen interaction", () => {
 			await pair.input("click in the query", press(input.x + 4, input.y), release(input.x + 4, input.y));
 			await pair.input("type at the caret", "X");
 			assert.ok(screenOf(pair.alt).some((line) => line.includes("│ alXpha")));
-			await pair.step("focus another component", (side) => side.tui.setFocus(side.fixture.slider));
+			for (const side of [pair.alt, pair.dom]) {
+				side.tui.setFocus(side.fixture.slider);
+				side.tui.renderNow();
+			}
+			await Promise.all([pair.alt.terminal.flush(), pair.dom.terminal.flush()]);
+			assert.deepStrictEqual(screenOf(pair.dom), screenOf(pair.alt));
+			assert.deepStrictEqual(observe(pair.dom), observe(pair.alt));
+			assert.strictEqual(observe(pair.dom).focus, "slider");
+			// Unlike legacy Input, native DOM Input hides its block cursor when unfocused.
+			assert.strictEqual(
+				cellsOf(pair.dom, input.y - 1).some((cell) => cell.inverse),
+				false,
+			);
 			await pair.input("click in the query again", press(input.x + 2, input.y), release(input.x + 2, input.y));
 			await pair.input("type at the new caret", "Y");
 			assert.ok(screenOf(pair.alt).some((line) => line.includes("│ YalXpha")));

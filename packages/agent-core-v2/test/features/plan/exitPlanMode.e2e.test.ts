@@ -36,7 +36,6 @@ import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { AgentToolRegistryService } from '#/agent/toolRegistry/toolRegistryService';
 import { IAgentTaskOutputService } from '#/features/task/agent/taskOutput';
 import { IAgentScopeContext, makeAgentScopeContext } from '#/agent/scopeContext/scopeContext';
-import { IAgentToolResultTruncationService } from '#/agent/toolResultTruncation/toolResultTruncation';
 import { IEventBus } from '#/app/event/eventBus';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
@@ -47,7 +46,6 @@ import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import type { ToolCall } from '@moonshot-ai/core/llm/message';
 import { memoryOutputStore } from '@moonshot-ai/core/tool/output-store';
 import { renderToolResultForModel } from '#/agent/contextMemory/toolResultRender';
-import type { AgentToolResultData } from '#/agent/toolExecutor/toolResult';
 import { ExitPlanModeTool } from '#/features/plan/tools/exit-plan-mode/exitPlanModeTool';
 import type { ExitPlanModeInput } from '#/features/plan/tools/exit-plan-mode/exit-plan-mode';
 
@@ -152,12 +150,6 @@ describe('ExitPlanMode approval branches end to end', () => {
         reg.defineInstance(IAgentTaskOutputService, { open: memoryOutputStore().open } as unknown as IAgentTaskOutputService);
         reg.defineInstance(IAgentScopeContext, makeAgentScopeContext({ agentId: 'main', agentScope: '' }));
         reg.defineInstance(ITelemetryService, { track2: () => {}, setContext: () => {} } as unknown as ITelemetryService);
-        reg.defineInstance(IAgentToolResultTruncationService, {
-          _serviceBrand: undefined,
-          truncateForModel: async (input: { result: AgentToolResultData }) => input.result,
-          isSpillFilePath: () => false,
-          isWireJournalPath: () => false,
-        } as unknown as IAgentToolResultTruncationService);
         reg.defineInstance(IEventBus, {
           publish: () => {},
           subscribe: () => ({ dispose: () => {} }),

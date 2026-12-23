@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onUnmounted } from 'vue';
-import { useKimiI18n } from '@moonshot-ai/app-i18n';
-import { ConfirmDialog } from '@moonshot-ai/app-components';
+import { useKimiI18n } from '../../i18n';
+import { ConfirmDialog } from '../../features';
 import {
   browserOverlayHostConfirmOpen,
   observeBrowserOverlayHostConfirm,

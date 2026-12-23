@@ -78,11 +78,17 @@ const isRunning = (pid: number): boolean => {
   }
 };
 
-test.skipIf(process.platform === 'win32').for([
+const WRITE_SYSTEM_PID = '(cat /proc/$$/winpid 2>/dev/null || echo $$) > server.pid';
+const LEFTOVER_SERVER = `sh -c '${WRITE_SYSTEM_PID}; while true; do echo served >> requests.log; sleep 0.2; done' > server.log 2>&1 &`;
+const WAIT_FOR_NEXT_REQUEST = 'n=$(wc -l < requests.log); until [ "$(wc -l < requests.log)" -gt "$n" ]; do sleep 0.1; done; echo still up';
+
+const systemTracksLeftoversByProcessGroup = process.platform !== 'win32';
+
+test.for(([
   { ending: 'deleting the session', keepAlive: false },
   { ending: 'closing the server', keepAlive: false },
   { ending: 'closing the server', keepAlive: true },
-] as const)('a server started with & stays up between turns, and after $ending with keep_alive_on_exit=$keepAlive', { timeout: 3 * TIMEOUTS.server }, async ({ ending, keepAlive }, { model }) => {
+] as const).filter(({ keepAlive }) => keepAlive || systemTracksLeftoversByProcessGroup))('a server started with & stays up between turns, and after $ending with keep_alive_on_exit=$keepAlive', { timeout: 3 * TIMEOUTS.server }, async ({ ending, keepAlive }, { model }) => {
   await model.listen();
   const home = await createTestHome('leftover-processes');
   const pidFile = join(home.workspace, 'server.pid');
@@ -95,13 +101,13 @@ test.skipIf(process.platform === 'win32').for([
     const server = await KapProcess.start({ home });
     try {
       const { id } = await server.createSession();
-      model.script(bash("sh -c 'echo $$ > server.pid; exec sleep 602' > server.log 2>&1 &"), say('Started.'));
+      model.script(bash(LEFTOVER_SERVER), say('Started.'));
       await server.prompt(id, 'Start the server.');
       await server.waitIdle(id);
       await expect.poll(async () => Number(await readFile(pidFile, 'utf8').catch(() => '0')), { timeout: TIMEOUTS.server }).toBeGreaterThan(1);
       pid = Number(await readFile(pidFile, 'utf8'));
 
-      model.script(bash('kill -0 $(cat server.pid) && echo still up'), say('It is up.'));
+      model.script(bash(WAIT_FOR_NEXT_REQUEST), say('It is up.'));
       await server.prompt(id, 'Is it up?');
       await server.waitIdle(id);
       expect(model.requests('main').at(-1)?.view.messages.findLast((message) => message.role === 'tool')?.text).toContain('still up');
@@ -110,7 +116,7 @@ test.skipIf(process.platform === 'win32').for([
       if (ends) await server.rest.post(`/api/v1/sessions/${id}:delete`, {});
       await expect.poll(() => isRunning(pid), { timeout: TIMEOUTS.server }).toBe(!ends);
     } finally {
-      await server.close();
+      await server.close({ keepsRunning: keepAlive ? [pid] : [] });
     }
     expect(isRunning(pid)).toBe(keepAlive);
   } finally {
@@ -119,7 +125,9 @@ test.skipIf(process.platform === 'win32').for([
   }
 });
 
-const TICKING_COMMAND = 'echo $$ > server.pid; i=0; while true; do i=$((i+1)); echo "request $i" || exit 1; echo $i > ticks; sleep 0.2; done';
+const TICKING_COMMAND = `${WRITE_SYSTEM_PID}; i=0; while true; do i=$((i+1)); echo "request $i" || exit 1; echo $i > ticks; sleep 0.2; done`;
+
+const killCommand = (pid: number): boolean => process.kill(process.platform === 'win32' ? pid : -pid, 'SIGKILL');
 
 async function withTickingCommand(
   model: ModelFixtures['model'],
@@ -148,19 +156,19 @@ async function withTickingCommand(
       await server.close({ keepsRunning: keepAlive ? [pid] : [] });
     }
   } finally {
-    if (pid > 1 && isRunning(pid)) process.kill(-pid, 'SIGKILL');
+    if (pid > 1 && isRunning(pid)) killCommand(pid);
     await home.remove();
   }
 }
 
-test.skipIf(process.platform === 'win32')('a background command ends with its session by default', { timeout: 3 * TIMEOUTS.server }, async ({ model }) => {
+test('a background command ends with its session by default', { timeout: 3 * TIMEOUTS.server }, async ({ model }) => {
   await withTickingCommand(model, false, async ({ server, id, pid }) => {
     await server.rest.post(`/api/v1/sessions/${id}:delete`, {});
     await expect.poll(() => isRunning(pid), { timeout: TIMEOUTS.server }).toBe(false);
   });
 });
 
-test.skipIf(process.platform === 'win32').for(['deleting the session', 'closing the server'] as const)('with keep_alive_on_exit a background command keeps working after %s', { timeout: 3 * TIMEOUTS.server }, async (ending, { model }) => {
+test.for(['deleting the session', 'closing the server'] as const)('with keep_alive_on_exit a background command keeps working after %s', { timeout: 3 * TIMEOUTS.server }, async (ending, { model }) => {
   await withTickingCommand(model, true, async ({ server, id, pid, ticks }) => {
     if (ending === 'deleting the session') await server.rest.post(`/api/v1/sessions/${id}:delete`, {});
     await server.close({ keepsRunning: [pid] });
@@ -169,7 +177,7 @@ test.skipIf(process.platform === 'win32').for(['deleting the session', 'closing 
   });
 });
 
-test.skipIf(process.platform === 'win32')('a reopened session tells the model which kept command is still running', { timeout: 3 * TIMEOUTS.server }, async ({ model }) => {
+test('a reopened session tells the model which kept command is still running', { timeout: 3 * TIMEOUTS.server }, async ({ model }) => {
   await withTickingCommand(model, true, async ({ home, server, id, pid }) => {
     await server.close({ keepsRunning: [pid] });
     const reopened = await KapProcess.start({ home });
@@ -182,11 +190,11 @@ test.skipIf(process.platform === 'win32')('a reopened session tells the model wh
     }
     const seen = model.requests('main').at(-1)?.view.messages.map((message) => message.text).join('\n');
     expect(seen).toContain('Background process lost');
-    expect(seen).toContain(`left this command running (pid ${pid})`);
+    expect(seen).toContain(process.platform === 'win32' ? 'left this command running. It is no longer tracked.' : `left this command running (pid ${pid})`);
   });
 });
 
-test.skipIf(process.platform === 'win32').for([true, false])('a background command after kimi -p exits without waiting for it, with keep_alive_on_exit=%s', { timeout: 3 * TIMEOUTS.server }, async (keepAlive, { model }) => {
+test.for([true, false])('a background command after kimi -p exits without waiting for it, with keep_alive_on_exit=%s', { timeout: 3 * TIMEOUTS.server }, async (keepAlive, { model }) => {
   await model.listen();
   const home = await createTestHome('kept-by-print');
   const pidFile = join(home.workspace, 'server.pid');
@@ -197,7 +205,7 @@ test.skipIf(process.platform === 'win32').for([true, false])('a background comma
       extra: { task: { keep_alive_on_exit: keepAlive, print_background_mode: 'exit' } },
     }));
     model.script(
-      bash({ command: 'echo $$ > server.pid; exec sleep 603', run_in_background: true, description: 'Serve requests' }),
+      bash({ command: `${WRITE_SYSTEM_PID}; while true; do sleep 0.2; done`, run_in_background: true, description: 'Serve requests' }),
       bash('until [ -s server.pid ]; do sleep 0.1; done'),
       say('Started.'),
     );
@@ -218,7 +226,7 @@ test.skipIf(process.platform === 'win32').for([true, false])('a background comma
     pid = Number(await readFile(pidFile, 'utf8'));
     expect(isRunning(pid)).toBe(keepAlive);
   } finally {
-    if (pid > 1 && isRunning(pid)) process.kill(-pid, 'SIGKILL');
+    if (pid > 1 && isRunning(pid)) killCommand(pid);
     await home.remove();
   }
 });

@@ -216,6 +216,91 @@ describe('IModelsDevImportService', () => {
     expect(err.message).toContain('models.dev catalog unavailable');
   });
 
+  it.each([
+    { label: 'answers with an error', reply: () => new Response('down', { status: 503 }), reason: 'HTTP 503' },
+    { label: 'answers with a list', reply: () => Response.json(['openai']), reason: 'unexpected catalog payload shape' },
+  ])('says why the directory is unavailable when models.dev $label, and loads it on the next try', async ({ reply, reason }) => {
+    let healthy = false;
+    setModelsDevUpstreamForTest({
+      fetchImpl: async () => (healthy ? Response.json(CATALOG) : reply()),
+    });
+    const { imports } = createHost();
+
+    const err = await expectError2(imports.listModelsDevProviders(), codes.CATALOG_UNAVAILABLE);
+    expect(err.message).toBe(`models.dev catalog unavailable: ${reason}`);
+    healthy = true;
+    await expect(imports.listModelsDevProviders()).resolves.toHaveLength(3);
+  });
+
+  it('imports Google models without asking for an address and refuses a provider id config.toml cannot hold', async () => {
+    const google = {
+      name: 'Google',
+      npm: '@ai-sdk/google',
+      models: { 'gemini-pro': { id: 'gemini-pro', limit: { context: 1048576 }, modalities: { output: ['text'] } } },
+    };
+    setModelsDevUpstreamForTest({ fetchImpl: fetchJson({ google }) });
+    const { config, imports } = createHost({ providers: {}, models: {} });
+
+    await expect(imports.listModelsDevProviders()).resolves.toEqual([
+      expect.objectContaining({ id: 'google', wire_type: 'google-genai', guessed: false, needs_base_url: false, base_url: null }),
+    ]);
+    const err = await expectError2(
+      imports.importModelsDevProvider({ catalogId: 'google', id: 'my/google' }),
+      codes.CATALOG_IMPORT_INVALID,
+    );
+    expect(err.message).toContain('my/google');
+    expect(config.inspect(PROVIDERS_SECTION).userValue).toEqual({});
+
+    await imports.importModelsDevProvider({ catalogId: 'google', apiKey: 'YOUR_API_KEY' });
+    const provider = config.inspect<ProvidersSection>(PROVIDERS_SECTION).userValue?.['google'];
+    expect(provider).toMatchObject({ type: 'google-genai', apiKey: 'YOUR_API_KEY' });
+    expect(provider?.baseUrl).toBeUndefined();
+  });
+
+  it('imports each gateway model with the endpoint it is served from and leaves out models it cannot call', async () => {
+    const model = (id: string, provider?: { npm?: string; api?: string }) => [
+      id,
+      {
+        id,
+        limit: { context: 64000 },
+        modalities: { output: ['text'] },
+        reasoning_options: [{ type: 'effort', values: ['low', 'high'] }],
+        ...(provider === undefined ? {} : { provider }),
+      },
+    ];
+    const gate = {
+      npm: '@ai-sdk/openai-compatible',
+      api: 'https://gate.example/v1',
+      models: Object.fromEntries([
+        model('plain'),
+        model('same', { npm: '@ai-sdk/openai' }),
+        model('unknown-sdk', { npm: 'gate-sdk' }),
+        model('elsewhere', { api: 'https://other.example/v1' }),
+        model('messages', { npm: '@ai-sdk/anthropic' }),
+        model('templated', { api: 'https://${REGION}.gate.example/v1' }),
+        model('bedrock', { npm: '@ai-sdk/amazon-bedrock' }),
+        model('gemini', { npm: '@ai-sdk/google' }),
+        model('vertex', { npm: '@ai-sdk/google-vertex' }),
+      ]),
+    };
+    setModelsDevUpstreamForTest({ fetchImpl: fetchJson({ gate }) });
+    const { config, imports } = createHost({ providers: {}, models: {} });
+
+    await expect(imports.importModelsDevProvider({ catalogId: 'gate' })).resolves.toMatchObject({ modelsImported: 5 });
+
+    const records = config.inspect<ModelsSection>(MODELS_SECTION).userValue ?? {};
+    const alwaysThinks = (id: string) => records[id]?.capabilities?.includes('always_thinking');
+    expect(
+      Object.entries(records).map(([id, record]) => [id, record.protocol, record.baseUrl, alwaysThinks(id)]),
+    ).toEqual([
+      ['gate/plain', undefined, undefined, true],
+      ['gate/same', undefined, undefined, true],
+      ['gate/unknown-sdk', undefined, undefined, true],
+      ['gate/elsewhere', undefined, 'https://other.example/v1', true],
+      ['gate/messages', 'anthropic', 'https://gate.example', false],
+    ]);
+  });
+
   it('imports a catalog entry as provider + aliases without touching the default pointers', async () => {
     setModelsDevUpstreamForTest({ fetchImpl: fetchJson(CATALOG) });
     const { config, imports } = createHost({

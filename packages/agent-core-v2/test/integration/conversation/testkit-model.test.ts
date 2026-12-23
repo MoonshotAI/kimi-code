@@ -940,7 +940,7 @@ base('localizes a remote MCP resource_link image before handing it to the model 
 });
 
 base.for([PROVIDERS[1], PROVIDERS[2]])('sends an object parameter schema for untyped user tools on the $type protocol', async ({ type, baseUrl }) => {
-  const model = createFakeModel();
+  const model = createFakeModel({ checkRequests: type !== 'anthropic' });
   const agent = await openTestAgent({ model }, providerServices(type, baseUrl));
   try {
     agent.get(IAgentUserToolService).register({

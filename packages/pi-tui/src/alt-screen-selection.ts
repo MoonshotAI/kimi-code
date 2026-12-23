@@ -29,6 +29,11 @@ export interface SelectionModel<P> {
 	lineAt(point: P): SelectionRange<P>;
 	textOf(range: SelectionRange<P>): string | undefined;
 	linkAt(x: number, y: number): string | undefined;
+	/**
+	 * Set where what is under the pointer can change between a press and its release, or in a click listener before the
+	 * release ends the selection. A release on the cell of the press then extends nothing, as in a browser.
+	 */
+	readonly clickKeepsSelection?: boolean;
 	isAttached?(point: P): boolean;
 	beforeEffects?(points: readonly P[], layout: LayoutFrame): void;
 	afterEffects?(points: readonly P[], layout: LayoutFrame): ReadonlyMap<P, P>;
@@ -185,7 +190,7 @@ export class TextSelection<P> {
 		let click = !this.dragged && press.x === x && press.y === y;
 		if (this.startedSelection && this.anchor) {
 			const point = this.model.pointAt(x, y, this.anchor);
-			if (point) this.extendTo(point);
+			if (point && !(click && this.model.clickKeepsSelection)) this.extendTo(point);
 			click = !this.dragged && point !== undefined && this.model.compare(this.anchor, point) === 0;
 		}
 		const url = click ? this.pressedUrl : undefined;
