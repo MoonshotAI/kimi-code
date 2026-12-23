@@ -3,11 +3,11 @@ import {
   loadRuntimeConfigSafe,
   type ManagedAccountProfile,
 } from '@moonshot-ai/kimi-code-sdk';
+import { OAuthAccessDeniedError } from '@moonshot-ai/kimi-code-account';
 import {
   KIMI_REGION_PROFILES,
-  OAuthAccessDeniedError,
   type KimiRegion,
-} from '@moonshot-ai/kimi-code-account';
+} from '@moonshot-ai/agent-core-v2/app/serviceRegion/profile';
 import {
   flushTelemetry,
   initializeTelemetry,

@@ -1,30 +1,33 @@
-import { readFile, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { describe, expect, it, onTestFinished } from 'vitest';
 
-import { DEFAULT_KIMI_CODE_OAUTH_HOST } from '#/constants';
-import { KIMI_CODE_OAUTH_KEY } from '#/managed-kimi-code';
-import { DEFAULT_KIMI_CODE_BASE_URL } from '#/managed-usage';
-import { KIMI_REGION_CACHE_FILENAME, type KimiRegionCacheRecord } from '#/region-cache';
-import { detectKimiRegionFromLocalSignals } from '#/region-local';
+import {
+  DEFAULT_KIMI_CODE_BASE_URL,
+  DEFAULT_KIMI_CODE_OAUTH_HOST,
+  KIMI_CODE_OAUTH_KEY,
+} from '@moonshot-ai/kimi-code-account';
+import { KIMI_REGION_CACHE_FILENAME, type KimiRegionCacheRecord } from '#/app/serviceRegion/cache';
+import { detectKimiRegionFromLocalSignals } from '#/app/serviceRegion/localSignals';
 import {
   createKimiRegionResolver,
   decideKimiRegion,
   type KimiRegionAuthRead,
   type KimiRegionAuthSnapshot,
-} from '#/region-resolver';
+} from '#/app/serviceRegion/resolver';
 import {
-  KIMI_REGION_MARKER_FILENAME,
   KIMI_REGION_PROFILES,
   kimiRegionLoginHosts,
   kimiRegionProfile,
   kimiRegionSchema,
+} from '#/app/serviceRegion/profile';
+import {
+  KIMI_REGION_MARKER_FILENAME,
   resolveKimiRegion,
   resolveKimiRemoteControlAuth,
-} from '#/region';
-
-import { createTempWorkDir, type TempDirHandle } from './helpers';
+} from '#/app/serviceRegion/resolve';
 
 describe('KIMI_REGION_PROFILES', () => {
   it('keeps the mainland-cn profile aligned with the shared defaults', () => {
@@ -47,19 +50,13 @@ describe('KIMI_REGION_PROFILES', () => {
 });
 
 describe('resolveKimiRegion', () => {
-  let workDir: TempDirHandle | undefined;
-
-  afterEach(async () => {
-    await workDir?.cleanup();
-    workDir = undefined;
-  });
-
   async function markerDir(contents?: string): Promise<string> {
-    workDir = await createTempWorkDir();
+    const workDir = await mkdtemp(join(tmpdir(), 'service-region-'));
+    onTestFinished(() => rm(workDir, { recursive: true, force: true }));
     if (contents !== undefined) {
-      await writeFile(join(workDir.path, KIMI_REGION_MARKER_FILENAME), contents, 'utf-8');
+      await writeFile(join(workDir, KIMI_REGION_MARKER_FILENAME), contents, 'utf-8');
     }
-    return workDir.path;
+    return workDir;
   }
 
   it('detects region from consistent local signals and falls back on ambiguity', () => {

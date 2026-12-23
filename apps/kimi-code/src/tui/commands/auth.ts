@@ -5,11 +5,11 @@ import {
   getOpenPlatformById,
   OAuthAccessDeniedError,
   OpenPlatformApiError,
-  type KimiRegion,
   type ManagedKimiCodeModelInfo,
   type ManagedKimiConfigShape,
   type OpenPlatformDefinition,
 } from '@moonshot-ai/kimi-code-account';
+import type { KimiRegion } from '@moonshot-ai/agent-core-v2/app/serviceRegion/profile';
 import { log, type ManagedAccountProfile } from '@moonshot-ai/kimi-code-sdk/lite';
 
 import type { ChoiceOption } from '../components/dialogs/choice-picker';

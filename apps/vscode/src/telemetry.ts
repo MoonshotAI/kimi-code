@@ -1,10 +1,7 @@
 import * as vscode from "vscode";
 
-import {
-  createKimiDeviceId,
-  KIMI_CODE_PROVIDER_NAME,
-  KIMI_REGION_PROFILES,
-} from "@moonshot-ai/kimi-code-account";
+import { createKimiDeviceId, KIMI_CODE_PROVIDER_NAME } from "@moonshot-ai/kimi-code-account";
+import { KIMI_REGION_PROFILES } from "@moonshot-ai/agent-core-v2/app/serviceRegion/profile";
 import {
   KimiAuthFacade,
   loadRuntimeConfigSafe,

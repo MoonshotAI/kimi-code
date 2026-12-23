@@ -1,15 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { release } from 'node:os';
 
-import {
-  kimiRegionProfile,
-  type KimiRegionResolution,
-} from '@moonshot-ai/kimi-code-account';
+import { kimiRegionProfile } from '#/app/serviceRegion/profile';
+import type { KimiRegionResolution } from '#/app/serviceRegion/resolve';
 
 import type { ServicesAccessor } from '#/_base/di/instantiation';
 import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
-import { IRegionService } from '#/app/region/region';
+import { IRegionService } from '#/app/serviceRegion/serviceRegion';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
 
 import type { ITelemetryAppender, TelemetryAppenderRecord } from './telemetry';

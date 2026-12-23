@@ -4,17 +4,21 @@ import {
   resolveKimiHome,
 } from '@moonshot-ai/kimi-code-sdk/lite';
 import {
-  createKimiRegionResolver,
   KIMI_CODE_OAUTH_KEY,
-  KIMI_REGION_PROFILES,
   resolveKimiCodeRuntimeAuth,
-  type KimiRegion,
   type ManagedKimiRuntimeAuth,
-  type KimiRegionAuthRead,
-  type KimiRegionProfile,
-  type KimiRegionResolution,
-  type KimiRegionResolver,
 } from '@moonshot-ai/kimi-code-account';
+import {
+  createKimiRegionResolver,
+  type KimiRegionAuthRead,
+  type KimiRegionResolver,
+} from '@moonshot-ai/agent-core-v2/app/serviceRegion/resolver';
+import {
+  KIMI_REGION_PROFILES,
+  type KimiRegion,
+  type KimiRegionProfile,
+} from '@moonshot-ai/agent-core-v2/app/serviceRegion/profile';
+import type { KimiRegionResolution } from '@moonshot-ai/agent-core-v2/app/serviceRegion/resolve';
 
 const MANAGED_KIMI_CODE_PROVIDER_KEY = 'managed:kimi-code';
 

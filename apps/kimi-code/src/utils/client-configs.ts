@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 
-import { kimiRegionProfile } from '@moonshot-ai/kimi-code-account';
+import { kimiRegionProfile } from '@moonshot-ai/agent-core-v2/app/serviceRegion/profile';
 import { ClientConfigClient } from '@moonshot-ai/kimi-code-product/client-configs/node';
 
 import { getCacheDir } from '#/utils/paths';

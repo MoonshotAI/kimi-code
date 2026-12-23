@@ -7,7 +7,7 @@ import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IFlagService } from '#/app/flag/flag';
 import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
 import { IMcpOAuthService } from '#/features/mcp/app/mcpConfig/oauthService';
-import { IRegionService } from '#/app/region/region';
+import { IRegionService } from '#/app/serviceRegion/serviceRegion';
 import type { PluginToggleEvent } from '#/app/telemetry/events';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { BugIndicatingError, Error2, ErrorCodes, PluginErrors } from '#/errors';

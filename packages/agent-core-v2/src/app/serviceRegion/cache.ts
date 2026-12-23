@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import type { KimiRegion } from './region';
+import type { KimiRegion } from './profile';
 
 export const KIMI_REGION_CACHE_FILENAME = 'region.json';
 

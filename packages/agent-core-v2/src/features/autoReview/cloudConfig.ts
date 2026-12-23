@@ -1,6 +1,7 @@
 import { join } from 'node:path';
 
-import { ClientConfigClient, KIMI_CODE_PROVIDER_NAME, kimiRegionProfile } from '@moonshot-ai/kimi-code-account';
+import { ClientConfigClient, KIMI_CODE_PROVIDER_NAME } from '@moonshot-ai/kimi-code-account';
+import { kimiRegionProfile } from '#/app/serviceRegion/profile';
 import { z } from 'zod';
 
 import { createDecorator } from '#/_base/di/instantiation';

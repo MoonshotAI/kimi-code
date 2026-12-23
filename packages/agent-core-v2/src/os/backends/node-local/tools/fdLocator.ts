@@ -5,7 +5,8 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 
 import { dirname, isAbsolute, join } from 'pathe';
-import { kimiRegionProfile, resolveKimiRegion, type KimiRegion } from '@moonshot-ai/kimi-code-account';
+import { kimiRegionProfile, type KimiRegion } from '#/app/serviceRegion/profile';
+import { resolveKimiRegion } from '#/app/serviceRegion/resolve';
 
 import { abortable } from '#/_base/utils/abort';
 import { Error2 } from '#/_base/errors/errors';

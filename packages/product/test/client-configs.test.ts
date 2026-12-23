@@ -4,7 +4,10 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { kimiRegionProfile, type KimiRegion } from '@moonshot-ai/kimi-code-account';
+import {
+  kimiRegionProfile,
+  type KimiRegion,
+} from '@moonshot-ai/agent-core-v2/app/serviceRegion/profile';
 import { z } from 'zod';
 
 import { ClientConfigClient } from '#/client-configs/node/client-configs';
