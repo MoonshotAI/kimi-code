@@ -244,7 +244,7 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   deleteSiteData: () => '用户在地址栏的站点信息里删除这个站点的数据',
   setPlanMode: (state) => (state === 'on' ? '用户打开计划模式' : '用户关掉计划模式'),
   btw: (question, reply) => `用户用 /btw 问旁路问题${quote(question)}，看到旁路回答${quote(reply)}后回到主对话`,
-  startGoal: (objective) => `用户开始一个目标${quote(objective)}`,
+  startGoal: (objective, by) => `用户${by === 'command' ? '在输入框里用 /goal ' : ''}开始一个目标${quote(objective)}`,
   controlGoal: (action, by) => `${GOAL_ACTION_STEPS[action]}${by === 'command' ? `，用输入框里的 /goal ${action}` : ''}`,
   expectGoal: (state) => GOAL_STATE_STEPS[state],
   runInTerminal: (command) => `用户在终端面板里运行${quote(command)}`,

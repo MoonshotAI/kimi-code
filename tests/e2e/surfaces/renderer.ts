@@ -2376,7 +2376,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       .filter({ has: this.page.getByRole('button', { name, exact: true }) });
   }
 
-  async startGoal(objective: string): Promise<void> {
+  async startGoal(objective: string, by: GoalControl = 'button'): Promise<void> {
     if (!(await this.idle())) {
       throw new Error(`startGoal() needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
     }
@@ -2384,15 +2384,9 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     const current = await this.goalPillName();
     if (current !== undefined) throw new Error(`startGoal() needs a session without a goal, but it shows ${JSON.stringify(current)}.\n${await this.describe()}`);
     const before = await this.conversationSize();
-    const add = this.page.getByRole('button', { name: ADD_MENU, exact: true });
-    const composerArea = this.composer().locator('xpath=ancestor::*').filter({ has: add }).last();
-    await this.press('startGoal()', ADD_MENU, composerArea.getByRole('button', { name: ADD_MENU, exact: true }));
-    await this.press('startGoal()', 'Goal in the Add menu', composerArea.getByRole('menuitem', { name: GOAL_ITEM }));
-    await this.wait('the message input to ask for the goal objective', async () =>
-      (await this.composer().getAttribute('aria-placeholder', { timeout: TIMEOUTS.wait })) === GOAL_PLACEHOLDER ? true : undefined,
-    );
+    if (by === 'button') await this.chooseGoalMode();
     await this.focusComposer('startGoal()');
-    await this.page.keyboard.type(objective);
+    await this.page.keyboard.type(by === 'command' ? `/goal ${objective}` : objective);
     const send = this.page.getByRole('button', { name: SEND, exact: true, disabled: false });
     await this.wait('the Send button to become enabled', async () => (await send.isVisible()) || undefined);
     await this.page.keyboard.press('Enter');
@@ -2407,6 +2401,16 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       await this.press('startGoal()', `${CONFIRM} in ${JSON.stringify(GOAL_START_DIALOG)}`, confirm);
       await this.wait(`the user message ${JSON.stringify(objective)} to appear in the conversation`, () => this.messageAfter(before, objective));
     }
+  }
+
+  private async chooseGoalMode(): Promise<void> {
+    const add = this.page.getByRole('button', { name: ADD_MENU, exact: true });
+    const composerArea = this.composer().locator('xpath=ancestor::*').filter({ has: add }).last();
+    await this.press('startGoal()', ADD_MENU, composerArea.getByRole('button', { name: ADD_MENU, exact: true }));
+    await this.press('startGoal()', 'Goal in the Add menu', composerArea.getByRole('menuitem', { name: GOAL_ITEM }));
+    await this.wait('the message input to ask for the goal objective', async () =>
+      (await this.composer().getAttribute('aria-placeholder', { timeout: TIMEOUTS.wait })) === GOAL_PLACEHOLDER ? true : undefined,
+    );
   }
 
   async controlGoal(action: GoalAction, by: GoalControl = 'button'): Promise<void> {
