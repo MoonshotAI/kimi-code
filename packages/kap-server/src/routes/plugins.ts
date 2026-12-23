@@ -13,6 +13,7 @@ import {
   IPluginService,
   IPluginUiGovernanceService,
   isError2,
+  isMarketplaceNetworkError,
   isPluginNetworkFetchUrlAllowed,
   ManagedPolicyErrors,
   marketplaceEntryVisibleOnHost,
@@ -556,6 +557,7 @@ export function registerPluginsRoutes(
             ErrorCode.INTERNAL_ERROR,
             `Plugin marketplace is unavailable: ${error instanceof Error ? error.message : String(error)}`,
             req.id,
+            isMarketplaceNetworkError(error) ? { reason: 'network' } : undefined,
           ),
         );
         return;

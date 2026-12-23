@@ -2921,6 +2921,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
     const data = await this.http.postForm<WireFileMeta>('/files', formData, {
       onUploadProgress: input.onProgress,
       signal: input.signal,
+      timeoutWhenStalled: true,
     });
     return {
       id: data.id,

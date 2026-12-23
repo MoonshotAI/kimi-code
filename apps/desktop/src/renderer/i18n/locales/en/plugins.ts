@@ -14,8 +14,6 @@ export default {
   copyErrorDetails: 'Copy error details',
   copied: 'Copied',
   copiedError: 'Copied error message',
-  viewErrorDetails: 'View error details',
-  errorDetailsTitle: 'Error details',
   emptyCustomPluginsTitle: 'No custom plugins yet',
   emptyCustomPluginsHint: 'Click "Add plugin" at the top right to install your own plugin',
   searchPlaceholder: 'Search plugins, skills, MCP',

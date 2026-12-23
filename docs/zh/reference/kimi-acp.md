@@ -8,6 +8,14 @@ kimi acp
 
 启动后命令不会打印任何 banner，立刻等待 ACP 客户端在 stdin 上发出 `initialize` 请求。日志会写到标准错误（以及 `~/.kimi-code/logs/` 下的诊断日志），所以 ACP 通道本身保持干净。
 
+要为每个新会话指定 Agent 或 Skills 目录，把全局选项写在 `acp` 前面：
+
+```sh
+kimi --agent-file ~/agents/reviewer.md --skills-dir ~/team-skills acp
+```
+
+相对路径以编辑器启动 `kimi` 时所在的目录为准，建议写绝对路径。`--agent` 和 `--agent-file` 只对 `session/new` 创建的会话生效；加载、恢复和 fork 的会话沿用创建时的 Agent。Agent 文件读不到或内容无效时，命令会输出错误并以退出码 `1` 退出。
+
 客户端关闭 stdin 时命令退出。收到 `SIGINT`、`SIGTERM` 或 `SIGHUP` 时，命令会关闭会话以及它拉起的 MCP 服务和命令，然后以 `128` 加信号编号的退出码退出（例如 `SIGTERM` 为 `143`），最多等 8 秒。再收到一次信号会立即退出，这些进程同样会被结束。
 
 Kimi 自己发起回合时（汇报已完成的后台任务、`Stop` hook 拦截后续跑、执行定时任务），`kimi acp` 会通过 `session/update` 把回复和工具调用发送给 IDE，即使上一次 `session/prompt` 已经结束。这时提交新消息会收到 `turn.agent_busy`，可以等这个回合结束后重发。
@@ -57,8 +65,8 @@ Kimi 自己发起回合时（汇报已完成的后台任务、`Stop` hook 拦截
 | 方法 | 状态 | 说明 |
 | --- | --- | --- |
 | `session/new` | 是 | 接受 `cwd` / `mcpServers` / `additionalDirectories`，返回 `sessionId` + `configOptions[]` + `modes`。`additionalDirectories` 只对该会话生效 |
-| `session/load` | 是 | 恢复磁盘会话，额外目录以这次给的 `additionalDirectories` 为准（不给就没有），在响应返回前把历史以 `session/update` 同步回放 |
-| `session/resume` | 是 | `session/load` 的轻量兄弟方法，`additionalDirectories` 的处理方式相同，跳过历史回放 |
+| `session/load` | 是 | 恢复磁盘会话，额外目录以这次给的 `additionalDirectories` 为准（不给就没有），在响应返回前把历史以 `session/update` 同步回放。`cwd` 必须是该会话的目录，与 `session/list` 返回的一致；传入其他目录会返回 `invalidParams (-32602)` |
+| `session/resume` | 是 | `session/load` 的轻量兄弟方法，`additionalDirectories` 的处理方式相同，跳过历史回放。`cwd` 的检查方式相同 |
 | `session/list` | 是 | 枚举磁盘会话，可按 `cwd` 过滤 |
 | `session/fork` | 是 | 从源会话分叉；请求上的 `cwd` / `additionalDirectories` / `mcpServers` 会被忽略并写 warn |
 | `session/close` | 是 | 尽力拆除：中断进行中的 turn、释放会话级资源并关闭存活会话；未知 id 不算错误 |
