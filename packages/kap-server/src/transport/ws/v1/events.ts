@@ -1,7 +1,7 @@
 import type { HostSnapshot } from '../../../protocol/events-zod';
 import type { CapabilityInstallProgressWire } from '../../../protocol/rest-capability';
 import type { ConfigResponse } from '../../../protocol/rest-config';
-import type { Session } from '../../../protocol/session';
+import type { Session, SessionLockHolderWire } from '../../../protocol/session';
 import type { Workspace } from '../../../protocol/workspace';
 
 export interface SessionMetaUpdatedEvent {
@@ -79,8 +79,16 @@ export interface UiPreferencesGlobalEvent {
   readonly client_id?: string;
 }
 
+export interface SessionAccessChangedEvent {
+  readonly type: 'event.session.access_changed';
+  readonly session_id: string;
+  readonly writable: boolean;
+  readonly reason?: 'takeover' | 'released' | 'acquired';
+  readonly holder?: SessionLockHolderWire;
+}
+
 export type PushEvent =
-  | SessionGlobalEvent
+  | SessionAccessChangedEvent  | SessionGlobalEvent
   | WorkspaceGlobalEvent
   | ConfigGlobalEvent
   | InvalidatedGlobalEvent

@@ -7308,6 +7308,35 @@
         ],
         "type": "object"
       },
+      "PostSessionsTakeoverResponseOkHolder": {
+        "additionalProperties": false,
+        "properties": {
+          "client_display_name": {
+            "type": "string"
+          },
+          "client_identity": {
+            "type": "string"
+          },
+          "hostname": {
+            "type": "string"
+          },
+          "pid": {
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
+            "type": "integer"
+          },
+          "started_at": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "pid",
+          "hostname",
+          "client_identity",
+          "started_at"
+        ],
+        "type": "object"
+      },
       "PostSessionsWorktreeRetryResponse": {
         "oneOf": [
           {
@@ -7750,6 +7779,21 @@
               "question"
             ],
             "type": "string"
+          },
+          "session_access": {
+            "additionalProperties": false,
+            "properties": {
+              "holder": {
+                "$ref": "#/components/schemas/PostSessionsTakeoverResponseOkHolder"
+              },
+              "writable": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "writable"
+            ],
+            "type": "object"
           },
           "title": {
             "type": "string"
@@ -25566,6 +25610,30 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "mode": {
+                    "enum": [
+                      "graceful",
+                      "kill_background",
+                      "cancel"
+                    ],
+                    "type": "string"
+                  },
+                  "request_id": {
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": false
+        },
         "responses": {
           "200": {
             "content": {
@@ -25584,15 +25652,61 @@
                         "data": {
                           "additionalProperties": false,
                           "properties": {
-                            "taken_over": {
+                            "background_tasks": {
+                              "items": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "description": {
+                                    "type": "string"
+                                  },
+                                  "started_at": {
+                                    "type": "number"
+                                  },
+                                  "task_id": {
+                                    "type": "string"
+                                  },
+                                  "tool_name": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "task_id"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "holder": {
+                              "$ref": "#/components/schemas/PostSessionsTakeoverResponseOkHolder"
+                            },
+                            "reason": {
                               "enum": [
-                                true
+                                "busy",
+                                "background_tasks",
+                                "compacting",
+                                "awaiting_interaction",
+                                "flush_failed",
+                                "quiescence_timeout"
                               ],
+                              "type": "string"
+                            },
+                            "status": {
+                              "enum": [
+                                "accepted",
+                                "already_writable",
+                                "declined",
+                                "timeout",
+                                "cancelled"
+                              ],
+                              "type": "string"
+                            },
+                            "taken_over": {
                               "type": "boolean"
                             }
                           },
                           "required": [
-                            "taken_over"
+                            "taken_over",
+                            "status"
                           ],
                           "type": "object"
                         },
