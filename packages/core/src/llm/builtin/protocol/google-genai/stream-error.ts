@@ -23,6 +23,10 @@ export function watchStreamErrors(
         read(decoder.decode(chunk, { stream: true }));
         controller.enqueue(chunk);
       },
+      flush: () => {
+        const error = eventError(pending);
+        if (error !== undefined) onError(error);
+      },
     }),
   );
   return new Response(body, {
@@ -43,8 +47,9 @@ function eventError(event: string): ApiError | undefined {
   }
   const error = body?.error;
   if (typeof error !== 'object' || error === null) return undefined;
+  const { code } = error;
   return new ApiError({
     message: JSON.stringify(body),
-    status: typeof error.code === 'number' ? error.code : 500,
+    status: typeof code === 'number' && code >= 400 && code < 600 ? code : 500,
   });
 }

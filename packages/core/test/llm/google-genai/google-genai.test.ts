@@ -214,6 +214,25 @@ describe('Google GenAI response headers and request ids', () => {
     }));
   });
 
+  it('keeps a finished reply when an error follows it', async () => {
+    server().llm.on({ predicate: () => true }, rawMockResponse('gemini', {
+      sse: {
+        done: false,
+        events: [
+          { candidates: [{ index: 0, content: { role: 'model', parts: [{ text: 'Complete answer' }] }, finishReason: 'STOP' }] },
+          { error: { code: 503, status: 'UNAVAILABLE', message: 'too late' } },
+        ],
+      },
+    }));
+
+    const { outcome } = await runGenerate(googleGenAIProtocol, {
+      module: testModule(),
+      endpoint: aimockEndpoint(server().url, '/v1beta'),
+    });
+
+    expect(outcome).toMatchObject({ type: 'done' });
+  });
+
   it('reads requestId and retry-after from HTTP error headers when the body has no RetryInfo', async () => {
     server().llm.on({ predicate: () => true }, rawMockResponse('gemini', {
       status: 429,

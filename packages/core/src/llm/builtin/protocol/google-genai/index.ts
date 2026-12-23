@@ -6,7 +6,7 @@ import { defineProtocol } from '#/llm/protocol/protocol';
 import { onAbort } from '#/utils/abort';
 
 import { getGoogleGenAIModelCapability } from './capability';
-import { attachResponseHeaders, createDecoder, decodeError, replay } from './decode';
+import { attachResponseHeaders, createDecoder, decodeError, hasFinishReason, replay } from './decode';
 import type { GoogleGenAIExtraParams } from './extra-params';
 import { googleGenAIPipeline, type Request } from './lower';
 import { watchStreamErrors } from './stream-error';
@@ -89,6 +89,7 @@ function createClient(
   apiClient.apiCall = async (input, init) => {
     const response = await apiCall(input, init);
     state.headers = headersToRecord(response.headers) ?? {};
+    if (typeof input !== 'string' || !input.includes('streamGenerateContent')) return response;
     return watchStreamErrors(response, (error) => {
       state.streamError ??= error;
     });
@@ -136,18 +137,20 @@ async function* abortableStream<T>(
   signal: AbortSignal,
   state: ClientState | undefined,
 ): AsyncGenerator<T> {
+  let finished = false;
   try {
     for await (const chunk of stream) {
       if (signal.aborted) {
         throw createAbortException();
       }
       if (state?.streamError !== undefined && isBlankChunk(chunk)) break;
+      finished ||= hasFinishReason(chunk);
       yield chunk;
     }
   } catch (error) {
-    if (signal.aborted || state?.streamError === undefined) throw error;
+    if (signal.aborted || finished || state?.streamError === undefined) throw error;
   }
-  if (state?.streamError === undefined) return;
+  if (finished || state?.streamError === undefined) return;
   if (state.headers !== undefined) attachResponseHeaders(state.streamError, state.headers);
   throw state.streamError;
 }
