@@ -66,6 +66,7 @@ setPluginsShelfEventHandler(handlePluginsShelfEvent);
 
 setKimiClientDeps({
   t: (key, params) => (params === undefined ? i18n.global.t(key) : i18n.global.t(key, params)),
+  locale: () => i18n.global.locale.value,
 });
 
 setSessionLifecycleHandlers({

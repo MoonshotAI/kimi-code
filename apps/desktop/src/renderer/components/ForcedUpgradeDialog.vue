@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, watch } from 'vue';
+import { computed, onUnmounted, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Button, Dialog } from '@moonshot-ai/app-ui';
+import { formatDuration } from '@moonshot-ai/app-core/lib';
 import { Markdown } from '@moonshot-ai/app-markdown';
 import { useUpdateStatus } from '@moonshot-ai/app-client/composables';
 import { configStore } from '@moonshot-ai/app-client/stores';
@@ -37,7 +38,8 @@ const {
   targetVersion,
   remainingSeconds,
   errorMessage,
-  start,
+  evaluate,
+  prompt,
   skip,
   upgrade,
   retry,
@@ -60,11 +62,11 @@ const errorText = computed(() => {
   return errorMessage.value || t('sidebar.forcedUpgradeFailed');
 });
 const skipText = computed(() => remainingSeconds.value > 0
-  ? t('sidebar.forcedUpgradeSkipIn', { seconds: remainingSeconds.value })
+  ? t('sidebar.forcedUpgradeSkipIn', { duration: formatDuration(remainingSeconds.value * 1000, locale.value, { secondsDisplay: 'always' }) })
   : t('sidebar.updateSkip'));
 
 watch(visible, (value) => emit('update:visible', value), { immediate: true });
-onMounted(() => { void start(); });
+defineExpose({ evaluate, prompt });
 onUnmounted(dispose);
 </script>
 

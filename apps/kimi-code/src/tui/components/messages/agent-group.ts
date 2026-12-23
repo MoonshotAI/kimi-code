@@ -1,5 +1,14 @@
-import type { TUI } from '@moonshot-ai/pi-tui';
-import { Container, Spacer, Text } from '@moonshot-ai/pi-tui';
+import { Container, Spacer, Text, visibleWidth, type TUI } from '@moonshot-ai/pi-tui';
+import {
+  Box,
+  DOM_ELEMENT,
+  Span,
+  TextBlock,
+  themeColor,
+  type DomComponent,
+  type Element,
+  type SpanStyle,
+} from '@moonshot-ai/pi-tui/dom';
 
 import { DETACH_HINT_TEXT } from '#/tui/constant/rendering';
 import { STATUS_BULLET } from '#/tui/constant/symbols';
@@ -7,6 +16,7 @@ import { currentTheme } from '#/tui/theme';
 import { formatTokenCount } from '#/utils/usage/usage-format';
 
 import type { ToolCallComponent, ToolCallSubagentSnapshot } from './tool-call';
+import { buildTreeBranchRow, createToolCardFrame } from './tool-renderers/types';
 
 const THROTTLE_MS = 200;
 
@@ -25,10 +35,20 @@ interface PhaseCounts {
   readonly terminal: number;
 }
 
-export class AgentGroupComponent extends Container {
+function styledSpan(text: string, style: SpanStyle): Span {
+  const node = new Span(text);
+  Object.assign(node.style, style);
+  return node;
+}
+
+export class AgentGroupComponent extends Container implements DomComponent {
   private readonly entries: AgentEntry[] = [];
   private readonly headerText: Text;
   private readonly bodyContainer: Container;
+  private domElement: Box | undefined;
+  private domBulletBlock: TextBlock | undefined;
+  private domHeaderBlock: TextBlock | undefined;
+  private domBodyBox: Box | undefined;
   private throttleTimer: ReturnType<typeof setTimeout> | null = null;
   private lastFlushPhases = new Map<string, ToolCallSubagentSnapshot['phase']>();
   private _invalidating = false;
@@ -115,8 +135,69 @@ export class AgentGroupComponent extends Container {
       if (snap !== undefined) this.lastFlushPhases.set(entry.toolCallId, snap.phase);
     });
 
+    this.syncDomElements(snapshots);
     this.invalidate();
     this.ui?.requestRender();
+  }
+
+  [DOM_ELEMENT](): Box {
+    if (this.domElement === undefined) {
+      const bulletBlock = new TextBlock(STATUS_BULLET);
+      Object.assign(bulletBlock.style, {
+        width: visibleWidth(STATUS_BULLET),
+        flexShrink: 0,
+        userSelect: 'none',
+      });
+      const headerBlock = new TextBlock();
+      Object.assign(headerBlock.style, { flexGrow: 1, flexBasis: 0 });
+      const { root, headerRow, bodyBox } = createToolCardFrame(bulletBlock, headerBlock);
+      headerRow.style.flexDirection = 'row';
+      this.domElement = root;
+      this.domBulletBlock = bulletBlock;
+      this.domHeaderBlock = headerBlock;
+      this.domBodyBox = bodyBox;
+      this.syncDomElements(this.entries.map((e) => e.tc.getSubagentSnapshot()));
+    }
+    return this.domElement;
+  }
+
+  private syncDomElements(snapshots: readonly ToolCallSubagentSnapshot[]): void {
+    if (this.domElement === undefined) return;
+    const total = snapshots.length;
+    const counts = countPhases(snapshots);
+    const allDone = total > 0 && counts.terminal === total;
+    const elapsedSeconds = maxElapsedSeconds(snapshots);
+
+    this.domBulletBlock!.style.color = themeColor(allDone ? 'success' : 'text');
+    const headerLabel = computeHeaderLabel(snapshots, counts, allDone);
+    const headerTailPlain = formatHeaderTailPlain(
+      allDone
+        ? {
+            toolCount: snapshots.reduce((acc, s) => acc + s.toolCount, 0),
+            tokens: snapshots.reduce((acc, s) => acc + s.tokens, 0),
+            elapsedSeconds,
+          }
+        : { toolCount: 0, tokens: 0, elapsedSeconds },
+    );
+    this.domHeaderBlock!.replaceChildren(
+      styledSpan(headerLabel, { bold: true, color: themeColor('primary') }),
+      ...(headerTailPlain.length > 0 ? [styledSpan(headerTailPlain, { dim: true })] : []),
+    );
+
+    const bodyChildren: Element[] = [];
+    snapshots.forEach((snap, idx) => {
+      const isLast = idx === snapshots.length - 1;
+      bodyChildren.push(...buildAgentDomRows(snap, isLast));
+    });
+    if (this.shouldShowDetachHint(snapshots)) {
+      const hintBox = new Box();
+      Object.assign(hintBox.style, { paddingLeft: 2, paddingRight: 2, userSelect: 'none' });
+      const hintBlock = new TextBlock(DETACH_HINT_TEXT);
+      hintBlock.style.dim = true;
+      hintBox.append(hintBlock);
+      bodyChildren.push(hintBox);
+    }
+    this.domBodyBox!.replaceChildren(...bodyChildren);
   }
 
   private buildHeader(snapshots: readonly ToolCallSubagentSnapshot[]): string {
@@ -127,25 +208,17 @@ export class AgentGroupComponent extends Container {
       ? currentTheme.fg('success', STATUS_BULLET)
       : currentTheme.fg('text', STATUS_BULLET);
     const elapsedSeconds = maxElapsedSeconds(snapshots);
+    const headerLabel = computeHeaderLabel(snapshots, counts, allDone);
 
     if (allDone) {
-      const types = new Set(snapshots.map((s) => s.agentName).filter((n) => n !== undefined));
-      const headerLabel =
-        types.size === 1
-          ? `${String(total)} ${[...types][0]} agents finished`
-          : `${String(total)} agents finished`;
       const totalTools = snapshots.reduce((acc, s) => acc + s.toolCount, 0);
       const totalTokens = snapshots.reduce((acc, s) => acc + s.tokens, 0);
       const tail = formatHeaderTail({ toolCount: totalTools, tokens: totalTokens, elapsedSeconds });
       return `${bullet}${currentTheme.boldFg('primary', headerLabel)}${tail}`;
     }
 
-    const parts = formatBreakdownParts(counts);
-    const headerText = parts.length > 0
-      ? `Running ${String(total)} agents (${parts.join(', ')})`
-      : `Running ${String(total)} agents`;
     const tail = formatHeaderTail({ toolCount: 0, tokens: 0, elapsedSeconds });
-    return `${bullet}${currentTheme.boldFg('primary', headerText)}${tail}`;
+    return `${bullet}${currentTheme.boldFg('primary', headerLabel)}${tail}`;
   }
 
   private appendLines(snap: ToolCallSubagentSnapshot, isLast: boolean): void {
@@ -207,6 +280,74 @@ export class AgentGroupComponent extends Container {
   }
 }
 
+function computeHeaderLabel(
+  snapshots: readonly ToolCallSubagentSnapshot[],
+  counts: PhaseCounts,
+  allDone: boolean,
+): string {
+  const total = snapshots.length;
+  if (allDone) {
+    const types = new Set(snapshots.map((s) => s.agentName).filter((n) => n !== undefined));
+    return types.size === 1
+      ? `${String(total)} ${[...types][0]} agents finished`
+      : `${String(total)} agents finished`;
+  }
+  const parts = formatBreakdownParts(counts);
+  return parts.length > 0
+    ? `Running ${String(total)} agents (${parts.join(', ')})`
+    : `Running ${String(total)} agents`;
+}
+
+function buildAgentDomRows(snap: ToolCallSubagentSnapshot, isLast: boolean): Box[] {
+  const agentType = snap.agentName ?? 'agent';
+  const desc = snap.toolCallDescription || '(no description)';
+  const row1 = buildTreeBranchRow(isLast ? '└─ ' : '├─ ', 3, [
+    styledSpan(agentType, { color: themeColor('primary') }),
+    ' ',
+    styledSpan(`· ${desc}${formatStatsPlain(snap)} · `, { dim: true }),
+    ...formatLineTailSpans(snap),
+  ]);
+  if (snap.phase === 'done' || snap.phase === 'backgrounded') return [row1];
+
+  const secondNodes =
+    snap.phase === 'failed'
+      ? [
+          styledSpan(
+            `Error: ${(snap.errorText ?? 'Failed').split('\n').at(0) ?? 'Failed'}`,
+            { color: themeColor('error') },
+          ),
+        ]
+      : [styledSpan(snap.latestActivity ?? fallbackActivityForPhase(snap.phase), { dim: true })];
+  return [row1, buildTreeBranchRow(isLast ? '       ' : '│      ', 7, secondNodes)];
+}
+
+function formatLineTailSpans(snap: ToolCallSubagentSnapshot): Span[] {
+  switch (snap.phase) {
+    case 'done':
+      return [
+        styledSpan('✓ ', { color: themeColor('success'), userSelect: 'none' }),
+        styledSpan('Completed', { color: themeColor('success') }),
+      ];
+    case 'failed':
+      return [
+        styledSpan('✗ ', { color: themeColor('error'), userSelect: 'none' }),
+        styledSpan('Failed', { color: themeColor('error') }),
+      ];
+    case 'backgrounded':
+      return [
+        styledSpan('◐ ', { dim: true, userSelect: 'none' }),
+        styledSpan('backgrounded', { dim: true }),
+      ];
+    case 'queued':
+      return [styledSpan('Waiting', { color: themeColor('primary') })];
+    case 'running':
+      return [styledSpan('Running', { color: themeColor('primary') })];
+    case 'spawning':
+    case undefined:
+      return [styledSpan('Starting', { color: themeColor('primary') })];
+  }
+}
+
 function countPhases(snapshots: readonly ToolCallSubagentSnapshot[]): PhaseCounts {
   let done = 0;
   let failed = 0;
@@ -261,14 +402,18 @@ function formatBreakdownParts(counts: PhaseCounts): string[] {
   return parts;
 }
 
-function formatStats(snap: ToolCallSubagentSnapshot): string {
+function formatStatsPlain(snap: ToolCallSubagentSnapshot): string {
   const parts: string[] = [];
   if (snap.model !== undefined) parts.push(snap.model);
   if (snap.effort !== undefined) parts.push(snap.effort);
   parts.push(`${String(snap.toolCount)} tool${snap.toolCount === 1 ? '' : 's'}`);
   if (snap.elapsedSeconds !== undefined) parts.push(formatElapsed(snap.elapsedSeconds));
   if (snap.tokens > 0) parts.push(formatTokens(snap.tokens));
-  return currentTheme.dim(` · ${parts.join(' · ')}`);
+  return ` · ${parts.join(' · ')}`;
+}
+
+function formatStats(snap: ToolCallSubagentSnapshot): string {
+  return currentTheme.dim(formatStatsPlain(snap));
 }
 
 function formatLineTail(snap: ToolCallSubagentSnapshot): string {
@@ -306,7 +451,7 @@ function fallbackActivityForPhase(phase: ToolCallSubagentSnapshot['phase']): str
   }
 }
 
-function formatHeaderTail(args: {
+function formatHeaderTailPlain(args: {
   readonly toolCount: number;
   readonly tokens: number;
   readonly elapsedSeconds: number | undefined;
@@ -315,7 +460,16 @@ function formatHeaderTail(args: {
   if (args.toolCount > 0) parts.push(`${String(args.toolCount)} tool${args.toolCount === 1 ? '' : 's'}`);
   if (args.tokens > 0) parts.push(formatTokens(args.tokens));
   if (args.elapsedSeconds !== undefined) parts.push(formatElapsed(args.elapsedSeconds));
-  return parts.length > 0 ? currentTheme.dim(` · ${parts.join(' · ')}`) : '';
+  return parts.length > 0 ? ` · ${parts.join(' · ')}` : '';
+}
+
+function formatHeaderTail(args: {
+  readonly toolCount: number;
+  readonly tokens: number;
+  readonly elapsedSeconds: number | undefined;
+}): string {
+  const plain = formatHeaderTailPlain(args);
+  return plain.length > 0 ? currentTheme.dim(plain) : '';
 }
 
 function maxElapsedSeconds(snapshots: readonly ToolCallSubagentSnapshot[]): number | undefined {

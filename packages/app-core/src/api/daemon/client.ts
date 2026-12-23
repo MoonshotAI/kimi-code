@@ -17,6 +17,7 @@ import type {
   AppCatalogProvider,
   AppConfig,
   AppConfigPatch,
+  AppResourceConfigItem,
   AppUiPreferences,
   EditableTextFile,
   AppHost,
@@ -39,6 +40,12 @@ import type {
   AppCapabilityInstallOptions,
   AppMcpAuthBeginResult,
   AppMcpAuthStatus,
+  AppMcpEditTarget,
+  AppMcpEntriesQuery,
+  AppMcpEntry,
+  AppMcpEntryConfig,
+  AppMcpEntryContent,
+  AppMcpParseResult,
   AppMcpServerLocator,
   AppPluginCapabilities,
   AppPluginMarketplaceEntry,
@@ -55,6 +62,11 @@ import type {
   AppSkill,
   AppSkillAttachment,
   AppSkillActivationOptions,
+  AppSkillEntriesQuery,
+  AppSkillEntry,
+  AppSkillFileContent,
+  AppSkillFileEntry,
+  AppSkillFileTarget,
   AppSshConfigHosts,
   AppProviderCopyResult,
   AppWorkspace,
@@ -87,6 +99,12 @@ import type {
   PromptSubmitResult,
   PromptPredictionCancelReason,
   QuestionResponse,
+  QuotaResetCard,
+  QuotaResetCardActionOptions,
+  QuotaResetCardEligibilityResult,
+  QuotaResetCardsQuery,
+  QuotaResetCardsResult,
+  QuotaResetCardUseResult,
   ReadRequestOptions,
   RemoteControlStatus,
   TurnFileHistoryChange,
@@ -150,6 +168,16 @@ function fromWireManagedError(data: {
   };
 }
 
+function fromWireQuotaResetCard(entry: WireQuotaResetCard): QuotaResetCard {
+  return {
+    id: entry.id,
+    cardName: entry.card_name,
+    status: entry.status,
+    expiredAt: entry.expired_at,
+    ...(entry.used_at !== undefined ? { usedAt: entry.used_at } : {}),
+  };
+}
+
 const VALIDATION_FAILED_CODE = 40001;
 import {
   toAppAgentState,
@@ -162,6 +190,9 @@ import {
   toAppGoal,
   toAppMcpAuthBeginResult,
   toAppMcpAuthStatus,
+  toAppMcpEntry,
+  toAppMcpEntryContent,
+  toAppMcpParseResult,
   toAppModel,
   toAppPluginCapabilities,
   toAppPluginMarketplaceEntry,
@@ -172,6 +203,8 @@ import {
   toSessionTask,
   toWireApprovalResponse,
   toAppSessionRatingOffer,
+  toAppSkillEntry,
+  toWireMcpEditTarget,
   toWireMcpServerLocator,
   toWireMessageContent,
   toWirePromptSubmission,
@@ -232,6 +265,9 @@ import type {
   WireImportCustomRegistryResult,
   WireMcpAuthBeginResult,
   WireMcpAuthStatus,
+  WireMcpEntry,
+  WireMcpEntryContent,
+  WireMcpParseResult,
   WireMcpServerAuthInspection,
   WireManagedWorkspacesResult,
   WireModel,
@@ -239,6 +275,10 @@ import type {
   WireOAuthLoginPollResult,
   WireOAuthLoginStartResult,
   WireOAuthRegionResult,
+  WireQuotaResetCard,
+  WireQuotaResetCardEligibilityResult,
+  WireQuotaResetCardsResult,
+  WireQuotaResetCardUseResult,
   WireWorkspaceSwitchResult,
   WirePage,
   WirePluginCapabilities,
@@ -259,6 +299,9 @@ import type {
   WireSessionGroupsPage,
   WireSessionsPage,
   WireBatchSessionResponse,
+  WireSkillEntry,
+  WireSkillFileContent,
+  WireSkillFileEntry,
   WireWorkspace,
   WireLogoutResult,
   WireSessionRatingResult,
@@ -895,15 +938,16 @@ export class DaemonKimiWebApi implements KimiWebApi {
       this.tracer.traceKeyEvent?.('prompt:accepted', {
         sessionId,
         promptId: data.prompt_id,
-        status: data.status,
+        status: data.status ?? data.accepted_as,
         durationMs: Date.now() - startedAt,
       });
       return {
         promptId: data.prompt_id,
         userMessageId: data.user_message_id,
-        status: data.status === 'blocked' ? 'queued' : data.status,
-        acceptedAs: data.accepted_as,
-        ...(data.turn_id === undefined ? {} : { turnId: data.turn_id }),
+        ...(data.status !== undefined ? { status: data.status } : {}),
+        submitted: data.submitted,
+        ...(data.aborted === true ? { aborted: true as const } : {}),
+        ...(data.accepted_as !== undefined ? { acceptedAs: data.accepted_as } : {}),
       };
     } catch (error) {
       this.tracer.traceKeyEvent?.('prompt:failed', {
@@ -1163,6 +1207,51 @@ export class DaemonKimiWebApi implements KimiWebApi {
     return this.toAppSkills(data.skills);
   }
 
+  async listSkillEntries(query?: AppSkillEntriesQuery, options?: ReadRequestOptions): Promise<AppSkillEntry[]> {
+    const data = await this.http.get<{ skills: WireSkillEntry[] }>(
+      '/skills',
+      {
+        source: query?.sources,
+        scope: query?.scopes,
+        project_id: query?.projectId,
+      },
+      { ...options, background: options?.background ?? true },
+    );
+    return (data.skills ?? []).map(toAppSkillEntry);
+  }
+
+  async setSkillEntryEnabled(path: string, enabled: boolean): Promise<AppSkillEntry> {
+    const data = await this.http.post<WireSkillEntry>('/skills:set-enabled', { path, enabled });
+    return toAppSkillEntry(data);
+  }
+
+  async deleteSkillEntry(path: string): Promise<{ ok: true }> {
+    return this.http.post<{ ok: true }>('/skills:delete', { path });
+  }
+
+  async listSkillFiles(target: AppSkillFileTarget): Promise<AppSkillFileEntry[]> {
+    const data = await this.http.get<{ files: WireSkillFileEntry[] }>('/skills:files', {
+      path: target.path,
+      builtin: target.builtin,
+    });
+    return data.files;
+  }
+
+  async readSkillFile(target: AppSkillFileTarget, file: string): Promise<AppSkillFileContent> {
+    const data = await this.http.get<WireSkillFileContent>('/skills:file', {
+      path: target.path,
+      builtin: target.builtin,
+      file,
+    });
+    return {
+      path: data.path,
+      content: data.content,
+      encoding: data.encoding,
+      isBinary: data.is_binary,
+      size: data.size,
+    };
+  }
+
   private toAppSkills(skills: WireSkillDescriptor[] | undefined): AppSkill[] {
     const uiMode = this.opts.identity.clientUiMode;
     return (skills ?? [])
@@ -1262,14 +1351,19 @@ export class DaemonKimiWebApi implements KimiWebApi {
     return (data.entries ?? []).map(toAppPluginMarketplaceEntry);
   }
 
-  async installPlugin(input: string | { marketplaceId: string; expectedVersion?: string; expectedSha256?: string }): Promise<AppPluginSummary> {
+  async installPlugin(
+    input: string | { marketplaceId: string; expectedVersion?: string; expectedSha256?: string },
+    options?: { overwrite?: boolean },
+  ): Promise<AppPluginSummary> {
+    const overwrite = options?.overwrite === true ? { overwrite: true } : {};
     const body: Record<string, unknown> =
       typeof input === 'string'
-        ? { source: input }
+        ? { source: input, ...overwrite }
         : {
             marketplace_id: input.marketplaceId,
             ...(input.expectedVersion === undefined ? {} : { expected_version: input.expectedVersion }),
             ...(input.expectedSha256 === undefined ? {} : { expected_sha256: input.expectedSha256 }),
+            ...overwrite,
           };
     const data = await this.http.post<WirePluginSummary>(
       '/plugins',
@@ -1291,6 +1385,10 @@ export class DaemonKimiWebApi implements KimiWebApi {
       `/plugins/${encodeURIComponent(pluginId)}:remove`,
       {},
     );
+  }
+
+  async reloadPlugins(): Promise<{ ok: true }> {
+    return this.http.post<{ ok: true }>('/plugins:reload', {});
   }
 
   async getMcpAuthStatuses(options?: { cwd?: string }): Promise<AppMcpAuthStatus[]> {
@@ -1343,6 +1441,63 @@ export class DaemonKimiWebApi implements KimiWebApi {
   async resetMcpAuth(locator: AppMcpServerLocator, options?: { cwd?: string }): Promise<null> {
     const query = options?.cwd === undefined ? '' : `?cwd=${encodeURIComponent(options.cwd)}`;
     return this.http.post<null>(`/mcp/auth:reset${query}`, toWireMcpServerLocator(locator));
+  }
+
+  async listMcpEntries(query?: AppMcpEntriesQuery, options?: ReadRequestOptions): Promise<AppMcpEntry[]> {
+    const data = await this.http.get<{ servers: WireMcpEntry[] }>(
+      '/mcp/entries',
+      {
+        source: query?.sources,
+        scope: query?.scopes,
+        project_id: query?.projectId,
+      },
+      { ...options, background: options?.background ?? true },
+    );
+    return (data.servers ?? []).map(toAppMcpEntry);
+  }
+
+  async readMcpEntry(target: AppMcpEditTarget, name: string): Promise<AppMcpEntryContent> {
+    const data = await this.http.post<WireMcpEntryContent>('/mcp/entries:read', {
+      target: toWireMcpEditTarget(target),
+      name,
+    }, { sensitive: true });
+    return toAppMcpEntryContent(data);
+  }
+
+  async parseMcpEntries(text: string, options?: ReadRequestOptions): Promise<AppMcpParseResult> {
+    const data = await this.http.post<WireMcpParseResult>('/mcp/entries:parse', { text }, { ...options, sensitive: true });
+    return toAppMcpParseResult(data);
+  }
+
+  async saveMcpEntries(
+    target: AppMcpEditTarget,
+    mode: 'create' | 'update',
+    servers: readonly { name: string; entry: AppMcpEntryConfig }[],
+    options?: { overwrite?: boolean },
+  ): Promise<AppMcpEntry[]> {
+    const data = await this.http.post<{ servers: WireMcpEntry[] }>('/mcp/entries:save', {
+      target: toWireMcpEditTarget(target),
+      mode,
+      servers,
+      ...(options?.overwrite === true ? { overwrite: true } : {}),
+    }, { sensitive: true });
+    return (data.servers ?? []).map(toAppMcpEntry);
+  }
+
+  async setMcpEntryEnabled(target: AppMcpEditTarget, name: string, enabled: boolean): Promise<AppMcpEntry> {
+    const data = await this.http.post<WireMcpEntry>('/mcp/entries:set-enabled', {
+      target: toWireMcpEditTarget(target),
+      name,
+      enabled,
+    });
+    return toAppMcpEntry(data);
+  }
+
+  async deleteMcpEntry(target: AppMcpEditTarget, name: string): Promise<{ ok: true }> {
+    return this.http.post<{ ok: true }>('/mcp/entries:delete', {
+      target: toWireMcpEditTarget(target),
+      name,
+    });
   }
 
   async listDirectory(
@@ -2235,6 +2390,56 @@ export class DaemonKimiWebApi implements KimiWebApi {
     };
   }
 
+  async listQuotaResetCards(query?: QuotaResetCardsQuery): Promise<QuotaResetCardsResult> {
+    const data = await this.http.get<WireQuotaResetCardsResult>('/oauth/quota-reset-cards', {
+      page_size: query?.pageSize,
+      page_token: query?.pageToken,
+      language: query?.language,
+    });
+    if (data.kind === 'error') return fromWireManagedError(data);
+    return {
+      kind: 'ok',
+      availableCards: data.available_cards.map(fromWireQuotaResetCard),
+      historyCards: data.history_cards.map(fromWireQuotaResetCard),
+      ...(data.next_page_token !== undefined ? { nextPageToken: data.next_page_token } : {}),
+    };
+  }
+
+  async getQuotaResetCardEligibility(
+    cardId: string,
+    options?: QuotaResetCardActionOptions,
+  ): Promise<QuotaResetCardEligibilityResult> {
+    const data = await this.http.get<WireQuotaResetCardEligibilityResult>(
+      `/oauth/quota-reset-cards/${encodeURIComponent(cardId)}/eligibility`,
+      { language: options?.language },
+    );
+    if (data.kind === 'error') return fromWireManagedError(data);
+    return {
+      kind: 'ok',
+      usable: data.usable,
+      reason: data.reason,
+      isLegacyPlan: data.is_legacy_plan,
+      resetCode5h: data.reset_code_5h,
+      resetCode7d: data.reset_code_7d,
+    };
+  }
+
+  async useQuotaResetCard(
+    cardId: string,
+    options?: QuotaResetCardActionOptions,
+  ): Promise<QuotaResetCardUseResult> {
+    const data = await this.http.post<WireQuotaResetCardUseResult>(
+      `/oauth/quota-reset-cards/${encodeURIComponent(cardId)}/use`,
+      options?.language !== undefined ? { language: options.language } : {},
+    );
+    if (data.kind === 'error') return fromWireManagedError(data);
+    return {
+      kind: 'ok',
+      card: fromWireQuotaResetCard(data.card),
+      quotaRefreshed: data.quota_refreshed,
+    };
+  }
+
   async getOAuthRegion(): Promise<OAuthRegion | null> {
     try {
       const data = await Promise.race([
@@ -2259,6 +2464,23 @@ export class DaemonKimiWebApi implements KimiWebApi {
       { ...options, background: options?.background ?? true },
     );
     return data.config ?? null;
+  }
+
+  async getResourceConfigItem(
+    name: string,
+    clientVersion: string,
+    options?: ReadRequestOptions,
+  ): Promise<AppResourceConfigItem | null> {
+    const data = await this.http.get<{ name: string; item: AppResourceConfigItem | null }>(
+      `/resource-configs/${encodeURIComponent(name)}`,
+      { client_version: clientVersion },
+      { ...options, background: options?.background ?? true },
+    );
+    return data.item ?? null;
+  }
+
+  async markResourceConfigItemShown(name: string, id: string): Promise<void> {
+    await this.http.post<{ recorded: boolean }>(`/resource-configs/${encodeURIComponent(name)}/shown`, { id });
   }
 
   getUiPreferences(): Promise<AppUiPreferences> {

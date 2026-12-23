@@ -25,8 +25,11 @@ export const pluginSummarySchema = z.object({
   hook_count: z.number(),
   command_count: z.number(),
   has_errors: z.boolean(),
+  diagnostics: z.array(
+    z.object({ severity: z.enum(['error', 'warn', 'info']), message: z.string() }),
+  ).optional(),
   managed: z.boolean().optional(),
-  source: z.enum(['local-path', 'zip-url', 'github']),
+  source: z.enum(['local-path', 'zip-url', 'github', 'git']),
   origin: z.enum(['marketplace', 'custom', 'unknown']),
   catalog_id: z.string().optional(),
   installed_at: z.string(),
@@ -100,16 +103,24 @@ export const listPluginsResponseSchema = z.object({
 export type ListPluginsResponse = z.infer<typeof listPluginsResponseSchema>;
 
 export const installPluginRequestSchema = z.union([
-  z.object({ source: z.string().min(1) }).strict(),
+  z.object({ source: z.string().min(1), overwrite: z.boolean().optional() }).strict(),
   z
     .object({
       marketplace_id: z.string().min(1),
       expected_version: z.string().min(1).optional(),
       expected_sha256: pluginArchiveSha256Schema,
+      overwrite: z.boolean().optional(),
     })
     .strict(),
 ]);
 export type InstallPluginRequest = z.infer<typeof installPluginRequestSchema>;
+
+export const pluginAlreadyInstalledDetailsSchema = z.object({
+  plugin_id: z.string(),
+  display_name: z.string(),
+  incoming_display_name: z.string().optional(),
+  incoming_version: z.string().optional(),
+});
 
 export const pluginMarketplaceLocalizedTextSchema = z.object({
   display_name: z.string().optional(),

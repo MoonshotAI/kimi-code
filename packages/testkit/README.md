@@ -96,6 +96,8 @@ Call `verifyKapInvariants(kap)`, `verifyKapSchemas(kap)`, `model.verify()` and `
 
 The network guard allows local TCP connections. It checks both numeric ports and port strings accepted by Node, and passes Unix socket paths and Windows named pipes through to Node. For IPv4, use a valid address in the loopback range (`127.0.0.0/8`). When guards overlap, their `allowHosts` lists combine. Uninstalling one guard removes its list.
 
+The [KAP v1 cases](../../tests/scenarios/v1-compatibility.test.ts) use `KapClient.uploadFile(name, bytes, mediaType, expiresInSec?)` and `deleteFile(id)` for multipart uploads. A case can attach a new `KapTrace` to `client.trace` before its first request. Share that trace only between clients in the same case. Call `client.closeSockets()` to drain connections, including pending opens. `writeKapReport(directory, traces)` writes JSON and an HTML timeline in a fresh subdirectory for each run. The [runner](../klient/README.md#kap-v1-regression-cases) shows how to check a dedicated local server.
+
 Failed KAP tests also print summaries of the most recent 32 WebSocket frames and 32 server log entries. Pass the server package’s `createServerLogger` to collect info-level logs in memory for that test. The scenario suite does this by default. Frames show their type, IDs and error code. Logs show their level, message and request ID. The fixture respects an explicit `serverOptions.logger` or `serverOptions.logLevel` and reports when the diagnostic log stream is unavailable.
 
 ## The fake model
@@ -114,6 +116,7 @@ Failed KAP tests also print summaries of the most recent 32 WebSocket frames and
 | Step | Reply |
 |---|---|
 | `say(text \| chunks)` | text, one chunk per array entry |
+| `saySigned(text, signature)` | text followed by an empty text part that carries the signature, as Gemini 3 ends an answer without tool calls. Only Google supports it |
 | `{ ...say('ok'), headers: { 'x-request-id': 'example-request' } }` | response headers on a streamed or JSON reply |
 | `think(text, then?)`, `thinkSigned(text, signature, then?)` | reasoning before the next step. For OpenAI chat completions, signed reasoning includes the signature in `reasoning_details` in both streaming and non-streaming replies |
 | `call(name, args, { text, id, rawArguments, argumentChunks, invalid, extras, extensions })` | one tool call. OpenAI and streaming Anthropic can preserve raw argument text. Google and non-streaming Anthropic require a JSON object. `extras` rides on the OpenAI tool call as `extras`; its `thought_signature_b64` becomes a Google `thoughtSignature`. `extensions` adds fields next to `id`, `type` and `function` on the OpenAI chat tool call, the way some OpenAI-compatible gateways return vendor fields such as `extra_content` |
@@ -124,6 +127,8 @@ Failed KAP tests also print summaries of the most recent 32 WebSocket frames and
 | `paced(ms, step)`, `after(ms, step)` | delay between chunks, or before the reply |
 | `held(name, step, beforeUnit?)` | pauses before a chunk until the test releases it |
 | `httpError(status, options)` | an HTTP error with body, headers, `retry-after`, request and trace ids |
+| `chatChunks(deltas, { finish, error })` | an OpenAI chat stream with these deltas as given, for the shapes only some gateways send; `error` goes into the last chunk |
+| `cutShort(step)` | ends the response normally after the step's chunks, without the finish reason, usage or closing event |
 | `streamError(step, options)`, `disconnect(step, { afterUsage })` | fails or drops the stream after the step's chunks; `afterUsage` sends the usage chunk before the drop |
 | `networkError()`, `rawResponse({ status, headers, chunks })` | a connection reset, or a custom response body built from UTF-8 string chunks |
 
@@ -166,19 +171,49 @@ When the testkit itself cannot answer (a step function or a route matcher throws
 
 ### Provider acceptance
 
-Each protocol checks the request body against what its real provider rejects with HTTP 400. Requests to `/chat/completions` follow Kimi's rules when they carry the `X-Msh-Client-Metadata` header (the `kimi` provider type sends it) or Kimi's dynamic tool messages, and the OpenAI rules otherwise.
+Each protocol checks the request body against what its real provider rejects with HTTP 400. A request that breaks a rule is refused the way the provider refuses it: HTTP 400 in the protocol's error shape, with the provider's own message where one is known. The refusal does not use a scripted step and repeats on every request that still carries the bad content, so a product that keeps the content in its history stays stuck, as it would with the real service. `verify()` also fails. Requests to `/chat/completions` follow Kimi's rules when they carry the `X-Msh-Client-Metadata` header (the `kimi` provider type sends it) or Kimi's dynamic tool messages, and the OpenAI rules otherwise.
 
 | Protocol | `verify()` fails when |
 |---|---|
-| Kimi | a tool name does not match `^[a-zA-Z_][a-zA-Z0-9_-]{0,127}$`; a function tool has no parameters, or their root does not declare `type: "object"`; the parameters break Moonshot flavored JSON Schema (a `type` array, `enum` values that are not all strings or all numbers or that contradict `type`, a `required` name missing from `properties`); a system message that declares tools has content; `unload_tools` names a tool that is not declared; a tool is declared while an earlier declaration of the same name is still active; a user, system or tool message, or an assistant message without tool calls or reasoning, has empty or blank content or a blank text part |
-| OpenAI chat | a function tool name does not match `^[a-zA-Z0-9_-]{1,64}$`; function tool parameters, when present, do not have an object root; an assistant message has no content (`null` counts as none), no tool calls and no `function_call` |
+| Kimi | a tool name does not match `^[a-zA-Z_][a-zA-Z0-9_-]{0,127}$`; a function tool has no parameters, or their root does not declare `type: "object"`; the parameters break Moonshot flavored JSON Schema (a `type` array, `enum` values that are not all strings or all numbers or that contradict `type`, a `required` name missing from `properties`, a property whose schema is not an object); a system message that declares tools has content; `unload_tools` names a tool that is not declared; a tool is declared while an earlier declaration of the same name is still active; a user, system or tool message, or an assistant message without tool calls or reasoning, has empty or blank content or a blank text part; an `image_url` is not `data:` or `ms:`, or its `data:` type is none of the image formats Kimi documents (SVG is not one); an image has no data; the videos of all messages last more than 500 seconds together |
+| OpenAI chat | a function tool name does not match `^[a-zA-Z0-9_-]{1,64}$`; function tool parameters, when present, do not have an object root; an assistant message has no content (`null` counts as none), no tool calls and no `function_call`; an `image_url` is not `http(s):` or `data:`, or has no data |
 | OpenAI Responses | a `function_call_output` has a `call_id` that is not 1 to 64 characters |
-| Anthropic | a custom tool name does not match `^[a-zA-Z0-9_-]{1,128}$`; an `input_schema` root is not an object; a `tool_use` id or `tool_use_id` does not match `^[a-zA-Z0-9_-]+$`; a text block in a message's content has no non-whitespace text; more than four blocks set a non-null `cache_control` |
-| Google | a function name does not match `^[a-zA-Z0-9_:.-]{1,128}$`; a declaration sets both `parameters` and `parametersJsonSchema` (`null` counts as unset) |
+| Anthropic | a message other than a final assistant message has no content; two tools have the same name; a custom tool name does not match `^[a-zA-Z0-9_-]{1,128}$`; an `input_schema` root is not an object or has `oneOf`, `allOf` or `anyOf` next to its type; a `tool_use` input is not an object; a thinking block is in a user message, sets `cache_control`, or has no signature on a model whose name contains `claude`; the data of a `redacted_thinking` block comes back as a signature; a `tool_use` id or `tool_use_id` does not match `^[a-zA-Z0-9_-]+$`; a text block in a message's content has no non-whitespace text, or one in a tool result is empty; more than four blocks set a non-null `cache_control`; an image URL is not `https:`, or an image has no data; the last message is an assistant message or `thinking.type` is one the Claude model does not take; for a model whose name contains `claude`, a base64 image is not JPEG, PNG, GIF or WebP, or its bytes are another of these than `media_type` says, also inside a tool result; `max_tokens` is above what a Claude model from 4.5 on can write |
+| Google | a function name does not match `^[a-zA-Z0-9_:.-]{1,128}$`; a `fileUri` is not `http(s):` or `gs:`; a content has no parts; a model content with a function call follows another model content; function responses do not follow the content that makes the calls, or name another function; `thinkingLevel` comes with `thinkingBudget` or on Gemini 2.5; Gemini 3.5 Flash-Lite, 3.6 and later get a request that ends with a model content; a declaration sets both `parameters` and `parametersJsonSchema` (`null` counts as unset); on Gemini 3 and later, a PNG, JPEG or WebP image sits beside a function response instead of in its `parts` (known from a user report, not from Google's documentation), or an image of another type is in those `parts` |
 
-The checks also follow what the fake model returned. A later request to the same model must send back unchanged the text of an Anthropic thinking block whose signature the model returned, the `extensions` of an OpenAI chat tool call, and the `thoughtSignature` that came with a Google function call (`call(..., { extras: { thought_signature_b64 } })`). Like Gemini, the Google check covers only the first function call of each model step in the current turn, which starts at the last user content that is not only function responses. A call ID or signature that the same model returned twice with different values is not checked.
+A missing tool result and a result for an unknown call are refused in the same way, unless `checkMessages` is `false`; Google refuses them only when the numbers of calls and results differ. The other message checks only fail `verify()`.
 
-`acceptanceProblems(protocol, body, { dialect })` runs the same stateless checks on a request body without a fake model, for example on what a protocol encoder produces. `dialect` is `'kimi'` or `'openai'` (the default) for `openai` bodies.
+Some rules break what the documentation asks for without a documented refusal. They fail `verify()`, and the request is answered as usual.
+
+Add a rule only with a source: the provider's documentation or the text of a real refusal.
+
+The checks also follow what the fake model returned. A later request to the same model must send back:
+
+- the text of an Anthropic thinking block whose signature the model returned, unchanged;
+- the `thinking` and `redacted_thinking` blocks of an Anthropic assistant message complete, in their order and before the tool calls they led to. Older messages may leave them out. The messages of a turn that is still running tools may not;
+- for Claude models that check the prefix of a thinking block (Fable 5.2, Mythos 5.1 and 5.2, Opus 5.6, Sonnet 5.6), the same system prompt, tools and earlier messages as when the block was produced;
+- the `extensions` of an OpenAI chat tool call;
+- the `reasoning_content` of a Kimi tool call unchanged, unless the request turns thinking off;
+- on Gemini 3 and later, the `thoughtSignature` that came with a Google function call (`call(..., { extras: { thought_signature_b64 } })`), or one of the two placeholders Google documents. Like Gemini, the check covers only the first function call of each model step in the current turn, which starts at the last user content that is not only function responses. A call the fake model did not return needs a signature there too;
+- parallel Google function calls together in one content.
+
+A call ID or signature that the same model returned twice with different values is not checked.
+
+`checkFileReferences: true` also refuses a Kimi `ms://` file that this fake model never stored, a Kimi `video_url` that is not `data:` or `ms:` or has no data, and an `ms://` image on an OpenAI chat request. It is off by default, because engine tests seed histories with files nobody uploaded and with videos on the web; the E2E scenarios turn it on.
+
+`spacedArguments: true` writes the arguments of OpenAI and Kimi tool calls with spaces, `{ "path": "a.txt" }`, as models do. A product that parses and re-serializes them then breaks its own prompt cache prefix, which the prompt cache check reports. `rawArguments` are sent as given. The E2E scenarios turn it on.
+
+`serviceStreams: true` streams replies in the chunks the services send, instead of one chunk for each unit. The E2E scenarios turn it on. Units, holds and pacing stay the same. Text, thinking and tool arguments arrive in up to three pieces.
+
+- Kimi and OpenAI chat: a comment line and a chunk with only the role come first, ordinary chunks carry `usage: null`, and the usage comes after the finish reason in a chunk without choices.
+- Anthropic: a `ping` follows the first block start, and tool arguments start with an empty piece.
+- Google: every chunk has usage metadata, the last one has an empty text part, and thinking tokens are counted apart from the answer.
+
+OpenAI Responses streams do not change.
+
+`model.refuseWhile(reason, matches, { message, status })` refuses, 400 by default, every request that `matches` accepts, without using a scripted step or failing `verify()`. Use it for what only the service can know, such as an image it cannot decode, and check that the product gets past it. `verify()` fails when it never refused a request.
+
+`acceptanceProblems(protocol, body, { dialect, checkFileReferences })` runs the same stateless checks on a request body without a fake model, for example on what a protocol encoder produces. `dialect` is `'kimi'` or `'openai'` (the default) for `openai` bodies.
 
 ### Prompt cache
 
@@ -196,6 +231,8 @@ Each request is split into segments in the order the provider caches them. The f
 `verify()` fails when a request does not extend its `baseline`, unless the test declared the break. A compaction request extends its `baseline` with the latest assistant reply, any settled tool results, and the summary instruction; a retry that shrinks the summarized history after an overflow drops leading messages and must declare a history break. One break is allowed without a declaration: after a compaction the history may start anew, but the model settings, system and tools must stay the same. This applies to a main or compaction request when a compaction request under the same key came after its `baseline`, whichever model that compaction went to, because the compaction starts the history anew for every model the conversation uses, and to a subagent's new turn compared by shared history when that conversation was compacted after that `baseline`: a compaction request under the same key and model whose history starts with all of the baseline's history, such as the subagent's own compaction or the main agent's compaction of the conversation a side question forks from. A compaction by another agent under the same key does not count. Only the `kimi` provider type sends the metadata that marks compaction and subagent requests. With other types, every request with tools counts as a main request unless the test names the compaction requests with `roleOf`, so declare the break after a compaction or pass `roleOf`, and prefer the `kimi` type for tests whose agents start subagents. `model.promptCacheProblems()` returns what the check would report now, for harnesses that report problems without `verify()`. `model.promptDifference(first, second)` compares the prompts of any two requests the check recorded, such as a turn and the same turn done again after undo, and names the first difference, or returns `undefined` when the second sends the same prompt or extends it. With `{ keepsBefore }` it names only a difference before the last history message of the first request that contains the text, so a test can accept what follows a message and still check everything before it. `checkPromptCache: false` turns the check off for the whole model.
 
 Declare every intended break with `model.expectCacheBreak(reason, { at, keepsBefore })` before the request that makes it, for example undo, clearing the context or media recovery rewriting the history. A declaration explains only a break in a request that arrives after it, so a declaration written after the break, or one that sits next to an earlier unintended break, does not hide that break. `at` is `header` (model settings, system or tools) or `history` (messages), and leaving it out accepts either. `keepsBefore` names text from a history message of the baseline, such as the prompt that undo withdraws: the last history message whose JSON contains the text is where the break may start at the earliest, so a product that also rewrites an earlier message fails. Breaks consume declarations in request order, and `verify()` also fails on a declaration that no later break used. A later request whose break has the same `baseline`, part and first difference as a break a declaration explained needs no second declaration, so when a compaction request and the next main request both compare with the request before a header change, one declaration covers both. With `checkPromptCache: false`, `expectCacheBreak` throws.
+
+For a tool result, use `keepsBefore: { toolResultFor: callId }` with the exact call ID from the request view. This protects everything before that result, including preceding results in the same message. For example, a result for `call_10` and a later user message mentioning `call_1` cannot stand in for the result of `call_1`.
 
 `requirePromptCacheKey: true` also fails on a main request without a cache key, except on Google, which has no key. Providers that cache per key cannot reuse the prefix of such a request. It is off by default; the E2E scenarios turn it on.
 
@@ -216,6 +253,10 @@ A hold can also `fail(status)` before the headers or `cut()` the connection. `mo
 
 For OpenAI chat completions, `request.texts('system')` returns the individual system and developer messages in request order, including empty entries. Use `request.view.system` for the combined prompt across providers.
 
+### File failures and custom ids
+
+Use `createFakeModel({ files: { upload, read } })` when exercising media recovery. The callbacks receive the parsed upload facts and the file id respectively. Return `{ status, body }` or `{ disconnect: true }`. A successful upload may set `body.id`. Only stored uploads can be retrieved. If a retry reuses an id, reads use the latest successfully stored file. The default endpoint still returns ready files. `model.uploads()` records rejected and aborted requests alongside successful uploads.
+
 ## The fake Kimi services
 
 `createKimiServices({ accessToken, model })` answers the Kimi managed services, and with `model` (a fake model) also the model calls of a signed-in account. `services.fetch` serves them in process; `await services.listen()` (or `startKimiServices()`) also serves them on `127.0.0.1`. Point the product at `services.baseUrl`, which ends in `/coding/v1`, through its provider `base_url`, `KIMI_CODE_BASE_URL` or `KIMI_CODE_FEEDBACK_BASE_URL`. Endpoints are matched by the end of the path, so a test can tell two configured deployments apart by giving each its own path prefix under `services.origin`.
@@ -233,6 +274,34 @@ For OpenAI chat completions, `request.texts('system')` returns the individual sy
 - `await services.reset()` releases held requests and waits until each one is answered as the earlier test scripted it. Then it forgets every scripted reply, hosted archive, hold, recorded request and feedback submission, so the next test starts from a blank service at the same address. It also forgets sign-ins and goes back to the token it started with. Feedback, upload and device codes and token pairs keep counting, so a late request from before the reset cannot reach a newer record. `useKimiServices()` calls `verify()` and then `reset()` after every test.
 
 `services.verify()` fails on an unexpected request, a device authorization without a `client_id`, a token request for an unknown or already used device code or with another grant, a sign-in page opened for an unknown user code, an approved sign-in whose token the product never collected, a token or refresh token the services never handed out, a model call without the `model` option, a title request with no scripted reply, a scripted title nobody asked for, a config request without a name, a scripted config nobody asked for (including one replaced before anyone asked for it), a scripted marketplace catalog nobody asked for, a published archive nobody downloaded, a request for an archive the test did not publish, a hold never reached or never released, an upload completed before its bytes reached storage, with the wrong etag or for an unknown upload, and a storage request that carried a token or used the wrong method. `packages/account/test/kimi-services-contract.test.ts` drives the real device sign-in, account and managed clients against these services, `packages/product/test/kimi-services-contract.test.ts` drives the real `ClientConfigClient` through both transports, and `packages/agent-core-v2/test/features/plugin/app/fake-marketplace-contract.test.ts` reads the catalog with the real marketplace client and installs an archive with the real plugin manager.
+
+### Account scenarios
+
+Use `managedModels` for the managed catalog and `searchResults` for the optional search endpoint. The normal device flow still requires approval. Visit the sign-in's `verificationUrl` through `services.fetch` to approve a simulated login. Set `deviceCode: { userCode, interval }` to control the first code and the polling interval. Set `omitOptionalFields: true` on `deviceCode` to send only the complete verification URL, codes and interval. `refreshToken` pairs with an initial `accessToken`. `nextTokens: { access, refresh }` sets the first issued replacement pair. Add `scope: ''` to this pair to test an empty scope. Later grants rotate as usual.
+
+`accountReply(endpoint, reply)` queues a one-off raw reply for `models`, `user-info`, `workspaces`, `usages`, `refresh` or `workspace-switch`. Use `{ status, body }` for JSON, `{ status, text }` for an empty or plain-text body and `{ disconnect: true }` for network failure. Scripted grants return the supplied payload without issuing stateful credentials. Use the normal sign-in and refresh methods when testing credential rotation. Replies are selected when a request arrives, before a hold is released. `verify()` reports unused replies.
+
+```ts
+const services = createKimiServices({ managedModels: [{ id: 'demo', limit: { context: 131072 } }] })
+services.accountReply('models', { status: 402, body: { error: { message: 'expired' } } })
+const gate = services.holdNext('models')
+const pending = services.fetch(`${services.baseUrl}/models`)
+await gate.reached()
+gate.release()
+expect((await pending).status).toBe(402)
+services.verify()
+await services.close()
+```
+
+Use `failNextStorage(serviceError(503, 'busy'))` to fail a signed upload once after method and authorization checks. `storage: { origin, query, omitEtag: true }` can exercise a signed URL without an ETag in a fetch-based test.
+
+### Protocol peers and plugin sources
+
+- `startOAuthServer()` from `@moonshot-ai/testkit/services` records actual POSTs on a loopback port. Use `enqueue(path, { status, body })` for raw JSON or `drop: true` for a transport failure. Independent client tests can queue unused retry sentinels. `close()` rejects unexpected requests.
+- `startMcpIssuer()` from `@moonshot-ai/testkit/fixtures` handles standalone registration and token exchange when discovery is preconfigured. Use `hold: 'exchange'`, await `exchangeStarted` and call `releaseExchange()`. `refresh` can return `invalid_grant` or `unavailable`. Close the issuer in teardown. For full discovery and consent use `startFakeMcpHttpServer({ oauth: true })`. A stdio tool can return `{ text: { asciiBytes: 33554432 } }` to generate a large payload inside the child.
+- `createGitHubSource({ repository, commits, archive, ref })` from `@moonshot-ai/testkit/services` provides a fetch implementation for release lookup, Atom feeds and codeload downloads. Use `verify()` after the client finishes. Use `pluginArchive` on a listening Kimi service for direct ZIP URLs.
+- `createWebbridge({ statusSequence, binary })` serves local daemon status and the Webbridge binary. Use `createAssetDownload(bytes, advertisedBytes)` for an installer or a direct archive. Both expose `fetch` and the requested `downloads`.
+- `startHttpFixture(listener)` from `@moonshot-ai/testkit/fixtures` exposes `origin` and `close()` for protocol clients that need custom socket behavior, such as a deliberately truncated HTTP body. Keep malformed samples and expected bytes independent of the implementation being tested.
 
 ## The fake Remote Control relay
 
@@ -290,7 +359,7 @@ For OpenAI chat completions, `request.texts('system')` returns the individual sy
 ## Engine behaviors worth knowing
 
 - The engine retries 408, 409, 429, 500, 502, 503, 504 and 529 with a backoff that starts at 0.5 s, up to 10 attempts per step. Use a 400 to fail a turn fast.
-- For OpenAI and Anthropic, use `httpError(status, { retryAfterSeconds })` to supply a `retry-after` header in seconds. For Google the fake also encodes this delay in the error body's `google.rpc.RetryInfo`.
+- For OpenAI and Anthropic, use `httpError(status, { retryAfterSeconds })` to supply a `retry-after` header in seconds. For Google the fake writes this delay into the error body's `google.rpc.RetryInfo` instead, as Gemini does.
 - A reply with no finish reason, or with reasoning only, is retried.
 - A new tool-call index ends the previous call, so `interleave` exercises client robustness, not an engine happy path.
 - Google clients detect a mid-stream error only when its JSON arrives as a chunk of its own. The fake model lets the client drain earlier chunks before it sends one.

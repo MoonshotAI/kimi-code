@@ -35,10 +35,12 @@ import {
 } from '@agentclientprotocol/sdk';
 import { killProcessTree, kimiCliCommand, kimiCliEnv, TestProcess, TIMEOUTS, until, type TestHome } from '@moonshot-ai/testkit/fixtures';
 
+import type { DriverEvidence } from '../support/record-data';
 import { recordMode, REPLAY_TYPES, WireRecorder, type Recording } from '../support/replay';
 import { quote, TOOL_STATUS_WORDS } from '../support/steps';
 import {
   APPROVAL_PENDING,
+  APPROVAL_SUBAGENT,
   PLAN_REVIEW_PENDING,
   describeApproval,
   describeTodos,
@@ -52,11 +54,13 @@ import {
   wantedOutput,
   describeChanges,
   missingChanges,
+  wrongSubagent,
   type ApprovalExpectation,
   type Control,
   type ChangedLines,
   type ApproveOptions,
   type Diagnostic,
+  type EditorTask,
   type Frame,
   type KimiAccount,
   type SignInEnding,
@@ -120,7 +124,7 @@ const TERMINAL_SIGN_IN = 'kimi acp --login';
 
 const COMPACT_COMMAND = '/compact';
 const COMPACTION_DONE = 'Compaction completed.';
-const COMPACTION_FAILURES = ['Compaction cancelled.', 'Compaction is blocked'];
+const COMPACTION_FAILURES = ['Compaction cancelled.', 'Compaction failed:'];
 const SKILL_COMMAND = 'skill:';
 
 const MODEL_OPTION = 'model';
@@ -279,7 +283,7 @@ function entriesOf(updates: readonly SessionUpdate[]): Entry[] {
   return entries;
 }
 
-const WAIT_STATUS = 'wait_status: ';
+const WAIT_STATUS = 'output_status: ';
 const ACP_WAIT_STATUS: { readonly [O in WaitOutcome]: string } = { finished: 'completed', interrupted: 'interrupted', 'timed out': 'timed_out' };
 
 export function repliesOf(updates: readonly SessionUpdate[]): string[] {
@@ -311,6 +315,11 @@ function approvalShows(toolCall: ToolCallUpdate, { name, target }: ApprovalExpec
   const texts = approvalTexts(toolCall);
   if (name !== 'Bash') return [...texts, ...approvalPaths(toolCall)].some((shown) => namesFile(shown, target, workspace));
   return property(toolCall.rawInput, 'command') === target || texts.some((text) => text === target || text.endsWith(`: ${target}`));
+}
+
+function approvalSubagent(toolCall: ToolCallUpdate): string | undefined {
+  const line = approvalTexts(toolCall).find((text) => text.startsWith(APPROVAL_SUBAGENT));
+  return line?.slice(APPROVAL_SUBAGENT.length);
 }
 
 function approvalChanges(toolCall: ToolCallUpdate): ChangedLines {
@@ -656,6 +665,10 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
       const shown = { title: toolCall.title, content: toolCall.content, rawInput: toolCall.rawInput, locations: toolCall.locations };
       throw new Error(`expectApproval() found an approval, but it does not show ${wanted}. The approval request shows:\n${JSON.stringify(shown, null, 2)}\n${this.describe()}`);
     }
+    const from = approvalSubagent(toolCall);
+    if (expectation.from !== undefined && from !== expectation.from) {
+      throw new Error(`expectApproval() found the approval, but ${wrongSubagent(expectation.from, from)}. The approval request shows:\n${JSON.stringify(toolCall, null, 2)}\n${this.describe()}`);
+    }
     const changes = approvalChanges(toolCall);
     const missing = missingChanges(expectation, changes);
     if (missing.length > 0) {
@@ -786,7 +799,7 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
       return COMPACTION_FAILURES.some((failure) => said.includes(failure)) ? ('failed' as const) : undefined;
     });
     this.assertPromptValid();
-    if (outcome === 'failed') throw new Error(`compact() saw the compaction cancelled or blocked.\n${this.describe()}`);
+    if (outcome === 'failed') throw new Error(`compact() saw the compaction cancelled or failed.\n${this.describe()}`);
   }
 
   async fork(): Promise<void> {
@@ -1033,7 +1046,7 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
     return target;
   }
 
-  async stop(): Promise<void> {
+  async stop(evidence?: DriverEvidence): Promise<void> {
     const turn = this.turn;
     if (turn === undefined || turn.done) throw new Error(`stop() needs a running turn, but the product is idle.\n${this.describe()}`);
     if (this.permissions.some(asksQuestion)) {
@@ -1042,6 +1055,7 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
       );
     }
     await this.connection.agent.notify(methods.agent.session.cancel, { sessionId: this.sessionId });
+    if (evidence) evidence.input = 'cancel-notification';
     const unanswered: PendingPermission[] = [];
     const cancelPending = (): void => {
       for (const pending of this.permissions.splice(0)) {
@@ -1061,6 +1075,7 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
     if (turn.stopReason !== 'cancelled') {
       throw new Error(`stop() did not interrupt the turn: it ended with stop reason ${String(turn.stopReason)}.\n${this.describe()}`);
     }
+    if (evidence) evidence.observed = 'stopped';
   }
 
   async waitIdle(): Promise<void> {
@@ -1075,6 +1090,21 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
       throw new Error(`waitIdle() found a pending approval; answer it with approve() or reject() first.\n${this.describe()}`);
     }
     this.assertPromptValid();
+  }
+
+  async listEditorTasks(expected: readonly EditorTask[]): Promise<void> {
+    const offered = await this.wait('the editor to receive its slash commands', () => this.availableCommands());
+    if (!offered.includes('tasks')) throw new Error('listEditorTasks() found no /tasks command in the editor.');
+    await this.send('/tasks');
+    await this.waitIdle();
+    if (this.turn?.stopReason !== 'end_turn') throw new Error(`/tasks did not finish normally.\n${this.describe()}`);
+    const replies = repliesOf(this.turnUpdates());
+    const [header, ...rows] = replies[0]?.trim().split(/\r?\n/) ?? [];
+    const title = expected.length === 0 ? 'No background tasks.' : `Background tasks (${expected.length}):`;
+    const wanted = expected.map(({ id, description }) => `- ${id}: ${description} (running)`).toSorted();
+    if (replies.length !== 1 || header !== title || JSON.stringify(rows.toSorted()) !== JSON.stringify(wanted)) {
+      throw new Error(`listEditorTasks() expected ${JSON.stringify([title, ...wanted])} but /tasks returned ${JSON.stringify(replies)}.`);
+    }
   }
 
   async waitForUsageUpdates(count: number): Promise<void> {
@@ -1124,16 +1154,18 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
     throw mismatch(`expectTodos() wanted ${describeTodos(todos)}, but ${got}.\n${this.describe()}`, !!expected && !!plan && sameRows(plan, expected));
   }
 
-  async expectReply(text: string): Promise<void> {
+  async expectReply(text: string, evidence?: DriverEvidence): Promise<void> {
     const state = await this.wait(`the reply ${JSON.stringify(text)}`, () => {
       if (repliesOf(this.turnUpdates()).some((reply) => reply.includes(text))) return 'shown' as const;
       return this.turnOver() ? ('over' as const) : undefined;
     });
     if (state === 'over') {
       this.assertPromptValid();
+      if (evidence) evidence.observed = 'reply-missing';
       throw new Error(`expectReply() did not find ${JSON.stringify(text)} in an assistant reply. The turn ended and it shows:\n${this.describe()}`);
     }
     const times = repliesOf(this.turnUpdates()).reduce((sum, reply) => sum + reply.split(text).length - 1, 0);
+    if (evidence && times > 0) evidence.observed = times > 1 ? 'reply-repeated' : 'reply-found';
     if (times > 1) {
       throw new Error(`expectReply() found ${JSON.stringify(text)} ${times} times in the replies of this turn; it must appear exactly once.\n${this.describe()}`);
     }
@@ -1529,7 +1561,7 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
   }
 
   private missingEditorEvidence(tool: ToolView, expectation: ToolExpectation): string | undefined {
-    if (expectation.name === 'WaitFor' || expectation.status === 'rejected' || this.replayedTurn() || this.bare) return undefined;
+    if (expectation.name === 'TaskOutput' || expectation.status === 'rejected' || this.replayedTurn() || this.bare) return undefined;
     if (expectation.name === 'AskUserQuestion') {
       const reply = this.questionReplies.get(tool.id);
       return reply !== undefined && this.served.has(reply) ? undefined : 'the editor never answered a question for it';
@@ -1559,7 +1591,7 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
     const output = wantedOutput(expectation);
     return toolsOf(this.turnUpdates()).filter((tool) => {
       if (tool.name !== expectation.name || tool.status !== expectation.status) return false;
-      if (expectation.name === 'WaitFor') {
+      if (expectation.name === 'TaskOutput') {
         const outcome = waitOutcome(expectation);
         return outcome === undefined || tool.shownText.split('\n').some((line) => line.trim() === `${WAIT_STATUS}${ACP_WAIT_STATUS[outcome]}`);
       }

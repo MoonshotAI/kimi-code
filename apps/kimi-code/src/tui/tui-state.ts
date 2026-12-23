@@ -27,6 +27,7 @@ import { DEFAULT_MARKDOWN_CONFIG, DEFAULT_TUI_CONFIG, resolveWheelScrollLines } 
 import { CHROME_GUTTER, DOCK_QUEUE_ROWS, DOCK_UPDATES_ROWS } from './constant/rendering';
 import type { TasksBrowserState } from './controllers/tasks-browser';
 import { currentTheme, type Theme } from './theme';
+import { documentTheme } from './theme/dom-color';
 import { TuiRendererSession } from './tui-renderer';
 import {
   INITIAL_LIVE_PANE,
@@ -144,6 +145,7 @@ export class TuiLayoutShell {
       }
       this.disposeLayoutEffect = ui.addLayoutEffect(() => {
         if (ui.getLayoutRoot() !== root) return;
+        if (ui instanceof TuiDomScreen) ui.document.theme = documentTheme(currentTheme.palette);
         state.transcriptContainer.syncAfterLayout();
         const stickyChanged = fullscreenView.updateStickyMessage();
         const dockOverflowChanged = consumeDockOverflowChange(state);
@@ -230,6 +232,8 @@ export interface TUIState {
     | 'cache-hint'
     | 'model-switch-confirm'
     | 'goal-start'
+    | 'report'
+    | 'model'
     | null;
   editorReplacementMounted: boolean;
   tasksBrowser: TasksBrowserState | undefined;
@@ -359,6 +363,13 @@ export function setEditorSlot(
   editorSlot.addChild(editorContainer, EDITOR_SLOT_ENTRY);
 }
 
+export function invalidateThemedContent(
+  state: Pick<TUIState, 'transcriptContainer' | 'editorContainer' | 'editorSlot'>,
+): void {
+  state.transcriptContainer.invalidate();
+  editorSlotComponent(state)?.invalidate();
+}
+
 export function editorSlotComponent(
   state: Pick<TUIState, 'editorContainer' | 'editorSlot'>,
 ): Component | undefined {
@@ -379,7 +390,7 @@ export function isBlockingPromptPending(state: Pick<TUIState, 'livePane' | 'acti
 function consumeDockOverflowChange(
   state: Pick<
     TUIState,
-    'notifyPanel' | 'queuePane' | 'btwPanelContainer' | 'editorContainer' | 'editorSlot'
+    'notifyPanel' | 'queuePane' | 'btwPanelContainer' | 'surveyContainer' | 'editorContainer' | 'editorSlot'
   >,
 ): boolean {
   let changed = state.notifyPanel.consumeOverflowChange();
@@ -387,7 +398,19 @@ function consumeDockOverflowChange(
   for (const child of state.btwPanelContainer.children) {
     if (child instanceof BtwPanelComponent && child.consumeOverflowChange()) changed = true;
   }
+  for (const child of state.surveyContainer.children) {
+    if (consumesLayoutChange(child) && child.consumeLayoutChange()) changed = true;
+  }
   const active = editorSlotComponent(state);
   if (active instanceof DockSection && active.consumeOverflowChange()) changed = true;
+  if (consumesLayoutChange(active) && active.consumeLayoutChange()) changed = true;
   return changed;
+}
+
+interface LayoutChangeConsumer {
+  consumeLayoutChange(): boolean;
+}
+
+function consumesLayoutChange(component: Component | undefined): component is Component & LayoutChangeConsumer {
+  return component !== undefined && 'consumeLayoutChange' in component;
 }

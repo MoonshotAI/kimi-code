@@ -67,8 +67,13 @@ export class SessionMetadata extends Service implements ISessionMetadata {
   );
   private readonly scope: string;
   private updateQueue: Promise<void> = Promise.resolve();
-  private refreshBeforeWrite = true;
-  private pendingPromptMetadata: { readonly lastPrompt: string | undefined; readonly updatedAt: number } | undefined;
+  private lockGeneration = 0;
+  private refreshedGeneration = -1;
+  private pendingPromptMetadata?: {
+    readonly title: string | undefined;
+    readonly lastPrompt: string | undefined;
+    readonly updatedAt: number;
+  };
 
   constructor(
     @ISessionStateService private readonly states: ISessionStateService,
@@ -91,7 +96,7 @@ export class SessionMetadata extends Service implements ISessionMetadata {
     });
     this._register(
       this.sessionLocks.onDidHold((event) => {
-        if (event.sessionId === this.ctx.sessionId) this.refreshBeforeWrite = true;
+        if (event.sessionId === this.ctx.sessionId) this.lockGeneration += 1;
       }),
     );
     this.states.contributeState(sessionMetadataDataKey);
@@ -124,7 +129,6 @@ export class SessionMetadata extends Service implements ISessionMetadata {
     opts?: { readonly touchUpdatedAt?: boolean },
   ): Promise<void> {
     return this.enqueueUpdate(async () => {
-      if (!(await this.prepareWrite())) return;
       const { snapshot: _ignored, ...safePatch } = patch as SessionMetaPatch & {
         readonly snapshot?: unknown;
       };
@@ -132,51 +136,59 @@ export class SessionMetadata extends Service implements ISessionMetadata {
     });
   }
 
-  private async prepareWrite(): Promise<boolean> {
-    await this.ready;
-    if (this.disposed) return false;
-    this.sessionLocks.hold(this.ctx.sessionId);
-    if (this.refreshBeforeWrite) {
-      this.refreshBeforeWrite = false;
-      const existing = await this.store.get<SessionMeta>(this.scope, META_KEY);
-      if (existing !== undefined) {
-        this.data = normalizeSessionMeta(existing, this.ctx.sessionId);
-      }
+  private async refreshMetadata(): Promise<void> {
+    const generation = this.lockGeneration;
+    const existing = await this.store.get<SessionMeta>(this.scope, META_KEY);
+    this.assertWriteLock(generation);
+    if (existing !== undefined) {
+      const stored = normalizeSessionMeta(existing, this.ctx.sessionId);
+      const pending = this.pendingPromptMetadata;
+      this.data = pending === undefined ? stored : {
+        ...stored,
+        ...promptMetadataPatch(stored, pending.lastPrompt, pending.title),
+        updatedAt: Math.max(stored.updatedAt, pending.updatedAt),
+      };
     }
-    return !this.disposed;
+    this.refreshedGeneration = generation;
   }
 
   async updateSnapshot(snapshot: SessionSnapshot): Promise<void> {
     return this.enqueueUpdate(async () => {
-      if (!(await this.prepareWrite())) return;
       await this.applyUpdate({ snapshot }, { touchUpdatedAt: false });
     });
+  }
+
+  private assertWriteLock(generation: number): void {
+    if (generation !== this.lockGeneration || !this.sessionLocks.held(this.ctx.sessionId)) {
+      throw new Error2(ErrorCodes.SESSION_STALE, `session ${this.ctx.sessionId} changed during metadata update`);
+    }
+  }
+
+  private async saveMetadata(next: SessionMeta): Promise<void> {
+    this.assertWriteLock(this.refreshedGeneration);
+    const pending = this.pendingPromptMetadata;
+    if (next !== this.data) this.data = next;
+    await this.store.set(this.scope, META_KEY, encodeSessionMeta(next));
+    if (this.pendingPromptMetadata === pending) this.pendingPromptMetadata = undefined;
   }
 
   private async applyUpdate(
     patch: SessionMetaPatch & { readonly snapshot?: SessionSnapshot },
     opts?: { readonly touchUpdatedAt?: boolean },
   ): Promise<boolean> {
-    const lease = this.sessionLocks.lease(this.ctx.sessionId);
-    try {
-      const updatedAt =
-        patch.updatedAt ?? (opts?.touchUpdatedAt === false ? this.data.updatedAt : Date.now());
-      this.data = normalizeSessionDirs({ ...this.data, ...patch, updatedAt });
-      await this.store.set(this.scope, META_KEY, encodeSessionMeta(this.data));
-      if (this.disposed) return false;
-      this.mirrorToReadModel();
-      this._onDidChangeMetadata.fire({
-        changed: Object.keys(patch) as (keyof SessionMeta)[],
-      });
-      return true;
-    } finally {
-      lease.release();
-    }
+    const updatedAt =
+      patch.updatedAt ?? (opts?.touchUpdatedAt === false ? this.data.updatedAt : Date.now());
+    await this.saveMetadata(normalizeSessionDirs({ ...this.data, ...patch, updatedAt }));
+    if (this.disposed) return false;
+    this.mirrorToReadModel();
+    this._onDidChangeMetadata.fire({
+      changed: Object.keys(patch) as (keyof SessionMeta)[],
+    });
+    return true;
   }
 
   async setTitle(title: string): Promise<void> {
     await this.enqueueUpdate(async () => {
-      if (!(await this.prepareWrite())) return;
       const renamed = title.trim().length > 0 && title !== this.data.title;
       const applied = await this.applyUpdate(
         { title, titleKind: 'custom' },
@@ -190,11 +202,10 @@ export class SessionMetadata extends Service implements ISessionMetadata {
     title: string,
     opts?: { force?: boolean },
   ): Promise<boolean> {
-    return this.enqueueUpdate(async () => {
-      if (!(await this.prepareWrite())) return false;
+    return (await this.enqueueUpdate(async () => {
       if (opts?.force !== true && this.data.titleKind === 'custom') return false;
       return this.applyUpdate({ title, titleKind: 'generated' }, { touchUpdatedAt: false });
-    });
+    })) ?? false;
   }
 
   applyPromptMetadata(lastPrompt: string | undefined): SessionMetaPatch | undefined {
@@ -202,7 +213,11 @@ export class SessionMetadata extends Service implements ISessionMetadata {
     const updatedAt = Date.now();
     const patch = promptMetadataPatch(this.data, lastPrompt);
     this.data = normalizeSessionDirs({ ...this.data, ...patch, updatedAt });
-    this.pendingPromptMetadata = { lastPrompt, updatedAt };
+    this.pendingPromptMetadata = {
+      title: patch.title ?? this.pendingPromptMetadata?.title,
+      lastPrompt,
+      updatedAt,
+    };
     this.mirrorToReadModel();
     this._onDidChangeMetadata.fire({ changed: Object.keys(patch) as (keyof SessionMeta)[] });
     void this.persistPromptMetadata().catch((error: unknown) => {
@@ -216,62 +231,41 @@ export class SessionMetadata extends Service implements ISessionMetadata {
 
   private persistPromptMetadata(): Promise<void> {
     return this.enqueueUpdate(async () => {
-      if (!(await this.prepareWrite())) return;
-      const lease = this.sessionLocks.lease(this.ctx.sessionId);
-      try {
-        const pending = this.pendingPromptMetadata;
-        if (pending !== undefined) {
-          this.data = normalizeSessionDirs({
-            ...this.data,
-            ...promptMetadataPatch(this.data, pending.lastPrompt),
-            updatedAt: Math.max(this.data.updatedAt, pending.updatedAt),
-          });
-          this.mirrorToReadModel();
-        }
-        await this.store.set(this.scope, META_KEY, encodeSessionMeta(this.data));
-      } finally {
-        lease.release();
-      }
-    });
+      this.mirrorToReadModel();
+      await this.saveMetadata(this.data);
+    }, { shouldWrite: () => this.pendingPromptMetadata !== undefined });
   }
 
   async addVisibleClients(clientKinds: readonly VisibilityClientKind[]): Promise<readonly VisibilityClientKind[] | undefined> {
+    if (clientKinds.length === 0) return undefined;
     return this.enqueueUpdate(async () => {
-      if (clientKinds.length === 0) return undefined;
-      if (!(await this.prepareWrite())) return undefined;
       await this.projects.addVisibleClients(this.ctx.workspaceId, clientKinds);
       const current = this.data.visibility;
       if (current === undefined) return undefined;
       const merged = [...new Set([...current, ...clientKinds])];
       if (merged.length === current.length) return undefined;
-      const lease = this.sessionLocks.lease(this.ctx.sessionId);
-      try {
-        this.data = { ...this.data, visibility: merged };
-        await this.store.set(this.scope, META_KEY, encodeSessionMeta(this.data));
-        if (this.disposed) return undefined;
-        this.mirrorToReadModel();
-        const workDir = this.data.cwd ?? this.ctx.cwd;
-        const projectRoot = (await this.projects.get(this.ctx.workspaceId))?.root ?? workDir;
-        this.appendLogStore.append(
-          '',
-          'session_index.jsonl',
-          sessionIndexLine(
-            {
-              sessionId: this.ctx.sessionId,
-              sessionDir: this.ctx.sessionDir,
-              workDir,
-              clientKind: this.data.clientKind,
-              visibility: merged,
-            },
-            projectRoot,
-          ),
-        );
-        await this.appendLogStore.flush();
-        this._onDidChangeMetadata.fire({ changed: ['visibility'] });
-        return merged;
-      } finally {
-        lease.release();
-      }
+      await this.saveMetadata({ ...this.data, visibility: merged });
+      if (this.disposed) return undefined;
+      this.mirrorToReadModel();
+      const workDir = this.data.cwd ?? this.ctx.cwd;
+      const projectRoot = (await this.projects.get(this.ctx.workspaceId))?.root ?? workDir;
+      this.appendLogStore.append(
+        '',
+        'session_index.jsonl',
+        sessionIndexLine(
+          {
+            sessionId: this.ctx.sessionId,
+            sessionDir: this.ctx.sessionDir,
+            workDir,
+            clientKind: this.data.clientKind,
+            visibility: merged,
+          },
+          projectRoot,
+        ),
+      );
+      await this.appendLogStore.flush();
+      this._onDidChangeMetadata.fire({ changed: ['visibility'] });
+      return merged;
     });
   }
 
@@ -284,45 +278,59 @@ export class SessionMetadata extends Service implements ISessionMetadata {
 
   async registerAgent(agentId: string, meta: AgentMeta): Promise<void> {
     return this.enqueueUpdate(async () => {
-      await this.ready;
-      const existing = this.data.agents?.[agentId];
-      if (existing !== undefined && agentMetaEquals(existing, meta)) return;
-      if (!this.sessionLocks.tryHold(this.ctx.sessionId)) {
-        this.log.warn(
-          'session metadata agent registration skipped; session is in use by another client',
-          { sessionId: this.ctx.sessionId, agentId },
-        );
-        return;
-      }
-      if (!(await this.prepareWrite())) return;
       await this.applyUpdate(
         { agents: { ...this.data.agents, [agentId]: meta } },
         { touchUpdatedAt: false },
       );
+    }, {
+      shouldWrite: () => {
+        const existing = this.data.agents?.[agentId];
+        if (existing !== undefined && agentMetaEquals(existing, meta)) return false;
+        if (this.sessionLocks.tryHold(this.ctx.sessionId)) return true;
+        this.log.warn(
+          'session metadata agent registration skipped; session is in use by another client',
+          { sessionId: this.ctx.sessionId, agentId },
+        );
+        return false;
+      },
     });
   }
 
   async unregisterAgent(agentId: string): Promise<void> {
     return this.enqueueUpdate(async () => {
-      await this.ready;
-      if (this.disposed) {
-        throw new Error2(ErrorCodes.SESSION_STALE, `session ${this.ctx.sessionId} metadata is disposed`);
-      }
-      if (this.data.agents?.[agentId] === undefined) return;
-      if (!(await this.prepareWrite())) {
-        throw new Error2(ErrorCodes.SESSION_STALE, `session ${this.ctx.sessionId} metadata is disposed`);
-      }
       if (this.data.agents?.[agentId] === undefined) return;
       const { [agentId]: _removed, ...rest } = this.data.agents;
       await this.applyUpdate(
         { agents: Object.keys(rest).length === 0 ? undefined : rest },
         { touchUpdatedAt: false },
       );
+    }, {
+      shouldWrite: () => this.data.agents?.[agentId] !== undefined,
+      onDisposed: () => {
+        throw new Error2(ErrorCodes.SESSION_STALE, `session ${this.ctx.sessionId} metadata is disposed`);
+      },
     });
   }
 
-  private enqueueUpdate<T>(work: () => Promise<T>): Promise<T> {
-    const run = this.updateQueue.then(work, work);
+  private enqueueUpdate<T>(
+    work: () => Promise<T>,
+    options?: { readonly shouldWrite?: () => boolean; readonly onDisposed?: () => never },
+  ): Promise<T | undefined> {
+    const write = async () => {
+      await this.ready;
+      if (this.disposed) return options?.onDisposed?.();
+      if (options?.shouldWrite?.() === false) return;
+      this.sessionLocks.hold(this.ctx.sessionId);
+      const lease = this.sessionLocks.lease(this.ctx.sessionId);
+      try {
+        if (this.refreshedGeneration !== this.lockGeneration) await this.refreshMetadata();
+        if (this.disposed) return options?.onDisposed?.();
+        return await work();
+      } finally {
+        lease.release();
+      }
+    };
+    const run = this.updateQueue.then(write, write);
     this.updateQueue = trackPendingWrite(run);
     return run;
   }
@@ -429,11 +437,14 @@ function recordEquals(a: AgentMeta['labels'], b: AgentMeta['labels']): boolean {
   );
 }
 
-function promptMetadataPatch(meta: SessionMeta, lastPrompt: string | undefined): SessionMetaPatch {
-  if (lastPrompt === undefined || meta.titleKind === 'custom' || !isUntitled(meta.title)) {
-    return { lastPrompt };
-  }
-  return { lastPrompt, title: titleFromPromptMetadataText(lastPrompt), titleKind: 'replaceable' };
+function promptMetadataPatch(
+  meta: SessionMeta,
+  lastPrompt: string | undefined,
+  pendingTitle?: string,
+): SessionMetaPatch {
+  if (meta.titleKind === 'custom' || !isUntitled(meta.title)) return { lastPrompt };
+  const title = pendingTitle ?? (lastPrompt === undefined ? undefined : titleFromPromptMetadataText(lastPrompt));
+  return title === undefined ? { lastPrompt } : { lastPrompt, title, titleKind: 'replaceable' };
 }
 
 export function normalizeSessionMeta(raw: SessionMeta, sessionId: string): SessionMeta {

@@ -2,7 +2,7 @@ import type { GenerateContentParameters } from '@google/genai';
 import { shake } from 'radashi';
 
 import type { Message, TextPart, ToolDescription } from '#/llm/message';
-import type { LlmSampling, ResponseFormat, ThinkingEffort } from '#/llm/request';
+import type { LlmModelSpec, LlmSampling, ResponseFormat, ThinkingEffort } from '#/llm/request';
 import { SyntaxRequestFormatError, ThinkingConfigError } from '#/llm/protocol/errors';
 import { mediaUrlOf } from '#/llm/protocol/kit/media';
 import { withExtras } from '#/llm/protocol/kit/params';
@@ -255,9 +255,31 @@ const mergeTurnPatterns: readonly Pattern<NativeMessage>[] = [
   }),
 ];
 
-function encodeThinking(model: string, effort: ThinkingEffort): Record<string, unknown> {
-  if (model.includes('gemini-3') || model.includes('gemini-4')) {
-    if (effort === 'off' && model.includes('gemini-4')) {
+function usesThinkingLevel(normalizedModel: string): boolean {
+  return (
+    normalizedModel.includes('gemini-3') ||
+    normalizedModel.includes('gemini-4') ||
+    normalizedModel.includes('gemini-helium')
+  );
+}
+
+function supportsXHighThinkingLevel(normalizedModel: string): boolean {
+  return (
+    normalizedModel.includes('gemini-helium') ||
+    normalizedModel.includes('gemini-4-neon') ||
+    normalizedModel.includes('gemini-4-hydrogen')
+  );
+}
+
+function encodeThinking(
+  { name: model, thinking }: LlmModelSpec,
+  effort: ThinkingEffort,
+): Record<string, unknown> {
+  const normalizedModel = model.toLowerCase();
+  const declaresXHigh =
+    thinking?.supportEfforts?.some((effort) => effort.trim().toLowerCase() === 'xhigh') === true;
+  if (declaresXHigh || usesThinkingLevel(normalizedModel)) {
+    if (effort === 'off' && normalizedModel.includes('gemini-4')) {
       throw new ThinkingConfigError(
         'thinking-cannot-disable',
         `Model '${model}' always reasons and thinking cannot be turned off. Choose a concrete thinking effort (low, medium, high) instead of 'off'.`,
@@ -271,9 +293,14 @@ function encodeThinking(model: string, effort: ThinkingEffort): Record<string, u
       case 'medium':
         return { includeThoughts: true, thinkingLevel: 'MEDIUM' };
       case 'high':
+        return { includeThoughts: true, thinkingLevel: 'HIGH' };
       case 'xhigh':
       case 'max':
-        return { includeThoughts: true, thinkingLevel: 'HIGH' };
+        return {
+          includeThoughts: true,
+          thinkingLevel:
+            declaresXHigh || supportsXHighThinkingLevel(normalizedModel) ? 'XHIGH' : 'HIGH',
+        };
       default:
         return { includeThoughts: true };
     }
@@ -353,7 +380,7 @@ export const googleGenAIPipeline: PipelineSpec<
   thinking: (thinking, module) =>
     thinking === undefined
       ? undefined
-      : { thinkingConfig: encodeThinking(module.model.spec.name, thinking.effort) },
+      : { thinkingConfig: encodeThinking(module.model.spec, thinking.effort) },
   responseFormat: applyResponseFormat,
   maxOutputTokens: (cap) => ({ maxOutputTokens: cap }),
   sampling: encodeSampling,

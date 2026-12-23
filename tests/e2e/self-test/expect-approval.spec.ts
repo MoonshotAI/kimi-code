@@ -1,8 +1,9 @@
-import { bash, edit, read, say, write } from '@moonshot-ai/testkit/model';
+import { agent, bash, edit, read, say, write } from '@moonshot-ai/testkit/model';
 
 import { expect, selfTest } from '../support/scenario';
 
 const COMMAND = "printf 'hi\\n' > hi.txt";
+const HELPER = { prompt: 'Write the greeting file', description: 'Write greeting' };
 
 selfTest('expectApproval', {
   positive: {
@@ -56,8 +57,43 @@ selfTest('expectApproval', {
         await workspace.expectFile('notes.txt', 'alpha\nnew line one\nnew line two\nomega\n');
       },
     },
+    'finds which sub agent asks': {
+      run: async ({ product, model, workspace }) => {
+        model.script(agent(HELPER), say('The helper wrote hi.txt.'));
+        model.scriptFor(HELPER.prompt, bash(COMMAND), say('Wrote hi.txt.'));
+        await product.send('Let a helper write hi.txt.');
+        await product.expectApproval({ name: 'Bash', target: COMMAND, from: HELPER.description });
+        await product.approve();
+        await product.waitIdle();
+        await product.expectReply('The helper wrote hi.txt.');
+        await workspace.expectFile('hi.txt', 'hi\n');
+      },
+    },
   },
   negative: {
+    'fails when another sub agent asks': {
+      run: async ({ product, model, workspace }) => {
+        model.script(agent(HELPER), say('The helper left hi.txt alone.'));
+        model.scriptFor(HELPER.prompt, bash(COMMAND), say('Left hi.txt alone.'));
+        await product.send('Let a helper write hi.txt.');
+        await expect(product.expectApproval({ name: 'Bash', target: COMMAND, from: 'Write' })).rejects.toThrow('it names "Write greeting"');
+        await product.reject();
+        await product.waitIdle();
+        await product.expectReply('The helper left hi.txt alone.');
+        await workspace.expectMissing('hi.txt');
+      },
+    },
+    'fails when the main agent asks instead of a sub agent': {
+      run: async ({ product, model, workspace }) => {
+        model.script(bash(COMMAND), say('Left hi.txt alone.'));
+        await product.send('Write hi.txt with a shell command.');
+        await expect(product.expectApproval({ name: 'Bash', target: COMMAND, from: HELPER.description })).rejects.toThrow('it names no sub agent');
+        await product.reject();
+        await product.waitIdle();
+        await product.expectReply('Left hi.txt alone.');
+        await workspace.expectMissing('hi.txt');
+      },
+    },
     'fails when the target is only the start of a command that carries a description': {
       run: async ({ product, model }) => {
         model.script(bash({ command: COMMAND, description: 'Write the greeting file' }), say('Left hi.txt alone.'));

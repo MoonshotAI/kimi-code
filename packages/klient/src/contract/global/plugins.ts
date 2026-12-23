@@ -71,7 +71,7 @@ const pluginCommandEntrySchema = z.object({
 
 const pluginManifestKindSchema = z.enum(['kimi-plugin-root', 'kimi-plugin-dir']);
 
-const pluginSourceSchema = z.enum(['local-path', 'zip-url', 'github']);
+const pluginSourceSchema = z.enum(['local-path', 'zip-url', 'github', 'git']);
 
 const pluginStateSchema = z.enum(['ok', 'error']);
 
@@ -138,6 +138,7 @@ export const pluginSummarySchema = z.object({
   hookCount: z.number(),
   commandCount: z.number(),
   hasErrors: z.boolean(),
+  diagnostics: z.array(pluginDiagnosticSchema).optional(),
   source: pluginSourceSchema,
   origin: z.enum(['marketplace', 'custom', 'unknown']),
   catalogId: z.string().optional(),

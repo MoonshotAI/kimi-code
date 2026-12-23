@@ -33,7 +33,7 @@ import {
 
 let bashTaskSequence = 0;
 let agentTaskSequence = 0;
-const TASK_TOOLS = ['TaskList', 'TaskOutput', 'TaskStop', 'WaitFor'];
+const TASK_TOOLS = ['TaskList', 'TaskOutput', 'TaskStop'];
 
 function ensureActiveTools(ctx: TestAgentContext, names: readonly string[]): void {
   const active = ctx.get(IAgentLoopService).data().activeToolNames;

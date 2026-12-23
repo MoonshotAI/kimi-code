@@ -51,6 +51,10 @@ export class ClipboardImageHintController {
     this.armed = true;
   }
 
+  recoverTerminalFocus(): void {
+    if (!this.focused) this.handleInput(TERMINAL_FOCUS_IN);
+  }
+
   private handleInput(data: string): void {
     if (data === TERMINAL_FOCUS_IN) {
       this.focused = true;

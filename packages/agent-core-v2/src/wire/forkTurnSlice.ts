@@ -316,7 +316,7 @@ function lastTurnReasonOf(
 ): 'completed' | 'cancelled' | 'failed' | undefined {
   for (let index = records.length - 1; index >= 0; index -= 1) {
     const record = records[index]!;
-    if (record.type === 'turn.ended') {
+    if (record.type === 'turn.ended' && !Array.isArray(record['promptIds'])) {
       const reason = record['reason'];
       if (reason === 'completed' || reason === 'cancelled') return reason;
       if (reason === 'failed' || reason === 'blocked') return 'failed';

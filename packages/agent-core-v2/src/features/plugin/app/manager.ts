@@ -16,14 +16,30 @@ import type { SkillRoot } from '#/features/skill/catalog/types';
 import { BugIndicatingError, Error2, ErrorCodes, PluginErrors } from '#/errors';
 import type { McpServerConfig } from '#/mcpCore/config-schema';
 
-import { downloadZip, extractZip } from './archive';
+import {
+  assertValidZipBuffer,
+  downloadZip,
+  extractZip,
+  hasZipMagicBytes,
+  looksLikeHtmlPayload,
+} from './archive';
 import { PluginAvailabilityStore } from './availability';
 import { loadPluginCommand } from './commands';
+import {
+  checkoutGitSource,
+  deriveSshFallbackRepoUrl,
+  resolveRemoteGitBranchSha,
+} from './git-resolver';
 import { resolveGithubCommitSha, resolveGithubSource } from './github-resolver';
 import { parseManifest, type ParsedManifestResult } from './manifest';
 import { PluginPackageCache } from './packageCache';
-import { resolveInstallSource } from './source';
+import {
+  isBareGitRepoCandidateUrl,
+  resolveInstallSource,
+  type ResolvedSource,
+} from './source';
 import { readInstalled, writeInstalled, type InstalledRecord } from './store';
+import { discoverSubdirectoryPlugins } from './subpath';
 import {
   type PluginAgentRoot,
   normalizePluginId,
@@ -32,6 +48,7 @@ import {
   type PluginCapabilities,
   type PluginCapabilityState,
   type PluginCommandDef,
+  type PluginGitMetadata,
   type PluginGithubMetadata,
   type PluginInfo,
   type PluginInterface,
@@ -65,10 +82,11 @@ export interface PluginInstallOptions {
   readonly migrateFrom?: string;
   readonly requiredSkill?: string;
   readonly fetchImpl?: typeof fetch;
+  readonly onConflict?: 'replace' | 'reject' | 'reject-custom';
 }
 
 export interface PluginInspectionOptions {
-  readonly expectedSha256: string;
+  readonly expectedSha256?: string;
   readonly expectedPluginId: string;
   readonly locale?: string;
   readonly fetchImpl?: typeof fetch;
@@ -255,60 +273,25 @@ export class PluginManager {
       );
     }
 
-    let sourceRoot: string;
-    let originalSource: string;
-    let sourceType: PluginSource;
-    let zipTmpDir: string | undefined;
+    const cleanupDirs: string[] = [];
     let managedCopy: ManagedPluginCopy | undefined;
-    let github: PluginGithubMetadata | undefined;
     const previousRecords = this.userRecords;
     let persisted = false;
 
     try {
-      if (resolved.kind === 'local-path') {
-        sourceRoot = await normalizeInstallRoot(resolved.path);
-        originalSource = resolved.path;
-        sourceType = 'local-path';
-      } else {
-        originalSource = source.trim();
-        sourceType = resolved.kind === 'github' ? 'github' : 'zip-url';
-        const zipUrl =
-          resolved.kind === 'github'
-            ? await (async () => {
-                const resolution = await resolveGithubSource(resolved);
-                const installedSha = await installedGithubSha(
-                  resolved.owner,
-                  resolved.repo,
-                  resolution.ref,
-                );
-                github = {
-                  owner: resolved.owner,
-                  repo: resolved.repo,
-                  ref: resolution.ref,
-                  installedSha,
-                };
-                if (installedSha !== undefined) {
-                  return `https://codeload.github.com/${resolved.owner}/${resolved.repo}/zip/${installedSha}`;
-                }
-                return resolution.tarballUrl;
-              })()
-            : resolved.path;
-        const buffer =
-          options.expectedSha256 === undefined
-            ? await downloadZip(zipUrl, undefined, options.fetchImpl)
-            : await this.packages.load(zipUrl, {
-                expectedSha256: options.expectedSha256,
-                expectedPluginId: options.expectedPluginId,
-                fetchImpl: options.fetchImpl,
-              });
-        zipTmpDir = await mkdtemp(path.join(tmpdir(), 'kimi-plugin-zip-'));
-        sourceRoot = await extractZip(buffer, zipTmpDir);
-      }
+      const acquired = await this.acquirePluginSource(resolved, source, options, cleanupDirs);
+      const { sourceRoot, originalSource, sourceType, github, git } = acquired;
 
       const parsed = await parseManifest(sourceRoot);
       if (parsed.manifest === undefined) {
-        const msg =
-          parsed.diagnostics.find((d) => d.severity === 'error')?.message ?? 'no manifest';
+        const msg = await formatMissingOrInvalidManifestReason({
+          parsed,
+          sourceRoot,
+          originalSource,
+          sourceType,
+          github,
+          git,
+        });
         throw new Error2(
           ErrorCodes.PLUGIN_LOAD_FAILED,
           sourceType === 'local-path'
@@ -342,10 +325,30 @@ export class PluginManager {
         );
       }
       this.assertMutablePlugin(id);
+      const existing = this.userRecords.get(id);
+      const rejectConflict =
+        options.onConflict === 'reject' ||
+        (options.onConflict === 'reject-custom' &&
+          existing !== undefined &&
+          (existing.origin === 'custom' ||
+            (existing.origin === 'unknown' && existing.source === 'local-path')));
+      if (existing !== undefined && rejectConflict) {
+        throw new Error2(
+          PluginErrors.codes.PLUGIN_ALREADY_INSTALLED,
+          `Plugin "${id}" is already installed`,
+          {
+            details: {
+              pluginId: id,
+              displayName: existing.manifest?.interface?.displayName ?? existing.id,
+              incomingDisplayName: parsed.manifest.interface?.displayName ?? id,
+              incomingVersion: parsed.manifest.version,
+            },
+          },
+        );
+      }
       managedCopy = await copyPluginToManagedRoot(this.kimiHomeDir, id, sourceRoot);
       const normalizedRoot = managedCopy.root;
       const managedParsed = await parseManifest(normalizedRoot);
-      const existing = this.userRecords.get(id);
       const now = new Date().toISOString();
       const record = await recordFrom({
         id,
@@ -360,6 +363,7 @@ export class PluginManager {
         marketplaceSource: options.marketplaceSource ?? existing?.marketplaceSource ?? legacy?.marketplaceSource,
         capabilities: existing?.capabilities ?? legacy?.capabilities,
         github,
+        git,
         parsed: managedParsed,
         requiredSkill: options.requiredSkill,
         discoverSkills: this.discoverSkills,
@@ -436,8 +440,8 @@ export class PluginManager {
       }
       throw error;
     } finally {
-      if (zipTmpDir !== undefined) {
-        await rm(zipTmpDir, { recursive: true, force: true });
+      for (const dir of cleanupDirs) {
+        await rm(dir, { recursive: true, force: true });
       }
     }
   }
@@ -500,13 +504,15 @@ export class PluginManager {
       (record) =>
         this.recordAllowed(record) &&
         this.recordAvailable(record) &&
-        record.source === 'github' &&
-        record.github !== undefined,
+        ((record.source === 'github' && record.github !== undefined) ||
+          (record.source === 'git' && record.git !== undefined)),
     );
     const results = await Promise.all(
       records.map(async (record) => {
         try {
-          return await checkGithubUpdate(record);
+          return record.source === 'git'
+            ? await checkGitUpdate(record)
+            : await checkGithubUpdate(record);
         } catch {
           return undefined;
         }
@@ -515,6 +521,30 @@ export class PluginManager {
     return results
       .filter((result): result is PluginUpdateStatus => result !== undefined)
       .toSorted((a, b) => a.id.localeCompare(b.id));
+  }
+
+  async update(id: string, options: PluginInstallOptions = {}): Promise<PluginRecord> {
+    const { current } = this.requireMutableUserRecord(id);
+    if (current.originalSource === undefined) {
+      throw new Error2(
+        ErrorCodes.VALIDATION_FAILED,
+        `Plugin "${current.id}" has no recorded install source to update from`,
+        { details: { id: current.id } },
+      );
+    }
+    if (current.source === 'git' && current.git !== undefined) {
+      const status = await checkGitUpdate(current);
+      if (!status.updateAvailable) return current;
+    } else if (current.source === 'github' && current.github !== undefined) {
+      const status = await checkGithubUpdate(current);
+      if (!status.updateAvailable) return current;
+    }
+    return this.install(current.originalSource, {
+      origin: current.origin === 'unknown' ? undefined : current.origin,
+      catalogId: current.catalogId,
+      marketplaceSource: current.marketplaceSource,
+      ...options,
+    });
   }
 
   async reload(requiredSkill?: RequiredPluginSkill): Promise<ReloadSummary> {
@@ -680,11 +710,13 @@ export class PluginManager {
           record.root,
           this.kimiHomeDir,
         );
+        const description = record.manifest.interface?.mcpOverrides?.[name]?.description;
         out.push({
           name: pluginMcpRuntimeName(record.id, name),
           config: effective,
           pluginId: record.id,
           serverName: name,
+          ...(description === undefined ? {} : { description }),
           managed: record.managed === true,
         });
       }
@@ -706,12 +738,16 @@ export class PluginManager {
     options: PluginInspectionOptions,
   ): Promise<PluginCapabilities> {
     const resolved = resolveInstallSource(source);
-    if (resolved.kind !== 'zip-url') {
+    if (options.expectedSha256 !== undefined && resolved.kind !== 'zip-url') {
       throw new Error2(
         ErrorCodes.VALIDATION_FAILED,
         'Marketplace plugin inspection requires an HTTP(S) ZIP source',
         { details: { source } },
       );
+    }
+    if (options.expectedSha256 === undefined) {
+      const record = await this.inspectResolvedSource(resolved, source, options);
+      return pluginCapabilities(record, options.locale);
     }
     const cacheKey = `${options.expectedSha256.toLowerCase()}:${options.expectedPluginId}`;
     const cached = this.inspections.get(cacheKey);
@@ -722,7 +758,7 @@ export class PluginManager {
     }
     const pending = this.inspectionLoads.get(cacheKey);
     if (pending !== undefined) return pluginCapabilities(await pending, options.locale);
-    const load = this.inspectArchive(resolved.path, options);
+    const load = this.inspectResolvedSource(resolved, source, options);
     this.inspectionLoads.set(cacheKey, load);
     try {
       const record = await load;
@@ -737,27 +773,30 @@ export class PluginManager {
     }
   }
 
-  private async inspectArchive(
-    source: string,
+  private async inspectResolvedSource(
+    resolved: ResolvedSource,
+    rawSource: string,
     options: PluginInspectionOptions,
   ): Promise<PluginInspection> {
-    const buffer = await this.packages.load(source, {
-      expectedSha256: options.expectedSha256,
-      expectedPluginId: options.expectedPluginId,
-      fetchImpl: options.fetchImpl,
-    });
-    const zipTmpDir = await mkdtemp(path.join(tmpdir(), 'kimi-plugin-inspect-'));
+    const cleanupDirs: string[] = [];
     try {
-      const sourceRoot = await extractZip(buffer, zipTmpDir);
+      const { sourceRoot, originalSource, sourceType, github, git } =
+        await this.acquirePluginSource(resolved, rawSource, options, cleanupDirs);
+
       const parsed = await parseManifest(sourceRoot);
       if (parsed.manifest === undefined) {
-        const message =
-          parsed.diagnostics.find((diagnostic) => diagnostic.severity === 'error')?.message ??
-          'no manifest';
+        const message = await formatMissingOrInvalidManifestReason({
+          parsed,
+          sourceRoot,
+          originalSource,
+          sourceType,
+          github,
+          git,
+        });
         throw new Error2(
           ErrorCodes.PLUGIN_LOAD_FAILED,
-          `Cannot inspect plugin from ${source}: ${message}`,
-          { details: { source } },
+          `Cannot inspect plugin from ${rawSource}: ${message}`,
+          { details: { source: rawSource } },
         );
       }
       if (normalizePluginId(parsed.manifest.name) !== normalizePluginId(options.expectedPluginId)) {
@@ -777,7 +816,7 @@ export class PluginManager {
         root: sourceRoot,
         enabled: true,
         installedAt: new Date(0).toISOString(),
-        source: 'zip-url',
+        source: sourceType,
         origin: 'marketplace',
         parsed,
         discoverSkills: this.discoverSkills,
@@ -797,8 +836,124 @@ export class PluginManager {
         skills: record.skills,
       };
     } finally {
-      await rm(zipTmpDir, { recursive: true, force: true });
+      for (const dir of cleanupDirs) {
+        await rm(dir, { recursive: true, force: true });
+      }
     }
+  }
+
+  private async acquirePluginSource(
+    resolved: ResolvedSource,
+    rawSource: string,
+    options: {
+      readonly expectedSha256?: string;
+      readonly expectedPluginId?: string;
+      readonly fetchImpl?: typeof fetch;
+    },
+    cleanupDirs: string[],
+  ): Promise<{
+    readonly sourceRoot: string;
+    readonly originalSource: string;
+    readonly sourceType: PluginSource;
+    readonly github?: PluginGithubMetadata;
+    readonly git?: PluginGitMetadata;
+  }> {
+    if (resolved.kind === 'local-path') {
+      const sourceRoot = await normalizeInstallRoot(resolved.path);
+      return { sourceRoot, originalSource: resolved.path, sourceType: 'local-path' };
+    }
+
+    const originalSource = rawSource.trim();
+    if (resolved.kind === 'git') {
+      const gitTmpDir = await mkdtemp(path.join(tmpdir(), 'kimi-plugin-git-'));
+      cleanupDirs.push(gitTmpDir);
+      const checkout = await checkoutGitSource(resolved, gitTmpDir);
+      return {
+        sourceRoot: checkout.pluginRoot,
+        originalSource,
+        sourceType: 'git',
+        git: checkout.metadata,
+      };
+    }
+
+    if (resolved.kind === 'github') {
+      const resolution = await resolveGithubSource(resolved);
+      const installedSha = await installedGithubSha(resolved.owner, resolved.repo, resolution.ref);
+      const github: PluginGithubMetadata = {
+        owner: resolved.owner,
+        repo: resolved.repo,
+        ref: resolution.ref,
+        installedSha,
+      };
+      const zipUrl =
+        installedSha !== undefined
+          ? `https://codeload.github.com/${resolved.owner}/${resolved.repo}/zip/${installedSha}`
+          : resolution.tarballUrl;
+      const buffer = await downloadZip(zipUrl, undefined, options.fetchImpl);
+      assertValidZipBuffer(buffer, zipUrl);
+      const zipTmpDir = await mkdtemp(path.join(tmpdir(), 'kimi-plugin-zip-'));
+      cleanupDirs.push(zipTmpDir);
+      const sourceRoot = await extractZip(buffer, zipTmpDir);
+      return { sourceRoot, originalSource, sourceType: 'github', github };
+    }
+
+    if (options.expectedSha256 === undefined && isBareGitRepoCandidateUrl(resolved.path)) {
+      const gitTmpDir = await mkdtemp(path.join(tmpdir(), 'kimi-plugin-git-'));
+      cleanupDirs.push(gitTmpDir);
+      try {
+        const checkout = await checkoutGitSource(
+          { kind: 'git', repoUrl: resolved.path },
+          gitTmpDir,
+        );
+        return {
+          sourceRoot: checkout.pluginRoot,
+          originalSource,
+          sourceType: 'git',
+          git: checkout.metadata,
+        };
+      } catch (gitError) {
+        if (String(gitError).includes('SSH fallback to ')) {
+          throw gitError;
+        }
+        let buffer: Buffer | undefined;
+        try {
+          buffer = await downloadZip(
+            resolved.path,
+            AbortSignal.timeout(15_000),
+            options.fetchImpl,
+          );
+        } catch {
+          throw gitError;
+        }
+        if (hasZipMagicBytes(buffer)) {
+          const zipTmpDir = await mkdtemp(path.join(tmpdir(), 'kimi-plugin-zip-'));
+          cleanupDirs.push(zipTmpDir);
+          const sourceRoot = await extractZip(buffer, zipTmpDir);
+          return { sourceRoot, originalSource, sourceType: 'zip-url' };
+        }
+        if (
+          looksLikeHtmlPayload(buffer) &&
+          /not valid:.*is this a git repository\?/i.test(String(gitError))
+        ) {
+          assertValidZipBuffer(buffer, resolved.path);
+        }
+        throw gitError;
+      }
+    }
+
+    const buffer =
+      options.expectedSha256 !== undefined
+        ? await this.packages.load(resolved.path, {
+            expectedSha256: options.expectedSha256,
+            expectedPluginId: options.expectedPluginId,
+            fetchImpl: options.fetchImpl,
+          })
+        : await downloadZip(resolved.path, undefined, options.fetchImpl);
+    assertValidZipBuffer(buffer, resolved.path);
+    const zipTmpDir = await mkdtemp(path.join(tmpdir(), 'kimi-plugin-zip-'));
+    cleanupDirs.push(zipTmpDir);
+    const sourceRoot = await extractZip(buffer, zipTmpDir);
+    return { sourceRoot, originalSource, sourceType: 'zip-url' };
   }
 
   private async persist(records: ReadonlyMap<string, PluginRecord>): Promise<void> {
@@ -815,6 +970,7 @@ export class PluginManager {
       originalSource: record.originalSource,
       capabilities: record.capabilities,
       github: record.github,
+      git: record.git,
     }));
     await writeInstalled(this.kimiHomeDir, { version: 1, plugins: installed });
   }
@@ -833,6 +989,7 @@ export class PluginManager {
       originalSource: entry.originalSource,
       capabilities: entry.capabilities,
       github: entry.github,
+      git: entry.git,
       source: entry.source,
       origin: entry.origin === 'marketplace' || entry.origin === 'custom' ? entry.origin : 'unknown',
       catalogId: entry.catalogId,
@@ -851,6 +1008,130 @@ async function installedGithubSha(
 ): Promise<string | undefined> {
   if (ref.kind === 'sha' && ref.value.length === 40) return ref.value.toLowerCase();
   return resolveGithubCommitSha(owner, repo, ref.value);
+}
+
+const MAX_LISTED_MONOREPO_SUBDIRS = 6;
+
+async function formatMissingOrInvalidManifestReason(input: {
+  readonly parsed: ParsedManifestResult;
+  readonly sourceRoot: string;
+  readonly originalSource: string;
+  readonly sourceType: PluginSource;
+  readonly github?: PluginGithubMetadata;
+  readonly git?: PluginGitMetadata;
+}): Promise<string> {
+  const defaultMsg =
+    input.parsed.diagnostics.find((diagnostic) => diagnostic.severity === 'error')?.message ??
+    'no manifest';
+  if (input.parsed.manifestPath !== undefined) return defaultMsg;
+
+  const subpaths = await discoverSubdirectoryPlugins(input.sourceRoot, {
+    unwrapSingleRootDir: input.sourceType === 'github' || input.sourceType === 'zip-url',
+  });
+  if (subpaths.length === 0) return defaultMsg;
+
+  const countLabel =
+    subpaths.length === 1
+      ? '1 plugin in a subdirectory'
+      : `${subpaths.length} plugins in subdirectories`;
+  const listed =
+    subpaths.length <= MAX_LISTED_MONOREPO_SUBDIRS
+      ? subpaths.join(', ')
+      : `${subpaths.slice(0, MAX_LISTED_MONOREPO_SUBDIRS).join(', ')}, ...`;
+  const example = buildMonorepoSubdirExample(input, subpaths[0]!);
+  return `No kimi.plugin.json at repository root, but found ${countLabel} (${listed}). Install a specific plugin subdirectory, e.g. ${example}`;
+}
+
+function buildMonorepoSubdirExample(
+  input: {
+    readonly sourceRoot: string;
+    readonly originalSource: string;
+    readonly sourceType: PluginSource;
+    readonly github?: PluginGithubMetadata;
+    readonly git?: PluginGitMetadata;
+  },
+  exampleSubpath: string,
+): string {
+  if (input.sourceType === 'github' && input.github !== undefined) {
+    const branch =
+      input.github.ref.value.length > 0 && input.github.ref.value !== 'HEAD'
+        ? input.github.ref.value
+        : 'main';
+    return `https://github.com/${input.github.owner}/${input.github.repo}/tree/${branch}/${exampleSubpath}`;
+  }
+
+  if (input.sourceType === 'git') {
+    const branch =
+      input.git !== undefined && input.git.ref.value.length > 0 && input.git.ref.value !== 'HEAD'
+        ? input.git.ref.value
+        : 'main';
+    const rawBase = input.originalSource.split('#')[0]!.trim();
+    if (rawBase.startsWith('http://') || rawBase.startsWith('https://')) {
+      try {
+        const parsed = new URL(rawBase);
+        if (parsed.hostname === 'github.com' || parsed.hostname === 'www.github.com') {
+          const [owner, repoRaw] = parsed.pathname.split('/').filter((segment) => segment.length > 0);
+          if (owner !== undefined && repoRaw !== undefined) {
+            const repo = repoRaw.replace(/\.git$/i, '');
+            return `https://github.com/${owner}/${repo}/tree/${branch}/${exampleSubpath}`;
+          }
+        }
+        const cleanPathname = parsed.pathname
+          .replace(/\/-\/tree\/.*$/, '')
+          .replace(/\/+$/, '')
+          .replace(/\.git$/i, '');
+        const webBase = `${parsed.origin}${cleanPathname}`;
+        const treeExample = `${webBase}/-/tree/${branch}/${exampleSubpath}`;
+        const sshUrl =
+          input.git !== undefined &&
+          (input.git.repoUrl.startsWith('git@') || input.git.repoUrl.startsWith('ssh://'))
+            ? input.git.repoUrl
+            : deriveSshFallbackRepoUrl(webBase);
+        const fragmentExample =
+          sshUrl !== undefined
+            ? `${sshUrl}#${branch}:${exampleSubpath}`
+            : `${webBase}.git#${branch}:${exampleSubpath}`;
+        return `${treeExample} or ${fragmentExample}`;
+      } catch {
+        return `${rawBase}#${branch}:${exampleSubpath}`;
+      }
+    }
+    return `${rawBase}#${branch}:${exampleSubpath}`;
+  }
+
+  if (input.sourceType === 'local-path') {
+    return path.join(input.sourceRoot, exampleSubpath);
+  }
+
+  return exampleSubpath;
+}
+
+async function checkGitUpdate(record: PluginRecord): Promise<PluginUpdateStatus> {
+  const git = record.git;
+  if (git === undefined) {
+    throw new BugIndicatingError(`Plugin "${record.id}" has no Git metadata`);
+  }
+  const current = git.ref;
+  if (current.kind === 'tag' || current.kind === 'sha') {
+    return {
+      id: record.id,
+      source: 'git',
+      current,
+      latest: current,
+      displayVersion: current.value,
+      updateAvailable: false,
+    };
+  }
+  const latestSha = await resolveRemoteGitBranchSha(git.repoUrl, current.value);
+  return {
+    id: record.id,
+    source: 'git',
+    current,
+    latest: current,
+    displayVersion: latestSha.slice(0, 12),
+    updateAvailable:
+      git.installedSha === undefined || git.installedSha.toLowerCase() !== latestSha,
+  };
 }
 
 async function checkGithubUpdate(record: PluginRecord): Promise<PluginUpdateStatus> {
@@ -999,6 +1280,7 @@ async function recordFrom(input: {
   originalSource?: string;
   capabilities?: PluginCapabilityState;
   github?: PluginGithubMetadata;
+  git?: PluginGitMetadata;
   source?: PluginSource;
   origin: PluginOrigin;
   catalogId?: string;
@@ -1054,6 +1336,7 @@ async function recordFrom(input: {
     originalSource: input.originalSource,
     capabilities: input.capabilities,
     github: input.github,
+    git: input.git,
     skills: discovered.skills.map((skill) => {
       const override = parsed.manifest?.interface?.skillOverrides?.[path.basename(skill.dir)];
       return {
@@ -1092,6 +1375,7 @@ function recordToSummary(record: PluginRecord): PluginSummary {
     hookCount: record.manifest?.hooks?.length ?? 0,
     commandCount: record.manifest?.commands?.length ?? 0,
     hasErrors: record.diagnostics.some((d) => d.severity === 'error'),
+    diagnostics: record.diagnostics,
     source: record.source,
     origin: record.origin,
     catalogId: record.catalogId,

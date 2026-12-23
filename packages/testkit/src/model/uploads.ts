@@ -1,8 +1,18 @@
 import { Busboy } from '@fastify/busboy';
 
+import { mp4Seconds } from '#/model/acceptance/media';
 import type { IncomingRequest } from '#/model/transport';
 
-export type UploadState = 'stored' | 'held' | 'aborted';
+export type FileReply =
+  | { readonly status: number; readonly body: unknown }
+  | { readonly disconnect: true };
+
+export interface FileHandlers {
+  upload?(upload: UploadFacts): FileReply;
+  read?(id: string): FileReply;
+}
+
+export type UploadState = 'stored' | 'held' | 'aborted' | 'rejected';
 
 export interface FileUpload extends UploadFacts {
   readonly index: number;
@@ -16,6 +26,7 @@ export interface UploadFacts {
   readonly filename: string;
   readonly purpose: string;
   readonly fileContentType?: string;
+  readonly videoSeconds?: number;
   fileBytes(): Promise<Uint8Array>;
 }
 
@@ -25,10 +36,12 @@ export function uploadFactsOf(incoming: IncomingRequest): UploadFacts {
   const filename = /name="file";\s*filename="([^"]*)"/.exec(body)?.[1] ?? '';
   const fileContentType = /name="file";[^\r\n]*\r?\nContent-Type:\s*([^\r\n]+)/i.exec(body)?.[1];
   const bytes = incoming.bytes;
+  const videoSeconds = mp4Seconds(bytes);
   const contentType = incoming.headers['content-type'] ?? '';
   return {
     filename, purpose,
     ...(fileContentType === undefined ? {} : { fileContentType }),
+    ...(videoSeconds === undefined ? {} : { videoSeconds }),
     fileBytes: () => readFilePart(bytes, contentType),
   };
 }

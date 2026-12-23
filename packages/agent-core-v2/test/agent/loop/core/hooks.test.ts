@@ -136,16 +136,25 @@ describe('step.starting', () => {
     await loop.close();
   });
 
-  it('applies history replacement during an in-flight request', async () => {
+  it('rejects history replacement for every reason during an in-flight request and settles it once idle', async () => {
     const model = scriptedModel(held('late', say('late answer')));
     const active = createLoop({ requester: testkitRequester(model), executor: successfulExecutor(['lookup', 'alpha', 'beta', 'work'], '') });
     const running = active.runTurn(prompt('stale context'));
     await model.hold('late').reached();
-    expect(active.setContext([], 'clear')?.type).toBe('context.settled');
-    expect(active.state.messages).toEqual([]);
+    for (const reason of ['clear', 'context.clear', 'compaction', 'fork']) {
+      expect(active.setContext([], reason, { keepFrom: 0, fields: { probe: reason } })).toMatchObject({
+        type: 'context.rejected',
+        reason,
+        keepFrom: 0,
+        fields: { probe: reason },
+      });
+    }
+    expect(active.state.messages.map((entry) => extractText(entry))).toEqual(['stale context']);
     model.hold('late').release();
     expect((await running).type).toBe('done');
-    expect(active.state.messages.map((entry) => extractText(entry))).toEqual(['late answer']);
+    await active.waitForIdle();
+    expect(active.setContext([], 'clear')?.type).toBe('context.settled');
+    expect(active.state.messages).toEqual([]);
     await active.close();
   });
 
@@ -237,22 +246,40 @@ describe('step.starting', () => {
     await loop.close();
   });
 
-  it('rejects setContext with non-privileged reasons during requesting while reason=compaction still settles and keeps reminders', async () => {
-    const model = scriptedModel(held('late', say('late answer')));
-    const loop = createLoop({ requester: testkitRequester(model), executor: successfulExecutor(['lookup']) });
-    const running = loop.runTurn(prompt('stale context'));
-    await model.hold('late').reached();
-    loop.remind(prompt('queued during request'));
-    expect(loop.setContext([prompt('rejected fork')], 'fork')?.type).toBe('context.rejected');
-    expect(loop.state.inbox.remind.map((message) => extractText(message))).toEqual(['queued during request']);
-    expect(loop.setContext([prompt('mid-request compaction')], 'compaction')?.type).toBe('context.settled');
-    expect(loop.state.inbox.remind.map((message) => extractText(message))).toEqual(['queued during request']);
-    model.hold('late').release();
-    expect((await running).type).toBe('done');
-    expect(loop.state.messages.map((message) => extractText(message))).toEqual([
-      'mid-request compaction',
-      'late answer',
-      'queued during request',
+  it('settles a compaction setContext at step.starting with its checkpoint while keeping reminders for the new context', async () => {
+    const model = scriptedModel(say('done'));
+    const inboxAtHook: string[][] = [];
+    const settled: LoopEmitted[] = [];
+    const loop = createLoop({
+      requester: testkitRequester(model),
+      executor: successfulExecutor(['lookup']),
+      hooks: [
+        {
+          point: 'step.starting',
+          id: 'compaction-replace',
+          hook: () => {
+            loop.remind(prompt('queued during step start'));
+            expect(loop.setContext([prompt('compaction summary')], 'compaction', {
+              keepFrom: 1,
+              fields: { compaction: { compactedCount: 1 } },
+            })?.type).toBe('context.settled');
+            inboxAtHook.push(loop.state.inbox.remind.map((message) => extractText(message)));
+            return undefined;
+          },
+        },
+      ],
+    });
+    loop.subscribe((event) => {
+      if (event.type === 'context.settled') settled.push(event);
+    });
+    expect((await loop.runTurn(prompt('stale context'))).type).toBe('done');
+    expect(inboxAtHook).toEqual([['queued during step start']]);
+    expect(settled).toMatchObject([
+      { reason: 'compaction', keepFrom: 1, fields: { compaction: { compactedCount: 1 } } },
+    ]);
+    expect(model.request(0).view.messages.map((message) => message.text)).toEqual([
+      'compaction summary',
+      'queued during step start',
     ]);
     await loop.close();
   });
@@ -757,10 +784,9 @@ describe('notify turn handoff', () => {
     expect(events.find((event) => event.type === 'turn.ended' && event.turnId === 0)).toMatchObject({
       outcome: { type: 'done', cause: { by: 'loop', reason: 'notify' } },
     });
-    expect(events.find((event) => event.type === 'message.appended' && event.source === 'notify')).toMatchObject({
-      turnId: 1,
-      step: 0,
-    });
+    const notifyAppend = events.find((event) => event.type === 'message.appended' && event.source === 'notify');
+    expect(notifyAppend).toMatchObject({ turnId: 1 });
+    expect(notifyAppend).not.toHaveProperty('step');
 
     let release!: () => void;
     const gate = new Promise<void>((resolve) => { release = resolve; });
@@ -994,11 +1020,9 @@ describe('notify turn handoff', () => {
     await followup;
     expect(model.requests().map((request) => request.state)).toEqual(['aborted', 'finished']);
     expect(events.filter((event) => event.type === 'turn.started').map((event) => event.turnId)).toEqual([0, 1]);
-    expect(events.find((event) => event.type === 'message.appended' && event.source === 'notify')).toMatchObject({
-      turnId: 1,
-      step: 0,
-      message: prompt('new input'),
-    });
+    const notifyAppend = events.find((event) => event.type === 'message.appended' && event.source === 'notify');
+    expect(notifyAppend).toMatchObject({ turnId: 1, message: prompt('new input') });
+    expect(notifyAppend).not.toHaveProperty('step');
     await loop.close();
   });
 

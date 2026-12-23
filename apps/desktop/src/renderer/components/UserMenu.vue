@@ -435,8 +435,8 @@ watch(overflowWorkspaces, (items) => {
   }
 });
 
-watch([signedIn, client.businessMembershipRevokedOpen], ([nextSignedIn, revokedOpen]) => {
-  if (menuOpen.value && (!nextSignedIn || revokedOpen)) {
+watch(client.businessMembershipRevokedOpen, (revokedOpen) => {
+  if (menuOpen.value && revokedOpen) {
     closeMenu();
   }
 });
@@ -464,7 +464,7 @@ const usageErrorMessage = computed(() =>
 );
 
 function resetHint(resetAt: string | undefined): string {
-  return resetAt === undefined ? '' : formatResetAt(resetAt, t);
+  return resetAt === undefined ? '' : formatResetAt(resetAt, t, locale.value);
 }
 
 function onUpgrade(): void {

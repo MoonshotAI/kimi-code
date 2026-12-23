@@ -1600,7 +1600,7 @@ describe('conversation feed', () => {
     expect(h.events).toEqual([]);
 
     streamPart(h, { type: 'function', id: 'call-c', name: 'Bash', arguments: null, _streamIndex: 0 }, { step: 2 });
-    emitCore(h, { type: 'turn.ended', turnId: 0, outcome: { type: 'done' } });
+    emitCore(h, { type: 'turn.ended', promptIds: [], turnId: 0, outcome: { type: 'done' } });
     await h.dispatcher.dispatch(new TurnEnded({ agentId: 'main', turnId: 0, reason: 'completed' }));
     await flushed();
 
@@ -1762,6 +1762,101 @@ describe('conversation feed', () => {
       record('prompt.completed', { promptId: 'p2', reason: 'blocked' }),
     ]);
     expect(rejected.trailingRejectedPrompt).toBe(true);
+  });
+
+  it('shows a blocked turn without a prompt record as an ended blocked turn carrying the hook reason and its prompt ids', () => {
+    const state = fold([
+      turnPrompt(0, 'p1'),
+      userMessage('p1', 'work'),
+      turnEnded(0, 'completed'),
+      record('turn.ended', {
+        turnId: 1,
+        reason: 'blocked',
+        error: { code: 'prompt.blocked', message: 'no secrets allowed', name: 'Error2', retryable: false },
+        continuation: 'none',
+        promptIds: ['p2'],
+      }),
+      record('prompt.completed', { promptId: 'p2', reason: 'blocked' }),
+      turnPrompt(2, 'p3'),
+      userMessage('p3', 'next'),
+      turnEnded(2, 'completed'),
+    ]);
+
+    expect(state.turns.map((turn) => [turn.turn_number, turn.outcome, turn.end_reason])).toEqual([
+      [0, 'completed', undefined],
+      [1, 'failed', 'blocked'],
+      [2, 'completed', undefined],
+    ]);
+    expect(state.turns[1]).toMatchObject({
+      status: 'ended',
+      prompt_ids: ['p2'],
+      error: { code: 'prompt.blocked', message: 'no secrets allowed' },
+      continuation: 'none',
+      items: [],
+    });
+    expect(state.anchors).toHaveLength(2);
+  });
+
+  it('shows a prompt whose hook gate failed before its turn as an ended failed turn carrying the hook error and its prompt ids', () => {
+    const state = fold([
+      turnPrompt(0, 'p1'),
+      userMessage('p1', 'work'),
+      turnEnded(0, 'completed'),
+      record('turn.ended', {
+        turnId: 1,
+        reason: 'failed',
+        error: { code: 'internal', message: 'gate exploded', name: 'Error2', retryable: false },
+        continuation: 'none',
+        promptIds: ['p2'],
+      }),
+      record('prompt.completed', { promptId: 'p2', reason: 'failed' }),
+    ]);
+
+    expect(state.turns.map((turn) => [turn.turn_number, turn.outcome, turn.end_reason])).toEqual([
+      [0, 'completed', undefined],
+      [1, 'failed', 'error'],
+    ]);
+    expect(state.turns[1]).toMatchObject({
+      status: 'ended',
+      prompt_ids: ['p2'],
+      error: { message: 'gate exploded' },
+      items: [],
+    });
+    expect(state.trailingRejectedPrompt).toBe(true);
+    expect(state.anchors).toHaveLength(1);
+  });
+
+  it('keeps a blocked turn that carried no prompt out of the conversation', () => {
+    const state = fold([
+      turnPrompt(0, 'p1'),
+      userMessage('p1', 'work'),
+      turnEnded(0, 'completed'),
+      record('turn.ended', {
+        turnId: 1,
+        reason: 'blocked',
+        error: { code: 'prompt.blocked', message: 'no secrets allowed', name: 'Error2', retryable: false },
+        continuation: 'none',
+        promptIds: [],
+      }),
+    ]);
+
+    expect(state.turns).toHaveLength(1);
+    expect(state.turns[0]).toMatchObject({ outcome: 'completed' });
+    expect(state.trailingRejectedPrompt).toBe(false);
+  });
+
+  it('marks a trailing blocked turn as not continuable and undoes it together with the real turn before it', () => {
+    const state = fold([
+      turnPrompt(0, 'p1'),
+      userMessage('p1', 'work'),
+      turnEnded(0, 'completed'),
+      record('turn.ended', { turnId: 1, reason: 'blocked', promptIds: ['p2'] }),
+    ]);
+    expect(state.trailingRejectedPrompt).toBe(true);
+
+    undoConversationTurns(state, 1);
+    expect(state.turns).toEqual([]);
+    expect(state.trailingRejectedPrompt).toBe(false);
   });
 
   it('does not mark a failed injection-opened or injection-steered turn as a trailing rejected prompt', () => {

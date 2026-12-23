@@ -16,6 +16,7 @@ import type {
   CapabilityInstallReporter,
   CapabilityInstallOptions,
   CapabilityStep,
+  CapabilityUnsupportedReason,
 } from '../types';
 import type { CapabilityEntryContext } from './context';
 import { findWindowsCuProcesses, manageWindowsCuProcesses } from './windowsCuProcesses';
@@ -267,6 +268,19 @@ export function elevatedDittoScript(from: string, to: string): string {
   return `/usr/bin/ditto ${shQuote(from)} ${shQuote(to)}`;
 }
 
+export const KIMI_CU_MIN_MACOS_VERSION = '14.0';
+const KIMI_CU_MIN_DARWIN_MAJOR = 23;
+
+function macKimiCuUnsupportedReason(ctx: CapabilityEntryContext): CapabilityUnsupportedReason | undefined {
+  if (ctx.platform !== 'darwin') return { code: 'macos' };
+  if (ctx.osRelease === undefined) return undefined;
+  const darwinMajor = Number.parseInt(ctx.osRelease.split('.')[0] ?? '', 10);
+  if (Number.isFinite(darwinMajor) && darwinMajor < KIMI_CU_MIN_DARWIN_MAJOR) {
+    return { code: 'macos-version', minVersion: KIMI_CU_MIN_MACOS_VERSION };
+  }
+  return undefined;
+}
+
 function createMacKimiCuEntry(ctx: CapabilityEntryContext): CapabilityEntry {
   const applicationsDir = ctx.applicationsDir ?? '/Applications';
   const appPath = path.join(applicationsDir, APP_BUNDLE);
@@ -274,7 +288,8 @@ function createMacKimiCuEntry(ctx: CapabilityEntryContext): CapabilityEntry {
   const infoPlist = path.join(appPath, 'Contents', 'Info.plist');
   const probeTimeoutMs = ctx.detectProbeTimeoutMs ?? DETECT_PROBE_TIMEOUT_MS;
   const commandTimeoutMs = ctx.commandTimeoutMs ?? COMMAND_TIMEOUT_MS;
-  const supported = ctx.platform === 'darwin';
+  const unsupportedReason = macKimiCuUnsupportedReason(ctx);
+  const supported = unsupportedReason === undefined;
   const userMcpConfigPath = path.join(ctx.kimiHomeDir, 'mcp.json');
 
   async function exists(p: string): Promise<boolean> {
@@ -460,7 +475,11 @@ function createMacKimiCuEntry(ctx: CapabilityEntryContext): CapabilityEntry {
 
   async function install(report: CapabilityInstallReporter): Promise<string | undefined> {
     if (!supported) {
-      throw new Error(`kimi-cu is only supported on macOS (current: ${ctx.platform})`);
+      throw new Error(
+        unsupportedReason?.code === 'macos-version'
+          ? `kimi-cu requires macOS ${unsupportedReason.minVersion} or later (current Darwin: ${ctx.osRelease ?? 'unknown'})`
+          : `kimi-cu is only supported on macOS (current: ${ctx.platform})`,
+      );
     }
 
     const before = await detect();
@@ -574,6 +593,7 @@ function createMacKimiCuEntry(ctx: CapabilityEntryContext): CapabilityEntry {
     description:
       'macOS GUI automation in the background — read app UIs and click, type, scroll, and drag without taking over your mouse or foregrounding apps.',
     supported,
+    ...(unsupportedReason === undefined ? {} : { unsupportedReason }),
     detect,
     install,
     requestPermissions,
@@ -772,6 +792,7 @@ function createWindowsKimiCuEntry(ctx: CapabilityEntryContext): CapabilityEntry 
     description:
       'Windows GUI automation — read app UIs and click, type, scroll, and drag in desktop apps.',
     supported,
+    ...(supported ? {} : { unsupportedReason: { code: 'windows-x64' as const } }),
     detect,
     install: async (report, options: CapabilityInstallOptions = {}) => {
       if (!supported) return install(report);

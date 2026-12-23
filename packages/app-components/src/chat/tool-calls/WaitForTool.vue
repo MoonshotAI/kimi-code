@@ -68,7 +68,7 @@ const headline = computed(() => {
 const waited = computed(() => {
   const r = result.value;
   if (!r || r.status === 'no_tasks') return '';
-  return formatDuration(r.waitedMs);
+  return formatDuration(r.waitedMs, locale.value);
 });
 const chip = computed(() => waited.value || props.tool.timing || '');
 
@@ -104,7 +104,7 @@ const details = computed<DetailRow[]>(() => {
     { key: 'taskStatus', label: t('tools.waitfor.field.taskStatus'), value: completed ? finishedStatusLabel.value : '', mono: false },
     { key: 'description', label: t('tools.waitfor.field.description'), value: completed ? (r.finishedDescription ?? '') : '', mono: false },
     { key: 'waited', label: t('tools.waitfor.field.waited'), value: waited.value, mono: false },
-    { key: 'timeout', label: t('tools.waitfor.field.timeout'), value: r.timeoutMs === undefined ? '' : formatDuration(r.timeoutMs), mono: false },
+    { key: 'timeout', label: t('tools.waitfor.field.timeout'), value: r.timeoutMs === undefined ? '' : formatDuration(r.timeoutMs, locale.value), mono: false },
     { key: 'finishedDuringWait', label: t('tools.waitfor.field.finishedDuringWait'), value: r.extraCount > 0 ? String(r.extraCount) : '', mono: false },
     { key: 'stillRunning', label: t('tools.waitfor.field.stillRunning'), value: r.runningCount > 0 ? String(r.runningCount) : '', mono: false },
     runningTasksRow(r),
@@ -113,7 +113,7 @@ const details = computed<DetailRow[]>(() => {
   return rows.filter((row): row is DetailRow => row !== null && (row.items !== undefined || row.value !== ''));
 });
 
-const { t } = useI18n();
+const { t, locale } = useI18n();
 const { status, args, hasOutput, toolNameLabel } = useToolCard(props, t);
 const canExpand = computed(() => details.value.length > 0 || hasOutput.value);
 const { open } = useToolCardExpansion(props, canExpand);

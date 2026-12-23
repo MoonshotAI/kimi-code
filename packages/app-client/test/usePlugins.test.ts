@@ -25,18 +25,21 @@ import {
   DaemonApiError,
   DaemonNetworkError,
   type AppCapabilityStatus,
+  type AppPluginSummary,
   type ManagedUserInfo,
 } from '@moonshot-ai/app-core/api';
 import {
   usePlugins,
   __resetPluginsForTests,
   __setSettleTimersForTests,
+  canReinstallBrokenPlugin,
+  isCapabilityRepairNeeded,
   isMembershipCreditPlugin,
   pluginRowShowsInstall,
   useCodeMembership,
   handlePluginsShelfEvent,
   type PluginViewModel,
-} from '../src/composables/usePlugins';
+} from '../src/composables';
 import { authStore } from '../src/stores/auth';
 
 function emitCapabilitySettled(id: string, install: Record<string, unknown> = { running: false }): void {
@@ -114,6 +117,7 @@ function resetState(): void {
   state.installed = [];
   state.capabilities = [];
   state.loaded = false;
+  state.catalogLoaded = false;
   state.loading = false;
   state.error = null;
   state.catalogError = null;
@@ -223,6 +227,7 @@ describe('usePlugins', () => {
 
     expect(state.entries).toEqual([]);
     expect(state.catalogError).toBe('catalog offline');
+    expect(state.catalogLoaded).toBe(false);
     expect(rows.value.map((row) => row.id)).toEqual(['kimi-webbridge']);
     expect(installedRows.value.map((row) => row.id)).toEqual(['kimi-webbridge']);
     const installedOnly = rows.value[0]!;
@@ -393,6 +398,7 @@ describe('usePlugins', () => {
 
     await refresh();
     expect(state.error).toBe('engine down');
+    expect(state.loaded).toBe(false);
     expect(state.unsupported).toBe(false);
   });
 
@@ -455,11 +461,29 @@ describe('usePlugins', () => {
 
     await refresh();
 
-    expect(installedRows.value.map((row) => row.id)).toEqual(['vercel-plugin', 'my-local']);
-    expect(installedRows.value[1]).toMatchObject({
+    expect(installedRows.value.map((row) => row.id)).toEqual(['my-local', 'vercel-plugin']);
+    expect(installedRows.value[0]).toMatchObject({
       shortDescription: 'Local short description',
       longDescription: 'Local long description',
     });
+  });
+
+  it('groups managed plugins between custom and marketplace and falls back to installed description', async () => {
+    apiMock.listPluginMarketplace.mockResolvedValue([entryVercel]);
+    apiMock.listPlugins.mockResolvedValue([
+      { id: 'vercel-plugin', enabled: true, origin: 'marketplace', installedAt: '2026-01-03T00:00:00Z' },
+      { id: 'org-kit', displayName: 'Org Kit', description: 'Org standards', enabled: true, managed: true, origin: 'custom', installedAt: '2026-01-02T00:00:00Z' },
+      { id: 'my-local', enabled: true, origin: 'custom', installedAt: '2026-01-01T00:00:00Z' },
+    ]);
+    const { installedRows, installedGroups, refresh } = usePlugins();
+
+    await refresh();
+
+    expect(installedRows.value.map((row) => row.id)).toEqual(['my-local', 'org-kit', 'vercel-plugin']);
+    expect(installedGroups.value.custom.map((row) => row.id)).toEqual(['my-local']);
+    expect(installedGroups.value.managed.map((row) => row.id)).toEqual(['org-kit']);
+    expect(installedGroups.value.marketplace.map((row) => row.id)).toEqual(['vercel-plugin']);
+    expect(installedGroups.value.managed[0]?.shortDescription).toBe('Org standards');
   });
 
   it('installs a marketplace entry by id and expected version and refreshes', async () => {
@@ -618,6 +642,73 @@ describe('usePlugins', () => {
     await installSource('/nope');
 
     expect(state.rowErrors['__custom__']).toBe('bad zip');
+  });
+
+  it('returns conflict details without a row error when a custom source is already installed', async () => {
+    apiMock.installPlugin
+      .mockRejectedValueOnce(new DaemonApiError({
+        code: 40947,
+        msg: 'Plugin "team-kit" is already installed',
+        requestId: 'req-conflict',
+        details: { plugin_id: 'team-kit', display_name: 'Team Kit' },
+      }))
+      .mockResolvedValueOnce({ id: 'team-kit' });
+    const { state, installSource, refresh } = usePlugins();
+    await refresh();
+
+    const conflict = await installSource('https://example.test/team-kit.zip');
+    expect(conflict).toEqual({ status: 'conflict', conflict: { pluginId: 'team-kit', displayName: 'Team Kit' } });
+    expect(state.rowErrors['__custom__']).toBeUndefined();
+
+    const retried = await installSource('https://example.test/team-kit.zip', { overwrite: true });
+    expect(retried).toEqual({ status: 'installed', displayName: 'team-kit' });
+    expect(apiMock.installPlugin).toHaveBeenLastCalledWith('https://example.test/team-kit.zip', { overwrite: true });
+  });
+
+  it('returns conflict for a marketplace install over a same-id custom plugin and retries with overwrite', async () => {
+    apiMock.listPluginMarketplace.mockResolvedValue([entryVercel]);
+    apiMock.listPlugins.mockResolvedValue([
+      { id: 'vercel-plugin', displayName: 'My Vercel', version: '1.0.0', enabled: true, origin: 'custom' },
+    ]);
+    apiMock.installPlugin
+      .mockRejectedValueOnce(new DaemonApiError({
+        code: 40947,
+        msg: 'Plugin "vercel-plugin" is already installed',
+        requestId: 'req-conflict-market',
+        details: {
+          plugin_id: 'vercel-plugin',
+          display_name: 'My Vercel',
+          incoming_display_name: 'Vercel',
+          incoming_version: '2.0.0',
+        },
+      }))
+      .mockResolvedValueOnce({ id: 'vercel-plugin', origin: 'marketplace', catalogId: 'vercel-plugin', version: '2.0.0' });
+    const { marketplaceRows, installRow, lastConflictFor, refresh } = usePlugins();
+    await refresh();
+    const row = marketplaceRows.value.find((item) => item.id === entryVercel.id)!;
+
+    await expect(installRow(row)).resolves.toBe('conflict');
+    expect(lastConflictFor(entryVercel.id)).toEqual({
+      pluginId: 'vercel-plugin',
+      displayName: 'My Vercel',
+      incomingDisplayName: 'Vercel',
+      incomingVersion: '2.0.0',
+    });
+    expect(apiMock.installPlugin).toHaveBeenLastCalledWith({
+      marketplaceId: entryVercel.id,
+      expectedVersion: entryVercel.version,
+      expectedSha256: entryVercel.sha256sum,
+    });
+
+    await expect(installRow(row, { overwrite: true })).resolves.toBe('installed');
+    expect(apiMock.installPlugin).toHaveBeenLastCalledWith(
+      {
+        marketplaceId: entryVercel.id,
+        expectedVersion: entryVercel.version,
+        expectedSha256: entryVercel.sha256sum,
+      },
+      { overwrite: true },
+    );
   });
 
   it('a toggle re-syncs only the installed list (no catalog fetch, no re-detect)', async () => {
@@ -1735,16 +1826,16 @@ describe('usePlugins', () => {
       'market-old',
       'unknown-b',
     ]);
-    expect(Object.keys(installedGroups.value)).toEqual(['marketplace', 'custom']);
+    expect(Object.keys(installedGroups.value)).toEqual(['custom', 'managed', 'marketplace']);
     expect(installedRows.value.map((row) => row.id)).toEqual([
-      'market-new',
-      'market-old',
-      'unknown-b',
       'custom-new',
       'custom-a',
       'custom-b',
       'custom-z',
       'unknown-a',
+      'market-new',
+      'market-old',
+      'unknown-b',
     ]);
   });
 
@@ -2027,25 +2118,25 @@ describe('usePlugins', () => {
 
 
 describe('pluginRowShowsInstall', () => {
-  const installedWiring = {
+  const installedWiring: AppPluginSummary = {
     id: 'kimi-webbridge',
     displayName: 'Kimi WebBridge',
     enabled: true,
-    state: 'ok' as const,
+    state: 'ok',
     skillCount: 1,
     mcpServerCount: 0,
     enabledMcpServerCount: 0,
     hookCount: 0,
     commandCount: 0,
     hasErrors: false,
-    source: 'github' as const,
-    origin: 'marketplace' as const,
+    source: 'github',
+    origin: 'marketplace',
     installedAt: '2026-01-01T00:00:00Z',
   };
 
   function rowOf(
     status: AppCapabilityStatus,
-    opts: { plugin?: typeof installedWiring; updateAvailable?: boolean } = {},
+    opts: { plugin?: AppPluginSummary; updateAvailable?: boolean } = {},
   ): PluginViewModel {
     const catalogEntry = {
       id: status.pluginId ?? status.id,
@@ -2092,11 +2183,73 @@ describe('pluginRowShowsInstall', () => {
     ).toBe(true);
   });
 
-  it('does not offer an update for other partial capabilities', () => {
+  it('offers repair instead of an update when a partial capability is missing a runtime step', () => {
     const partial = { ...capabilityCu, state: 'partial' as const };
-    expect(
-      pluginRowShowsInstall(rowOf(partial, { plugin: installedWiring, updateAvailable: true })),
-    ).toBe(false);
+    const row = rowOf(partial, { plugin: { ...installedWiring, id: 'kimi-cu' }, updateAvailable: true });
+    expect(isCapabilityRepairNeeded(row)).toBe(true);
+    expect(pluginRowShowsInstall(row)).toBe(true);
+  });
+
+  it('does not ask for repair when only the plugin step is missing or the WebBridge extension is disconnected', () => {
+    const pluginStepOnly = {
+      ...capabilityCu,
+      state: 'partial' as const,
+      steps: [
+        { id: 'plugin', state: 'missing' as const, detail: 'mcp 0/1 enabled' },
+        { id: 'app', state: 'ok' as const },
+        { id: 'service', state: 'ok' as const },
+        { id: 'permissions', state: 'ok' as const },
+      ],
+    };
+    expect(isCapabilityRepairNeeded(rowOf(pluginStepOnly, { plugin: { ...installedWiring, id: 'kimi-cu' } }))).toBe(false);
+
+    const extensionDisconnected = {
+      ...capabilityWebbridge,
+      state: 'ready' as const,
+      steps: [
+        { id: 'daemon', state: 'ok' as const },
+        { id: 'skill', state: 'ok' as const },
+        { id: 'extension', state: 'missing' as const, optional: true },
+      ],
+    };
+    expect(isCapabilityRepairNeeded(rowOf(extensionDisconnected, { plugin: installedWiring }))).toBe(false);
+
+    const permissionsOnly = {
+      ...capabilityCu,
+      pluginId: 'kimi-cu-win',
+      state: 'partial' as const,
+      steps: [
+        { id: 'plugin', state: 'ok' as const },
+        { id: 'app', state: 'ok' as const },
+        { id: 'service', state: 'ok' as const },
+        { id: 'permissions', state: 'missing' as const },
+        { id: 'permissions.accessibility', state: 'missing' as const },
+      ],
+    };
+    expect(isCapabilityRepairNeeded(rowOf(permissionsOnly, { plugin: { ...installedWiring, id: 'kimi-cu-win' } }))).toBe(false);
+  });
+
+  it('offers reinstall only for broken marketplace plugins', () => {
+    const brokenMarketplace = rowOf(capabilityWebbridge, {
+      plugin: { ...installedWiring, state: 'error', hasErrors: true },
+      updateAvailable: true,
+    });
+    expect(canReinstallBrokenPlugin(brokenMarketplace)).toBe(true);
+    expect(pluginRowShowsInstall(brokenMarketplace)).toBe(true);
+
+    const brokenCustom: PluginViewModel = {
+      ...brokenMarketplace,
+      catalogEntry: undefined,
+      capability: undefined,
+      capabilityRequired: false,
+    };
+    expect(canReinstallBrokenPlugin(brokenCustom)).toBe(false);
+    expect(pluginRowShowsInstall(brokenCustom)).toBe(false);
+
+    const brokenManaged = rowOf(capabilityWebbridge, {
+      plugin: { ...installedWiring, state: 'error', managed: true },
+    });
+    expect(canReinstallBrokenPlugin(brokenManaged)).toBe(false);
   });
 
   it('offers an idempotent install on a ready row whose wiring record is missing', () => {

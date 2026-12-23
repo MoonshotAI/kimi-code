@@ -1,7 +1,11 @@
-import { visibleWidth } from '@moonshot-ai/pi-tui';
+import { TuiDomScreen, visibleWidth } from '@moonshot-ai/pi-tui';
+import { renderElementToAnsiLines, type Box } from '@moonshot-ai/pi-tui/dom';
+import { VirtualTerminal } from '@moonshot-ai/pi-tui/testing';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { TruncatedOutputComponent } from '#/tui/components/messages/tool-renderers/truncated';
+import { currentTheme } from '#/tui/theme';
+import { documentTheme } from '#/tui/theme/dom-color';
 import { setRenderCacheEnabled } from '#/tui/utils/render-cache';
 
 
@@ -111,6 +115,54 @@ describe('TruncatedOutputComponent', () => {
     const out = strip(component.render(80).join('\n'));
     expect(out).toContain('<system>literal text from a user file</system>');
     expect(out).toContain('<image path="/tmp/x.png">');
+  });
+
+  it('slices DOM output on exact wrapped token boundaries for head, tail, and ANSI SGR sequences matching render(width)', () => {
+    const stripAllAnsi = (text: string): string =>
+      text.replaceAll(/\u001B\[[0-9;?]*[a-zA-Z]|\u001B\][^\u0007\u001B]*(?:\u0007|\u001B\\)/g, '');
+
+    const screen = new TuiDomScreen(new VirtualTerminal(40, 10));
+    screen.document.theme = documentTheme(currentTheme.palette);
+    const renderDom = (box: Box, width: number): string[] => {
+      screen.document.root.replaceChildren(box);
+      return renderElementToAnsiLines(box, width).map((line) => stripAllAnsi(line).trimEnd());
+    };
+
+    const headWordWrap = new TruncatedOutputComponent('first\nhello world\nthird\nfourth', {
+      expanded: false,
+      isError: false,
+      maxLines: 2,
+      indent: 2,
+    });
+    const legacyHead = headWordWrap.render(11).map((line) => stripAllAnsi(line).trimEnd());
+    const domHead = renderDom(headWordWrap.createDomElement(11), 11);
+    expect(domHead).toEqual(legacyHead);
+    expect(domHead[1]).toBe('  hello');
+
+    const tailWrapped = new TruncatedOutputComponent('alpha\n123456789012345', {
+      expanded: false,
+      isError: false,
+      maxLines: 1,
+      indent: 2,
+      tail: true,
+    });
+    const legacyTail = tailWrapped.render(14).map((line) => stripAllAnsi(line).trimEnd());
+    const domTail = renderDom(tailWrapped.createDomElement(14), 14);
+    expect(domTail).toEqual(legacyTail);
+    expect(domTail[1]).toBe('  12345');
+
+    const ansiHeavy = Array.from({ length: 5 }, (_, row) =>
+      `\u001B[38;2;240;100;80mtok${String(row)}a\u001B[39m \u001B[1;32mtok${String(row)}b\u001B[22;39m`,
+    ).join('\n');
+    const ansiComp = new TruncatedOutputComponent(ansiHeavy, {
+      expanded: false,
+      isError: false,
+      maxLines: 2,
+      indent: 2,
+    });
+    const legacyAnsi = ansiComp.render(13).map((line) => stripAllAnsi(line).trimEnd());
+    const domAnsi = renderDom(ansiComp.createDomElement(13), 13);
+    expect(domAnsi).toEqual(legacyAnsi);
   });
 });
 

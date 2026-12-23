@@ -8,10 +8,12 @@ import {
   type Terminal,
 } from '@moonshot-ai/pi-tui';
 import { VirtualTerminal } from '@moonshot-ai/pi-tui/testing';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import chalk from 'chalk';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { previewedMarker } from '#/tui/components/editor/image-preview';
 import { createTUIState } from '#/tui/kimi-tui';
+import { currentTheme, darkColors, lightColors } from '#/tui/theme';
 import { mountFooter, type TUIState } from '#/tui/tui-state';
 import type { AppState } from '#/tui/types';
 
@@ -110,6 +112,19 @@ function press(vt: VirtualTerminal, key: string, times = 1): void {
   for (let count = 0; count < times; count++) vt.sendInput(key);
 }
 
+async function pasteImage(state: TUIState, vt: VirtualTerminal): Promise<string[]> {
+  const paste = vi.fn(async () => {
+    const { placeholder } = state.imageStore.addImage(pngHeader(80, 60), 'image/png', 80, 60);
+    state.editor.insertTextAtCursor(`${placeholder} `);
+    return true;
+  });
+  state.editor.onPasteImage = paste;
+  press(vt, process.platform === 'win32' ? '\u001Bv' : '\u0016');
+  const screen = await settle(vt, previewShown);
+  expect(paste).toHaveBeenCalledTimes(1);
+  return screen;
+}
+
 function click(vt: VirtualTerminal, x: number, y: number): void {
   vt.sendInput(`\u001B[<0;${x + 1};${y + 1}M`);
   vt.sendInput(`\u001B[<0;${x + 1};${y + 1}m`);
@@ -180,15 +195,30 @@ describe('image preview on the DOM host', () => {
     state.ui.stop();
   });
 
+  it('draws the border in the theme border color, and in the new one after a theme switch', async () => {
+    const level = chalk.level;
+    chalk.level = 3;
+    const { state, vt, marker } = await start((placeholder) => `see ${placeholder} here`);
+    press(vt, LEFT, 5);
+    const screen = await settle(vt, previewShown);
+    const input = screen.findIndex((row) => row.includes(marker));
+    const corner = { x: screen[input]!.indexOf('[image'), y: input - 6 };
+    const border = () => vt.getCell(corner.x, corner.y).fg;
+    const hex = (color: string) => Number.parseInt(color.slice(1), 16);
+    expect(border()).toBe(hex(darkColors.border));
+
+    currentTheme.setPalette(lightColors);
+    state.ui.requestRender(true);
+    await settle(vt, () => border() === hex(lightColors.border));
+    expect(border()).toBe(hex(lightColors.border));
+    currentTheme.setPalette(darkColors);
+    chalk.level = level;
+    state.ui.stop();
+  });
+
   it('shows the image just pasted until the next key', async () => {
     const { state, vt } = await start(() => 'pasted: ');
-    state.editor.onPasteImage = async () => {
-      const { placeholder } = state.imageStore.addImage(pngHeader(80, 60), 'image/png', 80, 60);
-      state.editor.insertTextAtCursor(`${placeholder} `);
-      return true;
-    };
-    press(vt, '\u0016');
-    const screen = await settle(vt, previewShown);
+    const screen = await pasteImage(state, vt);
     const input = screen.findIndex((row) => row.includes('[image #2'));
     expect(screen[input - 6]!.indexOf('╭')).toBe(screen[input]!.indexOf('[image #2'));
     press(vt, 'x');
@@ -198,13 +228,7 @@ describe('image preview on the DOM host', () => {
 
   it('hides the image just pasted on a click in the input away from its marker', async () => {
     const { state, vt } = await start(() => 'pasted: ');
-    state.editor.onPasteImage = async () => {
-      const { placeholder } = state.imageStore.addImage(pngHeader(80, 60), 'image/png', 80, 60);
-      state.editor.insertTextAtCursor(`${placeholder} `);
-      return true;
-    };
-    press(vt, '\u0016');
-    const screen = await settle(vt, previewShown);
+    const screen = await pasteImage(state, vt);
     const input = screen.findIndex((row) => row.includes('[image #2'));
     click(vt, screen[input]!.indexOf('pasted'), input);
     await settle(vt, previewHidden);

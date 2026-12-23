@@ -1,11 +1,12 @@
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 
 import { METRIC_PREFIX, parseMetric, type Metric } from './metrics';
-import { DEFINED_AT, RECORD_DATA, type RecordData } from './record-data';
+import { evidenceText, failureEvidence } from './failure-evidence';
+import { CLEANUP_ERROR, DEFINED_AT, RECORD_DATA, SELF_TEST, type RecordData } from './record-data';
 import { WINDOWS_CLEANUP, type DesktopCleanup } from './windows-desktop';
-import { PRODUCT_LOG, REPLAY_TYPES } from './replay';
+import { PRODUCT_LOG, REPLAY_TYPES, SECOND_TERMINAL_CAST } from './replay';
 import {
   buildRecord,
   caseId,
@@ -23,8 +24,9 @@ import {
   type ReportedLocation,
   type ReportedStep,
   type ReplayText,
+  type RunRecord,
 } from './run-record';
-import { SURFACES, type Surface } from './verbs';
+import { SURFACES, VERB_NAMES, type Surface } from './verbs';
 
 interface ReportedTest {
   readonly title: string;
@@ -35,6 +37,7 @@ interface ReportedTest {
 }
 
 interface ReportedResult {
+  readonly annotations?: ReportedTest['annotations'];
   readonly status: AttemptStatus;
   readonly duration: number;
   readonly retry: number;
@@ -126,10 +129,12 @@ export default class RunRecords {
   private projects = new Map<string, ReportedProject>();
   private readonly rows = new Map<string, ReadonlyMap<string, CaseRow>>();
   private readonly problems: string[] = [];
+  private readonly failures = new Map<string, { count: number; example: string }>();
+  private pending?: Promise<void>;
   private written = 0;
   private readonly stepClocks = new WeakMap<ReportedStep, { started: number; elapsedMs?: number }>();
 
-  constructor(private readonly options: { readonly directory?: string; readonly diagnostic?: (message: string) => void } = {}) {}
+  constructor(private readonly options: { readonly directory?: string; readonly diagnostic?: (message: string) => void; readonly summary?: string } = {}) {}
 
   printsToStdio(): boolean {
     return false;
@@ -168,7 +173,21 @@ export default class RunRecords {
     if (found.length > 0) throw new Error(`run record problems: ${found.join('; ')}`);
   }
 
-  onEnd(): { status: 'failed' } | undefined {
+  onEnd(): { status: 'failed' } | undefined | Promise<{ status: 'failed' } | undefined> {
+    return this.pending ? this.pending.then(() => this.finish()) : this.finish();
+  }
+
+  private finish(): { status: 'failed' } | undefined {
+    const summary = this.options.summary ?? (this.options.directory ? undefined : process.env['GITHUB_STEP_SUMMARY']);
+    if (summary && this.failures.size) {
+      const lines = [...this.failures].slice(0, 20).map(([text, group]) => `- ${group.count} 次 · ${text} · ${group.example}`);
+      if (this.failures.size > lines.length) lines.push('其余失败见逐例记录。');
+      try {
+        appendFileSync(summary, `\n### E2E 失败定位${this.run.rerun ? '（复跑）' : ''}\n\n${lines.join('\n')}\n`);
+      } catch {
+        console.warn('E2E failure summary unavailable. Original results retained.');
+      }
+    }
     if (this.problems.length === 0) return undefined;
     const message = `✗ run records: ${this.problems.length} problem(s); ${this.written} record(s) written to ${this.directory}\n`;
     if (this.options.diagnostic) this.options.diagnostic(message);
@@ -180,6 +199,7 @@ export default class RunRecords {
     const id = caseId(file, test.title);
     const recordProblemsSeen: string[] = [];
     const data = this.recordData(result, recordProblemsSeen);
+    const cleanup = (result.annotations ?? test.annotations).find(item => item.type === CLEANUP_ERROR)?.description;
     const { media, replays, logs } = this.attachmentsOf(result, data);
     const record = buildRecord({
       case: this.caseOf(test, project, file, id),
@@ -189,6 +209,7 @@ export default class RunRecords {
       steps: result.steps,
       elapsedMsOf: (step) => this.stepClocks.get(step)?.elapsedMs,
       errors: result.errors,
+      cleanupError: cleanup === 'home' || cleanup === 'services' ? cleanup : undefined,
       data,
       media,
       replays,
@@ -202,16 +223,57 @@ export default class RunRecords {
     const name = `${createHash('sha256').update(`${project}\u0000${id}`).digest('hex').slice(0, 16)}-${test.repeatEachIndex}-${result.retry}${this.run.rerun ? '-rerun' : ''}`;
     const target = join(this.directory, 'records', project);
     mkdirSync(target, { recursive: true });
-    const final = invalid.length === 0 ? record : { ...record, problems: [...record.problems, ...invalid] };
+    const checked = invalid.length === 0 ? record : { ...record, problems: [...record.problems, ...invalid] };
+    const diagnosis = failureEvidence(checked);
+    if (diagnosis?.action === 'approve' && diagnosis.step !== undefined && checked.case.surface === 'tui'
+        && /^(?:Error: )?Timed out after \d+ ms waiting for the transcript to record "Approved:" \(last value: undefined\)(?:\n|$)/.test(checked.failure?.message ?? '')
+        && replays.some(replay => replay.contentType === REPLAY_TYPES.cast && replay.name !== SECOND_TERMINAL_CAST)) {
+      const step = diagnosis.step;
+      this.pending = (this.pending ?? Promise.resolve()).then(async () => {
+        const tuiApproval = await import('./tui-approval-replay')
+          .then(module => module.approvalReplay(checked, step, replays))
+          .catch(() => undefined);
+        const enriched = tuiApproval ? { ...checked, tuiApproval } : checked;
+        this.publish(target, name, enriched, tuiApproval ? failureEvidence(enriched) : diagnosis);
+      }).catch((error: unknown) => {
+        this.problems.push(`${project} ${id}: the run record could not be written: ${error instanceof Error ? error.message : String(error)}`);
+      });
+      return;
+    }
+    this.publish(target, name, checked, diagnosis);
+  }
+
+  private publish(target: string, name: string, checked: RunRecord, diagnosis: RunRecord['diagnosis']): void {
+    const final = diagnosis ? { ...checked, diagnosis } : checked;
     writeFileSync(join(target, `${name}.json`), `${JSON.stringify(final)}\n`);
     writeFileSync(join(target, `${name}.md`), renderMarkdown(final));
     this.written += 1;
+    if (!diagnosis) return;
+    const { project, file } = checked.case;
+    try {
+      const label = /^[\w-]+$/.test(project) ? project : 'project';
+      const text = `[${label}] ${evidenceText(diagnosis)}`;
+      const source = /^[\w./-]+$/.test(file) ? file : 'test';
+      const example = `${source} · records/${label}/${name}.json`;
+      const group = this.failures.get(text) ?? { count: 0, example };
+      group.count++;
+      this.failures.set(text, group);
+      const message = `[E2E 失败定位] ${text} · ${example}\n`;
+      if (this.options.diagnostic) this.options.diagnostic(message);
+      else process.stderr.write(message);
+    } catch {
+      console.warn('E2E failure note unavailable. See the original run record.');
+    }
   }
 
   private caseOf(test: ReportedTest, project: string, file: string, id: string): RecordCase {
     const use = this.projects.get(project)?.use;
     const row = file.startsWith('scenarios/') ? this.rowOf(file) : undefined;
+    const declared = test.annotations.find(item => item.type === SELF_TEST)?.description;
+    const [name, kind] = declared?.split(' ') ?? [];
+    const verb = name && VERB_NAMES.find(action => action === name);
     return {
+      ...(verb && (kind === 'positive' || kind === 'negative') ? { selfTest: { verb, kind } } : {}),
       id,
       file,
       line: lineOf(test),

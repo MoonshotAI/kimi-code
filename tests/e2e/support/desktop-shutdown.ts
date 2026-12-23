@@ -1,5 +1,7 @@
 import { TIMEOUTS, until, WaitTimeoutError } from '@moonshot-ai/testkit/fixtures';
 
+import type { HeldExit } from './held-command';
+
 export interface DesktopShutdown {
   readonly launch: number;
   readonly exitMs: number | null;
@@ -10,6 +12,7 @@ export interface DesktopShutdown {
   readonly context: 'pending' | 'fulfilled' | 'rejected';
   readonly contextMs: number | null;
   readonly observedMs: number;
+  readonly background?: readonly HeldExit[];
 }
 
 export interface ShutdownResult {

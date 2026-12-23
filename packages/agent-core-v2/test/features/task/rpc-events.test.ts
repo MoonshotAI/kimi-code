@@ -20,7 +20,6 @@ import { ISessionRunGate } from '#/session/sessionActivity/sessionRunGate';
 import { interactions } from '#/human/interaction/facade';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionSubagentService } from '#/features/subagent/session/subagent';
-import type { AgentRunHandle } from '#/features/subagent/session/subagent';
 import type { WireRecord } from '#/wire/record';
 import {
   InMemoryWireRecordPersistence,
@@ -126,7 +125,6 @@ async function agentContext(
   const ctx = await trackedAgent();
   vi.spyOn(ctx.get(ISessionSubagentService), 'run').mockImplementation(async (agent) => ({
     agentId: agent.agentId,
-    turn: {} as AgentRunHandle['turn'],
     completion: completion.then(({ result }) => ({ summary: result })),
     partialOutput: () => partialOutput,
   }));
@@ -600,10 +598,11 @@ describe('AgentTaskService — notification delivery', () => {
     expect(modelOf(ctx).requests()).toEqual([]);
     expect(taskNotifications(ctx, info.taskId)).toEqual([]);
     expect((await ctx.persistedWireRecords()).filter((record) => record.type === 'turn.prompt')).toEqual([]);
-    await expect(loop.submit({
-      input: [{ type: 'text', text: 'continue' }],
-      promptId: 'occupied-prompt',
-    })).rejects.toMatchObject({ code: ErrorCodes.SESSION_OCCUPIED });
+    expect(() => loop.submit({
+      role: 'user',
+      content: [{ type: 'text', text: 'continue' }],
+      attributes: { promptId: 'occupied-prompt', origin: { kind: 'user' } },
+    })).toThrow(expect.objectContaining({ code: ErrorCodes.SESSION_OCCUPIED }));
     expect((await ctx.persistedWireRecords()).filter((record) => record.type === 'turn.prompt')).toEqual([]);
   });
 
@@ -633,10 +632,11 @@ describe('AgentTaskService — notification delivery', () => {
     expect(modelOf(ctx).requests()).toEqual([]);
     expect(taskNotifications(ctx, info.taskId)).toEqual([]);
     expect((await ctx.persistedWireRecords()).filter((record) => record.type === 'turn.prompt')).toEqual([]);
-    await expect(loop.submit({
-      input: [{ type: 'text', text: 'continue' }],
-      promptId: 'occupied-prompt',
-    })).rejects.toMatchObject({ code: ErrorCodes.SESSION_OCCUPIED });
+    expect(() => loop.submit({
+      role: 'user',
+      content: [{ type: 'text', text: 'continue' }],
+      attributes: { promptId: 'occupied-prompt', origin: { kind: 'user' } },
+    })).toThrow(expect.objectContaining({ code: ErrorCodes.SESSION_OCCUPIED }));
   });
 
   it('starts an occupied loop read-only after a prompt-only crash and replays notifications once when reloaded with the lock', async () => {
@@ -689,10 +689,11 @@ describe('AgentTaskService — notification delivery', () => {
     expect(taskNotifications(readOnlyCtx, info.taskId)).toEqual([]);
     expect(modelOf(readOnlyCtx).requests()).toEqual([]);
     expect((await readOnlyCtx.persistedWireRecords()).filter((record) => record.type === 'turn.prompt')).toEqual([]);
-    await expect(readOnlyLoop.submit({
-      input: [{ type: 'text', text: 'blocked' }],
-      promptId: 'blocked-prompt',
-    })).rejects.toMatchObject({ code: ErrorCodes.SESSION_OCCUPIED });
+    expect(() => readOnlyLoop.submit({
+      role: 'user',
+      content: [{ type: 'text', text: 'blocked' }],
+      attributes: { promptId: 'blocked-prompt', origin: { kind: 'user' } },
+    })).toThrow(expect.objectContaining({ code: ErrorCodes.SESSION_OCCUPIED }));
     expect((await readOnlyCtx.persistedWireRecords()).filter((record) => record.type === 'turn.prompt')).toEqual([]);
 
     const release = vi.fn();

@@ -23,12 +23,17 @@ const prInput = ref('');
 const errorMessage = ref<string | null>(null);
 const exiting = ref(false);
 
+const activeUpdate = computed(() => (prPreview.active.value === null ? null : prPreview.update.value));
+const canUpdateCurrentInPlace = computed(
+  () => prInput.value.trim() === '' && activeUpdate.value?.phase === 'ready' && prPreview.active.value !== null,
+);
+
 watch(
   () => props.open,
   (isOpen) => {
     if (!isOpen) return;
     errorMessage.value = null;
-    void prPreview.refreshState();
+    void prPreview.refreshState().then(() => prPreview.checkUpdate());
   },
   { immediate: true },
 );
@@ -118,8 +123,10 @@ const progressText = computed<string>(() => {
 });
 
 async function submitPreview(): Promise<void> {
-  const value = prInput.value.trim();
-  if (value === '' || prPreview.busy.value) return;
+  if (prPreview.busy.value) return;
+  const typed = prInput.value.trim();
+  const value = typed !== '' ? typed : canUpdateCurrentInPlace.value ? String(prPreview.active.value!.pr) : '';
+  if (value === '') return;
   errorMessage.value = null;
   const result = await prPreview.start(value);
   if (result.status === 'error') {
@@ -162,14 +169,28 @@ function openPullInBrowser(prNumber: number): void {
   >
     <form class="prp" @submit.prevent="submitPreview">
       <div v-if="prPreview.active.value !== null" class="prp-current">
-        <button
-          type="button"
-          class="prp-current-link"
-          @click="openPullInBrowser(prPreview.active.value.pr)"
+        <div class="prp-current-row">
+          <button
+            type="button"
+            class="prp-current-link"
+            @click="openPullInBrowser(prPreview.active.value.pr)"
+          >
+            PR #{{ prPreview.active.value.pr }} · {{ prPreview.active.value.shortSha }}
+          </button>
+          <span class="prp-current-branch">{{ prPreview.active.value.branch }}</span>
+        </div>
+        <span
+          v-if="activeUpdate !== null"
+          class="prp-current-status"
+          :class="activeUpdate.phase === 'ready' ? 'is-ready' : 'is-pending'"
+          role="status"
         >
-          PR #{{ prPreview.active.value.pr }} · {{ prPreview.active.value.shortSha }}
-        </button>
-        <span class="prp-current-branch">{{ prPreview.active.value.branch }}</span>
+          {{
+            activeUpdate.phase === 'ready'
+              ? t('settings.prPreviewMenuUpdateReady', { sha: activeUpdate.latestShortSha })
+              : t('settings.prPreviewMenuOutdated', { sha: activeUpdate.latestShortSha })
+          }}
+        </span>
       </div>
 
       <Input
@@ -219,9 +240,9 @@ function openPullInBrowser(prNumber: number): void {
           class="prp-submit"
           variant="primary"
           type="submit"
-          :disabled="prInput.trim() === ''"
+          :disabled="prInput.trim() === '' && !canUpdateCurrentInPlace"
         >
-          {{ t('settings.prPreviewApplyBtn') }}
+          {{ canUpdateCurrentInPlace ? t('settings.prPreviewModalUpdateBtn') : t('settings.prPreviewApplyBtn') }}
         </Button>
       </div>
     </form>
@@ -237,14 +258,20 @@ function openPullInBrowser(prNumber: number): void {
 
 .prp-current {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
+  flex-direction: column;
+  gap: var(--space-1);
   padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-md);
   background: var(--color-surface-sunken);
   border: var(--p-hairline) solid var(--color-line);
   font-size: var(--text-xs);
+}
+
+.prp-current-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
 }
 
 .prp-current-link {
@@ -268,6 +295,18 @@ function openPullInBrowser(prNumber: number): void {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.prp-current-status {
+  line-height: var(--leading-normal);
+  font-variant-numeric: tabular-nums;
+}
+.prp-current-status.is-pending {
+  color: var(--color-warning);
+}
+.prp-current-status.is-ready {
+  color: var(--color-success);
+  font-weight: var(--weight-medium);
 }
 
 .prp-progress {

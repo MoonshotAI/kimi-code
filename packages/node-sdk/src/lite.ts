@@ -64,6 +64,9 @@ export {
   readPluginMarketplace,
   withLatestVersions,
 } from '@moonshot-ai/agent-core-v2/features/plugin/app/marketplace';
+export {
+  isRemoteOrGitPluginSource,
+} from '@moonshot-ai/agent-core-v2/features/plugin/app/source';
 export { PluginAvailabilityStore } from '@moonshot-ai/agent-core-v2/features/plugin/app/availability';
 export { resolveConfigPath, resolveKimiHome } from '@moonshot-ai/agent-core-v2/app/bootstrap/bootstrap';
 export { formatApprovalReviewTitle } from '@moonshot-ai/agent-core-v2/features/interaction/approval';

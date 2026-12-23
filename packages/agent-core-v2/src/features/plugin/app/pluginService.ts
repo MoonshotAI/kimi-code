@@ -134,6 +134,11 @@ export class PluginService extends Service implements IPluginService {
     return this.runManagementRead(async () => this.manager.summaries());
   }
 
+  pluginOrigin(id: string): 'marketplace' | 'custom' | undefined {
+    const origin = this.manager.get(id)?.origin;
+    return origin === 'marketplace' || origin === 'custom' ? origin : undefined;
+  }
+
   async withMcpServersSuspended<T>(id: string, task: () => Promise<T>): Promise<T> {
     const key = normalizePluginId(id);
     let suspended = false;
@@ -161,9 +166,13 @@ export class PluginService extends Service implements IPluginService {
     resolvedInstall?: ResolvedMarketplacePluginInstallOptions,
   ): Promise<PluginSummary> {
     return this.runNotifiedMutation(async () => {
+      const installedIds = new Set(this.manager.summaries().map((plugin) => plugin.id));
       const { record, summary } =
         'source' in input
-          ? await this.manager.installAndReload(input.source, { origin: 'custom' })
+          ? await this.manager.installAndReload(input.source, {
+              origin: 'custom',
+              ...(input.rejectIfInstalled === true ? { onConflict: 'reject' as const } : {}),
+            })
           : await (async () => {
               const resolved =
                 resolvedInstall?.resolved ??
@@ -200,13 +209,14 @@ export class PluginService extends Service implements IPluginService {
                 migrateFrom: input.migrateFrom,
                 requiredSkill: resolvedInstall?.requiredSkill,
                 fetchImpl: resolved.fetchImpl,
+                ...(input.rejectIfInstalled === true ? { onConflict: 'reject-custom' as const } : {}),
               });
             })();
       const info = this.manager.info(record.id);
       if (info === undefined)
         throw new BugIndicatingError(`Plugin "${record.id}" missing right after install`);
       const notification = this.notifyReload(summary, {
-        mutation: { kind: 'install', id: record.id },
+        mutation: { kind: installedIds.has(record.id) ? 'update' : 'install', id: record.id },
       });
       return { result: info, notification };
     });
@@ -219,10 +229,12 @@ export class PluginService extends Service implements IPluginService {
       const notification = await this.reloadAndNotify({
         mutation: { kind: input.enabled ? 'enable' : 'disable', id },
       });
+      const origin = this.pluginOrigin(id);
       const event: PluginToggleEvent = {
         plugin_id: id,
         enabled: input.enabled,
         enabled_plugins: this.enabledPluginIds()?.join(','),
+        ...(origin === undefined ? {} : { origin }),
       };
       this.telemetry.track2('plugin_toggle', event);
       return { result: undefined, notification };
@@ -355,13 +367,6 @@ export class PluginService extends Service implements IPluginService {
         input.expectedVersion,
         input.expectedSha256,
       );
-      if (resolved.sha256sum === undefined) {
-        throw new Error2(
-          ErrorCodes.VALIDATION_FAILED,
-          `Marketplace plugin "${input.marketplaceId}" preview requires a SHA-256 digest`,
-          { details: { marketplaceId: input.marketplaceId } },
-        );
-      }
       return this.manager.inspect(resolved.source, {
         expectedSha256: resolved.sha256sum,
         expectedPluginId: resolved.expectedPluginId,

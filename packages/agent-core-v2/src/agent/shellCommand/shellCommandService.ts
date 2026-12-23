@@ -7,6 +7,7 @@ import { escapeXml } from '#/_base/utils/xml-escape';
 import { historyEntryFromContext } from '#/agent/loop/history';
 import type { PromptOrigin } from '#/agent/contextMemory/types';
 import { IAgentLoopService } from '#/agent/loop/loop';
+import { BASH_INTERRUPTED_BY_USER, isBashUserCancellation } from '#/agent/tools/os/bash/bash';
 import { IAgentPermissionGate } from '#/agent/permissionGate/permissionGate';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
@@ -150,7 +151,12 @@ export class AgentShellCommandService extends Service implements IAgentShellComm
           response.outcome.error.phase === 'execute');
       isError = response.outcome.type !== 'success';
       if (isError && stderr.length === 0 && (stdout.length === 0 || !isBashResult)) {
-        stderr = output.length > 0 ? output : 'Command failed.';
+        const abort = response.outcome.type === 'aborted' ? response.outcome.error : undefined;
+        if (stdout.length > 0 && abort !== undefined && isBashUserCancellation(abort.data)) {
+          stderr = abort.type === 'stopped' ? BASH_INTERRUPTED_BY_USER : abort.reason;
+        } else {
+          stderr = output.length > 0 ? output : 'Command failed.';
+        }
         if (input.commandId !== undefined && stderr.length > 0) {
           void this.dispatcher.dispatch(new ShellOutput({
             agentId: this.scopeContext.agentId,
@@ -168,7 +174,8 @@ export class AgentShellCommandService extends Service implements IAgentShellComm
           taskId: this.shellCommandTasks.get(input.commandId),
         }));
       }
-      this.appendShellOutput(stdout.length === 0 ? '' : isBashResult ? output : stdout, stderr, isError);
+      const useResult = isBashResult || handler.fields()['truncated'] === true;
+      this.appendShellOutput(stdout.length === 0 ? '' : useResult ? output : stdout, stderr, isError);
       return { stdout, stderr, isError };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);

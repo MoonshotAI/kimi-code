@@ -105,6 +105,7 @@ export interface PluginMcpServerEntry {
   readonly config: McpServerConfig;
   readonly pluginId: string;
   readonly serverName: string;
+  readonly description?: string;
   readonly managed?: boolean;
 }
 
@@ -122,7 +123,7 @@ export interface PluginCommandEntry {
 }
 
 export type PluginManifestKind = 'kimi-plugin-root' | 'kimi-plugin-dir';
-export type PluginSource = 'local-path' | 'zip-url' | 'github';
+export type PluginSource = 'local-path' | 'zip-url' | 'github' | 'git';
 export type PluginOrigin = 'marketplace' | 'custom' | 'unknown';
 export type PluginState = 'ok' | 'error';
 
@@ -135,6 +136,13 @@ export interface PluginGithubMetadata {
   readonly owner: string;
   readonly repo: string;
   readonly ref: PluginGithubRef;
+  readonly installedSha?: string;
+}
+
+export interface PluginGitMetadata {
+  readonly repoUrl: string;
+  readonly ref: PluginGithubRef;
+  readonly subpath?: string;
   readonly installedSha?: string;
 }
 
@@ -152,6 +160,7 @@ export interface PluginRecord {
   readonly originalSource?: string;
   readonly capabilities?: PluginCapabilityState;
   readonly github?: PluginGithubMetadata;
+  readonly git?: PluginGitMetadata;
   readonly skillInstructions?: string;
   readonly skills?: readonly PluginSkillRecord[];
   readonly skillCount: number;
@@ -180,6 +189,7 @@ export interface PluginSummary {
   readonly hookCount: number;
   readonly commandCount: number;
   readonly hasErrors: boolean;
+  readonly diagnostics?: readonly PluginDiagnostic[];
   readonly source: PluginSource;
   readonly origin: PluginOrigin;
   readonly catalogId?: string;
@@ -217,7 +227,7 @@ export interface ReloadSummary {
 export type PluginReloadEvent = ReloadSummary & IWaitUntil;
 
 export interface PluginMutation {
-  readonly kind: 'install' | 'enable' | 'disable' | 'remove' | 'mcp-server';
+  readonly kind: 'install' | 'update' | 'enable' | 'disable' | 'remove' | 'mcp-server';
   readonly id: string;
 }
 

@@ -47,6 +47,7 @@ export interface ThinkPart extends ContentPartBase {
   type: 'think';
   think: string;
   encrypted?: string;
+  redacted?: boolean;
   detailsIndex?: number;
   hidden?: boolean;
   reasoningKey?: string;
@@ -591,6 +592,7 @@ export function mergeInPlace(target: StreamedMessagePart, source: StreamedMessag
 
   if (target.type === 'think' && source.type === 'think') {
     if (target.encrypted !== undefined) return false;
+    if (target.redacted !== source.redacted) return false;
     if (target.detailsIndex !== source.detailsIndex) return false;
     if (target.hidden !== source.hidden) return false;
     if (target.reasoningKey !== source.reasoningKey) return false;

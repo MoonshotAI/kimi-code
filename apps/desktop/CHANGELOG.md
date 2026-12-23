@@ -1,5 +1,29 @@
 # kimi-code-app
 
+## 1.7.2
+
+### Patch Changes
+
+- [#6716](https://github.com/MoonshotAI/kimi-code/pull/6716) [`189b313`](https://github.com/MoonshotAI/kimi-code/commit/189b31389f061d0d3dc3f277abec47117f526411) Thanks [@sailist](https://github.com/sailist)! - Fix Anthropic tool-use turns sending redacted thinking back to the API as a regular thinking block.
+
+- [#6697](https://github.com/MoonshotAI/kimi-code/pull/6697) [`70f7d1a`](https://github.com/MoonshotAI/kimi-code/commit/70f7d1a9ae0c83b2eb538b88c39ec7363c1e8931) Thanks [@sailist](https://github.com/sailist)! - Fix the first message in a new conversation briefly flickering back to the creating screen when MCP servers are slow to start.
+
+- [#6696](https://github.com/MoonshotAI/kimi-code/pull/6696) [`cbf8edf`](https://github.com/MoonshotAI/kimi-code/commit/cbf8edfd13c6783570a77ad040a495502c0bf195) Thanks [@kimi-agent-bot](https://github.com/kimi-agent-bot)! - Align the session status indicator and the context compaction progress card to the same height.
+
+- [#6713](https://github.com/MoonshotAI/kimi-code/pull/6713) [`12381f0`](https://github.com/MoonshotAI/kimi-code/commit/12381f0cac98cd005520b390abd4153c9ddf76a2) Thanks [@sailist](https://github.com/sailist)! - Stop sending tool update reminders when a tool changes only its description.
+
+- [#6698](https://github.com/MoonshotAI/kimi-code/pull/6698) [`1cd6ade`](https://github.com/MoonshotAI/kimi-code/commit/1cd6ade4237d476cb5a7b1ba51affed4b07bc262) Thanks [@liruifengv](https://github.com/liruifengv)! - Fix the conversation briefly jumping or going blank right after sending a message in a long conversation.
+
+- [#6700](https://github.com/MoonshotAI/kimi-code/pull/6700) [`071aaa9`](https://github.com/MoonshotAI/kimi-code/commit/071aaa9f3cf329d0af8294368a8acd55d0b6a754) Thanks [@liruifengv](https://github.com/liruifengv)! - Fix the conversation briefly going blank after sending a message when the previous reply has folded steps.
+
+- [#6719](https://github.com/MoonshotAI/kimi-code/pull/6719) [`2f06668`](https://github.com/MoonshotAI/kimi-code/commit/2f0666800e920fe3af820ea5bfd25d7b6e9331f9) Thanks [@liruifengv](https://github.com/liruifengv)! - Show your message immediately when sending to an idle session, instead of waiting for the server to accept it.
+
+- [#6707](https://github.com/MoonshotAI/kimi-code/pull/6707) [`4470efa`](https://github.com/MoonshotAI/kimi-code/commit/4470efa34c77ec150fcfd1d834684cbe443bd0a6) Thanks [@sailist](https://github.com/sailist)! - Fix sessions getting stuck retrying empty or thinking-only responses near the model context limit instead of compacting the conversation and continuing.
+
+- [#6694](https://github.com/MoonshotAI/kimi-code/pull/6694) [`1d56c3b`](https://github.com/MoonshotAI/kimi-code/commit/1d56c3bc26045d1b5a64e14a2abc7ea9cf12eac8) Thanks [@kimi-agent-bot](https://github.com/kimi-agent-bot)! - Wrap long lines in the pasted text dialog instead of showing a horizontal scrollbar.
+
+- [#6699](https://github.com/MoonshotAI/kimi-code/pull/6699) [`ceee22d`](https://github.com/MoonshotAI/kimi-code/commit/ceee22d822cc5bf4da86483f289fa62a7e6ff5ce) Thanks [@liruifengv](https://github.com/liruifengv)! - Fix sending a message with very long pasted text failing with a "Cannot connect" error; messages over the size limit now show a clear notice instead.
+
 ## 1.7.1
 
 ### Patch Changes
