@@ -50,15 +50,18 @@ import { replaceFile } from '@moonshot-ai/core/utils/fs';
 import { HostFileSystem } from '@moonshot-ai/agent-core-v2/os/backends/node-local/hostFsService';
 import { HostProcessService } from '@moonshot-ai/agent-core-v2/os/backends/node-local/hostProcessService';
 import { FakeEnvironment } from '@moonshot-ai/agent-core-v2/environment/fakeEnvironment';
-import { normalize, removeDirectory } from '@moonshot-ai/testkit/fixtures';
+import { normalize, removeDirectory, startFakeMcpHttpServer, writeKimiConfig, writeMcpConfig } from '@moonshot-ai/testkit/fixtures';
+import { fakeModelConfig, held, say, startFakeModel } from '@moonshot-ai/testkit/model';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
+import { WebSocket } from 'ws';
 
 import { type RunningServer, startServer } from '../src/start';
 import { projectPromptSnapshot, waitForLegacyPromptStatus, watchPromptSettlements } from '../src/routes/prompts';
 import { ErrorCode } from '../src/protocol/error-codes';
+import { WS_BEARER_PROTOCOL_PREFIX } from '../src/transport/ws/bearerProtocol';
 import { TEST_HOST_IDENTITY } from './helpers/hostIdentity';
-import { authHeaders } from './helpers/auth';
+import { authHeaders, bearerToken } from './helpers/auth';
 
 interface Envelope<T> {
   code: number;
@@ -308,6 +311,228 @@ describe('server-v2 /api/v1 prompts', () => {
     if (session === undefined) throw new Error(`session ${sessionId} not found`);
     await session.accessor.get(IAgentLifecycleService).create({ agentId: 'main' });
   }
+
+  it('keeps the first prompt accepted as a turn out of the WS queue while the main agent waits for MCP startup', async () => {
+    let releaseMcp!: () => void;
+    const mcpGate = new Promise<void>((resolve) => { releaseMcp = resolve; });
+    let markInitSeen!: () => void;
+    const initSeen = new Promise<void>((resolve) => { markInitSeen = resolve; });
+    const mcp = await startFakeMcpHttpServer({
+      name: 'slow',
+      tools: [{ name: 'lookup', description: 'Lookup docs', inputSchema: { properties: {} }, reply: 'found' }],
+      intercept: async (request) => {
+        if (!request.rpcMethods.includes('initialize')) return undefined;
+        markInitSeen();
+        await mcpGate;
+        return undefined;
+      },
+    });
+    const model = await startFakeModel();
+    await model.listen();
+    model.script(held('first-turn', say('first answer')), say('second answer'));
+    await writeKimiConfig(home as string, { ...fakeModelConfig(model), defaultPermissionMode: 'yolo' });
+    await writeMcpConfig(join(home as string, 'mcp.json'), { slow: { transport: 'http', url: mcp.url } });
+    await (server as RunningServer).core.accessor.get(IConfigService).reload();
+
+    const id = await createSession(home as string);
+    const ws = new WebSocket(
+      `${base.replace(/^http/, 'ws')}/api/v1/ws`,
+      `${WS_BEARER_PROTOCOL_PREFIX}${bearerToken(server as RunningServer)}`,
+    );
+    const frames: Record<string, any>[] = [];
+    ws.on('message', (raw) => {
+      const text = Array.isArray(raw) ? Buffer.concat(raw).toString('utf8') : Buffer.from(raw as Buffer).toString('utf8');
+      frames.push(JSON.parse(text) as Record<string, any>);
+    });
+    try {
+      await new Promise<void>((resolve, reject) => {
+        ws.once('open', resolve);
+        ws.once('error', reject);
+      });
+      ws.send(JSON.stringify({ type: 'subscribe', request_id: 'sub-startup', session_id: id }));
+      await vi.waitFor(() => {
+        expect(frames.some((frame) => frame['request_id'] === 'sub-startup' || (frame['type'] === 'queue' && frame['session_id'] === id))).toBe(true);
+      });
+      await initSeen;
+
+      const loop = getLiveSessionById(server!.core.accessor, id)!
+        .accessor.get(IAgentLifecycleService).handleOf('main')!.accessor.get(IAgentLoopService);
+      let markModelPrepared!: () => void;
+      const modelPrepared = new Promise<void>((resolve) => { markModelPrepared = resolve; });
+      const originalSetModel = loop.setModel.bind(loop);
+      const setModelSpy = vi.spyOn(loop, 'setModel').mockImplementation(async (alias) => {
+        const result = await originalSetModel(alias);
+        markModelPrepared();
+        return result;
+      });
+      const submitSpy = vi.spyOn(loop, 'submit');
+
+      const firstPut = call<{ prompt_id: string; accepted_as: string }>('PUT', `/api/v1/sessions/${id}/prompts/p_first`, {
+        content: [{ type: 'text', text: 'First prompt' }],
+        model: loop.getModel(),
+      });
+      try {
+        await modelPrepared;
+        const duringStartup = await call<{ active: unknown; queued: unknown[] }>('GET', `/api/v1/sessions/${id}/prompts`);
+        expect(duringStartup.body.data).toEqual({ active: null, queued: [] });
+        expect(submitSpy).not.toHaveBeenCalled();
+      } finally {
+        releaseMcp();
+      }
+
+      const firstAck = await firstPut;
+      setModelSpy.mockRestore();
+      submitSpy.mockRestore();
+      expect(firstAck.body.data).toMatchObject({ prompt_id: 'p_first', accepted_as: 'turn' });
+      await model.hold('first-turn').reached();
+      try {
+        const secondAck = await call<{ prompt_id: string; accepted_as: string }>('PUT', `/api/v1/sessions/${id}/prompts/p_second`, {
+          content: [{ type: 'text', text: 'Second prompt' }],
+        });
+        expect(secondAck.body.data).toMatchObject({ prompt_id: 'p_second', accepted_as: 'queue' });
+        await vi.waitFor(() => {
+          expect(frames.some((frame) =>
+            frame['type'] === 'queue' &&
+            frame['session_id'] === id &&
+            (frame['inputs'] as { prompt_id: string }[]).some((item) => item.prompt_id === 'p_second'),
+          )).toBe(true);
+        });
+        const moved = await call<unknown>('POST', `/api/v1/sessions/${id}/agents/main/queue/p_second:move`, {
+          before_prompt_id: 'p_first',
+        });
+        expect(moved.body.code).not.toBe(0);
+      } finally {
+        model.hold('first-turn').release();
+      }
+      await loop.settled();
+
+      const queueInputs = frames
+        .filter((frame) => frame['type'] === 'queue' && frame['session_id'] === id)
+        .flatMap((frame) => (frame['inputs'] as { prompt_id: string }[]).map((item) => item.prompt_id));
+      expect(queueInputs).not.toContain('p_first');
+      expect(queueInputs).toContain('p_second');
+      const requests = model.requests('main');
+      expect(requests.map((request) => request.userTextsSinceReply.at(-1))).toEqual(['First prompt', 'Second prompt']);
+      const firstBody = requests[0]?.body as { tools?: { function?: { name?: string } }[] } | undefined;
+      expect((firstBody?.tools ?? []).some((tool) => tool.function?.name === 'mcp__slow__lookup')).toBe(true);
+      model.verify();
+    } finally {
+      releaseMcp();
+      ws.close();
+      await closeSessionById(server!.core.accessor, id);
+      await mcp.close();
+      await model.close();
+    }
+  });
+
+  it('admits rapid double-send during startup in order with only the follow-up prompt in the WS queue', async () => {
+    let releaseMcp!: () => void;
+    const mcpGate = new Promise<void>((resolve) => { releaseMcp = resolve; });
+    let markInitSeen!: () => void;
+    const initSeen = new Promise<void>((resolve) => { markInitSeen = resolve; });
+    const mcp = await startFakeMcpHttpServer({
+      name: 'slow',
+      tools: [{ name: 'lookup', description: 'Lookup docs', inputSchema: { properties: {} }, reply: 'found' }],
+      intercept: async (request) => {
+        if (!request.rpcMethods.includes('initialize')) return undefined;
+        markInitSeen();
+        await mcpGate;
+        return undefined;
+      },
+    });
+    const model = await startFakeModel();
+    await model.listen();
+    model.script(held('first-turn', say('first done')), say('second done'));
+    await writeKimiConfig(home as string, { ...fakeModelConfig(model), defaultPermissionMode: 'yolo' });
+    await writeMcpConfig(join(home as string, 'mcp.json'), { slow: { transport: 'http', url: mcp.url } });
+    await (server as RunningServer).core.accessor.get(IConfigService).reload();
+
+    const id = await createSession(home as string);
+    const ws = new WebSocket(
+      `${base.replace(/^http/, 'ws')}/api/v1/ws`,
+      `${WS_BEARER_PROTOCOL_PREFIX}${bearerToken(server as RunningServer)}`,
+    );
+    const frames: Record<string, any>[] = [];
+    ws.on('message', (raw) => {
+      const text = Array.isArray(raw) ? Buffer.concat(raw).toString('utf8') : Buffer.from(raw as Buffer).toString('utf8');
+      frames.push(JSON.parse(text) as Record<string, any>);
+    });
+    try {
+      await new Promise<void>((resolve, reject) => {
+        ws.once('open', resolve);
+        ws.once('error', reject);
+      });
+      ws.send(JSON.stringify({ type: 'subscribe', request_id: 'sub-double', session_id: id }));
+      await vi.waitFor(() => {
+        expect(frames.some((frame) => frame['request_id'] === 'sub-double' || (frame['type'] === 'queue' && frame['session_id'] === id))).toBe(true);
+      });
+      await initSeen;
+
+      const loop = getLiveSessionById(server!.core.accessor, id)!
+        .accessor.get(IAgentLifecycleService).handleOf('main')!.accessor.get(IAgentLoopService);
+      let prepared = 0;
+      let markBothPrepared!: () => void;
+      const bothPrepared = new Promise<void>((resolve) => { markBothPrepared = resolve; });
+      const originalSetModel = loop.setModel.bind(loop);
+      const setModelSpy = vi.spyOn(loop, 'setModel').mockImplementation(async (alias) => {
+        const result = await originalSetModel(alias);
+        prepared += 1;
+        if (prepared === 2) markBothPrepared();
+        return result;
+      });
+      const submitSpy = vi.spyOn(loop, 'submit');
+
+      const firstPut = call<{ prompt_id: string; accepted_as: string }>('PUT', `/api/v1/sessions/${id}/prompts/p_first`, {
+        content: [{ type: 'text', text: 'first' }],
+        model: loop.getModel(),
+      });
+      const secondPut = call<{ prompt_id: string; accepted_as: string }>('PUT', `/api/v1/sessions/${id}/prompts/p_second`, {
+        content: [{ type: 'text', text: 'second' }],
+        model: loop.getModel(),
+      });
+      try {
+        await bothPrepared;
+        const duringStartup = await call<{ active: unknown; queued: unknown[] }>('GET', `/api/v1/sessions/${id}/prompts`);
+        expect(duringStartup.body.data).toEqual({ active: null, queued: [] });
+        expect(submitSpy).not.toHaveBeenCalled();
+      } finally {
+        releaseMcp();
+      }
+
+      const [firstAck, secondAck] = await Promise.all([firstPut, secondPut]);
+      setModelSpy.mockRestore();
+      submitSpy.mockRestore();
+      expect(firstAck.body.data).toMatchObject({ prompt_id: 'p_first', accepted_as: 'turn' });
+      expect(secondAck.body.data).toMatchObject({ prompt_id: 'p_second', accepted_as: 'queue' });
+      try {
+        await vi.waitFor(() => {
+          expect(frames.some((frame) =>
+            frame['type'] === 'queue' &&
+            frame['session_id'] === id &&
+            (frame['inputs'] as { prompt_id: string }[]).some((item) => item.prompt_id === 'p_second'),
+          )).toBe(true);
+        });
+      } finally {
+        model.hold('first-turn').release();
+      }
+      await loop.settled();
+
+      const nonEmptyQueues = frames
+        .filter((frame) => frame['type'] === 'queue' && frame['session_id'] === id)
+        .map((frame) => (frame['inputs'] as { prompt_id: string }[]).map((item) => item.prompt_id))
+        .filter((inputs) => inputs.length > 0);
+      expect(nonEmptyQueues).toEqual([['p_second']]);
+      expect(model.requests('main').map((request) => request.userTextsSinceReply.at(-1))).toEqual(['first', 'second']);
+      model.verify();
+    } finally {
+      releaseMcp();
+      model.hold('first-turn').release();
+      ws.close();
+      await closeSessionById(server!.core.accessor, id);
+      await mcp.close();
+      await model.close();
+    }
+  });
 
   function stubUnreachableModel(): () => void {
     const actual = globalThis.fetch.bind(globalThis);

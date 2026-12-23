@@ -16,6 +16,10 @@ export interface StartKapProcessOptions {
   readonly onFrame?: (frame: KapFrame) => void;
 }
 
+export interface CloseKapProcessOptions {
+  readonly keepsRunning?: readonly number[];
+}
+
 export type KapStopMode = 'close' | 'crash';
 
 const LEFTOVER_AFTER_KILL_MS = 1_000;
@@ -54,8 +58,8 @@ export class KapProcess extends KapClient {
     return this.running.child.describe();
   }
 
-  close(): Promise<void> {
-    this.running.stopping ??= this.stop('close');
+  close(options: CloseKapProcessOptions = {}): Promise<void> {
+    this.running.stopping ??= this.stop('close', options.keepsRunning);
     return this.running.stopping;
   }
 
@@ -76,12 +80,14 @@ export class KapProcess extends KapClient {
     Object.assign(this.running, { child, ready, stopping: undefined });
   }
 
-  private async stop(mode: KapStopMode): Promise<void> {
+  private async stop(mode: KapStopMode, keepsRunning: readonly number[] = []): Promise<void> {
     const child = this.running.child;
     const exitedEarly = child.exited;
     let started: readonly ProcessEntry[] = [];
     try {
-      if (mode === 'close' && !exitedEarly) started = await childProcessTree(child.pid);
+      if (mode === 'close' && !exitedEarly) {
+        started = (await childProcessTree(child.pid)).filter((entry) => !staysOpen(entry, child.pid, keepsRunning));
+      }
       const exit = mode === 'crash' ? await child.forceKill() : await this.shutdown(child);
       await this.closeSockets();
       const blocked = await child.networkViolations();
@@ -134,6 +140,11 @@ async function launch(options: StartKapProcessOptions, port: string): Promise<{ 
     await child.forceKill();
     throw new TestkitError(`The KAP server failed to start\n${child.describe()}`, { cause });
   }
+}
+
+function staysOpen(entry: ProcessEntry, server: number | undefined, keepsRunning: readonly number[]): boolean {
+  const consoleSharedWithKeptCommands = keepsRunning.length > 0 && process.platform === 'win32' && entry.parent === server && /\\conhost\.exe\b/i.test(entry.command);
+  return consoleSharedWithKeptCommands || keepsRunning.includes(entry.group ?? entry.pid);
 }
 
 function killedByTest(exit: ProcessExit): boolean {

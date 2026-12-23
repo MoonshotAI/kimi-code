@@ -22,12 +22,20 @@ export const capabilityInstallOptionsSchema = z.object({
 });
 export type CapabilityInstallProgressWire = z.infer<typeof capabilityInstallProgressSchema>;
 
+export const capabilityUnsupportedReasonSchema = z.discriminatedUnion('code', [
+  z.object({ code: z.literal('macos') }),
+  z.object({ code: z.literal('macos-version'), min_version: z.string() }),
+  z.object({ code: z.literal('windows-x64') }),
+  z.object({ code: z.literal('platform') }),
+]);
+
 export const capabilityStatusSchema = z.object({
   id: z.string(),
   plugin_id: z.string().optional(),
   display_name: z.string(),
   description: z.string(),
   supported: z.boolean(),
+  unsupported_reason: capabilityUnsupportedReasonSchema.optional(),
   state: z.enum(['not_installed', 'partial', 'ready', 'unsupported']),
   version: z.string().optional(),
   steps: z.array(capabilityStepSchema),

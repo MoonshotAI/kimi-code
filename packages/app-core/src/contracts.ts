@@ -157,6 +157,12 @@ export type ResolveOpenThreadLink = () => OpenThreadLink | undefined;
 
 export const OpenThreadLinkKey: InjectionKey<ResolveOpenThreadLink> = Symbol('openThreadLink');
 
+export type OpenPluginLink = (rawUrl: string) => void;
+
+export type ResolveOpenPluginLink = () => OpenPluginLink | undefined;
+
+export const OpenPluginLinkKey: InjectionKey<ResolveOpenPluginLink> = Symbol('openPluginLink');
+
 export type OpenHtmlFileInPanel = (target: FileLinkTarget) => void;
 
 export type ResolveOpenHtmlFileInPanel = () => OpenHtmlFileInPanel | undefined;

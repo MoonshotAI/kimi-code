@@ -20,6 +20,8 @@ import {
   type NewSessionResponse,
   type PermissionOption,
   type ReadTextFileRequest,
+  type CreateElicitationRequest,
+  type CreateElicitationResponse,
   type RequestPermissionRequest,
   type RequestPermissionResponse,
   type SessionConfigOption,
@@ -35,10 +37,12 @@ import {
 } from '@agentclientprotocol/sdk';
 import { killProcessTree, kimiCliCommand, kimiCliEnv, TestProcess, TIMEOUTS, until, type TestHome } from '@moonshot-ai/testkit/fixtures';
 
+import type { DriverEvidence } from '../support/record-data';
 import { recordMode, REPLAY_TYPES, WireRecorder, type Recording } from '../support/replay';
 import { quote, TOOL_STATUS_WORDS } from '../support/steps';
 import {
   APPROVAL_PENDING,
+  APPROVAL_SUBAGENT,
   PLAN_REVIEW_PENDING,
   describeApproval,
   describeTodos,
@@ -52,6 +56,7 @@ import {
   wantedOutput,
   describeChanges,
   missingChanges,
+  wrongSubagent,
   type ApprovalExpectation,
   type Control,
   type ChangedLines,
@@ -91,6 +96,7 @@ const LONGEST_FRAME_LINE = 300;
 const UTF8_CONTINUATION_MASK = 0xc0;
 const UTF8_CONTINUATION_BITS = 0x80;
 
+const STEERING_METHOD = '_session/steering';
 const APPROVE_ONCE = 'approve_once';
 const APPROVE_ALWAYS = 'approve_always';
 const REJECT = 'reject';
@@ -121,7 +127,7 @@ const TERMINAL_SIGN_IN = 'kimi acp --login';
 
 const COMPACT_COMMAND = '/compact';
 const COMPACTION_DONE = 'Compaction completed.';
-const COMPACTION_FAILURES = ['Compaction cancelled.', 'Compaction is blocked'];
+const COMPACTION_FAILURES = ['Compaction cancelled.', 'Compaction failed:'];
 const SKILL_COMMAND = 'skill:';
 
 const MODEL_OPTION = 'model';
@@ -130,6 +136,7 @@ const THINKING_OPTION = 'thought_level';
 const SESSION_METHODS = [methods.client.session.update, methods.client.session.requestPermission];
 
 const EDITOR_CAPABILITY_METHODS = [
+  methods.client.elicitation.create,
   methods.client.fs.readTextFile,
   methods.client.fs.writeTextFile,
   methods.client.terminal.create,
@@ -151,7 +158,14 @@ interface Turn {
 interface PendingPermission {
   readonly params: RequestPermissionRequest;
   readonly requestId: JsonRpcId;
+  readonly form?: QuestionForm;
   answer(response: RequestPermissionResponse): void;
+}
+
+interface QuestionForm {
+  readonly message: string;
+  readonly fields: readonly { readonly key: string; readonly several: boolean; readonly choices: readonly { readonly value: string; readonly title: string }[] }[];
+  submit(response: CreateElicitationResponse): void;
 }
 
 interface Terminal {
@@ -231,6 +245,29 @@ function questionsOf(rawInput: unknown): string[] {
   });
 }
 
+function questionForm(params: CreateElicitationRequest): Pick<QuestionForm, 'message' | 'fields'> & { readonly sessionId: string; readonly toolCallId: string } {
+  const { sessionId, toolCallId } = params as { sessionId?: unknown; toolCallId?: unknown };
+  if (params.mode !== 'form' || typeof sessionId !== 'string' || typeof toolCallId !== 'string') {
+    throw new Error(`The editor can show only a form for a tool call in a session, but got ${JSON.stringify(params)}.`);
+  }
+  const { requestedSchema, message } = params as { requestedSchema: { properties?: Record<string, unknown> }; message: string };
+  const fields = Object.entries(requestedSchema.properties ?? {}).map(([key, schema]) => {
+    const several = property(schema, 'type') === 'array';
+    const offered: unknown = several ? property(property(schema, 'items'), 'anyOf') : property(schema, 'oneOf');
+    const choices = (Array.isArray(offered) ? offered : []).map((choice: unknown) => ({ value: String(property(choice, 'const')), title: String(property(choice, 'title')) }));
+    return { key, several, choices };
+  });
+  if (fields.length === 0 || fields.some(({ choices }) => choices.length === 0)) throw new Error(`The editor got a form with nothing to pick: ${JSON.stringify(requestedSchema)}.`);
+  return { sessionId, toolCallId, message, fields };
+}
+
+function filledForm({ fields }: QuestionForm, picked: readonly string[] | undefined): CreateElicitationResponse {
+  const [field] = fields;
+  if (picked === undefined || field === undefined) return { action: 'cancel' };
+  const values = field.choices.filter(({ title }) => picked.includes(title)).map(({ value }) => value);
+  return { action: 'accept', content: { [field.key]: field.several ? values : (values[0] ?? '') } };
+}
+
 function asksQuestion(pending: PendingPermission): boolean {
   return pending.params.toolCall.title === QUESTION_TOOL;
 }
@@ -280,7 +317,7 @@ function entriesOf(updates: readonly SessionUpdate[]): Entry[] {
   return entries;
 }
 
-const WAIT_STATUS = 'wait_status: ';
+const WAIT_STATUS = 'output_status: ';
 const ACP_WAIT_STATUS: { readonly [O in WaitOutcome]: string } = { finished: 'completed', interrupted: 'interrupted', 'timed out': 'timed_out' };
 
 export function repliesOf(updates: readonly SessionUpdate[]): string[] {
@@ -312,6 +349,11 @@ function approvalShows(toolCall: ToolCallUpdate, { name, target }: ApprovalExpec
   const texts = approvalTexts(toolCall);
   if (name !== 'Bash') return [...texts, ...approvalPaths(toolCall)].some((shown) => namesFile(shown, target, workspace));
   return property(toolCall.rawInput, 'command') === target || texts.some((text) => text === target || text.endsWith(`: ${target}`));
+}
+
+function approvalSubagent(toolCall: ToolCallUpdate): string | undefined {
+  const line = approvalTexts(toolCall).find((text) => text.startsWith(APPROVAL_SUBAGENT));
+  return line?.slice(APPROVAL_SUBAGENT.length);
 }
 
 function approvalChanges(toolCall: ToolCallUpdate): ChangedLines {
@@ -389,6 +431,7 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
   private sessionProblem: string | undefined;
   private turn: Turn | undefined;
   private readonly kimi: TerminalSignIn | undefined;
+  private steers = false;
   private terminalAuth: TerminalAuthMethod | undefined;
   private signedOut = false;
   private readonly wireLog: { readonly recorder: WireRecorder; readonly file: string } | undefined;
@@ -422,7 +465,27 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
           this.permissions.push({ params, requestId, answer });
         });
       });
-    this.connection = (bare ? session : this.withEditorCapabilities(session)).connect(this.stream());
+    this.connection = (bare ? session : this.withEditorCapabilities(this.withForms(session))).connect(this.stream());
+  }
+
+  private withForms(session: ReturnType<typeof client>): ReturnType<typeof client> {
+    return session.onRequest(methods.client.elicitation.create, ({ params, requestId }) => {
+      const form = questionForm(params);
+      if (!this.belongsToSession(form.sessionId, methods.client.elicitation.create)) return { action: 'cancel' };
+      return new Promise<CreateElicitationResponse>((submit) => {
+        const [field] = form.fields;
+        this.permissions.push({
+          params: {
+            sessionId: form.sessionId,
+            toolCall: { toolCallId: form.toolCallId, title: QUESTION_TOOL },
+            options: [...(field?.choices ?? []).map(({ title }, index) => ({ optionId: `q0_opt_${index}`, name: title, kind: 'allow_once' as const })), QUESTION_SKIP],
+          },
+          requestId,
+          form: { message: form.message, fields: form.fields, submit },
+          answer: () => submit({ action: 'cancel' }),
+        });
+      });
+    });
   }
 
   private belongsToSession(sessionId: string, message: string): boolean {
@@ -485,7 +548,7 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
       'the agent to answer initialize',
       this.connection.agent.request(methods.agent.initialize, {
         protocolVersion: PROTOCOL_VERSION,
-        clientCapabilities: this.bare ? { auth: { terminal: true } } : { fs: { readTextFile: true, writeTextFile: true }, terminal: true, session: { notices: {} }, auth: { terminal: true } },
+        clientCapabilities: this.bare ? { auth: { terminal: true } } : { fs: { readTextFile: true, writeTextFile: true }, elicitation: { form: {} }, terminal: true, session: { notices: {} }, auth: { terminal: true } },
       }),
     );
     if (initialized.protocolVersion !== PROTOCOL_VERSION) {
@@ -500,6 +563,7 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
       fork: (sessions?.fork ?? undefined) !== undefined,
       delete: (sessions?.delete ?? undefined) !== undefined,
     };
+    this.steers = property(property(initialized['_meta'], 'steering'), 'supported') === true;
     this.terminalAuth = initialized.authMethods?.find(offersTerminalSignIn);
     if (resume === undefined) {
       const session = await this.createSession('the agent to create a session');
@@ -616,6 +680,23 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
     await this.prompt(text, [attachment, { type: 'text', text }]);
   }
 
+  async steer(text: string): Promise<void> {
+    if (this.turnOver()) throw new Error(`steer() needs a running turn, but the product is idle.\n${this.describe()}`);
+    if (this.permissions.some(asksQuestion)) throw new Error(`steer() cannot reach the turn: ${QUESTION_PENDING}.\n${this.describe()}`);
+    if (this.permissions.length > 0) {
+      throw new Error(`steer() cannot send a message while an approval is pending; answer it with approve() or reject() first.\n${this.describe()}`);
+    }
+    if (!this.steers) throw new Error(`steer() needs ${STEERING_METHOD}, but kimi acp does not advertise it in initialize, so an editor offers no way to send a message while a turn runs.\n${this.describe()}`);
+    const answer = await this.response(
+      'the agent to take the message into the running turn',
+      this.connection.agent.request(STEERING_METHOD, { sessionId: this.sessionId, prompt: [{ type: 'text', text }] }),
+    );
+    if (property(answer, 'outcome') !== 'injected') {
+      throw new Error(`steer() sent ${JSON.stringify(text)}, but the agent did not take it into the running turn; it answered ${JSON.stringify(answer)}.\n${this.describe()}`);
+    }
+    this.prompts.push(text);
+  }
+
   private async prompt(text: string, prompt: ContentBlock[]): Promise<void> {
     const turn: Turn = { prompt: text, updates: this.updates.length, timeline: this.timeline.length, stopReason: undefined, rejection: undefined, done: false };
     this.turn = turn;
@@ -656,6 +737,10 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
     if (!approvalShows(toolCall, expectation, this.home.workspace)) {
       const shown = { title: toolCall.title, content: toolCall.content, rawInput: toolCall.rawInput, locations: toolCall.locations };
       throw new Error(`expectApproval() found an approval, but it does not show ${wanted}. The approval request shows:\n${JSON.stringify(shown, null, 2)}\n${this.describe()}`);
+    }
+    const from = approvalSubagent(toolCall);
+    if (expectation.from !== undefined && from !== expectation.from) {
+      throw new Error(`expectApproval() found the approval, but ${wrongSubagent(expectation.from, from)}. The approval request shows:\n${JSON.stringify(toolCall, null, 2)}\n${this.describe()}`);
     }
     const changes = approvalChanges(toolCall);
     const missing = missingChanges(expectation, changes);
@@ -705,11 +790,28 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
     if (choice === undefined) {
       throw new Error(`answer() found no option ${JSON.stringify(option)}. The question offers: ${offered.map((candidate) => JSON.stringify(candidate.name)).join(', ')}.\n${this.describe()}`);
     }
-    await this.answerQuestion(pending, choice.optionId);
+    if (pending.form?.fields[0]?.several === true) {
+      throw new Error(`answer() picks one option, but the form lets the user pick several options; use answerSeveral().\n${this.describe()}`);
+    }
+    await this.answerQuestion(pending, choice.optionId, [option]);
+  }
+
+  async answerSeveral(options: readonly string[]): Promise<void> {
+    const pending = await this.pendingQuestion('answerSeveral()');
+    const field = pending.form?.fields[0];
+    if (field === undefined) throw new Error(`answerSeveral() needs an editor that shows forms; a permission request takes a single option.\n${this.describe()}`);
+    if (this.askedQuestions(pending).length > 1) throw new Error(`answerSeveral() answers one question at a time, but the model asked several at once.\n${this.describe()}`);
+    if (!field.several) throw new Error(`answerSeveral() needs a question that lets the user pick several options, but this one takes one.\n${this.describe()}`);
+    for (const option of options) {
+      if (!field.choices.some(({ title }) => title === option)) {
+        throw new Error(`answerSeveral() found no option ${JSON.stringify(option)}. The question offers: ${field.choices.map(({ title }) => JSON.stringify(title)).join(', ')}.\n${this.describe()}`);
+      }
+    }
+    await this.answerQuestion(pending, '', options);
   }
 
   async dismissQuestion(): Promise<void> {
-    await this.answerQuestion(await this.pendingQuestion('dismissQuestion()'), QUESTION_SKIP.optionId);
+    await this.answerQuestion(await this.pendingQuestion('dismissQuestion()'), QUESTION_SKIP.optionId, undefined);
   }
 
   async setPermissionMode(mode: PermissionMode): Promise<void> {
@@ -773,11 +875,11 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
     await this.setConfigOption('setThinkingEffort()', option, effort);
   }
 
-  async compact(): Promise<void> {
+  async compact(instruction?: string): Promise<void> {
     if (!this.turnOver() || this.permissions.length > 0) {
       throw new Error(`compact() needs an idle product, but a turn is running or an approval is pending.\n${this.describe()}`);
     }
-    await this.send(COMPACT_COMMAND);
+    await this.send(instruction === undefined ? COMPACT_COMMAND : `${COMPACT_COMMAND} ${instruction}`);
     const turn = this.turn;
     if (turn === undefined) throw new Error(`compact() lost the /compact prompt.\n${this.describe()}`);
     const outcome = await this.wait('the agent to report that the compaction finished', () => {
@@ -787,7 +889,7 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
       return COMPACTION_FAILURES.some((failure) => said.includes(failure)) ? ('failed' as const) : undefined;
     });
     this.assertPromptValid();
-    if (outcome === 'failed') throw new Error(`compact() saw the compaction cancelled or blocked.\n${this.describe()}`);
+    if (outcome === 'failed') throw new Error(`compact() saw the compaction cancelled or failed.\n${this.describe()}`);
   }
 
   async fork(): Promise<void> {
@@ -1034,7 +1136,7 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
     return target;
   }
 
-  async stop(): Promise<void> {
+  async stop(evidence?: DriverEvidence): Promise<void> {
     const turn = this.turn;
     if (turn === undefined || turn.done) throw new Error(`stop() needs a running turn, but the product is idle.\n${this.describe()}`);
     if (this.permissions.some(asksQuestion)) {
@@ -1043,6 +1145,7 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
       );
     }
     await this.connection.agent.notify(methods.agent.session.cancel, { sessionId: this.sessionId });
+    if (evidence) evidence.input = 'cancel-notification';
     const unanswered: PendingPermission[] = [];
     const cancelPending = (): void => {
       for (const pending of this.permissions.splice(0)) {
@@ -1062,6 +1165,7 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
     if (turn.stopReason !== 'cancelled') {
       throw new Error(`stop() did not interrupt the turn: it ended with stop reason ${String(turn.stopReason)}.\n${this.describe()}`);
     }
+    if (evidence) evidence.observed = 'stopped';
   }
 
   async waitIdle(): Promise<void> {
@@ -1140,16 +1244,18 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
     throw mismatch(`expectTodos() wanted ${describeTodos(todos)}, but ${got}.\n${this.describe()}`, !!expected && !!plan && sameRows(plan, expected));
   }
 
-  async expectReply(text: string): Promise<void> {
+  async expectReply(text: string, evidence?: DriverEvidence): Promise<void> {
     const state = await this.wait(`the reply ${JSON.stringify(text)}`, () => {
       if (repliesOf(this.turnUpdates()).some((reply) => reply.includes(text))) return 'shown' as const;
       return this.turnOver() ? ('over' as const) : undefined;
     });
     if (state === 'over') {
       this.assertPromptValid();
+      if (evidence) evidence.observed = 'reply-missing';
       throw new Error(`expectReply() did not find ${JSON.stringify(text)} in an assistant reply. The turn ended and it shows:\n${this.describe()}`);
     }
     const times = repliesOf(this.turnUpdates()).reduce((sum, reply) => sum + reply.split(text).length - 1, 0);
+    if (evidence && times > 0) evidence.observed = times > 1 ? 'reply-repeated' : 'reply-found';
     if (times > 1) {
       throw new Error(`expectReply() found ${JSON.stringify(text)} ${times} times in the replies of this turn; it must appear exactly once.\n${this.describe()}`);
     }
@@ -1534,18 +1640,22 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
     if (asked.length === 0) {
       throw new Error(`answer() got a question for tool call ${toolCallId}, but the agent asked it before showing that tool call with its questions.\n${this.describe()}`);
     }
+    if (pending.form !== undefined && pending.form.message !== asked.join('\n')) {
+      throw new Error(`The form reads ${JSON.stringify(pending.form.message)}, but the model asked ${JSON.stringify(asked)}.\n${this.describe()}`);
+    }
     return asked;
   }
 
-  private async answerQuestion(pending: PendingPermission, optionId: string): Promise<void> {
+  private async answerQuestion(pending: PendingPermission, optionId: string, picked: readonly string[] | undefined): Promise<void> {
     this.permissions.shift();
     this.questionReplies.set(pending.params.toolCall.toolCallId, pending.requestId);
-    pending.answer({ outcome: { outcome: 'selected', optionId } });
+    if (pending.form === undefined) pending.answer({ outcome: { outcome: 'selected', optionId } });
+    else pending.form.submit(filledForm(pending.form, picked));
     await this.wait('the answer to the question to be sent', () => (this.answered.has(pending.requestId) ? true : undefined));
   }
 
   private missingEditorEvidence(tool: ToolView, expectation: ToolExpectation): string | undefined {
-    if (expectation.name === 'WaitFor' || expectation.status === 'rejected' || this.replayedTurn() || this.bare) return undefined;
+    if (expectation.name === 'TaskOutput' || expectation.status === 'rejected' || this.replayedTurn() || this.bare) return undefined;
     if (expectation.name === 'AskUserQuestion') {
       const reply = this.questionReplies.get(tool.id);
       return reply !== undefined && this.served.has(reply) ? undefined : 'the editor never answered a question for it';
@@ -1575,7 +1685,7 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
     const output = wantedOutput(expectation);
     return toolsOf(this.turnUpdates()).filter((tool) => {
       if (tool.name !== expectation.name || tool.status !== expectation.status) return false;
-      if (expectation.name === 'WaitFor') {
+      if (expectation.name === 'TaskOutput') {
         const outcome = waitOutcome(expectation);
         return outcome === undefined || tool.shownText.split('\n').some((line) => line.trim() === `${WAIT_STATUS}${ACP_WAIT_STATUS[outcome]}`);
       }

@@ -2,7 +2,17 @@
 import { noopTracer } from '../../contracts';
 import type { CredentialStore, Tracer } from '../../contracts';
 import { CONVERSATION_FRAME_TYPES, type ConversationFrame } from '../../conversation/types';
-import type { TaskCommandResult } from '../types';
+import type {
+  PluginWsBridgeHandlers,
+  PluginWsHookEventType,
+  PluginWsHookRegisterInput,
+  PluginWsHookResultInput,
+  PluginWsHookUnregisterInput,
+  PluginWsToolRegisterInput,
+  PluginWsToolResultInput,
+  PluginWsToolUnregisterInput,
+  TaskCommandResult,
+} from '../types';
 import type {
   WireAgentFeedFrame,
   WireEvent,
@@ -27,6 +37,13 @@ const SUBSCRIBE_RETRY_BASE_DELAY_MS = 250;
 const SUBSCRIBE_RETRY_MAX_DELAY_MS = 4_000;
 const SUBSCRIBE_RETRY_SLOW_DELAY_MS = 30_000;
 const PERMANENT_SUBSCRIBE_FAILURES: ReadonlySet<number> = new Set([40001, 40401, 40930]);
+
+function extractPluginCallId(record: Record<string, unknown>): string {
+  if (typeof record['call_id'] === 'string' && record['call_id'].length > 0) {
+    return record['call_id'];
+  }
+  return typeof record['request_id'] === 'string' ? record['request_id'] : '';
+}
 
 interface SubscribeRetry {
   sessionId: string;
@@ -64,6 +81,11 @@ interface PendingTaskCommand {
   reject(error: Error): void;
 }
 
+interface PendingPluginCommand {
+  resolve(result: TaskCommandResult): void;
+  reject(error: Error): void;
+}
+
 export interface DaemonEventSocketOptions {
   wsUrl: string;
   handlers: DaemonEventSocketHandlers;
@@ -80,8 +102,10 @@ export class DaemonEventSocket {
   private readonly taskOutputWatches = new Map<string, TaskOutputWatch>();
   private readonly pendingTaskWatches = new Map<string, TaskOutputWatch>();
   private readonly pendingTaskCommands = new Map<string, PendingTaskCommand>();
+  private readonly pendingPluginCommands = new Map<string, PendingPluginCommand>();
   private readonly pendingSubscribes = new Map<string, string>();
   private readonly subscribeRetries = new Map<string, SubscribeRetry>();
+  private pluginBridgeHandlers: PluginWsBridgeHandlers | null = null;
   private debugContext = false;
 
   private msgSeq = 0;
@@ -152,6 +176,7 @@ export class DaemonEventSocket {
       this.pendingSubscribes.clear();
       this.pendingTaskWatches.clear();
       this.failPendingTaskCommands();
+      this.failPendingPluginCommands();
       this.opts.handlers.onConnectionState(false);
       this.scheduleReconnect();
     };
@@ -278,6 +303,88 @@ export class DaemonEventSocket {
     });
   }
 
+  setPluginBridgeHandlers(handlers: PluginWsBridgeHandlers | null): void {
+    this.pluginBridgeHandlers = handlers;
+    if (handlers !== null && this.connected) {
+      handlers.onReconnected?.();
+    }
+  }
+
+  registerPluginTool(input: PluginWsToolRegisterInput): Promise<TaskCommandResult> {
+    return this.sendPluginCommand({
+      type: 'plugin.tool.register',
+      plugin_id: input.pluginId,
+      ...(input.sessionId !== undefined ? { session_id: input.sessionId } : {}),
+      name: input.name,
+      ...(input.overwrite !== undefined ? { overwrite: input.overwrite } : {}),
+      description: input.description,
+      parameters: input.parameters,
+      ...(input.hasPresent !== undefined ? { has_present: input.hasPresent } : {}),
+      ...(input.hasTitle !== undefined ? { has_title: input.hasTitle } : {}),
+    });
+  }
+
+  unregisterPluginTool(input: PluginWsToolUnregisterInput): Promise<TaskCommandResult> {
+    return this.sendPluginCommand({
+      type: 'plugin.tool.unregister',
+      plugin_id: input.pluginId,
+      ...(input.sessionId !== undefined ? { session_id: input.sessionId } : {}),
+      name: input.name,
+    });
+  }
+
+  sendPluginToolResult(input: PluginWsToolResultInput): void {
+    this.send({
+      type: 'plugin.tool.result',
+      call_id: input.callId,
+      ...(input.output !== undefined ? { output: input.output } : {}),
+      ...(input.result !== undefined ? { result: input.result } : {}),
+      ...(input.isError !== undefined ? { is_error: input.isError } : {}),
+      ...(input.error !== undefined ? { error: input.error } : {}),
+    });
+  }
+
+  registerPluginHook(input: PluginWsHookRegisterInput): Promise<TaskCommandResult> {
+    return this.sendPluginCommand({
+      type: 'plugin.hook.register',
+      hook_id: input.hookId,
+      plugin_id: input.pluginId,
+      ...(input.sessionId !== undefined ? { session_id: input.sessionId } : {}),
+      event: input.event,
+      ...(input.matcher !== undefined ? { matcher: input.matcher } : {}),
+    });
+  }
+
+  unregisterPluginHook(input: PluginWsHookUnregisterInput): Promise<TaskCommandResult> {
+    return this.sendPluginCommand({
+      type: 'plugin.hook.unregister',
+      hook_id: input.hookId,
+    });
+  }
+
+  sendPluginHookResult(input: PluginWsHookResultInput): void {
+    this.send({
+      type: 'plugin.hook.result',
+      call_id: input.callId,
+      ...(input.result !== undefined ? { result: input.result } : {}),
+      ...(input.error !== undefined ? { error: input.error } : {}),
+    });
+  }
+
+  private sendPluginCommand(payload: Record<string, unknown>): Promise<TaskCommandResult> {
+    if (!this.connected || !this.ws) {
+      return Promise.reject(new Error('WebSocket is not connected'));
+    }
+    const requestId = this.nextId();
+    return new Promise((resolve, reject) => {
+      this.pendingPluginCommands.set(requestId, { resolve, reject });
+      this.send({
+        ...payload,
+        request_id: requestId,
+      });
+    });
+  }
+
   close(): void {
     this.closed = true;
     this.connected = false;
@@ -286,6 +393,7 @@ export class DaemonEventSocket {
     this.clearSubscribeRetries();
     this.pendingSubscribes.clear();
     this.failPendingTaskCommands();
+    this.failPendingPluginCommands();
     if (this.reconnectTimer !== null) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
@@ -330,6 +438,7 @@ export class DaemonEventSocket {
     this.pendingSubscribes.clear();
     this.pendingTaskWatches.clear();
     this.failPendingTaskCommands();
+    this.failPendingPluginCommands();
     if (wasConnected) {
       this.opts.handlers.onConnectionState(false);
     }
@@ -381,6 +490,53 @@ export class DaemonEventSocket {
       this.onResponseFrame(frame as Record<string, unknown>);
       return;
     }
+    if (rawType === 'plugin.tool.call') {
+      const record = rawFrame as Record<string, unknown>;
+      const callId = extractPluginCallId(record);
+      if (!callId) return;
+      if (this.pluginBridgeHandlers === null) {
+        this.sendPluginToolResult({
+          callId,
+          error: 'Plugin UI host is not connected',
+          isError: true,
+        });
+        return;
+      }
+      this.pluginBridgeHandlers.onToolCall({
+        callId,
+        pluginId: typeof record['plugin_id'] === 'string' ? record['plugin_id'] : '',
+        toolName: typeof record['tool_name'] === 'string' ? record['tool_name'] : '',
+        args:
+          typeof record['args'] === 'object' && record['args'] !== null
+            ? (record['args'] as Record<string, unknown>)
+            : {},
+        sessionId: typeof record['session_id'] === 'string' ? record['session_id'] : '',
+        agentId: typeof record['agent_id'] === 'string' ? record['agent_id'] : '',
+      });
+      return;
+    }
+    if (rawType === 'plugin.hook.invoke') {
+      const record = rawFrame as Record<string, unknown>;
+      const callId = extractPluginCallId(record);
+      if (!callId) return;
+      if (this.pluginBridgeHandlers === null) {
+        this.sendPluginHookResult({ callId, result: null });
+        return;
+      }
+      const rawSessionId = record['session_id'];
+      this.pluginBridgeHandlers.onHookInvoke({
+        callId,
+        hookId: typeof record['hook_id'] === 'string' ? record['hook_id'] : '',
+        pluginId: typeof record['plugin_id'] === 'string' ? record['plugin_id'] : '',
+        event: record['event'] as PluginWsHookEventType,
+        ...(typeof rawSessionId === 'string' ? { sessionId: rawSessionId } : {}),
+        payload:
+          typeof record['payload'] === 'object' && record['payload'] !== null
+            ? (record['payload'] as Record<string, unknown>)
+            : {},
+      });
+      return;
+    }
     if (rawType === 'ping') {
       this.send({ type: 'pong' });
       return;
@@ -413,6 +569,7 @@ export class DaemonEventSocket {
     for (const watch of this.taskOutputWatches.values()) {
       this.sendTaskWatch(watch);
     }
+    this.pluginBridgeHandlers?.onReconnected?.();
   }
 
   private isStale(): boolean {
@@ -484,6 +641,12 @@ export class DaemonEventSocket {
       command.resolve({ code, msg });
       return;
     }
+    const pluginCommand = this.pendingPluginCommands.get(requestId);
+    if (pluginCommand !== undefined) {
+      this.pendingPluginCommands.delete(requestId);
+      pluginCommand.resolve({ code, msg });
+      return;
+    }
     const watch = this.pendingTaskWatches.get(requestId);
     if (watch === undefined) return;
     this.pendingTaskWatches.delete(requestId);
@@ -520,6 +683,14 @@ export class DaemonEventSocket {
     this.pendingTaskCommands.clear();
     for (const command of pending) {
       command.reject(new Error('WebSocket closed before the task command was answered'));
+    }
+  }
+
+  private failPendingPluginCommands(): void {
+    const pending = [...this.pendingPluginCommands.values()];
+    this.pendingPluginCommands.clear();
+    for (const command of pending) {
+      command.reject(new Error('WebSocket closed before the plugin command was answered'));
     }
   }
 

@@ -112,7 +112,7 @@ export class Markdown extends Container implements DomComponent {
     this.structure = undefined;
     this.childCache = undefined;
     for (const child of this.children) {
-      if (child instanceof PiMarkdown) child.setTheme(theme);
+      if (child instanceof PiMarkdown || child instanceof MermaidBlock) child.setTheme(theme);
     }
     if (this.element !== undefined) this.updateElement(this.element);
   }
@@ -176,14 +176,11 @@ export class Markdown extends Container implements DomComponent {
     element.style.paddingTop = hasText ? this.paddingY : 0;
     element.style.paddingBottom = element.style.paddingTop;
     const children = hasText ? this.children.map((child) => this.childElement(child)) : [];
-    const current = element.children;
-    if (children.length !== current.length || children.some((child, index) => child !== current[index])) {
-      element.replaceChildren(...children);
-    }
+    reconcileChildren(element, children);
   }
 
   private childElement(child: Component): Element {
-    if (child instanceof PiMarkdown) return child[DOM_ELEMENT]();
+    if (child instanceof PiMarkdown || child instanceof MermaidBlock) return child[DOM_ELEMENT]();
     let element = this.childElements.get(child);
     if (element === undefined) {
       element = new AnsiComponentElement(child);
@@ -222,6 +219,10 @@ export class Markdown extends Container implements DomComponent {
 
   private segmentComponent(segment: MermaidSegment, previous: Component | undefined): Component {
     if (segment.kind === 'mermaid') {
+      if (previous instanceof MermaidBlock && previous.matches(segment.body, segment.raw)) {
+        previous.setTheme(this.theme);
+        return previous;
+      }
       return new MermaidBlock(segment.body, segment.raw, this.paddingX, this.theme, this.options);
     }
     if (previous instanceof PiMarkdown) {
@@ -236,5 +237,20 @@ export class Markdown extends Container implements DomComponent {
       this.defaultTextStyle,
       this.options,
     );
+  }
+}
+
+function reconcileChildren(box: Box, desired: readonly Element[]): void {
+  const current = box.children;
+  if (current.length === desired.length && desired.every((child, index) => current[index] === child)) {
+    return;
+  }
+  const kept = new Set(desired);
+  for (let index = current.length - 1; index >= 0; index--) {
+    const child = current[index]!;
+    if (!kept.has(child)) child.remove();
+  }
+  for (const [index, child] of desired.entries()) {
+    if (current[index] !== child) box.insertBefore(child, current[index] ?? null);
   }
 }

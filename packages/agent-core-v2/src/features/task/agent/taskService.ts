@@ -10,9 +10,7 @@ import { IAgentStateService } from '#/agent/state/agentState';
 import { IAgentToolExecutorService, type AgentToolExecutionHandler } from '#/agent/toolExecutor/toolExecutor';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
-import { WAIT_FOR_FLAG_ID } from '#/features/task/tools/task-wait/flag';
 import { event2FromRecord } from '#/app/event/event2';
-import { IFlagService } from '#/app/flag/flag';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { IEventDispatcher } from '#/state/eventDispatcher';
@@ -20,7 +18,7 @@ import { ToolTimeoutError } from '@moonshot-ai/core/tool/types';
 import type { WireRecord } from '#/wire/record';
 import { IWireService } from '#/wire/wire';
 import { agentTaskInfo } from './handler';
-import { type AgentTaskOutputSnapshot, type AgentTaskOutputTail, IAgentTaskService } from './task';
+import { type AgentTaskIncrementalOutput, type AgentTaskOutputSnapshot, type AgentTaskOutputTail, IAgentTaskService, type SessionClosedError } from './task';
 import { taskKey, TaskStarted, TaskTerminated } from './taskOps';
 import { emptyOutputSnapshot, IAgentTaskOutputService } from './taskOutput';
 import { type AgentTaskInfo, type AgentTaskStatus, TERMINAL_STATUSES } from './types';
@@ -99,7 +97,7 @@ export interface IAgentTaskHistoryService {
 export const IAgentTaskHistoryService = createDecorator<IAgentTaskHistoryService>('agentTaskHistoryService');
 
 const SUBAGENT_BACKGROUND_TASK_NOTICE =
-  'You are running as a subagent: ending your turn is your final hand-off to the parent agent, and completion notifications that arrive after it reach no one. Do not end your turn while a background task whose result you need is still running. Keep waiting for it with WaitFor, calling it again after a timeout if needed, or run the command in the foreground with a suitable timeout instead. Still use the waiting time for other useful work on your task when you can.';
+  'You are running as a subagent: ending your turn is your final hand-off to the parent agent, and completion notifications that arrive after it reach no one. Do not end your turn while a background task whose result you need is still running. Keep waiting for it with TaskOutput(task_id=..., timeout=...), calling it again after a timeout if needed, or run the command in the foreground with a suitable timeout instead. Still use the waiting time for other useful work on your task when you can.';
 
 export class AgentTaskHistoryService extends Service implements IAgentTaskHistoryService {
   declare readonly _serviceBrand: undefined;
@@ -112,7 +110,6 @@ export class AgentTaskHistoryService extends Service implements IAgentTaskHistor
     @IWireService private readonly wire: IWireService,
     @IAgentStateService private readonly states: IAgentStateService,
     @IAgentReminderService reminder: IAgentReminderService,
-    @IFlagService flags: IFlagService,
     @IAgentToolRegistryService tools: IAgentToolRegistryService,
     @IAgentToolPolicyService policy: IAgentToolPolicyService,
     @IAgentLoopService loop: IAgentLoopService,
@@ -127,9 +124,8 @@ export class AgentTaskHistoryService extends Service implements IAgentTaskHistor
         reminder.register('subagent_background_task', ({ lastInjectedAt }) => {
           if (
             lastInjectedAt !== null ||
-            !flags.enabled(WAIT_FOR_FLAG_ID) ||
-            tools.resolve('WaitFor') === undefined ||
-            !policy.isToolActive('WaitFor')
+            tools.resolve('TaskOutput') === undefined ||
+            !policy.isToolActive('TaskOutput')
           ) return undefined;
           return SUBAGENT_BACKGROUND_TASK_NOTICE;
         }),
@@ -163,12 +159,17 @@ export class AgentTaskHistoryService extends Service implements IAgentTaskHistor
 }
 
 const BACKGROUND_TASKS_AFTER_COMPACTION_VARIANT = 'background_tasks_after_compaction';
+const DEFAULT_INCREMENTAL_NEW_BYTES = 32 * 1024;
+const DEFAULT_INCREMENTAL_OLD_LINES = 20;
+const MAX_OLD_CONTEXT_BYTES = 4 * 1024;
 
 export class AgentTaskRequestService extends Service implements IAgentTaskService {
   declare readonly _serviceBrand: undefined;
   private readonly _onDidChangeTask = this._register(new Emitter<AgentTaskInfo>());
   readonly onDidChangeTask = this._onDidChangeTask.event;
   private readonly pendingChanges = new Set<AgentToolExecutionHandler>();
+  private readonly outputReadCursors = new Map<string, number>();
+  private readonly knownOutputSizes = new Map<string, number>();
   private disposed = false;
 
   constructor(
@@ -191,7 +192,7 @@ export class AgentTaskRequestService extends Service implements IAgentTaskServic
         return [
           'Background tasks are still running after context compaction:',
           ...taskLines,
-          'They remain running in the harness and each sends a <notification> when it completes. Use TaskList or TaskOutput to check their status; do not start duplicate tasks.',
+          'They remain running in the harness and each sends a <notification> when it completes. Use TaskList to list them, or TaskOutput(task_id=..., timeout=0) for a non-blocking status and incremental-output snapshot; do not start duplicate tasks.',
         ].join('\n');
       }),
     );
@@ -205,6 +206,8 @@ export class AgentTaskRequestService extends Service implements IAgentTaskServic
       dispose: () => {
         this.disposed = true;
         this.pendingChanges.clear();
+        this.outputReadCursors.clear();
+        this.knownOutputSizes.clear();
       },
     });
   }
@@ -255,8 +258,8 @@ export class AgentTaskRequestService extends Service implements IAgentTaskServic
     return this.getTask(taskId);
   }
 
-  async stop(taskId: string, reason?: string): Promise<AgentTaskInfo | undefined> {
-    const trimmed = reason?.trim();
+  async stop(taskId: string, reason?: string | SessionClosedError): Promise<AgentTaskInfo | undefined> {
+    const trimmed = typeof reason === 'string' ? reason.trim() : reason;
     await this.toolExecutor.handler(taskId)?.stop(trimmed === '' ? undefined : trimmed);
     return this.getTask(taskId);
   }
@@ -279,6 +282,7 @@ export class AgentTaskRequestService extends Service implements IAgentTaskServic
   async getOutputSnapshot(taskId: string, maxPreviewBytes: number): Promise<AgentTaskOutputSnapshot> {
     const live = this.toolExecutor.handler(taskId)?.output(maxPreviewBytes);
     if (live !== undefined) {
+      this.knownOutputSizes.set(taskId, live.totalBytes);
       return {
         outputPath: live.path,
         outputSizeBytes: live.totalBytes,
@@ -289,14 +293,83 @@ export class AgentTaskRequestService extends Service implements IAgentTaskServic
       };
     }
     const persisted = await this.outputs.readTaskOutputSnapshot(taskId, maxPreviewBytes);
-    return persisted === undefined ? emptyOutputSnapshot() : { ...persisted, fullOutputAvailable: true };
+    if (persisted === undefined) return emptyOutputSnapshot();
+    this.knownOutputSizes.set(taskId, persisted.outputSizeBytes);
+    return { ...persisted, fullOutputAvailable: true };
+  }
+
+  outputSizeBytes(taskId: string): number | undefined {
+    const live = this.toolExecutor.handler(taskId)?.output(0);
+    if (live !== undefined) return live.totalBytes;
+    return this.knownOutputSizes.get(taskId);
+  }
+
+  async readIncrementalOutput(
+    taskId: string,
+    maxNewBytes = DEFAULT_INCREMENTAL_NEW_BYTES,
+    oldLines = DEFAULT_INCREMENTAL_OLD_LINES,
+  ): Promise<AgentTaskIncrementalOutput | undefined> {
+    if (this.getTask(taskId) === undefined) return undefined;
+    const newCap = Math.max(1, Math.trunc(maxNewBytes));
+    const contextLineCap = Math.max(0, Math.trunc(oldLines));
+    const livePath = this.toolExecutor.handler(taskId)?.output(0).path;
+    const outputPath = livePath ?? (await this.outputs.readTaskOutputSnapshot(taskId, 0))?.outputPath;
+    const tail = await this.readOutputTail(taskId, newCap + MAX_OLD_CONTEXT_BYTES + 8);
+    const data = tail.data;
+    const baseOffset = tail.offset;
+    const totalBytes = baseOffset + data.byteLength;
+    this.knownOutputSizes.set(taskId, totalBytes);
+    const safeEndOffset = safeUtf8End(data);
+    const safeTotal = baseOffset + safeEndOffset;
+    const previousCursor = this.outputReadCursors.get(taskId);
+    const hasCursor = previousCursor !== undefined && previousCursor >= 0 && previousCursor <= safeTotal;
+    const anchor = hasCursor ? previousCursor : safeTotal;
+    const newStart = hasCursor
+      ? Math.max(baseOffset, anchor, safeTotal - newCap)
+      : Math.max(baseOffset, safeTotal - newCap);
+    const omittedBytes = hasCursor ? newStart - anchor : newStart;
+    const oldEnd = hasCursor ? Math.max(baseOffset, anchor) : newStart;
+    const oldStart = Math.max(baseOffset, oldEnd - MAX_OLD_CONTEXT_BYTES);
+
+    this.outputReadCursors.set(taskId, safeTotal);
+
+    const oldSlice = alignUtf8Slice(
+      data.subarray(oldStart - baseOffset, oldEnd - baseOffset),
+      oldStart > baseOffset,
+      oldEnd < safeTotal,
+    );
+    const newSlice = alignUtf8Slice(
+      data.subarray(newStart - baseOffset, safeEndOffset),
+      newStart > baseOffset,
+      false,
+    );
+    const decoder = new TextDecoder();
+
+    return {
+      outputPath,
+      outputSizeBytes: totalBytes,
+      previousCursorBytes: hasCursor ? previousCursor : undefined,
+      oldEndBytes: oldEnd,
+      newStartBytes: newStart,
+      cursorBytes: safeTotal,
+      oldOutput: tailLines(decoder.decode(oldSlice), contextLineCap, oldStart > baseOffset),
+      newOutput: decoder.decode(newSlice),
+      newOutputBytes: newSlice.byteLength,
+      omittedBytes,
+      truncated: omittedBytes > 0,
+      fullOutputAvailable: outputPath !== undefined,
+    };
   }
 
   async readOutputTail(taskId: string, maxBytes: number): Promise<AgentTaskOutputTail> {
     const persisted = await this.outputs.readTaskOutputTail(taskId, maxBytes);
-    if (persisted !== undefined) return persisted;
+    if (persisted !== undefined) {
+      this.knownOutputSizes.set(taskId, persisted.offset + persisted.data.byteLength);
+      return persisted;
+    }
     const live = this.toolExecutor.handler(taskId)?.output(maxBytes);
     if (live === undefined) return { offset: 0, data: new Uint8Array() };
+    this.knownOutputSizes.set(taskId, live.totalBytes);
     const data = Buffer.from(live.preview, 'utf-8');
     return { offset: live.totalBytes - data.byteLength, data };
   }
@@ -311,4 +384,43 @@ export class AgentTaskRequestService extends Service implements IAgentTaskServic
     if (tailChars === 0) return output;
     return output.slice(codePointBoundaryStart(output, Math.max(0, output.length - tailChars)));
   }
+}
+
+function safeUtf8End(data: Uint8Array): number {
+  const end = data.byteLength;
+  if (end === 0) return 0;
+  let lead = end - 1;
+  const minLead = Math.max(0, end - 4);
+  while (lead > minLead && (data[lead]! & 0xc0) === 0x80) lead--;
+  return lead + utf8SequenceLength(data[lead]!) > end ? lead : end;
+}
+
+function alignUtf8Slice(slice: Uint8Array, skipPartialStart: boolean, trimPartialEnd: boolean): Uint8Array {
+  let start = 0;
+  let end = slice.byteLength;
+  if (skipPartialStart) {
+    while (start < end && (slice[start]! & 0xc0) === 0x80) start++;
+  }
+  if (trimPartialEnd && end > start) {
+    let lead = end - 1;
+    while (lead > start && (slice[lead]! & 0xc0) === 0x80) lead--;
+    if (lead + utf8SequenceLength(slice[lead]!) > end) end = lead;
+  }
+  return slice.subarray(start, end);
+}
+
+function utf8SequenceLength(byte: number): number {
+  if (byte < 0x80) return 1;
+  if ((byte & 0xe0) === 0xc0) return 2;
+  if ((byte & 0xf0) === 0xe0) return 3;
+  if ((byte & 0xf8) === 0xf0) return 4;
+  return 1;
+}
+
+function tailLines(text: string, maxLines: number, dropPartialFirstLine: boolean): string {
+  if (text.length === 0 || maxLines <= 0) return '';
+  let lines = text.split('\n');
+  if (dropPartialFirstLine && lines.length > 1) lines = lines.slice(1);
+  if (text.endsWith('\n')) lines.pop();
+  return lines.slice(-maxLines).join('\n');
 }

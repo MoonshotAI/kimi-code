@@ -66,14 +66,31 @@ import type {
   oauthLogoutResponseSchema,
   oauthManagedWorkspaceSchema,
   oauthManagedWorkspacesResultSchema,
+  oauthQuotaResetCardEligibilityResultSchema,
+  oauthQuotaResetCardSchema,
+  oauthQuotaResetCardsResultSchema,
+  oauthQuotaResetCardUseResultSchema,
   oauthRegionResultSchema,
   oauthWorkspaceSwitchResponseSchema,
   pendingProjectMessageSchema,
   pingMessageSchema,
+  listPluginsResponseSchema,
   pluginCapabilitiesSchema,
+  pluginDiagnosticReportResponseSchema,
+  pluginFsListResponseSchema,
+  pluginFsMutationResponseSchema,
+  pluginFsReadResponseSchema,
+  pluginInfoSchema,
+  pluginKvGetResponseSchema,
+  pluginKvListResponseSchema,
+  pluginCustomMarketplaceSchema,
   pluginMarketplaceEntrySchema,
+  pluginMarketplaceResponseSchema,
   pluginMcpServerInfoSchema,
+  pluginMcpToolCallResponseSchema,
+  pluginNetFetchResponseSchema,
   pluginSkillInfoSchema,
+  pluginStaticAgentInfoSchema,
   pluginSummarySchema,
   projectChangeAreaSchema,
   projectDetailSchema,
@@ -84,12 +101,19 @@ import type {
   projectSessionActionResponseSchema,
   projectSummarySchema,
   projectThreadSchema,
+  pluginUiGovernanceWireSchema,
+  pluginUiManifestWireSchema,
+  pluginUiPermissionsWireSchema,
+  pluginUiSettingWireSchema,
+  pluginWorktreeCheckMergedResponseSchema,
+  resolvedPluginSettingsResponseSchema,
   promptSkillActivationSchema,
   promptSteerResultSchema,
   promptSubmissionSchema,
   promptSubmitResultSchema,
   providerCatalogItemSchema,
   providerCollectionActionBodySchema,
+  pendingInteractionSchema,
   providerConfigResponseSchema,
   pushEventSchema,
   questionAnswerSchema,
@@ -113,6 +137,9 @@ import type {
   sessionWarningsResponseSchema,
   sessionWorkspaceGroupSchema,
   sessionWorktreeSchema,
+  skillEntrySchema,
+  skillFileContentSchema,
+  skillFileEntrySchema,
   sshConfigHostsResponseSchema,
   taskEventMessageSchema,
   taskListMessageSchema,
@@ -277,6 +304,8 @@ export type WireQuestionResponse = z.infer<typeof questionResponseSchema>;
 
 export type WireInteraction = z.infer<typeof interactionEventMessageSchema>;
 
+export type WirePendingInteraction = z.infer<typeof pendingInteractionSchema>;
+
 export type WireTaskState = z.infer<typeof taskStateSchema>;
 
 export type WireTaskEvent = z.infer<typeof taskEventMessageSchema>;
@@ -375,6 +404,16 @@ export type WireManagedWorkspacesResult = z.infer<typeof oauthManagedWorkspacesR
 
 export type WireWorkspaceSwitchResult = z.infer<typeof oauthWorkspaceSwitchResponseSchema>;
 
+export type WireQuotaResetCard = z.infer<typeof oauthQuotaResetCardSchema>;
+
+export type WireQuotaResetCardsResult = z.infer<typeof oauthQuotaResetCardsResultSchema>;
+
+export type WireQuotaResetCardEligibilityResult = z.infer<
+  typeof oauthQuotaResetCardEligibilityResultSchema
+>;
+
+export type WireQuotaResetCardUseResult = z.infer<typeof oauthQuotaResetCardUseResultSchema>;
+
 export type WireFileMeta = z.infer<typeof fileMetaSchema>;
 
 export type WireServerFrame =
@@ -387,15 +426,57 @@ export type WireCapabilityInstallProgress = z.infer<typeof capabilityInstallProg
 
 export type WireCapabilityStatus = z.infer<typeof capabilityStatusSchema>;
 
+export type WireSkillEntry = z.infer<typeof skillEntrySchema>;
+export type WireSkillFileEntry = z.infer<typeof skillFileEntrySchema>;
+export type WireSkillFileContent = z.infer<typeof skillFileContentSchema>;
+
 export type WirePluginSummary = z.infer<typeof pluginSummarySchema>;
 
+export type WireListPluginsResponse = z.infer<typeof listPluginsResponseSchema>;
+
+export type WirePluginInfo = z.infer<typeof pluginInfoSchema>;
+
 export type WirePluginSkillInfo = z.infer<typeof pluginSkillInfoSchema>;
+
+export type WirePluginStaticAgentInfo = z.infer<typeof pluginStaticAgentInfoSchema>;
 
 export type WirePluginMcpServerInfo = z.infer<typeof pluginMcpServerInfoSchema>;
 
 export type WirePluginCapabilities = z.infer<typeof pluginCapabilitiesSchema>;
 
 export type WirePluginMarketplaceEntry = z.infer<typeof pluginMarketplaceEntrySchema>;
+
+export type WirePluginMarketplaceResponse = z.infer<typeof pluginMarketplaceResponseSchema>;
+
+export type WireCustomPluginMarketplace = z.infer<typeof pluginCustomMarketplaceSchema>;
+
+export type WirePluginUiPermissions = z.infer<typeof pluginUiPermissionsWireSchema>;
+
+export type WirePluginUiSetting = z.infer<typeof pluginUiSettingWireSchema>;
+
+export type WirePluginUiManifest = z.infer<typeof pluginUiManifestWireSchema>;
+
+export type WirePluginUiGovernance = z.infer<typeof pluginUiGovernanceWireSchema>;
+
+export type WireResolvedPluginSettings = z.infer<typeof resolvedPluginSettingsResponseSchema>;
+
+export type WirePluginKvList = z.infer<typeof pluginKvListResponseSchema>;
+
+export type WirePluginKvGet = z.infer<typeof pluginKvGetResponseSchema>;
+
+export type WirePluginFsReadResponse = z.infer<typeof pluginFsReadResponseSchema>;
+
+export type WirePluginFsMutationResponse = z.infer<typeof pluginFsMutationResponseSchema>;
+
+export type WirePluginFsListResponse = z.infer<typeof pluginFsListResponseSchema>;
+
+export type WirePluginWorktreeCheckMergedResponse = z.infer<typeof pluginWorktreeCheckMergedResponseSchema>;
+
+export type WirePluginDiagnosticReportResponse = z.infer<typeof pluginDiagnosticReportResponseSchema>;
+
+export type WirePluginMcpToolCallResponse = z.infer<typeof pluginMcpToolCallResponseSchema>;
+
+export type WirePluginNetFetchResponse = z.infer<typeof pluginNetFetchResponseSchema>;
 
 export type WireMcpAuthStatus = z.infer<typeof mcpServerAuthStatusSchema>;
 
@@ -404,6 +485,44 @@ export type WireMcpServerAuthInspection = z.infer<typeof mcpServerInspectionSche
 export type WireMcpServerLocator = z.infer<typeof mcpServerLocatorSchema>;
 
 export type WireMcpAuthBeginResult = z.infer<typeof mcpServerAuthBeginResultSchema>;
+
+export interface WireMcpEntry {
+  name: string;
+  source: 'custom' | 'plugin' | 'managed';
+  scope: 'global' | 'project';
+  config_path?: string;
+  project_id?: string;
+  project_dir?: string;
+  plugin?: { id: string; name: string };
+  description?: string;
+  transport: 'stdio' | 'http' | 'sse';
+  summary: string;
+  enabled: boolean;
+  editable: boolean;
+  managed: boolean;
+  overridden_by?: { source: 'managed' };
+}
+
+export type WireMcpEditTarget =
+  | { scope: 'global' }
+  | { scope: 'project'; project_id: string };
+
+export interface WireMcpEntryContent {
+  name: string;
+  scope: 'global' | 'project';
+  config_path: string;
+  entry: Record<string, unknown>;
+}
+
+export interface WireMcpParseResult {
+  servers: { name: string; transport: 'stdio' | 'http' | 'sse'; entry: Record<string, unknown> }[];
+  errors: {
+    server?: string;
+    code: 'invalid-json' | 'empty' | 'missing-name' | 'missing-field' | 'unknown-type' | 'unsupported-type' | 'invalid-value';
+    field?: string;
+    message: string;
+  }[];
+}
 
 export type WireSessionCancelResult = z.infer<typeof sessionCancelResponseSchema>;
 

@@ -5,6 +5,7 @@ import { Error2, ErrorCodes } from '#/errors';
 
 import type {
   PluginCapabilityState,
+  PluginGitMetadata,
   PluginGithubMetadata,
   PluginOrigin,
   PluginSource,
@@ -22,9 +23,11 @@ export interface InstalledRecord {
   readonly enabled: boolean;
   readonly installedAt: string;
   readonly updatedAt?: string;
+  readonly installedContentHash?: string;
   readonly originalSource?: string;
   readonly capabilities?: PluginCapabilityState;
   readonly github?: PluginGithubMetadata;
+  readonly git?: PluginGitMetadata;
 }
 
 export interface InstalledFile {

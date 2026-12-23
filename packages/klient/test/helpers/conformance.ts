@@ -18,6 +18,7 @@ import { ISessionSkillCatalog } from '@moonshot-ai/agent-core-v2/features/skill/
 import { IAgentLifecycleService } from '@moonshot-ai/agent-core-v2/session/agentLifecycle/agentLifecycle';
 import { IWireService } from '@moonshot-ai/agent-core-v2/wire/wire';
 import { streamLlmRequest } from '@moonshot-ai/core/llm/stream';
+import { createModelCatalog } from '@moonshot-ai/testkit/services';
 import { deferred, slashPathOf } from '@moonshot-ai/testkit/fixtures';
 import {
   bash,
@@ -545,8 +546,12 @@ export function defineKlientConformance(
           domain, (await config.inspect(domain)).userValue,
         ])),
       );
-      const url = 'https://registry.example.test/api.json';
+      const catalog = createModelCatalog();
+      const url = catalog.url;
       const baseUrl = 'https://owned.example.test/v1';
+      catalog.providers({
+        owned: { id: 'owned', name: 'Owned', type: 'openai', api: baseUrl, models: { m1: { id: 'm1' } } },
+      });
       try {
         await config.replaceSections({
           sections: {
@@ -559,28 +564,22 @@ export function defineKlientConformance(
           },
         });
         setModelsDevUpstreamForTest({
-          fetchImpl: async () => {
+          fetchImpl: async (input, init) => {
             await config.set({
               domain: 'providerRegistries',
               patch: { owned: { apiKey: 'second-example-key' } },
             });
-            return Response.json({
-              owned: {
-                id: 'owned',
-                name: 'Owned',
-                type: 'openai',
-                api: baseUrl,
-                models: { m1: { id: 'm1' } },
-              },
-            });
+            return catalog.fetch(input, init);
           },
         });
         await kosong.importCustomRegistry({ url, setDefaultWhenUnset: false });
+        catalog.verify();
         await config.reload();
         const registries = await config.inspect<Record<string, { apiKey?: string }>>('providerRegistries');
         expect(registries.userValue?.['owned']?.apiKey).toBe('second-example-key');
       } finally {
         resetModelsDevUpstreamForTest();
+        await catalog.close();
         await config.replaceSections({ sections: before });
       }
     });

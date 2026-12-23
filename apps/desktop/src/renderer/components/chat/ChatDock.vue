@@ -67,7 +67,7 @@ const emit = defineEmits<ComposerEmits & {
   'close-dock-panel': [];
 }>();
 
-const { t } = useI18n();
+const { t, locale } = useI18n();
 const { confirm, isConfirmOpen } = useConfirmDialog();
 const { fontScale } = useAppearance();
 
@@ -127,13 +127,7 @@ const goalStatusLabel = computed(() => {
 });
 
 const goalWallClockLabel = computed(() =>
-  goal.value
-    ? formatDuration(goal.value.wallClockMs, {
-        h: t('status.timeUnitHour'),
-        m: t('status.timeUnitMinute'),
-        s: t('status.timeUnitSecond'),
-      })
-    : '',
+  goal.value ? formatDuration(goal.value.wallClockMs, locale.value) : '',
 );
 
 async function onGoalCancel(): Promise<void> {
@@ -188,6 +182,7 @@ const composerRef = ref<{
   insertScreenshotAnnotation: (file: File, comment: string) => void;
   addFiles: (files: File[]) => void;
   loadAttachmentsForEdit: (atts: TurnAttachment[]) => void;
+  fillDraft?: (value: string, mode?: 'replace' | 'append') => boolean | void;
   restoreDraftEntries: (entries: AttachmentEntry[]) => void;
   focus: () => void;
   clearAfterDispatch: (expectedSnapshot?: ComposerDocumentSnapshot) => void;
@@ -219,6 +214,12 @@ function onPillClick(panel: 'bash' | 'subagent' | 'todos' | 'goal' | 'plan', e: 
 function loadForEdit(value: string, snapshot?: ComposerDocumentSnapshot): boolean {
   if (!composerRef.value) return false;
   composerRef.value.loadForEdit(value, snapshot);
+  return true;
+}
+
+function fillDraft(value: string, mode: 'replace' | 'append' = 'replace'): boolean {
+  if (!composerRef.value?.fillDraft) return false;
+  composerRef.value.fillDraft(value, mode);
   return true;
 }
 
@@ -450,7 +451,7 @@ onUnmounted(() => {
   workBodyResizeObserver = null;
 });
 
-defineExpose({ loadForEdit, rememberInHistory, insertQuote, insertScreenshotAnnotation, insertPathMention, addFiles, hasInsertableComposer, loadAttachmentsForEdit, restoreDraftEntries, focus, openModelMenu: (targetSid?: string) => composerRef.value?.openModelMenu?.(targetSid), anyPopupOpen, isEmpty, clearAfterDispatch });
+defineExpose({ loadForEdit, fillDraft, rememberInHistory, insertQuote, insertScreenshotAnnotation, insertPathMention, addFiles, hasInsertableComposer, loadAttachmentsForEdit, restoreDraftEntries, focus, openModelMenu: (targetSid?: string) => composerRef.value?.openModelMenu?.(targetSid), anyPopupOpen, isEmpty, clearAfterDispatch });
 </script>
 
 <template>

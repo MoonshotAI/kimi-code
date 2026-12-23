@@ -9,6 +9,7 @@ import {
   type AppSession,
   type AppWorkspace,
   type AppWorktreeHeldPrompt,
+  type AppWorktreeSetup,
   type PromptDelivery,
   type SessionWorktreeAction,
   type SessionWorktreeRetryInput,
@@ -23,6 +24,10 @@ import {
 } from '@moonshot-ai/app-core/lib';
 import type { SessionUrlMode } from '@moonshot-ai/app-core/lib';
 import { buildPromptContent, buildPromptMetadata, promptFromSentContent } from '../lib/browserReferenceSubmission';
+import {
+  hasUnresolvedPluginReferences,
+  resolvePromptPluginReferences,
+} from '../plugins/pluginReferences';
 import { hasUnresolvedSessionReferences, resolveSessionReferences } from '../lib/sessionReferences';
 import { markDraftPromotion } from './draftPromotion';
 import { newPromptId } from './promptId';
@@ -33,7 +38,7 @@ import { submitWithNetworkRetry } from './submitRetry';
 import type { ChatGateVerdict } from '../lib/chatGate';
 import { consumeSessionIntent, track, type SessionCreatedSource } from '../contracts';
 import { useNewSessionEnvironment } from '../composables/useNewSessionEnvironment';
-import { modeStore } from '../stores/mode';
+import { markPluginDevPending, modeStore } from '../stores/mode';
 import { modelsStore } from '../stores/models';
 import { permissionsStore } from '../stores/permissions';
 import { movedQueue, promptStore } from '../stores/prompt';
@@ -59,6 +64,10 @@ const MAX_QUEUE_FLUSH_FAILURES = 3;
 const PROMPT_NOT_FOUND_CODE = 40402;
 const WORKSPACE_NOT_FOUND_CODE = 40410;
 const VALIDATION_FAILED_CODE = 40001;
+
+function sameSetup(a: AppWorktreeSetup | undefined, b: AppWorktreeSetup | undefined): boolean {
+  return a?.purpose === b?.purpose && a?.startedAt === b?.startedAt;
+}
 
 export interface PromptPipelineDeps {
   sideChat: UseSideChat;
@@ -93,7 +102,7 @@ export interface PromptPipelineDeps {
   watchDraftEntry: () => () => boolean;
 }
 
-export function usePromptPipeline(deps: PromptPipelineDeps) {
+export function createPromptPipeline(deps: PromptPipelineDeps) {
   const {
     sideChat,
     modelProvider,
@@ -278,22 +287,22 @@ export function usePromptPipeline(deps: PromptPipelineDeps) {
     return modelProvider.activateSkill(skillName, args, attachments, sid, opts);
   }
 
-  function applyWorktreeSession(session: AppSession): void {
-    sessionsStore().updateSession(session.id, (current) => ({
-      ...current,
-      cwd: session.cwd,
-      worktree: session.worktree,
-    }));
-    syncWorktreeHold(session.id);
-  }
-
   async function runSessionWorktreeAction(
     sid: string,
     action: SessionWorktreeAction,
     input?: SessionWorktreeRetryInput,
   ): Promise<boolean> {
     try {
-      applyWorktreeSession(await getClientApi().sessionWorktreeAction(sid, action, input));
+      const before = sessionOf(sid)?.worktree?.setup;
+      const session = await getClientApi().sessionWorktreeAction(sid, action, input);
+      const live = sessionOf(sid)?.worktree?.setup;
+      const reply = session.worktree?.setup;
+      const unchanged = sameSetup(before, live) && before?.status === live?.status;
+      const finishesLiveSetup = live?.status === 'running' && sameSetup(live, reply) && reply?.status !== 'running';
+      if (unchanged || finishesLiveSetup) {
+        sessionsStore().updateSession(sid, current => ({ ...current, cwd: session.cwd, worktree: session.worktree }));
+        syncWorktreeHold(sid);
+      }
       return true;
     } catch (err) {
       pushOperationFailure('sessionWorktree', err, { sessionId: sid });
@@ -331,7 +340,11 @@ export function usePromptPipeline(deps: PromptPipelineDeps) {
   ): Promise<{ session: AppSession; workspaceId: string | undefined }> {
     const api = getClientApi();
     const worktree = opts?.local === true ? undefined : useNewSessionEnvironment().worktreeRequest(ws.id);
-    const request = worktree === undefined ? { cwd: ws.root, model } : { cwd: ws.root, model, worktree };
+    const request = {
+      cwd: ws.root,
+      model,
+      ...(worktree !== undefined ? { worktree } : {}),
+    };
     const workspaceId = ws.id === ws.root ? undefined : ws.id;
     const rootIsListed = workspacesStore().workspaces.some((w) => w.id === ws.id);
     const cwd = workspaceId === undefined || rootIsListed ? ws.root : undefined;
@@ -400,6 +413,7 @@ export function usePromptPipeline(deps: PromptPipelineDeps) {
     });
     permissionsStore().materializeDraft(sid, draftPermission);
     const { swarmMode, towerMode, towerBase } = modeStore().draftModes;
+    const pluginDevMode = modeStore().draftModes.pluginDevMode === true;
     if (modeStore().draftModes.planMode) {
       modeStore().planArmedBySession = { ...modeStore().planArmedBySession, [sid]: true };
       modeStore().savePlanModeToStorage();
@@ -414,12 +428,18 @@ export function usePromptPipeline(deps: PromptPipelineDeps) {
       modeStore().saveTowerModeToStorage();
       markTowerPending({ pendingTowerBySession: modeStore().pendingTowerBySession }, sid);
     }
+    if (pluginDevMode) {
+      modeStore().pluginDevModeBySession = { ...modeStore().pluginDevModeBySession, [sid]: true };
+      modeStore().savePluginDevModeToStorage();
+      markPluginDevPending({ pendingPluginDevBySession: modeStore().pendingPluginDevBySession }, sid);
+    }
     const draftSettings: PersistSessionProfilePatch = {
       thinking: draftThinkingWrite,
       permissionMode: draftPermission,
       swarmMode: swarmMode || undefined,
       towerMode: towerMode || undefined,
       towerBase: towerMode ? towerBase : undefined,
+      pluginDevMode: pluginDevMode || undefined,
     };
     if (Object.values(draftSettings).some((value) => value !== undefined)) {
       if (draftThinkingWrite === undefined) void persistSessionProfile(draftSettings, sid);
@@ -436,6 +456,7 @@ export function usePromptPipeline(deps: PromptPipelineDeps) {
     modeStore().draftModes.swarmMode = false;
     modeStore().draftModes.towerMode = false;
     modeStore().draftModes.towerBase = undefined;
+    delete modeStore().draftModes.pluginDevMode;
     modeStore().draftModes.goalMode = false;
     return sid;
   }
@@ -632,6 +653,7 @@ export function usePromptPipeline(deps: PromptPipelineDeps) {
     },
   ): Promise<SendOutcome> {
     if (opts?.throughWorktreeHold === true ? worktreeBlocksSend(sid) : queueHeld(sid)) return 'rejected';
+    const busyBeforeSubmit = activity.value !== 'idle';
     const { sessionGenAtEntry, endFlight } = beginSubmitFlight(sid);
     const { text, skills } = prompt;
     let delivery = opts?.delivery ?? 'queue';
@@ -652,13 +674,16 @@ export function usePromptPipeline(deps: PromptPipelineDeps) {
     try {
       const api = getClientApi();
       if (hasUnresolvedSessionReferences(text)) await resolveSessionReferences(text);
-      const content = buildPromptContent(prompt);
+      const pluginReferences = hasUnresolvedPluginReferences(text)
+        ? await resolvePromptPluginReferences(text)
+        : undefined;
+      const content = buildPromptContent(prompt, pluginReferences);
       if (content.length === 0) return 'rejected';
 
       const expectQueued =
         opts?.throughWorktreeHold !== true &&
         delivery !== 'steer' &&
-        (activity.value !== 'idle' ||
+        (busyBeforeSubmit ||
           (submitsInFlightBySession.get(sid) ?? 0) > 1 ||
           promptStore().isContinueTurnStarting(sid) ||
           isMainTurnRunning?.(sid) === true ||
@@ -1147,4 +1172,4 @@ export function usePromptPipeline(deps: PromptPipelineDeps) {
   };
 }
 
-export type UsePromptPipeline = ReturnType<typeof usePromptPipeline>;
+export type UsePromptPipeline = ReturnType<typeof createPromptPipeline>;

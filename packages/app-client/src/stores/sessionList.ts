@@ -157,6 +157,7 @@ export const useSessionListStore = defineStore('kimi.sessionList', () => {
   }
 
   const poolInsertsDuringLoad = new Set<string>();
+  const cursorTimes = new Map<string, number>();
   let groupedDrainSerial = 0;
   const pendingLiveHydrateIds: string[] = [];
   const archiveInFlightIds = new Set<string>();
@@ -462,6 +463,22 @@ export const useSessionListStore = defineStore('kimi.sessionList', () => {
     return merged;
   }
 
+  function noteCursorTime(session: AppSession | undefined): string | undefined {
+    if (session !== undefined) cursorTimes.set(session.id, Date.parse(session.updatedAt));
+    return session?.id;
+  }
+
+  function reanchorCursor(workspaceId: string, listedAt: number): void {
+    let anchor: AppSession | undefined;
+    for (const s of sessionsStore().sessions) {
+      if (workspacesStore().workspaceIdForSession(s) !== workspaceId) continue;
+      const ms = Date.parse(s.updatedAt);
+      if (ms <= listedAt) continue;
+      if (anchor === undefined || ms < Date.parse(anchor.updatedAt)) anchor = s;
+    }
+    workspacesStore().setSessionCursor(workspaceId, noteCursorTime(anchor));
+  }
+
   function mapSessionGroups(
     groups: readonly SessionGroup[],
     complete: boolean,
@@ -494,7 +511,7 @@ export const useSessionListStore = defineStore('kimi.sessionList', () => {
         loadedIds.add(session.id);
       }
       hasMore[workspace.id] = group.sessions.length < group.total;
-      cursors[workspace.id] = items.length > 0 ? items[items.length - 1]!.id : undefined;
+      cursors[workspace.id] = noteCursorTime(items.at(-1));
       counts[workspace.id] = Math.max(items.length, SESSIONS_INITIAL_PAGE_SIZE);
     }
     const liveIds: string[] = [];
@@ -691,7 +708,17 @@ export const useSessionListStore = defineStore('kimi.sessionList', () => {
           beforeId,
           hasPrompt: true,
         });
-        if (wsStore.sessionsCursorByWorkspace[workspaceId] === beforeId) break;
+        if (wsStore.sessionsCursorByWorkspace[workspaceId] === beforeId) {
+          const listedAt = beforeId === undefined ? undefined : cursorTimes.get(beforeId);
+          if (
+            beforeId === undefined ||
+            listedAt === undefined ||
+            page.items.every((s) => Date.parse(s.updatedAt) <= listedAt)
+          ) {
+            break;
+          }
+          reanchorCursor(workspaceId, listedAt);
+        }
         page = undefined;
         beforeId = wsStore.sessionsCursorByWorkspace[workspaceId];
       }
@@ -710,7 +737,7 @@ export const useSessionListStore = defineStore('kimi.sessionList', () => {
       const pageTail = page.items
         .filter((s) => !archivedTombstoneIds.has(s.id) && !deletedTombstoneIds.has(s.id))
         .at(-1);
-      wsStore.setSessionCursor(workspaceId, pageTail?.id ?? beforeId);
+      wsStore.setSessionCursor(workspaceId, noteCursorTime(pageTail) ?? beforeId);
       wsStore.setSessionHasMore(workspaceId, page.hasMore);
     } catch (err) {
       sessionListHooks?.pushOperationFailure('loadMoreSessions', err);
@@ -863,10 +890,7 @@ export const useSessionListStore = defineStore('kimi.sessionList', () => {
           ].sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()),
         );
       }
-      wsStore.setSessionCursor(
-        workspaceId,
-        page.items.length > 0 ? page.items[page.items.length - 1]!.id : undefined,
-      );
+      wsStore.setSessionCursor(workspaceId, noteCursorTime(page.items.at(-1)));
       wsStore.setSessionHasMore(workspaceId, page.hasMore);
       return true;
     } catch (err) {
@@ -940,15 +964,7 @@ export const useSessionListStore = defineStore('kimi.sessionList', () => {
   ): Promise<void> {
     const wsStore = workspacesStore();
     if (wsStore.sessionsCursorByWorkspace[workspaceId] === archivedId) {
-      const archivedMs = new Date(archivedUpdatedAt).getTime();
-      let anchor: AppSession | undefined;
-      for (const s of sessionsStore().sessions) {
-        if (wsStore.workspaceIdForSession(s) !== workspaceId) continue;
-        const ms = new Date(s.updatedAt).getTime();
-        if (ms <= archivedMs) continue;
-        if (anchor === undefined || ms < new Date(anchor.updatedAt).getTime()) anchor = s;
-      }
-      wsStore.setSessionCursor(workspaceId, anchor?.id);
+      reanchorCursor(workspaceId, cursorTimes.get(archivedId) ?? Date.parse(archivedUpdatedAt));
     }
     let pagesLeft = 3;
     while (
@@ -1006,6 +1022,7 @@ export const useSessionListStore = defineStore('kimi.sessionList', () => {
   function resetSessionList(): void {
     cancelBackgroundReads();
     archiveSerialById.clear();
+    cursorTimes.clear();
     sessionsFullyLoaded.value = false;
     flatSessionsNextPageToken.value = null;
     flatSessionsHasMore.value = true;

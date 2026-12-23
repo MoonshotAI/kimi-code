@@ -201,6 +201,9 @@ function classifyLinkCandidate(candidate: LinkCandidate, attachmentKindFor?: Att
   if (kind === 'thread') {
     return { type: 'mention', start, end, attrs: { kind, name: unescapeLinkText(rawText), path: decodeThreadMention(rawDest)! }, rawDest };
   }
+  if (kind === 'plugin') {
+    return { type: 'mention', start, end, attrs: { kind, name: unescapeLinkText(rawText), path: rawDest }, rawDest };
+  }
   return {
     type: 'mention',
     start,

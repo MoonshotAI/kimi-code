@@ -23,6 +23,14 @@ export interface Disposable {
   dispose(): void;
 }
 
+export interface HasLayoutWidth {
+  setLayoutWidth(width: number): void;
+}
+
+export interface HasDetailLayoutWidth {
+  setDetailLayoutWidth(width: number): void;
+}
+
 export function isExpandable(obj: unknown): obj is Expandable {
   return (
     typeof obj === 'object' &&
@@ -89,5 +97,23 @@ export function hasDispose(value: unknown): value is Disposable {
     value !== null &&
     'dispose' in value &&
     typeof (value as Disposable).dispose === 'function'
+  );
+}
+
+export function hasLayoutWidth(value: unknown): value is HasLayoutWidth {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'setLayoutWidth' in value &&
+    typeof (value as HasLayoutWidth).setLayoutWidth === 'function'
+  );
+}
+
+export function hasDetailLayoutWidth(value: unknown): value is HasDetailLayoutWidth {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'setDetailLayoutWidth' in value &&
+    typeof (value as HasDetailLayoutWidth).setDetailLayoutWidth === 'function'
   );
 }

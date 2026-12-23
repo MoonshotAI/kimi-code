@@ -42,11 +42,13 @@ export function mediaProgressRingDash(progress: number): string {
 export function pillMention(pill: HTMLElement): { kind: string; name: string; path: string } {
   const kind =
     pill.dataset.mentionKind ??
-    (pill.classList.contains('mention-skill')
-      ? 'skill'
-      : pill.classList.contains('mention-folder')
-        ? 'folder'
-        : 'file');
+    (pill.classList.contains('mention-plugin')
+      ? 'plugin'
+      : pill.classList.contains('mention-skill')
+        ? 'skill'
+        : pill.classList.contains('mention-folder')
+          ? 'folder'
+          : 'file');
   const name = pill.dataset.mentionName ?? pill.querySelector('.mention-pill-name')?.textContent ?? '';
   return { kind, name, path: pill.dataset.mentionPath ?? '' };
 }

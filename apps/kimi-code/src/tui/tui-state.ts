@@ -233,6 +233,7 @@ export interface TUIState {
     | 'model-switch-confirm'
     | 'goal-start'
     | 'report'
+    | 'model'
     | null;
   editorReplacementMounted: boolean;
   tasksBrowser: TasksBrowserState | undefined;
@@ -362,6 +363,13 @@ export function setEditorSlot(
   editorSlot.addChild(editorContainer, EDITOR_SLOT_ENTRY);
 }
 
+export function invalidateThemedContent(
+  state: Pick<TUIState, 'transcriptContainer' | 'editorContainer' | 'editorSlot'>,
+): void {
+  state.transcriptContainer.invalidate();
+  editorSlotComponent(state)?.invalidate();
+}
+
 export function editorSlotComponent(
   state: Pick<TUIState, 'editorContainer' | 'editorSlot'>,
 ): Component | undefined {
@@ -382,7 +390,7 @@ export function isBlockingPromptPending(state: Pick<TUIState, 'livePane' | 'acti
 function consumeDockOverflowChange(
   state: Pick<
     TUIState,
-    'notifyPanel' | 'queuePane' | 'btwPanelContainer' | 'editorContainer' | 'editorSlot'
+    'notifyPanel' | 'queuePane' | 'btwPanelContainer' | 'surveyContainer' | 'editorContainer' | 'editorSlot'
   >,
 ): boolean {
   let changed = state.notifyPanel.consumeOverflowChange();
@@ -390,7 +398,19 @@ function consumeDockOverflowChange(
   for (const child of state.btwPanelContainer.children) {
     if (child instanceof BtwPanelComponent && child.consumeOverflowChange()) changed = true;
   }
+  for (const child of state.surveyContainer.children) {
+    if (consumesLayoutChange(child) && child.consumeLayoutChange()) changed = true;
+  }
   const active = editorSlotComponent(state);
   if (active instanceof DockSection && active.consumeOverflowChange()) changed = true;
+  if (consumesLayoutChange(active) && active.consumeLayoutChange()) changed = true;
   return changed;
+}
+
+interface LayoutChangeConsumer {
+  consumeLayoutChange(): boolean;
+}
+
+function consumesLayoutChange(component: Component | undefined): component is Component & LayoutChangeConsumer {
+  return component !== undefined && 'consumeLayoutChange' in component;
 }

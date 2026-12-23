@@ -49,6 +49,10 @@ interface ReportedProject {
   readonly use: { readonly surface?: unknown; readonly variant?: unknown };
 }
 
+interface ReportedSuite {
+  allTests(): readonly ReportedTest[];
+}
+
 interface ReportedConfig {
   readonly shard: Shard | null;
   readonly projects: readonly ReportedProject[];
@@ -129,6 +133,8 @@ interface ResultsFile {
   readonly cases: readonly CaseRecord[];
 }
 
+const MOST_RUNNING = 4;
+const SUITE_TIMEOUT = /^Timed out waiting \S+ for the (?:teardown for )?test suite to run$/;
 const ANSI = /\u001b\[[0-9;]*m/g;
 const LONGEST_NOTE = 200;
 const NOT_APPLICABLE = /^not applicable on [^:]*: /;
@@ -209,6 +215,10 @@ function noteOf(test: ReportedTest, result: ReportedResult): string {
   return (skip?.description ?? '').replace(NOT_APPLICABLE, '');
 }
 
+function testKey(test: ReportedTest): string {
+  return [...test.titlePath(), String(test.repeatEachIndex)].join('\u0000');
+}
+
 function failed(outcome: Pick<Outcome, 'status'>): boolean {
   return outcome.status === 'failed' || outcome.status === 'timedOut' || outcome.status === 'interrupted';
 }
@@ -284,7 +294,7 @@ function section(name: string, view: ProjectView, repeated: readonly Outcome[], 
     '|---|---|---|---|',
     ...scenarios.map((outcome) => `| ${cell(outcome.title)} | ${STATUS_WORDS[outcome.status]} | ${seconds(outcome.duration)} | ${cell(outcome.note)} |`),
     '',
-    `驱动自测：共 ${selfTests.length} 条，通过 ${selfTests.filter((outcome) => outcome.status === 'passed').length} 条，没通过 ${selfTests.filter(failed).length} 条，不适用 ${selfTests.filter((outcome) => outcome.status === 'skipped').length} 条。`,
+    process.env['E2E_SCENARIOS_ONLY'] === '1' ? '驱动自测：这次没有跑，留给夜跑。' : `驱动自测：共 ${selfTests.length} 条，通过 ${selfTests.filter((outcome) => outcome.status === 'passed').length} 条，没通过 ${selfTests.filter(failed).length} 条，不适用 ${selfTests.filter((outcome) => outcome.status === 'skipped').length} 条。`,
   ];
   const brokenSelfTests = selfTests.filter(failed);
   if (brokenSelfTests.length > 0) {
@@ -309,12 +319,15 @@ export default class RunSummary {
   private readonly errors: string[] = [];
   private shard: Shard | null = null;
   private projects: readonly ReportedProject[] = [];
+  private planned = 0;
+  private readonly running = new Map<string, string>();
 
   printsToStdio(): boolean {
     return false;
   }
 
-  onBegin(config: ReportedConfig): void {
+  onBegin(config: ReportedConfig, suite: ReportedSuite): void {
+    this.planned = suite.allTests().length;
     this.shard = config.shard === null || config.shard.total === 1 ? null : config.shard;
     this.projects = config.projects;
   }
@@ -323,10 +336,15 @@ export default class RunSummary {
     this.errors.push(headline(error));
   }
 
+  onTestBegin(test: ReportedTest): void {
+    this.running.set(testKey(test), test.title);
+  }
+
   onTestEnd(test: ReportedTest, result: ReportedResult): void {
     const [, surface = '', path = ''] = test.titlePath();
     const file = path.replaceAll('\\', '/');
-    const key = [...test.titlePath(), String(test.repeatEachIndex)].join('\u0000');
+    const key = testKey(test);
+    this.running.delete(key);
     const outcome = { surface, file, title: test.title, repeat: test.repeatEachIndex, status: result.status, duration: result.duration, note: noteOf(test, result), metrics: this.metricsOf(result, `${surface} ${file} › ${test.title}`) };
     this.outcomes.set(key, outcome);
     const coverage = result.status === 'passed' && file.startsWith('scenarios/') ? coverageOf(result) : undefined;
@@ -349,12 +367,24 @@ export default class RunSummary {
 
   onEnd(run: ReportedRun): void {
     const outcomes = [...this.outcomes.values()];
+    if (run.status === 'timedout') this.explainTimeout(run, outcomes);
     const views = new Map(this.projects.map((project) => [project.name, projectView(project.name, project)]));
     const view = (name: string): ProjectView => views.get(name) ?? projectView(name, undefined);
     const summary = process.env['GITHUB_STEP_SUMMARY'];
     if (summary !== undefined && summary !== '') appendFileSync(summary, this.summary(run, outcomes, view));
     const results = process.env['E2E_RESULTS_FILE'];
     if (results !== undefined && results !== '') writeFileSync(results, this.results(run, outcomes, view));
+  }
+
+  private explainTimeout(run: ReportedRun, outcomes: readonly Outcome[]): void {
+    const others = this.errors.filter((error) => !SUITE_TIMEOUT.test(error));
+    const cutShort = outcomes.filter((outcome) => outcome.status === 'interrupted');
+    const running = [...cutShort.map((outcome) => outcome.title), ...this.running.values()];
+    const finished = outcomes.length - cutShort.length;
+    const listed = running.slice(0, MOST_RUNNING).join('、');
+    const stuck = running.length === 0 ? '' : `，停下时正在跑：${listed}${running.length > MOST_RUNNING ? ` 等 ${running.length} 条` : ''}`;
+    const unstarted = this.planned - finished - running.length;
+    this.errors.splice(0, this.errors.length, `跑了 ${(run.duration / 60_000).toFixed(1)} 分钟还没跑完，被整体时限停下：共 ${this.planned} 条，跑完 ${finished} 条，${unstarted} 条没开始${stuck}`, ...others);
   }
 
   private results(run: ReportedRun, outcomes: readonly Outcome[], view: (name: string) => ProjectView): string {

@@ -28,8 +28,8 @@ function taskEffort(task: TaskItem): string | undefined {
   return subagentEffort?.(task.thinkingEffort);
 }
 
-const { t } = useI18n();
-const { panelApi, modelDisplay, subagentEffort, isCancelling, stateLabel, durationLabel } = useTaskList(props, t);
+const { t, locale } = useI18n();
+const { panelApi, modelDisplay, subagentEffort, isCancelling, stateLabel, durationLabel } = useTaskList(props, t, locale);
 const emit = defineEmits<TaskListEmits>();
 </script>
 
@@ -146,14 +146,14 @@ const emit = defineEmits<TaskListEmits>();
 
 .tp-name {
   color: var(--color-text);
-  flex: 1;
+  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .tp-meta {
-  flex: 0 1 auto;
+  flex: 1 1 0%;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;

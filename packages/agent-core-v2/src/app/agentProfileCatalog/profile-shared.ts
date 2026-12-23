@@ -11,6 +11,7 @@ import { BUILTIN_AGENT_PROFILE_SOURCE_ID } from './builtinAgentProfileLoader';
 import { renderOrganizationInstructions } from './organizationInstructions';
 
 import SYSTEM_PROMPT_TEMPLATE from './system.md?raw';
+import RUNTIME_CONTEXT_TEMPLATE from './runtime-context.md?raw';
 import CODING_SECTION from './coding.md?raw';
 import DELIVERING_WORK_SECTION from './delivering-work.md?raw';
 import READ_ONLY_DELIVERING_WORK_SECTION from './delivering-work-read-only.md?raw';
@@ -109,17 +110,8 @@ const WINDOWS_NOTES =
 
 export const DEFAULT_PRODUCT_NAME = 'Kimi Code CLI';
 
-export const DEFAULT_REPLY_STYLE_GUIDE =
-  "Your text replies render as Markdown in the user's terminal. Keep structure light and shallow — deep nesting, large tables, and heavy headings read poorly there. Cite code locations as `path/to/file.ts:42` so the user can navigate to them. Do not use emoji unless the user does first or asks for it.";
-
-export const NOTIFY_USER_GUIDANCE =
-  'When `NotifyUser` is available, use it proactively to keep the end user informed while you work: for a multi-step task, send an early update describing your approach, then report meaningful findings, phase conclusions, long waits, and blockers.';
-
-export const TODO_LIST_GUIDANCE =
-  'When you track work in `TodoList`, keep it in step with what you have actually done: mark an item done as soon as it is finished, before you start the next one, and make sure the list matches what you did before you write your final message.';
-
-export const PLAN_MODE_GUIDANCE =
-  'Plan mode is a read-only planning state that only the user can turn on (for example with Shift-Tab or `/plan` in the terminal); you cannot enter it yourself, so if asked, tell the user how. When they ask you to plan first, wait for their go-ahead before changing code.';
+export const DEFAULT_REPLY_RENDERING =
+  "Your text replies render as Markdown in the user's terminal, where deep nesting, large tables, and heavy headings read poorly, so keep structure light and shallow. Cite code locations as `path/to/file.ts:42` so the user can navigate to them.";
 
 export function renderAgentProfilePrompt(
   profile: AgentProfile,
@@ -130,9 +122,6 @@ export function renderAgentProfilePrompt(
   let text = rendered.text;
   if (organization.length > 0 && !text.includes(organization)) {
     text = `${organization}\n\n${text}`;
-  }
-  if (context.notifyUserActive === true && !text.includes(NOTIFY_USER_GUIDANCE)) {
-    text = `${text}\n\n${NOTIFY_USER_GUIDANCE}`;
   }
   return text === rendered.text ? rendered : { ...rendered, text };
 }
@@ -169,22 +158,16 @@ export function systemPromptVars(
     context.organizationInstructions,
   );
   const agentsMd = context.agentsMd ?? '';
-  const todoListGuidance = context.todoListActive === true ? `${TODO_LIST_GUIDANCE}\n\n` : '';
-  const deliveringWorkSection =
-    options.readOnly === true
-      ? READ_ONLY_DELIVERING_WORK_SECTION
-      : renderPrompt(DELIVERING_WORK_SECTION, {
-          plan_mode_guidance: context.planModeAvailable === true ? `${PLAN_MODE_GUIDANCE}\n\n` : '',
-          todo_list_guidance: todoListGuidance,
-        });
+  const replyRendering = context.replyRendering ?? DEFAULT_REPLY_RENDERING;
   return {
     role_additional: '',
     product_name: context.productName ?? DEFAULT_PRODUCT_NAME,
-    reply_style_guide: context.replyStyleGuide ?? DEFAULT_REPLY_STYLE_GUIDE,
-    notify_user_guidance: context.notifyUserActive === true ? ` ${NOTIFY_USER_GUIDANCE}` : '',
-    todo_list_guidance: todoListGuidance,
+    reply_rendering: replyRendering,
+    reply_style_guide: replyRendering,
+    notify_user_guidance: '',
+    todo_list_guidance: '',
     coding_section: options.readOnly === true ? '' : `${CODING_SECTION}\n`,
-    delivering_work_section: `${deliveringWorkSection}\n`,
+    delivering_work_section: `${options.readOnly === true ? READ_ONLY_DELIVERING_WORK_SECTION : DELIVERING_WORK_SECTION}\n`,
     os: context.osKind ?? '',
     windows_notes: context.osKind === 'Windows' ? `\n\n${WINDOWS_NOTES}\n\n` : '',
     shell: shellName.length > 0 ? `${shellName} (\`${shellPath}\`)` : '',
@@ -235,20 +218,27 @@ export function renderPromptTemplateResult(
   return {
     text: renderPrompt(template, vars),
     environment: mergeEnvironmentDisclosure(environmentForTemplate(context), baseResult?.environment),
+    ...(baseResult?.builtinInstructionsApplied === true ? { builtinInstructionsApplied: true } : {}),
   };
 }
 
 export function renderSystemPromptResult(
   roleAdditional: string,
   context: AgentProfileContext,
-  options: { readonly skillActive: boolean; readonly readOnly?: boolean },
+  options: {
+    readonly skillActive: boolean;
+    readonly readOnly?: boolean;
+    readonly builtinInstructions?: string;
+  },
 ): SystemPromptRenderResult {
+  const vars = { ...systemPromptVars(context, options), role_additional: roleAdditional };
+  const builtinInstructions = (
+    options.builtinInstructions ?? renderPrompt(SYSTEM_PROMPT_TEMPLATE, vars)
+  ).trimEnd();
   return {
-    text: renderPrompt(SYSTEM_PROMPT_TEMPLATE, {
-      ...systemPromptVars(context, options),
-      role_additional: roleAdditional,
-    }),
+    text: `${builtinInstructions}\n\n${renderPrompt(RUNTIME_CONTEXT_TEMPLATE, vars)}`,
     environment: environmentForTemplate(context),
+    ...(options.builtinInstructions !== undefined ? { builtinInstructionsApplied: true } : {}),
   };
 }
 

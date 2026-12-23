@@ -8,6 +8,7 @@ import { reorderedPanelTabs } from '../lib/panelTabDrag';
 import { defaultPanelStorage, onPanelBtwDestroyed, onPanelContextDestroyed, onPanelWorkspaceDestroyed, panelContextsOfWorkspace, readPanelSnapshot, removeStoredBtwTab, writePanelSnapshot, type PanelStorage, type StoredPanelSnapshot } from '../panel/panelPersistence';
 
 import type { AppTask } from '@moonshot-ai/app-core/api';
+import type { MainView } from '@moonshot-ai/app-core/lib';
 import type { AgentMember, ChatTurn, ConversationProjector, ToolStatus, TurnFileChange } from '@moonshot-ai/app-core/client';
 import type { Translator } from '@moonshot-ai/app-core/contracts';
 import { createConversationProjector, toAgentMember } from '@moonshot-ai/app-core/client';
@@ -27,6 +28,7 @@ import {
   type FileTabPayload,
   type PanelTabType,
   type ProjectThreadTabPayload,
+  type PluginTabPayload,
   type TurnDiffTabPayload,
 } from '../panel/panelRegistry';
 import { clampPanelWidth, panelMaxWidth, useViewportWidth } from './useViewportWidth';
@@ -63,6 +65,7 @@ export interface PanelTabsClient {
   turns: Ref<ChatTurn[]>;
   activeAppTasks: Ref<AppTask[]>;
   activeSessionId: Ref<string | null>;
+  mainView?: Ref<MainView>;
   auxiliaryConversations: PanelTabsConversations;
   getFileUrl: (fileId: string) => string;
   getSessionMediaUrl: (sessionId: string, fileId: string) => string;
@@ -86,6 +89,44 @@ const MAIN_AGENT_ID = 'main';
 const PREVIEW_WIDTH_KEY = 'kimi-web.file-preview-width';
 export const PREVIEW_MIN = 320;
 const MAX_PARKED_BROWSER_TABS = 16;
+
+const SAFE_PLUGIN_TAB_DATA_IMAGE_RE =
+  /^data:image\/(?:svg\+xml|png|jpeg|jpg|gif|webp|avif|x-icon|vnd\.microsoft\.icon);(?:base64,[A-Za-z0-9+/=]+|utf8,.+)$/i;
+
+function isPluginTabCustomIconUrl(raw: string | undefined): raw is string {
+  if (!raw) return false;
+  const trimmed = raw.trim();
+  if (!trimmed) return false;
+  if (trimmed.startsWith('data:')) {
+    return trimmed.length <= 256 * 1024 && SAFE_PLUGIN_TAB_DATA_IMAGE_RE.test(trimmed);
+  }
+  if (trimmed.startsWith('/api/') || trimmed.startsWith('blob:')) return true;
+  if (trimmed.startsWith('https://') || trimmed.startsWith('http://')) {
+    try {
+      const parsed = new URL(trimmed);
+      return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+export function buildPluginTabPresentation(payload: PluginTabPayload): PanelTabPresentation | undefined {
+  const customFavicon = isPluginTabCustomIconUrl(payload.iconUrl)
+    ? payload.iconUrl.trim()
+    : isPluginTabCustomIconUrl(payload.icon)
+      ? payload.icon.trim()
+      : undefined;
+  if (customFavicon !== undefined) {
+    return { title: payload.title, favicon: customFavicon };
+  }
+  const rawIcon = typeof payload.icon === 'string' ? payload.icon.trim() : '';
+  if (rawIcon.length > 0 && /^[A-Za-z0-9_-]{1,64}$/.test(rawIcon)) {
+    return { title: payload.title, icon: rawIcon };
+  }
+  return undefined;
+}
 export function panelDraftContextKey(workspaceId: string): string { return `__draft__:${workspaceId}`; }
 
 let activePanelSessionSnapshotDestroyer: ((sessionId: string) => void) | null = null;
@@ -151,6 +192,7 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
   const activeTabId = ref<string | null>(null);
   const panelVisible = ref(false);
   const panelExpanded = ref(false);
+  const panelAllowed = computed(() => client.mainView?.value !== 'extensions');
 
   const conversationWidth = computed(() =>
     Math.max(0, previewAreaWidth.value - (panelVisible.value && !panelExpanded.value ? previewPanelWidth.value : 0)),
@@ -177,7 +219,14 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
     () => panelTabs.value.find((tab) => tab.id === activeTabId.value) ?? null,
   );
 
-  const panelCanExpand = computed(() => activeTab.value !== null && panelRegistry[activeTab.value.type].expandable !== false);
+  const panelCanExpand = computed(() => {
+    const tab = activeTab.value;
+    if (tab === null) return false;
+    if (tab.type === 'plugin') {
+      return (tab.payload as PluginTabPayload | undefined)?.expandable !== false;
+    }
+    return panelRegistry[tab.type].expandable !== false;
+  });
   watch([activeTab, panelExpanded], ([tab, expanded]) => {
     if (tab !== null && expanded && !panelCanExpand.value) panelExpanded.value = false;
   }, { flush: 'sync' });
@@ -391,7 +440,7 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
   }
 
   function activateTab(id: string): void {
-    if (!panelTabs.value.some((tab) => tab.id === id)) return;
+    if (!panelAllowed.value || !panelTabs.value.some((tab) => tab.id === id)) return;
     activeTabId.value = id;
     panelVisible.value = true;
     panelInteractionVersion.value += 1;
@@ -735,17 +784,22 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
   }
 
   function showPanel(): void {
+    if (!panelAllowed.value) return;
     panelVisible.value = true;
     panelInteractionVersion.value += 1;
     syncAgentConversation();
   }
 
   function toggleExpanded(): void {
-    if (!panelCanExpand.value) return;
+    if (!panelAllowed.value || !panelCanExpand.value) return;
     panelExpanded.value = !panelExpanded.value;
     if (panelExpanded.value) panelVisible.value = true;
     panelInteractionVersion.value += 1;
   }
+
+  watch(panelAllowed, (allowed) => {
+    if (!allowed) hidePanel();
+  }, { immediate: true });
 
   function leaveChatView(): void {
     panelExpanded.value = false;
@@ -1040,6 +1094,45 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
     return openTab('files');
   }
 
+  function openPluginPanel(payload: PluginTabPayload): PanelTab {
+    const tab = openTab('plugin', { ...payload } satisfies PluginTabPayload);
+    updateTabPresentation(tab.id, buildPluginTabPresentation(payload));
+    return tab;
+  }
+
+  function closePluginPanels(pluginId: string, panelId?: string): void {
+    const matches = (tab: PanelTab): boolean => {
+      if (tab.type !== 'plugin' || tab.payload === undefined) return false;
+      const p = tab.payload as PluginTabPayload;
+      if (p.pluginId !== pluginId) return false;
+      return panelId === undefined || p.panelId === panelId;
+    };
+    const activeTargets = panelTabs.value.filter(matches);
+    for (const tab of activeTargets) {
+      closeTab(tab.id);
+    }
+    for (const [sessionKey, snap] of Object.entries(snapshotBySession)) {
+      if (!snap.tabs.some(matches)) continue;
+      const selected = snap.activeIndex === null ? undefined : snap.tabs[snap.activeIndex];
+      const kept = snap.tabs.filter((tab) => !matches(tab));
+      const nextActiveIndex =
+        selected === undefined || matches(selected)
+          ? kept.length > 0
+            ? Math.min(snap.activeIndex ?? 0, kept.length - 1)
+            : null
+          : kept.findIndex((tab) => tab.id === selected.id);
+      const visible = kept.length > 0 && snap.visible;
+      snapshotBySession[sessionKey] = {
+        ...snap,
+        tabs: kept,
+        activeIndex: nextActiveIndex !== null && nextActiveIndex >= 0 ? nextActiveIndex : null,
+        visible,
+        expanded: visible && snap.expanded,
+      };
+      writePanelSnapshot(storage, sessionKey, snapshotBySession[sessionKey]!);
+    }
+  }
+
   async function openSideChatTab(prompt?: string | PromptEnvelopeContent): Promise<{ sessionId: string | null; agentId: string | null; sent: boolean }> {
     const interactionAtCall = panelInteractionVersion.value;
     const workspaceAtCall = activeWorkspaceId.value;
@@ -1312,18 +1405,22 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
           pinned: entry.pinned ?? panelRegistry[entry.type].defaultPinned === true,
         });
         tab.id = entry.id;
-        tab.presentation = entry.presentation;
+        tab.presentation =
+          entry.presentation ??
+          (entry.type === 'plugin' && payload !== undefined
+            ? buildPluginTabPresentation(payload as PluginTabPayload)
+            : undefined);
         if (entry.type === 'browser') suspendedBrowsers.delete((payload as BrowserTabPayload).browserId);
         if (dedupKey !== null) survivorByKey.set(dedupKey, tab.id);
         if (snap.activeIndex === index) restoredActiveId = tab.id;
       });
       if (panelTabs.value.length === 0) {
-        panelVisible.value = snap.tabs.length === 0 && snap.visible;
+        panelVisible.value = panelAllowed.value && snap.tabs.length === 0 && snap.visible;
         panelExpanded.value = panelVisible.value && snap.expanded;
         return;
       }
       activeTabId.value = restoredActiveId ?? panelTabs.value.at(-1)!.id;
-      panelVisible.value = snap.visible;
+      panelVisible.value = panelAllowed.value && snap.visible;
       panelExpanded.value = panelVisible.value && snap.expanded;
       syncAgentConversation();
     });
@@ -1543,6 +1640,7 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
     panelVisible,
     panelExpanded,
     panelCanExpand,
+    panelAllowed,
     panelMotion: readonly(panelMotion),
     withoutMotion,
     conversationWidth,
@@ -1605,6 +1703,8 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
     openProjectThreadTab,
     setTabPinned,
     togglePinTab,
+    openPluginPanel,
+    closePluginPanels,
     openSideChatTab,
     leaveChatView,
     bumpInteractionVersion,

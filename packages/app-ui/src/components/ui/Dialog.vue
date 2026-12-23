@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch, type StyleValue } from 'vue';
 import { useKimiI18n } from '@moonshot-ai/app-i18n';
-import { pushDialog, removeDialog, topDialogId } from '../../composables/dialogStack';
+import { dialogStackIndex, pushDialog, removeDialog, topDialogId } from '../../composables/dialogStack';
 import IconButton from './IconButton.vue';
 import Icon from './Icon.vue';
 
@@ -22,6 +22,7 @@ const props = withDefaults(defineProps<{
   level?: 'raised' | 'grouped';
   initialFocus?: HTMLElement | string | (() => HTMLElement | null | undefined);
   focusOnOpen?: boolean;
+  topmost?: boolean;
 }>(), {
   closeOnOverlay: true,
   closeOnEsc: true,
@@ -44,6 +45,9 @@ let previouslyFocused: Element | null = null;
 
 const dialogId = Symbol('kimi-dialog');
 const isTop = computed(() => topDialogId.value === dialogId);
+const overlayStyle = computed(() => ({
+  zIndex: `calc(var(${props.topmost ? '--z-max' : '--z-modal'}) + ${Math.max(0, dialogStackIndex(dialogId)) * 10})`,
+}));
 
 defineExpose({ isTop });
 
@@ -107,7 +111,7 @@ watch(
   () => props.open,
   async (isOpen) => {
     if (isOpen) {
-      pushDialog(dialogId);
+      pushDialog(dialogId, props.topmost);
       previouslyFocused = document.activeElement;
       if (props.focusOnOpen) {
         await nextTick();
@@ -144,7 +148,7 @@ onBeforeUnmount(() => {
 
 <template>
   <Teleport to="body">
-    <div v-if="open" class="ui-dialog__overlay" @mousedown="onOverlayClick">
+    <div v-if="open" class="ui-dialog__overlay" :class="{ 'ui-dialog__overlay--topmost': topmost }" :style="overlayStyle" @mousedown="onOverlayClick">
       <div
         ref="panel"
         class="ui-dialog"
@@ -187,6 +191,7 @@ onBeforeUnmount(() => {
   background: rgba(13, 17, 23, 0.28);
   animation: kimi-dialog-overlay-in var(--duration-base) var(--ease-out);
 }
+.ui-dialog__overlay--topmost { z-index: var(--z-max); }
 @keyframes kimi-dialog-overlay-in {
   from { opacity: 0; }
   to { opacity: 1; }

@@ -85,7 +85,7 @@ import {
   type AssistantRenderBlock,
 } from '../chatTurnRendering';
 
-const { t } = useI18n();
+const { t, locale } = useI18n();
 const mediaLabels = computed(() => ({
   image: t('composer.attachmentImage'),
   video: t('composer.attachmentVideo'),
@@ -554,13 +554,13 @@ const displayRetry = computed<ChatTurnRetry | null>(() => {
   return { ...retry, delayMs: Math.max(0, retryDeadline - retryNow.value) };
 });
 const retryReason = computed(() => (displayRetry.value ? retryRawReason(displayRetry.value) : ''));
-const retryTooltip = computed(() => (displayRetry.value ? retryTooltipText(displayRetry.value, t) : ''));
+const retryTooltip = computed(() => (displayRetry.value ? retryTooltipText(displayRetry.value, t, locale.value) : ''));
 
 // The accessible status stays stable while the visual countdown ticks once per second,
 // so the `role="status"` live region does not re-announce every second.
 const workingLabelDetail = computed(() => {
   const retry = displayRetry.value;
-  return retry === null ? null : retryDelayLabel(retry, t);
+  return retry === null ? null : retryDelayLabel(retry, t, locale.value);
 });
 
 const workingLabel = computed(() => {
@@ -2653,9 +2653,16 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 }
 
 .sending-placeholder {
+  box-sizing: border-box;
   align-self: flex-start;
-  padding: var(--space-4) 0 10px;
+  display: flex;
+  align-items: center;
+  min-height: 48px;
+  padding: 0;
   user-select: none;
+}
+.sending-placeholder .working-indicator {
+  align-self: center;
 }
 
 .sending-placeholder--retry {
@@ -2810,6 +2817,9 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 }
 .chat > .sending-placeholder + .compact-divider--live {
   margin-top: 4px;
+}
+.compact-divider--live.compact-divider--compacting {
+  min-height: 48px;
 }
 .compact-divider--live :deep(.cd-scheduled .cd-chip) {
   background: var(--color-fill-1);

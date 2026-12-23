@@ -1,6 +1,4 @@
-import { createServer, type Server } from 'node:http';
-import type { AddressInfo } from 'node:net';
-
+import { startHttpFixture, type HttpEndpoint } from '@moonshot-ai/testkit/fixtures';
 import { startHttpProxy, type HttpProxy } from '@moonshot-ai/testkit/services';
 import { fetch as undiciFetch, type Dispatcher } from 'undici';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -8,30 +6,24 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createProxyDispatcher } from '#/_base/utils/proxy';
 
 let proxy: HttpProxy;
-let target: Server;
+let target: HttpEndpoint;
 let targetPort: number;
 let dispatcher: Dispatcher | undefined;
 
 beforeEach(async () => {
   proxy = await startHttpProxy();
-  target = createServer((request, response) => {
+  target = await startHttpFixture((request, response) => {
     response.setHeader('connection', 'close');
     response.end(`target:${request.url ?? ''}`);
   });
-  await new Promise<void>((resolve) => {
-    target.listen(0, '127.0.0.1', resolve);
-  });
-  targetPort = (target.address() as AddressInfo).port;
+  targetPort = Number(new URL(target.origin).port);
 });
 
 afterEach(async () => {
   await dispatcher?.close();
   dispatcher = undefined;
   await proxy.close();
-  target.closeAllConnections();
-  await new Promise<void>((resolve) => {
-    target.close(() => resolve());
-  });
+  await target.close();
 });
 
 describe('the testkit HTTP proxy carries the real proxy dispatcher', () => {

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, inject } from 'vue';
-import { OpenFileLinkKey, OpenSessionLinkKey, OpenThreadLinkKey } from '@moonshot-ai/app-core/contracts';
+import { OpenFileLinkKey, OpenPluginLinkKey, OpenSessionLinkKey, OpenThreadLinkKey } from '@moonshot-ai/app-core/contracts';
 import type { TurnAttachment } from '@moonshot-ai/app-core/client/types';
 import { mentionActionLine, mentionActionPath, mentionActionSuffix, pastedTextLineCount, pastedTextPillLabel, quotePillLabel, splitInlineSegments, splitQuoteBlocks, unescapeLinkDest, type AttachmentAttrs, type ComposerTextBlock, type InlineSegment, type MentionAttrs } from '../model';
 import { COMPOSER_CLIPBOARD_MIME, stashComposerFlavor } from '../features/attachment/clipboard';
@@ -93,6 +93,7 @@ function interactiveAttrs(attrs: MentionAttrs): { tabindex?: number; role?: stri
   if (!props.interactive || attrs.kind === 'folder') return {};
   if (attrs.kind === 'session') return resolveOpenSessionLink?.() === undefined ? {} : { tabindex: 0, role: 'button' };
   if (attrs.kind === 'thread') return resolveOpenThreadLink?.() === undefined ? {} : { tabindex: 0, role: 'button' };
+  if (attrs.kind === 'plugin') return resolveOpenPluginLink?.() === undefined ? {} : { tabindex: 0, role: 'button' };
   if (attrs.kind === 'skill') return { tabindex: 0, role: 'button' };
   return props.openFile ? { tabindex: 0, role: 'button' } : {};
 }
@@ -140,6 +141,7 @@ function actionPathFor(segment: InlineSegment): string | undefined {
 const openFileLink = inject(OpenFileLinkKey, undefined);
 const resolveOpenSessionLink = inject(OpenSessionLinkKey, undefined);
 const resolveOpenThreadLink = inject(OpenThreadLinkKey, undefined);
+const resolveOpenPluginLink = inject(OpenPluginLinkKey, undefined);
 
 function onPillClick(segment: InlineSegment, event: Event): void {
   if (segment.type !== 'mention' || !props.interactive) return;
@@ -155,6 +157,13 @@ function onPillClick(segment: InlineSegment, event: Event): void {
     event.preventDefault();
     event.stopPropagation();
     openThread(segment.attrs.path);
+    return;
+  }
+  const openPlugin = segment.attrs.kind === 'plugin' ? resolveOpenPluginLink?.() : undefined;
+  if (openPlugin !== undefined) {
+    event.preventDefault();
+    event.stopPropagation();
+    openPlugin(segment.rawDest || segment.attrs.path);
     return;
   }
   if (segment.attrs.kind !== 'file' || !props.openFile) return;

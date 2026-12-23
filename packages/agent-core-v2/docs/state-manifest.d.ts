@@ -1048,8 +1048,13 @@ export interface AgentStateSnapshot {
   'agentsMdReminder.known': Set<string>;
   'agentsMdReminder.seeded': boolean;
   // src/agent/changeNotifier/changeNotifierOps.ts
-  // replayable · durable · undoable — folds: ContextClear, ContextApplyCompaction, ChangeNotifierSnapshotEvent
+  // replayable · durable · undoable — folds: ContextClear, ContextApplyCompaction, ContextAppendMessage, ChangeNotifierSnapshotEvent
   'changeNotifier.snapshot': /* ChangeNotifierSnapshotState — packages/agent-core-v2/src/agent/changeNotifier/changeNotifierOps.ts */ {
+    readonly pendingChanges?: readonly {
+      id: string;
+      variant: 'agents_md_change' | 'subagents_change' | 'workspace_dirs_change';
+      content: string;
+    }[];
     readonly agentsMdHash?: string;
     readonly agentsMdFiles?: Readonly<Record<string, string>>;
     readonly skillsHash?: string;
@@ -1135,6 +1140,7 @@ export interface AgentStateSnapshot {
     type: 'think';
     think: string;
     encrypted?: string;
+    redacted?: boolean;
     detailsIndex?: number;
     hidden?: boolean;
     reasoningKey?: string;
@@ -1373,6 +1379,7 @@ export interface AgentStateSnapshot {
     readonly command: string;
     readonly pid: number;
     readonly exitCode: number | null;
+    readonly outputMayGrow?: boolean;
     readonly stopCode?: string;
     readonly parentToolCallId?: string;
     readonly taskId: string;

@@ -3,6 +3,7 @@ import { stripVTControlCharacters } from 'node:util';
 
 import {
   TuiAltScreen,
+  TuiDomScreen,
   visibleWidth,
   type Component,
   type Focusable,
@@ -19,7 +20,9 @@ import {
   FeedbackInputDialogComponent,
   type FeedbackInputDialogResult,
 } from '#/tui/components/dialogs/feedback-input-dialog';
+import { currentTheme } from '#/tui/theme';
 import { darkColors } from '#/tui/theme/colors';
+import { documentTheme } from '#/tui/theme/dom-color';
 
 const ESC = String.fromCodePoint(27);
 const CTRL_C = String.fromCodePoint(3);
@@ -665,6 +668,7 @@ describe('promptFeedbackAttachment', () => {
 
     const vt = new VirtualTerminal(100, 20);
     const ui = new TuiAltScreen(vt);
+    if (ui instanceof TuiDomScreen) ui.document.theme = documentTheme(currentTheme.palette);
     ui.setLayoutRoot(mounted!);
     ui.setFocus(mounted!);
     ui.start();

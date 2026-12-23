@@ -1532,6 +1532,9 @@ describe('server-v2 /api/v1/sessions', () => {
       getManagedUserInfo: async () => ({ kind: 'error', message: 'unused' }),
       listManagedWorkspaces: async () => ({ kind: 'error', message: 'unused' }),
       switchManagedWorkspace: async () => ({ kind: 'error', message: 'unused' }),
+      listQuotaResetCards: async () => ({ kind: 'error', message: 'unused' }),
+      getQuotaResetCardEligibility: async () => ({ kind: 'error', message: 'unused' }),
+      useQuotaResetCard: async () => ({ kind: 'error', message: 'unused' }),
       resolveTokenProvider: () => ({ getAccessToken: async () => 'test-token' }),
       getCachedAccessToken: async () => 'test-token',
       getTelemetryIdentity: async () => null,
@@ -2411,6 +2414,7 @@ describe('server-v2 /api/v1/sessions', () => {
     try {
       const created = await postJson<SessionWire>('/api/v1/sessions', { cwd: worktree });
       const id = created.body.data.id;
+      await settleSessionIndexReadModel(server as RunningServer);
       await closeSessionById((server as RunningServer).core.accessor, id);
       git(main, 'worktree', 'remove', '--force', worktree);
 
@@ -5611,6 +5615,66 @@ kapTest('a session with no default model opens with no displayed model and a mod
     modelFrames.findIndex((frame) => frame['type'] === 'notice'),
   );
   await channel.close();
+});
+
+const webSessionTest = base.extend<KapFixtures<RunningServer>>(kapFixtures({
+  startServer,
+  env: PRODUCT_DEFAULT_READ_MODEL,
+  serverOptions: { clientKind: 'cli/web' },
+}));
+
+webSessionTest('keeps the first Web session title when two turns finish during the visibility refresh', async ({ kap, model, signal }) => {
+  const first = 'Ask the earlier question.';
+  const followUp = 'Ask for a long answer.';
+  const { id } = await kap.createSession();
+  const core = kap.server.core.accessor;
+  const session = getLiveSessionById(core, id)!;
+  const main = await ensureMainAgent(session);
+  const loop = main.accessor.get(IAgentLoopService);
+  await drainSessionMetadataWrites();
+
+  const scope = session.accessor.get(ISessionContext).metaScope;
+  const store = core.get(IAtomicDocumentStore);
+  const get = store.get.bind(store);
+  const visibility = vi.spyOn(session.accessor.get(ISessionMetadata), 'addVisibleClients');
+  const started = deferred();
+  const resume = deferred();
+  signal.addEventListener('abort', () => resume.resolve(), { once: true });
+  const reads = vi.spyOn(store, 'get').mockImplementation(async (s, key) => {
+    const refreshing = s === scope && key === 'state.json' && visibility.mock.calls.length > 0;
+    const snapshot = await get(s, key);
+    if (refreshing && !started.settled) {
+      started.resolve();
+      await resume.promise;
+    }
+    return snapshot;
+  });
+  try {
+    core.get(ISessionLockService).release(id);
+    model.script(say('Earlier answer.'), say('Follow-up answer.'));
+    for (const [index, prompt] of [first, followUp].entries()) {
+      await kap.prompt(id, prompt);
+      await until('the turn to finish during the visibility read', () => {
+        const state = loop.snapshot();
+        return started.settled && model.requests('main')[index]?.state === 'finished' &&
+          state.state === 'idle' && !state.hasPendingRequests;
+      });
+      expect(await kap.session(id)).toMatchObject({ title: first, last_prompt: prompt });
+    }
+  } finally {
+    resume.resolve();
+    reads.mockRestore();
+    visibility.mockRestore();
+    await drainSessionMetadataWrites();
+  }
+
+  expect(model.requests('main').map(request => request.state)).toEqual(['finished', 'finished']);
+  expect(await kap.session(id)).toMatchObject({ title: first, last_prompt: followUp });
+  const page = await kap.rest.get<PageWire>('/api/v1/sessions');
+  expect(page.items.find(item => item.id === id)).toMatchObject({ title: first, last_prompt: followUp });
+  expect(await store.get(scope, 'state.json')).toMatchObject({
+    title: first, titleKind: 'replaceable', lastPrompt: followUp,
+  });
 });
 
 kapTest('lists a quick turn prompt as the session title before its metadata write reaches the disk', { timeout: 30_000 }, async ({ kap, model }) => {

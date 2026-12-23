@@ -59,6 +59,32 @@ describe('terminal process inspection', () => {
   });
 });
 
+describe('reused Windows process ids', () => {
+  const row = (ProcessId: number, ParentProcessId: number, Name: string, StartedAt: number | null) =>
+    ({ ProcessId, ParentProcessId, Name, StartedAt });
+  const shell = { ...terminal, shell: 'powershell' };
+
+  it('does not report processes older than the shell whose dead parent had the same id', () => {
+    const processes = parseWindowsProcesses(JSON.stringify([
+      row(10, 1, 'powershell.exe', 5_000),
+      row(20, 10, 'csrss.exe', 100),
+      row(21, 10, 'winlogon.exe', 100),
+      row(30, 21, 'dwm.exe', 200),
+    ]));
+    expect(terminalActivityOf(shell, processes)).toMatchObject({ state: 'idle', processes: [] });
+  });
+
+  it('keeps children started with or after the shell, and ones whose start time Windows does not report', () => {
+    const processes = parseWindowsProcesses(JSON.stringify([
+      row(10, 1, 'powershell.exe', 5_000),
+      row(20, 10, 'node.exe', 5_000),
+      row(21, 10, 'git.exe', null),
+      row(30, 20, 'esbuild.exe', 6_000),
+    ]));
+    expect(terminalActivityOf(shell, processes).processes.map(entry => entry.binary)).toEqual(['node', 'git', 'esbuild']);
+  });
+});
+
 describe('process memory inspection', () => {
   it('reads RSS in bytes and drops zombies', () => {
     expect(parseUnixProcessMemory('  42     1 Ss   2048 node\n43 42 Z 0 defunct\n44 42 S+ 512 /usr/bin/python3')).toEqual([

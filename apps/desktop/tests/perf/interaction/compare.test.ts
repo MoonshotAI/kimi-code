@@ -1,8 +1,15 @@
 import { expect, it } from 'vitest';
 
-import { compare, feedbackTimes } from './compare';
+import { checkBudget, compare, feedbackTimes } from './compare';
 
 const limit = { extraMs: 150, ratio: 1.5 };
+
+it('retains isolated stalls and flags three slow recoveries even without a usable reference', () => {
+  expect(checkBudget([100, 120, 500, 1_000], 500)).toEqual({ value: 310, over: 2, stalls: 1, exceeded: false });
+  expect(checkBudget([100, 500, 510, 600], 500)).toEqual({ value: 505, over: 3, stalls: 0, exceeded: true });
+  expect(() => checkBudget([30, 20, 40], 500)).toThrow('Expected 4 measurements');
+  expect(() => checkBudget([30, 20, 40, NaN], 500)).toThrow('finite');
+});
 
 it('requires the relative and absolute slowdowns in the same three pairs', () => {
   const slow = { reference: 150, candidate: 400 };

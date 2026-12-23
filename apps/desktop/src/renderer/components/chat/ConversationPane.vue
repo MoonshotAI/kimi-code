@@ -39,6 +39,7 @@ import {
 } from '@moonshot-ai/app-core/lib';
 import { osGlobalFailures, resolvedBindingKeys } from '../../composables/useShortcuts';
 import { OpenShortcutSettingsKey } from '../../lib/shortcutSettings';
+import { sortBashTasks } from '../../lib/bashTaskOrder';
 import { reviveQuoteBlockLinks } from '@moonshot-ai/app-composer/model';
 import type { AttachmentEntry } from '@moonshot-ai/app-composer/features/attachment';
 import { FetchTurnFileChangesKey, ModelDisplayKey, ResolveAgentModelKey, ResolveAgentTaskIdKey, ResolveAgentTaskStateKey, ResolveDetachableTaskKey, SubagentEffortKey } from '@moonshot-ai/app-client/contracts';
@@ -388,8 +389,10 @@ function clearComposerAfterDispatch(expectedSnapshot?: ComposerDocumentSnapshot)
 
 const backgroundTasks = computed(() => tasks.value.filter((t) => t.runInBackground === true));
 const bashTasks = computed(() =>
-  backgroundTasks.value.filter(
-    (t) => t.kind === 'bash' || (t.kind === 'tool' && !t.id.startsWith('question-')),
+  sortBashTasks(
+    backgroundTasks.value.filter(
+      (t) => t.kind === 'bash' || (t.kind === 'tool' && !t.id.startsWith('question-')),
+    ),
   ),
 );
 const subagentTasks = computed(() => backgroundTasks.value.filter((t) => t.kind === 'subagent'));
@@ -595,6 +598,7 @@ const {
 useTranscriptStabilityProbe(panesRef);
 type ComposerHandle = {
   loadForEdit: (value: string, snapshot?: ComposerDocumentSnapshot) => boolean | void;
+  fillDraft?: (value: string, mode?: 'replace' | 'append') => boolean | void;
   rememberInHistory?: (text: string, snapshot?: ComposerDocumentSnapshot) => void;
   insertQuote?: (quote: string, comment?: string, source?: string) => boolean | void;
   insertPathMention?: (path: string, kind: 'file' | 'folder') => boolean | void;
@@ -621,6 +625,10 @@ function bindChatDock(el: RefArg): void {
   ) {
     dockedComposerRef.value = {
       loadForEdit: el.loadForEdit.bind(el),
+      fillDraft:
+        'fillDraft' in el && typeof el.fillDraft === 'function'
+          ? el.fillDraft.bind(el)
+          : undefined,
       rememberInHistory:
         'rememberInHistory' in el && typeof el.rememberInHistory === 'function'
           ? el.rememberInHistory.bind(el)
@@ -886,6 +894,13 @@ function focusComposer(): void {
   (dockedComposerRef.value ?? emptyComposerRef.value)?.focus();
 }
 
+function fillComposerDraft(value: string, mode: 'replace' | 'append' = 'replace'): boolean {
+  const composer = dockedComposerRef.value ?? emptyComposerRef.value;
+  if (!composer?.fillDraft) return false;
+  composer.fillDraft(value, mode);
+  return true;
+}
+
 useComposerAutoFocus({
   sessionId: () => props.sessionId,
   mobile: () => props.mobile === true,
@@ -902,7 +917,7 @@ const showEmptyToggles = computed(
   () => !props.mobile && turns.value.length === 0 && !sessionLoading.value,
 );
 
-defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMention, insertScreenshotAnnotation, addComposerFiles, hasInsertableComposer, isComposerEmpty, clearComposerAfterDispatch, focusComposer, openModelMenu: (targetSid?: string) => (dockedComposerRef.value ?? emptyComposerRef.value)?.openModelMenu?.(targetSid), notifyUndone, selectAllRegion, focusGoal, closeDockPanel, composerPopupOpen });
+defineExpose({ loadComposerForEdit, fillComposerDraft, insertComposerQuote, insertComposerPathMention, insertScreenshotAnnotation, addComposerFiles, hasInsertableComposer, isComposerEmpty, clearComposerAfterDispatch, focusComposer, openModelMenu: (targetSid?: string) => (dockedComposerRef.value ?? emptyComposerRef.value)?.openModelMenu?.(targetSid), notifyUndone, selectAllRegion, focusGoal, closeDockPanel, composerPopupOpen });
 </script>
 
 <template>

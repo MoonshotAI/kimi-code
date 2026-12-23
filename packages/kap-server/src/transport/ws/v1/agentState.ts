@@ -2,14 +2,17 @@ import {
   IAgentFullCompactionService,
   IAgentGoalService,
   IAgentPermissionModeService,
+  IAgentPluginDevService,
   IAgentLoopService,
   IAgentStateService,
   IAgentSwarmService,
   IAgentTodoService,
   IAgentTowerService,
+  IFlagService,
   MAIN_AGENT_ID,
   missingConfiguredModelAlias,
   planKey,
+  UI_PLUGINS_FLAG_ID,
   type IAgentScopeHandle,
   type PromptOrigin,
   type ServiceIdentifier,
@@ -48,6 +51,8 @@ export function readAgentState(handle: IAgentScopeHandle | undefined, running: b
   const isMain = handle.id === MAIN_AGENT_ID;
   const missingModel = isMain && model !== '' ? missingConfiguredModelAlias(handle) : undefined;
   if (missingModel !== undefined) model = '';
+  const uiPluginsEnabled = optionalService(handle, IFlagService)?.enabled(UI_PLUGINS_FLAG_ID) === true;
+  const pluginDevActive = optionalService(handle, IAgentPluginDevService)?.isActive === true;
   const settings = {
     model: text(model),
     missing_model: missingModel,
@@ -56,6 +61,7 @@ export function readAgentState(handle: IAgentScopeHandle | undefined, running: b
     plan_mode: planActive(handle),
     swarm_mode: optionalService(handle, IAgentSwarmService)?.isActive === true,
     tower_mode: optionalService(handle, IAgentTowerService)?.isActive === true,
+    ...(uiPluginsEnabled || pluginDevActive ? { plugin_dev_mode: pluginDevActive } : {}),
   };
   const compaction = optionalService(handle, IAgentFullCompactionService);
   const compacting = compaction?.compacting ?? null;

@@ -11,7 +11,7 @@ import { OpenInMenu } from '@moonshot-ai/app-components';
 import { track } from '@moonshot-ai/app-client/contracts';
 import { useKimiWebClient } from '@moonshot-ai/app-client/client';
 import { useSessionViews, useWorkspaceViews } from '@moonshot-ai/app-client/composables';
-import { Icon, IconButton, isImeKeyEvent, Kbd, Menu, MenuItem, Tooltip } from '@moonshot-ai/app-ui';
+import { Icon, IconButton, isImeKeyEvent, Kbd, Menu, MenuItem, placeAnchoredMenu, Tooltip } from '@moonshot-ai/app-ui';
 import { resolvedBindingKeys } from '../../composables/useShortcuts';
 import ViewToggles from './ViewToggles.vue';
 
@@ -173,27 +173,10 @@ async function toggleMenu(e: Event): Promise<void> {
   const btn = kebabRef.value?.el;
   const menu = menuRef.value?.el;
   if (!btn || !menu) return;
-  const r = btn.getBoundingClientRect();
-  const gap = 4;
-  const margin = 8;
-  const menuW = menu.offsetWidth;
-  const menuH = menu.offsetHeight;
-  let top = r.bottom + gap;
-  let flipped = false;
-  if (top + menuH > window.innerHeight - margin) {
-    top = Math.max(margin, r.top - menuH - gap);
-    flipped = true;
-  }
-  let left = r.left;
-  let alignRight = false;
-  if (left + menuW > window.innerWidth - margin) {
-    left = Math.max(margin, r.right - menuW);
-    alignRight = true;
-  }
+  const { style, flipped, alignedRight } = placeAnchoredMenu(btn, menu, 'start');
   menuStyle.value = {
-    top: `${Math.round(top)}px`,
-    left: `${Math.round(left)}px`,
-    transformOrigin: `${flipped ? 'bottom' : 'top'} ${alignRight ? 'right' : 'left'}`,
+    ...style,
+    transformOrigin: `${flipped ? 'bottom' : 'top'} ${alignedRight ? 'right' : 'left'}`,
     '--menu-pop-shift': flipped ? '2px' : '-2px',
   };
 }

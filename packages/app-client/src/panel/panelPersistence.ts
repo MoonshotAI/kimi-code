@@ -135,6 +135,21 @@ function payloadOf(type: PanelTabType, value: unknown): Record<string, unknown> 
       return string('sessionId') && string('threadId')
         ? { sessionId: value['sessionId'], threadId: value['threadId'], ...(string('title') ? { title: value['title'] } : {}) }
         : null;
+    case 'plugin':
+      return string('pluginId') && string('panelId') && string('title')
+        ? {
+            pluginId: value['pluginId'],
+            panelId: value['panelId'],
+            title: value['title'],
+            ...(string('icon') && (value['icon'] as string).length <= INLINE_CONTENT_LIMIT
+              ? { icon: value['icon'] }
+              : {}),
+            ...(string('iconUrl') && (value['iconUrl'] as string).length <= INLINE_CONTENT_LIMIT
+              ? { iconUrl: value['iconUrl'] }
+              : {}),
+            ...(typeof value['expandable'] === 'boolean' ? { expandable: value['expandable'] } : {}),
+          }
+        : null;
     case 'browser': return string('browserId') && /^[A-Za-z0-9:_-]{1,128}$/.test(value['browserId'] as string) ? { browserId: value['browserId'], ...(string('title') ? { title: (value['title'] as string).slice(0, 512) } : {}), ...(string('customTitle') ? { customTitle: (value['customTitle'] as string).slice(0, 512) } : {}) } : null;
     case 'file':
       return string('path') && (value['content'] === undefined || string('content')) &&

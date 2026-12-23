@@ -13,6 +13,7 @@ export type PanelTabType =
   | 'term'
   | 'browser'
   | 'inspector'
+  | 'plugin'
   | 'project'
   | 'project-overview'
   | 'project-thread';
@@ -109,6 +110,15 @@ export interface ProjectThreadTabPayload {
   sessionId: string;
   threadId: string;
   title?: string;
+}
+
+export interface PluginTabPayload {
+  pluginId: string;
+  panelId: string;
+  title: string;
+  icon?: string;
+  iconUrl?: string;
+  expandable?: boolean;
 }
 
 function baseName(path: string): string {
@@ -236,5 +246,18 @@ export const panelRegistry: Record<PanelTabType, PanelTabDef> = {
     icon: 'side-chat',
     i18nKey: 'panel.tabs.projectThread',
     restorable: true,
+  },
+  plugin: {
+    type: 'plugin',
+    policy: 'keyed',
+    keyOf: (payload) => {
+      const p = payload as PluginTabPayload;
+      return `${p.pluginId}:${p.panelId}`;
+    },
+    title: (payload) => (payload as PluginTabPayload | undefined)?.title ?? 'Plugin',
+    icon: 'plugin',
+    i18nKey: 'settings.tabs.plugins',
+    restorable: true,
+    expandable: true,
   },
 };

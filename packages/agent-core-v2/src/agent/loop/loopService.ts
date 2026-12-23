@@ -374,8 +374,10 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     return this.states.get(loopDisposingKey);
   }
 
-  private set disposing(value: boolean) {
-    this.states.set(loopDisposingKey, value);
+  private beginClose(): void {
+    if (this.disposing) return;
+    this.states.set(loopDisposingKey, true);
+    this.wire.beginClose?.();
   }
 
   get hasPersistedState(): boolean {
@@ -594,10 +596,12 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
   }
 
   setModel(alias: string): Promise<ProfileSetModelResult> {
+    this.runGate.begin();
     return this.profileAdapter.setModel(alias);
   }
 
   setThinking(level: string): void {
+    this.runGate.begin();
     this.profileAdapter.setThinking(level);
   }
 
@@ -758,7 +762,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     const handler = this.toolExecutor.handler(event.taskId);
     if (handler?.snapshot().fields.task === undefined) return;
     const current = agentTaskInfo(handler);
-    const info = event.outcome.type === 'aborted'
+    const info = event.outcome.type === 'aborted' && current.status !== 'lost'
       ? { ...current, status: 'killed' as const }
       : event.outcome.type === 'failed' && current.status !== 'timed_out'
         ? { ...current, status: 'failed' as const }
@@ -830,7 +834,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
 
   close(): Promise<void> {
     if (this.closePromise !== undefined) return this.closePromise;
-    this.disposing = true;
+    this.beginClose();
     const reason = abortError('Agent loop disposed');
     this.prompts.close();
     this.notifications.close();
@@ -863,7 +867,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
   quiesceAndClose(options: QuiesceAndCloseOptions = {}): Promise<void> {
     if (this.quiesceClosePromise !== undefined) return this.quiesceClosePromise;
     if (this.closePromise !== undefined) return this.closePromise;
-    this.disposing = true;
+    this.beginClose();
     const reason = options.reason ?? abortError('Agent loop disposed');
     const activeTurnId = this.loop.state.turn?.id;
     if (activeTurnId !== undefined) {
@@ -908,7 +912,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
   canDispatchImmediately(): boolean {
     if (this.disposing) return false;
     const state = this.loop.state;
-    if (this.released && state.gated) return false;
+    if (!this.released || state.gated) return false;
     if (state.status !== 'idle' || state.resetting || state.hold !== undefined || state.quiescing || state.completionPending) {
       return false;
     }
@@ -933,6 +937,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
 
   async notifyClient(input: LoopNotifyMessage): Promise<SteerResult> {
     this.telemetry.track2('input_steer', { parts: input.content.length });
+    if (!this.released) await this.ready();
     const steerable = this.loop.state.status === 'running';
     const { id, acceptedAs } = steerable ? this.sendNow(input) : this.submit(input);
     this.recordPromptVisibility();

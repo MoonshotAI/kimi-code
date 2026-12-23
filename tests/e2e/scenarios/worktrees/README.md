@@ -9,7 +9,7 @@
 | 场景 | 保障什么 | 来源 | 改动须知 |
 |---|---|---|---|
 | `switching-checkouts-keeps-writes-separate` | 从终端在两个相似名称的检出和原目录间切换，模型读取不同的文件，只在选中的检出写入，主目录未提交内容不变 | #5293 · [终端命令](../../../../docs/zh/guides/worktrees.md) | 契约：精确选中目录，并核对模型的工具结果、目标文件和其余目录。造景：用 git 注册两个真实的额外 checkout |
-| `recreating-a-missing-checkout-keeps-the-committed-work` | 原工作树目录消失后从关联会话重建，原路径、分支、提交和会话内容保持一致，工具能读到仅在工作树提交的清单 | #5091 · [工作树管理](../../../../packages/kap-server/test/worktrees.test.ts) | 契约：只有丢失目录的卡片写明原分支时才重建。造景：在独立临时仓库提交独有文件，回到源会话后只用 Git 移除该检出 |
+| `recreating-a-missing-checkout-keeps-the-committed-work` | 原工作树目录消失后从关联会话重建，原路径、分支、提交和会话内容保持一致，工具能读到仅在工作树提交的清单 | #5091 · [工作树管理](../../../../packages/kap-server/test/worktrees.test.ts) | 契约：只有丢失目录的卡片写明原分支时才重建。造景：在独立临时仓库提交独有文件，回到源会话后只用 Git 移除该检出。`signedOutGh` 让 `gh` 像没登录一样立即返回，否则 Windows 上还在查 PR 的 `gh` 会占住目录 |
 | `recovering-a-failed-checkout-sends-the-prompt-once` | 工作树创建失败不执行首问，重试和切回本地只在所选目录执行一次，丢弃失败的分支与 checkout | #5091 · [创建与恢复](../../../../packages/kap-server/test/worktrees.test.ts) | 造景：临时仓库必需的 smudge 过滤器失败。契约：确认出错步骤、处理按钮、审批所指目录和批准前后的真实文件 |
 | `refreshing-space-keeps-each-session-with-its-checkout` | 分别核对两个同项目工作树的磁盘用量与总量，从指定行打开原会话并追问 | #5091 · [工作树清单](../../../../packages/app-components/test/worktreesPanel.test.ts) | 造景：先刷新空白用量，再在一个检出写入 3 MiB。契约：行和会话名称、用量正确配对，另一棵工作树和主目录保持原样 |
 | `deleting-a-worktree-with-uncommitted-work-asks-first-and-cancelling-keeps-it` | 删除确认说出的未提交文件数和实际一致；取消后 worktree 和里面的文件原样还在；确认后 worktree 目录没了，两个会话都还在列表里，主检出的文件没变、会话能接着聊，请求里没有 worktree 会话的提示词 | #6069 | 契约：取消不丢文件，删除只删这个 worktree，不动主检出和会话历史。现状：TUI 建的 worktree 没有分支，Desktop 和 Web 建的有 `kimi/` 分支，场景不断言分支。造景：git 仓库里 POSIX 会自动批准写文件，场景给 Write 配了 `permission.ask`，各平台都走审批 |

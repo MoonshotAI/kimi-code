@@ -83,7 +83,6 @@ import {
   type SubagentModelSource,
 } from '#/features/subagent/session/configSection';
 import {
-  BACKGROUND_AGENT_UNAVAILABLE,
   DEFAULT_PROFILE_NAME,
   ISubagentTool,
   RESUME_WITH_MODEL_UNAVAILABLE,
@@ -126,7 +125,6 @@ export interface SubagentPrepared extends AgentToolPrepared {
   stop?: (context: SubagentStopContext) => void;
 }
 
-import AGENT_BACKGROUND_DISABLED_DESCRIPTION from './agent-background-disabled.md?raw';
 import AGENT_BACKGROUND_DESCRIPTION from './agent-background-enabled.md?raw';
 import AGENT_DESCRIPTION_BASE from './agent.md?raw';
 import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
@@ -148,7 +146,6 @@ export class SubagentTool implements ISubagentTool {
   }
 
   private readonly callerAgentId: string;
-  private readonly canRunInBackground: () => boolean;
   private catalogReady = false;
   private frozenCatalogProfiles: readonly AgentProfile[] | undefined;
 
@@ -172,20 +169,13 @@ export class SubagentTool implements ISubagentTool {
     @IAgentReadMediaModeService private readonly readMediaMode: IAgentReadMediaModeService,
   ) {
     this.callerAgentId = scopeContext.agentId;
-    this.canRunInBackground = () =>
-      this.toolPolicy.isToolActive('TaskList') &&
-      this.toolPolicy.isToolActive('TaskOutput') &&
-      this.toolPolicy.isToolActive('TaskStop');
     void this.catalog.ready.then(() => {
       this.catalogReady = true;
     });
   }
 
   get description(): string {
-    const backgroundDescription = this.canRunInBackground()
-      ? AGENT_BACKGROUND_DESCRIPTION
-      : AGENT_BACKGROUND_DISABLED_DESCRIPTION;
-    let description = `${AGENT_DESCRIPTION_BASE}\n\n${backgroundDescription}`;
+    let description = `${AGENT_DESCRIPTION_BASE}\n\n${AGENT_BACKGROUND_DESCRIPTION}`;
     const own = this.loop.data();
     const catalogProfiles = this.catalogProfiles();
     const allowlist = this.effectiveAllowlist(own);
@@ -488,10 +478,6 @@ export class SubagentTool implements ISubagentTool {
       if (typeof parsed === 'string') return timedToolReturn(ctx, failedToolReturn(parsed));
       const { requestedProfileName, resumeAgentId } = parsed;
 
-      const allowBackground = this.canRunInBackground();
-      if (runInBackground && !allowBackground) {
-        return timedToolReturn(ctx, failedToolReturn(BACKGROUND_AGENT_UNAVAILABLE));
-      }
       const timeoutMs = resolveSubagentTimeoutMs(this.config);
       const controller = new AbortController();
       const abortBeforeRegister = (): void => {
@@ -516,16 +502,29 @@ export class SubagentTool implements ISubagentTool {
       }
 
       let stopCode: string | undefined;
-      let outputWritten = false;
-      const writeOutput = (text: string): void => {
-        if (outputWritten) return;
-        outputWritten = true;
-        if (text.length > 0) ctx.write(text);
-      };
-      const writePartialOutput = (): void => {
+      const partialOutput = (): string => {
         const text = handle.partialOutput?.().trim() ?? '';
-        writeOutput(text.length === 0 ? '' : `${PARTIAL_OUTPUT_NOTICE}\n\n${text}`);
+        return text.length === 0 ? '' : `${PARTIAL_OUTPUT_NOTICE}\n\n${text}`;
       };
+      let writtenPartial: string | undefined;
+      const writePartialOutput = (): void => {
+        if (writtenPartial !== undefined) return;
+        writtenPartial = partialOutput();
+        if (writtenPartial.length > 0) ctx.write(writtenPartial);
+      };
+      ctx.onAbandon?.((reason) => {
+        const why = errorMessage(reason);
+        const text = writtenPartial ?? partialOutput();
+        return {
+          appendOutput: writtenPartial === undefined ? text : undefined,
+          result: failedToolReturn(formatForegroundAgentFailure(
+            handle,
+            formatSubagentStoppedMessage(why),
+            killedStopReason(why),
+            text,
+          )),
+        };
+      });
       let timedOut = false;
       let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
       let forceHandle: ReturnType<typeof setTimeout> | undefined;
@@ -567,12 +566,12 @@ export class SubagentTool implements ISubagentTool {
       ctx.onDetach(() => {
         signal.removeEventListener('abort', abortBeforeRegister);
         return {
-          content: textToolContent(formatBackgroundAgentResult(taskId, handle, args.description, allowBackground, true)),
+          content: textToolContent(formatBackgroundAgentResult(taskId, handle, args.description, true)),
         };
       });
       setFields('running');
       if (runInBackground) {
-        const startedText = formatBackgroundAgentResult(taskId, handle, args.description, allowBackground, false);
+        const startedText = formatBackgroundAgentResult(taskId, handle, args.description, false);
         ctx.detach(startedText, { content: textToolContent(startedText) });
       }
       let rejectDeadline: (error: Error) => void = () => {};
@@ -756,14 +755,16 @@ function nextStep(reason: SubagentStopReason): string | undefined {
   return NEXT_STEP_BY_REASON[reason];
 }
 
+function killedStopReason(reason: string | undefined): SubagentStopReason {
+  return reason?.trim() === userCancellationReason().message ? 'cancelled' : 'stopped';
+}
+
 function failureStopReason(
   info: AgentTaskInfo | undefined,
   stopCode: string | undefined,
 ): SubagentStopReason {
   if (info?.status === 'timed_out') return 'timed_out';
-  if (info?.status === 'killed') {
-    return info.stopReason?.trim() === userCancellationReason().message ? 'cancelled' : 'stopped';
-  }
+  if (info?.status === 'killed') return killedStopReason(info.stopReason);
   if (stopCode === undefined) return 'error';
   return STOP_REASON_BY_CODE[stopCode] ?? 'error';
 }
@@ -816,12 +817,9 @@ function formatBackgroundAgentResult(
   taskId: string,
   handle: SubagentHandle,
   description: string,
-  allowBackground: boolean,
   detachedByUser: boolean,
 ): string {
-  const nextStep = allowBackground
-    ? `next_step: The completion arrives automatically in a later turn — do NOT wait, poll, or call TaskOutput on it; continue with other work or hand back to the user. (If you have nothing to do until it finishes, run such tasks in the foreground next time.)`
-    : 'next_step: The completion arrives automatically in a later turn.';
+  const nextStep = `next_step: The completion arrives automatically in a later turn — do NOT wait or poll it with TaskOutput right after starting; continue with other work or hand back to the user. (If you have nothing to do until it finishes, run such tasks in the foreground next time.)`;
   return [
     `task_id: ${taskId}`,
     'status: running',

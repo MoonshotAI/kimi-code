@@ -756,7 +756,7 @@ describe('server-v2 /api/v1 fs routes', () => {
     }>(id, 'pull_request:batch', { roots: [work] });
 
     expect(status.code).toBe(0);
-    expect(status.data.head).toBe(execFileSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: work! }).toString().trim());
+    expect(status.data.head).toBe(execFileSync('git', ['rev-parse', 'HEAD'], { cwd: work! }).toString().trim().slice(0, 7));
     expect(status.data.detached).toBe(false);
     expect(status.data.upstream).toBeUndefined();
     expect(status.data.additions).toBe(2);

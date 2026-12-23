@@ -850,6 +850,151 @@ describe('DaemonKimiWebApi.listSkills', () => {
   });
 });
 
+describe('DaemonKimiWebApi.listSkillEntries', () => {
+  beforeEach(() => {
+    vi.stubGlobal('fetch', vi.fn());
+  });
+
+  it('serializes repeated source and scope filters and maps entries to camelCase', async () => {
+    const request = vi.fn().mockResolvedValue(envelope({
+      skills: [{
+        name: 'deploy',
+        description: 'Deploy service',
+        source: 'custom',
+        scope: 'project',
+        path: '/repo/.kimi-code/skills/deploy/SKILL.md',
+        project_id: 'proj 1',
+        project_dir: '/repo',
+        enabled: false,
+        toggleable: true,
+        type: 'prompt',
+      }],
+    }));
+    vi.stubGlobal('fetch', request);
+
+    const entries = await createApi().listSkillEntries({ sources: ['custom'], scopes: ['project'], projectId: 'proj 1' });
+
+    expect(request.mock.calls[0]?.[0]).toBe('http://daemon.test/api/v1/skills?source=custom&scope=project&project_id=proj+1');
+    expect(entries).toEqual([{
+      name: 'deploy',
+      description: 'Deploy service',
+      source: 'custom',
+      scope: 'project',
+      path: '/repo/.kimi-code/skills/deploy/SKILL.md',
+      projectId: 'proj 1',
+      projectDir: '/repo',
+      enabled: false,
+      toggleable: true,
+      type: 'prompt',
+    }]);
+  });
+
+  it('posts path and enabled to /skills:set-enabled', async () => {
+    const request = vi.fn().mockResolvedValue(envelope({
+      name: 'acme-skill',
+      description: 'Plugin skill',
+      source: 'plugin',
+      scope: 'global',
+      plugin: { id: 'acme', name: 'Acme' },
+      enabled: true,
+      toggleable: false,
+    }));
+    vi.stubGlobal('fetch', request);
+
+    const entry = await createApi().setSkillEntryEnabled('/skills/acme/SKILL.md', true);
+
+    expect(request.mock.calls[0]?.[0]).toBe('http://daemon.test/api/v1/skills:set-enabled');
+    expect(JSON.parse(request.mock.calls[0]?.[1].body)).toEqual({ path: '/skills/acme/SKILL.md', enabled: true });
+    expect(entry.plugin).toEqual({ id: 'acme', name: 'Acme' });
+  });
+
+  it('deletes skills and MCP entries through the :delete routes', async () => {
+    const request = vi.fn().mockImplementation(async () => envelope({ ok: true }));
+    vi.stubGlobal('fetch', request);
+    const api = createApi();
+
+    await api.deleteSkillEntry('/skills/notes/SKILL.md');
+    expect(request.mock.calls[0]?.[0]).toBe('http://daemon.test/api/v1/skills:delete');
+    expect(JSON.parse(request.mock.calls[0]?.[1].body)).toEqual({ path: '/skills/notes/SKILL.md' });
+
+    await api.deleteMcpEntry({ scope: 'project', projectId: 'p-1' }, 'pg');
+    expect(request.mock.calls[1]?.[0]).toBe('http://daemon.test/api/v1/mcp/entries:delete');
+    expect(JSON.parse(request.mock.calls[1]?.[1].body)).toEqual({ target: { scope: 'project', project_id: 'p-1' }, name: 'pg' });
+  });
+});
+
+describe('DaemonKimiWebApi MCP entries', () => {
+  const wireEntry = {
+    name: 'pg',
+    source: 'custom' as const,
+    scope: 'project' as const,
+    config_path: '/repo/.mcp.json',
+    project_id: 'p-1',
+    project_dir: '/repo',
+    transport: 'stdio' as const,
+    summary: 'npx -y pg',
+    enabled: true,
+    editable: true,
+    managed: false,
+  };
+
+  it('lists entries with repeated filters and maps them to camelCase', async () => {
+    const request = vi.fn().mockResolvedValue(envelope({ servers: [wireEntry] }));
+    vi.stubGlobal('fetch', request);
+
+    const entries = await createApi().listMcpEntries({ sources: ['custom'], scopes: ['project'], projectId: 'p-1' });
+
+    expect(request.mock.calls[0]?.[0]).toBe('http://daemon.test/api/v1/mcp/entries?source=custom&scope=project&project_id=p-1');
+    expect(entries).toEqual([{
+      name: 'pg',
+      source: 'custom',
+      scope: 'project',
+      configPath: '/repo/.mcp.json',
+      projectId: 'p-1',
+      projectDir: '/repo',
+      transport: 'stdio',
+      summary: 'npx -y pg',
+      enabled: true,
+      editable: true,
+      managed: false,
+    }]);
+  });
+
+  it('reads, parses, tests, saves, and toggles MCP entries without tracing secrets', async () => {
+    const config = { command: 'npx', env: { PGPASSWORD: 'secret-value' } };
+    const request = vi.fn()
+      .mockResolvedValueOnce(envelope({ name: 'pg', scope: 'project', config_path: '/repo/.mcp.json', entry: config }))
+      .mockResolvedValueOnce(envelope({ servers: [{ name: 'pg', transport: 'stdio', entry: config }], errors: [{ server: 'pg', code: 'unsupported-type', field: 'type', message: 'no sse' }] }))
+      .mockResolvedValueOnce(envelope({ servers: [wireEntry] }))
+      .mockResolvedValueOnce(envelope({ ...wireEntry, enabled: false }))
+      .mockResolvedValueOnce(envelope({ servers: [wireEntry] }));
+    vi.stubGlobal('fetch', request);
+    const firstTrace = tracedRequests.length;
+    const api = createApi();
+    const target = { scope: 'project' as const, projectId: 'p-1' };
+
+    const content = await api.readMcpEntry(target, 'pg');
+    const parsed = await api.parseMcpEntries('{"mcpServers":{}}');
+    const saved = await api.saveMcpEntries(target, 'update', [{ name: 'pg', entry: config }]);
+    const toggled = await api.setMcpEntryEnabled(target, 'pg', false);
+    await api.saveMcpEntries({ scope: 'global' }, 'create', [{ name: 'pg', entry: config }], { overwrite: true });
+
+    const calls = request.mock.calls.map(([url, init]) => ({ url, body: JSON.parse(init.body) }));
+    expect(calls).toEqual([
+      { url: 'http://daemon.test/api/v1/mcp/entries:read', body: { target: { scope: 'project', project_id: 'p-1' }, name: 'pg' } },
+      { url: 'http://daemon.test/api/v1/mcp/entries:parse', body: { text: '{"mcpServers":{}}' } },
+      { url: 'http://daemon.test/api/v1/mcp/entries:save', body: { target: { scope: 'project', project_id: 'p-1' }, mode: 'update', servers: [{ name: 'pg', entry: config }] } },
+      { url: 'http://daemon.test/api/v1/mcp/entries:set-enabled', body: { target: { scope: 'project', project_id: 'p-1' }, name: 'pg', enabled: false } },
+      { url: 'http://daemon.test/api/v1/mcp/entries:save', body: { target: { scope: 'global' }, mode: 'create', servers: [{ name: 'pg', entry: config }], overwrite: true } },
+    ]);
+    expect(content).toEqual({ name: 'pg', scope: 'project', configPath: '/repo/.mcp.json', entry: config });
+    expect(parsed.errors[0]?.code).toBe('unsupported-type');
+    expect(saved[0]?.configPath).toBe('/repo/.mcp.json');
+    expect(toggled.enabled).toBe(false);
+    expect(tracedRequests.slice(firstTrace, firstTrace + 3).map((item) => item.body)).toEqual([undefined, undefined, undefined]);
+  });
+});
+
 describe('DaemonKimiWebApi request timeout budgets', () => {
   beforeEach(() => {
     vi.stubGlobal('fetch', vi.fn());
@@ -1533,6 +1678,7 @@ const BACKGROUND_READS: Array<{
 }> = [
   { name: 'warnings', call: (api, options) => api.getSessionWarnings('sess/1', options), data: { warnings: [] }, path: '/sessions/sess%2F1/warnings' },
   { name: 'client config', call: (api, options) => api.getClientConfig('model_switch_confirm', options), data: { name: 'model_switch_confirm', config: null }, path: '/client-configs/model_switch_confirm' },
+  { name: 'resource config item', call: (api, options) => api.getResourceConfigItem('desktop_announcement', '1.7.1', options), data: { name: 'desktop_announcement', item: null }, path: '/resource-configs/desktop_announcement?client_version=1.7.1' },
   { name: 'skills', call: (api, options) => api.listSkills('sess/1', options), data: { skills: [] }, path: '/sessions/sess%2F1/skills' },
   { name: 'workspace skills', call: (api, options) => api.listSkillsForWorkspace('ws/1', options), data: { skills: [] }, path: '/workspaces/ws%2F1/skills' },
   { name: 'workspace trust', call: (api, options) => api.getWorkspaceTrust('ws/1', options), data: { trusted: true }, path: '/workspaces/ws%2F1/trust' },

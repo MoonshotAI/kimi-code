@@ -70,26 +70,59 @@ const ROUTES = {
   respondApproval: 'session',
   respondQuestion: 'session',
   dismissQuestion: 'session',
+  listInteractions: 'session',
   listSkills: 'session',
   listSkillsForWorkspace: 'workspace',
+  listSkillEntries: 'local',
+  setSkillEntryEnabled: 'local',
+  deleteSkillEntry: 'local',
+  listSkillFiles: 'local',
+  readSkillFile: 'local',
   activateSkill: 'session',
   listCapabilities: 'local',
   getCapability: 'local',
   installCapability: 'local',
   requestCapabilityPermissions: 'local',
   listPlugins: 'local',
+  listPluginsState: 'local',
   getPluginInfo: 'local',
   previewPlugin: 'local',
   listPluginMarketplace: 'local',
+  listCustomPluginMarketplaces: 'local',
   installPlugin: 'local',
   setPluginEnabled: 'local',
   removePlugin: 'local',
+  reloadPlugin: 'local',
+  getPluginGovernance: 'local',
+  updatePluginGovernance: 'local',
+  updatePluginSettings: 'local',
+  resolvePluginSettings: 'local',
+  listPluginKvKeys: 'local',
+  getPluginKvValue: 'local',
+  setPluginKvValue: 'local',
+  deletePluginKvValue: 'local',
+  pluginFsRead: 'local',
+  pluginFsWrite: 'local',
+  pluginFsList: 'local',
+  pluginFsDelete: 'local',
+  pluginWorktreeCheckMerged: 'local',
+  reportPluginDiagnostic: 'local',
+  callPluginMcpTool: 'local',
+  pluginNetFetch: 'local',
+  getPluginAssetUrl: 'local',
+  reloadPlugins: 'local',
   getMcpAuthStatuses: 'local',
   inspectMcpAuthStatuses: 'local',
   beginMcpAuth: 'local',
   completeMcpAuth: 'local',
   cancelMcpAuth: 'local',
   resetMcpAuth: 'local',
+  listMcpEntries: 'local',
+  readMcpEntry: 'local',
+  parseMcpEntries: 'local',
+  saveMcpEntries: 'local',
+  setMcpEntryEnabled: 'local',
+  deleteMcpEntry: 'local',
   listDirectory: 'session',
   listWorkspaceDirectory: 'workspace',
   readFile: 'session',
@@ -167,8 +200,13 @@ const ROUTES = {
   getUserInfo: 'local',
   listManagedWorkspaces: 'local',
   switchManagedWorkspace: 'local',
+  listQuotaResetCards: 'local',
+  getQuotaResetCardEligibility: 'local',
+  useQuotaResetCard: 'local',
   getOAuthRegion: 'local',
   getClientConfig: 'local',
+  getResourceConfigItem: 'local',
+  markResourceConfigItemShown: 'local',
   getUiPreferences: 'local',
   getUrlMetadata: 'local',
   patchUiPreferences: 'local',
@@ -524,6 +562,31 @@ export class HostRouter implements HostRoutingControls {
       },
       stopTask: (sessionId, agentId, taskId) => requireForSession(sessionId).stopTask(sessionId, agentId, taskId),
       backgroundTask: (sessionId, agentId, taskId) => requireForSession(sessionId).backgroundTask(sessionId, agentId, taskId),
+      registerPluginTool: (input) =>
+        local.registerPluginTool
+          ? local.registerPluginTool(input)
+          : Promise.reject(new Error('Plugin tool registration is unsupported')),
+      unregisterPluginTool: (input) =>
+        local.unregisterPluginTool
+          ? local.unregisterPluginTool(input)
+          : Promise.reject(new Error('Plugin tool unregistration is unsupported')),
+      sendPluginToolResult: (input) => {
+        local.sendPluginToolResult?.(input);
+      },
+      registerPluginHook: (input) =>
+        local.registerPluginHook
+          ? local.registerPluginHook(input)
+          : Promise.reject(new Error('Plugin hook registration is unsupported')),
+      unregisterPluginHook: (input) =>
+        local.unregisterPluginHook
+          ? local.unregisterPluginHook(input)
+          : Promise.reject(new Error('Plugin hook unregistration is unsupported')),
+      sendPluginHookResult: (input) => {
+        local.sendPluginHookResult?.(input);
+      },
+      setPluginBridgeHandlers: (pluginHandlers) => {
+        local.setPluginBridgeHandlers?.(pluginHandlers);
+      },
       health: () => local.health(),
       reconnect: () => {
         local.reconnect();
@@ -546,6 +609,7 @@ export class HostRouter implements HostRoutingControls {
     return {
       ...handlers,
       onEvent: (event, meta) => {
+        if (event.type === 'hostsChanged') return;
         handlers.onEvent(this.rewriteEvent(hostId, event), { ...meta, hostId });
       },
       onError: () => {},
