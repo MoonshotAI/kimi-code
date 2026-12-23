@@ -26,6 +26,7 @@ const {
   collectBrowserDialogReminderMock,
   startUtilityEngineMock,
   installMainEnvProxyMock,
+  reportHeldEngineExitMock,
 } = vi.hoisted(() => ({
   startServerMock: vi.fn(),
   installProxyMock: vi.fn(),
@@ -45,6 +46,7 @@ const {
   collectBrowserDialogReminderMock: vi.fn(),
   startUtilityEngineMock: vi.fn(),
   installMainEnvProxyMock: vi.fn(async () => {}),
+  reportHeldEngineExitMock: vi.fn(),
 }));
 
 vi.mock('electron', () => ({
@@ -84,6 +86,10 @@ vi.mock('../../../src/main/diagnostics/telemetry', () => ({
 vi.mock('../../../src/main/browser/browser-agent-control', () => ({
   browserAgentControl: { enabled: () => true, onDidChange: () => () => undefined },
   browserSubagentControl: { enabled: () => false, onDidChange: () => () => undefined },
+}));
+vi.mock('../../../src/main/diagnostics/engine-exit-report', () => ({
+  reportEngineExit: vi.fn(),
+  reportHeldEngineExit: reportHeldEngineExitMock,
 }));
 vi.mock('../../../src/main/server/env-proxy', () => ({
   installMainEnvProxy: installMainEnvProxyMock,
@@ -137,6 +143,7 @@ describe('startDesktopServer', () => {
     resolveWindowsBashEnvMock.mockReset().mockResolvedValue(undefined);
     installProxyMock.mockReset();
     installMainEnvProxyMock.mockClear();
+    reportHeldEngineExitMock.mockClear();
     resolveProxyMock.mockReset().mockResolvedValue('PROXY 127.0.0.1:7890; DIRECT');
     createKimiDeviceIdMock.mockReset().mockReturnValue('device-1');
     wireDesktopTelemetryMock.mockReset().mockResolvedValue(null);
@@ -299,6 +306,27 @@ describe('startDesktopServer', () => {
       services.dispose();
       await handle.close();
     }
+  });
+
+  it('reports the engine exit held from an earlier failure once telemetry is ready', async () => {
+    startServerMock.mockResolvedValue({ host: '127.0.0.1', port: 54321, core: core(), close: vi.fn().mockResolvedValue(undefined) });
+    wireDesktopTelemetryMock.mockImplementation(async () => {
+      expect(reportHeldEngineExitMock).toHaveBeenCalledTimes(0);
+      return { shutdown: vi.fn().mockResolvedValue(undefined) };
+    });
+
+    await startDesktopServer({});
+
+    expect(reportHeldEngineExitMock).toHaveBeenCalledOnce();
+  });
+
+  it('keeps a held engine exit for a later start while telemetry is off', async () => {
+    startServerMock.mockResolvedValue({ host: '127.0.0.1', port: 54321, core: core(), close: vi.fn().mockResolvedValue(undefined) });
+    wireDesktopTelemetryMock.mockResolvedValue(null);
+
+    await startDesktopServer({});
+
+    expect(reportHeldEngineExitMock).toHaveBeenCalledTimes(0);
   });
 
   it('passes the minted device id to telemetry', async () => {

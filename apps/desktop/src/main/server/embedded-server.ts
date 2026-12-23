@@ -14,7 +14,7 @@ import { startUtilityEngine } from './engine-process';
 import { startSupervisedEngine, type SupervisedEngine } from './engine-supervisor';
 import { installMainEnvProxy } from './env-proxy';
 import type { EngineProcessMode } from './engine-mode';
-import { trackDesktopEvent } from '../diagnostics/track';
+import { reportEngineExit, reportHeldEngineExit } from '../diagnostics/engine-exit-report';
 import { wireDesktopTelemetry } from '../diagnostics/telemetry';
 import { createDesktopBrowserHost } from '../browser/browser-host';
 import { startBrowserTestEndpoint, type BrowserTestEndpoint } from '../browser/browser-test-endpoint';
@@ -93,7 +93,7 @@ export async function startDesktopServer(
           deps: { browser: browserHost, log, resolveProxy, onSessionDeleted: forgetSessionBrowserDialogs, serverLog },
         }),
         keptBrowserSessions: () => [...browserHost.kept],
-        reportExit: (event) => trackDesktopEvent('engine_process_exit', event),
+        reportExit: reportEngineExit,
         workingSetBytes: (pid) => {
           const workingSetKb = app.getAppMetrics().find((metric) => metric.pid === pid)?.memory.workingSetSize;
           return workingSetKb === undefined ? undefined : workingSetKb * 1024;
@@ -141,6 +141,7 @@ export async function startDesktopServer(
       engineProcess: mode,
       ...(supervised === undefined ? {} : { engineEventLoopDelay: engineEventLoopDelay(supervised) }),
     });
+    if (telemetry !== null) reportHeldEngineExit();
     log.info(`[kimi-desktop] embedded server listening on http://${engine.host}:${engine.port} (engine ${mode})`);
     return {
       get origin() {
