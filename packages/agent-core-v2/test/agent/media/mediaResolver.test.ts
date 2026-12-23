@@ -2845,6 +2845,22 @@ describe('AgentMediaResolverService blobref hydration', () => {
     expect(parts[2]).toEqual({ type: 'text', text: '</audio>' });
   });
 
+  it('tells the model that a recording is gone when its file was deleted, and still sends the question', async () => {
+    const store = diskMediaStore(sessionDir);
+    const reference = await store.put({ bytes: WAV_BYTES, filename: 'clip.wav', mimeType: 'audio/wav' });
+    await rm(join(sessionDir, 'session', 'media'), { recursive: true });
+    const service = resolver(new Map(), sessionDir, diskMediaStore(sessionDir));
+    const message: Message = {
+      role: 'user',
+      content: [{ type: 'text', text: 'What does it say?' }, { type: 'audio_url', audioUrl: { url: reference } }],
+    };
+
+    const out = await resolveMedia(service, [message], requester({ audioIn: true }));
+
+    expect(out[0]!.content[0]).toEqual({ type: 'text', text: 'What does it say?' });
+    expect(out[0]!.content.slice(1)).toEqual([{ type: 'text', text: '[audio omitted: the uploaded file is no longer available]' }]);
+  });
+
   it.each([
     { reason: 'missing blob', kind: 'image', part: { type: 'image_url', imageUrl: { url: `blobref:image/png;${'a'.repeat(64)}` } } },
     { reason: 'missing blob', kind: 'video', part: { type: 'video_url', videoUrl: { url: `blobref:video/mp4;${'b'.repeat(64)}` } } },

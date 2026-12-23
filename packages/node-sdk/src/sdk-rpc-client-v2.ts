@@ -40,9 +40,8 @@
  *   included.
  * - `setModel` / `setPermission` / `setPlanMode` / `getPlan` / `clearPlan` /
  *   `getContext` / `getUsage` / `listCommands` / `runCommand` →
- *   the `klient.session(id).agent(id)` facade; `cancel` → the same facade
- *   plus `ISessionInitService.cancelInit` (v1's cascade to the session-level
- *   /init run); `setThinking` / `compact` /
+ *   the `klient.session(id).agent(id)` facade; `cancel` → the same facade;
+ *   `setThinking` / `compact` /
  *   `cancelCompaction` / `undoHistory` / `clearContext` / `importContext` →
  *   agent-scope services through the live
  *   session handle (no facade exists); `getStatus` → the same six-slice
@@ -64,7 +63,8 @@
  *   the klient `agent.activateSkill` facade returning the submission receipt
  *   (admission only, without waiting for turn start);
  *   `generateAgentsMd` →
- *   `ISessionInitService` through the session scope; `getSessionWarnings` →
+ *   `ISessionInitService` through the session scope (submits the /init
+ *   prompt to the main agent); `getSessionWarnings` →
  *   rebuilt over the profile's cached AGENTS.md warning plus the engine's
  *   `prepareSystemPromptContext` (no v2 aggregate service exists).
  * - `createGoal` / `editGoalObjective` / `getGoal` / `pauseGoal` / `resumeGoal` / `cancelGoal` →
@@ -2501,22 +2501,14 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
   }
 
   /**
-   * Facade (`agentLoopService.cancelFromUser`) plus the session-level init
-   * run: v1's cancel cascades from the agent's turn to every foreground
-   * subagent run of the session, and /init is the one session-level run v2
-   * keeps off the agent turn lane — its abort controller lives in
-   * `ISessionInitService` (a silent no-op when no init is running). With a
-   * `promptId` only that prompt is cancelled: its turn when it is running,
-   * otherwise the prompt itself before its turn starts; /init is left alone.
+   * Facade (`agentLoopService.cancelFromUser`). With a `promptId` only that
+   * prompt is cancelled: its turn when it is running, otherwise the prompt
+   * itself before its turn starts.
    */
   override async cancel(input: CancelRpcInput): Promise<void> {
-    const session = this.requireLiveSession(input.sessionId);
-    if (input.promptId !== undefined) {
-      const agent = await this.agentFacade(input.sessionId);
-      return agent.cancel({ promptId: input.promptId });
-    }
-    session.accessor.get(ISessionInitService).cancelInit();
+    this.requireLiveSession(input.sessionId);
     const agent = await this.agentFacade(input.sessionId);
+    if (input.promptId !== undefined) return agent.cancel({ promptId: input.promptId });
     return agent.cancel();
   }
 
@@ -2783,20 +2775,17 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
   }
 
   /**
-   * Through the session scope (`ISessionInitService.generateAgentsMd`, the
-   * engine's port of v1's `Session.generateAgentsMd`) — a session-level
-   * operation pinned to the main agent on both engines, so
-   * `interactiveAgentId` does not apply; the main agent is materialized first
-   * (v1 creates it eagerly at createSession). The success path is a real
-   * subagent LLM round (`/init` brief), so parity covers only the model-less
-   * rejection: both engines fail with `session.init_failed`, with different
-   * messages (v1 wraps the provider-resolution failure, v2 preflights the
-   * missing binding) — pinned in the parity tests.
+   * Through the session scope (`ISessionInitService.generateAgentsMd`) — a
+   * session-level operation pinned to the main agent, so `interactiveAgentId`
+   * does not apply; the main agent is materialized first. It returns once the
+   * `/init` prompt is submitted to the main agent; the turn that writes
+   * AGENTS.md follows on the event stream. A main agent without a model
+   * binding fails with `session.init_failed`.
    */
   override async generateAgentsMd(input: SessionIdRpcInput): Promise<void> {
     const session = this.requireLiveSession(input.sessionId);
     await this.materializeMainAgent(session);
-    await session.accessor.get(ISessionInitService).generateAgentsMd();
+    session.accessor.get(ISessionInitService).generateAgentsMd();
   }
 
   /**

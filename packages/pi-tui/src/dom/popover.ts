@@ -3,20 +3,22 @@ import {
 	type BoxStyle,
 	dispatchEvent,
 	Element,
+	findInitialFocus,
+	hideFromTopLayer,
 	hooksSymbol,
-	hostOf,
 	insetsOf,
+	intersect,
 	invalidateLayout,
 	layoutSymbol,
 	type Rect,
 	rendered,
 	rootOf,
 	ScrollView,
+	showInTopLayer,
 	type TopLayerHooks,
-	topLayerOf,
 } from "./element.ts";
 import { type ElementEventMap, type ListenerOptions, type TuiCancelEvent, TuiEvent } from "./events.ts";
-import { clearLayout, intersect, intrinsicWidth, limitSize, naturalHeight } from "./layout.ts";
+import { clearLayout, intrinsicWidth, limitSize, naturalHeight } from "./layout.ts";
 
 /** Something a popover can be placed against that is not an element, such as a range of text or a point. */
 export interface VirtualAnchor {
@@ -55,7 +57,7 @@ export interface PopoverStyle extends BoxStyle {
 }
 
 export interface PopoverEventMap<TSelf = Popover> extends ElementEventMap<TSelf> {
-	/** Sent when a click outside is about to close the popover; preventDefault() keeps it open. Does not bubble. */
+	/** Sent when Escape or a click outside is about to close the popover; preventDefault() keeps it open. Does not bubble. */
 	cancel: TuiCancelEvent<TSelf>;
 	/** Sent after the popover closed, whatever closed it except leaving its document. Does not bubble. */
 	close: TuiEvent<TSelf, TSelf>;
@@ -63,7 +65,8 @@ export interface PopoverEventMap<TSelf = Popover> extends ElementEventMap<TSelf>
 
 /**
  * A box shown over everything else, in the document's top layer, as a browser shows a popover: it takes no room in its
- * parent, and show() puts it above whatever is already shown there. It does not move the focus.
+ * parent, and show() puts it above whatever is already shown there. It moves the focus only to an element in it with
+ * autoFocus, and gives it back when it closes or, unlike in a browser, leaves its document.
  *
  * With an anchor, it goes on the `placement` side of it, as close as it can, and follows it on every frame. Where it
  * does not fit, it flips to the other alignment or the opposite side as Floating UI's flip() does. Along the side it
@@ -86,6 +89,8 @@ export class Popover extends Box {
 	};
 	/** Whether a click outside the popover and its anchor closes it, after a cancel event nobody cancelled. */
 	closeOnOutsideClick = false;
+	/** Whether pressing Escape dispatches cancel ("escape") and closes the popover when not prevented. */
+	closeOnEscape = false;
 	private currentAnchor: Element | VirtualAnchor | null = null;
 	private currentPlacement: Placement = "bottom-start";
 	private matchesAnchorWidth = false;
@@ -138,17 +143,18 @@ export class Popover extends Box {
 		const root = rootOf(this);
 		if (!root[layoutSymbol].extras?.host) throw new Error("A Popover has to be in a document to be shown");
 		this.shown = true;
-		topLayerOf(root).push(this);
+		showInTopLayer(this);
+		findInitialFocus(this, true)?.focus();
 		invalidateLayout(this)?.requestRender();
 	}
 
-	/** Closes the popover and sends close. Closing a closed popover does nothing. */
+	/** Closes the popover, restores prior focus when focus was inside it, and sends close. */
 	close(): void {
 		if (!this.shown) return;
-		const stack = topLayerOf(rootOf(this));
-		stack.splice(stack.indexOf(this), 1);
-		hostOf(this)?.requestRender();
-		this.leaveTopLayer();
+		const root = rootOf(this);
+		const active = root[layoutSymbol].extras?.activeElement ?? null;
+		const hadFocus = this.contains(active);
+		hideFromTopLayer(this, hadFocus);
 		dispatchEvent(this, new TuiEvent("close"), false);
 	}
 

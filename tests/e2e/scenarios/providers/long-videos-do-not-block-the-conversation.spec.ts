@@ -1,4 +1,4 @@
-import { call, say, type ModelRequest } from '@moonshot-ai/testkit/model';
+import { read, say, type ModelRequest } from '@moonshot-ai/testkit/model';
 
 import { expect, KIMI, mp4Video, scenario } from '../../support/scenario';
 
@@ -11,9 +11,9 @@ scenario(
   { provider: KIMI.provider, workspace: { 'morning.mp4': mp4Video(300), 'evening.mp4': mp4Video(300) } },
   async ({ product, model }) => {
     model.script(
-      KIMI.calls('morning', call('ReadMediaFile', { path: 'morning.mp4' })),
+      KIMI.calls('morning', read('morning.mp4')),
       say('The morning is quiet.'),
-      KIMI.calls('evening', call('ReadMediaFile', { path: 'evening.mp4' })),
+      KIMI.calls('evening', read('evening.mp4')),
       say('The evening is busy.'),
       say('The evening.'),
     );

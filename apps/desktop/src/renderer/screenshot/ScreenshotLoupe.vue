@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Button, Link } from '@moonshot-ai/app-ui';
+import { Button, Link } from '../ui';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { LOUPE_PANEL_SIZE, LOUPE_PIXELS, LOUPE_SIZE, loupePosition, loupeScale, rgbHex, rgbaColor, sourcePixel } from './loupe';
 import { createLoupeTile, readLoupeTile, type LoupeTile } from './loupe-pixels';

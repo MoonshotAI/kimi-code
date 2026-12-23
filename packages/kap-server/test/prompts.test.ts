@@ -2370,6 +2370,33 @@ describe('server-v2 /api/v1 prompts', () => {
     }
   });
 
+  it('says why files, attachments and skills are unavailable while the remote environment is offline or gone', async () => {
+    const remote = await createRemoteBoundSession();
+    const bytes = Buffer.from('%PDF-1.4 fake pdf bytes');
+    const uploaded = await uploadFile(bytes, 'application/pdf', 'report.pdf');
+    const attachment = { type: 'file', file_id: uploaded.id, name: 'report.pdf', media_type: 'application/pdf', size: bytes.length };
+    const requests: Array<[string, object]> = [
+      ['fs:list', { path: '.' }],
+      ['prompts', { content: [attachment] }],
+      ['skills/write-goal:activate', { attachments: [attachment] }],
+    ];
+    const answers = () => Promise.all(requests.map(async ([path, body]) => {
+      const answer = await call<unknown>('POST', `/api/v1/sessions/${remote.id}/${path}`, body);
+      return [answer.body.code, answer.body.msg];
+    }));
+    const environment = server!.core.accessor.get(IEnvironmentService).current('remote-test') as FakeEnvironment;
+
+    environment.setStatus('disconnected');
+    expect(await answers()).toEqual(requests.map(() => [40926, 'environment remote-test is disconnected']));
+
+    environment.setStatus('ready');
+    expect((await call<unknown>('POST', `/api/v1/sessions/${remote.id}/fs:list`, { path: '.' })).body.code).toBe(0);
+
+    await remote.dispose();
+    expect(await answers()).toEqual(requests.map(() => [40420, 'environment remote-test does not exist']));
+    await expectNoLocalAttachments(remote.id);
+  });
+
   it('rejects an upload file part missing metadata', async () => {
     const id = await createSession(home as string);
     const uploaded = await uploadFile(Buffer.from('x'), 'text/plain', 'x.txt');

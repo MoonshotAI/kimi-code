@@ -4,12 +4,12 @@ import { createApp, defineComponent, h, nextTick, type App } from 'vue';
 
 vi.mock('../../src/renderer/lib/remoteControlQr', () => ({ createRemoteControlQrDataUrl: async () => 'data:image/png;base64,' }));
 
-import type { RemoteControlStatus } from '@moonshot-ai/app-core/api';
-import type { RcDevice } from '@moonshot-ai/app-core/lib';
-import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
-import { ConfirmDialogHost } from '@moonshot-ai/app-components';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import { IconResolverKey } from '@moonshot-ai/app-ui';
+import type { RemoteControlStatus } from '../../src/renderer/core/api';
+import type { RcDevice } from '../../src/renderer/core/lib';
+import { useConfirmDialog } from '../../src/renderer/client/composables';
+import { ConfirmDialogHost } from '../../src/renderer/features';
+import { createKimiI18n } from '../../src/renderer/i18n';
+import { IconResolverKey } from '../../src/renderer/ui';
 import RemoteControlPanel from '../../src/renderer/components/remote-control/RemoteControlPanel.vue';
 import { useRemoteControl, type RemoteControlApi } from '../../src/renderer/composables/useRemoteControl';
 
