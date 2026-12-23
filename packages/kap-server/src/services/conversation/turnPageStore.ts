@@ -161,6 +161,10 @@ export class TurnPageFiles {
     return data.toString('utf8', start, end);
   }
 
+  async hasBlock(hash: string): Promise<boolean> {
+    return await this.readBlock(hash) !== undefined;
+  }
+
   async block(hash: string): Promise<string | undefined> {
     return (await this.readBlock(hash))?.toString();
   }

@@ -17,6 +17,7 @@ import {
   type IAgentScopeHandle,
   type IDisposable,
 } from '@moonshot-ai/agent-core-v2';
+import type { WireRecord } from '@moonshot-ai/agent-core-v2/wire/record';
 import { WarningIssued } from '@moonshot-ai/agent-core-v2/agent/profile/profileOps';
 import { AgentErrorEvent } from '@moonshot-ai/agent-core-v2/features/mcp/agent/mcpEvents';
 import { ToolUpdated } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/toolExecutorEvents';
@@ -124,7 +125,16 @@ const COMPACTION_CANCELLED_NOTICE: Notice = {
   code: 'compaction.cancelled',
 };
 
+const MAX_PENDING_RECORDS = 128;
+
+type FeedState = ConversationState & { deferred?: WireRecord };
+
+type Change = { line: number; record: WireRecord } | { start: number; end: number } | (() => void);
+
 export class ConversationFeed implements IDisposable {
+  private readonly changes: Change[] = [];
+  private draining?: Promise<void>;
+  private generation = new AbortController();
   private state: ConversationState;
   private window?: ConversationWindow;
   private sealing?: Promise<void>;
@@ -146,7 +156,11 @@ export class ConversationFeed implements IDisposable {
   private readonly listeners = new Set<FeedSubscriber>();
   private readonly disposables: IDisposable[] = [];
   private undoQueue: Promise<unknown> = Promise.resolve();
-  readonly ready: Promise<ConversationFeed>;
+  private readonly startedFeed: Promise<ConversationFeed>;
+
+  get ready(): Promise<ConversationFeed> {
+    return this.changes.length ? this.waitForChanges().then(() => this.startedFeed) : this.startedFeed;
+  }
 
   constructor(
     private readonly handle: IAgentScopeHandle,
@@ -154,7 +168,7 @@ export class ConversationFeed implements IDisposable {
     private readonly storage?: FeedStorage,
   ) {
     this.state = createConversationState(handle.id, fork, true);
-    this.ready = this.start().then(
+    this.startedFeed = this.start().then(
       () => this,
       (error: unknown) => {
         this.dispose();
@@ -163,28 +177,32 @@ export class ConversationFeed implements IDisposable {
     );
   }
 
+  private rememberCold(window: ConversationWindow) {
+    for (const turn of this.sentDebug) {
+      if (!window.hasCold(turn.turn_id)) continue;
+      this.sentCold.set(turn.turn_id, {
+        ...headerOf(turn),
+        items: turn.items.map(item => ({
+          item_id: item.item_id, type: item.type, digest: itemDigest(item),
+          debug: item.type === 'model_context' ? undefined : item.debug,
+        })),
+      });
+    }
+  }
+
   private seal() {
-    if (!this.storage || this.disposed || this.beforeReplay || this.state === this.sealedState) return;
+    if (!this.storage || this.disposed || this.beforeReplay || this.changes.length || this.state === this.sealedState) return;
     if (this.sealing) return this.sealing;
     const state = this.state;
     if (!state.turns.some(turn => turn.status === 'ended')) return;
     const wire = this.handle.accessor.get(IWireService);
     if (wire.readOnly || !wire.journalPath()) return;
-    const current = () => !this.disposed && !this.beforeReplay && this.state === state;
+    const current = () => !this.disposed && !this.beforeReplay && !this.changes.length && this.state === state;
     this.sealing = ConversationWindow.seal(this.storage, state, wire, this.fork, current, this.window).then(result => {
       if (!current() || !result) return;
       this.flushPending();
       if (!current()) return;
-      for (const turn of this.sentDebug) {
-        if (!result.window.hasCold(turn.turn_id)) continue;
-        this.sentCold.set(turn.turn_id, {
-          ...headerOf(turn),
-          items: turn.items.map(item => ({
-            item_id: item.item_id, type: item.type, digest: itemDigest(item),
-            debug: item.type === 'model_context' ? undefined : item.debug,
-          })),
-        });
-      }
+      this.rememberCold(result.window);
       this.window = result.window;
       this.sealedState = this.state = result.hot;
       this.sent = this.state.turns;
@@ -214,6 +232,7 @@ export class ConversationFeed implements IDisposable {
   }
 
   async lookupFeedback(turnId: string, replyId?: string) {
+    if (this.changes.length) await this.waitForChanges();
     return this.window ? this.window.feedbackTurn(turnId, replyId) : this.feedbackTurn(turnId, replyId);
   }
 
@@ -234,6 +253,7 @@ export class ConversationFeed implements IDisposable {
   }
 
   private async undoNow(turnId: string): Promise<readonly string[]> {
+    if (this.changes.length) await this.waitForChanges();
     if (this.window) {
       const plan = await this.window.undoPlan(turnId);
       if (plan) {
@@ -296,6 +316,7 @@ export class ConversationFeed implements IDisposable {
   }
 
   private async readPage(before: number | undefined, limit: number, options: ConversationPageOptions, signal?: AbortSignal): Promise<DebugConversationTurnsPage> {
+    if (this.changes.length) await this.waitForChanges();
     signal?.throwIfAborted();
     this.flushPending();
     if (this.window) {
@@ -334,6 +355,7 @@ export class ConversationFeed implements IDisposable {
     this.flushPending();
     this.disposed = true;
     this.lifetime.abort();
+    this.cancelChanges();
     for (const disposable of this.disposables.splice(0)) disposable.dispose();
     this.listeners.clear();
     this.live.clear();
@@ -343,20 +365,14 @@ export class ConversationFeed implements IDisposable {
   private async start(): Promise<void> {
     const bus = this.handle.accessor.get(IEventBus);
     this.disposables.push(
-      onCoreLoopEvent(bus, 'llm.delta.part', (event) => {
-        this.onStreamPart(event.turnId, event.block, event.part);
-      }),
-      bus.subscribe(ToolUpdated, (event) => {
-        this.onToolUpdated(event);
-      }),
-      onCoreLoopEvent(bus, 'llm.retry', (event) => {
-        this.onLlmRetry(event);
-      }),
-      onCoreLoopEvent(bus, 'llm.requested', (event) => {
+      onCoreLoopEvent(bus, 'llm.delta.part', event => this.ordered(() => this.onStreamPart(event.turnId, event.block, event.part))),
+      bus.subscribe(ToolUpdated, event => this.ordered(() => this.onToolUpdated(event))),
+      onCoreLoopEvent(bus, 'llm.retry', event => this.ordered(() => this.onLlmRetry(event))),
+      onCoreLoopEvent(bus, 'llm.requested', event => this.ordered(() => {
         if (this.beforeReplay !== undefined || !this.started) return;
         const cleared = clearConversationRetry(this.state, event.turnId);
         if (cleared !== this.state) this.commit(cleared);
-      }),
+      })),
       bus.subscribe(WarningIssued, (event) => {
         this.notify({ level: 'warning', title: event.message, code: event.code });
       }),
@@ -368,17 +384,14 @@ export class ConversationFeed implements IDisposable {
       }),
     );
     const dispatcher = this.handle.accessor.get(IEventDispatcher);
-    const participant: DurableAgentRuntimeParticipant<ConversationState> = {
+    const participant: DurableAgentRuntimeParticipant<FeedState> = {
       id: 'kap.conversation',
       events: RECORD_EVENTS,
       undoable: true,
       transition: (draft, event) => {
         const record = event.serialize();
-        if (!this.beforeReplay && this.window?.touchesCold(record)) {
-          const restored = this.materialize();
-          const next = structuredClone(restored);
-          applyConversationRecord(next, record);
-          return next;
+        if (!this.beforeReplay && (this.changes.length || this.window?.touchesCold(record))) {
+          return { ...this.state, deferred: record };
         }
         applyConversationRecord(draft, record);
       },
@@ -390,7 +403,8 @@ export class ConversationFeed implements IDisposable {
       },
       getState: () => this.state,
       commit: (next) => {
-        this.commit(next);
+        if (next.deferred) this.enqueue(next.deferred);
+        else this.commit(next);
       },
     };
     await new Promise<void>((resolve, reject) => {
@@ -417,24 +431,86 @@ export class ConversationFeed implements IDisposable {
     this.started = true;
   }
 
-  private materialize() {
-    const wire = this.handle.accessor.get(IWireService);
-    const state = createConversationState(this.handle.id, this.fork, true);
-    for (const raw of wire.readRestorableChain()) {
-      const record = conversationRecord(this.handle.id, raw);
-      if (record) applyConversationRecord(state, record);
+  private async waitForChanges() {
+    while (this.changes.length) {
+      if (this.beforeReplay) throw new PageChanged();
+      this.drain();
+      await this.draining;
     }
-    const restored = settleOrphanTurns(state, this.runningWork());
-    this.sentCold.clear();
-    this.sent = restored.turns;
-    this.sentDebug = this.debugTurnsOf(restored);
+  }
+
+  private ordered(run: () => void) {
+    if (this.changes.length) this.changes.push(run);
+    else run();
+  }
+
+  private cancelChanges(keepPending = false) {
+    this.generation.abort();
+    this.generation = new AbortController();
+    this.draining = undefined;
+    if (!keepPending) this.changes.length = 0;
+  }
+
+  private enqueue(record: WireRecord) {
     this.window?.invalidate();
-    this.window = undefined;
+    if (record.type === 'context.clear') this.cancelChanges();
+    const line = this.handle.accessor.get(IWireService).lineCount() + 1;
+    const last = this.changes.at(-1);
+    if (this.changes.length < MAX_PENDING_RECORDS) this.changes.push({ line, record });
+    else if (last && typeof last !== 'function' && 'end' in last) last.end = line;
+    else this.changes.push({ start: line, end: line });
+    this.drain();
+  }
+
+  private drain() {
+    if (this.draining || !this.changes.length || this.beforeReplay) return;
+    const { signal } = this.generation;
+    this.draining = Promise.resolve().then(async () => {
+      while (!signal.aborted && this.changes.length) {
+        const change = this.changes[0]!;
+        if (typeof change === 'function') change();
+        else if ('record' in change) await this.applyChange(change.record, change.line, signal);
+        else {
+          const wire = this.handle.accessor.get(IWireService);
+          for await (const { line, record } of wire.stream('journal', signal)) {
+            if (line < change.start) continue;
+            if (line > change.end) break;
+            const next = conversationRecord(this.handle.id, record);
+            if (next) await this.applyChange(next, line, signal);
+            change.start = line + 1;
+          }
+          if (change.start <= change.end) throw new PageChanged();
+        }
+        if (!signal.aborted) this.changes.shift();
+      }
+      if (!signal.aborted) {
+        this.draining = undefined;
+        void this.seal();
+      }
+    }).catch((error: unknown) => {
+      if (signal.aborted) return;
+      this.draining = undefined;
+      throw error;
+    });
+    void this.draining.catch(error => this.handle.accessor.get(ILogService).warn('conversation update failed', { error }));
+  }
+
+  private async applyChange(record: WireRecord, line: number, signal: AbortSignal) {
+    this.flushPending();
+    const previous = this.window!;
+    const { hot, window } = await previous.applyLive(record, line - 1, signal);
+    signal.throwIfAborted();
+    previous.invalidate();
+    this.rememberCold(window);
+    this.window = window;
+    this.state = hot;
     this.sealedState = undefined;
-    return restored;
+    this.flush(previous);
+    for (const id of this.sentCold.keys()) if (!window.hasCold(id)) this.sentCold.delete(id);
   }
 
   private willReplay(): void {
+    this.cancelChanges(true);
     this.window?.invalidate();
     this.beforeReplay ??= this.state;
     this.dropLive(() => true);
@@ -446,12 +522,14 @@ export class ConversationFeed implements IDisposable {
     this.beforeReplay = undefined;
     const previous = ok ? this.window : undefined;
     if (previous) {
+      this.changes.length = 0;
       this.window = undefined;
       this.sealedState = undefined;
     }
     this.state = settleOrphanTurns(kept ?? replayed, this.runningWork());
     if (this.started) this.flush(previous);
     if (previous) this.sentCold.clear();
+    if (!ok) this.drain();
     this.firstReplay?.(ok);
     this.firstReplay = undefined;
   }
@@ -500,7 +578,7 @@ export class ConversationFeed implements IDisposable {
   private flushTurns(previous: readonly DebugConversationTurn[], next: readonly DebugConversationTurn[], target: FlushTarget, history?: ConversationWindow): void {
     const nextById = new Map(next.map((turn) => [turn.turn_id, turn]));
     const removed = history
-      ? history.turnIds().filter(id => !nextById.has(id))
+      ? history.turnIds().filter(id => !nextById.has(id) && !this.window?.hasCold(id))
       : previous.filter((turn) => !nextById.has(turn.turn_id)).map((turn) => turn.turn_id);
     if (removed.length > 0) {
       if (target.owner) {
@@ -577,7 +655,7 @@ export class ConversationFeed implements IDisposable {
         continue;
       }
       if (old && 'digest' in old) {
-        if (old.digest !== itemDigest(item)) {
+        if (old.digest !== itemDigest(item) || (old.debug !== undefined && item.debug === undefined)) {
           this.emitItemChange(turn.turn_id, undefined, item, target.send);
         } else if (!sameJson(old.debug, item.debug)) {
           target.send({ type: 'item.updated', turn_id: turn.turn_id, item_id: item.item_id, set: { debug: item.debug } });
@@ -604,7 +682,7 @@ export class ConversationFeed implements IDisposable {
         return;
       }
       if (!sameJson(before, after)) {
-        if (sameJson({ ...before, debug: undefined }, { ...after, debug: undefined })) {
+        if (after.debug !== undefined && sameJson({ ...before, debug: undefined }, { ...after, debug: undefined })) {
           send({ type: 'item.updated', turn_id: turnId, item_id: after.item_id, set: { debug: after.debug } });
         } else {
           send({ type: 'item.ended', turn_id: turnId, item: after });
@@ -759,8 +837,10 @@ export class ConversationFeed implements IDisposable {
   }
 
   private notify(notice: Notice): void {
-    this.flushPending();
-    this.emit({ type: 'notice', ...notice });
+    this.ordered(() => {
+      this.flushPending();
+      this.emit({ type: 'notice', ...notice });
+    });
   }
 
   private liveTarget(turnNumber: number): { turn: ConversationTurn; stepId: string; stepIndex: number } | undefined {
