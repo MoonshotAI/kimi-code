@@ -689,9 +689,11 @@ function stopAfterBudgetReached(context: GoalOperationContext, ctx: StepStopping
     return 'none';
   }
   const maxSteps = context.runtime.get(IConfigService).get<LoopControl>(LOOP_CONTROL_SECTION)?.maxStepsPerTurn;
-  const calledTools = context.runtime.get(IAgentLoopService).stepTools().length > 0;
+  const loop = context.runtime.get(IAgentLoopService);
+  const finishReason = loop.snapshot().turn?.providerFinishReason ?? 'completed';
   if (
-    calledTools &&
+    (finishReason === 'tool_calls' || finishReason === 'completed') &&
+    loop.stepTools().length > 0 &&
     !context.effects.budgetGraceTurns.has(ctx.turnId) &&
     hasStepBudgetRemaining(maxSteps, ctx.step)
   ) {

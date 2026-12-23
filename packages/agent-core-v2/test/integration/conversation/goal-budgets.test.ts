@@ -1,5 +1,5 @@
 import { deferred } from '@moonshot-ai/testkit/fixtures';
-import { bash, batch, call, createGoal, held, say, updateGoal, withUsage, type Step } from '@moonshot-ai/testkit/model';
+import { bash, batch, call, createGoal, finishWith, held, say, type Step, updateGoal, withUsage } from '@moonshot-ai/testkit/model';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { IAgentLoopService } from '#/agent/loop/loop';
@@ -112,6 +112,14 @@ it.each([
   await goals().createGoal({ objective: 'more work', replace: true });
   await ask(spending(1, setBudget(20, 'tokens')), spending(30, say('Out of tokens.')));
   expect(requests()).toHaveLength(5);
+  expect(goal()).toMatchObject({ status: 'blocked', terminalReason: reached('token budget 20') });
+});
+
+it('no extra step is taken when the provider filtered the step that ran out of tokens', async () => {
+  await open();
+  await goals().createGoal({ objective: 'work' });
+  await ask(spending(1, setBudget(20, 'tokens')), finishWith('filtered', spending(30, call('GetGoal', {}))));
+  expect(requests()).toHaveLength(2);
   expect(goal()).toMatchObject({ status: 'blocked', terminalReason: reached('token budget 20') });
 });
 
