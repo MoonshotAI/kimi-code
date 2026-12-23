@@ -160,6 +160,7 @@
     {"file": "files/mentioned-file-reaches-the-model.spec.ts", "features": ["23", "A12", "K138", "L01", "T48"]},
     {"file": "files/pasted-image-reaches-the-model.spec.ts", "features": ["T49"]},
     {"file": "files/search-results-lead-to-the-same-file-after-restart.spec.ts", "features": ["32", "38", "44", "A02", "A14", "A18", "K046", "K104", "L01", "L03", "L04", "L05"]},
+    {"file": "files/full-path-search-finds-files-and-keeps-deny-rules.spec.ts", "features": ["G20", "L05"]},
     {"file": "files/read-and-edit.spec.ts", "features": ["32", "44", "A13", "A14", "A18", "K104", "L01", "L03", "T56", "T57"]},
     {"file": "files/removed-attachment-is-not-sent.spec.ts", "features": ["21", "K077"]},
     {"file": "files/trusted-folder-read-edit-check-and-follow-up.spec.ts", "features": ["72", "32", "19", "T57", "T61", "C01", "G33", "K054", "K140", "K104", "K107", "L01", "L03", "L06"]},

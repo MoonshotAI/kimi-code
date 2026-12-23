@@ -1,8 +1,10 @@
+import { globSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { Readable, type Writable } from 'node:stream';
 
+import * as fc from 'fast-check';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ensureRgPath, type RgProbe } from '#/os/backends/node-local/tools/rgLocator';
@@ -1095,6 +1097,29 @@ describe('GlobTool integration (real ripgrep)', () => {
       expect(toolContentString(result), pattern).toBe(expected.length === 0 ? 'No matches found' : expected.join('\n'));
     }
   });
+
+  it('finds the same files as the file system for every way of writing a pattern', async () => {
+    const files = ['a.ts', 'b.tsx', 'index.ts', 'readme.md', 'src/a.ts', 'src/a.test.ts', 'src/ui/b.tsx', 'src/ui/index.ts', 'docs/a b/a.ts', 'docs/readme.md', 'nested/src/a.ts', 'nested/src/ui/b.tsx'];
+    for (const [index, file] of files.entries()) await touch(file, new Date(1_700_000_000_000 - index * 1000));
+    const segment = fc.constantFrom('src', 'docs', 'ui', 'a b', 'nested', '*', '**', '*.ts', '*.{ts,tsx}', '{src,docs}', '[ab].ts', '?.ts', '*.test.*', 's*', 'index.ts');
+    const relativePattern = fc.array(segment, { minLength: 1, maxLength: 3 }).map((segments) => segments.join('/'));
+    const searchIn = fc.constantFrom(undefined, 'src');
+    await fc.assert(
+      fc.asyncProperty(relativePattern, searchIn, async (pattern, folder) => {
+        const root = folder === undefined ? tmpDir! : path.join(tmpDir!, folder);
+        const existing = new Set(globSync(pattern, { cwd: root }).map((file) => file.replaceAll('\\', '/')));
+        const expected = files
+          .filter((file) => folder === undefined || file.startsWith(`${folder}/`))
+          .map((file) => (folder === undefined ? file : file.slice(folder.length + 1)))
+          .filter((file) => existing.has(file));
+        for (const spelling of [`./${pattern}`, `/${pattern}`, `${root.replaceAll('\\', '/')}/${pattern}`]) {
+          const result = await execute(tool, { pattern: spelling, path: root });
+          expect(toolContentString(result), spelling).toBe(expected.length === 0 ? 'No matches found' : expected.join('\n'));
+        }
+      }),
+      { seed: 6110, numRuns: 40 },
+    );
+  }, 60_000);
 
   it('reads a pattern that repeats the absolute root as absolute even when a subdirectory has the same path', async () => {
     const root = tmpDir!.replaceAll('\\', '/');
