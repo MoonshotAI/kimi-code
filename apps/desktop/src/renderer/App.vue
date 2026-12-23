@@ -97,7 +97,8 @@ import { isAllowedRemotePluginInstallSource, parsePluginInstallQuery, stripPlugi
 import { TOWER_STATUS_PROMPT, TOWER_TEARDOWN_PROMPT } from './core/lib';
 import { useSessionMentions } from './core/composables';
 import { sessionDisplayStatus, type SessionDisplayStatus } from './core/lib';
-import { Icon, IconButton, StatusDot } from './ui';
+import { Icon, IconButton, inAppMenuOpen, inAppTooltipOpen, StatusDot } from './ui';
+import { isBrowserHostFloatingOccluded, isBrowserHostModalOccluded } from './lib/browserHostOcclusion';
 import { hasCustomTitleBar, hasDesktopBridge, isMacosDesktop, isWindowsDesktop } from './core/lib';
 import CustomTitleBar from './components/window/CustomTitleBar.vue';
 import HistoryNavButtons from './components/window/HistoryNavButtons.vue';
@@ -1966,7 +1967,19 @@ watch(
   { immediate: true, flush: 'sync' },
 );
 onUnmounted(() => setBrowserSeeThroughCovered(false));
-const browserOccluded = computed(() => !initialized.value || interruptiveOverlayOpen.value || globalFeedbackTarget.value !== null);
+const browserOccluded = computed(() =>
+  isBrowserHostModalOccluded({
+    initialized: initialized.value,
+    interruptiveOverlayOpen: interruptiveOverlayOpen.value,
+    globalFeedbackOpen: globalFeedbackTarget.value !== null,
+  }),
+);
+const browserFloatingOccluded = computed(() =>
+  isBrowserHostFloatingOccluded({
+    inAppMenuOpen: inAppMenuOpen.value,
+    inAppTooltipOpen: inAppTooltipOpen.value,
+  }),
+);
 
 
 async function confirmLogout(): Promise<void> {
@@ -3105,6 +3118,7 @@ function openPr(url: string): void {
       :can-open-term="canOpenTermTab"
       :can-open-browser="canOpenBrowserTab"
       :browser-occluded="browserOccluded"
+      :browser-floating-occluded="browserFloatingOccluded"
       @open-browser-settings="openBrowserSettings"
       :on-quote-action="handleQuoteAction"
       @mouseup="onPreviewQuoteMouseup"

@@ -1,6 +1,13 @@
 
 export { default as ErrorBoundary } from './ErrorBoundary.vue';
 export { default as AppToasts } from './AppToasts.vue';
+export {
+  APP_TOAST_POSITIONS,
+  toastTransitionName,
+  useAppToastGroups,
+  type AppToastGroup,
+  type AppToastGroupItem,
+} from './useAppToastGroups';
 export * from './composer/browserReferences';
 export * from './chat/tool-calls/browserReceipts';
 export * from './chat/tool-calls/browserLive';
