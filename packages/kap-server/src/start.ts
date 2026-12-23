@@ -19,6 +19,7 @@ import {
   ISessionManager,
   ICapabilityService,
   IPluginService,
+  IPluginUiGovernanceService,
   IEnvironmentService,
   IProjectService,
   IAgentLifecycleService,
@@ -52,8 +53,10 @@ import { createInstanceRegistry, type InstanceRegistration } from './instanceReg
 import { transformAsyncApiDocument, transformOpenApiDocument } from './openapi/transforms';
 import { registerRequestLogging } from './requestLogging';
 import { resolveRequestId } from './request-id';
+import { createPluginAssetToken } from './routes/pluginAssets';
 import { registerApiV1Routes } from './routes/registerApiV1Routes';
 import { assertWebAssets, registerWebAssetRoutes } from './routes/webAssets';
+import { PluginMcpDirectCaller } from './services/plugins/pluginMcpCaller';
 import {
   createServerLogger,
   type ServerLogger,
@@ -415,6 +418,7 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
     memorySampler?.dispose();
     await rpcServer?.close();
     configChangedPublisher.close();
+    await pluginMcpCaller.close();
     await remoteControlManager.close();
     await worktrees.close();
     await app.close();
@@ -422,6 +426,7 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
     sessionRating.dispose();
     configWarningSubscription.dispose();
     pluginChangeSubscription.dispose();
+    pluginGovernanceSubscription.dispose();
     capabilityInstallSubscription.dispose();
     authFailureLimiter?.dispose();
     modelCatalogRefreshScheduler.dispose();
@@ -518,10 +523,17 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
   });
   const configChangedPublisher = startConfigChangedPublisher(core);
 
+  const pluginAssetToken = createPluginAssetToken();
+  const pluginMcpCaller = new PluginMcpDirectCaller(core);
   const pluginService = core.accessor.get(IPluginService);
   const pluginChangeSubscription = pluginService.onDidReload(() => {
     core.accessor.get(IEventService).publish(new PluginChanged({ payload: {} }));
   });
+  const pluginGovernanceSubscription = core.accessor
+    .get(IPluginUiGovernanceService)
+    .onDidChange(() => {
+      core.accessor.get(IEventService).publish(new PluginChanged({ payload: {} }));
+    });
   const capabilityService = core.accessor.get(ICapabilityService);
   const capabilityInstallSubscription = capabilityService.onDidChangeInstall((change) => {
     core.accessor.get(IEventService).publish(
@@ -704,6 +716,8 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
       managedHost: opts.managedBy === 'ensure-daemon',
       webTitle: opts.webTitle,
       feedbackProxy: opts.feedbackProxy,
+      pluginAssetToken,
+      pluginMcpCaller,
     });
 
     registerHostProxyRoutes(app, hostBridges, opts.clientKind);

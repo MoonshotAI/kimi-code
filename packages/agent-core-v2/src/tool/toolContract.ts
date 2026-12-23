@@ -1,16 +1,10 @@
 import type { ExecutableTool as CoreExecutableTool } from '@moonshot-ai/core/tool/types';
 
-export const DEFAULT_TOOL_RESULT_MAX_CHARS = 50_000;
-
-export const DEFAULT_TOOL_RESULT_MAX_RETAINED_CHARS = 10_000_000;
-
-export interface ToolResultSpill {
-  readonly outputPath?: string;
-  readonly totalChars?: number;
-  /** A notice generated separately from the output, even if the log contains the same text. */
-  readonly separateNotice?: string;
-  readonly suffix?: string;
-}
+export {
+  DEFAULT_TOOL_RESULT_MAX_CHARS,
+  DEFAULT_TOOL_RESULT_MAX_RETAINED_CHARS,
+  type ToolResultSpill,
+} from '@moonshot-ai/core/tool/result-limit';
 
 export const MCP_OAUTH_AUTHORIZATION_URL_TOOL_UPDATE = 'mcp.oauth.authorization_url';
 

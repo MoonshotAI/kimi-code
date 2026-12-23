@@ -262,14 +262,14 @@ describe('goal progress', () => {
     live.emit(...turn, ...explained, blocked);
     expect(live.screen()).not.toContain('Goal blocked');
 
-    live.emit({ type: 'turn.ended', turnId: 1, reason: 'completed' });
+    live.emit({ type: 'turn.ended', turnId: 1, reason: 'completed', continuation: 'none' });
     expect(occurrences(live, 'Goal blocked')).toBe(markers);
   });
 
   it('forgets that a goal was stuck when it goes on before the turn ends', async () => {
     const live = await startLiveTui();
 
-    live.emit(...turn, blocked, update(goal, { kind: 'lifecycle', status: 'active', actor: 'user' }), { type: 'turn.ended', turnId: 1, reason: 'completed' });
+    live.emit(...turn, blocked, update(goal, { kind: 'lifecycle', status: 'active', actor: 'user' }), { type: 'turn.ended', turnId: 1, reason: 'completed', continuation: 'none' });
 
     expect(live.screen()).not.toContain('Goal blocked');
   });

@@ -2,15 +2,19 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
-import { parse } from 'yaml';
+import { parse, stringify } from 'yaml';
 
+import { SELF_TESTS_LEFT_OUT } from '../main-history.mjs';
 import { reportPlan } from './plan.mjs';
-import { budgetRows, collectBudget, pushHistory, summary } from './push-budget.mjs';
+import { budgetRows, collectBudget, pushHistory, rowsByScope, summary } from './push-budget.mjs';
 
 const workflow = readFileSync(new URL('../../.github/workflows/e2e.yml', import.meta.url), 'utf8');
 const { jobs } = parse(workflow);
 const name = 'ACP (optional)';
 const reports = [{ platform: 'linux', source: 'e2e-results-acp', push: { name, minutes: 15 } }];
+function withLimit(name, limit) {
+  return stringify({ jobs: { ...jobs, [name]: { ...jobs[name], 'timeout-minutes': limit } } });
+}
 function job(id, conclusion, seconds) {
   return {
     id: 100 + id, name, run_id: id, run_attempt: 1, head_sha: 'commit', status: 'completed', conclusion,
@@ -31,7 +35,7 @@ await test('the full successful ACP job in run 49548910440 fits with room for ru
 
 await test('ordinary Web jobs leave room to upload after the 1197s test finish in run 50003353056', () => {
   const web = reportPlan().filter(row => row.platform === 'linux' && row.source.startsWith('e2e-results-web-'));
-  assert.equal(web.length, jobs.web.strategy.matrix.shard.length);
+  assert.equal(web.length, 4);
   for (const { push } of web) {
     const elapsedBeforeUpload = 46 + 1_151;
     const uploadAndCleanup = 12;
@@ -39,18 +43,39 @@ await test('ordinary Web jobs leave room to upload after the 1197s test finish i
   }
 });
 
+await test('every surface suite stops itself early enough for its job to keep the results', () => {
+  const setupAndUploads = 15;
+  const suites = Object.entries(jobs).filter(([, { steps }]) => steps?.some(step => step.env?.E2E_PROGRESS_SOURCE));
+  assert.deepEqual(suites.map(([id]) => id), ['tui', 'acp', 'desktop', 'web', 'windows', 'macos', 'repeat']);
+  for (const [id, { steps, 'timeout-minutes': limit }] of suites) {
+    const minutes = Number(steps.find(step => step.env?.E2E_PROGRESS_SOURCE).env.E2E_SUITE_MINUTES);
+    const rerun = steps.find(step => step.run?.includes('e2e-rerun-failures.mjs'))?.['timeout-minutes'] ?? 0;
+    const [nightly, ordinary = nightly] = String(limit).match(/\d+/g).slice(-2).map(Number);
+    assert.ok(minutes > 0, id);
+    assert.ok(ordinary >= minutes + setupAndUploads, `${id} has ${ordinary} minutes for a ${minutes}-minute suite`);
+    assert.ok(nightly >= minutes + rerun + 5, `${id} has ${nightly} minutes at night`);
+  }
+});
+
+await test('a suite limit below the job limit is the one the timing report compares with', () => {
+  const capped = structuredClone(jobs);
+  capped.acp.steps.find(step => step.id === 'suite').env.E2E_SUITE_MINUTES = '16';
+  const acp = reportPlan({ yaml: stringify({ jobs: capped }) }).find(row => row.push?.name === name);
+  assert.equal(acp.push.minutes, 16);
+});
+
 await test('read ordinary Linux job limits separately from nightly and recording budgets', () => {
   const plan = reportPlan();
   const rows = budgetRows(plan, []);
   assert.equal(rows.length, plan.filter(r => r.platform === 'linux').length);
   assert.ok(rows.every(row => row.name && row.minutes > 0));
-  const changed = workflow.replaceAll(jobs.web['timeout-minutes'], 27);
+  const changed = withLimit('web', 27);
   const web = budgetRows(reportPlan({ yaml: changed }), []).filter(row => row.name.startsWith('Web '));
-  assert.equal(web.length, jobs.web.strategy.matrix.shard.length);
+  assert.equal(web.length, 4);
   assert.ok(web.every(row => row.minutes === 27));
   assert.ok(rows.some(row => row.name === 'TUI regular (optional)'));
   assert.ok(plan.filter(r => r.platform !== 'linux').every(r => !r.push));
-  const unknown = workflow.replace(jobs.acp['timeout-minutes'], "${{ github.event_name == 'push' && 20 || 35 }}");
+  const unknown = withLimit('acp', "${{ github.event_name == 'push' && 20 || 35 }}");
   const changedRows = budgetRows(reportPlan({ yaml: unknown }), [run(1, 'success', 850)]);
   const acp = changedRows.find(row => row.name === name);
   assert.deepEqual([acp.passed, acp.minutes, acp.close], [1, null, null]);
@@ -90,6 +115,15 @@ await test('look up first attempts even for reruns and preserve gaps when indivi
   const runs = await pushHistory(github, { id: 5, created_at: '2026-12-16T03:00:00Z' });
   const [row] = budgetRows(reports, runs);
   assert.deepEqual([row.passed, row.missing, row.p90], [3, 1, 40]);
+});
+
+await test('times pushes that ran only the scenarios apart from the ones that ran everything', () => {
+  const marker = { name: 'Decide whether E2E runs', steps: [{ name: SELF_TESTS_LEFT_OUT, conclusion: 'success' }] };
+  const partial = run(3, 'success', 300);
+  const runs = [{ ...partial, jobs: [...partial.jobs, marker] }, run(2, 'success', 800), { id: 1, sha: 'commit' }];
+  const rows = rowsByScope({ reports, scenarioPush: reports }, runs);
+  assert.deepEqual(rows.map(row => [row.scope, row.p90, row.passed, row.missing]), [['all', 800, 1, 1], ['scenarios', 300, 1, 0]]);
+  assert.deepEqual(rowsByScope({ reports }, runs).map(row => row.scope), ['all']);
 });
 
 const context = { runId: '42', attempt: 2, commit: 'commit' };

@@ -17,6 +17,7 @@ function makeHost() {
     markNotifyPanelEnded: vi.fn(),
     setStep: vi.fn(),
     finalizeTurn: vi.fn(),
+    finalizeContinuation: vi.fn(),
     getTurnContext: vi.fn(() => ({ turnId: 1, step: 0 })),
     registerToolCall: vi.fn(),
     completeToolResult: vi.fn(),
@@ -106,6 +107,7 @@ function turnEnded(reason: string, turnId = 1) {
     agentId: 'main',
     turnId,
     reason,
+    continuation: 'none',
   } as never;
 }
 

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { createApp, defineComponent, h, nextTick, ref, type App, type Ref } from 'vue';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { TranscriptScroll } from '@moonshot-ai/app-client/composables';
+import type { TranscriptScroll } from '../../src/renderer/client/composables';
 
 const fakeScrollState = {
   scroller: null as HTMLElement | null,
@@ -9,7 +9,7 @@ const fakeScrollState = {
   onScroll: vi.fn(),
 };
 
-vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => ({
+vi.mock('../../src/renderer/client/composables', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   useTranscriptScroll: () => ({
     scroller: fakeScrollState.scrollerRef,

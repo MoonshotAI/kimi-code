@@ -26,7 +26,7 @@ vi.mock('../../src/renderer/lib/browserOverlayMenu', () => ({
     return { open: ref(false), close: vi.fn(), dispose: vi.fn(), refresh: mocks.menu.refresh, request: (load: () => Promise<unknown>) => load(), show: mocks.menu.show };
   },
 }));
-vi.mock('@moonshot-ai/app-client/composables', () => ({ useConfirmDialog: () => ({ confirm: mocks.confirm }) }));
+vi.mock('../../src/renderer/client/composables', () => ({ useConfirmDialog: () => ({ confirm: mocks.confirm }) }));
 
 interface HostNode {
   tag?: string;

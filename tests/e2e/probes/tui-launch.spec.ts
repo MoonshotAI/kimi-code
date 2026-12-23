@@ -104,8 +104,8 @@ test('a Windows crash code stays signed and distinct from the launcher status', 
 test('a partial startup trace records only known phases and stays with its own launch', async () => {
   const home = await createTestHome('tui-startup');
   try {
-    const { startup } = await windowsLauncher(home, [], marker, undefined);
-    const next = await windowsLauncher(home, [], marker, undefined);
+    const { startup } = await windowsLauncher(home, [], marker, { image: undefined, readsConsole: true });
+    const next = await windowsLauncher(home, [], marker, { image: undefined, readsConsole: true });
     const now = Date.now();
     await Promise.all([
       writeFile(startup.shellLog, [`${now} entered`, `${now + 1} waiting-for-clipboard`, 'secret', `${now + 2} cli-st`].join('\r\n')),
