@@ -21,14 +21,13 @@ vi.mock('../../src/renderer/client/client', async (importOriginal) => {
   return {
     ...actual,
     useKimiWebClient: () => ({
-      goal,
       activeSessionId: ref('s1'),
-      activeSessionWorktree: ref(undefined),
     }),
   };
 });
 
 vi.mock('../../src/renderer/client/composables', async (importOriginal) => {
+  const vue = await import('vue');
   const actual = await importOriginal<typeof import('../../src/renderer/client/composables')>();
   return {
     ...actual,
@@ -36,6 +35,8 @@ vi.mock('../../src/renderer/client/composables', async (importOriginal) => {
     useAppDialogs: () => ({ anyOverlayOpen: ref(false) }),
     useConversationStatus: () => ({ status: ref({ cwd: '/workspace' }) }),
     useGoalActions: () => ({ controlGoal }),
+    useConversationViews: () => ({ goal }),
+    useActiveSession: () => ({ activeSessionWorktree: vue.ref(undefined) }),
   };
 });
 

@@ -2,7 +2,7 @@
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Button, Icon, IconButton } from '../../ui';
-import { useConfirmDialog, useFileDiffs, useIsMobile, useIsWideMobile, usePlugins, useWarningActions, useWorkspaceViews, useSessionActions, useConversationStatus, useSideChat } from '../../client/composables';
+import { useConfirmDialog, useFileDiffs, useIsMobile, useIsWideMobile, usePlugins, useWarningActions, useWorkspaceViews, useSessionActions, useConversationStatus, useSideChat, useMainTranscript } from '../../client/composables';
 import {
   isPluginPanelKeptAlive,
   reloadPluginSandbox,
@@ -69,6 +69,7 @@ const { pushOperationFailure } = useWarningActions();
 const isMobile = useIsMobile();
 const isWideMobile = useIsWideMobile();
 const client = useKimiWebClient();
+const { turns } = useMainTranscript();
 const {
   sideChatTurnsOf,
   sideChatRunningOf,
@@ -162,7 +163,7 @@ async function requestClose(action: PanelCloseAction, id?: string): Promise<void
   focusAfterTabClose();
 }
 
-const staleness = useFileStaleness({ turns: client.turns, sessionId: client.activeSessionId, cwd: computed(() => status.value.cwd) });
+const staleness = useFileStaleness({ turns, sessionId: client.activeSessionId, cwd: computed(() => status.value.cwd) });
 
 const previewTracker = staleness.createTracker('preview', () => {
   const target = props.filePreview.previewTarget.value;
@@ -208,7 +209,7 @@ const adapterCtx: PanelAdapterCtx = {
   client: {
     activeSessionId: client.activeSessionId,
     status,
-    turns: client.turns,
+    turns,
     changes,
     gitInfo,
     sideChatTurnsOf,

@@ -59,6 +59,7 @@ vi.mock('../../../src/renderer/client/composables', async () => {
       return fakes.preview;
     },
     useConversationStatus: () => ({ status: fakes.client.status }),
+    useMainTranscript: () => ({ turns: fakes.client.turns }),
   };
 });
 vi.mock('../../../src/renderer/ui', () => ({

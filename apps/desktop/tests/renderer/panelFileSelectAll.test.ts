@@ -37,6 +37,13 @@ function setApplePlatform(value: boolean): void {
 vi.mock('../../src/renderer/client/composables/useOnboarding', () => ({
   useOnboarding: () => ({ onboarded: ref(true), setOnboarded: vi.fn() }),
 }));
+vi.mock('../../src/renderer/client/stores', async (importOriginal) => {
+  const vue = await import('vue');
+  return {
+    ...(await importOriginal<typeof import('../../src/renderer/client/stores')>()),
+    sessionShellStore: () => vue.reactive({ sessionLoading: mocks.client.sessionLoading }),
+  };
+});
 vi.mock('../../src/renderer/client/client', () => ({
   sessionObservationOptions: () => ({}),
   turnFileChangesFetcher: () => async () => [],
@@ -92,6 +99,24 @@ vi.mock('../../src/renderer/client/composables', async (importOriginal) => ({
     status: mocks.client.status,
   }),
   useCompactionStatus: () => ({ compaction: mocks.client.compaction }),
+  useConversationViews: () => ({
+      loadingMoreMessages: mocks.client.loadingMoreMessages,
+      loadOlderMessages: mocks.client.loadOlderMessages,
+      sessionPlans: mocks.client.sessionPlans,
+      todos: mocks.client.todos,
+      goal: mocks.client.goal,
+      hasMoreMessages: mocks.client.hasMoreMessages,
+    }),
+  usePendingInteractions: () => ({ questions: mocks.client.questions, pendingApprovals: mocks.client.pendingApprovals }),
+  useMainTranscript: () => ({ turns: mocks.client.turns }),
+  useSessionActivity: () => ({
+      turnActive: mocks.client.turnActive,
+      activeTurnEnd: mocks.client.activeTurnEnd,
+      isStartingFirstPrompt: mocks.client.isStartingFirstPrompt,
+      activeTurnRetry: mocks.client.activeTurnRetry,
+      activeTurnError: mocks.client.activeTurnError,
+    }),
+  useTaskViews: () => ({ tasks: mocks.client.tasks }),
 }));
 
 interface ConversationPaneExposed {

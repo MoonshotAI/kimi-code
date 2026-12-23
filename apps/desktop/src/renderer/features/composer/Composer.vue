@@ -86,7 +86,7 @@ import {
   resolveEffortDescription,
   thinkingLevelForModelSwitch,
 } from '../../core/lib';
-import { openAgentSettings, openHostSettings, useInlineSlashTrigger, useInputHistory, useIsMobile, useRunningSendMode, useSlashMenu, useWorkspaceFiles, useWorkspaceViews, useSessionMentionSearch, useConversationStatus, useModelProvider, useModelSwitching, useActiveSkills, usePromptPipeline, usePromptPrediction, useChatGate, useQueuedPrompts, useCompactionStatus } from '../../client/composables';
+import { openAgentSettings, openHostSettings, useInlineSlashTrigger, useInputHistory, useIsMobile, useRunningSendMode, useSlashMenu, useWorkspaceFiles, useWorkspaceViews, useSessionMentionSearch, useConversationStatus, useModelProvider, useModelSwitching, useActiveSkills, usePromptPipeline, usePromptPrediction, useChatGate, useQueuedPrompts, useCompactionStatus, useMainTranscript, useConversationViews, useSessionActivity, useActiveSession } from '../../client/composables';
 import { useMentionMenu, type MentionEntry } from '../../client/composables';
 import { useUiPlugins } from '../../client/plugins';
 import { useComposerDraft } from '../../client/composables';
@@ -189,6 +189,10 @@ const composerStatusNote = computed(() => props.sessionSubmitBlockedReason ?? pr
 const { t, locale } = useI18n();
 const providerCatalog = modelsStore();
 const client = useKimiWebClient();
+const { turns } = useMainTranscript();
+const { goal, activationBadges } = useConversationViews();
+const { activity, inFlight, working, isStartingFirstPrompt: starting } = useSessionActivity();
+const { activeSessionEnvironment } = useActiveSession();
 const { uploadImage, cancelScheduledCompaction } = usePromptPipeline();
 const {
   promptPrediction,
@@ -221,20 +225,16 @@ const { activeWorkspaceId, visibleWorkspace } = useWorkspaceViews();
 
 const sessionId = client.activeSessionId;
 const scopeId = computed(() => props.draftScopeKey ?? sessionId.value);
-const running = computed(() => client.activity.value !== 'idle');
-const working = client.working;
+const running = computed(() => activity.value !== 'idle');
 const stopButtonVisible = computed(() =>
   isSideChat.value
     ? Boolean(props.workingOverride)
-    : working.value || client.activeSessionEnvironment.value === 'settingUp',
+    : working.value || activeSessionEnvironment.value === 'settingUp',
 );
-const starting = client.isStartingFirstPrompt;
-const sending = computed(() => !isSideChat.value && client.inFlight.value);
+const sending = computed(() => !isSideChat.value && inFlight.value);
 const compacting = computed(() => compaction.value?.status === 'running');
 const compactPhase = computed(() => resolveCompactPhase(compaction.value, pendingCompaction.value));
 const { searchFiles } = useWorkspaceFiles();
-const goal = client.goal;
-const activationBadges = client.activationBadges;
 
 const isMobile = useIsMobile();
 const {
@@ -2942,8 +2942,8 @@ watch(sessionId, () => {
 
 const canCompactContext = computed(() => {
   if (!ctxCardOpen.value || !sessionId.value) return false;
-  if (running.value || client.turns?.value === undefined) return true;
-  return client.turns.value.length > 0;
+  if (running.value || turns.value === undefined) return true;
+  return turns.value.length > 0;
 });
 
 watch(

@@ -154,7 +154,7 @@ describe('useKimiWebClient — remote sessionDeleted teardown', () => {
 
       await hooks.useSideChat().openSideChat();
       expect(hooks.useSideChat().sideChatVisible.value).toBe(true);
-      expect(client.auxiliaryConversations.getEntry(sessionId, 'agent-btw-1')).toBeDefined();
+      expect(hooks.useConversations().auxiliaryConversations.getEntry(sessionId, 'agent-btw-1')).toBeDefined();
       handlers!.onConversation?.(sessionId, 'agent-btw-1', {
         type: 'turns',
         turns: [{
@@ -267,7 +267,7 @@ describe('useKimiWebClient — remote sessionDeleted teardown', () => {
       expect(unsubscribeConversationMock).toHaveBeenCalledWith(sessionId, ['agent-btw-1']);
       expect(hooks.useSideChat().sideChatVisible.value).toBe(false);
       expect(hooks.useSideChat().sideChatTurns.value).toEqual([]);
-      expect(client.auxiliaryConversations.getEntry(sessionId, 'agent-btw-1')).toBeUndefined();
+      expect(hooks.useConversations().auxiliaryConversations.getEntry(sessionId, 'agent-btw-1')).toBeUndefined();
     } finally {
       connection.close();
     }

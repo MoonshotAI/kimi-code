@@ -10,7 +10,7 @@ import { isMacosDesktop, sessionLinksSupported } from '../../core/lib';
 import { OpenInMenu } from '../../features';
 import { track } from '../../client/contracts';
 import { useKimiWebClient } from '../../client/client';
-import { useSessionViews, useWorkspaceViews, useSessionActions, useSessionToasts } from '../../client/composables';
+import { useSessionViews, useWorkspaceViews, useSessionActions, useSessionToasts, useActiveSession } from '../../client/composables';
 import { sessionListStore } from '../../client/stores';
 import { Icon, IconButton, isImeKeyEvent, Kbd, Menu, MenuItem, placeAnchoredMenu, Tooltip } from '../../ui';
 import { resolvedBindingKeys } from '../../composables/useShortcuts';
@@ -22,6 +22,7 @@ const { sidebarTabs } = useSidebarTabs();
 const sessionLinkCopyable = sessionLinksSupported();
 
 const client = useKimiWebClient();
+const { activeSessionEnvironment } = useActiveSession();
 const { forkSession: forkSessionById, reloadSession: reloadSessionById } = useSessionActions();
 const { renameSession } = sessionListStore();
 const { archiveSessionWithToast, restoreSessionWithToast, exportSessionWithToast } = useSessionToasts();
@@ -438,7 +439,7 @@ const isDev = import.meta.env.DEV;
     <!-- Open workspace in editor/terminal; the pill self-hides on an empty
          service catalog (the no-bridge degradation). -->
     <OpenInMenu
-      v-if="panelRoot && isLocalWorkspace && client.activeSessionEnvironment.value !== 'invalid'"
+      v-if="panelRoot && isLocalWorkspace && activeSessionEnvironment !== 'invalid'"
       :work-dir="panelRoot"
     />
 

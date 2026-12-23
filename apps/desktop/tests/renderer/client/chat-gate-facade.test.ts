@@ -941,7 +941,7 @@ describe('send-failure → verdict channel (§2.2)', () => {
     await vi.waitFor(() => expect(bodies).toHaveLength(1));
     resolveFirst();
     await first;
-    await vi.waitFor(() => expect(f.client.activity.value).toBe('running'));
+    await vi.waitFor(() => expect(f.hooks.useSessionActivity().activity.value).toBe('running'));
 
     await f.hooks.usePromptPipeline().steerPrompt(f.hooks.usePromptPipeline().createPromptEnvelope({ text, attachments, snapshot }));
     await vi.waitFor(() => expect(bodies).toHaveLength(2));
@@ -981,7 +981,7 @@ describe('send-failure → verdict channel (§2.2)', () => {
     });
 
     const first = f.hooks.usePromptPipeline().sendPrompt(f.hooks.usePromptPipeline().createPromptEnvelope({ text: 'first' }));
-    await vi.waitFor(() => expect(f.client.activity.value).toBe('running'));
+    await vi.waitFor(() => expect(f.hooks.useSessionActivity().activity.value).toBe('running'));
 
     await expect(f.hooks.usePromptPipeline().steerPrompt(f.hooks.usePromptPipeline().createPromptEnvelope({ text: 'steer note' }))).resolves.toBe('rejected');
 

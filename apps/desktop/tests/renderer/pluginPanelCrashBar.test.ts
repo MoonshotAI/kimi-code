@@ -18,6 +18,7 @@ import {
 import { createFakeKimiWebApi, showOnlyWorkspace } from '../../src/renderer/client/testing';
 
 vi.mock('../../src/renderer/client/composables', async (importOriginal) => {
+  const vue = await import('vue');
   return {
     ...(await importOriginal<typeof import('../../src/renderer/client/composables')>()),
     useConversationStatus: () => ({ status: ref({ cwd: '/workspace' }) }),
@@ -30,6 +31,16 @@ vi.mock('../../src/renderer/client/composables', async (importOriginal) => {
       openSideChatOn: vi.fn(async () => ({ target: null, sent: false })),
     }),
     usePromptPipeline: () => ({ startSessionAndOpenSideChat: vi.fn(async () => null) }),
+    useMainTranscript: () => ({ turns: vue.ref([]) }),
+    useConversations: () => ({
+      auxiliaryConversations: {
+        getEntry: vi.fn(() => undefined),
+        activate: vi.fn(),
+        deactivate: vi.fn(),
+        loadOlder: vi.fn(async () => {}),
+      },
+    }),
+    useTaskViews: () => ({ activeAppTasks: vue.ref([]) }),
   };
 });
 vi.mock('../../src/renderer/client/client', async (importOriginal) => {
@@ -38,14 +49,6 @@ vi.mock('../../src/renderer/client/client', async (importOriginal) => {
     ...actual,
     useKimiWebClient: () => ({
       activeSessionId: ref('session-1'),
-      turns: ref([]),
-      auxiliaryConversations: {
-        getEntry: vi.fn(() => undefined),
-        activate: vi.fn(),
-        deactivate: vi.fn(),
-        loadOlder: vi.fn(async () => {}),
-      },
-      activeAppTasks: ref([]),
     }),
   };
 });

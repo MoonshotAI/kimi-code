@@ -6,12 +6,7 @@ import { IconResolverKey } from '../../src/renderer/ui';
 import type { AppSessionWorktree } from '../../src/renderer/core/api';
 
 const worktree = ref<AppSessionWorktree | undefined>(undefined);
-const actions = {
-  retrySessionWorktree: vi.fn(async () => true),
-  cancelSessionWorktree: vi.fn(async () => true),
-  useLocalForSessionWorktree: vi.fn(async () => true),
-  recreateSessionWorktree: vi.fn(async () => true),
-};
+const runSessionWorktreeAction = vi.fn(async () => true);
 
 vi.mock('../../src/renderer/client/stores', async (importOriginal) => {
   const vue = await import('vue');
@@ -25,15 +20,13 @@ vi.mock('../../src/renderer/client/client', async (importOriginal) => {
   return {
     ...actual,
     useKimiWebClient: () => ({
-      goal: ref(null),
       activeSessionId: ref('s1'),
-      activeSessionWorktree: worktree,
-      ...actions,
     }),
   };
 });
 
 vi.mock('../../src/renderer/client/composables', async (importOriginal) => {
+  const vue = await import('vue');
   const actual = await importOriginal<typeof import('../../src/renderer/client/composables')>();
   return {
     ...actual,
@@ -41,6 +34,9 @@ vi.mock('../../src/renderer/client/composables', async (importOriginal) => {
     useAppDialogs: () => ({ anyOverlayOpen: ref(false) }),
     useConversationStatus: () => ({ status: ref({ cwd: '/workspace' }) }),
     useGoalActions: () => ({ controlGoal: vi.fn() }),
+    useConversationViews: () => ({ goal: vue.ref(null) }),
+    usePromptPipeline: () => ({ runSessionWorktreeAction }),
+    useActiveSession: () => ({ activeSessionWorktree: worktree }),
   };
 });
 
@@ -105,7 +101,7 @@ const composer = () => host.querySelector<HTMLElement>('.composer-stub')!;
 beforeEach(() => {
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} unobserve() {} });
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
-  for (const mock of Object.values(actions)) mock.mockClear();
+  runSessionWorktreeAction.mockClear();
   worktree.value = undefined;
   host = document.createElement('div');
   document.body.append(host);
@@ -126,15 +122,15 @@ describe('desktop ChatDock worktree cards', () => {
     expect(composer().style.display).toBe('none');
 
     await press('retry');
-    expect(actions.retrySessionWorktree).toHaveBeenLastCalledWith('s1');
+    expect(runSessionWorktreeAction).toHaveBeenLastCalledWith('s1', 'retry');
     await press('createFromLocal');
-    expect(actions.retrySessionWorktree).toHaveBeenLastCalledWith('s1', { useRemote: false });
+    expect(runSessionWorktreeAction).toHaveBeenLastCalledWith('s1', 'retry', { useRemote: false });
 
     await show({
       setup: worktreeSetup({ status: 'failed', failure: { kind: 'conflict', remoteRef: 'origin/main', conflictFiles: ['a.ts'] } }),
     });
     await press('createFromRemote');
-    expect(actions.retrySessionWorktree).toHaveBeenLastCalledWith('s1', { useRemote: true, includeLocalChanges: false });
+    expect(runSessionWorktreeAction).toHaveBeenLastCalledWith('s1', 'retry', { useRemote: true, includeLocalChanges: false });
 
     const openSettings = vi.fn();
     registerWorktreeSettingsOpener(openSettings);
@@ -142,7 +138,7 @@ describe('desktop ChatDock worktree cards', () => {
     await press('manage');
     expect(openSettings).toHaveBeenCalledTimes(1);
     await press('useLocal');
-    expect(actions.useLocalForSessionWorktree).toHaveBeenCalledWith('s1');
+    expect(runSessionWorktreeAction).toHaveBeenLastCalledWith('s1', 'useLocal');
 
     await show({ setup: worktreeSetup({ status: 'local' }) });
     expect(host.querySelector('[data-worktree-card]')).toBeNull();
@@ -157,7 +153,7 @@ describe('desktop ChatDock worktree cards', () => {
     expect(host.querySelector('[data-worktree-card]')).toBeNull();
     expect(composer().style.display).toBe('none');
     await press('recreate');
-    expect(actions.recreateSessionWorktree).toHaveBeenCalledWith('s1');
+    expect(runSessionWorktreeAction).toHaveBeenLastCalledWith('s1', 'recreate');
 
     await show({
       branch: 'kimi/1',
@@ -167,12 +163,12 @@ describe('desktop ChatDock worktree cards', () => {
     expect(host.querySelector('[data-worktree-invalid="recreating"] .wcc-command')?.textContent).toBe('git worktree add /w kimi/1');
     expect(composer().style.display).toBe('none');
     await press('stop');
-    expect(actions.cancelSessionWorktree).toHaveBeenCalledWith('s1');
+    expect(runSessionWorktreeAction).toHaveBeenLastCalledWith('s1', 'cancel');
 
     await show({ branch: 'kimi/1', missing: true, setup: worktreeSetup({ purpose: 'recreate', status: 'stopped', stoppedStep: 'create' }) });
     expect(host.querySelector('[data-worktree-invalid="stopped"]')).not.toBeNull();
     await press('retry');
-    expect(actions.retrySessionWorktree).toHaveBeenLastCalledWith('s1');
+    expect(runSessionWorktreeAction).toHaveBeenLastCalledWith('s1', 'retry');
 
     await show({ path: '/w', branch: 'kimi/1', setup: worktreeSetup({ purpose: 'recreate' }) });
     expect(host.querySelector('[data-worktree-invalid]')).toBeNull();

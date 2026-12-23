@@ -28,6 +28,14 @@ vi.mock('../../../src/renderer/client/composables', async (importOriginal) => {
       handlePromptPredictionInput: vi.fn(),
       handlePromptPredictionSubmit: vi.fn(),
     }),
+    useActiveSession: () => ({ activeSessionEnvironment: vue.ref('local') }),
+    useSessionActivity: () => ({
+      activity: vue.ref('idle'),
+      working: vue.ref(false),
+      isStartingFirstPrompt: vue.ref(false),
+      inFlight: vue.ref(false),
+    }),
+    useConversationViews: () => ({ goal: vue.ref(null), activationBadges: vue.ref([]) }),
   };
 });
 vi.mock('../../../src/renderer/client/stores', async (importOriginal) => {
@@ -60,13 +68,6 @@ vi.mock('../../../src/renderer/client/client', async (importOriginal) => {
     ...actual,
     useKimiWebClient: () => ({
       activeSessionId: clientState.activeSessionId!,
-      activeSessionEnvironment: vue.ref('local'),
-      activity: vue.ref('idle'),
-      working: vue.ref(false),
-      isStartingFirstPrompt: vue.ref(false),
-      inFlight: vue.ref(false),
-      goal: vue.ref(null),
-      activationBadges: vue.ref([]),
     }),
   };
 });

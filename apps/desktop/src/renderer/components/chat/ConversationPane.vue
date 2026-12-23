@@ -8,7 +8,7 @@ import type { QuestionResponse } from '../../api/types';
 import { useSidebarTabs } from '../../core/composables';
 import { BottomSheet, ChatPane, JumpToBottomPill, TurnFailedCard } from '../../features';
 import { HostNotice, resolveCompactPhase, WorkspaceIcon } from '../../features/support';
-import { hostsStore, configStore } from '../../client/stores';
+import { hostsStore, configStore, sessionShellStore } from '../../client/stores';
 import { ErrorBoundary } from '../../features';
 import ChatHeader from './ChatHeader.vue';
 import ViewToggles from './ViewToggles.vue';
@@ -46,7 +46,7 @@ import type { AttachmentEntry } from '../../editor/features/attachment';
 import { FetchTurnFileChangesKey, ModelDisplayKey, ResolveAgentModelKey, ResolveAgentTaskIdKey, ResolveAgentTaskStateKey, ResolveDetachableTaskKey, SubagentEffortKey } from '../../client/contracts';
 import { sessionObservationOptions, toast, turnFileChangesFetcher } from '../../client/client';
 import { track } from '../../lib/track';
-import { useApprovalActions, useComposerAutoFocus, useDebugContextOverlay, useEscInterrupt, useWorkspaceTrust, useWorkspaceViews, useSidebarSessionLists, useSessionActions, usePromptPipeline, useCompactionStatus } from '../../client/composables';
+import { useApprovalActions, useComposerAutoFocus, useDebugContextOverlay, useEscInterrupt, useWorkspaceTrust, useWorkspaceViews, useSidebarSessionLists, useSessionActions, usePromptPipeline, useCompactionStatus, useMainTranscript, useTaskViews, useConversationViews, usePendingInteractions, useSessionActivity, useActiveSession } from '../../client/composables';
 import { useKimiWebClient } from '../../client/client';
 import { sessionRuntimeStore } from '../../client/stores';
 import { useAppDialogs } from '../../client/composables';
@@ -129,6 +129,27 @@ const screenshotProps = computed(() => ({
 }));
 
 const client = useKimiWebClient();
+const { turns, activeModelContext: modelContext } = useMainTranscript();
+const { tasks } = useTaskViews();
+const {
+  goal,
+  todos,
+  sessionPlans,
+  hasMoreMessages,
+  loadingMoreMessages: loadingMore,
+  loadOlderMessages,
+} = useConversationViews();
+const { questions, pendingApprovals: approvals } = usePendingInteractions();
+const {
+  activity,
+  turnActive,
+  activeTurnError,
+  activeTurnRetry,
+  activeTurnEnd: turnEnd,
+  isStartingFirstPrompt: starting,
+} = useSessionActivity();
+const { activeSessionWorktree: sessionWorktree, activeSessionEnvironment } = useActiveSession();
+const { sessionLoading } = storeToRefs(sessionShellStore());
 const { cancelScheduledCompaction, unqueue, reorderQueue } = usePromptPipeline();
 const { compaction, pendingCompaction } = useCompactionStatus();
 const { config } = storeToRefs(configStore());
@@ -138,20 +159,7 @@ const { respondQuestion, respondApproval } = useApprovalActions();
 const { anyOverlayOpen } = useAppDialogs();
 const { debugModeEnabled, showDebugContext, toggleDebugContext } = useDebugContextOverlay();
 
-const turns = client.turns;
-const modelContext = client.activeModelContext;
-const approvals = client.pendingApprovals;
-const tasks = client.tasks;
-const todos = client.todos;
-const goal = client.goal;
-const sessionPlans = client.sessionPlans;
-const questions = client.questions;
-const turnActive = client.turnActive;
-const starting = client.isStartingFirstPrompt;
-const sessionLoading = client.sessionLoading;
 const compactPhase = computed(() => resolveCompactPhase(compaction.value, pendingCompaction?.value));
-const hasMoreMessages = client.hasMoreMessages;
-const loadingMore = client.loadingMoreMessages;
 const {
   workspacesView: workspaces,
   activeWorkspaceId,
@@ -162,13 +170,11 @@ const draftEntry = client.draftEntry;
 const workspaceName = computed(() => visibleWorkspace.value?.name);
 const activeHostId = computed(() => visibleWorkspace.value?.hostId);
 const hostBlocked = computed(() => hostsStore().blocked(activeHostId.value));
-const sessionWorktree = client.activeSessionWorktree;
 const interruptible = computed(
-  () => props.working === true || client.activeSessionEnvironment.value === 'settingUp',
+  () => props.working === true || activeSessionEnvironment.value === 'settingUp',
 );
-const turnError = computed(() => client.activeTurnError.value ?? null);
-const turnRetry = computed(() => client.activeTurnRetry.value ?? null);
-const turnEnd = client.activeTurnEnd;
+const turnError = computed(() => activeTurnError.value ?? null);
+const turnRetry = computed(() => activeTurnRetry.value ?? null);
 const recentSessions = computed(() => recentSessionsForWorkspace(activeWorkspaceId.value));
 
 const {
@@ -596,7 +602,7 @@ const {
   hasMoreMessages,
   loadingMore,
   conversationTocItems,
-  loadOlderMessages: (sessionId) => client.loadOlderMessages(sessionId),
+  loadOlderMessages: (sessionId) => loadOlderMessages(sessionId),
   keyScrollBlocked: (event) => isImeKeyEvent(event) || anyOverlayOpen.value || composerPopupOpen(),
 });
 useTranscriptStabilityProbe(panesRef);
@@ -1202,7 +1208,7 @@ defineExpose({ loadComposerForEdit, fillComposerDraft, insertComposerQuote, inse
         :ctx-max="status.ctxMax"
         :loop-control="config?.loopControl"
         :model-id="status.modelId"
-        :running="client.activity.value !== 'idle'"
+        :running="activity !== 'idle'"
         :has-messages="turns.length > 0 || Boolean(working)"
         :compact-phase="compactPhase"
         :tabs="panelTabs ?? []"

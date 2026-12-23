@@ -69,6 +69,7 @@ vi.mock('../../../src/renderer/client/composables', async (importOriginal) => {
       exportSessionWithToast: vi.fn(),
     }),
     useSessionAdmin: () => ({ openSessionAdmin: vi.fn() }),
+    usePendingInteractions: () => ({ questions: fakes.client.questions }),
   };
 });
 vi.mock('../../../src/renderer/client/client', () => ({

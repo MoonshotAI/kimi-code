@@ -5,8 +5,12 @@ const require = createRequire(new URL('../../../package.json', import.meta.url))
 const { build } = await import(require.resolve('vite'));
 const root = fileURLToPath(new URL('.', import.meta.url));
 const fixtureClient = resolve(root, 'client.mjs');
+const fixtureComposables = resolve(root, 'composables.mjs');
 const clientLayer = fileURLToPath(new URL('../../../src/renderer/client/', import.meta.url));
-const clientEntries = new Set(['client', 'client/index', 'client/index.ts'].map((entry) => resolve(clientLayer, entry)));
+const fixtures = new Map([
+  ...['client', 'client/index', 'client/index.ts'].map((entry) => [resolve(clientLayer, entry), fixtureClient]),
+  ...['composables', 'composables/index', 'composables/index.ts'].map((entry) => [resolve(clientLayer, entry), fixtureComposables]),
+]);
 await build({
   configFile: fileURLToPath(new URL('../../../vite.renderer.config.ts', import.meta.url)),
   root,
@@ -18,8 +22,8 @@ await build({
       return { ...options, input: { main: resolve(root, 'index.html') } };
     },
     resolveId(id, importer) {
-      if (importer === undefined || importer === fixtureClient || importer.startsWith(clientLayer) || !id.startsWith('.')) return;
-      if (clientEntries.has(resolve(dirname(importer), id))) return fixtureClient;
+      if (importer === undefined || importer === fixtureClient || importer === fixtureComposables || importer.startsWith(clientLayer) || !id.startsWith('.')) return;
+      return fixtures.get(resolve(dirname(importer), id));
     },
   }],
   build: { outDir: resolve(process.argv[2]), emptyOutDir: true, rollupOptions: { input: { main: resolve(root, 'index.html') } } },

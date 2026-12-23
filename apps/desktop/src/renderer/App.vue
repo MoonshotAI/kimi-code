@@ -55,7 +55,7 @@ import MobileSettingsSheet from './components/mobile/MobileSettingsSheet.vue';
 import OnboardingWizard from './components/onboarding/OnboardingWizard.vue';
 import { GlobalLoading } from './features';
 import { getDeviceApi, getDraftPromotion, useKimiWebClient, promptAttachmentToTurnAttachment, turnFileContentFetcher } from './client/client';
-import { approvalsStore, sessionShellStore, sessionViewsStore, workspacesStore, modelsStore, notificationsStore, authStore, sessionsStore, warningsStore, filesStore, permissionsStore, enableSessionRating, modelSwitchConfirmStore, effortSwitchStore, hostsStore, uiPreferencesStore, sessionListStore, configStore, modeStore } from './client/stores';
+import { approvalsStore, sessionShellStore, sessionViewsStore, workspacesStore, modelsStore, notificationsStore, authStore, sessionsStore, warningsStore, filesStore, permissionsStore, enableSessionRating, modelSwitchConfirmStore, effortSwitchStore, hostsStore, uiPreferencesStore, sessionListStore, configStore, modeStore, agentStatesStore } from './client/stores';
 import { FetchTurnFileContentKey, InsertPathMentionKey, ModelDisplayKey, OpenWithDefaultAppKey, ResolveSwarmMembersKey, RevealInFolderKey, SelectionContextMenuKey, SessionRatingKey, SubagentEffortKey } from './client/contracts';
 import { OpenFileLinkKey, OpenHtmlFileInPanelKey, OpenLocalHtmlFileKey, OpenMarkdownImageKey, OpenPluginLinkKey, OpenSessionLinkKey, OpenSidebarBrowserUrlKey, ResolveImageKey } from './core/contracts';
 import {
@@ -69,7 +69,7 @@ import {
   useUiPlugins,
 } from './client/plugins';
 import { getKimiWebApi } from './api';
-import { useAccount, useConfirmDialog, useExtensionsNavigation, useSelectionQuoteBubble, useUpdateStatus, useSidebarSessionLists, useSessionToasts, useFlatSessions, useSessionActions, useConversationStatus, useDocumentBaseTitle, useModelSwitching, useManagedAccount, useModelProvider, useActiveSkills, useQueuedPrompts, usePromptPipeline, useChatGate, useSideChat, useGoalActions } from './client/composables';
+import { useAccount, useConfirmDialog, useExtensionsNavigation, useSelectionQuoteBubble, useUpdateStatus, useSidebarSessionLists, useSessionToasts, useFlatSessions, useSessionActions, useConversationStatus, useDocumentBaseTitle, useModelSwitching, useManagedAccount, useModelProvider, useActiveSkills, useQueuedPrompts, usePromptPipeline, useChatGate, useSideChat, useGoalActions, useSessionActivity, useConversationViews, useMainTranscript, useTaskViews, useConversations, usePendingInteractions, useMainConversation, useKimiConnection } from './client/composables';
 import { runComposerMenuEdit } from './editor/runtime';
 import { startMentionTooltip } from './editor/transcript';
 import type { AttachmentEntry } from './editor/features/attachment';
@@ -174,6 +174,16 @@ let offAuthRequired: (() => void) | null = null;
 
 useMenuDragRegions();
 const client = useKimiWebClient();
+const { working } = useSessionActivity();
+const { loadMoreMessagesError, goal } = useConversationViews();
+const { turns, getFileUrl, getSessionMediaUrl } = useMainTranscript();
+const { activeAppTasks, findBashCommandForTask, swarmMembersByToolCallId } = useTaskViews();
+const { auxiliaryConversations } = useConversations();
+const { questions, pendingApprovals } = usePendingInteractions();
+const { retainSessionExecution, sessionExecutionState, awaitSessionExecutionState } = useMainConversation();
+const { watchTaskOutput, unwatchTaskOutput, taskOutputOf } = useKimiConnection();
+const { sessionLoading } = storeToRefs(sessionShellStore());
+const { running: agentRunningOf } = agentStatesStore();
 const { planMode, planArmed, swarmMode, goalMode, thinking, towerMode } = storeToRefs(modeStore());
 const { queued } = useQueuedPrompts();
 const { togglePlanMode, toggleGoalMode, toggleSwarmMode, setSwarmMode, setTowerMode, toggleTowerMode } = modeStore();
@@ -289,7 +299,7 @@ provide(InsertPathMentionKey, (path: string, kind: 'file' | 'folder') => {
 });
 provide(
   ResolveSwarmMembersKey,
-  (toolCallId: string): SwarmMember[] => client.swarmMembersByToolCallId.value.get(toolCallId) ?? [],
+  (toolCallId: string): SwarmMember[] => swarmMembersByToolCallId.value.get(toolCallId) ?? [],
 );
 provide(ModelDisplayKey, (alias: string | undefined): string | undefined =>
   modelDisplayName(alias, activeModels.value),
@@ -331,8 +341,6 @@ const {
   initialized,
   bootStage,
   bootRetries,
-  working,
-  loadMoreMessagesError,
 } = client;
 const { openWorkspaceDraft, openNewSessionDraft, openMostRecentWorkspaceByRoot } = useWorkspaceNavigation();
 const { addWorkspaceByPath, createWorkspace, saveWorkspace } = useWorkspaceActions();
@@ -440,8 +448,8 @@ function toggleSessionUnread(id: string): void {
   return sessionDisplayStatus({
     busy: session?.busy ?? false,
     unread: unreadBySession.value[id ?? ''] ?? false,
-    questionCount: client.questions.value.length,
-    approvalCount: client.pendingApprovals.value.length,
+    questionCount: questions.value.length,
+    approvalCount: pendingApprovals.value.length,
     pendingInteraction: session?.pendingInteraction,
     lastTurnReason: activeLastTurnReason.value ?? undefined,
   });
@@ -979,16 +987,16 @@ const panel = usePanelTabs({
   client: {
     activeSessionId: client.activeSessionId,
     mainView: client.mainView,
-    turns: client.turns,
-    activeAppTasks: client.activeAppTasks,
-    findBashCommandForTask: client.findBashCommandForTask,
-    auxiliaryConversations: client.auxiliaryConversations,
-    getFileUrl: client.getFileUrl,
-    getSessionMediaUrl: client.getSessionMediaUrl,
-    agentRunningOf: client.agentRunningOf,
-    watchTaskOutput: client.watchTaskOutput,
-    unwatchTaskOutput: client.unwatchTaskOutput,
-    taskOutputOf: client.taskOutputOf,
+    turns,
+    activeAppTasks,
+    findBashCommandForTask,
+    auxiliaryConversations,
+    getFileUrl,
+    getSessionMediaUrl,
+    agentRunningOf,
+    watchTaskOutput,
+    unwatchTaskOutput,
+    taskOutputOf,
     closeSideChat,
     sideChatTargetsOfSession,
     restoreSideChatTarget,
@@ -1040,9 +1048,9 @@ watch([activeSessionId, mainView], async ([sessionId, view]) => {
 });
 
 function browserAutomationUiState(sessionId: string, mainTurnNumber?: number): BrowserUiState {
-  panel.syncBrowserControls(client.getSessionExecutionState);
+  panel.syncBrowserControls(sessionExecutionState);
   const tabs = panel.sessionBrowserTabs(sessionId);
-  const execution = client.getSessionExecutionState(sessionId, mainTurnNumber);
+  const execution = sessionExecutionState(sessionId, mainTurnNumber);
   const controlled = tabs.find(tab => {
     const control = (tab.payload as BrowserTabPayload).controlled;
     return control?.status === 'running' && (mainTurnNumber === undefined ||
@@ -1068,7 +1076,7 @@ function browserAutomationUiState(sessionId: string, mainTurnNumber?: number): B
 const enqueueBrowserUiCommand = createBrowserUiCommandQueue();
 const browserUiRequests = createBrowserUiRequestTracker();
 const blockedBrowserSessions = new Set<string>();
-const sessionResolving = (sessionId: string): boolean => client.getSessionExecutionState(sessionId).resolving === true;
+const sessionResolving = (sessionId: string): boolean => sessionExecutionState(sessionId).resolving === true;
 const browserCommandGate = createBrowserCommandGate({
   watchResolving: (sessionId, ended) => watch(() => sessionResolving(sessionId), resolving => { if (!resolving) ended(); }, { flush: 'sync' }),
 });
@@ -1090,16 +1098,16 @@ async function handleBrowserAutomationUiRequest(request: BrowserUiCommandRequest
       controlled: panel.isBrowserSessionControlled(sessionId),
       resolving: () => sessionResolving(sessionId),
       prepare: timeoutMs => prepareBrowserExecution(
-        () => client.retainSessionExecution(sessionId),
+        () => retainSessionExecution(sessionId),
         timeoutMs,
-        remainingMs => client.awaitSessionExecutionState(sessionId, remainingMs, mainTurnNumber, signal),
+        remainingMs => awaitSessionExecutionState(sessionId, remainingMs, mainTurnNumber, signal),
         signal,
       ),
     }, controller !== undefined);
     if (!browserUiRequests.isLive(request.requestId)) return;
-    panel.syncBrowserControls(client.getSessionExecutionState);
+    panel.syncBrowserControls(sessionExecutionState);
     const controlTurn = () => controller === undefined
-      ? browserControlTurn(mainTurnNumber, client.getSessionExecutionState(sessionId, mainTurnNumber), blockedBrowserSessions.has(sessionId))
+      ? browserControlTurn(mainTurnNumber, sessionExecutionState(sessionId, mainTurnNumber), blockedBrowserSessions.has(sessionId))
       : String(controller.run.turnId);
     if (command.action === 'activate_panel' || command.action === 'switch_tab') {
       showBrowserTab(panel, sessionId, client.activeSessionId.value, command.action === 'switch_tab' ? command.tabId : undefined);
@@ -1156,7 +1164,7 @@ useTerminalActivity(terminalStore, {
 
 const btwToggleInFlight = new Map<string, Promise<{ sessionId: string | null; agentId: string | null }>>();
 
-watchEffect(() => panel.syncBrowserControls(client.getSessionExecutionState));
+watchEffect(() => panel.syncBrowserControls(sessionExecutionState));
 if (getNativeBrowserBridge() !== null) provide(BrowserLiveViewKey, createBrowserLiveView(panel, () => client.activeSessionId.value));
 if (browserFavicons !== null) {
   watch(
@@ -1172,7 +1180,7 @@ const stopBrowserControlPresentation = watchBrowserControlPresentation(() => {
   if (client.activeSessionId.value) sessions.add(client.activeSessionId.value);
   return [...sessions].flatMap(sessionId => panel.sessionBrowserTabs(sessionId).map(tab => {
     const payload = tab.payload as BrowserTabPayload;
-    const execution = client.getSessionExecutionState(sessionId);
+    const execution = sessionExecutionState(sessionId);
     const controller = payload.controlled?.controller;
     return {
       browserId: payload.browserId,
@@ -1200,7 +1208,7 @@ watchEffect(() => {
     browserExecutionLeases.delete(sessionId);
   }
   for (const sessionId of sessions) {
-    if (!browserExecutionLeases.has(sessionId)) browserExecutionLeases.set(sessionId, client.retainSessionExecution(sessionId));
+    if (!browserExecutionLeases.has(sessionId)) browserExecutionLeases.set(sessionId, retainSessionExecution(sessionId));
   }
 });
 onUnmounted(() => {
@@ -1396,9 +1404,9 @@ function openTermTab(): Promise<void> | void {
 
 const restoringTermTab = ref<string | null>(null);
 watch(
-  [panel.panelTabs, terminalStore.bucketsWithTabs, () => client.sessionLoading.value, restoringTermTab],
+  [panel.panelTabs, terminalStore.bucketsWithTabs, () => sessionLoading.value, restoringTermTab],
   () => {
-    if (!terminalStore.available || client.sessionLoading.value || restoringTermTab.value !== null) return;
+    if (!terminalStore.available || sessionLoading.value || restoringTermTab.value !== null) return;
     for (const tab of panel.panelTabs.value) {
       if (tab.type !== 'term') continue;
       const payload = (tab.payload ?? {}) as TermTabPayload;
@@ -1769,7 +1777,7 @@ function armSideChatFocus(): { acted: () => boolean; focusWhenReady: () => void 
 }
 
 const mobileGoalActive = computed(() => {
-  const s = client.goal.value?.status;
+  const s = goal.value?.status;
   return s === 'active' || s === 'paused' || s === 'blocked';
 });
 function onMobileFocusGoal(): void {
@@ -1927,7 +1935,7 @@ function openGlobalFeedback(source: GlobalFeedbackTarget['source']): void {
     return;
   }
   desktopFeedback.closePopover(undefined, 'opened_dialog');
-  const hasConversation = mainView.value === 'chat' && client.turns.value.some((turn) => turn.role === 'user');
+  const hasConversation = mainView.value === 'chat' && turns.value.some((turn) => turn.role === 'user');
   globalFeedbackTarget.value = {
     source,
     sessionId: hasConversation ? activeSessionId.value ?? undefined : undefined,
@@ -2072,7 +2080,7 @@ provide(OpenSidebarBrowserUrlKey, () => {
 function onAttachmentOpen(target: { url: string; fileId?: string; name: string; mediaType?: string; kind?: string; sessionId?: string }): void {
   if (target.kind === 'image' || target.kind === 'video') {
     const media = { kind: target.kind, url: target.url, name: target.name, fileId: target.fileId, sessionId: target.sessionId } as ToolMedia;
-    const gallery = collectTurnAttachmentImages(client.turns.value, (turn) => {
+    const gallery = collectTurnAttachmentImages(turns.value, (turn) => {
       const snapshot = composerSnapshotFromMetadata(turn.clientMetadata);
       return new Set(
         (snapshot?.attachments ?? [])

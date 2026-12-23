@@ -122,10 +122,10 @@ describe('useKimiWebClient worktree session', () => {
     const started = await hooks.usePromptPipeline().startSessionAndSendPrompt('workspace-1', hooks.usePromptPipeline().createPromptEnvelope({ text: 'hello' }));
 
     expect(started).toEqual({ sessionId: SID, promptRejected: false });
-    expect(client.activeSessionEnvironment.value).toBe('settingUp');
+    expect(hooks.useActiveSession().activeSessionEnvironment.value).toBe('settingUp');
     expect(activePanelRoot.value).toBe('/workspace');
     await flushMicrotasks();
-    expect(client.turns.value.filter((turn) => turn.role === 'user').map((turn) => turn.text)).toEqual(['hello']);
+    expect(hooks.useMainTranscript().turns.value.filter((turn) => turn.role === 'user').map((turn) => turn.text)).toEqual(['hello']);
     expect(submitPrompt).toHaveBeenCalledTimes(1);
     expect(promptStore().heldFirstPromptBySession[SID]).toBeDefined();
 
@@ -136,12 +136,12 @@ describe('useKimiWebClient worktree session', () => {
       { sessionId: SID },
     );
 
-    await vi.waitFor(() => expect(client.activeSessionEnvironment.value).toBe('worktree'));
+    await vi.waitFor(() => expect(hooks.useActiveSession().activeSessionEnvironment.value).toBe('worktree'));
     expect(activePanelRoot.value).toBe('/wt/a');
     expect(hooks.useConversationStatus().status.value.cwd).toBe('/wt/a');
     expect(getGitStatus).toHaveBeenCalled();
     expect(promptStore().heldFirstPromptBySession[SID]).toBeUndefined();
-    expect(client.turns.value.filter((turn) => turn.role === 'user').map((turn) => turn.text)).toEqual(['hello']);
+    expect(hooks.useMainTranscript().turns.value.filter((turn) => turn.role === 'user').map((turn) => turn.text)).toEqual(['hello']);
 
     handlers!.onEvent(
       { type: 'sessionWorkChanged', sessionId: SID, busy: false, mainTurnActive: false, session: ready },

@@ -145,8 +145,8 @@ describe('agent state frames', () => {
     const { startKimiClient, useKimiWebClient } = await import('../../../src/renderer/client/client/useKimiWebClient');
     startKimiClient();
     const client = useKimiWebClient();
-    const stores = await import('../../../src/renderer/client/stores');
     const hooks = await import('../../../src/renderer/client/composables');
+    const stores = await import('../../../src/renderer/client/stores');
     await client.load();
     await client.selectSession('s_1');
     await flush();
@@ -616,6 +616,7 @@ describe('agent state frames', () => {
     const { startKimiClient, useKimiWebClient } = await import('../../../src/renderer/client/client/useKimiWebClient');
     startKimiClient();
     const client = useKimiWebClient();
+    const hooks = await import('../../../src/renderer/client/composables');
     await client.load();
     await client.selectSession('s_1');
     await flush();
@@ -626,14 +627,14 @@ describe('agent state frames', () => {
       { title: 'ship', status: 'pending' },
     ]);
     await vi.waitFor(() =>
-      expect(client.todos.value).toEqual([
+      expect(hooks.useConversationViews().todos.value).toEqual([
         { title: 'write tests', status: 'in_progress' },
         { title: 'ship', status: 'pending' },
       ]),
     );
 
     handlersRef.handlers?.onAgentTodos?.('s_1', 'main', []);
-    await vi.waitFor(() => expect(client.todos.value).toEqual([]));
+    await vi.waitFor(() => expect(hooks.useConversationViews().todos.value).toEqual([]));
   });
 
   it('folds context usage into the status bar, including post-compaction drops', async () => {

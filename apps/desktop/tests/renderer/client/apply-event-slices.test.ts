@@ -122,6 +122,7 @@ describe('useKimiWebClient (applyEvent slice isolation)', () => {
       const { startKimiClient, useKimiWebClient } = await import('../../../src/renderer/client/client/useKimiWebClient');
       startKimiClient();
       const client = useKimiWebClient();
+      const hooks = await import('../../../src/renderer/client/composables');
       const { useSessionViews } = await import('../../../src/renderer/client/composables/useSessionViews');
       const { sessionsForView, workspaceGroups } = useSessionViews();
       await client.load();
@@ -130,7 +131,7 @@ describe('useKimiWebClient (applyEvent slice isolation)', () => {
 
       const sessionsBefore = sessionsForView.value;
       const groupsBefore = workspaceGroups.value;
-      const turnsBefore = client.turns.value;
+      const turnsBefore = hooks.useMainTranscript().turns.value;
 
       handlers!.onEvent(
         { type: 'unknown', raw: { _noop: true, _wireType: 'event.capability.changed' } },
@@ -138,7 +139,7 @@ describe('useKimiWebClient (applyEvent slice isolation)', () => {
       );
       await new Promise((resolve) => setTimeout(resolve, 120));
 
-      expect(client.turns.value).toBe(turnsBefore);
+      expect(hooks.useMainTranscript().turns.value).toBe(turnsBefore);
       expect(sessionsForView.value).toBe(sessionsBefore);
       expect(workspaceGroups.value).toBe(groupsBefore);
 

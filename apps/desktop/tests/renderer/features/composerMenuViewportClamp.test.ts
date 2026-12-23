@@ -88,6 +88,27 @@ vi.mock('../../../src/renderer/client/composables/usePromptPipeline', async (imp
     usePromptPipeline: () => ({ uploadImage: vi.fn() }),
   };
 });
+vi.mock('../../../src/renderer/client/composables/useSessionActivity', async (importOriginal) => {
+  const vue = await import('vue');
+  const actual = await importOriginal<typeof import('../../../src/renderer/client/composables/useSessionActivity')>();
+  return {
+    ...actual,
+    useSessionActivity: () => ({
+      ...actual.useSessionActivity(),
+      activity: vue.ref('running'),
+      working: clientState.working!,
+      isStartingFirstPrompt: vue.ref(false),
+      inFlight: vue.ref(false),
+    }),
+  };
+});
+vi.mock('../../../src/renderer/client/composables/useConversationViews', async (importOriginal) => {
+  const vue = await import('vue');
+  return {
+    ...(await importOriginal<typeof import('../../../src/renderer/client/composables/useConversationViews')>()),
+    useConversationViews: () => ({ goal: vue.ref(null), activationBadges: vue.ref([]) }),
+  };
+});
 vi.mock('../../../src/renderer/client/client', async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   const vue = await import('vue');
@@ -107,12 +128,6 @@ vi.mock('../../../src/renderer/client/client', async (importOriginal) => {
     ...actual,
     useKimiWebClient: () => ({
       activeSessionId: clientState.activeSessionId!,
-      activity: vue.ref('running'),
-      working: clientState.working!,
-      isStartingFirstPrompt: vue.ref(false),
-      inFlight: vue.ref(false),
-      goal: vue.ref(null),
-      activationBadges: vue.ref([]),
     }),
     getClientApi: () => ({
       getSessionContextSummary: vi.fn(async () => ({

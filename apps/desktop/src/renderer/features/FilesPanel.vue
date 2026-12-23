@@ -4,7 +4,7 @@ import { useI18n } from 'vue-i18n';
 import type { FilePreviewRequest } from '../core/client';
 import { isAbsoluteLocalPath, safeGetString, safeSetString } from '../core/lib';
 import { useKimiWebClient } from '../client/client';
-import { useDeviceFs, useFileDiffs, useFilePreview, useWorkspaceFiles, useWorkspaceViews, useConversationStatus } from '../client/composables';
+import { useDeviceFs, useFileDiffs, useFilePreview, useWorkspaceFiles, useWorkspaceViews, useConversationStatus, useMainTranscript } from '../client/composables';
 import { filesStore, workspacesStore } from '../client/stores';
 import { EmptyState, Icon, IconButton, PanelHeader } from '../ui';
 import FilePreview from './FilePreview.vue';
@@ -18,6 +18,7 @@ import { useFileTreePosition } from './composables/useFileTreePosition';
 const { t } = useI18n();
 
 const client = useKimiWebClient();
+const { turns } = useMainTranscript();
 const { status } = useConversationStatus();
 const sessionId = computed(() => client.activeSessionId.value || null);
 const { activeWorkspaceId, activePanelRoots, mergedWorkspaces } = useWorkspaceViews();
@@ -94,7 +95,7 @@ const {
   revealPreviewFile,
 } = useFilePreview({ client: previewClient, t, root: treeRoot });
 
-const staleness = useFileStaleness({ turns: client.turns, sessionId, cwd });
+const staleness = useFileStaleness({ turns, sessionId, cwd });
 const previewTracker = staleness.createTracker('files-panel-preview', () => {
   const target = previewTarget.value;
   if (!target || typeof target.content === 'string') return [];

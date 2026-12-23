@@ -548,7 +548,7 @@ describe('useKimiWebClient session work reconnect baseline', () => {
       handlers!.onConnectionChange(true);
 
       await hooks.useSideChat().openSideChat();
-      client.auxiliaryConversations.activate(target.id, 'btw-1');
+      hooks.useConversations().auxiliaryConversations.activate(target.id, 'btw-1');
       await new Promise((resolve) => setTimeout(resolve, 150));
       handlers!.onEvent(
         {
@@ -904,6 +904,7 @@ describe('useKimiWebClient session work reconnect baseline', () => {
       const { startKimiClient, useKimiWebClient } = await import('../../../src/renderer/client/client/useKimiWebClient');
       startKimiClient();
       const client = useKimiWebClient();
+      const hooks = await import('../../../src/renderer/client/composables');
       const { useTaskActions } = await import('../../../src/renderer/client/composables/useTaskActions');
       const { cancelTask } = useTaskActions();
       await client.load();
@@ -920,7 +921,7 @@ describe('useKimiWebClient session work reconnect baseline', () => {
         startedAt: '2027-01-01T00:00:00.000Z',
       };
       handlers!.onTask?.(target.id, 'main', running);
-      const statusOf = () => client.activeAppTasks.value.find((task) => task.id === 'task-1')?.status;
+      const statusOf = () => hooks.useTaskViews().activeAppTasks.value.find((task) => task.id === 'task-1')?.status;
       await vi.waitFor(() => expect(statusOf()).toBe('running'));
 
       await cancelTask('task-1');

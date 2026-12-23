@@ -198,11 +198,11 @@ async function boot(
   startKimiClient();
   const { warningsStore } = await import('../../../src/renderer/client/stores/warnings');
   const client = useKimiWebClient();
-  const hooks = await import('../../../src/renderer/client/composables');
   const stores = await import('../../../src/renderer/client/stores');
+  const hooks = await import('../../../src/renderer/client/composables');
   await client.load();
   await client.selectSession('s1');
-  if (opts.deferPages !== true) await vi.waitFor(() => expect(client.sessionLoading.value).toBe(false));
+  if (opts.deferPages !== true) await vi.waitFor(() => expect(stores.sessionShellStore().sessionLoading).toBe(false));
 
   const frame = (sid: string, next: ConversationFrame) => handlers!.onConversation?.(sid, 'main', next);
   const agentStatus = (sid: string, status: AppAgentState['status'] | 'compacting', extra: Partial<AppAgentState> = {}) =>
@@ -262,7 +262,7 @@ describe('conversation events in the client', () => {
     const heldPrompt = heldPromptFixture();
     const local = { ...session('s1'), worktree: sessionWorktree('local', { heldPrompt }) };
     const snapshot = () => h.event('s1', { type: 'sessionWorkChanged', sessionId: 's1', busy: false, mainTurnActive: false, session: local });
-    const users = () => h.client.turns.value.filter(turn => turn.role === 'user').map(turn => turn.text);
+    const users = () => h.hooks.useMainTranscript().turns.value.filter(turn => turn.role === 'user').map(turn => turn.text);
     if (order === 'after') snapshot();
     await Promise.resolve();
     expect(users()).toEqual(order === 'after' ? ['hello'] : []);
@@ -347,7 +347,7 @@ describe('conversation events in the client', () => {
     h.endTurn('s1', 0);
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(h.submitPrompt).toHaveBeenCalledTimes(1);
-    expect(h.client.activity.value).toBe('running');
+    expect(h.hooks.useSessionActivity().activity.value).toBe('running');
     expect(notifyCompletion).toHaveBeenCalledWith('s1', expect.objectContaining({ promptId }));
     expect(noteTurnEnded).toHaveBeenCalledWith('s1', 't0', expect.any(Function));
     expect(h.turnEndReads.generateSessionTitle).toHaveBeenCalledWith('s1', { source: 'first_turn' });
@@ -387,9 +387,9 @@ describe('conversation events in the client', () => {
     await expect(sent).resolves.toBe('ok');
     if (order === 'after') blockedTurn();
 
-    await vi.waitFor(() => expect(h.client.working.value).toBe(false));
-    expect(h.client.turns.value.filter((turn) => turn.role === 'user')).toEqual([]);
-    expect(h.client.inFlight.value).toBe(false);
+    await vi.waitFor(() => expect(h.hooks.useSessionActivity().working.value).toBe(false));
+    expect(h.hooks.useMainTranscript().turns.value.filter((turn) => turn.role === 'user')).toEqual([]);
+    expect(h.hooks.useSessionActivity().inFlight.value).toBe(false);
   });
 
   it('hands a prompt the server aborted before it entered the queue back as a stopped send', async () => {
@@ -403,9 +403,9 @@ describe('conversation events in the client', () => {
     }));
     const sent = h.hooks.usePromptPipeline().sendPrompt(h.hooks.usePromptPipeline().createPromptEnvelope({ text: 'aborted while preparing' }));
     expect(await sent).toBe('stopped');
-    await vi.waitFor(() => expect(h.client.turns.value.filter((turn) => turn.role === 'user')).toEqual([]));
-    expect(h.client.inFlight.value).toBe(false);
-    expect(h.client.working.value).toBe(false);
+    await vi.waitFor(() => expect(h.hooks.useMainTranscript().turns.value.filter((turn) => turn.role === 'user')).toEqual([]));
+    expect(h.hooks.useSessionActivity().inFlight.value).toBe(false);
+    expect(h.hooks.useSessionActivity().working.value).toBe(false);
     expect(h.warningsStore().warnings).toEqual([]);
   });
 
@@ -470,16 +470,16 @@ describe('conversation events in the client', () => {
     vi.useRealTimers();
     expect(h.submitPrompt).toHaveBeenCalledTimes(3);
     expect([h.sentPromptId(1), h.sentPromptId(2)]).toEqual([h.sentPromptId(0), h.sentPromptId(0)]);
-    expect(h.client.turns.value).toEqual([]);
-    expect(h.client.inFlight.value).toBe(false);
+    expect(h.hooks.useMainTranscript().turns.value).toEqual([]);
+    expect(h.hooks.useSessionActivity().inFlight.value).toBe(false);
   });
 
   it('rolls back a prompt the server failed before it started a turn', async () => {
     const h = await boot();
     h.submitPrompt.mockRejectedValueOnce(new Error('prompt rejected before its turn'));
     await expect(h.hooks.usePromptPipeline().sendPrompt(h.hooks.usePromptPipeline().createPromptEnvelope({ text: 'gated' }))).resolves.toBe('rejected');
-    expect(h.client.turns.value).toEqual([]);
-    expect(h.client.inFlight.value).toBe(false);
+    expect(h.hooks.useMainTranscript().turns.value).toEqual([]);
+    expect(h.hooks.useSessionActivity().inFlight.value).toBe(false);
     expect(h.warningsStore().warnings).toContainEqual(expect.objectContaining({
       severity: 'error',
       title: 'warnings.operationFailedTitle',
@@ -493,11 +493,11 @@ describe('conversation events in the client', () => {
   it('replaces the optimistic bubble with the echoed user message', async () => {
     const h = await boot();
     await h.hooks.usePromptPipeline().sendPrompt(h.hooks.usePromptPipeline().createPromptEnvelope({ text: 'hello there' }));
-    const userTexts = () => h.client.turns.value.filter((turn) => turn.role === 'user').map((turn) => turn.text);
+    const userTexts = () => h.hooks.useMainTranscript().turns.value.filter((turn) => turn.role === 'user').map((turn) => turn.text);
     await vi.waitFor(() => expect(userTexts()).toEqual(['hello there']));
 
     h.startTurn('s1', 0, h.sentPromptId(0), 'hello there');
-    await vi.waitFor(() => expect(h.client.turns.value[0]?.id).toBe(h.sentPromptId(0)));
+    await vi.waitFor(() => expect(h.hooks.useMainTranscript().turns.value[0]?.id).toBe(h.sentPromptId(0)));
     expect(userTexts()).toEqual(['hello there']);
   });
 
@@ -505,8 +505,8 @@ describe('conversation events in the client', () => {
     const h = await boot();
     h.agentStatus('s1', 'idle');
     await expect(h.hooks.usePromptPipeline().sendPrompt(h.hooks.usePromptPipeline().createPromptEnvelope({ text: 'hello there' }))).resolves.toBe('ok');
-    expect(h.client.inFlight.value).toBe(false);
-    expect(h.client.working.value).toBe(true);
+    expect(h.hooks.useSessionActivity().inFlight.value).toBe(false);
+    expect(h.hooks.useSessionActivity().working.value).toBe(true);
 
     const running: ConversationTurnHeader = {
       turn_id: 't0',
@@ -519,43 +519,43 @@ describe('conversation events in the client', () => {
     };
     h.frame('s1', { type: 'turn.started', turn: running });
     h.frame('s1', { type: 'item.ended', turn_id: 't0', item: opener(h.sentPromptId(0), 'hello there') });
-    expect(h.client.working.value).toBe(true);
-    expect(h.client.activity.value).toBe('running');
+    expect(h.hooks.useSessionActivity().working.value).toBe(true);
+    expect(h.hooks.useSessionActivity().activity.value).toBe('running');
 
     h.agentStatus('s1', 'running');
     h.agentStatus('s1', 'idle');
-    expect(h.client.working.value).toBe(true);
+    expect(h.hooks.useSessionActivity().working.value).toBe(true);
 
     h.frame('s1', { type: 'turn.ended', turn: { ...running, status: 'ended', outcome: 'completed' } });
-    await vi.waitFor(() => expect(h.client.working.value).toBe(false));
-    expect(h.client.activity.value).toBe('idle');
+    await vi.waitFor(() => expect(h.hooks.useSessionActivity().working.value).toBe(false));
+    expect(h.hooks.useSessionActivity().activity.value).toBe('idle');
   });
 
   it('keeps working and running while the main agent is compacting without an active turn', async () => {
     const h = await boot();
     h.startTurn('s1', 0, 'msg_stop', 'stop me');
     h.endTurn('s1', 0, 'interrupted');
-    await vi.waitFor(() => expect(h.client.working.value).toBe(false));
+    await vi.waitFor(() => expect(h.hooks.useSessionActivity().working.value).toBe(false));
 
     h.agentStatus('s1', 'compacting');
-    expect(h.client.working.value).toBe(true);
-    expect(h.client.activity.value).toBe('running');
+    expect(h.hooks.useSessionActivity().working.value).toBe(true);
+    expect(h.hooks.useSessionActivity().activity.value).toBe('running');
 
     h.agentStatus('s1', 'idle');
-    await vi.waitFor(() => expect(h.client.working.value).toBe(false));
-    expect(h.client.activity.value).toBe('idle');
+    await vi.waitFor(() => expect(h.hooks.useSessionActivity().working.value).toBe(false));
+    expect(h.hooks.useSessionActivity().activity.value).toBe('idle');
   });
 
   it('stops counting a running conversation turn once the conversation failed to load and the agent is idle', async () => {
     const h = await boot();
     h.startTurn('s1', 0, 'msg_before_restart', 'work');
-    await vi.waitFor(() => expect(h.client.turns.value.some((turn) => turn.role === 'user')).toBe(true));
-    expect(h.client.working.value).toBe(true);
+    await vi.waitFor(() => expect(h.hooks.useMainTranscript().turns.value.some((turn) => turn.role === 'user')).toBe(true));
+    expect(h.hooks.useSessionActivity().working.value).toBe(true);
 
     h.frame('s1', { type: 'turns.failed', code: 'internal', msg: 'conversation unavailable' });
     h.agentStatus('s1', 'idle');
-    await vi.waitFor(() => expect(h.client.working.value).toBe(false));
-    expect(h.client.activity.value).toBe('idle');
+    await vi.waitFor(() => expect(h.hooks.useSessionActivity().working.value).toBe(false));
+    expect(h.hooks.useSessionActivity().activity.value).toBe('idle');
   });
 
   it('loads a session that failed to load again when the user opens it again, and tells the user why again', async () => {
@@ -674,7 +674,7 @@ describe('conversation events in the client', () => {
     };
     h.frame('s1', { type: 'turn.started', turn: running });
     h.frame('s1', { type: 'item.ended', turn_id: 't0', item: opener(h.sentPromptId(0), 'first') });
-    await vi.waitFor(() => expect(h.client.turns.value[0]?.id).toBe(h.sentPromptId(0)));
+    await vi.waitFor(() => expect(h.hooks.useMainTranscript().turns.value[0]?.id).toBe(h.sentPromptId(0)));
 
     h.submitPrompt.mockImplementationOnce(async (_sid, input) => ({
       promptId: input.promptId!,
@@ -723,7 +723,7 @@ describe('conversation events in the client', () => {
 
   it('keeps a queued prompt out of the transcript from submit until it leaves the server queue to run', async () => {
     const h = await boot();
-    const userTexts = () => h.client.turns.value.filter((turn) => turn.role === 'user').map((turn) => turn.text);
+    const userTexts = () => h.hooks.useMainTranscript().turns.value.filter((turn) => turn.role === 'user').map((turn) => turn.text);
     h.startTurn('s1', 0, 'p_first', 'first');
     await vi.waitFor(() => expect(userTexts()).toEqual(['first']));
 
@@ -750,10 +750,10 @@ describe('conversation events in the client', () => {
     expect(userTexts()).toEqual(['first', 'second']);
 
     h.startTurn('s1', 1, queuedId, 'second');
-    await vi.waitFor(() => expect(h.client.turns.value[1]?.id).toBe(queuedId));
+    await vi.waitFor(() => expect(h.hooks.useMainTranscript().turns.value[1]?.id).toBe(queuedId));
     expect(userTexts()).toEqual(['first', 'second']);
     h.endTurn('s1', 1);
-    await vi.waitFor(() => expect(h.client.working.value).toBe(false));
+    await vi.waitFor(() => expect(h.hooks.useSessionActivity().working.value).toBe(false));
   });
 
   const LATE_IDLE = {
@@ -764,18 +764,18 @@ describe('conversation events in the client', () => {
 
   it.each(Object.entries(LATE_IDLE))('keeps a sent message on screen when an idle %s from before it arrives after the server accepted it', async (_name, lateIdle) => {
     const h = await boot();
-    const userTexts = () => h.client.turns.value.filter((turn) => turn.role === 'user').map((turn) => turn.text);
+    const userTexts = () => h.hooks.useMainTranscript().turns.value.filter((turn) => turn.role === 'user').map((turn) => turn.text);
     await expect(h.hooks.usePromptPipeline().sendPrompt(h.hooks.usePromptPipeline().createPromptEnvelope({ text: 'hello' }))).resolves.toBe('ok');
     expect(userTexts()).toEqual(['hello']);
 
     lateIdle(h);
     expect(userTexts()).toEqual(['hello']);
-    expect(h.client.working.value).toBe(true);
+    expect(h.hooks.useSessionActivity().working.value).toBe(true);
 
     h.startTurn('s1', 0, h.sentPromptId(0), 'hello');
     expect(userTexts()).toEqual(['hello']);
     h.endTurn('s1', 0);
-    await vi.waitFor(() => expect(h.client.working.value).toBe(false));
+    await vi.waitFor(() => expect(h.hooks.useSessionActivity().working.value).toBe(false));
     expect(userTexts()).toEqual(['hello']);
   });
 
@@ -783,31 +783,31 @@ describe('conversation events in the client', () => {
     const h = await boot();
     await expect(h.hooks.usePromptPipeline().sendPrompt(h.hooks.usePromptPipeline().createPromptEnvelope({ text: 'hello' }))).resolves.toBe('ok');
     h.agentStatus('s1', 'running');
-    expect(h.client.turns.value).toHaveLength(1);
+    expect(h.hooks.useMainTranscript().turns.value).toHaveLength(1);
     h.agentStatus('s1', 'idle');
-    expect(h.client.turns.value).toEqual([]);
-    expect(h.client.working.value).toBe(false);
+    expect(h.hooks.useMainTranscript().turns.value).toEqual([]);
+    expect(h.hooks.useSessionActivity().working.value).toBe(false);
   });
 
   it('keeps a sent message on screen when the conversation reloads before the agent starts on it', async () => {
     const h = await boot();
-    const userTexts = () => h.client.turns.value.filter((turn) => turn.role === 'user').map((turn) => turn.text);
+    const userTexts = () => h.hooks.useMainTranscript().turns.value.filter((turn) => turn.role === 'user').map((turn) => turn.text);
     const earlier = h.header(0, 'completed', 't0', { items: [opener('from-terminal', 'build')] });
     await expect(h.hooks.usePromptPipeline().sendPrompt(h.hooks.usePromptPipeline().createPromptEnvelope({ text: 'hello' }))).resolves.toBe('ok');
 
     h.frame('s1', { type: 'turns', turns: [earlier], has_more: false });
     expect(userTexts()).toEqual(['build', 'hello']);
-    expect(h.client.working.value).toBe(true);
+    expect(h.hooks.useSessionActivity().working.value).toBe(true);
 
     h.startTurn('s1', 1, h.sentPromptId(0), 'hello');
     h.endTurn('s1', 1);
-    await vi.waitFor(() => expect(h.client.working.value).toBe(false));
+    await vi.waitFor(() => expect(h.hooks.useSessionActivity().working.value).toBe(false));
     expect(userTexts()).toEqual(['build', 'hello']);
   });
 
   it('keeps a message sent just before the connection drops on screen until the conversation comes back', async () => {
     const h = await boot();
-    const userTexts = () => h.client.turns.value.filter((turn) => turn.role === 'user').map((turn) => turn.text);
+    const userTexts = () => h.hooks.useMainTranscript().turns.value.filter((turn) => turn.role === 'user').map((turn) => turn.text);
     h.connected(true);
     await expect(h.hooks.usePromptPipeline().sendPrompt(h.hooks.usePromptPipeline().createPromptEnvelope({ text: 'hello' }))).resolves.toBe('ok');
     h.agentStatus('s1', 'running');
@@ -818,12 +818,12 @@ describe('conversation events in the client', () => {
 
     h.frame('s1', { type: 'turns', turns: [h.header(0, 'completed', 't0', { items: [opener(h.sentPromptId(0), 'hello')] })], has_more: false });
     expect(userTexts()).toEqual(['hello']);
-    expect(h.client.working.value).toBe(false);
+    expect(h.hooks.useSessionActivity().working.value).toBe(false);
   });
 
   it('keeps later messages on screen while notices about the ones before them still arrive', async () => {
     const h = await boot();
-    const userTexts = () => h.client.turns.value.filter((turn) => turn.role === 'user').map((turn) => turn.text);
+    const userTexts = () => h.hooks.useMainTranscript().turns.value.filter((turn) => turn.role === 'user').map((turn) => turn.text);
     for (const text of ['one', 'two', 'three']) {
       await expect(h.hooks.usePromptPipeline().sendPrompt(h.hooks.usePromptPipeline().createPromptEnvelope({ text }))).resolves.toBe('ok');
     }
@@ -833,12 +833,12 @@ describe('conversation events in the client', () => {
       h.endTurn('s1', ordinal);
       expect(userTexts()).toEqual(['one', 'two', 'three']);
     }
-    await vi.waitFor(() => expect(h.client.working.value).toBe(false));
+    await vi.waitFor(() => expect(h.hooks.useSessionActivity().working.value).toBe(false));
   });
 
   it('keeps the later message on screen when the one before it ends without being recorded', async () => {
     const h = await boot();
-    const userTexts = () => h.client.turns.value.filter((turn) => turn.role === 'user').map((turn) => turn.text);
+    const userTexts = () => h.hooks.useMainTranscript().turns.value.filter((turn) => turn.role === 'user').map((turn) => turn.text);
     for (const text of ['one', 'two']) {
       await expect(h.hooks.usePromptPipeline().sendPrompt(h.hooks.usePromptPipeline().createPromptEnvelope({ text }))).resolves.toBe('ok');
     }
@@ -849,7 +849,7 @@ describe('conversation events in the client', () => {
     h.agentStatus('s1', 'running');
     h.agentStatus('s1', 'idle');
     expect(userTexts()).toEqual([]);
-    expect(h.client.working.value).toBe(false);
+    expect(h.hooks.useSessionActivity().working.value).toBe(false);
   });
 
   it('drops a sent message whose end never arrived once the message after it has been answered', async () => {
@@ -859,13 +859,13 @@ describe('conversation events in the client', () => {
     }
     h.startTurn('s1', 0, h.sentPromptId(1), 'next');
     h.endTurn('s1', 0);
-    expect(h.client.turns.value.filter((turn) => turn.role === 'user').map((turn) => turn.text)).toEqual(['next']);
-    await vi.waitFor(() => expect(h.client.working.value).toBe(false));
+    expect(h.hooks.useMainTranscript().turns.value.filter((turn) => turn.role === 'user').map((turn) => turn.text)).toEqual(['next']);
+    await vi.waitFor(() => expect(h.hooks.useSessionActivity().working.value).toBe(false));
   });
 
   it('keeps a sent message on screen while a message from another tab runs before it', async () => {
     const h = await boot();
-    const userTexts = () => h.client.turns.value.filter((turn) => turn.role === 'user').map((turn) => turn.text);
+    const userTexts = () => h.hooks.useMainTranscript().turns.value.filter((turn) => turn.role === 'user').map((turn) => turn.text);
     await expect(h.hooks.usePromptPipeline().sendPrompt(h.hooks.usePromptPipeline().createPromptEnvelope({ text: 'mine' }))).resolves.toBe('ok');
     h.startTurn('s1', 0, 'other-tab', 'theirs');
     h.agentStatus('s1', 'running', { planMode: true });
@@ -874,7 +874,7 @@ describe('conversation events in the client', () => {
     h.startTurn('s1', 1, h.sentPromptId(0), 'mine');
     h.endTurn('s1', 1);
     expect(userTexts()).toEqual(['theirs', 'mine']);
-    await vi.waitFor(() => expect(h.client.working.value).toBe(false));
+    await vi.waitFor(() => expect(h.hooks.useSessionActivity().working.value).toBe(false));
   });
 
   it('drops a sent message still running when the connection came back once it ends without being recorded', async () => {
@@ -885,10 +885,10 @@ describe('conversation events in the client', () => {
     h.connected(true);
     h.agentStatus('s1', 'running');
     h.frame('s1', { type: 'turns', turns: [], has_more: false });
-    expect(h.client.turns.value).toHaveLength(1);
+    expect(h.hooks.useMainTranscript().turns.value).toHaveLength(1);
     h.agentStatus('s1', 'idle');
-    expect(h.client.turns.value).toEqual([]);
-    expect(h.client.working.value).toBe(false);
+    expect(h.hooks.useMainTranscript().turns.value).toEqual([]);
+    expect(h.hooks.useSessionActivity().working.value).toBe(false);
   });
 
   it('keeps a message on screen when the connection drops before the server accepts it', async () => {
@@ -907,7 +907,7 @@ describe('conversation events in the client', () => {
     accepted.resolve();
     await expect(sending).resolves.toBe('ok');
     h.agentStatus('s1', 'idle');
-    expect(h.client.turns.value.filter((turn) => turn.role === 'user').map((turn) => turn.text)).toEqual(['hello']);
+    expect(h.hooks.useMainTranscript().turns.value.filter((turn) => turn.role === 'user').map((turn) => turn.text)).toEqual(['hello']);
   });
 
   it('keeps a queued message on screen after it leaves the queue when only an earlier run has ended', async () => {
@@ -921,7 +921,7 @@ describe('conversation events in the client', () => {
     h.agentStatus('s1', 'idle');
     h.queue('s1', []);
     LATE_IDLE['session work'](h);
-    expect(h.client.turns.value.filter((turn) => turn.role === 'user').map((turn) => turn.text)).toEqual(['hello']);
+    expect(h.hooks.useMainTranscript().turns.value.filter((turn) => turn.role === 'user').map((turn) => turn.text)).toEqual(['hello']);
   });
 
   it('drops a sent message the agent dealt with while the connection was down', async () => {
@@ -932,8 +932,8 @@ describe('conversation events in the client', () => {
     h.connected(true);
     h.agentStatus('s1', 'idle');
     h.frame('s1', { type: 'turns', turns: [], has_more: false });
-    expect(h.client.turns.value).toEqual([]);
-    expect(h.client.working.value).toBe(false);
+    expect(h.hooks.useMainTranscript().turns.value).toEqual([]);
+    expect(h.hooks.useSessionActivity().working.value).toBe(false);
   });
 
   it('drops a queued message the agent took up without a pause and went idle without recording', async () => {
@@ -946,13 +946,13 @@ describe('conversation events in the client', () => {
     h.queue('s1', [{ promptId: h.sentPromptId(0), content: [{ type: 'text', text: 'hello' }], createdAt: AT }]);
     h.queue('s1', []);
     h.endTurn('s1', 0);
-    await vi.waitFor(() => expect(h.client.working.value).toBe(false));
-    expect(h.client.turns.value.filter((turn) => turn.role === 'user').map((turn) => turn.text)).toEqual(['first']);
+    await vi.waitFor(() => expect(h.hooks.useSessionActivity().working.value).toBe(false));
+    expect(h.hooks.useMainTranscript().turns.value.filter((turn) => turn.role === 'user').map((turn) => turn.text)).toEqual(['first']);
   });
 
   it('keeps a message sent to an idle session on screen when the server queues it, until the queue lists it', async () => {
     const h = await boot();
-    const userTexts = () => h.client.turns.value.filter((turn) => turn.role === 'user').map((turn) => turn.text);
+    const userTexts = () => h.hooks.useMainTranscript().turns.value.filter((turn) => turn.role === 'user').map((turn) => turn.text);
     h.submitPrompt.mockImplementationOnce(async (_sid, input) => ({
       promptId: input.promptId!, userMessageId: input.promptId!, status: 'queued', acceptedAs: 'queue',
     }));
@@ -971,7 +971,7 @@ describe('conversation events in the client', () => {
 
     h.startTurn('s1', 0, h.sentPromptId(0), 'hello');
     h.endTurn('s1', 0);
-    await vi.waitFor(() => expect(h.client.working.value).toBe(false));
+    await vi.waitFor(() => expect(h.hooks.useSessionActivity().working.value).toBe(false));
     expect(userTexts()).toEqual(['hello']);
   });
 
@@ -989,16 +989,16 @@ describe('conversation events in the client', () => {
     const queuedId = h.sentPromptId(0);
     h.queue('s1', [{ promptId: queuedId, content: [{ type: 'text', text: 'queued B' }], createdAt: AT }]);
     await vi.waitFor(() => expect(h.hooks.useQueuedPrompts().queued.value.map((entry) => entry.text)).toEqual(['queued B']));
-    expect(h.client.turns.value.map((turn) => turn.id)).toEqual(['p_a']);
+    expect(h.hooks.useMainTranscript().turns.value.map((turn) => turn.id)).toEqual(['p_a']);
 
     h.queue('s1', [], [queuedId]);
 
     expect(h.hooks.useQueuedPrompts().queued.value).toEqual([]);
-    expect(h.client.turns.value.map((turn) => turn.id)).toEqual(['p_a']);
+    expect(h.hooks.useMainTranscript().turns.value.map((turn) => turn.id)).toEqual(['p_a']);
     expect(promptStore().optimisticMessagesBySession['s1']).toBeUndefined();
 
     h.endTurn('s1', 0);
-    await vi.waitFor(() => expect(h.client.working.value).toBe(false));
+    await vi.waitFor(() => expect(h.hooks.useSessionActivity().working.value).toBe(false));
   });
 
   it('reads the main turn state and drives the prompt prediction lifecycle after a normal turn', async () => {
@@ -1014,15 +1014,15 @@ describe('conversation events in the client', () => {
     const predict = clientApiMock['predictNextPrompt'] as ReturnType<typeof vi.fn>;
     const cancel = clientApiMock['cancelPromptPrediction'] as ReturnType<typeof vi.fn>;
     h.event('s1', { type: 'sessionWorkChanged', sessionId: 's1', busy: true, mainTurnActive: true });
-    expect(h.client.turnActive.value).toBe(true);
-    expect(h.client.activity.value).toBe('running');
+    expect(h.hooks.useSessionActivity().turnActive.value).toBe(true);
+    expect(h.hooks.useSessionActivity().activity.value).toBe('running');
 
     h.agentStatus('s1', 'idle');
-    expect(h.client.turnActive.value).toBe(false);
-    expect(h.client.activity.value).toBe('idle');
+    expect(h.hooks.useSessionActivity().turnActive.value).toBe(false);
+    expect(h.hooks.useSessionActivity().activity.value).toBe('idle');
 
     h.agentStatus('s1', 'running');
-    expect(h.client.working.value).toBe(true);
+    expect(h.hooks.useSessionActivity().working.value).toBe(true);
 
     expect(h.hooks.usePromptPrediction().promptPredictionHasTurn.value).toBe(false);
     predict.mockResolvedValueOnce('next step');
@@ -1233,7 +1233,7 @@ describe('conversation events in the client', () => {
     h.endTurn('s1', 0, 'interrupted');
     h.queue('s1', [{ promptId: 'p_b', content: [{ type: 'text', text: 'queued B' }], createdAt: AT }]);
     h.agentStatus('s1', 'compacting');
-    expect(h.client.working.value).toBe(true);
+    expect(h.hooks.useSessionActivity().working.value).toBe(true);
 
     await expect(h.hooks.usePromptPipeline().abortCurrentPrompt()).resolves.toBe(true);
 
@@ -1249,14 +1249,14 @@ describe('conversation events in the client', () => {
       has_more: false,
     });
     await vi.waitFor(() =>
-      expect(h.client.activeTurnEnd.value).toMatchObject({ outcome: 'interrupted', end_reason: 'user_cancelled' }),
+      expect(h.hooks.useSessionActivity().activeTurnEnd.value).toMatchObject({ outcome: 'interrupted', end_reason: 'user_cancelled' }),
     );
 
     h.frame('s1', { type: 'turns.removed', turn_ids: [endedTurn(1).turn_id] });
-    await vi.waitFor(() => expect(h.client.activeTurnEnd.value).toMatchObject({ outcome: 'completed' }));
+    await vi.waitFor(() => expect(h.hooks.useSessionActivity().activeTurnEnd.value).toMatchObject({ outcome: 'completed' }));
 
     h.startTurn('s1', 1, 'msg_next', 'next');
-    await vi.waitFor(() => expect(h.client.activeTurnEnd.value).toBeUndefined());
+    await vi.waitFor(() => expect(h.hooks.useSessionActivity().activeTurnEnd.value).toBeUndefined());
   });
 
   it('settles a compaction from its item or the cancel notice, never from the agent frame', async () => {
@@ -1308,12 +1308,12 @@ describe('conversation events in the client', () => {
     const h = await boot({ deferPages: true, sessionIds: ['s1', 's2'] });
     h.frame('s1', { type: 'turns', turns: [], has_more: false });
     await h.client.selectSession('s2');
-    expect(h.client.sessionLoading.value).toBe(true);
+    expect(h.stores.sessionShellStore().sessionLoading).toBe(true);
 
     const states: Array<{ loading: boolean; count: number }> = [];
     const stop = watchEffect(
       () => {
-        states.push({ loading: h.client.sessionLoading.value, count: h.client.turns.value.length });
+        states.push({ loading: h.stores.sessionShellStore().sessionLoading, count: h.hooks.useMainTranscript().turns.value.length });
       },
       { flush: 'sync' },
     );
@@ -1322,8 +1322,8 @@ describe('conversation events in the client', () => {
     await Promise.resolve();
     stop();
 
-    expect(h.client.sessionLoading.value).toBe(false);
-    expect(h.client.turns.value.map((turn) => turn.id)).toEqual(['u0']);
+    expect(h.stores.sessionShellStore().sessionLoading).toBe(false);
+    expect(h.hooks.useMainTranscript().turns.value.map((turn) => turn.id)).toEqual(['u0']);
     expect(states.some((state) => !state.loading && state.count === 0)).toBe(false);
   });
 
@@ -1338,14 +1338,14 @@ describe('conversation events in the client', () => {
     clientApiMock['getAgentTurns'] = reads;
     h.frame('s1', { type: 'turns', turns: turns.slice(-size), has_more: true });
     for (let cursor = turns.length - size; cursor > 0; cursor -= size) {
-      await Promise.all([h.client.loadOlderMessages('s1'), h.client.loadOlderMessages('s1')]);
+      await Promise.all([h.hooks.useConversationViews().loadOlderMessages('s1'), h.hooks.useConversationViews().loadOlderMessages('s1')]);
     }
-    await h.client.loadOlderMessages('s1');
+    await h.hooks.useConversationViews().loadOlderMessages('s1');
     expect(reads.mock.calls.map(([, , query]) => [query.beforeOrdinal, query.pageSize]), 'history page-read budget').toEqual(
       Array.from({ length: 11 }, (_, i) => [220 - i * size, size]),
     );
-    expect(h.client.hasMoreMessages.value).toBe(false);
-    expect(h.client.turns.value.map(turn => turn.id)).toEqual(turns.map(turn => turn.items[0]!.item_id));
+    expect(h.hooks.useConversationViews().hasMoreMessages.value).toBe(false);
+    expect(h.hooks.useMainTranscript().turns.value.map(turn => turn.id)).toEqual(turns.map(turn => turn.items[0]!.item_id));
   });
 
   it('swaps the loaded turns for the debug view once hidden context is shown and reads older pages from it', async () => {
@@ -1365,8 +1365,8 @@ describe('conversation events in the client', () => {
     const reads = vi.fn(async () => ({ turns: [endedTurn(1)], has_more: true }));
     clientApiMock['getAgentTurns'] = reads;
     h.frame('s1', { type: 'turns', turns: [endedTurn(2)], has_more: true });
-    await h.client.loadOlderMessages('s1');
-    expect(h.client.turns.value.map((turn) => turn.id)).toEqual(['u1', 'u2']);
+    await h.hooks.useConversationViews().loadOlderMessages('s1');
+    expect(h.hooks.useMainTranscript().turns.value.map((turn) => turn.id)).toEqual(['u1', 'u2']);
     expect(reads).toHaveBeenLastCalledWith('s1', 'main', expect.objectContaining({ debugContext: false }));
 
     useDebugContextOverlay().setDebugContextVisible(true);
@@ -1375,9 +1375,9 @@ describe('conversation events in the client', () => {
     h.frame('s1', { type: 'turns', turns: [endedTurn(2, { items: [reminder, opener('u2', 'turn 2')] })], has_more: true });
     h.frame('s1', { type: 'model_context.snapshot', system_prompt: 'You are helpful.' });
 
-    expect(h.client.turns.value.map((turn) => [turn.id, turn.contextBefore?.map((cue) => cue.id)])).toEqual([['u2', ['ctx_0']]]);
-    expect(h.client.activeModelContext.value).toEqual({ system_prompt: 'You are helpful.' });
-    await h.client.loadOlderMessages('s1');
+    expect(h.hooks.useMainTranscript().turns.value.map((turn) => [turn.id, turn.contextBefore?.map((cue) => cue.id)])).toEqual([['u2', ['ctx_0']]]);
+    expect(h.hooks.useMainTranscript().activeModelContext.value).toEqual({ system_prompt: 'You are helpful.' });
+    await h.hooks.useConversationViews().loadOlderMessages('s1');
     expect(reads).toHaveBeenLastCalledWith('s1', 'main', expect.objectContaining({ beforeOrdinal: 2, debugContext: true }));
 
     const abortPrompt = vi.fn(async () => ({ aborted: true }));
@@ -1394,28 +1394,28 @@ describe('conversation events in the client', () => {
 
     setDebugModeEnabled(false);
     await vi.waitFor(() => expect(h.connection.setDebugContext).toHaveBeenLastCalledWith(false));
-    expect(h.client.activeModelContext.value).toBeUndefined();
-    expect(h.client.turns.value.flatMap((turn) => turn.contextBefore ?? [])).toEqual([]);
+    expect(h.hooks.useMainTranscript().activeModelContext.value).toBeUndefined();
+    expect(h.hooks.useMainTranscript().turns.value.flatMap((turn) => turn.contextBefore ?? [])).toEqual([]);
   });
 
   it('commits prepended older turns before loadOlderMessages resolves and flags a stalled older page', async () => {
     const h = await boot({ deferPages: true });
     h.frame('s1', { type: 'turns', turns: [endedTurn(2)], has_more: true });
-    expect(h.client.turns.value.map((turn) => turn.id)).toEqual(['u2']);
+    expect(h.hooks.useMainTranscript().turns.value.map((turn) => turn.id)).toEqual(['u2']);
 
     clientApiMock['getAgentTurns'] = vi
       .fn()
       .mockResolvedValueOnce({ turns: [endedTurn(1)], has_more: true })
       .mockResolvedValueOnce({ turns: [], has_more: true });
 
-    await h.client.loadOlderMessages('s1');
-    expect(h.client.loadingMoreMessages.value).toBe(false);
-    expect(h.client.loadMoreMessagesError.value).toBe(false);
-    expect(h.client.turns.value.map((turn) => turn.id)).toEqual(['u1', 'u2']);
+    await h.hooks.useConversationViews().loadOlderMessages('s1');
+    expect(h.hooks.useConversationViews().loadingMoreMessages.value).toBe(false);
+    expect(h.hooks.useConversationViews().loadMoreMessagesError.value).toBe(false);
+    expect(h.hooks.useMainTranscript().turns.value.map((turn) => turn.id)).toEqual(['u1', 'u2']);
 
-    await h.client.loadOlderMessages('s1');
-    expect(h.client.loadingMoreMessages.value).toBe(false);
-    expect(h.client.loadMoreMessagesError.value).toBe(true);
+    await h.hooks.useConversationViews().loadOlderMessages('s1');
+    expect(h.hooks.useConversationViews().loadingMoreMessages.value).toBe(false);
+    expect(h.hooks.useConversationViews().loadMoreMessagesError.value).toBe(true);
   });
 });
 
@@ -1486,7 +1486,7 @@ describe('compaction failures', () => {
 
     await expect(settled).resolves.toBe('cancelled');
     expect(promptStore().hasUnsettledCompaction('s1')).toBe(false);
-    await vi.waitFor(() => expect(h.client.turns.value.at(-1)).toMatchObject({
+    await vi.waitFor(() => expect(h.hooks.useMainTranscript().turns.value.at(-1)).toMatchObject({
       role: 'compaction',
       compaction: {
         trigger: 'manual',
@@ -1665,18 +1665,18 @@ describe('session continuation', () => {
       turns: [endedTurn(0, { outcome: 'interrupted', end_reason: 'user_cancelled' })],
       has_more: false,
     });
-    await vi.waitFor(() => expect(h.client.activeTurnEnd.value).toMatchObject({ outcome: 'interrupted' }));
+    await vi.waitFor(() => expect(h.hooks.useSessionActivity().activeTurnEnd.value).toMatchObject({ outcome: 'interrupted' }));
 
     await expect(h.hooks.usePromptPipeline().continueSession('s1')).resolves.toBe('ok');
     expect(continueSession).toHaveBeenCalledWith('s1');
-    expect(h.client.working.value).toBe(true);
+    expect(h.hooks.useSessionActivity().working.value).toBe(true);
 
     h.agentStatus('s1', 'running');
     h.frame('s1', {
       type: 'turn.started',
       turn: { turn_id: 't_cont', ordinal: 1, turn_number: 1, kind: 'agent', status: 'running', started_at: AT, steps: [] },
     });
-    expect(h.client.working.value).toBe(true);
+    expect(h.hooks.useSessionActivity().working.value).toBe(true);
 
     h.frame('s1', {
       type: 'turn.ended',
@@ -1693,7 +1693,7 @@ describe('session continuation', () => {
       },
     });
     h.agentStatus('s1', 'idle');
-    await vi.waitFor(() => expect(h.client.working.value).toBe(false));
+    await vi.waitFor(() => expect(h.hooks.useSessionActivity().working.value).toBe(false));
   });
 
   it('refreshes server experimental metadata and context inspector override on configChanged', async () => {

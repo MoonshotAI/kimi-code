@@ -6,7 +6,6 @@ import { useI18n } from 'vue-i18n';
 import type { ApprovalBlock, TaskItem, TodoView, TurnAttachment, UIQuestion } from '../../types';
 import type { GlobalShortcutFailureReason } from '../../../shared/global-shortcut';
 import type { QuestionResponse, SessionPlan } from '../../api/types';
-import { useKimiWebClient } from '../../client/client';
 import { useAppearance } from '../../core/composables';
 import type { AttachmentEntry } from '../../editor/features/attachment';
 import { Composer, type ComposerEmits } from '../../features';
@@ -21,7 +20,7 @@ import { TodoCard } from '../../features';
 import { WorkPill } from '../../features';
 import { WorkPanelHead } from '../../features';
 import { Icon, IconButton, isImeKeyEvent, StatusDot } from '../../ui';
-import { useApprovalActions, useConfirmDialog, useTaskActions, useGoalActions } from '../../client/composables';
+import { useApprovalActions, useConfirmDialog, useTaskActions, useGoalActions, useConversationViews } from '../../client/composables';
 import { tasksStore, modeStore } from '../../client/stores';
 import { panelApiKey } from '../../client/panel';
 import { createDockMetricsPublisher, dockTasksPillPriority, LIVE_PILL_PRIORITY, planDockPillCollapse, publishDockHeightPx } from '../../client/lib';
@@ -69,8 +68,7 @@ const emit = defineEmits<ComposerEmits & {
 const { t, locale } = useI18n();
 const { confirm, isConfirmOpen } = useConfirmDialog();
 const { fontScale } = useAppearance();
-
-const client = useKimiWebClient();
+const { goal } = useConversationViews();
 const { controlGoal } = useGoalActions();
 const { planMode, planArmed } = storeToRefs(modeStore());
 const { togglePlanMode } = modeStore();
@@ -78,7 +76,6 @@ const { anyOverlayOpen } = useAppDialogs();
 const { dismissQuestion } = useApprovalActions();
 const { cancelTask } = useTaskActions();
 const { pendingTaskCancellations } = storeToRefs(tasksStore());
-const goal = client.goal;
 const goalEditing = ref(false);
 watch(() => props.dockPanel, (panel) => {
   if (panel !== 'goal') goalEditing.value = false;

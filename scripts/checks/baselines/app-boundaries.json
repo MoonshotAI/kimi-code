@@ -1,9 +1,9 @@
 {
   "facade-fields": {
-    "apps/desktop/src/renderer/client/client/useKimiWebClient.ts": 51
+    "apps/desktop/src/renderer/client/client/useKimiWebClient.ts": 10
   },
   "facade-lines": {
-    "apps/desktop/src/renderer/client/client/useKimiWebClient.ts": 388
+    "apps/desktop/src/renderer/client/client/useKimiWebClient.ts": 176
   },
   "store-cross-import": {
     "apps/desktop/src/renderer/client/stores/auth.ts": 1,
