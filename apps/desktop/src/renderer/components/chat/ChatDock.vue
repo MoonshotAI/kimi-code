@@ -212,6 +212,7 @@ const composerRef = ref<{
   addFiles: (files: File[]) => void;
   loadAttachmentsForEdit: (atts: TurnAttachment[]) => void;
   fillDraft?: (value: string, mode?: 'replace' | 'append') => boolean | void;
+  getUnsentDraft?: () => { text: string; snapshot?: ComposerDocumentSnapshot } | null;
   restoreDraftEntries: (entries: AttachmentEntry[]) => void;
   focus: () => void;
   clearAfterDispatch: (expectedSnapshot?: ComposerDocumentSnapshot) => void;
