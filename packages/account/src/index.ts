@@ -344,6 +344,7 @@ export type {
   BearerTokenProvider,
   KimiOAuthLoginOptions,
   KimiOAuthLoginResult,
+  LoginGrant,
   KimiOAuthLogoutResult,
   KimiOAuthQuotaResetCardsListOptions,
   KimiOAuthQuotaResetCardsOptions,

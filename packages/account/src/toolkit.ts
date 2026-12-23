@@ -22,7 +22,6 @@ import {
   resolveKimiCodeOAuthKey,
 } from './managed-kimi-code';
 import {
-  ManagedKimiCodeModelsAuthError,
   provisionManagedKimiCodeConfig,
   type ManagedKimiCodeProvisionResult,
   type ManagedKimiConfigAdapter,
@@ -55,6 +54,7 @@ import {
   kimiCodeWorkspacesUrl,
   type ManagedAccountProfile,
   type ManagedAccountProfileResult,
+  type ManagedEndpointFetchOptions,
   type ManagedWorkspacesResult,
   type WorkspaceTarget,
 } from './managed-workspaces';
@@ -96,7 +96,6 @@ export interface KimiOAuthToolkitOptions<TConfig = unknown> {
 }
 
 export interface KimiOAuthLoginOptions extends LoginOptions {
-  readonly provisionConfig?: boolean | undefined;
   readonly baseUrl?: string | undefined;
   readonly oauthRef?: KimiOAuthTokenRef | undefined;
   readonly oauthHost?: string | undefined;
@@ -111,7 +110,18 @@ export interface KimiOAuthTokenRef {
 export interface KimiOAuthLoginResult {
   readonly providerName: string;
   readonly ok: true;
-  readonly provision?: ManagedKimiCodeProvisionResult | undefined;
+}
+
+export interface LoginGrant {
+  readonly providerName: string;
+  readonly accessToken: string;
+  readonly oauthKey: string;
+  readonly oauthHost: string;
+  requestInit(): Pick<ManagedEndpointFetchOptions, 'fetchImpl' | 'headers'>;
+  readonly hadToken: boolean;
+  readonly usedDeviceLogin: boolean;
+  refresh(): Promise<string>;
+  authorizeDevice(): Promise<string>;
 }
 
 export interface KimiOAuthLogoutResult {
@@ -211,10 +221,15 @@ export class KimiOAuthToolkit<TConfig = unknown> {
     providerName?: string,
     options: KimiOAuthLoginOptions = {},
   ): Promise<KimiOAuthLoginResult> {
-    const name = providerName ?? KIMI_CODE_PROVIDER_NAME;
-    const oauthHost = this.oauthHostFor(options.oauthRef, options.oauthHost);
-    const oauthKey = options.oauthRef?.key ?? this.defaultOAuthKey(options.baseUrl, oauthHost);
-    const manager = this.managerFor(name, oauthKey, oauthHost);
+    return this.withLoginGrant(providerName, options, ({ providerName }) => ({ providerName, ok: true }));
+  }
+
+  async withLoginGrant<T>(
+    providerName: string | undefined,
+    options: KimiOAuthLoginOptions,
+    use: (grant: LoginGrant) => T | Promise<T>,
+  ): Promise<T> {
+    const { name, manager, oauthKey, oauthHost } = this.resolveManager(providerName, options);
     const hadToken = await manager.hasToken();
     let usedDeviceLogin = false;
     const loginWithDevice = async (): Promise<string> => {
@@ -239,53 +254,17 @@ export class KimiOAuthToolkit<TConfig = unknown> {
     }
     options.onTokenGranted?.();
 
-    const shouldProvision = options.provisionConfig ?? this.configAdapter !== undefined;
-    const configAdapter = this.configAdapter;
-    let provision: ManagedKimiCodeProvisionResult | undefined;
-    if (shouldProvision && configAdapter !== undefined) {
-      const provisionWithToken = (token: string): Promise<ManagedKimiCodeProvisionResult> =>
-        provisionManagedKimiCodeConfig({
-          accessToken: token,
-          adapter: configAdapter,
-          baseUrl: options.baseUrl,
-          oauthKey,
-          oauthHost,
-          preserveDefaultModel: hadToken,
-          fetchImpl: this.fetchImpl,
-          headers: this.identityHeaders(),
-        });
-      try {
-        provision = await provisionWithToken(accessToken);
-      } catch (error) {
-        if (!(error instanceof OAuthUnauthorizedError) || !hadToken || usedDeviceLogin) {
-          throw error;
-        }
-        if (
-          error instanceof ManagedKimiCodeModelsAuthError &&
-          isBusinessMembershipRevokedCode(error.errorCode)
-        ) {
-          provision = await provisionWithToken(await loginWithDevice());
-        } else {
-          let retryToken: string;
-          try {
-            retryToken = await manager.ensureFresh({ force: true });
-          } catch (refreshError) {
-            if (!(refreshError instanceof OAuthUnauthorizedError)) throw refreshError;
-            retryToken = await loginWithDevice();
-          }
-          try {
-            provision = await provisionWithToken(retryToken);
-          } catch (retryError) {
-            if (!(retryError instanceof OAuthUnauthorizedError) || usedDeviceLogin) {
-              throw retryError;
-            }
-            provision = await provisionWithToken(await loginWithDevice());
-          }
-        }
-      }
-    }
-
-    return { providerName: name, ok: true, provision };
+    return use({
+      providerName: name,
+      accessToken,
+      oauthKey,
+      oauthHost,
+      hadToken,
+      usedDeviceLogin,
+      refresh: () => manager.ensureFresh({ force: true }),
+      authorizeDevice: loginWithDevice,
+      requestInit: () => this.managedRequestInit(),
+    });
   }
 
   async logout(
@@ -332,7 +311,7 @@ export class KimiOAuthToolkit<TConfig = unknown> {
     return this.resolveManager(providerName, { oauthRef }).manager;
   }
 
-  private resolveManager(providerName: string | undefined, options: KimiOAuthWorkspaceOptions) {
+  private resolveManager(providerName: string | undefined, options: KimiOAuthLoginOptions) {
     const name = providerName ?? KIMI_CODE_PROVIDER_NAME;
     const oauthHost = this.oauthHostFor(options.oauthRef, options.oauthHost);
     const oauthKey = options.oauthRef?.key ?? this.defaultOAuthKey(options.baseUrl, oauthHost);
