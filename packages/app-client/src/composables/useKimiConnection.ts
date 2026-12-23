@@ -20,7 +20,7 @@ const MAIN_AGENT_ID = 'main';
 function createKimiConnection() {
   const { failConversations } = useConversations();
   const { applyMainAgentState, applyMainAgentUsage } = useMainAgentState();
-  const { pruneSettledOptimisticPrompts } = useOptimisticPrompts();
+  const { noteAgentRunning, pruneSettledOptimisticPrompts } = useOptimisticPrompts();
   const { observeMainCompaction } = useMainTurnLifecycle();
   const { showDebugContext } = useDebugContextOverlay();
 
@@ -72,6 +72,7 @@ function createKimiConnection() {
           promptStore().settleContinueTurnStart(sessionId);
           applyMainAgentState(sessionId, applied);
           observeMainCompaction(sessionId);
+          if (state.status === 'running') noteAgentRunning(sessionId);
           if (state.status === 'idle') {
             pruneSettledOptimisticPrompts(sessionId);
             const { resumeQueueIfIdle } = usePromptPipeline();

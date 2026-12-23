@@ -108,7 +108,7 @@ describe('useOptimisticPrompts', () => {
     showTranscript([agentTurn('p1', 'ended')]);
     promptStore().setOptimisticMessages(SID, [
       bubble('p1'),
-      bubble('p2'),
+      bubble('p2', { 'kimiWeb.agentRan': true }),
       bubble('p3'),
       bubble('p4', { 'kimiWeb.queued': true }),
       bubble('p5', { 'kimiWeb.steered': true, 'kimiWeb.steerPhase': 'accepted' }),

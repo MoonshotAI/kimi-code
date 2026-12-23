@@ -752,6 +752,64 @@ describe('conversation events in the client', () => {
     await vi.waitFor(() => expect(h.client.working.value).toBe(false));
   });
 
+  const LATE_IDLE = {
+    'agent state': (h: Awaited<ReturnType<typeof boot>>) => h.agentStatus('s1', 'idle'),
+    'session work': (h: Awaited<ReturnType<typeof boot>>) =>
+      h.event('s1', { type: 'sessionWorkChanged', sessionId: 's1', busy: false, mainTurnActive: false }),
+  };
+
+  it.each(Object.entries(LATE_IDLE))('keeps a sent message on screen when an idle %s from before it arrives after the server accepted it', async (_name, lateIdle) => {
+    const h = await boot();
+    const userTexts = () => h.client.turns.value.filter((turn) => turn.role === 'user').map((turn) => turn.text);
+    await expect(h.client.sendPrompt(h.client.createPromptEnvelope({ text: 'hello' }))).resolves.toBe('ok');
+    expect(userTexts()).toEqual(['hello']);
+
+    lateIdle(h);
+    expect(userTexts()).toEqual(['hello']);
+    expect(h.client.working.value).toBe(true);
+
+    h.startTurn('s1', 0, h.sentPromptId(0), 'hello');
+    expect(userTexts()).toEqual(['hello']);
+    h.endTurn('s1', 0);
+    await vi.waitFor(() => expect(h.client.working.value).toBe(false));
+    expect(userTexts()).toEqual(['hello']);
+  });
+
+  it('drops a sent message once the agent ran and went idle without recording it', async () => {
+    const h = await boot();
+    await expect(h.client.sendPrompt(h.client.createPromptEnvelope({ text: 'hello' }))).resolves.toBe('ok');
+    h.agentStatus('s1', 'running');
+    expect(h.client.turns.value).toHaveLength(1);
+    h.agentStatus('s1', 'idle');
+    expect(h.client.turns.value).toEqual([]);
+    expect(h.client.working.value).toBe(false);
+  });
+
+  it('keeps a message sent to an idle session on screen when the server queues it, until the queue lists it', async () => {
+    const h = await boot();
+    const userTexts = () => h.client.turns.value.filter((turn) => turn.role === 'user').map((turn) => turn.text);
+    h.submitPrompt.mockImplementationOnce(async (_sid, input) => ({
+      promptId: input.promptId!, userMessageId: input.promptId!, status: 'queued', acceptedAs: 'queue',
+    }));
+    await expect(h.client.sendPrompt(h.client.createPromptEnvelope({ text: 'hello' }))).resolves.toBe('queued');
+    expect(userTexts()).toEqual(['hello']);
+    expect(h.client.queued.value).toEqual([]);
+
+    h.queue('s1', [{ promptId: h.sentPromptId(0), content: [{ type: 'text', text: 'hello' }], createdAt: AT }]);
+    expect(userTexts()).toEqual([]);
+    expect(h.client.queued.value.map((entry) => entry.text)).toEqual(['hello']);
+
+    h.queue('s1', []);
+    LATE_IDLE['session work'](h);
+    expect(userTexts()).toEqual(['hello']);
+    expect(h.client.queued.value).toEqual([]);
+
+    h.startTurn('s1', 0, h.sentPromptId(0), 'hello');
+    h.endTurn('s1', 0);
+    await vi.waitFor(() => expect(h.client.working.value).toBe(false));
+    expect(userTexts()).toEqual(['hello']);
+  });
+
   it('drops the submitter optimistic bubble when another client withdraws a queued prompt mid-turn', async () => {
     const h = await boot();
     const { promptStore } = await import('../src/stores/prompt');

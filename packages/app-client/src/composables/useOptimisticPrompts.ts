@@ -14,6 +14,14 @@ function isAwaitingServerQueue(message: AppMessage): boolean {
   return message.metadata?.['kimiWeb.queued'] === true && message.metadata?.['kimiWeb.dequeued'] !== true;
 }
 
+function isShownWhileAwaitingQueue(message: AppMessage): boolean {
+  return message.metadata?.['kimiWeb.steered'] === true || message.metadata?.['kimiWeb.shownBeforeQueued'] === true;
+}
+
+function hasSeenAgentRun(message: AppMessage): boolean {
+  return message.metadata?.['kimiWeb.agentRan'] === true;
+}
+
 function isUnlaunchedAcceptedSteer(message: AppMessage): boolean {
   return message.metadata?.['kimiWeb.steered'] === true && message.metadata?.['kimiWeb.steerPhase'] === 'accepted';
 }
@@ -65,9 +73,19 @@ export function useOptimisticPrompts() {
       const promptId = promptIdOf(message);
       if (promptId === undefined) return true;
       if (latestByPromptId.get(promptId) !== index) return false;
-      if (listed.has(promptId) || isAwaitingServerQueue(message)) return message.metadata?.['kimiWeb.steered'] === true;
+      if (listed.has(promptId)) return message.metadata?.['kimiWeb.steered'] === true;
+      if (isAwaitingServerQueue(message)) return isShownWhileAwaitingQueue(message);
       return true;
     });
+  }
+
+  function noteAgentRunning(sid: string): void {
+    const queued = new Set((promptStore().queueBySession[sid] ?? []).map((input) => input.promptId));
+    for (const message of promptStore().optimisticMessagesBySession[sid] ?? []) {
+      const promptId = promptIdOf(message);
+      if (promptId === undefined || queued.has(promptId) || isAwaitingServerQueue(message) || hasSeenAgentRun(message)) continue;
+      promptStore().patchOptimisticMessage(sid, message.id, { 'kimiWeb.agentRan': true });
+    }
   }
 
   function pruneSettledOptimisticPrompts(sid: string): void {
@@ -81,6 +99,7 @@ export function useOptimisticPrompts() {
       const promptId = promptIdOf(message);
       if (promptId === undefined) return false;
       if (queued.has(promptId) || isAwaitingServerQueue(message) || isUnlaunchedAcceptedSteer(message)) return true;
+      if (!hasSeenAgentRun(message)) return true;
       return findPromptTurn(turns, promptId) !== undefined;
     });
     if (remaining.length !== current.length) promptStore().setOptimisticMessages(sid, remaining);
@@ -114,6 +133,7 @@ export function useOptimisticPrompts() {
     unechoedOptimisticMessages,
     pruneEchoedPrompts,
     pendingTranscriptOptimisticMessages,
+    noteAgentRunning,
     pruneSettledOptimisticPrompts,
     keepQueuedOptimisticPrompts,
     mainPromptIdToAbort,
