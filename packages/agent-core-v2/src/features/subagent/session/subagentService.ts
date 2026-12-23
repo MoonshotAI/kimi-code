@@ -15,6 +15,7 @@ import {
 import { ISessionAgentProfileCatalog } from '#/session/sessionAgentProfileCatalog/sessionAgentProfileCatalog';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
+import { intersectToolPolicies } from '#/agent/toolPolicy/evaluate';
 import { IAgentUserToolService } from '#/agent/userTool/userTool';
 import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import { IAgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBinding';
@@ -191,6 +192,7 @@ export class SessionSubagentService extends Service implements ISessionSubagentS
       created.accessor
         .get(IAgentPermissionModeService)
         .setMode(caller.accessor.get(IAgentPermissionModeService).mode);
+      this.inheritToolBoundary(caller, created);
       created.accessor
         .get(IAgentUserToolService)
         .inheritUserTools(caller.accessor.get(IAgentUserToolService));
@@ -234,6 +236,25 @@ export class SessionSubagentService extends Service implements ISessionSubagentS
     });
   }
 
+  private inheritToolBoundary(caller: IAgentScopeHandle, created: IAgentScopeHandle): void {
+    const callerProfile = caller.accessor.get(IAgentLoopService).data();
+    const childLoop = created.accessor.get(IAgentLoopService);
+    const childProfile = childLoop.data();
+    const boundary = intersectToolPolicies(
+      { tools: callerProfile.activeToolNames, disallowedTools: callerProfile.disallowedTools },
+      { tools: childProfile.activeToolNames, disallowedTools: childProfile.disallowedTools },
+    );
+    if (
+      !sameToolList(boundary.tools, childProfile.activeToolNames) ||
+      !sameToolList(boundary.disallowedTools, childProfile.disallowedTools)
+    ) {
+      childLoop.update({
+        ...(boundary.tools === undefined ? {} : { activeToolNames: boundary.tools }),
+        ...(boundary.disallowedTools === undefined ? {} : { disallowedTools: boundary.disallowedTools }),
+      });
+    }
+  }
+
   private requireCaller(agentId: string): IAgentScopeHandle {
     const handle = this.agentLifecycle.handleOf(agentId);
     if (handle === undefined) {
@@ -243,4 +264,17 @@ export class SessionSubagentService extends Service implements ISessionSubagentS
     }
     return handle;
   }
+}
+
+function sameToolList(
+  left: readonly string[] | undefined,
+  right: readonly string[] | undefined,
+): boolean {
+  return (
+    left === right ||
+    (left !== undefined &&
+      right !== undefined &&
+      left.length === right.length &&
+      left.every((name, index) => name === right[index]))
+  );
 }

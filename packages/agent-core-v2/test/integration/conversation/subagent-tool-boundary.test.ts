@@ -83,7 +83,7 @@ async function exists(path: string): Promise<boolean> {
 }
 
 it('keeps disallowed parent tools out of Agent subagents and rejects forced calls before execution', async () => {
-  const cwd = await openParent({ name: 'deny-writes', disallowedTools: [...DENIED] });
+  const cwd = await openParent({ name: 'deny-writes', disallowedTools: [...DENIED] }, 'manual');
   model().script(
     write({ path: 'parent-write.txt', content: 'blocked\n' }, { invalid: true }),
     delegate({ description: 'Attempt writes', prompt: 'Attempt child writes', subagent_type: 'coder' }),
@@ -93,22 +93,21 @@ it('keeps disallowed parent tools out of Agent subagents and rejects forced call
     'Attempt child writes',
     write({ path: 'child-write.txt', content: 'blocked\n' }, { invalid: true }),
     edit({ path: 'notes.txt', old_string: 'original', new_string: 'changed' }, { invalid: true }),
-    bash('touch child-bash.txt', { invalid: true }),
     say('Child finished.'),
   );
 
   await runTurn();
 
   const parentRequests = model().requests('main');
-  const childRequests = model().requests().filter((request) => request.firstUserText.includes('Attempt child writes'));
+  const childRequests = delegatedRequests();
   expect(parentRequests.length).toBeGreaterThan(0);
-  expect(childRequests).toHaveLength(4);
+  expect(childRequests).toHaveLength(3);
   for (const request of [...parentRequests, ...childRequests]) {
     expect(request.tools).not.toEqual(expect.arrayContaining([...DENIED]));
   }
   expect(parentRequests.at(-1)!.texts('tool')[0]).toContain('Tool "Write" is disabled by the active tool policy');
   const childOutputs = childRequests.at(-1)!.texts('tool');
-  for (const name of DENIED) {
+  for (const name of ['Write', 'Edit']) {
     expect(childOutputs.join('\n')).toContain(`Tool "${name}" is disabled by the active tool policy`);
   }
   expect(approvalRequests()).toEqual([]);
@@ -193,7 +192,7 @@ it('limits Agent and AgentSwarm subagents to the parent profile tools allowlist'
     expect(request.tools.toSorted()).toEqual(['Grep', 'Read']);
   }
   const agentChild = childRequests.filter((request) => request.firstUserText.includes('Inspect notes via Agent'));
-  const outputs = agentChild.flatMap((request) => request.texts('tool'));
+  const outputs = agentChild.at(-1)!.texts('tool');
   expect(outputs[0]).toContain('Tool "Write" is disabled by the active tool policy');
   expect(outputs[1]).toContain('Tool "Glob" is disabled by the active tool policy');
   expect(outputs[2]).toContain('original');

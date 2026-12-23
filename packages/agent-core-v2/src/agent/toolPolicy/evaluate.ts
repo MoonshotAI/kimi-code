@@ -69,6 +69,44 @@ export function resolveActiveToolNames(
   );
 }
 
+export function intersectToolPolicies(
+  parent: ToolActivationPolicy,
+  child: ToolActivationPolicy,
+): ToolActivationPolicy {
+  const disallowedTools =
+    parent.disallowedTools === undefined && child.disallowedTools === undefined
+      ? undefined
+      : [...new Set([...(parent.disallowedTools ?? []), ...(child.disallowedTools ?? [])])];
+  return {
+    tools: intersectToolAllowlists(parent.tools, child.tools),
+    disallowedTools,
+  };
+}
+
+function intersectToolAllowlists(
+  parent: readonly string[] | undefined,
+  child: readonly string[] | undefined,
+): readonly string[] | undefined {
+  if (parent === undefined) return child;
+  if (child === undefined) return parent;
+  const parentNames = new Set(parent.filter((name) => !isMcpToolName(name)));
+  const parentMcp = parent.filter(isMcpToolName);
+  const childMcp = child.filter(isMcpToolName);
+  const mcp = new Set([
+    ...parentMcp.filter((pattern) => childMcp.some((other) => mcpPatternCovers(other, pattern))),
+    ...childMcp.filter((pattern) => parentMcp.some((other) => mcpPatternCovers(other, pattern))),
+  ]);
+  const names = child.filter((name) => !isMcpToolName(name) && parentNames.has(name));
+  return [...names, ...mcp];
+}
+
+function mcpPatternCovers(broad: string, narrow: string): boolean {
+  if (broad === narrow) return true;
+  if (!GLOB_MAGIC.test(narrow)) return picomatch.isMatch(narrow, broad);
+  if (!broad.endsWith('*') || GLOB_MAGIC.test(broad.slice(0, -1))) return false;
+  return narrow.startsWith(broad.slice(0, -1));
+}
+
 export type InactiveToolPatternKind = 'wildcard-not-mcp' | 'incomplete-mcp-name' | 'unknown-tool';
 
 export interface InactiveToolPattern {
