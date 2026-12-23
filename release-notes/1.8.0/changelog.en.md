@@ -9,5 +9,6 @@
 
 ### Bug Fixes
 
+- Fix the sidebar losing local SSH hosts and projects after a remote host changes its SSH config
 - Fix losing the latest instruction after reopening or forking a session interrupted during compaction
 - Make various refinements and fix known issues
