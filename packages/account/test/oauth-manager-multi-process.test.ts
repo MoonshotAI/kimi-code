@@ -5,11 +5,10 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { createTempWorkDir, spawnInlineWorkers, type TempDirHandle } from './helpers';
 
-const skipOnWindows = process.platform === 'win32';
 const OAUTH_ENTRY_URL = new URL('../src/index.ts', import.meta.url).href;
 
 const WORKER_SCRIPT = `
-  import { readFile, writeFile, appendFile, mkdir, stat } from 'node:fs/promises';
+  import { readFile, writeFile, appendFile, mkdir, rm, stat } from 'node:fs/promises';
   import { join } from 'node:path';
   const { OAuthManager, OAuthUnauthorizedError } = await import(process.env.KIMI_OAUTH_ENTRY);
 
@@ -89,6 +88,11 @@ const WORKER_SCRIPT = `
     // One byte per observed refresh; O_APPEND is atomic on POSIX.
     await appendFile(counterPath, '.');
     if (process.env.KIMI_SINGLE_USE_REFRESH === '1') await takeTurn(refreshToken);
+    if (process.env.KIMI_LOSE_LOCK === '1') {
+      await rm(join(lockDir, 'test-provider.lock'), { recursive: true });
+      // The lock notices the loss at its next heartbeat, 2.5 seconds after it was taken.
+      await new Promise((resolve) => setTimeout(resolve, 4_000));
+    }
     const nowSec = Math.floor(Date.now() / 1000);
     return {
       accessToken: 'at-refreshed-' + String(nowSec),
@@ -161,7 +165,7 @@ afterEach(async () => {
   }
 });
 
-describe.skipIf(skipOnWindows)('OAuthManager cross-process refresh lock', () => {
+describe('OAuthManager cross-process refresh lock', () => {
   it('2 workers concurrently force-refresh → exactly one refreshImpl fires', async () => {
     const dir = await createTempWorkDir();
     tmpHandles.push(dir);
@@ -215,9 +219,31 @@ describe.skipIf(skipOnWindows)('OAuthManager cross-process refresh lock', () => 
     expect(workers[0]?.exitCode).toBe(0);
     expect(workers[0]?.stdout.startsWith('ok:')).toBe(true);
   }, 30_000);
+
+  it('finishes the refresh and keeps running when its lock is taken away meanwhile', async () => {
+    const dir = await createTempWorkDir();
+    tmpHandles.push(dir);
+    await seedInitialToken(dir.path);
+
+    const [worker] = await spawnInlineWorkers({
+      count: 1,
+      inlineScript: WORKER_SCRIPT,
+      tmpDir: dir.path,
+      shareDir: dir.path,
+      timeoutMs: 20_000,
+      env: {
+        KIMI_OAUTH_ENTRY: OAUTH_ENTRY_URL,
+        KIMI_LOSE_LOCK: '1',
+      },
+    });
+
+    expect(worker?.exitCode, worker?.stderr).toBe(0);
+    expect(worker?.stdout).toMatch(/^ok:at-refreshed-/);
+    expect(await readFile(join(dir.path, 'token.json'), 'utf8')).toContain('rt-rotated-');
+  }, 30_000);
 });
 
-describe('OAuthManager refreshing in two processes without the lock, as on Windows', () => {
+describe('OAuthManager refreshing in two processes with the lock turned off', () => {
   it('signs neither process out when the server accepts the shared refresh token once', async () => {
     const dir = await createTempWorkDir();
     tmpHandles.push(dir);
