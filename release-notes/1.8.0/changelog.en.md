@@ -7,6 +7,8 @@
 - Turn pasted links into link cards automatically
 - Add Tool approval review in Lab to review tool calls with a separate model
 
+- Reduce memory usage from heavy streaming tool output in long sessions
+
 ### Bug Fixes
 
 - Fix losing local SSH hosts and projects in the sidebar after SSH config changes
