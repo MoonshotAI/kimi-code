@@ -98,7 +98,7 @@ function typedTexts(
   if (origin?.kind === 'skill_activation') {
     const sourceName = origin.skillSource === 'builtin' ? origin.skillName : `skill:${origin.skillName}`;
     const name = skillCommandName(skillCommandMap, origin.skillName, sourceName);
-    return [slashSkillText(message.content, slashCommandText(name, origin.skillArgs))];
+    return [slashSkillText(message.content, slashCommandText(name, origin.skillArgs), [name, sourceName, origin.skillName])];
   }
   if (origin?.kind === 'plugin_command') {
     return [slashCommandText(`${origin.pluginId}:${origin.commandName}`, origin.commandArgs)];
@@ -139,7 +139,7 @@ function bashTag(text: string, tag: 'bash-input' | 'bash-stdout' | 'bash-stderr'
     .replaceAll('&amp;', '&');
 }
 
-function slashSkillText(content: readonly ContentPart[], command: string): string {
+function slashSkillText(content: readonly ContentPart[], command: string, names: readonly string[]): string {
   const parts = content.filter((part) => !isUserPromptSubmitHookPart(part));
   const callerParts = parts[0]?.type === 'text' ? parts.slice(1) : parts;
   const callerText = callerParts
@@ -147,7 +147,8 @@ function slashSkillText(content: readonly ContentPart[], command: string): strin
     .join('')
     .trim();
   if (callerText.length === 0) return command;
-  return callerText.startsWith('/') ? callerText : `${command} ${callerText}`;
+  const alreadyTyped = names.some((name) => callerText.split(/\s/, 1)[0] === `/${name}`);
+  return alreadyTyped ? callerText : `${command} ${callerText}`;
 }
 
 function slashCommandText(name: string, args: string | undefined): string {

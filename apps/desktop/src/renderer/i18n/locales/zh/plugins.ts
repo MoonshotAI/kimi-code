@@ -14,8 +14,6 @@ export default {
   copyErrorDetails: '复制错误详情',
   copied: '已复制',
   copiedError: '已复制错误信息',
-  viewErrorDetails: '查看错误信息',
-  errorDetailsTitle: '错误信息',
   emptyCustomPluginsTitle: '暂无自定义插件',
   emptyCustomPluginsHint: '点击右上角「添加插件」安装自己的插件',
   searchPlaceholder: '搜索插件、技能、MCP',
