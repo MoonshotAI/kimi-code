@@ -161,6 +161,7 @@ export interface ScenarioGit {
 export interface ScenarioOptions {
   readonly browserSite?: true;
   readonly ripgrep?: true;
+  readonly signedOutGh?: true;
   readonly workspace?: Readonly<Record<string, string | Uint8Array>>;
   readonly homeFiles?: Readonly<Record<string, string>>;
   readonly releasedSession?: true | string;
@@ -299,6 +300,17 @@ const LEFTOVER_AFTER_KILL_MS = 1_000;
 const NO_AUTO_TITLES: KimiConfig = { extra: { auto_session_title: false } };
 const GOAL_SUBCOMMANDS: ReadonlySet<string> = new Set(['status', 'next', 'replace', 'pause', 'resume', 'cancel', '--']);
 const SELF_TEST_DIRECTORY = fileURLToPath(new URL('../self-test/', import.meta.url));
+
+async function installSignedOutGh(bin: string): Promise<void> {
+  const windows = process.platform === 'win32';
+  const advice = 'To get started with GitHub CLI, please run:  gh auth login';
+  await mkdir(bin, { recursive: true });
+  await writeFile(
+    join(bin, windows ? 'gh.cmd' : 'gh'),
+    windows ? `@echo off\r\necho ${advice} 1>&2\r\nexit /b 4\r\n` : `#!/bin/sh\necho '${advice}' >&2\nexit 4\n`,
+    { mode: 0o755 },
+  );
+}
 
 function callerLocation(): SourceLocation | undefined {
   return scenarioLocation(new Error().stack ?? '');
@@ -883,6 +895,7 @@ class ScenarioSession {
       await mkdir(bin, { recursive: true });
       await copyFile(rgPath, join(bin, basename(rgPath)));
     }
+    if (options.signedOutGh) await installSignedOutGh(userBinOf(home));
     const released = options.releasedSession === undefined ? undefined : await installReleasedSession(home, options.releasedSession);
     const newer = options.newerReleaseSession === undefined ? undefined : await installNewerReleaseSession(home, options.newerReleaseSession);
     if (options.kimiCliSession !== undefined) await installKimiCliSession(home, options.kimiCliSession);

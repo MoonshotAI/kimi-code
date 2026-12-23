@@ -11,6 +11,7 @@ scenario(
     onlyOn: ['web', 'desktop'],
     reason: 'Only the window clients offer a recovery card in a conversation whose checkout has gone away.',
     git: {},
+    signedOutGh: true,
     workspace: { 'catalog.txt': 'Farm shop\n' },
     config: { defaultPermissionMode: 'auto' },
   },
