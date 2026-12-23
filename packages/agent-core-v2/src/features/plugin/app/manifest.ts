@@ -20,6 +20,7 @@ import {
 } from './types';
 import {
   CURRENT_PLUGIN_API_VERSION,
+  isCredentialFreeHttpUrl,
   normalizeUiPermissions,
   PluginApiVersionSchema,
   PluginContributedMarketplaceSchema,
@@ -91,7 +92,12 @@ export const PluginManifestFileSchema = z.object({
   hooks: z.array(HookDefSchema).optional(),
   commands: relativePathListSchema.optional(),
   locales: z.string().optional(),
-  interface: z.object({ locales: z.string().optional() }).optional(),
+  interface: z
+    .object({
+      locales: z.string().optional(),
+      iconUrl: z.string().trim().min(1).optional(),
+    })
+    .optional(),
   skillInstructions: z.string().optional(),
   systemPrompt: z.string().optional(),
   systemPromptPath: z.string().optional(),
@@ -239,7 +245,21 @@ export async function parseManifest(pluginRoot: string): Promise<ParsedManifestR
   const commands = await readCommands(pluginRoot, raw['commands'], diagnostics);
   const trustLevel = computePluginTrustLevel(mcpServers, hooks);
   const displayName = stringField(raw, 'displayName');
-  const icon = await readIconField(pluginRoot, raw['icon'], diagnostics);
+  const topLevelIcon = await readIconField(pluginRoot, raw['icon'], diagnostics, 'icon', {
+    allowHttpUrl: true,
+  });
+  const rawInterface = isObject(raw['interface']) ? raw['interface'] : undefined;
+  const interfaceIconUrl =
+    rawInterface?.['iconUrl'] !== undefined
+      ? await readIconField(
+          pluginRoot,
+          rawInterface['iconUrl'],
+          diagnostics,
+          'interface.iconUrl',
+          { allowHttpUrl: true },
+        )
+      : undefined;
+  const icon = topLevelIcon ?? interfaceIconUrl;
   const ui = await readExtensionManifest({
     pluginRoot,
     raw,
@@ -251,8 +271,14 @@ export async function parseManifest(pluginRoot: string): Promise<ParsedManifestR
   });
   const baseInterface = readInterface(raw['interface']);
   const mergedInterface =
-    displayName !== undefined
-      ? { ...baseInterface, displayName: displayName ?? baseInterface?.displayName }
+    displayName !== undefined || interfaceIconUrl !== undefined
+      ? {
+          ...baseInterface,
+          ...(displayName !== undefined
+            ? { displayName: displayName ?? baseInterface?.displayName }
+            : {}),
+          ...(interfaceIconUrl !== undefined ? { iconUrl: interfaceIconUrl } : {}),
+        }
       : baseInterface;
 
   const manifest: PluginManifest = {
@@ -332,11 +358,26 @@ function recordUnsupportedRuntimeFields(
   }
 }
 
+function isBareRelativeIconPath(value: string): boolean {
+  if (
+    value.startsWith('./') ||
+    value.startsWith('../') ||
+    value.startsWith('..\\') ||
+    value.startsWith('data:') ||
+    path.isAbsolute(value) ||
+    /^[A-Za-z][A-Za-z0-9+.-]*:/.test(value)
+  ) {
+    return false;
+  }
+  return PLUGIN_ICON_MIME_BY_EXT[path.extname(value).toLowerCase()] !== undefined;
+}
+
 async function readIconField(
   pluginRoot: string,
   rawIcon: unknown,
   diagnostics: PluginDiagnostic[],
   field = 'icon',
+  options?: { readonly allowHttpUrl?: boolean },
 ): Promise<string | undefined> {
   if (rawIcon === undefined) return undefined;
   if (typeof rawIcon !== 'string' || rawIcon.trim().length === 0) {
@@ -344,7 +385,12 @@ async function readIconField(
     return undefined;
   }
   const trimmed = rawIcon.trim();
-  if (trimmed.startsWith('./')) {
+  const localRelative = trimmed.startsWith('./')
+    ? trimmed
+    : isBareRelativeIconPath(trimmed)
+      ? `./${trimmed}`
+      : undefined;
+  if (localRelative !== undefined) {
     if (/[\0?#]/.test(trimmed)) {
       diagnostics.push({
         severity: 'warn',
@@ -352,7 +398,7 @@ async function readIconField(
       });
       return undefined;
     }
-    const requestedExt = path.extname(trimmed).toLowerCase();
+    const requestedExt = path.extname(localRelative).toLowerCase();
     if (PLUGIN_ICON_MIME_BY_EXT[requestedExt] === undefined) {
       diagnostics.push({
         severity: 'warn',
@@ -361,7 +407,7 @@ async function readIconField(
       return undefined;
     }
     const lexicalRoot = path.resolve(pluginRoot);
-    const lexicalTarget = path.resolve(pluginRoot, trimmed);
+    const lexicalTarget = path.resolve(pluginRoot, localRelative);
     if (lexicalTarget === lexicalRoot || !isWithin(lexicalTarget, lexicalRoot)) {
       diagnostics.push({
         severity: 'warn',
@@ -460,6 +506,16 @@ async function readIconField(
       diagnostics.push({
         severity: 'warn',
         message: `"${field}" data URI must be a safe data:image/*;base64,... or data:image/*;utf8,... URI`,
+      });
+      return undefined;
+    }
+    return trimmed;
+  }
+  if (options?.allowHttpUrl === true && /^https?:\/\//i.test(trimmed)) {
+    if (!isCredentialFreeHttpUrl(trimmed)) {
+      diagnostics.push({
+        severity: 'warn',
+        message: `"${field}" HTTP(S) icon URL must be valid and must not contain credentials (${trimmed})`,
       });
       return undefined;
     }

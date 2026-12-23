@@ -43,6 +43,7 @@ import {
   encodePluginItemUrl,
   hasDeclaredPluginUiPermissions,
   isPluginVersionAhead,
+  isSafePluginDataImageUri,
   isUrlAllowedByPluginNetwork,
   normalizePluginOriginPattern,
   parsePluginDeepLink,
@@ -930,9 +931,6 @@ export function resolvePluginViewUrl(input: {
   return { resolvedUrl: rawUrl, isLocalAsset: false };
 }
 
-const PLUGIN_ICON_DATA_URI_MAX_LENGTH = 256 * 1024;
-const SAFE_PLUGIN_ICON_DATA_URI_RE =
-  /^data:image\/(?:svg\+xml|png|jpeg|jpg|gif|webp|avif|x-icon|vnd\.microsoft\.icon);(?:base64,[A-Za-z0-9+/=]+|utf8,.+)$/i;
 const SUPPORTED_PLUGIN_LOCAL_ICON_EXT_RE = /\.(?:svg|png|jpe?g|webp|gif|ico|avif)$/i;
 
 export interface ResolvedPluginContributionIcon {
@@ -963,10 +961,7 @@ export function resolvePluginContributionIcon(input: {
     };
   }
   if (candidate.startsWith('data:')) {
-    if (
-      candidate.length <= PLUGIN_ICON_DATA_URI_MAX_LENGTH &&
-      SAFE_PLUGIN_ICON_DATA_URI_RE.test(candidate)
-    ) {
+    if (isSafePluginDataImageUri(candidate)) {
       return {
         icon: candidate,
         iconName: 'plugin',
@@ -2098,7 +2093,10 @@ export async function requestPluginPermissionApproval(pluginId: string): Promise
     : (summary.ui?.permissions ?? {});
   const isFirstApproval = !hasDeclaredPluginUiPermissions(gov?.grantedPermissions);
   const targetDisplayName = summary.displayName || summary.id;
-  const iconUrl = summary.icon;
+  const iconUrl =
+    plugins.rows.value.find((row) => row.installedPlugin?.id === summary!.id)?.iconUrl ??
+    summary.icon ??
+    summary.ui?.icon;
 
   const decision = await enqueueRuntimePermissionDialog(
     () =>
