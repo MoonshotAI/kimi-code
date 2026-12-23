@@ -110,6 +110,9 @@ const steady: Record<string, readonly PictureEvent[]> = {
   'a user who scrolls up and reads': [frame({ rows: asked, scrollTop: 500, scrollRange: 500 }), frame({ rows: asked.map((item) => ({ ...item, top: item.top + 40, bottom: item.bottom + 40 })), scrollTop: 460, scrollRange: 500, wheeled: -40, inputs: 1, areas: [area('conversation', [], 1)] })],
   'a scroll that is painted before its wheel event arrives': [frame({ rows: asked, scrollTop: 500, scrollRange: 500 }), frame({ rows: asked.map((item) => ({ ...item, top: item.top + 40, bottom: item.bottom + 40 })), scrollTop: 460, scrollRange: 500 }), frame({ rows: asked.map((item) => ({ ...item, top: item.top + 40, bottom: item.bottom + 40 })), scrollTop: 460, scrollRange: 500, wheeled: -40, inputs: 1, areas: [area('conversation', [], 1)] })],
   'a step the user opened and closed': [frame({ rows: asked }), frame({ rows: [asked[0]!, row(2, 'assistant', 80, 400)], inputs: 1 }), frame({ rows: asked, inputs: 2 })],
+  'a wheel turn at the end that moves the conversation a slow frame later': [scrolledUp(0), scrolledUp(0, { wheeled: -400, inputs: 1 }), { ...scrolledUp(400, { wheeled: -400, inputs: 1 }), at: clock + 2200 }],
+  'a wheel turn at the end that moves the conversation in a frame that changed again': [scrolledUp(0), scrolledUp(0, { wheeled: -400, inputs: 1 }), scrolledUp(400, { wheeled: -400, inputs: 1, settled: false }), scrolledUp(400, { wheeled: -400, inputs: 1 })],
+  'a smooth scroll to the end with a slow frame in it': [...later([scrolledUp(1400)], 0), scrolledUp(1000, { inputs: 1, commands: 1 }), { ...scrolledUp(80, { inputs: 1, commands: 1 }), at: clock + 200 }, { ...scrolledUp(0, { inputs: 1, commands: 1 }), at: clock + 220 }],
 };
 
 for (const [name, events] of Object.entries(steady)) {
@@ -149,6 +152,7 @@ const broken: Record<string, readonly [rule: string, events: readonly PictureEve
   'an input that pushes the conversation up and lets it back': ['resized', [frame({ rows: asked, areas: page }), frame({ rows: lower(asked, -106), areas: page, height: 694, composerTop: 594 }), frame({ rows: asked, areas: page })]],
   'an input that grows over the conversation and shrinks again': ['resized', [frame({ rows: asked, areas: page }), frame({ rows: lower(asked, -106), areas: page, composerTop: 594 }), frame({ rows: lower(asked, -106), areas: page, composerTop: 594 }), frame({ rows: asked, areas: page })]],
   'a running reply that has grown when it comes back': ['reply-gone', [frame({ rows: half, working: 'Working…' }), frame({ rows: [asked[0]!], working: 'Working…' }), frame({ rows: [asked[0]!, row(2, 'assistant', 80, 260, { texts: written('First half.', 'Second half. And more.') })], working: 'Working…' })]],
+  'a header that blinks before the first message': ['flash', [frame({ rows: [], areas: page }), frame({ rows: [], areas: without('header') }), frame({ rows: [], areas: page })]],
   'history that jumps after a click on the input': ['jump', [scrolledUp(300), clickedInput(300), ...later([clickedInput(300), clickedInput(600)], 30)]],
   'history that jumps after a few letters in the input': ['jump', [scrolledUp(300), clickedInput(300, { composer: 'Than' }), ...later([clickedInput(300, { composer: 'Thanks' }), clickedInput(600, { composer: 'Thanks' })], 30)]],
   'a sent message that stops short of the end and jumps later': ['jump', [scrolledUp(300), ...arriving(200), ...later([...arriving(200), ...arriving(100)], 30)]],
@@ -160,6 +164,12 @@ const broken: Record<string, readonly [rule: string, events: readonly PictureEve
   'a last line that comes back after the panel over it is gone': ['flash', [frame({ rows: lastLine }), frame({ covered: true, conversation: false, acted: 1 }), frame({ rows: lastLineLate, acted: 2 }), frame({ rows: lastLine, acted: 2 })]],
   'a steered message pushed further than the reply above it needs': ['jump', [frame({ rows: steers, working: 'Working…' }), frame({ rows: lower(steersPushed, 400), working: 'Working…' })]],
   'a conversation that leaves its end when a reply is put above a steered message': ['jump', [frame({ rows: steers, working: 'Working…' }), frame({ rows: steersPushed, working: 'Working…', scrollTop: 100, scrollRange: 500 })]],
+  'a jump further than the wheel turn before it': ['jump', [scrolledUp(0), scrolledUp(0, { wheeled: -40, inputs: 1 }), scrolledUp(440, { wheeled: -40, inputs: 1 })]],
+  'a jump further than the wheel turn while a new message comes in': ['jump', [scrolledUp(0), scrolledUp(0, { wheeled: -40, inputs: 1 }), frame({ rows: lower(followed, 300), scrollTop: 1280, scrollRange: 1580, wheeled: -40, inputs: 1 })]],
+  'a jump and back within one wheel turn': ['jump', [scrolledUp(0), scrolledUp(0, { wheeled: -40, inputs: 1 }), scrolledUp(340, { wheeled: -40, inputs: 1, settled: false }), scrolledUp(40, { wheeled: -40, inputs: 1 })]],
+  'a jump up after a wheel turned down at the end': ['jump', [scrolledUp(0), scrolledUp(0, { wheeled: 400, inputs: 1 }), scrolledUp(400, { wheeled: 400, inputs: 1 })]],
+  'history pushed down right after a wheel turn that has not moved it yet': ['jump', [scrolledUp(0), scrolledUp(0, { wheeled: -400, inputs: 1 }), frame({ rows: lower(asked, 40), scrollTop: 1500, scrollRange: 1500, wheeled: -400, inputs: 1 })]],
+  'a jump to the end after the conversation had stopped': ['jump', [scrolledUp(1400), scrolledUp(1000, { inputs: 1, commands: 1 }), ...later([scrolledUp(80, { inputs: 1, commands: 1 })], 12)]],
   'a jump right after a wheel turn and a moved pointer': ['jump', [...wheeledUp(), scrolledUp(440, { wheeled: -40, inputs: 1, acted: 2, areas: [area('conversation', [], 2)] })]],
   'a jump right after a wheel turn and a click elsewhere': ['jump', [...wheeledUp(), scrolledUp(440, { wheeled: -40, inputs: 1, acted: 2, areas: [area('conversation', [], 1), area('header', [], 1)] })]],
   'a message that is nowhere for three seconds while a turn runs': ['message-nowhere', [frame({ rows: asked, working: 'Working…', composer: 'next' }), frame({ rows: asked, working: 'Working…', sends: 1 }), frame({ rows: asked, working: 'Working…', sends: 1, at: clock + 3000 })]],
