@@ -29,7 +29,7 @@ const STILL_MS = 150;
 const SETTLED_MS = 5000;
 const ACTION_MS = 1000;
 const SEARCH_MS = 3000;
-const SEARCHED_FRAMES = 12;
+const QUIET_FRAMES = 12;
 const QUEUE_MS = 1500;
 const GAP = 48;
 const STEPS = 3;
@@ -83,7 +83,9 @@ interface Conversation {
   movedAt: number;
   wheel: { readonly from: PageSample; at: number } | undefined;
   actedAt: number;
-  sending: boolean;
+  arriving: boolean;
+  movedFrame: number;
+  top: number;
   searchedAt: number;
   searchedFrame: number;
   last: PageSample | undefined;
@@ -93,7 +95,7 @@ interface Conversation {
 }
 
 function begin(sample: PageSample): Conversation {
-  return { document: sample.document, path: sample.path, shown: false, blank: false, empty: undefined, members: new Map(), following: false, reading: false, acts: '', movedAt: 0, wheel: undefined, actedAt: 0, sending: false, searchedAt: -SEARCH_MS, searchedFrame: 0, last: undefined, unanswered: undefined, resting: new Map(), workedAt: new Map() };
+  return { document: sample.document, path: sample.path, shown: false, blank: false, empty: undefined, members: new Map(), following: false, reading: false, acts: '', movedAt: 0, wheel: undefined, actedAt: 0, arriving: false, movedFrame: 0, top: 0, searchedAt: -SEARCH_MS, searchedFrame: 0, last: undefined, unanswered: undefined, resting: new Map(), workedAt: new Map() };
 }
 
 const heightOf = (row: SampledRow): number => row.bottom - row.top;
@@ -478,6 +480,10 @@ export function pictureProblems(events: readonly PictureEvent[]): readonly Pictu
       }
     }
     const before = state.last;
+    if (!sample.settled && sample.scrollTop !== state.top) {
+      state.movedFrame = sample.frames;
+      state.top = sample.scrollTop;
+    }
     if (!sample.settled && sample.placed && !sample.covered && state.following && before !== undefined && before.inputs === sample.inputs && before.wheeled === sample.wheeled && allActs(before) === allActs(sample) && !wheelsLater(events, index, sample, sample.scrollTop - before.scrollTop)) report('jump', jumped(before, sample));
     if (sample.settled && sample.covered) {
       if (sample.cover === '' || sample.areas.some(({ name }) => name === 'popup')) uncovered = undefined;
@@ -598,20 +604,22 @@ export function pictureProblems(events: readonly PictureEvent[]): readonly Pictu
     const last = current.last;
     const acts = allActs(sample);
     const inputs = last !== undefined && last.inputs !== sample.inputs;
+    if (last !== undefined && sample.rows.some(({ kind, position }) => kind === 'user' && position > last.size)) {
+      current.arriving = true;
+      current.movedFrame = sample.frames;
+    } else if (inputs || sample.frames - current.movedFrame > QUIET_FRAMES) current.arriving = false;
     if (last !== undefined && sample.at - current.movedAt > STILL_MS) {
       if (current.wheel !== undefined && sample.at - current.wheel.at > LATE_MS) current.wheel = undefined;
-      current.reading = current.wheel === undefined && !current.following && !current.sending && last.scrollRange > 0;
+      current.reading = current.wheel === undefined && !current.following && !current.arriving && last.scrollRange > 0;
     }
     if (inputs) current.following = false;
-    if (last !== undefined && last.sends !== sample.sends) current.sending = true;
     if (sample.scrollRange - sample.scrollTop <= AT_BOTTOM) current.following = true;
-    if (inputs || current.following) current.sending = false;
     if (last !== undefined && acts !== current.acts) {
       current.reading = false;
       current.movedAt = sample.at;
     }
     if (last !== undefined && last.searches !== sample.searches) current.searchedAt = sample.at;
-    const searchOver = last !== undefined && !last.searching && last.searches === sample.searches && sample.frames - current.searchedFrame > SEARCHED_FRAMES;
+    const searchOver = last !== undefined && !last.searching && last.searches === sample.searches && sample.frames - current.searchedFrame > QUIET_FRAMES;
     if (sample.searching || last === undefined || last.searches !== sample.searches || (!searchOver && last.scrollTop !== sample.scrollTop)) current.searchedFrame = sample.frames;
     if (sample.at - current.searchedAt < SEARCH_MS && !searchOver) {
       current.following = false;
@@ -634,7 +642,11 @@ export function pictureProblems(events: readonly PictureEvent[]): readonly Pictu
       if (!more) report('jump', beyond);
       if ((beyond !== undefined && !more) || !sameArea(last, sample)) current.wheel = undefined;
     }
-    if (last === undefined || last.scrollTop !== sample.scrollTop) current.movedAt = sample.at;
+    if (last === undefined || last.scrollTop !== sample.scrollTop) {
+      current.movedAt = sample.at;
+      current.movedFrame = sample.frames;
+    }
+    current.top = sample.scrollTop;
     current.acts = acts;
 
     if (last !== undefined && (inputs || last.width !== sample.width || last.height !== sample.height)) current.resting.clear();
