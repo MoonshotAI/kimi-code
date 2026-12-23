@@ -16,8 +16,17 @@ const apiMock = {
 initClientApi(createFakeKimiWebApi(apiMock as never));
 setKimiClientDeps({ t: (key) => key });
 
+import { createApp, ref } from 'vue';
 import type { AppCustomPluginMarketplace, AppPluginSummary } from '../../../src/renderer/core/api';
-import { __resetPluginsForTests, pluginRowShowsInstall, usePlugins } from '../../../src/renderer/client/composables';
+import {
+  __resetPluginsForTests,
+  pluginRowShowsInstall,
+  usePlugins,
+  usePluginsSearch,
+  type InstalledKindTab,
+  type PluginSourceView,
+  type PluginViewModel,
+} from '../../../src/renderer/client/composables';
 
 function installed(id: string, version: string): AppPluginSummary {
   return {
@@ -117,12 +126,12 @@ describe('usePlugins custom marketplaces', () => {
 
     apiMock.previewPlugin.mockResolvedValue({ skills: [], mcpServers: [] });
     apiMock.getPluginInfo.mockResolvedValue({ skills: [], mcpServers: [] });
-    await plugins.loadPluginCapabilities(rows.get('acme-notes')!, 'marketplace');
+    await plugins.loadPluginCapabilities(rows.get('acme-notes')!, 'custom:acme-catalog:acme-internal');
     expect(apiMock.previewPlugin).toHaveBeenCalledWith({
       source: 'https://catalog.example.com/packages/acme-notes-1.2.0.zip',
       locale: 'en',
     });
-    await plugins.loadPluginCapabilities(rows.get('acme-board')!, 'marketplace');
+    await plugins.loadPluginCapabilities(rows.get('acme-board')!, 'custom:acme-catalog:acme-internal');
     expect(apiMock.getPluginInfo).toHaveBeenCalledWith('acme-board', 'en');
 
     apiMock.installPlugin.mockImplementation(async (input: string | { source: string }) =>
@@ -149,6 +158,110 @@ describe('usePlugins custom marketplaces', () => {
     const plugins = usePlugins();
     await plugins.refresh(true);
     expect(plugins.state.catalogLoaded).toBe(true);
+    expect(plugins.state.customMarketplacesLoaded).toBe(true);
     expect(plugins.customMarketplaceGroups.value).toEqual([]);
+  });
+
+  it('settles custom marketplaces and installed plugins without waiting for a stalled public catalog', async () => {
+    const slowCatalog = Promise.withResolvers<never[]>();
+    apiMock.listPluginMarketplace.mockReturnValueOnce(slowCatalog.promise);
+    const plugins = usePlugins();
+    const pendingRefresh = plugins.refresh(true);
+
+    await vi.waitFor(() => {
+      expect(plugins.state.customMarketplacesLoaded).toBe(true);
+      expect(plugins.state.customMarketplacesLoading).toBe(false);
+    });
+    expect(plugins.customMarketplaceGroups.value.map((group) => group.title)).toEqual(['Acme Internal']);
+    expect(plugins.state.loading).toBe(true);
+
+    await plugins.refreshInstalledOnly();
+    expect(plugins.state.loaded).toBe(true);
+    expect(plugins.installedRows.value.map((item) => item.id).toSorted()).toEqual(['acme-board', 'acme-notes']);
+
+    slowCatalog.resolve([]);
+    await pendingRefresh;
+    expect(plugins.state.loading).toBe(false);
+  });
+
+  it('isolates search drafts, committed queries, and suggestions per custom marketplace tab', async () => {
+    apiMock.listCustomPluginMarketplaces.mockResolvedValueOnce([
+      {
+        id: 'team-catalog',
+        pluginId: 'team-catalog-source',
+        title: 'Team Catalog',
+        url: 'https://plugins.example.com/team/marketplace.json',
+        entries: [
+          {
+            id: 'sprint-board',
+            displayName: 'Sprint Board',
+            shortDescription: 'Track sprint tasks',
+            installSource: 'https://plugins.example.com/team/sprint-board-1.0.0.zip',
+          },
+        ],
+      },
+      {
+        id: 'ops-catalog',
+        pluginId: 'team-catalog-source',
+        title: 'Ops Catalog',
+        url: 'https://plugins.example.com/ops/marketplace.json',
+        entries: [
+          {
+            id: 'release-checklist',
+            displayName: 'Release Checklist',
+            shortDescription: 'Verify release gates',
+            installSource: 'https://plugins.example.com/ops/release-checklist-1.0.0.zip',
+          },
+        ],
+      },
+    ]);
+    const plugins = usePlugins({ locale: 'en' });
+    await plugins.refresh(true);
+
+    const topTab = ref<PluginSourceView>('custom:team-catalog-source:team-catalog');
+    const installedTab = ref<InstalledKindTab>('plugins');
+    const opened: PluginViewModel[] = [];
+    const search = createApp(() => null).runWithContext(() =>
+      usePluginsSearch({
+        topTab,
+        installedTab,
+        marketplaceRows: plugins.marketplaceRows,
+        customMarketplaceGroups: plugins.customMarketplaceGroups,
+        installedRows: plugins.installedRows,
+        skillEntries: ref([]),
+        mcpEntries: ref([]),
+        onOpenSkill: () => {},
+        onEditMcp: () => {},
+        onOpenPlugin: (item) => opened.push(item),
+        onOpenPluginById: () => {},
+      }),
+    );
+
+    search.activeDraft.value = 'sprint';
+    expect(search.searchSuggestions.value.map((item) => [item.title, item.subtitle])).toEqual([
+      ['Sprint Board', 'Team Catalog'],
+    ]);
+    search.commitSearch();
+    expect(search.activeMarketplaceSearch.value).toBe('sprint');
+
+    topTab.value = 'custom:team-catalog-source:ops-catalog';
+    expect(search.activeDraft.value).toBe('');
+    expect(search.activeMarketplaceSearch.value).toBe('');
+    search.activeDraft.value = 'release';
+    expect(search.searchSuggestions.value.map((item) => [item.title, item.subtitle])).toEqual([
+      ['Release Checklist', 'Ops Catalog'],
+    ]);
+    search.onSearchSelect('release-checklist');
+    expect(opened.map((item) => item.id)).toEqual(['release-checklist']);
+
+    topTab.value = 'marketplace';
+    expect(search.activeDraft.value).toBe('');
+    expect(search.activeMarketplaceSearch.value).toBe('');
+
+    topTab.value = 'custom:team-catalog-source:team-catalog';
+    expect(search.activeDraft.value).toBe('sprint');
+    expect(search.activeMarketplaceSearch.value).toBe('sprint');
+    search.clearSearch();
+    expect(search.activeMarketplaceSearch.value).toBe('');
   });
 });

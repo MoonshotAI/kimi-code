@@ -79,6 +79,7 @@ import type {
   pluginKvGetResponseSchema,
   pluginKvListResponseSchema,
   pluginCustomMarketplaceSchema,
+  pluginCustomMarketplacesResponseSchema,
   pluginMarketplaceEntrySchema,
   pluginMarketplaceResponseSchema,
   pluginMcpServerInfoSchema,
@@ -433,6 +434,10 @@ export type WirePluginCapabilities = z.infer<typeof pluginCapabilitiesSchema>;
 export type WirePluginMarketplaceEntry = z.infer<typeof pluginMarketplaceEntrySchema>;
 
 export type WirePluginMarketplaceResponse = z.infer<typeof pluginMarketplaceResponseSchema>;
+
+export type WirePluginCustomMarketplacesResponse = z.infer<
+  typeof pluginCustomMarketplacesResponseSchema
+>;
 
 export type WireCustomPluginMarketplace = z.infer<typeof pluginCustomMarketplaceSchema>;
 

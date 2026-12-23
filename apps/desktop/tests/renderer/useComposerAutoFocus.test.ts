@@ -120,6 +120,25 @@ describe('useComposerAutoFocus', () => {
     expect(activeElement).toBe(docked.el);
   });
 
+  it('focuses the composer again after visiting a session whose composer cannot take focus', async () => {
+    const h = setup();
+    const docked = makeComposer();
+    h.docked.value = docked.handle;
+
+    docked.setDisabled(true);
+    h.sessionId.value = 'awaiting-approval';
+    await nextTick();
+    expect(activeElement).toBeNull();
+
+    docked.setDisabled(false);
+    for (const id of ['s2', 's3']) {
+      activeElement = null;
+      h.sessionId.value = id;
+      await nextTick();
+      expect(activeElement, id).toBe(docked.el);
+    }
+  });
+
   it('does not steal focus from another text-entry element', async () => {
     const h = setup();
     const docked = makeComposer();

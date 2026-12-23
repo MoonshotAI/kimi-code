@@ -80,6 +80,56 @@ describe('DaemonKimiWebApi plugins', () => {
     });
   });
 
+  it('listCustomPluginMarketplaces GETs /plugins/custom-marketplaces independently of the public catalog', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      envelope({
+        custom_marketplaces: [
+          {
+            id: 'team-catalog',
+            plugin_id: 'team-catalog-source',
+            title: 'Team Catalog',
+            url: 'https://plugins.example.com/marketplace.json',
+            entries: [
+              {
+                id: 'sprint-board',
+                display_name: 'Sprint Board',
+                install_source: 'https://plugins.example.com/sprint-board-1.0.0.zip',
+              },
+            ],
+          },
+        ],
+      }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await makeApi().listCustomPluginMarketplaces('zh-CN');
+
+    const [url] = fetchMock.mock.calls[0] as [string];
+    expect(url).toBe('http://test.local/api/v1/plugins/custom-marketplaces?locale=zh-CN');
+    expect(result).toEqual([
+      {
+        id: 'team-catalog',
+        pluginId: 'team-catalog-source',
+        title: 'Team Catalog',
+        url: 'https://plugins.example.com/marketplace.json',
+        error: undefined,
+        entries: [
+          {
+            id: 'sprint-board',
+            displayName: 'Sprint Board',
+            shortDescription: undefined,
+            longDescription: undefined,
+            version: undefined,
+            iconUrl: undefined,
+            homepage: undefined,
+            sha256sum: undefined,
+            installSource: 'https://plugins.example.com/sprint-board-1.0.0.zip',
+          },
+        ],
+      },
+    ]);
+  });
+
   it('maps a non-envelope JSON error to the HTTP status as code', async () => {
     const fetchMock = vi.fn().mockResolvedValue(
       new Response(JSON.stringify({ statusCode: 404, message: 'Not Found' }), { status: 404 }),

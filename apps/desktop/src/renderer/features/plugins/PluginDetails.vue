@@ -6,6 +6,7 @@ import {
   usePlugins,
   useMcpAuthorization,
   usePluginDetailsView,
+  type PluginSourceView,
   type PluginViewModel,
 } from '../../client/composables';
 import ItemIcon from './ItemIcon.vue';
@@ -19,7 +20,7 @@ import './pluginsRow.css';
 
 const props = withDefaults(defineProps<{
   row: PluginViewModel;
-  sourceView: 'marketplace' | 'installed';
+  sourceView: PluginSourceView;
   cuPermissionWaiting?: boolean;
 }>(), {
   cuPermissionWaiting: false,

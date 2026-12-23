@@ -346,7 +346,6 @@ const SESSION_IN_USE = 'Session in use';
 const SESSION_STILL_IN_USE = 'Session still in use';
 const RETRY_CHOICE = '❯ Retry';
 const INIT_COMMAND = '/init';
-const INIT_RUN = 'Initialize AGENTS.md';
 const SKILL_COMMAND = '/skill:';
 const COMMAND_FAILED = 'Error: ';
 const MODEL_COMMAND = '/model';
@@ -2441,15 +2440,14 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     const before = await this.read();
     if (!this.turnOver(before)) throw this.failure('init() needs an idle product: a turn is running, a message is queued or an approval is pending.', before);
     this.assertEmptyInput('init()', before);
-    const runs = rowsShowing(before, INIT_RUN, false);
     const failures = commandFailures(before);
     this.turn = { since: before };
     this.queued = [];
     this.recalled = undefined;
     await this.command(INIT_COMMAND);
-    const outcome = await this.wait(`the CLI to start the subagent that runs ${JSON.stringify(INIT_RUN)}`, (screen) => {
+    const outcome = await this.wait(`the CLI to start ${INIT_COMMAND}`, (screen) => {
       if (commandFailures(screen) > failures) return 'failed' as const;
-      return rowsShowing(screen, INIT_RUN, false) > runs ? ('started' as const) : undefined;
+      return !this.turnOver(screen) ? ('started' as const) : undefined;
     });
     if (outcome === 'failed') throw this.failure('init() saw the CLI fail to run /init.', await this.read());
   }

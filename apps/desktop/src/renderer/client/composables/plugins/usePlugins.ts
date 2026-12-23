@@ -6,6 +6,7 @@ import {
   clearPluginsInstalledListFocus,
   requestPluginDetailsFocus,
 } from './pluginDetailsFocus';
+import type { PluginSourceView } from './usePluginDetails';
 import { DaemonNetworkError, isDaemonApiError, isDaemonNetworkError } from '../../../core/api';
 import { isCodeMembershipPlan, isMacosDesktop, isPluginVersionAhead } from '../../../core/lib';
 import type {
@@ -96,6 +97,8 @@ export interface PluginInstalledGroups {
 export interface PluginsShelfState {
   entries: AppPluginMarketplaceEntry[];
   customMarketplaces?: AppCustomPluginMarketplace[];
+  customMarketplacesLoaded?: boolean;
+  customMarketplacesLoading?: boolean;
   installed: AppPluginSummary[];
   capabilities: AppCapabilityStatus[];
   uiPluginsEnabled: boolean;
@@ -115,6 +118,8 @@ export interface PluginsShelfState {
 const state = reactive<PluginsShelfState>({
   entries: [],
   customMarketplaces: [],
+  customMarketplacesLoaded: false,
+  customMarketplacesLoading: false,
   installed: [],
   capabilities: [],
   uiPluginsEnabled: false,
@@ -177,6 +182,8 @@ function pluginContributesMarketplaces(pluginId: string): boolean {
   );
 }
 
+let customMarketplacesGeneration = 0;
+
 function fetchCustomMarketplaces(): Promise<AppCustomPluginMarketplace[]> {
   const api = getClientApi();
   return typeof api.listCustomPluginMarketplaces === 'function'
@@ -185,10 +192,21 @@ function fetchCustomMarketplaces(): Promise<AppCustomPluginMarketplace[]> {
 }
 
 async function refreshCustomMarketplaces(): Promise<void> {
+  const generation = ++customMarketplacesGeneration;
+  state.customMarketplacesLoading = true;
   try {
-    state.customMarketplaces = await fetchCustomMarketplaces();
+    const next = await fetchCustomMarketplaces();
+    if (generation !== customMarketplacesGeneration) return;
+    state.customMarketplaces = next;
+    state.customMarketplacesLoaded = true;
   } catch {
+    if (generation !== customMarketplacesGeneration) return;
     state.customMarketplaces = [];
+    state.customMarketplacesLoaded = true;
+  } finally {
+    if (generation === customMarketplacesGeneration) {
+      state.customMarketplacesLoading = false;
+    }
   }
 }
 
@@ -222,10 +240,13 @@ export function __resetPluginsForTests(): void {
   pendingForceRefresh = false;
   pluginListLocale = undefined;
   installedReadGeneration += 1;
+  customMarketplacesGeneration += 1;
   capabilityReadGenerations.clear();
   state.uiPluginsEnabled = false;
   state.hostVersion = undefined;
   state.customMarketplaces = [];
+  state.customMarketplacesLoaded = false;
+  state.customMarketplacesLoading = false;
 }
 
 export function useEnabledPluginEntries<T extends { source: string; plugin?: { id: string } }>(
@@ -399,19 +420,16 @@ async function refresh(force = false): Promise<void> {
   state.error = null;
   try {
     const api = getClientApi();
-    const customMarketplacesRequest = fetchCustomMarketplaces();
-    const [marketplaceResult, installedResult, capabilitiesResult, customMarketplacesResult] =
+    const customMarketplacesTask = refreshCustomMarketplaces();
+    const [marketplaceResult, installedResult, capabilitiesResult] =
       await Promise.allSettled([
         api.listPluginMarketplace(),
         fetchInstalledState(false),
         api.listCapabilities(),
-        customMarketplacesRequest,
+        customMarketplacesTask,
       ]);
 
     if (pendingForceRefresh) return;
-
-    state.customMarketplaces =
-      customMarketplacesResult.status === 'fulfilled' ? customMarketplacesResult.value : [];
 
     if (marketplaceResult.status === 'rejected') {
       state.entries = [];
@@ -574,15 +592,22 @@ async function refreshInstalledOnly(locale?: string): Promise<void> {
   const generation = ++installedReadGeneration;
   try {
     const installedState = await fetchInstalledState(true);
-    if (generation !== installedReadGeneration) return;
+    if (generation !== installedReadGeneration || pendingForceRefresh) return;
     state.installed = installedState.plugins;
     state.uiPluginsEnabled = installedState.uiPluginsEnabled;
     state.hostVersion = installedState.hostVersion;
+    state.loaded = true;
+    state.unsupported = false;
+    state.error = null;
     clearResolvedCapabilityReconcileErrors();
     reconcileCatalogVersions();
     emitPluginsShelfMutated({ kind: 'refresh' });
-  } catch {
-    return;
+  } catch (error) {
+    if (generation !== installedReadGeneration || pendingForceRefresh) return;
+    if (!state.loaded) {
+      state.unsupported = isMissingRoute(error);
+      state.error = state.unsupported ? null : errorMessage(error);
+    }
   }
 }
 
@@ -1016,21 +1041,23 @@ function compareInstalledRows(a: PluginViewModel, b: PluginViewModel): number {
 
 export function pluginUsesInstalledCapabilities(
   row: PluginViewModel,
-  sourceView: 'marketplace' | 'installed',
+  sourceView: PluginSourceView,
 ): boolean {
   if (row.installedPlugin === undefined) return false;
-  if (sourceView !== 'marketplace' || row.catalogEntry === undefined) return true;
+  if (sourceView === 'installed') return true;
+  if (row.customInstallSource !== undefined) return !row.updateAvailable;
+  if (row.catalogEntry === undefined) return true;
   const version = row.catalogEntry.version;
   return version !== undefined && version === row.installedPlugin.version;
 }
 
 async function loadPluginCapabilities(
   row: PluginViewModel,
-  sourceView: 'marketplace' | 'installed',
+  sourceView: PluginSourceView,
   locale: string,
 ): Promise<AppPluginCapabilities> {
   if (
-    sourceView === 'marketplace' &&
+    sourceView !== 'installed' &&
     row.customInstallSource !== undefined &&
     (row.installedPlugin === undefined || row.updateAvailable)
   ) {
@@ -1403,7 +1430,7 @@ export function usePlugins(options: { locale?: MaybeRefOrGetter<string> } = {}) 
     requestCapabilityPermissions,
     loadPluginCapabilities: (
       row: PluginViewModel,
-      sourceView: 'marketplace' | 'installed',
+      sourceView: PluginSourceView,
     ) => loadPluginCapabilities(row, sourceView, locale()),
     install: installEntry,
     installRow: async (row: PluginViewModel, options?: PluginInstallOptions): Promise<PluginInstallResult> => {

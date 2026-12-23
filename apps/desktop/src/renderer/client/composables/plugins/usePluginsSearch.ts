@@ -1,10 +1,10 @@
-import { computed, ref, type ComputedRef, type Ref } from 'vue';
+import { computed, reactive, ref, type ComputedRef, type Ref } from 'vue';
 import { useKimiI18n } from '../../../i18n';
 import type { IconName } from '../../../ui/icons/icons';
 import type { AppMcpEntry, AppSkillEntry } from '../../../core/api';
 import { mcpEntryKey } from '../mcp/useMcpEntries';
-import type { PluginViewModel } from './usePlugins';
-import type { PluginSourceView } from './usePluginDetails';
+import type { PluginCustomMarketplaceGroup, PluginViewModel } from './usePlugins';
+import { isCustomMarketplaceTab, type PluginSourceView } from './usePluginDetails';
 import type { InstalledKindTab } from './useExtensionsPageData';
 import { matchesItemQuery, skillEntryKey } from './itemUtils';
 import { matchesPluginSearch } from './pluginPresentation';
@@ -24,6 +24,7 @@ export function usePluginsSearch(options: {
   topTab: Ref<PluginSourceView>;
   installedTab: Ref<InstalledKindTab>;
   marketplaceRows: ComputedRef<readonly PluginViewModel[]>;
+  customMarketplaceGroups?: ComputedRef<readonly PluginCustomMarketplaceGroup[]>;
   installedRows: ComputedRef<readonly PluginViewModel[]>;
   skillEntries: Ref<readonly AppSkillEntry[]>;
   mcpEntries: Ref<readonly AppMcpEntry[]>;
@@ -32,14 +33,24 @@ export function usePluginsSearch(options: {
   onOpenPlugin: (row: PluginViewModel) => void;
   onOpenPluginById: (pluginId: string) => void;
 }) {
-  const { topTab, installedTab, marketplaceRows, installedRows, skillEntries, mcpEntries } = options;
+  const {
+    topTab,
+    installedTab,
+    marketplaceRows,
+    customMarketplaceGroups,
+    installedRows,
+    skillEntries,
+    mcpEntries,
+  } = options;
   const { t } = useKimiI18n();
 
   const marketplaceSearch = ref('');
+  const customMarketplaceSearches = reactive<Record<string, string>>({});
   const pluginsSearch = ref('');
   const skillsSearch = ref('');
   const mcpSearch = ref('');
   const marketplaceDraft = ref('');
+  const customMarketplaceDrafts = reactive<Record<string, string>>({});
   const pluginsDraft = ref('');
   const skillsDraft = ref('');
   const mcpDraft = ref('');
@@ -48,11 +59,33 @@ export function usePluginsSearch(options: {
   const installedDrafts = { plugins: pluginsDraft, skills: skillsDraft, mcp: mcpDraft };
 
   const activeDraft = computed({
-    get: () => (topTab.value === 'marketplace' ? marketplaceDraft.value : installedDrafts[installedTab.value].value),
+    get: () => {
+      if (topTab.value === 'marketplace') return marketplaceDraft.value;
+      if (isCustomMarketplaceTab(topTab.value)) return customMarketplaceDrafts[topTab.value] ?? '';
+      return installedDrafts[installedTab.value].value;
+    },
     set: (value: string) => {
       if (topTab.value === 'marketplace') marketplaceDraft.value = value;
+      else if (isCustomMarketplaceTab(topTab.value)) customMarketplaceDrafts[topTab.value] = value;
       else installedDrafts[installedTab.value].value = value;
     },
+  });
+
+  const activeMarketplaceSearch = computed(() => {
+    if (isCustomMarketplaceTab(topTab.value)) return customMarketplaceSearches[topTab.value] ?? '';
+    return marketplaceSearch.value;
+  });
+
+  const activeCustomGroup = computed(() =>
+    isCustomMarketplaceTab(topTab.value)
+      ? customMarketplaceGroups?.value.find((group) => group.key === topTab.value)
+      : undefined,
+  );
+
+  const activePluginRows = computed<readonly PluginViewModel[]>(() => {
+    if (topTab.value === 'installed') return installedRows.value;
+    if (isCustomMarketplaceTab(topTab.value)) return activeCustomGroup.value?.rows ?? [];
+    return marketplaceRows.value;
   });
 
   const searchPlaceholder = computed(() => {
@@ -64,7 +97,8 @@ export function usePluginsSearch(options: {
 
   const pluginIconById = computed(() => {
     const map = new Map<string, string>();
-    for (const row of [...marketplaceRows.value, ...installedRows.value]) {
+    const customRows = (customMarketplaceGroups?.value ?? []).flatMap((group) => group.rows);
+    for (const row of [...marketplaceRows.value, ...customRows, ...installedRows.value]) {
       if (row.iconUrl && !map.has(row.id)) map.set(row.id, row.iconUrl);
     }
     return map;
@@ -73,6 +107,9 @@ export function usePluginsSearch(options: {
   function pluginSuggestionSubtitle(row: PluginViewModel): string {
     if (topTab.value === 'marketplace') {
       return row.official ? t('settings.plugins.official') : t('settings.plugins.curated');
+    }
+    if (isCustomMarketplaceTab(topTab.value)) {
+      return row.customMarketplaceTitle ?? activeCustomGroup.value?.title ?? t('settings.plugins.custom');
     }
     return row.installedPlugin?.origin === 'custom' ? t('settings.plugins.custom') : t('settings.plugins.marketplaceGroup');
   }
@@ -110,9 +147,8 @@ export function usePluginsSearch(options: {
           iconUrl: entry.plugin ? pluginIconById.value.get(entry.plugin.id) : undefined,
         }));
     }
-    const isMarketplace = topTab.value === 'marketplace';
-    const source = isMarketplace ? marketplaceRows.value : installedRows.value;
-    return source
+    const isMarketplaceLike = topTab.value !== 'installed';
+    return activePluginRows.value
       .filter((row) => matchesPluginSearch(row, query))
       .map((row) => ({
         key: row.id,
@@ -120,7 +156,7 @@ export function usePluginsSearch(options: {
         subtitle: pluginSuggestionSubtitle(row),
         icon: 'plugin',
         iconUrl: row.iconUrl,
-        installed: isMarketplace && row.installedPlugin !== undefined,
+        installed: isMarketplaceLike && row.installedPlugin !== undefined,
       }));
   });
 
@@ -129,11 +165,13 @@ export function usePluginsSearch(options: {
 
   function commitSearch(): void {
     if (topTab.value === 'marketplace') marketplaceSearch.value = activeDraft.value;
+    else if (isCustomMarketplaceTab(topTab.value)) customMarketplaceSearches[topTab.value] = activeDraft.value;
     else installedSearches[installedTab.value].value = activeDraft.value;
   }
 
   function clearSearch(): void {
     if (topTab.value === 'marketplace') marketplaceSearch.value = '';
+    else if (isCustomMarketplaceTab(topTab.value)) customMarketplaceSearches[topTab.value] = '';
     else installedSearches[installedTab.value].value = '';
   }
 
@@ -150,13 +188,13 @@ export function usePluginsSearch(options: {
       else if (entry.plugin !== undefined) options.onOpenPluginById(entry.plugin.id);
       return;
     }
-    const source = topTab.value === 'marketplace' ? marketplaceRows.value : installedRows.value;
-    const row = source.find((item) => item.id === key);
+    const row = activePluginRows.value.find((item) => item.id === key);
     if (row !== undefined) options.onOpenPlugin(row);
   }
 
   return {
     marketplaceSearch,
+    activeMarketplaceSearch,
     pluginsSearch,
     skillsSearch,
     mcpSearch,

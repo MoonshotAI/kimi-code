@@ -19,6 +19,8 @@ import {
   skillEntryKey,
   usePluginCapabilityGuides,
   usePluginDetails,
+  isCustomMarketplaceTab,
+  type CustomMarketplaceTabKey,
   usePluginRowStates,
   showSuccessToast,
   shouldOpenMcpAfterInstall,
@@ -60,30 +62,7 @@ const pluginsExpansion = useSectionExpansion(active);
 const skillsExpansion = useSectionExpansion(active);
 const mcpExpansion = useSectionExpansion(active);
 const plugins = usePlugins({ locale });
-const { state, installedRows, customMarketplaceGroups, customMarketplaceRows } = plugins;
-const marketplaceRows = computed(() => {
-  const ids = new Set(plugins.marketplaceRows.value.map((row) => row.id));
-  return [
-    ...plugins.marketplaceRows.value,
-    ...customMarketplaceRows.value.filter((row) => !ids.has(row.id) && ids.add(row.id)),
-  ];
-});
-const marketplaceFilter = ref('all');
-const marketplaceFilters = computed(() =>
-  customMarketplaceGroups.value.length === 0
-    ? []
-    : [
-        { key: 'all', label: t('plugins.filterAll') },
-        ...customMarketplaceGroups.value.map((group) => ({ key: group.key, label: group.title })),
-        { key: 'official', label: t('settings.plugins.official') },
-        { key: 'curated', label: t('settings.plugins.curated') },
-      ],
-);
-const activeMarketplaceFilter = computed(() =>
-  marketplaceFilters.value.some((filter) => filter.key === marketplaceFilter.value)
-    ? marketplaceFilter.value
-    : 'all',
-);
+const { state, installedRows, marketplaceRows, customMarketplaceGroups } = plugins;
 
 const guides = usePluginCapabilityGuides(plugins.rows, plugins);
 const {
@@ -169,11 +148,18 @@ const { selectedRow, openDetails, closeDetails, clearDetails } = usePluginDetail
   containerRef: pageRef,
   installedRows,
   marketplaceRows,
+  customMarketplaceGroups,
   onBeforeOpen: () => {
     addPluginOpen.value = false;
     closeMcpDialog();
   },
 });
+
+const activeCustomMarketplaceGroup = computed(() =>
+  isCustomMarketplaceTab(topTab.value)
+    ? customMarketplaceGroups.value.find((group) => group.key === topTab.value)
+    : undefined,
+);
 
 const selectedSkillKey = ref<string | null>(null);
 const selectedSkill = computed(() =>
@@ -206,7 +192,7 @@ function openPluginDetails(row: PluginViewModel): void {
     objectType: 'plugin',
     targetId: pluginTargetId(row),
     origin: pluginOriginOf(row),
-    source: topTab.value === 'marketplace' ? 'market' : 'installed',
+    source: topTab.value === 'installed' ? 'installed' : 'market',
   });
   void openDetails(row);
 }
@@ -241,7 +227,7 @@ watch(
 );
 
 watch(
-  [requestedDetailsId, installedRows, marketplaceRows, () => state.loaded, () => state.loading],
+  [requestedDetailsId, installedRows, marketplaceRows, customMarketplaceGroups, () => state.loaded, () => state.loading],
   ([targetId]) => {
     if (!targetId) return;
     const installedMatch = installedRows.value.find(
@@ -250,13 +236,18 @@ watch(
     const marketplaceMatch = installedMatch === undefined
       ? marketplaceRows.value.find((row) => row.id === targetId)
       : undefined;
-    const match = installedMatch ?? marketplaceMatch;
+    const customGroupMatch = installedMatch === undefined && marketplaceMatch === undefined
+      ? customMarketplaceGroups.value.find((group) => group.rows.some((row) => row.id === targetId))
+      : undefined;
+    const customRowMatch = customGroupMatch?.rows.find((row) => row.id === targetId);
+    const match = installedMatch ?? marketplaceMatch ?? customRowMatch;
     if (match !== undefined) {
       requestPluginDetailsFocus(null);
       addPluginOpen.value = false;
       closeMcpDialog();
       selectedSkillKey.value = null;
       if (installedMatch !== undefined) showInstalledTab('plugins');
+      else if (customGroupMatch !== undefined) topTab.value = customGroupMatch.key as CustomMarketplaceTabKey;
       else topTab.value = 'marketplace';
       void openDetails(match);
       return;
@@ -286,7 +277,7 @@ const {
 });
 
 const {
-  marketplaceSearch,
+  activeMarketplaceSearch,
   pluginsSearch,
   skillsSearch,
   mcpSearch,
@@ -301,6 +292,7 @@ const {
   topTab,
   installedTab,
   marketplaceRows,
+  customMarketplaceGroups,
   installedRows,
   skillEntries: skills.entries,
   mcpEntries: mcp.entries,
@@ -310,18 +302,29 @@ const {
   onOpenPluginById: openPluginById,
 });
 
-const showPluginListState = computed(() => topTab.value === 'marketplace' || installedTab.value === 'plugins');
+const showPluginListState = computed(() => topTab.value !== 'installed' || installedTab.value === 'plugins');
 const showScopeMenu = computed(() => installedTab.value === 'skills' || installedTab.value === 'mcp');
 const marketplaceCatalogUnavailable = computed(() =>
   topTab.value === 'marketplace' &&
   state.catalogLoaded &&
   (state.catalogError !== null || state.capabilitiesLoadFailed),
 );
+const pluginListLoading = computed(() =>
+  isCustomMarketplaceTab(topTab.value)
+    ? Boolean(state.customMarketplacesLoading)
+    : state.loading,
+);
+const pluginListLoaded = computed(() => {
+  if (topTab.value === 'marketplace') return state.catalogLoaded && !marketplaceCatalogUnavailable.value;
+  if (isCustomMarketplaceTab(topTab.value)) return state.customMarketplacesLoaded ?? state.loaded;
+  return state.loaded;
+});
 const pluginListErrorMode = computed<'copy' | 'plain' | 'raw'>(() => {
   if (topTab.value !== 'marketplace') return isItemConfigError(state.error) ? 'raw' : 'plain';
   return marketplaceCatalogUnavailable.value ? 'plain' : 'copy';
 });
 const pluginListError = computed(() => {
+  if (isCustomMarketplaceTab(topTab.value)) return null;
   if (topTab.value !== 'marketplace') return state.error;
   if (marketplaceCatalogUnavailable.value) {
     return state.catalogError ?? t('settings.plugins.catalogUnavailable');
@@ -342,9 +345,13 @@ const installedTabLabel = computed(() => {
   };
   return labels[installedTab.value];
 });
+const detailsBackLabel = computed(() => {
+  if (!selectedRow.value || topTab.value === 'installed') return t('plugins.installed');
+  return activeCustomMarketplaceGroup.value?.title ?? t('plugins.marketplace');
+});
 
 function onAddSelect(kind: 'plugin' | 'mcp'): void {
-  trackExtensionManageCustomAddView(kind, topTab.value === 'marketplace' ? 'plus_menu' : 'top_button');
+  trackExtensionManageCustomAddView(kind, topTab.value !== 'installed' ? 'plus_menu' : 'top_button');
   if (kind === 'mcp') {
     openCreateMcp();
     return;
@@ -361,7 +368,7 @@ function onPluginAdded(name: string): void {
 
 function onPluginInstalledInView(row: PluginViewModel): void {
   onPluginInstalled(row);
-  if (topTab.value !== 'marketplace' || !shouldOpenMcpAfterInstall(row, state.installed)) return;
+  if (topTab.value === 'installed' || !shouldOpenMcpAfterInstall(row, state.installed)) return;
   clearDetails();
   showInstalledTab('mcp');
 }
@@ -385,7 +392,7 @@ function onPluginInstalledInView(row: PluginViewModel): void {
             @click="selectedRow ? closeDetails() : closeSkillDetails()"
           >
             <Icon name="chevron-left" size="sm" />
-            <span>{{ selectedRow && topTab !== 'installed' ? t('plugins.marketplace') : t('plugins.installed') }}</span>
+            <span>{{ detailsBackLabel }}</span>
           </button>
           <h3 class="plugin-details__title">
             <template v-if="selectedSkill || topTab === 'installed'">
@@ -443,6 +450,18 @@ function onPluginInstalledInView(row: PluginViewModel): void {
                 {{ t('plugins.marketplace') }}
               </button>
               <button
+                v-for="group in customMarketplaceGroups"
+                :key="group.key"
+                type="button"
+                role="tab"
+                class="ext-page-tab"
+                :class="{ 'is-active': topTab === group.key }"
+                :aria-selected="topTab === group.key"
+                @click="selectTopTab(group.key as CustomMarketplaceTabKey)"
+              >
+                {{ group.title }}
+              </button>
+              <button
                 type="button"
                 role="tab"
                 class="ext-page-tab"
@@ -473,13 +492,13 @@ function onPluginInstalledInView(row: PluginViewModel): void {
               :placeholder="searchPlaceholder"
               :suggestions="searchSuggestions"
               :has-more="hasMoreSuggestions"
-              :auto-select-first="topTab === 'marketplace'"
+              :auto-select-first="topTab !== 'installed'"
               @submit="commitSearch"
               @select="onSearchSelect"
               @clear="clearSearch"
             />
             <AddMenu
-              :mode="topTab === 'marketplace'
+              :mode="topTab !== 'installed'
                 ? 'menu'
                 : installedTab === 'plugins'
                   ? 'plugin'
@@ -490,23 +509,7 @@ function onPluginInstalledInView(row: PluginViewModel): void {
             />
           </div>
 
-          <div v-if="topTab === 'marketplace' && marketplaceFilters.length > 0" class="ext-subbar">
-            <div class="ext-kind-tabs" role="tablist" :aria-label="t('plugins.marketplace')">
-              <button
-                v-for="filter in marketplaceFilters"
-                :key="filter.key"
-                type="button"
-                role="tab"
-                class="ext-kind-tab"
-                :class="{ 'is-active': activeMarketplaceFilter === filter.key }"
-                :aria-selected="activeMarketplaceFilter === filter.key"
-                @click="marketplaceFilter = filter.key"
-              >
-                {{ filter.label }}
-              </button>
-            </div>
-          </div>
-          <div v-else-if="topTab === 'installed'" class="ext-subbar">
+          <div v-if="topTab === 'installed'" class="ext-subbar">
             <div class="ext-kind-tabs" role="tablist" :aria-label="t('plugins.installed')">
               <button
                 type="button"
@@ -552,8 +555,8 @@ function onPluginInstalledInView(row: PluginViewModel): void {
         <div class="ext-container ext-container--list">
           <ListState
             v-if="showPluginListState"
-            :loading="state.loading"
-            :loaded="topTab === 'marketplace' ? state.catalogLoaded && !marketplaceCatalogUnavailable : state.loaded"
+            :loading="pluginListLoading"
+            :loaded="pluginListLoaded"
             :error="pluginListError"
             :error-title="pluginListErrorTitle"
             :error-hint="marketplaceCatalogUnavailable ? t('plugins.catalogUnavailableHint') : undefined"
@@ -561,11 +564,11 @@ function onPluginInstalledInView(row: PluginViewModel): void {
             @retry="onRefresh"
           >
             <PluginMarketplace
-              v-if="topTab === 'marketplace'"
+              v-if="topTab !== 'installed'"
               layout="grid"
-              :filter="activeMarketplaceFilter"
-              :search="marketplaceSearch"
-              :catalog-unavailable="state.catalogError !== null || state.capabilitiesLoadFailed"
+              :custom-group="activeCustomMarketplaceGroup"
+              :search="activeMarketplaceSearch"
+              :catalog-unavailable="topTab === 'marketplace' && (state.catalogError !== null || state.capabilitiesLoadFailed)"
               :attention-for="attentionFor"
               @details="openPluginDetails"
               @installed="onPluginInstalledInView"
@@ -825,6 +828,7 @@ function onPluginInstalledInView(row: PluginViewModel): void {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 12px;
   height: 26px;
   margin-bottom: 8px;
 }
@@ -838,9 +842,17 @@ function onPluginInstalledInView(row: PluginViewModel): void {
   display: flex;
   align-items: center;
   gap: 20px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.ext-page-tabs::-webkit-scrollbar {
+  display: none;
 }
 
 .ext-page-tab {
+  flex: none;
   padding: 0;
   border: none;
   background: transparent;
@@ -849,6 +861,7 @@ function onPluginInstalledInView(row: PluginViewModel): void {
   font-size: var(--text-lg);
   font-weight: var(--weight-medium);
   line-height: 24px;
+  white-space: nowrap;
   cursor: pointer;
 }
 

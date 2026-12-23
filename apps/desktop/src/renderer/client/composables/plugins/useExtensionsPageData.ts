@@ -3,7 +3,7 @@ import { useKimiI18n } from '../../../i18n';
 import type { usePlugins } from './usePlugins';
 import type { useSkills } from '../skills/useSkills';
 import type { useMcpEntries } from '../mcp/useMcpEntries';
-import type { PluginSourceView } from './usePluginDetails';
+import { isCustomMarketplaceTab, type PluginSourceView } from './usePluginDetails';
 import { trackExtensionManageScopeFiltered, trackExtensionManageTabSwitched } from './pluginsTelemetry';
 import { showRetryToast, showSuccessToast } from './retryToast';
 
@@ -16,7 +16,8 @@ export interface LocalProjectOption {
 
 export function useExtensionsPageData(options: {
   active: Ref<boolean>;
-  plugins: Pick<ReturnType<typeof usePlugins>, 'state' | 'refresh' | 'clearRowErrors'>;
+  plugins: Pick<ReturnType<typeof usePlugins>, 'state' | 'customMarketplaceGroups' | 'refresh' | 'clearRowErrors'> &
+    Partial<Pick<ReturnType<typeof usePlugins>, 'refreshInstalledOnly'>>;
   skills: ReturnType<typeof useSkills>;
   mcp: ReturnType<typeof useMcpEntries>;
   localProjects: ComputedRef<readonly LocalProjectOption[]>;
@@ -69,7 +70,14 @@ export function useExtensionsPageData(options: {
       } else {
         await refresh(true);
         await refreshAuthorizations();
-        failed = (state.error ?? state.catalogError ?? (state.capabilitiesLoadFailed ? t('settings.plugins.catalogUnavailable') : null)) !== null;
+        if (isCustomMarketplaceTab(topTab.value)) {
+          const activeGroup = plugins.customMarketplaceGroups.value.find((group) => group.key === topTab.value);
+          failed = activeGroup?.error !== undefined;
+        } else if (topTab.value === 'installed') {
+          failed = state.error !== null;
+        } else {
+          failed = (state.error ?? state.catalogError ?? (state.capabilitiesLoadFailed ? t('settings.plugins.catalogUnavailable') : null)) !== null;
+        }
       }
       if (failed) {
         showRefreshFailureToast();
@@ -129,8 +137,20 @@ export function useExtensionsPageData(options: {
     { immediate: true },
   );
 
+  watch(
+    () => plugins.customMarketplaceGroups.value.map((group) => group.key),
+    (keys) => {
+      if (isCustomMarketplaceTab(topTab.value) && !keys.includes(topTab.value)) {
+        topTab.value = 'marketplace';
+      }
+    },
+  );
+
   watch(topTab, (tab) => {
     if (tab !== 'installed') return;
+    if (!state.loaded && state.loading) {
+      void plugins.refreshInstalledOnly?.();
+    }
     ensureSkillsLoaded();
     if (installedTab.value === 'mcp') ensureMcpLoaded();
     if (installedTab.value === 'plugins') void refreshAuthorizations();
@@ -179,7 +199,7 @@ export function useExtensionsPageData(options: {
   function selectTopTab(tab: PluginSourceView): void {
     if (topTab.value === tab) return;
     topTab.value = tab;
-    trackExtensionManageTabSwitched('primary', tab === 'marketplace' ? 'market' : 'installed');
+    trackExtensionManageTabSwitched('primary', tab === 'installed' ? 'installed' : 'market');
   }
 
   function selectInstalledTab(tab: InstalledKindTab): void {
