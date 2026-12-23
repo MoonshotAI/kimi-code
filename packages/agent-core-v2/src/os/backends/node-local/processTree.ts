@@ -4,6 +4,7 @@ import type { ProcessTree, WindowsShell } from '#/os/interface/processTree';
 
 const isWindows: boolean = process.platform === 'win32';
 const TASKKILL_TIMEOUT_MS = 5_000;
+const RECORDED_START_SLACK_MS = 10_000;
 
 export const SHELL_ID_ENV = 'KIMI_CODE_SHELL_ID';
 
@@ -56,12 +57,13 @@ for pass in 1 2 3 4 5; do
   [ -z "$trees" ] || "$taskkill" /T /F $trees
   [ -z "$leaves" ] || kill -KILL $leaves
 done
-[ -n "$ended" ] || exec "$taskkill" /T /F /PID "$2"
-exit 0`;
+[ -z "$ended" ] || exit 0
+[ -n "$2" ] || exit 1
+exec "$taskkill" /T /F /PID "$2"`;
 
-function stopShellCommand(shell: WindowsShell, pid: number): { args: string[]; env: NodeJS.ProcessEnv } {
+function stopShellCommand(shell: WindowsShell, pid: number | undefined): { args: string[]; env: NodeJS.ProcessEnv } {
   return {
-    args: ['-c', STOP_SHELL_SCRIPT, 'stop', `${SHELL_ID_ENV}=${shell.id}`, String(pid)],
+    args: ['-c', STOP_SHELL_SCRIPT, 'stop', `${SHELL_ID_ENV}=${shell.id}`, pid === undefined ? '' : String(pid)],
     // Keep MSYS from rewriting `/T` into a path, and the user's startup file from running.
     env: { ...process.env, MSYS2_ARG_CONV_EXCL: '*', MSYS_NO_PATHCONV: '1', BASH_ENV: '' },
   };
@@ -78,6 +80,35 @@ function orphanSweepArgs(killedPids: readonly number[], startedAtMs: number): st
     '$all | Where-Object { $killed -contains $_.ParentProcessId -and $live -notcontains $_.ParentProcessId -and $_.CreationDate -ge $since } | ForEach-Object { taskkill /T /F /PID $_.ProcessId }',
   ].join('; ');
   return ['-NoProfile', '-NonInteractive', '-Command', script];
+}
+
+function recordedTaskkillArgs(tree: ProcessTree): string[] {
+  const script = [
+    `$root = Get-CimInstance Win32_Process -Filter "ProcessId = ${tree.pid}"`,
+    `$until = [DateTimeOffset]::FromUnixTimeMilliseconds(${tree.startedAtMs + RECORDED_START_SLACK_MS}).LocalDateTime`,
+    `if ($root -and $root.ParentProcessId -eq ${tree.parentPid} -and $root.CreationDate -le $until) { taskkill /T /F /PID ${tree.pid} }`,
+  ].join('; ');
+  return ['-NoProfile', '-NonInteractive', '-Command', script];
+}
+
+function recordedRootArgs(tree: ProcessTree): string[] {
+  return ['-o', 'etime=', '-p', String(tree.pid)];
+}
+
+type RecordedRoot = 'running' | 'exited' | 'replaced';
+
+function recordedRootFrom(tree: ProcessTree, status: number | null, output: string): RecordedRoot {
+  if (status === null) return 'replaced';
+  const elapsed = /^\s*(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+)\s*$/.exec(output);
+  if (status !== 0 || elapsed === null) return 'exited';
+  const [days, hours, minutes, seconds] = elapsed.slice(1).map((part) => Number(part ?? 0)) as [number, number, number, number];
+  const startedAtMs = Date.now() - (((days * 24 + hours) * 60 + minutes) * 60 + seconds) * 1_000;
+  return startedAtMs <= tree.startedAtMs + RECORDED_START_SLACK_MS ? 'running' : 'replaced';
+}
+
+function killRecordedRoot(tree: ProcessTree, root: RecordedRoot): void {
+  if (root === 'running') killProcessTreeSync(tree);
+  else if (root === 'exited') signalLeftoverGroup(tree.pid, 'SIGKILL');
 }
 
 function killedPidsFrom(output: string, tree: ProcessTree): number[] {
@@ -188,4 +219,55 @@ export function killProcessTreeSync(tree: ProcessTree): void {
   } catch {
     signalReaches(tree.pid, 'SIGKILL');
   }
+}
+
+export async function killRecordedProcessTree(tree: ProcessTree): Promise<void> {
+  let output = '';
+  const onOutput = (chunk: string): void => {
+    output += chunk;
+  };
+  if (!isWindows) {
+    if (tree.leaderExited === true) {
+      signalLeftoverGroup(tree.pid, 'SIGKILL');
+      return;
+    }
+    const status = await runBounded('ps', recordedRootArgs(tree), onOutput);
+    killRecordedRoot(tree, recordedRootFrom(tree, status, output));
+    return;
+  }
+  if (tree.shell === undefined) {
+    await runBounded('powershell.exe', recordedTaskkillArgs(tree));
+    return;
+  }
+  const { args, env } = stopShellCommand(tree.shell, undefined);
+  if ((await runBounded(tree.shell.path, args, onOutput, env)) !== 0) {
+    await runBounded('powershell.exe', recordedTaskkillArgs(tree), onOutput);
+  }
+  await runBounded('powershell.exe', orphanSweepArgs(killedPidsFrom(output, tree), tree.startedAtMs));
+}
+
+export function killRecordedProcessTreeSync(tree: ProcessTree): void {
+  const options: SpawnSyncOptions = { windowsHide: true, timeout: TASKKILL_TIMEOUT_MS };
+  const captured: SpawnSyncOptions = { ...options, stdio: ['ignore', 'pipe', 'ignore'] };
+  if (!isWindows) {
+    if (tree.leaderExited === true) {
+      signalLeftoverGroup(tree.pid, 'SIGKILL');
+      return;
+    }
+    const probe = spawnSync('ps', recordedRootArgs(tree), captured);
+    killRecordedRoot(tree, recordedRootFrom(tree, probe.error === undefined ? probe.status : null, String(probe.stdout ?? '')));
+    return;
+  }
+  if (tree.shell === undefined) {
+    spawnSync('powershell.exe', recordedTaskkillArgs(tree), { ...options, stdio: 'ignore' });
+    return;
+  }
+  const { args, env } = stopShellCommand(tree.shell, undefined);
+  const stopped = spawnSync(tree.shell.path, args, { ...captured, env });
+  let output = String(stopped.stdout ?? '');
+  if (stopped.status !== 0) output += String(spawnSync('powershell.exe', recordedTaskkillArgs(tree), captured).stdout ?? '');
+  spawnSync('powershell.exe', orphanSweepArgs(killedPidsFrom(output, tree), tree.startedAtMs), {
+    ...options,
+    stdio: 'ignore',
+  });
 }
