@@ -125,7 +125,7 @@ function toggleDropdown(targetSid?: string): void {
   const opening = nativeModelMenu?.available && !isMobile.value && modelPillRef.value !== null
     ? !nativeModelMenu.open.value
     : !dropdownOpen.value;
-  if (opening) void refreshAllProviders();
+  if (opening) void (targetSid === undefined ? refreshAllProviders() : refreshAllProviders(targetSid));
   if (nativeModelMenu?.available && !isMobile.value && modelPillRef.value !== null) {
     closePermDropdown();
     contextUsage.value?.close();

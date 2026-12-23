@@ -21,6 +21,7 @@ export interface OperationFailureOptions {
   title?: string;
   message?: string;
   sessionId?: string;
+  sessionTitle?: string;
 }
 
 export type OperationFailureReporter = (
