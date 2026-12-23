@@ -10,33 +10,33 @@ import {
   type BackendName,
   type DevBackendState,
 } from '../api/devBackend';
-import { logWarn } from '@moonshot-ai/app-core/lib';
+import { logWarn } from '../core/lib';
 import {
   openTabAttention,
   canDropWorkspaceFolders,
   extractDroppedFolderPaths,
   looksLikeFolderDrag,
-} from '@moonshot-ai/app-core/lib';
-import { SearchSessionsDialog } from '@moonshot-ai/app-components';
+} from '../core/lib';
+import { SearchSessionsDialog } from '../features';
 import UpdateIndicator from './UpdateIndicator.vue';
 import DebugMenu from './DebugMenu.vue';
 import UserMenu from './UserMenu.vue';
 import HistoryNavButtons from './window/HistoryNavButtons.vue';
-import { PluginQuickActionsMenu, RcDeviceSwitcher, SessionListPanel, useAnchoredMenu } from '@moonshot-ai/app-components';
-import { hasCustomTitleBar, hasDesktopBridge, isLinuxDesktop, isMacosDesktop } from '@moonshot-ai/app-core/lib';
+import { PluginQuickActionsMenu, RcDeviceSwitcher, SessionListPanel, useAnchoredMenu } from '../features';
+import { hasCustomTitleBar, hasDesktopBridge, isLinuxDesktop, isMacosDesktop } from '../core/lib';
 import type { WorkspaceView } from '../types';
 import { useVibrancy } from '../composables/useVibrancy';
 import { resolvePluginIcon, useFailedIconUrls } from '../composables/usePluginIcons';
-import { useSessionMentions, useSidebarTabs } from '@moonshot-ai/app-core/composables';
+import { useSessionMentions, useSidebarTabs } from '../core/composables';
 import { resolvedBindingKeys, shortcutTooltip } from '../composables/useShortcuts';
 import { canOpenDirectoryInNative, openDirectoryInNative } from '../lib/nativeOpenIn';
-import { useKimiWebClient } from '@moonshot-ai/app-client/client';
-import { useExtensionsNavigation, useSessionViews, useWorkspaceViews } from '@moonshot-ai/app-client/composables';
-import { useUiPlugins, type UiPluginPageEntry } from '@moonshot-ai/app-client/plugins';
-import { sessionViewsStore, sessionsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
-import { track } from '@moonshot-ai/app-client/contracts';
+import { useKimiWebClient } from '../client/client';
+import { useExtensionsNavigation, useSessionViews, useWorkspaceViews } from '../client/composables';
+import { useUiPlugins, type UiPluginPageEntry } from '../client/plugins';
+import { sessionViewsStore, sessionsStore, workspacesStore } from '../client/stores';
+import { track } from '../client/contracts';
 import type { SessionCreatedSource } from '../../shared/track-events';
-import { Icon, IconButton, Kbd, Menu, MenuItem, Pill, SegmentedControl } from '@moonshot-ai/app-ui';
+import { Icon, IconButton, Kbd, Menu, MenuItem, Pill, SegmentedControl } from '../ui';
 
 const { t } = useI18n();
 
@@ -1007,6 +1007,6 @@ function onLogoClick(): void {
 }
 </style>
 
-<style scoped src="@moonshot-ai/app-components/sidebar-row-button.css"></style>
+<style scoped src="../features/sidebar/sidebar-row-button.css"></style>
 
-<style scoped src="@moonshot-ai/app-components/drop-card.css"></style>
+<style scoped src="../features/lib/drop-card.css"></style>

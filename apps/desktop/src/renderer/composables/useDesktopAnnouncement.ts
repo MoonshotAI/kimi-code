@@ -1,5 +1,5 @@
 import { shallowRef } from 'vue';
-import type { DesktopAnnouncement, DesktopAnnouncementButton } from '@moonshot-ai/app-core/api';
+import type { DesktopAnnouncement, DesktopAnnouncementButton } from '../core/api';
 import { getKimiWebApi } from '../api';
 import { preloadAnnouncementMedia } from '../lib/desktopAnnouncement';
 import { track } from '../lib/track';

@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Favicon, Icon, Kbd, MenuItem } from '@moonshot-ai/app-ui';
-import type { PanelLauncherType } from '@moonshot-ai/app-client/panel';
-import { useIsMobile } from '@moonshot-ai/app-client/composables';
-import { useUiPlugins, type UiPluginPanelEntry } from '@moonshot-ai/app-client/plugins';
+import { Favicon, Icon, Kbd, MenuItem } from '../../ui';
+import type { PanelLauncherType } from '../../client/panel';
+import { useIsMobile } from '../../client/composables';
+import { useUiPlugins, type UiPluginPanelEntry } from '../../client/plugins';
 import { panelLauncherItems } from '../../lib/panelLauncher';
 import { resolvePluginIcon, useFailedIconUrls } from '../../composables/usePluginIcons';
 

@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { createApp, defineComponent, nextTick, ref, type App } from 'vue';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { useConfirmDialog } from '../../src/renderer/client/composables';
+import { createKimiI18n } from '../../src/renderer/i18n';
 import BrowserOverlayConfirmHost from '../../src/renderer/components/browser-overlay/BrowserOverlayConfirmHost.vue';
 import BrowserOverlayMenu from '../../src/renderer/components/browser-overlay/BrowserOverlayMenu.vue';
 import { registerBrowserOverlayDialog } from '../../src/renderer/lib/browserOverlayDialog';

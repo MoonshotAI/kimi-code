@@ -22,7 +22,6 @@ on:
       - '.github/workflows/desktop-ci.yml'
       - '.github/actions/setup-windows-test-bash/**'
       - 'apps/desktop/**'
-      - 'packages/app-*/**'
       - 'patches/**'
 
 permissions:

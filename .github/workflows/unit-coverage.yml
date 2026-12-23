@@ -33,7 +33,7 @@ jobs:
         id: instrumented
         continue-on-error: true
         run: >-
-          pnpm exec vitest run --exclude='**/test/reconnect/**'
+          pnpm exec vitest run --exclude='**/tests/renderer/core/reconnect/**'
           --coverage --coverage.reportOnFailure --coverage.reporter=json-summary --coverage.reporter=json --coverage.reportsDirectory=.tmp/unit-coverage
           --reporter=default --reporter=json --outputFile.json=.tmp/unit-tests/vitest.json
       - name: Run the pi-tui suite, which Vitest cannot run, with coverage

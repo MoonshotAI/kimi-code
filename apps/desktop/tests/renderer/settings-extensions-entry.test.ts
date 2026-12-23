@@ -7,19 +7,19 @@ import {
   resetKimiClientDeps,
   setKimiClientDeps,
   startKimiClient,
-} from '@moonshot-ai/app-client/client';
-import { clientPinia } from '@moonshot-ai/app-client/stores';
-import { createFakeKimiWebApi } from '@moonshot-ai/app-client/testing';
-import { KimiI18nKey } from '@moonshot-ai/app-i18n';
-import { IconResolverKey } from '@moonshot-ai/app-ui';
+} from '../../src/renderer/client/client';
+import { clientPinia } from '../../src/renderer/client/stores';
+import { createFakeKimiWebApi } from '../../src/renderer/client/testing';
+import { KimiI18nKey } from '../../src/renderer/i18n';
+import { IconResolverKey } from '../../src/renderer/ui';
 import SettingsDialog from '../../src/renderer/components/settings/SettingsDialog.vue';
-import { i18n } from '../../src/renderer/i18n';
+import { i18n } from '../../src/renderer/locale';
 import { rendererTrackEventSchema } from '../../src/shared/track-events';
 
 const mocks = vi.hoisted(() => ({ track: vi.fn() }));
 
 vi.mock('../../src/renderer/lib/track', () => ({ track: mocks.track }));
-vi.mock('@moonshot-ai/app-markdown', () => ({
+vi.mock('../../src/renderer/markdown', () => ({
   Markdown: defineComponent({ render: () => h('div') }),
   HistoryImageCacheKey: Symbol('HistoryImageCache'),
   createHistoryImageCache: () => ({}),
