@@ -1872,6 +1872,169 @@ describe('KimiTUI resume message replay', () => {
     expect(transcript).not.toContain('final text 0');
     expect(transcript).toContain('final text 4');
   });
+
+  function shown(driver: ReplayDriver): string {
+    return stripAnsi(driver.state.transcriptContainer.render(140).join('\n'));
+  }
+
+  it('brings back shell commands, plugin commands, thinking and hook notes in the order they happened', async () => {
+    const release: PromptOrigin = {
+      kind: 'plugin_command',
+      activationId: 'act-1',
+      pluginId: 'demo',
+      commandName: 'release',
+      commandArgs: 'v2',
+      trigger: 'user-slash',
+    };
+    const driver = await replayIntoDriver([
+      message('user', [{ type: 'text', text: '<bash-input>\ngit status &amp;&amp; ls\n</bash-input>' }], {
+        origin: { kind: 'shell_command', phase: 'input' },
+      }),
+      message('user', [{ type: 'text', text: '<bash-stdout>working tree clean</bash-stdout><bash-stderr></bash-stderr>' }], {
+        origin: { kind: 'shell_command', phase: 'output' },
+      }),
+      message(
+        'user',
+        [
+          {
+            type: 'text',
+            text: '<hook_result hook_event="UserPromptSubmit">\nTag must be signed.\n</hook_result>',
+            meta: { contentType: 'text/xml', source: 'user prompt submit hook' },
+          } as ContentPart,
+          { type: 'text', text: 'Expanded release instructions' },
+        ],
+        { origin: release },
+      ),
+      message('user', [{ type: 'text', text: 'Expanded release instructions' }], { origin: release }),
+      message('assistant', [
+        { type: 'think', think: 'Look for the last tag.' },
+        { type: 'think', think: 'Redacted reasoning', hidden: true } as ContentPart,
+        { type: 'text', text: 'Tagged v2.' },
+      ]),
+    ]);
+
+    expect(shown(driver)).toMatch(
+      /\$ git status && ls[^]*working tree clean[^]*\/demo:release\s+v2[^]*UserPromptSubmit hook[^]*Tag must be signed\.[^]*Look for the last tag\.[^]*Tagged v2\./,
+    );
+    expect(shown(driver).split('/demo:release')).toHaveLength(2);
+    expect(shown(driver)).not.toContain('Expanded release instructions');
+    expect(shown(driver)).not.toContain('Redacted reasoning');
+  });
+
+  it('keeps reminders and instructions meant only for the model out of the restored conversation', async () => {
+    const driver = await replayIntoDriver([
+      message('system', [{ type: 'text', text: 'You are a careful engineer.' }]),
+      message('user', [{ type: 'text', text: '<system-reminder>\nThe todo list is stale.\n</system-reminder>' }], {
+        origin: { kind: 'injection', variant: 'todo_list_reminder' },
+      }),
+      message('user', [{ type: 'text', text: 'Fix the parser' }], { origin: { kind: 'user' } }),
+      { time: REPLAY_TIME, type: 'config_updated', config: { modelAlias: 'k2' } },
+      message('assistant', [{ type: 'text', text: 'Fixed.' }]),
+    ]);
+
+    expect(shown(driver)).toMatch(/Fix the parser[^]*Fixed\./);
+    expect(shown(driver)).not.toContain('careful engineer');
+    expect(shown(driver)).not.toContain('todo list is stale');
+    expect(driver.state.transcriptEntries.filter((entry) => entry.kind === 'user')).toHaveLength(1);
+  });
+
+  it.each([
+    ['rejected', 'Use a dry run first', 'Rejected: run command — "Use a dry run first"'],
+    ['cancelled', undefined, 'Cancelled: run command'],
+  ] as const)('restores that a command was %s', async (decision, feedback, line) => {
+    const driver = await replayIntoDriver([
+      {
+        time: REPLAY_TIME,
+        type: 'approval_result',
+        record: { turnId: 0, toolCallId: 'call_bash', action: 'run command', toolName: 'Bash', result: { decision, feedback } },
+      },
+    ]);
+
+    expect(shown(driver)).toContain(line);
+  });
+
+  it('replaces a plan the user walked away from with a note and what they said', async () => {
+    const driver = await replayIntoDriver([
+      message('assistant', [], { toolCalls: [toolCall('call_plan', 'ExitPlanMode', { plan: '# Rewrite everything' })] }),
+      {
+        time: REPLAY_TIME,
+        type: 'approval_result',
+        record: {
+          turnId: 0,
+          toolCallId: 'call_plan',
+          action: 'Review plan',
+          toolName: 'ExitPlanMode',
+          result: { decision: 'cancelled', feedback: 'Later' },
+        },
+      },
+    ]);
+
+    expect(shown(driver)).toMatch(/Plan review cancelled\s+Feedback: Later/);
+    expect(shown(driver)).not.toContain('Rewrite everything');
+  });
+
+  it('restores tool calls whose arguments were cut off and whose result is an image', async () => {
+    const driver = await replayIntoDriver([
+      message('user', [{ type: 'text', text: 'Look at the chart' }], { origin: { kind: 'user' } }),
+      message('assistant', [], {
+        toolCalls: [
+          { type: 'function', id: 'call_cut', name: 'Bash', arguments: '{"command":"npm te' },
+          { type: 'function', id: 'call_list', name: 'Bash', arguments: '["npm test"]' },
+          toolCall('call_image', 'ReadMediaFile', { path: 'chart.png' }),
+        ],
+      }),
+      message('tool', [{ type: 'text', text: 'Invalid arguments' }], { toolCallId: 'call_cut', isError: true }),
+      message('tool', [{ type: 'text', text: 'Invalid list' }], { toolCallId: 'call_list', isError: true }),
+      message(
+        'tool',
+        [
+          { type: 'text', text: '<image path="chart.png">' },
+          { type: 'image_url', imageUrl: { url: 'data:image/png;base64,QUFBQUFBQUE=' } },
+          { type: 'text', text: '</image>' },
+        ],
+        { toolCallId: 'call_image' },
+      ),
+      message('assistant', [{ type: 'text', text: 'Sales went up.' }]),
+    ]);
+
+    expect(shown(driver)).toMatch(/Look at the chart[^]*Invalid arguments[^]*Invalid list[^]*chart\.png[^]*image\/png[^]*Sales went up\./);
+    expect(shown(driver)).not.toContain('QUFBQUFBQUE');
+    expect(shown(driver)).not.toContain('Failed to replay');
+  });
+
+  it.each<[string, ContentPart, string]>([
+    ['a video', { type: 'video_url', videoUrl: { url: 'kimi-file://f_1' } }, '[video]'],
+    ['a recording', { type: 'audio_url', audioUrl: { url: 'data:audio/wav;base64,QUFB' } }, '[audio audio/wav, 3 B]'],
+  ])('shows %s the user sent as a placeholder', async (_what, part, placeholder) => {
+    const driver = await replayIntoDriver([
+      message('user', [{ type: 'text', text: 'Watch this ' }, part], { origin: { kind: 'user' } }),
+    ]);
+
+    expect(shown(driver)).toContain(`Watch this ${placeholder}`);
+  });
+
+  it.each<[string, Role, string, RegExp]>([
+    ['is not wrapped at all', 'user', 'Lint failed in a.ts', /Stop hook blocked[^]*Lint failed in a\.ts/],
+    ['was saved as a reply', 'assistant', 'Lint failed in a.ts', /Stop hook blocked[^]*Lint failed in a\.ts/],
+    [
+      'has other text before the wrapper',
+      'user',
+      'Lint failed\n<hook_result hook_event="PostToolUse">\nsee a.ts\n</hook_result>',
+      /Stop hook blocked[^]*Lint failed[^]*see a\.ts/,
+    ],
+    [
+      'names its own event',
+      'user',
+      '<hook_result hook_event="PostToolUse">\nsee a.ts\n</hook_result>',
+      /PostToolUse hook blocked[^]*see a\.ts/,
+    ],
+  ])('keeps the whole text of an old hook note that %s', async (_case, role, text, note) => {
+    const driver = await replayIntoDriver([
+      message(role, [{ type: 'text', text }], { origin: { kind: 'hook_result', event: 'Stop', blocked: true } }),
+    ]);
+
+    expect(shown(driver)).toMatch(note);
+  });
 });
 
 describe('replayBackgroundProjection', () => {
