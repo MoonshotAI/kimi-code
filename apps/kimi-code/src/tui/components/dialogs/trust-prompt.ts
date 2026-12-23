@@ -309,7 +309,7 @@ export class TrustPromptComponent extends ElementDialog<PromptElements> {
     );
     const spacer = new Box();
     const body = new ScrollView();
-    body.style.scrollbarWidth = 'none';
+    body.style.overflowY = 'hidden';
     body.append(content, spacer);
     const pageNote = singleLine('', { color: themeColor('textMuted') });
     const options = OPTIONS.map(({ label }) => choiceLine(label));

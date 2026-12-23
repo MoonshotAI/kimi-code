@@ -85,7 +85,7 @@ vi.mock('@xterm/xterm', () => ({
 vi.mock('@xterm/addon-fit', () => ({ FitAddon: class { proposeDimensions() { return { cols: 134, rows: 16 }; } } }));
 vi.mock('@xterm/addon-web-links', () => ({ WebLinksAddon: class { dispose() {} } }));
 vi.mock('@xterm/addon-webgl', () => ({ WebglAddon: class { onContextLoss() {} } }));
-vi.mock('@moonshot-ai/app-client/composables', () => ({ useWorkspaceViews: () => ({ visibleWorkspace: ref(null) }) }));
+vi.mock('../../src/renderer/client/composables', () => ({ useWorkspaceViews: () => ({ visibleWorkspace: ref(null) }) }));
 
 it('waits for a nonzero, settled viewport and fits the display before the native shell starts', async () => {
   const bridge = fixture();

@@ -1,7 +1,10 @@
+import { delimiter, dirname } from 'node:path';
+
 import {
   bash,
   call,
   createGoal,
+  glob,
   httpError,
   say,
   write,
@@ -9,6 +12,7 @@ import {
   type ScriptedStep,
   type Step,
 } from '@moonshot-ai/testkit/model';
+import { rgPath } from '@vscode/ripgrep';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
@@ -113,6 +117,25 @@ describe('before a tool call runs', () => {
         policy_name: 'user-configured-deny', decision: 'deny',
       }),
     ]);
+  });
+
+  it.each([
+    ['secrets/**', 'deny'],
+    ['./secrets/**', 'deny'],
+    ['././/secrets/**', 'deny'],
+    ['/secrets/**', 'deny'],
+    ['<project>/secrets/**', 'deny'],
+    ['<project>/./secrets/keys/*', 'deny'],
+    ['src/**', 'run'],
+    ['<project>/src/**', 'run'],
+    ['<project>/src/secrets/**', 'run'],
+    ['<project>-old/secrets/**', 'run'],
+  ])('a rule that protects a folder decides about the file search %s: %s', async (pattern, expected) => {
+    vi.stubEnv('PATH', `${dirname(rgPath)}${delimiter}${process.env['PATH']}`);
+    const { ran } = await attempt(glob({ pattern: pattern.replace('<project>', process.cwd().replaceAll('\\', '/')) }), {
+      mode: 'yolo', rules: [rule('deny', 'Glob(secrets/**)', 'Keys stay private.')],
+    });
+    expect(ran).toBe(expected === 'run');
   });
 
   it('the user is asked, and the call runs once approved', async () => {

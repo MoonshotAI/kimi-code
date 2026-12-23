@@ -6,6 +6,7 @@ import { CellBuffer } from "../src/dom/cell-buffer.ts";
 import { paintDocument, TuiDocument } from "../src/dom/document.ts";
 import { Box, CellCanvas, type Element, type PaintContext, ScrollView } from "../src/dom/element.ts";
 import { layoutDocument } from "../src/dom/layout.ts";
+import { TextBlock } from "../src/dom/text.ts";
 import { visibleWidth } from "../src/utils.ts";
 
 /** A canvas that wraps its lines, and says so when they change. */
@@ -125,6 +126,20 @@ function randomLines(random: Random): string[] {
 	return Array.from({ length: random.int(0, 4) }, () => "x".repeat(random.int(0, 30)));
 }
 
+function randomText(random: Random): TextBlock {
+	const block = new TextBlock(randomWords(random));
+	if (random.chance(0.7)) block.style.textWrap = "nowrap";
+	if (random.chance(0.2)) block.style.textOverflow = "ellipsis";
+	if (random.chance(0.1)) block.style.width = random.int(0, 20);
+	return block;
+}
+
+function randomWords(random: Random): string {
+	return randomLines(random)
+		.map((line) => line.replaceAll("xxxxx", "words "))
+		.join("\n");
+}
+
 const switchChoices = new WeakMap<WidthSwitch, readonly (readonly [Element, number])[]>();
 const tableCells = new WeakMap<MarkdownTable, readonly (readonly string[])[]>();
 
@@ -150,6 +165,7 @@ function randomTree(random: Random, depth: number): Element {
 			const cell = () => Array.from({ length: random.int(0, 3) }, () => "x".repeat(random.int(1, 5))).join(" ");
 			return tableOf(Array.from({ length: random.int(1, 3) }, () => Array.from({ length: columns }, cell)));
 		}
+		if (random.chance(0.4)) return randomText(random);
 		return random.chance(0.3) ? new LiveCanvas(...randomLines(random)) : new TextCanvas(...randomLines(random));
 	}
 	if (random.chance(0.15)) {
@@ -170,14 +186,17 @@ function randomTree(random: Random, depth: number): Element {
 	if (random.chance(0.3)) box.style.paddingRight = random.int(0, 2);
 	if (random.chance(0.4)) box.style.paddingBottom = random.int(0, 2);
 	if (box instanceof ScrollView) {
-		box.style.flexBasis = 0;
-		box.style.flexGrow = 1;
+		if (random.chance(0.7)) Object.assign(box.style, { flexBasis: 0, flexGrow: 1 });
+		if (random.chance(0.5)) box.style.overflowX = "auto";
 	}
 	for (let count = random.int(0, 4); count > 0; count--) {
 		const child = randomTree(random, depth + 1);
 		if (random.chance(0.3)) child.style.flexGrow = random.int(0, 2);
 		if (random.chance(0.3)) child.style.flexBasis = random.chance(0.5) ? "auto" : random.int(0, 6);
 		if (random.chance(0.2)) child.style.maxHeight = random.int(0, 6);
+		if (random.chance(0.3)) child.style.flexShrink = random.int(0, 2);
+		if (random.chance(0.2)) child.style.minHeight = random.int(0, 3);
+		if (random.chance(0.2)) child.style[random.pick(["width", "maxWidth"])] = random.int(0, 30);
 		if (random.chance(0.1)) child.hidden = true;
 		box.append(child);
 	}
@@ -207,9 +226,13 @@ function copyOf(element: Element): Element {
 		const canvas = element instanceof LiveCanvas ? new LiveCanvas(...element.lines) : new TextCanvas(...element.lines);
 		return styledLike(canvas, element);
 	}
+	if (element instanceof TextBlock) return styledLike(new TextBlock(element.textContent), element);
 	const box = element as Box;
 	const copy = styledLike(box instanceof ScrollView ? new ScrollView() : new Box(), box);
-	if (copy instanceof ScrollView) copy.scrollTop = (box as ScrollView).scrollTop;
+	if (copy instanceof ScrollView) {
+		copy.scrollLeft = (box as ScrollView).scrollLeft;
+		copy.scrollTop = (box as ScrollView).scrollTop;
+	}
 	copy.append(...box.children.map((child) => copyOf(child)));
 	return copy;
 }
@@ -232,6 +255,15 @@ function rectsOf(root: Element) {
 	return elementsOf(root).map((element) => element.getBoundingClientRect());
 }
 
+/** What each view that shows says about its scrolling; one that does not show keeps what it said last. */
+function scrollsOf(root: Element) {
+	return elementsOf(root).flatMap((element) =>
+		element instanceof ScrollView && element.getBoundingClientRect().width > 0
+			? [[element.scrollLeft, element.scrollWidth, element.scrollTop, element.scrollHeight]]
+			: [],
+	);
+}
+
 function mutate(random: Random, root: Element): void {
 	const elements = changeableElementsOf(root);
 	for (const element of elements) {
@@ -246,9 +278,10 @@ function mutate(random: Random, root: Element): void {
 	const element = random.pick(elements);
 	const moves =
 		element !== root && !(element.parent instanceof WidthSwitch || element.parent instanceof MarkdownQuote);
-	switch (random.int(0, 8)) {
+	switch (random.int(0, 10)) {
 		case 0:
 			if (element instanceof TextCanvas) element.setLines(...randomLines(random));
+			if (element instanceof TextBlock) element.textContent = randomWords(random);
 			return;
 		case 1:
 			if (element !== root) element.hidden = !element.hidden;
@@ -274,6 +307,16 @@ function mutate(random: Random, root: Element): void {
 			return;
 		case 7:
 			if (element instanceof ScrollView) element.scrollTop = random.int(0, 20);
+			if (element instanceof ScrollView) element.scrollLeft = random.int(0, 20);
+			return;
+		case 8:
+			element.style.flexShrink = random.chance(0.3) ? undefined : random.int(0, 2);
+			if (moves) element.style.width = random.chance(0.6) ? undefined : random.int(0, 30);
+			return;
+		case 9:
+			if (element instanceof ScrollView) element.style.overflowX = random.pick(["auto", "hidden"]);
+			if (element instanceof TextBlock) element.style.textWrap = random.pick(["wrap", "nowrap"]);
+			if (element instanceof TextBlock) element.style.textOverflow = random.pick(["clip", "ellipsis"]);
 			return;
 		default:
 			if (element instanceof Box) element.style.paddingTop = random.int(0, 2);
@@ -514,6 +557,7 @@ describe("incremental layout", () => {
 				fresh.document.root.append(copy);
 				assert.deepStrictEqual(incremental, fresh.render(), label);
 				assert.deepStrictEqual(rectsOf(root), rectsOf(copy), label);
+				assert.deepStrictEqual(scrollsOf(root), scrollsOf(copy), label);
 			}
 		}
 	});

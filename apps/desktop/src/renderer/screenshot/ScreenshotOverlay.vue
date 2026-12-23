@@ -1,11 +1,11 @@
 <script setup lang="ts">
-import { Button, Icon, IconButton, isImeKeyEvent, Kbd, resetImeComposition, SegmentedControl, Tooltip } from '@moonshot-ai/app-ui';
-import type { IconName } from '@moonshot-ai/app-ui/icons';
+import { Button, Icon, IconButton, isImeKeyEvent, Kbd, resetImeComposition, SegmentedControl, Tooltip } from '../ui';
+import type { IconName } from '../ui/icons/icons';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { ScreenshotEditor } from './editor';
 import { exportScreenshot } from './export';
-import { bindingKeyNames } from '@moonshot-ai/app-core/lib';
+import { bindingKeyNames } from '../core/lib';
 import ScreenshotLoupe from './ScreenshotLoupe.vue';
 import { LatestFrameScheduler } from './latest-frame';
 import {
@@ -1067,7 +1067,7 @@ onBeforeUnmount(() => {
         </label>
       </div>
       <div class="shot__comment">
-        <textarea id="shot-comment" v-model="comment" rows="1" :disabled="busy" maxlength="20000" :aria-label="s.writeComment" :placeholder="s.comment" @keydown="onCommentKeydown" />
+        <textarea id="shot-comment" v-model="comment" class="ui-field-surface" rows="1" :disabled="busy" maxlength="20000" :aria-label="s.writeComment" :placeholder="s.comment" @keydown="onCommentKeydown" />
       </div>
       <div class="shot__conversation-actions" role="group" :aria-label="s.add">
         <Tooltip :text="s.addHint">
@@ -1124,7 +1124,7 @@ onBeforeUnmount(() => {
 .shot__colors button.is-active { outline: 1px solid var(--shot-toolbar-text); outline-offset: 2px; }
 .shot__check input { accent-color: var(--shot-toolbar-text); }
 .shot__comment { padding: var(--space-2); }
-.shot__comment textarea { display: block; width: 100%; min-width: 0; field-sizing: content; min-height: calc(1lh + 2 * var(--space-1-5) + 2 * var(--p-hairline)); max-height: calc(4lh + 2 * var(--space-1-5) + 2 * var(--p-hairline)); resize: none; overflow-y: auto; overflow-wrap: anywhere; padding: var(--space-1-5) var(--space-2); border: var(--p-hairline) solid var(--color-line-strong); border-radius: var(--radius-sm); background: var(--color-surface-overlay); box-shadow: var(--shadow-xs); color: var(--color-text); font-family: var(--font-ui); font-size: var(--text-sm); line-height: var(--leading-normal); transition: border-color var(--duration-base) var(--ease-out), box-shadow var(--duration-base) var(--ease-out); }
+.shot__comment textarea { display: block; width: 100%; min-width: 0; field-sizing: content; min-height: calc(1lh + 2 * var(--space-1-5) + 2 * var(--p-hairline)); max-height: calc(4lh + 2 * var(--space-1-5) + 2 * var(--p-hairline)); resize: none; overflow-y: auto; overflow-wrap: anywhere; padding: var(--space-1-5) var(--space-2); transition: border-color var(--duration-base) var(--ease-out), box-shadow var(--duration-base) var(--ease-out); }
 .shot__comment textarea:placeholder-shown { height: calc(1lh + 2 * var(--space-1-5) + 2 * var(--p-hairline)); }
 .shot__comment textarea::placeholder { color: var(--color-text-faint); }
 .shot .shot__comment textarea:focus { outline: none; border-color: var(--color-composer-focus-line); box-shadow: var(--shadow-xs); }

@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createApp, h, nextTick, ref, type App } from 'vue';
-import { TERMINAL_ANSI_SLOTS, TERMINAL_MINIMUM_CONTRAST_RATIO } from '@moonshot-ai/app-ui';
+import { TERMINAL_ANSI_SLOTS, TERMINAL_MINIMUM_CONTRAST_RATIO } from '../../src/renderer/ui';
 import type { ITerminalOptions, ITheme } from '@xterm/xterm';
 
 const mocks = vi.hoisted(() => ({
@@ -64,7 +64,7 @@ vi.mock('@xterm/addon-webgl', () => ({
   },
 }));
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }));
-vi.mock('@moonshot-ai/app-core/composables', () => ({
+vi.mock('../../src/renderer/core/composables', () => ({
   useIsDark: () => {
     mocks.isDark ??= ref(false);
     return mocks.isDark;
@@ -73,10 +73,10 @@ vi.mock('@moonshot-ai/app-core/composables', () => ({
   effectiveFontPrefs: () => ({ families: [], size: 13 }),
   quoteFontFamily: (family: string) => family,
 }));
-vi.mock('@moonshot-ai/app-core/lib', () => ({
+vi.mock('../../src/renderer/core/lib', () => ({
   copyTextToClipboard: vi.fn(),
 }));
-vi.mock('@moonshot-ai/app-components', () => ({
+vi.mock('../../src/renderer/features', () => ({
   SelectionActionBubble: { template: '<div />' },
 }));
 vi.mock('../../src/renderer/composables/useNativeTerminal', () => ({
@@ -116,7 +116,7 @@ vi.mock('../../src/renderer/composables/useShortcuts', () => ({
 import TerminalView from '../../src/renderer/components/terminal/TerminalView.vue';
 
 const OPAQUE_HEX = /^#[\da-f]{6}$/i;
-const styleCss = readFileSync(resolve(import.meta.dirname, '../../../../packages/app-ui/src/style.css'), 'utf8');
+const styleCss = readFileSync(resolve(import.meta.dirname, '../../src/renderer/ui/style.css'), 'utf8');
 
 function extractProps(pattern: RegExp): Array<[string, string]> {
   const entries: Array<[string, string]> = [];

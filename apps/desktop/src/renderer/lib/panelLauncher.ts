@@ -1,9 +1,9 @@
 
-import type { Translator } from '@moonshot-ai/app-core/contracts';
-import { hasDesktopBridge } from '@moonshot-ai/app-core/lib';
-import { panelLauncherOrder, panelRegistry, type PanelLauncherType } from '@moonshot-ai/app-client/panel';
+import type { Translator } from '../core/contracts';
+import { hasDesktopBridge } from '../core/lib';
+import { panelLauncherOrder, panelRegistry, type PanelLauncherType } from '../client/panel';
 import { resolvedBindingKeys } from '../composables/useShortcuts';
-import { isDebugModeEnabled } from '@moonshot-ai/app-client/trace';
+import { isDebugModeEnabled } from '../client/lib/trace';
 import type { AppActionId } from '../../shared/action-ids';
 
 const RIGHT_PANEL_ACTIONS: ReadonlySet<AppActionId> = new Set([
@@ -38,6 +38,7 @@ export function panelLauncherShortcutKeys(type: PanelLauncherType): string[] {
 export interface PanelLauncherItem {
   type: PanelLauncherType;
   icon: string;
+  iconUrl?: string;
   label: string;
   keys: string[];
   disabled: boolean;

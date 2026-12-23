@@ -28,6 +28,7 @@ export interface SessionAgentConfig {
   swarm_mode?: boolean;
   tower_mode?: boolean;
   tower_base?: string;
+  plugin_dev_mode?: boolean;
   goal_objective?: string;
   goal_control?: 'pause' | 'resume' | 'cancel' | 'edit';
 }

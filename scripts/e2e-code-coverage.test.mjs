@@ -229,14 +229,14 @@ const UNIT_SUMMARY = {
   [`${ROOT}/packages/core/src/f.ts`]: unitFile([3, 2], [2, 0]),
   [`${ROOT}/packages/core/src/g.ts`]: unitFile([2, 2], [0, 0]),
   [`${ROOT}/packages/core/src/types.ts`]: unitFile([0, 0], [0, 0]),
-  [`${ROOT}/packages/app-ui/src/button.ts`]: unitFile([3, 0], [1, 0]),
+  [`${ROOT}/apps/desktop/src/renderer/core/button.ts`]: unitFile([3, 0], [1, 0]),
   [`${ROOT}/packages/testkit/src/model.ts`]: unitFile([3, 3], [1, 1]),
 };
 
 const JOBS = () => [
   {
     name: 'tui',
-    data: jobData({ 'packages/core/src/a.ts': true, 'packages/core/src/b.ts': true, 'packages/core/src/e.ts': true, 'packages/core/src/f.ts': false, 'packages/app-ui/src/button.ts': true }),
+    data: jobData({ 'packages/core/src/a.ts': true, 'packages/core/src/b.ts': true, 'packages/core/src/e.ts': true, 'packages/core/src/f.ts': false, 'apps/desktop/src/renderer/core/button.ts': true }),
   },
   { name: 'acp', data: jobData({ 'packages/core/src/b.ts': true }) },
 ];
@@ -252,7 +252,7 @@ function classCount(report, kind) {
 await test('sorts every product file by whether E2E and the unit tests called a function in it, and leaves out what E2E does not collect', () => {
   const report = codeCoverageReport({ jobs: JOBS(), unitSummary: UNIT_SUMMARY, root: ROOT, commit: 'abc' });
   assert.deepEqual(classes(report), {
-    'packages/app-ui/src/button.ts': 'not_collected',
+    'apps/desktop/src/renderer/core/button.ts': 'not_collected',
     'packages/core/src/a.ts': 'both',
     'packages/core/src/b.ts': 'e2e_only',
     'packages/core/src/c.ts': 'unit_only',
@@ -296,7 +296,7 @@ await test('writes the classes per package and the files nothing executed', () =
   assert.match(markdown, /E2E 和单测都执行到 1 个；只有 E2E 执行到 2 个；只有单测执行到 2 个；都没执行到 2 个。/);
   assert.match(markdown, /1 个文件只按单测算/);
   assert.match(markdown, /\| `packages\/core` \| 1 \| 2 \| 2 \| 2 \|/);
-  assert.doesNotMatch(markdown, /packages\/app-ui` \|/);
+  assert.doesNotMatch(markdown, /packages\/app-core` \|/);
   assert.match(markdown, /都没执行到的文件：\n\n- `packages\/core\/src\/d\.ts`\n- `packages\/core\/src\/f\.ts`/);
 });
 

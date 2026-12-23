@@ -19,6 +19,9 @@
 
 import { EventEmitter } from "events";
 import { decodePrintableKey, isKeyRelease, LEGACY_SEQUENCES, parseKey } from "./keys.ts";
+import { getGraphemeSegmenter } from "./utils.ts";
+
+const graphemeSegmenter = getGraphemeSegmenter();
 
 const ESC = "\x1b";
 const DEFAULT_SEQUENCE_TIMEOUT_MS = 50;
@@ -317,6 +320,26 @@ function extractCompleteSequences(buffer: string): { sequences: string[]; remain
 	}
 
 	return { sequences, remainder: "" };
+}
+
+/**
+ * Splits input that comes in one piece into the keys a terminal sends: escape sequences and characters. A sequence that
+ * the end of the input cuts off stays as it is, and "\r\n" is one Enter.
+ */
+export function splitInputSequences(data: string): string[] {
+	const { sequences, remainder } = extractCompleteSequences(data);
+	const keys: string[] = [];
+	let text = "";
+	for (const sequence of [...sequences, remainder]) {
+		if (sequence !== "" && !sequence.startsWith(ESC)) {
+			text += sequence;
+			continue;
+		}
+		for (const { segment } of graphemeSegmenter.segment(text)) keys.push(segment === "\r\n" ? "\r" : segment);
+		text = "";
+		if (sequence !== "") keys.push(sequence);
+	}
+	return keys;
 }
 
 export type StdinBufferOptions = {

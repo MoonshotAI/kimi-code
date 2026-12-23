@@ -1227,3 +1227,47 @@ describe('capabilitiesFromCustomEntry', () => {
     ).toEqual([]);
   });
 });
+
+describe('custom registry entries that cannot be used as written', () => {
+  it.each([
+    { upgrade: 'next', message: 'Invalid upgrade for model "chat": expected an object.' },
+    { upgrade: { model: ' ', migration_markdown: '' }, message: 'Invalid upgrade for model "chat": expected a non-empty target model.' },
+    { upgrade: { model: 'next' }, message: 'Invalid upgrade for model "chat": migration_markdown must be a string.' },
+  ])('explains a broken upgrade note: $message', async ({ upgrade, message }) => {
+    const body = { team: { id: 'team', name: 'Team', api: 'https://llm.example.test/v1', type: 'openai', models: { chat: { id: 'chat', upgrade } } } };
+
+    await expect(
+      fetchCustomRegistry(KOKUB_SOURCE, { fetchImpl: (async () => makeJsonResponse(body)) as typeof fetch }),
+    ).rejects.toThrow(message);
+  });
+
+  it('uses the output limit as context size when the registry gives no context size', () => {
+    const config: ManagedKimiConfigShape = { providers: {} };
+    applyCustomRegistryProvider(
+      config,
+      { id: 'team', name: 'Team', api: 'https://llm.example.test/v1', type: 'openai', models: { chat: { id: 'chat', limit: { output: 4096 } } } },
+      KOKUB_TARGET,
+    );
+
+    expect(config.models?.['team/chat']).toMatchObject({ maxContextSize: 4096, maxOutputSize: 4096 });
+  });
+
+  it('does not replace a provider the user signed in to, and forgets a removed default provider', () => {
+    const signedIn = { type: 'kimi', baseUrl: 'https://team.example.test', oauth: { storage: 'file', key: 'oauth/team' } } as const;
+    const config: ManagedKimiConfigShape = { providers: { team: { ...signedIn } }, defaultProvider: 'team' };
+
+    expect(() =>
+      applyCustomRegistryProvider(
+        config,
+        { id: 'team', name: 'Team', api: 'https://llm.example.test/v1', type: 'openai', models: {} },
+        KOKUB_TARGET,
+      ),
+    ).toThrow('Custom registry provider "team" is managed by OAuth; log out before importing it.');
+    expect(config.providers).toEqual({ team: signedIn });
+
+    removeCustomRegistryProvider(config, 'other');
+    expect(config['defaultProvider']).toBe('team');
+    removeCustomRegistryProvider(config, 'team');
+    expect(config['defaultProvider']).toBeUndefined();
+  });
+});

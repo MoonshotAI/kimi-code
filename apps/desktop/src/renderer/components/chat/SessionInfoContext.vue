@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Icon } from '@moonshot-ai/app-ui';
+import { Icon } from '../../ui';
 import {
   ContextSummaryBody,
   resolveContextUsageParts,
   type CompactPhase,
-} from '@moonshot-ai/app-components/support';
-import type { SessionContextInfoState } from '@moonshot-ai/app-client/stores';
+} from '../../features/support';
+import type { SessionContextInfoState } from '../../client/stores';
 
 const props = withDefaults(defineProps<{
   state?: SessionContextInfoState;

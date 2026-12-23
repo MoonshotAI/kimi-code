@@ -1,0 +1,500 @@
+import {
+  isDaemonApiError,
+  type GitChangeScope,
+  type GitFileChange,
+  type GitFileStatusCode,
+  type GitLineStats,
+  type GitRevisionChanges,
+  type TurnFileHistoryChange,
+} from '../../core/api';
+import { buildWholeFileDiffLines, parseDiff } from '../../core/client';
+import { logWarn, pathRelativeTo, resolveLocalPath } from '../../core/lib';
+import { getClientApi } from '../client/api';
+import {
+  changesScopeId,
+  changesStore,
+  changesViewKey,
+  fileStageState,
+  isGeneratedChangePath,
+  type ChangesPanelScope,
+  type TurnDiffUnavailable,
+} from '../stores/changes';
+
+const FS_PATH_NOT_FOUND_CODE = 40409;
+
+const viewControllers = new Map<string, AbortController>();
+const diffControllers = new Map<string, AbortController>();
+
+export interface ChangeFileSummary {
+  path: string;
+  sourcePath?: string;
+  originalPath?: string;
+  turnNumber?: number;
+  status: 'modified' | 'added' | 'deleted' | 'renamed' | 'conflicted' | 'untracked';
+  stagedState: 'all' | 'part' | 'none';
+  additions: number | null;
+  deletions: number | null;
+  binary?: boolean;
+  oversize?: boolean;
+  generated: boolean;
+}
+
+function isAbort(error: unknown): boolean {
+  return error instanceof Error && error.name === 'AbortError';
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function statusFromCode(code: GitFileStatusCode): ChangeFileSummary['status'] {
+  switch (code) {
+    case 'conflicted':
+      return 'conflicted';
+    case 'added':
+    case 'untracked':
+      return 'added';
+    case 'deleted':
+      return 'deleted';
+    case 'renamed':
+    case 'copied':
+      return 'renamed';
+    case 'modified':
+    case 'typechange':
+    case 'unchanged':
+      return 'modified';
+  }
+}
+
+function statsOf(
+  scope: ChangesPanelScope,
+  file: GitFileChange,
+): { additions: number | null; deletions: number | null; binary?: boolean } {
+  let stats: GitLineStats | undefined;
+  if (scope === 'staged' || scope === 'commit' || scope === 'branch') {
+    stats = file.stagedStats ?? file.uncommittedStats;
+  } else if (scope === 'unstaged') {
+    stats = file.unstagedStats;
+  } else if (file.worktreeStatus === 'untracked' && file.indexStatus === 'unchanged') {
+    stats = file.unstagedStats;
+  } else {
+    stats = file.uncommittedStats;
+  }
+  if (stats === undefined) {
+    const hasDetailed = file.stagedStats !== undefined || file.unstagedStats !== undefined;
+    return {
+      additions: hasDetailed ? 0 : null,
+      deletions: hasDetailed ? 0 : null,
+      binary: file.stagedStats?.binary === true || file.unstagedStats?.binary === true ? true : undefined,
+    };
+  }
+  return {
+    additions: stats.additions,
+    deletions: stats.deletions,
+    binary: stats.binary === true || file.stagedStats?.binary === true || file.unstagedStats?.binary === true ? true : undefined,
+  };
+}
+
+function summarizeGitFile(file: GitFileChange, scope: ChangesPanelScope): ChangeFileSummary | null {
+  const stageState = fileStageState(file);
+  if (scope === 'staged' && stageState === 'none') return null;
+  if (scope === 'unstaged' && file.worktreeStatus === 'unchanged') return null;
+
+  let status: ChangeFileSummary['status'];
+  if (file.indexStatus === 'conflicted' || file.worktreeStatus === 'conflicted') {
+    status = 'conflicted';
+  } else if (scope === 'unstaged') {
+    status = statusFromCode(file.worktreeStatus);
+  } else if (scope === 'staged' || scope === 'commit' || scope === 'branch') {
+    status = statusFromCode(file.indexStatus);
+  } else {
+    const code = file.worktreeStatus !== 'unchanged' ? file.worktreeStatus : file.indexStatus;
+    status = statusFromCode(code);
+  }
+
+  const stats = statsOf(scope, file);
+  return {
+    path: file.path,
+    originalPath: file.renamedFrom,
+    status,
+    stagedState: stageState,
+    additions: stats.additions,
+    deletions: stats.deletions,
+    binary: stats.binary,
+    generated: isGeneratedChangePath(file.path),
+  };
+}
+
+function relativeTurnPath(path: string, root: string | undefined, cwd: string | undefined): string {
+  const base = root ?? cwd;
+  if (!base || !/^(?:\/|[a-zA-Z]:[\\/]|\\\\)/.test(path)) return path.replace(/\\/g, '/');
+  const rel = pathRelativeTo(path, base);
+  return rel !== null && rel !== '' ? rel : path.replace(/\\/g, '/');
+}
+
+function summarizeTurnFile(
+  change: TurnFileHistoryChange,
+  root: string | undefined,
+  cwd: string | undefined,
+  turnNumber: number | null,
+): ChangeFileSummary {
+  const path = relativeTurnPath(change.path, root, cwd);
+  return {
+    path,
+    sourcePath: change.path,
+    turnNumber: turnNumber ?? undefined,
+    status: change.status,
+    stagedState: 'none',
+    additions: change.binary || change.oversize ? null : change.additions,
+    deletions: change.binary || change.oversize ? null : change.deletions,
+    binary: change.binary,
+    oversize: change.oversize,
+    generated: isGeneratedChangePath(path),
+  };
+}
+
+export function useChanges() {
+  const store = changesStore();
+
+  function effectiveBaseRef(key: string): string | undefined {
+    const view = store.viewOf(key);
+    return view.baseRef ?? view.status?.defaultBranch ?? undefined;
+  }
+
+  function changeFilesOf(key: string, cwd?: string): ChangeFileSummary[] {
+    const view = store.viewOf(key);
+    const root = key.split('\0')[1] || undefined;
+    if (view.scope === 'turn') {
+      const turnChanges = view.turnChanges;
+      if (!Array.isArray(turnChanges)) return [];
+      const singleTurn = view.turnNumbers.length === 1 ? view.turnNumbers[0]! : view.turnNumber;
+      const byPath = new Map<string, ChangeFileSummary>();
+      for (const change of turnChanges as readonly (TurnFileHistoryChange & { daemonTurnId?: number })[]) {
+        const item = summarizeTurnFile(change, root, cwd, change.daemonTurnId ?? singleTurn ?? null);
+        byPath.set(item.path, item);
+      }
+      return [...byPath.values()];
+    }
+    if (view.scope === 'commit' || view.scope === 'branch') {
+      const revision: GitRevisionChanges | null = view.revision;
+      if (!revision) return [];
+      return revision.files.flatMap((file) => {
+        const item = summarizeGitFile(file, view.scope);
+        return item === null ? [] : [item];
+      });
+    }
+    const status = view.status;
+    if (!status) return [];
+    if (Array.isArray(status.files)) {
+      return status.files.flatMap((file) => {
+        const item = summarizeGitFile(file, view.scope);
+        return item === null ? [] : [item];
+      });
+    }
+    return Object.entries(status.entries).map(([path, state]) => ({
+      path,
+      status: state === 'untracked' ? 'added' : state === 'conflicted' ? 'conflicted' : state === 'deleted' ? 'deleted' : state === 'renamed' ? 'renamed' : state === 'added' ? 'added' : 'modified',
+      stagedState: 'none',
+      additions: null,
+      deletions: null,
+      generated: isGeneratedChangePath(path),
+    }));
+  }
+
+  async function loadChanges(
+    sessionId: string,
+    opts?: { root?: string; refresh?: boolean; turnNumber?: number },
+  ): Promise<void> {
+    const root = opts?.root;
+    const key = changesViewKey(sessionId, root);
+    if (opts?.turnNumber !== undefined && store.viewOf(key).turnNumber !== opts.turnNumber) {
+      store.setScope(key, store.viewOf(key).scope, { turnNumber: opts.turnNumber });
+    }
+    const view = store.viewOf(key);
+    const scope = view.scope;
+    let commitSha = view.commitSha;
+    const seq = store.beginViewLoad(key, opts?.refresh === true);
+    viewControllers.get(key)?.abort();
+    const controller = new AbortController();
+    viewControllers.set(key, controller);
+    const signal = controller.signal;
+
+    try {
+      const api = getClientApi();
+      const statusPromise = api.getGitStatus(
+        sessionId,
+        {
+          root,
+          includePullRequest: scope !== 'commit' && scope !== 'branch' && scope !== 'turn',
+          includeUntracked: true,
+          includeFileDetails: true,
+          includeRepoOperation: true,
+          commitLimit: 50,
+          includeRefs: true,
+        },
+        { signal },
+      );
+
+      if (scope === 'turn') {
+        const turnNumber = view.turnNumber;
+        const segments = view.turnNumbers.length > 0 ? view.turnNumbers : turnNumber === null ? [] : [turnNumber];
+        const [status, segmentResults] = await Promise.all([
+          statusPromise.catch(() => null),
+          Promise.all(
+            segments.map(async (seg) => {
+              const result = await api.getTurnFileChanges(sessionId, seg, { signal });
+              if (result === 'unrecorded') return [];
+              return result.map((change) => ({ ...change, daemonTurnId: seg }));
+            }),
+          ),
+        ]);
+        if (signal.aborted || !store.isViewSeqCurrent(key, seq)) return;
+        if (status) store.viewOf(key).status = status;
+        store.commitTurnChanges(key, seq, segmentResults.flat());
+        store.applyDefaultCollapse(key, changeFilesOf(key).map((f) => f.path));
+        return;
+      }
+
+      const status = await statusPromise;
+      if (signal.aborted || !store.isViewSeqCurrent(key, seq)) return;
+      if (scope === 'commit' && !commitSha && status.commits && status.commits.length > 0) {
+        commitSha = status.commits[0]!.sha;
+        store.viewOf(key).commitSha = commitSha;
+      }
+
+      let revision: GitRevisionChanges | null = null;
+      if (scope === 'commit') {
+        if (commitSha) {
+          const res = await api.getGitStatus(
+            sessionId,
+            { root, includePullRequest: false, revision: { scope: 'commit', ref: commitSha } },
+            { signal },
+          );
+          revision = res.revision ?? null;
+        }
+      } else if (scope === 'branch') {
+        const base = view.baseRef ?? status.defaultBranch;
+        if (base) {
+          const res = await api.getGitStatus(
+            sessionId,
+            { root, includePullRequest: false, revision: { scope: 'branch', base } },
+            { signal },
+          );
+          revision = res.revision ?? null;
+        }
+      }
+      if (signal.aborted || !store.isViewSeqCurrent(key, seq)) return;
+      store.commitStatus(key, seq, status, revision);
+      store.applyDefaultCollapse(key, changeFilesOf(key).map((f) => f.path));
+    } catch (error) {
+      if (isAbort(error) || signal.aborted || !store.isViewSeqCurrent(key, seq)) return;
+      logWarn('[useChanges] loadChanges failed', error);
+      store.failViewLoad(key, seq, errorMessage(error));
+    }
+  }
+
+  async function loadChangeDiff(
+    sessionId: string,
+    path: string,
+    opts?: {
+      root?: string;
+      cwd?: string;
+      sourcePath?: string;
+      originalPath?: string;
+      turnNumber?: number;
+      binary?: boolean;
+      oversize?: boolean;
+      contextLines?: number;
+      force?: boolean;
+      partlyStaged?: boolean;
+    },
+  ): Promise<void> {
+    const key = changesViewKey(sessionId, opts?.root);
+    const view = store.viewOf(key);
+    const scope = view.scope;
+    const commitSha = view.commitSha;
+    const baseRef = effectiveBaseRef(key);
+    const statusVersion = view.statusVersion;
+    const turnNumber = opts?.turnNumber ?? (view.turnNumbers.length === 1 ? view.turnNumbers[0]! : view.turnNumber);
+    const cacheKey = store.diffCacheKey(key, changesScopeId(view), path);
+    const existing = store.diffOf(cacheKey);
+    if (
+      !opts?.force &&
+      existing !== undefined &&
+      existing.fetchedVersion === statusVersion &&
+      !existing.loading &&
+      !existing.refreshing &&
+      !existing.error &&
+      (opts?.contextLines === undefined || existing.contextLines === opts.contextLines)
+    ) {
+      return;
+    }
+
+    const seq = store.beginDiffLoad(cacheKey);
+    const finishDiff = (state: Parameters<typeof store.commitDiff>[2]): void => {
+      store.commitDiff(cacheKey, seq, { ...state, fetchedVersion: statusVersion });
+    };
+    diffControllers.get(cacheKey)?.abort();
+    const controller = new AbortController();
+    diffControllers.set(cacheKey, controller);
+    const signal = controller.signal;
+
+    try {
+      const api = getClientApi();
+      if (scope === 'turn') {
+        if (opts?.binary) {
+          if (!signal.aborted) finishDiff({ lines: [], binary: true, unavailable: 'binary' });
+          return;
+        }
+        if (opts?.oversize) {
+          if (!signal.aborted) finishDiff({ lines: [], unavailable: 'oversize' });
+          return;
+        }
+        if (turnNumber === null || turnNumber === undefined) {
+          if (!signal.aborted) finishDiff({ lines: [], unavailable: 'missing' });
+          return;
+        }
+        const readPath = opts?.sourcePath ?? path;
+        const [start, end] = await Promise.all([
+          api.getTurnFileContent(sessionId, turnNumber, readPath, 'start'),
+          api.getTurnFileContent(sessionId, turnNumber, readPath, 'end'),
+        ]);
+        if (signal.aborted) return;
+        if (!start || !end) {
+          finishDiff({ lines: [], unavailable: 'missing' });
+          return;
+        }
+        if (start.binary || end.binary) {
+          finishDiff({ lines: [], binary: true, unavailable: 'binary' });
+          return;
+        }
+        const before = start.content ?? '';
+        const after = end.content ?? '';
+        let unavailable: TurnDiffUnavailable | undefined;
+        const lines = buildWholeFileDiffLines(before, after, (detail) => {
+          unavailable = detail.reason === 'timeout' ? 'timeout' : 'oversize';
+        });
+        if (signal.aborted) return;
+        if (lines === null) {
+          finishDiff({ lines: [], unavailable: unavailable ?? 'oversize' });
+          return;
+        }
+        finishDiff({ lines, emptyFile: before === '' && after === '' });
+        return;
+      }
+
+      const gitScope: GitChangeScope = scope;
+      const result = await api.getFileDiff(
+        sessionId,
+        path,
+        {
+          root: opts?.root,
+          scope: gitScope,
+          ref: gitScope === 'commit' ? commitSha ?? undefined : undefined,
+          base: gitScope === 'branch' ? baseRef : undefined,
+          contextLines: opts?.contextLines,
+          originalPath: opts?.originalPath,
+        },
+        { signal },
+      );
+      if (signal.aborted) return;
+      const lines = parseDiff(result.diff);
+      let emptyFile = false;
+      if (lines.length === 0 && !result.binary && gitScope === 'uncommitted') {
+        const readPath = opts?.root === undefined ? path : resolveLocalPath(opts.root, path);
+        const file = await api.readFile(sessionId, { path: readPath, length: 1 }).catch(() => null);
+        if (signal.aborted) return;
+        emptyFile = file !== null && file.size === 0;
+      }
+      let stagedLines;
+      if (gitScope === 'uncommitted' && opts?.partlyStaged) {
+        const staged = await api.getFileDiff(
+          sessionId,
+          path,
+          { root: opts?.root, scope: 'staged', originalPath: opts?.originalPath },
+          { signal },
+        ).catch(() => null);
+        if (signal.aborted) return;
+        if (staged) stagedLines = parseDiff(staged.diff);
+      }
+      finishDiff({
+        lines,
+        binary: result.binary,
+        truncated: result.truncated,
+        emptyFile,
+        stagedLines,
+        contextLines: opts?.contextLines,
+      });
+    } catch (error) {
+      if (isAbort(error) || signal.aborted) return;
+      if (isDaemonApiError(error) && error.code === FS_PATH_NOT_FOUND_CODE) {
+        finishDiff({ lines: [], unavailable: 'missing' });
+        return;
+      }
+      logWarn('[useChanges] loadChangeDiff failed for', path, error);
+      store.failDiff(cacheKey, seq, errorMessage(error));
+    }
+  }
+
+  function selectScope(
+    sessionId: string,
+    scope: ChangesPanelScope,
+    opts?: { root?: string; commitSha?: string | null; baseRef?: string | null; turnNumber?: number | null },
+  ): Promise<void> {
+    const key = changesViewKey(sessionId, opts?.root);
+    store.setScope(key, scope, opts);
+    if (scope === 'commit' && !(opts?.commitSha ?? store.viewOf(key).commitSha)) {
+      const commits = store.viewOf(key).status?.commits;
+      if (commits && commits.length > 0) store.setScope(key, scope, { commitSha: commits[0]!.sha });
+    }
+    return loadChanges(sessionId, { root: opts?.root });
+  }
+
+  function refreshChanges(sessionId: string, opts?: { root?: string }): Promise<void> {
+    return loadChanges(sessionId, { root: opts?.root, refresh: true });
+  }
+
+  function disposeSession(sessionId: string): void {
+    const prefix = `${sessionId}\0`;
+    for (const [key, controller] of viewControllers) {
+      if (key === sessionId || key.startsWith(prefix)) {
+        controller.abort();
+        viewControllers.delete(key);
+      }
+    }
+    for (const [key, controller] of diffControllers) {
+      if (key.startsWith(prefix)) {
+        controller.abort();
+        diffControllers.delete(key);
+      }
+    }
+    store.$resetSession(sessionId);
+  }
+
+  return {
+    effectiveBaseRef,
+    changeFilesOf,
+    loadChanges,
+    loadChangeDiff,
+    selectScope,
+    refreshChanges,
+    disposeSession,
+  };
+}
+
+export function refreshChangesForSession(sessionId: string): void {
+  const store = changesStore();
+  const prefix = `${sessionId}\0`;
+  const roots: Array<string | undefined> = [];
+  for (const key of Object.keys(store.views)) {
+    if (key === sessionId || key.startsWith(prefix)) {
+      const root = key.slice(sessionId.length + 1);
+      roots.push(root === '' ? undefined : root);
+    }
+  }
+  if (roots.length === 0) return;
+  const { refreshChanges } = useChanges();
+  for (const root of roots) {
+    void refreshChanges(sessionId, { root });
+  }
+}
