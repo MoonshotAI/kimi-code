@@ -138,7 +138,7 @@ async function copyError(error: string): Promise<void> {
 .ext-load-error__raw-text {
   max-height: 132px;
   margin: 0;
-  padding: 12px 40px 12px 12px;
+  padding: 12px 40px;
   overflow-y: auto;
   color: var(--color-text-faint);
   font-family: var(--font-ui);
