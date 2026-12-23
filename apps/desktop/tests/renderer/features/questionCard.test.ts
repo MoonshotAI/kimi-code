@@ -161,9 +161,9 @@ describe('QuestionCard multi-select answers', () => {
     await card.toggle('Lint');
     await card.toggle('Typecheck');
     await card.toggle('Tests');
-    await card.toggle('Lint');
+    await card.toggle('Typecheck');
 
-    expect(card.submitted()).toEqual({ kind: 'multi', optionIds: ['opt_0_1', 'opt_0_2'] });
+    expect(card.submitted()).toEqual({ kind: 'multi', optionIds: ['opt_0_0', 'opt_0_2'] });
   });
 
   it('keeps the typed answer when a ticked option is cleared again', async () => {
