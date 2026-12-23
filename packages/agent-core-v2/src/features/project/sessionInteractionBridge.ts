@@ -85,6 +85,11 @@ export class SessionInteractionBridge extends Disposable implements ISessionInte
         }
       }),
     );
+    this._register(
+      this.sessionProject.onDidChangeProjectBinding(() => {
+        this.attachMainPermissionListener();
+      }),
+    );
     this.attachMainPermissionListener();
   }
 
@@ -201,9 +206,11 @@ export class SessionInteractionBridge extends Disposable implements ISessionInte
   }
 
   private attachMainPermissionListener(): void {
+    this.mainModeSubscription?.dispose();
+    this.mainModeSubscription = undefined;
+    if (this.sessionProject.projectId === undefined) return;
     const mainHandle = this.agentLifecycle.handleOf(MAIN_AGENT_ID);
     if (mainHandle === undefined) return;
-    this.mainModeSubscription?.dispose();
     const permMode = mainHandle.accessor.get(IAgentPermissionModeService);
     this.mainModeSubscription = permMode.onDidChangeMode((event) => {
       if (event.mode === 'auto') {

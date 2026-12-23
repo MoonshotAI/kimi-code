@@ -71,12 +71,6 @@ export class AgentWorkspaceContextService implements ISessionWorkspaceContext {
   }
 
   setExtraDirs(source: string, dirs: readonly string[], env?: Readonly<Record<string, string>>): void {
-    if (!this.states.has(workspaceContextExtraDirsKey)) {
-      this.states.contributeState(workspaceContextExtraDirsKey);
-    }
-    if (!this.states.has(workspaceContextExtraEnvKey)) {
-      this.states.contributeState(workspaceContextExtraEnvKey);
-    }
     const nextDirs = { ...this.states.get(workspaceContextExtraDirsKey) };
     if (dirs.length === 0) {
       delete nextDirs[source];

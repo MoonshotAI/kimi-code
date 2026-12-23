@@ -27,7 +27,7 @@
 // references become '(circular)', and class instances collapse to a '(ClassName)'
 // marker — the wire shape of an entry is the JSON projection of the type here.
 //
-// Index (App: 0 keys · Workspace: 8 keys · Session: 9 keys · Agent: 64 keys)
+// Index (App: 0 keys · Workspace: 8 keys · Session: 11 keys · Agent: 64 keys)
 //   App
 //   Workspace
 //     workspaceDirs.ephemeralDirs          src/project/projectDirs/projectDirsService.ts
@@ -47,6 +47,8 @@
 //     sessionSkillCatalog.merged         src/features/skill/session/skillCatalogService.ts
 //     sessionToolPolicy.state            src/session/sessionToolPolicy/sessionToolPolicyService.ts
 //     workspaceContext.additionalDirs    src/session/workspaceContext/workspaceContextService.ts
+//     workspaceContext.extraDirs         src/session/workspaceContext/workspaceContextService.ts
+//     workspaceContext.extraEnv          src/session/workspaceContext/workspaceContextService.ts
 //     workspaceContext.workDir           src/session/workspaceContext/workspaceContextService.ts
 //   Agent
 //     agentPlugin.sessionStartRefreshPending          src/features/plugin/agent/agentPluginService.ts
@@ -1014,6 +1016,7 @@ export interface SessionStateSnapshot {
     readonly environmentId?: string;
     readonly environmentCwd?: string;
     readonly forkedFrom?: string;
+    readonly kimiProjectId?: string;
     readonly agents?: Readonly<Record<string, /* AgentMeta — packages/agent-core-v2/src/session/sessionMetadata/sessionMetadata.ts */ {
       readonly homedir?: string;
       readonly type?: 'main' | 'sub' | 'independent';
@@ -1036,6 +1039,8 @@ export interface SessionStateSnapshot {
   };
   // src/session/workspaceContext/workspaceContextService.ts
   'workspaceContext.additionalDirs': string[];
+  'workspaceContext.extraDirs': Readonly<Record<string, readonly string[]>>;
+  'workspaceContext.extraEnv': Readonly<Record<string, Readonly<Record<string, string>>>>;
   'workspaceContext.workDir': string;
 }
 

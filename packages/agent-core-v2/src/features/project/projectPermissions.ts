@@ -132,7 +132,9 @@ export class AgentProjectGuardService extends Disposable implements IAgentProjec
   }
 
   private async isReadOnlyThread(): Promise<boolean> {
-    const cached = this.sessionState.get(sessionMetadataDataKey);
+    const cached = this.sessionState.has(sessionMetadataDataKey)
+      ? this.sessionState.get(sessionMetadataDataKey)
+      : undefined;
     const meta = cached ?? (await this.sessionMetadata.read());
     const agentMeta = meta.agents?.[this.scopeContext.agentId];
     return agentMeta?.labels?.[PROJECT_THREAD_READ_ONLY_LABEL_KEY] === 'true';

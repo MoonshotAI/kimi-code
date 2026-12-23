@@ -290,6 +290,7 @@ describe('AgentProjectGuardService & Project Permissions', () => {
         : {},
     };
     const sessionState = {
+      has: (key: unknown) => key === sessionMetadataDataKey,
       get: (key: unknown) => (key === sessionMetadataDataKey ? sessionMeta : undefined),
     } as unknown as ISessionStateService;
     const sessionMetadata = {
@@ -663,7 +664,10 @@ describe('SessionProjectService & AskUserQuestion recommended option', () => {
           metaEmitter.fire({ changed: Object.keys(patch) as (keyof SessionMeta)[] });
         },
       } as unknown as ISessionMetadata,
-      { get: (key: unknown) => stateMap.get(key) } as unknown as ISessionStateService,
+      {
+        has: (key: unknown) => stateMap.has(key),
+        get: (key: unknown) => stateMap.get(key),
+      } as unknown as ISessionStateService,
       workspaceCtx,
       store,
       mockLifecycle as never,

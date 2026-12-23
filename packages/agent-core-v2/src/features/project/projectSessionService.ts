@@ -73,7 +73,7 @@ export class SessionProjectService extends Disposable implements ISessionProject
   }
 
   get projectId(): string | undefined {
-    const fromState = this.states.get(sessionMetadataDataKey)?.kimiProjectId;
+    const fromState = this.boundProjectIdFromState();
     if (fromState !== this.activeProjectId) {
       this.applyBinding(fromState);
     }
@@ -86,8 +86,13 @@ export class SessionProjectService extends Disposable implements ISessionProject
   }
 
   sync(): void {
-    const nextProjectId = this.states.get(sessionMetadataDataKey)?.kimiProjectId;
+    const nextProjectId = this.boundProjectIdFromState();
     this.applyBinding(nextProjectId);
+  }
+
+  private boundProjectIdFromState(): string | undefined {
+    if (!this.states.has(sessionMetadataDataKey)) return undefined;
+    return this.states.get(sessionMetadataDataKey)?.kimiProjectId;
   }
 
   async bindProject(projectId: string | undefined): Promise<void> {
