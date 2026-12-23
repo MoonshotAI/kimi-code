@@ -8,28 +8,27 @@ This page documents the changes in each Kimi Code CLI release.
 
 ## 2.11.0 (2026-12-23)
 
-### Features
-- Experimental: Add tool approval review, which uses a separate model to review Bash and MCP tool calls in Ask When Needed and Never Ask modes. Enable it in `/lab`.
-- Add `--stdin` and `--file <path>` to `kimi -p` to read prompts from standard input or a UTF-8 file.
-- Support installing plugins from Git repository URLs or GitHub and GitLab repository subdirectories with `/plugins install`.
-- Support receiving and inserting follow-up messages in `kimi acp` while a turn is running.
-- Experimental: Enable the New fullscreen renderer (Beta) in `/lab` for modal model and status panels, with improved mouse interaction, image preview, and text selection.
-
 ### Polish
+
+- Add Tool approval review in Lab: a separate model reviews Bash and MCP tool calls in Ask When Needed and Never Ask modes.
 - Polish subagent model configuration rules and interactions with `/secondary-model`.
-- Remove the default 10-minute timeout for background Bash tasks, so their duration is limited only when explicitly configured.
-- Apply explicit `allow` permission rules and session approvals before built-in dangerous-command guards and tool approval review.
-- Support non-streaming model requests via `stream = false` under `[model_overrides]` in `config.toml`.
-- Switch the TUI between light and dark themes automatically with `theme = auto` when the terminal theme changes.
-- Allow `/goal resume` while a turn or foreground `!` command is running so the goal continues once it finishes.
+- Add `--stdin` and `--file` flags to `kimi -p` to read prompts from stdin or a UTF-8 file.
+- Support installing plugins from Git repository URLs or GitHub and GitLab monorepo subdirectories with `/plugins install`.
+- Support receiving and inserting follow-up messages during a turn in `kimi acp`.
+- Experimental: enable New fullscreen renderer (Beta) in `/lab` for modal model and status panels, better mouse interaction, and image previews.
+- Remove the default 10-minute timeout for background Bash tasks unless explicitly configured.
+- Prioritize explicit `allow` rules and session approvals over built-in dangerous-command protection and tool approval review.
+- Switch terminal theme automatically with terminal light/dark mode when `theme = auto` is set.
+- Support running `/goal resume` during a turn or foreground `!` command to continue the goal once it finishes.
+- Support `[model_overrides] stream = false` in `config.toml` for non-streaming model requests.
 
 ### Bug Fixes
-- Fix missing tools from paginated MCP tool lists and repeated MCP tool calls when replies are lost or results are malformed.
-- Fix losing the latest instructions when reopening or forking a session compacted after an interrupted tool call.
-- Fix blank errors when gateways return non-JSON error pages and oversized requests failing instead of retrying with fewer images.
-- Fix an intermittent crash when exiting the CLI on Windows right after a reply and shifted pixels when pasting images with `Alt+V`.
-- Fix several known issues and make various refinements. See the [changelog on GitHub](https://github.com/MoonshotAI/kimi-code/blob/main/apps/kimi-code/CHANGELOG.md) for more technical entries.
 
+- Fix incomplete MCP tool pagination and duplicate tool calls after dropped responses or malformed results.
+- Fix losing the latest instruction when reopening or forking a session compacted after an interrupted tool call.
+- Fix empty error messages on non-JSON gateway error pages and auto-compact oversized images before retrying.
+- Fix occasional crashes when exiting CLI right after a reply and pixel misalignment when pasting images with `Alt+V` on Windows.
+- Make various refinements and fix known issues. See the full changelog on [GitHub](https://github.com/MoonshotAI/kimi-code/blob/main/apps/kimi-code/CHANGELOG.md).
 ## 2.10.2 (2026-12-21)
 
 ### Bug Fixes
