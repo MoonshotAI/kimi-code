@@ -8,6 +8,7 @@ import type {
 } from '@moonshot-ai/app-core/api';
 import { followOldLineRanges, type DiffLineRange } from '@moonshot-ai/app-core/client';
 import type { DiffViewLine } from '@moonshot-ai/app-core/client/types';
+import { useIsMobile } from '../composables/useIsMobile';
 import { clientPinia } from './pinia';
 
 export type ChangesPanelScope = 'turn' | GitChangeScope;
@@ -97,7 +98,7 @@ const PREFS_STORAGE_KEY = 'kimi.changes-panel.prefs.v1';
 function defaultPrefs(): ChangesDisplayPrefs {
   return {
     layout: 'auto',
-    wrap: false,
+    wrap: useIsMobile().value,
     wordHighlight: true,
     hideWhitespace: false,
     groupByFolder: false,

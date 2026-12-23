@@ -101,7 +101,7 @@ export interface SessionAdminBatchOutcome {
   failed: number;
 }
 
-export function useSessionAdmin(deps: UseSessionAdminDeps) {
+export function createSessionAdmin(deps: UseSessionAdminDeps) {
   const { listUnseenWorkspaces } = useWorkspaceLoader();
   const state = reactive<SessionAdminState>({
     filters: { workspaceIds: [], status: 'all', updatedFrom: '', updatedTo: '' },
@@ -372,4 +372,4 @@ export function useSessionAdmin(deps: UseSessionAdminDeps) {
   };
 }
 
-export type UseSessionAdmin = ReturnType<typeof useSessionAdmin>;
+export type UseSessionAdmin = ReturnType<typeof createSessionAdmin>;

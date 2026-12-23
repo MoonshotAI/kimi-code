@@ -6,9 +6,11 @@ import {
   IEventBus,
   IProjectService,
 } from '@moonshot-ai/agent-core-v2';
+import { IAgentLoopService } from '@moonshot-ai/agent-core-v2/agent/loop/loop';
 import { TurnPrompt } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
+import { IConfigService } from '@moonshot-ai/agent-core-v2/app/config/config';
 import { ISessionEventBus } from '@moonshot-ai/agent-core-v2/app/event/eventBus';
-import { removeDirectory } from '@moonshot-ai/testkit/fixtures';
+import { removeDirectory, startFakeMcpHttpServer } from '@moonshot-ai/testkit/fixtures';
 
 import { defineKlientConformance } from './helpers/conformance.js';
 import { createKlient } from '../src/transports/memory/index.js';
@@ -190,6 +192,88 @@ describe('memory dispatcher specifics', () => {
       )) as readonly { id: string }[];
       expect(pendingAfterOwn).toEqual([]);
     } finally {
+      await klient.close();
+      app.dispose();
+      await removeDirectory(homeDir);
+    }
+  });
+
+  it('waits for MCP startup instead of rejecting a rejectIfBusy first prompt as busy', async () => {
+    const { homeDir, app } = await makeEngine();
+    await app.accessor.get(IConfigService).set('mcp', { startupWaitMs: 30_000 });
+    let releaseMcp!: () => void;
+    const mcpGate = new Promise<void>((resolve) => { releaseMcp = resolve; });
+    let markInitSeen!: () => void;
+    const initSeen = new Promise<void>((resolve) => { markInitSeen = resolve; });
+    const mcp = await startFakeMcpHttpServer({
+      name: 'slow',
+      tools: [{ name: 'echo', description: 'Echo', inputSchema: { properties: {} }, reply: 'ok' }],
+      intercept: async (request) => {
+        if (!request.rpcMethods.includes('initialize')) return undefined;
+        markInitSeen();
+        await mcpGate;
+        return undefined;
+      },
+    });
+    const klient = createKlient({ scope: app, validate: false });
+    let sessionId: string | undefined;
+    let releaseTurn: (() => void) | undefined;
+    let hold: { dispose(): void } | undefined;
+    try {
+      const created = await klient.global.sessions.create({
+        workDir: homeDir,
+        mcpServers: { slow: { transport: 'http', url: mcp.url } },
+      });
+      sessionId = created.id;
+      const session = getLiveSessionById(app.accessor, created.id);
+      if (session === undefined) throw new Error('expected live session');
+      await ensureMainAgent(session);
+      await initSeen;
+
+      const main = session.accessor.get(IAgentLifecycleService).handleOf('main');
+      if (main === undefined) throw new Error('expected main agent');
+      const loop = main.accessor.get(IAgentLoopService);
+      expect(loop.canDispatchImmediately()).toBe(false);
+      const turnGate = new Promise<void>((resolve) => { releaseTurn = resolve; });
+      hold = loop.addLoopHook({
+        id: 'hold-mcp-startup-first-prompt',
+        point: 'turn.starting',
+        hook: () => turnGate,
+      });
+      const readySpy = vi.spyOn(loop, 'ready');
+      const submitSpy = vi.spyOn(loop, 'submit');
+      readySpy.mockClear();
+
+      let early: { readonly status: 'resolved'; readonly value: unknown } | { readonly status: 'rejected'; readonly error: unknown } | undefined;
+      const promptPromise = klient.session(created.id).agent('main').prompt({
+        input: [{ type: 'text', text: 'first prompt during MCP startup' }],
+        promptId: 'p-first',
+        rejectIfBusy: true,
+      });
+      void promptPromise.then(
+        (value) => { early = { status: 'resolved', value }; },
+        (error: unknown) => { early = { status: 'rejected', error }; },
+      );
+      await vi.waitFor(() => {
+        expect(readySpy.mock.calls.length > 0 || early !== undefined).toBe(true);
+      });
+      expect(early).toBeUndefined();
+      expect(submitSpy).not.toHaveBeenCalled();
+
+      releaseMcp();
+      await expect(promptPromise).resolves.toEqual({
+        prompt_id: 'p-first',
+        submitted: true,
+        accepted_as: 'turn',
+      });
+      expect(submitSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      hold?.dispose();
+      releaseTurn?.();
+      vi.restoreAllMocks();
+      releaseMcp();
+      if (sessionId !== undefined) await klient.session(sessionId).close();
+      await mcp.close();
       await klient.close();
       app.dispose();
       await removeDirectory(homeDir);

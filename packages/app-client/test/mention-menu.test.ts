@@ -39,7 +39,7 @@ afterEach(() => {
 });
 
 describe('useMentionMenu — close', () => {
-  it('invalidates the immediately-fired search on close, so its late response never reopens', async () => {
+  it('invalidates an in-flight search on close, so its late response never reopens', async () => {
     let resolveSearch: (items: FileItem[]) => void = () => {};
     const search = vi.fn(
       () =>
@@ -50,6 +50,7 @@ describe('useMentionMenu — close', () => {
     const { mention } = setup('@a', search);
 
     mention.update();
+    await vi.advanceTimersByTimeAsync(70);
     expect(search).toHaveBeenCalledTimes(1);
 
     mention.close();
@@ -72,6 +73,7 @@ describe('useMentionMenu — close', () => {
     const { mention } = setup('@a', search);
 
     mention.update();
+    await vi.advanceTimersByTimeAsync(70);
     expect(search).toHaveBeenCalledTimes(1);
 
     mention.select({ kind: 'file', file: { path: 'src/a.ts', name: 'a.ts' } });
@@ -171,7 +173,7 @@ describe('useMentionMenu — the default highlight is the top row of the merged 
     const { mention } = setup('@a', search, skillList);
 
     mention.update();
-    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(70);
     expect(mention.items.value.map((item) => (item.kind === 'skill' ? item.skill.name : item.file.name)))
       .toEqual(['a-skill', 'apps']);
     expect(mention.active.value).toBe(0);
@@ -184,7 +186,7 @@ describe('useMentionMenu — the default highlight is the top row of the merged 
     const { text, editor, mention } = setup('@fo', search, skillList);
 
     mention.update();
-    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(70);
     expect(mention.fileItems.value).toHaveLength(1);
 
     text.value = '@foo';
@@ -198,7 +200,7 @@ describe('useMentionMenu — the default highlight is the top row of the merged 
     await nextTick();
     expect(mention.items.value[0]?.kind).toBe('skill');
 
-    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(70);
     expect(mention.fileItems.value).toHaveLength(1);
     expect(mention.loading.value).toBe(false);
     expect(mention.items.value[mention.active.value]?.kind).toBe('skill');

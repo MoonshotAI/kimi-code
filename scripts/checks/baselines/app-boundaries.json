@@ -1,4 +1,10 @@
 {
+  "facade-fields": {
+    "packages/app-client/src/client/useKimiWebClient.ts": 265
+  },
+  "facade-lines": {
+    "packages/app-client/src/client/useKimiWebClient.ts": 947
+  },
   "store-cross-import": {
     "packages/app-client/src/stores/auth.ts": 1,
     "packages/app-client/src/stores/config.ts": 1,
@@ -13,8 +19,6 @@
   "view-direct-api": {
     "apps/desktop/src/renderer/App.vue": 4,
     "apps/desktop/src/renderer/components/ForcedUpgradeDialog.vue": 1,
-    "apps/desktop/src/renderer/inspector/ContextItemDialog.vue": 1,
-    "apps/desktop/src/renderer/inspector/ContextPanel.vue": 1,
     "apps/desktop/src/renderer/screenshot/ScreenshotOverlay.vue": 1,
     "packages/app-components/src/chat/AuthMedia.vue": 2,
     "packages/app-components/src/chat/MediaLightbox.vue": 4,

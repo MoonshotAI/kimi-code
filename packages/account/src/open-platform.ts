@@ -168,7 +168,7 @@ export function applyOpenPlatformConfig(
     apiKey: _droppedKey,
     apiKeyEnv: _droppedEnv,
     oauth: _droppedOAuth,
-    source: _droppedSource,
+    registry: _droppedRegistry,
     ...preserved
   } = (existing ?? {}) as Record<string, unknown>;
   config.providers[providerKey] = {

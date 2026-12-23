@@ -1,6 +1,6 @@
 import { say } from '@moonshot-ai/testkit/model';
 
-import { expect, selfTest } from '../support/scenario';
+import { expect, observedMismatch, selfTest } from '../support/scenario';
 
 const OPENER = 'Start the conversation.';
 
@@ -25,7 +25,7 @@ selfTest('recallPrevious', {
   negative: {
     'fails when no prompt has been sent yet': {
       run: async ({ product }) => {
-        await expect(product.recallPrevious()).rejects.toThrow('found no earlier prompt');
+        await expect(product.recallPrevious()).rejects.toMatchObject(observedMismatch('found no earlier prompt'));
         await product.expectComposer('');
       },
     },

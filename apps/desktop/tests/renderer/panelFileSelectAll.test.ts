@@ -20,6 +20,7 @@ import compactionPanelSource from '../../../../packages/app-components/src/chat/
 import turnDiffPanelSource from '../../../../packages/app-components/src/chat/TurnDiffPanel.vue?raw';
 import changesPanelSource from '../../../../packages/app-components/src/changes/ChangesPanel.vue?raw';
 import chatPaneSource from '../../../../packages/app-components/src/chat/ChatPane.vue?raw';
+import turnFailedCardSource from '../../../../packages/app-components/src/chat/TurnFailedCard.vue?raw';
 import workingIndicatorSource from '../../../../packages/app-components/src/chat/WorkingIndicator.vue?raw';
 
 const mocks = vi.hoisted(() => ({
@@ -127,11 +128,8 @@ function mountWorkspace(renderPanel?: () => ReturnType<typeof h>): void {
     loadingMoreMessages: ref(false),
     historyWindowState: ref({ startIndex: 0, totalCount: 1 }),
     sessionPlans: ref([]),
-    workspacesView: ref([]),
-    activeWorkspaceId: ref('ws-1'),
     draftEntry: ref('workspace'),
     draftEntryNonce: ref(0),
-    visibleWorkspace: ref(null),
     status,
     activeTurnError: ref(null),
     activeTurnRetry: ref(null),
@@ -502,7 +500,7 @@ describe('select-all scope contracts', () => {
     expect(workingIndicatorSource).toMatch(/\.working-indicator\s*\{[^}]*user-select: none;/);
     expect(chatPaneSource).toMatch(/\.sending-placeholder\s*\{[^}]*user-select: none;/);
     expect(chatPaneSource).toMatch(/\.compact-divider\s*\{[^}]*user-select: none;/);
-    expect(chatPaneSource).toMatch(/\.turn-failed\s*:deep\(\.ui-button\)\s*\{[^}]*user-select: none;/);
+    expect(turnFailedCardSource).toMatch(/\.turn-failed\s*:deep\(\.ui-button\)\s*\{[^}]*user-select: none;/);
     expect(chatPaneSource).toMatch(/\.q-head\s*\{[^}]*user-select: none;/);
     expect(chatPaneSource).toMatch(/\.q-send\s*\{[^}]*user-select: none;/);
     expect(chatPaneSource).toMatch(/\.q-grip\s*\{[^}]*user-select: none;/);

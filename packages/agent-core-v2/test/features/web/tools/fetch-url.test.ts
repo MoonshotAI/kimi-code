@@ -2,11 +2,13 @@ import { lookup } from 'node:dns/promises';
 
 import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 
-import type { ExecutableToolContext, ExecutableToolResult, ToolExecution } from '#/tool/toolContract';
+import type { ToolResult } from '@moonshot-ai/core/tool/types';
 import { LocalFetchURLProvider } from '#/features/web/app/providers/local-fetch-url';
 import { MoonshotFetchURLProvider } from '#/features/web/app/providers/moonshot-fetch-url';
 import { FetchURLTool } from '#/features/web/tools/fetch-url/fetchUrlTool';
 import type { UrlFetcher, UrlFetchResult } from '#/features/web/app/tools/fetch-url-types';
+
+import { executeTool, toolResultText } from '../../../tools/fixtures/execute-tool';
 
 vi.mock('node:dns/promises', () => ({ lookup: vi.fn() }));
 
@@ -15,20 +17,12 @@ beforeEach(() => {
   (lookup as unknown as Mock).mockResolvedValue([{ address: '93.184.216.34', family: 4 }]);
 });
 
-function isPromiseLike(value: ToolExecution | Promise<ToolExecution>): value is Promise<ToolExecution> {
-  return typeof (value as Promise<ToolExecution>).then === 'function';
-}
-
 async function execute(
   tool: FetchURLTool,
   url: string,
   signal: AbortSignal,
-): Promise<ExecutableToolResult> {
-  const resolved = tool.resolveExecution({ url });
-  const execution = isPromiseLike(resolved) ? await resolved : resolved;
-  if (execution.isError === true) return execution;
-  const ctx: ExecutableToolContext = { turnId: 0, toolCallId: 'call_fetch', signal };
-  return execution.execute(ctx);
+): Promise<ToolResult> {
+  return executeTool(tool, { turnId: 0, toolCallId: 'call_fetch', args: { url }, signal });
 }
 
 function abortError(): Error {
@@ -57,7 +51,7 @@ describe('FetchURLTool abort signal', () => {
     expect(options?.signal?.aborted).toBe(false);
   });
 
-  it('re-throws when the signal aborts mid-fetch', async () => {
+  it('settles as aborted when the signal aborts mid-fetch', async () => {
     const controller = new AbortController();
     let fetchSignal: AbortSignal | undefined;
     const fetch = vi.fn<UrlFetcher['fetch']>().mockImplementation(async (_url, options) => {
@@ -70,17 +64,24 @@ describe('FetchURLTool abort signal', () => {
       getUrlFetcher: () => ({ fetch }),
     });
 
-    await expect(execute(tool, 'https://example.com', controller.signal)).rejects.toThrow();
+    const result = await execute(tool, 'https://example.com', controller.signal);
+
+    expect(result.outcome).toMatchObject({ type: 'aborted', error: { type: 'stopped' } });
     expect(fetchSignal?.aborted).toBe(true);
   });
 
-  it('rejects with the user cancellation when the fetcher never settles', async () => {
+  it('preserves the user cancellation reason when the fetcher never settles', async () => {
     const controller = new AbortController();
     const reason = new Error('Aborted by the user');
     let fetchSignal: AbortSignal | undefined;
+    let notifyStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      notifyStarted = resolve;
+    });
     const fetch = vi.fn<UrlFetcher['fetch']>().mockImplementation(
       async (_url, options) => {
         fetchSignal = options?.signal;
+        notifyStarted();
         return new Promise<UrlFetchResult>(() => {});
       },
     );
@@ -89,11 +90,12 @@ describe('FetchURLTool abort signal', () => {
       getUrlFetcher: () => ({ fetch }),
     });
     const pending = execute(tool, 'https://example.com', controller.signal);
-    const rejection = expect(pending).rejects.toBe(reason);
+    await started;
 
     controller.abort(reason);
 
-    await rejection;
+    const result = await pending;
+    expect(result.outcome).toMatchObject({ type: 'aborted', error: { data: reason } });
     expect(fetchSignal?.aborted).toBe(true);
   });
 
@@ -107,11 +109,8 @@ describe('FetchURLTool abort signal', () => {
 
     const result = await execute(tool, 'https://example.com', controller.signal);
 
-    expect(result.isError).toBe(true);
-    if (typeof result.output !== 'string') {
-      throw new Error('expected string error output');
-    }
-    expect(result.output).toContain('boom');
+    expect(result.outcome.type).toBe('failed');
+    expect(toolResultText(result)).toContain('boom');
   });
 });
 
@@ -144,9 +143,8 @@ describe('FetchURLTool default timeout', () => {
       await vi.advanceTimersByTimeAsync(1);
       expect(settled).toBe(true);
       const result = await pending;
-      expect(result.isError).toBe(true);
-      if (typeof result.output !== 'string') throw new Error('expected string error output');
-      expect(result.output).toContain('timed out after 30 seconds');
+      expect(result.outcome.type).toBe('failed');
+      expect(toolResultText(result)).toContain('timed out after 30 seconds');
       expect(fetchSignal?.aborted).toBe(true);
     } finally {
       vi.useRealTimers();
@@ -185,7 +183,7 @@ describe('FetchURLTool default timeout', () => {
 
       expect(settled).toBe(true);
       const result = await pending;
-      expect(result.isError).toBe(true);
+      expect(result.outcome.type).toBe('failed');
       expect(cloudSignal?.aborted).toBe(true);
       expect(localFetch).not.toHaveBeenCalled();
     } finally {
@@ -204,9 +202,8 @@ describe('FetchURLTool output note', () => {
       getUrlFetcher: () => ({ fetch }),
     });
     const result = await execute(tool, 'https://example.com', new AbortController().signal);
-    expect(result.isError).toBe(false);
-    if (typeof result.output !== 'string') throw new Error('expected string output');
-    return result.output;
+    expect(result.outcome).toEqual({ type: 'success' });
+    return toolResultText(result);
   }
 
   it('puts the passthrough note and citation reminder at the front of output', async () => {

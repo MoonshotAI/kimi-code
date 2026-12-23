@@ -10,6 +10,10 @@ import type {
   AppGoal,
   AppMcpAuthBeginResult,
   AppMcpAuthStatus,
+  AppMcpEditTarget,
+  AppMcpEntry,
+  AppMcpEntryContent,
+  AppMcpParseResult,
   AppMcpServerLocator,
   AppModel,
   AppPluginCapabilities,
@@ -18,6 +22,7 @@ import type {
   AppPluginSkillInfo,
   AppPluginSummary,
   AppProvider,
+  AppQueuedInput,
   FsEntry,
   ImageSource,
   AppMessageContent,
@@ -26,6 +31,7 @@ import type {
   AppSessionRatingOffer,
   AppSessionUsage,
   AppSessionWorktree,
+  AppSkillEntry,
   AppWorkspace,
   AppWorktree,
   AppWorktreeHeldPrompt,
@@ -64,6 +70,10 @@ import type {
   WireAgentState,
   WireMcpAuthBeginResult,
   WireMcpAuthStatus,
+  WireMcpEditTarget,
+  WireMcpEntry,
+  WireMcpEntryContent,
+  WireMcpParseResult,
   WireMcpServerLocator,
   WirePluginCapabilities,
   WirePluginMarketplaceEntry,
@@ -78,6 +88,7 @@ import type {
   WireModel,
   WirePromptSubmission,
   WireProvider,
+  WireQueuedInput,
   WireQuestionAnswer,
   WireQuestionItem,
   WireQuestionOption,
@@ -86,6 +97,7 @@ import type {
   WireSessionRatingReport,
   WireSessionRatingResult,
   WireSessionWorktree,
+  WireSkillEntry,
   WireWorkspace,
   WireWorkspaceGitBranches,
   WireWorktree,
@@ -526,7 +538,7 @@ export function toWireMessageContent(app: AppMessageContent): WireMessageContent
 
 export function toWirePromptSubmission(input: PromptSubmission): WirePromptSubmission {
   return {
-    prompt_id: input.promptId,
+    delivery: input.delivery,
     content: input.content.map(toWireMessageContent),
     metadata: input.metadata,
     agent_id: input.agentId,
@@ -538,6 +550,16 @@ export function toWirePromptSubmission(input: PromptSubmission): WirePromptSubmi
     goal_objective: input.goalObjective,
     goal_control: input.goalControl === 'edit' ? undefined : input.goalControl,
     skills: input.skills,
+  };
+}
+
+export function toAppQueuedInput(wire: WireQueuedInput): AppQueuedInput {
+  return {
+    promptId: wire.prompt_id,
+    content: (wire.content ?? []).map(toAppPromptContent),
+    ...(wire.skills === undefined ? {} : { skills: wire.skills }),
+    ...(wire.client_metadata === undefined ? {} : { clientMetadata: wire.client_metadata }),
+    createdAt: wire.created_at,
   };
 }
 
@@ -598,6 +620,7 @@ export function toAppInteractionEvent(interaction: WireInteraction): AppEvent {
         toolName: interaction.request.tool_name,
         action: interaction.request.action,
         display: interaction.request.tool_input_display,
+        approvalDetail: interaction.request.approval_detail,
       },
     };
   }
@@ -712,6 +735,14 @@ export function toAppAgentState(state: WireAgentState): AppAgentState {
     status: state.status,
     compacting: state.compacting,
     ...(state.compacting_started_at === undefined ? {} : { compactingStartedAt: Date.parse(state.compacting_started_at) }),
+    ...(state.pending_compaction === undefined
+      ? {}
+      : {
+          pendingCompaction: {
+            promptId: state.pending_compaction.prompt_id,
+            ...(state.pending_compaction.instruction === undefined ? {} : { instruction: state.pending_compaction.instruction }),
+          },
+        }),
     model: state.model,
     thinking: state.thinking,
     permissionMode: state.permission_mode,
@@ -774,10 +805,45 @@ export function toAppCapabilityStatus(wire: WireCapabilityStatus): AppCapability
     displayName: wire.display_name,
     description: wire.description,
     supported: wire.supported,
+    ...(wire.unsupported_reason === undefined
+      ? {}
+      : {
+          unsupportedReason: wire.unsupported_reason.code === 'macos-version'
+            ? { code: 'macos-version', minVersion: wire.unsupported_reason.min_version ?? '' }
+            : { code: wire.unsupported_reason.code },
+        }),
     state: wire.state,
     version: wire.version,
     steps: wire.steps,
     install: toAppCapabilityInstallProgress(wire.install),
+  };
+}
+
+export function toAppSkillEntry(wire: WireSkillEntry): AppSkillEntry {
+  return {
+    name: wire.name,
+    description: wire.description,
+    source: wire.source,
+    scope: wire.scope,
+    ...(wire.path === undefined ? {} : { path: wire.path }),
+    ...(wire.project_id === undefined ? {} : { projectId: wire.project_id }),
+    ...(wire.project_dir === undefined ? {} : { projectDir: wire.project_dir }),
+    ...(wire.plugin === undefined ? {} : { plugin: { id: wire.plugin.id, name: wire.plugin.name } }),
+    enabled: wire.enabled,
+    toggleable: wire.toggleable,
+    ...(wire.type === undefined ? {} : { type: wire.type }),
+    ...(wire.overridden_by === undefined
+      ? {}
+      : {
+          overriddenBy: {
+            source: wire.overridden_by.source,
+            ...(wire.overridden_by.scope === undefined ? {} : { scope: wire.overridden_by.scope }),
+            ...(wire.overridden_by.project_id === undefined ? {} : { projectId: wire.overridden_by.project_id }),
+            ...(wire.overridden_by.plugin === undefined
+              ? {}
+              : { plugin: { id: wire.overridden_by.plugin.id, name: wire.overridden_by.plugin.name } }),
+          },
+        }),
   };
 }
 
@@ -797,6 +863,7 @@ export function toAppPluginSummary(wire: WirePluginSummary): AppPluginSummary {
     hookCount: wire.hook_count,
     commandCount: wire.command_count,
     hasErrors: wire.has_errors,
+    diagnostics: wire.diagnostics,
     managed: wire.managed,
     source: wire.source,
     originalSource: wire.original_source,
@@ -922,6 +989,50 @@ export function toAppMcpAuthBeginResult(wire: WireMcpAuthBeginResult): AppMcpAut
   };
 }
 
+export function toWireMcpEditTarget(target: AppMcpEditTarget): WireMcpEditTarget {
+  return target.scope === 'global' ? { scope: 'global' } : { scope: 'project', project_id: target.projectId };
+}
+
+export function toAppMcpEntry(wire: WireMcpEntry): AppMcpEntry {
+  return {
+    name: wire.name,
+    source: wire.source,
+    scope: wire.scope,
+    ...(wire.config_path === undefined ? {} : { configPath: wire.config_path }),
+    ...(wire.project_id === undefined ? {} : { projectId: wire.project_id }),
+    ...(wire.project_dir === undefined ? {} : { projectDir: wire.project_dir }),
+    ...(wire.plugin === undefined ? {} : { plugin: { id: wire.plugin.id, name: wire.plugin.name } }),
+    ...(wire.description === undefined ? {} : { description: wire.description }),
+    transport: wire.transport,
+    summary: wire.summary,
+    enabled: wire.enabled,
+    editable: wire.editable,
+    managed: wire.managed,
+    ...(wire.overridden_by === undefined ? {} : { overriddenBy: { source: wire.overridden_by.source } }),
+  };
+}
+
+export function toAppMcpEntryContent(wire: WireMcpEntryContent): AppMcpEntryContent {
+  return {
+    name: wire.name,
+    scope: wire.scope,
+    configPath: wire.config_path,
+    entry: wire.entry,
+  };
+}
+
+export function toAppMcpParseResult(wire: WireMcpParseResult): AppMcpParseResult {
+  return {
+    servers: wire.servers.map((server) => ({ name: server.name, transport: server.transport, entry: server.entry })),
+    errors: wire.errors.map((error) => ({
+      ...(error.server === undefined ? {} : { server: error.server }),
+      code: error.code,
+      ...(error.field === undefined ? {} : { field: error.field }),
+      message: error.message,
+    })),
+  };
+}
+
 export function toAppEvent(wire: WireEvent): AppEvent {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const w = wire as any;
@@ -1034,6 +1145,15 @@ export function toAppProvider(wire: WireProvider): AppProvider {
     hasApiKey: wire.has_api_key,
     status: wire.status,
     models: wire.models,
+    ...(wire.registry === undefined
+      ? {}
+      : {
+          registry: {
+            id: wire.registry.id,
+            url: wire.registry.url,
+            excluded: [...wire.registry.excluded],
+          },
+        }),
   };
 }
 
@@ -1054,6 +1174,9 @@ export function toAppCatalogProvider(wire: WireCatalogProvider): AppCatalogProvi
       maxContextSize: model.max_context_size,
       capabilities: model.capabilities,
       reasoning: model.reasoning,
+      ...(model.max_output_size !== undefined ? { maxOutputSize: model.max_output_size } : {}),
+      ...(model.support_efforts !== undefined ? { supportEfforts: model.support_efforts } : {}),
+      ...(model.off_effort !== undefined ? { offEffort: model.off_effort } : {}),
     })),
   };
 }
@@ -1073,6 +1196,7 @@ export function toAppConfig(wire: WireConfig): AppConfig {
     defaultProvider: wire.default_provider,
     defaultModel: wire.default_model,
     secondaryModel: wire.secondary_model as AppConfig['secondaryModel'],
+    autoReview: isPlainAutoReview(wire['auto_review']),
     models: wire.models,
     thinking: wire.thinking as { enabled?: boolean; effort?: string } | undefined,
     planMode: wire.plan_mode,
@@ -1093,6 +1217,21 @@ export function toAppConfig(wire: WireConfig): AppConfig {
     updateChannel: wire.update_channel,
     raw: wire.raw,
     warnings: wire.warnings,
+  };
+}
+
+function isPlainAutoReview(raw: unknown): AppConfig['autoReview'] {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return undefined;
+  const record = raw as Record<string, unknown>;
+  const model = typeof record['model'] === 'string' ? record['model'] : undefined;
+  const effort = typeof record['effort'] === 'string' ? record['effort'] : undefined;
+  const timeoutRaw = record['timeoutMs'] ?? record['timeout_ms'];
+  const timeoutMs = typeof timeoutRaw === 'number' ? timeoutRaw : undefined;
+  if (model === undefined && effort === undefined && timeoutMs === undefined) return {};
+  return {
+    ...(model === undefined ? {} : { model }),
+    ...(effort === undefined ? {} : { effort }),
+    ...(timeoutMs === undefined ? {} : { timeoutMs }),
   };
 }
 

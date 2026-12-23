@@ -1,8 +1,9 @@
+import { createPinia } from 'pinia';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DaemonApiError, type GitStatusEntry, type KimiWebApi } from '@moonshot-ai/app-core/api';
 import { initClientApi, resetClientApi } from '../src/client/api';
 import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
-import { changesScopeId, changesStore, changesViewKey } from '../src/stores/changes';
+import { changesScopeId, changesStore, changesViewKey, useChangesStore } from '../src/stores/changes';
 import { useChanges } from '../src/composables/useChanges';
 
 const apiMock = {
@@ -366,6 +367,14 @@ describe('changesStore and useChanges', () => {
       vi.unstubAllGlobals();
       vi.resetModules();
     }
+  });
+
+  it('wraps diff lines by default on phones and keeps an explicit choice', () => {
+    vi.stubGlobal('navigator', { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)', maxTouchPoints: 5 });
+    const phone = useChangesStore(createPinia());
+    expect(phone.prefs.wrap).toBe(true);
+    phone.updatePrefs({ wrap: false });
+    expect(useChangesStore(createPinia()).prefs.wrap).toBe(false);
   });
 
   it('selects the newest commit when entering commit scope before status has loaded', async () => {

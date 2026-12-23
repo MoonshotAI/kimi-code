@@ -1,7 +1,15 @@
+import type { ToolExecuteContext, ToolPrepareContext, ToolPreparation, ToolReturn } from '@moonshot-ai/core/tool/types';
+import { BugIndicatingError } from '#/errors';
+import type { AgentToolContext, AgentToolFields } from '#/agent/toolExecutor/toolExecutor';
+import {
+  failedToolReturn,
+  syntheticToolFailure,
+  textToolReturn,
+  type AgentToolPrepared,
+} from '#/agent/toolExecutor/toolPrepared';
 import { toInputJsonSchema } from '#/tool/input-schema';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
-import { GOAL_MAIN_AGENT_ONLY, mainAgentOnlyExecution } from '#/agent/tools/mainAgentOnly';
-import { type ToolExecution } from '#/tool/toolContract';
+import { GOAL_MAIN_AGENT_ONLY, mainAgentOnlyPreparation } from '#/agent/tools/mainAgentOnly';
 
 import { GOAL_OBJECTIVE_EDITED_TOOL_RESULT, IAgentGoalService } from '#/features/goal/goalService';
 import {
@@ -16,6 +24,13 @@ import {
   type UpdateGoalToolInput,
 } from './update-goal';
 
+const INVALID_STATUS_MESSAGE = 'Invalid goal status. Use `active`, `complete`, or `blocked`.';
+
+export interface UpdateGoalPrepared extends AgentToolPrepared {
+  readonly status: UpdateGoalToolInput['status'] | null;
+  readonly goalId: string | undefined;
+}
+
 export class UpdateGoalTool implements IUpdateGoalTool {
   declare readonly _serviceBrand: undefined;
   readonly name = 'UpdateGoal' as const;
@@ -27,60 +42,68 @@ export class UpdateGoalTool implements IUpdateGoalTool {
     @IAgentScopeContext private readonly scopeContext: IAgentScopeContext,
   ) {}
 
-  resolveExecution(args: UpdateGoalToolInput): ToolExecution {
-    const denied = mainAgentOnlyExecution(this.scopeContext, GOAL_MAIN_AGENT_ONLY);
+  prepare({ args }: ToolPrepareContext<UpdateGoalToolInput>): ToolPreparation<UpdateGoalPrepared> {
+    const base: UpdateGoalPrepared = {
+      approvalRule: this.name,
+      status: null,
+      goalId: this.goal.getGoal().goal?.goalId,
+    };
+    const denied = mainAgentOnlyPreparation(this.scopeContext, GOAL_MAIN_AGENT_ONLY, base);
     if (denied !== undefined) return denied;
     if (!isUpdateGoalStatus(args.status)) {
-      return {
-        isError: true,
-        output: 'Invalid goal status. Use `active`, `complete`, or `blocked`.',
-      };
+      return syntheticToolFailure(INVALID_STATUS_MESSAGE, base);
     }
 
     const status = args.status;
-    const currentGoal = this.goal.getGoal().goal;
-
     return {
-      description: `Setting goal status: ${status}`,
-      approvalRule: this.name,
-      execute: async ({ turnId }) => {
-        const goalAtExecution = this.goal.getGoal().goal;
-        if (goalAtExecution === null || (currentGoal === null && status === 'active')) {
-          return { output: missingGoalOutput(status) };
-        }
-        if (
-          goalAtExecution.goalId !== currentGoal?.goalId &&
-          !this.goal.isGoalToolTarget(turnId, goalAtExecution.goalId)
-        ) {
-          return { output: changedGoalOutput(status) };
-        }
-        if (status === 'active') {
-          await this.goal.resumeGoal({}, 'model');
-          return { output: 'Goal resumed.' };
-        }
-        if (this.goal.isObjectiveEditedSinceTurnStart(turnId)) {
-          return { output: GOAL_OBJECTIVE_EDITED_TOOL_RESULT };
-        }
-        if (status === 'complete') {
-          const completed = await this.goal.markComplete({}, 'model');
-          if (completed === null) {
-            return { output: 'Goal not completed: no active goal.' };
-          }
-          return { output: buildGoalCompletionSummaryPrompt(completed), stopTurn: true };
-        }
-        if (status === 'blocked') {
-          const blocked = await this.goal.markBlocked({}, 'model');
-          if (blocked === null) {
-            return { output: 'Goal not blocked: no active goal.' };
-          }
-          return { output: buildGoalBlockedReasonPrompt(blocked), stopTurn: true };
-        }
-        return {
-          isError: true,
-          output: 'Invalid goal status. Use `active`, `complete`, or `blocked`.',
-        };
+      type: 'execute',
+      prepared: {
+        ...base,
+        description: `Setting goal status: ${status}`,
+        status,
       },
     };
+  }
+
+  async execute({
+    prepared,
+    context,
+  }: ToolExecuteContext<UpdateGoalToolInput, AgentToolContext, AgentToolFields, UpdateGoalPrepared>): Promise<ToolReturn> {
+    const { status, goalId } = prepared;
+    if (status === null) throw new BugIndicatingError('UpdateGoal execution requires a validated status');
+    const { turnId } = context;
+    const goalAtExecution = this.goal.getGoal().goal;
+    if (goalAtExecution === null || (goalId === undefined && status === 'active')) {
+      return textToolReturn(missingGoalOutput(status));
+    }
+    if (
+      goalAtExecution.goalId !== goalId &&
+      !this.goal.isGoalToolTarget(turnId, goalAtExecution.goalId)
+    ) {
+      return textToolReturn(changedGoalOutput(status));
+    }
+    if (status === 'active') {
+      await this.goal.resumeGoal({}, 'model');
+      return textToolReturn('Goal resumed.');
+    }
+    if (this.goal.isObjectiveEditedSinceTurnStart(turnId)) {
+      return textToolReturn(GOAL_OBJECTIVE_EDITED_TOOL_RESULT);
+    }
+    if (status === 'complete') {
+      const completed = await this.goal.markComplete({}, 'model');
+      if (completed === null) {
+        return textToolReturn('Goal not completed: no active goal.');
+      }
+      return textToolReturn(buildGoalCompletionSummaryPrompt(completed), { stopTurn: true });
+    }
+    if (status === 'blocked') {
+      const blocked = await this.goal.markBlocked({}, 'model');
+      if (blocked === null) {
+        return textToolReturn('Goal not blocked: no active goal.');
+      }
+      return textToolReturn(buildGoalBlockedReasonPrompt(blocked), { stopTurn: true });
+    }
+    return failedToolReturn(INVALID_STATUS_MESSAGE);
   }
 }
 
@@ -99,4 +122,3 @@ function changedGoalOutput(status: UpdateGoalToolInput['status']): string {
   if (status === 'complete') return 'Goal not completed: the current goal changed.';
   return 'Goal not blocked: the current goal changed.';
 }
-

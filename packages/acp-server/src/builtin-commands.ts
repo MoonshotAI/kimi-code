@@ -79,12 +79,12 @@ export async function runBuiltinSlashCommand(
     case 'mcp':
       return mcpText(await deps.agent.getMcpServers());
     case 'compact': {
-      const started = await deps.agent.compact({
+      const result = await deps.agent.compact({
         instruction: args === '' ? undefined : args,
       });
-      return started
-        ? 'Context compaction started — it runs in the background and the compacted context applies once it finishes.'
-        : 'A context compaction is already running.';
+      return result.acceptedAs === 'queue'
+        ? 'Context compaction scheduled — it will run right after the current turn finishes.'
+        : 'Context compaction started — it runs in the background and the compacted context applies once it finishes.';
     }
   }
 }

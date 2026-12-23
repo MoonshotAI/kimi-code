@@ -1,0 +1,81 @@
+name: Main status
+
+# Tells the team's Feishu group when E2E or CI breaks on main, and when it is
+# green again. It runs after each run a push to main started, in a workflow of
+# its own, so a message that cannot be sent never turns that run red.
+# E2E surfaces (TUI, ACP, Web, ...) and CI jobs (lint, test, ...) are judged
+# one by one, with the shards of each counted together. A job that failed or
+# ran out of time, which GitHub reports as cancelled, is red.
+# One red run sends nothing: it may be a test that fails now and then. If a
+# newer push is already queued or running, its result decides. Otherwise this
+# workflow reruns the failed jobs on the same commit, once. The end of that
+# rerun starts this workflow again. A second red in a row is announced.
+# A push that left the driver self-tests to the nightly run cannot show that a
+# surface which broke in a push that ran them works again: only a green push
+# that ran them, or a later red one without them, moves that surface on.
+# CI runs on main share one concurrency group that keeps only the newest
+# waiting run, so a rerun must not start while a newer one waits: it would
+# push that one out. CI runs that were pushed out have no jobs and are ignored.
+# CI has recovered after one green run, E2E after two, because some E2E jobs
+# run close to their time limit and flip back and forth.
+# The main-status-e2e and main-status-ci artifacts remember what was already
+# announced, so each red spell is announced once. When sending fails, no state
+# is kept and the next run tries again.
+# Runs for the same workflow wait for each other. GitHub keeps only the newest
+# waiting run, which is enough: each one reads the last twenty push runs.
+# A manual run only prints what it would send and rerun.
+on:
+  workflow_run:
+    workflows: [E2E, CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: read
+
+concurrency:
+  group: main-status-${{ github.event.workflow_run.name || 'manual' }}-${{ github.event.workflow_run.event || github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  status:
+    name: Tell Feishu when main breaks or recovers
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.event == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+      - name: Print what this would send and rerun
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node scripts/main-status.mjs --dry-run --workflow E2E
+          node scripts/main-status.mjs --dry-run --workflow CI
+      - name: Rerun failed jobs once, or send a card
+        if: github.event_name == 'workflow_run'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKFLOW: ${{ github.event.workflow_run.name }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          FEISHU_E2E_WEBHOOK: ${{ secrets.FEISHU_E2E_WEBHOOK }}
+          FEISHU_E2E_SECRET: ${{ secrets.FEISHU_E2E_SECRET }}
+          FEISHU_E2E_TRIAGE_USER: ${{ secrets.FEISHU_E2E_TRIAGE_USER }}
+        run: node scripts/main-status.mjs --workflow "$WORKFLOW" --run-id "$RUN_ID" --run-attempt "$RUN_ATTEMPT" --state-out "$RUNNER_TEMP/main-status/state.json"
+      - name: Remember what was announced
+        if: github.event_name == 'workflow_run'
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ github.event.workflow_run.name == 'CI' && 'main-status-ci' || 'main-status-e2e' }}
+          path: ${{ runner.temp }}/main-status/state.json
+          if-no-files-found: error
+          retention-days: 90

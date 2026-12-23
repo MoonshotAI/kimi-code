@@ -44,13 +44,14 @@ export function quote(text: string): string {
 function approvalCheck(expectation: ApprovalExpectation): string {
   const { added, removed } = wantedChanges(expectation);
   const changes = [...added.map((line) => `新增${quote(line)}`), ...removed.map((line) => `删除${quote(line)}`)];
-  return `检查审批：${expectation.name}${quote(expectation.target)}${changes.length === 0 ? '' : `，改动里${changes.join('、')}`}`;
+  const from = expectation.from === undefined ? '' : `，来自子 agent ${quote(expectation.from)}`;
+  return `检查审批：${expectation.name}${quote(expectation.target)}${from}${changes.length === 0 ? '' : `，改动里${changes.join('、')}`}`;
 }
 
 function toolCheck(expectation: ToolExpectation): string {
-  if (expectation.name === 'WaitFor') {
+  if (expectation.name === 'TaskOutput') {
     const outcome = waitOutcome(expectation);
-    return `检查工具卡：WaitFor ${outcome === undefined ? '正在等后台任务' : `等待结束，${WAIT_OUTCOME_WORDS[outcome]}`}`;
+    return `检查工具卡：TaskOutput ${outcome === undefined ? '正在等后台任务' : `等待结束，${WAIT_OUTCOME_WORDS[outcome]}`}`;
   }
   const output = wantedOutput(expectation);
   const printed = output === undefined ? '' : `，输出里有${quote(output)}`;
@@ -58,7 +59,14 @@ function toolCheck(expectation: ToolExpectation): string {
 }
 
 export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Actions[Name]>) => string } = {
+  quoteReply: (word, text) => `用户在回答里选中${quote(word)}，引用并追问${quote(text)}`,
+  cancelBusySend: () => `用户取消发送，检查被占用会话的输入框恢复原草稿`,
+  editPastedText: (original, edited) => `用户粘贴长文本，在弹窗里将${quote(original)}改为${quote(edited)}并发送`,
+  pasteSessionLink: (title, text) => `用户复制会话${quote(title)}的 ID，粘贴对应链接并发送${quote(text)}`,
+  followSessionLink: (title) => `用户从发出的消息跳转到引用的会话${quote(title)}`,
   send: (text) => `用户发送${quote(text)}`,
+  expectWindowsConsoleRestored: () => '检查 Windows 控制台输入模式已恢复',
+  pasteWindowsImage: (text) => `在 Windows 终端用 Alt+V 粘贴图片并发送${quote(text)}`,
   pasteImage: (path, text) => `用户从剪贴板粘贴图片${quote(path)}，发送${quote(text)}`,
   attach: (path, text) => `用户在输入框里用「Add → Files」附上${quote(path)}，接着写${quote(text)}发送`,
   addAttachment: (path) => `用户在输入框里用「Add → Files」附上图片${quote(path)}，先不发送`,
@@ -125,10 +133,12 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   answerOther: (text) => `用户回答问题，自己填${quote(text)}`,
   dismissQuestion: () => '用户关掉问题，不回答',
   setPermissionMode: (mode) => `用户把权限模式切到${quote(PERMISSION_MODE_NAMES[mode])}`,
+  usePermissionShortcut: (mode, decision) => `用户输入 /${mode}，检查预选的权限模式并${decision === 'confirm' ? '确认' : '取消'}`,
   stop: () => '用户停止回合',
   expectStopped: () => '检查最近一回合带着「已停止」的标记',
   waitIdle: () => '等回合结束',
   waitForUsageUpdates: (count) => `等 ACP 编辑器收到 ${count} 次用量更新`,
+  listEditorTasks: (tasks) => `在编辑器输入 /tasks，检查当前后台任务${tasks.length === 0 ? '为空' : tasks.map((task) => quote(task.description)).join('、')}`,
   expectTool: toolCheck,
   expectReply: (text) => `检查回复里有${quote(text)}`,
   expectError: (text) => `检查回合失败了，错误里有${quote(text)}`,
@@ -138,6 +148,7 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   restartDuringTurn: () => '用户在回合进行中关掉产品，再打开，回到原来的会话',
   undo: () => '用户撤销最近一条消息',
   recallPrevious: () => '用户在输入框里按上键，调回上一条提示',
+  recallNext: () => '用户在输入框里按下键，调回较新的提示',
   submit: (text) => `用户把输入框里的${quote(text)}发出去`,
   expectComposer: (text) => (text === '' ? '检查输入框是空的' : `检查输入框里是${quote(text)}`),
   reopenOnAnotherPort: () => '用户关掉 kimi web，换一个端口再打开，回到原来的会话',
@@ -149,20 +160,35 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   pinSession: () => '用户在对话标题栏的菜单里置顶这个会话',
   expectPinned: () => '检查这个会话已置顶',
   newSession: () => '用户新建一个会话',
+  renameSession: (title) => `用户用 /title 将会话改名为${quote(title)}，再查询当前标题`,
   newWorktreeSession: () => '用户新建一个 worktree，并在里面开启新会话',
+  switchWorktree: (name) => `用户从 /worktree 切换到检出目录${quote(name)}`,
+  sendToBlockedWorktree: (text) => `用户发送${quote(text)}，看到创建工作树失败和可用处理方式`,
+  expectWorktreeWrite: (checkout, file) => `核对审批卡指向工作树 ${quote(checkout)} 下的 ${quote(file)}`,
+  resolveWorktreeFailure: (choice) => typeof choice === 'object'
+    ? `用户重开会话${quote(choice.session)}，从分支${quote(choice.branch)}重建工作树`
+    : `用户在创建失败后${choice === 'retry' ? '重试创建工作树' : '切回本地模式'}`,
+  refreshWorktrees: (sizes, total, open) => `用户刷新工作树磁盘用量，按会话核对 ${JSON.stringify(sizes)} MB，合计 ${total} MB${open === undefined ? '' : '，打开' + quote(open)}`,
   deleteWorktree: (choice, files) => `用户核对删除 worktree 会丢失 ${files} 个未提交文件，${choice === 'keep' ? '取消并保留' : '只删除 worktree，保留分支'}`,
   fork: () => '用户分叉当前会话，进入分叉出来的会话',
   deleteSession: (title) => `用户删除会话${quote(title)}`,
   archiveSession: (title) => `用户归档会话${quote(title)}`,
   restoreSession: (title) => `用户从归档里恢复会话${quote(title)}`,
+  expectSessionTarget: (reply, sessionId, replyId) => `核对回答${quote(reply)}所属会话 ${sessionId}${replyId === undefined ? '' : ` 和回复标识 ${replyId}`}`,
   expectSessionBadge: (title, badge) => `检查侧栏里会话${quote(title)}${SESSION_BADGE_WORDS[badge]}`,
   removeWorkspace: () => '用户把工作区从侧栏的项目里移除',
+  renameProject: (from, to) => `用户将项目${quote(from)}改名为${quote(to)}`,
+  setProjectPinned: (name, pinned) => `用户${pinned ? '置顶' : '取消置顶'}项目${quote(name)}`,
+  importProjectDirectory: (directory) => `用户从本地项目配置导入目录${quote(directory)}并保存`,
+  previewTreeFile: (path, line, switchTo) => `用户${switchTo ? `切换文件树到${quote(switchTo)}，` : ''}打开${quote(path)}，检查预览中有${quote(line)}`,
+  reopenFilesPanel: (line) => `用户收起再打开右侧面板，检查预览恢复了${quote(line)}`,
+  sendTreeFile: (path, text) => `用户将文件树中的${quote(path)}加入聊天并发送${quote(text)}`,
   addWorkspace: () => '用户把同一个文件夹重新加成项目',
   expectSessions: (titles) => `检查会话列表：${titles.map((title) => quote(title)).join('、')}`,
   compact: () => '用户手动压缩上下文（/compact）',
   resize: (size) => (size === 'narrow' ? '用户把窗口拉窄' : '用户把窗口拉回原来的大小'),
   reloadPage: () => '用户刷新页面',
-  expectTranscript: (text) => `检查整段对话里有${quote(text)}`,
+  expectTranscript: (text, expectedCount) => expectedCount === 0 ? `检查整段对话里没有${quote(text)}` : `检查整段对话里有${quote(text)}`,
   expectNotice: (text) => `检查有一条提示写着${quote(text)}`,
   exit: () => '用户退出，回到原来的 shell',
   expectTerminalRestored: () => '检查终端回到了正常的输入模式',
@@ -173,9 +199,10 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   init: () => '用户用 /init 生成 AGENTS.md',
   useSkill: (name) => `用户使用技能${quote(name)}`,
   switchModel: (name) => `用户把模型换成${quote(name)}`,
+  editGlobalInstructions: (_, draft, action) => `用户在全局 AGENTS.md 中${action === 'save' ? '保存' : '放弃'}修改${quote(draft)}`,
   setSubagentModel: (name) => `用户在设置里把子 agent 的模型换成${quote(name)}`,
   setThinkingEffort: (effort) => `用户把思考强度调成${quote(effort)}`,
-  installPlugin: (name) => `用户从插件市场安装插件${quote(name)}，被问到是否信任第三方来源时选信任`,
+  installPlugin: (name, options) => `用户从插件市场安装插件${quote(name)}，被问到是否信任第三方来源时选信任${options?.asksToAuthorize === undefined ? '' : `，浏览器随后打开${quote(options.asksToAuthorize)}的授权页`}`,
   setPluginEnabled: (name, enabled) => (enabled ? `用户在已安装的插件里重新打开${quote(name)}` : `用户在已安装的插件里关掉${quote(name)}`),
   uninstallPlugin: (name) => `用户卸载插件${quote(name)}，并在确认框里确认`,
   authorizeMcp: (server) => `产品请用户授权 MCP 服务${quote(server)}，用户在浏览器打开的授权页里点 Approve，产品连上了它`,
@@ -189,6 +216,7 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   answerPageDialog: (message, button) => `用户在写着${quote(message)}的网页对话框里点「${button}」`,
   closeBrowserTab: (title) => `用户关掉内置浏览器里标题为${quote(title)}的标签`,
   setSitePermission: (permission, setting) => `用户在地址栏的站点信息里把「${permission}」设成「${setting}」`,
+  copyFromLinkedPage: (link, button, copied) => `用户点开回复里的本地页面链接${quote(link)}，在页面上按「${button}」，剪贴板里是${quote(copied)}`,
   deleteSiteData: () => '用户在地址栏的站点信息里删除这个站点的数据',
   setPlanMode: (state) => (state === 'on' ? '用户打开计划模式' : '用户关掉计划模式'),
   btw: (question, reply) => `用户用 /btw 问旁路问题${quote(question)}，看到旁路回答${quote(reply)}后回到主对话`,
@@ -203,16 +231,18 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   quoteTerminalOutput: (line, text) => `用户选中终端里的${quote(line)}，点「Add to chat」，接着输入${quote(text)}发送`,
   expectTodos: (todos) => (todos.length === 0 ? '检查没有待办清单' : `检查待办清单依次是${todos.map(({ title, status }) => `${quote(title)}（${TODO_STATUS_WORDS[status]}）`).join('、')}`),
   addProvider: (provider) => `用户在设置里添加 OpenAI 兼容的自定义服务商${quote(provider.name)}`,
+  editProvider: (name, change) => `用户在设置里${'displayName' in change ? '修改显示名称' : '更换密钥'}，服务商为${quote(name)}`,
   deleteProvider: (name) => `用户在设置里删除服务商${quote(name)}`,
   sendWithoutModel: (text) => `用户发送${quote(text)}，产品先要求选择模型、什么也没发`,
   sendWithoutSignIn: (text) => `用户没登录时发送${quote(text)}，产品先要求登录；用户取消，文字一直留在输入框里`,
   expectStartupFailure: (reason) => `查 Desktop 打开的是「本地服务起不来」的故障页，写明原因${quote(reason)}，并给出「Retry connection」`,
   retryConnection: () => '用户在故障页上点「Retry connection」，Desktop 重新启动本地服务、进入主界面',
+  importCliSession: (title) => `用户从侧栏导入并打开另一个终端的会话${quote(title)}`,
   sendWhileInUse: (text, holder) => `用户发送${quote(text)}，产品说这个会话正被另一个 ${holder} 使用，没有发出去`,
   retrySend: () => '用户在「Session in use」提示里选 Retry，消息发了出去',
   sendWithoutProject: (text) => `用户还没有项目时发送${quote(text)}，产品先要求建项目；用户把测试工作区建成项目后，这条消息发了出去`,
-  stopServer: () => '用户在终端里按 Ctrl+C 停掉 kimi web，页面开着不关',
-  startServer: () => '用户在终端里用同一个端口重新启动 kimi web，页面不刷新，自己连回来',
+  stopServer: () => '用户在终端里按 Ctrl+C 停掉独立的 kimi web 服务，保留聊天窗口',
+  startServer: () => '用户在终端里用同一个端口重新启动 kimi web，原窗口自动重连',
   sendWithoutServer: (text) => `用户发送${quote(text)}，提示连不上服务，消息没有发出、文字回到输入框`,
   signIn: () => '用户登录 Kimi 账号，在产品打开的授权页里同意',
   signOut: () => '用户退出 Kimi 账号',

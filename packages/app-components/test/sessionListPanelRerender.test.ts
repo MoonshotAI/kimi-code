@@ -26,6 +26,7 @@ const fakes = vi.hoisted(() => ({
     workspaces: Array<{ id: string }>;
   },
   client: null as unknown as Record<string, unknown>,
+  pinned: null as unknown as Record<string, ReturnType<typeof vi.fn>>,
   cliImport: {
     desktopApp: false,
     candidateCount: 0,
@@ -54,6 +55,7 @@ vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => {
       pinnedEntries: computed(() => fakes.views.pinnedEntries),
       pendingBySession: computed(() => fakes.views.pendingBySession),
     }),
+    usePinnedOrdering: () => fakes.pinned,
   };
 });
 vi.mock('@moonshot-ai/app-client/client', () => ({
@@ -168,9 +170,13 @@ beforeEach(() => {
     initialized: ref(false),
     ensureFlatSessions: vi.fn(),
     ensureDoneSessions: vi.fn(),
-    togglePinWorkspace: vi.fn(),
-    pinWorkspace: vi.fn(),
+  };
+  fakes.pinned = {
     pinSession: vi.fn(),
+    unpinSession: vi.fn(),
+    togglePinSession: vi.fn(),
+    pinWorkspace: vi.fn(),
+    togglePinWorkspace: vi.fn(),
     reorderPinned: vi.fn(),
   };
   renders = countGroupRenders();
@@ -315,7 +321,7 @@ describe('SessionListPanel re-render scope', () => {
     );
     expect(unpinItem).not.toBeUndefined();
     unpinItem!.click();
-    expect(fakes.client.togglePinWorkspace).toHaveBeenCalledExactlyOnceWith('ws-0');
+    expect(fakes.pinned.togglePinWorkspace).toHaveBeenCalledExactlyOnceWith('ws-0');
 
     headerOf('ws-1').querySelector<HTMLButtonElement>('.gh-more')!.click();
     await vi.waitFor(() => expect(host.querySelector('.workspace-menu')).not.toBeNull());
@@ -324,7 +330,7 @@ describe('SessionListPanel re-render scope', () => {
     );
     expect(pinItem).not.toBeUndefined();
     pinItem!.click();
-    expect(fakes.client.togglePinWorkspace).toHaveBeenCalledWith('ws-1');
+    expect(fakes.pinned.togglePinWorkspace).toHaveBeenCalledWith('ws-1');
   });
 
   async function locateSearchResult(mode: 'flat' | 'grouped', target: string) {
@@ -568,7 +574,7 @@ describe('SessionListPanel re-render scope', () => {
         clientY: 85,
       }),
     );
-    expect(fakes.client.reorderPinned).toHaveBeenCalledExactlyOnceWith(
+    expect(fakes.pinned.reorderPinned).toHaveBeenCalledExactlyOnceWith(
       `session:${pinnedSingle.id}`,
       'ws:ws-0',
       'after',

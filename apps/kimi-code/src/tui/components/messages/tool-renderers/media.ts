@@ -1,11 +1,8 @@
 import type { Component } from '@moonshot-ai/pi-tui';
-import { Text } from '@moonshot-ai/pi-tui';
-
-import { currentTheme } from '#/tui/theme';
 
 import type { ChipProvider } from './chip';
 import { renderTruncated } from './truncated';
-import type { ResultRenderer } from './types';
+import { indentedDimText, type ResultRenderer } from './types';
 
 export interface ReadMediaSummary {
   kind: 'image' | 'video';
@@ -115,15 +112,14 @@ export const readMediaSummary: ResultRenderer = (toolCall, result, ctx) => {
   if (summary === null) return renderTruncated(toolCall, result, ctx);
   if (!ctx.expanded) return [];
 
-  const dim = (text: string): string => currentTheme.dim(text);
   const out: Component[] = [];
   if (summary.path !== undefined) {
-    out.push(new Text(`  ${dim(summary.path)}`, 0, 0));
+    out.push(indentedDimText(2, summary.path));
   }
   const meta = metaSegments(summary);
   const tail: string[] = [summary.kind];
   if (meta.length > 0) tail.push(meta.join(', '));
   if (summary.url !== undefined) tail.push(summary.url);
-  out.push(new Text(`  ${dim(tail.join(' · '))}`, 0, 0));
+  out.push(indentedDimText(2, tail.join(' · ')));
   return out;
 };

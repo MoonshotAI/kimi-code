@@ -66,7 +66,13 @@ async function loadBranches(info: WorkspaceGitBranches): Promise<void> {
   await environment().refreshBranches('ws1');
 }
 
+const originalUserAgent = window.navigator.userAgent;
+
 function stubMobileViewport(): void {
+  Object.defineProperty(window.navigator, 'userAgent', {
+    configurable: true,
+    value: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1',
+  });
   vi.stubGlobal('matchMedia', (query: string) => ({
     matches: query === '(max-width: 640px)',
     media: query,
@@ -80,6 +86,7 @@ function stubMobileViewport(): void {
 }
 
 beforeEach(() => {
+  Object.defineProperty(window.navigator, 'userAgent', { configurable: true, value: originalUserAgent });
   vi.stubGlobal('localStorage', memoryStorage());
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} unobserve() {} });
   for (const mock of Object.values(api)) mock.mockReset();
@@ -100,6 +107,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  Object.defineProperty(window.navigator, 'userAgent', { configurable: true, value: originalUserAgent });
   rendered = null;
   stopToasts?.();
   resetClientApi();

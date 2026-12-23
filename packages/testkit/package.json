@@ -41,6 +41,10 @@
       "types": "./src/vitest/global-setup.ts",
       "default": "./src/vitest/global-setup.ts"
     },
+    "./vitest/failures": {
+      "types": "./src/vitest/failures.ts",
+      "default": "./src/vitest/failures.ts"
+    },
     "./vitest/timers": {
       "types": "./src/vitest/timers.ts",
       "default": "./src/vitest/timers.ts"
@@ -51,6 +55,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@fastify/busboy": "3.2.0",
     "@modelcontextprotocol/sdk": "^1.29.0",
     "ajv": "^8.18.0",
     "ajv-formats": "^3.0.1",

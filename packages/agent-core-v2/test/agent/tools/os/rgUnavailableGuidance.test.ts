@@ -2,7 +2,6 @@ import { join } from 'node:path';
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { ExecutableToolResult, ToolExecution } from '#/tool/toolContract';
 import type { IHostFileSystem, HostFileStat } from '#/os/interface/hostFileSystem';
 import type { IHostProcessService } from '#/os/interface/hostProcess';
 import { noopTelemetryService } from '#/app/telemetry/telemetry';
@@ -12,6 +11,7 @@ import { GlobTool } from '#/agent/tools/os/glob/globTool';
 import { GrepTool } from '#/agent/tools/os/grep/grepTool';
 import { stubWorkspaceContext } from '../../../session/workspaceContext/stub-workspace-context';
 import { stubAgentEnvironment } from '../../../environment/stubs';
+import { runNativeTool, type NativeToolRunResult } from '../../../tools/fixtures/execute-tool';
 
 vi.mock('#/os/backends/node-local/tools/rgLocator', async (importOriginal) => {
   const original =
@@ -75,44 +75,47 @@ function createBackend(options: {
   );
 }
 
-async function finish(execution: ToolExecution): Promise<ExecutableToolResult> {
-  if (execution.isError === true) return execution;
-  return execution.execute({
-    turnId: 0,
-    toolCallId: 'call_rg',
-    signal: new AbortController().signal,
-  });
-}
-
 const TOOLS: readonly {
   readonly name: string;
-  readonly execute: (backend: FakeEnvironment) => Promise<ExecutableToolResult>;
+  readonly execute: (backend: FakeEnvironment) => Promise<NativeToolRunResult>;
 }[] = [
   {
     name: 'GlobTool',
-    execute: async (backend) =>
-      finish(
-        await new GlobTool(
+    execute: (backend) =>
+      runNativeTool(
+        new GlobTool(
           stubAgentEnvironment(backend),
           stubWorkspaceContext('/workspace'),
           noopTelemetryService,
-        ).resolveExecution({ pattern: '**/*.ts' }),
+        ),
+        {
+          turnId: 0,
+          toolCallId: 'call_rg',
+          args: { pattern: '**/*.ts' },
+          signal: new AbortController().signal,
+        },
       ),
   },
   {
     name: 'GrepTool',
-    execute: async (backend) =>
-      finish(
-        await new GrepTool(
+    execute: (backend) =>
+      runNativeTool(
+        new GrepTool(
           stubAgentEnvironment(backend),
           stubWorkspaceContext('/workspace'),
           noopTelemetryService,
-        ).resolveExecution({ pattern: 'needle' }),
+        ),
+        {
+          turnId: 0,
+          toolCallId: 'call_rg',
+          args: { pattern: 'needle' },
+          signal: new AbortController().signal,
+        },
       ),
   },
 ];
 
-function outputOf(result: ExecutableToolResult): string {
+function outputOf(result: NativeToolRunResult): string {
   if (typeof result.output !== 'string') {
     throw new TypeError(`expected string output, got ${typeof result.output}`);
   }

@@ -11,8 +11,10 @@ vi.mock('@moonshot-ai/app-markdown', () => ({
 
 const KEY = 'kimi-web.inline-slash-trigger';
 let app: App | null = null;
+let stopClient: () => void = () => {};
 
 afterEach(async () => {
+  stopClient();
   app?.unmount();
   app = null;
   document.body.innerHTML = '';
@@ -34,7 +36,7 @@ async function mountSettings() {
   vi.stubGlobal('kimiDesktop', undefined);
   const { IconResolverKey } = await import('@moonshot-ai/app-ui');
   const { KimiI18nKey } = await import('@moonshot-ai/app-i18n');
-  const { initClientApi, setKimiClientDeps } = await import('@moonshot-ai/app-client/client');
+  const { initClientApi, setKimiClientDeps, startKimiClient } = await import('@moonshot-ai/app-client/client');
   const { clientPinia } = await import('@moonshot-ai/app-client/stores');
   const { default: i18n } = await import('../../src/renderer/i18n');
   const { default: SettingsDialog } = await import(
@@ -43,6 +45,7 @@ async function mountSettings() {
   i18n.global.locale.value = 'zh';
   initClientApi(createFakeKimiWebApi({ setConfig: vi.fn().mockResolvedValue({ providers: {} }), getMeta: vi.fn().mockResolvedValue(null) } as never));
   setKimiClientDeps({ t: (key: string) => key } as never);
+  stopClient = startKimiClient();
 
   const host = document.createElement('div');
   document.body.append(host);

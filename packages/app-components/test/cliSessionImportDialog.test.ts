@@ -10,7 +10,7 @@ import type {
   AppWorkspace,
   ListSessionsInput,
 } from '@moonshot-ai/app-core/api';
-import { initClientApi, resetClientApi } from '@moonshot-ai/app-client/client';
+import { initClientApi, resetClientApi, startKimiClient } from '@moonshot-ai/app-client/client';
 import { cliSessionImportStore, sessionsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
 import { createFakeKimiWebApi } from '@moonshot-ai/app-client/testing';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
@@ -82,6 +82,7 @@ function groupByCwd(items: readonly AppImportableSession[]): AppImportableSessio
 describe('CliSessionImportDialog', () => {
   let app: App | undefined;
   let host: HTMLElement | undefined;
+  let stopClient: () => void;
   const store = cliSessionImportStore();
 
   beforeEach(() => {
@@ -90,9 +91,11 @@ describe('CliSessionImportDialog', () => {
     sessionsStore().setSessions([]);
     workspacesStore().clearWorkspaces();
     selectSession.mockClear();
+    stopClient = startKimiClient();
   });
 
   afterEach(() => {
+    stopClient();
     store.reset();
     app?.unmount();
     app = undefined;

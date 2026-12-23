@@ -2,17 +2,7 @@
 import type { DiffViewLine } from './types';
 import { buildDiffLines, splitLines } from './diffLines';
 import { normalizeToolName } from '../lib/normalizeToolName';
-
-function parseArg(arg: string): Record<string, unknown> | null {
-  const s = arg.trim();
-  if (!s.startsWith('{')) return null;
-  try {
-    const v = JSON.parse(s);
-    return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
-  } catch {
-    return null;
-  }
-}
+import { parseToolArg } from '../lib/parseToolArg';
 
 function filePath(d: Record<string, unknown>): string | undefined {
   for (const key of ['path', 'file_path', 'filePath', 'filename']) {
@@ -27,7 +17,7 @@ const MAX_CONTENT_CHARS = 100 * 1024;
 export function buildEditDiffLines(tool: { name: string; arg: string }): DiffViewLine[] | null {
   const kind = normalizeToolName(tool.name);
   if (kind !== 'edit' && kind !== 'multi_edit') return null;
-  const d = parseArg(tool.arg);
+  const d = parseToolArg(tool.arg);
   if (!d) return null;
   if (kind === 'edit') {
     if (d.replace_all === true) return null;
@@ -75,7 +65,7 @@ export interface WriteContent {
 
 export function buildWriteContent(tool: { name: string; arg: string }): WriteContent | null {
   if (normalizeToolName(tool.name) !== 'write') return null;
-  const d = parseArg(tool.arg);
+  const d = parseToolArg(tool.arg);
   if (!d || typeof d.content !== 'string') return null;
   if (d.content.length > MAX_CONTENT_CHARS) return null;
   if (d.content.split('\n').length > MAX_CONTENT_LINES) return null;
@@ -83,6 +73,6 @@ export function buildWriteContent(tool: { name: string; arg: string }): WriteCon
 }
 
 export function toolFilePath(tool: { arg: string }): string | undefined {
-  const d = parseArg(tool.arg);
+  const d = parseToolArg(tool.arg);
   return d ? filePath(d) : undefined;
 }
