@@ -40,8 +40,9 @@ selfTest('steer', {
         await product.expectReply('Drafting them with the release profile.');
       },
     },
-    'steers the same words again after a long answer pushed the first steer off the screen': {
-      run: async ({ product, model }) => {
+    'steers the same words again after a long answer pushed the first steer off the screen': selfTestCase(
+      { except: { acp: 'An ACP editor has no screen an answer could push a message off. The case below steers the same words twice there.' } },
+      async ({ product, model }) => {
         model.script(
           held('drafting', say(['Drafting the ', 'notes now.']), 1),
           held('long', say([LONG_ANSWER, ' Still drafting.']), 1),
@@ -58,7 +59,28 @@ selfTest('steer', {
         expect(requests[2]?.userTextsSinceReply.at(-1)).toBe(STEERED);
         await product.expectReply('Drafting them with the release profile.');
       },
-    },
+    ),
+    'steers the same words again once the editor has shown the answer to the first steer': selfTestCase(
+      { onlyOn: ['acp'], reason: 'The other clients steer the same words twice in the case above.' },
+      async ({ product, model }) => {
+        model.script(
+          held('drafting', say(['Drafting the ', 'notes now.']), 1),
+          held('profile', say(['Reading the release ', 'profile.']), 1),
+          say('Drafting them with the release profile.'),
+        );
+        await product.send(PROMPT);
+        await model.hold('drafting').reached();
+        await product.steer(STEERED);
+        await model.hold('profile').reached();
+        await product.expectReply('Reading the');
+        await product.steer(STEERED);
+        await product.waitIdle();
+        const requests = model.requests('main');
+        expect(requests.map((request) => request.state)).toEqual(['aborted', 'aborted', 'finished']);
+        expect(requests[2]?.userTextsSinceReply.at(-1)).toBe(STEERED);
+        await product.expectReply('Drafting them with the release profile.');
+      },
+    ),
     'reaches the model while it is thinking, which starts the request over': {
       run: async ({ product, model }) => {
         model.script(held('thinking', think(['Looking at the notes', ' from the last release']), 1), say('Drafting them with the release profile.'));
