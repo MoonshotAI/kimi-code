@@ -10,7 +10,7 @@ import { installGlobalProxyDispatcher, resolveKimiHome } from '@moonshot-ai/kimi
 import {
   DESKTOP_CLIENT_KIND,
   DESKTOP_DISPLAY_NAME,
-  DESKTOP_REPLY_STYLE_GUIDE,
+  DESKTOP_REPLY_RENDERING,
 } from '../shared/identity';
 import { HostBrowserFeature } from './browser/browser-feature';
 import { IHostBrowser } from './browser/browser-host-contract';
@@ -69,7 +69,7 @@ export async function createEngineHost(options: EngineHostOptions): Promise<Engi
     hostIdentity: {
       ...host.identity,
       displayName: DESKTOP_DISPLAY_NAME,
-      replyStyleGuide: DESKTOP_REPLY_STYLE_GUIDE,
+      replyRendering: DESKTOP_REPLY_RENDERING,
     },
     corsOrigins: [...options.corsOrigins],
     authTokenService: createDesktopAuthTokenService(homeDir, options.authSecret),
