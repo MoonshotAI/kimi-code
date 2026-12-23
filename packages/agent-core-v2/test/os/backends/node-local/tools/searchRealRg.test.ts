@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { globSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -235,9 +235,10 @@ describe('ignored files in Grep and Glob (real ripgrep)', () => {
   });
 
   it('returns exactly the allowed files that the file system matches', async () => {
-    const segment = fc.constantFrom('packages', 'app', 'out', 'src', 'build', 'node_modules', '*', '**', '*.ts', '*.{ts,js}', '{out,src}', 'index.*');
+    await write(needles(['src/main.ts']));
+    const segment = fc.constantFrom('packages', 'app', 'out', 'src', 'build', '{node_modules,src}', '*', '**', '*.ts', '*.{ts,js}', '{out,src}', 'index.*');
     const patterns = fc.array(segment, { minLength: 2, maxLength: 4 }).map((parts) => parts.join('/'));
-    const visible = ALLOWED.filter((name) => !name.startsWith('.'));
+    const visible = [...ALLOWED, 'src/main.ts'].filter((name) => !name.startsWith('.'));
     await fc.assert(
       fc.asyncProperty(patterns, async (pattern) => {
         const existing = new Set(globSync(pattern, { cwd: root }).map((name) => name.replaceAll('\\', '/')));
@@ -247,7 +248,7 @@ describe('ignored files in Grep and Glob (real ripgrep)', () => {
         expect(shown(Glob), `Glob ${pattern}`).toEqual(expected);
         expect(shown(Grep), `Grep ${pattern}`).toEqual(expected);
       }),
-      { seed: 1244, numRuns: 40 },
+      { seed: 1244, numRuns: 100 },
     );
   }, 60_000);
 });
@@ -567,5 +568,122 @@ describe('unreadable paths in Grep and Glob (real ripgrep)', () => {
 
     expect(output.split('\n')).toEqual(expect.arrayContaining(['a.ts', 'src/b.ts']));
     expect(output).not.toContain('x.gen.ts');
+  });
+});
+
+describe.runIf(isWindows)('Windows paths (real ripgrep)', () => {
+  const FILES = ['src/a.ts', 'src/deep/b.ts', 'src/[id]/c.ts', 'node_modules/dep/dist/d.ts', 'Top.ts'];
+
+  beforeEach(async () => {
+    await write({ ...needles(FILES), '.git/HEAD': 'ref: refs/heads/main\n', '.gitignore': 'node_modules/\r\ndist/\r\n' });
+  });
+
+  const shellForm = (target: string) => `/${target[0]!.toLowerCase()}${target.slice(2).replaceAll('\\', '/')}`;
+  const otherDriveCase = (target: string) => (target[0] === target[0]!.toLowerCase() ? target[0]!.toUpperCase() : target[0]!.toLowerCase()) + target.slice(1);
+
+  it.each<[pattern: string, expected: readonly string[]]>([
+    ['src\\*.ts', ['src/a.ts']],
+    ['src\\**\\*.ts', ['src/[id]/c.ts', 'src/a.ts', 'src/deep/b.ts']],
+    ['.\\src\\*.ts', ['src/a.ts']],
+    ['**\\deep\\*.ts', ['src/deep/b.ts']],
+    ['!src\\**', ['.gitignore', 'Top.ts']],
+    ['src/\\[id\\]/*.ts', ['src/[id]/c.ts']],
+    ['node_modules\\dep\\**', ['node_modules/dep/dist/d.ts']],
+    ['<root>\\src\\*.ts', ['src/a.ts']],
+    ['<root>\\node_modules\\dep\\**\\*.ts', ['node_modules/dep/dist/d.ts']],
+  ])('finds the files of %s', async (pattern, expected) => {
+    const { Glob, Grep } = await filesMatching(pattern.replace('<root>', root));
+
+    expect(Glob).toEqual(expected);
+    expect(Grep).toEqual(expected.filter((name) => name !== '.gitignore'));
+  });
+
+  it.each<[name: string, form: (target: string) => string]>([
+    ['backslashes', (target) => target],
+    ['slashes', (target) => target.replaceAll('\\', '/')],
+    ['the other case of the drive letter', otherDriveCase],
+    ['a trailing backslash', (target) => `${target}\\`],
+    ['the form of Git Bash', shellForm],
+    ['upper case', (target) => target.toUpperCase()],
+  ])('searches a folder and a file given with %s', async (_name, form) => {
+    const folder = form(path.join(root, 'src'));
+
+    expect((await glob({ pattern: '*.ts', path: folder })).output.split('\n').toSorted()).toEqual(['[id]/c.ts', 'a.ts', 'deep/b.ts']);
+    expect((await grep({ pattern: 'needle', path: folder, glob: 'deep/*.ts' })).output.toLowerCase()).toBe('src/deep/b.ts');
+    expect((await grep({ pattern: 'needle', path: form(path.join(root, 'src', '[id]')), output_mode: 'content' })).output.toLowerCase()).toBe('src/[id]/c.ts:1:needle');
+    expect((await glob({ pattern: '**/*.ts', path: form(path.join(root, 'node_modules', 'dep')) })).output).toBe('dist/d.ts');
+  });
+
+  it('does not leave the searched folder through a junction that a pattern names', async () => {
+    await write(needles(['project/a.ts', 'outside/secret.ts']));
+    await fs.symlink(path.join(root, 'outside'), path.join(root, 'project', 'link'), 'junction');
+
+    for (const pattern of ['**/*.ts', 'link/**', 'link\\*.ts']) {
+      const { Glob, Grep } = await filesMatching(pattern, { path: 'project' });
+      expect([...Glob, ...Grep].filter((line) => line.includes('secret')), pattern).toEqual([]);
+    }
+    expect((await glob({ pattern: '*.ts', path: 'project/link' })).output).toBe('secret.ts');
+    expect((await grep({ pattern: 'needle', path: 'project/link', glob: '*.ts' })).output).toBe('project/link/secret.ts');
+  });
+
+  it('keeps the other results when a folder denies access', async () => {
+    const denied = path.join(root, 'src', 'deep');
+    const user = execFileSync('whoami', { encoding: 'utf8' }).trim();
+    execFileSync('icacls', [denied, '/deny', `${user}:(OI)(CI)(RX)`]);
+    try {
+      expect(() => globSync('*', { cwd: denied }).length + execFileSync('cmd', ['/c', 'type', path.join(denied, 'b.ts')], { stdio: 'pipe' }).length).toThrow();
+
+      const found = await grep({ pattern: 'needle', glob: '*.ts' });
+      const listed = await glob({ pattern: 'src/*.ts' });
+
+      expect(found.isError, found.output).toBe(false);
+      expect(found.output).toContain('src/a.ts');
+      expect(found.output).toMatch(/deep.*os error 5/);
+      expect(listed.output).toContain('a.ts');
+    } finally {
+      execFileSync('icacls', [denied, '/remove:d', user]);
+    }
+  });
+
+  it('keeps the other results when a program holds a file open', async () => {
+    const locked = path.join(root, 'src', 'deep', 'b.ts');
+    const holder = spawn('powershell', ['-NoProfile', '-Command', `$f=[IO.File]::Open('${locked}','Open','ReadWrite','None'); 'locked'; [Console]::In.ReadLine() | Out-Null; $f.Close()`]);
+    try {
+      await new Promise((resolve, reject) => {
+        holder.stdout.once('data', resolve);
+        holder.once('exit', () => reject(new Error('could not lock the file')));
+      });
+
+      const found = await grep({ pattern: 'needle', glob: '*.ts' });
+
+      expect(found.isError, found.output).toBe(false);
+      expect(found.output).toContain('src/a.ts');
+      expect(found.output).toMatch(/b\.ts.*os error 32/);
+    } finally {
+      holder.removeAllListeners('exit');
+      const closed = new Promise((resolve) => holder.once('exit', resolve));
+      holder.stdin.end('\n');
+      await closed;
+    }
+  });
+
+  it('finds files below a path longer than 260 characters', async () => {
+    const long = `long/${Array.from({ length: 6 }, (_, index) => `${String(index)}${'x'.repeat(50)}`).join('/')}`;
+    await write(needles([`${long}/a.ts`, `${long}/dist/b.ts`]));
+
+    expect((await grep({ pattern: 'needle', path: long, glob: '*.ts' })).output).toContain(`${long}/a.ts`);
+    expect((await glob({ pattern: '*.ts', path: long })).output).toContain('a.ts');
+    expect((await glob({ pattern: `${long}/*.ts` })).output).toContain(`${long}/a.ts`);
+    expect((await glob({ pattern: '*.ts', path: `${long}/dist` })).output).toBe('b.ts');
+  });
+
+  it('reads ignore rules, matches and context in files with CRLF line endings', async () => {
+    await write({ 'crlf/one.ts': 'before\r\nneedle\r\nafter\r\n', 'crlf/skip.log': 'needle\r\n', 'crlf/.gitignore': '*.log\r\n' });
+
+    const { output } = await grep({ pattern: '^needle$', path: 'crlf', output_mode: 'content', '-C': 1 });
+    const { Glob } = await filesMatching('crlf/*');
+
+    expect(output).toBe('crlf/one.ts-1-before\ncrlf/one.ts:2:needle\ncrlf/one.ts-3-after');
+    expect(Glob).toEqual(['crlf/.gitignore', 'crlf/one.ts']);
   });
 });

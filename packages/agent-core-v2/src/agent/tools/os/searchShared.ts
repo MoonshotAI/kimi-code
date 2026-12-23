@@ -42,7 +42,7 @@ const GLOBS_TO_EXCLUDE: readonly string[] = [
 const MAX_REPORTED_SKIPS = 5;
 const SKIPPED_PATH_RE = /\(os error \d+\)$/;
 // Out of threads, memory or file descriptors: any part of the search may be missing.
-const RESOURCE_EXHAUSTED_RE = /resource temporarily unavailable|too many open files|cannot allocate memory/i;
+const RESOURCE_EXHAUSTED_RE = /resource temporarily unavailable|too many open files|cannot allocate memory|\(os error (?:8|14|1450|1455)\)/i;
 
 export interface SearchToolContext {
   readonly env: IHostEnvironment;
@@ -142,7 +142,8 @@ export function anchorPattern(pattern: string, searchRoot: string, pathClass: Pa
   const dotted = /^(?:\.\/+)+/.exec(slashed);
   if (dotted !== null) return `/${slashed.slice(dotted[0].length)}`;
   const absolute = normalizeUserPath(slashed, pathClass);
-  if (!isAbsolute(absolute)) return pattern;
+  // A backslash separates folders on Windows, except where it can only be meant to escape, as in `\[id\]`.
+  if (!isAbsolute(absolute)) return pathClass === 'win32' ? pattern.replaceAll(/\\(?![[\]!])/g, '/') : pattern;
   const relativePattern = stripDirectoryPrefix(absolute, normalize(searchRoot), pathClass);
   return relativePattern === undefined ? pattern : `/${relativePattern}`;
 }

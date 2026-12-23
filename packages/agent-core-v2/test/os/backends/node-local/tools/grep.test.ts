@@ -675,6 +675,16 @@ describe('GrepTool', () => {
     );
   });
 
+  it('reports a Windows search that ran out of memory as failed instead of partial', async () => {
+    const exec = vi.fn().mockResolvedValue(
+      processWithOutput('/workspace/src/a.ts\n', 'rg: ./src/b.ts: The paging file is too small for this operation to complete. (os error 1455)\n', 2),
+    );
+
+    const result = await executeTool(new GrepTool(createFakeKaos({ exec }), workspace), context({ pattern: 'hit' }));
+
+    expect(result.isError).toBe(true);
+  });
+
   it('retries EAGAIN ripgrep failures with a single-threaded search', async () => {
     const exec = vi
       .fn()

@@ -280,6 +280,9 @@ describe('GlobTool', () => {
     ['.\\src\\*.ts', 'C:/workspace/src', '/*.ts'],
     ['C:\\other\\*.ts', 'C:\\workspace', 'C:\\other\\*.ts'],
     ['/src/*.ts', 'C:/workspace/src', '/*.ts'],
+    ['src\\**\\*.ts', 'C:/workspace/src', '/**/*.ts'],
+    ['**\\{a,b}\\*.ts', 'C:\\workspace', '**/{a,b}/*.ts'],
+    ['**/\\[id\\]/*.ts', 'C:\\workspace', '**/\\[id\\]/*.ts'],
     ['/s*/*.ts', 'C:\\workspace', '/s*/*.ts'],
   ])('resolves the windows pattern %s from the search root', async (pattern, folder, expected) => {
     const exec = execReturning('');
