@@ -893,7 +893,7 @@ interface VerbSignatures {
   resize(size: WindowSize): Promise<void>;
   reloadPage(): Promise<void>;
   expectTranscript(text: string, expectedCount?: 0 | 1): Promise<void>;
-  exit(options?: ExitOptions): Promise<void>;
+  exit(): Promise<void>;
   expectTerminalRestored(): Promise<void>;
   openSession(title: string): Promise<void>;
   openBrokenSession(title: string, problem: string): Promise<void>;
@@ -977,10 +977,6 @@ export const SECOND_TERMINAL_VERBS = [...SECOND_CLIENT_VERBS, 'exit', 'newSessio
 export type SecondTerminalVerb = (typeof SECOND_TERMINAL_VERBS)[number];
 
 export type SecondTerminal = Pick<Actions, SecondTerminalVerb>;
-
-export interface ExitOptions {
-  readonly evenWhileWorking?: boolean;
-}
 
 export interface SecondClientDriver extends SecondClient {
   frame(): Promise<Frame>;

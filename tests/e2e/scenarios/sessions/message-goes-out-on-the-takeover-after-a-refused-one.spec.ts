@@ -10,12 +10,11 @@ scenario(
   'sends a message that a refused takeover gave back once the user takes the session over later',
   {
     except: {
-      tui: 'Product gap: after a refused or cancelled takeover the terminal UI answers every further message in that session with "[session.not_found]".',
       acp: 'kimi acp has no "Session in use" prompt to take a session over from.',
       desktop: 'Desktop hides sessions that kimi in a terminal creates until the user imports them, and it shares these dialogs with Web.',
     },
   },
-  async ({ product, model, secondTerminal, idleSessionsReleased }) => {
+  async ({ product, model, secondTerminal }) => {
     model.script(say('Ready to bake.'), held('bake', say('The bread is baked.')), say('It is done.'));
     const terminal = await secondTerminal();
     await terminal.send(FIRST);
@@ -33,7 +32,6 @@ scenario(
     await product.retryStillInUse();
     model.hold('bake').release();
     await terminal.waitIdle();
-    await idleSessionsReleased();
     await product.takeOver();
     await product.waitIdle();
     await product.expectReply('It is done.');

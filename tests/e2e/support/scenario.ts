@@ -117,7 +117,7 @@ import {
 export { referencedSession } from './session-reference';
 export { feedbackArchive } from './feedback-archive';
 export { occupyImportedSession } from './imported-session';
-export { answerStoppedTaskReports, busyTerminal, desktopTakenOver, ON_DESKTOP, ON_WEB, TERMINAL_AND_WEB, webTakenOver } from './takeover';
+export { busyTerminal, desktopTakenOver, ON_DESKTOP, ON_WEB, TERMINAL_AND_WEB, webTakenOver } from './takeover';
 export { expect };
 export { expectCompactionChain, expectSummary, expectTrailingStub } from './compaction-cache';
 export { KIMI, PROTOCOLS, RESPONSES, type ProtocolCase } from './protocols';

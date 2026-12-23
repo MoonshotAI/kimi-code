@@ -28,17 +28,6 @@ selfTest('exit', {
         expect(keys.size).toBe(2);
       },
     },
-    'leaves in the middle of a turn when the scenario asks for it': {
-      run: async ({ product, model }) => {
-        model.script(say('Ready.'), held('busy', say('Nobody reads this.'), 1));
-        await product.send('Get ready.');
-        await product.waitIdle();
-        await product.expectReply('Ready.');
-        await product.send('Keep going.');
-        await model.hold('busy').reached();
-        await product.exit({ evenWhileWorking: true });
-      },
-    },
   },
   negative: {
     'fails while a turn is running': {

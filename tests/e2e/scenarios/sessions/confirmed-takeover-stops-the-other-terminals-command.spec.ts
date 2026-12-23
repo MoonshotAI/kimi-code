@@ -1,6 +1,6 @@
 import { bash, say } from '@moonshot-ai/testkit/model';
 
-import { answerStoppedTaskReports, expect, scenario } from '../../support/scenario';
+import { expect, scenario } from '../../support/scenario';
 
 const FIRST = 'Light the kiln.';
 const START = 'Watch the kiln in the background.';
@@ -15,7 +15,6 @@ scenario(
       'kimi acp has no "Session in use" prompt to take a session over from. Desktop hides sessions that kimi in a terminal creates until the user imports them, and it shares these dialogs with Web.',
   },
   async ({ product, model, workspace, secondTerminal, idleSessionsReleased }) => {
-    answerStoppedTaskReports(model);
     model.script(
       say('The kiln is lit.'),
       bash({ command: 'while [ ! -f kiln.go ]; do sleep 0.1; done; echo hot > kiln.txt', description: WATCH, run_in_background: true }),
@@ -25,7 +24,6 @@ scenario(
     const terminal = await secondTerminal();
     await terminal.send(FIRST);
     await terminal.waitIdle();
-    await idleSessionsReleased();
     await product.restart();
     await product.expectTranscript('The kiln is lit.');
     await idleSessionsReleased();
@@ -41,7 +39,7 @@ scenario(
     await product.waitIdle();
     await product.expectReply('Not yet.');
     await workspace.expectMissing('kiln.txt');
-    await terminal.exit({ evenWhileWorking: true });
+    await terminal.exit();
 
     const requests = model.requests('main');
     expect(requests, '确认后只发出一次').toHaveLength(4);

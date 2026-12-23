@@ -19,7 +19,6 @@ scenario(
     const terminal = await secondTerminal();
     await terminal.send(FIRST);
     await terminal.waitIdle();
-    await idleSessionsReleased();
     await product.restart();
     await product.expectTranscript('Ready to sail.');
     await idleSessionsReleased();
@@ -31,7 +30,6 @@ scenario(
     model.hold('sail').release();
     await terminal.waitIdle();
     await terminal.expectReply('The sails are set.');
-    await idleSessionsReleased();
     await product.takeOver();
     await product.waitIdle();
     await product.expectReply('To the island.');

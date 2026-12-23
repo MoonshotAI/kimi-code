@@ -225,7 +225,7 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   reloadPage: () => '用户刷新页面',
   expectTranscript: (text, expectedCount) => expectedCount === 0 ? `检查整段对话里没有${quote(text)}` : `检查整段对话里有${quote(text)}`,
   expectNotice: (text) => `检查有一条提示写着${quote(text)}`,
-  exit: (options) => (options?.evenWhileWorking === true ? '用户不等它停下，直接退出，回到原来的 shell' : '用户退出，回到原来的 shell'),
+  exit: () => '用户退出，回到原来的 shell',
   expectTerminalRestored: () => '检查终端回到了正常的输入模式',
   openSession: (title) => `用户回到之前标题为${quote(title)}的会话`,
   openBrokenSession: (title, problem) => `用户点开这个版本读不了的会话${quote(title)}，产品告诉用户${quote(problem)}`,

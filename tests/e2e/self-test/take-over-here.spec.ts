@@ -2,15 +2,14 @@ import { say } from '@moonshot-ai/testkit/model';
 
 import { desktopTakenOver, expect, ON_DESKTOP, ON_WEB, type ScenarioContext, type SecondTerminal, selfTest, selfTestCase, webTakenOver } from '../support/scenario';
 
-type Window = Pick<ScenarioContext<'web'>, 'model' | 'idleSessionsReleased'> & {
+type Window = Pick<ScenarioContext<'web'>, 'model'> & {
   readonly product: Pick<ScenarioContext<'web'>['product'], 'expectReply' | 'expectTakenOver' | 'submit' | 'takeOverHere' | 'waitIdle'>;
 };
 
-async function sendsTheDraft({ product, model, idleSessionsReleased }: Window, terminal: SecondTerminal): Promise<void> {
+async function sendsTheDraft({ product, model }: Window, terminal: SecondTerminal): Promise<void> {
   await product.expectTakenOver('Kimi Code CLI', 'A draft.');
   model.hold('terminal').release();
   await terminal.waitIdle();
-  await idleSessionsReleased();
   await product.takeOverHere();
   model.script(say('Here again.'));
   await product.submit('A draft.');

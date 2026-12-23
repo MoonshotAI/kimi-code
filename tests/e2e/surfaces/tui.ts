@@ -66,7 +66,6 @@ import {
   type SurfaceLaunch,
   type SwarmModeState,
   type TakeOverAnswer,
-  type ExitOptions,
   type SessionMode,
   type ToolExpectation,
   type ToolName,
@@ -231,7 +230,6 @@ const TURN_COMPLETED = 'Worked for ';
 const BACKGROUND_WORK = /\[\d+ (?:tasks?|agents?) running\]/g;
 const DIFF_ROW = /^\d+ ([+-]) (.*)$/;
 const TURN_FAILED = 'Error: [';
-const TURN_ENDED_BY_TAKEOVER = 'Error: Agent removed';
 const FAILURE_CODE_END = '] ';
 const FAILURE_HINT = 'If this persists, run `/export-debug-zip`';
 const APPROVED = 'Approved: ';
@@ -2662,11 +2660,7 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     });
   }
 
-  async exit(options?: ExitOptions): Promise<void> {
-    if (options?.evenWhileWorking === true) {
-      await this.quitDuringTurn();
-      return;
-    }
+  async exit(): Promise<void> {
     await this.idleToLeave('exit()');
     const { key, name, again } = this.kitty ? { key: KEYS.quit, name: 'Ctrl+D', again: QUIT_AGAIN } : { key: KEYS.interrupt, name: 'Ctrl+C', again: INTERRUPT_AGAIN };
     this.write(key);
@@ -4828,7 +4822,6 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
       screen.status.some((line) => line.startsWith(TURN_COMPLETED)) ||
       this.appeared(since, screen, (shown) => statusLines(shown, TURN_STOPPED)) ||
       this.appeared(since, screen, (shown) => statusLines(shown, TURN_FAILED)) ||
-      this.appeared(since, screen, (shown) => statusLines(shown, TURN_ENDED_BY_TAKEOVER)) ||
       promptBlockedSince(since.transcript, screen.transcript) ||
       GOAL_TURN_CANCELLED.some((line) => this.appeared(since, screen, (shown) => statusLines(shown, line)))
     );
