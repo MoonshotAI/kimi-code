@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import katex from 'katex';
+import { renderToString } from 'katex';
 import { compileStyle, parse } from 'vue/compiler-sfc';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import source from './Markdown.vue?raw';
@@ -61,8 +61,8 @@ it('hides the native scrollbar on the pending fallback pre so overflowing lines 
 });
 
 it('centers display math with safe horizontal overflow and trims outer block margins at container edges', () => {
-  const displayMath = katex.renderToString(String.raw`\begin{aligned} E &= mc^2 \\ p &= mv \end{aligned}`, { displayMode: true });
-  const inlineMath = katex.renderToString('E = mc^2', { displayMode: false });
+  const displayMath = renderToString(String.raw`\begin{aligned} E &= mc^2 \\ p &= mv \end{aligned}`, { displayMode: true });
+  const inlineMath = renderToString('E = mc^2', { displayMode: false });
   const slot = (content: string) => `<div class="node-slot"><div class="node-content">${content}</div></div>`;
   const mathSlot = slot(`<div class="math-block"><div class="math-block__content">${displayMath}</div></div>`);
   const root = render(`
