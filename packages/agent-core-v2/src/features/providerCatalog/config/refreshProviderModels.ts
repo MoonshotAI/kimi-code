@@ -4,6 +4,7 @@ import {
   type ManagedKimiOAuthRef,
   isManagedKimiCodeBaseUrl,
 } from '@moonshot-ai/kimi-code-account';
+import { isOAuthCatalogVendor } from '#/features/providerCatalog/catalog/provider/provider-definition';
 import {
   applyCustomRegistryProvider,
   declaredUpgradeTarget,
@@ -364,7 +365,7 @@ export async function refreshProviderModels(
   if (
     managedWanted &&
     managedProvider !== undefined &&
-    managedProvider.type === 'kimi' &&
+    isOAuthCatalogVendor(managedProvider.type) &&
     managedProvider.oauth !== undefined
   ) {
     try {
@@ -517,7 +518,7 @@ export async function refreshProviderModels(
     if (targetId !== undefined && targetId !== providerId) continue;
     const provider = readProvider(config, providerId);
     if (provider === undefined) continue;
-    if (provider.type !== 'kimi') continue;
+    if (!isOAuthCatalogVendor(provider.type)) continue;
     if (providerRegistryIdOf(provider) !== undefined) continue;
     const earlyDeclared = declaredProviderCredential(provider, providerId);
     if (earlyDeclared.kind === 'conflict') {
