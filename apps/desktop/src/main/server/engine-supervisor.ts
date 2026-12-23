@@ -43,6 +43,7 @@ export async function startSupervisedEngine(deps: EngineSupervisorDeps): Promise
   let startedAt = now();
   let restarts = 0;
   let stopped = false;
+  let exited = false;
   let cleanup = Promise.resolve();
   let workingSet: number | undefined;
   let watching: IDisposable[] = [];
@@ -70,6 +71,8 @@ export async function startSupervisedEngine(deps: EngineSupervisorDeps): Promise
   };
 
   const recover = async (exit: UtilityEngineExit): Promise<void> => {
+    exited = true;
+    telemetry = null;
     track = undefined;
     cleanup = current.killTrackedProcesses();
     const uptime = now() - startedAt;
@@ -105,6 +108,7 @@ export async function startSupervisedEngine(deps: EngineSupervisorDeps): Promise
       return;
     }
     current = next;
+    exited = false;
     startedAt = now();
     workingSet = undefined;
     watch(next);
@@ -168,7 +172,7 @@ export async function startSupervisedEngine(deps: EngineSupervisorDeps): Promise
     },
     close: async () => {
       stop();
-      await Promise.all([cleanup, current.close()]);
+      await Promise.all([cleanup, exited ? undefined : current.close()]);
     },
   };
 }

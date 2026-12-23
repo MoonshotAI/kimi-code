@@ -195,4 +195,40 @@ describe('startSupervisedEngine', () => {
     expect(first.close).toHaveBeenCalledOnce();
     expect(harness.start).toHaveBeenCalledOnce();
   });
+
+  it('closes cleanly once the engine is given up', async () => {
+    const harness = supervisor();
+    const engine = await startSupervisedEngine(harness.deps);
+    const telemetry = await engine.wireTelemetry({ deviceId: 'device-1', firstLaunch: true, onTrackReady: () => {} });
+    const failure = new Promise<Error>((resolve) => engine.onDidFail(resolve));
+    harness.start.mockRejectedValue(new Error('spawn failed'));
+    const first = harness.engines[0]!;
+    first.close.mockRejectedValue(new Error('The engine process is gone'));
+    first.telemetryShutdown.mockRejectedValue(new Error('The engine process is gone'));
+
+    first.crash();
+    await failure;
+
+    await expect(Promise.all([telemetry?.shutdown(), engine.close()])).resolves.toBeDefined();
+  });
+
+  it('closes only after the processes of a crashed engine are cleaned up', async () => {
+    const harness = supervisor();
+    const engine = await startSupervisedEngine(harness.deps);
+    const first = harness.engines[0]!;
+    let finishCleanup = (): void => {};
+    first.killTrackedProcesses.mockReturnValue(new Promise<void>((resolve) => { finishCleanup = resolve; }));
+    const restarted = nextRestart(engine);
+    first.crash();
+    await restarted;
+    const order: string[] = [];
+
+    const closed = engine.close().then(() => order.push('closed'));
+    await expect.poll(() => harness.engines[1]!.close.mock.calls.length).toBe(1);
+    order.push('cleaned up');
+    finishCleanup();
+    await closed;
+
+    expect(order).toEqual(['cleaned up', 'closed']);
+  });
 });
