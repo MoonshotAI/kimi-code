@@ -102,6 +102,15 @@ describe('createKimiI18n', () => {
     expect(i18n.global.t('account.workspaceSection')).toBe('工作空间');
     expect(i18n.global.t('account.unnamedWorkspace')).toBe('未设置');
   });
+
+  it('renders warning diagnostic session title and session ID labels in en and zh', () => {
+    const i18n = createKimiI18n({ locale: 'en' });
+    expect(i18n.global.t('warnings.details.session')).toBe('Session');
+    expect(i18n.global.t('warnings.details.sessionId')).toBe('Session ID');
+    i18n.global.locale.value = 'zh';
+    expect(i18n.global.t('warnings.details.session')).toBe('会话');
+    expect(i18n.global.t('warnings.details.sessionId')).toBe('Session ID');
+  });
 });
 
 describe('every message', () => {

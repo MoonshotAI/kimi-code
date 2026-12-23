@@ -6,10 +6,15 @@ import { initClientApi, resetClientApi } from '../../../src/renderer/client/clie
 import { createFakeKimiWebApi } from '../../../src/renderer/client/testing/fakeKimiWebApi';
 import { resetKimiClientDeps, setKimiClientDeps } from '../../../src/renderer/client/client/deps';
 import { traceKeyEvent } from '../../../src/renderer/client/lib/trace';
-import { useWarningActions } from '../../../src/renderer/client/composables/useWarningActions';
+import {
+  captureWarningSession,
+  capturedWarningSessionOptions,
+  useWarningActions,
+} from '../../../src/renderer/client/composables/useWarningActions';
 import { configStore, setConfigHooks } from '../../../src/renderer/client/stores/config';
 import { connectionStore } from '../../../src/renderer/client/stores/connection';
 import { warningsStore, operationFailureNotice, warningDetail } from '../../../src/renderer/client/stores/warnings';
+import { sessionListStore } from '../../../src/renderer/client/stores/sessionList';
 import { sessionsStore } from '../../../src/renderer/client/stores/sessions';
 
 vi.mock('../../../src/renderer/client/lib/trace', () => ({
@@ -272,6 +277,33 @@ describe('operationFailureNotice', () => {
     expect(notice.title).toBe('T');
     expect(notice.message).toBe('M');
   });
+
+  it('places the trimmed session title immediately before the session ID when present', () => {
+    const notice = operationFailureNotice(
+      'refreshAllProviders',
+      new Error('timeout'),
+      { sessionId: 'session_1', sessionTitle: '  重构登录鉴权与 Token 刷新  ' },
+    );
+    const details = notice.details ?? [];
+    expect(details.slice(0, 3)).toEqual([
+      { label: 'warnings.details.operation', value: 'refreshAllProviders' },
+      { label: 'warnings.details.session', value: '重构登录鉴权与 Token 刷新' },
+      { label: 'warnings.details.sessionId', value: 'session_1' },
+    ]);
+  });
+
+  it('omits the session title row when the session has no title or no sessionId', () => {
+    const untitled = operationFailureNotice('load', new Error('boom'), {
+      sessionId: 'session_untitled',
+      sessionTitle: '   ',
+    });
+    expect(untitled.details).toContainEqual({ label: 'warnings.details.sessionId', value: 'session_untitled' });
+    expect((untitled.details ?? []).some((d) => d.label === 'warnings.details.session')).toBe(false);
+
+    const globalFailure = operationFailureNotice('loadModels', new Error('boom'));
+    expect((globalFailure.details ?? []).some((d) => d.label === 'warnings.details.session')).toBe(false);
+    expect((globalFailure.details ?? []).some((d) => d.label === 'warnings.details.sessionId')).toBe(false);
+  });
 });
 
 describe('warningsStore pushOperationFailure', () => {
@@ -294,11 +326,14 @@ describe('warningsStore pushOperationFailure', () => {
 
 describe('useWarningActions pushOperationFailure', () => {
   afterEach(() => {
+    sessionsStore().setSessions([]);
+    sessionListStore().doneSessions = [];
     sessionsStore().setActiveSessionId(undefined);
     connectionStore().markDisconnected();
   });
 
   it('attaches the active session and connection state when sessionId is not explicit', () => {
+    sessionsStore().setSessions([{ id: 's-active', title: '重构登录鉴权', cwd: '/repo' } as never]);
     sessionsStore().setActiveSessionId('s-active');
     connectionStore().markConnected();
     const { pushOperationFailure } = useWarningActions();
@@ -306,17 +341,97 @@ describe('useWarningActions pushOperationFailure', () => {
     pushOperationFailure('load', new Error('boom'));
 
     const details = warningsStore().warnings[0]?.details ?? [];
+    expect(details).toContainEqual({ label: 'warnings.details.session', value: '重构登录鉴权' });
     expect(details).toContainEqual({ label: 'warnings.details.sessionId', value: 's-active' });
     expect(details).toContainEqual({ label: 'warnings.details.connection', value: 'connected' });
   });
 
-  it('prefers an explicit sessionId over the active session', () => {
+  it('prefers an explicit sessionId and its title over the active session', () => {
+    sessionsStore().setSessions([
+      { id: 's-active', title: '当前前台会话', cwd: '/repo' } as never,
+      { id: 's-explicit', title: '后台审批会话', cwd: '/repo' } as never,
+    ]);
     sessionsStore().setActiveSessionId('s-active');
     const { pushOperationFailure } = useWarningActions();
 
     pushOperationFailure('respondApproval', new Error('boom'), { sessionId: 's-explicit' });
 
     const details = warningsStore().warnings[0]?.details ?? [];
+    expect(details).toContainEqual({ label: 'warnings.details.session', value: '后台审批会话' });
     expect(details).toContainEqual({ label: 'warnings.details.sessionId', value: 's-explicit' });
+    expect(details).not.toContainEqual({ label: 'warnings.details.session', value: '当前前台会话' });
+  });
+
+  it('omits session title when the explicit session is untitled even if the active session has a title', () => {
+    sessionsStore().setSessions([
+      { id: 's-active', title: '当前前台会话', cwd: '/repo' } as never,
+      { id: 's-untitled', title: '   ', cwd: '/repo' } as never,
+    ]);
+    sessionsStore().setActiveSessionId('s-active');
+    const { pushOperationFailure } = useWarningActions();
+
+    pushOperationFailure('respondApproval', new Error('boom'), { sessionId: 's-untitled' });
+
+    const details = warningsStore().warnings[0]?.details ?? [];
+    expect(details).toContainEqual({ label: 'warnings.details.sessionId', value: 's-untitled' });
+    expect(details.some((d) => d.label === 'warnings.details.session')).toBe(false);
+  });
+
+  it('resolves titles from doneSessions when the session is not in active workspace sessions', () => {
+    sessionListStore().doneSessions = [{ id: 's-done', title: '归档列表前的已完成会话', cwd: '/repo' } as never];
+    const { pushOperationFailure } = useWarningActions();
+
+    pushOperationFailure('exportSession', new Error('boom'), { sessionId: 's-done' });
+
+    const details = warningsStore().warnings[0]?.details ?? [];
+    expect(details).toContainEqual({ label: 'warnings.details.session', value: '归档列表前的已完成会话' });
+    expect(details).toContainEqual({ label: 'warnings.details.sessionId', value: 's-done' });
+  });
+
+  it('keeps an in-flight request failure bound to the originating session after switching active sessions', async () => {
+    sessionsStore().setSessions([
+      { id: 's-origin', title: 'SSH 主机模型刷新会话', cwd: '/repo' } as never,
+      { id: 's-switched', title: '刚切过去的新会话', cwd: '/repo' } as never,
+    ]);
+    sessionsStore().setActiveSessionId('s-origin');
+
+    const snapshot = captureWarningSession();
+    sessionsStore().setActiveSessionId('s-switched');
+    sessionsStore().removeSession('s-origin');
+
+    const { pushOperationFailure } = useWarningActions();
+    pushOperationFailure(
+      'refreshAllProviders',
+      new DaemonNetworkError({
+        message: 'timeout',
+        cause: { name: 'TimeoutError' },
+        url: 'http://127.0.0.1:54751/api/v1/hosts/host-1/proxy/api/v1/providers:refresh',
+        method: 'POST',
+        path: '/providers:refresh',
+        timeoutMs: 30000,
+        phase: 'fetch',
+      } as never),
+      capturedWarningSessionOptions(snapshot),
+    );
+
+    const details = warningsStore().warnings[0]?.details ?? [];
+    expect(details).toContainEqual({ label: 'warnings.details.session', value: 'SSH 主机模型刷新会话' });
+    expect(details).toContainEqual({ label: 'warnings.details.sessionId', value: 's-origin' });
+    expect(details).not.toContainEqual({ label: 'warnings.details.sessionId', value: 's-switched' });
+  });
+
+  it('does not attach a later active session when an in-flight request started with no active session', () => {
+    sessionsStore().setSessions([{ id: 's-later', title: '稍后切换的会话', cwd: '/repo' } as never]);
+    sessionsStore().setActiveSessionId(undefined);
+
+    const snapshot = captureWarningSession();
+    sessionsStore().setActiveSessionId('s-later');
+
+    const { pushOperationFailure } = useWarningActions();
+    pushOperationFailure('refreshAllProviders', new Error('network down'), capturedWarningSessionOptions(snapshot));
+
+    const details = warningsStore().warnings[0]?.details ?? [];
+    expect(details.some((d) => d.label === 'warnings.details.session')).toBe(false);
+    expect(details.some((d) => d.label === 'warnings.details.sessionId')).toBe(false);
   });
 });

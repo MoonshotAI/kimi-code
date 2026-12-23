@@ -2,8 +2,39 @@ import type { ReadRequestOptions } from '../../core/api';
 import { getClientApi } from '../client/api';
 import { t } from '../client/deps';
 import { connectionStore } from '../stores/connection';
+import { sessionListStore } from '../stores/sessionList';
 import { sessionsStore } from '../stores/sessions';
 import { warningsStore, type OperationFailureOptions } from '../stores/warnings';
+
+export function resolveWarningSessionTitle(sessionId: string | undefined): string | undefined {
+  if (!sessionId) return undefined;
+  const raw =
+    sessionsStore().sessions.find((s) => s.id === sessionId)?.title ??
+    sessionListStore().doneSessions.find((s) => s.id === sessionId)?.title;
+  const trimmed = raw?.trim();
+  return trimmed || undefined;
+}
+
+export function captureWarningSession(
+  targetSessionId?: string,
+): Pick<OperationFailureOptions, 'sessionId' | 'sessionTitle'> {
+  const sessionId = targetSessionId ?? sessionsStore().activeSessionId;
+  const sessionTitle = resolveWarningSessionTitle(sessionId);
+  return {
+    sessionId,
+    ...(sessionTitle !== undefined ? { sessionTitle } : {}),
+  };
+}
+
+export function capturedWarningSessionOptions(
+  snapshot: Pick<OperationFailureOptions, 'sessionId' | 'sessionTitle'>,
+  overrideSessionId?: string | null,
+): Pick<OperationFailureOptions, 'sessionId' | 'sessionTitle'> | undefined {
+  if (overrideSessionId) return { sessionId: overrideSessionId };
+  if (snapshot.sessionId !== undefined) return snapshot;
+  if (sessionsStore().activeSessionId !== undefined) return { sessionId: undefined };
+  return undefined;
+}
 
 export function useWarningActions() {
   function pushOperationFailure(
@@ -13,6 +44,7 @@ export function useWarningActions() {
   ): void {
     warningsStore().pushOperationFailure(operation, err, opts, {
       activeSessionId: sessionsStore().activeSessionId,
+      resolveSessionTitle: resolveWarningSessionTitle,
       connection: connectionStore().connection,
     });
   }

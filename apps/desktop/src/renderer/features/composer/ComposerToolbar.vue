@@ -123,7 +123,7 @@ function hasAnyToolbarMenuOpen(): boolean {
 
 function toggleDropdown(targetSid?: string): void {
   const opening = !dropdownOpen.value;
-  if (opening) void refreshAllProviders();
+  if (opening) void (targetSid === undefined ? refreshAllProviders() : refreshAllProviders(targetSid));
   if (nativeModelMenu?.available && !isMobile.value && modelPillRef.value !== null) {
     closePermDropdown();
     contextUsage.value?.close();

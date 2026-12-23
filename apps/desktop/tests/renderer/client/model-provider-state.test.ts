@@ -411,6 +411,29 @@ describe('managing providers', () => {
     expect(reported()).toEqual(['refreshProvider']);
     expect(deps.checkAuth).not.toHaveBeenCalled();
   });
+
+  it('binds an in-flight refreshAllProviders failure to the session active when the refresh started', async () => {
+    let rejectRefresh!: (reason: unknown) => void;
+    const refreshAllProviders = vi.fn(
+      () => new Promise<never>((_, reject) => {
+        rejectRefresh = reject;
+      }),
+    );
+    const s1 = { ...session('s1'), title: 'Origin SSH session' };
+    const s2 = { ...session('s2'), title: 'Switched session' };
+    const { deps, provider } = rig({ sessions: [s1, s2], active: 's1', api: { refreshAllProviders } });
+
+    const pending = provider.refreshAllProviders();
+    sessionsStore().setActiveSessionId('s2');
+    const err = failure(50400, 'timed out');
+    rejectRefresh(err);
+    await pending;
+
+    expect(deps.pushOperationFailure).toHaveBeenCalledWith('refreshAllProviders', err, {
+      sessionId: 's1',
+      sessionTitle: 'Origin SSH session',
+    });
+  });
 });
 
 describe('signing in', () => {

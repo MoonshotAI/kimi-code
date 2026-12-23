@@ -249,22 +249,29 @@ onUnmounted(() => {
 .ui-toast__details {
   display: grid;
   gap: 5px;
+  max-height: 360px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   margin: 8px 0 0;
   padding: 8px;
   border: var(--p-hairline) solid var(--color-line);
   border-radius: var(--radius-sm);
   background: var(--color-surface-sunken);
+  font-size: var(--text-xs);
 }
 .ui-toast__detail-row {
   display: grid;
   grid-template-columns: minmax(88px, 0.34fr) minmax(0, 1fr);
   gap: 8px;
+  align-items: baseline;
 }
 .ui-toast__detail-row dt { color: var(--color-text-muted); }
 .ui-toast__detail-row dd {
   margin: 0;
+  min-width: 0;
   color: var(--color-text);
   overflow-wrap: anywhere;
+  word-break: break-word;
   white-space: pre-wrap;
 }
 
