@@ -119,6 +119,27 @@ export default [
     { inputOther: 7, output: 5, inputCacheRead: 10_427, inputCacheCreation: 0 },
   ),
   usageSplit(
+    'cache write larger than the prompt tokens without a total',
+    { prompt_tokens: 7, completion_tokens: 5, cache_creation_input_tokens: 10_427 },
+    { inputOther: 7, output: 5, inputCacheRead: undefined, inputCacheCreation: 10_427 },
+  ),
+  usageSplit(
+    'cache read with zero prompt tokens',
+    { prompt_tokens: 0, completion_tokens: 5, total_tokens: 105, prompt_tokens_details: { cached_tokens: 100 } },
+    { inputOther: 0, output: 5, inputCacheRead: 100, inputCacheCreation: 0 },
+  ),
+  usageSplit(
+    'as many reasoning tokens outside the completion tokens as cached tokens',
+    {
+      prompt_tokens: 2_000,
+      completion_tokens: 50,
+      total_tokens: 2_306,
+      prompt_tokens_details: { cached_tokens: 256 },
+      completion_tokens_details: { reasoning_tokens: 256 },
+    },
+    { inputOther: 1_744, output: 50, inputCacheRead: 256, inputCacheCreation: 0 },
+  ),
+  usageSplit(
     'LiteLLM cache fields beside prompt tokens that include the cache',
     {
       prompt_tokens: 10_434,
