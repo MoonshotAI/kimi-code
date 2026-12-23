@@ -59,8 +59,8 @@ import { applyRecommendedEffort } from '#/utils/recommended-effort';
 import { getRecommendedEffortConfig } from '#/utils/recommended-effort-config';
 import { migrateLegacySurveySetting } from '#/utils/survey-setting';
 import { detectFdPath, ensureFdPath } from '#/utils/process/fd-detect';
+import { resumeInDirectoryCommand } from '#/utils/resume-command';
 import { isDirectoryAsync, resumeElsewhereHint } from '#/utils/session-directory';
-import { quoteShellArg } from '#/utils/shell-quote';
 import { restoreTerminalModes } from '#/utils/terminal-restore';
 
 import { ClientBannerLoader } from './banner/client-banner';
@@ -3992,10 +3992,10 @@ export class KimiTUI {
       this.showStatus(`Selected session's working directory no longer exists:\n  ${session.work_dir}`, 'warning');
       return;
     }
-    const command = `cd ${quoteShellArg(session.work_dir)} && kimi --resume ${quoteShellArg(session.id)}`;
-    const message = `Current session is in a different working directory.\n  To resume, run: ${command}`;
+    const command = resumeInDirectoryCommand(session.work_dir, session.id);
+    const message = `Current session is in a different working directory.\n  To resume, run:${command.shown}`;
     try {
-      await copyTextToClipboard(command);
+      await copyTextToClipboard(command.clipboard);
       this.showStatus(`${message}\n  Command copied to clipboard`, 'warning');
     } catch {
       this.showStatus(`${message}\n  Failed to copy command to clipboard`, 'warning');
