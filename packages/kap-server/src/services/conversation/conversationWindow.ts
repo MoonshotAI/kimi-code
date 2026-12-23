@@ -118,8 +118,12 @@ export class ConversationWindow {
     current: () => boolean, previous?: ConversationWindow,
   ) {
     const { store, sessionId } = storage;
-    const view = wire.spanView?.();
     const throughSeq = wire.lineCount();
+    let view = wire.spanView?.();
+    if (!view?.get(throughSeq) && current() && !wire.externallyModified()) {
+      await wire.flush();
+      view = wire.spanView?.();
+    }
     if (!view?.get(throughSeq) || !current()) return;
     const { file, branch } = view.revision;
     const source: TurnPageSource = {

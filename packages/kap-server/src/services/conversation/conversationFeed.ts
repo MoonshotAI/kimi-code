@@ -464,12 +464,7 @@ export class ConversationFeed implements IDisposable {
       this.sentDebug = nextDebug;
       this.flushTurns(previous, nextDebug, { send: (event) => { this.emitTo(true, event); }, live, owner: false }, history);
     }
-    if (this.storage && this.state.turns.at(-1)?.status === 'ended') {
-      const state = this.state;
-      void this.handle.accessor.get(IWireService).flush().then(() => {
-        if (this.state === state) void this.seal();
-      }).catch((error: unknown) => this.handle.accessor.get(ILogService).warn('conversation page flush failed', { error }));
-    }
+    if (this.storage && this.state.turns.at(-1)?.status === 'ended') void this.seal();
     if (this.sentSnapshot !== this.state.modelContextSnapshot) {
       this.sentSnapshot = this.state.modelContextSnapshot;
       this.emitTo(true, { type: 'model_context.snapshot', ...this.sentSnapshot });
