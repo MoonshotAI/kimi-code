@@ -1136,9 +1136,40 @@ html[data-color-scheme="dark"] {
   padding-inline: 0;
   transition: color var(--duration-fast) var(--ease-out);
 }
+.composer-text .mention-pill:not(.link-pill),
+.composer-text .attachment-pill,
 .composer-text .quote-pill {
   box-sizing: border-box;
   max-width: 100%;
+}
+.composer-text .mention-pill:not(.link-pill),
+.composer-text .attachment-pill,
+.composer-text .browser-reference-pill {
+  white-space: normal;
+}
+.composer-text .browser-reference-pill {
+  flex-wrap: wrap;
+}
+.composer-text .mention-pill:not(.link-pill) .mention-pill-name,
+.composer-text .attachment-pill .attachment-pill-name,
+.composer-text .browser-reference-pill .quote-pill-name,
+.composer-text .browser-reference-pill .quote-pill-comment {
+  max-width: none;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
+}
+.composer-text .browser-reference-pill .quote-pill-name {
+  max-width: calc(100% - var(--p-ic-sm) - var(--space-05));
+}
+.composer-text .browser-reference-pill .quote-pill-comment {
+  max-width: 100%;
+}
+.composer-text .mention-pill:not(.link-pill) .mention-pill-icon,
+.composer-text .attachment-pill .attachment-pill-icon,
+.composer-text .browser-reference-pill .quote-pill-icon {
+  align-self: flex-start;
+  margin-top: calc((1lh - var(--p-ic-sm)) / 2);
 }
 .mention-pill:hover,
 .attachment-pill:hover,
@@ -1153,6 +1184,8 @@ html[data-color-scheme="dark"] {
 .mention-pill.mention-file,
 .mention-pill.mention-skill,
 .mention-pill.mention-session[role="button"],
+.link-pill[role="link"],
+.pasted-text-pill,
 .attachment-pill[role="button"],
 button.attachment-pill[data-attachment-url] {
   cursor: pointer;
@@ -1163,6 +1196,9 @@ button.attachment-pill[data-attachment-url] {
 .mention-pill.mention-session[role="button"]:hover,
 .attachment-pill[role="button"]:hover,
 button.attachment-pill[data-attachment-url]:hover {
+  text-decoration: underline;
+}
+.composer-text .browser-reference-pill[role="button"]:hover .quote-pill-name {
   text-decoration: underline;
 }
 /* Message-side file pills carry tabindex + role="button" (stamped by
@@ -1211,9 +1247,10 @@ a.mention-folder {
 }
 
 /* The 32-grapheme truncation counts CHARACTERS, not width — a CJK/full-width
-   name can still outgrow a narrow bubble (the pill is nowrap), so the label
-   also caps by inline size and ellipsizes instead of stretching the message
-   column. The full name stays in the data attributes and the tooltip. */
+   name can still outgrow a narrow pill, so composer atoms also cap by inline
+   size and ellipsize. Message-side pills (.composer-text) instead wrap the
+   full name within the bubble width. The full name stays in the data
+   attributes and the tooltip. */
 .mention-pill-name,
 .attachment-pill-name {
   max-width: var(--p-pill-excerpt-max);

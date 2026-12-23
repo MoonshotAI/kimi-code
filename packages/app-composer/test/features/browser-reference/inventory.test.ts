@@ -98,6 +98,9 @@ describe('browser reference editor inventory', () => {
     expect(browserTargetName({ kind: 'element', tagName: 'button', bounds })).toEqual({ kind: 'button' });
     expect(browserTargetName({ kind: 'element', tagName: 'div', text: 'Many unrelated child labels', bounds })).toEqual({ kind: 'element' });
     expect(browserTargetName({ kind: 'element', tagName: 'p', text: 'Long text '.repeat(30), bounds })).toEqual({ kind: 'element' });
+    const emojiName = browserTargetName({ kind: 'element', tagName: 'button', accessibleName: '🚀'.repeat(130), bounds }).name!;
+    expect(emojiName.endsWith('…')).toBe(true);
+    expect(`Button: ${emojiName}`.length).toBeLessThanOrEqual(256);
     expect(browserTargetName({ kind: 'region', bounds })).toEqual({ kind: 'region' });
   });
 

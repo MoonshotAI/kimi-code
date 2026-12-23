@@ -14,7 +14,6 @@ import { iconSvg } from '../shared/icons';
 import type { BrowserReference } from '@moonshot-ai/app-core/browser-reference';
 import type { ComposerDocumentSnapshot } from '../model/snapshot';
 import { snapshotRenderBlocks } from './snapshotBlocks';
-import { truncateMentionName } from '../features/mention/pill';
 import { setBrowserReferenceTooltip } from '../features/browser-reference/tooltip';
 import { linkIconSvg } from '../features/link/pill';
 
@@ -218,7 +217,7 @@ function onCopy(event: ClipboardEvent): void {
     v-bind="interactiveAttrs(segment.attrs)"
     @click="onPillClick(segment, $event)"
     @keydown="onPillKeydown(segment, $event)"
-  ><span class="mention-pill-icon" aria-hidden="true" v-html="mentionIconSvg(segment.attrs.kind, segment.attrs.path, segment.attrs.name)" /><span class="mention-pill-name">{{ truncateMentionName(segment.attrs.name) }}</span></span><span
+  ><span class="mention-pill-icon" aria-hidden="true" v-html="mentionIconSvg(segment.attrs.kind, segment.attrs.path, segment.attrs.name)" /><span class="mention-pill-name">{{ segment.attrs.name }}</span></span><span
     v-else-if="segment.type === 'link'"
     class="mention-pill link-pill"
     :data-link-href="segment.attrs.href"
@@ -241,7 +240,7 @@ function onCopy(event: ClipboardEvent): void {
     @click="openBrowserReference(segment.attrs.refId, $event)"
     @keydown.enter.prevent="openBrowserReference(segment.attrs.refId, $event)"
     @keydown.space.prevent="openBrowserReference(segment.attrs.refId, $event)"
-  ><span class="quote-pill-icon" aria-hidden="true" v-html="iconSvg('browser', 'sm')" /><span class="quote-pill-name">{{ truncateMentionName(segment.attrs.label) }}</span><span v-if="browserReferenceComment(segment.attrs.refId)" class="quote-pill-comment">{{ browserReferenceComment(segment.attrs.refId) }}</span></span><span
+  ><span class="quote-pill-icon" aria-hidden="true" v-html="iconSvg('browser', 'sm')" /><span class="quote-pill-name">{{ segment.attrs.label }}</span><span v-if="browserReferenceComment(segment.attrs.refId)" class="quote-pill-comment">{{ browserReferenceComment(segment.attrs.refId) }}</span></span><span
     v-else-if="segment.type === 'attachment'"
     :class="`attachment-pill attachment-${attachmentKindFor(segment.attrs)}`"
     :data-attachment-id="segment.attrs.attId"
@@ -250,7 +249,7 @@ function onCopy(event: ClipboardEvent): void {
     :data-attachment-comment="segment.attrs.comment || undefined"
     :aria-label="segment.attrs.comment ? `${attachmentNameFor(segment.attrs)}\n${segment.attrs.comment}` : undefined"
     v-bind="attachmentPillAttrs(segment.attrs)"
-  ><span class="attachment-pill-icon" aria-hidden="true" v-html="attachmentKindIconSvg(attachmentKindFor(segment.attrs))" /><span class="attachment-pill-name">{{ truncateMentionName(attachmentNameFor(segment.attrs)) }}</span><span v-if="segment.attrs.comment" class="quote-pill-comment">{{ quotePillLabel(segment.attrs.comment) }}</span></span><span
+  ><span class="attachment-pill-icon" aria-hidden="true" v-html="attachmentKindIconSvg(attachmentKindFor(segment.attrs))" /><span class="attachment-pill-name">{{ attachmentNameFor(segment.attrs) }}</span><span v-if="segment.attrs.comment" class="quote-pill-comment">{{ quotePillLabel(segment.attrs.comment) }}</span></span><span
     v-else-if="segment.type === 'pasted-text'"
     class="quote-pill pasted-text-pill"
     :tabindex="interactive ? 0 : undefined"

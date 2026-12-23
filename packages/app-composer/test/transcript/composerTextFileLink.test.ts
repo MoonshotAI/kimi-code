@@ -3,6 +3,7 @@ import { createApp, h, nextTick } from 'vue';
 import { expect, it, vi } from 'vitest';
 import { OpenFileLinkKey, type OpenFileLink } from '@moonshot-ai/app-core/contracts';
 import ComposerText from '../../src/transcript/ComposerText.vue';
+import { browserTargetName } from '../../src/features/browser-reference/name';
 import { createComposerSnapshot, type ComposerDocumentSnapshot } from '../../src/model/snapshot';
 import { textToDoc } from '../../src/model/documentCodec';
 
@@ -123,4 +124,59 @@ it('keeps numeric HTML fragments as URL suffixes', async () => {
   const openFile = await clickMention(openFileLink, 'see [section](site/index.html#78)');
   expect(openFileLink).toHaveBeenCalledWith({ path: 'site/index.html', urlSuffix: '#78' }, openFile);
   expect(openFile).not.toHaveBeenCalled();
+});
+
+it('renders full long file names in sent mention and attachment pills', () => {
+  const name = '2026-01-10-客户端消息列表长文本通用排版显示与窄窗口边界适配场景测试说明.md';
+  const snapshot: ComposerDocumentSnapshot = {
+    version: 1,
+    doc: {
+      type: 'doc',
+      content: [{
+        type: 'paragraph',
+        content: [
+          { type: 'mention', attrs: { kind: 'file', name, path: `docs/${name}` } },
+          { type: 'attachment', attrs: { attId: '1', kind: 'file', name } },
+        ],
+      }],
+    },
+    attachments: [],
+    attachmentOrder: ['1'],
+  };
+  const host = document.createElement('div');
+  document.body.append(host);
+  const app = createApp({ render: () => h(ComposerText, { text: '', snapshot }) });
+  app.mount(host);
+  expect(host.querySelector('.mention-pill-name')?.textContent).toBe(name);
+  expect(host.querySelector('.attachment-pill-name')?.textContent).toBe(name);
+  app.unmount();
+  host.remove();
+});
+
+it('renders full browser annotation label and comment in sent message pills', () => {
+  const targetText = '提交 2026 年第一季度客户端通用组件窄窗口布局边界适配与折行显示回归验证申请汇总';
+  const named = browserTargetName({ kind: 'element', tagName: 'button', text: targetText, bounds: { x: 0, y: 0, width: 200, height: 32 } });
+  const label = named.name ? `按钮：${named.name}` : '按钮';
+  const comment = '请把这个提交按钮的文案精简到一行以内，并补充窄窗口下的折行与省略规则说明';
+  const snapshot: ComposerDocumentSnapshot = {
+    version: 1,
+    doc: {
+      type: 'doc',
+      content: [{
+        type: 'paragraph',
+        content: [{ type: 'browser_reference', attrs: { refId: 'br_wrap', label } }],
+      }],
+    },
+    attachments: [],
+    attachmentOrder: [],
+    browserReferences: [{ id: 'br_wrap', captureId: 'cap_wrap', comment }],
+  };
+  const host = document.createElement('div');
+  document.body.append(host);
+  const app = createApp({ render: () => h(ComposerText, { text: '', snapshot }) });
+  app.mount(host);
+  expect(host.querySelector('.browser-reference-pill .quote-pill-name')?.textContent).toBe(`按钮：${targetText}`);
+  expect(host.querySelector('.browser-reference-pill .quote-pill-comment')?.textContent).toBe(comment);
+  app.unmount();
+  host.remove();
 });
