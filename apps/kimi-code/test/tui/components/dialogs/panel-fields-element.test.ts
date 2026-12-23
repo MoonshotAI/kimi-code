@@ -1,4 +1,4 @@
-import { TuiDomScreen } from '@moonshot-ai/pi-tui';
+import { Text, TuiDomScreen } from '@moonshot-ai/pi-tui';
 import { TextControl } from '@moonshot-ai/pi-tui/dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -32,6 +32,25 @@ const ALT_Z = '\u001Bz';
 const ALT_SHIFT_Z = '\u001BZ';
 const SELECT_ALL = '\u001B[97;9u';
 const CJK = '你好';
+
+const CARET_KEYS: readonly (readonly [key: string, from: number, to: number])[] = [
+  ['\u001B[D', 5, 5],
+  ['\u001B[C', 7, 7],
+  ['\u001B[H', 0, 0],
+  ['\u001B[F', 11, 11],
+  ['\u001B[1;2D', 6, 5],
+  ['\u001B[1;2C', 6, 7],
+  ['\u001B[1;2H', 6, 0],
+  ['\u001B[1;2F', 6, 11],
+  ['\u001B[1;5D', 3, 3],
+  ['\u001B[1;5C', 8, 8],
+  ['\u001B[1;3D', 3, 3],
+  ['\u001B[1;3C', 8, 8],
+  ['\u001B[1;6D', 6, 3],
+  ['\u001B[1;6C', 6, 8],
+  ['\u001B[1;4D', 6, 3],
+  ['\u001B[1;4C', 6, 8],
+];
 
 type Done = (result?: unknown) => void;
 
@@ -213,6 +232,38 @@ describe('the fields of the panels on TuiDomScreen', () => {
     expect(control.value).toBe(afterUndo);
     await send(ALT_SHIFT_Z);
     expect(control.value).toBe(`${ascii}${CJK}`);
+  });
+
+  it.each([...FIELDS, ...MASKED_FIELDS])('$field: the caret keys move the caret and select, and leave the panel and the transcript as they are', async (field) => {
+    const { screen, control, done, send } = await openField(field, undefined, { width: 92, height: 24 });
+    const { vt } = screen;
+    const cells = Array.from({ length: 11 }, (_, column) => column);
+    for (let line = 0; line < 30; line++) {
+      screen.state.transcriptContainer.addChild(new Text(`more transcript line ${String(line)}`, 0, 0));
+    }
+    await send('ab cd ef gh');
+    const start = vt.getCursorPosition()!.x - cells.length;
+    const text = vt.getViewport();
+    for (const [key, from, to] of CARET_KEYS) {
+      control.setSelectionRange(6, 6);
+      vt.sendInput(key);
+      await vt.waitForRender();
+      const shown = `${JSON.stringify(key)}\n${vt.getViewport().join('\n')}`;
+      expect(vt.getViewport(), shown).toEqual(text);
+      expect(vt.getCursorPosition()?.x, shown).toBe(start + to);
+      const y = vt.getCursorPosition()!.y;
+      const look = (column: number): string => {
+        const { bg, inverse } = vt.getCell(start + column, y);
+        return `${String(bg)} ${String(inverse)}`;
+      };
+      const plain = look(cells.length + 1);
+      const selected = cells.filter((column) => look(column) !== plain);
+      expect(selected, shown).toEqual(cells.filter((column) => column >= Math.min(from, to) && column < Math.max(from, to)));
+    }
+    await send('\u001B[F');
+    await send('X');
+    expect(control.value).toBe('ab cd ef ghX');
+    expect(done).not.toHaveBeenCalled();
   });
 
   it.each(FIELDS)('$field: Ctrl+C copies the selection and the panel stays, and one Esc closes it', async ({ ascii, ...field }) => {
