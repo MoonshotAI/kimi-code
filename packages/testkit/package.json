@@ -1,6 +1,6 @@
 {
   "name": "@moonshot-ai/testkit",
-  "version": "0.0.0",
+  "version": "0.0.1",
   "private": true,
   "description": "Shared test toolkit: a protocol-level fake model, a KAP driver, and test fixtures.",
   "license": "MIT",
