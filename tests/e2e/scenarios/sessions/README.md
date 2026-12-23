@@ -13,6 +13,7 @@
 | `leaving-the-session-list-shows-the-conversation-as-it-was` | 用户打开会话列表时会话标题正好到达，按 Esc 退出后，对话画面和之前逐行一样，包括上一回合的用时小结；接着能继续对话 | #6818 | 契约：退出列表不丢画面内容。造景：压住标题请求，等列表打开后再放行。只在 TUI 上跑，其他面的会话列表一直在旁边 |
 | `renamed-project-keeps-its-pinned-conversations` | 项目改名并置顶后重启，按新项目名取消置顶，两个会话各自保留原来的回答 | #6154 功能地图缺口，Desktop 1.7.1 项目菜单 | 契约：项目操作不能改变会话归属或重复发送。现状：置顶状态和名称跨重启保留。造景：两条行程 |
 | `terminal-renames-the-selected-session` | 终端用 /title 改名再读回，重启后按新标题打开原对话，另一会话不受影响 | #6154 功能地图缺口，CLI 2.10.1 会话标题命令 | 契约：标题、列表和实际重开的对话一致。造景：两条路线与不同回答 |
+| `terminal-shows-the-same-modes-after-restart` | 重启终端后，底栏仍显示会话的权限模式、计划模式和 Swarm | #6892 弄坏产品后没有测试发现 | 契约：底栏显示的模式就是会话真正的模式。计划模式和 Swarm 不能同时开，所以分两次重启 |
 | `cancelling-an-imported-session-send-restores-the-draft` | 取消向占用中的导入会话发送，草稿只回到原会话。切走再切回，释放后手动提交只发一次 | #6424 | 契约。造景：对照另一会话的空输入框和模型历史 |
 | `desktop-imports-a-busy-cli-session-and-retries-once` | 从侧栏导入 CLI 会话，CLI 再次占用期间不能发送。退出后重试一次，模型收到终端新回答和唯一草稿 | #6424 | 契约。造景：CLI 先离开会话才能导入。导入后重新占用，独立会话不能串入 |
 | `each-session-keeps-its-summary-and-later-replies` | 两个会话各自压缩、补充要求。重启后分别追问，模型只带本会话的摘要和后续问答 | 延伸 #5423 的手动压缩与重开 | 契约。摘要和原回答使用不同文字，核对压缩输入、界面和追问的上下文 |
