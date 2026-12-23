@@ -20,22 +20,19 @@ const WORKER_SCRIPT = `
   const lockDir = join(shareDir, 'oauth');
   await mkdir(lockDir, { recursive: true });
 
+  async function until(condition) {
+    const deadline = Date.now() + 10_000;
+    while (!(await condition().catch(() => false))) {
+      if (Date.now() >= deadline) throw new Error('timed out waiting for the other worker');
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+  }
+
   async function waitForFirstLoadBarrier() {
     if (process.env.KIMI_SYNC_FIRST_LOAD !== '1') return;
     await appendFile(readyPath, '.');
     const expected = Number(process.env.KIMI_WORKER_COUNT || '1');
-    const deadline = Date.now() + 10_000;
-    while (true) {
-      let ready = 0;
-      try {
-        ready = (await stat(readyPath)).size;
-      } catch {}
-      if (ready >= expected) return;
-      if (Date.now() >= deadline) {
-        throw new Error('first-load barrier timed out');
-      }
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
+    await until(async () => (await stat(readyPath)).size >= expected);
   }
 
   const config = {
@@ -75,14 +72,6 @@ const WORKER_SCRIPT = `
     async remove(name) {},
     async list() { return ['test-provider']; },
   };
-
-  async function until(condition) {
-    const deadline = Date.now() + 10_000;
-    while (!(await condition().catch(() => false))) {
-      if (Date.now() >= deadline) throw new Error('timed out waiting for the other worker');
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
-  }
 
   /** Both workers send the same refresh token; the server accepts it once. */
   async function takeTurn(refreshToken) {
