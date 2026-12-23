@@ -21,6 +21,7 @@ import {
   type BearerTokenProvider,
   type DeviceAuthorization,
   type KimiRegion,
+  type KimiTokenIdentity,
   type ManagedKimiConfigShape,
   type ManagedWorkspace,
   type QuotaResetCard,
@@ -75,7 +76,6 @@ import {
   type ProvidersChangedEvent,
 } from '#/features/providerCatalog/catalog/provider/provider';
 import { isOAuthCatalogVendor } from '#/features/providerCatalog/catalog/provider/provider-definition';
-import type { TelemetryIdentity } from '#/app/telemetry/context';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import type {
   OauthLoginFinishedEvent,
@@ -331,10 +331,10 @@ export class OAuthService extends Disposable implements IOAuthService {
     return this.toolkit.getCachedAccessToken(provider, this.resolveRuntimeOAuthRef(provider, oauthRef));
   }
 
-  async getTelemetryIdentity(
+  async resolveIdentity(
     provider = KIMI_CODE_PROVIDER_NAME,
     waitForResolution = false,
-  ): Promise<TelemetryIdentity | null> {
+  ): Promise<KimiTokenIdentity | null> {
     if (provider !== KIMI_CODE_PROVIDER_NAME) return null;
     const configured = this.providerService.getProviderConfig(provider);
     const auth = resolveKimiCodeRuntimeAuth({
@@ -355,7 +355,7 @@ export class OAuthService extends Disposable implements IOAuthService {
 
   private async syncTelemetryIdentity(provider: string, waitForResolution = false): Promise<void> {
     if (provider !== KIMI_CODE_PROVIDER_NAME) return;
-    this.telemetry.setIdentity?.(await this.getTelemetryIdentity(provider, waitForResolution));
+    this.telemetry.setIdentity?.(await this.resolveIdentity(provider, waitForResolution));
   }
 
   getManagedUsage(provider = KIMI_CODE_PROVIDER_NAME): Promise<AuthManagedUsageResult> {
@@ -821,7 +821,7 @@ export class OAuthService extends Disposable implements IOAuthService {
       });
     } finally {
       if (state.status === 'pending') {
-        const identity = await this.getTelemetryIdentity(state.provider, true);
+        const identity = await this.resolveIdentity(state.provider, true);
         if (state.status === 'pending' && this.flows.get(state.provider) === state) {
           if (state.provider === KIMI_CODE_PROVIDER_NAME) this.telemetry.setIdentity?.(identity);
           this.setTerminal(state, 'authenticated');

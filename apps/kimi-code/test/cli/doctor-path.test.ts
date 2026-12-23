@@ -2,8 +2,10 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpat
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 
+import { Command } from 'commander';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { registerDoctorCommand, type DoctorDeps } from '#/cli/sub/doctor';
 import { checkKimiPath } from '#/cli/sub/doctor-path';
 import { checkNpmUpdateTarget, verifyNpmUpdate } from '#/cli/update/npm-install';
 
@@ -33,7 +35,10 @@ describe.skipIf(process.platform === 'win32')('kimi doctor path', () => {
     symlinkSync(join(dist, 'main.mjs'), entry);
   });
 
-  afterEach(() => rmSync(root, { recursive: true, force: true }));
+  afterEach(() => {
+    vi.restoreAllMocks();
+    rmSync(root, { recursive: true, force: true });
+  });
 
   it('diagnoses without writing, then preserves the uv link and selects the installed bin', async () => {
     writeFileSync(join(root, 'python-launcher'), python, { mode: 0o755 });
@@ -163,5 +168,32 @@ describe.skipIf(process.platform === 'win32')('kimi doctor path', () => {
     await expect(checkKimiPath(script, [join(root, 'uv'), projectBin].join(delimiter), true)).rejects.toThrow('not a global npm installation');
     expect(readFileSync(old, 'utf8')).toBe(python);
     expect(existsSync(backup)).toBe(false);
+  });
+
+  it('prints what kimi doctor path found, and exits with an error when it needs --fix', async () => {
+    writeFileSync(old, python, { mode: 0o755 });
+    vi.stubEnv('PATH', path);
+    vi.spyOn(process, 'argv', 'get').mockReturnValue([process.execPath, entry]);
+    const run = async (...args: string[]) => {
+      const text = { stdout: '', stderr: '' };
+      const exit = vi.fn();
+      const program = new Command();
+      registerDoctorCommand(program, {
+        stdout: { write: (chunk) => (text.stdout += chunk) !== '' },
+        stderr: { write: (chunk) => (text.stderr += chunk) !== '' },
+        exit: exit as unknown as DoctorDeps['exit'],
+      });
+      await program.parseAsync(['node', 'kimi', 'doctor', 'path', ...args]);
+      return { ...text, exits: exit.mock.calls };
+    };
+
+    expect(await run()).toEqual({ stdout: '', stderr: expect.stringContaining('--fix'), exits: [[1]] });
+    expect(existsSync(backup)).toBe(false);
+    expect(await run('alias kimi=other', '--fix')).toMatchObject({
+      stderr: expect.stringContaining('aliases and functions'),
+      exits: [[1]],
+    });
+    expect(await run('--fix')).toEqual({ stdout: expect.stringContaining(entry), stderr: '', exits: [] });
+    expect(readFileSync(backup, 'utf8')).toBe(python);
   });
 });

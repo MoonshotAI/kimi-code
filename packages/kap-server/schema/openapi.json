@@ -4226,6 +4226,9 @@
           "model": {
             "type": "string"
           },
+          "protocol": {
+            "type": "string"
+          },
           "provider": {
             "type": "string"
           },
