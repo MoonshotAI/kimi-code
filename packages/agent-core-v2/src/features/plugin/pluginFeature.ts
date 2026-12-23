@@ -1,0 +1,61 @@
+import { ScopeActivation } from '#/_base/di/instantiation';
+import { LifecycleScope } from '#/app/scopes';
+import { Feature } from '#/features/feature';
+
+import './app/flag';
+import { IAgentPluginService } from './agent/agentPlugin';
+import { AgentPluginService } from './agent/agentPluginService';
+import { AgentPluginDevService, IAgentPluginDevService } from './agent/pluginDevMode';
+import { IAgentPluginCommandService } from './agent/pluginCommand/pluginCommand';
+import { AgentPluginCommandService } from './agent/pluginCommand/pluginCommandService';
+import { IPluginMarketplaceService, PluginMarketplaceService } from './app/marketplaceService';
+import { IPluginService } from './app/plugin';
+import { PluginService } from './app/pluginService';
+import {
+  AgentPluginRuntimeToolService,
+  IAgentPluginRuntimeToolService,
+  IPluginRuntimeToolService,
+  PluginRuntimeToolService,
+} from './app/runtimeTools';
+import { IPluginUiGovernanceService, PluginUiGovernanceService } from './app/uiGovernance';
+
+export class PluginFeature extends Feature {
+  static override readonly name = 'plugin';
+
+  constructor() {
+    super();
+    this.contributeService(
+      LifecycleScope.App,
+      IPluginUiGovernanceService,
+      PluginUiGovernanceService,
+      { activation: ScopeActivation.OnScopeCreated },
+    );
+    this.contributeService(
+      LifecycleScope.App,
+      IPluginMarketplaceService,
+      PluginMarketplaceService,
+      { activation: ScopeActivation.OnScopeCreated },
+    );
+    this.contributeService(LifecycleScope.App, IPluginService, PluginService, {
+      activation: ScopeActivation.OnScopeCreated,
+    });
+    this.contributeService(
+      LifecycleScope.App,
+      IPluginRuntimeToolService,
+      PluginRuntimeToolService,
+      { activation: ScopeActivation.OnScopeCreated },
+    );
+    this.contributeAgentService(IAgentPluginService, AgentPluginService, {
+      activation: ScopeActivation.OnScopeCreated,
+    });
+    this.contributeAgentService(IAgentPluginCommandService, AgentPluginCommandService, {
+      activation: ScopeActivation.OnScopeCreated,
+    });
+    this.contributeAgentService(IAgentPluginRuntimeToolService, AgentPluginRuntimeToolService, {
+      activation: ScopeActivation.OnScopeCreated,
+    });
+    this.contributeAgentService(IAgentPluginDevService, AgentPluginDevService, {
+      activation: ScopeActivation.OnScopeCreated,
+    });
+  }
+}

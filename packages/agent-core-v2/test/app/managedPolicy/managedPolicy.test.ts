@@ -11,10 +11,13 @@ import { ErrorCodes, isError2 } from '#/errors';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { ConfigTarget, IConfigRegistry, IConfigService } from '#/app/config/config';
 import { ConfigRegistry, ConfigService } from '#/app/config/configService';
-import '#/app/kosongConfig/envOverlay';
-import { LOOP_CONTROL_SECTION, type LoopControl } from '#/agent/loop/configSection';
-import { PERMISSION_SECTION, type PermissionConfig } from '#/agent/permissionRules/configSection';
-import { HOOKS_SECTION, type HookDefConfig } from '#/features/externalHooks/configSection';
+import '#/features/providerCatalog/config/envOverlay';
+import { LOOP_CONTROL_SECTION } from '#/agent/loop/configSection';
+import type { LoopControl } from '#/agent/loop/loopControlConfig';
+import { PERMISSION_SECTION } from '#/agent/permissionRules/configSection';
+import type { PermissionConfig } from '#/agent/permissionRules/permissionConfig';
+import { HOOKS_SECTION } from '#/features/externalHooks/configSection';
+import type { HookDefConfig } from '#/features/externalHooks/hookConfig';
 import {
   EMPTY_MANAGED_POLICY,
   MANAGED_INSTRUCTIONS_HEADER,
@@ -32,6 +35,7 @@ import {
 } from '#/app/managedPolicy/managedPolicyService';
 import {
   IManagedPolicyTrustChecker,
+  ManagedPolicyTrustCheckerService,
   createPosixTrustChecker,
   posixTrustViolation,
   windowsTrustViolation,
@@ -513,6 +517,14 @@ describe('managed policy service', () => {
     const { managed } = createServices({}, createPosixTrustChecker(uid));
     expect(managed.skippedFiles).toEqual([writable]);
     expect(managed.instructions).toContain('Trusted instructions.');
+  });
+
+  it('accepts managed files on Windows, where every writable file reports mode 666', () => {
+    const file = writeManaged(managedDir, 'config.toml', '[loop_control]\nmax_steps_per_turn = 99\n', 0o666);
+    const violations = (platform: NodeJS.Platform) =>
+      new ManagedPolicyTrustCheckerService({ ...stubBootstrap(workDir), platform }).checkPaths([file]);
+    expect(violations('win32')).toEqual(new Map());
+    expect([...violations('linux').keys()]).toEqual([file]);
   });
 
   it('skips the whole layer when the managed root directory is untrusted', () => {

@@ -1,5 +1,5 @@
 import { createRenderer, defineComponent, nextTick, reactive, ssrContextKey } from 'vue';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { beforeEach, expect, it, vi } from 'vitest';
 import { asBrowserBounds, EMPTY_BROWSER_STATE, type BrowserState } from '../../src/shared/browser';
 import { browserDeviceViewBounds } from '../../src/shared/browser-device';
 
@@ -9,8 +9,8 @@ vi.mock('vue-i18n', async () => {
   const { ref } = await import('vue');
   return { useI18n: () => ({ t: (key: string) => key, locale: ref('en') }) };
 });
-vi.mock('@moonshot-ai/app-components', () => ({ useComposerBrowserReferenceHost: () => null }));
-vi.mock('@moonshot-ai/app-client/composables', () => ({ useConfirmDialog: () => ({ confirm: async () => {} }) }));
+vi.mock('../../src/renderer/features', () => ({ useComposerBrowserReferenceHost: () => null }));
+vi.mock('../../src/renderer/client/composables', () => ({ useConfirmDialog: () => ({ confirm: async () => {} }) }));
 vi.mock('../../src/renderer/lib/browserPermissions', async () => {
   const { ref } = await import('vue');
   return { browserPermissionRequests: ref([]), useBrowserPermissionDialog: () => () => {} };
@@ -47,10 +47,6 @@ beforeEach(() => {
   vi.stubGlobal('getComputedStyle', () => ({ getPropertyValue: () => '' }));
   vi.stubGlobal('requestAnimationFrame', (callback: () => void) => frames.push(callback));
   vi.stubGlobal('cancelAnimationFrame', () => {});
-});
-
-afterEach(() => {
-  vi.unstubAllGlobals();
 });
 
 async function settle(): Promise<void> {

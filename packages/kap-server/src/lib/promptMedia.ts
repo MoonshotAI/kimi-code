@@ -6,10 +6,7 @@ import { Readable } from 'node:stream';
 
 import {
   buildDaemonFileUrl,
-  buildImageCompressionCaption,
   buildUnsupportedImageNotice,
-  compressBase64ForModel,
-  compressImageForModel,
   decodeBase64Prefix,
   Error2,
   ErrorCodes,
@@ -17,7 +14,6 @@ import {
   isModelAcceptedImageMime,
   MAX_IMAGE_DECODE_BYTES,
   normalizeImageMime,
-  persistOriginalImage,
   resolveEffectiveImageMime,
   unsupportedImageMimeFromUrl,
   type EnvironmentBinding,
@@ -25,7 +21,6 @@ import {
   type IAgentEnvironmentService,
   type IFileService,
   type ISessionMediaStore,
-  type ITelemetryService,
   type PromptFileAttachment,
 } from '@moonshot-ai/agent-core-v2';
 import { sniffMediaFromMagic } from '@moonshot-ai/agent-core-v2/agent/media/file-type';
@@ -98,6 +93,7 @@ function isFsError(error: unknown): boolean {
 export async function resolvePromptSessionMediaRefs(
   content: WireContent,
   store: ISessionMediaStore,
+  stagedStore?: IFileService,
 ): Promise<WireContent> {
   const resolved: WireContent = [];
   let changed = false;
@@ -110,9 +106,14 @@ export async function resolvePromptSessionMediaRefs(
       continue;
     }
     const file = await store.open(part.source.file_id);
-    if (file === undefined) throw fileNotFoundError(part.source.file_id);
+    let resolvedName = file?.name;
+    if (resolvedName === undefined && stagedStore !== undefined) {
+      const staged = await stagedStore.get(part.source.file_id).catch(() => undefined);
+      resolvedName = staged?.meta.name;
+    }
+    if (resolvedName === undefined) throw fileNotFoundError(part.source.file_id);
     if (part.name === undefined) {
-      resolved.push({ ...part, name: file.name });
+      resolved.push({ ...part, name: resolvedName });
       changed = true;
     } else {
       resolved.push(part);
@@ -136,9 +137,7 @@ export function contentToCoreParts(content: WireContent): ContentPart[] {
 }
 
 export interface ResolvePromptMediaOptions {
-  readonly resolveOriginalsTarget?: () => Promise<PromptAttachmentsTarget | undefined>;
   readonly resolveAttachmentsTarget?: () => Promise<PromptAttachmentsTarget | undefined>;
-  readonly telemetry?: ITelemetryService;
   readonly providerType?: string;
 }
 
@@ -149,7 +148,6 @@ export interface PromptAttachmentsTarget {
 }
 
 export interface EnvironmentMediaTargets {
-  readonly resolveOriginalsTarget?: () => Promise<PromptAttachmentsTarget>;
   readonly resolveAttachmentsTarget?: () => Promise<PromptAttachmentsTarget>;
   dispose(): void;
 }
@@ -165,7 +163,6 @@ export function environmentMediaTargets(
     return lease.environment;
   };
   return {
-    resolveOriginalsTarget: async () => environmentTempDirTarget(await acquire(), 'original-images'),
     resolveAttachmentsTarget: async () => environmentTempDirTarget(await acquire(), 'attachments'),
     dispose: () => lease?.dispose(),
   };
@@ -224,6 +221,7 @@ function environmentAttachmentSink(target: { readonly dir: string; readonly fs: 
 export interface PromptMediaPreparation {
   readonly content: WireContent;
   readonly attachments: readonly PromptFileAttachment[];
+  readonly materializeToSession: (mediaStore: ISessionMediaStore) => Promise<void>;
   readonly discard: () => Promise<void>;
   readonly discardStaged: () => Promise<void>;
 }
@@ -232,36 +230,56 @@ export async function resolvePromptMediaFiles(
   input: WireContent,
   store: IFileService,
   cacheDir: string,
-  options: ResolvePromptMediaOptions = {},
+  options: ResolvePromptMediaOptions,
 ): Promise<PromptMediaPreparation> {
   const ownedFileIds = new Set<string>();
+  const referencedFileIds = new Set<string>();
+  let boundMediaStore: ISessionMediaStore | undefined;
   let discarded = false;
-  const discard = async (): Promise<void> => {
+  const deleteOwnedFiles = async (onlyPersistedInSession: boolean): Promise<void> => {
     if (discarded) return;
     discarded = true;
     await Promise.all(
-      [...ownedFileIds].map((fileId) => store.delete(fileId).catch(() => undefined)),
+      [...ownedFileIds].map(async (fileId) => {
+        if (onlyPersistedInSession && boundMediaStore !== undefined) {
+          const persisted = await boundMediaStore.open(fileId).catch(() => undefined);
+          if (persisted === undefined) return;
+        }
+        await store.delete(fileId).catch(() => undefined);
+      }),
     );
+  };
+  const discard = async (): Promise<void> => {
+    await deleteOwnedFiles(true);
   };
   let stagedDiscarded = false;
   const discardStaged = async (): Promise<void> => {
-    await discard();
+    await deleteOwnedFiles(false);
     if (stagedDiscarded) return;
     stagedDiscarded = true;
     if (attachmentsSink === undefined || stagedPaths.size === 0) return;
     const sink = attachmentsSink;
     await Promise.all([...stagedPaths].map((path) => sink.remove(path).catch(() => undefined)));
   };
-  let changed = false;
-  let originals: PromptAttachmentsTarget | undefined;
-  let originalsResolved = false;
-  const resolveOriginals = async (): Promise<PromptAttachmentsTarget | undefined> => {
-    if (!originalsResolved) {
-      originalsResolved = true;
-      originals = await options.resolveOriginalsTarget?.();
+  const materializeToSession = async (mediaStore: ISessionMediaStore): Promise<void> => {
+    boundMediaStore = mediaStore;
+    for (const fileId of referencedFileIds) {
+      const existing = await mediaStore.open(fileId).catch(() => undefined);
+      if (existing !== undefined) continue;
+      const file = await store.get(fileId).catch(() => undefined);
+      if (file === undefined) continue;
+      await mediaStore
+        .materialize({
+          fileId,
+          size: file.meta.size,
+          name: file.meta.name,
+          mimeType: file.meta.media_type,
+          stream: () => file.stream(),
+        })
+        .catch(() => undefined);
     }
-    return originals;
   };
+  let changed = false;
   const stagedPaths = new Set<string>();
   let attachmentsSink: AttachmentSink | undefined;
   const resolveAttachmentsSink = async (): Promise<AttachmentSink> => {
@@ -310,44 +328,17 @@ export async function resolvePromptMediaFiles(
           continue;
         }
         const canonicalMime = normalizeImageMime(effectiveMime);
-        const compressed = await compressBase64ForModel(part.source.data, canonicalMime, {
-          telemetry: options.telemetry,
-          telemetrySource: 'prompt_inline',
+        const bytes = Buffer.from(part.source.data, 'base64');
+        const name = part.name ?? `image.${imageExtensionForMime(canonicalMime)}`;
+        const saved = await store.save(Readable.from(bytes), name, { mimeType: canonicalMime });
+        ownedFileIds.add(saved.id);
+        referencedFileIds.add(saved.id);
+        content.push({
+          type: 'image',
+          source: { kind: 'url', url: buildDaemonFileUrl(saved.id) },
+          name,
         });
-        if (compressed.changed) {
-          const originals = await resolveOriginals();
-          const originalPath = await persistOriginalImage(
-            Buffer.from(part.source.data, 'base64'),
-            part.source.media_type,
-            { dir: originals?.dir, fs: originals?.fs, path: originals?.path },
-          );
-          content.push({
-            type: 'text',
-            text: buildImageCompressionCaption({
-              original: {
-                width: compressed.originalWidth,
-                height: compressed.originalHeight,
-                byteLength: compressed.originalByteLength,
-                mimeType: part.source.media_type,
-              },
-              final: {
-                width: compressed.width,
-                height: compressed.height,
-                byteLength: compressed.finalByteLength,
-                mimeType: compressed.mimeType,
-              },
-              originalPath,
-            }),
-          });
-          content.push({
-            type: 'image',
-            source: { kind: 'base64', media_type: compressed.mimeType, data: compressed.base64 },
-            name: part.name,
-          });
-          changed = true;
-        } else {
-          content.push(part);
-        }
+        changed = true;
         continue;
       }
 
@@ -427,36 +418,9 @@ export async function resolvePromptMediaFiles(
           continue;
         }
         mediaType = normalizeImageMime(mediaType);
-        const compressed = await compressImageForModel(data, mediaType, {
-          telemetry: options.telemetry,
-          telemetrySource: 'prompt_file',
-        });
-        if (compressed.changed) {
-          content.push({
-            type: 'text',
-            text: buildImageCompressionCaption({
-              original: {
-                width: compressed.originalWidth,
-                height: compressed.originalHeight,
-                byteLength: compressed.originalByteLength,
-                mimeType: mediaType,
-              },
-              final: {
-                width: compressed.width,
-                height: compressed.height,
-                byteLength: compressed.finalByteLength,
-                mimeType: compressed.mimeType,
-              },
-              originalPath: sourcePath,
-            }),
-          });
-        }
-        const saved = await store.save(
-          Readable.from(compressed.changed ? Buffer.from(compressed.data) : data),
-          compressed.changed ? compressedUploadName(name, compressed.mimeType) : name,
-          { mimeType: compressed.changed ? compressed.mimeType : mediaType },
-        );
+        const saved = await store.save(Readable.from(data), name, { mimeType: mediaType });
         ownedFileIds.add(saved.id);
+        referencedFileIds.add(saved.id);
         content.push({
           type: 'image',
           source: { kind: 'url', url: buildDaemonFileUrl(saved.id) },
@@ -480,6 +444,7 @@ export async function resolvePromptMediaFiles(
             throw error;
           });
         ownedFileIds.add(saved.id);
+        referencedFileIds.add(saved.id);
         content.push({
           type: 'video',
           source: { kind: 'url', url: buildDaemonFileUrl(saved.id) },
@@ -490,6 +455,12 @@ export async function resolvePromptMediaFiles(
       }
 
       if ((part.type !== 'image' && part.type !== 'video') || part.source.kind !== 'file') {
+        if (
+          (part.type === 'image' || part.type === 'video') &&
+          part.source.kind === 'session_media'
+        ) {
+          referencedFileIds.add(part.source.file_id);
+        }
         content.push(part);
         continue;
       }
@@ -524,52 +495,17 @@ export async function resolvePromptMediaFiles(
           changed = true;
           continue;
         }
-        mediaType = normalizeImageMime(mediaType);
-        const compressed = await compressImageForModel(data, mediaType, {
-          telemetry: options.telemetry,
-          telemetrySource: 'prompt_file',
-        });
-        if (compressed.changed) {
-          const originals = await resolveOriginals();
-          const originalPath = await persistOriginalImage(data, mediaType, { dir: originals?.dir, fs: originals?.fs, path: originals?.path });
-          content.push({
-            type: 'text',
-            text: buildImageCompressionCaption({
-              original: {
-                width: compressed.originalWidth,
-                height: compressed.originalHeight,
-                byteLength: compressed.originalByteLength,
-                mimeType: mediaType,
-              },
-              final: {
-                width: compressed.width,
-                height: compressed.height,
-                byteLength: compressed.finalByteLength,
-                mimeType: compressed.mimeType,
-              },
-              originalPath,
-            }),
-          });
-        }
-        let finalFile = file;
-        if (compressed.changed) {
-          const saved = await store.save(
-            Readable.from(Buffer.from(compressed.data)),
-            compressedUploadName(file.meta.name, compressed.mimeType),
-            { mimeType: compressed.mimeType },
-          );
-          ownedFileIds.add(saved.id);
-          finalFile = await store.get(saved.id);
-        }
+        referencedFileIds.add(file.meta.id);
         content.push({
           type: 'image',
-          source: { kind: 'url', url: buildDaemonFileUrl(finalFile.meta.id) },
+          source: { kind: 'url', url: buildDaemonFileUrl(file.meta.id) },
           name: part.name ?? file.meta.name,
         });
         changed = true;
         continue;
       }
 
+      referencedFileIds.add(file.meta.id);
       content.push({
         type: 'video',
         source: { kind: 'url', url: buildDaemonFileUrl(file.meta.id) },
@@ -577,16 +513,17 @@ export async function resolvePromptMediaFiles(
       });
       changed = true;
     }
-    return { content: changed ? content : input, attachments, discard, discardStaged };
+    return {
+      content: changed ? content : input,
+      attachments,
+      materializeToSession,
+      discard,
+      discardStaged,
+    };
   } catch (error) {
     await discardStaged();
     throw error;
   }
-}
-
-function compressedUploadName(originalName: string, mimeType: string): string {
-  const base = originalName.replace(/\.[^./\\]*$/, '');
-  return `${base.length > 0 ? base : 'image'}.${imageExtensionForMime(mimeType)}`;
 }
 
 const ATTACHMENT_NAME_MAX = 100;

@@ -4,7 +4,7 @@ import type {
   TurnEndedEvent,
   TurnStartedEvent,
 } from '@moonshot-ai/kimi-code-sdk';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
   ProgramStatusController,
@@ -399,26 +399,17 @@ describe('ProgramStatusController', () => {
 
   it('detects tmux, screen, zellij, and herdr when suppressing child records', () => {
     const keys = ['TMUX', 'STY', 'ZELLIJ', 'ZELLIJ_SESSION_NAME', 'HERDR_ENV'];
-    const previous = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
-    try {
-      for (const key of keys) delete process.env[key];
-      const control = makeHarness('default');
-      control.controller.startSubagent({ agentId: 'agent-1', title: 'Visible child' });
-      expect(control.children()).toHaveLength(1);
+    for (const key of keys) vi.stubEnv(key, undefined);
+    const control = makeHarness('default');
+    control.controller.startSubagent({ agentId: 'agent-1', title: 'Visible child' });
+    expect(control.children()).toHaveLength(1);
 
-      for (const key of keys) {
-        for (const other of keys) delete process.env[other];
-        process.env[key] = '1';
-        const harness = makeHarness('default');
-        harness.controller.startSubagent({ agentId: 'agent-1', title: 'Hidden child' });
-        expect(harness.children()).toHaveLength(0);
-      }
-    } finally {
-      for (const key of keys) {
-        const value = previous[key];
-        if (value === undefined) delete process.env[key];
-        else process.env[key] = value;
-      }
+    for (const key of keys) {
+      for (const other of keys) vi.stubEnv(other, undefined);
+      vi.stubEnv(key, '1');
+      const harness = makeHarness('default');
+      harness.controller.startSubagent({ agentId: 'agent-1', title: 'Hidden child' });
+      expect(harness.children()).toHaveLength(0);
     }
   });
 

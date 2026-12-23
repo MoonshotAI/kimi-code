@@ -2,48 +2,38 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'pathe';
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { LifecycleScope } from '#/app/scopes';
 import {
-  ScopeActivation,
-  _clearScopedRegistryForTests,
-  registerScopedService,
+    ScopeActivation
 } from '#/_base/di/scope';
-import { createScopedTestHost } from '#/_base/di/test';
+import { createScopedTestHost, type ScopedTestServices } from '#/_base/di/test';
 import type { FileLogWriter } from '#/_base/log/fileLog';
 import { ILogService } from '#/_base/log/log';
 import {
-  logSeed,
-  resolveLoggingConfig,
-  resolveSessionLogPath,
+    logSeed,
+    resolveLoggingConfig,
+    resolveSessionLogPath,
 } from '#/_base/log/logConfig';
 import { AppLogService, drainLogCloses } from '#/_base/log/logService';
-import { SessionLogService } from '#/session/sessionLog/sessionLogService';
-import { makeSessionContext, sessionContextSeed } from '#/session/sessionContext/sessionContext';
-import { ISessionStateService } from '#/session/state/sessionState';
-import { SessionStateService } from '#/session/state/sessionStateService';
+import { LifecycleScope } from '#/app/scopes';
 import { IProjectStateService } from '#/project/state/projectState';
 import { ProjectStateService } from '#/project/state/projectStateService';
+import { makeSessionContext, sessionContextSeed } from '#/session/sessionContext/sessionContext';
+import { SessionLogService } from '#/session/sessionLog/sessionLogService';
+import { ISessionStateService } from '#/session/state/sessionState';
+import { SessionStateService } from '#/session/state/sessionStateService';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+const scopedTestServices: ScopedTestServices = {
+  session: (add) => {
+    add(ISessionStateService, SessionStateService, ScopeActivation.OnScopeCreated, 'state');
+    add(ILogService, SessionLogService, ScopeActivation.OnDemand, 'log');
+  },
+  app: (add) => add(ILogService, AppLogService, ScopeActivation.OnDemand, 'log'),
+};
 
 let homeDir: string;
 let sessionDir: string;
 
 beforeEach(async () => {
-  _clearScopedRegistryForTests();
-  registerScopedService(
-    LifecycleScope.Session,
-    ISessionStateService,
-    SessionStateService,
-    ScopeActivation.OnScopeCreated,
-    'state',
-  );
-  registerScopedService(
-    LifecycleScope.Session,
-    ILogService,
-    SessionLogService,
-    ScopeActivation.OnDemand,
-    'log',
-  );
   homeDir = await mkdtemp(join(tmpdir(), 'session-log-'));
   sessionDir = join(homeDir, 'sessions', 's1');
 });
@@ -57,7 +47,7 @@ function buildHost() {
     homeDir,
     env: { KIMI_LOG_LEVEL: 'debug', KIMI_LOG_SESSION_MAX_BYTES: '1024', KIMI_LOG_SESSION_FILES: '2' },
   });
-  return createScopedTestHost(logSeed(cfg));
+  return createScopedTestHost(logSeed(cfg), scopedTestServices);
 }
 
 function testSessionSeed() {
@@ -170,13 +160,6 @@ describe('SessionLogService', () => {
 });
 
 describe('ILogService cross-scope resolution', () => {
-  beforeEach(() => {
-    _clearScopedRegistryForTests();
-    registerScopedService(LifecycleScope.Session, ISessionStateService, SessionStateService, ScopeActivation.OnScopeCreated, 'state');
-    registerScopedService(LifecycleScope.App, ILogService, AppLogService, ScopeActivation.OnDemand, 'log');
-    registerScopedService(LifecycleScope.Session, ILogService, SessionLogService, ScopeActivation.OnDemand, 'log');
-  });
-
   it('resolves the single token to the nearest scope binding', () => {
     const host = buildHost();
     const session = host.child(LifecycleScope.Session, 's1', testSessionSeed());

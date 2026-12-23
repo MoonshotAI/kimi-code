@@ -9,7 +9,6 @@ vi.mock('#/utils/open-url', () => ({ openUrl: vi.fn() }));
 
 afterEach(() => {
   vi.resetAllMocks();
-  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 

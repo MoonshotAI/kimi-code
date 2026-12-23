@@ -1,22 +1,9 @@
 import { createInterface } from 'node:readline/promises';
 
-import {
-  setTelemetryContext,
-  shutdownTelemetry,
-  track,
-  withTelemetryContext,
-} from '@moonshot-ai/kimi-telemetry';
-import {
-  createKimiHarness,
-  type KimiHarness,
-  type SessionSummary,
-  type TelemetryClient,
-} from '@moonshot-ai/kimi-code-sdk';
+import type { SessionSummary } from '@moonshot-ai/kimi-code-sdk';
 import type { Command } from 'commander';
 
-import { CLI_SHUTDOWN_TIMEOUT_MS, CLI_UI_MODE } from '#/constant/app';
-import { createCliTelemetryBootstrap, initializeCliTelemetry } from '#/cli/telemetry';
-import { createKimiCodeHostIdentity } from '#/cli/host-identity';
+import { cliProcessDeps, createCliCommandHarness } from './command-harness';
 
 interface WritableLike {
   write(chunk: string): boolean;
@@ -103,75 +90,24 @@ export function registerForkCommand(parent: Command, deps?: Partial<ForkDeps>): 
 function createDefaultForkDeps(overrides: Partial<ForkDeps> = {}): ForkDeps & {
   readonly close: () => Promise<void>;
 } {
-  let harness: KimiHarness | undefined;
-  let telemetryBootstrap: ReturnType<typeof createCliTelemetryBootstrap> | undefined;
-  let telemetryInitialized = false;
-  let telemetryShutdown = false;
-  const identity = createKimiCodeHostIdentity();
-  const telemetryClient: TelemetryClient = {
-    track,
-    withContext: withTelemetryContext,
-    setContext: setTelemetryContext,
-  };
-  const getTelemetryBootstrap = (): ReturnType<typeof createCliTelemetryBootstrap> => {
-    telemetryBootstrap ??= createCliTelemetryBootstrap();
-    return telemetryBootstrap;
-  };
-  const getHarness = (): KimiHarness => {
-    const currentTelemetryBootstrap = getTelemetryBootstrap();
-    harness ??= createKimiHarness({
-      homeDir: currentTelemetryBootstrap.homeDir,
-      identity,
-      telemetry: telemetryClient,
-    });
-    return harness;
-  };
-  const initializeDefaultTelemetry = async (): Promise<void> => {
-    if (telemetryInitialized) return;
-    const currentTelemetryBootstrap = getTelemetryBootstrap();
-    const currentHarness = getHarness();
-    await currentHarness.ensureConfigFile();
-    const config = await currentHarness.getConfig();
-    initializeCliTelemetry({
-      harness: currentHarness,
-      bootstrap: currentTelemetryBootstrap,
-      config,
-      version: identity.version,
-      uiMode: CLI_UI_MODE,
-    });
-    telemetryInitialized = true;
-  };
-  const shutdownDefaultTelemetry = async (): Promise<void> => {
-    if (!telemetryInitialized || telemetryShutdown) return;
-    telemetryShutdown = true;
-    await shutdownTelemetry({ timeoutMs: CLI_SHUTDOWN_TIMEOUT_MS });
-  };
+  const command = createCliCommandHarness();
   return {
     listSessions:
       overrides.listSessions ??
       ((workDir: string) =>
-        getHarness().listSessions({
+        command.getHarness().listSessions({
           workDir,
         })),
     forkSession:
       overrides.forkSession ??
-      (async (sessionId: string) => {
-        await initializeDefaultTelemetry();
-        try {
-          const forked = await getHarness().forkSession({ id: sessionId });
+      ((sessionId: string) =>
+        command.withTelemetry(async () => {
+          const forked = await command.getHarness().forkSession({ id: sessionId });
           return { id: forked.id, title: forked.summary?.title };
-        } finally {
-          await shutdownDefaultTelemetry();
-        }
-      }),
+        })),
     confirmPreviousSession: overrides.confirmPreviousSession ?? confirmPreviousSession,
-    cwd: overrides.cwd ?? (() => process.cwd()),
-    stdout: overrides.stdout ?? process.stdout,
-    stderr: overrides.stderr ?? process.stderr,
-    exit: overrides.exit ?? ((code: number) => process.exit(code)),
-    close: async () => {
-      await harness?.close();
-    },
+    ...cliProcessDeps(overrides),
+    close: command.close,
   };
 }
 

@@ -1,5 +1,5 @@
 import { readdirSync } from 'node:fs';
-import { readFile, readdir } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { z } from 'zod';
@@ -45,10 +45,6 @@ async function readCustomTheme(name: string): Promise<ParsedCustomTheme | null> 
   }
 }
 
-export async function loadCustomTheme(name: string): Promise<Partial<ColorPalette> | null> {
-  return (await readCustomTheme(name))?.colors ?? null;
-}
-
 export async function loadCustomThemeMerged(name: string): Promise<ColorPalette | null> {
   const parsed = await readCustomTheme(name);
   if (parsed === null) return null;
@@ -60,15 +56,6 @@ function toThemeNames(files: readonly string[]): string[] {
     .filter((f) => f.endsWith('.json'))
     .map((f) => f.replace(/\.json$/, ''))
     .filter((name) => !RESERVED_THEME_NAMES.has(name));
-}
-
-export async function listCustomThemes(): Promise<string[]> {
-  try {
-    const entries = await readdir(getCustomThemesDir(), { withFileTypes: true });
-    return toThemeNames(entries.filter((e) => e.isFile()).map((e) => e.name));
-  } catch {
-    return [];
-  }
 }
 
 export function listCustomThemesSync(): string[] {

@@ -4,10 +4,13 @@ import path from 'node:path';
 import { Readable, Writable } from 'node:stream';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createAssetDownload } from '@moonshot-ai/testkit/services';
+import { deferred } from '@moonshot-ai/testkit/fixtures';
+import { nextTimeout } from '@moonshot-ai/testkit/vitest/timers';
 
-import type { InstallPluginInput, IPluginService } from '#/app/plugin/plugin';
-import type { IPluginMarketplaceService } from '#/app/plugin/marketplaceService';
-import type { ResolvedMarketplacePluginInstallOptions } from '#/app/plugin/pluginService';
+import type { InstallPluginInput, IPluginService } from '#/features/plugin/app/plugin';
+import type { IPluginMarketplaceService } from '#/features/plugin/app/marketplaceService';
+import type { ResolvedMarketplacePluginInstallOptions } from '#/features/plugin/app/pluginService';
 import type { IHostProcess, IHostProcessService } from '#/os/interface/hostProcess';
 import type { CapabilityEntryContext } from '#/app/capability/entries/context';
 import {
@@ -340,6 +343,23 @@ describe('kimi-cu entry', () => {
     );
   });
 
+  it('requires macOS 14.0 (Darwin 23) or later for Kimi Computer Use on macOS', async () => {
+    const sonoma = createKimiCuEntry(makeCtx({ osRelease: '23.0.0' }));
+    expect(sonoma.supported).toBe(true);
+    expect(sonoma.unsupportedReason).toBeUndefined();
+    expect(createKimiCuEntry(makeCtx({ osRelease: '25.1.0' })).supported).toBe(true);
+
+    const ventura = createKimiCuEntry(makeCtx({ osRelease: '22.6.0' }));
+    expect(ventura.supported).toBe(false);
+    expect(ventura.unsupportedReason).toEqual({ code: 'macos-version', minVersion: '14.0' });
+    await expect(ventura.install(() => {})).rejects.toThrow(/requires macOS 14\.0 or later/);
+
+    expect(createKimiCuEntry(makeCtx({ platform: 'linux' })).unsupportedReason).toEqual({ code: 'macos' });
+    expect(createKimiCuEntry(makeCtx({ platform: 'win32', arch: 'arm64' })).unsupportedReason).toEqual({
+      code: 'windows-x64',
+    });
+  });
+
   it('labels the Windows capability consistently with its installed plugin', () => {
     expect(createKimiCuEntry(makeCtx({ platform: 'win32', arch: 'x64' })).displayName).toBe(
       'Kimi Computer Use for Windows',
@@ -416,17 +436,7 @@ describe('kimi-cu entry', () => {
         return Promise.resolve(fakeProc(1));
       },
     } as IHostProcessService;
-    const downloads: string[] = [];
-    const fetchImpl = ((input: unknown) => {
-      downloads.push(String(input));
-      const bytes = new TextEncoder().encode("Write-Host 'official setup'");
-      return Promise.resolve(
-        new Response(bytes, {
-          status: 200,
-          headers: { 'content-length': String(bytes.length) },
-        }),
-      );
-    }) as typeof fetch;
+    const { downloads, fetch: fetchImpl } = createAssetDownload(new TextEncoder().encode("Write-Host 'official setup'"));
     const entry = createKimiCuEntry(
       makeCtx({
         platform: 'win32',
@@ -500,12 +510,7 @@ describe('kimi-cu entry', () => {
         arch: 'x64',
         plugins: plugins.service,
         hostProcess,
-        fetchImpl: (() =>
-          Promise.resolve(
-            new Response("Write-Host 'official setup'", {
-              headers: { 'content-length': '27' },
-            }),
-          )) as typeof fetch,
+        fetchImpl: createAssetDownload("Write-Host 'official setup'", 27).fetch,
       }),
     );
 
@@ -557,12 +562,7 @@ describe('kimi-cu entry', () => {
         arch: 'x64',
         plugins: plugins.service,
         hostProcess,
-        fetchImpl: (() =>
-          Promise.resolve(
-            new Response("Write-Host 'official setup'", {
-              headers: { 'content-length': '27' },
-            }),
-          )) as typeof fetch,
+        fetchImpl: createAssetDownload("Write-Host 'official setup'", 27).fetch,
       }),
     );
 
@@ -707,12 +707,7 @@ describe('kimi-cu entry', () => {
         arch: 'x64',
         plugins: plugins.service,
         hostProcess,
-        fetchImpl: (() =>
-          Promise.resolve(
-            new Response("Write-Host 'official setup'", {
-              headers: { 'content-length': '27' },
-            }),
-          )) as typeof fetch,
+        fetchImpl: createAssetDownload("Write-Host 'official setup'", 27).fetch,
       }),
     );
 
@@ -758,12 +753,7 @@ describe('kimi-cu entry', () => {
         arch: 'x64',
         plugins: plugins.service,
         hostProcess,
-        fetchImpl: (() =>
-          Promise.resolve(
-            new Response("Write-Host 'official setup'", {
-              headers: { 'content-length': '27' },
-            }),
-          )) as typeof fetch,
+        fetchImpl: createAssetDownload("Write-Host 'official setup'", 27).fetch,
       }),
     );
 
@@ -930,7 +920,7 @@ describe('kimi-cu entry', () => {
     await entry.requestPermissions?.();
 
     expect(host.calls).toEqual([
-      `${applicationsDir}/KimiCU.app/Contents/MacOS/kimi-cu request-permissions --ax --screen`,
+      `${path.join(applicationsDir, 'KimiCU.app', 'Contents', 'MacOS', 'kimi-cu')} request-permissions --ax --screen`,
     ]);
     expect(plugins.installs).toEqual([]);
     expect(plugins.resolvedInstalls).toEqual([]);
@@ -1277,42 +1267,67 @@ describe('kimi-cu entry', () => {
   });
 
   it('marks probe steps failed instead of throwing when the binary is wedged', async () => {
-    const applicationsDir = await fakeAppBundle();
-    const plugins = fakePlugins([]);
-    const host = fakeHostProcess([
-      { match: 'service-status', code: 0, hang: true },
-      { match: 'xpc-ping', code: 0, hang: true },
-    ]);
-    const entry = createKimiCuEntry(
-      makeCtx({
-        applicationsDir,
-        plugins: plugins.service,
-        hostProcess: host.service,
-        detectProbeTimeoutMs: 5,
-      }),
-    );
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const applicationsDir = await fakeAppBundle();
+      const plugins = fakePlugins([]);
+      const host = fakeHostProcess([
+        { match: 'service-status', code: 0, hang: true },
+        { match: 'xpc-ping', code: 0, hang: true },
+      ]);
+      const entry = createKimiCuEntry(
+        makeCtx({
+          applicationsDir,
+          plugins: plugins.service,
+          hostProcess: host.service,
+        }),
+      );
 
-    const detected = await entry.detect();
-    expect(detected.steps.find((s) => s.id === 'service')).toEqual({
-      id: 'service',
-      state: 'failed',
-      detail: expect.stringContaining('timed out'),
-    });
-    expect(detected.steps.filter((s) => s.id.startsWith('permissions.'))).toEqual([
-      {
-        id: 'permissions.accessibility',
+      const serviceProbe = nextTimeout(3_000);
+      const detecting = entry.detect();
+      await serviceProbe;
+      const permissionsProbe = nextTimeout(3_000);
+      await vi.advanceTimersByTimeAsync(3_000);
+      await permissionsProbe;
+      await vi.advanceTimersByTimeAsync(3_000);
+      const detected = await detecting;
+      expect(detected.steps.find((s) => s.id === 'service')).toEqual({
+        id: 'service',
         state: 'failed',
         detail: expect.stringContaining('timed out'),
-      },
-      {
-        id: 'permissions.screenRecording',
-        state: 'failed',
-        detail: expect.stringContaining('timed out'),
-      },
-    ]);
+      });
+      expect(detected.steps.filter((s) => s.id.startsWith('permissions.'))).toEqual([
+        {
+          id: 'permissions.accessibility',
+          state: 'failed',
+          detail: expect.stringContaining('timed out'),
+        },
+        {
+          id: 'permissions.screenRecording',
+          state: 'failed',
+          detail: expect.stringContaining('timed out'),
+        },
+      ]);
 
-    await expect(entry.install(() => {})).rejects.toThrow(/not running after install/);
-    expect(plugins.installs).toHaveLength(1);
+      const installServiceProbe = nextTimeout(3_000);
+      const installing = expect(entry.install(() => {})).rejects.toThrow(/not running after install/);
+      await installServiceProbe;
+      const installPermissionsProbe = nextTimeout(3_000);
+      await vi.advanceTimersByTimeAsync(3_000);
+      await installPermissionsProbe;
+      const serviceStartup = nextTimeout(1_000);
+      await vi.advanceTimersByTimeAsync(3_000);
+      await serviceStartup;
+      const verificationProbe = nextTimeout(3_000);
+      await vi.advanceTimersByTimeAsync(1_000);
+      await verificationProbe;
+      await vi.advanceTimersByTimeAsync(3_000);
+      await installing;
+      expect(plugins.installs).toHaveLength(1);
+    } finally {
+      vi.restoreAllMocks();
+      vi.useRealTimers();
+    }
   });
 
   it('re-enables a previously disabled wiring plugin during setup', async () => {
@@ -1355,46 +1370,59 @@ describe('kimi-cu entry', () => {
   });
 
   it('continues the replacement when the old-binary cleanup hangs', async () => {
-    const applicationsDir = await fakeAppBundle();
-    const plugins = fakePlugins([{ id: 'kimi-cu', enabled: true, state: 'ok', version: '0.5.4' }]);
-    const host = fakeHostProcess([
-      { match: 'uninstall', code: 0, hang: true },
-      { match: 'service-status', code: 0, stdout: 'SMAppService status=1' },
-      { match: 'xpc-ping', code: 0, stdout: 'permissionStatus: accessibility=true screenRecording=true' },
-    ]);
-    const fetchImpl = (() =>
-      Promise.resolve(
-        new Response(new Uint8Array([1, 2, 3]), {
-          status: 200,
-          headers: { 'content-length': '3' },
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const applicationsDir = await fakeAppBundle();
+      const plugins = fakePlugins([{ id: 'kimi-cu', enabled: true, state: 'ok', version: '0.5.4' }]);
+      const host = fakeHostProcess([
+        { match: 'uninstall', code: 0, hang: true },
+        { match: 'service-status', code: 0, stdout: 'SMAppService status=1' },
+        { match: 'xpc-ping', code: 0, stdout: 'permissionStatus: accessibility=true screenRecording=true' },
+      ]);
+      const fetchImpl = createAssetDownload(new Uint8Array([1, 2, 3])).fetch;
+      const appBin = path.join(applicationsDir, 'KimiCU.app', 'Contents', 'MacOS', 'kimi-cu');
+      const cleanupStarted = deferred();
+      const hostProcess = {
+        spawn: async (command: string, args: readonly string[] = []) => {
+          const proc = await host.service.spawn(command, args);
+          if (args[0] === 'uninstall') cleanupStarted.resolve();
+          if (command === 'ditto' && String(args.at(-1)).includes('KimiCU.app')) {
+            await mkdir(path.dirname(appBin), { recursive: true });
+            await writeFile(appBin, '#!/bin/sh\n');
+            await chmod(appBin, 0o755);
+          }
+          return proc;
+        },
+      } as IHostProcessService;
+      const entry = createKimiCuEntry(
+        makeCtx({
+          applicationsDir,
+          plugins: plugins.service,
+          hostProcess,
+          fetchImpl,
         }),
-      )) as never;
-    const appBin = path.join(applicationsDir, 'KimiCU.app', 'Contents', 'MacOS', 'kimi-cu');
-    const hostProcess = {
-      spawn: async (command: string, args: readonly string[] = []) => {
-        const proc = await host.service.spawn(command, args);
-        if (command === 'ditto' && String(args.at(-1)).includes('KimiCU.app')) {
-          await mkdir(path.dirname(appBin), { recursive: true });
-          await writeFile(appBin, '#!/bin/sh\n');
-          await chmod(appBin, 0o755);
-        }
-        return proc;
-      },
-    } as IHostProcessService;
-    const entry = createKimiCuEntry(
-      makeCtx({
-        applicationsDir,
-        plugins: plugins.service,
-        hostProcess,
-        fetchImpl,
-        commandTimeoutMs: 5,
-      }),
-    );
+      );
 
-    await entry.install(() => {});
-    expect(host.calls.some((call) => call.includes('ditto'))).toBe(true);
-    expect(host.calls.some((call) => call.includes('pkill') && call.includes('+mcp'))).toBe(false);
-    expect(host.calls.some((call) => call.includes('pkill') && call.includes('+service'))).toBe(true);
+      const installing = entry.install(() => {});
+      await cleanupStarted.promise;
+      const cleanupTimeout = nextTimeout(30_000);
+      await cleanupTimeout;
+      const cleanupGrace = nextTimeout(1_000);
+      const cleanedUp = Promise.race([cleanupGrace, installing]);
+      await vi.advanceTimersByTimeAsync(30_000);
+      await cleanedUp;
+      const serviceStartup = nextTimeout(1_000);
+      await vi.advanceTimersByTimeAsync(1_000);
+      await serviceStartup;
+      await vi.advanceTimersByTimeAsync(1_000);
+      await installing;
+      expect(host.calls.some((call) => call.includes('ditto'))).toBe(true);
+      expect(host.calls.some((call) => call.includes('pkill') && call.includes('+mcp'))).toBe(false);
+      expect(host.calls.some((call) => call.includes('pkill') && call.includes('+service'))).toBe(true);
+    } finally {
+      vi.restoreAllMocks();
+      vi.useRealTimers();
+    }
   });
 
   it('reports the plugin layer missing when its MCP server is disabled', async () => {
@@ -1429,16 +1457,7 @@ describe('kimi-cu entry', () => {
     const host = fakeHostProcess([
       { match: 'ditto -x -k', code: 1, stderr: 'ditto: Not a zip file' },
     ]);
-    const downloads: string[] = [];
-    const fetchImpl = ((input: unknown) => {
-      downloads.push(String(input));
-      return Promise.resolve(
-        new Response(new TextEncoder().encode('<html>captive portal</html>'), {
-          status: 200,
-          headers: { 'content-length': '26' },
-        }),
-      );
-    }) as never;
+    const { downloads, fetch: fetchImpl } = createAssetDownload(new TextEncoder().encode('<html>captive portal</html>'), 26);
     const entry = createKimiCuEntry(
       makeCtx({
         applicationsDir: path.join(root, 'Applications'),

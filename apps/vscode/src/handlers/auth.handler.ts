@@ -10,7 +10,7 @@ import {
   OAuthWorkspaceSwitchError,
   type KimiRegion,
   type ManagedAccountProfile,
-} from "@moonshot-ai/kimi-code-oauth";
+} from "@moonshot-ai/kimi-code-account";
 import { resolveKimiHome } from "@moonshot-ai/kimi-code-sdk";
 import { track } from "@moonshot-ai/kimi-telemetry";
 

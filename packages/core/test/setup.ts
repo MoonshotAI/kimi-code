@@ -1,4 +1,4 @@
-import { useIsolatedTestProcess } from '@moonshot-ai/testkit/vitest';
+import { useIsolatedTestProcess } from '@moonshot-ai/testkit/vitest/preset';
 import { afterEach, beforeEach, type TestContext } from 'vitest';
 import pino from 'pino';
 

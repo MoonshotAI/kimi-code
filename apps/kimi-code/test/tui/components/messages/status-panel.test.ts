@@ -1,4 +1,4 @@
-import { BUSINESS_MEMBERSHIP_REVOKED_MESSAGE } from '@moonshot-ai/kimi-code-sdk';
+import { BUSINESS_MEMBERSHIP_REVOKED_MESSAGE } from '@moonshot-ai/kimi-code-sdk/lite';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { SlashCommandHost } from '#/tui/commands/dispatch';
@@ -372,7 +372,7 @@ describe('status panel report lines', () => {
     };
     const authFlowHost = {
       session: undefined,
-      harness: { auth: {} },
+      harness: { track: vi.fn(), auth: {} },
       options: { startup: {} },
       state: { appState },
       setAppState: vi.fn((patch: Record<string, unknown>) => Object.assign(appState, patch)),
@@ -539,7 +539,7 @@ describe('status panel report lines', () => {
     };
     const authFlowHost = {
       session: undefined,
-      harness: { auth: {} },
+      harness: { track: vi.fn(), auth: {} },
       options: { startup: {} },
       state: { appState },
       setAppState: vi.fn((patch: Record<string, unknown>) => Object.assign(appState, patch)),
@@ -641,7 +641,7 @@ describe('status panel report lines', () => {
     await reportPromise;
 
     expect(settled).toBe(true);
-    expect(logout).toHaveBeenCalledWith('managed:kimi-code');
+    expect(logout).toHaveBeenCalledWith('managed:kimi-code', { reason: 'revoked' });
   });
 
   it('ignores stale getManagedUsage revocation after workspace generation advances and preserves the newly switched workspace', async () => {

@@ -318,13 +318,6 @@ export function formatPullRequestBadge(
   return options.linkPullRequest ? toTerminalHyperlink(prText, pullRequest.url) : prText;
 }
 
-export function formatGitBadge(status: GitStatus, options: FormatGitBadgeOptions = {}): string {
-  const base = formatGitBadgeBase(status);
-  if (status.pullRequest === null) return base;
-
-  return `${base} ${formatPullRequestBadge(status.pullRequest, options)}`;
-}
-
 function formatDiffStats(status: GitStatus): string | null {
   const parts: string[] = [];
   if (status.diffAdded > 0) parts.push(`+${String(status.diffAdded)}`);

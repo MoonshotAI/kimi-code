@@ -35,7 +35,7 @@ matcher = "task\\.completed"     # 只关心"已完成"的通知
 command = "terminal-notifier -title Kimi -message 'Task done'"
 ```
 
-保存配置、重开会话，下次后台任务完成时就会弹出通知。
+保存配置后，运行中的会话也会自动加载新规则（需保持文件监听开启），下次后台任务完成时就会弹出通知。
 
 ## 配置
 
@@ -53,6 +53,8 @@ command = "terminal-notifier -title Kimi -message 'Task done'"
 **同一事件匹配多条规则时**，所有命中的 hook 并行运行；`command` 完全相同的多条规则只运行一次。
 
 Hook 规则只存在于用户级 `config.toml` 和本地插件中，没有项目级 hook 文件，因此远程目标上检出的内容永远无法向你的会话注入 hook 定义。
+
+开启文件监听（默认开启）时，修改 `config.toml` 的 `[[hooks]]` 保存后即对运行中的会话生效，无需运行 `/reload` 或 `/plugins reload`。如果通过 `[watch] enabled = false` 或 `KIMI_CODE_WATCH=false` 关闭了文件监听，外部修改 `config.toml` 后需运行 `/reload` 重新加载。
 
 Hook 命令始终在运行 Kimi Code 的机器上执行，工作目录是当前会话的**本地**项目目录。会话绑定 [远程环境](../guides/remote-environment.md) 时，引用项目路径的 hook 操作的是这个本地目录（绑定的载体），而不是目标环境；暂不支持在目标环境上运行 hook，这仍是未来才可能设计的能力。
 
@@ -78,6 +80,8 @@ Hook 命令始终在运行 Kimi Code 的机器上执行，工作目录是当前�
 ```
 
 具体事件还会附带额外字段（如工具名称、命令内容），见 [事件一览](#事件一览)。所有字段名使用下划线命名（snake_case）。
+
+由 Agent 触发的事件（如 `PreToolUse`、`PostToolUse`、`TurnStarted`、`Stop`）还会附带 `agent_id`：main agent 为 `"main"`，subagent 触发时为该 subagent 自身的 ID。每个 Agent 的 `turn_id` 和 `step` 独立计数，同一 `session_id` 下并发运行时可通过 `agent_id` 区分。会话级事件（`SessionStart`、`SessionEnd`、`SessionHeartbeat`、`SubagentStart`、`SubagentStop`）不包含 `agent_id`。
 
 ## 返回值
 

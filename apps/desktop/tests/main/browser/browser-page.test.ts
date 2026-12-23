@@ -92,7 +92,6 @@ import {
   dragPathBrowserVisual,
   scrollBrowserVisual,
   runBrowserElementAction,
-  shouldRedactBrowserElementValue,
   typeBrowserVisual,
   visualTargetProbeCode,
   isolated,
@@ -979,15 +978,6 @@ describe('browser page automation', () => {
     }, async () => {
       expect((await captureBrowserElements('browser-1')).elements[0]?.disabled).toBe(true);
     });
-  });
-
-  it('redacts password and sensitive autofill values from element snapshots', () => {
-    expect(shouldRedactBrowserElementValue('password', '')).toBe(true);
-    expect(shouldRedactBrowserElementValue('text', 'username current-password')).toBe(true);
-    expect(shouldRedactBrowserElementValue('text', 'new-password')).toBe(true);
-    expect(shouldRedactBrowserElementValue('text', 'one-time-code')).toBe(true);
-    expect(shouldRedactBrowserElementValue('text', 'cc-number')).toBe(true);
-    expect(shouldRedactBrowserElementValue('text', 'email')).toBe(false);
   });
 
   it('rechecks the element after an asynchronous control validation changes it', async () => {

@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { createApp, defineComponent, nextTick, ref, type App } from 'vue';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { useConfirmDialog } from '../../src/renderer/client/composables';
+import { createKimiI18n } from '../../src/renderer/i18n';
 import BrowserOverlayConfirmHost from '../../src/renderer/components/browser-overlay/BrowserOverlayConfirmHost.vue';
 import BrowserOverlayMenu from '../../src/renderer/components/browser-overlay/BrowserOverlayMenu.vue';
 import { registerBrowserOverlayDialog } from '../../src/renderer/lib/browserOverlayDialog';
@@ -234,6 +234,37 @@ describe('page dialog and app dialogs on the shared overlay', () => {
     }
   });
 
+  it('renders structured confirm blocks as plain text on the browser overlay surface', async () => {
+    let action!: (payload: BrowserOverlayDialogAction) => void;
+    const open = vi.fn();
+    (window as { kimiDesktop?: unknown }).kimiDesktop = {
+      browserOverlayOpenDialog: open, browserOverlayCloseDialog: vi.fn(), onBrowserOverlayDialogClosed: () => () => {},
+      onBrowserOverlayDialogAction: (cb: typeof action) => { action = cb; return () => {}; },
+    };
+    const app = createApp(BrowserOverlayConfirmHost, { active: true }).use(i18n);
+    app.mount(document.createElement('div'));
+    try {
+      const result = useConfirmDialog().confirmWithCheckbox({
+        title: 'Restart and update Kimi Code?',
+        blocks: [
+          { type: 'text', text: 'These sessions are still in progress:' },
+          { type: 'list', items: ['Fix login bug', 'Write tests'], more: 'and 2 more' },
+          { type: 'text', text: 'Remote Control is running' },
+        ],
+        checkbox: { label: 'Continue these sessions after restarting', checked: true },
+      });
+      await nextTick();
+      const request = open.mock.lastCall?.[0] as { dialogId: string; message?: string };
+      expect(request.message).toBe(
+        'These sessions are still in progress:\n• Fix login bug\n• Write tests\nand 2 more\n\nRemote Control is running',
+      );
+      action({ dialogId: request.dialogId, action: 'cancel' });
+      await expect(result).resolves.toEqual({ confirmed: false, checked: true });
+    } finally {
+      app.unmount();
+    }
+  });
+
   it('lets an app dialog opened by the user take over from a showing page dialog, then restores the page dialog', async () => {
     const surface = fakeSurface();
     browserPageDialogs.value = [dialog({ dialogId: 'page-1', kind: 'confirm', answerer: 'user' })];
@@ -259,7 +290,7 @@ describe('page dialog and app dialogs on the shared overlay', () => {
 
 describe('overlay dialog', () => {
   let app: App | null = null;
-  afterEach(() => { app?.unmount(); app = null; document.body.innerHTML = ''; vi.unstubAllGlobals(); });
+  afterEach(() => { app?.unmount(); app = null; document.body.innerHTML = ''; });
 
   let emit!: (config: BrowserOverlayConfig) => void;
   let shown!: (payload: { requestId: number }) => void;

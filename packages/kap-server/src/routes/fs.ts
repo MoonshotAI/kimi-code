@@ -42,7 +42,7 @@ import {
   fsSuggestRequestSchema,
   fsSuggestResponseSchema,
   type FsSuggestRequest,
-} from '@moonshot-ai/agent-core-v2/project/projectFs/fs';
+} from '../protocol/project-fs';
 import type { EnvironmentCapability, EnvironmentLease } from '@moonshot-ai/agent-core-v2/environment/environment';
 import { z } from 'zod';
 
@@ -64,7 +64,7 @@ import {
   fsOpenRequestSchema,
   fsRevealRequestSchema,
 } from '../protocol/rest-fs';
-import { sendEnvironmentError } from './environment';
+import { sendEnvironmentError } from '../lib/environmentError';
 
 interface FsPostReply {
   send(payload: unknown): unknown;
@@ -232,10 +232,14 @@ async function sendSuggestStream(
   });
   const controller = new AbortController();
   let finished = false;
+  let clientDisconnected = false;
   raw.on('close', () => {
-    if (!finished) controller.abort();
+    if (finished) return;
+    clientDisconnected = true;
+    controller.abort();
   });
   const write = (phase: string, data: unknown): void => {
+    if (clientDisconnected) return;
     raw.write(`${JSON.stringify(okEnvelope({ phase, ...data as object }, requestId))}\n`);
   };
   try {
@@ -243,13 +247,13 @@ async function sendSuggestStream(
       write('final', await scope.fs.suggest(request));
     } else {
       for await (const event of scope.fs.suggestStream(request, controller.signal)) {
+        if (clientDisconnected) break;
         write(event.phase, event.response);
       }
     }
   } catch (error) {
-    const wasAborted = controller.signal.aborted;
     controller.abort();
-    if (!wasAborted) {
+    if (!clientDisconnected) {
       write('error', {
         error: {
           code: isError2(error) ? error.code : ErrorCode.INTERNAL_ERROR,
@@ -259,7 +263,8 @@ async function sendSuggestStream(
     }
   } finally {
     finished = true;
-    raw.end();
+    controller.abort();
+    if (!clientDisconnected) raw.end();
   }
 }
 

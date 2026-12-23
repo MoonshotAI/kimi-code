@@ -6,7 +6,7 @@ import {
   type KimiRegionAuthRead,
   type KimiRegionResolution,
   type KimiRegionResolver,
-} from "@moonshot-ai/kimi-code-oauth";
+} from "@moonshot-ai/kimi-code-account";
 import { loadRuntimeConfigSafe, resolveConfigPath } from "@moonshot-ai/kimi-code-sdk";
 
 export interface ExtensionRegionOptions {

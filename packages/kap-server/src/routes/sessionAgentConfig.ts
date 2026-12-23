@@ -3,11 +3,12 @@ import {
   ErrorCodes,
   Error2,
   IAgentGoalService,
-  IAgentLifecycleService,
   IAgentLoopService,
   IAgentPlanService,
+  IAgentPluginDevService,
   IAgentSwarmService,
   IAgentTowerService,
+  ISessionPermissionModeCoordinator,
   resumeSessionById,
   towerEnterFailureMessage,
   type BindAgentInput,
@@ -19,7 +20,7 @@ import type { SessionAgentConfigPartial } from '@moonshot-ai/agent-core-v2/app/s
 
 import { ErrorCode } from '../protocol/error-codes';
 import { ensureMainAgent } from '../transport/mainAgent';
-import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/provider-catalog/providerCatalogService';
+import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/providerCatalogService';
 
 export const agentConfigErrors = {
   [ErrorCode.AUTH_MODEL_NOT_RESOLVED]: {},
@@ -105,9 +106,9 @@ export async function applyAgentConfigToSession(
     applyThinking(loop, agentConfig.thinking);
   }
   if (agentConfig.permission_mode !== undefined) {
-    agent.accessor
-      .get(IAgentLifecycleService)
-      .broadcastPermissionMode(agentConfig.permission_mode as PermissionMode);
+    session.accessor
+      .get(ISessionPermissionModeCoordinator)
+      .broadcast(agentConfig.permission_mode as PermissionMode);
   }
   if (agentConfig.plan_mode !== undefined) {
     const plan = agent.accessor.get(IAgentPlanService);
@@ -137,6 +138,9 @@ export async function applyAgentConfigToSession(
     } else {
       await tower.exit();
     }
+  }
+  if (agentConfig.plugin_dev_mode !== undefined) {
+    await agent.accessor.get(IAgentPluginDevService).setActive(agentConfig.plugin_dev_mode);
   }
   if (agentConfig.goal_objective !== undefined && agentConfig.goal_control !== 'edit') {
     await agent.accessor

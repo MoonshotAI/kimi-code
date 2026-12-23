@@ -4,7 +4,7 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { KimiRegion } from '@moonshot-ai/kimi-code-oauth';
+import type { KimiRegion } from '@moonshot-ai/kimi-code-account';
 import { z } from 'zod';
 
 import { ClientConfigClient } from '#/client-configs/node/client-configs';
@@ -462,6 +462,35 @@ describe('region awareness', () => {
     expect(client.peek('estimated_cache_duration', configSchema)).toBeUndefined();
   });
 
+  it('keeps the region read at the start of get() when the region switches mid-request', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'client-configs-'));
+    try {
+      let current: KimiRegion = 'global';
+      const switching = new ClientConfigClient({
+        region: () => {
+          const value = current;
+          current = 'mainland-cn';
+          return value;
+        },
+        baseUrlOverride: () => undefined,
+        cacheDir: () => dir,
+      });
+      const fetchImpl = vi.fn(async () => jsonResponse(ENVELOPE));
+
+      await switching.get('estimated_cache_duration', configSchema, { fetchImpl: fetchImpl as typeof fetch });
+
+      expect(fetchImpl).toHaveBeenCalledWith(
+        expect.stringContaining('https://api.kimi.ai/coding/v1/client_configs'),
+        expect.anything(),
+      );
+      expect(await readdir(dir)).toEqual([
+        `${encodeURIComponent('global:/client_configs:estimated_cache_duration')}.json`,
+      ]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it('keeps honoring the KIMI_CODE_BASE_URL override ahead of the profile', async () => {
     baseUrlOverride = 'https://env-api.example.com';
     const fetchImpl = vi.fn(async () => jsonResponse(ENVELOPE));
@@ -520,18 +549,36 @@ describe('client upgrade policy', () => {
 
 describe('client config fetch timeout', () => {
   it('honors a caller-provided timeout', async () => {
-    vi.useFakeTimers();
+    const deadline = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(deadline.signal);
     const fetchImpl = vi.fn(async (_input: unknown, init?: { signal?: AbortSignal }) => {
       return new Promise<Response>((_resolve, reject) => {
         init?.signal?.addEventListener('abort', () => { reject(new Error('aborted')); });
       });
     });
-    const result = client.fetch('estimated_cache_duration', z.object({ version: z.number() }), {
-      fetchImpl: fetchImpl as unknown as typeof fetch,
-      timeoutMs: 2_000,
-    });
+    try {
+      const result = client.fetch('estimated_cache_duration', z.object({ version: z.number() }), {
+        fetchImpl: fetchImpl as unknown as typeof fetch,
+        timeoutMs: 2_000,
+      });
 
-    await vi.advanceTimersByTimeAsync(2_000);
-    await expect(result).resolves.toBeUndefined();
+      expect(timeout).toHaveBeenCalledExactlyOnceWith(2_000);
+      deadline.abort(new DOMException('timed out', 'TimeoutError'));
+      await expect(result).resolves.toBeUndefined();
+    } finally {
+      timeout.mockRestore();
+    }
+  });
+
+  it('uses a five second timeout by default', async () => {
+    const timeout = vi.spyOn(AbortSignal, 'timeout');
+    try {
+      await client.fetch('estimated_cache_duration', configSchema, {
+        fetchImpl: vi.fn(async () => jsonResponse(ENVELOPE)),
+      });
+      expect(timeout).toHaveBeenCalledExactlyOnceWith(5_000);
+    } finally {
+      timeout.mockRestore();
+    }
   });
 });

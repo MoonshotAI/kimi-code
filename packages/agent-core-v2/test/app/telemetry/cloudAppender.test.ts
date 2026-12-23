@@ -2,8 +2,8 @@ import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { resolveKimiRegionDetailed } from '@moonshot-ai/kimi-code-oauth';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { resolveKimiRegionDetailed } from '@moonshot-ai/kimi-code-account';
 
 import {
   resetUnexpectedErrorHandler,
@@ -11,6 +11,7 @@ import {
 } from '#/_base/errors/unexpectedError';
 import { FileStorageService } from '#/persistence/backends/node-fs/fileStorageService';
 import { CloudAppender, type CloudAppenderOptions } from '#/app/telemetry/cloudAppender';
+import { TelemetryService } from '#/app/telemetry/telemetryService';
 
 import { stubBootstrap, stubClientIdentity } from '../bootstrap/stubs';
 
@@ -71,28 +72,16 @@ function baseOptions(
 
 describe('CloudAppender', () => {
   let homeDir: string;
-  let savedOauthHost: string | undefined;
-  let savedLegacyOauthHost: string | undefined;
-  let savedKimiHome: string | undefined;
 
   beforeEach(() => {
     homeDir = mkdtempSync(join(tmpdir(), 'cloud-appender-'));
-    savedOauthHost = process.env['KIMI_CODE_OAUTH_HOST'];
-    savedLegacyOauthHost = process.env['KIMI_OAUTH_HOST'];
-    savedKimiHome = process.env['KIMI_CODE_HOME'];
-    delete process.env['KIMI_CODE_OAUTH_HOST'];
-    delete process.env['KIMI_OAUTH_HOST'];
-    process.env['KIMI_CODE_HOME'] = homeDir;
+    vi.stubEnv('KIMI_CODE_OAUTH_HOST', undefined);
+    vi.stubEnv('KIMI_OAUTH_HOST', undefined);
+    vi.stubEnv('KIMI_CODE_HOME', homeDir);
   });
 
   afterEach(() => {
     rmSync(homeDir, { recursive: true, force: true });
-    if (savedOauthHost === undefined) delete process.env['KIMI_CODE_OAUTH_HOST'];
-    else process.env['KIMI_CODE_OAUTH_HOST'] = savedOauthHost;
-    if (savedLegacyOauthHost === undefined) delete process.env['KIMI_OAUTH_HOST'];
-    else process.env['KIMI_OAUTH_HOST'] = savedLegacyOauthHost;
-    if (savedKimiHome === undefined) delete process.env['KIMI_CODE_HOME'];
-    else process.env['KIMI_CODE_HOME'] = savedKimiHome;
   });
 
   it('sends a flattened, prefixed payload with user_id and context', async () => {
@@ -132,7 +121,7 @@ describe('CloudAppender', () => {
   });
 
   it('sends to the global collector when the env pins the global region', async () => {
-    process.env['KIMI_CODE_OAUTH_HOST'] = 'https://auth.kimi.ai';
+    vi.stubEnv('KIMI_CODE_OAUTH_HOST', 'https://auth.kimi.ai');
     const requests: CapturedRequest[] = [];
     const appender = new CloudAppender(
       baseOptions({
@@ -194,29 +183,23 @@ describe('CloudAppender', () => {
 
   it('honors KIMI_CODE_REGION_MARKER=off so embedded servers ignore the install marker', async () => {
     writeFileSync(join(homeDir, 'region'), 'global\n');
-    const savedMarkerFlag = process.env['KIMI_CODE_REGION_MARKER'];
-    process.env['KIMI_CODE_REGION_MARKER'] = 'off';
-    try {
-      const requests: CapturedRequest[] = [];
-      const appender = new CloudAppender(
-        baseOptions({
-          homeDir,
-          fetchImpl: makeFetch((req) => {
-            requests.push(req);
-            return okResponse();
-          }),
+    vi.stubEnv('KIMI_CODE_REGION_MARKER', 'off');
+    const requests: CapturedRequest[] = [];
+    const appender = new CloudAppender(
+      baseOptions({
+        homeDir,
+        fetchImpl: makeFetch((req) => {
+          requests.push(req);
+          return okResponse();
         }),
-      );
+      }),
+    );
 
-      appender.track({ event: 'tool.call', context: {}, properties: { name: 'bash' } });
-      await appender.flush();
+    appender.track({ event: 'tool.call', context: {}, properties: { name: 'bash' } });
+    await appender.flush();
 
-      expect(requests).toHaveLength(1);
-      expect(requests[0]?.url).toBe('https://telemetry-logs.kimi.com/v1/event');
-    } finally {
-      if (savedMarkerFlag === undefined) delete process.env['KIMI_CODE_REGION_MARKER'];
-      else process.env['KIMI_CODE_REGION_MARKER'] = savedMarkerFlag;
-    }
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.url).toBe('https://telemetry-logs.kimi.com/v1/event');
   });
 
   it('uses the ambient session_id for the top-level envelope session_id', async () => {
@@ -298,6 +281,187 @@ describe('CloudAppender', () => {
     await appender.flush();
 
     expect(requests[0]?.body.events[0]?.['context_model']).toBe('ambient-model');
+  });
+
+  it('snapshots business_id into the envelope context and user_id at track time, groups sends by user_id, and clears on logout', async () => {
+    const requests: CapturedRequest[] = [];
+    let resolveInitial: ((identity: { businessId?: string; userId?: string } | null) => void) | undefined;
+    let currentIdentity: { businessId?: string; userId?: string } | null = null;
+    let initialLoaded = false;
+    const telemetry = new TelemetryService();
+    const appender = new CloudAppender(
+      baseOptions({
+        homeDir,
+        deviceId: 'dev123',
+        getIdentity: () => {
+          if (initialLoaded) return Promise.resolve(currentIdentity);
+          return new Promise((resolve) => {
+            resolveInitial = (identity) => {
+              initialLoaded = true;
+              currentIdentity = identity;
+              resolve(identity);
+            };
+          });
+        },
+        fetchImpl: makeFetch((req) => {
+          requests.push(req);
+          return okResponse();
+        }),
+      }),
+    );
+    telemetry.addAppender(appender);
+
+    telemetry.track2('session_started', {
+      resumed: false,
+      source: 'startup',
+      experimental_flags: '',
+      experimental_beta: false,
+    });
+    void appender.refreshIdentity();
+    resolveInitial?.({ businessId: 'biz_early', userId: 'u_early' });
+    await appender.flush();
+
+    currentIdentity = { businessId: 'biz_1', userId: 'u_1' };
+    telemetry.setIdentity(currentIdentity);
+    telemetry.track2('session_renamed', {});
+    telemetry.track2('oauth_workspace_switch_finished', {
+      provider: 'kimi-code',
+      target_type: 'personal',
+      business_id: '',
+      outcome: 'ok',
+      duration_ms: 1,
+    });
+    telemetry.track2('logout', { provider: 'kimi-code', trigger: 'user' });
+    telemetry.setIdentity(null);
+    telemetry.track2('session_deleted', {});
+    telemetry.track2('exit', { duration_ms: 1 });
+    await appender.flush();
+
+    expect(
+      requests.map((req) => [
+        req.body.user_id,
+        req.body.events.map((e) => [e['event'], e['context_business_id'], e['property_business_id']]),
+      ]),
+    ).toEqual([
+      ['u_early', [['kfc_session_started', 'biz_early', undefined]]],
+      [
+        'u_1',
+        [
+          ['kfc_session_renamed', 'biz_1', undefined],
+          ['kfc_oauth_workspace_switch_finished', 'biz_1', ''],
+          ['kfc_logout', 'biz_1', undefined],
+        ],
+      ],
+      [
+        'kfc_device_id_dev123',
+        [
+          ['kfc_session_deleted', undefined, undefined],
+          ['kfc_exit', undefined, undefined],
+        ],
+      ],
+    ]);
+    expect(requests.flatMap((req) => req.body.events).every((e) => !('user_id' in e))).toBe(true);
+  });
+
+  it('keeps events pending while the business id is still being looked up', async () => {
+    const requests: CapturedRequest[] = [];
+    const telemetry = new TelemetryService();
+    const appender = new CloudAppender(
+      baseOptions({
+        homeDir,
+        deviceId: 'dev123',
+        fetchImpl: makeFetch((req) => {
+          requests.push(req);
+          return okResponse();
+        }),
+      }),
+    );
+    telemetry.addAppender(appender);
+
+    telemetry.track2('session_renamed', {});
+    telemetry.setIdentity({ userId: 'u_1', businessId: undefined });
+    telemetry.track2('session_deleted', {});
+    telemetry.setIdentity({ userId: 'u_1', businessId: 'biz_1' });
+    telemetry.track2('exit', { duration_ms: 1 });
+    await appender.flush();
+
+    expect(
+      requests.map((req) => [
+        req.body.user_id,
+        req.body.events.map((e) => [e['event'], e['context_business_id']]),
+      ]),
+    ).toEqual([
+      [
+        'u_1',
+        [
+          ['kfc_session_renamed', 'biz_1'],
+          ['kfc_session_deleted', 'biz_1'],
+          ['kfc_exit', 'biz_1'],
+        ],
+      ],
+    ]);
+  });
+
+  it('keeps user_id while the business id stays unknown and never backfills another user', async () => {
+    const requests: CapturedRequest[] = [];
+    const telemetry = new TelemetryService();
+    const appender = new CloudAppender(
+      baseOptions({
+        homeDir,
+        deviceId: 'dev123',
+        fetchImpl: makeFetch((req) => {
+          requests.push(req);
+          return okResponse();
+        }),
+      }),
+    );
+    telemetry.addAppender(appender);
+
+    telemetry.setIdentity({ userId: 'u_1', businessId: undefined });
+    telemetry.track2('session_renamed', {});
+    telemetry.setIdentity({ userId: 'u_2', businessId: 'biz_2' });
+    telemetry.track2('session_deleted', {});
+    await appender.flush();
+
+    expect(
+      requests.map((req) => [
+        req.body.user_id,
+        req.body.events.map((e) => [e['event'], e['context_business_id']]),
+      ]),
+    ).toEqual([
+      ['u_1', [['kfc_session_renamed', undefined]]],
+      ['u_2', [['kfc_session_deleted', 'biz_2']]],
+    ]);
+  });
+
+  it('preserves real user_id when spooling failed sends to disk and retrying', async () => {
+    const requests: CapturedRequest[] = [];
+    let fail = true;
+    const telemetry = new TelemetryService();
+    const appender = new CloudAppender(
+      baseOptions({
+        homeDir,
+        deviceId: 'dev123',
+        retryBackoffsMs: [],
+        fetchImpl: makeFetch((req) => {
+          if (fail) return statusResponse(500);
+          requests.push(req);
+          return okResponse();
+        }),
+      }),
+    );
+    telemetry.addAppender(appender);
+    telemetry.setIdentity({ userId: 'u_disk', businessId: 'biz_disk' });
+    telemetry.track2('session_renamed', {});
+    await appender.flush();
+
+    fail = false;
+    await appender.retryDiskEvents();
+
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.body.user_id).toBe('u_disk');
+    expect(requests[0]?.body.events[0]?.['context_business_id']).toBe('biz_disk');
+    expect(requests[0]?.body.events[0]).not.toHaveProperty('user_id');
   });
 
   it('sends Authorization header when a token is provided', async () => {

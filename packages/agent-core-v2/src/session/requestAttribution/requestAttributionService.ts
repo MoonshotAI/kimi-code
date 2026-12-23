@@ -1,6 +1,4 @@
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { Service } from '#/_base/di/service';
-import { LifecycleScope } from '#/app/scopes';
 import type { RequestModel, TurnModelStep } from '#/agent/loop/turnOps';
 
 import {
@@ -81,6 +79,13 @@ export class SessionRequestAttributionService
     }
   }
 
+  modelStep(agentId: string, turnId: number, step: number): TurnModelStep | undefined {
+    const turn = this.modelTurns.get(agentId);
+    if (turn?.turnId !== turnId) return undefined;
+    const observed = turn.steps.get(step)?.request;
+    return observed === undefined ? undefined : { ...observed };
+  }
+
   finishModelSteps(agentId: string, turnId: number): TurnModelStep[] | undefined {
     const turn = this.modelTurns.get(agentId);
     if (turn?.turnId !== turnId) return undefined;
@@ -89,11 +94,3 @@ export class SessionRequestAttributionService
     return Array.from(turn.steps.values()).flatMap(step => [step.request, ...step.subagents]);
   }
 }
-
-registerScopedService(
-  LifecycleScope.Session,
-  ISessionRequestAttributionService,
-  SessionRequestAttributionService,
-  ScopeActivation.OnDemand,
-  'requestAttribution',
-);

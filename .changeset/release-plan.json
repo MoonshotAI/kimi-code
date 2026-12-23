@@ -1,36 +1,71 @@
 {
-  "branch": "release/2026-11-26",
+  "branch": "release/2026-12-21",
   "changesets": [
-    "google-genai-abort-products.md",
-    "google-genai-abort-usage-core.md",
-    "google-genai-usage-products.md",
-    "unload-declared-tools-cli.md",
-    "unload-declared-tools-desktop.md",
-    "unload-declared-tools.md"
+    "anthropic-redacted-thinking-cli.md",
+    "anthropic-redacted-thinking-desktop.md",
+    "anthropic-redacted-thinking-libs.md",
+    "brave-lights-stand.md",
+    "calm-windows-shine.md",
+    "compaction-status-slot-height.md",
+    "desc-only-tool-update-silent-core.md",
+    "desc-only-tool-update-silent-products.md",
+    "fix-follow-animation-layout-jump.md",
+    "fix-send-fold-blank-flash.md",
+    "idle-send-bubble-immediate.md",
+    "kimi-context-window-output-tokens.md",
+    "kimi-near-window-compaction-recovery.md",
+    "pasted-text-dialog-wrap.md",
+    "prompt-body-limit-desktop.md",
+    "prompt-body-limit.md",
+    "tidy-poems-repeat.md"
   ],
   "packages": [
     {
       "name": "kimi-code-app",
       "path": "apps/desktop",
-      "version": "1.5.1",
+      "version": "1.7.2",
       "private": true
     },
     {
       "name": "@moonshot-ai/kimi-code",
       "path": "apps/kimi-code",
-      "version": "2.8.1",
+      "version": "2.10.2",
       "private": false
+    },
+    {
+      "name": "kimi-code",
+      "path": "apps/vscode",
+      "version": "0.11.3",
+      "private": true
     },
     {
       "name": "@moonshot-ai/agent-core-v2",
       "path": "packages/agent-core-v2",
-      "version": "0.6.3",
+      "version": "0.9.1",
       "private": true
     },
     {
       "name": "@moonshot-ai/core",
       "path": "packages/core",
-      "version": "0.2.1",
+      "version": "0.4.1",
+      "private": true
+    },
+    {
+      "name": "@moonshot-ai/kap-server",
+      "path": "packages/kap-server",
+      "version": "0.6.1",
+      "private": true
+    },
+    {
+      "name": "@moonshot-ai/klient",
+      "path": "packages/klient",
+      "version": "0.3.1",
+      "private": true
+    },
+    {
+      "name": "@moonshot-ai/kimi-code-sdk",
+      "path": "packages/node-sdk",
+      "version": "0.26.2",
       "private": true
     }
   ]

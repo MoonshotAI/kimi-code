@@ -63,7 +63,7 @@ await test('reruns one case in its own project and file, five times, within its 
     `--grep=${titleGrep(flaky)}`,
     '--repeat-each=5',
     '--global-timeout=200000',
-    '--reporter=list,json',
+    '--reporter=./support/run-records.ts,list,json',
     '--output=/tmp/e2e-rerun-1/test-results',
   ]);
   assert.equal(new RegExp(args[1], 'gi').test('/home/runner/work/kimi-code/kimi-code/tests/e2e/scenarios/question/answer.spec.ts'), true);
@@ -141,6 +141,23 @@ await test('reruns the first cases one after another, splitting what is left of 
     before.failures.map(entry => [entry.projectName, entry.file, entry.title, entry.status, entry.note]),
   );
   assert.deepEqual([rerun.platform, rerun.shard, rerun.status, rerun.errors], ['linux', null, 'failed', []]);
+});
+
+await test('gives the reruns to scenarios before self-tests, and keeps the order the suite wrote', () => {
+  const selfTests = ['send positive: sends', 'send negative: refuses'].map(title => failure('tui', title, 'self-test/send.spec.ts'));
+  const failures = [selfTests[0], steady, selfTests[1], flaky];
+  const calls = [];
+  const rerun = rerunFailures({
+    results: { platform: 'linux', shard: null, status: 'failed', errors: [], failures },
+    save: () => {},
+    runCase: ({ failure: chosen, repeats }) => {
+      calls.push(chosen.title);
+      return report([{ file: chosen.file, title: chosen.title, projectName: chosen.projectName, statuses: Array(repeats).fill('failed') }]);
+    },
+  });
+  assert.deepEqual(calls, [steady.title, flaky.title, selfTests[0].title]);
+  assert.deepEqual(rerun.failures.map(({ title }) => title), failures.map(({ title }) => title));
+  assert.deepEqual(rerun.failures.map(entry => entry.rerun !== undefined), [true, true, false, true]);
 });
 
 await test('leaves the remaining cases marked unfinished once the time is used up', () => {

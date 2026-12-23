@@ -24,6 +24,11 @@ export class RequestLog<E extends string, R extends { readonly endpoint: E }> {
     return [...this.recordedProblems];
   }
 
+  clear(): void {
+    this.records.length = 0;
+    this.recordedProblems.length = 0;
+  }
+
   verify(subject: string, unfinished: readonly string[]): void {
     const problems = [...this.recordedProblems, ...unfinished];
     if (problems.length > 0) throw new TestkitError(`${subject} found ${String(problems.length)} problem(s):\n- ${problems.join('\n- ')}`);

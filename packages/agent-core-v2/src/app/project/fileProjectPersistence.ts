@@ -3,11 +3,7 @@ import { stat } from 'node:fs/promises';
 
 import { join, normalize } from 'pathe';
 import lockfile from 'proper-lockfile';
-
-import { LifecycleScope } from '#/app/scopes';
-
 import { Disposable } from '#/_base/di/lifecycle';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { Emitter, type Event } from '#/_base/event';
 import { TimeoutTimer } from '#/_base/utils/timer';
 import { normalizeDir } from '#/_base/utils/workdir-slug';
@@ -19,6 +15,7 @@ import {
   StorageErrors,
 } from '#/persistence/interface/storage';
 import { watch } from '#human/utils/watch';
+import { parseClientKind, parseVisibility } from '#/app/clientKind/clientKind';
 
 import type { Project } from './project';
 import {
@@ -112,6 +109,16 @@ export class FileProjectPersistence extends Disposable implements IProjectPersis
         merged['kind'] = ws.kind;
         merged['created_at'] = new Date(ws.createdAt).toISOString();
         merged['last_opened_at'] = new Date(ws.lastOpenedAt).toISOString();
+        if (ws.clientKind !== undefined) {
+          merged['client_kind'] = ws.clientKind;
+        } else {
+          delete merged['client_kind'];
+        }
+        if (ws.visibility !== undefined) {
+          merged['visibility'] = [...ws.visibility];
+        } else {
+          delete merged['visibility'];
+        }
         record[ws.id] = merged as unknown as PersistedProjectEntry;
       }
       const nextFile: PersistedProjectsFile = {
@@ -218,8 +225,8 @@ export class FileProjectPersistence extends Disposable implements IProjectPersis
   }
 
   private async withLock<T>(operation: () => Promise<T>): Promise<T> {
-    await this.storage.write(PROJECT_CATALOG_SCOPE, PROJECTS_LOCK_KEY, new Uint8Array(), {
-      atomic: true,
+    await this.storage.append(PROJECT_CATALOG_SCOPE, PROJECTS_LOCK_KEY, new Uint8Array(), {
+      durable: false,
     });
     const target =
       this.storage.pathFor(PROJECT_CATALOG_SCOPE, PROJECTS_LOCK_KEY) ??
@@ -265,6 +272,8 @@ function parseProjectsDocument(value: unknown): {
       additionalDirs: (entry.additional_dirs ?? []).map(normalizeDir),
       createdAt: parseTime(entry.created_at, now),
       lastOpenedAt: parseTime(entry.last_opened_at, now),
+      clientKind: parseClientKind((rawEntry as Record<string, unknown>)['client_kind']),
+      visibility: parseVisibility((rawEntry as Record<string, unknown>)['visibility']),
     });
   }
   return {
@@ -390,11 +399,3 @@ function projectsCorrupted(message: string): StorageError {
     details: { key: PROJECTS_KEY },
   });
 }
-
-registerScopedService(
-  LifecycleScope.App,
-  IProjectPersistence,
-  FileProjectPersistence,
-  ScopeActivation.OnScopeCreated,
-  'workspace',
-);

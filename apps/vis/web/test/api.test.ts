@@ -1,12 +1,8 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { api } from '../src/api';
 
 describe('vis web api auth token handling', () => {
-  afterEach(() => {
-    vi.unstubAllGlobals();
-  });
-
   it('scrubs token parameters from the browser URL after persisting the token', async () => {
     const setItem = vi.fn();
     const getItem = vi.fn();

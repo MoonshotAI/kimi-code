@@ -19,6 +19,6 @@ scenario(
     await product.expectTool({ name: 'Edit', target: 'notes.txt', status: 'done' });
     await product.expectReply('Marked it final.');
     await workspace.expectFile('notes.txt', 'status: final\n');
-    expect(model.requests('main')).toHaveLength(3);
+    expect(model.requests('main'), '重启后编辑完成，只回传一次工具结果').toHaveLength(3);
   },
 );

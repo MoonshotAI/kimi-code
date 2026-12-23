@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import type { TranscriptEntry } from '#/tui/types';
 import { expandCutoffIndex, groupTurns, readEnvInt, turnsToTrim } from '#/tui/utils/transcript-window';
@@ -135,36 +135,33 @@ describe('turnsToTrim', () => {
 
 describe('readEnvInt', () => {
   const KEY = 'KIMI_CODE_TUI_TEST_INT';
-  afterEach(() => {
-    delete process.env[KEY];
-  });
 
   it('returns fallback when unset', () => {
     expect(readEnvInt(KEY, 7)).toBe(7);
   });
 
   it('reads a valid integer', () => {
-    process.env[KEY] = '42';
+    vi.stubEnv(KEY, '42');
     expect(readEnvInt(KEY, 7)).toBe(42);
   });
 
   it('accepts 0', () => {
-    process.env[KEY] = '0';
+    vi.stubEnv(KEY, '0');
     expect(readEnvInt(KEY, 7)).toBe(0);
   });
 
   it('falls back on negative', () => {
-    process.env[KEY] = '-1';
+    vi.stubEnv(KEY, '-1');
     expect(readEnvInt(KEY, 7)).toBe(7);
   });
 
   it('falls back on non-integer', () => {
-    process.env[KEY] = 'abc';
+    vi.stubEnv(KEY, 'abc');
     expect(readEnvInt(KEY, 7)).toBe(7);
   });
 
   it('falls back on empty/whitespace', () => {
-    process.env[KEY] = '  ';
+    vi.stubEnv(KEY, '  ');
     expect(readEnvInt(KEY, 7)).toBe(7);
   });
 });

@@ -26,22 +26,22 @@ scenario(
     model.script(say(first), say(continued), say(second), say(continuedAgain));
 
     await product.send('Describe the parser.');
-    await expect.poll(() => model.requests('main').filter((request) => request.state === 'finished').length, { timeout: 30_000 }).toBe(2);
+    await expect.poll(() => model.requests('main').filter((request) => request.state === 'finished').length, { message: '第一轮后：模型完成原回答与一次 hook 续跑', timeout: 30_000 }).toBe(2);
     await product.waitIdle();
     await product.expectTranscript(first);
     await product.expectTranscript(continued);
 
     await product.send('Describe the emitter.');
-    await expect.poll(() => model.requests('main').filter((request) => request.state === 'finished').length, { timeout: 30_000 }).toBe(4);
+    await expect.poll(() => model.requests('main').filter((request) => request.state === 'finished').length, { message: '第二轮后：模型再完成原回答与一次 hook 续跑', timeout: 30_000 }).toBe(4);
     await product.waitIdle();
     await product.expectTranscript(second);
     await product.expectTranscript(continuedAgain);
     await workspace.expectFile('stop-hook.log', 'stop\nstop\n');
 
     const requests = model.requests('main');
-    expect(requests).toHaveLength(4);
-    expect(requests[1]?.userTextsSinceReply.join('\n')).toContain(REASON);
-    expect(requests[2]?.userTextsSinceReply.at(-1)).toBe('Describe the emitter.');
-    expect(requests[3]?.userTextsSinceReply.join('\n')).toContain(REASON);
+    expect(requests, '两轮对话各被 Stop hook 续跑一次').toHaveLength(4);
+    expect(requests[1]?.userTextsSinceReply.join('\n'), '第一轮续跑时模型收到 hook 拦下的理由').toContain(REASON);
+    expect(requests[2]?.userTextsSinceReply.at(-1), '第二轮用户问题原样发给模型').toBe('Describe the emitter.');
+    expect(requests[3]?.userTextsSinceReply.join('\n'), '第二轮续跑时模型收到 hook 拦下的理由').toContain(REASON);
   },
 );

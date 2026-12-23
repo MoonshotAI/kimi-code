@@ -1,3 +1,8 @@
+import type { ContentPart } from '@moonshot-ai/core/llm/message';
+
+import { daemonFileRefFromPart } from '#/agent/media/mediaRef';
+import { fromCorePart } from '#/human/message';
+
 export type MessageRole = 'user' | 'assistant' | 'tool' | 'system';
 
 export interface TextContent {
@@ -69,3 +74,37 @@ export type MessageContent =
   | VideoContent
   | FileContent
   | ThinkingContent;
+
+export function projectPromptContentParts(content: readonly ContentPart[]): MessageContent[] {
+  const parts: MessageContent[] = [];
+  for (const part of content) {
+    const daemonRef = daemonFileRefFromPart(part);
+    const legacy = fromCorePart(part);
+    if (daemonRef !== undefined) {
+      parts.push({
+        type: daemonRef.kind,
+        source: { kind: 'session_media', file_id: daemonRef.ref.fileId },
+        name:
+          legacy.type === 'image_url'
+            ? legacy.imageUrl.name
+            : legacy.type === 'video_url'
+              ? legacy.videoUrl.name
+              : undefined,
+      });
+      continue;
+    }
+    if (legacy.type === 'text') parts.push({ type: 'text', text: legacy.text });
+    else if (legacy.type === 'image_url') {
+      const match = /^data:([^;]+);base64,(.*)$/.exec(legacy.imageUrl.url);
+      parts.push(match === null
+        ? { type: 'image', source: { kind: 'url', url: legacy.imageUrl.url, id: legacy.imageUrl.id }, name: legacy.imageUrl.name }
+        : { type: 'image', source: { kind: 'base64', media_type: match[1]!, data: match[2]! }, name: legacy.imageUrl.name });
+    } else if (legacy.type === 'video_url') {
+      const match = /^data:([^;]+);base64,(.*)$/.exec(legacy.videoUrl.url);
+      parts.push(match === null
+        ? { type: 'video', source: { kind: 'url', url: legacy.videoUrl.url, id: legacy.videoUrl.id }, name: legacy.videoUrl.name }
+        : { type: 'video', source: { kind: 'base64', media_type: match[1]!, data: match[2]! }, name: legacy.videoUrl.name });
+    }
+  }
+  return parts;
+}

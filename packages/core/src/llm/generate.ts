@@ -1,7 +1,7 @@
 import { resolveEndpoint } from '#/llm/endpoint';
 import { isAbortError, toLlmErrorMessage, toLlmSyntaxErrorMessage } from '#/llm/protocol/errors';
 import type { DecodeSink, LlmModule, ProtocolReply } from '#/llm/protocol/protocol';
-import type { LlmRequest } from '#/llm/request';
+import { passthroughKey, type LlmRequest } from '#/llm/request';
 import type {
   LlmDeltaEvent,
   LlmErrorMessage,
@@ -9,6 +9,7 @@ import type {
   LlmRemoteErrorMessage,
   LlmTiming,
 } from '#/llm/response';
+import { onAbort } from '#/utils/abort';
 import { clock } from '#/utils/clock';
 import { log } from '#/utils/log';
 
@@ -34,6 +35,7 @@ function moduleOf(request: LlmRequest): LlmModule {
     profile: request.profile ?? {},
     content: request.content,
     options: request.protocol.options,
+    passthroughKey: passthroughKey(request.model.spec, request.endpoint),
   };
 }
 
@@ -207,6 +209,8 @@ export async function generate(
     return failure;
   }
   let streamStarted = false;
+  const attempt = new AbortController();
+  const abortListener = onAbort(signal, () => attempt.abort(signal.reason));
   try {
     const endpoint = await resolveEndpoint(request.endpoint);
     const clientFactory = request.endpoint?.clientFactory;
@@ -217,8 +221,8 @@ export async function generate(
     const sink = createEventSink({ onEvent, onToolCallEnd }, attemptClock);
     attemptClock.sent();
     const chunks = stream
-      ? receive(request, await base.sendStream(client, encodedRequest, signal), onEvent)
-      : base.replay(receive(request, await base.send(client, encodedRequest, signal), onEvent));
+      ? receive(request, await base.sendStream(client, encodedRequest, attempt.signal), onEvent)
+      : base.replay(receive(request, await base.send(client, encodedRequest, attempt.signal), onEvent));
     streamStarted = stream;
     const decoder = base.decoder(module, sink);
     for await (const chunk of chunks) {
@@ -240,5 +244,7 @@ export async function generate(
     };
     log.info({ ...failure, err: error }, 'llm transport failed');
     return failure;
+  } finally {
+    abortListener[Symbol.dispose]();
   }
 }

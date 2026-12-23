@@ -2,9 +2,10 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import type { PluginSummary } from '@moonshot-ai/kimi-code-sdk';
+import { startKimiServices } from '@moonshot-ai/testkit/services';
 
 import { kimiCodePluginMarketplaceUrl } from '#/constant/app';
 import {
@@ -93,8 +94,6 @@ describe('PluginUpdateNotifier', () => {
   });
 
   afterEach(async () => {
-    vi.unstubAllEnvs();
-    vi.unstubAllGlobals();
     await rm(tempDir, { recursive: true, force: true });
   });
 
@@ -305,11 +304,11 @@ describe('PluginUpdateNotifier', () => {
   });
 
   it('refreshes plugin slash commands after a background availability reload', async () => {
+    const services = await startKimiServices();
+    onTestFinished(() => services.close());
+    services.pluginMarketplace({ plugins: makeMarketplace().plugins });
     vi.stubEnv('KIMI_CODE_HOME', tempDir);
-    vi.stubEnv('KIMI_CODE_PLUGIN_MARKETPLACE_URL', 'https://marketplace.test/catalog');
-    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
-      plugins: makeMarketplace().plugins,
-    }), { status: 200 })));
+    vi.stubEnv('KIMI_CODE_PLUGIN_MARKETPLACE_URL', `${services.baseUrl}/plugins/marketplace`);
     const harness = makeHarness();
     const reloadPlugins = vi.fn(async () => undefined);
     const refreshPluginCommands = vi.fn(async () => undefined);
@@ -329,6 +328,7 @@ describe('PluginUpdateNotifier', () => {
     expect(refreshPluginCommands.mock.invocationCallOrder[0]).toBeGreaterThan(
       reloadPlugins.mock.invocationCallOrder[0]!,
     );
+    expect(() => services.verify()).not.toThrow();
   });
 
   it('refreshes the memoized MCP server map when a lookup misses', async () => {

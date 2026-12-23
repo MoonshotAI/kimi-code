@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -19,20 +19,24 @@ import {
   ISessionMcpHandle,
 } from '@moonshot-ai/agent-core-v2';
 import { startServer } from '@moonshot-ai/kap-server';
-import { startFakeMcpHttpServer } from '@moonshot-ai/testkit/fixtures';
+import type { AgentCoreTool } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/toolExecutor';
+import { failedToolReturn } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/toolPrepared';
+import { removeDirectory, startFakeMcpHttpServer } from '@moonshot-ai/testkit/fixtures';
 import { historyEntryFromContext } from '@moonshot-ai/agent-core-v2/agent/loop/history';
 import { ISessionEventBus } from '@moonshot-ai/agent-core-v2/app/event/eventBus';
-import { TurnEnded } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
+import { CoreLoopEvent } from '@moonshot-ai/agent-core-v2/agent/loop/coreLoopEvent';
 import {
   DESKTOP_BROWSER_DIRECT_REMINDER,
   DESKTOP_BROWSER_DISABLED_REMINDER,
   DESKTOP_BROWSER_ENABLED_REMINDER,
-  DESKTOP_BROWSER_REMINDER_VARIANT,
   createDesktopBrowserHost,
 } from '../../../src/main/browser/browser-host';
+import { HOST_BROWSER_REMINDER_VARIANT } from '../../../src/main/browser/browser-agent-service';
 import { HostBrowserFeature } from '../../../src/main/browser/browser-feature';
 import { IHostBrowser } from '../../../src/main/browser/browser-host-contract';
-import { runBrowserAutomation } from '../../../src/main/browser/browser-automation';
+import { MAX_IMAGE_EDGE_PX } from '@moonshot-ai/agent-core-v2/agent/media/image-compress';
+import { browserTakeoverRefusal, runBrowserAutomation } from '../../../src/main/browser/browser-automation';
+import { setDesktopTrackImpl } from '../../../src/main/diagnostics/track';
 import {
   DESKTOP_BROWSER_APPROVAL_FEEDBACK_GUIDANCE,
   DESKTOP_BROWSER_APPROVAL_REJECTED_GUIDANCE,
@@ -47,12 +51,15 @@ import { browserControlOwnership } from '../../../src/main/browser/browser-contr
 
 vi.mock('../../../src/main/browser/browser-automation', () => ({
   isAgentLocalFileAddress: () => false,
+  browserTakeoverRefusal: vi.fn(async () => undefined),
   runBrowserAutomation: vi.fn(async (request) => ({
     ok: true,
     operation: request.operation,
     browser: { available: true, panelVisible: false, activeTabId: null, visibleTabId: null, tabs: [] },
   })),
 }));
+
+type ToolExecuteContext = Parameters<NonNullable<AgentCoreTool['execute']>>[0];
 
 const NAME = 'mcp__desktop_browser__run';
 const PROTOCOL = 'kimi.browser/1.0.0';
@@ -77,7 +84,6 @@ function createControl(initial = true): Control {
 
 async function startBrowserTestServer(prefix: string, control: Control, subagentControl?: Control) {
   vi.stubEnv('KIMI_CODE_PERSISTENCE_MINIDB_READMODEL', 'false');
-  vi.stubEnv('KIMI_CODE_SEARCH_WORKER', 'false');
   const home = await mkdtemp(join(tmpdir(), prefix));
   const access = createDesktopBrowserHost(control, subagentControl);
   const server = await startServer({
@@ -97,7 +103,7 @@ async function startBrowserTestServer(prefix: string, control: Control, subagent
     async dispose() {
       await server.close();
       access.dispose();
-      await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+      await removeDirectory(home);
     },
   };
 }
@@ -118,25 +124,32 @@ async function agentOf(session: Session, agentId = 'main', dynamic = true): Prom
   return agent;
 }
 
+interface StepStartingHooksView {
+  list(): readonly { readonly id: string }[];
+  readonly hook: {
+    readonly 'step.starting'?: (
+      event: { turnId: number; step: number; messages: readonly unknown[]; profile: object },
+      signal: AbortSignal,
+    ) => unknown;
+  };
+}
+
 async function runReminderStep(agent: Agent): Promise<void> {
   const loop = agent.accessor.get(IAgentLoopService);
-  await loop.start();
-  const entries = Reflect.get(loop.hooks.onWillBeginStep, 'entries') as readonly {
-    readonly id: string;
-    readonly handler: (
-      context: { turnId: number; step: number; firstStepOfTurn: boolean; signal: AbortSignal },
-      next: () => Promise<void>,
-    ) => void | Promise<void>;
-  }[];
-  const injector = entries.find((entry) => entry.id === 'context-injector');
+  await loop.ready();
+  const registry = Reflect.get(loop, 'loopHooks') as StepStartingHooksView;
+  const injector = registry.list().find((entry) => entry.id === 'context-injector');
   if (injector === undefined) throw new Error('expected context-injector hook');
-  await injector.handler({ turnId: 0, step: 0, firstStepOfTurn: false, signal: new AbortController().signal }, async () => {});
+  await registry.hook['step.starting']?.(
+    { turnId: 0, step: 2, messages: loop.rawHistory(), profile: {} },
+    new AbortController().signal,
+  );
   loop.flushReminders();
 }
 
 function reminders(agent: Agent): string[] {
   return agent.accessor.get(IAgentLoopService).history()
-    .filter((message) => message.origin?.kind === 'injection' && message.origin.variant === DESKTOP_BROWSER_REMINDER_VARIANT)
+    .filter((message) => message.origin?.kind === 'injection' && message.origin.variant === HOST_BROWSER_REMINDER_VARIANT)
     .map((message) => JSON.stringify(message.content));
 }
 
@@ -156,9 +169,43 @@ async function call(agent: Agent, turnId = 1, operation = 'browser.get_state') {
 }
 
 async function resolveRun(agent: Agent, operation = 'browser.get_state') {
-  const execution = await tool(agent)!.resolveExecution({ protocol: PROTOCOL, operation });
-  if (!('execute' in execution)) throw new Error('browser execution was not resolved');
-  return (turnId = 1) => execution.execute({ turnId, toolCallId: `queued-${++callSequence}`, signal: new AbortController().signal });
+  const target = tool(agent) as AgentCoreTool | undefined;
+  if (target?.prepare === undefined || target.execute === undefined) throw new Error('browser tool was not resolved');
+  const args = { protocol: PROTOCOL, operation };
+  const preparation = await target.prepare({
+    call: { type: 'function', id: 'queued-prepare', name: target.name, arguments: JSON.stringify(args) },
+    taskId: 'browser-queued',
+    args,
+    context: { origin: 'loop', turnId: 1 },
+    signal: new AbortController().signal,
+  });
+  if (preparation.type !== 'execute') throw new Error('browser execution was not resolved');
+  return async (turnId = 1) => {
+    const fields: Record<string, unknown> = {};
+    const ctx: ToolExecuteContext = {
+      call: { type: 'function', id: `queued-${++callSequence}`, name: target.name, arguments: JSON.stringify(args) },
+      taskId: 'browser-queued',
+      args,
+      context: { origin: 'loop', turnId },
+      signal: new AbortController().signal,
+      prepared: preparation.prepared,
+      defer: () => {},
+      snapshot: () => { throw new Error('unused'); },
+      output: () => ({ totalBytes: 0, preview: '', truncated: false }),
+      fields: () => fields,
+      detach: () => undefined,
+      onDetach: () => {},
+      write: () => undefined,
+      useOutputFile: () => undefined,
+      flush: async () => {},
+      set: (next) => { Object.assign(fields, next); },
+    };
+    const returned = await target.execute!(ctx);
+    return {
+      output: returned.content.map((part) => (part.type === 'text' ? part.text : '')).join(''),
+      isError: returned.outcome === 'failed' ? true : undefined,
+    };
+  };
 }
 
 function outputText(result: { output: unknown }): string {
@@ -167,8 +214,8 @@ function outputText(result: { output: unknown }): string {
 
 afterEach(() => {
   vi.restoreAllMocks();
-  vi.unstubAllEnvs();
   vi.mocked(runBrowserAutomation).mockClear();
+  vi.mocked(browserTakeoverRefusal).mockClear();
 });
 
 it('offers the browser as a deferred tool with the published schema and restores it on resume', async () => {
@@ -193,7 +240,7 @@ it('offers the browser as a deferred tool with the published schema and restores
     const result = await call(agent);
     expect(result.isError).not.toBe(true);
     expect(result.output).toContain('browser.get_state');
-    expect(runBrowserAutomation).toHaveBeenLastCalledWith(expect.objectContaining({ operation: 'browser.get_state' }), expect.any(AbortSignal), session.id);
+    expect(runBrowserAutomation).toHaveBeenLastCalledWith(expect.objectContaining({ operation: 'browser.get_state' }), expect.any(AbortSignal), session.id, undefined, MAX_IMAGE_EDGE_PX);
 
     await harness.sessions.close(session.id);
     const restored = await agentOf((await harness.sessions.resume(session.id))!);
@@ -287,7 +334,7 @@ it('keeps the built-in browser for chats that already used it when agent control
   const harness = await startBrowserTestServer('desktop-browser-tool-keep-', control);
   const useTool = async (agent: Agent, toolName: string, args: string) => {
     const loop = agent.accessor.get(IAgentLoopService);
-    await loop.start();
+    await loop.ready();
     loop.remind(historyEntryFromContext(
       { role: 'assistant', content: [], toolCalls: [{ type: 'function', id: `call-${toolName}`, name: toolName, arguments: args }] },
     ));
@@ -307,7 +354,7 @@ it('keeps the built-in browser for chats that already used it when agent control
     await useTool(used!, NAME, '{}');
     await useTool(past!, 'select_tools', JSON.stringify({ names: [NAME] }));
     const schemaLoop = schema!.accessor.get(IAgentLoopService);
-    await schemaLoop.start();
+    await schemaLoop.ready();
     schemaLoop.remind(historyEntryFromContext({
       role: 'system',
       content: [],
@@ -361,7 +408,7 @@ it('does not keep the built-in browser for chats whose only browser attempts wer
   const harness = await startBrowserTestServer('desktop-browser-tool-refused-', control);
   const settle = async (agent: Agent, toolName: string, args: string, output: string) => {
     const loop = agent.accessor.get(IAgentLoopService);
-    await loop.start();
+    await loop.ready();
     const id = `call-${toolName}`;
     loop.remind(
       historyEntryFromContext({ role: 'assistant', content: [], toolCalls: [{ type: 'function', id, name: toolName, arguments: args }] }),
@@ -485,8 +532,10 @@ it('tells every agent why the built-in browser is blocked and allows other avail
 
     const approval = approver!.accessor.get(IAgentToolApprovalService);
     let vetoOutput = approval.formatApprovalRejectionMessage(NAME, { decision: 'rejected' });
-    approver!.accessor.get(IAgentToolExecutorService).registerLegacyStarting((event) => {
-      event.veto({ output: vetoOutput, isError: true });
+    approver!.accessor.get(IAgentToolExecutorService).registerHook({
+      starting: (context) => context.call.name === NAME
+        ? { reject: vetoOutput, result: failedToolReturn(vetoOutput) }
+        : undefined,
     });
     const rejected = outputText(await call(approver!));
     expect(rejected).toContain(vetoOutput);
@@ -575,15 +624,24 @@ it('passes trusted subagent runs through dynamic and direct tools without weaken
     expect(runBrowserAutomation).toHaveBeenNthCalledWith(1,
       expect.objectContaining({ operation: 'browser.get_state' }), expect.any(AbortSignal), session.id,
       expect.objectContaining({ run: { agentId: 'worker', generation: workerContext.generation, turnId: 7 }, profile: 'coder', description: 'Inspect docs' }),
+      MAX_IMAGE_EDGE_PX,
     );
     expect(runBrowserAutomation).toHaveBeenNthCalledWith(2,
       expect.objectContaining({ operation: 'browser.get_state' }), expect.any(AbortSignal), session.id,
       expect.objectContaining({ run: { agentId: 'direct', generation: directContext.generation, turnId: 8 } }),
+      MAX_IMAGE_EDGE_PX,
     );
 
     const revoked = vi.fn();
     harness.access.runs.onDidRevoke(revoked);
-    worker.agent.accessor.get(IEventBus).publish(new TurnEnded({ agentId: 'worker', turnId: 7, reason: 'completed' }), workerContext);
+    worker.agent.accessor.get(IEventBus).publish(
+      new CoreLoopEvent({ agentId: 'worker', event: { type: 'step.started', turnId: 7, step: 1, stepId: 'step-7' } }),
+      workerContext,
+    );
+    worker.agent.accessor.get(IEventBus).publish(
+      new CoreLoopEvent({ agentId: 'worker', event: { type: 'turn.ended', turnId: 7, promptIds: [], outcome: { type: 'done' } } }),
+      workerContext,
+    );
     expect(revoked).toHaveBeenCalledWith(session.id, { agentId: 'worker', generation: workerContext.generation, turnId: 7 });
     worker.activity.running = false;
     expect((await call(worker.agent, 7, 'browser.get_downloads')).isError).toBe(true);
@@ -606,10 +664,12 @@ it('passes trusted subagent runs through dynamic and direct tools without weaken
     expect(runBrowserAutomation).toHaveBeenNthCalledWith(3,
       expect.objectContaining({ operation: 'browser.get_state' }), expect.any(AbortSignal), session.id,
       expect.objectContaining({ run: { agentId: 'worker', generation: workerContext.generation, turnId: 9 }, profile: 'coder', description: 'Inspect docs' }),
+      MAX_IMAGE_EDGE_PX,
     );
     expect(runBrowserAutomation).toHaveBeenNthCalledWith(4,
       expect.objectContaining({ operation: 'browser.get_state' }), expect.any(AbortSignal), session.id,
       expect.objectContaining({ run: { agentId: 'direct', generation: directContext.generation, turnId: 8 } }),
+      MAX_IMAGE_EDGE_PX,
     );
 
     const workerRun = { agentId: 'worker', generation: workerContext.generation, turnId: 9 };
@@ -640,6 +700,39 @@ it('passes trusted subagent runs through dynamic and direct tools without weaken
     expect((await call(explorer.agent, 11)).isError).toBe(true);
     expect(runBrowserAutomation).toHaveBeenCalledTimes(5);
   } finally {
+    await harness.dispose();
+  }
+}, 30000);
+
+it('hands back main browser control when the main agent starts a new turn, not when another agent does', async () => {
+  const harness = await startBrowserTestServer('desktop-browser-main-turn-', createControl());
+  try {
+    browserControlOwnership.reset();
+    const session = await harness.sessions.create({ workDir: harness.home });
+    const lifecycle = session.accessor.get(IAgentLifecycleService);
+    const mainContext = lifecycle.get('main') ?? await lifecycle.create({ agentId: 'main' });
+    const main = await agentOf(session);
+    const workerContext = await lifecycle.create({ agentId: 'worker' });
+    const worker = await agentOf(session, 'worker');
+
+    browserControlOwnership.observeTurn(session.id, 1);
+    browserControlOwnership.sync([{ browserId: 'browser-1', sessionId: session.id, turnId: 'turn-1', status: 'running' }]);
+    browserControlOwnership.takeOver('browser-1');
+    expect(browserControlOwnership.isBlocked(session.id)).toBe(true);
+
+    worker.accessor.get(IEventBus).publish(
+      new CoreLoopEvent({ agentId: 'worker', event: { type: 'step.started', turnId: 2, step: 1, stepId: 'worker-step-2' } }),
+      workerContext,
+    );
+    expect(browserControlOwnership.isBlocked(session.id)).toBe(true);
+
+    main.accessor.get(IEventBus).publish(
+      new CoreLoopEvent({ agentId: 'main', event: { type: 'step.started', turnId: 2, step: 1, stepId: 'main-step-2' } }),
+      mainContext,
+    );
+    expect(browserControlOwnership.isBlocked(session.id)).toBe(false);
+  } finally {
+    browserControlOwnership.reset();
     await harness.dispose();
   }
 }, 30000);
@@ -687,6 +780,104 @@ it('applies the configured MCP tool timeout to browser calls and aborts the oper
     expect(result.isError).toBe(true);
     expect(result.output).toContain('Request timed out');
     expect(operationSignal?.aborted).toBe(true);
+  } finally {
+    await harness.dispose();
+  }
+}, 30000);
+
+it('answers browser calls the user has taken over without asking for approval first', async () => {
+  const harness = await startBrowserTestServer('desktop-browser-tool-takeover-', createControl(), createControl());
+  const takeover = {
+    ok: false,
+    operation: 'browser.get_state',
+    error: { code: 'BROWSER_USER_TAKEOVER', message: 'The user has manually taken over the browser.' },
+  } as const;
+  const events: Array<{ event: string; properties?: Record<string, unknown> }> = [];
+  setDesktopTrackImpl((event, properties) => events.push({ event, properties }));
+  try {
+    const session = await harness.sessions.create({ workDir: harness.home });
+    const lifecycle = session.accessor.get(IAgentLifecycleService);
+    if (lifecycle.handleOf('main') === undefined) await lifecycle.create({ agentId: 'main' });
+    const workerContext = await lifecycle.create({ agentId: 'worker' });
+    const prepare = async (agentId: string) => {
+      const agent = await agentOf(session, agentId, false);
+      await vi.waitFor(() => expect(tool(agent)).toBeDefined());
+      const approvals = vi.spyOn(agent.accessor.get(IAgentToolApprovalService), 'requestToolApproval').mockResolvedValue(undefined);
+      return { agent, approvals };
+    };
+    const main = await prepare('main');
+    const worker = await prepare('worker');
+
+    expect((await call(main.agent, 1)).isError).not.toBe(true);
+    expect(main.approvals).toHaveBeenCalledOnce();
+    expect(runBrowserAutomation).toHaveBeenCalledOnce();
+
+    vi.mocked(browserTakeoverRefusal).mockResolvedValueOnce(takeover);
+    const refused = await call(main.agent, 2);
+    expect(refused.isError).toBe(true);
+    expect(refused.output).toContain('BROWSER_USER_TAKEOVER');
+    expect(refused.output).toContain('The user has manually taken over the browser.');
+    expect(main.approvals).toHaveBeenCalledOnce();
+    expect(runBrowserAutomation).toHaveBeenCalledOnce();
+    expect(browserTakeoverRefusal).toHaveBeenLastCalledWith(
+      expect.objectContaining({ operation: 'browser.get_state' }), session.id, undefined, expect.any(AbortSignal),
+    );
+    expect(events).toContainEqual({
+      event: 'browser_operation_result',
+      properties: expect.objectContaining({ operation: 'browser.get_state', ok: false, error_code: 'BROWSER_USER_TAKEOVER', caller: 'main', session_id: session.id }),
+    });
+
+    vi.mocked(browserTakeoverRefusal).mockResolvedValueOnce(takeover);
+    const refusedWorker = await call(worker.agent, 5);
+    expect(refusedWorker.isError).toBe(true);
+    expect(refusedWorker.output).toContain('BROWSER_USER_TAKEOVER');
+    expect(worker.approvals).not.toHaveBeenCalled();
+    expect(runBrowserAutomation).toHaveBeenCalledOnce();
+    expect(browserTakeoverRefusal).toHaveBeenLastCalledWith(
+      expect.objectContaining({ operation: 'browser.get_state' }), session.id,
+      { agentId: 'worker', generation: workerContext.generation, turnId: 5 }, expect.any(AbortSignal),
+    );
+    expect(events).toContainEqual({
+      event: 'browser_operation_result',
+      properties: expect.objectContaining({ ok: false, error_code: 'BROWSER_USER_TAKEOVER', caller: 'subagent' }),
+    });
+  } finally {
+    setDesktopTrackImpl(null);
+    await harness.dispose();
+  }
+}, 30000);
+
+it('binds main browser calls to the live engine turn, including turn zero, and retires old work', async () => {
+  const harness = await startBrowserTestServer('desktop-browser-turn-binding-', createControl());
+  try {
+    const session = await harness.sessions.create({ workDir: harness.home });
+    const main = await agentOf(session, 'main', false);
+    main.accessor.get(IAgentPermissionModeService).setMode('yolo');
+    const events = main.accessor.get(IEventBus);
+    const context = session.accessor.get(IAgentLifecycleService).get('main')!;
+    const start = (turnId: number) => events.publish(
+      new CoreLoopEvent({ agentId: 'main', event: { type: 'step.started', turnId, step: 1, stepId: `step-${turnId}` } }), context,
+    );
+    const end = (turnId: number) => events.publish(
+      new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.ended', turnId, promptIds: [], outcome: { type: 'done' } } }), context,
+    );
+    const latest = () => vi.mocked(runBrowserAutomation).mock.calls.at(-1)!;
+    start(0);
+    await call(main, 0);
+    expect(latest()[3]).toEqual({ mainTurnNumber: 0 });
+    const first = latest()[1]!;
+    expect(first.aborted).toBe(false);
+    start(1);
+    expect(first.aborted).toBe(true);
+    await call(main, 1);
+    expect(latest()[3]).toEqual({ mainTurnNumber: 1 });
+    const next = latest()[1]!;
+    end(0);
+    expect(next.aborted).toBe(false);
+    end(1);
+    expect(next.aborted).toBe(true);
+    await call(main, 1);
+    expect(latest()[1]!.aborted).toBe(true);
   } finally {
     await harness.dispose();
   }

@@ -1,7 +1,5 @@
 import { Disposable, DisposableStore } from '#/_base/di/lifecycle';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { isUserCancellation } from '#/_base/utils/abort';
-import { LifecycleScope } from '#/app/scopes';
 import { IEventBus } from '#/app/event/eventBus';
 import { onCoreTurnLifecycle } from '#/agent/loop/coreLoopEvent';
 import { turnKey } from '#/agent/loop/turnOps';
@@ -66,10 +64,7 @@ export class SessionOutcomeMirror extends Disposable implements ISessionOutcomeM
     const agentStates = handle?.accessor.get(IAgentStateService) as IAgentStateService | undefined;
     if (dispatcher !== undefined && agentStates !== undefined) {
       subscription.add(
-        dispatcher.hooks.onDidRestore.register('session-outcome-mirror', async (_ctx, next) => {
-          await next();
-          await this.reconcileAfterRestore(agentStates);
-        }),
+        dispatcher.afterRestore('session-outcome-mirror', () => this.reconcileAfterRestore(agentStates)),
       );
     }
     subscription.add(
@@ -167,11 +162,3 @@ export class SessionOutcomeMirror extends Disposable implements ISessionOutcomeM
       });
   }
 }
-
-registerScopedService(
-  LifecycleScope.Session,
-  ISessionOutcomeMirror,
-  SessionOutcomeMirror,
-  ScopeActivation.OnScopeCreated,
-  'sessionActivity',
-);

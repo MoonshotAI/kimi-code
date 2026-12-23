@@ -34,10 +34,6 @@ export async function getRecommendedEffortConfig(
   return clientConfigs.get(CONFIG_NAME, recommendedEffortConfigSchema, options);
 }
 
-export function peekRecommendedEffortConfig(now?: number): RecommendedEffortConfig | undefined {
-  return clientConfigs.peek(CONFIG_NAME, recommendedEffortConfigSchema, now);
-}
-
 export function resetRecommendedEffortConfigCache(): void {
   clientConfigs.reset(CONFIG_NAME);
 }

@@ -54,12 +54,15 @@ export function factsOf(incoming: IncomingFacts): RequestFacts {
 export class RecordedRequest implements ModelRequest {
   private currentStep: ScriptedStep | null = null;
   private currentState: RequestState = 'pending';
+  private startedReplyAt: number | undefined;
+  private endedAt: number | undefined;
 
   constructor(
     readonly index: number,
     readonly lane: string,
     readonly laneIndex: number,
     private readonly facts: RequestFacts,
+    readonly receivedAt: number,
     private readonly onStateChange: () => void,
   ) {}
 
@@ -123,17 +126,27 @@ export class RecordedRequest implements ModelRequest {
     return this.currentState;
   }
 
+  get replyStartedAt(): number | undefined {
+    return this.startedReplyAt;
+  }
+
+  get settledAt(): number | undefined {
+    return this.endedAt;
+  }
+
   texts(role: ViewRole): readonly string[] {
     return this.facts.texts(role);
   }
 
   playing(step: ScriptedStep): void {
     this.currentStep = step;
+    this.startedReplyAt ??= performance.now();
   }
 
   transition(state: RequestState): void {
     if (this.currentState === state) return;
     this.currentState = state;
+    if (this.settled) this.endedAt ??= performance.now();
     this.onStateChange();
   }
 

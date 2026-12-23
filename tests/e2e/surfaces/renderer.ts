@@ -1,54 +1,113 @@
+import { existsSync } from 'node:fs';
+import { basename, isAbsolute, join } from 'node:path';
+
+import { usingClipboard } from './clipboard';
+import { dropFile } from './drop-file';
 import { TIMEOUTS, until, WaitTimeoutError } from '@moonshot-ai/testkit/fixtures';
 import type { Locator, Page } from '@playwright/test';
 
+import type { DriverEvidence } from '../support/record-data';
 import {
   APPROVAL_PENDING,
+  APPROVAL_SUBAGENT,
+  PLAN_REVIEW_PENDING,
   describeApproval,
+  describeTodos,
   describeTool,
   firstPromptOf,
   namesFile,
   PERMISSION_MODE_NAMES,
   QUESTION_PENDING,
+  UnexpectedTranscriptText,
   waitOutcome,
   wantedOutput,
+  changedLinesOf,
   describeChanges,
   missingChanges,
+  wrongSubagent,
   type ApprovalExpectation,
+  type Control,
   type ChangedLines,
   type SessionBadge,
+  type SessionListView,
+  type SubagentConversation,
+  type SubagentExpectation,
+  type SwarmMemberStatus,
+  type SwarmModeState,
   type TaskExpectation,
+  type TaskPanelExpectation,
   type WaitExpectation,
   type WaitOutcome,
   type TaskStatus,
+  type TerminalCloseAnswer,
+  type PageDialogAnswerer, type SitePermissionSetting,
+  type TodoItem,
   type ApprovalToolName,
   type ApproveOptions,
   type DriverActionsOn,
+  type KimiAccount,
+  type KimiSignIn,
+  type SignInEnding,
   type PermissionMode,
+  type GoalAction,
+  type GoalState,
+  type InstallPluginOptions,
   type PlanModeState,
+  type WorktreeRecovery,
   type ToolExpectation,
   type ToolName,
   type ToolStatus,
+  type CustomProvider,
+  type ProviderEdit,
+  type FeedbackOptions,
+  type FileChange,
+  type GitChanges,
+  type GitFileStatus,
+  type ReplyFeedback,
+  type ReplyFeedbackReason,
+  type ReplyRating,
+  type TurnChanges,
 } from '../support/verbs';
+import { mismatch, observe, ObservedMismatch, sameRows } from './observation';
+import { MissingPlugin, PLUGIN_ROW, PLUGIN_ROW_NAME, readPlugins, type PluginView } from './plugin-list';
+import { reach } from './reach';
+import { terminalPrompt, waitForTerminalEcho } from './terminal-echo';
+import { visibleTexts } from './visible-text';
+import { type SessionRowReading, type SessionTarget, waitForSessionBadge, waitForSessionTitles, waitForSidebarSessions } from './session-list';
 
 const REJECTION_NOTICE = 'was not run because the user rejected the approval request';
-const TOOL_LABELS: Readonly<Record<Exclude<ToolName, 'AskUserQuestion'>, string>> = { Read: 'Read', Edit: 'Edit', Write: 'Write', Bash: 'Run', WaitFor: 'Wait' };
-const WAIT_SHOWS: { readonly [O in WaitOutcome | 'running']: RegExp } = {
-  running: /^Waiting for /,
-  finished: /^A task finished$/,
-  interrupted: /^Wait interrupted by new input$/,
-  'timed out': /^(?:Timed out|\d+ still running)$/,
+const TOOL_LABELS: Readonly<Record<Exclude<ToolName, 'AskUserQuestion'>, string>> = { Read: 'Read', Edit: 'Edit', Write: 'Write', Bash: 'Run', TaskOutput: 'Read Task Output' };
+const WAIT_SHOWS: { readonly [O in WaitOutcome]: RegExp } = {
+  finished: /^output_status: completed\b/,
+  interrupted: /^output_status: interrupted\b/,
+  'timed out': /^output_status: timed_out\b/,
 };
 const OUTPUT_PANEL = 'Output';
 const PANEL_BODY = 'xpath=ancestor::*[2]/following-sibling::*[1]';
 const INTERRUPT = /^(?:Interrupt|Press Esc again to interrupt)$/;
 const SHOWN = ':not([inert], [inert] *)';
+const MENTION_NAME = '.mention-name';
+const MENTION_FOLDER = '.mention-meta';
+const MENTION_SEARCHING = '.mention-searching';
 const LIST = '[role="list"]';
+const MEDIA_RAIL = 'Media rail';
+const REPLY_LIST = `${LIST}:not([aria-label="${MEDIA_RAIL}"])`;
+const LOAD_EARLIER = 'Load earlier messages';
+const LOADING_EARLIER = 'Loading earlier messages…';
+const LATEST_MESSAGES = 'Jump to latest message';
+const SCROLLER = '.chat-scroll';
+const WHEEL_GUTTER_PX = 6;
+const REVEAL_MS = 5_000;
+const WHEEL_HEIGHT = 0.25;
+const WHEEL_UP_STEP = 3;
+const WHEEL_DOWN_STEP = 0.8;
 const ROW = '[role="listitem"]';
 const STATE = '[role="status"]';
 const MENU_BUTTON = 'button[aria-haspopup="menu"]';
 const TO_BACKGROUND = 'To background';
 const SESSION_ID = 'data-session-id';
 const SESSION_TITLE = '.t';
+const SESSION_UNTITLED = 'untitled';
 const UNREAD_MARK = 'session-unread';
 const SESSION_BUSY = 'Loading';
 const PROJECT_ID = 'data-ws-id';
@@ -63,22 +122,103 @@ const LOADING_FOLDERS = 'Loading directories…';
 const SESSION_BADGE_LABELS = { approval: 'Approve', question: 'Answer' } as const;
 const OPEN_SESSION = /\/sessions\/([^/?#]+)/;
 const FORK_SESSION = 'Fork session';
+const FORK_FROM_HERE = 'Fork from here';
 const DELETE_SESSION = 'Delete session';
 const PERMANENTLY_DELETE = 'Permanently delete';
 const DETAIL_PANEL = 'Detail panel';
 const STOP_TASK = 'stop';
 const RENDERER_TASK_STATUS: { readonly [S in TaskStatus]: string } = { running: 'running', done: 'Done', failed: 'Failed', stopped: 'Stopped' };
 const TASKS_PILL = /^(?:Bash|Background tasks)\b/;
+const TASK_NAMES = '.tp-name';
+const TASK_OUTPUT = '.bp-output-inner';
+const TASK_OUTPUT_PLACEHOLDER = '.bp-empty';
+const SUBAGENT_PILL = /^Background Agent\b/;
+const SUBAGENT_CARDS = '.sg-card';
+const OPEN_SUBAGENT = 'Open';
+const SUBAGENT_PROMPT = '.agent-prompt, .agent-meta';
+const SUBAGENT_CARD_TITLE = '.ag-title';
+const BACKGROUND_WORK = / \d+ running$/;
+const TODO_PILL = /^Progress \d+\/\d+$/;
+const TODO_TITLES = '.dock-work-panel.panel-todos .tc-name';
+const RUNNING_COUNT = /(\d+)\s*$/;
+const BACKGROUND_NOTICE = /From background \((?:Agent|Bash)\)/;
 const SETTINGS = 'Settings';
 const DISCLOSURE = 'button[aria-expanded]';
 const FOLDED = 'button[aria-expanded="false"]';
 const MARKDOWN = 'p, h1, h2, h3, h4, h5, h6, ul, ol, pre, blockquote, table';
 const BLOCK = `${ROW}${SHOWN}:not(:has(${LIST}))`;
-const REPLY = `:not(:has(${DISCLOSURE})):not(:has(${STATE})):has(${MARKDOWN})`;
+const SILENT_ANNOUNCER = '[aria-live]:empty:not([aria-label])';
+const REPLY = `:not(:has(${DISCLOSURE})):not(:has(${STATE}:not(${SILENT_ANNOUNCER}))):has(${MARKDOWN})`;
 const SIDE_CHAT_REPLY = `:is(${MARKDOWN})${SHOWN}:not([role="combobox"] *)`;
 const ON_A_CARD = `${SHOWN}:not(:is(${MARKDOWN}), :is(${MARKDOWN}) *)`;
 const DESCRIBED_LINES = 80;
 const NEW_SESSION = 'New Session';
+const ENVIRONMENT = /^Environment:/;
+const WORKTREE_SETTINGS = 'Worktrees';
+const WORKTREE_ROW = '.manage-row';
+const CREATED_WORKTREES = 'Created Worktrees';
+const DELETE_WORKTREE = 'Delete Worktree';
+const WORKTREES_LOADING = 'Loading Worktrees…';
+const WORKTREES_LOAD_FAILED = 'Couldn’t load Worktrees.';
+const WORKTREES_REFRESH = 'Refresh';
+const WORKTREE_FAILED = 'Worktree creation failed';
+const USE_LOCAL = 'Use Local Mode';
+const WORKTREE_DRAFT = 'Environment: Worktree';
+const WORKTREE_PENDING_TURN = /^(?:Creating Worktree|Worktree created|Switched to Local Mode)$/;
+const NO_UNCOMMITTED_FILES = /There are no uncommitted (?:files|or unpushed changes)\./;
+const UNRECOVERABLE = 'cannot be recovered after deletion.';
+const ALSO_DELETE_BRANCH = /^Also delete (?:the )?local branch/;
+const DELETION_FAILED = 'Deletion failed';
+const ARCHIVED_SETTINGS = 'Archived Sessions';
+const AGENT_SETTINGS = 'Agent & Sessions';
+const GLOBAL_INSTRUCTIONS = 'Global AGENTS.md';
+const SUBAGENT_MODELS = 'Available models';
+const EXTENSIONS_ENTRY = 'Extensions';
+const MARKETPLACE_TAB = 'Marketplace';
+const INSTALLED_TAB = 'Installed';
+const PLUGINS_TAB = 'Plugins';
+const MCP_TAB = 'MCP';
+const EXTENSIONS_PAGE = 'section.ext-page';
+const INSTALL_PLUGIN = 'Install';
+const PLUGIN_ENABLED = 'Enabled';
+const PLUGIN_MORE_ACTIONS = 'More actions';
+const UNINSTALL_PLUGIN = 'Uninstall';
+const UNINSTALL_PLUGIN_MENU_ITEM = 'Uninstall plugin';
+const UNINSTALL_PLUGIN_CONFIRM = 'Uninstall plugin';
+const PLUGIN_ROW_MAIN = 'button.ext-item__main';
+const PLUGIN_DETAILS = 'section.plugin-details';
+const PLUGIN_CAPABILITY_GROUP = 'section.plugin-capabilities__group';
+const PLUGIN_APP = 'li.ext-item';
+const PLUGIN_APP_NAME = '.ext-item__name';
+const CONNECT_PLUGIN_APP = 'Authorize';
+const PLUGIN_APP_CONNECTED = 'Authorized';
+const MCP_AUTH_CARD = '.mcp-auth-card';
+const MCP_AUTH_URL = '.mcp-auth-url';
+const OPEN_MCP_AUTHORIZATION = 'Open authorization page';
+const MCP_AUTH_ENDINGS = ['No valid authorization link for', 'was cancelled.', 'did not finish.', 'expired.', 'could not connect to'];
+const TURN_FILES = '.turn-files';
+const TURN_FILES_TITLE = '.tf-title';
+const TURN_FILE = 'button.tf-file';
+const TURN_FILE_STATS = '.tf-add, .tf-del';
+const TURN_DIFF_TAB = 'Turn Diff';
+const CHANGES_TAB = 'Changes';
+const CHANGES_SHORTCUT = 'Control+Shift+G';
+const CHANGES_LIST_MODE = 'List';
+const CHANGES_COUNT = '.dv-change-count';
+const CHANGES_ROW = 'button.ch-row';
+const CHANGES_BADGE = '.badge';
+const CHANGES_PATH = '.fpath';
+const CHANGES_CLEAN = 'Working tree clean, no changes';
+const CHANGES_BACK = 'Back';
+const GIT_BADGES: { readonly [S in GitFileStatus]: string } = { added: '+', modified: 'M', deleted: '−' };
+const ARCHIVED_TITLE = 'Archived sessions';
+const ARCHIVED_ROW = '.archive-row';
+const ARCHIVED_NAME = '.archive-name';
+const ARCHIVED_LOADING = 'Loading all archived sessions…';
+const RESTORE = 'Restore';
+const SEARCH = /^Search\b/;
+const SEARCH_DIALOG = 'Search sessions and projects';
+const SEARCH_RESULT_TITLE = '.sd-title';
 const COMPACT_COMMAND = '/compact';
 const COMPACTED = /^Context compacted/;
 const COMPACTION_FAILED = 'Context compaction failed';
@@ -91,11 +231,17 @@ const SKILL_COMMAND = '/skill:';
 const APPROVAL_TITLES: Readonly<Record<string, ApprovalToolName>> = { 'Run command?': 'Bash', 'Apply changes?': 'Edit', 'Write file?': 'Write' };
 const COMMAND_PROMPT = '$ ';
 const FEEDBACK_BOX = 'Explain why you are rejecting…';
+const PLAN_REVIEW_TITLE = 'Ready to build with this plan?';
+const APPROVE_PLAN = 'Approve plan';
+const REVISE_PLAN = 'Revise';
+const REJECT_AND_EXIT = 'Reject and Exit';
+const PLAN_APPROACH_LABEL = '.popt-label';
 const MANUALLY_STOPPED = 'Manually stopped';
 const STOP_MARK_QUIET_MS = 200;
 const CONTINUE = 'Continue';
 const QUEUE_WAITING = /\d+ waiting to send$/;
-const STEER_RECEIPT = /^(?:Unread|Read)$/;
+const STEER_RECEIPT = '.u-steer-receipt';
+const COMMITTED_BUBBLE = '[data-turn-id]:not([data-turn-id=""], [data-turn-id^="msg_opt_"])';
 const RUNNING_STEER_TIP = 'Messages sent while running now steer into the current turn by default.';
 const QUESTION_MAIN = /^(?:Submit|Next question)$/;
 const QUESTION_STEPS = /^(?:Next question|Back)$/;
@@ -110,14 +256,52 @@ const ASKED = 'Collected your answers';
 const UNANSWERED = ' —— No answer';
 const THINKING_ROW = 'Thinking';
 const THINKING_ON = 'Thinking';
+const PROVIDER_SWITCH = 'Provider';
+const PROVIDER_FLYOUT = '[role="menu"] [role="menu"]';
 const MODEL_SUFFIX = ' · ';
 const CLOSE_SETTINGS = 'Close (Esc)';
 const BROWSER_SETTINGS = 'Browser';
 const AGENT_BROWSER_CONTROL = 'Let agents control the built-in browser';
+const TERMINAL_PANEL = 'Terminal';
+const OPEN_TERMINAL = 'Open terminal';
+const NEW_TERMINAL = 'New terminal';
+const CLOSE_TERMINAL = 'Close terminal';
+const CLOSE_RUNNING_TERMINALS = 'Close running terminals?';
+const TERMINAL_CLOSE_CHOICES: { readonly [A in TerminalCloseAnswer]: string } = { cancel: 'Cancel', terminate: 'Terminate and close' };
+const ADD_TO_CHAT = 'Add to chat';
+const BROWSER_OVERLAY = 'app://renderer/browser-overlay.html';
+const BROWSER_REGION = 'Browser';
+const SITE_INFORMATION = 'Site information';
+const DELETE_SITE_DATA = 'Delete site data';
+const DELETE_SITE_DATA_QUESTION = 'Delete cookies and local data for';
+const AGENT_MARK = /^Agent /;
+const ABOUT_SETTINGS = 'About';
+const TERMINAL_SCREEN_READER = 'Terminal screen reader support';
+const TERMINAL_SCREEN = '.terminal-host:visible';
 const PLAN_PLACEHOLDER = 'What should the agent plan for?';
 const ADD_MENU = 'Add';
 const PLAN_ITEM = /^Plan/;
+const ADD_FILES = /^Files\b/;
+const ATTACHMENT_REMOVE = /^Remove /;
 const PLAN_PILL = 'Plan';
+const SWARM_ITEM = /^Swarm/;
+const SWARM_PILL = 'Swarm';
+const SWARM_OFF = 'Turn off Swarm';
+const SWARM_CARD = '.sw-content';
+const SWARM_TITLE = '.sw-title';
+const SWARM_COUNT = '.sw-count';
+const SWARM_MEMBER_STATE = '.sw-row .sw-state';
+const SWARM_WAITING = 'Waiting for subagents…';
+const SWARM_MEMBER_LABELS: { readonly [S in SwarmMemberStatus]: string } = { running: 'Running', finished: 'Finished' };
+const GOAL_ITEM = /^Goal\b/;
+const GOAL_PLACEHOLDER = 'What should the agent achieve?';
+const GOAL_START_DIALOG = 'Start goal?';
+const GOAL_PILL = /^Goal (?:Active|Paused|Blocked|Complete)$/;
+const GOAL_PILL_NAMES: { readonly [S in Exclude<GoalState, 'none'>]: string } = { active: 'Goal Active', paused: 'Goal Paused', blocked: 'Goal Blocked' };
+const GOAL_PANEL = '.dock-work-panel.panel-goal';
+const GOAL_CONTROLS: { readonly [A in GoalAction]: string } = { pause: 'Pause', resume: 'Resume', cancel: 'Cancel' };
+const GOAL_CANCEL_DIALOG = 'Cancel';
+const GOAL_CANCEL_YES = 'Yes';
 const EXIT_MODE = 'Exit mode';
 const CLOSE_DOCK_PANEL = 'Close panel';
 const BTW_COMMAND = '/btw';
@@ -129,20 +313,163 @@ const SESSION_OPTIONS = 'Options';
 const PIN = 'Pin';
 const UNPIN = 'Unpin';
 const PINNED_SECTION = /^(?:Collapse|Expand) pinned$/;
+const UI_PREFERENCES_SYNCED = '[data-ui-preferences="synced"]';
 const OUTSIDE_SIDEBARS = ':not(aside *, [role="complementary"] *)';
+const PROVIDERS_SETTINGS = 'Model Providers';
+const CUSTOM_PROVIDERS = 'Custom providers';
+const ADD_PROVIDER = 'Add provider';
+const CUSTOM_PROVIDER = 'Custom';
+const PROVIDER_FORM = '.pf';
+const PROVIDER_ROW = '.pp-row';
+const PROVIDER_ROW_NAME = '.pp-id';
+const CUSTOM_PROTOCOL = 'openai';
+const PROVIDER_NAME_BOX = 'My OpenAI';
+const PROVIDER_KEY_BOX = 'sk-…';
+const PROVIDER_URL_BOX = 'https://api.example.com/v1';
+const MODEL_ID_BOX = 'kimi-k3';
+const MODEL_CONTEXT_BOX = '1048576';
+const MODEL_NAME_BOX = 'Optional';
+const ADD_MODEL = 'Add model';
+const SAVE_PROVIDER = 'Save';
+const DELETE_PROVIDER = 'Delete provider';
+const DELETE_PROVIDER_YES = 'Delete';
+const PICK_MODEL_DIALOG = 'Choose a model';
+const SIGN_IN_REQUIRED_DIALOG = 'Sign in required';
+const SESSION_IN_USE_DIALOG = 'Session in use';
+const SESSION_STILL_IN_USE_DIALOG = 'Session still in use';
+const SESSION_UPDATED = 'Session updated';
+const WORKSPACE_REQUIRED_DIALOG = 'Choose a workspace first';
+const CANNOT_CONNECT = 'Cannot connect';
+const NO_SERVICE = 'No response from the Kimi Code service.';
+const NOT_SIGNED_IN = 'Not signed in';
+const SIGN_IN_DIALOG = 'Sign in to Kimi Code';
+const FEEDBACK_COMMAND = '/feedback';
+const FEEDBACK_LABEL = 'feedback';
+const FEEDBACK_DIALOG = 'Send feedback';
+const FEEDBACK_DESCRIPTION = 'Description';
+const FEEDBACK_CONVERSATION = 'Submit this conversation';
+const FEEDBACK_DIAGNOSTICS = 'Submit diagnostics (logs and crash reports)';
+const ADD_FEEDBACK_MEDIA = 'Add media';
+const SUBMIT_FEEDBACK = 'Submit';
+const FEEDBACK_RECEIPT = /Feedback submitted · ID \d+/;
+const RATE_UP = 'Good response';
+const RATE_DOWN = 'Poor response';
+const UNDO_RATE_UP = 'Remove like';
+const UNDO_RATE_DOWN = 'Remove dislike';
+const RATING_BUTTON = /^(?:Good response|Poor response|Remove like|Remove dislike)$/;
+const REPLY_FEEDBACK_DIALOG = 'What could be better?';
+const REPLY_FEEDBACK_DETAILS = 'Additional details';
+const REPLY_FEEDBACK_CONVERSATION = 'Also submit this conversation';
+const REPLY_FEEDBACK_FAILED = 'Couldn’t submit feedback, please try again';
+const RATING_FAILED = /Couldn’t (?:save|remove) your rating|The feedback service denied access/;
+const REPLY_FEEDBACK_REASONS: Readonly<Record<ReplyFeedbackReason, string>> = {
+  incorrect: 'Incorrect or incomplete',
+  missed_instructions: "Didn't follow instructions",
+  off_topic: 'Off-topic or out of scope',
+  lost_context: 'Lost context',
+  slow: 'Slow or stuck',
+  other: 'Other',
+};
+const CANCEL = 'Cancel';
 
 export type MenuPage = () => Promise<Page>;
 
+export const WELCOME_DIALOG = 'Welcome to Kimi Code';
+const MODEL_UNAVAILABLE_DIALOG = 'Session model unavailable';
+const CHANGE_MODEL = 'Change model';
+const WIZARD_CONTINUE = 'Continue';
+const ACCOUNT_SIGN_IN_CARD = /^(?:Sign in with Kimi|Kimi Code)\b/;
+const SIGN_IN_FAILURES = ['Sign-in cancelled', 'Device code expired', 'Sign-in failed', 'Lost connection'];
+const SIGN_IN_RETRY = 'Retry';
+const SIGN_IN_CLOSE = 'Close';
+const SIGN_IN_ITEM = 'Sign in';
+const SIGN_OUT_ITEM = 'Sign out';
+const SIGN_OUT_DIALOG = 'Sign out';
+
+export interface RendererBrowser {
+  readonly opened: () => readonly string[];
+  readonly title: (url: string) => Promise<string>;
+  readonly approve: (url: string) => Promise<void>;
+  readonly close: (url: string) => Promise<void>;
+}
+
+function mcpAuthorizationAsked(server: string): string {
+  return `Authorize ${server} in your browser.`;
+}
+
+function mcpConnected(server: string): string {
+  return `Connected to ${server}.`;
+}
+
+function authorizationPageTitle(server: string): string {
+  return `Authorize ${server}`;
+}
+
+export interface RendererSignIn {
+  readonly account: KimiAccount;
+  readonly opened: () => readonly string[];
+  readonly visit: (url: string) => Promise<void>;
+  readonly leave: (url: string) => Promise<void>;
+}
+
+function opensVerification(url: string, login: KimiSignIn): boolean {
+  try {
+    const opened = new URL(url);
+    const expected = new URL(login.verificationUrl);
+    return opened.origin === expected.origin && opened.pathname === expected.pathname && opened.searchParams.get('user_code') === login.userCode;
+  } catch {
+    return false;
+  }
+}
+
 type CardHandle = NonNullable<Awaited<ReturnType<Locator['elementHandle']>>>;
 
-type Ask = 'approval' | 'question';
+type Ask = 'approval' | 'question' | 'plan';
 
 function reasonOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+export class ApprovalCardWaitError extends Error {
+  readonly #original?: WeakRef<Page>;
+  readonly #answering?: WeakRef<Page>;
+
+  constructor(original: Page, answering: Page, cause: unknown) {
+    super(`The original tab did not clear the answered approval: ${reasonOf(cause)}`, { cause });
+    if (original.isClosed() && !answering.isClosed()) {
+      this.#original = new WeakRef(original);
+      this.#answering = new WeakRef(answering);
+    }
+  }
+
+  lostOriginal(original: Page, answering: Page): boolean {
+    return this.#original?.deref() === original && this.#answering?.deref() === answering;
+  }
+}
+
+export async function withToolDiagnostics<T>(stuck: readonly string[], observation: Promise<T>): Promise<T> {
+  try {
+    return await observation;
+  } catch (error) {
+    const latest = stuck.at(-1);
+    if (latest === undefined || !(error instanceof Error && error.cause instanceof WaitTimeoutError)) throw error;
+    const [operation, ...log] = latest.replaceAll(/\u001b\[[0-9;]*m/g, '').split('\n');
+    const hint = log.find((line) => /element is not |intercepts pointer events/.test(line))?.trim().replace(/^- /, '');
+    const headline = `Tool wait timed out. Failed interactions: ${stuck.length}. Last failure: ${operation}${hint ? ' (' + hint + ')' : ''}`;
+    throw new Error([headline, log.join('\n').slice(0, 1000), error.message].join('\n'), { cause: error });
+  }
+}
+
 function containing(text: string): RegExp {
   return new RegExp(text.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`));
+}
+
+function exactly(text: string): RegExp {
+  return new RegExp(String.raw`^\s*${containing(text).source}\s*$`);
+}
+
+function wholly(text: string): RegExp {
+  return new RegExp(`^\\s*${containing(text).source}\\s*$`);
 }
 
 function quoted(value: string): string {
@@ -171,14 +498,141 @@ function cardShows(lines: readonly string[], { name, target }: ApprovalExpectati
   return lines.some((line) => namesFile(line, target, workspace));
 }
 
+function cardSubagent(lines: readonly string[]): string | undefined {
+  return lines.find((line) => line.startsWith(APPROVAL_SUBAGENT))?.slice(APPROVAL_SUBAGENT.length);
+}
+
 function cardChanges(lines: readonly string[]): ChangedLines {
   const changed = (sign: string): string[] => lines.flatMap((line, index) => (line === sign && index + 1 < lines.length ? [lines[index + 1] ?? ''] : []));
   return { added: changed('+'), removed: changed('-') };
 }
 
-interface SessionRowReading {
-  readonly id: string;
+interface TurnCardReading {
   readonly title: string;
+  readonly files: readonly string[];
+}
+
+interface GitListReading {
+  readonly count: string;
+  readonly files: readonly string[];
+  readonly clean: boolean;
+}
+
+function changeStats(change: FileChange): string {
+  const { added, removed } = changedLinesOf(change);
+  return `${added.length > 0 ? `+${added.length}` : ''}${removed.length > 0 ? `−${removed.length}` : ''}`;
+}
+
+function wantedTurnCard(files: TurnChanges): TurnCardReading | null {
+  const entries = Object.entries(files);
+  if (entries.length === 0) return null;
+  return {
+    title: entries.length === 1 ? '1 file changed' : `${entries.length} files changed`,
+    files: entries.map(([path, change]) => `${path} ${changeStats(change)}`).toSorted(),
+  };
+}
+
+function describeTurnCard(reading: TurnCardReading | null): string {
+  return reading === null ? 'no file change card' : `a card titled ${JSON.stringify(reading.title)} listing ${JSON.stringify(reading.files)}`;
+}
+
+function wantedGitList(files: GitChanges): GitListReading {
+  const entries = Object.entries(files);
+  return {
+    count: entries.length === 1 ? '1 file' : `${entries.length} files`,
+    files: entries.map(([path, change]) => `${GIT_BADGES[change.status]} ${path}`).toSorted(),
+    clean: entries.length === 0,
+  };
+}
+
+function describeGitList(reading: GitListReading): string {
+  return reading.clean ? `${JSON.stringify(reading.count)} and ${JSON.stringify(CHANGES_CLEAN)}` : `${JSON.stringify(reading.count)} listing ${JSON.stringify(reading.files)}`;
+}
+
+function endingInPath(path: string): RegExp {
+  return new RegExp(`(?:^|[\\\\/])${path.split('/').map((part) => containing(part).source).join(String.raw`[\\/]`)}$`);
+}
+
+export async function diffChanges(scope: Locator): Promise<ChangedLines | undefined> {
+  return scope.locator(`[data-panel-content]${SHOWN}:not(.dim) .hl-row`).evaluateAll(rows => {
+    const added: string[] = [];
+    const removed: string[] = [];
+    for (const row of rows) {
+      const sign = row.querySelector('.hl-sign')?.textContent;
+      const text = row.querySelector('.hl-text')?.textContent;
+      if (typeof sign !== 'string' || typeof text !== 'string') return undefined;
+      if (sign === '+') added.push(text);
+      if (sign === '-') removed.push(text);
+    }
+    return added.length || removed.length ? { added, removed } : undefined;
+  });
+}
+
+function occurrences(texts: readonly string[], text: string): number {
+  return texts.reduce((sum, shown) => sum + squashed(shown).split(squashed(text)).length - 1, 0);
+}
+
+interface RowSighting {
+  readonly position: number;
+  readonly size: number;
+  readonly top: number;
+}
+
+interface ConversationView {
+  readonly count: number;
+  readonly first?: RowSighting;
+  readonly last?: RowSighting;
+  readonly earlier: 'none' | 'button' | 'loading';
+}
+
+export function allRatingRowsVisible(view: ConversationView | undefined): boolean {
+  return view?.earlier === 'none' && view.first?.position === 1 && view.first.size === view.count &&
+    view.last?.position === view.count && view.last.size === view.count;
+}
+
+function attributesOf(rows: Locator, name: string): Promise<(string | null)[]> {
+  return rows.evaluateAll((elements, attribute) => elements.map((element) => element.getAttribute(attribute)), name);
+}
+
+function sightingsOf(rows: Locator): Promise<(RowSighting | null)[]> {
+  return rows.evaluateAll((elements) =>
+    elements.map((element) => {
+      const position = Number(element.getAttribute('aria-posinset'));
+      const size = Number(element.getAttribute('aria-setsize'));
+      if (!Number.isInteger(position) || position < 1 || !Number.isInteger(size) || element.getClientRects().length === 0) return null;
+      return { position, size, top: Math.round(element.getBoundingClientRect().y) };
+    }),
+  );
+}
+
+function missingPositions(read: ReadonlyMap<number, readonly string[]>, size: number): number[] {
+  return Array.from({ length: size }, (_, index) => index + 1).filter((position) => !read.has(position));
+}
+
+export async function readSidebar(sidebar: Locator): Promise<SessionRowReading[] | undefined> {
+  const read = await sidebar.evaluateAll(
+    (sidebars, selectors) => {
+      if (sidebars.length === 0) return undefined;
+      return sidebars.flatMap((element) =>
+        [...element.querySelectorAll(`[${selectors.id}]`)].map((row) => ({
+          id: row.getAttribute(selectors.id) ?? '',
+          ...(row.classList.contains('on') ? { active: true } : {}),
+          title: row.querySelector(selectors.title)?.classList.contains(selectors.untitled) === true
+            ? ''
+            : (row.querySelector(selectors.title)?.textContent ?? '').trim(),
+        })),
+      );
+    },
+    { id: SESSION_ID, title: SESSION_TITLE, untitled: SESSION_UNTITLED },
+  );
+  if (read === undefined) return undefined;
+  const byId = new Map<string, SessionRowReading>();
+  for (const row of read) {
+    const copy = byId.get(row.id);
+    if (!row.id || (copy && copy.title !== row.title)) return undefined;
+    if (!copy || row.active) byId.set(row.id, row);
+  }
+  return [...byId.values()];
 }
 
 function describeRows(rows: readonly SessionRowReading[], current: string | undefined): string {
@@ -186,17 +640,253 @@ function describeRows(rows: readonly SessionRowReading[], current: string | unde
   return rows.map((row) => `${JSON.stringify(row.title)}${row.id === current ? ' (open)' : ''}`).join(', ');
 }
 
-export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
+interface BackgroundReports {
+  readonly session: string | undefined;
+  readonly running: number;
+  readonly notices: number;
+  readonly unreported: number;
+}
+
+export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>, 'stopServer' | 'startServer'> {
   private readonly page: Page;
   private readonly workspace: string;
   private readonly menus: MenuPage;
   private recalled: string | undefined;
   private steered: string[] = [];
+  private inUse: { readonly text: string; readonly before: number } | undefined;
+  private terminalReadable = false;
+  private reports: BackgroundReports | undefined;
+  private continuation: {
+    readonly session: string | undefined;
+    readonly prompt: string;
+    readonly replies: readonly string[];
+    readonly stops: number;
+  } | undefined;
+  private readonly kimi: RendererSignIn | undefined;
+  private readonly opener: RendererBrowser | undefined;
 
-  constructor(page: Page, workspace: string, menus: MenuPage) {
+  constructor(
+    page: Page,
+    workspace: string,
+    menus: MenuPage,
+    kimi: RendererSignIn | undefined,
+    browser: RendererBrowser | undefined,
+    private readonly originalTab?: RendererSurface,
+  ) {
     this.page = page;
     this.workspace = workspace;
     this.menus = menus;
+    this.kimi = kimi;
+    this.opener = browser;
+  }
+
+  private get browser(): RendererBrowser {
+    if (this.opener === undefined) throw new Error('This window opens no pages in a browser of its own: only the main window of Desktop or Web authorizes MCP servers.');
+    return this.opener;
+  }
+
+  async signIn(ending: SignInEnding = 'signed-in'): Promise<void> {
+    const signIn = this.kimi;
+    if (signIn === undefined) throw new Error('signIn() needs the fake Kimi account; give the scenario the kimiAccount option.');
+    const wizard = this.page.getByRole('dialog', { name: WELCOME_DIALOG });
+    const dialog = this.page.getByRole('dialog', { name: SIGN_IN_DIALOG });
+    const issued = signIn.account.signIns().length;
+    let flow: Locator;
+    if (await wizard.isVisible()) {
+      if (ending === 'cancelled') throw new Error(`signIn('cancelled') is only supported from the sign-in dialog; use kimiAccount: true to skip the welcome wizard.\n${await this.describe()}`);
+      flow = wizard;
+      if (!(await this.signInRetry(flow).isVisible())) {
+        await this.press('signIn()', `the ${WIZARD_CONTINUE} button`, wizard.getByRole('button', { name: WIZARD_CONTINUE, exact: true }));
+      }
+    } else if (await dialog.isVisible()) {
+      flow = dialog;
+    } else {
+      if (!(await this.idle())) {
+        throw new Error(`signIn() needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
+      }
+      if ((await this.userMenuState(signIn.account)) === 'signed-in') {
+        throw new Error(`signIn() found ${signIn.account.nickname} signed in already: the user menu offers no ${SIGN_IN_ITEM}.\n${await this.describe()}`);
+      }
+      await this.press('signIn()', 'the user menu', this.userMenu(NOT_SIGNED_IN));
+      await this.press('signIn()', `the ${SIGN_IN_ITEM} menu item`, this.page.getByRole('menuitem', { name: SIGN_IN_ITEM, exact: true }));
+      flow = dialog;
+    }
+    if (await this.signInRetry(flow).isVisible()) {
+      await this.press('signIn()', `the ${SIGN_IN_RETRY} button`, this.signInRetry(flow));
+    } else {
+      const card = flow.getByRole('button', { name: ACCOUNT_SIGN_IN_CARD }).first();
+      await this.wait('a Kimi sign-in card to become available', async () => ((await card.isVisible()) && (await card.isEnabled()) ? true : undefined));
+      await this.press('signIn()', 'the Kimi sign-in card', card);
+    }
+    const login = await this.wait('the product to start a sign-in with the account', () => Promise.resolve(signIn.account.signIns()[issued]));
+    await this.wait(`the product to open the verification page for ${login.userCode} in the browser`, () =>
+      Promise.resolve(signIn.opened().some((url) => opensVerification(url, login)) ? true : undefined),
+    );
+    if (ending === 'cancelled') {
+      await this.press('signIn()', 'the sign-in dialog close button', dialog.getByRole('button', { name: SIGN_IN_CLOSE, exact: true }));
+      await this.wait('the sign-in dialog to close', async () => ((await dialog.isVisible()) ? undefined : true));
+      const menu = await this.userMenuState(signIn.account);
+      const state = signIn.account.signIns()[issued]?.state;
+      if (menu !== 'signed-out' || state !== 'pending') {
+        throw new Error(`signIn() expected the cancelled sign-in to leave the user menu showing ${NOT_SIGNED_IN} and the account pending without visiting the verification page, but the menu was ${menu} and the account recorded ${String(state)}.\n${await this.describe()}`);
+      }
+      return;
+    }
+    await signIn.visit(login.verificationUrl);
+    await this.wait(`the verification page for ${login.userCode} to reach the account`, () => Promise.resolve(signIn.account.signIns()[issued]?.state === 'pending' ? undefined : true));
+    await signIn.leave(login.verificationUrl);
+    await this.page.bringToFront();
+    const outcome = await this.wait('the sign-in to finish', async () => {
+      if (!(await flow.isVisible())) return 'finished';
+      for (const failure of SIGN_IN_FAILURES) if (await flow.getByText(failure, { exact: true }).isVisible()) return failure;
+      return undefined;
+    });
+    if (ending === 'declined') {
+      const state = signIn.account.signIns()[issued]?.state;
+      if (outcome !== 'Sign-in cancelled' || state !== 'denied') {
+        throw new Error(`signIn() expected the sign-in to be declined, but the product showed ${outcome === 'finished' ? 'a completed sign-in' : JSON.stringify(outcome)} and the account recorded ${String(state)}.\n${await this.describe()}`);
+      }
+      await this.wait(`the sign-in flow to offer ${SIGN_IN_RETRY}`, async () => ((await this.signInRetry(flow).isVisible()) ? true : undefined));
+      return;
+    }
+    if (outcome !== 'finished') throw new Error(`signIn() saw the product report that the sign-in did not finish: ${outcome}.\n${await this.describe()}`);
+    await this.wait(`the user menu to show ${signIn.account.nickname}`, async () => ((await this.userMenuState(signIn.account)) === 'signed-in' ? true : undefined));
+  }
+
+  async signOut(): Promise<void> {
+    const signIn = this.kimi;
+    if (signIn === undefined) throw new Error('signOut() needs the fake Kimi account; give the scenario the kimiAccount option.');
+    if (!(await this.idle())) {
+      throw new Error(`signOut() needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
+    }
+    if ((await this.userMenuState(signIn.account)) === 'signed-out') {
+      throw new Error(`signOut() found nobody signed in: the user menu shows ${NOT_SIGNED_IN} and offers ${SIGN_IN_ITEM} instead of ${SIGN_OUT_ITEM}.\n${await this.describe()}`);
+    }
+    await this.press('signOut()', 'the user menu', this.userMenu(signIn.account.nickname));
+    await this.press('signOut()', `the ${SIGN_OUT_ITEM} menu item`, this.page.getByRole('menuitem', { name: SIGN_OUT_ITEM, exact: true }));
+    const confirm = this.page.getByRole('dialog', { name: SIGN_OUT_DIALOG, exact: true });
+    await this.press('signOut()', CONFIRM, confirm.getByRole('button', { name: CONFIRM, exact: true }));
+    await this.wait(`the user menu to show ${NOT_SIGNED_IN}`, async () => ((await this.userMenuState(signIn.account)) === 'signed-out' ? true : undefined));
+  }
+
+  private signInRetry(flow: Locator): Locator {
+    return flow.getByRole('button', { name: SIGN_IN_RETRY, exact: true });
+  }
+
+  private userMenu(name: string): Locator {
+    return this.page.locator(MENU_BUTTON).filter({ hasText: name });
+  }
+
+  private userMenuState(account: KimiAccount): Promise<'signed-in' | 'signed-out'> {
+    return this.wait('the user menu to show who is signed in', async () => {
+      if (await this.userMenu(NOT_SIGNED_IN).isVisible()) return 'signed-out';
+      if (await this.userMenu(account.nickname).isVisible()) return 'signed-in';
+      return undefined;
+    });
+  }
+
+  async quoteReply(word: string, text: string): Promise<void> {
+    const verb = 'quoteReply()';
+    if (!(await this.idle())) throw new Error(`${verb} needs an idle product.`);
+    await this.assertEmptyInput(verb);
+    const target = this.replies().getByText(word, { exact: true });
+    if ((await target.count()) !== 1) throw new Error(`${verb} needs one matching reply paragraph.`);
+    await (await reach(target)).dblclick({ position: { x: 5, y: 8 }, timeout: TIMEOUTS.wait });
+    await this.press(verb, ADD_TO_CHAT, this.page.getByRole('menuitem', { name: ADD_TO_CHAT, exact: true }));
+    await this.expectComposer(word);
+    const before = await this.conversationSize();
+    await this.focusComposer(verb);
+    await this.page.keyboard.press('End');
+    await this.page.keyboard.type(text);
+    await this.enter(`${word} ${text}`, before);
+    this.steered = [];
+  }
+
+  async cancelBusySend(): Promise<void> {
+    const held = this.inUse;
+    if (!held) throw new Error('cancelBusySend() needs sendWhileInUse() first.');
+    const ask = this.page.getByRole('dialog', { name: SESSION_IN_USE_DIALOG, exact: true });
+    await this.press('cancelBusySend()', CANCEL, ask.getByRole('button', { name: CANCEL, exact: true }));
+    await ask.waitFor({ state: 'hidden', timeout: TIMEOUTS.wait });
+    await this.expectComposer(held.text);
+    this.inUse = undefined;
+  }
+
+  private async pastePlainText(verb: string, text: string, copiedId?: string): Promise<void> {
+    await this.press(verb, 'Search', this.sidebar().getByRole('button', { name: SEARCH }));
+    const dialog = this.page.getByRole('dialog', { name: SEARCH_DIALOG, exact: true });
+    const input = dialog.getByPlaceholder(SEARCH_DIALOG, { exact: true });
+    await this.fill(verb, 'the plain-text search field', input, text);
+    if (copiedId) {
+      await input.press('End');
+      await input.press('ControlOrMeta+v');
+    }
+    if (await input.inputValue() !== text + (copiedId ?? '')) throw new Error(`${verb} could not prepare the expected plain text.`);
+    await input.selectText();
+    await input.press('ControlOrMeta+x');
+    if (await input.inputValue() !== '') throw new Error(`${verb} did not cut the selected text.`);
+    await input.press('Escape');
+    await dialog.waitFor({ state: 'hidden', timeout: TIMEOUTS.wait });
+    await this.focusComposer(verb);
+    await this.page.keyboard.press('ControlOrMeta+v');
+    await this.wait('the paste to reach the message input', async () => (await this.composerText()) !== '' || undefined);
+  }
+
+  async editPastedText(original: string, edited: string, preview: string): Promise<void> {
+    const verb = 'editPastedText()';
+    if (!(await this.idle())) throw new Error(`${verb} needs an idle product.`);
+    await this.assertEmptyInput(verb);
+    await usingClipboard(() => this.pastePlainText(verb, original));
+    const block = this.composer().locator('.pasted-text-pill');
+    if (!(await block.isVisible())) throw new Error(`${verb} needs an expandable pasted text block.`);
+    await this.press(verb, 'the pasted text block', block);
+    await this.press(verb, 'View text', this.page.getByRole('button', { name: 'View text', exact: true }));
+    const dialog = this.page.getByRole('dialog', { name: 'Pasted text', exact: true });
+    const input = dialog.getByRole('textbox');
+    if ((await input.inputValue({ timeout: TIMEOUTS.wait })) !== original) throw new Error(`${verb} opened different text from the clipboard.`);
+    await input.fill(edited);
+    await this.press(verb, 'Save', dialog.getByRole('button', { name: 'Save', exact: true }));
+    await dialog.waitFor({ state: 'hidden', timeout: TIMEOUTS.wait });
+    const label = block.locator('.quote-pill-name');
+    await this.wait('the saved text in the preview', async () => (await label.innerText({ timeout: TIMEOUTS.wait })).startsWith(preview) || undefined);
+    await this.focusComposer(verb);
+    await this.pressSend();
+    await this.wait('the edited pasted text in the conversation', async () =>
+      (await this.userRows().locator('.pasted-text-pill').filter({ hasText: preview }).isVisible()) && (await this.composerText()) === '' || undefined);
+    this.steered = [];
+  }
+
+  async pasteSessionLink(title: string, text: string): Promise<void> {
+    const verb = 'pasteSessionLink()';
+    if (!(await this.idle())) throw new Error(`${verb} needs an idle product.`);
+    await this.assertEmptyInput(verb);
+    const target = await this.closedSession(verb, title);
+    await usingClipboard(async () => {
+      const menu = await this.sessionMenu(verb, target.id);
+      await this.checkSessionTarget(verb, target);
+      await this.press(verb, 'Copy session ID', menu.getByRole('menuitem', { name: 'Copy session ID', exact: true }));
+      await menu.getByRole('menuitem', { name: 'Copied', exact: true }).waitFor({ state: 'visible', timeout: TIMEOUTS.wait });
+      await menu.waitFor({ state: 'hidden', timeout: TIMEOUTS.wait });
+      await this.pastePlainText(verb, 'kimi-code://sessions/', target.id);
+    });
+    await this.composer().locator('.mention-session').getByText(title, { exact: true }).waitFor({ state: 'visible', timeout: TIMEOUTS.wait });
+    await this.focusComposer(verb);
+    await this.page.keyboard.press('End');
+    await this.page.keyboard.type(` ${text}`);
+    await this.pressSend();
+    await this.wait('the session link and comment in the same sent message', async () =>
+      (await this.userRows().filter({ hasText: text }).locator('.mention-session').getByText(title, { exact: true }).isVisible()) || undefined);
+    this.steered = [];
+  }
+
+  async followSessionLink(title: string): Promise<void> {
+    const verb = 'followSessionLink()';
+    const target = await this.closedSession(verb, title);
+    const link = this.userRows().locator('.mention-session').filter({ hasText: title });
+    if ((await link.count()) !== 1) throw new Error(`${verb} needs one link to the requested session.`);
+    await this.checkSessionTarget(verb, target);
+    await this.press(verb, 'the session in the sent message', link);
+    await this.showOpenedSession(verb, title, target.id);
   }
 
   async send(text: string): Promise<void> {
@@ -205,8 +895,7 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     }
     await this.assertEmptyInput('send()');
     const before = await this.conversationSize();
-    await this.press('send()', 'the message input', this.composer());
-    await this.page.keyboard.type(text);
+    await this.typeMessage('send()', text);
     await this.enter(text, before);
     this.steered = [];
   }
@@ -247,45 +936,83 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     }
     await this.focusComposer('recallPrevious()');
     await this.page.keyboard.press('ArrowUp');
+    let unchanged = false;
     try {
       this.recalled = await until(
         'an earlier prompt to appear in the message input',
         async () => {
+          unchanged = false;
           const now = await this.composerText();
+          unchanged = now === before;
           return now !== '' && now !== before ? now : undefined;
         },
         { timeoutMs: TIMEOUTS.wait },
       );
     } catch (cause) {
-      if (!(cause instanceof WaitTimeoutError)) throw cause;
-      throw new Error(`recallPrevious() found no earlier prompt: the message input did not change.\n${await this.describe()}`, { cause });
+      if (!(cause instanceof WaitTimeoutError) || !unchanged || cause.cause !== undefined || (await this.composerText()) !== before) throw cause;
+      throw new ObservedMismatch(`recallPrevious() found no earlier prompt: the message input did not change.\n${await this.describe()}`, { cause });
     }
   }
 
-  async undo(): Promise<void> {
+  async undo(prompt?: string): Promise<void> {
     if (!(await this.idle())) {
       throw new Error(`undo() needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
     }
     await this.assertEmptyInput('undo()');
     const rows = this.userRows();
-    const count = await rows.count();
-    if (count === 0) throw new Error(`undo() found no user message to withdraw.\n${await this.describe()}`);
-    const latest = rows.last();
-    await latest.hover({ timeout: TIMEOUTS.wait });
-    await this.press('undo()', UNDO_MESSAGE, latest.getByRole('button', { name: UNDO_MESSAGE, exact: true }));
+    if ((await rows.count()) === 0) throw new Error(`undo() found no user message to withdraw.\n${await this.describe()}`);
+    const size = await this.conversationSize();
+    const target = prompt === undefined ? rows.last() : this.userMessages(1, prompt);
+    if (prompt !== undefined && (await target.count()) !== 1) {
+      throw new Error(`undo() needs the message ${JSON.stringify(prompt)} in the conversation once, but found it ${await target.count()} times.\n${await this.describe()}`);
+    }
+    await (await reach(target)).hover({ timeout: TIMEOUTS.wait });
+    await this.press('undo()', UNDO_MESSAGE, target.getByRole('button', { name: UNDO_MESSAGE, exact: true }));
     await this.press('undo()', CONFIRM, this.page.getByRole('dialog', { name: UNDO_DIALOG, exact: true }).getByRole('button', { name: CONFIRM, exact: true }));
     await this.wait('the withdrawn message to leave the conversation and come back to the message input', async () =>
-      (await rows.count()) < count && (await this.composerText()) !== '' ? true : undefined,
+      (await this.composerText()) !== '' && (await this.conversationSize()) < size ? true : undefined,
     );
     this.recalled = undefined;
   }
 
-  private async enter(text: string, before: number): Promise<void> {
+  private async typeMessage(verb: string, text: string): Promise<void> {
+    await this.press(verb, 'the message input', this.composer());
+    for (const [index, line] of text.split('\n').entries()) {
+      if (index > 0) await this.page.keyboard.press('Shift+Enter');
+      await this.page.keyboard.type(line);
+    }
+  }
+
+  private async pressSend(): Promise<void> {
     const send = this.page.getByRole('button', { name: SEND, exact: true, disabled: false });
     await this.wait('the Send button to become enabled', async () => (await send.isVisible()) || undefined);
     await this.page.keyboard.press('Enter');
     this.recalled = undefined;
-    await this.wait(`the user message ${JSON.stringify(text)} to appear in the conversation`, () => this.messageAfter(before, text));
+  }
+
+  private async enter(text: string, before: number): Promise<void> {
+    const worktree = before === 0 && await this.page.getByRole('button', { name: WORKTREE_DRAFT, exact: true }).isVisible();
+    await this.pressSend();
+    const position = await this.wait(`the user message ${JSON.stringify(text)} to appear in the conversation`, () => this.messageAfter(before, text));
+    if (worktree) await this.waitForWorktreeSetup(position);
+  }
+
+  private async waitForWorktreeSetup(position: number, expected = 'Worktree created'): Promise<void> {
+    const block = this.rowAt(position).locator('[data-worktree-create-block]');
+    const checkout = block.locator('[data-step="create"][data-state="done"]');
+    const outcome = block.getByRole('status').filter({ hasNotText: /^Creating Worktree$/ });
+    let phase = 'Git to create the checkout';
+    let status: string;
+    try {
+      await checkout.or(outcome).first().waitFor({ state: 'visible', timeout: TIMEOUTS.server });
+      phase = 'the session to switch to the new checkout';
+      status = (await outcome.innerText({ timeout: TIMEOUTS.server })).trim();
+    } catch (cause) {
+      throw new Error(`Waiting for ${phase} failed: ${reasonOf(cause)}\n${await this.describe()}`, { cause });
+    }
+    if (status !== expected) {
+      throw new Error(`Expected ${expected} from worktree setup, saw ${status}\n${await this.describe()}`);
+    }
   }
 
   private async focusComposer(verb: string): Promise<void> {
@@ -301,7 +1028,7 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     if (held !== '') throw new Error(`${verb} needs an empty message input, but it holds ${JSON.stringify(held)}; send it with submit() first.\n${await this.describe()}`);
   }
 
-  async queue(text: string): Promise<void> {
+  async queue(text: string, evidence?: DriverEvidence): Promise<void> {
     await this.assertTurnRunning('queue()');
     await this.assertEmptyInput('queue()');
     if ((await this.queuedMessage(text).count()) > 0) {
@@ -310,9 +1037,11 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     await this.press('queue()', 'the message input', this.composer());
     await this.page.keyboard.type(text);
     await this.page.keyboard.press('ControlOrMeta+Enter');
+    if (evidence) evidence.input = 'queue-key';
     if ((await this.settle(`the message ${JSON.stringify(text)} to wait in the queue`, async () => (await this.queuedMessage(text).count()) > 0)) === 'over') {
       throw new Error(`queue() did not see ${JSON.stringify(text)} in the queue before the turn ended.\n${await this.describe()}`);
     }
+    if (evidence) evidence.observed = 'queued';
   }
 
   async steer(text: string): Promise<void> {
@@ -327,17 +1056,7 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     await this.press('steer()', 'the message input', this.composer());
     await this.page.keyboard.type(text);
     await this.page.keyboard.press('Enter');
-    this.steered.push(text);
-    const reached = async (): Promise<boolean> => {
-      const message = this.userMessages(latest + 1, text).last();
-      if ((await message.count()) === 0 || (await this.queuedMessage(text).count()) > 0) return false;
-      const receipt = message.getByRole('status').and(this.page.locator(SHOWN)).filter({ hasText: STEER_RECEIPT });
-      const continuation = message.locator('xpath=following-sibling::*[@role="listitem"]');
-      return (await receipt.count()) > 0 || (await continuation.count()) > 0;
-    };
-    if ((await this.settle(`the message ${JSON.stringify(text)} to reach the running turn`, reached)) === 'over') {
-      throw new Error(`steer() did not see ${JSON.stringify(text)} reach the turn before it ended.\n${await this.describe()}`);
-    }
+    await this.waitForSteer('steer()', latest, text);
   }
 
   async expectComposerLayout(): Promise<void> {
@@ -357,7 +1076,7 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
       const cardBox = await card.boundingBox();
       if (workbarBox === null || cardBox === null) return undefined;
       const tipShown = await tip.isVisible();
-      if (tipShown) await tip.hover({ trial: true });
+      if (tipShown) await (await reach(tip)).hover({ trial: true });
       const tipBox = tipShown ? await tip.boundingBox() : null;
       const reading = JSON.stringify({ workbarBox, cardBox, tipBox });
       if (reading !== previous) {
@@ -391,6 +1110,108 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     if (problem !== null) throw new Error(problem);
   }
 
+  async expectTurnChanges(files: TurnChanges, control?: Control<TurnChanges>): Promise<void> {
+    const verb = 'expectTurnChanges()';
+    const wanted = wantedTurnCard(files);
+    const alternative = control && wantedTurnCard(control.against);
+    await observe<TurnCardReading | null>(`the newest file change card to show ${describeTurnCard(wanted)}`, {
+      read: () => this.turnCardReading(),
+      matches: card => JSON.stringify(card) === JSON.stringify(wanted),
+      alternative: control && (card => JSON.stringify(card) === JSON.stringify(alternative)),
+      difference: async card => `${verb} wanted ${describeTurnCard(wanted)}, but the conversation shows ${describeTurnCard(card)}.\n${await this.describe()}`,
+    });
+    if (wanted === null) return;
+    const card = this.conversation().locator(TURN_FILES).last();
+    const panel = this.page.getByRole('complementary', { name: DETAIL_PANEL });
+    const tab = panel.getByRole('tab', { name: TURN_DIFF_TAB, exact: true });
+    try {
+      for (const [path, change] of Object.entries(files)) {
+        await this.press(verb, path, card.getByRole('button', { name: path, exact: true }));
+        await this.expectDiff(verb, `the Turn Diff of ${JSON.stringify(path)}`, panel, path, change, control?.against[path], false);
+      }
+    } finally {
+      if ((await tab.count()) > 0) await this.press(verb, CLOSE_TAB, this.panelTabClose(tab.first()));
+    }
+  }
+
+  async expectGitChanges(files: GitChanges, control?: Control<GitChanges>): Promise<void> {
+    const verb = 'expectGitChanges()';
+    const panel = this.page.getByRole('complementary', { name: DETAIL_PANEL });
+    const tab = panel.getByRole('tab', { name: CHANGES_TAB, exact: true });
+    if ((await tab.count()) > 0) {
+      throw new Error(`${verb} opens the Changes view itself to make it read the working tree again, but a Changes tab is already open.\n${await this.describe()}`);
+    }
+    await this.focusComposer(verb);
+    await this.page.keyboard.press(CHANGES_SHORTCUT);
+    try {
+      await this.wait('the Changes tab to open', async () => ((await panel.getByRole('tab', { name: CHANGES_TAB, exact: true, selected: true }).count()) > 0 ? true : undefined));
+      const listMode = panel.getByRole('tab', { name: CHANGES_LIST_MODE, exact: true });
+      if ((await listMode.getAttribute('aria-selected', { timeout: TIMEOUTS.wait })) !== 'true') await this.press(verb, CHANGES_LIST_MODE, listMode);
+      const wanted = wantedGitList(files);
+      const alternative = control && wantedGitList(control.against);
+      await observe(`the Changes view to show ${describeGitList(wanted)}`, {
+        read: () => this.gitListReading(panel),
+        matches: list => JSON.stringify(list) === JSON.stringify(wanted),
+        alternative: control && (list => JSON.stringify(list) === JSON.stringify(alternative)),
+        waitForRefresh: true,
+        difference: async list => `${verb} wanted the Changes view to show ${describeGitList(wanted)}, but it shows ${describeGitList(list)}.\n${await this.describe()}`,
+      });
+      for (const [path, change] of Object.entries(files)) {
+        await this.press(verb, path, panel.locator(CHANGES_ROW).filter({ has: this.page.getByText(path, { exact: true }) }));
+        await this.expectDiff(verb, `the Changes diff of ${JSON.stringify(path)}`, panel, path, change, control?.against[path], true);
+        await this.press(verb, CHANGES_BACK, panel.getByRole('button', { name: CHANGES_BACK, exact: true }));
+        await this.wait('the Changes list to come back', async () => ((await panel.locator(CHANGES_ROW).count()) > 0 ? true : undefined));
+      }
+    } finally {
+      if ((await tab.count()) > 0) await this.press(verb, CLOSE_TAB, this.panelTabClose(tab.first()));
+    }
+  }
+
+  private async turnCardReading(): Promise<TurnCardReading | null> {
+    const cards = this.conversation().locator(TURN_FILES);
+    const count = await cards.count();
+    if (count === 0) return null;
+    const card = cards.nth(count - 1);
+    const title = squashed((await card.locator(TURN_FILES_TITLE).allTextContents()).join(''));
+    const files: string[] = [];
+    for (const row of await card.getByRole('listitem').all()) {
+      const [path] = await attributesOf(row.locator(TURN_FILE), 'aria-label');
+      files.push(`${path ?? '?'} ${(await row.locator(TURN_FILE_STATS).allTextContents()).join('')}`);
+    }
+    return { title, files: files.toSorted() };
+  }
+
+  private async gitListReading(panel: Locator): Promise<GitListReading> {
+    const files: string[] = [];
+    for (const row of await panel.locator(CHANGES_ROW).all()) {
+      const badge = (await row.locator(CHANGES_BADGE).allTextContents()).join('');
+      const path = (await row.locator(CHANGES_PATH).allTextContents()).join('');
+      files.push(`${badge} ${path}`);
+    }
+    return {
+      count: squashed((await panel.locator(CHANGES_COUNT).allTextContents()).join('')),
+      files: files.toSorted(),
+      clean: (await panel.getByText(CHANGES_CLEAN, { exact: true }).count()) > 0,
+    };
+  }
+
+  private async expectDiff(
+    verb: string, label: string, panel: Locator, path: string, change: FileChange, alternative: FileChange | undefined, waitForRefresh: boolean,
+  ): Promise<void> {
+    const wanted = changedLinesOf(change);
+    const matches = (lines: ChangedLines, expected: ChangedLines) => sameRows(lines.added, expected.added) && sameRows(lines.removed, expected.removed);
+    await observe(`${label} to show its changed lines`, {
+      read: async () => {
+        if ((await panel.getByText(endingInPath(path)).count()) === 0) return undefined;
+        return diffChanges(panel);
+      },
+      matches: lines => matches(lines, wanted),
+      alternative: alternative && (lines => matches(lines, changedLinesOf(alternative))),
+      waitForRefresh,
+      difference: async lines => `${verb} opened ${label}, which shows:\n${describeChanges(lines)}\nbut wanted:\n${describeChanges(wanted)}\n${await this.describe()}`,
+    });
+  }
+
   async background(): Promise<void> {
     if (await this.questionShown()) throw new Error(`background() cannot move a command: ${QUESTION_PENDING}.\n${await this.describe()}`);
     if (await this.approvalShown()) throw new Error(`background() cannot move a command while an approval is pending; answer it with approve() or reject() first.\n${await this.describe()}`);
@@ -401,7 +1222,7 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     await this.wait('the command to move to the background', async () => ((await button.count()) === 0 ? true : undefined));
   }
 
-  async expectTask({ description, status, output }: TaskExpectation): Promise<void> {
+  async expectTask({ description, status, output }: TaskExpectation, control?: Control<readonly string[]>): Promise<void> {
     const pill = this.page.getByRole('button', { name: TASKS_PILL }).first();
     if ((await pill.count()) === 0) throw new Error(`expectTask() found no background tasks: the conversation shows no tasks button.\n${await this.describe()}`);
     const opened = (await pill.getAttribute('aria-pressed')) === 'true';
@@ -416,9 +1237,135 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
       if (shown !== RENDERER_TASK_STATUS[status]) {
         throw new Error(`expectTask() found ${JSON.stringify(description)} ${String(shown)}, not ${RENDERER_TASK_STATUS[status]}.\n${await this.describe()}`);
       }
-      if (output !== undefined) await this.expectTaskOutput(description, entry, output);
+      if (output !== undefined) await this.expectTaskOutput(description, entry, output, control);
     } finally {
       if (!opened && (await pill.getAttribute('aria-pressed')) === 'true') await this.press('expectTask()', 'the background tasks, to close them', pill);
+    }
+  }
+
+  async openTask(description: string): Promise<void> {
+    const verb = `openTask(${JSON.stringify(description)})`;
+    const pill = this.page.locator(`.dock-workbar${SHOWN}`).getByRole('button', { name: TASKS_PILL }).first();
+    if ((await pill.count()) === 0) throw new Error(`${verb} found no background tasks: the conversation shows no tasks button.\n${await this.describe()}`);
+    const opened = (await pill.getAttribute('aria-pressed')) === 'true';
+    if (!opened) await this.press(verb, 'the background tasks', pill);
+    const entry = this.page.locator(`.dock-work-panel${SHOWN}`).getByRole('button', { name: description, exact: true });
+    const count = await entry.count();
+    if (count !== 1) {
+      const names = await this.page.locator(`.dock-work-panel${SHOWN} ${TASK_NAMES}`).allTextContents();
+      if (!opened) await this.press(verb, 'the background tasks, to close them', pill);
+      throw new Error(`${verb} found ${count} tasks it can open as ${JSON.stringify(description)}; the task list shows ${JSON.stringify(names.map((name) => name.trim()))}.\n${await this.describe()}`);
+    }
+    await this.press(verb, description, entry);
+    if (!opened && (await pill.getAttribute('aria-pressed')) === 'true') await this.press(verb, 'the background tasks, to close them', pill);
+    const tab = this.page.getByRole('complementary', { name: DETAIL_PANEL }).getByRole('tab', { name: description, exact: true });
+    await this.wait(`the tab of ${JSON.stringify(description)} to open in the detail panel`, async () => ((await tab.getAttribute('aria-selected')) === 'true' ? true : undefined));
+  }
+
+  async expectTaskPanel({ description, output }: TaskPanelExpectation, control?: Control<readonly string[]>): Promise<void> {
+    const verb = `expectTaskPanel(${JSON.stringify(description)})`;
+    const panel = this.page.getByRole('complementary', { name: DETAIL_PANEL });
+    const tab = panel.getByRole('tab', { name: description, exact: true });
+    const selected = async (): Promise<boolean> => (await tab.count()) === 1 && (await tab.getAttribute('aria-selected')) === 'true';
+    if ((await this.settle(`the open tab of ${JSON.stringify(description)} in the detail panel`, selected)) === 'over' && !(await selected())) {
+      const tabs = await panel.getByRole('tab').allTextContents();
+      throw new Error(`${verb} found no open tab of the task in the detail panel; its tabs are ${JSON.stringify(tabs.map((name) => name.trim()))}.\n${await this.describe()}`);
+    }
+    await observe(`the open tab of ${JSON.stringify(description)} to show its whole output`, {
+      read: () => this.taskLines(panel, tab),
+      matches: lines => sameRows(lines, output.map(line => line.trim())),
+      alternative: control && (lines => sameRows(lines, control.against)),
+      difference: async lines => `${verb} wanted the output ${JSON.stringify(output)}, but the open tab shows ${JSON.stringify(lines)}.\n${await this.describe()}`,
+    });
+  }
+
+  private async taskLines(panel: Locator, tab: Locator): Promise<string[] | undefined> {
+    if ((await tab.count()) !== 1 || (await tab.getAttribute('aria-selected')) !== 'true') return undefined;
+    const content = panel.locator(`[data-panel-content]${SHOWN} ${TASK_OUTPUT}`);
+    return content.evaluateAll((areas, placeholder) => {
+      const area = areas.length === 1 ? areas[0] : undefined;
+      if (!area || area.querySelector(placeholder)) return undefined;
+      return [...area.children].map(row => row.textContent?.trim() ?? '');
+    }, TASK_OUTPUT_PLACEHOLDER);
+  }
+
+  async expectSubagents(agents: readonly SubagentExpectation[], control?: Control<readonly SubagentExpectation[]>): Promise<void> {
+    const verb = 'expectSubagents()';
+    const pill = this.page.locator(`.dock-workbar${SHOWN}`).getByRole('button', { name: SUBAGENT_PILL }).first();
+    const running = agents.filter(({ status }) => status === 'running').length;
+    const wanted = agents.length === 0 ? null : running === 0 ? 'Background Agent' : `Background Agent ${running} running`;
+    const label = async (): Promise<string | null> => ((await pill.count()) === 0 ? null : ((await pill.getAttribute('aria-label')) ?? (await pill.innerText()).trim()));
+    const button = (text: string | null): string => (text === null ? 'no Background Agent button' : `the button ${JSON.stringify(text)}`);
+    if ((await this.settle(`${button(wanted)} above the message input`, async () => (await label()) === wanted, [pill])) === 'over') {
+      throw new Error(`${verb} wanted ${button(wanted)}, but the conversation shows ${button(await label())}.\n${await this.describe()}`);
+    }
+    if (wanted === null) return;
+    const rows = (items: readonly SubagentExpectation[]) => items.map(({ description, status }) => `${description}: ${RENDERER_TASK_STATUS[status]}`).toSorted();
+    const listed = rows(agents);
+    const opened = (await pill.getAttribute('aria-pressed')) === 'true';
+    if (!opened) await this.press(verb, wanted, pill);
+    try {
+      await observe(`the background agents to be ${listed.join(', ')}`, {
+        read: () => this.page.locator(`.dock-work-panel${SHOWN} ${SUBAGENT_CARDS}`).evaluateAll((cards) =>
+          cards.map((card) => `${card.querySelector('.sg-name')?.textContent?.trim() ?? ''}: ${card.querySelector('.sg-state')?.textContent?.trim() ?? ''}`).toSorted(),
+        ),
+        matches: shown => sameRows(shown, listed),
+        alternative: control && (shown => sameRows(shown, rows(control.against))),
+        difference: async shown => `${verb} wanted the background agents ${JSON.stringify(listed)}, but the list shows ${JSON.stringify(shown)}.\n${await this.describe()}`,
+      });
+    } finally {
+      if (!opened && (await pill.getAttribute('aria-pressed')) === 'true') await this.press(verb, `${wanted}, to close it`, pill);
+    }
+  }
+
+  async expectSubagentConversation(description: string, { from, replies }: SubagentConversation, control?: Control<readonly string[]>): Promise<void> {
+    const verb = `expectSubagentConversation(${JSON.stringify(description)})`;
+    if (from === 'dock') {
+      const pill = this.page.locator(`.dock-workbar${SHOWN}`).getByRole('button', { name: SUBAGENT_PILL }).first();
+      if ((await pill.count()) === 0) throw new Error(`${verb} found no background agents to open: the conversation shows no Background Agent button.\n${await this.describe()}`);
+      const opened = (await pill.getAttribute('aria-pressed')) === 'true';
+      if (!opened) await this.press(verb, 'the background agents', pill);
+      const entry = this.page.locator(`.dock-work-panel${SHOWN}`).getByRole('button', { name: description, exact: true });
+      const count = await entry.count();
+      if (count !== 1) {
+        const names = await this.page.locator(`.dock-work-panel${SHOWN} ${SUBAGENT_CARDS} .sg-name`).allTextContents();
+        if (!opened) await this.press(verb, 'the background agents, to close them', pill);
+        throw new Error(`${verb} found ${count} background agents it can open as ${JSON.stringify(description)}; the list shows ${JSON.stringify(names.map((name) => name.trim()))}.\n${await this.describe()}`);
+      }
+      await this.press(verb, description, entry);
+      if (!opened && (await pill.getAttribute('aria-pressed')) === 'true') await this.press(verb, 'the background agents, to close them', pill);
+    } else {
+      const card = this.conversation()
+        .getByRole('button', { name: OPEN_SUBAGENT, exact: true })
+        .filter({ has: this.page.locator(SUBAGENT_CARD_TITLE, { hasText: wholly(description) }) });
+      const count = await card.count();
+      if (count !== 1) throw new Error(`${verb} found ${count} sub agent cards for ${JSON.stringify(description)} in the conversation that open its conversation.\n${await this.describe()}`);
+      await this.press(verb, description, card);
+    }
+    const panel = this.page.getByRole('complementary', { name: DETAIL_PANEL });
+    const tab = panel.getByRole('tab', { name: description, exact: true });
+    const flat = (text: string): string => text.replaceAll(/\s+/g, ' ').trim();
+    const wanted = replies.map(flat);
+    try {
+      await this.wait(`the tab of ${JSON.stringify(description)} to open in the detail panel`, async () => ((await tab.getAttribute('aria-selected')) === 'true' ? true : undefined));
+      await observe(`the conversation of ${JSON.stringify(description)} to show its replies`, {
+        read: async () => {
+          if ((await tab.getAttribute('aria-selected')) !== 'true') return undefined;
+          const texts = await panel.locator(`[data-panel-content]${SHOWN} :is(${MARKDOWN})`).evaluateAll(
+            (blocks, { markdown, skipped, row, disclosure }) =>
+              blocks
+                .filter((block) => block.parentElement?.closest(markdown) === null && block.closest(skipped) === null && (block.closest(row)?.querySelector(disclosure) ?? null) === null)
+                .map((block) => block.textContent ?? ''),
+            { markdown: MARKDOWN, skipped: SUBAGENT_PROMPT, row: ROW, disclosure: DISCLOSURE },
+          );
+          return texts.map(flat);
+        },
+        matches: shown => sameRows(shown, wanted),
+        alternative: control && (shown => sameRows(shown, control.against.map(flat))),
+        difference: async shown => `${verb} opened the conversation from the ${from === 'dock' ? 'background agent list' : 'sub agent card'}, but its replies are ${JSON.stringify(shown)}, not ${JSON.stringify(wanted)}.\n${await this.describe()}`,
+      });
+    } finally {
+      if ((await tab.count()) === 1) await this.press(verb, CLOSE_TAB, this.panelTabClose(tab));
     }
   }
 
@@ -442,14 +1389,46 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     }
   }
 
-  private async expectTaskOutput(description: string, entry: Locator, output: string): Promise<void> {
+  async expectTodos(todos: readonly TodoItem[], control?: Control<readonly TodoItem[]>): Promise<void> {
+    const verb = 'expectTodos()';
+    const wanted = todos.length === 0 ? null : `Progress ${todos.filter(({ status }) => status === 'done').length}/${todos.length}`;
+    const pill = this.page.locator(`.dock-workbar${SHOWN}`).getByRole('button', { name: TODO_PILL }).first();
+    const progress = async (): Promise<string | null> => ((await pill.count()) === 0 ? null : pill.getAttribute('aria-label'));
+    const button = (label: string | null): string => (label === null ? 'no to-do button' : `the to-do button ${JSON.stringify(label)}`);
+    if ((await this.settleConversation(`${button(wanted)} above the message input`, async () => (await progress()) === wanted, [pill])) === 'over') {
+      throw new Error(`${verb} wanted ${describeTodos(todos)}, but the conversation shows ${button(await progress())} where ${button(wanted)} belongs.\n${await this.describe()}`);
+    }
+    if (wanted === null) return;
+    const titles = todos.map(({ title }) => title);
+    const opened = (await pill.getAttribute('aria-pressed')) === 'true';
+    if (!opened) await this.press(verb, wanted, pill);
+    try {
+      await observe(`the to-do list to show ${titles.join(', ')}`, {
+        read: () => this.page.locator(TODO_TITLES).allTextContents().then(lines => lines.map(line => line.trim())),
+        matches: shown => sameRows(shown, titles),
+        alternative: control && (shown => sameRows(shown, control.against.map(item => item.title))),
+        difference: async shown => `${verb} wanted ${describeTodos(todos)}, but the list ${JSON.stringify(wanted)} opens shows ${shown.length === 0 ? 'no items' : shown.map(title => JSON.stringify(title)).join(', ')}.\n${await this.describe()}`,
+      });
+    } finally {
+      if (!opened && (await pill.getAttribute('aria-pressed')) === 'true') await this.press(verb, `${wanted}, to close it`, pill);
+    }
+  }
+
+  private async expectTaskOutput(description: string, entry: Locator, output: string, control?: Control<readonly string[]>): Promise<void> {
     await this.press('expectTask()', description, entry);
     const panel = this.page.getByRole('complementary', { name: DETAIL_PANEL });
-    const line = panel.getByText(output, { exact: true });
-    const found = await this.wait(`the output of ${JSON.stringify(description)} to show ${JSON.stringify(output)}`, async () => ((await line.count()) > 0 ? true : undefined)).catch(() => false);
-    const lines = (await panel.innerText({ timeout: TIMEOUTS.wait })).split('\n').map((text) => text.trim());
-    await this.press('expectTask()', 'Close tab', panel.getByRole('button', { name: 'Close tab', exact: true }).first());
-    if (!found) throw new Error(`expectTask() found ${JSON.stringify(description)}, but its output has no line ${JSON.stringify(output)}; it shows:\n${lines.join('\n')}\n${await this.describe()}`);
+    const tab = panel.getByRole('tab', { name: description, exact: true });
+    try {
+      await observe(`the output of ${JSON.stringify(description)} to show ${JSON.stringify(output)}`, {
+        read: () => this.taskLines(panel, tab),
+        matches: lines => lines.includes(output),
+        alternative: control && (lines => sameRows(lines, control.against)),
+        timeoutMs: TIMEOUTS.server,
+        difference: async lines => `expectTask() found ${JSON.stringify(description)}, but its output has no line ${JSON.stringify(output)}; it shows:\n${lines.join('\n')}\n${await this.describe()}`,
+      });
+    } finally {
+      if ((await tab.count()) === 1) await this.press('expectTask()', CLOSE_TAB, this.panelTabClose(tab));
+    }
   }
 
   async steerQueued(): Promise<void> {
@@ -465,16 +1444,7 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     const latest = await this.latestUserPosition();
     await this.press('steerQueued()', 'the message input', this.composer());
     await this.page.keyboard.press('ControlOrMeta+s');
-    this.steered.push(text);
-    const reached = async (): Promise<boolean> => {
-      if (await this.queueShown()) return false;
-      const message = this.userMessages(latest + 1, text).last();
-      if ((await message.count()) === 0) return false;
-      return (await message.locator(`.u-steer-receipt${SHOWN}.is-sending`).count()) === 0;
-    };
-    if ((await this.settle(`the queued message ${JSON.stringify(text)} to reach the running turn`, reached)) === 'over') {
-      throw new Error(`steerQueued() did not see ${JSON.stringify(text)} reach the turn before it ended.\n${await this.describe()}`);
-    }
+    await this.waitForSteer('steerQueued()', latest, text);
   }
 
   approve(options?: ApproveOptions): Promise<void> {
@@ -494,7 +1464,7 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     await this.wait(`the feedback box to hold ${JSON.stringify(feedback)}`, async () => ((await box.inputValue({ timeout: TIMEOUTS.wait })) === feedback ? true : undefined));
     const submit = await this.page.getByRole('button', { name: 'Reject with feedback', exact: true }).elementHandle({ timeout: TIMEOUTS.wait });
     if (submit === null) throw new Error(`rejectWithFeedback() lost the approval before it could send the reason.\n${await this.describe()}`);
-    await submit.click({ timeout: TIMEOUTS.wait });
+    await (await reach(submit)).click({ timeout: TIMEOUTS.wait });
     await submit.waitForElementState('hidden', { timeout: TIMEOUTS.server });
   }
 
@@ -503,6 +1473,7 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     const ask = await this.pendingAsk(`an approval for ${wanted}`);
     if (ask === undefined) throw new Error(`expectApproval() found no approval for ${wanted}: the turn ended without asking for one.\n${await this.describe()}`);
     if (ask === 'question') throw new Error(`expectApproval() found no approval for ${wanted}: ${QUESTION_PENDING}.\n${await this.describe()}`);
+    if (ask === 'plan') throw new Error(`expectApproval() found no approval for ${wanted}: ${PLAN_REVIEW_PENDING}.\n${await this.describe()}`);
     const lines = (await this.approvalCard().innerText({ timeout: TIMEOUTS.wait }))
       .split('\n')
       .map((line) => line.trim())
@@ -510,11 +1481,56 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     if (!cardShows(lines, expectation, this.workspace)) {
       throw new Error(`expectApproval() found an approval, but it does not show ${wanted}. The approval shows:\n${lines.join('\n')}\n${await this.describe()}`);
     }
+    const from = cardSubagent(lines);
+    if (expectation.from !== undefined && from !== expectation.from) {
+      throw new Error(`expectApproval() found the approval, but ${wrongSubagent(expectation.from, from)}. The approval shows:\n${lines.join('\n')}\n${await this.describe()}`);
+    }
     const shown = cardChanges(lines);
     const missing = missingChanges(expectation, shown);
     if (missing.length > 0) {
       throw new Error(`expectApproval() found the approval, but its change does not show ${missing.join(', ')}. The change shows:\n${describeChanges(shown)}\n${await this.describe()}`);
     }
+  }
+
+  async approvePlan(approach?: string): Promise<void> {
+    const card = await this.pendingPlanReview('approvePlan()');
+    const approaches = (await card.locator(PLAN_APPROACH_LABEL).allInnerTexts()).map((label) => label.trim());
+    const offered = approaches.map((label) => JSON.stringify(label)).join(', ');
+    if (approach === undefined) {
+      if (approaches.length > 0) throw new Error(`approvePlan() found no approach "${APPROVE_PLAN}" to approve: the plan review offers the approaches ${offered}; name the one to approve.\n${await this.describe()}`);
+      await this.answerPlanReview('approvePlan()', card.getByRole('button', { name: APPROVE_PLAN, exact: true }));
+      return;
+    }
+    if (!approaches.includes(approach)) {
+      const reason = approaches.length === 0 ? `the plan review offers no approaches, only ${JSON.stringify(APPROVE_PLAN)}` : `the plan review offers ${offered}`;
+      throw new Error(`approvePlan() found no approach ${JSON.stringify(approach)} to approve: ${reason}.\n${await this.describe()}`);
+    }
+    await this.answerPlanReview('approvePlan()', card.getByRole('button', { name: new RegExp(`^\\d+ ${containing(approach).source}(?: |$)`) }));
+  }
+
+  async revisePlan(feedback: string): Promise<void> {
+    const card = await this.pendingPlanReview('revisePlan()');
+    await this.press('revisePlan()', REVISE_PLAN, card.getByRole('button', { name: REVISE_PLAN, exact: true }));
+    const box = this.page.getByRole('textbox', { name: FEEDBACK_BOX, exact: true });
+    await this.press('revisePlan()', 'the feedback box', box);
+    await this.page.keyboard.type(feedback);
+    await this.wait(`the feedback box to hold ${JSON.stringify(feedback)}`, async () => ((await box.inputValue({ timeout: TIMEOUTS.wait })) === feedback ? true : undefined));
+    await this.answerPlanReview('revisePlan()', this.page.getByRole('button', { name: 'Reject with feedback', exact: true }));
+  }
+
+  async rejectPlanAndExit(): Promise<void> {
+    const card = await this.pendingPlanReview('rejectPlanAndExit()');
+    await this.answerPlanReview('rejectPlanAndExit()', card.getByRole('button', { name: REJECT_AND_EXIT, exact: true }));
+  }
+
+  async expectPlanReview(text: string, control?: Control<readonly string[]>): Promise<void> {
+    const card = await this.pendingPlanReview('expectPlanReview()');
+    await observe(`the plan review to show ${JSON.stringify(text)}`, {
+      read: () => card.innerText({ timeout: TIMEOUTS.wait }),
+      matches: shown => squashed(shown).includes(squashed(text)),
+      alternative: control && (shown => control.against.every(line => squashed(shown).includes(squashed(line)))),
+      difference: async shown => `expectPlanReview() found the plan review, but it does not show ${JSON.stringify(text)}. The plan review shows:\n${shown}\n${await this.describe()}`,
+    });
   }
 
   async answer(option: string): Promise<void> {
@@ -529,6 +1545,23 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     const recorded = await this.collectedAnswers(option);
     await this.press('answer()', option, choice);
     await this.submitAnswer('answer()', card, option, recorded);
+  }
+
+  async answerSeveral(options: readonly string[]): Promise<void> {
+    const card = await this.singleQuestion('answerSeveral()');
+    for (const option of options) {
+      const choice = card.getByText(option, { exact: true });
+      if ((await choice.count()) !== 1) {
+        throw new Error(`answerSeveral() found no option ${JSON.stringify(option)} on the question card. The card shows:\n${await this.cardLines(card)}\n${await this.describe()}`);
+      }
+    }
+    if ((await card.locator('label').filter({ hasText: options[0] }).locator('svg').count()) === 0) {
+      throw new Error(`answerSeveral() answers one question that lets the user pick several options.\n${await this.describe()}`);
+    }
+    const answer = new Intl.ListFormat('en-US', { type: 'conjunction' }).format(options);
+    const recorded = await this.collectedAnswers(answer);
+    for (const option of options) await this.press('answerSeveral()', option, card.getByText(option, { exact: true }));
+    await this.submitAnswer('answerSeveral()', card, answer, recorded);
   }
 
   async answerOther(text: string): Promise<void> {
@@ -546,7 +1579,7 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     const dismissed = await this.dismissedQuestions();
     const pressed = await card.getByRole('button', { name: DISMISS, exact: true }).last().elementHandle({ timeout: TIMEOUTS.wait });
     if (pressed === null) throw new Error(`dismissQuestion() lost the question before it could dismiss it.\n${await this.describe()}`);
-    await pressed.click({ timeout: TIMEOUTS.wait });
+    await (await reach(pressed)).click({ timeout: TIMEOUTS.wait });
     await pressed.waitForElementState('hidden', { timeout: TIMEOUTS.server });
     await this.wait('the conversation to record that the question was dismissed', async () => ((await this.dismissedQuestions()) > dismissed ? true : undefined));
   }
@@ -575,8 +1608,12 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     const choice = menu.getByRole('menuitemradio', { name, exact: true });
     if ((await choice.count()) === 0) {
       const offered = (await menu.getByRole('menuitemradio').allTextContents()).map(squashed);
-      await this.closeModelMenu('switchModel()', this.thinkingRow(menu));
-      throw new Error(`switchModel() asked for ${JSON.stringify(name)}, but the model menu offers only ${JSON.stringify(offered)}.\n${await this.describe()}`);
+      const tried = await this.showModelOfAnotherProvider(menu, choice);
+      if ((await choice.count()) === 0) {
+        await this.closeModelMenu('switchModel()', this.thinkingRow(menu));
+        const elsewhere = tried.length === 0 ? '' : `, and none of the other providers (${JSON.stringify(tried)}) lists it`;
+        throw new Error(`switchModel() asked for ${JSON.stringify(name)}, but the model menu offers only ${JSON.stringify(offered)}${elsewhere}.\n${await this.describe()}`);
+      }
     }
     await this.press('switchModel()', name, choice);
     await this.wait(`the model menu to mark ${name} as chosen`, async () => ((await choice.getAttribute('aria-checked')) === 'true' ? true : undefined));
@@ -585,6 +1622,306 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
       const now = await this.modelName();
       return now === name || now?.startsWith(`${name}${MODEL_SUFFIX}`) === true ? true : undefined;
     });
+  }
+
+  async editGlobalInstructions(previous: string, draft: string, action: 'save' | 'discard'): Promise<void> {
+    const verb = 'editGlobalInstructions()';
+    const settings = await this.openSettings(verb, AGENT_SETTINGS);
+    const open = settings.getByRole('button', { name: /^Global AGENTS\.md\b/ });
+    const editor = settings.getByRole('textbox', { name: GLOBAL_INSTRUCTIONS, exact: true });
+    const save = settings.getByRole('button', { name: 'Save', exact: true });
+    const dirty = settings.getByText('Unsaved changes', { exact: true });
+    const back = settings.getByRole('button', { name: `Back to ${AGENT_SETTINGS}`, exact: true });
+    await this.press(verb, GLOBAL_INSTRUCTIONS, open);
+    const loaded = await editor.inputValue({ timeout: TIMEOUTS.wait });
+    if (loaded !== previous || draft === loaded) {
+      await this.closeSettings(verb, settings);
+      throw new Error(`${verb} ${loaded === previous ? 'would not change the instructions' : 'found different saved instructions'}.`);
+    }
+
+    await this.fill(verb, GLOBAL_INSTRUCTIONS, editor, draft);
+    await this.wait('the draft to appear as unsaved', async () =>
+      (await editor.inputValue()) === draft && (await save.isEnabled()) && (await dirty.isVisible()) ? true : undefined,
+    );
+    if (action === 'save') {
+      await this.press(verb, 'Save', save);
+      await this.wait('the saved draft to become clean', async () =>
+        (await save.isDisabled()) && !(await dirty.isVisible()) && (await editor.inputValue()) === draft ? true : undefined,
+      );
+    } else {
+      const dialog = this.page.getByRole('dialog', { name: 'Discard unsaved changes', exact: true });
+      await this.press(verb, 'Back', back);
+      await this.press(verb, CANCEL, dialog.getByRole('button', { name: CANCEL, exact: true }));
+      await this.wait('Cancel to keep the unsaved text', async () =>
+        !(await dialog.isVisible()) && (await editor.inputValue()) === draft && (await save.isEnabled()) ? true : undefined,
+      );
+      await this.press(verb, 'Back', back);
+      await this.press(verb, 'Discard changes', dialog.getByRole('button', { name: 'Discard changes', exact: true }));
+      await this.press(verb, GLOBAL_INSTRUCTIONS, open);
+      if (await editor.inputValue({ timeout: TIMEOUTS.wait }) !== previous) throw new Error(`${verb} lost the saved instructions after discarding a draft.`);
+    }
+    await this.closeSettings(verb, settings);
+  }
+
+  async setSubagentModel(name: string): Promise<void> {
+    const verb = 'setSubagentModel()';
+    const settings = await this.openSettings(verb, AGENT_SETTINGS);
+    const picker = settings.getByRole('combobox', { name: SUBAGENT_MODELS, exact: true });
+    await this.press(verb, 'the subagent model picker', picker);
+    const models = this.page.getByRole('listbox', { name: SUBAGENT_MODELS, exact: true });
+    const options = models.getByRole('option');
+    const selected = models.getByRole('option', { selected: true });
+    const candidates = options.and(this.page.locator(':not(.sm-picker__option--all)')).filter({ hasNotText: /^Follow current session$/ });
+    const choice = candidates.and(models.getByRole('option', { name, exact: true }));
+    await this.wait('the subagent model picker to list candidates', async () => (await candidates.count()) > 0 || undefined);
+
+    const offered = (await candidates.allTextContents()).map(squashed);
+    const matches = await choice.count();
+    const exclusive = async () => (await selected.count()) === 1 && (await selected.and(choice).count()) === 1;
+    if (matches !== 1 || (await exclusive())) {
+      await this.press(verb, 'the open subagent model picker', picker);
+      await this.closeSettings(verb, settings);
+      const problem = matches === 1 ? 'that is already the subagent model' : matches === 0 ? `the picker offers only ${JSON.stringify(offered)}` : 'the name matches multiple models';
+      throw new Error(`${verb} asked for ${JSON.stringify(name)}, but ${problem}.\n${await this.describe()}`);
+    }
+
+    for (const option of await options.all()) {
+      if ((await option.and(choice).count()) !== 0 || (await option.and(selected).count()) === 0) continue;
+      await this.press(verb, 'a previous subagent model selection', option);
+      await this.wait('the previous candidate to be deselected', async () => (await option.getAttribute('aria-selected')) === 'false' || undefined);
+    }
+    if ((await choice.and(selected).count()) === 0) await this.press(verb, JSON.stringify(name), choice);
+    await this.wait(`only ${JSON.stringify(name)} to be selected`, async () => (await exclusive()) || undefined);
+    await this.press(verb, 'the open subagent model picker', picker);
+    await this.wait('the picker to close with the chosen model', async () => (!(await models.isVisible()) && squashed(await picker.textContent()) === name) || undefined);
+    await this.closeSettings(verb, settings);
+  }
+
+  async installPlugin(name: string, { asksToAuthorize }: InstallPluginOptions = {}): Promise<void> {
+    const extensions = await this.openPlugins('installPlugin()', 'marketplace');
+    try {
+      const row = await this.pluginRow('installPlugin()', extensions, name, 'marketplace');
+      const install = row.getByRole('button', { name: INSTALL_PLUGIN, exact: true });
+      if ((await install.count()) === 0) {
+        throw new Error(`installPlugin() found ${JSON.stringify(name)} already installed: the row has no ${JSON.stringify(INSTALL_PLUGIN)} button and reads ${JSON.stringify(squashed((await row.textContent()) ?? ''))}.\n${await this.describe()}`);
+      }
+      await (await reach(row)).hover({ timeout: TIMEOUTS.wait });
+      await this.press('installPlugin()', `${INSTALL_PLUGIN} on ${name}`, install);
+      const failure = await this.wait(`${name} to finish installing`, async () => {
+        if (await extensions.getByRole('tab', { name: MCP_TAB, exact: true, selected: true }).isVisible()) return [];
+        const error = row.getByRole('alert');
+        if ((await error.count()) > 0) return (await error.allTextContents()).map(squashed);
+        return (await row.getByRole('switch', { name: PLUGIN_ENABLED, exact: true }).isVisible()) && (await install.count()) === 0 ? [] : undefined;
+      });
+      if (failure.length > 0) throw new Error(`installPlugin() saw ${name} fail to install: ${JSON.stringify(failure)}\n${await this.describe()}`);
+      if (asksToAuthorize !== undefined) await this.openAuthorizationPage('installPlugin()', asksToAuthorize);
+    } finally {
+      await this.closePlugins('installPlugin()', extensions);
+    }
+  }
+
+  async setPluginEnabled(name: string, enabled: boolean): Promise<void> {
+    const verb = 'setPluginEnabled()';
+    const extensions = await this.openPlugins(verb, 'installed');
+    try {
+      const row = await this.pluginRow(verb, extensions, name, 'installed');
+      const toggle = row.getByRole('switch', { name: PLUGIN_ENABLED, exact: true });
+      const wanted = String(enabled);
+      if ((await toggle.getAttribute('aria-checked', { timeout: TIMEOUTS.wait })) === wanted) {
+        throw new Error(`${verb} asked to turn ${name} ${enabled ? 'on' : 'off'}, but it is already ${enabled ? 'on' : 'off'}.\n${await this.describe()}`);
+      }
+      await this.press(verb, `the ${JSON.stringify(PLUGIN_ENABLED)} switch of ${name}`, toggle);
+      const failure = await this.wait(`the ${JSON.stringify(PLUGIN_ENABLED)} switch of ${name} to turn ${enabled ? 'on' : 'off'}`, async () => {
+        const error = row.getByRole('alert');
+        if ((await error.count()) > 0) return (await error.allTextContents()).map(squashed);
+        return (await toggle.getAttribute('aria-checked')) === wanted && (await toggle.isEnabled()) ? [] : undefined;
+      });
+      if (failure.length > 0) throw new Error(`${verb} saw ${name} fail to turn ${enabled ? 'on' : 'off'}: ${JSON.stringify(failure)}\n${await this.describe()}`);
+    } finally {
+      await this.closePlugins(verb, extensions);
+    }
+  }
+
+  async uninstallPlugin(name: string): Promise<void> {
+    const verb = 'uninstallPlugin()';
+    const extensions = await this.openPlugins(verb, 'installed');
+    const confirm = this.page.getByRole('dialog', { name: UNINSTALL_PLUGIN_CONFIRM, exact: true });
+    try {
+      const row = await this.pluginRow(verb, extensions, name, 'installed');
+      await (await reach(row)).hover({ timeout: TIMEOUTS.wait });
+      await this.press(verb, `${JSON.stringify(PLUGIN_MORE_ACTIONS)} on ${name}`, row.getByRole('button', { name: PLUGIN_MORE_ACTIONS, exact: true }));
+      await this.press(verb, `${JSON.stringify(UNINSTALL_PLUGIN_MENU_ITEM)} in the menu of ${name}`, this.page.getByRole('menuitem', { name: UNINSTALL_PLUGIN_MENU_ITEM, exact: true }));
+      await this.wait(`the ${JSON.stringify(UNINSTALL_PLUGIN_CONFIRM)} confirmation`, async () => ((await confirm.isVisible()) ? true : undefined));
+      await this.press(verb, `${JSON.stringify(UNINSTALL_PLUGIN)} in the confirmation`, confirm.getByRole('button', { name: UNINSTALL_PLUGIN, exact: true }));
+      const failure = await this.wait(`${name} to leave the installed plugins`, async () => {
+        const error = row.getByRole('alert');
+        if ((await error.count()) > 0) return (await error.allTextContents()).map(squashed);
+        return (await row.count()) === 0 && !(await confirm.isVisible()) ? [] : undefined;
+      });
+      if (failure.length > 0) throw new Error(`${verb} saw ${name} fail to uninstall: ${JSON.stringify(failure)}\n${await this.describe()}`);
+    } finally {
+      if (await confirm.isVisible()) {
+        await this.page.keyboard.press('Escape');
+        await this.wait('the uninstall confirmation to close', async () => ((await confirm.isVisible()) ? undefined : true));
+      }
+      await this.closePlugins(verb, extensions);
+    }
+  }
+
+  async authorizeMcp(server: string): Promise<void> {
+    const verb = 'authorizeMcp()';
+    const asked = mcpAuthorizationAsked(server);
+    const cards = this.conversation().locator(MCP_AUTH_CARD);
+    const card = cards.filter({ hasText: server }).last();
+    const status = card.getByRole('status');
+    const shown = await this.wait(`the conversation to ask the user to authorize ${server} in the browser`, async () => {
+      if (await this.approvalShown()) return { approval: true as const };
+      const asking = (await cards.getByRole('status').allTextContents()).map(squashed).filter((text) => /^Authorize .+ in your browser\.$/u.test(text) && text !== asked);
+      if (asking.length > 0) return { others: asking };
+      if ((await card.count()) === 0) return (await this.idle()) ? { idle: true as const } : undefined;
+      const text = squashed(await status.textContent());
+      return text === asked || MCP_AUTH_ENDINGS.some((ending) => text.includes(ending)) ? { text } : undefined;
+    });
+    if ('approval' in shown) throw new Error(`${verb} found an approval pending before the conversation asked to authorize ${server}; answer it with approve() or reject() first.\n${await this.describe()}`);
+    if ('others' in shown) throw new Error(`${verb} wanted to authorize ${server}, but the conversation asks ${JSON.stringify(shown.others)}.\n${await this.describe()}`);
+    if ('idle' in shown) throw new Error(`${verb} found the turn over without the conversation asking to authorize ${server}.\n${await this.describe()}`);
+    if (shown.text !== asked) throw new Error(`${verb} expected the card of ${server} to say ${JSON.stringify(asked)}, but it says ${JSON.stringify(shown.text)}.\n${await this.describe()}`);
+    const url = squashed(await card.locator(MCP_AUTH_URL).textContent());
+    if (!/^https?:\/\//u.test(url)) throw new Error(`${verb} expected the card of ${server} to show the authorization link, but it shows ${JSON.stringify(url)}.\n${await this.describe()}`);
+    const before = this.browser.opened().filter((opened) => opened === url).length;
+    await this.press(verb, `${JSON.stringify(OPEN_MCP_AUTHORIZATION)} on the card of ${server}`, card.getByRole('button', { name: OPEN_MCP_AUTHORIZATION, exact: true }));
+    await this.wait(`the browser to open the authorization page the card of ${server} links to`, async () => (this.browser.opened().filter((opened) => opened === url).length > before ? true : undefined));
+    await this.approveAuthorizationPage(verb, url, server);
+    const connected = mcpConnected(server);
+    const ended = await this.wait(`the card of ${server} to say the product connected to it`, async () => {
+      const text = squashed(await status.textContent());
+      return text === connected || MCP_AUTH_ENDINGS.some((ending) => text.includes(ending)) ? text : undefined;
+    });
+    if (ended !== connected) throw new Error(`${verb} approved the authorization page of ${server}, but the card says ${JSON.stringify(ended)} instead of ${JSON.stringify(connected)}.\n${await this.describe()}`);
+  }
+
+  async closeAuthorizationPage(app: string): Promise<void> {
+    await this.browser.close(await this.openAuthorizationPage('closeAuthorizationPage()', app));
+  }
+
+  private async openAuthorizationPage(verb: string, app: string): Promise<string> {
+    const wanted = authorizationPageTitle(app);
+    const result = await this.wait(`the browser to show the authorization page of ${app}`, async () => {
+      const titles: string[] = [];
+      for (const opened of this.browser.opened().toReversed()) {
+        if (opened === this.page.url() || !/^https?:\/\//u.test(opened) || this.isSignInPage(opened)) continue;
+        const title = await this.browser.title(opened);
+        if (title === wanted) return { url: opened };
+        titles.push(title);
+      }
+      return titles.length > 0 && titles.every((title) => /^Authorize \S/u.test(title)) ? { titles } : undefined;
+    });
+    if (result.url === undefined) {
+      throw new Error(`${verb} expected ${JSON.stringify(wanted)}, but the browser shows ${JSON.stringify(result.titles)}.\n${await this.describe()}`);
+    }
+    return result.url;
+  }
+
+  async connectPluginApp(plugin: string, app: string): Promise<void> {
+    const verb = 'connectPluginApp()';
+    const extensions = await this.openPlugins(verb, 'installed');
+    try {
+      const row = await this.pluginRow(verb, extensions, plugin, 'installed');
+      await this.press(verb, `the details of ${plugin}`, row.locator(PLUGIN_ROW_MAIN));
+      const apps = extensions.locator(PLUGIN_DETAILS).locator(PLUGIN_CAPABILITY_GROUP).filter({ has: this.page.getByRole('heading', { name: /^MCP/u }) });
+      const item = apps.locator(PLUGIN_APP).filter({ has: this.page.locator(PLUGIN_APP_NAME).getByText(app, { exact: true }) });
+      const connect = item.getByRole('button', { name: CONNECT_PLUGIN_APP, exact: true });
+      const connected = item.getByText(PLUGIN_APP_CONNECTED, { exact: true });
+      const offered = await this.wait(`the details of ${plugin} to offer ${JSON.stringify(CONNECT_PLUGIN_APP)} for its app ${app}`, async () => {
+        if ((await item.count()) !== 1) return undefined;
+        if (await connect.isVisible()) return 'connect' as const;
+        return (await connected.isVisible()) ? ('connected' as const) : undefined;
+      });
+      if (offered === 'connected') throw new Error(`${verb} found ${app} of ${plugin} connected already: the details show ${JSON.stringify(PLUGIN_APP_CONNECTED)} instead of ${JSON.stringify(CONNECT_PLUGIN_APP)}.\n${await this.describe()}`);
+      const before = new Set(this.browser.opened());
+      await this.press(verb, `${JSON.stringify(CONNECT_PLUGIN_APP)} for ${app}`, connect);
+      const url = await this.wait(`the browser to open the authorization page of ${app}`, () =>
+        Promise.resolve(this.browser.opened().find((opened) => !before.has(opened) && /^https?:\/\//u.test(opened))),
+      );
+      await this.approveAuthorizationPage(verb, url, app);
+      const failed = await this.wait(`the details of ${plugin} to show ${app} as ${JSON.stringify(PLUGIN_APP_CONNECTED)}`, async () => {
+        const alert = item.getByRole('alert');
+        if ((await alert.count()) > 0) return (await alert.allTextContents()).map(squashed);
+        return (await connected.isVisible()) ? [] : undefined;
+      });
+      if (failed.length > 0) throw new Error(`${verb} approved the authorization page of ${app}, but the details of ${plugin} say ${JSON.stringify(failed)}.\n${await this.describe()}`);
+    } finally {
+      await this.closePlugins(verb, extensions);
+    }
+  }
+
+  private async approveAuthorizationPage(verb: string, url: string, server: string): Promise<void> {
+    const title = await this.browser.title(url);
+    if (title !== authorizationPageTitle(server)) {
+      throw new Error(`${verb} expected the browser to show the authorization page of ${server}, but the page at ${url} is titled ${JSON.stringify(title)}.\n${await this.describe()}`);
+    }
+    await this.browser.approve(url);
+  }
+
+  private isSignInPage(url: string): boolean {
+    return this.kimi?.account.signIns().some((login) => opensVerification(url, login)) === true;
+  }
+
+  private async openPlugins(verb: string, tab: 'marketplace' | 'installed'): Promise<Locator> {
+    if (!(await this.idle())) {
+      throw new Error(`${verb} needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
+    }
+    const extensions = this.page.locator(EXTENSIONS_PAGE);
+    if (!(await extensions.isVisible())) {
+      await this.press(verb, `the ${EXTENSIONS_ENTRY} button`, this.page.getByRole('button', { name: EXTENSIONS_ENTRY, exact: true }).first());
+      await this.wait(`the ${EXTENSIONS_ENTRY} page to open`, async () => ((await extensions.isVisible()) ? true : undefined));
+    }
+    const tabName = tab === 'marketplace' ? MARKETPLACE_TAB : INSTALLED_TAB;
+    await this.press(verb, `the ${tabName} tab`, extensions.getByRole('tab', { name: tabName, exact: true }));
+    if (tab === 'installed') {
+      const pluginsTab = extensions.getByRole('tab', { name: PLUGINS_TAB, exact: true });
+      await this.wait(`the ${PLUGINS_TAB} tab to appear`, async () => ((await pluginsTab.isVisible()) ? true : undefined));
+      if ((await pluginsTab.getAttribute('aria-selected')) !== 'true') {
+        await this.press(verb, `the ${PLUGINS_TAB} tab`, pluginsTab);
+      }
+    }
+    return extensions;
+  }
+
+  private async closePlugins(verb: string, extensions: Locator): Promise<void> {
+    const details = extensions.locator(PLUGIN_DETAILS);
+    if (await details.isVisible()) {
+      await this.press(verb, 'the Back button in the plugin details', extensions.locator('.plugin-details__header').getByRole('button', { name: 'Back', exact: true }));
+      await this.wait('the plugin details to close', async () => ((await details.isVisible()) ? undefined : true));
+    }
+    const entry = this.page.getByRole('button', { name: EXTENSIONS_ENTRY, exact: true }).first();
+    const openedBefore = new Set(this.browser.opened());
+    await this.press(verb, `the ${EXTENSIONS_ENTRY} button`, entry);
+    if (this.browser.opened().some((opened) => !openedBefore.has(opened))) {
+      let closed = true;
+      try {
+        await until(`the ${EXTENSIONS_ENTRY} page to close`, async () => ((await extensions.isVisible()) ? undefined : true), { timeoutMs: REVEAL_MS });
+      } catch {
+        closed = false;
+      }
+      if (!closed) {
+        await this.page.bringToFront();
+        await this.press(verb, `the ${EXTENSIONS_ENTRY} button`, entry);
+      }
+    }
+    await this.wait('the extensions page to close and the message input to come back', async () => (!(await extensions.isVisible()) && (await this.composer().isVisible()) ? true : undefined));
+  }
+
+  private async pluginRow(verb: string, settings: Locator, name: string, view: PluginView): Promise<Locator> {
+    const named = settings.locator(PLUGIN_ROW).filter({ has: this.page.locator(PLUGIN_ROW_NAME).getByText(name, { exact: true }) });
+    const label = `the ${view === 'marketplace' ? 'marketplace' : 'installed plugins'} to list ${JSON.stringify(name)}`;
+    const listing = await this.wait(label, () => readPlugins(settings, view));
+    if ('error' in listing) throw new Error(`${verb} saw the plugins list fail to load: ${JSON.stringify(listing.error)}\n${await this.describe()}`);
+    if (!listing.names.includes(name)) {
+      throw new MissingPlugin(verb, view, name, listing.names, await this.describe());
+    }
+    if ((await named.count()) !== 1) throw new Error(`${verb} cannot identify a unique row for ${JSON.stringify(name)}.\n${await this.describe()}`);
+    return named;
   }
 
   async setThinkingEffort(effort: string): Promise<void> {
@@ -599,7 +1936,7 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
       throw new Error(`setThinkingEffort() asked for ${JSON.stringify(effort)}, but ${problem}.\n${await this.describe()}`);
     }
     try {
-      await row.hover({ timeout: TIMEOUTS.wait });
+      await (await reach(row)).hover({ timeout: TIMEOUTS.wait });
     } catch (cause) {
       throw new Error(`setThinkingEffort() could not point at the ${THINKING_ROW} row: ${reasonOf(cause)}\n${await this.describe()}`, { cause });
     }
@@ -618,22 +1955,25 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     await this.wait(`the model button to show ${expected}`, async () => ((await this.modelName()) === expected ? true : undefined));
   }
 
-  async stop(): Promise<void> {
+  async stop(evidence?: DriverEvidence): Promise<void> {
     if (await this.questionShown()) {
       throw new Error(
         `stop() cannot stop the turn: ${QUESTION_PENDING}. Esc on the question card dismisses it and the card hides the Interrupt button, so a user has no way to stop the turn without answering.\n${await this.describe()}`,
       );
     }
     if (await this.approvalShown()) {
-      await this.stopWhileAsking();
+      await this.stopWhileAsking(evidence);
+      if (evidence) evidence.observed = 'stopped';
       return;
     }
     if (await this.idle()) throw new Error(`stop() needs a running turn, but the product is idle.\n${await this.describe()}`);
     await this.press('stop()', 'Interrupt', this.interruptButton());
+    if (evidence) evidence.input = 'interrupt-click';
     const replied = await this.wait('the turn to stop', async () => ((await this.idle()) ? (await this.turnItems().count()) > 0 : undefined));
     if (replied && (await this.stoppedMarkOutcome()) === 'over') {
       throw new Error(`stop() did not interrupt the turn: it ended on its own before the stop took effect.\n${await this.describe()}`);
     }
+    if (evidence) evidence.observed = 'stopped';
   }
 
   async expectStopped(): Promise<void> {
@@ -643,22 +1983,40 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
   }
 
   async waitIdle(): Promise<void> {
-    const ask = await this.pendingAsk('the turn to end');
+    const pending = this.continuation;
+    let ask: Ask | undefined;
+    const label = pending ? 'a new reply, failure or stop after Continue' : 'the turn to end';
+    await this.settle(label, async () => {
+      ask = await this.askShown();
+      return ask !== undefined || (pending !== undefined && this.openSessionId() !== pending.session);
+    }, [], async () => {
+      if (!(await this.idle())) return false;
+      if (!pending) return true;
+      if ((await this.failureCards().count()) > 0 || (await this.stoppedMarks()) > pending.stops) return true;
+      const replies = await this.replyTexts();
+      return replies.length > pending.replies.length || replies.some(text => !pending.replies.includes(text));
+    });
+    if (pending && (this.openSessionId() !== pending.session || (await this.latestPromptId()) !== pending.prompt)) {
+      throw new Error(`waitIdle() lost the original conversation after Continue.\n${await this.describe()}`);
+    }
     if (ask === 'question') throw new Error(`waitIdle() found the turn waiting: ${QUESTION_PENDING}.\n${await this.describe()}`);
     if (ask === 'approval') throw new Error(`waitIdle() found a pending approval; answer it with approve() or reject() first.\n${await this.describe()}`);
+    if (ask === 'plan') throw new Error(`waitIdle() found the turn waiting: ${PLAN_REVIEW_PENDING}.\n${await this.describe()}`);
+    this.continuation = undefined;
   }
 
   async expectTool(expectation: ToolExpectation): Promise<void> {
     const wanted = describeTool(expectation);
     const stuck: string[] = [];
     let waitingForApproval = false;
-    const settled = await this.settle(`the tool ${wanted}`, async () => {
+    const observation = this.settleConversation(`the tool ${wanted}`, async () => {
       if (expectation.status === 'running' && (await this.idle()) && !(await this.approvalShown())) return false;
-      stuck.push(...(await this.unfoldGroups(expectation.name === 'WaitFor' ? this.turnWithSteered() : this.turnItems())));
+      stuck.push(...(await this.unfoldGroups(expectation.name === 'TaskOutput' ? this.turnWithSteered() : this.turnItems())));
       if (await this.showsTool(expectation, stuck)) return true;
       waitingForApproval = expectation.status === 'running' && (await this.approvalShown());
       return waitingForApproval;
     });
+    const settled = await withToolDiagnostics(stuck, observation);
     if (waitingForApproval) {
       throw new Error(`expectTool() cannot find a running command while an approval is pending; answer it with approve() or reject() first.\n${await this.describe()}`);
     }
@@ -668,28 +2026,30 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     }
   }
 
-  async expectReply(text: string): Promise<void> {
-    const settled = await this.settle(
+  async expectReply(text: string, evidence?: DriverEvidence): Promise<void> {
+    const settled = await this.settleConversation(
       `the reply ${JSON.stringify(text)}`,
-      async () => (await this.replies().filter({ hasText: containing(text) }).count()) > 0,
+      () => this.shows(this.replies(), containing(text), text),
     );
-    if (settled === 'over') {
+    if (settled === 'over' && !(await this.revealed('expectReply()', this.replies(), containing(text), text, evidence))) {
+      if (evidence) evidence.observed = 'reply-missing';
       throw new Error(`expectReply() did not find ${JSON.stringify(text)} in an assistant reply. The turn ended and it shows:\n${await this.describe()}`);
     }
     const flat = (value: string): string => value.replaceAll(/\s+/g, ' ').trim();
     const times = (await this.replies().allTextContents()).reduce((sum, reply) => sum + flat(reply).split(flat(text)).length - 1, 0);
+    if (evidence && times > 0) evidence.observed = times > 1 ? 'reply-repeated' : 'reply-found';
     if (times > 1) {
       throw new Error(`expectReply() found ${JSON.stringify(text)} ${times} times in the replies of this turn; it must appear exactly once.\n${await this.describe()}`);
     }
   }
 
   async expectError(text: string): Promise<void> {
-    const settled = await this.settle(
+    const settled = await this.settleConversation(
       `a failure that mentions ${JSON.stringify(text)}`,
-      async () => (await this.failureCards().filter({ hasText: containing(text) }).count()) > 0,
+      () => this.shows(this.failureCards(), containing(text), text),
       [this.failureCards()],
     );
-    if (settled === 'found') return;
+    if (settled === 'found' || (await this.revealed('expectError()', this.failureCards(), containing(text), text))) return;
     const failures = await this.failureCards().allInnerTexts();
     if (failures.length === 0) throw new Error(`expectError() found no failure: the latest turn ended without one.\n${await this.describe()}`);
     throw new Error(
@@ -715,8 +2075,14 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     const card = await failure.elementHandle({ timeout: TIMEOUTS.wait });
     const pressed = await failure.getByRole('button', { name: CONTINUE, exact: true }).elementHandle({ timeout: TIMEOUTS.wait });
     if (card === null || pressed === null) throw new Error(`continue() lost the failed turn before it could press Continue.\n${await this.describe()}`);
-    await pressed.click({ timeout: TIMEOUTS.wait });
+    const session = this.openSessionId();
+    const prompt = await this.latestPromptId();
+    if (!prompt) throw new Error(`continue() could not identify the failed turn.\n${await this.describe()}`);
+    const replies = await this.replyTexts();
+    const stops = await this.stoppedMarks();
+    await (await reach(pressed)).click({ timeout: TIMEOUTS.wait });
     await card.waitForElementState('hidden', { timeout: TIMEOUTS.server });
+    this.continuation = { session, prompt, replies, stops };
   }
 
   async pinSession(): Promise<void> {
@@ -740,12 +2106,29 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     }
   }
 
-  async expectTranscript(text: string): Promise<void> {
-    const settled = await this.settle(`${JSON.stringify(text)} in the conversation`, async () => (await this.transcriptCount(text)) > 0);
-    if (settled === 'over') {
+  async expectTranscript(text: string, expectedCount: 0 | 1 = 1): Promise<void> {
+    const session = this.openSessionId();
+    if (expectedCount === 0 && !(await this.idle())) {
+      throw new Error(`expectTranscript() needs an idle product to check absence.\n${await this.describe()}`);
+    }
+    await this.settleConversation(`${JSON.stringify(text)} in the conversation`, async () => occurrences(await this.shownTranscript(), text) > 0);
+    const view = expectedCount === 0
+      ? await this.readView()
+      : await this.wait('the conversation to show which messages it has rendered', () => this.readView());
+    if (view === undefined) throw new Error(`expectTranscript() could not read the conversation.\n${await this.describe()}`);
+    const whole = view.earlier === 'none' && view.count === (view.last?.size ?? 0);
+    const transcript = whole ? await this.shownTranscript() : await this.wholeConversation('expectTranscript()');
+    const times = occurrences(transcript, text);
+    if (expectedCount === 0) {
+      if (this.openSessionId() !== session || !(await this.idle())) {
+        throw new Error(`expectTranscript() lost the settled conversation while checking absence.\n${await this.describe()}`);
+      }
+      if (times > 0) throw new UnexpectedTranscriptText(text, times, await this.describe());
+      return;
+    }
+    if (times === 0) {
       throw new Error(`expectTranscript() did not find ${JSON.stringify(text)} in the conversation.\n${await this.describe()}`);
     }
-    const times = await this.transcriptCount(text);
     if (times > 1) {
       throw new Error(`expectTranscript() found ${JSON.stringify(text)} ${times} times in the conversation; it must appear exactly once.\n${await this.describe()}`);
     }
@@ -753,8 +2136,8 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
 
   async expectNotice(text: string): Promise<void> {
     const shown = this.page.getByRole('status').and(this.page.locator(SHOWN));
-    const settled = await this.settle(`a notice showing ${JSON.stringify(text)}`, async () => (await this.notices(text).count()) > 0, [shown]);
-    if (settled === 'over') {
+    const settled = await this.settle(`a notice showing ${JSON.stringify(text)}`, () => this.shows(shown, text, text), [shown]);
+    if (settled === 'over' && !(await this.revealed('expectNotice()', shown, text, text))) {
       throw new Error(`expectNotice() found no notice showing ${JSON.stringify(text)}; the notices on screen are ${JSON.stringify(await shown.allTextContents())}.\n${await this.describe()}`);
     }
     const times = await this.notices(text).count();
@@ -764,7 +2147,12 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
   }
 
   async awaitMessage(text: string): Promise<void> {
-    await this.wait(`the conversation to show the user message ${JSON.stringify(text)}`, async () => ((await this.userMessages(1, text).count()) > 0 ? true : undefined));
+    const sent = this.conversation().locator('xpath=./*[@role="listitem"]').filter({ hasNot: this.page.locator(REPLY_LIST) }).filter({ hasText: text });
+    await this.wait(`the conversation to show the user message ${JSON.stringify(text)}`, async () => ((await sent.count()) > 0 ? true : undefined));
+  }
+
+  async awaitConversation(size: number): Promise<void> {
+    await this.wait(`the conversation to show its ${String(size)} message(s) again`, async () => ((await this.conversationSize()) >= size ? true : undefined));
   }
 
   async idle(): Promise<boolean> {
@@ -772,7 +2160,13 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     if (await this.questionShown()) return false;
     if (await this.interruptButton().isVisible()) return false;
     if (await this.queueShown()) return false;
+    if (await this.turnAwaitsWorktree()) return false;
     return this.composer().isVisible();
+  }
+
+  private async turnAwaitsWorktree(): Promise<boolean> {
+    if ((await this.turnItems().count()) > 0) return false;
+    return (await this.userRows().last().getByRole('status').filter({ hasText: WORKTREE_PENDING_TURN }).count()) > 0;
   }
 
   async describe(): Promise<string> {
@@ -785,7 +2179,7 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     }
   }
 
-  async compact(): Promise<void> {
+  async compact(instruction?: string): Promise<void> {
     if (!(await this.idle())) {
       throw new Error(`compact() needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
     }
@@ -796,6 +2190,7 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     await this.press('compact()', 'the message input', this.composer());
     await this.page.keyboard.type(COMPACT_COMMAND);
     await this.page.keyboard.press('Enter');
+    if (instruction !== undefined) await this.page.keyboard.type(instruction);
     await this.page.keyboard.press('Enter');
     const outcome = await this.wait(`the conversation to show Context compacted, or a ${COMPACTION_FAILED} divider`, async () => {
       if ((await failed.count()) > failedBefore) return 'failed' as const;
@@ -835,6 +2230,216 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     await this.enter(name, before);
   }
 
+  async mention(path: string, text: string): Promise<void> {
+    if (!(await this.idle())) {
+      throw new Error(`mention() needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
+    }
+    await this.assertEmptyInput('mention()');
+    const before = await this.conversationSize();
+    const name = path.slice(path.lastIndexOf('/') + 1);
+    const folder = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : undefined;
+    await this.press('mention()', 'the message input', this.composer());
+    await this.page.keyboard.type(`@${name}`);
+    const named = this.page.getByRole('option').and(this.page.locator(SHOWN)).filter({ has: this.page.locator(MENTION_NAME).getByText(name, { exact: true }) });
+    const option = folder === undefined ? named.filter({ hasNot: this.page.locator(MENTION_FOLDER) }) : named.filter({ has: this.page.locator(MENTION_FOLDER).getByText(folder, { exact: true }) });
+    const menu = this.page.getByRole('listbox').and(this.page.locator(SHOWN));
+    const offered = await this.settle(
+      `the @ menu to offer ${JSON.stringify(path)}`,
+      async () => (await option.count()) === 1,
+      [menu],
+      async () => (await this.idle()) && (await this.page.locator(`${MENTION_SEARCHING}${SHOWN}`).count()) === 0,
+    );
+    if (offered === 'over') {
+      if ((await option.count()) > 0) throw new Error(`mention() could not identify a unique, settled option for ${JSON.stringify(path)}.`);
+      const shown = await this.page.getByRole('option').and(this.page.locator(SHOWN)).allTextContents();
+      throw new Error(`mention() typed @${name}, but the @ menu does not offer ${JSON.stringify(path)} once. It offers: ${JSON.stringify(shown)}.\n${await this.describe()}`);
+    }
+    await this.press('mention()', `${path} in the @ menu`, option);
+    await this.wait(`the message input to hold the mention of ${JSON.stringify(path)}`, async () => ((await this.composerText()) === name ? true : undefined));
+    await this.page.keyboard.type(text);
+    await this.enter(`${name} ${text}`, before);
+    this.steered = [];
+  }
+
+  async attach(path: string, text: string): Promise<void> {
+    if (!(await this.idle())) {
+      throw new Error(`attach() needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
+    }
+    await this.assertEmptyInput('attach()');
+    const before = await this.conversationSize();
+    const shown = await this.pickAttachment('attach()', path);
+    await this.focusComposer('attach()');
+    await this.page.keyboard.type(text);
+    await this.enter(shown === 'inline' ? `${basename(path)} ${text}` : text, before);
+    this.steered = [];
+  }
+
+  async addAttachment(path: string): Promise<void> {
+    if (!(await this.idle())) {
+      throw new Error(`addAttachment() needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
+    }
+    const name = basename(path);
+    if ((await this.railedAttachment(name).count()) > 0) {
+      throw new Error(`addAttachment() found ${JSON.stringify(name)} in the message input already; add each image once.\n${await this.describe()}`);
+    }
+    const shown = await this.pickAttachment('addAttachment()', path);
+    if (shown === 'inline') throw new Error(`addAttachment() picked ${JSON.stringify(path)}, but the product put it into the message text instead of the ${MEDIA_RAIL}.\n${await this.describe()}`);
+  }
+
+  async removeAttachment(path: string): Promise<void> {
+    const name = basename(path);
+    const item = this.railedAttachment(name);
+    const found = await item.count();
+    if (found !== 1) {
+      const shown = await this.composerArea().getByRole('list', { name: MEDIA_RAIL, exact: true }).getByRole('listitem').allTextContents();
+      throw new Error(`removeAttachment() needs ${JSON.stringify(name)} in the message input once, but found it ${String(found)} times. The ${MEDIA_RAIL} shows ${JSON.stringify(shown)}.\n${await this.describe()}`);
+    }
+    try {
+      await (await reach(item)).hover({ timeout: TIMEOUTS.wait });
+    } catch (cause) {
+      throw new Error(`removeAttachment() could not point at ${JSON.stringify(name)} in the ${MEDIA_RAIL}: ${reasonOf(cause)}\n${await this.describe()}`, { cause });
+    }
+    await this.press('removeAttachment()', `the remove button of ${JSON.stringify(name)}`, item.getByRole('button', { name: ATTACHMENT_REMOVE }));
+    await this.wait(`${JSON.stringify(name)} to leave the ${MEDIA_RAIL}`, async () => ((await item.count()) === 0 ? true : undefined));
+  }
+
+  private async pickAttachment(verb: string, path: string): Promise<'rail' | 'inline'> {
+    const file = join(this.workspace, path);
+    if (!existsSync(file)) throw new Error(`${verb} found no file ${JSON.stringify(path)} in the workspace to pick.\n${await this.describe()}`);
+    const name = basename(path);
+    const composerArea = this.composerArea();
+    await this.press(verb, ADD_MENU, composerArea.getByRole('button', { name: ADD_MENU, exact: true }));
+    const chooser = this.page.waitForEvent('filechooser', { timeout: TIMEOUTS.wait });
+    await this.press(verb, 'Files in the Add menu', composerArea.getByRole('menuitem', { name: ADD_FILES }));
+    await (await chooser).setFiles(file);
+    return this.shownAttachment(name);
+  }
+
+  private shownAttachment(name: string): Promise<'rail' | 'inline'> {
+    const railed = this.railedAttachment(name);
+    const inline = this.composer().locator(`[data-attachment-name=${quoted(name)}]`);
+    return this.wait(`the message input to show the attachment ${JSON.stringify(name)}`, async () => {
+      if ((await railed.count()) > 0) return 'rail' as const;
+      if ((await inline.count()) > 0 && (await this.composerText()) === name) return 'inline' as const;
+      return undefined;
+    });
+  }
+
+  private railedAttachment(name: string): Locator {
+    return this.composerArea()
+      .getByRole('list', { name: MEDIA_RAIL, exact: true })
+      .getByRole('listitem')
+      .filter({ has: this.page.getByRole('button', { name, exact: true }) });
+  }
+
+  async startGoal(objective: string): Promise<void> {
+    if (!(await this.idle())) {
+      throw new Error(`startGoal() needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
+    }
+    await this.assertEmptyInput('startGoal()');
+    const current = await this.goalPillName();
+    if (current !== undefined) throw new Error(`startGoal() needs a session without a goal, but it shows ${JSON.stringify(current)}.\n${await this.describe()}`);
+    const before = await this.conversationSize();
+    const add = this.page.getByRole('button', { name: ADD_MENU, exact: true });
+    const composerArea = this.composer().locator('xpath=ancestor::*').filter({ has: add }).last();
+    await this.press('startGoal()', ADD_MENU, composerArea.getByRole('button', { name: ADD_MENU, exact: true }));
+    await this.press('startGoal()', 'Goal in the Add menu', composerArea.getByRole('menuitem', { name: GOAL_ITEM }));
+    await this.wait('the message input to ask for the goal objective', async () =>
+      (await this.composer().getAttribute('aria-placeholder', { timeout: TIMEOUTS.wait })) === GOAL_PLACEHOLDER ? true : undefined,
+    );
+    await this.focusComposer('startGoal()');
+    await this.page.keyboard.type(objective);
+    const send = this.page.getByRole('button', { name: SEND, exact: true, disabled: false });
+    await this.wait('the Send button to become enabled', async () => (await send.isVisible()) || undefined);
+    await this.page.keyboard.press('Enter');
+    this.recalled = undefined;
+    this.steered = [];
+    const confirm = this.page.getByRole('dialog', { name: GOAL_START_DIALOG, exact: true }).getByRole('button', { name: CONFIRM, exact: true });
+    const outcome = await this.wait(`the goal ${JSON.stringify(objective)} to start, or the product to ask before starting it`, async () => {
+      if (await confirm.isVisible()) return 'asked' as const;
+      return (await this.messageAfter(before, objective)) === undefined ? undefined : ('started' as const);
+    });
+    if (outcome === 'asked') {
+      await this.press('startGoal()', `${CONFIRM} in ${JSON.stringify(GOAL_START_DIALOG)}`, confirm);
+      await this.wait(`the user message ${JSON.stringify(objective)} to appear in the conversation`, () => this.messageAfter(before, objective));
+    }
+  }
+
+  async controlGoal(action: GoalAction): Promise<void> {
+    const before = await this.goalPillName();
+    if (before === undefined) throw new Error(`controlGoal() found no goal to ${action}.\n${await this.describe()}`);
+    const panel = this.page.locator(`${GOAL_PANEL}${SHOWN}`);
+    if (!(await panel.isVisible())) await this.press('controlGoal()', `the ${JSON.stringify(before)} pill`, this.goalPill());
+    await this.wait('the goal panel to open', async () => ((await panel.isVisible()) ? true : undefined));
+    const control = panel.getByRole('button', { name: GOAL_CONTROLS[action], exact: true });
+    if ((await control.count()) === 0) {
+      throw new Error(`controlGoal() cannot ${action} the goal: the goal panel of ${JSON.stringify(before)} has no ${GOAL_CONTROLS[action]} button.\n${await this.describe()}`);
+    }
+    await this.press('controlGoal()', `${GOAL_CONTROLS[action]} in the goal panel`, control);
+    if (action === 'cancel') {
+      const yes = this.page.getByRole('dialog', { name: GOAL_CANCEL_DIALOG, exact: true }).getByRole('button', { name: GOAL_CANCEL_YES, exact: true });
+      await this.press('controlGoal()', `${GOAL_CANCEL_YES} in the ${JSON.stringify(GOAL_CANCEL_DIALOG)} dialog`, yes);
+    }
+    const evidence = action === 'cancel' ? 'the goal pill to go away' : action === 'pause' ? `the goal pill to read ${JSON.stringify(GOAL_PILL_NAMES.paused)}` : `the goal pill to stop reading ${JSON.stringify(before)}`;
+    await this.wait(evidence, async () => {
+      const now = await this.goalPillName();
+      if (action === 'cancel') return now === undefined ? true : undefined;
+      if (action === 'pause') return now === GOAL_PILL_NAMES.paused ? true : undefined;
+      return now !== before ? true : undefined;
+    });
+    const pressed = this.page.getByRole('button', { name: GOAL_PILL, pressed: true });
+    const state = await this.wait('the goal panel to settle or close', async () => {
+      if (!(await pressed.count()) || !(await panel.count())) return 'closing';
+      const moving = await panel.evaluateAll((panels) =>
+        panels.some((node) => node.getAnimations().some(({ playState }: { playState: string }) => playState === 'running')),
+      );
+      return moving ? undefined : 'open';
+    });
+    if (state === 'open') {
+      const buttons = await panel.getByRole('button', { name: CLOSE_DOCK_PANEL, exact: true }).elementHandles();
+      if (buttons.length > 1) throw new Error('controlGoal() found multiple Close panel buttons in the goal panel.');
+      const button = buttons[0];
+      if (button) {
+        try {
+          await (await reach(button)).click({ timeout: TIMEOUTS.wait });
+        } catch (error) {
+          if (this.page.isClosed() || (await pressed.count()) > 0) throw error;
+        } finally {
+          await button.dispose();
+        }
+      }
+    }
+    await this.wait('the goal panel to close', async () =>
+      (await panel.count()) === 0 && (await pressed.count()) === 0 ? true : undefined,
+    );
+  }
+
+  async expectGoal(state: GoalState): Promise<void> {
+    const wanted = state === 'none' ? undefined : GOAL_PILL_NAMES[state];
+    let shown: string | undefined;
+    const settled = await this.settle(
+      state === 'none' ? 'the goal pill to go away' : `the goal pill to read ${JSON.stringify(wanted)}`,
+      async () => {
+        shown = await this.goalPillName();
+        return shown === wanted;
+      },
+      [this.page.locator('.dock-workbar')],
+    );
+    if (settled === 'over') {
+      const expected = state === 'none' ? 'no goal' : `a goal that is ${state}`;
+      throw new Error(`expectGoal() expected ${expected}, but the product shows ${shown === undefined ? 'no goal' : `the pill ${JSON.stringify(shown)}`}.\n${await this.describe()}`);
+    }
+  }
+
+  private goalPill(): Locator {
+    return this.page.getByRole('button', { name: GOAL_PILL }).and(this.page.locator(SHOWN));
+  }
+
+  private async goalPillName(): Promise<string | undefined> {
+    const names = await this.goalPill().evaluateAll((pills) => pills.map((pill) => pill.getAttribute('aria-label') ?? pill.textContent ?? ''));
+    return names[0]?.trim();
+  }
+
   async setPlanMode(state: PlanModeState): Promise<void> {
     if (!(await this.idle())) {
       throw new Error(`setPlanMode() needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
@@ -846,6 +2451,57 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     if (wanted) await this.armPlanMode();
     else await this.leavePlanMode();
     await this.wait(`the message input to show that plan mode is ${state}`, async () => ((await this.planShown()) === wanted ? true : undefined));
+  }
+
+  async setSwarmMode(state: SwarmModeState): Promise<void> {
+    const verb = 'setSwarmMode()';
+    if (!(await this.idle())) {
+      throw new Error(`${verb} needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
+    }
+    const wanted = state === 'on';
+    const composerArea = this.composerArea();
+    const off = composerArea.getByRole('button', { name: SWARM_OFF, exact: true });
+    if ((await off.isVisible()) === wanted) {
+      throw new Error(`${verb} asked to turn Swarm mode ${state}, but Swarm mode is already ${state}.\n${await this.describe()}`);
+    }
+    if (wanted) {
+      await this.press(verb, ADD_MENU, composerArea.getByRole('button', { name: ADD_MENU, exact: true }));
+      await this.press(verb, SWARM_PILL, composerArea.getByRole('menuitem', { name: SWARM_ITEM }));
+    } else {
+      await this.press(verb, SWARM_OFF, off);
+    }
+    await this.wait(`the message input to show that Swarm mode is ${state}`, async () => ((await off.isVisible()) === wanted ? true : undefined));
+  }
+
+  async expectSwarm(description: string, members: readonly SwarmMemberStatus[]): Promise<void> {
+    const verb = 'expectSwarm()';
+    const finished = members.filter((status) => status === 'finished').length;
+    const wanted = `${finished} / ${members.length}; ${members.map((status) => SWARM_MEMBER_LABELS[status]).join(', ')}`;
+    const card = this.page.locator(`${SWARM_CARD}${SHOWN}`).filter({ has: this.page.locator(SWARM_TITLE, { hasText: exactly(description) }) }).last();
+    const read = async (): Promise<string> => {
+      if ((await card.count()) === 0) return 'no Swarm card';
+      const [count] = await card.locator(SWARM_COUNT).allInnerTexts();
+      const states = (await card.locator(SWARM_MEMBER_STATE).allInnerTexts()).map((state) => state.trim());
+      const waiting = (await card.getByText(SWARM_WAITING, { exact: true }).count()) > 0;
+      return `${count?.trim() ?? 'no count'}; ${states.length > 0 ? states.join(', ') : waiting ? SWARM_WAITING : 'no members'}`;
+    };
+    let shown = 'no Swarm card';
+    let settled: 'found' | 'over';
+    try {
+      settled = await this.settleConversation(
+        `the Swarm card ${JSON.stringify(description)} to show ${JSON.stringify(wanted)}`,
+        async () => {
+          shown = await read();
+          return shown === wanted;
+        },
+        [card],
+      );
+    } catch (cause) {
+      throw new Error(`${verb} wanted the Swarm card ${JSON.stringify(description)} to show ${JSON.stringify(wanted)}, but it shows ${JSON.stringify(shown)}.\n${reasonOf(cause)}`, { cause });
+    }
+    if (settled === 'over') {
+      throw new Error(`${verb} wanted the Swarm card ${JSON.stringify(description)} to show ${JSON.stringify(wanted)}, but the turn ended and it shows ${JSON.stringify(shown)}.\n${await this.describe()}`);
+    }
   }
 
   async btw(question: string, reply: string): Promise<void> {
@@ -889,16 +2545,213 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
       throw new Error(`newSession() needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
     }
     await this.press('newSession()', `the ${NEW_SESSION} button`, this.newSessionButton().first());
-    await this.wait('a new, empty conversation', async () => ((await this.conversationSize()) === 0 && (await this.composer().isVisible()) ? true : undefined));
+    await this.wait('a new, empty conversation', async () => ((await this.conversationSize()) === 0 && (await this.emptyConversationReady()) ? true : undefined));
+  }
+
+  async newWorktreeSession(): Promise<void> {
+    if (!(await this.idle())) {
+      throw new Error(`newWorktreeSession() needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
+    }
+    await this.assertEmptyInput('newWorktreeSession()');
+    await this.newSession();
+    const environment = this.page.getByRole('button', { name: ENVIRONMENT });
+    await this.press('newWorktreeSession()', 'the Environment button', environment);
+    const menu = this.page.getByRole('menu', { name: 'Environment', exact: true });
+    const worktree = menu.getByRole('menuitemradio', { name: /^Worktree\b/ });
+    await this.wait('the Worktree choice to finish checking the project', async () =>
+      (await worktree.isVisible()) && !(await worktree.getByRole('status', { name: 'Checking whether the project is a Git repository', exact: true }).isVisible()) ? true : undefined,
+    );
+    if (await worktree.isDisabled()) {
+      const explanation = (await worktree.innerText()).replaceAll('\n', ' ');
+      await this.page.keyboard.press('Escape');
+      await this.wait('the Environment menu to close', async () => ((await menu.isVisible()) ? undefined : true));
+      throw new Error(`newWorktreeSession() found that the product cannot create a worktree here: ${explanation}\n${await this.describe()}`);
+    }
+    await this.press('newWorktreeSession()', 'Worktree in the Environment menu', worktree);
+    await this.wait('the environment to become Worktree', async () =>
+      (await this.page.getByRole('button', { name: WORKTREE_DRAFT, exact: true }).isVisible()) && !(await menu.isVisible()) ? true : undefined,
+    );
+  }
+
+  async sendToBlockedWorktree(text: string): Promise<void> {
+    const verb = 'sendToBlockedWorktree()';
+    if (!(await this.idle()) || await this.conversationSize() !== 0 ||
+        !(await this.page.getByRole('button', { name: WORKTREE_DRAFT, exact: true }).isVisible())) {
+      throw new Error(`${verb} needs a new Worktree draft.`);
+    }
+    await this.assertEmptyInput(verb);
+    await this.typeMessage(verb, text);
+    await this.pressSend();
+    const position = await this.wait('the pending worktree message', () => this.messageAfter(0, text));
+    await this.waitForWorktreeSetup(position, WORKTREE_FAILED);
+    const card = this.page.getByRole('group', { name: WORKTREE_FAILED, exact: true });
+    await this.wait('the failed checkout to offer a retry and local mode', async () =>
+      (await card.getByRole('button', { name: 'Retry', exact: true }).isVisible()) &&
+      (await card.getByRole('button', { name: USE_LOCAL, exact: true }).isVisible()) ? true : undefined,
+    );
+    this.steered = [];
+  }
+
+  async expectWorktreeWrite(checkout: string, file: string): Promise<void> {
+    const expected = join(checkout, file).replaceAll('\\', '/');
+    if (await this.pendingAsk('a write to the selected checkout') !== 'approval') {
+      throw new Error('expectWorktreeWrite() found no pending approval.');
+    }
+    const lines = (await this.approvalCard().innerText({ timeout: TIMEOUTS.wait })).split('\n').map((line) => line.trim());
+    if (APPROVAL_TITLES[lines[0]!] !== 'Write' || lines[1]?.replaceAll('\\', '/') !== expected) {
+      throw new Error(`expectWorktreeWrite() expected a write to ${expected}, saw ${lines.slice(0, 2).join(' ')}.`);
+    }
+  }
+
+  async resolveWorktreeFailure(choice: WorktreeRecovery): Promise<void> {
+    const verb = 'resolveWorktreeFailure()';
+    if (typeof choice === 'object') {
+      const target = await this.otherSessionTitled(verb, choice.session);
+      await this.checkSessionTarget(verb, target);
+      await this.press(verb, 'the session with a missing checkout', this.sessionRow(target.id).locator(SESSION_TITLE));
+      const missing = this.page.getByRole('group', { name: 'Worktree no longer exists', exact: true });
+      await this.wait('the missing worktree card for the selected conversation', async () =>
+        this.openSessionId() === target.id && (await missing.isVisible()) ? true : undefined,
+      );
+      const description = await missing.innerText({ timeout: TIMEOUTS.wait });
+      if (!description.includes(`from branch ${choice.branch} or `)) throw new Error(`${verb} was not offered branch ${choice.branch}: ${description}`);
+      await this.press(verb, 'Recreate Worktree', missing.getByRole('button', { name: 'Recreate Worktree', exact: true }));
+      await this.wait('the restored worktree and its message input', async () =>
+        !(await this.page.locator('[data-worktree-invalid]').isVisible()) && (await this.idle()) ? true : undefined,
+      );
+      await this.showOpenedSession(verb, choice.session, target.id);
+      return;
+    }
+    const card = this.page.getByRole('group', { name: WORKTREE_FAILED, exact: true });
+    if (!(await card.isVisible())) throw new Error(`${verb} found no failed Worktree creation to resolve.`);
+    const action = choice === 'retry' ? 'Retry' : USE_LOCAL;
+    await this.press(verb, action, card.getByRole('button', { name: action, exact: true }));
+    const outcome = choice === 'retry' ? 'Worktree created' : 'Switched to Local Mode';
+    const block = this.conversation().locator('[data-worktree-create-block]');
+    await this.wait(`the setup card to report ${outcome}`, async () =>
+      !(await card.isVisible()) && (await block.getByRole('status').innerText({ timeout: TIMEOUTS.wait })).trim() === outcome ? true : undefined,
+    );
+  }
+
+  async refreshWorktrees(sizesMB: Readonly<Record<string, number>>, total: number, open?: string): Promise<void> {
+    const verb = 'refreshWorktrees()';
+    const target = open === undefined ? undefined : await this.otherSessionTitled(verb, open);
+    const settings = await this.openSettings(verb, WORKTREE_SETTINGS);
+    try {
+      const listed = await this.refreshWorktreeRows(verb, settings);
+      const rows = settings.locator(WORKTREE_ROW);
+      if (listed.length !== Object.keys(sizesMB).length) {
+        throw new Error(`${verb} expected ${Object.keys(sizesMB).length} checkouts, saw ${JSON.stringify(listed)}.`);
+      }
+      const rowFor = (title: string) => rows.filter({ has: this.page.getByText(title, { exact: true }) });
+      for (const [title, size] of Object.entries(sizesMB)) {
+        const row = rowFor(title);
+        if (await row.count() !== 1 || !(await row.getByRole('button', { name: 'Open Session', exact: true }).isVisible())) {
+          throw new Error(`${verb} needs one linked checkout for ${JSON.stringify(title)}, saw ${JSON.stringify(listed)}.`);
+        }
+        const shown = await row.locator('.manage-row__details').innerText({ timeout: TIMEOUTS.wait });
+        if (shown.trim() !== `${size} MB`) throw new Error(`${verb} expected ${size} MB for ${JSON.stringify(title)}, saw ${shown}.`);
+      }
+      if (!(await settings.getByText(`Total: ${total} MB.`, { exact: true }).isVisible())) {
+        throw new Error(`${verb} expected a total of ${total} MB.\n${await this.describe()}`);
+      }
+      if (open !== undefined && target !== undefined) {
+        await this.checkSessionTarget(verb, target);
+        await this.press(verb, 'Open Session', rowFor(open).getByRole('button', { name: 'Open Session', exact: true }));
+        await this.showOpenedSession(verb, open, target.id);
+      }
+    } finally {
+      if (await settings.isVisible()) await this.closeSettings(verb, settings);
+    }
+  }
+
+  private async refreshWorktreeRows(verb: string, settings: Locator): Promise<string[]> {
+    const rows = settings.locator(WORKTREE_ROW);
+    const refresh = settings.getByRole('button', { name: WORKTREES_REFRESH, exact: true });
+    await this.wait(`the ${JSON.stringify(WORKTREES_REFRESH)} button of the Worktrees settings`, async () => ((await refresh.isVisible()) && (await refresh.isEnabled()) ? true : undefined));
+    await this.press(verb, WORKTREES_REFRESH, refresh);
+    const listed = await this.wait(`the ${JSON.stringify(CREATED_WORKTREES)} list to finish refreshing`, async () => {
+      if (await settings.getByText(WORKTREES_LOAD_FAILED, { exact: true }).isVisible()) return { kind: 'failed' as const };
+      if (!(await settings.getByRole('heading', { name: CREATED_WORKTREES, exact: true }).isVisible()) || (await settings.getByText(WORKTREES_LOADING, { exact: true }).isVisible()) || !(await refresh.isEnabled())) return undefined;
+      return { kind: 'listed' as const, shown: await rows.allTextContents() };
+    });
+    if (listed.kind === 'failed') throw new Error(`${verb} saw the settings show ${JSON.stringify(WORKTREES_LOAD_FAILED)}.\n${await this.describe()}`);
+    return listed.shown;
+  }
+
+  async deleteWorktree(choice: 'keep' | 'delete', uncommittedFiles: number): Promise<void> {
+    const settings = await this.openSettings('deleteWorktree()', WORKTREE_SETTINGS);
+    const confirm = this.page.getByRole('dialog', { name: DELETE_WORKTREE, exact: true });
+    try {
+      const rows = settings.locator(WORKTREE_ROW);
+      const listed = await this.refreshWorktreeRows('deleteWorktree()', settings);
+      if (listed.length !== 1) {
+        throw new Error(`deleteWorktree() needs exactly one worktree besides the source checkout; found ${listed.length}: ${JSON.stringify(listed)}.\n${await this.describe()}`);
+      }
+      const row = rows.first();
+      const remove = row.getByRole('button', { name: 'Delete', exact: true });
+      if ((await remove.getAttribute('aria-disabled')) === 'true') {
+        throw new Error(`deleteWorktree() found the Delete button of the worktree unavailable: ${listed[0]}\n${await this.describe()}`);
+      }
+      await this.press('deleteWorktree()', 'Delete on the worktree row', remove);
+      await this.wait(`the ${JSON.stringify(DELETE_WORKTREE)} confirmation`, async () => ((await confirm.isVisible()) ? true : undefined));
+      const text = (await confirm.allTextContents()).join('\n');
+      const losses = [...text.matchAll(/\b(\d+) files? (?:is|are) uncommitted\b/g)].map((match) => Number(match[1]));
+      const lossShown =
+        uncommittedFiles === 0
+          ? losses.length === 0 && NO_UNCOMMITTED_FILES.test(text)
+          : losses.length === 1 && losses[0] === uncommittedFiles && text.includes(UNRECOVERABLE);
+      if (!lossShown) {
+        throw new Error(
+          `deleteWorktree() did not answer the confirmation: it warns about ${losses.length === 0 ? 'no uncommitted files' : `${losses.join(', ')} uncommitted file(s)`}, but the scenario expected ${uncommittedFiles}. It says:\n${text}\n${await this.describe()}`,
+        );
+      }
+      const branch = confirm.getByRole('checkbox', { name: ALSO_DELETE_BRANCH });
+      if ((await branch.count()) > 0 && (await branch.isChecked())) throw new Error(`deleteWorktree() found ${JSON.stringify(await branch.textContent())} ticked before it chose anything.\n${await this.describe()}`);
+      const button = choice === 'keep' ? CANCEL : 'Delete';
+      await this.press('deleteWorktree()', button, confirm.getByRole('button', { name: button, exact: true }));
+      const outcome = await this.wait(choice === 'keep' ? 'the confirmation to close with the worktree still listed' : 'the worktree to leave the list', async () => {
+        const shown = await rows.allTextContents();
+        if (shown.some((entry) => entry.includes(DELETION_FAILED))) return { kind: 'failed' as const, shown };
+        if (await confirm.isVisible()) return undefined;
+        return shown.length === (choice === 'keep' ? 1 : 0) ? { kind: 'done' as const } : undefined;
+      });
+      if (outcome.kind === 'failed') throw new Error(`deleteWorktree() saw the deletion fail: ${JSON.stringify(outcome.shown)}\n${await this.describe()}`);
+    } finally {
+      if (await confirm.isVisible()) {
+        await this.page.keyboard.press('Escape');
+        await this.wait('the worktree confirmation to close', async () => ((await confirm.isVisible()) ? undefined : true));
+      }
+      await this.closeSettings('deleteWorktree()', settings);
+    }
   }
 
   async fork(): Promise<void> {
+    await this.openFork('fork()', async (source) => {
+      const menu = await this.sessionMenu('fork()', source);
+      await this.press('fork()', FORK_SESSION, menu.getByRole('menuitem', { name: FORK_SESSION, exact: true }));
+    });
+  }
+
+  async forkAfter(reply: string): Promise<void> {
+    if (!(await this.idle())) {
+      throw new Error(`forkAfter() needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
+    }
+    await this.openFork('forkAfter()', async () => {
+      const rows = this.conversation().locator(`:scope > ${ROW}`).filter({ has: this.page.locator(REPLY_LIST) }).filter({ hasText: containing(reply) });
+      const found = await rows.count();
+      if (found !== 1) throw new Error(`forkAfter() needs the reply ${JSON.stringify(reply)} in the conversation once, but found it ${found} times.\n${await this.describe()}`);
+      await (await reach(rows)).hover({ timeout: TIMEOUTS.wait });
+      await this.press('forkAfter()', FORK_FROM_HERE, rows.getByRole('button', { name: FORK_FROM_HERE, exact: true }));
+    });
+  }
+
+  private async openFork(verb: string, choose: (source: string) => Promise<void>): Promise<void> {
     const source = this.openSessionId();
-    if (source === undefined) throw new Error(`fork() needs a session with messages, but the page has no session open.\n${await this.describe()}`);
-    if ((await this.conversationSize()) === 0) throw new Error(`fork() needs a session with messages, but the conversation is empty.\n${await this.describe()}`);
+    if (source === undefined) throw new Error(`${verb} needs a session with messages, but the page has no session open.\n${await this.describe()}`);
+    if ((await this.conversationSize()) === 0) throw new Error(`${verb} needs a session with messages, but the conversation is empty.\n${await this.describe()}`);
     const before = new Set((await this.sessionRows()).map((row) => row.id));
-    const menu = await this.sessionMenu('fork()', source);
-    await this.press('fork()', FORK_SESSION, menu.getByRole('menuitem', { name: FORK_SESSION, exact: true }));
+    await choose(source);
     await this.wait('the page to open the forked session', async () => {
       const opened = this.openSessionId();
       return opened !== undefined && opened !== source && !before.has(opened) && (await this.conversationSize()) > 0 ? true : undefined;
@@ -907,80 +2760,251 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
 
   async deleteSession(title: string): Promise<void> {
     const target = await this.closedSession('deleteSession()', title);
-    const menu = await this.sessionMenu('deleteSession()', target);
+    const menu = await this.sessionMenu('deleteSession()', target.id);
+    await this.checkSessionTarget('deleteSession()', target);
     await this.press('deleteSession()', 'Delete', menu.getByRole('menuitem', { name: 'Delete', exact: true }));
     const confirm = this.page.getByRole('dialog', { name: DELETE_SESSION });
+    await confirm.waitFor({ state: 'visible', timeout: TIMEOUTS.wait });
+    await this.checkSessionTarget('deleteSession()', target);
     await this.press('deleteSession()', PERMANENTLY_DELETE, confirm.getByRole('button', { name: PERMANENTLY_DELETE, exact: true }));
-    await this.wait(`the sidebar to drop the session ${JSON.stringify(title)}`, async () => ((await this.sessionRow(target).count()) === 0 ? true : undefined));
+    await this.waitForRemoval(target);
   }
 
   async archiveSession(title: string): Promise<void> {
     const target = await this.closedSession('archiveSession()', title);
-    const menu = await this.sessionMenu('archiveSession()', target);
+    const menu = await this.sessionMenu('archiveSession()', target.id);
+    await this.checkSessionTarget('archiveSession()', target);
     await this.press('archiveSession()', 'Archive', menu.getByRole('menuitem', { name: 'Archive', exact: true }));
-    await this.wait(`the sidebar to drop the session ${JSON.stringify(title)}`, async () => ((await this.sessionRow(target).count()) === 0 ? true : undefined));
+    await this.waitForRemoval(target);
   }
 
-  async expectSessions(titles: readonly string[]): Promise<void> {
-    const wanted = titles.toSorted();
-    let previous: string | undefined;
-    const shown = await this.wait(`the sidebar to list the sessions ${JSON.stringify(titles)}`, async () => {
-      const listed = (await this.sessionRows()).map((row) => row.title).toSorted();
-      const reading = JSON.stringify(listed);
-      if (reading === JSON.stringify(wanted)) return listed;
-      const settled = reading === previous && (await this.idle());
-      previous = reading;
-      return settled ? listed : undefined;
-    });
-    if (JSON.stringify(shown) !== JSON.stringify(wanted)) {
-      throw new Error(`expectSessions() wanted the sidebar to list ${JSON.stringify(wanted)}, but it lists ${JSON.stringify(shown)}.\n${await this.describe()}`);
+  async restoreSession(title: string): Promise<void> {
+    const settings = await this.openSettings('restoreSession()', ARCHIVED_SETTINGS);
+    try {
+      const rows = settings.locator(ARCHIVED_ROW);
+      let previous: string | undefined;
+      const archived = await this.wait(`the ${JSON.stringify(ARCHIVED_TITLE)} list to finish loading`, async () => {
+        if (!(await settings.getByRole('heading', { name: ARCHIVED_TITLE, exact: true }).isVisible()) || (await settings.getByText(ARCHIVED_LOADING, { exact: true }).isVisible())) return undefined;
+        const names = (await rows.locator(ARCHIVED_NAME).allTextContents()).map((name) => name.trim());
+        const reading = JSON.stringify(names);
+        const settled = reading === previous;
+        previous = reading;
+        return settled ? names : undefined;
+      });
+      const matching = archived.filter((name) => name === title).length;
+      if (matching !== 1) {
+        const problem = matching === 0 ? `found no archived session titled ${JSON.stringify(title)}` : `found ${matching} archived sessions titled ${JSON.stringify(title)}`;
+        throw new Error(`restoreSession() ${problem}. ${ARCHIVED_SETTINGS} lists ${JSON.stringify(archived)}.\n${await this.describe()}`);
+      }
+      const row = rows.filter({ has: this.page.locator(ARCHIVED_NAME).getByText(title, { exact: true }) });
+      await this.press('restoreSession()', `${RESTORE} on the archived session ${JSON.stringify(title)}`, row.getByRole('button', { name: RESTORE, exact: true }));
+      await this.wait(`the session ${JSON.stringify(title)} to leave ${ARCHIVED_SETTINGS} and come back to the sidebar`, async () =>
+        (await row.count()) === 0 && (await this.sessionRows()).some((shown) => shown.title === title) ? true : undefined,
+      );
+    } finally {
+      await this.closeSettings('restoreSession()', settings);
     }
   }
 
+  async expectSessions(titles: readonly string[], control?: Control<readonly string[]>): Promise<void> {
+    try {
+      await waitForSidebarSessions(titles, async () => {
+        if (this.page.isClosed()) return 'closed';
+        return (await readSidebar(this.sidebar()))?.map((row) => row.title);
+      }, TIMEOUTS.server, control?.against);
+    } catch (cause) {
+      throw mismatch(`${reasonOf(cause)}\n${await this.describe()}`, cause instanceof ObservedMismatch, cause);
+    }
+  }
+
+  async expectSessionTarget(reply: string, sessionId: string, replyId?: string): Promise<void> {
+    const active = this.openSessionId();
+    if (!active || active !== sessionId) throw new Error(`expectSessionTarget() expected session ${sessionId}, but the window shows ${String(active)}.`);
+    const row = this.conversation().locator('.a-msg[data-turn-id]').filter({ has: this.page.getByText(reply, { exact: true }) });
+    if ((await row.count()) !== 1) throw new Error('expectSessionTarget() needs a unique visible reply in the open conversation.');
+    if (replyId === undefined) return;
+    const actual = await row.getAttribute('data-turn-id', { timeout: TIMEOUTS.wait });
+    if (!actual || actual !== replyId) throw new Error(`expectSessionTarget() expected reply ${replyId}, but the selected answer belongs to ${String(actual)}.`);
+  }
+
   async expectSessionBadge(title: string, badge: SessionBadge): Promise<void> {
-    const rows = await this.sessionRows();
+    const { rows, current } = await this.titledRows(title);
     const matching = rows.filter((row) => row.title === title);
     if (matching.length !== 1) {
       const reason = matching.length === 0 ? 'no session has that title' : `${matching.length} sessions have that title`;
       throw new Error(`expectSessionBadge() cannot pick the session ${JSON.stringify(title)}: ${reason}. The sidebar lists ${describeRows(rows, this.openSessionId())}.\n${await this.describe()}`);
     }
-    const row = this.sessionRow(matching[0]!.id);
-    const marks = async (): Promise<SessionBadge[]> => {
-      const shown: SessionBadge[] = [];
-      if ((await row.getByTestId(UNREAD_MARK).count()) > 0) shown.push('unread');
-      if ((await row.getByText(SESSION_BADGE_LABELS.approval, { exact: true }).count()) > 0) shown.push('approval');
-      if ((await row.getByText(SESSION_BADGE_LABELS.question, { exact: true }).count()) > 0) shown.push('question');
-      return shown;
-    };
-    const wanted = (shown: readonly SessionBadge[]): boolean => (badge === 'none' ? shown.length === 0 : shown.includes(badge));
-    let previous: string | undefined;
-    const shown = await this.wait(`the session ${JSON.stringify(title)} to show ${badge === 'none' ? 'no mark' : `the ${badge} mark`}`, async () => {
-      if ((await row.getByRole('status', { name: SESSION_BUSY, exact: true }).count()) > 0) {
-        previous = undefined;
-        return undefined;
-      }
-      const now = await marks();
-      const reading = JSON.stringify(now);
-      if (wanted(now)) return now;
-      if (!(await this.idle())) {
-        previous = undefined;
-        return undefined;
-      }
-      const settled = reading === previous;
-      previous = reading;
-      return settled ? now : undefined;
-    });
-    if (!wanted(shown)) {
-      const listed = shown.length === 0 ? 'no mark' : shown.join(' and ');
-      throw new Error(`expectSessionBadge() wanted the session ${JSON.stringify(title)} to show ${badge === 'none' ? 'no mark' : `the ${badge} mark`}, but it shows ${listed}.\n${await this.describe()}`);
+    const target = matching[0]!.id;
+    const row = this.sessionRow(target).filter({ visible: true });
+    const busy = this.page.getByRole('status', { name: SESSION_BUSY, exact: true });
+    const unread = this.page.getByTestId(UNREAD_MARK).filter({ visible: true });
+    const approval = this.page.getByText(SESSION_BADGE_LABELS.approval, { exact: true }).filter({ visible: true });
+    const question = this.page.getByText(SESSION_BADGE_LABELS.question, { exact: true }).filter({ visible: true });
+    const ready = row.filter({ hasNot: busy });
+    const unmarked = ready.filter({ hasNot: unread.or(approval).or(question) });
+    try {
+      await this.page.mouse.move(0, 0);
+      await waitForSessionBadge(title, badge, async () => {
+        if (this.page.isClosed()) return 'closed';
+        const shown: SessionBadge[] = [];
+        if ((await ready.filter({ has: unread }).count()) > 0) shown.push('unread');
+        if ((await ready.filter({ has: approval }).count()) > 0) shown.push('approval');
+        if ((await ready.filter({ has: question }).count()) > 0) shown.push('question');
+        if (shown.length === 0 && (await unmarked.count()) === 0) return undefined;
+        return { marks: shown, open: this.openSessionId() === target };
+      }, () => this.idle(), TIMEOUTS.server);
+      await this.checkSessionTarget('expectSessionBadge()', { title, current, id: target });
+    } catch (cause) {
+      throw new Error(`${reasonOf(cause)}\n${await this.describe()}`, { cause });
     }
+  }
+
+  private async openProjectOptions(verb: string, name: string): Promise<Locator> {
+    const group = this.projectGroup(name);
+    if ((await group.count()) !== 1) throw new Error(`${verb} needs one project named ${JSON.stringify(name)} in the sidebar.\n${await this.describe()}`);
+    const id = await group.getAttribute(PROJECT_ID, { timeout: TIMEOUTS.wait });
+    if (!id) throw new Error(`${verb} could not identify the project ${JSON.stringify(name)}.`);
+    await (await reach(group.getByText(name, { exact: true }).first())).hover({ timeout: TIMEOUTS.wait });
+    await this.press(verb, 'the project options', group.getByRole('button', { name: 'Options', exact: true }).first());
+    return this.sidebar().locator(`[${PROJECT_ID}=${quoted(id)}]`);
+  }
+
+  async renameProject(from: string, to: string): Promise<void> {
+    const verb = 'renameProject()';
+    if (!to.trim() || to === from) throw new Error(`${verb} needs a different, nonempty name.`);
+    const group = await this.openProjectOptions(verb, from);
+    await this.press(verb, 'Rename', this.page.getByRole('menuitem', { name: 'Rename', exact: true }));
+    const input = group.getByRole('textbox');
+    await input.fill(to, { timeout: TIMEOUTS.wait });
+    await input.press('Enter', { timeout: TIMEOUTS.wait });
+    await this.wait(`the same project to be named ${to}`, async () =>
+      (await group.getByText(to, { exact: true }).isVisible()) && !(await input.isVisible()) ? true : undefined,
+    );
+  }
+
+  async setProjectPinned(name: string, pinned: boolean): Promise<void> {
+    const verb = 'setProjectPinned()';
+    const group = await this.openProjectOptions(verb, name);
+    const choice = pinned ? PIN : UNPIN;
+    const other = this.page.getByRole('menuitem', { name: pinned ? UNPIN : PIN, exact: true });
+    const action = this.page.getByRole('menuitem', { name: choice, exact: true });
+    await action.or(other).waitFor({ state: 'visible', timeout: TIMEOUTS.wait });
+    if (await other.isVisible()) {
+      await this.page.keyboard.press('Escape');
+      throw new Error(`${verb} found ${name} already ${pinned ? 'pinned' : 'unpinned'}.`);
+    }
+    await this.press(verb, choice, action);
+    await this.wait(`${name} to ${pinned ? 'enter' : 'leave'} the pinned section`, async () =>
+      (await group.getByText(name, { exact: true }).isVisible()) && (await group.getAttribute('data-pin-key', { timeout: TIMEOUTS.wait }) !== null) === pinned ? true : undefined,
+    );
+  }
+
+  async importProjectDirectory(directory: string): Promise<void> {
+    const verb = 'importProjectDirectory()';
+    await this.openProjectOptions(verb, this.workspaceName());
+    await this.press(verb, 'Edit project', this.page.getByRole('menuitem', { name: 'Edit project', exact: true }));
+    const dialog = this.page.getByRole('dialog', { name: 'Edit project' });
+    const folder = dialog.getByLabel(directory, { exact: true });
+    const importButton = dialog.getByRole('button', { name: 'Import config from primary directory' });
+    await importButton.waitFor({ state: 'visible', timeout: TIMEOUTS.wait });
+    if (await folder.isVisible()) {
+      await this.press(verb, 'Cancel', dialog.getByRole('button', { name: 'Cancel' }));
+      throw new Error(`${verb} found ${directory} already listed before import.`);
+    }
+    await this.press(verb, 'Import config', importButton);
+    const empty = dialog.getByText('No importable directories in this project local.toml', { exact: true });
+    await folder.or(empty).waitFor({ state: 'visible', timeout: TIMEOUTS.wait });
+    if (await empty.isVisible()) {
+      await this.press(verb, 'Cancel', dialog.getByRole('button', { name: 'Cancel' }));
+      throw new Error(`${verb} found no importable directories.`);
+    }
+    await this.press(verb, 'Save', dialog.getByRole('button', { name: 'Save', exact: true }));
+    await dialog.waitFor({ state: 'hidden', timeout: TIMEOUTS.server });
+  }
+
+  private filesPanel(): Locator {
+    return this.page.getByRole('complementary', { name: DETAIL_PANEL }).locator(`.files-panel${SHOWN}`);
+  }
+
+  private async checkFilePreview(verb: string, line: string): Promise<void> {
+    const lines = this.filesPanel().locator('[data-panel-content] [data-line] .hl-text:visible');
+    await lines.first().waitFor({ state: 'visible', timeout: TIMEOUTS.wait });
+    const shown = await lines.allInnerTexts();
+    if (!shown.includes(line)) {
+      throw new Error(`${verb} expected the preview to show ${JSON.stringify(line)} but saw ${JSON.stringify(shown)}.`);
+    }
+  }
+
+  async previewTreeFile(path: string, line: string, switchTo?: string): Promise<void> {
+    const verb = 'previewTreeFile()';
+    const panel = this.filesPanel();
+    if (!(await panel.isVisible())) {
+      await this.focusComposer(verb);
+      await this.page.keyboard.press('ControlOrMeta+Shift+e');
+      await panel.waitFor({ state: 'visible', timeout: TIMEOUTS.server });
+    }
+    if (switchTo !== undefined) {
+      const roots = panel.getByRole('button', { name: 'Switch file tree root' });
+      if (!(await roots.isVisible())) throw new Error(`${verb} cannot switch to ${switchTo}: the file tree has no root selector.`);
+      await this.press(verb, 'Switch file tree root', roots);
+      const item = panel.getByRole('menuitemradio').and(this.page.getByTitle(switchTo, { exact: true }));
+      await this.press(verb, switchTo, item);
+      await this.wait('the selected root to change and the old preview to close', async () =>
+        (await roots.innerText({ timeout: TIMEOUTS.wait })).trim() === basename(switchTo) &&
+        (await panel.getByText('Select a file to preview', { exact: true }).isVisible()) &&
+        !(await panel.locator('[data-panel-content]').isVisible()) ? true : undefined,
+      );
+    }
+    const parts = path.split('/');
+    const row = (part: string) => panel.locator(`[data-file-path=${quoted(part)}]`);
+    for (let depth = 1; depth < parts.length; depth += 1) {
+      const folder = parts.slice(0, depth).join('/');
+      if (!(await row(`${folder}/${parts[depth]}`).isVisible())) await this.press(verb, folder, row(folder));
+    }
+    await this.press(verb, path, row(path));
+    await panel.locator(`[data-file-path=${quoted(path)}].is-selected`).waitFor({ state: 'visible', timeout: TIMEOUTS.wait });
+    await this.checkFilePreview(verb, line);
+  }
+
+  async reopenFilesPanel(line: string): Promise<void> {
+    const verb = 'reopenFilesPanel()';
+    const panel = this.filesPanel();
+    if (!(await panel.isVisible())) throw new Error(`${verb} needs an open Files panel.`);
+    await this.press(verb, 'Close right panel', this.page.getByRole('button', { name: 'Close right panel', exact: true }));
+    await panel.waitFor({ state: 'hidden', timeout: TIMEOUTS.wait });
+    await this.press(verb, 'Open right panel', this.page.getByRole('button', { name: 'Open right panel', exact: true }));
+    const detail = this.page.getByRole('complementary', { name: DETAIL_PANEL });
+    const tabs = detail.getByRole('tab', { selected: true });
+    await tabs.first().waitFor({ state: 'visible', timeout: TIMEOUTS.wait });
+    if (!(await detail.getByRole('tab', { name: 'Files', selected: true, exact: true }).isVisible())) {
+      throw new Error(`${verb} expected Files to be active after reopening the panel, saw ${JSON.stringify(await tabs.allInnerTexts())}.`);
+    }
+    await this.checkFilePreview(verb, line);
+  }
+
+  async sendTreeFile(path: string, text: string): Promise<void> {
+    const verb = 'sendTreeFile()';
+    if (!(await this.idle())) throw new Error(`${verb} needs an idle conversation.`);
+    await this.assertEmptyInput(verb);
+    const file = this.filesPanel().locator(`[data-file-path=${quoted(path)}].is-selected`);
+    if (!(await file.isVisible())) throw new Error(`${verb} needs ${path} selected in the file tree.`);
+    const before = await this.conversationSize();
+    await (await reach(file)).hover({ timeout: TIMEOUTS.wait });
+    await this.press(verb, 'More actions', file.getByRole('button', { name: 'More actions' }));
+    await this.press(verb, 'Add to chat', this.page.getByRole('menuitem', { name: 'Add to chat', exact: true }));
+    const name = basename(path);
+    await this.wait('the selected filename in the composer', async () => (await this.composerText()) === name || undefined);
+    await this.focusComposer(verb);
+    await this.page.keyboard.type(text);
+    await this.enter(`${name} ${text}`, before);
+    this.steered = [];
   }
 
   async removeWorkspace(): Promise<void> {
     const name = this.workspaceName();
     const group = this.projectGroup(name);
     if ((await group.count()) !== 1) throw new Error(`removeWorkspace() found no project ${JSON.stringify(name)} in the sidebar.\n${await this.describe()}`);
-    await group.getByText(name, { exact: true }).first().hover({ timeout: TIMEOUTS.wait });
+    await (await reach(group.getByText(name, { exact: true }).first())).hover({ timeout: TIMEOUTS.wait });
     await this.press('removeWorkspace()', 'the project options', group.getByRole('button', { name: 'Options', exact: true }).first());
     await this.press('removeWorkspace()', REMOVE_PROJECT, this.page.getByRole('menuitem', { name: REMOVE_PROJECT, exact: true }));
     const confirm = this.page.getByRole('dialog').filter({ hasText: `Remove "${name}" from the sidebar?` });
@@ -992,8 +3016,13 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     const name = this.workspaceName();
     if ((await this.projectGroup(name).count()) > 0) throw new Error(`addWorkspace() found the project ${JSON.stringify(name)} already in the sidebar; remove it first.\n${await this.describe()}`);
     await this.press('addWorkspace()', NEW_PROJECT, this.sidebar().getByRole('button', { name: NEW_PROJECT, exact: true }));
+    await this.createProject('addWorkspace()', this.workspace);
+  }
+
+  private async createProject(verb: string, folder: string): Promise<void> {
+    const name = basename(folder);
     const dialog = this.page.getByRole('dialog', { name: NEW_PROJECT_DIALOG });
-    await this.press('addWorkspace()', ADD_FOLDERS, dialog.getByRole('button', { name: ADD_FOLDERS, exact: true }));
+    await this.press(verb, ADD_FOLDERS, dialog.getByRole('button', { name: ADD_FOLDERS, exact: true }));
     const picker = this.page.getByRole('dialog', { name: ADD_PROJECT_DIALOG });
     const path = picker.getByRole('combobox', { name: PROJECT_PATH, exact: true });
     const add = picker.getByRole('button', { name: 'Add', exact: true });
@@ -1001,17 +3030,17 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
       (await path.inputValue({ timeout: TIMEOUTS.wait }).catch(() => '')) !== '' && (await picker.getByText(LOADING_FOLDERS, { exact: true }).count()) === 0 ? true : undefined,
     );
     try {
-      await path.fill(this.workspace, { timeout: TIMEOUTS.wait });
+      await path.fill(folder, { timeout: TIMEOUTS.wait });
     } catch (cause) {
-      throw new Error(`addWorkspace() could not type the folder into ${ADD_PROJECT_DIALOG}: ${reasonOf(cause)}\n${await this.describe()}`, { cause });
+      throw new Error(`${verb} could not type the folder into ${ADD_PROJECT_DIALOG}: ${reasonOf(cause)}\n${await this.describe()}`, { cause });
     }
     await this.wait(`${ADD_PROJECT_DIALOG} to accept the typed folder`, async () =>
-      (await path.inputValue({ timeout: TIMEOUTS.wait }).catch(() => '')) === this.workspace && (await add.isVisible()) ? true : undefined,
+      (await path.inputValue({ timeout: TIMEOUTS.wait }).catch(() => '')) === folder && (await add.isVisible()) ? true : undefined,
     );
-    await this.press('addWorkspace()', 'Add', add);
-    await this.press('addWorkspace()', ADD_ONE_FOLDER, picker.getByRole('button', { name: ADD_ONE_FOLDER, exact: true }));
+    await this.press(verb, 'Add', add);
+    await this.press(verb, ADD_ONE_FOLDER, picker.getByRole('button', { name: ADD_ONE_FOLDER, exact: true }));
     await this.wait(`${ADD_PROJECT_DIALOG} to hand the folder to ${NEW_PROJECT_DIALOG}`, async () => ((await picker.count()) === 0 ? true : undefined));
-    await this.press('addWorkspace()', 'Create', dialog.getByRole('button', { name: 'Create', exact: true }));
+    await this.press(verb, 'Create', dialog.getByRole('button', { name: 'Create', exact: true }));
     await this.wait(`the sidebar to list the project ${JSON.stringify(name)}`, async () => ((await this.projectGroup(name).count()) === 1 && !(await dialog.isVisible()) ? true : undefined));
   }
 
@@ -1023,41 +3052,63 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     return this.sidebar().locator(`[${PROJECT_ID}]`).filter({ has: this.page.getByText(name, { exact: true }) });
   }
 
+  projectWithActiveSession(name: string): Locator {
+    return this.projectGroup(name).filter({ has: this.page.locator(`[${SESSION_ID}].on`) });
+  }
+
   private sessionRow(id: string): Locator {
     return this.sidebar().locator(`[${SESSION_ID}=${quoted(id)}]`);
   }
 
   private async sessionRows(): Promise<SessionRowReading[]> {
-    const read = await this.sidebar()
-      .locator(`[${SESSION_ID}]`)
-      .evaluateAll(
-        (elements, selectors) =>
-          elements.map((element) => ({ id: element.getAttribute(selectors.id) ?? '', title: (element.querySelector(selectors.title)?.textContent ?? '').trim() })),
-        { id: SESSION_ID, title: SESSION_TITLE },
-      );
-    return read.filter((row, index) => read.findIndex((other) => other.id === row.id) === index);
+    return (await readSidebar(this.sidebar())) ?? [];
   }
 
   private openSessionId(): string | undefined {
     return OPEN_SESSION.exec(this.page.url())?.[1];
   }
 
-  private async closedSession(verb: string, title: string): Promise<string> {
-    const rows = await this.sessionRows();
-    const current = this.openSessionId();
+  private async titledRows(title: string) {
+    try {
+      return await waitForSessionTitles(title, async () => this.page.isClosed() ? 'closed' : readSidebar(this.sidebar()), () => this.openSessionId(), TIMEOUTS.server);
+    } catch (cause) {
+      throw new Error(`${reasonOf(cause)}\n${await this.describe()}`, { cause });
+    }
+  }
+
+  private async checkSessionTarget(verb: string, target: SessionTarget): Promise<void> {
+    const rows = await readSidebar(this.sidebar());
+    const matches = rows?.filter(row => row.title === target.title);
+    const changed = this.openSessionId() !== target.current || rows?.some(row => row.active && row.id !== target.current);
+    if (changed || !rows || rows.some(row => !row.title) || matches?.length !== 1 || matches[0]!.id !== target.id) {
+      throw new Error(`${verb} session identity changed for ${JSON.stringify(target.title)} (expected ${target.id}).\n${await this.describe()}`);
+    }
+  }
+
+  private async waitForRemoval(target: SessionTarget): Promise<void> {
+    await this.wait(`the sidebar to drop the session ${JSON.stringify(target.title)} without switching sessions`, async () => {
+      const rows = await readSidebar(this.sidebar());
+      if (!rows || this.openSessionId() !== target.current || rows.some(row => row.active && row.id !== target.current)) return undefined;
+      if (target.current && !rows.some(row => row.id === target.current)) return undefined;
+      return rows.every(row => row.id !== target.id && row.title !== target.title) || undefined;
+    });
+  }
+
+  private async closedSession(verb: string, title: string): Promise<SessionTarget> {
+    const { rows, current } = await this.titledRows(title);
     const matching = rows.filter((row) => row.title === title);
     if (matching.length !== 1 || matching[0]!.id === current) {
       const reason =
         matching.length === 0 ? 'no session has that title' : matching.length > 1 ? `${matching.length} sessions have that title` : 'it is the open session; open another one first';
       throw new Error(`${verb} cannot pick the session ${JSON.stringify(title)}: ${reason}. The sidebar lists ${describeRows(rows, current)}.\n${await this.describe()}`);
     }
-    return matching[0]!.id;
+    return { title, id: matching[0]!.id, current };
   }
 
   private async sessionMenu(verb: string, id: string): Promise<Locator> {
     const row = this.sessionRow(id);
     try {
-      await row.locator(SESSION_TITLE).click({ button: 'right', timeout: TIMEOUTS.wait });
+      await (await reach(row.locator(SESSION_TITLE))).click({ button: 'right', timeout: TIMEOUTS.wait });
     } catch (cause) {
       throw new Error(`${verb} could not open the menu of the session ${id}: ${reasonOf(cause)}\n${await this.describe()}`, { cause });
     }
@@ -1067,19 +3118,56 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
   }
 
   async openSession(title: string): Promise<void> {
-    if (await this.questionShown()) {
-      throw new Error(`openSession() cannot leave the open session while a question waits for an answer; answer or dismiss it first.\n${await this.describe()}`);
+    const target = await this.otherSessionTitled('openSession()', title);
+    await this.checkSessionTarget('openSession()', target);
+    await this.press('openSession()', `the session ${JSON.stringify(title)} in the sidebar`, this.sessionRow(target.id).locator(SESSION_TITLE));
+    await this.showOpenedSession('openSession()', title, target.id);
+  }
+
+  private async chooseResult(dialog: Locator, result: Locator, title: string): Promise<void> {
+    const options = dialog.getByRole('option');
+    const chosen = async (): Promise<number> => (await options.evaluateAll((items) => items.map((item) => item.getAttribute('aria-selected')))).indexOf('true');
+    while ((await result.getAttribute('aria-selected')) !== 'true') {
+      const from = await chosen();
+      if (from === (await options.count()) - 1) throw new Error(`searchSession() reached the last result without choosing ${JSON.stringify(title)}.\n${await this.describe()}`);
+      await this.page.keyboard.press('ArrowDown');
+      await this.wait('the search to choose the next result', async () => ((await chosen()) === from + 1 ? true : undefined));
     }
-    const current = this.openSessionId();
-    let previous: string | undefined;
-    const rows = await this.wait(`the sidebar to list the session ${JSON.stringify(title)}, or to stop changing`, async () => {
-      const now = await this.sessionRows();
-      if (now.some((row) => row.title === title && row.id !== current)) return now;
-      const reading = JSON.stringify(now);
-      const settled = reading === previous;
-      previous = reading;
-      return settled ? now : undefined;
-    });
+    await this.page.keyboard.press('Enter');
+  }
+
+  async openBrokenSession(title: string, problem: string): Promise<void> {
+    if (!(await this.idle())) {
+      throw new Error(`openBrokenSession() needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
+    }
+    const target = await this.otherSessionTitled('openBrokenSession()', title);
+    await this.closeNotices(`the notices showing ${JSON.stringify(problem)} left from earlier`, this.notices(problem));
+    await this.checkSessionTarget('openBrokenSession()', target);
+    await this.press('openBrokenSession()', `the session ${JSON.stringify(title)} in the sidebar`, this.sessionRow(target.id).locator(SESSION_TITLE));
+    const shown = this.page.getByRole('status').and(this.page.locator(SHOWN));
+    const prompt = firstPromptOf(title);
+    let outcome: 'told' | 'opened';
+    try {
+      outcome = await this.wait(`a notice that the session ${JSON.stringify(title)} cannot be opened because ${JSON.stringify(problem)}`, async () => {
+        if ((await this.notices(problem).count()) > 0) return 'told' as const;
+        return this.openSessionId() === target.id && (await this.userMessages(1, prompt).count()) > 0 ? ('opened' as const) : undefined;
+      });
+    } catch (cause) {
+      throw new Error(
+        `openBrokenSession() opened the session ${JSON.stringify(title)}, which this release cannot read, but no notice told the user why (${JSON.stringify(problem)}); the notices on screen are ${JSON.stringify(await shown.allTextContents())}.\n${await this.describe()}`,
+        { cause },
+      );
+    }
+    if (outcome === 'opened') {
+      throw new Error(`openBrokenSession() expected the session ${JSON.stringify(title)} to fail to open with ${JSON.stringify(problem)}, but it opened and shows its conversation.\n${await this.describe()}`);
+    }
+  }
+
+  private async otherSessionTitled(verb: string, title: string): Promise<SessionTarget> {
+    if (await this.questionShown()) {
+      throw new Error(`${verb} cannot leave the open session while a question waits for an answer; answer or dismiss it first.\n${await this.describe()}`);
+    }
+    const { rows, current } = await this.titledRows(title);
     const others = rows.filter((row) => row.title === title && row.id !== current);
     if (others.length !== 1) {
       const problem =
@@ -1088,25 +3176,84 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
           : rows.some((row) => row.title === title)
             ? `found that the session titled ${JSON.stringify(title)} is the session already open; go back to another session`
             : `found no session titled ${JSON.stringify(title)} in the sidebar`;
-      throw new Error(`openSession() ${problem}. The sidebar lists ${describeRows(rows, current)}.\n${await this.describe()}`);
+      throw new Error(`${verb} ${problem}. The sidebar lists ${describeRows(rows, current)}.\n${await this.describe()}`);
     }
-    const target = others[0]!.id;
-    const prompt = firstPromptOf(title);
-    await this.press('openSession()', `the session ${JSON.stringify(title)} in the sidebar`, this.sessionRow(target).locator(SESSION_TITLE));
-    await this.wait(`the conversation of the session ${JSON.stringify(title)} to show its first prompt`, async () =>
-      this.openSessionId() === target && (await this.userMessages(1, prompt).count()) > 0 && ((await this.idle()) || (await this.approvalShown())) ? true : undefined,
-    );
+    return { title, id: others[0]!.id, current };
+  }
+
+  async searchSession(query: string, title: string, open: 'click' | 'keyboard' = 'click', firstPrompt?: string): Promise<void> {
+    if (await this.questionShown()) {
+      throw new Error(`searchSession() cannot leave the open session while a question waits for an answer; answer or dismiss it first.\n${await this.describe()}`);
+    }
+    const { rows, current } = await this.titledRows(title);
+    const titled = rows.filter((row) => row.title === title);
+    const target = titled.filter((row) => row.id !== current);
+    const opener = this.sidebar().getByRole('button', { name: SEARCH });
+    const takenByTheBrowser = process.platform !== 'darwin' && this.page.url().startsWith('http');
+    if (open === 'keyboard' && !takenByTheBrowser) await this.page.keyboard.press('ControlOrMeta+k');
+    else await this.press('searchSession()', 'the Search button in the sidebar', opener);
+    const dialog = this.page.getByRole('dialog', { name: SEARCH_DIALOG, exact: true });
+    const results = dialog.getByRole('option').filter({ has: this.page.locator(SEARCH_RESULT_TITLE) });
+    try {
+      await this.fill('searchSession()', 'the search box', dialog.getByPlaceholder(SEARCH_DIALOG, { exact: true }), query);
+      let previous: string | undefined;
+      const found = await this.wait(`the search for ${JSON.stringify(query)} to list its sessions`, async () => {
+        const titles = (await results.locator(SEARCH_RESULT_TITLE).allTextContents()).map((text) => text.trim());
+        const reading = JSON.stringify(titles);
+        const settled = reading === previous;
+        previous = reading;
+        return settled ? titles : undefined;
+      });
+      const matching = found.filter((shown) => shown === title).length;
+      if (matching !== 1 || target.length !== 1) {
+        const problem =
+          matching === 0
+            ? `found no session titled ${JSON.stringify(title)} among the results`
+            : matching > 1
+              ? `found ${matching} sessions titled ${JSON.stringify(title)} among the results`
+              : titled.length > target.length
+                ? `found that the session titled ${JSON.stringify(title)} is the session already open`
+                : target.length === 0
+                  ? `found no session titled ${JSON.stringify(title)} in the sidebar, so it cannot tell which session the result opens`
+                  : `found ${target.length} sessions titled ${JSON.stringify(title)} in the sidebar`;
+        throw new Error(`searchSession() searched for ${JSON.stringify(query)} and ${problem}. The search lists ${JSON.stringify(found)}.\n${await this.describe()}`);
+      }
+      await this.checkSessionTarget('searchSession()', { title, id: target[0]!.id, current });
+      const result = results.filter({ has: this.page.locator(SEARCH_RESULT_TITLE).getByText(title, { exact: true }) });
+      if (open === 'click') await this.press('searchSession()', `the result ${JSON.stringify(title)}`, result);
+      else await this.chooseResult(dialog, result, title);
+    } finally {
+      if (await dialog.isVisible()) {
+        await this.page.keyboard.press('Escape');
+        await this.wait('the search to close', async () => ((await dialog.isVisible()) ? undefined : true));
+      }
+    }
+    await this.showOpenedSession('searchSession()', title, target[0]!.id, firstPrompt);
+  }
+
+  private async showOpenedSession(verb: string, title: string, target: string, prompt = firstPromptOf(title)): Promise<void> {
+    let cutOff = false;
+    const outcome = await this.wait(`the conversation of the session ${JSON.stringify(title)} to show its first prompt`, async () => {
+      if (this.openSessionId() !== target || !((await this.idle()) || (await this.approvalShown()))) return undefined;
+      if ((await this.userMessages(1, prompt).count()) > 0) return 'shown' as const;
+      const before = cutOff;
+      cutOff = await this.startCutOff();
+      return before && cutOff ? ('cut off' as const) : undefined;
+    });
+    if (outcome === 'cut off') {
+      await this.scrollToStart(verb);
+      const opened = (await this.userMessages(1, prompt).count()) > 0;
+      await this.returnToLatest(verb);
+      if (!opened) {
+        throw new Error(`${verb} opened ${JSON.stringify(title)} and scrolled up to its first message, but the first prompt ${JSON.stringify(prompt)} is not there.\n${await this.describe()}`);
+      }
+    }
     this.recalled = undefined;
   }
 
   async setBrowserControl(enabled: boolean): Promise<void> {
     const wanted = enabled ? 'on' : 'off';
-    if (!(await this.idle())) {
-      throw new Error(`setBrowserControl() needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
-    }
-    await this.press('setBrowserControl()', `the ${SETTINGS} button`, this.page.getByRole('button', { name: SETTINGS, exact: true }).first());
-    const settings = this.page.getByRole('dialog', { name: SETTINGS, exact: true });
-    await this.press('setBrowserControl()', `the ${BROWSER_SETTINGS} tab`, settings.getByRole('tab', { name: BROWSER_SETTINGS, exact: true }));
+    const settings = await this.openSettings('setBrowserControl()', BROWSER_SETTINGS);
     const control = settings.getByRole('switch', { name: AGENT_BROWSER_CONTROL, exact: true });
     const shown = async (): Promise<boolean | undefined> => {
       const checked = await control.getAttribute('aria-checked', { timeout: TIMEOUTS.wait }).catch(() => null);
@@ -1118,9 +3265,760 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
       await this.press('setBrowserControl()', `the ${JSON.stringify(AGENT_BROWSER_CONTROL)} switch`, control);
       await this.wait(`the ${JSON.stringify(AGENT_BROWSER_CONTROL)} switch to turn ${wanted}`, async () => ((await shown()) === enabled ? true : undefined));
     }
-    await this.press('setBrowserControl()', `the ${JSON.stringify(CLOSE_SETTINGS)} button`, settings.getByRole('button', { name: CLOSE_SETTINGS, exact: true }));
-    await this.wait('the settings to close and the message input to come back', async () => (!(await settings.isVisible()) && (await this.composer().isVisible()) ? true : undefined));
+    await this.closeSettings('setBrowserControl()', settings);
     if (already) throw new Error(`setBrowserControl() asked to turn agent control of the built-in browser ${wanted}, but it is already ${wanted}.\n${await this.describe()}`);
+  }
+
+  async takeOverBrowser(pages: () => readonly Page[]): Promise<void> {
+    const toolbar = await this.browserPrompt(pages, 'browser-control', 'toolbar', 'Agent is in control', 'takeOverBrowser(): the agent is not in control; no toolbar is shown');
+    await (await reach(toolbar.getByRole('button', { name: 'Take over', exact: true }))).click({ timeout: TIMEOUTS.wait });
+    await toolbar.waitFor({ state: 'hidden', timeout: TIMEOUTS.server });
+  }
+
+  async runInTerminal(command: string): Promise<void> {
+    const verb = 'runInTerminal()';
+    await this.openTerminal(verb);
+    let before: string[];
+    try {
+      before = await until('the shell in the terminal panel to show its prompt', async () => {
+        const lines = await this.terminalLines();
+        return terminalPrompt(lines) ? lines : undefined;
+      }, { timeoutMs: TIMEOUTS.server });
+    } catch (cause) {
+      if (!(cause instanceof WaitTimeoutError) || cause.cause !== undefined) throw cause;
+      const lines = await this.terminalLines();
+      if (terminalPrompt(lines) || !lines.some(Boolean)) throw cause;
+      const message = `${verb} found no shell prompt in the terminal panel, so a program may still be running there. The terminal shows:\n${lines.join('\n')}\n${await this.describe()}`;
+      throw Object.assign(new Error(message, { cause }), { lines });
+    }
+    await this.press(verb, 'the terminal screen', this.terminalPanel().locator(TERMINAL_SCREEN));
+    await this.page.keyboard.type(command);
+    await this.page.keyboard.press('Enter');
+    try {
+      await waitForTerminalEcho(command, before, async () =>
+        this.page.isClosed() ? 'closed' : this.terminalLines(), TIMEOUTS.server);
+    } catch (cause) {
+      throw new Error(`${reasonOf(cause)}\n${await this.describe()}`, { cause });
+    }
+  }
+
+  async expectTerminal(line: string): Promise<void> {
+    if (!(await this.terminalPanel().isVisible())) throw new Error(`expectTerminal() needs an open terminal panel, but the conversation shows none; run a command with runInTerminal() first.\n${await this.describe()}`);
+    try {
+      await until(`the terminal panel to show the line ${JSON.stringify(line)}`, async () => ((await this.terminalLines()).includes(line) ? true : undefined), { timeoutMs: TIMEOUTS.wait });
+    } catch (cause) {
+      if (!(cause instanceof WaitTimeoutError) || cause.cause !== undefined) throw cause;
+      const lines = await this.terminalLines();
+      if (lines.includes(line) || !lines.some(Boolean)) throw cause;
+      const message = `expectTerminal() found no line ${JSON.stringify(line)} in the terminal panel. It shows:\n${lines.join('\n')}\n${await this.describe()}`;
+      throw Object.assign(new Error(message, { cause }), { lines });
+    }
+  }
+
+  async closeTerminal(answer?: TerminalCloseAnswer): Promise<void> {
+    const verb = `closeTerminal(${answer === undefined ? '' : JSON.stringify(answer)})`;
+    const panel = this.terminalPanel();
+    if (!(await panel.isVisible())) throw new Error(`${verb} needs an open terminal panel, but the conversation shows none.\n${await this.describe()}`);
+    const tabs = panel.getByRole('tablist').getByRole('tab');
+    const count = await tabs.count();
+    const selected = (await attributesOf(tabs, 'aria-selected')).indexOf('true');
+    if (selected < 0) throw new Error(`${verb} found no selected tab among the ${count} terminal tab(s).\n${await this.describe()}`);
+    await this.press(verb, CLOSE_TERMINAL, panel.getByRole('button', { name: CLOSE_TERMINAL, exact: true }).nth(selected));
+    const dialog = this.page.getByRole('alertdialog').or(this.page.getByRole('dialog')).filter({ hasText: CLOSE_RUNNING_TERMINALS });
+    const closed = async (): Promise<boolean> => !(await panel.isVisible()) || (await tabs.count()) < count;
+    const outcome = await this.wait('the terminal tab to close or the product to ask first', async () => ((await dialog.isVisible()) ? 'asked' : (await closed()) ? 'closed' : undefined));
+    if (outcome === 'closed') {
+      if (answer === undefined) return;
+      throw new Error(`${verb} expected the product to ask before it closes a terminal that runs a program, but it closed the tab without asking.\n${await this.describe()}`);
+    }
+    const message = await dialog.innerText();
+    const processes = [...message.matchAll(/(?:^|, )([\w.-]+) \(PID \d+\)/gm)].map(match => match[1]);
+    const uncertain = !processes.length || message.includes('Could not determine process status');
+    if (answer === undefined || uncertain) {
+      await this.press(verb, TERMINAL_CLOSE_CHOICES.cancel, dialog.getByRole('button', { name: TERMINAL_CLOSE_CHOICES.cancel, exact: true }));
+      if (uncertain) {
+        throw new Error(`${verb} could not confirm a running program from the close dialog. Cancelled the close request.`);
+      }
+      throw new Error(`${verb} found a program running in the terminal: ${processes.join(', ')}. The product asks ${JSON.stringify(CLOSE_RUNNING_TERMINALS)}. Pass 'cancel' or 'terminate' to answer it.\n${await this.describe()}`);
+    }
+    await this.press(verb, TERMINAL_CLOSE_CHOICES[answer], dialog.getByRole('button', { name: TERMINAL_CLOSE_CHOICES[answer], exact: true }));
+    await this.wait(`the ${JSON.stringify(CLOSE_RUNNING_TERMINALS)} dialog to close`, async () => ((await dialog.isVisible()) ? undefined : true));
+    if (answer === 'terminate') {
+      await this.wait('the terminal tab to close', async () => ((await closed()) ? true : undefined));
+      return;
+    }
+    if (await closed()) throw new Error(`${verb} pressed ${JSON.stringify(TERMINAL_CLOSE_CHOICES.cancel)}, but the terminal tab closed anyway.\n${await this.describe()}`);
+  }
+
+  async quoteTerminalOutput(line: string, text: string): Promise<void> {
+    const verb = 'quoteTerminalOutput()';
+    if (!(await this.idle())) throw new Error(`${verb} needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
+    await this.assertEmptyInput(verb);
+    const row = this.terminalRows().filter({ hasText: new RegExp(`^\\s*${line.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*$`) }).last();
+    if ((await row.count()) === 0) throw new Error(`${verb} found no line ${JSON.stringify(line)} in the terminal panel. It shows:\n${(await this.terminalLines()).join('\n')}\n${await this.describe()}`);
+    const box = await row.boundingBox();
+    if (box === null) throw new Error(`${verb} found the line ${JSON.stringify(line)}, but it is not on the screen.\n${await this.describe()}`);
+    await this.page.mouse.click(box.x + 4, box.y + box.height / 2, { clickCount: 3 });
+    await this.press(verb, ADD_TO_CHAT, this.page.getByRole('menuitem', { name: ADD_TO_CHAT, exact: true }));
+    const label = await this.wait(`the message input to hold the quote of ${JSON.stringify(line)}`, async () => {
+      const held = await this.composerText();
+      return held === line || (held.endsWith('…') && line.startsWith(held.slice(0, -1))) ? held : undefined;
+    });
+    const before = await this.conversationSize();
+    await this.press(verb, 'the message input', this.composer());
+    await this.page.keyboard.press('End');
+    await this.page.keyboard.type(text);
+    await this.enter(`${label} ${text}`, before);
+    this.steered = [];
+  }
+
+  private async openTerminal(verb: string): Promise<void> {
+    if (!this.terminalReadable) {
+      const settings = await this.openSettings(verb, ABOUT_SETTINGS);
+      const toggle = settings.getByRole('switch', { name: TERMINAL_SCREEN_READER, exact: true });
+      if ((await toggle.getAttribute('aria-checked')) !== 'true') {
+        await this.press(verb, `the ${JSON.stringify(TERMINAL_SCREEN_READER)} switch`, toggle);
+        await this.wait(`${JSON.stringify(TERMINAL_SCREEN_READER)} to turn on`, async () => ((await toggle.getAttribute('aria-checked')) === 'true' ? true : undefined));
+      }
+      await this.closeSettings(verb, settings);
+      this.terminalReadable = true;
+    }
+    const tabs = this.terminalPanel().getByRole('tablist').getByRole('tab');
+    if (!(await this.terminalPanel().isVisible())) {
+      await this.press(verb, OPEN_TERMINAL, this.page.getByRole('button', { name: OPEN_TERMINAL, exact: true }));
+      await this.wait('the terminal panel to open', async () => ((await this.terminalPanel().isVisible()) ? true : undefined));
+    } else if ((await tabs.count()) === 0) {
+      await this.press(verb, NEW_TERMINAL, this.terminalPanel().getByRole('button', { name: NEW_TERMINAL, exact: true }));
+    }
+    await this.wait('a terminal tab to open', async () => ((await tabs.count()) > 0 ? true : undefined));
+  }
+
+  private terminalPanel(): Locator {
+    return this.page.getByRole('region', { name: TERMINAL_PANEL, exact: true });
+  }
+
+  private terminalRows(): Locator {
+    return this.terminalPanel().locator(TERMINAL_SCREEN).getByRole('list').getByRole('listitem');
+  }
+
+  private async terminalLines(): Promise<string[]> {
+    return (await this.terminalRows().allTextContents()).map((row) => row.replace(/\u00a0/g, ' ').trim());
+  }
+
+  async answerUpload(pages: () => readonly Page[], choice: 'allow' | 'deny', file: string): Promise<void> {
+    if (!isAbsolute(file)) throw new Error(`answerUpload() needs an absolute file path, got ${JSON.stringify(file)}`);
+    const dialog = await this.browserPrompt(pages, 'browser-overlay', 'dialog', 'Allow upload?', 'answerUpload(): no upload is waiting');
+    const files = await dialog.getByRole('listitem').allTextContents();
+    if (files.length !== 1 || files[0] !== file) {
+      throw new Error(`answerUpload() expected ${JSON.stringify(file)}, but the dialog names ${JSON.stringify(files)}; nothing was pressed.`);
+    }
+    await (await reach(dialog.getByRole('button', { name: choice === 'allow' ? 'Allow once' : 'Deny', exact: true }))).click({ timeout: TIMEOUTS.wait });
+    await dialog.waitFor({ state: 'hidden', timeout: TIMEOUTS.server });
+  }
+
+  async expectPageDialog(pages: () => readonly Page[], message: string, answerer: PageDialogAnswerer): Promise<void> {
+    const verb = `expectPageDialog(${JSON.stringify(message)}, ${JSON.stringify(answerer)})`;
+    const marked = answerer === 'agent';
+    try {
+      await until(`the page dialog ${JSON.stringify(message)} ${marked ? 'with' : 'without'} the agent mark`, async () => {
+        const dialog = await this.pageDialog(pages, message);
+        return dialog !== undefined && (await dialog.getByRole('note', { name: AGENT_MARK }).count()) > 0 === marked ? true : undefined;
+      });
+    } catch (cause) {
+      if (!(cause instanceof WaitTimeoutError) || cause.cause !== undefined) throw cause;
+      const dialog = await this.pageDialog(pages, message);
+      if (dialog && (await dialog.getByRole('note', { name: AGENT_MARK }).count()) > 0 === marked) throw cause;
+      const problem = dialog === undefined ? 'found no page dialog that says it' : marked ? 'found it without the agent mark' : 'found it still marked as answered by the agent';
+      throw await this.dialogMismatch(pages, `${verb} ${problem}`, cause);
+    }
+  }
+
+  async answerPageDialog(pages: () => readonly Page[], message: string, button: string): Promise<void> {
+    const verb = `answerPageDialog(${JSON.stringify(message)}, ${JSON.stringify(button)})`;
+    let dialog: Locator | undefined;
+    try {
+      dialog = await until(`the page dialog ${JSON.stringify(message)}`, () => this.pageDialog(pages, message));
+    } catch (cause) {
+      if (!(cause instanceof WaitTimeoutError) || cause.cause !== undefined || await this.pageDialog(pages, message)) throw cause;
+      throw await this.dialogMismatch(pages, `${verb} found no page dialog that says it`, cause);
+    }
+    const control = dialog.getByRole('button', { name: button, exact: true });
+    if ((await control.count()) !== 1) {
+      const offered = await dialog.getByRole('button').allTextContents();
+      throw new Error(`${verb} found the dialog, but it offers ${JSON.stringify(offered.map((text) => text.trim()))}; nothing was pressed.\n${await this.describe()}`);
+    }
+    await this.press(verb, button, control);
+    await this.wait(`the page dialog ${JSON.stringify(message)} to close`, async () => ((await this.pageDialog(pages, message)) === undefined ? true : undefined));
+  }
+
+  async closeBrowserTab(title: string): Promise<void> {
+    const verb = `closeBrowserTab(${JSON.stringify(title)})`;
+    const panel = this.page.getByRole('complementary', { name: DETAIL_PANEL });
+    const tab = panel.getByRole('tab', { name: title, exact: true });
+    const count = await tab.count();
+    if (count !== 1) {
+      const shown = await panel.getByRole('tab').evaluateAll((elements) => elements.map((element) => element.getAttribute('aria-label') ?? element.textContent?.trim() ?? ''));
+      throw new Error(`${verb} found ${count} panel tabs titled ${JSON.stringify(title)}; the panel shows ${JSON.stringify(shown)}.\n${await this.describe()}`);
+    }
+    await this.press(verb, CLOSE_TAB, this.panelTabClose(tab));
+    await this.wait(`the tab ${JSON.stringify(title)} to close`, async () => ((await tab.count()) === 0 ? true : undefined));
+  }
+
+  async copyFromLinkedPage(pages: () => readonly Page[], link: string, button: string, copied: string): Promise<void> {
+    const verb = `copyFromLinkedPage(${JSON.stringify(link)}, ${JSON.stringify(button)}, ${JSON.stringify(copied)})`;
+    await this.assertEmptyInput(verb);
+    const anchor = this.replies().getByRole('button', { name: /^Link: / }).or(this.replies().getByRole('link')).filter({ hasText: link });
+    if ((await anchor.count()) !== 1) throw new Error(`${verb} needs one link ${JSON.stringify(link)} in the replies.\n${await this.describe()}`);
+    await this.press(verb, 'the link in the reply', anchor);
+    const control = await this.wait(`a local page with the button ${JSON.stringify(button)} to open from the link`, async () => {
+      for (const page of pages()) {
+        if (!page.url().startsWith('file:')) continue;
+        const found = page.getByRole('button', { name: button, exact: true });
+        if ((await found.count()) === 1) return found;
+      }
+      return undefined;
+    });
+    const before = 'copied before the page was opened';
+    await usingClipboard(async () => {
+      await this.focusComposer(verb);
+      await this.page.keyboard.type(before);
+      await this.page.keyboard.press('ControlOrMeta+a');
+      await this.page.keyboard.press('ControlOrMeta+x');
+      await this.wait('the message input to be cut empty', async () => (await this.composerText()) === '' || undefined);
+      await this.press(verb, button, control);
+      let pasted = '';
+      try {
+        await until(`pasting to give ${JSON.stringify(copied)}`, async () => {
+          await this.focusComposer(verb);
+          await this.page.keyboard.press('ControlOrMeta+a');
+          await this.page.keyboard.press('Backspace');
+          await this.wait('the message input to be empty again', async () => (await this.composerText()) === '' || undefined);
+          await this.page.keyboard.press('ControlOrMeta+v');
+          pasted = await this.composerText();
+          return pasted === copied ? true : undefined;
+        }, { timeoutMs: TIMEOUTS.wait });
+      } catch (cause) {
+        throw new Error(`${verb} pressed the button, but pasting gives ${JSON.stringify(pasted)}.\n${await this.describe()}`, { cause });
+      }
+      await this.page.keyboard.press('ControlOrMeta+a');
+      await this.page.keyboard.press('Backspace');
+      await this.wait('the message input to be empty again', async () => (await this.composerText()) === '' || undefined);
+    });
+  }
+
+  async setSitePermission(pages: () => readonly Page[], permission: string, setting: SitePermissionSetting): Promise<void> {
+    const verb = `setSitePermission(${JSON.stringify(permission)}, ${JSON.stringify(setting)})`;
+    const menu = await this.openSiteMenu(pages, verb);
+    const group = menu.getByRole('group', { name: permission, exact: true });
+    if ((await group.count()) !== 1) {
+      const offered = await menu.getByRole('group').evaluateAll((elements) => elements.map((element) => element.getAttribute('aria-label') ?? element.textContent?.trim() ?? ''));
+      await this.closeSiteMenu(menu);
+      throw new Error(`${verb} found no ${JSON.stringify(permission)} choice in the site information menu; it offers ${JSON.stringify(offered)}.\n${await this.describe()}`);
+    }
+    const choice = group.getByRole('tab', { name: setting, exact: true });
+    if ((await choice.getAttribute('aria-selected')) === 'true') {
+      await this.closeSiteMenu(menu);
+      throw new Error(`${verb} found ${JSON.stringify(permission)} already set to ${JSON.stringify(setting)}; nothing was changed.\n${await this.describe()}`);
+    }
+    await this.press(verb, setting, choice);
+    await this.wait(`${JSON.stringify(permission)} to show ${JSON.stringify(setting)} as chosen`, async () => ((await choice.getAttribute('aria-selected')) === 'true' ? true : undefined));
+    await this.closeSiteMenu(menu);
+  }
+
+  async deleteSiteData(pages: () => readonly Page[]): Promise<void> {
+    const verb = 'deleteSiteData()';
+    const menu = await this.openSiteMenu(pages, verb);
+    await this.press(verb, DELETE_SITE_DATA, menu.getByRole('menuitem', { name: DELETE_SITE_DATA, exact: true }));
+    const question = menu.page().getByRole('dialog').filter({ hasText: DELETE_SITE_DATA_QUESTION });
+    await this.wait('the product to ask before deleting the site data', async () => ((await question.isVisible()) ? true : undefined));
+    await this.press(verb, DELETE_SITE_DATA, question.getByRole('button', { name: DELETE_SITE_DATA, exact: true }));
+    await this.wait('the delete question to close', async () => ((await question.isVisible()) ? undefined : true));
+    await this.closeSiteMenu(menu);
+  }
+
+  private async openSiteMenu(pages: () => readonly Page[], verb: string): Promise<Locator> {
+    const button = this.page.getByRole('region', { name: BROWSER_REGION, exact: true }).getByRole('button', { name: SITE_INFORMATION, exact: true });
+    if ((await button.count()) !== 1 || !(await button.isEnabled())) {
+      throw new Error(`${verb} needs a web page open in the browser panel, but the panel has no enabled ${JSON.stringify(SITE_INFORMATION)} button.\n${await this.describe()}`);
+    }
+    await this.press(verb, SITE_INFORMATION, button);
+    return this.wait('the site information menu to open', async () => {
+      for (const page of pages()) {
+        if (page.isClosed() || !page.url().startsWith(BROWSER_OVERLAY)) continue;
+        const menu = page.getByRole('menu');
+        if ((await menu.count()) === 1 && (await menu.isVisible())) return menu;
+      }
+      return undefined;
+    });
+  }
+
+  private async closeSiteMenu(menu: Locator): Promise<void> {
+    if (!(await menu.isVisible())) return;
+    await menu.page().keyboard.press('Escape');
+    await this.wait('the site information menu to close', async () => ((await menu.isVisible()) ? undefined : true));
+  }
+
+  private async pageDialog(pages: () => readonly Page[], message: string): Promise<Locator | undefined> {
+    for (const page of pages()) {
+      if (page.isClosed() || !page.url().startsWith(BROWSER_OVERLAY)) continue;
+      const dialog = page.getByRole('dialog').filter({ hasText: message });
+      if ((await dialog.count()) === 1 && (await dialog.isVisible())) return dialog;
+    }
+    return undefined;
+  }
+
+  private async dialogMismatch(pages: () => readonly Page[], problem: string, cause: WaitTimeoutError): Promise<Error> {
+    if (this.page.isClosed()) throw cause;
+    const dialogs: { text: string; agent: boolean }[] = [];
+    for (const page of pages()) {
+      if (page.isClosed() || !page.url().startsWith(BROWSER_OVERLAY)) continue;
+      for (const dialog of await page.getByRole('dialog').all()) {
+        const text = (await dialog.innerText({ timeout: TIMEOUTS.wait })).replace(/\s+/g, ' ').trim();
+        dialogs.push({ text, agent: (await dialog.getByRole('note', { name: AGENT_MARK }).count()) > 0 });
+      }
+    }
+    const shown = dialogs.length === 0 ? '(no dialog)' : dialogs.map(dialog => `- ${dialog.text}`).join('\n');
+    const message = `${problem}. The built-in browser shows:\n${shown}\n${await this.describe()}`;
+    return Object.assign(new Error(message, { cause }), { dialogs });
+  }
+
+  private async browserPrompt(pages: () => readonly Page[], surface: 'browser-control' | 'browser-overlay', role: 'toolbar' | 'dialog', name: string, missing: string): Promise<Locator> {
+    let prompt: Locator | undefined;
+    await this.settle(`the browser ${role} ${JSON.stringify(name)} to appear or the turn to end`, async () => {
+      const page = pages().find((candidate) => !candidate.isClosed() && candidate.url().startsWith(`app://renderer/${surface}.html`));
+      const candidate = page?.getByRole(role, { name, exact: true });
+      if (candidate === undefined || !(await candidate.isVisible())) return false;
+      prompt = candidate;
+      return true;
+    });
+    if (prompt === undefined) throw new Error(`${missing}.\n${await this.describe()}`);
+    return prompt;
+  }
+
+  async addProvider(provider: CustomProvider): Promise<void> {
+    const settings = await this.openProviderList('addProvider()');
+    const row = this.providerRow(settings, provider.name);
+    if ((await row.count()) > 0) {
+      await this.closeSettings('addProvider()', settings);
+      throw new Error(`addProvider() asked to add ${JSON.stringify(provider.name)}, but the provider list already has it.\n${await this.describe()}`);
+    }
+    await this.press('addProvider()', `the ${JSON.stringify(ADD_PROVIDER)} button`, settings.getByRole('button', { name: ADD_PROVIDER, exact: true }));
+    await this.press('addProvider()', `the ${JSON.stringify(CUSTOM_PROVIDER)} choice`, settings.getByRole('button', { name: CUSTOM_PROVIDER, exact: true }));
+    const form = settings.locator(PROVIDER_FORM).filter({ visible: true });
+    await this.fill('addProvider()', 'the provider name', form.getByPlaceholder(PROVIDER_NAME_BOX, { exact: true }), provider.name);
+    await this.fill('addProvider()', 'the API key', form.getByPlaceholder(PROVIDER_KEY_BOX, { exact: true }), provider.apiKey);
+    await this.fill('addProvider()', 'the base URL', form.getByPlaceholder(PROVIDER_URL_BOX, { exact: true }), provider.baseUrl);
+    for (const [index, model] of provider.models.entries()) {
+      if (index > 0) await this.press('addProvider()', `the ${JSON.stringify(ADD_MODEL)} button`, form.getByRole('button', { name: ADD_MODEL, exact: true }));
+      await this.fill('addProvider()', `the id of model ${index + 1}`, form.getByPlaceholder(MODEL_ID_BOX, { exact: true }).nth(index), model.id);
+      await this.fill('addProvider()', `the context size of model ${index + 1}`, form.getByPlaceholder(MODEL_CONTEXT_BOX, { exact: true }).nth(index), String(model.contextSize));
+      if (model.displayName !== undefined) {
+        await this.fill('addProvider()', `the display name of model ${index + 1}`, form.getByPlaceholder(MODEL_NAME_BOX, { exact: true }).nth(index), model.displayName);
+      }
+    }
+    await this.press('addProvider()', `the ${JSON.stringify(SAVE_PROVIDER)} button`, form.getByRole('button', { name: SAVE_PROVIDER, exact: true }));
+    const refusal = form.getByRole('status');
+    const outcome = await this.wait(`the provider list to show ${JSON.stringify(provider.name)} or the form to refuse it`, async () => {
+      if ((await row.count()) > 0) return 'listed';
+      return (await refusal.first().isVisible()) ? 'refused' : undefined;
+    });
+    if (outcome === 'refused') {
+      const reason = squashed(await refusal.first().textContent());
+      await this.closeSettings('addProvider()', settings);
+      throw new Error(`addProvider() could not save ${JSON.stringify(provider.name)}: the form says ${JSON.stringify(reason)}.\n${await this.describe()}`);
+    }
+    const expected = `${provider.name} ${CUSTOM_PROTOCOL} ${provider.models.length} models`;
+    const matching = row.and(settings.getByRole('button', { name: new RegExp(`${containing(expected).source}$`) }));
+    const listed = (await matching.count()) > 0 ? undefined : await row.first().ariaSnapshot({ timeout: TIMEOUTS.wait });
+    await this.closeSettings('addProvider()', settings);
+    if (listed !== undefined) {
+      throw new Error(`addProvider() saved ${JSON.stringify(provider.name)}, but its row in the provider list reads ${JSON.stringify(listed)} instead of ending with ${JSON.stringify(expected)}.\n${await this.describe()}`);
+    }
+  }
+
+  async editProvider(name: string, change: ProviderEdit): Promise<void> {
+    const verb = 'editProvider()';
+    const { settings, form } = await this.providerForEdit(verb, name);
+    const expected = 'displayName' in change ? change.displayName : name;
+    if ('displayName' in change) {
+      await this.fill(verb, 'the provider name', form.getByPlaceholder(PROVIDER_NAME_BOX, { exact: true }), change.displayName);
+    } else {
+      const key = form.getByPlaceholder('Set — enter a new key to replace', { exact: true });
+      await this.wait('the saved API key to load before replacing it', async () => (await key.inputValue({ timeout: TIMEOUTS.wait })) !== '' || undefined);
+      await this.fill(verb, 'the replacement API key', key, change.apiKey);
+    }
+    await this.press(verb, 'Save', form.getByRole('button', { name: SAVE_PROVIDER, exact: true }));
+    await this.wait(`the provider list to return with ${JSON.stringify(expected)}`, async () =>
+      (await form.isHidden()) && (await this.providerRow(settings, expected).isVisible()) ? true : undefined,
+    );
+    await this.closeSettings(verb, settings);
+  }
+
+  private async providerForEdit(verb: string, name: string): Promise<{ settings: Locator; row: Locator; form: Locator }> {
+    const settings = await this.openProviderList(verb);
+    const row = this.providerRow(settings, name);
+    if ((await row.count()) === 0) {
+      const listed = (await settings.locator(PROVIDER_ROW).locator(PROVIDER_ROW_NAME).allTextContents()).map(squashed);
+      await this.closeSettings(verb, settings);
+      throw new Error(`${verb} could not find ${JSON.stringify(name)}: the provider list shows only ${JSON.stringify(listed)}.\n${await this.describe()}`);
+    }
+    await this.press(verb, `the row of ${JSON.stringify(name)}`, row.first());
+    const form = settings.locator(PROVIDER_FORM).filter({ visible: true });
+    return { settings, row, form };
+  }
+
+  async deleteProvider(name: string): Promise<void> {
+    const { settings, row, form } = await this.providerForEdit('deleteProvider()', name);
+    await this.press('deleteProvider()', `the ${JSON.stringify(DELETE_PROVIDER)} button`, form.getByRole('button', { name: DELETE_PROVIDER, exact: true }));
+    await this.press('deleteProvider()', `the ${JSON.stringify(DELETE_PROVIDER_YES)} confirmation`, form.getByRole('button', { name: DELETE_PROVIDER_YES, exact: true }));
+    await this.wait(`the provider list to come back without ${JSON.stringify(name)}`, async () =>
+      (await settings.getByRole('button', { name: ADD_PROVIDER, exact: true }).isVisible()) && (await row.count()) === 0 ? true : undefined,
+    );
+    await this.closeSettings('deleteProvider()', settings);
+  }
+
+  sendWithoutModel(text: string): Promise<void> {
+    return this.cancelGate('sendWithoutModel()', text, PICK_MODEL_DIALOG, 'a model');
+  }
+
+  sendWithoutSignIn(text: string): Promise<void> {
+    return this.cancelGate('sendWithoutSignIn()', text, SIGN_IN_REQUIRED_DIALOG, 'a sign-in');
+  }
+
+  async sendWithoutProject(text: string): Promise<void> {
+    const verb = 'sendWithoutProject()';
+    const { ask, before } = await this.sendIntoGate(verb, text, WORKSPACE_REQUIRED_DIALOG, 'a project');
+    await this.press(verb, `the ${NEW_PROJECT_DIALOG} button of ${JSON.stringify(WORKSPACE_REQUIRED_DIALOG)}`, ask.getByRole('button', { name: NEW_PROJECT_DIALOG, exact: true }));
+    await this.createProject(verb, this.workspace);
+    try {
+      await until(`the product to send ${JSON.stringify(text)} in the new project`, () => this.messageAfter(before, text), { timeoutMs: TIMEOUTS.server });
+    } catch (cause) {
+      if (!(cause instanceof WaitTimeoutError)) throw cause;
+      throw new Error(
+        `${verb} created the project, but the product did not send ${JSON.stringify(text)}; the message input holds ${JSON.stringify(await this.composerText())}.\n${await this.describe()}`,
+        { cause },
+      );
+    }
+    await this.wait(`the message input to empty after ${JSON.stringify(text)} went out`, async () => ((await this.composerText()) === '' ? true : undefined));
+    this.steered = [];
+  }
+
+  async importCliSession(title: string): Promise<void> {
+    const verb = 'importCliSession()';
+    await this.press(verb, 'List options', this.sidebar().getByRole('button', { name: 'List options', exact: true }));
+    await this.press(verb, 'Import Sessions', this.sidebar().getByRole('menuitem', { name: 'Import Sessions', exact: true }));
+    const dialog = this.page.getByRole('dialog', { name: 'Import Kimi Code CLI sessions' });
+    const item = dialog.getByRole('button', { name: title, exact: true });
+    await this.wait('the list of sessions to import', async () =>
+      (await item.count()) > 0 || await dialog.getByText('No Kimi Code CLI sessions to import', { exact: true }).isVisible() ? true : undefined);
+    if ((await item.count()) !== 1) {
+      await this.press(verb, 'Cancel', dialog.getByRole('button', { name: 'Cancel', exact: true }));
+      throw new Error(`${verb} needs one CLI session titled ${JSON.stringify(title)}.`);
+    }
+    await this.press(verb, title, item);
+    await this.press(verb, 'Import (1)', dialog.getByRole('button', { name: 'Import (1)', exact: true }));
+    await this.wait('the selected CLI session to be imported', async () => {
+      if (await this.page.getByText('Import failed. Please try again later.', { exact: true }).isVisible()) throw new Error('importCliSession() saw the import fail.');
+      return (await dialog.isVisible()) ? undefined : true;
+    });
+    await this.wait('the imported session to open', async () => (await this.userMessages(1, title).count()) === 1 ? true : undefined);
+  }
+
+  async sendWhileInUse(text: string, holder: string): Promise<void> {
+    if (!(await this.idle())) {
+      throw new Error(`sendWhileInUse() needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
+    }
+    await this.assertEmptyInput('sendWhileInUse()');
+    const before = await this.conversationSize();
+    await this.typeMessage('sendWhileInUse()', text);
+    await this.pressSend();
+    const ask = this.page.getByRole('dialog', { name: SESSION_IN_USE_DIALOG, exact: true });
+    const outcome = await this.wait(`the product to say the session is in use by another ${holder} instead of sending ${JSON.stringify(text)}`, async () => {
+      if (await ask.isVisible()) return 'asked' as const;
+      return (await this.messageAfter(before, text)) !== undefined && (await this.replies().count()) > 0 ? ('answered' as const) : undefined;
+    });
+    if (outcome === 'answered') {
+      throw new Error(`sendWhileInUse() sent ${JSON.stringify(text)} and the product answered it: it did not say the session is in use by another ${holder}.\n${await this.describe()}`);
+    }
+    this.inUse = { text, before };
+    const said = (await ask.innerText()).replaceAll(/\s+/g, ' ');
+    if (!said.includes(`another ${holder} `)) {
+      throw new Error(`sendWhileInUse() saw the ${JSON.stringify(SESSION_IN_USE_DIALOG)} dialog, but it does not say the session is in use by another ${holder}: ${JSON.stringify(said)}.\n${await this.describe()}`);
+    }
+  }
+
+  async retrySend(): Promise<void> {
+    const held = this.inUse;
+    if (held === undefined) throw new Error('retrySend() answers the "Session in use" prompt that sendWhileInUse() left open; call sendWhileInUse() first.');
+    const ask = this.page.getByRole('dialog', { name: SESSION_IN_USE_DIALOG, exact: true });
+    if (!(await ask.isVisible())) throw new Error(`retrySend() found no ${JSON.stringify(SESSION_IN_USE_DIALOG)} dialog to answer.\n${await this.describe()}`);
+    this.inUse = undefined;
+    const updated = await this.notices(SESSION_UPDATED).count();
+    await this.press('retrySend()', 'Retry', ask.getByRole('button', { name: 'Retry', exact: true }));
+    const still = this.page.getByRole('dialog', { name: SESSION_STILL_IN_USE_DIALOG, exact: true });
+    const outcome = await this.wait(`the product to send ${JSON.stringify(held.text)} after Retry`, async () => {
+      if (await still.isVisible()) return 'still' as const;
+      if ((await this.notices(SESSION_UPDATED).count()) > updated) return 'updated' as const;
+      if (await ask.isVisible()) return undefined;
+      return (await this.messageAfter(held.before, held.text)) !== undefined && (await this.turnItems().count()) > 0 ? ('sent' as const) : undefined;
+    });
+    if (outcome === 'still') throw new Error(`retrySend() chose Retry, but the session was still in use: the product asked whether to take it over.\n${await this.describe()}`);
+    if (outcome === 'updated') throw new Error(`retrySend() chose Retry, but the product gave up with ${JSON.stringify(SESSION_UPDATED)} instead of loading the other process's updates and sending.\n${await this.describe()}`);
+    this.steered = [];
+  }
+
+  private async cancelGate(verb: string, text: string, dialog: string, wanted: string): Promise<void> {
+    const { ask, before } = await this.sendIntoGate(verb, text, dialog, wanted);
+    await this.press(verb, `the ${CANCEL} button of ${JSON.stringify(dialog)}`, ask.getByRole('button', { name: CANCEL, exact: true }));
+    await this.wait(`the dialog to close and the message input to hold ${JSON.stringify(text)} again`, async () =>
+      !(await ask.isVisible()) && (await this.composerText()) === text ? true : undefined,
+    );
+    const after = await this.conversationSize();
+    if (after !== before) {
+      throw new Error(`${verb} saw the conversation grow from ${before} to ${after} entries although the product asked for ${wanted}.\n${await this.describe()}`);
+    }
+  }
+
+  private async sendIntoGate(verb: string, text: string, dialog: string, wanted: string): Promise<{ readonly ask: Locator; readonly before: number }> {
+    if (!(await this.idle())) {
+      throw new Error(`${verb} needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
+    }
+    await this.assertEmptyInput(verb);
+    const before = await this.conversationSize();
+    await this.typeMessage(verb, text);
+    await this.pressSend();
+    const ask = this.page.getByRole('dialog', { name: dialog, exact: true });
+    const outcome = await this.wait(`the product to ask for ${wanted} instead of sending ${JSON.stringify(text)}`, async () => {
+      if (await ask.isVisible()) return 'asked';
+      return (await this.messageAfter(before, text)) === undefined ? undefined : 'sent';
+    });
+    if (outcome === 'sent') {
+      throw new Error(`${verb} expected the product to ask for ${wanted}, but it sent ${JSON.stringify(text)} to the conversation.\n${await this.describe()}`);
+    }
+    const held = await this.composerText();
+    if (held !== text) {
+      throw new Error(`${verb} saw the message input lose ${JSON.stringify(text)} while the product asked for ${wanted}: it holds ${JSON.stringify(held)}.\n${await this.describe()}`);
+    }
+    return { ask, before };
+  }
+
+  async sendFeedback(text: string, options: FeedbackOptions): Promise<void> {
+    if (!(await this.idle())) {
+      throw new Error(`sendFeedback() needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
+    }
+    await this.assertEmptyInput('sendFeedback()');
+    const receipts = this.notices(FEEDBACK_RECEIPT);
+    const earlier = await receipts.count();
+    await this.pickCommand('sendFeedback()', FEEDBACK_COMMAND, FEEDBACK_LABEL);
+    const dialog = this.page.getByRole('dialog', { name: FEEDBACK_DIALOG, exact: true });
+    const signIn = this.page.getByRole('dialog', { name: SIGN_IN_DIALOG, exact: true });
+    const opened = await this.wait(`the ${JSON.stringify(FEEDBACK_DIALOG)} dialog to open`, async () => {
+      if (await signIn.isVisible()) return 'sign-in' as const;
+      return (await dialog.isVisible()) ? ('feedback' as const) : undefined;
+    });
+    if (opened === 'sign-in') throw new Error(`sendFeedback() opened ${FEEDBACK_COMMAND}, but the product asked the user to sign in first; call signIn() before.\n${await this.describe()}`);
+    const description = dialog.getByRole('textbox', { name: FEEDBACK_DESCRIPTION, exact: true });
+    try {
+      await description.fill(text, { timeout: TIMEOUTS.wait });
+    } catch (cause) {
+      throw new Error(`sendFeedback() could not type into the ${JSON.stringify(FEEDBACK_DESCRIPTION)} box: ${reasonOf(cause)}\n${await this.describe()}`, { cause });
+    }
+    const conversation = dialog.getByRole('checkbox', { name: FEEDBACK_CONVERSATION, exact: true });
+    const offered = (await conversation.count()) > 0;
+    if (offered && (await conversation.isChecked())) {
+      throw new Error(`sendFeedback() found ${JSON.stringify(FEEDBACK_CONVERSATION)} ticked before the user chose it; the conversation must only go out when the user opts in.\n${await this.describe()}`);
+    }
+    if (options.conversation === true) {
+      if (!offered) throw new Error(`sendFeedback() was asked to submit the conversation, but the dialog offers no ${JSON.stringify(FEEDBACK_CONVERSATION)} option.\n${await this.describe()}`);
+      await this.press('sendFeedback()', `the ${JSON.stringify(FEEDBACK_CONVERSATION)} option`, dialog.getByText(FEEDBACK_CONVERSATION, { exact: true }));
+      await this.wait(`${JSON.stringify(FEEDBACK_CONVERSATION)} to be ticked`, async () => ((await conversation.isChecked()) ? true : undefined));
+    }
+    for (const path of options.media ?? []) await this.addFeedbackMedia(dialog, path);
+    const diagnostics = dialog.getByRole('checkbox', { name: FEEDBACK_DIAGNOSTICS, exact: true });
+    const logsOffered = (await diagnostics.count()) > 0;
+    if (logsOffered && (await diagnostics.isChecked())) {
+      throw new Error(`sendFeedback() found ${JSON.stringify(FEEDBACK_DIAGNOSTICS)} ticked before the user chose it; diagnostic logs must only go out when the user opts in.\n${await this.describe()}`);
+    }
+    if (options.diagnostics === true) {
+      if (!logsOffered) throw new Error(`sendFeedback() was asked to submit diagnostic logs, but the dialog offers no ${JSON.stringify(FEEDBACK_DIAGNOSTICS)} option.\n${await this.describe()}`);
+      await this.press('sendFeedback()', `the ${JSON.stringify(FEEDBACK_DIAGNOSTICS)} option`, dialog.getByText(FEEDBACK_DIAGNOSTICS, { exact: true }));
+      await this.wait(`${JSON.stringify(FEEDBACK_DIAGNOSTICS)} to be ticked`, async () => ((await diagnostics.isChecked()) ? true : undefined));
+    }
+    await this.press('sendFeedback()', `the ${JSON.stringify(SUBMIT_FEEDBACK)} button`, dialog.getByRole('button', { name: SUBMIT_FEEDBACK, exact: true }));
+    const failure = dialog.getByRole('alert');
+    const outcome = await this.wait('the feedback dialog to close and a receipt with the feedback ID to show', async () => {
+      if ((await failure.count()) > 0) return 'failed' as const;
+      return !(await dialog.isVisible()) && (await receipts.count()) > earlier ? ('submitted' as const) : undefined;
+    });
+    if (outcome === 'failed') {
+      throw new Error(`sendFeedback() submitted the feedback, but the dialog says it failed: ${JSON.stringify((await failure.allTextContents()).join(' '))}\n${await this.describe()}`);
+    }
+  }
+
+  private async addFeedbackMedia(dialog: Locator, path: string): Promise<void> {
+    const file = join(this.workspace, path);
+    if (!existsSync(file)) throw new Error(`sendFeedback() found no file ${JSON.stringify(path)} in the workspace to pick.\n${await this.describe()}`);
+    const name = basename(path);
+    const chooser = this.page.waitForEvent('filechooser', { timeout: TIMEOUTS.wait });
+    await this.press('sendFeedback()', `the ${JSON.stringify(ADD_FEEDBACK_MEDIA)} button`, dialog.getByRole('button', { name: ADD_FEEDBACK_MEDIA, exact: true }));
+    await (await chooser).setFiles(file);
+    const remove = dialog.getByRole('button', { name: `Remove ${name}`, exact: true });
+    const errors = dialog.getByRole('alert');
+    const outcome = await this.wait(`the feedback dialog to show ${JSON.stringify(name)}`, async () => {
+      if ((await errors.count()) > 0) return 'rejected' as const;
+      return (await remove.count()) === 1 ? ('added' as const) : undefined;
+    });
+    if (outcome === 'rejected') {
+      throw new Error(`sendFeedback() picked ${JSON.stringify(path)}, but the dialog says: ${JSON.stringify((await errors.allTextContents()).join(' '))}\n${await this.describe()}`);
+    }
+  }
+
+  async rateReply(reply: string, rating: ReplyRating, feedback?: ReplyFeedback): Promise<void> {
+    const verb = `rateReply(${JSON.stringify(reply)}, ${JSON.stringify(rating)})`;
+    if (!(await this.idle())) throw new Error(`${verb} needs an idle product: a reply gets its rating buttons only after its turn ends.\n${await this.describe()}`);
+    const rows = this.conversation()
+      .locator(`:scope > ${ROW}`)
+      .filter({ hasText: containing(reply) })
+      .filter({ has: this.page.getByRole('button', { name: RATING_BUTTON }) });
+    const found = await this.wait(`the reply ${JSON.stringify(reply)} to show its rating buttons`, async () => {
+      const count = await rows.count();
+      if (count > 0) return count;
+      const view = await this.readView();
+      if (!allRatingRowsVisible(view)) return undefined;
+      if (!(await this.conversation().getByRole('button', { name: RATING_BUTTON }).first().isVisible())) return undefined;
+      const mentions = this.conversation().locator(`:scope > ${ROW}`).filter({ hasText: containing(reply) });
+      return (await mentions.count()) === 0 ? 0 : undefined;
+    });
+    if (found === 0) throw new Error(`${verb} found no such reply in the conversation.\n${await this.describe()}`);
+    if (found > 1) throw new Error(`${verb} found ${found} replies that say ${JSON.stringify(reply)}; rate a reply whose text is unique.\n${await this.describe()}`);
+    const row = rows.first();
+    const button = (name: string): Locator => row.getByRole('button', { name, exact: true });
+    const settledButton = async (name: string): Promise<boolean> => (await button(name).count()) === 1 && (await button(name).isEnabled());
+    const failures = this.notices(RATING_FAILED);
+    const failed = async (): Promise<string | undefined> => ((await failures.count()) > 0 ? squashed((await failures.allTextContents()).join(' ')) : undefined);
+    if (rating === 'none') {
+      const undo = (await button(UNDO_RATE_UP).count()) > 0 ? UNDO_RATE_UP : (await button(UNDO_RATE_DOWN).count()) > 0 ? UNDO_RATE_DOWN : undefined;
+      if (undo === undefined) throw new Error(`${verb} found no rating on this reply to remove.\n${await this.describe()}`);
+      await this.press(verb, `the ${JSON.stringify(undo)} button`, button(undo));
+      const outcome = await this.wait('both rating buttons to come back', async () => (await failed()) ?? ((await settledButton(RATE_UP)) && (await settledButton(RATE_DOWN)) ? true : undefined));
+      if (outcome !== true) throw new Error(`${verb} pressed ${JSON.stringify(undo)}, but the product says: ${JSON.stringify(outcome)}\n${await this.describe()}`);
+      return;
+    }
+    if ((await button(RATE_UP).count()) === 0 || (await button(RATE_DOWN).count()) === 0) {
+      throw new Error(`${verb} found the reply already rated; remove the rating with rateReply(reply, 'none') first.\n${await this.describe()}`);
+    }
+    const signIn = this.page.getByRole('dialog', { name: SIGN_IN_DIALOG, exact: true });
+    const dialog = this.page.getByRole('dialog', { name: REPLY_FEEDBACK_DIALOG, exact: true });
+    const pressedAs = rating === 'up' ? UNDO_RATE_UP : UNDO_RATE_DOWN;
+    const rated = async (): Promise<boolean> => (await settledButton(pressedAs)) && (await button(pressedAs).getAttribute('aria-pressed')) === 'true';
+    await this.press(verb, `the ${JSON.stringify(rating === 'up' ? RATE_UP : RATE_DOWN)} button`, button(rating === 'up' ? RATE_UP : RATE_DOWN));
+    const opened = await this.wait(rating === 'up' ? 'the reply to show it is liked' : `the ${JSON.stringify(REPLY_FEEDBACK_DIALOG)} dialog to open`, async () => {
+      if (await signIn.isVisible()) return 'sign-in' as const;
+      const failure = await failed();
+      if (failure !== undefined) return failure;
+      if (rating === 'down') return (await dialog.isVisible()) ? ('rated' as const) : undefined;
+      return (await rated()) ? ('rated' as const) : undefined;
+    });
+    if (opened === 'sign-in') throw new Error(`${verb} pressed the rating button, but the product asked the user to sign in first; call signIn() before.\n${await this.describe()}`);
+    if (opened !== 'rated') throw new Error(`${verb} pressed the rating button, but the product says: ${JSON.stringify(opened)}\n${await this.describe()}`);
+    if (rating === 'down') await this.answerReplyFeedback(verb, dialog, feedback);
+    const outcome = await this.wait('the reply to show it is disliked', async () => (await failed()) ?? ((await rated()) ? true : undefined));
+    if (outcome !== true) throw new Error(`${verb} rated the reply, but the product says: ${JSON.stringify(outcome)}\n${await this.describe()}`);
+  }
+
+  private async answerReplyFeedback(verb: string, dialog: Locator, feedback: ReplyFeedback | undefined): Promise<void> {
+    if (feedback === undefined) {
+      await this.page.keyboard.press('Escape');
+      await this.wait(`the ${JSON.stringify(REPLY_FEEDBACK_DIALOG)} dialog to close`, async () => ((await dialog.isVisible()) ? undefined : true));
+      return;
+    }
+    for (const reason of feedback.reasons) {
+      const pill = dialog.getByRole('button', { name: REPLY_FEEDBACK_REASONS[reason], exact: true });
+      await this.press(verb, `the reason ${JSON.stringify(REPLY_FEEDBACK_REASONS[reason])}`, pill);
+      await this.wait(`the reason ${JSON.stringify(REPLY_FEEDBACK_REASONS[reason])} to be picked`, async () => ((await pill.getAttribute('aria-pressed')) === 'true' ? true : undefined));
+    }
+    if (feedback.text !== undefined) await this.fill(verb, `the ${JSON.stringify(REPLY_FEEDBACK_DETAILS)} box`, dialog.getByRole('textbox', { name: REPLY_FEEDBACK_DETAILS, exact: true }), feedback.text);
+    const conversation = dialog.getByRole('checkbox', { name: REPLY_FEEDBACK_CONVERSATION, exact: true });
+    if (await conversation.isChecked({ timeout: TIMEOUTS.wait })) {
+      throw new Error(`${verb} found ${JSON.stringify(REPLY_FEEDBACK_CONVERSATION)} ticked before the user chose it; the conversation must only go out when the user opts in.\n${await this.describe()}`);
+    }
+    if (feedback.conversation === true) {
+      await this.press(verb, `the ${JSON.stringify(REPLY_FEEDBACK_CONVERSATION)} option`, dialog.getByText(REPLY_FEEDBACK_CONVERSATION, { exact: true }));
+      await this.wait(`${JSON.stringify(REPLY_FEEDBACK_CONVERSATION)} to be ticked`, async () => ((await conversation.isChecked()) ? true : undefined));
+    }
+    const receipts = this.notices(FEEDBACK_RECEIPT);
+    const earlier = await receipts.count();
+    const failures = this.notices(REPLY_FEEDBACK_FAILED);
+    await this.press(verb, `the ${JSON.stringify(SUBMIT_FEEDBACK)} button`, dialog.getByRole('button', { name: SUBMIT_FEEDBACK, exact: true }));
+    const outcome = await this.wait('the feedback dialog to close and a receipt with the feedback ID to show', async () => {
+      if ((await failures.count()) > 0) return 'failed' as const;
+      return !(await dialog.isVisible()) && (await receipts.count()) > earlier ? ('submitted' as const) : undefined;
+    });
+    if (outcome === 'failed') throw new Error(`${verb} submitted the details, but the product says ${JSON.stringify(REPLY_FEEDBACK_FAILED)}.\n${await this.describe()}`);
+  }
+
+  async sendWithoutServer(text: string): Promise<void> {
+    if (!(await this.idle())) {
+      throw new Error(`sendWithoutServer() needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
+    }
+    await this.assertEmptyInput('sendWithoutServer()');
+    const before = await this.conversationSize();
+    const failures = this.notices(CANNOT_CONNECT).filter({ hasText: NO_SERVICE });
+    const earlier = await failures.count();
+    await this.typeMessage('sendWithoutServer()', text);
+    await this.pressSend();
+    const outcome = await this.wait(`a ${JSON.stringify(CANNOT_CONNECT)} notice instead of ${JSON.stringify(text)} going out`, async () => {
+      if ((await failures.count()) > earlier) return 'refused';
+      if ((await this.messageAfter(before, text)) === undefined) return undefined;
+      return (await this.conversationSize()) > before + 1 ? 'sent' : undefined;
+    });
+    if (outcome === 'sent') {
+      throw new Error(`sendWithoutServer() expected the product to say it cannot connect, but it sent ${JSON.stringify(text)} and the turn went on.\n${await this.describe()}`);
+    }
+    await this.wait(`${JSON.stringify(text)} to leave the conversation and come back to the message input`, async () =>
+      (await this.conversationSize()) === before && (await this.composerText()) === text && (await this.idle()) ? true : undefined,
+    );
+    await this.wait('the restored draft and connection error to be visible without overlapping', async () => {
+      if ((await failures.count()) <= earlier) return undefined;
+      const [draft, error] = await Promise.all([this.composer().boundingBox(), failures.last().boundingBox()]);
+      if (!draft || !error) return undefined;
+      return error.y + error.height <= draft.y || draft.y + draft.height <= error.y ||
+        error.x + error.width <= draft.x || draft.x + draft.width <= error.x || undefined;
+    });
+  }
+
+  private async openSettings(verb: string, tab: string): Promise<Locator> {
+    if (!(await this.idle())) {
+      throw new Error(`${verb} needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
+    }
+    await this.press(verb, `the ${SETTINGS} button`, this.page.getByRole('button', { name: SETTINGS, exact: true }).first());
+    const settings = this.page.getByRole('dialog', { name: SETTINGS, exact: true });
+    await this.press(verb, `the ${tab} tab`, settings.getByRole('tab', { name: tab, exact: true }));
+    return settings;
+  }
+
+  private async closeSettings(verb: string, settings: Locator): Promise<void> {
+    await this.press(verb, `the ${JSON.stringify(CLOSE_SETTINGS)} button`, settings.getByRole('button', { name: CLOSE_SETTINGS, exact: true }));
+    await this.wait('the settings to close and the message input to come back', async () => (!(await settings.isVisible()) && (await this.composer().isVisible()) ? true : undefined));
+  }
+
+  private async openProviderList(verb: string): Promise<Locator> {
+    const settings = await this.openSettings(verb, PROVIDERS_SETTINGS);
+    const custom = settings.getByRole('heading', { name: CUSTOM_PROVIDERS, exact: true });
+    await this.wait(`the ${JSON.stringify(CUSTOM_PROVIDERS)} list to load`, async () => (await custom.isVisible()) || undefined);
+    return settings;
+  }
+
+  private providerRow(settings: Locator, name: string): Locator {
+    return settings.locator(PROVIDER_ROW).filter({ has: this.page.locator(PROVIDER_ROW_NAME).getByText(name, { exact: true }) });
+  }
+
+  private async fill(verb: string, name: string, box: Locator, value: string): Promise<void> {
+    try {
+      await box.fill(value, { timeout: TIMEOUTS.wait });
+    } catch (cause) {
+      throw new Error(`${verb} could not fill ${name}: ${reasonOf(cause)}\n${await this.describe()}`, { cause });
+    }
   }
 
   async resize(viewport: { readonly width: number; readonly height: number }): Promise<void> {
@@ -1166,7 +4064,7 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
       if ((await notices.count()) === 0) return true;
       const [close] = await notices.first().getByRole('button', { name: CLOSE_NOTICE, exact: true }).elementHandles();
       if (close === undefined) return undefined;
-      await close.click({ timeout: TIMEOUTS.wait });
+      await (await reach(close)).click({ timeout: TIMEOUTS.wait });
       await close.waitForElementState('hidden', { timeout: TIMEOUTS.server });
       return undefined;
     });
@@ -1176,9 +4074,13 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     return (await this.composer().getAttribute('aria-placeholder', { timeout: TIMEOUTS.wait })) === PLAN_PLACEHOLDER;
   }
 
-  private async armPlanMode(): Promise<void> {
+  private composerArea(): Locator {
     const add = this.page.getByRole('button', { name: ADD_MENU, exact: true });
-    const composerArea = this.composer().locator('xpath=ancestor::*').filter({ has: add }).last();
+    return this.composer().locator('xpath=ancestor::*').filter({ has: add }).last();
+  }
+
+  private async armPlanMode(): Promise<void> {
+    const composerArea = this.composerArea();
     await this.press('setPlanMode()', ADD_MENU, composerArea.getByRole('button', { name: ADD_MENU, exact: true }));
     await this.press('setPlanMode()', PLAN_PILL, composerArea.getByRole('menuitem', { name: PLAN_ITEM }));
   }
@@ -1204,9 +4106,13 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     await this.wait('the plan panel to close', async () => ((await close.count()) === 0 ? true : undefined));
   }
 
-  private async closeSideChat(panel: Locator, tab: Locator): Promise<void> {
+  private panelTabClose(tab: Locator): Locator {
     const closeTab = this.page.getByRole('button', { name: CLOSE_TAB, exact: true });
-    await this.press('btw()', CLOSE_TAB, tab.locator('xpath=ancestor::*').filter({ has: closeTab }).last().getByRole('button', { name: CLOSE_TAB, exact: true }));
+    return tab.locator('xpath=ancestor::*').filter({ has: closeTab }).last().getByRole('button', { name: CLOSE_TAB, exact: true });
+  }
+
+  private async closeSideChat(panel: Locator, tab: Locator): Promise<void> {
+    await this.press('btw()', CLOSE_TAB, this.panelTabClose(tab));
     const confirm = this.page.getByRole('dialog', { name: CLOSE_SIDE_CHAT_DIALOG, exact: true }).getByRole('button', { name: CLOSE_SIDE_CHAT, exact: true });
     const sideChats = panel.getByRole('tab', { name: SIDE_CHAT });
     const closed = await this.wait('the side chat to ask before closing, or to close', async () => {
@@ -1273,6 +4179,8 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
   }
 
   private async openPinChoice(verb: string): Promise<typeof PIN | typeof UNPIN> {
+    const synced = this.page.locator(UI_PREFERENCES_SYNCED);
+    await this.wait('the page to finish loading its UI preferences', async () => ((await synced.count()) > 0 ? true : undefined));
     const options = this.page.getByRole('button', { name: SESSION_OPTIONS, exact: true }).and(this.page.locator(OUTSIDE_SIDEBARS));
     await this.press(verb, `the ${SESSION_OPTIONS} button of the conversation`, options);
     const menus = await this.menus();
@@ -1331,8 +4239,32 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     return squashed(await row.textContent()).slice(THINKING_ROW.length).trim();
   }
 
+  private async showModelOfAnotherProvider(menu: Page, choice: Locator): Promise<string[]> {
+    const switcher = menu.getByRole('menuitem', { name: startingWith(PROVIDER_SWITCH) });
+    if ((await switcher.count()) === 0) return [];
+    try {
+      await (await reach(switcher)).hover({ timeout: TIMEOUTS.wait });
+    } catch (cause) {
+      throw new Error(`switchModel() could not point at the ${PROVIDER_SWITCH} row: ${reasonOf(cause)}\n${await this.describe()}`, { cause });
+    }
+    await this.wait('the providers to open beside the model menu', async () => ((await switcher.getAttribute('aria-expanded')) === 'true' ? true : undefined));
+    const providers = menu.locator(PROVIDER_FLYOUT).getByRole('menuitemradio');
+    const tried: string[] = [];
+    for (const provider of (await providers.allTextContents()).map(squashed)) {
+      const option = providers.filter({ has: menu.getByText(provider, { exact: true }) });
+      if ((await option.getAttribute('aria-checked', { timeout: TIMEOUTS.wait })) === 'true') continue;
+      await this.press('switchModel()', `${provider} in the provider list`, option);
+      await this.wait(`the model menu to list the models of ${provider}`, async () => ((await option.getAttribute('aria-checked')) === 'true' ? true : undefined));
+      tried.push(provider);
+      if ((await choice.count()) > 0) break;
+    }
+    return tried;
+  }
+
   private async openModelMenu(verb: string): Promise<Page> {
-    await this.press(verb, 'the model button', this.modelPill());
+    const unavailable = this.page.getByRole('dialog', { name: MODEL_UNAVAILABLE_DIALOG, exact: true });
+    if (await unavailable.isVisible()) await this.press(verb, `the ${JSON.stringify(CHANGE_MODEL)} button the product offers for a session whose model is gone`, unavailable.getByRole('button', { name: CHANGE_MODEL, exact: true }));
+    else await this.press(verb, 'the model button', this.modelPill());
     const menu = await this.menus();
     await this.wait('the model menu to open', async () => ((await this.thinkingRow(menu).isVisible()) ? true : undefined));
     return menu;
@@ -1374,7 +4306,7 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     });
   }
 
-  private async stopWhileAsking(): Promise<void> {
+  private async stopWhileAsking(evidence?: DriverEvidence): Promise<void> {
     const rejections = await this.turnItems().getByText(REJECTION_NOTICE).count();
     await this.press('stop()', 'Minimize', this.minimizeButton());
     await this.wait('the approval to fold away', async () =>
@@ -1382,6 +4314,7 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     );
     await this.page.keyboard.press('Escape');
     await this.page.keyboard.press('Escape');
+    if (evidence) evidence.input = 'escape';
     await this.wait('the turn to stop', async () => ((await this.idle()) ? true : undefined));
     if ((await this.turnItems().getByText(REJECTION_NOTICE).count()) > rejections) {
       throw new Error(`stop() was meant to leave the approval unanswered, but the approval was rejected.\n${await this.describe()}`);
@@ -1427,33 +4360,184 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
       .first();
   }
 
-  private async conversationSize(): Promise<number> {
-    const rows = this.conversation().locator(`:scope > ${ROW}`);
-    if ((await rows.count()) === 0) return 0;
-    const size = Number(await rows.last().getAttribute('aria-setsize', { timeout: TIMEOUTS.wait }));
+  async conversationSize(): Promise<number> {
+    const sizes = await attributesOf(this.conversation().locator(`:scope > ${ROW}`), 'aria-setsize');
+    if (sizes.length === 0) return 0;
+    const size = Number(sizes.at(-1));
     if (!Number.isInteger(size) || size < 1) {
       throw new Error(`send() could not tell how many messages the conversation holds.\n${await this.describe()}`);
     }
     return size;
   }
 
+  private async startCutOff(): Promise<boolean> {
+    const rows = this.conversation().locator(`:scope > ${ROW}`);
+    if ((await rows.count()) === 0) return false;
+    return (await this.rowAt(1).count()) === 0 || (await this.earlierPages()) !== 'none';
+  }
+
+  private rowAt(position: number): Locator {
+    return this.conversation().locator(`xpath=./*[@role="listitem" and @aria-posinset="${position}"]`);
+  }
+
+  private scroller(): Locator {
+    return this.page.locator(SCROLLER).filter({ has: this.conversation() }).first();
+  }
+
+  private earlierButton(): Locator {
+    return this.scroller().getByRole('button', { name: LOAD_EARLIER, exact: true });
+  }
+
+  private async earlierPages(): Promise<ConversationView['earlier']> {
+    if ((await this.scroller().getByText(LOADING_EARLIER, { exact: true }).count()) > 0) return 'loading';
+    return (await this.earlierButton().count()) > 0 ? 'button' : 'none';
+  }
+
+  private async emptyConversationReady(): Promise<boolean> {
+    if (!(await this.composer().isVisible())) return false;
+    const draft = this.page.locator(`${SCROLLER} .empty-composer`).filter({ has: this.composer() });
+    return (await draft.isVisible()) || (await this.page.locator(`${SCROLLER} .chat-empty`).isVisible());
+  }
+
+  private async scrollerBox(verb: string): Promise<NonNullable<Awaited<ReturnType<Locator['boundingBox']>>>> {
+    const box = await this.scroller().boundingBox({ timeout: TIMEOUTS.wait });
+    if (box === null) throw new Error(`${verb} could not find the scrolling conversation on the page.\n${await this.describe()}`);
+    return box;
+  }
+
+  private async readView(): Promise<ConversationView | undefined> {
+    const rows = this.conversation().locator(`:scope > ${ROW}`);
+    const count = await rows.count();
+    const earlier = await this.earlierPages();
+    if (count === 0) {
+      if (!(await this.emptyConversationReady())) return undefined;
+      return { count, earlier };
+    }
+    const sightings = await sightingsOf(rows);
+    const first = sightings[0] ?? undefined;
+    const last = sightings.at(-1) ?? undefined;
+    if (first === undefined || last === undefined || sightings.length !== count) return undefined;
+    return { count, first, last, earlier };
+  }
+
+  private async steadyView(label: string, before?: ConversationView): Promise<ConversationView> {
+    const moved = before === undefined ? undefined : JSON.stringify(before);
+    let previous: string | undefined;
+    return this.wait(label, async () => {
+      const view = await this.readView();
+      if (view === undefined || view.earlier === 'loading') {
+        previous = undefined;
+        return undefined;
+      }
+      const reading = JSON.stringify(view);
+      const steady = reading === previous && reading !== moved;
+      previous = reading;
+      return steady ? view : undefined;
+    });
+  }
+
+  private async wheel(verb: string, direction: -1 | 1): Promise<void> {
+    const box = await this.scrollerBox(verb);
+    await this.page.mouse.move(box.x + WHEEL_GUTTER_PX, box.y + box.height * WHEEL_HEIGHT);
+    await this.page.mouse.wheel(0, box.height * (direction < 0 ? -WHEEL_UP_STEP : WHEEL_DOWN_STEP));
+  }
+
+  private async scrollToStart(verb: string): Promise<void> {
+    let view = await this.steadyView(`the conversation to stop changing before ${verb} scrolls it up`);
+    for (;;) {
+      const top = (await this.scrollerBox(verb)).y;
+      if (view.first === undefined) return;
+      if (view.earlier === 'none' && view.first.position === 1 && view.first.top >= top) return;
+      const button = view.earlier === 'button' ? await this.earlierButton().boundingBox({ timeout: TIMEOUTS.wait }).catch(() => null) : null;
+      if (button !== null && button.y >= top) await (await reach(this.earlierButton())).click({ timeout: TIMEOUTS.wait }).catch(() => undefined);
+      else await this.wheel(verb, -1);
+      view = await this.steadyView(`the conversation to scroll up toward its first message for ${verb}, or to load earlier messages`, view);
+    }
+  }
+
+  private async recordRows(read: Map<number, readonly string[]>, again: boolean): Promise<void> {
+    const positions = await attributesOf(this.conversation().locator(`:scope > ${ROW}`), 'aria-posinset');
+    for (const position of positions.map(Number)) {
+      if (!Number.isInteger(position) || (read.has(position) && !again)) continue;
+      const row = this.rowAt(position);
+      if ((await row.count()) !== 1) continue;
+      const texts = (await row.locator(REPLY_LIST).count()) > 0 ? await row.locator(`${BLOCK}${REPLY}`).allTextContents() : await row.allTextContents();
+      if ((await row.count()) === 1) read.set(position, texts);
+    }
+  }
+
+  private async returnToLatest(verb: string): Promise<void> {
+    const latest = this.page.getByRole('button', { name: LATEST_MESSAGES, exact: true });
+    if (await latest.isVisible()) await this.press(verb, `the ${JSON.stringify(LATEST_MESSAGES)} button`, latest);
+    else await this.wheel(verb, 1);
+    await this.wait(`the conversation to come back to its latest message after ${verb}`, async () => {
+      if (await latest.isVisible()) return undefined;
+      const last = (await this.readView())?.last;
+      if (last === undefined || last.position !== last.size) return undefined;
+      const box = await this.scrollerBox(verb);
+      return last.top < box.y + box.height ? true : undefined;
+    });
+  }
+
+  private async wholeConversation(verb: string): Promise<string[]> {
+    await this.scrollToStart(verb);
+    const read = new Map<number, readonly string[]>();
+    let view = await this.steadyView(`the conversation to stop changing at its first message for ${verb}`);
+    for (;;) {
+      await this.recordRows(read, false);
+      if (missingPositions(read, view.last?.size ?? 0).length === 0) break;
+      await this.wheel(verb, 1);
+      view = await this.steadyView(`the conversation to scroll down toward the messages ${verb} has not read yet`, view);
+    }
+    await this.returnToLatest(verb);
+    view = await this.steadyView(`the conversation to stop changing at its latest message after ${verb}`);
+    await this.recordRows(read, true);
+    const size = view.last?.size ?? 0;
+    const missing = missingPositions(read, size);
+    if (missing.length > 0) {
+      throw new Error(`${verb} scrolled through the conversation but could not read its messages at positions ${missing.join(', ')} of ${size}.\n${await this.describe()}`);
+    }
+    return Array.from({ length: size }, (_, index) => read.get(index + 1) ?? []).flat();
+  }
+
   private userRows(): Locator {
     return this.conversation()
       .locator(`:scope > ${ROW}`)
-      .filter({ hasNot: this.page.locator(LIST) });
+      .filter({ hasNot: this.page.locator(REPLY_LIST) });
   }
 
   private userMessages(from: number, text: string): Locator {
     return this.conversation()
       .locator(`xpath=./*[@role="listitem" and number(@aria-posinset) >= ${from}]`)
-      .filter({ hasNot: this.page.locator(LIST) })
+      .filter({ hasNot: this.page.locator(REPLY_LIST) })
       .filter({ has: this.page.getByText(text, { exact: true }) });
   }
 
+  private async waitForSteer(verb: 'steer()' | 'steerQueued()', latest: number, text: string): Promise<void> {
+    const message = this.userMessages(latest + 1, text).last().filter({ visible: true });
+    const receipt = this.page.getByRole('status')
+      .and(this.page.locator(`${STEER_RECEIPT}:is(.is-accepted, .is-injected)${SHOWN}`))
+      .filter({ hasText: /^(?:Unread|Read)$/ });
+    const confirmed = message.filter({ has: receipt });
+    const committed = message.filter({
+      has: this.page.locator(COMMITTED_BUBBLE).filter({ visible: true }),
+      hasNot: this.page.locator(STEER_RECEIPT),
+    });
+    const delivered = confirmed.or(committed);
+    const reached = async (): Promise<boolean> => {
+      const queued = verb === 'steerQueued()' ? await this.queueShown() : (await this.queuedMessage(text).count()) > 0;
+      return !queued && (await delivered.count()) === 1;
+    };
+    if ((await this.settle(`the message ${JSON.stringify(text)} to reach the running turn`, reached)) === 'over') {
+      throw new Error(`${verb} did not see ${JSON.stringify(text)} reach the turn before it ended.\n${await this.describe()}`);
+    }
+    this.steered.push(text);
+  }
+
   private async latestUserPosition(): Promise<number> {
-    const rows = this.userRows();
-    if ((await rows.count()) === 0) return 0;
-    const position = Number(await rows.last().getAttribute('aria-posinset', { timeout: TIMEOUTS.wait }));
+    const positions = await attributesOf(this.userRows(), 'aria-posinset');
+    if (positions.length === 0) return 0;
+    const position = Number(positions.at(-1));
     if (!Number.isInteger(position) || position < 1) {
       throw new Error(`steer() could not tell where the latest user message sits in the conversation.\n${await this.describe()}`);
     }
@@ -1461,29 +4545,29 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
   }
 
   private async messageAfter(size: number, text: string): Promise<number | undefined> {
-    const message = this.userMessages(size + 1, text).first();
-    if ((await message.count()) === 0) return undefined;
-    const position = Number(await message.getAttribute('aria-posinset', { timeout: TIMEOUTS.wait }));
+    const [found] = await attributesOf(this.userMessages(size + 1, text), 'aria-posinset');
+    if (found === undefined) return undefined;
+    const position = Number(found);
     return Number.isInteger(position) ? position : undefined;
   }
 
-  private async transcriptCount(text: string): Promise<number> {
-    const rows = this.conversation().locator(`:scope > ${ROW}`);
-    const rendered = await rows.count();
-    if (rendered > 0) {
-      const size = Number(await rows.last().getAttribute('aria-setsize', { timeout: TIMEOUTS.wait }));
-      if (Number.isInteger(size) && size > rendered) {
-        throw new Error(`expectTranscript() can read only the ${rendered} of ${size} messages the conversation has rendered; keep the scenario's conversation short enough to fit.`);
-      }
-    }
-    const users = await rows.filter({ hasNot: this.page.locator(LIST) }).allTextContents();
+  private async shownTranscript(): Promise<string[]> {
+    const users = await this.userRows().allTextContents();
     const replies = await this.conversation().locator(`${ROW} ${BLOCK}${REPLY}`).allTextContents();
-    const flat = (value: string): string => value.replaceAll(/\s+/g, ' ').trim();
-    return [...users, ...replies].reduce((sum, shown) => sum + flat(shown).split(flat(text)).length - 1, 0);
+    return [...users, ...replies];
   }
 
   private turnItems(): Locator {
     return this.userRows().last().locator('xpath=following-sibling::*[@role="listitem"]');
+  }
+
+  private async latestPromptId(): Promise<string | undefined> {
+    const [id] = await attributesOf(this.userRows().last().locator('[data-turn-id]'), 'data-turn-id');
+    return id ?? undefined;
+  }
+
+  private async replyTexts(): Promise<string[]> {
+    return (await this.replies().allTextContents()).map(squashed).filter(Boolean);
   }
 
   private replies(): Locator {
@@ -1512,7 +4596,7 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
   }
 
   private async showsTool(expectation: ToolExpectation, stuck: string[]): Promise<boolean> {
-    if (expectation.name === 'WaitFor') return this.showsWait(expectation);
+    if (expectation.name === 'TaskOutput') return this.showsWait(expectation);
     if (expectation.name === 'AskUserQuestion') {
       const asked = [...(await this.askedAnswers()).map((row) => row.question), ...(await this.unansweredQuestions())];
       return asked.includes(expectation.target);
@@ -1534,10 +4618,11 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
   }
 
   private async showsWait(expectation: WaitExpectation): Promise<boolean> {
-    const cards = this.turnWithSteered()
+    const outcome = waitOutcome(expectation);
+    const labelled = this.turnWithSteered()
       .locator(`${BLOCK}:not(${REPLY})`)
-      .filter({ has: this.page.getByText(TOOL_LABELS.WaitFor, { exact: true }).and(this.page.locator(ON_A_CARD)) })
-      .filter({ has: this.page.getByText(WAIT_SHOWS[waitOutcome(expectation) ?? 'running']) });
+      .filter({ has: this.page.getByText(TOOL_LABELS.TaskOutput, { exact: true }).and(this.page.locator(ON_A_CARD)) });
+    const cards = outcome === undefined ? labelled : labelled.filter({ has: this.page.getByText(WAIT_SHOWS[outcome]) });
     const count = await cards.count();
     for (let index = 0; index < count; index += 1) {
       if ((await this.toolStatus(cards.nth(index))) === expectation.status) return true;
@@ -1554,7 +4639,7 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
       await this.setDetails(details, true);
       printed = await this.outputPanelLines(shown);
     } catch (error) {
-      stuck.push(reasonOf(error));
+      stuck.push(`opening command details: ${reasonOf(error)}`);
     }
     try {
       await this.setDetails(details, false);
@@ -1567,7 +4652,7 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
   private async setDetails(details: CardHandle, open: boolean): Promise<void> {
     const wanted = String(open);
     if ((await details.getAttribute('aria-expanded')) === wanted) return;
-    await details.click({ timeout: TIMEOUTS.wait });
+    await (await reach(details)).click({ timeout: TIMEOUTS.wait });
     await until(`the details of a command to ${open ? 'open' : 'close'}`, async () => ((await details.getAttribute('aria-expanded')) === wanted ? true : undefined), {
       timeoutMs: TIMEOUTS.wait,
     });
@@ -1589,9 +4674,9 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     const failures: string[] = [];
     for (const head of await folded.elementHandles()) {
       try {
-        await head.click({ timeout: TIMEOUTS.wait });
+        await (await reach(head)).click({ timeout: TIMEOUTS.wait });
       } catch (error) {
-        failures.push(reasonOf(error));
+        failures.push(`expanding a tool group: ${reasonOf(error)}`);
       }
     }
     return failures;
@@ -1651,17 +4736,52 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
 
   private async pendingAsk(label: string): Promise<Ask | undefined> {
     let ask: Ask | undefined;
-    const settled = await this.settle(label, async () => {
-      ask = (await this.approvalShown()) ? 'approval' : (await this.questionShown()) ? 'question' : undefined;
+    const settled = await this.settleConversation(label, async () => {
+      ask = await this.askShown();
       return ask !== undefined;
     });
     return settled === 'over' ? undefined : ask;
+  }
+
+  private async askShown(): Promise<Ask | undefined> {
+    if (await this.approvalShown()) return 'approval';
+    if (await this.planReviewShown()) return 'plan';
+    return (await this.questionShown()) ? 'question' : undefined;
   }
 
   private async pendingApproval(verb: string): Promise<void> {
     const ask = await this.pendingAsk('an approval request');
     if (ask === undefined) throw new Error(`${verb} found no approval: the turn ended without asking for one.\n${await this.describe()}`);
     if (ask === 'question') throw new Error(`${verb} found no approval: ${QUESTION_PENDING}.\n${await this.describe()}`);
+    if (ask === 'plan') throw new Error(`${verb} found no approval: ${PLAN_REVIEW_PENDING}.\n${await this.describe()}`);
+  }
+
+  private async pendingPlanReview(verb: string): Promise<Locator> {
+    const ask = await this.pendingAsk('a plan review');
+    if (ask === undefined) throw new Error(`${verb} found no plan review: the turn ended without asking for one.\n${await this.describe()}`);
+    if (ask === 'question') throw new Error(`${verb} found no plan review: ${QUESTION_PENDING}.\n${await this.describe()}`);
+    if (ask === 'approval') throw new Error(`${verb} found no plan review: ${APPROVAL_PENDING}.\n${await this.describe()}`);
+    return this.planReviewCard();
+  }
+
+  private planReviewCard(): Locator {
+    return this.minimizeButton().locator('xpath=ancestor::*').filter({ has: this.rejectAndExitButton() }).last();
+  }
+
+  private rejectAndExitButton(): Locator {
+    return this.page.getByRole('button', { name: REJECT_AND_EXIT, exact: true });
+  }
+
+  private async planReviewShown(): Promise<boolean> {
+    const rejectAndExit = this.page.getByRole('button', { name: REJECT_AND_EXIT, exact: true, disabled: false });
+    return (await rejectAndExit.isVisible()) && (await this.page.getByText(PLAN_REVIEW_TITLE, { exact: true }).isVisible());
+  }
+
+  private async answerPlanReview(verb: string, button: Locator): Promise<void> {
+    const pressed = await button.elementHandle({ timeout: TIMEOUTS.wait });
+    if (pressed === null) throw new Error(`${verb} lost the plan review before it could answer it.\n${await this.describe()}`);
+    await (await reach(pressed)).click({ timeout: TIMEOUTS.wait });
+    await pressed.waitForElementState('hidden', { timeout: TIMEOUTS.server });
   }
 
   private async pendingQuestion(verb: string): Promise<Locator> {
@@ -1682,7 +4802,7 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
   private async submitAnswer(verb: string, card: Locator, answer: string, recorded: number): Promise<void> {
     const submit = await card.getByRole('button', { name: SUBMIT, exact: true }).elementHandle({ timeout: TIMEOUTS.wait });
     if (submit === null) throw new Error(`${verb} lost the question before it could submit the answer.\n${await this.describe()}`);
-    await submit.click({ timeout: TIMEOUTS.wait });
+    await (await reach(submit)).click({ timeout: TIMEOUTS.wait });
     await submit.waitForElementState('hidden', { timeout: TIMEOUTS.server });
     await this.wait(`the conversation to record the answer ${JSON.stringify(answer)}`, async () => ((await this.collectedAnswers(answer)) > recorded ? true : undefined));
   }
@@ -1697,23 +4817,459 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     await this.pendingApproval(verb);
     const pressed = await button.elementHandle({ timeout: TIMEOUTS.wait });
     if (pressed === null) throw new Error(`${verb} lost the approval before it could answer it.\n${await this.describe()}`);
-    await pressed.click({ timeout: TIMEOUTS.wait });
-    await pressed.waitForElementState('hidden', { timeout: TIMEOUTS.server });
+    const answer = async () => {
+      await (await reach(pressed)).click({ timeout: TIMEOUTS.wait });
+      await pressed.waitForElementState('hidden', { timeout: TIMEOUTS.server });
+    };
+    try {
+      if (this.originalTab) await this.originalTab.followApproval(this, answer);
+      else await answer();
+    } finally {
+      await pressed.dispose();
+    }
+  }
+
+  async newProject(folder: string): Promise<void> {
+    const verb = 'newProject()';
+    if ((await this.projectGroup(folder).count()) > 0) throw new Error(`${verb} found the project ${JSON.stringify(folder)} already in the sidebar.\n${await this.describe()}`);
+    await this.press(verb, NEW_PROJECT, this.sidebar().getByRole('button', { name: NEW_PROJECT, exact: true }));
+    await this.createProject(verb, join(this.workspace, folder));
+  }
+
+  async newSessionIn(project: string): Promise<void> {
+    const verb = 'newSessionIn()';
+    const group = this.projectGroup(project);
+    if ((await group.count()) !== 1) throw new Error(`${verb} needs one project named ${JSON.stringify(project)} in the sidebar.\n${await this.describe()}`);
+    await (await reach(group.getByText(project, { exact: true }).first())).hover({ timeout: TIMEOUTS.wait });
+    await this.press(verb, 'New session in this project', group.getByRole('button', { name: 'New session in this project', exact: true }));
+    await this.wait('a new, empty conversation', async () => ((await this.conversationSize()) === 0 && (await this.emptyConversationReady()) ? true : undefined));
+  }
+
+  async showMoreSessions(project: string): Promise<void> {
+    const verb = 'showMoreSessions()';
+    const { shown } = await this.projectRows(project);
+    const more = this.projectGroup(project).getByRole('button', { name: 'Show more', exact: true });
+    if (!(await more.isVisible())) throw new Error(`${verb} needs a project with more sessions than the ${String(shown)} it lists.\n${await this.describe()}`);
+    await this.press(verb, 'Show more', more);
+    await this.wait('the project to list more sessions', async () => ((await this.projectRows(project)).shown > shown ? true : undefined));
+  }
+
+  async newSessionByKey(): Promise<void> {
+    const verb = 'newSessionByKey()';
+    if (!(await this.idle())) throw new Error(`${verb} needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
+    if ((await this.conversationSize()) === 0) throw new Error(`${verb} needs an open conversation to leave, but it is already empty.\n${await this.describe()}`);
+    await this.page.keyboard.press('ControlOrMeta+n');
+    await this.wait('a new, empty conversation', async () => ((await this.conversationSize()) === 0 && (await this.emptyConversationReady()) ? true : undefined));
+  }
+
+  async switchSessionByKey(direction: 'previous' | 'next', title: string): Promise<void> {
+    const verb = 'switchSessionByKey()';
+    const target = await this.otherSessionTitled(verb, title);
+    await this.page.keyboard.press(direction === 'next' ? 'ControlOrMeta+Shift+BracketRight' : 'ControlOrMeta+Shift+BracketLeft');
+    await this.showOpenedSession(verb, title, target.id);
+  }
+
+  async renameListedSession(from: string, to: string): Promise<void> {
+    const verb = 'renameListedSession()';
+    const { rows, current } = await this.titledRows(from);
+    const named = rows.filter((row) => row.title === from);
+    if (named.length !== 1) throw new Error(`${verb} needs one session titled ${JSON.stringify(from)} in the sidebar.\n${await this.describe()}`);
+    const row = this.sessionRow(named[0]!.id);
+    await row.locator(SESSION_TITLE).dblclick({ timeout: TIMEOUTS.wait });
+    const input = row.getByRole('textbox');
+    await this.wait('the name of the session to become editable, all of it selected', async () => ((await input.inputValue({ timeout: TIMEOUTS.wait })) === from && (await input.and(this.page.locator(':focus')).count()) === 1 ? true : undefined));
+    await this.page.keyboard.type(to);
+    await this.page.keyboard.press('Enter');
+    await this.wait(`the sidebar to list the session as ${JSON.stringify(to)}`, async () => ((await input.count()) === 0 && (await row.locator(SESSION_TITLE).innerText()).trim() === to ? true : undefined));
+    if (named[0]!.id === current) await this.wait(`the heading of the conversation to read ${JSON.stringify(to)}`, async () => ((await this.page.locator(OUTSIDE_SIDEBARS).getByText(to, { exact: true }).first().isVisible()) ? true : undefined));
+  }
+
+  private async sessionListView(): Promise<SessionListView | undefined> {
+    if (await this.sidebar().getByRole('button', { name: /^(Collapse|Expand) sessions$/ }).isVisible()) return 'flat';
+    if (await this.sidebar().getByRole('button', { name: /^(Collapse|Expand) projects$/ }).isVisible()) return 'grouped';
+    return undefined;
+  }
+
+  async setSessionListView(view: SessionListView): Promise<void> {
+    const verb = 'setSessionListView()';
+    if ((await this.sessionListView()) === view) throw new Error(`${verb} found the session list already ${view}.\n${await this.describe()}`);
+    await this.press(verb, 'List options', this.sidebar().getByRole('button', { name: 'List options', exact: true }));
+    const choice = view === 'flat' ? 'Flat list' : 'Group by project';
+    await this.press(verb, choice, this.page.getByRole('menuitem', { name: choice, exact: true }));
+    await this.expectSessionListView(view);
+  }
+
+  async expectSessionListView(view: SessionListView): Promise<void> {
+    await this.wait(`the session list to be ${view}`, async () => ((await this.sessionListView()) === view ? true : undefined));
+  }
+
+  private async projectRows(name: string): Promise<{ readonly shown: number; readonly hidden: number }> {
+    const group = this.projectGroup(name);
+    if ((await group.count()) !== 1) throw new Error(`The sidebar needs one project named ${JSON.stringify(name)}.\n${await this.describe()}`);
+    const titles = group.locator(SESSION_TITLE);
+    const inside = await titles.count();
+    const list = await group.locator('.group-sessions').boundingBox();
+    const open = list !== null && list.height > 1;
+    return { shown: open ? inside : 0, hidden: open ? 0 : inside };
+  }
+
+  async foldProject(name: string): Promise<void> {
+    const verb = 'foldProject()';
+    if ((await this.projectRows(name)).shown === 0) throw new Error(`${verb} needs the project ${JSON.stringify(name)} open with its sessions listed.\n${await this.describe()}`);
+    await this.press(verb, `the project ${JSON.stringify(name)}`, this.projectGroup(name).getByText(name, { exact: true }).first());
+    await this.expectProjectFolded(name, true);
+  }
+
+  async expectProjectFolded(name: string, folded: boolean): Promise<void> {
+    await this.wait(`the project ${JSON.stringify(name)} to be ${folded ? 'folded with its sessions out of sight' : 'open with its sessions listed'}`, async () => {
+      const { shown, hidden } = await this.projectRows(name);
+      return (folded ? shown === 0 && hidden > 0 : shown > 0) ? true : undefined;
+    });
+  }
+
+  private async pinnedTitles(): Promise<readonly string[]> {
+    return (await this.pinnedRows().locator(SESSION_TITLE).allInnerTexts()).map((text) => text.trim());
+  }
+
+  private pinnedRows(): Locator {
+    return this.sidebar().locator('[data-pin-key]');
+  }
+
+  async dragPinnedSession(title: string, place: 'above' | 'below', other: string): Promise<void> {
+    const verb = 'dragPinnedSession()';
+    const order = await this.pinnedTitles();
+    if (!order.includes(title) || !order.includes(other)) throw new Error(`${verb} needs both sessions pinned, but the Pinned section lists ${JSON.stringify(order)}.\n${await this.describe()}`);
+    const row = (wanted: string) => this.pinnedRows().filter({ has: this.page.locator(SESSION_TITLE).getByText(wanted, { exact: true }) });
+    const target = await row(other).boundingBox();
+    if (target === null) throw new Error(`${verb} cannot see ${JSON.stringify(other)} in the Pinned section.\n${await this.describe()}`);
+    await row(title).dragTo(row(other), { targetPosition: { x: 40, y: place === 'above' ? 3 : target.height - 3 }, timeout: TIMEOUTS.wait });
+    await this.expectPinnedOrder(order.filter((entry) => entry !== title).flatMap((entry) => (entry !== other ? [entry] : place === 'above' ? [title, other] : [other, title])));
+  }
+
+  async expectPinnedOrder(titles: readonly string[]): Promise<void> {
+    let shown: readonly string[] = [];
+    try {
+      await this.wait(`the Pinned section to list ${JSON.stringify(titles)}`, async () => {
+        shown = await this.pinnedTitles();
+        return JSON.stringify(shown) === JSON.stringify(titles) ? true : undefined;
+      });
+    } catch (cause) {
+      throw new Error(`expectPinnedOrder() wanted the Pinned section to list ${JSON.stringify(titles)}, but it lists ${JSON.stringify(shown)}.\n${await this.describe()}`, { cause });
+    }
+  }
+
+  private detailPanel(): Locator {
+    return this.page.getByRole('complementary', { name: DETAIL_PANEL });
+  }
+
+  async expectOpenFile(line: string): Promise<void> {
+    const lines = this.detailPanel().locator('[data-line] .hl-text:visible');
+    await this.wait(`the open file to show the line ${JSON.stringify(line)}`, async () => ((await lines.allInnerTexts()).includes(line) ? true : undefined));
+  }
+
+  async switchPanelTab(title: string, line: string): Promise<void> {
+    const tab = this.detailPanel().getByRole('tab', { name: title, exact: true });
+    await this.press('switchPanelTab()', `the tab ${JSON.stringify(title)}`, tab);
+    await this.wait(`the tab ${JSON.stringify(title)} to be the current one`, async () => ((await tab.getAttribute('aria-selected', { timeout: TIMEOUTS.wait })) === 'true' ? true : undefined));
+    await this.expectOpenFile(line);
+  }
+
+  async closePanelTab(title: string): Promise<void> {
+    await this.closeBrowserTab(title);
+  }
+
+  async expectPanelTabs(titles: readonly string[], active?: string): Promise<void> {
+    const tabs = this.detailPanel().getByRole('tablist').first().getByRole('tab');
+    let shown = '';
+    let closed = 0;
+    try {
+      await this.wait('the panel to show the expected tabs', async () => {
+        if (!(await this.detailPanel().isVisible())) {
+          shown = 'no panel';
+          closed = (await this.page.getByRole('button', { name: 'Open right panel', exact: true }).isVisible()) ? closed + 1 : 0;
+          return titles.length === 0 && closed > 2 ? true : undefined;
+        }
+        closed = 0;
+        const reading = await tabs.evaluateAll((elements) => elements.map((element) => ({ title: element.getAttribute('aria-label') ?? '', selected: element.getAttribute('aria-selected') === 'true' })));
+        shown = JSON.stringify(reading);
+        const current = reading.filter((tab) => tab.selected).map((tab) => tab.title);
+        return JSON.stringify(reading.map((tab) => tab.title)) === JSON.stringify(titles) && titles.length > 0 && (active === undefined || (current.length === 1 && current[0] === active)) ? true : undefined;
+      });
+    } catch (cause) {
+      throw new Error(`expectPanelTabs() wanted ${titles.length === 0 ? 'no open panel' : `the tabs ${JSON.stringify(titles)}`}${active === undefined ? '' : ` with ${JSON.stringify(active)} in front`}, but found ${shown}.\n${await this.describe()}`, { cause });
+    }
+  }
+
+  async expandPanel(): Promise<void> {
+    await this.press('expandPanel()', 'Expand panel', this.detailPanel().getByRole('button', { name: 'Expand panel', exact: true }));
+    await this.wait('the panel to cover the conversation', async () => ((await this.detailPanel().getByRole('button', { name: 'Restore panel', exact: true }).first().isVisible()) && !(await this.conversation().first().isVisible()) ? true : undefined));
+  }
+
+  async restorePanelByKey(): Promise<void> {
+    const verb = 'restorePanelByKey()';
+    if (!(await this.detailPanel().getByRole('button', { name: 'Restore panel', exact: true }).first().isVisible())) throw new Error(`${verb} needs an expanded panel.\n${await this.describe()}`);
+    await this.page.keyboard.press('Escape');
+    await this.wait('the panel to go back beside the conversation', async () => ((await this.detailPanel().getByRole('button', { name: 'Expand panel', exact: true }).isVisible()) && (await this.conversation().first().isVisible()) ? true : undefined));
+  }
+
+  async searchTreeFile(query: string, path: string, line: string): Promise<void> {
+    const verb = 'searchTreeFile()';
+    const panel = this.filesPanel();
+    if (!(await panel.isVisible())) {
+      await this.focusComposer(verb);
+      await this.page.keyboard.press('ControlOrMeta+Shift+e');
+      await panel.waitFor({ state: 'visible', timeout: TIMEOUTS.server });
+    }
+    await this.press(verb, 'the file search', panel.getByPlaceholder('Search files', { exact: true }));
+    await this.page.keyboard.type(query);
+    await this.wait(`the results for ${JSON.stringify(query)} to replace the file tree`, async () => ((await panel.getByRole('listitem').count()) === 0 ? true : undefined));
+    const result = panel.getByRole('button').and(panel.locator(`[data-file-path=${quoted(path)}]`));
+    await this.press(verb, `the result ${path}`, result);
+    await this.expectOpenFile(line);
+  }
+
+  async findInConversation(query: string, matches: readonly string[]): Promise<void> {
+    await this.page.keyboard.press('ControlOrMeta+f');
+    const bar = this.page.getByRole('search');
+    const input = bar.getByPlaceholder('Search chat…', { exact: true });
+    await this.wait('the search bar of the conversation to take the keyboard', async () => ((await input.and(this.page.locator(':focus')).count()) === 1 ? true : undefined));
+    await this.page.keyboard.type(query);
+    const ring = this.page.locator('.tsearch-ring').first();
+    const current = async () => {
+      const count = /^(\d+)\/(\d+)/.exec((await bar.getByRole('status').innerText()).trim());
+      return count === null || Number(count[2]) !== matches.length ? undefined : Number(count[1]);
+    };
+    const inView = async (at: number) => {
+      const expected = matches[at - 1]!;
+      await this.wait(`the match ${String(at)} in ${JSON.stringify(expected)} to be marked in view`, async () => {
+        const mark = await ring.boundingBox();
+        const view = await this.page.locator(SCROLLER).first().boundingBox();
+        if (mark === null || view === null || mark.y < view.y || mark.y + mark.height > view.y + view.height) return undefined;
+        const text = this.conversation().getByText(expected, { exact: true });
+        const around = (await text.count()) === 1 ? await text.boundingBox() : null;
+        return around !== null && mark.y + mark.height / 2 >= around.y && mark.y + mark.height / 2 <= around.y + around.height ? true : undefined;
+      });
+    };
+    const start = await this.wait(`the search to show one of ${String(matches.length)} matches`, current);
+    await inView(start);
+    const wrap = (at: number) => ((at - 1 + matches.length) % matches.length) + 1;
+    let next = start;
+    for (const [key, direction] of [['Enter', 1], ['Shift+Enter', -1]] as const) {
+      for (let step = 1; step < matches.length; step += 1) {
+        next = wrap(next + direction);
+        await this.page.keyboard.press(key);
+        await this.wait(`${key} to go to match ${String(next)} of ${String(matches.length)}`, async () => ((await current()) === next ? true : undefined));
+        await inView(next);
+      }
+    }
+    await this.page.keyboard.press('Escape');
+    await this.wait('the search bar to close', async () => ((await bar.count()) === 0 ? true : undefined));
+  }
+
+  async approveByKey(options?: ApproveOptions): Promise<void> {
+    const session = options?.for === 'session';
+    await this.answerApprovalByKey('approveByKey()', session ? this.approveForSessionButton() : this.approveButton(), session ? 'ControlOrMeta+Enter' : 'Enter');
+  }
+
+  async rejectByKey(): Promise<void> {
+    await this.answerApprovalByKey('rejectByKey()', this.page.getByRole('button', { name: 'Reject', exact: true }), 'Escape');
+  }
+
+  private async answerApprovalByKey(verb: string, button: Locator, key: string): Promise<void> {
+    await this.pendingApproval(verb);
+    const waiting = await button.elementHandle({ timeout: TIMEOUTS.wait });
+    if (waiting === null) throw new Error(`${verb} lost the approval before it could answer it.\n${await this.describe()}`);
+    await this.page.keyboard.press(key);
+    try {
+      await waiting.waitForElementState('hidden', { timeout: TIMEOUTS.server });
+    } catch (cause) {
+      throw new Error(`${verb} pressed ${key}, but the approval is still waiting.\n${await this.describe()}`, { cause });
+    } finally {
+      await waiting.dispose();
+    }
+  }
+
+  async stopByKey(): Promise<void> {
+    const verb = 'stopByKey()';
+    if ((await this.questionShown()) || (await this.approvalShown())) throw new Error(`${verb} needs a turn that waits for nothing: Esc answers the card instead of stopping the turn.\n${await this.describe()}`);
+    if (await this.idle()) throw new Error(`${verb} needs a running turn, but the product is idle.\n${await this.describe()}`);
+    await this.page.keyboard.press('Escape');
+    await this.page.keyboard.press('Escape');
+    await this.wait('the turn to stop', async () => ((await this.idle()) ? true : undefined));
+    if ((await this.stoppedMarkOutcome()) === 'over') throw new Error(`${verb} pressed Esc twice, but the turn ended without being stopped.\n${await this.describe()}`);
+  }
+
+  async answerByKey(options: readonly string[]): Promise<void> {
+    const verb = 'answerByKey()';
+    const card = await this.singleQuestion(verb);
+    const choices = (await card.locator('label').allInnerTexts()).map((text) => text.split('\n').map((line) => line.trim()));
+    const keys = options.map((option) => choices.findIndex((lines) => lines.includes(option)) + 1);
+    if (keys.includes(0)) throw new Error(`${verb} did not find every option of ${JSON.stringify(options)} on the question card. The card shows:\n${await this.cardLines(card)}\n${await this.describe()}`);
+    const answer = new Intl.ListFormat('en-US', { type: 'conjunction' }).format(options);
+    const recorded = await this.collectedAnswers(answer);
+    for (const key of keys) await this.page.keyboard.press(String(key));
+    await this.page.keyboard.press('Enter');
+    await this.wait(`the conversation to record the answer ${JSON.stringify(answer)}`, async () => ((await this.collectedAnswers(answer)) > recorded ? true : undefined));
+  }
+
+  async dropFile(path: string, text: string): Promise<void> {
+    const verb = 'dropFile()';
+    if (!(await this.idle())) throw new Error(`${verb} needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
+    await this.assertEmptyInput(verb);
+    const file = join(this.workspace, path);
+    if (!existsSync(file)) throw new Error(`${verb} found no file ${JSON.stringify(path)} in the workspace to drop.\n${await this.describe()}`);
+    const before = await this.conversationSize();
+    await dropFile(this.page, this.composer(), file);
+    const shown = await this.shownAttachment(basename(path));
+    await this.focusComposer(verb);
+    await this.page.keyboard.type(text);
+    await this.enter(shown === 'inline' ? `${basename(path)} ${text}` : text, before);
+    this.steered = [];
+  }
+
+  async submitPastes(text: string, times: number): Promise<void> {
+    const verb = 'submitPastes()';
+    if (!(await this.idle())) throw new Error(`${verb} needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
+    await this.assertEmptyInput(verb);
+    const pasted = this.composer().locator('.pasted-text-pill');
+    const before = await this.conversationSize();
+    await usingClipboard(async () => {
+      await this.pastePlainText(verb, text);
+      for (let shown = 1; ; shown += 1) {
+        await this.wait(`the message input to hold ${String(shown)} pasted block(s)`, async () => ((await pasted.count()) === shown ? true : undefined));
+        if (shown === times) return;
+        await this.page.keyboard.press('ControlOrMeta+v');
+      }
+    });
+    await this.pressSend();
+    await this.wait('the pasted message to appear in the conversation, or to come back to the message input', async () => {
+      if (!(await this.composer().isEnabled())) return undefined;
+      return (await this.conversationSize()) > before || ((await pasted.count()) > 0 && (await this.notices(/\S/).count()) > 0) ? true : undefined;
+    });
+    this.steered = [];
+  }
+
+  async resendFewerPastes(kept: number): Promise<void> {
+    const verb = 'resendFewerPastes()';
+    const pasted = this.composer().locator('.pasted-text-pill');
+    const before = await this.conversationSize();
+    const held = await pasted.count();
+    if (held <= kept) throw new Error(`${verb} needs more than ${String(kept)} pasted block(s) still in the message input, but it holds ${String(held)}.\n${await this.describe()}`);
+    await this.focusComposer(verb);
+    await this.page.keyboard.press('ControlOrMeta+End');
+    for (let left = held; left > kept; ) {
+      await this.page.keyboard.press('Backspace');
+      left = await pasted.count();
+    }
+    await this.pressSend();
+    await this.wait('the shortened message to appear in the conversation', async () => ((await this.conversationSize()) > before ? true : undefined));
+    this.steered = [];
+  }
+
+  async openLinkedFile(link: string, line: string): Promise<void> {
+    const verb = 'openLinkedFile()';
+    const shown = this.replies().locator('.md-file-link, a').filter({ hasText: link });
+    if ((await shown.count()) !== 1) throw new Error(`${verb} needs one file link ${JSON.stringify(link)} in the replies, but found ${String(await shown.count())}.\n${await this.describe()}`);
+    await this.press(verb, `the file link ${JSON.stringify(link)}`, shown);
+    const lines = this.page.getByRole('complementary', { name: DETAIL_PANEL }).locator('[data-line] .hl-text:visible');
+    await this.wait(`the file behind ${JSON.stringify(link)} to open beside the conversation with the line ${JSON.stringify(line)}`, async () => ((await lines.allInnerTexts()).includes(line) ? true : undefined));
+  }
+
+  private async followApproval(other: RendererSurface, answer: () => Promise<void>): Promise<void> {
+    const session = this.openSessionId();
+    const prompt = await this.latestPromptId();
+    const checkTabs = async () => {
+      if (this.page.isClosed() || other.page.isClosed()) throw new Error('A tab closed while answering an approval.');
+      if (!session || this.openSessionId() !== session || other.openSessionId() !== session) {
+        throw new Error('Both tabs must stay in the same session while answering an approval.');
+      }
+      if (!prompt || (await this.latestPromptId()) !== prompt || (await other.latestPromptId()) !== prompt) {
+        throw new Error('Both tabs must show the same turn while answering an approval.');
+      }
+    };
+    await checkTabs();
+    const card = await this.approvalCard().elementHandle({ timeout: TIMEOUTS.wait });
+    if (!card) throw new Error('The original tab lost the pending approval.');
+    try {
+      const [first, second] = await Promise.all([
+        card.innerText(),
+        other.approvalCard().innerText({ timeout: TIMEOUTS.wait }),
+      ]);
+      if (first !== second) throw new Error('Both tabs must show the same approval before answering it.');
+      await answer();
+      try {
+        await card.waitForElementState('hidden', { timeout: TIMEOUTS.wait });
+      } catch (cause) {
+        throw new ApprovalCardWaitError(this.page, other.page, cause);
+      }
+      await checkTabs();
+    } finally {
+      await card.dispose();
+    }
   }
 
   private async press(verb: string, name: string, control: Locator): Promise<void> {
     try {
-      await control.click({ timeout: TIMEOUTS.wait });
+      await (await reach(control)).click({ timeout: TIMEOUTS.wait });
     } catch (cause) {
       throw new Error(`${verb} could not press ${name}: ${reasonOf(cause)}\n${await this.describe()}`, { cause });
     }
   }
 
-  private settle(label: string, evidence: () => Promise<boolean>, watched: readonly Locator[] = []): Promise<'found' | 'over'> {
+  private async shows(areas: Locator, hasText: string | RegExp, text: string): Promise<boolean> {
+    const wanted = squashed(text).toLowerCase();
+    return (await visibleTexts(areas.filter({ hasText }))).some((shown) => squashed(shown).toLowerCase().includes(wanted));
+  }
+
+  private async revealed(verb: string, areas: Locator, hasText: string | RegExp, text: string, evidence?: DriverEvidence): Promise<boolean> {
+    if ((await areas.filter({ hasText }).count()) === 0) return false;
+    try {
+      return await until(`${JSON.stringify(text)} to become visible`, () => this.shows(areas, hasText, text), { timeoutMs: REVEAL_MS });
+    } catch (cause) {
+      if (evidence) evidence.observed = 'reply-hidden';
+      throw new Error(`${verb} found ${JSON.stringify(text)} on the page, but the user cannot see it: it is transparent, hidden or has no size.\n${await this.describe()}`, { cause });
+    }
+  }
+
+  private settleConversation(label: string, evidence: () => Promise<boolean>, watched: readonly Locator[] = []): Promise<'found' | 'over'> {
+    return this.settle(label, evidence, watched, async (reports) => reports.running === 0 && reports.unreported === 0 && (await this.idle()));
+  }
+
+  private async trackReports(): Promise<BackgroundReports> {
+    const session = this.openSessionId();
+    const notices = await this.backgroundNotices().count();
+    const running = await this.backgroundRunning();
+    const last = this.reports?.session === session ? this.reports : undefined;
+    const ended = Math.max(0, (last?.running ?? running) - running);
+    const reported = Math.max(0, notices - (last?.notices ?? notices));
+    this.reports = { session, running, notices, unreported: Math.max(0, (last?.unreported ?? 0) + ended - reported) };
+    return this.reports;
+  }
+
+  private async backgroundRunning(): Promise<number> {
+    const shown = await this.page.locator(`.dock-workbar${SHOWN}`).getByRole('button', { name: BACKGROUND_WORK }).allTextContents();
+    return shown.reduce((sum, text) => {
+      const count = RUNNING_COUNT.exec(text)?.[1];
+      if (count === undefined) throw new Error(`The background work button ${JSON.stringify(text)} shows no running count.`);
+      return sum + Number(count);
+    }, 0);
+  }
+
+  private backgroundNotices(): Locator {
+    return this.conversation().locator(STATE).filter({ hasText: BACKGROUND_NOTICE });
+  }
+
+  private settle(
+    label: string,
+    evidence: () => Promise<boolean>,
+    watched: readonly Locator[] = [],
+    quiet: (reports: BackgroundReports) => Promise<boolean> = () => this.idle(),
+  ): Promise<'found' | 'over'> {
     let settled: string | undefined;
     return this.wait(label, async () => {
+      const reports = await this.trackReports();
       if (await evidence()) return 'found';
-      if (!(await this.idle())) {
+      if (!(await quiet(reports))) {
         settled = undefined;
         return undefined;
       }

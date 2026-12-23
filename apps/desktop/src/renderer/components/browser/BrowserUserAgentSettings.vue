@@ -13,8 +13,8 @@ import {
   SegmentedControl,
   Textarea,
   menuNavigationIndex,
-} from '@moonshot-ai/app-ui';
-import { copyTextToClipboard } from '@moonshot-ai/app-core/lib';
+} from '../../ui';
+import { copyTextToClipboard } from '../../core/lib';
 import type { BrowserDataSnapshot, BrowserPreferencesPatch } from '../../../shared/browser-data';
 import {
   BROWSER_USER_AGENT_MAX,
@@ -374,7 +374,6 @@ onBeforeUnmount(() => closePresetMenu());
           <span class="bua-preset-actions">
             <Button
               ref="presetTriggerRef"
-              size="sm"
               variant="secondary"
               class="bua-load-preset"
               aria-haspopup="menu"
@@ -386,7 +385,7 @@ onBeforeUnmount(() => closePresetMenu());
             >
               {{ t('browser.settings.userAgentLoadPreset') }}
             </Button>
-            <Button size="sm" variant="secondary" class="bua-save-preset" :disabled="saving || !valid" @click="openPresetDialog">
+            <Button variant="secondary" class="bua-save-preset" :disabled="saving || !valid" @click="openPresetDialog">
               {{ t('browser.settings.userAgentSavePreset') }}
             </Button>
           </span>
@@ -411,7 +410,7 @@ onBeforeUnmount(() => closePresetMenu());
                       <Button
                         v-if="pendingDelete === option.value"
                         size="xs"
-                        variant="danger"
+                        variant="secondary" danger
                         class="bua-confirm-delete"
                         :aria-label="t('browser.settings.userAgentConfirmDeletePreset', { name: option.label })"
                         :disabled="saving"
@@ -435,10 +434,10 @@ onBeforeUnmount(() => closePresetMenu());
               </Menu>
             </div>
           </Teleport>
-          <Button size="sm" variant="secondary" :disabled="saving" @click="resetToDefault">
+          <Button variant="secondary" :disabled="saving" @click="resetToDefault">
             {{ t('browser.settings.userAgentReset') }}
           </Button>
-          <Button size="sm" class="bua-apply" :disabled="saving || !valid || !dirty" @click="save">
+          <Button class="bua-apply" :disabled="saving || !valid || !dirty" @click="save">
             {{ t('browser.settings.userAgentApply') }}
           </Button>
         </div>
@@ -464,8 +463,8 @@ onBeforeUnmount(() => closePresetMenu());
         <p class="bua-preset-preview">{{ draft }}</p>
       </form>
       <template #foot>
-        <Button size="sm" variant="secondary" @click="presetDialogOpen = false">{{ t('common.cancel') }}</Button>
-        <Button size="sm" class="bua-preset-submit" :disabled="saving || presetNameError !== null" @click="savePreset">
+        <Button variant="secondary" @click="presetDialogOpen = false">{{ t('common.cancel') }}</Button>
+        <Button class="bua-preset-submit" :disabled="saving || presetNameError !== null" @click="savePreset">
           {{ t('browser.settings.userAgentPresetSave') }}
         </Button>
       </template>
@@ -473,7 +472,7 @@ onBeforeUnmount(() => closePresetMenu());
   </div>
 </template>
 
-<style scoped src="@moonshot-ai/app-components/settings-common.css"></style>
+<style scoped src="../../features/settings/settings-common.css"></style>
 
 <style scoped>
 .bua-group {

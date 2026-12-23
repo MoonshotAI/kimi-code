@@ -19,7 +19,7 @@ scenario(
     model.hold('mid').cut();
     await product.waitIdle();
 
-    expect(model.requests('main').map((request) => request.state)).toEqual(['cut', 'finished']);
+    expect(model.requests('main').map((request) => request.state), '回复截断后重试一次并成功完成').toEqual(['cut', 'finished']);
     await product.expectReply('Final answer after the retry.');
     await product.expectAbsent(draft);
   },

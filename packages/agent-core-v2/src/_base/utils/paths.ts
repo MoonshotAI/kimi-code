@@ -22,10 +22,12 @@ export function resolvePath(base: string, value: string): string {
   return isAbsolute(value) ? normalize(value) : resolve(base, value);
 }
 
+export function resolveProjectDir(cwd: string): string {
+  return isWindowsAbsolutePath(cwd) ? nodePath.win32.resolve(cwd).replaceAll('\\', '/') : resolve(cwd);
+}
+
 export function canonicalProjectRoot(cwd: string): string {
-  const resolved = isWindowsAbsolutePath(cwd)
-    ? nodePath.win32.resolve(cwd).replaceAll('\\', '/')
-    : resolve(cwd);
+  const resolved = resolveProjectDir(cwd);
   return workspaceRootKey(resolved) || resolved;
 }
 

@@ -64,6 +64,7 @@ export interface SkippedSkill {
 
 export interface SkillCatalog {
   getSkill(name: string, path?: string): SkillDefinition | undefined;
+  isDisabled(name: string, path?: string): boolean;
   getPluginSkill(pluginId: string, name: string): SkillDefinition | undefined;
   renderSkillPrompt(
     skill: SkillDefinition,

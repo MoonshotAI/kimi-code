@@ -23,7 +23,7 @@ scenario(
     await product.approve();
     await product.waitIdle();
 
-    expect(model.requests('main')).toHaveLength(4);
+    expect(model.requests('main'), '三项操作批准后各回传一次工具结果').toHaveLength(4);
     await product.expectTool({ name: 'Bash', target: command, status: 'done' });
     await product.expectTool({ name: 'Edit', target: 'notes/n.txt', status: 'done' });
     await product.expectTool({ name: 'Write', target: 'notes/d.md', status: 'done' });

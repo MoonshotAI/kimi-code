@@ -3,17 +3,16 @@ import {
   createAssistantMessage,
   createMessageAccumulator,
   isVacuousContentPart,
-  scanToolDeclarations,
   type AssistantMessage,
+  type SettledAssistantMessage,
   type ToolCall,
-  type ToolDescription,
 } from '#/llm/message';
 import { isAbortError, toLlmErrorMessage } from '#/llm/protocol/errors';
 import { parseRetryAfterMs } from '#/llm/protocol/kit/http';
 import { withoutUndefinedStatusCode } from '#/llm/protocol/rules/status';
 import { createToolCallIdNormalizer } from '#/llm/protocol/rules/tool-call-ids';
 import type { LlmModelSpec, LlmRequest } from '#/llm/request';
-import { invalidToolArgumentsError } from '#/llm/tool-arguments';
+import { normalizeCompletedToolCall } from '#/llm/tool-arguments';
 import {
   llmStatusErrorMessage,
   NO_FINISH,
@@ -24,7 +23,8 @@ import {
   type LlmDeltaEvent,
   type LlmTiming,
 } from '#/llm/response';
-import { emptyUsage, mergeUsagePatch, type TokenUsage } from '#/llm/usage';
+import { grandTotal, mergeUsagePatch, type TokenUsage } from '#/llm/usage';
+import { completeTokenUsage } from '#/llm/usage-completion';
 
 export function usableOutputOf(message: AssistantMessage): AssistantMessage | null {
   const drained = message.content.filter((part) => !isVacuousContentPart(part));
@@ -90,6 +90,35 @@ export function emptyResponseError(
   return null;
 }
 
+const NEAR_WINDOW_EMPTY_RESPONSE_MARGIN_TOKENS = 1_000;
+
+function nearWindowContextOverflowError(
+  model: LlmModelSpec,
+  empty: LlmErrorMessage<'empty_response'>,
+  finish: FinishInfo | undefined,
+  usage: TokenUsage | undefined,
+  requestId: string | undefined,
+  headers: Record<string, string> | undefined,
+): LlmErrorMessage<'context_overflow'> | null {
+  const window = model.maxContextSize;
+  if (window === undefined || window <= 0 || usage === undefined || usage.source === 'estimated') {
+    return null;
+  }
+  if (finish?.finishReason !== 'truncated' && finish?.rawFinishReason !== 'length') return null;
+  const total = grandTotal(usage);
+  if (!Number.isFinite(total) || total <= 0 || window - total >= NEAR_WINDOW_EMPTY_RESPONSE_MARGIN_TOKENS) {
+    return null;
+  }
+  return {
+    kind: 'context_overflow',
+    message: `${empty.message} The response used ${total} of the ${window}-token context window before producing visible output.`,
+    requestId: requestId ?? null,
+    retryAfterMs: null,
+    headers: headers ?? null,
+    retryable: false,
+  };
+}
+
 export interface LlmRequestControl {
   readonly signal: AbortSignal;
   readonly onEvent?: (event: LlmDeltaEvent | LlmNoticeEvent) => void;
@@ -119,16 +148,10 @@ export async function runAttempt(
   let failure: { error: LlmErrorMessage; rawError?: unknown } | undefined;
   const toolCallIndexes = new Map<string, number | string>();
   const emittedToolCallIds = new Set<string>();
-  let visibleTools: ReadonlyMap<string, ToolDescription> | undefined;
-  const visibleToolMap = (): ReadonlyMap<string, ToolDescription> =>
-    (visibleTools ??= scanToolDeclarations(
-      request.profile?.tools ?? [],
-      request.content.messages,
-    ).visible);
   const emitToolCallEnd = (toolCall: ToolCall, index = toolCallIndexes.get(toolCall.id) ?? toolCall._streamIndex): void => {
     if (emittedToolCallIds.has(toolCall.id)) return;
     emittedToolCallIds.add(toolCall.id);
-    onEvent?.({ type: 'llm.delta.tool_call_end', index, toolCall });
+    onEvent?.({ type: 'llm.delta.tool_call_end', index, toolCall: normalizeCompletedToolCall(toolCall) });
   };
 
   const captureFailure = (result: LlmGenerateFailure): void => {
@@ -207,11 +230,15 @@ export async function runAttempt(
     timing,
   });
 
-  const assistantMessage = (message: AssistantMessage, source: 'llm' | 'salvaged'): AssistantMessage =>
+  const assistantMessage = (
+    message: AssistantMessage,
+    source: 'llm' | 'salvaged',
+    settledUsage?: TokenUsage,
+  ): AssistantMessage =>
     createAssistantMessage(message.content, message.toolCalls, {
       source,
       model: { provider: request.model.spec.provider, model: request.model.spec.name },
-      usage: source === 'llm' ? usage : (usage ?? emptyUsage()),
+      usage: settledUsage ?? completeTokenUsage(request, message, usage),
       headers,
       finish,
       messageId,
@@ -225,9 +252,7 @@ export async function runAttempt(
     return {
       type: 'failed',
       ...failure,
-      message: failure.error.kind === 'invalid_tool_arguments'
-        ? undefined
-        : usable === null ? undefined : assistantMessage(usable, 'salvaged'),
+      message: usable === null ? undefined : assistantMessage(usable, 'salvaged'),
       ...extras(),
       diagnostics: request.protocol.base.diagnoseError?.({
         error: failure.error,
@@ -258,10 +283,7 @@ export async function runAttempt(
         const toolCall = inner.toolCallEnd(index);
         if (toolCall !== undefined) {
           if (index !== undefined) toolCallIndexes.set(toolCall.id, index);
-          const error = invalidToolArgumentsError(toolCall, visibleToolMap());
-          if (error === null) {
-            emitToolCallEnd(toolCall, index);
-          }
+          emitToolCallEnd(toolCall, index);
         }
       },
     });
@@ -283,15 +305,25 @@ export async function runAttempt(
     return failed(failure, finishMessage());
   }
 
-  const message = finishMessage();
+  const settled = finishMessage();
+  const message: AssistantMessage = {
+    ...settled,
+    toolCalls: settled.toolCalls.map(normalizeCompletedToolCall),
+  };
   for (const toolCall of message.toolCalls) {
-    const error = invalidToolArgumentsError(toolCall, visibleToolMap());
-    if (error !== null) return failed({ error }, message);
     emitToolCallEnd(toolCall);
   }
   const empty = emptyResponseError(message, request.model.spec, finish ?? NO_FINISH);
   if (empty !== null) {
-    return failed({ error: empty }, message);
+    const overflow = nearWindowContextOverflowError(
+      request.model.spec,
+      empty,
+      finish,
+      usage,
+      requestId,
+      headers,
+    );
+    return failed({ error: overflow ?? empty }, message);
   }
   if (request.protocol.stream !== false && finish === undefined) {
     return failed({
@@ -302,5 +334,7 @@ export async function runAttempt(
       },
     }, message);
   }
-  return { type: 'done', message: assistantMessage(message, 'llm'), ...extras() };
+  const completedUsage = completeTokenUsage(request, message, usage);
+  const doneMessage = assistantMessage(message, 'llm', completedUsage) as SettledAssistantMessage;
+  return { type: 'done', message: doneMessage, ...extras(), usage: completedUsage };
 }

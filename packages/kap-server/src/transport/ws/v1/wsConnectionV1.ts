@@ -1,11 +1,17 @@
-import { MAIN_AGENT_ID } from '@moonshot-ai/agent-core-v2';
+import { MAIN_AGENT_ID, type Scope } from '@moonshot-ai/agent-core-v2';
 import { subscribeMessageSchema, unsubscribeMessageSchema } from '../../../protocol/ws-control';
 import { ulid } from 'ulid';
 import type { RawData, WebSocket } from 'ws';
 
 import { ErrorCode } from '../../../protocol/error-codes';
 import { mapError } from '../../errors';
+import { HOST_BRIDGE_REMOTE_ADDRESS } from '../../jsonlRpcStream';
 import type { IConnectionRegistry } from '../connectionRegistry';
+import {
+  PLUGIN_WS_COMMAND_TYPES,
+  PLUGIN_WS_REPLY_TYPES,
+  PluginWsBridge,
+} from './pluginRequests';
 import { buildPing, buildResponse } from './protocol';
 import type {
   BroadcastDelivery,
@@ -36,10 +42,12 @@ const DEFAULT_BACKPRESSURE_MAX_DELAY_MS = 100;
 interface InboundFrame {
   type: string;
   request_id?: unknown;
+  debug_context?: unknown;
 }
 
 export interface WsConnectionV1Options {
   readonly socket: WebSocket;
+  readonly core?: Scope;
   readonly broadcaster: SessionEventBroadcaster;
   readonly taskSource: TaskSource;
   readonly connectionRegistry: IConnectionRegistry;
@@ -56,6 +64,7 @@ export class WsConnectionV1 implements BroadcastTarget {
   readonly connectedAt: string;
   readonly remoteAddress: string | null;
   readonly userAgent: string | null;
+  readonly viaHostBridge: boolean;
 
   private readonly socket: WebSocket;
   private readonly broadcaster: SessionEventBroadcaster;
@@ -64,6 +73,7 @@ export class WsConnectionV1 implements BroadcastTarget {
   private readonly highWaterMarkBytes: number;
   private readonly heartbeatIntervalMs: number;
   private readonly taskRequests: TaskRequests;
+  private readonly pluginBridge: PluginWsBridge | undefined;
 
   private closed = false;
   private controlQueue: Promise<void> = Promise.resolve();
@@ -81,6 +91,7 @@ export class WsConnectionV1 implements BroadcastTarget {
     this.id = `conn_${ulid()}`;
     this.connectedAt = new Date().toISOString();
     this.remoteAddress = opts.remoteAddress;
+    this.viaHostBridge = opts.remoteAddress === HOST_BRIDGE_REMOTE_ADDRESS;
     this.userAgent = opts.userAgent;
     this.socket = opts.socket;
     this.broadcaster = opts.broadcaster;
@@ -96,6 +107,17 @@ export class WsConnectionV1 implements BroadcastTarget {
         this.sendSubscribedFrame(frame);
       },
     });
+    this.pluginBridge =
+      opts.core === undefined
+        ? undefined
+        : new PluginWsBridge(this.id, opts.core, {
+            respond: (requestId, code, msg) => {
+              this.respond(requestId, code, msg);
+            },
+            sendFrame: (frame) => {
+              this.sendImmediateFrame(frame);
+            },
+          });
 
     this.socket.on('message', (data: RawData) => this.onMessage(data));
     this.socket.on('close', () => this.onClose());
@@ -128,11 +150,24 @@ export class WsConnectionV1 implements BroadcastTarget {
     }
     if (typeof frame?.type !== 'string') return;
     this.lastInboundAt = performance.now();
-    if (!COMMAND_TYPES.has(frame.type)) return;
+    if (PLUGIN_WS_REPLY_TYPES.has(frame.type)) {
+      this.pluginBridge?.handleReply(frame);
+      return;
+    }
+    const isPluginCommand = PLUGIN_WS_COMMAND_TYPES.has(frame.type);
+    if (!COMMAND_TYPES.has(frame.type) && !isPluginCommand) return;
 
     const requestId = frame.request_id;
     if (typeof requestId !== 'string' || requestId.length === 0) {
       this.close(1008, 'invalid message');
+      return;
+    }
+    if (isPluginCommand) {
+      if (this.pluginBridge === undefined) {
+        this.respond(requestId, ErrorCode.INTERNAL_ERROR, 'plugin runtime bridge unavailable');
+        return;
+      }
+      this.enqueueControl(() => this.pluginBridge!.handleCommand(requestId, frame));
       return;
     }
     if (frame.type === 'subscribe') {
@@ -187,7 +222,7 @@ export class WsConnectionV1 implements BroadcastTarget {
       await this.broadcaster.subscribe(sid, this, agentIds ?? [MAIN_AGENT_ID], () => {
         this.respond(requestId, ErrorCode.SUCCESS);
         this.broadcaster.sendPendingInteractions(sid, this);
-      });
+      }, { debugContext: frame.debug_context === true });
     } catch (error) {
       const failure = mapError(error, requestId);
       this.respond(requestId, failure.code, failure.msg);
@@ -295,6 +330,7 @@ export class WsConnectionV1 implements BroadcastTarget {
     if (this.heartbeatTimer !== undefined) clearInterval(this.heartbeatTimer);
     this.outbound = [];
     this.taskRequests.dispose();
+    this.pluginBridge?.dispose();
     this.broadcaster.removeTarget(this);
   }
 }

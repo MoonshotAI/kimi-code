@@ -1,3 +1,4 @@
+import { acceptanceProblems } from '@moonshot-ai/testkit/model';
 import { describe, expect, it } from 'vitest';
 
 import { anthropicProtocol } from '#/llm/builtin/protocol/anthropic/index';
@@ -14,7 +15,7 @@ import { anthropicEncodeFixtures } from './fixtures/encode';
 import { anthropicTransportFixtures } from './fixtures/transport';
 
 describe('Anthropic encode fixtures', () => {
-  runEncodeFixtures(anthropicProtocol, anthropicEncodeFixtures);
+  runEncodeFixtures(anthropicProtocol, anthropicEncodeFixtures, (request) => acceptanceProblems('anthropic', request.params));
 });
 
 describe('Anthropic decode fixtures', () => {

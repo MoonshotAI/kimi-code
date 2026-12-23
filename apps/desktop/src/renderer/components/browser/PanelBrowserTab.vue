@@ -3,9 +3,9 @@ import { useBrowserPermissionDialog } from '../../lib/browserPermissions';
 import { browserPageDialogPreemptsPermission, browserPageDialogs, useBrowserPageDialog } from '../../lib/browserPageDialogs';
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { useComposerBrowserReferenceHost } from '@moonshot-ai/app-components';
-import { Banner, Button, EmptyState, Icon, IconButton, Input, ProgressBar } from '@moonshot-ai/app-ui';
-import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
+import { useComposerBrowserReferenceHost } from '../../features';
+import { Banner, Button, EmptyState, Icon, IconButton, Input, ProgressBar } from '../../ui';
+import { useConfirmDialog } from '../../client/composables';
 import { asBrowserBounds, EMPTY_BROWSER_STATE, type BrowserBounds, type BrowserState } from '../../../shared/browser';
 import { browserDeviceViewBounds, type BrowserDeviceModeRequest } from '../../../shared/browser-device';
 import { createBrowserFocusRequest } from '../../lib/browserFocusRequest';
@@ -591,7 +591,7 @@ onUnmounted(() => {
       <div v-else-if="state.error" class="pb-message" role="alert">
         <p class="pb-error-title">{{ t('browser.loadFailed') }}</p>
         <p class="pb-error-detail">{{ state.error }}</p>
-        <Button size="sm" variant="secondary" @click="retry">{{ t('browser.retry') }}</Button>
+        <Button variant="secondary" @click="retry">{{ t('browser.retry') }}</Button>
       </div>
       <div v-else-if="state.url === ''" class="pb-empty">
         <EmptyState class="pb-empty-state" size="lg" :title="t('browser.empty.title')">

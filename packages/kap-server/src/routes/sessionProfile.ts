@@ -64,7 +64,7 @@ export async function updateSessionProfile(
   const ctx = session.accessor.get(ISessionContext);
   return {
     id: meta.id,
-    workspaceId: ctx.workspaceId,
+    projectId: ctx.workspaceId,
     workspaceRoot: await workspaceRootOf(core, ctx.workspaceId),
     environmentId: meta.environmentId,
     environmentCwd: meta.environmentCwd,

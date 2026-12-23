@@ -1,4 +1,4 @@
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 
 const STRIPPED_PREFIXES = ['KIMI_', 'GIT_'];
 
@@ -23,6 +23,8 @@ const STRIPPED_KEYS = new Set([
   'AWS_PROFILE',
   'AWS_REGION',
   'AWS_BEARER_TOKEN_BEDROCK',
+  'GH_TOKEN',
+  'GITHUB_TOKEN',
   'HTTP_PROXY',
   'HTTPS_PROXY',
   'ALL_PROXY',
@@ -34,11 +36,10 @@ const STRIPPED_KEYS = new Set([
 ]);
 
 export const UNIT_TEST_SWITCHES: Readonly<Record<string, string>> = {
-  KIMI_CODE_SEARCH_WORKER: 'false',
   KIMI_CODE_PERSISTENCE_MINIDB_READMODEL: 'false',
 };
 
-export const TEST_GIT_CONFIG = fileURLToPath(new URL('./gitconfig', import.meta.url));
+export const TEST_GIT_CONFIG = join(import.meta.dirname, 'gitconfig');
 
 export const TEST_ENV_DEFAULTS: Readonly<Record<string, string>> = {
   KIMI_DISABLE_TELEMETRY: '1',

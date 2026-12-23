@@ -38,7 +38,6 @@ describe('kimi acp', () => {
   afterEach(() => {
     exitSpy.mockRestore();
     stderrSpy.mockRestore();
-    vi.unstubAllEnvs();
   });
 
   it('registers an `acp` subcommand on the program', () => {
@@ -83,48 +82,32 @@ describe('kimi acp', () => {
   });
 
   it('forwards KIMI_CODE_HOME to terminalAuthEnv and homeDir when set', async () => {
-    const previous = process.env['KIMI_CODE_HOME'];
-    process.env['KIMI_CODE_HOME'] = '/tmp/kimi-debug';
-    try {
-      const program = new Command('kimi').exitOverride();
-      registerAcpCommand(program);
+    vi.stubEnv('KIMI_CODE_HOME', '/tmp/kimi-debug');
+    const program = new Command('kimi').exitOverride();
+    registerAcpCommand(program);
 
-      await program.parseAsync(['node', 'kimi', 'acp']);
+    await program.parseAsync(['node', 'kimi', 'acp']);
 
-      const optsArg = vi.mocked(runAcpServer).mock.calls[0]?.[0];
-      expect(optsArg).toEqual(
-        expect.objectContaining({
-          homeDir: '/tmp/kimi-debug',
-          terminalAuthEnv: { KIMI_CODE_HOME: '/tmp/kimi-debug' },
-        }),
-      );
-    } finally {
-      if (previous === undefined) {
-        delete process.env['KIMI_CODE_HOME'];
-      } else {
-        process.env['KIMI_CODE_HOME'] = previous;
-      }
-    }
+    const optsArg = vi.mocked(runAcpServer).mock.calls[0]?.[0];
+    expect(optsArg).toEqual(
+      expect.objectContaining({
+        homeDir: '/tmp/kimi-debug',
+        terminalAuthEnv: { KIMI_CODE_HOME: '/tmp/kimi-debug' },
+      }),
+    );
   });
 
   it('omits terminalAuthEnv when KIMI_CODE_HOME is unset', async () => {
-    const previous = process.env['KIMI_CODE_HOME'];
-    delete process.env['KIMI_CODE_HOME'];
-    try {
-      const program = new Command('kimi').exitOverride();
-      registerAcpCommand(program);
+    vi.stubEnv('KIMI_CODE_HOME', undefined);
+    const program = new Command('kimi').exitOverride();
+    registerAcpCommand(program);
 
-      await program.parseAsync(['node', 'kimi', 'acp']);
+    await program.parseAsync(['node', 'kimi', 'acp']);
 
-      const optsArg = vi.mocked(runAcpServer).mock.calls[0]?.[0] as {
-        terminalAuthEnv?: unknown;
-      };
-      expect(optsArg.terminalAuthEnv).toBeUndefined();
-    } finally {
-      if (previous !== undefined) {
-        process.env['KIMI_CODE_HOME'] = previous;
-      }
-    }
+    const optsArg = vi.mocked(runAcpServer).mock.calls[0]?.[0] as {
+      terminalAuthEnv?: unknown;
+    };
+    expect(optsArg.terminalAuthEnv).toBeUndefined();
   });
 
   it('forwards process.argv[1] as terminalAuthLegacyCommand', async () => {
@@ -157,7 +140,7 @@ describe('kimi acp', () => {
     expect(stderr).toContain('acp');
   });
 
-  it('exits without starting the ACP server when --login is passed', async () => {
+  it('signs in without starting the ACP server when --login is passed, and leaves the process to exit on its own with 0', async () => {
     const loginStub = vi.fn(async () => ({ providerName: 'kimi-code' }));
     vi.doMock(import('@moonshot-ai/kimi-code-sdk'), async (importOriginal) => {
       const actual = await importOriginal();
@@ -175,14 +158,16 @@ describe('kimi acp', () => {
       const program = new Command('kimi').exitOverride();
       freshRegister(program);
 
-      await expect(program.parseAsync(['node', 'kimi', 'acp', '--login'])).rejects.toThrow(
-        ExitCalled,
-      );
+      await program.parseAsync(['node', 'kimi', 'acp', '--login']);
 
       expect(loginStub).toHaveBeenCalledTimes(1);
       expect(runAcpServer).not.toHaveBeenCalled();
-      expect(exitSpy).toHaveBeenCalledWith(0);
+      expect(exitSpy).not.toHaveBeenCalled();
+      expect(process.exitCode).toBe(0);
+      const { finalizeHeadlessRun: freshFinalize } = await import('#/cli/headless-exit');
+      expect(vi.mocked(freshFinalize).mock.calls[0]?.[2]()).toBe(0);
     } finally {
+      process.exitCode = undefined;
       vi.doUnmock('@moonshot-ai/kimi-code-sdk');
       vi.resetModules();
     }

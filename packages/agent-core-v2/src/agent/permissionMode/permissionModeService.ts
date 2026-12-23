@@ -1,10 +1,10 @@
 import type { PermissionMode } from '#/agent/permissionPolicy/types';
+import { ref, type LiveRef } from '#/_base/di/instantiation';
 import { Service } from '#/_base/di/service';
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { Emitter, type Event } from '#/_base/event';
 import { parseBooleanEnv } from '#/_base/utils/env';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
+import { IConfigService } from '#/app/config/config';
 import { ManagedPolicyErrors } from '#/app/managedPolicy/errors';
 import {
   blockedErrorMessage,
@@ -13,17 +13,20 @@ import {
   type ManagedPermissionPolicy,
 } from '#/app/managedPolicy/managedPolicy';
 import { Error2 } from '#/errors';
+import { IAgentLoopService } from '#/agent/loop/loop';
 import { PermissionModeInjection } from '#/agent/permissionMode/injection/permissionModeInjection';
 import { WarningIssued, profileManagedFallbackWarningsKey } from '#/agent/profile/profileOps';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
+import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
+import { ISessionRunGate } from '#/session/sessionActivity/sessionRunGate';
 import {
-  IAgentLifecycleService,
-  MAIN_AGENT_ID,
-} from '#/session/agentLifecycle/agentLifecycle';
+  type AgentPermissionModeMember,
+  ISessionPermissionModeCoordinator,
+} from '#/session/permissionMode/sessionPermissionModeCoordinator';
 import { IAgentStateService } from '#/agent/state/agentState';
-import { AgentStatusUpdated } from '#/agent/usage/usageEvents';
+import { AgentStatusUpdated } from '#/features/usage/agent/usageEvents';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import { DEFAULT_PERMISSION_MODE_SECTION } from './configSection';
 import { IAgentPermissionModeService, type PermissionModeChangedContext } from './permissionMode';
@@ -35,7 +38,10 @@ import {
 
 export const PERMISSION_MODE_REMINDER_ENV = 'KIMI_CODE_PERMISSION_MODE_REMINDER';
 
-export class AgentPermissionModeService extends Service implements IAgentPermissionModeService {
+export class AgentPermissionModeService
+  extends Service
+  implements IAgentPermissionModeService, AgentPermissionModeMember
+{
   declare readonly _serviceBrand: undefined;
 
   private readonly _onDidChangeMode = this._register(new Emitter<PermissionModeChangedContext>());
@@ -44,7 +50,11 @@ export class AgentPermissionModeService extends Service implements IAgentPermiss
   constructor(
     @IEventDispatcher private readonly dispatcher: IEventDispatcher,
     @IAgentScopeContext private readonly scopeContext: IAgentScopeContext,
-    @IAgentLifecycleService private readonly agentLifecycle: IAgentLifecycleService,
+    @ISessionPermissionModeCoordinator
+    private readonly coordinator: ISessionPermissionModeCoordinator | undefined,
+    @ref(IAgentLoopService) private readonly loopRef: LiveRef<IAgentLoopService>,
+    @ref(ISessionRunGate) private readonly runGate: LiveRef<ISessionRunGate>,
+    @IConfigService private readonly configService: IConfigService | undefined,
     @IAgentReminderService reminder: IAgentReminderService,
     @ITelemetryService private readonly telemetry: ITelemetryService,
     @IAgentStateService private readonly agentState: IAgentStateService,
@@ -55,17 +65,27 @@ export class AgentPermissionModeService extends Service implements IAgentPermiss
     this.agentState.contributeState(permissionModeKey);
     this.agentState.contributeState(permissionModeConfiguredKey);
     this.agentState.contributeState(profileManagedFallbackWarningsKey);
+    if (this.coordinator !== undefined) {
+      this._register(this.coordinator.join(this));
+    }
     if (parseBooleanEnv(bootstrap.getEnv(PERMISSION_MODE_REMINDER_ENV)) !== false) {
       this._register(new PermissionModeInjection(this, reminder, this.agentState));
     }
-    if (this.dispatcher.hooks?.onDidRestore !== undefined) {
+    if (this.dispatcher.afterRestore !== undefined) {
       this._register(
-        this.dispatcher.hooks.onDidRestore.register('permissionMode.managed', async (_ctx, next) => {
+        this.dispatcher.afterRestore('permissionMode.managed', () => {
           if (this.hasManagedConstraint) this.alignMode();
-          await next();
         }),
       );
     }
+  }
+
+  get agentId(): string {
+    return this.scopeContext.agentId;
+  }
+
+  get profileName(): string | undefined {
+    return this.loopRef.current?.data().profileName;
   }
 
   private get policy(): ManagedPermissionPolicy {
@@ -102,6 +122,17 @@ export class AgentPermissionModeService extends Service implements IAgentPermiss
     return violation === undefined ? raw : this.fallbackMode();
   }
 
+  applyStartupDefault(): void {
+    const configuredDefault = this.configService?.get<PermissionMode>(DEFAULT_PERMISSION_MODE_SECTION);
+    if (this.hasManagedConstraint) {
+      this.alignMode(configuredDefault);
+      return;
+    }
+    if (configuredDefault !== undefined && !this.agentState.get(permissionModeConfiguredKey)) {
+      this.applyMode(configuredDefault);
+    }
+  }
+
   alignMode(configuredDefault?: PermissionMode): void {
     const hasRestored = this.agentState.get(permissionModeConfiguredKey);
     const candidate = hasRestored
@@ -109,7 +140,7 @@ export class AgentPermissionModeService extends Service implements IAgentPermiss
       : (configuredDefault ?? this.agentState.get(permissionModeKey));
     const violation = permissionModePolicyViolation(this.policy, candidate, this.effectivePinnedMode);
     if (violation === undefined) {
-      if (!hasRestored && configuredDefault !== undefined) this.setMode(configuredDefault);
+      if (!hasRestored && configuredDefault !== undefined) this.applyMode(configuredDefault);
       return;
     }
     const fallback = this.fallbackMode();
@@ -126,6 +157,11 @@ export class AgentPermissionModeService extends Service implements IAgentPermiss
   }
 
   setMode(mode: PermissionMode): void {
+    this.runGate.current?.begin();
+    this.applyMode(mode);
+  }
+
+  private applyMode(mode: PermissionMode): void {
     const violation = permissionModePolicyViolation(this.policy, mode, this.effectivePinnedMode);
     if (violation !== undefined) {
       throw new Error2(
@@ -154,7 +190,7 @@ export class AgentPermissionModeService extends Service implements IAgentPermiss
     const wasAuto = this.mode === 'auto';
     this.setMode(mode);
     if (this.scopeContext.agentId === MAIN_AGENT_ID) {
-      this.agentLifecycle.broadcastPermissionMode(mode);
+      this.coordinator?.broadcast(mode);
     }
     const yoloEnabled = this.mode === 'yolo';
     if (yoloEnabled !== wasYolo) {
@@ -166,11 +202,3 @@ export class AgentPermissionModeService extends Service implements IAgentPermiss
     }
   }
 }
-
-registerScopedService(
-  LifecycleScope.Agent,
-  IAgentPermissionModeService,
-  AgentPermissionModeService,
-  ScopeActivation.OnScopeCreated,
-  'permissionMode',
-);

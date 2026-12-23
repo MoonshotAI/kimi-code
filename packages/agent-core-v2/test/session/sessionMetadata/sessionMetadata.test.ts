@@ -1,4 +1,4 @@
-import { deferred } from '@moonshot-ai/testkit/fixtures';
+import { createTestHome, deferred } from '@moonshot-ai/testkit/fixtures';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { SyncDescriptor } from '#/_base/di/descriptors';
@@ -7,13 +7,16 @@ import { ServiceCollection } from '#/_base/di/serviceCollection';
 import { TestInstantiationService } from '#/_base/di/test';
 import { Emitter } from '#/_base/event';
 import { ILogService } from '#/_base/log/log';
+import { ErrorCodes } from '#/errors';
+import { SessionLockService } from '#/persistence/backends/node-fs/sessionLockService';
+import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IEventService } from '#/app/event/event';
 import type { Event2 } from '#/app/event/event2';
 import { ISessionIndexMirror } from '#/app/sessionIndex/sessionIndex';
 import { ISessionContext, makeSessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionMetadata, type SessionMeta } from '#/session/sessionMetadata/sessionMetadata';
 import { drainSessionMetadataWrites, SessionMetadata } from '#/session/sessionMetadata/sessionMetadataService';
-import { applyPromptMetadataUpdate } from '#/session/sessionMetadata/promptMetadata';
+import { recordPromptVisibility } from '#/session/sessionMetadata/promptMetadata';
 import { SessionMetaUpdated } from '#/session/sessionMetadata/sessionMetaEvents';
 import { ISessionStateService } from '#/session/state/sessionState';
 import { ISessionProjectInfo } from '#/session/projectInfo/projectInfo';
@@ -24,8 +27,14 @@ import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStor
 import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
 import { InMemorySessionLockService } from '#/persistence/backends/memory/sessionLockService';
 import { ISessionLockService } from '#/persistence/interface/sessionLock';
+import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemetry';
+import { IProjectService, type Project } from '#/app/project/project';
+import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
+import { AppendLogStore } from '#/persistence/backends/node-fs/appendLogStore';
+import { readSessionIndexEntries } from '#/app/project/projectAlias';
 
 import { stubSessionIndexMirror } from '../../app/sessionIndex/stubs';
+import { stubBootstrap } from '../../app/bootstrap/stubs';
 import { stubLog } from '../../_base/log/stubs';
 
 const META_SCOPE = 'sessions/wd_test/s1/session-meta';
@@ -70,12 +79,16 @@ describe('SessionMetadata', () => {
   let disposables: DisposableStore;
   let ix: TestInstantiationService;
   let mirror: ReturnType<typeof stubSessionIndexMirror>;
+  let track2: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
     disposables = new DisposableStore();
     ix = disposables.add(new TestInstantiationService());
     mirror = stubSessionIndexMirror();
+    track2 = vi.fn();
+    ix.stub(ITelemetryService, { ...noopTelemetryService, track2 } as ITelemetryService);
     ix.stub(ILogService, stubLog());
+    ix.stub(IBootstrapService, stubBootstrap());
     ix.stub(ISessionContext, makeContext());
     ix.stub(ISessionProjectInfo, {
       _serviceBrand: undefined,
@@ -90,6 +103,8 @@ describe('SessionMetadata', () => {
     ix.set(ISessionStateService, new SyncDescriptor(SessionStateService));
     ix.set(IFileSystemStorageService, new SyncDescriptor(InMemoryStorageService));
     ix.set(IAtomicDocumentStore, new SyncDescriptor(JsonAtomicDocumentStore));
+    stubProjects();
+    ix.set(IAppendLogStore, new SyncDescriptor(AppendLogStore));
     ix.set(ISessionMetadata, new SyncDescriptor(SessionMetadata));
   });
 
@@ -137,6 +152,171 @@ describe('SessionMetadata', () => {
     expect(order).toEqual(['written', 'drained']);
   });
 
+  it('writes clientKind and visibility on initial creation and mirrors them', async () => {
+    ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-home', {}, { clientKind: 'vscode' }));
+    const meta = ix.get(ISessionMetadata);
+    expect(await meta.read()).toMatchObject({
+      clientKind: 'vscode',
+      visibility: ['vscode'],
+    });
+    expect(mirror.recorded.at(-1)).toMatchObject({
+      clientKind: 'vscode',
+      visibility: ['vscode'],
+    });
+  });
+
+  it('does not backfill clientKind or visibility when reading or updating a legacy document', async () => {
+    ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-home', {}, { clientKind: 'cli' }));
+    const store = ix.get(IAtomicDocumentStore);
+    await store.set(META_SCOPE, 'state.json', {
+      id: 's1',
+      version: 2,
+      createdAt: 1700000000000,
+      updatedAt: 1700000000000,
+      archived: false,
+      agents: {},
+      custom: {},
+    });
+    const meta = ix.get(ISessionMetadata);
+    await meta.update({ title: 'legacy' });
+    const read = await meta.read();
+    expect(read.clientKind).toBeUndefined();
+    expect(read.visibility).toBeUndefined();
+    expect(mirror.recorded.at(-1)?.clientKind).toBeUndefined();
+    expect(mirror.recorded.at(-1)?.visibility).toBeUndefined();
+  });
+
+  function stubProjects(initialVisibility?: readonly ('cli' | 'vscode' | 'acp' | 'desktop')[]) {
+    const calls: { id: string; clientKinds: readonly string[] }[] = [];
+    let project: Project = {
+      id: 'wd_test',
+      root: '/tmp/project',
+      name: 'project',
+      kind: 'implicit',
+      additionalDirs: [],
+      createdAt: 1,
+      lastOpenedAt: 1,
+      clientKind: 'cli',
+      visibility: initialVisibility,
+    };
+    ix.stub(IProjectService, {
+      _serviceBrand: undefined,
+      get: async (id: string) => (id === project.id ? project : undefined),
+      addVisibleClients: async (id: string, clientKinds: readonly ('cli' | 'vscode' | 'acp' | 'desktop')[]) => {
+        if (project.visibility !== undefined) {
+          const merged = [...new Set([...project.visibility, ...clientKinds])];
+          if (merged.length !== project.visibility.length) {
+            calls.push({ id, clientKinds });
+            project = { ...project, visibility: merged };
+          }
+        }
+        return project;
+      },
+    });
+    return { calls, current: () => project };
+  }
+
+  it('addVisibleClients widens state.json, mirror, session_index.jsonl, and parent project without touching updatedAt', async () => {
+    ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-home', {}, { clientKind: 'cli' }));
+    const projects = stubProjects(['cli']);
+    const meta = ix.get(ISessionMetadata);
+    const before = await meta.read();
+    expect(before.visibility).toEqual(['cli']);
+
+    const widened = await meta.addVisibleClients(['desktop']);
+    expect(widened).toEqual(['cli', 'desktop']);
+
+    const after = await meta.read();
+    expect(after.visibility).toEqual(['cli', 'desktop']);
+    expect(after.updatedAt).toBe(before.updatedAt);
+    expect(mirror.recorded.at(-1)?.visibility).toEqual(['cli', 'desktop']);
+
+    const onDisk = await ix.get(IAtomicDocumentStore).get<SessionMeta>(META_SCOPE, 'state.json');
+    expect(onDisk?.visibility).toEqual(['cli', 'desktop']);
+
+    const entries = await readSessionIndexEntries(ix.get(IFileSystemStorageService));
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({
+      sessionId: 's1',
+      workDir: makeContext().cwd,
+      projectRoot: '/tmp/project',
+      clientKind: 'cli',
+      visibility: ['cli', 'desktop'],
+    });
+    expect(projects.calls).toEqual([{ id: 'wd_test', clientKinds: ['desktop'] }]);
+    expect(projects.current().visibility).toEqual(['cli', 'desktop']);
+
+    expect(await meta.addVisibleClients(['desktop', 'cli'])).toBeUndefined();
+    expect(await readSessionIndexEntries(ix.get(IFileSystemStorageService))).toHaveLength(1);
+    expect(projects.calls).toHaveLength(1);
+  });
+
+  it('addVisibleClients repairs the parent project even when the session already contains the target visibility', async () => {
+    ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-home', {}, { clientKind: 'cli' }));
+    let failProjectWrite = true;
+    let project: Project = {
+      id: 'wd_test',
+      root: '/tmp/project',
+      name: 'project',
+      kind: 'implicit',
+      additionalDirs: [],
+      createdAt: 1,
+      lastOpenedAt: 1,
+      clientKind: 'cli',
+      visibility: ['cli'],
+    };
+    ix.stub(IProjectService, {
+      _serviceBrand: undefined,
+      get: async () => project,
+      addVisibleClients: async (_id: string, clientKinds: readonly ('cli' | 'vscode' | 'acp' | 'desktop')[]) => {
+        if (failProjectWrite) throw new Error('projects.json write failed');
+        project = { ...project, visibility: [...new Set([...(project.visibility ?? []), ...clientKinds])] };
+        return project;
+      },
+    });
+    const meta = ix.get(ISessionMetadata);
+    await meta.ready;
+
+    await expect(meta.addVisibleClients(['desktop'])).rejects.toThrow('projects.json write failed');
+    expect((await meta.read()).visibility).toEqual(['cli']);
+
+    failProjectWrite = false;
+    expect(await meta.addVisibleClients(['desktop'])).toEqual(['cli', 'desktop']);
+    expect(project.visibility).toEqual(['cli', 'desktop']);
+
+    project = { ...project, visibility: ['cli'] };
+    expect(await meta.addVisibleClients(['desktop'])).toBeUndefined();
+    expect(project.visibility).toEqual(['cli', 'desktop']);
+    expect(await readSessionIndexEntries(ix.get(IFileSystemStorageService))).toHaveLength(1);
+  });
+
+  it('addVisibleClients leaves unrestricted legacy sessions and already-visible desktop sessions untouched', async () => {
+    ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-home', {}, { clientKind: 'desktop' }));
+    const projects = stubProjects();
+    const meta = ix.get(ISessionMetadata);
+    await meta.ready;
+
+    expect(await meta.addVisibleClients(['cli'])).toBeUndefined();
+    expect((await meta.read()).visibility).toEqual(['desktop', 'cli']);
+    expect(await readSessionIndexEntries(ix.get(IFileSystemStorageService))).toHaveLength(0);
+    expect(projects.calls).toHaveLength(0);
+  });
+
+  it('recordPromptVisibility widens visibility for the prompting client', async () => {
+    ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-home', {}, { clientKind: 'cli' }));
+    stubProjects(['cli']);
+    const meta = ix.get(ISessionMetadata);
+    await meta.ready;
+    const { eventService, published } = recordSessionMetaUpdates();
+
+    await recordPromptVisibility({ metadata: meta, eventService, sessionId: 's1', clientKind: 'desktop' });
+    expect((await meta.read()).visibility).toEqual(['cli', 'desktop']);
+    expect(published.map((event) => event.payload.patch)).toEqual([{ visibility: ['cli', 'desktop'] }]);
+
+    await recordPromptVisibility({ metadata: meta, eventService, sessionId: 's1', clientKind: 'desktop' });
+    expect(published).toHaveLength(1);
+  });
+
   it('loads the local directories of a document written with Windows backslashes in forward-slash form', async () => {
     const store = ix.get(IAtomicDocumentStore);
     await store.set(META_SCOPE, 'state.json', {
@@ -165,6 +345,24 @@ describe('SessionMetadata', () => {
       environmentCwd: 'C:/repo/app-fix',
     });
     expect(mirror.recorded.at(-1)).toMatchObject({ cwd: 'C:/repo/app-fix', environmentCwd: 'C:/repo/app-fix' });
+  });
+
+  it('ignores snapshot fields passed through the public metadata update patch', async () => {
+    const meta = ix.get(ISessionMetadata);
+    await meta.ready;
+    await meta.updateSnapshot({ organizationInstructions: 'ORGANIZATION' });
+
+    await (meta.update as (patch: Record<string, unknown>) => Promise<void>)({
+      title: 'renamed',
+      snapshot: { organizationInstructions: 'TAMPERED' },
+    });
+
+    expect((await meta.read()).title).toBe('renamed');
+    expect((await meta.read()).snapshot).toEqual({ organizationInstructions: 'ORGANIZATION' });
+    expect(await ix.get(IAtomicDocumentStore).get<SessionMeta>(META_SCOPE, 'state.json')).toMatchObject({
+      title: 'renamed',
+      snapshot: { organizationInstructions: 'ORGANIZATION' },
+    });
   });
 
   it('keeps the directories of a remote session document as written', async () => {
@@ -241,6 +439,22 @@ describe('SessionMetadata', () => {
     await meta.setTitle('t');
     await meta.setArchived(true);
     expect(await meta.read()).toMatchObject({ title: 't', titleKind: 'custom', archived: true });
+  });
+
+  it('tracks session_renamed only when setTitle changes to a different non-empty title', async () => {
+    const meta = ix.get(ISessionMetadata);
+    await meta.setGeneratedTitleIfUncustomized('generated');
+    await meta.setTitle('');
+    await meta.setTitle('   ');
+    expect(track2).not.toHaveBeenCalled();
+
+    await meta.setTitle('first custom');
+    await meta.setTitle('first custom');
+    await meta.setTitle('second custom');
+    expect(track2.mock.calls.filter(([event]) => event === 'session_renamed')).toEqual([
+      ['session_renamed'],
+      ['session_renamed'],
+    ]);
   });
 
   it('sets a generated title while the metadata remains uncustomized', async () => {
@@ -784,7 +998,7 @@ describe('SessionMetadata', () => {
     expect(mirror.recorded).toHaveLength(2);
     expect(mirror.recorded[1]).toMatchObject({
       id: 's1',
-      workspaceId: 'wd_test',
+      projectId: 'wd_test',
       title: 'mirrored',
       archived: false,
     });
@@ -861,23 +1075,277 @@ describe('SessionMetadata', () => {
     expect((await meta.read()).title).toBe('held');
   });
 
-  describe('applyPromptMetadataUpdate', () => {
+  function pauseMetadataStep(step: 'refresh' | 'project visibility' | 'save') {
+    const started = deferred();
+    const resume = deferred();
+    const pause = () => {
+      started.resolve();
+      return resume.promise;
+    };
+    const store = ix.get(IAtomicDocumentStore);
+    if (step === 'refresh') {
+      const get = store.get.bind(store);
+      vi.spyOn(store, 'get').mockImplementationOnce(async (scope, key) => {
+        const snapshot = await get(scope, key);
+        await pause();
+        return snapshot;
+      });
+    } else if (step === 'save') {
+      const set = store.set.bind(store);
+      vi.spyOn(store, 'set').mockImplementationOnce(async (...args) => {
+        await pause();
+        await set(...args);
+      });
+    } else {
+      vi.spyOn(ix.get(IProjectService), 'addVisibleClients').mockImplementationOnce(async () => {
+        await pause();
+        return undefined;
+      });
+    }
+    return { started: started.promise, resume: () => resume.resolve() };
+  }
+
+  it.each(['refresh', 'project visibility'] as const)('keeps ownership through %s even if the session goes idle', async (step) => {
+    ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-home', {}, { clientKind: 'cli' }));
+    const meta = ix.get(ISessionMetadata);
+    const locks = ix.get(ISessionLockService);
+    await meta.ready;
+    locks.release('s1');
+    const paused = pauseMetadataStep(step);
+    const visibility = meta.addVisibleClients(['desktop']);
+    try {
+      await paused.started;
+      locks.release('s1');
+      expect(locks.held('s1')).toBe(true);
+    } finally {
+      paused.resume();
+      await visibility;
+    }
+    expect(locks.held('s1')).toBe(false);
+    expect((await createFreshMetadata(ix).read()).visibility).toEqual(['cli', 'desktop']);
+  });
+
+  it.each([false, true])('rejects an old read after another client takes over and renames the session (lock reacquired: %s)', async (reacquire) => {
+    const home = await createTestHome('session-title');
+    const bootstrap = stubBootstrap(home.dataDir);
+    const locks = new SessionLockService(bootstrap, stubLog());
+    const other = new SessionLockService(bootstrap, stubLog());
+    ix.stub(ISessionLockService, locks);
+    try {
+      const meta = ix.get(ISessionMetadata);
+      await meta.ready;
+      const remote = disposables.add(ix.createChild(new ServiceCollection(
+        [ISessionStateService, new SessionStateService()],
+        [ISessionLockService, other],
+      )).createInstance(SessionMetadata));
+      await remote.ready;
+      locks.release('s1');
+      const paused = pauseMetadataStep('refresh');
+      const archive = meta.setArchived(true);
+      try {
+        await paused.started;
+        other.takeover('s1');
+        await remote.setTitle('Chosen on the other client');
+        other.release('s1');
+        if (reacquire) locks.hold('s1');
+      } finally {
+        paused.resume();
+      }
+      await expect(archive).rejects.toMatchObject({ code: ErrorCodes.SESSION_STALE });
+      const expected = { title: 'Chosen on the other client', titleKind: 'custom', archived: false };
+      expect(await createFreshMetadata(ix).read()).toMatchObject(expected);
+      await meta.setArchived(true);
+      expect(await createFreshMetadata(ix).read()).toMatchObject({ ...expected, archived: true });
+    } finally {
+      locks.dispose();
+      other.dispose();
+      await home.remove();
+    }
+  });
+
+  it('refreshes again after a failed read before saving a prompt over a remote rename', async () => {
+    const meta = ix.get(ISessionMetadata);
+    const locks = ix.get(ISessionLockService);
+    const store = ix.get(IAtomicDocumentStore);
+    await meta.ready;
+    locks.release('s1');
+    await createFreshMetadata(ix).setTitle('Chosen elsewhere');
+    locks.release('s1');
+
+    vi.spyOn(store, 'get').mockRejectedValueOnce(new Error('read failed'));
+    const visibility = meta.addVisibleClients(['cli']);
+    meta.applyPromptMetadata('My question');
+    await expect(visibility).rejects.toThrow('read failed');
+    await drainSessionMetadataWrites();
+
+    const expected = { title: 'Chosen elsewhere', titleKind: 'custom', lastPrompt: 'My question' };
+    expect(await meta.read()).toMatchObject(expected);
+    expect(await createFreshMetadata(ix).read()).toMatchObject(expected);
+    locks.release('s1');
+    expect(locks.held('s1')).toBe(false);
+  });
+
+  describe('applyPromptMetadata', () => {
+    it.each(['Follow up', undefined])('keeps the first title when a refresh overlaps a lastPrompt update to %s', async (lastPrompt) => {
+      const meta = ix.get(ISessionMetadata);
+      await meta.ready;
+      ix.get(ISessionLockService).release('s1');
+      const paused = pauseMetadataStep('refresh');
+      const first = 'Count these boxes. '.repeat(12);
+      const title = first.slice(0, 200);
+      const updatedAt = (await meta.read()).updatedAt + 100;
+      const visibility = meta.addVisibleClients(['cli']);
+      try {
+        await paused.started;
+        const clock = vi.spyOn(Date, 'now').mockReturnValue(updatedAt - 1);
+        meta.applyPromptMetadata(first);
+        clock.mockReturnValue(updatedAt);
+        meta.applyPromptMetadata(lastPrompt);
+        expect(await meta.read()).toMatchObject({ title, lastPrompt, updatedAt });
+      } finally {
+        paused.resume();
+        await visibility;
+        await drainSessionMetadataWrites();
+      }
+
+      const saved = await createFreshMetadata(ix).read();
+      for (const state of [await meta.read(), mirror.recorded.at(-1), saved]) {
+        expect(state).toMatchObject({ title, updatedAt });
+        expect(state?.lastPrompt).toBe(lastPrompt);
+      }
+      expect(saved.titleKind).toBe('replaceable');
+    });
+
+    it.each([
+      ['custom', 'New Session'],
+      ['generated', 'Generated elsewhere'],
+      ['replaceable', 'Earlier question elsewhere'],
+    ] as const)('respects a stored %s title over an unsaved first prompt', async (titleKind, title) => {
+      const meta = ix.get(ISessionMetadata);
+      const stored = await meta.read();
+      ix.get(ISessionLockService).release('s1');
+      const updatedAt = stored.updatedAt + 1_000;
+      await ix.get(IAtomicDocumentStore).set(META_SCOPE, 'state.json', {
+        ...stored, title, titleKind, updatedAt, isCustomTitle: titleKind === 'custom',
+      });
+
+      vi.spyOn(Date, 'now').mockReturnValue(stored.updatedAt + 1);
+      meta.applyPromptMetadata('First local question');
+      meta.applyPromptMetadata('Second local question');
+      await drainSessionMetadataWrites();
+
+      const expected = { title, titleKind, updatedAt, lastPrompt: 'Second local question' };
+      expect(await meta.read()).toMatchObject(expected);
+      expect(await createFreshMetadata(ix).read()).toMatchObject(expected);
+    });
+
+    it('retires a prompt saved by another metadata write before a different client continues', async () => {
+      const meta = ix.get(ISessionMetadata);
+      const locks = ix.get(ISessionLockService);
+      await meta.ready;
+      vi.spyOn(ix.get(IAtomicDocumentStore), 'set').mockRejectedValueOnce(new Error('write failed'));
+      meta.applyPromptMetadata('First question');
+      await drainSessionMetadataWrites();
+      locks.release('s1');
+      await meta.setArchived(true);
+      const remote = createFreshMetadata(ix);
+      expect((await remote.read()).lastPrompt).toBe('First question');
+
+      locks.release('s1');
+      remote.applyPromptMetadata('Later question');
+      await drainSessionMetadataWrites();
+      locks.release('s1');
+      await meta.setArchived(false);
+      expect(await createFreshMetadata(ix).read()).toMatchObject({
+        title: 'First question', lastPrompt: 'Later question', archived: false,
+      });
+    });
+
+    it('keeps a prompt consumed during an earlier write across idle lock release', async () => {
+      const meta = ix.get(ISessionMetadata);
+      await meta.ready;
+      const paused = pauseMetadataStep('save');
+      meta.applyPromptMetadata('First question');
+      try {
+        await paused.started;
+        meta.applyPromptMetadata('Later question');
+        ix.get(ISessionLockService).release('s1');
+      } finally {
+        paused.resume();
+        await drainSessionMetadataWrites();
+      }
+      expect(await createFreshMetadata(ix).read()).toMatchObject({
+        title: 'First question', lastPrompt: 'Later question',
+      });
+    });
+
+    it('keeps the first prompt visible while project visibility is still being saved', async () => {
+      const meta = ix.get(ISessionMetadata);
+      await meta.ready;
+      ix.get(ISessionLockService).release('s1');
+      const started = deferred();
+      const finish = deferred();
+      vi.spyOn(ix.get(IProjectService), 'addVisibleClients').mockImplementationOnce(async () => {
+        started.resolve();
+        await finish.promise;
+        return undefined;
+      });
+
+      const updatedAt = (await meta.read()).updatedAt + 100;
+      const visibility = meta.addVisibleClients(['cli']);
+      vi.spyOn(Date, 'now').mockReturnValueOnce(updatedAt);
+      meta.applyPromptMetadata('Count the boxes');
+      const expected = {
+        title: 'Count the boxes',
+        lastPrompt: 'Count the boxes',
+        updatedAt,
+      };
+      try {
+        await started.promise;
+        expect(await meta.read()).toMatchObject(expected);
+      } finally {
+        finish.resolve();
+        await visibility;
+        await drainSessionMetadataWrites();
+      }
+      expect(await meta.read()).toMatchObject(expected);
+    });
+
+    it('does not replay a saved prompt over a later turn from another client', async () => {
+      const meta = ix.get(ISessionMetadata);
+      const store = ix.get(IAtomicDocumentStore);
+      await meta.ready;
+      meta.applyPromptMetadata('My prompt');
+      await drainSessionMetadataWrites();
+      ix.get(ISessionLockService).release('s1');
+      const newer = { title: 'Renamed elsewhere', titleKind: 'custom', lastPrompt: 'Their prompt' };
+      await store.set(META_SCOPE, 'state.json', { ...(await meta.read()), ...newer });
+
+      await meta.addVisibleClients(['cli']);
+      expect(await meta.read()).toMatchObject(newer);
+    });
+
     it('derives a title and preserves a later custom title from another client', async () => {
       const meta = ix.get(ISessionMetadata);
       const locks = ix.get(ISessionLockService);
       const store = ix.get(IAtomicDocumentStore);
       await meta.ready;
 
-      const { eventService, published } = recordSessionMetaUpdates();
-      await applyPromptMetadataUpdate(
-        { metadata: meta, eventService, sessionId: 's1' },
-        'first prompt',
-      );
+      expect(meta.applyPromptMetadata('first prompt')).toEqual({
+        lastPrompt: 'first prompt',
+        title: 'first prompt',
+        titleKind: 'replaceable',
+      });
+      await drainSessionMetadataWrites();
       expect(await store.get<SessionMeta>(META_SCOPE, 'state.json')).toMatchObject({
         title: 'first prompt',
         titleKind: 'replaceable',
         lastPrompt: 'first prompt',
       });
+
+      expect(meta.applyPromptMetadata('second prompt')).toEqual({ lastPrompt: 'second prompt' });
+      await drainSessionMetadataWrites();
+      expect((await meta.read()).title).toBe('first prompt');
 
       locks.release('s1');
       const current = await store.get<SessionMeta>(META_SCOPE, 'state.json');
@@ -888,28 +1356,79 @@ describe('SessionMetadata', () => {
         isCustomTitle: true,
         updatedAt: Date.now(),
       });
-      await applyPromptMetadataUpdate(
-        { metadata: meta, eventService, sessionId: 's1' },
-        'second prompt',
-      );
+      meta.applyPromptMetadata('third prompt');
+      await drainSessionMetadataWrites();
 
       expect(await store.get<SessionMeta>(META_SCOPE, 'state.json')).toMatchObject({
         title: 'renamed elsewhere',
         titleKind: 'custom',
+        lastPrompt: 'third prompt',
+      });
+      expect(await meta.read()).toMatchObject({ title: 'renamed elsewhere', lastPrompt: 'third prompt' });
+    });
+
+    it('updates the in-memory state and the read model before the document write settles', async () => {
+      const meta = ix.get(ISessionMetadata);
+      const store = ix.get(IAtomicDocumentStore);
+      await meta.ready;
+      const set = store.set.bind(store);
+      const reached = deferred();
+      const release = deferred();
+      vi.spyOn(store, 'set').mockImplementation(async (...args: Parameters<typeof store.set>) => {
+        reached.resolve();
+        await release.promise;
+        return set(...args);
+      });
+      const changed: string[][] = [];
+      disposables.add(meta.onDidChangeMetadata((event) => changed.push([...event.changed])));
+
+      meta.applyPromptMetadata('Quick question');
+
+      expect(mirror.recorded.at(-1)).toMatchObject({ title: 'Quick question', lastPrompt: 'Quick question' });
+      expect(await meta.read()).toMatchObject({ title: 'Quick question', lastPrompt: 'Quick question' });
+      expect(changed).toEqual([['lastPrompt', 'title', 'titleKind']]);
+      await reached.promise;
+      expect((await store.get<SessionMeta>(META_SCOPE, 'state.json'))?.lastPrompt).toBeUndefined();
+      release.resolve();
+      await drainSessionMetadataWrites();
+      expect(await store.get<SessionMeta>(META_SCOPE, 'state.json')).toMatchObject({
+        title: 'Quick question',
+        lastPrompt: 'Quick question',
+      });
+    });
+
+    it('keeps the newest prompt when two updates land before the disk refresh settles', async () => {
+      const meta = ix.get(ISessionMetadata);
+      const locks = ix.get(ISessionLockService);
+      const store = ix.get(IAtomicDocumentStore);
+      await meta.ready;
+      meta.applyPromptMetadata('initial prompt');
+      await drainSessionMetadataWrites();
+
+      locks.release('s1');
+      const get = store.get.bind(store);
+      const refreshStarted = deferred();
+      const releaseRefresh = deferred();
+      let holdNextRead = true;
+      vi.spyOn(store, 'get').mockImplementation(async (...args: Parameters<typeof store.get>) => {
+        if (holdNextRead && args[0] === META_SCOPE && args[1] === 'state.json') {
+          holdNextRead = false;
+          refreshStarted.resolve();
+          await releaseRefresh.promise;
+        }
+        return get(...args);
+      });
+
+      meta.applyPromptMetadata('first prompt');
+      await refreshStarted.promise;
+      meta.applyPromptMetadata('second prompt');
+      releaseRefresh.resolve();
+      await drainSessionMetadataWrites();
+
+      expect(await meta.read()).toMatchObject({ lastPrompt: 'second prompt' });
+      expect(await store.get<SessionMeta>(META_SCOPE, 'state.json')).toMatchObject({
         lastPrompt: 'second prompt',
       });
-      expect(
-        published.map((event) => ({ title: event.payload.title, patch: event.payload.patch })),
-      ).toEqual([
-        {
-          title: 'first prompt',
-          patch: { title: 'first prompt', isCustomTitle: false, lastPrompt: 'first prompt' },
-        },
-        {
-          title: undefined,
-          patch: { title: undefined, isCustomTitle: undefined, lastPrompt: 'second prompt' },
-        },
-      ]);
     });
   });
 });

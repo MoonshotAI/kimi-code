@@ -24,8 +24,45 @@ selfTest('undo', {
         expect(resent?.texts('assistant')).not.toContain('The second answer.');
       },
     },
+    'withdraws a prompt the user sent twice, and leaves the earlier one with its long answer': {
+      run: async ({ product, model }) => {
+        const long = Array.from({ length: 80 }, (_, index) => `Paragraph number ${index + 1}.`).join('\n\n');
+        model.script(say(long), say('The short answer.'));
+        await product.send('Ask the same question.');
+        await product.waitIdle();
+        await product.send('Ask the same question.');
+        await product.waitIdle();
+        await product.undo();
+        await product.expectComposer('Ask the same question.');
+        await product.expectReply('Paragraph number 80.');
+        await expect(product.expectTranscript('The short answer.')).rejects.toThrow('did not find');
+      },
+    },
+    'withdraws from an earlier prompt the user picks, together with every later turn': {
+      run: async ({ product, model }) => {
+        model.script(say('The first answer.'), say('The second answer.'), say('The third answer.'));
+        for (const prompt of ['Ask the first question.', 'Ask the second question.', 'Ask the third question.']) {
+          await product.send(prompt);
+          await product.waitIdle();
+        }
+        await product.undo('Ask the second question.');
+        await product.expectComposer('Ask the second question.');
+        await product.expectReply('The first answer.');
+        await expect(product.expectTranscript('The third answer.')).rejects.toThrow('did not find');
+      },
+    },
   },
   negative: {
+    'fails without withdrawing anything for a prompt the conversation does not have': {
+      run: async ({ product, model }) => {
+        model.script(say('The first answer.'));
+        await product.send('Ask the first question.');
+        await product.waitIdle();
+        await expect(product.undo('Ask the second question.')).rejects.toThrow('"Ask the second question."');
+        await product.expectComposer('');
+        await product.expectReply('The first answer.');
+      },
+    },
     'fails when there is no message to withdraw': {
       run: async ({ product }) => {
         await expect(product.undo()).rejects.toThrow('no user message');

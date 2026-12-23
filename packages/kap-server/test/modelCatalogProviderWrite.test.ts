@@ -58,16 +58,18 @@ const DANGLING_DEFAULT_TOML = [
 
 const POOL_TOML = [
   DEFAULTED_TOML,
-  '[secondary_model]',
-  'default_model = "k2"',
-  '',
   '[secondary_model.models]',
   'k2 = "fast"',
   'gpt4o = "smart"',
   '',
 ].join('\n');
 
-const POOL_DANGLING_DEFAULT_TOML = POOL_TOML.replace('default_model = "k2"', 'default_model = "gpt4o"');
+const POOL_ONLY_DANGLING_TOML = [
+  DEFAULTED_TOML,
+  '[secondary_model.models]',
+  'gpt4o = "smart"',
+  '',
+].join('\n');
 
 const MANAGED_TOML = [
   '[providers."managed:kimi-code"]',
@@ -118,8 +120,6 @@ describe('server-v2 /api/v1 provider write endpoints', () => {
 
   beforeAll(async () => {
     home = await mkdtemp(join(tmpdir(), 'kimi-server-v2-provider-write-'));
-    process.env['KIMI_CODE_MODEL_CATALOG_REFRESH_ON_START'] = '0';
-    process.env['KIMI_CODE_MODEL_CATALOG_REFRESH_INTERVAL_MS'] = '0';
     server = await startServer({
       hostIdentity: TEST_HOST_IDENTITY,
       host: '127.0.0.1',
@@ -139,8 +139,6 @@ describe('server-v2 /api/v1 provider write endpoints', () => {
       await rm(home, { recursive: true, force: true });
       home = undefined;
     }
-    delete process.env['KIMI_CODE_MODEL_CATALOG_REFRESH_ON_START'];
-    delete process.env['KIMI_CODE_MODEL_CATALOG_REFRESH_INTERVAL_MS'];
   });
 
   async function boot(toml?: string): Promise<void> {
@@ -387,6 +385,66 @@ describe('server-v2 /api/v1 provider write endpoints', () => {
     });
   });
 
+  it('creates models with off_effort', async () => {
+    await boot();
+    const { status } = await postJson<unknown>('/api/v1/providers', {
+      ...CREATE_BODY,
+      models: [
+        {
+          model: 'gpt-4.1',
+          max_context_size: 1047576,
+          support_efforts: ['low', 'high'],
+          off_effort: 'none',
+        },
+      ],
+    });
+    expect(status).toBe(201);
+
+    const onDisk = await readConfigToml();
+    expect(onDisk['models']).toMatchObject({
+      'my-openai/gpt-4.1': { support_efforts: ['low', 'high'], off_effort: 'none' },
+    });
+  });
+
+  it('updates off_effort on replace and keeps the stored one when a model omits it', async () => {
+    await boot(
+      [
+        '[providers.openai]',
+        'type = "openai"',
+        'api_key = "sk-openai"',
+        '',
+        '[models."openai/gpt-4o"]',
+        'provider = "openai"',
+        'model = "gpt-4o"',
+        'max_context_size = 128000',
+        'support_efforts = ["low", "high"]',
+        'off_effort = "none"',
+        '',
+        '[models."openai/gpt-4o-mini"]',
+        'provider = "openai"',
+        'model = "gpt-4o-mini"',
+        'max_context_size = 128000',
+        'support_efforts = ["low", "high"]',
+        'off_effort = "none"',
+        '',
+      ].join('\n'),
+    );
+    const { status } = await putJson<unknown>('/api/v1/providers/openai', {
+      type: 'openai',
+      models: [
+        { model: 'gpt-4o', max_context_size: 128000, support_efforts: ['low', 'high'], off_effort: 'minimal' },
+        { model: 'gpt-4o-mini', max_context_size: 128000, support_efforts: ['low', 'high'] },
+      ],
+    });
+    expect(status).toBe(200);
+
+    const onDisk = await readConfigToml();
+    expect(onDisk['models']).toMatchObject({
+      'openai/gpt-4o': { off_effort: 'minimal' },
+      'openai/gpt-4o-mini': { off_effort: 'none' },
+    });
+  });
+
   it('rejects invalid create bodies with 40001', async () => {
     await boot();
     const cases: Array<{ name: string; body: unknown; path?: string }> = [
@@ -457,20 +515,18 @@ describe('server-v2 /api/v1 provider write endpoints', () => {
 
     const onDisk = await readConfigToml();
     expect(onDisk['secondary_model']).toEqual({
-      default_model: 'k2',
       models: { k2: 'fast', gpt4o: 'smart' },
     });
   });
 
-  it('keeps the secondary_model section even when its default dangles after deletion', async () => {
-    await boot(POOL_DANGLING_DEFAULT_TOML);
+  it('keeps the secondary_model section even when its only entry dangles after deletion', async () => {
+    await boot(POOL_ONLY_DANGLING_TOML);
     const { status } = await deleteJson<unknown>('/api/v1/providers/openai');
     expect(status).toBe(204);
 
     const onDisk = await readConfigToml();
     expect(onDisk['secondary_model']).toEqual({
-      default_model: 'gpt4o',
-      models: { k2: 'fast', gpt4o: 'smart' },
+      models: { gpt4o: 'smart' },
     });
   });
 
@@ -639,6 +695,158 @@ describe('server-v2 /api/v1 provider write endpoints', () => {
 
     const onDisk = await readConfigToml();
     expect(onDisk['providers']).toMatchObject({ openai: { api_key: 'sk-openai' } });
+  });
+
+  describe('for a provider that belongs to a provider registry', () => {
+    const REGISTRY_TOML = [
+      '[provider_registries.corp]',
+      'url = "https://corp.example.test/api.json"',
+      'api_key = "sk-old"',
+      '',
+      '[providers.corp-openai]',
+      'type = "openai"',
+      'base_url = "https://corp.example.test/v1"',
+      'registry = "corp"',
+      'api_key = "sk-old"',
+      '',
+      '[providers.corp-claude]',
+      'type = "anthropic"',
+      'base_url = "https://corp.example.test/anthropic"',
+      'registry = "corp"',
+      'api_key = "sk-old"',
+      '',
+      '[models."corp-openai/gpt"]',
+      'provider = "corp-openai"',
+      'model = "gpt"',
+      'max_context_size = 1000',
+      '',
+    ].join('\n');
+    const REGISTRY_REPLACE_BODY = {
+      type: 'openai',
+      base_url: 'https://corp.example.test/v1',
+      models: [{ model: 'gpt', max_context_size: 1000 }],
+    };
+
+    it('returns the registry key so the edit form can prefill it', async () => {
+      await boot(REGISTRY_TOML);
+      const { body } = await getJson<{ api_key?: string; has_api_key: boolean }>(
+        '/api/v1/providers/corp-openai',
+      );
+      expect(body.data).toMatchObject({ api_key: 'sk-old', has_api_key: true });
+    });
+
+    it('writes a new key onto the registry and copies it onto every provider of the registry', async () => {
+      await boot(REGISTRY_TOML);
+      const { status, body } = await putJson<{ provider: { has_api_key: boolean } }>(
+        '/api/v1/providers/corp-openai',
+        { ...REGISTRY_REPLACE_BODY, api_key: 'sk-new', display_name: 'Corp GPT' },
+      );
+      expect(status).toBe(200);
+      expect(body.code).toBe(0);
+
+      const onDisk = await readConfigToml();
+      expect(onDisk['provider_registries']).toEqual({
+        corp: { url: 'https://corp.example.test/api.json', api_key: 'sk-new' },
+      });
+      expect((onDisk['providers'] as Record<string, unknown>)['corp-openai']).toEqual({
+        type: 'openai',
+        base_url: 'https://corp.example.test/v1',
+        registry: 'corp',
+        api_key: 'sk-new',
+        display_name: 'Corp GPT',
+      });
+      expect((onDisk['providers'] as Record<string, unknown>)['corp-claude']).toMatchObject({
+        registry: 'corp',
+        api_key: 'sk-new',
+      });
+      const sibling = await getJson<{ api_key?: string }>('/api/v1/providers/corp-claude');
+      expect(sibling.body.data.api_key).toBe('sk-new');
+    });
+
+    it('switches the registry to api_key_env when only api_key_env is sent', async () => {
+      await boot(REGISTRY_TOML);
+      await putJson('/api/v1/providers/corp-openai', {
+        ...REGISTRY_REPLACE_BODY,
+        api_key_env: 'KIMI_TEST_CORP_REGISTRY_KEY',
+      });
+      const onDisk = await readConfigToml();
+      expect(onDisk['provider_registries']).toEqual({
+        corp: { url: 'https://corp.example.test/api.json', api_key_env: 'KIMI_TEST_CORP_REGISTRY_KEY' },
+      });
+      for (const provider of Object.values(onDisk['providers'] as Record<string, Record<string, unknown>>)) {
+        expect(provider).toMatchObject({ api_key_env: 'KIMI_TEST_CORP_REGISTRY_KEY' });
+        expect(provider).not.toHaveProperty('api_key');
+      }
+    });
+
+    it('reports the registry a provider belongs to, with its excluded ids', async () => {
+      await boot(REGISTRY_TOML.replace('api_key = "sk-old"', 'api_key = "sk-old"\nexclude = ["corp-gemini"]'));
+      const { body } = await getJson<{ registry?: unknown }>('/api/v1/providers/corp-openai');
+      expect(body.data.registry).toEqual({
+        id: 'corp',
+        url: 'https://corp.example.test/api.json',
+        excluded: ['corp-gemini'],
+      });
+      const list = await getJson<{ items: Array<{ id: string; registry?: unknown }> }>('/api/v1/providers');
+      expect(list.body.data.items.find((item) => item.id === 'corp-claude')?.registry).toMatchObject({ id: 'corp' });
+    });
+
+    it('deletes one provider of a registry and records it in the exclude list', async () => {
+      await boot(REGISTRY_TOML);
+      const { status } = await deleteJson('/api/v1/providers/corp-openai');
+      expect(status).toBe(204);
+
+      const onDisk = await readConfigToml();
+      expect(Object.keys(onDisk['providers'] as Record<string, unknown>)).toEqual(['corp-claude']);
+      expect((onDisk['models'] as Record<string, unknown> | undefined)?.['corp-openai/gpt']).toBeUndefined();
+      expect(onDisk['provider_registries']).toEqual({
+        corp: { url: 'https://corp.example.test/api.json', api_key: 'sk-old', exclude: ['corp-openai'] },
+      });
+    });
+
+    it('removes the registry together with its last provider', async () => {
+      await boot(REGISTRY_TOML);
+      await deleteJson('/api/v1/providers/corp-openai');
+      await deleteJson('/api/v1/providers/corp-claude');
+
+      const onDisk = await readConfigToml();
+      expect(onDisk['providers']).toBeUndefined();
+      expect(onDisk['provider_registries']).toBeUndefined();
+    });
+
+    it('deletes a whole registry with its providers and models', async () => {
+      await boot(`${REGISTRY_TOML}\n[providers.manual]\ntype = "openai"\napi_key = "sk-manual"\n`);
+      const { status } = await deleteJson('/api/v1/provider_registries/corp');
+      expect(status).toBe(204);
+
+      const onDisk = await readConfigToml();
+      expect(onDisk['providers']).toEqual({ manual: { type: 'openai', api_key: 'sk-manual' } });
+      expect(onDisk['models']).toBeUndefined();
+      expect(onDisk['provider_registries']).toBeUndefined();
+    });
+
+    it('answers 40412 for an unknown registry', async () => {
+      await boot(REGISTRY_TOML);
+      const { body } = await deleteJson<unknown>('/api/v1/provider_registries/missing');
+      expect(body?.code).toBe(40412);
+    });
+
+    it.each([
+      ['base_url', { base_url: 'https://elsewhere.example.test/v1' }],
+      ['type', { type: 'anthropic' }],
+      ['models', { models: [{ model: 'gpt', max_context_size: 1000 }, { model: 'extra', max_context_size: 1 }] }],
+    ])('rejects a change to %s, which comes from the registry', async (field, change) => {
+      await boot(REGISTRY_TOML);
+      const before = await readConfigToml();
+      const { body } = await putJson<unknown>('/api/v1/providers/corp-openai', {
+        ...REGISTRY_REPLACE_BODY,
+        ...change,
+        api_key: 'sk-new',
+      });
+      expect(body.code).toBe(40001);
+      expect(body.msg).toContain(`${field} comes from the registry`);
+      expect(await readConfigToml()).toEqual(before);
+    });
   });
 
   it('creates a provider with api_key_env', async () => {
@@ -1001,7 +1209,6 @@ describe('server-v2 /api/v1 provider write endpoints', () => {
 
     const onDisk = await readConfigToml();
     expect(onDisk['secondary_model']).toEqual({
-      default_model: 'k2',
       models: { k2: 'fast', gpt4o: 'smart' },
     });
   });
@@ -1013,20 +1220,18 @@ describe('server-v2 /api/v1 provider write endpoints', () => {
 
     const onDisk = await readConfigToml();
     expect(onDisk['secondary_model']).toEqual({
-      default_model: 'k2',
       models: { k2: 'fast', gpt4o: 'smart' },
     });
   });
 
-  it('keeps the secondary_model section even when a provider edit orphans its default', async () => {
-    await boot(POOL_DANGLING_DEFAULT_TOML);
+  it('keeps the secondary_model section even when a provider edit orphans its only entry', async () => {
+    await boot(POOL_ONLY_DANGLING_TOML);
     const { status } = await putJson<unknown>('/api/v1/providers/openai', REPLACE_BODY);
     expect(status).toBe(200);
 
     const onDisk = await readConfigToml();
     expect(onDisk['secondary_model']).toEqual({
-      default_model: 'gpt4o',
-      models: { k2: 'fast', gpt4o: 'smart' },
+      models: { gpt4o: 'smart' },
     });
   });
 

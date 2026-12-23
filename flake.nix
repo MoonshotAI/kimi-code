@@ -52,31 +52,15 @@
           nodejs-slim = nodejsFor pkgs;
         };
 
-      # -------------------------------------------------------------------
-      # Workspace members (kept in sync with pnpm-workspace.yaml).
-      #
-      # HARD REQUIREMENT: whenever you add or remove a workspace package,
-      # you MUST update both lists below. Missing a path will break the Nix
-      # build (src fileset silently drops files); missing a name will break
-      # pnpmConfigHook (dependencies for that workspace won't be fetched).
-      # -------------------------------------------------------------------
       workspacePaths = [
         ./packages/acp-server
+        ./packages/account
         ./packages/agent-core-v2
-        ./packages/app-client
-        ./packages/app-components
-        ./packages/app-composer
-        ./packages/app-core
-        ./packages/app-i18n
-        ./packages/app-markdown
-        ./packages/app-ui
         ./packages/core
         ./packages/kap-server
         ./packages/klient
         ./packages/migration-legacy
-        ./packages/minidb
         ./packages/node-sdk
-        ./packages/oauth
         ./packages/pi-tui
         ./packages/product
         ./packages/remote-control
@@ -99,19 +83,11 @@
       workspaceNames = [
         "@moonshot-ai/acp-server"
         "@moonshot-ai/agent-core-v2"
-        "@moonshot-ai/app-client"
-        "@moonshot-ai/app-components"
-        "@moonshot-ai/app-composer"
-        "@moonshot-ai/app-core"
-        "@moonshot-ai/app-i18n"
-        "@moonshot-ai/app-markdown"
-        "@moonshot-ai/app-ui"
         "@moonshot-ai/core"
         "@moonshot-ai/kap-server"
         "@moonshot-ai/migration-legacy"
-        "@moonshot-ai/minidb"
+        "@moonshot-ai/kimi-code-account"
         "@moonshot-ai/kimi-code-sdk"
-        "@moonshot-ai/kimi-code-oauth"
         "@moonshot-ai/klient"
         "@moonshot-ai/pi-tui"
         "@moonshot-ai/kimi-code-product"
@@ -181,7 +157,7 @@
               inherit (finalAttrs) pname version src pnpmWorkspaces;
               inherit pnpm;
               fetcherVersion = 5;
-              hash = "sha256-NSr1GLiiro0rOIn1iA7fPi+IiQCCBKbfHDwtGDhfRcM=";
+              hash = "sha256-dA0NuwMdrl4m3R9yOzQ5zrnQc88CsXtonRXiibIgLJ0=";
             };
 
             nativeBuildInputs = [

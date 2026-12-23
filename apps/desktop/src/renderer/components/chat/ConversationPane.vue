@@ -1,59 +1,66 @@
 <script setup lang="ts">
-import { parseComposerSnapshot, type ComposerDocumentSnapshot } from '@moonshot-ai/app-composer/model';
+import { createComposerSnapshot, parseComposerSnapshot, textToDoc, type ComposerDocumentSnapshot } from '../../editor/model';
 import { computed, inject, nextTick, onMounted, onUnmounted, provide, ref, watch, type ComponentPublicInstance } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { ChatTurn, ConversationStatus, OpenMediaRequest, QueuedPromptView, TaskItem, TurnAttachment, UIQuestion } from '../../types';
 import type { QuestionResponse } from '../../api/types';
-import { useSidebarTabs } from '@moonshot-ai/app-core/composables';
-import { ChatPane, JumpToBottomPill } from '@moonshot-ai/app-components';
-import { HostNotice, resolveCompactPhase, WorkspaceIcon } from '@moonshot-ai/app-components/support';
-import { hostsStore } from '@moonshot-ai/app-client/stores';
-import { isWideTableLayoutActive, useWideTableToc } from '@moonshot-ai/app-components';
-import { ErrorBoundary } from '@moonshot-ai/app-components';
+import { useSidebarTabs } from '../../core/composables';
+import { BottomSheet, ChatPane, JumpToBottomPill, TurnFailedCard } from '../../features';
+import { HostNotice, resolveCompactPhase, WorkspaceIcon } from '../../features/support';
+import { hostsStore } from '../../client/stores';
+import { ErrorBoundary } from '../../features';
 import ChatHeader from './ChatHeader.vue';
 import ViewToggles from './ViewToggles.vue';
-import { Composer } from '@moonshot-ai/app-components';
-import { WorkspaceTrustDialog } from '@moonshot-ai/app-components';
+import { Composer } from '../../features';
+import { WorkspaceTrustDialog } from '../../features';
 import ChatDock from './ChatDock.vue';
 import SessionInfoPanel from './SessionInfoPanel.vue';
-import { useSessionInfoLayout } from '../../composables/useSessionInfoLayout';
+import { useSessionInfoLayout, useSessionInfoMotion } from '../../composables/useSessionInfoLayout';
 import { toHtmlEl, useTranscriptScrollBinding } from '../../composables/useTranscriptScroll';
 import { useTranscriptStabilityProbe } from '../../composables/useTranscriptStabilityProbe';
 import WorkspaceHome from './WorkspaceHome.vue';
-import { WorkspaceRecentSessions } from '@moonshot-ai/app-components';
-import { ConversationToc, type ConversationTocItem } from '@moonshot-ai/app-components';
+import { WorkspaceRecentSessions } from '../../features';
+import { ConversationToc, type ConversationTocItem } from '../../features';
 import TranscriptSearch from './TranscriptSearch.vue';
-import { KimiCodeWordmark, KimiMascotPeek } from '@moonshot-ai/app-components';
-import { CreateEnvironmentPicker, CreateSourceBranchPicker } from '@moonshot-ai/app-components';
-import { Icon, Menu, MenuItem, MenuSearch, menuNavigationIndex, Spinner, Tooltip, useImeComposition } from '@moonshot-ai/app-ui';
-import { filterWorkspaces } from '@moonshot-ai/app-core/lib';
-import { safeRemove, STORAGE_KEYS } from '@moonshot-ai/app-core/lib';
-import { isMacosDesktop } from '@moonshot-ai/app-core/lib';
+import { KimiCodeWordmark, KimiMascotPeek } from '../../features';
+import { CreateEnvironmentPicker, CreateSourceBranchPicker } from '../../features';
+import { Icon, isImeKeyEvent, Menu, MenuItem, MenuSearch, menuNavigationIndex, Spinner, Tooltip } from '../../ui';
+import {
+  closestRegion,
+  filterWorkspaces,
+  isEditableTarget,
+  isFindKeyEvent,
+  isMacosDesktop,
+  isSelectAllKeyEvent,
+  safeRemove,
+  selectContentsOf,
+  STORAGE_KEYS,
+  type MainView,
+} from '../../core/lib';
 import { osGlobalFailures, resolvedBindingKeys } from '../../composables/useShortcuts';
 import { OpenShortcutSettingsKey } from '../../lib/shortcutSettings';
-import { closestRegion, isEditableTarget, isSelectAllKeyEvent, selectContentsOf } from '@moonshot-ai/app-core/lib';
-import { isFindKeyEvent } from '@moonshot-ai/app-core/lib';
-import { reviveQuoteBlockLinks } from '@moonshot-ai/app-composer/model';
-import type { AttachmentEntry } from '@moonshot-ai/app-composer/features/attachment';
-import { FetchTurnFileChangesKey, ModelDisplayKey, ResolveAgentModelKey, ResolveAgentTaskIdKey, ResolveAgentTaskStateKey, ResolveDetachableTaskKey, SubagentEffortKey } from '@moonshot-ai/app-client/contracts';
-import { sessionObservationOptions, toast, turnFileChangesFetcher } from '@moonshot-ai/app-client/client';
+import { sortBashTasks } from '../../lib/bashTaskOrder';
+import { reviveQuoteBlockLinks } from '../../editor/model';
+import type { AttachmentEntry } from '../../editor/features/attachment';
+import { FetchTurnFileChangesKey, ModelDisplayKey, ResolveAgentModelKey, ResolveAgentTaskIdKey, ResolveAgentTaskStateKey, ResolveDetachableTaskKey, SubagentEffortKey } from '../../client/contracts';
+import { sessionObservationOptions, toast, turnFileChangesFetcher } from '../../client/client';
 import { track } from '../../lib/track';
-import { useComposerAutoFocus, useEscInterrupt, useWorkspaceTrust } from '@moonshot-ai/app-client/composables';
-import { useKimiWebClient } from '@moonshot-ai/app-client/client';
-import { workspacesStore, sessionRuntimeStore } from '@moonshot-ai/app-client/stores';
-import { useAppDialogs } from '@moonshot-ai/app-client/composables';
-import type { SelectionActionPayload } from '@moonshot-ai/app-client/lib';
-import type { PanelTab } from '@moonshot-ai/app-client/composables';
-import type { PanelLauncherType } from '@moonshot-ai/app-client/panel';
+import { useApprovalActions, useComposerAutoFocus, useDebugContextOverlay, useEscInterrupt, useWorkspaceTrust, useWorkspaceViews } from '../../client/composables';
+import { useKimiWebClient } from '../../client/client';
+import { sessionRuntimeStore } from '../../client/stores';
+import { useAppDialogs } from '../../client/composables';
+import { restoreSendDraftAtOrigin, seedEntriesForTurnAttachments, type SelectionActionPayload } from '../../client/lib';
+import type { PanelTab } from '../../client/composables';
+import type { PanelLauncherType } from '../../client/panel';
 import type { PanelLauncherItem } from '../../lib/panelLauncher';
-import { turnHasOutput, turnTocTitle } from '@moonshot-ai/app-components';
+import { turnHasOutput, turnTocTitle } from '../../features';
 import type {
   ComposerCommandPayload,
   ComposerSteerPayload,
   ComposerSubmitPayload,
   TurnFileChange,
-} from '@moonshot-ai/app-components';
-import type { SlashCommand } from '@moonshot-ai/app-core/lib';
+} from '../../features';
+import type { SlashCommand } from '../../core/lib';
 import { feedbackTurnTarget } from '../../composables/useDesktopFeedback';
 import TurnFeedbackActions from '../feedback/TurnFeedbackActions.vue';
 import TurnFeedbackStatus from '../feedback/TurnFeedbackStatus.vue';
@@ -72,7 +79,9 @@ const props = defineProps<{
   mobile?: boolean;
   loadingMoreError?: boolean;
   rightPanelOpen?: boolean;
-  mainView?: 'chat' | 'sessionAdmin';
+  conversationWidth?: number;
+  layoutMoving?: boolean;
+  mainView?: MainView;
   panelTabs?: PanelTab[];
   availableTabs?: PanelLauncherItem[];
 }>();
@@ -85,7 +94,7 @@ const emit = defineEmits<{
   command: [payload: ComposerCommandPayload];
   interrupt: [];
   continue: [];
-  steerQueued: [index: number];
+  steerQueued: [promptId: string];
   login: [];
   configureModel: [];
   openMedia: [payload: OpenMediaRequest];
@@ -119,9 +128,12 @@ const screenshotProps = computed(() => ({
 }));
 
 const client = useKimiWebClient();
+const { respondQuestion, respondApproval } = useApprovalActions();
 const { anyOverlayOpen } = useAppDialogs();
+const { debugModeEnabled, showDebugContext, toggleDebugContext } = useDebugContextOverlay();
 
 const turns = client.turns;
+const modelContext = client.activeModelContext;
 const approvals = client.pendingApprovals;
 const tasks = client.tasks;
 const todos = client.todos;
@@ -132,16 +144,20 @@ const turnActive = client.turnActive;
 const starting = client.isStartingFirstPrompt;
 const sessionLoading = client.sessionLoading;
 const compaction = client.compaction;
-const compactPhase = computed(() => resolveCompactPhase(compaction.value, props.queued));
+const pendingCompaction = client.pendingCompaction;
+const compactPhase = computed(() => resolveCompactPhase(compaction.value, pendingCompaction?.value));
 const hasMoreMessages = client.hasMoreMessages;
 const loadingMore = client.loadingMoreMessages;
-const workspaces = client.workspacesView;
-const activeWorkspaceId = client.activeWorkspaceId;
+const {
+  workspacesView: workspaces,
+  activeWorkspaceId,
+  visibleWorkspace,
+  activePanelRoots: panelRoots,
+} = useWorkspaceViews();
 const draftEntry = client.draftEntry;
-const workspaceName = computed(() => client.visibleWorkspace.value?.name);
-const activeHostId = computed(() => client.visibleWorkspace.value?.hostId);
+const workspaceName = computed(() => visibleWorkspace.value?.name);
+const activeHostId = computed(() => visibleWorkspace.value?.hostId);
 const hostBlocked = computed(() => hostsStore().blocked(activeHostId.value));
-const panelRoots = computed(() => workspacesStore().activePanelRoots);
 const sessionWorktree = client.activeSessionWorktree;
 const interruptible = computed(
   () => props.working === true || client.activeSessionEnvironment.value === 'settingUp',
@@ -149,7 +165,7 @@ const interruptible = computed(
 const turnError = computed(() => client.activeTurnError.value ?? null);
 const turnRetry = computed(() => client.activeTurnRetry.value ?? null);
 const turnEnd = client.activeTurnEnd;
-const recentSessions = computed(() => client.recentSessionsForWorkspace(client.activeWorkspaceId.value));
+const recentSessions = computed(() => client.recentSessionsForWorkspace(activeWorkspaceId.value));
 
 const {
   trustDenied,
@@ -179,21 +195,21 @@ const showTrustDialog = computed(
   () => trustDenied.value && (trustGateOpen.value || (isEmptyDraft.value && !trustRejected.value)),
 );
 
-const conversationRootRef = ref<HTMLElement | null>(null);
 const sessionInfoSessionId = computed(() => props.sessionId ?? '');
 const sessionInfoEligible = computed(() =>
-  !props.mobile && props.mainView !== 'sessionAdmin' && !isEmptyDraft.value,
+  !props.mobile && (props.mainView ?? 'chat') === 'chat' && !isEmptyDraft.value,
 );
+const conversationWidth = computed(() => props.conversationWidth ?? 0);
+const activeSessionId = computed(() => props.sessionId);
+const rightPanelOpen = computed(() => props.rightPanelOpen === true);
 const {
-  hostWidth: conversationHostWidth,
   mode: sessionInfoMode,
   visible: sessionInfoVisible,
-  switching: sessionInfoSwitching,
   toggle: toggleSessionInfo,
 } = useSessionInfoLayout({
-  host: conversationRootRef,
-  activeSessionId: computed(() => props.sessionId),
-  rightPanelOpen: computed(() => props.rightPanelOpen === true),
+  conversationWidth,
+  activeSessionId,
+  rightPanelOpen,
   eligible: sessionInfoEligible,
 });
 
@@ -232,7 +248,7 @@ watch(wsPickOpen, async (open) => {
     return;
   }
   await nextTick();
-  wsSearchRef.value?.focus();
+  if (!props.mobile) wsSearchRef.value?.focus();
 });
 
 function closeWsPick(restoreFocus = false): void {
@@ -268,6 +284,11 @@ function onWsPanelKeydown(event: KeyboardEvent): void {
 }
 
 function toggleWsPick(event: MouseEvent): void {
+  if (props.mobile) {
+    if (wsPickOpen.value) closeWsPick();
+    else wsPickOpen.value = true;
+    return;
+  }
   if (wsPickOpen.value) {
     closeWsPick();
     return;
@@ -368,8 +389,10 @@ function clearComposerAfterDispatch(expectedSnapshot?: ComposerDocumentSnapshot)
 
 const backgroundTasks = computed(() => tasks.value.filter((t) => t.runInBackground === true));
 const bashTasks = computed(() =>
-  backgroundTasks.value.filter(
-    (t) => t.kind === 'bash' || (t.kind === 'tool' && !t.id.startsWith('question-')),
+  sortBashTasks(
+    backgroundTasks.value.filter(
+      (t) => t.kind === 'bash' || (t.kind === 'tool' && !t.id.startsWith('question-')),
+    ),
   ),
 );
 const subagentTasks = computed(() => backgroundTasks.value.filter((t) => t.kind === 'subagent'));
@@ -388,8 +411,8 @@ function resolveAgentTaskId(toolCallId: string): string | undefined {
   return undefined;
 }
 provide(ResolveAgentTaskIdKey, resolveAgentTaskId);
-const modelDisplay = inject(ModelDisplayKey);
-const subagentEffort = inject(SubagentEffortKey);
+const modelDisplay = inject(ModelDisplayKey, undefined);
+const subagentEffort = inject(SubagentEffortKey, undefined);
 function resolveAgentModel(
   toolCallId: string,
   agentId?: string,
@@ -478,13 +501,14 @@ const conversationTocItems = computed<ConversationTocItem[]>(() =>
     })),
 );
 
-const { tocHidden: tocHiddenByWideTable, syncWideTable } = useWideTableToc();
-const wideTableActive = computed(() => isWideTableLayoutActive(tocHiddenByWideTable.value, conversationHostWidth.value));
-const sessionInfoPanelVisible = computed(() => sessionInfoVisible.value && !wideTableActive.value);
-
-function syncWideTableToc(): void {
-  syncWideTable(panesRef.value);
-}
+const sessionInfoAnimated = useSessionInfoMotion({
+  shown: sessionInfoVisible,
+  mode: sessionInfoMode,
+  activeSessionId,
+  eligible: sessionInfoEligible,
+  rightPanelOpen,
+  layoutMoving: computed(() => props.layoutMoving === true),
+});
 
 const pendingQuestion = computed<UIQuestion | undefined>(() =>
   questions.value.length > 0 ? questions.value[0] : undefined,
@@ -569,12 +593,13 @@ const {
   loadingMore,
   conversationTocItems,
   loadOlderMessages: (sessionId) => client.loadOlderMessages(sessionId),
-  syncWideTableToc,
-  keyScrollBlocked: (event) => isComposingKeyEvent(event) || anyOverlayOpen.value || composerPopupOpen(),
+  keyScrollBlocked: (event) => isImeKeyEvent(event) || anyOverlayOpen.value || composerPopupOpen(),
 });
 useTranscriptStabilityProbe(panesRef);
 type ComposerHandle = {
   loadForEdit: (value: string, snapshot?: ComposerDocumentSnapshot) => boolean | void;
+  fillDraft?: (value: string, mode?: 'replace' | 'append') => boolean | void;
+  rememberInHistory?: (text: string, snapshot?: ComposerDocumentSnapshot) => void;
   insertQuote?: (quote: string, comment?: string, source?: string) => boolean | void;
   insertPathMention?: (path: string, kind: 'file' | 'folder') => boolean | void;
   insertScreenshotAnnotation?: (file: File, comment: string) => boolean | void;
@@ -600,6 +625,14 @@ function bindChatDock(el: RefArg): void {
   ) {
     dockedComposerRef.value = {
       loadForEdit: el.loadForEdit.bind(el),
+      fillDraft:
+        'fillDraft' in el && typeof el.fillDraft === 'function'
+          ? el.fillDraft.bind(el)
+          : undefined,
+      rememberInHistory:
+        'rememberInHistory' in el && typeof el.rememberInHistory === 'function'
+          ? el.rememberInHistory.bind(el)
+          : undefined,
       insertQuote:
         'insertQuote' in el && typeof el.insertQuote === 'function'
           ? el.insertQuote.bind(el)
@@ -676,20 +709,48 @@ function handleEditMessage(payload: {
   emit('editMessage', { ...payload, text: reviveQuoteBlockLinks(payload.text) });
 }
 
-function handleEditQueued(index: number): void {
-  const item = props.queued?.[index];
-  const text = item?.editText ?? item?.text ?? '';
-  const loaded = loadComposerForEdit(text, item?.attachments, undefined, parseComposerSnapshot(item?.snapshot) ?? undefined);
-  if (loaded) client.unqueue(index);
+async function handleEditQueued(promptId: string): Promise<void> {
+  const item = props.queued?.find((entry) => entry.id === promptId);
+  const originSid = client.activeSessionId.value ?? undefined;
+  const wasEmpty = isComposerEmpty();
+  if (item === undefined || item.editable === false || !(await client.unqueue(item.id))) return;
+  const text = item.editText ?? item.text;
+  const snapshot = parseComposerSnapshot(item.snapshot) ?? undefined;
+  if ((client.activeSessionId.value ?? undefined) === originSid) {
+    if (wasEmpty && !isComposerEmpty()) {
+      const entries = seedEntriesForTurnAttachments(item.attachments ?? []);
+      const remembered = snapshot ?? createComposerSnapshot(textToDoc(text, { reviveMentions: true }), entries, entries.map((entry) => entry.attId));
+      (dockedComposerRef.value ?? emptyComposerRef.value)?.rememberInHistory?.(text, remembered);
+      return;
+    }
+    loadComposerForEdit(text, item.attachments, undefined, snapshot);
+    return;
+  }
+  restoreSendDraftAtOrigin(originSid, {
+    text,
+    snapshot,
+    restoreEntries: snapshot === undefined ? seedEntriesForTurnAttachments(item.attachments ?? []) : undefined,
+  }, {
+    activeSessionId: () => client.activeSessionId.value ?? undefined,
+    composer: () => null,
+  });
 }
 
 function handleReorderQueue(payload: { from: number; to: number }): void {
-  void client.reorderQueue(payload.from, payload.to);
+  const ids = (props.queued ?? []).map((item) => item.id);
+  const moved = ids[payload.from];
+  if (moved === undefined || payload.from === payload.to) return;
+  const rest = ids.filter((id) => id !== moved);
+  void client.reorderQueue(moved, rest[payload.to]);
+}
+
+function handleCancelScheduledCompact(): void {
+  void client.cancelScheduledCompaction?.();
 }
 
 function handleQuestionAnswer(qid: string, resp: QuestionResponse): void {
   followAfterUserAction();
-  void client.respondQuestion(qid, resp);
+  void respondQuestion(qid, resp);
 }
 
 function handleApproval(
@@ -697,7 +758,7 @@ function handleApproval(
   response: { decision: 'approved' | 'rejected' | 'cancelled'; scope?: 'session'; feedback?: string } | undefined,
 ): void {
   if (!id || !response) return;
-  void client.respondApproval(id, response);
+  void respondApproval(id, response);
 }
 
 const interruptedTurnId = computed<string | null>(() => {
@@ -709,10 +770,17 @@ const interruptedTurnId = computed<string | null>(() => {
 const turnFailed = computed<boolean>(
   () =>
     turnEnd.value?.outcome === 'failed' &&
-    turnEnd.value.end_reason !== 'blocked' &&
     !props.working &&
     !turnActive.value &&
     turns.value.length > 0,
+);
+
+const emptyTurnBlocked = computed<boolean>(
+  () =>
+    turnEnd.value?.outcome === 'failed' &&
+    turnEnd.value.end_reason === 'blocked' &&
+    !props.working &&
+    !turnActive.value,
 );
 
 function handleResumeTurn(): void {
@@ -746,8 +814,6 @@ function handleInterrupt(): void {
 function composerPopupOpen(): boolean {
   return (dockedComposerRef.value?.anyPopupOpen ?? emptyComposerRef.value?.anyPopupOpen) === true;
 }
-
-const { handleCompositionStart, handleCompositionEnd, isComposingKeyEvent } = useImeComposition();
 
 let lastPointerTarget: EventTarget | null = null;
 function onDocumentPointerDown(event: PointerEvent): void {
@@ -783,7 +849,7 @@ function onKeyDown(event: KeyboardEvent): void {
     !composerPopupOpen() &&
     !event.defaultPrevented &&
     !event.repeat &&
-    !isComposingKeyEvent(event)
+    !isImeKeyEvent(event)
   ) {
     if (interruptible.value) {
       event.preventDefault();
@@ -808,8 +874,6 @@ onMounted(() => {
     if (typeof document !== 'undefined') {
       document.addEventListener('keydown', onKeyDown);
       document.addEventListener('pointerdown', onDocumentPointerDown, true);
-      document.addEventListener('compositionstart', handleCompositionStart);
-      document.addEventListener('compositionend', handleCompositionEnd);
     }
   });
 });
@@ -819,13 +883,18 @@ onUnmounted(() => {
   if (typeof document !== 'undefined') {
     document.removeEventListener('keydown', onKeyDown);
     document.removeEventListener('pointerdown', onDocumentPointerDown, true);
-    document.removeEventListener('compositionstart', handleCompositionStart);
-    document.removeEventListener('compositionend', handleCompositionEnd);
   }
 });
 
 function focusComposer(): void {
   (dockedComposerRef.value ?? emptyComposerRef.value)?.focus();
+}
+
+function fillComposerDraft(value: string, mode: 'replace' | 'append' = 'replace'): boolean {
+  const composer = dockedComposerRef.value ?? emptyComposerRef.value;
+  if (!composer?.fillDraft) return false;
+  composer.fillDraft(value, mode);
+  return true;
 }
 
 useComposerAutoFocus({
@@ -844,19 +913,21 @@ const showEmptyToggles = computed(
   () => !props.mobile && turns.value.length === 0 && !sessionLoading.value,
 );
 
-defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMention, insertScreenshotAnnotation, addComposerFiles, hasInsertableComposer, isComposerEmpty, clearComposerAfterDispatch, focusComposer, openModelMenu: (targetSid?: string) => (dockedComposerRef.value ?? emptyComposerRef.value)?.openModelMenu?.(targetSid), notifyUndone, selectAllRegion, focusGoal, closeDockPanel, composerPopupOpen });
+defineExpose({ loadComposerForEdit, fillComposerDraft, insertComposerQuote, insertComposerPathMention, insertScreenshotAnnotation, addComposerFiles, hasInsertableComposer, isComposerEmpty, clearComposerAfterDispatch, focusComposer, openModelMenu: (targetSid?: string) => (dockedComposerRef.value ?? emptyComposerRef.value)?.openModelMenu?.(targetSid), notifyUndone, selectAllRegion, focusGoal, closeDockPanel, composerPopupOpen });
 </script>
 
 <template>
-  <section ref="conversationRootRef" class="con" :class="{ mobile }">
+  <section class="con" :class="{ mobile }">
     <ChatHeader
       v-if="!mobile && !(turns.length === 0 && !sessionLoading)"
-      :session-info-enabled="sessionInfoPanelVisible"
-      :session-info-disabled="wideTableActive"
+      :session-info-enabled="sessionInfoVisible"
+      :debug-context-enabled="debugModeEnabled && Boolean(sessionId)"
+      :debug-context-active="showDebugContext"
       @copy-all="(onCopied) => chatPaneRef?.copyConversation(onCopied)"
       @copy-final-summary="(onCopied) => chatPaneRef?.copyFinalSummary(onCopied)"
       @toggle-pin="(id) => emit('togglePin', id)"
       @toggle-session-info="toggleSessionInfo"
+      @toggle-debug-context="toggleDebugContext"
     />
     <div
       v-else-if="!mobile"
@@ -871,7 +942,6 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
       :active-turn-id="activeTurnId"
       :mobile="mobile"
       :session-loading="sessionLoading"
-      :table-expanded="wideTableActive"
       :window-history="!mobile && turns.length > 40"
       @select="scrollToTurn"
     />
@@ -882,6 +952,7 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
         :ref="bindChatPane"
         class="panes chat-scroll"
         :class="{
+          'is-transcript': !isEmptyDraft,
           'is-following': following,
           scrolling: panesScrolling,
         }"
@@ -926,7 +997,7 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
                   </button>
                 </Tooltip>
                 <Menu
-                  v-if="wsPickOpen"
+                  v-if="wsPickOpen && !mobile"
                   ref="wsPanelRef"
                   class="ws-panel"
                   :class="{ up: wsPickUp }"
@@ -982,6 +1053,7 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
               <HostNotice class="empty-host-notice" :host-id="activeHostId" />
               <KimiMascotPeek ref="mascotRef" class="ws-mascot" />
             </div>
+            <TurnFailedCard v-if="emptyTurnBlocked && !starting" class="empty-turn-failed" :error="turnError" />
             <Composer
               ref="emptyComposerRef"
               :interrupt-armed="escInterruptArmed"
@@ -1004,7 +1076,7 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
             />
             <!-- Backdrop must live outside the composer card (container-type
                  captures position:fixed). -->
-            <div v-if="wsPickOpen" class="ws-backdrop" @click="closeWsPick()" />
+            <div v-if="wsPickOpen && !mobile" class="ws-backdrop" @click="closeWsPick()" />
             <!-- The lower spacer hosts the recent sessions: the hero keeps its
                  fixed vertical middle whether or not the list exists. -->
             <div class="empty-spacer empty-tail">
@@ -1039,10 +1111,12 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
               :loading-more-error="loadingMoreError"
               :is-following="following"
               :queued="queued"
+              :pending-compaction="pendingCompaction"
               :interrupted-turn-id="interruptedTurnId"
               :turn-failed="turnFailed"
               :turn-error="turnError"
               :turn-retry="turnRetry"
+              :model-context="modelContext"
               @resume-turn="handleResumeTurn"
               @fork-turn="handleForkTurn"
               @open-media="emit('openMedia', $event)"
@@ -1114,14 +1188,15 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
         @click="scrollToBottom(true)"
       />
       </div>
-      <Transition name="session-info-slide" :css="!sessionInfoSwitching">
+      <Transition name="session-info-slide" :css="sessionInfoAnimated">
       <SessionInfoPanel
-        v-if="sessionInfoPanelVisible"
+        v-if="sessionInfoVisible"
         :key="sessionInfoMode"
         :session-id="sessionInfoSessionId"
         :mode="sessionInfoMode"
         :ctx-used="status.ctxUsed"
         :ctx-max="status.ctxMax"
+        :loop-control="client.config?.value?.loopControl"
         :model-id="status.modelId"
         :running="client.activity.value !== 'idle'"
         :has-messages="turns.length > 0 || Boolean(working)"
@@ -1134,6 +1209,7 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
         @open="(type) => emit('openTab', type)"
         @show-tabs="emit('showTabs')"
         @compact="handleComposerCommand({ cmd: '/compact', attachments: [], preserveDraft: true })"
+        @cancel-compact="handleCancelScheduledCompact"
       />
       </Transition>
     </div>
@@ -1155,13 +1231,62 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
       :reveal="revealTranscriptRange"
       @close="closeTranscriptSearch"
     />
+
+    <Teleport to="body">
+      <BottomSheet
+        class="m-ws-sheet"
+        :model-value="Boolean(mobile) && wsPickOpen"
+        :title="t('conversation.switchWorkspace')"
+        @update:model-value="(open) => { if (!open) closeWsPick(); }"
+      >
+        <div class="m-ws-body">
+          <label class="m-ws-search">
+            <Icon name="search" size="sm" class="m-ws-search-icon" aria-hidden="true" />
+            <input
+              v-model="workspaceQuery"
+              type="search"
+              class="m-ws-search-input"
+              :placeholder="t('workspace.projectSearchPlaceholder')"
+              :aria-label="t('workspace.projectSearchPlaceholder')"
+            />
+          </label>
+          <div class="m-ws-list" role="listbox" :aria-label="t('conversation.switchWorkspace')">
+            <button
+              v-for="w in filteredWorkspaces"
+              :key="w.id"
+              type="button"
+              class="m-ws-row"
+              role="option"
+              :aria-selected="w.id === activeWorkspaceId"
+              :disabled="hostsStore().blocked(w.hostId)"
+              @click.stop="pickWorkspace(w.id)"
+            >
+              <Icon name="folder-closed" size="lg" class="m-ws-folder" />
+              <span class="m-ws-main">
+                <span class="m-ws-name">{{ w.name }}</span>
+                <span class="m-ws-path">{{ hostsStore().workspacePathLabel(w, t) }}</span>
+              </span>
+              <Icon v-if="w.id === activeWorkspaceId" name="check" size="md" class="m-ws-check" />
+            </button>
+            <div v-if="filteredWorkspaces.length === 0" class="m-ws-empty">
+              {{ t('workspace.projectSearchNoResults') }}
+            </div>
+          </div>
+          <button type="button" class="m-ws-add" @click.stop="closeWsPick(); emit('addWorkspace')">
+            <Icon name="folder-plus" size="md" class="m-ws-add-icon" />
+            <span>{{ t('conversation.addWorkspace') }}</span>
+          </button>
+        </div>
+      </BottomSheet>
+    </Teleport>
   </section>
 </template>
 
-<style scoped src="@moonshot-ai/app-components/chip-trigger.css"></style>
+<style scoped src="../../features/lib/chip-trigger.css"></style>
 <style scoped>
 .con {
   --read-max: 760px;
+  --transcript-gutter: 36px;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -1196,6 +1321,12 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
   overflow-y: auto;
   overflow-anchor: none;
   scrollbar-gutter: stable;
+}
+.panes.is-transcript {
+  container-type: inline-size;
+}
+.con:not(.mobile) .panes.is-transcript {
+  padding-inline: var(--transcript-gutter);
 }
 
 .panes::-webkit-scrollbar {
@@ -1232,10 +1363,15 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
   flex-direction: column;
   position: relative;
 }
+@container (width < 320px) {
+  .con:not(.mobile):not(:has(> .conversation-toc)) .chat-main {
+    --transcript-gutter: 0px;
+  }
+}
 .chat-layout > .session-info-slide-enter-active.is-sidebar,
 .chat-layout > .session-info-slide-leave-active.is-sidebar {
   overflow: hidden;
-  transition: width var(--duration-slow) var(--ease-in-out);
+  transition: width var(--motion-layout);
 }
 .chat-layout > .session-info-slide-enter-from.is-sidebar,
 .chat-layout > .session-info-slide-leave-to.is-sidebar {
@@ -1273,6 +1409,33 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
   .content-wrap.align-mobile {
     width: 100%;
     min-width: 0;
+  }
+  .con.mobile .ws-pill-row {
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1-5);
+    height: auto;
+    padding: 0 var(--dock-inline-right, max(12px, var(--safe-right))) var(--space-1) var(--dock-inline-left, max(12px, var(--safe-left)));
+  }
+  .con.mobile .ws-pill-row :deep(.chip-trigger) {
+    height: 32px;
+    margin-bottom: 0;
+    padding: 0 var(--space-3);
+    font-size: var(--text-sm);
+  }
+  .con.mobile .ws-anchor,
+  .con.mobile .ws-pill-row :deep(.wsb) {
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 100%;
+  }
+  .con.mobile .ws-mascot {
+    display: none;
+  }
+  .con.mobile .empty-host-notice {
+    flex: 1 1 100%;
+    order: 1;
+    margin: 0;
   }
 }
 
@@ -1312,6 +1475,14 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
   width: min(304px, 62vw);
 }
 .empty-composer { padding-top: 0; }
+.empty-turn-failed {
+  margin: 0 var(--dock-inline-right, 16px) var(--space-2) var(--dock-inline-left, 16px);
+}
+@media (max-width: 640px) {
+  .empty-turn-failed {
+    margin-inline: var(--dock-inline-left, max(12px, var(--safe-left))) var(--dock-inline-right, max(12px, var(--safe-right)));
+  }
+}
 .empty-host-notice {
   flex: 0 1 auto;
   min-width: 0;
@@ -1403,4 +1574,132 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
 }
 
 .con { background: var(--color-bg); }
+</style>
+
+<style>
+.m-ws-sheet .m-ws-body {
+  display: flex;
+  flex-direction: column;
+  padding: 0 var(--space-4) calc(var(--space-3) + var(--safe-bottom, 0px));
+  font-family: var(--font-ui);
+}
+.m-ws-sheet .m-ws-search {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: 38px;
+  padding: 0 var(--space-3);
+  margin-bottom: var(--space-2);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-sunken);
+}
+.m-ws-sheet .m-ws-search-icon {
+  flex: none;
+  color: var(--color-text-faint);
+}
+.m-ws-sheet .m-ws-search-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--color-text);
+  font-family: var(--font-ui);
+  font-size: 15px;
+}
+.m-ws-sheet .m-ws-search-input::-webkit-search-cancel-button {
+  display: none;
+}
+.m-ws-sheet .m-ws-search-input::placeholder {
+  color: var(--color-text-faint);
+}
+.m-ws-sheet .m-ws-list {
+  max-height: 46vh;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+.m-ws-sheet .m-ws-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  min-height: 60px;
+  padding: var(--space-2) var(--space-2);
+  border: none;
+  border-radius: var(--radius-lg);
+  background: transparent;
+  color: var(--color-text);
+  text-align: left;
+  cursor: pointer;
+  font-family: var(--font-ui);
+}
+.m-ws-sheet .m-ws-row:active {
+  background: var(--color-hover);
+}
+.m-ws-sheet .m-ws-row:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.m-ws-sheet .m-ws-folder {
+  flex: none;
+  color: var(--color-accent);
+}
+.m-ws-sheet .m-ws-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.m-ws-sheet .m-ws-name {
+  font-size: 15px;
+  font-weight: var(--weight-medium);
+  color: var(--color-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.m-ws-sheet .m-ws-path {
+  font-size: var(--text-xs);
+  color: var(--color-text-faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.m-ws-sheet .m-ws-check {
+  flex: none;
+  color: var(--color-accent);
+}
+.m-ws-sheet .m-ws-empty {
+  padding: var(--space-5) var(--space-3);
+  text-align: center;
+  font-size: var(--text-sm);
+  color: var(--color-text-faint);
+}
+.m-ws-sheet .m-ws-add {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  height: 50px;
+  margin-top: var(--space-2);
+  padding: 0 var(--space-2);
+  border: none;
+  border-top: var(--p-hairline) solid var(--color-line);
+  border-radius: 0;
+  background: transparent;
+  color: var(--color-text);
+  font-family: var(--font-ui);
+  font-size: 15px;
+  cursor: pointer;
+  text-align: left;
+}
+.m-ws-sheet .m-ws-add:active {
+  background: var(--color-hover);
+}
+.m-ws-sheet .m-ws-add-icon {
+  color: var(--color-text-muted);
+}
 </style>

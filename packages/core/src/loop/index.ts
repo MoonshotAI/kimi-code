@@ -1,4 +1,5 @@
 export * from './contract/emitted';
+export * from './contract/hold';
 export * from './contract/hook';
 export * from './contract/inbox';
 export * from './contract/outcome';

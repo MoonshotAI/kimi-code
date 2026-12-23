@@ -18,8 +18,8 @@ scenario(
     await product.waitIdle();
 
     const requests = model.requests('main');
-    expect(requests.map((request) => request.state)).toEqual(['failed', 'finished']);
-    expect(requests[1]?.userTextsSinceReply).toEqual([prompt]);
+    expect(requests.map((request) => request.state), '报告重试进度后下一次请求成功').toEqual(['failed', 'finished']);
+    expect(requests[1]?.userTextsSinceReply, '报告重试进度时重试仍带着原问题').toEqual([prompt]);
     await product.expectReply('The project is on track.');
   },
 );

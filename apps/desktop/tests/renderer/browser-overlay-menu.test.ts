@@ -1,5 +1,5 @@
 import type { BrowserOverlayClosed } from '../../src/shared/browser-overlay';
-import type { QuickModelMenuAction } from '@moonshot-ai/app-core/quick-model-menu';
+import type { ModelSelectMenuAction } from '../../src/renderer/core/modelSelectMenu';
 import { effectScope, isProxy, reactive } from 'vue';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -8,11 +8,11 @@ const closeMenu = vi.fn();
 const releaseSurface = vi.fn();
 const addDocumentListener = vi.fn();
 let actionListener:
-  | ((payload: { menuId: string; itemId: string; keepOpen?: boolean; modelAction?: QuickModelMenuAction }) => void)
+  | ((payload: { menuId: string; itemId: string; keepOpen?: boolean; modelAction?: ModelSelectMenuAction }) => void)
   | undefined;
 let closedListener: ((payload: BrowserOverlayClosed) => void) | undefined;
 
-vi.mock('@moonshot-ai/app-ui', async () => {
+vi.mock('../../src/renderer/ui', async () => {
   const { ref } = await import('vue');
   return {
     openDialogCount: ref(0),
@@ -195,6 +195,7 @@ describe('browser overlay menu renderer adapter', () => {
       currentModelId: 'p/m',
       currentEffort: 'high',
       effortDescriptions: { low: '轻量思考', high: '深入思考' },
+      options: [{ id: 'follow', label: '跟随主模型', description: '由主会话决定', value: 'Auto', selected: true, disabled: false, placement: 'top' as const }],
     });
     const menu = scope.run(() =>
       registerBrowserOverlayMenu({
@@ -221,13 +222,42 @@ describe('browser overlay menu renderer adapter', () => {
     expect(isProxy(sent.models)).toBe(false);
     expect(isProxy(sent.models[0])).toBe(false);
     expect(isProxy(sent.models[0].supportEfforts)).toBe(false);
+    expect(sent.options).toEqual([{ id: 'follow', label: '跟随主模型', description: '由主会话决定', value: 'Auto', selected: true, disabled: false, placement: 'top' }]);
+    expect(isProxy(sent.options[0])).toBe(false);
     expect(() => structuredClone(sent)).not.toThrow();
 
-    const action: QuickModelMenuAction = { type: 'select-model', modelId: 'p/m2', effort: 'max' };
+    const action: ModelSelectMenuAction = { type: 'select-model', modelId: 'p/m2', effort: 'max' };
     actionListener?.({ menuId: openMenu.mock.lastCall![0].menuId, itemId: 'model-menu', keepOpen: true, modelAction: action });
     expect(onModelAction).toHaveBeenCalledWith(action);
     expect(onSelect).not.toHaveBeenCalled();
     expect(menu.open.value).toBe(true);
+    scope.stop();
+  });
+
+  it('carries a retiring model upgrade into the native model menu payload', async () => {
+    const { registerBrowserOverlayMenu } = await import('../../src/renderer/lib/browserOverlayMenu');
+    const scope = effectScope();
+    const retiring = reactive({ id: 'p/old', provider: 'p', model: 'old', maxContextSize: 131072, upgrade: { model: 'p/new', retirementAt: '2026-12-31T16:00:00Z' } });
+    const replacement = reactive({ id: 'p/new', provider: 'p', model: 'new', displayName: 'New Model', maxContextSize: 262144 });
+    const state = reactive({
+      models: [retiring, replacement],
+      recentModels: [retiring],
+      providerModels: [retiring, replacement],
+      providers: [{ id: 'p', label: 'Provider P' }],
+      activeProvider: 'p',
+      activeProviderLabel: 'Provider P',
+      currentModelId: 'p/old',
+    });
+    const menu = scope.run(() =>
+      registerBrowserOverlayMenu({ id: 'composer.models', width: 240, maxHeight: 480, items: () => [], modelMenu: () => state, onSelect: vi.fn() }),
+    )!;
+
+    menu.showAt({ x: 800, y: 700, width: 120, height: 32 });
+    const sent = openMenu.mock.lastCall![0].modelMenu;
+    expect(sent.models[0].upgrade).toEqual({ model: 'p/new', retirementAt: '2026-12-31T16:00:00Z' });
+    expect(isProxy(sent.models[0].upgrade)).toBe(false);
+    expect(sent.recentModels[0].upgrade).toEqual({ model: 'p/new', retirementAt: '2026-12-31T16:00:00Z' });
+    expect(() => structuredClone(sent)).not.toThrow();
     scope.stop();
   });
 });
@@ -373,7 +403,7 @@ it('does not reopen a closing menu when an asynchronous action refreshes it', as
 });
 
 it('closes an open menu when an app dialog opens', async () => {
-  const { openDialogCount } = await import('@moonshot-ai/app-ui');
+  const { openDialogCount } = await import('../../src/renderer/ui');
   const { registerBrowserOverlayMenu } = await import('../../src/renderer/lib/browserOverlayMenu');
   const onClose = vi.fn();
   const scope = effectScope();
@@ -398,7 +428,7 @@ it('closes an open menu when an app dialog opens', async () => {
 });
 
 it('discards pending menu data when an app dialog opens', async () => {
-  const { openDialogCount } = await import('@moonshot-ai/app-ui');
+  const { openDialogCount } = await import('../../src/renderer/ui');
   const { registerBrowserOverlayMenu } = await import('../../src/renderer/lib/browserOverlayMenu');
   const scope = effectScope();
   const menu = scope.run(() => registerBrowserOverlayMenu({ id: 'dialog-dismiss-pending', items: () => [], onSelect() {} }))!;
@@ -414,21 +444,17 @@ it('discards pending menu data when an app dialog opens', async () => {
 
 it('registers a menu when native randomUUID is unavailable', async () => {
   vi.stubGlobal('crypto', { getRandomValues: (bytes: Uint8Array) => bytes.fill(1) });
-  try {
-    const { registerBrowserOverlayMenu } = await import('../../src/renderer/lib/browserOverlayMenu');
-    const scope = effectScope();
-    const menu = scope.run(() => registerBrowserOverlayMenu({
-      id: 'insecure-context',
-      items: () => [{ kind: 'item', id: 'one', label: 'One' }],
-      onSelect: vi.fn(),
-    }))!;
-    menu.showAt({ x: 0, y: 0, width: 20, height: 20 });
-    expect(openMenu).toHaveBeenCalledWith(expect.objectContaining({
-      menuId: '01010101-0101-4101-8101-010101010101',
-    }));
-    expect(menu.open.value).toBe(true);
-    scope.stop();
-  } finally {
-    vi.unstubAllGlobals();
-  }
+  const { registerBrowserOverlayMenu } = await import('../../src/renderer/lib/browserOverlayMenu');
+  const scope = effectScope();
+  const menu = scope.run(() => registerBrowserOverlayMenu({
+    id: 'insecure-context',
+    items: () => [{ kind: 'item', id: 'one', label: 'One' }],
+    onSelect: vi.fn(),
+  }))!;
+  menu.showAt({ x: 0, y: 0, width: 20, height: 20 });
+  expect(openMenu).toHaveBeenCalledWith(expect.objectContaining({
+    menuId: '01010101-0101-4101-8101-010101010101',
+  }));
+  expect(menu.open.value).toBe(true);
+  scope.stop();
 });

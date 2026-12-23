@@ -15,7 +15,7 @@ import { type Command, Option } from 'commander';
 
 import { drainStdio } from '#/cli/headless-exit';
 import { signalExitCode } from '#/cli/run-prompt';
-import { CLI_MSH_PLATFORM, CLI_SHUTDOWN_TIMEOUT_MS, CLI_USER_AGENT_PRODUCT, WEB_USER_AGENT_SUFFIX } from '#/constant/app';
+import { CLI_CLIENT_KIND, CLI_MSH_PLATFORM, CLI_SHUTDOWN_TIMEOUT_MS, CLI_USER_AGENT_PRODUCT, WEB_USER_AGENT_SUFFIX } from '#/constant/app';
 import { getNativeWebAssetsDir } from '#/native/web-assets';
 import { darkColors } from '#/tui/theme/colors';
 import { openUrl as defaultOpenUrl } from '#/utils/open-url';
@@ -32,6 +32,7 @@ import {
   buildOpenableUrl,
   isLoopbackHost,
   splitTokenFragment,
+  withDebugModeLock,
 } from './access-urls';
 import { type NetworkAddress } from './networks';
 import {
@@ -134,11 +135,6 @@ export function buildWebCommand(
       `Server log level: ${VALID_LOG_LEVELS.join('|')}. Omit to keep logs off.`,
     )
     .option(
-      '--debug-endpoints',
-      'Mount /api/v1/debug/* routes for test introspection. OFF by default; production callers leave this unset.',
-      false,
-    )
-    .option(
       '--web-title <title>',
       'Set a custom browser tab title for this web UI instance (default: "<workspace dir> | Kimi Code").',
     );
@@ -232,9 +228,6 @@ export async function handleWebCommand(
   if (jsonMode && parsed.socketPath !== undefined) {
     throw new Error('--json cannot be combined with --socket.');
   }
-  if (jsonMode && parsed.debugEndpoints) {
-    throw new Error('--json cannot be combined with --debug-endpoints.');
-  }
   if (jsonMode && parsed.allowRemoteShutdown) {
     throw new Error('--json cannot be combined with --allow-remote-shutdown.');
   }
@@ -325,7 +318,8 @@ export async function handleWebCommand(
       );
       if (opts.open === true) {
         const openOrigin = browserOpenOrigin(origin);
-        deps.openUrl(token !== undefined ? buildWebUrl(openOrigin, token) : openOrigin);
+        const url = token !== undefined ? buildWebUrl(openOrigin, token) : openOrigin;
+        deps.openUrl(process.env['KIMI_CODE_DEBUG'] === '1' ? withDebugModeLock(url) : url);
       }
     },
     onShutdown: async () => {
@@ -412,13 +406,13 @@ async function runServerInProcess(
     host: options.host,
     port: options.port,
     serverVersion: version,
+    clientKind: CLI_CLIENT_KIND,
     hostIdentity: {
       ...createKimiCodeHostIdentity(version),
       userAgentSuffix: WEB_USER_AGENT_SUFFIX,
     },
     logLevel: options.logLevel,
     logger,
-    debugEndpoints: options.debugEndpoints,
     insecureNoTls: options.insecureNoTls,
     allowRemoteShutdown: options.allowRemoteShutdown,
     allowedHosts: options.allowedHosts,

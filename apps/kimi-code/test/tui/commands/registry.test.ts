@@ -1,6 +1,6 @@
-import { mkdirSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
+import { join, parse, sep } from 'node:path';
 
 import {
   BUILTIN_SLASH_COMMANDS,
@@ -123,6 +123,29 @@ describe('built-in slash command registry', () => {
     expect(homeCompletions.some((value) => value.startsWith('~/sers/'))).toBe(false);
   });
 
+  it('completes add-dir directories under absolute paths written with native separators or forward slashes', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'kimi-add-dir-'));
+    try {
+      mkdirSync(join(dir, 'alpha'));
+      writeFileSync(join(dir, 'notes.md'), '');
+      const slashDir = dir.replaceAll('\\', '/');
+      const values = (prefix: string): string[] | null =>
+        addDirArgumentCompletions(prefix)?.map((item) => item.value) ?? null;
+
+      expect(values(`${dir}${sep}`)).toEqual([`${slashDir}/alpha/`]);
+      expect(values(`${slashDir}/`)).toEqual([`${slashDir}/alpha/`]);
+      expect(values(`${dir}${sep}al`)).toEqual([`${slashDir}/alpha/`]);
+
+      const root = parse(dir).root;
+      const slashRoot = root.replaceAll('\\', '/');
+      const rootCompletions = values(root) ?? [];
+      expect(rootCompletions.length).toBeGreaterThan(0);
+      expect(rootCompletions.every((value) => value.startsWith(slashRoot) && value.endsWith('/'))).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('defaults commands without explicit availability to idle-only', () => {
     const command: KimiSlashCommand = {
       name: 'example',
@@ -164,7 +187,7 @@ describe('built-in slash command registry', () => {
     expect(resolveSlashCommandAvailability(goal!, 'pause the rollout')).toBe('idle-only');
     expect(resolveSlashCommandAvailability(goal!, 'cancel the migration')).toBe('idle-only');
     expect(resolveSlashCommandAvailability(goal!, 'clear')).toBe('idle-only');
-    expect(resolveSlashCommandAvailability(goal!, 'resume')).toBe('idle-only');
+    expect(resolveSlashCommandAvailability(goal!, 'resume')).toBe('always');
     expect(resolveSlashCommandAvailability(goal!, 'Ship feature X')).toBe('idle-only');
     expect(resolveSlashCommandAvailability(goal!, 'replace Ship feature Y')).toBe('idle-only');
   });

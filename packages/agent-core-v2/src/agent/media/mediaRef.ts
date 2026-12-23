@@ -67,31 +67,6 @@ export function mediaExtensionForMime(mimeType: string): string | undefined {
   return VIDEO_EXT_BY_MIME[base] ?? IMAGE_EXT_BY_MIME[base] ?? AUDIO_EXT_BY_MIME[base];
 }
 
-function mediaSuffix(path: string): string {
-  const idx = path.lastIndexOf('.');
-  if (idx === -1) return '';
-  const lastSep = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
-  if (idx <= lastSep + 1) return '';
-  return path.slice(idx).toLowerCase();
-}
-
-export function mediaKindForPath(path: string): 'image' | 'video' | 'audio' | undefined {
-  const suffix = mediaSuffix(path);
-  if (suffix in IMAGE_MIME_BY_SUFFIX) return 'image';
-  if (suffix in VIDEO_MIME_BY_SUFFIX) return 'video';
-  if (suffix in AUDIO_MIME_BY_SUFFIX) return 'audio';
-  return undefined;
-}
-
-export function mediaKindForMime(mimeType: string): 'image' | 'video' | 'audio' | undefined {
-  const semi = mimeType.indexOf(';');
-  const base = (semi === -1 ? mimeType : mimeType.slice(0, semi)).trim().toLowerCase();
-  if (base.startsWith('image/')) return 'image';
-  if (base.startsWith('video/')) return 'video';
-  if (base.startsWith('audio/')) return 'audio';
-  return undefined;
-}
-
 export function mediaKindOfPart(part: ContentPart): 'image' | 'video' | 'audio' | undefined {
   if (part.type === 'image_url') return 'image';
   if (part.type === 'video_url') return 'video';
@@ -101,16 +76,24 @@ export function mediaKindOfPart(part: ContentPart): 'image' | 'video' | 'audio' 
 
 const KIMI_FILE_SCHEME = 'kimi-file://';
 
+export type MediaDeliveryBudget = 'original';
+
 export interface DaemonFileRef {
   readonly fileId: string;
+  readonly budget?: MediaDeliveryBudget;
 }
 
 export function isDaemonFileUrl(url: string): boolean {
   return url.startsWith(KIMI_FILE_SCHEME);
 }
 
-export function buildDaemonFileUrl(fileId: string): string {
-  return `${KIMI_FILE_SCHEME}${fileId}`;
+export function buildDaemonFileUrl(
+  fileId: string,
+  options?: { readonly budget?: MediaDeliveryBudget },
+): string {
+  return options?.budget === undefined
+    ? `${KIMI_FILE_SCHEME}${fileId}`
+    : `${KIMI_FILE_SCHEME}${fileId}?budget=${options.budget}`;
 }
 
 export function parseDaemonFileUrl(url: string): DaemonFileRef | undefined {
@@ -118,7 +101,10 @@ export function parseDaemonFileUrl(url: string): DaemonFileRef | undefined {
   const rest = url.slice(KIMI_FILE_SCHEME.length);
   const queryAt = rest.indexOf('?');
   const fileId = queryAt === -1 ? rest : rest.slice(0, queryAt);
-  return fileId.length > 0 ? { fileId } : undefined;
+  if (fileId.length === 0) return undefined;
+  if (queryAt === -1) return { fileId };
+  const budget = new URLSearchParams(rest.slice(queryAt + 1)).get('budget');
+  return budget === 'original' ? { fileId, budget } : { fileId };
 }
 
 export function daemonFileRefFromPart(

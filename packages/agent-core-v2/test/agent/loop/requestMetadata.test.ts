@@ -15,7 +15,7 @@ import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import { RequestMetadataTracker, createRequestMetadataResolver } from '#/agent/loop/requestMetadata';
 import { TurnEnded, TurnPrompt } from '#/agent/loop/turnOps';
 import { makeAgentScopeContext } from '#/agent/scopeContext/scopeContext';
-import type { AgentLLMRequestSource } from '#/agent/usage/usage';
+import type { AgentLLMRequestSource } from '#/features/usage/agent/usage';
 import type {
   DurableAgentRuntimeParticipant,
   IEventDispatcher,
@@ -65,19 +65,13 @@ function turnPrompt(turnId: number): TurnPrompt {
 
 class DispatcherStub implements IEventDispatcher {
   declare readonly _serviceBrand: undefined;
-  readonly hooks = {} as IEventDispatcher['hooks'];
   restorePhase: RestorePhase = 'new';
   private participant: DurableAgentRuntimeParticipant | undefined;
   readonly persisted: SerializedEvent2[] = [];
 
   attach(participant: DurableAgentRuntimeParticipant): IDisposable {
     this.participant = participant;
-    return { dispose: () => {} };
-  }
-
-  async attachLate(participant: DurableAgentRuntimeParticipant): Promise<IDisposable> {
-    this.participant = participant;
-    this.replayRecords(this.persisted);
+    if (this.restorePhase !== 'new') this.replayRecords(this.persisted);
     return { dispose: () => {} };
   }
 
@@ -89,6 +83,14 @@ class DispatcherStub implements IEventDispatcher {
   }
 
   onDidCommit(): IDisposable {
+    return { dispose: () => {} };
+  }
+
+  onDidDispatch(): IDisposable {
+    return { dispose: () => {} };
+  }
+
+  afterRestore(_id: string, _task: () => void | Promise<void>): IDisposable {
     return { dispose: () => {} };
   }
 

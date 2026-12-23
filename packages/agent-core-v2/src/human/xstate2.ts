@@ -2,7 +2,6 @@ import { createActor as createXStateActor } from 'xstate';
 import type { Actor, ActorOptions, AnyActorLogic } from 'xstate';
 
 import { isAbortError } from '@moonshot-ai/core/llm/protocol/errors';
-import { xstateInspectionCollector } from '#/xstateInspection';
 
 export * from 'xstate';
 
@@ -14,27 +13,11 @@ export function setRootActorErrorReporter(reporter: RootActorErrorReporter): voi
   reportRootActorError = reporter;
 }
 
-function createActorWithInspect<TLogic extends AnyActorLogic>(
+function createActorWithRootErrorHandling<TLogic extends AnyActorLogic>(
   logic: TLogic,
   options?: ActorOptions<TLogic>,
 ): Actor<TLogic> {
-  const inspect = options?.inspect;
-  const actor = createXStateActor(logic, {
-    ...options,
-    inspect: (event) => {
-      xstateInspectionCollector.publish(event);
-      if (typeof inspect === 'function') {
-        inspect(event);
-      } else {
-        inspect?.next?.(event);
-      }
-    },
-  });
-  swallowRootAbortError(actor);
-  return actor;
-}
-
-function swallowRootAbortError(actor: Actor<AnyActorLogic>): void {
+  const actor = createXStateActor(logic, options);
   const internal = actor as unknown as { _reportError(err: unknown): void };
   const reportError = internal._reportError.bind(actor);
   internal._reportError = (err: unknown) => {
@@ -44,6 +27,7 @@ function swallowRootAbortError(actor: Actor<AnyActorLogic>): void {
     }
     reportError(err);
   };
+  return actor;
 }
 
-export const createActor = createActorWithInspect as typeof createXStateActor;
+export const createActor = createActorWithRootErrorHandling as typeof createXStateActor;

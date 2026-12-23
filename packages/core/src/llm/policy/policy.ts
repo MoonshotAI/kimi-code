@@ -1,13 +1,16 @@
-import { estimateUsedContextTokens } from '#/llm/context-usage';
-import {
-  createSystemMessage,
-  TOOL_ARGUMENT_CORRECTION_ORIGIN,
-  type SystemMessage,
-  type ToolDescription,
-} from '#/llm/message';
+import { estimateRequestInputTokens } from '#/llm/context-usage';
+import type { SettledAssistantMessage, ToolDescription } from '#/llm/message';
 import { isAbortError, toLlmErrorMessage } from '#/llm/protocol/errors';
 import type { LlmRequest } from '#/llm/request';
-import type { LlmOutcome, LlmRunEvent, LlmRunRequested, LlmRunStarted } from '#/llm/response';
+import type {
+  FinishInfo,
+  LlmErrorMessage,
+  LlmOutcome,
+  LlmRunEvent,
+  LlmRunRequested,
+  LlmRunStarted,
+} from '#/llm/response';
+import { onAbort } from '#/utils/abort';
 import { sha256Hex } from '#/utils/hash';
 import { log } from '#/utils/log';
 
@@ -32,11 +35,20 @@ import { runAttempt } from './settle';
 
 export type LlmPolicyList<T> = readonly T[] | (() => readonly T[]);
 
+export interface LlmValidateContext {
+  readonly message: SettledAssistantMessage;
+  readonly finish: FinishInfo | undefined;
+  readonly request: LlmRequest;
+}
+
+export type LlmResponseValidator = (ctx: LlmValidateContext) => LlmErrorMessage | undefined;
+
 export interface LlmPolicy {
   readonly resolvers?: LlmPolicyList<LlmResolver>;
   readonly recoveries?: LlmPolicyList<LlmRecovery>;
   readonly retryables?: LlmPolicyList<LlmRetryable>;
   readonly retry?: LlmRetryOptions;
+  readonly validate?: LlmResponseValidator;
 }
 
 export interface LlmRunControl {
@@ -65,12 +77,34 @@ export function mergeLlmPolicies(base: LlmPolicy | undefined, extra: LlmPolicy |
     : extra.retry === undefined
       ? base.retry
       : { ...base.retry, ...extra.retry };
+  const validate = mergeValidators(base.validate, extra.validate);
   return {
     resolvers: mergePolicyLists(base.resolvers, extra.resolvers),
     recoveries: mergePolicyLists(base.recoveries, extra.recoveries),
     retryables: mergePolicyLists(base.retryables, extra.retryables),
     ...(retry === undefined ? {} : { retry }),
+    ...(validate === undefined ? {} : { validate }),
   };
+}
+
+function mergeValidators(
+  base: LlmResponseValidator | undefined,
+  extra: LlmResponseValidator | undefined,
+): LlmResponseValidator | undefined {
+  if (base === undefined) return extra;
+  if (extra === undefined) return base;
+  return (ctx) => base(ctx) ?? extra(ctx);
+}
+
+function rejectionOf(
+  request: LlmRequest,
+  result: LlmOutcome,
+  validate: LlmResponseValidator | undefined,
+): Extract<LlmOutcome, { type: 'failed' }> | undefined {
+  if (result.type !== 'done' || validate === undefined) return undefined;
+  const error = validate({ message: result.message, finish: result.finish, request });
+  if (error === undefined) return undefined;
+  return { ...result, type: 'failed', error };
 }
 
 export interface LlmRequesterExecution {
@@ -91,16 +125,26 @@ function delay(ms: number, signal: AbortSignal): Promise<boolean> {
   if (ms <= 0) return Promise.resolve(true);
   return new Promise((resolve) => {
     const timer = setTimeout(finish, ms);
-    const onAbort = () => {
+    const abortListener = onAbort(signal, finish);
+    function finish(): void {
       clearTimeout(timer);
-      finish();
-    };
-    function finish() {
-      signal.removeEventListener('abort', onAbort);
+      abortListener[Symbol.dispose]();
       resolve(!signal.aborted);
     }
-    signal.addEventListener('abort', onAbort, { once: true });
   });
+}
+
+function failedAttemptOf(result: Extract<LlmOutcome, { type: 'failed' }>) {
+  return {
+    error: result.error,
+    message: result.message,
+    usage: result.usage,
+    headers: result.headers,
+    finish: result.finish,
+    messageId: result.messageId,
+    requestId: result.requestId,
+    timing: result.timing,
+  };
 }
 
 function abortedOf(
@@ -226,23 +270,23 @@ export async function runLlmRequest(
 /**
  * Drives the attempts of one LLM request.
  *
- * For each attempt, applies recovery and resolvers, adds any temporary correction,
- * calls runAttempt, emits request/retry events, and enforces retry delays,
- * attempt limits, and cancellation.
+ * For each attempt, applies recovery and resolvers, calls runAttempt,
+ * emits request/retry events, and enforces retry delays, attempt limits,
+ * and cancellation.
  *
  * Invariants:
  * - Each attempt settles through an independent accumulator.
  * - Retry partial assistant messages never enter conversation history; only the final outcome can.
  * - Failed-attempt usage never contributes to a successful outcome or session usage.
- * - Invalid tool calls never execute; corrections use only a temporary SystemMessage.
- * - Bounded invalid-argument retries are immediate; infinite retries use Retry-After or backoff.
+ * - Retries use Retry-After when provided, otherwise exponential backoff.
  * - Cancellation prevents further attempts, including while waiting for a retry delay.
- * - Final non-invalid failures may be salvaged; invalid-argument failures retain no text.
+ * - Final failures may salvage usable assistant text without tool calls.
  *
  * State:
  * buildAttempt(N) -> apply recovery/resolvers -> settle
  *   done/aborted       -> return outcome
- *   failed + recovery  -> record recovery -> emit retry -> buildAttempt(1)
+ *   done + rejected    -> failed with the validator's error; only recoveries may retry it
+ *   failed + recovery  -> record recovery -> emit retry -> wait delayMs -> buildAttempt(1)
  *   failed + retryable -> emit retry -> wait -> buildAttempt(N + 1)
  *   failed + terminal  -> return failed
  *   abort at any point -> return aborted
@@ -256,20 +300,9 @@ async function runAttempts(
   const policy = request.policy ?? {};
   const ledger = createRecoveryLedger(recoveries.read(request));
   let attempt = 1;
-  // Currently only set for invalid tool-call arguments to guide the next generation.
-  let toolArgumentCorrectionMessage: SystemMessage | undefined;
   const maxAttempts = resolveMaxAttempts(policy.retry);
   while (!signal.aborted) {
-    const requestForAttempt = toolArgumentCorrectionMessage === undefined
-      ? request
-      : {
-          ...request,
-          content: {
-            ...request.content,
-            messages: [...request.content.messages, toolArgumentCorrectionMessage],
-          },
-        };
-    const recoveredRequest = ledger.apply(requestForAttempt);
+    const recoveredRequest = ledger.apply(request);
     let resolvedRequest = recoveredRequest;
     let recoveryRequest = recoveredRequest;
     for (const resolver of listOf(policy.resolvers)) {
@@ -296,7 +329,7 @@ async function runAttempts(
         ...resolvedRequest,
         content: {
           ...resolvedRequest.content,
-          usedTokens: estimateUsedContextTokens(resolvedRequest.content.messages, resolvedRequest.profile),
+          usedTokens: estimateRequestInputTokens(resolvedRequest),
         },
       };
     }
@@ -315,18 +348,11 @@ async function runAttempts(
       },
       'llm attempt',
     );
-    const result = await runAttempt(resolvedRequest, { signal, onEvent });
+    const settled = await runAttempt(resolvedRequest, { signal, onEvent });
+    const rejection = rejectionOf(resolvedRequest, settled, policy.validate);
+    const result = rejection ?? settled;
     if (result.type === 'done' || result.type === 'aborted') {
       return result;
-    }
-    // Invalid arguments set a temporary correction. It survives transient failures
-    // without a salvaged message and is cleared when another failure has output.
-    if (result.error.kind === 'invalid_tool_arguments') {
-      toolArgumentCorrectionMessage = createSystemMessage(result.error.message, {
-        origin: { kind: TOOL_ARGUMENT_CORRECTION_ORIGIN },
-      });
-    } else if (result.message !== undefined) {
-      toolArgumentCorrectionMessage = undefined;
     }
 
     const proposal = await proposeFirst(listOf(policy.recoveries), {
@@ -348,40 +374,26 @@ async function runAttempts(
         reason: 'recovery',
         strategy: proposal.strategy,
         action: proposal.action,
-        error: result.error,
-        message: result.message,
-        usage: result.usage,
-        headers: result.headers,
-        finish: result.finish,
-        messageId: result.messageId,
-        requestId: result.requestId,
-        timing: result.timing,
+        ...failedAttemptOf(result),
       };
       log.info({ ...retry }, 'llm event');
       onEvent?.(retry);
+      if (proposal.delayMs !== undefined && !(await delay(proposal.delayMs, signal))) {
+        return abortedOf(result, signal.reason);
+      }
       continue;
     }
 
-    if (shouldRetry(policy.retry, attempt, result.error, listOf(policy.retryables))) {
-      const invalidToolArguments = result.error.kind === 'invalid_tool_arguments';
-      const delayMs = invalidToolArguments && policy.retry?.infiniteRetry !== true
-        ? 0
-        : (readRetryAfterMs(result.error) ?? retryBackoffDelay(attempt - 1));
+    if (rejection === undefined && shouldRetry(policy.retry, attempt, result.error, listOf(policy.retryables))) {
+      const delayMs = readRetryAfterMs(result.error) ?? retryBackoffDelay(attempt - 1);
       const retry: LlmRunEvent = {
         type: 'llm.retry',
-        reason: invalidToolArguments ? 'invalid_tool_arguments' : 'backoff',
+        reason: 'backoff',
         failedAttempt: attempt,
         nextAttempt: attempt + 1,
         maxAttempts,
         delayMs,
-        error: result.error,
-        message: result.message,
-        usage: result.usage,
-        headers: result.headers,
-        finish: result.finish,
-        messageId: result.messageId,
-        requestId: result.requestId,
-        timing: result.timing,
+        ...failedAttemptOf(result),
       };
       log.info({ ...retry }, 'llm event');
       onEvent?.(retry);

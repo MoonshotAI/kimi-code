@@ -1,5 +1,6 @@
 import { appendFileSync, writeFileSync } from 'node:fs';
 
+import { METRIC_PREFIX, parseMetric, type Metric } from './metrics';
 import { REBUILD_COVERAGE, rebuildCoverageLines, type RebuildCoverage } from './rebuilds';
 import { SURFACES, VARIANTS, type Surface, type Variant } from './verbs';
 
@@ -11,6 +12,7 @@ interface Annotation {
 interface ReportedTest {
   readonly title: string;
   readonly annotations: readonly Annotation[];
+  readonly repeatEachIndex: number;
   titlePath(): string[];
 }
 
@@ -27,6 +29,7 @@ interface ReportedAttachment {
   readonly body?: Buffer;
 }
 
+
 interface ReportedResult {
   readonly status: TestStatus;
   readonly duration: number;
@@ -42,7 +45,12 @@ interface Shard {
 
 interface ReportedProject {
   readonly name: string;
+  readonly repeatEach: number;
   readonly use: { readonly surface?: unknown; readonly variant?: unknown };
+}
+
+interface ReportedSuite {
+  allTests(): readonly ReportedTest[];
 }
 
 interface ReportedConfig {
@@ -64,9 +72,17 @@ interface Outcome {
   readonly surface: string;
   readonly file: string;
   readonly title: string;
+  readonly repeat: number;
   readonly status: TestStatus;
   readonly duration: number;
   readonly note: string;
+  readonly metrics: readonly Metric[];
+}
+
+interface Repeats {
+  readonly failed: number;
+  readonly passed: number;
+  readonly total: number;
 }
 
 interface ScenarioCoverage {
@@ -81,16 +97,44 @@ interface FailedCase {
   readonly title: string;
   readonly status: TestStatus;
   readonly note: string;
+  readonly repeats?: Repeats;
+}
+
+interface CaseRecord {
+  readonly projectName: string;
+  readonly file: string;
+  readonly title: string;
+  readonly repeat: number;
+  readonly status: TestStatus;
+  readonly duration: number;
+  readonly note?: string;
+  readonly metrics?: readonly Metric[];
+}
+
+interface Environment {
+  readonly node: string;
+  readonly arch: string;
+  readonly image: string | null;
 }
 
 interface ResultsFile {
+  readonly schema: 2;
+  readonly runId?: string;
+  readonly attempt?: number;
+  readonly shardSource?: string;
+  readonly commit: string | null;
   readonly platform: NodeJS.Platform;
   readonly shard: Shard | null;
+  readonly repeatEach: number;
   readonly status: RunStatus;
+  readonly environment: Environment;
   readonly errors: readonly string[];
   readonly failures: readonly FailedCase[];
+  readonly cases: readonly CaseRecord[];
 }
 
+const MOST_RUNNING = 4;
+const SUITE_TIMEOUT = /^Timed out waiting \S+ for the (?:teardown for )?test suite to run$/;
 const ANSI = /\u001b\[[0-9;]*m/g;
 const LONGEST_NOTE = 200;
 const NOT_APPLICABLE = /^not applicable on [^:]*: /;
@@ -114,8 +158,10 @@ const SURFACE_NAMES: Readonly<Record<Surface, string>> = { tui: 'TUI', acp: 'ACP
 
 const VARIANT_TITLES: Readonly<Record<Variant, string>> = {
   'kitty-keyboard': '终端支持 Kitty 键盘协议',
-  fullscreen: 'TUI 按默认的全屏模式运行',
+  regular: 'TUI 按普通模式运行',
+  dom: 'TUI 全屏模式用新渲染引擎',
   'bare-editor': '编辑器不声明 fs 和终端',
+  'insecure-origin': '经局域网主机名的 HTTP 打开，页面不是安全上下文',
 };
 
 const FRAME_PLACES: Readonly<Record<Surface, string>> = {
@@ -127,12 +173,7 @@ const FRAME_PLACES: Readonly<Record<Surface, string>> = {
 
 const ARTIFACT_PLATFORMS: Readonly<Partial<Record<NodeJS.Platform, string>>> = { win32: 'windows-', darwin: 'macos-' };
 
-const TRACE_ATTACHMENTS: Readonly<Record<Surface, string | undefined>> = {
-  tui: undefined,
-  acp: undefined,
-  desktop: 'desktop-trace',
-  web: 'web-trace',
-};
+const HAS_TRACE: Readonly<Record<Surface, boolean>> = { tui: false, acp: false, desktop: true, web: true };
 
 function isSurface(name: unknown): name is Surface {
   return (SURFACES as readonly unknown[]).includes(name);
@@ -174,19 +215,63 @@ function noteOf(test: ReportedTest, result: ReportedResult): string {
   return (skip?.description ?? '').replace(NOT_APPLICABLE, '');
 }
 
-function failed(outcome: Outcome): boolean {
+function testKey(test: ReportedTest): string {
+  return [...test.titlePath(), String(test.repeatEachIndex)].join('\u0000');
+}
+
+function failed(outcome: Pick<Outcome, 'status'>): boolean {
   return outcome.status === 'failed' || outcome.status === 'timedOut' || outcome.status === 'interrupted';
+}
+
+function caseKey(outcome: Pick<Outcome, 'surface' | 'file' | 'title'>): string {
+  return [outcome.surface, outcome.file, outcome.title].join('\u0000');
+}
+
+function environment(): Environment {
+  const image = [process.env['ImageOS'], process.env['ImageVersion']].filter((part) => part !== undefined && part !== '').join(' ');
+  return { node: process.version, arch: process.arch, image: image === '' ? null : image };
+}
+
+function caseRecord(outcome: Outcome): CaseRecord {
+  return {
+    projectName: outcome.surface,
+    file: outcome.file,
+    title: outcome.title,
+    repeat: outcome.repeat,
+    status: outcome.status,
+    duration: Math.round(outcome.duration),
+    ...(outcome.status === 'passed' || outcome.note === '' ? {} : { note: outcome.note }),
+    ...(outcome.metrics.length === 0 ? {} : { metrics: outcome.metrics }),
+  };
+}
+
+function repeatsOf(outcomes: readonly Outcome[]): Repeats {
+  return { failed: outcomes.filter(failed).length, passed: outcomes.filter((outcome) => outcome.status === 'passed').length, total: outcomes.length };
+}
+
+function byCase(outcomes: readonly Outcome[]): Outcome[][] {
+  const groups = new Map<string, Outcome[]>();
+  for (const outcome of outcomes) groups.set(caseKey(outcome), [...(groups.get(caseKey(outcome)) ?? []), outcome]);
+  return [...groups.values()].map((group) => group.toSorted((left, right) => left.repeat - right.repeat));
+}
+
+function representative(group: readonly Outcome[]): Outcome {
+  const first = group.find(failed) ?? group[0];
+  if (first === undefined) throw new Error('a case group is never empty');
+  if (group.length === 1) return first;
+  const { failed: failures, total } = repeatsOf(group);
+  const counted = `重复 ${total} 遍，${failures === 0 ? '都通过' : `红 ${failures} 遍`}`;
+  return { ...first, duration: group.reduce((sum, outcome) => sum + outcome.duration, 0), note: first.note === '' ? counted : `${counted}：${first.note}` };
 }
 
 function viewingHints(name: string, surface: Surface | undefined, shard: Shard | null): string[] {
   const platform = ARTIFACT_PLATFORMS[process.platform] ?? '';
-  const report = `e2e-${platform}${surface ?? name}-report${shard === null ? '' : `-${shard.current}`}`;
+  const report = `e2e-${platform}${process.env['E2E_ARTIFACT'] ?? surface ?? name}-report${shard === null ? '' : `-${shard.current}`}`;
   const hints = [
     `看画面：下载本次运行的 artifact \`${report}\`，解压后双击 \`index.html\`，点进场景。${surface === undefined ? '每一步之后的画面在用例的附件里' : FRAME_PLACES[surface]}，按步骤编号排列。`,
   ];
-  const trace = surface === undefined ? undefined : TRACE_ATTACHMENTS[surface];
-  if (trace !== undefined) {
-    hints.push(`失败的用例另有 Playwright trace，在附件 \`${trace}\` 里：下载后在仓库里运行 \`pnpm --filter @moonshot-ai/e2e exec playwright show-trace <下载的 zip>\` 打开。`);
+  if (surface !== undefined && HAS_TRACE[surface]) {
+    hints.push(`失败的用例另有 Playwright trace：在仓库里运行 \`pnpm --filter @moonshot-ai/e2e exec playwright show-report <解压的目录>\` 打开报告，点用例里的「View Trace」；双击打开的 \`index.html\` 看不了 trace。`);
   }
   return hints;
 }
@@ -196,7 +281,8 @@ function coverageOf(result: ReportedResult): RebuildCoverage | undefined {
   return body === undefined ? undefined : (JSON.parse(body.toString('utf8')) as RebuildCoverage);
 }
 
-function section(name: string, view: ProjectView, outcomes: readonly Outcome[], coverages: readonly RebuildCoverage[], shard: Shard | null): string[] {
+function section(name: string, view: ProjectView, repeated: readonly Outcome[], coverages: readonly RebuildCoverage[], shard: Shard | null): string[] {
+  const outcomes = byCase(repeated).map(representative);
   const scenarios = outcomes.filter((outcome) => outcome.file.startsWith('scenarios/')).toSorted((left, right) => left.file.localeCompare(right.file));
   const selfTests = outcomes.filter((outcome) => outcome.file.startsWith('self-test/'));
   const failures = outcomes.filter(failed);
@@ -208,7 +294,7 @@ function section(name: string, view: ProjectView, outcomes: readonly Outcome[], 
     '|---|---|---|---|',
     ...scenarios.map((outcome) => `| ${cell(outcome.title)} | ${STATUS_WORDS[outcome.status]} | ${seconds(outcome.duration)} | ${cell(outcome.note)} |`),
     '',
-    `驱动自测：共 ${selfTests.length} 条，通过 ${selfTests.filter((outcome) => outcome.status === 'passed').length} 条，没通过 ${selfTests.filter(failed).length} 条，不适用 ${selfTests.filter((outcome) => outcome.status === 'skipped').length} 条。`,
+    process.env['E2E_SCENARIOS_ONLY'] === '1' ? '驱动自测：这次没有跑，留给夜跑。' : `驱动自测：共 ${selfTests.length} 条，通过 ${selfTests.filter((outcome) => outcome.status === 'passed').length} 条，没通过 ${selfTests.filter(failed).length} 条，不适用 ${selfTests.filter((outcome) => outcome.status === 'skipped').length} 条。`,
   ];
   const brokenSelfTests = selfTests.filter(failed);
   if (brokenSelfTests.length > 0) {
@@ -233,12 +319,15 @@ export default class RunSummary {
   private readonly errors: string[] = [];
   private shard: Shard | null = null;
   private projects: readonly ReportedProject[] = [];
+  private planned = 0;
+  private readonly running = new Map<string, string>();
 
   printsToStdio(): boolean {
     return false;
   }
 
-  onBegin(config: ReportedConfig): void {
+  onBegin(config: ReportedConfig, suite: ReportedSuite): void {
+    this.planned = suite.allTests().length;
     this.shard = config.shard === null || config.shard.total === 1 ? null : config.shard;
     this.projects = config.projects;
   }
@@ -247,17 +336,38 @@ export default class RunSummary {
     this.errors.push(headline(error));
   }
 
+  onTestBegin(test: ReportedTest): void {
+    this.running.set(testKey(test), test.title);
+  }
+
   onTestEnd(test: ReportedTest, result: ReportedResult): void {
     const [, surface = '', path = ''] = test.titlePath();
     const file = path.replaceAll('\\', '/');
-    const outcome = { surface, file, title: test.title, status: result.status, duration: result.duration, note: noteOf(test, result) };
-    this.outcomes.set(test.titlePath().join('\u0000'), outcome);
+    const key = testKey(test);
+    this.running.delete(key);
+    const outcome = { surface, file, title: test.title, repeat: test.repeatEachIndex, status: result.status, duration: result.duration, note: noteOf(test, result), metrics: this.metricsOf(result, `${surface} ${file} › ${test.title}`) };
+    this.outcomes.set(key, outcome);
     const coverage = result.status === 'passed' && file.startsWith('scenarios/') ? coverageOf(result) : undefined;
     if (coverage !== undefined) this.coverages.set(test.titlePath().join('\u0000'), { surface, coverage });
   }
 
+  private metricsOf(result: ReportedResult, place: string): Metric[] {
+    const metrics: Metric[] = [];
+    for (const attachment of result.attachments ?? []) {
+      if (!attachment.name.startsWith(METRIC_PREFIX)) continue;
+      try {
+        if (attachment.body === undefined) throw new Error('it has no body; attach the JSON with `body`, not `path`');
+        metrics.push(parseMetric(attachment.name, attachment.body.toString('utf8')));
+      } catch (error) {
+        this.errors.push(`指标附件 ${attachment.name}（${place}）读不了：${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+    return metrics;
+  }
+
   onEnd(run: ReportedRun): void {
     const outcomes = [...this.outcomes.values()];
+    if (run.status === 'timedout') this.explainTimeout(run, outcomes);
     const views = new Map(this.projects.map((project) => [project.name, projectView(project.name, project)]));
     const view = (name: string): ProjectView => views.get(name) ?? projectView(name, undefined);
     const summary = process.env['GITHUB_STEP_SUMMARY'];
@@ -266,17 +376,43 @@ export default class RunSummary {
     if (results !== undefined && results !== '') writeFileSync(results, this.results(run, outcomes, view));
   }
 
+  private explainTimeout(run: ReportedRun, outcomes: readonly Outcome[]): void {
+    const others = this.errors.filter((error) => !SUITE_TIMEOUT.test(error));
+    const cutShort = outcomes.filter((outcome) => outcome.status === 'interrupted');
+    const running = [...cutShort.map((outcome) => outcome.title), ...this.running.values()];
+    const finished = outcomes.length - cutShort.length;
+    const listed = running.slice(0, MOST_RUNNING).join('、');
+    const stuck = running.length === 0 ? '' : `，停下时正在跑：${listed}${running.length > MOST_RUNNING ? ` 等 ${running.length} 条` : ''}`;
+    const unstarted = this.planned - finished - running.length;
+    this.errors.splice(0, this.errors.length, `跑了 ${(run.duration / 60_000).toFixed(1)} 分钟还没跑完，被整体时限停下：共 ${this.planned} 条，跑完 ${finished} 条，${unstarted} 条没开始${stuck}`, ...others);
+  }
+
   private results(run: ReportedRun, outcomes: readonly Outcome[], view: (name: string) => ProjectView): string {
+    const repeatEach = Math.max(1, ...this.projects.map((project) => project.repeatEach));
+    const failures = byCase(outcomes).flatMap((group): FailedCase[] => {
+      const first = group.find(failed);
+      if (first === undefined) return [];
+      const failure = { project: view(first.surface).title, projectName: first.surface, file: first.file, title: first.title, status: first.status, note: first.note };
+      return [group.length > 1 ? { ...failure, repeats: repeatsOf(group) } : failure];
+    });
     const file: ResultsFile = {
+      schema: 2,
+      ...(process.env['E2E_PROGRESS_SOURCE'] && {
+        runId: process.env['GITHUB_RUN_ID'],
+        attempt: Number(process.env['GITHUB_RUN_ATTEMPT']),
+        shardSource: process.env['E2E_PROGRESS_SOURCE'],
+      }),
+      commit: process.env['E2E_COMMIT'] ?? process.env['GITHUB_SHA'] ?? null,
       platform: process.platform,
       shard: this.shard,
+      repeatEach,
       status: run.status,
-      errors: this.errors,
-      failures: outcomes
-        .filter(failed)
-        .map((outcome) => ({ project: view(outcome.surface).title, projectName: outcome.surface, file: outcome.file, title: outcome.title, status: outcome.status, note: outcome.note })),
+      environment: environment(),
+      errors: [...new Set(this.errors)],
+      failures,
+      cases: outcomes.map(caseRecord),
     };
-    return `${JSON.stringify(file, null, 2)}\n`;
+    return `${JSON.stringify(file)}\n`;
   }
 
   private summary(run: ReportedRun, outcomes: readonly Outcome[], view: (name: string) => ProjectView): string {
@@ -286,7 +422,7 @@ export default class RunSummary {
     const part = this.shard === null ? '' : `第 ${this.shard.current}/${this.shard.total} 片，`;
     const lines = [`## 新 E2E：${RUN_WORDS[run.status]}（${part}用时 ${seconds(run.duration)}）`, ''];
     if (this.errors.length > 0) {
-      lines.push('不属于任何用例的错误（例如加载场景文件时出错），这时下面的表可能不全：', '', ...this.errors.map((error) => `- ${cell(error)}`), '');
+      lines.push('不属于任何用例的错误（例如加载场景文件时出错），这时下面的表可能不全：', '', ...[...new Set(this.errors)].map((error) => `- ${cell(error)}`), '');
     }
     const coverages = [...this.coverages.values()];
     lines.push(

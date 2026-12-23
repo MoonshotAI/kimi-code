@@ -1,9 +1,9 @@
 import { effectScope, shallowRef } from 'vue';
 import { afterEach, assert, beforeEach, describe, expect, it, vi } from 'vitest';
-import { dismissToastByKey, onToast, type ToastEvent } from '@moonshot-ai/app-client/client';
-import { DaemonApiError, DaemonNetworkError } from '@moonshot-ai/app-core/api';
+import { dismissToastByKey, onToast, type ToastEvent } from '../../src/renderer/client/client';
+import { DaemonApiError, DaemonNetworkError } from '../../src/renderer/core/api';
 import { FEEDBACK_FORM_STALE_MS, useDesktopFeedback, type FeedbackForm, type TurnFeedbackTarget } from '../../src/renderer/composables/useDesktopFeedback';
-import { i18n } from '../../src/renderer/i18n';
+import { i18n } from '../../src/renderer/locale';
 import { rendererTrackEventSchema } from '../../src/shared/track-events';
 
 const { api, getClientConfig, track } = vi.hoisted(() => ({
@@ -15,8 +15,8 @@ const { api, getClientConfig, track } = vi.hoisted(() => ({
 }));
 vi.mock('../../src/renderer/api', () => ({ getKimiWebApi: () => api }));
 vi.mock('../../src/renderer/lib/track', () => ({ track }));
-vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@moonshot-ai/app-client/client')>();
+vi.mock('../../src/renderer/client/client', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/renderer/client/client')>();
   return {
     ...actual,
     getDeviceApi: (hostId?: string) => ({
@@ -222,6 +222,61 @@ describe('feedback account ownership', () => {
     expect(api.uploadFeedbackAttachment).toHaveBeenCalledTimes(5);
     expect(api.uploadFeedbackAttachment).toHaveBeenLastCalledWith(1, { kind: 'media', file: second, fileName: second.name }, expect.any(AbortSignal));
     expect(api.createFeedback).toHaveBeenCalledOnce();
+  });
+
+  it('retries failed diagnostics without resubmitting feedback or successful media and keeps the original receipt', async () => {
+    const collect = vi.fn(async () => ({ fileName: 'diagnostics.zip', bytes: new Uint8Array([80, 75, 3, 4]).buffer }));
+    vi.stubGlobal('window', { kimiDesktop: { collectFeedbackDiagnostics: collect } });
+    try {
+      const { feedback } = setup();
+      let finishRetry!: (value: { upload_id: number }) => void;
+      api.uploadFeedbackAttachment
+        .mockResolvedValueOnce({ upload_id: 11 })
+        .mockRejectedValueOnce(new Error('Offline'))
+        .mockImplementationOnce(() => new Promise(resolve => { finishRetry = resolve; }));
+      const media = new File(['image-bytes'], 'screen.png', { type: 'image/png' });
+      await expect(feedback.submitGlobal({
+        kind: 'global', source: 'user_menu', category: 'bug', content: 'Issue with an attachment',
+      }, [{ kind: 'media', file: media }, { kind: 'diagnostics' }])).resolves.toBe(1);
+      await vi.waitFor(() => expect(shown()).toHaveLength(2));
+      const [receipt, failure] = shown();
+      expect(receipt?.options).toMatchObject({
+        title: 'Feedback submitted · ID 1', copyLink: { url: '1', label: 'Copy ID' },
+      });
+      expect(failure?.options?.title).toBe('Couldn’t submit diagnostic logs');
+      expect(api.uploadFeedbackAttachment).toHaveBeenNthCalledWith(1, 1, {
+        kind: 'media', file: media, fileName: 'screen.png',
+      }, expect.any(AbortSignal));
+      const archive = api.uploadFeedbackAttachment.mock.calls[1]?.[1].file as File;
+      expect(archive.name).toBe('diagnostics.zip');
+      expect(new Uint8Array(await archive.arrayBuffer())).toEqual(new Uint8Array([80, 75, 3, 4]));
+      const retry = failure?.options?.actions?.[0];
+      expect(retry?.label).toBe('Retry submission');
+      const pending = retry!.onClick({ dismiss: vi.fn() });
+      await vi.waitFor(() => expect(api.uploadFeedbackAttachment).toHaveBeenCalledTimes(3));
+      expect(events).toContainEqual({ type: 'dismiss', key: failure?.key });
+      const progress = shown()[2];
+      expect(progress?.options).toMatchObject({ title: 'Submitting…', running: true });
+      expect(events).not.toContainEqual({ type: 'dismiss', key: progress?.key });
+      expect(api.uploadFeedbackAttachment).toHaveBeenNthCalledWith(3, 1, {
+        kind: 'diagnostics', file: archive, fileName: 'diagnostics.zip',
+      }, expect.any(AbortSignal));
+      expect(events).not.toContainEqual({ type: 'dismiss', key: receipt?.key });
+      finishRetry({ upload_id: 12 });
+      await pending;
+      expect(events).toContainEqual({ type: 'dismiss', key: progress?.key });
+      expect(shown()[3]?.options).toMatchObject({ variant: 'success', title: 'Submitted diagnostic logs' });
+      expect(api.createFeedback).toHaveBeenCalledExactlyOnceWith({
+        kind: 'global', source: 'user_menu', category: 'bug', content: 'Issue with an attachment',
+        client: 'web', upload_session: false, upload_logs: true,
+      });
+      expect(api.uploadFeedbackAttachment.mock.calls.map(call => call[1].kind)).toEqual(['media', 'diagnostics', 'diagnostics']);
+      expect(api.uploadFeedbackSession).not.toHaveBeenCalled();
+      expect(collect).toHaveBeenCalledOnce();
+      expect(events).not.toContainEqual({ type: 'dismiss', key: receipt?.key });
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 
@@ -626,5 +681,138 @@ describe('feedback form caching by host', () => {
     expect(feedback.peekForm('local')).toBeUndefined();
     await expect(feedback.loadForm('local')).resolves.toEqual(postLogin);
     expect(feedback.peekForm('local')).toEqual(postLogin);
+  });
+
+  it('forwards trimmed contact on submitDetails and omits contact when blank', async () => {
+    const { feedback } = setup();
+    const first = target('local');
+    await feedback.chooseRating(first, 'down');
+    await expect(feedback.submitDetails(first, {
+      reasons: ['incorrect'],
+      content: 'Missed edge case',
+      contact: '  user@example.com  ',
+      includeSession: false,
+    })).resolves.toBeUndefined();
+    expect(api.updateFeedback).toHaveBeenLastCalledWith(1, {
+      kind: 'details',
+      reasons: ['incorrect'],
+      content: 'Missed edge case',
+      contact: 'user@example.com',
+      upload_session: false,
+    }, 'local');
+
+    const second = { sessionId: 'local', turnId: 'turn-2', replyId: 'reply-2' };
+    await feedback.chooseRating(second, 'down');
+    await expect(feedback.submitDetails(second, {
+      reasons: ['slow'],
+      content: '',
+      contact: '   ',
+      includeSession: false,
+    })).resolves.toBeUndefined();
+    const secondPayload = api.updateFeedback.mock.calls.at(-1)?.[1] as Record<string, unknown>;
+    expect(secondPayload).not.toHaveProperty('contact');
+  });
+
+  it('remembers contact per account after successful submission, clears on blank submit, and isolates across accounts', async () => {
+    const store = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => { store.set(key, value); },
+      removeItem: (key: string) => { store.delete(key); },
+      clear: () => { store.clear(); },
+    });
+    try {
+      const { feedback, accountId, signedIn } = setup('user-a');
+      expect(feedback.savedContact()).toBe('');
+
+      api.createFeedback.mockRejectedValueOnce(new DaemonApiError({ code: 50001, msg: 'Temporary error', requestId: 'req' }));
+      await expect(feedback.submitGlobal({
+        kind: 'global', source: 'user_menu', category: 'bug', content: 'Failed', contact: 'fail@example.com',
+      }, [])).rejects.toThrow();
+      expect(feedback.savedContact()).toBe('');
+
+      await feedback.submitGlobal({
+        kind: 'global', source: 'user_menu', category: 'bug', content: 'Works', contact: '  alice@example.com  ',
+      }, []);
+      expect(feedback.savedContact()).toBe('alice@example.com');
+
+      accountId.value = 'user-b';
+      expect(feedback.savedContact()).toBe('');
+
+      const replyB = target('local');
+      await feedback.chooseRating(replyB, 'down');
+      await feedback.submitDetails(replyB, {
+        reasons: ['incorrect'], content: '', contact: 'bob@moonshot.ai', includeSession: false,
+      });
+      expect(feedback.savedContact()).toBe('bob@moonshot.ai');
+
+      signedIn.value = false;
+      expect(feedback.savedContact()).toBe('');
+
+      signedIn.value = true;
+      accountId.value = 'user-a';
+      expect(feedback.savedContact()).toBe('alice@example.com');
+
+      await feedback.submitGlobal({
+        kind: 'global', source: 'user_menu', category: 'bug', content: 'Clear email',
+      }, []);
+      expect(feedback.savedContact()).toBe('');
+
+      accountId.value = 'user-b';
+      expect(feedback.savedContact()).toBe('bob@moonshot.ai');
+
+      accountId.value = null;
+      expect(feedback.savedContact()).toBe('');
+      await feedback.submitGlobal({
+        kind: 'global', source: 'user_menu', category: 'bug', content: 'No account id', contact: 'anon@example.com',
+      }, []);
+      expect(feedback.savedContact()).toBe('');
+
+      store.set('kimi-web.feedback-contact-by-account', JSON.stringify({ 'user-a': 'not-an-email' }));
+      accountId.value = 'user-a';
+      expect(feedback.savedContact()).toBe('');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('keys turn feedback contact by the SSH host account instead of the local app account', async () => {
+    const store = new Map<string, string>([
+      ['kimi-web.feedback-contact-by-account', JSON.stringify({ 'user-a': 'alice@example.com', 'user-b': 'bob@example.com' })],
+    ]);
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => { store.set(key, value); },
+      removeItem: (key: string) => { store.delete(key); },
+      clear: () => { store.clear(); },
+    });
+    try {
+      const { feedback, userIds } = setup('user-a');
+      userIds['first'] = 'user-b';
+      const remote = target('first');
+
+      await feedback.chooseRating(remote, 'down');
+      await vi.waitFor(() => expect(feedback.savedContact('first')).toBe('bob@example.com'));
+      expect(feedback.savedContact()).toBe('alice@example.com');
+
+      await feedback.submitDetails(remote, {
+        reasons: ['incorrect'], content: '', contact: 'bob-new@example.com', includeSession: false,
+      });
+      expect(JSON.parse(store.get('kimi-web.feedback-contact-by-account')!)).toEqual({
+        'user-a': 'alice@example.com',
+        'user-b': 'bob-new@example.com',
+      });
+
+      const secondRemote = { sessionId: 'first', turnId: 'turn-2', replyId: 'reply-2' };
+      await feedback.chooseRating(secondRemote, 'down');
+      await feedback.submitDetails(secondRemote, {
+        reasons: ['incorrect'], content: '', contact: '', includeSession: false,
+      });
+      expect(JSON.parse(store.get('kimi-web.feedback-contact-by-account')!)).toEqual({
+        'user-a': 'alice@example.com',
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

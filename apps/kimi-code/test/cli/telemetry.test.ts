@@ -20,13 +20,15 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@moonshot-ai/kimi-telemetry', () => ({
   initializeTelemetry: mocks.initializeTelemetry,
+  flushTelemetry: vi.fn(async () => {}),
   setTelemetryContext: vi.fn(),
+  setTelemetryIdentity: vi.fn(),
   track: vi.fn(),
   withTelemetryContext: vi.fn(),
 }));
 
-vi.mock('@moonshot-ai/kimi-code-oauth', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@moonshot-ai/kimi-code-oauth')>();
+vi.mock('@moonshot-ai/kimi-code-account', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@moonshot-ai/kimi-code-account')>();
   return {
     ...actual,
     createKimiDeviceId: mocks.createKimiDeviceId,
@@ -34,15 +36,18 @@ vi.mock('@moonshot-ai/kimi-code-oauth', async (importOriginal) => {
   };
 });
 
-vi.mock('@moonshot-ai/kimi-code-sdk', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@moonshot-ai/kimi-code-sdk')>();
+vi.mock('@moonshot-ai/kimi-code-sdk/lite', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@moonshot-ai/kimi-code-sdk/lite')>();
   return {
     ...actual,
     resolveKimiHome: mocks.resolveKimiHome,
     resolveConfigPath: mocks.resolveConfigPath,
     loadRuntimeConfigSafe: mocks.loadRuntimeConfigSafe,
     KimiAuthFacade: vi.fn(function () {
-      return { getCachedAccessToken: mocks.getCachedAccessToken };
+      return {
+        getCachedAccessToken: mocks.getCachedAccessToken,
+        getTelemetryIdentity: vi.fn(async () => null),
+      };
     }),
   };
 });
@@ -60,7 +65,6 @@ describe('initializeServerTelemetry', () => {
   });
 
   afterEach(() => {
-    vi.unstubAllEnvs();
     resetKimiRegionCache();
   });
 

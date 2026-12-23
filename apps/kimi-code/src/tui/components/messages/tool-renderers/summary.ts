@@ -1,13 +1,12 @@
 import type { Component } from '@moonshot-ai/pi-tui';
-import { Text } from '@moonshot-ai/pi-tui';
 
 import { OUTCOME_GLANCE_SAMPLES, OUTCOME_ROW_INDENT } from '#/tui/constant/rendering';
-import { currentTheme } from '#/tui/theme';
 
 import { parseGlobOutput, parseGrepOutput, searchNoticeOnly } from './grep-output';
+import { parseReadMediaOutput, readMediaSummary } from './media';
 import { outcomeRow, outcomeRows } from './outcome';
 import { renderTruncated } from './truncated';
-import { CardOnly, isSpilledToolOutput, type ResultRenderer } from './types';
+import { CardOnly, dimPaddedText, isSpilledToolOutput, type ResultRenderer } from './types';
 
 interface Glance {
   readonly samples: string;
@@ -33,13 +32,13 @@ function withGlance(glance: GlanceFn | null): ResultRenderer {
         const tail = parts.moreCount > 0 ? `, +${String(parts.moreCount)} more` : '';
         out.push(
           ctx.expanded
-            ? new CardOnly(new Text(currentTheme.dim(`${parts.samples}${tail}`), 2, 0))
+            ? new CardOnly(dimPaddedText(`${parts.samples}${tail}`, 2))
             : outcomeRow(OUTCOME_ROW_INDENT, parts.samples, tail),
         );
       }
     }
     if (ctx.expanded && result.output.length > 0) {
-      out.push(new Text(currentTheme.dim(result.output), 4, 0));
+      out.push(dimPaddedText(result.output, 4));
     }
     return out;
   };
@@ -63,7 +62,11 @@ const globGlance: GlanceFn = (toolCall, result) => {
   return sampleList(parseGlobOutput(result.output).entries);
 };
 
-export const readSummary: ResultRenderer = withGlance(null);
+const textReadSummary = withGlance(null);
+export const readSummary: ResultRenderer = (toolCall, result, ctx) =>
+  !result.is_error && parseReadMediaOutput(result.output) !== null
+    ? readMediaSummary(toolCall, result, ctx)
+    : textReadSummary(toolCall, result, ctx);
 export const fetchSummary: ResultRenderer = withGlance(null);
 export const webSearchSummary: ResultRenderer = withGlance(null);
 export const thinkSummary: ResultRenderer = withGlance(null);

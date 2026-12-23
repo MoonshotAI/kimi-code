@@ -9,13 +9,13 @@ import {
   ContextClear,
   ContextUndo,
 } from '#/agent/contextMemory/contextEvents';
-import { isUndoAnchorTurnPrompt, isValidUndoCount } from '#/agent/undo/turnUndo';
+import { isUndoAnchorTurnPrompt } from '#/agent/undo/undoAnchor';
 import type { PromptOrigin } from '#/agent/contextMemory/types';
 import { AgentEvent2, type SerializedEvent2 } from '#/app/event/event2';
 import type { ContentPart, ToolDescription } from '@moonshot-ai/core/llm/message';
 import type { TurnContinuation } from '@moonshot-ai/core/loop/index';
 import { ErrorCodes, isError2 } from '#/errors';
-import { defineState, registerUndoableProtocol } from '#/state/state';
+import { defineState } from '#/state/state';
 
 import { isMaxStepsExceededError, type TurnResult } from './loop';
 import type { TurnEndReason, TurnInterruptReason } from './turnEvents';
@@ -50,6 +50,7 @@ export interface TurnModelState {
     readonly turnId: number;
     readonly reason: 'completed' | 'cancelled' | 'failed' | 'blocked';
     readonly durationMs?: number;
+    readonly endedAt?: number;
   };
 }
 
@@ -144,6 +145,7 @@ const turnEndedSchema = z.object({
   replyModel: turnModelSchema.optional(),
   modelSteps: z.array(turnModelStepSchema).optional(),
   continuation: z.enum(['turn', 'background', 'none']).optional(),
+  promptIds: z.array(z.string()).optional(),
 });
 
 export interface TurnEndedPayload {
@@ -158,12 +160,12 @@ export interface TurnEndedPayload {
   readonly replyModel?: TurnReplyModel;
   readonly modelSteps?: TurnModelStep[];
   readonly continuation?: TurnContinuation;
+  readonly promptIds?: readonly string[];
 }
 
 export class TurnEnded extends AgentEvent2<TurnEndedPayload> {
   static override readonly type = 'turn.ended';
   static override readonly durable = true;
-  static override readonly observable = true;
   static override readonly schema = turnEndedSchema;
 
   override serialize(): SerializedEvent2 {
@@ -180,6 +182,7 @@ export class TurnEnded extends AgentEvent2<TurnEndedPayload> {
     if (this.replyModel !== undefined) record['replyModel'] = this.replyModel;
     if (this.modelSteps !== undefined) record['modelSteps'] = this.modelSteps;
     if (this.continuation !== undefined) record['continuation'] = this.continuation;
+    if (this.promptIds !== undefined) record['promptIds'] = this.promptIds;
     record['time'] = this.time;
     return record as SerializedEvent2;
   }
@@ -187,9 +190,10 @@ export class TurnEnded extends AgentEvent2<TurnEndedPayload> {
 export interface TurnEnded extends TurnEndedPayload {}
 
 export function turnInterruptReason(
-  result: Extract<TurnResult, { readonly type: 'cancelled' | 'failed' }>,
+  result: Extract<TurnResult, { readonly type: 'cancelled' | 'failed' | 'blocked' }>,
 ): TurnInterruptReason {
   if (result.type === 'cancelled') return isUserCancellation(result.reason) ? 'user_cancelled' : 'aborted';
+  if (result.type === 'blocked') return 'blocked';
   if (isMaxStepsExceededError(result.error)) return 'max_steps';
   if (isError2(result.error) && result.error.code === ErrorCodes.PROVIDER_FILTERED) return 'filtered';
   return 'error';
@@ -241,7 +245,7 @@ export const turnKey = defineState(
   })
   .on(TurnEnded, (s, e) => ({
     ...s,
-    lastEnded: { turnId: e.turnId, reason: e.reason, durationMs: e.durationMs },
+    lastEnded: { turnId: e.turnId, reason: e.reason, durationMs: e.durationMs, endedAt: e.time },
   }));
 
 export interface TurnEndedEvent {
@@ -254,6 +258,7 @@ export interface TurnEndedEvent {
   readonly interruptReason?: TurnInterruptReason;
   readonly requestId?: string;
   readonly continuation?: TurnContinuation;
+  readonly promptIds?: readonly string[];
 }
 
 function advanceTurnClock(
@@ -271,17 +276,3 @@ function advanceTurnClock(
     cancelledTurnIds: [...pendingCancellations].toSorted((a, b) => a - b),
   };
 }
-
-registerUndoableProtocol({
-  events: {
-    appendLoopEvent: ContextAppendLoopEvent,
-    turnPrompt: TurnPrompt,
-    turnSteer: TurnSteer,
-    turnEnded: TurnEnded,
-    applyCompaction: ContextApplyCompaction,
-    clear: ContextClear,
-    undo: ContextUndo,
-  },
-  isUndoAnchor: (prompt) => isUndoAnchorTurnPrompt(prompt as TurnPrompt),
-  isValidUndoCount,
-});

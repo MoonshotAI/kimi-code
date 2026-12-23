@@ -1,5 +1,7 @@
 import { call, type CallOptions } from '#/model/steps';
-import type { ReplyStep } from '#/model/types';
+import type { ReplyStep, StepFactory } from '#/model/types';
+
+const PLAN_FILE = /^Plan file: (.+)$/gm;
 
 export interface BashArgs {
   readonly command: string;
@@ -66,8 +68,8 @@ export interface AgentArgs {
   readonly model?: string;
 }
 
-export interface WaitForArgs {
-  readonly timeout: number;
+export interface TaskOutputArgs {
+  readonly timeout?: number;
   readonly task_id?: string;
 }
 
@@ -124,6 +126,16 @@ export function write(args: WriteArgs, options?: CallOptions): ReplyStep {
   return call('Write', { ...args }, options);
 }
 
+export function writePlan(content: string, options?: CallOptions): StepFactory {
+  return (request) => {
+    const path = request.texts('user').flatMap((text) => [...text.matchAll(PLAN_FILE)].map((match) => (match[1] ?? '').trim())).at(-1);
+    if (path === undefined) {
+      throw new Error('writePlan() found no "Plan file: <path>" line in the user messages of this request; turn plan mode on before the model writes its plan.');
+    }
+    return write({ path, content }, options);
+  };
+}
+
 export function edit(args: EditArgs, options?: CallOptions): ReplyStep {
   return call('Edit', { ...args }, options);
 }
@@ -140,12 +152,8 @@ export function agent(args: AgentArgs, options?: CallOptions): ReplyStep {
   return call('Agent', { ...args }, options);
 }
 
-export function waitFor(args: WaitForArgs, options?: CallOptions): ReplyStep {
-  return call('WaitFor', { ...args }, options);
-}
-
-export function taskOutput(taskId: string, options?: CallOptions): ReplyStep {
-  return call('TaskOutput', { task_id: taskId }, options);
+export function taskOutput(args: string | TaskOutputArgs, options?: CallOptions): ReplyStep {
+  return call('TaskOutput', typeof args === 'string' ? { task_id: args } : { ...args }, options);
 }
 
 export function taskStop(args: string | TaskStopArgs, options?: CallOptions): ReplyStep {

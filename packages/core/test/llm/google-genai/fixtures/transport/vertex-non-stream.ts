@@ -11,6 +11,7 @@ export default {
   },
   stream: false,
   response: {
+    headers: { 'x-request-id': 'req-vertex-header' },
     json: {
       responseId: 'resp-vertex',
       candidates: [{
@@ -27,6 +28,7 @@ export default {
     },
     outcome: {
       type: 'done',
+      requestId: 'req-vertex-header',
       message: {
         role: 'assistant',
         content: [{ type: 'text', text: 'Vertex 你好' }],

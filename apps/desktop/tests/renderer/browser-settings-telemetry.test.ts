@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createApp, nextTick, type App } from 'vue';
 import { createI18n } from 'vue-i18n';
-import browser from '../../../../packages/app-i18n/src/locales/en/browser';
+import browser from '../../src/renderer/i18n/locales/en/browser';
 import type { BrowserDataSnapshot, BrowserPreferences, BrowserPreferencesPatch } from '../../src/shared/browser-data';
 
 const mocks = vi.hoisted(() => ({
@@ -63,7 +63,6 @@ afterEach(() => {
   host.remove();
   document.body.innerHTML = '';
   vi.clearAllMocks();
-  vi.unstubAllGlobals();
 });
 
 async function settle(): Promise<void> {

@@ -1,6 +1,6 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { ModuleKind, transpileModule } from 'typescript';
-import { createKimiWebApi, type KimiWebApi } from '@moonshot-ai/app-core/api';
+import { createKimiWebApi, type KimiWebApi } from '../../src/renderer/core/api';
 import desktopBootstrap from '../../src/renderer/api/bootstrap.ts?raw';
 
 const bootstraps = [{ name: 'desktop', source: desktopBootstrap }];
@@ -13,9 +13,9 @@ function loadBootstrap(rawSource: string, dev: boolean) {
   const exports = {} as { api: KimiWebApi; getKimiWebApi: () => KimiWebApi };
   const window: { __kimiApi?: KimiWebApi } = {};
   const dependencies: Record<string, unknown> = {
-    '@moonshot-ai/app-core/api': { createKimiWebApi: createApi },
-    '@moonshot-ai/app-core/lib': { getCredential: () => undefined, markAuthRequired: vi.fn() },
-    '@moonshot-ai/app-client/trace': {
+    '../core/api': { createKimiWebApi: createApi },
+    '../core/lib': { getCredential: () => undefined, markAuthRequired: vi.fn() },
+    '../client/lib/trace': {
       traceRestRequest: vi.fn(), traceRestResponse: vi.fn(), traceRestFailure: vi.fn(),
       traceWsIn: vi.fn(), traceWsLifecycle: vi.fn(), traceWsOut: vi.fn(), traceKeyEvent: vi.fn(),
     },
@@ -42,8 +42,6 @@ function envelope(data: unknown): Response {
 }
 
 describe.each(bootstraps)('$name API bootstrap', ({ name, source }) => {
-  afterEach(() => vi.unstubAllGlobals());
-
   it('keeps one usable production API without exposing the DEV bridge', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(envelope({ status: 'ok', uptime_sec: 5 })));
     const bootstrap = loadBootstrap(source, false);

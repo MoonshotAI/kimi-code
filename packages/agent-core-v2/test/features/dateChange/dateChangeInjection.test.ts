@@ -3,6 +3,7 @@ import { appendContext } from '../../agent/contextMemory/stubs';
 import { tmpdir } from 'node:os';
 import { join } from 'pathe';
 
+import { say } from '@moonshot-ai/testkit/model';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import type { ContextMessage } from '#/agent/contextMemory/types';
@@ -17,13 +18,16 @@ import { IHostClock } from '#/os/interface/hostClock';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 
 import {
+  InMemoryWireRecordPersistence,
   appService,
   createTestAgent,
   hostEnvironmentServices,
-  InMemoryWireRecordPersistence,
+  openTestAgent,
+  useTestkitModel,
   type TestAgentContext,
 } from '../../harness';
 import { runWillBeginStepHooks } from '../../agent/loop/stubs';
+import { hostPathClass } from '../../mcpCore/stubs';
 
 const TEST_TIME_ZONE = 'Asia/Shanghai';
 const INITIAL_INSTANT = '2026-07-29T04:00:00.000Z';
@@ -77,10 +81,12 @@ describe('AgentDateChangeService', () => {
   let clock: TestHostClock;
   let loop: IAgentLoopService;
   let profile: IAgentLoopService;
+  const model = useTestkitModel();
 
   beforeEach(async () => {
     clock = testHostClock(INITIAL_INSTANT);
-    ctx = createTestAgent({ autoConfigure: false }, appService(IHostClock, clock));
+    ctx = createTestAgent({ autoConfigure: false, model: model() }, appService(IHostClock, clock));
+    await ctx.open();
     context = ctx.get(IAgentLoopService);
     loop = ctx.get(IAgentLoopService);
     profile = ctx.get(IAgentLoopService);
@@ -165,7 +171,7 @@ describe('AgentDateChangeService', () => {
   it('injects on the first step when a persisted prompt crosses midnight before resume', async () => {
     const persistence = new InMemoryWireRecordPersistence();
     await ctx.dispose();
-    ctx = createTestAgent({ persistence }, appService(IHostClock, clock));
+    ctx = await openTestAgent({ persistence }, appService(IHostClock, clock));
     profile = ctx.get(IAgentLoopService);
     updateSystemPrompt(profile, systemPromptWithDate(INITIAL_INSTANT), ctx.get(ISessionContext).cwd);
     await ctx.wire.flush();
@@ -176,9 +182,9 @@ describe('AgentDateChangeService', () => {
       { autoConfigure: false, persistence },
       appService(IHostClock, clock),
     );
+    await ctx.restorePersisted();
     context = ctx.get(IAgentLoopService);
     loop = ctx.get(IAgentLoopService);
-    await ctx.restorePersisted();
 
     await runWillBeginStepHooks(loop);
 
@@ -190,7 +196,7 @@ describe('AgentDateChangeService', () => {
   it('discloses the current date after resuming a legacy profile without disclosure metadata', async () => {
     const persistence = new InMemoryWireRecordPersistence();
     await ctx.dispose();
-    ctx = createTestAgent({ persistence }, appService(IHostClock, clock));
+    ctx = await openTestAgent({ persistence }, appService(IHostClock, clock));
     profile = ctx.get(IAgentLoopService);
     await profile.applyBindingSnapshot({
       modelAlias: 'mock-model',
@@ -209,9 +215,9 @@ describe('AgentDateChangeService', () => {
       { autoConfigure: false, persistence },
       appService(IHostClock, clock),
     );
+    await ctx.restorePersisted();
     context = ctx.get(IAgentLoopService);
     loop = ctx.get(IAgentLoopService);
-    await ctx.restorePersisted();
 
     await runWillBeginStepHooks(loop);
     const initial = dateReminders(context);
@@ -229,7 +235,7 @@ describe('AgentDateChangeService', () => {
     const homeDir = await mkdtemp(join(tmpdir(), 'kimi-date-bind-home-'));
     try {
       await ctx.dispose();
-      ctx = createTestAgent(appService(IHostClock, clock), hostEnvironmentServices(homeDir));
+      ctx = await openTestAgent(appService(IHostClock, clock), hostEnvironmentServices(homeDir, hostPathClass));
       context = ctx.get(IAgentLoopService);
       loop = ctx.get(IAgentLoopService);
       profile = ctx.get(IAgentLoopService);
@@ -289,16 +295,16 @@ describe('AgentDateChangeService', () => {
       'You are a deterministic test agent.',
       ctx.get(ISessionContext).cwd,
     );
-    ctx.mockNextResponse({ type: 'text', text: 'first answer' });
+    model().script(say('first answer'));
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'first turn' }] });
     await ctx.untilTurnEnd();
     await runWillBeginStepHooks(loop);
     expect(dateReminders(context)).toHaveLength(1);
 
-    ctx.expectCacheBreak('undo rewrites the history', { at: 'history' });
+    model().expectCacheBreak('undo rewrites the history', { at: 'history' });
     await ctx.get(IAgentConversationUndoService).undo(1);
     expect(dateReminders(context)).toHaveLength(1);
-    ctx.mockNextResponse({ type: 'text', text: 'replacement answer' });
+    model().script(say('replacement answer'));
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'replacement turn' }] });
     await ctx.untilTurnEnd();
 
@@ -313,16 +319,16 @@ describe('AgentDateChangeService', () => {
       'You are a deterministic test agent.',
       ctx.get(ISessionContext).cwd,
     );
-    ctx.mockNextResponse({ type: 'text', text: 'first answer' });
+    model().script(say('first answer'));
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'first turn' }] });
     await ctx.untilTurnEnd();
     await runWillBeginStepHooks(loop);
     expect(dateReminders(context)).toHaveLength(1);
 
-    ctx.expectCacheBreak('undo rewrites the history', { at: 'history' });
+    model().expectCacheBreak('undo rewrites the history', { at: 'history' });
     await ctx.get(IAgentConversationUndoService).undo(1);
     expect(dateReminders(context)).toHaveLength(1);
-    ctx.mockNextResponse({ type: 'text', text: 'replacement answer' });
+    model().script(say('replacement answer'));
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'replacement turn' }] });
     await ctx.untilTurnEnd();
 

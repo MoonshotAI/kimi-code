@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
 import { getEventListeners, once } from 'node:events';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
-import { connect, createServer as createNetServer, type AddressInfo, type Socket } from 'node:net';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import { createServer as createNetServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as timerPromisesSetTimeout } from 'node:timers/promises';
@@ -18,11 +18,11 @@ import {
   OAuthUnauthorizedError,
   resolveKimiCodeOAuthRef,
   resolveKimiTokenStorageName,
-} from '@moonshot-ai/kimi-code-oauth';
+} from '@moonshot-ai/kimi-code-account';
 import { installNetworkGuard } from '@moonshot-ai/testkit/fixtures';
 import { agent, createFakeModel, held, say, type ReplyStep } from '@moonshot-ai/testkit/model';
-import { createKimiServices, startKimiServices } from '@moonshot-ai/testkit/services';
-import { afterAll, afterEach, assert, beforeAll, describe, expect, it, onTestFinished, type TestContext, vi } from 'vitest';
+import { createKimiServices, serviceError, startHttpProxy, startKimiServices } from '@moonshot-ai/testkit/services';
+import { afterAll, afterEach, assert, beforeAll, beforeEach, describe, expect, it, onTestFinished, type TestContext, vi } from 'vitest';
 
 import { ErrorCode } from '../src/protocol/error-codes';
 import type { ConversationService } from '../src/services/conversation/conversationService';
@@ -77,7 +77,6 @@ oauth = { storage = "file", key = "${ref.key}", oauth_host = "${oauthHost}" }
   vi.stubEnv('KIMI_CODE_BASE_URL', undefined);
   vi.stubEnv('KIMI_CODE_FEEDBACK_BASE_URL', undefined);
   vi.stubEnv('KIMI_OAUTH_HOST', undefined);
-  onTestFinished(() => { vi.unstubAllEnvs(); });
   const server = await startServer({ hostIdentity: TEST_HOST_IDENTITY, host: '127.0.0.1', port: 0, homeDir: home, logLevel: 'silent', skipInstanceRegistry: true });
   onTestFinished(() => server.close());
   const result = await server.app.inject({
@@ -97,6 +96,8 @@ it('wires feedbackProxy and export lock counters through upload telemetry, keeps
   onTestFinished(() => rm(home, { recursive: true, force: true }));
   const oauth: IOAuthService = {
     _serviceBrand: undefined,
+    onDidChangeIdentity: () => ({ dispose: () => {} }),
+    notifyIdentityChanged: () => {},
     startLogin: async () => { throw new Error('Unexpected OAuth login.'); },
     getFlow: () => undefined,
     cancelLogin: async () => { throw new Error('Unexpected OAuth cancellation.'); },
@@ -107,8 +108,12 @@ it('wires feedbackProxy and export lock counters through upload telemetry, keeps
     getManagedUserInfo: async () => ({ kind: 'error', message: 'Unavailable in this test.' }),
     listManagedWorkspaces: async () => ({ kind: 'error', message: 'Unavailable in this test.' }),
     switchManagedWorkspace: async () => ({ kind: 'error', message: 'Unavailable in this test.' }),
+    listQuotaResetCards: async () => ({ kind: 'error', message: 'Unavailable in this test.' }),
+    getQuotaResetCardEligibility: async () => ({ kind: 'error', message: 'Unavailable in this test.' }),
+    useQuotaResetCard: async () => ({ kind: 'error', message: 'Unavailable in this test.' }),
     resolveTokenProvider: () => ({ getAccessToken: async () => token }),
     getCachedAccessToken: async () => token,
+    getTelemetryIdentity: async () => null,
     getRegion: () => 'mainland-cn',
     getRegionAsync: async () => 'mainland-cn',
   };
@@ -155,28 +160,24 @@ it('wires feedbackProxy and export lock counters through upload telemetry, keeps
   }));
   onTestFinished(() => exportSpy.mockRestore());
 
-  let storageAttempts = 0;
+  kimi.failNextStorage(serviceError(503, 'busy'));
   const realFetch = globalThis.fetch;
   const seenDispatchers: unknown[] = [];
   vi.stubGlobal('fetch', (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
-    const url = String(input instanceof Request ? input.url : input);
     const { dispatcher, ...rest } = (init ?? {}) as RequestInit & { dispatcher?: unknown };
     seenDispatchers.push(dispatcher);
-    if (url.includes('/storage/')) {
-      storageAttempts += 1;
-      if (storageAttempts === 1) return Promise.resolve(new Response('busy', { status: 503 }));
-    }
     return realFetch(input, rest);
   });
-  onTestFinished(() => { vi.unstubAllGlobals(); });
 
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   onTestFinished(() => { vi.useRealTimers(); });
+  vi.mocked(timerPromisesSetTimeout).mockClear();
   const attached = server.app.inject({
     method: 'POST', url: `/api/v1/feedback/${feedbackId}/attachments/session`, headers: authHeaders(server),
     payload: { session_id: sessionId },
   });
-  await vi.waitFor(() => expect(storageAttempts).toBe(1));
+  await vi.waitFor(() => expect(timerPromisesSetTimeout).toHaveBeenCalledWith(1_000, undefined, expect.anything()));
+  expect(kimi.requests('storage')).toHaveLength(1);
   await vi.advanceTimersByTimeAsync(1_000);
   const succeeded = await attached;
 
@@ -216,6 +217,8 @@ it('fails closed without direct requests when system proxy resolution rejects', 
   onTestFinished(() => rm(home, { recursive: true, force: true }));
   const oauth: IOAuthService = {
     _serviceBrand: undefined,
+    onDidChangeIdentity: () => ({ dispose: () => {} }),
+    notifyIdentityChanged: () => {},
     startLogin: async () => { throw new Error('Unexpected OAuth login.'); },
     getFlow: () => undefined,
     cancelLogin: async () => { throw new Error('Unexpected OAuth cancellation.'); },
@@ -226,8 +229,12 @@ it('fails closed without direct requests when system proxy resolution rejects', 
     getManagedUserInfo: async () => ({ kind: 'error', message: 'Unavailable in this test.' }),
     listManagedWorkspaces: async () => ({ kind: 'error', message: 'Unavailable in this test.' }),
     switchManagedWorkspace: async () => ({ kind: 'error', message: 'Unavailable in this test.' }),
+    listQuotaResetCards: async () => ({ kind: 'error', message: 'Unavailable in this test.' }),
+    getQuotaResetCardEligibility: async () => ({ kind: 'error', message: 'Unavailable in this test.' }),
+    useQuotaResetCard: async () => ({ kind: 'error', message: 'Unavailable in this test.' }),
     resolveTokenProvider: () => ({ getAccessToken: async () => token }),
     getCachedAccessToken: async () => token,
+    getTelemetryIdentity: async () => null,
     getRegion: () => 'mainland-cn',
     getRegionAsync: async () => 'mainland-cn',
   };
@@ -257,7 +264,6 @@ it('fails closed without direct requests when system proxy resolution rejects', 
   });
   const fetchSpy = vi.fn(globalThis.fetch);
   vi.stubGlobal('fetch', fetchSpy);
-  onTestFinished(() => { vi.unstubAllGlobals(); });
 
   const createdSession = await server.app.inject({
     method: 'POST', url: '/api/v1/sessions', headers: authHeaders(server), payload: { metadata: { cwd: home } },
@@ -313,6 +319,8 @@ it.each([
   try {
     const oauth: IOAuthService = {
       _serviceBrand: undefined,
+      onDidChangeIdentity: () => ({ dispose: () => {} }),
+      notifyIdentityChanged: () => {},
       startLogin: async () => { throw new Error('Unexpected OAuth login.'); },
       getFlow: () => undefined,
       cancelLogin: async () => { throw new Error('Unexpected OAuth cancellation.'); },
@@ -323,8 +331,12 @@ it.each([
       getManagedUserInfo: async () => ({ kind: 'error', message: 'Unavailable in this test.' }),
       listManagedWorkspaces: async () => ({ kind: 'error', message: 'Unavailable in this test.' }),
       switchManagedWorkspace: async () => ({ kind: 'error', message: 'Unavailable in this test.' }),
+      listQuotaResetCards: async () => ({ kind: 'error', message: 'Unavailable in this test.' }),
+      getQuotaResetCardEligibility: async () => ({ kind: 'error', message: 'Unavailable in this test.' }),
+      useQuotaResetCard: async () => ({ kind: 'error', message: 'Unavailable in this test.' }),
       resolveTokenProvider: () => ({ getAccessToken: async () => token }),
       getCachedAccessToken: async () => token,
+      getTelemetryIdentity: async () => null,
       getRegion: () => 'mainland-cn',
       getRegionAsync: async () => 'mainland-cn',
     };
@@ -452,11 +464,13 @@ type = "openai"
 base_url = "${managedBaseUrl}"
 api_key = "test-model-key"
 
-[secondary_model]
-default_model = "alternate"
+[secondary_model.models]
+alternate = ""
 `);
     const oauth: IOAuthService = {
       _serviceBrand: undefined,
+      onDidChangeIdentity: () => ({ dispose: () => {} }),
+      notifyIdentityChanged: () => {},
       startLogin: async () => { throw new Error('Unexpected OAuth login.'); },
       getFlow: () => undefined,
       cancelLogin: async () => { throw new Error('Unexpected OAuth cancellation.'); },
@@ -467,6 +481,9 @@ default_model = "alternate"
       getManagedUserInfo: async () => ({ kind: 'error', message: 'Unavailable in this test.' }),
       listManagedWorkspaces: async () => ({ kind: 'error', message: 'Unavailable in this test.' }),
       switchManagedWorkspace: async () => ({ kind: 'error', message: 'Unavailable in this test.' }),
+      listQuotaResetCards: async () => ({ kind: 'error', message: 'Unavailable in this test.' }),
+      getQuotaResetCardEligibility: async () => ({ kind: 'error', message: 'Unavailable in this test.' }),
+      useQuotaResetCard: async () => ({ kind: 'error', message: 'Unavailable in this test.' }),
       resolveTokenProvider: () => ({
         getAccessToken: async () => {
           if (!signedIn) throw new OAuthUnauthorizedError('Not signed in.');
@@ -474,6 +491,7 @@ default_model = "alternate"
         },
       }),
       getCachedAccessToken: async () => signedIn ? token : undefined,
+      getTelemetryIdentity: async () => null,
       getRegion: () => 'mainland-cn',
       getRegionAsync: async () => 'mainland-cn',
     };
@@ -494,6 +512,11 @@ default_model = "alternate"
     });
   });
 
+  beforeEach(() => {
+    vi.stubEnv('KIMI_CODE_BASE_URL', `${model.origin}/managed/v1`);
+    vi.stubEnv('KIMI_CODE_FEEDBACK_BASE_URL', `${kimi.baseUrl}/`);
+  });
+
   afterEach(() => {
     uploadEvents.length = 0;
     model.verify();
@@ -505,7 +528,6 @@ default_model = "alternate"
     await model.close();
     await kimi.close();
     if (home !== undefined) await rm(home, { recursive: true, force: true });
-    vi.unstubAllEnvs();
   });
 
   async function request<T>(method: string, path: string, body?: unknown, headers?: Record<string, string>): Promise<{ code: number; data: T }> {
@@ -638,7 +660,6 @@ default_model = "alternate"
     const slow = createKimiServices({ accessToken: token });
     vi.stubGlobal('fetch', slow.fetch);
     onTestFinished(async () => {
-      vi.unstubAllGlobals();
       await slow.close();
     });
     const submitted = await fetchSubmitFeedback(`${slow.baseUrl}/feedback`, token, { content: 'slow upload', version: '1.0.0', os: 'darwin', model: null });
@@ -673,7 +694,6 @@ default_model = "alternate"
     const slow = createKimiServices({ accessToken: token });
     vi.stubGlobal('fetch', slow.fetch);
     onTestFinished(async () => {
-      vi.unstubAllGlobals();
       await slow.close();
     });
     const submitted = await fetchSubmitFeedback(`${slow.baseUrl}/feedback`, token, { content: 'stalled upload', version: '1.0.0', os: 'win32', model: null });
@@ -710,7 +730,6 @@ default_model = "alternate"
     const slow = createKimiServices({ accessToken: token });
     vi.stubGlobal('fetch', slow.fetch);
     onTestFinished(async () => {
-      vi.unstubAllGlobals();
       await slow.close();
     });
     const submitted = await fetchSubmitFeedback(`${slow.baseUrl}/feedback`, token, { content: 'complete retry', version: '1.0.0', os: 'win32', model: null });
@@ -843,7 +862,6 @@ default_model = "alternate"
       seen.push({ url, dispatcher });
       return realFetch(input, rest);
     });
-    onTestFinished(() => { vi.unstubAllGlobals(); });
     const endpoint = new URL(`${backend.baseUrl}/feedback`);
     const stageDispatcher = { dispatch: vi.fn(), close: async () => {} };
     const resolveProxy = vi.fn(async (url: string) =>
@@ -889,7 +907,6 @@ default_model = "alternate"
       return backend.fetch(input, init);
     });
     onTestFinished(async () => {
-      vi.unstubAllGlobals();
       await backend.close();
     });
     const submitted = await fetchSubmitFeedback(`${backend.baseUrl}/feedback`, token, { content: 'proxied upload', version: '1.0.0', os: 'win32', model: null });
@@ -923,7 +940,6 @@ default_model = "alternate"
       return backend.fetch(input, init);
     });
     onTestFinished(async () => {
-      vi.unstubAllGlobals();
       await backend.close();
     });
     const submitted = await fetchSubmitFeedback(`${backend.baseUrl}/feedback`, token, { content: 'pac failover upload', version: '1.0.0', os: 'win32', model: null });
@@ -1096,34 +1112,9 @@ default_model = "alternate"
     const backend = await startKimiServices({ accessToken: token });
     onTestFinished(async () => { await backend.close(); });
 
-    const sockets = new Set<Socket>();
-    const track = (socket: Socket) => {
-      sockets.add(socket);
-      socket.once('close', () => sockets.delete(socket));
-    };
-    onTestFinished(() => {
-      for (const socket of sockets) socket.destroy();
-    });
-    const authorities: string[] = [];
-    const proxy = createServer();
-    proxy.on('connection', track);
-    proxy.on('connect', (req, clientSocket, head) => {
-      const authority = req.url ?? '';
-      authorities.push(authority);
-      const split = authority.lastIndexOf(':');
-      const upstream = connect(Number(authority.slice(split + 1)), '127.0.0.1', () => {
-        track(upstream);
-        clientSocket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
-        if (head.length > 0) upstream.write(head);
-        clientSocket.pipe(upstream);
-        upstream.pipe(clientSocket);
-      });
-      upstream.on('error', () => clientSocket.destroy());
-      clientSocket.on('error', () => upstream.destroy());
-    });
-    await new Promise<void>((resolve) => { proxy.listen(0, '127.0.0.1', () => resolve()); });
-    onTestFinished(async () => { await new Promise<void>((resolve) => { proxy.close(() => resolve()); }); });
-    const proxyUrl = `http://127.0.0.1:${(proxy.address() as AddressInfo).port}`;
+    const proxy = await startHttpProxy();
+    onTestFinished(() => proxy.close());
+    const proxyUrl = proxy.url;
 
     const deadServer = createNetServer();
     await new Promise<void>((resolve) => { deadServer.listen(0, '127.0.0.1', () => resolve()); });
@@ -1141,7 +1132,7 @@ default_model = "alternate"
     assert(directCreated.kind === 'ok');
     await directGateway.update(directCreated.feedbackId, { kind: 'cancel' });
     expect(directGateway.proxyUsed).toBe(false);
-    expect(authorities).toEqual([]);
+    expect(proxy.targets()).toEqual([]);
 
     const loopbackBypass = createPacProxyDispatcher([proxyUrl]);
     onTestFinished(async () => { await loopbackBypass?.close(); });
@@ -1150,14 +1141,14 @@ default_model = "alternate"
     assert(bypassCreated.kind === 'ok');
     await bypassGateway.update(bypassCreated.feedbackId, { kind: 'cancel' });
     expect(bypassGateway.proxyUsed).toBe(false);
-    expect(authorities).toEqual([]);
+    expect(proxy.targets()).toEqual([]);
 
     const envGateway = new FeedbackGateway(feedbackEndpoint, token, undefined, true);
     const envCreated = await fetchSubmitFeedback(`${backend.baseUrl}/feedback`, token, submitBody);
     assert(envCreated.kind === 'ok');
     await envGateway.update(envCreated.feedbackId, { kind: 'cancel' });
     expect(envGateway.proxyUsed).toBe(false);
-    expect(authorities).toEqual([]);
+    expect(proxy.targets()).toEqual([]);
 
     const proxied = createPacProxyDispatcher([proxyUrl, undefined], { noProxy: '' });
     onTestFinished(async () => { await proxied?.close(); });
@@ -1168,8 +1159,9 @@ default_model = "alternate"
     assert(submitted.kind === 'ok');
     await expect(proxiedGateway.upload(submitted.feedbackId, file)).resolves.toBe(1);
     expect(proxiedGateway.proxyUsed).toBe(true);
-    expect(authorities.length).toBeGreaterThanOrEqual(1);
-    expect(authorities.every((authority) => authority === `127.0.0.1:${backendPort}`)).toBe(true);
+    expect(proxy.targets().length).toBeGreaterThanOrEqual(1);
+    expect(proxy.targets().every((authority) => authority === `127.0.0.1:${backendPort}`)).toBe(true);
+    proxy.verify();
     backend.verify();
   });
 
@@ -1180,31 +1172,9 @@ default_model = "alternate"
     const backend = await startKimiServices({ accessToken: token });
     onTestFinished(async () => { await backend.close(); });
 
-    const sockets = new Set<Socket>();
-    const track = (socket: Socket) => {
-      sockets.add(socket);
-      socket.once('close', () => sockets.delete(socket));
-    };
-    onTestFinished(() => {
-      for (const socket of sockets) socket.destroy();
-    });
-    const proxy = createServer();
-    proxy.on('connection', track);
-    proxy.on('connect', (req, clientSocket, head) => {
-      const authority = req.url ?? '';
-      const split = authority.lastIndexOf(':');
-      const upstream = connect(Number(authority.slice(split + 1)), '127.0.0.1', () => {
-        track(upstream);
-        clientSocket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
-        if (head.length > 0) upstream.write(head);
-        clientSocket.pipe(upstream);
-        upstream.pipe(clientSocket);
-      });
-      upstream.on('error', () => clientSocket.destroy());
-      clientSocket.on('error', () => upstream.destroy());
-    });
-    await new Promise<void>((resolve) => { proxy.listen(0, '127.0.0.1', () => resolve()); });
-    const proxyUrl = `http://127.0.0.1:${(proxy.address() as AddressInfo).port}`;
+    const proxy = await startHttpProxy();
+    onTestFinished(() => proxy.close());
+    const proxyUrl = proxy.url;
 
     const feedbackEndpoint = new URL(`${backend.baseUrl}/feedback`);
     const cached = createPacProxyDispatcher([proxyUrl, undefined], { noProxy: '' });
@@ -1218,8 +1188,7 @@ default_model = "alternate"
     await expect(firstGateway.upload(firstCreated.feedbackId, file)).resolves.toBe(1);
     expect(firstGateway.proxyUsed).toBe(true);
 
-    for (const socket of sockets) socket.end();
-    await new Promise<void>((resolve) => { proxy.close(() => resolve()); });
+    await proxy.close();
 
     const secondCreated = await fetchSubmitFeedback(`${backend.baseUrl}/feedback`, token, submitBody);
     assert(secondCreated.kind === 'ok');
@@ -1472,15 +1441,7 @@ default_model = "alternate"
       },
     });
 
-    const realFetch = globalThis.fetch;
-    vi.stubGlobal('fetch', (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
-      const url = String(input instanceof Request ? input.url : input);
-      if (url.includes('/storage/')) {
-        return Promise.resolve(new Response('Private XML /Users/alice/private', { status: 403 }));
-      }
-      return realFetch(input, init);
-    });
-    onTestFinished(() => { vi.unstubAllGlobals(); });
+    kimi.failNextStorage(serviceError(403, 'Private XML /Users/alice/private'));
     const denied = await request('POST', path, { session_id: session.id });
     expect(denied.code).toBe(ErrorCode.INTERNAL_ERROR);
     expect(lastUploadEvent()).toMatchObject({
@@ -1592,7 +1553,7 @@ default_model = "alternate"
 
   function delegate(background = false): ReplyStep {
     return agent(
-      { description: 'Review example', prompt: 'Review the example.', run_in_background: background },
+      { description: 'Review example', prompt: 'Review the example.', model: 'alternate', run_in_background: background },
       { id: 'delegate', text: 'I will consult a helper.' },
     );
   }
@@ -1691,5 +1652,80 @@ default_model = "alternate"
       result.release();
     }
     await completedTurn(session.id, 'The helper has finished.');
+  });
+
+  it('forwards valid trimmed contact on global create and turn detail update, omits when absent, and rejects invalid or overlong values', async () => {
+    const omitted = await request<{ feedback_id: number }>('POST', '/feedback', {
+      kind: 'global',
+      source: 'user_menu',
+      category: 'bug',
+      content: 'Without contact',
+    });
+    expect(omitted.code).toBe(0);
+    expect(created().at(-1)).not.toHaveProperty('contact');
+
+    const withContact = await request<{ feedback_id: number }>('POST', '/feedback', {
+      kind: 'global',
+      source: 'user_menu',
+      category: 'suggestion',
+      content: 'With contact',
+      contact: '  user+test@example.com  ',
+    });
+    expect(withContact.code).toBe(0);
+    expect(created().at(-1)).toMatchObject({ content: 'With contact', contact: 'user+test@example.com' });
+
+    const invalidGlobal = await request('POST', '/feedback', {
+      kind: 'global',
+      source: 'user_menu',
+      category: 'bug',
+      content: 'Bad email',
+      contact: 'not-an-email',
+    });
+    expect(invalidGlobal.code).toBe(ErrorCode.VALIDATION_FAILED);
+
+    const overlongEmail = `${'a'.repeat(243)}@example.com`;
+    const tooLongGlobal = await request('POST', '/feedback', {
+      kind: 'global',
+      source: 'user_menu',
+      category: 'bug',
+      content: 'Overlong email',
+      contact: overlongEmail,
+    });
+    expect(tooLongGlobal.code).toBe(ErrorCode.VALIDATION_FAILED);
+
+    const updateOmitted = await request<{ feedback_id: number }>('PATCH', `/feedback/${withContact.data.feedback_id}`, {
+      kind: 'details',
+      reasons: ['incorrect'],
+      content: 'No contact update',
+    });
+    expect(updateOmitted.code).toBe(0);
+    expect(updates().at(-1)).not.toHaveProperty('contact');
+
+    const updateWithContact = await request<{ feedback_id: number }>('PATCH', `/feedback/${withContact.data.feedback_id}`, {
+      kind: 'details',
+      reasons: ['incorrect'],
+      content: 'With contact update',
+      contact: '  reply@example.com  ',
+    });
+    expect(updateWithContact.code).toBe(0);
+    expect(updates().at(-1)).toMatchObject({
+      feedback_id: withContact.data.feedback_id,
+      content: 'With contact update',
+      contact: 'reply@example.com',
+    });
+
+    const invalidUpdate = await request('PATCH', `/feedback/${withContact.data.feedback_id}`, {
+      kind: 'details',
+      reasons: ['incorrect'],
+      contact: 'bad-email',
+    });
+    expect(invalidUpdate.code).toBe(ErrorCode.VALIDATION_FAILED);
+
+    const tooLongUpdate = await request('PATCH', `/feedback/${withContact.data.feedback_id}`, {
+      kind: 'details',
+      reasons: ['incorrect'],
+      contact: overlongEmail,
+    });
+    expect(tooLongUpdate.code).toBe(ErrorCode.VALIDATION_FAILED);
   });
 });

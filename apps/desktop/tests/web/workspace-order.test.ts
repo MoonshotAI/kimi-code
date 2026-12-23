@@ -8,7 +8,7 @@ import {
   reconcileWorkspaceOrder,
   sortByWorkspaceOrder,
   sortWorkspacesByRecent,
-} from '@moonshot-ai/app-core/lib';
+} from '../../src/renderer/core/lib';
 
 describe('reconcileWorkspaceOrder', () => {
   it('returns null for an empty current set so a not-yet-loaded state never wipes the order', () => {
@@ -127,10 +127,6 @@ describe('reconcileWorkspaceOrder initialRank', () => {
       'ws-1',
       'ws-2',
     ]);
-  });
-
-  it('keeps the legacy wire-order snapshot when no rank is provided', () => {
-    expect(reconcileWorkspaceOrder(['ws-2', 'ws-1'], [])).toEqual(['ws-2', 'ws-1']);
   });
 });
 

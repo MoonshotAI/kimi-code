@@ -25,7 +25,7 @@ import {
   traceToJsonl,
   traceVersion,
   traceWsIn,
-} from '@moonshot-ai/app-client/trace';
+} from '../../src/renderer/client/lib/trace';
 import { isBenignWindowError, markRendererRunning, reportRendererError } from '../../src/renderer/debug/rendererErrors';
 
 configureTrace({
@@ -312,7 +312,6 @@ describe('renderer error telemetry', () => {
 
   afterEach(() => {
     dispose();
-    vi.unstubAllGlobals();
   });
 
   function windowError(message: string, error: Error | null = null): void {
