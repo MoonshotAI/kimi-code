@@ -1,4 +1,4 @@
-import { mkdir } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 
 import { dirname } from 'pathe';
 import lockfile from 'proper-lockfile';
@@ -71,6 +71,7 @@ export class McpOAuthStoreAdapter implements IMcpOAuthStore {
     const target = this.storage.pathFor(LOCK_SCOPE, `mcp-${key}`);
     if (target === undefined) return async () => {};
     await mkdir(dirname(target), { recursive: true });
+    await writeFile(target, '', { flag: 'a' });
     const release = await lockfile.lock(target, {
       retries: { retries: 600, factor: 1, minTimeout: 100, maxTimeout: 100 },
       stale: 5_000,

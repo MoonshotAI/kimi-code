@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, utimes } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, rm, utimes } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -108,6 +108,37 @@ describe('McpOAuthStoreAdapter shared by several processes', () => {
       expect(await provider.tokens()).toMatchObject({ refresh_token: 'refresh-1' });
     }
     await issuer.close();
+  });
+
+  const client = (clientId: string) => ({ client_id: clientId, redirect_uris: ['http://127.0.0.1:1/callback'] });
+
+  it('refreshes with the client of the newest login when another process logged in again', async () => {
+    const early = await startProcess();
+    await early.saveClientInformation(client('client-old'));
+    await early.saveTokens({ access_token: 'access-0', refresh_token: 'refresh-0', token_type: 'Bearer' });
+    const later = await startProcess();
+    later.setRedirectUrl(new URL('http://127.0.0.1:2/callback'));
+    await later.saveClientInformation(client('client-new'));
+
+    expect(await early.clientInformation()).toMatchObject({ client_id: 'client-old' });
+
+    await later.saveTokens({ access_token: 'access-1', refresh_token: 'refresh-1', token_type: 'Bearer' });
+
+    expect(await early.clientInformation()).toMatchObject({ client_id: 'client-new' });
+  });
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('fails at once when the lock cannot be created', async () => {
+    const provider = await startProcess();
+    const lockDir = join(home, 'oauth');
+    await mkdir(lockDir);
+    await chmod(lockDir, 0o555);
+    try {
+      await expect(
+        provider.saveTokens({ access_token: 'access-0', refresh_token: 'refresh-0', token_type: 'Bearer' }),
+      ).rejects.toMatchObject({ code: 'EACCES' });
+    } finally {
+      await chmod(lockDir, 0o755);
+    }
   });
 
   it('takes over from a process that died while refreshing', async () => {
