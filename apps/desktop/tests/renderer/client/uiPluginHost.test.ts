@@ -15,6 +15,11 @@ import {
 } from '@moonshot-ai/app-composer/runtime';
 import { composerSessionScope } from '@moonshot-ai/app-core/lib';
 import { PLUGIN_BRIDGE_JS } from '../../../../../packages/kap-server/src/services/plugins/pluginBridgeRuntime';
+import { initClientApi } from '../../../src/renderer/client/client/api';
+import { setKimiClientDeps } from '../../../src/renderer/client/client/deps';
+import { getRequestedPluginDetailsFocus } from '../../../src/renderer/client/composables/plugins/pluginDetailsFocus';
+import { buildPluginTabPresentation } from '../../../src/renderer/client/composables/usePanelTabs';
+import { __resetPluginsForTests, usePlugins } from '../../../src/renderer/client/composables/plugins/usePlugins';
 import {
   __resetUiPluginHostForTests,
   appendReferencedPluginItems,
