@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { goalStore, sessionsStore, warningsStore } from '../../../src/renderer/client/stores';
 import { appSession } from '../../../src/renderer/client/testing';
+import { setComposerKeymapResolver } from '../../../src/renderer/client/contracts';
 import { setSessionMentions } from '../../../src/renderer/core/composables';
 import type { AppSkill } from '../../../src/renderer/core/api';
 import {
@@ -20,6 +21,7 @@ import { accessibleName, containing, msg, press, queryAllByRole, screen, settle,
 beforeEach(() => installComposerBrowser());
 afterEach(() => {
   setSessionMentions(false);
+  setComposerKeymapResolver(null);
   warningsStore().warnings = [];
   closeComposer();
   vi.useRealTimers();
@@ -56,6 +58,8 @@ const pick = async (name: string): Promise<void> => {
 };
 const placeholder = () => field().getAttribute('aria-placeholder');
 const image = (name: string) => new File([name], name, { type: 'image/png' });
+const pictures = () => queryAllByRole(document.body, 'listitem').map(accessibleName);
+const uploadFile = async ({ file, name = '' }: { file: Blob; name?: string }) => ({ id: `id-${name}`, name, mediaType: file.type, size: file.size });
 
 describe('the / menu', () => {
   it('moves through the commands and wraps, and Escape keeps what was typed', async () => {
@@ -159,6 +163,12 @@ describe('the / menu', () => {
     await page.type('/plan');
     await pressKey('Enter');
     expect(placeholder()).toBe(msg('status.planPlaceholder'));
+    await page.type('/plan');
+    await pressKey('Enter');
+    expect(placeholder()).toBe(msg('status.planPlaceholder'));
+    await page.type('/goal');
+    await pick('goal');
+    expect(placeholder()).toBe(msg('status.goalPlaceholder'));
     await page.type('/goal');
     await pick('goal');
     expect(placeholder()).toBe(msg('status.goalPlaceholder'));
@@ -221,10 +231,24 @@ describe('commands sent as a message', () => {
     expect(textOf(field())).toBe('/undo the last one');
     expect(page.on.command).not.toHaveBeenCalled();
     expect(page.on.submit).not.toHaveBeenCalled();
+    page.composer.fillDraft('');
+    await settle();
+    await pressKey('ArrowUp');
+    expect(textOf(field())).toBe('');
+  });
+
+  it('keeps every document of the message when a mode is turned on between them', async () => {
+    const page = await open({ api: { uploadFile } });
+    await dropFiles([new File(['x'], 'notes.txt', { type: 'text/plain' }), new File(['y'], 'spec.txt', { type: 'text/plain' })]);
+    await send(page, `${page.text()} /plan`);
+    await eventually(() => expect(placeholder()).toBe(msg('status.planPlaceholder')));
+    expect(textOf(field())).toBe('notes.txt spec.txt');
+    await page.type('compare');
+    await pressKey('Enter');
+    expect(page.on.submit.mock.lastCall?.[0].attachments?.map((attachment) => attachment.fileId)).toEqual(['id-notes.txt', 'id-spec.txt']);
   });
 
   it('turns modes on and keeps the attached files for the message that follows', async () => {
-    const uploadFile = async ({ file, name = '' }: { file: Blob; name?: string }) => ({ id: `id-${name}`, name, mediaType: file.type, size: file.size });
     const page = await open({ api: { uploadFile } });
     await dropFiles([new File(['x'], 'notes.txt', { type: 'text/plain' }), image('a.png')]);
     await page.type(' /plan ');
@@ -259,7 +283,6 @@ describe('commands sent as a message', () => {
   });
 
   it('starts a new session with /new and carries the attached files over', async () => {
-    const uploadFile = async ({ file, name = '' }: { file: Blob; name?: string }) => ({ id: `id-${name}`, name, mediaType: file.type, size: file.size });
     const api = { uploadFile, getFileBlob: async () => new Blob(['x']) };
     const page = await open({ api });
     await dropFiles([new File(['x'], 'notes.txt', { type: 'text/plain' }), image('a.png')]);
@@ -275,6 +298,21 @@ describe('commands sent as a message', () => {
     expect(textOf(field())).toMatch(/^notes\.txt\s*\u200b?$/);
     await pressKey('Enter');
     expect(back.on.submit.mock.lastCall?.[0].attachments?.map((attachment) => attachment.fileId)).toEqual(['id-notes.txt', 'id-a.png']);
+  });
+
+  it('keeps a picture without any text in the session that /new leaves', async () => {
+    const api = { uploadFile, getFileBlob: async () => new Blob(['x']) };
+    const page = await open({ api });
+    await dropFiles([image('a.png')]);
+    await eventually(() => expect(pictures()).toHaveLength(1));
+    await send(page, '/new');
+    expect(page.on.command).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ cmd: '/new', attachments: [] }));
+    expect(pictures()).toHaveLength(1);
+    page.unmount();
+    const back = await open({ api, sessionId: page.sessionId });
+    expect(pictures()).toHaveLength(1);
+    await pressKey('Enter');
+    expect(back.on.submit.mock.lastCall?.[0].attachments?.map((attachment) => attachment.fileId)).toEqual(['id-a.png']);
   });
 
   it('turns Plugin Dev mode on from a typed command, also while the agent works', async () => {
@@ -372,7 +410,6 @@ describe('the @ menu', () => {
   });
 
   it('offers what is already attached, by its number or by its name', async () => {
-    const uploadFile = async ({ file, name = '' }: { file: Blob; name?: string }) => ({ id: `id-${name}`, name, mediaType: file.type, size: file.size });
     const page = await open({ api: { uploadFile } });
     await dropFiles([image('login.png'), image('logout.png'), new File(['x'], 'spec.txt', { type: 'text/plain' })]);
     await page.type(' @');
@@ -488,7 +525,6 @@ describe('earlier messages', () => {
   });
 
   it('bring their pictures along, and are kept for the next visit', async () => {
-    const uploadFile = async ({ file, name = '' }: { file: Blob; name?: string }) => ({ id: `id-${name}`, name, mediaType: file.type, size: file.size });
     const api = { uploadFile, getFileBlob: async () => new Blob(['x']) };
     const page = await open({ api });
     await dropFiles([image('a.png')]);
@@ -505,12 +541,45 @@ describe('earlier messages', () => {
     expect(textOf(field())).toBe('look');
     expect(accessibleName(screen.getByRole('listitem'))).toContain('a.png');
     await eventually(() => expect(screen.getByRole('listitem').querySelector('img')?.src).toMatch(/^blob:/));
+    await pressKey('ArrowDown');
+    expect(textOf(field())).toBe('sent from the queue');
+    expect(pictures()).toEqual([]);
+    await pressKey('ArrowUp');
+    expect(textOf(field())).toBe('look');
+    expect(pictures()).toEqual([expect.stringContaining('a.png')]);
     await pressKey('Enter');
     expect(again.on.submit.mock.lastCall?.[0].attachments?.map((attachment) => attachment.fileId)).toEqual(['id-a.png']);
   });
 
+  it('are only looked at: a session left while one is shown comes back with an empty field', async () => {
+    const api = { uploadFile, getFileBlob: async () => new Blob(['x']) };
+    const page = await open({ api });
+    await dropFiles([image('a.png')]);
+    await page.type('look');
+    await pressKey('Enter');
+    await pressKey('ArrowUp');
+    expect(textOf(field())).toBe('look');
+    expect(pictures()).toHaveLength(1);
+    page.unmount();
+
+    const again = await open({ api, sessionId: page.sessionId });
+    expect(textOf(field())).toBe('');
+    expect(pictures()).toEqual([]);
+    await pressKey('ArrowUp');
+    expect(textOf(field())).toBe('look');
+    await pressKey('ArrowDown');
+    expect(pictures()).toEqual([]);
+
+    await dropFiles([image('b.png')]);
+    expect((await pressKey('ArrowUp')).defaultPrevented).toBe(false);
+    expect(textOf(field())).toBe('');
+    expect(pictures()).toEqual([expect.stringContaining('b.png')]);
+    again.unmount();
+    await open({ api, sessionId: page.sessionId });
+    expect(pictures()).toEqual([expect.stringContaining('b.png')]);
+  });
+
   it('are put away when the user looks at another session, and the empty draft is back afterwards', async () => {
-    const uploadFile = async ({ file, name = '' }: { file: Blob; name?: string }) => ({ id: `id-${name}`, name, mediaType: file.type, size: file.size });
     const page = await open({ api: { uploadFile, getFileBlob: async () => new Blob(['x']) } });
     sessionsStore().sessions = [...sessionsStore().sessions, appSession({ id: 'elsewhere', workspaceId: WORKSPACE })];
     await dropFiles([image('a.png')]);
@@ -541,6 +610,23 @@ describe('the text of the message', () => {
     expect(page.on.submit).not.toHaveBeenCalled();
     await pressKey('Enter');
     expect(page.on.submit.mock.lastCall?.[0].text).toBe('one\ntwo');
+  });
+
+  it('follows the keys the user has chosen for sending and for a new line', async () => {
+    const only = (wanted: { ctrlKey?: boolean; shiftKey?: boolean }) => ({
+      matches: (event: KeyboardEvent) => event.key === 'Enter' && event.ctrlKey === (wanted.ctrlKey ?? false) && event.shiftKey === (wanted.shiftKey ?? false),
+    });
+    setComposerKeymapResolver((action) => ({ send: only({ ctrlKey: true }), newline: only({}), swallow: only({ shiftKey: true }) })[action]);
+    const page = await open();
+    await page.type('one');
+    await pressKey('Enter');
+    await page.type('two');
+    await pressKey('Enter', { shiftKey: true });
+    await page.type(' and more');
+    expect(page.text()).toBe('one\ntwo and more');
+    expect(page.on.submit).not.toHaveBeenCalled();
+    await pressKey('Enter', { ctrlKey: true });
+    expect(page.on.submit.mock.calls.map(([payload]) => payload.text)).toEqual(['one\ntwo and more']);
   });
 
   it('is kept in front of words that are added from elsewhere', async () => {
@@ -628,6 +714,12 @@ describe('on a phone', () => {
     await pressIn(search('composer.slashSearchPlaceholder'), 'Escape');
     await eventually(() => expect(sheet('composer.slashSheetTitle')).toBeNull());
     expect(page.text()).toBe('see [readme.md](src/readme.md) /');
+    page.composer.fillDraft('');
+    await settle();
+    await page.type('@');
+    await pressIn(search('composer.mentionSearchPlaceholder'), 'Escape');
+    await eventually(() => expect(sheet('composer.mentionSheetTitle')).toBeNull());
+    expect(page.text()).toBe('@');
     expect(page.on.submit).not.toHaveBeenCalled();
   });
 

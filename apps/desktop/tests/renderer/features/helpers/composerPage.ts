@@ -161,6 +161,10 @@ export async function openComposer(options: ComposerPageOptions = {}) {
     sessionId,
     type,
     text: () => editor().getText(),
+    erase: async (start: number, end: number): Promise<void> => {
+      editor().replaceTextRange({ start, end }, '');
+      await settle();
+    },
     placeCaret: async (offset: number): Promise<void> => {
       editor().setSelectionRange(offset, offset);
       await settle();

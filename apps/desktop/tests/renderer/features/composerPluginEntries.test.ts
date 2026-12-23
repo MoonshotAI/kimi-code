@@ -10,7 +10,7 @@ import {
   type PluginMessagePortLike,
 } from '../../../src/renderer/client/plugins';
 import { warningsStore } from '../../../src/renderer/client/stores';
-import { closeComposer, eventually, field, installComposerBrowser, openComposer, pressKey } from './helpers/composerPage';
+import { closeComposer, dropFiles, eventually, field, installComposerBrowser, openComposer, pressKey } from './helpers/composerPage';
 import { msg, queryAllByRole, screen, settle, textOf } from './helpers/dom';
 
 interface PluginContext {
@@ -78,6 +78,11 @@ afterEach(async () => {
 const suggestFiles = async () => ({ truncated: false, items: [{ path: 'src/board.ts', name: 'board.ts', kind: 'file' as const, score: 1, matchPositions: [] }] });
 const nameOf = (option: Element | undefined) => option?.querySelector('.slash-name, .mention-name')?.textContent;
 const optionNames = () => queryAllByRole(document.body, 'option').map(nameOf);
+const highlighted = () => queryAllByRole(document.body, 'option').filter((option) => option.getAttribute('aria-selected') === 'true').map(nameOf);
+const backToMentions = async (): Promise<void> => {
+  screen.getByRole('button', { name: msg('mention.backToMentions') }).dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+  await settle();
+};
 const pick = async (name: string): Promise<void> => {
   const found = queryAllByRole(document.body, 'option').find((option) => nameOf(option) === name);
   if (found === undefined) throw new Error(`No entry ${name} in ${optionNames().join(', ')}`);
@@ -117,6 +122,24 @@ describe('commands of a UI plugin in the composer', () => {
     await pressKey('ArrowUp');
     expect(textOf(field())).toBe('/board-sync again');
     for (const sent of [page.on.submit, page.on.steer, page.on.command]) expect(sent).not.toHaveBeenCalled();
+  });
+
+  it('come back with ArrowUp together with the document they were given', async () => {
+    const page = await openComposer({ api: { uploadFile: async ({ file, name = '' }) => ({ id: `id-${name}`, name, mediaType: file.type, size: file.size }) } });
+    const run = vi.fn(async (_args: string) => {});
+    await connectBoard(run);
+    await page.type('/board-sync ');
+    await dropFiles([new File(['x'], 'notes.txt', { type: 'text/plain' })]);
+    await pressKey('Escape');
+    await pressKey('Enter');
+    await eventually(() => expect(run).toHaveBeenCalledTimes(1));
+    expect(textOf(field())).toBe('notes.txt');
+    await page.erase(0, page.text().length);
+    await pressKey('ArrowUp');
+    expect(textOf(field())).toBe('/board-sync notes.txt');
+    await page.erase(0, '/board-sync'.length);
+    await pressKey('Enter');
+    expect(page.on.submit.mock.lastCall?.[0].attachments?.map((attachment) => attachment.fileId)).toEqual(['id-notes.txt']);
   });
 
   it('tell the user why they failed, from the menu and from a typed line', async () => {
@@ -184,6 +207,77 @@ describe('mentions of a UI plugin in the composer', () => {
     await settle();
     expect(optionNames()).toEqual(['Fix login', 'Read the log']);
     expect(screen.queryByText(msg('mention.searching'))).toBeNull();
+  });
+
+  it('keep the item reached with the arrow keys highlighted when the matches of new words arrive in another order', async () => {
+    const answers = new Map<string, (tasks: Array<{ id: string; label: string }>) => void>();
+    const page = await openComposer({ api: { suggestFiles } });
+    await connectBoards((query) => new Promise((resolve) => { answers.set(query, resolve); }));
+    await page.type('@');
+    await eventually(() => expect(optionNames()).toEqual(['Board tasks', 'board.ts']));
+    await pick('Board tasks');
+    await eventually(() => expect(answers.size).toBe(1));
+    const [tests, login, log] = ['Write tests', 'Fix login', 'Read the log'].map((label, index) => ({ id: `task-${index + 1}`, label }));
+    answers.get('')!([tests!, login!, log!]);
+    await eventually(() => expect(optionNames()).toEqual(['Write tests', 'Fix login', 'Read the log']));
+    expect(highlighted()).toEqual(['Write tests']);
+    await pressKey('ArrowDown');
+    expect(highlighted()).toEqual(['Fix login']);
+    await page.type('t');
+    expect(highlighted()).toEqual(['Write tests']);
+    await pressKey('ArrowDown');
+    await pressKey('ArrowDown');
+    expect(highlighted()).toEqual(['Read the log']);
+    await eventually(() => expect(answers.size).toBe(2));
+    answers.get('t')!([{ id: 'task-4', label: 'Test the board' }, log!, tests!]);
+    await eventually(() => expect(optionNames()).toEqual(['Test the board', 'Read the log', 'Write tests']));
+    expect(highlighted()).toEqual(['Read the log']);
+    await pressKey('Tab');
+    expect(textOf(field())).toBe('Read the log');
+  });
+
+  it('look the typed words up among the files only after the user goes back to them', async () => {
+    const asked: string[] = [];
+    const page = await openComposer({ api: { suggestFiles: async (_workspace, { query }) => {
+      asked.push(query);
+      return suggestFiles();
+    } } });
+    await connectBoards(async () => [{ id: 'task-1', label: 'Write tests' }]);
+    await page.type('@');
+    await eventually(() => expect(optionNames()).toEqual(['Board tasks', 'board.ts']));
+    await pick('Board tasks');
+    await eventually(() => expect(optionNames()).toEqual(['Write tests']));
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    await page.type('boa');
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(asked).toEqual(['']);
+    await backToMentions();
+    await vi.advanceTimersByTimeAsync(1_000);
+    vi.useRealTimers();
+    expect(asked).toEqual(['', 'boa']);
+    await eventually(() => expect(optionNames()).toEqual(['board.ts', 'Board tasks']));
+    expect(textOf(field())).toBe('@boa');
+  });
+
+  it('never show the items of one list in another one that is still searching', async () => {
+    const page = await openComposer({ api: { suggestFiles } });
+    await connectBoards(async () => [{ id: 'task-1', label: 'Write tests' }]);
+    const crew = await connectPlugin('acme-crew', 'Acme Crew');
+    crew.composer.registerMention({ id: 'people', title: 'Crew', search: () => new Promise(() => {}), resolve: async (id) => id });
+    await page.type('@');
+    await eventually(() => expect(optionNames()).toEqual(['Board tasks', 'Crew', 'board.ts']));
+    const openTasksThenLeave = async (leave: () => Promise<void> | void): Promise<void> => {
+      await pick('Board tasks');
+      await eventually(() => expect(optionNames()).toEqual(['Write tests']));
+      await leave();
+      await eventually(() => expect(optionNames()).toContain('Crew'));
+      await pick('Crew');
+      expect(optionNames()).toEqual([]);
+      expect(screen.getByText(msg('mention.searching'))).toBeDefined();
+    };
+    await openTasksThenLeave(backToMentions);
+    await backToMentions();
+    await openTasksThenLeave(() => teardownUiPlugin('acme-board'));
   });
 
   it('go back to files with Backspace, show no match when the search fails, and leave when the plugin stops', async () => {

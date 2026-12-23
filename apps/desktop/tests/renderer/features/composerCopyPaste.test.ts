@@ -42,6 +42,16 @@ function pointAt(fragment: string, offset: number): void {
   Object.defineProperty(document, 'caretPositionFromPoint', { configurable: true, value: () => ({ offsetNode: node, offset }) });
 }
 
+async function selectText(from: [Node, number], to: [Node, number]): Promise<void> {
+  const range = document.createRange();
+  range.setStart(...from);
+  range.setEnd(...to);
+  window.getSelection()!.removeAllRanges();
+  window.getSelection()!.addRange(range);
+  document.dispatchEvent(new Event('selectionchange'));
+  await settle();
+}
+
 async function dropText(data: Record<string, string>): Promise<Event> {
   const event = Object.assign(new MouseEvent('drop', { bubbles: true, cancelable: true, clientX: 5, clientY: 5 }), { dataTransfer: transfer(data) });
   field().dispatchEvent(event);
@@ -57,6 +67,20 @@ const withUploads = (): Pick<ComposerPageOptions, 'api'> => ({
 });
 
 describe('dragging text into the message', () => {
+  it('moves words dragged to another place in the message instead of doubling them', async () => {
+    const page = await openComposer();
+    await page.type('first second');
+    const words = field().querySelector('p')!.firstChild!;
+    await selectText([words, 0], [words, 'first '.length]);
+    pointAt('first second', 2);
+    const data = transfer();
+    field().dispatchEvent(Object.assign(new MouseEvent('dragstart', { bubbles: true, cancelable: true, clientX: 5, clientY: 5 }), { dataTransfer: data }));
+    pointAt('first second', 'first second'.length);
+    field().dispatchEvent(Object.assign(new MouseEvent('drop', { bubbles: true, cancelable: true, clientX: 5, clientY: 5 }), { dataTransfer: data }));
+    await settle();
+    expect(page.text()).toBe('secondfirst ');
+  });
+
   it('puts it where it is dropped and keeps a mentioned file a mention', async () => {
     const page = await openComposer();
     await page.type('explain now');
@@ -137,12 +161,13 @@ describe('copying and pasting inside the message', () => {
     expect(nothing.defaultPrevented).toBe(false);
     expect(data.getData('text/plain')).toBe('older copy');
 
-    const range = document.createRange();
-    range.selectNodeContents(field().querySelector('p')!);
-    window.getSelection()!.removeAllRanges();
-    window.getSelection()!.addRange(range);
-    document.dispatchEvent(new Event('selectionchange'));
-    await settle();
+    const paragraph = field().querySelector('p')!;
+    const marked = () => ['[data-quote-text]', '[data-attachment-id]'].map((pill) => field().querySelector(pill)!.classList.contains('pill-in-selection'));
+    await selectText([paragraph, 0], [paragraph, paragraph.childNodes.length]);
+    expect(marked()).toEqual([true, true]);
+    await selectText([paragraph, 0], [field().querySelector('.quote-pill-name')!.firstChild!, 3]);
+    expect(marked()).toEqual([true, false]);
+    await selectText([paragraph, 0], [paragraph, paragraph.childNodes.length]);
     expect((await clipboard('copy', field(), data)).defaultPrevented).toBe(true);
     expect(page.text()).toBe(before);
     expect(data.getData('text/plain')).toContain('const a = 1;');
@@ -157,6 +182,28 @@ describe('copying and pasting inside the message', () => {
     const [sent] = page.on.submit.mock.lastCall!;
     expect(sent.text).toContain('const a = 1;');
     expect(sent.attachments?.map((attachment) => attachment.fileId)).toEqual(['id-notes.txt']);
+  });
+});
+
+describe('copying to another session', () => {
+  it('takes the document and the quote of a copied passage along', async () => {
+    const page = await openComposer(withUploads());
+    page.composer.insertQuote('const a = 1;', 'rename this', 'src/main.ts');
+    await settle();
+    await dropFiles([new File(['n'], 'notes.txt', { type: 'text/plain' })]);
+    const shown = textOf(field());
+    const paragraph = field().querySelector('p')!;
+    await selectText([paragraph, 0], [paragraph, paragraph.childNodes.length]);
+    const data = transfer();
+    expect((await clipboard('copy', field(), data)).defaultPrevented).toBe(true);
+    page.unmount();
+
+    const other = await openComposer(withUploads());
+    await clipboard('paste', field(), data);
+    expect(textOf(field())).toBe(shown);
+    expect(field().querySelectorAll('[data-quote-text]')).toHaveLength(1);
+    expect([...field().querySelectorAll<HTMLElement>('[data-attachment-id]')].map((pill) => pill.dataset.attachmentName)).toEqual(['notes.txt']);
+    expect(other.sessionId).not.toBe(page.sessionId);
   });
 });
 
@@ -197,6 +244,14 @@ describe('copying from a sent message', () => {
     await clipboard('paste', field(), data);
     expect(page.text().trimEnd()).toBe('[guide.md](docs/guide.md) with [Release notes](https://example.com/docs)');
     expect(textOf(field())).toContain('guide.md with Release notes (https://example.com/docs)');
+
+    const words = [...message.querySelectorAll('*')].flatMap((node) => [...node.childNodes]).find((node) => node.nodeType === Node.TEXT_NODE && node.textContent === ' with ')!;
+    select(nameNode(message, 'guide.md'), 3, words, 5);
+    await clipboard('copy', message.firstElementChild!, data);
+    expect(data.getData('text/plain')).toBe('[guide.md](docs/guide.md) with');
+    select(words, 1, nameNode(message, 'Release notes'), 4);
+    await clipboard('copy', message.firstElementChild!, data);
+    expect(data.getData('text/plain')).toBe('with [Release notes](https://example.com/docs)');
   });
 
   it('takes only the words when no reference is selected', async () => {

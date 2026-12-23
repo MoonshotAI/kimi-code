@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { usePasteImageAutoMention } from '../../../src/renderer/client/composables';
 import { warningsStore } from '../../../src/renderer/client/stores';
-import { attachmentDraftStorageKey } from '../../../src/renderer/core/lib';
+import { attachmentDraftStorageKey, draftAttachmentsStorageKey, draftStorageKey } from '../../../src/renderer/core/lib';
 import {
   closeComposer,
   dropFiles,
@@ -73,6 +73,11 @@ const sent = (page: { on: { submit: { mock: { lastCall?: [{ text: string; attach
   text: page.on.submit.mock.lastCall?.[0].text,
   files: page.on.submit.mock.lastCall?.[0].attachments?.map((attachment) => attachment.fileId),
 });
+const pictureOf = (name: string) => thumb(name).querySelector('img')?.getAttribute('src');
+const removeItem = async (label: string): Promise<void> => {
+  screen.getByRole('button', { name: msg('composer.removeNamed', { name: label }) }).click();
+  await settle();
+};
 const mention = (label: string, index: number) => `[${label}](kimi-code-composer://attachments/${index})`;
 const mediaMention = (label: string, index: number) => `[${label}](kimi-code-composer://attachments/m${index})`;
 
@@ -158,6 +163,16 @@ describe('attaching files to a message', () => {
     expect(textOf(field())).toBe('read first.txt this last.txt');
   });
 
+  it('keeps the name of a file that was copied on the disk, also when it has no ending', async () => {
+    vi.stubGlobal('kimiDesktop', { getPathForFile: (file: File) => `/work/${file.name}` });
+    const page = await openWithUploads();
+    field().focus();
+    await pasteFiles([new File(['all:'], 'Makefile')]);
+    expect(textOf(field())).toBe('Makefile');
+    await pressKey('Enter');
+    expect(sent(page).files).toEqual(['id-Makefile']);
+  });
+
   it('writes the picture into the text at the cursor when the user turned that on', async () => {
     usePasteImageAutoMention().setPasteImageAutoMention(true);
     const page = await openWithUploads();
@@ -204,6 +219,24 @@ describe('attaching files to a message', () => {
     await eventually(() => expect(thumbs()).toEqual([`a.png ${msg('composer.uploading')}`, 'b.png']));
     pending[0]!();
     await eventually(() => expect(thumbs()).toEqual(['a.png', 'b.png']));
+  });
+
+  it('waits for the file of a side chat before the question is sent', async () => {
+    let finish = (): void => {};
+    const uploading = new Promise<void>((resolve) => { finish = resolve; });
+    const page = await openWithUploads({
+      props: { variant: 'side-chat' },
+      api: { uploadFile: async (input) => { await uploading; return stored(input); } },
+    });
+    await dropFiles([image('a.png')]);
+    await page.type('what is this?');
+    await pressKey('Enter');
+    expect(page.on.submit).not.toHaveBeenCalled();
+    expect(textOf(field())).toBe('what is this?');
+    finish();
+    await eventually(() => expect(thumbs()).toEqual(['a.png']));
+    await pressKey('Enter');
+    expect(sent(page)).toEqual({ text: 'what is this?', files: ['id-a.png'] });
   });
 
   it('puts a file into the message from outside the field and keeps typing there', async () => {
@@ -323,6 +356,9 @@ describe('arranging pictures', () => {
     await altArrow('one.mp4', 'ArrowLeft');
     await altArrow('two.png', 'ArrowRight');
     await altArrow('three.png', 'ArrowLeft', false);
+    screen.getByRole('button', { name: msg('composer.removeNamed', { name: 'Video 1' }) })
+      .dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', altKey: true, bubbles: true, cancelable: true }));
+    await settle();
     expect(thumbs()).toEqual(['one.mp4', 'three.png', 'two.png']);
     await altArrow('one.mp4', 'ArrowRight');
     field().focus();
@@ -354,6 +390,26 @@ describe('arranging pictures', () => {
     expect(screen.getByRole('button', { name: msg('composer.removeNamed', { name: 'Video 2' }) })).toBeDefined();
     await pressKey('Enter');
     expect(sent(page).files).toEqual(['id-two.png', 'id-one.mp4', 'id-three.png']);
+  });
+
+  it('keeps hold of a dragged picture when another finger is lifted or another key is pressed', async () => {
+    await openWithUploads();
+    await drop();
+    for (const interrupt of [
+      () => { pointer('pointerup', window, 90, 30, { pointerId: 9 }); },
+      () => { pointer('pointercancel', window, 90, 30, { pointerId: 9 }); },
+      () => { press(window, 'Shift'); },
+    ]) {
+      place();
+      const [first, ...others] = thumbs();
+      pointer('pointerdown', thumb(first!), 20);
+      pointer('pointermove', window, 90);
+      interrupt();
+      pointer('pointermove', window, 170);
+      pointer('pointerup', window, 170);
+      await settle();
+      expect(thumbs()).toEqual([...others, first]);
+    }
   });
 
   it.each([
@@ -476,7 +532,12 @@ describe('arranging pictures', () => {
     expect(thumbs()).toEqual(['one.mp4', 'two.png', 'three.png']);
 
     pointer('pointerdown', thumb('two.png'), 80, 30, touch);
-    await vi.advanceTimersByTimeAsync(1_000);
+    await vi.advanceTimersByTimeAsync(200);
+    pointer('pointerup', window, 80, 30, touch);
+    pointer('pointerdown', thumb('two.png'), 80, 30, touch);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(marker()).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(100);
     expect(marker()).toBe('55px');
     pointer('pointerup', window, 80, 30, touch);
     await settle();
@@ -502,13 +563,19 @@ describe('looking at an attachment', () => {
     expect(accessibleName(screen.getByRole('dialog'))).toBe('two.mp4');
     expect(screen.getByRole('dialog').contains(document.activeElement)).toBe(true);
     expect(openDialogCount.value).toBe(1);
-    press(window, 'Escape');
+    expect(press(window, 'Escape').defaultPrevented).toBe(true);
     await settle();
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(openDialogCount.value).toBe(0);
     expect(press(window, 'Escape').defaultPrevented).toBe(false);
     expect(document.activeElement).toBe(thumb('two.mp4'));
     expect(thumbs()).toEqual(['one.mp4', 'two.mp4']);
+    thumb('two.mp4').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }));
+    await settle();
+    press(window, 'Escape');
+    await settle();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.activeElement).not.toBe(thumb('two.mp4'));
 
     thumb('one.mp4').click();
     await settle();
@@ -576,6 +643,66 @@ describe('looking at an attachment', () => {
     for (const name of ['theirs.mp4', 'mine.mp4']) {
       await eventually(() => expect(thumb(name).querySelector('img')?.getAttribute('src')).toBe(frame));
     }
+    await page.type('@');
+    const offered = queryAllByRole(document.body, 'option');
+    expect(offered.map(textOf)).toEqual(['Video 1 theirs.mp4', 'Video 2 mine.mp4']);
+    expect(offered.map((option) => option.querySelector('img')?.getAttribute('src'))).toEqual([frame, frame]);
+  });
+
+  describe('while the frames of clips are read one by one', () => {
+    let loading: Map<string, () => void>;
+    const clip = (size: number) => new File(['x'.repeat(size)], 'clip.mp4', { type: 'video/mp4' });
+    const frameOf = (size: number) => `data:image/jpeg;base64,${String(size).padStart(4, 'A')}`;
+
+    beforeEach(() => {
+      vi.stubGlobal('kimiDesktop', { getPathForFile: (file: File) => `/work/${file.name}` });
+      let blobs = 0;
+      URL.createObjectURL = vi.fn((blob: Blob | MediaSource) => `blob:${(blob as Blob).size}-${++blobs}`);
+      loading = new Map();
+      HTMLMediaElement.prototype.load = function load(this: HTMLMediaElement) {
+        const size = /^blob:(\d+)-/.exec(this.src)?.[1];
+        if (size === undefined) return;
+        loading.set(size, () => {
+          Object.defineProperties(this, { videoWidth: { value: 320 }, videoHeight: { value: 200 } });
+          this.dispatchEvent(new Event('loadeddata'));
+        });
+      };
+      let drawn = 0;
+      const drawImage = (source: HTMLVideoElement) => { drawn = Number(/\d+/.exec(source.src)![0]); };
+      vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ drawImage, measureText: () => ({ width: 1 }) } as never);
+      vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockImplementation(() => frameOf(drawn));
+    });
+
+    it('shows the new frame of a clip that was changed on the disk and dropped again', async () => {
+      const page = await openWithUploads();
+      await dropFiles([clip(11)]);
+      const readFirst = loading.get('11')!;
+      await dropFiles([clip(22)]);
+      expect(thumbs()).toEqual(['clip.mp4']);
+      loading.get('22')!();
+      await eventually(() => expect(pictureOf('clip.mp4')).toBe(frameOf(22)));
+      readFirst();
+      await settle();
+      await settle();
+      expect(pictureOf('clip.mp4')).toBe(frameOf(22));
+      await pressKey('Enter');
+      expect(page.uploadFile.mock.calls.map(([input]) => input.file.size)).toEqual([11, 22]);
+    });
+
+    it('shows the frame of a clip that was removed and taken back before it was read', async () => {
+      await openWithUploads({ api: { uploadFile: () => new Promise(() => {}) } });
+      await dropFiles([clip(11)]);
+      const readFirst = loading.get('11')!;
+      await removeItem('Video 1');
+      expect(thumbs()).toEqual([]);
+      readFirst();
+      await settle();
+      await pressKey('z', { ctrlKey: true });
+      expect(thumbs()).toEqual([`clip.mp4 ${msg('composer.uploading')}`]);
+      expect(pictureOf(`clip.mp4 ${msg('composer.uploading')}`)).toBeUndefined();
+      loading.get('11')!();
+      await eventually(() => expect(pictureOf(`clip.mp4 ${msg('composer.uploading')}`)).toBe(frameOf(11)));
+    });
   });
 
   it('still sends a clip that cannot be played, without a frame', async () => {
@@ -621,6 +748,49 @@ describe('attachments of an earlier message or an earlier visit', () => {
     page.composer.loadAttachmentsForEdit([{ kind: 'image', url: '', fileId: 'kept', name: 'kept.png' }]);
     await vi.advanceTimersByTimeAsync(60_000);
     expect(getFileBlob).toHaveBeenCalledTimes(3);
+    window.dispatchEvent(new Event('online'));
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(getFileBlob).toHaveBeenCalledTimes(6);
+    await pressKey('Enter');
+    expect(sent(page).files).toEqual(['kept']);
+  });
+
+  it('shows every picture and the start of the clip of a message that is edited', async () => {
+    const getFileBlob = vi.fn(async (_id: string, _options?: { prefixBytes?: number }) => new Blob(['pixels'], { type: 'image/png' }));
+    const page = await openWithUploads({ api: { getFileBlob } });
+    page.composer.loadAttachmentsForEdit([
+      { kind: 'image', url: '', fileId: 'pic-1', name: 'one.png' },
+      { kind: 'image', url: '', fileId: 'pic-2', name: 'two.png' },
+      { kind: 'video', url: '', fileId: 'clip', name: 'clip.mp4' },
+    ]);
+    await settle();
+    expect(getFileBlob.mock.calls.slice(0, 3).map(([id, options]) => [id, options?.prefixBytes])).toEqual([
+      ['pic-1', undefined],
+      ['pic-2', undefined],
+      ['clip', 2 * 1024 * 1024],
+    ]);
+    expect(pictureOf('one.png')).toMatch(/^blob:/);
+    expect(pictureOf('two.png')).toMatch(/^blob:/);
+    expect(pictureOf('one.png')).not.toBe(pictureOf('two.png'));
+  });
+
+  it('reads a picture again after it was removed and taken back, however often that failed before', async () => {
+    vi.useFakeTimers();
+    const getFileBlob = vi.fn(async (_id: string) => new Blob(['pixels'], { type: 'image/png' }));
+    getFileBlob.mockRejectedValueOnce(new Error('not ready'));
+    const page = await openWithUploads({ api: { getFileBlob } });
+    page.composer.loadAttachmentsForEdit([{ kind: 'image', url: '', fileId: 'kept', name: 'kept.png' }]);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(pictureOf('kept.png')).toMatch(/^blob:/);
+
+    await removeItem('Image 1');
+    expect(thumbs()).toEqual([]);
+    getFileBlob.mockRejectedValueOnce(new Error('not ready')).mockRejectedValueOnce(new Error('not ready'));
+    await pressKey('z', { ctrlKey: true });
+    expect(thumbs()).toEqual(['kept.png']);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(getFileBlob).toHaveBeenCalledTimes(5);
+    expect(pictureOf('kept.png')).toMatch(/^blob:/);
     await pressKey('Enter');
     expect(sent(page).files).toEqual(['kept']);
   });
@@ -634,12 +804,34 @@ describe('attachments of an earlier message or an earlier visit', () => {
     ]);
     await eventually(() => expect(page.uploadFile).toHaveBeenCalledTimes(1));
     await eventually(() => expect(thumbs()).toEqual(['theirs.png', 'mine.png']));
+    expect(pictureOf('theirs.png')).toMatch(/^blob:/);
+    expect(pictureOf('mine.png')).toMatch(/^blob:/);
     expect(getSessionMediaBlob.mock.calls.map((call) => (call as unknown[]).slice(0, 2))).toEqual([
       ['other-session', 'theirs'],
       [page.sessionId, 'mine'],
     ]);
     await pressKey('Enter');
     expect(sent(page).files).toEqual(['id-theirs.png', 'mine']);
+  });
+
+  it('copies a picture from another session after all when it was removed and taken back meanwhile', async () => {
+    const answers: Array<() => void> = [];
+    const getSessionMediaBlob = vi.fn((_session: string, _file: string, options?: { signal?: AbortSignal }) => new Promise<Blob>((resolve, reject) => {
+      answers.push(() => resolve(new Blob(['pixels'], { type: 'image/png' })));
+      options?.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+    }));
+    const page = await openWithUploads({ api: { getSessionMediaBlob } });
+    page.composer.loadAttachmentsForEdit([{ kind: 'image', url: '', fileId: 'theirs', sessionId: 'other-session', name: 'theirs.png' }]);
+    await settle();
+    expect(thumbs()).toEqual([`theirs.png ${msg('composer.uploading')}`]);
+    await removeItem('Image 1');
+    expect(thumbs()).toEqual([]);
+    await pressKey('z', { ctrlKey: true });
+    expect(thumbs()).toEqual([`theirs.png ${msg('composer.uploading')}`]);
+    answers.at(-1)!();
+    await eventually(() => expect(thumbs()).toEqual(['theirs.png']));
+    await pressKey('Enter');
+    expect(sent(page).files).toEqual(['id-theirs.png']);
   });
 
   it('marks a picture from another session as failed when it can no longer be read', async () => {
@@ -665,6 +857,17 @@ describe('attachments of an earlier message or an earlier visit', () => {
     await pressKey('Enter');
     expect(sent(again).files?.toSorted()).toEqual(['old-doc', 'old-pic']);
     expect(localStorage.getItem(attachmentDraftStorageKey(page.sessionId))).toBeNull();
+  });
+
+  it('brings back an unsent message that a former version kept as words and files apart', async () => {
+    localStorage.setItem(draftStorageKey('left-behind'), `read ${mention('plan.md', 1)} first`);
+    localStorage.setItem(draftAttachmentsStorageKey('left-behind'), JSON.stringify([
+      { attId: '1', key: 'blob:1', kind: 'file', name: 'plan.md', size: 3, fileId: 'old-doc' },
+    ]));
+    const page = await openWithUploads({ sessionId: 'left-behind' });
+    expect(textOf(field())).toBe('read plan.md first');
+    await pressKey('Enter');
+    expect(sent(page)).toEqual({ text: `read ${mention('plan.md', 1)} first`, files: ['old-doc'] });
   });
 
   it('keeps unsent words and pictures of a session while the user visits another one', async () => {

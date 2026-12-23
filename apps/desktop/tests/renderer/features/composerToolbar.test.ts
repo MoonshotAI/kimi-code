@@ -162,6 +162,62 @@ describe('the Add menu', () => {
     expect(placeholder()).not.toBe(msg('status.goalPlaceholder'));
   });
 
+  it.each([
+    ['next to it', 'inline', { reserved: { inline: '60px', block: '0px' }, hint: 'translate3d(70px, 10px, 0)' }],
+    ['above it on a touch screen', 'block', { reserved: { inline: '0px', block: '23px' }, hint: 'translate3d(10px, 33px, 0)' }],
+  ])('puts the Plan label at the start of the text and makes room %s', async (_where, lane, expected) => {
+    const page = await openComposer();
+    const style = document.createElement('style');
+    style.textContent = `[data-work-mode] { margin: 2px 6px 3px 4px; --wm-pill-lane: ${lane}; }`;
+    page.host.append(style);
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function rect(this: HTMLElement) {
+      if (this.tagName === 'P') return new DOMRect(110, 210, 300, 20);
+      if (this.dataset.workMode !== undefined) return new DOMRect(0, 0, 50, 18);
+      return new DOMRect(100, 200, 400, 60);
+    });
+    await pickAddItem('status.planLabel');
+    const label = () => document.querySelector<HTMLElement>('[data-work-mode="plan"]')!;
+    await eventually(() => expect(label().style.transform).toBe('translate3d(10px, 10px, 0)'));
+    expect(getComputedStyle(label()).visibility).toBe('visible');
+    const room = (direction: string) => field().style.getPropertyValue(`--wm-pill-${direction}-reserve`);
+    expect({ inline: room('inline'), block: room('block') }).toEqual(expected.reserved);
+    const hint = [...field().parentElement!.querySelectorAll<HTMLElement>('span')].find((el) => el.textContent === msg('status.planPlaceholder'))!;
+    expect(hint.style.transform).toBe(expected.hint);
+
+    await pressKey('Backspace');
+    await eventually(() => expect(room('inline') + room('block')).toBe(''));
+    expect(label()).toBeNull();
+  });
+
+  it('shows how much of a long menu is hidden, and nothing once the window is tall enough', async () => {
+    const resized: Array<() => void> = [];
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(private readonly changed: () => void) {}
+      observe(target: Element): void { if (target === screen.queryByRole('menu')) resized.push(this.changed); }
+      unobserve(): void {}
+      disconnect(): void {}
+    });
+    let visible = 100;
+    vi.spyOn(Element.prototype, 'clientHeight', 'get').mockImplementation(() => visible);
+    vi.spyOn(Element.prototype, 'scrollHeight', 'get').mockReturnValue(400);
+    await openComposer();
+    await openAddMenu();
+    const thumb = () => document.querySelector<HTMLElement>('.scroll-thumb')?.style;
+    expect([thumb()?.top, thumb()?.height]).toEqual(['0px', '25px']);
+    screen.getByRole('menu').scrollTop = 300;
+    screen.getByRole('menu').dispatchEvent(new Event('scroll'));
+    await settle();
+    expect([thumb()?.top, thumb()?.height]).toEqual(['75px', '25px']);
+    visible = 400;
+    for (const changed of resized) changed();
+    await settle();
+    expect(thumb()).toBeUndefined();
+    press(document.activeElement!, 'Escape');
+    await menuClosed();
+    await openAddMenu();
+    expect(thumb()).toBeUndefined();
+  });
+
   it('shows the running goal instead of arming a second one', async () => {
     const page = await openComposer();
     goalStore().goalBySession[page.sessionId] = { goalId: 'g1', objective: 'Ship it', status: 'active', turnsUsed: 1, tokensUsed: 0, wallClockMs: 0 } as never;
@@ -272,6 +328,34 @@ describe('the context card', () => {
     expect(screen.queryByRole('alert')).toBeNull();
     expect(page.on.command).not.toHaveBeenCalled();
   });
+
+  it('keeps a late failure of the session that was left out of the card of the next one', async () => {
+    let failLate = (): void => {};
+    let answer = (): void => {};
+    const page = await openComposer({
+      session: { usage },
+      api: {
+        getSessionContextSummary: (id: string) => id === 'other'
+          ? new Promise((resolve) => { answer = () => resolve(summary(id, 100_000)); })
+          : new Promise((_resolve, reject) => { failLate = () => reject(new Error('context is busy')); }),
+      },
+    });
+    ring().click();
+    await settle();
+    sessionsStore().sessions = [...sessionsStore().sessions, appSession({ id: 'other', workspaceId: WORKSPACE, model: 'acme/atlas', usage })];
+    sessionsStore().activeSessionId = 'other';
+    await eventually(() => expect(screen.queryByRole('dialog')).toBeNull());
+    ring().click();
+    await settle();
+    failLate();
+    await settle();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(textOf(card())).not.toContain(msg('inspector.noContext'));
+    answer();
+    await settle();
+    expect(textOf(card())).toContain('50% used');
+    expect(page.on.command).not.toHaveBeenCalled();
+  });
 });
 
 describe('the context card of a session that cannot be compacted now', () => {
@@ -320,6 +404,13 @@ describe('the context card of a session that cannot be compacted now', () => {
     expect(abortPrompt.mock.calls).toEqual([[page.sessionId, 'compact-7']]);
     expect(page.on.command).not.toHaveBeenCalled();
     expect(ring().getAttribute('aria-label')).not.toContain(msg('inspector.compactQueued'));
+  });
+});
+
+describe('the model button', () => {
+  it('shows the readable name of a model that the session stores without its provider', async () => {
+    await openComposer({ session: { model: 'borea' } });
+    expect(screen.getByRole('button', { name: containing('Borea') })).toBeDefined();
   });
 });
 
@@ -376,6 +467,22 @@ describe('the input size button', () => {
     expect(page.on.submit.mock.calls.map(([payload]) => payload.text)).toEqual(['first line\nsecond line']);
     expect(screen.getByRole('button', { name: msg('composer.expandTitle') })).toBeDefined();
     expect(screen.queryByRole('button', { name: msg('composer.collapseTitle') })).toBeNull();
+  });
+
+  it('is gone when only one line is left after the large input was closed', async () => {
+    let height = 120;
+    vi.spyOn(Element.prototype, 'scrollHeight', 'get').mockImplementation(() => height);
+    const page = await openComposer();
+    page.composer.fillDraft('first line\nsecond line');
+    await settle();
+    await useSizeButton('composer.expandTitle');
+    height = 400;
+    page.composer.fillDraft('first line');
+    await settle();
+    height = 20;
+    await useSizeButton('composer.collapseTitle');
+    expect(screen.queryByRole('button', { name: msg('composer.expandTitle') })).toBeNull();
+    expect(textOf(field())).toBe('first line');
   });
 
   it('collapses on a second click and then Enter sends again', async () => {

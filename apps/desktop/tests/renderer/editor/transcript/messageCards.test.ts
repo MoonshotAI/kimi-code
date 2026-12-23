@@ -70,7 +70,9 @@ function startCards(host: MentionTooltipHost = {}) {
 }
 
 function showMessage(text: string, props: Record<string, unknown> = {}, provide?: Array<[symbol, unknown]>): HTMLElement {
-  return render({ render: () => h('article', { 'data-turn-id': 'turn-1', onClick: messageClick }, [h(ComposerText, { text, attachments: FILES, ...props })]) }, {}, { provide }).host;
+  const { host } = render({ render: () => h('article', { 'data-turn-id': 'turn-1', onClick: messageClick }, [h(ComposerText, { text, attachments: FILES, ...props })]) }, {}, { provide });
+  vi.advanceTimersByTime(1);
+  return host;
 }
 
 function pill(name: string): HTMLElement {
@@ -190,6 +192,7 @@ describe('files, skills and quotes in a sent message', () => {
     showMessage(`Use ${serializeMention({ kind: 'skill', name: 'review', path: '' })} then ${serializeMention({ kind: 'skill', name: 'deploy', path: '' })}`);
     await hover(pill('deploy'));
     expect(card()!.textContent).toBe('deployShips a release');
+    expect(button('mention.openSkill').querySelector('svg')).not.toBeNull();
     button('mention.openSkill').click();
     expect(openPath).toHaveBeenCalledExactlyOnceWith({ path: SKILLS[1]!.path });
     expect(card()).toBeNull();
@@ -217,13 +220,17 @@ describe('files, skills and quotes in a sent message', () => {
     expect(openPath).not.toHaveBeenCalled();
     expect(skill.getAttribute('role')).toBeNull();
     expect(skill.tabIndex).toBe(-1);
+    expect(skill.classList.contains('mention-inert')).toBe(true);
+    expect(card()).not.toBeNull();
+    press(skill, 'Enter');
+    expect(card()).toBeNull();
 
     known.push(SKILLS[0]!);
-    press(document.body, 'Escape');
     await hover(skill);
     expect(card()!.textContent).toBe('reviewReviews a change');
     expect(skill.getAttribute('role')).toBe('button');
     expect(skill.tabIndex).toBe(0);
+    expect(skill.classList.contains('mention-inert')).toBe(false);
     skill.click();
     expect(openPath).toHaveBeenCalledExactlyOnceWith({ path: SKILLS[0]!.path });
   });
@@ -373,6 +380,7 @@ describe('attachments in a sent message', () => {
     showMessage(files);
     await hover(pill('plan.pdf'));
     expect(card()!.textContent).toBe('plan.pdf · 5.0 MB');
+    expect([...card()!.querySelectorAll('svg')].filter((icon) => icon.closest('button') === null)).toHaveLength(1);
     button('mention.copyPath').click();
     await settle();
     expect(writeText).toHaveBeenCalledExactlyOnceWith('plan.pdf');
@@ -474,14 +482,24 @@ describe('a message that is drawn again', () => {
   ])('%s', async (_name, underPointer, open) => {
     startCards();
     const text = ref(`${picture} first draft`);
-    render({ render: () => h('article', { 'data-turn-id': 'turn-1', key: text.value }, [h(ComposerText, { text: text.value, attachments: FILES })]) });
+    const attachments = ref(FILES);
+    let column = 500;
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      return this.matches('[data-attachment-id]') ? new DOMRect(column, 400, 60, 20) : new DOMRect();
+    });
+    render({ render: () => h('article', { 'data-turn-id': 'turn-1', key: text.value }, [h(ComposerText, { text: text.value, attachments: attachments.value })]) });
     const before = pill('shot.png');
     await hover(before);
-    document.elementFromPoint = underPointer;
+    const shown = () => card() && { place: card()!.style.left, details: textOf(card()).split(' · ')[1]?.split(' ').slice(0, 2).join(' ') };
+    expect(shown()).toEqual({ place: '530px', details: '3 KB' });
+    document.elementFromPoint = (x, y) => (x === pointer && y === 300 ? underPointer() : null);
+    column = 700;
+    attachments.value = FILES.map((file) => (file.fileId === 'f_shot' ? { ...file, size: 4 * 1024 } : file));
     text.value = `${picture} second draft`;
     await settle();
     expect(pill('shot.png')).not.toBe(before);
     expect(card() !== null).toBe(open);
+    expect(shown()).toEqual(open ? { place: '730px', details: '4 KB' } : null);
     expect(pill('shot.png').hasAttribute('aria-describedby')).toBe(open);
     document.elementFromPoint = () => null;
     document.body.append(document.createElement('hr'));
@@ -516,6 +534,24 @@ describe('leaving a card', () => {
     move(document.body);
     await vi.advanceTimersByTimeAsync(120);
     expect(card()).toBeNull();
+  });
+
+  it('does not open for a pill the pointer only passes over, nor close when Tab is pressed elsewhere', async () => {
+    startCards();
+    showMessage('Read [guide.md](docs/guide.md) and [main.ts](src/main.ts)');
+    move(document.body);
+    move(document.body);
+    move(pill('guide.md'));
+    await vi.advanceTimersByTimeAsync(100);
+    pill('guide.md').dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: document.body }));
+    await vi.advanceTimersByTimeAsync(60);
+    expect(card()).toBeNull();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(card()).toBeNull();
+
+    await hover(pill('main.ts'));
+    expect(press(document.body, 'Tab').defaultPrevented).toBe(false);
+    expect(card()!.textContent).toBe('src/main.ts');
   });
 
   it('stays while the pointer crosses the gap between the pill and its card', async () => {

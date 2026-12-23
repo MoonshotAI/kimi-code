@@ -1,11 +1,16 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { sessionsStore, warningsStore } from '../../../src/renderer/client/stores';
 import { appSession } from '../../../src/renderer/client/testing';
 import type { BrowserCapture } from '../../../src/renderer/core/browserReference';
 import type { AttachmentEntry } from '../../../src/renderer/editor/features/attachment';
 import type { ComposerDocumentSnapshot } from '../../../src/renderer/editor/model/snapshot';
-import { closeComposer, eventually, field, installComposerBrowser, openComposer, pressKey, WORKSPACE } from './helpers/composerPage';
+import {
+  ComposerBrowserReferenceHostKey,
+  type BrowserReferenceComposerTarget,
+  type ComposerBrowserReferenceHost,
+} from '../../../src/renderer/features/composer/browserReferences';
+import { closeComposer, eventually, field, installComposerBrowser, openComposer, pressKey, WORKSPACE, type ComposerPageOptions } from './helpers/composerPage';
 import { getByRole, getByText, msg, press, queryByRole, screen, settle, textOf } from './helpers/dom';
 
 beforeEach(() => installComposerBrowser());
@@ -47,9 +52,11 @@ const draft = (screenshot: Partial<AttachmentEntry>): ComposerDocumentSnapshot =
   ],
 });
 
-async function openDraft(uploaded = false) {
+const THUMBNAIL = 'data:image/png;base64,AAAA';
+
+async function openDraft(uploaded = false, screenshot: Partial<AttachmentEntry> = {}) {
   const page = await openComposer({ api: { getSessionMediaBlob: async () => new Blob(['pixels'], { type: 'image/png' }) } });
-  page.composer.loadForEdit('', draft(uploaded ? { fileId: 'id-shot', sessionId: page.sessionId } : { error: 'upload-failed' }));
+  page.composer.loadForEdit('', draft({ ...(uploaded ? { fileId: 'id-shot', sessionId: page.sessionId } : { error: 'upload-failed' }), ...screenshot }));
   await settle();
   return page;
 }
@@ -67,6 +74,9 @@ const closed = () => eventually(() => expect(screen.queryAllByRole('dialog')).to
 
 it('shows what was captured and changes the comment of the clicked reference only', async () => {
   const page = await openDraft();
+  expect(press(reference('Save button'), 'ArrowRight').defaultPrevented).toBe(false);
+  await settle();
+  expect(screen.queryAllByRole('dialog')).toHaveLength(0);
   reference('Save button').click();
   await settle();
   expect(textOf(dialog('Save button'))).toContain('Settings');
@@ -106,6 +116,20 @@ it('keeps the comment when the user cancels or moves to another session', async 
   await eventually(() => expect(textOf(field())).toContain('Save button Too small'));
 });
 
+it('says so when nothing is known any more about the clicked reference', async () => {
+  const page = await openComposer();
+  const { browserCaptures, ...rest } = draft({ error: 'upload-failed' });
+  page.composer.loadForEdit('', { ...rest, browserCaptures: browserCaptures!.slice(1) });
+  await settle();
+  reference('Save button').click();
+  await settle();
+  expect(screen.queryAllByRole('dialog')).toHaveLength(0);
+  expect(warningsStore().warnings.map((warning) => warning.title)).toEqual([msg('browserReference.missing')]);
+  reference('Header').click();
+  await settle();
+  expect(dialog('Header')).toBeDefined();
+});
+
 it('says that the screenshot of a capture is missing', async () => {
   await openDraft();
   reference('Header').click();
@@ -122,7 +146,10 @@ it('says that the screenshot of a capture is missing', async () => {
 it('reads the screenshot of a capture again when the user asks for it', async () => {
   const getSessionMediaBlob = vi.fn(async () => new Blob(['pixels'], { type: 'image/png' }));
   getSessionMediaBlob.mockRejectedValueOnce(new Error('offline'));
-  const uploadFile = vi.fn(async () => ({ id: 'id-again', name: 'capture.png', mediaType: 'image/png', size: 6 }));
+  let finishUpload = (): void => {};
+  const uploadFile = vi.fn(() => new Promise<{ id: string; name: string; mediaType: string; size: number }>((resolve) => {
+    finishUpload = () => resolve({ id: 'id-again', name: 'capture.png', mediaType: 'image/png', size: 6 });
+  }));
   const page = await openComposer({ api: { getSessionMediaBlob, uploadFile } });
   page.composer.loadForEdit('', draft({ fileId: 'theirs', sessionId: 'other-session' }));
   await settle();
@@ -137,11 +164,18 @@ it('reads the screenshot of a capture again when the user asks for it', async ()
   await settle();
   reference('Header').click();
   await settle();
+  expect(textOf(getByRole(dialog('Header'), 'status'))).toBe(msg('browserReference.screenshotUploading'));
+  button('Header', msg('common.cancel')).click();
+  await closed();
+  finishUpload();
+  await settle();
+  reference('Header').click();
+  await settle();
   expect(queryByRole(dialog('Header'), 'status')).toBeNull();
 });
 
 it('mentions a capture of this message once more from the @ menu', async () => {
-  const page = await openDraft(true);
+  const page = await openDraft(true, { thumbnailUrl: THUMBNAIL });
   reference('Header').click();
   await settle();
   expect(queryByRole(dialog('Header'), 'status')).toBeNull();
@@ -150,6 +184,7 @@ it('mentions a capture of this message once more from the @ menu', async () => {
   await page.placeCaret(page.text().length);
   await page.type(' see @head');
   expect(screen.getAllByRole('option').map(textOf)).toEqual([expect.stringContaining('Header')]);
+  expect(screen.getByRole('option').querySelector('img')?.getAttribute('src')).toBe(THUMBNAIL);
   await pressKey('Tab');
   expect(textOf(field())).toBe('Fix Save button Too small and Header see Header');
   await pressKey('Enter');
@@ -157,4 +192,111 @@ it('mentions a capture of this message once more from the @ menu', async () => {
   const references = sent.snapshot?.browserReferences ?? [];
   expect(references.map((entry) => entry.captureId)).toEqual(['bc_save', 'bc_head', 'bc_head']);
   expect(new Set(references.map((entry) => entry.id)).size).toBe(3);
+});
+
+describe('captures taken in the built-in browser', () => {
+  const openWithBrowser = async (host: Partial<ComposerBrowserReferenceHost> = {}, api: ComposerPageOptions['api'] = {}) => {
+    let target: BrowserReferenceComposerTarget | undefined;
+    const edit = vi.fn<ComposerBrowserReferenceHost['edit']>(async () => null);
+    const readAsset = vi.fn(async (_id: string) => ({ data: btoa('pixels'), mimeType: 'image/png', name: 'capture.png', size: 6 }));
+    const uploadFile = vi.fn(async ({ name = '' }: { name?: string }) => ({ id: `id-${name}`, name, mediaType: 'image/png', size: 6 }));
+    const browser: ComposerBrowserReferenceHost = {
+      registerTarget: (next) => { target = next; return () => {}; },
+      beginPick: async () => {},
+      isPicking: () => false,
+      cancelPick: () => {},
+      edit,
+      readAsset,
+      locate: async () => true,
+      syncMarkers: () => {},
+      ...host,
+    };
+    const page = await openComposer({ api: { uploadFile, ...api }, render: { provide: [[ComposerBrowserReferenceHostKey as never, browser]] } });
+    page.composer.fillDraft('Fix this ');
+    await settle();
+    const added = await target!.accept(
+      { capture: capture('bc_new', 'Buy button', 'Shop', { kind: 'element', tagName: 'button', bounds }, 'pending'), assetId: 'asset-1', thumbnail: THUMBNAIL, size: 6 },
+      'Too low',
+      'end-of-text',
+      new AbortController().signal,
+    );
+    expect(added).toBe(true);
+    await settle();
+    return { ...page, edit, readAsset, uploadFile };
+  };
+  const stateShown = async (page: Awaited<ReturnType<typeof openWithBrowser>>) => {
+    reference('Buy button').click();
+    await settle();
+    return page.edit.mock.lastCall![4];
+  };
+
+  it('go into the message with their comment and screenshot', async () => {
+    const page = await openWithBrowser();
+    expect(textOf(field())).toBe('Fix this Buy button Too low');
+    expect(page.readAsset.mock.calls).toEqual([['asset-1']]);
+    expect(await stateShown(page)).toBeUndefined();
+    await pressKey('Enter');
+    expect(page.on.submit.mock.lastCall?.[0].attachments?.map((attachment) => attachment.fileId)).toEqual(['id-browser-asset-1.png']);
+  });
+
+  it('get their screenshot as soon as the network is back', async () => {
+    const readAsset = vi.fn(async (_id: string) => ({ data: btoa('pixels'), mimeType: 'image/png', name: 'capture.png', size: 6 }));
+    readAsset.mockRejectedValueOnce(new Error('offline'));
+    const page = await openWithBrowser({ readAsset });
+    expect(await stateShown(page)).toBe('failed');
+    window.dispatchEvent(new Event('online'));
+    await eventually(() => expect(page.uploadFile).toHaveBeenCalledTimes(1));
+    await settle();
+    expect(await stateShown(page)).toBeUndefined();
+    await pressKey('Enter');
+    expect(page.on.submit.mock.lastCall?.[0].attachments?.map((attachment) => attachment.fileId)).toEqual(['id-browser-asset-1.png']);
+  });
+
+  it('get their screenshot after all when they are removed and taken back', async () => {
+    const readAsset = vi.fn(async (_id: string) => ({ data: btoa('pixels'), mimeType: 'image/png', name: 'capture.png', size: 6 }));
+    readAsset.mockRejectedValueOnce(new Error('offline'));
+    const page = await openWithBrowser({ readAsset });
+    expect(await stateShown(page)).toBe('failed');
+    await page.erase(0, page.text().length);
+    expect(textOf(field())).toBe('');
+    await pressKey('z', { ctrlKey: true });
+    expect(textOf(field())).toBe('Fix this Buy button Too low');
+    await eventually(() => expect(page.uploadFile).toHaveBeenCalledTimes(1));
+    await settle();
+    expect(await stateShown(page)).toBeUndefined();
+  });
+
+  it('keep their screenshot when it is stored while the user looks at another session', async () => {
+    let finishUpload = (): void => {};
+    const uploadFile = vi.fn(() => new Promise<{ id: string; name: string; mediaType: string; size: number }>((resolve) => {
+      finishUpload = () => resolve({ id: 'id-stored', name: 'capture.png', mediaType: 'image/png', size: 6 });
+    }));
+    const page = await openWithBrowser({}, { uploadFile });
+    expect(await stateShown(page)).toBe('uploading');
+    sessionsStore().sessions = [...sessionsStore().sessions, appSession({ id: 'elsewhere', workspaceId: WORKSPACE })];
+    sessionsStore().activeSessionId = 'elsewhere';
+    await eventually(() => expect(textOf(field())).toBe(''));
+    finishUpload();
+    await settle();
+    sessionsStore().activeSessionId = page.sessionId;
+    await eventually(() => expect(textOf(field())).toBe('Fix this Buy button Too low'));
+    await settle();
+    expect(uploadFile).toHaveBeenCalledTimes(1);
+    await pressKey('Enter');
+    expect(page.on.submit.mock.lastCall?.[0].attachments?.map((attachment) => attachment.fileId)).toEqual(['id-stored']);
+  });
+
+  it.each([
+    ['are shown on their page on request', true, []],
+    ['are reported as outdated when their page has changed', false, [msg('browserReference.stale')]],
+  ])('%s', async (_what, located, warnings) => {
+    const locate = vi.fn(async (_capture: BrowserCapture) => located);
+    const page = await openWithBrowser({ locate });
+    page.edit.mockResolvedValueOnce({ comment: 'Much too low', locate: true });
+    reference('Buy button').click();
+    await settle();
+    expect(locate.mock.calls.map(([{ page: { url } }]) => url)).toEqual(['https://example.com/bc_new']);
+    expect(warningsStore().warnings.map((warning) => warning.title)).toEqual(warnings);
+    expect(textOf(field())).toBe('Fix this Buy button Much too low');
+  });
 });

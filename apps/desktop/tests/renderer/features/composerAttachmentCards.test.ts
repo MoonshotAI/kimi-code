@@ -1,8 +1,13 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import type { TurnAttachment } from '../../../src/renderer/core/client/types';
+import { serializeAttachment } from '../../../src/renderer/editor/model';
+import ComposerText from '../../../src/renderer/editor/transcript/ComposerText.vue';
 import { startMentionTooltip } from '../../../src/renderer/editor/transcript/mentionTooltip';
-import { closeComposer, dropFiles, field, installComposerBrowser, openComposer, pressKey } from './helpers/composerPage';
-import { getByRole, getByText, msg, screen, settle, textOf } from './helpers/dom';
+import { mountLinkCard } from '../../../src/renderer/features/composer/linkCard';
+import LinkCardHost from '../../../src/renderer/features/composer/LinkCardHost.vue';
+import { closeComposer, dropFiles, field, installComposerBrowser, openComposer, pasteFiles, pressKey } from './helpers/composerPage';
+import { getAllByRole, getByRole, getByText, msg, nextMillisecond, queryAllByRole, render, screen, settle, textOf, typeInto } from './helpers/dom';
 
 type Upload = Parameters<NonNullable<NonNullable<NonNullable<Parameters<typeof openComposer>[0]>['api']>['uploadFile']>>[0];
 type Stored = { id: string; name: string; mediaType: string; size: number };
@@ -16,6 +21,7 @@ beforeEach(() => {
   openAttachment.mockReset();
   stop = startMentionTooltip({
     openAttachment,
+    mountLinkCard,
     copyPathLabel: () => msg('mention.copyPath'),
     mediaFullscreenLabel: () => msg('mention.viewFullscreen'),
     mediaPreviewStateLabel: () => msg('mention.mediaPreviewUnavailable'),
@@ -64,14 +70,28 @@ it('follows the upload of the picture under the pointer from start to finish', a
   const { uploads, finish } = await openWithTwoPictures();
   await hover(pill('Image 2'));
   expect(textOf(card())).toMatch(new RegExp(`^b\\.png · 5 B ${msg('mention.stateUploading')} `));
+  const picture = card()!.querySelector('img');
+  const spinning = () => card()!.querySelector('.mention-tip-media-spin') !== null;
+  const ring = () => card()!.querySelector('[stroke-dasharray]')?.getAttribute('stroke-dasharray');
+  uploads.get('b.png')!.input.onProgress!(0, 0);
+  await vi.advanceTimersByTimeAsync(500);
+  expect(textOf(card())).not.toContain('%');
+  expect([spinning(), ring()]).toEqual([true, undefined]);
   uploads.get('b.png')!.input.onProgress!(45, 100);
   uploads.get('a.png')!.input.onProgress!(90, 100);
   await vi.advanceTimersByTimeAsync(500);
   expect(textOf(card())).toContain(`${msg('mention.stateUploading')} 45%`);
+  expect([spinning(), ring()]).toEqual([false, '18.4 40.84']);
+  uploads.get('b.png')!.input.onProgress!(80, 100);
+  await vi.advanceTimersByTimeAsync(500);
+  expect(textOf(card())).toContain(`${msg('mention.stateUploading')} 80%`);
+  expect(ring()).toBe('32.7 40.84');
+  expect(card()!.querySelector('img')).toBe(picture);
   finish('b.png');
   await settle();
   expect(textOf(card())).toContain(msg('mention.stateUploaded'));
-  expect(textOf(card())).not.toContain('45%');
+  expect(textOf(card())).not.toContain('80%');
+  expect([spinning(), ring()]).toEqual([false, undefined]);
 
   await hover(pill('Image 1'));
   expect(textOf(card())).toContain(`${msg('mention.stateUploading')} 90%`);
@@ -97,6 +117,61 @@ it('says on the card of a document that its upload failed, and only then', async
   expect(textOf(card())).toContain(msg('mention.attachmentUploadFailed'));
 });
 
+it('shows where on the disk a document of the message comes from', async () => {
+  vi.stubGlobal('kimiDesktop', { getPathForFile: (file: File) => `/acme/docs/${file.name}` });
+  await openComposer({ api: { uploadFile: async ({ file, name = '' }) => ({ id: `id-${name}`, name, mediaType: file.type, size: file.size }) } });
+  await dropFiles(['plan.txt', 'notes.txt'].map((name) => new File([name], name, { type: 'text/plain' })));
+  vi.useFakeTimers();
+  await hover(pill('plan.txt'));
+  expect(card()!.textContent).toBe('/acme/docs/plan.txt');
+  await hover(pill('notes.txt'));
+  expect(card()!.textContent).toBe('/acme/docs/notes.txt');
+});
+
+it('keeps the link form open until the new words are saved into the message', async () => {
+  render(LinkCardHost);
+  const page = await openComposer();
+  await pasteFiles([], field(), { 'text/plain': 'https://example.com/docs' });
+  expect(page.text().trim()).toBe('[https://example.com/docs](https://example.com/docs)');
+  field().querySelector<HTMLElement>('[data-link-href]')!.click();
+  await settle();
+  await nextMillisecond();
+  getByRole(screen.getByRole('dialog'), 'button', { name: msg('composer.linkEditTitle') }).click();
+  await settle();
+  await nextMillisecond();
+  const [words] = getAllByRole(screen.getByRole('dialog'), 'textbox') as HTMLInputElement[];
+  expect(document.activeElement).toBe(words);
+  typeInto(words!, 'Acme handbook');
+  words!.blur();
+  await settle();
+  getByRole(screen.getByRole('dialog'), 'button', { name: msg('composer.linkEditSave') }).click();
+  await settle();
+  expect(queryAllByRole(document.body, 'dialog').filter((dialog) => !dialog.hasAttribute('inert'))).toHaveLength(0);
+  expect(page.text().trim()).toBe('[Acme handbook](https://example.com/docs)');
+});
+
+it('keeps a clip of a sent message playing while a file is uploaded with the next message', async () => {
+  const uploads: Upload[] = [];
+  const page = await openComposer({ api: { uploadFile: (input) => new Promise<Stored>(() => { uploads.push(input); }), getSessionMediaBlob: () => new Promise(() => {}), getFileUrl: (id) => `/files/${id}` } });
+  const clip: TurnAttachment = { kind: 'video', url: '/files/f_demo', fileId: 'f_demo', sessionId: page.sessionId, name: 'demo.mp4', mediaType: 'video/mp4' };
+  const sent = render(ComposerText, { text: serializeAttachment({ attId: 'm1', name: 'demo.mp4', kind: 'video' }), attachments: [clip] }).host.firstElementChild!;
+  const copied = new Map<string, string>();
+  const clipboardData = { getData: (type: string) => copied.get(type) ?? '', setData: (type: string, value: string) => { copied.set(type, value); }, items: [], files: [] };
+  window.getSelection()!.selectAllChildren(sent);
+  sent.dispatchEvent(Object.assign(new Event('copy', { bubbles: true, cancelable: true }), { clipboardData }));
+  await pasteFiles([], field(), Object.fromEntries(copied));
+  expect(field().querySelectorAll('[data-attachment-id]')).toHaveLength(1);
+
+  vi.useFakeTimers();
+  await hover(sent.querySelector<HTMLElement>('[data-attachment-id]')!);
+  const playing = card()!.querySelector('video')!;
+  expect(playing.src).toContain('/files/f_demo');
+  await dropFiles([new File(['n'], 'notes.txt', { type: 'text/plain' })]);
+  uploads[0]!.onProgress!(45, 100);
+  await vi.advanceTimersByTimeAsync(500);
+  expect(card()!.querySelector('video')).toBe(playing);
+});
+
 it('shows a quote in the message with its source and its comment', async () => {
   const page = await openComposer();
   page.composer.insertQuote('const a = 1;', 'Rename this', 'src/main.ts');
@@ -105,6 +180,7 @@ it('shows a quote in the message with its source and its comment', async () => {
   vi.useFakeTimers();
   const quote = (start: string) => getByText(field(), (text) => text.startsWith(start)).closest<HTMLElement>('[data-quote-text]')!;
   expect(textOf(quote('const a'))).toBe('const a = 1; Rename this');
+  expect(quote('const a').querySelector('svg')).not.toBeNull();
   expect(textOf(quote('Second'))).toMatch(/^Second.*…$/);
   await hover(quote('const a'));
   expect(textOf(card())).toMatch(/^src\/main\.ts .*const a = 1;.*Rename this$/);
@@ -136,7 +212,13 @@ it('keeps the card of a picture picked with the arrow keys open until Escape, wi
   field().focus();
   const written = page.text().trimEnd();
   await page.placeCaret(written.length);
+  move(document.body);
+  move(document.body);
+  move(pill('Image 1'));
+  await vi.advanceTimersByTimeAsync(100);
   await pressKey('ArrowLeft', {}, 37);
+  expect(textOf(card())).toContain('b.png');
+  await vi.advanceTimersByTimeAsync(100);
   expect(textOf(card())).toContain('b.png');
   move(pill('Image 1'));
   move(document.body);
