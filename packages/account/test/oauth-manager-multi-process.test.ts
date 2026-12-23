@@ -1,4 +1,4 @@
-import { mkdir, stat } from 'node:fs/promises';
+import { mkdir, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { afterEach, describe, expect, it } from 'vitest';
@@ -11,7 +11,7 @@ const OAUTH_ENTRY_URL = new URL('../src/index.ts', import.meta.url).href;
 const WORKER_SCRIPT = `
   import { readFile, writeFile, appendFile, mkdir, stat } from 'node:fs/promises';
   import { join } from 'node:path';
-  const { OAuthManager } = await import(process.env.KIMI_OAUTH_ENTRY);
+  const { OAuthManager, OAuthUnauthorizedError } = await import(process.env.KIMI_OAUTH_ENTRY);
 
   const shareDir = process.env.KIMI_CODE_HOME;
   const tokenPath = join(shareDir, 'token.json');
@@ -20,22 +20,19 @@ const WORKER_SCRIPT = `
   const lockDir = join(shareDir, 'oauth');
   await mkdir(lockDir, { recursive: true });
 
+  async function until(condition) {
+    const deadline = Date.now() + 10_000;
+    while (!(await condition().catch(() => false))) {
+      if (Date.now() >= deadline) throw new Error('timed out waiting for the other worker');
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+  }
+
   async function waitForFirstLoadBarrier() {
     if (process.env.KIMI_SYNC_FIRST_LOAD !== '1') return;
     await appendFile(readyPath, '.');
     const expected = Number(process.env.KIMI_WORKER_COUNT || '1');
-    const deadline = Date.now() + 10_000;
-    while (true) {
-      let ready = 0;
-      try {
-        ready = (await stat(readyPath)).size;
-      } catch {}
-      if (ready >= expected) return;
-      if (Date.now() >= deadline) {
-        throw new Error('first-load barrier timed out');
-      }
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
+    await until(async () => (await stat(readyPath)).size >= expected);
   }
 
   const config = {
@@ -76,10 +73,22 @@ const WORKER_SCRIPT = `
     async list() { return ['test-provider']; },
   };
 
+  /** Both workers send the same refresh token; the server accepts it once. */
+  async function takeTurn(refreshToken) {
+    try {
+      await writeFile(join(shareDir, 'used-' + refreshToken), '', { flag: 'wx' });
+    } catch {
+      await until(async () => !(await readFile(tokenPath, 'utf8')).includes(refreshToken));
+      throw new OAuthUnauthorizedError('refresh token already used');
+    }
+    await until(async () => (await stat(counterPath)).size >= 2);
+  }
+
   /** refreshImpl increments the oracle file and hands back a rotated token. */
-  const refreshImpl = async () => {
+  const refreshImpl = async (_config, refreshToken) => {
     // One byte per observed refresh; O_APPEND is atomic on POSIX.
     await appendFile(counterPath, '.');
+    if (process.env.KIMI_SINGLE_USE_REFRESH === '1') await takeTurn(refreshToken);
     const nowSec = Math.floor(Date.now() / 1000);
     return {
       accessToken: 'at-refreshed-' + String(nowSec),
@@ -208,9 +217,31 @@ describe.skipIf(skipOnWindows)('OAuthManager cross-process refresh lock', () => 
   }, 30_000);
 });
 
-describe.skipIf(!skipOnWindows)('OAuthManager cross-process refresh lock (Windows skip)', () => {
-  it('skipped on Windows — covered by KIMI_DISABLE_OAUTH_LOCK=1 env escape hatch', () => {
-    expect(skipOnWindows).toBe(true);
-  });
-});
+describe('OAuthManager refreshing in two processes without the lock, as on Windows', () => {
+  it('signs neither process out when the server accepts the shared refresh token once', async () => {
+    const dir = await createTempWorkDir();
+    tmpHandles.push(dir);
+    await seedInitialToken(dir.path);
 
+    const workers = await spawnInlineWorkers({
+      count: 2,
+      inlineScript: WORKER_SCRIPT,
+      tmpDir: dir.path,
+      shareDir: dir.path,
+      timeoutMs: 30_000,
+      env: {
+        KIMI_OAUTH_ENTRY: OAUTH_ENTRY_URL,
+        KIMI_DISABLE_OAUTH_LOCK: '1',
+        KIMI_SINGLE_USE_REFRESH: '1',
+        KIMI_SYNC_FIRST_LOAD: '1',
+        KIMI_WORKER_COUNT: '2',
+      },
+    });
+
+    expect(await readRefreshCount(dir.path)).toBe(2);
+    const stored = JSON.parse(await readFile(join(dir.path, 'token.json'), 'utf8')) as Record<string, { accessToken: string }>;
+    const { accessToken } = stored['test-provider']!;
+    expect(accessToken).toMatch(/^at-refreshed-/);
+    expect(workers.map((worker) => worker.stdout.trim())).toEqual([`ok:${accessToken}`, `ok:${accessToken}`]);
+  }, 45_000);
+});

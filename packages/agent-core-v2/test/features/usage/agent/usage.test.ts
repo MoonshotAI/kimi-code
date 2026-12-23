@@ -19,13 +19,13 @@ import { IEventBus } from '#/app/event/eventBus';
 import { EventBusService } from '#/app/event/eventBusService';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { type Model } from '#/features/providerCatalog/catalog/model/catalog';
-import { AppendLogStore } from '#/persistence/backends/node-fs/appendLogStore';
 import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
 import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import { AGENT_WIRE_RECORD_KEY, type WireRecord } from '#/wire/record';
 
+import { registerAppendLogStore } from '../../../persistence/appendLog';
 import {
   registerTestAgentWire,
   registerTestEventDispatcher,
@@ -48,7 +48,7 @@ beforeEach(() => {
   disposables = new DisposableStore();
   ix = disposables.add(new TestInstantiationService());
   ix.stub(IFileSystemStorageService, new InMemoryStorageService());
-  ix.set(IAppendLogStore, new SyncDescriptor(AppendLogStore));
+  registerAppendLogStore(ix);
   ix.set(IAgentStateService, new AgentStateService());
   ix.set(IEventBus, new SyncDescriptor(EventBusService));
   ix.set(ISessionUsageService, new SyncDescriptor(SessionUsageService));
@@ -81,7 +81,7 @@ function createFreshHost(logKey: string): {
 } {
   const freshIx = disposables.add(new TestInstantiationService());
   freshIx.stub(IFileSystemStorageService, new InMemoryStorageService());
-  freshIx.set(IAppendLogStore, new SyncDescriptor(AppendLogStore));
+  registerAppendLogStore(freshIx);
   freshIx.set(ISessionUsageService, new SyncDescriptor(SessionUsageService));
   const freshLog = freshIx.get(IAppendLogStore);
   registerTestAgentWire(freshIx, testWireScope(SCOPE, logKey), {

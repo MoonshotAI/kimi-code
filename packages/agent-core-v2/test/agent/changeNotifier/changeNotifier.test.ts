@@ -40,7 +40,7 @@ import { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
 import type { SkillCatalog, SkillDefinition } from '#/features/skill/catalog/types';
 import { ISessionAgentProfileCatalog } from '#/session/sessionAgentProfileCatalog/sessionAgentProfileCatalog';
 import type { AgentProfile } from '#/app/agentProfileCatalog/agentProfileCatalog';
-import type { SecondaryModelConfig } from '#/session/subagent/configSection';
+import type { SecondaryModelConfig } from '#/features/subagent/session/configSection';
 import { normalizeAgentProfile } from '#/app/agentProfileCatalog/agentProfileCatalog';
 import { IAgentChangeNotifierService } from '#/agent/changeNotifier/changeNotifier';
 import { AgentChangeNotifierService } from '#/agent/changeNotifier/changeNotifierService';
@@ -760,7 +760,7 @@ describe('seedBeliefs', () => {
     const h = createHarness({
       profile: makeProfileData({ profileName: 'default' }),
     });
-    h.secondaryModel.value = { defaultModel: 'k1', models: { k1: '' } };
+    h.secondaryModel.value = { models: { k1: '' } };
 
     await h.notifier.seedBeliefs({ agentsMd: '', agentsMdPaths: [], skillsListing: '' });
 

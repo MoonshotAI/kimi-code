@@ -7,7 +7,7 @@ export const contextInspectorFlag: FlagDefinitionInput = {
   id: CONTEXT_INSPECTOR_FLAG_ID,
   title: 'Context usage',
   description:
-    'Show context usage and composition in the composer ring and session info, and inspect each item the model receives.',
+    'Show context usage and composition in the composer ring and session info.',
   env: CONTEXT_INSPECTOR_FLAG_ENV,
   stages: {
     desktop: 'beta',

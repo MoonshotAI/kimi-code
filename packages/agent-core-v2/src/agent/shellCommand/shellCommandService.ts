@@ -1,16 +1,18 @@
 /* oxlint-disable typescript-eslint/no-unsafe-declaration-merging -- Event2 class+payload-interface declaration merging is the sanctioned event-declaration idiom. */
 import { Service } from '#/_base/di/service';
+import { Emitter, type Event } from '#/_base/event';
 import { defineState } from '#/state/state';
 import { userCancellationReason } from '#/_base/utils/abort';
 import { escapeXml } from '#/_base/utils/xml-escape';
 import { historyEntryFromContext } from '#/agent/loop/history';
 import type { PromptOrigin } from '#/agent/contextMemory/types';
 import { IAgentLoopService } from '#/agent/loop/loop';
+import { BASH_INTERRUPTED_BY_USER, isBashUserCancellation } from '#/agent/tools/os/bash/bash';
 import { IAgentPermissionGate } from '#/agent/permissionGate/permissionGate';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { IAgentToolExecutorService, type AgentToolExecutionHandler } from '#/agent/toolExecutor/toolExecutor';
-import { IAgentTaskLifecycleBridge, type AgentTaskLifecycleBridge } from '#/agent/task/taskLifecycle';
+import { IAgentTaskLifecycleBridge, type AgentTaskLifecycleBridge } from '#/features/task/agent/taskLifecycle';
 import type { ToolCall } from '@moonshot-ai/core/llm/message';
 import { isToolDetachAck } from '@moonshot-ai/core/tool/tool-executor';
 import { AgentEvent2 } from '#/app/event/event2';
@@ -71,6 +73,9 @@ export const shellCommandTasksKey = defineState<Map<string, string>>(
 export class AgentShellCommandService extends Service implements IAgentShellCommandService {
   declare readonly _serviceBrand: undefined;
   private readonly shellCommandControllers = new Map<string, AgentToolExecutionHandler>();
+  private foregroundRuns = 0;
+  private readonly _onDidFinishForegroundCommand = this._register(new Emitter<void>());
+  readonly onDidFinishForegroundCommand: Event<void> = this._onDidFinishForegroundCommand.event;
 
   constructor(
     @IAgentToolExecutorService private readonly toolExecutor: IAgentToolExecutorService,
@@ -130,6 +135,7 @@ export class AgentShellCommandService extends Service implements IAgentShellComm
       }
     });
     try {
+      this.foregroundRuns += 1;
       const response = await handler;
       const output = response.content.map((part) => part.type === 'text' ? part.text : '').join('');
       if (isToolDetachAck(response)) {
@@ -145,7 +151,12 @@ export class AgentShellCommandService extends Service implements IAgentShellComm
           response.outcome.error.phase === 'execute');
       isError = response.outcome.type !== 'success';
       if (isError && stderr.length === 0 && (stdout.length === 0 || !isBashResult)) {
-        stderr = output.length > 0 ? output : 'Command failed.';
+        const abort = response.outcome.type === 'aborted' ? response.outcome.error : undefined;
+        if (stdout.length > 0 && abort !== undefined && isBashUserCancellation(abort.data)) {
+          stderr = abort.type === 'stopped' ? BASH_INTERRUPTED_BY_USER : abort.reason;
+        } else {
+          stderr = output.length > 0 ? output : 'Command failed.';
+        }
         if (input.commandId !== undefined && stderr.length > 0) {
           void this.dispatcher.dispatch(new ShellOutput({
             agentId: this.scopeContext.agentId,
@@ -163,7 +174,8 @@ export class AgentShellCommandService extends Service implements IAgentShellComm
           taskId: this.shellCommandTasks.get(input.commandId),
         }));
       }
-      this.appendShellOutput(stdout.length === 0 ? '' : isBashResult ? output : stdout, stderr, isError);
+      const useResult = isBashResult || handler.fields()['truncated'] === true;
+      this.appendShellOutput(stdout.length === 0 ? '' : useResult ? output : stdout, stderr, isError);
       return { stdout, stderr, isError };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -198,11 +210,17 @@ export class AgentShellCommandService extends Service implements IAgentShellComm
         is_error: isError,
         backgrounded,
       });
+      this.foregroundRuns -= 1;
+      this._onDidFinishForegroundCommand.fire();
     }
   }
 
   cancel(commandId: string): void {
     void this.shellCommandControllers.get(commandId)?.stop(userCancellationReason());
+  }
+
+  hasForegroundCommand(): boolean {
+    return this.foregroundRuns > 0;
   }
 
   private appendShellInput(command: string): void {

@@ -1,4 +1,4 @@
-import { isBrowserReferenceId } from '@moonshot-ai/app-core/browser-reference';
+import { isBrowserReferenceId } from '../core/browserReference';
 
 export function collectStoredBrowserAssetIds(storage: Storage): string[] {
   const retained = new Set<string>();

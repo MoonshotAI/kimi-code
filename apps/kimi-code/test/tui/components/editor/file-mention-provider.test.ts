@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 
-import { POSIX_ENVIRONMENT_PATH } from '@moonshot-ai/agent-core-v2/environment/environmentDefaults';
+import { ENVIRONMENT_PATHS } from '@moonshot-ai/agent-core-v2/environment/environmentDefaults';
 import { HostFileSystem } from '@moonshot-ai/agent-core-v2/os/backends/node-local/hostFsService';
 import { HostProcessService } from '@moonshot-ai/agent-core-v2/os/backends/node-local/hostProcessService';
 import { ProjectFsService } from '@moonshot-ai/agent-core-v2/project/projectFs/fsService';
@@ -22,7 +22,7 @@ const NO_FD = null;
 
 function engineSuggest(workDir: string, additionalDirs: readonly string[] = []): MentionFileSuggest {
   const processService = new HostProcessService();
-  const environment = { path: POSIX_ENVIRONMENT_PATH, process: processService, host: { homeDir: homedir() } };
+  const environment = { path: ENVIRONMENT_PATHS[process.platform === 'win32' ? 'win32' : 'posix'], process: processService, host: { homeDir: homedir() } };
   const resolver = {
     inspect: () => environment,
     acquire: () => ({ environment, track: (resource: unknown) => resource, dispose: () => {} }),

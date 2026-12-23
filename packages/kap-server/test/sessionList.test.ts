@@ -200,13 +200,16 @@ const workspaceStub: IProjectService = {
 
 const gitState = {
   calls: [] as string[],
+  methods: [] as string[],
   responses: new Map<string, { branch: string; pullRequest: FsPullRequest | null }>(),
+  hold: undefined as Promise<void> | undefined,
 };
 
 const gitStub: IGitService = {
   _serviceBrand: undefined,
   status: async (cwd: string): Promise<FsGitStatusResponse> => {
     gitState.calls.push(cwd);
+    gitState.methods.push('status');
     const preset = gitState.responses.get(cwd);
     if (preset === undefined) {
       throw new Error2(ErrorCodes.FS_GIT_UNAVAILABLE, `git unavailable at ${cwd}: not a repo`);
@@ -222,7 +225,14 @@ const gitStub: IGitService = {
     };
   },
   pullRequest: async (cwd: string) => gitState.responses.get(cwd)?.pullRequest ?? null,
+  currentBranch: async (cwd: string) => {
+    gitState.calls.push(cwd);
+    gitState.methods.push('currentBranch');
+    await gitState.hold;
+    return gitState.responses.get(cwd)?.branch ?? null;
+  },
   pullRequestLookup: async (cwd: string) => {
+    gitState.methods.push('pullRequestLookup');
     const pullRequest = gitState.responses.get(cwd)?.pullRequest ?? null;
     return { pullRequest, status: pullRequest === null ? ('none' as const) : ('found' as const) };
   },
@@ -254,7 +264,9 @@ describe('server /api/v1/sessions list', () => {
 
   beforeEach(() => {
     gitState.calls = [];
+    gitState.methods = [];
     gitState.responses = new Map();
+    gitState.hold = undefined;
   });
 
   async function bootSeeded(summaries: SessionSummary[] = SUMMARIES): Promise<void> {
@@ -691,9 +703,51 @@ describe('server /api/v1/sessions list', () => {
     expect(byId.get('s3')?.git).toEqual({ branch: 'fix/x' });
 
     expect(gitState.calls.toSorted()).toEqual(['/repo/a', '/repo/b']);
+    expect(gitState.methods.toSorted()).toEqual([
+      'currentBranch',
+      'currentBranch',
+      'pullRequestLookup',
+      'pullRequestLookup',
+    ]);
 
     await getData('?include=git');
     expect(gitState.calls.toSorted()).toEqual(['/repo/a', '/repo/b']);
+  });
+
+  it('starts the git lookups of every local working directory together so a slow one does not hold back the rest', async () => {
+    const extraCwds = Array.from({ length: 6 }, (_, index) => `/repo/many-${index}`);
+    const extra: SessionSummary[] = extraCwds.map((cwd, index) => {
+      gitState.responses.set(cwd, { branch: 'main', pullRequest: null });
+      return {
+        id: `many-${index}`,
+        projectId: WS_A,
+        cwd,
+        environmentCwd: cwd,
+        lastPrompt: `task ${index}`,
+        createdAt: 7_000 + index,
+        updatedAt: 7_000 + index,
+        archived: false,
+      };
+    });
+    await (server as RunningServer).close();
+    await bootSeeded([...SUMMARIES, ...extra]);
+    let release: () => void = () => {};
+    gitState.hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+
+    const pending = getData('?include=git');
+    try {
+      await vi.waitFor(() =>
+        expect(gitState.calls.toSorted()).toEqual(['/repo/a', '/repo/b', ...extraCwds].toSorted()),
+      );
+    } finally {
+      release();
+    }
+    const page = await pending;
+
+    const byId = new Map(page.items.map((item) => [item.id, item as Session]));
+    expect(extra.map((summary) => byId.get(summary.id)?.git?.branch)).toEqual(extra.map(() => 'main'));
   });
 
   it('routes session git by environment even when local and remote cwds collide', async () => {
@@ -802,12 +856,14 @@ describe('server /api/v1/sessions list', () => {
   }, 15000);
 
   it('times out a stalled remote git lookup without starting a second one', async () => {
+    const remoteRepo = await mkdtemp(join(tmpdir(), 'kimi-v1-session-git-stalled-'));
+    execFileSync('git', ['init'], { cwd: remoteRepo, stdio: ['ignore', 'pipe', 'pipe'] });
     const remoteSummary: SessionSummary = {
       id: 'remote-stalled',
       projectId: WS_A,
       cwd: '/repo/remote-local',
       environmentId: 'dev-box',
-      environmentCwd: '/remote/stalled',
+      environmentCwd: remoteRepo,
       createdAt: 6_000,
       updatedAt: 6_000,
       archived: false,
@@ -845,6 +901,7 @@ describe('server /api/v1/sessions list', () => {
             pending.then(() => 'answered' as const),
           ]),
         ).toBe('deadline scheduled');
+        await vi.waitFor(() => expect(spawns).toBe(1));
         lookupDeadline.fire();
         const page = await pending;
         expect(
@@ -855,6 +912,7 @@ describe('server /api/v1/sessions list', () => {
     } finally {
       release?.();
       await registration.remove();
+      await rm(remoteRepo, { recursive: true, force: true });
     }
   }, 20000);
 

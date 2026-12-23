@@ -31,9 +31,10 @@ import { fromCoreToolOutput } from '@moonshot-ai/agent-core-v2/human/message';
  *   never sees them. The other `prompt.*` events stay visible: `prompt.queued`
  *   lets hosts reconcile local queues; `prompt.submitted` tells a host the
  *   engine has accepted a prompt, so a cancel requested while the prompt was
- *   still on its way can be sent again; `prompt.aborted` and
- *   `prompt.completed(blocked|failed)` settle a prompt that ended before its
- *   turn started, which has no `turn.ended` counterpart that could settle the UI.
+ *   still on its way can be sent again; `prompt.aborted` settles a prompt
+ *   withdrawn before its turn started. `prompt.completed(blocked|failed)` is
+ *   still forwarded for existing hosts; the turn outcome itself, including a
+ *   prompt blocked by a hook, arrives on `turn.ended`.
  */
 const DROPPED_DOMAIN_EVENT_TYPES: ReadonlySet<string> = new Set([
   'context.spliced',

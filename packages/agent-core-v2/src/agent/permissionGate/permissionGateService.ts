@@ -21,11 +21,16 @@ import {
 import { rejectToolCall } from '#/agent/toolExecutor/toolResult';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 
-import { IAgentPermissionGate, type ToolAuthorizationRule } from './permissionGate';
+import {
+  IAgentPermissionGate,
+  type PermissionGateReviewer,
+  type ToolAuthorizationRule,
+} from './permissionGate';
 
 export class AgentPermissionGate extends Service implements IAgentPermissionGate {
   declare readonly _serviceBrand: undefined;
   private readonly authorizationRules = new Set<ToolAuthorizationRule>();
+  private reviewer: PermissionGateReviewer | undefined;
 
   constructor(
     @IAgentPermissionModeService private readonly modeService: IAgentPermissionModeService,
@@ -53,6 +58,13 @@ export class AgentPermissionGate extends Service implements IAgentPermissionGate
     });
   }
 
+  registerReviewer(reviewer: PermissionGateReviewer): IDisposable {
+    this.reviewer = reviewer;
+    return toDisposable(() => {
+      if (this.reviewer === reviewer) this.reviewer = undefined;
+    });
+  }
+
   private async permit(decisionContext: AgentToolDecisionContext): Promise<ToolCallRejection | void> {
     for (const rule of this.authorizationRules) {
       const decision = await rule(decisionContext);
@@ -65,6 +77,18 @@ export class AgentPermissionGate extends Service implements IAgentPermissionGate
     const context = toPermissionPolicyContext(decisionContext);
     const evaluation = await this.policyService.evaluate(context);
     if (evaluation === undefined) return undefined;
+    const reviewed = this.reviewer === undefined
+      ? undefined
+      : await this.reviewer(context, evaluation);
+    if (reviewed !== undefined) {
+      this.trackPolicyDecision(context, reviewed);
+      const resolved = await this.toolApproval.resolvePermissionResolution(
+        reviewed.result,
+        context,
+        reviewed.policyName,
+      );
+      return this.applyDecision(decisionContext, resolved);
+    }
     this.trackPolicyDecision(context, evaluation);
     const { result, policyName } = evaluation;
     if (result.kind === 'approve') return this.applyDecision(decisionContext, result);

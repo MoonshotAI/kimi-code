@@ -715,6 +715,268 @@ describe('server prefix application', () => {
   });
 });
 
+describe('EventSink identity', () => {
+  it('snapshots business_id into the envelope context, backfills pending events, and keeps event business_id separate', async () => {
+    const transport = new RecordingTransport();
+    let resolveInitial: ((identity: { businessId?: string } | null) => void) | undefined;
+    let currentIdentity: { businessId?: string } | null = null;
+    let initialLoaded = false;
+    const sink = new EventSink({
+      transport,
+      context: { appName: 'kimi-code-cli', version: '1.0.0', env: {} },
+      getIdentity: () => {
+        if (initialLoaded) return Promise.resolve(currentIdentity);
+        return new Promise((resolve) => {
+          resolveInitial = (identity) => {
+            initialLoaded = true;
+            currentIdentity = identity;
+            resolve(identity);
+          };
+        });
+      },
+    });
+    const client = new TelemetryClient();
+    client.attachSink(sink);
+
+    const pendingFlush = sink.flush();
+    client.track('early');
+    resolveInitial?.({ businessId: 'biz_early' });
+    await pendingFlush;
+
+    client.setIdentity({ businessId: 'biz_1' });
+    client.track('in_business');
+    client.track('switch_target', { business_id: 'biz_target' });
+    client.setIdentity({ businessId: '' });
+    client.track('personal');
+    client.setIdentity(null);
+    client.track('logged_out');
+    await sink.flush();
+
+    const events = transport.sent
+      .flat()
+      .map((e) => [e.event, e.context['business_id'], e.properties['business_id']]);
+    expect(events).toEqual([
+      ['early', 'biz_early', undefined],
+      ['in_business', 'biz_1', undefined],
+      ['switch_target', 'biz_1', 'biz_target'],
+      ['personal', undefined, undefined],
+      ['logged_out', undefined, undefined],
+    ]);
+  });
+
+  it('keeps events pending while the business id is still being looked up', async () => {
+    const transport = new RecordingTransport();
+    const sink = new EventSink({
+      transport,
+      context: { appName: 'kimi-code-cli', version: '1.0.0', env: {} },
+    });
+    const client = new TelemetryClient();
+    client.attachSink(sink);
+
+    client.track('startup');
+    client.setIdentity({ userId: 'u_1', businessId: undefined });
+    client.track('during_lookup');
+    client.setIdentity({ userId: 'u_1', businessId: 'biz_1' });
+    client.track('resolved');
+    await sink.flush();
+
+    const events = transport.sent.flat().map((e) => [e.event, e.user_id, e.context['business_id']]);
+    expect(events).toEqual([
+      ['startup', 'u_1', 'biz_1'],
+      ['during_lookup', 'u_1', 'biz_1'],
+      ['resolved', 'u_1', 'biz_1'],
+    ]);
+  });
+
+  it('keeps user_id while the business id stays unknown and never backfills another user', async () => {
+    const transport = new RecordingTransport();
+    const sink = new EventSink({
+      transport,
+      context: { appName: 'kimi-code-cli', version: '1.0.0', env: {} },
+    });
+    const client = new TelemetryClient();
+    client.attachSink(sink);
+
+    client.setIdentity({ userId: 'u_1', businessId: undefined });
+    client.track('unresolved');
+    client.setIdentity({ userId: 'u_2', businessId: 'biz_2' });
+    client.track('switched');
+    await sink.flush();
+
+    const events = transport.sent.flat().map((e) => [e.event, e.user_id, e.context['business_id']]);
+    expect(events).toEqual([
+      ['unresolved', 'u_1', undefined],
+      ['switched', 'u_2', 'biz_2'],
+    ]);
+  });
+
+  it('does not backfill events recorded while logged out into a later business login', async () => {
+    const transport = new RecordingTransport();
+    const sink = new EventSink({
+      transport,
+      context: { appName: 'kimi-code-cli', version: '1.0.0', env: {} },
+    });
+    const client = new TelemetryClient();
+    client.attachSink(sink);
+
+    client.track('before_identity');
+    client.setIdentity(null);
+    client.track('logged_out');
+    client.setIdentity({ businessId: 'biz_1', userId: 'u_1' });
+    client.track('in_business');
+    await sink.flush();
+
+    const events = transport.sent
+      .flat()
+      .map((e) => [e.event, e.context['business_id'], e.user_id]);
+    expect(events).toEqual([
+      ['before_identity', undefined, undefined],
+      ['logged_out', undefined, undefined],
+      ['in_business', 'biz_1', 'u_1'],
+    ]);
+  });
+
+  it('snapshots user_id per event, groups sends by user_id, and preserves user_id across disk retry', async () => {
+    const homeDir = await tempHome();
+    const bodies: { user_id: string; events: Record<string, unknown>[] }[] = [];
+    let failNext = false;
+    const fetchImpl = vi.fn(async (_url: unknown, init?: RequestInit) => {
+      if (failNext) {
+        failNext = false;
+        return new Response('', { status: 500 });
+      }
+      const raw = typeof init?.body === 'string' ? init.body : '{}';
+      bodies.push(JSON.parse(raw) as (typeof bodies)[number]);
+      return new Response('', { status: 200 });
+    });
+    const transport = new AsyncTransport({
+      homeDir,
+      deviceId: 'dev-1',
+      endpoint: 'https://mock.test/events',
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      retryBackoffsMs: [],
+    });
+    const sink = new EventSink({
+      transport,
+      context: { appName: 'kimi-code-cli', version: '1.0.0', env: {} },
+    });
+    const client = new TelemetryClient();
+    client.attachSink(sink);
+
+    client.setIdentity({ userId: 'u_1', businessId: 'biz_1' });
+    client.track('before_logout');
+    client.track('logout');
+    client.setIdentity(null);
+    client.track('after_logout');
+    await sink.flush();
+
+    expect(bodies.map((b) => [b.user_id, b.events.map((e) => e['event'])])).toEqual([
+      ['u_1', ['kfc_before_logout', 'kfc_logout']],
+      ['kfc_device_id_dev-1', ['kfc_after_logout']],
+    ]);
+    expect(bodies.flatMap((b) => b.events).every((e) => !('user_id' in e))).toBe(true);
+
+    failNext = true;
+    client.setIdentity({ userId: 'u_spooled' });
+    client.track('spooled');
+    await sink.flush();
+    expect(readdirSync(join(homeDir, 'telemetry')).filter((f) => f.startsWith('failed_'))).toHaveLength(1);
+
+    await transport.retryDiskEvents();
+    expect(bodies.at(-1)?.user_id).toBe('u_spooled');
+    expect(bodies.at(-1)?.events.map((e) => e['event'])).toEqual(['kfc_spooled']);
+    expect(readdirSync(join(homeDir, 'telemetry')).filter((f) => f.startsWith('failed_'))).toHaveLength(0);
+  });
+
+  it('spools a mixed-identity buffer one file per user so disk retries keep each user_id', async () => {
+    const { homeDir, transport, client, bodies } = await identitySpoolHarness();
+
+    client.setIdentity({ userId: 'u_A' });
+    client.track('as_a');
+    client.setIdentity(null);
+    client.track('logged_out');
+    client.setIdentity({ userId: 'u_B' });
+    client.track('as_b');
+    client.flushSync();
+    expect(failedFiles(homeDir)).toHaveLength(3);
+
+    await transport.retryDiskEvents();
+    expect(sentByUser(bodies)).toEqual([
+      ['kfc_device_id_dev-1', ['kfc_logged_out']],
+      ['u_A', ['kfc_as_a']],
+      ['u_B', ['kfc_as_b']],
+    ]);
+  });
+
+  it('spools only the undelivered user groups once when a flush is aborted mid-send', async () => {
+    const controller = new AbortController();
+    const { homeDir, transport, sink, client, bodies, fetchImpl } = await identitySpoolHarness();
+    fetchImpl.mockImplementationOnce(async (_url: unknown, init?: RequestInit) => {
+      bodies.push(JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as SpooledBody);
+      return new Response('', { status: 200 });
+    });
+    fetchImpl.mockImplementationOnce(async () => {
+      controller.abort();
+      throw new DOMException('The operation was aborted.', 'AbortError');
+    });
+
+    client.setIdentity({ userId: 'u_A' });
+    client.track('as_a');
+    client.setIdentity(null);
+    client.track('logged_out');
+    client.setIdentity({ userId: 'u_B' });
+    client.track('as_b');
+    await expect(sink.flush(controller.signal)).rejects.toThrow();
+    client.flushSync();
+    expect(failedFiles(homeDir)).toHaveLength(2);
+
+    await transport.retryDiskEvents();
+    expect(sentByUser(bodies)).toEqual([
+      ['kfc_device_id_dev-1', ['kfc_logged_out']],
+      ['u_A', ['kfc_as_a']],
+      ['u_B', ['kfc_as_b']],
+    ]);
+  });
+});
+
+interface SpooledBody {
+  readonly user_id: string;
+  readonly events: readonly Record<string, unknown>[];
+}
+
+async function identitySpoolHarness() {
+  const homeDir = await tempHome();
+  const bodies: SpooledBody[] = [];
+  const fetchImpl = vi.fn(async (_url: unknown, init?: RequestInit) => {
+    bodies.push(JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as SpooledBody);
+    return new Response('', { status: 200 });
+  });
+  const transport = new AsyncTransport({
+    homeDir,
+    deviceId: 'dev-1',
+    endpoint: 'https://mock.test/events',
+    fetchImpl: fetchImpl as unknown as typeof fetch,
+    retryBackoffsMs: [],
+  });
+  const sink = new EventSink({
+    transport,
+    context: { appName: 'kimi-code-cli', version: '1.0.0', env: {} },
+  });
+  const client = new TelemetryClient();
+  client.attachSink(sink);
+  return { homeDir, transport, sink, client, bodies, fetchImpl };
+}
+
+function failedFiles(homeDir: string): string[] {
+  return readdirSync(join(homeDir, 'telemetry')).filter((file) => file.startsWith('failed_'));
+}
+
+function sentByUser(bodies: readonly SpooledBody[]): [string, unknown[]][] {
+  return bodies
+    .map((body): [string, unknown[]] => [body.user_id, body.events.map((event) => event['event'])])
+    .toSorted(([left], [right]) => left.localeCompare(right));
+}
+
 describe('AsyncTransport', () => {
   it('locks the retry backoff schedule', () => {
     expect(RETRY_BACKOFFS_MS).toEqual([1_000, 4_000, 16_000]);

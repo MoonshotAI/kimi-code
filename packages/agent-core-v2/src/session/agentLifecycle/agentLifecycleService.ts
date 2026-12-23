@@ -6,7 +6,7 @@ import { Disposable } from '#/_base/di/lifecycle';
 import { Emitter } from '#/_base/event';
 import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 import { ILogService } from '#/_base/log/log';
-import { Error2, ErrorCodes } from '#/errors';
+import { Error2, ErrorCodes, isError2 } from '#/errors';
 import { LifecycleScope } from '#/app/scopes';
 import {
   createScopedChildHandle,
@@ -35,8 +35,11 @@ import {
 import { interactions } from '#/human/interaction/facade';
 import {
   IAgentProfileService,
+  ProfileError,
   type ProfileBindingSnapshot,
 } from '#/agent/profile/profile';
+import { ProfileErrors } from '#/agent/profile/errors';
+import { DEFAULT_AGENT_PROFILE_NAME } from '#/app/agentProfileCatalog/agentProfileCatalog';
 import { abortError, isAbortError } from '#/_base/utils/abort';
 import { timeoutOutcome } from '#/_base/utils/promise';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
@@ -46,14 +49,14 @@ import { closeTrailingOpenToolExchange } from '#/agent/contextMemory/openToolExc
 import { IAgentEnvironmentBindingSeed, IAgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBinding';
 import { EnvironmentSetBinding } from '#/agent/environmentBinding/environmentBindingOps';
 import { LOCAL_ENVIRONMENT_ID } from '#/environment/environment';
-import { IAgentFullCompactionService } from '#/agent/fullCompaction/fullCompaction';
+import { IAgentFullCompactionService } from '#/features/compaction/fullCompaction';
 import { IAgentToolActivationService } from '#/agent/toolActivation/toolActivation';
 import { IWireService } from '#/wire/wire';
 import { WireService } from '#/wire/wireService';
 import { IAgentBlobService } from '#/agent/blob/agentBlobService';
 import { AgentBlobServiceImpl } from '#/agent/blob/agentBlobServiceImpl';
 import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
-import { ISessionLockService } from '#/persistence/interface/sessionLock';
+import { ISessionLockService, type SessionLockLease } from '#/persistence/interface/sessionLock';
 import { IBlobStore } from '#/persistence/interface/blobStore';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
 import { IEventDispatcher } from '#/state/eventDispatcher';
@@ -68,11 +71,31 @@ import {
   type CreateAgentOptions,
   type ForkAgentOptions,
   IAgentLifecycleService,
+  MAIN_AGENT_ID,
 } from './agentLifecycle';
 
 let nextAgentId = 0;
 
 const REMOVE_PROMPT_QUIESCE_TIMEOUT_MS = 3_000;
+
+async function bindDefaultMainProfile(
+  profile: IAgentProfileService,
+): Promise<ProfileBindingSnapshot | undefined> {
+  try {
+    return await profile.bind({ profile: DEFAULT_AGENT_PROFILE_NAME });
+  } catch (error) {
+    if (error instanceof ProfileError && error.code === ProfileErrors.codes.MODEL_NOT_CONFIGURED) {
+      return undefined;
+    }
+    if (
+      isError2(error) &&
+      (error.code === ErrorCodes.CONFIG_INVALID || error.code === ProfileErrors.codes.MODEL_CONFIG_INVALID)
+    ) {
+      return undefined;
+    }
+    throw error;
+  }
+}
 
 export class AgentLifecycleService extends Disposable implements IAgentLifecycleService {
   declare readonly _serviceBrand: undefined;
@@ -226,11 +249,15 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
     let containerRef: InstantiationService | undefined;
     let createdHandle: IAgentScopeHandle | undefined;
     let wireView: WireService | undefined;
+    let lease: SessionLockLease | undefined;
     const telemetryBinding = bindTelemetryScope(this.telemetry, {
       agent_id: agentId,
       mode: 'agent',
     });
     try {
+      if (this.sessionLocks.tryHold(this.ctx.sessionId)) {
+        lease = this.sessionLocks.lease(this.ctx.sessionId);
+      }
       const blobView = new AgentBlobServiceImpl(this.blobStore, scopeContext);
       const wire = new WireService(
         scopeContext,
@@ -244,8 +271,12 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
       );
       wireView = wire;
       stage = 'seal';
-      await wire.seal();
-      await wire.open();
+      if (lease === undefined) {
+        await wire.openReadOnly();
+      } else {
+        await wire.seal();
+        await wire.open();
+      }
       stage = 'scope';
       const handle = createScopedChildHandle(
         this.instantiation,
@@ -307,7 +338,7 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
         throw abortError(`Agent "${agentId}" was closed while starting`);
       }
       stage = 'register';
-      await this.sessionMetadata.registerAgent(agentId, meta);
+      if (lease !== undefined) await this.sessionMetadata.registerAgent(agentId, meta);
       if (this.cancelledAgentIds.has(agentId)) {
         await this.sessionMetadata.unregisterAgent(agentId).catch(() => {});
         throw abortError(`Agent "${agentId}" was closed while starting`);
@@ -341,7 +372,11 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
       stage = 'toolActivation';
       await handle.accessor.get(IAgentToolActivationService).activate();
       stage = 'start';
-      if (shouldStartImmediately) await loop.ready();
+      if (shouldStartImmediately) {
+        await loop.ready();
+      } else {
+        void loop.ready().catch(() => loop.close().catch(() => undefined));
+      }
       return agent;
     } catch (error) {
       this.telemetry.track2('agent_create_failed', {
@@ -368,6 +403,8 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
       if (!finalizerArmed) eventBus?.deactivateAgent(agent);
       if (didCreate) this.onDidCloseEmitter.fire(agent);
       throw error;
+    } finally {
+      lease?.release();
     }
   }
 
@@ -381,6 +418,8 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
       initialProfile = await profile.bind(opts.binding);
     } else if (opts.initialProfile !== undefined) {
       initialProfile = profile.applyBindingSnapshot(opts.initialProfile);
+    } else if (handle.id === MAIN_AGENT_ID && !handle.accessor.get(IAgentLoopService).hasPersistedState) {
+      initialProfile = await bindDefaultMainProfile(profile);
     }
     handle.accessor.get(IAgentPermissionModeService).applyStartupDefault();
     return initialProfile;

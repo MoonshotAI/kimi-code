@@ -30,7 +30,7 @@ export class ManagedRulePermissionPolicyService implements PermissionPolicy {
           const detail = rule.reason ?? `tool "${context.toolCall.name}" is denied by managed rule`;
           return { kind: 'deny', message: blockedErrorMessage(detail) };
         }
-        if (decision === 'ask') return { kind: 'ask' };
+        if (decision === 'ask') return { kind: 'ask', reviewable: 'never' };
         return { kind: 'approve', reason: { managed_rule: true } };
       }
     }

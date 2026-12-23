@@ -2,7 +2,7 @@ import type { BrowserTabCommand } from '../../shared/browser';
 import type { BrowserSiteInfo, BrowserSitePermission, BrowserSitePermissionSetting } from '../../shared/browser-sites';
 import type { BrowserSiteAutoplay } from '../../shared/browser-autoplay';
 import type { BrowserSiteSound } from '../../shared/browser-sound';
-import type { BrowserPanelSession } from '@moonshot-ai/app-core/browser-panel-state';
+import type { BrowserPanelSession } from '../core/client/browserPanelState';
 import type { BrowserBounds, BrowserId, BrowserState } from '../../shared/browser';
 import type { BrowserDeviceModeRequest } from '../../shared/browser-device';
 import type { BrowserDataSnapshot, BrowserDownloadAction, BrowserDownloadItem, BrowserPreferencesPatch } from '../../shared/browser-data';

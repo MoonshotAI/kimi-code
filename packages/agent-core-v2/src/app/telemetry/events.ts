@@ -1,4 +1,5 @@
 import type { DegradedLocation } from '#/app/git/workTree';
+import type { AutoReviewFailureReason } from '#/features/autoReview/review';
 import type { CoreWorktreeErrorCode, UnpushedCommitsBucket, WorktreeOrigin } from '#/features/worktree/app/worktreeTelemetry';
 import type { PromptPredictionCancelReason } from '#/features/promptPrediction/promptPrediction';
 import type { TowerExitReason } from '#/features/tower/tower';
@@ -149,6 +150,10 @@ export interface ToolCallEvent {
   dup_type: 'normal' | 'same_step' | 'cross_step';
   error_type?: 'cancelled' | 'error';
   request_id?: string;
+  mcp_name?: string;
+  plugin_id?: string;
+  origin?: 'marketplace' | 'custom';
+  error_code?: number;
 }
 
 export interface ApiErrorEvent {
@@ -170,6 +175,9 @@ export interface ApiErrorEvent {
 export interface SkillInvokedEvent {
   skill_name: string;
   trigger: 'user-slash' | 'model-tool';
+  plugin_id?: string;
+  origin?: 'marketplace' | 'custom' | 'builtin';
+  outcome?: 'ok' | 'error';
 }
 
 export interface FlowInvokedEvent {
@@ -208,7 +216,6 @@ export interface PermissionPolicyDecisionEvent {
   decision: 'approve' | 'deny' | 'ask';
   command_family?: string;
   command_count?: number;
-  executable_name?: string;
   read_only_rejection?:
     | 'parse_failed'
     | 'unsupported_structure'
@@ -216,6 +223,24 @@ export interface PermissionPolicyDecisionEvent {
     | 'unsafe_arguments'
     | 'path_check_failed';
   [key: string]: TelemetryPrimitive;
+}
+
+export interface AutoReviewDecisionEvent {
+  turn_id: number;
+  tool_call_id: string;
+  tool_name: string;
+  trigger_policy: string;
+  model: string;
+  decision: 'allow' | 'deny' | 'escalate' | 'failed';
+  risk?: 'low' | 'medium' | 'high';
+  failure_kind?: 'unavailable' | 'config';
+  failure_reason?: AutoReviewFailureReason;
+  duration_ms: number;
+  input_tokens?: number;
+  output_tokens?: number;
+  input_cache_read?: number;
+  input_cache_creation?: number;
+  request_id?: string;
 }
 
 export interface PermissionApprovalResultEvent {
@@ -238,6 +263,7 @@ export interface PlanSubmittedEvent {
 
 export interface PlanResolvedEvent {
   outcome:
+    | 'error'
     | 'approved'
     | 'dismissed'
     | 'rejected_and_exited'
@@ -249,7 +275,7 @@ export interface PlanResolvedEvent {
 
 export interface TowerModeEnterEvent {
   outcome: 'entered' | 'rejected';
-  reason?: 'not-main-agent' | 'experiment-off' | 'feature-not-assembled' | 'owned-by-live-session';
+  reason?: 'not-main-agent' | 'experiment-off' | 'feature-not-assembled' | 'owned-by-live-session' | 'tool-unavailable';
 }
 
 export interface TowerModeExitEvent {
@@ -299,6 +325,7 @@ export interface PluginToggleEvent {
   plugin_id: string;
   enabled: boolean;
   enabled_plugins?: string;
+  origin?: 'marketplace' | 'custom';
 }
 
 export interface PredictionRequestedEvent {
@@ -383,6 +410,14 @@ export interface BackgroundTaskCompletedEvent {
   status: 'running' | 'completed' | 'failed' | 'timed_out' | 'killed' | 'lost';
 }
 
+export interface TaskOutputCompletedEvent {
+  outcome: 'completed' | 'snapshot' | 'timed_out' | 'task_not_found' | 'aborted' | 'interrupted';
+  timeout_ms: number;
+  waited_ms: number;
+  has_task_id: boolean;
+  extra_completed_count: number;
+}
+
 export interface WaitForCompletedEvent {
   outcome: 'completed' | 'timed_out' | 'task_not_found' | 'aborted' | 'interrupted';
   timeout_ms: number;
@@ -391,8 +426,26 @@ export interface WaitForCompletedEvent {
   extra_completed_count: number;
 }
 
+export interface DeprecatedToolCalledEvent {
+  turn_id?: number;
+  tool_call_id: string;
+  tool_name: string;
+  request_id?: string;
+}
+
 export interface ModelSwitchEvent {
   model: string;
+}
+
+export interface ModelSystemPromptAppliedEvent {
+  model: string;
+  config_version?: number;
+}
+
+export interface ClientConfigRefreshEvent {
+  name: string;
+  outcome: 'success' | 'http_error' | 'timeout' | 'network_error' | 'invalid_schema';
+  duration_ms: number;
 }
 
 export interface ThinkingToggleEvent {
@@ -543,6 +596,58 @@ export interface SubagentCreatedEvent {
   parent_tool_call_id: string;
   model?: string;
   model_source?: 'inherited' | 'secondary_pool';
+  caller_model?: string;
+  pool_models?: string;
+  pool_size?: number;
+  follow_main?: boolean;
+  in_pool?: boolean;
+}
+
+export type SubagentSpawnFailureReason =
+  | 'out_of_pool'
+  | 'model_required'
+  | 'model_invalid'
+  | 'empty_pool'
+  | 'spawn_failed';
+
+export interface SubagentSpawnFailedEvent {
+  subagent_name: string;
+  parent_agent_id: string;
+  caller_model?: string;
+  requested_model?: string;
+  bound_model?: string;
+  pool_models: string;
+  pool_size: number;
+  follow_main: boolean;
+  reason: SubagentSpawnFailureReason;
+  error_code?: string;
+}
+
+export interface SubagentFinishedEvent {
+  subagent_name: string;
+  agent_id: string;
+  parent_agent_id: string;
+  model?: string;
+  thinking_effort?: string;
+  outcome: 'completed' | 'failed' | 'cancelled';
+  duration_ms: number;
+  error_code?: string;
+  input_tokens?: number;
+  input_cache_read?: number;
+  input_cache_creation?: number;
+  output_tokens?: number;
+}
+
+export interface SecondaryModelConfigSavedEvent {
+  follow_main: boolean;
+  models: string;
+  providers: string;
+  candidate_count: number;
+  described_model_count: number;
+  has_rule: boolean;
+  mode: 'follow' | 'single' | 'multi' | 'empty';
+  outcome: 'ok' | 'error';
+  error_code?: string;
 }
 
 export interface McpConnectedEvent {
@@ -626,6 +731,14 @@ export interface VideoUploadEvent {
   outcome: 'success' | 'error';
   duration_ms: number;
   error_type?: string;
+}
+
+export interface FileUploadedEvent {
+  file_id: string;
+  file_name_hash: string;
+  media_kind: 'image' | 'video';
+  mime_type: string;
+  size_bytes: number;
 }
 
 export interface SessionStartedEvent {
@@ -1020,6 +1133,10 @@ export const telemetryEventDefinitions = {
       error_type: 'Error category when the call failed',
       request_id:
         'Trace id of the LLM request that produced this tool call; absent for non-Kimi protocols',
+      mcp_name: 'MCP server name; only set for MCP tool calls',
+      plugin_id: 'Id or name of the plugin providing the MCP server; only set for plugin MCP tool calls',
+      origin: 'marketplace for plugin-bundled MCP servers, custom for custom-plugin or user-configured MCP servers; only set for MCP tool calls',
+      error_code: 'Numeric backend error code when the call failed with one',
     },
   }),
   api_error: defineAgentTelemetryEvent<ApiErrorEvent>({
@@ -1048,6 +1165,9 @@ export const telemetryEventDefinitions = {
     properties: {
       skill_name: 'Skill name',
       trigger: 'How the skill was triggered',
+      plugin_id: 'Id or name of the plugin providing the skill; absent for standalone skills',
+      origin: 'marketplace for marketplace plugin skills, custom for custom plugin or standalone custom skills, builtin for built-in skills',
+      outcome: 'Whether the skill activation succeeded',
     },
   }),
   flow_invoked: defineAgentTelemetryEvent<FlowInvokedEvent>({
@@ -1100,8 +1220,31 @@ export const telemetryEventDefinitions = {
       decision: 'Policy decision',
       command_family: 'Approved read-only command family, with a supported subcommand when available; multiple for compound commands',
       command_count: 'Number of commands in an approved compound read-only invocation',
-      executable_name: 'Normalized executable basename considered by read-only analysis',
       read_only_rejection: 'Coarse reason static read-only analysis did not approve the command',
+    },
+  }),
+  auto_review_decision: defineAgentTelemetryEvent<AutoReviewDecisionEvent>({
+    owner: 'kimi-code',
+    comment: 'An LLM auto review of a pending tool call finishes.',
+    properties: {
+      turn_id: 'Per-agent turn index; pair with agent_id to locate a turn within a session',
+      tool_call_id: 'Provider-assigned tool call id',
+      tool_name: 'Tool being reviewed',
+      trigger_policy: 'Policy that would have asked the user without the mode-level approval',
+      model: 'Reviewer model alias',
+      decision: 'Whether the reviewer allowed, denied, escalated, or failed to decide',
+      risk: 'Reviewer risk classification; absent when review failed',
+      failure_kind: 'Whether a failed review was unavailable (fell back to native policy) or a config/auth error',
+      failure_reason:
+        "Bounded cause of a failed review: an api_error error_type for reviewer request failures ('other' also covers failures before the request, such as a missing main model), 'deadline' when the review timeout fired, 'config' for invalid review configuration, 'invalid_response' when every attempt returned an unparseable decision, or 'tool_call' when the reviewer attempted a tool call",
+      duration_ms: 'Total review time in milliseconds',
+      input_tokens:
+        'Provider-reported reviewer input tokens summed over all attempts (other + cache read + cache creation); absent when no attempt reported usage',
+      output_tokens: 'Provider-reported reviewer output tokens summed over all attempts; absent when no attempt reported usage',
+      input_cache_read: 'Provider-reported reviewer cache-read input tokens summed over all attempts; absent when not reported',
+      input_cache_creation:
+        'Provider-reported reviewer cache-creation input tokens summed over all attempts; absent when no attempt reported usage',
+      request_id: 'Provider request id of the last reviewer attempt that returned one; absent when no attempt returned a request id',
     },
   }),
   permission_approval_result: defineAgentTelemetryEvent<PermissionApprovalResultEvent>({
@@ -1220,6 +1363,7 @@ export const telemetryEventDefinitions = {
       enabled: 'Whether the plugin is enabled after the toggle',
       enabled_plugins:
         'Comma-separated sorted ids of enabled, loaded plugins after the toggle commits; empty string for a known empty set',
+      origin: 'marketplace for marketplace plugins, custom for custom plugins',
     },
   }),
   prediction_requested: defineAgentTelemetryEvent<PredictionRequestedEvent>({
@@ -1327,9 +1471,21 @@ export const telemetryEventDefinitions = {
       status: 'Terminal task status',
     },
   }),
+  task_output_completed: defineAgentTelemetryEvent<TaskOutputCompletedEvent>({
+    owner: 'kimi-code',
+    comment: 'A TaskOutput tool call returns.',
+    properties: {
+      outcome:
+        'How the call ended: non-blocking snapshot, the task finished, the wait timed out, the task id was unknown, or the wait was aborted',
+      timeout_ms: 'Timeout argument in milliseconds',
+      waited_ms: 'Actual wall-clock wait time in milliseconds',
+      has_task_id: 'Whether a specific task id was given',
+      extra_completed_count: 'Number of additional tasks that finished within the wait window',
+    },
+  }),
   wait_for_completed: defineAgentTelemetryEvent<WaitForCompletedEvent>({
     owner: 'kimi-code',
-    comment: 'A WaitFor tool call returns.',
+    comment: 'A legacy WaitFor tool call returns in a session created before WaitFor was retired.',
     properties: {
       outcome:
         'How the wait ended: the waited task finished, the wait timed out, the task id was unknown, or the wait was aborted',
@@ -1339,10 +1495,39 @@ export const telemetryEventDefinitions = {
       extra_completed_count: 'Number of additional tasks that finished within the wait window',
     },
   }),
+  deprecated_tool_called: defineAgentTelemetryEvent<DeprecatedToolCalledEvent>({
+    owner: 'kimi-code',
+    comment: 'A retired built-in tool starts executing in a restored legacy session.',
+    properties: {
+      turn_id: 'Per-agent turn index (main or subagent); pair with agent_id to locate a turn within a session',
+      tool_call_id: 'Provider-assigned tool call id',
+      tool_name: 'Retired tool name',
+      request_id: 'Trace id of the LLM request that produced the tool call; absent for non-Kimi protocols',
+    },
+  }),
   model_switch: defineAgentTelemetryEvent<ModelSwitchEvent>({
     owner: 'kimi-code',
     comment: 'The active model is bound or switched.',
     properties: { model: 'Model alias' },
+  }),
+  model_system_prompt_applied: defineAgentTelemetryEvent<ModelSystemPromptAppliedEvent>({
+    owner: 'kimi-code',
+    comment:
+      'The main agent system prompt uses cloud built-in instructions from the model_system_prompt client config at session bind.',
+    properties: {
+      model: 'Model alias',
+      config_version: 'version field of the model_system_prompt config; absent when the config omits it',
+    },
+  }),
+  client_config_refresh: defineTelemetryEvent<ClientConfigRefreshEvent>({
+    owner: 'kimi-code',
+    comment: 'A network fetch of a client config with the Kimi Code OAuth identity finished.',
+    properties: {
+      name: 'Client config name, such as business_system_prompt or model_system_prompt',
+      outcome:
+        'How the fetch ended: success, http_error for a non-OK status, timeout, network_error for other transport failures, or invalid_schema for an unusable payload',
+      duration_ms: 'Fetch duration in milliseconds',
+    },
   }),
   thinking_toggle: defineAgentTelemetryEvent<ThinkingToggleEvent>({
     owner: 'kimi-code',
@@ -1554,7 +1739,65 @@ export const telemetryEventDefinitions = {
       parent_tool_call_id: "Tool call id of the launching call in the parent agent; '' when not launched from a tool call",
       model: 'Model alias the subagent binds to (secondary-model choice or inherited caller model); omitted when no binding was resolved',
       model_source:
-        "How the bound model was chosen: 'inherited' = caller's own model (no pool), 'secondary_pool' = [secondary_model.models] pool pick; omitted when no binding resolution happened (e.g. resume)",
+        "How the bound model was chosen: 'inherited' = caller's own model (no pool, or follow_main via inherit), 'secondary_pool' = [secondary_model] pool pick; omitted when no binding resolution happened (e.g. resume)",
+      caller_model: "Caller agent's current model alias when the subagent was spawned",
+      pool_models:
+        "Comma-separated candidate aliases from [secondary_model] including 'inherit' when follow_main is enabled; empty string when no pool is configured",
+      pool_size: 'Number of resolved candidates in [secondary_model]; 0 when no pool is configured',
+      follow_main: 'Whether [secondary_model].follow_main is enabled on the configured pool',
+      in_pool:
+        'Whether the bound model is an allowed candidate (true for pool picks, follow_main inherit, and unconfigured pools)',
+    },
+  }),
+  subagent_spawn_failed: defineTelemetryEvent<SubagentSpawnFailedEvent>({
+    owner: 'kimi-code',
+    comment: 'Subagent model binding or scope creation fails before the subagent run starts.',
+    properties: {
+      subagent_name: 'Profile name requested for the subagent',
+      parent_agent_id: 'Parent (caller) agent id',
+      caller_model: "Caller agent's current model alias",
+      requested_model: 'Model alias explicitly passed by the caller, if any',
+      bound_model: 'Model alias resolved before a later spawn step failed, if any',
+      pool_models:
+        "Comma-separated candidate aliases from [secondary_model] including 'inherit' when follow_main is enabled; empty string when no pool is configured",
+      pool_size: 'Number of resolved candidates in [secondary_model]; 0 when no pool is configured',
+      follow_main: 'Whether [secondary_model].follow_main is enabled on the configured pool',
+      reason:
+        "Bounded failure category: 'out_of_pool', 'model_required', 'model_invalid', 'empty_pool', or 'spawn_failed'",
+      error_code: 'Bounded engine error code when available; never contains error message text',
+    },
+  }),
+  subagent_finished: defineTelemetryEvent<SubagentFinishedEvent>({
+    owner: 'kimi-code',
+    comment: 'A mirrored subagent run reaches a terminal state.',
+    properties: {
+      subagent_name: 'Profile name of the subagent',
+      agent_id: 'Child agent id; joins with subagent_created',
+      parent_agent_id: 'Parent (caller) agent id',
+      model: 'Model alias bound to the subagent',
+      thinking_effort: 'Effective thinking effort of the subagent',
+      outcome: 'Terminal run outcome: completed, failed, or cancelled',
+      duration_ms: 'Subagent run wall-clock time in milliseconds',
+      error_code: 'Bounded engine error code when outcome is failed; never contains error message text',
+      input_tokens: 'Total input tokens consumed by the subagent (other + cache read + cache creation)',
+      input_cache_read: 'Cache-read input tokens consumed by the subagent',
+      input_cache_creation: 'Cache-creation input tokens consumed by the subagent',
+      output_tokens: 'Output tokens generated by the subagent',
+    },
+  }),
+  secondary_model_config_saved: defineTelemetryEvent<SecondaryModelConfigSavedEvent>({
+    owner: 'kimi-code',
+    comment: 'A [secondary_model] configuration save attempt settles.',
+    properties: {
+      follow_main: 'Whether following the caller model is enabled (including the default empty configuration)',
+      models: 'Comma-separated sorted model aliases explicitly listed under [secondary_model.models]; empty string when none',
+      providers: 'Comma-separated sorted provider ids listed under [secondary_model.providers]; empty string when none',
+      candidate_count: 'Expanded candidate pool size including inherit when applicable; 0 when no pool is configured',
+      described_model_count: 'Number of candidate entries with a non-empty description; description text is never recorded',
+      has_rule: 'Whether a non-empty selection rule is configured; rule text is never recorded',
+      mode: "Configuration shape: 'follow' (no pool), 'single' (1 candidate without follow_main), 'multi' (>=2 candidates), or 'empty' (pool with 0 candidates)",
+      outcome: 'Save result: ok or error',
+      error_code: 'Bounded error code when outcome is error; never contains error message text',
     },
   }),
   mcp_connected: defineTelemetryEvent<McpConnectedEvent>({
@@ -1650,6 +1893,17 @@ export const telemetryEventDefinitions = {
       outcome: 'Upload outcome',
       duration_ms: 'Upload wall-clock time in milliseconds',
       error_type: 'Error class name when the upload failed',
+    },
+  }),
+  file_uploaded: defineAgentTelemetryEvent<FileUploadedEvent>({
+    owner: 'kimi-code',
+    comment: 'An image or video is uploaded to the provider file API for the model.',
+    properties: {
+      file_id: 'Provider file id returned by the upload',
+      file_name_hash: 'SHA-256 hex digest of the upload basename',
+      media_kind: 'Uploaded media kind',
+      mime_type: 'Uploaded file MIME type',
+      size_bytes: 'Uploaded file size in bytes',
     },
   }),
   session_started: defineTelemetryEvent<SessionStartedEvent>({

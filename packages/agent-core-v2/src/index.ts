@@ -232,20 +232,27 @@ export { parseAgentFileText } from '#/project/projectAgentProfileLoader/internal
 export { resolveAgentPath } from '#/project/projectAgentProfileLoader/internal/paths';
 export * from '#/project/projectAgentProfileLoader/userAgentProfileLoader';
 export * from '#/project/projectAgentProfileLoader/userAgentProfileLoaderService';
-export * from '#/app/plugin/types';
-export * from '#/app/plugin/availability';
-export * from '#/app/plugin/commands';
-export * from '#/app/plugin/manifest';
-export * from '#/app/plugin/store';
-export * from '#/app/plugin/source';
-export * from '#/app/plugin/github-resolver';
-export * from '#/app/plugin/archive';
-export * from '#/app/plugin/manager';
-export * from '#/app/plugin/marketplace';
-export * from '#/app/plugin/marketplaceService';
-export * from '#/app/plugin/plugin';
-export * from '#/app/plugin/pluginEvents';
-export * from '#/app/plugin/pluginService';
+export * from '#/features/plugin/app/flag';
+import '#/features/plugin/app/flag';
+export * from '#/features/plugin/app/uiContract';
+export * from '#/features/plugin/app/uiGovernance';
+export * from '#/features/plugin/app/runtimeTools';
+export * from '#/features/plugin/app/types';
+export * from '#/features/plugin/app/availability';
+export * from '#/features/plugin/app/commands';
+export * from '#/features/plugin/app/manifest';
+export * from '#/features/plugin/app/store';
+export * from '#/features/plugin/app/subpath';
+export * from '#/features/plugin/app/source';
+export * from '#/features/plugin/app/git-resolver';
+export * from '#/features/plugin/app/github-resolver';
+export * from '#/features/plugin/app/archive';
+export * from '#/features/plugin/app/manager';
+export * from '#/features/plugin/app/marketplace';
+export * from '#/features/plugin/app/marketplaceService';
+export * from '#/features/plugin/app/plugin';
+export * from '#/features/plugin/app/pluginEvents';
+export * from '#/features/plugin/app/pluginService';
 export * from '#/app/capability/capability';
 export * from '#/app/capability/capabilityEvents';
 export * from '#/app/capability/capabilityService';
@@ -329,10 +336,17 @@ export * from '#/features/plan/planService';
 export * from '#/features/fileHistory/fileHistory';
 export * from '#/features/fileHistory/fileHistoryOps';
 export * from '#/features/fileHistory/fileHistoryService';
+export {
+  HOOK_EVENT_TYPES,
+  type HookEventType,
+  type HookDef,
+  type HookResult as ExternalHookResult,
+} from '#/features/externalHooks/internal/types';
 export * from '#/features/externalHooks/configSection';
 export * from '#/features/externalHooks/hookConfig';
 export * from '#/features/externalHooks/app/externalHooksRunner';
 export * from '#/features/externalHooks/app/externalHooksRunnerService';
+export { isSafeLinearHookMatcher, MAX_HOOK_MATCHER_LENGTH } from '#/features/externalHooks/internal/matchHooks';
 export * from '#/features/externalHooks/session/sessionExternalHooks';
 export * from '#/features/externalHooks/session/sessionExternalHooksService';
 export * from '#/features/externalHooks/agent/agentExternalHooks';
@@ -386,23 +400,23 @@ export * from '#/agent/toolPolicy/evaluate';
 export * from '#/agent/toolPolicy/toolPolicy';
 export * from '#/agent/toolPolicy/toolPolicyService';
 
-import '#/agent/task/configSection';
+import '#/features/task/agent/configSection';
 export {
   resolveAgentTaskConfig,
   resolvePrintBackgroundMode,
   type AgentTaskConfig,
   type PrintBackgroundMode,
-} from '#/agent/task/configSection';
-export * from '#/agent/task/printDefaults';
-export * from '#/agent/tools/task/task-list/task-list';
-export * from '#/agent/tools/task/task-output/task-output';
-export * from '#/agent/tools/task/task-stop/task-stop';
-export * from '#/agent/tools/task/task-wait/task-wait';
-export * from '#/agent/task/task';
-export * from '#/agent/task/taskLifecycle';
-export * from '#/agent/task/taskOps';
-export * from '#/agent/task/taskOutput';
-export * from '#/agent/task/taskService';
+} from '#/features/task/agent/configSection';
+export * from '#/features/task/agent/printDefaults';
+export * from '#/features/task/tools/task-list/task-list';
+export * from '#/features/task/tools/task-output/task-output';
+export * from '#/features/task/tools/task-stop/task-stop';
+export * from '#/features/task/tools/task-wait/task-wait';
+export * from '#/features/task/agent/task';
+export * from '#/features/task/agent/taskLifecycle';
+export * from '#/features/task/agent/taskOps';
+export * from '#/features/task/agent/taskOutput';
+export * from '#/features/task/agent/taskService';
 import '#/features/cron/configSection';
 export * from '#/features/cron/cronTask';
 export * from '#/features/cron/configSection';
@@ -421,38 +435,37 @@ export * from '#/session/agentLifecycle/forked';
 export * from '#/session/agentLifecycle/mainAgent';
 export * from '#/session/permissionMode/sessionPermissionModeCoordinator';
 export * from '#/session/permissionMode/sessionPermissionModeCoordinatorService';
-export * from '#/session/mcp/sessionMcpHandle';
-export * from '#/session/mcp/mcpSource';
-export * from '#/session/mcp/sessionMcpService';
-import '#/app/mcpConfig/configSection';
+export * from '#/features/mcp/session/sessionMcpHandle';
+export * from '#/features/mcp/session/mcpSource';
+export * from '#/features/mcp/session/sessionMcpService';
+import '#/features/mcp/app/mcpConfig/configSection';
 export {
   MCP_SECTION,
   McpSectionSchema,
   type McpSection,
-} from '#/app/mcpConfig/configSection';
-export * from '#/app/mcpConfig/oauthStore';
-export { IMcpConfigStore } from '#/app/mcpConfig/configStore';
-export * from '#/app/mcpConfig/configEditor';
-export { IMcpOAuthService } from '#/app/mcpConfig/oauthService';
+} from '#/features/mcp/app/mcpConfig/configSection';
+export * from '#/features/mcp/app/mcpConfig/oauthStore';
+export { IMcpConfigStore } from '#/features/mcp/app/mcpConfig/configStore';
+export * from '#/features/mcp/app/mcpConfig/configEditor';
+export { IMcpOAuthService } from '#/features/mcp/app/mcpConfig/oauthService';
 export * from '#/app/managedPolicy/managedPolicy';
 export * from '#/app/managedPolicy/errors';
 export * from '#/app/managedPolicy/trust';
-export * from '#/app/mcpRegistry/mcpRegistry';
-export * from '#/app/mcpManagement/mcpManagement';
+export * from '#/features/mcp/app/mcpRegistry/mcpRegistry';
+export * from '#/features/mcp/app/mcpManagement/mcpManagement';
 export * from '#/project/projectMcpConfig/projectMcpConfig';
 export * from '#/project/projectMcpConfig/projectMcpConfigService';
 export * from '#/project/projectMcp/projectMcp';
 export * from '#/project/projectMcp/projectMcpService';
-export * from '#/session/subagent/subagent';
-export * from '#/session/subagent/subagentService';
-export * from '#/session/subagent/spawn';
-export * from '#/session/subagent/subagentModelsValidation';
-export { AGENT_RUN_PROMPT_ORIGIN } from '#/session/subagent/runAgentTurn';
-export * from '#/session/subagent/mirrorAgentRun';
-export * from '#/session/subagent/subagentScopeCache';
-export * from '#/session/subagent/configSection';
-export * from '#/agent/subagentModelsReminder/subagentModelsReminder';
-export * from '#/agent/tools/agent/agent';
+export * from '#/features/subagent/session/subagent';
+export * from '#/features/subagent/session/subagentService';
+export * from '#/features/subagent/session/spawn';
+export { AGENT_RUN_PROMPT_ORIGIN } from '#/features/subagent/session/runAgentTurn';
+export * from '#/features/subagent/session/mirrorAgentRun';
+export * from '#/features/subagent/session/subagentScopeCache';
+export * from '#/features/subagent/session/configSection';
+export * from '#/features/subagent/agent/subagentModelsReminder';
+export * from '#/features/subagent/tools/agent/agent';
 export * from '#/app/sessionManager/sessionLookup';
 export * from '#/project/projectContext/projectContext';
 export * from '#/project/sessionLifecycle/sessionLifecycle';
@@ -477,9 +490,11 @@ export * from '#/session/sessionContext/sessionContext';
 
 export * from '#/features/interaction/question';
 export {
+  formatApprovalReviewTitle,
   type ApprovalDecision,
   type ApprovalRequest as SessionApprovalRequest,
   type ApprovalResponse as SessionApprovalResponse,
+  type ApprovalResult as SessionApprovalResult,
 } from '#/features/interaction/approval';
 export * from '#/features/interaction/tools/ask-user-question/ask-user-question';
 export * from '#/app/gateway/gateway';
@@ -612,9 +627,9 @@ export * from '#/features/tokenCounting/agent/tokenCounting';
 export * from '#/features/tokenCounting/session/sessionTokenCounting';
 export * from '#/features/tokenCounting/session/sessionTokenCountingService';
 export * from '#/features/tokenCounting/flag';
-export * from '#/agent/plugin/agentPlugin';
-export * from '#/agent/plugin/agentPluginOps';
-export * from '#/agent/plugin/agentPluginService';
+export * from '#/features/plugin/agent/agentPlugin';
+export * from '#/features/plugin/agent/agentPluginOps';
+export * from '#/features/plugin/agent/agentPluginService';
 export * from '#/agent/changeNotifier/changeNotifier';
 export * from '#/agent/changeNotifier/changeNotifierOps';
 export * from '#/agent/changeNotifier/changeNotifierService';
@@ -622,13 +637,13 @@ export * from '#/features/worktree/agent/workdirMove';
 export * from '#/features/worktree/agent/workdirMoveOps';
 export * from '#/features/worktree/agent/workdirMoveReminder';
 export * from '#/features/worktree/agent/workdirMoveService';
-export * from '#/agent/fullCompaction/strategy';
-export * from '#/agent/fullCompaction/fullCompaction';
-export * from '#/agent/fullCompaction/fullCompactionService';
-export * from '#/agent/fullCompaction/compactionOps';
-export * from '#/agent/fullCompaction/types';
-export * from '#/agent/fullCompaction/contextRecovery';
-export * from '#/agent/fullCompaction/compactionInstruction';
+export * from '#/features/compaction/strategy';
+export * from '#/features/compaction/fullCompaction';
+export * from '#/features/compaction/fullCompactionService';
+export * from '#/features/compaction/compactionOps';
+export * from '#/features/compaction/types';
+export * from '#/features/compaction/contextRecovery';
+export * from '#/features/compaction/compactionInstruction';
 export * from '#/agent/loop/requesterContract';
 export * from '#/agent/loop/llmRequestOps';
 export * from '#/_base/utils/promise';
@@ -642,10 +657,10 @@ export * from '#/agent/loop/loopService';
 export * from '#/features/interruptionReminder/interruptionReminder';
 export * from '#/features/interruptionReminder/interruptionReminderService';
 export * from '#/features/interruptionReminder/interruptionReminderOps';
-export * from '#/agent/mcp/mcp';
-export * from '#/agent/mcp/mcpService';
-export * from '#/agent/mcp/mcpDiscoveryOps';
-export * from '#/agent/mcp/mcpFailureOps';
+export * from '#/features/mcp/agent/mcp';
+export * from '#/features/mcp/agent/mcpService';
+export * from '#/features/mcp/agent/mcpDiscoveryOps';
+export * from '#/features/mcp/agent/mcpFailureOps';
 export * from '#/mcpCore/config-schema';
 export * from '#/mcpCore/config-override';
 export * from '#/agent/media/mediaTools';
@@ -679,8 +694,9 @@ export * from '#/agent/permissionRules/matchesRule';
 export * from '#/agent/permissionRules/permissionRulesService';
 export * from '#/agent/permissionRules/projectPermissionRules';
 export * from '#/agent/permissionRules/projectPermissionRulesService';
-export * from '#/agent/pluginCommand/pluginCommand';
-export * from '#/agent/pluginCommand/pluginCommandService';
+export * from '#/features/plugin/agent/pluginCommand/pluginCommand';
+export * from '#/features/plugin/agent/pluginCommand/pluginCommandService';
+export * from '#/features/plugin/agent/pluginDevMode';
 export * from '#/agent/profile/errors';
 export * from '#/agent/profile/missingModel';
 export * from '#/agent/profile/profile';
@@ -706,6 +722,9 @@ export * from '#/features/todo/todoItem';
 export * from '#/features/todo/todoListReminder';
 export * from '#/features/todo/todoService';
 export * from '#/features/todo/tools/todo-list/todo-list';
+export * from '#/features/autoReview/flag';
+export * from '#/features/autoReview/configSection';
+export * from '#/features/autoReview/autoReviewEvents';
 export * from '#/features/notify/flag';
 export * from '#/features/notify/notifyUserAvailability';
 export * from '#/features/notify/tools/notify-user/notify-user';

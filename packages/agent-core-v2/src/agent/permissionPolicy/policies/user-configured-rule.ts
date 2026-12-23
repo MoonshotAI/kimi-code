@@ -32,7 +32,7 @@ export function evaluateUserConfiguredRule(
       message: defaultPermissionRuleDenyMessage(context.toolCall.name, match.rule.reason),
     };
   }
-  if (decision === 'ask') return { kind: 'ask' };
+  if (decision === 'ask') return { kind: 'ask', reviewable: 'auto' };
   return { kind: 'approve' };
 }
 

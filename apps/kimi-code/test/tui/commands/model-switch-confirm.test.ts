@@ -1,3 +1,4 @@
+import { createKimiServices } from '@moonshot-ai/testkit/services';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { Session, ThinkingEffort } from '@moonshot-ai/kimi-code-sdk';
@@ -236,63 +237,54 @@ function mountedDialog(mountEditorReplacement: ReturnType<typeof vi.fn>): Mounte
   return mountEditorReplacement.mock.calls[0]?.[0] as unknown as MountedDialog;
 }
 
-async function enableEffortConfig(sessionType: 'old' | 'new' | 'all' = 'all'): Promise<void> {
-  await refreshEffortSwitchConfig({
-    fetchImpl: vi.fn(async () =>
-      new Response(
-        JSON.stringify({
-          name: 'effort_switch_confirm',
-          config: {
-            descriptions: {
-              enable: true,
-              items: {
-                low: { en: 'Light reasoning.' },
-                high: { en: 'Deeper reasoning.' },
-                max: { en: 'Maximum reasoning.' },
-              },
-            },
-            confirm: {
-              enable: true,
-              rules: [
-                {
-                  from: '*',
-                  to: '*',
-                  session_type: sessionType,
-                  hint: { en: 'Effort hint' },
-                  warning: { en: 'Effort warning' },
-                },
-              ],
-            },
-          },
-        }),
-      ),
-    ) as unknown as typeof fetch,
+async function enableEffortConfig(
+  sessionType: 'old' | 'new' | 'all' = 'all',
+  extraRule: Record<string, unknown> = {},
+): Promise<void> {
+  const services = createKimiServices();
+  services.clientConfig('effort_switch_confirm', {
+    descriptions: {
+      enable: true,
+      items: {
+        low: { en: 'Light reasoning.' },
+        high: { en: 'Deeper reasoning.' },
+        max: { en: 'Maximum reasoning.' },
+      },
+    },
+    confirm: {
+      enable: true,
+      rules: [
+        {
+          from: '*',
+          to: '*',
+          session_type: sessionType,
+          hint: { en: 'Effort hint' },
+          warning: { en: 'Effort warning' },
+          ...extraRule,
+        },
+      ],
+    },
   });
+  await refreshEffortSwitchConfig({ fetchImpl: services.fetch });
+  services.verify();
 }
 
 async function enableRule(sessionType: 'old' | 'new' | 'all' = 'old'): Promise<void> {
-  await refreshModelSwitchConfirmConfig({
-    fetchImpl: vi.fn(
-      async () =>
-        new Response(
-          JSON.stringify({
-            name: 'model_switch_confirm',
-            config: {
-              enable: true,
-              rules: [
-                {
-                  from: 'upstream-old',
-                  to: 'upstream-new',
-                  session_type: sessionType,
-                  hint: { en: 'Switch hint' },
-                  warning: { en: 'Switch warning' },
-                },
-              ],
-            },
-          }),
-        ),
-    ) as unknown as typeof fetch,
+  const services = createKimiServices();
+  services.clientConfig('model_switch_confirm', {
+    enable: true,
+    rules: [
+      {
+        from: 'upstream-old',
+        to: 'upstream-new',
+        session_type: sessionType,
+        hint: { en: 'Switch hint' },
+        warning: { en: 'Switch warning' },
+      },
+    ],
   });
+  await refreshModelSwitchConfirmConfig({ fetchImpl: services.fetch });
+  services.verify();
 }
 
 describe('confirmThenPerformModelSwitch', () => {
@@ -540,6 +532,19 @@ describe('confirmThenPerformModelSwitch', () => {
         'success',
       );
     });
+  });
+
+  it('matches effort confirmation rules by upstream model_id', async () => {
+    const matched = makeSwitchHost('managed:kimi-code');
+    await enableEffortConfig('all', { model_id: 'upstream-old' });
+    confirmThenPerformModelSwitch(matched.host, 'old-alias', 'high', 'session');
+    expect(mountedDialog(matched.mountEditorReplacement).opts.kind).toBe('effort');
+
+    const unmatched = makeSwitchHost('managed:kimi-code');
+    await enableEffortConfig('all', { model_id: 'upstream-new' });
+    confirmThenPerformModelSwitch(unmatched.host, 'old-alias', 'high', 'session');
+    await vi.waitFor(() => expect(unmatched.session.setThinking).toHaveBeenCalledWith('high'));
+    expect(unmatched.mountEditorReplacement).not.toHaveBeenCalled();
   });
 
   it('switches directly once the turn has sent a request when no cloud rule matches', async () => {

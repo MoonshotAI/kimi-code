@@ -21,11 +21,11 @@ import { IConfigService } from '#/app/config/config';
 import { ILogService } from '#/_base/log/log';
 import { ISessionPermissionModeCoordinator } from '#/session/permissionMode/sessionPermissionModeCoordinator';
 import { SessionPermissionModeCoordinator } from '#/session/permissionMode/sessionPermissionModeCoordinatorService';
+import { registerAppendLogStore } from '../../persistence/appendLog';
 import { stubLog } from '../../_base/log/stubs';
 import { stubConfigService } from '../../app/config/stubs';
 import { IEventBus } from '#/app/event/eventBus';
 import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
-import { AppendLogStore } from '#/persistence/backends/node-fs/appendLogStore';
 import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
 import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
@@ -81,6 +81,12 @@ const recordingEventBus: IEventBus = {
   subscribe: () => ({ dispose: () => {} }),
 };
 
+function registerPermissionDependencies(services: TestInstantiationService): void {
+  services.set(IConfigService, stubConfigService());
+  services.set(IManagedPolicyService, stubManagedPolicyService());
+  services.set(ISessionPermissionModeCoordinator, new SyncDescriptor(SessionPermissionModeCoordinator));
+}
+
 beforeEach(() => {
   registeredInjection = undefined;
   reminderLive = false;
@@ -89,11 +95,9 @@ beforeEach(() => {
   disposables = new DisposableStore();
   ix = disposables.add(new TestInstantiationService());
   ix.set(ILogService, stubLog());
-  ix.set(IConfigService, stubConfigService());
-  ix.set(IManagedPolicyService, stubManagedPolicyService());
-  ix.set(ISessionPermissionModeCoordinator, new SyncDescriptor(SessionPermissionModeCoordinator));
+  registerPermissionDependencies(ix);
   ix.stub(IFileSystemStorageService, new InMemoryStorageService());
-  ix.set(IAppendLogStore, new SyncDescriptor(AppendLogStore));
+  registerAppendLogStore(ix);
   ix.stub(IAgentReminderService, injectorStub);
   ix.stub(IBootstrapService, stubBootstrap('/tmp/kimi-home', bootstrapEnv));
   ix.set(IAgentStateService, new AgentStateService());
@@ -258,7 +262,7 @@ describe('AgentPermissionModeService (wire-backed)', () => {
   it('replay rebuilds mode from a persisted record on a fresh dispatcher (silent)', async () => {
     const ix2 = disposables.add(new TestInstantiationService());
     ix2.stub(IFileSystemStorageService, new InMemoryStorageService());
-    ix2.set(IAppendLogStore, new SyncDescriptor(AppendLogStore));
+    registerAppendLogStore(ix2);
     const log2 = ix2.get(IAppendLogStore);
     registerTestAgentWire(ix2, testWireScope(SCOPE, 'permission-mode-replay'), {
       log: log2,
@@ -288,7 +292,8 @@ describe('AgentPermissionModeService (wire-backed)', () => {
     registeredInjection = undefined;
     const ix2 = disposables.add(new TestInstantiationService());
     ix2.stub(IFileSystemStorageService, new InMemoryStorageService());
-    ix2.set(IAppendLogStore, new SyncDescriptor(AppendLogStore));
+    registerAppendLogStore(ix2);
+    registerPermissionDependencies(ix2);
     ix2.stub(IAgentReminderService, injectorStub);
     ix2.stub(
       IBootstrapService,
@@ -313,7 +318,8 @@ describe('AgentPermissionModeService (wire-backed)', () => {
     registeredInjection = undefined;
     const ix2 = disposables.add(new TestInstantiationService());
     ix2.stub(IFileSystemStorageService, new InMemoryStorageService());
-    ix2.set(IAppendLogStore, new SyncDescriptor(AppendLogStore));
+    registerAppendLogStore(ix2);
+    registerPermissionDependencies(ix2);
     ix2.stub(IAgentReminderService, injectorStub);
     ix2.stub(
       IBootstrapService,
@@ -339,7 +345,8 @@ describe('AgentPermissionModeService (wire-backed)', () => {
     }): { readonly modes: IAgentPermissionModeService; readonly log: IAppendLogStore; readonly dispatcher: IEventDispatcher } {
       const ix2 = disposables.add(new TestInstantiationService());
       ix2.stub(IFileSystemStorageService, new InMemoryStorageService());
-      ix2.set(IAppendLogStore, new SyncDescriptor(AppendLogStore));
+      registerAppendLogStore(ix2);
+      registerPermissionDependencies(ix2);
       ix2.stub(IAgentReminderService, injectorStub);
       ix2.stub(IBootstrapService, stubBootstrap('/tmp/kimi-home', bootstrapEnv));
       ix2.stub(IConfigService, {

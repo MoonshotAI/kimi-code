@@ -1,6 +1,6 @@
 import { held, say, type FakeModel } from '@moonshot-ai/testkit/model';
 
-import { expect, selfTest, type SecondTerminal } from '../support/scenario';
+import { expect, occupyImportedSession, selfTest, selfTestCase, type SecondTerminal } from '../support/scenario';
 
 const TERMINAL_AND_WEB = {
   onlyOn: ['tui', 'web'],
@@ -20,6 +20,22 @@ async function busyTerminal(model: FakeModel, open: () => Promise<SecondTerminal
 
 selfTest('retrySend', {
   positive: {
+    'follows the imported session while Desktop waits for the CLI': selfTestCase(
+      { onlyOn: ['desktop'], reason: 'Desktop explicitly imports a terminal conversation before the CLI reopens it.' },
+      async context => {
+        const { product, model } = context;
+        const terminal = await occupyImportedSession(context, 'Inspect the route.', 'Check the roads.', 'Route checked.', 'Continue now.');
+        await product.sendWhileInUse('Can we continue?', 'Kimi Code CLI');
+        expect(model.requests('main')).toHaveLength(3);
+        model.hold('route').release();
+        await terminal.waitIdle();
+        await terminal.exit();
+        await product.retrySend();
+        await product.waitIdle();
+        await product.expectReply('Continue now.');
+        expect(model.requests('main').at(-1)?.userTextsSinceReply).toEqual(['Can we continue?']);
+      },
+    ),
     'sends the message once the other terminal has exited, with what it wrote meanwhile': {
       ...TERMINAL_AND_WEB,
       run: async ({ product, model, secondTerminal }) => {
@@ -40,7 +56,6 @@ selfTest('retrySend', {
   },
   negative: {
     'fails without a "Session in use" prompt to answer': {
-      ...TERMINAL_AND_WEB,
       run: async ({ product }) => {
         await expect(product.retrySend()).rejects.toThrow('call sendWhileInUse() first');
         await product.expectComposer('');

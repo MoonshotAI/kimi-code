@@ -33,10 +33,15 @@ export class ExitPlanModeReview {
       context,
       {
         kind: 'ask',
+        reviewable: 'never',
         reason: {
           has_options: display.options !== undefined,
         },
         resolveApproval: (result) => this.approvalResult(result),
+        resolveApprovalError: () => {
+          this.trackPlanTelemetry('plan_resolved', { outcome: 'error' });
+          return { isError: true, output: 'Plan approval failed. Plan mode remains active.', stopTurn: true };
+        },
         resolveNonInteractive: () => ({ kind: 'deny', message: PLAN_REVIEW_NON_INTERACTIVE_MESSAGE }),
       },
       'exit-plan-mode-review-ask',

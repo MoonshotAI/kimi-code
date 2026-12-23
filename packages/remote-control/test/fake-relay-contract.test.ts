@@ -1,9 +1,9 @@
-import { createServer, type IncomingHttpHeaders } from 'node:http';
-import type { AddressInfo } from 'node:net';
+import type { IncomingHttpHeaders } from 'node:http';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { startHttpFixture } from '@moonshot-ai/testkit/fixtures';
 import { FileTokenStorage, KIMI_CODE_PROVIDER_NAME, resolveKimiTokenStorageName } from '@moonshot-ai/kimi-code-account';
 import {
   registrationRejected,
@@ -74,13 +74,12 @@ function start(options: Partial<RemoteControlOptions> = {}): Promise<RemoteContr
 describe('the testkit Remote Control relay answers the real tunnel client', () => {
   it('registers the device, opens the HTTP tunnel and forwards a request to the local server', async () => {
     const seen: IncomingHttpHeaders[] = [];
-    const local = createServer((request, response) => {
+    const local = await startHttpFixture((request, response) => {
       seen.push(request.headers);
       response.writeHead(200, { 'content-type': 'application/json' });
       response.end(JSON.stringify({ ok: true, path: request.url }));
     });
-    await new Promise<void>((resolve) => local.listen(0, '127.0.0.1', resolve));
-    const localOrigin = `http://127.0.0.1:${String((local.address() as AddressInfo).port)}`;
+    const localOrigin = local.origin;
     try {
       const handle = await start({ localOrigin });
 
@@ -105,7 +104,7 @@ describe('the testkit Remote Control relay answers the real tunnel client', () =
       await expect(handle.closed).resolves.toBe('user_requested');
       relay.verify();
     } finally {
-      await new Promise<void>((resolve) => local.close(() => resolve()));
+      await local.close();
     }
   });
 

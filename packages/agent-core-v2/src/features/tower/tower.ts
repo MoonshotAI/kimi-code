@@ -1,6 +1,7 @@
 import { createDecorator } from "#/_base/di/instantiation";
 
-export const TOWER_TOOL_NAMES = ['TowerExec'] as const;
+export const TOWER_EXEC_TOOL_NAME = 'TowerExec';
+export const TOWER_TOOL_NAMES = [TOWER_EXEC_TOOL_NAME] as const;
 
 export const REMOVED_TOWER_TOOL_API: Readonly<Record<string, string>> = {
   TowerInit: 'tower.init(...)',
@@ -48,7 +49,7 @@ export const TOWER_FLAG_ENV = 'KIMI_CODE_EXPERIMENTAL_TOWER';
 export type TowerEnterFailure =
   | {
       readonly entered: false;
-      readonly reason: 'not-main-agent' | 'experiment-off' | 'feature-not-assembled';
+      readonly reason: 'not-main-agent' | 'experiment-off' | 'feature-not-assembled' | 'tool-unavailable';
     }
   | {
       readonly entered: false;
@@ -59,7 +60,7 @@ export type TowerEnterFailure =
 
 export type TowerEnterResult = { readonly entered: true } | TowerEnterFailure;
 
-export type TowerExitReason = 'user' | 'takeover' | 'foreign-reconcile' | 'mode-mutex';
+export type TowerExitReason = 'user' | 'takeover' | 'foreign-reconcile' | 'mode-mutex' | 'tool-unavailable';
 
 export function towerEnterFailureMessage(failure: TowerEnterFailure): string {
   switch (failure.reason) {
@@ -69,6 +70,8 @@ export function towerEnterFailureMessage(failure: TowerEnterFailure): string {
       return 'the tower experiment is disabled; enable it with KIMI_CODE_EXPERIMENTAL_TOWER=1 or `[experimental] tower = true` in config.toml';
     case 'feature-not-assembled':
       return 'the tower feature is not assembled in this process; a restart is required';
+    case 'tool-unavailable':
+      return 'TowerExec is not available in this session (its tool allowlist predates TowerExec or disables it); start a new session to use Tower mode, or enable TowerExec in the tool policy';
     case 'owned-by-live-session': {
       const owner =
         failure.ownerTitle === undefined

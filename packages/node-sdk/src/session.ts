@@ -41,6 +41,7 @@ import type {
   ReloadSummary,
   ResumedSessionState,
   ResumedSessionSummary,
+  ResumeGoalInput,
   SessionPlan,
   SessionStatus,
   SessionSummary,
@@ -668,9 +669,9 @@ export class Session {
     return this.rpc.pauseGoal({ sessionId: this.id });
   }
 
-  async resumeGoal(): Promise<GoalSnapshot> {
+  async resumeGoal(input: ResumeGoalInput = {}): Promise<GoalSnapshot> {
     this.ensureOpen();
-    return this.rpc.resumeGoal({ sessionId: this.id });
+    return this.rpc.resumeGoal({ sessionId: this.id, ...input });
   }
 
   async cancelGoal(): Promise<GoalSnapshot> {
@@ -790,8 +791,8 @@ export class Session {
   async activateSkill(
     name: string,
     args?: string,
-    options?: { readonly path?: string },
-  ): Promise<void> {
+    options?: { readonly path?: string; readonly promptId?: string },
+  ): Promise<PromptSubmissionResult> {
     this.ensureOpen();
     const skillName = normalizeRequiredString(
       name,
@@ -799,11 +800,12 @@ export class Session {
       ErrorCodes.SKILL_NAME_EMPTY,
     );
     const skillArgs = normalizeOptionalString(args);
-    await this.rpc.activateSkill({
+    return this.rpc.activateSkill({
       sessionId: this.id,
       name: skillName,
       path: options?.path,
       ...(skillArgs !== undefined ? { args: skillArgs } : {}),
+      ...(options?.promptId !== undefined ? { promptId: options.promptId } : {}),
     });
   }
 

@@ -1,6 +1,6 @@
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
-import type { McpSource } from '#/session/mcp/mcpSource';
-import type { MergedMcpConnectionView } from '#/session/mcp/mergedConnectionView';
+import type { McpSource } from '#/features/mcp/session/mcpSource';
+import type { MergedMcpConnectionView } from '#/features/mcp/session/mergedConnectionView';
 
 export interface IProjectMcpService {
   readonly _serviceBrand: undefined;

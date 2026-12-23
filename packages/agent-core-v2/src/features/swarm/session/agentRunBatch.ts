@@ -5,7 +5,7 @@ import * as retry from 'retry';
 import { isUserCancellation } from '#/_base/utils/abort';
 import { setClampedTimeout } from '#/_base/utils/timer';
 import { BugIndicatingError, Error2, ErrorCodes } from '#/errors';
-import type { SubagentSpawnPlan } from '#/session/subagent/spawn';
+import type { SubagentSpawnPlan } from '#/features/subagent/session/spawn';
 import type { SessionSwarmRunResult, SessionSwarmTask } from './sessionSwarm';
 
 export interface AgentRunAttemptOptions {
