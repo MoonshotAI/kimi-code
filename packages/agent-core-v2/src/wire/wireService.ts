@@ -33,7 +33,7 @@ import { ISessionContext } from '#/session/sessionContext/sessionContext';
 
 import { IWireService, type WireRestoreChains, type WireTaskRestore } from './wire';
 import { WireError, WireErrors } from './errors';
-import { HUMAN_AGENT_DOMAIN, createTurnNormalizer, humanEventType, isHumanRecordType, normalizeLegacyTurnSteerRecords } from './human';
+import { HUMAN_AGENT_DOMAIN, humanEventType, isHumanRecordType, normalizeLegacyTurnSteerRecords } from './human';
 import {
   type AgentJournalRef,
   type IAgentJournal,
@@ -46,6 +46,7 @@ import { ReplayIndex, type ReplayKind, type RuntimeSnapshots, useReplayView } fr
 import { BLOCK_LINES, WireSpans, type WireSpanView } from './wireSpans';
 import { WireWindow } from './wireWindow';
 import { markWireTurnClockOnly } from './turnInput';
+import { coldProjection } from './coldProjection';
 import { repairWireJournal } from './repair';
 import {
   activeChain,
@@ -512,8 +513,7 @@ export class WireService extends Service implements IWireService, IAgentJournal 
         if (cold && epoch !== this.epoch) throw new Error('Wire journal changed during replay');
       };
       check();
-      if (cold && (kind === 'active' || kind === 'restorable') && !this.replayIndex.hasSteer) {
-        const normalize = createTurnNormalizer();
+      if (cold && (kind === 'active' || kind === 'restorable')) {
         const tail = this.replica.entries();
         const spans = this.spans;
         if (!spans || spans.durableThrough < this.window.through) throw new Error('Missing durable wire prefix');
@@ -532,21 +532,29 @@ export class WireService extends Service implements IWireService, IAgentJournal 
           const owner = injections.get(line);
           return prompts.has(line) || (injections.has(line) && (owner === undefined || surviving.has(owner)));
         };
-        const project = function* (rows: WireLine[]) {
-          const selected = rows.filter(({ line, record }) => record.type !== AGENT_SWITCHED_TYPE &&
-            (kind === 'active' || (record.type !== 'context.undone' && !(record.type === 'context.undo' && tree.pairedLegacyUndoLines.has(line)))));
-          const records = normalize(selected.map(({ line, record }) =>
-            record.type === 'turn.prompt' && !active(line) ? markWireTurnClockOnly(record) : record));
-          for (const [i, record] of records.entries()) {
-            check();
-            yield { line: selected[i]!.line, record };
-          }
-        };
-        for await (const block of this.window.blocks(this.storage, this.wireScope, spans, signal, include)) {
+        const select = (rows: WireLine[]) => rows.filter(({ record, line }) => {
+          if (record.type === AGENT_SWITCHED_TYPE) return false;
+          if (kind === 'active') return true;
+          if (record.type === 'context.undone') return false;
+          return record.type !== 'context.undo' || !tree.pairedLegacyUndoLines.has(line);
+        }).map(row => row.record.type === 'turn.prompt' && !active(row.line)
+          ? { line: row.line, record: markWireTurnClockOnly(row.record) } : row);
+        const { window, storage, wireScope } = this;
+        const validate = () => {
+          check();
           if (this.externallyModified()) throw new Error('Wire journal changed during replay');
-          yield* project(block.map(({ record, line }) => ({ record: fromPersistentWireRecord(record), line })));
+        };
+        const blocks = async function* () {
+          for await (const block of window.blocks(storage, wireScope, spans, signal, include)) {
+            validate();
+            yield select(block.map(({ record, line }) => ({ record: fromPersistentWireRecord(record), line })));
+          }
+          yield select(tail.filter(entry => include(entry.seq)).map(runtimeLineOf));
+        };
+        for await (const row of coldProjection(blocks, this.replayIndex.hasSteer)) {
+          check();
+          yield row;
         }
-        yield* project(tail.filter(entry => include(entry.seq)).map(runtimeLineOf));
       } else if (kind === 'raw' || kind === 'journal') {
         const tail = this.replica.entries();
         if (cold) {
@@ -565,7 +573,7 @@ export class WireService extends Service implements IWireService, IAgentJournal 
           yield kind === 'raw' ? { record: entry.event.persistent, line: entry.seq } : runtimeLineOf(entry);
         }
       } else {
-        const snapshot = cold ? await this.withHistory(() => this.completeEntries(), signal) : this.completeEntries();
+        const snapshot = this.completeEntries();
         const entries = snapshot.map(runtimeLineOf);
         const tree = parseTree(entries, snapshot.at(-1)?.seq ?? 0);
         const chain = kind === 'active' ? activeChain(entries, tree) : restorableChain(entries, tree);

@@ -169,6 +169,32 @@ it('pairs a legacy steer and its message across a block boundary and preserves s
   expect(await read()).toStrictEqual(switched);
 });
 
+it('keeps legacy steer pairing without loading discarded branch bodies', async () => {
+  const { wire, storage } = await session();
+  const origin = { kind: 'user' };
+  const input = [{ type: 'text', text: 'steer' }];
+  wire.appendRecord({ type: 'turn.prompt', turnId: 1, promptId: 'first', origin, input: [] });
+  wire.appendRecord({ type: 'context.append_message', message: { role: 'user', id: 's', origin, content: input } });
+  wire.appendRecord({ type: 'turn.steer', messageId: 's', origin, input, turnId: 1 });
+  wire.appendRecord({ type: 'turn.prompt', turnId: 3, promptId: 'removed', origin, input: [] });
+  wire.appendRecord({ type: 'task.example', text: 'gone' });
+  await wire.switchBranch({ turns: 1 });
+  for (let i = 0; i < 120; i++) wire.appendRecord({ type: 'task.example' });
+  await wire.flush();
+  const expected = wire.readRestorableChain();
+  const view = wire.spanView()!;
+  const discarded = view.get(265)!;
+  expect(wire.confirmPublished({ view, throughSeq: wire.lineCount() })).toBe(384);
+  const read = storage.readStream.bind(storage);
+  storage.readStream = async function* (scope, key, range) {
+    if (!range || (range.start < discarded.end && range.end >= discarded.start)) throw new Error('loaded discarded body');
+    yield* read(scope, key, range);
+  };
+  const records = [];
+  for await (const row of wire.stream('restorable')) records.push(row.record);
+  expect(records).toStrictEqual(expected);
+});
+
 it('streams the surviving branch without reading the removed tool payload into memory', async () => {
   const { wire, storage } = await session();
   wire.appendRecord({ type: 'turn.prompt', turnId: 1, promptId: 'keep', origin: { kind: 'user' }, input: [] });
