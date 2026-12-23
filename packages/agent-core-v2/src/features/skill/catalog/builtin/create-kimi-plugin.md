@@ -96,6 +96,15 @@ Place `kimi.plugin.json` at the root of the plugin directory. All UI slots and p
 }
 ```
 
+### Repository, Manifest ID & Topic Conventions (`kc-plugin`)
+1. **Standalone Repository Name**: Use `kc-plugin-<slug>` (lowercase kebab-case, such as `kc-plugin-sprint-board` at `github.com/acme/kc-plugin-sprint-board` or `git.example.com/acme/kc-plugin-sprint-board`); in a multi-plugin monorepo, place each plugin under `plugins/<slug>/`.
+2. **Manifest `"name"` (Plugin ID)**: Keep `"name"` as the concise `<slug>` **without** the `kc-plugin-` prefix (for example `"sprint-board"` or `"<org>-<slug>"`), so slash commands (`/<plugin-id>:<cmd>`) and skill references (`/skill:<plugin-id>:<skill>`) stay short. Reserve the `kimi-*` prefix for official first-party plugins.
+3. **Display Name (`"displayName"`)**: Concise product or feature name without redundant `"Plugin"` / `"Extension"` suffixes.
+4. **GitHub / GitLab Topics & Version Tags**:
+   - Primary repository topic: `kc-plugin` (enables ecosystem-wide discovery via topic search).
+   - Optional capability topics: `kc-plugin-ui`, `kc-plugin-mcp`, `kc-plugin-skill`.
+   - Release tags: `v<major>.<minor>.<patch>` (such as `v1.2.0`) for standalone repositories, or `<plugin-id>@<major>.<minor>.<patch>` for monorepos.
+
 ### Manifest Fields, Permission Scopes & Security Boundaries
 - **`apiVersion`**: Positive integer (optional, defaults to `1`). If a plugin declares `apiVersion > 1`, the host blocks activation and prompts the user to upgrade Kimi Code.
 - **`main`**: Local ES module entry path starting with `"./"` and ending with `.js` or `.mjs` (such as `"./dist/index.js"`). The host activates only local packaged `main` scripts.
