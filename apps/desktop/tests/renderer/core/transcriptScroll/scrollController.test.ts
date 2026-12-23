@@ -851,7 +851,7 @@ describe('follow()', () => {
     expect(s.controller.state.following).toBe(true);
   });
 
-  it.each([1, 3, 6])('never moves the previous rows back down when the appended row shrinks %i frames into the slide', (frames) => {
+  it.each([1, 3, 6])('moves the previous rows back down only by what was slid past the new bottom when the appended row shrinks %i frames into the slide', (frames) => {
     const s = setup();
     const { anchor, before } = appendGuessedRow(s);
     const tops = [before];
@@ -878,6 +878,20 @@ describe('follow()', () => {
     s.flushResize();
     const tops = visualTopsUntilSettled(s, anchor);
     expect(tops[0]).toBe(before);
+    expect(tops).toEqual(tops.toSorted((a, b) => b - a));
+    expect(s.distanceFromBottom()).toBeLessThan(1);
+  });
+
+  it('keeps sliding from the same place when the previous row is replaced during the slide', () => {
+    const s = setup();
+    const { before } = appendGuessedRow(s);
+    s.frame();
+    s.removeRow('r11');
+    s.insertRows(11, textRows(1, 278, 'confirmed'));
+    s.flushResize();
+    s.controller.sync();
+    const tops = visualTopsUntilSettled(s, s.rowEl('confirmed0'));
+    expect(tops[0]).toBeLessThanOrEqual(before);
     expect(tops).toEqual(tops.toSorted((a, b) => b - a));
     expect(s.distanceFromBottom()).toBeLessThan(1);
   });
