@@ -108,11 +108,12 @@ describe('leaving a page', () => {
     const popup = await openInNewWindow(contents, 'https://order.example/window');
     await page.browserSetSiteAutoplay('https://receipt.example', 'allow');
     vi.useFakeTimers({ toFake: ['setImmediate'] });
-    for (const source of [contents, popup.webContents]) {
+    for (const [source, lookups] of [[contents, 0], [popup.webContents, 1]] as const) {
       source.answerCommand = method => method === 'Page.getFrameTree' ? { frameTree: { frame: { id: 'main' } } } : {};
-      const asked = source.commands.filter(command => command.method === 'Page.getFrameTree').length;
+      const lookedUp = () => source.commands.filter(command => command.method === 'Page.getFrameTree').length;
+      const before = lookedUp();
       source.emit('did-start-navigation', { url: source.url, isMainFrame: true, isSameDocument: false }, source.url, false, true);
-      if (source === popup.webContents) await vi.waitFor(() => { expect(source.commands.filter(command => command.method === 'Page.getFrameTree').length).toBeGreaterThan(asked); });
+      await vi.waitFor(() => { expect(lookedUp() - before).toBe(lookups); });
       await vi.advanceTimersByTimeAsync(0);
       source.debugger.emit('message', {}, 'Network.requestWillBeSent', { type: 'Document', frameId: 'main', request: { url: 'https://order.example/send', method: 'POST', headers: {} } });
       const answer = navigationEvent();
