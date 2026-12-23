@@ -33,6 +33,7 @@ import {
   MenuSearch,
   ScrollArea,
   Spinner,
+  Tooltip,
 } from '@moonshot-ai/app-ui';
 
 const INLINE_WORKSPACE_LIMIT = 3;
@@ -183,6 +184,32 @@ function chooseColorScheme(scheme: ColorScheme): void {
 const currentLanguageLabel = computed(
   () => availableLocales.find((l) => l.code === locale.value)?.label ?? locale.value,
 );
+
+function useTruncatedTooltip(text: () => string) {
+  const el = ref<HTMLElement>();
+  const truncated = ref(false);
+  const check = (): void => {
+    const target = el.value;
+    truncated.value = Boolean(target && target.scrollWidth > target.clientWidth);
+  };
+  watch(
+    el,
+    (target, _previous, onCleanup) => {
+      check();
+      if (!target || typeof ResizeObserver === 'undefined') return;
+      const observer = new ResizeObserver(check);
+      observer.observe(target);
+      onCleanup(() => observer.disconnect());
+    },
+    { flush: 'post' },
+  );
+  watch(text, check, { flush: 'post' });
+  return { el, tooltip: computed(() => (truncated.value ? text() : null)) };
+}
+
+const { el: upgradeLabelEl, tooltip: upgradeTooltip } = useTruncatedTooltip(() => t('sidebar.upgradeMembership'));
+const { el: themeValueEl, tooltip: themeValueTooltip } = useTruncatedTooltip(() => themeLabel.value);
+const { el: languageValueEl, tooltip: languageValueTooltip } = useTruncatedTooltip(() => currentLanguageLabel.value);
 
 function chooseLanguage(code: LocaleCode): void {
   if (locale.value !== code) {
@@ -395,6 +422,7 @@ function positionSubmenu(): void {
     top: `${Math.round(top)}px`,
     left: `${Math.round(left)}px`,
     maxWidth: `${Math.round(maxWidth)}px`,
+    '--submenu-max-width': `${Math.round(maxWidth)}px`,
     transformOrigin: flipped ? 'top right' : 'top left',
     '--menu-pop-shift': '-2px',
   };
@@ -592,7 +620,9 @@ async function onLogout(): Promise<void> {
           </MenuItem>
           <MenuItem v-if="showUpgrade" @click="onUpgrade" @mouseenter="scheduleSubmenuClose">
             <Icon name="music" size="sm" />
-            <span class="user-menu-item-label">{{ t('sidebar.upgradeMembership') }}</span>
+            <Tooltip :text="upgradeTooltip">
+              <span ref="upgradeLabelEl" class="user-menu-item-label">{{ t('sidebar.upgradeMembership') }}</span>
+            </Tooltip>
             <Icon name="external-link" size="sm" />
           </MenuItem>
           <MenuItem separator />
@@ -615,8 +645,10 @@ async function onLogout(): Promise<void> {
           @keydown="onParentRowKeydown($event, 'theme')"
         >
           <Icon :name="themeIcon" size="sm" />
-          <span class="user-menu-item-label">{{ t('theme.colorSchemeLabel') }}</span>
-          <span class="user-menu-row-value">{{ themeLabel }}</span>
+          <span class="user-menu-item-label user-menu-item-label--with-value">{{ t('theme.colorSchemeLabel') }}</span>
+          <Tooltip :text="themeValueTooltip">
+            <span ref="themeValueEl" class="user-menu-row-value">{{ themeLabel }}</span>
+          </Tooltip>
           <Icon name="chevron-right" size="sm" />
         </MenuItem>
         <MenuItem
@@ -631,8 +663,10 @@ async function onLogout(): Promise<void> {
           @keydown="onParentRowKeydown($event, 'language')"
         >
           <Icon name="translate" size="sm" />
-          <span class="user-menu-item-label">{{ t('sidebar.language') }}</span>
-          <span class="user-menu-row-value">{{ currentLanguageLabel }}</span>
+          <span class="user-menu-item-label user-menu-item-label--with-value">{{ t('sidebar.language') }}</span>
+          <Tooltip :text="languageValueTooltip">
+            <span ref="languageValueEl" class="user-menu-row-value">{{ currentLanguageLabel }}</span>
+          </Tooltip>
           <Icon name="chevron-right" size="sm" />
         </MenuItem>
         <MenuItem @click="onOpenFeedback" @mouseenter="scheduleSubmenuClose">
@@ -730,10 +764,12 @@ async function onLogout(): Promise<void> {
               {{ t('settings.planUsage.empty') }}
             </span>
             <div v-for="row in usageRows" v-else :key="row.key" class="user-menu-usage-row">
-              <span class="user-menu-usage-label">{{ formatQuotaLabel(row.key, t) }}</span>
-              <span class="user-menu-usage-value">
-                {{ t('settings.planUsage.usedPct', { pct: usagePercent(row.entry.usedRatio) }) }}
-              </span>
+              <div class="user-menu-usage-line">
+                <span class="user-menu-usage-label">{{ formatQuotaLabel(row.key, t) }}</span>
+                <span class="user-menu-usage-value">
+                  {{ t('settings.planUsage.usedPct', { pct: usagePercent(row.entry.usedRatio) }) }}
+                </span>
+              </div>
               <span v-if="resetHint(row.entry.resetAt)" class="user-menu-usage-hint">{{ resetHint(row.entry.resetAt) }}</span>
             </div>
           </div>
@@ -795,6 +831,7 @@ html.macos-desktop.vibrancy .user-menu-trigger :deep(.ui-avatar) {
 .user-submenu {
   --menu-pop-shift: 2px;
   width: max-content;
+  min-width: min(180px, var(--submenu-max-width, 180px));
   max-height: calc(100vh - 16px);
   overflow-y: auto;
   overflow-x: hidden;
@@ -860,32 +897,35 @@ html.macos-desktop.vibrancy .user-menu-trigger :deep(.ui-avatar) {
   color: var(--color-text-faint);
 }
 .user-menu-usage-row {
-  display: grid;
-  grid-template-columns: auto 1fr;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-05);
+}
+.user-menu-usage-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
   column-gap: var(--space-3);
   row-gap: var(--space-05);
 }
 .user-menu-usage-label {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   font-size: var(--text-sm);
   line-height: var(--leading-tight);
   color: var(--color-text);
+  white-space: nowrap;
 }
 .user-menu-usage-hint {
-  grid-column: 1 / -1;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   font-size: var(--text-xs);
   line-height: var(--leading-tight);
   color: var(--color-text-faint);
+  word-break: keep-all;
+  overflow-wrap: break-word;
+  text-wrap: pretty;
 }
 .user-menu-usage-value {
-  justify-self: end;
+  flex: none;
+  margin-left: auto;
   font-size: var(--text-sm);
   line-height: var(--leading-tight);
   font-weight: var(--weight-medium);
@@ -901,7 +941,8 @@ html.macos-desktop.vibrancy .user-menu-trigger :deep(.ui-avatar) {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.user-menu-item-label:has(+ .user-menu-row-value) {
+.user-menu-item-label:has(+ .user-menu-row-value),
+.user-menu-item-label--with-value {
   flex: 1 0 auto;
 }
 .user-menu-login-label {

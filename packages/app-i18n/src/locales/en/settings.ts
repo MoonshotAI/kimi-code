@@ -192,7 +192,7 @@ export default {
     empty: 'No usage data yet',
     weekLimit: 'Weekly limit',
     hourLimit: '{n}h limit',
-    resetsIn: 'resets in {duration}',
+    resetsIn: 'Resets in {duration}',
     resetDone: 'reset',
     usedPct: '{pct}% used',
     segmentUsage: '{name} usage {pct}%',
