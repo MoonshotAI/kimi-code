@@ -370,8 +370,8 @@ describe('GrepTool result count', () => {
   it('keeps the trailing count out of the truncatable content', () => {
     mount({
       name: 'Grep',
-      arg: JSON.stringify({ pattern: 'tools\\.label\\.(read|write|edit)', path: 'packages/app-i18n/src/locales/zh/tools.ts' }),
-      output: Array.from({ length: 51 }, (_, index) => `packages/app-i18n/src/locales/zh/tools.ts:${index + 1}:match`),
+      arg: JSON.stringify({ pattern: 'tools\\.label\\.(read|write|edit)', path: 'apps/desktop/src/renderer/i18n/locales/zh/tools.ts' }),
+      output: Array.from({ length: 51 }, (_, index) => `apps/desktop/src/renderer/i18n/locales/zh/tools.ts:${index + 1}:match`),
     }, 'zh', GrepTool);
     expect(host.querySelector('.tl-lead > .tl-chip')?.textContent).toBe('51 结果');
   });
