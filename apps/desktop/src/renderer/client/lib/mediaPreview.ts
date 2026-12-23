@@ -20,6 +20,7 @@ export interface ImagePreviewOptions {
   onOpen?: () => void;
   onClose: () => void;
   onSlideChange?: (index: number) => void;
+  onZoomChange?: (percent: number) => void;
   onImageContextMenu?: (pos: { x: number; y: number }) => void;
 }
 
@@ -27,6 +28,9 @@ export interface ImagePreviewHandle {
   close: () => void;
   currentIndex: () => number;
   currentSrc: () => string | null;
+  zoomIn: () => void;
+  zoomOut: () => void;
+  resetZoom: () => void;
 }
 
 interface ResolvedImage {
@@ -134,6 +138,14 @@ function clipThumbBounds(bounds: Bounds | undefined, element: HTMLElement | unde
 }
 
 const ARROW_BUTTON_WIDTH_PX = 75;
+const WHEEL_ZOOM_STEP = 1.2;
+const BUTTON_ZOOM_STEP = 1.25;
+const PINCH_DELTA_CLAMP = 50;
+const PINCH_ZOOM_INTENSITY = 0.01;
+
+function isTrackpadScroll(e: WheelEvent): boolean {
+  return e.deltaMode === 0 && (e.deltaX !== 0 || !Number.isInteger(e.deltaY) || Math.abs(e.deltaY) < 50);
+}
 
 export function previewPadding(
   read: (name: string) => string,
@@ -165,6 +177,11 @@ export function openImagePreview(opts: ImagePreviewOptions): ImagePreviewHandle 
 
   const revokeAll = () => {
     for (const r of resolved) if (r?.objectUrl) URL.revokeObjectURL(r.objectUrl);
+  };
+
+  const notifyZoom = () => {
+    const slide = pswp?.currSlide;
+    if (slide) opts.onZoomChange?.(Math.round(slide.currZoomLevel * 100));
   };
 
   void (async () => {
@@ -215,7 +232,6 @@ export function openImagePreview(opts: ImagePreviewOptions): ImagePreviewHandle 
       counter: many,
       close: false,
       zoom: false,
-      wheelToZoom: true,
       escKey: true,
       trapFocus: false,
       bgOpacity: 1,
@@ -317,6 +333,7 @@ export function openImagePreview(opts: ImagePreviewOptions): ImagePreviewHandle 
     pswp.on('change', () => {
       updateCaption();
       if (!pswp) return;
+      notifyZoom();
       const i = pswp.currIndex;
       ensureResolved(i);
       ensureResolved((i - 1 + images.length) % images.length);
@@ -324,6 +341,31 @@ export function openImagePreview(opts: ImagePreviewOptions): ImagePreviewHandle 
       pruneFarSlides(i);
       opts.onSlideChange?.(i);
     });
+    pswp.on('wheel', (ev) => {
+      ev.preventDefault();
+      if (!pswp?.currSlide) return;
+      const { currSlide } = pswp;
+      const e = ev.originalEvent;
+      if (e.ctrlKey) {
+        const raw = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
+        const deltaY = Math.max(-PINCH_DELTA_CLAMP, Math.min(PINCH_DELTA_CLAMP, raw));
+        if (deltaY !== 0) {
+          currSlide.zoomTo(currSlide.currZoomLevel * 2 ** (-deltaY * PINCH_ZOOM_INTENSITY), { x: e.clientX, y: e.clientY });
+        }
+        return;
+      }
+      if (isTrackpadScroll(e)) {
+        if (currSlide.isPannable()) {
+          pswp.animations.stopAllPan();
+          currSlide.panTo(currSlide.pan.x - e.deltaX, currSlide.pan.y - e.deltaY);
+        }
+        return;
+      }
+      if (e.deltaY === 0) return;
+      const factor = e.deltaY < 0 ? WHEEL_ZOOM_STEP : 1 / WHEEL_ZOOM_STEP;
+      currSlide.zoomTo(currSlide.currZoomLevel * factor, { x: e.clientX, y: e.clientY });
+    });
+    pswp.on('zoomPanUpdate', notifyZoom);
     pswp.on('openingAnimationEnd', () => {
       animating = false;
       for (const i of deferredRefresh) pswp?.refreshSlideContent(i);
@@ -369,5 +411,23 @@ export function openImagePreview(opts: ImagePreviewOptions): ImagePreviewHandle 
     },
     currentIndex: () => pswp?.currIndex ?? opts.index,
     currentSrc: () => resolved[pswp?.currIndex ?? opts.index]?.src ?? null,
+    zoomIn: () => {
+      const slide = pswp?.currSlide;
+      if (!pswp || !slide) return;
+      slide.zoomTo(slide.currZoomLevel * BUTTON_ZOOM_STEP, pswp.getViewportCenterPoint(), pswp.options.zoomAnimationDuration);
+      notifyZoom();
+    },
+    zoomOut: () => {
+      const slide = pswp?.currSlide;
+      if (!pswp || !slide) return;
+      slide.zoomTo(slide.currZoomLevel / BUTTON_ZOOM_STEP, pswp.getViewportCenterPoint(), pswp.options.zoomAnimationDuration);
+      notifyZoom();
+    },
+    resetZoom: () => {
+      const slide = pswp?.currSlide;
+      if (!pswp || !slide) return;
+      slide.zoomTo(slide.zoomLevels.fit, pswp.getViewportCenterPoint(), pswp.options.zoomAnimationDuration);
+      notifyZoom();
+    },
   };
 }
