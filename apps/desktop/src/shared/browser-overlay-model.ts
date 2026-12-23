@@ -11,6 +11,10 @@ const MenuModel = Type.Object({
   capabilities: Type.Optional(Type.Array(Type.String({ maxLength: 64 }), { maxItems: 32 })),
   supportEfforts: Type.Optional(Type.Array(Type.String({ maxLength: 32 }), { maxItems: 16 })),
   defaultEffort: Type.Optional(Type.String({ maxLength: 32 })),
+  upgrade: Type.Optional(Type.Object({
+    model: Type.String({ minLength: 1, maxLength: 512 }),
+    retirementAt: Type.Optional(Type.String({ maxLength: 64 })),
+  }, { additionalProperties: false })),
 }, { additionalProperties: false });
 
 const MenuOption = Type.Object({

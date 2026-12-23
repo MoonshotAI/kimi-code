@@ -11,7 +11,7 @@ import BottomSheet from '../dialogs/BottomSheet.vue';
 import ModelMenuOptionRow from './ModelMenuOptionRow.vue';
 import ModelMenuScrollThumb from './ModelMenuScrollThumb.vue';
 import { SEARCH_MENU_MAX_ITEMS } from './modelMenuLayout';
-import { highlightSearchText, modelCapabilityText, supportsThinkingSubmenu, trackRowElement, type ModelSelectMenuEmits } from './modelMenuShared';
+import { highlightSearchText, modelCapabilityText, modelRetirement, modelRetirementNotice, supportsThinkingSubmenu, trackRowElement, type ModelSelectMenuEmits } from './modelMenuShared';
 import { useModelMenuScrollbar } from './useModelMenuScrollbar';
 
 type SheetPage = 'main' | 'provider' | 'effort' | 'detail';
@@ -35,8 +35,12 @@ const emit = defineEmits<
   }
 >();
 
-const { t } = useI18n();
+const { t, locale } = useI18n();
 const providerCatalog = modelsStore();
+
+function isRetiring(model: AppModel): boolean {
+  return modelRetirement(model, menu.value.models, locale.value) !== undefined;
+}
 
 const sheetRef = ref<InstanceType<typeof BottomSheet>>();
 const bodyEl = ref<HTMLElement | null>(null);
@@ -110,8 +114,40 @@ const searchResults = computed(() =>
   searchModelsForMenu(menu.value.models, query.value, (provider) => providerDisplayName(provider, t, providerCatalog.activeProviders)).slice(0, SEARCH_MENU_MAX_ITEMS),
 );
 
+const modelSections = computed(() => [
+  ...(recentModels.value.length > 0
+    ? [{
+        id: 'recent' as const,
+        label: t('status.recentModels'),
+        showLabel: true,
+        scrollClass: 'mqs-recent-scroll',
+        models: recentModels.value,
+        showProvider: true,
+        dividerAfter: true,
+        scrollbar: recentScrollbar,
+        setScrollRef: (el: unknown) => { recentScrollEl.value = el instanceof HTMLElement ? el : null; },
+      }]
+    : []),
+  {
+    id: 'provider' as const,
+    label: menu.value.activeProviderLabel,
+    showLabel: menu.value.providerModels.length > 0 || Boolean(menu.value.activeProvider),
+    scrollClass: 'mqs-provider-scroll',
+    models: menu.value.providerModels,
+    showProvider: false,
+    dividerAfter: false,
+    scrollbar: listScrollbar,
+    setScrollRef: (el: unknown) => { listScrollEl.value = el instanceof HTMLElement ? el : null; },
+  },
+]);
+
 const detailCapabilities = computed(() => (detailModel.value ? modelCapabilityItems(detailModel.value) : []));
 const detailSegments = computed(() => (detailModel.value ? segmentsFor(detailModel.value) : []));
+const detailRetirementNotice = computed(() => {
+  if (!detailModel.value) return undefined;
+  const retirement = modelRetirement(detailModel.value, menu.value.models, locale.value);
+  return retirement === undefined ? undefined : modelRetirementNotice(retirement, t);
+});
 
 const sheetTitle = computed(() => {
   if (page.value === 'provider') return t('status.switchProvider');
@@ -240,7 +276,7 @@ function onRowPointerDown(e: PointerEvent, model: AppModel, fromSearch: boolean)
   suppressRowClick = false;
   if (e.pointerType === 'mouse' && e.button !== 0) return;
   const row = e.currentTarget as HTMLElement;
-  if (!isRowTruncated(row)) return;
+  if (!isRowTruncated(row) && !isRetiring(model)) return;
   pressStartX = e.clientX;
   pressStartY = e.clientY;
   longPressTimer = setTimeout(() => {
@@ -538,6 +574,7 @@ onUnmounted(() => {
                   <span class="mqs-provider">
                     <template v-for="(part, index) in highlightSearchText(entry.providerName, entry.providerRanges)" :key="index"><span v-if="part.matched" class="mqs-match">{{ part.text }}</span><template v-else>{{ part.text }}</template></template>
                   </span>
+                  <span v-if="isRetiring(entry.model)" class="mqs-retiring">{{ t('model.retiringBadge') }}</span>
                   <Icon v-if="supportsThinkingSubmenu(entry.model)" name="chevron-right" size="md" class="mqs-trailing" />
                 </button>
               </template>
@@ -550,27 +587,28 @@ onUnmounted(() => {
               <ModelMenuOptionRow v-for="option in topOptions" :key="option.id" :ref="setRowElement(`option:${option.id}`)" :option="option" variant="sheet" v-bind="optionRowBindings(option)" />
               <div class="mqs-divider" />
             </div>
-            <template v-if="recentModels.length > 0">
-              <div class="mqs-label">{{ t('status.recentModels') }}</div>
+            <template v-for="section in modelSections" :key="section.id">
+              <div v-if="section.showLabel" class="mqs-label">{{ section.label }}</div>
               <div
-                ref="recentScrollEl"
-                class="mqs-scroll mqs-recent-scroll"
-                :style="!fluidBody ? { maskImage: recentScrollbar.maskImage.value } : undefined"
-                @scroll="recentScrollbar.onScroll"
-                @mouseenter="recentScrollbar.onListMouseEnter"
-                @mouseleave="recentScrollbar.onListMouseLeave"
+                :ref="section.setScrollRef"
+                class="mqs-scroll"
+                :class="section.scrollClass"
+                :style="!fluidBody ? { maskImage: section.scrollbar.maskImage.value } : undefined"
+                @scroll="!fluidBody || section.id === 'recent' ? section.scrollbar.onScroll() : undefined"
+                @mouseenter="!fluidBody || section.id === 'recent' ? section.scrollbar.onListMouseEnter() : undefined"
+                @mouseleave="!fluidBody || section.id === 'recent' ? section.scrollbar.onListMouseLeave() : undefined"
               >
-                <div class="mqs-list" role="radiogroup" :aria-label="t('status.recentModels')">
+                <div class="mqs-list" role="radiogroup" :aria-label="section.label">
                   <button
-                    v-for="model in recentModels"
-                    :key="`recent:${model.id}`"
-                    :ref="setRowElement(`recent:${model.id}`)"
+                    v-for="model in section.models"
+                    :key="`${section.id}:${model.id}`"
+                    :ref="setRowElement(`${section.id}:${model.id}`)"
                     type="button"
                     class="mqs-row"
-                    :class="{ 'is-active': activeKey === `recent:${model.id}` }"
+                    :class="{ 'is-active': activeKey === `${section.id}:${model.id}` }"
                     role="radio"
                     :aria-checked="model.id === menu.currentModelId"
-                    :data-row-key="`recent:${model.id}`"
+                    :data-row-key="`${section.id}:${model.id}`"
                     @pointerdown="onRowPointerDown($event, model, false)"
                     @pointermove="onRowPointerMove"
                     @pointerup="onRowPointerEnd"
@@ -579,48 +617,16 @@ onUnmounted(() => {
                     @click="onModelRowClick(model, false)"
                   >
                     <span class="mqs-name">{{ model.displayName ?? model.model }}</span>
-                    <span class="mqs-provider">{{ providerDisplayName(model.provider, t, providerCatalog.activeProviders) }}</span>
+                    <span v-if="section.showProvider" class="mqs-provider">{{ providerDisplayName(model.provider, t, providerCatalog.activeProviders) }}</span>
+                    <span v-if="isRetiring(model)" class="mqs-retiring">{{ t('model.retiringBadge') }}</span>
                     <Icon v-if="model.id === menu.currentModelId" name="check" size="md" class="mqs-check" />
                   </button>
                 </div>
               </div>
-              <div class="mqs-list">
+              <div v-if="section.dividerAfter" class="mqs-list">
                 <div class="mqs-divider" />
               </div>
             </template>
-
-            <div v-if="menu.providerModels.length > 0 || menu.activeProvider" class="mqs-label">{{ menu.activeProviderLabel }}</div>
-            <div
-              ref="listScrollEl"
-              class="mqs-scroll mqs-provider-scroll"
-              :style="!fluidBody ? { maskImage: listScrollbar.maskImage.value } : undefined"
-              @scroll="!fluidBody ? listScrollbar.onScroll() : undefined"
-              @mouseenter="!fluidBody ? listScrollbar.onListMouseEnter() : undefined"
-              @mouseleave="!fluidBody ? listScrollbar.onListMouseLeave() : undefined"
-            >
-              <div class="mqs-list" role="radiogroup" :aria-label="menu.activeProviderLabel">
-                <button
-                  v-for="model in menu.providerModels"
-                  :key="`provider:${model.id}`"
-                  :ref="setRowElement(`provider:${model.id}`)"
-                  type="button"
-                  class="mqs-row"
-                  :class="{ 'is-active': activeKey === `provider:${model.id}` }"
-                  role="radio"
-                  :aria-checked="model.id === menu.currentModelId"
-                  :data-row-key="`provider:${model.id}`"
-                  @pointerdown="onRowPointerDown($event, model, false)"
-                  @pointermove="onRowPointerMove"
-                  @pointerup="onRowPointerEnd"
-                  @pointercancel="onRowPointerEnd"
-                  @pointerleave="onRowPointerEnd"
-                  @click="onModelRowClick(model, false)"
-                >
-                  <span class="mqs-name">{{ model.displayName ?? model.model }}</span>
-                  <Icon v-if="model.id === menu.currentModelId" name="check" size="md" class="mqs-check" />
-                </button>
-              </div>
-            </div>
           </template>
         </div>
 
@@ -729,6 +735,15 @@ onUnmounted(() => {
               <span>{{ modelCapabilityText(item, t) }}</span>
             </li>
           </ul>
+          <template v-if="detailRetirementNotice !== undefined">
+            <div v-if="detailCapabilities.length > 0" class="mqs-list">
+              <div class="mqs-divider" />
+            </div>
+            <p class="mqs-cap mqs-retiring-detail">
+              <Icon name="alert-triangle" size="md" class="mqs-cap-icon" />
+              <span>{{ detailRetirementNotice }}</span>
+            </p>
+          </template>
           <template v-if="supportsThinkingSubmenu(detailModel)">
             <div class="mqs-list">
               <div class="mqs-divider" />
@@ -986,6 +1001,12 @@ onUnmounted(() => {
   flex: 0 0 auto;
   max-width: 120px;
 }
+.mqs-retiring {
+  flex: none;
+  color: var(--color-text-faint);
+  font-size: var(--text-xs);
+  line-height: calc(18px + var(--ui-shift));
+}
 .mqs-trailing,
 .mqs-check {
   flex: none;
@@ -1054,5 +1075,14 @@ onUnmounted(() => {
 .mqs-cap-icon {
   flex: none;
   color: var(--color-text-muted);
+}
+.mqs-retiring-detail {
+  align-items: flex-start;
+  height: auto;
+  margin: 0;
+  padding: 6px 20px;
+}
+.mqs-retiring-detail .mqs-cap-icon {
+  margin-top: calc((calc(20px + var(--ui-shift)) - var(--p-ic-md)) / 2);
 }
 </style>

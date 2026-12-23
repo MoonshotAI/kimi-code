@@ -249,6 +249,14 @@ describe('catalog entries', () => {
     });
   });
 
+  it('keeps where a retiring model points and when it retires, without the provider markdown', () => {
+    const wire = modelCatalogItemSchema.parse({
+      provider: 'free', model: 'free/old', max_context_size: 1_048_576,
+      upgrade: { model: 'free/new', migration_markdown: 'old is retiring', retirement_at: '2026-12-22T16:00:00Z' },
+    });
+    expect(toAppModel(wire).upgrade).toStrictEqual({ model: 'free/new', retirementAt: '2026-12-22T16:00:00Z' });
+  });
+
   it('keeps every translation of a marketplace plugin', () => {
     const wire = pluginMarketplaceEntrySchema.parse({
       id: 'docs', classification: 'official', tier: 'official', display_name: 'Docs', source: 'market', default_locale: 'en',

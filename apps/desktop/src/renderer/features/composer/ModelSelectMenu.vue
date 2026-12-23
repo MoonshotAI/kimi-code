@@ -10,7 +10,7 @@ import ModelCapabilityInfo from './ModelCapabilityInfo.vue';
 import ModelMenuOptionRow from './ModelMenuOptionRow.vue';
 import ModelMenuScrollThumb from './ModelMenuScrollThumb.vue';
 import './model-menu-caption.css';
-import { highlightSearchText, supportsThinkingSubmenu, trackRowElement, type ModelSelectMenuEmits } from './modelMenuShared';
+import { highlightSearchText, modelRetirement, supportsThinkingSubmenu, trackRowElement, type ModelSelectMenuEmits } from './modelMenuShared';
 import { useModelMenuScrollbar } from './useModelMenuScrollbar';
 import {
   MODEL_MENU_FLYOUT_WIDTH,
@@ -42,7 +42,11 @@ const props = defineProps<{
 
 const emit = defineEmits<ModelSelectMenuEmits>();
 
-const { t } = useI18n();
+const { t, locale } = useI18n();
+
+function isRetiring(model: AppModel): boolean {
+  return modelRetirement(model, props.payload.models, locale.value) !== undefined;
+}
 
 const rootEl = ref<HTMLElement>();
 const searchInputEl = ref<HTMLInputElement>();
@@ -528,6 +532,7 @@ defineExpose({
                 <template v-for="(part, index) in highlightSearchText(entry.providerName, entry.providerRanges)" :key="index"><span v-if="part.matched" class="mqm-match">{{ part.text }}</span><template v-else>{{ part.text }}</template></template>
               </span>
             </span>
+            <span v-if="isRetiring(entry.model)" class="mqm-retiring">{{ t('model.retiringBadge') }}</span>
             <Icon v-if="supportsThinkingSubmenu(entry.model)" name="chevron-right" size="sm" class="mqm-trailing-icon" />
           </div>
         </template>
@@ -579,6 +584,7 @@ defineExpose({
               <span class="mqm-name">{{ model.displayName ?? model.model }}</span>
               <span class="mqm-provider model-menu-caption">{{ providerLabel(model.provider) }}</span>
             </span>
+            <span v-if="isRetiring(model)" class="mqm-retiring">{{ t('model.retiringBadge') }}</span>
             <Icon v-if="model.id === props.payload.currentModelId" name="check" size="sm" class="mqm-trailing-icon" />
           </div>
         </div>
@@ -613,6 +619,7 @@ defineExpose({
             @click="onRowClick({ key: `provider:${model.id}`, kind: 'model', model, hasSubmenu: false })"
           >
             <span class="mqm-name">{{ model.displayName ?? model.model }}</span>
+            <span v-if="isRetiring(model)" class="mqm-retiring">{{ t('model.retiringBadge') }}</span>
             <Icon v-if="model.id === props.payload.currentModelId" name="check" size="sm" class="mqm-trailing-icon" />
           </div>
         </div>
@@ -748,7 +755,7 @@ defineExpose({
 
       <template v-else-if="activeSubmenuModel !== undefined">
         <div class="mqm-flyout-model-info">
-          <ModelCapabilityInfo :model="activeSubmenuModel" :provider-name="providerLabel(activeSubmenuModel.provider)" />
+          <ModelCapabilityInfo :model="activeSubmenuModel" :models="props.payload.models" :provider-name="providerLabel(activeSubmenuModel.provider)" />
         </div>
         <div class="mqm-divider" />
         <div class="mqm-label model-menu-caption">{{ t('status.statusThinking') }}</div>
@@ -792,7 +799,7 @@ defineExpose({
       role="tooltip"
       :style="flyoutStyle"
     >
-      <ModelCapabilityInfo :model="hoverModel.model" :provider-name="providerLabel(hoverModel.model.provider)" />
+      <ModelCapabilityInfo :model="hoverModel.model" :models="props.payload.models" :provider-name="providerLabel(hoverModel.model.provider)" />
     </div>
   </div>
 </template>
@@ -901,6 +908,9 @@ defineExpose({
 .mqm-row--two-line .mqm-trailing-icon {
   margin-top: calc((calc(20px + var(--ui-shift)) - var(--p-ic-sm)) / 2);
 }
+.mqm-row--two-line .mqm-retiring {
+  margin-top: calc((calc(20px + var(--ui-shift)) - calc(18px + var(--ui-shift))) / 2);
+}
 .mqm-two-line-text {
   flex: 1 1 auto;
   min-width: 0;
@@ -955,6 +965,12 @@ defineExpose({
 .mqm-trailing-icon {
   flex: none;
   color: var(--color-text-muted);
+}
+.mqm-retiring {
+  flex: none;
+  color: var(--color-text-faint);
+  font-size: var(--text-xs);
+  line-height: calc(18px + var(--ui-shift));
 }
 .mqm-match {
   color: var(--color-accent);
