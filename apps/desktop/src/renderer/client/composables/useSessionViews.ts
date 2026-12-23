@@ -21,10 +21,12 @@ import { promptStore } from '../stores/prompt';
 import { formatTime, sessionViewsStore } from '../stores/sessionViews';
 import { sessionsStore } from '../stores/sessions';
 import { SESSIONS_INITIAL_PAGE_SIZE, workspacesStore } from '../stores/workspaces';
+import { useMainAgentState } from './useMainAgentState';
 import { useWorkspaceViews } from './useWorkspaceViews';
 
 function createSessionViews() {
   const views = sessionViewsStore();
+  const { isMainCompactingOrStarting } = useMainAgentState();
   const { visibleWorkspaceIds, workspaceById, workspacesView } = useWorkspaceViews();
 
   const sessionById = computed<ReadonlyMap<string, AppSession>>(
@@ -36,6 +38,10 @@ function createSessionViews() {
       (promptStore().inFlightBySession[sessionId] ?? false) ||
       (listed ?? sessionById.value.get(sessionId)?.mainTurnActive ?? false)
     );
+  }
+
+  function isSessionRowBusy(session: AppSession): boolean {
+    return isMainTurnActive(session.id, session.mainTurnActive) || isMainCompactingOrStarting(session.id);
   }
 
   const forViewRows = createSessionRowMemo();
@@ -118,7 +124,7 @@ function createSessionViews() {
       }
       const hasStatus =
         sessionDisplayStatus({
-          busy: isMainTurnActive(s.id, s.mainTurnActive),
+          busy: isSessionRowBusy(s),
           unread: views.unreadBySession[s.id] ?? false,
           questionCount: pendingBySession.value[s.id]?.questions ?? 0,
           approvalCount: pendingBySession.value[s.id]?.approvals ?? 0,
@@ -163,7 +169,7 @@ function createSessionViews() {
       id: s.id,
       title: rowTitle(s),
       time: formatTime(t, s.updatedAt),
-      busy: isMainTurnActive(s.id, s.mainTurnActive),
+      busy: isSessionRowBusy(s),
       pendingInteraction: s.pendingInteraction,
       lastTurnReason: s.lastTurnReason,
       environment: sessionEnvironmentTag(s),
@@ -322,7 +328,7 @@ function createSessionViews() {
       id: s.id,
       title: rowTitle(s),
       time: formatTime(t, doneAt ?? s.updatedAt),
-      busy: doneAt === undefined && isMainTurnActive(s.id, s.mainTurnActive),
+      busy: doneAt === undefined && isSessionRowBusy(s),
       pendingInteraction: doneAt === undefined ? s.pendingInteraction : undefined,
       lastTurnReason: doneAt === undefined ? s.lastTurnReason : undefined,
       lastPrompt: s.lastPrompt,
@@ -368,6 +374,7 @@ function createSessionViews() {
     activeSessionPinned,
     activeLastTurnReason,
     isMainTurnActive,
+    isSessionRowBusy,
     recentSessionsForWorkspace,
   };
 }

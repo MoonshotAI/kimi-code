@@ -180,7 +180,7 @@ const { observeSessionMoves, resolveImageUrl } = useWorkspaceFiles();
 const { observeUnseenWorkspaces } = useWorkspaceLoader();
 const { activeWorkspaceId } = useWorkspaceViews();
 const { observeWorkspaceRecency, observeWorkspaceOrder } = useWorkspaceRecency();
-const { isMainTurnActive } = useSessionViews();
+const { isSessionRowBusy } = useSessionViews();
 const { observeSessionWorktrees } = useSessionWorktreeSync();
 const { ensureFlatSessions } = useFlatSessions();
 const { unpinWorkspace } = usePinnedOrdering();
@@ -264,7 +264,7 @@ const sessions = computed<Session[]>(() => {
       id: s.id,
       title: s.title,
       time: formatTime(t, s.updatedAt),
-      busy: isMainTurnActive(s.id, s.mainTurnActive),
+      busy: isSessionRowBusy(s),
       pendingInteraction: s.pendingInteraction,
       lastTurnReason: s.lastTurnReason,
       updatedAt: s.updatedAt,

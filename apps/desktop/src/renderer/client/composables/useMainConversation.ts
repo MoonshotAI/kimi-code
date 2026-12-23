@@ -5,8 +5,8 @@ import { waitForSessionExecution, type SessionExecutionState } from '../lib/sess
 import { agentStatesStore } from '../stores/agentStates';
 import { approvalsStore } from '../stores/approvals';
 import { connectionStore, getEventConn } from '../stores/connection';
-import { promptStore } from '../stores/prompt';
 import { sessionsStore } from '../stores/sessions';
+import { useMainAgentState } from './useMainAgentState';
 import { useConversations, type ConversationEntry } from './useConversations';
 import { useSessionViews } from './useSessionViews';
 import { useDebugContextOverlay } from './useDebugContextOverlay';
@@ -34,6 +34,7 @@ function isBlockingTaskOutput(input: unknown): boolean {
 
 export function useMainConversation() {
   const { mainConversations, auxiliaryConversations } = useConversations();
+  const { mainCompacting, isMainCompactingOrStarting } = useMainAgentState();
 
   function mainConversationOf(sessionId: string): ConversationEntry | undefined {
     return mainConversations.getEntry(sessionId, MAIN_AGENT_ID);
@@ -58,14 +59,6 @@ export function useMainConversation() {
     const _trackedVersion = entry?.version.value;
     if (entry?.loaded !== true || entry.loadError !== undefined) return false;
     return entry.view.turns.findLast((turn) => turn.kind === 'agent')?.status === 'running';
-  }
-
-  function mainCompacting(sessionId: string): boolean {
-    return agentStatesStore().stateOf(sessionId, MAIN_AGENT_ID)?.compacting === true;
-  }
-
-  function isMainCompactingOrStarting(sessionId: string): boolean {
-    return mainCompacting(sessionId) || promptStore().isCompactStarting(sessionId);
   }
 
   function activeMainConversation(): ConversationEntry | null {
