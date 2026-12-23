@@ -1,13 +1,16 @@
 import { ref, shallowRef, type Ref } from 'vue';
-import type {
-  PrPreviewActiveInfo,
-  PrPreviewBridge,
-  PrPreviewExitResult,
-  PrPreviewProgress,
-  PrPreviewRollbackNotice,
-  PrPreviewStartFailureCode,
-  PrPreviewStartResult,
-  PrPreviewState,
+import {
+  normalizeActivePrPreviewUpdate,
+  type PrPreviewActiveInfo,
+  type PrPreviewBridge,
+  type PrPreviewExitResult,
+  type PrPreviewProgress,
+  type PrPreviewRollbackNotice,
+  type PrPreviewStartFailureCode,
+  type PrPreviewStartResult,
+  type PrPreviewState,
+  type PrPreviewUpdateInfo,
+  type PrPreviewUpdatePhase,
 } from '../../shared/pr-preview';
 
 export type {
@@ -19,13 +22,18 @@ export type {
   PrPreviewStartFailureCode,
   PrPreviewStartResult,
   PrPreviewState,
+  PrPreviewUpdateInfo,
+  PrPreviewUpdatePhase,
 };
+
+const FOCUS_UPDATE_CHECK_COOLDOWN_MS = 10_000;
 
 export interface PrPreviewController {
   available: Ref<boolean>;
   hostVersion: Ref<string>;
   active: Ref<PrPreviewActiveInfo | null>;
   lastRollback: Ref<PrPreviewRollbackNotice | null>;
+  update: Ref<PrPreviewUpdateInfo | null>;
   busy: Ref<boolean>;
   progress: Ref<PrPreviewProgress | null>;
   modalOpen: Ref<boolean>;
@@ -33,6 +41,7 @@ export interface PrPreviewController {
   openModal: (prefill?: string) => void;
   clearRequestedPrInput: () => void;
   refreshState: () => Promise<void>;
+  checkUpdate: () => Promise<void>;
   start: (input: string) => Promise<PrPreviewStartResult>;
   cancel: () => Promise<void>;
   exit: () => Promise<PrPreviewExitResult>;
@@ -53,12 +62,23 @@ export function createPrPreviewController(bridge: PrPreviewBridge | undefined): 
   const hostVersion = ref('');
   const active = shallowRef<PrPreviewActiveInfo | null>(null);
   const lastRollback = shallowRef<PrPreviewRollbackNotice | null>(null);
+  const update = shallowRef<PrPreviewUpdateInfo | null>(null);
   const busy = ref(false);
   const progress = shallowRef<PrPreviewProgress | null>(null);
   const modalOpen = ref(false);
   const requestedPrInput = ref<string | null>(null);
 
   let unsubscribeProgress: (() => void) | null = null;
+  let unsubscribeState: (() => void) | null = null;
+  let lastUpdateCheckAt = 0;
+
+  const applyState = (state: PrPreviewState): void => {
+    available.value = state.available;
+    hostVersion.value = state.hostVersion;
+    active.value = state.active;
+    lastRollback.value = state.lastRollback;
+    update.value = normalizeActivePrPreviewUpdate(state.active, state.update);
+  };
 
   if (bridge !== undefined && typeof bridge.onPrPreviewProgress === 'function') {
     unsubscribeProgress = bridge.onPrPreviewProgress((nextProgress) => {
@@ -66,14 +86,22 @@ export function createPrPreviewController(bridge: PrPreviewBridge | undefined): 
     });
   }
 
+  if (bridge !== undefined && typeof bridge.onPrPreviewState === 'function') {
+    unsubscribeState = bridge.onPrPreviewState(applyState);
+  }
+
+  const checkUpdate = async (): Promise<void> => {
+    if (typeof bridge?.checkPrPreviewUpdate !== 'function' || active.value === null || busy.value) return;
+    lastUpdateCheckAt = Date.now();
+    try {
+      applyState(await bridge.checkPrPreviewUpdate());
+    } catch {}
+  };
+
   const refreshState = async (): Promise<void> => {
     if (bridge === undefined) return;
     try {
-      const state = await bridge.getPrPreviewState();
-      available.value = state.available;
-      hostVersion.value = state.hostVersion;
-      active.value = state.active;
-      lastRollback.value = state.lastRollback;
+      applyState(await bridge.getPrPreviewState());
     } catch {}
   };
 
@@ -128,8 +156,20 @@ export function createPrPreviewController(bridge: PrPreviewBridge | undefined): 
     await bridge.dismissPrPreviewRollback().catch(() => {});
   };
 
+  const onWindowFocus = (): void => {
+    if (active.value !== null && !busy.value && Date.now() - lastUpdateCheckAt >= FOCUS_UPDATE_CHECK_COOLDOWN_MS) {
+      void checkUpdate();
+    }
+  };
+
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('focus', onWindowFocus);
+  }
+
   if (bridge !== undefined) {
-    void refreshState();
+    void refreshState().then(() => {
+      if (active.value !== null) void checkUpdate();
+    });
   }
 
   return {
@@ -137,6 +177,7 @@ export function createPrPreviewController(bridge: PrPreviewBridge | undefined): 
     hostVersion,
     active,
     lastRollback,
+    update,
     busy,
     progress,
     modalOpen,
@@ -144,6 +185,7 @@ export function createPrPreviewController(bridge: PrPreviewBridge | undefined): 
     openModal,
     clearRequestedPrInput,
     refreshState,
+    checkUpdate,
     start,
     cancel,
     exit,
@@ -151,6 +193,11 @@ export function createPrPreviewController(bridge: PrPreviewBridge | undefined): 
     dispose: () => {
       unsubscribeProgress?.();
       unsubscribeProgress = null;
+      unsubscribeState?.();
+      unsubscribeState = null;
+      if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+        window.removeEventListener('focus', onWindowFocus);
+      }
     },
   };
 }

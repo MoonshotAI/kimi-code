@@ -15,7 +15,7 @@ import {
 } from '#/agent/actorService/agentActorService';
 import { ContextAppendMessage } from '#/agent/contextMemory/contextEvents';
 import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
-import { GoalInjection, GOAL_WAIT_FOR_GUIDANCE } from '#/features/goal/injection/goalInjection';
+import { GoalInjection, GOAL_TASK_OUTPUT_GUIDANCE } from '#/features/goal/injection/goalInjection';
 import { LOOP_CONTROL_SECTION } from '#/agent/loop/configSection';
 import type { LoopControl } from '#/agent/loop/loopControlConfig';
 import { LoopErrors } from '#/agent/loop/errors';
@@ -49,12 +49,11 @@ import { toolExecutionMetadata } from '#/agent/toolExecutor/toolPrepared';
 import { parseToolCallArguments } from '#/tool/tool-args-parse';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
-import { WAIT_FOR_FLAG_ID } from '#/features/task/tools/task-wait/flag';
 import { type UsageRecordedContext } from '#/features/usage/agent/usage';
 import { IConfigService } from '#/app/config/config';
 import { IEventBus } from '#/app/event/eventBus';
 import { registerEvent2Class } from '#/app/event/event2';
-import { IFlagService } from '#/app/flag/flag';
+
 import type { GoalBudgetProperties } from '#/app/telemetry/events';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import {
@@ -571,7 +570,9 @@ function accountTokenUsage(context: GoalOperationContext, tokenDelta: number, go
   const tokensUsed = state.tokensUsed + Math.max(0, tokenDelta);
   void context.runtime.dispatch(new GoalUpdate({ agentId: context.runtime.agent.agentId, tokensUsed }));
   const next = requireState(context);
-  return blockIfBudgetReached(context, next) ?? toSnapshot(context, next);
+  const snapshot = toSnapshot(context, next);
+  if (!snapshot.budget.tokenBudgetReached && !snapshot.budget.wallClockBudgetReached) return snapshot;
+  return blockIfBudgetReached(context, next);
 }
 
 function incrementGoalTurn(context: GoalOperationContext, goalId?: string): GoalSnapshot | null {
@@ -799,11 +800,10 @@ async function settleGoalAfterContinuationFailure(context: GoalOperationContext,
   } catch { }
 }
 
-function isWaitForAvailable(context: GoalOperationContext): boolean {
+function isTaskOutputAvailable(context: GoalOperationContext): boolean {
   return (
-    context.runtime.get(IFlagService).enabled(WAIT_FOR_FLAG_ID) &&
-    context.runtime.get(IAgentToolRegistryService).resolve('WaitFor') !== undefined &&
-    context.runtime.get(IAgentToolPolicyService).isToolActive('WaitFor')
+    context.runtime.get(IAgentToolRegistryService).resolve('TaskOutput') !== undefined &&
+    context.runtime.get(IAgentToolPolicyService).isToolActive('TaskOutput')
   );
 }
 
@@ -816,8 +816,8 @@ function launchContinuationTurn(context: GoalOperationContext, goalId: string, s
     content: [
       {
         type: 'text',
-        text: isWaitForAvailable(context)
-          ? `${prompt} ${GOAL_WAIT_FOR_GUIDANCE}`
+        text: isTaskOutputAvailable(context)
+          ? `${prompt} ${GOAL_TASK_OUTPUT_GUIDANCE}`
           : prompt,
       },
     ],
@@ -1230,7 +1230,7 @@ function createGoalEffectHandlers(runtime: AgentActorContext<GoalRuntimeState>) 
     deadlineFired: () => { handleWallClockDeadline(context); },
     injection: {
       getGoal: () => getGoalReminderSnapshot(context),
-      isWaitForEnabled: () => isWaitForAvailable(context),
+      isTaskOutputEnabled: () => isTaskOutputAvailable(context),
     },
     normalize: () => { normalizeAfterReplay(context); },
     closing: (agent: AgentContext) => {

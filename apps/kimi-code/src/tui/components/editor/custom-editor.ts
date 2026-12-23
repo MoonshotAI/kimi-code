@@ -22,11 +22,13 @@ import { printableChar } from '#/tui/utils/printable-key';
 import { CompletionList, type CompletionMenuEditor } from './completion-menu';
 import { extractAtPrefix } from './file-mention-provider';
 import { findInlineSkillTokens } from '../../utils/inline-skill-tokens';
+import { PromptHistory } from './prompt-history';
+import type { PromptHandover, PromptInput } from './prompt-input';
 import { WrappingSelectList } from './wrapping-select-list';
 
 const ANSI_NON_VISIBLE = /\u001B\[[0-9;]*m|\u001B_[^\u0007\u001B]*(?:\u0007|\u001B\\)/g;
 
-const PASTE_MARKER_RE = /\[paste #(\d+)(?: (?:\+\d+ lines|\d+ chars))?\]/g;
+export const PASTE_MARKER_RE = /\[paste #(\d+)(?: (?:\+\d+ lines|\d+ chars))?\]/g;
 const BRACKET_PASTE_START = '\u001B[200~';
 const BRACKET_PASTE_END = '\u001B[201~';
 
@@ -49,6 +51,13 @@ interface AutocompleteListFactoryInternals {
 interface AutocompleteTriggerInternals {
   tryTriggerAutocomplete: (explicitTab?: boolean) => void;
   requestAutocomplete: (options: { force: boolean; explicitTab: boolean }) => void;
+}
+
+interface HandoverInternals {
+  state: { lines: string[]; cursorLine: number; cursorCol: number };
+  pastes: Map<number, string>;
+  pasteCounter: number;
+  readonly historyFilter: ((entry: string) => boolean) | null;
 }
 
 const SLASH_COMMAND_SELECT_LIST_LAYOUT = {
@@ -94,7 +103,7 @@ function stripNonVisibleSequences(s: string): string {
   return s.replace(ANSI_NON_VISIBLE, '');
 }
 
-function alternateSubmitKey(data: string): Exclude<SubmitKey, 'enter'> | undefined {
+export function alternateSubmitKey(data: string): Exclude<SubmitKey, 'enter'> | undefined {
   if (matchesKey(data, 'ctrl+enter') || matchesKey(data, 'super+enter')) return 'mod-enter';
   if (matchesKey(data, Key.ctrl('q'))) return 'ctrl-q';
   return undefined;
@@ -102,11 +111,12 @@ function alternateSubmitKey(data: string): Exclude<SubmitKey, 'enter'> | undefin
 
 interface CustomEditorOptions {
   disablePasteBurst?: boolean;
+  history?: PromptHistory;
 }
 
 const BLOCK_CURSOR = /\u001B\[7m(.*?)\u001B\[0m/u;
 
-export class CustomEditor extends Editor implements CompletionMenuEditor {
+export class CustomEditor extends Editor implements CompletionMenuEditor, PromptInput {
   public onEscape?: () => void;
   public onNonEscapeInput?: () => void;
   public onPreInput?: (data: string) => boolean;
@@ -126,6 +136,11 @@ export class CustomEditor extends Editor implements CompletionMenuEditor {
   public onInputModeChange?: (mode: 'prompt' | 'bash') => void;
   public connectedAbove = false;
   public borderHighlighted = false;
+  public override borderColor = (text: string): string =>
+    currentTheme.fg(
+      this.inputMode === 'bash' ? 'shellMode' : this.borderHighlighted ? 'primary' : 'border',
+      text,
+    );
   public terminalFocused = true;
   public onPasteImage?: () => Promise<boolean>;
   public onClick?: () => void;
@@ -141,6 +156,7 @@ export class CustomEditor extends Editor implements CompletionMenuEditor {
   private promptPredictionPlaceholder: (() => string | undefined) | undefined;
   private currentSubmitKey: SubmitKey = 'enter';
   private floatingAutocomplete = false;
+  private readonly promptHistory: PromptHistory;
 
   get submitKey(): SubmitKey {
     return this.currentSubmitKey;
@@ -198,6 +214,8 @@ export class CustomEditor extends Editor implements CompletionMenuEditor {
       disablePasteBurst: options.disablePasteBurst,
       inlineSlashTrigger: true,
     });
+    this.promptHistory = options.history ?? new PromptHistory();
+    for (const entry of this.promptHistory.entries.toReversed()) super.addToHistory(entry);
 
     (this as unknown as AutocompleteListFactoryInternals).createAutocompleteList = (
       prefix,
@@ -223,6 +241,47 @@ export class CustomEditor extends Editor implements CompletionMenuEditor {
 
   override setDisablePasteBurst(disabled: boolean): void {
     super.setDisablePasteBurst(disabled);
+  }
+
+  override addToHistory(text: string): void {
+    super.addToHistory(text);
+    this.promptHistory.add(text);
+  }
+
+  override clearHistory(): void {
+    super.clearHistory();
+    this.promptHistory.clear();
+  }
+
+  handOver(): PromptHandover {
+    this.cancelAutocompleteActivity();
+    const { pastes, historyFilter } = this as unknown as HandoverInternals;
+    return {
+      draft: { text: this.getText(), caret: this.getCursor(), pastes },
+      settings: {
+        historyFilter,
+        argumentHints: this.argumentHints,
+        skillCommandNames: this.skillCommandNames,
+        promptPrediction: this.promptPrediction,
+        promptPredictionPlaceholder: this.promptPredictionPlaceholder,
+      },
+    };
+  }
+
+  takeOver({ draft, settings }: PromptHandover): void {
+    const internals = this as unknown as HandoverInternals;
+    internals.state = {
+      lines: draft.text.split('\n'),
+      cursorLine: draft.caret.line,
+      cursorCol: draft.caret.col,
+    };
+    internals.pastes = new Map(draft.pastes);
+    internals.pasteCounter = Math.max(0, ...draft.pastes.keys());
+    this.setHistoryFilter(settings.historyFilter);
+    this.argumentHints = settings.argumentHints;
+    this.skillCommandNames = settings.skillCommandNames;
+    this.promptPrediction = settings.promptPrediction;
+    this.promptPredictionPlaceholder = settings.promptPredictionPlaceholder;
   }
 
   public setInputMode(mode: 'prompt' | 'bash'): void {
@@ -628,7 +687,7 @@ export function highlightFirstSlashToken(line: string, token: 'primary'): string
   return highlightVisibleRanges(line, ranges, token);
 }
 
-function leadingSlashTokenRange(visible: string): { start: number; end: number } | null {
+export function leadingSlashTokenRange(visible: string): { start: number; end: number } | null {
   const slashIdx = visible.indexOf('/');
   if (slashIdx < 0) return null;
   for (let i = 0; i < slashIdx; i++) {
@@ -665,7 +724,7 @@ export function highlightInlineSkillTokens(
   return highlightVisibleRanges(line, ranges, token);
 }
 
-function goalCommandPathRanges(
+export function goalCommandPathRanges(
   visible: string,
   commandEnd: number,
 ): Array<{ start: number; end: number }> {

@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { EventEmitter } from 'node:events';
+import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { EventEmitter, once } from 'node:events';
 import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join as nativeJoin } from 'node:path';
@@ -84,7 +86,7 @@ describe('HostProcessService', () => {
     expect(code).not.toBe(0);
   });
 
-  it.skipIf(process.platform === 'win32')('force-kills the whole process group synchronously, including children that ignore SIGTERM', async () => {
+  it('force-kills the whole process group synchronously, including children that ignore SIGTERM', async () => {
     const svc = ix.get(IHostProcessService);
     const grandchild = "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)";
     const proc = await svc.spawn('node', [
@@ -135,6 +137,32 @@ describe('HostProcessService', () => {
       await proc.kill('SIGKILL');
       await expect.poll(() => proc.isProcessGroupAlive?.()).toBe(false);
     } finally {
+      await proc.kill('SIGKILL');
+      await proc.dispose();
+    }
+  });
+
+  it.skipIf(process.platform === 'win32')('signals only what a process left behind, and never a group whose id was taken over', async () => {
+    const svc = ix.get(IHostProcessService);
+    const proc = await svc.spawn('sh', ['-c', 'sleep 30 > /dev/null 2>&1 & read line']);
+    const kill = vi.spyOn(process, 'kill');
+    try {
+      expect(proc.signalLeftovers?.('SIGKILL')).toBe(false);
+      expect(kill).not.toHaveBeenCalled();
+
+      proc.stdin.end();
+      await proc.wait();
+      expect(proc.signalLeftovers?.(0)).toBe(true);
+
+      kill.mockImplementation(() => true);
+      expect(proc.signalLeftovers?.('SIGKILL')).toBe(false);
+      expect(kill).not.toHaveBeenCalledWith(-proc.pid, 'SIGKILL');
+      kill.mockRestore();
+
+      expect(proc.signalLeftovers?.('SIGTERM')).toBe(true);
+      await expect.poll(() => proc.signalLeftovers?.(0)).toBe(false);
+    } finally {
+      kill.mockRestore();
       await proc.kill('SIGKILL');
       await proc.dispose();
     }
@@ -228,7 +256,7 @@ describe('HostProcessService', () => {
     }
   });
 
-  it.skipIf(process.platform === 'win32')('keeps a detached background writer alive without SIGPIPE after the parent disposes the process handle', async () => {
+  it('keeps a detached background writer alive without SIGPIPE after the parent disposes the process handle', async () => {
     const dir = await mkdtemp(nativeJoin(tmpdir(), 'host-proc-detach-'));
     try {
       const outputFile = nativeJoin(dir, 'output.log');
@@ -374,6 +402,46 @@ describe('HostProcessService on Windows', () => {
     } finally {
       await proc.dispose();
     }
+  });
+
+  it('keeps commands attached by default on Windows so their console programs open no window', async () => {
+    const { HostProcessService: WindowsHostProcessService } = await import(
+      '#/os/backends/node-local/hostProcessService'
+    );
+    const proc = await new WindowsHostProcessService().spawn('fake-tool');
+    try {
+      expect(crossSpawnCalls.map((call) => call.options)).toEqual([
+        expect.objectContaining({ detached: false, windowsHide: true }),
+      ]);
+    } finally {
+      await proc.dispose();
+    }
+  });
+
+  it('falls back to taskkill when the shell cannot stop itself, and sweeps orphans without counting this process as killed', async () => {
+    const { HostProcessService: WindowsHostProcessService } = await import(
+      '#/os/backends/node-local/hostProcessService'
+    );
+    const proc = await new WindowsHostProcessService().spawn('C:\\Git\\bin\\bash.exe', ['-c', 'true']);
+    const kill = proc.kill('SIGTERM');
+    expect(taskkills).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(5_000);
+
+    const taskkill = taskkills[0] as unknown as EventEmitter & { stdout: PassThrough };
+    taskkill.stdout.emit(
+      'data',
+      Buffer.from(
+        `SUCCESS: The process with PID 5001 (child process of PID 4242) has been terminated.\r\n` +
+          `SUCCESS: The process with PID 4242 (child process of PID ${process.pid}) has been terminated.\r\n`,
+      ),
+    );
+    taskkill.emit('close', 0);
+    await vi.advanceTimersByTimeAsync(5_000);
+    await kill;
+
+    const sweep = spawnedCommands.find((command) => command.startsWith('powershell.exe'))!;
+    const killed = /\$killed = @\(([\d,]+)\)/.exec(sweep)![1]!.split(',').map(Number);
+    expect(killed.toSorted((a, b) => a - b)).toEqual([4242, 5001]);
   });
 
   it('stops waiting for a taskkill that never exits and terminates it', async () => {
@@ -533,3 +601,111 @@ describe('HostProcessService on Windows', () => {
     await proc.dispose();
   });
 });
+
+describe.runIf(process.platform === 'win32')('HostProcessService killing a Git Bash loop on Windows', () => {
+  const shellsRunning = (script: string): string[] =>
+    execFileSync(
+      'powershell.exe',
+      ['-NoProfile', '-Command', `Get-CimInstance Win32_Process -Filter "Name='bash.exe'" | Where-Object { $_.CommandLine -like '*${script}*' } | ForEach-Object { "$($_.ProcessId) $($_.CommandLine)" }; exit 0`],
+      { encoding: 'utf8' },
+    )
+      .split(/\r?\n/)
+      .filter(Boolean);
+
+  it('leaves no forked shell behind', async () => {
+    const bash = 'C:\\Program Files\\Git\\usr\\bin\\bash.exe';
+    const marker = `leftover-${randomUUID()}`;
+    const script = `: ${marker}; echo ready; while :; do ( : ); done`;
+    const service = new HostProcessService();
+    const running = await service.spawn(bash, ['-c', script]);
+    await once(running.stdout, 'data');
+    expect(shellsRunning(marker)).not.toEqual([]);
+    await running.kill('SIGTERM');
+    await running.wait();
+    await running.dispose();
+
+    for (let round = 0; round < 40; round++) {
+      const proc = await service.spawn(bash, ['-c', script]);
+      await once(proc.stdout, 'data');
+      await proc.kill('SIGTERM');
+      await proc.wait();
+      await proc.dispose();
+    }
+
+    expect(shellsRunning(marker)).toEqual([]);
+  }, 120_000);
+});
+
+describe.runIf(process.platform === 'win32')('HostProcessService stopping a Git Bash command on Windows', () => {
+  const bash = 'C:\\Program Files\\Git\\bin\\bash.exe';
+  const env = { PATH: `C:\\Program Files\\Git\\usr\\bin;${process.env['PATH']}` };
+  const service = new HostProcessService();
+  let dir: string;
+
+  beforeEach(async () => {
+    dir = await mkdtemp(nativeJoin(tmpdir(), 'kimi-stop-shell-'));
+  });
+
+  afterEach(async () => {
+    await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  });
+
+  const isAlive = (pid: number): boolean => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  const firstPid = async (stdout: Readable): Promise<number> => Number(String((await once(stdout, 'data'))[0]).trim());
+
+  it.each([
+    ['kill', 'bash script.sh; true'],
+    ['kill', 'bash script.sh | cat'],
+    ['kill', 'bash script.sh & wait'],
+    ['forceKillSync', 'bash script.sh; true'],
+  ] as const)('ends a script the command started: %s, %s', async (stop, command) => {
+    await writeFile(nativeJoin(dir, 'script.sh'), 'cat /proc/$$/winpid; while :; do sleep 0.1; done\n');
+    const other = await service.spawn(bash, ['-c', 'cat /proc/$$/winpid; while :; do sleep 0.1; done'], { env });
+    const otherPid = await firstPid(other.stdout);
+    const proc = await service.spawn(bash, ['-c', command], { cwd: dir, env });
+    const scriptPid = await firstPid(proc.stdout);
+    expect(isAlive(scriptPid)).toBe(true);
+
+    if (stop === 'kill') await proc.kill('SIGTERM');
+    else proc.forceKillSync?.();
+
+    try {
+      await proc.wait();
+      await expect.poll(() => isAlive(scriptPid), { timeout: 5_000 }).toBe(false);
+      expect(isAlive(otherPid)).toBe(true);
+    } finally {
+      if (isAlive(scriptPid)) process.kill(scriptPid);
+      await other.kill('SIGKILL');
+      await other.wait();
+      await proc.dispose();
+      await other.dispose();
+    }
+  }, 60_000);
+
+  it('never starts the next part of the command', async () => {
+    // `taskkill /T` ends node first and the shell last, so many other children give the shell time to go on.
+    const command = [
+      `node -e "setInterval(() => {}, 1000)" & first=$!`,
+      'for i in $(seq 150); do ping -n 1000 127.0.0.1 > /dev/null & done',
+      'echo ready; wait $first; echo late > late.txt',
+    ].join('; ');
+
+    for (let round = 0; round < 4; round++) {
+      const proc = await service.spawn(bash, ['-c', command], { cwd: dir, env });
+      await once(proc.stdout, 'data');
+      await proc.kill('SIGTERM');
+      await proc.wait();
+      await proc.dispose();
+      await expect(readFile(nativeJoin(dir, 'late.txt'), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
+    }
+  }, 120_000);
+});
+

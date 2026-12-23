@@ -441,17 +441,18 @@ describe('SessionSubagentScopeCacheService', () => {
     ix.stub(IBuiltinAgentProfileLoader, {
       _serviceBrand: undefined,
     } as IBuiltinAgentProfileLoader);
-    ix.stub(IAgentIdentity, { _serviceBrand: undefined } as IAgentIdentity);
+    ix.stub(IAgentIdentity, {
+      _serviceBrand: undefined,
+      resolved: async () => ({ displayName: 'test' }),
+    } as unknown as IAgentIdentity);
     ix.stub(IAgentAgentsMdReminderService, {
       _serviceBrand: undefined,
     } as IAgentAgentsMdReminderService);
     ix.stub(ISessionAgentProfileCatalog, {
       _serviceBrand: undefined,
       ready: Promise.resolve(),
-      get: () => undefined,
-      getDefault: () => {
-        throw new Error('catalog resolution is not expected');
-      },
+      get: (name: string) => name === 'agent' ? { name, renderSystemPrompt: () => ({ text: 'test system prompt' }) } : undefined,
+      getDefault: () => ({ name: 'agent', renderSystemPrompt: () => ({ text: 'test system prompt' }) }),
       list: () => [],
       load: () => Promise.resolve(),
       reload: () => Promise.resolve(),

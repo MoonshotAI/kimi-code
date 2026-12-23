@@ -509,6 +509,7 @@ describe('WorktreeFormComponent', () => {
     const form = new WorktreeFormComponent({ canMoveSession: true, ...handlers });
     const vt = new VirtualTerminal(90, 12);
     const ui = new TuiAltScreen(vt);
+    if (ui instanceof TuiDomScreen) ui.document.theme = documentTheme(currentTheme.palette);
     ui.setLayoutRoot(form);
     ui.start();
     await vt.waitForRender();

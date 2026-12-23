@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { rmSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,6 +9,8 @@ import type { ProcessEntry } from '#/fixtures/process-tree';
 
 const run = promisify(execFile);
 const source = join(import.meta.dirname, 'windows-file-owners.cs');
+const COMPILE_TIMEOUT_MS = 20_000;
+const QUERY_TIMEOUT_MS = 4_000;
 type Stage = 'compile' | 'query' | 'parse';
 
 export class FileOwnerError extends Error {
@@ -26,25 +29,42 @@ function diagnostic(stage: Stage, cause: unknown): FileOwnerError {
   return new FileOwnerError(stage, error.killed ? 'timeout' : reason ?? String(error.code));
 }
 
+let compiledHelper: Promise<string> | undefined;
+
+function compileHelper(): Promise<string> {
+  if (compiledHelper === undefined) {
+    const pending = (async () => {
+      const dir = await mkdtemp(join(tmpdir(), 'testkit-owner-'));
+      const executable = join(dir, 'owners.exe');
+      const compiler = join(process.env['SystemRoot'] ?? String.raw`C:\Windows`, 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe');
+      try {
+        await run(compiler, ['/nologo', '/target:exe', '/out:' + executable, source], { windowsHide: true, timeout: COMPILE_TIMEOUT_MS })
+          .catch((error: unknown) => { throw diagnostic('compile', error); });
+        process.once('exit', () => {
+          rmSync(dir, { recursive: true, force: true });
+        });
+        return executable;
+      } catch (error) {
+        await rm(dir, { recursive: true, force: true });
+        throw error;
+      }
+    })();
+    compiledHelper = pending.catch((error: unknown) => {
+      compiledHelper = undefined;
+      throw error;
+    });
+  }
+  return compiledHelper;
+}
+
 export async function windowsFileOwners(path: string): Promise<readonly Pick<ProcessEntry, 'pid' | 'started'>[]> {
   if (process.platform !== 'win32') throw new Error('Windows Restart Manager requires Windows.');
-  const dir = await mkdtemp(join(tmpdir(), 'testkit-owner-'));
-  const executable = join(dir, 'owners.exe');
-  const compiler = join(process.env['SystemRoot'] ?? String.raw`C:\Windows`, 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe');
-  const deadline = performance.now() + 4_000;
-  try {
-    await run(compiler, ['/nologo', '/target:exe', '/out:' + executable, source], { windowsHide: true, timeout: 4_000 })
-      .catch((error: unknown) => { throw diagnostic('compile', error); });
-    const timeout = Math.floor(deadline - performance.now());
-    if (timeout <= 0) throw new FileOwnerError('query', 'timeout');
-    const { stdout } = await run(executable, [path], { windowsHide: true, timeout })
-      .catch((error: unknown) => { throw diagnostic('query', error); });
-    return stdout.split(/\r?\n/).filter(Boolean).map(line => {
-      const match = /^(\d+)@(\d+)$/.exec(line.trim());
-      if (!match) throw new FileOwnerError('parse', 'invalid');
-      return { pid: Number(match[1]), started: match[2]! };
-    });
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
+  const executable = await compileHelper();
+  const { stdout } = await run(executable, [path], { windowsHide: true, timeout: QUERY_TIMEOUT_MS })
+    .catch((error: unknown) => { throw diagnostic('query', error); });
+  return stdout.split(/\r?\n/).filter(Boolean).map(line => {
+    const match = /^(\d+)@(\d+)$/.exec(line.trim());
+    if (!match) throw new FileOwnerError('parse', 'invalid');
+    return { pid: Number(match[1]), started: match[2]! };
+  });
 }

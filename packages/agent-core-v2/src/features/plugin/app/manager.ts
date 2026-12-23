@@ -1,7 +1,10 @@
-import { cp, mkdir, mkdtemp, realpath, rename, rm, stat } from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
+import { chmodSync, mkdirSync, watch, type FSWatcher } from 'node:fs';
+import { cp, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
+import { parseBooleanEnv } from '#/_base/utils/env';
 import { ManagedPolicyErrors } from '#/app/managedPolicy/errors';
 import {
   blockedErrorMessage,
@@ -15,15 +18,33 @@ import type { SkillDiscoveryResult } from '#/features/skill/catalog/skillDiscove
 import type { SkillRoot } from '#/features/skill/catalog/types';
 import { BugIndicatingError, Error2, ErrorCodes, PluginErrors } from '#/errors';
 import type { McpServerConfig } from '#/mcpCore/config-schema';
+import { parseAgentFileText } from '#/project/projectAgentProfileLoader/internal/agentFile';
 
-import { downloadZip, extractZip } from './archive';
+import {
+  assertValidZipBuffer,
+  downloadZip,
+  extractZip,
+  hasZipMagicBytes,
+  looksLikeHtmlPayload,
+} from './archive';
 import { PluginAvailabilityStore } from './availability';
 import { loadPluginCommand } from './commands';
+import { UI_PLUGINS_FLAG_ENV } from './flag';
+import {
+  checkoutGitSource,
+  deriveSshFallbackRepoUrl,
+  resolveRemoteGitBranchSha,
+} from './git-resolver';
 import { resolveGithubCommitSha, resolveGithubSource } from './github-resolver';
 import { parseManifest, type ParsedManifestResult } from './manifest';
 import { PluginPackageCache } from './packageCache';
-import { resolveInstallSource } from './source';
+import {
+  isBareGitRepoCandidateUrl,
+  resolveInstallSource,
+  type ResolvedSource,
+} from './source';
 import { readInstalled, writeInstalled, type InstalledRecord } from './store';
+import { discoverSubdirectoryPlugins } from './subpath';
 import {
   type PluginAgentRoot,
   normalizePluginId,
@@ -32,19 +53,28 @@ import {
   type PluginCapabilities,
   type PluginCapabilityState,
   type PluginCommandDef,
+  type PluginGitMetadata,
   type PluginGithubMetadata,
   type PluginInfo,
   type PluginInterface,
+  type PluginLocaleEntry,
   type PluginMcpServerEntry,
   type PluginMcpServerInfo,
   type PluginOrigin,
   type PluginSkillInfo,
+  type PluginStaticAgentInfo,
   type PluginRecord,
   type PluginSource,
   type PluginSummary,
   type PluginUpdateStatus,
   type ReloadSummary,
 } from './types';
+import {
+  isPluginApiVersionSupported,
+  type PluginTrustLevel,
+  type PluginUiManifest,
+} from './uiContract';
+import { resolvePluginDataDirPath } from './uiGovernance';
 
 export interface PluginManagerOptions {
   readonly kimiHomeDir: string;
@@ -54,6 +84,16 @@ export interface PluginManagerOptions {
   readonly discoverSkills?: (roots: readonly SkillRoot[]) => Promise<SkillDiscoveryResult>;
   readonly managedPlugins?: () => readonly ManagedPluginDescriptor[];
   readonly pluginsPolicy?: () => ManagedPluginsPolicy;
+  readonly bundledNodePath?: () => string | undefined;
+  readonly isLocalProcessTrusted?: (
+    pluginId: string,
+    manifestUi: PluginUiManifest | undefined,
+    trustLevel: PluginTrustLevel,
+  ) => boolean;
+  readonly isUiPluginsEnabled?: () => boolean;
+  readonly onAutoReloadPlugin?: (pluginId: string) => Promise<void>;
+  readonly watchDebounceMs?: number;
+  readonly watchFs?: typeof watch;
 }
 
 export interface PluginInstallOptions {
@@ -65,11 +105,13 @@ export interface PluginInstallOptions {
   readonly migrateFrom?: string;
   readonly requiredSkill?: string;
   readonly fetchImpl?: typeof fetch;
+  readonly onConflict?: 'replace' | 'reject' | 'reject-custom';
 }
 
 export interface PluginInspectionOptions {
-  readonly expectedSha256: string;
-  readonly expectedPluginId: string;
+  readonly expectedSha256?: string;
+  readonly expectedPluginId?: string;
+  readonly expectedVersion?: string;
   readonly locale?: string;
   readonly fetchImpl?: typeof fetch;
 }
@@ -91,10 +133,25 @@ export interface PluginInstallReloadResult {
 
 type PluginInspection = Pick<
   PluginRecord,
-  'id' | 'capabilities' | 'manifest' | 'interfaceLocales' | 'skills'
+  'id' | 'capabilities' | 'manifest' | 'interfaceLocales' | 'skills' | 'staticAgents'
 >;
 
 const INSPECTION_CACHE_LIMIT = 20;
+export const UI_PLUGIN_WATCH_DEBOUNCE_MS = 350;
+const WATCHED_UI_ASSET_EXT_RE = /\.(?:m?js|css|html|svg|png)$/i;
+
+interface ActivePluginUiWatcher {
+  readonly pluginId: string;
+  readonly rootDir: string;
+  readonly watchers: FSWatcher[];
+  readonly watchedDirs: Set<string>;
+  usesRecursiveWatch: boolean;
+  lastDigest: string | undefined;
+  debounceTimer: ReturnType<typeof setTimeout> | undefined;
+  reloading: boolean;
+  pendingRecheck: boolean;
+  closed: boolean;
+}
 
 export class PluginManager {
   private readonly kimiHomeDir: string;
@@ -104,9 +161,22 @@ export class PluginManager {
   private readonly discoverSkills: (roots: readonly SkillRoot[]) => Promise<SkillDiscoveryResult>;
   private readonly managedPlugins: () => readonly ManagedPluginDescriptor[];
   private readonly pluginsPolicy: () => ManagedPluginsPolicy;
+  private readonly bundledNodePath: () => string | undefined;
+  private readonly isLocalProcessTrusted: (
+    pluginId: string,
+    manifestUi: PluginUiManifest | undefined,
+    trustLevel: PluginTrustLevel,
+  ) => boolean;
+  private readonly isUiPluginsEnabled: () => boolean;
+  private readonly onAutoReloadPlugin: ((pluginId: string) => Promise<void>) | undefined;
+  private readonly watchDebounceMs: number;
+  private readonly watchFs: typeof watch;
   private readonly packages: PluginPackageCache;
   private readonly inspections = new Map<string, PluginInspection>();
   private readonly inspectionLoads = new Map<string, Promise<PluginInspection>>();
+  private readonly uiWatchers = new Map<string, ActivePluginUiWatcher>();
+  private readonly pendingWatchFlushes = new Set<Promise<void>>();
+  private disposed = false;
   private userRecords = new Map<string, PluginRecord>();
   private managedRecords = new Map<string, PluginRecord>();
 
@@ -118,7 +188,21 @@ export class PluginManager {
     this.discoverSkills = options.discoverSkills ?? discoverFileSkills;
     this.managedPlugins = options.managedPlugins ?? (() => []);
     this.pluginsPolicy = options.pluginsPolicy ?? (() => ({}));
+    this.bundledNodePath =
+      options.bundledNodePath ?? (() => process.env['KIMI_BUNDLED_NODE_PATH']);
+    this.isLocalProcessTrusted = options.isLocalProcessTrusted ?? (() => true);
+    this.isUiPluginsEnabled =
+      options.isUiPluginsEnabled ??
+      (() => parseBooleanEnv(process.env[UI_PLUGINS_FLAG_ENV]) === true);
+    this.onAutoReloadPlugin = options.onAutoReloadPlugin;
+    this.watchDebounceMs = options.watchDebounceMs ?? UI_PLUGIN_WATCH_DEBOUNCE_MS;
+    this.watchFs = options.watchFs ?? watch;
     this.packages = new PluginPackageCache(options.kimiHomeDir);
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    this.closeAllPluginWatchers();
   }
 
   async load(): Promise<void> {
@@ -133,6 +217,7 @@ export class PluginManager {
     }
     this.userRecords = next;
     this.managedRecords = managed;
+    await this.syncUiPluginWatchers();
   }
 
   private recordAvailable(record: PluginRecord): boolean {
@@ -255,60 +340,25 @@ export class PluginManager {
       );
     }
 
-    let sourceRoot: string;
-    let originalSource: string;
-    let sourceType: PluginSource;
-    let zipTmpDir: string | undefined;
+    const cleanupDirs: string[] = [];
     let managedCopy: ManagedPluginCopy | undefined;
-    let github: PluginGithubMetadata | undefined;
     const previousRecords = this.userRecords;
     let persisted = false;
 
     try {
-      if (resolved.kind === 'local-path') {
-        sourceRoot = await normalizeInstallRoot(resolved.path);
-        originalSource = resolved.path;
-        sourceType = 'local-path';
-      } else {
-        originalSource = source.trim();
-        sourceType = resolved.kind === 'github' ? 'github' : 'zip-url';
-        const zipUrl =
-          resolved.kind === 'github'
-            ? await (async () => {
-                const resolution = await resolveGithubSource(resolved);
-                const installedSha = await installedGithubSha(
-                  resolved.owner,
-                  resolved.repo,
-                  resolution.ref,
-                );
-                github = {
-                  owner: resolved.owner,
-                  repo: resolved.repo,
-                  ref: resolution.ref,
-                  installedSha,
-                };
-                if (installedSha !== undefined) {
-                  return `https://codeload.github.com/${resolved.owner}/${resolved.repo}/zip/${installedSha}`;
-                }
-                return resolution.tarballUrl;
-              })()
-            : resolved.path;
-        const buffer =
-          options.expectedSha256 === undefined
-            ? await downloadZip(zipUrl, undefined, options.fetchImpl)
-            : await this.packages.load(zipUrl, {
-                expectedSha256: options.expectedSha256,
-                expectedPluginId: options.expectedPluginId,
-                fetchImpl: options.fetchImpl,
-              });
-        zipTmpDir = await mkdtemp(path.join(tmpdir(), 'kimi-plugin-zip-'));
-        sourceRoot = await extractZip(buffer, zipTmpDir);
-      }
+      const acquired = await this.acquirePluginSource(resolved, source, options, cleanupDirs);
+      const { sourceRoot, originalSource, sourceType, github, git } = acquired;
 
       const parsed = await parseManifest(sourceRoot);
       if (parsed.manifest === undefined) {
-        const msg =
-          parsed.diagnostics.find((d) => d.severity === 'error')?.message ?? 'no manifest';
+        const msg = await formatMissingOrInvalidManifestReason({
+          parsed,
+          sourceRoot,
+          originalSource,
+          sourceType,
+          github,
+          git,
+        });
         throw new Error2(
           ErrorCodes.PLUGIN_LOAD_FAILED,
           sourceType === 'local-path'
@@ -317,21 +367,7 @@ export class PluginManager {
           { details: { sourceType } },
         );
       }
-      if (
-        options.expectedPluginId !== undefined &&
-        normalizePluginId(parsed.manifest.name) !== normalizePluginId(options.expectedPluginId)
-      ) {
-        throw new Error2(
-          ErrorCodes.PLUGIN_LOAD_FAILED,
-          `Plugin manifest ID mismatch: expected "${options.expectedPluginId}", got "${parsed.manifest.name}"`,
-          {
-            details: {
-              expectedPluginId: options.expectedPluginId,
-              actualPluginId: parsed.manifest.name,
-            },
-          },
-        );
-      }
+      this.assertExpectedManifestId(parsed.manifest.name, options.expectedPluginId);
 
       const id = normalizePluginId(parsed.manifest.name);
       if (migrateFrom === id) {
@@ -342,24 +378,56 @@ export class PluginManager {
         );
       }
       this.assertMutablePlugin(id);
+      const existing = this.userRecords.get(id);
+      const rejectConflict =
+        options.onConflict === 'reject' ||
+        (options.onConflict === 'reject-custom' &&
+          existing !== undefined &&
+          (existing.origin === 'custom' ||
+            (existing.origin === 'unknown' && existing.source === 'local-path')));
+      if (existing !== undefined && rejectConflict) {
+        throw new Error2(
+          PluginErrors.codes.PLUGIN_ALREADY_INSTALLED,
+          `Plugin "${id}" is already installed`,
+          {
+            details: {
+              pluginId: id,
+              displayName: existing.manifest?.interface?.displayName ?? existing.id,
+              incomingDisplayName: parsed.manifest.interface?.displayName ?? id,
+              incomingVersion: parsed.manifest.version,
+            },
+          },
+        );
+      }
+      this.closePluginWatcher(id);
+      if (migrateFrom !== undefined) {
+        this.closePluginWatcher(migrateFrom);
+      }
       managedCopy = await copyPluginToManagedRoot(this.kimiHomeDir, id, sourceRoot);
       const normalizedRoot = managedCopy.root;
       const managedParsed = await parseManifest(normalizedRoot);
-      const existing = this.userRecords.get(id);
-      const now = new Date().toISOString();
+      const effectiveOrigin = options.origin ?? legacy?.origin ?? 'custom';
+      const now = nextPluginUpdatedAt(existing?.updatedAt ?? existing?.installedAt);
+      const installedContentHash =
+        sourceType !== 'local-path' || effectiveOrigin === 'marketplace'
+          ? await computePluginDirectoryDigest(normalizedRoot)
+          : undefined;
       const record = await recordFrom({
         id,
         root: normalizedRoot,
         enabled: existing?.enabled ?? legacy?.enabled ?? true,
         installedAt: existing?.installedAt ?? legacy?.installedAt ?? now,
         updatedAt: now,
+        installedContentHash,
+        locallyModified: false,
         originalSource,
         source: sourceType,
-        origin: options.origin ?? legacy?.origin ?? 'custom',
+        origin: effectiveOrigin,
         catalogId: options.catalogId,
         marketplaceSource: options.marketplaceSource ?? existing?.marketplaceSource ?? legacy?.marketplaceSource,
         capabilities: existing?.capabilities ?? legacy?.capabilities,
         github,
+        git,
         parsed: managedParsed,
         requiredSkill: options.requiredSkill,
         discoverSkills: this.discoverSkills,
@@ -409,6 +477,8 @@ export class PluginManager {
         await rm(managedCopy.previousRoot, { recursive: true, force: true }).catch(() => undefined);
       }
       managedCopy = undefined;
+      await removeUnusedManagedCopies(normalizedRoot, id);
+      await this.syncUiPluginWatchers();
       return result;
     } catch (error) {
       const restorationErrors: unknown[] = [];
@@ -436,8 +506,8 @@ export class PluginManager {
       }
       throw error;
     } finally {
-      if (zipTmpDir !== undefined) {
-        await rm(zipTmpDir, { recursive: true, force: true });
+      for (const dir of cleanupDirs) {
+        await rm(dir, { recursive: true, force: true });
       }
     }
   }
@@ -453,11 +523,19 @@ export class PluginManager {
 
   async setEnabled(id: string, enabled: boolean): Promise<void> {
     const { key, current } = this.requireMutableUserRecord(id);
+    if (!enabled) {
+      this.closePluginWatcher(key);
+    }
     if (current.enabled === enabled) return;
     const next = new Map(this.userRecords);
-    next.set(key, { ...current, enabled, updatedAt: new Date().toISOString() });
+    next.set(key, {
+      ...current,
+      enabled,
+      updatedAt: nextPluginUpdatedAt(current.updatedAt ?? current.installedAt),
+    });
     await this.persist(next);
     this.userRecords = next;
+    await this.syncUiPluginWatchers();
   }
 
   async setMcpServerEnabled(id: string, server: string, enabled: boolean): Promise<void> {
@@ -481,18 +559,106 @@ export class PluginManager {
     next.set(key, {
       ...current,
       capabilities: nextCapabilities,
-      updatedAt: new Date().toISOString(),
+      updatedAt: nextPluginUpdatedAt(current.updatedAt ?? current.installedAt),
     });
     await this.persist(next);
     this.userRecords = next;
   }
 
+  async reloadInstalled(id: string): Promise<PluginInstallReloadResult> {
+    const { key, current } = this.requireMutableUserRecord(id);
+    const managedParsed = await parseManifest(current.root);
+    if (managedParsed.manifest === undefined) {
+      const msg =
+        managedParsed.diagnostics.find((d) => d.severity === 'error')?.message ?? 'no manifest';
+      throw new Error2(
+        ErrorCodes.PLUGIN_LOAD_FAILED,
+        `Cannot reload plugin "${key}" at ${current.root}: ${msg}`,
+        { details: { pluginId: key } },
+      );
+    }
+    const updatedAt = nextPluginUpdatedAt(current.updatedAt ?? current.installedAt);
+    const locallyModified = await computeLocallyModified(
+      current.root,
+      current.installedContentHash,
+    );
+    const updatedRecord = await recordFrom({
+      id: key,
+      root: current.root,
+      enabled: current.enabled,
+      installedAt: current.installedAt,
+      updatedAt,
+      installedContentHash: current.installedContentHash,
+      locallyModified,
+      originalSource: current.originalSource,
+      source: current.source,
+      origin: current.origin,
+      catalogId: current.catalogId,
+      marketplaceSource: current.marketplaceSource,
+      capabilities: current.capabilities,
+      github: current.github,
+      git: current.git,
+      parsed: managedParsed,
+      discoverSkills: this.discoverSkills,
+    });
+    const next = new Map(this.userRecords);
+    next.set(key, updatedRecord);
+    await this.persist(next);
+    this.userRecords = next;
+    const summary = await this.reload();
+    const targetErrors = summary.errors.filter((entry) => entry.id === key);
+    if (targetErrors.length > 0) {
+      throw new Error2(
+        ErrorCodes.PLUGIN_LOAD_FAILED,
+        `Plugin "${key}" failed to reload: ${targetErrors.map((e) => `${e.id}: ${e.message}`).join('; ')}`,
+        { details: { pluginId: key, errors: targetErrors } },
+      );
+    }
+    const reloadedRecord = this.userRecords.get(key) ?? updatedRecord;
+    const existingWatcher = this.uiWatchers.get(key);
+    if (existingWatcher !== undefined && !existingWatcher.closed) {
+      existingWatcher.lastDigest = await computeWatchedUiFilesDigest(reloadedRecord.root);
+    }
+    await this.syncUiPluginWatchers();
+    return { record: reloadedRecord, summary };
+  }
+
+  async refreshLocalModificationStates(): Promise<void> {
+    if (this.userRecords.size === 0) return;
+    let mutated = false;
+    const next = new Map(this.userRecords);
+    await Promise.all(
+      [...this.userRecords.entries()].map(async ([id, record]) => {
+        if (record.installedContentHash === undefined) return;
+        const modified = await computeLocallyModified(record.root, record.installedContentHash);
+        if ((record.locallyModified === true) !== modified) {
+          next.set(id, { ...record, locallyModified: modified });
+          mutated = true;
+        }
+      }),
+    );
+    if (mutated) {
+      this.userRecords = next;
+    }
+  }
+
   async remove(id: string): Promise<void> {
-    const { key } = this.requireMutableUserRecord(id);
+    const { key, current } = this.requireMutableUserRecord(id);
+    this.closePluginWatcher(key);
     const next = new Map(this.userRecords);
     next.delete(key);
     await this.persist(next);
     this.userRecords = next;
+    const managedRoot = path.join(this.kimiHomeDir, 'plugins', 'managed', key);
+    if (
+      current.root === managedRoot ||
+      current.root.startsWith(`${managedRoot}${path.sep}`) ||
+      current.root.startsWith(`${managedRoot}${MANAGED_COPY_SEPARATOR}`)
+    ) {
+      for (const root of await listManagedCopies(path.dirname(managedRoot), key)) {
+        await rm(root, { recursive: true, force: true }).catch(() => undefined);
+      }
+    }
   }
 
   async checkUpdates(): Promise<readonly PluginUpdateStatus[]> {
@@ -500,13 +666,15 @@ export class PluginManager {
       (record) =>
         this.recordAllowed(record) &&
         this.recordAvailable(record) &&
-        record.source === 'github' &&
-        record.github !== undefined,
+        ((record.source === 'github' && record.github !== undefined) ||
+          (record.source === 'git' && record.git !== undefined)),
     );
     const results = await Promise.all(
       records.map(async (record) => {
         try {
-          return await checkGithubUpdate(record);
+          return record.source === 'git'
+            ? await checkGitUpdate(record)
+            : await checkGithubUpdate(record);
         } catch {
           return undefined;
         }
@@ -515,6 +683,30 @@ export class PluginManager {
     return results
       .filter((result): result is PluginUpdateStatus => result !== undefined)
       .toSorted((a, b) => a.id.localeCompare(b.id));
+  }
+
+  async update(id: string, options: PluginInstallOptions = {}): Promise<PluginRecord> {
+    const { current } = this.requireMutableUserRecord(id);
+    if (current.originalSource === undefined) {
+      throw new Error2(
+        ErrorCodes.VALIDATION_FAILED,
+        `Plugin "${current.id}" has no recorded install source to update from`,
+        { details: { id: current.id } },
+      );
+    }
+    if (current.source === 'git' && current.git !== undefined) {
+      const status = await checkGitUpdate(current);
+      if (!status.updateAvailable) return current;
+    } else if (current.source === 'github' && current.github !== undefined) {
+      const status = await checkGithubUpdate(current);
+      if (!status.updateAvailable) return current;
+    }
+    return this.install(current.originalSource, {
+      origin: current.origin === 'unknown' ? undefined : current.origin,
+      catalogId: current.catalogId,
+      marketplaceSource: current.marketplaceSource,
+      ...options,
+    });
   }
 
   async reload(requiredSkill?: RequiredPluginSkill): Promise<ReloadSummary> {
@@ -541,6 +733,7 @@ export class PluginManager {
     }
     this.userRecords = next;
     this.managedRecords = managed;
+    await this.syncUiPluginWatchers();
     const nextIds = new Set(this.list().map((record) => record.id));
     const added: string[] = [];
     for (const id of nextIds) if (!prevIds.has(id)) added.push(id);
@@ -554,6 +747,8 @@ export class PluginManager {
     for (const record of this.activeRecords().values()) {
       if ((record.managed === true) !== managed) continue;
       if (!record.enabled || record.state !== 'ok' || record.manifest === undefined) continue;
+      if (!isPluginApiVersionSupported(record.manifest.apiVersion)) continue;
+      if (!managed && !this.isLocalProcessAllowed(record)) continue;
       for (const hook of record.manifest.hooks ?? []) {
         out.push({
           ...hook,
@@ -576,6 +771,7 @@ export class PluginManager {
     const out: PluginCommandDef[] = [];
     for (const record of this.activeRecords().values()) {
       if (!record.enabled || record.state !== 'ok' || record.manifest === undefined) continue;
+      if (!isPluginApiVersionSupported(record.manifest.apiVersion)) continue;
       for (const entry of record.manifest.commands ?? []) {
         const def = await loadPluginCommand({
           commandPath: entry.path,
@@ -593,6 +789,7 @@ export class PluginManager {
     for (const record of this.activeRecords().values()) {
       if ((record.managed === true) !== managed) continue;
       if (!record.enabled || record.state !== 'ok' || record.manifest === undefined) continue;
+      if (!isPluginApiVersionSupported(record.manifest.apiVersion)) continue;
       for (const dir of record.manifest.skills ?? []) {
         roots.push({
           path: dir,
@@ -614,6 +811,7 @@ export class PluginManager {
     for (const record of this.activeRecords().values()) {
       if ((record.managed === true) !== managed) continue;
       if (!record.enabled || record.state !== 'ok' || record.manifest === undefined) continue;
+      if (!isPluginApiVersionSupported(record.manifest.apiVersion)) continue;
       for (const dir of record.manifest.agents ?? []) {
         roots.push({ path: dir, source: 'plugin' });
       }
@@ -629,6 +827,7 @@ export class PluginManager {
     const out: EnabledPluginSessionStart[] = [];
     for (const record of this.activeRecords().values()) {
       if (!record.enabled || record.state !== 'ok') continue;
+      if (!isPluginApiVersionSupported(record.manifest?.apiVersion)) continue;
       const skill = record.manifest?.sessionStart?.skill;
       if (skill === undefined) continue;
       out.push({ pluginId: record.id, skillName: skill });
@@ -641,6 +840,7 @@ export class PluginManager {
     for (const record of this.activeRecords().values()) {
       if (record.managed === true) continue;
       if (!record.enabled || record.state !== 'ok') continue;
+      if (!isPluginApiVersionSupported(record.manifest?.apiVersion)) continue;
       const content = record.manifest?.systemPrompt;
       if (content === undefined) continue;
       out.push({ pluginId: record.id, content });
@@ -653,13 +853,20 @@ export class PluginManager {
     for (const record of this.activeRecords().values()) {
       if ((record.managed === true) !== managed) continue;
       if (!record.enabled || record.state !== 'ok' || record.manifest === undefined) continue;
+      if (!isPluginApiVersionSupported(record.manifest.apiVersion)) continue;
+      const localTrusted = managed || this.isLocalProcessAllowed(record);
       for (const [name, config] of Object.entries(record.manifest.mcpServers ?? {})) {
         if (!isMcpServerEnabled(record, name, config)) continue;
-        out[pluginMcpRuntimeName(record.id, name)] = withPluginMcpRuntime(
-          withMcpServerEnabled(config, true),
-          record.root,
-          this.kimiHomeDir,
-        );
+        if (!isMcpServerAllowedByLocalTrust(config, localTrusted)) continue;
+        out[pluginMcpRuntimeName(record.id, name)] = withPluginMcpRuntime({
+          config: withMcpServerEnabled(config, true),
+          pluginId: record.id,
+          pluginRoot: record.root,
+          kimiHomeDir: this.kimiHomeDir,
+          ensureDataDir: true,
+          bundledNodePath: this.bundledNodePath(),
+          allowBundledNode: localTrusted,
+        });
       }
     }
     return out;
@@ -673,18 +880,26 @@ export class PluginManager {
     const out: PluginMcpServerEntry[] = [];
     for (const record of this.activeRecords().values()) {
       if (record.state !== 'ok' || record.manifest === undefined) continue;
+      const localTrusted = record.managed === true || this.isLocalProcessAllowed(record);
       for (const [name, config] of Object.entries(record.manifest.mcpServers ?? {})) {
-        const enabled = record.enabled && isMcpServerEnabled(record, name, config);
-        const effective = withPluginMcpRuntime(
-          withMcpServerEnabled(config, enabled),
-          record.root,
-          this.kimiHomeDir,
-        );
+        const allowedByTrust = isMcpServerAllowedByLocalTrust(config, localTrusted);
+        const enabled = record.enabled && allowedByTrust && isMcpServerEnabled(record, name, config);
+        const effective = withPluginMcpRuntime({
+          config: withMcpServerEnabled(config, enabled),
+          pluginId: record.id,
+          pluginRoot: record.root,
+          kimiHomeDir: this.kimiHomeDir,
+          ensureDataDir: enabled,
+          bundledNodePath: this.bundledNodePath(),
+          allowBundledNode: localTrusted,
+        });
+        const description = record.manifest.interface?.mcpOverrides?.[name]?.description;
         out.push({
           name: pluginMcpRuntimeName(record.id, name),
           config: effective,
           pluginId: record.id,
           serverName: name,
+          ...(description === undefined ? {} : { description }),
           managed: record.managed === true,
         });
       }
@@ -692,8 +907,15 @@ export class PluginManager {
     return out;
   }
 
-  summaries(): readonly PluginSummary[] {
-    return this.list().map((record) => recordToSummary(record));
+  private isLocalProcessAllowed(record: PluginRecord): boolean {
+    if (record.managed === true) return true;
+    const trustLevel = record.manifest?.trustLevel ?? 'sandbox';
+    if (trustLevel !== 'local-process') return true;
+    return this.isLocalProcessTrusted(record.id, record.manifest?.ui, trustLevel);
+  }
+
+  summaries(locale?: string): readonly PluginSummary[] {
+    return this.list().map((record) => recordToSummary(record, locale));
   }
 
   info(id: string, locale?: string): PluginInfo | undefined {
@@ -706,14 +928,18 @@ export class PluginManager {
     options: PluginInspectionOptions,
   ): Promise<PluginCapabilities> {
     const resolved = resolveInstallSource(source);
-    if (resolved.kind !== 'zip-url') {
+    if (options.expectedSha256 !== undefined && resolved.kind !== 'zip-url') {
       throw new Error2(
         ErrorCodes.VALIDATION_FAILED,
         'Marketplace plugin inspection requires an HTTP(S) ZIP source',
         { details: { source } },
       );
     }
-    const cacheKey = `${options.expectedSha256.toLowerCase()}:${options.expectedPluginId}`;
+    if (options.expectedSha256 === undefined) {
+      const record = await this.inspectResolvedSource(resolved, source, options);
+      return pluginCapabilities(record, options.locale);
+    }
+    const cacheKey = `${options.expectedSha256.toLowerCase()}:${options.expectedPluginId ?? ''}`;
     const cached = this.inspections.get(cacheKey);
     if (cached !== undefined) {
       this.inspections.delete(cacheKey);
@@ -722,7 +948,7 @@ export class PluginManager {
     }
     const pending = this.inspectionLoads.get(cacheKey);
     if (pending !== undefined) return pluginCapabilities(await pending, options.locale);
-    const load = this.inspectArchive(resolved.path, options);
+    const load = this.inspectResolvedSource(resolved, source, options);
     this.inspectionLoads.set(cacheKey, load);
     try {
       const record = await load;
@@ -737,47 +963,39 @@ export class PluginManager {
     }
   }
 
-  private async inspectArchive(
-    source: string,
+  private async inspectResolvedSource(
+    resolved: ResolvedSource,
+    rawSource: string,
     options: PluginInspectionOptions,
   ): Promise<PluginInspection> {
-    const buffer = await this.packages.load(source, {
-      expectedSha256: options.expectedSha256,
-      expectedPluginId: options.expectedPluginId,
-      fetchImpl: options.fetchImpl,
-    });
-    const zipTmpDir = await mkdtemp(path.join(tmpdir(), 'kimi-plugin-inspect-'));
+    const cleanupDirs: string[] = [];
     try {
-      const sourceRoot = await extractZip(buffer, zipTmpDir);
+      const { sourceRoot, originalSource, sourceType, github, git } =
+        await this.acquirePluginSource(resolved, rawSource, options, cleanupDirs);
+
       const parsed = await parseManifest(sourceRoot);
       if (parsed.manifest === undefined) {
-        const message =
-          parsed.diagnostics.find((diagnostic) => diagnostic.severity === 'error')?.message ??
-          'no manifest';
+        const message = await formatMissingOrInvalidManifestReason({
+          parsed,
+          sourceRoot,
+          originalSource,
+          sourceType,
+          github,
+          git,
+        });
         throw new Error2(
           ErrorCodes.PLUGIN_LOAD_FAILED,
-          `Cannot inspect plugin from ${source}: ${message}`,
-          { details: { source } },
+          `Cannot inspect plugin from ${rawSource}: ${message}`,
+          { details: { source: rawSource } },
         );
       }
-      if (normalizePluginId(parsed.manifest.name) !== normalizePluginId(options.expectedPluginId)) {
-        throw new Error2(
-          ErrorCodes.PLUGIN_LOAD_FAILED,
-          `Plugin manifest ID mismatch: expected "${options.expectedPluginId}", got "${parsed.manifest.name}"`,
-          {
-            details: {
-              expectedPluginId: options.expectedPluginId,
-              actualPluginId: parsed.manifest.name,
-            },
-          },
-        );
-      }
+      this.assertExpectedManifestId(parsed.manifest.name, options.expectedPluginId);
       const record = await recordFrom({
         id: normalizePluginId(parsed.manifest.name),
         root: sourceRoot,
         enabled: true,
         installedAt: new Date(0).toISOString(),
-        source: 'zip-url',
+        source: sourceType,
         origin: 'marketplace',
         parsed,
         discoverSkills: this.discoverSkills,
@@ -795,10 +1013,148 @@ export class PluginManager {
         manifest: record.manifest,
         interfaceLocales: record.interfaceLocales,
         skills: record.skills,
+        staticAgents: record.staticAgents,
       };
     } finally {
-      await rm(zipTmpDir, { recursive: true, force: true });
+      for (const dir of cleanupDirs) {
+        await rm(dir, { recursive: true, force: true });
+      }
     }
+  }
+
+  private assertExpectedManifestId(
+    actualName: string,
+    expectedPluginId: string | undefined,
+  ): void {
+    if (
+      expectedPluginId !== undefined &&
+      normalizePluginId(actualName) !== normalizePluginId(expectedPluginId)
+    ) {
+      throw new Error2(
+        ErrorCodes.PLUGIN_LOAD_FAILED,
+        `Plugin manifest ID mismatch: expected "${expectedPluginId}", got "${actualName}"`,
+        {
+          details: {
+            expectedPluginId,
+            actualPluginId: actualName,
+          },
+        },
+      );
+    }
+  }
+
+  private async acquirePluginSource(
+    resolved: ResolvedSource,
+    rawSource: string,
+    options: {
+      readonly expectedSha256?: string;
+      readonly expectedPluginId?: string;
+      readonly fetchImpl?: typeof fetch;
+    },
+    cleanupDirs: string[],
+  ): Promise<{
+    readonly sourceRoot: string;
+    readonly originalSource: string;
+    readonly sourceType: PluginSource;
+    readonly github?: PluginGithubMetadata;
+    readonly git?: PluginGitMetadata;
+  }> {
+    if (resolved.kind === 'local-path') {
+      const sourceRoot = await normalizeInstallRoot(resolved.path);
+      return { sourceRoot, originalSource: resolved.path, sourceType: 'local-path' };
+    }
+
+    const originalSource = rawSource.trim();
+    if (resolved.kind === 'git') {
+      const gitTmpDir = await mkdtemp(path.join(tmpdir(), 'kimi-plugin-git-'));
+      cleanupDirs.push(gitTmpDir);
+      const checkout = await checkoutGitSource(resolved, gitTmpDir);
+      return {
+        sourceRoot: checkout.pluginRoot,
+        originalSource,
+        sourceType: 'git',
+        git: checkout.metadata,
+      };
+    }
+
+    if (resolved.kind === 'github') {
+      const resolution = await resolveGithubSource(resolved);
+      const installedSha = await installedGithubSha(resolved.owner, resolved.repo, resolution.ref);
+      const github: PluginGithubMetadata = {
+        owner: resolved.owner,
+        repo: resolved.repo,
+        ref: resolution.ref,
+        installedSha,
+      };
+      const zipUrl =
+        installedSha !== undefined
+          ? `https://codeload.github.com/${resolved.owner}/${resolved.repo}/zip/${installedSha}`
+          : resolution.tarballUrl;
+      const buffer = await downloadZip(zipUrl, undefined, options.fetchImpl);
+      assertValidZipBuffer(buffer, zipUrl);
+      const zipTmpDir = await mkdtemp(path.join(tmpdir(), 'kimi-plugin-zip-'));
+      cleanupDirs.push(zipTmpDir);
+      const sourceRoot = await extractZip(buffer, zipTmpDir);
+      return { sourceRoot, originalSource, sourceType: 'github', github };
+    }
+
+    if (options.expectedSha256 === undefined && isBareGitRepoCandidateUrl(resolved.path)) {
+      const gitTmpDir = await mkdtemp(path.join(tmpdir(), 'kimi-plugin-git-'));
+      cleanupDirs.push(gitTmpDir);
+      try {
+        const checkout = await checkoutGitSource(
+          { kind: 'git', repoUrl: resolved.path },
+          gitTmpDir,
+        );
+        return {
+          sourceRoot: checkout.pluginRoot,
+          originalSource,
+          sourceType: 'git',
+          git: checkout.metadata,
+        };
+      } catch (gitError) {
+        if (String(gitError).includes('SSH fallback to ')) {
+          throw gitError;
+        }
+        let buffer: Buffer | undefined;
+        try {
+          buffer = await downloadZip(
+            resolved.path,
+            AbortSignal.timeout(15_000),
+            options.fetchImpl,
+          );
+        } catch {
+          throw gitError;
+        }
+        if (hasZipMagicBytes(buffer)) {
+          const zipTmpDir = await mkdtemp(path.join(tmpdir(), 'kimi-plugin-zip-'));
+          cleanupDirs.push(zipTmpDir);
+          const sourceRoot = await extractZip(buffer, zipTmpDir);
+          return { sourceRoot, originalSource, sourceType: 'zip-url' };
+        }
+        if (
+          looksLikeHtmlPayload(buffer) &&
+          /not valid:.*is this a git repository\?/i.test(String(gitError))
+        ) {
+          assertValidZipBuffer(buffer, resolved.path);
+        }
+        throw gitError;
+      }
+    }
+
+    const buffer =
+      options.expectedSha256 !== undefined
+        ? await this.packages.load(resolved.path, {
+            expectedSha256: options.expectedSha256,
+            expectedPluginId: options.expectedPluginId,
+            fetchImpl: options.fetchImpl,
+          })
+        : await downloadZip(resolved.path, undefined, options.fetchImpl);
+    assertValidZipBuffer(buffer, resolved.path);
+    const zipTmpDir = await mkdtemp(path.join(tmpdir(), 'kimi-plugin-zip-'));
+    cleanupDirs.push(zipTmpDir);
+    const sourceRoot = await extractZip(buffer, zipTmpDir);
+    return { sourceRoot, originalSource, sourceType: 'zip-url' };
   }
 
   private async persist(records: ReadonlyMap<string, PluginRecord>): Promise<void> {
@@ -812,9 +1168,11 @@ export class PluginManager {
       enabled: record.enabled,
       installedAt: record.installedAt,
       updatedAt: record.updatedAt,
+      installedContentHash: record.installedContentHash,
       originalSource: record.originalSource,
       capabilities: record.capabilities,
       github: record.github,
+      git: record.git,
     }));
     await writeInstalled(this.kimiHomeDir, { version: 1, plugins: installed });
   }
@@ -823,16 +1181,22 @@ export class PluginManager {
     entry: InstalledRecord,
     requiredSkill?: string,
   ): Promise<PluginRecord> {
-    const parsed = await parseManifest(entry.root);
+    const [parsed, locallyModified] = await Promise.all([
+      parseManifest(entry.root),
+      computeLocallyModified(entry.root, entry.installedContentHash),
+    ]);
     return recordFrom({
       id: entry.id,
       root: entry.root,
       enabled: entry.enabled,
       installedAt: entry.installedAt,
       updatedAt: entry.updatedAt,
+      installedContentHash: entry.installedContentHash,
+      locallyModified,
       originalSource: entry.originalSource,
       capabilities: entry.capabilities,
       github: entry.github,
+      git: entry.git,
       source: entry.source,
       origin: entry.origin === 'marketplace' || entry.origin === 'custom' ? entry.origin : 'unknown',
       catalogId: entry.catalogId,
@@ -842,6 +1206,305 @@ export class PluginManager {
       discoverSkills: this.discoverSkills,
     });
   }
+
+  activeWatchedPluginIds(): readonly string[] {
+    return [...this.uiWatchers.keys()].toSorted((a, b) => a.localeCompare(b));
+  }
+
+  async flushWatchChecks(): Promise<void> {
+    while (this.pendingWatchFlushes.size > 0) {
+      const batch = [...this.pendingWatchFlushes];
+      await Promise.allSettled(batch);
+    }
+  }
+
+  async syncUiPluginWatchers(): Promise<void> {
+    if (this.disposed || !this.isUiPluginsEnabled()) {
+      this.closeAllPluginWatchers();
+      return;
+    }
+
+    const desired = new Map<string, PluginRecord>();
+    for (const [id, record] of this.userRecords) {
+      if (record.managed === true || !record.enabled) continue;
+      if (this.managedRecords.has(id)) continue;
+      if (!this.recordAllowed(record) || !this.recordAvailable(record)) continue;
+      if (!hasWatchableUiDeclaration(record.manifest?.ui)) continue;
+      desired.set(id, record);
+    }
+
+    for (const [id, existing] of Array.from(this.uiWatchers.entries())) {
+      const target = desired.get(id);
+      if (target === undefined || target.root !== existing.rootDir) {
+        this.closePluginWatcher(id);
+      }
+    }
+
+    for (const [id, record] of desired) {
+      const existing = this.uiWatchers.get(id);
+      if (existing !== undefined) {
+        if (!existing.usesRecursiveWatch) {
+          this.attachFallbackSubdirWatchers(existing);
+        }
+        continue;
+      }
+      await this.startPluginWatcher(id, record.root);
+    }
+  }
+
+  private async startPluginWatcher(pluginId: string, rootDir: string): Promise<void> {
+    const initialDigest = await computeWatchedUiFilesDigest(rootDir);
+    if (this.disposed || !this.isUiPluginsEnabled()) return;
+    const latest = this.userRecords.get(pluginId);
+    if (
+      latest === undefined ||
+      !latest.enabled ||
+      latest.root !== rootDir ||
+      !hasWatchableUiDeclaration(latest.manifest?.ui)
+    ) {
+      return;
+    }
+    if (this.uiWatchers.has(pluginId)) return;
+
+    const watchers: FSWatcher[] = [];
+    const watchedDirs = new Set<string>();
+    let usesRecursiveWatch = false;
+
+    const entry: ActivePluginUiWatcher = {
+      pluginId,
+      rootDir,
+      watchers,
+      watchedDirs,
+      usesRecursiveWatch: false,
+      lastDigest: initialDigest,
+      debounceTimer: undefined,
+      reloading: false,
+      pendingRecheck: false,
+      closed: false,
+    };
+
+    const onFsEvent = (_eventType: string, filename: string | Buffer | null): void => {
+      this.handleWatcherFsEvent(entry, filename);
+    };
+
+    try {
+      const recursiveWatcher = this.watchFs(
+        rootDir,
+        { persistent: false, recursive: true },
+        onFsEvent,
+      );
+      recursiveWatcher.on('error', () => {});
+      recursiveWatcher.unref?.();
+      watchers.push(recursiveWatcher);
+      watchedDirs.add(rootDir);
+      usesRecursiveWatch = true;
+    } catch {
+      usesRecursiveWatch = false;
+    }
+
+    entry.usesRecursiveWatch = usesRecursiveWatch;
+
+    if (!usesRecursiveWatch) {
+      this.attachFallbackSubdirWatchers(entry);
+    }
+
+    if (entry.watchers.length === 0) {
+      return;
+    }
+
+    this.uiWatchers.set(pluginId, entry);
+  }
+
+  private attachFallbackSubdirWatchers(entry: ActivePluginUiWatcher): void {
+    if (entry.closed || this.disposed) return;
+    const candidates = [
+      entry.rootDir,
+      path.join(entry.rootDir, 'dist'),
+      path.join(entry.rootDir, '.kimi-plugin'),
+    ];
+    for (const dirPath of candidates) {
+      if (entry.watchedDirs.has(dirPath)) continue;
+      try {
+        const subWatcher = this.watchFs(
+          dirPath,
+          { persistent: false },
+          (_eventType, filename) => {
+            const rel =
+              dirPath === entry.rootDir || filename === null || filename === undefined
+                ? filename
+                : path.join(path.relative(entry.rootDir, dirPath), filename);
+            this.handleWatcherFsEvent(entry, rel);
+          },
+        );
+        subWatcher.on('error', () => {});
+        subWatcher.unref?.();
+        entry.watchers.push(subWatcher);
+        entry.watchedDirs.add(dirPath);
+      } catch {}
+    }
+  }
+
+  private handleWatcherFsEvent(
+    entry: ActivePluginUiWatcher,
+    filename: string | Buffer | null | undefined,
+  ): void {
+    if (entry.closed || this.disposed || !this.isUiPluginsEnabled()) return;
+    if (!shouldInspectWatchEventFilename(filename)) return;
+    if (!entry.usesRecursiveWatch) {
+      this.attachFallbackSubdirWatchers(entry);
+    }
+    this.scheduleWatcherDebounce(entry);
+  }
+
+  private scheduleWatcherDebounce(entry: ActivePluginUiWatcher): void {
+    if (entry.closed || this.disposed) return;
+    if (entry.debounceTimer !== undefined) {
+      clearTimeout(entry.debounceTimer);
+    }
+    const timer = setTimeout(() => {
+      entry.debounceTimer = undefined;
+      const task = this.flushWatchedPluginChange(entry);
+      this.pendingWatchFlushes.add(task);
+      void task.finally(() => {
+        this.pendingWatchFlushes.delete(task);
+      });
+    }, this.watchDebounceMs);
+    timer.unref?.();
+    entry.debounceTimer = timer;
+  }
+
+  private async flushWatchedPluginChange(entry: ActivePluginUiWatcher): Promise<void> {
+    if (entry.closed || this.disposed || !this.isUiPluginsEnabled()) return;
+    if (entry.reloading) {
+      entry.pendingRecheck = true;
+      return;
+    }
+    const nextDigest = await computeWatchedUiFilesDigest(entry.rootDir);
+    if (entry.closed || this.disposed || !this.isUiPluginsEnabled()) return;
+    if (nextDigest === undefined || nextDigest === entry.lastDigest) return;
+
+    entry.reloading = true;
+    entry.lastDigest = nextDigest;
+    try {
+      if (this.onAutoReloadPlugin !== undefined) {
+        await this.onAutoReloadPlugin(entry.pluginId);
+      } else {
+        await this.reloadInstalled(entry.pluginId);
+      }
+    } catch {
+    } finally {
+      entry.reloading = false;
+      if (!entry.closed && !this.disposed && entry.pendingRecheck) {
+        entry.pendingRecheck = false;
+        this.scheduleWatcherDebounce(entry);
+      }
+    }
+  }
+
+  private closePluginWatcher(id: string): void {
+    const key = normalizePluginId(id);
+    const entry = this.uiWatchers.get(key);
+    if (entry === undefined) return;
+    this.uiWatchers.delete(key);
+    entry.closed = true;
+    if (entry.debounceTimer !== undefined) {
+      clearTimeout(entry.debounceTimer);
+      entry.debounceTimer = undefined;
+    }
+    for (const watcher of entry.watchers) {
+      try {
+        watcher.close();
+      } catch {}
+    }
+    entry.watchers.length = 0;
+    entry.watchedDirs.clear();
+  }
+
+  private closeAllPluginWatchers(): void {
+    for (const id of Array.from(this.uiWatchers.keys())) {
+      this.closePluginWatcher(id);
+    }
+  }
+}
+
+function hasWatchableUiDeclaration(ui: PluginUiManifest | undefined): boolean {
+  if (ui === undefined) return false;
+  if (typeof ui.main === 'string' && ui.main.trim().length > 0) return true;
+  if (Array.isArray(ui.pages) && ui.pages.length > 0) return true;
+  if (Array.isArray(ui.panels) && ui.panels.length > 0) return true;
+  if (Array.isArray(ui.sessionCards) && ui.sessionCards.length > 0) return true;
+  return false;
+}
+
+function isIgnoredWatchSegment(segment: string): boolean {
+  return segment === '.git' || segment === 'node_modules';
+}
+
+function isIgnoredTempFileName(baseName: string): boolean {
+  if (baseName.length === 0) return true;
+  if (baseName.endsWith('.swp') || baseName.endsWith('~') || baseName.endsWith('.tmp')) {
+    return true;
+  }
+  if (baseName.includes('.tmp.')) return true;
+  if (baseName === '.DS_Store') return true;
+  return false;
+}
+
+function isWatchedUiFileName(baseName: string): boolean {
+  if (isIgnoredTempFileName(baseName)) return false;
+  return baseName === 'kimi.plugin.json' || WATCHED_UI_ASSET_EXT_RE.test(baseName);
+}
+
+function shouldInspectWatchEventFilename(
+  filename: string | Buffer | null | undefined,
+): boolean {
+  if (filename === null || filename === undefined) return true;
+  const text = typeof filename === 'string' ? filename : filename.toString('utf8');
+  const normalized = text.replaceAll('\\', '/').trim();
+  if (normalized.length === 0) return true;
+  const segments = normalized.split('/').filter((seg) => seg.length > 0 && seg !== '.');
+  if (segments.length === 0) return true;
+  for (const seg of segments) {
+    if (isIgnoredWatchSegment(seg)) return false;
+  }
+  const baseName = segments[segments.length - 1]!;
+  if (isIgnoredTempFileName(baseName)) return false;
+  if (baseName === 'dist' || baseName === '.kimi-plugin') return true;
+  return isWatchedUiFileName(baseName);
+}
+
+async function computeWatchedUiFilesDigest(rootDir: string): Promise<string | undefined> {
+  const rootStat = await stat(rootDir).catch(() => undefined);
+  if (rootStat === undefined || !rootStat.isDirectory()) return undefined;
+  const hash = createHash('sha256');
+
+  async function walk(currentDir: string, relPrefix: string, depth: number): Promise<void> {
+    if (depth > 6) return;
+    const entries = await readdir(currentDir, { withFileTypes: true }).catch(() => []);
+    const sorted = [...entries].toSorted((a, b) =>
+      a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
+    );
+    for (const entry of sorted) {
+      if (isIgnoredWatchSegment(entry.name)) continue;
+      if (entry.name.startsWith('.') && entry.name !== '.kimi-plugin') continue;
+      const relPosix = relPrefix === '' ? entry.name : `${relPrefix}/${entry.name}`;
+      const fullPath = path.join(currentDir, entry.name);
+      const st = await lstat(fullPath).catch(() => undefined);
+      if (st === undefined || st.isSymbolicLink()) continue;
+      if (st.isDirectory()) {
+        await walk(fullPath, relPosix, depth + 1);
+      } else if (st.isFile() && isWatchedUiFileName(entry.name)) {
+        const bytes = await readFile(fullPath).catch(() => undefined);
+        if (bytes !== undefined) {
+          hash.update(`F:${relPosix}\0${bytes.byteLength}\0`);
+          hash.update(bytes);
+        }
+      }
+    }
+  }
+
+  await walk(rootDir, '', 0);
+  return hash.digest('hex');
 }
 
 async function installedGithubSha(
@@ -851,6 +1514,224 @@ async function installedGithubSha(
 ): Promise<string | undefined> {
   if (ref.kind === 'sha' && ref.value.length === 40) return ref.value.toLowerCase();
   return resolveGithubCommitSha(owner, repo, ref.value);
+}
+
+const MAX_LISTED_MONOREPO_SUBDIRS = 6;
+
+async function formatMissingOrInvalidManifestReason(input: {
+  readonly parsed: ParsedManifestResult;
+  readonly sourceRoot: string;
+  readonly originalSource: string;
+  readonly sourceType: PluginSource;
+  readonly github?: PluginGithubMetadata;
+  readonly git?: PluginGitMetadata;
+}): Promise<string> {
+  const defaultMsg =
+    input.parsed.diagnostics.find((diagnostic) => diagnostic.severity === 'error')?.message ??
+    'no manifest';
+  if (input.parsed.manifestPath !== undefined) return defaultMsg;
+
+  const subpaths = await discoverSubdirectoryPlugins(input.sourceRoot, {
+    unwrapSingleRootDir: input.sourceType === 'github' || input.sourceType === 'zip-url',
+  });
+  if (subpaths.length === 0) return defaultMsg;
+
+  const countLabel =
+    subpaths.length === 1
+      ? '1 plugin in a subdirectory'
+      : `${subpaths.length} plugins in subdirectories`;
+  const listed =
+    subpaths.length <= MAX_LISTED_MONOREPO_SUBDIRS
+      ? subpaths.join(', ')
+      : `${subpaths.slice(0, MAX_LISTED_MONOREPO_SUBDIRS).join(', ')}, ...`;
+  const example = buildMonorepoSubdirExample(input, subpaths[0]!);
+  return `No kimi.plugin.json at repository root, but found ${countLabel} (${listed}). Install a specific plugin subdirectory, e.g. ${example}`;
+}
+
+function buildMonorepoSubdirExample(
+  input: {
+    readonly sourceRoot: string;
+    readonly originalSource: string;
+    readonly sourceType: PluginSource;
+    readonly github?: PluginGithubMetadata;
+    readonly git?: PluginGitMetadata;
+  },
+  exampleSubpath: string,
+): string {
+  if (input.sourceType === 'github' && input.github !== undefined) {
+    const branch =
+      input.github.ref.value.length > 0 && input.github.ref.value !== 'HEAD'
+        ? input.github.ref.value
+        : 'main';
+    return `https://github.com/${input.github.owner}/${input.github.repo}/tree/${branch}/${exampleSubpath}`;
+  }
+
+  if (input.sourceType === 'git') {
+    const branch =
+      input.git !== undefined && input.git.ref.value.length > 0 && input.git.ref.value !== 'HEAD'
+        ? input.git.ref.value
+        : 'main';
+    const rawBase = input.originalSource.split('#')[0]!.trim();
+    if (rawBase.startsWith('http://') || rawBase.startsWith('https://')) {
+      try {
+        const parsed = new URL(rawBase);
+        if (parsed.hostname === 'github.com' || parsed.hostname === 'www.github.com') {
+          const [owner, repoRaw] = parsed.pathname.split('/').filter((segment) => segment.length > 0);
+          if (owner !== undefined && repoRaw !== undefined) {
+            const repo = repoRaw.replace(/\.git$/i, '');
+            return `https://github.com/${owner}/${repo}/tree/${branch}/${exampleSubpath}`;
+          }
+        }
+        const cleanPathname = parsed.pathname
+          .replace(/\/-\/tree\/.*$/, '')
+          .replace(/\/+$/, '')
+          .replace(/\.git$/i, '');
+        const webBase = `${parsed.origin}${cleanPathname}`;
+        const treeExample = `${webBase}/-/tree/${branch}/${exampleSubpath}`;
+        const sshUrl =
+          input.git !== undefined &&
+          (input.git.repoUrl.startsWith('git@') || input.git.repoUrl.startsWith('ssh://'))
+            ? input.git.repoUrl
+            : deriveSshFallbackRepoUrl(webBase);
+        const fragmentExample =
+          sshUrl !== undefined
+            ? `${sshUrl}#${branch}:${exampleSubpath}`
+            : `${webBase}.git#${branch}:${exampleSubpath}`;
+        return `${treeExample} or ${fragmentExample}`;
+      } catch {
+        return `${rawBase}#${branch}:${exampleSubpath}`;
+      }
+    }
+    return `${rawBase}#${branch}:${exampleSubpath}`;
+  }
+
+  if (input.sourceType === 'local-path') {
+    return path.join(input.sourceRoot, exampleSubpath);
+  }
+
+  return exampleSubpath;
+}
+
+async function checkGitUpdate(record: PluginRecord): Promise<PluginUpdateStatus> {
+  const git = record.git;
+  if (git === undefined) {
+    throw new BugIndicatingError(`Plugin "${record.id}" has no Git metadata`);
+  }
+  const current = git.ref;
+  if (current.kind === 'tag' || current.kind === 'sha') {
+    return {
+      id: record.id,
+      source: 'git',
+      current,
+      latest: current,
+      displayVersion: current.value,
+      updateAvailable: false,
+    };
+  }
+  const latestSha = await resolveRemoteGitBranchSha(git.repoUrl, current.value);
+  let updateAvailable =
+    git.installedSha === undefined || git.installedSha.toLowerCase() !== latestSha;
+  if (updateAvailable && git.subpath !== undefined) {
+    updateAvailable = await hasGitSubpathChanged(record, git);
+  }
+  return {
+    id: record.id,
+    source: 'git',
+    current,
+    latest: current,
+    displayVersion: latestSha.slice(0, 12),
+    updateAvailable,
+  };
+}
+
+async function hasGitSubpathChanged(
+  record: PluginRecord,
+  git: PluginGitMetadata,
+): Promise<boolean> {
+  if (git.subpath === undefined) return true;
+  const tmpCheckout = await mkdtemp(path.join(tmpdir(), 'kimi-plugin-git-check-'));
+  try {
+    const checkedOut = await checkoutGitSource(
+      {
+        kind: 'git',
+        repoUrl: git.repoUrl,
+        ref: git.ref.value,
+        subpath: git.subpath,
+      },
+      tmpCheckout,
+    );
+    const remoteParsed = await parseManifest(checkedOut.pluginRoot);
+    const remoteVersion = remoteParsed.manifest?.version ?? '';
+    const localVersion = record.manifest?.version ?? '';
+    if (remoteVersion !== localVersion && record.locallyModified !== true) {
+      return true;
+    }
+    const [remoteDigest, baselineDigest] = await Promise.all([
+      computePluginDirectoryDigest(checkedOut.pluginRoot),
+      record.installedContentHash !== undefined
+        ? Promise.resolve(record.installedContentHash)
+        : computePluginDirectoryDigest(record.root),
+    ]);
+    if (remoteDigest === baselineDigest) {
+      return false;
+    }
+    return true;
+  } finally {
+    await rm(tmpCheckout, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }).catch(
+      () => undefined,
+    );
+  }
+}
+
+function nextPluginUpdatedAt(previousIso?: string): string {
+  const nowMs = Date.now();
+  const prevMs = previousIso === undefined ? NaN : Date.parse(previousIso);
+  const effectiveMs = Number.isFinite(prevMs) && nowMs <= prevMs ? prevMs + 1 : nowMs;
+  return new Date(effectiveMs).toISOString();
+}
+
+export async function computePluginDirectoryDigest(rootDir: string): Promise<string> {
+  const hash = createHash('sha256');
+
+  async function walk(currentDir: string, relPrefix: string): Promise<void> {
+    const entries = await readdir(currentDir, { withFileTypes: true });
+    const sorted = [...entries].toSorted((a, b) =>
+      a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
+    );
+    for (const entry of sorted) {
+      if (entry.name === '.git') continue;
+      const relPosix = relPrefix === '' ? entry.name : `${relPrefix}/${entry.name}`;
+      const fullPath = path.join(currentDir, entry.name);
+      const st = await lstat(fullPath);
+      if (st.isSymbolicLink()) continue;
+      if (st.isDirectory()) {
+        hash.update(`D:${relPosix}\0`);
+        await walk(fullPath, relPosix);
+      } else if (st.isFile()) {
+        const bytes = await readFile(fullPath);
+        hash.update(`F:${relPosix}\0${bytes.byteLength}\0`);
+        hash.update(bytes);
+      }
+    }
+  }
+
+  await walk(rootDir, '');
+  return hash.digest('hex');
+}
+
+async function computeLocallyModified(
+  rootDir: string,
+  installedContentHash: string | undefined,
+): Promise<boolean> {
+  if (installedContentHash === undefined || installedContentHash.length === 0) {
+    return false;
+  }
+  try {
+    const currentHash = await computePluginDirectoryDigest(rootDir);
+    return currentHash !== installedContentHash;
+  } catch {
+    return false;
+  }
 }
 
 async function checkGithubUpdate(record: PluginRecord): Promise<PluginUpdateStatus> {
@@ -950,6 +1831,37 @@ async function normalizeInstallRoot(rootPath: string): Promise<string> {
   return resolved;
 }
 
+// Plugin names cannot contain "~", so "<id>~<suffix>" is never another plugin's folder.
+const MANAGED_COPY_SEPARATOR = '~';
+
+// A plugin's MCP server runs inside the plugin folder, and Windows refuses to move or delete a
+// folder that a running process uses as its working directory.
+function isFolderInUse(error: unknown): boolean {
+  if (process.platform !== 'win32') return false;
+  const code = (error as NodeJS.ErrnoException).code;
+  return code === 'EBUSY' || code === 'EPERM' || code === 'EACCES';
+}
+
+async function listManagedCopies(managedDir: string, id: string): Promise<string[]> {
+  const names = await readdir(managedDir).catch(() => []);
+  return names
+    .filter((name) => name === id || name.startsWith(`${id}${MANAGED_COPY_SEPARATOR}`))
+    .map((name) => path.join(managedDir, name));
+}
+
+async function removeUnusedManagedCopies(currentRoot: string, id: string): Promise<void> {
+  const managedDir = path.dirname(currentRoot);
+  for (const root of await listManagedCopies(managedDir, id)) {
+    if (root === currentRoot) continue;
+    const discarded = path.join(managedDir, `${id}${MANAGED_COPY_SEPARATOR}unused-${randomUUID().slice(0, 8)}`);
+    try {
+      // Moving first keeps a copy that is still in use whole; a later update removes it.
+      await rename(root, discarded);
+      await rm(discarded, { recursive: true, force: true });
+    } catch {}
+  }
+}
+
 async function copyPluginToManagedRoot(
   kimiHomeDir: string,
   id: string,
@@ -960,6 +1872,7 @@ async function copyPluginToManagedRoot(
   await mkdir(managedDir, { recursive: true });
   const stagingRoot = await mkdtemp(path.join(managedDir, `${id}-`));
   const previousRoot = `${stagingRoot}-previous`;
+  let publishedRoot = managedRoot;
   let movedPreviousRoot = false;
   let published = false;
   try {
@@ -968,16 +1881,20 @@ async function copyPluginToManagedRoot(
       await rename(managedRoot, previousRoot);
       movedPreviousRoot = true;
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      if (isFolderInUse(error)) {
+        publishedRoot = `${managedRoot}${MANAGED_COPY_SEPARATOR}${randomUUID().slice(0, 8)}`;
+      } else if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+        throw error;
+      }
     }
-    await rename(stagingRoot, managedRoot);
+    await rename(stagingRoot, publishedRoot);
     published = true;
     return {
-      root: await realpath(managedRoot),
+      root: await realpath(publishedRoot),
       previousRoot: movedPreviousRoot ? previousRoot : undefined,
     };
   } catch (error) {
-    await rm(published ? managedRoot : stagingRoot, { recursive: true, force: true });
+    await rm(published ? publishedRoot : stagingRoot, { recursive: true, force: true });
     if (movedPreviousRoot) await rename(previousRoot, managedRoot);
     throw error;
   }
@@ -996,9 +1913,12 @@ async function recordFrom(input: {
   enabled: boolean;
   installedAt: string;
   updatedAt?: string;
+  installedContentHash?: string;
+  locallyModified?: boolean;
   originalSource?: string;
   capabilities?: PluginCapabilityState;
   github?: PluginGithubMetadata;
+  git?: PluginGitMetadata;
   source?: PluginSource;
   origin: PluginOrigin;
   catalogId?: string;
@@ -1022,6 +1942,7 @@ async function recordFrom(input: {
     );
   }
   const discovered = await discoverPluginSkills(input.id, parsed.manifest, input.discoverSkills);
+  const staticAgents = await discoverPluginStaticAgents(parsed.manifest?.agents);
   if (
     input.requiredSkill !== undefined &&
     !discovered.skills.some(
@@ -1051,9 +1972,14 @@ async function recordFrom(input: {
     state,
     installedAt: input.installedAt,
     updatedAt: input.updatedAt,
+    ...(input.installedContentHash !== undefined
+      ? { installedContentHash: input.installedContentHash }
+      : {}),
+    ...(input.locallyModified === true ? { locallyModified: true } : {}),
     originalSource: input.originalSource,
     capabilities: input.capabilities,
     github: input.github,
+    git: input.git,
     skills: discovered.skills.map((skill) => {
       const override = parsed.manifest?.interface?.skillOverrides?.[path.basename(skill.dir)];
       return {
@@ -1063,6 +1989,7 @@ async function recordFrom(input: {
         overrideKey: path.basename(skill.dir),
       };
     }),
+    ...(staticAgents.length > 0 ? { staticAgents } : {}),
     skillCount: discovered.skills.length,
     manifest: parsed.manifest,
     interfaceLocales: parsed.interfaceLocales,
@@ -1075,14 +2002,67 @@ async function recordFrom(input: {
   };
 }
 
-function recordToSummary(record: PluginRecord): PluginSummary {
+async function discoverPluginStaticAgents(
+  agentDirs: readonly string[] | undefined,
+): Promise<readonly PluginStaticAgentInfo[]> {
+  if (agentDirs === undefined || agentDirs.length === 0) return [];
+  const byName = new Map<string, PluginStaticAgentInfo>();
+
+  async function walk(dirPath: string, depth: number): Promise<void> {
+    if (depth > 8) return;
+    let entries;
+    try {
+      entries = await readdir(dirPath, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    const sorted = [...entries].toSorted((a, b) => a.name.localeCompare(b.name));
+    for (const entry of sorted) {
+      if (entry.name.startsWith('.') || entry.name === 'node_modules') continue;
+      const entryPath = path.join(dirPath, entry.name);
+      if (entry.isDirectory()) {
+        await walk(entryPath, depth + 1);
+      } else if (entry.isFile() && entry.name.endsWith('.md')) {
+        try {
+          const text = await readFile(entryPath, 'utf8');
+          const parsed = parseAgentFileText({ path: entryPath, source: 'plugin', text });
+          if (!byName.has(parsed.name)) {
+            byName.set(parsed.name, { name: parsed.name, description: parsed.description });
+          }
+        } catch {
+        }
+      }
+    }
+  }
+
+  for (const dir of agentDirs) {
+    await walk(dir, 0);
+  }
+  return [...byName.values()].toSorted((a, b) => a.name.localeCompare(b.name));
+}
+
+function isMcpServerAllowedByLocalTrust(config: McpServerConfig, localTrusted: boolean): boolean {
+  if (config.transport === 'http' || config.transport === 'sse') return true;
+  return localTrusted;
+}
+
+function recordToSummary(record: PluginRecord, locale?: string): PluginSummary {
+  const localized = pluginInterfaceForLocale(record, locale);
   return {
     id: record.id,
     managed: record.managed,
-    displayName: record.manifest?.interface?.displayName ?? record.id,
-    description: record.manifest?.description,
-    shortDescription: record.manifest?.interface?.shortDescription,
-    longDescription: record.manifest?.interface?.longDescription,
+    displayName:
+      localized?.displayName ??
+      record.manifest?.displayName ??
+      record.manifest?.interface?.displayName ??
+      record.id,
+    description:
+      localized?.description ??
+      localized?.shortDescription ??
+      localized?.longDescription ??
+      record.manifest?.description,
+    shortDescription: localized?.shortDescription ?? record.manifest?.interface?.shortDescription,
+    longDescription: localized?.longDescription ?? record.manifest?.interface?.longDescription,
     version: record.manifest?.version,
     enabled: record.enabled,
     state: record.state,
@@ -1092,18 +2072,27 @@ function recordToSummary(record: PluginRecord): PluginSummary {
     hookCount: record.manifest?.hooks?.length ?? 0,
     commandCount: record.manifest?.commands?.length ?? 0,
     hasErrors: record.diagnostics.some((d) => d.severity === 'error'),
+    diagnostics: record.diagnostics,
     source: record.source,
     origin: record.origin,
     catalogId: record.catalogId,
     installedAt: record.installedAt,
+    ...(record.updatedAt !== undefined ? { updatedAt: record.updatedAt } : {}),
+    ...(record.locallyModified === true ? { locallyModified: true } : {}),
     originalSource: record.originalSource,
     github: record.github,
+    ...(record.staticAgents !== undefined && record.staticAgents.length > 0
+      ? { staticAgents: record.staticAgents }
+      : {}),
+    icon: record.manifest?.icon,
+    trustLevel: record.manifest?.trustLevel ?? 'sandbox',
+    ui: localizeUiManifest(record.manifest?.ui, localized),
   };
 }
 
 function recordToInfo(record: PluginRecord, locale?: string): PluginInfo {
   return {
-    ...recordToSummary(record),
+    ...recordToSummary(record, locale),
     root: record.root,
     installedAt: record.installedAt,
     updatedAt: record.updatedAt,
@@ -1121,9 +2110,80 @@ function pluginCapabilities(
   record: PluginInspection,
   locale?: string,
 ): PluginCapabilities {
+  const localized = pluginInterfaceForLocale(record, locale);
+  const displayName =
+    localized?.displayName ??
+    record.manifest?.interface?.displayName ??
+    record.manifest?.ui?.displayName ??
+    record.id;
+  const description =
+    localized?.description ??
+    localized?.shortDescription ??
+    localized?.longDescription ??
+    record.manifest?.description;
+  const icon = record.manifest?.icon ?? record.manifest?.ui?.icon;
   return {
+    target: {
+      id: record.id,
+      displayName,
+      ...(record.manifest?.version !== undefined ? { version: record.manifest.version } : {}),
+      ...(description !== undefined ? { description } : {}),
+      ...(icon !== undefined ? { icon } : {}),
+      hookCount: record.manifest?.hooks?.length ?? 0,
+    },
     skills: pluginSkillsInfo(record, locale),
     mcpServers: pluginMcpServersInfo(record, locale),
+    ...(record.staticAgents !== undefined && record.staticAgents.length > 0
+      ? { staticAgents: record.staticAgents }
+      : {}),
+    trustLevel: record.manifest?.trustLevel ?? 'sandbox',
+    ui: localizeUiManifest(record.manifest?.ui, localized),
+  };
+}
+
+function localizeUiManifest(
+  ui: PluginUiManifest | undefined,
+  localized: PluginLocaleEntry | undefined,
+): PluginUiManifest | undefined {
+  if (ui === undefined || localized === undefined) return ui;
+  const overrides = localized.ui;
+  const retitle = <T extends { readonly id: string; readonly title: string }>(
+    items: readonly T[] | undefined,
+    titles: Readonly<Record<string, string>> | undefined,
+  ): readonly T[] | undefined =>
+    items === undefined || titles === undefined
+      ? items
+      : items.map((item) => {
+          const title = titles[item.id];
+          return title === undefined ? item : { ...item, title };
+        });
+  const settingOverrides = overrides?.settings;
+  return {
+    ...ui,
+    ...(localized.displayName !== undefined && ui.displayName !== undefined
+      ? { displayName: localized.displayName }
+      : {}),
+    ...(ui.pages !== undefined ? { pages: retitle(ui.pages, overrides?.pages) } : {}),
+    ...(ui.panels !== undefined ? { panels: retitle(ui.panels, overrides?.panels) } : {}),
+    ...(ui.sessionCards !== undefined
+      ? { sessionCards: retitle(ui.sessionCards, overrides?.sessionCards) }
+      : {}),
+    ...(ui.marketplaces !== undefined
+      ? { marketplaces: retitle(ui.marketplaces, overrides?.marketplaces) }
+      : {}),
+    ...(ui.settings !== undefined && settingOverrides !== undefined
+      ? {
+          settings: ui.settings.map((setting) => {
+            const override = settingOverrides[setting.key];
+            if (override === undefined) return setting;
+            return {
+              ...setting,
+              ...(override.title !== undefined ? { title: override.title } : {}),
+              ...(override.description !== undefined ? { description: override.description } : {}),
+            };
+          }),
+        }
+      : {}),
   };
 }
 
@@ -1139,7 +2199,10 @@ function pluginSkillsInfo(record: PluginInspection, locale?: string): readonly P
   });
 }
 
-function pluginInterfaceForLocale(record: PluginInspection, locale?: string): PluginInterface | undefined {
+function pluginInterfaceForLocale(
+  record: PluginInspection,
+  locale?: string,
+): PluginLocaleEntry | undefined {
   if (locale === undefined) return undefined;
   const entries = Object.entries(record.interfaceLocales ?? {}).map(
     ([key, value]) => [normalizedLocale(key), value] as const,
@@ -1224,20 +2287,47 @@ function withMcpServerEnabled(config: McpServerConfig, enabled: boolean): McpSer
   return { ...config, enabled };
 }
 
-function withPluginMcpRuntime(
-  config: McpServerConfig,
-  pluginRoot: string,
-  kimiHomeDir: string,
-): McpServerConfig {
+function withPluginMcpRuntime(input: {
+  readonly config: McpServerConfig;
+  readonly pluginId: string;
+  readonly pluginRoot: string;
+  readonly kimiHomeDir: string;
+  readonly ensureDataDir: boolean;
+  readonly bundledNodePath?: string;
+  readonly allowBundledNode: boolean;
+}): McpServerConfig {
+  const { config, pluginId, pluginRoot, kimiHomeDir } = input;
   if (config.transport === 'http' || config.transport === 'sse') return config;
+
+  const pluginDataDir = resolvePluginDataDirPath(kimiHomeDir, pluginId);
+  if (input.ensureDataDir) {
+    ensurePluginDataDirSync(kimiHomeDir, pluginDataDir);
+  }
 
   const env = {
     ...config.env,
     KIMI_CODE_HOME: kimiHomeDir,
     KIMI_PLUGIN_ROOT: pluginRoot,
+    KIMI_PLUGIN_DATA_DIR: pluginDataDir,
   };
 
-  if (config.command === 'node' && isElectron()) {
+  const trimmedBundledNode = input.bundledNodePath?.trim();
+  if (
+    config.command === 'node' &&
+    input.allowBundledNode &&
+    trimmedBundledNode !== undefined &&
+    trimmedBundledNode.length > 0
+  ) {
+    return {
+      ...config,
+      command: trimmedBundledNode,
+      args: config.args ?? [],
+      cwd: config.cwd ?? pluginRoot,
+      env: { ...env, ELECTRON_RUN_AS_NODE: '1' },
+    };
+  }
+
+  if (config.command === 'node' && input.allowBundledNode && isElectron()) {
     return {
       ...config,
       command: process.execPath,
@@ -1247,7 +2337,7 @@ function withPluginMcpRuntime(
     };
   }
 
-  if (config.command === 'node' && isKimiNativeBinary()) {
+  if (config.command === 'node' && input.allowBundledNode && isKimiNativeBinary()) {
     return {
       ...config,
       command: process.execPath,
@@ -1258,6 +2348,17 @@ function withPluginMcpRuntime(
   }
 
   return { ...config, cwd: config.cwd ?? pluginRoot, env };
+}
+
+function ensurePluginDataDirSync(kimiHomeDir: string, pluginDataDir: string): void {
+  try {
+    const parentDir = path.join(kimiHomeDir, 'plugin-data');
+    mkdirSync(path.join(pluginDataDir, 'global'), { recursive: true, mode: 0o700 });
+    if (process.platform !== 'win32') {
+      chmodSync(parentDir, 0o700);
+      chmodSync(pluginDataDir, 0o700);
+    }
+  } catch {}
 }
 
 function isElectron(): boolean {

@@ -2,7 +2,7 @@ import { appendFileSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { CallToolRequestSchema, ListToolsRequestSchema, type CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import { CallToolRequestSchema, ErrorCode, ListToolsRequestSchema, McpError, type CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 
 export type FakeMcpText =
   | string
@@ -14,6 +14,7 @@ export type FakeMcpText =
 
 export interface FakeMcpReply {
   readonly text?: FakeMcpText;
+  readonly content?: CallToolResult['content'];
   readonly structuredContent?: Readonly<Record<string, unknown>>;
   readonly meta?: Readonly<Record<string, unknown>>;
   readonly isError?: boolean;
@@ -31,6 +32,7 @@ export interface FakeMcpCatalog<Tool extends FakeMcpTool = FakeMcpTool> {
   readonly tools: readonly Tool[];
   readonly callLog?: string;
   readonly hangListTools?: boolean;
+  readonly toolsPerPage?: number;
 }
 
 export interface McpCall {
@@ -50,14 +52,18 @@ export const FAKE_MCP_CAPABILITIES = { tools: { listChanged: true } } as const;
 
 export function serveFakeMcpCatalog<Tool extends FakeMcpTool>(mcp: McpServer, served: ServedCatalog<Tool>): void {
   mcp.server.registerCapabilities(FAKE_MCP_CAPABILITIES);
-  mcp.server.setRequestHandler(ListToolsRequestSchema, () => {
+  mcp.server.setRequestHandler(ListToolsRequestSchema, (request) => {
     if (served.catalog.hangListTools === true) return new Promise<never>(() => {});
+    const tools = served.tools();
+    const start = pageStart(request.params?.cursor);
+    const end = start + (served.catalog.toolsPerPage ?? tools.length);
     return {
-      tools: served.tools().map((tool) => ({
+      tools: tools.slice(start, end).map((tool) => ({
         name: tool.name,
         description: tool.description,
         inputSchema: { type: 'object' as const, properties: {}, ...tool.inputSchema },
       })),
+      ...(end < tools.length ? { nextCursor: `from-${end}` } : {}),
     };
   });
   mcp.server.setRequestHandler(CallToolRequestSchema, async (request) => {
@@ -76,10 +82,17 @@ export function serveFakeMcpCatalog<Tool extends FakeMcpTool>(mcp: McpServer, se
   });
 }
 
+function pageStart(cursor: string | undefined): number {
+  if (cursor === undefined) return 0;
+  const start = /^from-(\d+)$/.exec(cursor)?.[1];
+  if (start === undefined) throw new McpError(ErrorCode.InvalidParams, `Unknown cursor ${cursor}`);
+  return Number(start);
+}
+
 function resultOf(tool: FakeMcpTool, args: Readonly<Record<string, unknown>>, mcp: McpServer): CallToolResult {
   const reply: FakeMcpReply = typeof tool.reply === 'object' ? tool.reply : { text: tool.reply ?? `${tool.name} done` };
   return {
-    ...(reply.text === undefined ? {} : { content: [{ type: 'text', text: textOf(reply.text, args, mcp) }] }),
+    ...(reply.text === undefined && reply.content === undefined ? {} : { content: [...(reply.text === undefined ? [] : [{ type: 'text', text: textOf(reply.text, args, mcp) }]), ...(reply.content ?? [])] }),
     ...(reply.structuredContent === undefined ? {} : { structuredContent: { ...reply.structuredContent } }),
     ...(reply.meta === undefined ? {} : { _meta: { ...reply.meta } }),
     ...(reply.isError === true ? { isError: true } : {}),

@@ -393,6 +393,34 @@ describe('OpenAI passthrough fields', () => {
     ]);
   });
 
+  it('joins passthrough fields of one tool call that arrive in several chunks', async () => {
+    const key = `${server().url}/v1#test-model`;
+    const fragment = (tool: Record<string, unknown>) => openAIChunk({ role: 'assistant', tool_calls: [{ index: 0, ...tool }] });
+    server().llm.on({ predicate: () => true }, rawMockResponse('openai-chat', {
+      sse: {
+        events: [
+          fragment({ id: 'call_1', type: 'function', extra_content: { google: { thought_signature: 'sig-1', kept: true } } }),
+          fragment({ extra_content: { google: { thought_signature: 'sig-2' }, other: [1] }, vendor_note: 'late' }),
+          fragment({ function: { name: 'first', arguments: '{}' } }),
+          openAIChunk({ content: '', role: 'assistant' }, { finishReason: 'tool_calls' }),
+        ],
+      },
+    }));
+    const result = await runGenerate(openAIProtocol, {
+      module: testModule({ profile: { tools } }),
+      endpoint: aimockEndpoint(server().url),
+    });
+
+    expect(doneOutcome(result.outcome).message.toolCalls).toMatchObject([{
+      id: 'call_1',
+      name: 'first',
+      arguments: '{}',
+      passthrough: {
+        [key]: { extra_content: { google: { thought_signature: 'sig-2', kept: true }, other: [1] }, vendor_note: 'late' },
+      },
+    }]);
+  });
+
   it('preserves passthrough fields from single-chunk indexless tool calls', async () => {
     const key = `${server().url}/v1#test-model`;
     server().llm.on({ predicate: () => true }, rawMockResponse('openai-chat', {

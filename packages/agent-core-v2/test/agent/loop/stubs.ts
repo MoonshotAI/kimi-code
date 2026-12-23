@@ -530,6 +530,7 @@ export function stubToolExecutor(): IAgentToolExecutorService {
     registerArgumentRewriter: () => toDisposable(() => {}),
     registerPermitting: () => toDisposable(() => {}),
     registerResultSettler: () => toDisposable(() => {}),
+    registerRetiredTool: () => toDisposable(() => {}),
     handlers: () => [],
     handler: () => undefined,
     handlerForCall: () => undefined,

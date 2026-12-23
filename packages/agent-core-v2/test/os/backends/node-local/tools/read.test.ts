@@ -15,9 +15,10 @@ import { READ_SECTION } from '#/agent/tools/os/read/configSection';
 import type { IConfigService } from '#/app/config/config';
 import { renderToolResultForModel } from '#/agent/contextMemory/toolResultRender';
 import { countTokenChars, tokensForCharCounts } from '@moonshot-ai/core/llm/context-usage';
-import { stubToolResultTruncationService } from '../../../../agent/toolResultTruncation/stubs';
+import { stubBootstrap } from '../../../../app/bootstrap/stubs';
 import { stubConfigService } from '../../../../app/config/stubs';
-import type { IAgentToolResultTruncationService } from '#/agent/toolResultTruncation/toolResultTruncation';
+import type { IBootstrapService } from '#/app/bootstrap/bootstrap';
+import { unboundedResult } from '@moonshot-ai/core/tool/result-limit';
 import type { IAgentLoopService } from '#/agent/loop/loop';
 import type { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import type { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
@@ -96,7 +97,7 @@ function createReadTool(
   skillCatalog: ISessionSkillCatalog = {
     catalog: { getSkillRoots: () => [] },
   } as unknown as ISessionSkillCatalog,
-  truncation: IAgentToolResultTruncationService = stubToolResultTruncationService(),
+  bootstrap: IBootstrapService = stubBootstrap(),
   profile: IAgentLoopService = stubProfileService({ image_in: true, video_in: true }),
   toolPolicy: IAgentToolPolicyService = { isToolActive: () => true } as unknown as IAgentToolPolicyService,
   toolRegistry: IAgentToolRegistryService = { resolve: () => ({}) } as unknown as IAgentToolRegistryService,
@@ -116,7 +117,7 @@ function createReadTool(
     resolver,
     workspace,
     skillCatalog,
-    truncation,
+    bootstrap,
     config,
     profile,
     toolPolicy,
@@ -128,7 +129,7 @@ function createReadTool(
     undefined,
     undefined,
     undefined,
-    { _serviceBrand: undefined, merged: () => mediaMerged },
+    { _serviceBrand: undefined, merged: () => mediaMerged, registersMediaTool: () => !mediaMerged },
   );
 }
 
@@ -265,7 +266,7 @@ function createRegistryBackedTool(environmentValue: FakeEnvironment) {
     environment,
     stubWorkspaceContext('/workspace'),
     { catalog: { getSkillRoots: () => [] } } as unknown as ISessionSkillCatalog,
-    stubToolResultTruncationService(),
+    stubBootstrap(),
     stubConfigService(),
     stubProfileService({ image_in: true, video_in: true }),
     { isToolActive: () => true } as unknown as IAgentToolPolicyService,
@@ -898,7 +899,7 @@ describe('ReadTool', () => {
     expect(readText).not.toHaveBeenCalled();
   });
 
-  it('reads images and videos directly when read_media_merged is enabled', async () => {
+  it('reads images and videos directly in merged mode', async () => {
     const pngHeader = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
     const { fs } = createSpiedMapFs({
       '/tmp/sample.png': { bytes: pngHeader },
@@ -1335,18 +1336,15 @@ describe('ReadTool', () => {
     expect(returned.get(3)).toBe(long);
   });
 
-  it('returns agent event log lines untruncated and marks the read spill-exempt', async () => {
+  it('returns agent event log lines untruncated and opts out of default truncation', async () => {
     const long = 'x'.repeat(2_000 + 10);
-    const truncation: IAgentToolResultTruncationService = {
-      ...stubToolResultTruncationService(),
-      isWireJournalPath: (path) => path.endsWith('/wire.jsonl'),
-    };
+    const bootstrap = stubBootstrap('/home/user/.kimi-code');
     const tool = createReadTool(
       createSpiedFs([long, 'short'].join('\n')).fs,
       createTestEnv(),
       PERMISSIVE_WORKSPACE,
       undefined,
-      truncation,
+      bootstrap,
     );
 
     const result = await execute(tool, {
@@ -1358,21 +1356,18 @@ describe('ReadTool', () => {
     expect(output).not.toContain('...');
     expect(result.note).not.toContain('were truncated');
     expect(result.note).toContain('Kimi Code agent event log');
-    expect(result.spillExempt).toBe(true);
+    expect(tool.resultLimiter).toBe(unboundedResult);
   });
 
   it('reads a whole long event log record with an explicit character budget under a raised maximum', async () => {
     const huge = 'y'.repeat(150_100);
-    const truncation: IAgentToolResultTruncationService = {
-      ...stubToolResultTruncationService(),
-      isWireJournalPath: (path) => path.endsWith('/wire.jsonl'),
-    };
+    const bootstrap = stubBootstrap('/home/user/.kimi-code');
     const tool = createReadTool(
       createSpiedFs(`${huge}\nshort`).fs,
       createTestEnv(),
       PERMISSIVE_WORKSPACE,
       undefined,
-      truncation,
+      bootstrap,
       undefined,
       undefined,
       undefined,
@@ -1388,7 +1383,6 @@ describe('ReadTool', () => {
     expect(result.isError).not.toBe(true);
     expect(result.output).toBe(`1\t${huge}`);
     expect(result.note).toContain('Requested range complete.');
-    expect(result.spillExempt).toBe(true);
   });
 
   it('returns a whole large final event log record within a requested budget the raised maximum allows', async () => {
@@ -1412,7 +1406,7 @@ describe('ReadTool', () => {
 
     expect(result.output).toBe(`1\t${long}\n2\tshort`);
     expect(result.truncated).toBeUndefined();
-    expect(result.spillExempt).toBe(true);
+    expect(tool.resultLimiter).toBe(unboundedResult);
   });
 
   it('fragments a single long non-ASCII line to stay within the estimated token limit', async () => {

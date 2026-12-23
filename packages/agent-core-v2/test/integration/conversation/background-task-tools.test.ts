@@ -75,12 +75,14 @@ test('keeps live output, stop receipts and completion notifications with the sel
         `description: Watch the ${route} route`, 'status: running',
       ]));
     }
-    for (const [callId, status, retrieval] of [['live', 'running', 'not_ready'], ['final', 'killed', 'success']] as const) {
-      const snapshot = result(callId);
-      expect(snapshot.split('\n')).toEqual(expect.arrayContaining([`task_id: ${north}`, `status: ${status}`, `retrieval_status: ${retrieval}`]));
-      expect(snapshot.split('[output]\n')[1]?.trim()).toBe('north-open');
-      expect(snapshot).not.toContain('south-open');
-    }
+    const live = result('live');
+    expect(live.split('\n')).toEqual(expect.arrayContaining([`task_id: ${north}`, 'status: running', 'retrieval_status: not_ready']));
+    expect(live.match(/^\[new_output\](?: \(.*\))?\n([\s\S]*?)(?:\n\n\[still_running\]|$)/m)?.[1]?.trim()).toBe('north-open');
+
+    const final = result('final');
+    expect(final.split('\n')).toEqual(expect.arrayContaining([`task_id: ${north}`, 'status: killed', 'retrieval_status: success']));
+    expect(final.match(/^\[old_output\](?: \(.*\))?\n([\s\S]*?)(?:\n\n\[new_output\]|$)/m)?.[1]?.trim()).toBe('north-open');
+    expect(final).toContain('[new_output] (no new output since last check)');
     expect(result('stop').split('\n')).toEqual(expect.arrayContaining([`task_id: ${north}`, 'status: killed', 'reason: Route retired']));
     expect(requests.flatMap(request => request.userTextsSinceReply).filter(text => text.includes(`task:${north}:killed`))).toHaveLength(1);
     const remaining = result('after').split('\n');
@@ -95,6 +97,43 @@ test('keeps live output, stop receipts and completion notifications with the sel
     expect(completion.userTextsSinceReply.join('\n')).toContain(`task:${south}:completed`);
     expect(await readFile(join(cwd, 'south.txt'), 'utf8')).toBe('arrived');
     expect(existsSync(join(cwd, 'north.txt'))).toBe(false);
+  } finally {
+    await agent.dispose();
+  }
+});
+
+test('after a restart the model can still list how each background task ended', async ({ model, testHome }) => {
+  const cwd = testHome.workspace;
+  const agent = await openTestAgent({ cwd, model }, permissionModeServices('yolo'), await realHostServices());
+  try {
+    model.script(monitor('north'), monitor('south'), say('Monitoring both.'));
+    await agent.rpc.prompt({ input: [{ type: 'text', text: 'Monitor both routes.' }] });
+    await agent.untilTurnEnd();
+    const launched = model.requests('main').at(-1)!;
+    const [north, south] = ['north', 'south'].map(route => /^task_id: (\S+)$/m.exec(resultFor(launched, route))![1]!);
+    model.script(taskStop({ task_id: north!, reason: 'Route retired' }), say('North is stopped.'));
+    await agent.rpc.prompt({ input: [{ type: 'text', text: 'Stop north.' }] });
+    await agent.untilTurnEnd();
+
+    const resumed = await agent.resumeFromWire();
+    try {
+      model.script(
+        call('TaskList', { active_only: false }, { id: 'all' }),
+        call('TaskList', {}, { id: 'active' }),
+        held('listed', say('One stopped, one lost.')),
+      );
+      await resumed.rpc.prompt({ input: [{ type: 'text', text: 'What happened to the monitors?' }] });
+      const listed = await model.hold('listed').reached();
+      model.hold('listed').release();
+      await expect.poll(() => listed.state).toBe('finished');
+      const rows = resultFor(listed, 'all').split('\n---\n').map(row => row.split('\n'));
+      expect(rows).toHaveLength(2);
+      expect(rows.find(row => row.includes(`task_id: ${north}`))).toEqual(expect.arrayContaining(['status: killed', 'stop_reason: Route retired']));
+      expect(rows.find(row => row.includes(`task_id: ${south}`))).toContain('status: lost');
+      expect(resultFor(listed, 'active')).toContain('No background tasks found.');
+    } finally {
+      await resumed.dispose();
+    }
   } finally {
     await agent.dispose();
   }

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.11.3
+
+### Patch Changes
+
+- [#6713](https://github.com/MoonshotAI/kimi-code/pull/6713) [`12381f0`](https://github.com/MoonshotAI/kimi-code/commit/12381f0cac98cd005520b390abd4153c9ddf76a2) Thanks [@sailist](https://github.com/sailist)! - Stop sending tool update reminders when a tool changes only its description.
+
+- Updated dependencies [[`70f7d1a`](https://github.com/MoonshotAI/kimi-code/commit/70f7d1a9ae0c83b2eb538b88c39ec7363c1e8931)]:
+  - @moonshot-ai/kimi-code-sdk@0.26.2
+
 ## 0.11.2
 
 ### Patch Changes

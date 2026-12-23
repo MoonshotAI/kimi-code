@@ -83,6 +83,17 @@ describe('fetchRemoteImage', () => {
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
+  it.each([
+    { failure: 'a redirect that leads nowhere', respond: async () => new Response(null, { status: 302 }), reason: 'HTTP 302 redirect missing Location' },
+    { failure: 'a connection that breaks', respond: async () => { throw new TypeError('fetch failed'); }, reason: 'fetch failed' },
+    { failure: 'an address that is not a URL', url: 'https://', respond: async () => new Response('unused'), reason: 'invalid URL' },
+  ])('says why the image could not be downloaded after $failure', async ({ url = 'https://example.test/pet.png', respond, reason }) => {
+    const failure = fetchRemoteImage(url, { fetchImpl: vi.fn<typeof fetch>(respond) });
+
+    await expect(failure).rejects.toBeInstanceOf(RemoteImageFetchError);
+    await expect(failure).rejects.toThrow(reason);
+  });
+
   it('bounds redirect hops', async () => {
     const fetchImpl = vi.fn<typeof fetch>().mockImplementation(async (input) =>
       new Response(null, {

@@ -14,6 +14,9 @@ import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { AgentToolPolicyService } from '#/agent/toolPolicy/toolPolicyService';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { AgentToolRegistryService } from '#/agent/toolRegistry/toolRegistryService';
+import { IAgentStateService } from '#/agent/state/agentState';
+import { AgentStateService } from '#/agent/state/agentStateService';
+import { toolSelectKey } from '#/features/toolSelect/toolSelectOps';
 import {
   AgentToolContribution,
   type AgentToolContributionOptions,
@@ -174,6 +177,11 @@ describe('AgentToolPolicyService.isToolSupported', () => {
         });
         reg.define(IAgentToolRegistryService, AgentToolRegistryService);
         reg.defineInstance(IAgentToolExecutorService, stubToolExecutorEvents().executor);
+        reg.defineInstance(IAgentStateService, (() => {
+          const states = new AgentStateService();
+          states.contributeState(toolSelectKey);
+          return states;
+        })());
         reg.define(IAgentToolPolicyService, AgentToolPolicyService);
       },
     });

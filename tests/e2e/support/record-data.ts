@@ -48,7 +48,7 @@ export interface SelfTestTarget {
 
 export interface DriverEvidence {
   input?: 'queue-key' | 'interrupt-click' | 'escape' | 'cancel-notification';
-  observed?: 'queued' | 'stopped' | 'reply-found' | 'reply-missing' | 'reply-repeated';
+  observed?: 'queued' | 'stopped' | 'reply-found' | 'reply-missing' | 'reply-hidden' | 'reply-repeated';
 }
 
 export interface ActionCall extends DriverEvidence {
@@ -98,6 +98,7 @@ export interface ClosingChecks {
 export interface RecordData {
   readonly calls?: readonly ActionCall[];
   readonly checks?: readonly CheckSource[];
+  readonly desktopCommands?: number;
   readonly desktopShutdown?: readonly DesktopShutdown[];
   readonly desktopCleanup?: DesktopCleanup;
   readonly expectsDesktopCleanup?: true;

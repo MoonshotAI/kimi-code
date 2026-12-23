@@ -1,6 +1,9 @@
 import { readFileSync } from 'node:fs';
+import { PassThrough, Readable } from 'node:stream';
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { deferred } from '@moonshot-ai/testkit/fixtures';
+import { say } from '@moonshot-ai/testkit/model';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import { SyncDescriptor } from '#/_base/di/descriptors';
@@ -8,6 +11,7 @@ import { Service } from '#/_base/di/service';
 import {
   IAgentLoopService,
   IAgentShellCommandService,
+  IAgentTaskService,
   IAgentToolExecutorService,
   IAgentToolRegistryService,
   IAgentToolResultPipelineService,
@@ -19,10 +23,12 @@ import {
   createCommandRunner,
   createTestAgent,
   execEnvServices,
+  taskServices,
   useTestkitModel,
   type TestAgentContext,
 } from '../../harness';
 import { stubNativeTool } from '../../tools/fixtures/execute-tool';
+import { createFakeProcessRunner } from '../../tools/fixtures/fake-exec';
 
 const textOf = (message: ContextMessage): string =>
   message.content.map((part) => (part.type === 'text' ? part.text : '')).join('');
@@ -241,6 +247,51 @@ describe('AgentShellCommandService', () => {
       commandId: 'cmd-9',
       taskId,
     });
+  });
+
+  it('tells the model about a command that the user moves to the background, and brings its result later', async () => {
+    const stdout = new PassThrough();
+    const exited = deferred<number>();
+    let exitCode: number | null = null;
+    const processRunner = createFakeProcessRunner({
+      spawn: async () => ({
+        _serviceBrand: undefined,
+        stdin: new PassThrough(),
+        stdout,
+        stderr: Readable.from(['']),
+        pid: 42,
+        get exitCode() { return exitCode; },
+        wait: () => exited.promise,
+        kill: async () => {},
+        dispose: () => {},
+      }),
+    });
+    ctx = createTestAgent({ model: model() }, taskServices(), execEnvServices({ processRunner }));
+    await ctx.restorePersisted();
+    context = ctx.get(IAgentLoopService);
+    shell = ctx.get(IAgentShellCommandService);
+    const events: { type: string; taskId?: string }[] = [];
+    ctx.get(IEventBus).subscribe((event) => events.push(event as (typeof events)[number]));
+    model().script(say('I will wait for the build.'), say('The build is done.'));
+
+    const run = shell.run({ command: 'make', commandId: 'cmd-1' });
+    stdout.write('building\n');
+    await vi.waitFor(() => { expect(events.map((event) => event.type)).toContain('shell.output'); });
+    expect(shell.hasForegroundCommand()).toBe(true);
+    const taskId = String(events.find((event) => event.type === 'shell.started')?.taskId);
+    ctx.get(IAgentTaskService).detach(taskId);
+
+    await expect(run).resolves.toMatchObject({ stdout: expect.stringContaining(taskId), stderr: '', isError: false, backgrounded: true });
+    expect(shell.hasForegroundCommand()).toBe(false);
+    await vi.waitFor(() => { expect(model().requests()).toHaveLength(1); });
+    expect(model().requests()[0]!.rawBody).toContain(taskId);
+
+    stdout.end('built\n');
+    exitCode = 0;
+    exited.resolve(0);
+    await vi.waitFor(() => { expect(model().requests()).toHaveLength(2); });
+    await context.settled();
+    expect(model().requests()[1]!.rawBody).toContain('built');
   });
 
   it('emits the synthesized failure output before completing', async () => {

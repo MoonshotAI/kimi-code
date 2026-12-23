@@ -1,6 +1,7 @@
 import type { AltScreenSearchComponent } from "./alt-screen-search.ts";
-import { TextSelection } from "./alt-screen-selection.ts";
 import type { TerminalColorMode } from "./colors.ts";
+import type { ScrollView } from "./components/scroll-view.ts";
+import { isDomComponent } from "./dom/ansi-component-element.ts";
 import { applyEscapeCodes, type ParsedLine, type Pen, parseAnsiLine } from "./dom/ansi-line.ts";
 import { CellBuffer, CONTINUATION, SPACE } from "./dom/cell-buffer.ts";
 import { Dialog } from "./dom/dialog.ts";
@@ -12,14 +13,30 @@ import {
 	TuiDocument,
 	topLayerRects,
 } from "./dom/document.ts";
-import { type Element, type Rect, topLayerOf } from "./dom/element.ts";
-import type { TuiPointerEvent } from "./dom/events.ts";
+import {
+	canFocusElement,
+	clearActiveElement,
+	collapseSelectionSymbol,
+	dispatchEvent,
+	type Element,
+	findInitialFocus,
+	layoutSymbol,
+	nearestTopLayerOf,
+	type Rect,
+	topLayerHooksOf,
+	topLayerOf,
+	topModalOf,
+} from "./dom/element.ts";
+import { TuiCancelEvent, TuiKeyboardEvent, TuiPasteEvent, type TuiPointerEvent } from "./dom/events.ts";
 import { FramePresenter } from "./dom/frame-presenter.ts";
 import { paintHighlights, setHighlights } from "./dom/highlight.ts";
 import { type FrameLayer, type ImagePlacement, placeImageLine, uncoveredImages } from "./dom/image-placement.ts";
 import { LegacyComponentBridge } from "./dom/legacy-bridge.ts";
 import { DocumentPointer, type PointerRoute } from "./dom/pointer.ts";
-import { type ElementPoint, ElementSelectionModel } from "./dom/selection.ts";
+import { Popover } from "./dom/popover.ts";
+import { ElementSelectionModel, PageSelection } from "./dom/selection.ts";
+import { handleKeySymbol, handlePasteSymbol, TextControl } from "./dom/text-control.ts";
+import { decodePastedControlKeys, describeKeyEvent, isKeyRelease, matchesKey } from "./keys.ts";
 import {
 	getScrollbarPaint,
 	type LayoutBox,
@@ -29,15 +46,19 @@ import {
 	type ScrollbarPaint,
 	scrollbarGlyph,
 } from "./layout.ts";
+import { splitInputSequences } from "./stdin-buffer.ts";
 import type { TerminalColors } from "./terminal-colors.ts";
 import { getTerminalColorMode, isImageLine } from "./terminal-image.ts";
 import type { Terminal } from "./terminal.ts";
 import { type Component, CURSOR_MARKER, type ScreenPatch, type TuiMouseEvent, type TuiStopOptions } from "./tui.ts";
 import {
 	AltScreenTuiBase,
+	canScrollSidewaysSymbol,
+	clickCancelledSymbol,
 	createSearchIndexSymbol,
 	openedSearchSymbol,
 	type ScreenFrame,
+	scrollSidewaysSymbol,
 	type SearchBox,
 	type SearchBoxActions,
 	type SearchIndex,
@@ -64,6 +85,9 @@ export interface TuiDomScreenOptions
 
 /** How long a terminal has to report its colors before frames are painted without the ones it has not reported. */
 const TERMINAL_COLORS_TIMEOUT_MS = 1000;
+const BRACKETED_PASTE_START = "\x1b[200~";
+const BRACKETED_PASTE_END = "\x1b[201~";
+const TMUX_PASTED_NEWLINE_RE = /\x1b\[(?:13(?:;1)?(?::1)?u|27;1;13~)/g;
 
 class StyleCodes {
 	private readonly codes: string;
@@ -97,6 +121,19 @@ class StyleCodes {
 interface ScrollbarGlyph {
 	readonly char: string;
 	readonly style: StyleCodes;
+}
+
+/** A scroll bar a frame drew, in the rows of the document, with the view it scrolls. */
+interface DrawnScrollbar extends ScrollbarPaint {
+	readonly view: ScrollView;
+}
+
+/** What a frame drew over the elements of the document that takes the pointer there in their place. */
+interface DrawnCovers {
+	/** The overlays and the jump-to-end label, in the rows of the screen. */
+	readonly overlays: readonly ScreenPatch[];
+	readonly indicator: ScreenPatch | undefined;
+	readonly scrollbars: readonly DrawnScrollbar[];
 }
 
 class FrameCache<T> {
@@ -136,8 +173,13 @@ class FrameCache<T> {
  * element of the top layer, above all else there. Each frame paints the rows of the components, then the document's
  * own elements over them and the search highlights on their text, then the scroll bars and selection, then the
  * jump-to-end label and overlays, then the document's top layer, with the selection in a dialog right over the
- * dialog, and the flash messages over all of them. Pointer events over the top layer go to the document; the others
- * go to the components as in TuiAltScreen.
+ * dialog, and the flash messages over all of them. Pointer events go to the element under the pointer: in the top
+ * layer first; then the root under an overlay, the scrolling element under the jump-to-end label, and a scroll view's
+ * element under its scroll bar, where TuiAltScreen gives the event to them; then the rest of the document. Those over
+ * the rest then go on as in TuiAltScreen, unless a listener cancelled them: a press selects text and goes to the
+ * components, a click opens a link, and the wheel scrolls up and down. In the top layer or not, a press on the scroll
+ * bar of a view of the document drags the bar instead, unless a listener cancelled its pointerdown, and over a view
+ * that scrolls sideways, the sideways wheel and the wheel with Shift held scroll it sideways.
  */
 export class TuiDomScreen extends AltScreenTuiBase {
 	readonly document: TuiDocument;
@@ -152,21 +194,43 @@ export class TuiDomScreen extends AltScreenTuiBase {
 	private readonly scrollbarGlyphs = new FrameCache(parseScrollbarGlyph);
 	private images: readonly ImagePlacement[] = [];
 	private contentOffset = 0;
+	private covers: DrawnCovers = { overlays: [], indicator: undefined, scrollbars: [] };
 	/** Counts the layouts that read the content anew, rather than the output of the frame before. */
 	private contentLayouts = 0;
 	private searchBox: SearchBoxElement | undefined;
+	private searchComponent: AltScreenSearchComponent | undefined;
+	private searchOverlay: SearchBox | undefined;
+	/** The element of the focused component, once what has autoFocus in it was focused or the focus was in it anyway. */
+	private focusedBox: Element | undefined;
+	private inLayoutPass = false;
+	private syncingFocusDepth = 0;
+	private inDomPaste = false;
+	private domPasteBuffer = "";
 	private readonly selectionModel: ElementSelectionModel;
 	private readonly pointer: DocumentPointer;
-	protected override readonly textSelection: TextSelection<ElementPoint>;
+	protected override readonly textSelection: PageSelection;
 
 	constructor(terminal: Terminal, options: TuiDomScreenOptions = {}) {
 		super(terminal, undefined, undefined, options);
-		this.presenter = new FramePresenter(options.colorMode ?? getTerminalColorMode());
-		this.document = new TuiDocument({ requestRender: () => this.requestRender() });
+		const colorMode = options.colorMode ?? getTerminalColorMode();
+		this.presenter = new FramePresenter(colorMode);
+		this.document = new TuiDocument({
+			requestRender: () => {
+				if (!this.inLayoutPass) this.requestRender();
+			},
+			colorMode,
+			showHardwareCursor: () => this.getShowHardwareCursor(),
+			onDomFocusChange: (active) => this.handleDomFocusChange(active),
+			captureLegacyFocus: () => this.captureLegacyFocus(),
+			copyToClipboard: (text) => {
+				void this.copyTextToClipboard(text);
+			},
+			copyOnSelect: () => this.getCopyOnSelect(),
+		});
 		this.onTerminalColorSchemeChange(() => this.queryDocumentColors());
 		this.selectionModel = new ElementSelectionModel(this.document, () => this.buffer);
-		this.textSelection = new TextSelection(this.selectionModel);
-		this.pointer = new DocumentPointer(this.document);
+		this.textSelection = new PageSelection(this.document, this.selectionModel);
+		this.pointer = new DocumentPointer(this.document, (x, y) => this.coverAt(x, y));
 	}
 
 	/**
@@ -177,17 +241,278 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		return this.bridge.elementOf(component);
 	}
 
-	/** Closes the open modal dialogs first, top one first: they make the page inert, and the search is for the page. */
-	override openSearch(query?: string): void {
-		for (const element of topLayerOf(this.document.root).toReversed()) {
-			if (element instanceof Dialog) element.close();
+	override getFocusedComponent(): Component | null {
+		const active = this.document.activeElement;
+		if (active !== null && nearestTopLayerOf(active) === undefined) {
+			const owner = this.bridge.focusableOwnerOf(active);
+			if (owner !== undefined) return owner;
 		}
-		super.openSearch(query);
+		return super.getFocusedComponent();
+	}
+
+	override setFocus(component: Component | null): void {
+		if (this.syncingFocusDepth > 0) {
+			super.setFocus(component);
+			return;
+		}
+		if (component !== null && component === this.searchComponent) {
+			this.whileSyncingFocus(() => super.setFocus(component));
+			this.searchBox?.focusInput();
+			return;
+		}
+		this.whileSyncingFocus(() => {
+			if (component !== null) {
+				for (const element of topLayerOf(this.document.root).toReversed()) {
+					if (element instanceof Dialog) element.close();
+				}
+			}
+			const active = this.document.activeElement;
+			const box = component === null ? undefined : this.bridge.elementOf(component);
+			const keepsFocus = active !== null && nearestTopLayerOf(active) === undefined && box?.contains(active) === true;
+			if (active !== null && !keepsFocus && (component !== null || topModalOf(this.document.root) === undefined)) {
+				clearActiveElement(this.document.root, true);
+			}
+			super.setFocus(component);
+			this.focusedBox = keepsFocus ? box : undefined;
+			this.giveInitialFocus();
+		});
+	}
+
+	/**
+	 * Focuses what has autoFocus in the element of the focused component, once for each element that the component shows,
+	 * as soon as that is in the document and no modal dialog is open. Returns whether it moved the focus.
+	 */
+	private giveInitialFocus(): boolean {
+		const focused = super.getFocusedComponent();
+		const box = focused === null ? undefined : this.bridge.elementOf(focused);
+		if (!box?.isConnected) {
+			this.focusedBox = undefined;
+			return false;
+		}
+		if (box === this.focusedBox || topModalOf(this.document.root) !== undefined) return false;
+		this.focusedBox = box;
+		if (this.document.activeElement !== null) return false;
+		const initial = findInitialFocus(box, true);
+		if (!initial || !canFocusElement(initial)) return false;
+		initial.focus();
+		return true;
+	}
+
+	/** Runs a change of focus that this screen makes itself, so that neither side of it moves the focus in turn. */
+	private whileSyncingFocus<Result>(run: () => Result): Result {
+		this.syncingFocusDepth++;
+		try {
+			return run();
+		} finally {
+			this.syncingFocusDepth--;
+		}
+	}
+
+	handleInput(data: string): void {
+		if (this.stopped) return;
+		if (this.dispatchKeyboardInput(data)) return;
+		const focused = super.getFocusedComponent();
+		if (!focused?.handleInput) return;
+		if (isKeyRelease(data) && !focused.wantsKeyRelease) return;
+		focused.handleInput(data);
+		this.requestImmediateRender();
+	}
+
+	private handleDomFocusChange(active: Element | null): void {
+		if (this.syncingFocusDepth > 0) return;
+		this.whileSyncingFocus(() => {
+			if (active !== null && this.searchBox && active === this.searchBox.input) {
+				if (this.searchOverlay) this.searchOverlay.focus();
+				else if (this.searchComponent) super.setFocus(this.searchComponent);
+			} else if (active !== null) {
+				const inMainTree = nearestTopLayerOf(active) === undefined;
+				if (inMainTree) this.closeSearch();
+				const owner = inMainTree ? this.bridge.focusableOwnerOf(active) : undefined;
+				super.setFocus(owner ?? null);
+				this.focusedBox = owner && this.bridge.elementOf(owner);
+			}
+		});
+	}
+
+	private captureLegacyFocus(): (() => void) | undefined {
+		const focused = this.getFocusedComponent();
+		if (!focused) return undefined;
+		return () => this.whileSyncingFocus(() => super.setFocus(focused));
+	}
+
+	protected override isTranscriptInert(): boolean {
+		return topModalOf(this.document.root) !== undefined;
+	}
+
+	protected override handlesSearchCloseInKeyboardPipeline(): boolean {
+		return true;
+	}
+
+	protected override shouldDeferViewportInput(): boolean {
+		if (super.shouldDeferViewportInput()) return true;
+		const active = this.document.activeElement;
+		const topLayer = active !== null ? nearestTopLayerOf(active) : undefined;
+		return topLayer !== undefined && !(topLayer instanceof SearchBoxElement);
+	}
+
+	/**
+	 * The element that a key or a paste goes to. A component of elements that got the focus since the last frame has
+	 * nothing in the document yet to focus, so that frame is drawn first, as focus() in a browser updates the layout.
+	 */
+	private domKeyboardTarget(): Element | undefined {
+		const focused = super.getFocusedComponent();
+		if (focused && isDomComponent(focused) && !this.focusedBox && this.contentChanged) this.renderNow();
+		if (this.document.activeElement !== null) return this.document.activeElement;
+		return topModalOf(this.document.root);
+	}
+
+	/** The field that a key or a paste goes into after its listeners, which may have moved the focus, as in a browser. */
+	private focusedTextControl(): TextControl | undefined {
+		const active = this.document.activeElement;
+		return active instanceof TextControl ? active : undefined;
+	}
+
+	protected override dispatchKeyboardInput(raw: string): boolean {
+		if (this.inDomPaste) {
+			this.domPasteBuffer += raw;
+			return this.flushDomPasteBuffer();
+		}
+		const initialTarget = this.domKeyboardTarget();
+		if (initialTarget !== undefined && raw.includes(BRACKETED_PASTE_START)) {
+			const startIndex = raw.indexOf(BRACKETED_PASTE_START);
+			if (startIndex > 0) {
+				this.dispatchKeyboardTokens(raw.slice(0, startIndex));
+			}
+			this.inDomPaste = true;
+			this.domPasteBuffer = raw.slice(startIndex + BRACKETED_PASTE_START.length);
+			return this.flushDomPasteBuffer();
+		}
+		if (initialTarget !== undefined) {
+			this.dispatchKeyboardTokens(raw);
+			return true;
+		}
+
+		// Escape closes a popover with closeOnEscape also while a component that is not made of elements has the focus.
+		if (matchesKey(raw, "escape") && !isKeyRelease(raw)) {
+			const focused = this.getFocusedComponent();
+			const legacyAutocompleteOpen =
+				(focused as { isShowingAutocomplete?: () => boolean } | null)?.isShowingAutocomplete?.() === true;
+			const legacyOverlayFocused = this.isOverlayFocused() && !this.searchHasFocus();
+			if (
+				!legacyAutocompleteOpen &&
+				!legacyOverlayFocused &&
+				!focused?.capturesViewportInput &&
+				this.closeTopmostEscapeLayer()
+			) {
+				this.requestImmediateRender();
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private flushDomPasteBuffer(): boolean {
+		const endIndex = this.domPasteBuffer.indexOf(BRACKETED_PASTE_END);
+		if (endIndex === -1) return true;
+		const rawPasted = this.domPasteBuffer.slice(0, endIndex);
+		const remaining = this.domPasteBuffer.slice(endIndex + BRACKETED_PASTE_END.length);
+		this.inDomPaste = false;
+		this.domPasteBuffer = "";
+		const pastedText = decodePastedControlKeys(rawPasted)
+			.replace(TMUX_PASTED_NEWLINE_RE, "\n")
+			.replace(/\r\n?/g, "\n");
+		const target = this.domKeyboardTarget();
+		if (target !== undefined) {
+			const event = new TuiPasteEvent(pastedText);
+			if (dispatchEvent(target, event, true)) this.focusedTextControl()?.[handlePasteSymbol](event.text);
+			this.requestImmediateRender();
+		}
+		if (remaining.length > 0) {
+			this.dispatchKeyboardInput(remaining);
+		}
+		return true;
+	}
+
+	private dispatchKeyboardTokens(chunk: string): void {
+		let handledAny = false;
+		for (const token of splitInputSequences(chunk)) {
+			if (isKeyRelease(token)) continue;
+			const target = this.domKeyboardTarget();
+			if (target === undefined) {
+				const legacy = super.getFocusedComponent();
+				if (legacy?.handleInput) {
+					legacy.handleInput(token);
+					handledAny = true;
+				}
+				continue;
+			}
+			handledAny = true;
+			const info = describeKeyEvent(token);
+			const event = new TuiKeyboardEvent("keydown", {
+				key: info.key,
+				sequence: token,
+				repeat: info.repeat,
+				shiftKey: info.shiftKey,
+				altKey: info.altKey,
+				ctrlKey: info.ctrlKey,
+				metaKey: info.metaKey,
+			});
+			if (!dispatchEvent(target, event, true)) continue;
+			if (matchesKey(token, "escape")) this.runDefaultEscapeAction();
+			else this.focusedTextControl()?.[handleKeySymbol](event);
+		}
+		if (handledAny) this.requestImmediateRender();
+	}
+
+	private runDefaultEscapeAction(): void {
+		if (!this.cancelSelectionInDialog()) this.closeTopmostEscapeLayer();
+	}
+
+	/**
+	 * Escape in a modal dialog first cancels what is selected in it, once nothing above the dialog takes the key. A
+	 * selection anywhere else leaves the key alone.
+	 */
+	private cancelSelectionInDialog(): boolean {
+		const dialog = topModalOf(this.document.root);
+		if (!(dialog instanceof Dialog) || this.topmostEscapeLayer() !== dialog) return false;
+		const selected = this.textSelection.range();
+		if (selected && this.selectionModel.layerOf(selected) === dialog && this.hasActiveSelection()) {
+			this.resetTextSelection();
+			return true;
+		}
+		const control = this.focusedTextControl();
+		return control !== undefined && dialog.contains(control) && control[collapseSelectionSymbol]();
+	}
+
+	private searchHasFocus(): boolean {
+		return this.searchComponent !== undefined && super.getFocusedComponent() === this.searchComponent;
+	}
+
+	private topmostEscapeLayer(): Dialog | Popover | SearchBoxElement | undefined {
+		const stack = topLayerOf(this.document.root);
+		for (let index = stack.length - 1; index >= 0; index--) {
+			const layer = stack[index]!;
+			if (layer instanceof SearchBoxElement) {
+				if (this.searchHasFocus()) return layer;
+				continue;
+			}
+			if (layer instanceof Dialog || (layer instanceof Popover && layer.closeOnEscape)) return layer;
+			if (topLayerHooksOf(layer).modal) return undefined;
+		}
+		return undefined;
+	}
+
+	private closeTopmostEscapeLayer(): boolean {
+		const layer = this.topmostEscapeLayer();
+		if (layer === undefined) return false;
+		if (layer instanceof SearchBoxElement) this.closeSearch();
+		else if (dispatchEvent(layer, new TuiCancelEvent("escape"), false)) layer.close();
+		return true;
 	}
 
 	protected override handleDocumentPointer(event: TuiMouseEvent, hostBusy: boolean): PointerRoute {
 		if (event.type === "click") return "host";
-		return this.pointer.handle(
+		const route = this.pointer.handle(
 			{
 				type: event.type,
 				x: event.screenX,
@@ -200,10 +525,58 @@ export class TuiDomScreen extends AltScreenTuiBase {
 			},
 			hostBusy,
 		);
+		if (
+			route === "document" &&
+			event.type === "press" &&
+			event.button === "right" &&
+			!event.shift &&
+			!event.alt &&
+			!event.ctrl &&
+			!this.pointer.pressCancelled
+		) {
+			this.pasteOnRightClick();
+		}
+		return route;
+	}
+
+	/**
+	 * @internal Whether a pointer event at the cell goes to a view of the document that can scroll sideways, and still
+	 * has room in `direction` when given, rather than to what the host draws over the views there.
+	 */
+	override [canScrollSidewaysSymbol](x: number, y: number, direction?: -1 | 1): boolean {
+		return this.pointer.canScrollSidewaysAt(x, y + this.contentOffset, direction);
+	}
+
+	/** @internal Sends a turn of the wheel `deltaX` columns sideways to the document, which scrolls what is under it. */
+	override [scrollSidewaysSymbol](event: TuiMouseEvent, deltaX: number, hostBusy: boolean): PointerRoute {
+		const { screenX: x, screenY, button, shift, alt, ctrl } = event;
+		const y = screenY + this.contentOffset;
+		return this.pointer.handle({ type: "wheel", x, y, button, shift, alt, ctrl, wheelDeltaX: deltaX }, hostBusy);
 	}
 
 	protected override pointerLeftTerminal(): void {
 		this.pointer.leave();
+	}
+
+	/** @internal Whether a listener cancelled the click the document sent for the release being handled. */
+	override [clickCancelledSymbol](): boolean {
+		return this.pointer.clickCancelled;
+	}
+
+	/**
+	 * The element that takes the pointer at a cell of the document where the last frame drew over the elements: the
+	 * root under an overlay, the scrolling element under the jump-to-end label, and a scroll view's element under its
+	 * scroll bar, which TuiAltScreen leaves to the content while an overlay is shown.
+	 */
+	private coverAt(x: number, y: number): Element | undefined {
+		const { root, scrollingElement } = this.document;
+		const { overlays, indicator, scrollbars } = this.covers;
+		const row = y - this.contentOffset;
+		if (overlays.some((patch) => patchCovers(patch, x, row))) return root;
+		if (indicator && patchCovers(indicator, x, row)) return scrollingElement ?? root;
+		if (this.hasOverlay()) return undefined;
+		const bar = scrollbarAt(scrollbars, y, x);
+		return bar && (this.bridge.elementOf(bar.view) ?? root);
 	}
 
 	protected override afterTerminalStart(): void {
@@ -218,6 +591,9 @@ export class TuiDomScreen extends AltScreenTuiBase {
 	}
 
 	protected override beforeTerminalStop(options: TuiStopOptions): void {
+		this.focusedBox = undefined;
+		this.inDomPaste = false;
+		this.domPasteBuffer = "";
 		super.beforeTerminalStop(options);
 		this.bridge.detach(this.document);
 	}
@@ -236,9 +612,13 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		reusableOutput: LayoutRenderCache | undefined,
 	): LayoutFrame {
 		if (reusableOutput === undefined) this.contentLayouts++;
-		this.searchBox?.raise();
 		const projected = this.getLayoutRoot() === undefined && this.children.length === 0 ? undefined : root;
-		return this.bridge.layout(this.document, projected, width, height, reusableOutput);
+		const frame = this.bridge.layout(this.document, projected, width, height, reusableOutput);
+		this.inLayoutPass = true;
+		const focusMoved = this.whileSyncingFocus(() => this.giveInitialFocus());
+		this.inLayoutPass = false;
+		if (!focusMoved || !this.document.root[layoutSymbol].dirty) return frame;
+		return this.bridge.layout(this.document, projected, width, height, frame.renderCache);
 	}
 
 	/** @internal Searches the text of the elements in the primary scroll view, rather than lines rendered for it. */
@@ -246,31 +626,59 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		return new ElementSearchIndex(this.document, () => this.contentLayouts);
 	}
 
+	protected override updateSearchQuery(query: string): void {
+		if (this.searchBox && this.searchBox.input.value !== query) {
+			this.searchBox.setQuery(query);
+		}
+		super.updateSearchQuery(query);
+	}
+
 	/**
-	 * @internal Shows the search box in the document's top layer, above what the top layer shows after it. The search
-	 * component keeps its place in the overlay stack, where it takes the keyboard focus and gives it back as an overlay
-	 * does, but renders no lines there.
+	 * @internal Shows the search box in the document's top layer using a native DOM Input while keeping its entry in
+	 * the legacy overlay stack so legacy overlay focus handoffs stay coordinated.
 	 */
 	override [showSearchBoxSymbol](component: AltScreenSearchComponent, actions: SearchBoxActions): SearchBox {
 		const box = new SearchBoxElement(
 			component,
-			(width) => this.resolveFakeCursors([component.renderInput(width)])[0]!,
-			(event, part) => this.pressSearchBox(box, component, actions, event, part),
+			(query) => {
+				component.setQuery(query);
+				this.updateSearchQuery(query);
+			},
+			(event, part) => this.pressSearchBox(actions, event, part),
 		);
+		const originalHandleInput = component.handleInput.bind(component);
+		component.handleInput = (data: string): void => {
+			if (this.searchBox === box) {
+				if (!box.input.isFocused) box.focusInput();
+				if (this.dispatchKeyboardInput(data)) return;
+			}
+			originalHandleInput(data);
+		};
 		component.rendersBox = false;
-		const overlay = super[showSearchBoxSymbol](component, actions);
 		this.searchBox = box;
-		box.show(this.document);
+		this.searchComponent = component;
+		const overlay = this.whileSyncingFocus(() => {
+			box.show(this.document);
+			return super[showSearchBoxSymbol](component, actions);
+		});
+		this.searchOverlay = overlay;
 		return {
 			focus: () => {
-				box.raise();
-				overlay.focus();
+				box.focusInput();
 			},
-			isFocused: () => overlay.isFocused(),
+			setQuery: (query) => {
+				box.setQuery(query);
+			},
+			isFocused: () => box.input.isFocused,
 			hide: () => {
+				component.handleInput = originalHandleInput;
+				if (this.searchBox === box) {
+					this.searchBox = undefined;
+					this.searchComponent = undefined;
+					this.searchOverlay = undefined;
+				}
+				this.whileSyncingFocus(() => overlay?.hide());
 				box.hide();
-				if (this.searchBox === box) this.searchBox = undefined;
-				overlay.hide();
 			},
 			getBounds: () => undefined,
 			update: () => box.update(Math.max(1, this.terminal.columns)),
@@ -278,42 +686,15 @@ export class TuiDomScreen extends AltScreenTuiBase {
 	}
 
 	/**
-	 * Does what a press on the search box overlay of TuiAltScreen does: the buttons go to the next or previous match,
-	 * the query takes the caret and the focus, the main button anywhere else on the box ends the selection, and the
-	 * right button pastes where TuiAltScreen pastes on a right click.
+	 * Does what a primary-button press on the search box overlay of TuiAltScreen does: the buttons go to the next or
+	 * previous match without blurring the query input, and pressing anywhere else on the box ends any transcript selection.
 	 */
-	private pressSearchBox(
-		box: SearchBoxElement,
-		component: AltScreenSearchComponent,
-		actions: SearchBoxActions,
-		event: TuiPointerEvent,
-		part: SearchBoxPart,
-	): void {
-		if (event.button === "right") {
-			if (!event.shiftKey && !event.altKey && !event.ctrlKey) actions.pasteOnRightClick();
-			return;
-		}
+	private pressSearchBox(actions: SearchBoxActions, event: TuiPointerEvent, part: SearchBoxPart): void {
 		if (event.button !== "left") return;
 		if (part === "previous" || part === "next") {
+			event.preventDefault();
 			actions.navigate(part === "previous" ? -1 : 1);
 			return;
-		}
-		if (part === "input") {
-			const rect = box.getBoundingClientRect();
-			const result = component.handleMouse({
-				type: "press",
-				button: "left",
-				x: event.x - rect.x,
-				y: event.y - rect.y,
-				screenX: event.x,
-				screenY: event.y - this.contentOffset,
-				width: rect.width,
-				height: rect.height,
-				shift: event.shiftKey,
-				alt: event.altKey,
-				ctrl: event.ctrlKey,
-			});
-			if (result?.focus) this.setFocus(component);
 		}
 		actions.clearSelection();
 		this.requestRender();
@@ -338,7 +719,7 @@ export class TuiDomScreen extends AltScreenTuiBase {
 			if (line.length === 0) continue;
 			const cells = this.contentRows.get(line);
 			buffer.writeLine(cells, 0, row, 0, width);
-			if (cells.chars[width] === CONTINUATION && !scrollbarCovers(scrollbars, row, width - 1)) {
+			if (cells.chars[width] === CONTINUATION && !scrollbarAt(scrollbars, row, width - 1)) {
 				unstyleCutGrapheme(buffer, cells, row);
 			}
 		}
@@ -371,16 +752,23 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		const topLayerCursor = paintTopLayer(this.document, buffer, contentOffset, layers, (element) => {
 			if (selected && element === selectedLayer) this.selectionModel.highlight(selected, buffer, contentOffset);
 		});
-		endDocumentFrame(this.document);
 		for (const flash of frame.flashes) this.drawPatch(buffer, flash);
 		const images = uncoveredImages(layers);
 
-		const shiftedDocumentCursor =
-			documentCursor && documentCursor.row >= contentOffset
-				? { row: documentCursor.row - contentOffset, col: documentCursor.col }
-				: null;
-		const underneath = this.findCursor(frame, scrollbars) ?? shiftedDocumentCursor;
-		const cursor = topLayerCursor ?? (underneath && !covers(popovers, underneath) ? underneath : null);
+		let cursor: { row: number; col: number } | null;
+		if (topLayerCursor !== null) {
+			cursor = topLayerCursor;
+		} else {
+			const shiftedDocumentCursor =
+				documentCursor && documentCursor.row >= contentOffset
+					? { row: documentCursor.row - contentOffset, col: documentCursor.col }
+					: null;
+			const underneath =
+				shiftedDocumentCursor !== null && frame.overlays.length === 0
+					? shiftedDocumentCursor
+					: (this.findCursor(frame, scrollbars) ?? shiftedDocumentCursor);
+			cursor = underneath && !covers(popovers, underneath) ? underneath : null;
+		}
 		const imageFrame = this.imageFrame(
 			images.map(({ sequence }) => sequence),
 			fullRedraw,
@@ -403,9 +791,11 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		this.presentedHeight = height;
 		this.images = images;
 		this.contentOffset = contentOffset;
+		this.covers = { overlays: frame.overlays, indicator: frame.scrollToEndIndicator, scrollbars };
 		this.contentRows.endFrame();
 		this.patchLines.endFrame();
 		this.scrollbarGlyphs.endFrame();
+		endDocumentFrame(this.document);
 		this.pointer.afterFrame();
 	}
 
@@ -546,15 +936,20 @@ function unstyleCutGrapheme(buffer: CellBuffer, cells: ParsedLine, row: number):
 	}
 }
 
-function collectScrollbars(box: LayoutBox, height: number, paints: ScrollbarPaint[]): ScrollbarPaint[] {
+function collectScrollbars(box: LayoutBox, height: number, paints: DrawnScrollbar[]): DrawnScrollbar[] {
 	for (const child of box.children) collectScrollbars(child, height, paints);
-	const paint = box.scrollView ? getScrollbarPaint(box, height) : undefined;
-	if (paint && paint.firstRow < paint.endRow) paints.push(paint);
+	const view = box.scrollView;
+	const paint = view ? getScrollbarPaint(box, height) : undefined;
+	if (view && paint && paint.firstRow < paint.endRow) paints.push({ ...paint, view });
 	return paints;
 }
 
-function scrollbarCovers(scrollbars: readonly ScrollbarPaint[], row: number, column: number): boolean {
-	return scrollbars.some((paint) => paint.column === column && row >= paint.firstRow && row < paint.endRow);
+function patchCovers(patch: ScreenPatch, x: number, row: number): boolean {
+	return row >= patch.row && row < patch.row + patch.lines.length && x >= patch.col && x < patch.col + patch.width;
+}
+
+function scrollbarAt<T extends ScrollbarPaint>(scrollbars: readonly T[], row: number, column: number): T | undefined {
+	return scrollbars.find((paint) => paint.column === column && row >= paint.firstRow && row < paint.endRow);
 }
 
 function withScrollbars(line: string, row: number, scrollbars: readonly ScrollbarPaint[], width: number): string {
