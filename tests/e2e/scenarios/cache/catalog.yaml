@@ -23,6 +23,12 @@ entries:
     promise: keeps
     coverage:
       - kind: explicit
+        test: tests/e2e/scenarios/cache/repeated-manual-compaction-keeps-large-reads-out-of-follow-ups.spec.ts
+      - kind: explicit
+        test: tests/e2e/scenarios/cache/repeated-compaction-across-a-restart.spec.ts
+      - kind: explicit
+        test: tests/e2e/scenarios/cache/fork-after-compaction-keeps-the-inherited-prefix.spec.ts
+      - kind: explicit
         test: tests/e2e/scenarios/cache/manual-compaction-keeps-the-prefix-across-a-restart.spec.ts
       - kind: implicit
         test: tests/e2e/scenarios/conversation/compact-builds-the-next-turn-from-the-summary.spec.ts
@@ -35,10 +41,19 @@ entries:
     promise: keeps
     coverage:
       - kind: explicit
+        test: tests/e2e/scenarios/cache/automatic-compaction-at-window-boundaries.spec.ts
+      - kind: explicit
+        test: tests/e2e/scenarios/cache/repeated-compaction-across-a-restart.spec.ts
+      - kind: explicit
+        test: tests/e2e/scenarios/cache/quit-during-the-first-reply-after-compaction.spec.ts
+      - kind: explicit
         test: tests/e2e/scenarios/cache/automatic-compaction-keeps-the-prefix.spec.ts
       - kind: kap
         test: tests/scenarios/prompt-cache.test.ts
         case: keeps every main request and every request of a subagent on the prompt cache prefix through a retry, compaction, a restart, an automatic compaction and a subagent
+      - kind: engine
+        test: packages/agent-core-v2/test/features/compaction/window-boundaries.test.ts
+        case: recomputes both compaction boundaries as the effective input window changes at
 
   - id: A5
     operation: Withdraw the last prompt with /undo, then send another message
@@ -56,6 +71,8 @@ entries:
     operation: Quit the product while a turn is running, open it again and continue
     promise: keeps
     coverage:
+      - kind: explicit
+        test: tests/e2e/scenarios/cache/quit-during-the-first-reply-after-compaction.spec.ts
       - kind: implicit
         test: tests/e2e/scenarios/conversation/quit-during-turn-keeps-the-prompt.spec.ts
 
@@ -64,13 +81,18 @@ entries:
     promise: breaks
     break:
       at: history
-      reason: the compaction request was too long, so the product retries it without the oldest messages
+      reason: the provider rejected the compaction as too long, and the retry leaves out the oldest message
     coverage:
+      - kind: explicit
+        test: tests/e2e/scenarios/cache/compaction-retry-keeps-the-prefix.spec.ts
       - kind: engine
-        test: packages/agent-core-v2/test/agent/fullCompaction/fullCompaction.test.ts
+        test: packages/agent-core-v2/test/features/compaction/fullCompaction.test.ts
+        case: shrinks and compacts a single-turn history after the provider rejects the first summary attempt
+      - kind: engine
+        test: packages/agent-core-v2/test/features/compaction/fullCompaction.test.ts
         case: auto-compacts over-window context by shrinking after the provider rejects the full history
       - kind: engine
-        test: packages/agent-core-v2/test/agent/fullCompaction/fullCompaction.test.ts
+        test: packages/agent-core-v2/test/features/compaction/fullCompaction.test.ts
         case: reduces the compacted prefix and retries when compaction receives plain 413
 
   - id: A8
@@ -100,18 +122,23 @@ entries:
       - kind: engine
         test: packages/agent-core-v2/test/wire/resume.test.ts
         case: carries every kind of tool result exactly as the live session sent it
+      - kind: engine
+        test: packages/agent-core-v2/test/integration/conversation/randomSequences/grammar.ts
+        case: RestartCommand
 
   - id: A10
     operation: Fork the session with /fork, then go back to the source session and continue it
     promise: keeps
     coverage:
+      - kind: explicit
+        test: tests/e2e/scenarios/cache/fork-after-compaction-keeps-the-inherited-prefix.spec.ts
       - kind: implicit
         test: tests/e2e/scenarios/sessions/fork-and-source-continue-apart.spec.ts
 
   - id: A11
     operation: Fork the session with /fork, then continue in the forked session
     promise: unknown
-    gap: The forked session sends the source's prefix under its own session id as the prompt cache key, so the ledger has nothing to compare its first request with, and the product keeps that new key on purpose. Find out on the real model service whether a request under a new prompt cache key reuses a prefix cached under another key.
+    gap: A10 also checks the inherited request content after compaction. The forked session sends the source's prefix under its own session id as the prompt cache key, so the ledger has nothing to compare its first request with, and the product keeps that new key on purpose. Find out on the real model service whether a request under a new prompt cache key reuses a prefix cached under another key.
 
   - id: A12
     operation: Clear the context with /clear or /reset in VS Code, then send the next message
@@ -119,7 +146,28 @@ entries:
     break:
       at: history
       reason: the user cleared the context, so the history starts again
-    gap: No test clears the context and compares the next request. The new E2E has no VS Code surface, and Desktop, Web and the TUI run /clear as a new session; a test of the SDK clearContext would cover it.
+    coverage:
+      - kind: engine
+        test: packages/node-sdk/test/session-prompt-events.test.ts
+        case: starts the history again after clearContext and keeps the cleared history across turns and a resume
+
+  - id: A14
+    operation: After crashing during a question, restart with a smaller window and compact before processing the correction
+    promise: breaks
+    break:
+      at: history
+      reason: the smaller window summarizes only completed steps before the interrupted question
+    coverage:
+      - kind: kap
+        test: tests/scenarios/compaction-cache-recovery.test.ts
+        case: keeps the pending correction across a crash during a question, a smaller window and another restart
+
+  - id: A15
+    operation: Keep the pending correction and resume the completed summary across restart after a window-squeezed summary was truncated and retried
+    promise: keeps
+    coverage:
+      - kind: explicit
+        test: tests/e2e/scenarios/cache/compaction-protects-the-pending-prompt.spec.ts
 
   - id: B1
     operation: Switch the permission mode between two turns
@@ -197,12 +245,56 @@ entries:
         test: tests/e2e/scenarios/cache/reload-keeps-the-prefix.spec.ts
 
   - id: B9
-    operation: Turn an experimental feature on or off with /experiments in the middle of a session
+    operation: Turn a next-session experimental feature on or off with /experiments in the middle of a session
     promise: keeps
     coverage:
       - kind: kap
         test: tests/scenarios/prompt-cache.test.ts
-        case: turning an experimental feature off and reloading the session
+        case: turning a next-session experimental feature off and reloading the session
+
+  - id: B10
+    operation: Change the subagent model with /secondary-model between two turns
+    promise: keeps
+    coverage:
+      - kind: engine
+        test: packages/agent-core-v2/test/agent/loop/dynamicActiveTools.verify.test.ts
+        case: keeps the tool list when the subagent model pool changes between turns, and announces the new pool without resending the Agent description
+      - kind: engine
+        test: packages/agent-core-v2/test/harness/subagent-resume.test.ts
+        case: resumes a child with its own history and original model after the default changes
+
+  - id: B11
+    operation: Change the Read limits, or disable or enable a tool, in the configuration in the middle of a session
+    promise: keeps
+    coverage:
+      - kind: engine
+        test: packages/agent-core-v2/test/agent/loop/dynamicActiveTools.verify.test.ts
+        case: keeps the Read tool description when the Read limits change between turns, without a description reminder
+      - kind: engine
+        test: packages/agent-core-v2/test/agent/loop/dynamicActiveTools.verify.test.ts
+        case: keeps the tool list when a tool is disabled and enabled again in the configuration
+
+  - id: B12
+    operation: A catalog refresh changes thinking support, the context window, or image/video input without changing the tool list
+    promise: keeps
+    coverage:
+      - kind: engine
+        test: packages/agent-core-v2/test/agent/loop/dynamicActiveTools.verify.test.ts
+        case: keeps the prefix when a model catalog refresh changes the thinking support or the context window of the session model
+      - kind: engine
+        test: packages/agent-core-v2/test/agent/loop/dynamicActiveTools.verify.test.ts
+        case: keeps the tool list when a model catalog refresh gives the session model
+
+  - id: B13
+    operation: A catalog refresh adds select_tools to the session model's tool list
+    promise: breaks
+    break:
+      at: header
+      reason: a model catalog refresh added a tool to the request
+    coverage:
+      - kind: engine
+        test: packages/agent-core-v2/test/agent/loop/dynamicActiveTools.verify.test.ts
+        case: breaks the prefix once when a catalog refresh adds select_tools for dynamically_loaded_tools
 
   - id: C1
     operation: An MCP server adds a tool in the middle of a session
@@ -256,17 +348,36 @@ entries:
       - kind: kap
         test: tests/scenarios/prompt-cache.test.ts
         case: enabling a plugin
-    gap: An E2E scenario needs a way to install a plugin into the scenario's home and a plugins action.
+    gap: The plugin skill scenario enables a plugin and then starts a new session. Only the KAP test checks the next request in the same session.
 
   - id: C8
     operation: Send an image or a video with a prompt, or let the model read a media file, then continue the conversation
     promise: keeps
-    gap: No scenario sends media yet. Needs an attachment action and a fake model that takes image parts; check the history across a restart, a failed upload the product retries, and a switch to a model without image input and back.
+    coverage:
+      - kind: engine
+        test: packages/agent-core-v2/test/integration/conversation/randomSequences/grammar.ts
+        case: prompt with an image
+      - kind: implicit
+        test: tests/e2e/scenarios/files/attached-image-reaches-the-model.spec.ts
+      - kind: implicit
+        test: tests/e2e/scenarios/files/pasted-image-reaches-the-model.spec.ts
+    gap: The attachment and paste scenarios keep an image across restart. They do not cover video, ReadMediaFile, upload retries or switching to a text-only model and back.
 
   - id: C9
-    operation: An SDK client registers or removes its own tool in the middle of a session
-    promise: unknown
-    gap: Find out whether a tool registered in the middle of a session joins the tool list, which breaks the prefix, or is announced the way C1 announces new MCP tools. No test registers a tool after the first request.
+    operation: A program that embeds the engine registers or removes its own tool in the middle of a session
+    promise: keeps
+    coverage:
+      - kind: engine
+        test: packages/agent-core-v2/test/agent/loop/dynamicActiveTools.verify.test.ts
+        case: keeps the tool list when a user tool is registered or removed between turns, and tells the model each time
+
+  - id: C10
+    operation: External hooks block a tool call, change what it returns or add context to a prompt, then the conversation goes on across a restart
+    promise: keeps
+    coverage:
+      - kind: engine
+        test: packages/agent-core-v2/test/integration/conversation/randomSequences/runner.ts
+        case: hookResults
 
   - id: D1
     operation: Approve, approve for the session, reject or reject with feedback, then continue
@@ -362,17 +473,22 @@ entries:
 
   - id: D10
     operation: The model service rejects a request because of its message structure, and the product retries it with a strictly repaired history
-    promise: unknown
-    gap: Find out whether the requests after the retry go back to the history the product sent before the rejection. No test makes the model service reject the structure of a request.
+    promise: keeps
+    coverage:
+      - kind: engine
+        test: packages/agent-core-v2/test/agent/llmRequester/llmRequester.test.ts
+        case: keeps the prompt cache prefix when the model service rejects the message structure and the strict retry resends a well-formed history
+    gap: The test covers a history the strict repair leaves as it is. The repair changes a history only when it holds repeated tool call ids, two assistant messages in a row or a first message that is not the user's; the product rewrites repeated ids when they arrive and no known path writes the other two, so only a session written by an older version should reach it. No test builds such a history.
 
   - id: E1
     operation: Write or change AGENTS.md in the middle of a session
     promise: keeps
     coverage:
+      - kind: explicit
+        test: tests/e2e/scenarios/cache/agents-md-written-mid-session-keeps-the-prefix.spec.ts
       - kind: kap
         test: tests/scenarios/prompt-cache.test.ts
         case: writing AGENTS.md into the workspace
-    gap: The product notices the new file only once its file watch fires, which can come after the next request or be lost across a restart, so no scenario can show yet that the product took the file in before comparing prefixes. Add the E2E scenario once the product checks for changed instruction files before each request.
 
   - id: E2
     operation: Change and add workspace files outside the product between two turns
@@ -416,10 +532,10 @@ entries:
     promise: keeps
     coverage:
       - kind: engine
-        test: packages/agent-core-v2/test/agent/workdirMove/workdirMove.test.ts
+        test: packages/agent-core-v2/test/features/worktree/agent/workdirMove.test.ts
       - kind: engine
         test: packages/node-sdk/test/worktree-session-move.test.ts
-    gap: Needs a workspace.git setup and a worktree action on TUI.
+    gap: The worktree scenario creates a new session. Moving the current session between turns is covered only below the UI.
 
   - id: E8
     operation: The organization's managed instructions change, then the session resumes
@@ -431,6 +547,20 @@ entries:
       - kind: engine
         test: packages/agent-core-v2/test/app/managedPolicy/managedDelivery.test.ts
         case: sends updated managed instructions on resume instead of the old snapshot
+
+  - id: E9
+    operation: Switch between a business and a personal workspace while a session is open, then continue it
+    promise: keeps
+    coverage:
+      - kind: engine
+        test: packages/agent-core-v2/test/project/sessionLifecycle/businessSystemPromptSnapshot.test.ts
+        case: rebuilds a byte-identical system prompt for an open session after the business workspace changes
+      - kind: engine
+        test: packages/agent-core-v2/test/project/sessionLifecycle/businessSystemPromptSnapshot.test.ts
+        case: captures once per new session, including lazy sessions, and isolates existing sessions from refreshes
+      - kind: engine
+        test: packages/agent-core-v2/test/project/sessionLifecycle/businessSystemPromptSnapshot.test.ts
+        case: restores persisted snapshots across restart and freezes legacy sessions without one to null
 
   - id: F1
     operation: Two clients follow the same session
@@ -463,7 +593,7 @@ sources:
   - kind: resolver
     name: agent-media-tools
     affects: request
-    entries: [B3, C8]
+    entries: [B3, B13, C8]
 
   - kind: resolver
     name: agent-request-metadata
@@ -483,7 +613,7 @@ sources:
   - kind: resolver
     name: tool-select
     affects: request
-    entries: [C3]
+    entries: [B13, C3]
 
   - kind: recovery
     name: createStructureRecovery
@@ -514,9 +644,9 @@ sources:
 
   - kind: rebuild
     name: replaceHistory compaction
-    file: packages/agent-core-v2/src/agent/fullCompaction/fullCompactionService.ts
+    file: packages/agent-core-v2/src/features/compaction/fullCompactionService.ts
     affects: request
-    entries: [A3, A4, A7]
+    entries: [A3, A4, A7, A14, A15]
 
   - kind: rebuild
     name: replaceHistory fork
@@ -529,6 +659,16 @@ sources:
     file: packages/agent-core-v2/src/agent/loop/journal.ts
     affects: request
     entries: [A1, A6, A9]
+
+  - kind: record
+    name: auto_review.ancestry_recorded
+    affects: nothing
+    reason: Snapshots ancestor authorization for the separate Auto Review request; the main agent's history and tools are unchanged.
+
+  - kind: record
+    name: auto_review.decision
+    affects: nothing
+    reason: Audit record of a review outcome; the tool outcome reaches the model only through context records.
 
   - kind: record
     name: changeNotifier.snapshot
@@ -553,7 +693,7 @@ sources:
   - kind: record
     name: context.apply_compaction
     affects: request
-    entries: [A3, A4]
+    entries: [A3, A4, A7, A14, A15]
 
   - kind: record
     name: context.clear
@@ -776,26 +916,6 @@ sources:
     entries: [D8]
 
   - kind: record
-    name: token_counting.measured
-    affects: request
-    entries: [A4]
-
-  - kind: record
-    name: token_counting.rebased
-    affects: request
-    entries: [A4]
-
-  - kind: record
-    name: token_counting.truncated
-    affects: request
-    entries: [A4]
-
-  - kind: record
-    name: token_counting.turn_recorded
-    affects: request
-    entries: [A4]
-
-  - kind: record
     name: tool_select.initialized
     affects: request
     entries: [C3]
@@ -833,7 +953,7 @@ sources:
   - kind: record
     name: tools.update_store
     affects: request
-    gap: The todo list decides when the product reminds the model of it. No test restores a session that has a todo list and compares the request with the reminder.
+    entries: [A9]
 
   - kind: record
     name: tower_mode.enter
@@ -1053,8 +1173,7 @@ sources:
   - kind: command
     name: secondary-model
     affects: request
-    entries: [D7]
-    gap: No scenario switches the secondary model between two subagent runs.
+    entries: [D7, B10]
 
   - kind: command
     name: sessions
@@ -1119,7 +1238,7 @@ sources:
   - kind: command
     name: workspace
     affects: request
-    gap: No scenario switches between a business and a personal workspace in the middle of a session; the business system prompt is captured once per session, so the open session should keep its prefix.
+    entries: [E9]
 
   - kind: command
     name: worktree
@@ -1132,6 +1251,11 @@ sources:
     entries: [B1]
 
   - kind: config
+    name: autoReview
+    affects: nothing
+    reason: Model, thinking effort, and deadline for the separate Auto Review request; main loop requests are unchanged.
+
+  - kind: config
     name: background
     affects: nothing
     reason: Background task timeouts and print-mode limits; none of it is part of a request.
@@ -1140,6 +1264,11 @@ sources:
     name: builtinProductSkills
     affects: request
     entries: [C4]
+
+  - kind: config
+    name: cloudInstructions
+    affects: request
+    gap: The setting is read only when the main agent binds, so changing it in the middle of a session leaves that session's system prompt as it was bound; the next new session starts with the bundled or the cloud built-in instructions accordingly. No scenario toggles it yet.
 
   - kind: config
     name: cron
@@ -1184,7 +1313,7 @@ sources:
   - kind: config
     name: hooks
     affects: request
-    gap: External hooks can add context to the history. No cache test runs a hook that adds context and then restarts.
+    entries: [C10]
 
   - kind: config
     name: hosts
@@ -1194,7 +1323,7 @@ sources:
   - kind: config
     name: identity
     affects: request
-    gap: The display name goes into the system prompt as the product name. No test changes the identity between two turns.
+    gap: The product name in the system prompt comes from the identity frozen when the app starts, so changing it in the middle of a session does not reach the request. After a restart the new name changes the system prompt and the next request breaks once at the header; only a KAP scenario can restart with a new name, and none does yet.
 
   - kind: config
     name: image
@@ -1219,13 +1348,12 @@ sources:
   - kind: config
     name: modelCatalog
     affects: request
-    entries: [B3]
-    gap: A catalog refresh can change the model settings a session uses. No test refreshes the catalog in the middle of a session.
+    entries: [B3, B12, B13]
 
   - kind: config
     name: models
     affects: request
-    entries: [B3, B4]
+    entries: [B3, B4, B12, B13]
 
   - kind: config
     name: permission
@@ -1238,19 +1366,29 @@ sources:
     entries: [B3]
 
   - kind: config
+    name: providerRegistries
+    affects: request
+    entries: [B3]
+
+  - kind: config
     name: read
     affects: request
-    gap: The limits change what the Read tool returns and how its parameters are described. No test changes them in the middle of a session.
+    entries: [B11]
 
   - kind: config
     name: secondaryModel
     affects: request
-    entries: [D7]
+    entries: [D7, B10]
 
   - kind: config
     name: services
     affects: nothing
     reason: Endpoints and credentials of the sign-in services; they decide where to sign in and go in request headers.
+
+  - kind: config
+    name: skills
+    affects: request
+    entries: [C4]
 
   - kind: config
     name: subagent
@@ -1280,7 +1418,7 @@ sources:
   - kind: config
     name: tools
     affects: request
-    gap: Enabling or disabling a tool changes the tool list. No scenario changes it in the middle of a session.
+    entries: [B11]
 
   - kind: config
     name: updateChannel

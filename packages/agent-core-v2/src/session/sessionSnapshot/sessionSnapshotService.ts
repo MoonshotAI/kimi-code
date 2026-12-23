@@ -1,6 +1,4 @@
 import { Disposable } from '#/_base/di/lifecycle';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
-import { LifecycleScope } from '#/app/scopes';
 import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
 
 import {
@@ -65,11 +63,3 @@ export class SessionSnapshotService extends Disposable implements ISessionSnapsh
     return value;
   }
 }
-
-registerScopedService(
-  LifecycleScope.Session,
-  ISessionSnapshotService,
-  SessionSnapshotService,
-  ScopeActivation.OnScopeCreated,
-  'sessionSnapshot',
-);

@@ -1,11 +1,13 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
+import { clearTimeout, setTimeout } from 'node:timers';
 
 import { afterAll, afterEach, aroundEach, beforeEach, type TestContext, vi } from 'vitest';
 
+import { TestkitError } from '#/errors';
 import { isolateProcessEnv } from '#/fixtures/env';
-import { osHomeEnv } from '#/fixtures/home';
+import { osHomeEnv, REMOVE_RETRY_BUDGET_MS, removeDirectory, UNUSUAL_PATH_PART } from '#/fixtures/home';
 import { installNetworkGuard, type NetworkGuardOptions } from '#/fixtures/network';
 
 export interface IsolatedTestProcessOptions {
@@ -16,20 +18,43 @@ export interface IsolatedTestProcessOptions {
 
 export function useIsolatedTestProcess(options: IsolatedTestProcessOptions = {}): void {
   const systemTemp = tmpdir();
-  const root = mkdtempSync(join(realpathSync(systemTemp), 'testkit-process-'));
-  const temp = mkdtempSync(join(systemTemp, 'tk-'));
+  const resolvedTemp = realpathSync.native(systemTemp);
+  const root = mkdtempSync(join(resolvedTemp, `testkit-process${UNUSUAL_PATH_PART}-`));
+  const temp = mkdtempSync(join(process.platform === 'win32' ? resolvedTemp : systemTemp, `tk${UNUSUAL_PATH_PART}-`));
   const homeEnv = osHomeEnv(root);
   for (const appData of [homeEnv.APPDATA, homeEnv.LOCALAPPDATA]) mkdirSync(appData, { recursive: true });
   const tempEnv = { TMPDIR: temp, TMP: temp, TEMP: temp };
   const restoreEnv = isolateProcessEnv({ keep: options.keep, set: { ...homeEnv, ...tempEnv, ...options.set } });
-  afterAll(() => {
+  afterAll(async () => {
     restoreEnv();
-    for (const dir of [temp, root]) rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+    const removals = await Promise.allSettled([removeProcessDirectory(temp), removeProcessDirectory(root)]);
+    const errors: unknown[] = [];
+    for (const result of removals) {
+      if (result.status === 'rejected') errors.push(result.reason);
+    }
+    if (errors.length === 1) throw errors[0];
+    if (errors.length > 1) {
+      throw new TestkitError(errors.map(String).join('\n'), { cause: new AggregateError(errors) });
+    }
   });
   useNetworkGuard(options.network);
   beforeEach(restoreStubs);
   afterEach(restoreStubs);
   afterEach(failPassingRetry);
+}
+
+async function removeProcessDirectory(path: string): Promise<void> {
+  let firstError: string | undefined;
+  const pending = setTimeout(() => {
+    const detail = firstError ? `first error: ${firstError}` : 'first removal still pending';
+    process.stderr.write(`testkit: still removing ${basename(path)} after ${REMOVE_RETRY_BUDGET_MS} ms (${detail})\n`);
+  }, REMOVE_RETRY_BUDGET_MS);
+  pending.unref();
+  try {
+    await removeDirectory(path, error => { firstError = error.code ?? error.name; });
+  } finally {
+    clearTimeout(pending);
+  }
 }
 
 function restoreStubs(): void {

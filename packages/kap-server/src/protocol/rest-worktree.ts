@@ -8,12 +8,23 @@ import {
   worktreeSetupRequestSchema,
 } from './worktree';
 
+export const worktreeUnavailableReasonSchema = z.enum([
+  'not_git_repo',
+  'repo_subdirectory',
+  'invalid_git_metadata',
+  'empty_repo',
+  'git_unavailable',
+  'git_check_failed',
+]);
+export type WorktreeUnavailableReason = z.infer<typeof worktreeUnavailableReasonSchema>;
+
 export const workspaceGitBranchesResponseSchema = z.object({
   is_repo: z.boolean(),
   head_branch: z.string().min(1).optional(),
   dirty: z.boolean(),
   remotes: z.array(z.string().min(1)),
   branches: z.array(gitBranchSchema),
+  worktree_unavailable_reason: worktreeUnavailableReasonSchema.optional(),
 });
 export type WorkspaceGitBranchesResponse = z.infer<typeof workspaceGitBranchesResponseSchema>;
 

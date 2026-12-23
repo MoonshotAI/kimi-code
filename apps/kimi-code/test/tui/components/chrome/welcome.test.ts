@@ -116,6 +116,7 @@ describe('WelcomeComponent', () => {
 
   it('adds a Worktree line under Directory only inside a worktree', () => {
     vi.stubEnv('HOME', '/Users/me');
+    vi.stubEnv('USERPROFILE', '/Users/me');
     const text = (state: AppState) =>
       new WelcomeComponent(state)
         .render(120)

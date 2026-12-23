@@ -14,11 +14,14 @@ import { IFeatureManager } from '@moonshot-ai/agent-core-v2/app/feature/featureM
 import { getLiveSessionById } from '@moonshot-ai/agent-core-v2/app/sessionManager/sessionLookup';
 import { ITelemetryService } from '@moonshot-ai/agent-core-v2/app/telemetry/telemetry';
 import { IAgentLoopService } from '@moonshot-ai/agent-core-v2/agent/loop/loop';
+import { ISessionSkillCatalog } from '@moonshot-ai/agent-core-v2/features/skill/session/skillCatalog';
 import { IAgentLifecycleService } from '@moonshot-ai/agent-core-v2/session/agentLifecycle/agentLifecycle';
 import { IWireService } from '@moonshot-ai/agent-core-v2/wire/wire';
 import { streamLlmRequest } from '@moonshot-ai/core/llm/stream';
+import { createModelCatalog } from '@moonshot-ai/testkit/services';
 import { deferred, slashPathOf } from '@moonshot-ai/testkit/fixtures';
 import {
+  askUserQuestion,
   bash,
   call,
   createFakeModel,
@@ -26,25 +29,38 @@ import {
   reply,
   say,
   think,
+  write,
   type FakeModel,
   type ScriptedStep,
 } from '@moonshot-ai/testkit/model';
 import {
   resetModelsDevUpstreamForTest,
   setModelsDevUpstreamForTest,
-} from '@moonshot-ai/agent-core-v2/app/kosongConfig/modelsDevUpstream';
+} from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/modelsDevUpstream';
 
 import type { Klient } from '../../src/index.js';
 import type { KlientChannel } from '../../src/core/channel.js';
 import type { TestEngine } from './engine.js';
-import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/provider-catalog/providerCatalogService';
+import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/providerCatalogService';
 
 export interface KlientConformanceTarget {
   readonly klient: Klient;
   readonly app: TestEngine['app'];
   readonly call: KlientChannel['call'];
   readonly stream: KlientChannel['stream'];
+  readonly listen: KlientChannel['listen'];
   cleanup(): Promise<void>;
+}
+
+async function createConfSkillWorkDir(prefix: string): Promise<string> {
+  const workDir = await mkdtemp(join(tmpdir(), prefix));
+  const skillDir = join(workDir, '.kimi-code', 'skills', 'conf-skill');
+  await mkdir(skillDir, { recursive: true });
+  await writeFile(
+    join(skillDir, 'SKILL.md'),
+    '---\nname: conf-skill\ndescription: conformance fixture skill\n---\n\n# Conf body\n',
+  );
+  return workDir;
 }
 
 async function waitFor(predicate: () => boolean, timeoutMs: number): Promise<void> {
@@ -62,6 +78,7 @@ async function startScriptedEventsSession(
   target: KlientConformanceTarget,
   modelId: string,
   script: readonly ScriptedStep[],
+  workDir: string = process.cwd(),
 ): Promise<{ readonly model: FakeModel; readonly sessionId: string }> {
   await target.klient.global.kosong.addProvider({
     id: modelId,
@@ -74,7 +91,7 @@ async function startScriptedEventsSession(
   const model = createFakeModel();
   model.route(modelId, () => true).script(...script);
   vi.stubGlobal('fetch', model.fetch);
-  const created = await target.klient.global.sessions.create({ workDir: process.cwd() });
+  const created = await target.klient.global.sessions.create({ workDir });
   const agent = target.klient.session(created.id).agent('main');
   await agent.setModel(modelId);
   return { model, sessionId: created.id };
@@ -297,6 +314,50 @@ export function defineKlientConformance(
       }
     });
 
+    it('stops a skill prompt by prompt id while the session skill catalog is still loading without queueing it', async () => {
+      const workDir = await createConfSkillWorkDir('klient-conf-skill-cancel-');
+      try {
+        const created = await target.klient.global.sessions.create({ workDir });
+        try {
+          const agent = target.klient.session(created.id).agent('main');
+          await agent.getContext();
+          const live = getLiveSessionById(target.app.accessor, created.id)!;
+          const catalog = live.accessor.get(ISessionSkillCatalog);
+          await catalog.ready;
+          const loaded = catalog.ready;
+          const entered = deferred();
+          const release = deferred();
+          Object.defineProperty(catalog, 'ready', {
+            get: () => {
+              entered.resolve();
+              return release.promise;
+            },
+            configurable: true,
+          });
+          try {
+            const launching = agent.promptWithSkills({
+              input: [{ type: 'text', text: 'Run the fixture skill.' }],
+              skills: [{ name: 'conf-skill' }],
+              promptId: 'conf-skill-cancelled',
+            });
+            await entered.promise;
+            await agent.cancel({ promptId: 'conf-skill-cancelled' });
+            release.resolve();
+            await expect(launching).rejects.toThrow();
+            const loop = live.accessor.get(IAgentLifecycleService).handleOf('main')!.accessor.get(IAgentLoopService);
+            expect(loop.promptSnapshot('conf-skill-cancelled')).toBeUndefined();
+          } finally {
+            release.resolve();
+            Object.defineProperty(catalog, 'ready', { value: loaded, configurable: true, writable: true });
+          }
+        } finally {
+          await target.klient.session(created.id).close();
+        }
+      } finally {
+        await rm(workDir, { recursive: true, force: true });
+      }
+    });
+
     it('promptWithSkills submits skills, args, and steerIfActive on every transport', async () => {
       const workDir = await mkdtemp(join(tmpdir(), 'klient-conf-skill-submit-'));
       try {
@@ -321,24 +382,27 @@ export function defineKlientConformance(
             skills: [{ name: 'conf-skill', args: 'src/app.ts' }],
             steerIfActive: true,
           });
-          expect(launched).toMatchObject({ turn_id: 0, state: 'running' });
+          expect(launched).toMatchObject({ state: 'running', steered: false });
+          expect(launched).not.toHaveProperty('turn_id');
           expect(launched.prompt_id.length).toBeGreaterThan(0);
           expect(launched.created_at.length).toBeGreaterThan(0);
 
-          const { history } = await agent.getContext();
-          const bundled = history.find(
-            (message) => message.role === 'user' && message.origin?.kind === 'user',
-          );
-          expect(bundled?.origin).toMatchObject({
-            kind: 'user',
-            skillActivations: [{ skillName: 'conf-skill', skillArgs: 'src/app.ts' }],
+          await vi.waitFor(async () => {
+            const { history } = await agent.getContext();
+            const bundled = history.find(
+              (message) => message.role === 'user' && message.origin?.kind === 'user',
+            );
+            expect(bundled?.origin).toMatchObject({
+              kind: 'user',
+              skillActivations: [{ skillName: 'conf-skill', skillArgs: 'src/app.ts' }],
+            });
+            const texts = bundled?.content
+              .filter((part) => part.type === 'text')
+              .map((part) => part.text);
+            expect(texts?.[0]).toContain('# Conf body');
+            expect(texts?.[0]).toContain('ARGUMENTS: src/app.ts');
+            expect(texts?.[1]).toBe('Run the fixture skill.');
           });
-          const texts = bundled?.content
-            .filter((part) => part.type === 'text')
-            .map((part) => part.text);
-          expect(texts?.[0]).toContain('# Conf body');
-          expect(texts?.[0]).toContain('ARGUMENTS: src/app.ts');
-          expect(texts?.[1]).toBe('Run the fixture skill.');
         } finally {
           await target.klient.session(created.id).close();
         }
@@ -478,21 +542,25 @@ export function defineKlientConformance(
       }
     });
 
-    it('keeps a credential binding edited while the registry response is in flight', async () => {
+    it('keeps a registry credential edited while the registry response is in flight', async () => {
       const { config, kosong } = target.klient.global;
-      const domains = ['providers', 'models', 'defaultModel', 'defaultProvider', 'thinking'];
+      const domains = ['providers', 'providerRegistries', 'models', 'defaultModel', 'defaultProvider', 'thinking'];
       const before = Object.fromEntries(
         await Promise.all(domains.map(async (domain) => [
           domain, (await config.inspect(domain)).userValue,
         ])),
       );
-      const url = 'https://registry.example.test/api.json';
-      const source = { kind: 'apiJson', url, apiKey: '' };
-      const provider = { type: 'openai', baseUrl: 'https://owned.example.test/v1', source };
+      const catalog = createModelCatalog();
+      const url = catalog.url;
+      const baseUrl = 'https://owned.example.test/v1';
+      catalog.providers({
+        owned: { id: 'owned', name: 'Owned', type: 'openai', api: baseUrl, models: { m1: { id: 'm1' } } },
+      });
       try {
         await config.replaceSections({
           sections: {
-            providers: { owned: { ...provider, apiKeyEnv: 'FIRST_EXAMPLE_KEY' } },
+            providerRegistries: { owned: { url, apiKey: 'first-example-key' } },
+            providers: { owned: { type: 'openai', baseUrl, registry: 'owned' } },
             models: {},
             defaultModel: undefined,
             defaultProvider: undefined,
@@ -500,28 +568,22 @@ export function defineKlientConformance(
           },
         });
         setModelsDevUpstreamForTest({
-          fetchImpl: async () => {
+          fetchImpl: async (input, init) => {
             await config.set({
-              domain: 'providers',
-              patch: { owned: { apiKeyEnv: 'SECOND_EXAMPLE_KEY' } },
+              domain: 'providerRegistries',
+              patch: { owned: { apiKey: 'second-example-key' } },
             });
-            return Response.json({
-              owned: {
-                id: 'owned',
-                name: 'Owned',
-                type: 'openai',
-                api: provider.baseUrl,
-                models: { m1: { id: 'm1' } },
-              },
-            });
+            return catalog.fetch(input, init);
           },
         });
         await kosong.importCustomRegistry({ url, setDefaultWhenUnset: false });
+        catalog.verify();
         await config.reload();
-        const providers = await config.inspect<Record<string, { apiKeyEnv?: string }>>('providers');
-        expect(providers.userValue?.['owned']?.apiKeyEnv).toBe('SECOND_EXAMPLE_KEY');
+        const registries = await config.inspect<Record<string, { apiKey?: string }>>('providerRegistries');
+        expect(registries.userValue?.['owned']?.apiKey).toBe('second-example-key');
       } finally {
         resetModelsDevUpstreamForTest();
+        await catalog.close();
         await config.replaceSections({ sections: before });
       }
     });
@@ -1135,10 +1197,13 @@ export function defineKlientConformance(
       const loop = lifecycle.handleOf(agentId)!.accessor.get(IAgentLoopService);
       const entered = deferred();
       const release = deferred();
-      const hold = loop.hooks.onBeforeSubmitPrompt.register('hold-test-prompt', async (_context, next) => {
-        entered.resolve();
-        await release.promise;
-        await next();
+      const hold = loop.addLoopHook({
+        id: 'hold-test-prompt',
+        point: 'turn.starting',
+        hook: async () => {
+          entered.resolve();
+          await release.promise;
+        },
       });
       const first = agent.prompt({ input: [{ type: 'text', text: 'Start a turn.' }] });
       try {
@@ -1147,9 +1212,7 @@ export function defineKlientConformance(
           input: [{ type: 'text', text: 'Reject this while active.' }],
           rejectIfBusy: true,
         })).rejects.toMatchObject({ code: 40001, details: { code: 'turn.agent_busy' } });
-        expect(loop.snapshot().queue).toMatchObject([
-          { role: 'user', content: [{ type: 'text', text: 'Start a turn.' }] },
-        ]);
+        expect(loop.canDispatchImmediately()).toBe(false);
       } finally {
         hold.dispose();
         release.resolve();
@@ -1172,12 +1235,170 @@ export function defineKlientConformance(
           input: [{ type: 'text', text: 'first' }],
           promptId: 'submission-1',
         });
-        expect(first).toEqual({ turn_id: 0 });
+        expect(first).toEqual({ prompt_id: 'submission-1', submitted: true, accepted_as: 'turn' });
         const second = await agent.prompt({
           input: [{ type: 'text', text: 'duplicate' }],
           promptId: 'submission-1',
         });
-        expect(second === undefined || typeof second.turn_id === 'number').toBe(true);
+        expect(second.submitted).toBe(true);
+        expect(typeof second.prompt_id).toBe('string');
+      } finally {
+        await target.klient.session(created.id).close();
+      }
+    });
+
+    it('lists, announces and settles an approval and two questions, and reports what the session waits for', async () => {
+      const modelId = 'conf-interactions-model';
+      const workDir = await mkdtemp(join(tmpdir(), `klient-conf-interactions-${transport}-`));
+      const question = { question: 'Which color?', header: 'Color', options: [{ label: 'Red', description: 'warm' }, { label: 'Blue', description: 'cold' }] };
+      const { model, sessionId } = await startScriptedEventsSession(
+        target,
+        modelId,
+        [
+          write({ path: join(workDir, 'note.txt'), content: 'approved text' }),
+          askUserQuestion({ questions: [question] }),
+          askUserQuestion({ questions: [question] }),
+          say('done'),
+        ],
+        workDir,
+      );
+      const session = target.klient.session(sessionId);
+      const agent = session.agent('main');
+      const pending: string[][] = [];
+      const resolved: Array<{ id: string; response: unknown }> = [];
+      const heardBeforeLeaving: string[] = [];
+      const ended = deferred();
+      const leaving = session.events.on('interactions.resolved', ({ id }) => heardBeforeLeaving.push(id));
+      const subscriptions = [
+        leaving,
+        session.events.on('interactions.changed', (list) => pending.push(list.map(({ kind }) => kind))),
+        session.events.on('interactions.resolved', ({ id, response }) => resolved.push({ id, response })),
+        agent.events.on('turn.ended', () => ended.resolve()),
+      ];
+      const nextOf = async <T>(list: () => Promise<readonly T[]>): Promise<T> => {
+        let items: readonly T[] = [];
+        await vi.waitFor(async () => {
+          items = await list();
+          expect(items).toHaveLength(1);
+        }, { timeout: 5_000 });
+        return items[0]!;
+      };
+      try {
+        await agent.setPermission('manual');
+        expect(await session.status()).toBe('idle');
+        await agent.prompt({ input: [{ type: 'text', text: 'write it' }] });
+
+        const approval = await nextOf(() => session.approvals.list()) as { id: string; toolName: string };
+        expect(approval.toolName).toBe('Write');
+        expect(await session.status()).toBe('awaiting_approval');
+        expect(await session.questions.list()).toEqual([]);
+        await session.approvals.decide('not-a-pending-id', { decision: 'approved' });
+        expect(await session.approvals.list()).toHaveLength(1);
+        await session.approvals.decide(approval.id, { decision: 'approved' });
+
+        const first = await nextOf(() => session.questions.list()) as { id: string; questions: readonly { question: string }[] };
+        expect(first.questions.map((item) => item.question)).toEqual(['Which color?']);
+        await vi.waitFor(() => expect(heardBeforeLeaving).toEqual([approval.id]));
+        leaving.dispose();
+        expect(await session.status()).toBe('awaiting_question');
+        expect(await session.approvals.list()).toEqual([]);
+        expect((await session.interactions.list('question')).map(({ id }) => id)).toEqual([first.id]);
+        expect(await session.interactions.list('approval')).toEqual([]);
+        await session.questions.answer(first.id, { answers: { 'Which color?': 'Blue' } });
+
+        const second = await nextOf(async () => (await session.questions.list() as readonly { id: string }[]).filter(({ id }) => id !== first.id));
+        await session.questions.dismiss(second.id);
+        await ended.promise;
+
+        expect(await readFile(join(workDir, 'note.txt'), 'utf8')).toBe('approved text');
+        expect(model.request(2).texts('tool').at(-1)).toContain('Blue');
+        expect(resolved.map(({ id }) => id)).toEqual([approval.id, first.id, second.id]);
+        expect(heardBeforeLeaving).toEqual([approval.id]);
+        expect(resolved[0]?.response).toMatchObject({ decision: 'approved' });
+        expect(resolved[2]?.response).toBeNull();
+        expect(pending).toEqual([['approval'], [], ['question'], [], ['question'], []]);
+        await vi.waitFor(async () => {
+          expect(await session.status()).toBe('idle');
+        }, { timeout: 5_000 });
+        expect(Object.keys(await session.agents())).toEqual(['main']);
+      } finally {
+        for (const subscription of subscriptions) subscription.dispose();
+        await closeScriptedEventsSession(target, modelId, model, sessionId);
+        await rm(workDir, { recursive: true, force: true });
+      }
+    }, 20_000);
+
+    it('announces an archived and a restored session to a client that only follows the application', async () => {
+      const created = await target.klient.global.sessions.create({ workDir: process.cwd(), title: 'conformance archive' });
+      const session = target.klient.session(created.id);
+      const seen: string[] = [];
+      const subscriptions = [
+        target.klient.events.on('session.archived', ({ sessionId }) => seen.push(`archived ${sessionId}`)),
+        target.klient.events.on('session.restored', ({ sessionId }) => seen.push(`restored ${sessionId}`)),
+      ];
+      try {
+        await session.archive();
+        await vi.waitFor(() => expect(seen).toEqual([`archived ${created.id}`]));
+        expect(await target.klient.global.sessions.get(created.id)).toMatchObject({ archived: true });
+
+        expect(await session.restore()).toBe(true);
+        await vi.waitFor(() => expect(seen).toEqual([`archived ${created.id}`, `restored ${created.id}`]));
+        expect(await session.get()).toMatchObject({ archived: false, title: 'conformance archive' });
+      } finally {
+        for (const subscription of subscriptions) subscription.dispose();
+        await session.close();
+      }
+    });
+
+    it('replaces and clears one config domain and explains an experimental flag', async () => {
+      const { config, flags } = target.klient.global;
+      try {
+        await config.replace({ domain: 'thinking', value: { enabled: true, effort: 'low' } });
+        await config.replace({ domain: 'thinking', value: { effort: 'high' } });
+        expect(await config.get('thinking')).toEqual({ effort: 'high' });
+      } finally {
+        await config.replace({ domain: 'thinking', value: undefined });
+      }
+      expect(await config.get('thinking')).not.toMatchObject({ effort: 'high' });
+
+      const [feature] = await flags.list();
+      expect(await flags.explain(feature!.id)).toEqual(feature);
+      expect(await flags.enabled(feature!.id)).toBe(feature!.enabled);
+      expect(await flags.explain('no-such-flag')).toBeUndefined();
+    });
+
+    it('rejects a scope, service or event that does not exist with the same wire code', async () => {
+      const created = await target.klient.global.sessions.create({ workDir: process.cwd() });
+      const sessionScope = { sessionId: created.id };
+      try {
+        await expect(target.call({ sessionId: 'no-such-session' }, 'sessionMetadata', 'read', [])).rejects.toMatchObject({ name: 'RPCError', code: 40404 });
+        await expect(target.call({ ...sessionScope, agentId: 'no-such-agent' }, 'agentProfileService', 'getModel', [])).rejects.toMatchObject({ name: 'RPCError', code: 40404 });
+        for (const [scope, service, method] of [
+          [{}, 'sessionApprovalService', 'listPending'],
+          [sessionScope, 'agentSkillService', 'activate'],
+          [sessionScope, 'agentLoopService', 'submit'],
+          [sessionScope, 'agentProfileService', 'getModel'],
+        ] as const) {
+          await expect(target.call(scope, service, method, [])).rejects.toMatchObject({ name: 'RPCError', code: 40001, message: expect.stringContaining(service) });
+        }
+
+        const failures: string[] = [];
+        const listen = (scope: Parameters<KlientChannel['listen']>[0], source: Parameters<KlientChannel['listen']>[1]) =>
+          target.listen(scope, source, () => undefined, (error) => failures.push(error.message));
+        const subscriptions = [
+          listen({ sessionId: 'no-such-session' }, { kind: 'stream', name: 'interactions' }),
+          listen({}, { kind: 'stream', name: 'interactions' }),
+          listen({}, { kind: 'emitter', service: 'configService', event: 'reload' }),
+          listen({}, { kind: 'emitter', service: 'configService', event: 'onNothing' }),
+        ];
+        await vi.waitFor(() => expect(failures).toHaveLength(4), { timeout: 5_000 });
+        expect(failures.toSorted()).toEqual([
+          'event not found: configService.onNothing',
+          'not an event property: reload',
+          'session not found: no-such-session',
+          'unknown event stream: interactions (core)',
+        ]);
+        for (const subscription of subscriptions) subscription.dispose();
       } finally {
         await target.klient.session(created.id).close();
       }

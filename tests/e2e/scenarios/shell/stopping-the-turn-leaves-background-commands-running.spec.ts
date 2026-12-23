@@ -30,8 +30,8 @@ scenario(
     await product.expectTask({ description, status: 'stopped' });
 
     const requests = model.requests('main');
-    expect(requests.map((request) => request.state)).toEqual(['finished', 'aborted', 'finished']);
-    expect(requests[2]?.userTextsSinceReply.join('\n')).toContain('type="task.killed"');
-    expect(requests[2]?.userTextsSinceReply.join('\n')).toContain(`${description} was stopped`);
+    expect(requests.map((request) => request.state), '停止回合取消当前请求，停止任务后再汇报').toEqual(['finished', 'aborted', 'finished']);
+    expect(requests[2]?.userTextsSinceReply.join('\n'), '单独停止后台命令时模型收到任务终止通知').toContain('type="task.killed"');
+    expect(requests[2]?.userTextsSinceReply.join('\n'), '任务终止通知说明是哪个命令被停止').toContain(`${description} was stopped`);
   },
 );

@@ -37,7 +37,6 @@ import {
   isMissingConfiguredModelError,
   ISessionTokenCountingService,
   ISessionUsageService,
-  lastUserMessage,
   MAIN_AGENT_ID,
   subscribeLegacyTurnEvents,
   toDisposable,
@@ -47,7 +46,7 @@ import {
   type Interaction,
   type ISessionScopeHandle,
 } from '@moonshot-ai/agent-core-v2';
-import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/provider-catalog/providerCatalogService';
+import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/providerCatalogService';
 
 import type {
   ApprovalRequest,
@@ -75,7 +74,7 @@ export interface SessionEventSink {
 }
 
 /**
- * The v2 approval payload (`agent-core-v2/src/agent/interaction/approval.ts` —
+ * The v2 approval payload (`agent-core-v2/src/features/interaction/approval.ts` —
  * the package index exports only the service identifier, not the model). A
  * superset of v1's `ApprovalRequest`: the extra id/sessionId fields are
  * stripped when the handler is fed, while agentId remains available.
@@ -89,9 +88,10 @@ interface ApprovalInteractionPayload {
   readonly toolName: string;
   readonly action: string;
   readonly display: ToolInputDisplay;
+  readonly approvalDetail?: ApprovalRequest['approvalDetail'];
 }
 
-/** The v2 question payload (`agent-core-v2/src/agent/interaction/question.ts`). */
+/** The v2 question payload (`agent-core-v2/src/features/interaction/question.ts`). */
 interface QuestionInteractionPayload {
   readonly id?: string;
   readonly turnId?: number;
@@ -167,7 +167,6 @@ export class SessionEventWiring {
     this.agentSubscriptions.set(agentId, [
       subscribeLegacyTurnEvents(bus, {
         agentId,
-        fallbackMessage: () => (loop === undefined ? undefined : lastUserMessage(loop.rawHistory())),
         isTurnEnding: () => loop?.snapshot().turn?.ending === true,
         snapshot: () => loop?.snapshot(),
         onEvent: (event) => {
@@ -231,6 +230,7 @@ export class SessionEventWiring {
         toolName: payload.toolName,
         action: payload.action,
         display: payload.display,
+        approvalDetail: payload.approvalDetail,
         sessionId: this.session.id,
         agentId: payload.agentId ?? interactionAgentId(interaction) ?? MAIN_AGENT_ID,
       });
@@ -327,7 +327,7 @@ export function readStatusModelContext(agent: IAgentScopeHandle): {
   try {
     modelSpec = modelAlias === '' ? undefined : profile.resolveModelContext().model;
   } catch (error) {
-    if (agent.id !== MAIN_AGENT_ID || !isMissingConfiguredModelError(error, modelAlias)) {
+    if (!isMissingConfiguredModelError(error, modelAlias)) {
       throw error;
     }
   }

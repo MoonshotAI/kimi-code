@@ -28,6 +28,8 @@ import type { Environment } from '#/environment/environment';
 import * as binaryInstall from '#/os/backends/node-local/tools/binaryInstall';
 import { stubRgProbe } from '../../../stubs';
 
+const hostPathsCarryDriveColons = process.platform === 'win32';
+
 vi.mock('tar', async (importOriginal) => {
   const actual = await importOriginal<typeof import('tar')>();
   return { ...actual, extract: vi.fn() };
@@ -424,6 +426,29 @@ describe('ensureRgPath download branch', () => {
 
     await expect(ensureRgPath(noRgProbe(), { shareDir: fakeShare })).rejects.toThrow(/on PATH/);
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('installs rg.exe from the downloaded Windows zip', async () => {
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    const payload = Buffer.from('MZ fake ripgrep');
+    const zip = new ZipFile();
+    zip.addBuffer(payload, 'ripgrep-15.0.0-x86_64-pc-windows-msvc/rg.exe');
+    zip.end();
+    const chunks: Buffer[] = [];
+    for await (const chunk of zip.outputStream) chunks.push(Buffer.from(chunk as Buffer));
+    vi.spyOn(
+      await import('#/os/backends/node-local/tools/binaryArchive'),
+      'verifyBinaryArchiveChecksum',
+    ).mockResolvedValue();
+    const fetchMock = vi.fn().mockResolvedValue(new Response(Buffer.concat(chunks)));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const resolution = await ensureRgPath(noRgProbe(), { shareDir: fakeShare, allowCachedFallback: true });
+
+    const installed = join(fakeShare, 'bin', 'rg.exe');
+    expect(fetchMock.mock.calls[0]?.[0]).toMatch(/ripgrep-15\.0\.0-x86_64-pc-windows-msvc\.zip$/);
+    expect(resolution).toEqual({ path: installed, source: 'share-bin-downloaded' });
+    expect(readFileSync(installed)).toEqual(payload);
   });
 
   it('surfaces a network error when fetch rejects', async () => {
@@ -897,7 +922,7 @@ describe('ensureRgPath OpenHarmony branch', () => {
     expect(statSync(cached).mode & 0o777).toBe(expectedInstalledRgMode(savedPlatform));
   });
 
-  it('self-signs an unsigned rg found on PATH into the share bin without modifying PATH', async () => {
+  it.skipIf(hostPathsCarryDriveColons)('self-signs an unsigned rg found on PATH into the share bin without modifying PATH', async () => {
     const pathDir = join(fakeShare, 'system-bin');
     mkdirSync(pathDir, { recursive: true });
     const systemRg = join(pathDir, 'rg');
@@ -984,7 +1009,7 @@ describe('ensureRgPath OpenHarmony branch', () => {
     });
   });
 
-  it('reuses the signed share-bin cache on subsequent calls when PATH rg stays unsigned', async () => {
+  it.skipIf(hostPathsCarryDriveColons)('reuses the signed share-bin cache on subsequent calls when PATH rg stays unsigned', async () => {
     const pathDir = join(fakeShare, 'system-bin');
     mkdirSync(pathDir, { recursive: true });
     const systemRg = join(pathDir, 'rg');
@@ -1005,7 +1030,7 @@ describe('ensureRgPath OpenHarmony branch', () => {
     expect(readFileSync(cached)).toEqual(signedOnce);
   });
 
-  it('shares a single self-signing install across concurrent calls for an unsigned PATH rg', async () => {
+  it.skipIf(hostPathsCarryDriveColons)('shares a single self-signing install across concurrent calls for an unsigned PATH rg', async () => {
     const pathDir = join(fakeShare, 'system-bin');
     mkdirSync(pathDir, { recursive: true });
     const systemRg = join(pathDir, 'rg');
@@ -1028,7 +1053,7 @@ describe('ensureRgPath OpenHarmony branch', () => {
     expect(installSpy).toHaveBeenCalledTimes(1);
   });
 
-  it('prefers an already-signed PATH rg over the signed share-bin cache', async () => {
+  it.skipIf(hostPathsCarryDriveColons)('prefers an already-signed PATH rg over the signed share-bin cache', async () => {
     const pathDir = join(fakeShare, 'system-bin');
     mkdirSync(pathDir, { recursive: true });
     const systemRg = join(pathDir, 'rg');

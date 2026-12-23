@@ -2,7 +2,7 @@ export const WIRE_MANIFEST = 'packages/agent-core-v2/docs/wire-manifest.d.ts';
 export const CONFIG_MANIFEST = 'packages/agent-core-v2/docs/config-manifest.toml';
 export const COMMAND_TABLES = [
   { file: 'apps/kimi-code/src/tui/commands/registry.ts', table: 'BUILTIN_SLASH_COMMANDS', surface: 'TUI' },
-  { file: 'packages/app-core/src/lib/slashCommands.ts', table: 'SLASH_COMMANDS', surface: 'Desktop and Web' },
+  { file: 'apps/desktop/src/renderer/core/lib/slashCommands.ts', table: 'SLASH_COMMANDS', surface: 'Desktop and Web' },
   { file: 'packages/acp-server/src/builtin-commands.ts', table: 'ACP_BUILTIN_SLASH_COMMANDS', surface: 'ACP' },
   { file: 'apps/vscode/src/handlers/slash-command.ts', table: 'HOST_COMMANDS', surface: 'VS Code' },
 ];
@@ -148,7 +148,7 @@ function recordSources(text, problems) {
   return names.map((name) => ({ kind: 'record', name, where: WIRE_MANIFEST }));
 }
 
-function configSources(text, problems) {
+export function configSources(text, problems) {
   const index = indexRows(text, CONFIG_MANIFEST, /^# Index \((\d+) sections\b/, '#   ', problems);
   if (index === undefined) return [];
   const names = index.rows.filter(([first]) => first !== '(overlay)').map(([name]) => name);
@@ -184,18 +184,28 @@ function commandSources(readText, problems) {
   return [...surfaces].map(([name, on]) => ({ kind: 'command', name, where: `on ${on.join(', ')}` }));
 }
 
-function tableNames(text, table) {
+export function tableNames(text, table, key = 'name') {
+  const elements = tableElements(text, table);
+  if (elements === undefined || elements.length === 0) return undefined;
+  const names = elements.map((element) => (element.raw.startsWith('{') ? element.property(key) : element.string));
+  return names.includes(undefined) ? undefined : names.map((name) => name.replace(/^\//, ''));
+}
+
+export function tableElements(text, table) {
   if (text === undefined) return undefined;
   const mask = masked(text);
   const match = new RegExp(`\\bconst ${table}\\b[^=]*=[^[;]*\\[`).exec(mask);
-  const elements = match === null ? undefined : partsOf(mask, match.index + match[0].length - 1);
-  if (elements === undefined || elements.length === 0) return undefined;
-  const names = elements.map(([start, end]) => {
+  const parts = match === null ? undefined : partsOf(mask, match.index + match[0].length - 1);
+  return parts?.map(([start, end]) => {
     const offset = start + text.slice(start, end).search(/\S/);
-    if (text[offset] === '{') return stringProperty(text, mask, offset, 'name');
-    return /^\s*(['"])([^'"\\]+)\1\s*$/.exec(text.slice(start, end))?.[2];
+    const raw = text.slice(start, end).trim();
+    return {
+      raw,
+      string: /^(['"])([^'"\\]+)\1$/.exec(raw)?.[2],
+      identifier: /^[A-Za-z_$][\w$]*$/.test(raw) ? raw : undefined,
+      property: (name) => stringProperty(text, mask, offset, name),
+    };
   });
-  return names.includes(undefined) ? undefined : names.map((name) => name.replace(/^\//, ''));
 }
 
 function stringProperty(text, mask, open, key) {

@@ -1,8 +1,10 @@
-import type {
-  ContentPart as CoreContentPart,
-  Message as CoreMessage,
-  StreamedMessagePart as CoreStreamedMessagePart,
-  ToolCall as CoreToolCall,
+import {
+  hasPassthrough,
+  type ContentPart as CoreContentPart,
+  type Message as CoreMessage,
+  type PassthroughFields,
+  type StreamedMessagePart as CoreStreamedMessagePart,
+  type ToolCall as CoreToolCall,
 } from '@moonshot-ai/core/llm/message';
 
 export interface ToolDescription {
@@ -25,15 +27,18 @@ export interface TextPart {
   type: 'text';
   text: string;
   meta?: TextPartMeta;
+  passthrough?: PassthroughFields;
 }
 
 export interface ThinkPart {
   type: 'think';
   think: string;
   encrypted?: string;
+  redacted?: boolean;
   detailsIndex?: number;
   hidden?: boolean;
   reasoningKey?: string;
+  passthrough?: PassthroughFields;
 }
 
 export interface ImageURLPart {
@@ -105,12 +110,17 @@ export function isToolCallPart(part: StreamedMessagePart): part is ToolCallPart 
 
 export function mergeInPlace(target: StreamedMessagePart, source: StreamedMessagePart): boolean {
   if (target.type === 'text' && source.type === 'text') {
+    if (hasPassthrough(target.passthrough) || hasPassthrough(source.passthrough)) return false;
     target.text += source.text;
     return true;
   }
 
   if (target.type === 'think' && source.type === 'think') {
+    if (hasPassthrough(target.passthrough) || hasPassthrough(source.passthrough)) return false;
     if (target.encrypted !== undefined) {
+      return false;
+    }
+    if (target.redacted !== source.redacted) {
       return false;
     }
     if (target.detailsIndex !== source.detailsIndex) {
@@ -182,6 +192,12 @@ export function createToolMessage(toolCallId: string, output: string | ContentPa
 }
 
 export function isVacuousContentPart(part: ContentPart): boolean {
+  if (
+    (part.type === 'text' || part.type === 'think') &&
+    hasPassthrough(part.passthrough)
+  ) {
+    return false;
+  }
   switch (part.type) {
     case 'text':
       return part.text.trim().length === 0;
@@ -229,6 +245,7 @@ export function createMessageAccumulator(): MessageAccumulator {
           arguments: pending.arguments,
           ...(pending.argumentsError === undefined ? {} : { argumentsError: pending.argumentsError }),
           extras: pending.extras,
+          ...(pending.passthrough === undefined ? {} : { passthrough: pending.passthrough }),
           rawId: pending.rawId,
         });
         if (pending._streamIndex !== undefined) {
@@ -284,26 +301,43 @@ export function createMessageAccumulator(): MessageAccumulator {
   };
 }
 
+function preservePassthrough<T extends object>(
+  source: { passthrough?: PassthroughFields },
+  value: T,
+): T {
+  return source.passthrough === undefined ? value : { ...value, passthrough: source.passthrough };
+}
+
 export function toCorePart(part: ContentPart): CoreContentPart {
-  switch (part.type) {
-    case 'text':
-      return { type: 'text', text: part.text, ...(part.meta === undefined ? {} : { meta: part.meta }) };
-    case 'think':
-      return {
-        type: 'think',
-        think: part.think,
-        encrypted: part.encrypted,
-        detailsIndex: part.detailsIndex,
-        hidden: part.hidden,
-        reasoningKey: part.reasoningKey,
-      };
-    case 'image_url':
-      return { type: 'image_url', imageUrl: { ...part.imageUrl } };
-    case 'audio_url':
-      return { type: 'audio_url', audioUrl: { ...part.audioUrl } };
-    case 'video_url':
-      return { type: 'video_url', videoUrl: { ...part.videoUrl } };
-  }
+  const converted = ((): CoreContentPart => {
+    switch (part.type) {
+      case 'text':
+        return {
+          type: 'text',
+          text: part.text,
+          ...(part.meta === undefined ? {} : { meta: part.meta }),
+        };
+      case 'think':
+        return {
+          type: 'think',
+          think: part.think,
+          encrypted: part.encrypted,
+          redacted: part.redacted,
+          detailsIndex: part.detailsIndex,
+          hidden: part.hidden,
+          reasoningKey: part.reasoningKey,
+        };
+      case 'image_url':
+        return { type: 'image_url', imageUrl: { ...part.imageUrl } };
+      case 'audio_url':
+        return { type: 'audio_url', audioUrl: { ...part.audioUrl } };
+      case 'video_url':
+        return { type: 'video_url', videoUrl: { ...part.videoUrl } };
+    }
+  })();
+  return part.type === 'text' || part.type === 'think'
+    ? preservePassthrough(part, converted)
+    : converted;
 }
 
 export function toCoreMessage(message: Message): CoreMessage {
@@ -327,32 +361,12 @@ export function toCoreMessage(message: Message): CoreMessage {
 export function fromCorePart(part: CoreContentPart): ContentPart;
 export function fromCorePart(part: CoreStreamedMessagePart): StreamedMessagePart;
 export function fromCorePart(part: CoreStreamedMessagePart): StreamedMessagePart {
-  switch (part.type) {
-    case 'text':
-      return {
-        type: 'text',
-        text: part.text,
-        ...(part.meta === undefined ? {} : { meta: part.meta }),
-      };
-    case 'think':
-      return {
-        type: 'think',
-        think: part.think,
-        ...(part.encrypted === undefined ? {} : { encrypted: part.encrypted }),
-        ...(part.detailsIndex === undefined ? {} : { detailsIndex: part.detailsIndex }),
-        ...(part.hidden === undefined ? {} : { hidden: part.hidden }),
-        ...(part.reasoningKey === undefined ? {} : { reasoningKey: part.reasoningKey }),
-      };
-    case 'image_url':
-      return { type: 'image_url', imageUrl: { ...part.imageUrl } };
-    case 'audio_url':
-      return { type: 'audio_url', audioUrl: { ...part.audioUrl } };
-    case 'video_url':
-      return { type: 'video_url', videoUrl: { ...part.videoUrl } };
-    case 'function':
-    case 'tool_call_part':
-      return { ...part };
-  }
+  if (part.type === 'function' || part.type === 'tool_call_part') return { ...part };
+  const converted = toCorePart(part);
+  if (converted.type !== 'think') return converted;
+  return Object.fromEntries(
+    Object.entries(converted).filter(([, value]) => value !== undefined),
+  ) as ThinkPart;
 }
 
 export interface SourceMediaPart {

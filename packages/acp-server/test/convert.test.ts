@@ -1,16 +1,14 @@
-import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-
 import type { McpServer } from '@agentclientprotocol/sdk';
-import type { ContentPart } from '@moonshot-ai/agent-core-v2';
-import { afterEach, describe, expect, it } from 'vitest';
+import type { ContentPart, ISessionMediaStore } from '@moonshot-ai/agent-core-v2';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
   acpBlocksToContentParts,
   acpMcpServersToConfigRecord,
-  compressPromptImageParts,
+  displayBlockToAcpContent,
+  materializePromptImageParts,
 } from '../src/convert';
+import { inferToolKind } from '../src/events-map';
 import { solidPng, solidPngBase64 } from './_helpers/png';
 
 describe('acpMcpServersToConfigRecord', () => {
@@ -90,67 +88,82 @@ describe('acpBlocksToContentParts', () => {
   });
 });
 
-describe('compressPromptImageParts', () => {
-  const trash: string[] = [];
-
-  afterEach(async () => {
-    await Promise.all(trash.splice(0).map((dir) => rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })));
+describe('prompt blocks an editor can send', () => {
+  it('keeps the text around an audio clip and a binary attachment and leaves both out', () => {
+    expect(
+      acpBlocksToContentParts([
+        { type: 'text', text: 'before' },
+        { type: 'audio', mimeType: 'audio/wav', data: 'AAAA' },
+        { type: 'resource', resource: { uri: 'file:///tmp/a.bin', mimeType: 'application/octet-stream', blob: 'AAAA' } },
+        { type: 'text', text: 'after' },
+      ]),
+    ).toEqual([
+      { type: 'text', text: 'before' },
+      { type: 'text', text: 'after' },
+    ]);
   });
 
-  async function tempOriginalsDir(): Promise<string> {
-    const dir = await mkdtemp(join(tmpdir(), 'acp-originals-'));
-    trash.push(dir);
-    return dir;
-  }
+  it.each([
+    ['a file on a network share', 'file://server/share/notes.md#L3-L5', '//server/share/notes.md:3-5'],
+    ['a file on a Windows drive', 'file:///C:/work/a%20b.ts?lines=7', 'C:/work/a b.ts:7'],
+    ['a file with a broken escape', 'file:///tmp/%E0%A4%A', '<resource_link uri="file:///tmp/%E0%A4%A" name="link" />'],
+    ['something that is not a URL', 'notes & more', '<resource_link uri="notes &amp; more" name="link" />'],
+  ])('names %s so that the model can open it', (_what, uri, text) => {
+    expect(acpBlocksToContentParts([{ type: 'resource_link', uri, name: 'link' }])).toEqual([{ type: 'text', text }]);
+  });
 
+  it('shows a file write with both versions as a diff, and one without them as no content', () => {
+    const write = { kind: 'file_io', operation: 'write', path: 'src/a.ts' } as const;
+    expect(displayBlockToAcpContent({ ...write, before: 'old', after: 'new' })).toEqual({ type: 'diff', path: 'src/a.ts', oldText: 'old', newText: 'new' });
+    expect(displayBlockToAcpContent(write)).toBeNull();
+  });
+});
+
+describe('inferToolKind', () => {
+  it.each([
+    ['Read', 'read'],
+    ['Grep', 'read'],
+    ['Edit', 'edit'],
+    ['Bash', 'execute'],
+    ['WebFetch', 'fetch'],
+    ['WebSearch', 'fetch'],
+    ['mcp__notes__find', 'other'],
+  ])('files %s under %s so that the editor picks the right icon', (name, kind) => {
+    expect(inferToolKind(name)).toBe(kind);
+  });
+});
+
+describe('materializePromptImageParts', () => {
   function imagePart(url: string): ContentPart {
     return { type: 'image_url', imageUrl: { url } };
   }
 
-  it('leaves format judgment to the engine: a format it cannot re-encode passes through', async () => {
-    const heic = `data:image/heic;base64,${Buffer.alloc(32).toString('base64')}`;
-    const alias = `data:IMAGE/PNG;base64,${solidPngBase64(8, 8)}`;
-    const out = await compressPromptImageParts([
-      { type: 'text', text: 'look' },
-      imagePart(heic),
-      imagePart(alias),
-    ]);
-    expect(out).toEqual([{ type: 'text', text: 'look' }, imagePart(heic), imagePart(alias)]);
+  it('returns parts unchanged when no session media store is available', async () => {
+    const url = `data:image/png;base64,${solidPngBase64(128, 128)}`;
+    const parts = [{ type: 'text', text: 'look' } as ContentPart, imagePart(url)];
+    expect(await materializePromptImageParts(parts, undefined)).toEqual(parts);
   });
 
-  it('passes an under-limit image through unchanged and persists nothing', async () => {
-    const originalsDir = await tempOriginalsDir();
-    const url = `data:image/png;base64,${solidPngBase64(32, 32)}`;
-    const out = await compressPromptImageParts([imagePart(url)], {
-      originalsDir,
-      maxImageEdgePx: 64,
-    });
-    expect(out).toHaveLength(1);
-    expect(out[0]).toEqual(imagePart(url));
-    expect(await readdir(originalsDir)).toEqual([]);
-  });
-
-  it('compresses an over-edge image, prefixes a caption, and persists the original', async () => {
-    const originalsDir = await tempOriginalsDir();
+  it('stores original image bytes in the session media store and replaces data URLs with references', async () => {
     const original = solidPng(128, 128);
-    const url = `data:image/png;base64,${original.toString('base64')}`;
-    const out = await compressPromptImageParts([imagePart(url)], {
-      originalsDir,
-      maxImageEdgePx: 64,
-    });
+    const heic = Buffer.alloc(32);
+    const put = vi.fn(async (_input: { bytes: Uint8Array; mimeType: string; filename: string }) => 'kimi-file://f_stored');
+    const store = { put } as unknown as ISessionMediaStore;
 
-    expect(out).toHaveLength(2);
-    const caption = out[0] as { text: string };
-    const image = out[1] as { imageUrl: { url: string } };
-    expect(caption.text).toContain('Image compressed to fit model limits');
-    expect(caption.text).toContain('128x128');
-    expect(caption.text).toContain(originalsDir);
-    expect(image.imageUrl.url).not.toBe(url);
-    expect(image.imageUrl.url.startsWith('data:image/')).toBe(true);
+    const out = await materializePromptImageParts([
+      { type: 'text', text: 'look' },
+      imagePart(`data:IMAGE/PNG;base64,${original.toString('base64')}`),
+      imagePart(`data:image/heic;base64,${heic.toString('base64')}`),
+    ], store);
 
-    const files = await readdir(originalsDir);
-    expect(files).toHaveLength(1);
-    expect(caption.text).toContain(files[0]!);
-    expect(await readFile(join(originalsDir, files[0]!))).toEqual(original);
+    expect(out).toEqual([
+      { type: 'text', text: 'look' },
+      imagePart('kimi-file://f_stored'),
+      imagePart('kimi-file://f_stored'),
+    ]);
+    expect(put).toHaveBeenCalledTimes(2);
+    expect(put.mock.calls[0]![0]).toMatchObject({ mimeType: 'image/png', filename: 'image.png' });
+    expect(Buffer.from(put.mock.calls[0]![0].bytes)).toEqual(original);
+    expect(put.mock.calls[1]![0]).toMatchObject({ mimeType: 'image/heic' });
   });
 });

@@ -140,7 +140,7 @@ describe('openInApp', () => {
     const lstat = () => ({ isFile: () => true, isSymbolicLink: () => false });
     for (const ext of ['doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'DOCX']) {
       const path = ext === 'docx'
-        ? '/Users/moonshot/Downloads/kimi code desktop/自研代码变更说明-KimiCode-侧边栏和session首页.docx'
+        ? '/Users/example/Downloads/test documents/测试文档.docx'
         : `/work/docs/report.${ext}`;
       expect(await openInApp('system', path, { platform: 'darwin', shell, lstat })).toEqual({ ok: true });
       expect(shell.openPath).toHaveBeenLastCalledWith(path);
@@ -949,10 +949,10 @@ describe('win32 custom install dir fallback', () => {
   });
 
   it('expands environment variables in registry values before checking existence', async () => {
-    const registryValue = '%custom_apps%/Microsoft VS Code/Code.exe';
+    const registryValue = join('%custom_apps%', 'Microsoft VS Code', 'Code.exe');
     const apps = await listAvailableOpenInApps({
       platform: 'win32',
-      env: { ...WIN_ENV, CUSTOM_APPS: '/T' },
+      env: { ...WIN_ENV, CUSTOM_APPS: join('/T') },
       exists: fakeExists([CUSTOM_VSCODE_EXE]),
       queryReg: fakeQueryReg({ [`${APP_PATHS_CODE_HKCU}::`]: registryValue }),
     });
@@ -961,7 +961,7 @@ describe('win32 custom install dir fallback', () => {
     const runDetached = vi.fn().mockResolvedValue({ error: null });
     await openInApp('vscode', '/work/dir', {
       platform: 'win32',
-      env: { ...WIN_ENV, CUSTOM_APPS: '/T' },
+      env: { ...WIN_ENV, CUSTOM_APPS: join('/T') },
       exists: fakeExists([CUSTOM_VSCODE_EXE]),
       queryReg: fakeQueryReg({ [`${APP_PATHS_CODE_HKCU}::`]: registryValue }),
       runDetached,

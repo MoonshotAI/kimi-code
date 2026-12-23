@@ -18,6 +18,7 @@ export async function holdSubmissionForWorktree(
   promptId: string,
   body: PromptSubmission,
   clientKind?: ClientKind,
+  stoppedBeforeHold?: () => boolean,
 ): Promise<PromptItem | undefined> {
   if (!(await mayHold(core, sessionId))) return undefined;
   await assertPromptFileRefs(body.content, core.accessor.get(IFileService));
@@ -35,6 +36,7 @@ export async function holdSubmissionForWorktree(
       metadata: body.metadata,
     },
     { route: 'prompts', body: { ...body, prompt_id: promptId }, client_kind: clientKind },
+    stoppedBeforeHold,
   );
   if (!held) return undefined;
   return {

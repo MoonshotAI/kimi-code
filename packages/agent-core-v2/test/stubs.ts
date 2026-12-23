@@ -1,6 +1,6 @@
 import { Emitter, type Event } from '#/_base/event';
 import { isError2 } from '#/_base/errors/errors';
-import type { IOAuthService } from '#/app/auth/auth';
+import type { IOAuthService } from '#/features/auth/auth';
 import {
   type ConfigChangedEvent,
   type ConfigDiagnostic,
@@ -8,8 +8,8 @@ import {
   IConfigService,
   type ResolvedConfig,
 } from '#/app/config/config';
-import type { IProviderDiscoveryService, RetiredModel } from '#/app/kosongConfig/discovery';
-import type { IModelOAuthTokens } from '#/provider-catalog/model/model-oauth';
+import type { IProviderDiscoveryService, RetiredModel } from '#/features/providerCatalog/config/discovery';
+import type { IModelOAuthTokens } from '#/features/providerCatalog/catalog/model/model-oauth';
 import type { IHostEnvironment } from '#/os/interface/hostEnvironment';
 import type { ISessionLockService } from '#/persistence/interface/sessionLock';
 import { ErrorCodes } from '#/errors';

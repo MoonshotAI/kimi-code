@@ -2,171 +2,170 @@ import { randomUUID } from 'node:crypto';
 
 import { join } from 'pathe';
 
+import { SyncDescriptor } from '#/_base/di/descriptors';
 import type { IInstantiationService } from '#/_base/di/instantiation';
 import { Disposable, type IDisposable } from '#/_base/di/lifecycle';
-import { LOCAL_ENVIRONMENT_ID, type EnvironmentBinding, type EnvironmentLease } from '#/environment/environment';
-import { EnvironmentError } from '#/environment/environmentRegistry';
-import type { IEnvironmentService } from '#/app/environment/environment';
-import type { ProgramWorkdir } from '#/program/program';
-import type { ProgramMcpLease } from '#/program/programMcp';
 import {
-  createScopedChildHandle,
-  type ISessionScopeHandle,
+    createScopedChildHandle,
+    type ISessionScopeHandle,
 } from '#/_base/di/scope';
 import { unwrapErrorCause } from '#/_base/errors/errors';
 import { AsyncEmitter, Emitter, type Event, type IWaitUntil } from '#/_base/event';
 import { ILogService } from '#/_base/log/log';
 import { drainLogCloses } from '#/_base/log/logService';
 import { parseBooleanEnv } from '#/_base/utils/env';
-import { DEFAULT_PLAN_MODE_SECTION } from '#/features/plan/configSection';
-import { IAgentFileHistoryService } from '#/features/fileHistory/fileHistory';
-import { FILE_HISTORY_BLOB_PREFIX } from '#/features/fileHistory/fileHistoryService';
-import {
-  dropFileHistorySession,
-  relocateFileHistorySession,
-  touchForkedFileHistory,
-} from '#/features/fileHistory/fileHistoryRetention';
 import { isAncestorOrSelf, sameDir } from '#/_base/utils/workdir-slug';
 import { IAgentChangeNotifierService } from '#/agent/changeNotifier/changeNotifier';
 import { IAgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBinding';
 import {
-  EnvironmentSetBinding,
-  type WorkdirMoveBaseline,
+    EnvironmentSetBinding,
+    type WorkdirMoveBaseline,
 } from '#/agent/environmentBinding/environmentBindingOps';
-import { IAgentFullCompactionService } from '#/agent/fullCompaction/fullCompaction';
-import { IAgentTaskService } from '#/agent/task/task';
-import {
-  IAgentWorkdirMoveService,
-  type PreparedWorkdirRelocation,
-} from '#/agent/workdirMove/workdirMove';
-import { IAgentCronService } from '#/features/cron/cronService';
-import { ISessionActivityView } from '#/session/sessionActivity/sessionActivity';
+import { IAgentFullCompactionService } from '#/features/compaction/fullCompaction';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { readUserPermissionRules } from '#/agent/permissionRules/configSection';
 import { IProjectPermissionRulesService } from '#/agent/permissionRules/projectPermissionRules';
-import { IAgentPlanService } from '#/features/plan/plan';
-import { IAgentSwarmService, SWARM_MODE_ENV } from '#/features/swarm/agent/swarm';
-import { LifecycleScope } from '#/app/scopes';
+import { IAgentTaskService } from '#/features/task/agent/task';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IBusinessSystemPromptService } from '#/app/businessSystemPrompt/businessSystemPrompt';
+import { initialVisibility, type ClientKind, type VisibilityClientKind } from '#/app/clientKind/clientKind';
 import { IConfigService } from '#/app/config/config';
-import { IProjectLocalConfigService } from '#/app/projectLocalConfig/projectLocalConfig';
+import type { IEnvironmentService } from '#/app/environment/environment';
 import { IEventService } from '#/app/event/event';
 import { IFlagService } from '#/app/flag/flag';
-import { sessionIndexLine } from '#/app/project/projectAlias';
 import { IProjectService } from '#/app/project/project';
-import { initialVisibility, type ClientKind, type VisibilityClientKind } from '#/app/clientKind/clientKind';
-import { ISessionPresence, SESSION_PRESENCE_DIR } from '#/app/sessionPresence/sessionPresence';
-import { canonicalPath, resolveWorktreeCheckout, worktreesDirFor } from '#/app/worktree/worktreeCheckout';
+import { sessionIndexLine } from '#/app/project/projectAlias';
+import { IProjectLocalConfigService } from '#/app/projectLocalConfig/projectLocalConfig';
+import { LifecycleScope } from '#/app/scopes';
 import {
-  sessionWorktreeProperties,
-  worktreeOriginOf,
-  worktreeSessionProperties,
-} from '#/app/worktree/worktreeTelemetry';
-import { CHILD_SESSION_KIND,
-  CHILD_SESSION_KIND_KEY,
-  ISessionIndex,
-  ISessionIndexMirror,
-  PARENT_SESSION_ID_KEY,
+    CHILD_SESSION_KIND,
+    CHILD_SESSION_KIND_KEY,
+    ISessionIndex,
+    ISessionIndexMirror,
+    PARENT_SESSION_ID_KEY,
 } from '#/app/sessionIndex/sessionIndex';
 import { buildSessionSummary } from '#/app/sessionIndex/sessionIndexSource';
+import { ISessionPresence, SESSION_PRESENCE_DIR } from '#/app/sessionPresence/sessionPresence';
 import type { SessionEndedEvent, SessionStartedEvent, WorktreeResumeRelocatedEvent } from '#/app/telemetry/events';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { bindTelemetryScope } from '#/app/telemetry/telemetryService';
-import { ErrorCodes, Error2, isError2 } from '#/errors';
+import { LOCAL_ENVIRONMENT_ID, type EnvironmentBinding, type EnvironmentLease } from '#/environment/environment';
+import { EnvironmentError } from '#/environment/environmentRegistry';
+import { Error2, ErrorCodes, isError2 } from '#/errors';
+import { IAgentCronService } from '#/features/cron/cronService';
+import { IAgentFileHistoryService } from '#/features/fileHistory/fileHistory';
+import {
+    dropFileHistorySession,
+    relocateFileHistorySession,
+    touchForkedFileHistory,
+} from '#/features/fileHistory/fileHistoryRetention';
+import { FILE_HISTORY_BLOB_PREFIX } from '#/features/fileHistory/fileHistoryService';
+import { ISessionNotify } from '#/features/notify/sessionNotify';
+import { DEFAULT_PLAN_MODE_SECTION } from '#/features/plan/configSection';
+import { IAgentPlanService } from '#/features/plan/plan';
+import { ISessionSkillCatalogData } from '#/features/skill/session/skillCatalogData';
+import { IAgentSwarmService, SWARM_MODE_ENV } from '#/features/swarm/agent/swarm';
+import {
+    IAgentWorkdirMoveService,
+    type PreparedWorkdirRelocation,
+} from '#/features/worktree/agent/workdirMove';
+import { canonicalPath, resolveWorktreeCheckout, worktreesDirFor } from '#/features/worktree/app/worktreeCheckout';
+import {
+    sessionWorktreeProperties,
+    worktreeOriginOf,
+    worktreeSessionProperties,
+} from '#/features/worktree/app/worktreeTelemetry';
 import { IHostFileSystem, type HostDirEntry } from '#/os/interface/hostFileSystem';
 import {
-  type AppendLogTruncation,
-  IAppendLogStore,
+    IAppendLogStore,
+    type AppendLogTruncation,
 } from '#/persistence/interface/appendLogStore';
-import { ISessionLockService } from '#/persistence/interface/sessionLock';
 import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
+import { ISessionLockService } from '#/persistence/interface/sessionLock';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
+import type { ProgramWorkdir } from '#/program/program';
+import type { ProgramMcpLease } from '#/program/programMcp';
 import {
-  IAgentLifecycleService,
-  MAIN_AGENT_ID,
+    IAgentLifecycleService,
+    MAIN_AGENT_ID,
 } from '#/session/agentLifecycle/agentLifecycle';
 import { ensureMainAgent } from '#/session/agentLifecycle/mainAgent';
 import { labelsFromAgentMeta } from '#/session/agentLifecycle/subagentMetadata';
-import { ISessionContext, sessionContextSeed } from '#/session/sessionContext/sessionContext';
-import { SyncDescriptor } from '#/_base/di/descriptors';
 import {
-  ISessionEphemeralMcpServers,
-  sessionEphemeralMcpServersSeed,
-} from '#/session/mcp/ephemeralMcpServers';
+    ISessionEphemeralMcpServers,
+    sessionEphemeralMcpServersSeed,
+} from '#/features/mcp/session/ephemeralMcpServers';
+import {
+    ISessionDisabledMcpSources,
+    sessionDisabledMcpSourcesSeed,
+    sessionMcpSourcesSeed,
+} from '#/features/mcp/session/mcpSource';
+import { ISessionMcpService, SessionMcpService } from '#/features/mcp/session/sessionMcpService';
+import { ISessionProjectInfo } from '#/session/projectInfo/projectInfo';
+import { ISessionActivityView } from '#/session/sessionActivity/sessionActivity';
 import { sessionAgentProfileCatalogSeed } from '#/session/sessionAgentProfileCatalog/agentProfileCatalogSeed';
-import {
-  ISessionMetadata,
-  SESSION_META_VERSION,
-  type AgentMeta,
-  type SessionMeta,
-} from '#/session/sessionMetadata/sessionMetadata';
-import { ISessionSkillCatalogData } from '#/features/skill/session/skillCatalogData';
+import { ISessionContext, makeSessionContext, sessionContextSeed } from '#/session/sessionContext/sessionContext';
 import { ISessionInstructionsProvider } from '#/session/sessionInstructions/instructionsProvider';
 import {
-  ISessionDisabledMcpSources,
-  sessionDisabledMcpSourcesSeed,
-  sessionMcpSourcesSeed,
-} from '#/session/mcp/mcpSource';
-import { ISessionMcpService, SessionMcpService } from '#/session/mcp/sessionMcpService';
-import { ISessionProjectInfo } from '#/session/projectInfo/projectInfo';
-import { ISessionSnapshotService } from '#/session/sessionSnapshot/sessionSnapshot';
-import { normalizeSessionDirs, resolveEffectiveWorkspaceRoots } from '#/session/workspaceContext/workspaceRoots';
-import { ISessionWorkdir } from '#/session/workdir/workdir';
+    ISessionMetadata,
+    SESSION_META_VERSION,
+    type AgentMeta,
+    type SessionMeta,
+} from '#/session/sessionMetadata/sessionMetadata';
 import {
-  drainSessionMetadataWrites,
-  encodeSessionMeta,
-  toEpochMs,
+    drainSessionMetadataWrites,
+    encodeSessionMeta,
+    toEpochMs,
 } from '#/session/sessionMetadata/sessionMetadataService';
+import { ISessionSnapshotService } from '#/session/sessionSnapshot/sessionSnapshot';
 import { ISessionToolPolicy } from '#/session/sessionToolPolicy/sessionToolPolicy';
-import { ISessionNotify } from '#/features/notify/sessionNotify';
+import { ISessionWorkdir } from '#/session/workdir/workdir';
+import { normalizeSessionDirs, resolveEffectiveWorkspaceRoots } from '#/session/workspaceContext/workspaceRoots';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import {
-  AGENT_WIRE_RECORD_KEY,
-  assertWireRecordsReaderVersion,
-  createWireMetadataRecord,
-  type WireRecord,
+    AGENT_WIRE_RECORD_KEY,
+    assertWireRecordsReaderVersion,
+    createWireMetadataRecord,
+    type WireRecord,
 } from '#/wire/record';
-import { normalizeLegacyTurnSteerRecords } from '#/wire/human';
 import { repairWireJournal } from '#/wire/repair';
 import { flattenChain } from '#/wire/tree/index';
 
-import { IProjectContext } from '#/project/projectContext/projectContext';
-import { IProjectTrust } from '#/project/projectTrust/projectTrust';
-import { IUserAgentProfileLoader } from '#/project/projectAgentProfileLoader/userAgentProfileLoader';
-import { IPluginAgentProfileLoader } from '#/project/projectAgentProfileLoader/pluginAgentProfileLoader';
-import type { IProjectMcpService } from '#/project/projectMcp/projectMcp';
 import {
-  MANAGED_PLUGIN_SKILL_SOURCE_ID,
-  PLUGIN_SKILL_SOURCE_ID,
+    MANAGED_PLUGIN_SKILL_SOURCE_ID,
+    PLUGIN_SKILL_SOURCE_ID,
 } from '#/features/skill/catalog/skillSource';
+import { IPluginAgentProfileLoader } from '#/project/projectAgentProfileLoader/pluginAgentProfileLoader';
+import { IUserAgentProfileLoader } from '#/project/projectAgentProfileLoader/userAgentProfileLoader';
+import { IProjectContext } from '#/project/projectContext/projectContext';
+import type { IProjectMcpService } from '#/project/projectMcp/projectMcp';
+import { IProjectTrust } from '#/project/projectTrust/projectTrust';
 
+import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
+import {
+    assertForkTurnIndex,
+    sliceMainRecordsForFork,
+    sliceRecordsBeforePendingWork,
+    sliceSubagentRecordsAtTime,
+} from '#/wire/forkTurnSlice';
 import { agentScopeOf, sessionDirOf, sessionScopeOf } from './internal/addressing';
-import { SessionArchived, SessionDeleted, SessionRestored } from './sessionLifecycleEvents';
 import {
-  assertForkTurnIndex,
-  sliceMainRecordsForRunningFork,
-  sliceMainRecordsAtTurn,
-  sliceRecordsBeforePendingWork,
-  sliceSubagentRecordsAtTime,
-} from './internal/forkTurnSlice';
-import {
-  type CreateChildSessionOptions,
-  type CreateSessionOptions,
-  type ForkSessionOptions,
-  type MoveSessionOptions,
-  type ResumeSessionOptions,
-  type SessionArchivedEvent,
-  type SessionClosedEvent,
-  type SessionCloseReason,
-  type SessionCreatedEvent,
-  type SessionCreateSource,
-  type SessionForkedEvent,
-  type SessionWillCloseEvent,
-  type SessionWillCreateEvent,
-  ISessionLifecycleService,
+    ISessionLifecycleService,
+    type CreateChildSessionOptions,
+    type CreateSessionOptions,
+    type ForkSessionOptions,
+    type MoveSessionOptions,
+    type ResumeSessionOptions,
+    type SessionArchivedEvent,
+    type SessionClosedEvent,
+    type SessionCloseReason,
+    type SessionCreatedEvent,
+    type SessionCreateSource,
+    type SessionForkedEvent,
+    type SessionWillCloseEvent,
+    type SessionWillCreateEvent,
 } from './sessionLifecycle';
-import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
+import { SessionArchived, SessionDeleted, SessionRestored } from './sessionLifecycleEvents';
 
 type MaterializeSessionOptions = Omit<CreateSessionOptions, 'sessionId'> & {
   readonly sessionId: string;
@@ -342,7 +341,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
     }
     const existingHandle = this.sessions.get(sessionId);
     const summary = await this.index.get(sessionId);
-    const persistedHere = summary !== undefined && summary.workspaceId === this.workspaceId;
+    const persistedHere = summary !== undefined && summary.projectId === this.workspaceId;
     if (existingHandle === undefined && !persistedHere) {
       throw new Error2(ErrorCodes.SESSION_NOT_FOUND, `session ${sessionId} does not exist`);
     }
@@ -588,7 +587,8 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
           { details: { sessionId, agentId: agent.agentId } },
         );
       }
-      if (agentHandle.accessor.get(IAgentFullCompactionService).compacting !== null) {
+      const compaction = agentHandle.accessor.get(IAgentFullCompactionService);
+      if (compaction.compacting !== null || compaction.pendingManual !== null) {
         throw new Error2(
           ErrorCodes.TURN_AGENT_BUSY,
           `Session "${sessionId}" cannot be moved while compaction is running`,
@@ -630,7 +630,8 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
     } else {
       void disposePromise;
     }
-    await this.environments.drainSession(sessionId);
+    // The user still has a reclaimed session, so what its commands left running stays.
+    await this.environments.drainSession(sessionId, { keepLeftovers: reason === 'reclaim' });
     await drainLogCloses();
     this._onDidCloseSession.fire({ sessionId });
   }
@@ -659,7 +660,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
     this.indexMirror.record(
       buildSessionSummary({
         id: sessionId,
-        workspaceId: this.workspaceId,
+        projectId: this.workspaceId,
         cwd: oldWorkDir,
         environmentId: restoredMeta.environmentId,
         environmentCwd: restoredMeta.environmentCwd,
@@ -797,7 +798,6 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
     const workspaceId = this.workspaceId;
     const sessionScope = sessionScopeOf(this.handlerScope, opts.sessionId);
     const sessionDir = sessionDirOf(this.bootstrap.homeDir, this.handlerScope, opts.sessionId);
-    const metaScope = sessionScope;
     const dirs = workdir.dirs;
     try {
       await Promise.all([this.config.ready, this.models.ready, this.providers.ready]);
@@ -808,17 +808,14 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
       workdir.dispose();
       throw error;
     }
-    const ctx: ISessionContext = {
-      _serviceBrand: undefined,
+    const ctx = makeSessionContext({
       sessionId: opts.sessionId,
       workspaceId,
       sessionDir,
-      metaScope,
+      sessionScope,
       cwd: environment?.environmentId === LOCAL_ENVIRONMENT_ID ? environment.cwd : opts.workDir,
       clientKind: opts.clientKind,
-      scope: (subKey?: string): string =>
-        subKey === undefined || subKey === '' ? sessionScope : `${sessionScope}/${subKey}`,
-    };
+    });
     const telemetryBinding = bindTelemetryScope(this.telemetry, {
       session_id: opts.sessionId,
     });
@@ -851,6 +848,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
               environmentId: environment?.environmentId ?? LOCAL_ENVIRONMENT_ID,
               cwd: environment?.cwd,
               fs: workdir.fs,
+              git: workdir.git,
             }],
             ...sessionEphemeralMcpServersSeed(opts.mcpServers ?? {}),
           ],
@@ -872,7 +870,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
               onDidCreateScope: scopeCreated.event,
               readSeed: (id) => container.invokeFunction((accessor) => accessor.get(id)),
               contributeSeed: (id, value) => {
-                container.provide(id, value);
+                container.provide(id, value, value instanceof SyncDescriptor ? { activation: 'ondemand' } : undefined);
               },
               onSessionDispose: (dispose) => {
                 container.anchorKernelEntry(dispose, 'sessionLifecycle:willCreateParticipant');
@@ -1105,7 +1103,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
     if (live !== undefined) return live;
 
     const summary = await this.index.get(sessionId);
-    if (summary === undefined || summary.workspaceId !== this.workspaceId) return undefined;
+    if (summary === undefined || summary.projectId !== this.workspaceId) return undefined;
     const persisted = await this.readMetaFromDisk(sessionId);
     const environment = sessionEnvironment(persisted?.environmentId, persisted?.environmentCwd);
     const fallbackCwd = persisted?.cwd ?? summary.cwd ?? this.projectContext.meta.root;
@@ -1206,7 +1204,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
     }
     const handle = this.sessions.get(sessionId);
     const summary = await this.index.get(sessionId);
-    const persistedHere = summary !== undefined && summary.workspaceId === this.workspaceId;
+    const persistedHere = summary !== undefined && summary.projectId === this.workspaceId;
     if (handle === undefined && !persistedHere) {
       throw new Error2(ErrorCodes.SESSION_NOT_FOUND, `session ${sessionId} does not exist`);
     }
@@ -1214,6 +1212,8 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
     try {
       if (handle !== undefined) {
         await this.close(sessionId);
+      } else {
+        await this.environments.drainSession(sessionId);
       }
       await this.hostFs.remove(sessionDirOf(this.bootstrap.homeDir, this.handlerScope, sessionId));
       await this.index.remove(sessionId);
@@ -1250,7 +1250,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
     const indexSummary = await this.index.get(sourceId);
     if (
       (sourceHandle === undefined && indexSummary === undefined) ||
-      (indexSummary !== undefined && indexSummary.workspaceId !== this.workspaceId)
+      (indexSummary !== undefined && indexSummary.projectId !== this.workspaceId)
     ) {
       throw new Error2(ErrorCodes.SESSION_NOT_FOUND, `session ${sourceId} does not exist`);
     }
@@ -1271,6 +1271,14 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
           return handle === undefined ? [] : [handle];
         });
         for (const agentHandle of sourceAgentHandles) {
+          const compaction = agentHandle.accessor.get(IAgentFullCompactionService);
+          if (compaction.compacting !== null || compaction.pendingManual !== null) {
+            throw new Error2(
+              ErrorCodes.SESSION_FORK_ACTIVE_TURN,
+              `Session "${sourceId}" cannot be forked while compaction is scheduled or running`,
+              { details: { sessionId: sourceId, agentId: agentHandle.id } },
+            );
+          }
           const loop = agentHandle.accessor.get(IAgentLoopService);
           const snapshot = loop.snapshot();
           const activeTurnId = snapshot.activeTurnId ?? snapshot.turn?.turnId;
@@ -1325,32 +1333,18 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
         );
       }
 
-      const runningFork = historySnapshotAgentIds.size > 0;
-      const mainRecords =
-        opts.turnIndex === undefined && !runningFork
-          ? undefined
-          : normalizeLegacyTurnSteerRecords(
-              flattenChain(await this.readSourceWireRecords(sourceHandle, sourceId, MAIN_AGENT_ID)),
-            );
-      const completedMainRecords =
-        mainRecords === undefined || !runningFork
-          ? mainRecords
-          : sliceRecordsBeforePendingWork(
-              mainRecords,
-              activeTurnIds.get(MAIN_AGENT_ID),
-              queuedPromptIds.get(MAIN_AGENT_ID) ?? [],
-            );
+      const pendingMainWork = historySnapshotAgentIds.size > 0
+        ? { activeTurnId: activeTurnIds.get(MAIN_AGENT_ID), queuedPromptIds: queuedPromptIds.get(MAIN_AGENT_ID) ?? [] }
+        : undefined;
       const turnSlice =
-        opts.turnIndex !== undefined
-          ? sliceMainRecordsAtTurn(completedMainRecords!, sourceId, opts.turnIndex)
-          : runningFork
-            ? sliceMainRecordsForRunningFork(
-                mainRecords!,
-                sourceId,
-                activeTurnIds.get(MAIN_AGENT_ID),
-                queuedPromptIds.get(MAIN_AGENT_ID) ?? [],
-              )
-            : undefined;
+        opts.turnIndex === undefined && pendingMainWork === undefined
+          ? undefined
+          : sliceMainRecordsForFork(
+              flattenChain(await this.readSourceWireRecords(sourceHandle, sourceId, MAIN_AGENT_ID)),
+              sourceId,
+              opts.turnIndex,
+              pendingMainWork,
+            );
 
       targetSessionDir = sessionDirOf(this.bootstrap.homeDir, this.handlerScope, targetId);
       await this.copySessionFiles(
@@ -1453,7 +1447,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
       this.indexMirror.record(
         buildSessionSummary({
           id: targetId,
-          workspaceId: this.workspaceId,
+          projectId: this.workspaceId,
           cwd: hostCwd,
           environmentId: meta.environmentId,
           environmentCwd: meta.environmentCwd,

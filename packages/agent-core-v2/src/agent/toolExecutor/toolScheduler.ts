@@ -1,7 +1,5 @@
-import { ToolAccesses } from '#/tool/toolContract';
-
 export interface ToolCallTask<Result> {
-  readonly accesses: ToolAccesses;
+  readonly concurrencySafe: boolean;
   readonly signal?: AbortSignal;
   readonly start: () => Promise<{ readonly result: Promise<Result> }>;
 }
@@ -47,7 +45,7 @@ export class ToolScheduler<Result = unknown> {
     return result;
   }
 
-  async lease(accesses: ToolAccesses, signal?: AbortSignal): Promise<() => void> {
+  async lease(concurrencySafe: boolean, signal?: AbortSignal): Promise<() => void> {
     let notifyStarted!: () => void;
     let failStarted!: (reason?: unknown) => void;
     const started = new Promise<void>((resolve, reject) => {
@@ -56,7 +54,7 @@ export class ToolScheduler<Result = unknown> {
     });
     let release: () => void = () => {};
     const completed = this.add({
-      accesses,
+      concurrencySafe,
       signal,
       start: async () => {
         notifyStarted();
@@ -75,14 +73,11 @@ export class ToolScheduler<Result = unknown> {
     task: ToolCallTask<Result>,
     queuedBefore: readonly ToolCallTask<Result>[],
   ): boolean {
-    return this.conflictsWithAny(task, this.activeTasks) || this.conflictsWithAny(task, queuedBefore);
-  }
-
-  private conflictsWithAny(
-    task: ToolCallTask<Result>,
-    candidates: readonly ToolCallTask<Result>[],
-  ): boolean {
-    return candidates.some((candidate) => ToolAccesses.conflict(task.accesses, candidate.accesses));
+    if (!task.concurrencySafe) return this.activeTasks.length > 0 || queuedBefore.length > 0;
+    return (
+      this.activeTasks.some((active) => !active.concurrencySafe) ||
+      queuedBefore.some((queued) => !queued.concurrencySafe)
+    );
   }
 
   private start(task: ScheduledToolCallTask<Result>): void {

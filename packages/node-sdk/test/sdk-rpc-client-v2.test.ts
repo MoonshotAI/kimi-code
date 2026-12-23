@@ -1,15 +1,15 @@
 import { execFile } from 'node:child_process';
 import { mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { basename, dirname, join, relative } from 'node:path';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 import { promisify } from 'node:util';
 
 import {
   FileTokenStorage,
   resolveKimiCodeOAuthRef,
   resolveKimiTokenStorageName,
-} from '@moonshot-ai/kimi-code-oauth';
-import { createGitRepository, createGitWorktree, fakeMcpServer, slashPathOf, type GitWorktreeLayout } from '@moonshot-ai/testkit/fixtures';
+} from '@moonshot-ai/kimi-code-account';
+import { createGitRepository, createGitWorktree, fakeMcpServer, normalize, removeDirectory, slashPathOf, type GitWorktreeLayout } from '@moonshot-ai/testkit/fixtures';
 import { createFakeModel, say } from '@moonshot-ai/testkit/model';
 import { createKimiServices, createModelCatalog, startModelCatalog } from '@moonshot-ai/testkit/services';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -87,12 +87,13 @@ import { RemoteEnvironmentProviderFactory } from '@moonshot-ai/agent-core-v2/rem
 
 import { McpOAuthService as McpOAuthServiceV2 } from '@moonshot-ai/agent-core-v2/mcpCore/oauth/service';
 import { TowerStore } from '@moonshot-ai/agent-core-v2/features/tower/protocol/store';
+import { prepareNativeTool, runNativeTool } from '../../agent-core-v2/test/tools/fixtures/execute-tool';
 
 import { TEST_IDENTITY } from './test-identity';
 import {
   resetModelsDevUpstreamForTest,
   setModelsDevUpstreamForTest,
-} from '@moonshot-ai/agent-core-v2/app/kosongConfig/modelsDevUpstream';
+} from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/modelsDevUpstream';
 import { recordingTelemetry, type TelemetryRecord } from './telemetry';
 
 const hostEnvProbe = vi.hoisted(() => ({ failWithMissingShell: false }));
@@ -121,7 +122,7 @@ afterEach(async () => {
   await drainSessionIndexMirror();
   await drainQueryStoreDisposals();
   for (const dir of tempDirs.splice(0)) {
-    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    await removeDirectory(dir);
   }
 });
 
@@ -178,7 +179,7 @@ async function attachFakeBoxEnvironment(client: SDKRpcClientV2, hostInfo: { home
     attach: async (host) => {
       const fake = new FakeEnvironment(
         { environmentId: 'fake-box', generation: 'fake-generation' },
-        { capabilities: ['fs', 'process'], host: hostInfo },
+        { capabilities: ['fs', 'process'], host: hostInfo, pathClass: process.platform === 'win32' ? 'win32' : 'posix' },
       );
       const environment = Object.assign(fake, {
         fs: new HostFileSystem(),
@@ -699,10 +700,10 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
       const session = await harness.createSession({ workDir, environmentId: 'fake-box', additionalDirs: ['../shared'] });
       await session.close();
       const restored = await harness.resumeSession({ id: session.id, additionalDirs: ['../shared'] });
-      expect(restored.summary?.workDir).toBe(workDir);
-      expect(restored.summary?.additionalDirs).toContain(sharedDir);
+      expect(restored.summary?.workDir).toBe(slashPathOf(workDir));
+      expect(restored.summary?.additionalDirs).toContain(slashPathOf(sharedDir));
       expect(await restored.getEnvironment()).toMatchObject({ environmentId: 'fake-box', cwd: remoteDir });
-      expect(getLiveSessionById(client.engineAccessor, session.id)!.accessor.get(ISessionContext).cwd).toBe(workDir);
+      expect(getLiveSessionById(client.engineAccessor, session.id)!.accessor.get(ISessionContext).cwd).toBe(slashPathOf(workDir));
     } finally {
       await provider.dispose(); await harness.close();
     }
@@ -744,10 +745,10 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
       main().accessor.get(IAgentLoopService).flushReminders();
       expect(changeMessages()).toHaveLength(1);
       const message = changeMessages()[0]!;
-      expect(message).toContain(`- ${remoteAgentsMd}\n`);
+      expect(message).toContain(`- ${slashPathOf(remoteAgentsMd)}\n`);
       expect(message).not.toContain('(deleted)');
-      expect(message).not.toContain(join(workDir, 'AGENTS.md'));
-      expect(message).not.toContain(remotePersonalAgentsMd);
+      expect(message).not.toContain(slashPathOf(join(workDir, 'AGENTS.md')));
+      expect(message).not.toContain(slashPathOf(remotePersonalAgentsMd));
     } finally {
       await provider.dispose(); await harness.close();
     }
@@ -1281,7 +1282,6 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
       });
 
       const promptWithSkills = vi.spyOn(main.accessor.get(IAgentSkillService), 'promptWithSkills').mockResolvedValue({
-        turn_id: 3,
         prompt_id: 'prompt-skill',
         created_at: '2026-01-01T00:00:00.000Z',
         state: 'running',
@@ -1294,7 +1294,6 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
         steerIfActive: true,
         promptId: 'prompt-client-skill',
       })).resolves.toEqual({
-        turnId: 3,
         promptId: 'prompt-skill',
         createdAt: '2026-01-01T00:00:00.000Z',
         state: 'running',
@@ -1305,7 +1304,7 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
       }));
       expect(promptWithSkills).toHaveBeenCalledWith(expect.objectContaining({
         promptId: 'prompt-client-skill',
-      }));
+      }), expect.objectContaining({ signal: expect.any(AbortSignal) }));
     } finally {
       await client.close();
     }
@@ -1325,7 +1324,7 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
       const submitSpy = vi.spyOn(main.accessor.get(IAgentLoopService), 'submit');
       const steerSpy = vi.spyOn(main.accessor.get(IAgentLoopService), 'notifyClient');
       const skillsSpy = vi.spyOn(main.accessor.get(IAgentSkillService), 'promptWithSkills');
-      const beginSpy = vi.spyOn(main.accessor.get(IAgentFullCompactionService), 'begin');
+      const submitManualSpy = vi.spyOn(main.accessor.get(IAgentFullCompactionService), 'submitManual');
       const undoSpy = vi.spyOn(main.accessor.get(IAgentConversationUndoService), 'undo');
       const activateSpy = vi.spyOn(main.accessor.get(IAgentPluginCommandService), 'activate');
 
@@ -1350,7 +1349,9 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
       }> = [
         {
           name: 'prompt',
-          rejectWith: (error) => submitSpy.mockRejectedValueOnce(error),
+          rejectWith: (error) => submitSpy.mockImplementationOnce(() => {
+            throw error;
+          }),
           call: () =>
             client.prompt({ sessionId: 'ses_lock', input: [{ type: 'text', text: 'hi' }] }),
         },
@@ -1373,7 +1374,7 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
         {
           name: 'compact',
           rejectWith: (error) =>
-            beginSpy.mockImplementationOnce(() => {
+            submitManualSpy.mockImplementationOnce(() => {
               throw error;
             }),
           call: () => client.compact({ sessionId: 'ses_lock' }),
@@ -1444,15 +1445,15 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
       expect(handler.mock.calls[0]?.[0]).toMatchObject({ id: 'ses_stale' });
       expect(getLiveSessionById(client.engineAccessor, 'ses_stale')).not.toBe(before);
 
-      const begin = vi
-        .spyOn((await mainOf()).accessor.get(IAgentFullCompactionService), 'begin')
+      const submitManual = vi
+        .spyOn((await mainOf()).accessor.get(IAgentFullCompactionService), 'submitManual')
         .mockImplementationOnce(() => {
           throw stale();
         });
       await expect(client.compact({ sessionId: 'ses_stale' })).rejects.toMatchObject({
         code: 'compaction.unable',
       });
-      expect(begin).toHaveBeenCalledTimes(1);
+      expect(submitManual).toHaveBeenCalledTimes(1);
       expect(handler).toHaveBeenCalledTimes(2);
     } finally {
       await client.close();
@@ -2544,6 +2545,43 @@ key = "${titleOAuthRef.key}"
     }
   });
 
+  it('streams suggestFiles previews and finals across additionalDirs and honors abort', async () => {
+    const workDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-suggest-stream-'));
+    const extraDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-suggest-extra-'));
+    tempDirs.push(workDir, extraDir);
+    await mkdir(join(workDir, 'src'), { recursive: true });
+    await mkdir(join(extraDir, 'lib'), { recursive: true });
+    await writeFile(join(workDir, 'src', 'app.ts'), 'app');
+    await writeFile(join(extraDir, 'lib', 'app-extra.ts'), 'extra');
+    const harness = createKimiHarness({ identity: TEST_IDENTITY });
+    try {
+      const phases: string[] = [];
+      let finalPaths: string[] = [];
+      for await (const event of harness.suggestFilesStream(workDir, {
+        query: 'app',
+        limit: 20,
+        followGitignore: false,
+        additionalDirs: [join('..', basename(extraDir))],
+      })) {
+        phases.push(event.phase);
+        if (event.phase === 'final') finalPaths = event.items.map((item) => item.path);
+      }
+      expect(phases.at(-1)).toBe('final');
+      expect(finalPaths).toContain('src/app.ts');
+      expect(finalPaths.some((path) => path.endsWith('/lib/app-extra.ts'))).toBe(true);
+
+      const controller = new AbortController();
+      controller.abort();
+      const aborted: string[] = [];
+      for await (const event of harness.suggestFilesStream(workDir, { query: 'app', signal: controller.signal })) {
+        aborted.push(event.phase);
+      }
+      expect(aborted).toEqual([]);
+    } finally {
+      await harness.close();
+    }
+  });
+
   it('serves suggestFiles from a live remote session working directory', async () => {
     const workDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-work-'));
     const remoteDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-remote-'));
@@ -2742,6 +2780,32 @@ key = "${titleOAuthRef.key}"
     }
   });
 
+  it('excludes a removed registry provider and drops the registry with its last provider', async () => {
+    const { harness } = await makeHarness();
+    try {
+      await harness.setConfig({
+        providerRegistries: { corp: { url: 'https://corp.example.test/api.json', apiKey: 'sk-corp' } },
+        providers: {
+          a: { type: 'openai', baseUrl: 'https://a.example.test/v1', registry: 'corp' },
+          b: { type: 'openai', baseUrl: 'https://b.example.test/v1', registry: 'corp' },
+        },
+      });
+      const afterFirst = await harness.removeProvider('a');
+      expect(afterFirst.providerRegistries?.['corp']).toEqual({
+        url: 'https://corp.example.test/api.json',
+        apiKey: 'sk-corp',
+        exclude: ['a'],
+      });
+
+      await harness.removeProvider('b');
+      const reread = await harness.getConfig({ reload: true });
+      expect(reread.providers).toEqual({});
+      expect(reread.providerRegistries?.['corp']).toBeUndefined();
+    } finally {
+      await harness.close();
+    }
+  });
+
   it('leaves the secondary_model pool untouched on removeProvider', async () => {
     const { harness } = await makeHarness();
     try {
@@ -2755,30 +2819,44 @@ key = "${titleOAuthRef.key}"
           'b/m1': { provider: 'b', model: 'm1', maxContextSize: 100 },
         },
         secondaryModel: {
-          defaultModel: 'a/m1',
           models: { 'a/m1': 'fast', 'b/m1': 'smart' },
         },
       });
 
       const kept = await harness.removeProvider('b');
       expect(kept.secondaryModel).toEqual({
-        defaultModel: 'a/m1',
         models: { 'a/m1': 'fast', 'b/m1': 'smart' },
       });
 
-      await harness.setConfig({
-        secondaryModel: { defaultModel: 'a/m1' },
-      });
       const cleared = await harness.removeProvider('a');
       expect(cleared.secondaryModel).toEqual({
-        defaultModel: 'a/m1',
         models: { 'a/m1': 'fast', 'b/m1': 'smart' },
       });
       const reread = await harness.getConfig({ reload: true });
       expect(reread.secondaryModel).toEqual({
-        defaultModel: 'a/m1',
         models: { 'a/m1': 'fast', 'b/m1': 'smart' },
       });
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it('merges secondaryModel patches on setConfig and deletes keys, entries, or the section set to null', async () => {
+    const { harness } = await makeHarness();
+    try {
+      await harness.setConfig({
+        secondaryModel: {
+          rule: 'Cost first.',
+          models: { 'a/m1': { description: 'fast', effort: 'low' }, 'b/m1': 'smart' },
+        },
+      });
+      await harness.setConfig({
+        secondaryModel: { rule: null, models: { 'b/m1': null } },
+      });
+      const expected = { models: { 'a/m1': { description: 'fast', effort: 'low' } } };
+      expect((await harness.getConfig({ reload: true })).secondaryModel).toEqual(expected);
+
+      expect((await harness.setConfig({ secondaryModel: null })).secondaryModel).toBeUndefined();
     } finally {
       await harness.close();
     }
@@ -2804,7 +2882,14 @@ key = "${titleOAuthRef.key}"
       });
       expect(result.modelsImported).toBe(1);
       const config = await harness.getConfig({ reload: true });
-      expect(config.providers['example']).toMatchObject({ type: 'openai', apiKey: '' });
+      expect(config.providers['example']).toEqual({
+        type: 'openai',
+        baseUrl: 'https://api.example.test/v1',
+        registry: 'registry-example-test',
+      });
+      expect(config.providerRegistries).toEqual({
+        'registry-example-test': { url: 'https://registry.example.test/api.json' },
+      });
       expect(config.models?.['example/m1']).toMatchObject({ provider: 'example', model: 'm1' });
       expect(config.defaultModel).toBeUndefined();
       expect(registry.requests('catalog').map((request) => request.path)).toEqual(['/api.json']);
@@ -2828,12 +2913,9 @@ key = "${titleOAuthRef.key}"
     const { harness } = await makeHarness();
     try {
       await harness.setConfig({
+        providerRegistries: { acme: { url: catalog.url, apiKey: 'sk-registry' } },
         providers: {
-          acme: {
-            type: 'openai',
-            apiKey: 'sk-acme',
-            source: { kind: 'apiJson', url: catalog.url, apiKey: 'sk-registry' },
-          },
+          acme: { type: 'openai', registry: 'acme' },
         },
         models: {
           'acme/current': {
@@ -2887,22 +2969,37 @@ key = "${titleOAuthRef.key}"
     try {
       await harness.setConfig({
         secondaryModel: {
-          defaultModel: 'provider/fast',
+          rule: 'Cost first.',
           models: { 'provider/fast': 'fast and cheap' },
         },
       });
 
       const toml = await readFile(join(homeDir, 'config.toml'), 'utf-8');
       expect(toml).toContain('[secondary_model]');
-      expect(toml).toContain('default_model');
+      expect(toml).toContain('rule = "Cost first."');
       expect(toml).toContain('[secondary_model.models]');
       expect(toml).not.toContain('[subagent.models]');
 
       const reread = await harness.getConfig({ reload: true });
       expect(reread.secondaryModel).toEqual({
-        defaultModel: 'provider/fast',
+        rule: 'Cost first.',
         models: { 'provider/fast': 'fast and cheap' },
       });
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it('exposes the engine [image] limits on the harness for client-side compression', async () => {
+    const homeDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-image-limits-'));
+    tempDirs.push(homeDir);
+    await writeFile(join(homeDir, 'config.toml'), '[image]\nmax_edge_px = 1200\nread_byte_budget = 65536\n', 'utf-8');
+    const harness = createKimiHarness({ homeDir, identity: TEST_IDENTITY });
+    try {
+      await harness.getConfig();
+
+      expect(harness.imageLimits?.maxEdgePx()).toBe(1200);
+      expect(harness.imageLimits?.readByteBudget()).toBe(65536);
     } finally {
       await harness.close();
     }
@@ -3081,8 +3178,8 @@ key = "${titleOAuthRef.key}"
           const agent = lifecycle.handleOf(id)!;
           await agent.accessor.get(IAgentToolActivationService).activate();
           const offered = agent.accessor
-            .get(IAgentToolRegistryService)
-            .list()
+            .get(IAgentToolActivationService)
+            .activeToolDescriptions()
             .some((tool) => tool.name === 'NotifyUser');
           expect(offered).toBe(enabled && panel);
           if (profile === 'agent') {
@@ -3093,13 +3190,23 @@ key = "${titleOAuthRef.key}"
             expect(delegation?.description.includes('NotifyUser')).toBe(enabled && panel);
           }
           const prompt = agent.accessor.get(IAgentLoopService).getSystemPrompt();
-          expect(prompt.includes('When `NotifyUser` is available')).toBe(enabled && panel);
+          expect(prompt).not.toContain('NotifyUser');
+          expect(
+            agent.accessor
+              .get(IAgentToolActivationService)
+              .activeToolDescriptions()
+              .find((tool) => tool.name === 'NotifyUser')
+              ?.description.includes('Use it proactively') ?? false,
+          ).toBe(enabled && panel);
           if (offered) {
-            expect(
-              agent.accessor
-                .get(INotifyUserTool)
-                .resolveExecution({ title: 'Checking', message: 'Checking this subtask.' }),
-            ).toMatchObject({ accesses: [], approvalRule: 'NotifyUser' });
+            await expect(
+              prepareNativeTool(agent.accessor.get(INotifyUserTool), {
+                title: 'Checking',
+                message: 'Checking this subtask.',
+              }),
+            ).resolves.toMatchObject({
+              prepared: { accesses: [], approvalRule: 'NotifyUser' },
+            });
           }
         }
         const main = lifecycle.handleOf('main')!;
@@ -3108,7 +3215,9 @@ key = "${titleOAuthRef.key}"
         expect(
           lifecycle.handleOf(fork.agentId)!.accessor.get(IAgentLoopService).getSystemPrompt(),
         ).toBe(originalPrompt);
-        const originalTools = structuredClone(main.accessor.get(IAgentToolRegistryService).list());
+        const originalTools = structuredClone(
+          main.accessor.get(IAgentToolActivationService).activeToolDescriptions(),
+        );
         for (const [index, nextEnabled] of [!enabled, enabled, !enabled].entries()) {
           await client.setConfig({ experimental: { cli: { notify_user: nextEnabled } } });
           let current = getLiveSessionById(client.engineAccessor, 'ses_notify')!;
@@ -3116,15 +3225,14 @@ key = "${titleOAuthRef.key}"
           expect(currentMain.accessor.get(IAgentLoopService).getSystemPrompt()).toBe(
             originalPrompt,
           );
-          expect(currentMain.accessor.get(IAgentToolRegistryService).list()).toEqual(originalTools);
+          expect(currentMain.accessor.get(IAgentToolActivationService).activeToolDescriptions()).toEqual(
+            originalTools,
+          );
           if (enabled && panel) {
-            const execution = currentMain.accessor
-              .get(INotifyUserTool)
-              .resolveExecution({ title: 'Working', message: 'Still working.' });
-            if (!('execute' in execution)) throw new Error('Expected executable notification');
-            expect(
-              await execution.execute({ signal: new AbortController().signal } as never),
-            ).toEqual({
+            const result = await runNativeTool(currentMain.accessor.get(INotifyUserTool), {
+              args: { title: 'Working', message: 'Still working.' },
+            });
+            expect(result).toMatchObject({
               isError: false,
               output: nextEnabled
                 ? 'Update shown to the user.'
@@ -3140,20 +3248,19 @@ key = "${titleOAuthRef.key}"
             .handleOf(`late-worker-${index}`)!;
           expect(
             child.accessor
-              .get(IAgentToolRegistryService)
-              .list()
+              .get(IAgentToolActivationService)
+              .activeToolDescriptions()
               .some((tool) => tool.name === 'NotifyUser'),
           ).toBe(enabled && panel);
-          expect(
-            child.accessor
-              .get(IAgentLoopService)
-              .getSystemPrompt()
-              .includes('When `NotifyUser` is available'),
-          ).toBe(enabled && panel);
+          expect(child.accessor.get(IAgentLoopService).getSystemPrompt()).not.toContain(
+            'NotifyUser',
+          );
           await client.reloadSession({ sessionId: 'ses_notify' });
           current = getLiveSessionById(client.engineAccessor, 'ses_notify')!;
           currentMain = current.accessor.get(IAgentLifecycleService).handleOf('main')!;
-          expect(currentMain.accessor.get(IAgentToolRegistryService).list()).toEqual(originalTools);
+          expect(currentMain.accessor.get(IAgentToolActivationService).activeToolDescriptions()).toEqual(
+            originalTools,
+          );
           expect(currentMain.accessor.get(IAgentLoopService).getSystemPrompt()).toBe(
             originalPrompt,
           );
@@ -3166,22 +3273,16 @@ key = "${titleOAuthRef.key}"
           .handleOf('main')!;
         expect(
           fresh.accessor
-            .get(IAgentToolRegistryService)
-            .list()
+            .get(IAgentToolActivationService)
+            .activeToolDescriptions()
             .some((tool) => tool.name === 'NotifyUser'),
         ).toBe(!enabled && panel);
-        expect(
-          fresh.accessor
-            .get(IAgentLoopService)
-            .getSystemPrompt()
-            .includes('When `NotifyUser` is available'),
-        ).toBe(!enabled && panel);
+        expect(fresh.accessor.get(IAgentLoopService).getSystemPrompt()).not.toContain(
+          'NotifyUser',
+        );
         if (enabled || !panel) {
-          expect(fresh.accessor.get(IAgentLoopService).getSystemPrompt()).not.toContain(
-            'NotifyUser',
-          );
           expect(
-            JSON.stringify(fresh.accessor.get(IAgentToolRegistryService).list()),
+            JSON.stringify(fresh.accessor.get(IAgentToolActivationService).activeToolDescriptions()),
           ).not.toContain('NotifyUser');
         }
         await client.setConfig({ experimental: { cli: { notify_user: !enabled } } });
@@ -3194,7 +3295,12 @@ key = "${titleOAuthRef.key}"
           .accessor.get(IAgentLifecycleService)
           .handleOf('main')!;
         expect(migrated.accessor.get(IAgentLoopService).getSystemPrompt()).toBe(originalPrompt);
-        expect(migrated.accessor.get(IAgentToolRegistryService).list()).toEqual(originalTools);
+        expect(
+          migrated.accessor
+            .get(IAgentToolActivationService)
+            .activeToolDescriptions()
+            .map((tool) => tool.name),
+        ).toEqual(originalTools.map((tool) => tool.name).filter((name) => name !== 'NotifyUser'));
       } finally {
         await client.close();
       }
@@ -3235,8 +3341,8 @@ key = "${titleOAuthRef.key}"
       await main.accessor.get(IAgentToolActivationService).activate();
       expect(
         main.accessor
-          .get(IAgentToolRegistryService)
-          .list()
+          .get(IAgentToolActivationService)
+          .activeToolDescriptions()
           .some((tool) => tool.name === 'NotifyUser'),
       ).toBe(true);
     } finally {
@@ -3259,8 +3365,8 @@ key = "${titleOAuthRef.key}"
       await main.accessor.get(IAgentToolActivationService).activate();
       expect(
         main.accessor
-          .get(IAgentToolRegistryService)
-          .list()
+          .get(IAgentToolActivationService)
+          .activeToolDescriptions()
           .some((tool) => tool.name === 'NotifyUser'),
       ).toBe(false);
     } finally {
@@ -3578,7 +3684,7 @@ key = "${titleOAuthRef.key}"
       expect(body).toContain('Missions:\n  M1 Build engine — planned · owner — · feat/build-engine');
       expect(body).toContain('Roster:\n  (none)');
       expect(body).toContain('Review gate:\n  M1 feat/build-engine — BLOCKED: not-completed');
-      expect(body).toContain('Inbox: 0 message(s)');
+      expect(body).toContain('Inbox: 0 unread / 0 total message(s)');
       expect(body).toContain('Concurrency: budget: ');
       expect(body).toContain('Recent activity:');
       expect(body).toContain(' tower init');
@@ -3773,7 +3879,7 @@ describe('SDKRpcClientV2 workspace trust', () => {
           transport: 'stdio',
           command: 'root-cmd',
           args: ['--safe'],
-          cwd: '/tmp/root',
+          cwd: slashPathOf(resolve(workDir, '/tmp/root')),
           origin: await realpath(join(workDir, '.mcp.json')),
         },
       ]);
@@ -3819,7 +3925,7 @@ describe('SDKRpcClientV2 workspace trust', () => {
           transport: 'stdio',
           command: 'project-github',
           args: undefined,
-          cwd: workDir,
+          cwd: slashPathOf(workDir),
           origin: await realpath(join(workDir, '.mcp.json')),
         },
         {
@@ -3846,13 +3952,13 @@ describe('SDKRpcClientV2 workspace trust', () => {
       const info = await harness.getWorkspaceTrustInfo(workDir);
       expect(info).toEqual({
         trusted: false,
-        projectRoot: workDir,
+        projectRoot: slashPathOf(workDir),
         gatedMcpServers: [],
         gatedAdditionalDirs: [],
         additionalDirSources: [],
         warnings: expect.arrayContaining([
           'Could not inspect MCP configuration.',
-          expect.stringContaining(join(workDir, '.kimi-code', 'AGENTS.md')),
+          expect.stringContaining(slashPathOf(join(workDir, '.kimi-code', 'AGENTS.md'))),
         ]),
         instructionSources: {
           agentsMdPaths: [await realpath(join(workDir, 'AGENTS.md'))],
@@ -3907,14 +4013,14 @@ describe('SDKRpcClientV2 workspace trust', () => {
       expect(info.trusted).toBe(false);
       expect(info.gatedAdditionalDirs).toEqual([
         await realpath(outsideDir),
-        await realpath(outsideSkills),
+        slashPathOf(await realpath(outsideSkills)),
       ]);
       expect(info.instructionSources.agentsMdPaths).toEqual([
         await realpath(join(outsideDir, 'AGENTS.md')),
       ]);
       expect(info.additionalDirSources).toEqual([
         await realpath(join(workDir, '.kimi-code', 'local.toml')),
-        await realpath(outsideSkills),
+        slashPathOf(await realpath(outsideSkills)),
       ]);
       expect(info.instructionSources.paths).toEqual([
         await realpath(join(outsideDir, 'AGENTS.md')),
@@ -5755,7 +5861,7 @@ describe('SDKRpcClientV2 engine telemetry', () => {
     tempDirs.push(workDir);
     await writeFile(
       join(homeDir, 'config.toml'),
-      '[experimental]\nprompt_prediction = true\nwait_for = true\n',
+      '[experimental]\nprompt_prediction = true\nauto_review = true\n',
       'utf-8',
     );
     const records: TelemetryRecord[] = [];
@@ -5783,7 +5889,7 @@ describe('SDKRpcClientV2 engine telemetry', () => {
       for (const record of started) {
         const flags = String(record.properties?.['experimental_flags'] ?? '').split(',');
         expect(flags).toContain('prompt_prediction');
-        expect(flags).toContain('wait_for');
+        expect(flags).toContain('auto_review');
         expect(flags).not.toContain('notify_user');
       }
       const forked = await harness.forkSession({ id: session.id });
@@ -5976,9 +6082,9 @@ describe('KimiHarness worktrees', () => {
         has_include_file: false,
         included_files_count: 0,
       });
-      const serialized = JSON.stringify(records);
+      const serialized = JSON.stringify(normalize(records, { paths: { '<repo>': repo } }));
       expect(serialized).not.toContain('secret-wt-name');
-      expect(serialized).not.toContain(repo);
+      expect(serialized).not.toContain('<repo>');
     } finally {
       await harness.close();
     }

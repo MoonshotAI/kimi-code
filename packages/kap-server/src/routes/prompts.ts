@@ -12,6 +12,7 @@ import {
   IAgentToolPolicyService,
   IAgentSkillService,
   IAgentSwarmService,
+  CoreLoopEvent,
   IEventBus,
   IEventService,
   IFileService,
@@ -20,7 +21,6 @@ import {
   ISessionMetadata,
   ISessionSkillCatalog,
   isUserActivatableSkillType,
-  promptMetadataTextFromContentParts,
   ProfileError,
   type ContextMessage,
   type PromptOrigin,
@@ -30,11 +30,10 @@ import {
   ISessionContext,
   reloadOnStale,
   resumeSessionById,
-  ITelemetryService,
-  applyPromptMetadataUpdate,
+  recordPromptVisibility,
   Error2,
   ErrorCodes,
-  sessionMediaOriginalsDir,
+  isError2,
   type ISessionScopeHandle,
   type ClientKind,
   type Scope,
@@ -42,15 +41,27 @@ import {
 import { ErrorCode } from '../protocol/error-codes';
 import { projectPromptContentParts, projectUserContent } from '../services/messages/messageProjection';
 import {
+  legacyPromptSubmissionSchema,
   promptAbortResponseSchema,
+  promptIdSchema,
+  promptItemSchema,
   promptListResponseSchema,
   promptSteerRequestSchema,
   promptSteerResultSchema,
   promptSubmissionSchema,
   promptSubmitResultSchema,
+  queueMoveRequestSchema,
+  steerSubmissionSchema,
+  type PromptItem,
   type PromptSkillActivation,
+  type PromptStatus,
+  type PromptSubmitResult,
   type PromptSubmission,
+  type QueueMoveRequest,
+  type SteerSubmission,
 } from '../protocol/rest-prompt';
+import type { ConversationService } from '../services/conversation/conversationService';
+import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
 import { z } from 'zod';
 
 import { errEnvelope, okEnvelope } from '../envelope';
@@ -70,39 +81,30 @@ import {
 } from '../lib/promptMedia';
 import { callerClientKind } from '../lib/requestClientKind';
 import { requestLog } from '../lib/requestLog';
-import { defineRoute, type RouteDefinition } from '../middleware/defineRoute';
+import { defineRoute, type GetRouteHost, type PostRouteHost, type PutRouteHost } from '../middleware/defineRoute';
 import { ensureMainAgent, MAIN_AGENT_ID } from '../transport/mainAgent';
 import { type ActionTable, resolveActionTarget, runAction } from './action-dispatch';
-import { sendEnvironmentError } from './environment';
+import { sendEnvironmentError } from '../lib/environmentError';
 import { withdrawHeldPrompt } from '../services/worktrees/heldPrompts';
+import { promptIntake } from '../services/promptIntake/promptIntake';
 import { skillsForCheckout } from './checkoutSkillPaths';
 import { holdSubmissionForWorktree } from './worktreeHold';
 import { applyThinking } from './sessionAgentConfig';
 
-interface PromptRouteHost {
-  get(
-    path: string,
-    options: { preHandler: unknown[]; schema?: Record<string, unknown> },
-    handler: (
-      req: { id: string; params: unknown },
-      reply: { send(payload: unknown): unknown },
-    ) => Promise<void> | void,
-  ): unknown;
-  post(
-    path: string,
-    options: { preHandler: unknown[]; schema?: Record<string, unknown> },
-    handler: (
-      req: { id: string; body: unknown; params: unknown },
-      reply: { send(payload: unknown): unknown },
-    ) => Promise<void> | void,
-  ): unknown;
-}
+type PromptRouteHost = GetRouteHost & PostRouteHost & PutRouteHost;
 
 const sessionIdParamSchema = z.object({
   session_id: z.string().min(1),
 });
 
+const promptParamsSchema = z.object({
+  session_id: z.string().min(1),
+  prompt_id: promptIdSchema,
+});
+
 const validationDetailsSchema = z.array(z.object({ path: z.string(), message: z.string() }));
+
+export const PROMPT_BODY_MAX_BYTES = 8 * 1024 * 1024;
 
 async function resolveSession(core: Scope, sessionId: string): Promise<ISessionScopeHandle> {
   const session = await resumeSessionById(core.accessor, sessionId);
@@ -125,6 +127,7 @@ async function resolvePromptFromSession(session: ISessionScopeHandle, agentId?: 
     throw new Error2('agent.not_found', `agent ${agentId} does not exist`);
   }
   return {
+    agentId: agent.id,
     prompt: agent.accessor.get(IAgentLoopService),
     skill: agent.accessor.get(IAgentSkillService),
     events: agent.accessor.get(IEventBus),
@@ -145,6 +148,9 @@ async function assertActivatableSkills(
   for (const skill of skills) {
     const definition = catalog.catalog.getSkill(skill.name, skill.path);
     if (definition === undefined) {
+      if (catalog.catalog.isDisabled(skill.name, skill.path)) {
+        throw new Error2(ErrorCodes.SKILL_NOT_FOUND, `Skill "${skill.name}" is disabled`);
+      }
       throw new Error2(ErrorCodes.SKILL_NOT_FOUND, `Skill "${skill.name}" was not found`);
     }
     if (!isUserActivatableSkillType(definition.metadata.type)) {
@@ -156,7 +162,7 @@ async function assertActivatableSkills(
   }
 }
 
-export function registerPromptsRoutes(app: PromptRouteHost, core: Scope): void {
+export function registerPromptsRoutes(app: PromptRouteHost, core: Scope, _conversations?: ConversationService): void {
   core.accessor.get(ISessionManager).onWillDeleteSession?.((event) => {
     promptAttempts.delete(event.sessionId);
   });
@@ -186,42 +192,111 @@ export function registerPromptsRoutes(app: PromptRouteHost, core: Scope): void {
   );
   app.get(listRoute.path, listRoute.options, listRoute.handler as Parameters<PromptRouteHost['get']>[2]);
 
-  type PromptSubmissionHandler = RouteDefinition<
-    typeof promptSubmissionSchema,
-    typeof sessionIdParamSchema,
-    undefined
-  >['handler'];
-  const submit = (directSteer: boolean): PromptSubmissionHandler => async (req, reply) => {
-      const { session_id } = req.params;
-      let attempt: PromptAttempt;
-      try {
-        attempt = beginPromptAttempt(session_id, req.body.prompt_id, {
-          route: directSteer ? 'steer' : 'prompts',
-          body: req.body,
-        });
-        if (attempt.earlier !== undefined) {
-          reply.send(okEnvelope(await attempt.earlier, req.id));
-          return;
-        }
-      } catch (error) {
-        sendMappedError(reply, req, error);
+  const runSubmit = async (
+    req: { id: string; headers: Record<string, unknown> },
+    reply: {
+      send(payload: unknown): unknown;
+      raw?: { on(event: 'close', listener: () => void): unknown; removeListener(event: 'close', listener: () => void): unknown };
+    },
+    session_id: string,
+    promptId: string | undefined,
+    body: PromptSubmission | SteerSubmission,
+    directSteer: boolean,
+    legacy = false,
+  ): Promise<void> => {
+    let attempt: PromptAttempt;
+    try {
+      attempt = beginPromptAttempt(session_id, promptId, {
+        route: directSteer ? 'steer' : 'prompts',
+        body,
+      });
+      if (attempt.earlier !== undefined) {
+        reply.send(okEnvelope(await attempt.earlier, req.id));
         return;
       }
-      const clientKind = callerClientKind(core, req.headers);
-      try {
-        const held = directSteer ? undefined : await holdSubmissionForWorktree(core, session_id, attempt.id, req.body, clientKind);
-        if (held !== undefined) attempt.enqueued();
-        const response =
-          held ??
-          (await runPromptSubmission(core, session_id, req.body, attempt.id, directSteer, () => {
-            attempt.enqueued();
-          }, clientKind));
+    } catch (error) {
+      sendMappedError(reply, req, error);
+      return;
+    }
+    const clientKind = callerClientKind(core, req.headers);
+    const intake = directSteer
+      ? undefined
+      : promptIntake.begin(session_id, body.agent_id ?? MAIN_AGENT_ID, attempt.id);
+    try {
+      const held = intake === undefined
+        ? undefined
+        : await holdSubmissionForWorktree(core, session_id, attempt.id, body as PromptSubmission, clientKind, () => intake.signal.aborted);
+      let response: unknown;
+      if (held !== undefined) {
+        attempt.enqueued();
+        response = legacy
+          ? held
+          : {
+              prompt_id: held.prompt_id,
+              user_message_id: held.user_message_id,
+              content: held.content,
+              created_at: held.created_at,
+              ...(held.metadata !== undefined ? { metadata: held.metadata } : {}),
+              status: 'queued' as const,
+              accepted_as: 'queue' as const,
+              submitted: true as const,
+            };
+      } else {
+        const outcome = await performPromptSubmission(
+          core,
+          session_id,
+          body as PromptSubmission,
+          attempt.id,
+          directSteer,
+          { signal: intake?.signal, enqueued: () => attempt.enqueued() },
+          clientKind,
+        );
+        if (legacy) {
+          const statusPromise = waitForLegacyPromptStatus(
+            outcome.prompt,
+            outcome.events,
+            outcome.promptId,
+            outcome.acceptedAs,
+          );
+          void statusPromise.then((status) => {
+            attempt.succeed(projectLegacyPromptItem(outcome, status));
+          });
+          const controller = new AbortController();
+          const onClose = (): void => { controller.abort(); };
+          reply.raw?.on('close', onClose);
+          let status: PromptStatus | undefined;
+          try {
+            status = await Promise.race([
+              statusPromise,
+              new Promise<undefined>((resolve) => {
+                controller.signal.addEventListener('abort', () => resolve(undefined), { once: true });
+                if (controller.signal.aborted) resolve(undefined);
+              }),
+            ]);
+          } finally {
+            reply.raw?.removeListener('close', onClose);
+          }
+          if (status !== undefined) {
+            reply.send(okEnvelope(projectLegacyPromptItem(outcome, status), req.id));
+          }
+          return;
+        }
+        response = projectSubmissionAck(outcome);
+      }
+      attempt.succeed(response);
+      reply.send(okEnvelope(response, req.id));
+    } catch (error) {
+      if (intake?.signal.aborted === true) {
+        const response = projectAbortedSubmission(attempt.id, body, legacy);
         attempt.succeed(response);
         reply.send(okEnvelope(response, req.id));
-      } catch (error) {
-        attempt.fail(error);
-        sendMappedError(reply, req, error);
+        return;
       }
+      attempt.fail(error);
+      sendMappedError(reply, req, error);
+    } finally {
+      if (intake !== undefined) promptIntake.end(intake);
+    }
   };
   const promptSubmissionErrors = {
     [ErrorCode.VALIDATION_FAILED]: { detailsSchema: validationDetailsSchema },
@@ -233,38 +308,63 @@ export function registerPromptsRoutes(app: PromptRouteHost, core: Scope): void {
     [ErrorCode.AUTH_MODEL_NOT_RESOLVED]: {},
     [ErrorCode.ENVIRONMENT_NOT_FOUND]: {},
     [ErrorCode.ENVIRONMENT_UNAVAILABLE]: {},
+    [ErrorCode.REQUEST_BODY_TOO_LARGE]: {},
+    ...sessionConflictErrors,
   };
   const submitRoute = defineRoute(
     {
+      method: 'PUT',
+      path: '/sessions/{session_id}/prompts/{prompt_id}',
+      body: promptSubmissionSchema,
+      params: promptParamsSchema,
+      success: { data: promptSubmitResultSchema },
+      errors: { ...promptSubmissionErrors, [ErrorCode.WORKTREE_STATE_INVALID]: {} },
+      description: 'Submit a prompt to a session with a caller-chosen prompt_id',
+      tags: ['prompts'],
+      operationId: 'putPrompt',
+    },
+    async (req, reply) => {
+      await runSubmit(req, reply, req.params.session_id, req.params.prompt_id, req.body, false);
+    },
+  );
+  app.put(submitRoute.path, { ...submitRoute.options, bodyLimit: PROMPT_BODY_MAX_BYTES }, submitRoute.handler as Parameters<PromptRouteHost['put']>[2]);
+
+  const legacySubmitRoute = defineRoute(
+    {
       method: 'POST',
       path: '/sessions/{session_id}/prompts',
-      body: promptSubmissionSchema,
+      body: legacyPromptSubmissionSchema,
       params: sessionIdParamSchema,
-      success: { data: promptSubmitResultSchema },
-      errors: { ...promptSubmissionErrors, [ErrorCode.WORKTREE_STATE_INVALID]: {}, ...sessionConflictErrors },
-      description: 'Submit a prompt to a session',
+      success: { data: promptItemSchema },
+      errors: { ...promptSubmissionErrors, [ErrorCode.WORKTREE_STATE_INVALID]: {} },
+      deprecated: true,
+      description: 'Submit a prompt to a session (deprecated: use PUT /sessions/{session_id}/prompts/{prompt_id} instead)',
       tags: ['prompts'],
       operationId: 'submitPrompt',
     },
-    submit(false),
+    async (req, reply) => {
+      await runSubmit(req, reply, req.params.session_id, req.body.prompt_id, req.body, false, true);
+    },
   );
-  app.post(submitRoute.path, submitRoute.options, submitRoute.handler as Parameters<PromptRouteHost['post']>[2]);
+  app.post(legacySubmitRoute.path, { ...legacySubmitRoute.options, bodyLimit: PROMPT_BODY_MAX_BYTES }, legacySubmitRoute.handler as Parameters<PromptRouteHost['post']>[2]);
 
   const directSteerRoute = defineRoute(
     {
       method: 'POST',
       path: '/sessions/{session_id}/steer',
-      body: promptSubmissionSchema,
+      body: steerSubmissionSchema,
       params: sessionIdParamSchema,
-      success: { data: promptSubmitResultSchema },
-      errors: { ...promptSubmissionErrors, ...sessionConflictErrors },
+      success: { data: promptItemSchema },
+      errors: promptSubmissionErrors,
       description: 'Steer a message into the active turn',
       tags: ['prompts'],
       operationId: 'steerPromptContent',
     },
-    submit(true),
+    async (req, reply) => {
+      await runSubmit(req, reply, req.params.session_id, req.body.prompt_id, req.body, true, true);
+    },
   );
-  app.post(directSteerRoute.path, directSteerRoute.options, directSteerRoute.handler as Parameters<PromptRouteHost['post']>[2]);
+  app.post(directSteerRoute.path, { ...directSteerRoute.options, bodyLimit: PROMPT_BODY_MAX_BYTES }, directSteerRoute.handler as Parameters<PromptRouteHost['post']>[2]);
 
   const steerManyRoute = defineRoute(
     {
@@ -336,6 +436,49 @@ export function registerPromptsRoutes(app: PromptRouteHost, core: Scope): void {
     },
   );
   app.post(actionRoute.path, actionRoute.options, actionRoute.handler as Parameters<PromptRouteHost['post']>[2]);
+
+  const queueActionRoute = defineRoute(
+    {
+      method: 'POST',
+      path: '/sessions/{session_id}/agents/{agent_id}/queue/{tail}',
+      params: z.object({
+        session_id: z.string().min(1),
+        agent_id: z.string().min(1),
+        tail: z.string().min(1),
+      }),
+      body: queueMoveRequestSchema.default({}),
+      success: { data: promptAbortResponseSchema.partial() },
+      errors: {
+        [ErrorCode.VALIDATION_FAILED]: {},
+        [ErrorCode.SESSION_NOT_FOUND]: {},
+        [ErrorCode.PROMPT_NOT_FOUND]: {},
+        ...sessionConflictErrors,
+      },
+      description: 'Move or abort a queued prompt by prompt_id',
+      tags: ['prompts'],
+      operationId: 'queueAction',
+    },
+    async (req, reply) => {
+      const { session_id, agent_id, tail } = req.params;
+      try {
+        const target = resolveActionTarget({ tail, actions: queueActions, resourceLabel: 'queued prompt' });
+        if ('message' in target) {
+          reply.send(errEnvelope(ErrorCode.VALIDATION_FAILED, target.message, req.id));
+          return;
+        }
+        await runAction({
+          action: target.action,
+          id: target.id,
+          actions: queueActions,
+          extra: { core, resolved: await resolvePrompt(core, session_id, agent_id), session_id, req, reply },
+          body: req.body,
+        });
+      } catch (error) {
+        sendMappedError(reply, req, error);
+      }
+    },
+  );
+  app.post(queueActionRoute.path, queueActionRoute.options, queueActionRoute.handler as Parameters<PromptRouteHost['post']>[2]);
 }
 
 type PromptActionExtra = {
@@ -352,9 +495,38 @@ const promptActions: ActionTable<'abort', PromptActionExtra> = {
   abort: { handle: abortPromptAction },
 };
 
+const queueActions: ActionTable<'move' | 'abort', PromptActionExtra> = {
+  move: { body: queueMoveRequestSchema, handle: moveQueuedAction },
+  abort: { handle: abortQueuedAction },
+};
+
+function moveQueuedAction(ctx: PromptActionCtx): void {
+  const { resolved, req, reply, id, body } = ctx;
+  const move = body as QueueMoveRequest;
+  if (!resolved.prompt.moveQueued(id, move.before_prompt_id)) {
+    throw new Error2(ErrorCodes.PROMPT_NOT_FOUND, `prompt ${id} is not queued`);
+  }
+  reply.send(okEnvelope({}, req.id));
+}
+
+function abortQueuedAction(ctx: PromptActionCtx): void {
+  const { resolved, session_id, req, reply, id } = ctx;
+  if (!resolved.prompt.loop.cancel(id)?.canceled) {
+    throw new Error2(ErrorCodes.PROMPT_NOT_FOUND, `prompt ${id} is not queued`);
+  }
+  requestLog(req)?.info({ session_id, agent_id: resolved.agentId, prompt_id: id }, 'queued prompt aborted');
+  reply.send(okEnvelope({ aborted: true }, req.id));
+}
+
 async function abortPromptAction(ctx: PromptActionCtx): Promise<void> {
   const { core, resolved, session_id, req, reply, id } = ctx;
-  if (!(await withdrawHeldPrompt(core, session_id, id))) resolved.prompt.cancel({ promptId: id });
+  if (!(await withdrawHeldPrompt(core, session_id, id))) {
+    try {
+      resolved.prompt.cancel({ promptId: id });
+    } catch (error) {
+      if (!isError2(error) || error.code !== ErrorCodes.PROMPT_NOT_FOUND || !promptIntake.stopPrompt(session_id, id)) throw error;
+    }
+  }
   requestLog(req)?.info({ session_id, prompt_id: id }, 'prompt aborted');
   reply.send(okEnvelope({ aborted: true }, req.id));
 }
@@ -387,7 +559,7 @@ export function projectPromptSnapshot(prompt: {
   readonly createdAt: string;
   readonly state: PromptState;
   readonly message: ContextMessage;
-}) {
+}): PromptItem {
   const status = prompt.state === 'running' || prompt.state === 'steered'
     ? 'running'
     : prompt.state === 'blocked' || prompt.state === 'failed' ? prompt.state : 'queued';
@@ -402,47 +574,210 @@ export function projectPromptSnapshot(prompt: {
   };
 }
 
+interface SubmissionOutcome {
+  readonly promptId: string;
+  readonly userMessageId: string;
+  readonly content: PromptItem['content'];
+  readonly createdAt: string;
+  readonly metadata?: Record<string, unknown>;
+  readonly acceptedAs: 'turn' | 'steer' | 'queue';
+  readonly prompt: IAgentLoopService;
+  readonly events: IEventBus;
+}
+
+function projectSubmissionAck(outcome: SubmissionOutcome): PromptSubmitResult {
+  return {
+    prompt_id: outcome.promptId,
+    user_message_id: outcome.userMessageId,
+    content: outcome.content,
+    created_at: outcome.createdAt,
+    ...(outcome.metadata !== undefined ? { metadata: outcome.metadata } : {}),
+    ...(outcome.acceptedAs === 'queue' ? { status: 'queued' as const } : {}),
+    accepted_as: outcome.acceptedAs,
+    submitted: true,
+  };
+}
+
+function projectAbortedSubmission(
+  promptId: string,
+  body: PromptSubmission | SteerSubmission,
+  legacy: boolean,
+): PromptItem | PromptSubmitResult {
+  const item = {
+    prompt_id: promptId,
+    user_message_id: promptId,
+    content: projectPromptContentParts(contentToCoreParts(body.content)),
+    created_at: new Date().toISOString(),
+    ...(body.metadata !== undefined ? { metadata: body.metadata } : {}),
+  };
+  if (legacy) return { ...item, status: 'queued' };
+  return { ...item, submitted: false, aborted: true };
+}
+
+function projectLegacyPromptItem(outcome: SubmissionOutcome, status: PromptStatus): PromptItem {
+  return {
+    prompt_id: outcome.promptId,
+    user_message_id: outcome.userMessageId,
+    status,
+    content: outcome.content,
+    created_at: outcome.createdAt,
+    ...(outcome.metadata !== undefined ? { metadata: outcome.metadata } : {}),
+  };
+}
+
+function snapshotPromptStatus(loop: IAgentLoopService, promptId: string): PromptStatus | undefined {
+  const snap = loop.promptSnapshot(promptId);
+  if (snap === undefined) return undefined;
+  if (snap.state === 'running' || snap.state === 'steered') return 'running';
+  if (snap.state === 'blocked') return 'blocked';
+  if (snap.state === 'failed') return 'failed';
+  if (snap.state === 'cancelled') return 'queued';
+  if (snap.state === 'completed') return 'running';
+  return undefined;
+}
+
+function promptEventId(event: { readonly type: string }): string | undefined {
+  const promptId = (event as { readonly promptId?: unknown }).promptId;
+  return typeof promptId === 'string' ? promptId : undefined;
+}
+
+function steeredPromptIds(event: { readonly type: string }): readonly unknown[] {
+  const promptIds = (event as { readonly promptIds?: unknown }).promptIds;
+  return Array.isArray(promptIds) ? promptIds : [];
+}
+
+function turnCarriesPrompt(
+  event: Extract<LoopEmitted, { type: 'turn.started' | 'turn.resumed' | 'turn.ended' }>,
+  promptId: string,
+): boolean {
+  return event.promptId === promptId || event.promptIds.includes(promptId);
+}
+
+function legacyEndStatus(outcome: Extract<LoopEmitted, { type: 'turn.ended' }>['outcome']): PromptStatus {
+  if (outcome.type === 'blocked') return outcome.cause.reason === 'blocked' ? 'blocked' : 'failed';
+  return outcome.type === 'failed' ? 'failed' : 'running';
+}
+
+export function waitForLegacyPromptStatus(
+  loop: IAgentLoopService,
+  events: IEventBus,
+  promptId: string,
+  acceptedAs: 'turn' | 'steer' | 'queue',
+): Promise<PromptStatus> {
+  if (acceptedAs === 'queue') return Promise.resolve('queued');
+
+  return new Promise<PromptStatus>((resolve) => {
+    let active = true;
+    let boundTurnId: number | undefined;
+
+    const finish = (status: PromptStatus): void => {
+      if (!active) return;
+      active = false;
+      subscription.dispose();
+      resolve(status);
+    };
+
+    const onCoreEvent = (event: LoopEmitted): void => {
+      if (event.type === 'turn.started' || event.type === 'turn.resumed') {
+        if (turnCarriesPrompt(event, promptId)) boundTurnId = event.turnId;
+        return;
+      }
+      if (event.type === 'message.appended') {
+        if (event.message !== undefined && event.promptId === promptId) finish('running');
+        return;
+      }
+      if (event.type === 'step.started') {
+        if (boundTurnId !== undefined && event.turnId === boundTurnId) finish('running');
+        return;
+      }
+      if (event.type === 'turn.ended') {
+        if (event.turnId === boundTurnId || turnCarriesPrompt(event, promptId)) finish(legacyEndStatus(event.outcome));
+        return;
+      }
+      if (event.type === 'prompt.canceled' && event.canceled && event.promptId === promptId) finish('queued');
+    };
+
+    const subscription = events.subscribe((event) => {
+      if (event instanceof CoreLoopEvent) {
+        onCoreEvent(event.event);
+        return;
+      }
+      if (event.type === 'prompt.aborted' && promptEventId(event) === promptId) {
+        finish('queued');
+        return;
+      }
+      if (event.type === 'prompt.steered' && steeredPromptIds(event).includes(promptId)) finish('running');
+    });
+    const status = snapshotPromptStatus(loop, promptId);
+    if (status !== undefined) finish(status);
+  });
+}
+
+export interface PromptSubmissionControl {
+  readonly signal?: AbortSignal;
+  enqueued(): void;
+}
+
+const UNTRACKED_SUBMISSION: PromptSubmissionControl = { enqueued: () => {} };
+
 export async function runPromptSubmission(
   core: Scope,
   session_id: string,
   submission: PromptSubmission,
   promptId: string,
   directSteer: boolean,
-  onEnqueued: () => void = () => {},
+  control: PromptSubmissionControl = UNTRACKED_SUBMISSION,
   clientKind?: ClientKind,
-): Promise<unknown> {
+): Promise<PromptSubmitResult> {
+  const outcome = await performPromptSubmission(core, session_id, submission, promptId, directSteer, control, clientKind);
+  return projectSubmissionAck(outcome);
+}
+
+async function performPromptSubmission(
+  core: Scope,
+  session_id: string,
+  submission: PromptSubmission,
+  promptId: string,
+  directSteer: boolean,
+  control: PromptSubmissionControl,
+  clientKind?: ClientKind,
+): Promise<SubmissionOutcome> {
   const skills = await skillsForCheckout(core, session_id, submission.skills);
   const body: PromptSubmission = skills === undefined ? submission : { ...submission, skills };
-  const submitOnce = async (): Promise<unknown> => {
+  const clientMetadata = body.metadata === undefined ? undefined : [structuredClone(body.metadata)];
+  const checkpoint = (): void => {
+    control.signal?.throwIfAborted();
+  };
+  const submitOnce = async (): Promise<SubmissionOutcome> => {
+    const session = await resolveSession(core, session_id);
+    let resolved: Awaited<ReturnType<typeof resolvePromptFromSession>> | undefined;
+    if (contentHasPathRefs(body.content)) {
+      resolved = await resolvePromptFromSession(session, body.agent_id);
+      if (resolved.binding.current.environmentId !== 'local') {
+        throw new Error2(
+          ErrorCodes.REQUEST_INVALID,
+          'file attachments by server-local path require the local environment',
+        );
+      }
+    }
+    await assertPromptFileRefs(body.content, core.accessor.get(IFileService));
+    await assertPromptPathRefs(body.content);
+    if (body.skills !== undefined) {
+      await assertActivatableSkills(
+        session.accessor.get(ISessionSkillCatalog),
+        body.skills,
+      );
+    }
+    const resolvedSessionMedia = await resolvePromptSessionMediaRefs(
+      body.content,
+      session.accessor.get(ISessionMediaStore),
+      core.accessor.get(IFileService),
+    );
+    resolved ??= await resolvePromptFromSession(session, body.agent_id);
     let preparedMedia: PromptMediaPreparation | undefined;
     let enqueued = false;
     try {
-      const session = await resolveSession(core, session_id);
-      let resolved: Awaited<ReturnType<typeof resolvePromptFromSession>> | undefined;
-      if (contentHasPathRefs(body.content)) {
-        resolved = await resolvePromptFromSession(session, body.agent_id);
-        if (resolved.binding.current.environmentId !== 'local') {
-          throw new Error2(
-            ErrorCodes.REQUEST_INVALID,
-            'file attachments by server-local path require the local environment',
-          );
-        }
-      }
-      await assertPromptFileRefs(body.content, core.accessor.get(IFileService));
-      await assertPromptPathRefs(body.content);
-      if (body.skills !== undefined) {
-        await assertActivatableSkills(
-          session.accessor.get(ISessionSkillCatalog),
-          body.skills,
-        );
-      }
-      const resolvedSessionMedia = await resolvePromptSessionMediaRefs(
-        body.content,
-        session.accessor.get(ISessionMediaStore),
-      );
-      resolved ??= await resolvePromptFromSession(session, body.agent_id);
-
-      const telemetry = core.accessor.get(ITelemetryService).withContext({ session_id });
+      checkpoint();
       const environmentMedia = environmentMediaTargets(resolved.binding.current, resolved.environment);
       try {
         preparedMedia = await resolvePromptMediaFiles(
@@ -450,18 +785,7 @@ export async function runPromptSubmission(
           core.accessor.get(IFileService),
           core.accessor.get(IBootstrapService).cacheDir,
           {
-            telemetry,
             providerType: resolved.profile.getModelProviderType(body.model),
-            resolveOriginalsTarget: environmentMedia.resolveOriginalsTarget ?? (async () => {
-              try {
-                const session = await resumeSessionById(core.accessor, session_id);
-                return session === undefined
-                  ? undefined
-                  : { dir: sessionMediaOriginalsDir(session.accessor.get(ISessionContext).sessionDir) };
-              } catch {
-                return undefined;
-              }
-            }),
             resolveAttachmentsTarget: environmentMedia.resolveAttachmentsTarget ?? (async () => {
               try {
                 const session = await resumeSessionById(core.accessor, session_id);
@@ -477,11 +801,9 @@ export async function runPromptSubmission(
       } finally {
         environmentMedia.dispose();
       }
-      const resolvedContent = preparedMedia.content;
-      const promptAttachments =
-        preparedMedia.attachments.length > 0 ? preparedMedia.attachments : undefined;
-
+      checkpoint();
       if (body.model !== undefined) await resolved.prompt.setModel(body.model);
+      checkpoint();
       if (body.thinking !== undefined) applyThinking(resolved.profile, body.thinking);
       if (body.permission_mode !== undefined) resolved.permissionMode.setMode(body.permission_mode);
       if (body.swarm_mode !== undefined && resolved.swarm.isActive !== body.swarm_mode) {
@@ -498,16 +820,15 @@ export async function runPromptSubmission(
           throw error;
         }
       }
-      const parts = contentToCoreParts(resolvedContent);
-      const clientMetadata = body.metadata === undefined ? undefined : [structuredClone(body.metadata)];
+      checkpoint();
+      await preparedMedia.materializeToSession(session.accessor.get(ISessionMediaStore));
+      checkpoint();
+      await resolved.prompt.ready();
+      checkpoint();
+      const parts = contentToCoreParts(preparedMedia.content);
+      const promptAttachments = preparedMedia.attachments.length > 0 ? preparedMedia.attachments : undefined;
+      const staging = preparedMedia;
       if (body.skills !== undefined) {
-        if (body.agent_id !== undefined && body.agent_id !== MAIN_AGENT_ID) {
-          await applyPromptMetadataUpdate({
-            metadata: session.accessor.get(ISessionMetadata),
-            eventService: core.accessor.get(IEventService),
-            sessionId: session_id,
-          }, promptMetadataTextFromContentParts(parts, clientMetadata));
-        }
         const settlement = watchPromptSettlements(resolved.events);
         let result: PromptWithSkillsResult;
         try {
@@ -517,34 +838,34 @@ export async function runPromptSubmission(
             clientMetadata,
             skills: body.skills,
             attachments: promptAttachments,
-            steerIfActive: directSteer || undefined,
-          });
+            steerIfActive: directSteer || body.delivery === 'steer' || undefined,
+          }, { signal: control.signal });
         } catch (error) {
           settlement.dispose();
           throw error;
         }
-        onEnqueued();
+        control.enqueued();
         enqueued = true;
-        settlement.settle(result.prompt_id, () => preparedMedia?.discard());
+        settlement.settle(result.prompt_id, () => staging.discard());
         return {
-          prompt_id: result.prompt_id,
-          user_message_id: result.prompt_id,
-          status: result.state,
+          promptId: result.prompt_id,
+          userMessageId: result.prompt_id,
           content: projectPromptContentParts(parts),
-          created_at: result.created_at,
-          metadata: clientMetadata?.[0],
+          createdAt: result.created_at.length > 0 ? result.created_at : new Date().toISOString(),
+          ...(clientMetadata?.[0] !== undefined ? { metadata: clientMetadata[0] } : {}),
+          acceptedAs: result.steered ? 'steer' : result.state === 'queued' ? 'queue' : 'turn',
+          prompt: resolved.prompt,
+          events: resolved.events,
         };
       }
-      await applyPromptMetadataUpdate({
-        metadata: session.accessor.get(ISessionMetadata),
-        eventService: core.accessor.get(IEventService),
-        sessionId: session_id,
-        clientKind:
-          body.agent_id === undefined || body.agent_id === MAIN_AGENT_ID
-            ? visibilityClientKind(clientKind ?? core.accessor.get(IBootstrapService).clientKind)
-            : undefined,
-      }, promptMetadataTextFromContentParts(parts, clientMetadata));
-      const status = resolved.prompt.snapshot();
+      if (body.agent_id === undefined || body.agent_id === MAIN_AGENT_ID) {
+        void recordPromptVisibility({
+          metadata: session.accessor.get(ISessionMetadata),
+          eventService: core.accessor.get(IEventService),
+          sessionId: session_id,
+          clientKind: visibilityClientKind(clientKind ?? core.accessor.get(IBootstrapService).clientKind),
+        });
+      }
       const entry = {
         role: 'user' as const,
         content: parts,
@@ -553,23 +874,30 @@ export async function runPromptSubmission(
           origin: { kind: 'user', attachments: promptAttachments, clientMetadata } as PromptOrigin,
         },
       };
-      const { id } = directSteer && status.state === 'running'
-        ? resolved.prompt.sendNow(entry)
-        : resolved.prompt.submit(entry);
-      onEnqueued();
-      enqueued = true;
-      if (
-        (directSteer && status.state === 'running') ||
-        (status.state === 'idle' && !status.paused && status.queue.length === 0)
-      ) {
-        await resolved.prompt.waitPrompt(id, 'launched-or-completed');
+      const settlement = watchPromptSettlements(resolved.events);
+      const steer = (directSteer || body.delivery === 'steer') && resolved.prompt.loop.state.status === 'running';
+      let submitted: { readonly id: string; readonly acceptedAs: 'turn' | 'steer' | 'queue' };
+      try {
+        submitted = steer ? resolved.prompt.sendNow(entry) : resolved.prompt.submit(entry);
+      } catch (error) {
+        settlement.dispose();
+        throw error;
       }
-      const staging = preparedMedia;
-      void resolved.prompt.waitPrompt(id, 'launched-or-completed').then(
-        () => staging?.discard(),
-        () => staging?.discard(),
-      );
-      return projectPromptSnapshot(resolved.prompt.promptSnapshot(id)!);
+      control.enqueued();
+      enqueued = true;
+      settlement.settle(submitted.id, () => staging.discard());
+      const snap = resolved.prompt.promptSnapshot(submitted.id);
+      const projected = snap === undefined ? undefined : projectPromptSnapshot(snap);
+      return {
+        promptId: submitted.id,
+        userMessageId: snap?.userMessageId ?? promptId,
+        content: projected?.content ?? projectPromptContentParts(parts),
+        createdAt: snap?.createdAt ?? new Date().toISOString(),
+        ...(projected?.metadata !== undefined ? { metadata: projected.metadata } : clientMetadata?.[0] !== undefined ? { metadata: clientMetadata[0] } : {}),
+        acceptedAs: submitted.acceptedAs,
+        prompt: resolved.prompt,
+        events: resolved.events,
+      };
     } catch (error) {
       if (!enqueued) await preparedMedia?.discardStaged();
       throw error;
@@ -595,8 +923,14 @@ interface PromptAttemptRecord {
 const PROMPT_ATTEMPTS_PER_SESSION = 256;
 const promptAttempts = new Map<string, Map<string, PromptAttemptRecord>>();
 
-export function beginPromptAttempt(sessionId: string, promptId: string | undefined, request: unknown): PromptAttempt {
-  if (promptId === undefined) return { id: newMessageId(), enqueued: () => {}, succeed: () => {}, fail: () => {} };
+const UNTRACKED_ATTEMPT = { enqueued: () => {}, succeed: () => {}, fail: () => {} };
+
+export function beginPromptAttempt(
+  sessionId: string,
+  promptId: string | undefined,
+  request: unknown,
+): PromptAttempt {
+  if (promptId === undefined) return { id: newMessageId(), ...UNTRACKED_ATTEMPT };
   if (promptId.length === 0) throw new Error2(ErrorCodes.REQUEST_INVALID, 'prompt_id must not be empty');
   let attempts = promptAttempts.get(sessionId);
   if (attempts === undefined) {
@@ -609,7 +943,7 @@ export function beginPromptAttempt(sessionId: string, promptId: string | undefin
     if (earlier.fingerprint !== fingerprint) {
       throw new Error2(ErrorCodes.PROMPT_ID_CONFLICT, `prompt_id '${promptId}' is already used by a different request`);
     }
-    return { id: promptId, earlier: earlier.response, enqueued: () => {}, succeed: () => {}, fail: () => {} };
+    return { id: promptId, earlier: earlier.response, ...UNTRACKED_ATTEMPT };
   }
   let resolve!: (response: unknown) => void;
   let reject!: (error: unknown) => void;
@@ -657,43 +991,67 @@ export function watchPromptSettlements(events: IEventBus): {
   dispose(): void;
 } {
   const settledIds = new Set<string>();
+  const turnOf = new Map<string, number>();
+  const endedTurnIds = new Set<number>();
   const parentOf = new Map<string, string>();
   let armed: { id: string; discard: () => void | Promise<void> } | undefined;
+  const isSettled = (promptId: string): boolean => {
+    if (settledIds.has(promptId)) return true;
+    const turnId = turnOf.get(promptId);
+    if (turnId !== undefined && endedTurnIds.has(turnId)) return true;
+    const parentId = parentOf.get(promptId);
+    return parentId !== undefined && parentId !== promptId && isSettled(parentId);
+  };
+  const release = (): void => {
+    if (armed === undefined || !isSettled(armed.id)) return;
+    const { discard } = armed;
+    armed = undefined;
+    subscription.dispose();
+    void discard();
+  };
+  const onCoreEvent = (event: LoopEmitted): void => {
+    if (event.type === 'turn.started' || event.type === 'turn.resumed') {
+      for (const id of event.promptIds) turnOf.set(id, event.turnId);
+      if (event.promptId !== undefined) turnOf.set(event.promptId, event.turnId);
+      return;
+    }
+    if (event.type === 'message.appended') {
+      if (event.promptId !== undefined) turnOf.set(event.promptId, event.turnId);
+      return;
+    }
+    if (event.type === 'turn.ended') {
+      endedTurnIds.add(event.turnId);
+      for (const id of event.promptIds) settledIds.add(id);
+      release();
+      return;
+    }
+    if (event.type !== 'prompt.canceled' || !event.canceled) return;
+    settledIds.add(event.promptId);
+    release();
+  };
   const subscription = events.subscribe((event) => {
+    if (event instanceof CoreLoopEvent) {
+      onCoreEvent(event.event);
+      return;
+    }
     if (event.type === 'prompt.steered') {
-      const steered = event as {
-        readonly promptIds?: unknown;
-        readonly activePromptId?: unknown;
-      };
-      if (Array.isArray(steered.promptIds) && typeof steered.activePromptId === 'string') {
-        for (const childId of steered.promptIds) {
-          if (typeof childId === 'string') parentOf.set(childId, steered.activePromptId);
-        }
-        if (armed !== undefined && steered.promptIds.includes(armed.id)) {
-          armed = { id: steered.activePromptId, discard: armed.discard };
-        }
+      const activePromptId = (event as { readonly activePromptId?: unknown }).activePromptId;
+      if (typeof activePromptId !== 'string') return;
+      for (const childId of steeredPromptIds(event)) {
+        if (typeof childId === 'string') parentOf.set(childId, activePromptId);
       }
       return;
     }
-    if (event.type !== 'prompt.completed' && event.type !== 'prompt.aborted') return;
-    const id = (event as { readonly promptId?: unknown }).promptId;
-    if (typeof id !== 'string') return;
+    if (event.type !== 'prompt.aborted') return;
+    const id = promptEventId(event);
+    if (id === undefined) return;
     settledIds.add(id);
-    if (armed !== undefined && armed.id === id) {
-      const { discard } = armed;
-      armed = undefined;
-      subscription.dispose();
-      void discard();
-    }
+    release();
   });
   return {
     settle(promptId: string, discard: () => void | Promise<void>): void {
-      if (settledIds.has(promptId) || settledIds.has(parentOf.get(promptId) ?? '')) {
-        subscription.dispose();
-        void discard();
-        return;
-      }
       armed = { id: promptId, discard };
+      release();
     },
     dispose(): void {
       armed = undefined;

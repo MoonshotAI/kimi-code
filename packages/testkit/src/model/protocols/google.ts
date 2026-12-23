@@ -1,4 +1,6 @@
-import { emissionsOf, type Emission } from '#/model/emission';
+import { TestkitError } from '#/errors';
+import { googleRejections } from '#/model/acceptance/google';
+import { deltasOf, emissionsOf, type Emission } from '#/model/emission';
 import {
   jsonResponse,
   objectArguments,
@@ -17,17 +19,23 @@ export const googleCodec: ProtocolCodec = {
   name: 'google',
   matches: (path) => path.includes(':streamGenerateContent') || path.includes(':generateContent'),
   parseRequest,
+  rejections: googleRejections,
   promptPrefix,
   encodeStream(step, context) {
     const emissions = emissionsOf({ ...step, interleaveCalls: false }, (callIndex, call) => context.callId(callIndex, call));
+    const usage = usageOf(context.usage, context.asServed === true ? thinkingShareOf(step) : 0);
+    const running = context.asServed === true && usage !== undefined ? { promptTokenCount: usage['promptTokenCount'] ?? 0, totalTokenCount: usage['promptTokenCount'] ?? 0 } : undefined;
     const segments = emissions.flatMap((emission, unit) => {
+      if (emission.type === 'text' && emission.signature === undefined) {
+        return deltasOf(emission.text, context.asServed).map((text) => ({ unit, data: sseData(responseOf(context, [{ text }], undefined, running)) }));
+      }
       const part = partOfEmission(emission);
-      return part === undefined ? [] : [{ unit, data: sseData(responseOf(context, [part])) }];
+      return part === undefined ? [] : [{ unit, data: sseData(responseOf(context, [part], undefined, running)) }];
     });
     return {
       headers: SSE_HEADERS,
       segments,
-      trailer: [sseData(responseOf(context, [], finishReasonOf(step), usageOf(context.usage)))],
+      trailer: [sseData(responseOf(context, context.asServed === true ? [{ text: '' }] : [], finishReasonOf(step), usage))],
     };
   },
   encodeStreamError(error) {
@@ -42,7 +50,8 @@ export const googleCodec: ProtocolCodec = {
     return jsonResponse(200, responseOf(context, parts, finishReasonOf(step), usageOf(context.usage)));
   },
   encodeError(error) {
-    return jsonResponse(error.status, error.body ?? errorBody(error), error.headers);
+    const { 'retry-after': _inBody, ...headers } = error.headers ?? {};
+    return jsonResponse(error.status, error.body ?? errorBody(error), headers);
   },
 };
 
@@ -69,9 +78,11 @@ function responseOf(
 function partOfEmission(emission: Emission): Record<string, unknown> | undefined {
   switch (emission.type) {
     case 'text':
-      return { text: emission.text };
+      return { text: emission.text, thoughtSignature: emission.signature };
     case 'think':
       return { text: emission.text, thought: true, thoughtSignature: emission.signature };
+    case 'redacted_think':
+      throw new TestkitError('thinkRedacted() is only supported by the anthropic protocol');
     case 'call-start':
       return { functionCall: { id: emission.id, name: emission.call.name, args: objectArguments(emission.call, 'google') }, ...thoughtSignatureOf(emission.call) };
     case 'call-arguments':
@@ -79,12 +90,21 @@ function partOfEmission(emission: Emission): Record<string, unknown> | undefined
   }
 }
 
-function usageOf(usage: ResolvedUsage | null): Record<string, number> | undefined {
+function thinkingShareOf(step: ReplyStep): number {
+  const sizes = step.parts.map((part) => (part.type === 'call' ? JSON.stringify(part.call.args).length + part.call.name.length : part.type === 'redacted_think' ? 0 : part.text.length));
+  const total = sizes.reduce((sum, size) => sum + size, 0);
+  const thinking = step.parts.reduce((sum, part, index) => sum + (part.type === 'think' ? (sizes[index] ?? 0) : 0), 0);
+  return total === 0 ? 0 : thinking / total;
+}
+
+function usageOf(usage: ResolvedUsage | null, thinkingShare = 0): Record<string, number> | undefined {
   if (usage === null) return undefined;
   const prompt = usage.input + usage.cacheRead + usage.cacheWrite;
+  const thoughts = Math.round(usage.output * thinkingShare);
   return {
     promptTokenCount: prompt,
-    candidatesTokenCount: usage.output,
+    candidatesTokenCount: usage.output - thoughts,
+    ...(thoughts === 0 ? {} : { thoughtsTokenCount: thoughts }),
     cachedContentTokenCount: usage.cacheRead,
     totalTokenCount: prompt + usage.output,
   };
@@ -134,6 +154,8 @@ function modelOfPath(path: string): string | undefined {
 
 function promptPrefix(body: unknown, path: string): PromptPrefix {
   const record = asRecord(body);
+  const contents = asArray(record['contents']);
+  const callIds = new GoogleToolCallIds(contents);
   const declarations = asArray(record['tools']).flatMap((tool) => {
     const functions = asRecord(tool)['functionDeclarations'];
     return functions === undefined ? [tool] : asArray(functions);
@@ -147,13 +169,16 @@ function promptPrefix(body: unknown, path: string): PromptPrefix {
       }),
       ...(record['systemInstruction'] === undefined ? [] : [promptSegment('system', 'systemInstruction', record['systemInstruction'])]),
       ...declarations.map((declaration, index) => promptSegment('tools', `tools[${index}] ${stringOf(asRecord(declaration)['name'])}`, declaration)),
-      ...asArray(record['contents']).flatMap((raw, index) => {
+      ...contents.flatMap((raw, index) => {
         const content = asRecord(raw);
         const label = `contents[${index}] ${stringOf(content['role'])}`;
         const fromModel = content['role'] === 'model';
         return [
           promptSegment('messages', label, { ...content, parts: undefined }, fromModel),
-          ...asArray(content['parts']).map((part, position) => promptSegment('messages', `${label} parts[${position}]`, part, fromModel)),
+          ...asArray(content['parts']).map((part, position) => {
+            const resultId = callIds.resultIdForPart(asRecord(part));
+            return promptSegment('messages', `${label} parts[${position}]`, part, fromModel, resultId);
+          }),
         ];
       }),
     ],
@@ -187,11 +212,17 @@ function parseRequest(body: unknown, path: string): RequestView {
         const response = asRecord(part['functionResponse']);
         const name = stringOf(response['name']);
         const text = JSON.stringify(response['response'] ?? {});
-        contentMessages.push({ role: 'tool', text, parts: [{ type: 'text', text }], calls: [], callId: callIds.forResult(name, response['id']) });
+        contentMessages.push({ role: 'tool', text, parts: [{ type: 'text', text }, ...asArray(response['parts']).map((nested) => viewPartOf(asRecord(nested)))], calls: [], callId: callIds.forResult(name, response['id']) });
       } else if (part['thought'] === true) {
         reasoning.push(stringOf(part['text']));
       } else {
-        parts.push(viewPartOf(part));
+        const viewPart = viewPartOf(part);
+        const result = contentMessages.at(-1);
+        if (role === 'user' && parts.length === 0 && result?.role === 'tool' && (viewPart.type === 'image' || viewPart.type === 'video')) {
+          contentMessages[contentMessages.length - 1] = { ...result, parts: [...result.parts, viewPart] };
+        } else {
+          parts.push(viewPart);
+        }
       }
     }
     if (role === 'assistant') {
@@ -242,6 +273,17 @@ class GoogleToolCallIds {
         if (typeof id === 'string') this.used.add(id);
       }
     }
+  }
+
+  resultIdForPart(part: Record<string, unknown>): string | undefined {
+    if (part['functionCall'] !== undefined) {
+      const call = asRecord(part['functionCall']);
+      this.forCall(stringOf(call['name']), call['id']);
+    } else if (part['functionResponse'] !== undefined) {
+      const response = asRecord(part['functionResponse']);
+      return this.forResult(stringOf(response['name']), response['id']);
+    }
+    return undefined;
   }
 
   forCall(name: string, wireId: unknown): string {

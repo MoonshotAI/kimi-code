@@ -25,11 +25,13 @@ How to paste:
 - **macOS / Linux**: `Ctrl-V`
 - **Windows**: `Alt-V`
 
-After pasting, the input box shows a placeholder that you can edit like normal text; on submit, the placeholder is replaced with the actual content. A plain-text clipboard falls back to ordinary paste. Media support depends on the current model's multimodal capabilities (`image_in` / `video_in`); it is enabled by default when you are logged in to a Kimi Code account.
+After pasting, the input box shows a placeholder that you can edit like normal text; on submit, the placeholder is replaced with the actual content. With the new fullscreen renderer (**New fullscreen renderer**, Beta) turned on in `/lab`, the placeholder is a single unit: one `Backspace` deletes all of it, and one arrow key press moves past it. A plain-text clipboard falls back to ordinary paste. Media support depends on the current model's multimodal capabilities (`image_in` / `video_in`); it is enabled by default when you are logged in to a Kimi Code account.
 
 When a pasted image or video is saved in the session, Kimi Code sends its filename to the configured model provider. In a local execution environment, it also sends the absolute path of the saved copy so the agent can use it in a tool call. In a remote execution environment, the attachment stays on the Kimi Code host.
 
 If a conversation accumulates more than 20 MB of media, the oldest images and videos are omitted from requests automatically, and a warning is shown when this happens.
+
+With Kimi models, the combined duration of all videos in a single request cannot exceed 500 seconds (8 minutes 20 seconds), including videos kept from earlier messages. When the total exceeds this limit, older videos are omitted from the request automatically with a warning, while their saved local paths remain available. Trim or split a video longer than 500 seconds into shorter clips before pasting it.
 
 ## Slash commands
 
@@ -82,7 +84,7 @@ Always Ask mode also runs shell commands such as `ls`, `cat`, `rg`, `find`, or `
 
 **Ask When Needed mode** (formerly YOLO), enabled with `/yolo`, auto-approves regular tool calls, making it suitable for batch tasks you know are safe. It still asks before sensitive actions — accessing sensitive files such as `.env` or SSH keys, running dangerous commands such as `shutdown` or `rm -rf`, or exiting Plan mode — and the agent can still ask you questions.
 
-**Never Ask mode** (formerly Auto), enabled with `/auto`, is the fully unattended mode: every tool approval is handled automatically, including sensitive files, and the agent never asks you questions — it decides everything on its own. The one exception is Plan mode: a plan still waits for your review before the agent carries it out. The built-in dangerous-command guard asks for your confirmation before commands such as `shutdown`, `reboot`, or `rm -rf` in Always Ask and Ask When Needed mode; in Never Ask mode these commands run without interruption.
+**Never Ask mode** (formerly Auto), enabled with `/auto`, is the fully unattended mode: every tool approval is handled automatically, including sensitive files, and the agent never asks you questions — it decides everything on its own. The one exception is Plan mode: a plan still waits for your review before the agent carries it out. The built-in dangerous-command guard asks for your confirmation before commands such as `shutdown`, `reboot`, or `rm -rf` in Always Ask and Ask When Needed mode; in Never Ask mode these commands run without interruption. With experimental **Tool approval review** (`auto_review`) enabled, Ask When Needed and Never Ask modes send `Bash` and MCP tool calls (including these dangerous commands) to a separate model for review first: when the reviewer denies a call, Ask When Needed mode asks you to confirm and Never Ask mode returns an error without running it. If the review times out, Kimi Code silently falls back to each mode's normal permission handling; if the reviewer is temporarily unavailable due to rate limits or service errors, Kimi Code shows a warning and falls back to each mode's normal permission handling; configuration or authentication errors still block the call with an error. Other built-in tools such as `Edit` and `Write` skip review and keep each mode's existing approval rules.
 
 
 ## Mode switching
@@ -149,7 +151,7 @@ The input box remains usable while the agent is thinking or calling tools, and s
 
 Queued messages stay in the queue through follow-up turns triggered by background-task notifications, and are sent in order only after the engine has drained all pending turns.
 
-When the agent is waiting for background tasks through `WaitFor`, sending a message with `Enter` steers it in and ends that wait early; messages already queued when the wait starts are steered in automatically as well. If the queue holds a shell command or a skill, automatic steering is skipped and the queue and new input stay queued until the turn ends. Press `Ctrl-S` to manually steer non-shell inputs from the editor and the queue. Background tasks keep running and existing tool results are preserved. If other foreground tools remain in the same batch, the agent processes your message after they return.
+When the agent is waiting for background tasks through a positive-timeout `TaskOutput` call, sending a message with `Enter` steers it in and ends that wait early; messages already queued when the wait starts are steered in automatically as well. If the queue holds a shell command or a skill, automatic steering is skipped and the queue and new input stay queued until the turn ends. Press `Ctrl-S` to manually steer non-shell inputs from the editor and the queue. Background tasks keep running and existing tool results are preserved. If other foreground tools remain in the same batch, the agent processes your message after they return.
 
 ## External editor
 

@@ -1,4 +1,7 @@
-import { IProjectService, IWorktreeService, visibilityClientKind, type Scope } from '@moonshot-ai/agent-core-v2';
+import { IHostFileSystem, IProjectService, visibilityClientKind, type Scope } from '@moonshot-ai/agent-core-v2';
+import { sameDir, toAbsoluteDir } from '@moonshot-ai/agent-core-v2/_base/utils/workdir-slug';
+import { locateCheckout } from '@moonshot-ai/agent-core-v2/app/git/workTree';
+import { canonicalPath } from '@moonshot-ai/agent-core-v2/features/worktree/app/worktreeCheckout';
 import { z } from 'zod';
 
 import { errEnvelope, okEnvelope } from '../envelope';
@@ -130,8 +133,36 @@ export function registerWorktreeRoutes(
         );
         return;
       }
-      if ((await core.accessor.get(IWorktreeService).resolveCheckout(workspace.root))?.relativePath !== '') {
-        reply.send(okEnvelope({ is_repo: false, dirty: false, remotes: [], branches: [] }, req.id));
+      const hostFs = core.accessor.get(IHostFileSystem);
+      const rootDir = toAbsoluteDir(workspace.root);
+      const location = rootDir === undefined ? undefined : await locateCheckout(hostFs, rootDir);
+      if (rootDir === undefined || location?.kind !== 'grouped') {
+        const reason =
+          location !== undefined &&
+          (location.kind === 'rejected' || (location.kind === 'own' && location.reason !== 'not-a-repo'))
+            ? 'invalid_git_metadata'
+            : 'not_git_repo';
+        reply.send(
+          okEnvelope(
+            { is_repo: false, dirty: false, remotes: [], branches: [], worktree_unavailable_reason: reason },
+            req.id,
+          ),
+        );
+        return;
+      }
+      if (!sameDir(await canonicalPath(hostFs, location.checkoutRoot), await canonicalPath(hostFs, rootDir))) {
+        reply.send(
+          okEnvelope(
+            {
+              is_repo: false,
+              dirty: false,
+              remotes: [],
+              branches: [],
+              worktree_unavailable_reason: 'repo_subdirectory',
+            },
+            req.id,
+          ),
+        );
         return;
       }
       const [listed, dirty] = await Promise.all([
@@ -152,6 +183,9 @@ export function registerWorktreeRoutes(
               remote: branch.remote?.remote,
               remote_source: branch.remote?.source,
             })),
+            ...(listed.unavailableReason === undefined
+              ? {}
+              : { worktree_unavailable_reason: listed.unavailableReason }),
           },
           req.id,
         ),

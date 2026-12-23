@@ -41,13 +41,6 @@ export function replaySessionToWebviewEvents(
   return replayAgentToWebviewEvents(main, sessionId, buildSubagentReplayIndex(state));
 }
 
-export function replayToWebviewEvents(
-  agent: ResumedAgentState,
-  sessionId: string,
-): UIStreamEvent[] {
-  return replayAgentToWebviewEvents(agent, sessionId);
-}
-
 function replayAgentToWebviewEvents(
   agent: ResumedAgentState,
   sessionId: string,

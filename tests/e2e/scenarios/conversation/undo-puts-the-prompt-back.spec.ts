@@ -37,8 +37,8 @@ scenario(
     await product.waitIdle();
     await product.expectReply('It already says final.');
     const resent = model.requests('main').at(-1);
-    expect(resent?.texts('user')).toContain(first);
-    expect(resent?.texts('user').filter((text) => text === second)).toHaveLength(1);
-    expect(resent?.texts('assistant')).not.toContain('Changed it to final.');
+    expect(resent?.texts('user'), '撤销最新回合后仍保留更早的用户问题').toContain(first);
+    expect(resent?.texts('user').filter((text) => text === second), '重新提交的提示在模型上下文里只出现一次').toHaveLength(1);
+    expect(resent?.texts('assistant'), '已撤销回合的回复不进入重发请求').not.toContain('Changed it to final.');
   },
 );

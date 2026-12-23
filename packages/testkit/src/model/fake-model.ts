@@ -1,35 +1,57 @@
+import { conversationOf } from '#/model/acceptance/anthropic';
 import { FakeModelClosedError, FakeModelVerificationError, TestkitError } from '#/errors';
 import { TIMEOUTS } from '#/fixtures/timeouts';
 import { deferred } from '#/fixtures/wait';
-import { callProblems, messageProblems } from '#/model/checks';
+import { pairingMessage, refusesPairing } from '#/model/acceptance/pairing';
+import { SentReplies } from '#/model/acceptance/sent';
+import { callProblems, messageFindings } from '#/model/checks';
 import { byteSplitter, validateChunking, type ChunkingOptions } from '#/model/chunking';
 import { resolveUsage } from '#/model/emission';
 import { createFetchTransport } from '#/model/fetch-transport';
 import { HoldRegistry, type Hold } from '#/model/holds';
 import { serveHttp, type HttpEndpoint } from '#/model/http-transport';
-import { builtInLaneOf, LaneState, promptCacheRoleOf, subagentStepOf, type Lane, type LaneMatcher } from '#/model/lanes';
+import { builtInLaneOf, LaneState, promptCacheRoleOf, subagentStepOf, type BuiltInLaneName, type Lane, type LaneMatcher, type RoleOf } from '#/model/lanes';
 import { play, type Playback, type PlaybackSink } from '#/model/playback';
-import { PromptCacheLedger, type CacheBreakOptions, type PromptCacheEntry } from '#/model/prompt-cache';
+import { PromptCacheLedger, type CacheBreakOptions, type PromptCacheEntry, type PromptDifferenceOptions } from '#/model/prompt-cache';
 import type { EncodeContext, ProtocolCodec } from '#/model/protocols/codec';
 import { codecForPath } from '#/model/protocols/registry';
 import { factsOf, RecordedRequest, type RequestFacts } from '#/model/record';
-import { held, say } from '#/model/steps';
+import { held, httpError, say, type HttpErrorOptions } from '#/model/steps';
 import type { IncomingRequest } from '#/model/transport';
-import { fileObjectOf, uploadFactsOf, type FileUpload } from '#/model/uploads';
-import type { ErrorSpec, ModelRequest, ReplyStep, ScriptedStep, Step, WaitOptions } from '#/model/types';
+import { fileObjectOf, uploadFactsOf, type FileHandlers, type FileReply, type FileUpload } from '#/model/uploads';
+import type { ErrorSpec, ErrorStep, ModelRequest, ReplyStep, RequestView, ScriptedStep, Step, WaitOptions } from '#/model/types';
 import { waitForModelEvent } from '#/model/wait';
 
 export interface FakeModelOptions {
+  readonly onStreamUnit?: (request: ModelRequest, unit: number) => void;
   readonly chunking?: ChunkingOptions;
   readonly apiKey?: string;
   readonly models?: readonly string[];
+  readonly files?: FileHandlers;
   readonly intervalMs?: number;
   readonly checkMessages?: boolean;
+  readonly checkRequests?: boolean;
   readonly checkCalls?: boolean;
   readonly checkPromptCache?: boolean;
   readonly requirePromptCacheKey?: boolean;
+  readonly checkFileReferences?: boolean;
   readonly reportCachedTokens?: boolean;
+  readonly spacedArguments?: boolean;
+  readonly serviceStreams?: boolean;
   readonly sideReply?: string;
+  readonly roleOf?: RoleOf;
+}
+
+export interface RefusalOptions extends HttpErrorOptions {
+  readonly status?: number;
+  readonly message: string;
+}
+
+interface Refusal {
+  readonly reason: string;
+  readonly matches: LaneMatcher;
+  readonly step: ErrorStep;
+  count: number;
 }
 
 export type RequestTarget = number | ((request: ModelRequest) => boolean);
@@ -39,10 +61,12 @@ export interface FakeModel {
   readonly origin: string;
   readonly baseUrl: string;
   listen(): Promise<string>;
+  serve(incoming: IncomingRequest, sink: PlaybackSink): Promise<void>;
   script(...steps: readonly Step[]): Lane;
   scriptFor(firstUserTextIncludes: string, ...steps: readonly Step[]): Lane;
   lane(name: string): Lane;
   route(name: string, match: LaneMatcher): Lane;
+  refuseWhile(reason: string, matches: LaneMatcher, error: RefusalOptions): void;
   hold(name: string): Hold;
   requests(lane?: string): readonly ModelRequest[];
   request(index: number): ModelRequest;
@@ -55,7 +79,9 @@ export interface FakeModel {
   holdUploads(): void;
   promptCache(): readonly PromptCacheEntry[];
   expectCacheBreak(reason: string, options?: CacheBreakOptions): void;
+  allowCacheBreak(request: number, reason: string): void;
   promptCacheProblems(): readonly string[];
+  promptDifference(first: number, second: number, options?: PromptDifferenceOptions): string | undefined;
   problems(): readonly string[];
   verify(): void;
   close(): Promise<void>;
@@ -81,11 +107,14 @@ export class FakeModelImpl implements FakeModel {
   private readonly routes: LaneState[] = [];
   private readonly records: RecordedRequest[] = [];
   private readonly recordedProblems: string[] = [];
+  private readonly refusals: Refusal[] = [];
+  private readonly sent = new SentReplies();
   private readonly cache: PromptCacheLedger;
   private readonly arrivalListeners = new Set<() => void>();
   private readonly stateListeners = new Set<() => void>();
   private readonly activeSinks = new Set<PlaybackSink>();
   private readonly fileUploads: { -readonly [K in keyof FileUpload]: FileUpload[K] }[] = [];
+  private readonly fileOf = (id: string): FileUpload | undefined => this.fileUploads.findLast((upload) => upload.id === id && upload.state === 'stored');
   private uploadsHeld = false;
   private endpoint: HttpEndpoint | undefined;
   private starting: Promise<HttpEndpoint> | undefined;
@@ -120,6 +149,10 @@ export class FakeModelImpl implements FakeModel {
     return this.baseUrl;
   }
 
+  serve(incoming: IncomingRequest, sink: PlaybackSink): Promise<void> {
+    return this.handle(incoming, sink);
+  }
+
   script(...steps: readonly Step[]): Lane {
     return this.lane('main').script(...steps);
   }
@@ -147,6 +180,10 @@ export class FakeModelImpl implements FakeModel {
     const lane = new LaneState(name, 'fail', (step) => this.claimHold(step), this.closing.signal, match);
     this.routes.push(lane);
     return lane;
+  }
+
+  refuseWhile(reason: string, matches: LaneMatcher, { status = 400, ...error }: RefusalOptions): void {
+    this.refusals.push({ reason, matches, step: httpError(status, error), count: 0 });
   }
 
   hold(name: string): Hold {
@@ -218,6 +255,13 @@ export class FakeModelImpl implements FakeModel {
     return this.options.checkPromptCache === false ? [] : this.cache.problems();
   }
 
+  promptDifference(first: number, second: number, options?: PromptDifferenceOptions): string | undefined {
+    if (this.options.checkPromptCache === false) {
+      throw new TestkitError('promptDifference() compares the prompts the prompt cache check recorded, which this model was created without (checkPromptCache: false)');
+    }
+    return this.cache.difference(first, second, options);
+  }
+
   allowCacheBreak(request: number, reason: string): void {
     this.cache.allow(request, reason);
   }
@@ -240,6 +284,9 @@ export class FakeModelImpl implements FakeModel {
       const remaining = lane.remaining();
       if (remaining.length === 0) continue;
       problems.push(`lane ${JSON.stringify(lane.name)} has ${remaining.length} unused step(s): ${remaining.map(describeStep).join(', ')}`);
+    }
+    for (const { reason, count } of this.refusals) {
+      if (count === 0) problems.push(`refuseWhile(${JSON.stringify(reason)}) never refused a request`);
     }
     for (const { name, request } of this.holds.unsettled()) {
       problems.push(`hold ${JSON.stringify(name)} was reached by request #${request.index} but never released, failed, or cut`);
@@ -271,6 +318,7 @@ export class FakeModelImpl implements FakeModel {
   }
 
   private async dispatch(incoming: IncomingRequest, sink: PlaybackSink): Promise<void> {
+    const receivedAt = performance.now();
     const path = incoming.path.split('?')[0] ?? incoming.path;
     if (incoming.method === 'GET' && path.endsWith('/models')) {
       this.respondModels(incoming, sink);
@@ -315,25 +363,26 @@ export class FakeModelImpl implements FakeModel {
       view,
     });
     let lane: LaneState;
+    let role: BuiltInLaneName;
     try {
       lane = this.classify(facts);
+      role = promptCacheRoleOf(facts, this.options.roleOf);
     } catch (error) {
       this.problem(`could not route ${incoming.method} ${incoming.path} (first user text ${JSON.stringify(facts.firstUserText)}): ${messageOf(error)}`);
       respondEncoded(sink, codec, { status: 400, message: 'testkit could not route this request', type: 'testkit_error' });
       return;
     }
-    const record = new RecordedRequest(this.records.length, lane.name, lane.nextIndex, facts, () => this.notify(this.stateListeners));
+    const record = new RecordedRequest(this.records.length, lane.name, lane.nextIndex, facts, receivedAt, () => this.notify(this.stateListeners));
     this.records.push(record);
     lane.record(record);
     this.cache.observe(
-      { request: record.index, lane: lane.name, role: promptCacheRoleOf(facts), protocol: codec.name, ...subagentStepOf(facts) },
+      { request: record.index, lane: lane.name, role, protocol: codec.name, ...subagentStepOf(facts) },
       codec.promptPrefix(body, path),
     );
     this.notify(this.arrivalListeners);
-    if (this.options.checkMessages !== false) {
-      for (const problem of messageProblems(view.messages)) this.problem(`request #${record.index} (${lane.name}): ${problem}`);
-    }
-    const step = await this.resolveStep(lane, record, codec, sink);
+    const refused = this.refusalOf(record, facts, codec, view);
+    const resolved = refused ?? (await this.resolveStep(lane, record, codec, sink));
+    const step = resolved?.kind === 'reply' && this.options.spacedArguments === true ? withSpacedArguments(resolved, codec.name) : resolved;
     if (step === undefined) {
       if (record.state === 'failed') this.cache.reject(record.index);
       return;
@@ -342,6 +391,7 @@ export class FakeModelImpl implements FakeModel {
     if (step.kind === 'reply' && this.options.checkCalls !== false) {
       for (const problem of callProblems(step, record.view.tools)) this.problem(`request #${record.index} (${lane.name}): ${problem}`);
     }
+    if (step.kind === 'reply') this.sent.record(record.view.model, step, (callIndex, call) => call.id ?? this.callId(record.index, callIndex), codec.name === 'anthropic' ? conversationOf(body) : undefined);
     record.playing(step);
     try {
       await play(step, this.playbackOf(step, record, codec, sink));
@@ -352,6 +402,29 @@ export class FakeModelImpl implements FakeModel {
     }
     if (sink.gone && !record.settled) record.transition('aborted');
     if (record.state === 'failed' || (record.state === 'cut' && !sink.headSent)) this.cache.reject(record.index);
+  }
+
+  private refusalOf(record: RecordedRequest, facts: RequestFacts, codec: ProtocolCodec, view: RequestView): ErrorStep | undefined {
+    const dialect = facts.metadata === undefined ? 'openai' : 'kimi';
+    const messages: string[] = [];
+    const report = (problem: string): void => this.problem(`request #${record.index} (${record.lane}): ${problem}`);
+    if (this.options.checkMessages !== false) {
+      for (const { problem, fault } of messageFindings(view.messages)) {
+        report(problem);
+        if (fault !== undefined && refusesPairing(codec.name, view.messages)) messages.push(pairingMessage(codec.name, dialect, fault));
+      }
+    }
+    if (this.options.checkRequests !== false) {
+      for (const { problem, message } of codec.rejections({ body: facts.body, dialect, model: view.model, sent: this.sent, fileOf: this.fileOf, checkFileReferences: this.options.checkFileReferences })) {
+        report(problem);
+        if (message !== undefined) messages.push(message);
+      }
+    }
+    if (messages[0] !== undefined) return httpError(400, { message: messages[0], type: codec.name === 'google' ? 'INVALID_ARGUMENT' : 'invalid_request_error' });
+    const refusal = this.refusals.find(({ matches }) => matches(facts));
+    if (refusal === undefined) return undefined;
+    refusal.count += 1;
+    return refusal.step;
   }
 
   private async resolveStep(lane: LaneState, record: RecordedRequest, codec: ProtocolCodec, sink: PlaybackSink): Promise<ScriptedStep | undefined> {
@@ -416,6 +489,7 @@ export class FakeModelImpl implements FakeModel {
       model: record.view.model ?? DEFAULT_MODELS[0] ?? 'testkit-model',
       usage: step.kind === 'reply' ? resolveUsage(step, record.rawBody, this.cachedTokensOf(step, record)) : null,
       callId: (callIndex, call) => call.id ?? this.callId(record.index, callIndex),
+      asServed: this.options.serviceStreams === true,
     };
     return {
       codec,
@@ -423,6 +497,7 @@ export class FakeModelImpl implements FakeModel {
       holds: this.holds,
       context,
       defaultIntervalMs: this.options.intervalMs ?? 0,
+      onStreamUnit: this.options.onStreamUnit,
       sink,
       split: this.options.chunking === undefined ? undefined : byteSplitter(this.options.chunking, record.lane, record.laneIndex),
       problem: (message) => this.problem(`request #${record.index}: ${message}`),
@@ -444,7 +519,7 @@ export class FakeModelImpl implements FakeModel {
       }
       if (matched) return route;
     }
-    const lane = this.builtIn.get(builtInLaneOf(facts));
+    const lane = this.builtIn.get(builtInLaneOf(facts, this.options.roleOf));
     if (lane === undefined) throw new TestkitError('built-in lanes are missing');
     return lane;
   }
@@ -470,11 +545,14 @@ export class FakeModelImpl implements FakeModel {
       respondPlain(sink, 401, { error: { message: 'Invalid API key', type: 'invalid_request_error', code: 'invalid_api_key' } });
       return;
     }
+    const facts = uploadFactsOf(incoming);
+    const reply = this.options.files?.upload?.(facts);
+    const body = reply && 'body' in reply ? reply.body : undefined;
     const index = this.fileUploads.length;
     const upload = {
       index,
-      id: `file-${index}`,
-      ...uploadFactsOf(incoming),
+      id: typeof body === 'object' && body !== null && 'id' in body && typeof body.id === 'string' ? body.id : `file-${index}`,
+      ...facts,
       contentType: incoming.headers['content-type'] ?? '',
       rawBody: incoming.body,
       state: this.uploadsHeld ? ('held' as const) : ('stored' as const),
@@ -492,7 +570,12 @@ export class FakeModelImpl implements FakeModel {
       sink.resetConnection();
       return;
     }
-    respondPlain(sink, 200, fileObjectOf(upload));
+    if (reply) {
+      if ('disconnect' in reply || reply.status < 200 || reply.status >= 300) {
+        this.fileUploads[index] = { ...upload, state: 'disconnect' in reply ? 'aborted' : 'rejected' };
+      }
+      respondFileReply(sink, reply);
+    } else respondPlain(sink, 200, fileObjectOf(upload));
   }
 
   private respondFile(incoming: IncomingRequest, id: string, sink: PlaybackSink): void {
@@ -501,13 +584,15 @@ export class FakeModelImpl implements FakeModel {
       respondPlain(sink, 401, { error: { message: 'Invalid API key', type: 'invalid_request_error', code: 'invalid_api_key' } });
       return;
     }
-    const upload = this.fileUploads.find((candidate) => candidate.id === id);
+    const upload = this.fileUploads.findLast((candidate) => candidate.id === id && candidate.state === 'stored');
     if (upload === undefined) {
       this.problem(`request GET ${incoming.path} asked for a file that was never uploaded`);
       respondPlain(sink, 404, { error: { message: `No file ${id}`, type: 'not_found' } });
       return;
     }
-    respondPlain(sink, 200, fileObjectOf(upload));
+    const reply = this.options.files?.read?.(id);
+    if (reply) respondFileReply(sink, reply);
+    else respondPlain(sink, 200, fileObjectOf(upload));
   }
 
   private claimHold(step: Step): void {
@@ -550,6 +635,11 @@ function respondEncoded(sink: PlaybackSink, codec: ProtocolCodec, error: ErrorSp
   sink.end();
 }
 
+function respondFileReply(sink: PlaybackSink, reply: FileReply): void {
+  if ('disconnect' in reply) sink.resetConnection();
+  else respondPlain(sink, reply.status, reply.body);
+}
+
 function respondPlain(sink: PlaybackSink, status: number, payload: unknown): void {
   sink.head(status, { 'content-type': 'application/json' });
   sink.write(JSON.stringify(payload));
@@ -584,4 +674,12 @@ function summarize(records: readonly ModelRequest[]): string {
     (request) => `\n  #${request.index} ${request.lane} ${request.state} first user text ${JSON.stringify(request.firstUserText.slice(0, 80))}`,
   );
   return `; latest:${lines.join('')}`;
+}
+
+function withSpacedArguments(step: ReplyStep, protocol: string): ReplyStep {
+  if (!protocol.startsWith('openai')) return step;
+  return {
+    ...step,
+    parts: step.parts.map((part) => (part.type === 'call' && part.call.rawArguments === undefined ? { ...part, call: { ...part.call, rawArguments: JSON.stringify(part.call.args, null, 1).replaceAll(/\n\s*/g, ' ') } } : part)),
+  };
 }

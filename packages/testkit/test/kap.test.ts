@@ -407,7 +407,10 @@ describe('verifyKapInvariants', () => {
       await Promise.all(client.connectedSockets.map((socket) => socket.close()));
       for (const peer of sockets.clients) peer.terminate();
       await new Promise<void>((resolve) => sockets.close(() => resolve()));
-      await new Promise<void>((resolve) => server.close(() => resolve()));
+      await new Promise<void>((resolve) => {
+        server.close(() => resolve());
+        server.closeAllConnections();
+      });
     });
     await client.createSession();
     if (options.subscribe === false) return client;
@@ -673,13 +676,13 @@ describe('verifyKapRestart', () => {
         state.sessions.set(session.id, session);
         return view(session);
       }
-      const [, id = '', rest] = /^\/api\/v1\/sessions\/([^/:]+)(.*)$/.exec(path) ?? [];
+      const [, id = '', rest = ''] = /^\/api\/v1\/sessions\/([^/:]+)(.*)$/.exec(path) ?? [];
       const session = state.sessions.get(id);
       if (session === undefined) return undefined;
       if (rest === '') return view(session);
       if (rest === ':wait') return { session: view(session), pending_interactions: [], timed_out: false };
       if (rest === '/prompts' && method === 'GET') return { active: null, queued: [] };
-      if (rest === '/prompts') {
+      if (rest === '/prompts' || (method === 'PUT' && rest.startsWith('/prompts/'))) {
         await answer(session, (body['content'] as readonly { readonly text: string }[])[0]?.text ?? '');
         return { prompt_id: `p${session.turns}`, user_message_id: `u${session.turns}` };
       }
@@ -928,13 +931,16 @@ describe('verifyKapSchemas', () => {
               type: { type: 'string', enum: ['item.started', 'item.ended'] },
               item: {
                 anyOf: [
-                  { type: 'object', required: ['type', 'created_at'], properties: { type: { type: 'string', const: 'tool_call' }, created_at: { type: 'string' } } },
+                  { $ref: '#/components/schemas/Thread' },
                   { type: 'object', required: ['type', 'text'], properties: { type: { type: 'string', const: 'assistant_message' }, text: { type: 'string' } } },
                 ],
               },
             },
           },
         },
+      },
+      schemas: {
+        Thread: { type: 'object', required: ['type', 'created_at'], properties: { type: { type: 'string', const: 'tool_call' }, created_at: { type: 'string' } } },
       },
     },
   };
@@ -1007,6 +1013,11 @@ describe('verifyKapSchemas', () => {
       `GET /api/v1/sessions/{session_id} → HTTP 200: /data must have required property 'created_at'; first offending value: {"id":"s1"} (2 times)`,
       `WebSocket item.ended frame: /item must have required property 'created_at'; first offending value: {"type":"tool_call"} (2 times)`,
     ]);
+  });
+
+  it('resolves a frame\'s shared schemas from the AsyncAPI document, not from the OpenAPI schemas of the same name', async () => {
+    const client = await stubKap({}, [{ type: 'item.ended', item: { type: 'tool_call', created_at: FIXED_TIME } }]);
+    await expect(verifyKapSchemas(client)).resolves.toBeUndefined();
   });
 
   it('reads OpenAPI 3.0 exclusive bounds and closed objects', async () => {

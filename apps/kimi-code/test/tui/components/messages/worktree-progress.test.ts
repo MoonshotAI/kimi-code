@@ -25,6 +25,7 @@ function rendered(progress: WorktreeProgress, width = 120): string {
 describe('WorktreeProgressComponent', () => {
   beforeEach(() => {
     vi.stubEnv('HOME', '/home/me');
+    vi.stubEnv('USERPROFILE', '/home/me');
   });
 
   it('titles itself before and after the name is known', () => {

@@ -1,7 +1,4 @@
-import { LifecycleScope } from '#/app/scopes';
-
 import { Disposable } from '#/_base/di/lifecycle';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { isWorkDirKey, workspaceRootKey } from '#/_base/utils/workdir-slug';
 import { IProjectService, type Project } from '#/app/project/project';
 import {
@@ -179,11 +176,3 @@ export class ProjectAliasesService extends Disposable implements IProjectAliases
     }
   }
 }
-
-registerScopedService(
-  LifecycleScope.App,
-  IProjectAliases,
-  ProjectAliasesService,
-  ScopeActivation.OnScopeCreated,
-  'workspaceAliases',
-);

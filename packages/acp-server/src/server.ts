@@ -9,6 +9,7 @@ import {
   type ClientCapabilities,
   type CloseSessionRequest,
   type CloseSessionResponse,
+  type ContentBlock,
   type DeleteSessionRequest,
   type DeleteSessionResponse,
   type ForkSessionRequest,
@@ -43,7 +44,7 @@ import type {
   SessionRestoreOptions,
   SessionSummary,
 } from '@moonshot-ai/klient';
-import { ErrorCodes, isError2, isVisibleToClient, type IEventBus, type VisibilityClientKind } from '@moonshot-ai/agent-core-v2';
+import { ErrorCodes, isError2, type IEventBus, type ISessionMediaStore, type VisibilityClientKind } from '@moonshot-ai/agent-core-v2';
 import { sameDir } from '@moonshot-ai/agent-core-v2/_base/utils/workdir-slug';
 import { RPCError } from '@moonshot-ai/klient';
 
@@ -53,7 +54,7 @@ import { buildTerminalAuthMethod, TERMINAL_AUTH_METHOD } from './auth-methods';
 import { acpMcpServersToConfigRecord } from './convert';
 import { log } from './log';
 import { isAcpModeId, type AcpModeId } from './modes';
-import { AcpSession } from './session';
+import { AcpSession, type SteeringResponse } from './session';
 import { negotiateVersion } from './version';
 
 const SESSION_NOT_FOUND_CODE = 40404;
@@ -86,7 +87,7 @@ export interface AcpServerOptions {
   readonly disableAuth?: boolean;
   readonly terminalAuthEnv?: Readonly<Record<string, string>>;
   readonly terminalAuthLegacyCommand?: string;
-  readonly resolveOriginalsDir?: (sessionId: string) => string | undefined;
+  readonly resolveMediaStore?: (sessionId: string) => ISessionMediaStore | undefined;
   readonly resolveSessionMode?: (sessionId: string) => AcpModeId | undefined;
   readonly resolveMainAgentBus: (sessionId: string) => IEventBus | undefined;
   readonly slashCommands?: SlashCommandsResolver;
@@ -98,7 +99,7 @@ export class AcpServer {
   private readonly disableAuth: boolean;
   private readonly terminalAuthEnv: Readonly<Record<string, string>> | undefined;
   private readonly terminalAuthLegacyCommand: string | undefined;
-  private readonly resolveOriginalsDir: ((sessionId: string) => string | undefined) | undefined;
+  private readonly resolveMediaStore: ((sessionId: string) => ISessionMediaStore | undefined) | undefined;
   private readonly resolveSessionMode: AcpServerOptions['resolveSessionMode'];
   private readonly resolveMainAgentBus: AcpServerOptions['resolveMainAgentBus'];
   private readonly resolveSlashCommands: (
@@ -116,7 +117,7 @@ export class AcpServer {
     this.disableAuth = opts.disableAuth ?? false;
     this.terminalAuthEnv = opts.terminalAuthEnv;
     this.terminalAuthLegacyCommand = opts.terminalAuthLegacyCommand;
-    this.resolveOriginalsDir = opts.resolveOriginalsDir;
+    this.resolveMediaStore = opts.resolveMediaStore;
     this.resolveSessionMode = opts.resolveSessionMode;
     this.resolveMainAgentBus = opts.resolveMainAgentBus;
     const slashCommands = opts.slashCommands;
@@ -171,6 +172,7 @@ export class AcpServer {
           : TERMINAL_AUTH_METHOD,
       ],
       ...(this.agentInfo ? { agentInfo: this.agentInfo } : {}),
+      _meta: { steering: { supported: true } },
     };
   }
 
@@ -217,10 +219,10 @@ export class AcpServer {
 
   async loadSession(params: LoadSessionRequest): Promise<LoadSessionResponse> {
     await this.ensureAuthed();
-    this.warnIgnoredAdditionalDirs('session/load', params.additionalDirectories);
     const acpSession = await this.resumeAcpSession(
       params.sessionId,
       acpMcpServersToConfigRecord(params.mcpServers),
+      params.additionalDirectories,
     );
     const summary = await this.klient.global.sessions.get(params.sessionId);
     await acpSession.replayHistory(summary?.cwd ?? params.cwd);
@@ -230,10 +232,10 @@ export class AcpServer {
 
   async resumeSession(params: ResumeSessionRequest): Promise<ResumeSessionResponse> {
     await this.ensureAuthed();
-    this.warnIgnoredAdditionalDirs('session/resume', params.additionalDirectories);
     const acpSession = await this.resumeAcpSession(
       params.sessionId,
       acpMcpServersToConfigRecord(params.mcpServers),
+      params.additionalDirectories,
     );
     this.scheduleAvailableCommandsUpdate(acpSession);
     return { configOptions: await acpSession.configOptions(), modes: acpSession.modeState() };
@@ -241,9 +243,8 @@ export class AcpServer {
 
   async listSessions(params: ListSessionsRequest): Promise<ListSessionsResponse> {
     const cwd = params.cwd ?? undefined;
-    const page = await this.klient.global.sessions.list({});
-    const visible = page.items.filter((item) => isVisibleToClient(item.visibility, ACP_VISIBILITY_KIND));
-    const sessions: SessionInfo[] = filterSessionSummariesByCwd(visible, cwd).map(
+    const page = await this.klient.global.sessions.list({ visibility: ACP_VISIBILITY_KIND });
+    const sessions: SessionInfo[] = filterSessionSummariesByCwd(page.items, cwd).map(
       sessionSummaryToSessionInfo,
     );
     return { sessions, nextCursor: page.nextCursor ?? null };
@@ -317,6 +318,14 @@ export class AcpServer {
     } finally {
       signal.removeEventListener('abort', onAbort);
     }
+  }
+
+  async steer(params: SessionSteeringParams): Promise<SteeringResponse> {
+    const acpSession = this.sessions.get(params.sessionId);
+    if (!acpSession) {
+      throw RequestError.invalidParams(undefined, `Unknown sessionId: ${params.sessionId}`);
+    }
+    return acpSession.steer(params.prompt);
   }
 
   async cancel(params: CancelNotification): Promise<void> {
@@ -408,8 +417,9 @@ export class AcpServer {
   private async resumeAcpSession(
     sessionId: string,
     mcpServers?: SessionRestoreOptions['mcpServers'],
+    additionalDirs?: SessionRestoreOptions['additionalDirs'],
   ): Promise<AcpSession> {
-    const restored = await this.klient.session(sessionId).restore({ mcpServers });
+    const restored = await this.klient.session(sessionId).restore({ mcpServers, additionalDirs });
     if (!restored) {
       throw RequestError.invalidParams({ sessionId }, `Unknown sessionId: ${sessionId}`);
     }
@@ -429,7 +439,7 @@ export class AcpServer {
       sessionId,
       this.acpConnection,
       Boolean(this.clientCapabilities?.elicitation?.form),
-      this.resolveOriginalsDir,
+      this.resolveMediaStore,
       this.resolveMainAgentBus,
       hostCommands,
       Boolean(this.clientCapabilities?.session?.notices),
@@ -494,6 +504,23 @@ export class AcpServer {
 }
 
 const SET_SESSION_MODEL_METHOD = 'session/set_model';
+const SESSION_STEERING_METHOD = '_session/steering';
+
+export interface SessionSteeringParams {
+  readonly sessionId: string;
+  readonly prompt: readonly ContentBlock[];
+}
+
+function parseSessionSteeringParams(params: unknown): SessionSteeringParams {
+  const { sessionId, prompt } = (params ?? {}) as Record<string, unknown>;
+  if (typeof sessionId !== 'string' || !Array.isArray(prompt)) {
+    throw RequestError.invalidParams(
+      params,
+      '_session/steering expects { sessionId: string, prompt: ContentBlock[] }',
+    );
+  }
+  return { sessionId, prompt: prompt as readonly ContentBlock[] };
+}
 
 export interface SetSessionModelParams {
   readonly sessionId: string;
@@ -539,6 +566,9 @@ export function createAcpAgentApp(getServer: () => AcpServer | Promise<AcpServer
     )
     .onRequest(SET_SESSION_MODEL_METHOD, parseSetSessionModelParams, async (ctx) =>
       (await getServer()).setSessionModel(ctx.params),
+    )
+    .onRequest(SESSION_STEERING_METHOD, parseSessionSteeringParams, async (ctx) =>
+      (await getServer()).steer(ctx.params),
     );
 }
 

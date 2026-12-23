@@ -1,6 +1,4 @@
 import { IInstantiationService, type ServiceIdentifier } from '#/_base/di/instantiation';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
-import { LifecycleScope } from '#/app/scopes';
 import { EnvironmentRegistry } from '#/environment/environmentRegistry';
 import type { EnvironmentProviderFactory } from '#/environment/environmentProvider';
 import { LocalEnvironment } from '#/environment/localEnvironment';
@@ -90,5 +88,3 @@ export class EnvironmentService extends EnvironmentRegistry implements IEnvironm
     }
   }
 }
-
-registerScopedService(LifecycleScope.App, IEnvironmentService, EnvironmentService, ScopeActivation.OnScopeCreated, 'environment');

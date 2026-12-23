@@ -3,7 +3,9 @@ import { createHash } from 'node:crypto';
 import {
   EnvironmentError,
   IEnvironmentService,
-  isVisibleToClient,
+  IMPORTABLE_CLIENT_KINDS,
+  importSessionsBatch,
+  InvalidGroupCursorError,
   visibilityClientKind,
   ISessionIndex,
   ISessionIndexMirror,
@@ -28,6 +30,9 @@ import { ErrorCode } from '../protocol/error-codes';
 import {
   batchSessionsRequestSchema,
   batchSessionsResponseSchema,
+  importableSessionsQuerySchema,
+  importableSessionsResponseSchema,
+  importSessionsRequestSchema,
   listSessionsQuerySchema,
   listSessionsResponseSchema,
   parseSessionFields,
@@ -41,6 +46,7 @@ import {
 } from '../protocol/rest-session';
 import type { Session, SessionActivity, SessionGit } from '../protocol/session';
 import { loadWorkspaceVisibility } from '../services/workspaceVisibility';
+import { publishSessionUpdated } from '../services/worktrees/sessionUpdates';
 import { withTimeout } from '../transport/errors';
 import type { HostSources } from '../services/hosts/hostFanout';
 import { resolveSessionFacts, toWireSession, type SessionFacts } from './sessions';
@@ -246,30 +252,33 @@ class GitDomainResolver {
 
   private async fetch(target: GitTarget): Promise<SessionGit | undefined> {
     try {
-      let status: Awaited<ReturnType<IGitService['status']>>;
       if (target.environmentId === LOCAL_ENVIRONMENT_ID) {
-        status = await this.core.accessor.get(IGitService).status(target.cwd);
-      } else {
-        const environments = this.core.accessor.get(IEnvironmentService);
-        const lease = environments.acquire({ environmentId: target.environmentId }, ['fs']);
-        try {
-          status = await new GitService(
-            environments,
-            lease.environment.fs!,
-            target.environmentId,
-          ).status(target.cwd);
-        } finally {
-          lease.dispose();
-        }
+        return await readSessionGit(this.core.accessor.get(IGitService), target.cwd);
       }
-      return {
-        branch: status.branch.length === 0 ? undefined : status.branch,
-        pull_request: mapPullRequest(status.pullRequest),
-      };
+      const environments = this.core.accessor.get(IEnvironmentService);
+      const lease = environments.acquire({ environmentId: target.environmentId }, ['fs']);
+      try {
+        return await readSessionGit(
+          new GitService(environments, lease.environment.fs!, target.environmentId),
+          target.cwd,
+        );
+      } finally {
+        lease.dispose();
+      }
     } catch (error) {
       return error instanceof EnvironmentError ? undefined : GIT_DOMAIN_UNAVAILABLE;
     }
   }
+}
+
+async function readSessionGit(git: IGitService, cwd: string): Promise<SessionGit> {
+  const branch = await git.currentBranch(cwd);
+  if (branch === null) return GIT_DOMAIN_UNAVAILABLE;
+  const { pullRequest } = await git.pullRequestLookup(cwd);
+  return {
+    branch: branch.length === 0 ? undefined : branch,
+    pull_request: mapPullRequest(pullRequest),
+  };
 }
 
 async function runBatchArchive(
@@ -352,8 +361,12 @@ async function listSessionsHere(
         await loadWorkspaceVisibility(core, clientKind);
       const index = core.accessor.get(ISessionIndex);
       const page = await index.listRecent({
-        workspaceIds,
+        projectIds:
+          workspaceIds === undefined
+            ? [...visibleWorkspaceIds]
+            : workspaceIds.filter((id) => visibleWorkspaceIds.has(id)),
         includeArchived: query.archived !== 'false',
+        visibility: clientKind,
       });
 
       const factsById = new Map<string, SessionFacts>();
@@ -367,13 +380,11 @@ async function listSessionsHere(
       };
 
       const cwdOf = (summary: SessionSummary): string | undefined => {
-        const candidate = sessionWorkDir(summary, roots.get(summary.workspaceId));
+        const candidate = sessionWorkDir(summary, roots.get(summary.projectId));
         return candidate !== undefined && candidate.length > 0 ? candidate : undefined;
       };
 
       const filtered = page.items.filter((summary) => {
-        if (!isVisibleToClient(summary.visibility, clientKind)) return false;
-        if (!visibleWorkspaceIds.has(summary.workspaceId)) return false;
         if (cwdOf(summary) === undefined) return false;
         if (query.archived === 'true' && !summary.archived) return false;
         if (
@@ -415,7 +426,7 @@ async function listSessionsHere(
         }
         return summaries.map((summary) =>
           toWireSession(
-            { ...summary, workspaceRoot: roots.get(summary.workspaceId) },
+            { ...summary, workspaceRoot: roots.get(summary.projectId) },
             requiredCwdOf(summary),
             factsOf(summary.id),
             gitBySession === undefined
@@ -452,7 +463,7 @@ async function listSessionsHere(
         };
         const byWorkspace = new Map<string, SessionGroup>();
         for (const summary of sorted) {
-          const groupId = await canonicalIdOf(summary.workspaceId);
+          const groupId = await canonicalIdOf(summary.projectId);
           const group = byWorkspace.get(groupId);
           if (group === undefined) {
             byWorkspace.set(groupId, {
@@ -620,6 +631,125 @@ export function registerSessionListAndBatchRoutes(
     listRoute.path,
     listRoute.options,
     listRoute.handler as Parameters<SessionListRouteHost['get']>[2],
+  );
+
+  const importableRoute = defineRoute(
+    {
+      method: 'GET',
+      path: '/sessions::importable',
+      querystring: importableSessionsQuerySchema,
+      success: { data: importableSessionsResponseSchema },
+      errors: {
+        [ErrorCode.VALIDATION_FAILED]: { detailsSchema },
+        [ErrorCode.PAGE_TOKEN_MISMATCH]: {},
+      },
+      description:
+        'Search sessions created by client_kinds (default: every importable kind) that are hidden from the target client and have a prompt, including archived ones, grouped by working directory on the server and paginated by cursor. q matches title, directory, or session id; session_id matches an exact session.',
+      tags: ['sessions'],
+      operationId: 'listImportableSessions',
+    },
+    async (req, reply) => {
+      const index = core.accessor.get(ISessionIndex);
+      try {
+        const page = await index.listByDirectory({
+          includeArchived: true,
+          clientKinds: asArray(req.query.client_kinds) ?? IMPORTABLE_CLIENT_KINDS,
+          target: req.query.target,
+          limit: req.query.limit ?? 50,
+          ...(req.query.q === undefined ? {} : { text: req.query.q }),
+          ...(req.query.session_id === undefined ? {} : { sessionId: req.query.session_id }),
+          ...(req.query.cursor === undefined ? {} : { cursor: req.query.cursor }),
+        });
+        const groups = page.groups.map((group) => ({
+          key: group.key,
+          cwd: group.cwd,
+          workspace_id: group.projectId,
+          total: group.total,
+          items: group.items.map((summary) => ({
+            id: summary.id,
+            title: summary.title,
+            client_kind: summary.clientKind,
+            workspace_id: summary.projectId,
+            cwd: group.cwd,
+            updated_at: new Date(summary.updatedAt).toISOString(),
+            archived: summary.archived,
+          })),
+        }));
+        reply.send(
+          okEnvelope(
+            {
+              total: page.total,
+              groups,
+              ...(page.nextCursor === undefined ? {} : { next_cursor: page.nextCursor }),
+            },
+            req.id,
+          ),
+        );
+      } catch (error) {
+        if (error instanceof InvalidGroupCursorError) {
+          reply.send(
+            errEnvelope(
+              ErrorCode.PAGE_TOKEN_MISMATCH,
+              'cursor is invalid; discard it and restart from the first page',
+              req.id,
+            ),
+          );
+          return;
+        }
+        throw error;
+      }
+    },
+  );
+
+  app.get(
+    importableRoute.path,
+    importableRoute.options,
+    importableRoute.handler as Parameters<SessionListRouteHost['get']>[2],
+  );
+
+  const importRoute = defineRoute(
+    {
+      method: 'POST',
+      path: '/sessions::import',
+      body: importSessionsRequestSchema,
+      success: { data: batchSessionsResponseSchema },
+      errors: {
+        [ErrorCode.VALIDATION_FAILED]: { detailsSchema },
+      },
+      description:
+        'Batch-import sessions into the target client by adding it to their visibility and to their project visibility, without materializing cold sessions. Sessions already visible to the target succeed unchanged.',
+      tags: ['sessions'],
+      operationId: 'importSessions',
+    },
+    async (req, reply) => {
+      const ids = [...new Set(req.body.ids)];
+      const outcomes = await importSessionsBatch(core.accessor, ids, req.body.target);
+      await core.accessor.get(ISessionIndexMirror).drain();
+      const results: BatchItemResult[] = outcomes.map((outcome) => {
+        if (outcome.ok) {
+          publishSessionUpdated(core, outcome.id);
+          return { id: outcome.id, ok: true };
+        }
+        return {
+          id: outcome.id,
+          ok: false,
+          error: {
+            code: outcome.reason === 'not_found' ? ErrorCode.SESSION_NOT_FOUND : ErrorCode.INTERNAL_ERROR,
+            message: outcome.message,
+          },
+        };
+      });
+      const succeeded = results.filter((result) => result.ok).length;
+      reply.send(
+        okEnvelope({ results, succeeded, failed: results.length - succeeded }, req.id),
+      );
+    },
+  );
+
+  app.post(
+    importRoute.path,
+    importRoute.options,
+    importRoute.handler as Parameters<SessionListRouteHost['post']>[2],
   );
 
   for (const action of ['archive', 'restore'] as const) {

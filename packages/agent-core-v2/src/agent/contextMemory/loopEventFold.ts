@@ -1,7 +1,7 @@
 import { freeze, isDraft, original } from 'immer';
 
 import type { FinishReason } from '@moonshot-ai/core/llm/response';
-import { createToolMessage, type ContentPart, type ToolCall } from '@moonshot-ai/core/llm/message';
+import { createToolMessage, type ContentPart, type PassthroughFields, type ToolCall } from '@moonshot-ai/core/llm/message';
 import type { TokenUsage } from '@moonshot-ai/core/llm/usage';
 import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
 
@@ -41,6 +41,10 @@ export type LoopRecordedEvent =
       readonly messageId?: string;
       readonly providerFinishReason?: FinishReason;
       readonly rawFinishReason?: string;
+      readonly provider?: string;
+      readonly protocol?: string;
+      readonly model?: string;
+      readonly requestId?: string;
     }
   | {
       readonly type: 'content.part';
@@ -64,6 +68,7 @@ export type LoopRecordedEvent =
       readonly argsRaw?: string;
       readonly argumentsError?: string;
       readonly extras?: Record<string, unknown>;
+      readonly passthrough?: PassthroughFields;
       readonly display?: ToolInputDisplay;
       readonly uuid?: string;
       readonly turnId?: string;
@@ -98,6 +103,23 @@ export interface LoopEventFold {
   reset(): void;
 }
 
+export function recordedToolCall(
+  event: Extract<LoopRecordedEvent, { type: 'tool.call' }>,
+): ToolCall {
+  // Older journals used an empty string for a call with no argument deltas.
+  const legacyArgs = event.args === '' ? {} : event.args;
+  return {
+    type: 'function',
+    id: event.toolCallId,
+    name: event.name,
+    arguments: event.argsRaw ?? (legacyArgs === undefined ? null : JSON.stringify(legacyArgs)),
+    ...(event.argumentsError === undefined ? {} : { argumentsError: event.argumentsError }),
+    extras: event.extras,
+    ...(event.passthrough === undefined ? {} : { passthrough: event.passthrough }),
+    rawId: event.rawId,
+  };
+}
+
 export function placeToolCall(placed: number[], callIndex: number): number {
   const later = placed.findIndex((known) => known > callIndex);
   const position = later < 0 ? placed.length : later;
@@ -109,6 +131,10 @@ export function createLoopEventFold(sink: LoopEventFoldSink): LoopEventFold {
   return createLoopEventFoldWithState(sink);
 }
 
+interface ReplayFold extends LoopEventFold {
+  readonly hasBufferedMessages: boolean;
+}
+
 interface InitialFoldState {
   readonly openHasToolCalls: boolean;
   readonly openVacuous: boolean;
@@ -118,7 +144,7 @@ interface InitialFoldState {
 function createLoopEventFoldWithState(
   sink: LoopEventFoldSink,
   initial?: InitialFoldState,
-): LoopEventFold {
+): ReplayFold {
   let openStepUuid: string | null | undefined = initial === undefined ? undefined : null;
   let openHasToolCalls = initial?.openHasToolCalls ?? false;
   let openVacuous = initial?.openVacuous ?? true;
@@ -202,6 +228,9 @@ function createLoopEventFoldWithState(
   };
 
   return {
+    get hasBufferedMessages() {
+      return deferred.length > 0 || heldResults.size > 0;
+    },
     appendMessage(message, time) {
       if (pending.size > 0 || heldResults.size > 0) {
         deferred.push({ message, time });
@@ -235,16 +264,7 @@ function createLoopEventFoldWithState(
         }
         case 'tool.call': {
           if (!acceptsOpenStep(event.stepUuid)) return;
-          const call: ToolCall = {
-            type: 'function',
-            id: event.toolCallId,
-            name: event.name,
-            arguments:
-              event.argsRaw ?? (event.args === undefined ? null : JSON.stringify(event.args)),
-            ...(event.argumentsError === undefined ? {} : { argumentsError: event.argumentsError }),
-            extras: event.extras,
-            rawId: event.rawId,
-          };
+          const call = recordedToolCall(event);
           sink.insertOpenToolCall(call, event.display, placeOpenCall(event.toolCallId, event.callIndex));
           pending.set(event.toolCallId, event.name);
           openHasToolCalls = true;
@@ -294,7 +314,7 @@ interface FoldSink extends LoopEventFoldSink {
 }
 
 interface BoundFold {
-  readonly fold: LoopEventFold;
+  readonly fold: ReplayFold;
   readonly sink: FoldSink;
 }
 
@@ -322,6 +342,13 @@ export function foldLoopEvent(
   return bind(bound, bound.sink.current());
 }
 
+export function foldBeforeCompaction(state: readonly ContextMessage[]): readonly ContextMessage[] {
+  // A compaction can replace the fold before step.begin drains an interrupted
+  // tool batch. Leave unbuffered steps alone: legacy cuts count the open frame.
+  const bound = boundOf(state, false);
+  return bound.fold.hasBufferedMessages ? foldSettle(state) : state;
+}
+
 export function foldSettle(state: readonly ContextMessage[]): readonly ContextMessage[] {
   const bound = boundOf(state, false);
   bound.fold.settle(undefined);
@@ -330,7 +357,7 @@ export function foldSettle(state: readonly ContextMessage[]): readonly ContextMe
 
 export function resetFold(state: readonly ContextMessage[]): readonly ContextMessage[] {
   const sink = createFoldSink(state, false);
-  boundFoldMap.set(state, { fold: createLoopEventFold(sink), sink });
+  boundFoldMap.set(state, { fold: createLoopEventFoldWithState(sink), sink });
   return state;
 }
 

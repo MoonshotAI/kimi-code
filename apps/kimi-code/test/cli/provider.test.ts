@@ -2,13 +2,14 @@ import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import { Command } from 'commander';
 import { createModelCatalog, serviceError, type ModelCatalog, type ServiceFailure } from '@moonshot-ai/testkit/services';
 import type { KimiConfig, KimiHarness } from '@moonshot-ai/kimi-code-sdk';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   resetModelsDevUpstreamForTest,
   setModelsDevUpstreamForTest,
-} from '@moonshot-ai/agent-core-v2/app/kosongConfig/modelsDevUpstream';
+} from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/modelsDevUpstream';
+import { removeDirectory } from '@moonshot-ai/testkit/fixtures';
 
 import {
   handleCatalogAdd,
@@ -148,18 +149,18 @@ async function tryRun<T>(fn: () => Promise<T>): Promise<T | undefined> {
 const REGISTRY_PATH = '/v1/models/api.json';
 const REGISTRY_URL = `https://registry.example.test${REGISTRY_PATH}`;
 const REGISTRY_BODY = {
-  kohub: {
-    id: 'kohub',
-    name: 'KoHub Anthropic',
+  acme: {
+    id: 'acme',
+    name: 'Acme Anthropic',
     api: 'https://registry.example.test',
     type: 'anthropic',
     models: {
       'claude-opus-4-7': { id: 'claude-opus-4-7', name: 'Claude Opus 4-7', tool_call: true },
     },
   },
-  'kohub-responses': {
-    id: 'kohub-responses',
-    name: 'KoHub Responses',
+  'acme-responses': {
+    id: 'acme-responses',
+    name: 'Acme Responses',
     api: 'https://registry.example.test/v1',
     type: 'openai_responses',
     models: {
@@ -197,7 +198,7 @@ async function makeRegistryHarness(initial: KimiConfig) {
 afterEach(async () => {
   for (const harness of registryHarnesses.splice(0)) {
     await harness.close();
-    await rm(harness.homeDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 25 });
+    await removeDirectory(harness.homeDir);
   }
   resetModelsDevUpstreamForTest();
   globalThis.fetch = originalFetch;
@@ -265,7 +266,7 @@ const CATALOG_BODY = {
 };
 
 describe('kimi provider add', () => {
-  it('imports providers and models from a custom registry, persisting source on each provider', async () => {
+  it('imports providers and models from a custom registry, storing the key on the provider registry with a copy on each provider', async () => {
     serveCatalog();
     const { harness, current } = await makeRegistryHarness({ providers: {} } as KimiConfig);
     const { deps, stdout, stderr, exitCodes } = makeDeps(harness);
@@ -280,47 +281,45 @@ describe('kimi provider add', () => {
     expect(catalog.requests()).toMatchObject([{ path: REGISTRY_PATH, authorization: 'Bearer sk-test-token' }]);
 
     const finalConfig = (await current());
-    expect(Object.keys(finalConfig.providers).toSorted()).toEqual(['kohub', 'kohub-responses']);
-    const kohub = finalConfig.providers['kohub']!;
-    expect(kohub.type).toBe('anthropic');
-    expect(kohub.baseUrl).toBe('https://registry.example.test');
-    expect(kohub.apiKey).toBe('sk-test-token');
-    expect(kohub.source).toEqual({
-      kind: 'apiJson',
-      url: REGISTRY_URL,
-      apiKey: 'sk-test-token',
+    expect(Object.keys(finalConfig.providers).toSorted()).toEqual(['acme', 'acme-responses']);
+    const acme = finalConfig.providers['acme']!;
+    expect(acme.type).toBe('anthropic');
+    expect(acme.baseUrl).toBe('https://registry.example.test');
+    expect(acme.apiKey).toBe('sk-test-token');
+    expect(acme.registry).toBe('registry-example-test');
+    expect(finalConfig.providerRegistries).toEqual({
+      'registry-example-test': { url: REGISTRY_URL, apiKey: 'sk-test-token' },
     });
 
-    expect(finalConfig.models?.['kohub/claude-opus-4-7']).toMatchObject({
-      provider: 'kohub',
+    expect(finalConfig.models?.['acme/claude-opus-4-7']).toMatchObject({
+      provider: 'acme',
       model: 'claude-opus-4-7',
     });
-    expect(finalConfig.models?.['kohub-responses/gpt-5.5']).toMatchObject({
-      provider: 'kohub-responses',
+    expect(finalConfig.models?.['acme-responses/gpt-5.5']).toMatchObject({
+      provider: 'acme-responses',
       model: 'gpt-5.5',
     });
 
     const output = stdout.join('');
     expect(output).toContain('Imported 2 providers (2 models)');
-    expect(output).toContain('- kohub');
-    expect(output).toContain('- kohub-responses');
+    expect(output).toContain('- acme');
+    expect(output).toContain('- acme-responses');
   });
 
   it('persists registry removals and clears dangling defaults', async () => {
     serveCatalog();
     const initial: KimiConfig = {
+      providerRegistries: { reg: { url: REGISTRY_URL, apiKey: 'old' } },
       providers: {
-        kohub: {
+        acme: {
           type: 'anthropic',
           baseUrl: 'https://registry.example.test',
-          apiKey: 'old',
-          source: { kind: 'apiJson', url: REGISTRY_URL, apiKey: 'old' },
+          registry: 'reg',
         },
         gone: {
           type: 'openai',
           baseUrl: 'https://registry.example.test/gone',
-          apiKey: 'old',
-          source: { kind: 'apiJson', url: REGISTRY_URL, apiKey: 'old' },
+          registry: 'reg',
         },
       },
       models: {
@@ -358,18 +357,18 @@ describe('kimi provider add', () => {
   it('does not change the config when the registry has no usable providers', async () => {
     serveCatalog({});
     const initial: KimiConfig = {
+      providerRegistries: { reg: { url: REGISTRY_URL, apiKey: 'sk-old' } },
       providers: {
-        kohub: {
+        acme: {
           type: 'openai',
           baseUrl: 'https://registry.example.test/v1',
-          apiKey: 'sk-old',
-          source: { kind: 'apiJson', url: REGISTRY_URL, apiKey: 'sk-old' },
+          registry: 'reg',
         },
       },
       models: {
-        'kohub/m1': { provider: 'kohub', model: 'm1', maxContextSize: 1024 },
+        'acme/m1': { provider: 'acme', model: 'm1', maxContextSize: 1024 },
       },
-      defaultModel: 'kohub/m1',
+      defaultModel: 'acme/m1',
     } as unknown as KimiConfig;
     const { harness, current } = await makeRegistryHarness(initial);
     const { deps, exitCodes } = makeDeps(harness);
@@ -393,15 +392,59 @@ describe('kimi provider add', () => {
     expect(stderr.join('')).toMatch(/HTTP 401/);
   });
 
+  it.each([
+    { reply: 'asks for a key', status: 401, apiKey: undefined, hint: true },
+    { reply: 'refuses the given key', status: 403, apiKey: 'sk-bad', hint: false },
+    { reply: 'is out of order', status: 500, apiKey: undefined, hint: false },
+  ])('says how to pass a key only when the registry $reply and none was given', async ({ status, apiKey, hint }) => {
+    serveCatalog(serviceError(status, 'no access'));
+    const { harness, current } = await makeRegistryHarness({ providers: {} } as KimiConfig);
+    const { deps, stdout, stderr, exitCodes } = makeDeps(harness);
+
+    await tryRun(() => handleProviderAdd(deps, REGISTRY_URL, { apiKey }));
+
+    expect(exitCodes).toEqual([1]);
+    expect(stdout).toEqual([]);
+    expect(stderr[0]).toContain(`Failed to fetch registry (HTTP ${String(status)})`);
+    expect(stderr.slice(1)).toEqual(
+      hint ? ['This registry requires authentication — pass --api-key <key> or set KIMI_REGISTRY_API_KEY.\n'] : [],
+    );
+    expect((await current()).providers).toEqual({});
+  });
+
+  it('asks for the registry URL when it is blank and requests nothing', async () => {
+    routeFetchToCatalog();
+    const { harness } = makeHarness({ providers: {} } as KimiConfig);
+    const { deps, stderr, exitCodes } = makeDeps(harness);
+
+    await tryRun(() => handleProviderAdd(deps, '  ', { apiKey: 'sk-test-token' }));
+
+    expect(exitCodes).toEqual([1]);
+    expect(stderr).toEqual(['Registry URL is required.\n']);
+    expect(requestedUrls).toEqual([]);
+  });
+
+  it('names the environment variable a registry provider reads its key from', async () => {
+    serveCatalog({ kohub: { ...REGISTRY_BODY.kohub, env: ['KOHUB_API_KEY'] } });
+    const { harness } = await makeRegistryHarness({ providers: {} } as KimiConfig);
+    const { deps, stdout } = makeDeps(harness);
+
+    await tryRun(() => handleProviderAdd(deps, REGISTRY_URL, {}));
+
+    expect(stdout.at(-1)).toBe(
+      'provider "kohub" declares credential env var "KOHUB_API_KEY" — set api_key_env under [provider_registries] in config.toml to use it\n',
+    );
+  });
+
   it('reuses the stored registry key when a re-import passes no key', async () => {
     serveCatalog();
     const initial: KimiConfig = {
+      providerRegistries: { reg: { url: REGISTRY_URL, apiKey: 'sk-stored' } },
       providers: {
-        kohub: {
+        acme: {
           type: 'anthropic',
           baseUrl: 'https://registry.example.test',
-          apiKey: 'sk-stored',
-          source: { kind: 'apiJson', url: REGISTRY_URL, apiKey: 'sk-stored' },
+          registry: 'reg',
         },
       },
     } as unknown as KimiConfig;
@@ -421,11 +464,11 @@ describe('kimi provider remove', () => {
   it('removes a provider and reports success', async () => {
     const initial: KimiConfig = {
       providers: {
-        kohub: { type: 'anthropic', baseUrl: 'https://x', apiKey: 'k' },
+        acme: { type: 'anthropic', baseUrl: 'https://x', apiKey: 'k' },
       },
       models: {
-        'kohub/m': {
-          provider: 'kohub',
+        'acme/m': {
+          provider: 'acme',
           model: 'm',
           maxContextSize: 1024,
           capabilities: [],
@@ -435,12 +478,12 @@ describe('kimi provider remove', () => {
     const { harness, removeCalls, current } = makeHarness(initial);
     const { deps, stdout, exitCodes } = makeDeps(harness);
 
-    await tryRun(() => handleProviderRemove(deps, 'kohub'));
+    await tryRun(() => handleProviderRemove(deps, 'acme'));
 
     expect(exitCodes).toEqual([]);
-    expect(removeCalls).toEqual(['kohub']);
-    expect(current().providers['kohub']).toBeUndefined();
-    expect(stdout.join('')).toContain('Removed provider "kohub"');
+    expect(removeCalls).toEqual(['acme']);
+    expect(current().providers['acme']).toBeUndefined();
+    expect(stdout.join('')).toContain('Removed provider "acme"');
   });
 
   it('exits 1 when the provider id does not exist', async () => {
@@ -456,12 +499,12 @@ describe('kimi provider remove', () => {
 
 describe('kimi provider list', () => {
   const config: KimiConfig = {
+    providerRegistries: { reg: { url: REGISTRY_URL, apiKey: 'k' } },
     providers: {
-      kohub: {
+      acme: {
         type: 'anthropic',
         baseUrl: 'https://x',
-        apiKey: 'k',
-        source: { kind: 'apiJson', url: REGISTRY_URL, apiKey: 'k' },
+        registry: 'reg',
       },
       'managed:kimi-code': {
         type: 'kimi',
@@ -471,14 +514,14 @@ describe('kimi provider list', () => {
       manual: { type: 'openai', baseUrl: 'https://y', apiKey: 'm' },
     },
     models: {
-      'kohub/a': {
-        provider: 'kohub',
+      'acme/a': {
+        provider: 'acme',
         model: 'a',
         maxContextSize: 1024,
         capabilities: [],
       },
-      'kohub/b': {
-        provider: 'kohub',
+      'acme/b': {
+        provider: 'acme',
         model: 'b',
         maxContextSize: 1024,
         capabilities: [],
@@ -490,7 +533,7 @@ describe('kimi provider list', () => {
         capabilities: [],
       },
     },
-    defaultModel: 'kohub/a',
+    defaultModel: 'acme/a',
   } as unknown as KimiConfig;
 
   it('renders one row per provider with counts and source labels', async () => {
@@ -500,10 +543,10 @@ describe('kimi provider list', () => {
     await tryRun(() => handleProviderList(deps, { json: false }));
 
     const out = stdout.join('');
-    expect(out).toMatch(/kohub\s+type=anthropic\s+models=2\s+source=apiJson\(/);
+    expect(out).toMatch(/acme\s+type=anthropic\s+models=2\s+source=apiJson\(/);
     expect(out).toMatch(/managed:kimi-code\s+type=kimi\s+models=0\s+source=oauth/);
     expect(out).toMatch(/manual\s+type=openai\s+models=1\s+source=inline/);
-    expect(out).toContain('Default model: kohub/a');
+    expect(out).toContain('Default model: acme/a');
   });
 
   it('prints a friendly message when nothing is configured', async () => {
@@ -526,11 +569,11 @@ describe('kimi provider list', () => {
       models: Record<string, unknown>;
     };
     expect(Object.keys(parsed.providers).toSorted()).toEqual([
-      'kohub',
+      'acme',
       'managed:kimi-code',
       'manual',
     ]);
-    expect(Object.keys(parsed.models)).toContain('kohub/a');
+    expect(Object.keys(parsed.models)).toContain('acme/a');
   });
 });
 
@@ -556,8 +599,33 @@ describe('registerProviderCommand', () => {
     expect(exitCodes).toEqual([]);
     expect(requestedUrls).toEqual([REGISTRY_URL]);
     expect(catalog.requests()).toMatchObject([{ path: REGISTRY_PATH, authorization: 'Bearer sk-cli' }]);
-    expect(Object.keys((await current()).providers).toSorted()).toEqual(['kohub', 'kohub-responses']);
+    expect(Object.keys((await current()).providers).toSorted()).toEqual(['acme', 'acme-responses']);
     expect(stdout.join('')).toContain('Imported 2 providers');
+  });
+
+  it('passes the options of catalog list and catalog add on', async () => {
+    serveCatalog(CATALOG_BODY);
+    const { harness, current } = makeHarness({ providers: {} } as KimiConfig);
+    const { deps, exitCodes, stdout } = makeDeps(harness);
+    const run = async (...args: string[]): Promise<void> => {
+      const program = new Command('kimi');
+      registerProviderCommand(program, deps);
+      await tryRun(() => program.parseAsync(['node', 'kimi', 'provider', 'catalog', ...args], { from: 'node' }));
+    };
+
+    await run('list', '--filter', 'OPENAI', '--json', '--url', 'https://example.test/list.json');
+    expect(Object.keys(JSON.parse(stdout.splice(0).join('')) as object)).toEqual(['openai']);
+
+    catalog.providers(CATALOG_BODY);
+    await run(
+      'add', 'openai', '--api-key', 'sk-cli', '--default-model', 'gpt-5.5',
+      '--base-url', 'https://proxy.example.test/v1', '--url', 'https://example.test/add.json',
+    );
+
+    expect(exitCodes).toEqual([]);
+    expect(requestedUrls).toEqual(['https://example.test/list.json', 'https://example.test/add.json']);
+    expect(current().providers['openai']).toMatchObject({ apiKey: 'sk-cli', baseUrl: 'https://proxy.example.test/v1' });
+    expect(current().defaultModel).toBe('openai/gpt-5.5');
   });
 
   it('reports write failures on stderr and exits 1 instead of crashing', async () => {
@@ -648,6 +716,33 @@ describe('kimi provider catalog list', () => {
     };
     expect(parsed.providerId).toBe('openai');
     expect(parsed.models.map((m) => m.id)).toEqual(['gpt-5.5']);
+  });
+
+  it.each([
+    { found: 'a provider without usable models', body: { bare: { id: 'bare', name: 'Bare' } }, providerId: 'bare', filter: undefined, text: 'Provider "bare" lists no usable models in this catalog.\n' },
+    { found: 'nothing that matches the filter', body: CATALOG_BODY, providerId: undefined, filter: 'Nope', text: 'No providers in catalog match "nope".\n' },
+    { found: 'an empty catalog', body: {}, providerId: undefined, filter: undefined, text: 'Catalog is empty.\n' },
+  ])('says so instead of printing nothing for $found', async ({ body, providerId, filter, text }) => {
+    serveCatalog(body);
+    const { harness } = makeHarness({ providers: {} } as KimiConfig);
+    const { deps, stdout, exitCodes } = makeDeps(harness);
+
+    await tryRun(() => handleCatalogList(deps, providerId, { json: false, filter }));
+
+    expect(stdout.join('')).toBe(text);
+    expect(exitCodes).toEqual([]);
+  });
+
+  it('exits 1 and names the address when a catalog given with --url cannot be loaded', async () => {
+    serveCatalog(serviceError(503, 'maintenance'));
+    const { harness } = makeHarness({ providers: {} } as KimiConfig);
+    const { deps, stdout, stderr, exitCodes } = makeDeps(harness);
+
+    await tryRun(() => handleCatalogList(deps, undefined, { json: false, url: 'https://example.test/catalog.json' }));
+
+    expect(exitCodes).toEqual([1]);
+    expect(stdout).toEqual([]);
+    expect(stderr.join('')).toMatch(/^Failed to fetch catalog from https:\/\/example\.test\/catalog\.json \(HTTP 503\): .+\n$/);
   });
 
   it('honors --url override when supplied', async () => {
@@ -1051,6 +1146,38 @@ describe('kimi provider catalog add', () => {
 
     expect(exitCodes).toEqual([1]);
     expect(stderr.join('')).toContain('proprietary');
+  });
+
+  it.each<{ problem: string; entry: Record<string, unknown>; baseUrl?: string; message: string }>([
+    {
+      problem: 'speaks a protocol this version does not know',
+      entry: { ...GUESS_CATALOG_BODY.xai, type: 'telepathy' },
+      message: 'Provider "vendor" declares protocol "telepathy" in the catalog, which this client version does not support.\n',
+    },
+    {
+      problem: 'is given an address with an unfilled placeholder',
+      entry: GUESS_CATALOG_BODY.azure,
+      baseUrl: 'https://${RESOURCE}.example.test/v1',
+      message: 'Base URL "https://${RESOURCE}.example.test/v1" contains an env placeholder. Pass --base-url with the resolved value.\n',
+    },
+    {
+      problem: 'lists no usable models',
+      entry: { ...GUESS_CATALOG_BODY.xai, models: {} },
+      baseUrl: 'https://api.example.test/v1',
+      message: 'Provider "vendor" lists no usable models in this catalog.\n',
+    },
+  ])('adds nothing and exits 1 when the provider $problem', async ({ entry, baseUrl, message }) => {
+    serveCatalog({ vendor: entry });
+    const { harness, current, setConfigCalls } = makeHarness({ providers: {} } as KimiConfig);
+    const { deps, stdout, stderr, exitCodes } = makeDeps(harness);
+
+    await tryRun(() => handleCatalogAdd(deps, 'vendor', { apiKey: 'sk-x', baseUrl }));
+
+    expect(exitCodes).toEqual([1]);
+    expect(stderr.join('')).toBe(message);
+    expect(stdout).toEqual([]);
+    expect(setConfigCalls).toEqual([]);
+    expect(current().providers).toEqual({});
   });
 
   it('requires --base-url for a vendor with no catalog endpoint (azure shape)', async () => {

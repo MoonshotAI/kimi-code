@@ -1,12 +1,13 @@
 import { createActor, type Actor, type ActorControl } from '#/actor/index';
-import type { Message, ToolDescription, UserMessage } from '#/llm/message';
+import type { Message, PromptOrigin, ToolDescription, UserMessage } from '#/llm/message';
 import { createPolicyRegistry, type PolicyRegistry } from '#/llm/policy/registry';
 import { isToolDetachAck } from '#/tool/tool-executor';
 import type { ToolExecutionResponse, ToolResult } from '#/tool/types';
+import { onAbort } from '#/utils/abort';
 import type { WaitOpts } from '#/utils/wait';
 import type { CreateLoopOptions, Loop, LoopToolExecutor } from './create-loop';
 import type { LoopInput, UnfinishedTurn } from './contract/command';
-import type { LoopAck, LoopEmitted, TurnContinuation } from './contract/emitted';
+import type { ContextCheckpoint, LoopAck, LoopEmitted, TurnContinuation } from './contract/emitted';
 import type { LoopGate, LoopHold, LoopHoldKind, QuiesceAndCloseOptions } from './contract/hold';
 import type { HookPoint, LoopHooks } from './contract/hook';
 import type { Inbox, QueuedItem, RemindMessage } from './contract/inbox';
@@ -19,16 +20,15 @@ import {
   type ToolCallOutcome,
   type TurnOutcome,
 } from './contract/outcome';
+import type { LoopProfile } from './contract/profile';
 import { isMessage, isObject } from './guards';
 import {
   hookFailedEvent,
-  hookFailureMessage,
   hookFailureReports,
   runtimeFailure,
   type HookFailureReport,
 } from '#/hook/loop/failure';
 import {
-  runMessageAppending,
   runTurnStarting,
   type TurnStartingRun,
 } from '#/hook/loop/run';
@@ -70,12 +70,13 @@ type LoopCommand =
   | { type: 'input.run_turn'; message: UserMessage }
   | { type: 'input.submit'; message: UserMessage }
   | { type: 'input.cancel'; promptId: string }
+  | { type: 'input.move_queued'; promptId: string; beforePromptId?: string }
   | { type: 'input.steer'; promptIds: readonly string[] }
   | { type: 'input.notify'; message: UserMessage }
   | { type: 'input.remind'; message: RemindMessage }
   | { type: 'input.abort_tool'; toolCallId: string }
   | { type: 'input.detach_tool'; toolCallId: string }
-  | { type: 'input.set_context'; messages: Message[] }
+  | { type: 'input.set_context'; messages: Message[]; checkpoint?: ContextCheckpoint }
   | { type: 'input.set_system_prompt'; systemPrompt: string };
 
 interface Deferred<T> {
@@ -94,17 +95,25 @@ function deferred<T>(): Deferred<T> {
   return { promise, resolve, reject };
 }
 
+function isStepBoundaryPoint(point: HookPoint): boolean {
+  return point === 'step.starting' || point === 'step.stopping' || point === 'step.continuing';
+}
+
 function toolOutcomeOf(slot: LiveTool): ToolCallOutcome {
   const result = slot.result!;
   const outcome = result.outcome;
   const message = toolOutcomeMessage(slot.toolCall, result);
+  const stop = {
+    ...(result.stopTurn === true ? { stopTurn: true as const } : {}),
+    ...(result.stopTurnReason === undefined ? {} : { stopTurnReason: result.stopTurnReason }),
+  };
   switch (outcome.type) {
     case 'success':
-      return { type: 'succeeded', message };
+      return { type: 'succeeded', message, ...stop };
     case 'aborted':
-      return { type: 'aborted', message, reason: outcome.error.data ?? outcome.error.reason };
+      return { type: 'aborted', message, reason: outcome.error.data ?? outcome.error.reason, ...stop };
     default:
-      return { type: 'failed', message, error: outcome.error };
+      return { type: 'failed', message, error: outcome.error, ...stop };
   }
 }
 
@@ -117,27 +126,36 @@ function asyncOutcomeOf(slot: LiveTool): AsyncToolOutcome {
   return { type: 'failed', error: outcome.error.data ?? outcome.error.reason };
 }
 
+interface OutboxEntry {
+  readonly message: UserMessage;
+  readonly steer: boolean;
+}
+
 class LoopMailbox {
   private normal: UserMessage[];
-  private notifyEntries: UserMessage[];
+  private outbox: OutboxEntry[];
   private reminders: RemindMessage[];
 
-  constructor(input: LoopInput['inbox'], private readonly emit: (event: LoopEmitted) => void) {
+  constructor(
+    input: LoopInput['inbox'],
+    private readonly emit: (event: LoopEmitted) => void,
+    private readonly onQueueChange: () => void,
+  ) {
     this.normal = [...(input?.normal ?? [])];
-    this.notifyEntries = [...(input?.notify ?? [])];
+    this.outbox = (input?.notify ?? []).map((message) => ({ message, steer: false }));
     this.reminders = [...(input?.remind ?? [])];
   }
 
   get snapshot(): Inbox {
     return {
       normal: [...this.normal],
-      notify: [...this.notifyEntries],
+      notify: this.outbox.map((entry) => entry.message),
       remind: [...this.reminders],
     };
   }
 
   get hasTrigger(): boolean {
-    return this.normal.length > 0 || this.notifyEntries.length > 0;
+    return this.normal.length > 0 || this.outbox.length > 0;
   }
 
   get hasNormal(): boolean {
@@ -145,7 +163,7 @@ class LoopMailbox {
   }
 
   get hasNotify(): boolean {
-    return this.notifyEntries.length > 0;
+    return this.outbox.length > 0;
   }
 
   get hasReminders(): boolean {
@@ -154,13 +172,38 @@ class LoopMailbox {
 
   submit(message: UserMessage): LoopAck<'prompt.submitted'> {
     this.normal.push(message);
+    this.onQueueChange();
     const ack: LoopAck<'prompt.submitted'> = { type: 'prompt.submitted', message };
     this.emit(ack);
     return ack;
   }
 
+  move(promptId: string, beforePromptId?: string): boolean {
+    const from = this.normal.findIndex((message) => message.attributes?.promptId === promptId);
+    if (from < 0) return false;
+    if (beforePromptId !== undefined && beforePromptId !== promptId) {
+      if (!this.normal.some((message) => message.attributes?.promptId === beforePromptId)) return false;
+    }
+    if (beforePromptId === promptId) return true;
+    const [entry] = this.normal.splice(from, 1);
+    const to = beforePromptId === undefined
+      ? this.normal.length
+      : this.normal.findIndex((message) => message.attributes?.promptId === beforePromptId);
+    this.normal.splice(to, 0, entry!);
+    this.onQueueChange();
+    return true;
+  }
+
   notify(message: UserMessage): LoopAck<'prompt.notified'> {
-    this.notifyEntries.push(message);
+    return this.pushOutbox(message, false);
+  }
+
+  sendNow(message: UserMessage): LoopAck<'prompt.notified'> {
+    return this.pushOutbox(message, true);
+  }
+
+  private pushOutbox(message: UserMessage, steer: boolean): LoopAck<'prompt.notified'> {
+    this.outbox.push({ message, steer });
     const ack: LoopAck<'prompt.notified'> = { type: 'prompt.notified', message };
     this.emit(ack);
     return ack;
@@ -177,17 +220,20 @@ class LoopMailbox {
   }
 
   steer(promptIds: readonly string[]): LoopAck<'prompt.steered'> {
+    const wanted = new Set(promptIds);
     const messages = this.normal.filter(
-      (message) => message.attributes?.promptId !== undefined && promptIds.includes(message.attributes.promptId),
+      (message) => message.attributes?.promptId !== undefined && wanted.has(message.attributes.promptId),
     );
-    const ids = messages.map((message) => message.attributes?.promptId as string);
+    const ids = messages.map((message) => message.attributes!.promptId!);
     if (messages.length === 0) {
       const ack: LoopAck<'prompt.steered'> = { type: 'prompt.steered', promptIds: ids };
       this.emit(ack);
       return ack;
     }
-    this.normal = this.normal.filter((item) => !messages.includes(item));
-    this.notifyEntries.push(...messages);
+    const moved = new Set(messages);
+    this.normal = this.normal.filter((message) => !moved.has(message));
+    this.outbox.push(...messages.map((message) => ({ message, steer: true })));
+    this.onQueueChange();
     const ack: LoopAck<'prompt.steered'> = { type: 'prompt.steered', promptIds: ids, messages };
     this.emit(ack);
     return ack;
@@ -195,10 +241,14 @@ class LoopMailbox {
 
   cancel(promptId: string, startingTurnId?: number): LoopAck<'prompt.canceled'> {
     const normal = this.normal.filter((message) => message.attributes?.promptId !== promptId);
-    const notify = this.notifyEntries.filter((message) => message.attributes?.promptId !== promptId);
-    const canceled = normal.length !== this.normal.length || notify.length !== this.notifyEntries.length;
-    this.normal = normal;
-    this.notifyEntries = notify;
+    const outbox = this.outbox.filter((entry) => entry.message.attributes?.promptId !== promptId);
+    const removedNormal = normal.length !== this.normal.length;
+    const canceled = removedNormal || outbox.length !== this.outbox.length;
+    if (removedNormal) {
+      this.normal = normal;
+      this.onQueueChange();
+    }
+    this.outbox = outbox;
     const ack: LoopAck<'prompt.canceled'> = {
       type: 'prompt.canceled',
       promptId,
@@ -210,12 +260,12 @@ class LoopMailbox {
   }
 
   queue(messages: readonly UserMessage[]): void {
-    this.notifyEntries.push(...messages);
+    this.outbox.push(...messages.map((message) => ({ message, steer: false })));
   }
 
   cancelAll(): void {
     const promptIds = new Set<string>();
-    for (const message of [...this.normal, ...this.notifyEntries]) {
+    for (const message of [...this.normal, ...this.outbox.map((entry) => entry.message)]) {
       const promptId = message.attributes?.promptId;
       if (typeof promptId === 'string') promptIds.add(promptId);
     }
@@ -226,8 +276,11 @@ class LoopMailbox {
   }
 
   clearTriggers(): void {
-    this.normal = [];
-    this.notifyEntries = [];
+    if (this.normal.length > 0) {
+      this.normal = [];
+      this.onQueueChange();
+    }
+    this.outbox = [];
   }
 
   restore(pending: readonly QueuedItem[]): void {
@@ -236,31 +289,51 @@ class LoopMailbox {
       if (item.kind === 'remind') restored.remind.push(item.message);
       else restored[item.kind].push(item.message);
     }
-    this.normal = [...restored.normal, ...this.normal];
-    this.notifyEntries = [...restored.notify, ...this.notifyEntries];
+    if (restored.normal.length > 0) {
+      this.normal = [...restored.normal, ...this.normal];
+      this.onQueueChange();
+    }
+    this.outbox = [...restored.notify.map((message) => ({ message, steer: false })), ...this.outbox];
     this.reminders = [...restored.remind, ...this.reminders];
   }
 
   take(id: number, isolateNormal = false): TurnInput | undefined {
+    if (this.outbox.some((entry) => entry.steer)) return this.takeOutbox(id);
     const normalHead = this.normal[0];
-    const head = normalHead ?? this.notifyEntries[0];
-    if (head === undefined) return undefined;
-    const kind = normalHead === undefined ? 'notify' as const : 'normal' as const;
-    const remainingNotify = normalHead === undefined ? this.notifyEntries.slice(1) : this.notifyEntries;
+    if (normalHead !== undefined) {
+      this.normal = this.normal.slice(1);
+      this.onQueueChange();
+      return this.promptTurn(id, 'normal', normalHead, this.outbox.map((entry) => entry.message), isolateNormal);
+    }
+    if (this.outbox.length === 0) return undefined;
+    return this.takeOutbox(id);
+  }
+
+  private takeOutbox(id: number): TurnInput {
+    const [head, ...rest] = this.outbox;
+    this.outbox = rest;
+    return this.promptTurn(id, 'notify', head!.message, rest.map((entry) => entry.message), false);
+  }
+
+  private promptTurn(
+    id: number,
+    trigger: 'normal' | 'notify',
+    head: UserMessage,
+    remainingNotify: readonly UserMessage[],
+    isolateNormal: boolean,
+  ): TurnInput {
     const promptOnly =
       head.attributes?.promptOnly === true ||
       (!isolateNormal && remainingNotify.some((entry) => entry.attributes?.promptOnly !== true));
-    this.normal = normalHead === undefined ? this.normal : this.normal.slice(1);
-    this.notifyEntries = remainingNotify;
     const reminders = promptOnly ? [] : this.drainReminders();
     const pending: QueuedItem[] = [
-      { kind, message: head },
+      { kind: trigger, message: head },
       ...reminders.map((message) => ({ kind: 'remind' as const, message })),
     ];
     return {
       id,
       kind: 'prompt',
-      trigger: kind,
+      trigger,
       initialPending: pending,
       promptOnly,
       bypassMaxSteps: pending.some((item) => item.kind !== 'remind' && item.message.attributes?.bypassMaxSteps === true),
@@ -273,10 +346,6 @@ class LoopMailbox {
     this.reminders = [];
     return messages;
   }
-
-  clearReminders(): void {
-    this.reminders = [];
-  }
 }
 
 type LoopActorState =
@@ -284,12 +353,14 @@ type LoopActorState =
   | {
       readonly status: 'running';
       readonly machine: Turn;
-      pending: QueuedItem[];
+      pending: TurnMessage[];
+      promptIds: string[];
+      origin?: PromptOrigin;
+      promptId?: string;
       announced: boolean;
       cancelledBeforeStart?: boolean;
       readonly completion?: Deferred<TurnOutcome>;
-      readonly signal?: AbortSignal;
-      onAbort?: () => void;
+      abortListener?: Disposable;
       continueAfterAbort?: boolean;
     }
   | { readonly status: 'resetting' };
@@ -343,6 +414,8 @@ class LoopActor implements Loop {
   private quiescingForClose = false;
   private quiesceAndClosePromise: Promise<void> | undefined;
   private parkedNormal = false;
+  private readonly queueListeners = new Set<() => void>();
+  private queueChangeScheduled = false;
 
   constructor(options: CreateLoopOptions) {
     const input = options.input ?? {};
@@ -353,19 +426,14 @@ class LoopActor implements Loop {
     const profile = input.profile ?? {};
     this.durable = {
       ...this.projection.initial(),
-      profile: {
-        // jscpd:ignore-start
-        ...(profile.systemPrompt === undefined ? {} : { systemPrompt: profile.systemPrompt }),
-        ...(profile.tools === undefined ? {} : { tools: [...profile.tools] }),
-        // jscpd:ignore-end
-      },
+      profile: cloneProfile(profile),
       messages: [...(input.messages ?? [])],
       nextTurnId: Math.max(input.nextTurnId ?? 0, unfinished === undefined ? 0 : unfinished.turnId + 1),
       ...(unfinished === undefined ? {} : { unfinished: { ...unfinished } }),
     };
     this.mailbox = new LoopMailbox(input.inbox, (event) => {
       this.record(event);
-    });
+    }, () => this.scheduleQueueChanged());
     this.requesterTemplate = options.requester;
     this.executor = options.executor;
     this.toolContext = options.toolContext;
@@ -414,6 +482,7 @@ class LoopActor implements Loop {
       onClose: (ctrl) => this.closeRuntime(ctrl),
       isIdle: (state) => state.status === 'idle' && !this.hasPendingCompletions && !this.canSchedule(state),
     });
+    this.restoreUnconsumedTrigger();
     this.turnHooks.registerTurnHooks({
       starting: (event, ctx) => this.actor.act(() => this.ownerStarting(event, ctx)),
       requesting: (event, ctx) => this.actor.act(() => this.ownerRequesting(event, ctx)),
@@ -433,9 +502,17 @@ class LoopActor implements Loop {
       emit: (event) => {
         if (event.type === 'turn.ended' && this.turn?.machine.id === event.turnId) {
           const turn = this.turn;
-          if (this.retractTurn(turn)) return;
+          if (this.retractTurn(turn, event.outcome)) return;
           const continuation = this.postTurnContinuation(turn, event.outcome);
-          this.record(continuation === undefined ? event : { ...event, continuation });
+          const origin = turn.origin;
+          const promptId = turn.promptId;
+          this.record({
+            ...event,
+            ...(origin === undefined ? {} : { origin }),
+            ...(promptId === undefined ? {} : { promptId }),
+            promptIds: turn.promptIds,
+            ...(continuation === undefined ? {} : { continuation }),
+          });
           this.finishTurn(turn, event.outcome);
           return;
         }
@@ -445,8 +522,20 @@ class LoopActor implements Loop {
       report: (point, event, reports, notify) => {
         if (this.turn?.machine.id === event.turnId) this.report(point, this.turn, event.step, reports, notify);
       },
-      committed: (turnId) => {
-        if (this.turn?.machine.id === turnId) this.turn.pending = [];
+      peekInput: (turnId) => {
+        const turn = this.turn;
+        if (turn?.machine.id !== turnId) return undefined;
+        return turn.pending[0];
+      },
+      queueInput: (turnId, items, at) => {
+        const turn = this.turn;
+        if (turn?.machine.id !== turnId || items.length === 0) return;
+        turn.pending = at === 'head' ? [...items, ...turn.pending] : [...turn.pending, ...items];
+      },
+      committed: (turnId, item) => {
+        const turn = this.turn;
+        if (turn?.machine.id !== turnId) return;
+        turn.pending = turn.pending.filter((pending) => pending !== item);
       },
       signal: rootSignal,
       abortGraceMs: this.abortGraceMs,
@@ -621,7 +710,6 @@ class LoopActor implements Loop {
     ctrl: LoopControl,
     input: TurnInput,
     completion?: Deferred<TurnOutcome>,
-    signal?: AbortSignal,
   ): RunningTurn | undefined {
     if (ctrl.state.status !== 'idle' || this.turn !== undefined) return undefined;
     const machine = createTurn(input, this.turnRuntime);
@@ -629,9 +717,9 @@ class LoopActor implements Loop {
       status: 'running',
       machine,
       pending: [...input.initialPending],
+      promptIds: [],
       announced: false,
       completion,
-      signal,
     };
     this.held = false;
     ctrl.setState(turn);
@@ -659,6 +747,33 @@ class LoopActor implements Loop {
       if (!this.schedulingAllowed()) this.parkedNormal = true;
       this.releaseIntake();
       return ack;
+    });
+  }
+
+  moveQueued(promptId: string, beforePromptId?: string): boolean {
+    this.check({ type: 'input.move_queued', promptId, beforePromptId });
+    if (!this.open()) return false;
+    return this.actor.act(() => {
+      if (!this.open()) return false;
+      return this.mailbox.move(promptId, beforePromptId);
+    });
+  }
+
+  onDidChangeQueue(listener: () => void): () => void {
+    this.queueListeners.add(listener);
+    return () => {
+      this.queueListeners.delete(listener);
+    };
+  }
+
+  private scheduleQueueChanged(): void {
+    if (this.queueChangeScheduled) return;
+    this.queueChangeScheduled = true;
+    this.actor.act((ctrl) => {
+      ctrl.afterDeliver(() => {
+        this.queueChangeScheduled = false;
+        for (const listener of this.queueListeners) listener();
+      });
     });
   }
 
@@ -715,18 +830,16 @@ class LoopActor implements Loop {
   }
 
   sendNow(message: UserMessage): LoopAck<'prompt.notified'> | undefined {
-    // jscpd:ignore-start
     const normalized = normalizeUserMessage(message);
     this.check({ type: 'input.notify', message: normalized });
     if (!this.open()) return undefined;
     return this.actor.act(() => {
       if (!this.open()) return undefined;
-      const ack = this.mailbox.notify(normalized);
+      const ack = this.mailbox.sendNow(normalized);
       this.releaseIntake();
       this.abortRequest();
       return ack;
     });
-    // jscpd:ignore-end
   }
 
   sendNowQueued(promptIds: readonly string[]): void {
@@ -754,13 +867,29 @@ class LoopActor implements Loop {
       if (!this.open()) return undefined;
       const turn = options?.includeStarting === true ? this.turn : undefined;
       if (turn?.pending.some((item) => item.kind !== 'remind' && item.message.attributes?.promptId === promptId)) {
-        const startingTurnId = turn.announced ? undefined : turn.machine.id;
-        if (startingTurnId !== undefined) turn.cancelledBeforeStart = true;
+        const ack = this.cancelTurnInput(turn, promptId);
         this.requestAbort(turn, undefined, !this.held);
-        return this.mailbox.cancel(promptId, startingTurnId);
+        return ack;
       }
       return this.mailbox.cancel(promptId);
     });
+  }
+
+  private cancelTurnInput(turn: RunningTurn, promptId: string): LoopAck<'prompt.canceled'> {
+    const startingTurnId = turn.announced ? undefined : turn.machine.id;
+    if (startingTurnId !== undefined) turn.cancelledBeforeStart = true;
+    turn.pending = turn.pending.filter(
+      (item) => item.kind === 'remind' || item.message.attributes?.promptId !== promptId,
+    );
+    const ack: LoopAck<'prompt.canceled'> = {
+      type: 'prompt.canceled',
+      promptId,
+      canceled: true,
+      ...(startingTurnId === undefined ? {} : { startingTurnId }),
+    };
+    this.record(ack);
+    this.scheduleQueueChanged();
+    return ack;
   }
 
   start(): void {
@@ -864,12 +993,7 @@ class LoopActor implements Loop {
         const revision = Math.max(this.revision, input.historyRevision ?? 0);
         this.durable = {
           ...this.projection.initial(),
-          profile: {
-            // jscpd:ignore-start
-            ...(profile.systemPrompt === undefined ? {} : { systemPrompt: profile.systemPrompt }),
-            ...(profile.tools === undefined ? {} : { tools: [...profile.tools] }),
-            // jscpd:ignore-end
-          },
+          profile: cloneProfile(profile),
           messages: [...(input.messages ?? [])],
           nextTurnId,
           ...(unfinished === undefined ? {} : { unfinished: { ...unfinished } }),
@@ -877,7 +1001,9 @@ class LoopActor implements Loop {
         this.revision = revision;
         this.mailbox = new LoopMailbox({ normal, notify, remind }, (event) => {
           this.record(event);
-        });
+        }, () => this.scheduleQueueChanged());
+        this.restoreUnconsumedTrigger();
+        this.scheduleQueueChanged();
         this.toolBatch = undefined;
         this.completedToolBatch = undefined;
         this.completionHandoff = false;
@@ -904,16 +1030,23 @@ class LoopActor implements Loop {
     });
   }
 
-  setContext(messages: Message[], reason?: string): LoopAck<'context.settled' | 'context.rejected'> | undefined {
-    this.check({ type: 'input.set_context', messages });
+  setContext(
+    messages: Message[],
+    reason?: string,
+    checkpoint?: ContextCheckpoint,
+  ): LoopAck<'context.settled' | 'context.rejected'> | undefined {
+    this.check({ type: 'input.set_context', messages, checkpoint });
     if (!this.open()) return undefined;
     return this.actor.act(() => {
       if (!this.open()) return undefined;
-      if (!this.editable() && reason !== 'compaction' && reason !== 'clear' && reason !== 'context.clear') {
-        return this.record({ type: 'context.rejected', messages, reason });
-      }
-      if (reason === 'compaction') this.mailbox.clearReminders();
-      return this.record({ type: 'context.settled', messages, reason });
+      const fields = {
+        messages,
+        reason,
+        ...(checkpoint?.keepFrom === undefined ? {} : { keepFrom: checkpoint.keepFrom }),
+        ...(checkpoint?.fields === undefined ? {} : { fields: checkpoint.fields }),
+      };
+      if (!this.editable()) return this.record({ type: 'context.rejected', ...fields });
+      return this.record({ type: 'context.settled', ...fields });
     });
   }
 
@@ -931,6 +1064,22 @@ class LoopActor implements Loop {
     return this.actor.act(() => {
       if (!this.open()) return undefined;
       return this.record({ type: 'system_prompt.settled', systemPrompt });
+    });
+  }
+
+  seedProfile(profile: LoopProfile): void {
+    const invalid = inputError({ profile });
+    if (invalid !== undefined) throw new TypeError(invalid);
+    if (!this.open()) return;
+    this.actor.act((ctrl) => {
+      if (!this.open()) return;
+      if (ctrl.state.status !== 'idle') {
+        throw new Error('Loop seedProfile requires an idle open loop');
+      }
+      this.durable = {
+        ...this.durable,
+        profile: cloneProfile(profile),
+      };
     });
   }
 
@@ -967,13 +1116,12 @@ class LoopActor implements Loop {
           promptOnly: false,
           bypassMaxSteps: message.attributes?.bypassMaxSteps === true,
           step: 0,
-        }, completion, signal)!;
+        }, completion)!;
         if (signal !== undefined) {
-          turn.onAbort = this.actor.bind(() => {
+          turn.abortListener = onAbort(signal, this.actor.bind(() => {
             if (this.turn !== turn || !this.open()) return;
             this.requestAbort(turn, signal.reason, false);
-          });
-          signal.addEventListener('abort', turn.onAbort, { once: true });
+          }));
         }
         this.record({ type: 'prompt.submitted', message });
         return completion.promise;
@@ -1001,6 +1149,7 @@ class LoopActor implements Loop {
         dispose: () => this.releaseHold(hold),
       };
       this.activeHold = hold;
+      this.scheduleQueueChanged();
       return hold;
     });
   }
@@ -1009,7 +1158,7 @@ class LoopActor implements Loop {
     const state = this.actor.state;
     if (state.status !== 'idle' || state.pendingContinue !== undefined) return false;
     if (this.durable.unfinished !== undefined || this.hasPendingCompletions || this.completionHandoff) return false;
-    if (this.mailbox.hasTrigger) return false;
+    if (this.mailbox.hasNormal || (!this.held && this.mailbox.hasNotify)) return false;
     if (!this.held && this.mailbox.hasReminders) this.drainRemindersToHistory();
     return !this.canSchedule(state);
   }
@@ -1023,6 +1172,7 @@ class LoopActor implements Loop {
     this.actor.act(() => {
       if (this.activeHold !== hold) return;
       this.activeHold = undefined;
+      this.scheduleQueueChanged();
     });
   }
 
@@ -1057,18 +1207,14 @@ class LoopActor implements Loop {
       this.quiescingForClose = true;
       const turn = this.turn;
       if (turn !== undefined) {
-        const startingTurnId = turn.announced ? undefined : turn.machine.id;
-        const startingPromptIds = startingTurnId === undefined
+        const startingPromptIds = turn.announced
           ? []
-          : turn.pending.flatMap((item) => {
-              const promptId = item.kind === 'remind' ? undefined : item.message.attributes?.promptId;
-              return typeof promptId === 'string' ? [promptId] : [];
-            });
-        if (startingTurnId !== undefined && turn.pending.some((item) => item.kind !== 'remind')) {
-          turn.cancelledBeforeStart = true;
-        }
+          : turn.pending.flatMap((item) =>
+              item.kind !== 'remind' && item.message.attributes?.promptId !== undefined
+                ? [item.message.attributes.promptId]
+                : []);
+        for (const promptId of startingPromptIds) this.cancelTurnInput(turn, promptId);
         this.requestAbort(turn, reason, false);
-        for (const promptId of startingPromptIds) this.mailbox.cancel(promptId, startingTurnId);
       }
       this.mailbox.cancelAll();
     });
@@ -1097,17 +1243,66 @@ class LoopActor implements Loop {
     return this.turn === turn && this.phase === 'running';
   }
 
-  private announceTurn(turn: RunningTurn): void {
+  private restoreUnconsumedTrigger(): void {
+    const unfinished = this.durable.unfinished;
+    if (unfinished?.message === undefined) return;
+    const kind = unfinished.trigger === 'notify' ? 'notify' : 'normal';
+    this.mailbox.restore([{ kind, message: unfinished.message }]);
+  }
+
+  private fallbackUserMessage(): UserMessage | undefined {
+    return this.durable.messages.findLast((item): item is UserMessage => item.role === 'user');
+  }
+
+  private announceTurn(turn: RunningTurn, blocked = false): void {
     if (turn.announced || turn.cancelledBeforeStart === true) return;
     turn.announced = true;
     if (turn.machine.state.kind === 'resume') {
-      this.record({ type: 'turn.resumed', turnId: turn.machine.id, step: turn.machine.state.step });
-    } else this.record({
+      const message = this.fallbackUserMessage();
+      const origin = message?.attributes?.origin;
+      const promptId = message?.attributes?.promptId;
+      const promptIds = promptId === undefined ? [] : [promptId];
+      turn.origin = origin;
+      turn.promptId = promptId;
+      turn.promptIds = promptIds;
+      this.record({
+        type: 'turn.resumed',
+        turnId: turn.machine.id,
+        step: turn.machine.state.step,
+        trigger: turn.machine.state.trigger,
+        ...(message === undefined ? {} : { message }),
+        ...(origin === undefined ? {} : { origin }),
+        ...(promptId === undefined ? {} : { promptId }),
+        promptIds,
+      });
+      return;
+    }
+    const nonRemind = turn.pending.filter(
+      (item): item is Extract<QueuedItem, { kind: 'normal' | 'notify' }> => item.kind !== 'remind',
+    );
+    const itemMessage = nonRemind[0]?.message;
+    const message = itemMessage ?? (turn.machine.state.kind === 'continue' ? this.fallbackUserMessage() : undefined);
+    const origin = message?.attributes?.origin;
+    const promptId = message?.attributes?.promptId;
+    const itemPromptIds = nonRemind.flatMap((item) =>
+      item.message.attributes?.promptId === undefined ? [] : [item.message.attributes.promptId]);
+    const promptIds = itemMessage !== undefined
+      ? itemPromptIds
+      : promptId === undefined
+        ? []
+        : [promptId];
+    turn.origin = origin;
+    turn.promptId = promptId;
+    turn.promptIds = promptIds;
+    this.record({
       type: 'turn.started',
       turnId: turn.machine.id,
       trigger: turn.machine.state.trigger,
       promptOnly: turn.machine.state.promptOnly ? true : undefined,
-      message: turn.pending.find((item): item is Extract<QueuedItem, { kind: 'normal' | 'notify' }> => item.kind !== 'remind')?.message,
+      ...(message === undefined || blocked ? {} : { message }),
+      ...(origin === undefined ? {} : { origin }),
+      ...(promptId === undefined ? {} : { promptId }),
+      promptIds,
     });
   }
 
@@ -1121,40 +1316,22 @@ class LoopActor implements Loop {
     const messages: UserMessage[] = [];
     for (const { failure, message } of reports) {
       this.record(hookFailedEvent(point, turn.machine.id, step, failure));
+      if (failure.blocking && isStepBoundaryPoint(point)) continue;
       this.record({ type: 'prompt.notified', message });
       messages.push(message);
       failure.suspend?.();
     }
-    if (notify) {
+    if (notify && messages.length > 0) {
       this.mailbox.queue(messages);
       this.held = false;
     }
   }
 
-  private releaseTurn(turn: RunningTurn): void {
+  private settleBlockedTurn(turn: RunningTurn): void {
     const pending = turn.pending;
-    turn.pending = [];
-    this.mailbox.restore(pending);
-    this.held = true;
-  }
-
-  private settleBlockedTurn(
-    turn: RunningTurn,
-    ctx: Pick<TurnHookContext, 'append'>,
-  ): void {
-    const pending = turn.pending;
-    turn.pending = [];
-    this.mailbox.restore(pending.filter((item) => item.kind === 'notify'));
-    const reminders = [
-      ...pending.flatMap((item) => item.kind === 'remind' ? [item.message] : []),
-      ...this.mailbox.drainReminders(),
-    ];
-    this.held = true;
-    this.announceTurn(turn);
-    for (const item of pending) {
-      if (item.kind === 'normal') ctx.append(item);
-    }
-    for (const message of reminders) ctx.append({ kind: 'remind', message });
+    this.mailbox.restore(pending.filter((item) => item.kind !== 'normal'));
+    this.held = !pending.some((item) => item.kind === 'normal');
+    turn.pending = pending.filter((item) => item.kind === 'normal');
   }
 
   private requestAbort(turn: RunningTurn | undefined, reason: unknown, continueAfterAbort: boolean): void {
@@ -1170,7 +1347,7 @@ class LoopActor implements Loop {
       return;
     }
     turn.continueAfterAbort = continueAfterAbort || turn.continueAfterAbort === true;
-    this.releaseTurn(turn);
+    this.held = true;
     turn.machine.abort(reason);
   }
 
@@ -1201,53 +1378,27 @@ class LoopActor implements Loop {
       const reports = hookFailureReports('turn.starting', run.failures);
       turn.pending.push(...reports.map(({ message }) => ({ kind: 'notify' as const, message })));
       this.report('turn.starting', turn, state.step, reports, false);
-      if (run.blocked === undefined) this.announceTurn(turn);
+      this.announceTurn(turn, run.blocked !== undefined);
+      if (run.blocked !== undefined) this.settleBlockedTurn(turn);
     });
     if (run.blocked !== undefined) return { type: 'blocked', at: 'turn.starting', cause: run.blocked };
-    const items = await this.appendPendingItems(turn, ctx.signal);
-    if (this.turn !== turn || ctx.signal.aborted) return;
-    ctx.append(...items);
-  }
-
-  private async appendPendingItems(turn: RunningTurn, signal: AbortSignal): Promise<TurnMessage[]> {
-    const items = turn.pending;
-    const appended: TurnMessage[] = [];
-    try {
-      for (const item of items) {
-        const run = await runMessageAppending(
-          this.hook,
-          { turnId: turn.machine.id, step: turn.machine.state.step, item },
-          signal,
-        );
-        appended.push({ kind: item.kind, message: run.message, blocked: run.blocked });
-        for (const failure of run.failures) {
-          appended.push({ kind: 'notify', message: hookFailureMessage('message.appending', failure.error), failure });
-        }
-      }
-    } catch (error) {
-      appended.length = 0;
-      appended.push(...items);
-      appended.push({
-        kind: 'notify',
-        message: hookFailureMessage('message.appending', error),
-        failure: runtimeFailure(error),
-      });
-    }
-    return appended;
   }
 
   private async ownerRequesting(
     state: TurnState,
     ctx: TurnHookContext,
   ): Promise<Extract<TurnOutcome, { type: 'done' }> | void> {
-    if (this.turn?.machine.id !== state.id) return;
+    const turn = this.turn;
+    if (turn === undefined || turn.machine.id !== state.id) return;
     await this.settleCompletions();
-    if (this.turn?.machine.id !== state.id || ctx.signal.aborted) return;
+    if (this.turn !== turn || ctx.signal.aborted) return;
     if (this.completionHandoff) {
       this.completionHandoff = false;
       return { type: 'done', cause: { by: 'loop', reason: 'notify' } };
     }
-    ctx.append(...this.mailbox.drainReminders().map((message) => ({ kind: 'remind' as const, message })));
+    const reminders = this.mailbox.drainReminders().map((message) => ({ kind: 'remind' as const, message }));
+    if (reminders.length === 0) return;
+    ctx.append(...reminders);
   }
 
   private async ownerContinuing(
@@ -1273,17 +1424,7 @@ class LoopActor implements Loop {
   private async ownerEnding(event: TurnEnding, ctx: Pick<TurnHookContext, 'append'>): Promise<void> {
     const turn = this.turn;
     if (turn === undefined || turn.machine.id !== event.turn.id) return;
-    if (event.turn.outcome.type === 'blocked' && event.turn.outcome.at === 'turn.starting') {
-      this.settleBlockedTurn(turn, ctx);
-      return;
-    }
-    if (turn.cancelledBeforeStart === true && !turn.announced) return;
-    this.announceTurn(turn);
-    if (event.at === 'requesting') {
-      this.mailbox.restore(event.uncommitted.filter(
-        (item): item is TurnMessage & { readonly kind: 'remind' } => item.kind === 'remind',
-      ));
-    }
+    if (!turn.announced) return;
     if (event.turn.outcome.type !== 'aborted') return;
     for (const message of this.mailbox.drainReminders()) ctx.append({ kind: 'remind', message });
   }
@@ -1297,13 +1438,15 @@ class LoopActor implements Loop {
   }
 
   private drainRemindersToHistory(): void {
+    if (this.turn !== undefined) return;
     const messages = this.mailbox.drainReminders();
     for (const message of messages) {
+      const promptId = message.role === 'user' ? message.attributes?.promptId : undefined;
       this.record({
         type: 'message.appended',
-        turnId: this.turn?.machine.id ?? this.durable.nextTurnId,
-        step: this.turn?.machine.state.step ?? 0,
+        turnId: this.durable.nextTurnId,
         source: 'remind',
+        ...(promptId === undefined ? {} : { promptId }),
         message,
       });
     }
@@ -1324,16 +1467,26 @@ class LoopActor implements Loop {
   private closeUnfinished(followedByWork: boolean): void {
     const unfinished = this.durable.unfinished;
     if (unfinished === undefined) return;
-    const outcome = { type: 'aborted' as const, reason: CRASHED };
+    const promptOnlyDone = unfinished.promptOnly === true && unfinished.appended;
+    const outcome: TurnOutcome = promptOnlyDone
+      ? { type: 'done', cause: { by: 'loop', reason: 'prompt_only' } }
+      : { type: 'aborted', reason: CRASHED };
+    const message = unfinished.message ?? this.fallbackUserMessage();
     this.settleUnfinished(outcome);
-    const continuation: TurnContinuation = followedByWork
+    const continuation: TurnContinuation = followedByWork || this.hasFollowUpTurn(this.held)
       ? 'turn'
       : this.hasActiveBackgroundTasks ? 'background' : 'none';
+    const origin = message?.attributes?.origin;
+    const promptId = message?.attributes?.promptId;
     this.record({
       type: 'turn.ended',
       turnId: unfinished.turnId,
       outcome,
       continuation,
+      ...(origin === undefined ? {} : { origin }),
+      ...(promptId === undefined ? {} : { promptId }),
+      promptIds: promptId === undefined ? [] : [promptId],
+      ...(promptOnlyDone ? { durationMs: 0, stopReason: 'prompt_only' } : {}),
     });
   }
 
@@ -1370,9 +1523,9 @@ class LoopActor implements Loop {
     this.held = false;
   }
 
-  private retractTurn(turn: RunningTurn): boolean {
-    if (turn.cancelledBeforeStart !== true || turn.announced) return false;
-    this.finishTurn(turn, turn.machine.state.outcome ?? { type: 'aborted' });
+  private retractTurn(turn: RunningTurn, outcome: TurnOutcome): boolean {
+    if (turn.announced || turn.machine.state.kind === 'resume') return false;
+    this.finishTurn(turn, outcome);
     return true;
   }
 
@@ -1380,7 +1533,17 @@ class LoopActor implements Loop {
     if (this.turn !== turn) return;
     this.actor.act((ctrl) => {
       if (this.turn !== turn) return;
-      this.announceTurn(turn);
+      if (turn.pending.length > 0) {
+        const pending = turn.pending;
+        turn.pending = [];
+        if (this.open()) {
+          this.held = true;
+          this.mailbox.restore(pending);
+          this.scheduleQueueChanged();
+        }
+      }
+      turn.abortListener?.[Symbol.dispose]();
+      turn.abortListener = undefined;
       for (const [key, slot] of this.tools) {
         if (slot.turnId !== turn.machine.id || slot.detached) continue;
         slot.done = true;
@@ -1403,9 +1566,6 @@ class LoopActor implements Loop {
       ctrl.setState({ status: 'idle' });
       ctrl.afterDeliver(() => {
         if (turn.completion === undefined) return;
-        if (turn.signal !== undefined && turn.onAbort !== undefined) {
-          turn.signal.removeEventListener('abort', turn.onAbort);
-        }
         turn.completion.resolve(turn.machine.state.outcome ?? { type: 'aborted' });
       });
     });
@@ -1435,7 +1595,6 @@ class LoopActor implements Loop {
   private closeTurn(turn: RunningTurn): void {
     const outcome = turn.machine.state.outcome;
     const reason = outcome?.type === 'aborted' ? outcome.reason : CLOSED;
-    if (outcome?.type !== 'aborted') this.releaseTurn(turn);
     turn.machine.abort(reason, { force: true });
   }
 
@@ -1516,7 +1675,8 @@ class LoopActor implements Loop {
       if (options?.force === true) {
         for (const [index, call] of active.calls.entries()) {
           if (active.outcomes[index] !== undefined) continue;
-          const slot = this.tools.get(call.key)!;
+          const slot = this.tools.get(call.key);
+          if (slot === undefined || slot.done) continue;
           this.announceTool(slot);
           slot.responded = true;
           slot.done = true;
@@ -1658,6 +1818,10 @@ class LoopActor implements Loop {
       outcome,
       detached: slot.detached,
     });
+    if (!slot.detached) {
+      this.tools.delete(slot.key);
+      this.notifyTool(slot);
+    }
     this.settleToolBatch(slot, outcome);
   }
 
@@ -1708,8 +1872,6 @@ class LoopActor implements Loop {
       }
       return;
     }
-    this.tools.delete(slot.key);
-    this.notifyTool(slot);
   }
 
   private completeDetached(slot: LiveTool, outcome: AsyncToolOutcome, message: UserMessage): void {
@@ -1916,6 +2078,13 @@ function isToolDescription(value: unknown): value is ToolDescription {
 const SYSTEM_PROMPT_ERROR = 'systemPrompt must be a string';
 const TOOLS_ERROR = 'tools must be an array of tool descriptions';
 
+function cloneProfile(profile: LoopProfile): LoopProfile {
+  return {
+    ...(profile.systemPrompt === undefined ? {} : { systemPrompt: profile.systemPrompt }),
+    ...(profile.tools === undefined ? {} : { tools: [...profile.tools] }),
+  };
+}
+
 function inputError(input: LoopInput): string | undefined {
   if (input.messages !== undefined && !arrayOf(input.messages, isMessage)) {
     return 'messages must be an array of messages';
@@ -1959,11 +2128,24 @@ function commandError(command: LoopCommand): string | undefined {
         : 'promptIds must be an array of strings';
     case 'input.cancel':
       return typeof command.promptId === 'string' ? undefined : 'promptId must be a string';
+    case 'input.move_queued':
+      if (typeof command.promptId !== 'string') return 'promptId must be a string';
+      return command.beforePromptId === undefined || typeof command.beforePromptId === 'string'
+        ? undefined
+        : 'beforePromptId must be a string';
     case 'input.abort_tool':
     case 'input.detach_tool':
       return typeof command.toolCallId === 'string' ? undefined : 'toolCallId must be a string';
-    case 'input.set_context':
-      return arrayOf(command.messages, isMessage) ? undefined : 'messages must be an array of messages';
+    case 'input.set_context': {
+      if (!arrayOf(command.messages, isMessage)) return 'messages must be an array of messages';
+      const keepFrom = command.checkpoint?.keepFrom;
+      if (keepFrom !== undefined && (!Number.isInteger(keepFrom) || keepFrom < 0)) {
+        return 'checkpoint.keepFrom must be a non-negative integer';
+      }
+      const fields = command.checkpoint?.fields;
+      if (fields !== undefined && !isObject(fields)) return 'checkpoint.fields must be an object';
+      return undefined;
+    }
     case 'input.set_system_prompt':
       return typeof command.systemPrompt === 'string' ? undefined : 'systemPrompt must be a string';
     default:

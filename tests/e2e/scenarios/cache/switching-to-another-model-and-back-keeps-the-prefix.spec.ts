@@ -25,16 +25,16 @@ scenario(
     await product.expectReply('Hello again from the first model.');
 
     const requests = model.requests('main');
-    expect(requests.map((request) => request.view.model)).toEqual(['testkit-model', 'testkit-second-model', 'testkit-model']);
-    expect(requests[2]?.texts('assistant')).toEqual(['Hello from the first model.', 'Hello from the second model.']);
-    expect(requests.map((request) => request.view.system)).toEqual(requests.map(() => requests[0]?.view.system));
-    expect(requests.map((request) => request.tools)).toEqual(requests.map(() => requests[0]?.tools));
+    expect(requests.map((request) => request.view.model), '模型选择按原模型、另一模型、原模型的顺序生效').toEqual(['testkit-model', 'testkit-second-model', 'testkit-model']);
+    expect(requests[2]?.texts('assistant'), '切回原模型后，保留两个模型先前的回答').toEqual(['Hello from the first model.', 'Hello from the second model.']);
+    expect(requests.map((request) => request.view.system), '切换模型不改系统提示词').toEqual(requests.map(() => requests[0]?.view.system));
+    expect(requests.map((request) => request.tools), '切换模型不改工具列表').toEqual(requests.map(() => requests[0]?.tools));
 
     const main = model.promptCache().filter((entry) => entry.role === 'main');
-    expect(main.map((entry) => entry.model)).toEqual(['testkit-model', 'testkit-second-model', 'testkit-model']);
-    expect(main.map((entry) => entry.baseline)).toEqual([undefined, undefined, main[0]?.request]);
-    expect(main.map((entry) => entry.break)).toEqual([undefined, undefined, undefined]);
-    expect(main[2]?.reusedFrom).toBe(main[0]?.request);
-    expect(main[2]?.reusedTokens).toBeGreaterThanOrEqual(main[0]?.totalTokens ?? Number.POSITIVE_INFINITY);
+    expect(main.map((entry) => entry.model), '提示词缓存账本记录了先切模型再切回的顺序').toEqual(['testkit-model', 'testkit-second-model', 'testkit-model']);
+    expect(main.map((entry) => entry.baseline), '另一模型独立起步，切回后接续原模型的前缀').toEqual([undefined, undefined, main[0]?.request]);
+    expect(main.map((entry) => entry.break), '切到另一模型再切回都没有打断各自的提示词缓存').toEqual([undefined, undefined, undefined]);
+    expect(main[2]?.reusedFrom, '切回原模型后，复用它首次请求的缓存').toBe(main[0]?.request);
+    expect(main[2]?.reusedTokens, '切回原模型后，完整复用它首次请求的缓存前缀').toBeGreaterThanOrEqual(main[0]?.totalTokens ?? Number.POSITIVE_INFINITY);
   },
 );

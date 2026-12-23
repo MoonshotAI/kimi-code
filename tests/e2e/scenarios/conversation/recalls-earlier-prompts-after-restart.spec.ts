@@ -7,7 +7,7 @@ scenario(
   {
     except: {
       acp: 'An editor writes prompts in its own input and keeps its own prompt history.',
-      tui: 'The terminal UI records every line the user submits, so after a restart the up key first brings back the /exit that closed it; its prompt history is covered by the recallPrevious self-tests.',
+      tui: 'The terminal UI records every line the user submits, so after a restart the up key first brings back the /exit that closed it; its prompt history across restarts is covered by kimi-tui-startup.test.ts.',
     },
   },
   async ({ product, model }) => {
@@ -39,6 +39,6 @@ scenario(
     await product.submit(newer);
     await product.waitIdle();
     await product.expectReply('Here is the draft once more.');
-    expect(model.requests('main').at(-1)?.userTextsSinceReply).toEqual([newer]);
+    expect(model.requests('main').at(-1)?.userTextsSinceReply, '重启后调回并提交的旧提示原样交给模型').toEqual([newer]);
   },
 );

@@ -6,6 +6,8 @@ export const VISIBILITY_CLIENT_KINDS = ['desktop', 'cli', 'vscode', 'acp'] as co
 
 export type VisibilityClientKind = (typeof VISIBILITY_CLIENT_KINDS)[number];
 
+export const IMPORTABLE_CLIENT_KINDS = ['cli'] as const satisfies readonly ClientKind[];
+
 export function initialVisibility(
   clientKind: ClientKind | undefined,
 ): readonly VisibilityClientKind[] | undefined {
@@ -62,6 +64,32 @@ export function isVisibleToClient(
 ): boolean {
   if (visibility === undefined || clientKind === undefined) return true;
   return visibility.includes(clientKind);
+}
+
+export function visibilityBit(clientKind: VisibilityClientKind): number {
+  switch (clientKind) {
+    case 'desktop':
+      return 1;
+    case 'cli':
+      return 2;
+    case 'vscode':
+      return 4;
+    case 'acp':
+      return 8;
+  }
+}
+
+export function visibilityMask(visibility: readonly VisibilityClientKind[] | undefined): number {
+  if (visibility === undefined) return 0;
+  let mask = 0;
+  for (const kind of visibility) mask |= visibilityBit(kind);
+  return mask;
+}
+
+export function visibilityFromMask(mask: number): readonly VisibilityClientKind[] | undefined {
+  if (mask === 0) return undefined;
+  const kinds = VISIBILITY_CLIENT_KINDS.filter((kind) => (mask & visibilityBit(kind)) !== 0);
+  return kinds.length === 0 ? undefined : kinds;
 }
 
 export function isClientKind(value: unknown): value is ClientKind {

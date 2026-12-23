@@ -50,7 +50,7 @@ function accessor(
 
 const summary: SessionSummary = {
   id: 's1',
-  workspaceId: 'wd',
+  projectId: 'wd',
   cwd: '/workspace',
   createdAt: 1,
   updatedAt: 1,
@@ -64,6 +64,7 @@ interface ColdPathOptions {
   readonly onStoreSet?: (scope: string, key: string, value: unknown) => void;
   readonly onStoreDelete?: (scope: string, key: string) => void;
   readonly resumeError?: Error;
+  readonly onDrainSession?: (sessionId: string) => void;
   readonly manager?: ISessionManager;
 }
 
@@ -103,6 +104,7 @@ function coldPathAccessor(options: ColdPathOptions): ServicesAccessor {
     [IEventService, { publish: () => {} }],
     [ISessionLockService, new InMemorySessionLockService()],
     [IProjectService, { get: async () => ({ root: '/workspace' }) }],
+    [IEnvironmentService, { drainSession: async (id: string) => options.onDrainSession?.(id) }],
   ]);
 }
 
@@ -131,6 +133,22 @@ describe('setSessionArchivedBatch', () => {
     ]);
   });
 
+  it.each([
+    { archived: true, drained: ['s1'] },
+    { archived: false, drained: [] },
+  ])('ends what a reclaimed session left running only when archiving (archived: $archived)', async ({ archived, drained }) => {
+    const seen: string[] = [];
+    await setSessionArchivedBatch(
+      coldPathAccessor({
+        storeGet: async () => ({ id: 's1', createdAt: 1, updatedAt: 1, archived: !archived }),
+        onDrainSession: (id) => { seen.push(id); },
+      }),
+      ['s1'],
+      archived,
+    );
+    expect(seen).toEqual(drained);
+  });
+
   it('mirrors the persisted metadata, not a stale index summary', async () => {
     const recorded: SessionSummary[] = [];
     const outcomes = await setSessionArchivedBatch(
@@ -152,7 +170,7 @@ describe('setSessionArchivedBatch', () => {
     expect(outcomes).toEqual([{ id: 's1', ok: true }]);
     expect(recorded).toHaveLength(1);
     expect(recorded[0]).toMatchObject({
-      workspaceId: 'wd',
+      projectId: 'wd',
       title: 'fresh',
       lastPrompt: 'fresh-p',
       updatedAt: 9,
@@ -297,7 +315,7 @@ function sessionManagerResuming(sessionId: string): SessionManager {
     dispose: () => {},
   } as unknown as SessionLifecycleService;
   const workspace = {
-    id: summary.workspaceId,
+    id: summary.projectId,
     program: { sessionControllerGeneration: 'generation-1', createSessionController: () => controller },
   } as unknown as ProjectInstance;
   const environments = new EnvironmentRegistry() as unknown as IEnvironmentService;

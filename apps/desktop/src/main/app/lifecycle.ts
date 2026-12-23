@@ -5,6 +5,7 @@ import { log, logStartup } from '../diagnostics/log';
 import { installAppDiagnostics } from '../diagnostics/collector';
 import { exportDiagnostics, openLogsFolder } from '../diagnostics/diagnostics-export';
 import { markQuitStarted, startLaunchTracking } from './launch-state';
+import { acquireSingleInstanceLock } from './single-instance';
 import { installUncaughtErrorNotice } from './uncaught-error-notice';
 import { IPC } from '../ipc/ipc-channels';
 import { registerRendererProtocol } from './protocol';
@@ -13,7 +14,8 @@ import { prepareSessionContinue } from '../server/session-continue';
 import { screenLocale, type ScreenAction } from './screens';
 import { getColorScheme } from './ui-state';
 import { stopShellEnvProbe } from '../system/shell-env';
-import { createWindow, reportIfStillRunning, selectSessionInRenderer, sendLaunchAction, setScreenActionHandler, showMainWindow, showStartupScreen } from '../window/main-window';
+import { createWindow, reloadMainWindow, reportIfStillRunning, selectSessionInRenderer, sendLaunchAction, sendMenuActionWhenReady, setScreenActionHandler, showMainWindow, showStartupScreen } from '../window/main-window';
+import { closeAllPluginDebugWindows } from '../window/plugin-debug-window';
 import { cancelQuitting, getMainWindow, isQuitConfirmSkipped, markQuitting, sendToRenderer, type MainWindow } from '../window/window-registry';
 import { createTray, destroyTray } from '../shell/tray';
 import { initDockIcon } from '../shell/dock-icon';
@@ -29,9 +31,11 @@ import { initAutoUpdater } from '../release/updater';
 import { isCanaryVersion, isPreviewVersion, windowsAppId } from '../release/release-channel';
 import { parseLaunchArgs } from '../shell/jump-list';
 import { handleDeepLink, extractDeepLink, registerDeepLinkScheme } from './deep-link';
+import type { PluginInstallRequest } from '../../renderer/core/lib/pluginInstallSource';
 import { trackDesktopEvent } from '../diagnostics/track';
 import { finalizeWindowLifecycle } from '../window/window-lifecycle';
 import { confirmUpdateRestart, shouldBlockQuit } from './quit-confirm';
+import { relaunchDesktop } from './relaunch';
 import { applyPreventSleepOnLaunch, restorePreventSleepBeforeQuit } from '../system/prevent-lid-sleep';
 
 const TERMINAL_EXIT_WAIT_MS = 5_000;
@@ -79,8 +83,29 @@ function openDeepLinkSession(sessionId: string): void {
   sendLaunchAction({ action: 'open-session', sessionId });
 }
 
+function openDeepLinkPrPreview(pr: number): void {
+  sendLaunchAction({ action: 'pr-preview', pr });
+}
+
+function openDeepLinkPlugin(url: string): void {
+  sendLaunchAction({ action: 'plugin-deep-link', url });
+}
+
+function openDeepLinkPluginInstall(request: PluginInstallRequest): void {
+  sendLaunchAction({ action: 'plugin-install', ...request });
+}
+
 function routeDeepLink(url: string): void {
-  handleDeepLink(url, showMainWindow, notifyDeepLinkAuth, openDeepLinkWorkspace, openDeepLinkSession);
+  handleDeepLink(
+    url,
+    showMainWindow,
+    notifyDeepLinkAuth,
+    openDeepLinkWorkspace,
+    openDeepLinkSession,
+    openDeepLinkPrPreview,
+    openDeepLinkPlugin,
+    openDeepLinkPluginInstall,
+  );
 }
 
 function handleSecondInstanceArgv(argv: readonly string[]): void {
@@ -113,7 +138,7 @@ export function runScreenAction(action: ScreenAction, win: MainWindow): void {
       return;
     case 'restart-app':
       markQuitting();
-      app.relaunch();
+      relaunchDesktop();
       app.quit();
       return;
   }
@@ -126,7 +151,8 @@ export function main(): void {
     );
   }
 
-  if (app.isPackaged && !app.requestSingleInstanceLock()) {
+  if (app.isPackaged && !acquireSingleInstanceLock()) {
+    log.info('[launch] another instance holds the single-instance lock; handed off to it and quitting');
     app.quit();
     return;
   }
@@ -197,6 +223,7 @@ export function main(): void {
     log.info('[kimi-desktop] quitting');
     markQuitStarted();
     for (const cleanup of [
+      closeAllPluginDebugWindows,
       destroyBrowserView,
       flushBrowserRecords,
       finalizeWindowLifecycle,
@@ -283,10 +310,15 @@ export function main(): void {
     if (e2eWindowMode() !== 'quiet') {
       createTray({
         showMainWindow,
+        newChat: () => {
+          showMainWindow();
+          sendMenuActionWhenReady('new-chat');
+        },
         openSession: (sessionId) => {
           showMainWindow();
           selectSessionInRenderer(sessionId);
         },
+        reloadWindow: reloadMainWindow,
         exportDiagnostics: (locale) => {
           void exportDiagnostics(locale);
         },
@@ -294,6 +326,10 @@ export function main(): void {
           void openLogsFolder();
         },
         quit: () => app.quit(),
+        forceQuit: () => {
+          markQuitting();
+          app.quit();
+        },
       });
     }
     if (!isPreviewVersion(app.getVersion())) {

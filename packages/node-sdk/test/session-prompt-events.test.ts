@@ -325,7 +325,7 @@ describe('Session.prompt events', () => {
     }
   });
 
-  it('runs init through generateAgentsMd RPC as a subagent system trigger without prompt metadata updates', async () => {
+  it('runs init as a regular main-agent user turn, including session metadata updates', async () => {
     const homeDir = await makeTempDir();
     const workDir = await makeTempDir();
     const harness = createKimiHarness({
@@ -341,31 +341,31 @@ describe('Session.prompt events', () => {
       const unsubscribe = session.onEvent((event) => {
         events.push(event);
       });
+      const done = waitForEvent(session, (event) => event.type === 'turn.ended');
 
       await session.init();
+      await done;
       unsubscribe();
 
-      const spawned = events.find((event) => event.type === 'subagent.spawned');
-      expect(spawned).toMatchObject({
-        type: 'subagent.spawned',
-        sessionId: session.id,
-        agentId: 'main',
-        subagentName: 'coder',
-        parentToolCallId: 'generate-agents-md',
-      });
+      expect(events.filter((event) => event.type === 'subagent.spawned')).toEqual([]);
       expect(events).toContainEqual(
         expect.objectContaining({
           type: 'turn.started',
           sessionId: session.id,
-          agentId: spawned?.type === 'subagent.spawned' ? spawned.subagentId : undefined,
-          origin: { kind: 'system_trigger', name: 'subagent' },
+          agentId: 'main',
+          origin: { kind: 'user' },
+          prompt: expect.stringContaining('Task requirements:'),
         }),
       );
-      expect(events).not.toContainEqual(
+      expect(events).toContainEqual(
         expect.objectContaining({
           type: 'session.meta.updated',
+          patch: expect.objectContaining({
+            lastPrompt: expect.stringContaining('Task requirements:'),
+          }),
         }),
       );
+      expect(model.requests()).toHaveLength(1);
       expect(historyOf(model.requests()[0])).toContain('Task requirements:');
     } finally {
       await harness.close();
@@ -379,17 +379,25 @@ describe('Session.prompt events', () => {
       identity: TEST_IDENTITY,
       homeDir,
     });
+    const childPrompt = 'Write AGENTS.md for this project.';
 
     try {
       await configureFakeProvider(harness);
-      replies().script(say('AGENTS.md written.'));
-      const session = await harness.createSession({ id: 'ses_init_rpc_v2', workDir });
+      replies().script(
+        call('Agent', { description: 'write instructions', prompt: childPrompt }, { id: 'call_agent' }),
+        say('AGENTS.md written.'),
+        say('Delegated.'),
+      );
+      const session = await harness.createSession({ id: 'ses_subagent_trigger_prompt', workDir });
+      await session.setPermission('yolo');
       const events: Event[] = [];
       const unsubscribe = session.onEvent((event) => {
         events.push(event);
       });
+      const done = waitForEvent(session, (event) => event.type === 'turn.ended' && event.agentId === 'main', 5_000);
 
-      await session.init();
+      await session.prompt('Delegate the instructions file.');
+      await done;
       unsubscribe();
 
       const spawned = events.find((event) => event.type === 'subagent.spawned');
@@ -399,7 +407,7 @@ describe('Session.prompt events', () => {
           sessionId: session.id,
           agentId: spawned?.type === 'subagent.spawned' ? spawned.subagentId : undefined,
           origin: { kind: 'system_trigger', name: 'subagent' },
-          prompt: expect.stringContaining('Task requirements:'),
+          prompt: childPrompt,
         }),
       );
     } finally {
@@ -678,7 +686,7 @@ describe('Session.prompt events', () => {
       await runPrompt(source, 'first question', 'first answer');
       await runPrompt(source, 'second question', 'second answer');
       await runPrompt(source, 'third question', 'third answer');
-      model.expectCacheBreak('undo rewrites the history', { at: 'history' });
+      model.expectCacheBreak('undo rewrites the history before compaction', { at: 'history' });
       await source.undoHistory(1);
       await source.close();
 
@@ -706,6 +714,37 @@ describe('Session.prompt events', () => {
       await runPrompt(compacted, 'follow-up question', 'follow-up answer');
       const reloaded = await harness.reloadSession({ id: source.id });
       expect(reloaded.getResumeState()?.agents['main']).toMatchObject({ userTurnCount: 4 });
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it('starts the history again after clearContext and keeps the cleared history across turns and a resume', async () => {
+    const homeDir = await makeTempDir();
+    const workDir = await makeTempDir();
+    const harness = createKimiHarness({ identity: TEST_IDENTITY, homeDir });
+    try {
+      await configureFakeProvider(harness);
+      const session = await harness.createSession({ id: 'ses_clear_context', workDir });
+      await runPrompt(session, 'first question', 'first answer');
+      await runPrompt(session, 'second question', 'second answer');
+      await session.clearContext();
+      model.expectCacheBreak('the user cleared the context, so the history starts again', { at: 'history' });
+      await runPrompt(session, 'question after clearing', 'answer after clearing');
+      await runPrompt(session, 'next question', 'next answer');
+      await session.close();
+
+      const resumed = await harness.resumeSession({ id: session.id });
+      await runPrompt(resumed, 'question after resuming', 'answer after resuming');
+
+      const requests = model.requests();
+      const afterClear = requests.find((request) => userMentions(request, 'question after clearing'));
+      const afterResume = requests.find((request) => userMentions(request, 'question after resuming'));
+      expect(afterClear).toBeDefined();
+      expect(userMentions(afterClear!, 'first question')).toBe(false);
+      expect(afterResume).toBeDefined();
+      expect(userMentions(afterResume!, 'next question')).toBe(true);
+      expect(userMentions(afterResume!, 'second question')).toBe(false);
     } finally {
       await harness.close();
     }
@@ -945,9 +984,17 @@ describe('Session.prompt events', () => {
       await configureFakeProvider(harness);
       const source = await harness.createSession({ id: 'ses_turn_fork_agents_source', workDir });
       await runPrompt(source, 'kept prompt', 'kept answer');
-      await runPrompt(source, 'future prompt', 'future answer');
-      replies().script(say('AGENTS.md written.'));
-      await source.init();
+      await source.setPermission('yolo');
+      replies().script(
+        call('Agent', { description: 'write instructions', prompt: 'Write AGENTS.md.' }, { id: 'call_agent' }),
+        say('AGENTS.md written.'),
+        say('future answer'),
+      );
+      const spawned = waitForEvent(source, (event) => event.type === 'subagent.spawned', 5_000);
+      const done = waitForEvent(source, (event) => event.type === 'turn.ended' && event.agentId === 'main', 5_000);
+      await source.prompt('future prompt');
+      await spawned;
+      await done;
 
       const fork = await harness.forkSession({ id: source.id, turnIndex: 0 });
 

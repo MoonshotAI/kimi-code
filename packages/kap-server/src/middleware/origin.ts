@@ -20,15 +20,44 @@ export function parseCorsOrigins(env: NodeJS.ProcessEnv = process.env): string[]
     .filter((entry) => entry.length > 0);
 }
 
+function parseOrigin(origin: string): URL | undefined {
+  if (
+    origin === 'null' ||
+    origin.length === 0 ||
+    origin.trim() !== origin ||
+    origin.endsWith('/')
+  ) {
+    return undefined;
+  }
+  try {
+    const parsed = new URL(origin);
+    const isHttp = parsed.protocol === 'http:' || parsed.protocol === 'https:';
+    const expectedPathname = isHttp ? '/' : '';
+    if (
+      parsed.host.length === 0 ||
+      parsed.username.length > 0 ||
+      parsed.password.length > 0 ||
+      parsed.pathname !== expectedPathname ||
+      parsed.search.length > 0 ||
+      parsed.hash.length > 0
+    ) {
+      return undefined;
+    }
+    return parsed;
+  } catch {
+    return undefined;
+  }
+}
+
 export function originHost(origin: string | undefined): string | undefined {
   if (origin === undefined) {
     return undefined;
   }
-  try {
-    return new URL(origin).host;
-  } catch {
+  const parsed = parseOrigin(origin);
+  if (parsed === undefined || (parsed.protocol !== 'http:' && parsed.protocol !== 'https:')) {
     return undefined;
   }
+  return parsed.host;
 }
 
 export function isOriginAllowed(
@@ -36,11 +65,20 @@ export function isOriginAllowed(
   host: string | undefined,
   allowed: readonly string[],
 ): boolean {
-  const oh = originHost(origin);
-  if (oh === undefined) {
+  if (origin === undefined) {
     return true;
   }
-  const ohStripped = stripPort(oh);
+  const parsed = parseOrigin(origin);
+  if (parsed === undefined) {
+    return false;
+  }
+  if (allowed.includes(origin)) {
+    return true;
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    return false;
+  }
+  const ohStripped = stripPort(parsed.host);
   if (host !== undefined) {
     const hostStripped = stripPort(host);
     if (ohStripped === hostStripped) {
@@ -50,7 +88,7 @@ export function isOriginAllowed(
       return true;
     }
   }
-  return allowed.includes(origin as string);
+  return false;
 }
 
 function isLoopbackHost(h: string): boolean {

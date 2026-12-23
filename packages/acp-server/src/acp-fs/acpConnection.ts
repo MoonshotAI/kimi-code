@@ -1,8 +1,5 @@
 import {
   createDecorator,
-  LifecycleScope,
-  registerScopedService,
-  ScopeActivation,
   type ServiceIdentifier,
 } from '@moonshot-ai/agent-core-v2';
 
@@ -127,11 +124,3 @@ export class AcpConnection implements IAcpConnection {
     };
   }
 }
-
-registerScopedService(
-  LifecycleScope.App,
-  IAcpConnection,
-  AcpConnection,
-  ScopeActivation.OnDemand,
-  'acp',
-);

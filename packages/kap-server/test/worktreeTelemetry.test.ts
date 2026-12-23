@@ -8,7 +8,7 @@ import {
   IWorktreeService,
   type TelemetryAppenderRecord,
 } from '@moonshot-ai/agent-core-v2';
-import { gitOutput } from '@moonshot-ai/testkit/fixtures';
+import { gitOutput, normalize } from '@moonshot-ai/testkit/fixtures';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { ErrorCode } from '../src/protocol/error-codes';
@@ -131,8 +131,8 @@ describe('server-v2 worktree telemetry', () => {
         .filter((row) => row.properties['sessionId'] === session.id)
         .map((row) => row.properties),
     ).toEqual([expect.objectContaining({ outcome: 'switched_to_worktree' })]);
-    const serialized = JSON.stringify(records);
-    for (const forbidden of ['.env.private', 'classified', session.worktree!.branch!, session.worktree!.path!]) {
+    const serialized = JSON.stringify(normalize(records, { paths: { '<worktree>': session.worktree!.path! } }));
+    for (const forbidden of ['.env.private', 'classified', session.worktree!.branch!, '<worktree>']) {
       expect(serialized).not.toContain(forbidden);
     }
   });
@@ -195,8 +195,8 @@ describe('server-v2 worktree telemetry', () => {
       outcome: 'local',
     });
 
-    const serialized = JSON.stringify(records);
-    for (const forbidden of ['notes.txt', 'remote secret line', 'local secret line', conflictBare, bare]) {
+    const serialized = JSON.stringify(normalize(records, { paths: { '<conflict-remote>': conflictBare, '<remote>': bare } }));
+    for (const forbidden of ['notes.txt', 'remote secret line', 'local secret line', '<conflict-remote>', '<remote>']) {
       expect(serialized).not.toContain(forbidden);
     }
   });
@@ -269,7 +269,7 @@ describe('server-v2 worktree telemetry', () => {
     });
     expect(JSON.stringify(records)).not.toContain('dirty-secret.txt');
     expect(JSON.stringify(records)).not.toContain('uncommitted-secret.txt');
-    expect(JSON.stringify(records)).not.toContain(root);
+    expect(JSON.stringify(normalize(records, { paths: { '<repo>': root } }))).not.toContain('<repo>');
 
     const deleteRecords = recordTelemetry();
     const third = await settledWorktree(workspaceId);

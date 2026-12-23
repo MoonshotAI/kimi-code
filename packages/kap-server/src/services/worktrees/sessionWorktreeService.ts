@@ -520,11 +520,11 @@ export class SessionWorktreeService {
         if (stored.path !== undefined) {
           throw stateInvalid('the worktree already exists');
         }
-        const workspace = await this.core.accessor.get(IProjectService).get(summary.workspaceId);
+        const workspace = await this.core.accessor.get(IProjectService).get(summary.projectId);
         if (workspace === undefined) {
           throw new WorktreeError(
             ErrorCode.WORKSPACE_NOT_FOUND,
-            `workspace ${summary.workspaceId} does not exist`,
+            `workspace ${summary.projectId} does not exist`,
           );
         }
         const planned = await this.planCreate(workspace, {

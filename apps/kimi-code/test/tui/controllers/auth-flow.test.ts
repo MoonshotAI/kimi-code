@@ -1,10 +1,11 @@
+import { createKimiServices } from '@moonshot-ai/testkit/services';
 import {
   KimiOAuthToolkit,
   type TokenInfo,
   type TokenStorage,
-} from '@moonshot-ai/kimi-code-oauth';
+} from '@moonshot-ai/kimi-code-account';
 import type { ManagedAccountProfileResult } from '@moonshot-ai/kimi-code-sdk';
-import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
+import { describe, expect, it, vi, beforeEach, afterEach, onTestFinished } from 'vitest';
 
 import {
   AuthFlowController,
@@ -91,12 +92,9 @@ function makeHost(
 
 beforeEach(() => {
   resetModelSwitchConfirmConfigCache();
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async () =>
-      new Response(JSON.stringify({ name: 'model_switch_confirm', config: { enable: false, rules: [] } })),
-    ),
-  );
+  const services = createKimiServices();
+  services.clientConfig('model_switch_confirm', { enable: false, rules: [] });
+  vi.stubGlobal('fetch', services.fetch);
 });
 
 afterEach(() => {
@@ -216,25 +214,16 @@ describe('refreshConfigAfterLogin with a matching cloud rule', () => {
     (host as unknown as Record<string, unknown>)['showNotice'] = vi.fn();
     (host as unknown as Record<string, unknown>)['track'] = vi.fn();
     (host as unknown as Record<string, unknown>)['authFlow'] = new AuthFlowController(host);
-    await refreshModelSwitchConfirmConfig({
-      fetchImpl: vi.fn(async () =>
-        new Response(JSON.stringify({ name: 'model_switch_confirm', config: { enable: false, rules: [] } })),
-      ) as unknown as typeof fetch,
+    const services = createKimiServices();
+    services.clientConfig('model_switch_confirm', { enable: false, rules: [] });
+    await refreshModelSwitchConfirmConfig({ fetchImpl: services.fetch });
+    services.verify();
+    services.clientConfig('model_switch_confirm', {
+      enable: true,
+      rules: [{ from: 'upstream-old', to: 'upstream-new', session_type: sessionType }],
     });
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async () =>
-        new Response(
-          JSON.stringify({
-            name: 'model_switch_confirm',
-            config: {
-              enable: true,
-              rules: [{ from: 'upstream-old', to: 'upstream-new', session_type: sessionType }],
-            },
-          }),
-        ),
-      ),
-    );
+    vi.stubGlobal('fetch', services.fetch);
+    onTestFinished(() => services.verify());
     return { host, session, appState, mountEditorReplacement };
   }
 
@@ -870,6 +859,44 @@ describe('managed workspace state sync', () => {
 
     expect(appState.managedWorkspace).toBeNull();
     expect(authFlow.lastBusinessWorkspaceName()).toBe('Beta Studio');
+  });
+
+  it('returns "Not set" as displayName when switching to an unnamed business workspace without a profile', async () => {
+    const { host } = makeHost({ defaultModel: 'k2' });
+    host.harness.auth['status'] = vi.fn(async () => ({
+      providers: [{ providerName: 'managed:kimi-code', hasToken: true }],
+    }));
+    host.harness.auth['getAccountProfile'] = vi.fn(async () => ({
+      kind: 'error' as const,
+      status: 502,
+      message: 'Failed to fetch profile: HTTP 502',
+    }));
+    host.harness.auth['switchWorkspace'] = vi.fn(async () => ({
+      providerName: 'managed:kimi-code',
+      ok: true as const,
+      target: { kind: 'business' as const, businessId: 'biz-2' },
+    }));
+
+    const authFlow = new AuthFlowController(host);
+    const switched = await authFlow.switchWorkspace(
+      { kind: 'business', businessId: 'biz-2' },
+      {
+        kind: 'business',
+        key: 'business:biz-2',
+        target: { kind: 'business', businessId: 'biz-2' },
+        businessId: 'biz-2',
+        name: '   ',
+        status: 'STATUS_ACTIVE',
+        kindLabel: 'Business workspace',
+        current: false,
+        disabled: false,
+        switchable: true,
+        roles: ['owner'],
+      },
+    );
+
+    expect(switched.displayName).toBe('Not set');
+    expect(authFlow.lastBusinessWorkspaceName()).toBeUndefined();
   });
 
   it('clears lastBusinessWorkspaceName when background refresh sees no OAuth token', async () => {

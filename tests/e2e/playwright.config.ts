@@ -3,7 +3,16 @@ import { defineConfig } from '@playwright/test';
 
 import type { SurfaceOptions } from './support/scenario';
 
-const SCENARIOS = ['scenarios/**/*.spec.ts', 'self-test/**/*.spec.ts'];
+const SCENARIOS = ['scenarios/**/*.spec.ts', ...(process.env['E2E_SCENARIOS_ONLY'] === '1' ? [] : ['self-test/**/*.spec.ts'])];
+const POSIX_DESCRIPTOR_CHECKS = ['surfaces/tui-pty.spec.ts'];
+const NEW_RENDERER_ONLY = ['scenarios/composer/mouse-selection-is-what-typing-and-deleting-change.spec.ts', 'self-test/select-in-composer.spec.ts'];
+const SUITE_MINUTES = Number(process.env['E2E_SUITE_MINUTES'] ?? 0);
+const INSECURE_ORIGIN_SMOKE = [
+  'scenarios/conversation/chinese-prompt-and-reply.spec.ts',
+  'scenarios/files/attached-file-is-the-one-the-model-opens.spec.ts',
+  'scenarios/files/attached-image-reaches-the-model.spec.ts',
+  'scenarios/approval/new-session-asks-again.spec.ts',
+];
 
 export default defineConfig<SurfaceOptions>({
   testDir: '.',
@@ -14,14 +23,23 @@ export default defineConfig<SurfaceOptions>({
   retries: 0,
   forbidOnly: true,
   timeout: TIMEOUTS.server * 4,
-  reporter: [['list'], ['html', { outputFolder: 'playwright-report', open: 'never' }], ['./support/run-summary.ts']],
+  globalTimeout: SUITE_MINUTES * 60_000,
+  reporter: [
+    ['./support/run-records.ts'],
+    ['list'],
+    ['html', { outputFolder: 'playwright-report', open: 'never' }],
+    ['./support/run-summary.ts'],
+    ...(process.env['E2E_PROGRESS_SOURCE'] ? [['../../scripts/test-infra/shard-progress.mjs'] as [string]] : []),
+  ],
   projects: [
-    { name: 'tui', testMatch: [...SCENARIOS, 'surfaces/tui-*.spec.ts'], use: { surface: 'tui' } },
-    { name: 'tui-kitty', use: { surface: 'tui', variant: 'kitty-keyboard' } },
-    { name: 'tui-regular', use: { surface: 'tui', variant: 'regular' } },
-    { name: 'acp', testMatch: [...SCENARIOS, 'surfaces/acp-*.spec.ts'], use: { surface: 'acp' } },
+    { name: 'tui', testMatch: [...SCENARIOS, 'surfaces/tui-*.spec.ts'], testIgnore: [...NEW_RENDERER_ONLY, ...(process.platform === 'win32' ? POSIX_DESCRIPTOR_CHECKS : [])], use: { surface: 'tui' } },
+    { name: 'tui-kitty', testIgnore: NEW_RENDERER_ONLY, use: { surface: 'tui', variant: 'kitty-keyboard' } },
+    { name: 'tui-regular', testIgnore: NEW_RENDERER_ONLY, use: { surface: 'tui', variant: 'regular' } },
+    { name: 'tui-dom', use: { surface: 'tui', variant: 'dom' } },
+    { name: 'acp', testMatch: [...SCENARIOS, 'surfaces/acp-*.spec.ts', 'support/*.spec.ts'], use: { surface: 'acp' } },
     { name: 'acp-bare', use: { surface: 'acp', variant: 'bare-editor' } },
     { name: 'desktop', use: { surface: 'desktop' }, workers: process.env['E2E_HEADED'] === '1' || process.platform !== 'darwin' ? 1 : 2 },
     { name: 'web', testMatch: [...SCENARIOS, 'surfaces/web-*.spec.ts'], use: { surface: 'web' } },
+    { name: 'web-insecure', testMatch: INSECURE_ORIGIN_SMOKE, use: { surface: 'web', variant: 'insecure-origin' } },
   ],
 });

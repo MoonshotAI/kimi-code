@@ -1,19 +1,23 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 
-import { ScopeActivation, _clearScopedRegistryForTests, registerScopedService } from '#/_base/di/scope';
-import { createScopedTestHost } from '#/_base/di/test';
-import { LifecycleScope } from '#/app/scopes';
+import { ScopeActivation } from '#/_base/di/scope';
+import { createScopedTestHost, type ScopedTestServices } from '#/_base/di/test';
 import { bootstrapSeed, IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { BootstrapService } from '#/app/bootstrap/bootstrapService';
 import {
-  initialVisibility,
-  isVisibleToClient,
-  parseClientKind,
-  parseVisibility,
-  resolveKapClientKind,
-  visibilityClientKind,
-  type ClientKind,
+    initialVisibility,
+    isVisibleToClient,
+    parseClientKind,
+    parseVisibility,
+    resolveKapClientKind,
+    visibilityClientKind,
+    visibilityFromMask,
+    visibilityMask,
+    type ClientKind,
 } from '#/app/clientKind/clientKind';
+const scopedTestServices: ScopedTestServices = {
+  app: (add) => add(IBootstrapService, BootstrapService, ScopeActivation.OnScopeCreated, 'bootstrap'),
+};
 
 describe('visibilityClientKind', () => {
   it.each([
@@ -96,6 +100,11 @@ describe('parseClientKind / parseVisibility', () => {
 
   it('filters and dedupes visibility entries to view kinds only', () => {
     expect(parseVisibility(['cli', 'desktop', 'cli/web', 'cli/rc', 'cli', 'unknown'])).toEqual(['cli', 'desktop']);
+    expect(visibilityFromMask(visibilityMask(undefined))).toBeUndefined();
+    expect(visibilityFromMask(visibilityMask([]))).toBeUndefined();
+    expect(visibilityMask(['cli', 'desktop'])).toBe(3);
+    expect(visibilityFromMask(3)).toEqual(['desktop', 'cli']);
+    expect(visibilityFromMask(visibilityMask(['acp']))).toEqual(['acp']);
   });
 
   it('falls back to unrestricted visibility for non-arrays and empty results', () => {
@@ -107,24 +116,13 @@ describe('parseClientKind / parseVisibility', () => {
 });
 
 describe('bootstrap clientKind declaration', () => {
-  beforeEach(() => {
-    _clearScopedRegistryForTests();
-    registerScopedService(
-      LifecycleScope.App,
-      IBootstrapService,
-      BootstrapService,
-      ScopeActivation.OnScopeCreated,
-      'bootstrap',
-    );
-  });
-
   function declaredClientKind(platform: string, clientKind?: ClientKind): ClientKind | undefined {
     const host = createScopedTestHost(
       bootstrapSeed({
         homeDir: '/tmp/kimi-home',
         clientIdentity: { productName: 'test', version: '0.0.0', platform },
         args: clientKind === undefined ? {} : { clientKind },
-      }),
+      }), scopedTestServices
     );
     try {
       return host.app.accessor.get(IBootstrapService).clientKind;

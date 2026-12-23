@@ -1,4 +1,5 @@
-import { emissionsOf, type Emission } from '#/model/emission';
+import { anthropicRejections } from '#/model/acceptance/anthropic';
+import { deltasOf, emissionsOf, unsignedText, type Emission } from '#/model/emission';
 import { jsonResponse, objectArguments, SSE_HEADERS, type ProtocolCodec, type ResolvedUsage } from '#/model/protocols/codec';
 import { pickedFields, promptSegment, type PromptPrefix } from '#/model/prompt-cache';
 import { asArray, asRecord, optionalString, stringOf } from '#/model/protocols/json';
@@ -9,6 +10,7 @@ export const anthropicCodec: ProtocolCodec = {
   name: 'anthropic',
   matches: (path) => path.endsWith('/messages') && !path.endsWith('/chat/completions'),
   parseRequest,
+  rejections: anthropicRejections,
   promptPrefix,
   encodeStream(step, context) {
     const emissions = emissionsOf({ ...step, interleaveCalls: false }, (callIndex, call) => context.callId(callIndex, call));
@@ -22,13 +24,13 @@ export const anthropicCodec: ProtocolCodec = {
         content: [],
         stop_reason: null,
         stop_sequence: null,
-        usage: { ...inputUsage(context.usage), output_tokens: 0 },
+        usage: { ...inputUsage(context.usage), output_tokens: context.asServed === true ? 1 : 0 },
       },
     });
     const blocks = blockIndexes(emissions);
     const segments = emissions.map((emission, unit) => ({
       unit,
-      data: `${unit === 0 ? start : ''}${eventsOf(emission, blocks[unit] ?? 0)}`,
+      data: `${unit === 0 ? start : ''}${eventsOf(emission, blocks[unit] ?? 0, context.asServed === true, unit === 0)}`,
     }));
     const trailer = [
       emissions.length === 0 ? start : '',
@@ -49,6 +51,7 @@ export const anthropicCodec: ProtocolCodec = {
     const content = step.parts.map((part) => {
       if (part.type === 'text') return { type: 'text', text: part.text };
       if (part.type === 'think') return { type: 'thinking', thinking: part.text, signature: part.signature ?? '' };
+      if (part.type === 'redacted_think') return { type: 'redacted_thinking', data: part.data };
       const id = context.callId(callIndex, part.call);
       callIndex += 1;
       return { type: 'tool_use', id, name: part.call.name, input: objectArguments(part.call, 'anthropic') };
@@ -85,32 +88,42 @@ function blockIndexes(emissions: readonly Emission[]): number[] {
   });
 }
 
-function eventsOf(emission: Emission, index: number): string {
+function eventsOf(emission: Emission, index: number, asServed: boolean, first: boolean): string {
+  const ping = asServed && first ? event('ping', { type: 'ping' }) : '';
+  const deltas = (text: string, delta: (piece: string) => Record<string, unknown>): string =>
+    deltasOf(text, asServed).map((piece) => event('content_block_delta', { type: 'content_block_delta', index, delta: delta(piece) })).join('');
   switch (emission.type) {
     case 'text':
       return [
         event('content_block_start', { type: 'content_block_start', index, content_block: { type: 'text', text: '' } }),
-        event('content_block_delta', { type: 'content_block_delta', index, delta: { type: 'text_delta', text: emission.text } }),
+        ping,
+        deltas(unsignedText(emission), (text) => ({ type: 'text_delta', text })),
         event('content_block_stop', { type: 'content_block_stop', index }),
       ].join('');
     case 'think':
       return [
         event('content_block_start', { type: 'content_block_start', index, content_block: { type: 'thinking', thinking: '', signature: '' } }),
-        event('content_block_delta', { type: 'content_block_delta', index, delta: { type: 'thinking_delta', thinking: emission.text } }),
+        ping,
+        deltas(emission.text, (thinking) => ({ type: 'thinking_delta', thinking })),
         emission.signature === undefined
           ? ''
           : event('content_block_delta', { type: 'content_block_delta', index, delta: { type: 'signature_delta', signature: emission.signature } }),
         event('content_block_stop', { type: 'content_block_stop', index }),
       ].join('');
+    case 'redacted_think':
+      return [
+        event('content_block_start', { type: 'content_block_start', index, content_block: { type: 'redacted_thinking', data: emission.data } }),
+        event('content_block_stop', { type: 'content_block_stop', index }),
+      ].join('');
     case 'call-start':
-      return event('content_block_start', {
-        type: 'content_block_start',
-        index,
-        content_block: { type: 'tool_use', id: emission.id, name: emission.call.name, input: {} },
-      });
+      return [
+        event('content_block_start', { type: 'content_block_start', index, content_block: { type: 'tool_use', id: emission.id, name: emission.call.name, input: {} } }),
+        ping,
+        asServed ? event('content_block_delta', { type: 'content_block_delta', index, delta: { type: 'input_json_delta', partial_json: '' } }) : '',
+      ].join('');
     case 'call-arguments':
       return [
-        event('content_block_delta', { type: 'content_block_delta', index, delta: { type: 'input_json_delta', partial_json: emission.piece } }),
+        deltas(emission.piece, (piece) => ({ type: 'input_json_delta', partial_json: piece })),
         emission.last ? event('content_block_stop', { type: 'content_block_stop', index }) : '',
       ].join('');
   }
@@ -179,9 +192,11 @@ function promptPrefix(body: unknown): PromptPrefix {
         const fromModel = message['role'] === 'assistant';
         return [
           promptSegment('messages', label, { ...message, content: undefined }, fromModel),
-          ...contentBlocks(message['content']).map((block, position) =>
-            promptSegment('messages', `${label} content[${position}]`, blockWithoutCacheMarkers(block), fromModel),
-          ),
+          ...contentBlocks(message['content']).map((block, position) => {
+            const entry = asRecord(block);
+            const resultId = entry['type'] === 'tool_result' ? optionalString(entry['tool_use_id']) : undefined;
+            return promptSegment('messages', `${label} content[${position}]`, blockWithoutCacheMarkers(block), fromModel, resultId);
+          }),
         ];
       }),
     ],

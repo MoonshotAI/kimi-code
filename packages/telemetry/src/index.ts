@@ -1,5 +1,4 @@
 import {
-  flushSync,
   getDefaultTelemetryClient,
   getSink,
   setContext,
@@ -32,10 +31,6 @@ export function withTelemetryContext(patch: TelemetryContextIds): TelemetryClien
   return withContext(patch);
 }
 
-export function flushTelemetrySync(): void {
-  flushSync();
-}
-
 export async function flushTelemetry(
   options: { readonly timeoutMs?: number } = {},
 ): Promise<void> {
@@ -54,8 +49,14 @@ export async function shutdownTelemetry(
   } catch {}
 }
 
-export { initializeTelemetry, isTelemetryDisabledByEnv, shouldEnableTelemetry } from './bootstrap';
+export {
+  initializeTelemetry,
+  isTelemetryDisabledByEnv,
+  setTelemetryIdentity,
+  shouldEnableTelemetry,
+} from './bootstrap';
 export type { TelemetryBootstrapOptions } from './bootstrap';
+export type { TelemetryIdentity } from './types';
 
 export { installCrashHandlers, setCrashPhase } from './crash';
 export type { CrashPhase } from './crash';

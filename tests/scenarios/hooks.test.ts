@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { until } from '@moonshot-ai/testkit/fixtures';
@@ -20,6 +20,13 @@ const GATE_HOOK_SOURCE = [
   "const watcher=fs.watch('.',done);",
   'done();',
 ].join('');
+
+const STOPPED_TEXT = 'hold-at-gate and stop me while I am prepared';
+const STOPPED_SKILL = 'stopped-early';
+const STOPPED_EARLY: ReadonlyArray<readonly [string, (kap: ScenarioFixtures['kap'], sessionId: string) => Promise<unknown>]> = [
+  ['a prompt', (kap, sessionId) => kap.prompt(sessionId, STOPPED_TEXT, { promptId: 'p_stopped_early' })],
+  ['a prompt with a skill', (kap, sessionId) => kap.rest.post(`/api/v1/sessions/${sessionId}/prompts`, { prompt_id: 'p_stopped_early', content: [{ type: 'text', text: STOPPED_TEXT }], skills: [{ name: STOPPED_SKILL }] })],
+];
 
 const test = base.extend<ScenarioFixtures>(
   scenarioFixtures({
@@ -50,12 +57,12 @@ describe('hooks over KAP', () => {
     const session = await kap.createSession();
     await socket.subscribe(session.id);
 
-    expect(await kap.prompt(session.id, 'say the forbidden word')).toMatchObject({ status: 'blocked' });
+    expect(await kap.prompt(session.id, 'say the forbidden word')).toMatchObject({ submitted: true, accepted_as: 'turn' });
     await kap.waitIdle(session.id);
     expect(model.requests()).toEqual([]);
     const [blocked] = await kap.turns(session.id);
-    expect(blocked).toMatchObject({ status: 'ended', outcome: 'failed', end_reason: 'blocked' });
-    expect(blocked?.items.map((item) => item['text'])).toContainEqual(expect.stringContaining(BLOCK_REASON));
+    expect(blocked).toMatchObject({ status: 'ended', outcome: 'failed', end_reason: 'blocked', items: [] });
+    expect(blocked?.['error']).toMatchObject({ code: 'prompt.blocked', message: expect.stringContaining(BLOCK_REASON) });
 
     await kap.prompt(session.id, 'say something allowed');
     await kap.waitIdle(session.id);
@@ -64,39 +71,71 @@ describe('hooks over KAP', () => {
     expect(turns[1]?.items.at(-1)).toMatchObject({ type: 'assistant_message', text: 'allowed answer' });
   });
 
-  test('delivers the blocked hook reminder with the next prompt without marking the held loop busy', async ({ kap, model }) => {
+  test('keeps the blocked prompt and its hook reason out of the next request without marking the held loop busy', async ({ kap, model }) => {
     model.script(say('answer after block'));
     const session = await kap.createSession();
 
-    expect(await kap.prompt(session.id, 'say the forbidden word')).toMatchObject({ status: 'blocked' });
+    expect(await kap.prompt(session.id, 'say the forbidden word')).toMatchObject({ submitted: true, accepted_as: 'turn' });
     await kap.waitIdle(session.id);
     expect(model.requests('main')).toEqual([]);
 
     await kap.prompt(session.id, 'say something allowed');
     await kap.waitIdle(session.id);
     const [request] = model.requests('main');
-    expect(request?.view.messages.some((message) => message.text.includes(BLOCK_REASON))).toBe(true);
-    expect(request?.userTextsSinceReply.at(-1)).toBe('say something allowed');
+    expect(request?.view.messages.some((message) => message.text.includes(BLOCK_REASON))).toBe(false);
+    expect(request?.view.messages.some((message) => message.text.includes('say the forbidden word'))).toBe(false);
+    expect(request?.userTextsSinceReply).toEqual(['say something allowed']);
   });
 
-  test('flushes the blocked hook reminder into manual compaction instead of failing busy', async ({ kap, model }) => {
+  test('allows manual compaction after a blocked prompt without sending the blocked prompt or its hook reason', async ({ kap, model }) => {
+    model.script(say('first answer'));
     model.script(say('answer after compaction'));
     model.lane('compaction').script(say('compacted summary'));
     const session = await kap.createSession();
 
-    expect(await kap.prompt(session.id, 'say the forbidden word')).toMatchObject({ status: 'blocked' });
+    await kap.prompt(session.id, 'say something allowed first');
+    await kap.waitIdle(session.id);
+    expect(await kap.prompt(session.id, 'say the forbidden word')).toMatchObject({ submitted: true, accepted_as: 'turn' });
     await kap.waitIdle(session.id);
 
     await kap.compact(session.id);
     await kap.waitIdle(session.id);
     const [compactionRequest] = model.requests('compaction');
-    expect(compactionRequest?.view.messages.some((message) => message.text.includes(BLOCK_REASON))).toBe(true);
+    expect(compactionRequest?.view.messages.some((message) => message.text.includes('say something allowed first'))).toBe(true);
+    expect(compactionRequest?.view.messages.some((message) => message.text.includes(BLOCK_REASON))).toBe(false);
+    expect(compactionRequest?.view.messages.some((message) => message.text.includes('say the forbidden word'))).toBe(false);
 
     await kap.prompt(session.id, 'say something allowed');
     await kap.waitIdle(session.id);
     const turns = await kap.turns(session.id);
     expect(turns.at(-1)).toMatchObject({ outcome: 'completed' });
     expect(turns.at(-1)?.items.at(-1)).toMatchObject({ type: 'assistant_message', text: 'answer after compaction' });
+  });
+
+  gateTest.for(STOPPED_EARLY)('retracts %s aborted while the server still prepares it, so the model never sees it and it leaves no turn', async ([, submit], { kap, model }) => {
+    model.script(say('answer to the next prompt'));
+    const skillDir = join(kap.home.workspace, '.agents', 'skills', STOPPED_SKILL);
+    await mkdir(skillDir, { recursive: true });
+    await writeFile(join(skillDir, 'SKILL.md'), `---\nname: ${STOPPED_SKILL}\ndescription: Stopped right after it is sent\n---\n\n${STOPPED_TEXT}\n`);
+    const session = await kap.createSession();
+
+    const stopped = submit(kap, session.id);
+    const abortAck = await kap.rest.post<{ readonly aborted: boolean }>(
+      `/api/v1/sessions/${session.id}/prompts/p_stopped_early:abort`,
+      {},
+    );
+    expect(abortAck).toEqual({ aborted: true });
+    await stopped;
+    await kap.waitIdle(session.id);
+    expect(model.requests('main')).toEqual([]);
+
+    await kap.prompt(session.id, 'the next prompt');
+    await kap.waitIdle(session.id);
+    const turns = await kap.turns(session.id);
+    expect(turns.map((turn) => [turn.ordinal, turn['outcome']])).toEqual([[0, 'completed']]);
+    expect(turns[0]?.items.at(-1)).toMatchObject({ type: 'assistant_message', text: 'answer to the next prompt' });
+    expect(model.requests('main')).toHaveLength(1);
+    expect(JSON.stringify(model.requests('main'))).not.toContain(STOPPED_TEXT);
   });
 
   gateTest('retracts a prompt aborted during UserPromptSubmit, reuses turn number zero, and keeps numbering across steer and restart', async ({ kap, model }) => {

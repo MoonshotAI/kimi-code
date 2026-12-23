@@ -1,5 +1,5 @@
 import type { KimiConfig } from '@moonshot-ai/kimi-code-sdk';
-import { TuiAltScreen } from '@moonshot-ai/pi-tui';
+import { isViewportTUI } from '@moonshot-ai/pi-tui';
 
 import { currentTheme, lightColors } from '#/tui/theme';
 import {
@@ -89,7 +89,7 @@ export async function applyReloadedTuiConfig(
   host.state.editor.setDisablePasteBurst(config.disablePasteBurst);
   const applyNonSwitchedUpdates = (): void => {
     applyTranscriptPresentation(host);
-    if (host.state.ui instanceof TuiAltScreen) {
+    if (isViewportTUI(host.state.ui)) {
       host.state.ui.setCopyOnSelect(config.copyOnSelect !== false);
       host.state.ui.setWheelScrollLines(resolveWheelScrollLines(config.wheelScrollLines));
     }

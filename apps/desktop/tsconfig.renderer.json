@@ -8,12 +8,24 @@
     // component imports (the `@moonshot-ai/vite-preset/icons` ambient only
     // covers `~icons/*?raw`). Most strict flags (`strict`,
     // `noUncheckedIndexedAccess`, …) are inherited from tsconfig.base.json.
-    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "lib": ["ES2023", "ES2025.Intl", "DOM", "DOM.Iterable"],
     "types": ["vite/client", "unplugin-icons/types/vue"],
     "noPropertyAccessFromIndexSignature": false,
     "noEmit": true
   },
   // tests/renderer holds the renderer unit tests (DOM composables); they need
   // the same DOM libs and therefore live in this program, not the Node one.
-  "include": ["src/renderer", "src/renderer/env.d.ts", "tests/renderer", "tests/web"]
+  "include": ["src/renderer", "src/renderer/env.d.ts", "tests/renderer", "tests/web"],
+  "exclude": [
+    "tests/renderer/features",
+    "tests/renderer/client",
+    "tests/renderer/markdown",
+    "src/renderer/markdown/**/*.test.ts",
+    "tests/renderer/editor",
+    "tests/renderer/ui",
+    "src/renderer/ui/**/*.test.ts",
+    "tests/renderer/i18n",
+    "tests/renderer/core",
+    "src/renderer/core/**/*.test.ts"
+  ]
 }

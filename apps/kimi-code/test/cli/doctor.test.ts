@@ -2,7 +2,8 @@ import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
-import { getFeatureRecipes } from '@moonshot-ai/agent-core-v2/features/featureRegistry';
+import { EVENT2_REGISTRY } from '@moonshot-ai/agent-core-v2/app/event/event2';
+import { slashPathOf } from '@moonshot-ai/testkit/fixtures';
 import { Command } from 'commander';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -207,6 +208,21 @@ max_context_size = "large"
     expect(out).toContain('All checked config files are valid.');
   });
 
+  it('checks the files of this home when kimi doctor gets no argument', async () => {
+    await writeValidConfig();
+    await writeFile(join(dir, 'tui.toml'), 'theme = 1\n');
+    vi.stubEnv('KIMI_CODE_HOME', dir);
+    const { deps, stdout, stderr, exitCodes } = makeDeps();
+    const program = new Command('kimi');
+    registerDoctorCommand(program, { stdout: deps.stdout, stderr: deps.stderr, exit: deps.exit });
+
+    await expect(program.parseAsync(['node', 'kimi', 'doctor'])).rejects.toThrow('exit 1');
+
+    expect(exitCodes).toEqual([1]);
+    expect(stdout.concat(stderr).join('')).toContain(`OK config.toml  ${slashPathOf(join(dir, 'config.toml'))}`);
+    expect(stderr.join('')).toContain(join(dir, 'tui.toml'));
+  });
+
   it('does not resolve the default config path when an explicit config path is provided', async () => {
     const configPath = join(dir, 'candidate-config.toml');
     await writeValidConfig(configPath);
@@ -355,7 +371,7 @@ max_context_size = 262144
     const code = await handleDoctor(deps, { target: 'config' });
 
     expect(code).toBe(0);
-    expect(getFeatureRecipes()).toEqual([]);
+    expect(EVENT2_REGISTRY.size).toBe(0);
   });
 
   it('reports schema-invalid sections with TOML-style field paths', async () => {

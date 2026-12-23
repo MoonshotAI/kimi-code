@@ -1,4 +1,6 @@
-import { emissionsOf, type Emission } from '#/model/emission';
+import { TestkitError } from '#/errors';
+import { openaiResponsesRejections } from '#/model/acceptance/openai-responses';
+import { emissionsOf, unsignedText, type Emission } from '#/model/emission';
 import { jsonResponse, SSE_HEADERS, type EncodeContext, type ProtocolCodec, type ResolvedUsage } from '#/model/protocols/codec';
 import { pickedFields, promptSegment, type PromptPrefix } from '#/model/prompt-cache';
 import { asArray, asRecord, contentPartsOf, optionalString, stringOf } from '#/model/protocols/json';
@@ -33,6 +35,7 @@ export const openaiResponsesCodec: ProtocolCodec = {
   name: 'openai-responses',
   matches: (path) => path.endsWith('/responses'),
   parseRequest,
+  rejections: openaiResponsesRejections,
   promptPrefix,
   encodeStream(step, context) {
     const writer = new EventWriter(context);
@@ -80,9 +83,11 @@ class EventWriter {
   emit(emission: Emission): string {
     switch (emission.type) {
       case 'text':
-        return this.openText('message') + this.textDelta(emission.text);
+        return this.openText('message') + this.textDelta(unsignedText(emission));
       case 'think':
         return this.openText('reasoning', emission.signature) + this.reasoningDelta(emission.text);
+      case 'redacted_think':
+        throw new TestkitError('thinkRedacted() is only supported by the anthropic protocol');
       case 'call-start':
         return this.closeText() + this.startCall(emission.id, emission.call);
       case 'call-arguments':
@@ -278,7 +283,11 @@ function promptPrefix(body: unknown): PromptPrefix {
       ...(instructions === undefined ? [] : [promptSegment('system', 'instructions', instructions)]),
       ...items.slice(0, systemCount).map((item, index) => promptSegment('system', labelOf(item, index), item)),
       ...asArray(record['tools']).map((tool, index) => promptSegment('tools', `tools[${index}] ${stringOf(asRecord(tool)['name'])}`, tool)),
-      ...items.slice(systemCount).map((item, offset) => promptSegment('messages', labelOf(item, systemCount + offset), item, isModelOutput(item))),
+      ...items.slice(systemCount).map((item, offset) => {
+        const entry = asRecord(item);
+        const resultId = entry['type'] === 'function_call_output' ? optionalString(entry['call_id']) : undefined;
+        return promptSegment('messages', labelOf(item, systemCount + offset), item, isModelOutput(item), resultId);
+      }),
     ],
   };
 }

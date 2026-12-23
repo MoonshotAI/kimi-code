@@ -1,11 +1,16 @@
 export { FakeModelClosedError, FakeModelVerificationError, TestkitError, WaitTimeoutError } from '#/errors';
+export { acceptanceProblems, type AcceptanceOptions } from '#/model/acceptance/check';
+export type { ChatDialect } from '#/model/acceptance/shared';
 export { callProblems, messageProblems } from '#/model/checks';
 export type { ChunkingOptions } from '#/model/chunking';
-export { createFakeModel, startFakeModel, type FakeModel, type FakeModelOptions, type RequestTarget } from '#/model/fake-model';
+export { requestCost, type RequestCost } from '#/model/cost';
+export { createFakeModel, startFakeModel, type FakeModel, type FakeModelOptions, type RefusalOptions, type RequestTarget } from '#/model/fake-model';
 export type { Hold } from '#/model/holds';
-export type { FileUpload, UploadState } from '#/model/uploads';
-export type { BuiltInLaneName, Lane, LaneMatcher } from '#/model/lanes';
-export type { CacheBreakOptions, CacheBreakPart, PromptCacheBreak, PromptCacheEntry, PromptRegion } from '#/model/prompt-cache';
+export type { PlaybackSink } from '#/model/playback';
+export type { IncomingRequest } from '#/model/transport';
+export type { FileHandlers, FileReply, FileUpload, UploadFacts, UploadState } from '#/model/uploads';
+export type { BuiltInLaneName, Lane, LaneMatcher, RoleOf } from '#/model/lanes';
+export type { CacheBreakOptions, CacheBreakPart, PromptBoundary, PromptCacheBreak, PromptCacheEntry, PromptDifferenceOptions, PromptRegion } from '#/model/prompt-cache';
 export {
   FAKE_PROVIDER_DEFAULTS,
   fakeModelConfig,
@@ -18,6 +23,8 @@ export {
   after,
   batch,
   call,
+  chatChunks,
+  cutShort,
   disconnect,
   finishWith,
   held,
@@ -28,13 +35,16 @@ export {
   rawResponse,
   reply,
   say,
+  saySigned,
   streamError,
   think,
+  thinkRedacted,
   thinkSigned,
   unitsOf,
   withResponseId,
   withUsage,
   type CallOptions,
+  type ChatChunksOptions,
   type DisconnectOptions,
   type HttpErrorOptions,
   type RawResponseOptions,
@@ -55,8 +65,8 @@ export {
   taskStop,
   todoList,
   updateGoal,
-  waitFor,
   write,
+  writePlan,
   type AgentArgs,
   type AskUserQuestionArgs,
   type BashArgs,
@@ -69,9 +79,9 @@ export {
   type QuestionOption,
   type ReadArgs,
   type SkillArgs,
+  type TaskOutputArgs,
   type TaskStopArgs,
   type TodoItem,
-  type WaitForArgs,
   type WriteArgs,
 } from '#/model/tools';
 export type * from '#/model/types';

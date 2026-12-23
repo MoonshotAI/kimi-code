@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promi
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { bashPathOf, createGitWorktree, slashPathOf } from '@moonshot-ai/testkit/fixtures';
+import { bashPathOf, createGitWorktree, removeDirectory, slashPathOf } from '@moonshot-ai/testkit/fixtures';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -12,18 +12,22 @@ import {
   IAgentLifecycleService,
   IAgentToolRegistryService,
   IAtomicDocumentStore,
+  ISessionContext,
   ISessionMcpHandle,
   type ISessionScopeHandle,
   IProjectInstanceManager,
   IProjectService,
   ISessionManager,
+  IAgentTaskOutputService,
   resumeSessionById,
 } from '@moonshot-ai/agent-core-v2';
 import { encodeWorkDirKey } from '@moonshot-ai/agent-core-v2/_base/utils/workdir-slug';
+import { ToolExecutor } from '@moonshot-ai/core/tool/tool-executor';
 
 import { type RunningServer, startServer } from '../src/start';
 import { TEST_HOST_IDENTITY } from './helpers/hostIdentity';
 import { authHeaders } from './helpers/auth';
+import { settleSessionIndexReadModel } from './helpers/readModel';
 
 interface Envelope<T> {
   code: number;
@@ -67,11 +71,12 @@ describe('server-v2 /api/v1/workspaces', () => {
 
   afterAll(async () => {
     if (server !== undefined) {
+      await settleSessionIndexReadModel(server);
       await server.close();
       server = undefined;
     }
     if (home !== undefined) {
-      await rm(home, { recursive: true, force: true });
+      await removeDirectory(home);
       home = undefined;
     }
   });
@@ -456,6 +461,30 @@ describe('server-v2 /api/v1/workspaces', () => {
     expect(unknown.body.code).toBe(40410);
   });
 
+  it('refuses a file wherever a workspace needs a folder and leaves the workspace as it was', async () => {
+    const root = join(home as string, 'folders-only');
+    const promoted = join(root, 'promoted');
+    const file = join(root, 'notes.txt');
+    await mkdir(promoted, { recursive: true });
+    await writeFile(file, 'x');
+
+    const created = await postJson<null>('/api/v1/workspaces', { root: file });
+    expect(created.body).toMatchObject({ code: 40409, msg: `root ${file} is not a directory` });
+
+    const { id } = (await postJson<WorkspaceWire>('/api/v1/workspaces', { root, additional_dirs: [promoted] })).body.data;
+    const widened = await patchJson<null>(`/api/v1/workspaces/${id}`, { additional_dirs: [file] });
+    expect(widened.body).toMatchObject({ code: 40409, msg: `path ${file} is not a directory` });
+
+    await rm(promoted, { recursive: true, force: true });
+    await writeFile(promoted, 'now a file');
+    const primary = await postJson<null>(`/api/v1/workspaces/${id}/primary`, { path: promoted });
+    expect(primary.body).toMatchObject({ code: 40409, msg: `path ${promoted} is not a directory` });
+
+    const listed = (await getJson<ListWire>('/api/v1/workspaces')).body.data.items;
+    expect(listed.find((item) => item.id === id)).toMatchObject({ root: slashPathOf(root), additional_dirs: [slashPathOf(promoted)] });
+    expect(listed.map((item) => item.root)).not.toContain(slashPathOf(file));
+  });
+
   it('create ignores the primary local.toml additional_dir and leaves the file untouched', async () => {
     const root = home as string;
     const extra = join(root, 'toml-extra');
@@ -501,60 +530,6 @@ describe('server-v2 /api/v1/workspaces', () => {
       '/api/v1/workspaces/project-config-dirs?root=',
     );
     expect(missing.body.code).not.toBe(0);
-  });
-
-  it('sums session_count across legacy split buckets of one root', async () => {
-    const typedRoot = 'C:\\Users\\Foo\\Proj';
-    const lowerRoot = 'c:\\users\\foo\\proj';
-    const typedId = encodeWorkDirKey(typedRoot);
-    const lowerId = encodeWorkDirKey(lowerRoot);
-    await writeFile(
-      join(home as string, 'projects.json'),
-      JSON.stringify({
-        schema_version: 2,
-        projects: {
-          [typedId]: {
-            root: typedRoot,
-            name: 'proj',
-            kind: 'implicit',
-            created_at: '2024-01-01T00:00:00.000Z',
-            last_opened_at: '2024-01-01T00:00:00.000Z',
-          },
-          [lowerId]: {
-            root: lowerRoot,
-            name: 'proj',
-            kind: 'implicit',
-            created_at: '2024-01-01T00:00:00.000Z',
-            last_opened_at: '2024-01-01T00:00:00.000Z',
-          },
-        },
-        deleted_project_ids: [],
-      }),
-      'utf8',
-    );
-    const seedBucket = async (
-      wsId: string,
-      sid: string,
-      meta: Record<string, unknown>,
-    ): Promise<void> => {
-      const dir = join(home as string, 'sessions', wsId, sid);
-      await mkdir(dir, { recursive: true });
-      await writeFile(
-        join(dir, 'state.json'),
-        JSON.stringify({ version: 2, cwd: typedRoot, createdAt: 1, updatedAt: 1, ...meta }),
-        'utf8',
-      );
-    };
-    await seedBucket(typedId, 's-typed', {});
-    await seedBucket(lowerId, 's-lower', { archived: true, updatedAt: 2 });
-
-    await vi.waitFor(async () => {
-      const { body } = await getJson<ListWire>('/api/v1/workspaces');
-      expect(body.code).toBe(0);
-      const unions = body.data.items.filter((w) => w.id === typedId || w.id === lowerId);
-      expect(unions).toHaveLength(1);
-      expect(unions[0]?.session_count).toBe(2);
-    });
   });
 
   it('reads and writes trust without materializing the workspace runtime', async () => {
@@ -850,12 +825,13 @@ describe('server-v2 /api/v1/workspaces', () => {
     });
     expect(createdSession.body.code).toBe(0);
     const sessionId = createdSession.body.data.id;
-    const explicitSession = await postJson<{ id: string }>('/api/v1/sessions', {
-      workspace_id: workspaceId,
-      environment_id: 'local',
-      environment_cwd: dirA,
+    const explicitHandle = await (server as RunningServer).core.accessor.get(ISessionManager).create({
+      workspaceId,
+      workDir: dirA,
+      environmentId: 'local',
+      environmentCwd: dirA,
     });
-    expect(explicitSession.body.code).toBe(0);
+    const explicitSessionId = explicitHandle.accessor.get(ISessionContext).sessionId;
 
     const ensureAgent = async (session: ISessionScopeHandle) => {
       const agents = session.accessor.get(IAgentLifecycleService);
@@ -874,15 +850,19 @@ describe('server-v2 /api/v1/workspaces', () => {
     const run = async (name: string, input: unknown) => {
       const tool = registry.resolve(name);
       expect(tool, name).toBeDefined();
-      const execution = await tool!.resolveExecution(input);
-      if (execution.isError === true) throw new Error(JSON.stringify(execution.output));
-      const result = await execution.execute({
-        turnId: 1,
-        toolCallId: `primary-${String(++toolCall)}`,
-        signal: new AbortController().signal,
+      if (tool === undefined) throw new Error(`missing tool: ${name}`);
+      const executor = new ToolExecutor([tool], {
+        outputStore: agent.accessor.get(IAgentTaskOutputService),
       });
-      expect(result.isError).not.toBe(true);
-      return JSON.stringify(result.output);
+      const result = await executor.execute(
+        { type: 'function', id: `primary-${String(++toolCall)}`, name, arguments: JSON.stringify(input) },
+        { origin: 'loop', turnId: 1 },
+      ).wait();
+      if (result.outcome.type !== 'success') throw new Error(JSON.stringify(result.outcome));
+      const output = result.content.every((part) => part.type === 'text')
+        ? result.content.map((part) => (part.type === 'text' ? part.text : '')).join('')
+        : result.content;
+      return JSON.stringify(output);
     };
     const manager = (server as RunningServer).core.accessor.get(IProjectInstanceManager);
     const lease = await manager.acquire({ workspaceId });
@@ -909,7 +889,7 @@ describe('server-v2 /api/v1/workspaces', () => {
     await run('Edit', { path: 'new.txt', old_string: 'from-write', new_string: 'from-edit' });
     expect(await readFile(join(dirB, 'new.txt'), 'utf8')).toBe('from-edit');
 
-    const explicitLive = getLiveSessionById((server as RunningServer).core.accessor, explicitSession.body.data.id)!;
+    const explicitLive = getLiveSessionById((server as RunningServer).core.accessor, explicitSessionId)!;
     const explicitAgent = await ensureAgent(explicitLive);
     expect(explicitAgent.accessor.get(IAgentEnvironmentService).workspaceRoots().workDir).toBe(slashPathOf(dirA));
 
@@ -945,6 +925,7 @@ describe('server-v2 /api/v1/workspaces', () => {
     expect(await run('Read', { path: 'b.txt' })).toContain('from-b');
     expect(await run('Read', { path: join(dirC, 'c.txt') })).toContain('from-c');
 
+    await settleSessionIndexReadModel(server as RunningServer);
     await (server as RunningServer).close();
     server = await startServer({
       hostIdentity: TEST_HOST_IDENTITY,
@@ -964,7 +945,7 @@ describe('server-v2 /api/v1/workspaces', () => {
     expect(await run('Read', { path: join(dirC, 'c.txt') })).toContain('from-c');
     expect(await run('Bash', { command: 'pwd' })).toBe(JSON.stringify(`${bashPathOf(dirB)}\n`));
 
-    const explicitResumed = (await resumeSessionById(server.core.accessor, explicitSession.body.data.id))!;
+    const explicitResumed = (await resumeSessionById(server.core.accessor, explicitSessionId))!;
     const explicitResumedAgent = await ensureAgent(explicitResumed);
     expect(explicitResumedAgent.accessor.get(IAgentEnvironmentService).workspaceRoots().workDir).toBe(slashPathOf(dirA));
   }, 30_000);
@@ -1041,7 +1022,7 @@ describe('server-v2 /api/v1/workspaces', () => {
       const next = await directoryWith('moved', join(lab, 'next'));
       const id = (await postJson<WorkspaceWire>('/api/v1/workspaces', { root, additional_dirs: [next] })).body.data.id;
       const following = await openSession({ workspace_id: id });
-      const pinned = await openSession({ workspace_id: id, environment_id: 'local', environment_cwd: worktree });
+      const pinned = await openSession({ workspace_id: id, workspace_root: worktree });
       expect([following.servers(), pinned.servers()]).toEqual([['home'], ['worktree']]);
 
       expect((await postJson(`/api/v1/workspaces/${id}/primary`, { path: next })).body.code).toBe(0);
@@ -1051,5 +1032,75 @@ describe('server-v2 /api/v1/workspaces', () => {
       });
       expect(pinned.servers()).toEqual(['worktree']);
     });
+  });
+});
+
+describe('server-v2 /api/v1/workspaces over legacy split buckets on disk', () => {
+  it('sums session_count across legacy split buckets of one root', async () => {
+    const typedRoot = 'C:\\Users\\Foo\\Proj';
+    const lowerRoot = 'c:\\users\\foo\\proj';
+    const typedId = encodeWorkDirKey(typedRoot);
+    const lowerId = encodeWorkDirKey(lowerRoot);
+    const home = await mkdtemp(join(tmpdir(), 'kimi-server-v2-workspaces-legacy-'));
+    await writeFile(
+      join(home, 'projects.json'),
+      JSON.stringify({
+        schema_version: 2,
+        projects: {
+          [typedId]: {
+            root: typedRoot,
+            name: 'proj',
+            kind: 'implicit',
+            created_at: '2024-01-01T00:00:00.000Z',
+            last_opened_at: '2024-01-01T00:00:00.000Z',
+          },
+          [lowerId]: {
+            root: lowerRoot,
+            name: 'proj',
+            kind: 'implicit',
+            created_at: '2024-01-01T00:00:00.000Z',
+            last_opened_at: '2024-01-01T00:00:00.000Z',
+          },
+        },
+        deleted_project_ids: [],
+      }),
+      'utf8',
+    );
+    const seedBucket = async (
+      wsId: string,
+      sid: string,
+      meta: Record<string, unknown>,
+    ): Promise<void> => {
+      const dir = join(home, 'sessions', wsId, sid);
+      await mkdir(dir, { recursive: true });
+      await writeFile(
+        join(dir, 'state.json'),
+        JSON.stringify({ version: 2, cwd: typedRoot, createdAt: 1, updatedAt: 1, ...meta }),
+        'utf8',
+      );
+    };
+    await seedBucket(typedId, 's-typed', {});
+    await seedBucket(lowerId, 's-lower', { archived: true, updatedAt: 2 });
+    const server = await startServer({
+      hostIdentity: TEST_HOST_IDENTITY,
+      host: '127.0.0.1',
+      port: 0,
+      homeDir: home,
+      logLevel: 'silent',
+    });
+    try {
+      const res = await fetch(`http://127.0.0.1:${server.port}/api/v1/workspaces`, {
+        headers: authHeaders(server),
+      } as never);
+      const body = (await res.json()) as Envelope<ListWire>;
+      expect(body.code).toBe(0);
+      const unions = body.data.items.filter((w) => w.id === typedId || w.id === lowerId);
+      expect(unions).toHaveLength(1);
+      expect(unions[0]?.session_count).toBe(2);
+    } finally {
+      await settleSessionIndexReadModel(server);
+      await server.close();
+      await removeDirectory(home);
+    }
   });
 });

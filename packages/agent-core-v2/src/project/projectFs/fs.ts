@@ -1,35 +1,20 @@
-import { z } from 'zod';
-
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
-import { isoDateTimeSchema } from '#/_base/utils/isoDateTime';
-import {
-  fsGitStatusSchema,
-  type FsDiffRequest,
-  type FsDiffResponse,
-  type FsGitStatusRequest,
-  type FsGitStatusResponse,
-  type FsGitStatusBatchRequest,
-  type FsGitStatusBatchResponse,
-  type FsBatchError,
-  type FsPullRequest,
-  type FsPullRequestLookup,
-  type FsPullRequestRequest,
-  type FsPullRequestBatchRequest,
-  type FsPullRequestBatchResponse,
+import type {
+  FsDiffRequest,
+  FsDiffResponse,
+  FsGitStatusRequest,
+  FsGitStatusResponse,
+  FsGitStatusBatchRequest,
+  FsGitStatusBatchResponse,
+  FsBatchError,
+  FsGitStatus,
+  FsPullRequest,
+  FsPullRequestLookup,
+  FsPullRequestRequest,
+  FsPullRequestBatchRequest,
+  FsPullRequestBatchResponse,
 } from '#/app/git/git';
 
-export {
-  fsDiffRequestSchema,
-  fsDiffResponseSchema,
-  fsGitStatusRequestSchema,
-  fsGitStatusResponseSchema,
-  fsGitStatusBatchRequestSchema,
-  fsGitStatusBatchResponseSchema,
-  fsPullRequestRequestSchema,
-  fsPullRequestSchema,
-  fsPullRequestBatchRequestSchema,
-  fsPullRequestBatchResponseSchema,
-} from '#/app/git/git';
 export type {
   FsDiffRequest,
   FsDiffResponse,
@@ -38,6 +23,7 @@ export type {
   FsGitStatusBatchRequest,
   FsGitStatusBatchResponse,
   FsBatchError,
+  FsGitStatus,
   FsPullRequest,
   FsPullRequestLookup,
   FsPullRequestRequest,
@@ -45,225 +31,197 @@ export type {
   FsPullRequestBatchResponse,
 };
 
-export const fsKindSchema = z.enum(['file', 'directory', 'symlink']);
-export type FsKind = z.infer<typeof fsKindSchema>;
+export type FsKind = 'file' | 'directory' | 'symlink';
 
-export const fsEntrySchema = z.object({
-  path: z.string(),
-  name: z.string(),
-  kind: fsKindSchema,
-  size: z.number().int().nonnegative().optional(),
-  modified_at: isoDateTimeSchema,
-  etag: z.string().optional(),
-  mime: z.string().optional(),
-  language_id: z.string().optional(),
-  is_binary: z.boolean().optional(),
-  is_directory: z.boolean().optional(),
-  is_symlink_to: z.string().optional(),
-  git_status: fsGitStatusSchema.optional(),
-  child_count: z.number().int().nonnegative().optional(),
-});
-export type FsEntry = z.infer<typeof fsEntrySchema>;
+export interface FsEntry {
+  path: string;
+  name: string;
+  kind: FsKind;
+  size?: number;
+  modified_at: string;
+  etag?: string;
+  mime?: string;
+  language_id?: string;
+  is_binary?: boolean;
+  is_directory?: boolean;
+  is_symlink_to?: string;
+  git_status?: FsGitStatus;
+  child_count?: number;
+}
 
-export const fsSearchHitSchema = z.object({
-  path: z.string(),
-  name: z.string(),
-  kind: fsKindSchema,
-  score: z.number().min(0).max(1),
-  match_positions: z.array(z.number().int().nonnegative()),
-});
-export type FsSearchHit = z.infer<typeof fsSearchHitSchema>;
+export interface FsSearchHit {
+  path: string;
+  name: string;
+  kind: FsKind;
+  score: number;
+  match_positions: number[];
+}
 
-export const fsGrepMatchSchema = z.object({
-  line: z.number().int().positive(),
-  col: z.number().int().positive(),
-  text: z.string(),
-  before: z.array(z.string()),
-  after: z.array(z.string()),
-});
-export type FsGrepMatch = z.infer<typeof fsGrepMatchSchema>;
+export interface FsGrepMatch {
+  line: number;
+  col: number;
+  text: string;
+  before: string[];
+  after: string[];
+}
 
-export const fsGrepFileHitSchema = z.object({
-  path: z.string(),
-  matches: z.array(fsGrepMatchSchema),
-});
-export type FsGrepFileHit = z.infer<typeof fsGrepFileHitSchema>;
+export interface FsGrepFileHit {
+  path: string;
+  matches: FsGrepMatch[];
+}
 
-export const fsListSortSchema = z.enum([
-  'type_first',
-  'name_asc',
-  'name_desc',
-  'mtime_desc',
-  'size_desc',
-]);
-export type FsListSort = z.infer<typeof fsListSortSchema>;
+export type FsListSort =
+  | 'type_first'
+  | 'name_asc'
+  | 'name_desc'
+  | 'mtime_desc'
+  | 'size_desc';
 
-export const fsListRequestSchema = z.object({
-  path: z.string().default('.'),
-  depth: z.number().int().min(1).max(10).default(1),
-  limit: z.number().int().min(1).max(1000).default(200),
-  show_hidden: z.boolean().default(false),
-  follow_gitignore: z.boolean().default(true),
-  exclude_globs: z.array(z.string()).optional(),
-  allow_ignored_globs: z.array(z.string()).optional(),
-  allow_external_symlinks: z.boolean().optional(),
-  sort: fsListSortSchema.default('type_first'),
-  include_git_status: z.boolean().default(false),
-});
-export type FsListRequest = z.infer<typeof fsListRequestSchema>;
+export interface FsListRequest {
+  path: string;
+  depth: number;
+  limit: number;
+  show_hidden: boolean;
+  follow_gitignore: boolean;
+  exclude_globs?: string[];
+  allow_ignored_globs?: string[];
+  allow_external_symlinks?: boolean;
+  sort: FsListSort;
+  include_git_status: boolean;
+}
 
-export const fsListResponseSchema = z.object({
-  items: z.array(fsEntrySchema),
-  children_by_path: z.record(z.string(), z.array(fsEntrySchema)).optional(),
-  truncated: z.boolean(),
-});
-export type FsListResponse = z.infer<typeof fsListResponseSchema>;
+export interface FsListResponse {
+  items: FsEntry[];
+  children_by_path?: Record<string, FsEntry[]>;
+  truncated: boolean;
+}
 
-export const fsReadEncodingRequestSchema = z.enum(['auto', 'utf-8', 'base64']);
-export const fsReadEncodingResponseSchema = z.enum(['utf-8', 'base64']);
-export type FsReadEncoding = z.infer<typeof fsReadEncodingResponseSchema>;
+export type FsReadEncodingRequest = 'auto' | 'utf-8' | 'base64';
+export type FsReadEncoding = 'utf-8' | 'base64';
 
-export const fsReadRequestSchema = z.object({
-  path: z.string().min(1),
-  offset: z.number().int().nonnegative().default(0),
-  length: z.number().int().min(1).max(10_485_760).default(1_048_576),
-  encoding: fsReadEncodingRequestSchema.default('auto'),
-  allow_external_symlinks: z.boolean().optional(),
-});
-export type FsReadRequest = z.infer<typeof fsReadRequestSchema>;
+export interface FsReadRequest {
+  path: string;
+  offset: number;
+  length: number;
+  encoding: FsReadEncodingRequest;
+  allow_external_symlinks?: boolean;
+}
 
-export const fsReadResponseSchema = z.object({
-  path: z.string(),
-  content: z.string(),
-  encoding: fsReadEncodingResponseSchema,
-  size: z.number().int().nonnegative(),
-  truncated: z.boolean(),
-  etag: z.string(),
-  mime: z.string(),
-  language_id: z.string().optional(),
-  line_count: z.number().int().nonnegative().optional(),
-  is_binary: z.boolean(),
-});
-export type FsReadResponse = z.infer<typeof fsReadResponseSchema>;
+export interface FsReadResponse {
+  path: string;
+  content: string;
+  encoding: FsReadEncoding;
+  size: number;
+  truncated: boolean;
+  etag: string;
+  mime: string;
+  language_id?: string;
+  line_count?: number;
+  is_binary: boolean;
+}
 
-export const fsMkdirRequestSchema = z.object({
-  path: z.string().min(1),
-  recursive: z.boolean().default(false),
-});
-export type FsMkdirRequest = z.infer<typeof fsMkdirRequestSchema>;
+export interface FsMkdirRequest {
+  path: string;
+  recursive: boolean;
+}
 
-export const fsMkdirResponseSchema = fsEntrySchema;
-export type FsMkdirResponse = z.infer<typeof fsMkdirResponseSchema>;
+export type FsMkdirResponse = FsEntry;
 
-export const fsListManyRequestSchema = z.object({
-  paths: z.array(z.string().min(1)).min(1).max(100),
-  depth: z.number().int().min(1).max(10).default(1),
-  limit: z.number().int().min(1).max(1000).default(200),
-  show_hidden: z.boolean().default(false),
-  follow_gitignore: z.boolean().default(true),
-  exclude_globs: z.array(z.string()).optional(),
-  sort: fsListSortSchema.default('type_first'),
-  include_git_status: z.boolean().default(false),
-});
-export type FsListManyRequest = z.infer<typeof fsListManyRequestSchema>;
+export interface FsListManyRequest {
+  paths: string[];
+  depth: number;
+  limit: number;
+  show_hidden: boolean;
+  follow_gitignore: boolean;
+  exclude_globs?: string[];
+  sort: FsListSort;
+  include_git_status: boolean;
+}
 
-export const fsListManyPartialErrorSchema = z.object({
-  code: z.number().int(),
-  msg: z.string(),
-});
-export type FsListManyPartialError = z.infer<typeof fsListManyPartialErrorSchema>;
+export interface FsListManyPartialError {
+  code: number;
+  msg: string;
+}
 
-export const fsListManyResponseSchema = z.object({
-  results: z.record(z.string(), z.array(fsEntrySchema)),
-  truncated_paths: z.array(z.string()).optional(),
-  partial_errors: z.record(z.string(), fsListManyPartialErrorSchema).optional(),
-});
-export type FsListManyResponse = z.infer<typeof fsListManyResponseSchema>;
+export interface FsListManyResponse {
+  results: Record<string, FsEntry[]>;
+  truncated_paths?: string[];
+  partial_errors?: Record<string, FsListManyPartialError>;
+}
 
-export const fsStatRequestSchema = z.object({
-  path: z.string().min(1),
-});
-export type FsStatRequest = z.infer<typeof fsStatRequestSchema>;
+export interface FsStatRequest {
+  path: string;
+}
 
-export const fsStatResponseSchema = fsEntrySchema;
-export type FsStatResponse = z.infer<typeof fsStatResponseSchema>;
+export type FsStatResponse = FsEntry;
 
-export const fsStatManyRequestSchema = z.object({
-  paths: z.array(z.string().min(1)).min(1).max(1000),
-});
-export type FsStatManyRequest = z.infer<typeof fsStatManyRequestSchema>;
+export interface FsStatManyRequest {
+  paths: string[];
+}
 
-export const fsStatManyResponseSchema = z.object({
-  entries: z.record(z.string(), fsEntrySchema.nullable()),
-});
-export type FsStatManyResponse = z.infer<typeof fsStatManyResponseSchema>;
+export interface FsStatManyResponse {
+  entries: Record<string, FsEntry | null>;
+}
 
-export const fsSearchRequestSchema = z.object({
-  query: z.string(),
-  limit: z.number().int().min(1).max(200).default(50),
-  include_globs: z.array(z.string()).optional(),
-  exclude_globs: z.array(z.string()).optional(),
-  follow_gitignore: z.boolean().default(false),
-});
-export type FsSearchRequest = z.infer<typeof fsSearchRequestSchema>;
+export interface FsSearchRequest {
+  query: string;
+  limit: number;
+  include_globs?: string[];
+  exclude_globs?: string[];
+  follow_gitignore: boolean;
+}
 
-export const fsSearchResponseSchema = z.object({
-  items: z.array(fsSearchHitSchema),
-  truncated: z.boolean(),
-});
-export type FsSearchResponse = z.infer<typeof fsSearchResponseSchema>;
+export interface FsSearchResponse {
+  items: FsSearchHit[];
+  truncated: boolean;
+}
 
-export const fsSuggestItemSchema = z.object({
-  path: z.string(),
-  name: z.string(),
-  kind: fsKindSchema,
-  score: z.number().min(0).max(1),
-  match_positions: z.array(z.number().int().nonnegative()),
-});
-export type FsSuggestItem = z.infer<typeof fsSuggestItemSchema>;
+export interface FsSuggestItem {
+  path: string;
+  name: string;
+  kind: FsKind;
+  score: number;
+  match_positions: number[];
+}
 
-export const fsSuggestRequestSchema = z.object({
-  query: z.string(),
-  limit: z.number().int().min(1).max(200).default(50),
-  follow_gitignore: z.boolean().default(false),
-  show_hidden: z.boolean().default(false),
-  include_globs: z.array(z.string()).optional(),
-  exclude_globs: z.array(z.string()).optional(),
-});
-export type FsSuggestRequest = z.infer<typeof fsSuggestRequestSchema>;
+export interface FsSuggestRequest {
+  query: string;
+  limit: number;
+  follow_gitignore: boolean;
+  show_hidden: boolean;
+  include_globs?: string[];
+  exclude_globs?: string[];
+}
 
-export const fsSuggestResponseSchema = z.object({
-  items: z.array(fsSuggestItemSchema),
-  truncated: z.boolean(),
-});
-export type FsSuggestResponse = z.infer<typeof fsSuggestResponseSchema>;
+export interface FsSuggestResponse {
+  items: FsSuggestItem[];
+  truncated: boolean;
+}
 
 export interface FsSuggestStreamEvent {
   readonly phase: 'preview' | 'final';
   readonly response: FsSuggestResponse;
 }
 
-export const fsGrepRequestSchema = z.object({
-  pattern: z.string().min(1),
-  regex: z.boolean().default(false),
-  case_sensitive: z.boolean().default(true),
-  include_globs: z.array(z.string()).optional(),
-  exclude_globs: z.array(z.string()).optional(),
-  follow_gitignore: z.boolean().default(true),
-  max_files: z.number().int().min(1).max(10_000).default(200),
-  max_matches_per_file: z.number().int().min(1).max(10_000).default(50),
-  max_total_matches: z.number().int().min(1).max(100_000).default(5000),
-  context_lines: z.number().int().min(0).max(10).default(2),
-});
-export type FsGrepRequest = z.infer<typeof fsGrepRequestSchema>;
+export interface FsGrepRequest {
+  pattern: string;
+  regex: boolean;
+  case_sensitive: boolean;
+  include_globs?: string[];
+  exclude_globs?: string[];
+  follow_gitignore: boolean;
+  max_files: number;
+  max_matches_per_file: number;
+  max_total_matches: number;
+  context_lines: number;
+}
 
-export const fsGrepResponseSchema = z.object({
-  files: z.array(fsGrepFileHitSchema),
-  files_scanned: z.number().int().nonnegative(),
-  truncated: z.boolean(),
-  elapsed_ms: z.number().int().nonnegative(),
-});
-export type FsGrepResponse = z.infer<typeof fsGrepResponseSchema>;
+export interface FsGrepResponse {
+  files: FsGrepFileHit[];
+  files_scanned: number;
+  truncated: boolean;
+  elapsed_ms: number;
+}
 
 export interface FsPathResolved {
   readonly absolute: string;

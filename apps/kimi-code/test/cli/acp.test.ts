@@ -140,7 +140,7 @@ describe('kimi acp', () => {
     expect(stderr).toContain('acp');
   });
 
-  it('exits without starting the ACP server when --login is passed', async () => {
+  it('signs in without starting the ACP server when --login is passed, and leaves the process to exit on its own with 0', async () => {
     const loginStub = vi.fn(async () => ({ providerName: 'kimi-code' }));
     vi.doMock(import('@moonshot-ai/kimi-code-sdk'), async (importOriginal) => {
       const actual = await importOriginal();
@@ -158,14 +158,16 @@ describe('kimi acp', () => {
       const program = new Command('kimi').exitOverride();
       freshRegister(program);
 
-      await expect(program.parseAsync(['node', 'kimi', 'acp', '--login'])).rejects.toThrow(
-        ExitCalled,
-      );
+      await program.parseAsync(['node', 'kimi', 'acp', '--login']);
 
       expect(loginStub).toHaveBeenCalledTimes(1);
       expect(runAcpServer).not.toHaveBeenCalled();
-      expect(exitSpy).toHaveBeenCalledWith(0);
+      expect(exitSpy).not.toHaveBeenCalled();
+      expect(process.exitCode).toBe(0);
+      const { finalizeHeadlessRun: freshFinalize } = await import('#/cli/headless-exit');
+      expect(vi.mocked(freshFinalize).mock.calls[0]?.[2]()).toBe(0);
     } finally {
+      process.exitCode = undefined;
       vi.doUnmock('@moonshot-ai/kimi-code-sdk');
       vi.resetModules();
     }

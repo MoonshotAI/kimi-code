@@ -23,6 +23,8 @@ const STRIPPED_KEYS = new Set([
   'AWS_PROFILE',
   'AWS_REGION',
   'AWS_BEARER_TOKEN_BEDROCK',
+  'GH_TOKEN',
+  'GITHUB_TOKEN',
   'HTTP_PROXY',
   'HTTPS_PROXY',
   'ALL_PROXY',
@@ -34,7 +36,6 @@ const STRIPPED_KEYS = new Set([
 ]);
 
 export const UNIT_TEST_SWITCHES: Readonly<Record<string, string>> = {
-  KIMI_CODE_SEARCH_WORKER: 'false',
   KIMI_CODE_PERSISTENCE_MINIDB_READMODEL: 'false',
 };
 

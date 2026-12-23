@@ -1,19 +1,28 @@
+export { createAssetDownload, createWebbridge, type WebbridgeOptions } from '#/services/download';
+export { createGitHubSource, type GitHubSourceOptions } from '#/services/github-source';
+export { startOAuthServer, type OAuthWireReply } from '#/services/oauth-server';
 export type { HoldOutcome } from '#/services/hold';
 export {
   createKimiServices,
   serviceError,
   startKimiServices,
+  type AccountReply,
   type ConfigEndpoint,
   type FeedbackRecord,
+  type HeldServiceRequest,
   type HoldableEndpoint,
   type KimiEndpoint,
   type KimiServices,
   type KimiServicesOptions,
+  type ManagedModel,
   type PluginArchiveOptions,
   type PublishedPluginArchive,
   type ServiceFailure,
   type ServiceHold,
+  type ServiceHoldAll,
   type ServiceRequest,
+  type SignIn,
+  type SignInState,
   type TitleReply,
   type UploadRecord,
 } from '#/services/kimi-services';

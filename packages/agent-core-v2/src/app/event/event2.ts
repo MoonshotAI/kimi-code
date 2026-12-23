@@ -1,5 +1,7 @@
 import type { z } from 'zod';
 
+import type { RecordDehydrator } from '#/wire/record';
+
 import { EventError, EventErrors } from './errors';
 
 export interface SerializedEvent2 {
@@ -24,6 +26,7 @@ export abstract class Event2<P = Record<string, unknown>> {
   static readonly durable: boolean = false;
   static readonly observable: boolean = false;
   static readonly agentDomain: boolean = false;
+  declare static readonly dehydrate: RecordDehydrator | undefined;
   declare static readonly schema: z.ZodType<any> | undefined;
 
   readonly type: string;
@@ -62,6 +65,7 @@ export interface Event2Class<P = any, E extends Event2<P> = Event2<P>> {
   readonly durable: boolean;
   readonly observable: boolean;
   readonly agentDomain: boolean;
+  readonly dehydrate?: RecordDehydrator;
   readonly schema: z.ZodType<P> | undefined;
 }
 

@@ -1,6 +1,6 @@
-import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 
 import {
   Error2,
@@ -12,16 +12,19 @@ import {
   IConfigService,
   IProjectService,
   MAIN_AGENT_ID,
+  SKILLS_SECTION,
   closeSessionById,
   getLiveSessionById,
 } from '@moonshot-ai/agent-core-v2';
-import { toProtocolMessage } from '../src/services/messages/messageProjection';
 import {
   activateSkillResultSchema,
+  listSkillEntriesResponseSchema,
   listSkillsResponseSchema,
+  skillEntrySchema,
+  type SkillEntryWire,
 } from '../src/protocol/rest-skill';
-import { createGitWorktree } from '@moonshot-ai/testkit/fixtures';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { createGitWorktree, removeDirectory, slashPathOf } from '@moonshot-ai/testkit/fixtures';
+import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { type RunningServer, startServer } from '../src/start';
 import { TEST_HOST_IDENTITY } from './helpers/hostIdentity';
@@ -61,7 +64,7 @@ describe('server-v2 /api/v1 skills', () => {
       server = undefined;
     }
     if (home !== undefined) {
-      await rm(home, { recursive: true, force: true, maxRetries: 3, retryDelay: 25 } as never);
+      await removeDirectory(home);
       home = undefined;
     }
   });
@@ -100,23 +103,28 @@ describe('server-v2 /api/v1 skills', () => {
     if (agents.handleOf('main') === undefined) await agents.create({ agentId: 'main' });
   }
 
-  function readMainMessages(id: string): Array<{
+  function readMainMessages(id: string): ReadonlyArray<{
     role: string;
-    content: Array<{ type: string; text?: string }>;
-    metadata?: { origin?: { clientMetadata?: unknown } };
+    content: ReadonlyArray<{ type: string; text?: string }>;
+    origin?: { kind: string; clientMetadata?: unknown };
   }> {
     const session = getLiveSessionById((server as RunningServer).core.accessor, id);
     if (session === undefined) throw new Error(`expected live session ${id}`);
     const main = session.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID);
     if (main === undefined) throw new Error(`expected main agent on session ${id}`);
-    return main.accessor
-      .get(IAgentLoopService)
-      .history()
-      .map((message, index) => toProtocolMessage(id, index, message, 0)) as Array<{
-      role: string;
-      content: Array<{ type: string; text?: string }>;
-      metadata?: { origin?: { clientMetadata?: unknown } };
-    }>;
+    return main.accessor.get(IAgentLoopService).history();
+  }
+
+  async function waitForSkillMessage(
+    id: string,
+    match: (message: ReturnType<typeof readMainMessages>[number]) => boolean = (message) =>
+      message.content.some((part) => part.text?.includes('User activated the skill')),
+  ) {
+    return vi.waitFor(() => {
+      const found = readMainMessages(id).find(match);
+      expect(found).toBeDefined();
+      return found!;
+    });
   }
 
   async function registerWorkspace(
@@ -274,7 +282,7 @@ describe('server-v2 /api/v1 skills', () => {
         await config.set(EXTRA_SKILL_DIRS_SECTION, ['team-skills']);
         const managed = await registerWorkspace(main);
         const managedMain = await createAt({ workspace_id: managed });
-        const managedWorktree = await createAt({ workspace_id: managed, environment_id: 'local', environment_cwd: worktree });
+        const managedWorktree = await createAt({ workspace_id: managed, workspace_root: worktree });
         const implicitMain = await createAt({ cwd: main });
         const implicitWorktree = await createAt({ cwd: worktree });
         for (const id of [managedMain, implicitMain]) expect(await extraSkills(id)).toEqual(['e2e-team-main']);
@@ -306,6 +314,7 @@ describe('server-v2 /api/v1 skills', () => {
       expect(activateSkillResultSchema.parse(body.data)).toEqual({
         activated: true,
         skill_name: 'update-config',
+        prompt_id: expect.any(String),
       });
     });
 
@@ -315,12 +324,12 @@ describe('server-v2 /api/v1 skills', () => {
       const metadata = { display_text: 'Example skill · Save button', kimi_code_composer: { version: 1, doc: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'client-only literal' }] }] }, attachments: [], attachmentOrder: [] } };
       const result = await postJson(`/api/v1/sessions/${id}/skills/update-config:activate`, { args: 'Example argument', attachments: [{ type: 'text', text: 'Captured page evidence' }, { type: 'text', text: 'Image association' }], metadata });
       expect(result.body.code).toBe(0);
-      const items = readMainMessages(id);
+      const items = await waitForSkillMessage(id).then(() => readMainMessages(id));
       const input = items.find((message) => message.role === 'user' && message.content.some((part) => part.text?.includes('User activated the skill')));
       const modelText = input?.content.map((part) => part.text ?? '').join('\n') ?? '';
       expect(modelText).toContain('Captured page evidence');
       expect(modelText.indexOf('Image association')).toBeGreaterThan(modelText.indexOf('Captured page evidence'));
-      expect(input?.metadata?.origin?.clientMetadata).toEqual([metadata]);
+      expect(input?.origin?.clientMetadata).toEqual([metadata]);
       expect(JSON.stringify(input?.content)).not.toContain('client-only literal');
       await closeSessionById(server!.core.accessor, id);
       const page = await getJson<{ turns: { items: { type: string; metadata?: unknown }[] }[] }>(`/api/v1/sessions/${id}/agents/main/turns`);
@@ -342,13 +351,26 @@ describe('server-v2 /api/v1 skills', () => {
         prompt_id: 'activation-1',
       });
       expect(activated.body.code).toBe(0);
-      const page = await getJson<{ turns: { items: { type: string; prompt_ids?: string[] }[] }[] }>(`/api/v1/sessions/${id}/agents/main/turns`);
-      expect(page.body.data.turns[0]?.items[0]).toMatchObject({ type: 'user_message', prompt_ids: ['activation-1'] });
+      await vi.waitFor(async () => {
+        const page = await getJson<{ turns: { items: { type: string; prompt_ids?: string[] }[] }[] }>(`/api/v1/sessions/${id}/agents/main/turns`);
+        expect(page.body.data.turns[0]?.items[0]).toMatchObject({ type: 'user_message', prompt_ids: ['activation-1'] });
+      });
 
       const duplicate = await postJson<null>(`/api/v1/sessions/${id}/skills/update-config:activate`, {
         prompt_id: 'activation-1',
       });
       expect(duplicate.body.code).toBe(40927);
+
+      const retried = await postJson(`/api/v1/sessions/${id}/skills/update-config:activate`, {
+        args: '--help',
+        prompt_id: 'activation-1',
+      });
+      expect(retried.body).toMatchObject({ code: 0, data: activated.body.data });
+      const page = await getJson<{ turns: unknown[] }>(`/api/v1/sessions/${id}/agents/main/turns`);
+      expect(page.body.data.turns).toHaveLength(1);
+
+      const bare = await postJson<null>(`/api/v1/sessions/${id}/skills/update-config`, { args: '--help' });
+      expect(bare.body).toMatchObject({ code: 40001, msg: 'unsupported action: update-config', data: null });
     });
 
     it('keeps ordered text parts among activation attachments', async () => {
@@ -362,7 +384,7 @@ describe('server-v2 /api/v1 skills', () => {
         ],
       });
       expect(result.body.code).toBe(0);
-      const items = readMainMessages(id);
+      const items = await waitForSkillMessage(id).then(() => readMainMessages(id));
       const input = items.find((message) => message.role === 'user' && message.content.some((part) => part.text?.includes('User activated the skill')));
       const text = input?.content.map((part) => part.text ?? '').join('\n') ?? '';
       expect(text).toContain('args="Example argument"');
@@ -482,15 +504,10 @@ describe('server-v2 /api/v1 skills', () => {
         },
       );
       expect(body.code).toBe(0);
-      expect(body.data).toEqual({ activated: true, skill_name: 'update-config' });
+      expect(body.data).toEqual({ activated: true, skill_name: 'update-config', prompt_id: expect.any(String) });
 
-      const userMsg = readMainMessages(id).find(
-        (m) =>
-          m.role === 'user' &&
-          m.content.some((part) => part.text?.includes('User activated the skill')),
-      );
-      expect(userMsg).toBeDefined();
-      expect(userMsg!.content[0]?.type).toBe('text');
+      const userMsg = await waitForSkillMessage(id);
+      expect(userMsg.content[0]?.type).toBe('text');
       expect(userMsg!.content[0]?.text).toContain('User activated the skill "update-config"');
       const notice = userMsg!.content[1];
       expect(notice?.type).toBe('text');
@@ -498,7 +515,7 @@ describe('server-v2 /api/v1 skills', () => {
       expect(notice?.text).toContain(`${noteBytes.length} bytes`);
       const attachedPath = /bytes\): (.+) — open it with the Read tool$/.exec(notice?.text ?? '')?.[1];
       expect(attachedPath).toBeDefined();
-      expect(attachedPath).toContain('/attachments/');
+      expect(attachedPath).toContain(`${sep}attachments${sep}`);
       expect(await readFile(attachedPath!)).toEqual(noteBytes);
     });
 
@@ -529,29 +546,26 @@ describe('server-v2 /api/v1 skills', () => {
         { attachments: [{ type: 'file', path: sourcePath }] },
       );
       expect(body.code).toBe(0);
-      expect(body.data).toEqual({ activated: true, skill_name: 'update-config' });
+      expect(body.data).toEqual({ activated: true, skill_name: 'update-config', prompt_id: expect.any(String) });
 
-      const userMsg = readMainMessages(id).find(
-        (m) =>
-          m.role === 'user' &&
-          m.content.some((part) => part.text?.includes('User activated the skill')),
-      );
-      expect(userMsg).toBeDefined();
-      const notice = userMsg!.content[1];
+      const userMsg = await waitForSkillMessage(id);
+      const notice = userMsg.content[1];
       expect(notice).toEqual({
         type: 'text',
         text: `Attached file "note.txt" (application/octet-stream, ${noteBytes.length} bytes): ${sourcePath} — open it with the Read tool`,
       });
 
-      const page = await getJson<{
-        turns: Array<{ items: Array<{ type: string; text?: string; attachments?: unknown[] }> }>;
-      }>(`/api/v1/sessions/${id}/agents/main/turns`);
-      const opener = page.body.data.turns[0]?.items[0];
-      expect(opener?.type).toBe('user_message');
-      expect(opener?.text).not.toContain(sourcePath);
-      expect(opener?.attachments).toEqual([
-        { kind: 'file', name: 'note.txt', media_type: 'application/octet-stream', size: noteBytes.length, ordinal: 1 },
-      ]);
+      await vi.waitFor(async () => {
+        const page = await getJson<{
+          turns: Array<{ items: Array<{ type: string; text?: string; attachments?: unknown[] }> }>;
+        }>(`/api/v1/sessions/${id}/agents/main/turns`);
+        const opener = page.body.data.turns[0]?.items[0];
+        expect(opener?.type).toBe('user_message');
+        expect(opener?.text).not.toContain(sourcePath);
+        expect(opener?.attachments).toEqual([
+          { kind: 'file', name: 'note.txt', media_type: 'application/octet-stream', size: noteBytes.length, ordinal: 1 },
+        ]);
+      });
     });
 
     it('rejects a relative attachment path on skill activation (40001)', async () => {
@@ -608,6 +622,182 @@ describe('server-v2 /api/v1 skills', () => {
     });
   });
 
+  describe('GET /api/v1/skills and POST /api/v1/skills:set-enabled', () => {
+    async function seedGlobalSkill(name: string): Promise<string> {
+      const dir = join(home as string, 'skills', name);
+      await mkdir(dir, { recursive: true });
+      const path = join(dir, 'SKILL.md');
+      await writeFile(path, `---\nname: ${name}\ndescription: global skill ${name}\n---\n\nGlobal.\n`);
+      return path;
+    }
+
+    async function listEntries(query = ''): Promise<SkillEntryWire[]> {
+      const { body } = await getJson<unknown>(`/api/v1/skills${query}`);
+      expect(body.code).toBe(0);
+      return listSkillEntriesResponseSchema.parse(body.data).skills;
+    }
+
+    it('filters by source, scope and project id', async () => {
+      const workspaceDir = await makeWorkspaceDir();
+      await seedGlobalSkill('e2e-entry-shared');
+      await seedProjectSkill(workspaceDir, 'e2e-entry-shared');
+      const wid = await registerWorkspace(workspaceDir);
+      const shared = (entries: SkillEntryWire[]) =>
+        entries
+          .filter((entry) => entry.name === 'e2e-entry-shared')
+          .map((entry) => [entry.source, entry.scope, entry.project_id ?? null, entry.enabled, entry.toggleable]);
+
+      expect(shared(await listEntries())).toEqual([
+        ['custom', 'global', null, true, true],
+        ['custom', 'project', wid, true, true],
+      ]);
+      expect(shared(await listEntries('?source=custom&scope=global'))).toEqual([
+        ['custom', 'global', null, true, true],
+      ]);
+      expect(shared(await listEntries(`?source=custom&scope=project&project_id=${wid}`))).toEqual([
+        ['custom', 'project', wid, true, true],
+      ]);
+
+      const fixed = await listEntries('?source=plugin&source=builtin');
+      expect(fixed.length).toBeGreaterThan(0);
+      expect(fixed.every((entry) => entry.source !== 'custom' && entry.scope === 'global')).toBe(true);
+      expect(fixed.some((entry) => entry.source === 'builtin' && entry.path === undefined)).toBe(true);
+
+      expect((await getJson<null>('/api/v1/skills?scope=everywhere')).body.code).toBe(40001);
+    });
+
+    it('returns 40410 for an unknown project id', async () => {
+      const { body } = await getJson<null>('/api/v1/skills?project_id=wd_does-not-exist_000000000000');
+      expect(body.code).toBe(40410);
+    });
+
+    it('disables a project skill by path, keeps it listed, hides it from the workspace listing, and re-enables it', async () => {
+      const workspaceDir = await makeWorkspaceDir();
+      await seedProjectSkill(workspaceDir, 'e2e-entry-toggle');
+      const wid = await registerWorkspace(workspaceDir);
+      const entry = (await listEntries(`?project_id=${wid}`)).find((skill) => skill.name === 'e2e-entry-toggle');
+      expect(entry?.path).toBeDefined();
+      const config = server!.core.accessor.get(IConfigService);
+
+      try {
+        const disabled = await postJson<unknown>('/api/v1/skills:set-enabled', {
+          path: entry!.path,
+          enabled: false,
+        });
+        expect(disabled.body.code).toBe(0);
+        expect(skillEntrySchema.parse(disabled.body.data)).toMatchObject({
+          name: 'e2e-entry-toggle',
+          source: 'custom',
+          scope: 'project',
+          project_id: wid,
+          enabled: false,
+        });
+        expect(await readFile(join(home as string, 'config.toml'), 'utf8')).toContain('[[skills.config]]');
+        expect((await listEntries(`?project_id=${wid}`)).find((skill) => skill.name === 'e2e-entry-toggle')?.enabled).toBe(false);
+        await vi.waitFor(async () => {
+          const { body } = await getJson<{ skills: SkillWire[] }>(`/api/v1/workspaces/${wid}/skills`);
+          expect(listSkillsResponseSchema.parse(body.data).skills.map((skill) => skill.name)).not.toContain(
+            'e2e-entry-toggle',
+          );
+        });
+
+        const enabled = await postJson<unknown>('/api/v1/skills:set-enabled', {
+          path: entry!.path,
+          enabled: true,
+        });
+        expect(enabled.body.code).toBe(0);
+        expect(skillEntrySchema.parse(enabled.body.data).enabled).toBe(true);
+        expect(config.get<{ config?: unknown[] } | undefined>(SKILLS_SECTION)?.config ?? []).toEqual([]);
+      } finally {
+        await config.set(SKILLS_SECTION, undefined);
+      }
+    });
+
+    it('rejects unknown paths with 40415 and malformed bodies with 40001', async () => {
+      const unknown = await postJson<null>('/api/v1/skills:set-enabled', {
+        path: join(home as string, 'missing', 'SKILL.md'),
+        enabled: false,
+      });
+      expect(unknown.body.code).toBe(40415);
+
+      const malformed = await postJson<null>('/api/v1/skills:set-enabled', { enabled: false });
+      expect(malformed.body.code).toBe(40001);
+    });
+
+    it('deletes a custom skill by path and rejects unknown or non-custom paths', async () => {
+      const workspaceDir = await makeWorkspaceDir();
+      await seedProjectSkill(workspaceDir, 'e2e-entry-delete');
+      const wid = await registerWorkspace(workspaceDir);
+      const path = (await listEntries(`?project_id=${wid}`)).find((skill) => skill.name === 'e2e-entry-delete')?.path;
+      expect(path).toBeDefined();
+
+      const deleted = await postJson<{ ok: true }>('/api/v1/skills:delete', { path });
+      expect(deleted.body).toMatchObject({ code: 0, data: { ok: true } });
+      expect((await listEntries(`?project_id=${wid}`)).some((skill) => skill.name === 'e2e-entry-delete')).toBe(false);
+
+      const missing = await postJson<null>('/api/v1/skills:delete', { path });
+      expect(missing.body.code).toBe(40415);
+      const builtin = (await listEntries('?source=builtin'))[0]!;
+      const rejected = await postJson<null>('/api/v1/skills:delete', { path: builtin.path ?? 'builtin' });
+      expect([40001, 40415]).toContain(rejected.body.code);
+    });
+
+    it('lists and reads files inside a skill directory and rejects invalid targets or escapes', async () => {
+      const path = await seedGlobalSkill('e2e-entry-files');
+      await mkdir(join(home as string, 'skills', 'e2e-entry-files', 'references'), { recursive: true });
+      await writeFile(join(home as string, 'skills', 'e2e-entry-files', 'references', 'checklist.md'), '# Checklist\n');
+
+      const listed = await getJson<{ files: { path: string; kind: string }[] }>(
+        `/api/v1/skills:files?path=${encodeURIComponent(path)}`,
+      );
+      expect(listed.body.code).toBe(0);
+      expect(listed.body.data.files).toEqual([
+        { path: 'SKILL.md', kind: 'file' },
+        { path: 'references', kind: 'directory' },
+        { path: 'references/checklist.md', kind: 'file' },
+      ]);
+
+      const read = await getJson<{ content: string; encoding: string; is_binary: boolean }>(
+        `/api/v1/skills:file?path=${encodeURIComponent(path)}&file=references%2Fchecklist.md`,
+      );
+      expect(read.body).toMatchObject({
+        code: 0,
+        data: { path: 'references/checklist.md', content: '# Checklist\n', encoding: 'utf-8', is_binary: false },
+      });
+
+      const escaped = await getJson<null>(
+        `/api/v1/skills:file?path=${encodeURIComponent(path)}&file=..%2F..%2Fconfig.toml`,
+      );
+      expect(escaped.body.code).toBe(40001);
+      const missingTarget = await getJson<null>('/api/v1/skills:files');
+      expect(missingTarget.body.code).toBe(40001);
+    });
+
+    it('refuses to read a skill file when the skill is named twice, not at all, or does not exist', async () => {
+      const path = await seedGlobalSkill('e2e-entry-ambiguous');
+      const target = encodeURIComponent(path);
+      const answers = await Promise.all(
+        [`?path=${target}&builtin=write-goal&file=SKILL.md`, '?file=SKILL.md', '?builtin=no-such-skill&file=SKILL.md'].map(
+          async (query) => (await getJson<null>(`/api/v1/skills:file${query}`)).body,
+        ),
+      );
+      expect(answers.map(({ code, data }) => [code, data])).toEqual([[40001, null], [40001, null], [40415, null]]);
+      expect(answers.slice(0, 2).map(({ msg }) => msg)).toEqual(Array(2).fill('Provide exactly one of path or builtin'));
+      expect((await getJson<null>('/api/v1/skills:files?builtin=no-such-skill')).body).toMatchObject({ code: 40415, data: null });
+    });
+
+    it('lists and reads a built-in skill as a single SKILL.md', async () => {
+      const listed = await getJson<{ files: { path: string; kind: string }[] }>(
+        '/api/v1/skills:files?builtin=write-goal',
+      );
+      expect(listed.body).toMatchObject({ code: 0, data: { files: [{ path: 'SKILL.md', kind: 'file' }] } });
+
+      const read = await getJson<{ content: string }>('/api/v1/skills:file?builtin=write-goal&file=SKILL.md');
+      expect(read.body.code).toBe(0);
+      expect(read.body.data.content.startsWith('---\nname: write-goal\n')).toBe(true);
+    });
+  });
+
   describe('GET /api/v1/workspaces/{wid}/skills', () => {
     it('lists skills for a workspace without creating a session', async () => {
       const workspaceDir = await makeWorkspaceDir();
@@ -623,6 +813,86 @@ describe('server-v2 /api/v1 skills', () => {
       expect(seeded).toBeDefined();
       expect(seeded?.source).toBe('project');
       expect(seeded?.description).toBe('e2e test skill e2e-greeting');
+    });
+
+    it('hides skills disabled by skills.config in workspace and session listings and rejects activation', async () => {
+      const workspaceDir = await makeWorkspaceDir();
+      await seedProjectSkill(workspaceDir, 'e2e-disabled-skill');
+      await seedProjectSkill(workspaceDir, 'e2e-kept-skill');
+      const wid = await registerWorkspace(workspaceDir);
+      const sid = await createSession(workspaceDir);
+      await createMainAgent(sid);
+      const config = server!.core.accessor.get(IConfigService);
+      const listNames = async (path: string): Promise<readonly string[]> => {
+        const { body } = await getJson<{ skills: SkillWire[] }>(path);
+        expect(body.code).toBe(0);
+        return listSkillsResponseSchema.parse(body.data).skills.map((skill) => skill.name);
+      };
+
+      try {
+        await config.set(SKILLS_SECTION, {
+          config: [{ name: 'e2e-disabled-skill', enabled: false }],
+        });
+        await vi.waitFor(async () => {
+          for (const path of [`/api/v1/workspaces/${wid}/skills`, `/api/v1/sessions/${sid}/skills`]) {
+            const names = await listNames(path);
+            expect(names).not.toContain('e2e-disabled-skill');
+            expect(names).toContain('e2e-kept-skill');
+          }
+        });
+
+        const activated = await postJson<null>(
+          `/api/v1/sessions/${sid}/skills/e2e-disabled-skill:activate`,
+        );
+        expect(activated.body.code).toBe(40415);
+        expect(activated.body.msg).toMatch(/Skill "e2e-disabled-skill" is disabled/);
+
+        await config.set(SKILLS_SECTION, {
+          config: [
+            { name: 'e2e-disabled-skill', enabled: false },
+            { path: join(workspaceDir, '.kimi-code', 'skills', 'e2e-disabled-skill', 'SKILL.md'), enabled: true },
+            { name: 'e2e-kept-skill', enabled: false },
+          ],
+        });
+        await vi.waitFor(async () => {
+          for (const path of [`/api/v1/workspaces/${wid}/skills`, `/api/v1/sessions/${sid}/skills`]) {
+            const names = await listNames(path);
+            expect(names, path).toContain('e2e-disabled-skill');
+            expect(names, path).not.toContain('e2e-kept-skill');
+          }
+        });
+      } finally {
+        await config.set(SKILLS_SECTION, undefined);
+      }
+    });
+
+    it('refuses a skill the user cannot start, bundled with a prompt or activated with an attachment', async () => {
+      const workspaceDir = await makeWorkspaceDir();
+      await seedProjectSkill(workspaceDir, 'e2e-switched-off');
+      await seedProjectSkill(workspaceDir, 'e2e-reference', 'reference');
+      const sid = await createSession(workspaceDir);
+      await createMainAgent(sid);
+      const config = server!.core.accessor.get(IConfigService);
+      onTestFinished(() => config.set(SKILLS_SECTION, undefined));
+      await config.set(SKILLS_SECTION, { config: [{ name: 'e2e-switched-off', enabled: false }] });
+      await vi.waitFor(async () => {
+        const { body } = await getJson<{ skills: SkillWire[] }>(`/api/v1/sessions/${sid}/skills`);
+        const names = body.data.skills.map((skill) => skill.name);
+        expect([names.includes('e2e-switched-off'), names.includes('e2e-reference')]).toEqual([false, true]);
+      });
+      const text = [{ type: 'text', text: 'Use it.' }];
+
+      for (const [name, code, msg] of [
+        ['e2e-switched-off', 40415, 'Skill "e2e-switched-off" is disabled'],
+        ['e2e-reference', 40912, 'Skill "e2e-reference" cannot be activated by the user'],
+      ] as const) {
+        const bundled = await postJson<null>(`/api/v1/sessions/${sid}/prompts`, { content: text, skills: [{ name }] });
+        expect(bundled.body).toMatchObject({ code, msg, data: null });
+        const activated = await postJson<null>(`/api/v1/sessions/${sid}/skills/${name}:activate`, { attachments: text });
+        expect(activated.body).toMatchObject({ code, msg, data: null });
+      }
+      const { body: turns } = await getJson<{ turns: unknown[] }>(`/api/v1/sessions/${sid}/agents/main/turns`);
+      expect(turns.data.turns).toEqual([]);
     });
 
     it('matches the session listing for the same cwd', async () => {
@@ -691,14 +961,14 @@ describe('server-v2 /api/v1 skills', () => {
       const workspaceSkills = listSkillsResponseSchema.parse(workspaceResponse.body.data).skills;
       expect(workspaceSkills.some((skill) => skill.name === 'e2e-primary')).toBe(true);
       expect(workspaceSkills.some((skill) => skill.name === 'e2e-secondary')).toBe(true);
-      expect(workspaceSkills.find((skill) => skill.name === 'e2e-shared')?.path).toContain(primary);
+      expect(workspaceSkills.find((skill) => skill.name === 'e2e-shared')?.path).toContain(slashPathOf(primary));
       const sharedVariants = workspaceSkills.filter((skill) => skill.name === 'e2e-shared');
       expect(sharedVariants).toHaveLength(2);
       expect(sharedVariants.map((skill) => skill.workspace_dir)).toEqual([
-        await realpath(primary),
-        await realpath(secondary),
+        slashPathOf(await realpath(primary)),
+        slashPathOf(await realpath(secondary)),
       ]);
-      const secondaryShared = sharedVariants.find((skill) => skill.path.includes(secondary))!;
+      const secondaryShared = sharedVariants.find((skill) => skill.path.includes(slashPathOf(secondary)))!;
 
       const created = await postJson<{ id: string }>('/api/v1/sessions', { workspace_id: wid });
       expect(created.body.code).toBe(0);
@@ -743,7 +1013,7 @@ describe('server-v2 /api/v1 skills', () => {
       await createMainAgent(sid);
       const listed = await getJson<{ skills: SkillWire[] }>(`/api/v1/sessions/${sid}/skills`);
       const variants = listSkillsResponseSchema.parse(listed.body.data).skills;
-      const selected = variants.find((skill) => skill.name === 'e2e-preflight' && skill.path.includes(secondary))!;
+      const selected = variants.find((skill) => skill.name === 'e2e-preflight' && skill.path.includes(slashPathOf(secondary)))!;
 
       const submitted = await postJson<{ prompt_id: string }>(`/api/v1/sessions/${sid}/prompts`, {
         content: [{ type: 'text', text: 'Use the secondary variant.' }],

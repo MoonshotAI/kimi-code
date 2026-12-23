@@ -10,29 +10,33 @@ import {
   type BackendName,
   type DevBackendState,
 } from '../api/devBackend';
-import { logWarn } from '@moonshot-ai/app-core/lib';
+import { logWarn } from '../core/lib';
 import {
   openTabAttention,
   canDropWorkspaceFolders,
   extractDroppedFolderPaths,
   looksLikeFolderDrag,
-} from '@moonshot-ai/app-core/lib';
-import { SearchSessionsDialog } from '@moonshot-ai/app-components';
+} from '../core/lib';
+import { SearchSessionsDialog } from '../features';
 import UpdateIndicator from './UpdateIndicator.vue';
 import DebugMenu from './DebugMenu.vue';
 import UserMenu from './UserMenu.vue';
-import { RcDeviceSwitcher, SessionListPanel, useAnchoredMenu } from '@moonshot-ai/app-components';
-import { hasCustomTitleBar, hasDesktopBridge, isMacosDesktop } from '@moonshot-ai/app-core/lib';
+import HistoryNavButtons from './window/HistoryNavButtons.vue';
+import { PluginQuickActionsMenu, RcDeviceSwitcher, SessionListPanel, useAnchoredMenu } from '../features';
+import { hasCustomTitleBar, hasDesktopBridge, isLinuxDesktop, isMacosDesktop } from '../core/lib';
 import type { WorkspaceView } from '../types';
 import { useVibrancy } from '../composables/useVibrancy';
-import { useSidebarTabs } from '@moonshot-ai/app-core/composables';
+import { resolvePluginIcon, useFailedIconUrls } from '../composables/usePluginIcons';
+import { useSessionMentions, useSidebarTabs } from '../core/composables';
 import { resolvedBindingKeys, shortcutTooltip } from '../composables/useShortcuts';
 import { canOpenDirectoryInNative, openDirectoryInNative } from '../lib/nativeOpenIn';
-import { useKimiWebClient } from '@moonshot-ai/app-client/client';
-import { sessionViewsStore, sessionsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
-import { track } from '@moonshot-ai/app-client/contracts';
+import { useKimiWebClient } from '../client/client';
+import { useExtensionsNavigation, useSessionViews, useWorkspaceViews } from '../client/composables';
+import { useUiPlugins, type UiPluginPageEntry } from '../client/plugins';
+import { sessionViewsStore, sessionsStore, workspacesStore } from '../client/stores';
+import { track } from '../client/contracts';
 import type { SessionCreatedSource } from '../../shared/track-events';
-import { Icon, IconButton, Kbd, Menu, MenuItem, Pill, SegmentedControl } from '@moonshot-ai/app-ui';
+import { Icon, IconButton, Kbd, Menu, MenuItem, Pill, SegmentedControl } from '../ui';
 
 const { t } = useI18n();
 
@@ -67,11 +71,13 @@ withDefaults(
     colWidth?: number;
     collapsed?: boolean;
     dragging?: boolean;
+    moving?: boolean;
   }>(),
   {
     colWidth: 220,
     collapsed: false,
     dragging: false,
+    moving: false,
   },
 );
 
@@ -88,18 +94,44 @@ const emit = defineEmits<{
   openFeedback: [];
   login: [];
   collapse: [];
+  navigate: [direction: 'back' | 'forward'];
 }>();
 
 const client = useKimiWebClient();
 const sessionViews = sessionViewsStore();
 const workspaces = workspacesStore();
 const sessionStore = sessionsStore();
+const { pages: pluginPages, activePluginPageKey, openPluginPage, closePluginPage } = useUiPlugins();
+const { hasValidIconUrl, markIconUrlFailed } = useFailedIconUrls();
+const pluginQuickMenuRef = ref<InstanceType<typeof PluginQuickActionsMenu> | null>(null);
 
-const sessions = computed(() => sessionViews.sessionsForView);
-const pinnedSessions = computed(() => sessionViews.pinnedSessions);
-const pendingBySession = computed(() => sessionViews.pendingBySession);
+function onSelectPluginPage(page: UiPluginPageEntry): void {
+  openPluginPage(page.key);
+}
+
+function onTogglePluginPageMenu(event: MouseEvent, page: UiPluginPageEntry): void {
+  void pluginQuickMenuRef.value?.toggleAnchored(event, {
+    pluginId: page.pluginId,
+    anchorKey: page.key,
+    align: 'left',
+  });
+}
+
+function onPluginPageContextMenu(event: MouseEvent, page: UiPluginPageEntry): void {
+  void pluginQuickMenuRef.value?.openContextMenu(event, {
+    pluginId: page.pluginId,
+    anchorKey: page.key,
+  });
+}
+
+const {
+  sessionsForView: sessions,
+  pinnedSessions,
+  pendingBySession,
+  workspaceGroups,
+} = useSessionViews();
 const unreadBySession = computed(() => sessionViews.unreadBySession);
-const activeWorkspaceId = computed(() => workspaces.activeWorkspaceId);
+const { activeWorkspaceId } = useWorkspaceViews();
 const activeId = computed(() => sessionStore.activeSessionId ?? '');
 const flatSessions = client.flatSessions;
 const doneSessions = client.doneSessions;
@@ -131,9 +163,21 @@ function onSearchButtonClick(): void {
   openSearch();
 }
 
-const searchWorkspaces = computed(() => sessionViews.workspaceGroups.map((g) => g.workspace));
+const { openExtensions, closeExtensions } = useExtensionsNavigation();
+
+function onExtensionsClick(): void {
+  if (client.mainView.value === 'extensions') {
+    closeExtensions();
+    return;
+  }
+  track('extension_manage_viewed', { source: 'sidebar' });
+  openExtensions();
+}
+
+const searchWorkspaces = computed(() => workspaceGroups.value.map((g) => g.workspace));
 
 function onSearchSelectSession(sessionId: string): void {
+  closePluginPage({ syncUrl: false });
   emit('select', { sessionId, source: 'search' });
   panelRef.value?.locateSession(sessionId);
 }
@@ -145,6 +189,7 @@ function onSearchSelectWorkspace(workspaceId: string): void {
 const statusTab = ref<'open' | 'done' | 'workspaces'>('open');
 
 const { sidebarTabs } = useSidebarTabs();
+const { sessionMentions } = useSessionMentions();
 watch(sidebarTabs, (on) => {
   if (!on && statusTab.value !== 'open') statusTab.value = 'open';
 });
@@ -219,6 +264,7 @@ function selectSibling(delta: 1 | -1): void {
 }
 
 function onSelectSession(sessionId: string): void {
+  closePluginPage({ syncUrl: false });
   emit('select', { sessionId, source: 'sidebar' });
 }
 
@@ -325,9 +371,10 @@ function onLogoClick(): void {
     :class="{
       'macos-desktop': isMacosDesktop,
       'custom-titlebar': hasCustomTitleBar,
+      'history-nav': sessionMentions,
       vibrancy,
       collapsed,
-      'no-anim': dragging,
+      moving: moving && !dragging,
     }"
     :style="{ width: collapsed ? '0px' : colWidth + 'px' }"
   >
@@ -343,7 +390,7 @@ function onLogoClick(): void {
         <div class="ch-brand">
           <template v-if="!isMacosDesktop">
             <!-- brand-mark:start — generated by scripts/icon-tools/build-brand-icons.mjs from
-                 KIMI CODE LOGO/Original Logo.svg; do not edit by hand -->
+                 scripts/icon-tools/brand/Original Logo.svg; do not edit by hand -->
             <svg ref="logoRef" class="ch-logo" viewBox="0 0 32 28.2791" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Kimi Code" @click="onLogoClick">
               <defs>
                 <radialGradient id="chLogoFace" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(14.5195 12.5993) scale(14.1117)">
@@ -383,6 +430,7 @@ function onLogoClick(): void {
                统一的 debug 入口（原 Canary 徽章），
                dev / canary 构建才渲染。 -->
           <DebugMenu />
+          <HistoryNavButtons v-if="isLinuxDesktop && sessionMentions" @navigate="emit('navigate', $event)" />
           <IconButton
             v-if="!isMacosDesktop"
             class="ch-collapse"
@@ -403,16 +451,67 @@ function onLogoClick(): void {
       <!-- Sidebar actions share one container so New chat and Search are true
            sibling controls. The optional workspace action occupies column 2. -->
       <div class="sidebar-actions">
-        <button class="btn-new-chat" type="button" @click.stop="emit('create')">
+        <button class="btn-new-chat" type="button" @click.stop="closePluginPage({ syncUrl: false }); emit('create')">
           <Icon name="chat-new" />
           <span>{{ t('sidebar.newChat') }}</span>
           <Kbd :keys="newChatKeys" />
+        </button>
+        <button
+          class="search extensions-entry"
+          :class="{ 'is-active': client.mainView.value === 'extensions' }"
+          type="button"
+          :aria-current="client.mainView.value === 'extensions' ? 'page' : undefined"
+          @click.stop="onExtensionsClick"
+        >
+          <Icon class="search-icon" name="plugin" />
+          <span class="search-input">{{ t('sidebar.extensions') }}</span>
         </button>
         <button class="search" type="button" @click="onSearchButtonClick">
           <Icon class="search-icon" name="search" />
           <span class="search-input">{{ t('sidebar.search') }}</span>
           <Kbd :keys="sessionSearchKeys" />
         </button>
+        <div
+          v-for="page in pluginPages"
+          :key="page.key"
+          class="sidebar-plugin-item"
+          :class="{
+            'is-active': activePluginPageKey === page.key,
+            'is-menu-open': pluginQuickMenuRef?.isOpenForKey(page.key) === true,
+          }"
+          :data-plugin-page-row="page.key"
+          @contextmenu.prevent.stop="onPluginPageContextMenu($event, page)"
+        >
+          <button
+            class="btn-plugin-page"
+            :class="{ 'is-active': activePluginPageKey === page.key }"
+            type="button"
+            :data-plugin-page="page.key"
+            @click.stop="onSelectPluginPage(page)"
+          >
+            <img
+              v-if="hasValidIconUrl(page.key, page.iconUrl)"
+              class="sb-plugin-custom-icon"
+              :src="page.iconUrl"
+              alt=""
+              @error="markIconUrlFailed(page.key, page.iconUrl)"
+            >
+            <Icon v-else :name="resolvePluginIcon(page.icon, page.iconName)" size="md" />
+            <span>{{ page.title }}</span>
+          </button>
+          <IconButton
+            class="sb-plugin-more"
+            size="sm"
+            :label="t('settings.plugins.moreActions')"
+            :tooltip="t('settings.plugins.moreActions')"
+            aria-haspopup="menu"
+            :aria-expanded="pluginQuickMenuRef?.isOpenForKey(page.key) === true"
+            :data-testid="`sidebar-plugin-more-${page.key}`"
+            @click.stop="onTogglePluginPageMenu($event, page)"
+          >
+            <Icon name="dots-horizontal" size="sm" />
+          </IconButton>
+        </div>
       </div>
 
       <!-- The 进行中 / 已完成 / 工作空间 tabs are the sidebar's top level when
@@ -499,6 +598,7 @@ function onLogoClick(): void {
         </MenuItem>
       </Menu>
     </Transition>
+    <PluginQuickActionsMenu ref="pluginQuickMenuRef" />
     <!-- Session search dialog (Cmd/Ctrl+K) -->
     <SearchSessionsDialog
       v-if="showSearch"
@@ -521,9 +621,6 @@ function onLogoClick(): void {
   overflow: hidden;
   min-width: 0;
   height: 100%;
-  transition:
-    var(--side-width-anim),
-    visibility 0.28s;
   --sb-inset: var(--space-2);
   --sb-pad-x: var(--space-4);
   --sb-gutter: 16px;
@@ -542,9 +639,11 @@ function onLogoClick(): void {
 .side.macos-desktop.vibrancy .side-footer {
   background: transparent;
 }
-.side.no-anim,
-.side.no-anim .col {
-  transition: none;
+.side.moving {
+  transition: width var(--motion-layout), visibility var(--motion-layout);
+}
+.side.moving .col {
+  transition: width var(--motion-layout);
 }
 .side.collapsed {
   visibility: hidden;
@@ -562,7 +661,6 @@ function onLogoClick(): void {
   container-type: inline-size;
   container-name: sidebar-col;
   position: relative;
-  transition: var(--side-width-anim);
 }
 
 .ch {
@@ -581,8 +679,18 @@ function onLogoClick(): void {
   padding-left: 80px;
   -webkit-app-region: drag;
 }
+.side.macos-desktop.history-nav .ch {
+  padding-left: 168px;
+}
 .side.macos-desktop .ch-brand {
   display: none;
+}
+.side.macos-desktop .ch-tail {
+  flex: 0 1 auto;
+  max-width: calc(100% - 36px);
+}
+.side.macos-desktop.history-nav .ch-tail {
+  max-width: 100%;
 }
 .ch-logo {
   height: 22px;
@@ -679,6 +787,88 @@ function onLogoClick(): void {
 }
 .btn-new-chat :deep(.ui-kbd) { margin-left: auto; }
 
+.sidebar-plugin-item {
+  grid-column: 1 / -1;
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  border-radius: var(--radius-sm);
+}
+.sidebar-plugin-item:hover,
+.sidebar-plugin-item.is-menu-open {
+  background: var(--sb-hover);
+}
+.sidebar-plugin-item.is-active {
+  background: var(--sb-selected);
+}
+
+.btn-plugin-page,
+.search {
+  display: flex;
+  align-items: center;
+  gap: var(--sb-gap);
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 8px calc(var(--sb-pad-x) - var(--sb-inset));
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text);
+  text-align: left;
+  cursor: pointer;
+}
+.search {
+  grid-column: 1 / -1;
+}
+.search:hover { background: var(--sb-hover); }
+.btn-plugin-page:focus-visible {
+  outline: 2px solid var(--color-accent-bd);
+  outline-offset: -2px;
+}
+.sidebar-plugin-item:hover .btn-plugin-page,
+.sidebar-plugin-item:focus-within .btn-plugin-page,
+.sidebar-plugin-item.is-menu-open .btn-plugin-page {
+  padding-right: calc(var(--icon-button-sm) + var(--sb-action-inset) + var(--space-1));
+}
+.btn-plugin-page svg { flex: none; }
+.sb-plugin-more {
+  position: absolute;
+  right: var(--sb-action-inset);
+  top: 50%;
+  transform: translateY(-50%);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--duration-fast) var(--ease-out);
+}
+.sidebar-plugin-item:hover .sb-plugin-more,
+.sidebar-plugin-item:focus-within .sb-plugin-more,
+.sidebar-plugin-item.is-menu-open .sb-plugin-more {
+  opacity: 1;
+  pointer-events: auto;
+}
+.sb-plugin-custom-icon {
+  width: 16px;
+  height: 16px;
+  object-fit: contain;
+  border-radius: 3px;
+  flex: none;
+}
+.btn-plugin-page,
+.search-input {
+  font-family: var(--font-ui);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  line-height: var(--leading-tight);
+}
+.btn-plugin-page span,
+.search-input {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .btn-new-chat :deep(.ui-kbd),
 .search :deep(.ui-kbd) {
   opacity: 0;
@@ -691,23 +881,8 @@ function onLogoClick(): void {
   opacity: 1;
 }
 
-.search {
-  grid-column: 1 / -1;
-  display: flex;
-  align-items: center;
-  gap: var(--sb-gap);
-  width: 100%;
-  margin: 0;
-  padding: 8px calc(var(--sb-pad-x) - var(--sb-inset));
-  border: none;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--color-text);
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-.search:hover { background: var(--sb-hover); }
+.search { font: inherit; }
+.extensions-entry.is-active { background: var(--sb-active, var(--color-selected)); }
 .search:focus-visible {
   background: var(--sb-hover);
   color: var(--color-text);
@@ -722,13 +897,6 @@ function onLogoClick(): void {
   flex: 1;
   min-width: 0;
   color: var(--color-text);
-  font-family: var(--font-ui);
-  font-size: var(--text-sm);
-  font-weight: var(--weight-medium);
-  line-height: var(--leading-tight);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .status-tabs {
@@ -839,6 +1007,6 @@ function onLogoClick(): void {
 }
 </style>
 
-<style scoped src="@moonshot-ai/app-components/sidebar-row-button.css"></style>
+<style scoped src="../features/sidebar/sidebar-row-button.css"></style>
 
-<style scoped src="@moonshot-ai/app-components/drop-card.css"></style>
+<style scoped src="../features/lib/drop-card.css"></style>

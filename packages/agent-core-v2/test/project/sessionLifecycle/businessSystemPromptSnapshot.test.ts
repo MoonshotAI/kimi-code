@@ -1,19 +1,21 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'pathe';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { removeDirectory } from '@moonshot-ai/testkit/fixtures';
 
 import '#/index';
 import type { Scope, ScopeSeed } from '#/_base/di/scope';
 import { logSeed } from '#/_base/log/logConfig';
 import { drainLogCloses } from '#/_base/log/logService';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { bootstrap } from '#/app/bootstrap/bootstrap';
+import { bootstrap } from '#/app/composition/bootstrap';
 import { drainSessionIndexMirror } from '#/app/sessionIndex/sessionIndexMirrorService';
 import { IBusinessSystemPromptService } from '#/app/businessSystemPrompt/businessSystemPrompt';
 import { ISessionManager } from '#/app/sessionManager/sessionManager';
 import { drainAppendLogRetirements } from '#/persistence/backends/node-fs/appendLogStore';
-import { drainQueryStoreDisposals } from '#/persistence/backends/minidb/miniDbQueryStore';
+import { drainQueryStoreDisposals } from '#/persistence/backends/sqlite/sqliteQueryStore';
 import { ORGANIZATION_INSTRUCTIONS_HINT } from '#/app/agentProfileCatalog/organizationInstructions';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { ensureMainAgent } from '#/session/agentLifecycle/mainAgent';
@@ -55,8 +57,8 @@ describe('business system prompt session snapshot lifecycle', () => {
 
   afterEach(async () => {
     await disposeApp();
-    await rm(homeDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
-    await rm(workDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    await removeDirectory(homeDir);
+    await removeDirectory(workDir);
   });
 
   async function disposeApp(): Promise<void> {
@@ -74,10 +76,7 @@ describe('business system prompt session snapshot lifecycle', () => {
   function startApp(captureForNewSession: () => Promise<string | undefined>) {
     const businessSystemPrompt: IBusinessSystemPromptService = {
       _serviceBrand: undefined,
-      startupReady: Promise.resolve(),
       captureForNewSession: vi.fn(captureForNewSession),
-      refreshInBackground: vi.fn(),
-      clear: vi.fn(),
     };
     const seeds: ScopeSeed = [
       [IBusinessSystemPromptService, businessSystemPrompt],
@@ -134,6 +133,23 @@ describe('business system prompt session snapshot lifecycle', () => {
       .getSystemPrompt();
     expect(secondPrompt).toContain('ORG_V2_RULE');
     expect(businessSystemPrompt.captureForNewSession).toHaveBeenCalledTimes(2);
+  });
+
+  it('rebuilds a byte-identical system prompt for an open session after the business workspace changes', async () => {
+    let current: string | undefined = 'ORG_V1_RULE';
+    const { sessions, businessSystemPrompt } = startApp(async () => current);
+    const open = await sessions.create({ workDir, sessionId: 'session-open' });
+    const main = await ensureMainAgent(open, { binding: MODEL_BINDING });
+    const loop = open.accessor.get(IAgentLifecycleService).handleOf(main.agentId)!.accessor.get(IAgentLoopService);
+    const before = loop.getSystemPrompt();
+    expect(before).toContain('ORG_V1_RULE');
+
+    current = 'ORG_V2_RULE';
+    await sessions.create({ workDir, sessionId: 'session-after-switch' });
+    expect(businessSystemPrompt.captureForNewSession).toHaveBeenCalledTimes(2);
+    await loop.bindProfile(MODEL_BINDING);
+
+    expect(loop.getSystemPrompt()).toBe(before);
   });
 
   it('copies the full session snapshot on fork without recapturing', async () => {

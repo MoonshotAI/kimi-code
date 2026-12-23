@@ -1,7 +1,5 @@
 import { Disposable, toDisposable } from '#/_base/di/lifecycle';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { Error2 } from '#/_base/errors/errors';
-import { LifecycleScope } from '#/app/scopes';
 import { ISessionAdmission } from '#/app/sessionAdmission/sessionAdmission';
 import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
 import { ISessionLockService, type SessionLockLease } from '#/persistence/interface/sessionLock';
@@ -55,10 +53,16 @@ export class SessionRunGateService extends Disposable implements ISessionRunGate
     this.checkWritable();
   }
 
+  private isReadOnly(): boolean {
+    return this.openedReadOnly || this.agents.list().some((agent) =>
+      this.agents.handleOf(agent.agentId)?.accessor.get(IWireService).readOnly === true,
+    );
+  }
+
   private checkWritable(): void {
     const sessionId = this.ctx.sessionId;
     const stale =
-      this.openedReadOnly ||
+      this.isReadOnly() ||
       this.agents
         .list()
         .some(
@@ -81,7 +85,7 @@ export class SessionRunGateService extends Disposable implements ISessionRunGate
   }
 
   tryAcquire(): SessionLockLease | undefined {
-    if (this.openedReadOnly || !this.sessionLocks.tryHold(this.ctx.sessionId)) {
+    if (this.isReadOnly() || !this.sessionLocks.tryHold(this.ctx.sessionId)) {
       this.openedReadOnly = true;
       return undefined;
     }
@@ -119,11 +123,3 @@ export class SessionRunGateService extends Disposable implements ISessionRunGate
     this.timer = undefined;
   }
 }
-
-registerScopedService(
-  LifecycleScope.Session,
-  ISessionRunGate,
-  SessionRunGateService,
-  ScopeActivation.OnScopeCreated,
-  'sessionActivity',
-);

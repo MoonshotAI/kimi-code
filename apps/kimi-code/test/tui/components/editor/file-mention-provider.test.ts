@@ -1,17 +1,53 @@
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { homedir, tmpdir } from 'node:os';
+import { join, resolve, sep } from 'node:path';
 
+import { ENVIRONMENT_PATHS } from '@moonshot-ai/agent-core-v2/environment/environmentDefaults';
+import { HostFileSystem } from '@moonshot-ai/agent-core-v2/os/backends/node-local/hostFsService';
+import { HostProcessService } from '@moonshot-ai/agent-core-v2/os/backends/node-local/hostProcessService';
+import { ProjectFsService } from '@moonshot-ai/agent-core-v2/project/projectFs/fsService';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { FileMentionProvider } from '#/tui/components/editor/file-mention-provider';
+import {
+  FileMentionProvider,
+  type MentionFileSuggest,
+} from '#/tui/components/editor/file-mention-provider';
 
 function ctrl(): AbortSignal {
   return new AbortController().signal;
 }
 
 const NO_FD = null;
+
+function engineSuggest(workDir: string, additionalDirs: readonly string[] = []): MentionFileSuggest {
+  const processService = new HostProcessService();
+  const environment = { path: ENVIRONMENT_PATHS[process.platform === 'win32' ? 'win32' : 'posix'], process: processService, host: { homeDir: homedir() } };
+  const resolver = {
+    inspect: () => environment,
+    acquire: () => ({ environment, track: (resource: unknown) => resource, dispose: () => {} }),
+  };
+  const fs = new ProjectFsService(
+    { workspaceId: 'test', cwd: workDir },
+    { primary: workDir, additionalDirs: additionalDirs.map((dir) => resolve(workDir, dir)) },
+    new HostFileSystem(),
+    resolver as never,
+    { track2: () => {} } as never,
+    {} as never,
+  );
+  Object.defineProperty(fs, 'fdResolution', { value: null });
+  Object.defineProperty(fs, 'rgResolution', { value: null });
+  return async function* (query, { signal }) {
+    for await (const event of fs.suggestStream({ query, limit: 50, follow_gitignore: false, show_hidden: false }, signal)) {
+      if (signal.aborted) return;
+      yield { phase: event.phase, items: event.response.items };
+    }
+  };
+}
+
+function quotedMention(path: string): string {
+  return `@"${path.replaceAll('\\', '/')}"`;
+}
 
 function resolveFdPath(): string | null {
   const command = process.platform === 'win32' ? 'where' : 'which';
@@ -194,7 +230,12 @@ describe('FileMentionProvider', () => {
     const all = await provider.getSuggestions(['/'], 0, 1, { signal: ctrl() });
     const suggestions = await provider.getSuggestions(['/la'], 0, 3, { signal: ctrl() });
 
-    expect(all?.items.map((item) => item.value)).toEqual(expected);
+    expect(all?.items.map((item) => item.value)).toEqual([
+      'plan',
+      'skill:lark-approval',
+      'skill:lark-calendar',
+      'skill:lark-vc',
+    ]);
     expect(suggestions?.items.map((item) => item.value)).toEqual(expected);
     expect(suggestions?.items[0]?.data?.['group']).toBeUndefined();
     expect(suggestions?.items.slice(1).every((item) => item.data?.['group'] === 'skill')).toBe(true);
@@ -209,7 +250,7 @@ describe('FileMentionProvider', () => {
 
   it('opens @ file mention when typed in the middle of a slash command argument', async () => {
     writeFileSync(join(workDir, 'README.md'), 'readme');
-    const provider = new FileMentionProvider([GOAL_COMMAND], workDir, NO_FD);
+    const provider = new FileMentionProvider([GOAL_COMMAND], workDir, NO_FD, [], () => 'prompt', undefined, engineSuggest(workDir));
     const line = '/goal Fix the @checkout docs';
     const result = await provider.getSuggestions([line], 0, '/goal Fix the @'.length, {
       signal: ctrl(),
@@ -374,13 +415,18 @@ describe('FileMentionProvider', () => {
     expect(result).toBeNull();
   });
 
-  it('maps remote @ mention candidates without scanning the local workspace', async () => {
+  it('maps engine @ mention candidates without scanning the local workspace', async () => {
     writeFileSync(join(workDir, 'local-only.ts'), 'local');
-    const remoteSuggest = vi.fn(async () => [
-      { path: 'src/app.ts', kind: 'file' as const },
-      { path: 'src/components', kind: 'directory' as const },
-      { path: 'docs/with space.md', kind: 'file' as const },
-    ]);
+    const remoteSuggest = vi.fn<MentionFileSuggest>(async function* () {
+      yield {
+        phase: 'final',
+        items: [
+          { path: 'src/app.ts', kind: 'file' as const },
+          { path: 'src/components', kind: 'directory' as const },
+          { path: 'docs/with space.md', kind: 'file' as const },
+        ],
+      };
+    });
     const provider = new FileMentionProvider(
       [],
       workDir,
@@ -393,7 +439,7 @@ describe('FileMentionProvider', () => {
 
     const result = await provider.getSuggestions(['@'], 0, 1, { signal: ctrl() });
 
-    expect(remoteSuggest).toHaveBeenCalledWith('');
+    expect(remoteSuggest).toHaveBeenCalledWith('', expect.objectContaining({ signal: expect.any(AbortSignal) }));
     expect(result).not.toBeNull();
     expect(result!.prefix).toBe('@');
     expect(result!.items.map((item) => item.value)).toEqual([
@@ -450,7 +496,45 @@ describe('FileMentionProvider', () => {
     expect(changedRoot).toBeNull();
   });
 
-  it('returns null instead of local candidates when remote suggestions are unavailable', async () => {
+  it('emits streaming preview updates before resolving the final @ mention list', async () => {
+    const updates: string[][] = [];
+    const streamSuggest: MentionFileSuggest = async function* () {
+      yield { phase: 'preview', items: [] };
+      yield { phase: 'preview', items: [{ path: 'README.md', kind: 'file' }] };
+      yield {
+        phase: 'final',
+        items: [{ path: 'README.md', kind: 'file' }, { path: 'docs/readme.md', kind: 'file' }],
+      };
+    };
+    const provider = new FileMentionProvider([], workDir, NO_FD, [], () => 'prompt', undefined, streamSuggest);
+
+    const result = await provider.getSuggestions(['@read'], 0, 5, {
+      signal: ctrl(),
+      onUpdate: (suggestions) => updates.push((suggestions?.items ?? []).map((item) => item.value)),
+    });
+
+    expect(updates).toEqual([['@README.md']]);
+    expect(result?.items.map((item) => item.value)).toEqual(['@README.md', '@docs/readme.md']);
+  });
+
+  it('clears stale preview items when the final frame is empty', async () => {
+    const updates: string[][] = [];
+    const streamSuggest: MentionFileSuggest = async function* () {
+      yield { phase: 'preview', items: [{ path: 'README.md', kind: 'file' }] };
+      yield { phase: 'final', items: [] };
+    };
+    const provider = new FileMentionProvider([], workDir, NO_FD, [], () => 'prompt', undefined, streamSuggest);
+
+    const result = await provider.getSuggestions(['@read'], 0, 5, {
+      signal: ctrl(),
+      onUpdate: (suggestions) => updates.push((suggestions?.items ?? []).map((item) => item.value)),
+    });
+
+    expect(updates).toEqual([['@README.md']]);
+    expect(result).toBeNull();
+  });
+
+  it('returns null instead of local candidates when engine suggestions are unavailable', async () => {
     writeFileSync(join(workDir, 'local-only.ts'), 'local');
     const unavailable = new FileMentionProvider(
       [],
@@ -459,7 +543,9 @@ describe('FileMentionProvider', () => {
       [],
       () => 'prompt',
       undefined,
-      async () => undefined,
+      async function* () {
+        yield* [];
+      },
     );
     const failing = new FileMentionProvider(
       [],
@@ -468,8 +554,9 @@ describe('FileMentionProvider', () => {
       [],
       () => 'prompt',
       undefined,
-      async () => {
-        throw new Error('remote unavailable');
+      async function* () {
+        yield* [];
+        throw new Error('engine unavailable');
       },
     );
 
@@ -477,11 +564,11 @@ describe('FileMentionProvider', () => {
     await expect(failing.getSuggestions(['@local'], 0, 6, { signal: ctrl() })).resolves.toBeNull();
   });
 
-  it('uses a filesystem fallback for @ mentions when fd is not available', async () => {
+  it('uses the unified engine for local @ mentions when fd is not available', async () => {
     mkdirSync(join(workDir, 'src', 'components'), { recursive: true });
     writeFileSync(join(workDir, 'src', 'components', 'Button.tsx'), 'export {};');
     writeFileSync(join(workDir, 'README.md'), 'readme');
-    const provider = new FileMentionProvider([], workDir, NO_FD);
+    const provider = new FileMentionProvider([], workDir, NO_FD, [], () => 'prompt', undefined, engineSuggest(workDir));
 
     const result = await provider.getSuggestions(['@but'], 0, 4, { signal: ctrl() });
 
@@ -490,27 +577,27 @@ describe('FileMentionProvider', () => {
     expect(result!.items.map((item) => item.value)).toContain('@src/components/Button.tsx');
   });
 
-  it('uses the filesystem fallback for additionalDirs when fd is unavailable', async () => {
+  it('uses the unified engine for additionalDirs when fd is unavailable', async () => {
     const extraDir = createExtraDir();
     mkdirSync(join(extraDir, 'src'), { recursive: true });
     writeFileSync(join(extraDir, 'src', 'Additional.ts'), 'export {};');
-    const provider = new FileMentionProvider([], workDir, join(workDir, 'missing-fd'), [extraDir]);
+    const provider = new FileMentionProvider([], workDir, NO_FD, [extraDir], () => 'prompt', undefined, engineSuggest(workDir, [extraDir]));
 
     const result = await provider.getSuggestions(['@add'], 0, 4, { signal: ctrl() });
 
     expect(result).not.toBeNull();
     expect(result!.items.map((item) => item.value)).toContain(
-      `@${join(extraDir, 'src', 'Additional.ts').replaceAll('\\', '/')}`,
+      quotedMention(join(extraDir, 'src', 'Additional.ts')),
     );
   });
 
-  it('redistributes unused fallback scan capacity to additional roots', async () => {
+  it('finds deep matches in additional roots beyond the legacy 2000-entry fallback cap', async () => {
     const extraDir = createExtraDir();
-    for (let i = 0; i < 1500; i++) {
+    for (let i = 0; i < 2500; i++) {
       writeFileSync(join(extraDir, `entry-${i}.ts`), 'export {};');
     }
     writeFileSync(join(extraDir, 'target-needle.ts'), 'export {};');
-    const provider = new FileMentionProvider([], workDir, join(workDir, 'missing-fd'), [extraDir]);
+    const provider = new FileMentionProvider([], workDir, NO_FD, [extraDir], () => 'prompt', undefined, engineSuggest(workDir, [extraDir]));
 
     const result = await provider.getSuggestions(['@target-needle'], 0, '@target-needle'.length, {
       signal: ctrl(),
@@ -518,17 +605,17 @@ describe('FileMentionProvider', () => {
 
     expect(result).not.toBeNull();
     expect(result!.items.map((item) => item.value)).toContain(
-      `@${join(extraDir, 'target-needle.ts').replaceAll('\\', '/')}`,
+      quotedMention(join(extraDir, 'target-needle.ts')),
     );
   });
 
-  it('deduplicates fallback roots equal to cwd before scanning', async () => {
+  it('deduplicates engine roots equal to cwd before scanning', async () => {
     for (let i = 0; i < 1500; i++) {
       writeFileSync(join(workDir, `entry-${i}.ts`), 'export {};');
     }
     mkdirSync(join(workDir, 'deep'));
     writeFileSync(join(workDir, 'deep', 'target-needle.ts'), 'export {};');
-    const provider = new FileMentionProvider([], workDir, join(workDir, 'missing-fd'), [workDir]);
+    const provider = new FileMentionProvider([], workDir, NO_FD, [workDir], () => 'prompt', undefined, engineSuggest(workDir, [workDir]));
 
     const result = await provider.getSuggestions(['@target-needle'], 0, '@target-needle'.length, {
       signal: ctrl(),
@@ -538,14 +625,14 @@ describe('FileMentionProvider', () => {
     expect(result!.items.map((item) => item.value)).toContain('@deep/target-needle.ts');
   });
 
-  it('scans additionalDirs within a shared bounded fallback budget', async () => {
+  it('scans additionalDirs alongside a large cwd', async () => {
     for (let i = 0; i < 2000; i++) {
       writeFileSync(join(workDir, `filler-${i}.ts`), 'export {};');
     }
     const extraDir = createExtraDir();
     mkdirSync(join(extraDir, 'deep'), { recursive: true });
     writeFileSync(join(extraDir, 'deep', 'target-needle.ts'), 'export {};');
-    const provider = new FileMentionProvider([], workDir, join(workDir, 'missing-fd'), [extraDir]);
+    const provider = new FileMentionProvider([], workDir, NO_FD, [extraDir], () => 'prompt', undefined, engineSuggest(workDir, [extraDir]));
 
     const result = await provider.getSuggestions(['@target-needle'], 0, '@target-needle'.length, {
       signal: ctrl(),
@@ -553,7 +640,7 @@ describe('FileMentionProvider', () => {
 
     expect(result).not.toBeNull();
     expect(result!.items.map((item) => item.value)).toContain(
-      `@${join(extraDir, 'deep', 'target-needle.ts').replaceAll('\\', '/')}`,
+      quotedMention(join(extraDir, 'deep', 'target-needle.ts')),
     );
   });
 
@@ -574,7 +661,7 @@ describe('FileMentionProvider', () => {
 
       expect(result).not.toBeNull();
       expect(result!.items.map((item) => item.value)).toContain(
-        `@${join(extraDir, 'deep', 'target-needle.ts').replaceAll('\\', '/')}`,
+        quotedMention(join(extraDir, 'deep', 'target-needle.ts')),
       );
     },
   );
@@ -596,7 +683,7 @@ describe('FileMentionProvider', () => {
 
       expect(result).not.toBeNull();
       expect(result!.items.map((item) => item.value)).toContain(
-        `@${join(extraDir, 'deep', 'target-needle.ts').replaceAll('\\', '/')}`,
+        quotedMention(join(extraDir, 'deep', 'target-needle.ts')),
       );
     },
   );
@@ -607,7 +694,7 @@ describe('FileMentionProvider', () => {
     const extraDir = createExtraDir();
     mkdirSync(join(extraDir, 'src'), { recursive: true });
     writeFileSync(join(extraDir, 'src', 'Additional.ts'), 'export {};');
-    const provider = new FileMentionProvider([], workDir, NO_FD, [extraDir]);
+    const provider = new FileMentionProvider([], workDir, NO_FD, [extraDir], () => 'prompt', undefined, engineSuggest(workDir, [extraDir]));
 
     const cwdResult = await provider.getSuggestions(['@cwd'], 0, 4, { signal: ctrl() });
     expect(cwdResult).not.toBeNull();
@@ -616,22 +703,35 @@ describe('FileMentionProvider', () => {
     const additionalResult = await provider.getSuggestions(['@add'], 0, 4, { signal: ctrl() });
     expect(additionalResult).not.toBeNull();
     expect(additionalResult!.items.map((item) => item.value)).toContain(
-      `@${join(extraDir, 'src', 'Additional.ts').replaceAll('\\', '/')}`,
+      quotedMention(join(extraDir, 'src', 'Additional.ts')),
     );
+  });
+
+  it('describes engine @ mentions by the path they insert: relative in cwd, absolute in additionalDirs', async () => {
+    mkdirSync(join(workDir, 'src'), { recursive: true });
+    writeFileSync(join(workDir, 'src', 'beta.ts'), 'export {};');
+    const extraDir = createExtraDir();
+    writeFileSync(join(extraDir, 'beta-extra.ts'), 'export {};');
+    const provider = new FileMentionProvider([], workDir, NO_FD, [extraDir], () => 'prompt', undefined, engineSuggest(workDir, [extraDir]));
+
+    const result = await provider.getSuggestions(['@beta'], 0, 5, { signal: ctrl() });
+
+    expect(result).not.toBeNull();
+    const described = result!.items.map((item) => [item.label, item.description]);
+    expect(described).toContainEqual(['beta.ts', 'src/beta.ts']);
+    expect(described).toContainEqual(['beta-extra.ts', join(extraDir, 'beta-extra.ts').replaceAll('\\', '/')]);
   });
 
   it('deduplicates cwd and additionalDir candidates by absolute path', async () => {
     const extraDir = join(workDir, 'extra');
     mkdirSync(join(extraDir, 'src'), { recursive: true });
     writeFileSync(join(extraDir, 'src', 'Overlap.ts'), 'export {};');
-    const provider = new FileMentionProvider([], workDir, NO_FD, [extraDir]);
+    const provider = new FileMentionProvider([], workDir, NO_FD, [extraDir], () => 'prompt', undefined, engineSuggest(workDir, [extraDir]));
 
     const result = await provider.getSuggestions(['@overlap'], 0, 8, { signal: ctrl() });
 
     expect(result).not.toBeNull();
-    const overlapItems = result!.items.filter(
-      (item) => item.description === join(extraDir, 'src', 'Overlap.ts').replaceAll('\\', '/'),
-    );
+    const overlapItems = result!.items.filter((item) => item.label === 'Overlap.ts');
     expect(overlapItems).toHaveLength(1);
     expect(overlapItems[0]?.value).toBe('@extra/src/Overlap.ts');
   });
@@ -650,13 +750,48 @@ describe('FileMentionProvider', () => {
     },
   );
 
-  it('filesystem fallback ranks match quality before gitignored status and excludes .git', async () => {
+  it('matches @ file mentions regardless of query case and prefers exact-case matches within the same tier', async () => {
+    for (const name of [
+      'addUser.ts',
+      'AddUserService.java',
+      'UserController.java',
+      'UserAccount.ts',
+      'userAccountHelper.ts',
+    ]) {
+      writeFileSync(join(workDir, name), '');
+    }
+
+    const fdPaths = IS_FD_INSTALLED ? [FD_PATH!] : [];
+    const providers = [
+      ...fdPaths.map((fdPath) => new FileMentionProvider([], workDir, fdPath)),
+      new FileMentionProvider([], workDir, NO_FD, [], () => 'prompt', undefined, engineSuggest(workDir)),
+    ];
+    for (const provider of providers) {
+      const add = await provider.getSuggestions(['@Add'], 0, 4, { signal: ctrl() });
+      const addValues = add?.items.map((item) => item.value) ?? [];
+      expect(addValues).toContain('@addUser.ts');
+      expect(addValues).toContain('@AddUserService.java');
+      expect(addValues.indexOf('@AddUserService.java')).toBeLessThan(addValues.indexOf('@addUser.ts'));
+
+      const upper = await provider.getSuggestions(['@User'], 0, 5, { signal: ctrl() });
+      const upperValues = upper?.items.map((item) => item.value) ?? [];
+      expect(upperValues).toContain('@UserAccount.ts');
+      expect(upperValues).toContain('@userAccountHelper.ts');
+      expect(upperValues.indexOf('@UserAccount.ts')).toBeLessThan(upperValues.indexOf('@userAccountHelper.ts'));
+
+      const lower = await provider.getSuggestions(['@user'], 0, 5, { signal: ctrl() });
+      const lowerValues = lower?.items.map((item) => item.value) ?? [];
+      expect(lowerValues.indexOf('@userAccountHelper.ts')).toBeLessThan(lowerValues.indexOf('@UserAccount.ts'));
+    }
+  });
+
+  it('engine-backed @ mentions rank match quality before gitignored status and exclude .git', async () => {
     expect(spawnSync('git', ['init', '--quiet'], { cwd: workDir }).status).toBe(0);
     mkdirSync(join(workDir, 'src'));
     writeFileSync(join(workDir, '.gitignore'), 'ignored.ts\n');
     writeFileSync(join(workDir, 'kept.ts'), 'kept');
     writeFileSync(join(workDir, 'ignored.ts'), 'ignored');
-    const provider = new FileMentionProvider([], workDir, NO_FD);
+    const provider = new FileMentionProvider([], workDir, NO_FD, [], () => 'prompt', undefined, engineSuggest(workDir));
 
     const result = await provider.getSuggestions(['@ts'], 0, 3, { signal: ctrl() });
 
@@ -673,10 +808,10 @@ describe('FileMentionProvider', () => {
     expect(exact?.items[0]?.value).toBe('@.tmp/');
   });
 
-  it('uses the filesystem fallback for an unclosed quoted @ mention', async () => {
+  it('completes an unclosed quoted @ mention through the engine', async () => {
     mkdirSync(join(workDir, 'actions'));
     mkdirSync(join(workDir, 'activity'));
-    const provider = new FileMentionProvider([], workDir, NO_FD);
+    const provider = new FileMentionProvider([], workDir, NO_FD, [], () => 'prompt', undefined, engineSuggest(workDir));
 
     const result = await provider.getSuggestions(['@"ac'], 0, 4, { signal: ctrl() });
 
@@ -687,9 +822,9 @@ describe('FileMentionProvider', () => {
     );
   });
 
-  it('filesystem fallback quotes paths with spaces', async () => {
+  it('quotes @ mention paths with spaces', async () => {
     mkdirSync(join(workDir, 'my folder'));
-    const provider = new FileMentionProvider([], workDir, NO_FD);
+    const provider = new FileMentionProvider([], workDir, NO_FD, [], () => 'prompt', undefined, engineSuggest(workDir));
 
     const result = await provider.getSuggestions(['@my'], 0, 3, { signal: ctrl() });
 
@@ -697,10 +832,10 @@ describe('FileMentionProvider', () => {
     expect(result!.items.map((item) => item.value)).toContain('@"my folder/"');
   });
 
-  it('filesystem fallback does not recurse into symlinked directories', async () => {
+  it('does not recurse into symlinked directories during @ mention', async () => {
     writeFileSync(join(workDir, 'target.txt'), 'target');
     symlinkSync('.', join(workDir, 'current'), 'dir');
-    const provider = new FileMentionProvider([], workDir, NO_FD);
+    const provider = new FileMentionProvider([], workDir, NO_FD, [], () => 'prompt', undefined, engineSuggest(workDir));
 
     const result = await provider.getSuggestions(['@target'], 0, 7, { signal: ctrl() });
 
@@ -929,7 +1064,7 @@ describe('FileMentionProvider', () => {
       writeFileSync(join(workDir, 'normal.txt'), '');
 
       const provider = new FileMentionProvider([], workDir, NO_FD, [], () => 'bash');
-      const text = `cd ${workDir}/`;
+      const text = `cd "${workDir}/`;
       const result = await provider.getSuggestions([text], 0, text.length, {
         signal: ctrl(),
         force: true,
@@ -948,7 +1083,7 @@ describe('FileMentionProvider', () => {
       writeFileSync(join(workDir, '.dotfile'), '');
 
       const provider = new FileMentionProvider([], workDir, NO_FD, [], () => 'prompt');
-      const text = `cd ${workDir}/`;
+      const text = `cd "${workDir}/`;
       const result = await provider.getSuggestions([text], 0, text.length, {
         signal: ctrl(),
         force: true,
@@ -959,6 +1094,33 @@ describe('FileMentionProvider', () => {
       expect(labels).toContain('.hidden/');
       expect(labels).toContain('.dotfile');
     });
+  });
+
+  describe('native absolute path completion', () => {
+    it.each(['bash', 'prompt'] as const)(
+      'completes absolute paths written with native separators or forward slashes in %s mode',
+      async (mode) => {
+        mkdirSync(join(workDir, 'visible'));
+        writeFileSync(join(workDir, 'visible', 'notes.md'), '');
+        const slashWorkDir = workDir.replaceAll('\\', '/');
+        const provider = new FileMentionProvider([], workDir, NO_FD, [], () => mode);
+        const cases = [
+          { prefix: `${workDir}${sep}`, value: `"${slashWorkDir}/visible/"` },
+          { prefix: `${slashWorkDir}/`, value: `"${slashWorkDir}/visible/"` },
+          { prefix: `${workDir}${sep}vis`, value: `"${slashWorkDir}/visible/"` },
+          { prefix: `${workDir}${sep}visible${sep}no`, value: `"${slashWorkDir}/visible/notes.md"` },
+        ];
+
+        for (const { prefix, value } of cases) {
+          const text = `cd "${prefix}`;
+          const result = await provider.getSuggestions([text], 0, text.length, {
+            signal: ctrl(),
+            force: true,
+          });
+          expect(result?.items.map((item) => item.value), text).toEqual([value]);
+        }
+      },
+    );
   });
 
   describe('bash-mode path applyCompletion', () => {
@@ -1075,6 +1237,62 @@ describe('FileMentionProvider', () => {
 
       expect(getArgumentCompletions).toHaveBeenCalled();
       expect(result?.items.map((item) => item.label)).toContain('shared/');
+    });
+  });
+
+  describe('skill order', () => {
+    function orderedProvider(): FileMentionProvider {
+      const commands = [
+        { name: 'skill:review', description: 'Review', isSkill: true, skillSource: 'project' as const, workspaceDir: '/work/zeta', skillPath: '/work/zeta/review/SKILL.md' },
+        { name: 'skill:review', description: 'Review', isSkill: true, skillSource: 'project' as const, workspaceDir: '/work/alpha', skillPath: '/work/alpha/review/SKILL.md' },
+        { name: 'check-docs', description: 'Docs', isSkill: true, skillSource: 'builtin' as const, skillPath: 'builtin://check-docs' },
+        { name: 'skill:lint', description: 'Lint', isSkill: true, skillSource: 'project' as const, workspaceDir: workDir, skillPath: `${workDir}/lint/SKILL.md` },
+        { name: 'plan', description: 'Toggle plan mode' },
+        { name: 'skill:brainstorm', description: 'Brainstorm', isSkill: true, skillSource: 'user' as const, skillPath: '/home/skills/brainstorm/SKILL.md' },
+        { name: 'skill:agent-browser', description: 'Browse', isSkill: true, skillSource: 'extra' as const, skillPath: '/extra/agent-browser/SKILL.md' },
+      ];
+      return new FileMentionProvider(
+        commands,
+        workDir,
+        NO_FD,
+        [],
+        () => 'prompt',
+        new Set(commands.filter((command) => command.isSkill === true).map((command) => command.name)),
+      );
+    }
+
+    function emptyQueryOrder(): string[] {
+      return [
+        `${workDir}/lint/SKILL.md`,
+        '/work/alpha/review/SKILL.md',
+        '/work/zeta/review/SKILL.md',
+        '/extra/agent-browser/SKILL.md',
+        '/home/skills/brainstorm/SKILL.md',
+        'builtin://check-docs',
+      ];
+    }
+
+    it('lists commands first, then skills by source group with the current folder first', async () => {
+      const result = await orderedProvider().getSuggestions(['/'], 0, 1, { signal: ctrl() });
+
+      expect(result?.items[0]?.value).toBe('plan');
+      expect(result?.items.slice(1).map((item) => item.data?.['skillPath'])).toEqual(emptyQueryOrder());
+    });
+
+    it('orders inline skill suggestions the same way', async () => {
+      const line = 'hello /';
+      const result = await orderedProvider().getSuggestions([line], 0, line.length, { signal: ctrl() });
+
+      expect(result?.items.map((item) => item.data?.['skillPath'])).toEqual(emptyQueryOrder());
+    });
+
+    it('keeps the server default variant first once a query is typed', async () => {
+      const result = await orderedProvider().getSuggestions(['/skill:review'], 0, 13, { signal: ctrl() });
+
+      expect(result?.items.map((item) => item.data?.['skillPath'])).toEqual([
+        '/work/zeta/review/SKILL.md',
+        '/work/alpha/review/SKILL.md',
+      ]);
     });
   });
 

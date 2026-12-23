@@ -22,6 +22,7 @@ import {
   wireRecordPersistenceServices,
   type TestkitAgentFixtures,
 } from '../../harness';
+import { waitForPrompt } from './stubs';
 
 function indexOfRecord(records: readonly WireRecord[], type: string, from = 0): number {
   return records.findIndex((record, index) => index >= from && record.type === type);
@@ -34,7 +35,7 @@ describe('committed turn.ended boundary subscribers (testkit engine)', () => {
   );
 
   test(
-    'commits token counting, interaction cancellation, and swarm auto-exit between turn.ended and prompt.completed',
+    'commits interaction cancellation and swarm auto-exit between turn.ended and prompt.completed',
     async ({ agent, model }) => {
       await agent.restorePersisted();
       const loop = agent.get(IAgentLoopService);
@@ -43,23 +44,23 @@ describe('committed turn.ended boundary subscribers (testkit engine)', () => {
       swarm.enter('task');
 
       let interactionId = '';
-      const enqueueOnFinalStep = loop.hooks.onDidFinishStep.register(
-        'test-enqueue-interaction',
-        async (ctx, next) => {
-          if (interactionId === '') {
-            interactionId = interactions.enqueue({
-              kind: 'question',
-              payload: { questions: [] },
-              tags: {
-                [INTERACTION_TAG_AGENT_ID]: 'main',
-                [INTERACTION_TAG_SESSION_ID]: sessionId,
-                turnId: ctx.turnId,
-              },
-            }).id;
-          }
-          await next();
+      const enqueueOnFinalStep = loop.addLoopHook({
+        id: 'test-enqueue-interaction',
+        point: 'step.stopping',
+        blocking: false,
+        hook: (ctx) => {
+          if (interactionId !== '') return;
+          interactionId = interactions.enqueue({
+            kind: 'question',
+            payload: { questions: [] },
+            tags: {
+              [INTERACTION_TAG_AGENT_ID]: 'main',
+              [INTERACTION_TAG_SESSION_ID]: sessionId,
+              turnId: ctx.turnId,
+            },
+          }).id;
         },
-      );
+      });
       try {
         model.script(say('answer'));
         await agent.rpc.prompt({ input: [{ type: 'text', text: 'run turn' }] });
@@ -78,20 +79,19 @@ describe('committed turn.ended boundary subscribers (testkit engine)', () => {
       const records = persistence.records;
       const turnEnded = indexOfRecord(records, 'turn.ended');
       const promptCompleted = indexOfRecord(records, 'prompt.completed');
-      const tokenRecorded = indexOfRecord(records, 'token_counting.turn_recorded');
       const interactionResolved = indexOfRecord(records, 'interaction.resolved');
       const swarmExited = indexOfRecord(records, 'swarm_mode.exit');
 
       expect(turnEnded).toBeGreaterThanOrEqual(0);
       expect(promptCompleted).toBeGreaterThan(turnEnded);
-      for (const derived of [tokenRecorded, interactionResolved, swarmExited]) {
+      expect(indexOfRecord(records, 'token_counting.turn_recorded')).toBe(-1);
+      for (const derived of [interactionResolved, swarmExited]) {
         expect(derived).toBeGreaterThan(turnEnded);
         expect(derived).toBeLessThan(promptCompleted);
       }
       expect(records.slice(turnEnded, promptCompleted + 1).map((record) => record.type)).toEqual([
         'turn.ended',
         'interaction.resolved',
-        'token_counting.turn_recorded',
         'swarm_mode.exit',
         'prompt.completed',
       ]);
@@ -160,8 +160,7 @@ describe('goal continuation at the committed turn.ended boundary (testkit engine
       const secondCompleted = indexOfRecord(records, 'prompt.completed', firstCompleted + 1);
 
       expect(firstCompleted).toBeGreaterThan(firstEnded);
-      expect(indexOfRecord(records, 'token_counting.turn_recorded')).toBeGreaterThan(firstEnded);
-      expect(indexOfRecord(records, 'token_counting.turn_recorded')).toBeLessThan(firstCompleted);
+      expect(indexOfRecord(records, 'token_counting.turn_recorded')).toBe(-1);
       expect(secondPrompt).toBeGreaterThan(firstCompleted);
       expect(secondEnded).toBeGreaterThan(secondPrompt);
       expect(secondCompleted).toBeGreaterThan(secondEnded);
@@ -177,19 +176,20 @@ describe('gate-blocked prompt during an active goal (testkit engine)', () => {
     testkitAgentFixtures(wireRecordPersistenceServices(persistence), swarmServices(async () => [])),
   );
 
-  test('leaves the goal active and writes no turn.ended when a prompt is gate-blocked', async ({ agent }) => {
+  test('leaves the goal active and closes a gate-blocked turn with a blocked turn.ended that carries its prompt id but no prompt text', async ({ agent }) => {
     await agent.restorePersisted();
     const loop = agent.get(IAgentLoopService);
     const goals = agent.get(IAgentGoalService);
     await goals.createGoal({ objective: 'stay active when blocked' });
 
-    const gate = loop.hooks.onBeforeSubmitPrompt.register('test-gate-block', async (ctx, next) => {
-      ctx.block = true;
-      await next();
+    const gate = loop.addLoopHook({
+      id: 'test-gate-block',
+      point: 'turn.starting',
+      hook: () => ({ type: 'blocked' as const, cause: { by: 'prompt', reason: 'blocked' } }),
     });
     try {
-      await loop.submit({ input: [{ type: 'text', text: 'blocked' }], promptId: 'blocked-goal-turn' });
-      await expect(loop.waitPrompt('blocked-goal-turn', 'settled')).resolves.toMatchObject({
+      loop.submit({ role: 'user', content: [{ type: 'text', text: 'blocked' }], attributes: { promptId: 'blocked-goal-turn', origin: { kind: 'user' } } });
+      await expect(waitForPrompt(loop, 'blocked-goal-turn', 'settled')).resolves.toMatchObject({
         state: 'blocked',
       });
     } finally {
@@ -198,7 +198,17 @@ describe('gate-blocked prompt during an active goal (testkit engine)', () => {
     await agent.wire.flush();
 
     expect(goals.getGoal().goal?.status).toBe('active');
-    expect(indexOfRecord(persistence.records, 'turn.ended')).toBe(-1);
+    const endedIndex = indexOfRecord(persistence.records, 'turn.ended');
+    expect(endedIndex).toBeGreaterThan(-1);
+    expect(persistence.records[endedIndex]).toMatchObject({
+      reason: 'blocked',
+      error: { code: 'prompt.blocked' },
+      continuation: 'none',
+      promptIds: ['blocked-goal-turn'],
+    });
+    expect(indexOfRecord(persistence.records, 'prompt.completed')).toBeGreaterThan(endedIndex);
+    expect(indexOfRecord(persistence.records, 'turn.prompt')).toBe(-1);
+    expect(indexOfRecord(persistence.records, 'context.append_message')).toBe(-1);
     expect(indexOfRecord(persistence.records, 'token_counting.turn_recorded')).toBe(-1);
   });
 });

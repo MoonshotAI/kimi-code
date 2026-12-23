@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { FakeModelClosedError, FakeModelVerificationError, TestkitError } from '#/errors';
 import { deferred } from '#/fixtures/wait';
+import { requestCost } from '#/model/cost';
 import { createFakeModel, type FakeModel } from '#/model/fake-model';
 import {
   after,
@@ -27,7 +28,7 @@ import {
   thinkSigned,
   withUsage,
 } from '#/model/steps';
-import { agent, bash, exitPlanMode, read, taskStop, todoList, updateGoal } from '#/model/tools';
+import { agent, bash, exitPlanMode, read, taskStop, todoList, updateGoal, write, writePlan } from '#/model/tools';
 import type { ModelRequest, ReplyStep, StepContext } from '#/model/types';
 import { historyFeatures } from '#/model/view';
 
@@ -68,6 +69,65 @@ function contentOf(chunks: readonly ChatCompletionChunk[]): string {
 }
 
 describe('replies', () => {
+  it('records when each complete request starts being handled', async () => {
+    const model = fakeModel();
+    model.script(say('first'), say('second'));
+    const messages: ChatCompletionMessageParam[] = [];
+    const before = performance.now();
+    for (const prompt of ['first', 'second']) {
+      messages.push({ role: 'user', content: prompt });
+      const response = await model.fetch('http://testkit.invalid/v1/chat/completions', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ model: 'testkit-model', messages, tools: TOOLS }),
+      });
+      await response.text();
+      messages.push({ role: 'assistant', content: prompt });
+    }
+    const after = performance.now();
+    const first = model.request(0);
+    const second = model.request(1);
+    expect(first.receivedAt).toBeGreaterThanOrEqual(before);
+    expect(second.receivedAt).toBeGreaterThanOrEqual(first.receivedAt);
+    expect(after).toBeGreaterThanOrEqual(second.receivedAt);
+    model.verify();
+  });
+
+  it('records when the reply to a request starts and when the request settles, on the same clock', async () => {
+    const model = fakeModel();
+    model.script(say('done'), held('wait', say('late')));
+    await collect(clientOf(model));
+    const finished = model.request(0);
+    expect(finished.replyStartedAt).toBeGreaterThanOrEqual(finished.receivedAt);
+    expect(finished.settledAt).toBeGreaterThanOrEqual(finished.replyStartedAt ?? Number.POSITIVE_INFINITY);
+    const controller = new AbortController();
+    const reading = collect(clientOf(model), undefined, { signal: controller.signal });
+    await model.hold('wait').reached();
+    const waiting = model.request(1);
+    expect(waiting.replyStartedAt).toBeGreaterThanOrEqual(waiting.receivedAt);
+    expect(waiting.settledAt).toBeUndefined();
+    const aborted = performance.now();
+    controller.abort();
+    await expect(reading).rejects.toThrow();
+    await expect.poll(() => model.request(1).state).toBe('aborted');
+    expect(model.request(1).settledAt).toBeGreaterThanOrEqual(aborted);
+    model.verify();
+  });
+
+  it('reports streamed units in request order only after reaching the transport', async () => {
+    const seen: number[][] = [];
+    const model = fakeModel({ onStreamUnit(request, unit) { seen.push([request.index, unit]); } });
+    model.script(say(['one', 'two']), held('pause', say(['three', 'four']), 1));
+    await collect(clientOf(model));
+    const reading = collect(clientOf(model));
+    await model.hold('pause').reached();
+    expect(seen).toEqual([[0, 0], [0, 1], [1, 0]]);
+    model.hold('pause').release();
+    expect(contentOf(await reading)).toBe('threefour');
+    expect(seen).toEqual([[0, 0], [0, 1], [1, 0], [1, 1]]);
+    model.verify();
+  });
+
   it('streams text chunks with a stop finish reason and usage', async () => {
     const model = fakeModel();
     model.script(withUsage({ input: 7, output: 3, cacheRead: 5 }, say(['Hel', 'lo'])));
@@ -478,6 +538,24 @@ describe('requests', () => {
     model.verify();
   });
 
+  it('measures the system prompt, the tool definitions and the messages of a request apart', async () => {
+    const model = fakeModel();
+    model.script(say('ok'));
+    const system: ChatCompletionMessageParam = { role: 'system', content: 'You are a test.' };
+    const user: ChatCompletionMessageParam = { role: 'user', content: 'hello' };
+    await collect(clientOf(model), [system, user]);
+    const request = model.request(0);
+    expect(requestCost(request)).toEqual({
+      lane: 'main',
+      bytes: Buffer.byteLength(request.rawBody),
+      systemBytes: Buffer.byteLength(JSON.stringify(system)),
+      toolCount: 1,
+      toolBytes: Buffer.byteLength(JSON.stringify(TOOLS[0])),
+      messageCount: 1,
+      messageBytes: Buffer.byteLength(JSON.stringify(user)),
+    });
+  });
+
   it('names the kinds of history items a request carries', async () => {
     const model = fakeModel();
     model.script(say('ok'));
@@ -515,23 +593,23 @@ describe('requests', () => {
   it('checks every request for malformed message sequences', async () => {
     const model = fakeModel();
     model.script(say('ok'));
-    await collect(clientOf(model), [
+    await expect(collect(clientOf(model), [
       { role: 'user', content: 'run it' },
       { role: 'assistant', content: '', tool_calls: [{ id: 'c1', type: 'function', function: { name: 'Bash', arguments: '{}' } }] },
       { role: 'user', content: 'too early' },
-    ]);
+    ])).rejects.toMatchObject({ status: 400, message: expect.stringContaining('did not have response messages: c1') });
     expect(() => model.verify()).toThrow(/messages\[2\] \(user\) arrives before the results of tool calls c1/);
   });
 
   it.each(['system', 'developer'] as const)('reports an intervening %s message before a tool result', async (role) => {
     const model = fakeModel();
     model.script(say('ok'));
-    await collect(clientOf(model), [
+    await expect(collect(clientOf(model), [
       { role: 'user', content: 'run' },
       { role: 'assistant', tool_calls: [{ id: 'c1', type: 'function', function: { name: 'Bash', arguments: '{}' } }] },
       { role, content: 'An instruction.' },
       { role: 'tool', tool_call_id: 'c1', content: 'done' },
-    ]);
+    ])).rejects.toMatchObject({ status: 400 });
     expect(() => model.verify()).toThrow(/messages\[2\] \(system\) arrives before the results of tool calls c1/);
     expect(model.request(0).view.system).toBe('An instruction.');
     expect(model.request(0).view.messages.map((message) => message.role)).toEqual(['user', 'assistant', 'tool']);
@@ -603,6 +681,30 @@ describe('requests', () => {
     ]);
   });
 
+  it('writes the plan to the plan file that the latest reminder names', async () => {
+    const model = fakeModel();
+    model.script(say('Planning.'));
+    await collect(clientOf(model), [
+      { role: 'user', content: 'Plan it.\n<system-reminder>\nPlan mode is active.\n\nPlan file: /plans/first.md\n</system-reminder>' },
+      { role: 'assistant', content: 'Noted.' },
+      { role: 'user', content: '<system-reminder>\nPlan mode is still active.\n\nPlan file: /plans/second.md\n</system-reminder>' },
+    ]);
+    const [request] = model.requests();
+    if (request === undefined) throw new Error('the model recorded no request');
+    const context: StepContext = { lane: 'main', call: 0, signal: new AbortController().signal };
+    expect(await writePlan('# Plan\n')(request, context)).toEqual(write({ path: '/plans/second.md', content: '# Plan\n' }));
+  });
+
+  it('refuses to write a plan when no reminder names a plan file', async () => {
+    const model = fakeModel();
+    model.script(say('Hello.'));
+    await collect(clientOf(model));
+    const [request] = model.requests();
+    if (request === undefined) throw new Error('the model recorded no request');
+    const context: StepContext = { lane: 'main', call: 0, signal: new AbortController().signal };
+    expect(() => writePlan('# Plan\n')(request, context)).toThrow(/found no "Plan file: <path>" line/);
+  });
+
   it('waits for requests by index or predicate with a clear timeout', async () => {
     const model = fakeModel();
     model.script(say('a'));
@@ -633,6 +735,14 @@ describe('closing and unsendable responses', () => {
       signal,
     });
   }
+
+  it('writes tool arguments with spaces on request and leaves raw arguments alone', async () => {
+    const model = fakeModel({ spacedArguments: true });
+    model.script(batch(call('Bash', { command: 'a\n  b', paths: ['x', 'y'] }, { invalid: true }), call('Bash', {}, { rawArguments: '{"command":"ls"}' })));
+    const response = await postChat(model.fetch, chatUrl);
+    const body = (await response.json()) as { choices: { message: { tool_calls: { function: { arguments: string } }[] } }[] };
+    expect(body.choices[0]?.message.tool_calls.map((toolCall) => toolCall.function.arguments)).toEqual(['{ "command": "a\\n  b", "paths": [ "x", "y" ] }', '{"command":"ls"}']);
+  });
 
   it('passes the fetch cancellation reason to a pending scripted reply', async () => {
     const model = fakeModel();

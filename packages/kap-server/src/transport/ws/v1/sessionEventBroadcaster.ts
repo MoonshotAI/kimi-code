@@ -27,6 +27,7 @@ import {
   ISessionIndex,
   ISessionManager,
   ISessionMetadata,
+  ISessionStateService,
   IProjectService,
   followSessionLifecycles,
   isVisibleToClient,
@@ -36,6 +37,7 @@ import {
   getLiveSessionById,
   missingConfiguredModelAlias,
   resumeSessionById,
+  sessionMetadataDataKey,
   interactions,
   toDisposable,
 } from '@moonshot-ai/agent-core-v2';
@@ -63,15 +65,16 @@ import {
   approvalExpiresAt,
   interactionAgentId,
   interactionOutcome,
-} from '../../../protocol/interaction-wire';
-import { toWireQuestion } from '../../../protocol/question-wire';
+} from '../../../services/conversation/interactionWire';
+import { toWireQuestion } from '../../../services/conversation/questionWire';
 import type { AgentFeedMessage } from '../../../protocol/ws-agent';
 import type { TaskEventMessage, TaskListMessage } from '../../../protocol/ws-task';
 import { toConfigResponse } from '../../../routes/config';
-import { resolveSessionFacts, toWireSession, type SessionFacts, type SessionWireFields } from '../../../routes/sessions';
+import { CLOSED_SESSION_FACTS, resolveSessionFacts, toWireSession, type SessionFacts, type SessionWireFields } from '../../../routes/sessions';
 import type { SessionWorktreeService } from '../../../services/worktrees/sessionWorktreeService';
 import { toWireWorkspace } from '../../../routes/workspaces';
-import type { ConversationEvent, ConversationFeed } from '../../../services/conversation/conversationFeed';
+import type { ConversationFeed, FeedEvent } from '../../../services/conversation/conversationFeed';
+import type { ModelContextMessage } from '../../../services/conversation/modelContext';
 import type {
   ConversationFeedCreated,
   ConversationService,
@@ -98,7 +101,8 @@ export type BroadcastFrame =
   | TaskEventMessage
   | TaskListMessage
   | AgentFeedMessage
-  | ConversationMessage;
+  | ConversationMessage
+  | ModelContextMessage;
 
 export interface BroadcastTarget {
   readonly viaHostBridge?: boolean;
@@ -117,13 +121,19 @@ interface SessionState {
 
 interface AgentSubscription {
   generation: number;
+  debugContext: boolean;
   conversation?: ConversationAttachment;
 }
 
 interface ConversationAttachment {
   readonly feed: ConversationFeed;
   readonly listener: IDisposable;
-  pending?: ConversationEvent[];
+  readonly debugContext: boolean;
+  pending?: FeedEvent[];
+}
+
+export interface SessionSubscribeOptions {
+  readonly debugContext?: boolean;
 }
 
 interface WorkTracker {
@@ -145,6 +155,16 @@ function releaseConversation(subscription: AgentSubscription): void {
   subscription.generation += 1;
   subscription.conversation?.listener.dispose();
   subscription.conversation = undefined;
+}
+
+function isAgentRegistered(session: ISessionScopeHandle, agentId: string): boolean {
+  try {
+    const states: ISessionStateService | undefined = session.accessor.get(ISessionStateService);
+    if (!states?.has(sessionMetadataDataKey)) return false;
+    return states.get(sessionMetadataDataKey)?.agents?.[agentId] !== undefined;
+  } catch {
+    return false;
+  }
 }
 
 const AGENT_STATE_CONFIG_DOMAINS = new Set(['models', 'providers']);
@@ -240,6 +260,7 @@ export class SessionEventBroadcaster {
     target: BroadcastTarget,
     agentIds: readonly string[],
     accepted?: () => void,
+    options: SessionSubscribeOptions = {},
   ): Promise<void> {
     let session: ISessionScopeHandle | undefined;
     try {
@@ -265,9 +286,17 @@ export class SessionEventBroadcaster {
       state.targets.set(target, agents);
     }
     const added: string[] = [];
+    const debugContext = options.debugContext === true;
     for (const agentId of agentIds) {
-      if (agents.has(agentId)) continue;
-      agents.set(agentId, { generation: 0 });
+      const existing = agents.get(agentId);
+      if (existing !== undefined) {
+        if (existing.debugContext !== debugContext) {
+          releaseConversation(existing);
+          existing.debugContext = debugContext;
+        }
+        continue;
+      }
+      agents.set(agentId, { generation: 0, debugContext });
       added.push(agentId);
     }
     accepted?.();
@@ -334,11 +363,13 @@ export class SessionEventBroadcaster {
     }
     if (!current() || subscription.conversation?.feed === feed) return;
     subscription.conversation?.listener.dispose();
+    const forward = (event: FeedEvent): void => {
+      this.forwardConversation(state, target, agentId, attachment, event);
+    };
     const attachment: ConversationAttachment = {
       feed,
-      listener: feed.subscribe((event) => {
-        this.forwardConversation(state, target, agentId, attachment, event);
-      }),
+      debugContext: subscription.debugContext,
+      listener: subscription.debugContext ? feed.subscribeWithModelContext(forward) : feed.subscribe(forward),
     };
     subscription.conversation = attachment;
     await this.sendPage(state, target, agentId, attachment);
@@ -370,7 +401,7 @@ export class SessionEventBroadcaster {
     target: BroadcastTarget,
     agentId: string,
     attachment: ConversationAttachment,
-    event: ConversationEvent,
+    event: FeedEvent,
   ): void {
     if (state.targets.get(target)?.get(agentId)?.conversation !== attachment) return;
     if (attachment.pending !== undefined) attachment.pending.push(event);
@@ -383,9 +414,11 @@ export class SessionEventBroadcaster {
     agentId: string,
     attachment: ConversationAttachment,
   ): Promise<void> {
-    const pending: ConversationEvent[] = [];
+    const pending: FeedEvent[] = [];
     attachment.pending = pending;
-    const page = await attachment.feed.page(undefined, CONVERSATION_PAGE_TURNS);
+    const page = attachment.debugContext
+      ? await attachment.feed.page(undefined, CONVERSATION_PAGE_TURNS, { debugContext: true })
+      : await attachment.feed.page(undefined, CONVERSATION_PAGE_TURNS);
     if (state.targets.get(target)?.get(agentId)?.conversation !== attachment) return;
     attachment.pending = undefined;
     try {
@@ -398,6 +431,12 @@ export class SessionEventBroadcaster {
       });
     } catch {
     }
+    if (attachment.debugContext) {
+      const snapshot = attachment.feed.modelContextSnapshot();
+      if (snapshot.system_prompt !== undefined || snapshot.tools !== undefined) {
+        this.sendConversation(target, state.sessionId, agentId, { type: 'model_context.snapshot', ...snapshot });
+      }
+    }
     for (const event of pending) this.sendConversation(target, state.sessionId, agentId, event);
   }
 
@@ -405,7 +444,7 @@ export class SessionEventBroadcaster {
     target: BroadcastTarget,
     sessionId: string,
     agentId: string,
-    event: ConversationEvent,
+    event: FeedEvent,
   ): void {
     try {
       target.send({
@@ -413,7 +452,7 @@ export class SessionEventBroadcaster {
         session_id: sessionId,
         agent_id: agentId,
         event_created_at: new Date().toISOString(),
-      } as ConversationMessage);
+      } as BroadcastFrame);
     } catch {
     }
   }
@@ -509,6 +548,9 @@ export class SessionEventBroadcaster {
         });
         return toDisposable(() => subscription?.dispose());
       },
+      undefined,
+      this.opts.logger,
+      (agentId) => isAgentRegistered(session, agentId),
     );
     state.tasks = tasks;
     state.agents = agentStates;
@@ -633,7 +675,7 @@ export class SessionEventBroadcaster {
             const ctx = live.accessor.get(ISessionContext);
             summary = {
               id: meta.id,
-              workspaceId: ctx.workspaceId,
+              projectId: ctx.workspaceId,
               cwd: metadata.effectiveCwd,
               environmentId: meta.environmentId,
               environmentCwd: meta.environmentCwd,
@@ -644,6 +686,7 @@ export class SessionEventBroadcaster {
               archived: meta.archived,
               archivedAt: meta.archivedAt,
               custom: meta.custom,
+              lastTurnReason: meta.lastTurnReason,
               clientKind: meta.clientKind,
               visibility: meta.visibility,
             };
@@ -656,14 +699,14 @@ export class SessionEventBroadcaster {
         | (SessionWireFields & { cwd?: string })
         | undefined;
       if (summary === undefined) return undefined;
-      const cwd = summary.cwd ?? (await this.opts.core.accessor.get(IProjectService).get(summary.workspaceId))?.root;
+      const cwd = summary.cwd ?? (await this.opts.core.accessor.get(IProjectService).get(summary.projectId))?.root;
       if (cwd === undefined) return undefined;
       await this.opts.worktrees?.refreshFacts([summary]);
-      const workspaceRoot = await workspaceRootOf(this.opts.core, summary.workspaceId);
+      const workspaceRoot = await workspaceRootOf(this.opts.core, summary.projectId);
       session = toWireSession(
         { ...summary, workspaceRoot },
         cwd,
-        factsOverride ?? resolveSessionFacts(this.opts.core, sessionId),
+        factsOverride ?? (change === 'archived' ? CLOSED_SESSION_FACTS : resolveSessionFacts(this.opts.core, sessionId)),
       );
     }
     if (change === 'archived') {
@@ -976,6 +1019,7 @@ function interactionMessage(
         tool_name: request.toolName,
         action: request.action,
         tool_input_display: request.display,
+        approval_detail: request.approvalDetail,
         expires_at: approvalExpiresAt(interaction),
       },
       response:

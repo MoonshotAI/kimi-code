@@ -67,8 +67,8 @@ const repo = {
   [CONFIG_MANIFEST]: lines(
     '# Index (2 sections · 1 overlay(s))',
     '#   loopControl  src/agent/loop/configSection.ts',
-    '#   thinking     src/app/kosongConfig/configSection.ts',
-    '#   (overlay) kimiModelEnvOverlay  src/app/kosongConfig/envOverlay.ts',
+    '#   thinking     src/features/providerCatalog/config/configSection.ts',
+    '#   (overlay) kimiModelEnvOverlay  src/features/providerCatalog/config/envOverlay.ts',
     '',
     '# ####',
   ),

@@ -1,13 +1,15 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { createAssistantMessage, createUserMessage, extractText, type Message } from '#/llm/message';
+import { createAssistantMessage, createUserMessage, extractText, type Message, type ToolCall } from '#/llm/message';
 import type { LlmRunControl } from '#/llm/policy/policy';
 import type { LlmRequest } from '#/llm/request';
 import { contentsOf, mergeFields, requesterContents, type LlmDimension, type LlmRequestPart, type LlmRequester } from '#/llm/requester';
 import type { LlmOutcome } from '#/llm/response';
-import type { LoopToolExecutor } from '#/loop/create-loop';
+import { emptyUsage } from '#/llm/usage';
+import type { LoopToolContext, LoopToolExecutor } from '#/loop/create-loop';
 import type { LoopEmitted } from '#/loop/contract/emitted';
 import { createLoop, type FullLoopLlmRequester } from '#/loop/index';
+import { ToolExecutor } from '#/tool/tool-executor';
 
 type Fields = Readonly<Record<string, unknown>>;
 type Generate = (request: LlmRequest, control: LlmRunControl) => LlmOutcome | Promise<LlmOutcome>;
@@ -25,7 +27,8 @@ function fullRequester(generate: Generate, filled: LlmRequestPart = {}): FullLoo
 }
 
 function done(text: string): LlmOutcome {
-  return { type: 'done', message: createAssistantMessage([{ type: 'text', text }]) };
+  const usage = emptyUsage();
+  return { type: 'done', message: createAssistantMessage([{ type: 'text', text }], [], { usage }), usage };
 }
 
 function deferred<T = void>() {
@@ -108,7 +111,7 @@ describe('loop holds and quiesceAndClose', () => {
 
       let reentrantHold: ReturnType<typeof loop.tryAcquireHold>;
       const duringDispatch = loop.subscribe((event) => {
-        if (event.type !== 'message.appended' || event.source !== 'remind') return;
+        if (event.type !== 'message.appended' || event.source !== 'remind' || event.message === undefined) return;
         if (!extractText(event.message).includes('seed-flush')) return;
         loop.remind(reminder('reentrant-flush'));
         reentrantHold = loop.tryAcquireHold('quiescence');
@@ -125,7 +128,7 @@ describe('loop holds and quiesceAndClose', () => {
     }
   });
 
-  it('rejects quiescence when normal or notify triggers are parked even while held and actor-idle', async () => {
+  it('rejects quiescence for queued normal and unheld notify triggers while granting it for parked prompt-only notifications', async () => {
     const seen: string[] = [];
     const loop = createLoop({
       requester: fullRequester((request) => {
@@ -144,18 +147,114 @@ describe('loop holds and quiesceAndClose', () => {
       await loop.waitForIdle();
       expect(seen).toEqual(['queued-normal']);
 
+      const gate = loop.acquireGate()!;
+      loop.notify(createUserMessage('gated-notify', { promptId: 'n_gated' }));
+      await loop.waitForIdle();
+      expect(loop.state.held).toBe(false);
+      expect(loop.state.inbox.notify).toHaveLength(1);
+      expect(loop.tryAcquireHold('quiescence')).toBeUndefined();
+      gate.dispose();
+      await loop.waitForIdle();
+      expect(seen).toEqual(['queued-normal', 'gated-notify']);
+
       loop.recordNotification(createUserMessage('parked-notify', { promptId: 'n_parked' }));
       await loop.waitForIdle();
       expect(loop.state.held).toBe(true);
       expect(loop.state.inbox.notify).toHaveLength(1);
       expect(loop.state.hasPendingWork).toBe(true);
-      expect(loop.tryAcquireHold('quiescence')).toBeUndefined();
+      const parkedHold = loop.tryAcquireHold('quiescence');
+      expect(parkedHold).toBeDefined();
+      parkedHold!.dispose();
+      expect(loop.state.held).toBe(true);
+      expect(loop.state.inbox.notify).toHaveLength(1);
+      expect(seen).toEqual(['queued-normal', 'gated-notify']);
 
       loop.notify(createUserMessage('wake-notify', { promptId: 'n_wake' }));
       await loop.waitForIdle();
-      expect(seen).toEqual(['queued-normal', 'wake-notify']);
+      expect(seen).toEqual(['queued-normal', 'gated-notify', 'wake-notify']);
       expect(loop.state.hasPendingWork).toBe(false);
     } finally {
+      await loop.close();
+    }
+  });
+
+  it('grants quiescence after aborting a turn with a parked background task completion and delivers it on the next prompt', async () => {
+    const seen: string[][] = [];
+    const bgStarted = deferred();
+    const bgDone = deferred();
+    const turn2Requesting = deferred();
+    const asyncEnded = deferred();
+    let requestIndex = 0;
+    const call: ToolCall = { type: 'function', id: 'call_bg', name: 'bg', arguments: '{}' };
+    const tools = new ToolExecutor<LoopToolContext>([{
+      name: 'bg',
+      description: 'background work',
+      parameters: { type: 'object' },
+      execute: async () => {
+        bgStarted.resolve();
+        await bgDone.promise;
+        return { content: [{ type: 'text', text: 'bg finished' }] };
+      },
+    }]);
+    const loop = createLoop({
+      requester: fullRequester((request, control) => {
+        requestIndex += 1;
+        seen.push(request.content.messages.map((message) => extractText(message)));
+        if (requestIndex === 1) {
+          const usage = emptyUsage();
+          return { type: 'done', message: createAssistantMessage([], [call], { usage }), usage };
+        }
+        if (requestIndex === 2) return done('first reply');
+        if (requestIndex === 3) {
+          turn2Requesting.resolve();
+          return new Promise<LlmOutcome>((resolve) => {
+            control.signal.addEventListener('abort', () => {
+              resolve({ type: 'aborted', message: null, reason: control.signal.reason });
+            }, { once: true });
+          });
+        }
+        return done('after parked completion');
+      }),
+      executor: tools,
+    });
+    loop.subscribe((event) => {
+      if (event.type === 'tool.async_ended') asyncEnded.resolve();
+    });
+    try {
+      const first = loop.runTurn(createUserMessage('start background task', { promptId: 'p_first' }));
+      await bgStarted.promise;
+      loop.detachTool('call_bg');
+      expect((await first).type).toBe('done');
+
+      loop.submit(createUserMessage('cancel me', { promptId: 'p_second' }));
+      await turn2Requesting.promise;
+      bgDone.resolve();
+      await asyncEnded.promise;
+
+      loop.abort();
+      await loop.waitForIdle();
+      expect(loop.state.status).toBe('idle');
+      expect(loop.state.held).toBe(true);
+      expect(loop.state.inbox.normal).toHaveLength(0);
+      expect(loop.state.inbox.notify).toHaveLength(1);
+
+      const quiescence = loop.tryAcquireHold('quiescence');
+      expect(quiescence).toBeDefined();
+      await loop.reset(async () => ({ messages: [...loop.state.messages] }));
+      quiescence!.dispose();
+      await loop.waitForIdle();
+      expect(loop.state.held).toBe(true);
+      expect(loop.state.inbox.notify).toHaveLength(1);
+      expect(seen).toHaveLength(3);
+
+      loop.submit(createUserMessage('next question', { promptId: 'p_third' }));
+      await loop.waitForIdle();
+      expect(loop.state.inbox.notify).toHaveLength(0);
+      expect(seen).toHaveLength(4);
+      expect(seen[3]?.at(-2)).toBe('next question');
+      expect(seen[3]?.at(-1)).toContain('bg finished');
+    } finally {
+      bgDone.resolve();
       await loop.close();
     }
   });
@@ -334,5 +433,137 @@ describe('loop holds and quiesceAndClose', () => {
     expect(delays.length).toBeGreaterThan(0);
     expect(delays.every((delay) => delay >= 0)).toBe(true);
     expect(delays).toContain(0);
+  });
+});
+
+describe('loop prompt queue', () => {
+  it('moves only queued normal prompts and notifies queue changes across the lifecycle', async () => {
+    const snapshots: string[][] = [];
+    const loop = createLoop({
+      requester: fullRequester(() => done('reply')),
+      executor,
+    });
+    const ids = (): string[] => loop.state.inbox.normal.map((message) => message.attributes!.promptId!);
+    loop.onDidChangeQueue(() => snapshots.push(ids()));
+    try {
+      const gate = loop.acquireGate()!;
+      loop.submit(createUserMessage('A', { promptId: 'p_a' }));
+      loop.submit(createUserMessage('B', { promptId: 'p_b' }));
+      loop.submit(createUserMessage('C', { promptId: 'p_c' }));
+      expect(loop.moveQueued('p_c', 'p_a')).toBe(true);
+      expect(ids()).toEqual(['p_c', 'p_a', 'p_b']);
+      expect(loop.moveQueued('p_c')).toBe(true);
+      expect(ids()).toEqual(['p_a', 'p_b', 'p_c']);
+      expect(loop.moveQueued('p_b', 'p_b')).toBe(true);
+      expect(loop.moveQueued('missing', 'p_a')).toBe(false);
+      expect(loop.moveQueued('p_a', 'missing')).toBe(false);
+      expect(() => loop.moveQueued(1 as unknown as string)).toThrow(TypeError);
+      expect(() => loop.moveQueued('p_a', 1 as unknown as string)).toThrow(TypeError);
+
+      loop.cancel('p_b');
+      expect(ids()).toEqual(['p_a', 'p_c']);
+      expect(snapshots).toEqual([
+        ['p_a'],
+        ['p_a', 'p_b'],
+        ['p_a', 'p_b', 'p_c'],
+        ['p_c', 'p_a', 'p_b'],
+        ['p_a', 'p_b', 'p_c'],
+        ['p_a', 'p_c'],
+      ]);
+
+      gate.dispose();
+      await loop.waitForIdle();
+      expect(ids()).toEqual([]);
+      expect(snapshots.at(-2)).toEqual(['p_c']);
+      expect(snapshots.at(-1)).toEqual([]);
+      expect(loop.moveQueued('p_a')).toBe(false);
+    } finally {
+      await loop.close();
+    }
+  });
+
+  it('pauses queued prompts at the turn boundary while gated and resumes in the moved order on release', async () => {
+    const entered = deferred();
+    const release = deferred();
+    const seen: string[] = [];
+    const continuations: (string | undefined)[] = [];
+    const loop = createLoop({
+      requester: fullRequester(async (request) => {
+        const text = extractText(request.content.messages.at(-1)!);
+        seen.push(text);
+        if (text === 'A') {
+          entered.resolve();
+          await release.promise;
+        }
+        return done(`reply:${text}`);
+      }),
+      executor,
+    });
+    try {
+      loop.subscribe((event) => {
+        if (event.type === 'turn.ended') continuations.push(event.continuation);
+      });
+      loop.submit(createUserMessage('A', { promptId: 'p_a' }));
+      await entered.promise;
+      const gate = loop.acquireGate()!;
+      loop.submit(createUserMessage('B', { promptId: 'p_b' }));
+      loop.submit(createUserMessage('C', { promptId: 'p_c' }));
+      expect(loop.moveQueued('p_c', 'p_b')).toBe(true);
+      release.resolve();
+      await loop.waitForIdle();
+      expect(seen).toEqual(['A']);
+      expect(continuations).toEqual(['turn']);
+      expect(loop.state.inbox.normal.map((message) => message.attributes?.promptId)).toEqual(['p_c', 'p_b']);
+      expect(loop.state.hasPendingWork).toBe(true);
+
+      gate.dispose();
+      await loop.waitForIdle();
+      expect(seen).toEqual(['A', 'C', 'B']);
+      expect(continuations).toEqual(['turn', 'turn', 'none']);
+      expect(loop.state.hasPendingWork).toBe(false);
+    } finally {
+      await loop.close();
+    }
+  });
+
+  it('runs steered queued prompts and sendNow messages ahead of remaining normal prompts', async () => {
+    const entered = deferred();
+    const release = deferred();
+    const seen: string[] = [];
+    const continuations: (string | undefined)[] = [];
+    const loop = createLoop({
+      requester: fullRequester(async (request) => {
+        const userTexts = request.content.messages
+          .filter((message) => message.role === 'user')
+          .map((message) => extractText(message));
+        const text = userTexts.at(-1)!;
+        seen.push(text);
+        if (text === 'A') {
+          entered.resolve();
+          await release.promise;
+        }
+        return done(`reply:${text}`);
+      }),
+      executor,
+    });
+    try {
+      loop.subscribe((event) => {
+        if (event.type === 'turn.ended') continuations.push(event.continuation);
+      });
+      loop.submit(createUserMessage('A', { promptId: 'p_a' }));
+      await entered.promise;
+      loop.submit(createUserMessage('B', { promptId: 'p_b' }));
+      loop.submit(createUserMessage('C', { promptId: 'p_c' }));
+      loop.steer(['p_c']);
+      loop.sendNow(createUserMessage('D', { promptId: 'p_d' }));
+      release.resolve();
+      await loop.waitForIdle();
+      expect(seen).toEqual(['A', 'D', 'B']);
+      expect(loop.state.messages.filter((message) => message.role === 'user').map((message) => extractText(message)))
+        .toEqual(['A', 'C', 'D', 'B']);
+      expect(continuations).toEqual(['turn', 'turn', 'turn', 'none']);
+    } finally {
+      await loop.close();
+    }
   });
 });

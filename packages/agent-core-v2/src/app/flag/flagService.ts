@@ -4,8 +4,6 @@ import { basename, dirname, join, resolve } from 'pathe';
 import { Disposable } from '#/_base/di/lifecycle';
 import { Emitter, type Event } from '#/_base/event';
 import { ILogService } from '#/_base/log/log';
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { parseBooleanEnv } from '#/_base/utils/env';
 import {
   IBootstrapService,
@@ -430,11 +428,3 @@ export class FlagService extends Disposable implements IFlagService {
     };
   }
 }
-
-registerScopedService(
-  LifecycleScope.App,
-  IFlagService,
-  FlagService,
-  ScopeActivation.OnScopeCreated,
-  'flag',
-);

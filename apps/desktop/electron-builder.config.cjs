@@ -107,7 +107,11 @@ module.exports = {
     injectLinuxMetainfo(context);
   },
 
-  protocols: canary || preview ? [] : [{ name: 'Kimi Code', role: 'Viewer', schemes: ['kimi-code'] }],
+  protocols: preview
+    ? []
+    : canary
+      ? [{ name: 'Kimi Code Canary', role: 'Viewer', schemes: ['kimi-code-canary'] }]
+      : [{ name: 'Kimi Code', role: 'Viewer', schemes: ['kimi-code'] }],
 
   directories: {
     output: 'dist-app',
@@ -202,7 +206,7 @@ module.exports = {
   },
 
   nsis: {
-    include: canary || preview ? 'build/installer.nsh' : 'build/installer-stable.nsh',
+    include: preview ? 'build/installer.nsh' : canary ? 'build/installer-canary.nsh' : 'build/installer-stable.nsh',
     oneClick: false,
     perMachine: false,
     allowToChangeInstallationDirectory: true,

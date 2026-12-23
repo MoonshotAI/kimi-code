@@ -15,7 +15,7 @@ export function heldPromptDispatcher(core: Scope): HeldPromptDispatcher {
         promptSubmissionSchema.parse(request.body),
         held.prompt_id,
         false,
-        () => {},
+        undefined,
         request.client_kind,
       );
       return;

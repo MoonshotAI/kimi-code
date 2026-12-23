@@ -4,6 +4,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AgentGroupComponent } from '#/tui/components/messages/agent-group';
 import { ToolCallComponent } from '#/tui/components/messages/tool-call';
 
+import { openMessage, SURFACES } from './message-surfaces';
+
 const ESC = String.fromCodePoint(0x1b);
 const BEL = String.fromCodePoint(0x07);
 
@@ -53,6 +55,7 @@ function startAgent(component: ToolCallComponent, id: string, agentName: string)
     agentName,
     runInBackground: false,
   });
+  component.markForegroundTaskRunning();
 }
 
 describe('AgentGroupComponent', () => {
@@ -110,17 +113,19 @@ describe('AgentGroupComponent', () => {
     running.dispose();
   });
 
-  it('shows the Ctrl+B hint while agents are running and hides it once all are backgrounded', () => {
+  it('shows the Ctrl+B hint while foreground agents are running and hides it once all are backgrounded', () => {
     vi.useFakeTimers();
     vi.setSystemTime(0);
     const ui = stubTui();
     const group = new AgentGroupComponent(ui);
     const a = createAgent('call_agent_1', 'inspect project', 'explore', ui);
     const b = createAgent('call_agent_2', 'write tests', 'coder', ui);
-    startAgent(a, 'call_agent_1', 'explore');
-    startAgent(b, 'call_agent_2', 'coder');
     group.attach('call_agent_1', a);
     group.attach('call_agent_2', b);
+    expect(renderText(group)).not.toContain('Press Ctrl+B to run in background');
+
+    startAgent(a, 'call_agent_1', 'explore');
+    startAgent(b, 'call_agent_2', 'coder');
 
     expect(renderText(group)).toContain('Press Ctrl+B to run in background');
 
@@ -133,6 +138,30 @@ describe('AgentGroupComponent', () => {
     group.dispose();
     a.dispose();
     b.dispose();
+  });
+
+  it('waits for the foreground agent task before showing the group hint', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(0);
+    const ui = stubTui();
+    const group = new AgentGroupComponent(ui);
+    const agent = createAgent('call_agent_1', 'inspect project', 'explore', ui);
+    group.attach('call_agent_1', agent);
+
+    agent.onSubagentStarted({
+      agentId: 'sub_call_agent_1',
+      agentName: 'explore',
+      runInBackground: false,
+    });
+    expect(renderText(group)).not.toContain('Press Ctrl+B to run in background');
+
+    agent.markForegroundTaskRunning();
+    vi.advanceTimersByTime(200);
+    expect(renderText(group)).toContain('Press Ctrl+B to run in background');
+    expect(agent.getSubagentSnapshot().foregroundTaskRunning).toBe(true);
+
+    group.dispose();
+    agent.dispose();
   });
 
   it('uses still-working fallback for running agents without recent activity', () => {
@@ -245,5 +274,58 @@ describe('AgentGroupComponent', () => {
     group.dispose();
     a.dispose();
     b.dispose();
+  });
+});
+
+describe.each(SURFACES)('a group of sub agents on the %s screen', (surface) => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('follows every sub agent from waiting to its end and then adds up what they used', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1_000_000);
+    const ui = stubTui();
+    const group = new AgentGroupComponent(ui);
+    const starting = new ToolCallComponent(
+      { id: 'c', name: 'Agent', args: { description: 'write docs' } },
+      undefined,
+      ui,
+    );
+    const first = createAgent('a', 'inspect', 'explore', ui);
+    const second = createAgent('b', 'write tests', 'coder', ui);
+    group.attach('a', first);
+    group.attach('b', second);
+    group.attach('c', starting);
+    const lines = openMessage(group, surface);
+
+    expect(lines()).toEqual([
+      '● Running 3 agents (2 waiting, 1 starting) · 0s',
+      '  ├─ explore · inspect · 0 tools · 0s · Waiting',
+      '  │      Waiting to start…',
+      '  ├─ coder · write tests · 0 tools · 0s · Waiting',
+      '  │      Waiting to start…',
+      '  └─ agent · write docs · 0 tools · Starting',
+      '         Starting…',
+    ]);
+
+    startAgent(first, 'a', 'explore');
+    first.appendSubToolCall({ id: 'a:read', name: 'Read', args: { path: 'src/a.ts' } });
+    first.finishSubToolCall({ tool_call_id: 'a:read', output: 'text' });
+    vi.setSystemTime(Date.now() + 65_000);
+    first.onSubagentCompleted({ contextTokens: 3072, resultSummary: 'Inspected.' });
+    startAgent(second, 'b', 'coder');
+    second.onSubagentFailed({ error: 'Model overloaded\nretry later' });
+    starting.setSubagentMeta('sub_c', 'coder');
+    starting.markBackgrounded();
+
+    expect(lines()).toEqual([
+      '● 3 agents finished · 1 tool · 3k tok · 1m 5s',
+      '  ├─ explore · inspect · 1 tool · 1m 5s · 3k tok · ✓ Completed',
+      '  ├─ coder · write tests · 0 tools · 1m 5s · ✗ Failed',
+      '  │      Error: Model overloaded',
+      '  └─ coder · write docs · 0 tools · ◐ backgrounded',
+    ]);
+    group.dispose();
   });
 });

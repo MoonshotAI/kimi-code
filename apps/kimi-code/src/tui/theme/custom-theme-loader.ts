@@ -45,10 +45,6 @@ async function readCustomTheme(name: string): Promise<ParsedCustomTheme | null> 
   }
 }
 
-export async function loadCustomTheme(name: string): Promise<Partial<ColorPalette> | null> {
-  return (await readCustomTheme(name))?.colors ?? null;
-}
-
 export async function loadCustomThemeMerged(name: string): Promise<ColorPalette | null> {
   const parsed = await readCustomTheme(name);
   if (parsed === null) return null;

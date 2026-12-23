@@ -8,6 +8,7 @@
 
 | 场景 | 保障什么 | 来源 | 改动须知 |
 |---|---|---|---|
+| `terminal-permission-shortcuts` | 在终端用 /yolo 和 /auto 打开选择器。退出时保留旧审批行为，直接确认时按预选模式执行 | #6154 功能地图缺口，CLI 2.10.1 权限命令 | 契约：预选、确认和取消后的实际审批与文件结果。造景：仅清理隔离工作区里的副本 |
 | `approval-shows-the-change-before-it-runs` | 审批卡上看得到 Edit 增删的行，批准之前文件不变 | #5623，迁自旧 Desktop journey | 契约：批准前磁盘不变。造景：文件内容 |
 | `approval-shows-what-will-run` | 审批卡上显示完整的命令和文件路径，长命令不被截断 | 修 bug #5403（ACP 的审批详情不完整） | 契约：命令完整显示。造景：命令只需超过 50 个字符 |
 | `approve-for-session-skips-the-next-ask` | 「本会话批准」后同一条命令不再问，别的命令照问 | #5373 | 契约：只免同一条命令 |
@@ -19,11 +20,13 @@
 | `reject-keeps-file` | 拒绝编辑后文件不变，模型知道被拒 | #5327，第一期 | 契约。拒绝原文同上 |
 | `reject-with-feedback-tells-the-model` | 带理由拒绝时，理由原样到达模型 | #5373 | 契约：`Reason: <理由>` 的格式是发给模型的文字。ACP 排除是协议如此：权限选项只带 id |
 | `stop-while-waiting-drops-the-command` | 审批挂着时停止回合，命令不跑；下一条消息里模型知道上一回合被打断 | #5373 | 契约：命令没跑、打断提醒出现。工具结果接受两种措辞，是现状（两条代码路径）。TUI 排除是现状：审批面板上的 Esc、Ctrl+C、Ctrl+D 都会拒绝它 |
+| `keys-reject-and-approve-in-the-window` | 刚发完消息、手还在键盘上时弹出审批：按 Esc 拒绝，命令不执行；下一条按 Enter 批准，命令执行 | #6818 | 契约 |
+| `enter-approves-only-this-once` | 按 Enter 只批准眼前这一条，同一条命令再来时仍然问；按 Ctrl/Cmd+Enter 才在本会话里不再问 | #6818 | 契约：两个按键的批准范围不同。TUI 的批准本来就用按键选范围，不在这里重复 |
 
 ## 不在这里
 
 - 配置文件里的权限规则（`permission.rules`）：`config/permission-rules-from-the-config-file-apply`。
-- 计划模式的审阅和批准流程：目前没有场景，只有 `cache/plan-mode-keeps-the-prefix` 查切换计划模式不破坏缓存前缀。
+- 计划模式的审阅和批准：[`plan/`](../plan/README.md)。
 - 哪些命令算危险、各模式的判定表：引擎的单元测试（`packages/agent-core-v2/test/agent/permissionMode/`、`permissionPolicy/`），这里只守几条代表性的。
 
 ## 红了先看

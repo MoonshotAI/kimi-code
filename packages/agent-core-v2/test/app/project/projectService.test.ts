@@ -3,21 +3,29 @@ import { createHash } from 'node:crypto';
 import { slashPathOf } from '@moonshot-ai/testkit/fixtures';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { mkdirSync, promises as fsp, realpathSync } from 'node:fs';
-import os from 'node:os';
-import { join } from 'node:path';
-import { normalize } from 'pathe';
-import { LifecycleScope } from '#/app/scopes';
 import {
-  ScopeActivation,
-  _clearScopedRegistryForTests,
-  registerScopedService,
+    ScopeActivation
 } from '#/_base/di/scope';
-import { createScopedTestHost, stubPair } from '#/_base/di/test';
+import { createScopedTestHost, stubPair, type ScopedTestServices } from '#/_base/di/test';
 import { ILogService } from '#/_base/log/log';
 import { encodeWorkDirKey, workspaceRootKey } from '#/_base/utils/workdir-slug';
-import { ErrorCodes, Error2 } from '#/errors';
+import { IBootstrapService } from '#/app/bootstrap/bootstrap';
+import type { ClientKind } from '#/app/clientKind/clientKind';
+import { IEventService } from '#/app/event/event';
+import type { Event2 } from '#/app/event/event2';
+import { FileProjectPersistence } from '#/app/project/fileProjectPersistence';
+import { IProjectService } from '#/app/project/project';
+import {
+    IProjectPersistence,
+    type PersistedProjectEntry,
+    type PersistedProjectsFile,
+} from '#/app/project/projectPersistence';
+import { ProjectService } from '#/app/project/projectService';
+import { IProjectLocalConfigService } from '#/app/projectLocalConfig/projectLocalConfig';
+import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemetry';
+import { ErrorCodes } from '#/errors';
 import { HostFileSystem } from '#/os/backends/node-local/hostFsService';
+import { IHostEnvironment } from '#/os/interface/hostEnvironment';
 import { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { AppendLogStore } from '#/persistence/backends/node-fs/appendLogStore';
 import { JsonAtomicDocumentStore } from '#/persistence/backends/node-fs/atomicDocumentStore';
@@ -26,32 +34,27 @@ import { FileProjectLocalConfigService } from '#/persistence/backends/node-fs/pr
 import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
 import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
-import { IEventService } from '#/app/event/event';
-import type { Event2 } from '#/app/event/event2';
-import { IBootstrapService } from '#/app/bootstrap/bootstrap';
-import { IProjectLocalConfigService } from '#/app/projectLocalConfig/projectLocalConfig';
-import { IProjectService } from '#/app/project/project';
-import { ProjectService } from '#/app/project/projectService';
-import { FileProjectPersistence } from '#/app/project/fileProjectPersistence';
-import {
-  IProjectPersistence,
-  type PersistedProjectsFile,
-  type PersistedProjectEntry,
-} from '#/app/project/projectPersistence';
-import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemetry';
-import { IHostEnvironment } from '#/os/interface/hostEnvironment';
 import { IProjectTrustStore, ProjectTrustStore } from '#/project/projectTrust/projectTrustStore';
-import type { ClientKind } from '#/app/clientKind/clientKind';
+import { promises as fsp, mkdirSync, realpathSync } from 'node:fs';
+import os from 'node:os';
+import { join } from 'node:path';
+import { normalize } from 'pathe';
+import { stubHostEnvironment } from '../../stubs';
 import { stubBootstrap } from '../bootstrap/stubs';
 import { stubConfigService } from '../config/stubs';
-import { stubHostEnvironment } from '../../stubs';
 import {
-  createLayoutLab,
-  forgedPointer,
-  linkedWorktree,
-  mainCheckout,
-  type LayoutLab,
+    createLayoutLab,
+    forgedPointer,
+    linkedWorktree,
+    mainCheckout,
+    type LayoutLab,
 } from '../git/checkoutLayouts';
+const scopedTestServices: ScopedTestServices = {
+  app: (add) => {
+    add(IProjectPersistence, FileProjectPersistence, ScopeActivation.OnDemand, 'workspace');
+    add(IProjectService, ProjectService, ScopeActivation.OnDemand, 'workspace');
+  },
+};
 
 interface SessionIndexLine {
   readonly sessionId: string;
@@ -86,21 +89,6 @@ describe('WorkspaceService (file-backed)', () => {
   let appendLogs: AppendLogStore;
 
   beforeEach(async () => {
-    _clearScopedRegistryForTests();
-    registerScopedService(
-      LifecycleScope.App,
-      IProjectPersistence,
-      FileProjectPersistence,
-      ScopeActivation.OnDemand,
-      'workspace',
-    );
-    registerScopedService(
-      LifecycleScope.App,
-      IProjectService,
-      ProjectService,
-      ScopeActivation.OnDemand,
-      'workspace',
-    );
     homeDir = await fsp.mkdtemp(join(os.tmpdir(), 'ws-registry-'));
     osHome = await fsp.mkdtemp(join(os.tmpdir(), 'ws-registry-os-home-'));
     published = [];
@@ -162,7 +150,7 @@ describe('WorkspaceService (file-backed)', () => {
       stubPair(IHostEnvironment, stubHostEnvironment(hostHome)),
       stubPair(ITelemetryService, recordingTelemetry),
       stubPair(IProjectTrustStore, trustStoreFor(fileStorage)),
-    ]);
+    ], scopedTestServices);
     currentHost = host;
     return host.app.accessor.get(IProjectService);
   }
@@ -618,13 +606,13 @@ describe('WorkspaceService (file-backed)', () => {
     const created = await registry.create({ root: homeDir, additionalDirs: [extra], name: 'proj' });
 
     expect(created.id).toMatch(/^wm_[0-9a-f-]{36}$/);
-    expect(created.additionalDirs).toEqual([extra]);
+    expect(created.additionalDirs).toEqual([slashPathOf(extra)]);
     const list = await registry.list();
     expect(list.map((w) => w.id).toSorted()).toEqual([implicit.id, created.id].toSorted());
 
     const saved = await readRegistry();
     const record = saved.workspaces[created.id] as unknown as Record<string, unknown>;
-    expect(record['additional_dirs']).toEqual([extra]);
+    expect(record['additional_dirs']).toEqual([slashPathOf(extra)]);
     expect((await restart().list()).map((w) => w.id).toSorted()).toEqual(
       [implicit.id, created.id].toSorted(),
     );
@@ -687,9 +675,9 @@ describe('WorkspaceService (file-backed)', () => {
     const created = await registry.create({ root: homeDir, additionalDirs: [extraA] });
 
     const replaced = await registry.update(created.id, { additionalDirs: [extraB] });
-    expect(replaced?.additionalDirs).toEqual([extraB]);
+    expect(replaced?.additionalDirs).toEqual([slashPathOf(extraB)]);
     let saved = await readRegistry();
-    expect((saved.workspaces[created.id] as unknown as Record<string, unknown>)['additional_dirs']).toEqual([extraB]);
+    expect((saved.workspaces[created.id] as unknown as Record<string, unknown>)['additional_dirs']).toEqual([slashPathOf(extraB)]);
 
     const cleared = await registry.update(created.id, { additionalDirs: [] });
     expect(cleared?.additionalDirs).toEqual([]);
@@ -741,7 +729,7 @@ describe('WorkspaceService (file-backed)', () => {
 
     const registry = build();
     const created = await registry.create({ root: homeDir, additionalDirs: [extraA] });
-    expect(created.additionalDirs).toEqual([extraA]);
+    expect(created.additionalDirs).toEqual([slashPathOf(extraA)]);
 
     const text = await fsp.readFile(join(homeDir, '.kimi-code', 'local.toml'), 'utf8');
     expect(text).toContain('other_key');
@@ -772,7 +760,7 @@ describe('WorkspaceService (file-backed)', () => {
     );
 
     const registry = build();
-    expect(await registry.readProjectConfigDirs(homeDir)).toEqual([extra]);
+    expect(await registry.readProjectConfigDirs(homeDir)).toEqual([slashPathOf(extra)]);
 
     const text = await fsp.readFile(join(homeDir, '.kimi-code', 'local.toml'), 'utf8');
     expect(text).toContain('extra');
@@ -789,7 +777,7 @@ describe('WorkspaceService (file-backed)', () => {
     );
 
     const registry = build();
-    expect(await registry.readProjectConfigDirs(homeDir)).toEqual([extra]);
+    expect(await registry.readProjectConfigDirs(homeDir)).toEqual([slashPathOf(extra)]);
   });
 
   it('readProjectConfigDirs returns empty when local.toml is missing and rejects invalid config', async () => {
@@ -827,16 +815,16 @@ describe('WorkspaceService (file-backed)', () => {
 
     const promoted = await registry.setPrimary(created.id, extraA);
     expect(promoted?.id).toBe(created.id);
-    expect(promoted?.root).toBe(extraA);
-    expect(promoted?.additionalDirs).toEqual([homeDir, extraB]);
+    expect(promoted?.root).toBe(slashPathOf(extraA));
+    expect(promoted?.additionalDirs).toEqual([slashPathOf(homeDir), slashPathOf(extraB)]);
 
     const saved = await readRegistry();
-    expect(saved.workspaces[created.id]?.root).toBe(extraA);
-    expect((await restart().get(created.id))?.additionalDirs).toEqual([homeDir, extraB]);
+    expect(saved.workspaces[created.id]?.root).toBe(slashPathOf(extraA));
+    expect((await restart().get(created.id))?.additionalDirs).toEqual([slashPathOf(homeDir), slashPathOf(extraB)]);
 
     const noop = await registry.setPrimary(created.id, extraA);
-    expect(noop?.root).toBe(extraA);
-    expect(noop?.additionalDirs).toEqual([homeDir, extraB]);
+    expect(noop?.root).toBe(slashPathOf(extraA));
+    expect(noop?.additionalDirs).toEqual([slashPathOf(homeDir), slashPathOf(extraB)]);
   });
 
   it('setPrimary carries the trust record of a managed project to its new primary', async () => {
@@ -872,10 +860,10 @@ describe('WorkspaceService (file-backed)', () => {
     await trustStoreFor(new FileStorageService(homeDir)).forProject(swapped!).untrust();
     const restored = await registry.setPrimary(project.id, original);
 
-    expect(restored?.root).toBe(original);
+    expect(restored?.root).toBe(slashPathOf(original));
     expect(await trustStoreFor(new FileStorageService(homeDir)).forProject(restored!).get()).toBe(false);
     const implicit = await registry.resolveImplicit(original);
-    expect(implicit.root).toBe(original);
+    expect(implicit.root).toBe(slashPathOf(original));
     expect(await trustStoreFor(new FileStorageService(homeDir)).forProject(implicit).get()).toBe(false);
   });
 
@@ -910,8 +898,8 @@ describe('WorkspaceService (file-backed)', () => {
 
     await expect(registry.setPrimary(project.id, promoted)).rejects.toThrow('injected carry failure');
 
-    const moved = { root: promoted, additionalDirs: [original] };
-    expect((await readRegistry()).workspaces[project.id]).toMatchObject({ root: promoted, additional_dirs: [original] });
+    const moved = { root: slashPathOf(promoted), additionalDirs: [slashPathOf(original)] };
+    expect((await readRegistry()).workspaces[project.id]).toMatchObject({ root: slashPathOf(promoted), additional_dirs: [slashPathOf(original)] });
     expect(await trustStoreFor(new FileStorageService(homeDir)).forProject(moved).get()).toBe(false);
     expect(published.at(-1)).toMatchObject({ type: 'event.workspace.updated', payload: { workspace: moved } });
   });
@@ -1011,9 +999,6 @@ describe('WorkspaceService (file-backed)', () => {
     expect(revived.id).toBe(implicit.id);
     expect((await registry.list()).map((w) => w.id)).toEqual([implicit.id]);
   });
-
-
-
 
   it('delete tombstones every folded alias so a legacy split cannot resurface', async () => {
     const typedRoot = 'C:\\Users\\Foo\\Proj';
@@ -1268,7 +1253,7 @@ describe('implicit project resolution', () => {
       stubPair(IHostEnvironment, stubHostEnvironment(osHome)),
       stubPair(ITelemetryService, recordingTelemetry),
       stubPair(IProjectTrustStore, trustStoreFor(fileStorage)),
-    ]);
+    ], scopedTestServices);
     isolated.push(host);
     return host.app.accessor.get(IProjectService);
   }
@@ -1539,7 +1524,7 @@ describe('implicit project resolution', () => {
 
     expect(tracked).toEqual([{ event: 'project_locate_degraded', properties: { reason: 'backpointer-mismatch' } }]);
     expect(warnings).toEqual([
-      expect.objectContaining({ fields: expect.objectContaining({ reason: 'backpointer-mismatch', dir: evil }) }),
+      expect.objectContaining({ fields: expect.objectContaining({ reason: 'backpointer-mismatch', dir: slashPathOf(evil) }) }),
     ]);
   });
 
@@ -2283,6 +2268,47 @@ describe('projects.json migration and patch', () => {
     } finally {
       first.dispose();
       second.dispose();
+    }
+  });
+
+  it('applies every update when several clients update the catalog at once', async () => {
+    const ids = Array.from({ length: 12 }, (_, index) => `wd_${String(index)}`);
+    await writeProjects({
+      schema_version: 2,
+      projects: Object.fromEntries(
+        ids.map((id) => [
+          id,
+          {
+            root: `/${id}`,
+            name: id,
+            kind: 'implicit',
+            additional_dirs: [],
+            created_at: '2026-01-01T00:00:00.000Z',
+            last_opened_at: '2026-01-01T00:00:00.000Z',
+          },
+        ]),
+      ),
+      deleted_project_ids: [],
+    });
+    const clients = [createPersistence(), createPersistence(), createPersistence()];
+    try {
+      await Promise.all(clients.map((client) => client.load()));
+      await Promise.all(
+        ids.map((id, index) =>
+          clients[index % clients.length]!.update((catalog) => ({
+            ...catalog,
+            workspaces: catalog.workspaces.map((workspace) =>
+              workspace.id === id ? { ...workspace, name: `renamed-${id}` } : workspace,
+            ),
+          })),
+        ),
+      );
+      const saved = await readProjects();
+      expect(Object.fromEntries(ids.map((id) => [id, saved.projects[id]?.name]))).toEqual(
+        Object.fromEntries(ids.map((id) => [id, `renamed-${id}`])),
+      );
+    } finally {
+      for (const client of clients) client.dispose();
     }
   });
 

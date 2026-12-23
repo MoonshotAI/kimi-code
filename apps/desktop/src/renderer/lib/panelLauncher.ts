@@ -1,9 +1,22 @@
 
-import type { Translator } from '@moonshot-ai/app-core/contracts';
-import { hasDesktopBridge } from '@moonshot-ai/app-core/lib';
-import { panelLauncherOrder, panelRegistry, type PanelLauncherType } from '@moonshot-ai/app-client/panel';
+import type { Translator } from '../core/contracts';
+import { hasDesktopBridge } from '../core/lib';
+import { panelLauncherOrder, panelRegistry, type PanelLauncherType } from '../client/panel';
 import { resolvedBindingKeys } from '../composables/useShortcuts';
-import { isTraceEnabled } from '@moonshot-ai/app-client/trace';
+import { isDebugModeEnabled } from '../client/lib/trace';
+import type { AppActionId } from '../../shared/action-ids';
+
+const RIGHT_PANEL_ACTIONS: ReadonlySet<AppActionId> = new Set([
+  'toggleRightPanel',
+  'toggleFilesPanel',
+  'openDiffTab',
+  'toggleSideChat',
+  'newTerminalTab',
+]);
+
+export function isRightPanelAction(id: AppActionId): boolean {
+  return RIGHT_PANEL_ACTIONS.has(id);
+}
 
 export function panelLauncherShortcutKeys(type: PanelLauncherType): string[] {
   switch (type) {
@@ -25,6 +38,7 @@ export function panelLauncherShortcutKeys(type: PanelLauncherType): string[] {
 export interface PanelLauncherItem {
   type: PanelLauncherType;
   icon: string;
+  iconUrl?: string;
   label: string;
   keys: string[];
   disabled: boolean;
@@ -35,7 +49,7 @@ export function panelLauncherItems(
   t: Translator,
 ): PanelLauncherItem[] {
   const desktop = hasDesktopBridge();
-  const debug = isTraceEnabled();
+  const debug = isDebugModeEnabled();
   return panelLauncherOrder
     .filter((type) => desktop || (type !== 'browser' && type !== 'term'))
     .filter((type) => debug || type !== 'inspector')

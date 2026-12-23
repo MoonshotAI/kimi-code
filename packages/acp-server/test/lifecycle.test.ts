@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -23,7 +23,7 @@ import { createFakeModel, fakeModelConfig, say, type FakeModel } from '@moonshot
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { SessionSummary } from '@moonshot-ai/klient';
-import { createGitWorktree, fakeMcpServer, slashPathOf, writeKimiConfig } from '@moonshot-ai/testkit/fixtures';
+import { createGitWorktree, fakeMcpServer, removeDirectory, slashPathOf, writeKimiConfig } from '@moonshot-ai/testkit/fixtures';
 
 import { filterSessionSummariesByCwd } from '../src/server';
 import { createTestClient, type TestClient } from './_helpers/acpClient';
@@ -65,8 +65,9 @@ describe('acp-server session lifecycle', () => {
   let client: TestClient | undefined;
   let model: FakeModel | undefined;
 
-  afterEach(async () => {
+  afterEach(async (context) => {
     if (client !== undefined) {
+      await context.expect.soft(client.waitForLoadCommands()).resolves.toBeUndefined();
       await client.close();
       client = undefined;
     }
@@ -80,7 +81,7 @@ describe('acp-server session lifecycle', () => {
       }
     }
     if (homeDir !== undefined) {
-      await rm(homeDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      await removeDirectory(homeDir);
       homeDir = undefined;
     }
   });
@@ -532,6 +533,53 @@ describe('acp-server session lifecycle', () => {
   );
 
   it(
+    'session/load and session/resume forward additionalDirectories to the engine workspace dirs',
+    async () => {
+      const c = await boot();
+      const loadDir = join(homeDir!, 'load-root');
+      const resumeDir = join(homeDir!, 'resume-root');
+      await mkdir(loadDir, { recursive: true });
+      await mkdir(resumeDir, { recursive: true });
+
+      const created = (await c.send('session/new', {
+        cwd: homeDir,
+        mcpServers: [],
+      })) as { sessionId: string };
+      await c.send('session/close', { sessionId: created.sessionId });
+      await c.send('session/load', {
+        sessionId: created.sessionId,
+        cwd: homeDir,
+        mcpServers: [],
+        additionalDirectories: [loadDir],
+      });
+
+      const readDirs = async (): Promise<string[]> => {
+        const lease = await c.server.core.accessor
+          .get(IProjectInstanceManager)
+          .acquire({ cwd: homeDir! });
+        try {
+          const dirs = lease.instance.program.dirs;
+          await dirs.ready;
+          return dirs.additionalDirs.map((d) => slashPathOf(d));
+        } finally {
+          lease.dispose();
+        }
+      };
+      expect(await readDirs()).toContain(slashPathOf(loadDir));
+
+      await c.send('session/close', { sessionId: created.sessionId });
+      await c.send('session/resume', {
+        sessionId: created.sessionId,
+        cwd: homeDir,
+        mcpServers: [],
+        additionalDirectories: [resumeDir],
+      });
+      expect(await readDirs()).toContain(slashPathOf(resumeDir));
+    },
+    30_000,
+  );
+
+  it(
     'a title change pushes session_info_update',
     async () => {
       const c = await boot();
@@ -690,8 +738,8 @@ describe('acp-server session lifecycle', () => {
         );
 
       expect(workdirs).toEqual([undefined, slashPathOf(worktree)]);
-      expect(await listed(main)).toEqual([[atMain, main]]);
-      expect(await listed(worktree)).toEqual([[inWorktree, worktree]]);
+      expect(await listed(main)).toEqual([[atMain, slashPathOf(main)]]);
+      expect(await listed(worktree)).toEqual([[inWorktree, slashPathOf(worktree)]]);
     },
     30_000,
   );
@@ -700,7 +748,7 @@ describe('acp-server session lifecycle', () => {
 describe('filterSessionSummariesByCwd', () => {
   const summary = (id: string, cwd?: string): SessionSummary => ({
     id,
-    workspaceId: `ws-${id}`,
+    projectId: `ws-${id}`,
     cwd,
     createdAt: 1,
     updatedAt: 1,

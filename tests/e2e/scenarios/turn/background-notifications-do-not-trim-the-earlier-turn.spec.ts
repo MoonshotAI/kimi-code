@@ -36,17 +36,17 @@ scenario(
       await working.reached();
       working.release();
       await expect
-        .poll(() => model.requests('main').filter((request) => request.state === 'finished').length, { timeout: 30_000 })
+        .poll(() => model.requests('main').filter((request) => request.state === 'finished').length, { message: '前提：当前子 agent 完成后的通知回复已结束', timeout: 30_000 })
         .toBe(index + 3);
     }
     await product.waitIdle();
 
     const mainRequests = model.requests('main');
-    expect(mainRequests.map((request) => request.state)).toEqual(mainRequests.map(() => 'finished'));
+    expect(mainRequests.map((request) => request.state), '前提：主通道的所有请求都正常完成').toEqual(mainRequests.map(() => 'finished'));
     for (const [index, scout] of scouts.entries()) {
       const notice = mainRequests[index + 2]?.texts('user').join('\n') ?? '';
-      expect(notice).toContain('type="task.completed"');
-      expect(notice).toContain(`${scout.description} completed.`);
+      expect(notice, '每条后台完成通知都明确告知模型任务已完成').toContain('type="task.completed"');
+      expect(notice, '每条后台完成通知都指向对应的子 agent').toContain(`${scout.description} completed.`);
     }
 
     await product.expectTranscript(prompt);

@@ -79,6 +79,31 @@ afterEach(() => {
 });
 
 describe('pinned screenshots', () => {
+  it('gives up after ten Windows capture attempts when painting keeps failing with UnknownVizError', async () => {
+    vi.stubGlobal('process', { ...process, platform: 'win32' });
+    vi.useFakeTimers();
+    autoReady = false;
+    const { createPinnedScreenshot } = await import('../../../src/main/screenshot/screenshot-output');
+    const pending = createPinnedScreenshot(Buffer.from('image'), 800, 400, 'en');
+    const rejected = vi.fn<(error: unknown) => void>();
+    const completed = pending.catch(rejected);
+    const win = windows[0]!;
+    const error = new Error('UnknownVizError');
+    win.webContents.capturePage.mockRejectedValue(error);
+    ipcMain.emit(IPC.shotPinReady, { sender: win.webContents }, true);
+
+    await vi.advanceTimersByTimeAsync(25 * 8);
+    expect(win.webContents.capturePage).toHaveBeenCalledTimes(9);
+    expect(win.isDestroyed()).toBe(false);
+    await vi.advanceTimersByTimeAsync(25);
+    expect(win.webContents.capturePage).toHaveBeenCalledTimes(10);
+    expect(win.isDestroyed()).toBe(true);
+    expect(rejected).toHaveBeenCalledExactlyOnceWith(error);
+    await completed;
+    expect(win.showInactive).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it.runIf(process.platform === 'win32')('waits briefly for the Windows compositor to accept a first frame', async () => {
     vi.useFakeTimers();
     autoReady = false;

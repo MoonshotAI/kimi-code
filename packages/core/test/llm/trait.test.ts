@@ -488,20 +488,29 @@ describe('tool call id policies', () => {
       sendStream: async (_client, request) => {
         body = record(request.params);
         return {
-          body: asyncChunks([{
-            id: 'chatcmpl-1',
-            choices: [{
-              delta: {
-                tool_calls: [{
-                  index: 0,
-                  id: 'call|abc',
-                  type: 'function',
-                  function: { name: 'get_weather', arguments: '{}' },
-                }],
-              },
-              finish_reason: 'tool_calls',
-            }],
-          }]),
+          body: asyncChunks([
+            {
+              id: 'chatcmpl-1',
+              choices: [{
+                delta: {
+                  tool_calls: [{
+                    index: 0,
+                    id: 'call|abc',
+                    type: 'function',
+                    function: { name: 'get_weather', arguments: '{"city":' },
+                  }],
+                },
+                finish_reason: null,
+              }],
+            },
+            {
+              id: 'chatcmpl-1',
+              choices: [{
+                delta: { tool_calls: [{ index: 0, function: { arguments: '"sf"}' } }] },
+                finish_reason: 'tool_calls',
+              }],
+            },
+          ]),
         };
       },
     });
@@ -517,6 +526,9 @@ describe('tool call id policies', () => {
     expect(parts.flatMap((part) => part.type === 'function' ? [[part.id, part.rawId]] : [])).toEqual([
       ['call_abc__2', 'call|abc'],
     ]);
+    expect(parts.filter((part) => part.type === 'tool_call_part')).toEqual([
+      { type: 'tool_call_part', argumentsPart: '"sf"}', index: 0, toolCallId: 'call_abc__2' },
+    ]);
   });
 
   it('sanitizes tool call ids on the anthropic request and response paths', async () => {
@@ -531,6 +543,11 @@ describe('tool call id policies', () => {
               type: 'content_block_start',
               index: 0,
               content_block: { type: 'tool_use', id: 'call|abc', name: 'get_weather', input: {} },
+            },
+            {
+              type: 'content_block_delta',
+              index: 0,
+              delta: { type: 'input_json_delta', partial_json: '{"city":"sf"}' },
             },
             { type: 'content_block_stop', index: 0 },
             { type: 'message_delta', delta: { stop_reason: 'tool_use' }, usage: { output_tokens: 2 } },
@@ -550,6 +567,9 @@ describe('tool call id policies', () => {
     expect(blocks.find((block) => block['type'] === 'tool_result')?.['tool_use_id']).toBe('call_abc');
     expect(parts.flatMap((part) => part.type === 'function' ? [[part.id, part.rawId]] : [])).toEqual([
       ['call_abc__2', 'call|abc'],
+    ]);
+    expect(parts.filter((part) => part.type === 'tool_call_part')).toEqual([
+      { type: 'tool_call_part', argumentsPart: '{"city":"sf"}', index: 0, toolCallId: 'call_abc__2' },
     ]);
   });
 });

@@ -1,13 +1,24 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { useConfirmDialog, useIsMobile, usePanelSlide, useWarningActions } from '@moonshot-ai/app-client/composables';
-import { useKimiWebClient } from '@moonshot-ai/app-client/client';
-import type { useFilePreview, usePanelTabs } from '@moonshot-ai/app-client/composables';
-import type { FilePreviewRequest } from '@moonshot-ai/app-core/client';
-import { hasDesktopBridge } from '@moonshot-ai/app-core/lib';
-import { ResizeHandle, useFileStaleness } from '@moonshot-ai/app-components';
-import { Icon, Kbd } from '@moonshot-ai/app-ui';
+import { Button, Icon, IconButton } from '../../ui';
+import { useConfirmDialog, useFileDiffs, useIsMobile, useIsWideMobile, usePlugins, useWarningActions, useWorkspaceViews } from '../../client/composables';
+import {
+  isPluginPanelKeptAlive,
+  reloadPluginSandbox,
+  removeKeepAlivePluginPanel,
+  requestPluginPermissionApproval,
+  touchKeepAlivePluginPanel,
+  useUiPlugins,
+  type UiPluginPanelEntry,
+} from '../../client/plugins';
+import { filesStore } from '../../client/stores';
+import { useKimiWebClient } from '../../client/client';
+import type { useFilePreview, usePanelTabs } from '../../client/composables';
+import type { FilePreviewRequest } from '../../core/client';
+import { hasDesktopBridge } from '../../core/lib';
+import { ResizeHandle, useFileStaleness } from '../../features';
+import { useTerminalArea } from '../../composables/terminalStartup';
 import { useNativeTerminal } from '../../composables/useNativeTerminal';
 import { createTerminalCloseGuard } from '../../lib/terminalCloseGuard';
 import { focusAfterTabClose } from './tabCloseFocus';
@@ -18,12 +29,13 @@ import PanelBrowserTab from '../browser/PanelBrowserTab.vue';
 import type {
   BrowserTabPayload,
   PanelLauncherType,
+  PluginTabPayload,
   TermTabPayload,
   TurnDiffTabPayload,
-} from '@moonshot-ai/app-client/panel';
-import { isTraceEnabled } from '@moonshot-ai/app-client/trace';
-import { createSideChatCloseGuard, panelCloseTargets, type PanelCloseAction } from '@moonshot-ai/app-client/panel';
-import type { SelectionActionPayload } from '@moonshot-ai/app-client/lib';
+} from '../../client/panel';
+import { isDebugModeEnabled, setTraceEnabled } from '../../client/lib/trace';
+import { createSideChatCloseGuard, panelCloseTargets, type PanelCloseAction } from '../../client/panel';
+import type { SelectionActionPayload } from '../../client/lib';
 import { panelComponents } from './panelComponents';
 import { panelTabProps, type PanelAdapterCtx } from './panelAdapters';
 import type { OpenMediaRequest } from '../../types';
@@ -36,7 +48,7 @@ import type { BrowserSettingsSection } from '../../../shared/browser-data';
 
 const props = defineProps<{
   panel: ReturnType<typeof usePanelTabs>;
-  sidebarCollapsed: boolean;
+  layoutMoving?: boolean;
   filePreview: ReturnType<typeof useFilePreview>;
   openFile?: (target: FilePreviewRequest) => void;
   onOpenMedia: (payload: OpenMediaRequest) => void;
@@ -45,6 +57,7 @@ const props = defineProps<{
   canOpenTerm: boolean;
   canOpenBrowser: boolean;
   browserOccluded: boolean;
+  browserFloatingOccluded?: boolean;
   onQuoteAction: (payload: SelectionActionPayload) => void;
 }>();
 const emit = defineEmits<{
@@ -54,28 +67,52 @@ const emit = defineEmits<{
 const { t } = useI18n();
 const { pushOperationFailure } = useWarningActions();
 const isMobile = useIsMobile();
+const isWideMobile = useIsWideMobile();
 const client = useKimiWebClient();
+const { activeWorkspaceId } = useWorkspaceViews();
+const { loadFileDiff } = useFileDiffs();
 const rootEl = ref<HTMLElement | null>(null);
 const shellEl = ref<HTMLElement | null>(null);
-const slideEnabled = computed(() => !isMobile.value && !props.panel.panelExpanded.value && !props.panel.panelDragging.value);
-const { contentVisible, sliding, onTransitionEnd } = usePanelSlide({
-  visible: props.panel.panelVisible,
-  enabled: slideEnabled,
-  element: rootEl,
-  onGeometryChange: syncActiveBrowserBounds,
-  context: () => client.activeSessionId.value ?? client.activeWorkspaceId.value,
-});
-const { sliding: sidebarSliding } = usePanelSlide({
-  visible: computed(() => !props.sidebarCollapsed),
-  enabled: slideEnabled,
-  element: rootEl,
-  onGeometryChange: syncActiveBrowserBounds,
+const contentVisible = ref(props.panel.panelVisible.value);
+watch([props.panel.panelVisible, () => props.layoutMoving === true], ([visible, moving]) => {
+  if (visible) contentVisible.value = true;
+  else if (!moving) contentVisible.value = false;
 });
 const terminalStore = useNativeTerminal();
 const desktopBridge = hasDesktopBridge();
+const {
+  panels: registeredPluginPanels,
+  pluginCrashErrors,
+  pendingRuntimePermissionRequest,
+  dismissPluginCrashError,
+} = useUiPlugins();
 const presentedTabs = computed(() => props.panel.panelTabs.value.filter(tab => {
   return desktopBridge || (tab.type !== 'browser' && tab.type !== 'term');
 }).map(tab => {
+  if (tab.type === 'plugin') {
+    const payload = tab.payload as PluginTabPayload | undefined;
+    if (!payload) return tab;
+    const liveEntry = registeredPluginPanels.value.find(
+      (entry) => entry.key === `${payload.pluginId}:${payload.panelId}`,
+    );
+    if (!liveEntry) return tab;
+    const nextPresentation = liveEntry.iconUrl
+      ? { title: liveEntry.title, favicon: liveEntry.iconUrl }
+      : { title: liveEntry.title, icon: liveEntry.iconName };
+    if (
+      liveEntry.title === tab.title &&
+      tab.presentation?.title === nextPresentation.title &&
+      tab.presentation?.favicon === nextPresentation.favicon &&
+      tab.presentation?.icon === nextPresentation.icon
+    ) {
+      return tab;
+    }
+    return {
+      ...tab,
+      title: liveEntry.title,
+      presentation: nextPresentation,
+    };
+  }
   if (tab.type !== 'term') return tab;
   const payload = tab.payload as TermTabPayload | undefined;
   const terminal = terminalStore.allTabs.value.find(item => item.id === payload?.ptyId);
@@ -101,14 +138,14 @@ async function requestClose(action: PanelCloseAction, id?: string): Promise<void
   const targets = panelCloseTargets(presentedTabs.value, action, id);
   if (targets.length === 0) return;
   const session = client.activeSessionId.value;
-  const workspace = client.activeWorkspaceId.value;
+  const workspace = activeWorkspaceId.value;
   const approved = await approveClose(targets.map(tab => ({
     id: tab.id, title: tab.presentation?.title ?? tab.title,
     ptyId: tab.type === 'term' ? (tab.payload as TermTabPayload | undefined)?.ptyId : undefined,
   })));
-  if (!approved || session !== client.activeSessionId.value || workspace !== client.activeWorkspaceId.value) return;
+  if (!approved || session !== client.activeSessionId.value || workspace !== activeWorkspaceId.value) return;
   const sideChatApproved = await approveSideChatClose(targets);
-  if (!sideChatApproved || session !== client.activeSessionId.value || workspace !== client.activeWorkspaceId.value) return;
+  if (!sideChatApproved || session !== client.activeSessionId.value || workspace !== activeWorkspaceId.value) return;
   for (const tab of targets) {
     if (props.panel.panelTabs.value.some(current => current.id === tab.id && current.payload === tab.payload)) props.panel.closeTab(tab.id);
   }
@@ -139,21 +176,22 @@ watch(
 );
 
 const diffTracker = staleness.createTracker('diff', () => {
-  const rel = client.selectedDiffPath.value;
+  const rel = filesStore().selectedDiffPath;
   if (!rel) return [];
-  const cwd = client.selectedDiffRoot.value ?? client.status.value.cwd;
+  const cwd = filesStore().selectedDiffRoot ?? client.status.value.cwd;
   return [rel, cwd ? (/[/\\]$/.test(cwd) ? `${cwd}${rel}` : `${cwd}/${rel}`) : null];
 });
 let diffStartMarkers: ReadonlyMap<string, string> | undefined;
 watch(
-  () => client.fileDiffLoadStartedSeq.value,
+  () => filesStore().fileDiffLoadStartedSeq,
   () => { diffStartMarkers = staleness.markers.value; },
 );
 watch(
-  () => client.fileDiffLoadedSeq.value,
+  () => filesStore().fileDiffLoadedSeq,
   () => diffTracker.markLoaded(diffStartMarkers),
 );
-if (client.selectedDiffPath.value) void client.loadFileDiff(client.selectedDiffPath.value, { preserveCurrent: true, root: client.selectedDiffRoot.value });
+const restoredDiffPath = filesStore().selectedDiffPath;
+if (restoredDiffPath) void loadFileDiff(restoredDiffPath, { preserveCurrent: true, root: filesStore().selectedDiffRoot });
 
 const adapterCtx: PanelAdapterCtx = {
   panel: props.panel,
@@ -171,7 +209,8 @@ const activeBinding = computed(() => {
   if (
     !tab ||
     tab.type === 'term' ||
-    tab.type === 'browser'
+    tab.type === 'browser' ||
+    tab.type === 'plugin'
   ) {
     return null;
   }
@@ -266,11 +305,11 @@ async function runBrowserTabAction(tabId: string, action: BrowserTabAction): Pro
   if (action === 'duplicate') {
     const bridge = getNativeBrowserBridge();
     if (bridge === null) return;
-    const session = client.activeSessionId.value, workspace = client.activeWorkspaceId.value;
+    const session = client.activeSessionId.value, workspace = activeWorkspaceId.value;
     const interaction = props.panel.panelInteractionVersion.value;
     const browserId = createBrowserId();
     const state = await bridge.browserClone(payload.browserId, browserId);
-    if (client.activeSessionId.value !== session || client.activeWorkspaceId.value !== workspace || !props.panel.panelTabs.value.some(tab => tab.id === tabId)) {
+    if (client.activeSessionId.value !== session || activeWorkspaceId.value !== workspace || !props.panel.panelTabs.value.some(tab => tab.id === tabId)) {
       bridge.browserClose(browserId);
       return;
     }
@@ -325,9 +364,17 @@ watch(
 );
 
 watch(
-  () => isTraceEnabled() ? null : props.panel.panelTabs.value.find((tab) => tab.type === 'inspector')?.id,
+  () => isDebugModeEnabled() ? null : props.panel.panelTabs.value.find((tab) => tab.type === 'inspector')?.id,
   (id) => {
     if (id !== null && id !== undefined) props.panel.closeTab(id);
+  },
+  { immediate: true },
+);
+
+watch(
+  () => isDebugModeEnabled() && props.panel.panelTabs.value.some((tab) => tab.type === 'inspector'),
+  (inspectorOpen) => {
+    setTraceEnabled(inspectorOpen);
   },
   { immediate: true },
 );
@@ -337,7 +384,7 @@ async function onAddTab(type: PanelLauncherType): Promise<void> {
     document.activeElement instanceof HTMLElement &&
     document.activeElement.closest('.pl') !== null;
   const sessionAtCall = client.activeSessionId.value;
-  const workspaceAtCall = client.activeWorkspaceId.value;
+  const workspaceAtCall = activeWorkspaceId.value;
   if (type === 'browser') {
     const tab = props.panel.openTab('browser', {
       browserId: createBrowserId(),
@@ -379,7 +426,7 @@ async function onAddTab(type: PanelLauncherType): Promise<void> {
       if (result?.sessionId != null && result.sessionId !== client.activeSessionId.value) return;
     } else if (
       client.activeSessionId.value !== sessionAtCall ||
-      (sessionAtCall === null && client.activeWorkspaceId.value !== workspaceAtCall)
+      (sessionAtCall === null && activeWorkspaceId.value !== workspaceAtCall)
     ) {
       return;
     }
@@ -420,8 +467,150 @@ async function browserShortcut(action: 'reload' | 'new-tab' | 'focus-address'): 
 }
 
 const pfcHostEl = ref<HTMLElement | null>(null);
-defineExpose({ focusSideChatInput, openBrowserUrl, browserShortcut, requestClose, openLauncherTab: onAddTab, rootEl, pfcHostEl });
+const pluginHostSlotEl = ref<HTMLElement | null>(null);
+const { state: pluginsShelfState, setEnabled: setPluginEnabled, busyKey: pluginBusyKey } = usePlugins();
+const pluginApprovalPending = ref(false);
+
+const activePluginEntry = computed<UiPluginPanelEntry | null>(() => {
+  if (!contentVisible.value) return null;
+  const tab = props.panel.activeTab.value;
+  if (!tab || tab.type !== 'plugin' || tab.payload === undefined) return null;
+  const payload = tab.payload as PluginTabPayload;
+  const key = `${payload.pluginId}:${payload.panelId}`;
+  return registeredPluginPanels.value.find((entry) => entry.key === key) ?? null;
+});
+
+const activePluginUrlKey = computed<string | null>(() =>
+  activePluginEntry.value?.resolvedUrl !== undefined ? activePluginEntry.value.key : null,
+);
+
+const activePluginHostEntry = computed<UiPluginPanelEntry | null>(() =>
+  activePluginEntry.value?.usesHostFrame === true ? activePluginEntry.value : null,
+);
+
+const activePluginSummary = computed(() => {
+  const pid = activePluginEntry.value?.pluginId;
+  if (!pid) return undefined;
+  return pluginsShelfState.installed.find((p) => p.id === pid);
+});
+
+const activePluginIsLocalPath = computed<boolean>(() => {
+  return Boolean(activePluginSummary.value) && activePluginEntry.value?.needsPermissionApproval !== true;
+});
+
+const activePluginReloadBusy = computed<boolean>(() => {
+  const pid = activePluginEntry.value?.pluginId;
+  if (!pid) return false;
+  return pluginsShelfState.busy[pluginBusyKey(pid, 'reload')] === true;
+});
+
+const activePluginCrashMessage = computed<string | null>(() => {
+  const pid = activePluginEntry.value?.pluginId;
+  if (!pid || activePluginEntry.value?.needsPermissionApproval) return null;
+  return pluginCrashErrors[pid] ?? null;
+});
+
+const isPermissionDialogOpenForActivePanel = computed<boolean>(() => {
+  const pid = activePluginEntry.value?.pluginId;
+  if (!pid) return false;
+  return pluginApprovalPending.value || pendingRuntimePermissionRequest.value?.pluginId === pid;
+});
+
+async function onApproveActivePluginPanel(): Promise<void> {
+  const pid = activePluginEntry.value?.pluginId;
+  if (!pid || pluginApprovalPending.value) return;
+  pluginApprovalPending.value = true;
+  try {
+    await requestPluginPermissionApproval(pid);
+  } finally {
+    pluginApprovalPending.value = false;
+  }
+}
+
+async function onReloadActivePluginPanel(): Promise<void> {
+  const pid = activePluginEntry.value?.pluginId;
+  if (!pid || activePluginReloadBusy.value) return;
+  await reloadPluginSandbox(pid);
+}
+
+async function onDisableActivePluginPanel(): Promise<void> {
+  const pid = activePluginEntry.value?.pluginId;
+  if (!pid) return;
+  await setPluginEnabled(pid, false);
+}
+
+function onDismissActivePluginCrash(): void {
+  const pid = activePluginEntry.value?.pluginId;
+  if (!pid) return;
+  if (typeof dismissPluginCrashError === 'function') {
+    dismissPluginCrashError(pid);
+  } else {
+    delete pluginCrashErrors[pid];
+  }
+}
+
+const showPluginHostSlot = computed<boolean>(
+  () =>
+    activePluginEntry.value?.needsPermissionApproval !== true &&
+    (activePluginHostEntry.value !== null ||
+      (props.panel.panelVisible.value &&
+        props.panel.activeTab.value?.type === 'plugin' &&
+        activePluginUrlKey.value === null)),
+);
+
+let previousActivePluginKey: string | null = null;
+watch(
+  [() => props.panel.panelTabs.value, () => activePluginEntry.value?.key ?? null],
+  ([tabs, currentActiveKey]) => {
+    const openPluginKeys = new Set<string>();
+    for (const tab of tabs) {
+      if (tab.type !== 'plugin' || tab.payload === undefined) continue;
+      const p = tab.payload as PluginTabPayload;
+      openPluginKeys.add(`${p.pluginId}:${p.panelId}`);
+    }
+    if (previousActivePluginKey && previousActivePluginKey !== currentActiveKey) {
+      if (openPluginKeys.has(previousActivePluginKey)) {
+        touchKeepAlivePluginPanel(previousActivePluginKey, false);
+      } else {
+        removeKeepAlivePluginPanel(previousActivePluginKey);
+      }
+    }
+    if (currentActiveKey) {
+      touchKeepAlivePluginPanel(currentActiveKey, true);
+    }
+    for (const entry of registeredPluginPanels.value) {
+      if (!openPluginKeys.has(entry.key)) {
+        removeKeepAlivePluginPanel(entry.key);
+      }
+    }
+    previousActivePluginKey = currentActiveKey;
+  },
+  { immediate: true },
+);
+
+const mountedUrlPluginPanels = computed<UiPluginPanelEntry[]>(() =>
+  registeredPluginPanels.value.filter(
+    (entry) =>
+      entry.resolvedUrl !== undefined &&
+      (entry.key === activePluginUrlKey.value || isPluginPanelKeptAlive(entry.key)),
+  ),
+);
+
+function onOpenPluginPanel(entry: UiPluginPanelEntry): void {
+  props.panel.openPluginPanel({
+    pluginId: entry.pluginId,
+    panelId: entry.id,
+    title: entry.title,
+    icon: entry.icon,
+    iconUrl: entry.iconUrl,
+    expandable: entry.expandable,
+  });
+}
+
+defineExpose({ focusSideChatInput, openBrowserUrl, browserShortcut, requestClose, openLauncherTab: onAddTab, syncActiveBrowserBounds, rootEl, pfcHostEl, pluginHostSlotEl, activePluginHostEntry });
 const pfcHostH = ref(0);
+const terminalArea = ref<HTMLElement | null>(null);
+useTerminalArea('panelTabs', terminalArea, () => !props.panel.panelVisible.value || props.layoutMoving, pfcHostH);
 let pfcHostRO: ResizeObserver | null = null;
 watch(pfcHostEl, (el, prev) => {
   pfcHostRO?.disconnect();
@@ -439,6 +628,20 @@ function syncActiveBrowserBounds(): void {
   const activeId = props.panel.activeTabId.value;
   if (activeId !== null) browserPanelRefs.get(activeId)?.syncBoundsNow();
 }
+watch(() => props.layoutMoving === true, (moving, _wasMoving, onCleanup) => {
+  if (!moving) {
+    void nextTick(syncActiveBrowserBounds);
+    return;
+  }
+  let frame = 0;
+  const follow = (): void => {
+    syncActiveBrowserBounds();
+    frame = requestAnimationFrame(follow);
+  };
+  follow();
+  onCleanup(() => cancelAnimationFrame(frame));
+});
+watch([props.panel.panelVisible, props.panel.panelExpanded], () => void nextTick(syncActiveBrowserBounds));
 function setPreviewWidth(width: number): void {
   rootEl.value?.style.setProperty('--preview-w', `${width}px`);
   shellEl.value?.style.setProperty('--preview-w', `${width}px`);
@@ -461,8 +664,7 @@ watch(
   <aside
     ref="rootEl"
     class="global-preview"
-    :class="{ open: panel.panelVisible.value, mobile: isMobile, expanded: panel.panelExpanded.value, sliding, 'sidebar-sliding': sidebarSliding }"
-    @transitionend="onTransitionEnd"
+    :class="{ open: panel.panelVisible.value, mobile: isMobile, expanded: panel.panelExpanded.value, moving: layoutMoving && !panel.panelDragging.value }"
     role="complementary"
     :aria-label="t('layout.detailPanelAria')"
     :aria-hidden="!panel.panelVisible.value"
@@ -488,9 +690,9 @@ watch(
         :revealed-tab-id="panel.revealedTabId.value"
         :expanded="panel.panelExpanded.value"
         :visible="panel.panelVisible.value"
-        :can-expand="!isMobile && props.panel.panelCanExpand.value"
+        :can-expand="props.panel.panelCanExpand.value && (!isMobile || isWideMobile)"
         :can-open-diff="Boolean(client.activeSessionId.value)"
-        :can-open-files="Boolean(client.activeWorkspaceId.value)"
+        :can-open-files="Boolean(activeWorkspaceId)"
         :can-open-term="canOpenTerm"
         :can-open-browser="canOpenBrowser"
         :can-fork-browser="Boolean(client.activeSessionId.value)"
@@ -504,11 +706,12 @@ watch(
         @close-to-right="requestClose('right', $event)"
         @close-all="requestClose('all')"
         @add="onAddTab"
+        @add-plugin="onOpenPluginPanel"
         @browser-tab-action="onBrowserTabAction"
         @toggle-expanded="panel.toggleExpanded()"
         @hide="panel.hidePanel()"
       />
-      <div class="pt-body">
+      <div ref="terminalArea" class="pt-body">
         <PanelBrowserTab
           v-for="binding in browserBindings"
           @state-change="state => onBrowserStateChange(binding.tabId, state)"
@@ -518,6 +721,7 @@ watch(
           :browser-id="binding.browserId"
           :active="browserActive(binding.tabId)"
           :occluded="browserOccluded"
+          :floating-occluded="browserFloatingOccluded"
           :expanded="panel.panelExpanded.value"
           @toggle-expanded="panel.toggleExpanded()"
           @title-change="panel.updateBrowserTabTitle(binding.tabId, $event)"
@@ -533,6 +737,100 @@ watch(
           :error="binding.error"
           :active="panel.panelVisible.value && binding.tabId === panel.activeTabId.value"
           @quote-action="onQuoteAction"
+        />
+        <div
+          v-if="activePluginEntry && (activePluginCrashMessage || activePluginIsLocalPath)"
+          class="pt-plugin-bar"
+          :class="{ 'is-crash': Boolean(activePluginCrashMessage) }"
+        >
+          <span v-if="activePluginCrashMessage" class="pt-plugin-crash-msg">
+            {{ t('settings.plugins.sandboxCrashBanner', { message: activePluginCrashMessage }) }}
+          </span>
+          <span v-else />
+          <div class="pt-plugin-bar-btns">
+            <template v-if="activePluginCrashMessage">
+              <Button
+                size="xs"
+                variant="secondary"
+                :loading="activePluginReloadBusy"
+                @click="onReloadActivePluginPanel"
+              >
+                {{ t('settings.plugins.reloadPlugin') }}
+              </Button>
+              <Button
+                size="xs"
+                variant="secondary"
+                @click="onDisableActivePluginPanel"
+              >
+                {{ t('settings.plugins.disablePlugin') }}
+              </Button>
+              <IconButton
+                size="sm"
+                :label="t('common.close')"
+                :tooltip="t('common.close')"
+                data-testid="plugin-crash-dismiss-btn"
+                @click="onDismissActivePluginCrash"
+              >
+                <Icon name="close" size="sm" />
+              </IconButton>
+            </template>
+            <IconButton
+              v-else-if="activePluginIsLocalPath"
+              size="sm"
+              :label="t('settings.plugins.reloadPlugin')"
+              :tooltip="t('settings.plugins.reloadPlugin')"
+              :disabled="activePluginReloadBusy"
+              data-testid="plugin-panel-reload-btn"
+              @click="onReloadActivePluginPanel"
+            >
+              <Icon name="refresh" size="sm" />
+            </IconButton>
+          </div>
+        </div>
+        <div
+          v-if="activePluginEntry?.needsPermissionApproval"
+          class="pt-plugin-perm-gate"
+          :class="{ 'is-dialog-open': isPermissionDialogOpenForActivePanel }"
+          data-testid="plugin-panel-permission-gate"
+        >
+          <div class="pt-plugin-perm-card">
+            <Icon name="shield-question" size="lg" class="pt-plugin-perm-icon" />
+            <h3 class="pt-plugin-perm-title">{{ t('settings.plugins.permissionGateTitle') }}</h3>
+            <p class="pt-plugin-perm-desc">
+              {{
+                t('settings.plugins.permissionGateDesc', {
+                  name: activePluginSummary?.displayName || activePluginEntry.title,
+                })
+              }}
+            </p>
+            <Button
+              size="sm"
+              variant="primary"
+              :loading="pluginApprovalPending"
+              data-testid="plugin-panel-permission-gate-btn"
+              @click="onApproveActivePluginPanel"
+            >
+              {{ t('settings.plugins.permissionGateAction') }}
+            </Button>
+          </div>
+        </div>
+        <iframe
+          v-for="entry in mountedUrlPluginPanels"
+          v-show="activePluginUrlKey === entry.key && !entry.needsPermissionApproval"
+          :key="`plugin-url:${entry.key}:${entry.bootNonce}`"
+          class="pt-plugin-frame"
+          :class="{ 'has-bar': Boolean(activePluginCrashMessage || activePluginIsLocalPath) }"
+          :src="entry.resolvedUrl"
+          :sandbox="entry.iframeSandbox"
+          :allow="entry.iframeAllow || undefined"
+          :title="entry.title"
+          :data-plugin-panel-frame="entry.key"
+        />
+        <div
+          v-show="showPluginHostSlot"
+          ref="pluginHostSlotEl"
+          class="pt-plugin-host-slot"
+          :class="{ 'has-bar': Boolean(activePluginCrashMessage || activePluginIsLocalPath) }"
         />
         <KeepAlive :max="6">
           <component
@@ -562,25 +860,14 @@ watch(
         <PanelLauncher
           v-if="!activeBinding && panel.panelTabs.value.length === 0"
           :can-open-diff="Boolean(client.activeSessionId.value)"
-          :can-open-files="Boolean(client.activeWorkspaceId.value)"
+          :can-open-files="Boolean(activeWorkspaceId)"
           :can-open-term="canOpenTerm"
           :can-open-browser="canOpenBrowser"
           :can-open-btw="Boolean(client.activeSessionId.value)"
           @open="onAddTab"
+          @open-plugin="onOpenPluginPanel"
         />
       </div>
-      <button
-        v-if="!isMobile && panel.panelExpanded.value && panel.activeTab.value?.type !== 'browser'"
-        type="button"
-        class="pt-restore"
-        :aria-label="t('panel.collapse')"
-        :title="t('panel.collapse')"
-        @click="panel.toggleExpanded()"
-      >
-        <Icon name="collapse" size="sm" />
-        <span>{{ t('panel.collapse') }}</span>
-        <Kbd :keys="['escape']" />
-      </button>
       <div ref="pfcHostEl" class="pfc-host" />
     </div>
   </aside>
@@ -604,12 +891,9 @@ watch(
   overflow: hidden;
   position: relative;
 }
-.global-preview.sliding {
-  transition: width var(--duration-slow) var(--ease-in-out);
-}
-.global-preview.sidebar-sliding,
-.global-preview.sidebar-sliding .pt-shell {
-  transition: var(--side-width-anim);
+.global-preview.moving:not(.mobile),
+.global-preview.moving:not(.mobile) .pt-shell {
+  transition: width var(--motion-layout);
 }
 .global-preview.open {
   width: var(--preview-w);
@@ -626,7 +910,9 @@ watch(
   z-index: var(--z-sticky);
   width: auto;
   transition: none;
-  border-top: var(--p-hairline) solid var(--color-text);
+  box-sizing: border-box;
+  padding-top: var(--safe-top, 0px);
+  background: var(--color-bg);
 }
 .global-preview.mobile:not(.open) {
   display: none;
@@ -665,46 +951,10 @@ watch(
   border-left: none;
 }
 .pt-body {
+  position: relative;
   flex: 1;
+  min-width: 0;
   min-height: 0;
-}
-.pt-restore {
-  position: absolute;
-  top: calc(var(--panel-head-h, 48px) * 2 + var(--space-4));
-  right: var(--space-4);
-  z-index: var(--z-sticky);
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1-5);
-  height: 28px;
-  padding: 0 var(--space-2) 0 var(--space-3);
-  border: var(--p-hairline) solid var(--color-line);
-  border-radius: var(--radius-full);
-  background: var(--color-surface);
-  box-shadow: var(--shadow-sm);
-  color: var(--color-text-muted);
-  font-family: var(--font-ui);
-  font-size: var(--text-xs);
-  font-weight: var(--weight-medium);
-  line-height: 1;
-  white-space: nowrap;
-  cursor: pointer;
-  user-select: none;
-  -webkit-app-region: no-drag;
-  transition: background var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
-}
-.pt-restore:hover {
-  background: var(--color-surface-raised);
-  color: var(--color-text);
-}
-.pt-restore:focus-visible {
-  outline: 2px solid var(--color-accent);
-  outline-offset: 1px;
-}
-.pt-restore :deep(svg) {
-  width: var(--p-ic-md);
-  height: var(--p-ic-md);
-  flex: none;
 }
 .pfc-host {
   position: absolute;
@@ -724,5 +974,94 @@ watch(
 .pt-body > * {
   height: 100%;
   box-sizing: border-box;
+}
+.pt-plugin-bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 32px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: 0 var(--space-3);
+  border-bottom: var(--p-hairline) solid var(--color-line);
+  background: var(--color-surface);
+  font-size: var(--text-xs);
+}
+.pt-plugin-bar.is-crash {
+  background: var(--color-danger-soft, var(--color-warning-soft));
+  border-bottom-color: var(--color-danger-bd, var(--color-warning-bd));
+}
+.pt-plugin-crash-msg {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-text);
+}
+.pt-plugin-bar-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex: none;
+}
+.pt-plugin-frame,
+.pt-plugin-host-slot {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  border: none;
+  display: block;
+}
+.pt-plugin-frame.has-bar,
+.pt-plugin-host-slot.has-bar {
+  top: 32px;
+  height: calc(100% - 32px);
+}
+.pt-plugin-host-slot {
+  pointer-events: none;
+}
+.pt-plugin-perm-gate {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-6);
+  box-sizing: border-box;
+  background: var(--color-bg);
+  transition: opacity var(--duration-fast) var(--ease-out);
+}
+.pt-plugin-perm-gate.is-dialog-open {
+  opacity: 0;
+  pointer-events: none;
+}
+.pt-plugin-perm-card {
+  max-width: 320px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: var(--space-2-5);
+}
+.pt-plugin-perm-icon {
+  color: var(--color-text-muted);
+}
+.pt-plugin-perm-title {
+  margin: 0;
+  font-size: var(--text-base);
+  font-weight: var(--weight-medium);
+  color: var(--color-text);
+}
+.pt-plugin-perm-desc {
+  margin: 0;
+  font-size: var(--text-sm);
+  line-height: var(--leading-relaxed);
+  color: var(--color-text-muted);
 }
 </style>

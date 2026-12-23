@@ -14,7 +14,7 @@ import {
   makeAgentScopeContext,
   type ISessionScopeHandle,
 } from '@moonshot-ai/agent-core-v2';
-import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/provider-catalog/providerCatalogService';
+import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/providerCatalogService';
 
 import { readStatusModelContext, SessionEventWiring, type SessionEventSink } from '#/v2/session-wiring';
 
@@ -428,20 +428,42 @@ describe('SessionEventWiring status snapshot fold', () => {
     };
     try {
       emitCore({
-        type: 'turn.started',
+        type: 'turn.started', promptId: 'blocked-prompt', promptIds: ['blocked-prompt'],
         turnId: 5,
         trigger: 'normal',
+        origin: { kind: 'user' },
         outcome: undefined,
       });
       emitCore({
+        type: 'turn.ended', promptIds: ['blocked-prompt'],
+        turnId: 5,
+        outcome: { type: 'blocked', at: 'turn.starting', cause: { reason: 'blocked', message: 'Policy gate' } },
+        continuation: 'none',
+      }, {
+        agentId: 'agent-1',
+        turnId: 5,
+        reason: 'blocked',
+        error: { code: 'prompt.blocked', message: 'Policy gate', name: 'Error2', retryable: false },
+        durationMs: 0,
+        interruptReason: 'blocked',
+        continuation: 'none',
+        promptIds: ['blocked-prompt'],
+      });
+      expect(events.map((event) => event.type)).toEqual(['turn.started', 'turn.ended']);
+      expect(events[0]).toMatchObject({ type: 'turn.started', turnId: 5, promptId: 'blocked-prompt', origin: { kind: 'user' } });
+      expect(events[0]).not.toHaveProperty('prompt');
+      expect(events[1]).toMatchObject({
         type: 'turn.ended',
         turnId: 5,
-        outcome: { type: 'blocked', at: 'turn.starting', cause: { reason: 'blocked' } },
+        reason: 'blocked',
+        error: { code: 'prompt.blocked', message: 'Policy gate' },
+        continuation: 'none',
+        promptIds: ['blocked-prompt'],
       });
-      expect(events).toEqual([]);
+      events.length = 0;
 
       emitCore({
-        type: 'turn.started',
+        type: 'turn.started', promptIds: [],
         turnId: 1,
         trigger: 'normal',
         message: {
@@ -483,7 +505,7 @@ describe('SessionEventWiring status snapshot fold', () => {
         type: 'llm.delta.part',
         turnId: 1,
         step: 1,
-        part: { type: 'tool_call_part', index: 0, argumentsPart: '"ls"}' },
+        part: { type: 'tool_call_part', toolCallId: 'call-1', index: 0, argumentsPart: '"ls"}' },
       }, undefined, 105);
       emitCore({
         type: 'llm.retry',
@@ -498,7 +520,7 @@ describe('SessionEventWiring status snapshot fold', () => {
       }, undefined, 106);
       emitCore({ type: 'llm.requested', turnId: 1, step: 1 }, undefined, 107);
       emitCore({
-        type: 'turn.ended',
+        type: 'turn.ended', promptIds: [],
         turnId: 1,
         outcome: { type: 'done' },
         continuation: 'none',
@@ -630,7 +652,7 @@ describe('SessionEventWiring status snapshot fold', () => {
         type: 'core.loop.event',
         agentId: 'agent-1',
         time: 202,
-        event: { type: 'turn.ended', turnId: 7, outcome: { type: 'done' } },
+        event: { type: 'turn.ended', promptIds: [], turnId: 7, outcome: { type: 'done' } },
         committed: { agentId: 'agent-1', turnId: 7, reason: 'completed', durationMs: 10 },
       });
     } finally {
@@ -723,7 +745,44 @@ describe('SessionEventWiring status snapshot fold', () => {
     });
   });
 
-  it('keeps rejecting other model configuration errors and removed subagent models', () => {
+  it('falls back to the default model context window when a subagent model was removed from config', () => {
+    const sub = new FakeAgentHandle('agent-1');
+    bindStatusServices(sub, 'legacy-provider/retired-model');
+    sub.set(IAgentLoopService, {
+      getModel: () => 'legacy-provider/retired-model',
+      resolveModelContext: () => {
+        throw new Error2(ErrorCodes.CONFIG_INVALID, 'Model "legacy-provider/retired-model" is not configured in config.toml.', {
+          details: { model: 'legacy-provider/retired-model' },
+        });
+      },
+      snapshot: () => ({}),
+    });
+    sub.set(IProviderCatalogService, {
+      getDefaultModelId: () => 'fallback',
+      get: () => ({ spec: { maxInputSize: 64_000, maxContextSize: 128_000 } }),
+    });
+    const { sink, events } = collectingSink();
+    const wiring = new SessionEventWiring(makeSession([sub]), sink);
+    try {
+      sub.bus.emit({ type: 'agent.status.updated', usage: USAGE });
+    } finally {
+      wiring.dispose();
+    }
+
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      type: 'agent.status.updated',
+      sessionId: 's1',
+      agentId: 'agent-1',
+      usage: USAGE,
+      contextTokens: 10,
+      maxContextTokens: 64_000,
+      contextUsage: 10 / 64_000,
+      model: 'legacy-provider/retired-model',
+    });
+  });
+
+  it('keeps rejecting model configuration errors other than a removed model or provider', () => {
     const main = new FakeAgentHandle(MAIN_AGENT_ID);
     bindStatusServices(main, 'broken');
     main.set(IAgentLoopService, {
@@ -736,12 +795,12 @@ describe('SessionEventWiring status snapshot fold', () => {
       snapshot: () => ({}),
     });
     const sub = new FakeAgentHandle('agent-1');
-    bindStatusServices(sub, 'removed');
+    bindStatusServices(sub, 'broken');
     sub.set(IAgentLoopService, {
-      getModel: () => 'removed',
+      getModel: () => 'broken',
       resolveModelContext: () => {
-        throw new Error2(ErrorCodes.CONFIG_INVALID, 'Model "removed" is not configured in config.toml.', {
-          details: { model: 'removed' },
+        throw new Error2(ErrorCodes.CONFIG_INVALID, 'provider settings are invalid', {
+          details: { model: 'broken' },
         });
       },
       snapshot: () => ({}),
@@ -753,7 +812,7 @@ describe('SessionEventWiring status snapshot fold', () => {
         'provider settings are invalid',
       );
       expect(() => sub.bus.emit({ type: 'agent.status.updated', usage: USAGE })).toThrow(
-        'Model "removed" is not configured in config.toml.',
+        'provider settings are invalid',
       );
     } finally {
       wiring.dispose();

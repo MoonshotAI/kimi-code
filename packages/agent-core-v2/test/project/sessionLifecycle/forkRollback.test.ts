@@ -1,19 +1,21 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'pathe';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { removeDirectory } from '@moonshot-ai/testkit/fixtures';
 
 import '#/index';
 import type { Scope } from '#/_base/di/scope';
 import { logSeed } from '#/_base/log/logConfig';
 import { drainLogCloses } from '#/_base/log/logService';
-import { bootstrap } from '#/app/bootstrap/bootstrap';
+import { bootstrap } from '#/app/composition/bootstrap';
 import { drainSessionIndexMirror } from '#/app/sessionIndex/sessionIndexMirrorService';
 import { IProjectService } from '#/app/project/project';
 import { ISessionIndex } from '#/app/sessionIndex/sessionIndex';
 import { ISessionManager } from '#/app/sessionManager/sessionManager';
 import { drainAppendLogRetirements } from '#/persistence/backends/node-fs/appendLogStore';
-import { drainQueryStoreDisposals } from '#/persistence/backends/minidb/miniDbQueryStore';
+import { drainQueryStoreDisposals } from '#/persistence/backends/sqlite/sqliteQueryStore';
 import { drainSessionMetadataWrites } from '#/session/sessionMetadata/sessionMetadataService';
 
 import { stubClientIdentity } from '../../app/bootstrap/stubs';
@@ -39,8 +41,8 @@ describe('session fork rollback', () => {
       await drainSessionMetadataWrites();
       await drainLogCloses();
     }
-    await rm(homeDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
-    await rm(workDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    await removeDirectory(homeDir);
+    await removeDirectory(workDir);
   });
 
   it('leaves no session index entry when widening the project visibility fails', async () => {

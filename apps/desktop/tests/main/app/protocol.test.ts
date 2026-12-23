@@ -56,6 +56,15 @@ describe('rendererUrl', () => {
     expect(rendererUrl('http://127.0.0.1:1', undefined, undefined, false, true, false, true)).toContain('kimi_native_titlebar=1');
     expect(rendererUrl('http://127.0.0.1:1', undefined)).not.toContain('kimi_native_titlebar');
   });
+  it('propagates kimi_debug=1 when KIMI_CODE_DEBUG=1 is set', () => {
+    vi.stubEnv('KIMI_CODE_DEBUG', '1');
+    try {
+      expect(rendererUrl('http://127.0.0.1:1', undefined)).toContain('kimi_debug=1');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect(rendererUrl('http://127.0.0.1:1', undefined, undefined, false, true, false, false, false)).not.toContain('kimi_debug');
+  });
 });
 
 describe('rendererDevBase', () => {

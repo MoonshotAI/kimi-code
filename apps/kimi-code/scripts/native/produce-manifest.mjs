@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
@@ -57,8 +57,10 @@ for (const sumFile of sumFiles.sort()) {
     await run('unzip', ['-o', resolve(inputDir, zipName), '-d', workDir]);
     const exePath = join(workDir, exeName);
     const binaryChecksum = await sha256File(exePath);
-    await run('zstd', ['-T0', '-19', '-q', '-f', '-o', resolve(inputDir, zstName), exePath]);
-    await run('tar', ['-C', workDir, '-czf', resolve(inputDir, tarballName), exeName]);
+    await run('zstd', ['-T0', '-19', '-q', '-f', '-o', zstName, exeName], { cwd: workDir });
+    await run('tar', ['-czf', tarballName, exeName], { cwd: workDir });
+    await copyFile(join(workDir, zstName), resolve(inputDir, zstName));
+    await copyFile(join(workDir, tarballName), resolve(inputDir, tarballName));
 
     const zstChecksum = await sha256File(resolve(inputDir, zstName));
     const tarballChecksum = await sha256File(resolve(inputDir, tarballName));

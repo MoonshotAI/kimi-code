@@ -3,7 +3,7 @@ import { IBootstrapService, IConfigService, ITelemetryService, type Scope } from
 import { FiberState } from '@moonshot-ai/agent-core-v2/_base/di/fiber';
 import { IFeatureManager } from '@moonshot-ai/agent-core-v2/app/feature/featureManager';
 import { IFlagService } from '@moonshot-ai/agent-core-v2/app/flag/flag';
-import type { KimiHostIdentity } from '@moonshot-ai/kimi-code-oauth';
+import type { KimiHostIdentity } from '@moonshot-ai/kimi-code-account';
 import type { SessionRatingHost } from '@moonshot-ai/kimi-code-product/session-rating/node';
 import { ulid } from 'ulid';
 
@@ -21,16 +21,17 @@ import { registerFileHistoryRoutes } from './fileHistory';
 import { registerFilesRoutes } from './files';
 import { registerFsRoutes } from './fs';
 import { registerInteractionsRoutes } from './interactions';
-import { registerDebugRoutes } from '../transport/registerDebugRoutes';
 import { registerMetaRoute } from './meta';
 import { registerMcpRoutes } from './mcp';
+import { registerMcpEntriesRoutes } from './mcpEntries';
 import { registerModelCatalogRoutes } from './modelCatalog';
 import { registerOAuthRoutes } from './oauth';
+import { registerPluginAssetRoutes } from './pluginAssets';
 import { registerPluginsRoutes } from './plugins';
+import type { PluginMcpDirectCaller } from '../services/plugins/pluginMcpCaller';
 import { registerPromptsRoutes } from './prompts';
 import { registerRemoteControlRoutes, type RemoteControlRouteOptions } from './remoteControl';
-import { registerEnvironmentRoutes } from './environment';
-import { registerSearchRoutes } from './search';
+import { registerResourceConfigsRoutes } from './resourceConfigs';
 import { registerSessionMediaRoutes } from './sessionMedia';
 import { registerSessionRatingRoutes } from './sessionRating';
 import { registerSessionExportRoute } from './sessionExport';
@@ -43,6 +44,7 @@ import { registerShutdownRoutes } from './shutdown';
 import { registerSkillsRoutes } from './skills';
 import { registerToolsRoutes } from './tools';
 import { registerUiPreferencesRoutes } from './uiPreferences';
+import { registerUrlMetadataRoutes } from './urlMetadata';
 import type { UiPreferencesStore } from '../services/uiPreferences/uiPreferencesStore';
 import { registerConversationRoutes } from './conversation';
 import { registerWorkspaceFsRoutes } from './workspaceFs';
@@ -70,7 +72,6 @@ export interface RegisterApiV1RoutesOptions {
   readonly serverId?: string;
   readonly serverVersion: string;
   readonly hostIdentity: KimiHostIdentity;
-  readonly debugEndpoints?: boolean;
   readonly enableShutdown?: boolean;
   readonly onShutdown: () => void;
   readonly drainIdleSessions: () => Promise<boolean>;
@@ -84,6 +85,8 @@ export interface RegisterApiV1RoutesOptions {
   readonly managedHost?: boolean;
   readonly webTitle?: string;
   readonly feedbackProxy?: FeedbackProxyResolver;
+  readonly pluginAssetToken?: string;
+  readonly pluginMcpCaller?: PluginMcpDirectCaller;
 }
 
 export async function registerApiV1Routes(
@@ -94,10 +97,6 @@ export async function registerApiV1Routes(
   await app.register(
     async (apiV1) => {
       registerHealthRoute(apiV1);
-
-      if (opts.debugEndpoints === true) {
-        registerDebugRoutes(apiV1 as unknown as Parameters<typeof registerDebugRoutes>[0], core);
-      }
 
       registerMetaRoute(apiV1, {
         serverVersion: opts.serverVersion,
@@ -164,6 +163,10 @@ export async function registerApiV1Routes(
         apiV1 as unknown as Parameters<typeof registerClientConfigsRoutes>[0],
         core,
       );
+      registerResourceConfigsRoutes(
+        apiV1 as unknown as Parameters<typeof registerResourceConfigsRoutes>[0],
+        core,
+      );
       registerModelCatalogRoutes(
         apiV1 as unknown as Parameters<typeof registerModelCatalogRoutes>[0],
         core,
@@ -190,7 +193,6 @@ export async function registerApiV1Routes(
         apiV1 as unknown as Parameters<typeof registerContextRoutes>[0],
         core,
       );
-      registerEnvironmentRoutes(apiV1 as unknown as Parameters<typeof registerEnvironmentRoutes>[0], core);
       registerHostsRoutes(apiV1 as unknown as Parameters<typeof registerHostsRoutes>[0], core, opts.hostBridges);
       if (opts.managedHost === true) {
         registerImportProvidersRoute(apiV1 as unknown as Parameters<typeof registerImportProvidersRoute>[0], core);
@@ -210,8 +212,23 @@ export async function registerApiV1Routes(
         apiV1 as unknown as Parameters<typeof registerCapabilitiesRoutes>[0],
         core,
       );
-      registerPluginsRoutes(apiV1 as unknown as Parameters<typeof registerPluginsRoutes>[0], core);
-      registerSearchRoutes(apiV1 as unknown as Parameters<typeof registerSearchRoutes>[0], core);
+      registerPluginsRoutes(
+        apiV1 as unknown as Parameters<typeof registerPluginsRoutes>[0],
+        core,
+        {
+          serverVersion: opts.serverVersion,
+          assetToken: opts.pluginAssetToken,
+          pluginMcpCaller: opts.pluginMcpCaller,
+        },
+      );
+      if (opts.pluginAssetToken !== undefined) {
+        registerPluginAssetRoutes(
+          apiV1 as unknown as Parameters<typeof registerPluginAssetRoutes>[0],
+          core,
+          opts.pluginAssetToken,
+          opts.serverVersion,
+        );
+      }
       registerInteractionsRoutes(
         apiV1 as unknown as Parameters<typeof registerInteractionsRoutes>[0],
         core,
@@ -219,6 +236,7 @@ export async function registerApiV1Routes(
       registerPromptsRoutes(
         apiV1 as unknown as Parameters<typeof registerPromptsRoutes>[0],
         core,
+        opts.conversations,
       );
       registerRemoteControlRoutes(
         apiV1 as unknown as Parameters<typeof registerRemoteControlRoutes>[0],
@@ -249,8 +267,10 @@ export async function registerApiV1Routes(
         apiV1 as unknown as Parameters<typeof registerUiPreferencesRoutes>[0],
         opts.uiPreferences,
       );
+      registerUrlMetadataRoutes(apiV1 as unknown as Parameters<typeof registerUrlMetadataRoutes>[0]);
       registerToolsRoutes(apiV1 as unknown as Parameters<typeof registerToolsRoutes>[0], core);
       registerMcpRoutes(apiV1 as unknown as Parameters<typeof registerMcpRoutes>[0], core);
+      registerMcpEntriesRoutes(apiV1 as unknown as Parameters<typeof registerMcpEntriesRoutes>[0], core);
       registerFileHistoryRoutes(
         apiV1 as unknown as Parameters<typeof registerFileHistoryRoutes>[0],
         core,

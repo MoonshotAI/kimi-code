@@ -20,7 +20,6 @@ import {
   ITelemetryService,
   MAIN_AGENT_ID,
   CompactionCompleted,
-  lastUserMessage,
   onCoreTurnLifecycle,
   SubagentSpawned,
   type AgentMeta,
@@ -55,7 +54,7 @@ import {
   DEFAULT_SURVEY_POPUP_PAYLOAD,
   type SurveyPopupPayload,
 } from '#/session-rating/common/survey-popup-config';
-import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/provider-catalog/providerCatalogService';
+import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/providerCatalogService';
 
 export const SESSION_RATING_PREVIEW_ENV = 'KIMI_CODE_SESSION_RATING_PREVIEW';
 
@@ -239,7 +238,6 @@ export class SessionRatingHost implements IDisposable {
         this.options.log?.('session rating history unavailable', { error: String(error) });
       });
       const bus = agent.accessor.get(IEventBus);
-      const loop = agent.accessor.get(IAgentLoopService);
       const subscriptions = [
         counter,
         onCoreTurnLifecycle(
@@ -253,7 +251,6 @@ export class SessionRatingHost implements IDisposable {
               mount.observe({ kind: 'turn-ended', requestId: envelope.committed?.requestId ?? event.requestId });
             },
           },
-          { fallbackMessage: () => lastUserMessage(loop.rawHistory()) },
         ),
         bus.subscribe(ToolCallStarted, (event) => {
           mount.observe({

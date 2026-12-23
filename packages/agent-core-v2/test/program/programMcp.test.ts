@@ -20,12 +20,12 @@ import { ProgramMcp, type ProgramMcpLease } from '#/program/programMcp';
 import type { IProjectContext } from '#/project/projectContext/projectContext';
 import type { IProjectDirs } from '#/project/projectDirs/projectDirs';
 import type { ProjectTrustChange } from '#/project/projectTrust/projectTrust';
-import { SessionMcpService } from '#/session/mcp/sessionMcpService';
+import { SessionMcpService } from '#/features/mcp/session/sessionMcpService';
 import { makeSessionContext } from '#/session/sessionContext/sessionContext';
 
 import { stubLog } from '../_base/log/stubs';
 import { deferredAgentIdentityStub, stubAgentIdentity } from '../app/agentIdentity/stubs';
-import { createMemoryMcpOAuthStore, cwdStdioServer, mockStdioServer } from '../mcpCore/stubs';
+import { createMemoryMcpOAuthStore, cwdStdioServer, hostPathClass, mockStdioServer } from '../mcpCore/stubs';
 
 const PROCESS_TIMEOUT_MS = 20_000;
 
@@ -73,7 +73,7 @@ describe('ProgramMcp', () => {
 
   function createMcp(overrides: Partial<ProgramDependencies> = {}): ProgramMcp {
     const environment = Object.assign(
-      new FakeEnvironment({ environmentId: 'local', generation: 'test' }, { capabilities: ['process'] }),
+      new FakeEnvironment({ environmentId: 'local', generation: 'test' }, { capabilities: ['process'], pathClass: hostPathClass }),
       { process: new HostProcessService() },
     );
     const lease = { environment, track: <T,>(resource: T): T => resource, dispose: () => {} };

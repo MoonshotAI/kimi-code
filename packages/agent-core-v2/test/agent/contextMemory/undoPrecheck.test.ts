@@ -110,6 +110,30 @@ describe('cutTurnUndo', () => {
     expect(cutTurnUndo(wireLinesOf(records), new Set(), 1).cut?.line).toBe(2);
   });
 
+  it('undo does not cross a clear floor', () => {
+    const prompt = (id: string): WireRecord => ({
+      type: 'turn.prompt',
+      input: [text(id)],
+      origin: { kind: 'user' },
+      promptId: id,
+      trigger: 'normal',
+    });
+    const records: WireRecord[] = [
+      prompt('u1'),
+      append({ ...user(), content: [text('u1')] }),
+      { type: 'context.clear' },
+      prompt('u2'),
+      append({ ...user(), content: [text('u2')] }),
+      append({ ...assistant(), content: [text('a2')] }),
+    ];
+    const result = cutTurnUndo(wireLinesOf(records), new Set(), 1);
+    expect(result.cut?.index).toBe(3);
+    expect(records.slice(0, result.cut?.index).filter((record) => record.type === 'context.append_message').map((record) => record['message'])).toEqual([
+      { role: 'user', content: [text('u1')] },
+    ]);
+    expect(cutTurnUndo(wireLinesOf(records), new Set(), 2).cut).toBeUndefined();
+  });
+
   it('keeps undo anchors collision-free across retracted turn reuse and legacy steer expansion', () => {
     const records: WireRecord[] = [
       { type: 'turn.cancel', turnId: 0, target: 'queued' },

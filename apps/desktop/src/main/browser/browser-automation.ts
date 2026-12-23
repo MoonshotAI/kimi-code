@@ -29,10 +29,11 @@ import type { BrowserDialogRecord, BrowserPageDialog, BrowserPendingDialog } fro
 import { formatBrowserToolResult } from './browser-tool-output';
 import { getBrowserData, getBrowserDownloads } from './browser-data';
 import { localFileAddressUrl } from './browser-local-file';
-import { browserControlOwnership, BrowserControlError } from './browser-control-ownership';
+import { browserControlOwnership, BrowserControlError, browserUserTakeoverError } from './browser-control-ownership';
 import type { DesktopBrowserSubagentRun } from './browser-subagent-control';
-import { sameBrowserSubagentRun } from '../../shared/browser-run';
+import { sameBrowserSubagentRun, type BrowserSubagentRun } from '../../shared/browser-run';
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { homedir } from 'node:os';
 import type { WebContents } from 'electron';
 import type { MainWindow } from '../window/main-window';
 
@@ -111,9 +112,11 @@ export class BrowserAutomationError extends Error {
 interface RequestContext {
   sessionId?: string;
   run?: DesktopBrowserSubagentRun;
+  mainTurnNumber?: number;
   revision?: number;
   workspaceRoot?: string | null;
   permissionMode?: BrowserUploadPermissionMode;
+  imageMaxEdgePx?: number;
 }
 
 const requestSession = new AsyncLocalStorage<RequestContext>();
@@ -213,7 +216,6 @@ function requestBrowserUi(command: BrowserUiCommand, signal?: AbortSignal, refre
         try { context?.run?.assertActive(); }
         catch (error) { reject(error); return; }
         if (context?.sessionId) {
-          if (response.state !== undefined && context.run === undefined) browserControlOwnership.observeTurn(context.sessionId, response.state.turnId);
           if (!refreshing) {
             const allowRelease = context.run !== undefined && (command.action === 'release_tab' || command.action === 'close_tab');
             try { browserControlOwnership.assertAllowed(context.sessionId, context.revision, context.run?.run, allowRelease); }
@@ -234,6 +236,7 @@ function requestBrowserUi(command: BrowserUiCommand, signal?: AbortSignal, refre
       requestId,
       command,
       sessionId: context?.sessionId,
+      ...(context?.mainTurnNumber === undefined ? {} : { mainTurnNumber: context.mainTurnNumber }),
       ...(controller === undefined ? {} : { controller: {
         run: controller.run,
         ...(controller.profile === undefined ? {} : { profile: controller.profile }),
@@ -436,9 +439,29 @@ export function runBrowserAutomation(
   request: BrowserRunRequest,
   signal?: AbortSignal,
   sessionId?: string,
-  run?: DesktopBrowserSubagentRun,
+  caller?: DesktopBrowserSubagentRun | { mainTurnNumber: number },
+  imageMaxEdgePx?: number,
 ): Promise<BrowserRunResult> {
-  return requestSession.run({ sessionId, run }, () => executeBrowserAutomation(request, signal));
+  const identity = caller && 'mainTurnNumber' in caller ? { mainTurnNumber: caller.mainTurnNumber } : { run: caller };
+  return requestSession.run({ sessionId, ...identity, imageMaxEdgePx }, () => executeBrowserAutomation(request, signal));
+}
+
+export async function browserTakeoverRefusal(
+  request: BrowserRunRequest,
+  sessionId: string,
+  run?: BrowserSubagentRun,
+  signal?: AbortSignal,
+): Promise<BrowserRunResult | undefined> {
+  if (!browserControlOwnership.isTakenOver(sessionId, run)) return undefined;
+  if (run === undefined) {
+    try {
+      await requestSession.run({ sessionId }, () => requestBrowserUi({ action: 'get_state' }, signal, true));
+    } catch {
+      return undefined;
+    }
+    if (!browserControlOwnership.isTakenOver(sessionId)) return undefined;
+  }
+  return failure(request.operation, browserUserTakeoverError());
 }
 
 export function fitPendingDialog(dialog: BrowserPendingDialog, room: number): BrowserPendingDialog | null {
@@ -614,7 +637,7 @@ async function respondPageDialog(request: Extract<BrowserRunRequest, { operation
     const context = requestSession.getStore();
     const validate = validateControl(tab, signal, requirePageTab);
     const decisions = await Promise.all(request.files.map(path => fileUploadNeedsApproval(path, {
-      workspaceRoot: context?.workspaceRoot, downloadsDirectory: browserDownloadsDirectory(), permissionMode: context?.permissionMode,
+      workspaceRoot: context?.workspaceRoot, downloadsDirectory: browserDownloadsDirectory(), homeDirectory: homedir(), permissionMode: context?.permissionMode,
     })));
     const paths: string[] = [];
     for (const decision of decisions) {
@@ -818,12 +841,12 @@ async function dispatchBrowserAutomation(
       case 'page.visual.crop': {
         const tab = await requirePageTab(request.tabId, signal);
         announce(tab.browserId);
-        return success(operation, { crop: cropBrowserScreenshot(tab.browserId, request) });
+        return success(operation, { crop: cropBrowserScreenshot(tab.browserId, request, requestSession.getStore()?.imageMaxEdgePx) });
       }
       case 'page.visual.snapshot': {
         const tab = await requireReadablePageTab(request.tabId, signal);
         announce(tab.browserId);
-        return success(operation, { tab, visual: await captureBrowserVisual(tab.browserId, signal) });
+        return success(operation, { tab, visual: await captureBrowserVisual(tab.browserId, signal, requestSession.getStore()?.imageMaxEdgePx) });
       }
       case 'page.visual.click_if_interactive': {
         const tab = await requireActivePageTab(request.tabId, signal);
