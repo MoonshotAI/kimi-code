@@ -10,6 +10,7 @@ outline: 2
 
 ### 优化
 
+- 减少长会话大量工具流式输出时的内存占用
 - 优化子智能体模型配置规则和交互，可用 /secondary-model 命令配置
 - kimi -p 新增 --stdin 和 --file 参数，支持从标准输入或 UTF-8 文件读取提示词
 - /plugins install 支持从 Git 仓库地址或 GitHub、GitLab 仓库子目录安装插件
