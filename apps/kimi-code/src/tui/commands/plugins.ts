@@ -58,7 +58,6 @@ import {
   pluginMembershipUpgradeUrl,
   probePluginInstallMembership,
 } from '#/utils/plugin-membership';
-import { toTerminalHyperlink } from '#/utils/terminal-hyperlink';
 import type { SlashCommandHost } from './dispatch';
 
 interface ShowPluginsPickerOptions {
@@ -440,7 +439,7 @@ async function confirmMembershipPluginInstall(
     const url = pluginMembershipUpgradeUrl();
     host.restoreEditor();
     host.showStatus(
-      `Kimi Code membership required. Upgrade: ${toTerminalHyperlink(url, url)}`,
+      ['Kimi Code membership required. Upgrade: ', { text: url, href: url }],
       'warning',
     );
     return 'blocked';

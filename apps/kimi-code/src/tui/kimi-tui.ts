@@ -118,6 +118,7 @@ import { SkillActivationComponent } from './components/messages/skill-activation
 import {
   NoticeMessageComponent,
   StatusMessageComponent,
+  type StatusPart,
 } from './components/messages/status-message';
 import { StepSummaryComponent } from './components/messages/step-summary';
 import { ThinkingComponent } from './components/messages/thinking';
@@ -4722,13 +4723,13 @@ export class KimiTUI {
     this.state.transcriptContainer.replaceChildren(newChildren);
   }
 
-  showStatus(message: string, color?: ColorToken): void {
+  showStatus(message: string | readonly StatusPart[], color?: ColorToken): void {
     this.state.transcriptContainer.addChild(new StatusMessageComponent(message, color));
     this.state.ui.requestRender();
   }
 
-  showNotice(title: string, detail?: string): void {
-    this.state.transcriptContainer.addChild(new NoticeMessageComponent(title, detail));
+  showNotice(title: string, detail?: string, detailHref?: string): void {
+    this.state.transcriptContainer.addChild(new NoticeMessageComponent(title, detail, detailHref));
     this.state.ui.requestRender();
   }
 
