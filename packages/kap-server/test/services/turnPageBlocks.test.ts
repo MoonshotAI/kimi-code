@@ -45,7 +45,7 @@ it.for([false, true])('reads adjacent multilingual turns and replays a damaged U
       const file = join(cacheDir, path);
       const bytes = await readFile(file);
       const offset = bytes.indexOf('\uFFFD');
-      expect(offset).toBeGreaterThan(0);
+      if (offset <= 0) throw new Error('Expected a replacement character inside the page');
       await writeFile(file, Buffer.concat([bytes.subarray(0, offset), Buffer.from([0xff]), bytes.subarray(offset + 3)]));
     }
   }
