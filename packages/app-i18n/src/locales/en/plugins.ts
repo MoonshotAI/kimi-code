@@ -42,6 +42,8 @@ export default {
   tabPlugins: 'Plugins',
   tabSkills: 'Skills',
   tabMcp: 'MCP',
+  filterAll: 'All',
+  customMarketplaceUnavailable: 'This marketplace source is unreachable',
   scopeGlobal: 'Global',
   scopeProject: 'Projects',
   searchProjects: 'Search projects',

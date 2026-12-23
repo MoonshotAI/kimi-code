@@ -3546,6 +3546,29 @@
           "main": {
             "type": "string"
           },
+          "marketplaces": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "url": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "title",
+                "url"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
           "pages": {
             "items": {
               "additionalProperties": false,
@@ -14993,6 +15016,17 @@
       "get": {
         "description": "List the plugin marketplace catalog merged with live install state",
         "operationId": "listPluginMarketplace",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "locale",
+            "required": false,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -15009,6 +15043,78 @@
                     "data": {
                       "additionalProperties": false,
                       "properties": {
+                        "custom_marketplaces": {
+                          "items": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "entries": {
+                                "items": {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "display_name": {
+                                      "type": "string"
+                                    },
+                                    "homepage": {
+                                      "type": "string"
+                                    },
+                                    "icon_url": {
+                                      "type": "string"
+                                    },
+                                    "id": {
+                                      "type": "string"
+                                    },
+                                    "install_source": {
+                                      "type": "string"
+                                    },
+                                    "long_description": {
+                                      "type": "string"
+                                    },
+                                    "sha256sum": {
+                                      "type": "string"
+                                    },
+                                    "short_description": {
+                                      "type": "string"
+                                    },
+                                    "version": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "id",
+                                    "display_name",
+                                    "install_source"
+                                  ],
+                                  "type": "object"
+                                },
+                                "type": "array"
+                              },
+                              "error": {
+                                "type": "string"
+                              },
+                              "id": {
+                                "type": "string"
+                              },
+                              "plugin_id": {
+                                "type": "string"
+                              },
+                              "title": {
+                                "type": "string"
+                              },
+                              "url": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "plugin_id",
+                              "title",
+                              "url",
+                              "entries"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
                         "entries": {
                           "items": {
                             "additionalProperties": false,

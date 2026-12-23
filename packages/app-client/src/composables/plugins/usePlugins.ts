@@ -7,10 +7,12 @@ import {
   requestPluginDetailsFocus,
 } from './pluginDetailsFocus';
 import { DaemonNetworkError, isDaemonApiError, isDaemonNetworkError } from '@moonshot-ai/app-core/api';
-import { isCodeMembershipPlan, isMacosDesktop } from '@moonshot-ai/app-core/lib';
+import { isCodeMembershipPlan, isMacosDesktop, isPluginVersionAhead } from '@moonshot-ai/app-core/lib';
 import type {
   AppCapabilityInstallProgress,
   AppCapabilityStatus,
+  AppCustomPluginMarketplace,
+  AppCustomPluginMarketplaceEntry,
   AppPluginCapabilities,
   AppPluginListState,
   AppPluginMarketplaceEntry,
@@ -70,6 +72,19 @@ export interface PluginViewModel {
   longDescription?: string;
   iconUrl?: string;
   updateAvailable: boolean;
+  customMarketplaceId?: string;
+  customMarketplaceTitle?: string;
+  customInstallSource?: string;
+  customVersion?: string;
+}
+
+export interface PluginCustomMarketplaceGroup {
+  key: string;
+  id: string;
+  pluginId: string;
+  title: string;
+  error?: string;
+  rows: PluginViewModel[];
 }
 
 export interface PluginInstalledGroups {
@@ -80,6 +95,7 @@ export interface PluginInstalledGroups {
 
 export interface PluginsShelfState {
   entries: AppPluginMarketplaceEntry[];
+  customMarketplaces?: AppCustomPluginMarketplace[];
   installed: AppPluginSummary[];
   capabilities: AppCapabilityStatus[];
   uiPluginsEnabled: boolean;
@@ -98,6 +114,7 @@ export interface PluginsShelfState {
 
 const state = reactive<PluginsShelfState>({
   entries: [],
+  customMarketplaces: [],
   installed: [],
   capabilities: [],
   uiPluginsEnabled: false,
@@ -139,8 +156,39 @@ function emitPluginsShelfMutated(event: {
   kind: 'refresh' | 'install' | 'reload' | 'remove' | 'toggle' | 'governance' | 'settings';
   pluginId?: string;
 }): void {
+  if (
+    event.kind !== 'refresh' &&
+    event.pluginId !== undefined &&
+    pluginContributesMarketplaces(event.pluginId)
+  ) {
+    void refreshCustomMarketplaces();
+  }
   for (const listener of pluginMutationListeners) {
     listener(event);
+  }
+}
+
+function pluginContributesMarketplaces(pluginId: string): boolean {
+  return (
+    (state.customMarketplaces ?? []).some((marketplace) => marketplace.pluginId === pluginId) ||
+    state.installed.some(
+      (plugin) => plugin.id === pluginId && (plugin.ui?.marketplaces?.length ?? 0) > 0,
+    )
+  );
+}
+
+function fetchCustomMarketplaces(): Promise<AppCustomPluginMarketplace[]> {
+  const api = getClientApi();
+  return typeof api.listCustomPluginMarketplaces === 'function'
+    ? api.listCustomPluginMarketplaces(pluginListLocale)
+    : Promise.resolve([]);
+}
+
+async function refreshCustomMarketplaces(): Promise<void> {
+  try {
+    state.customMarketplaces = await fetchCustomMarketplaces();
+  } catch {
+    state.customMarketplaces = [];
   }
 }
 
@@ -177,6 +225,7 @@ export function __resetPluginsForTests(): void {
   capabilityReadGenerations.clear();
   state.uiPluginsEnabled = false;
   state.hostVersion = undefined;
+  state.customMarketplaces = [];
 }
 
 export function useEnabledPluginEntries<T extends { source: string; plugin?: { id: string } }>(
@@ -350,14 +399,19 @@ async function refresh(force = false): Promise<void> {
   state.error = null;
   try {
     const api = getClientApi();
-    const [marketplaceResult, installedResult, capabilitiesResult] =
+    const customMarketplacesRequest = fetchCustomMarketplaces();
+    const [marketplaceResult, installedResult, capabilitiesResult, customMarketplacesResult] =
       await Promise.allSettled([
         api.listPluginMarketplace(),
         fetchInstalledState(false),
         api.listCapabilities(),
+        customMarketplacesRequest,
       ]);
 
     if (pendingForceRefresh) return;
+
+    state.customMarketplaces =
+      customMarketplacesResult.status === 'fulfilled' ? customMarketplacesResult.value : [];
 
     if (marketplaceResult.status === 'rejected') {
       state.entries = [];
@@ -577,6 +631,9 @@ function applyRemoveLocally(id: string): void {
 }
 
 export function pluginRowShowsInstall(row: PluginViewModel): boolean {
+  if (row.customInstallSource !== undefined) {
+    return row.installedPlugin === undefined || row.updateAvailable;
+  }
   if (row.cloudOnly || row.catalogEntry === undefined) return false;
   if (canReinstallBrokenPlugin(row)) return true;
   if (row.capabilityRequired) {
@@ -874,6 +931,43 @@ function makeRow(
   };
 }
 
+function makeCustomRow(
+  entry: AppCustomPluginMarketplaceEntry,
+  marketplace: AppCustomPluginMarketplace,
+  key: string,
+  installedPlugin: AppPluginSummary | undefined,
+): PluginViewModel {
+  return {
+    id: entry.id,
+    installId: `${key}:${entry.id}`,
+    installedPlugin,
+    capabilityRequired: false,
+    capabilityUnavailable: false,
+    cloudOnly: false,
+    official: false,
+    displayName: entry.displayName,
+    shortDescription:
+      nonEmptyString(entry.shortDescription) ??
+      nonEmptyString(installedPlugin?.shortDescription) ??
+      nonEmptyString(installedPlugin?.description) ??
+      '-',
+    longDescription:
+      nonEmptyString(entry.longDescription) ??
+      nonEmptyString(installedPlugin?.longDescription) ??
+      nonEmptyString(installedPlugin?.description),
+    iconUrl:
+      entry.iconUrl ??
+      nonEmptyString(installedPlugin?.icon) ??
+      nonEmptyString(installedPlugin?.ui?.icon),
+    updateAvailable:
+      installedPlugin !== undefined && isPluginVersionAhead(entry.version, installedPlugin.version),
+    customMarketplaceId: marketplace.id,
+    customMarketplaceTitle: marketplace.title,
+    customInstallSource: entry.installSource,
+    ...(entry.version !== undefined ? { customVersion: entry.version } : {}),
+  };
+}
+
 function installedPluginForCapability(
   capability: AppCapabilityStatus,
   installedById: ReadonlyMap<string, AppPluginSummary>,
@@ -935,6 +1029,13 @@ async function loadPluginCapabilities(
   sourceView: 'marketplace' | 'installed',
   locale: string,
 ): Promise<AppPluginCapabilities> {
+  if (
+    sourceView === 'marketplace' &&
+    row.customInstallSource !== undefined &&
+    (row.installedPlugin === undefined || row.updateAvailable)
+  ) {
+    return getClientApi().previewPlugin({ source: row.customInstallSource, locale });
+  }
   if (!pluginUsesInstalledCapabilities(row, sourceView) && row.catalogEntry !== undefined) {
     return getClientApi().previewPlugin({
       marketplaceId: row.catalogEntry.id,
@@ -1016,6 +1117,66 @@ async function installEntry(
   });
   if (completed && installedId !== undefined) emitPluginsShelfMutated({ kind: 'install', pluginId: installedId });
   return completed ? result : 'failed';
+}
+
+async function installFromSource(
+  source: string,
+  opts?: {
+    overwrite?: boolean;
+    grantPermissions?: boolean;
+    trustLocalProcess?: boolean;
+    rowId?: string;
+  },
+): Promise<PluginSourceInstallResult> {
+  let conflict: PluginInstallConflict | undefined;
+  let installed: AppPluginSummary | undefined;
+  const targetRowId = opts?.rowId ?? CUSTOM_INSTALL_ROW_ID;
+  lastInstalledSources.delete(targetRowId);
+  const input =
+    opts?.grantPermissions === undefined && opts?.trustLocalProcess === undefined
+      ? source
+      : {
+          source,
+          ...(opts?.grantPermissions !== undefined
+            ? { grantPermissions: opts.grantPermissions }
+            : {}),
+          ...(opts?.trustLocalProcess !== undefined
+            ? { trustLocalProcess: opts.trustLocalProcess }
+            : {}),
+        };
+  await run(targetRowId, 'install', async () => {
+    try {
+      installed = opts?.overwrite === true
+        ? await getClientApi().installPlugin(input, { overwrite: true })
+        : await getClientApi().installPlugin(input);
+      applyInstalledLocally(installed);
+    } catch (error) {
+      conflict = pluginInstallConflict(error);
+      throw error;
+    }
+  });
+  if (conflict !== undefined) {
+    state.rowErrors[targetRowId] = undefined;
+    lastInstallConflicts.set(targetRowId, conflict);
+    return { status: 'conflict', conflict };
+  }
+  if (installed === undefined) return { status: 'failed' };
+  emitPluginsShelfMutated({ kind: 'install', pluginId: installed.id });
+  lastInstalledSources.set(targetRowId, installed);
+  return { status: 'installed', displayName: installed.displayName || installed.id };
+}
+
+async function installCustomRow(
+  row: PluginViewModel & { customInstallSource: string },
+  options?: PluginInstallOptions,
+): Promise<PluginInstallResult> {
+  const result = await installFromSource(row.customInstallSource, {
+    overwrite: row.installedPlugin !== undefined || options?.overwrite === true,
+    ...(options?.grantPermissions !== undefined ? { grantPermissions: options.grantPermissions } : {}),
+    ...(options?.trustLocalProcess !== undefined ? { trustLocalProcess: options.trustLocalProcess } : {}),
+    rowId: row.installId,
+  });
+  return result.status;
 }
 
 async function setupCapability(
@@ -1182,6 +1343,25 @@ export function usePlugins(options: { locale?: MaybeRefOrGetter<string> } = {}) 
   const capabilityRows = computed(() =>
     marketplaceRows.value.filter((row) => row.capabilityRequired),
   );
+  const customMarketplaceGroups = computed<PluginCustomMarketplaceGroup[]>(() => {
+    const installedById = new Map(state.installed.map((plugin) => [plugin.id, plugin]));
+    return (state.customMarketplaces ?? []).map((marketplace) => {
+      const key = `custom:${marketplace.pluginId}:${marketplace.id}`;
+      return {
+        key,
+        id: marketplace.id,
+        pluginId: marketplace.pluginId,
+        title: marketplace.title,
+        ...(marketplace.error !== undefined ? { error: marketplace.error } : {}),
+        rows: marketplace.entries.map((entry) =>
+          makeCustomRow(entry, marketplace, key, installedById.get(entry.id)),
+        ),
+      };
+    });
+  });
+  const customMarketplaceRows = computed(() =>
+    customMarketplaceGroups.value.flatMap((group) => group.rows),
+  );
   const installedRows = computed(() =>
     rows.value
       .filter((row) => row.installedPlugin !== undefined)
@@ -1201,6 +1381,8 @@ export function usePlugins(options: { locale?: MaybeRefOrGetter<string> } = {}) 
     officialRows,
     curatedRows,
     capabilityRows,
+    customMarketplaceGroups,
+    customMarketplaceRows,
     installedRows,
     installedGroups,
     probeSupport,
@@ -1225,54 +1407,13 @@ export function usePlugins(options: { locale?: MaybeRefOrGetter<string> } = {}) 
     ) => loadPluginCapabilities(row, sourceView, locale()),
     install: installEntry,
     installRow: async (row: PluginViewModel, options?: PluginInstallOptions): Promise<PluginInstallResult> => {
+      if (row.customInstallSource !== undefined) {
+        return installCustomRow({ ...row, customInstallSource: row.customInstallSource }, options);
+      }
       if (row.catalogEntry === undefined) return 'failed';
       return installEntry(row.catalogEntry, options);
     },
-    installSource: async (
-      source: string,
-      opts?: {
-        overwrite?: boolean;
-        grantPermissions?: boolean;
-        trustLocalProcess?: boolean;
-        rowId?: string;
-      },
-    ): Promise<PluginSourceInstallResult> => {
-      let conflict: PluginInstallConflict | undefined;
-      let installed: AppPluginSummary | undefined;
-      const targetRowId = opts?.rowId ?? CUSTOM_INSTALL_ROW_ID;
-      lastInstalledSources.delete(targetRowId);
-      const input =
-        opts?.grantPermissions === undefined && opts?.trustLocalProcess === undefined
-          ? source
-          : {
-              source,
-              ...(opts?.grantPermissions !== undefined
-                ? { grantPermissions: opts.grantPermissions }
-                : {}),
-              ...(opts?.trustLocalProcess !== undefined
-                ? { trustLocalProcess: opts.trustLocalProcess }
-                : {}),
-            };
-      await run(targetRowId, 'install', async () => {
-        try {
-          installed = opts?.overwrite === true
-            ? await getClientApi().installPlugin(input, { overwrite: true })
-            : await getClientApi().installPlugin(input);
-          applyInstalledLocally(installed);
-        } catch (error) {
-          conflict = pluginInstallConflict(error);
-          throw error;
-        }
-      });
-      if (conflict !== undefined) {
-        state.rowErrors[targetRowId] = undefined;
-        return { status: 'conflict', conflict };
-      }
-      if (installed === undefined) return { status: 'failed' };
-      emitPluginsShelfMutated({ kind: 'install', pluginId: installed.id });
-      lastInstalledSources.set(targetRowId, installed);
-      return { status: 'installed', displayName: installed.displayName || installed.id };
-    },
+    installSource: installFromSource,
     reinstallPlugin: async (
       id: string,
       opts?: { grantPermissions?: boolean; trustLocalProcess?: boolean },

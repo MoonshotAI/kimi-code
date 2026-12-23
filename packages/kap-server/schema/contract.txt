@@ -690,7 +690,7 @@ GET /api/v1/plugins response 200.data.plugins[].static_agents[].description: str
 GET /api/v1/plugins response 200.data.plugins[].static_agents[].name: string
 GET /api/v1/plugins response 200.data.plugins[].static_agents[]: object closed
 GET /api/v1/plugins response 200.data.plugins[].trust_level: enum "local-process"|"sandbox" optional
-GET /api/v1/plugins response 200.data.plugins[].ui: shape 0dae0ef6 optional
+GET /api/v1/plugins response 200.data.plugins[].ui: shape 06098120 optional
 GET /api/v1/plugins response 200.data.plugins[].ui_governance: shape 62fc504b optional
 GET /api/v1/plugins response 200.data.plugins[].updated_at: string optional
 GET /api/v1/plugins response 200.data.plugins[].version: string optional
@@ -701,7 +701,26 @@ GET /api/v1/plugins response 200.details: any optional
 GET /api/v1/plugins response 200.msg: string
 GET /api/v1/plugins response 200.request_id: string
 GET /api/v1/plugins response 200: object closed
+GET /api/v1/plugins/marketplace param query:locale: string minLength=1 optional
 GET /api/v1/plugins/marketplace response 200.code: enum 0
+GET /api/v1/plugins/marketplace response 200.data.custom_marketplaces: array optional
+GET /api/v1/plugins/marketplace response 200.data.custom_marketplaces[].entries: array
+GET /api/v1/plugins/marketplace response 200.data.custom_marketplaces[].entries[].display_name: string
+GET /api/v1/plugins/marketplace response 200.data.custom_marketplaces[].entries[].homepage: string optional
+GET /api/v1/plugins/marketplace response 200.data.custom_marketplaces[].entries[].icon_url: string optional
+GET /api/v1/plugins/marketplace response 200.data.custom_marketplaces[].entries[].id: string
+GET /api/v1/plugins/marketplace response 200.data.custom_marketplaces[].entries[].install_source: string
+GET /api/v1/plugins/marketplace response 200.data.custom_marketplaces[].entries[].long_description: string optional
+GET /api/v1/plugins/marketplace response 200.data.custom_marketplaces[].entries[].sha256sum: string optional
+GET /api/v1/plugins/marketplace response 200.data.custom_marketplaces[].entries[].short_description: string optional
+GET /api/v1/plugins/marketplace response 200.data.custom_marketplaces[].entries[].version: string optional
+GET /api/v1/plugins/marketplace response 200.data.custom_marketplaces[].entries[]: object closed
+GET /api/v1/plugins/marketplace response 200.data.custom_marketplaces[].error: string optional
+GET /api/v1/plugins/marketplace response 200.data.custom_marketplaces[].id: string
+GET /api/v1/plugins/marketplace response 200.data.custom_marketplaces[].plugin_id: string
+GET /api/v1/plugins/marketplace response 200.data.custom_marketplaces[].title: string
+GET /api/v1/plugins/marketplace response 200.data.custom_marketplaces[].url: string
+GET /api/v1/plugins/marketplace response 200.data.custom_marketplaces[]: object closed
 GET /api/v1/plugins/marketplace response 200.data.entries: array
 GET /api/v1/plugins/marketplace response 200.data.entries[].billing: any optional
 GET /api/v1/plugins/marketplace response 200.data.entries[].capability_id: string optional
@@ -850,7 +869,7 @@ GET /api/v1/plugins/{tail} response 200<code=0>.data.static_agents[].description
 GET /api/v1/plugins/{tail} response 200<code=0>.data.static_agents[].name: string
 GET /api/v1/plugins/{tail} response 200<code=0>.data.static_agents[]: object closed
 GET /api/v1/plugins/{tail} response 200<code=0>.data.trust_level: enum "local-process"|"sandbox" optional
-GET /api/v1/plugins/{tail} response 200<code=0>.data.ui: shape 0dae0ef6 optional
+GET /api/v1/plugins/{tail} response 200<code=0>.data.ui: shape 06098120 optional
 GET /api/v1/plugins/{tail} response 200<code=0>.data.ui_governance: shape 62fc504b optional
 GET /api/v1/plugins/{tail} response 200<code=0>.data.updated_at: string optional
 GET /api/v1/plugins/{tail} response 200<code=0>.data.version: string optional
@@ -2814,7 +2833,7 @@ POST /api/v1/plugins response 200<code=0>.data.static_agents[].description: stri
 POST /api/v1/plugins response 200<code=0>.data.static_agents[].name: string
 POST /api/v1/plugins response 200<code=0>.data.static_agents[]: object closed
 POST /api/v1/plugins response 200<code=0>.data.trust_level: enum "local-process"|"sandbox" optional
-POST /api/v1/plugins response 200<code=0>.data.ui: shape 0dae0ef6 optional
+POST /api/v1/plugins response 200<code=0>.data.ui: shape 06098120 optional
 POST /api/v1/plugins response 200<code=0>.data.ui_governance: shape 62fc504b optional
 POST /api/v1/plugins response 200<code=0>.data.updated_at: string optional
 POST /api/v1/plugins response 200<code=0>.data.version: string optional
@@ -2888,7 +2907,7 @@ POST /api/v1/plugins/preview response 200<code=0>.data.target.id: string
 POST /api/v1/plugins/preview response 200<code=0>.data.target.version: string optional
 POST /api/v1/plugins/preview response 200<code=0>.data.target: object closed optional
 POST /api/v1/plugins/preview response 200<code=0>.data.trust_level: enum "local-process"|"sandbox" optional
-POST /api/v1/plugins/preview response 200<code=0>.data.ui: shape 0dae0ef6 optional
+POST /api/v1/plugins/preview response 200<code=0>.data.ui: shape 06098120 optional
 POST /api/v1/plugins/preview response 200<code=0>.data: object closed
 POST /api/v1/plugins/preview response 200<code=0>.details: any optional
 POST /api/v1/plugins/preview response 200<code=0>.msg: string
@@ -6065,6 +6084,23 @@ shape 00776ba9.request_id: string
 shape 044701ab.data: string minLength=1
 shape 044701ab.kind: const "base64"
 shape 044701ab.media_type: string minLength=1
+shape 06098120.api_version: integer minimum=-9007199254740991 maximum=9007199254740991 optional
+shape 06098120.display_name: string optional
+shape 06098120.entry_path: string optional
+shape 06098120.icon: string optional
+shape 06098120.main: string optional
+shape 06098120.marketplaces: array optional
+shape 06098120.marketplaces[]: shape 62230501
+shape 06098120.pages: array optional
+shape 06098120.pages[]: shape 835243b5
+shape 06098120.panels: array optional
+shape 06098120.panels[]: shape cf1984ef
+shape 06098120.permissions: shape 52034522 optional
+shape 06098120.session_cards: array optional
+shape 06098120.session_cards[]: shape 43a7e66e
+shape 06098120.settings: array optional
+shape 06098120.settings[]: shape b5b46253
+shape 06098120.trust_level: enum "local-process"|"sandbox" optional
 shape 0631faa8.name: string minLength=1 optional
 shape 0631faa8.source: oneOf
 shape 0631faa8.source<#0>: shape 2128f315
@@ -6089,21 +6125,6 @@ shape 0c8381c8.detail: string optional
 shape 0c8381c8.id: string
 shape 0c8381c8.optional: boolean optional
 shape 0c8381c8.state: enum "failed"|"missing"|"ok"
-shape 0dae0ef6.api_version: integer minimum=-9007199254740991 maximum=9007199254740991 optional
-shape 0dae0ef6.display_name: string optional
-shape 0dae0ef6.entry_path: string optional
-shape 0dae0ef6.icon: string optional
-shape 0dae0ef6.main: string optional
-shape 0dae0ef6.pages: array optional
-shape 0dae0ef6.pages[]: shape 835243b5
-shape 0dae0ef6.panels: array optional
-shape 0dae0ef6.panels[]: shape cf1984ef
-shape 0dae0ef6.permissions: shape 52034522 optional
-shape 0dae0ef6.session_cards: array optional
-shape 0dae0ef6.session_cards[]: shape 43a7e66e
-shape 0dae0ef6.settings: array optional
-shape 0dae0ef6.settings[]: shape b5b46253
-shape 0dae0ef6.trust_level: enum "local-process"|"sandbox" optional
 shape 0efcbe14.config: anyOf
 shape 0efcbe14.config<#0>: shape aca164b0
 shape 0efcbe14.config<#1>: shape a0b6c77b
@@ -6311,6 +6332,9 @@ shape 5d55ce77.is_error: boolean optional
 shape 5d55ce77.output: any
 shape 5d55ce77.tool_call_id: string minLength=1
 shape 5d55ce77.type: enum "tool_result"
+shape 62230501.id: string
+shape 62230501.title: string
+shape 62230501.url: string
 shape 62fc504b.data_dir_bytes: integer minimum=0 maximum=9007199254740991
 shape 62fc504b.declared_permissions: shape 52034522
 shape 62fc504b.disabled_capabilities: array

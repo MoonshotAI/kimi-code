@@ -22,7 +22,7 @@ export interface PluginHumanSummaryItem {
 
 export type PluginUiSlotDescriptors = Pick<
   AppPluginUiManifest,
-  'pages' | 'panels' | 'sessionCards'
+  'pages' | 'panels' | 'sessionCards' | 'marketplaces'
 >;
 
 type TranslateFn = (key: string, params?: Record<string, unknown>) => string;
@@ -75,6 +75,7 @@ export function resolvePluginSummaryItemIcon(key: string): IconName {
   if (key.startsWith('slot:page:')) return 'layout-grid';
   if (key.startsWith('slot:panel:')) return 'panel-collapse-right';
   if (key.startsWith('slot:card:')) return 'session-info';
+  if (key.startsWith('slot:marketplace:')) return 'plugin';
   if (key.startsWith('network:')) return 'globe';
   if (key.startsWith('skill:')) return 'skill';
   if (key.startsWith('mcp:')) return 'mcp';
@@ -127,6 +128,14 @@ export function buildPluginHumanSummaryItems(input: {
       label: t('settings.plugins.contribSessionCardSummary', { title: card.title }),
       icon: 'session-info',
       code: `sessionCards:${card.id}`,
+    });
+  }
+  for (const marketplace of ui?.marketplaces ?? []) {
+    items.push({
+      key: `slot:marketplace:${marketplace.id}`,
+      label: t('settings.plugins.contribMarketplaceSummary', { title: marketplace.title }),
+      icon: 'plugin',
+      code: marketplace.url,
     });
   }
 
@@ -190,6 +199,15 @@ export function buildPluginPermissionRows(
       label: t('settings.plugins.capSessionCards'),
       code: 'sessionCards',
       granted: true,
+    });
+  }
+  const marketplaceTitles = (ui?.marketplaces ?? []).map((marketplace) => marketplace.title);
+  if (marketplaceTitles.length > 0) {
+    rows.push({
+      capabilityKey: 'marketplaces',
+      label: t('settings.plugins.contribMarketplaceSummary', { title: marketplaceTitles.join(', ') }),
+      code: 'marketplaces',
+      granted: granted === undefined || (granted.scopes ?? []).includes('plugins:manage'),
     });
   }
 

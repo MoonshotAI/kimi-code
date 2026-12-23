@@ -2125,6 +2125,9 @@ function localizeUiManifest(
     ...(ui.sessionCards !== undefined
       ? { sessionCards: retitle(ui.sessionCards, overrides?.sessionCards) }
       : {}),
+    ...(ui.marketplaces !== undefined
+      ? { marketplaces: retitle(ui.marketplaces, overrides?.marketplaces) }
+      : {}),
     ...(ui.settings !== undefined && settingOverrides !== undefined
       ? {
           settings: ui.settings.map((setting) => {

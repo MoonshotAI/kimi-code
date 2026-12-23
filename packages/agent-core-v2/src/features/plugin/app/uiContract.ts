@@ -291,6 +291,38 @@ export const PluginContributedSessionCardSchema = z
   .strict();
 export type PluginContributedSessionCard = z.infer<typeof PluginContributedSessionCardSchema>;
 
+export function isValidPluginMarketplaceUrl(raw: string): boolean {
+  if (typeof raw !== 'string' || raw.length === 0 || raw.length > 2048) return false;
+  if (/[\s\x00-\x1f\x7f\\]/.test(raw)) return false;
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    return false;
+  }
+  return (
+    (parsed.protocol === 'https:' || parsed.protocol === 'http:') &&
+    parsed.hostname !== '' &&
+    parsed.username === '' &&
+    parsed.password === ''
+  );
+}
+
+export const PluginContributedMarketplaceSchema = z
+  .object({
+    id: contributionIdSchema,
+    title: z.string().trim().min(1),
+    url: z
+      .string()
+      .trim()
+      .refine(isValidPluginMarketplaceUrl, {
+        error:
+          'Marketplace url must be an http:// or https:// URL without credentials, whitespace, or control characters',
+      }),
+  })
+  .strict();
+export type PluginContributedMarketplace = z.infer<typeof PluginContributedMarketplaceSchema>;
+
 export const PluginMainEntrySchema = z
   .string()
   .trim()
@@ -308,6 +340,7 @@ export interface PluginUiManifest {
   readonly pages?: readonly PluginContributedPage[];
   readonly panels?: readonly PluginContributedPanel[];
   readonly sessionCards?: readonly PluginContributedSessionCard[];
+  readonly marketplaces?: readonly PluginContributedMarketplace[];
   readonly permissions?: PluginUiPermissions;
   readonly settings?: readonly PluginUiSetting[];
   readonly trustLevel?: PluginTrustLevel;

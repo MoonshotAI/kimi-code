@@ -907,7 +907,7 @@ async function runStaticPluginValidation(pluginDir: string): Promise<StaticPlugi
       for (const removedKey of REMOVED_MANIFEST_TOP_KEYS) {
         if (rawObj[removedKey] !== undefined) {
           errors.push(
-            `Manifest uses removed top-level field "${removedKey}". Use the flat top-level contract (apiVersion, main, pages, panels, sessionCards, settings, permissions).`,
+            `Manifest uses removed top-level field "${removedKey}". Use the flat top-level contract (apiVersion, main, pages, panels, sessionCards, marketplaces, settings, permissions).`,
           );
         }
       }
@@ -918,6 +918,16 @@ async function runStaticPluginValidation(pluginDir: string): Promise<StaticPlugi
               `Manifest "permissions.${removedPermKey}" has been removed. Declare static network, sandbox, and scopes only.`,
             );
           }
+        }
+      }
+      if (Array.isArray(rawObj['marketplaces']) && rawObj['marketplaces'].length > 0) {
+        const rawScopes = isPlainRecord(rawObj['permissions'])
+          ? rawObj['permissions']['scopes']
+          : undefined;
+        if (!Array.isArray(rawScopes) || !rawScopes.includes('plugins:manage')) {
+          errors.push(
+            'Manifest declares "marketplaces" but "permissions.scopes" is missing "plugins:manage". Add "plugins:manage" so users can approve the marketplace sources.',
+          );
         }
       }
       if (Array.isArray(rawObj['settings'])) {
@@ -981,8 +991,10 @@ async function runStaticPluginValidation(pluginDir: string): Promise<StaticPlugi
       }
     }
 
+    const declaresMarketplaces = (parsed.manifest.ui?.marketplaces?.length ?? 0) > 0;
     for (const scope of declaredScopes) {
       if (scope === 'workspace:all') continue;
+      if (scope === 'plugins:manage' && declaresMarketplaces) continue;
       if (!usedScopes.has(scope)) {
         warnings.push(
           `Scope "${scope}" is declared in permissions.scopes without matching ctx API usage in local scripts (verify least-privilege).`,

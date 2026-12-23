@@ -237,6 +237,7 @@ export default {
     contribPageSummary: 'Add "{title}" page to the left navigation rail',
     contribPanelSummary: 'Add "{title}" panel to the session split view',
     contribSessionCardSummary: 'Show "{title}" status card in the session info rail',
+    contribMarketplaceSummary: 'Add extension marketplace source: {title}',
     contribCommandSummary: 'Add /{name} slash command',
     contribMentionSummary: "Add {'@'} mention source \"{title}\"",
     contribToolRendererSummary: 'Customize chat card for tool "{toolName}"',

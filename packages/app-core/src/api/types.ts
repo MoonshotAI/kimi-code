@@ -1527,6 +1527,12 @@ export interface AppPluginContributedSessionCard {
   collapsed?: boolean;
 }
 
+export interface AppPluginContributedMarketplace {
+  id: string;
+  title: string;
+  url: string;
+}
+
 export interface AppPluginStaticAgentInfo {
   name: string;
   description: string;
@@ -1541,6 +1547,7 @@ export interface AppPluginUiManifest {
   pages?: AppPluginContributedPage[];
   panels?: AppPluginContributedPanel[];
   sessionCards?: AppPluginContributedSessionCard[];
+  marketplaces?: AppPluginContributedMarketplace[];
   permissions?: AppPluginUiPermissions;
   settings?: AppPluginUiSetting[];
   trustLevel?: AppPluginTrustLevel;
@@ -1868,6 +1875,27 @@ export interface AppPluginMarketplaceEntry {
   billing?: unknown;
 }
 
+export interface AppCustomPluginMarketplaceEntry {
+  id: string;
+  displayName: string;
+  shortDescription?: string;
+  longDescription?: string;
+  version?: string;
+  iconUrl?: string;
+  homepage?: string;
+  sha256sum?: string;
+  installSource: string;
+}
+
+export interface AppCustomPluginMarketplace {
+  id: string;
+  pluginId: string;
+  title: string;
+  url: string;
+  entries: AppCustomPluginMarketplaceEntry[];
+  error?: string;
+}
+
 export interface AppSessionWarning {
   code: string;
   message: string;
@@ -2067,6 +2095,7 @@ export interface KimiWebApi {
   getPluginInfo(pluginId: string, locale?: string): Promise<AppPluginCapabilities>;
   previewPlugin(input: AppPluginPreviewInput): Promise<AppPluginCapabilities>;
   listPluginMarketplace(): Promise<AppPluginMarketplaceEntry[]>;
+  listCustomPluginMarketplaces?(locale?: string): Promise<AppCustomPluginMarketplace[]>;
   installPlugin(input: AppPluginInstallInput, options?: { overwrite?: boolean }): Promise<AppPluginSummary>;
   setPluginEnabled(pluginId: string, enabled: boolean): Promise<{ ok: true }>;
   removePlugin(pluginId: string, options?: { deleteData?: boolean }): Promise<{ ok: true }>;

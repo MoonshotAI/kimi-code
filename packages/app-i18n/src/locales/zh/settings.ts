@@ -237,6 +237,7 @@ export default {
     contribPageSummary: '在左侧导航栏添加「{title}」页面',
     contribPanelSummary: '在会话右侧分栏添加「{title}」面板',
     contribSessionCardSummary: '在会话信息栏展示「{title}」状态卡片',
+    contribMarketplaceSummary: '向扩展市场添加插件源：{title}',
     contribCommandSummary: '添加 /{name} 斜杠命令',
     contribMentionSummary: "添加 {'@'} 引用源「{title}」",
     contribToolRendererSummary: '定制工具「{toolName}」的聊天卡片视图',

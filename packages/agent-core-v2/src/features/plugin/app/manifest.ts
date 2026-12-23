@@ -22,12 +22,14 @@ import {
   CURRENT_PLUGIN_API_VERSION,
   normalizeUiPermissions,
   PluginApiVersionSchema,
+  PluginContributedMarketplaceSchema,
   PluginContributedPageSchema,
   PluginContributedPanelSchema,
   PluginContributedSessionCardSchema,
   PluginMainEntrySchema,
   PluginPermissionsSchema,
   PluginUiSettingsArraySchema,
+  type PluginContributedMarketplace,
   type PluginContributedPage,
   type PluginContributedPanel,
   type PluginContributedSessionCard,
@@ -78,6 +80,7 @@ export const PluginManifestFileSchema = z.object({
   pages: z.array(PluginContributedPageSchema).optional(),
   panels: z.array(PluginContributedPanelSchema).optional(),
   sessionCards: z.array(PluginContributedSessionCardSchema).optional(),
+  marketplaces: z.array(PluginContributedMarketplaceSchema).optional(),
   settings: PluginUiSettingsArraySchema.optional(),
   permissions: PluginPermissionsSchema.optional(),
   skills: relativePathListSchema.optional(),
@@ -111,6 +114,7 @@ const TOP_LEVEL_UI_KEYS = [
   'pages',
   'panels',
   'sessionCards',
+  'marketplaces',
   'settings',
   'permissions',
 ] as const;
@@ -617,6 +621,16 @@ async function readExtensionManifest(input: {
     return undefined;
   }
 
+  const marketplacesRes = parseTopLevelField<readonly PluginContributedMarketplace[]>(
+    raw,
+    'marketplaces',
+    z.array(PluginContributedMarketplaceSchema),
+    diagnostics,
+  );
+  if (!marketplacesRes.ok || !validateUniqueIds('marketplaces', marketplacesRes.value, diagnostics)) {
+    return undefined;
+  }
+
   const settingsRes = parseTopLevelField<readonly PluginUiSetting[]>(
     raw,
     'settings',
@@ -689,6 +703,7 @@ async function readExtensionManifest(input: {
     ...(normalizedPages !== undefined ? { pages: normalizedPages } : {}),
     ...(normalizedPanels !== undefined ? { panels: normalizedPanels } : {}),
     ...(cardsRes.value !== undefined ? { sessionCards: [...cardsRes.value] } : {}),
+    ...(marketplacesRes.value !== undefined ? { marketplaces: [...marketplacesRes.value] } : {}),
     ...(settingsRes.value !== undefined ? { settings: [...settingsRes.value] } : {}),
     ...(permissions !== undefined ? { permissions } : {}),
     trustLevel: input.trustLevel,
@@ -1184,6 +1199,7 @@ function readUiLocaleOverrides(raw: Record<string, unknown>): PluginUiLocaleOver
     pages: readTitleOverrides(raw['pages']),
     panels: readTitleOverrides(raw['panels']),
     sessionCards: readTitleOverrides(raw['sessionCards']),
+    marketplaces: readTitleOverrides(raw['marketplaces']),
     settings: readSettingOverrides(raw['settings']),
   };
   return Object.values(out).some((value) => value !== undefined) ? out : undefined;

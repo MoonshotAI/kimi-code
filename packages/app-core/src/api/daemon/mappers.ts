@@ -18,6 +18,7 @@ import type {
   AppMcpServerLocator,
   AppModel,
   AppPluginCapabilities,
+  AppCustomPluginMarketplace,
   AppPluginMarketplaceEntry,
   AppPluginMcpServerInfo,
   AppPluginSkillInfo,
@@ -78,6 +79,7 @@ import type {
   WireMcpServerLocator,
   WirePluginCapabilities,
   WirePluginInfo,
+  WireCustomPluginMarketplace,
   WirePluginMarketplaceEntry,
   WirePluginMcpServerInfo,
   WirePluginSkillInfo,
@@ -879,6 +881,9 @@ export function toAppPluginUiManifest(
           })),
         }
       : {}),
+    ...(wire.marketplaces !== undefined
+      ? { marketplaces: wire.marketplaces.map((m) => ({ id: m.id, title: m.title, url: m.url })) }
+      : {}),
     ...(wire.permissions !== undefined
       ? { permissions: toAppPluginUiPermissions(wire.permissions) }
       : {}),
@@ -1106,6 +1111,29 @@ export function toAppPluginMarketplaceEntry(
             userLevel: wire.distribution.user_level,
           },
     billing: wire.billing,
+  };
+}
+
+export function toAppCustomPluginMarketplace(
+  wire: WireCustomPluginMarketplace,
+): AppCustomPluginMarketplace {
+  return {
+    id: wire.id,
+    pluginId: wire.plugin_id,
+    title: wire.title,
+    url: wire.url,
+    entries: wire.entries.map((entry) => ({
+      id: entry.id,
+      displayName: entry.display_name,
+      shortDescription: entry.short_description,
+      longDescription: entry.long_description,
+      version: entry.version,
+      iconUrl: entry.icon_url,
+      homepage: entry.homepage,
+      sha256sum: entry.sha256sum,
+      installSource: entry.install_source,
+    })),
+    ...(wire.error !== undefined ? { error: wire.error } : {}),
   };
 }
 

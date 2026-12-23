@@ -122,6 +122,16 @@ Place `kimi.plugin.json` at the root of the plugin directory. All UI slots and p
   - `"commands:register"`: Register runtime slash commands (`ctx.commands.register`).
   - `"mentions:register"`: Register `@` mention data sources (`ctx.composer.registerMention`).
   - `"plugins:manage"`: Query installed plugins, listen for changes, open details, reload, or trigger guarded `.zip` / directory installation (`ctx.plugins`).
+- **`marketplaces`** (optional, requires `"plugins:manage"`): Add team plugin sources to the host **Extensions > Marketplace** tab instead of drawing your own catalog or installed list. Each item is `{ "id", "title", "url" }`; `url` is an `http://` or `https://` JSON index without credentials:
+
+  ```json
+  "marketplaces": [
+    { "id": "team-catalog", "title": "Team Marketplace", "url": "https://catalog.example.com/marketplace.json" }
+  ],
+  "permissions": { "scopes": ["plugins:manage"] }
+  ```
+
+  The host fetches each index only while the plugin is enabled and the user has approved `"plugins:manage"`. The index is `{ "plugins": [...] }`, `{ "entries": [...] }`, or a top-level array; each item needs `id` (or `name`), a remote install source (`zipUrl`, `installSource`, or `source`; `./relative.zip` paths resolve against the index URL), and optionally `displayName`, `description`, `version`, `iconUrl`, `homepage`, and `locale.<tag>.displayName`. Local paths, `file://`, UNC paths, and URLs with credentials are dropped. Each source becomes a category pill next to **All**, **Official**, and **Curated**; installed items show the native installed mark, and a higher remote SemVer shows **Update**. `plugin_validate` reports an error when `marketplaces` is declared without `"plugins:manage"`.
 - **Secrets & Diagnostics**:
   - Declare `"type": "secret"` in top-level `settings`; values are encrypted in `ui-secrets.json`, resolved in memory via `await ctx.settings.get()`, and destroyed automatically on uninstall.
   - All sandbox runtime errors, crashes, blocked network calls, and denied permission checks are appended automatically to `~/.kimi-code/plugin-data/<plugin-id>/diagnostics.log`.
@@ -278,11 +288,12 @@ Kimi Code users switch between light/dark themes and between languages at runtim
   "pages": { "overview": "团队看板" },
   "panels": { "inspector": { "title": "任务检查器" } },
   "sessionCards": { "quota": "冲刺配额" },
+  "marketplaces": { "team-catalog": "团队市场" },
   "settings": { "endpoint": { "title": "服务地址", "description": "看板服务的 HTTPS 地址" } }
 }
 ```
 
-Every key is optional. `pages` / `panels` / `sessionCards` accept a title string or `{ "title": "..." }`, keyed by slot `id`; `settings` is keyed by setting `key`. A single-language internal tool can skip `locales/` completely.
+Every key is optional. `pages` / `panels` / `sessionCards` / `marketplaces` accept a title string or `{ "title": "..." }`, keyed by slot `id`; `settings` is keyed by setting `key`. A single-language internal tool can skip `locales/` completely.
 
 **Runtime content**: read `ctx.env.locale` once, then keep one `onChange` listener that handles both `theme` and `locale`:
 

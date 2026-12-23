@@ -65,6 +65,7 @@ export interface PluginUiLocaleOverrides {
   readonly pages?: Readonly<Record<string, string>>;
   readonly panels?: Readonly<Record<string, string>>;
   readonly sessionCards?: Readonly<Record<string, string>>;
+  readonly marketplaces?: Readonly<Record<string, string>>;
   readonly settings?: Readonly<Record<string, PluginUiSettingLocaleOverride>>;
 }
 

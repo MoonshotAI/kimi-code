@@ -64,6 +64,7 @@ import {
   pluginKvListResponseSchema,
   pluginKvPutRequestSchema,
   pluginKvQuerySchema,
+  pluginMarketplaceQuerySchema,
   pluginMarketplaceResponseSchema,
   pluginMcpToolCallParamSchema,
   pluginMcpToolCallRequestSchema,
@@ -90,6 +91,11 @@ import {
   type PluginUiManifestWire,
   type PluginUiPermissionsWire,
 } from '../protocol/rest-plugin';
+import {
+  type CustomMarketplaceSource,
+  loadCustomMarketplaces,
+  readCappedBodyText,
+} from '../services/plugins/customMarketplaces';
 import type { PluginMcpDirectCaller } from '../services/plugins/pluginMcpCaller';
 import { type ActionTable, dispatchAction } from './action-dispatch';
 import { parseActionSuffix } from './action-suffix';
@@ -256,6 +262,7 @@ function toUiManifestWire(ui: PluginUiManifest | undefined): PluginUiManifestWir
       order: c.order,
       collapsed: c.collapsed,
     })),
+    marketplaces: ui.marketplaces?.map((m) => ({ id: m.id, title: m.title, url: m.url })),
     permissions: ui.permissions === undefined ? undefined : toUiPermissionsWire(ui.permissions),
     settings: ui.settings?.map(toUiSettingWire),
     trust_level: ui.trustLevel,
@@ -475,6 +482,38 @@ function shouldAttachGovernanceSnapshot(summary: PluginSummary): boolean {
   return summary.ui !== undefined || summary.trustLevel === 'local-process';
 }
 
+async function collectCustomMarketplaceSources(
+  core: Scope,
+  locale: string | undefined,
+): Promise<CustomMarketplaceSource[]> {
+  if (!core.accessor.get(IFlagService).enabled(UI_PLUGINS_FLAG_ID)) return [];
+  const installed = await core.accessor
+    .get(IPluginService)
+    .listPlugins(locale !== undefined ? { locale } : undefined);
+  const governance = core.accessor.get(IPluginUiGovernanceService);
+  const sources: CustomMarketplaceSource[] = [];
+  for (const plugin of installed) {
+    const declared = plugin.ui?.marketplaces;
+    if (!plugin.enabled || declared === undefined || declared.length === 0) continue;
+    const snap = await governance.getSnapshot(plugin.id, plugin.ui, plugin.trustLevel);
+    if (
+      !(snap.effectivePermissions.scopes ?? []).includes('plugins:manage') ||
+      snap.disabledCapabilities.includes('marketplaces')
+    ) {
+      continue;
+    }
+    for (const marketplace of declared) {
+      sources.push({
+        id: marketplace.id,
+        pluginId: plugin.id,
+        title: marketplace.title,
+        url: marketplace.url,
+      });
+    }
+  }
+  return sources;
+}
+
 export function registerPluginsRoutes(
   app: PluginsRouteHost,
   core: Scope,
@@ -492,6 +531,7 @@ export function registerPluginsRoutes(
     {
       method: 'GET',
       path: '/plugins/marketplace',
+      querystring: pluginMarketplaceQuerySchema,
       success: { data: pluginMarketplaceResponseSchema },
       errors: {},
       description: 'List the plugin marketplace catalog merged with live install state',
@@ -499,6 +539,9 @@ export function registerPluginsRoutes(
       operationId: 'listPluginMarketplace',
     },
     async (req, reply) => {
+      const customMarketplacesPromise = collectCustomMarketplaceSources(core, req.query.locale)
+        .then((sources) => loadCustomMarketplaces(sources, req.query.locale))
+        .catch(() => []);
       let marketplace: PluginMarketplace;
       try {
         marketplace = await core.accessor.get(IPluginMarketplaceService).listMarketplace();
@@ -575,7 +618,16 @@ export function registerPluginsRoutes(
           capability_id: capability?.id,
         });
       }
-      reply.send(okEnvelope({ entries }, req.id));
+      const customMarketplaces = await customMarketplacesPromise;
+      reply.send(
+        okEnvelope(
+          {
+            entries,
+            ...(customMarketplaces.length > 0 ? { custom_marketplaces: customMarketplaces } : {}),
+          },
+          req.id,
+        ),
+      );
     },
   );
   app.get(
@@ -1646,35 +1698,6 @@ function stripHopByHopHeaders(
     if (typeof val === 'string') out[name] = val;
   }
   return out;
-}
-
-async function readCappedBodyText(
-  response: Response,
-  maxBytes: number,
-): Promise<{ readonly kind: 'ok'; readonly text: string } | { readonly kind: 'too_large' }> {
-  if (!response.body) {
-    return { kind: 'ok', text: '' };
-  }
-  const reader = response.body.getReader() as ReadableStreamDefaultReader<Uint8Array>;
-  const chunks: Uint8Array[] = [];
-  let totalBytes = 0;
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (value) {
-        totalBytes += value.byteLength;
-        if (totalBytes > maxBytes) {
-          await reader.cancel().catch(() => {});
-          return { kind: 'too_large' };
-        }
-        chunks.push(value);
-      }
-    }
-  } finally {
-    reader.releaseLock();
-  }
-  return { kind: 'ok', text: Buffer.concat(chunks).toString('utf8') };
 }
 
 async function handlePluginNetFetch(

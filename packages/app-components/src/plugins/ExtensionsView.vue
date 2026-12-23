@@ -60,7 +60,30 @@ const pluginsExpansion = useSectionExpansion(active);
 const skillsExpansion = useSectionExpansion(active);
 const mcpExpansion = useSectionExpansion(active);
 const plugins = usePlugins({ locale });
-const { state, installedRows, marketplaceRows } = plugins;
+const { state, installedRows, customMarketplaceGroups, customMarketplaceRows } = plugins;
+const marketplaceRows = computed(() => {
+  const ids = new Set(plugins.marketplaceRows.value.map((row) => row.id));
+  return [
+    ...plugins.marketplaceRows.value,
+    ...customMarketplaceRows.value.filter((row) => !ids.has(row.id) && ids.add(row.id)),
+  ];
+});
+const marketplaceFilter = ref('all');
+const marketplaceFilters = computed(() =>
+  customMarketplaceGroups.value.length === 0
+    ? []
+    : [
+        { key: 'all', label: t('plugins.filterAll') },
+        ...customMarketplaceGroups.value.map((group) => ({ key: group.key, label: group.title })),
+        { key: 'official', label: t('settings.plugins.official') },
+        { key: 'curated', label: t('settings.plugins.curated') },
+      ],
+);
+const activeMarketplaceFilter = computed(() =>
+  marketplaceFilters.value.some((filter) => filter.key === marketplaceFilter.value)
+    ? marketplaceFilter.value
+    : 'all',
+);
 
 const guides = usePluginCapabilityGuides(plugins.rows, plugins);
 const {
@@ -467,7 +490,23 @@ function onPluginInstalledInView(row: PluginViewModel): void {
             />
           </div>
 
-          <div v-if="topTab === 'installed'" class="ext-subbar">
+          <div v-if="topTab === 'marketplace' && marketplaceFilters.length > 0" class="ext-subbar">
+            <div class="ext-kind-tabs" role="tablist" :aria-label="t('plugins.marketplace')">
+              <button
+                v-for="filter in marketplaceFilters"
+                :key="filter.key"
+                type="button"
+                role="tab"
+                class="ext-kind-tab"
+                :class="{ 'is-active': activeMarketplaceFilter === filter.key }"
+                :aria-selected="activeMarketplaceFilter === filter.key"
+                @click="marketplaceFilter = filter.key"
+              >
+                {{ filter.label }}
+              </button>
+            </div>
+          </div>
+          <div v-else-if="topTab === 'installed'" class="ext-subbar">
             <div class="ext-kind-tabs" role="tablist" :aria-label="t('plugins.installed')">
               <button
                 type="button"
@@ -524,6 +563,7 @@ function onPluginInstalledInView(row: PluginViewModel): void {
             <PluginMarketplace
               v-if="topTab === 'marketplace'"
               layout="grid"
+              :filter="activeMarketplaceFilter"
               :search="marketplaceSearch"
               :catalog-unavailable="state.catalogError !== null || state.capabilitiesLoadFailed"
               :attention-for="attentionFor"

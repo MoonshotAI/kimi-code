@@ -121,7 +121,10 @@ export function usePluginInstallFlow(options: {
     const installed = row.value.installedPlugin;
     if (installed === undefined) return false;
     if (installed.locallyModified === true) return true;
-    return isPluginVersionAhead(installed.version, row.value.catalogEntry?.version);
+    return isPluginVersionAhead(
+      installed.version,
+      row.value.catalogEntry?.version ?? row.value.customVersion,
+    );
   });
 
   function defaultGrant(): PluginInstallGrant {
@@ -133,9 +136,8 @@ export function usePluginInstallFlow(options: {
     const warnOverwrite = row.value.installedPlugin !== undefined && hasLocalDivergence.value;
     if (
       state.uiPluginsEnabled &&
-      entry !== undefined &&
-      entry.capabilityId === undefined &&
-      !row.value.capabilityRequired
+      (row.value.customInstallSource !== undefined ||
+        (entry !== undefined && entry.capabilityId === undefined && !row.value.capabilityRequired))
     ) {
       permissionProbePending.value = true;
       try {
@@ -373,6 +375,10 @@ export function usePluginInstallFlow(options: {
       return;
     }
     if (result !== 'installed') return;
+    if (row.value.customInstallSource !== undefined) {
+      if (state.installed.some((plugin) => plugin.id === row.value.id)) await authorizePlugin(row.value.id);
+      return;
+    }
     const entry = row.value.catalogEntry;
     if (entry === undefined || entry.capabilityId !== undefined) return;
     if (state.rowErrors[entry.id] !== undefined) return;

@@ -108,6 +108,12 @@ export const pluginContributedSessionCardWireSchema = z.object({
   collapsed: z.boolean().optional(),
 });
 
+export const pluginContributedMarketplaceWireSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  url: z.string(),
+});
+
 export const pluginUiManifestWireSchema = z.object({
   api_version: z.number().int().optional(),
   main: z.string().optional(),
@@ -117,6 +123,7 @@ export const pluginUiManifestWireSchema = z.object({
   pages: z.array(pluginContributedPageWireSchema).optional(),
   panels: z.array(pluginContributedPanelWireSchema).optional(),
   session_cards: z.array(pluginContributedSessionCardWireSchema).optional(),
+  marketplaces: z.array(pluginContributedMarketplaceWireSchema).optional(),
   permissions: pluginUiPermissionsWireSchema.optional(),
   settings: z.array(pluginUiSettingWireSchema).optional(),
   trust_level: pluginTrustLevelWireSchema.optional(),
@@ -368,8 +375,36 @@ export const pluginMarketplaceEntrySchema = z.object({
 });
 export type PluginMarketplaceEntryWire = z.infer<typeof pluginMarketplaceEntrySchema>;
 
+export const pluginMarketplaceQuerySchema = z.object({
+  locale: z.string().min(1).optional(),
+});
+
+export const pluginCustomMarketplaceEntrySchema = z.object({
+  id: z.string(),
+  display_name: z.string(),
+  short_description: z.string().optional(),
+  long_description: z.string().optional(),
+  version: z.string().optional(),
+  icon_url: z.string().optional(),
+  homepage: z.string().optional(),
+  sha256sum: z.string().optional(),
+  install_source: z.string(),
+});
+export type PluginCustomMarketplaceEntryWire = z.infer<typeof pluginCustomMarketplaceEntrySchema>;
+
+export const pluginCustomMarketplaceSchema = z.object({
+  id: z.string(),
+  plugin_id: z.string(),
+  title: z.string(),
+  url: z.string(),
+  entries: z.array(pluginCustomMarketplaceEntrySchema),
+  error: z.string().optional(),
+});
+export type PluginCustomMarketplaceWire = z.infer<typeof pluginCustomMarketplaceSchema>;
+
 export const pluginMarketplaceResponseSchema = z.object({
   entries: z.array(pluginMarketplaceEntrySchema),
+  custom_marketplaces: z.array(pluginCustomMarketplaceSchema).optional(),
 });
 export type PluginMarketplaceResponse = z.infer<typeof pluginMarketplaceResponseSchema>;
 
