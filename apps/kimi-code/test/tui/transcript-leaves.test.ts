@@ -73,6 +73,7 @@ const ANSI_LEAVES_LEFT_TO_MIGRATE: Readonly<Record<string, readonly string[]>> =
   ],
   'shell command': ['StickyUserMessageComponent'],
   'long history': ['StickyUserMessageComponent'],
+  'message jumps': ['StickyUserMessageComponent'],
 };
 
 function documentRoot(screen: Screen): Element {
