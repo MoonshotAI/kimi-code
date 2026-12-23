@@ -573,7 +573,7 @@ describe('GitService', () => {
       commitAll('init');
       installGh('');
       const realSpawn = HostProcessService.prototype.spawn;
-      const started = deferred<void>();
+      const started = deferred();
       const exited = deferred<number>();
       const kill = vi.fn(async () => {
         exited.resolve(1);
