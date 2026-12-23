@@ -217,7 +217,9 @@ function makePlugins(rows: PluginViewModel[]): ReturnType<typeof usePlugins> {
     catalogLoaded: true,
     loading: false,
     error: null,
+    errorKind: null,
     catalogError: null,
+    catalogErrorKind: null,
     unsupported: false,
     capabilitiesUnsupported: false,
     capabilitiesLoadFailed: false,
@@ -1169,17 +1171,26 @@ describe('ExtensionsView', () => {
 
     plugins.state.capabilitiesLoadFailed = false;
     plugins.state.catalogLoaded = false;
-    plugins.state.catalogError = 'catalog offline';
+    plugins.state.catalogError = 'Plugin marketplace is unavailable: fetch failed';
+    plugins.state.catalogErrorKind = 'network';
     await settle();
     expect(host.querySelector('.ext-load-error__title')?.textContent).toBe('加载失败，请检查网络后重试');
-    const errorButtons = [...host.querySelectorAll<HTMLButtonElement>('.ext-load-error button')];
-    expect(errorButtons.map((button) => button.textContent?.trim())).toEqual(['重试', '复制错误详情']);
-    expect(host.textContent).not.toContain('catalog offline');
+    expect([...host.querySelectorAll<HTMLButtonElement>('.ext-load-error button')].map((button) => button.textContent?.trim()))
+      .toEqual(['重试']);
 
-    errorButtons[1]!.click();
+    const rejected = 'Plugin marketplace is unavailable: Stored token for "kimi-code" was rejected; re-login required.';
+    plugins.state.catalogError = rejected;
+    plugins.state.catalogErrorKind = 'other';
     await settle();
-    expect(fakes.copyText).toHaveBeenCalledWith('catalog offline');
-    expect(lastToast()).toMatchObject({ variant: 'success', title: '已复制' });
+    expect(host.querySelector('.ext-load-error__raw-text')?.textContent).toBe(rejected);
+    expect([...host.querySelectorAll<HTMLButtonElement>('.ext-load-error__actions button')].map((button) => button.textContent?.trim()))
+      .toEqual(['重试']);
+
+    fakes.copyText.mockClear();
+    host.querySelector<HTMLButtonElement>('.ext-load-error__copy')!.click();
+    await settle();
+    expect(fakes.copyText).toHaveBeenCalledWith(rejected);
+    expect(lastToast()).toMatchObject({ variant: 'success', title: '已复制错误信息' });
   });
 
   it('shows a centered empty hint in the custom group when only marketplace plugins are installed', async () => {
@@ -3948,10 +3959,11 @@ describe('ExtensionsView', () => {
     expectRetried();
   });
 
-  it('uses a plain retry state for service failures and a click-to-copy block for corrupted plugin config', async () => {
+  it('uses a plain retry state for network failures and a click-to-copy block for other errors', async () => {
     await mountPanel('zh');
     plugins.state.loaded = false;
     plugins.state.error = 'Network error calling GET /plugins';
+    plugins.state.errorKind = 'network';
     clickButton('已安装');
     await settle();
 
@@ -3961,6 +3973,7 @@ describe('ExtensionsView', () => {
 
     const raw = 'Plugin state failed to load: Failed to parse /Users/test/.kimi-code/plugins/installed.json: Unexpected token';
     plugins.state.error = raw;
+    plugins.state.errorKind = 'other';
     await settle();
 
     expect(host.querySelector('.ext-load-error__raw-text')?.textContent).toBe(raw);
@@ -3968,6 +3981,12 @@ describe('ExtensionsView', () => {
     await settle();
     expect(fakes.copyText).toHaveBeenCalledWith(raw);
     expect(lastToast().title).toBe('已复制错误信息');
+
+    const rejected = 'Stored token for "kimi-code" was rejected; re-login required.';
+    plugins.state.error = rejected;
+    await settle();
+
+    expect(host.querySelector('.ext-load-error__raw-text')?.textContent).toBe(rejected);
   });
 
   it.each([

@@ -7,6 +7,7 @@ import {
   requestPluginDetailsFocus,
 } from './pluginDetailsFocus';
 import type { PluginSourceView } from './usePluginDetails';
+import { extensionListErrorKind, type ExtensionListErrorKind } from './useExtensionList';
 import { DaemonNetworkError, isDaemonApiError, isDaemonNetworkError } from '../../../core/api';
 import { isCodeMembershipPlan, isMacosDesktop, isPluginVersionAhead } from '../../../core/lib';
 import type {
@@ -107,7 +108,9 @@ export interface PluginsShelfState {
   catalogLoaded: boolean;
   loading: boolean;
   error: string | null;
+  errorKind: ExtensionListErrorKind | null;
   catalogError: string | null;
+  catalogErrorKind: ExtensionListErrorKind | null;
   unsupported: boolean;
   capabilitiesUnsupported: boolean;
   capabilitiesLoadFailed: boolean;
@@ -128,7 +131,9 @@ const state = reactive<PluginsShelfState>({
   catalogLoaded: false,
   loading: false,
   error: null,
+  errorKind: null,
   catalogError: null,
+  catalogErrorKind: null,
   unsupported: false,
   capabilitiesUnsupported: false,
   capabilitiesLoadFailed: false,
@@ -418,6 +423,7 @@ async function refresh(force = false): Promise<void> {
   installedReadGeneration += 1;
   state.loading = true;
   state.error = null;
+  state.errorKind = null;
   try {
     const api = getClientApi();
     const customMarketplacesTask = refreshCustomMarketplaces();
@@ -434,6 +440,7 @@ async function refresh(force = false): Promise<void> {
     if (marketplaceResult.status === 'rejected') {
       state.entries = [];
       state.catalogError = errorMessage(marketplaceResult.reason);
+      state.catalogErrorKind = extensionListErrorKind(marketplaceResult.reason);
     }
 
     if (marketplaceResult.status === 'fulfilled') {
@@ -444,6 +451,7 @@ async function refresh(force = false): Promise<void> {
       state.entries = [];
       state.unsupported = isMissingRoute(installedResult.reason);
       state.error = state.unsupported ? null : errorMessage(installedResult.reason);
+      state.errorKind = state.unsupported ? null : extensionListErrorKind(installedResult.reason);
       if (state.unsupported) clearInstalledSnapshot();
     } else {
       state.installed = installedResult.value.plugins;
@@ -454,9 +462,11 @@ async function refresh(force = false): Promise<void> {
       if (marketplaceResult.status === 'fulfilled') {
         state.entries = marketplaceResult.value;
         state.catalogError = null;
+        state.catalogErrorKind = null;
       }
       reconcileCatalogVersions();
       state.error = null;
+      state.errorKind = null;
       emitPluginsShelfMutated({ kind: 'refresh' });
     }
 
@@ -599,6 +609,7 @@ async function refreshInstalledOnly(locale?: string): Promise<void> {
     state.loaded = true;
     state.unsupported = false;
     state.error = null;
+    state.errorKind = null;
     clearResolvedCapabilityReconcileErrors();
     reconcileCatalogVersions();
     emitPluginsShelfMutated({ kind: 'refresh' });
@@ -607,6 +618,7 @@ async function refreshInstalledOnly(locale?: string): Promise<void> {
     if (!state.loaded) {
       state.unsupported = isMissingRoute(error);
       state.error = state.unsupported ? null : errorMessage(error);
+      state.errorKind = state.unsupported ? null : extensionListErrorKind(error);
     }
   }
 }

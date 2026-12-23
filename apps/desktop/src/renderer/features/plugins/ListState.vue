@@ -1,30 +1,28 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, Dialog, Icon, IconButton, Spinner } from '../../ui';
+import { Button, Icon, IconButton, Spinner } from '../../ui';
 import { copyTextToClipboard } from '../../core/lib';
 import { toast } from '../../client/client';
-import './pluginsError.css';
 
-const props = withDefaults(defineProps<{
+withDefaults(defineProps<{
   loading?: boolean;
   loaded?: boolean;
   error?: string | null;
   errorTitle?: string;
   errorHint?: string;
-  errorMode?: 'dialog' | 'copy' | 'plain' | 'raw';
+  errorMode?: 'plain' | 'raw';
 }>(), {
   loading: false,
   loaded: false,
   error: null,
   errorTitle: undefined,
   errorHint: undefined,
-  errorMode: 'dialog',
+  errorMode: 'plain',
 });
 
 const emit = defineEmits<{ retry: [] }>();
 const { t } = useI18n();
-const detailsOpen = ref(false);
 const copied = ref(false);
 let copiedTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -32,32 +30,21 @@ onBeforeUnmount(() => {
   if (copiedTimer !== undefined) clearTimeout(copiedTimer);
 });
 
-async function copyError(error: string, toastKey: 'plugins.copied' | 'plugins.copiedError'): Promise<void> {
+async function copyError(error: string): Promise<void> {
   const ok = await copyTextToClipboard(error);
   if (!ok) return;
-  if (props.errorMode === 'raw') {
-    copied.value = true;
-    if (copiedTimer !== undefined) clearTimeout(copiedTimer);
-    copiedTimer = setTimeout(() => {
-      copied.value = false;
-    }, 1_500);
-  } else if (props.errorMode === 'dialog') {
-    copied.value = true;
-  }
-  if (props.errorMode !== 'dialog') {
-    toast({
-      layout: 'bar',
-      mode: 'replace',
-      variant: 'success',
-      title: t(toastKey),
-      duration: 3_000,
-    });
-  }
-}
-
-function retry(): void {
-  detailsOpen.value = false;
-  emit('retry');
+  copied.value = true;
+  if (copiedTimer !== undefined) clearTimeout(copiedTimer);
+  copiedTimer = setTimeout(() => {
+    copied.value = false;
+  }, 1_500);
+  toast({
+    layout: 'bar',
+    mode: 'replace',
+    variant: 'success',
+    title: t('plugins.copiedError'),
+    duration: 3_000,
+  });
 }
 </script>
 
@@ -75,7 +62,7 @@ function retry(): void {
         class="ext-load-error__copy"
         :label="t('plugins.copyErrorDetails')"
         :tooltip="t('plugins.copyErrorDetails')"
-        @click="copyError(error, 'plugins.copiedError')"
+        @click="copyError(error)"
       >
         <Icon :name="copied ? 'check' : 'copy'" size="sm" />
       </IconButton>
@@ -85,38 +72,10 @@ function retry(): void {
       <p v-if="errorHint" class="ext-load-error__hint">{{ errorHint }}</p>
     </template>
     <div class="ext-load-error__actions">
-      <Button :variant="errorMode === 'dialog' ? 'primary' : 'secondary'" @click="retry">
+      <Button variant="secondary" @click="emit('retry')">
         {{ t('settings.plugins.retry') }}
       </Button>
-      <Button
-        v-if="errorMode === 'copy'"
-        variant="secondary"
-        @click="copyError(error, 'plugins.copied')"
-      >
-        {{ t('plugins.copyErrorDetails') }}
-      </Button>
-      <Button v-else-if="errorMode === 'dialog'" variant="secondary" @click="detailsOpen = true">
-        {{ t('plugins.viewErrorDetails') }}
-      </Button>
     </div>
-    <Dialog
-      v-if="detailsOpen && errorMode === 'dialog'"
-      :open="true"
-      :title="t('plugins.errorDetailsTitle')"
-      size="md"
-      :panel-style="{ width: 'min(560px, 100%)' }"
-      @close="detailsOpen = false"
-    >
-      <pre class="ext-load-error__raw ext-error-raw">{{ error }}</pre>
-      <template #foot>
-        <Button variant="secondary" @click="copyError(error, 'plugins.copied')">
-          {{ copied ? t('filePreview.copied') : t('common.copy') }}
-        </Button>
-        <Button variant="primary" @click="retry">
-          {{ t('settings.plugins.retry') }}
-        </Button>
-      </template>
-    </Dialog>
   </div>
   <slot v-else />
 </template>
@@ -127,7 +86,7 @@ function retry(): void {
   align-items: center;
   justify-content: center;
   gap: var(--space-2);
-  padding: 120px 0 64px;
+  padding: 120px 0 40px;
   color: var(--color-text-muted);
   font-size: var(--text-base);
 }
@@ -136,14 +95,14 @@ function retry(): void {
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: 120px 16px 64px;
+  padding: 120px 16px 40px;
   text-align: center;
 }
 
 .ext-load-error__icon {
   width: 24px;
   height: 24px;
-  margin-bottom: 16px;
+  margin-bottom: 12px;
   color: var(--color-text-faint);
 }
 
@@ -165,15 +124,21 @@ function retry(): void {
   position: relative;
   width: fit-content;
   max-width: min(480px, 100%);
-  border: var(--p-hairline) solid var(--color-line);
+  border: var(--p-hairline) solid transparent;
   border-radius: var(--radius-md);
   box-sizing: border-box;
+  transition: border-color var(--duration-base) var(--ease-out);
+}
+
+.ext-load-error__raw-box:hover,
+.ext-load-error__raw-box:focus-within {
+  border-color: var(--color-line);
 }
 
 .ext-load-error__raw-text {
   max-height: 132px;
   margin: 0;
-  padding: 12px 36px 12px 12px;
+  padding: 12px 40px 12px 12px;
   overflow-y: auto;
   color: var(--color-text-faint);
   font-family: var(--font-ui);
@@ -200,6 +165,10 @@ function retry(): void {
 }
 
 @media (hover: none) {
+  .ext-load-error__raw-box {
+    border-color: var(--color-line);
+  }
+
   .ext-load-error__copy {
     opacity: 1;
     pointer-events: auto;
@@ -210,10 +179,6 @@ function retry(): void {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  margin-top: 20px;
-}
-
-.ext-load-error__raw {
-  max-height: 320px;
+  margin-top: 16px;
 }
 </style>
