@@ -61,6 +61,7 @@ export class WriteTool implements IWriteTool {
     const { args, prepared } = ctx;
     return runFileMutation(
       prepared,
+      ctx.signal,
       this.environment,
       this.planService,
       (fs, parent) => this.writeFile(ctx, fs, args, prepared.path, parent),

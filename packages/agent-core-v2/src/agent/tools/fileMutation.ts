@@ -4,6 +4,7 @@ import {
   withPinnedGenerationFs,
 } from '#/agent/environmentBinding/agentEnvironment';
 import { failedToolReturn, type AgentToolPrepared } from '#/agent/toolExecutor/toolPrepared';
+import { abortable } from '#/_base/utils/abort';
 import type { IAgentPlanService } from '#/features/plan/plan';
 import type { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
 import type { IHostFileSystem } from '#/os/interface/hostFileSystem';
@@ -86,8 +87,45 @@ export async function prepareFileMutation(
   });
 }
 
+const mutationTails = new Map<string, Promise<void>>();
+
+async function serializeFileMutation<T>(
+  fs: IHostFileSystem,
+  environmentId: string,
+  path: string,
+  signal: AbortSignal,
+  run: () => Promise<T>,
+): Promise<T> {
+  const key = `${environmentId}\0${await resolveMutationTarget(fs, path)}`;
+  const previous = mutationTails.get(key) ?? Promise.resolve();
+  let release!: () => void;
+  const current = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const tail = previous.then(() => current);
+  mutationTails.set(key, tail);
+  void tail.then(() => {
+    if (mutationTails.get(key) === tail) mutationTails.delete(key);
+  });
+  try {
+    await abortable(previous, signal);
+    return await run();
+  } finally {
+    release();
+  }
+}
+
+async function resolveMutationTarget(fs: IHostFileSystem, path: string): Promise<string> {
+  try {
+    return await fs.realpath(path);
+  } catch {
+    return path;
+  }
+}
+
 export async function runFileMutation(
   prepared: FileMutationPrepared,
+  signal: AbortSignal,
   environment: IAgentEnvironmentService,
   planService: IAgentPlanService | undefined,
   runPlan: (fs: IHostFileSystem, parentDir: string) => Promise<ToolReturn>,
@@ -101,6 +139,10 @@ export async function runFileMutation(
     }
     return runPlan(current.fs, current.environmentPath.dirname(path));
   }
-  const result = await withPinnedGenerationFs(environment, prepared.expectedGeneration, runFs);
+  const result = await withPinnedGenerationFs(
+    environment,
+    prepared.expectedGeneration,
+    (fs, environmentId) => serializeFileMutation(fs, environmentId, path, signal, () => runFs(fs)),
+  );
   return 'isError' in result ? failedToolReturn(result.output) : result;
 }
