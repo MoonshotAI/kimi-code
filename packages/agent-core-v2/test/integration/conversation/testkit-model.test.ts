@@ -553,6 +553,109 @@ test('reminds about still-running background tasks after compaction without repe
   });
 });
 
+test('keeps a stopped turn stopped when its background task finishes afterwards and delivers the notice on the next prompt', async () => {
+  await withHeldBackgroundTask(async ({ agent, model, finishBg }) => {
+    model.script(held('turn-to-stop', say(['Working on it']), 1));
+    await agent.rpc.prompt({ input: [{ type: 'text', text: 'Second turn to stop.' }] });
+    await model.hold('turn-to-stop').reached();
+
+    const stoppedTurn = agent.untilTurnEnd();
+    const stoppedEvent = agent.once('turn.ended');
+    await agent.rpc.cancel({});
+    model.hold('turn-to-stop').release();
+    expect(await stoppedTurn).toContainEqual(
+      expect.objectContaining({
+        event: 'core.loop.event',
+        args: expect.objectContaining({
+          committed: expect.objectContaining({ reason: 'cancelled', interruptReason: 'user_cancelled' }),
+        }),
+      }),
+    );
+    await stoppedEvent;
+    const requestsAfterStop = model.requests('main').length;
+
+    const terminated = agent.once('task.terminated');
+    finishBg('background finished after stop\n');
+    await terminated;
+    expect(model.requests('main')).toHaveLength(requestsAfterStop);
+
+    model.script(say('Acknowledged the background result.'));
+    await agent.rpc.prompt({ input: [{ type: 'text', text: 'What happened?' }] });
+    await agent.untilTurnEnd();
+    expect(await agent.untilTurnEnd()).toContainEqual(completed);
+
+    const requests = model.requests('main');
+    expect(requests).toHaveLength(requestsAfterStop + 1);
+    const userTexts = requests.at(-1)!.texts('user').join('\n');
+    expect(userTexts).toContain('What happened?');
+    expect(userTexts).toContain('task.completed');
+    expect(userTexts).toContain('background finished after stop');
+  });
+});
+
+
+test('keeps handling an accepted steer after the user stops the active turn', async () => {
+  const toolStarted = deferred();
+  const finishTool = deferred();
+  const fallback = createCommandRunner('tool output');
+  const model = createFakeModel();
+  const agent = createTestAgent(
+    { model },
+    permissionModeServices('yolo'),
+    execEnvServices({
+      processRunner: {
+        _serviceBrand: undefined,
+        spawn: async (command, args, options) => {
+          if (args?.some((arg) => arg.includes('hold-foreground-tool'))) {
+            toolStarted.resolve();
+            await finishTool.promise;
+          }
+          return fallback.spawn(command, args, options);
+        },
+      },
+    }),
+  );
+  try {
+    agent.configure({
+      modelCapabilities: { image_in: false, video_in: false, tool_use: true, thinking: false, maxContextSize: 131_072 },
+    });
+    model.script(
+      reply(call('Bash', { command: 'hold-foreground-tool', description: 'Hold foreground tool' }, { id: 'call_fg' })),
+      held('steer-follow-up', say(['Handled the steer.']), 1),
+    );
+    await agent.rpc.prompt({ input: [{ type: 'text', text: 'Run the slow tool.' }] });
+    await toolStarted.promise;
+
+    const steered = await agent.rpc.steer({ input: [{ type: 'text', text: 'Handle the steered direction.' }] });
+    expect(steered).toMatchObject({ steered: true });
+
+    const stoppedTurn = agent.untilTurnEnd();
+    await agent.rpc.cancel({});
+    finishTool.resolve();
+
+    expect(await stoppedTurn).toContainEqual(
+      expect.objectContaining({
+        event: 'core.loop.event',
+        args: expect.objectContaining({
+          committed: expect.objectContaining({ reason: 'cancelled', interruptReason: 'user_cancelled' }),
+        }),
+      }),
+    );
+    await model.hold('steer-follow-up').reached();
+
+    const requests = model.requests('main');
+    expect(requests).toHaveLength(2);
+    expect(requests[1]!.texts('user')).toContain('Handle the steered direction.');
+    model.hold('steer-follow-up').release();
+    await agent.get(IAgentLoopService).settled();
+  } finally {
+    finishTool.resolve();
+    model.hold('steer-follow-up').release();
+    await agent.dispose();
+    await model.close();
+  }
+});
+
 test('does not remind after compaction when no background tasks are running', async () => {
   const model = createFakeModel();
   const agent = createTestAgent({ model }, permissionModeServices('yolo'));
