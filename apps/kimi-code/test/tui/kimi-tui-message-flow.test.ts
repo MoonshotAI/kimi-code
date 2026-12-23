@@ -3404,7 +3404,7 @@ command = "vim"
     expect(harness.track).toHaveBeenCalledWith('input_command', { command: 'reload-tui' });
   });
 
-  it('dispatches /reload through session reload and applies tui.toml', async () => {
+  it('dispatches /reload through session reload without applying tui.toml', async () => {
     const homeDir = await makeTempHome();
     vi.stubEnv('KIMI_CODE_HOME', homeDir);
     await writeFile(join(homeDir, 'tui.toml'), 'theme = "light"\n', 'utf-8');
@@ -3419,17 +3419,15 @@ command = "vim"
     await vi.waitFor(() => {
       expect(harness.reloadSession).toHaveBeenCalledWith({
         id: session.id,
-        forcePluginSessionStartReminder: true,
       });
     });
     await vi.waitFor(() => {
-      expect(driver.state.appState.theme).toBe('light');
+      expect(stripSgr(renderTranscript(driver))).toContain('Session reloaded.');
     });
+    expect(driver.state.appState.theme).toBe('dark');
     expect(session.reloadSession).not.toHaveBeenCalled();
     expect(harness.track).toHaveBeenCalledWith('input_command', { command: 'reload' });
-    const transcript = stripSgr(renderTranscript(driver));
-    expect(transcript).toContain('hello before reload');
-    expect(transcript).toContain('Session reloaded.');
+    expect(stripSgr(renderTranscript(driver))).toContain('hello before reload');
   });
 
   it('runs a skill and a custom command that were added before /reload', async () => {
@@ -14769,7 +14767,7 @@ max_context_size = 262144
 
     await vi.waitFor(() => {
       const transcript = stripSgr(renderTranscript(driver));
-      expect(transcript).toContain('Run /new or /reload to apply plugin changes.');
+      expect(transcript).not.toContain('/reload');
       expect(transcript).toContain('Note: This plugin consumes membership credits based on usage.');
     });
   });
@@ -14880,7 +14878,7 @@ max_context_size = 262144
     await vi.waitFor(() => {
       const transcript = stripSgr(renderTranscript(driver));
       expect(transcript).toContain('Installed Demo');
-      expect(transcript).toContain('Run /new or /reload to apply plugin changes.');
+      expect(transcript).not.toContain('/reload');
       expect(transcript).not.toContain('Note: This plugin consumes membership credits based on usage.');
     });
     await vi.waitFor(() => {
@@ -15202,11 +15200,10 @@ max_context_size = 262144
     });
     await vi.waitFor(() => {
       const refreshed = stripSgr(driver.state.editorContainer.children[0]!.render(120).join('\n'));
-      expect(refreshed).toContain('❯ Demo  disabled  run /reload or /new to apply');
+      expect(refreshed).toContain('❯ Demo  disabled');
+      expect(refreshed).not.toContain('/reload');
     });
-    expect(stripSgr(renderTranscript(driver))).not.toContain(
-      'Disabled demo. Run /reload or /new to apply.',
-    );
+    expect(stripSgr(renderTranscript(driver))).not.toContain('/reload');
   });
 
   it('toggles plugin MCP servers from the overview MCP picker', async () => {
@@ -15295,10 +15292,9 @@ max_context_size = 262144
       expect(driver.state.editorContainer.children[0]).toBeInstanceOf(PluginMcpSelectorComponent);
     });
     const out = stripSgr(driver.state.editorContainer.children[0]!.render(120).join('\n'));
-    expect(out).toContain('❯ data  disabled  run /reload or /new to apply');
-    expect(stripSgr(renderTranscript(driver))).not.toContain(
-      'Disabled MCP server data for kimi-datasource. Run /reload or /new to apply.',
-    );
+    expect(out).toContain('❯ data  disabled');
+    expect(out).not.toContain('/reload');
+    expect(stripSgr(renderTranscript(driver))).not.toContain('/reload');
   });
 
   it('requires confirmation before /plugins remove removes a plugin', async () => {
