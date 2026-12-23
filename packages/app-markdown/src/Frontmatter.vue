@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { Badge, Card } from '@moonshot-ai/app-ui';
+import { Badge } from '@moonshot-ai/app-ui';
 import { useKimiI18n } from '@moonshot-ai/app-i18n';
 import { frontmatterMetadata } from './lib/frontmatterMetadata';
 
@@ -10,8 +10,7 @@ const entries = computed(() => frontmatterMetadata(props.source));
 </script>
 
 <template>
-  <Card size="sm" class="md-frontmatter" role="region" :aria-label="t('filePreview.metadata')">
-    <div class="metadata-title">{{ t('filePreview.metadata') }}</div>
+  <div class="md-frontmatter" role="region" :aria-label="t('filePreview.metadata')">
     <dl v-if="entries" class="metadata-fields">
       <template v-for="entry in entries" :key="entry.key">
         <dt>{{ entry.key }}</dt>
@@ -26,33 +25,29 @@ const entries = computed(() => frontmatterMetadata(props.source));
       </template>
     </dl>
     <pre v-else class="metadata-source">{{ source }}</pre>
-  </Card>
+  </div>
 </template>
 
 <style scoped>
 .md-frontmatter {
-  margin-bottom: var(--space-6);
+  padding-bottom: var(--space-3);
+  border-bottom: var(--p-hairline) solid var(--markdown-border-color);
   font: var(--md-b3)/var(--leading-normal) var(--font-ui);
-}
-.metadata-title {
-  margin-bottom: var(--space-2);
-  font-weight: var(--weight-medium);
-  color: var(--color-text-muted);
 }
 .metadata-fields {
   display: grid;
   grid-template-columns: fit-content(40%) minmax(0, 1fr);
-  gap: var(--space-1) var(--space-4);
+  gap: 2px var(--space-4);
   margin: 0;
 }
 .metadata-fields dt {
-  font-family: var(--font-mono);
+  color: var(--color-text-faint);
   overflow-wrap: anywhere;
 }
 .metadata-fields dd {
   min-width: 0;
   margin: 0;
-  color: var(--color-text);
+  color: var(--color-text-muted);
 }
 .metadata-value {
   white-space: pre-wrap;
@@ -69,6 +64,7 @@ const entries = computed(() => frontmatterMetadata(props.source));
 }
 .metadata-source {
   margin: 0;
+  color: var(--color-text-muted);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   font: inherit;

@@ -165,6 +165,15 @@ async function runBounded(command: string, args: readonly string[], onOutput?: (
   }
 }
 
+function signalReaches(pid: number, signal: NodeJS.Signals | 0): boolean {
+  try {
+    process.kill(pid, signal);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
 class HostProcess implements IHostProcess {
   declare readonly _serviceBrand: undefined;
 
@@ -308,6 +317,18 @@ class HostProcess implements IHostProcess {
     } catch (error) {
       return (error as NodeJS.ErrnoException).code !== 'ESRCH';
     }
+  }
+
+  signalLeftovers(signal: NodeJS.Signals | 0): boolean {
+    if (isWindows || this.pid <= 0 || this._exitCode === null) return false;
+    // The system never reuses a pid while a group of that id has members, so a running
+    // process with this pid means the group is gone and the id belongs to someone else.
+    if (signalReaches(this.pid, 0)) return false;
+    return signalReaches(-this.pid, signal);
+  }
+
+  unref(): void {
+    this._child.unref();
   }
 
   dispose(): void {

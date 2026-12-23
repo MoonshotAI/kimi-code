@@ -16,6 +16,7 @@ import type {
 } from '../src/panel/panelRegistry';
 import type { AppTask } from '@moonshot-ai/app-core/api';
 import type { ChatTurn, TurnFileChange } from '@moonshot-ai/app-core/client';
+import type { MainView } from '@moonshot-ai/app-core/lib';
 
 const fileActions = vi.hoisted(() => ({
   loadGitStatus: vi.fn(async () => {}),
@@ -2150,4 +2151,72 @@ it('reclaims parked pages that were kept alive only by control once that control
   panel.syncBrowserControls((sessionId) => sessionId === 'agent-0' ? { turnId: null, status: 'idle' } : { turnId: 'turn-1', status: 'running' });
   expect(suspended).toHaveBeenCalledOnce();
   expect(suspended.mock.calls[0]![0].payload.browserId).toBe('page-0');
+});
+
+describe('usePanelTabs main view gating', () => {
+  it('hides the panel on entering extensions and blocks showing, opening, activating, and expanding until leaving', async () => {
+    const mainView = ref<MainView>('chat');
+    const scope = effectScope();
+    const panel = scope.run(() => createPanel(createClient({ mainView })))!;
+
+    const files = panel.openFilesPanel();
+    expect(panel.panelVisible.value).toBe(true);
+    expect(panel.panelAllowed.value).toBe(true);
+
+    mainView.value = 'extensions';
+    await nextTick();
+    expect(panel.panelAllowed.value).toBe(false);
+    expect(panel.panelVisible.value).toBe(false);
+
+    panel.showPanel();
+    panel.openFilesPanel();
+    panel.openTab('diff', {});
+    panel.activateTab(files.id);
+    panel.toggleExpanded();
+    expect(panel.panelVisible.value).toBe(false);
+    expect(panel.panelExpanded.value).toBe(false);
+    expect(panel.activeTabId.value).toBe(files.id);
+
+    mainView.value = 'sessionAdmin';
+    await nextTick();
+    expect(panel.panelAllowed.value).toBe(true);
+    panel.showPanel();
+    expect(panel.panelVisible.value).toBe(true);
+
+    scope.stop();
+  });
+
+  it('does not restore a visible snapshot while on plugins', async () => {
+    const values = new Map<string, string>();
+    const storage = {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => { values.set(key, value); },
+      removeItem: (key: string) => { values.delete(key); },
+      key: (index: number) => [...values.keys()][index] ?? null,
+      get length() { return values.size; },
+    };
+    const mainView = ref<MainView>('chat');
+    const scope = effectScope();
+    const client = createClient({ mainView });
+    const panel = scope.run(() => usePanelTabs({ client: client as never, sideWidth: ref(280), t, storage }))!;
+
+    panel.openTab('file', { path: '/repo/notes.md' });
+    expect(panel.panelVisible.value).toBe(true);
+    client.activeSessionId.value = 'session-2';
+    await nextTick();
+
+    mainView.value = 'extensions';
+    client.activeSessionId.value = 'session-1';
+    await nextTick();
+    await nextTick();
+    expect(panel.panelTabs.value).toHaveLength(1);
+    expect(panel.panelVisible.value).toBe(false);
+    expect(panel.panelExpanded.value).toBe(false);
+
+    mainView.value = 'chat';
+    await nextTick();
+    panel.showPanel();
+    expect(panel.panelVisible.value).toBe(true);
+    scope.stop();
+  });
 });

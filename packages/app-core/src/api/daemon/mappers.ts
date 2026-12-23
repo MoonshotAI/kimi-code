@@ -10,6 +10,10 @@ import type {
   AppGoal,
   AppMcpAuthBeginResult,
   AppMcpAuthStatus,
+  AppMcpEditTarget,
+  AppMcpEntry,
+  AppMcpEntryContent,
+  AppMcpParseResult,
   AppMcpServerLocator,
   AppModel,
   AppPluginCapabilities,
@@ -27,6 +31,7 @@ import type {
   AppSessionRatingOffer,
   AppSessionUsage,
   AppSessionWorktree,
+  AppSkillEntry,
   AppWorkspace,
   AppWorktree,
   AppWorktreeHeldPrompt,
@@ -61,6 +66,10 @@ import type {
   WireAgentState,
   WireMcpAuthBeginResult,
   WireMcpAuthStatus,
+  WireMcpEditTarget,
+  WireMcpEntry,
+  WireMcpEntryContent,
+  WireMcpParseResult,
   WireMcpServerLocator,
   WirePluginCapabilities,
   WirePluginMarketplaceEntry,
@@ -84,6 +93,7 @@ import type {
   WireSessionRatingReport,
   WireSessionRatingResult,
   WireSessionWorktree,
+  WireSkillEntry,
   WireWorkspace,
   WireWorkspaceGitBranches,
   WireWorktree,
@@ -737,10 +747,45 @@ export function toAppCapabilityStatus(wire: WireCapabilityStatus): AppCapability
     displayName: wire.display_name,
     description: wire.description,
     supported: wire.supported,
+    ...(wire.unsupported_reason === undefined
+      ? {}
+      : {
+          unsupportedReason: wire.unsupported_reason.code === 'macos-version'
+            ? { code: 'macos-version', minVersion: wire.unsupported_reason.min_version ?? '' }
+            : { code: wire.unsupported_reason.code },
+        }),
     state: wire.state,
     version: wire.version,
     steps: wire.steps,
     install: toAppCapabilityInstallProgress(wire.install),
+  };
+}
+
+export function toAppSkillEntry(wire: WireSkillEntry): AppSkillEntry {
+  return {
+    name: wire.name,
+    description: wire.description,
+    source: wire.source,
+    scope: wire.scope,
+    ...(wire.path === undefined ? {} : { path: wire.path }),
+    ...(wire.project_id === undefined ? {} : { projectId: wire.project_id }),
+    ...(wire.project_dir === undefined ? {} : { projectDir: wire.project_dir }),
+    ...(wire.plugin === undefined ? {} : { plugin: { id: wire.plugin.id, name: wire.plugin.name } }),
+    enabled: wire.enabled,
+    toggleable: wire.toggleable,
+    ...(wire.type === undefined ? {} : { type: wire.type }),
+    ...(wire.overridden_by === undefined
+      ? {}
+      : {
+          overriddenBy: {
+            source: wire.overridden_by.source,
+            ...(wire.overridden_by.scope === undefined ? {} : { scope: wire.overridden_by.scope }),
+            ...(wire.overridden_by.project_id === undefined ? {} : { projectId: wire.overridden_by.project_id }),
+            ...(wire.overridden_by.plugin === undefined
+              ? {}
+              : { plugin: { id: wire.overridden_by.plugin.id, name: wire.overridden_by.plugin.name } }),
+          },
+        }),
   };
 }
 
@@ -760,6 +805,7 @@ export function toAppPluginSummary(wire: WirePluginSummary): AppPluginSummary {
     hookCount: wire.hook_count,
     commandCount: wire.command_count,
     hasErrors: wire.has_errors,
+    diagnostics: wire.diagnostics,
     managed: wire.managed,
     source: wire.source,
     originalSource: wire.original_source,
@@ -882,6 +928,50 @@ export function toAppMcpAuthBeginResult(wire: WireMcpAuthBeginResult): AppMcpAut
     status: 'authorization-required',
     flowId: wire.flow_id,
     authorizationUrl: wire.authorization_url,
+  };
+}
+
+export function toWireMcpEditTarget(target: AppMcpEditTarget): WireMcpEditTarget {
+  return target.scope === 'global' ? { scope: 'global' } : { scope: 'project', project_id: target.projectId };
+}
+
+export function toAppMcpEntry(wire: WireMcpEntry): AppMcpEntry {
+  return {
+    name: wire.name,
+    source: wire.source,
+    scope: wire.scope,
+    ...(wire.config_path === undefined ? {} : { configPath: wire.config_path }),
+    ...(wire.project_id === undefined ? {} : { projectId: wire.project_id }),
+    ...(wire.project_dir === undefined ? {} : { projectDir: wire.project_dir }),
+    ...(wire.plugin === undefined ? {} : { plugin: { id: wire.plugin.id, name: wire.plugin.name } }),
+    ...(wire.description === undefined ? {} : { description: wire.description }),
+    transport: wire.transport,
+    summary: wire.summary,
+    enabled: wire.enabled,
+    editable: wire.editable,
+    managed: wire.managed,
+    ...(wire.overridden_by === undefined ? {} : { overriddenBy: { source: wire.overridden_by.source } }),
+  };
+}
+
+export function toAppMcpEntryContent(wire: WireMcpEntryContent): AppMcpEntryContent {
+  return {
+    name: wire.name,
+    scope: wire.scope,
+    configPath: wire.config_path,
+    entry: wire.entry,
+  };
+}
+
+export function toAppMcpParseResult(wire: WireMcpParseResult): AppMcpParseResult {
+  return {
+    servers: wire.servers.map((server) => ({ name: server.name, transport: server.transport, entry: server.entry })),
+    errors: wire.errors.map((error) => ({
+      ...(error.server === undefined ? {} : { server: error.server }),
+      code: error.code,
+      ...(error.field === undefined ? {} : { field: error.field }),
+      message: error.message,
+    })),
   };
 }
 
