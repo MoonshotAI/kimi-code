@@ -9,6 +9,7 @@ import { getGoogleGenAIModelCapability } from './capability';
 import { attachResponseHeaders, createDecoder, decodeError, replay } from './decode';
 import type { GoogleGenAIExtraParams } from './extra-params';
 import { googleGenAIPipeline, type Request } from './lower';
+import { watchStreamErrors } from './stream-error';
 
 export type {
   GoogleGenAIParams,
@@ -51,7 +52,12 @@ function sdkHttpHeadersOf(response: unknown): Record<string, string> | undefined
   return headers as Record<string, string>;
 }
 
-const clientHeaders = new WeakMap<GenAIClient, { headers?: Record<string, string> }>();
+interface ClientState {
+  headers?: Record<string, string>;
+  streamError?: Error;
+}
+
+const clientStates = new WeakMap<GenAIClient, ClientState>();
 
 function createClient(
   endpoint: ResolvedEndpoint,
@@ -77,13 +83,15 @@ function createClient(
   if (endpoint.fetch !== undefined) {
     apiClient.apiCall = endpoint.fetch;
   }
-  const state: { headers?: Record<string, string> } = {};
-  clientHeaders.set(client, state);
+  const state: ClientState = {};
+  clientStates.set(client, state);
   const apiCall = apiClient.apiCall.bind(apiClient);
   apiClient.apiCall = async (input, init) => {
     const response = await apiCall(input, init);
     state.headers = headersToRecord(response.headers) ?? {};
-    return response;
+    return watchStreamErrors(response, (error) => {
+      state.streamError ??= error;
+    });
   };
   return client;
 }
@@ -126,13 +134,26 @@ function modelsOf(client: GenAIClient): GenAIModels {
 async function* abortableStream<T>(
   stream: AsyncIterable<T>,
   signal: AbortSignal,
+  state: ClientState | undefined,
 ): AsyncGenerator<T> {
-  for await (const chunk of stream) {
-    if (signal.aborted) {
-      throw createAbortException();
+  try {
+    for await (const chunk of stream) {
+      if (signal.aborted) {
+        throw createAbortException();
+      }
+      if (state?.streamError !== undefined && isBlankChunk(chunk)) break;
+      yield chunk;
     }
-    yield chunk;
+  } catch (error) {
+    if (signal.aborted || state?.streamError === undefined) throw error;
   }
+  if (state?.streamError === undefined) return;
+  if (state.headers !== undefined) attachResponseHeaders(state.streamError, state.headers);
+  throw state.streamError;
+}
+
+function isBlankChunk(chunk: unknown): boolean {
+  return Object.keys(chunk as object).every((key) => key === 'sdkHttpResponse');
 }
 
 export const googleGenAIProtocol = defineProtocol({
@@ -152,10 +173,10 @@ export const googleGenAIProtocol = defineProtocol({
       );
       return {
         body: response as unknown,
-        headers: clientHeaders.get(client)?.headers ?? sdkHttpHeadersOf(response),
+        headers: clientStates.get(client)?.headers ?? sdkHttpHeadersOf(response),
       };
     } catch (error) {
-      const headers = clientHeaders.get(client)?.headers;
+      const headers = clientStates.get(client)?.headers;
       if (headers !== undefined) attachResponseHeaders(error, headers);
       throw error;
     }
@@ -171,11 +192,11 @@ export const googleGenAIProtocol = defineProtocol({
         signal,
       );
       return {
-        body: abortableStream(stream, signal) as AsyncIterable<unknown>,
-        headers: clientHeaders.get(client)?.headers,
+        body: abortableStream(stream, signal, clientStates.get(client)) as AsyncIterable<unknown>,
+        headers: clientStates.get(client)?.headers,
       };
     } catch (error) {
-      const headers = clientHeaders.get(client)?.headers;
+      const headers = clientStates.get(client)?.headers;
       if (headers !== undefined) attachResponseHeaders(error, headers);
       throw error;
     }

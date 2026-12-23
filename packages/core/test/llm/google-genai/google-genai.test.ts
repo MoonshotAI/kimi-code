@@ -181,6 +181,39 @@ describe('Google GenAI response headers and request ids', () => {
     ]);
   });
 
+  it.each([
+    { code: 400, status: 'INVALID_ARGUMENT', kind: 'status', retryable: false },
+    { code: 429, status: 'RESOURCE_EXHAUSTED', kind: 'rate_limit', retryable: true },
+    { code: 503, status: 'UNAVAILABLE', kind: 'status', retryable: true },
+  ])('reports the $code error that ends a stream after part of the reply', async ({ code, status, kind, retryable }) => {
+    server().llm.on({ predicate: () => true }, rawMockResponse('gemini', {
+      headers: { 'x-request-id': 'req-stream-error' },
+      sse: {
+        done: false,
+        events: [
+          { candidates: [{ index: 0, content: { role: 'model', parts: [{ text: 'Partial "error" answer' }] } }] },
+          { error: { code, status, message: `Original ${status}` } },
+        ],
+      },
+    }));
+
+    const { outcome, events } = await runGenerate(googleGenAIProtocol, {
+      module: testModule(),
+      endpoint: aimockEndpoint(server().url, '/v1beta'),
+    });
+
+    expect(failedOutcome(outcome).error).toMatchObject({
+      kind,
+      message: `Original ${status}`,
+      retryable,
+      requestId: 'req-stream-error',
+    });
+    expect(events).toContainEqual(expect.objectContaining({
+      type: 'llm.delta.part',
+      part: { type: 'text', text: 'Partial "error" answer' },
+    }));
+  });
+
   it('reads requestId and retry-after from HTTP error headers when the body has no RetryInfo', async () => {
     server().llm.on({ predicate: () => true }, rawMockResponse('gemini', {
       status: 429,
