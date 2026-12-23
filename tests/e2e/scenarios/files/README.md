@@ -23,6 +23,7 @@
 | `edit-keeps-bom-and-crlf-after-restart` | 用 Edit 跨行修改带 UTF-8 BOM 的 CRLF 文件。重开后保留编辑记录、磁盘格式和对话上下文，再读文件确认修改生效。 | #4644 的 BOM 保留与 #6256 的会话恢复，旅程 J2、J3 | 按完整文件核对字节顺序标记、每个换行和未编辑行。ACP 通过编辑器读写时，读取视图的第一行可能带 BOM。 |
 | `dropped-file-is-the-one-the-model-opens` | 把文件拖进输入框再发送，模型打开的正是这个文件 | #6818 | 契约。造景：经浏览器调试接口发出真实的拖拽事件 |
 | `file-links-in-a-reply-open-the-file` | 点回复里的文件链接，在对话旁打开对应文件；项目里的和 `~/` 开头的都能打开 | #6818 | 契约 |
+| `file-search-in-the-panel-opens-a-nested-file` | 在文件树里敲文件名的几个字母，还没展开的文件夹里的文件也能找到并打开；换个词再搜，打开的是新找到的那个 | #6818 | 契约 |
 
 ## 不在这里
 
