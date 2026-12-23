@@ -1,3 +1,4 @@
+import { TIMEOUTS } from '@moonshot-ai/testkit/fixtures';
 import { disconnect, held, httpError, say, streamError, withUsage, type Step } from '@moonshot-ai/testkit/model';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
@@ -8,6 +9,7 @@ import { configServices, openTestAgent, telemetryServices, useTestkitModel, type
 
 type Told<T extends ProjectedTurnEvent['type']> = Extract<ProjectedTurnEvent, { type: T }>;
 
+const WAIT = { timeout: TIMEOUTS.wait };
 const model = useTestkitModel();
 let session: TestAgentContext;
 let telemetry: TelemetryRecord[];
@@ -145,7 +147,7 @@ it('the user can stop while a request waits to be sent again', async () => {
   waiting = true;
   model().script(streamError(say('Half of'), { status: 429, message: 'Slow down.' }));
   await session.rpc.prompt({ input: [{ type: 'text', text: 'Hi' }] });
-  await expect.poll(() => events('turn.step.retrying')).toHaveLength(1);
+  await expect.poll(() => events('turn.step.retrying'), WAIT).toHaveLength(1);
   expect(loop().snapshot().turn).toMatchObject({ phase: 'retrying', step: 1, stepId: events('turn.step.started')[0]!.stepId, retry: { failedAttempt: 1, nextAttempt: 2 }, ending: false });
   await session.rpc.cancel({});
   await loop().settled();

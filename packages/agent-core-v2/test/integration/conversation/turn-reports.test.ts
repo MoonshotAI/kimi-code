@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 
-import { deferred, removeDirectory } from '@moonshot-ai/testkit/fixtures';
+import { deferred, removeDirectory, TIMEOUTS } from '@moonshot-ai/testkit/fixtures';
 import {
   after,
   agent as subagent,
@@ -308,7 +308,7 @@ it('clients learn which message each turn answers and what the user wrote', asyn
   await prompt('second');
   await prompt('third');
   command.finish();
-  await expect.poll(() => loop().snapshot().notificationCount, { interval: 5 }).toBe(1);
+  await expect.poll(() => loop().snapshot().notificationCount, { timeout: TIMEOUTS.wait, interval: 5 }).toBe(1);
   model().hold('answer').release();
   await loop().settled();
   loop().continueTurn();

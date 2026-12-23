@@ -1,4 +1,4 @@
-import { deferred } from '@moonshot-ai/testkit/fixtures';
+import { deferred, TIMEOUTS } from '@moonshot-ai/testkit/fixtures';
 import { bash, batch, call, createGoal, held, httpError, reply, say, think, thinkSigned, withUsage, type ReplyStep, type Step } from '@moonshot-ai/testkit/model';
 import { afterEach, expect, it, vi } from 'vitest';
 
@@ -15,7 +15,7 @@ import {
   type TestAgentInput,
 } from '../../harness';
 
-const POLL = { interval: 5, timeout: 4_000 };
+const POLL = { timeout: TIMEOUTS.wait, interval: 5 };
 
 type Shown = Partial<Record<string, unknown>> & { readonly type: ProjectedTurnEvent['type'] };
 

@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { mkdir, readdir, readFile, rename, rmdir, writeFile } from 'node:fs/promises';
 
-import { nodeShellCommand, writeKimiConfig, type TestHome } from '@moonshot-ai/testkit/fixtures';
+import { nodeShellCommand, TIMEOUTS, writeKimiConfig, type TestHome } from '@moonshot-ai/testkit/fixtures';
 import { agent as subagent, askUserQuestion, bash, fakeModelConfig, finishWith, held, say, type FakeModel } from '@moonshot-ai/testkit/model';
 import { homeFixtures, modelFixtures, type HomeFixtures, type ModelFixtures } from '@moonshot-ai/testkit/vitest';
 import { join } from 'pathe';
@@ -15,7 +15,7 @@ type Session = ISessionScopeHandle;
 type SavedState = { lastTurnReason?: string; readonly updatedAt: number };
 
 const test = base.extend<ModelFixtures & HomeFixtures>({ ...modelFixtures(), ...homeFixtures() });
-const WAIT = { timeout: 5_000, interval: 5 };
+const WAIT = { timeout: TIMEOUTS.wait, interval: 5 };
 const MINUTE = 60_000;
 const NINE = Date.parse('2026-01-05T09:00:00Z');
 const FAILED = finishWith('filtered', say('I cannot'));

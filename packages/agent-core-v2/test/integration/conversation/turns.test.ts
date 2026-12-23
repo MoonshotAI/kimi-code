@@ -1,6 +1,6 @@
 import { Readable } from 'node:stream';
 
-import { deferred } from '@moonshot-ai/testkit/fixtures';
+import { deferred, TIMEOUTS } from '@moonshot-ai/testkit/fixtures';
 import { agent, bash, batch, call, finishWith, held, say, think, updateGoal, withUsage, write, type Step } from '@moonshot-ai/testkit/model';
 import { afterEach, expect, it, vi } from 'vitest';
 
@@ -17,6 +17,7 @@ import {
 
 type Told<T extends ProjectedTurnEvent['type']> = Extract<ProjectedTurnEvent, { type: T }>;
 
+const WAIT = { timeout: TIMEOUTS.wait };
 const model = useTestkitModel();
 let session: TestAgentContext;
 let telemetry: TelemetryRecord[];
@@ -69,7 +70,7 @@ const send = (promptId: string) => loop().submit({ role: 'user', content: [text(
 async function untilAnswering(part: string, answer: Extract<Step, { kind: 'reply' }>, message: string): Promise<void> {
   model().script(held(part, answer, 1));
   await session.rpc.prompt({ input: [text(message)] });
-  await expect.poll(() => events('assistant.delta').at(-1)?.delta).toBe(part);
+  await expect.poll(() => events('assistant.delta').at(-1)?.delta, WAIT).toBe(part);
 }
 
 const client = (kind: string) => session.allEvents.filter(({ type, event }) => type !== '[wire]' && event === kind).map(({ args }) => args as Record<string, unknown>);
@@ -369,13 +370,13 @@ it('the model hears that a command of the user moved to the background, and stop
 
   model().script(call('TaskOutput', { timeout: 600 }), say('Not yet.'), say('It is built.'));
   send('Tell me when it is built.');
-  await expect.poll(() => client('tool.call.started').at(-1)?.['name']).toBe('TaskOutput');
+  await expect.poll(() => client('tool.call.started').at(-1)?.['name'], WAIT).toBe('TaskOutput');
   send('How far is it?');
   await loop().steer(['How far is it?']);
-  await expect.poll(() => conversation().at(-1), { timeout: 5_000 }).toBe('user: How far is it?');
+  await expect.poll(() => conversation().at(-1), WAIT).toBe('user: How far is it?');
   await loop().settled();
   make!.finished.resolve(0);
-  await expect.poll(() => conversation().at(-1), { timeout: 5_000 }).toContain('completed');
+  await expect.poll(() => conversation().at(-1), WAIT).toContain('completed');
   await loop().settled();
   expect(events('turn.ended').at(-1)).toMatchObject({ reason: 'completed' });
   expect(client('prompt.completed')).toEqual(expect.arrayContaining(['Tell me when it is built.', 'How far is it?'].map((promptId) => expect.objectContaining({ promptId, reason: 'completed' }))));
@@ -390,7 +391,7 @@ it('taking a message back does not cut short what the model waits for later in t
   await loop().notifyClient({ role: 'user', content: [text('Hurry.')], attributes: { promptId: 'Hurry.', origin: { kind: 'user' } } });
   expect(loop().cancel({ promptId: 'Hurry.' })).toBe(true);
   lint!.finished.resolve(0);
-  await expect.poll(() => client('tool.call.started').map(({ name }) => name)).toEqual(['Bash', 'Bash', 'TaskOutput']);
+  await expect.poll(() => client('tool.call.started').map(({ name }) => name), WAIT).toEqual(['Bash', 'Bash', 'TaskOutput']);
   build!.finished.resolve(0);
   await loop().settled();
   expect(model().requests('main').at(-1)!.texts('tool').slice(1)).toEqual([expect.stringContaining('the command ran'), expect.stringContaining('output_status: completed')]);
