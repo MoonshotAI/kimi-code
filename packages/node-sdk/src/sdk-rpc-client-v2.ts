@@ -2328,6 +2328,8 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
         });
       }
       return result;
+    } catch (error) {
+      throw isError2(error) && isKimiErrorCode(error.code) ? restateEngineError(error) : error;
     } finally {
       lease.release();
     }
