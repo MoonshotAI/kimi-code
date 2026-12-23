@@ -4715,6 +4715,53 @@ command = "vim"
     expect(attachment.fileId).toBeUndefined();
   });
 
+  it('sends the same pasted video after switching to a model that can watch it', async () => {
+    const session = makeSession();
+    const { driver, harness } = await makeDriver(session);
+    const imageStore = (driver as unknown as { imageStore: ImageAttachmentStore }).imageStore;
+    const attachment = imageStore.addVideo('video/mp4', '/tmp/clip.mp4');
+    imageStore.completeVideo(attachment, { fileId: 'file-v1' });
+    const model = (capabilities: string[]) => ({ provider: 'stub', model: 'stub', maxContextSize: 1_000, capabilities });
+    driver.state.appState.availableModels = { blind: model([]), viewer: model(['video_in']) };
+    driver.state.appState.model = 'blind';
+
+    driver.handleUserInput(`watch ${attachment.placeholder}`);
+    expect(stripSgr(renderTranscript(driver))).toContain('Current model does not support video input.');
+    expect(session.prompt).not.toHaveBeenCalled();
+    expect(harness.deleteFile).not.toHaveBeenCalled();
+
+    driver.state.appState.model = 'viewer';
+    driver.handleUserInput(`watch ${attachment.placeholder}`);
+    expect(vi.mocked(session.prompt).mock.calls[0]?.[0]).toEqual([
+      { type: 'text', text: 'watch ' },
+      { type: 'video_url', videoUrl: { url: 'kimi-file://file-v1' } },
+    ]);
+
+    emitTurn(driver, 1);
+    await vi.waitFor(() => {
+      expect(harness.deleteFile).toHaveBeenCalledExactlyOnceWith('file-v1');
+    });
+  });
+
+  it('deletes a refused video when the conversation is cleared', async () => {
+    const { driver, harness } = await makeDriver();
+    const imageStore = (driver as unknown as { imageStore: ImageAttachmentStore }).imageStore;
+    const attachment = imageStore.addVideo('video/mp4', '/tmp/clip.mp4');
+    imageStore.completeVideo(attachment, { fileId: 'file-v1' });
+    driver.state.appState.availableModels = {
+      blind: { provider: 'stub', model: 'stub', maxContextSize: 1_000, capabilities: [] },
+    };
+    driver.state.appState.model = 'blind';
+    driver.handleUserInput(`watch ${attachment.placeholder}`);
+    expect(harness.deleteFile).not.toHaveBeenCalled();
+
+    (driver as unknown as { clearTranscriptAndRedraw(): void }).clearTranscriptAndRedraw();
+
+    await vi.waitFor(() => {
+      expect(harness.deleteFile).toHaveBeenCalledExactlyOnceWith('file-v1');
+    });
+  });
+
   it('queues a pasted video (kimi-file part) while a turn is streaming', async () => {
     const session = makeSession();
     const { driver } = await makeDriver(session);

@@ -1,8 +1,13 @@
-import type { ExportSessionInput } from '@moonshot-ai/kimi-code-sdk';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { SlashCommandHost } from '#/tui/commands/dispatch';
-import { handleExportDebugZipCommand, handleTitleCommand } from '#/tui/commands/session';
+import {
+  handleExportDebugZipCommand,
+  handleExportMdCommand,
+  handleTitleCommand,
+} from '#/tui/commands/session';
+
+vi.mock('#/cli/update/source', () => ({ detectInstallSource: async () => 'npm-global' }));
 
 function setup(options: { session?: { id: string }; rename?: () => Promise<void> } = {}) {
   const titles = new Map<string, string>();
@@ -49,40 +54,48 @@ describe('/title', () => {
   });
 });
 
-describe('/export-debug-zip', () => {
-  function exporter(exportSession: (input: ExportSessionInput) => Promise<{ zipPath: string }>) {
+describe('exporting a conversation', () => {
+  function open(session: { id: string; getContext?: () => Promise<unknown> }, exportSession = vi.fn()) {
     const messages: string[] = [];
     const host = {
-      state: { appState: { version: '1.2.3' } },
-      session: { id: 'open' },
+      session,
       harness: { exportSession },
-      showStatus: (message: string) => messages.push(message),
-      showNotice: (...lines: string[]) => messages.push(lines.join(' ')),
+      state: { appState: { version: '1.2.3' } },
       showError: (message: string) => messages.push(`error: ${message}`),
-    };
-    return { host: host as unknown as SlashCommandHost, messages };
+      showStatus: (message: string) => messages.push(message),
+      showNotice: (title: string, detail: string) => messages.push(`${title} ${detail}`),
+    } as unknown as SlashCommandHost;
+    return { host, messages, exportSession };
   }
 
-  it('packs the open conversation with the global log and says where the file is', async () => {
-    const asked: ExportSessionInput[] = [];
-    const { host, messages } = exporter(async (input) => {
-      asked.push(input);
-      return { zipPath: '/tmp/debug-open.zip' };
-    });
+  it.each([
+    { name: 'the conversation is empty', getContext: async () => ({ history: [], tokenCount: 0 }), said: 'No messages to export.' },
+    { name: 'the conversation cannot be read', getContext: async () => { throw new Error('not reachable'); }, said: 'Failed to export session: not reachable' },
+  ])('says so instead of writing Markdown when $name', async ({ getContext, said }) => {
+    const { host, messages } = open({ id: 'open', getContext });
+
+    await handleExportMdCommand(host, '');
+
+    expect(messages).toEqual(['Exporting session as Markdown…', `error: ${said}`]);
+  });
+
+  it('says where the debug ZIP of the open conversation is', async () => {
+    const { host, messages, exportSession } = open({ id: 'open' }, vi.fn(async () => ({ zipPath: '/tmp/debug-open.zip' })));
 
     await handleExportDebugZipCommand(host);
 
-    expect(asked).toEqual([expect.objectContaining({ id: 'open', version: '1.2.3', includeGlobalLog: true })]);
+    expect(exportSession).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'open', includeGlobalLog: true }));
     expect(messages).toEqual(['Exporting session…', expect.stringMatching(/^Export complete .*\/tmp\/debug-open\.zip/)]);
   });
 
-  it('says so when the file could not be written', async () => {
-    const { host, messages } = exporter(async () => {
-      throw new Error('disk is full');
-    });
+  it('says why the debug ZIP could not be written', async () => {
+    const { host, messages, exportSession } = open({ id: 'open' }, vi.fn(async () => { throw new Error('the disk is full'); }));
 
     await handleExportDebugZipCommand(host);
 
-    expect(messages).toEqual(['Exporting session…', 'error: Failed to export session: disk is full']);
+    expect(exportSession).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ id: 'open', version: '1.2.3', installSource: 'npm-global', includeGlobalLog: true }),
+    );
+    expect(messages).toEqual(['Exporting session…', 'error: Failed to export session: the disk is full']);
   });
 });

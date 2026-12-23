@@ -58,7 +58,8 @@ const STREAM: ConversationTurn[] = [
           finish_reason: 'tool_calls',
           usage: { input_other: 1200, output: 300, input_cache_read: 800, input_cache_creation: 0 },
           timing: { first_token_ms: 420, stream_ms: 3000 },
-          provider: 'kimi',
+          provider: 'my-gateway',
+          protocol: 'openai',
           model: 'kimi-k3',
           request_id: 'req_example_1',
         },
@@ -253,15 +254,15 @@ describe('ChatPane in debug mode', () => {
     expect(isTraceEnabled()).toBe(false);
   });
 
-  it('shows the provider, model and request id of each step below its metrics', async () => {
+  it('shows the provider, protocol, model and request id of each step below its metrics', async () => {
     const pane = mountStream();
 
     await vi.waitFor(() => expect(pane.querySelectorAll('.request-debug-line')).toHaveLength(2));
     const [metrics, identity] = [...pane.querySelectorAll('.request-debug-line')].map((line) => line.textContent);
     expect(metrics).toBe('TTFT 420ms · 100.0 tok/s · in 2k (cache 40%) · out 300 · tool_calls');
-    expect(identity).toBe('kimi/kimi-k3 · req_example_1');
+    expect(identity).toBe('my-gateway/kimi-k3 · openai · req_example_1');
     expect(pane.querySelector('.request-debug')?.getAttribute('title')).toMatch(
-      /^provider kimi\nmodel kimi-k3\nrequest_id req_example_1\n/,
+      /^provider my-gateway\nprotocol openai\nmodel kimi-k3\nrequest_id req_example_1\n/,
     );
   });
 

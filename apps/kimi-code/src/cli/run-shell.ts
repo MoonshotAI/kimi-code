@@ -81,6 +81,7 @@ export async function runShell(
     homeDir: telemetryBootstrap.homeDir,
     identity: createKimiCodeHostIdentity(version),
     skillDirs: launchPaths.skillDirs,
+    agentFiles: launchPaths.agentFiles,
     uiCapabilities: TUI_HOST_UI_CAPABILITIES,
     clientKind: CLI_CLIENT_KIND,
     telemetry: telemetryClient,
@@ -144,8 +145,7 @@ export async function runShell(
   const animationFrameRateResolution = resolveAnimationFrameRate();
   const tuiDom = experimentalFeatureMap(await harness.getExperimentalFeatures())['tui_dom'] === true;
   tui = new KimiTUI(harness, {
-    cliOptions:
-      opts.worktree !== undefined ? { ...opts, agentFiles: launchPaths.agentFiles } : opts,
+    cliOptions: opts,
     agentProfile,
     additionalDirs:
       opts.worktree !== undefined
