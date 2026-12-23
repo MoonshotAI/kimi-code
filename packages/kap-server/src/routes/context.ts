@@ -513,6 +513,22 @@ function readContextItem(sources: ContextSources, itemId: string): ContextItemDe
 }
 
 export function registerContextRoutes(app: GetRouteHost, core: Scope): void {
+  async function withContext(
+    req: { id: string; params: { session_id: string }; query: { agent_id?: string } },
+    reply: { send(payload: unknown): unknown },
+    read: (sources: ContextSources, agentId: string) => void,
+  ): Promise<void> {
+    let lease: AgentLease | undefined;
+    try {
+      lease = await acquireContextAgent(core, req.params.session_id, req.query.agent_id);
+      read(readAgentContextSources(lease.handle), lease.handle.id);
+    } catch (error) {
+      sendMappedError(reply, req, error);
+    } finally {
+      lease?.dispose();
+    }
+  }
+
   const summaryRoute = defineRoute(
     {
       method: 'GET',
@@ -528,19 +544,10 @@ export function registerContextRoutes(app: GetRouteHost, core: Scope): void {
       description: 'Get lightweight context composition summary for a session agent',
       tags: ['sessions'],
     },
-    async (req, reply) => {
-      let lease: AgentLease | undefined;
-      try {
-        const { session_id } = req.params;
-        lease = await acquireContextAgent(core, session_id, req.query.agent_id);
-        const sources = readAgentContextSources(lease.handle);
-        reply.send(okEnvelope(buildContextSummary(session_id, lease.handle.id, sources), req.id));
-      } catch (error) {
-        sendMappedError(reply, req, error);
-      } finally {
-        lease?.dispose();
-      }
-    },
+    (req, reply) =>
+      withContext(req, reply, (sources, agentId) => {
+        reply.send(okEnvelope(buildContextSummary(req.params.session_id, agentId, sources), req.id));
+      }),
   );
   app.get(
     summaryRoute.path,
@@ -563,12 +570,8 @@ export function registerContextRoutes(app: GetRouteHost, core: Scope): void {
       description: 'List context block outlines and composition summary for a session agent',
       tags: ['sessions'],
     },
-    async (req, reply) => {
-      let lease: AgentLease | undefined;
-      try {
-        const { session_id } = req.params;
-        lease = await acquireContextAgent(core, session_id, req.query.agent_id);
-        const sources = readAgentContextSources(lease.handle);
+    (req, reply) =>
+      withContext(req, reply, (sources, agentId) => {
         const requestedRoles = req.query.role === undefined
           ? []
           : Array.isArray(req.query.role)
@@ -585,7 +588,7 @@ export function registerContextRoutes(app: GetRouteHost, core: Scope): void {
         reply.send(
           okEnvelope(
             {
-              summary: buildContextSummary(session_id, lease.handle.id, sources),
+              summary: buildContextSummary(req.params.session_id, agentId, sources),
               tools: selection.tools,
               items: pagedItems,
               total: selection.items.length,
@@ -594,12 +597,7 @@ export function registerContextRoutes(app: GetRouteHost, core: Scope): void {
             req.id,
           ),
         );
-      } catch (error) {
-        sendMappedError(reply, req, error);
-      } finally {
-        lease?.dispose();
-      }
-    },
+      }),
   );
   app.get(
     itemsRoute.path,
@@ -623,12 +621,10 @@ export function registerContextRoutes(app: GetRouteHost, core: Scope): void {
       description: 'Get full parsed and raw content for a single context item',
       tags: ['sessions'],
     },
-    async (req, reply) => {
-      let lease: AgentLease | undefined;
-      try {
-        const { session_id, item_id } = req.params;
-        lease = await acquireContextAgent(core, session_id, req.query.agent_id);
-        const detail = readContextItem(readAgentContextSources(lease.handle), item_id);
+    (req, reply) =>
+      withContext(req, reply, (sources) => {
+        const { item_id } = req.params;
+        const detail = readContextItem(sources, item_id);
         if (detail === undefined) {
           reply.send({
             code: ErrorCode.MESSAGE_NOT_FOUND,
@@ -639,12 +635,7 @@ export function registerContextRoutes(app: GetRouteHost, core: Scope): void {
           return;
         }
         reply.send(okEnvelope(detail, req.id));
-      } catch (error) {
-        sendMappedError(reply, req, error);
-      } finally {
-        lease?.dispose();
-      }
-    },
+      }),
   );
   app.get(
     itemDetailRoute.path,
