@@ -1,4 +1,4 @@
-import { call, say, type RequestFacts } from '@moonshot-ai/testkit/model';
+import { read, say, type RequestFacts } from '@moonshot-ai/testkit/model';
 
 import { expect, scenario, solidPng } from '../../support/scenario';
 
@@ -12,7 +12,7 @@ scenario(
   async ({ product, model }) => {
     model.refuseWhile('the service cannot decode the image', carriesImage, { message: 'Invalid request: failed to decode image' });
     model.script(
-      call('ReadMediaFile', { path: 'broken.png' }),
+      read('broken.png'),
       say('I could not see the picture.'),
       say('Please send another one.'),
       say('Still waiting for it.'),

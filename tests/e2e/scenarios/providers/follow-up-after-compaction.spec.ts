@@ -1,8 +1,8 @@
 import { read, say } from '@moonshot-ai/testkit/model';
 
-import { expect, PROTOCOLS, scenario } from '../../support/scenario';
+import { expect, PROTOCOLS, RESPONSES, scenario } from '../../support/scenario';
 
-for (const { name, provider, calls, answer, carries } of PROTOCOLS) {
+for (const { name, provider, calls, answer, carries } of [...PROTOCOLS, RESPONSES]) {
   scenario(
     `goes on with tools from the summary after the user compacts the context, on a model with the ${name} protocol`,
     { provider, workspace: { 'east.txt': 'Eastbound E19\n', 'west.txt': 'Westbound W45\n' } },

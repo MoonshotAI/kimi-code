@@ -94,6 +94,23 @@ describe('scripted service behavior', () => {
     expect(() => other.verify()).toThrow(/unexpected request POST/);
   });
 
+  it('serves declared pages to an opted-in fetch and reports any other address', async () => {
+    const url = 'https://docs.test/guide';
+    const fetchPage = (account: ReturnType<typeof createKimiServices>, page: string) =>
+      account.fetch('https://api.test/v1/fetch', { method: 'POST', body: JSON.stringify({ url: page }) });
+    const account = createKimiServices({ webPages: { [url]: '# Guide\n' } });
+    const page = await fetchPage(account, url);
+    expect(page.headers.get('content-type')).toContain('text/markdown');
+    expect(await page.text()).toBe('# Guide\n');
+    expect(account.requests('fetch')).toHaveLength(1);
+    account.verify();
+    expect((await fetchPage(account, 'https://docs.test/other')).status).toBe(404);
+    expect(() => account.verify()).toThrow(/docs\.test\/other/);
+    const other = createKimiServices();
+    expect((await fetchPage(other, url)).status).toBe(404);
+    expect(() => other.verify()).toThrow(/unexpected request POST/);
+  });
+
   it('preserves the wire body and rejects unexpected OAuth endpoints', async () => {
     const server = await startOAuthServer();
     server.enqueue('/token', { status: 200, body: '{broken' });
