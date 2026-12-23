@@ -851,6 +851,23 @@ describe('follow()', () => {
     expect(s.controller.state.following).toBe(true);
   });
 
+  it.each([1, 3, 6])('never moves the previous rows back down when the appended row shrinks %i frames into the slide', (frames) => {
+    const s = setup();
+    const { anchor, before } = appendGuessedRow(s);
+    const tops = [before];
+    for (let i = 0; i < frames; i++) {
+      s.frame();
+      tops.push(s.visualTop(anchor));
+    }
+    s.mount('reply');
+    s.flushResize();
+    tops.push(...visualTopsUntilSettled(s, anchor));
+    const settled = before - 60;
+    expect(tops.map(top => Math.max(top, settled))).toEqual(tops.map(top => Math.max(top, settled)).toSorted((a, b) => b - a));
+    expect(s.visualTop(anchor)).toBeCloseTo(settled, 0);
+    expect(s.distanceFromBottom()).toBeLessThan(1);
+  });
+
   it('keeps the previous rows in place when content above shrinks together with the appended row', () => {
     const s = setup();
     const { anchor, before } = appendGuessedRow(s);

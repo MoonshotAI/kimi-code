@@ -406,12 +406,14 @@ export function createScrollController(adapter: ScrollAdapter, overrides: Partia
   function slideToBottom(origin: SlideOrigin): void {
     slideArmedUntil = 0;
     let start = slideStart(origin);
+    let slid = 0;
     animate(
       () => (state.mode.kind === 'follow' ? maxTop() : null),
       () => {},
       (live, eased) => {
         if (origin.el.isConnected) start = slideStart(origin);
-        return start + (live - start) * eased;
+        slid = Math.min(live - start, Math.max(slid, (live - start) * eased));
+        return start + slid;
       },
     );
     animation?.apply();
