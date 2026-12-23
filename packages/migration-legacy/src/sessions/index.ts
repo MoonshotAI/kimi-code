@@ -40,7 +40,9 @@ export async function migrateSessionsStep(
   const workdirs = await loadWorkdirs(input.sourceHome);
   const md5ToWorkdir = new Map<string, WorkdirMeta>();
   for (const wd of workdirs) {
-    md5ToWorkdir.set(oldMd5BucketName(wd.path), { path: wd.path, kaos: wd.kaos });
+    const bucket = oldMd5BucketName(wd.path);
+    if (md5ToWorkdir.get(bucket)?.kaos === 'local') continue;
+    md5ToWorkdir.set(bucket, { path: wd.path, kaos: wd.kaos });
   }
 
   let bucketsScanned = 0;

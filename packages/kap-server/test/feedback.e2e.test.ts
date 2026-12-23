@@ -113,7 +113,7 @@ it('wires feedbackProxy and export lock counters through upload telemetry, keeps
     useQuotaResetCard: async () => ({ kind: 'error', message: 'Unavailable in this test.' }),
     resolveTokenProvider: () => ({ getAccessToken: async () => token }),
     getCachedAccessToken: async () => token,
-    getTelemetryIdentity: async () => null,
+    resolveIdentity: async () => null,
     getRegion: () => 'mainland-cn',
     getRegionAsync: async () => 'mainland-cn',
   };
@@ -234,7 +234,7 @@ it('fails closed without direct requests when system proxy resolution rejects', 
     useQuotaResetCard: async () => ({ kind: 'error', message: 'Unavailable in this test.' }),
     resolveTokenProvider: () => ({ getAccessToken: async () => token }),
     getCachedAccessToken: async () => token,
-    getTelemetryIdentity: async () => null,
+    resolveIdentity: async () => null,
     getRegion: () => 'mainland-cn',
     getRegionAsync: async () => 'mainland-cn',
   };
@@ -336,7 +336,7 @@ it.each([
       useQuotaResetCard: async () => ({ kind: 'error', message: 'Unavailable in this test.' }),
       resolveTokenProvider: () => ({ getAccessToken: async () => token }),
       getCachedAccessToken: async () => token,
-      getTelemetryIdentity: async () => null,
+      resolveIdentity: async () => null,
       getRegion: () => 'mainland-cn',
       getRegionAsync: async () => 'mainland-cn',
     };
@@ -491,7 +491,7 @@ alternate = ""
         },
       }),
       getCachedAccessToken: async () => signedIn ? token : undefined,
-      getTelemetryIdentity: async () => null,
+      resolveIdentity: async () => null,
       getRegion: () => 'mainland-cn',
       getRegionAsync: async () => 'mainland-cn',
     };

@@ -78,7 +78,7 @@ function makeCore(configValue: unknown, opts: { getThrows?: boolean } = {}) {
     shutdown: vi.fn().mockResolvedValue(undefined),
   };
   const auth = { getCachedAccessToken: vi.fn().mockResolvedValue('tok-1') };
-  const oauth = { getTelemetryIdentity: vi.fn().mockResolvedValue(null) };
+  const oauth = { resolveIdentity: vi.fn().mockResolvedValue(null) };
   const services: Record<string, unknown> = {
     IConfigService: configService,
     ITelemetryService: telemetryService,
@@ -160,7 +160,7 @@ describe('wireDesktopTelemetry', () => {
     const appender = makeAppender();
     createCloudAppenderMock.mockReturnValue(appender);
     const { core, telemetryService, auth, oauth } = makeCore(undefined);
-    oauth.getTelemetryIdentity.mockResolvedValue({ businessId: 'biz_1' });
+    oauth.resolveIdentity.mockResolvedValue({ businessId: 'biz_1' });
 
     const handle = await wireDesktopTelemetry(engineOf(core), EXISTING_DEVICE);
 
