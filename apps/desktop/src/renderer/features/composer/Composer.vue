@@ -53,6 +53,7 @@ let composerMenuSequence = 0;
 
 <script setup lang="ts">
 import { useComposerNativeMenuHost } from './nativeMenus';
+import { ComposerMenusFollowViewportKey } from './menuViewport';
 import { applyModelMenuDraft } from './modelMenuDraft';
 import { modelRetirement, modelRetirementNotice } from './modelMenuShared';
 import BrowserReferenceDetails from './BrowserReferenceDetails.vue';
@@ -67,7 +68,7 @@ import { composerSnapshotDocument, docToText } from '../../editor/model';
 import type { NativeMenuItem } from '../../core/nativeMenu';
 import { measureNaturalWidth, prepareWithSegments } from '@chenglou/pretext';
 import { v4 as randomUUID } from 'uuid';
-import { computed, h, nextTick, onMounted, onUnmounted, ref, shallowRef, useId, watch, watchEffect } from 'vue';
+import { computed, h, inject, nextTick, onMounted, onUnmounted, ref, shallowRef, useId, watch, watchEffect } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { MANAGED_KIMI_CODE_PROVIDER_ID, type AppModel, type ReadRequestOptions, type SessionContextSummary, type ThinkingLevel } from '../../core/api';
 import type { ModelSelectMenuAction, ModelSelectMenuPayload } from '../../core/modelSelectMenu';
@@ -187,6 +188,7 @@ const composerStatusNote = computed(() => props.sessionSubmitBlockedReason ?? pr
 
 const { t, locale } = useI18n();
 const providerCatalog = modelsStore();
+const menusFollowViewport = inject(ComposerMenusFollowViewportKey, false);
 const client = useKimiWebClient();
 const { activeWorkspaceId, visibleWorkspace } = useWorkspaceViews();
 
@@ -321,7 +323,7 @@ const promptPredictionA11yText = computed(() => {
   return prediction === undefined ? '' : t('composer.promptPredictionHint', { prediction });
 });
 
-const { text, editorRef, loadForEdit: loadTextForEdit, clearDraft, loadDraftAttachments, saveDraftAttachments, saveDraft, loadRestorableDraftSnapshot, saveDraftSnapshot } = useComposerDraft({
+const { text, editorRef, loadForEdit: loadTextForEdit, clearDraft, loadDraftText, loadDraftAttachments, saveDraftAttachments, saveDraft, loadRestorableDraftSnapshot, saveDraftSnapshot, onForeignDraftChange, foreignDraftRevision } = useComposerDraft({
   sessionId: () => scopeId.value,
   onBeforeSessionSave: (sid) => {
     restoreBrowsingDraftForDeparture(sid);
@@ -675,6 +677,15 @@ async function acceptBrowserCapture(resource: BrowserCaptureResource, comment: s
 }
 
 let releaseBrowserTarget: (() => void) | undefined;
+let releaseForeignDraft: (() => void) | undefined;
+
+function adoptForeignDraft(): void {
+  if (!editor || (document.hasFocus() && document.activeElement === editor.dom)) return;
+  if (editorSessionScope !== attachmentScope()) return;
+  const snapshot = loadRestorableDraftSnapshot(scopeId.value);
+  if (snapshot !== null) editor.setSnapshot(snapshot);
+  else text.value = loadDraftText(scopeId.value);
+}
 
 onMounted(() => {
   const host = editorHostRef.value;
@@ -726,6 +737,7 @@ onMounted(() => {
   editor.refreshAttachmentLabels();
   editor.setEditable(!starting.value);
   editorRef.value = editor;
+  releaseForeignDraft = onForeignDraftChange(adoptForeignDraft);
   stopMentionSelectionSync = startMentionSelectionSync(() => editorHostRef.value);
 
   watchEffect(() => {
@@ -757,7 +769,7 @@ onMounted(() => {
     const scope = composerSessionScope(sid);
     const entries = bindAttachmentStore(sid);
     const snapshot = loadRestorableDraftSnapshot(sid);
-    if (editor.restoreState(scope)) {
+    if (editor.restoreState(scope, foreignDraftRevision(sid))) {
       const restored = editor.getText();
       if (restored !== text.value) text.value = restored;
     } else if (snapshot !== null) {
@@ -783,7 +795,7 @@ onMounted(() => {
     (newSid, oldSid) => {
       if (!editor || newSid === oldSid) return;
       const previousScope = composerSessionScope(oldSid);
-      if (editorSessionScope === previousScope) editor.stashState(previousScope);
+      if (editorSessionScope === previousScope) editor.stashState(previousScope, foreignDraftRevision(oldSid));
       restoreSessionState(newSid);
       adoptStoredDrafts();
     },
@@ -845,6 +857,7 @@ onMounted(() => {
 
 onUnmounted(() => {
   releaseBrowserTarget?.();
+  releaseForeignDraft?.();
   window.removeEventListener('online', recoverOnlineMedia);
   for (const timer of remintRetryTimers.values()) window.clearTimeout(timer);
   remintRetryTimers.clear();
@@ -855,7 +868,7 @@ onUnmounted(() => {
     if (text.value !== editor.getText()) {
       editor.setText(text.value, { entries: editor.getAttachmentEntries() });
     }
-    editor.stashState(liveScope);
+    editor.stashState(liveScope, foreignDraftRevision(scopeId.value));
     saveDraftSnapshot(scopeId.value, editor.getSnapshot());
   }
   releaseLiveRegistration?.();
@@ -3584,7 +3597,29 @@ function clampCtxCardToViewport(): void {
   });
 }
 
+async function reclampOpenMenus(): Promise<void> {
+  if (permDropdownOpen.value) {
+    permMenuDropDown.value = false;
+    permissionMenuMaxWidth.value = '';
+    permissionMenuMaxHeight.value = '';
+  }
+  if (ctxCardOpen.value) {
+    ctxCardDropDown.value = false;
+    ctxCardLeft.value = '';
+    ctxCardMaxWidth.value = '';
+    ctxCardMaxHeight.value = '';
+  }
+  await nextTick();
+  if (dropdownOpen.value) clampModelMenuToViewport();
+  if (permDropdownOpen.value) clampPermissionMenuToViewport();
+  if (ctxCardOpen.value) clampCtxCardToViewport();
+}
+
 function onViewportResize(): void {
+  if (menusFollowViewport) {
+    void reclampOpenMenus();
+    return;
+  }
   if (!isMobile.value) closeDropdown();
   closePermDropdown();
   closeCtxCard();
@@ -4473,8 +4508,9 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
 }
 
 .cin-wrap {
+  --composer-input-inset-x: 16px;
   position: relative;
-  padding: 14px 16px 8px;
+  padding: 14px var(--composer-input-inset-x) 8px;
 }
 .composer-card.has-media .cin-wrap {
   padding-top: var(--p-composer-media-inset);
@@ -4719,8 +4755,8 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
 .add-menu {
   position: absolute;
   bottom: calc(100% + var(--space-2));
-  left: 0;
-  right: 0;
+  left: var(--composer-input-inset-x, 0);
+  right: var(--composer-input-inset-x, 0);
   z-index: var(--z-dropdown);
   background: var(--color-menu-bg-frost);
   -webkit-backdrop-filter: var(--p-menu-backdrop);

@@ -238,6 +238,11 @@ afterEach(() => {
 
 let composerInstance: { openModelMenu?: (targetSid?: string) => void } | undefined;
 
+function setViewport(width: number, height: number): void {
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
+  Object.defineProperty(window, 'innerHeight', { configurable: true, value: height });
+}
+
 async function installFakeClientApi(): Promise<void> {
   const { initClientApi } = await import('../../../src/renderer/client/client/api');
   initClientApi(createFakeKimiWebApi());
@@ -245,15 +250,16 @@ async function installFakeClientApi(): Promise<void> {
   showOnlyWorkspace('ws-1');
 }
 
-async function mountComposer(viewportWidth: number, viewportHeight: number): Promise<void> {
-  Object.defineProperty(window, 'innerWidth', { configurable: true, value: viewportWidth });
-  Object.defineProperty(window, 'innerHeight', { configurable: true, value: viewportHeight });
+async function mountComposer(viewportWidth: number, viewportHeight: number, options: { menusFollowViewport?: boolean } = {}): Promise<void> {
+  setViewport(viewportWidth, viewportHeight);
   await installFakeClientApi();
   const { default: Composer } = await import('../../../src/renderer/features/composer/Composer.vue');
+  const { ComposerMenusFollowViewportKey } = await import('../../../src/renderer/features/composer/menuViewport');
   composerInstance = undefined;
   app = createApp({
     render: () => h(Composer, { ref: (el) => { composerInstance = el as typeof composerInstance; } }),
   });
+  if (options.menusFollowViewport === true) app.provide(ComposerMenusFollowViewportKey, true);
   app.use(createKimiI18n({ locale: 'zh' }));
   app.provide(IconResolverKey, (name) => getIcon(name as IconName)?.component);
   app.mount(host);
@@ -968,6 +974,37 @@ describe('Composer toolbar popup viewport clamping', () => {
     await nextTick();
     expect(permPill.classList.contains('open')).toBe(false);
     expect(menu.classList.contains('ui-menu-pop-leave-active')).toBe(true);
+  });
+
+  it('keeps toolbar menus open and re-clamps them on resize when the host asks menus to follow the viewport', async () => {
+    isMobileViewport = false;
+    menuDimensions = { modelWidth: 392, modelHeight: 274, permWidth: 390, permHeight: 180, ctxWidth: 268, ctxHeight: 210 };
+    await mountComposer(420, 186, { menusFollowViewport: true });
+
+    const toolbar = host.querySelector<HTMLElement>('.toolbar')!;
+    const modelPill = host.querySelector<HTMLElement>('.model-pill')!;
+    mockRect(toolbar, { left: 12, right: 408, width: 396, top: 134, bottom: 178, height: 44 });
+    mockRect(modelPill, { left: 160, right: 330, width: 170, top: 138, bottom: 170, height: 32 });
+
+    modelPill.click();
+    await nextTick();
+    await nextTick();
+    await nextTick();
+    const menu = host.querySelector<HTMLElement>('.model-dropdown')!;
+    expect(menu.style.right).toBe('78px');
+    expect(menu.style.maxHeight).toBe('122px');
+
+    setViewport(915, 819);
+    mockRect(toolbar, { left: 491, right: 887, width: 396, top: 767, bottom: 811, height: 44 });
+    mockRect(modelPill, { left: 630, right: 800, width: 170, top: 771, bottom: 803, height: 32 });
+    window.dispatchEvent(new Event('resize'));
+    await nextTick();
+    await nextTick();
+
+    expect(modelPill.classList.contains('open')).toBe(true);
+    expect(menu.classList.contains('ui-menu-pop-leave-active')).toBe(false);
+    expect(menu.style.right).toBe('87px');
+    expect(menu.style.maxHeight).toBe('480px');
   });
 
   it('keeps the mobile model sheet open when the software keyboard resizes visualViewport and commits on scrim tap', async () => {

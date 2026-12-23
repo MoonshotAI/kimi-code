@@ -78,7 +78,7 @@ defineExpose({ el: menuEl });
 </script>
 
 <template>
-  <div ref="menuEl" class="slash-menu" :class="{ 'is-sheet': layout === 'sheet' }" data-menu-frame @mousedown="onMenuMouseDown">
+  <div ref="menuEl" class="ui-composer-popup slash-menu" :class="{ 'is-sheet': layout === 'sheet' }" data-menu-frame @mousedown="onMenuMouseDown">
     <div v-if="items.length === 0" class="slash-empty" role="status">{{ t('composer.noCommands') }}</div>
     <div id="composer-slash-menu" v-show="items.length > 0" ref="scrollEl" class="slash-scroll" role="listbox" :style="{ maskImage, maxHeight: scrollMaxHeight }" @scroll="onScroll">
       <template v-for="(entry, i) in segmented" :key="`${entry.item.name}-${i}`">
@@ -107,32 +107,6 @@ defineExpose({ el: menuEl });
 </template>
 
 <style scoped>
-.slash-menu[data-menu-frame] {
-  position: absolute;
-  bottom: calc(100% + var(--space-2));
-  left: 0;
-  right: 0;
-  padding: var(--space-1-5) var(--space-3);
-  background: var(--color-menu-bg-frost);
-  -webkit-backdrop-filter: var(--p-menu-backdrop);
-  backdrop-filter: var(--p-menu-backdrop);
-  border: var(--p-hairline) solid var(--color-line);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-menu);
-  z-index: var(--z-dropdown);
-}
-
-.slash-menu.is-sheet[data-menu-frame] {
-  position: static;
-  padding: 0;
-  background: transparent;
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-  border: none;
-  border-radius: 0;
-  box-shadow: none;
-  z-index: auto;
-}
 .slash-menu.is-sheet .slash-scroll {
   margin: 0;
   padding: var(--space-1) var(--space-2);

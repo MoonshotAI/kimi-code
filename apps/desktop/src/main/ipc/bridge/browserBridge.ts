@@ -11,6 +11,7 @@ import {
   type BrowserAnnotationPickResult,
 } from '../../../shared/browser-annotation';
 import { browserValidators as receiptValidators, type BrowserReceiptImage } from '../../../shared/browser-receipt';
+import { asBrowserChatLayerCommand, asBrowserChatLayerEvent, asBrowserChatLayerUpdate, type BrowserChatLayerCommand, type BrowserChatLayerEvent, type BrowserChatLayerUpdate } from '../../../shared/browser-chat-layer';
 import {
   browserValidators as pageValidators,
   asBrowserCloneRequest,
@@ -180,6 +181,9 @@ export type BrowserBridge = BrowserDataBridgeMethods & BrowserSiteBridgeMethods 
   browserOverlayResolveHostConfirm: (payload: BrowserOverlayHostConfirmResult) => void;
   browserToastSync: (payload: BrowserToastSync) => void;
   onBrowserToastEvent: (cb: (payload: BrowserToastEvent) => void) => () => void;
+  browserChatLayerSet: (update: BrowserChatLayerUpdate) => void;
+  browserChatLayerCommand: (command: BrowserChatLayerCommand) => void;
+  onBrowserChatLayerEvent: (cb: (event: BrowserChatLayerEvent) => void) => () => void;
 };
 
 export const browserBridge: BrowserBridge = {
@@ -621,5 +625,19 @@ export const browserBridge: BrowserBridge = {
     };
     ipcRenderer.on('kimi:browser-toast-event', listener);
     return () => ipcRenderer.removeListener('kimi:browser-toast-event', listener);
+  },
+  browserChatLayerSet: (update) => {
+    if (asBrowserChatLayerUpdate(update) !== null) ipcRenderer.send('kimi:browser-chat-layer-set', update);
+  },
+  browserChatLayerCommand: (command) => {
+    if (asBrowserChatLayerCommand(command) !== null) ipcRenderer.send('kimi:browser-chat-layer-command', command);
+  },
+  onBrowserChatLayerEvent: (cb) => {
+    const listener = (_event: unknown, payload: unknown) => {
+      const event = asBrowserChatLayerEvent(payload);
+      if (event !== null) cb(event);
+    };
+    ipcRenderer.on('kimi:browser-chat-layer-event', listener);
+    return () => ipcRenderer.removeListener('kimi:browser-chat-layer-event', listener);
   },
 };

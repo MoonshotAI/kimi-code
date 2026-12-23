@@ -41,6 +41,7 @@ export { default as Tooltip } from './components/ui/Tooltip.vue';
 export { openDialogCount, openSheetCount, pushDialog, removeDialog } from './composables/dialogStack';
 export {
   openMenuCount,
+  openMenuSurfaces,
   anyMenuOpen,
   openInAppMenuCount,
   inAppMenuOpen,
@@ -59,6 +60,7 @@ export {
   trackToastSurface,
 } from './composables/tooltipStack';
 export { ensurePointerTracking, isSyntheticPointerMove } from './composables/pointerMovement';
+export { TooltipBoundaryKey } from './composables/tooltipBoundary';
 export { isImeKeyEvent, resetImeComposition } from './composables/imeComposition';
 export {
   dragOverlayScrollbarThumb,

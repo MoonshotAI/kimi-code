@@ -180,6 +180,12 @@ export const IPC = {
   browserToastReady: 'kimi:browser-toast-ready',
   browserToastConfig: 'kimi:browser-toast-config',
   browserToastMeasured: 'kimi:browser-toast-measured',
+  browserChatLayerSet: 'kimi:browser-chat-layer-set',
+  browserChatLayerReady: 'kimi:browser-chat-layer-ready',
+  browserChatLayerView: 'kimi:browser-chat-layer-view',
+  browserChatLayerEvent: 'kimi:browser-chat-layer-event',
+  browserChatLayerCommand: 'kimi:browser-chat-layer-command',
+  browserChatLayerFavicons: 'kimi:browser-chat-layer-favicons',
   screenshotCapture: 'kimi:screenshot-capture',
   screenshotCancel: 'kimi:screenshot-cancel',
   screenshotHotkey: 'kimi:screenshot-hotkey',
@@ -246,5 +252,6 @@ export type RendererEventChannel =
   | typeof IPC.browserOverlayDialogClosed
   | typeof IPC.browserOverlayHostConfirm
   | typeof IPC.browserToastEvent
+  | typeof IPC.browserChatLayerEvent
   | typeof IPC.screenshotHotkey
   | typeof IPC.screenshotHotkeyResult;

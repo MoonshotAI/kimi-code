@@ -88,6 +88,17 @@ function setFontScale(scale: FontScale): void {
   safeSetString(KEY_FONT_SCALE, scale);
 }
 
+export interface AppearanceStorageChange {
+  key: string | null;
+  newValue: string | null;
+}
+
+function followStorageChange(change: AppearanceStorageChange): void {
+  if (change.newValue === null) return;
+  if (change.key === KEY_COLOR_SCHEME) setColorScheme(change.newValue as ColorScheme);
+  if (change.key === KEY_FONT_SCALE) setFontScale(change.newValue as FontScale);
+}
+
 export function useAppearance() {
   startDomSync();
   return {
@@ -95,5 +106,6 @@ export function useAppearance() {
     fontScale,
     setColorScheme,
     setFontScale,
+    followStorageChange,
   };
 }

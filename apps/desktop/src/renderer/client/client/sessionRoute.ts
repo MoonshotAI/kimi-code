@@ -27,7 +27,7 @@ import { hostsStore } from '../stores/hosts';
 import { promptStore } from '../stores/prompt';
 import { warningsStore } from '../stores/warnings';
 import { workspacesStore } from '../stores/workspaces';
-import { t } from './deps';
+import { sessionUrlRoutingEnabled, t } from './deps';
 import { sessionShellStore } from '../stores/sessionShell';
 import { sessionsStore } from '../stores/sessions';
 
@@ -253,6 +253,7 @@ export function createSessionRoute(deps: SessionRouteDeps) {
   }
 
   function watchDraftEntry(): () => boolean {
+    if (!sessionUrlRoutingEnabled()) return () => true;
     if (!onDraftPath()) return () => false;
     const key = landedDraftState().draftKey ?? keyDraftEntry();
     return () => onDraftPath() && landedDraftState().draftKey === key;
@@ -271,7 +272,7 @@ export function createSessionRoute(deps: SessionRouteDeps) {
   }
 
   function writeUrl(target: string, mode: SessionUrlMode, state?: DraftHistoryState): void {
-    if (mode === 'none') return;
+    if (mode === 'none' || !sessionUrlRoutingEnabled()) return;
     if (typeof window === 'undefined' || !window.history) return;
     deps.beginNavigation();
     const sameEntry = routeLocation().pathname === target;
@@ -335,7 +336,7 @@ export function createSessionRoute(deps: SessionRouteDeps) {
   }
 
   function bindSessionRoute(): Promise<void> {
-    if (typeof window === 'undefined' || !window.history) return Promise.resolve();
+    if (typeof window === 'undefined' || !window.history || !sessionUrlRoutingEnabled()) return Promise.resolve();
     binding ??= (async () => {
       const r = sessionRouter();
       await r.replace(r.options.history.location).catch(() => undefined);

@@ -392,7 +392,7 @@ describe('expanded right panel Escape and tab bar restore', () => {
     pill.remove();
   });
 
-  it('places the restore action inside the browser toolbar instead of the masked native viewport', async () => {
+  it('restores the expanded browser panel from the tab bar without a button inside the browser toolbar', async () => {
     const { panel, decide } = mountExpandedPlanReview();
     await nextTick();
 
@@ -401,12 +401,9 @@ describe('expanded right panel Escape and tab bar restore', () => {
     await nextTick();
 
     expect(host.querySelector('.pt-restore')).toBeNull();
-    const toolbarRestore = host.querySelector<HTMLButtonElement>('.pb-toolbar .pb-restore');
-    expect(toolbarRestore).not.toBeNull();
-    expect(toolbarRestore!.textContent).toContain('Restore panel');
-    expect(toolbarRestore!.textContent).not.toContain('Esc');
+    expect(host.querySelector('.pb-toolbar .pb-restore')).toBeNull();
 
-    toolbarRestore!.click();
+    host.querySelector<HTMLButtonElement>('.panel-tab-bar button[aria-label="Restore panel"]')!.click();
     await nextTick();
     expect(panel.panelExpanded.value).toBe(false);
     expect(panel.panelVisible.value).toBe(true);

@@ -1,15 +1,11 @@
 import './uiPreferencesBoot';
-import { createApp } from 'vue';
-import { IconResolverKey } from './ui';
-import { KimiI18nKey, type KimiI18nApi } from './i18n';
+import type { Component } from 'vue';
 import App from './App.vue';
 import BrandLogo from './components/onboarding/BrandLogo.vue';
 import { FontPreviewBrandKey } from './features';
-import i18n from './locale';
-import { initClientApi, setKimiClientDeps, setSessionLifecycleHandlers, startKimiClient } from './client/client';
+import { setKimiClientDeps, setSessionLifecycleHandlers } from './client/client';
 import { createKimiToast } from './client/client';
 import DesktopAppToasts from './components/DesktopAppToasts.vue';
-import { clientPinia } from './client/stores';
 import { initVibrancy } from './composables/useVibrancy';
 import { useFontPrefs } from './core/composables';
 import { isDesktop, hasCustomTitleBar, isMacosDesktop, isWindowsDesktop } from './core/lib';
@@ -18,12 +14,7 @@ import { getNativeBrowserBridge } from './lib/nativeBrowser';
 import { copyBrowserReceipts, deleteBrowserReceipts } from './lib/browserReceipts';
 import { createBrowserId } from '../shared/browser';
 import { clonedBrowserTabPayload } from './lib/browserTabClone';
-import { getIcon, type IconName } from './ui/icons/icons';
-import {
-  configureTrace,
-  installClientErrorCapture,
-  reportRendererException,
-} from './client/lib/trace';
+import { configureTrace, installClientErrorCapture } from './client/lib/trace';
 import { isBenignWindowError, reportRendererError } from './debug/rendererErrors';
 import {
   setPluginsShelfEventHandler,
@@ -33,7 +24,7 @@ import {
 import { productTracker } from './lib/track';
 import { setComposerKeymapResolver } from './client/contracts';
 import { desktopComposerKeymapResolver } from './lib/composerKeymap';
-import { getKimiWebApi as getDaemonApi } from './api';
+import { createRendererApp, rendererClientDeps } from './lib/rendererApp';
 import { nativeTerminalDraftKey, useNativeTerminal } from './composables/useNativeTerminal';
 import { handlePluginsShelfEvent } from './client/composables';
 import { consumeSessionIntent } from './lib/session-intent';
@@ -60,14 +51,10 @@ if (desktopVariant) {
   setComposerKeymapResolver(desktopComposerKeymapResolver);
 }
 
-initClientApi(getDaemonApi());
 setSessionIntentConsumer(consumeSessionIntent);
 setPluginsShelfEventHandler(handlePluginsShelfEvent);
 
-setKimiClientDeps({
-  t: (key, params) => (params === undefined ? i18n.global.t(key) : i18n.global.t(key, params)),
-  locale: () => i18n.global.locale.value,
-});
+setKimiClientDeps(rendererClientDeps);
 
 setSessionLifecycleHandlers({
   onSessionDestroyed: (sessionId) => {
@@ -96,18 +83,9 @@ setSessionLifecycleHandlers({
   },
 });
 
-startKimiClient();
-
-const app = createApp(App).use(i18n);
-app.config.errorHandler = (err, _instance, info) => reportRendererException(err, info);
-app.use(clientPinia);
-const kimiI18n: KimiI18nApi = {
-  t: (key, params) => i18n.global.t(key, params as never),
-};
-app.provide(KimiI18nKey, kimiI18n);
-app.provide(IconResolverKey, (name) => getIcon(name as IconName)?.component);
-app.provide(FontPreviewBrandKey, BrandLogo);
-app.use(createKimiToast(DesktopAppToasts));
+const app = createRendererApp(App as Component);
+app.provide(FontPreviewBrandKey, BrandLogo as Component);
+app.use(createKimiToast(DesktopAppToasts as Component));
 
 if (isMacosDesktop) {
   document.documentElement.classList.add('macos-desktop');

@@ -189,6 +189,7 @@ afterEach(() => {
   app = null;
   renders.restore();
   host.remove();
+  document.body.innerHTML = '';
 });
 
 describe('SessionListPanel re-render scope', () => {
@@ -226,12 +227,27 @@ describe('SessionListPanel re-render scope', () => {
     fakes.workspaces.workspaces = registered ? [{ id: 'ws-0' }] : [];
     await nextTick();
     headerOf('ws-0').querySelector<HTMLButtonElement>('.gh-more')!.click();
-    await vi.waitFor(() => expect(host.querySelector('.workspace-menu')).not.toBeNull());
+    await vi.waitFor(() => expect(document.querySelector('.workspace-menu')).not.toBeNull());
 
-    const editItem = [...host.querySelectorAll<HTMLButtonElement>('.workspace-menu [role="menuitem"]')].find(
+    const editItem = [...document.querySelectorAll<HTMLButtonElement>('.workspace-menu [role="menuitem"]')].find(
       (item) => item.textContent?.includes('Edit project'),
     );
     expect(editItem !== undefined).toBe(expected);
+  });
+
+  it('renders the project and list menus outside the sidebar, so a see-through browser beside it cannot cut them off', async () => {
+    fakes.views.workspaceGroups = [group(0)];
+    fakes.views.unpinnedWorkspaceGroups = fakes.views.workspaceGroups;
+    await nextTick();
+    headerOf('ws-0').querySelector<HTMLButtonElement>('.gh-more')!.click();
+    await vi.waitFor(() => expect(document.querySelector('.workspace-menu')).not.toBeNull());
+    expect(host.querySelector('.workspace-menu')).toBeNull();
+    expect(document.querySelector('.workspace-menu')?.parentElement).toBe(document.body);
+
+    host.querySelector<HTMLButtonElement>('.side-section-view')!.click();
+    await vi.waitFor(() => expect(document.querySelector('.view-menu')).not.toBeNull());
+    expect(host.querySelector('.view-menu')).toBeNull();
+    expect(document.querySelector('.view-menu')?.parentElement).toBe(document.body);
   });
 
   it('uses the project title in grouped view and the session title in flat view', async () => {
@@ -239,8 +255,8 @@ describe('SessionListPanel re-render scope', () => {
     expect(title()).toBe('Projects');
 
     host.querySelector<HTMLButtonElement>('.side-section-view')!.click();
-    await vi.waitFor(() => expect(host.querySelector('.view-menu')).not.toBeNull());
-    const flatItem = [...host.querySelectorAll<HTMLButtonElement>('.view-menu [role="menuitem"]')].find(
+    await vi.waitFor(() => expect(document.querySelector('.view-menu')).not.toBeNull());
+    const flatItem = [...document.querySelectorAll<HTMLButtonElement>('.view-menu [role="menuitem"]')].find(
       (item) => item.textContent?.includes('Flat list'),
     );
     expect(flatItem).not.toBeUndefined();
@@ -264,8 +280,8 @@ describe('SessionListPanel re-render scope', () => {
     app.mount(host);
 
     host.querySelector<HTMLButtonElement>('.side-section-view')!.click();
-    await vi.waitFor(() => expect(host.querySelector('.view-menu')).not.toBeNull());
-    const importItem = host.querySelector<HTMLButtonElement>('.view-menu .view-menu-import-cli');
+    await vi.waitFor(() => expect(document.querySelector('.view-menu')).not.toBeNull());
+    const importItem = document.querySelector<HTMLButtonElement>('.view-menu .view-menu-import-cli');
     expect(importItem !== null).toBe(desktopApp);
 
     importItem?.click();
@@ -315,8 +331,8 @@ describe('SessionListPanel re-render scope', () => {
     expect(pinnedRoot?.querySelector('.pinned-resize')).toBeNull();
 
     pinnedHeader!.querySelector<HTMLButtonElement>('.gh-more')!.click();
-    await vi.waitFor(() => expect(host.querySelector('.workspace-menu')).not.toBeNull());
-    const unpinItem = [...host.querySelectorAll<HTMLButtonElement>('.workspace-menu [role="menuitem"]')].find(
+    await vi.waitFor(() => expect(document.querySelector('.workspace-menu')).not.toBeNull());
+    const unpinItem = [...document.querySelectorAll<HTMLButtonElement>('.workspace-menu [role="menuitem"]')].find(
       (item) => item.textContent?.trim() === 'Unpin',
     );
     expect(unpinItem).not.toBeUndefined();
@@ -324,8 +340,8 @@ describe('SessionListPanel re-render scope', () => {
     expect(fakes.pinned.togglePinWorkspace).toHaveBeenCalledExactlyOnceWith('ws-0');
 
     headerOf('ws-1').querySelector<HTMLButtonElement>('.gh-more')!.click();
-    await vi.waitFor(() => expect(host.querySelector('.workspace-menu')).not.toBeNull());
-    const pinItem = [...host.querySelectorAll<HTMLButtonElement>('.workspace-menu [role="menuitem"]')].find(
+    await vi.waitFor(() => expect(document.querySelector('.workspace-menu')).not.toBeNull());
+    const pinItem = [...document.querySelectorAll<HTMLButtonElement>('.workspace-menu [role="menuitem"]')].find(
       (item) => item.textContent?.trim() === 'Pin',
     );
     expect(pinItem).not.toBeUndefined();
@@ -407,8 +423,8 @@ describe('SessionListPanel re-render scope', () => {
     await nextTick();
 
     host.querySelector<HTMLButtonElement>('.side-section-view')!.click();
-    await vi.waitFor(() => expect(host.querySelector('.view-menu')).not.toBeNull());
-    [...host.querySelectorAll<HTMLButtonElement>('.view-menu [role="menuitem"]')]
+    await vi.waitFor(() => expect(document.querySelector('.view-menu')).not.toBeNull());
+    [...document.querySelectorAll<HTMLButtonElement>('.view-menu [role="menuitem"]')]
       .find((item) => item.textContent?.includes('Flat list'))!
       .click();
     await nextTick();

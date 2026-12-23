@@ -5,6 +5,7 @@ import type { Translator } from '../../core/contracts';
 export interface KimiClientDeps {
   t: Translator;
   locale?: () => string;
+  sessionUrlRouting?: boolean;
 }
 
 const defaultDeps: KimiClientDeps = {
@@ -22,6 +23,10 @@ export function setKimiClientDeps(deps: KimiClientDeps): void {
 export function resetKimiClientDeps(): void {
   resetObservationScopes();
   currentDeps = defaultDeps;
+}
+
+export function sessionUrlRoutingEnabled(): boolean {
+  return currentDeps.sessionUrlRouting ?? true;
 }
 
 export function t(key: string, params?: Record<string, unknown>): string {

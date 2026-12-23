@@ -4,6 +4,7 @@ export interface BrowserHostOcclusionInput {
   globalFeedbackOpen: boolean;
   inAppMenuOpen: boolean;
   inAppTooltipOpen?: boolean;
+  chatCardOverPage?: boolean;
 }
 
 export function isBrowserHostModalOccluded(
@@ -13,9 +14,9 @@ export function isBrowserHostModalOccluded(
 }
 
 export function isBrowserHostFloatingOccluded(
-  input: Pick<BrowserHostOcclusionInput, 'inAppMenuOpen' | 'inAppTooltipOpen'>,
+  input: Pick<BrowserHostOcclusionInput, 'inAppMenuOpen' | 'inAppTooltipOpen' | 'chatCardOverPage'>,
 ): boolean {
-  return input.inAppMenuOpen || Boolean(input.inAppTooltipOpen);
+  return input.inAppMenuOpen || Boolean(input.inAppTooltipOpen) || Boolean(input.chatCardOverPage);
 }
 
 export function isBrowserHostOccluded(input: BrowserHostOcclusionInput): boolean {

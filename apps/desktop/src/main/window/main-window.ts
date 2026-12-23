@@ -53,6 +53,7 @@ import { attachBrowserAnnotationWindow } from '../browser/browser-annotations';
 import { attachBrowserWindow, isBrowserOcclusionCapturingFocus } from '../browser/browser-view';
 import { attachBrowserAutomationWindow } from '../browser/browser-automation';
 import { attachBrowserOverlayWindow } from '../browser/browser-overlay';
+import { attachBrowserChatLayerWindow } from '../browser/browser-chat-layer';
 import { attachBrowserToastWindow } from '../browser/browser-toast';
 import { isPreviewVersion, windowsAppId } from '../release/release-channel';
 import { WindowViewStack, windowViewStack } from './window-view-stack';
@@ -554,6 +555,7 @@ export function createWindow(): void {
   attachBrowserAutomationWindow(win);
   attachBrowserToastWindow(win);
   attachBrowserOverlayWindow(win);
+  attachBrowserChatLayerWindow(win);
   if (process.platform === 'win32') {
     const details = windowsAppDetails(
       process.platform,

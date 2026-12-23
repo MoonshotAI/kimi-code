@@ -9,6 +9,7 @@ import {
   openPluginPageFromRoute,
 } from '../plugins/pluginPageRouteBridge';
 import { traceKeyEvent } from '../lib/trace';
+import { sessionUrlRoutingEnabled } from './deps';
 import { isMobileDeviceFamily } from '../composables/useIsMobile';
 import { authStore, type AuthCheckResult } from '../stores/auth';
 import { configStore } from '../stores/config';
@@ -264,7 +265,7 @@ export function createWorkspaceBoot(deps: WorkspaceBootDeps) {
       }
 
       await deps.bindSessionRoute();
-      const currentLoc = typeof window !== 'undefined' ? routeLocation() : { pathname: '/' };
+      const currentLoc = typeof window !== 'undefined' && sessionUrlRoutingEnabled() ? routeLocation() : { pathname: '/' };
       const deepLinkMainView = mainViewFromLocation(currentLoc);
       sessionShellStore().mainView = deepLinkMainView;
       const deepLinkPluginPage = readPluginPageFromLocation(currentLoc);
@@ -276,7 +277,7 @@ export function createWorkspaceBoot(deps: WorkspaceBootDeps) {
         }
       }
       const urlSessionId =
-        typeof window !== 'undefined' ? readSessionIdFromLocation(currentLoc) : undefined;
+        typeof window !== 'undefined' && sessionUrlRoutingEnabled() ? readSessionIdFromLocation(currentLoc) : undefined;
       let allowMostRecent = true;
       if (!sessionsStore().activeSessionId && urlSessionId !== undefined) {
         const outcome = sessionsStore().sessions.some((s) => s.id === urlSessionId)

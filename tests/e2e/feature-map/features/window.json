@@ -131,6 +131,7 @@
     {"id": "129", "feature": "按配置等待 MCP 启动，使首条消息即可使用已就绪工具", "surfaces": ["desktop", "web"], "risk": "P1", "sources": ["setup:mcp"], "tests": ["packages/agent-core-v2/test/features/mcp/session/sessionMcpService.test.ts"]},
     {"id": "130", "feature": "按配置关闭子 agent 超时后等待它正常完成", "surfaces": ["desktop", "web"], "risk": "P1", "sources": ["lane:subagent"], "tests": ["packages/agent-core-v2/test/features/subagent/session/runAgentTurn.test.ts"]},
     {"id": "131", "feature": "从侧栏选择并导入 CLI 会话，在 Desktop 打开原对话", "surfaces": ["desktop"], "risk": "P1", "sources": ["verb:importCliSession"], "tests": ["apps/desktop/tests/renderer/features/cliSessionImportDialog.test.ts"]},
-    {"id": "132", "feature": "从侧栏进入插件页，切换市场／已安装页签并在列表行处理待授权和待配置", "surfaces": ["desktop", "web"], "risk": "P1", "tests": ["apps/desktop/tests/renderer/features/pluginsPage.test.ts", "apps/desktop/tests/renderer/workspaceStateMainView.test.ts", "apps/desktop/tests/renderer/features/pluginsScopeMenu.test.ts"]}
+    {"id": "132", "feature": "从侧栏进入插件页，切换市场／已安装页签并在列表行处理待授权和待配置", "surfaces": ["desktop", "web"], "risk": "P1", "tests": ["apps/desktop/tests/renderer/features/pluginsPage.test.ts", "apps/desktop/tests/renderer/workspaceStateMainView.test.ts", "apps/desktop/tests/renderer/features/pluginsScopeMenu.test.ts"]},
+    {"id": "133", "feature": "在浏览器标签页展开时悬浮聊天卡片，支持折叠、最小化、拖拽停靠和调整大小", "surfaces": ["desktop"], "risk": "P2", "tests": ["apps/desktop/tests/renderer/use-floating-chat.test.ts", "apps/desktop/tests/main/browser/browser-chat-layer.test.ts"], "blocked": "悬浮层子窗口的真实置顶、焦点与点击穿透需要真实桌面窗口。"}
   ]
 }

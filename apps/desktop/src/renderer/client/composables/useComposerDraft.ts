@@ -11,8 +11,27 @@ export interface ComposerDraftDeps {
   onBeforeSessionSave?: (oldSid: string | undefined) => void;
 }
 
+const foreignDraftWrites = new Map<string, number>();
+let foreignStorageCleared = 0;
+let countingForeignDraftWrites = false;
+
+function countForeignDraftWrites(): void {
+  if (countingForeignDraftWrites || typeof window === 'undefined') return;
+  countingForeignDraftWrites = true;
+  window.addEventListener('storage', (event) => {
+    if (event.key === null) foreignStorageCleared += 1;
+    else foreignDraftWrites.set(event.key, (foreignDraftWrites.get(event.key) ?? 0) + 1);
+  });
+}
+
+function foreignDraftRevision(sid: string | undefined): string {
+  const writes = (key: string) => foreignDraftWrites.get(key) ?? 0;
+  return `${foreignStorageCleared}:${writes(draftStorageKey(sid))}:${writes(draftSnapshotStorageKey(sid))}`;
+}
+
 export function useComposerDraft(deps: ComposerDraftDeps) {
   const { sessionId } = deps;
+  countForeignDraftWrites();
 
   function loadDraft(sid: string | undefined): string {
     const snapshot = loadDraftSnapshot(sid);
@@ -137,10 +156,19 @@ export function useComposerDraft(deps: ComposerDraftDeps) {
     });
   }
 
+  function onForeignDraftChange(handler: () => void): () => void {
+    const listener = (event: StorageEvent): void => {
+      const sid = sessionId();
+      if (event.key === draftStorageKey(sid) || event.key === draftSnapshotStorageKey(sid)) handler();
+    };
+    window.addEventListener('storage', listener);
+    return () => window.removeEventListener('storage', listener);
+  }
+
   function clearDraft(): void {
     safeRemove(draftSnapshotStorageKey(sessionId()));
     saveDraft(sessionId(), '');
   }
 
-  return { text, editorRef, loadForEdit, clearDraft, loadDraftAttachments, saveDraftAttachments, saveDraft, loadDraftSnapshot, loadRestorableDraftSnapshot, saveDraftSnapshot };
+  return { text, editorRef, loadForEdit, clearDraft, loadDraftText, loadDraftAttachments, saveDraftAttachments, saveDraft, loadDraftSnapshot, loadRestorableDraftSnapshot, saveDraftSnapshot, onForeignDraftChange, foreignDraftRevision };
 }

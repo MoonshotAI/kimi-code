@@ -1,7 +1,11 @@
 export const JUMP_PILL_HIDE_DISTANCE = 80;
 
-export function nextJumpPillVisible(visible: boolean, distance: number, viewportHeight: number): boolean {
-  if (distance > viewportHeight / 2) return true;
+export function halfViewportJumpPillDistance(viewportHeight: number): number {
+  return viewportHeight / 2;
+}
+
+export function nextJumpPillVisible(visible: boolean, distance: number, showDistance: number): boolean {
+  if (distance > showDistance) return true;
   if (distance <= JUMP_PILL_HIDE_DISTANCE) return false;
   return visible;
 }

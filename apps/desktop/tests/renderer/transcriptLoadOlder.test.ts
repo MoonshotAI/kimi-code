@@ -76,6 +76,8 @@ function mountBinding(opts: MountOpts) {
         handle = useTranscriptScrollBinding({
           sessionId: () => opts.sessionIdRef?.value ?? 's1',
           mobile: () => viewMode.value,
+          dockOverlaysContent: () => true,
+          jumpShowDistance: (height) => height / 2,
           turns: ref([]),
           hasMoreMessages: ref(true),
           loadingMore: opts.loadingMore ?? ref(false),

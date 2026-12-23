@@ -122,7 +122,7 @@
     {"id": "browser-upload", "name": "上传文件要审批", "stage": "desktop", "features": ["97"]},
     {"id": "browser-dialogs", "name": "网页弹窗", "stage": "desktop", "features": ["95"]},
     {"id": "browser-local", "name": "打开本地 HTML", "stage": "desktop", "features": ["98"]},
-    {"id": "browser-tabs", "name": "浏览器标签", "stage": "desktop", "features": ["89"]},
+    {"id": "browser-tabs", "name": "浏览器标签", "stage": "desktop", "features": ["89", "133"]},
     {"id": "site-permissions", "name": "站点权限", "stage": "desktop", "features": ["91"]},
     {"id": "browser-settings", "name": "浏览器设置", "stage": "desktop", "features": ["90"]},
     {"id": "device-emulation", "name": "模拟移动设备", "stage": "desktop", "features": ["92"]},

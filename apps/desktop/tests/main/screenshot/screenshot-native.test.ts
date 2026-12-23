@@ -8,6 +8,8 @@ const mocks = vi.hoisted(() => ({
   requireNative: vi.fn(),
   configure: vi.fn(),
   configurePin: vi.fn(),
+  preventMain: vi.fn(),
+  warn: vi.fn(),
   capture: vi.fn(),
   dipToScreenPoint: vi.fn(),
   app: { isPackaged: false, getAppPath: () => '/desktop' },
@@ -15,7 +17,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('node:child_process', () => ({ execFile: mocks.execFile }));
 vi.mock('node:module', () => ({ createRequire: () => mocks.requireNative }));
 vi.mock('electron', () => ({ app: mocks.app, screen: { dipToScreenPoint: mocks.dipToScreenPoint } }));
-vi.mock('../../../src/main/diagnostics/log', () => ({ log: { info: vi.fn() } }));
+vi.mock('../../../src/main/diagnostics/log', () => ({ log: { info: vi.fn(), warn: mocks.warn } }));
 
 const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
 const resourcesPath = Object.getOwnPropertyDescriptor(process, 'resourcesPath');
@@ -43,7 +45,7 @@ beforeEach(() => {
     finish = callback;
     return { kill };
   });
-  mocks.requireNative.mockReturnValue({ configure: mocks.configure, configurePin: mocks.configurePin, capture: mocks.capture });
+  mocks.requireNative.mockReturnValue({ configure: mocks.configure, configurePin: mocks.configurePin, preventMain: mocks.preventMain, capture: mocks.capture });
   mocks.dipToScreenPoint.mockImplementation(({ x, y }: { x: number; y: number }) => ({ x: Math.round(x * 2.925), y: Math.round(y * 2.925) }));
 });
 
@@ -62,6 +64,24 @@ describe('native screenshot overlay setup', () => {
     expect(mocks.configurePin).toHaveBeenCalledWith(window.getNativeWindowHandle());
     expect(mocks.configure).not.toHaveBeenCalled();
     expect(mocks.execFile).not.toHaveBeenCalled();
+  });
+
+  it('keeps a window from becoming main on macOS, and only warns when the native module is unavailable', async () => {
+    Object.defineProperty(process, 'platform', { value: 'darwin' });
+    const { preventMainWindow } = await import('../../../src/main/screenshot/screenshot-native');
+    const window = overlay(8, 789n);
+    preventMainWindow(window);
+    expect(mocks.preventMain).toHaveBeenCalledWith(window.getNativeWindowHandle());
+    mocks.preventMain.mockImplementationOnce(() => { throw new Error('missing'); });
+    expect(() => preventMainWindow(window)).not.toThrow();
+    expect(mocks.warn).toHaveBeenCalledWith(expect.stringContaining('missing'));
+  });
+
+  it.each(['win32', 'linux'])('does not load the macOS main-window behavior on %s', async (platform) => {
+    Object.defineProperty(process, 'platform', { value: platform });
+    const { preventMainWindow } = await import('../../../src/main/screenshot/screenshot-native');
+    preventMainWindow(overlay(8, 789n));
+    expect(mocks.requireNative).not.toHaveBeenCalled();
   });
 
   it.each(['win32', 'linux'])('does not load macOS pin behavior on %s', async (platform) => {
