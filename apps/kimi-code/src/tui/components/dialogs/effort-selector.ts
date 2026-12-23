@@ -5,7 +5,7 @@ import {
   type TuiMouseEvent,
   type TuiMouseEventResult,
 } from '@moonshot-ai/pi-tui';
-import { Box, Span, TextBlock, themeColor, type TextBlockStyle } from '@moonshot-ai/pi-tui/dom';
+import { Span, themeColor, type Box, type TextBlock } from '@moonshot-ai/pi-tui/dom';
 
 import type { ThinkingEffort } from '@moonshot-ai/kimi-code-sdk';
 
@@ -30,7 +30,9 @@ import {
   singleLine,
   span,
   wrappedText,
+  wrappingRow,
 } from './dialog-elements';
+import { KeyHints } from './key-hints';
 import { effortLabel } from './model-selector';
 
 export interface EffortSelectorOptions {
@@ -132,7 +134,7 @@ export class EffortSelectorComponent extends ElementDialog<EffortElements> {
     const lines: string[] = [
       currentTheme.fg('primary', '─'.repeat(width)),
       currentTheme.boldFg('primary', ` ${this.title()}`),
-      currentTheme.fg('textMuted', ` ${this.hints().join(' · ')}`),
+      currentTheme.fg('textMuted', ` ${this.hint()}`),
       ...warningLines(this.opts.warning, width),
       '',
     ];
@@ -166,11 +168,11 @@ export class EffortSelectorComponent extends ElementDialog<EffortElements> {
     return this.opts.title ?? 'Select thinking effort';
   }
 
-  private hints(): string[] {
+  private hint(): string {
     const hintParts = ['←→ switch', 'Enter select'];
     if (this.opts.onSessionOnlySelect !== undefined) hintParts.push('Alt+S session-only');
     hintParts.push('Esc cancel');
-    return hintParts;
+    return hintParts.join(' · ');
   }
 
   private hasDescriptions(): boolean {
@@ -190,9 +192,12 @@ export class EffortSelectorComponent extends ElementDialog<EffortElements> {
       return { whole, open, close };
     });
     const row = wrappingRow(
-      2,
-      segments.map((segment) => segment.whole),
-      '  ',
+      { paddingLeft: 2 },
+      ...segments.map(({ whole }, index) => {
+        const block = singleLine('');
+        block.append(whole, index < segments.length - 1 ? '  ' : '');
+        return block;
+      }),
     );
     const description = this.hasDescriptions()
       ? singleLine('', { color: themeColor('textMuted'), height: 1 })
@@ -219,7 +224,7 @@ export class EffortSelectorComponent extends ElementDialog<EffortElements> {
     });
     root.append(
       indented(1, singleLine(this.title(), { color: themeColor('primary'), bold: true })),
-      wrappingRow(1, this.hints(), ' · ', { color: themeColor('textMuted') }),
+      new KeyHints('textMuted', { paddingLeft: 1 }, this.hint()).element,
       ...wrappedText(1, this.opts.warning ?? '', 'warning'),
       blankRow(),
       row,
@@ -239,23 +244,6 @@ export class EffortSelectorComponent extends ElementDialog<EffortElements> {
     if (elements.description !== undefined) showText(elements.description, this.description());
     fadeUnlessFocused(elements.root, this.focused);
   }
-}
-
-function wrappingRow(
-  paddingLeft: number,
-  items: readonly (Span | string)[],
-  separator: string,
-  style?: Partial<TextBlockStyle>,
-): Box {
-  const row = new Box();
-  Object.assign(row.style, { flexDirection: 'row', flexWrap: 'wrap', paddingLeft });
-  items.forEach((item, index) => {
-    const block = singleLine('', style);
-    block.append(item);
-    if (index < items.length - 1) block.append(separator);
-    row.append(block);
-  });
-  return row;
 }
 
 function segmentAt(

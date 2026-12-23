@@ -1,0 +1,178 @@
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { stripVTControlCharacters } from 'node:util';
+
+import { createKimiHarness, type KimiHarness, type Session } from '@moonshot-ai/kimi-code-sdk';
+import type { Component } from '@moonshot-ai/pi-tui';
+import { createTestHome, writeKimiConfig, type KimiConfig, type TestHome } from '@moonshot-ai/testkit/fixtures';
+import { fakeModelConfig, startFakeModel, type FakeModel, type Step } from '@moonshot-ai/testkit/model';
+import { parse } from 'smol-toml';
+import { expect, onTestFinished, vi } from 'vitest';
+
+import { KimiTUI, type KimiTUIStartupInput, type TUIState } from '#/tui/kimi-tui';
+
+vi.setConfig({ testTimeout: 15_000 });
+
+export const KEY = { enter: '\r', escape: '\u001B', up: '\u001B[A', down: '\u001B[B', ctrlC: '\u0003' } as const;
+
+export function eventually(check: () => void | Promise<void>): Promise<void> {
+  return vi.waitFor(check, { interval: 5, timeout: 10_000 });
+}
+
+interface TuiInternals {
+  readonly state: TUIState;
+  session: Session | undefined;
+  init(): Promise<boolean>;
+  handleUserInput(text: string): void;
+  persistInputHistory(text: string): Promise<void>;
+  refreshSkillCommands(session?: Session): Promise<void>;
+  refreshPluginCommands(session?: Session): Promise<void>;
+  waitForSessionAssembly(): Promise<void>;
+  closeSession(reason: string): Promise<void>;
+}
+
+export interface CommandTerminal {
+  readonly home: TestHome;
+  readonly harness: KimiHarness;
+  readonly state: TUIState;
+  readonly session: Session | undefined;
+  enter(text: string): void;
+  press(key: string): void;
+  answer(question: string, ...keys: string[]): Promise<void>;
+  opens(question: string): Promise<void>;
+  dialog(): string;
+  screen(): string;
+  shows(...texts: string[]): Promise<void>;
+  ask(prompt: string, reply: string): Promise<void>;
+  savedConfig(): Promise<Record<string, unknown>>;
+}
+
+function startup(workDir: string): KimiTUIStartupInput {
+  return {
+    cliOptions: {
+      session: undefined,
+      continue: false,
+      yolo: false,
+      auto: false,
+      plan: false,
+      model: undefined,
+      outputFormat: undefined,
+      prompt: undefined,
+      skillsDirs: [],
+      agent: undefined,
+      agentFiles: [],
+      environment: undefined,
+    },
+    tuiConfig: {
+      theme: 'dark',
+      disablePasteBurst: false,
+      editorCommand: null,
+      notifications: { enabled: false, condition: 'unfocused' },
+      upgrade: { autoInstall: true },
+      transcript: { toolCallDensity: 'ungrouped', thinking: 'ungrouped' },
+      statusLine: { items: null, command: null },
+    },
+    version: '0.0.0-test',
+    workDir,
+  };
+}
+
+function plain(component: Component): string {
+  return component
+    .render(160)
+    .map((line) => stripVTControlCharacters(line).trimEnd())
+    .filter((line) => line !== '')
+    .join('\n');
+}
+
+export async function writeFiles(root: string, files: Readonly<Record<string, string>>): Promise<void> {
+  for (const [path, text] of Object.entries(files)) {
+    const target = join(root, ...path.split('/'));
+    await mkdir(dirname(target), { recursive: true });
+    await writeFile(target, text, 'utf8');
+  }
+}
+
+export async function openConversation(
+  steps: readonly Step[],
+  files: Readonly<Record<string, string>> = {},
+): Promise<{ terminal: CommandTerminal; model: FakeModel }> {
+  const model = await startFakeModel({ checkPromptCache: false });
+  onTestFinished(() => model.close());
+  model.script(...steps);
+  return { terminal: await openCommandTerminal(fakeModelConfig(model), files), model };
+}
+
+export async function openCommandTerminal(
+  config: KimiConfig = {},
+  files: Readonly<Record<string, string>> = {},
+): Promise<CommandTerminal> {
+  const home = await createTestHome('commands');
+  await writeKimiConfig(home.dataDir, config);
+  await writeFiles(home.dataDir, files);
+  vi.stubEnv('KIMI_CODE_HOME', home.dataDir);
+  const harness = createKimiHarness({
+    homeDir: home.dataDir,
+    identity: { productName: 'kimi-code-cli', version: '0.0.0-test', platform: 'kimi_code_cli' },
+  });
+  const tui = new KimiTUI(harness, startup(home.workspace)) as unknown as TuiInternals;
+  const { state } = tui;
+  vi.spyOn(state.ui, 'requestRender').mockImplementation(() => {});
+  vi.spyOn(state.terminal, 'write').mockImplementation(() => {});
+  tui.persistInputHistory = async () => {};
+  onTestFinished(async () => {
+    await tui.waitForSessionAssembly();
+    await tui.closeSession('test finished');
+    await harness.close();
+    await home.remove();
+  });
+  await tui.init();
+  await tui.refreshSkillCommands(tui.session);
+  await tui.refreshPluginCommands(tui.session);
+
+  const mounted = () => (state.editorReplacementMounted ? state.editorContainer.children[0] : undefined);
+  const dialog = () => {
+    const panel = mounted();
+    return panel === undefined ? '' : plain(panel);
+  };
+  let answered: ReturnType<typeof mounted>;
+  const screen = () => plain(state.transcriptContainer);
+  const shows = (...texts: string[]) =>
+    eventually(() => {
+      for (const text of texts) expect(screen()).toContain(text);
+    });
+  return {
+    home,
+    harness,
+    state,
+    get session() {
+      return tui.session;
+    },
+    enter: (text) => {
+      tui.handleUserInput(text);
+    },
+    press: (key) => {
+      state.editor.handleInput?.(key);
+    },
+    answer: async (question, ...keys) => {
+      await eventually(() => { expect(dialog()).toContain(question); });
+      answered = mounted();
+      for (const key of keys) mounted()?.handleInput?.(key);
+    },
+    opens: async (question) => {
+      await eventually(() => {
+        expect(mounted()).not.toBe(answered);
+        expect(dialog()).toContain(question);
+      });
+    },
+    dialog,
+    screen,
+    shows,
+    ask: async (prompt, reply) => {
+      tui.handleUserInput(prompt);
+      await shows(reply);
+      await eventually(() => { expect(state.appState.streamingPhase).toBe('idle'); });
+    },
+    savedConfig: async () => parse(await readFile(join(home.dataDir, 'config.toml'), 'utf8')),
+  };
+}

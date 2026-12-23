@@ -72,6 +72,12 @@ const ONLY_THE_TERMINAL_UI_IS_DRIVEN_THIS_WAY = {
   web: 'These are the keys and window switches of a terminal; the page is driven with its own controls.',
   acp: 'The editor owns the input box and the window, so no key reaches the agent.',
 };
+const ONLY_THE_TERMINAL_UI_LISTS_MODES = {
+  desktop: 'Desktop shows each mode in its own composer control, not in one status line.',
+  web: 'The web UI shows each mode in its own composer control, not in one status line.',
+  acp: 'The editor draws its own mode picker from the modes ACP reports.',
+} as const;
+
 const ONLY_THE_TERMINAL_UI_INITS = {
   acp: 'kimi acp does not publish /init among its commands, so an editor that sends it gets "Unknown ACP command".',
   desktop: 'The Desktop slash menu has no /init, and KAP has no request that generates AGENTS.md.',
@@ -135,8 +141,8 @@ const ONLY_THE_APP_SHOWS_SUBAGENTS = {
   acp: 'ACP has no request that lists the background agents or opens the conversation of one.',
 };
 const ONLY_THE_APP_DRAWS_THE_SWARM_CARD = {
-  tui: 'The driver does not drive Swarm in the terminal UI yet: /swarm asks its own start question, and the members show in an animated progress grid rather than as rows with a status.',
-  acp: 'ACP has no request that turns Swarm mode on, and an editor sees AgentSwarm as one tool call without a row per member.',
+  tui: 'The terminal UI shows Swarm members in an animated progress grid rather than as rows with a status.',
+  acp: 'An editor sees AgentSwarm as one tool call without a row per member.',
 };
 const ONLY_THE_APP_KEEPS_A_TASK_OPEN = {
   tui: "The terminal UI shows a task's output only in its /tasks dialog, which the user closes before going on with the conversation; nothing stays open beside the conversation or comes back after a restart.",
@@ -181,6 +187,17 @@ const PROVIDERS_IN_SETTINGS = {
   tui: 'The terminal UI adds a provider only from a catalog, its built-in list of known providers or an api.json registry; it has no form where the user types the address and the models of a provider.',
   acp: 'An ACP editor only picks among the models the agent offers; ACP has no request that adds or deletes a provider.',
 };
+
+const AT_THE_TERMINAL_CURSOR = {
+  absentBecause: {
+    acp: INPUT_IN_THE_EDITOR,
+    desktop: 'Desktop takes keys, pastes and the mouse in a text field that the browser edits; apps/desktop/tests/renderer/editor covers what the composer adds to it.',
+    web: 'Web takes keys, pastes and the mouse in a text field that the browser edits; apps/desktop/tests/renderer/editor covers what the composer adds to it.',
+  },
+  unavailableOn: {
+    win32: 'The default fullscreen mode hides the terminal cursor and draws its own, and the Windows console does not tell the driver where a hidden cursor stands.',
+  },
+} as const;
 
 const WINDOWS_CONSOLE = {
   absentBecause: ONLY_IN_A_SHELL,
@@ -229,7 +246,7 @@ export const VERBS = {
   openTask: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_KEEPS_A_TASK_OPEN, checksInterface: false },
   expectTaskPanel: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_KEEPS_A_TASK_OPEN, checksInterface: true },
   expectSubagents: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_SHOWS_SUBAGENTS, checksInterface: true },
-  setSwarmMode: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_DRAWS_THE_SWARM_CARD, checksInterface: false },
+  setSwarmMode: { on: ['tui', 'desktop', 'web'], absentBecause: { acp: 'ACP has no request that turns Swarm mode on.' }, checksInterface: false },
   expectSwarm: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_DRAWS_THE_SWARM_CARD, checksInterface: true },
   expectSubagentConversation: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_SHOWS_SUBAGENTS, checksInterface: true },
   expectComposerLayout: { on: ['desktop', 'web'], absentBecause: ONLY_THE_DOCK_HAS_WORK_PILLS, checksInterface: true },
@@ -268,6 +285,11 @@ export const VERBS = {
   recallNext: { on: ['tui'], absentBecause: 'The driver only walks forward through directory-scoped input history in the terminal UI.', checksInterface: false },
   submit: { on: ['tui', 'desktop', 'web'], absentBecause: INPUT_IN_THE_EDITOR, checksInterface: false },
   expectComposer: { on: ['tui', 'desktop', 'web'], absentBecause: INPUT_IN_THE_EDITOR, checksInterface: true },
+  typeInComposer: { on: ['tui'], ...AT_THE_TERMINAL_CURSOR, checksInterface: false },
+  pressInComposer: { on: ['tui'], ...AT_THE_TERMINAL_CURSOR, checksInterface: false },
+  pasteBlock: { on: ['tui'], ...AT_THE_TERMINAL_CURSOR, checksInterface: false },
+  selectInComposer: { on: ['tui'], ...AT_THE_TERMINAL_CURSOR, checksInterface: false },
+  expectCaret: { on: ['tui'], ...AT_THE_TERMINAL_CURSOR, checksInterface: true },
   reopenOnAnotherPort: { on: ['web'], absentBecause: ONLY_THE_WEB_UI_HAS_AN_ADDRESS, checksInterface: false, bySession: true },
   reconnect: { on: ['acp'], absentBecause: ONLY_AN_EDITOR_RESUMES, checksInterface: false, bySession: true },
   relaunch: { on: ['tui'], absentBecause: ONLY_THE_TERMINAL_UI_IS_RELAUNCHED_FROM_A_SHELL, checksInterface: false, bySession: true },
@@ -394,6 +416,7 @@ export const VERBS = {
   runShell: { on: ['tui'], absentBecause: ONLY_THE_TERMINAL_UI_HAS_SHELL_MODE, checksInterface: false },
   expectShellOutput: { on: ['tui'], absentBecause: ONLY_THE_TERMINAL_UI_HAS_SHELL_MODE, checksInterface: true },
   setPlanMode: { on: SURFACES, checksInterface: false },
+  expectModes: { on: ['tui'], absentBecause: ONLY_THE_TERMINAL_UI_LISTS_MODES, checksInterface: true },
   btw: { on: ['tui', 'desktop', 'web'], absentBecause: NO_SIDE_QUESTION_OVER_ACP, checksInterface: false },
   startGoal: { on: ['tui', 'desktop', 'web'], absentBecause: NO_GOAL_OVER_ACP, checksInterface: false },
   controlGoal: { on: ['tui', 'desktop', 'web'], absentBecause: NO_GOAL_OVER_ACP, checksInterface: false },
@@ -667,6 +690,8 @@ export type PlanModeState = 'on' | 'off';
 
 export type SwarmModeState = 'on' | 'off';
 
+export type SessionMode = Exclude<PermissionMode, 'manual'> | 'plan' | 'swarm';
+
 export type SwarmMemberStatus = 'running' | 'finished';
 export type GoalAction = 'pause' | 'resume' | 'cancel';
 export type GoalState = 'active' | 'paused' | 'blocked' | 'none';
@@ -706,6 +731,14 @@ export const PERMISSION_MODE_NAMES: Readonly<Record<PermissionMode, string>> = {
 
 export interface Control<T> {
   readonly against: T;
+}
+
+export type ComposerKey = 'left' | 'right' | 'up' | 'down' | 'backspace';
+
+export interface CaretExpectation {
+  readonly before: string;
+  readonly after: string;
+  readonly outOfView?: string;
 }
 
 interface VerbSignatures {
@@ -782,6 +815,11 @@ interface VerbSignatures {
   recallNext(): Promise<void>;
   submit(text: string): Promise<void>;
   expectComposer(text: string): Promise<void>;
+  typeInComposer(text: string): Promise<void>;
+  pressInComposer(key: ComposerKey, times?: number): Promise<void>;
+  pasteBlock(text: string): Promise<void>;
+  selectInComposer(text: string): Promise<void>;
+  expectCaret(expectation: CaretExpectation): Promise<void>;
   reopenOnAnotherPort(): Promise<void>;
   reconnect(): Promise<void>;
   relaunch(how: Relaunch): Promise<void>;
@@ -881,6 +919,7 @@ interface VerbSignatures {
   closeTerminal(answer?: TerminalCloseAnswer): Promise<void>;
   quoteTerminalOutput(line: string, text: string): Promise<void>;
   setPlanMode(state: PlanModeState): Promise<void>;
+  expectModes(modes: readonly SessionMode[]): Promise<void>;
   btw(question: string, reply: string): Promise<void>;
   startGoal(objective: string): Promise<void>;
   controlGoal(action: GoalAction): Promise<void>;

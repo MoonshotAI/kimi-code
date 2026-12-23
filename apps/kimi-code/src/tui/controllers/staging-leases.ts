@@ -140,6 +140,13 @@ export class StagingLeaseTracker {
     this.deleteStaged(this.takeFileIds(lease), lease.paths);
   }
 
+  recall(lease: StagingLease | undefined): void {
+    if (lease === undefined || lease.released) return;
+    this.unbind(lease);
+    this.effects.releaseRetains(lease.mediaAttachmentIds);
+    this.deleteStaged([], lease.paths);
+  }
+
   releaseAll(): void {
     for (const lease of this.leases) this.release(lease);
     const retired = [...this.retiredPaths];

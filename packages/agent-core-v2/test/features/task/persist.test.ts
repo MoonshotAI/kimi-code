@@ -1,5 +1,5 @@
 import { createMapFs } from '../../features/plan/stubs';
-import { mkdir, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'pathe';
 
@@ -57,6 +57,20 @@ describe('AgentTaskPersistence', () => {
       previewBytes: 13,
       truncated: false,
       preview: 'first\nsecond\n',
+    });
+  });
+
+  it('writes a complete output in one shot and returns its output.log path', async () => {
+    const agent = rootedPersistence(AGENT_SCOPE);
+
+    const path = await agent.writeTaskOutput('lookup-result-11111111', 'full text');
+
+    expect(path).toBe(join(sessionDir, AGENT_SCOPE, 'tasks', 'lookup-result-11111111', 'output.log'));
+    expect(await readFile(path, 'utf8')).toBe('full text');
+    expect(await agent.readTaskOutputSnapshot('lookup-result-11111111', 100)).toMatchObject({
+      outputPath: path,
+      outputSizeBytes: 9,
+      preview: 'full text',
     });
   });
 

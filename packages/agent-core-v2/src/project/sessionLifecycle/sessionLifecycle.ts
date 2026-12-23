@@ -68,6 +68,7 @@ export interface SessionWillCloseEvent {
   readonly sessionId: string;
   readonly handle: ISessionScopeHandle;
   readonly reason: SessionCloseReason;
+  readonly suppressExternalHooks?: boolean;
 }
 
 export interface SessionArchivedEvent {

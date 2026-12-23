@@ -87,6 +87,8 @@ const WHITELIST = [
   'browserOverlayOpenDialog',
   'browserOverlayResolveHostConfirm',
   'onBrowserOverlayHostConfirm',
+  'browserToastSync',
+  'onBrowserToastEvent',
   'browserReload',
   'browserPrint',
   'browserSetBounds',

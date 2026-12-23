@@ -1370,6 +1370,16 @@ describe('mapPromptLaunchError', () => {
     expect(mapped.code).toBe(-32600);
   });
 
+  it.each([
+    ['session.occupied', 'Another client holds this session', 'Another client holds this session'],
+    ['session.stale', 'wire.jsonl changed at offset 42', 'Session was updated by another client. Close and reopen the session, then retry.'],
+  ])('maps %s to invalidRequest with its code and a message the user can act on', (code, message, shown) => {
+    const mapped = mapPromptLaunchError(Object.assign(new Error(message), { code }), 'sess-x');
+    expect(mapped.code).toBe(-32600);
+    expect(mapped.data).toEqual({ code });
+    expect(mapped.message).toContain(shown);
+  });
+
   it('maps a generic rejection to a fixed internalError without leaking the raw message', () => {
     const mapped = mapPromptLaunchError(new Error('boom internal secret'), 'sess-x');
     expect(mapped.code).toBe(-32603);
