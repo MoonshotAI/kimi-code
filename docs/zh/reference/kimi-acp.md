@@ -56,7 +56,7 @@ Kimi 自己发起回合时（汇报已完成的后台任务、`Stop` hook 拦截
 
 | 方法 | 状态 | 说明 |
 | --- | --- | --- |
-| `session/new` | 是 | 接受 `cwd` / `mcpServers` / `additionalDirectories`，返回 `sessionId` + `configOptions[]` + `modes` |
+| `session/new` | 是 | 接受 `cwd` / `mcpServers` / `additionalDirectories`，返回 `sessionId` + `configOptions[]` + `modes`。`additionalDirectories` 只对该会话生效 |
 | `session/load` | 是 | 恢复磁盘会话，合并 `additionalDirectories`，在响应返回前把历史以 `session/update` 同步回放 |
 | `session/resume` | 是 | `session/load` 的轻量兄弟方法，合并 `additionalDirectories`，跳过历史回放 |
 | `session/list` | 是 | 枚举磁盘会话，可按 `cwd` 过滤 |

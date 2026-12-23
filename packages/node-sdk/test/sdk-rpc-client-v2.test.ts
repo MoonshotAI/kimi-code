@@ -4429,6 +4429,34 @@ describe('SDKRpcClientV2 workspace trust', () => {
     }
   });
 
+  it('keeps the additional directories of a session through reload and fork, and out of its siblings', async () => {
+    const { harness } = await makeHarness();
+    const workDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-work-'));
+    const extraDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-extra-'));
+    tempDirs.push(workDir, extraDir);
+    await writeFile(join(extraDir, 'only-in-extra.txt'), 'x', 'utf-8');
+    const extra = slashPathOf(extraDir);
+    const suggestions = async (sessionId: string): Promise<number> =>
+      (await harness.suggestFiles(workDir, { sessionId, query: 'only-in-extra' }))!.items.length;
+    try {
+      const sibling = await harness.createSession({ workDir });
+      const session = await harness.createSession({ workDir, additionalDirs: [extraDir] });
+
+      expect(session.summary?.additionalDirs).toEqual([extra]);
+      expect(await suggestions(session.id)).toBe(1);
+      expect(await suggestions(sibling.id)).toBe(0);
+      expect(await harness.getWorkspaceAdditionalDirs(workDir)).toEqual([]);
+
+      const forked = await harness.forkSession({ id: session.id });
+      await forked.close();
+      expect((await harness.resumeSession({ id: forked.id })).summary?.additionalDirs).toEqual([extra]);
+      expect((await harness.reloadSession({ id: session.id })).summary?.additionalDirs).toEqual([extra]);
+      expect((await harness.reloadSession({ id: sibling.id })).summary?.additionalDirs).toEqual([]);
+    } finally {
+      await harness.close();
+    }
+  });
+
   it('adds a directory to the session that asked for it when the session runs in a worktree', async () => {
     const { harness } = await makeHarness();
     const { worktree } = await gitWorktreeLayout();

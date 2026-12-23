@@ -10,6 +10,8 @@ import {
   IAgentEnvironmentBindingService,
   ISessionContext,
   ISessionWorkdir,
+  ISessionWorkspaceContext,
+  getLiveSessionById,
   IProjectService,
   IAgentLifecycleService,
   ensureMainAgent,
@@ -504,77 +506,58 @@ describe('acp-server session lifecycle', () => {
     30_000,
   );
 
+  function sessionDirs(c: Awaited<ReturnType<typeof boot>>, sessionId: string): readonly string[] {
+    const session = getLiveSessionById(c.server.core.accessor, sessionId);
+    if (session === undefined) throw new Error(`session ${sessionId} is not open`);
+    return session.accessor.get(ISessionWorkspaceContext).additionalDirs.map((dir) => slashPathOf(dir));
+  }
+
   it(
-    'session/new forwards additionalDirectories to the engine workspace dirs',
+    'session/new gives additionalDirectories to that session and not to others in the same project',
     async () => {
       const c = await boot();
       const extraDir = join(homeDir!, 'extra-root');
       await mkdir(extraDir, { recursive: true });
+      const open = async (additionalDirectories?: string[]): Promise<string> =>
+        ((await c.send('session/new', { cwd: homeDir, mcpServers: [], additionalDirectories })) as { sessionId: string })
+          .sessionId;
 
-      const created = (await c.send('session/new', {
-        cwd: homeDir,
-        mcpServers: [],
-        additionalDirectories: [extraDir],
-      })) as { sessionId: string };
-      expect(created.sessionId).toMatch(/^session_/);
+      const before = await open();
+      const withExtra = await open([extraDir]);
+      const after = await open();
 
-      const lease = await c.server.core.accessor
-        .get(IProjectInstanceManager)
-        .acquire({ cwd: homeDir! });
-      try {
-        const dirs = lease.instance.program.dirs;
-        await dirs.ready;
-        expect(dirs.additionalDirs).toContain(slashPathOf(extraDir));
-      } finally {
-        lease.dispose();
-      }
+      expect(sessionDirs(c, withExtra)).toEqual([slashPathOf(extraDir)]);
+      expect(sessionDirs(c, before)).toEqual([]);
+      expect(sessionDirs(c, after)).toEqual([]);
+
+      await c.send('session/close', { sessionId: withExtra });
+      expect(sessionDirs(c, await open())).toEqual([]);
     },
     30_000,
   );
 
   it(
-    'session/load and session/resume forward additionalDirectories to the engine workspace dirs',
+    'session/load and session/resume give the session they open the additionalDirectories they ask for',
     async () => {
       const c = await boot();
       const loadDir = join(homeDir!, 'load-root');
       const resumeDir = join(homeDir!, 'resume-root');
       await mkdir(loadDir, { recursive: true });
       await mkdir(resumeDir, { recursive: true });
+      await c.send('session/new', { cwd: homeDir, mcpServers: [] });
+      const { sessionId } = (await c.send('session/new', { cwd: homeDir, mcpServers: [] })) as { sessionId: string };
 
-      const created = (await c.send('session/new', {
-        cwd: homeDir,
-        mcpServers: [],
-      })) as { sessionId: string };
-      await c.send('session/close', { sessionId: created.sessionId });
-      await c.send('session/load', {
-        sessionId: created.sessionId,
-        cwd: homeDir,
-        mcpServers: [],
-        additionalDirectories: [loadDir],
-      });
+      await c.send('session/close', { sessionId });
+      await c.send('session/load', { sessionId, cwd: homeDir, mcpServers: [], additionalDirectories: [loadDir] });
+      expect(sessionDirs(c, sessionId)).toEqual([slashPathOf(loadDir)]);
 
-      const readDirs = async (): Promise<string[]> => {
-        const lease = await c.server.core.accessor
-          .get(IProjectInstanceManager)
-          .acquire({ cwd: homeDir! });
-        try {
-          const dirs = lease.instance.program.dirs;
-          await dirs.ready;
-          return dirs.additionalDirs.map((d) => slashPathOf(d));
-        } finally {
-          lease.dispose();
-        }
-      };
-      expect(await readDirs()).toContain(slashPathOf(loadDir));
+      await c.send('session/close', { sessionId });
+      await c.send('session/resume', { sessionId, cwd: homeDir, mcpServers: [], additionalDirectories: [resumeDir] });
+      expect(sessionDirs(c, sessionId)).toEqual([slashPathOf(resumeDir)]);
 
-      await c.send('session/close', { sessionId: created.sessionId });
-      await c.send('session/resume', {
-        sessionId: created.sessionId,
-        cwd: homeDir,
-        mcpServers: [],
-        additionalDirectories: [resumeDir],
-      });
-      expect(await readDirs()).toContain(slashPathOf(resumeDir));
+      await c.send('session/close', { sessionId });
+      await c.send('session/load', { sessionId, cwd: homeDir, mcpServers: [] });
+      expect(sessionDirs(c, sessionId)).toEqual([]);
     },
     30_000,
   );

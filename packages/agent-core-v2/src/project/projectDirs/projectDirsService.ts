@@ -137,14 +137,6 @@ export class ProjectDirsService implements IProjectDirs {
     return this.enqueue(() => this.applyAddDir(input));
   }
 
-  mergeAdditionalDirs(baseDir: string, dirs: readonly string[]): Promise<void> {
-    if (dirs.length === 0) return Promise.resolve();
-    return this.enqueue(async () => {
-      const resolved = await this.localConfig.resolveAdditionalDirs(baseDir, dirs);
-      if (this.unionEphemeral(resolved)) this.fireChange();
-    });
-  }
-
   reload(): Promise<void> {
     return this.enqueue(() => this.reloadWorkspace(true));
   }
@@ -164,8 +156,8 @@ export class ProjectDirsService implements IProjectDirs {
     });
   }
 
-  sessionInfo(): ISessionProjectInfo {
-    const currentDirs = (): readonly string[] => this.additionalDirs;
+  sessionInfo(sessionDirs: readonly string[] = []): ISessionProjectInfo {
+    const currentDirs = (): readonly string[] => [...new Set([...this.additionalDirs, ...sessionDirs])];
     const currentPrimary = (): Readonly<Record<string, string>> => this.primaryByWorkspace;
     return {
       _serviceBrand: undefined,

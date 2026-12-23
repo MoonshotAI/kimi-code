@@ -56,7 +56,7 @@ With `@agentclientprotocol/sdk@1.x`, the ACP method set is organized by namespac
 
 | Method | Implemented | Description |
 | --- | --- | --- |
-| `session/new` | Yes | Accepts `cwd` / `mcpServers` / `additionalDirectories`; returns `sessionId` + `configOptions[]` + `modes` |
+| `session/new` | Yes | Accepts `cwd` / `mcpServers` / `additionalDirectories`; returns `sessionId` + `configOptions[]` + `modes`. `additionalDirectories` apply to this session only |
 | `session/load` | Yes | Restores a session from disk, merges `additionalDirectories`, and replays history via `session/update` before the response settles |
 | `session/resume` | Yes | Lightweight sibling of `session/load`; merges `additionalDirectories` and skips history replay |
 | `session/list` | Yes | Enumerates sessions on disk, filterable by `cwd` |

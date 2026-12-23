@@ -231,7 +231,6 @@ function workspaceDirsStub(
     addDir: async () => {
       throw new Error('addDir is not used by these tests');
     },
-    mergeAdditionalDirs: async () => {},
     reload: async () => {},
     sessionInfo: () => {
       throw new Error('sessionInfo is not used by these tests');

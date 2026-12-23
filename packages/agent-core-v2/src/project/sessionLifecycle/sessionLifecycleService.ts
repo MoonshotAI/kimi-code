@@ -223,6 +223,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
   private readonly resuming = new Map<string, Promise<ISessionScopeHandle | undefined>>();
   private readonly resumeFailures = new Map<string, Error>();
   private readonly forkedPendingFirstResume = new Set<string>();
+  private readonly sessionDirs = new Map<string, readonly string[]>();
 
   constructor(
     private readonly instantiation: IInstantiationService,
@@ -803,11 +804,17 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
       await Promise.all([this.config.ready, this.models.ready, this.providers.ready]);
       readUserPermissionRules(this.config);
       await dirs.ready;
-      await dirs.mergeAdditionalDirs(environment?.cwd ?? opts.workDir, opts.additionalDirs ?? []);
+      if (opts.additionalDirs !== undefined) {
+        this.sessionDirs.set(
+          opts.sessionId,
+          await workdir.localConfig.resolveAdditionalDirs(environment?.cwd ?? opts.workDir, opts.additionalDirs),
+        );
+      }
     } catch (error) {
       workdir.dispose();
       throw error;
     }
+    const sessionDirs = this.sessionDirs.get(opts.sessionId) ?? [];
     const ctx = makeSessionContext({
       sessionId: opts.sessionId,
       workspaceId,
@@ -842,12 +849,12 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
             [ISessionMcpService, new SyncDescriptor(SessionMcpService)],
             ...sessionMcpSourcesSeed(workdir.mcp.sources()),
             ...sessionDisabledMcpSourcesSeed(opts.disabledMcpSources ?? []),
-            [ISessionProjectInfo, dirs.sessionInfo()],
+            [ISessionProjectInfo, dirs.sessionInfo(sessionDirs)],
             [ISessionWorkdir, {
               _serviceBrand: undefined,
               environmentId: environment?.environmentId ?? LOCAL_ENVIRONMENT_ID,
               cwd: environment?.cwd,
-              fs: workdir.fs,
+              fs: workdir.fsForSession(sessionDirs),
               git: workdir.git,
             }],
             ...sessionEphemeralMcpServersSeed(opts.mcpServers ?? {}),
@@ -1218,6 +1225,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
       await this.hostFs.remove(sessionDirOf(this.bootstrap.homeDir, this.handlerScope, sessionId));
       await this.index.remove(sessionId);
       this.forkedPendingFirstResume.delete(sessionId);
+      this.sessionDirs.delete(sessionId);
       await dropFileHistorySession({ docs: this.docs, workspaceId: this.workspaceId, projectRoot: this.projectContext.meta.root, placement: summary ?? {}, sessionId });
       this.appendLogStore.append('', 'session_index.jsonl', { sessionId, deleted: true });
       await this.appendLogStore.flush();
@@ -1478,6 +1486,8 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
               ),
             );
       this.forkedPendingFirstResume.add(targetId);
+      const inheritedDirs = this.sessionDirs.get(sourceId);
+      if (inheritedDirs !== undefined) this.sessionDirs.set(targetId, inheritedDirs);
       this.telemetry.withContext({ session_id: targetId }).track2('session_started', {
         resumed: false,
         source: 'fork',

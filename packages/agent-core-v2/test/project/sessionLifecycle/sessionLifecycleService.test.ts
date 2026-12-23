@@ -18,10 +18,7 @@ describe('SessionLifecycleService', () => {
     const calls: string[] = [];
     const workspaceDirs = {
       ready: Promise.resolve(),
-      mergeAdditionalDirs: vi.fn(async () => {
-        calls.push('merge');
-      }),
-      sessionInfo: () => ({}),
+      sessionInfo: vi.fn(() => ({})),
     };
     const workspaceSkillCatalog = {
       sessionData: () => ({}),
@@ -35,7 +32,8 @@ describe('SessionLifecycleService', () => {
       dirs: workspaceDirs,
       skills: workspaceSkillCatalog,
       contextKey: 'local:/workspace',
-      fs: {},
+      localConfig: { resolveAdditionalDirs: vi.fn(async () => ['/additional']) },
+      fsForSession: () => ({}),
       instructions: { sessionProvider: () => ({}) },
       agentProfiles: { ready },
       configuredSources: { contextKey: 'local:/workspace:configured', explicitAgentProfiles: { ready }, extraAgentProfiles: { ready } },
@@ -101,9 +99,9 @@ describe('SessionLifecycleService', () => {
 
     try {
       await materialize;
-      expect(calls).toEqual(['merge', 'scope']);
+      expect(calls).toEqual(['scope']);
       expect(workspaceSkillCatalog.reloadSources).not.toHaveBeenCalled();
-      expect(workspaceDirs.mergeAdditionalDirs).toHaveBeenCalledWith('/workspace', ['/additional']);
+      expect(workspaceDirs.sessionInfo).toHaveBeenCalledWith(['/additional']);
     } finally {
       await materialize.catch(() => undefined);
       service.dispose();
@@ -141,12 +139,11 @@ describe('SessionLifecycleService', () => {
     const workdir = {
       dirs: {
         ready,
-        mergeAdditionalDirs: vi.fn(async () => {}),
         sessionInfo: () => ({}),
       },
       skills: { sessionData: () => ({}) },
       contextKey: 'local:/workspace',
-      fs: {},
+      fsForSession: () => ({}),
       instructions: { sessionProvider: () => ({}) },
       agentProfiles: { ready },
       configuredSources: {

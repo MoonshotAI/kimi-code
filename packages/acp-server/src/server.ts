@@ -419,7 +419,7 @@ export class AcpServer {
     mcpServers?: SessionRestoreOptions['mcpServers'],
     additionalDirs?: SessionRestoreOptions['additionalDirs'],
   ): Promise<AcpSession> {
-    const restored = await this.klient.session(sessionId).restore({ mcpServers, additionalDirs });
+    const restored = await this.klient.session(sessionId).restore({ mcpServers, additionalDirs: additionalDirs ?? [] });
     if (!restored) {
       throw RequestError.invalidParams({ sessionId }, `Unknown sessionId: ${sessionId}`);
     }
