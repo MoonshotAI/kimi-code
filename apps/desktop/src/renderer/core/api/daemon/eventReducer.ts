@@ -232,6 +232,7 @@ export function reduceAppEvent(
 
     case 'sessionArchived':
     case 'sessionRestored':
+    case 'sessionAccessChanged':
       break;
 
     case 'pluginsChanged':
