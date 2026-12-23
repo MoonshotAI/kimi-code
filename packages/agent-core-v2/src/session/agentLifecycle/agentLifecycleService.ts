@@ -53,6 +53,9 @@ import { IAgentFullCompactionService } from '#/features/compaction/fullCompactio
 import { IAgentToolActivationService } from '#/agent/toolActivation/toolActivation';
 import { IWireService } from '#/wire/wire';
 import { WireService } from '#/wire/wireService';
+import { AGENT_WIRE_RECORD_KEY } from '#/wire/record';
+import { restoreQueue } from '#/wire/restoreQueue';
+import { IFlagService } from '#/app/flag/flag';
 import { IAgentBlobService } from '#/agent/blob/agentBlobService';
 import { AgentBlobServiceImpl } from '#/agent/blob/agentBlobServiceImpl';
 import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
@@ -103,6 +106,7 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
   private readonly creating = new Map<string, Promise<AgentContext>>();
   private readonly removing = new Map<ManagedAgent, Promise<void>>();
   private readonly cancelledAgentIds = new Set<string>();
+  private readonly opening = new Map<string, AbortController>();
   private nextLifecycleGeneration = 0;
   private readonly onDidCreateEmitter = this._register(new Emitter<AgentContext>());
   private readonly onDidCreateScopeEmitter = this._register(new Emitter<AgentScopeCreatedEvent>());
@@ -271,11 +275,22 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
       );
       wireView = wire;
       stage = 'seal';
-      if (lease === undefined) {
-        await wire.openReadOnly();
-      } else {
+      const open = async () => {
+        if (lease === undefined) return wire.openReadOnly();
         await wire.seal();
         await wire.open();
+      };
+      if (this.bootstrap.args.surface === 'web' && this.instantiation.invokeFunction(accessor => accessor.get(IFlagService).enabled('rc_cold_history'))) {
+        const controller = new AbortController();
+        this.opening.set(agentId, controller);
+        try {
+          const size = this.storage.sizeSync(agentScope, AGENT_WIRE_RECORD_KEY) ?? 0;
+          await restoreQueue.run(size, agentId === MAIN_AGENT_ID, controller.signal, open);
+        } finally {
+          this.opening.delete(agentId);
+        }
+      } else {
+        await open();
       }
       stage = 'scope';
       const handle = createScopedChildHandle(
@@ -558,6 +573,7 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
 
   async removeById(agentId: string): Promise<void> {
     this.cancelledAgentIds.add(agentId);
+    this.opening.get(agentId)?.abort();
     try {
       const inflight = this.creating.get(agentId);
       if (inflight !== undefined) {

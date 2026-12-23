@@ -33,7 +33,7 @@ import { ISessionContext } from '#/session/sessionContext/sessionContext';
 
 import { IWireService, type WireRestoreChains, type WireTaskRestore } from './wire';
 import { WireError, WireErrors } from './errors';
-import { HUMAN_AGENT_DOMAIN, humanEventType, isHumanRecordType, normalizeLegacyTurnSteerRecords } from './human';
+import { HUMAN_AGENT_DOMAIN, createTurnNormalizer, humanEventType, isHumanRecordType, normalizeLegacyTurnSteerRecords } from './human';
 import {
   type AgentJournalRef,
   type IAgentJournal,
@@ -83,12 +83,6 @@ interface PreparedAppend {
   readonly persistent: WireRecord;
   readonly runtime: WireRecord;
   readonly blobs: readonly PendingBlob[];
-}
-
-interface ScannedRecord {
-  readonly persistent: WireRecord;
-  readonly runtime: WireRecord;
-  readonly rawLine: number;
 }
 
 interface JournalScan {
@@ -241,11 +235,13 @@ export class WireService extends Service implements IWireService, IAgentJournal 
     this.replayIndex = new ReplayIndex(this.agentId);
     this.lines = scan.lines;
     this.lastClearLine = scan.lastClearLine;
-    this.updateTreeSnapshot(scan.entries.map((entry) => {
-      const line = runtimeLineOf(entry);
-      this.replayIndex.append(line.record);
-      return line;
-    }), this.lines);
+    const switches: WireLine[] = [];
+    for (const entry of scan.entries) {
+      const { record, line } = runtimeLineOf(entry);
+      this.replayIndex.append(record);
+      if (record.type === AGENT_SWITCHED_TYPE) switches.push({ record, line });
+    }
+    this.updateTreeSnapshot(switches, this.lines);
     if (scan.rewriteRecords !== undefined && !this.observing) {
       this.enqueueWrite({
         kind: 'rewrite',
@@ -347,12 +343,15 @@ export class WireService extends Service implements IWireService, IAgentJournal 
       if (!this.window.through) return run();
       const spans = this.spans;
       if (!spans || spans.durableThrough < this.window.through) throw new Error('Missing durable wire prefix');
-      const lines = await this.window.read(this.storage, this.wireScope, spans, signal);
+      const prefix: Entry<WireReplicaRecord>[] = [];
+      for await (const block of this.window.blocks(this.storage, this.wireScope, spans, signal)) {
+        for (const { record, line } of block) prefix.push(toReplicaEntry(record, line));
+      }
       signal?.throwIfAborted();
       if (epoch !== this.epoch || this.openPromise || this.externallyModified() || spans.durableThrough < this.window.through) {
         throw new Error('Wire journal changed during replay');
       }
-      this.prefix = lines.map(({ record, line }) => toReplicaEntry(record, line));
+      this.prefix = prefix;
       try {
         return run();
       } finally {
@@ -506,18 +505,49 @@ export class WireService extends Service implements IWireService, IAgentJournal 
     const epoch = this.epoch;
     const cold = this.window.through > 0;
     try {
-      const snapshot = cold ? await this.withHistory(() => this.completeEntries(), signal) : this.completeEntries();
       const check = () => {
         signal?.throwIfAborted();
         if (cold && epoch !== this.epoch) throw new Error('Wire journal changed during replay');
       };
       check();
-      if (kind === 'raw' || kind === 'journal') {
-        for (const entry of snapshot) {
+      if (cold && (kind === 'active' || kind === 'restorable') && !this.replayIndex.hasSteer && !this.treeSnapshot?.edges.length) {
+        const normalize = createTurnNormalizer();
+        const tail = this.replica.entries();
+        const spans = this.spans;
+        if (!spans || spans.durableThrough < this.window.through) throw new Error('Missing durable wire prefix');
+        const project = function* (rows: WireLine[]) {
+          const selected = rows.filter(({ record }) => record.type !== AGENT_SWITCHED_TYPE &&
+            (kind === 'active' || record.type !== 'context.undone'));
+          const records = normalize(selected.map(row => row.record));
+          for (const [i, record] of records.entries()) {
+            check();
+            yield { line: selected[i]!.line, record };
+          }
+        };
+        for await (const block of this.window.blocks(this.storage, this.wireScope, spans, signal)) {
+          if (this.externallyModified()) throw new Error('Wire journal changed during replay');
+          yield* project(block.map(({ record, line }) => ({ record: fromPersistentWireRecord(record), line })));
+        }
+        yield* project(tail.map(runtimeLineOf));
+      } else if (kind === 'raw' || kind === 'journal') {
+        const tail = this.replica.entries();
+        if (cold) {
+          const spans = this.spans;
+          if (!spans || spans.durableThrough < this.window.through) throw new Error('Missing durable wire prefix');
+          for await (const block of this.window.blocks(this.storage, this.wireScope, spans, signal)) {
+            if (this.externallyModified()) throw new Error('Wire journal changed during replay');
+            for (const entry of block) {
+              check();
+              yield kind === 'raw' ? entry : { line: entry.line, record: fromPersistentWireRecord(entry.record) };
+            }
+          }
+        }
+        for (const entry of tail) {
           check();
           yield kind === 'raw' ? { record: entry.event.persistent, line: entry.seq } : runtimeLineOf(entry);
         }
       } else {
+        const snapshot = cold ? await this.withHistory(() => this.completeEntries(), signal) : this.completeEntries();
         const entries = snapshot.map(runtimeLineOf);
         const tree = parseTree(entries, snapshot.at(-1)?.seq ?? 0);
         const chain = kind === 'active' ? activeChain(entries, tree) : restorableChain(entries, tree);
@@ -639,19 +669,31 @@ export class WireService extends Service implements IWireService, IAgentJournal 
 
   async readTaskRestore(): Promise<WireTaskRestore> {
     await this.ensureOpened();
-    return this.withHistory(() => this.taskRestore());
-  }
-
-  private taskRestore(): WireTaskRestore {
+    const delivered = new Set(this.replayIndex.delivered);
     const entries: WireLine[] = [];
-    for (const entry of this.completeEntries()) {
-      const record = entry.event.persistent;
-      if (record.type !== AGENT_SWITCHED_TYPE && !record.type.startsWith('task.')) continue;
-      entries.push({ record, line: entry.seq });
+    const lines = this.lines;
+    const collect = (record: WireRecord, line: number) => {
+      if (record.type === AGENT_SWITCHED_TYPE || record.type.startsWith('task.')) entries.push({ record, line });
+    };
+    const release = this.window.pin();
+    try {
+      const tail = this.replica.entries();
+      if (this.window.through) {
+        const spans = this.spans;
+        const epoch = this.epoch;
+        if (!spans || spans.durableThrough < this.window.through) throw new Error('Missing durable wire prefix');
+        for await (const block of this.window.blocks(this.storage, this.wireScope, spans)) {
+          if (epoch !== this.epoch || this.externallyModified()) throw new Error('Wire journal changed during replay');
+          for (const { record, line } of block) collect(record, line);
+        }
+      }
+      for (const entry of tail) collect(entry.event.persistent, entry.seq);
+    } finally {
+      release();
     }
-    const tree = parseTree(entries, this.lines);
+    const tree = parseTree(entries, lines);
     return {
-      delivered: new Set(this.replayIndex.delivered),
+      delivered,
       restorable: restorableChain(entries, tree).map(({ record }) => record),
       journal: entries.flatMap(({ record }) => (record.type === AGENT_SWITCHED_TYPE ? [] : [record])),
     };
@@ -787,9 +829,9 @@ export class WireService extends Service implements IWireService, IAgentJournal 
     let hasRecords = false;
     let lastClearRaw: number | undefined;
     let lastClearIndex: number | undefined;
-    const scanned: ScannedRecord[] = [];
+    const scanned: Entry<WireReplicaRecord>[] = [];
     const push = (persistent: WireRecord, runtime: WireRecord, line: number): void => {
-      scanned.push({ persistent, runtime, rawLine: line });
+      scanned.push(toReplicaEntry(persistent, line, runtime));
       if (persistent.type === 'context.clear') {
         lastClearRaw = line;
         lastClearIndex = scanned.length;
@@ -867,22 +909,23 @@ export class WireService extends Service implements IWireService, IAgentJournal 
       const envelope = createWireMetadataRecord();
       push(envelope, fromPersistentWireRecord(envelope), 1);
     }
-    if (needsRewrite && !newerWireVersion && scanned[0]?.persistent.type === 'metadata') {
-      const first = scanned[0];
-      const stamped = { ...first.persistent, min_protocol_version: WIRE_MIN_READER_VERSION };
-      scanned[0] = { persistent: stamped, runtime: fromPersistentWireRecord(stamped), rawLine: first.rawLine };
+    if (needsRewrite && !newerWireVersion && scanned[0]?.event.type === 'metadata') {
+      const stamped = { ...scanned[0].event.persistent, min_protocol_version: WIRE_MIN_READER_VERSION };
+      scanned[0] = toReplicaEntry(stamped, 1, fromPersistentWireRecord(stamped));
     }
 
     const compacted = needsRewrite || truncation !== undefined;
-    const entries = scanned.map((item, index) =>
-      toReplicaEntry(item.persistent, compacted ? index + 1 : item.rawLine, item.runtime),
-    );
+    if (compacted) {
+      for (const [i, entry] of scanned.entries()) {
+        if (entry.seq !== i + 1) scanned[i] = { ...entry, seq: i + 1 };
+      }
+    }
     return {
-      entries,
+      entries: scanned,
       spans: compacted ? this.createSpans() : spans,
       lines: compacted ? scanned.length : rawLine,
       lastClearLine: compacted ? lastClearIndex : lastClearRaw,
-      rewriteRecords: compacted ? scanned.map((item) => item.persistent) : undefined,
+      rewriteRecords: compacted ? scanned.map((item) => item.event.persistent) : undefined,
       truncation,
     };
   }

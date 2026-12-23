@@ -1,4 +1,5 @@
 /* oxlint-disable typescript-eslint/no-unsafe-declaration-merging -- Event2 class+payload-interface declaration merging is the sanctioned event-declaration idiom. */
+import { queryObjects } from 'node:v8';
 import { deferred } from '@moonshot-ai/testkit/fixtures';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
@@ -1066,6 +1067,27 @@ describe('EventDispatcherService', () => {
 
     await dispatcher.dispatch(new ItemAdd({ item: 'live' }));
     expect(state.items).toEqual(['history', 'before-attach', 'live']);
+  });
+
+  it('releases earlier parsed events before committing the last record of a large replay', async () => {
+    const count = 4096;
+    for (let i = 0; i < count; i++) journal.push({ type: ItemAdd.type, item: String(i) });
+    let state = { seen: 0 };
+    let live = count;
+    dispatcher.attach({
+      id: 'runtime.test.retained',
+      events: [ItemAdd],
+      undoable: true,
+      transition: draft => {
+        if (++draft.seen === count) live = queryObjects(ItemAdd, { format: 'count' });
+      },
+      getState: () => state,
+      commit: next => { state = next; },
+    });
+    await dispatcher.restore();
+    expect(state.seen).toBe(count);
+    expect(live).toBeLessThan(count / 2);
+    expect(agentState.get(checkpointedKey).items).toHaveLength(count);
   });
 
   it('replays a long journal without copying accumulated state per record: one working copy and one commit per participant, at restore and when attached late', async () => {

@@ -22,17 +22,33 @@ export class WireWindow {
     return this.retired;
   }
 
-  async read(storage: IFileSystemStorageService, scope: string, spans: WireSpans, signal?: AbortSignal): Promise<WireLine[]> {
+  async *blocks(storage: IFileSystemStorageService, scope: string, spans: WireSpans, signal?: AbortSignal) {
+    let first = 1;
+    while (first <= this.retired) {
+      signal?.throwIfAborted();
+      const head = spans.at(first);
+      if (!head) { first++; continue; }
+      let end = head.end;
+      let last = first;
+      while (last < this.retired) {
+        const span = spans.at(last + 1);
+        if (span && span.end - head.start > 2 * 1024 ** 2) break;
+        if (span) end = span.end;
+        last++;
+      }
+      yield await this.readBlock(storage, scope, spans, first, last, head.start, end, signal);
+      first = last + 1;
+    }
+  }
+
+  private async readBlock(storage: IFileSystemStorageService, scope: string, spans: WireSpans,
+    first: number, last: number, start: number, end: number, signal?: AbortSignal): Promise<WireLine[]> {
     const lines: WireLine[] = [];
-    let last = this.retired;
-    while (last > 0 && !spans.at(last)) last--;
-    const end = spans.at(last)?.end;
-    if (!end) throw new Error('Missing durable wire prefix');
     const decoder = new TextDecoder();
-    let position = 0;
-    let line = 1;
+    let position = start;
+    let line = first;
     let text = '';
-    for await (const chunk of storage.readStream(scope, AGENT_WIRE_RECORD_KEY, { start: 0, end: end - 1 })) {
+    for await (const chunk of storage.readStream(scope, AGENT_WIRE_RECORD_KEY, { start, end: end - 1 })) {
       signal?.throwIfAborted();
       const limit = position + chunk.byteLength;
       while (line <= last) {
@@ -50,6 +66,7 @@ export class WireWindow {
       }
       position = limit;
     }
+    while (line <= last && !spans.at(line)) line++;
     if (position !== end || line <= last) throw new Error('Incomplete wire prefix');
     return lines;
   }

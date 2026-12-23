@@ -982,11 +982,10 @@ export class EventDispatcherService extends Service implements IEventDispatcher 
   }
 
   private replayRecords(chains: WireRestoreChains): void {
-    const resolved = new Map<WireRecord, ResolvedRecord>();
     const batch = new ReplayBatch(this);
     try {
-      this.replayPass(chains.restorable, true, resolved, batch);
-      this.replayPass(chains.journal, false, resolved, batch);
+      this.replayPass(chains.restorable, true, batch);
+      this.replayPass(chains.journal, false, batch);
     } finally {
       batch.commit();
     }
@@ -995,17 +994,12 @@ export class EventDispatcherService extends Service implements IEventDispatcher 
   private replayPass(
     records: readonly WireRecord[],
     undoable: boolean,
-    resolved: Map<WireRecord, ResolvedRecord>,
     batch: ReplayBatch,
   ): void {
     let recordIndex = 0;
     for (const record of records) {
       if (record.type === 'metadata') continue;
-      let entry = resolved.get(record);
-      if (entry === undefined) {
-        entry = this.resolveRecord(record);
-        resolved.set(record, entry);
-      }
+      const entry = this.resolveRecord(record);
       if (entry.event === undefined) {
         if (!undoable) {
           if (entry.cls === undefined) {

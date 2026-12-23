@@ -121,6 +121,54 @@ it('rejects replaced or short prefixes before delivering history and releases fa
   expect(wire.readJournalChain()).toHaveLength(1);
 });
 
+it.each(['journal', 'active', 'restorable'] as const)('returns the first %s block before a late read fails and retries an oversized split record', async kind => {
+  const { wire, storage } = await session();
+  const text = '界'.repeat(800_000);
+  wire.appendRecord({ type: 'task.example', text });
+  for (let i = 0; i < 124; i++) wire.appendRecord({ type: 'task.example', text: `more ${i}` });
+  await wire.flush();
+  const view = wire.spanView()!;
+  expect(wire.confirmPublished({ view, throughSeq: 385 })).toBe(384);
+  const read = storage.readStream.bind(storage);
+  const start = view.get(261)!.start;
+  storage.readStream = async function* (scope, key, range) {
+    if (range && range.end >= start) throw new Error('interrupted read');
+    yield* read(scope, key, range);
+  };
+  const stream = wire.stream(kind)[Symbol.asyncIterator]();
+  expect((await stream.next()).value.line).toBe(1);
+  for (let i = 2; i <= 260; i++) await stream.next();
+  await expect(stream.next()).rejects.toThrow('interrupted read');
+  storage.readStream = read;
+  const restored = await wire.readTaskRestore();
+  expect(restored.journal[258]?.['text']).toBe(text);
+  expect(restored.journal.at(-1)?.['text']).toBe('more 123');
+});
+
+it('pairs a legacy steer and its message across a block boundary and preserves switched history', async () => {
+  const { wire } = await session();
+  const origin = { kind: 'user' };
+  const input = [{ type: 'text', text: 'interleaved' }];
+  wire.appendRecord({ type: 'turn.prompt', turnId: 1, origin, trigger: 'normal', input });
+  wire.appendRecord({ type: 'context.append_message', message: { role: 'user', origin, id: 's', content: input } });
+  wire.appendRecord({ type: 'turn.steer', turnId: 1, messageId: 's', input: [{ type: 'text', text: 'x'.repeat(2 ** 21) }] });
+  wire.appendRecord({ type: 'turn.ended', turnId: 1, reason: 'completed' });
+  for (let i = 0; i < 120; i++) wire.appendRecord({ type: 'task.example' });
+  await wire.flush();
+  const read = async () => {
+    const out = [];
+    for await (const row of wire.stream('restorable')) out.push(row);
+    return out;
+  };
+  const expected = await read();
+  expect(wire.confirmPublished({ view: wire.spanView()!, throughSeq: wire.lineCount() })).toBe(384);
+  expect(await read()).toStrictEqual(expected);
+  await wire.switchBranch({ turns: 1 });
+  const switched = await read();
+  await wire.open();
+  expect(await read()).toStrictEqual(switched);
+});
+
 it('accepts the first synchronous usage event after retirement without reading the prefix', async () => {
   const { wire, view, total, dispatcher, usage } = await session(false);
   expect(wire.confirmPublished({ view, throughSeq: 260 }, 260)).toBe(256);

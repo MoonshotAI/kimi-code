@@ -30,6 +30,7 @@ export function useReplayView<T>(chains: WireRestoreChains, run: (view: WireRest
 export class ReplayIndex {
   private usage: WireRecord[] | undefined = [];
   readonly delivered = new Set<string>();
+  hasSteer = false;
 
   constructor(private readonly agentId: string) {}
 
@@ -38,6 +39,7 @@ export class ReplayIndex {
   }
 
   append(record: WireRecord): void {
+    if (record.type === 'turn.steer') this.hasSteer = true;
     if (record.type === 'usage.record' && this.usage) {
       if (this.usage.length >= 1024) this.releaseUsage();
       else this.usage.push(record);

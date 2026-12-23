@@ -391,10 +391,10 @@ export class ConversationWindow {
       }
       let size = this.sizes.get(id);
       const ordinal = turn.ordinal;
+      const eligible = ++count <= HOT_TURNS && bytes < 4 * PAGE_BYTES;
+      const payload = this.payload(turn);
       if (size === undefined) {
-        const payload = this.payload(turn);
-        size = Buffer.byteLength(JSON.stringify(payload));
-        this.sizes.set(id, size);
+        if (eligible) size = Buffer.byteLength(JSON.stringify(payload));
         this.links.set(`id:${id}`, ordinal);
         if (turn.turn_number !== undefined) this.links.set(`number:${turn.turn_number}`, ordinal);
         for (const step of payload.steps ?? []) this.links.set(`step:${step.id}`, ordinal);
@@ -405,9 +405,13 @@ export class ConversationWindow {
         }
         for (const [call] of payload.tools) this.links.set(`tool:${call}`, ordinal);
       }
-      bytes += size;
-      if (++count <= HOT_TURNS && bytes <= 4 * PAGE_BYTES) continue;
-      const payload = this.payload(turn);
+      if (eligible && size !== undefined) {
+        bytes += size;
+        if (bytes <= 4 * PAGE_BYTES) {
+          this.sizes.set(id, size);
+          continue;
+        }
+      }
       this.cold.set(ordinal, await this.pack(turn, payload));
       for (const [call] of payload.tools) delete tools[call];
       delete this.state.steps[id];
@@ -438,9 +442,10 @@ export class ConversationWindow {
       block.bytes += length;
       if (block.bytes >= PAGE_BYTES) await this.flushBlock();
     }
+    const bytes = turnBytes(turn);
     return {
       ...describe(turn), block, start, end: start + length - 1, context, digest: createHash('sha256').update(text).digest('hex'),
-      bytes: turnBytes(turn), debugBytes: turnBytes(withModelContext(turn, payload.context)),
+      bytes, debugBytes: payload.context?.length ? turnBytes(withModelContext(turn, payload.context)) : bytes,
     };
   }
 
