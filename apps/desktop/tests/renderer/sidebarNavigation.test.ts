@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, screen, settle, typeInto, within } from './features/helpers/dom';
-import { openAllPluginsManager } from '../../src/renderer/client/composables/useAppDialogs';
+import { cleanup, containing, msg, screen, settle, typeInto, within } from './features/helpers/dom';
+import { openAllPluginsManager, useAppDialogs } from '../../src/renderer/client/composables/useAppDialogs';
+import { toastWithManage } from '../../src/renderer/client/composables/useWorktreeManageDialogs';
 import { useUiPlugins } from '../../src/renderer/client/plugins';
-import { sessionsStore } from '../../src/renderer/client/stores';
-import type { KimiWebApi } from '../../src/renderer/core/api';
+import { hostsStore, sessionsStore } from '../../src/renderer/client/stores';
+import { DaemonApiError, type KimiWebApi } from '../../src/renderer/core/api';
 import {
   animationsDone,
   buttonNear,
@@ -95,14 +96,17 @@ describe('searching sessions and projects', () => {
     await typeKey('ArrowDown', { isComposing: true });
     await typeKey('Enter', { isComposing: true });
     expect(selected()).toContain('Fix login');
-    await typeKey('ArrowDown');
+    expect((await typeKey('ArrowDown')).defaultPrevented).toBe(true);
+    expect(shown.at(-1)).toContain('Add cache');
     await typeKey('ArrowDown');
     expect(selected()).toContain('Add cache');
     expect(shown.at(-1)).toContain('Add cache');
-    await typeKey('ArrowUp');
+    expect((await typeKey('ArrowUp')).defaultPrevented).toBe(true);
     expect(selected()).toContain('Fix login');
+    expect(shown.at(-1)).toContain('Fix login');
+    expect((await typeKey('ArrowLeft')).defaultPrevented).toBe(false);
     await typeKey('ArrowDown');
-    await typeKey('Enter');
+    expect((await typeKey('Enter')).defaultPrevented).toBe(true);
 
     expect(emitted).toEqual([['select', { sessionId: cache.id, source: 'search' }]]);
     await eventually(() => expect(screen.queryByRole('dialog')).toBeNull());
@@ -136,6 +140,37 @@ describe('searching sessions and projects', () => {
     await typeKey('Escape');
     await eventually(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(emitted).toEqual([]);
+  });
+
+  it.each([
+    ['project', '/code/api', '[data-ws-id]', 'ws-locate-flash', 'api', {}],
+    ['pinned project', '/code/api', '[data-ws-id]', 'ws-locate-flash', 'api', { pinnedProjects: [api.id] }],
+    ['session', 'Write guide', '[data-session-id]', 'se-locate-flash', 'Write guide', {}],
+  ])('highlights the %s it went to for a moment', async (_case, text, holder, mark, name, extra) => {
+    const style = document.createElement('style');
+    style.textContent = '[data-ws-id], [data-session-id] { --duration-flash: 1s; }';
+    document.body.append(style);
+    const { docs, ...rest } = scene();
+    await openSidebar({ ...rest, ...extra });
+    const marked = (): boolean => titled(name).closest(holder)!.classList.contains(mark);
+    async function find(): Promise<void> {
+      typeInto(await openSearch(), text);
+      await settle();
+      await typeKey('Enter');
+      await animationsDone();
+    }
+    expect(docs.title).toBe('Write guide');
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    expect(marked()).toBe(false);
+
+    await find();
+    expect(marked()).toBe(true);
+    await vi.advanceTimersByTimeAsync(600);
+    await find();
+    await vi.advanceTimersByTimeAsync(600);
+    expect(marked()).toBe(true);
+    await vi.advanceTimersByTimeAsync(400);
+    expect(marked()).toBe(false);
   });
 
   it('has nothing to offer before the first session', async () => {
@@ -262,6 +297,48 @@ describe('stepping to the next session', () => {
     ]);
   });
 
+  it('leaves folded projects alone when it lands on a pinned session', async () => {
+    const [first, second, third] = [chat('First', web), chat('Second', web), chat('Third', api)];
+    const { sidebar, emitted } = await openSidebar({
+      workspaces: [web, api],
+      sessions: [first!, second!, third!],
+      pinnedSessions: [second!.id],
+      active: third!.id,
+    });
+    titled('web').click();
+    await settle();
+    sidebar().selectSibling(1);
+    await settle();
+    expect(order(['First', 'Second', 'Third'])).toEqual(['Second', 'Third']);
+
+    screen.getByRole('button', { name: 'Collapse projects' }).click();
+    await settle();
+    sidebar().selectSibling(1);
+    await settle();
+    expect(order(['First', 'Second', 'Third'])).toEqual(['Second']);
+    expect(emitted.map(([, value]) => value)).toEqual(Array.from({ length: 2 }, () => ({ sessionId: second!.id, source: 'sidebar' })));
+  });
+
+  it('keeps the projects folded when it lands in a pinned project', async () => {
+    const [first, second] = [chat('First', web), chat('Second', api)];
+    const { sidebar } = await openSidebar({
+      workspaces: [web, api],
+      sessions: [first!, second!],
+      pinnedProjects: [api.id],
+      active: first!.id,
+    });
+    titled('api').click();
+    await settle();
+    screen.getByRole('button', { name: 'Collapse projects' }).click();
+    await settle();
+    expect(order(['web', 'First', 'Second'])).toEqual([]);
+
+    sidebar().selectSibling(-1);
+    await settle();
+
+    expect(order(['web', 'First', 'Second'])).toEqual(['Second']);
+  });
+
   it('goes through a pinned project first and then through the flat list', async () => {
     const [first, second, third] = [chat('First', web), chat('Second', web), chat('Third', api)];
     const { sidebar, emitted } = await openSidebar({
@@ -355,6 +432,75 @@ describe('the tabs for open sessions, finished sessions and projects', () => {
     cleanup();
     await openSidebar({ ...scene, sessions: [waiting] });
     expect(marked()).toEqual(['Open']);
+  });
+
+  it.each([
+    ['Open', 'a session beyond the first ones of its project', false, ['Needs approval']],
+    ['Done', 'a finished session that was not looked at yet', true, []],
+  ])('marks the tab "%s" for %s as soon as the sidebar is shown', async (tab, _case, archived, listed) => {
+    const waiting = chat('Needs approval', api, { pendingInteraction: 'approval', archived });
+    const { reopen } = await openSidebar({
+      ...finished(),
+      api: {
+        listSessions: async (input) => ({
+          items: (input?.archived === true) === archived ? [waiting] : [],
+          hasMore: false,
+          nextPageToken: null,
+          total: 1,
+        }),
+      },
+    });
+    await reopen();
+
+    await eventually(() => expect(marked()).toEqual([tab]));
+    expect(order(['Needs approval'])).toEqual(listed);
+  });
+
+  it.each([
+    ['changes the tab with the shortcut', true, ['Old login', 'Old cache']],
+    ['ignores the shortcut for a tab while there are no tabs', false, ['Fix login']],
+  ])('%s', async (_case, tabs, listed) => {
+    const { sidebar } = await openSidebar({ ...finished(), tabs });
+    sidebar().setStatusTab('done');
+    await settle();
+    expect(order(['Fix login', 'Old login', 'Old cache'])).toEqual(listed);
+  });
+
+  it('adds a session that is marked as done to the ones that were done before', async () => {
+    const archiveSession = vi.fn<KimiWebApi['archiveSession']>(async () => ({ archived: true }) as never);
+    await openSidebar({ ...finished(), api: { archiveSession } });
+    await showTab('Done');
+    await showTab('Open');
+    await choose(await rightClick(titled('Fix login')), 'Mark as done');
+    await eventually(() => expect(order(['Fix login'])).toEqual([]));
+
+    await showTab('Done');
+    expect(order(['Fix login', 'Old login', 'Old cache'])).toEqual(['Fix login', 'Old login', 'Old cache']);
+  });
+
+  it('keeps a finished session and shows the reason when it cannot be reopened', async () => {
+    const restoreSession = async () => { throw new DaemonApiError({ code: 50001, msg: 'session is locked', requestId: 'req-1', details: undefined }); };
+    await openSidebar({ ...finished(), api: { restoreSession } });
+    await showTab('Done');
+
+    await choose(await rightClick(titled('Old cache')), 'Mark as open');
+    await menuGone();
+
+    await eventually(() => expect(screen.getByText(containing('session is locked'))).toBeTruthy());
+    expect(order(['Old login', 'Old cache'])).toEqual(['Old login', 'Old cache']);
+    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
+  });
+
+  it('marks the current project in the list of projects', async () => {
+    const { client } = await openSidebar(finished());
+    await showTab('Projects');
+    const current = (): string[] => ['web', 'api'].filter((name) => titled(name).closest('.ws-dir')!.classList.contains('on'));
+    client.openWorkspace(api.id);
+    await settle();
+    expect(current()).toEqual(['api']);
+    client.openWorkspace(web.id);
+    await settle();
+    expect(current()).toEqual(['web']);
   });
 
   it('lists finished sessions by project and offers what can be done with them', async () => {
@@ -508,6 +654,21 @@ describe('the tabs for open sessions, finished sessions and projects', () => {
   });
 });
 
+describe('opening the app at a running session', () => {
+  it('writes down why the state of the session could not be read', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const running = chat('Fix login', web, { busy: true });
+    history.replaceState(null, '', `/sessions/${running.id}`);
+
+    await openSidebar({ workspaces: [web], sessions: [running], api: { getSession: async () => { throw new Error('index is busy'); } } });
+
+    const noted = errors.mock.calls.filter(([text]) => text === '[boot] session.hydrate error').map(([, detail]) => detail);
+    errors.mockRestore();
+    history.replaceState(null, '', '/');
+    expect(noted).toEqual([expect.objectContaining({ message: 'index is busy' })]);
+  });
+});
+
 describe('the buttons around the list', () => {
   it('start a session, open the settings and fold the sidebar away', async () => {
     const { emitted } = await openSidebar({ workspaces: [web], sessions: [chat('Fix login', web)] });
@@ -538,6 +699,41 @@ describe('the buttons around the list', () => {
   });
 });
 
+describe('the settings page that opens', () => {
+  function opened(): [boolean, string | undefined] {
+    const { showSettings, settingsInitialTab } = useAppDialogs();
+    return [showSettings.value, settingsInitialTab.value];
+  }
+
+  afterEach(() => {
+    const { showSettings, settingsInitialTab } = useAppDialogs();
+    showSettings.value = false;
+    settingsInitialTab.value = undefined;
+  });
+
+  it('is the one for machines when it is chosen for a project on another machine', async () => {
+    await openSidebar({ workspaces: [web, project('gpu', { hostId: 'host-acme' })] });
+    useAppDialogs().settingsInitialTab.value = 'agent';
+    expect(entries(await rightClick(titled('web')))).not.toContain(msg('workspace.hostNotice.settings'));
+
+    await choose(await rightClick(titled('gpu')), msg('workspace.hostNotice.settings'));
+
+    expect(opened()).toEqual([true, 'hosts']);
+    expect(hostsStore().focusHostId).toBe('host-acme');
+  });
+
+  it('is the one for worktrees when a worktree result is managed', async () => {
+    await openSidebar({ workspaces: [web] });
+    useAppDialogs().settingsInitialTab.value = 'agent';
+    toastWithManage('1 worktree could not be deleted');
+    await settle();
+
+    screen.getByRole('button', { name: msg('worktreeManage.manage') }).click();
+
+    expect(opened()).toEqual([true, 'worktrees']);
+  });
+});
+
 describe('a plugin page that is open', () => {
   const { activePluginPageKey } = useUiPlugins();
 
@@ -552,13 +748,18 @@ describe('a plugin page that is open', () => {
   ])('makes way when %s', async (_case, event, find) => {
     const { emitted } = await openSidebar({ workspaces: [web], sessions: [chat('Fix login', web)] });
     activePluginPageKey.value = 'acme:board';
+    history.pushState(null, '', '/plugins/acme/board');
     const target = await find();
     expect(activePluginPageKey.value).toBe('acme:board');
+    const visited = [history.length, location.pathname];
 
     target.click();
 
+    const left = [history.length, location.pathname];
+    history.replaceState(null, '', '/');
     expect(emitted.map(([name]) => name)).toEqual([event]);
     expect(activePluginPageKey.value).toBeNull();
+    expect(left).toEqual(visited);
   });
 });
 
@@ -568,8 +769,59 @@ describe('dropping folders on the sidebar', () => {
     return { kind: 'file', type: isDirectory ? '' : 'text/plain', getAsFile: () => file, webkitGetAsEntry: () => ({ isDirectory }) };
   }
 
+  const desktop = {
+    getPathForFile: (file: File) => `/code/${file.name}`,
+    getUpdateStatus: async () => ({ state: 'idle' }),
+    onUpdateStatus: () => () => {},
+  };
+
+  function highlighted(): boolean {
+    return document.querySelector('.folder-drop-overlay')!.classList.contains('show');
+  }
+
+  it('is offered only while a folder is held over the sidebar and never reaches the prompt', async () => {
+    vi.stubGlobal('kimiDesktop', desktop);
+    await openSidebar({ workspaces: [web] });
+    const inner = screen.getByRole('button', { name: /^New Session/ });
+    const outer = inner.parentElement!;
+    const elsewhere: string[] = [];
+    const page = new AbortController();
+    for (const type of ['dragenter', 'dragover', 'drop']) {
+      document.addEventListener(type, () => { elsewhere.push(type); }, { signal: page.signal });
+    }
+
+    const files = new DragPayload([item('notes.txt', false)]);
+    expect((await drag('dragenter', inner, files)).defaultPrevented).toBe(false);
+    expect(highlighted()).toBe(false);
+    await drag('dragover', inner, files);
+    await drag('drop', inner, files);
+    expect(elsewhere.splice(0)).toEqual(['dragenter', 'dragover', 'drop']);
+
+    const folders = new DragPayload([item('docs', true)]);
+    await drag('dragenter', outer, folders);
+    expect(highlighted()).toBe(true);
+    expect(document.querySelector('.folder-drop-overlay')!.textContent!.trim()).toBe(msg('sidebar.dropToAddWorkspace'));
+    await drag('dragenter', inner, folders);
+    await drag('dragleave', outer, folders);
+    expect(highlighted()).toBe(true);
+    await drag('dragleave', inner, folders);
+    expect(highlighted()).toBe(false);
+
+    await drag('dragenter', outer, folders);
+    await drag('dragenter', inner, folders);
+    await drag('dragover', inner, folders);
+    await drag('drop', inner, folders);
+    expect(highlighted()).toBe(false);
+    await drag('dragenter', outer, folders);
+    expect(highlighted()).toBe(true);
+    await drag('dragleave', outer, folders);
+    expect(highlighted()).toBe(false);
+    page.abort();
+    expect(elsewhere).toEqual([]);
+  });
+
   it('adds the dropped folders as projects in the desktop app and leaves files alone', async () => {
-    vi.stubGlobal('kimiDesktop', { getPathForFile: (file: File) => `/code/${file.name}` });
+    vi.stubGlobal('kimiDesktop', desktop);
     const { emitted } = await openSidebar({ workspaces: [web] });
     const target = screen.getByRole('button', { name: /^New Session/ });
 
@@ -591,6 +843,8 @@ describe('dropping folders on the sidebar', () => {
     const folders = new DragPayload([item('docs', true)]);
     const target = screen.getByRole('button', { name: /^New Session/ });
 
+    expect((await drag('dragenter', target, folders)).defaultPrevented).toBe(false);
+    expect(highlighted()).toBe(false);
     expect((await drag('dragover', target, folders)).defaultPrevented).toBe(false);
     await drag('drop', target, folders);
 

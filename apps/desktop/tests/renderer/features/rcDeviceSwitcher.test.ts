@@ -162,6 +162,9 @@ describe('RcDeviceSwitcher', () => {
   ])('closes the device menu with %s', async (_case, close) => {
     window.history.replaceState(null, '', '/devices/dev-1/?rc=1');
     const menu = await openMenu();
+    const elsewhere: string[] = [];
+    const page = new AbortController();
+    document.body.addEventListener('keydown', (event) => { elsewhere.push(event.key); }, { signal: page.signal });
     pointerDown(menu);
     menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
     await settle();
@@ -169,6 +172,8 @@ describe('RcDeviceSwitcher', () => {
     expect(host.querySelector('button')!.getAttribute('aria-expanded')).toBe('true');
 
     close();
+    page.abort();
+    expect(elsewhere).toEqual(['ArrowDown']);
     await vi.waitFor(() => expect(queryByRole(document.body, 'dialog')).toBeNull(), { interval: 5, timeout: 4000 });
     expect(host.querySelector('button')!.getAttribute('aria-expanded')).toBe('false');
   });

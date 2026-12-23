@@ -35,45 +35,45 @@ function tapAlt(): void {
   expect(keyup('Alt')).toBe(false);
 }
 
-beforeEach(async () => {
-  opened.length = 0;
-  places.length = 0;
-  closers.length = 0;
-  sent.length = 0;
-  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} }));
-  vi.stubGlobal('kimiDesktop', {
-    popupWindowsMenu: ({ id, x, y }: MenuRequest) => {
-      opened.push(id);
-      places.push([x, y]);
-      return new Promise<{ opened: boolean }>((resolve) => { closers.push(() => resolve({ opened: true })); });
-    },
-    getUpdateStatus: async () => ({ state: 'idle' }),
-    onUpdateStatus: () => () => {},
-  });
-  setSessionMentions(false);
-  props = reactive({ sidebarCollapsed: false, fullscreen: false });
-  render({
-    setup: () => () => [
-      h(CustomTitleBar, {
-        ...props,
-        onToggleSidebar: () => { sent.push(['toggleSidebar']); },
-        onNavigate: (direction: string) => { sent.push(['navigate', direction]); },
-      }),
-      h('textarea', { 'aria-label': 'Prompt' }),
-    ],
-  });
-  await settle();
-  editor = screen.getByLabel('Prompt') as HTMLTextAreaElement;
-  editor.focus();
-});
-
-afterEach(() => {
-  cleanup();
-  setSessionMentions(false);
-  vi.unstubAllGlobals();
-});
-
 describe('the application menus in the title bar', () => {
+  beforeEach(async () => {
+    opened.length = 0;
+    places.length = 0;
+    closers.length = 0;
+    sent.length = 0;
+    vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} }));
+    vi.stubGlobal('kimiDesktop', {
+      popupWindowsMenu: ({ id, x, y }: MenuRequest) => {
+        opened.push(id);
+        places.push([x, y]);
+        return new Promise<{ opened: boolean }>((resolve) => { closers.push(() => resolve({ opened: true })); });
+      },
+      getUpdateStatus: async () => ({ state: 'idle' }),
+      onUpdateStatus: () => () => {},
+    });
+    setSessionMentions(false);
+    props = reactive({ sidebarCollapsed: false, fullscreen: false });
+    render({
+      setup: () => () => [
+        h(CustomTitleBar, {
+          ...props,
+          onToggleSidebar: () => { sent.push(['toggleSidebar']); },
+          onNavigate: (direction: string) => { sent.push(['navigate', direction]); },
+        }),
+        h('textarea', { 'aria-label': 'Prompt' }),
+      ],
+    });
+    await settle();
+    editor = screen.getByLabel('Prompt') as HTMLTextAreaElement;
+    editor.focus();
+  });
+
+  afterEach(() => {
+    cleanup();
+    setSessionMentions(false);
+    vi.unstubAllGlobals();
+  });
+
   it('opens a menu with the mouse, follows the pointer and forgets a menu that closed late', async () => {
     menu('File').getBoundingClientRect = () => new DOMRect(10, 0, 40, 32);
     menu('Edit').getBoundingClientRect = () => new DOMRect(50, 0, 40, 32);
@@ -141,6 +141,21 @@ describe('the application menus in the title bar', () => {
     press('v', { altKey: true });
     expect(opened).toEqual(['view']);
     expect(document.activeElement).toBe(editor);
+  });
+
+  it('uses up the Escape that leaves the menus, so that it does not stop the running turn', () => {
+    const free: string[] = [];
+    const page = new AbortController();
+    document.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && !event.defaultPrevented) free.push(document.activeElement!.getAttribute('aria-label') ?? '');
+    }, { signal: page.signal });
+    tapAlt();
+    press('Escape');
+    expect(document.activeElement).toBe(editor);
+    expect(free).toEqual([]);
+    press('Escape');
+    page.abort();
+    expect(free).toEqual(['Prompt']);
   });
 
   it.each(['Enter', ' ', 'ArrowDown'])('opens the menu under the cursor with "%s"', async (key) => {

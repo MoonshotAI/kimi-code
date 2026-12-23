@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, press, screen, settle, typeInto, within } from './features/helpers/dom';
-import type { KimiWebApi } from '../../src/renderer/core/api';
+import { DaemonApiError, type AppSession, type KimiWebApi } from '../../src/renderer/core/api';
 import {
   animationsDone,
   buttonNear,
@@ -103,6 +103,18 @@ describe('folding projects', () => {
     expect(order(everything)).toEqual(everything);
   });
 
+  it('opens the folded section again when all projects are folded or unfolded', async () => {
+    await openSidebar(twoProjects());
+    for (const [action, listed] of [['Collapse all projects', ['web', 'api']], ['Expand all projects', everything]] as const) {
+      screen.getByRole('button', { name: 'Collapse projects' }).click();
+      await settle();
+      expect(order(everything)).toEqual([]);
+      screen.getByLabel(action).click();
+      await settle();
+      expect(order(everything)).toEqual(listed);
+    }
+  });
+
   it('folds the whole section, remembers it, and opens it again when another view is chosen', async () => {
     const scene = twoProjects();
     await openSidebar(scene);
@@ -122,6 +134,10 @@ describe('folding projects', () => {
 });
 
 describe('longer lists', () => {
+  function answer(sessions: AppSession[], nextPageToken: string | null) {
+    return { items: sessions, hasMore: nextPageToken !== null, nextPageToken, total: sessions.length };
+  }
+
   function sixAndMore() {
     const listed = Array.from({ length: 5 }, (_, index) => chat(`Recent ${index}`, web));
     const older = Array.from({ length: 5 }, (_, index) => chat(`Older ${index}`, web));
@@ -205,6 +221,52 @@ describe('longer lists', () => {
     client.loadMoreSidebarFlatSessions();
     expect(client.sidebarFlatSessions.value.map((session) => session.title)).toEqual(names);
     expect(client.sidebarFlatSessionsHasMore.value).toBe(false);
+  });
+
+  it('asks for the next page when everything that was loaded is on screen', async () => {
+    const pages: AppSession[][] = [];
+    const page = (number: number): AppSession[] => {
+      while (pages.length <= number) {
+        const start = pages.length * 50;
+        pages.push(Array.from({ length: 50 }, (_, index) => chat(`Chat ${start + index}`, web)));
+      }
+      return pages[number]!;
+    };
+    const listSessions = vi.fn<KimiWebApi['listSessions']>(async (input) => {
+      if (input?.archived === true) return answer([], null);
+      const number = Number(input?.pageToken ?? 0);
+      return answer(page(number), String(number + 1));
+    });
+    const listSessionGroups = async () => ({ groups: [], hasMore: false, nextPageToken: null, total: 0 });
+    const { client } = await openSidebar({ workspaces: [web], sessions: page(0), api: { listSessions, listSessionGroups } });
+    titled('web').click();
+    await client.ensureSidebarFlatSessions();
+    const shown = client.sidebarFlatSessions.value.length;
+    listSessions.mockClear();
+
+    client.loadMoreSidebarFlatSessions();
+
+    await eventually(() => expect(client.sidebarFlatSessions.value).toHaveLength(shown + 50));
+    expect(listSessions.mock.calls.map(([input]) => input?.pageToken)).toEqual([String(Math.ceil(shown / 50))]);
+  });
+
+  it('looks further when the newest sessions all belong to a pinned project', async () => {
+    const pinned = chat('Pinned project chat', api);
+    const other = chat('Other chat', web);
+    const listSessions: KimiWebApi['listSessions'] = async (input) => {
+      if (input?.archived === true) return answer([], null);
+      return input?.pageToken === undefined ? answer([pinned], 'older') : answer([other], null);
+    };
+    const scene = { workspaces: [web, api], sessions: [pinned], pinnedProjects: [api.id], api: { listSessions } };
+    await openSidebar(scene);
+    await choose(await viewMenu(), 'Flat list');
+    cleanup();
+    const { reopen } = await openSidebar(scene);
+    expect(order(['Other chat'])).toEqual([]);
+
+    await reopen();
+
+    await eventually(() => expect(order(['Pinned project chat', 'Other chat'])).toEqual(['Pinned project chat', 'Other chat']));
   });
 
   it('loads the next page of the flat list and of the finished sessions', async () => {
@@ -525,6 +587,76 @@ describe('the pinned section', () => {
     expect(order([...names, 'web', 'api'])).toEqual(['Pinned', 'api', 'Second', 'Third', 'Projects', 'web', 'First']);
   });
 
+  it('stays as it is when something is dropped where it already was', async () => {
+    const { first, scene } = threeChats();
+    await openSidebar({ ...scene, pinnedSessions: [first.id], pinnedProjects: [api.id] });
+    const shown = ['Pinned', 'First', 'api', 'Third', 'Projects', 'web', 'Second'];
+    const row = (): Element => titled('First').closest('[draggable="true"]')!;
+    await dragOnto(row(), projectHeader('api'), 'before');
+    expect(order(shown)).toEqual(shown);
+    await dragOnto(row(), projectHeader('api'), 'before');
+    expect(order(shown)).toEqual(shown);
+    await dragOnto(projectHeader('api'), projectHeader('api'), 'after');
+    expect(order(shown)).toEqual(shown);
+  });
+
+  it('keeps its order when a pinned session was deleted elsewhere', async () => {
+    const { first, scene } = threeChats();
+    const getSession: KimiWebApi['getSession'] = async (id) => {
+      if (id === first.id) return first;
+      throw new DaemonApiError({ code: 40401, msg: 'session does not exist', requestId: 'req-1', details: undefined });
+    };
+    await openSidebar({
+      ...scene,
+      pinnedSessions: [first.id, 'chat-gone'],
+      pinnedProjects: [api.id],
+      pinnedOrder: [`session:${first.id}`, `ws:${api.id}`, 'session:chat-gone'],
+      api: { getSession },
+    });
+
+    await eventually(() => expect(JSON.parse(localStorage.getItem('kimi-web.pinned-sessions')!)).toEqual([first.id]));
+    await settle();
+    expect(order(['Pinned', 'First', 'api', 'Third', 'Projects'])).toEqual(['Pinned', 'First', 'api', 'Third', 'Projects']);
+  });
+
+  it('puts what is dropped on its title first', async () => {
+    const { first, second, scene } = threeChats();
+    await openSidebar({ ...scene, pinnedSessions: [first.id, second.id] });
+    buttonNear('api', 'Options').click();
+    await settle();
+    await choose(screen.getByRole('menu'), 'Pin');
+    await menuGone();
+    expect(order(['First', 'Second', 'api'])).toEqual(['First', 'Second', 'api']);
+
+    await dragOnto(projectHeader('api'), titled('Pinned'), 'after');
+    expect(order(['First', 'Second', 'api'])).toEqual(['api', 'First', 'Second']);
+    await dragOnto(titled('Second').closest('[draggable="true"]')!, titled('Pinned'), 'after');
+    expect(order(['First', 'Second', 'api'])).toEqual(['Second', 'api', 'First']);
+  });
+
+  it('forgets a drag that was given up or that took the session out', async () => {
+    const { first, scene } = threeChats();
+    await openSidebar({ ...scene, pinnedSessions: [first.id] });
+    const row = (name: string): Element => titled(name).closest('[draggable="true"]')!;
+    const dimmed = (name: string): boolean => row(name).classList.contains('dragging');
+    const payload = new DragPayload();
+    await drag('dragstart', row('First'), payload);
+    expect(dimmed('First')).toBe(true);
+    await drag('dragend', row('First'), payload);
+    expect(dimmed('First')).toBe(false);
+    await dragOnto(row('Third'), row('First'), 'before');
+    expect(order(names)).toEqual(['Pinned', 'Third', 'First', 'Projects', 'Second']);
+
+    await drag('dragstart', row('First'), payload);
+    await drag('dragover', projectHeader('web'), payload);
+    await drag('drop', projectHeader('web'), payload);
+    expect(order(names)).toEqual(['Pinned', 'Third', 'Projects', 'First', 'Second']);
+    buttonNear('First', 'Pin').click();
+    await settle();
+    expect(order(names)).toEqual(['Pinned', 'Third', 'First', 'Projects', 'Second']);
+    expect(dimmed('First')).toBe(false);
+  });
+
   it('gives a session back when it is dragged into the flat list', async () => {
     const { first, scene } = threeChats();
     await openSidebar({ ...scene, pinnedSessions: [first.id] });
@@ -585,7 +717,7 @@ describe('resting the pointer on a project', () => {
   }
 
   it('shows its folders after a moment in the desktop app and hides them when the pointer leaves', async () => {
-    vi.stubGlobal('kimiDesktop', { getPathForFile: () => '' });
+    vi.stubGlobal('kimiDesktop', { getPathForFile: () => '', getUpdateStatus: async () => ({ state: 'idle' }), onUpdateStatus: () => () => {} });
     await openSidebar({ ...twoProjects(), workspaces: [web, project('api', { additionalDirs: ['/code/shared'] })] });
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const apiHeader = projectHeader('api');

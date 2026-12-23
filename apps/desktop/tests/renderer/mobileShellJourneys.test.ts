@@ -122,6 +122,7 @@ afterEach(() => {
   history.replaceState(null, '', '/');
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 function eventually(check: () => void): Promise<void> {
@@ -323,6 +324,27 @@ describe('moving around the phone layout', () => {
     expect(location.search).toBe('?mTab=projects');
   });
 
+  it('goes back to the list a project, a new project or a device was opened from', async () => {
+    history.pushState(null, '', '/?mTab=devices');
+    history.pushState(null, '', '/');
+    await openShell();
+    await tap('Projects');
+    for (const [open, page] of [[/^api/, 'Add cache'], [msg('workspace.addTitle'), msg('workspace.addTitle')]] as const) {
+      await tap(open);
+      expect(shown(['web', page])).toEqual([page]);
+      history.back();
+      await eventually(() => expect(shown(['web', 'api', page])).toEqual(['web', 'api']));
+      expect(location.search).toBe('?mTab=projects');
+    }
+
+    await tap('Devices');
+    await tap(/^Office Mac/);
+    expect(shown(['Device details'])).toEqual(['Device details']);
+    history.back();
+    await eventually(() => expect(shown(['Device details'])).toEqual([]));
+    expect(location.search).toBe('?mTab=devices');
+  });
+
   it('finds projects by name or folder', async () => {
     const shop = group('web', [login]);
     await openShell({ props: { groups: [{ ...shop, workspace: { ...shop.workspace, name: 'Shop' } }, group('api', [cache])] } });
@@ -390,6 +412,47 @@ describe('moving around the phone layout', () => {
     await eventually(() => expect(shown(['New chat', 'Add cache'])).toEqual(['Add cache']));
   });
 
+  it('acts once when a project action is tapped again while its menu closes', async () => {
+    const { sent } = await openShell();
+    await tap('Projects');
+    await tapNear('api', 'Options');
+    const copy = within(sheet()).getByRole('button', { name: 'Copy path' });
+    copy.click();
+    await settle();
+    copy.click();
+    await sheetGone();
+    expect(writeText.mock.calls).toEqual([['/code/api']]);
+
+    for (const action of ['Remove project', 'Pin']) {
+      await tapNear('api', 'Options');
+      const button = within(sheet()).getByRole('button', { name: action });
+      button.click();
+      button.click();
+      await sheetGone();
+    }
+    expect(sent).toEqual([['deleteWorkspace', 'ws-api'], ['togglePinWorkspace', 'ws-api']]);
+  });
+
+  it('keeps the keyboard inside an open menu', async () => {
+    await openShell();
+    await tap('Projects');
+    await tapNear('api', 'Options');
+    vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([{}] as unknown as DOMRectList);
+    const buttons = within(sheet()).getAllByRole('button');
+    const first = buttons[0]!;
+    const last = buttons.at(-1)!;
+
+    last.focus();
+    expect(press(last, 'Tab').defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(first);
+    expect(press(first, 'Tab').defaultPrevented).toBe(false);
+    first.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true }));
+    expect(document.activeElement).toBe(last);
+    screen.getAllByRole('button', { name: /^web/ })[0]!.focus();
+    press(document.activeElement!, 'Tab');
+    expect(document.activeElement).toBe(first);
+  });
+
   it('archives or deletes the open chat and returns to the list', async () => {
     const { sent, props } = await openShell({ props: { activeId: 's-login', sessionTitle: 'Fix login', workspaceName: 'web' } });
     async function openChat(): Promise<void> {
@@ -453,7 +516,14 @@ describe('moving around the phone layout', () => {
       await tap(next);
       expect(shown(['Device details'])).toEqual([]);
     }
-    expect(sent).toEqual([['selectSession', 's-cache'], ['newSession']]);
+    await tap('Devices');
+    await tap(/^Office Mac/);
+    await tap('Projects');
+    await tap(/^api/);
+    expect(shown(['Device details', 'web'])).toEqual(['Device details']);
+    await tap('New Session');
+    expect(shown(['Device details', 'web', 'api'])).toEqual(['web', 'api']);
+    expect(sent).toEqual([['selectSession', 's-cache'], ['newSession'], ['createInWorkspace', 'ws-api']]);
   });
 });
 
@@ -526,6 +596,25 @@ describe('devices on a phone', () => {
     expect(listRemoteControlDevices).toHaveBeenCalledTimes(3);
   });
 
+  it('keeps the newest list of devices when older requests finish late', async () => {
+    const requests: Array<{ resolve: (list: { devices: RcDevice[] }) => void; reject: (reason: Error) => void }> = [];
+    const listRemoteControlDevices = vi.fn<KimiWebApi['listRemoteControlDevices']>(
+      () => new Promise((resolve, reject) => { requests.push({ resolve, reject }); }),
+    );
+    await openShell({ api: { listRemoteControlDevices }, path: '/?mTab=devices' });
+    await tap('Refresh device list');
+    await tap('Refresh device list');
+    expect(requests).toHaveLength(3);
+    requests[2]!.resolve({ devices: [mac, windows] });
+    await settle();
+    requests[0]!.resolve({ devices: [mac] });
+    requests[1]!.reject(new Error('offline'));
+    await settle();
+
+    expect(shown(['Windows · Online'])).toEqual(['Windows · Online']);
+    expect(screen.queryByText("Couldn't load devices. Please try again")).toBeNull();
+  });
+
   it('switches only to another device that is online', async () => {
     const assign = vi.fn();
     await openShell({ api: devices(), path: '/?mTab=devices' });
@@ -546,6 +635,15 @@ describe('devices on a phone', () => {
   ])('tells when the device was last connected from %s', async (_case, id, time) => {
     await openShell({ api: devices(), path: `/?mView=device&mId=${id}` });
     expect(shown([time])).toEqual([time]);
+  });
+
+  it.each([
+    ['a dash when there is no time', '', '—'],
+    ['a time it cannot read as it is', 'last week', 'last week'],
+  ])('shows %s for the last connection', async (_case, updated_at, text) => {
+    const quiet = device('dev-new', 'New laptop', { updated_at });
+    await openShell({ api: devices({ listRemoteControlDevices: async () => ({ devices: [mac, quiet] }) }), path: '/?mView=device&mId=dev-new' });
+    expect(shown(['New laptop', msg('mobile.lastConnectedLabel'), text])).toEqual(['New laptop', msg('mobile.lastConnectedLabel'), text]);
   });
 
   function code(): string | null {
@@ -592,6 +690,35 @@ describe('devices on a phone', () => {
     expect(screen.getByRole('button', { name: 'Copied' })).toBeTruthy();
     await vi.advanceTimersByTimeAsync(2000);
     expect(screen.getByRole('button', { name: 'Copy link' })).toBeTruthy();
+  });
+
+  it('says that the link was copied only when it was, until two seconds after the last copy', async () => {
+    await openShell({ api: devices(), path: '/?mView=device&mId=dev-mac' });
+    writeText.mockRejectedValueOnce(new Error('denied'));
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    await tap('Copy link');
+    expect(screen.queryByRole('button', { name: 'Copied' })).toBeNull();
+
+    await tap('Copy link');
+    await vi.advanceTimersByTimeAsync(1500);
+    await tap('Copied');
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(screen.queryByRole('button', { name: 'Copied' })).not.toBeNull();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(screen.queryByRole('button', { name: 'Copy link' })).not.toBeNull();
+    expect(writeText).toHaveBeenCalledTimes(3);
+  });
+
+  it('does not offer to disconnect the device in use when only the address tells which one it is', async () => {
+    const getRemoteControlStatus = async () => { throw new Error('offline'); };
+    await openShell({ api: devices({ getRemoteControlStatus }), path: '/devices/dev-pc/?mView=device&mId=dev-pc' });
+    expect(shown(['Home PC', 'Online'])).toEqual(['Home PC', 'Online']);
+    expect(shown(['Take offline', 'Delete', 'Switch to this device'])).toEqual([]);
+
+    await tap('Back');
+    await tap('Switch device');
+    expect((within(sheet()).getByRole('button', { name: /^Home PC/ }) as HTMLButtonElement).disabled).toBe(true);
+    expect((within(sheet()).getByRole('button', { name: /^Office Mac/ }) as HTMLButtonElement).disabled).toBe(false);
   });
 
   it('renames a device and explains a name that was not accepted', async () => {
@@ -674,6 +801,9 @@ describe('devices on a phone', () => {
     await tap('Take offline');
     expect(screen.queryAllByRole('alert')).toEqual([]);
     expect(screen.getByRole('dialog', { name: 'Take Home PC offline' })).toBeTruthy();
+    within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }).click();
+    await sheetGone();
+    expect(deactivateRemoteControlDevice).toHaveBeenCalledTimes(1);
   });
 
   it('waits for the devices before it shows a device', async () => {

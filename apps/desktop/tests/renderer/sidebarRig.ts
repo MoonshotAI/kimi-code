@@ -17,11 +17,12 @@ import type { AppSession, AppWorkspace, KimiWebApi } from '../../src/renderer/co
 import { STORAGE_KEYS } from '../../src/renderer/core/lib';
 import { setSidebarTabs } from '../../src/renderer/core/composables';
 import { AppToasts, ConfirmDialogHost } from '../../src/renderer/features';
-import { cleanup, msg, press, queryAllByLabel, render, screen, settle, within } from './features/helpers/dom';
+import { cleanup, msg, nextMillisecond, queryAllByLabel, render, screen, settle, within } from './features/helpers/dom';
 
 interface SidebarHandle {
   toggleSearch: () => void;
   isSearchOpen: () => boolean;
+  setStatusTab: (tab: string) => void;
   selectSibling: (step: 1 | -1) => void;
 }
 
@@ -34,6 +35,7 @@ export interface SidebarScene {
   active?: string;
   pinnedSessions?: string[];
   pinnedProjects?: string[];
+  pinnedOrder?: string[];
   sort?: 'manual' | 'recent';
   projectOrder?: string[];
   api?: Partial<KimiWebApi>;
@@ -97,7 +99,7 @@ export async function openSidebar(scene: SidebarScene = {}) {
   workspacesStore().setWorkspaceSortMode(scene.sort ?? 'recent');
   workspacesStore().setPinnedWorkspaceIds(scene.pinnedProjects ?? []);
   sessionsStore().setPinnedSessionIds(scene.pinnedSessions ?? []);
-  pinnedOrderStore().commitOrder([]);
+  pinnedOrderStore().commitOrder(scene.pinnedOrder ?? []);
   warningsStore().setWarnings([]);
 
   const client = useKimiWebClient();
@@ -106,9 +108,10 @@ export async function openSidebar(scene: SidebarScene = {}) {
     emitted.push([name, ...args]);
   };
   const sidebar = ref<SidebarHandle | null>(null);
+  const wide = ref(true);
   const view = render({
     setup: () => () => [
-      h(Sidebar, {
+      wide.value && h(Sidebar, {
         ref: sidebar,
         onSelect: on('select'),
         onCreate: on('create'),
@@ -131,7 +134,13 @@ export async function openSidebar(scene: SidebarScene = {}) {
   await client.load();
   sessionsStore().activeSessionId = scene.active;
   await settle();
-  return { client, emitted, sidebar: () => sidebar.value!, listSessions, view };
+  async function reopen(): Promise<void> {
+    wide.value = false;
+    await settle();
+    wide.value = true;
+    await settle();
+  }
+  return { client, emitted, sidebar: () => sidebar.value!, listSessions, view, reopen };
 }
 
 const UNSEEN = '[hidden], [aria-hidden="true"], [inert]:not([inert="false"]), [style*="display: none"]';
@@ -178,6 +187,7 @@ export function entries(menu: HTMLElement): string[] {
 }
 
 export async function choose(menu: HTMLElement, name: string): Promise<void> {
+  await nextMillisecond();
   within(menu).getByRole('menuitem', { name }).click();
   await settle();
 }
@@ -251,11 +261,11 @@ export async function dragOnto(source: Element, target: Element, position: 'befo
   await drag('dragend', source, payload);
 }
 
-export async function typeKey(key: string, init: KeyboardEventInit = {}): Promise<void> {
-  const target = document.activeElement ?? document.body;
-  if (Object.keys(init).length === 0) press(target, key);
-  else target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init }));
+export async function typeKey(key: string, init: KeyboardEventInit = {}): Promise<KeyboardEvent> {
+  const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init });
+  (document.activeElement ?? document.body).dispatchEvent(event);
   await settle();
+  return event;
 }
 
 export function closeSidebar(): void {

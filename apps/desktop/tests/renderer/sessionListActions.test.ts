@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { containing, msg, pointerDown, screen, settle, typeInto, within } from './features/helpers/dom';
+import { containing, msg, nextMillisecond, pointerDown, press, screen, settle, typeInto, within } from './features/helpers/dom';
 import { DaemonApiError, type AppSession, type KimiWebApi } from '../../src/renderer/core/api';
 import { animationsDone, buttonNear, chat, choose, closeSidebar, entries, eventually, menuGone, openSidebar, order, project, rightClick, titled, typeKey } from './sidebarRig';
 
@@ -22,6 +22,7 @@ afterEach(() => {
   closeSidebar();
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 async function twoChats(scripted: Partial<KimiWebApi> = {}, overrides: Partial<AppSession> = {}) {
@@ -108,6 +109,21 @@ describe('renaming a session in the sidebar', () => {
     await settle();
 
     expect(updateSession.mock.calls).toEqual([[cache.id, { title: 'Add a cache' }]]);
+    expect(screen.queryByRole('textbox')).toBeNull();
+  });
+
+  it.each([
+    ['Enter', 1],
+    ['Escape', 0],
+  ])('does not save again when the field loses the focus right after %s', async (key, saves) => {
+    await twoChats();
+    const field = await startRename('Fix login');
+    typeInto(field, 'Fix the login page');
+    press(field, key);
+    field.blur();
+    await settle();
+
+    expect(updateSession).toHaveBeenCalledTimes(saves);
     expect(screen.queryByRole('textbox')).toBeNull();
   });
 
@@ -221,6 +237,28 @@ describe('generating a session name', () => {
     expect(screen.queryByRole('textbox')).toBeNull();
     expect(order(['Fix login', 'Half typed', 'Late name'])).toEqual(['Fix login']);
     expect(updateSession).not.toHaveBeenCalled();
+
+    typeInto(await startRename('Fix login'), 'Late name');
+    await typeKey('Enter');
+    expect(updateSession.mock.calls.map(([, input]) => input)).toEqual([{ title: 'Late name' }]);
+  });
+
+  it('saves an earlier suggestion that is typed by hand after another one was given up', async () => {
+    const { generateSessionTitle, reply } = pendingTitle();
+    const { login } = await twoChats({ generateSessionTitle });
+    await startRename('Fix login');
+    screen.getByLabel(msg('sidebar.genTitle')).click();
+    await settle();
+    reply('Login page');
+    await eventually(() => expect(nameField().value).toBe('Login page'));
+    screen.getByLabel(msg('sidebar.genTitle')).click();
+    await settle();
+    await typeKey('Escape');
+
+    typeInto(await startRename('Fix login'), 'Login page');
+    await typeKey('Enter');
+
+    expect(updateSession.mock.calls).toEqual([[login.id, { title: 'Login page' }]]);
   });
 
   it('offers no generated name when automatic naming is turned off', async () => {
@@ -304,6 +342,135 @@ describe('the emoji in front of a session name', () => {
     expect(updateSession).not.toHaveBeenCalled();
     expect(screen.getByLabel('Set Emoji…').textContent).toBe('🚀');
   });
+
+  it('stays the same when it is picked again although no space follows it', async () => {
+    await twoChats({}, { title: '🚀Fix login' });
+    screen.getByLabel('Set Emoji…').click();
+    await settle();
+    within(picker()).getAllByRole('button', { name: '🚀' })[0]!.click();
+    await pickerGone();
+
+    expect(updateSession).not.toHaveBeenCalled();
+  });
+
+  it('keeps the picker open while the user types and takes the Escape that closes it', async () => {
+    await twoChats({}, { title: '🚀 Fix login' });
+    const elsewhere: string[] = [];
+    const onKey = (event: KeyboardEvent) => { elsewhere.push(event.key); };
+    document.addEventListener('keydown', onKey);
+    screen.getByLabel('Set Emoji…').click();
+    await settle();
+    await nextMillisecond();
+
+    press(document.body, 'b');
+    press(within(picker()).getByRole('textbox'), 'b');
+    await animationsDone();
+    expect(picker()).toBeTruthy();
+    expect(elsewhere).toEqual(['b']);
+
+    expect(press(document.body, 'Escape').defaultPrevented).toBe(true);
+    await pickerGone();
+    expect(elsewhere).toEqual(['b']);
+
+    expect(press(document.body, 'Escape').defaultPrevented).toBe(false);
+    document.removeEventListener('keydown', onKey);
+    expect(elsewhere).toEqual(['b', 'Escape']);
+  });
+
+  it('closes the menu and the details of the session when the picker opens from the row', async () => {
+    await twoChats({}, { title: '🚀 Fix login' });
+    const row = screen.getByLabel('Set Emoji…').closest('[draggable="true"]')!;
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    row.dispatchEvent(new MouseEvent('mouseenter'));
+    await vi.advanceTimersByTimeAsync(500);
+    expect(order(['/code/web'])).toEqual(['/code/web']);
+    screen.getByLabel('Set Emoji…').click();
+    await settle();
+    vi.useRealTimers();
+    expect(picker()).toBeTruthy();
+    expect(order(['/code/web'])).toEqual([]);
+    screen.getByLabel('Set Emoji…').click();
+    await pickerGone();
+
+    await rightClick(titled('Add cache'));
+    window.dispatchEvent(new Event('resize'));
+    await menuGone();
+    await rightClick(screen.getByLabel('Set Emoji…'));
+    screen.getByLabel('Set Emoji…').click();
+    await menuGone();
+    expect(picker()).toBeTruthy();
+  });
+
+  describe('is picked next to where it was asked for', () => {
+    function place(): string[] {
+      const { left, top, transformOrigin } = picker().style;
+      return [left, top, transformOrigin];
+    }
+
+    function sized(width: number, height: number): void {
+      vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(width);
+      vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(height);
+    }
+
+    function clickAt(target: HTMLElement, clientX: number, clientY: number): void {
+      target.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, clientX, clientY }));
+    }
+
+    beforeEach(() => {
+      sized(280, 320);
+      vi.stubGlobal('innerWidth', 1000);
+      vi.stubGlobal('innerHeight', 800);
+    });
+
+    it.each([
+      ['below the pointer', { clientX: 100, clientY: 50 }, ['100px', '54px', '0px top']],
+      ['above the pointer near the bottom of the window', { clientX: 100, clientY: 700 }, ['100px', '376px', '0px bottom']],
+      ['inside the window near its right edge', { clientX: 950, clientY: 50 }, ['712px', '54px', '238px top']],
+      ['inside the window near its left edge', { clientX: 3, clientY: 50 }, ['8px', '54px', '0px top']],
+      ['with its last row still inside the window', { clientX: 100, clientY: 468 }, ['100px', '472px', '0px top']],
+      ['above the pointer when one pixel is missing', { clientX: 100, clientY: 469 }, ['100px', '145px', '0px bottom']],
+    ])('%s', async (_case, at, expected) => {
+      await twoChats({}, { title: '🚀 Fix login' });
+      clickAt(screen.getByLabel('Set Emoji…'), at.clientX, at.clientY);
+      await settle();
+
+      expect(place()).toEqual(expected);
+    });
+
+    it('from the top of a window that is too low for it', async () => {
+      vi.stubGlobal('innerHeight', 300);
+      await twoChats({}, { title: '🚀 Fix login' });
+      clickAt(screen.getByLabel('Set Emoji…'), 100, 200);
+      await settle();
+
+      expect(place()).toEqual(['100px', '8px', '0px bottom']);
+    });
+
+    it('at the emoji or the menu when the keyboard is used', async () => {
+      await twoChats({}, { title: '🚀 Fix login' });
+      const emoji = screen.getByLabel('Set Emoji…');
+      emoji.getBoundingClientRect = () => new DOMRect(40, 200, 16, 20);
+      emoji.click();
+      await settle();
+      expect(place()).toEqual(['40px', '224px', 'left top']);
+      emoji.click();
+      await pickerGone();
+
+      const menu = await rightClick(titled('Add cache'));
+      menu.getBoundingClientRect = () => new DOMRect(60, 300, 200, 100);
+      await choose(menu, 'Set Emoji…');
+      expect(place()).toEqual(['60px', '404px', 'left top']);
+    });
+
+    it('at the pointer when it comes from the menu', async () => {
+      await twoChats();
+      const menu = await rightClick(titled('Add cache'));
+      clickAt(within(menu).getByRole('menuitem', { name: 'Set Emoji…' }), 120, 90);
+      await settle();
+
+      expect(place()).toEqual(['120px', '94px', '0px top']);
+    });
+  });
 });
 
 describe('the menu of a session', () => {
@@ -378,7 +545,7 @@ describe('the menu of a session', () => {
     ['session ID', (id: string) => id],
     ['session link', (id: string) => `kimi-code://sessions/${id}`],
   ])('confirms a copied %s in place and closes after a moment', async (what, copied) => {
-    vi.stubGlobal('kimiDesktop', { sessionLinksSupported: true });
+    vi.stubGlobal('kimiDesktop', { sessionLinksSupported: true, getUpdateStatus: async () => ({ state: 'idle' }), onUpdateStatus: () => () => {} });
     const writeText = vi.fn(async () => {});
     vi.stubGlobal('navigator', { clipboard: { writeText }, userAgent: navigator.userAgent });
     const { cache } = await twoChats();
@@ -401,10 +568,15 @@ describe('the menu of a session', () => {
     vi.stubGlobal('navigator', { clipboard: { writeText: async () => { throw new Error('denied'); } }, userAgent: navigator.userAgent });
     await twoChats();
     const menu = await rightClick(titled('Add cache'));
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
 
     await choose(menu, 'Copy session ID');
 
     expect(entries(menu)).toContain('Copy failed');
+    vi.runAllTimers();
+    vi.useRealTimers();
+    await menuGone();
+    expect(entries(await rightClick(titled('Add cache')))).toContain('Copy session ID');
   });
 
   it('deletes only after the question is answered with yes', async () => {

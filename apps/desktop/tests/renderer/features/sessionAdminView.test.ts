@@ -9,8 +9,9 @@ import { createFakeKimiWebApi } from '../../../src/renderer/client/testing/fakeK
 import { appSession, appWorkspace } from '../../../src/renderer/client/testing/worktreeFixtures';
 import { DaemonApiError, type AppSession, type KimiWebApi } from '../../../src/renderer/core/api';
 import AppToasts from '../../../src/renderer/features/AppToasts.vue';
+import WorkspaceRecentSessions from '../../../src/renderer/features/chat/WorkspaceRecentSessions.vue';
 import SessionAdminView from '../../../src/renderer/features/admin/SessionAdminView.vue';
-import { cleanup, containing, msg, press, queryAllByText, render, screen, settle, typeInto, within } from './helpers/dom';
+import { cleanup, containing, msg, pointerDown, press, queryAllByText, render, screen, settle, typeInto, within } from './helpers/dom';
 
 const projects = ['web', 'api', 'docs', 'tools'].map((name) => appWorkspace(`ws-${name}`, { name, root: `/code/${name}` }));
 const open = appSession({ id: 'open-1', title: 'Fix login', workspaceId: 'ws-web' });
@@ -35,7 +36,7 @@ function showPage(): void {
   });
 }
 
-beforeEach(async () => {
+async function openPage(): Promise<void> {
   vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'], now: new Date(2026, 2, 10, 12) });
   rows = [open, done];
   total = 2;
@@ -47,11 +48,12 @@ beforeEach(async () => {
   startKimiClient();
   warningsStore().setWarnings([]);
   workspacesStore().workspaces = projects;
+  workspacesStore().storedActiveWorkspaceId = null;
   showPage();
   screen.getByRole('button', { name: 'Reset' }).click();
   await settle();
   listSessions.mockClear();
-});
+}
 
 afterEach(() => {
   const client = useKimiWebClient();
@@ -91,11 +93,20 @@ function filters(): string[] {
   return ['Project', 'Status', 'Updated'].map((name) => screen.getByLabel(name).textContent!.trim());
 }
 
+function ticked(): string[] {
+  return within(screen.getByRole('menu'))
+    .getAllByRole('menuitem')
+    .filter((item) => item.querySelector('[data-icon="check"]') !== null)
+    .map((item) => item.textContent!.trim());
+}
+
 function asked(): Array<Record<string, unknown>> {
   return listSessions.mock.calls.map(([input]) => input as Record<string, unknown>);
 }
 
 describe('filtering in the session management page', () => {
+  beforeEach(openPage);
+
   it('asks only after Query, for the chosen projects, status and age', async () => {
     const menu = await openProjects();
     within(menu).getByRole('button', { name: 'docs' }).click();
@@ -141,6 +152,42 @@ describe('filtering in the session management page', () => {
     press(screen.getByLabel('Status'), 'Enter');
     await settle();
     expect(asked()).toEqual([expect.objectContaining({ archived: false })]);
+  });
+
+  it.each([
+    ['Project', 'dialog', () => within(screen.getByRole('dialog')).getByRole('textbox')],
+    ['Status', 'menu', () => screen.getByLabel('Status')],
+    ['Updated', 'menu', () => screen.getByLabel('Updated')],
+  ])('waits with the query while the menu "%s" is open and closes it with a click elsewhere', async (name, role, focused) => {
+    await click(name);
+    press(focused(), 'Enter');
+    await settle();
+    expect(listSessions).not.toHaveBeenCalled();
+
+    pointerDown(within(screen.getByRole(role)).getAllByRole(role === 'dialog' ? 'button' : 'menuitem')[0]!);
+    await settle();
+    expect(screen.getByLabel(name).className).toContain('is-open');
+    pointerDown(document.body);
+    await eventually(() => expect(screen.queryByRole(role)).toBeNull());
+    expect(screen.getByLabel(name).className).not.toContain('is-open');
+
+    press(screen.getByLabel('Status'), 'Enter');
+    await settle();
+    expect(listSessions).toHaveBeenCalledTimes(1);
+  });
+
+  it('starts with every session of one project when it is opened from the recent sessions of that project', async () => {
+    await pick('Status', 'Done');
+    await pick('Updated', '3 days ago');
+    await click('Query');
+    listSessions.mockClear();
+    workspacesStore().storedActiveWorkspaceId = 'ws-api';
+    render(WorkspaceRecentSessions, { sessions: [] });
+
+    await click('View more');
+
+    expect(asked()).toEqual([expect.objectContaining({ workspaceIds: ['ws-api'], archived: 'all', updatedBefore: undefined, page: 1 })]);
+    expect(filters()).toEqual(['api', 'All statuses', 'Any time']);
   });
 
   it('finds, picks and drops projects in the project menu', async () => {
@@ -244,6 +291,7 @@ describe('filtering in the session management page', () => {
     await click(name);
     expect(within(screen.getByRole('menu')).getAllByRole('menuitem').map((item) => item.textContent!.trim())).toEqual(choices);
     expect(choices).toContain(used);
+    expect(ticked()).toEqual([used]);
   });
 
   it('says when nothing matches and keeps the list when a query fails', async () => {
@@ -260,10 +308,24 @@ describe('filtering in the session management page', () => {
     expect(screen.getByText('No sessions match the current filters')).toBeTruthy();
     expect(screen.getByText('0 total')).toBeTruthy();
     expect(screen.queryAllByLabel('Next page')).toEqual([]);
+
+    let answer = (): void => {};
+    listSessions.mockImplementationOnce(() => new Promise((resolve) => {
+      answer = () => resolve({ items: [open], hasMore: false, nextPageToken: null, total: 1 });
+    }));
+    await click('Query');
+    expect(screen.queryByText('No sessions match the current filters')).toBeNull();
+    expect(screen.getByLabel(msg('admin.loading'))).toBeTruthy();
+    answer();
+    await settle();
+    expect(screen.queryAllByLabel(msg('admin.loading'))).toEqual([]);
+    expect(screen.getByText('Fix login')).toBeTruthy();
   });
 });
 
 describe('choosing sessions in the session management page', () => {
+  beforeEach(openPage);
+
   function tick(name: string): Promise<void> {
     screen.getByRole('checkbox', { name }).click();
     return settle();
@@ -289,16 +351,24 @@ describe('choosing sessions in the session management page', () => {
 
   it('extends the selection to every matching session and clears it', async () => {
     total = 3;
-    listSessionIds.mockResolvedValue({
-      items: [{ id: 'open-1', archived: false }, { id: 'done-1', archived: true }, { id: 'open-2', archived: false }],
-      hasMore: false,
-      nextPageToken: null,
-    } as never);
+    let answer = (): void => {};
+    listSessionIds.mockImplementation(() => new Promise((resolve) => {
+      answer = () => resolve({
+        items: [{ id: 'open-1', archived: false }, { id: 'done-1', archived: true }, { id: 'open-2', archived: false }],
+        hasMore: false,
+        nextPageToken: null,
+      } as never);
+    }));
     await pick('Status', 'All statuses');
     await click('Query');
     await tick('Select all on this page');
 
     await click('Select all 3 matching sessions');
+    expect((screen.getByRole('button', { name: msg('admin.materializingAll') }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText('2 selected')).toBeTruthy();
+    answer();
+    await settle();
+    expect(listSessionIds).toHaveBeenCalledTimes(1);
     expect(screen.getByText('All 3 selected')).toBeTruthy();
     within(screen.getByText('All 3 selected').parentElement!).getByRole('button', { name: 'Mark as done' }).click();
     expect(emitted).toEqual([['archive', ['open-1', 'open-2']]]);
@@ -310,6 +380,8 @@ describe('choosing sessions in the session management page', () => {
 });
 
 describe('paging in the session management page', () => {
+  beforeEach(openPage);
+
   function pageAsked(): Array<[unknown, unknown]> {
     return asked().map((input) => [input['page'], input['pageSize']]);
   }
@@ -347,7 +419,9 @@ describe('paging in the session management page', () => {
     await pick('20 / page', '50 / page');
     await wait();
     expect(pageAsked()).toEqual([[1, 50]]);
-    expect(screen.getByLabel('50 / page')).toBeTruthy();
+    expect(screen.getByLabel('50 / page').textContent!.trim()).toBe('50 / page');
+    await click('50 / page');
+    expect(ticked()).toEqual(['50 / page']);
     expect(screen.queryByRole('button', { name: '5' })).toBeNull();
     expect(screen.getByRole('button', { name: '4' })).toBeTruthy();
   });
