@@ -6,6 +6,33 @@ outline: 2
 
 This page documents the changes in each Kimi Code CLI release.
 
+## 2.11.0 (2026-12-23)
+
+### Features
+
+- Experimental: Add tool approval review, which uses a separate model to review Bash and MCP tool calls in Ask When Needed and Never Ask modes. Enable it in `/lab`.
+- Add `--stdin` and `--file <path>` to `kimi -p` to read prompts from standard input or a UTF-8 file.
+- Support installing plugins from Git repository URLs or GitHub and GitLab repository subdirectories with `/plugins install`.
+- Support configuring multiple candidate models and selection rules for subagents, and use `/secondary-model` to pick one or follow the current session.
+- Support receiving and inserting follow-up messages in `kimi acp` while a turn is running.
+- Experimental: Enable the New fullscreen renderer (Beta) in `/lab` for modal model and status panels, with improved mouse interaction, image preview, and text selection.
+
+### Polish
+
+- Remove the default 10-minute timeout for background Bash tasks, so their duration is limited only when explicitly configured.
+- Apply explicit `allow` permission rules and session approvals before built-in dangerous-command guards and tool approval review.
+- Support non-streaming model requests via `stream = false` under `[model_overrides]` in `config.toml`.
+- Switch the TUI between light and dark themes automatically with `theme = auto` when the terminal theme changes.
+- Allow `/goal resume` while a turn or foreground `!` command is running so the goal continues once it finishes.
+
+### Bug Fixes
+
+- Fix missing tools from paginated MCP tool lists and repeated MCP tool calls when replies are lost or results are malformed.
+- Fix losing the latest instructions when reopening or forking a session compacted after an interrupted tool call.
+- Fix blank errors when gateways return non-JSON error pages and oversized requests failing instead of retrying with fewer images.
+- Fix an intermittent crash when exiting the CLI on Windows right after a reply and shifted pixels when pasting images with `Alt+V`.
+- Fix several known issues and make various refinements. See the [changelog on GitHub](https://github.com/MoonshotAI/kimi-code/blob/main/apps/kimi-code/CHANGELOG.md) for more technical entries.
+
 ## 2.10.2 (2026-12-21)
 
 ### Bug Fixes
