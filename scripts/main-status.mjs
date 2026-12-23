@@ -121,11 +121,11 @@ function beijingTime(timestamp) {
   return new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(timestamp));
 }
 
-function card(template, title, elements) {
+export function card(template, title, elements) {
   return { config: { wide_screen_mode: true }, header: { template, title: { tag: 'plain_text', content: title } }, elements };
 }
 
-function caseLines(results) {
+export function caseLines(results) {
   const cases = new Map();
   for (const { project, title, status, note } of results.flatMap(result => result.failures ?? [])) {
     const seen = cases.get(title) ?? { projects: new Set(), status, note };

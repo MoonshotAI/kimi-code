@@ -2,7 +2,7 @@ name: Unit tests
 
 # 在指定系统上跑 Vitest 单测：不填 tests 时按 shards 把全量分到几台 runner 上，填了就只跑这些文件。
 # os 是 runner 的标签，label 是它在 artifact 名字里的写法；node 不填时用 .nvmrc 的版本，填了就换成这个版本，用来测新版 Node。
-# desktop-ci 的手动触发和 E2E 的每晚运行都调用它：每晚在 Windows、macOS 上各跑一遍，在 Linux 上用最新的 LTS 版 Node 跑一遍。
+# windows-changed-tests.yml 在代码合入 main 后用它跑刚改过的测试文件。desktop-ci 的手动触发和 E2E 的每晚运行也调用它：每晚在 Windows、macOS 上各跑一遍，在 Linux 上用最新的 LTS 版 Node 跑一遍。
 # 每片上传两份结果：Vitest 的 JSON 报告（vitest-<label>-n），方便逐条比对；
 # scripts/vitest-nightly-results.mjs 写的失败用例（e2e-results-unit-<label>-n），E2E 夜跑的飞书通知从 e2e-results-* 里读它。
 on:

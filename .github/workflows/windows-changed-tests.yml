@@ -1,0 +1,96 @@
+name: Windows tests changed on main
+
+# After a push to main, runs the unit test files that push added or changed on
+# one Windows runner. Pull requests test on Linux only, so without this a test
+# that breaks on Windows stays unnoticed until the nightly run.
+# It never blocks a pull request. When it fails, it tells the team's Feishu
+# group once, with the failed cases and the commits of the push. It does not
+# rerun anything: a test that fails now and then on Windows is worth fixing
+# while its author still remembers it.
+# Each push gets its own run, because the next push runs other files.
+# A change to product code alone is left to the nightly run, which runs every
+# test on Windows. So are the files no Vitest project collects.
+# A manual run compares the branch with the given commit and only prints the
+# card.
+on:
+  push:
+    branches: [main]
+    paths:
+      - '**/*.test.ts'
+      - '**/*.test.tsx'
+      - '**/*.e2e.ts'
+      - '**/*.integration.ts'
+      - '**/__snapshots__/**'
+      - '!tests/e2e/**'
+  workflow_dispatch:
+    inputs:
+      base:
+        description: Run the test files changed since this commit. Give the full SHA.
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  select:
+    name: Select the changed test files
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      tests: ${{ steps.select.outputs.tests }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+      - id: select
+        env:
+          BASE: ${{ inputs.base || github.event.before }}
+        run: |
+          git fetch --no-tags --depth=1 origin "$BASE"
+          node scripts/windows-changed-tests.mjs select --base "$BASE"
+
+  windows:
+    name: Windows unit tests
+    needs: select
+    if: needs.select.outputs.tests != ''
+    uses: ./.github/workflows/unit-tests.yml
+    with:
+      os: windows-latest
+      label: windows
+      tests: ${{ needs.select.outputs.tests }}
+
+  notify:
+    name: Tell Feishu what failed
+    needs: [select, windows]
+    if: ${{ !cancelled() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+      # A job that stopped before the tests started leaves no results. The card says so.
+      - uses: actions/download-artifact@v8
+        continue-on-error: true
+        with:
+          pattern: e2e-results-*
+          path: ${{ runner.temp }}/results
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          BASE: ${{ inputs.base || github.event.before }}
+          FEISHU_E2E_WEBHOOK: ${{ secrets.FEISHU_E2E_WEBHOOK }}
+          FEISHU_E2E_SECRET: ${{ secrets.FEISHU_E2E_SECRET }}
+          FEISHU_E2E_TRIAGE_USER: ${{ secrets.FEISHU_E2E_TRIAGE_USER }}
+          DRY_RUN: ${{ (github.event_name != 'push' || github.ref != 'refs/heads/main') && '--dry-run' || '' }}
+        run: node scripts/windows-changed-tests.mjs notify --base "$BASE" --results "$RUNNER_TEMP/results" $DRY_RUN

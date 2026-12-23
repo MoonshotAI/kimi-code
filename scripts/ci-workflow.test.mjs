@@ -35,7 +35,7 @@ await test('typecheck goes through every program and then names each one with ty
 });
 
 await test('every job that starts on pull requests or pushes gives its runner back when it hangs', () => {
-  for (const file of ['ci.yml', 'desktop-ci.yml', 'e2e.yml', 'nix-build.yml', 'pkg-pr-new.yml', 'pr-title-checker.yml']) {
+  for (const file of ['ci.yml', 'desktop-ci.yml', 'e2e.yml', 'nix-build.yml', 'pkg-pr-new.yml', 'pr-title-checker.yml', 'windows-changed-tests.yml']) {
     const unlimited = Object.entries(jobsOf(file)).filter(([, job]) => job.uses === undefined && job['timeout-minutes'] === undefined);
     assert.deepEqual(unlimited.map(([name]) => name), [], file);
   }
