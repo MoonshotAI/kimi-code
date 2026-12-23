@@ -2086,7 +2086,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
       await main?.accessor.get(IAgentPluginService).refreshSessionStart();
       await main
         ?.accessor.get(IAgentChangeNotifierService)
-        .notifyAllChanges({ previousSubagentNames: reloadGuard?.previousSubagentNames });
+        .notifyAllChanges();
       this.wireSession(handle);
       return this.resumedSessionSummary(handle);
     });

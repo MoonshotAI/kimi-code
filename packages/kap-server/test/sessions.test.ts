@@ -2604,15 +2604,16 @@ describe('server-v2 /api/v1/sessions', () => {
     }
   });
 
-  it('delivers a subagents reminder when profiles change on reload', async () => {
+  it('delivers a subagent roles reminder on the next turn when profiles change on reload', async () => {
     await server?.close();
     server = undefined;
+    const model = await startFakeModel();
     const configToml = [
       'default_model = "stub"',
       '',
       '[providers.stub]',
       'type = "openai"',
-      'base_url = "http://127.0.0.1:9999"',
+      `base_url = "${model.baseUrl}"`,
       'api_key = "stub"',
       '',
       '[models.stub]',
@@ -2656,15 +2657,31 @@ describe('server-v2 /api/v1/sessions', () => {
 
       const live = getLiveSessionById((server as RunningServer).core.accessor, id);
       const main = live?.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID);
-      const history = main?.accessor.get(IAgentLoopService).history() ?? [];
-      const subagentReminders = history.filter(
-        (item) => (item.origin as { variant?: string } | undefined)?.variant === 'subagents_change',
+      expect(main).toBeDefined();
+      const loop = main!.accessor.get(IAgentLoopService);
+      expect(
+        loop.history().filter(
+          (item) => (item.origin as { variant?: string } | undefined)?.variant === 'subagents_change',
+        ),
+      ).toHaveLength(0);
+
+      model.script(say('ok'));
+      const prompted = await postJson(`/api/v1/sessions/${id}/prompts`, {
+        content: [{ type: 'text', text: 'hello' }],
+      });
+      expect(prompted.body.code).toBe(0);
+      await loop.settled();
+
+      const roleReminders = loop.history().filter(
+        (item) => (item.origin as { variant?: string } | undefined)?.variant === 'subagent_roles',
       );
-      expect(subagentReminders).toHaveLength(1);
-      const text = JSON.stringify(subagentReminders[0]);
-      expect(text).toContain('The available subagent profiles changed:');
-      expect(text).toContain('Profiles added: deploy');
+      expect(roleReminders).toHaveLength(1);
+      const text = JSON.stringify(roleReminders[0]);
+      expect(text).toContain('Available agent types');
+      expect(text).toContain('- deploy: Deploys things.');
+      expect(text).not.toContain('Tools:');
     } finally {
+      await model.close();
       await rm(cwd, { recursive: true, force: true });
       await rm(join(home as string, 'agents'), { recursive: true, force: true });
     }
