@@ -207,6 +207,21 @@ max_context_size = "large"
     expect(out).toContain('All checked config files are valid.');
   });
 
+  it('checks the files of this home when kimi doctor gets no argument', async () => {
+    await writeValidConfig();
+    await writeFile(join(dir, 'tui.toml'), 'theme = 1\n');
+    vi.stubEnv('KIMI_CODE_HOME', dir);
+    const { deps, stdout, stderr, exitCodes } = makeDeps();
+    const program = new Command('kimi');
+    registerDoctorCommand(program, { stdout: deps.stdout, stderr: deps.stderr, exit: deps.exit });
+
+    await expect(program.parseAsync(['node', 'kimi', 'doctor'])).rejects.toThrow('exit 1');
+
+    expect(exitCodes).toEqual([1]);
+    expect(stdout.concat(stderr).join('')).toContain(`OK config.toml  ${join(dir, 'config.toml')}`);
+    expect(stderr.join('')).toContain(join(dir, 'tui.toml'));
+  });
+
   it('does not resolve the default config path when an explicit config path is provided', async () => {
     const configPath = join(dir, 'candidate-config.toml');
     await writeValidConfig(configPath);
