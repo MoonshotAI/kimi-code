@@ -1621,6 +1621,7 @@ export class KimiTUI {
     if (this.state.editorReplacementMounted || this.state.activeDialog !== null) {
       return { status: 'blocked', reason: 'editor-replacement' };
     }
+    const { editor } = this.state;
     const result = this.state.rendererSession.switchMode(mode, {
       copyOnSelect: this.state.appState.copyOnSelect !== false,
       wheelScrollLines: resolveWheelScrollLines(this.state.appState.wheelScrollLines),
@@ -1630,6 +1631,9 @@ export class KimiTUI {
       },
     });
     if (result.status === 'switched') {
+      if (this.state.editor !== editor && this.state.ui.getFocusedComponent() === editor) {
+        this.state.ui.setFocus(this.state.editor);
+      }
       if (result.from === 'fullscreen' && this.terminalFocusTrackingDispose !== undefined) {
         this.state.ui.terminal.write(ENABLE_TERMINAL_FOCUS_REPORTING);
       }
@@ -5143,10 +5147,8 @@ export class KimiTUI {
   updateEditorBorderHighlight(text?: string): void {
     const trimmed = (text ?? this.state.editor.getText()).trimStart();
     const isBash = this.state.appState.inputMode === 'bash';
-    const highlighted = this.state.appState.planMode || isBash || trimmed.startsWith('/');
-    this.state.editor.borderHighlighted = highlighted;
-    const borderToken = isBash ? 'shellMode' : highlighted ? 'primary' : 'border';
-    this.state.editor.borderColor = (s: string) => currentTheme.fg(borderToken, s);
+    this.state.editor.borderHighlighted =
+      this.state.appState.planMode || isBash || trimmed.startsWith('/');
     this.state.ui.requestRender();
   }
 
