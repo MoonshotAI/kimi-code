@@ -58,7 +58,6 @@ export interface PageSample {
   readonly queued: readonly string[];
   readonly wheeled: number;
   readonly searches: number;
-  readonly searching: boolean;
   readonly sends: number;
   readonly rows: readonly SampledRow[];
   readonly areas: readonly SampledArea[];
@@ -327,7 +326,6 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
       queued: [...document.querySelectorAll('.q-stack .q-text')].map((element) => squash(element.textContent)),
       wheeled: Math.round(wheeled),
       searches,
-      searching: visible(document.querySelector('.tsearch-spin')),
       sends,
       rows,
       areas: sampleAreas(),

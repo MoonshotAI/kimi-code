@@ -88,7 +88,6 @@ interface Conversation {
   scrolledFrame: number;
   top: number;
   searchedAt: number;
-  searchedFrame: number;
   last: PageSample | undefined;
   unanswered: { readonly position: number; readonly at: number } | undefined;
   readonly resting: Map<string, { readonly height: number; left: number | undefined }>;
@@ -96,7 +95,7 @@ interface Conversation {
 }
 
 function begin(sample: PageSample): Conversation {
-  return { document: sample.document, path: sample.path, shown: false, blank: false, empty: undefined, members: new Map(), following: sample.following, reading: false, acts: '', movedAt: 0, movedFrame: 0, wheel: undefined, actedAt: 0, arriving: false, scrolledFrame: 0, top: 0, searchedAt: -SEARCH_MS, searchedFrame: 0, last: undefined, unanswered: undefined, resting: new Map(), workedAt: new Map() };
+  return { document: sample.document, path: sample.path, shown: false, blank: false, empty: undefined, members: new Map(), following: sample.following, reading: false, acts: '', movedAt: 0, movedFrame: 0, wheel: undefined, actedAt: 0, arriving: false, scrolledFrame: 0, top: 0, searchedAt: -SEARCH_MS, last: undefined, unanswered: undefined, resting: new Map(), workedAt: new Map() };
 }
 
 const heightOf = (row: SampledRow): number => row.bottom - row.top;
@@ -626,9 +625,7 @@ export function pictureProblems(events: readonly PictureEvent[]): readonly Pictu
       current.movedFrame = sample.frames;
     }
     if (last !== undefined && last.searches !== sample.searches) current.searchedAt = sample.at;
-    const searchOver = last !== undefined && !last.searching && last.searches === sample.searches && sample.frames - current.searchedFrame > QUIET_FRAMES;
-    if (sample.searching || last === undefined || last.searches !== sample.searches || (!searchOver && last.scrollTop !== sample.scrollTop)) current.searchedFrame = sample.frames;
-    if (sample.at - current.searchedAt < SEARCH_MS && !searchOver) {
+    if (sample.at - current.searchedAt < SEARCH_MS) {
       wasFollowing = false;
       current.following = false;
       current.reading = false;
@@ -667,7 +664,7 @@ export function pictureProblems(events: readonly PictureEvent[]): readonly Pictu
       current.workedAt.set(sample.size, sample.at);
     }
     const views = [
-      ...sample.areas.filter(({ name }) => name !== 'conversation').map((area) => ({ ...area, texts: keepTitles(titles, sample, area) })).map(({ name, texts, acts: own }) => ({ name, texts, height: 0, since: [SHARED_ACTS.has(name) ? acts : own, name === 'sidebar' ? '' : sample.path, name === 'input' && sample.size === 0 ? 'empty' : ''].join(' '), finished: true })),
+      ...sample.areas.filter(({ name }) => name !== 'conversation').map((area) => ({ ...area, texts: keepTitles(titles, sample, area) })).map(({ name, texts, acts: own }) => ({ name, texts, height: 0, since: [SHARED_ACTS.has(name) ? acts : own, name === 'sidebar' ? '' : sample.path, name === 'input' && sample.size === 0 ? 'empty' : '', name === 'dock' ? sample.sends : ''].join(' '), finished: true })),
       ...sample.rows.filter((row, at) => row.kind !== 'user' || sample.rows.findIndex(({ kind, text }) => kind === 'user' && text === row.text) === at).map((row) => ({
         name: row.kind === 'user' ? `user ${row.text}` : `row ${row.position}`,
         texts: row.kind === 'user' ? sample.rows.filter(({ kind, text }) => kind === 'user' && text === row.text).flatMap(({ texts }) => texts) : row.texts,
