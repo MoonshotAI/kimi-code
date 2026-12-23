@@ -1,8 +1,8 @@
-import { spawnSync } from 'node:child_process';
-
 import type { IDisposable } from '@moonshot-ai/agent-core-v2';
 import { Disposable } from '@moonshot-ai/agent-core-v2/_base/di/lifecycle';
 import { Emitter, type Event } from '@moonshot-ai/agent-core-v2/_base/event';
+import { killProcessTree, killProcessTreeSync } from '@moonshot-ai/agent-core-v2/os/backends/node-local/processTree';
+import type { ProcessTree } from '@moonshot-ai/agent-core-v2/os/interface/processTree';
 
 import type { HostBrowserRunRequest, HostBrowserSubagentState } from '../../engine/browser/browser-host-contract';
 import type { EngineHost } from '../../engine/engine-host';
@@ -12,49 +12,44 @@ import { createRpcEndpoint, type RpcEndpoint, type RpcPort } from '../../engine/
 import type { ServerLogPayload } from '../../engine/server-log';
 import type { DesktopBrowserHost } from '../browser/browser-host';
 
-const TASKKILL_TIMEOUT_MS = 5_000;
 const STOPPED_SUBAGENT: HostBrowserSubagentState = { running: false, eligible: false };
 const NO_STATE_EVENTS: Event<void> = () => Disposable.None;
 
-export function killProcessTreeSync(pid: number): void {
-  if (process.platform === 'win32') {
-    spawnSync('taskkill', ['/T', '/F', '/PID', String(pid)], { stdio: 'ignore', windowsHide: true, timeout: TASKKILL_TIMEOUT_MS });
-    return;
-  }
-  try {
-    process.kill(-pid, 'SIGKILL');
-  } catch {
-    try {
-      process.kill(pid, 'SIGKILL');
-    } catch {}
-  }
-}
-
 export class TrackedProcessMirror {
-  private pids: readonly number[] = [];
+  private processes: readonly ProcessTree[] = [];
   private readonly changed = new Emitter<void>();
   readonly onDidChange: Event<void> = this.changed.event;
 
-  constructor(private readonly kill: (pid: number) => void = killProcessTreeSync) {}
+  constructor(
+    private readonly killSync: (tree: ProcessTree) => void = killProcessTreeSync,
+    private readonly kill: (tree: ProcessTree) => Promise<void> = killProcessTree,
+  ) {}
 
-  update(pids: readonly number[]): void {
-    this.pids = [...pids];
+  update(processes: readonly ProcessTree[]): void {
+    this.processes = [...processes];
     this.changed.fire();
   }
 
-  current(): readonly number[] {
-    return this.pids;
+  current(): readonly ProcessTree[] {
+    return this.processes;
   }
 
   killAllSync(): void {
-    const pids = this.pids;
-    this.pids = [];
-    for (const pid of pids) {
+    const processes = this.processes;
+    this.processes = [];
+    for (const tree of processes) {
       try {
-        this.kill(pid);
+        this.killSync(tree);
       } catch {}
     }
-    if (pids.length > 0) this.changed.fire();
+    if (processes.length > 0) this.changed.fire();
+  }
+
+  async killAll(): Promise<void> {
+    await Promise.all(this.processes.map(async (tree) => {
+      await this.kill(tree).catch(() => {});
+      this.update(this.processes.filter((entry) => entry !== tree));
+    }));
   }
 }
 
@@ -120,7 +115,7 @@ export function serveMainBridge(port: RpcPort, deps: MainBridgeDeps, processes =
       sessionDeleted: (sessionId) => deps.onSessionDeleted(sessionId),
       log: (level, message) => deps.log[level](message),
       serverLog: (payload) => deps.serverLog(payload),
-      trackedProcesses: (pids) => processes.update(pids),
+      trackedProcesses: (tracked) => processes.update(tracked),
     },
   });
   const availability = browser.onDidChangeAvailability(() => engine.notify('browserAvailability', browser.control.enabled()));
@@ -139,7 +134,11 @@ export function serveMainBridge(port: RpcPort, deps: MainBridgeDeps, processes =
   };
 }
 
-export function createRemoteEngineHost(bridge: MainBridge, address: EngineAddress): EngineHost {
+export interface RemoteEngineHost extends EngineHost {
+  killTrackedProcesses(): Promise<void>;
+}
+
+export function createRemoteEngineHost(bridge: MainBridge, address: EngineAddress): RemoteEngineHost {
   const { engine, processes } = bridge;
   return {
     host: address.host,
@@ -153,9 +152,10 @@ export function createRemoteEngineHost(bridge: MainBridge, address: EngineAddres
       onTrackReady((event, properties) => engine.notify('track', event, properties));
       return { shutdown: () => engine.request('shutdownTelemetry', []) };
     },
-    trackedProcessIds: () => processes.current(),
+    trackedProcesses: () => processes.current(),
     onDidChangeTrackedProcesses: (listener) => processes.onDidChange(listener),
     killTrackedProcessesSync: () => processes.killAllSync(),
+    killTrackedProcesses: () => processes.killAll(),
     close: () => engine.request('close', []),
   };
 }

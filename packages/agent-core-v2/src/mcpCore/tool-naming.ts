@@ -16,6 +16,16 @@ export function qualifyMcpToolName(serverName: string, toolName: string): string
   return `${head}_${hash}`;
 }
 
+const mcpToolServers = new WeakMap<object, string>();
+
+export function rememberMcpToolServer(tool: object, serverName: string): void {
+  mcpToolServers.set(tool, serverName);
+}
+
+export function mcpToolServerOf(tool: unknown): string | undefined {
+  return typeof tool === 'object' && tool !== null ? mcpToolServers.get(tool) : undefined;
+}
+
 function stableHash8(input: string): string {
   let hash = 0x811c9dc5;
   for (let i = 0; i < input.length; i++) {

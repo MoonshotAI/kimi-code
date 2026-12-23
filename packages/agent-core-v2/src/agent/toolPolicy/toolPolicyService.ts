@@ -14,6 +14,8 @@ import { blockedErrorMessage, IManagedPolicyService } from '#/app/managedPolicy/
 import { ISessionToolPolicy } from '#/session/sessionToolPolicy/sessionToolPolicy';
 import { ISessionToolPolicyGate } from '#/session/sessionToolPolicyGate/sessionToolPolicyGate';
 import { SELECT_TOOLS_TOOL_NAME } from '#/features/toolSelect/toolSelect';
+import { toolSelectKey } from '#/features/toolSelect/toolSelectOps';
+import { IAgentStateService } from '#/agent/state/agentState';
 import { isMcpToolName, type ToolSource } from '#/tool/toolContract';
 
 import { TOOLS_SECTION, type ToolsConfig } from './configSection';
@@ -35,6 +37,7 @@ export class AgentToolPolicyService extends Disposable implements IAgentToolPoli
     @IAgentEnvironmentService private readonly environment: IAgentEnvironmentService,
     @AgentToolContribution private readonly contributions: CollectionView<AgentToolContribution>,
     @IManagedPolicyService private readonly managedPolicy: IManagedPolicyService,
+    @IAgentStateService private readonly states: IAgentStateService,
   ) {
     super();
     this.globalPolicy = this.config.get<ToolsConfig | undefined>(TOOLS_SECTION);
@@ -80,7 +83,18 @@ export class AgentToolPolicyService extends Disposable implements IAgentToolPoli
     return disabled !== undefined && !isToolActive({ disallowedTools: disabled }, name, source);
   }
 
+  isToolRetired(name: string, source: ToolSource = 'builtin'): boolean {
+    if (source !== 'builtin') return false;
+    return this.contributions.items.some(
+      (entry) => entry.options.name === name && entry.options.deprecated === true,
+    );
+  }
+
   isToolActive(name: string, source: ToolSource = 'builtin'): boolean {
+    if (this.isToolRetired(name, source)) {
+      if (this.isToolDenied(name, source)) return false;
+      return this.states.get(toolSelectKey).initial?.some((tool) => tool.name === name) === true;
+    }
     if (this.isManagedDisabled(name, source)) return false;
     if (!this.isToolSupported(name, source)) return false;
     const profile = this.profile.data();
@@ -120,6 +134,7 @@ export class AgentToolPolicyService extends Disposable implements IAgentToolPoli
   }
 
   isToolActiveForDisclosure(name: string, source: ToolSource = 'builtin'): boolean {
+    if (this.isToolRetired(name, source)) return false;
     if (this.isManagedDisabled(name, source)) return false;
     if (!this.isToolSupported(name, source)) return false;
     const profile = this.profile.data();
@@ -140,6 +155,7 @@ export class AgentToolPolicyService extends Disposable implements IAgentToolPoli
     name: string,
     source: ToolSource = 'builtin',
   ): boolean {
+    if (this.isToolRetired(name, source)) return false;
     if (this.isManagedDisabled(name, source)) return false;
     if (!this.isToolSupported(name, source)) return false;
     return isToolActiveComposed(

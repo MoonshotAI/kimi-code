@@ -16,7 +16,7 @@ export interface ISessionRequestAttributionService {
   noteActiveRequest(agentId: string, requestId: string | undefined, active?: boolean, source?: { turnId: number; step?: number }): void;
   noteSubagentDispatch(agentId: string, parentAgentId: string, turnId?: number): AgentRequestAttribution;
   noteModel(agentId: string, turnId: number, step: number, model: RequestModel): void;
-  modelStep(agentId: string, turnId: number, step: number): TurnModelStep | undefined;
+  modelStep(agentId: string, turnId: number, step: number): (TurnModelStep & { providerName?: string }) | undefined;
   finishModelSteps(agentId: string, turnId: number): TurnModelStep[] | undefined;
 }
 

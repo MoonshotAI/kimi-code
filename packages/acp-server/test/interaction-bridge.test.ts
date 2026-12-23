@@ -21,11 +21,12 @@ interface FakeSession {
   fire(): void;
 }
 
-function makeFakeSession(): FakeSession {
+function makeFakeSession(getTasks: () => Promise<readonly object[]> = async () => []): FakeSession {
   let listener: ((pending: readonly Interaction[]) => void) | undefined;
   let pending: readonly Interaction[] = [];
   const responses: Array<{ id: string; response: unknown }> = [];
   const handle = {
+    agent: () => ({ getTasks }),
     events: {
       on: (_event: string, l: (payload: readonly Interaction[]) => void) => {
         listener = l;
@@ -142,6 +143,43 @@ describe('AcpInteractionBridge', () => {
 
     expect(session.responses).toEqual([{ id: 'approval-1', response: { decision: 'error', error: 'request_failed' } }]);
     bridge.dispose();
+  });
+
+  describe('when a sub agent asks', () => {
+    const fromAgent = (agentId: string): Interaction => ({
+      ...approvalInteraction,
+      payload: { ...(approvalInteraction.payload as object), agentId },
+    });
+
+    const task = (description: string, agentId = 'agent-1'): object => ({ kind: 'agent', agentId, description });
+
+    async function textsShown(agentId: string, getTasks: () => Promise<readonly object[]>): Promise<string[]> {
+      const session = makeFakeSession(getTasks);
+      const { conn, calls } = makeFakeConn(() => ({ outcome: { outcome: 'selected', optionId: 'approve_once' } }));
+      session.setPending([fromAgent(agentId)]);
+      const bridge = new AcpInteractionBridge(conn, session.handle, SESSION_ID);
+      await flush();
+      bridge.dispose();
+      expect(session.responses).toEqual([{ id: 'approval-1', response: { decision: 'approved', selectedLabel: 'Approve once' } }]);
+      const toolCall = calls[0]?.['toolCall'] as { content: Array<{ content: { text: string } }> };
+      return toolCall.content.map((part) => part.content.text);
+    }
+
+    it('names it by its description on one line', async () => {
+      expect(await textsShown('agent-1', async () => [task('Lint sources', 'agent-2'), task(' Audit\n files ')])).toEqual(['echo hi', 'sub agent · Audit files', 'Requesting approval to run `echo hi`']);
+    });
+
+    it.each([
+      ['is unknown', async () => [task('Lint sources', 'agent-2')]],
+      ['is blank', async () => [task(' \n')]],
+      ['cannot be looked up', async () => { throw new Error('task list unavailable'); }],
+    ])('still asks, naming it by its id, when its description %s', async (_case, getTasks) => {
+      expect(await textsShown('agent-1', getTasks)).toContain('sub agent · agent-1');
+    });
+
+    it('does not mark an approval of the main agent', async () => {
+      expect(await textsShown('main', async () => [task('Audit files', 'main')])).toEqual(['echo hi', 'Requesting approval to run `echo hi`']);
+    });
   });
 
   it('bridges a plan review interaction and preserves the selected plan label', async () => {

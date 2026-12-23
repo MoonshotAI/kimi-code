@@ -264,7 +264,8 @@ function agentSkillServiceView(agent: IAgentScopeHandle): Record<string, unknown
 function agentLoopServiceView(agent: IAgentScopeHandle): Record<string, unknown> {
   const loop = agent.accessor.get(IAgentLoopService);
   return {
-    submit: (input: LegacyPromptPayload) => {
+    submit: async (input: LegacyPromptPayload) => {
+      await loop.ready();
       if (input.rejectIfBusy === true && !loop.canDispatchImmediately()) {
         throw new Error2(ErrorCodes.TURN_AGENT_BUSY, 'another turn is already in progress');
       }

@@ -25,7 +25,6 @@ import {
 } from '../common/survey-popup-config';
 
 const SESSION_RATING_IDLE_MS = 2000;
-const SESSION_INIT_PARENT_TOOL_CALL_ID = 'generate-agents-md';
 const TOWER_WORKER_PROFILE_NAME = 'tower-worker';
 
 export type SessionFact =
@@ -234,7 +233,6 @@ class SessionRatingMountImpl implements SessionRatingMount {
   }
 
   private subagentSpawned(fact: Extract<SessionFact, { kind: 'subagent-spawned' }>): void {
-    if (fact.parentToolCallId === SESSION_INIT_PARENT_TOOL_CALL_ID) return;
     const toolName =
       fact.parentToolCallId === undefined
         ? undefined

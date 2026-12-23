@@ -10,10 +10,10 @@ import {
   quotaUsageRows,
   usagePercent,
   usageSeverity,
-} from '@moonshot-ai/app-core/lib';
+} from '../../core/lib';
 import { track } from '../../lib/track';
-import { PlanUpgradeCard } from '@moonshot-ai/app-components';
-import { Button, Spinner, Tooltip } from '@moonshot-ai/app-ui';
+import { PlanUpgradeCard } from '../../features';
+import { Button, Spinner, Tooltip } from '../../ui';
 
 const props = defineProps<{
   onFetchUsage: () => Promise<ManagedQuotaResult>;
@@ -87,6 +87,11 @@ function money(cents: number, currency: string): string {
 function resetHint(resetAt: string | undefined): string {
   return resetAt === undefined ? '' : formatResetAt(resetAt, t, locale.value);
 }
+
+defineExpose({
+  reload: load,
+  isFreeAccountError,
+});
 </script>
 
 <template>
@@ -177,22 +182,11 @@ function resetHint(resetAt: string | undefined): string {
   </template>
 </template>
 
-<style scoped src="@moonshot-ai/app-components/settings-common.css"></style>
+<style scoped src="../../features/settings/settings-common.css"></style>
 
-<style scoped src="@moonshot-ai/app-components/plan-usage.css"></style>
+<style scoped src="../../features/settings/plan-usage.css"></style>
 
 <style scoped>
-.pu-state {
-  color: var(--color-text-muted);
-  font-size: var(--text-sm);
-}
-.pu-error-text {
-  flex: 1;
-  min-width: 0;
-}
-.pu-empty {
-  color: var(--color-text-faint);
-}
 .pu-legend {
   display: flex;
   align-items: center;

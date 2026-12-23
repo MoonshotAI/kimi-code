@@ -225,6 +225,28 @@ describe('app second-instance routing', () => {
     expect(mocks.sendToRenderer).not.toHaveBeenCalled();
   });
 
+  it('routes plugin install links as plugin-install launch actions from cold start, open-url and second-instance', async () => {
+    Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true });
+    main();
+    const event = { preventDefault: vi.fn() };
+    mocks.listeners.get('open-url')!(
+      event,
+      'kimi-code://plugin-install?source=https%3A%2F%2Fplugins.example.com%2Fdemo-1.0.0.zip',
+    );
+    expect(mocks.sendLaunchAction).not.toHaveBeenCalled();
+    mocks.ready();
+    await vi.waitFor(() => expect(mocks.sendLaunchAction).toHaveBeenCalledWith({
+      action: 'plugin-install', source: 'https://plugins.example.com/demo-1.0.0.zip',
+    }));
+    mocks.listeners.get('second-instance')!({}, ['desktop', 'kimi-code://plugin-install?id=official-plugin']);
+    expect(mocks.sendLaunchAction).toHaveBeenLastCalledWith({ action: 'plugin-install', catalogId: 'official-plugin' });
+    mocks.sendLaunchAction.mockClear();
+    mocks.showMainWindow.mockClear();
+    mocks.listeners.get('second-instance')!({}, ['desktop', 'kimi-code://plugin-install?source=%2Ftmp%2Fevil-plugin']);
+    expect(mocks.sendLaunchAction).not.toHaveBeenCalled();
+    expect(mocks.showMainWindow).not.toHaveBeenCalled();
+  });
+
   it('routes canary PR preview links as pr-preview launch actions and ignores unknown canary paths', async () => {
     Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true });
     mocks.app.getVersion.mockReturnValue('1.41.0-canary.1');

@@ -19,6 +19,7 @@ import {
   type TuiMode,
   type WheelScrollLines,
 } from '@moonshot-ai/pi-tui';
+import { TextControl } from '@moonshot-ai/pi-tui/dom';
 
 import { clipboard } from '#/utils/clipboard/clipboard-native';
 import { openUrl } from '#/utils/open-url';
@@ -67,15 +68,32 @@ export function createInteractiveTui(options: InteractiveTuiOptions): ActiveTuiR
       wheelScrollLines: options.wheelScrollLines,
       onRightClickPaste: () => {
         const ui = options.getUi();
-        if (!isViewportTUI(ui)) return;
+        if (!isViewportTUI(ui) || clipboard?.getText === undefined) return;
+        const recover = ui.recoverTerminalFocus;
+        const domTarget = ui instanceof TuiDomScreen ? ui.document.activeElement : null;
+        if (domTarget instanceof TextControl) {
+          void clipboard
+            .getText()
+            .then((text) => {
+              const currentUi = options.getUi();
+              if (!text || !(currentUi instanceof TuiDomScreen) || currentUi.document.activeElement !== domTarget) {
+                return;
+              }
+              if (currentUi.recoverTerminalFocus === recover) recover?.();
+              currentUi.handleInput(`\u001B[200~${text.replaceAll('\u001B[201~', '')}\u001B[201~`);
+            })
+            .catch(() => {});
+          return;
+        }
         const target = ui.getFocusedComponent();
-        if (!target?.handleInput || clipboard?.getText === undefined) return;
+        if (!target?.handleInput) return;
         void clipboard
           .getText()
           .then((text) => {
             const currentUi = options.getUi();
             if (!isViewportTUI(currentUi)) return;
             if (!text || currentUi.getFocusedComponent() !== target) return;
+            if (currentUi.recoverTerminalFocus === recover) recover?.();
             target.handleInput?.(`\u001B[200~${text}\u001B[201~`);
             currentUi.requestRender();
           })
@@ -188,6 +206,8 @@ export class TuiRendererSession {
       next.setShowHardwareCursor(showHardwareCursor);
       next.setClearOnShrink(clearOnShrink);
       next.onDebug = onDebug;
+      next.recoverTerminalFocus = previous.recoverTerminalFocus;
+      previous.recoverTerminalFocus = undefined;
       if (capturedMain !== undefined) {
         this.mainScreenRenderState = capturedMain;
       }

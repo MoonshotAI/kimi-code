@@ -23,6 +23,7 @@ import type {
 import { classifyLegacySession } from './sessions/classify.js';
 import {
   listBucketSessions,
+  listSessionBuckets,
   readMergedSessionState,
   type LegacySessionRef,
 } from './sessions/source.js';
@@ -84,7 +85,7 @@ export async function detectMigration(opts: { sourcePath: string; skillsSourcePa
 
   const sessionsRoot = sourceSessionsDir(src);
   try {
-    const bucketNames = await readdir(sessionsRoot);
+    const bucketNames = await listSessionBuckets(sessionsRoot);
     for (const bucketName of bucketNames) {
       const bucketPath = join(sessionsRoot, bucketName);
       if (!MD5_HEX_RE.test(bucketName)) {

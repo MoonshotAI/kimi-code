@@ -15,6 +15,7 @@ import { screenLocale, type ScreenAction } from './screens';
 import { getColorScheme } from './ui-state';
 import { stopShellEnvProbe } from '../system/shell-env';
 import { createWindow, reloadMainWindow, reportIfStillRunning, selectSessionInRenderer, sendLaunchAction, sendMenuActionWhenReady, setScreenActionHandler, showMainWindow, showStartupScreen } from '../window/main-window';
+import { closeAllPluginDebugWindows } from '../window/plugin-debug-window';
 import { cancelQuitting, getMainWindow, isQuitConfirmSkipped, markQuitting, sendToRenderer, type MainWindow } from '../window/window-registry';
 import { createTray, destroyTray } from '../shell/tray';
 import { initDockIcon } from '../shell/dock-icon';
@@ -30,6 +31,7 @@ import { initAutoUpdater } from '../release/updater';
 import { isCanaryVersion, isPreviewVersion, windowsAppId } from '../release/release-channel';
 import { parseLaunchArgs } from '../shell/jump-list';
 import { handleDeepLink, extractDeepLink, registerDeepLinkScheme } from './deep-link';
+import type { PluginInstallRequest } from '../../renderer/core/lib/pluginInstallSource';
 import { trackDesktopEvent } from '../diagnostics/track';
 import { reportStartupTiming } from '../diagnostics/startup-milestones';
 import { finalizeWindowLifecycle } from '../window/window-lifecycle';
@@ -86,6 +88,14 @@ function openDeepLinkPrPreview(pr: number): void {
   sendLaunchAction({ action: 'pr-preview', pr });
 }
 
+function openDeepLinkPlugin(url: string): void {
+  sendLaunchAction({ action: 'plugin-deep-link', url });
+}
+
+function openDeepLinkPluginInstall(request: PluginInstallRequest): void {
+  sendLaunchAction({ action: 'plugin-install', ...request });
+}
+
 function routeDeepLink(url: string): void {
   handleDeepLink(
     url,
@@ -94,6 +104,8 @@ function routeDeepLink(url: string): void {
     openDeepLinkWorkspace,
     openDeepLinkSession,
     openDeepLinkPrPreview,
+    openDeepLinkPlugin,
+    openDeepLinkPluginInstall,
   );
 }
 
@@ -212,6 +224,7 @@ export function main(): void {
     log.info('[kimi-desktop] quitting');
     markQuitStarted();
     for (const cleanup of [
+      closeAllPluginDebugWindows,
       destroyBrowserView,
       flushBrowserRecords,
       finalizeWindowLifecycle,

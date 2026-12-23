@@ -757,6 +757,60 @@ describe('OAuthManager.login — slow_down handling', () => {
   });
 });
 
+describe('OAuthManager with a session that can no longer be renewed', () => {
+  function managerWith(stored: TokenInfo | undefined, afterLock: () => Promise<void> = async () => {}) {
+    const storage = new InMemoryStorage();
+    if (stored !== undefined) storage.store.set('kimi-code', stored);
+    const load = storage.load.bind(storage);
+    let loads = 0;
+    storage.load = async (name) => {
+      loads += 1;
+      if (loads === 2) await afterLock();
+      return load(name);
+    };
+    const refreshTokenImpl = vi.fn(async () => makeToken({ accessToken: 'at-renewed', refreshToken: 'rt-renewed' }));
+    const switchWorkspaceImpl = vi.fn(async () => makeToken({ accessToken: 'at-switched' }));
+    const manager = new OAuthManager({ config, storage, now, refreshTokenImpl, switchWorkspaceImpl });
+    return { manager, storage, refreshTokenImpl, switchWorkspaceImpl };
+  }
+
+  it.each([
+    { label: 'nobody is signed in', stored: undefined, message: 'No token for "kimi-code". Run /login to authenticate.' },
+    {
+      label: 'the session has no renewal token',
+      stored: makeToken({ refreshToken: '' }),
+      message: 'Token for "kimi-code" has no refresh_token; re-login required.',
+    },
+  ])('asks to sign in before a workspace switch when $label', async ({ stored, message }) => {
+    const { manager, storage, switchWorkspaceImpl } = managerWith(stored);
+
+    await expect(manager.switchWorkspace({ kind: 'personal' })).rejects.toThrow(
+      expect.objectContaining({ name: 'OAuthUnauthorizedError', message }),
+    );
+    expect(switchWorkspaceImpl).not.toHaveBeenCalled();
+    expect(storage.store.get('kimi-code')).toEqual(stored);
+  });
+
+  it('asks to sign in again when an expired session has no renewal token', async () => {
+    const { manager, refreshTokenImpl } = managerWith(makeToken({ refreshToken: '', expiresAt: currentNow - 1 }));
+
+    await expect(manager.ensureFresh()).rejects.toThrow('Token for "kimi-code" has no refresh_token; re-login required.');
+    expect(refreshTokenImpl).not.toHaveBeenCalled();
+  });
+
+  it('stops renewing when another window was removed from the workspace while this one waited', async () => {
+    const { manager, storage, refreshTokenImpl } = managerWith(makeToken({ expiresAt: currentNow - 1 }), async () => {
+      storage.store.set(
+        'kimi-code',
+        makeToken({ accessToken: '', refreshToken: '', revokedReasonCode: 'REASON_BUSINESS_MEMBER_REMOVED' }),
+      );
+    });
+
+    await expect(manager.ensureFresh()).rejects.toBeInstanceOf(BusinessMembershipRevokedError);
+    expect(refreshTokenImpl).not.toHaveBeenCalled();
+  });
+});
+
 describe('OAuthManager + FileTokenStorage integration', () => {
   let dir: string;
 

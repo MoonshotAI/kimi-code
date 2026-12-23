@@ -75,7 +75,7 @@ function fakeEngine(calls: string[]): EngineHost {
     imageMaxEdgePx: async () => 1568,
     sessionCount: async () => 0,
     wireTelemetry: async () => null,
-    trackedProcessIds: () => [],
+    trackedProcesses: () => [],
     onDidChangeTrackedProcesses: (listener) => changed.event(listener),
     killTrackedProcessesSync: () => { calls.push('engine kills its processes'); },
     close: async () => { calls.push('engine closes'); },

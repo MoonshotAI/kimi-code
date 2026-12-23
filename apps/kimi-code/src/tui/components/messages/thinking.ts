@@ -14,7 +14,7 @@ import { MESSAGE_INDENT, THINKING_PREVIEW_LINES } from '#/tui/constant/rendering
 import { STATUS_BULLET } from '#/tui/constant/symbols';
 import { currentTheme } from '#/tui/theme';
 import type { Elapsed } from '#/tui/types';
-import { renderMessageLines, setBoxChildren } from '#/tui/utils/message-lines';
+import { isWhitespaceCode, renderMessageLines, setBoxChildren } from '#/tui/utils/message-lines';
 import { isRenderCacheEnabled, WidthRenderCache } from '#/tui/utils/render-cache';
 import { elapsedSuffix, shownSeconds, TitleSweep } from './running-title';
 
@@ -39,6 +39,10 @@ export class ThinkingComponent implements DomComponent {
   private readonly ui: TUI | undefined;
   private readonly sweep = new TitleSweep();
   private frameRequest: number | undefined;
+  private disposed = false;
+  private standaloneRendered = false;
+  private elementRequested = false;
+  private elementEverConnected = false;
   private shownAnimation: string | undefined;
   private elapsed: Elapsed | undefined;
   private projectionVersion = 0;
@@ -52,12 +56,18 @@ export class ThinkingComponent implements DomComponent {
   private readonly foldedBox = new Box();
   private styledBodySource: string | undefined;
   private markerBulletShown: boolean | undefined;
+  private bodyRestyle = true;
+  private fullBoxDirty = true;
 
   private detailRoot: Box | undefined;
   private detailTextBlock: TextBlock | undefined;
   private detailEmptyRow: Box | undefined;
+  private styledDetailSource: string | undefined;
+  private detailRestyle = false;
 
+  private trimmedCache: { raw: string; trimmed: string } | undefined;
   private wrappedCache: { width: number; source: string; styled: boolean; lines: string[] } | undefined;
+  private liveTailCache: { width: number; source: string; lines: string[] } | undefined;
   private readonly renderCache = new WidthRenderCache();
   private rowDetailCache: { width: number; lines: string[] } | undefined;
 
@@ -101,9 +111,9 @@ export class ThinkingComponent implements DomComponent {
       }),
     );
 
-    this.syncElement(true);
     if (mode === 'live') {
-      this.startFrames();
+      this.sweep.start(performance.now(), true);
+      this.scheduleFrame();
     }
   }
 
@@ -115,7 +125,11 @@ export class ThinkingComponent implements DomComponent {
   invalidate(): void {
     this.markRenderDirty();
     this.wrappedCache = undefined;
-    this.syncElement(true);
+    this.liveTailCache = undefined;
+    this.bodyRestyle = true;
+    this.detailRestyle = true;
+    this.fullBoxDirty = true;
+    this.syncActiveViews();
   }
 
   setText(text: string): void {
@@ -124,7 +138,9 @@ export class ThinkingComponent implements DomComponent {
     this.text = shown;
     this.markRenderDirty();
     this.wrappedCache = undefined;
-    this.syncElement(false);
+    this.liveTailCache = undefined;
+    this.fullBoxDirty = true;
+    this.syncActiveViews();
   }
 
   private styled(text: string): string {
@@ -136,8 +152,10 @@ export class ThinkingComponent implements DomComponent {
     this.projectionVersion += 1;
     this.mode = 'finalized';
     this.markRenderDirty();
+    this.liveTailCache = undefined;
+    this.fullBoxDirty = true;
     this.stopFrames();
-    this.syncElement(false);
+    this.syncActiveViews();
   }
 
   get thinkingElapsed(): Elapsed | undefined {
@@ -149,6 +167,7 @@ export class ThinkingComponent implements DomComponent {
   }
 
   dispose(): void {
+    this.disposed = true;
     this.stopFrames();
   }
 
@@ -156,14 +175,15 @@ export class ThinkingComponent implements DomComponent {
     if (this.expanded === expanded) return;
     this.expanded = expanded;
     this.markRenderDirty();
-    this.syncTreeChildren();
+    this.syncActiveViews();
   }
 
   setFinishedForm(form: FinishedThinkingForm): void {
     if (sameFinishedForm(this.finishedForm, form)) return;
     this.finishedForm = form;
     this.markRenderDirty();
-    this.syncElement(false);
+    this.fullBoxDirty = true;
+    this.syncActiveViews();
   }
 
   hasHiddenContent(): boolean {
@@ -179,8 +199,12 @@ export class ThinkingComponent implements DomComponent {
   }
 
   setLayoutWidth(width: number): void {
-    this.shownWidth = Math.max(1, width);
-    this.syncTreeChildren();
+    const next = Math.max(1, width);
+    if (next === this.shownWidth) return;
+    this.shownWidth = next;
+    if (this.isElementActive()) {
+      this.syncTreeChildren();
+    }
   }
 
   rowDetailElement(): Box {
@@ -190,17 +214,27 @@ export class ThinkingComponent implements DomComponent {
       const empty = new Box();
       empty.style.height = 1;
       this.detailEmptyRow = empty;
-      this.syncDetailElement();
     }
+    this.syncDetailElement();
     return this.detailRoot;
   }
 
   [DOM_ELEMENT](): Box {
+    this.elementRequested = true;
+    if (this.element.isConnected) this.elementEverConnected = true;
+    this.syncTreeChildren();
+    if (this.mode === 'live') {
+      this.scheduleFrame();
+    }
     return this.element;
   }
 
   render(width: number): string[] {
     if (width > 0) this.shownWidth = width;
+    if (this.mode === 'live') {
+      this.standaloneRendered = true;
+      this.scheduleFrame();
+    }
     return this.renderCache.render(width, (safeWidth) => [
       '',
       ...renderMessageLines(this.formAt(safeWidth), safeWidth, MESSAGE_INDENT.length),
@@ -222,15 +256,35 @@ export class ThinkingComponent implements DomComponent {
   }
 
   private bodySource(): string {
-    return this.mode === 'live' || this.finishedForm.kind === 'opened'
-      ? trimTrailingBlankLines(this.text)
-      : this.text;
+    if (this.mode !== 'live' && this.finishedForm.kind !== 'opened') {
+      return this.text;
+    }
+    if (this.trimmedCache?.raw === this.text) {
+      return this.trimmedCache.trimmed;
+    }
+    const trimmed = trimTrailingBlankLines(this.text);
+    this.trimmedCache = { raw: this.text, trimmed };
+    return trimmed;
   }
 
-  private syncElement(restyle: boolean): void {
+  private isElementActive(): boolean {
+    if (this.element.isConnected) this.elementEverConnected = true;
+    return this.elementRequested && (this.element.isConnected || !this.elementEverConnected);
+  }
+
+  private syncActiveViews(): void {
+    if (this.isElementActive()) {
+      this.syncTreeChildren();
+    }
+    if (this.detailRoot !== undefined && (this.expanded || this.detailRoot.isConnected)) {
+      this.syncDetailElement();
+    }
+  }
+
+  private ensureFullBoxSynced(): Box {
     const showBullet =
       this.mode === 'finalized' && this.finishedForm.kind === 'standalone' && this.showMarker;
-    if (restyle || this.markerBulletShown !== showBullet) {
+    if (this.bodyRestyle || this.markerBulletShown !== showBullet) {
       this.markerBulletShown = showBullet;
       this.markerBlock.replaceChildren(
         ...(showBullet ? spansFromAnsi(currentTheme.fg('textDim', STATUS_BULLET)) : [MESSAGE_INDENT]),
@@ -238,21 +292,21 @@ export class ThinkingComponent implements DomComponent {
     }
 
     const source = this.bodySource();
-    if (restyle || this.styledBodySource !== source) {
+    if (this.bodyRestyle || this.styledBodySource !== source) {
       this.styledBodySource = source;
       this.bodyBlock.replaceChildren(...(source.length > 0 ? spansFromAnsi(this.styled(source)) : []));
     }
+    this.bodyRestyle = false;
 
-    if (this.detailRoot !== undefined) {
-      this.syncDetailElement();
+    if (this.fullBoxDirty) {
+      this.fullBoxDirty = false;
+      const hasHeader = this.mode === 'live' || this.finishedForm.kind === 'opened';
+      setBoxChildren(
+        this.fullBox,
+        hasHeader ? (source.length > 0 ? [this.headerBox, this.bodyRow] : [this.headerBox]) : [this.bodyRow],
+      );
     }
-
-    const hasHeader = this.mode === 'live' || this.finishedForm.kind === 'opened';
-    setBoxChildren(
-      this.fullBox,
-      hasHeader ? (source.length > 0 ? [this.headerBox, this.bodyRow] : [this.headerBox]) : [this.bodyRow],
-    );
-    this.syncTreeChildren();
+    return this.fullBox;
   }
 
   private syncDetailElement(): void {
@@ -260,6 +314,9 @@ export class ThinkingComponent implements DomComponent {
     const block = this.detailTextBlock;
     const empty = this.detailEmptyRow;
     if (root === undefined || block === undefined || empty === undefined) return;
+    if (!this.detailRestyle && this.styledDetailSource === this.text) return;
+    this.detailRestyle = false;
+    this.styledDetailSource = this.text;
     if (this.text.length > 0) {
       block.replaceChildren(...spansFromAnsi(this.styled(this.text)));
       setBoxChildren(root, [block]);
@@ -274,7 +331,7 @@ export class ThinkingComponent implements DomComponent {
   }
 
   private formAt(width: number): Box {
-    return !this.expanded && this.hidesLinesAt(width) ? this.foldedBox : this.fullBox;
+    return !this.expanded && this.hidesLinesAt(width) ? this.foldedBox : this.ensureFullBoxSynced();
   }
 
   private hidesLinesAt(width: number): boolean {
@@ -285,8 +342,15 @@ export class ThinkingComponent implements DomComponent {
         : THINKING_PREVIEW_LINES + FINALIZED_FOLD_HINT_ROWS;
     const source = this.bodySource();
     if (source.length === 0) return false;
-    if (countHardLines(source) > threshold) return true;
+    if (hasMoreHardLinesThan(source, threshold)) return true;
     const contentWidth = Math.max(1, width - MESSAGE_INDENT.length);
+    const initialBudget = (threshold + 2) * contentWidth * 2;
+    for (let limit = initialBudget; limit < source.length; limit *= 4) {
+      const probe = sliceSafePrefix(source, limit);
+      if (renderWrappedLines(contentWidth, probe, false).length >= threshold + 2) {
+        return true;
+      }
+    }
     return this.wrappedLinesAt(contentWidth, source).length > threshold;
   }
 
@@ -301,15 +365,26 @@ export class ThinkingComponent implements DomComponent {
     ) {
       return cached.lines;
     }
-    const block = new TextBlock();
-    block.append(...(styled ? spansFromAnsi(this.styled(source)) : [source]));
-    const lines = renderElementToAnsiLines(block, contentWidth);
+    const lines = renderWrappedLines(contentWidth, styled ? this.styled(source) : source, styled);
     this.wrappedCache = { width: contentWidth, source, styled, lines };
+    return lines;
+  }
+
+  private liveTailWrappedLinesAt(contentWidth: number, source: string): string[] {
+    if (source.length === 0) return [];
+    const tailSource = tailHardLines(source, THINKING_PREVIEW_LINES);
+    const cached = this.liveTailCache;
+    if (cached !== undefined && cached.width === contentWidth && cached.source === tailSource) {
+      return cached.lines;
+    }
+    const lines = renderWrappedLines(contentWidth, this.styled(tailSource), true);
+    this.liveTailCache = { width: contentWidth, source: tailSource, lines };
     return lines;
   }
 
   private renderHeaderLine(width: number): string {
     if (this.mode === 'live') {
+      this.scheduleFrame();
       const paint = this.sweep.painter();
       const title =
         paint(STATUS_BULLET, 0) +
@@ -326,7 +401,7 @@ export class ThinkingComponent implements DomComponent {
   private renderFoldedLines(width: number): string[] {
     const contentWidth = Math.max(1, width - MESSAGE_INDENT.length);
     if (this.mode === 'live') {
-      const streamed = this.wrappedLinesAt(contentWidth, this.bodySource());
+      const streamed = this.liveTailWrappedLinesAt(contentWidth, this.bodySource());
       const visibleLines =
         streamed.length > THINKING_PREVIEW_LINES
           ? streamed.slice(streamed.length - THINKING_PREVIEW_LINES)
@@ -355,13 +430,15 @@ export class ThinkingComponent implements DomComponent {
     return truncated;
   }
 
-  private startFrames(): void {
-    if (this.ui === undefined || this.frameRequest !== undefined) return;
-    this.sweep.start(performance.now(), true);
-    this.frameRequest = this.ui.requestAnimationFrame(this.onFrame);
+  private scheduleFrame(): void {
+    if (this.disposed || this.mode !== 'live' || this.ui === undefined) return;
+    this.frameRequest ??= this.ui.requestAnimationFrame(this.onFrame);
   }
 
   private readonly onFrame = (time: number): void => {
+    this.frameRequest = undefined;
+    if (this.disposed || this.mode !== 'live') return;
+    if (!this.element.isConnected && !this.standaloneRendered) return;
     this.sweep.advance(time, visibleWidth(STATUS_BULLET + LIVE_LABEL), true);
     const shown = `${this.sweep.frameKey}|${String(shownSeconds(this.startedAtMs, Date.now()))}`;
     if (shown !== this.shownAnimation) {
@@ -369,7 +446,7 @@ export class ThinkingComponent implements DomComponent {
       this.markRenderDirty();
       this.ui?.requestRender();
     }
-    this.frameRequest = this.ui?.requestAnimationFrame(this.onFrame);
+    this.scheduleFrame();
   };
 
   private stopFrames(): void {
@@ -379,12 +456,45 @@ export class ThinkingComponent implements DomComponent {
   }
 }
 
-function countHardLines(text: string): number {
+function renderWrappedLines(contentWidth: number, text: string, styled: boolean): string[] {
+  const block = new TextBlock();
+  block.append(...(styled ? spansFromAnsi(text) : [text]));
+  return renderElementToAnsiLines(block, contentWidth);
+}
+
+function hasMoreHardLinesThan(text: string, threshold: number): boolean {
   let lines = 1;
-  for (let i = 0; i < text.length; i++) {
-    if (text.charCodeAt(i) === 10) lines++;
+  let searchFrom = 0;
+  while (searchFrom < text.length) {
+    const nl = text.indexOf('\n', searchFrom);
+    if (nl < 0) return false;
+    lines += 1;
+    if (lines > threshold) return true;
+    searchFrom = nl + 1;
   }
-  return lines;
+  return false;
+}
+
+function tailHardLines(source: string, maxHardLines: number): string {
+  let pos = source.length;
+  for (let count = 0; count < maxHardLines; count++) {
+    if (pos <= 0) return source;
+    const nl = source.lastIndexOf('\n', pos - 1);
+    if (nl < 0) return source;
+    pos = nl;
+  }
+  return source.slice(pos + 1);
+}
+
+function sliceSafePrefix(text: string, limit: number): string {
+  if (limit >= text.length) return text;
+  const lastCode = text.charCodeAt(limit - 1);
+  const nextCode = text.charCodeAt(limit);
+  const end =
+    lastCode >= 0xd800 && lastCode <= 0xdbff && nextCode >= 0xdc00 && nextCode <= 0xdfff
+      ? limit + 1
+      : limit;
+  return text.slice(0, end);
 }
 
 function blankAsEmpty(text: string): string {
@@ -392,10 +502,33 @@ function blankAsEmpty(text: string): string {
 }
 
 function trimTrailingBlankLines(text: string): string {
-  const lines = text.split(/\r\n|\r|\n/);
-  let end = lines.length;
-  while (end > 0 && (lines[end - 1] ?? '').trim() === '') end--;
-  return lines.slice(0, end).join('\n');
+  let lineBreakPos = text.length;
+  let index = text.length - 1;
+  while (index >= 0) {
+    const code = text.charCodeAt(index);
+    if (code === 10) {
+      if (index > 0 && text.charCodeAt(index - 1) === 13) {
+        lineBreakPos = index - 1;
+        index -= 2;
+      } else {
+        lineBreakPos = index;
+        index -= 1;
+      }
+      continue;
+    }
+    if (code === 13) {
+      lineBreakPos = index;
+      index -= 1;
+      continue;
+    }
+    if (isWhitespaceCode(code)) {
+      index -= 1;
+      continue;
+    }
+    const trimmed = text.slice(0, lineBreakPos);
+    return trimmed.indexOf('\r') >= 0 ? trimmed.replaceAll(/\r\n|\r/g, '\n') : trimmed;
+  }
+  return '';
 }
 
 function sameFinishedForm(left: FinishedThinkingForm, right: FinishedThinkingForm): boolean {

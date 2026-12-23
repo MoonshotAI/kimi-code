@@ -37,6 +37,17 @@ import {
   type ManagedQuota,
 } from './managed-usage';
 import {
+  fetchManagedQuotaResetCardEligibility,
+  fetchManagedQuotaResetCards,
+  fetchManagedQuotaResetCardUse,
+  kimiCodeQuotaResetCardEligibilityUrl,
+  kimiCodeQuotaResetCardsUrl,
+  kimiCodeQuotaResetCardUseUrl,
+  type ManagedQuotaResetCardEligibilityResult,
+  type ManagedQuotaResetCardsResult,
+  type ManagedQuotaResetCardUseResult,
+} from './managed-quota-reset-cards';
+import {
   fetchManagedAccountProfile,
   fetchManagedWorkspaces,
   kimiCodeWorkspacesUrl,
@@ -114,6 +125,17 @@ export type AuthManagedUsageResult =
   | FetchManagedUsageError;
 
 export type AuthManagedUserInfoResult = ManagedUserInfoResult;
+
+export interface KimiOAuthQuotaResetCardsOptions {
+  readonly oauthRef?: KimiOAuthTokenRef | undefined;
+  readonly baseUrl?: string | undefined;
+  readonly language?: string | undefined;
+}
+
+export interface KimiOAuthQuotaResetCardsListOptions extends KimiOAuthQuotaResetCardsOptions {
+  readonly pageSize?: number | undefined;
+  readonly pageToken?: string | undefined;
+}
 
 export interface KimiOAuthWorkspaceOptions {
   readonly oauthRef?: KimiOAuthTokenRef;
@@ -569,6 +591,59 @@ export class KimiOAuthToolkit<TConfig = unknown> {
       if (result.kind === 'error') return result;
       return { kind: 'ok', userInfo: result.userInfo };
     });
+  }
+
+  async listQuotaResetCards(
+    providerName?: string,
+    options: KimiOAuthQuotaResetCardsListOptions = {},
+  ): Promise<ManagedQuotaResetCardsResult> {
+    return this.withManagedAccessToken(providerName, options, (accessToken) =>
+      fetchManagedQuotaResetCards(
+        kimiCodeQuotaResetCardsUrl(options.baseUrl, {
+          pageSize: options.pageSize,
+          pageToken: options.pageToken,
+        }),
+        accessToken,
+        {
+          ...this.managedRequestInit(),
+          ...(options.language !== undefined ? { language: options.language } : {}),
+        },
+      ),
+    );
+  }
+
+  async getQuotaResetCardEligibility(
+    cardId: string,
+    providerName?: string,
+    options: KimiOAuthQuotaResetCardsOptions = {},
+  ): Promise<ManagedQuotaResetCardEligibilityResult> {
+    return this.withManagedAccessToken(providerName, options, (accessToken) =>
+      fetchManagedQuotaResetCardEligibility(
+        kimiCodeQuotaResetCardEligibilityUrl(cardId, options.baseUrl),
+        accessToken,
+        {
+          ...this.managedRequestInit(),
+          ...(options.language !== undefined ? { language: options.language } : {}),
+        },
+      ),
+    );
+  }
+
+  async useQuotaResetCard(
+    cardId: string,
+    providerName?: string,
+    options: KimiOAuthQuotaResetCardsOptions = {},
+  ): Promise<ManagedQuotaResetCardUseResult> {
+    return this.withManagedAccessToken(providerName, options, (accessToken) =>
+      fetchManagedQuotaResetCardUse(
+        kimiCodeQuotaResetCardUseUrl(cardId, options.baseUrl),
+        accessToken,
+        {
+          ...this.managedRequestInit(),
+          ...(options.language !== undefined ? { language: options.language } : {}),
+        },
+      ),
+    );
   }
 
   managerFor(

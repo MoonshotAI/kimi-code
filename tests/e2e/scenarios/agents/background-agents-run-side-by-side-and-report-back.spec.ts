@@ -25,14 +25,14 @@ scenario(
     await product.send('Audit the workspace and lint it with two helpers.');
     await product.expectReply('Started two helpers.');
     await model.hold('lint working').reached();
-    await product.expectApproval({ name: 'Bash', target: command });
+    await product.expectApproval({ name: 'Bash', target: command, from: audit.description });
     await workspace.expectMissing('audit.txt');
 
     model.hold('lint working').release();
     const lintReported = await model.hold('lint reported').reached();
     model.hold('lint reported').release();
     await product.expectReply('The lint helper reported no findings.');
-    await product.expectApproval({ name: 'Bash', target: command });
+    await product.expectApproval({ name: 'Bash', target: command, from: audit.description });
 
     await product.approve();
     const auditReported = await model.hold('audit reported').reached();

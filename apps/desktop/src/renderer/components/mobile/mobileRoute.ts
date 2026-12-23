@@ -1,4 +1,4 @@
-import { readSessionIdFromLocation, stripRcDevicePrefix } from '@moonshot-ai/app-core/lib';
+import { readSessionIdFromLocation, stripRcDevicePrefix } from '../../core/lib';
 
 export type MobileTabKey = 'sessions' | 'projects' | 'devices';
 

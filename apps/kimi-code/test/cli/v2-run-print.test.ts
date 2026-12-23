@@ -228,6 +228,7 @@ function makeFakeHarness(toolUpdates = false) {
     [
       IAgentLoopService,
       {
+        ready: vi.fn(async () => {}),
         setModel: vi.fn(async () => ({ model: 'k2' })),
         getModel: () => 'k2',
         rawHistory: () => [],

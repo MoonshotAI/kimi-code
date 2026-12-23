@@ -232,12 +232,19 @@ export { parseAgentFileText } from '#/project/projectAgentProfileLoader/internal
 export { resolveAgentPath } from '#/project/projectAgentProfileLoader/internal/paths';
 export * from '#/project/projectAgentProfileLoader/userAgentProfileLoader';
 export * from '#/project/projectAgentProfileLoader/userAgentProfileLoaderService';
+export * from '#/features/plugin/app/flag';
+import '#/features/plugin/app/flag';
+export * from '#/features/plugin/app/uiContract';
+export * from '#/features/plugin/app/uiGovernance';
+export * from '#/features/plugin/app/runtimeTools';
 export * from '#/features/plugin/app/types';
 export * from '#/features/plugin/app/availability';
 export * from '#/features/plugin/app/commands';
 export * from '#/features/plugin/app/manifest';
 export * from '#/features/plugin/app/store';
+export * from '#/features/plugin/app/subpath';
 export * from '#/features/plugin/app/source';
+export * from '#/features/plugin/app/git-resolver';
 export * from '#/features/plugin/app/github-resolver';
 export * from '#/features/plugin/app/archive';
 export * from '#/features/plugin/app/manager';
@@ -329,10 +336,17 @@ export * from '#/features/plan/planService';
 export * from '#/features/fileHistory/fileHistory';
 export * from '#/features/fileHistory/fileHistoryOps';
 export * from '#/features/fileHistory/fileHistoryService';
+export {
+  HOOK_EVENT_TYPES,
+  type HookEventType,
+  type HookDef,
+  type HookResult as ExternalHookResult,
+} from '#/features/externalHooks/internal/types';
 export * from '#/features/externalHooks/configSection';
 export * from '#/features/externalHooks/hookConfig';
 export * from '#/features/externalHooks/app/externalHooksRunner';
 export * from '#/features/externalHooks/app/externalHooksRunnerService';
+export { isSafeLinearHookMatcher, MAX_HOOK_MATCHER_LENGTH } from '#/features/externalHooks/internal/matchHooks';
 export * from '#/features/externalHooks/session/sessionExternalHooks';
 export * from '#/features/externalHooks/session/sessionExternalHooksService';
 export * from '#/features/externalHooks/agent/agentExternalHooks';
@@ -682,6 +696,7 @@ export * from '#/agent/permissionRules/projectPermissionRules';
 export * from '#/agent/permissionRules/projectPermissionRulesService';
 export * from '#/features/plugin/agent/pluginCommand/pluginCommand';
 export * from '#/features/plugin/agent/pluginCommand/pluginCommandService';
+export * from '#/features/plugin/agent/pluginDevMode';
 export * from '#/agent/profile/errors';
 export * from '#/agent/profile/missingModel';
 export * from '#/agent/profile/profile';
@@ -720,7 +735,6 @@ export * from '#/agent/toolExecutor/toolExecutor';
 export * from '#/agent/toolExecutor/toolExecutorService';
 export * from '#/agent/toolExecutor/toolResultPipeline';
 export * from '#/agent/toolExecutor/toolResultPipelineService';
-export * from '#/agent/toolResultTruncation/toolResultTruncation';
 export { IAgentToolActivationService } from '#/agent/toolActivation/toolActivation';
 export { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 export { AgentToolContribution } from '#/agent/toolRegistry/toolContribution';
