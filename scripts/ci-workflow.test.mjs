@@ -12,7 +12,7 @@ const jobsOf = file => parse(readFileSync(new URL(`../.github/workflows/${file}`
 function typecheck(t, broken) {
   const root = mkdtempSync(join(tmpdir(), 'ci-typecheck-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
-  for (const folder of ['packages/alpha', 'packages/app-ui', 'packages/beta', 'apps/kimi-code', 'tests/scenarios', 'tests/e2e']) {
+  for (const folder of ['packages/alpha', 'apps/desktop', 'packages/beta', 'apps/kimi-code', 'tests/scenarios', 'tests/e2e']) {
     mkdirSync(join(root, folder), { recursive: true });
     writeFileSync(join(root, folder, 'tsconfig.json'), '{}');
   }

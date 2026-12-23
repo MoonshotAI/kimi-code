@@ -21,7 +21,7 @@
 
 - 切换模型、改思考强度对缓存前缀的影响：`cache/switching-to-another-model-and-back-keeps-the-prefix`、`cache/thinking-effort-change-breaks-only-the-model-settings`。
 - 配置里的模型被删掉后打开会话：`config/session-whose-model-was-removed-reopens`。
-- 添加服务商表单的校验（名字、密钥、地址、上下文大小）和改名只改显示名、不改服务商 ID：`packages/app-core/test/providerForm.test.ts`。
+- 添加服务商表单的校验（名字、密钥、地址、上下文大小）和改名只改显示名、不改服务商 ID：`apps/desktop/tests/renderer/core/providerForm.test.ts`。
 
 ## 红了先看
 

@@ -1,14 +1,14 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Badge, Button, Icon } from '@moonshot-ai/app-ui';
-import { requestPluginDetailsFocus, usePlugins } from '@moonshot-ai/app-client/composables';
+import { Badge, Button, Icon } from '../../ui';
+import { requestPluginDetailsFocus, usePlugins } from '../../client/composables';
 import {
   canTogglePluginDebugDevTools,
   reloadPluginSandbox,
   togglePluginDebugDevTools,
   useUiPlugins,
-} from '@moonshot-ai/app-client/plugins';
+} from '../../client/plugins';
 
 const props = defineProps<{
   pluginId: string;

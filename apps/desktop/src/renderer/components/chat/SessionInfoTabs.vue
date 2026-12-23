@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { computed, inject } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Favicon, Icon } from '@moonshot-ai/app-ui';
-import { ICONS, type IconName } from '@moonshot-ai/app-ui/icons';
-import { panelApiKey, panelRegistry, type PanelLauncherType } from '@moonshot-ai/app-client/panel';
-import type { PanelTab } from '@moonshot-ai/app-client/composables';
-import { useUiPlugins, type UiPluginPanelEntry } from '@moonshot-ai/app-client/plugins';
+import { Favicon, Icon } from '../../ui';
+import { ICONS, type IconName } from '../../ui/icons/icons';
+import { panelApiKey, panelRegistry, type PanelLauncherType } from '../../client/panel';
+import type { PanelTab } from '../../client/composables';
+import { useUiPlugins, type UiPluginPanelEntry } from '../../client/plugins';
 import type { PanelLauncherItem } from '../../lib/panelLauncher';
 import { resolvePluginIcon, useFailedIconUrls } from '../../composables/usePluginIcons';
 

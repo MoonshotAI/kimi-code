@@ -11,7 +11,7 @@ import * as control from '../../../src/main/browser/browser-control';
 import * as sites from '../../../src/main/browser/browser-sites';
 import { cancelBrowserDialog, configureBrowserDialogs, hasPendingBrowserEvents, pushBrowserNotice, listBrowserDialogHistory, listBrowserDialogs, resetBrowserDialogsForTest, respondBrowserDialog, takeBrowserDialogRecords, takeBrowserNotices } from '../../../src/main/browser/browser-dialogs';
 import { installBrowserPageDialogs, watchBrowserNavigationRequests } from '../../../src/main/browser/browser-page-dialogs';
-import { browserEn } from '@moonshot-ai/app-i18n/browser';
+import { browserEn } from '../../../src/renderer/i18n/browser';
 import { BROWSER_ANNOTATION_WORLD } from '../../../src/main/browser/browser-annotation-script';
 import { BROWSER_LINK_CLICK_QUERY_TIMEOUT_MS, browserLinkClickedScript, browserLinkClickTrackingScript } from '../../../src/main/browser/browser-link-click-script';
 
