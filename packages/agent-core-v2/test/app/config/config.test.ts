@@ -3995,6 +3995,25 @@ describe('ConfigService persistence guards', () => {
     disposables.dispose();
   });
 
+  it('points at the line and column of a syntax error, on startup and after a failed save', async () => {
+    const { config, disposables, storage } = await createGuardedConfig('[thinking]\nenabled = true\n\n[providers.acme]\ntype = openai\n');
+    const syntaxErrors = () => config.diagnostics().filter((item) => item.severity === 'error').map((item) => item.message);
+    const expected = (line: number, column: number) =>
+      expect.stringMatching(new RegExp(`^Failed to parse .*config\\.toml: Invalid TOML document: .+ \\(line ${line}, column ${column}\\)$`));
+
+    expect(syntaxErrors()).toEqual([expected(5, 8)]);
+
+    await overwrite(storage, '[thinking]\nenabled = true\n');
+    await config.reload();
+    expect(syntaxErrors()).toEqual([]);
+
+    await overwrite(storage, '[thinking]\nenabled = yes\n');
+    await expectPersistBlocked(config.set(THINKING_SECTION, { enabled: false }));
+    expect(syntaxErrors()).toEqual([expected(2, 11)]);
+
+    disposables.dispose();
+  });
+
   it('keeps last-known-good values when a reload hits a broken file, and recovers after the file is fixed', async () => {
     const { config, disposables, storage } = await createGuardedConfig(
       '[providers.acme]\ntype = "openai"\napi_key = "sk-acme"\n',
