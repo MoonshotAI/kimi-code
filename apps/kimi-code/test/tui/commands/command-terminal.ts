@@ -152,7 +152,7 @@ export async function openCommandTerminal(
       tui.handleUserInput(text);
     },
     press: (key) => {
-      state.editor.handleInput(key);
+      state.editor.handleInput?.(key);
     },
     answer: async (question, ...keys) => {
       await eventually(() => { expect(dialog()).toContain(question); });

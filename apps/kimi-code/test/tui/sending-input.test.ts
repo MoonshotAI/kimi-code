@@ -228,7 +228,7 @@ describe('a shell command typed with !', () => {
     const { live } = await start({ runShellCommand, cancelShellCommand });
 
     type(live, '!sleep 100');
-    live.state.editor.handleInput(ESC);
+    live.state.editor.handleInput?.(ESC);
 
     await vi.waitFor(() => {
       expect(live.screen()).toContain('Failed to cancel shell command: it is gone');
@@ -250,11 +250,11 @@ describe('keys pressed in the prompt', () => {
     startTurn(live);
     live.state.editor.setText('half a thought');
 
-    live.state.editor.handleInput(CTRL_C);
+    live.state.editor.handleInput?.(CTRL_C);
     expect(live.state.editor.getText()).toBe('');
     expect(session.cancel).not.toHaveBeenCalled();
 
-    live.state.editor.handleInput(CTRL_C);
+    live.state.editor.handleInput?.(CTRL_C);
     expect(session.cancel).toHaveBeenCalledOnce();
   });
 
@@ -264,16 +264,16 @@ describe('keys pressed in the prompt', () => {
     const cancel = vi.fn();
     tui.cancelInFlight = cancel;
 
-    live.state.editor.handleInput(CTRL_C);
+    live.state.editor.handleInput?.(CTRL_C);
     expect(cancel).toHaveBeenCalledOnce();
     expect(tui.cancelInFlight).toBeUndefined();
     expect(live.statusLine()).not.toContain('again to exit');
 
     live.state.editor.setText('draft');
-    live.state.editor.handleInput(CTRL_C);
+    live.state.editor.handleInput?.(CTRL_C);
     expect(live.state.editor.getText()).toBe('');
     expect(requestExit).not.toHaveBeenCalled();
-    live.state.editor.handleInput(CTRL_C);
+    live.state.editor.handleInput?.(CTRL_C);
     expect(requestExit).toHaveBeenCalledOnce();
     expect(cancel).toHaveBeenCalledOnce();
   });
@@ -290,7 +290,7 @@ describe('keys pressed in the prompt', () => {
     tui.setAppState(appState);
     live.state.editor.setText(`also check ${image.placeholder}`);
 
-    live.state.editor.handleInput(CTRL_S);
+    live.state.editor.handleInput?.(CTRL_S);
 
     expect(live.screen()).toContain(message);
     expect(live.state.editor.getText()).toBe(`also check ${image.placeholder}`);
@@ -354,7 +354,7 @@ describe('keys pressed in the prompt', () => {
     const restart = vi.spyOn(live.state.ui, 'start').mockImplementation(() => {});
     live.state.editor.setText('a long prompt');
 
-    live.state.editor.handleInput(CTRL_G);
+    live.state.editor.handleInput?.(CTRL_G);
 
     await vi.waitFor(() => {
       expect(live.screen()).toContain('External editor failed: vim exited with code 1');
