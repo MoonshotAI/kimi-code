@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import * as nativePath from 'node:path';
 import { join } from 'node:path';
@@ -81,11 +81,9 @@ describe('file changes from agents working at the same time', () => {
     let markLookedUp!: () => void;
     const lookedUpFile = new Promise<void>((resolve) => { markLookedUp = resolve; });
     fs.realpath = async (path) => {
-      try {
-        return await realpath(path);
-      } finally {
-        markLookedUp();
-      }
+      const resolved = await realpath(path);
+      markLookedUp();
+      return resolved;
     };
     return { tools: agent(fs), lookedUpFile };
   }
@@ -138,6 +136,25 @@ describe('file changes from agents working at the same time', () => {
     await Promise.all([firstResult, secondResult]);
 
     expect(await readFile(file, 'utf8')).toBe('ONE\nTWO\n');
+  });
+
+  it.skipIf(process.platform === 'win32')('keeps both writes when one agent creates the file through a linked directory', async () => {
+    await mkdir(join(dir, 'real'));
+    await symlink(join(dir, 'real'), join(dir, 'linked'));
+    const first = agentHeldBeforeWriting();
+    const firstResult = runNativeTool(first.tools.write, {
+      args: { path: join(dir, 'linked', 'new.txt'), content: 'one\n' },
+    });
+    await first.reached;
+    const second = agentReportingItsTurn();
+    const secondResult = runNativeTool(second.tools.write, {
+      args: { path: join(dir, 'real', 'new.txt'), content: 'two\n', mode: 'append' },
+    });
+    await Promise.race([second.lookedUpFile, secondResult]);
+    first.release();
+    await Promise.all([firstResult, secondResult]);
+
+    expect(await readFile(join(dir, 'real', 'new.txt'), 'utf8')).toBe('one\ntwo\n');
   });
 
   it('does not hold up changes to other files', async () => {

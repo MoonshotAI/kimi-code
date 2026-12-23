@@ -5,9 +5,11 @@ import {
 } from '#/agent/environmentBinding/agentEnvironment';
 import { failedToolReturn, type AgentToolPrepared } from '#/agent/toolExecutor/toolPrepared';
 import { abortable } from '#/_base/utils/abort';
+import { type Environment, realpathExistingPrefix } from '#/environment/environment';
 import type { IAgentPlanService } from '#/features/plan/plan';
 import type { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
 import type { IHostFileSystem } from '#/os/interface/hostFileSystem';
+import { isHostFsNotFound } from '#/os/interface/hostFsErrors';
 import type { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
 import { resolvePathAccessPath } from '#/tool/path-access';
 import { literalRulePattern, matchesPathRuleSubject } from '#/tool/rule-match';
@@ -91,12 +93,12 @@ const mutationTails = new Map<string, Promise<void>>();
 
 async function serializeFileMutation<T>(
   fs: IHostFileSystem,
-  environmentId: string,
+  environment: Environment,
   path: string,
   signal: AbortSignal,
   run: () => Promise<T>,
 ): Promise<T> {
-  const key = `${environmentId}\0${await resolveMutationTarget(fs, path)}`;
+  const key = `${environment.identity.environmentId}\0${await resolveMutationTarget(fs, environment, path)}`;
   const previous = mutationTails.get(key) ?? Promise.resolve();
   let release!: () => void;
   const current = new Promise<void>((resolve) => {
@@ -115,9 +117,10 @@ async function serializeFileMutation<T>(
   }
 }
 
-async function resolveMutationTarget(fs: IHostFileSystem, path: string): Promise<string> {
+async function resolveMutationTarget(fs: IHostFileSystem, environment: Environment, path: string): Promise<string> {
+  if (environment.path === undefined) return path;
   try {
-    return await fs.realpath(path);
+    return await realpathExistingPrefix(fs, environment.path, path, isHostFsNotFound);
   } catch {
     return path;
   }
@@ -142,7 +145,7 @@ export async function runFileMutation(
   const result = await withPinnedGenerationFs(
     environment,
     prepared.expectedGeneration,
-    (fs, environmentId) => serializeFileMutation(fs, environmentId, path, signal, () => runFs(fs)),
+    (fs, lease) => serializeFileMutation(fs, lease, path, signal, () => runFs(fs)),
   );
   return 'isError' in result ? failedToolReturn(result.output) : result;
 }
