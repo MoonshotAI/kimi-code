@@ -29,7 +29,8 @@ interface Payload {
 interface Block {
   hash?: string;
   contextHash?: string;
-  contexts?: Record<number, ModelContextEntry[]>;
+  contexts?: string;
+  contextBytes?: number;
   text: string;
   bytes: number;
 }
@@ -39,6 +40,7 @@ interface Sealed extends ReturnType<typeof describe> {
   digest: string;
   start: number;
   end: number;
+  context?: [number, number];
   bytes: number;
   debugBytes: number;
 }
@@ -78,7 +80,7 @@ export interface FeedStorage {
 }
 
 function version(file: string, fork: TurnPageSource['fork']) {
-  return JSON.stringify(['window-1', WIRE_PROTOCOL_VERSION, file, fork]);
+  return JSON.stringify(['window-2', WIRE_PROTOCOL_VERSION, file, fork]);
 }
 
 export class ConversationWindow {
@@ -376,17 +378,22 @@ export class ConversationWindow {
     const length = Buffer.byteLength(text) + 1;
     if (this.pending.bytes + length > PAGE_BYTES) await this.flushBlock();
     const block = inline ? undefined : this.pending;
-    const start = block?.text.length ?? 0;
+    const start = block?.bytes ?? 0;
+    let context: [number, number] | undefined;
     if (block) {
       if (this.contextFiles && payload.context?.length) {
-        (block.contexts ??= {})[turn.ordinal] = payload.context;
+        const json = JSON.stringify(payload.context);
+        const offset = block.contextBytes ?? 0;
+        context = [offset, offset + Buffer.byteLength(json)];
+        block.contexts = (block.contexts ?? '') + json + '\n';
+        block.contextBytes = context[1] + 1;
       }
       block.text += text + '\n';
       block.bytes += length;
       if (block.bytes >= PAGE_BYTES) await this.flushBlock();
     }
     return {
-      ...describe(turn), block, start, end: start + text.length, digest: createHash('sha256').update(text).digest('hex'),
+      ...describe(turn), block, start, end: start + length - 1, context, digest: createHash('sha256').update(text).digest('hex'),
       bytes: turnBytes(turn), debugBytes: turnBytes(withModelContext(turn, payload.context)),
     };
   }
@@ -399,7 +406,7 @@ export class ConversationWindow {
     if (!this.pending.bytes) return;
     this.pending.hash = await this.files.put(this.pending.text);
     if (this.contextFiles && this.pending.contexts) {
-      this.pending.contextHash = await this.contextFiles.put(JSON.stringify(this.pending.contexts));
+      this.pending.contextHash = await this.contextFiles.put(this.pending.contexts);
       delete this.pending.contexts;
     }
     this.pending.text = '';
@@ -439,7 +446,7 @@ export class ConversationWindow {
     return recovered;
   }
 
-  private async read(ordinal: number, cache: { hash?: string; text?: string; recovered?: Map<number, string> } | 'writer', signal?: AbortSignal, debug = false): Promise<Payload> {
+  private async read(ordinal: number, cache: { recovered?: Map<number, string> } | 'writer', signal?: AbortSignal, debug = false): Promise<Payload> {
     const revision = this.revision;
     const sealed = this.cold.get(ordinal);
     if (sealed) {
@@ -448,17 +455,14 @@ export class ConversationWindow {
       const recovered = data.recovered?.get(ordinal);
       if (recovered) return JSON.parse(recovered) as Payload;
       if (block) {
-        if (!block.hash) return JSON.parse(block.text.slice(start, end)) as Payload;
-        if (data.hash !== block.hash) {
-          data.text = await this.files.cachedBlock(block.hash);
-          data.hash = block.hash;
-        }
-        if (data.text) {
-          const payload = JSON.parse(data.text.slice(start, end)) as Payload;
-          if (!debug || !block.contextHash) return payload;
-          const context = await this.contextFiles?.cachedBlock(block.contextHash);
+        if (!block.hash) return JSON.parse(Buffer.from(block.text).toString('utf8', start, end)) as Payload;
+        const text = await this.files.slice(block.hash, start, end);
+        if (text) {
+          const payload = JSON.parse(text) as Payload;
+          if (!debug || !sealed.context || !block.contextHash) return payload;
+          const context = await this.contextFiles?.slice(block.contextHash, ...sealed.context);
           if (context) {
-            payload.context = (JSON.parse(context) as Record<number, ModelContextEntry[]>)[ordinal];
+            payload.context = JSON.parse(context) as ModelContextEntry[];
             return payload;
           }
         }
