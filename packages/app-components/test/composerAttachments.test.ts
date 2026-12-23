@@ -1,0 +1,203 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const client = vi.hoisted(() => ({
+  session: 0,
+  uploadImage: vi.fn<(file: Blob, name?: string) => Promise<{ fileId: string; mediaType: string } | null>>(),
+}));
+
+vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  const vue = await import('vue');
+  return {
+    ...actual,
+    useKimiWebClient: () => ({
+      activeSessionId: vue.ref(`session-${client.session}`),
+      activity: vue.ref('idle'),
+      working: vue.ref(false),
+      activeSessionEnvironment: vue.ref('local'),
+      isStartingFirstPrompt: vue.ref(false),
+      inFlight: vue.ref(false),
+      queued: vue.ref([]),
+      uploadImage: client.uploadImage,
+      status: vue.ref({}),
+      thinking: vue.ref('high'),
+      planMode: vue.ref(false),
+      planArmed: vue.ref(false),
+      swarmMode: vue.ref(false),
+      towerMode: vue.ref(false),
+      goalMode: vue.ref(false),
+      goal: vue.ref(null),
+      activationBadges: vue.ref([]),
+      models: vue.ref([]),
+      recentModelIds: vue.ref([]),
+      skills: vue.ref([]),
+      skillsLoaded: vue.ref(true),
+      chatGateVerdict: vue.ref(null),
+      experimentalFlags: vue.ref({}),
+      promptPrediction: vue.ref(null),
+      acceptPromptPrediction: vi.fn(() => null),
+      handlePromptPredictionInput: vi.fn(),
+      handlePromptPredictionSubmit: vi.fn(),
+      notify: vi.fn(),
+      toggleGoalMode: vi.fn(),
+      togglePlanMode: vi.fn(),
+      toggleSwarmMode: vi.fn(),
+      toggleTowerMode: vi.fn(),
+      setThinking: vi.fn(),
+      setPermission: vi.fn(),
+      selectModel: vi.fn(),
+    }),
+  };
+});
+
+import { initClientApi, resetClientApi } from '@moonshot-ai/app-client/client';
+import { createFakeKimiWebApi, showOnlyWorkspace } from '@moonshot-ai/app-client/testing';
+import type { TurnAttachment } from '@moonshot-ai/app-core/client/types';
+import Composer, { type ComposerSubmitPayload } from '../src/composer/Composer.vue';
+import { cleanup, press, render, settle } from './helpers/dom';
+
+const onSubmit = vi.fn<(payload: ComposerSubmitPayload) => void>();
+let composer: InstanceType<typeof Composer>;
+
+const input = (): HTMLElement => {
+  const found = document.querySelector<HTMLElement>('.composer [contenteditable="true"]');
+  if (found === null) throw new Error('The message field is missing');
+  return found;
+};
+const send = async (): Promise<void> => {
+  press(input(), 'Enter');
+  await settle();
+};
+const recall = async (text: string, attachments: TurnAttachment[]): Promise<void> => {
+  composer.loadForEdit(text);
+  composer.loadAttachmentsForEdit(attachments);
+  await settle();
+};
+const sentFiles = (): (string | undefined)[] | undefined =>
+  onSubmit.mock.lastCall?.[0].attachments?.map((attachment) => attachment.fileId);
+
+function mount(): void {
+  showOnlyWorkspace('ws-1');
+  render(Composer, {
+    onSubmit,
+    ref: (value: unknown) => {
+      if (value !== null) composer = value as InstanceType<typeof Composer>;
+    },
+  });
+}
+
+beforeEach(() => {
+  client.session += 1;
+  onSubmit.mockReset();
+  client.uploadImage.mockReset().mockResolvedValue({ fileId: 'uploaded-again', mediaType: 'image/png' });
+  const storage = new Map<string, string>();
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => storage.get(key) ?? null,
+    setItem: (key: string, value: string) => { storage.set(key, value); },
+    removeItem: (key: string) => { storage.delete(key); },
+    clear: () => storage.clear(),
+    key: (index: number) => [...storage.keys()][index] ?? null,
+    get length() { return storage.size; },
+  });
+  vi.stubGlobal('ResizeObserver', class {
+    observe(): void {}
+    unobserve(): void {}
+    disconnect(): void {}
+  });
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: false,
+    media: query,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }));
+  Object.defineProperty(HTMLCanvasElement.prototype, 'getContext', {
+    configurable: true,
+    value: () => ({ font: '', measureText: (text: string) => ({ width: text.length * 8 }) }),
+  });
+  URL.createObjectURL = vi.fn(() => 'blob:preview');
+  URL.revokeObjectURL = vi.fn();
+  Range.prototype.getBoundingClientRect = () => new DOMRect();
+  Range.prototype.getClientRects = () => [new DOMRect()] as unknown as DOMRectList;
+  initClientApi(createFakeKimiWebApi());
+});
+
+afterEach(() => {
+  cleanup();
+  resetClientApi();
+  vi.unstubAllGlobals();
+});
+
+describe('editing a message that had attachments', () => {
+  const image: TurnAttachment = { kind: 'image', url: 'data:image/png;base64,AAAA', name: 'layout.png', mediaType: 'image/png' };
+  const file: TurnAttachment = { kind: 'file', url: '', fileId: 'notes-file', name: 'notes.txt', size: 12 };
+
+  it('shows a file of the original message and sends it again', async () => {
+    mount();
+    await recall('Read the notes', [file]);
+    expect(input().textContent).toContain('notes.txt');
+
+    await send();
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    expect(sentFiles()).toEqual(['notes-file']);
+  });
+
+  it('uploads an image that has no stored file again and waits for it before sending', async () => {
+    let finishUpload!: () => void;
+    client.uploadImage.mockReturnValue(
+      new Promise((resolve) => {
+        finishUpload = () => resolve({ fileId: 'uploaded-again', mediaType: 'image/png' });
+      }),
+    );
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(new Blob(['png'], { type: 'image/png' }))));
+    mount();
+    await recall('Fix this layout', [image]);
+    await vi.waitFor(() => expect(client.uploadImage).toHaveBeenCalledTimes(1));
+    expect(client.uploadImage.mock.calls[0]![1]).toBe('layout.png');
+
+    await send();
+    expect(onSubmit).not.toHaveBeenCalled();
+
+    finishUpload();
+    await settle();
+    await send();
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    expect(sentFiles()).toEqual(['uploaded-again']);
+  });
+
+  it('does not send the message without its image when the image cannot be read any more', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 404 })));
+    mount();
+    await recall('Fix this layout', [image]);
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+    await settle();
+
+    await send();
+    expect(client.uploadImage).not.toHaveBeenCalled();
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(input().textContent).toContain('Fix this layout');
+  });
+});
+
+describe('dropping a folder on the message field', () => {
+  it('puts the folder into the message and sends its path', async () => {
+    const folder = new File([], 'shared-assets');
+    vi.stubGlobal('kimiDesktop', { getPathForFile: () => '/work/shared-assets' });
+    mount();
+    await settle();
+    const event = new MouseEvent('drop', { bubbles: true, cancelable: true });
+    Object.defineProperty(event, 'dataTransfer', {
+      value: {
+        items: [{ kind: 'file', type: '', getAsFile: () => folder, webkitGetAsEntry: () => ({ isDirectory: true, isFile: false }) }],
+        files: [folder],
+      },
+    });
+    input().closest('.composer')!.dispatchEvent(event);
+    await settle();
+    expect(input().textContent).toContain('shared-assets');
+
+    await send();
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    expect(onSubmit.mock.lastCall![0].text).toContain('/work/shared-assets');
+  });
+});
