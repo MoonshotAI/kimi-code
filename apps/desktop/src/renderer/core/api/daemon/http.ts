@@ -9,7 +9,8 @@ import { BackgroundRequestQueue } from './backgroundRequests';
 
 const REQUEST_TIMEOUT_MS = 30_000;
 const EXPORT_TIMEOUT_MS = 5 * 60_000;
-const UPLOAD_RESPONSE_TIMEOUT_MS = 5 * 60_000;
+const UPLOAD_RESPONSE_TIMEOUT_MAX_MS = 5 * 60_000;
+const SLOWEST_UPLOAD_BYTES_PER_MS = 20;
 export const FORK_TIMEOUT_MS = 5 * 60_000;
 const ULID_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
 const BODY_PREVIEW_LIMIT = 500;
@@ -90,52 +91,50 @@ function stallSignal(caller?: AbortSignal): StallTimeout {
   };
   progress();
   return {
-    signal: caller === undefined ? controller.signal : AbortSignal.any([controller.signal, caller]),
+    signal: caller === undefined ? controller.signal : withCaller(controller.signal, caller),
     progress,
     done,
   };
 }
 
-function trackBody(response: Response, transfer: StallTimeout): Response {
-  if (response.body === null) {
-    transfer.done();
-    return response;
+async function readBody(response: Response, transfer: StallTimeout, maxBytes?: number): Promise<Blob> {
+  const type = response.headers.get('content-type')?.split(';')[0]?.trim() ?? '';
+  if (response.body === null) return new Blob([], { type });
+  const reader = response.body.getReader();
+  const chunks: Uint8Array<ArrayBuffer>[] = [];
+  let size = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) return new Blob(chunks, { type });
+      transfer.progress();
+      size += value.byteLength;
+      if (maxBytes !== undefined && size > maxBytes) throw new FileTooLargeError({ size, limit: maxBytes });
+      chunks.push(value);
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+    reader.releaseLock();
   }
-  transfer.progress();
-  const source = response.body.getReader();
-  const body = new ReadableStream<Uint8Array<ArrayBuffer>>({
-    async pull(controller) {
-      try {
-        const { done, value } = await source.read();
-        if (done) {
-          transfer.done();
-          controller.close();
-          return;
-        }
-        transfer.progress();
-        controller.enqueue(value);
-      } catch (error) {
-        transfer.done();
-        controller.error(error);
-      }
-    },
-    cancel(reason) {
-      transfer.done();
-      return source.cancel(reason);
-    },
-  }, { highWaterMark: 0 });
-  return new Response(body, {
-    status: response.status,
-    statusText: response.statusText,
-    headers: response.headers,
-  });
+}
+
+function isTimeoutError(error: unknown): boolean {
+  return error instanceof DOMException && error.name === 'TimeoutError';
+}
+
+function uploadResponseTimeout(uploadedBytes: number): number {
+  return Math.min(REQUEST_TIMEOUT_MS + uploadedBytes / SLOWEST_UPLOAD_BYTES_PER_MS, UPLOAD_RESPONSE_TIMEOUT_MAX_MS);
 }
 
 function combinedSignal(timeoutMs: number, caller: AbortSignal): AbortSignal | undefined {
   const timeout = timeoutSignal(timeoutMs);
   if (timeout === undefined) return caller;
+  return withCaller(timeout, caller);
+}
+
+function withCaller(own: AbortSignal, caller: AbortSignal): AbortSignal {
   try {
-    return AbortSignal.any([timeout, caller]);
+    return AbortSignal.any([own, caller]);
   } catch {
     return caller;
   }
@@ -260,6 +259,20 @@ export class DaemonHttpClient {
     query?: RestQuery,
     opts?: MediaBlobOptions & { maxBytes?: number },
   ): Promise<Blob> {
+    const transfer = stallSignal(opts?.signal);
+    try {
+      return await this.fetchBlob(path, transfer, query, opts);
+    } finally {
+      transfer.done();
+    }
+  }
+
+  private async fetchBlob(
+    path: string,
+    transfer: StallTimeout,
+    query?: RestQuery,
+    opts?: MediaBlobOptions & { maxBytes?: number },
+  ): Promise<Blob> {
     let url = buildRestUrl(this.opts.origin, path);
     if (query) {
       const params = new URLSearchParams();
@@ -278,17 +291,16 @@ export class DaemonHttpClient {
     }
     const startedAt = Date.now();
     this.tracer.restRequest?.({ method: 'GET', path, url, requestId, headers: traceRequestHeaders(headers) });
-    const transfer = stallSignal(opts?.signal);
     let response: Response;
     try {
-      response = trackBody(await fetch(url, {
+      response = await fetch(url, {
         method: 'GET',
         headers,
         cache: opts?.cache,
         signal: transfer.signal,
-      }), transfer);
+      });
+      transfer.progress();
     } catch (err) {
-      transfer.done();
       this.tracer.restFailure?.({
         method: 'GET',
         path,
@@ -348,27 +360,25 @@ export class DaemonHttpClient {
         code: 0,
         msg: '',
       });
-      if (opts?.prefixBytes !== undefined && response.body !== null) {
-        const reader = response.body.getReader();
-        const chunks: Uint8Array<ArrayBuffer>[] = [];
-        let size = 0;
-        try {
-          while (true) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            size += value.byteLength;
-            if (size > opts.prefixBytes) {
-              throw new FileTooLargeError({ size, limit: opts.prefixBytes });
-            }
-            chunks.push(new Uint8Array(value));
-          }
-          return new Blob(chunks, { type: response.headers.get('content-type') ?? '' });
-        } finally {
-          await reader.cancel();
-          reader.releaseLock();
-        }
+      try {
+        return await readBody(response, transfer, opts?.prefixBytes);
+      } catch (error) {
+        if (!isTimeoutError(transfer.signal.reason)) throw error;
+        const durationMs = Date.now() - startedAt;
+        this.tracer.restFailure?.({ method: 'GET', path, requestId, phase: 'fetch', durationMs, error: 'timeout' });
+        throw new DaemonNetworkError({
+          message: `Timeout calling GET ${path}`,
+          cause: transfer.signal.reason,
+          method: 'GET',
+          path,
+          url,
+          requestId,
+          phase: 'fetch',
+          timeoutMs: REQUEST_TIMEOUT_MS,
+          timestamp: Date.now(),
+          durationMs,
+        });
       }
-      return response.blob();
     }
     if (!response.ok) {
       try {
@@ -785,6 +795,7 @@ export class DaemonHttpClient {
     return new Promise<T>((resolve, reject) => {
       const xhr = new XMLHttpRequest();
       const abort = (): void => xhr.abort();
+      let uploadedBytes = 0;
       let stallTimer: ReturnType<typeof setTimeout> | undefined;
       const cleanup = (): void => {
         clearTimeout(stallTimer);
@@ -796,16 +807,17 @@ export class DaemonHttpClient {
         stallTimer = setTimeout(() => {
           xhr.onabort = null;
           xhr.abort();
-          rejectTimedOut();
+          rejectTimedOut(limitMs);
         }, limitMs);
       };
       xhr.open('POST', url);
       if (!timeoutWhenStalled) xhr.timeout = timeoutMs;
       for (const [name, value] of Object.entries(headers)) xhr.setRequestHeader(name, value);
       xhr.upload.onload = () => {
-        restartStallTimer(UPLOAD_RESPONSE_TIMEOUT_MS);
+        restartStallTimer(uploadResponseTimeout(uploadedBytes));
       };
       xhr.upload.onprogress = (event) => {
+        uploadedBytes = event.loaded;
         restartStallTimer(timeoutMs);
         if (event.lengthComputable) onUploadProgress?.(event.loaded, event.total);
       };
@@ -825,23 +837,23 @@ export class DaemonHttpClient {
           durationMs: Date.now() - startedAt,
         }));
       };
-      const rejectTimedOut = (): void => {
+      const rejectTimedOut = (limitMs: number): void => {
         cleanup();
         this.tracer.restFailure?.({ method: 'POST', path, requestId, phase: 'fetch', durationMs: Date.now() - startedAt, error: 'timeout' });
         reject(new DaemonNetworkError({
           message: `Timeout calling POST ${path}`,
-          cause: null,
+          cause: new DOMException('No response in time', 'TimeoutError'),
           method: 'POST',
           path,
           url,
           requestId,
           phase: 'fetch',
-          timeoutMs,
+          timeoutMs: limitMs,
           timestamp: Date.now(),
           durationMs: Date.now() - startedAt,
         }));
       };
-      xhr.ontimeout = rejectTimedOut;
+      xhr.ontimeout = () => { rejectTimedOut(timeoutMs); };
       xhr.onload = () => {
         cleanup();
         let envelope: WireEnvelope<T>;
