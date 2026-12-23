@@ -249,7 +249,9 @@ async function boot(
     canceledPromptIds?: Parameters<NonNullable<KimiEventHandlers['onAgentQueue']>>[3],
   ) => handlers!.onAgentQueue?.(sid, 'main', inputs, canceledPromptIds);
 
-  return { api, client, connection, submitPrompt, frame, header, startTurn, endTurn, agentStatus, event, queue, sentPromptId, warningsStore, turnEndReads };
+  const connected = (next: boolean) => handlers!.onConnectionChange(next);
+
+  return { api, client, connected, connection, submitPrompt, frame, header, startTurn, endTurn, agentStatus, event, queue, sentPromptId, warningsStore, turnEndReads };
 }
 
 describe('conversation events in the client', () => {
@@ -783,6 +785,47 @@ describe('conversation events in the client', () => {
     h.agentStatus('s1', 'idle');
     expect(h.client.turns.value).toEqual([]);
     expect(h.client.working.value).toBe(false);
+  });
+
+  it('keeps a sent message on screen when the conversation reloads before the agent starts on it', async () => {
+    const h = await boot();
+    const userTexts = () => h.client.turns.value.filter((turn) => turn.role === 'user').map((turn) => turn.text);
+    const earlier = h.header(0, 'completed', 't0', { items: [opener('from-terminal', 'build')] });
+    await expect(h.client.sendPrompt(h.client.createPromptEnvelope({ text: 'hello' }))).resolves.toBe('ok');
+
+    h.frame('s1', { type: 'turns', turns: [earlier], has_more: false });
+    expect(userTexts()).toEqual(['build', 'hello']);
+    expect(h.client.working.value).toBe(true);
+
+    h.startTurn('s1', 1, h.sentPromptId(0), 'hello');
+    h.endTurn('s1', 1);
+    await vi.waitFor(() => expect(h.client.working.value).toBe(false));
+    expect(userTexts()).toEqual(['build', 'hello']);
+  });
+
+  it('drops a sent message the agent dealt with while the connection was down', async () => {
+    const h = await boot();
+    h.connected(true);
+    await expect(h.client.sendPrompt(h.client.createPromptEnvelope({ text: 'hello' }))).resolves.toBe('ok');
+    h.connected(false);
+    h.connected(true);
+    h.agentStatus('s1', 'idle');
+    expect(h.client.turns.value).toEqual([]);
+    expect(h.client.working.value).toBe(false);
+  });
+
+  it('drops a queued message the agent took up without a pause and went idle without recording', async () => {
+    const h = await boot();
+    h.startTurn('s1', 0, 'first', 'first');
+    h.submitPrompt.mockImplementationOnce(async (_sid, input) => ({
+      promptId: input.promptId!, userMessageId: input.promptId!, status: 'queued', acceptedAs: 'queue',
+    }));
+    await expect(h.client.sendPrompt(h.client.createPromptEnvelope({ text: 'hello' }))).resolves.toBe('queued');
+    h.queue('s1', [{ promptId: h.sentPromptId(0), content: [{ type: 'text', text: 'hello' }], createdAt: AT }]);
+    h.queue('s1', []);
+    h.endTurn('s1', 0);
+    await vi.waitFor(() => expect(h.client.working.value).toBe(false));
+    expect(h.client.turns.value.filter((turn) => turn.role === 'user').map((turn) => turn.text)).toEqual(['first']);
   });
 
   it('keeps a message sent to an idle session on screen when the server queues it, until the queue lists it', async () => {

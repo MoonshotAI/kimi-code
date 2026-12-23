@@ -90,7 +90,9 @@ function createKimiConnection() {
           agentStatesStore().setTodos(sessionId, agentId, todos);
         },
         onAgentQueue: (sessionId, agentId, inputs, canceledPromptIds) => {
-          if (agentId === MAIN_AGENT_ID) promptStore().setQueue(sessionId, inputs, canceledPromptIds);
+          if (agentId !== MAIN_AGENT_ID) return;
+          promptStore().setQueue(sessionId, inputs, canceledPromptIds);
+          if (agentStatesStore().stateOf(sessionId, MAIN_AGENT_ID)?.status === 'running') noteAgentRunning(sessionId);
         },
         onTaskOutput: taskOutputStream.receive,
         onTaskOutputFailed: taskOutputStream.fail,

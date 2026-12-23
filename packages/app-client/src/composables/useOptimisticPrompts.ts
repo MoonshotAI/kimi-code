@@ -88,6 +88,15 @@ export function useOptimisticPrompts() {
     }
   }
 
+  function noteAgentUpdatesMissed(): void {
+    for (const [sid, messages] of Object.entries(promptStore().optimisticMessagesBySession)) {
+      for (const message of messages) {
+        if (promptIdOf(message) === undefined || hasSeenAgentRun(message)) continue;
+        promptStore().patchOptimisticMessage(sid, message.id, { 'kimiWeb.agentRan': true });
+      }
+    }
+  }
+
   function pruneSettledOptimisticPrompts(sid: string): void {
     if (promptStore().inFlightBySession[sid] === true) return;
     if (mainTurnRunning(sid) || mainCompacting(sid) || promptStore().pendingCompactionBySession[sid] !== undefined) return;
@@ -108,9 +117,12 @@ export function useOptimisticPrompts() {
   function keepQueuedOptimisticPrompts(sid: string): void {
     const queued = new Set((promptStore().queueBySession[sid] ?? []).map((input) => input.promptId));
     const current = promptStore().optimisticMessagesBySession[sid] ?? [];
+    const turns = mainTurnsOf(sid);
     const retained = current.filter((message) => {
       const promptId = promptIdOf(message);
-      return promptId !== undefined && (queued.has(promptId) || isAwaitingServerQueue(message) || isUnlaunchedAcceptedSteer(message));
+      if (promptId === undefined) return false;
+      if (queued.has(promptId) || isAwaitingServerQueue(message) || isUnlaunchedAcceptedSteer(message)) return true;
+      return !hasSeenAgentRun(message) && findPromptTurn(turns, promptId) === undefined;
     });
     promptStore().setOptimisticMessages(sid, retained);
   }
@@ -134,6 +146,7 @@ export function useOptimisticPrompts() {
     pruneEchoedPrompts,
     pendingTranscriptOptimisticMessages,
     noteAgentRunning,
+    noteAgentUpdatesMissed,
     pruneSettledOptimisticPrompts,
     keepQueuedOptimisticPrompts,
     mainPromptIdToAbort,
