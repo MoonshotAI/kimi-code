@@ -70,7 +70,15 @@ function serializeError(error: unknown): SerializedError {
       ...(error.stack === undefined ? {} : { stack: error.stack }),
     };
   }
-  return { name: 'Error', message: String(error) };
+  return { name: 'Error', message: describeThrown(error) };
+}
+
+function describeThrown(value: unknown): string {
+  try {
+    return String(value);
+  } catch {
+    return Object.prototype.toString.call(value);
+  }
 }
 
 function abortReason(signal: AbortSignal): Error {
@@ -84,6 +92,7 @@ function isFrame(value: unknown): value is Frame {
 export function createRpcEndpoint<Local extends RpcSide, Remote extends RpcSide>(
   port: RpcPort,
   handlers: RpcHandlers<Local>,
+  onError: (error: unknown) => void,
   version: number = ENGINE_RPC_PROTOCOL_VERSION,
 ): RpcEndpoint<Remote> {
   const pending = new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void }>();
@@ -96,6 +105,14 @@ export function createRpcEndpoint<Local extends RpcSide, Remote extends RpcSide>
     if (closedWith === undefined) port.postMessage(frame);
   };
 
+  const isolate = (run: () => void): void => {
+    try {
+      run();
+    } catch (error) {
+      onError(error);
+    }
+  };
+
   const shutdown = (error: Error): void => {
     if (closedWith !== undefined) return;
     closedWith = error;
@@ -105,7 +122,7 @@ export function createRpcEndpoint<Local extends RpcSide, Remote extends RpcSide>
     pending.clear();
     for (const controller of running.values()) controller.abort(error);
     running.clear();
-    for (const listener of Array.from(closeListeners)) listener(error);
+    for (const listener of Array.from(closeListeners)) isolate(() => listener(error));
     closeListeners.clear();
     port.close();
   };
@@ -121,13 +138,21 @@ export function createRpcEndpoint<Local extends RpcSide, Remote extends RpcSide>
     void Promise.resolve()
       .then(() => handler(controller.signal, ...args))
       .then(
-        (value) => {
-          if (running.delete(id)) send({ t: 'res', id, ok: true, value });
-        },
-        (error: unknown) => {
-          if (running.delete(id)) send({ t: 'res', id, ok: false, error: serializeError(error) });
-        },
-      );
+        (value): Frame => ({ t: 'res', id, ok: true, value }),
+        (error: unknown): Frame => ({ t: 'res', id, ok: false, error: serializeError(error) }),
+      )
+      .then((frame) => {
+        if (!running.delete(id)) return;
+        try {
+          send(frame);
+        } catch (error) {
+          send({ t: 'res', id, ok: false, error: serializeError(error) });
+        }
+      })
+      .catch((error: unknown) => {
+        onError(error);
+        shutdown(new RpcClosedError());
+      });
   };
 
   const receive = (message: unknown): void => {
@@ -157,7 +182,7 @@ export function createRpcEndpoint<Local extends RpcSide, Remote extends RpcSide>
       }
       case 'note': {
         const listener = (handlers.notifications as Record<string, ((...args: unknown[]) => void) | undefined>)[message.method];
-        listener?.(...message.args);
+        if (listener !== undefined) isolate(() => listener(...message.args));
         return;
       }
     }
@@ -189,7 +214,13 @@ export function createRpcEndpoint<Local extends RpcSide, Remote extends RpcSide>
           },
         });
         signal?.addEventListener('abort', onAbort, { once: true });
-        send({ t: 'req', id, method, args });
+        try {
+          send({ t: 'req', id, method, args });
+        } catch (error) {
+          pending.delete(id);
+          signal?.removeEventListener('abort', onAbort);
+          reject(error as Error);
+        }
       });
     },
     notify: (method, ...args) => {
@@ -197,7 +228,8 @@ export function createRpcEndpoint<Local extends RpcSide, Remote extends RpcSide>
     },
     onDidClose: (listener) => {
       if (closedWith !== undefined) {
-        listener(closedWith);
+        const error = closedWith;
+        isolate(() => listener(error));
         return () => {};
       }
       closeListeners.add(listener);
