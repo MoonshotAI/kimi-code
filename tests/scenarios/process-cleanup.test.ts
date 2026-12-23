@@ -172,7 +172,7 @@ test.for(['deleting the session', 'closing the server'] as const)('with keep_ali
   });
 });
 
-test.skipIf(process.platform === 'win32')('a reopened session tells the model which kept command is still running', { timeout: 3 * TIMEOUTS.server }, async ({ model }) => {
+test('a reopened session tells the model which kept command is still running', { timeout: 3 * TIMEOUTS.server }, async ({ model }) => {
   await withTickingCommand(model, true, async ({ home, server, id, pid }) => {
     await server.close({ keepsRunning: [pid] });
     const reopened = await KapProcess.start({ home });
@@ -185,7 +185,7 @@ test.skipIf(process.platform === 'win32')('a reopened session tells the model wh
     }
     const seen = model.requests('main').at(-1)?.view.messages.map((message) => message.text).join('\n');
     expect(seen).toContain('Background process lost');
-    expect(seen).toContain(`left this command running (pid ${pid})`);
+    expect(seen).toContain(process.platform === 'win32' ? 'left this command running. It is no longer tracked.' : `left this command running (pid ${pid})`);
   });
 });
 
