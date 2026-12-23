@@ -169,17 +169,18 @@ on:
 permissions:
   contents: read
 
-# Each main commit gets its own group so every merge is tested, and so do
-# each nightly run and each test card, so a manual run on the same branch
-# cannot hold them up or push them out of the queue.
-# Adding a label other than e2e, e2e-macos or e2e-recordings gets a throwaway
-# group so it cannot cancel a running suite.
-# Merging or closing a pull request starts a run that skips every job. It joins
-# the pull request's group, so it stops the suite still running or queued there
-# and frees those runners. A merge is tested again by the push to main.
+# Pushes to main share one group and cancel its running or queued run, so
+# main E2E runs only the latest push. Nightly runs and manual runs (test
+# cards included) each get a group with their run_id, so they never cancel
+# or push out one another or a main push run. Adding a label other than
+# e2e, e2e-macos or e2e-recordings gets a throwaway group so it cannot
+# cancel a running suite.
+# Merging or closing a pull request starts a run that skips every job. It
+# joins the pull request's group, so it stops the suite still running or
+# queued there and frees those runners.
 concurrency:
-  group: e2e-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name == 'push' && github.sha || (github.event_name == 'schedule' || inputs.notify_run_id != '') && github.run_id || (github.event.action == 'labeled' && github.event.label.name != 'e2e' && github.event.label.name != 'e2e-macos' && github.event.label.name != 'e2e-recordings') && github.run_id || '' }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: e2e-${{ github.event.pull_request.number || github.ref }}-${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || inputs.notify_run_id != '') && github.run_id || (github.event.action == 'labeled' && github.event.label.name != 'e2e' && github.event.label.name != 'e2e-macos' && github.event.label.name != 'e2e-recordings') && github.run_id || '' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
 
 # Run records and the case catalog name the commit under test. On a pull
 # request that is its head, not the merge commit GitHub builds for the run.
