@@ -1,6 +1,5 @@
 ### Features
 
-- Add quota reset cards in Settings > Account to view, redeem, and check history.
 - Turn pasted links into site-icon title cards with editable text and URL.
 - Click the gear next to a model to configure output tokens, thinking, and multimodal input.
 
