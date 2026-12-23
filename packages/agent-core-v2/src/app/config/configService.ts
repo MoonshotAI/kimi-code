@@ -5,8 +5,6 @@ import { parse as parseToml } from 'smol-toml';
 
 import { type CollectionView } from '#/_base/di/collection';
 import { Disposable } from '#/_base/di/lifecycle';
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { Emitter, type Event } from '#/_base/event';
 import { TimeoutTimer } from '#/_base/utils/timer';
 import { BugIndicatingError, Error2, ErrorCodes, onUnexpectedError } from '#/errors';
@@ -331,9 +329,9 @@ export class ConfigRegistry extends Disposable implements IConfigRegistry {
     return (schema === undefined ? value : schema.parse(value)) as T;
   }
 
-  merge<T>(domain: string, base: T | undefined, patch: unknown): T {
+  merge<T>(domain: string, base: T | undefined, patch: unknown): T | undefined {
     const merge = this.sections.get(domain)?.merge ?? deepMerge;
-    return merge(base, patch) as T;
+    return merge(base, patch) as T | undefined;
   }
 
   defaultValue<T>(domain: string): T | undefined {
@@ -408,7 +406,7 @@ export class ConfigService extends Disposable implements IConfigService {
     const hasMemory = Object.prototype.hasOwnProperty.call(this.memory, domain);
     if (managed !== undefined && Object.prototype.hasOwnProperty.call(managed, domain)) {
       const base = hasMemory ? this.memory[domain] : this.freshEffective()[domain];
-      return this.registry.merge<T>(domain, base as T, managed[domain]);
+      return this.registry.merge<T>(domain, base as T, managed[domain]) as T;
     }
     if (hasMemory) {
       return this.memory[domain] as T;
@@ -528,7 +526,7 @@ export class ConfigService extends Disposable implements IConfigService {
     await this.ready;
     if (target === ConfigTarget.Memory) {
       const next = this.registry.merge(domain, this.memory[domain], patch);
-      const validated = this.registry.validate(domain, next);
+      const validated = next === undefined ? undefined : this.registry.validate(domain, next);
       if (validated === undefined) {
         delete this.memory[domain];
       } else {
@@ -541,7 +539,7 @@ export class ConfigService extends Disposable implements IConfigService {
       this.assertPersistable();
       await this.persist(domain, (stagedRaw, stagedRawSnake) => {
         const next = this.registry.merge(domain, stagedRaw[domain], patch);
-        const validated = this.registry.validate(domain, next);
+        const validated = next === undefined ? undefined : this.registry.validate(domain, next);
         const stripped = this.stripEnv(domain, validated, stagedRaw, stagedRawSnake);
         if (stripped === undefined) {
           delete stagedRaw[domain];
@@ -674,15 +672,15 @@ export class ConfigService extends Disposable implements IConfigService {
     rawSnake: ResolvedConfig,
   ): unknown {
     let result = value;
+    const getEnv = (name: string): string | undefined => this.bootstrap.getEnv(name);
     const section = this.registry.getSection(domain);
     if (section?.stripEnv !== undefined) {
-      const getEnv = (name: string): string | undefined => this.bootstrap.getEnv(name);
       result = section.stripEnv(result, raw[domain], getEnv);
     }
     if (result === undefined) return result;
     for (const overlay of this.registry.listEffectiveOverlays()) {
       if (overlay.strip === undefined) continue;
-      result = overlay.strip(domain, result, rawSnake);
+      result = overlay.strip(domain, result, rawSnake, getEnv);
       if (result === undefined) return result;
     }
     return result;
@@ -721,6 +719,28 @@ export class ConfigService extends Disposable implements IConfigService {
     this.effective = next;
   }
 
+  private collectRawDiagnostics(rawSnake: ResolvedConfig): void {
+    for (const diagnostic of collectKeyDeprecations(rawSnake, this.registry.listSections())) {
+      this.pushDiagnostic(diagnostic);
+    }
+    for (const section of this.registry.listSections()) {
+      if (section.collectDiagnostics === undefined) continue;
+      const rawSection = rawSnake[camelToSnake(section.domain)];
+      for (const diagnostic of section.collectDiagnostics(rawSection, (name) =>
+        this.bootstrap.getEnv(name),
+      )) {
+        this.pushDiagnostic(diagnostic);
+      }
+    }
+  }
+
+  private describeReadError(error: unknown): string {
+    const cause = error instanceof Error ? error.cause : undefined;
+    return cause instanceof TomlError
+      ? `Failed to parse ${this.bootstrap.configPath}: ${describeTomlSyntaxError(cause)}`
+      : describeUnknownError(error);
+  }
+
   private async load(source: ConfigChangeSource): Promise<void> {
     this.diagnosticsList.length = 0;
     let fileData: ResolvedConfig = {};
@@ -730,11 +750,7 @@ export class ConfigService extends Disposable implements IConfigService {
       this.readError = undefined;
     } catch (error) {
       this.readError = error;
-      const message =
-        error instanceof TomlError
-          ? `Failed to parse ${this.bootstrap.configPath}: ${describeTomlSyntaxError(error)}`
-          : describeUnknownError(error);
-      this.pushDiagnostic({ severity: 'error', message });
+      this.pushDiagnostic({ severity: 'error', message: this.describeReadError(error) });
       this.log.warn('config load failed', { error: describeUnknownError(error) });
       if (source !== 'load') {
         this.emitDiagnosticsIfChanged();
@@ -742,18 +758,7 @@ export class ConfigService extends Disposable implements IConfigService {
       }
     }
     const nextRawSnake = cloneRecord(fileData);
-    for (const diagnostic of collectKeyDeprecations(nextRawSnake, this.registry.listSections())) {
-      this.pushDiagnostic(diagnostic);
-    }
-    for (const section of this.registry.listSections()) {
-      if (section.collectDiagnostics === undefined) continue;
-      const rawSection = nextRawSnake[camelToSnake(section.domain)];
-      for (const diagnostic of section.collectDiagnostics(rawSection, (name) =>
-        this.bootstrap.getEnv(name),
-      )) {
-        this.pushDiagnostic(diagnostic);
-      }
-    }
+    this.collectRawDiagnostics(nextRawSnake);
     if (source !== 'load' && JSON.stringify(nextRawSnake) === JSON.stringify(this.rawSnake)) {
       const scratch = this.buildValidated(this.raw, this.validated);
       this.applySectionEnvBindings(scratch, true);
@@ -1012,11 +1017,7 @@ export class ConfigService extends Disposable implements IConfigService {
       const data = await this.documentStore.get<ResolvedConfig>(CONFIG_SCOPE, this.configKey);
       onDisk = data !== undefined && isPlainObject(data) ? data : {};
     } catch (error) {
-      const message =
-        error instanceof TomlError
-          ? `Failed to parse ${this.bootstrap.configPath}: ${describeTomlSyntaxError(error)}`
-          : describeUnknownError(error);
-      this.pushDiagnostic({ severity: 'error', message });
+      this.pushDiagnostic({ severity: 'error', message: this.describeReadError(error) });
       this.emitDiagnosticsIfChanged();
       this.log.warn('config persist aborted: re-read failed', {
         error: describeUnknownError(error),
@@ -1085,20 +1086,7 @@ export class ConfigService extends Disposable implements IConfigService {
     }
     this.rawSnake = stagedRawSnake;
     this.raw = stagedRaw;
+    this.diagnosticsList.length = 0;
+    this.collectRawDiagnostics(stagedRawSnake);
   }
 }
-
-registerScopedService(
-  LifecycleScope.App,
-  IConfigRegistry,
-  ConfigRegistry,
-  ScopeActivation.OnScopeCreated,
-  'config',
-);
-registerScopedService(
-  LifecycleScope.App,
-  IConfigService,
-  ConfigService,
-  ScopeActivation.OnScopeCreated,
-  'config',
-);

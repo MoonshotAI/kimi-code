@@ -4,14 +4,14 @@ import { computed, inject, nextTick, onUnmounted, ref, watch } from 'vue';
 import { registerBrowserOverlayMenu } from '../../lib/browserOverlayMenu';
 import type { BrowserOverlayMenuItem } from '../../../shared/browser-overlay';
 import { useI18n } from 'vue-i18n';
-import { copyTextToClipboard, sessionLink } from '@moonshot-ai/app-core/lib';
-import { useSidebarTabs } from '@moonshot-ai/app-core/composables';
-import { isMacosDesktop, sessionLinksSupported } from '@moonshot-ai/app-core/lib';
-import { OpenInMenu } from '@moonshot-ai/app-components';
-import { track } from '@moonshot-ai/app-client/contracts';
-import { useKimiWebClient } from '@moonshot-ai/app-client/client';
-import { sessionViewsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
-import { Icon, IconButton, Kbd, Menu, MenuItem, Tooltip, useImeComposition } from '@moonshot-ai/app-ui';
+import { copyTextToClipboard, sessionLink } from '../../core/lib';
+import { useSidebarTabs } from '../../core/composables';
+import { isMacosDesktop, sessionLinksSupported } from '../../core/lib';
+import { OpenInMenu } from '../../features';
+import { track } from '../../client/contracts';
+import { useKimiWebClient } from '../../client/client';
+import { useSessionViews, useWorkspaceViews } from '../../client/composables';
+import { Icon, IconButton, isImeKeyEvent, Kbd, Menu, MenuItem, placeAnchoredMenu, Tooltip } from '../../ui';
 import { resolvedBindingKeys } from '../../composables/useShortcuts';
 import ViewToggles from './ViewToggles.vue';
 
@@ -21,7 +21,6 @@ const { sidebarTabs } = useSidebarTabs();
 const sessionLinkCopyable = sessionLinksSupported();
 
 const client = useKimiWebClient();
-const sessionViews = sessionViewsStore();
 
 const props = withDefaults(defineProps<{
   sessionInfoEnabled?: boolean;
@@ -42,11 +41,10 @@ const emit = defineEmits<{
 }>();
 
 const sessionId = computed(() => client.activeSessionId.value);
-const workspaceName = computed(() => client.visibleWorkspace.value?.name);
-const panelRoot = computed(() => workspacesStore().activePanelRoot);
-const sessionTitle = computed(() => sessionViews.activeSessionTitle);
+const { visibleWorkspace, activePanelRoot: panelRoot, isLocalWorkspace } = useWorkspaceViews();
+const workspaceName = computed(() => visibleWorkspace.value?.name);
+const { activeSessionTitle: sessionTitle, activeSessionPinned: pinned } = useSessionViews();
 const archived = client.activeSessionArchived;
-const pinned = computed(() => sessionViews.activeSessionPinned);
 const sessionInfoTooltip = computed(() =>
   props.sessionInfoEnabled ? t('header.hideSessionInfo') : t('header.showSessionInfo'),
 );
@@ -173,27 +171,10 @@ async function toggleMenu(e: Event): Promise<void> {
   const btn = kebabRef.value?.el;
   const menu = menuRef.value?.el;
   if (!btn || !menu) return;
-  const r = btn.getBoundingClientRect();
-  const gap = 4;
-  const margin = 8;
-  const menuW = menu.offsetWidth;
-  const menuH = menu.offsetHeight;
-  let top = r.bottom + gap;
-  let flipped = false;
-  if (top + menuH > window.innerHeight - margin) {
-    top = Math.max(margin, r.top - menuH - gap);
-    flipped = true;
-  }
-  let left = r.left;
-  let alignRight = false;
-  if (left + menuW > window.innerWidth - margin) {
-    left = Math.max(margin, r.right - menuW);
-    alignRight = true;
-  }
+  const { style, flipped, alignedRight } = placeAnchoredMenu(btn, menu, 'start');
   menuStyle.value = {
-    top: `${Math.round(top)}px`,
-    left: `${Math.round(left)}px`,
-    transformOrigin: `${flipped ? 'bottom' : 'top'} ${alignRight ? 'right' : 'left'}`,
+    ...style,
+    transformOrigin: `${flipped ? 'bottom' : 'top'} ${alignedRight ? 'right' : 'left'}`,
     '--menu-pop-shift': flipped ? '2px' : '-2px',
   };
 }
@@ -256,14 +237,13 @@ function onToggleDebugContext(): void {
 const renaming = ref(false);
 const renameValue = ref('');
 const renameInputRef = ref<HTMLInputElement | null>(null);
-const { handleCompositionStart, handleCompositionEnd, isComposingKeyEvent } = useImeComposition();
 
 async function startRename(): Promise<void> {
   closeMenu();
   if (!sessionId.value) return;
   track('session_menu_action', { action: 'rename' });
   renaming.value = true;
-  renameValue.value = sessionViews.activeSessionTitle;
+  renameValue.value = sessionTitle.value;
   await nextTick();
   try {
     renameInputRef.value?.focus();
@@ -275,13 +255,13 @@ async function startRename(): Promise<void> {
 
 function commitRename(): void {
   const newTitle = renameValue.value.trim();
-  if (newTitle && sessionId.value && newTitle !== sessionViews.activeSessionTitle.trim()) {
+  if (newTitle && sessionId.value && newTitle !== sessionTitle.value.trim()) {
     void client.renameSession(sessionId.value, newTitle);
   }
   renaming.value = false;
 }
 function onRenameEnter(e: KeyboardEvent): void {
-  if (isComposingKeyEvent(e)) return;
+  if (isImeKeyEvent(e)) return;
   commitRename();
 }
 
@@ -348,8 +328,6 @@ const isDev = import.meta.env.DEV;
         type="text"
         @keydown.enter.stop="onRenameEnter"
         @keydown.esc.stop="cancelRename"
-        @compositionstart="handleCompositionStart"
-        @compositionend="handleCompositionEnd"
         @blur="commitRename"
         @click.stop
       />
@@ -453,7 +431,7 @@ const isDev = import.meta.env.DEV;
     <!-- Open workspace in editor/terminal; the pill self-hides on an empty
          service catalog (the no-bridge degradation). -->
     <OpenInMenu
-      v-if="panelRoot && workspacesStore().isLocalWorkspace && client.activeSessionEnvironment.value !== 'invalid'"
+      v-if="panelRoot && isLocalWorkspace && client.activeSessionEnvironment.value !== 'invalid'"
       :work-dir="panelRoot"
     />
 

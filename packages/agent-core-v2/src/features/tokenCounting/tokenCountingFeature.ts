@@ -1,6 +1,5 @@
 import { LifecycleScope } from '#/app/scopes';
 import { Feature } from '#/features/feature';
-import { registerFeature } from '#/features/featureRegistry';
 import { ISessionTokenCountingService } from './session/sessionTokenCounting';
 import { SessionTokenCountingService } from './session/sessionTokenCountingService';
 
@@ -16,5 +15,3 @@ export class TokenCountingFeature extends Feature {
     );
   }
 }
-
-registerFeature(TokenCountingFeature);

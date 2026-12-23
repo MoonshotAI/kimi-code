@@ -11,7 +11,7 @@ import {
 import {
   KIMI_CODE_PROVIDER_NAME,
   KimiOAuthToolkit,
-} from '@moonshot-ai/kimi-code-oauth';
+} from '@moonshot-ai/kimi-code-account';
 
 import {
   KIMI_CODE_PLUGIN_MARKETPLACE_URL_ENV,

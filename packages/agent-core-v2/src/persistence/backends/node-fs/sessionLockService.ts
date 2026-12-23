@@ -3,16 +3,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 
 import { join } from 'pathe';
-
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { ILogService } from '#/_base/log/log';
 import { parseBooleanEnv } from '#/_base/utils/env';
 import { currentProcessLiveness, processStampAlive } from '#/_base/utils/processLiveness';
-import { LifecycleScope } from '#/app/scopes';
-
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import {
-  ISessionLockService,
   SessionLockHolds,
   sessionOccupiedError,
   type SessionLockHolder,
@@ -47,6 +42,7 @@ export class SessionLockService extends SessionLockHolds {
   private readonly clientIdentity: string;
   private readonly clientDisplayName: string | undefined;
   private readonly disabled: boolean;
+  private readonly published = new Set<string>();
   private lockDirReady = false;
   private exitListener: (() => void) | undefined;
 
@@ -80,11 +76,17 @@ export class SessionLockService extends SessionLockHolds {
       return token;
     }
     if (!outcome.claimed) throw sessionOccupiedError(sessionId, outcome.holder);
+    this.published.add(token);
     this.watchExit();
     return token;
   }
 
+  protected override isCurrent(sessionId: string, token: string): boolean {
+    return !this.published.has(token) || this.readHolder(this.lockPath(sessionId))?.token === token;
+  }
+
   protected unpublish(sessionId: string, token: string): void {
+    this.published.delete(token);
     try {
       const lockPath = this.lockPath(sessionId);
       if (this.readHolder(lockPath)?.token === token) this.unlinkSilent(lockPath);
@@ -242,11 +244,3 @@ export class SessionLockService extends SessionLockHolds {
     return join(this.lockDir, `${sessionId}.lock`);
   }
 }
-
-registerScopedService(
-  LifecycleScope.App,
-  ISessionLockService,
-  SessionLockService,
-  ScopeActivation.OnScopeCreated,
-  'storage',
-);

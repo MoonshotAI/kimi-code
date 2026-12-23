@@ -1,11 +1,11 @@
 <script setup lang="ts">
-import { Button, Icon, IconButton, Kbd, SegmentedControl, Tooltip, useImeComposition } from '@moonshot-ai/app-ui';
-import type { IconName } from '@moonshot-ai/app-ui/icons';
+import { Button, Icon, IconButton, isImeKeyEvent, Kbd, resetImeComposition, SegmentedControl, Tooltip } from '../ui';
+import type { IconName } from '../ui/icons/icons';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { ScreenshotEditor } from './editor';
 import { exportScreenshot } from './export';
-import { bindingKeyNames } from '@moonshot-ai/app-core/lib';
+import { bindingKeyNames } from '../core/lib';
 import ScreenshotLoupe from './ScreenshotLoupe.vue';
 import { LatestFrameScheduler } from './latest-frame';
 import {
@@ -136,7 +136,6 @@ const selectedTool = ref<ScreenshotTool | null>(null);
 const propertyTool = computed(() => tool.value === 'select' ? selectedTool.value ?? 'select' : tool.value);
 const style = ref<ScreenshotToolStyle>({ color: COLORS[0]!, width: 4, fill: false, fontSize: 24, pixelSize: 16 });
 const comment = ref('');
-const { handleCompositionStart, handleCompositionEnd, resetComposition, isComposingKeyEvent } = useImeComposition();
 const manipulatingSelection = ref(false);
 const toolbarSize = ref({ width: 552, height: 42, rowHeight: 42 });
 const toolbarAnchor = ref<Point | null>(null);
@@ -609,7 +608,7 @@ function isEditableKeyTarget(target: EventTarget | null): boolean {
 }
 
 function onCommentKeydown(event: KeyboardEvent): void {
-  if (isComposingKeyEvent(event) || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || event.key !== 'Enter') return;
+  if (isImeKeyEvent(event) || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || event.key !== 'Enter') return;
   event.preventDefault();
   void perform('add');
 }
@@ -647,7 +646,7 @@ async function perform(action: ScreenshotOutputAction): Promise<void> {
 }
 
 function handleKey(event: KeyboardEvent): void {
-  if (isComposingKeyEvent(event)) return;
+  if (isImeKeyEvent(event)) return;
   if (event.key === 'Escape') {
     event.preventDefault();
     cancelCapture();
@@ -831,7 +830,7 @@ async function setContext(value: ScreenshotOverlayContext | null): Promise<void>
   pointer.value = null;
   previewEnabled.value = true;
   comment.value = '';
-  resetComposition();
+  resetImeComposition();
   busy.value = false;
   toolbarAnchor.value = null;
   message.value = '';
@@ -1068,7 +1067,7 @@ onBeforeUnmount(() => {
         </label>
       </div>
       <div class="shot__comment">
-        <textarea id="shot-comment" v-model="comment" rows="1" :disabled="busy" maxlength="20000" :aria-label="s.writeComment" :placeholder="s.comment" @keydown="onCommentKeydown" @compositionstart="handleCompositionStart" @compositionend="handleCompositionEnd" />
+        <textarea id="shot-comment" v-model="comment" class="ui-field-surface" rows="1" :disabled="busy" maxlength="20000" :aria-label="s.writeComment" :placeholder="s.comment" @keydown="onCommentKeydown" />
       </div>
       <div class="shot__conversation-actions" role="group" :aria-label="s.add">
         <Tooltip :text="s.addHint">
@@ -1125,7 +1124,7 @@ onBeforeUnmount(() => {
 .shot__colors button.is-active { outline: 1px solid var(--shot-toolbar-text); outline-offset: 2px; }
 .shot__check input { accent-color: var(--shot-toolbar-text); }
 .shot__comment { padding: var(--space-2); }
-.shot__comment textarea { display: block; width: 100%; min-width: 0; field-sizing: content; min-height: calc(1lh + 2 * var(--space-1-5) + 2 * var(--p-hairline)); max-height: calc(4lh + 2 * var(--space-1-5) + 2 * var(--p-hairline)); resize: none; overflow-y: auto; overflow-wrap: anywhere; padding: var(--space-1-5) var(--space-2); border: var(--p-hairline) solid var(--color-line-strong); border-radius: var(--radius-sm); background: var(--color-surface-overlay); box-shadow: var(--shadow-xs); color: var(--color-text); font-family: var(--font-ui); font-size: var(--text-sm); line-height: var(--leading-normal); transition: border-color var(--duration-base) var(--ease-out), box-shadow var(--duration-base) var(--ease-out); }
+.shot__comment textarea { display: block; width: 100%; min-width: 0; field-sizing: content; min-height: calc(1lh + 2 * var(--space-1-5) + 2 * var(--p-hairline)); max-height: calc(4lh + 2 * var(--space-1-5) + 2 * var(--p-hairline)); resize: none; overflow-y: auto; overflow-wrap: anywhere; padding: var(--space-1-5) var(--space-2); transition: border-color var(--duration-base) var(--ease-out), box-shadow var(--duration-base) var(--ease-out); }
 .shot__comment textarea:placeholder-shown { height: calc(1lh + 2 * var(--space-1-5) + 2 * var(--p-hairline)); }
 .shot__comment textarea::placeholder { color: var(--color-text-faint); }
 .shot .shot__comment textarea:focus { outline: none; border-color: var(--color-composer-focus-line); box-shadow: var(--shadow-xs); }

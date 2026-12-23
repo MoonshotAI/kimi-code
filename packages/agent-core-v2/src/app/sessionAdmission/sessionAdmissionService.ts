@@ -1,6 +1,4 @@
 import type { IDisposable } from '#/_base/di/lifecycle';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
-import { LifecycleScope } from '#/app/scopes';
 import { Error2, ErrorCodes } from '#/errors';
 
 import { ISessionAdmission } from './sessionAdmission';
@@ -42,11 +40,3 @@ export class SessionAdmissionService implements ISessionAdmission {
     throw new Error2(ErrorCodes.SESSION_BUSY, first.reason, { details: { sessionId } });
   }
 }
-
-registerScopedService(
-  LifecycleScope.App,
-  ISessionAdmission,
-  SessionAdmissionService,
-  ScopeActivation.OnScopeCreated,
-  'sessionAdmission',
-);

@@ -12,6 +12,7 @@ import {
   applyManagedKimiCodeConfig,
   clearManagedKimiCodeConfig,
   fetchManagedKimiCodeModels,
+  isCompleteIdentity,
   resolveKimiCodeLoginAuth,
   resolveKimiCodeOAuthRef,
   resolveKimiCodeRuntimeAuth,
@@ -22,9 +23,10 @@ import {
   type KimiRegion,
   type ManagedKimiConfigShape,
   type ManagedWorkspace,
+  type QuotaResetCard,
   type WorkspaceTarget,
-} from '@moonshot-ai/kimi-code-oauth';
-import { declaredProviderCredential } from '@moonshot-ai/kimi-code-oauth/provider-credential';
+} from '@moonshot-ai/kimi-code-account';
+import { declaredProviderCredential } from '@moonshot-ai/kimi-code-account/provider-credential';
 import type {
   OAuthFlowSnapshot,
   OAuthFlowStart,
@@ -34,6 +36,10 @@ import type {
   OAuthLogoutResponse,
   OAuthManagedWorkspace,
   OAuthManagedWorkspacesResult,
+  OAuthQuotaResetCard,
+  OAuthQuotaResetCardEligibilityResult,
+  OAuthQuotaResetCardsResult,
+  OAuthQuotaResetCardUseResult,
   OAuthWorkspaceSwitchResponse,
   OAuthWorkspaceTarget,
   RefreshOAuthProviderModelsResponse,
@@ -69,6 +75,7 @@ import {
   type ProvidersChangedEvent,
 } from '#/features/providerCatalog/catalog/provider/provider';
 import { isOAuthCatalogVendor } from '#/features/providerCatalog/catalog/provider/provider-definition';
+import type { TelemetryIdentity } from '#/app/telemetry/context';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import type {
   OauthLoginFinishedEvent,
@@ -88,6 +95,8 @@ import {
   IOAuthToolkit,
   type OAuthIdentityChange,
   type OAuthLoginOptions,
+  type OAuthQuotaResetCardsListOptions,
+  type OAuthQuotaResetCardsOptions,
 } from './auth';
 import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 
@@ -289,6 +298,9 @@ export class OAuthService extends Disposable implements IOAuthService {
       }
     }
     const result = await this.toolkit.logout(provider, oauthRef);
+    if (provider === KIMI_CODE_PROVIDER_NAME) {
+      this.telemetry.setIdentity?.(null);
+    }
     this.abortExisting(provider);
     this.notifyIdentityChanged({ provider, kind: 'logged_out' });
     await this.deprovisionProvider(provider);
@@ -317,6 +329,33 @@ export class OAuthService extends Disposable implements IOAuthService {
 
   getCachedAccessToken(provider: string, oauthRef?: OAuthRef): Promise<string | undefined> {
     return this.toolkit.getCachedAccessToken(provider, this.resolveRuntimeOAuthRef(provider, oauthRef));
+  }
+
+  async getTelemetryIdentity(
+    provider = KIMI_CODE_PROVIDER_NAME,
+    waitForResolution = false,
+  ): Promise<TelemetryIdentity | null> {
+    if (provider !== KIMI_CODE_PROVIDER_NAME) return null;
+    const configured = this.providerService.getProviderConfig(provider);
+    const auth = resolveKimiCodeRuntimeAuth({
+      configuredBaseUrl: configured?.baseUrl,
+      configuredOAuthRef: configured?.oauth,
+    });
+    const cached = await this.toolkit.getCachedIdentity(provider, auth.oauthRef).catch(() => null);
+    if (cached === null || isCompleteIdentity(cached)) return cached;
+    const resolving = this.toolkit
+      .ensureIdentity(provider, { oauthRef: auth.oauthRef, baseUrl: auth.baseUrl })
+      .catch(() => null);
+    if (waitForResolution) return (await resolving) ?? cached;
+    void resolving.then((resolved) => {
+      if (resolved !== null) this.telemetry.setIdentity?.(resolved);
+    });
+    return cached;
+  }
+
+  private async syncTelemetryIdentity(provider: string, waitForResolution = false): Promise<void> {
+    if (provider !== KIMI_CODE_PROVIDER_NAME) return;
+    this.telemetry.setIdentity?.(await this.getTelemetryIdentity(provider, waitForResolution));
   }
 
   getManagedUsage(provider = KIMI_CODE_PROVIDER_NAME): Promise<AuthManagedUsageResult> {
@@ -369,6 +408,88 @@ export class OAuthService extends Disposable implements IOAuthService {
     };
   }
 
+  async listQuotaResetCards(
+    options: OAuthQuotaResetCardsListOptions = {},
+  ): Promise<OAuthQuotaResetCardsResult> {
+    const provider = options.provider ?? KIMI_CODE_PROVIDER_NAME;
+    const configured = this.providerService.getProviderConfig(provider);
+    const auth = resolveKimiCodeRuntimeAuth({
+      configuredBaseUrl: configured?.baseUrl,
+      configuredOAuthRef: configured?.oauth,
+    });
+    const result = await this.toolkit.listQuotaResetCards(provider, {
+      oauthRef: auth.oauthRef,
+      baseUrl: auth.baseUrl,
+      language: options.language,
+      pageSize: options.pageSize,
+      pageToken: options.pageToken,
+    });
+    if (result.kind === 'error') {
+      return toProtocolQuotaResetError(result);
+    }
+    return {
+      kind: 'ok',
+      available_cards: result.page.availableCards.map(toProtocolQuotaResetCard),
+      history_cards: result.page.historyCards.map(toProtocolQuotaResetCard),
+      ...(result.page.nextPageToken !== undefined
+        ? { next_page_token: result.page.nextPageToken }
+        : {}),
+    };
+  }
+
+  async getQuotaResetCardEligibility(
+    cardId: string,
+    options: OAuthQuotaResetCardsOptions = {},
+  ): Promise<OAuthQuotaResetCardEligibilityResult> {
+    const provider = options.provider ?? KIMI_CODE_PROVIDER_NAME;
+    const configured = this.providerService.getProviderConfig(provider);
+    const auth = resolveKimiCodeRuntimeAuth({
+      configuredBaseUrl: configured?.baseUrl,
+      configuredOAuthRef: configured?.oauth,
+    });
+    const result = await this.toolkit.getQuotaResetCardEligibility(cardId, provider, {
+      oauthRef: auth.oauthRef,
+      baseUrl: auth.baseUrl,
+      language: options.language,
+    });
+    if (result.kind === 'error') {
+      return toProtocolQuotaResetError(result);
+    }
+    return {
+      kind: 'ok',
+      usable: result.eligibility.usable,
+      reason: result.eligibility.reason,
+      is_legacy_plan: result.eligibility.isLegacyPlan,
+      reset_code_5h: result.eligibility.resetCode5h,
+      reset_code_7d: result.eligibility.resetCode7d,
+    };
+  }
+
+  async useQuotaResetCard(
+    cardId: string,
+    options: OAuthQuotaResetCardsOptions = {},
+  ): Promise<OAuthQuotaResetCardUseResult> {
+    const provider = options.provider ?? KIMI_CODE_PROVIDER_NAME;
+    const configured = this.providerService.getProviderConfig(provider);
+    const auth = resolveKimiCodeRuntimeAuth({
+      configuredBaseUrl: configured?.baseUrl,
+      configuredOAuthRef: configured?.oauth,
+    });
+    const result = await this.toolkit.useQuotaResetCard(cardId, provider, {
+      oauthRef: auth.oauthRef,
+      baseUrl: auth.baseUrl,
+      language: options.language,
+    });
+    if (result.kind === 'error') {
+      return toProtocolQuotaResetError(result);
+    }
+    return {
+      kind: 'ok',
+      card: toProtocolQuotaResetCard(result.result.card),
+      quota_refreshed: result.result.quotaRefreshed,
+    };
+  }
+
   async switchManagedWorkspace(
     target: OAuthWorkspaceTarget,
     provider = KIMI_CODE_PROVIDER_NAME,
@@ -401,6 +522,7 @@ export class OAuthService extends Disposable implements IOAuthService {
         provisionConfig: false,
       });
       if ((await this.getCachedAccessToken(provider, auth.oauthRef)) === undefined) {
+        if (provider === KIMI_CODE_PROVIDER_NAME) this.telemetry.setIdentity?.(null);
         trackSwitch('error', 'not_logged_in');
         return {
           kind: 'error',
@@ -446,6 +568,7 @@ export class OAuthService extends Disposable implements IOAuthService {
         );
       }
       const warning = warnings.length > 0 ? warnings.join(' ') : undefined;
+      await this.syncTelemetryIdentity(provider);
       trackSwitch('ok');
       return {
         kind: 'ok',
@@ -698,7 +821,11 @@ export class OAuthService extends Disposable implements IOAuthService {
       });
     } finally {
       if (state.status === 'pending') {
-        this.setTerminal(state, 'authenticated');
+        const identity = await this.getTelemetryIdentity(state.provider, true);
+        if (state.status === 'pending' && this.flows.get(state.provider) === state) {
+          if (state.provider === KIMI_CODE_PROVIDER_NAME) this.telemetry.setIdentity?.(identity);
+          this.setTerminal(state, 'authenticated');
+        }
       }
     }
   }
@@ -841,6 +968,34 @@ function toProtocolManagedWorkspace(entry: ManagedWorkspace): OAuthManagedWorksp
   };
 }
 
+function toProtocolQuotaResetCard(card: QuotaResetCard): OAuthQuotaResetCard {
+  return {
+    id: card.id,
+    card_name: card.cardName,
+    status: card.status,
+    expired_at: card.expiredAt,
+    ...(card.usedAt !== undefined ? { used_at: card.usedAt } : {}),
+  };
+}
+
+function toProtocolQuotaResetError(result: {
+  readonly message: string;
+  readonly status?: number;
+  readonly errorCode?: string;
+}): {
+  readonly kind: 'error';
+  readonly message: string;
+  readonly status?: number;
+  readonly error_code?: string;
+} {
+  return {
+    kind: 'error',
+    message: result.message,
+    ...(result.status !== undefined ? { status: result.status } : {}),
+    ...(result.errorCode !== undefined ? { error_code: result.errorCode } : {}),
+  };
+}
+
 export class AuthSummaryService implements IAuthSummaryService {
   declare readonly _serviceBrand: undefined;
 
@@ -900,6 +1055,7 @@ export class AuthSummaryService implements IAuthSummaryService {
         model,
         provider,
         providerName,
+        registry: this.providerService.getProviderRegistry(provider?.registry),
       });
       if (auth.apiKey !== undefined) return;
       if (auth.aws !== undefined) return;

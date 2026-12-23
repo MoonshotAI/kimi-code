@@ -150,12 +150,18 @@ describe('diagnosticsFileName', () => {
   });
 });
 
-it('collects only the selected feedback diagnostic scope and cleans the temporary archive', async () => {
+it('collects feedback logs, launch state, incidents and recent crash dumps without symlinks', async () => {
   const home = await seedHome();
   vi.stubEnv('KIMI_CODE_HOME', home);
   const logs = join(home, 'logs');
   await symlink(join(logs, 'feedback-upload.log'), join(logs, 'kimi-code.log.3'), 'file');
   await mkdir(join(logs, 'kimi-code.log.4'));
+  await put(join(home, 'outside.dmp'), 'MDMP outside');
+  await symlink(
+    join(home, 'outside.dmp'),
+    join(logs, 'desktop-crashes', 'stable', 'completed', 'linked.dmp'),
+    'file',
+  );
 
   const archive = await collectFeedbackDiagnosticsArchive();
   expect(await readdir(mocks.paths.temp)).toEqual([]);
@@ -164,8 +170,16 @@ it('collects only the selected feedback diagnostic scope and cleans the temporar
   const zip = await readZip(path);
 
   expect([...zip.keys()]).toEqual([
-    'logs/kimi-code-desktop.log', 'logs/kimi-code-desktop.log.1', 'logs/kimi-code.log', 'logs/kimi-code.log.2', 'diagnostics.json',
+    'logs/desktop-launch-stable.json',
+    'logs/kimi-code-desktop.log',
+    'logs/kimi-code-desktop.log.1',
+    'logs/kimi-code.log',
+    'logs/kimi-code.log.2',
+    'incidents/white-screen.json',
+    'crashes/stable/completed/recent.dmp',
+    'diagnostics.json',
   ]);
+  expect(zip.get('crashes/stable/completed/recent.dmp')).toBe('MDMP recent');
   expect(JSON.parse(zip.get('diagnostics.json') ?? '')).toMatchObject({ version: '1.2.3', platform: process.platform });
 });
 

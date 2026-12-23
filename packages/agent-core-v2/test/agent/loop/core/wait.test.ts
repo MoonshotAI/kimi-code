@@ -291,6 +291,8 @@ describe('loop.wait', () => {
       },
       transition: (run) => run(),
       report: () => undefined,
+      peekInput: () => undefined,
+      queueInput: () => undefined,
       committed: () => undefined,
       signal: new AbortController().signal,
     };
@@ -380,6 +382,8 @@ describe('loop.wait', () => {
       },
       transition: (run) => run(),
       report: () => undefined,
+      peekInput: () => undefined,
+      queueInput: () => undefined,
       committed: () => undefined,
       signal: new AbortController().signal,
       abortGraceMs: 1_000,
@@ -467,6 +471,8 @@ describe('loop.wait', () => {
       },
       transition: (run) => run(),
       report: () => undefined,
+      peekInput: () => undefined,
+      queueInput: () => undefined,
       committed: () => undefined,
       signal: new AbortController().signal,
     };
@@ -517,6 +523,8 @@ describe('loop.wait', () => {
       emit: () => undefined,
       transition: (run) => run(),
       report: () => undefined,
+      peekInput: () => undefined,
+      queueInput: () => undefined,
       committed: () => undefined,
       signal: new AbortController().signal,
     };

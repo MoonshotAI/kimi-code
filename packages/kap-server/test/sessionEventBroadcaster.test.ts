@@ -52,8 +52,8 @@ import {
   EventBusService,
 } from '@moonshot-ai/agent-core-v2/app/event/eventBusService';
 import type { AgentActivitySnapshot } from '@moonshot-ai/agent-core-v2/agent/loop/loop';
-import { TaskStarted, TaskTerminatedNotice } from '@moonshot-ai/agent-core-v2/agent/task/taskOps';
-import type { AgentTaskInfo } from '@moonshot-ai/agent-core-v2/agent/task/types';
+import { TaskStarted, TaskTerminatedNotice } from '@moonshot-ai/agent-core-v2/features/task/agent/taskOps';
+import type { AgentTaskInfo } from '@moonshot-ai/agent-core-v2/features/task/agent/types';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ConversationTurn } from '../src/protocol/conversation';
@@ -614,7 +614,7 @@ function turnBoundaryEvent(agentId: string, kind: 'started' | 'ended', turnId: n
     agentId,
     event: kind === 'started'
       ? { type: 'step.started', turnId, step: 1, stepId: `step-${turnId}` }
-      : { type: 'turn.ended', turnId, outcome: { type: 'done' } },
+      : { type: 'turn.ended', promptIds: [], turnId, outcome: { type: 'done' } },
   });
 }
 

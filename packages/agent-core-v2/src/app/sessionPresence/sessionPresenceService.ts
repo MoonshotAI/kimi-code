@@ -5,7 +5,6 @@ import os from 'node:os';
 import { join, resolve } from 'pathe';
 
 import { Disposable, type IDisposable } from '#/_base/di/lifecycle';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { ILogService } from '#/_base/log/log';
 import {
   currentProcessLiveness,
@@ -14,7 +13,6 @@ import {
 } from '#/_base/utils/processLiveness';
 import { workspaceRootKey } from '#/_base/utils/workdir-slug';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
-import { LifecycleScope } from '#/app/scopes';
 import { ISessionIndex, type SessionSummary } from '#/app/sessionIndex/sessionIndex';
 import { canonicalPath } from '#/features/worktree/app/worktreeCheckout';
 import { LOCAL_ENVIRONMENT_ID } from '#/environment/environment';
@@ -205,11 +203,3 @@ function unlinkSilent(path: string): void {
     return;
   }
 }
-
-registerScopedService(
-  LifecycleScope.App,
-  ISessionPresence,
-  SessionPresenceService,
-  ScopeActivation.OnScopeCreated,
-  'sessionPresence',
-);

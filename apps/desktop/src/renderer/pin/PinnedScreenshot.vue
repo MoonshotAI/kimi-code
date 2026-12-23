@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { Icon, IconButton } from '@moonshot-ai/app-ui';
+import { Icon, IconButton } from '../ui';
 import type { PinBridge } from '../screenshot/types';
 import { pinResizeEdgeAt, type PinResizeEdge } from '../../shared/screenshot-pin';
 

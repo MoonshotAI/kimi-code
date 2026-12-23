@@ -1,7 +1,7 @@
 
 import { app } from 'electron';
 
-import { createKimiDeviceId, type KimiHostIdentity } from '@moonshot-ai/kimi-code-oauth';
+import { createKimiDeviceId, type KimiHostIdentity } from '@moonshot-ai/kimi-code-account';
 
 import { DESKTOP_MSH_PLATFORM, DESKTOP_PRODUCT_NAME } from '../../shared/identity';
 

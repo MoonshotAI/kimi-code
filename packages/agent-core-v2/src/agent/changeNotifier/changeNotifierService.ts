@@ -1,10 +1,8 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 
 import { normalize } from 'pathe';
 
 import { Disposable } from '#/_base/di/lifecycle';
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { ILogService } from '#/_base/log/log';
 import { IConfigService } from '#/app/config/config';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
@@ -14,6 +12,10 @@ import { IEventDispatcher } from '#/state/eventDispatcher';
 import { IEventBus } from '#/app/event/eventBus';
 import { ContextUndone } from '#/agent/undo/undoService';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
+import type {
+  ContextInjectionContext,
+  ContextInjectionResult,
+} from '#/features/reminder/types';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
 import type { ProfileData } from '#/agent/profile/profile';
@@ -25,6 +27,10 @@ import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionProjectInfo } from '#/session/projectInfo/projectInfo';
 import { ISessionInstructionsProvider } from '#/session/sessionInstructions/instructionsProvider';
 import { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
+import { formatModelSkill } from '#/features/skill/catalog/registry';
+import type { SkillCatalog, SkillDefinition } from '#/features/skill/catalog/types';
+import { isCompactionSummaryMessage } from '#/agent/contextMemory/compactionHandoff';
+import type { ContextMessage } from '#/agent/contextMemory/types';
 import { ISessionAgentProfileCatalog } from '#/session/sessionAgentProfileCatalog/sessionAgentProfileCatalog';
 import { DEFAULT_AGENT_PROFILE_NAME } from '#/app/agentProfileCatalog/agentProfileCatalog';
 import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
@@ -54,6 +60,7 @@ import {
   ChangeNotifierSnapshotEvent,
   changeNotifierSnapshotKey,
   type ChangeNotifierSnapshotState,
+  type PendingChange,
 } from './changeNotifierOps';
 
 const AGENTS_MD_CHANGE_VARIANT = 'agents_md_change';
@@ -68,6 +75,19 @@ interface AgentsMdChanges {
   readonly modified: readonly string[];
   readonly deleted: readonly string[];
   readonly added: readonly string[];
+}
+
+interface SkillsChangeSnapshotEntry {
+  readonly name: string;
+  readonly workspaceDir?: string;
+  readonly hash: string;
+}
+
+interface SkillsChangeDisclosure {
+  readonly kind: 'skills_change';
+  readonly scope?: 'full' | 'delta';
+  readonly hash: string;
+  readonly skills?: Readonly<Record<string, SkillsChangeSnapshotEntry>>;
 }
 
 interface ProjectPrimaryChange {
@@ -118,6 +138,7 @@ export class AgentChangeNotifierService extends Disposable implements IAgentChan
     this._register(
       this.dispatcher.afterRestore('changeNotifier', () => {
         this.armRestoredChangesCheck();
+        for (const change of this.snapshot.pendingChanges ?? []) this.deliver(change);
       }),
     );
     this._register(
@@ -133,14 +154,17 @@ export class AgentChangeNotifierService extends Disposable implements IAgentChan
         return undefined;
       }),
     );
+    if (this.scopeContext.agentId === MAIN_AGENT_ID) {
+      this._register(
+        this.reminder.register<SkillsChangeDisclosure>(
+          SKILLS_CHANGE_VARIANT,
+          (context) => this.provideSkillsChangeReminder(context),
+        ),
+      );
+    }
     this._register(
       this.instructions.onDidChange(() => {
         void this.notifyAgentsMdChanges();
-      }),
-    );
-    this._register(
-      this.skillCatalog.onDidChange(() => {
-        void this.notifySkillChanges();
       }),
     );
     this._register(
@@ -193,7 +217,6 @@ export class AgentChangeNotifierService extends Disposable implements IAgentChan
 
   async notifyAllChanges(input?: SubagentChangesInput): Promise<void> {
     await this.notifyAgentsMdChanges();
-    await this.notifySkillChanges();
     await this.notifySubagentChanges(input);
     await this.notifyWorkspaceDirsChanges();
   }
@@ -220,7 +243,6 @@ export class AgentChangeNotifierService extends Disposable implements IAgentChan
       const snapshot = this.snapshot;
       if (snapshot.agentsMdHash === hash || this.muted) return;
       const currentFiles = hashAgentsMdContents(contents);
-      await this.recordSnapshot({ agentsMdHash: hash, agentsMdFiles: currentFiles });
       const changes =
         snapshot.agentsMdFiles !== undefined
           ? classifyAgainstBeliefs(snapshot.agentsMdFiles, fresh.paths, currentFiles)
@@ -230,37 +252,58 @@ export class AgentChangeNotifierService extends Disposable implements IAgentChan
               fresh.paths,
               contents,
             );
-      if (changes.modified.length + changes.deleted.length + changes.added.length === 0) return;
-      this.reminder.notify(agentsMdChangeText(changes), { variant: AGENTS_MD_CHANGE_VARIANT });
+      const changed = changes.modified.length + changes.deleted.length + changes.added.length > 0;
+      await this.recordSnapshot(
+        { agentsMdHash: hash, agentsMdFiles: currentFiles },
+        changed ? { id: randomUUID(), variant: AGENTS_MD_CHANGE_VARIANT, content: agentsMdChangeText(changes) } : undefined,
+      );
     } catch (error) {
       this.log.warn('agents.md change notification failed', { error });
     }
   }
 
-  async notifySkillChanges(): Promise<void> {
-    if (this.scopeContext.agentId !== MAIN_AGENT_ID || this.muted) return;
+  private async provideSkillsChangeReminder(
+    context: ContextInjectionContext<SkillsChangeDisclosure>,
+  ): Promise<ContextInjectionResult<SkillsChangeDisclosure> | undefined> {
+    if (this.scopeContext.agentId !== MAIN_AGENT_ID || this.muted) return undefined;
     try {
       const profileData = this.profile.data();
-      if (profileData.profileName === undefined) return;
+      if (profileData.profileName === undefined) return undefined;
       await this.skillCatalog.ready;
-      const listing = this.skillCatalog.catalog.getModelSkillListing();
+      if (this.muted) return undefined;
+      const catalog = this.skillCatalog.catalog;
+      const listing = catalog.getModelSkillListing();
       const hash = hashText(listing);
-      const snapshot = this.snapshot;
-      if (snapshot.skillsHash === hash || this.muted) return;
-      await this.recordSnapshot({ skillsHash: hash });
-      if (snapshot.skillsHash === undefined) {
-        if (listing === '') {
-          if (!profileData.systemPrompt.includes(SKILL_LISTING_MARKER)) return;
-        } else if (
-          profileData.systemPrompt.includes(`${listing}\n\n`) ||
-          profileData.systemPrompt.endsWith(listing)
-        ) {
-          return;
-        }
+      const hasFullBaseline = hasFullSkillsBaseline(this.profile.history());
+      const previous =
+        context.lastDisclosure?.kind === SKILLS_CHANGE_VARIANT ? context.lastDisclosure : undefined;
+      const baselineHash = previous?.hash ?? this.snapshot.skillsHash;
+      if (hasFullBaseline && baselineHash === hash) return undefined;
+      const skills = modelSkillEntries(catalog);
+      const snapshot = modelSkillSnapshot(skills);
+      if (hasFullBaseline && previous?.skills !== undefined) {
+        const delta = skillsChangeDeltaText(previous.skills, skills);
+        if (delta === undefined) return undefined;
+        return {
+          content: delta,
+          disclosure: { kind: SKILLS_CHANGE_VARIANT, scope: 'delta', hash, skills: snapshot },
+        };
       }
-      this.reminder.notify(skillsChangeText(listing), { variant: SKILLS_CHANGE_VARIANT });
+      if (
+        previous === undefined &&
+        (baselineHash === hash ||
+          (baselineHash === undefined && promptCoversSkillListing(profileData.systemPrompt, listing)))
+      ) {
+        return undefined;
+      }
+      return {
+        content: skillsChangeText(listing),
+        disclosure: { kind: SKILLS_CHANGE_VARIANT, scope: 'full', hash, skills: snapshot },
+      };
     } catch (error) {
+      context.signal?.throwIfAborted();
       this.log.warn('skill change notification failed', { error });
+      return undefined;
     }
   }
 
@@ -324,23 +367,14 @@ export class AgentChangeNotifierService extends Disposable implements IAgentChan
         allowlist === undefined
           ? profilesRemoved
           : profilesRemoved.filter((name) => allowlist.includes(name));
-      await this.recordSnapshot({ subagentNames: currentProfiles });
-      if (visibleAdded.length + visibleRemoved.length === 0) {
-        return;
-      }
-      if (
-        !this.toolActiveForBoundProfile(profileData, 'Agent') &&
-        !this.toolActiveForBoundProfile(profileData, 'AgentSwarm')
-      ) {
-        return;
-      }
-      this.reminder.notify(
-        subagentsChangeText({
-          profilesAdded: visibleAdded,
-          profilesRemoved: visibleRemoved,
-        }),
-        { variant: SUBAGENTS_CHANGE_VARIANT },
-      );
+      const visible = visibleAdded.length + visibleRemoved.length > 0 &&
+        (this.toolActiveForBoundProfile(profileData, 'Agent') ||
+          this.toolActiveForBoundProfile(profileData, 'AgentSwarm'));
+      await this.recordSnapshot({ subagentNames: currentProfiles }, visible ? {
+        id: randomUUID(),
+        variant: SUBAGENTS_CHANGE_VARIANT,
+        content: subagentsChangeText({ profilesAdded: visibleAdded, profilesRemoved: visibleRemoved }),
+      } : undefined);
     } catch (error) {
       this.log.warn('subagent change notification failed', { error });
     }
@@ -374,22 +408,15 @@ export class AgentChangeNotifierService extends Disposable implements IAgentChan
         return;
       }
       if (this.muted) return;
-      await this.recordSnapshot({
+      const patch = {
         workspacePrimaryByWorkspace: primaryByWorkspace,
         workspaceAdditionalDirs: additionalDirs,
-      });
-      if (this.muted) {
-        await this.recordSnapshot({
-          workspacePrimaryByWorkspace: snapshot.workspacePrimaryByWorkspace,
-          workspaceAdditionalDirs: snapshot.workspaceAdditionalDirs,
-        });
-        return;
-      }
+      };
       if (
         snapshot.workspacePrimaryByWorkspace === undefined &&
         snapshot.workspaceAdditionalDirs === undefined
       ) {
-        return;
+        return await this.recordSnapshot(patch);
       }
       const changes = diffProjectDirs(
         snapshot.workspacePrimaryByWorkspace ?? {},
@@ -397,7 +424,9 @@ export class AgentChangeNotifierService extends Disposable implements IAgentChan
         primaryByWorkspace,
         additionalDirs,
       );
-      if (changes.primary.length + changes.added.length + changes.removed.length === 0) return;
+      if (changes.primary.length + changes.added.length + changes.removed.length === 0) {
+        return await this.recordSnapshot(patch);
+      }
       let host;
       try {
         host = this.environment.inspect().host;
@@ -411,10 +440,11 @@ export class AgentChangeNotifierService extends Disposable implements IAgentChan
         this.projectInfo,
         host,
       );
-      this.reminder.notify(
-        projectDirsChangeText(changes, roots, this.sessionContext.workspaceId, binding.cwd !== undefined),
-        { variant: WORKSPACE_DIRS_CHANGE_VARIANT },
-      );
+      await this.recordSnapshot(patch, {
+        id: randomUUID(),
+        content: projectDirsChangeText(changes, roots, this.sessionContext.workspaceId, binding.cwd !== undefined),
+        variant: WORKSPACE_DIRS_CHANGE_VARIANT,
+      });
     } catch (error) {
       this.log.warn('workspace directory change notification failed', { error });
     }
@@ -468,11 +498,22 @@ export class AgentChangeNotifierService extends Disposable implements IAgentChan
     }
   }
 
-  private async recordSnapshot(patch: Partial<ChangeNotifierSnapshotState>): Promise<void> {
-    const next = { ...this.snapshot, ...patch };
+  private deliver(change: PendingChange): void {
+    this.reminder.notify(change.content, { variant: change.variant, disclosure: change.id });
+  }
+
+  private async recordSnapshot(
+    patch: Partial<ChangeNotifierSnapshotState>,
+    pendingChange?: PendingChange,
+    cancelChangeId?: string,
+  ): Promise<void> {
+    const previous = this.snapshot;
+    const next = { ...previous, ...patch };
     await this.dispatcher.dispatch(
       new ChangeNotifierSnapshotEvent({
         agentId: this.scopeContext.agentId,
+        pendingChange,
+        cancelChangeId,
         agentsMdHash: next.agentsMdHash ?? null,
         agentsMdFiles: next.agentsMdFiles !== undefined ? { ...next.agentsMdFiles } : null,
         skillsHash: next.skillsHash ?? null,
@@ -489,6 +530,15 @@ export class AgentChangeNotifierService extends Disposable implements IAgentChan
           next.workspaceAdditionalDirs !== undefined ? [...next.workspaceAdditionalDirs] : null,
       }),
     );
+    if (pendingChange === undefined) return;
+    if (this.muted && pendingChange.variant === WORKSPACE_DIRS_CHANGE_VARIANT) {
+      await this.recordSnapshot({
+        workspacePrimaryByWorkspace: previous.workspacePrimaryByWorkspace,
+        workspaceAdditionalDirs: previous.workspaceAdditionalDirs,
+      }, undefined, pendingChange.id);
+      return;
+    }
+    this.deliver(pendingChange);
   }
 }
 
@@ -581,6 +631,105 @@ function skillsChangeText(listing: string): string {
     return 'The skill catalog changed since your system prompt was rendered; no skills are currently available.';
   }
   return `The skill catalog changed since your system prompt was rendered; the listing below replaces it.\n\n${listing}`;
+}
+
+function promptCoversSkillListing(systemPrompt: string, listing: string): boolean {
+  if (listing === '') return !systemPrompt.includes(SKILL_LISTING_MARKER);
+  return systemPrompt.includes(`${listing}\n\n`) || systemPrompt.endsWith(listing);
+}
+
+function hasFullSkillsBaseline(history: readonly ContextMessage[]): boolean {
+  let summaryIndex = -1;
+  let fullIndex = -1;
+  history.forEach((message, index) => {
+    if (isCompactionSummaryMessage(message)) summaryIndex = index;
+    if (
+      message.origin?.kind === 'injection' &&
+      message.origin.variant === SKILLS_CHANGE_VARIANT &&
+      (message.origin.disclosure as SkillsChangeDisclosure | undefined)?.scope === 'full'
+    ) {
+      fullIndex = index;
+    }
+  });
+  return summaryIndex < 0 || fullIndex > summaryIndex;
+}
+
+function modelSkillEntries(
+  catalog: SkillCatalog,
+): Map<string, { readonly skill: SkillDefinition; readonly block: string }> {
+  const entries = new Map<string, { readonly skill: SkillDefinition; readonly block: string }>();
+  for (const skill of catalog.listInvocableSkills()) {
+    if (skill.metadata.isSubSkill === true) continue;
+    entries.set(skill.path, { skill, block: formatModelSkill(skill).join('\n') });
+  }
+  return entries;
+}
+
+function modelSkillSnapshot(
+  entries: ReadonlyMap<string, { readonly skill: SkillDefinition; readonly block: string }>,
+): Record<string, SkillsChangeSnapshotEntry> {
+  return Object.fromEntries(
+    [...entries].map(([path, { skill, block }]) => [
+      path,
+      {
+        name: skill.name,
+        ...(skill.workspaceDir === undefined ? {} : { workspaceDir: skill.workspaceDir }),
+        hash: hashText(block),
+      },
+    ]),
+  );
+}
+
+function skillsChangeDeltaText(
+  previous: Readonly<Record<string, SkillsChangeSnapshotEntry>>,
+  current: ReadonlyMap<string, { readonly skill: SkillDefinition; readonly block: string }>,
+): string | undefined {
+  const added: Array<{ readonly name: string; readonly workspaceDir?: string; readonly hash: string; readonly block: string }> = [];
+  const updated: string[] = [];
+  const removed: SkillsChangeSnapshotEntry[] = [];
+  for (const [path, { skill, block }] of current) {
+    const hash = hashText(block);
+    const before = previous[path];
+    if (before === undefined) {
+      added.push({ name: skill.name, workspaceDir: skill.workspaceDir, hash, block });
+    } else if (before.name !== skill.name) {
+      removed.push(before);
+      added.push({ name: skill.name, workspaceDir: skill.workspaceDir, hash, block });
+    } else if (before.hash !== hash) {
+      updated.push(block);
+    }
+  }
+  for (const [path, before] of Object.entries(previous)) {
+    if (!current.has(path)) removed.push(before);
+  }
+  const addedBlocks: string[] = [];
+  for (const entry of added) {
+    const relocatedIndex = removed.findIndex(
+      (candidate) => candidate.name === entry.name && candidate.workspaceDir === entry.workspaceDir,
+    );
+    if (relocatedIndex < 0) {
+      addedBlocks.push(entry.block);
+      continue;
+    }
+    const [relocated] = removed.splice(relocatedIndex, 1);
+    if (relocated!.hash !== entry.hash) updated.push(entry.block);
+  }
+  if (addedBlocks.length + updated.length + removed.length === 0) return undefined;
+  const sections = [
+    current.size === 0
+      ? 'The following skills were removed; no skills are currently available:'
+      : 'The following skills were added, updated, or removed (all other skills remain unchanged):',
+  ];
+  if (addedBlocks.length > 0) sections.push(`Added:\n${addedBlocks.join('\n')}`);
+  if (updated.length > 0) sections.push(`Updated:\n${updated.join('\n')}`);
+  if (removed.length > 0) sections.push(`Removed:\n${removed.map(formatRemovedSkill).join('\n')}`);
+  return sections.join('\n\n');
+}
+
+function formatRemovedSkill(entry: SkillsChangeSnapshotEntry): string {
+  return entry.workspaceDir === undefined
+    ? `- ${entry.name}`
+    : `- ${entry.name}\n  Workspace: ${entry.workspaceDir}`;
 }
 
 function addedProfileLabel(profile: {
@@ -718,11 +867,3 @@ function projectDirsChangeText(
   );
   return lines.join('\n');
 }
-
-registerScopedService(
-  LifecycleScope.Agent,
-  IAgentChangeNotifierService,
-  AgentChangeNotifierService,
-  ScopeActivation.OnScopeCreated,
-  'changeNotifier',
-);

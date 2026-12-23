@@ -1,7 +1,6 @@
 import { LifecycleScope } from '#/app/scopes';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { Feature } from '#/features/feature';
-import { registerFeature } from '#/features/featureRegistry';
 
 import { IWebFetchService } from './app/web';
 import { IWebSearchProviderService } from './app/webSearch/webSearch';
@@ -30,5 +29,3 @@ export class WebFeature extends Feature {
     });
   }
 }
-
-registerFeature(WebFeature);

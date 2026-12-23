@@ -512,11 +512,9 @@ describe('CacheHintController scenario 2 (idle submit)', () => {
     });
   });
 
-  it.each([false, true])('registers stashed originals in the new session and handles failures (%s)', async (fails) => {
+  it('resends a stashed oversized image inline in the new session without authoring a caption', async () => {
     peekMock.mockReturnValue(CONFIG);
-    const attachFile = fails
-      ? vi.fn().mockRejectedValue(new Error('disk full'))
-      : vi.fn().mockResolvedValue('kimi-file://f_original');
+    const attachFile = vi.fn().mockResolvedValue('kimi-file://f_original');
     const { host, state } = makeHost();
     vi.mocked(host.createNewSession).mockImplementation(async () => {
       state.appState.sessionId = 's2';
@@ -526,10 +524,6 @@ describe('CacheHintController scenario 2 (idle submit)', () => {
     controller.recordActivity();
     vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 1200_000);
     const extraction = uploadedExtraction('file-1', 1);
-    extraction.imageSnapshots = [{
-      ...extraction.imageSnapshots[0]!,
-      original: { bytes: new Uint8Array([9]), width: 1280, height: 960, mime: 'image/png' },
-    }];
     controller.maybeInterceptOnSubmit('describe image', extraction);
     vi.restoreAllMocks();
     const dialog = vi.mocked(host.mountEditorReplacement).mock.calls[0]![0] as unknown as {
@@ -538,16 +532,10 @@ describe('CacheHintController scenario 2 (idle submit)', () => {
     dialog.handleInput('\u001B[B');
     dialog.handleInput('\r');
     await flush();
-    expect(attachFile).toHaveBeenCalledWith(new Uint8Array([9]), { name: 'original.png', mimeType: 'image/png' });
-    if (fails) {
-      expect(host.sendNormalUserInput).not.toHaveBeenCalled();
-      expect(host.showError).toHaveBeenCalledWith(expect.stringContaining('disk full'));
-      expect(host.restoreInputText).toHaveBeenCalledWith('describe image', undefined);
-    } else {
-      expect(vi.mocked(host.sendNormalUserInput).mock.calls[0]?.[1]?.parts).toContainEqual({
-        type: 'text', text: expect.stringContaining('kimi-file://f_original'),
-      });
-    }
+    expect(attachFile).not.toHaveBeenCalled();
+    const parts = vi.mocked(host.sendNormalUserInput).mock.calls[0]?.[1]?.parts ?? [];
+    expect(parts).toContainEqual({ type: 'image_url', imageUrl: { url: 'data:image/png;base64,AQ==' } });
+    expect(parts.some((part) => part.type === 'text' && part.text.includes('Image compressed'))).toBe(false);
   });
 
   it('resends every chained uploaded image inline after starting a new session', async () => {

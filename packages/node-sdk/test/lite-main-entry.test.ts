@@ -20,18 +20,23 @@ it('is re-exported whole by the main entry, which adds only what runs the engine
 async function engineRegistrationOrder(load: () => Promise<unknown>) {
   vi.resetModules();
   await load();
-  const [{ EVENT2_REGISTRY }, { getConfigSectionContributions }, { getScopedServiceDescriptors }, { listProviderDefinitions }] =
-    await Promise.all([
-      import('@moonshot-ai/agent-core-v2/app/event/event2'),
-      import('@moonshot-ai/agent-core-v2/app/config/configSectionContributions'),
-      import('@moonshot-ai/agent-core-v2/_base/di/scope'),
-      import('@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/provider/provider-definition'),
-    ]);
+  const [
+    { EVENT2_REGISTRY },
+    { getConfigSectionContributions },
+    { collectScopedServices, createDefaultScopedServices, resolveBootstrapOptions },
+    { listProviderDefinitions },
+  ] = await Promise.all([
+    import('@moonshot-ai/agent-core-v2/app/event/event2'),
+    import('@moonshot-ai/agent-core-v2/app/config/configSectionContributions'),
+    import('@moonshot-ai/agent-core-v2'),
+    import('@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/provider/provider-definition'),
+  ]);
+  const scopedServices = createDefaultScopedServices(resolveBootstrapOptions({ clientIdentity: { productName: 'test', version: '0.0.0', platform: 'cli' } }));
   return {
     events: [...EVENT2_REGISTRY.keys()],
     configSections: getConfigSectionContributions().map((contribution) => contribution.domain),
     scopedServices: (['app', 'session', 'agent'] as const).flatMap((scope) =>
-      getScopedServiceDescriptors(scope).map((entry) => `${scope}:${String(entry.id)}`),
+      collectScopedServices(scope, scopedServices[scope]).map((entry) => `${scope}:${String(entry.id)}`),
     ),
     providerDefinitions: listProviderDefinitions().map((definition) => definition.id),
   };

@@ -1,6 +1,7 @@
 import { ScrollView, VStack, type Component, type TuiMouseEvent } from '@moonshot-ai/pi-tui';
+import { Box, DOM_ELEMENT, type DomComponent, setLegacyUserSelect } from '@moonshot-ai/pi-tui/dom';
 
-import { GutterContainer } from '#/tui/components/chrome/gutter-container';
+import { UserSelectGutter } from '#/tui/components/chrome/gutter-container';
 import { StickyUserMessageComponent } from '#/tui/components/messages/sticky-user-message';
 import { TranscriptContainer } from '#/tui/components/messages/transcript-container';
 import { CHROME_GUTTER } from '#/tui/constant/rendering';
@@ -11,6 +12,8 @@ export class TranscriptView extends VStack {
   private readonly pill: StickyUserMessageComponent;
   private readonly messages = new StickyUserMessageIndex();
   private paddingTop = 1;
+  private stableViewportRows = 0;
+  private contentBox: Box | undefined;
 
   constructor(private readonly transcript: TranscriptContainer) {
     super();
@@ -38,24 +41,26 @@ export class TranscriptView extends VStack {
           height: event.height - this.paddingTop,
         });
       },
-    } satisfies Component & { children: Component[] };
+      [DOM_ELEMENT]: () => this.contentElement(),
+    } satisfies DomComponent & { children: Component[] };
     this.scrollView = new ScrollView(content, {
       follow: 'end',
       primary: true,
       overscroll: 'chain',
       scrollbar: 'auto',
     });
+    setLegacyUserSelect(this.scrollView, 'contain');
     this.pill = new StickyUserMessageComponent((y) => {
       this.scrollView.scrollTo(y);
     });
-    const pillContainer = new GutterContainer(CHROME_GUTTER, CHROME_GUTTER);
+    const pillContainer = new UserSelectGutter(CHROME_GUTTER, CHROME_GUTTER, 'contain');
     pillContainer.addChild(this.pill);
     this.addChild(pillContainer, { shrink: 0, minSize: 0 });
     this.addChild(this.scrollView, { basis: 0, grow: 1, shrink: 1, minSize: 0 });
   }
 
   get viewportRows(): number {
-    return this.scrollView.viewportHeight;
+    return this.stableViewportRows || this.scrollView.viewportHeight;
   }
 
   withAnchoredScroll(toggle: () => void): void {
@@ -79,9 +84,11 @@ export class TranscriptView extends VStack {
   }
 
   updateStickyMessage(): boolean {
-    const layout = this.transcript.getRenderedLayout();
+    const layout = this.transcript.getElementLayout() ?? this.transcript.getRenderedLayout();
     if (!layout) return false;
-    const height = this.scrollView.viewportHeight + (this.paddingTop === 0 ? 1 : 0);
+    const rawHeight = this.scrollView.viewportHeight;
+    const height = rawHeight === 0 ? 0 : rawHeight + (this.paddingTop === 0 ? 1 : 0);
+    this.stableViewportRows = height;
     const judgment =
       height < 2
         ? null
@@ -91,6 +98,19 @@ export class TranscriptView extends VStack {
             this.scrollView.isFollowingEnd,
           );
     this.paddingTop = judgment === null ? 1 : 0;
+    if (this.contentBox !== undefined) this.contentBox.style.paddingTop = this.paddingTop;
     return this.pill.setJudgment(judgment);
+  }
+
+  private contentElement(): Box {
+    const transcript = this.transcript[DOM_ELEMENT]();
+    let box = this.contentBox;
+    if (box === undefined) {
+      box = new Box();
+      box.style.paddingTop = this.paddingTop;
+      this.contentBox = box;
+    }
+    if (transcript.parent !== box) box.append(transcript);
+    return box;
   }
 }

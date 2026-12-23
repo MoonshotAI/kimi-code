@@ -1,7 +1,19 @@
-import type { Component } from '@moonshot-ai/pi-tui';
+import { Text, type Component } from '@moonshot-ai/pi-tui';
+import {
+  AnsiComponentElement,
+  Box,
+  DOM_ELEMENT,
+  Span,
+  TextBlock,
+  type DomComponent,
+  type Element,
+  type SpanStyle,
+} from '@moonshot-ai/pi-tui/dom';
 
 import { RESULT_PREVIEW_LINES } from '#/tui/constant/rendering';
+import { currentTheme } from '#/tui/theme';
 import type { ToolCallBlockData, ToolResultBlockData } from '#/tui/types';
+import { hasLayoutWidth } from '#/tui/utils/component-capabilities';
 
 export interface RendererContext {
   readonly expanded: boolean;
@@ -15,7 +27,37 @@ export type ResultRenderer = (
 
 export const PREVIEW_LINES = RESULT_PREVIEW_LINES;
 
-export class CardOnly implements Component {
+export interface CloneableDomComponent extends DomComponent {
+  createDomElement(): Box;
+}
+
+export function hasCloneableDomElement(value: unknown): value is CloneableDomComponent {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    DOM_ELEMENT in value &&
+    'createDomElement' in value &&
+    typeof (value as CloneableDomComponent).createDomElement === 'function'
+  );
+}
+
+export function domElementForCard(child: Component): Element {
+  if (DOM_ELEMENT in child) return (child as DomComponent)[DOM_ELEMENT]();
+  return new AnsiComponentElement(child);
+}
+
+export function domElementForDetail(child: Component): Element {
+  if (hasCloneableDomElement(child)) return child.createDomElement();
+  if (DOM_ELEMENT in child) {
+    const el = (child as DomComponent)[DOM_ELEMENT]();
+    if (el.parent === undefined) return el;
+  }
+  return new AnsiComponentElement(child);
+}
+
+export class CardOnly implements Component, DomComponent {
+  private element: Box | undefined;
+
   constructor(private readonly inner: Component) {}
 
   render(width: number): readonly string[] {
@@ -24,7 +66,273 @@ export class CardOnly implements Component {
 
   invalidate(): void {
     this.inner.invalidate();
+    if (this.element !== undefined) {
+      this.element.replaceChildren(domElementForCard(this.inner));
+    }
   }
+
+  [DOM_ELEMENT](): Box {
+    if (this.element === undefined) {
+      this.element = new Box();
+      this.element.append(domElementForCard(this.inner));
+    }
+    return this.element;
+  }
+
+  setLayoutWidth(width: number): void {
+    if (hasLayoutWidth(this.inner)) this.inner.setLayoutWidth(width);
+  }
+}
+
+export interface ToolTextDomSpec {
+  readonly paddingLeft?: number;
+  readonly paddingRight?: number;
+  readonly userSelect?: 'text' | 'none';
+  readonly prefix?: { readonly width: number; readonly build: () => (Span | string)[] };
+  readonly build: () => (Span | string)[];
+}
+
+export abstract class CloneableDomBox implements Component, CloneableDomComponent {
+  private element: Box | undefined;
+
+  abstract render(width: number): readonly string[];
+
+  invalidate(): void {
+    this.onInvalidate();
+    if (this.element !== undefined) {
+      this.populateDomBox(this.element);
+    }
+  }
+
+  [DOM_ELEMENT](): Box {
+    if (this.element === undefined) {
+      this.element = this.createDomElement();
+    }
+    return this.element;
+  }
+
+  createDomElement(): Box {
+    const box = new Box();
+    this.populateDomBox(box);
+    return box;
+  }
+
+  protected onInvalidate(): void {}
+
+  protected abstract populateDomBox(box: Box): void;
+}
+
+export abstract class WidthAwareDomBox implements Component, CloneableDomComponent {
+  private domElement: Box | undefined;
+  private cardLayoutWidth = 76;
+  private renderedCardWidth = 0;
+  private detailLayoutWidth = 76;
+  private readonly detailBoxes: { readonly box: Box; width: number }[] = [];
+
+  abstract render(width: number): readonly string[];
+
+  private pruneDetachedDetailBoxes(dropAllUnmounted = false): void {
+    const keepUnmounted = !dropAllUnmounted && !this.detailBoxes.some((entry) => entry.box.parent !== null);
+    if (keepUnmounted) return;
+    for (let index = this.detailBoxes.length - 1; index >= 0; index -= 1) {
+      if (this.detailBoxes[index]!.box.parent === null) {
+        this.detailBoxes.splice(index, 1);
+      }
+    }
+  }
+
+  invalidate(): void {
+    this.onInvalidate();
+    this.pruneDetachedDetailBoxes();
+    if (this.domElement !== undefined) {
+      const width = this.domElement.getBoundingClientRect().width || this.cardLayoutWidth;
+      this.renderedCardWidth = width;
+      this.populateDomBox(this.domElement, width);
+    }
+    for (const entry of this.detailBoxes) {
+      const width = entry.box.getBoundingClientRect().width || this.detailLayoutWidth;
+      entry.width = width;
+      this.populateDomBox(entry.box, width);
+    }
+  }
+
+  setLayoutWidth(width: number): void {
+    const next = Math.max(1, width);
+    if (
+      next === this.cardLayoutWidth &&
+      (this.domElement === undefined || this.renderedCardWidth === next)
+    ) {
+      return;
+    }
+    this.cardLayoutWidth = next;
+    if (this.domElement !== undefined && this.renderedCardWidth !== next) {
+      this.renderedCardWidth = next;
+      this.populateDomBox(this.domElement, next);
+    }
+  }
+
+  setDetailLayoutWidth(width: number): void {
+    this.pruneDetachedDetailBoxes();
+    const next = Math.max(1, width);
+    if (next === this.detailLayoutWidth && this.detailBoxes.every((entry) => entry.width === next)) {
+      return;
+    }
+    this.detailLayoutWidth = next;
+    for (const entry of this.detailBoxes) {
+      if (entry.width !== next) {
+        entry.width = next;
+        this.populateDomBox(entry.box, next);
+      }
+    }
+  }
+
+  [DOM_ELEMENT](): Box {
+    if (this.domElement === undefined) {
+      const box = new Box();
+      this.renderedCardWidth = this.cardLayoutWidth;
+      this.populateDomBox(box, this.cardLayoutWidth);
+      this.domElement = box;
+    }
+    return this.domElement;
+  }
+
+  createDomElement(width?: number): Box {
+    const targetWidth = Math.max(1, width ?? this.detailLayoutWidth);
+    const box = new Box();
+    this.populateDomBox(box, targetWidth);
+    if (width === undefined) {
+      this.pruneDetachedDetailBoxes(true);
+      this.detailBoxes.push({ box, width: targetWidth });
+    }
+    return box;
+  }
+
+  protected onInvalidate(): void {}
+
+  protected abstract populateDomBox(box: Box, width: number): void;
+}
+
+export interface ToolCardFrame {
+  readonly root: Box;
+  readonly headerRow: Box;
+  readonly bodyBox: Box;
+}
+
+export function createToolCardFrame(...headerChildren: Element[]): ToolCardFrame {
+  const root = new Box();
+  root.style.paddingTop = 1;
+  const headerRow = new Box();
+  headerRow.append(...headerChildren);
+  const bodyBox = new Box();
+  root.append(headerRow, bodyBox);
+  return { root, headerRow, bodyBox };
+}
+
+export function buildTreeBranchRow(
+  branchPrefix: string,
+  branchWidth: number,
+  nodes: readonly (Span | string)[],
+): Box {
+  const row = new Box();
+  Object.assign(row.style, { paddingLeft: 2, flexDirection: 'row' });
+  const branchBlock = new TextBlock(branchPrefix);
+  Object.assign(branchBlock.style, {
+    width: branchWidth,
+    flexShrink: 0,
+    userSelect: 'none',
+  });
+  const contentBlock = new TextBlock();
+  Object.assign(contentBlock.style, { flexGrow: 1, flexBasis: 0 });
+  contentBlock.append(...nodes);
+  row.append(branchBlock, contentBlock);
+  return row;
+}
+
+export class ToolTextComponent extends CloneableDomBox {
+  private readonly text: Text;
+
+  constructor(
+    ansiText: string,
+    paddingX: number,
+    paddingY: number,
+    private readonly domSpec: ToolTextDomSpec,
+  ) {
+    super();
+    this.text = new Text(ansiText, paddingX, paddingY);
+  }
+
+  render(width: number): readonly string[] {
+    return this.text.render(width);
+  }
+
+  protected override onInvalidate(): void {
+    this.text.invalidate();
+  }
+
+  protected override populateDomBox(box: Box): void {
+    const { paddingLeft, paddingRight, userSelect, prefix, build } = this.domSpec;
+    Object.assign(box.style, {
+      paddingLeft,
+      paddingRight,
+      userSelect,
+      flexDirection: prefix === undefined ? 'column' : 'row',
+    });
+    const nodes = build();
+    if (prefix === undefined) {
+      if (nodes.length === 0) {
+        const blank = new Box();
+        blank.style.height = 1;
+        box.replaceChildren(blank);
+        return;
+      }
+      const block = new TextBlock();
+      block.append(...nodes);
+      box.replaceChildren(block);
+      return;
+    }
+    const prefixBlock = new TextBlock();
+    Object.assign(prefixBlock.style, {
+      width: prefix.width,
+      flexShrink: 0,
+      userSelect: 'none',
+    });
+    prefixBlock.append(...prefix.build());
+    const bodyBlock = new TextBlock();
+    Object.assign(bodyBlock.style, { flexGrow: 1, flexBasis: 0 });
+    bodyBlock.append(...nodes);
+    box.replaceChildren(prefixBlock, bodyBlock);
+  }
+}
+
+export function styledToolSpan(text: string, style: SpanStyle): Span {
+  const span = new Span(text);
+  Object.assign(span.style, style);
+  return span;
+}
+
+export function dimPaddedText(
+  text: string,
+  paddingX: number,
+  userSelect?: 'text' | 'none',
+): ToolTextComponent {
+  return new ToolTextComponent(currentTheme.dim(text), paddingX, 0, {
+    paddingLeft: paddingX,
+    paddingRight: paddingX,
+    userSelect,
+    build: () => (text.length === 0 ? [] : [styledToolSpan(text, { dim: true })]),
+  });
+}
+
+export function indentedDimText(
+  indentSpaces: number,
+  text: string,
+  userSelect?: 'text' | 'none',
+): ToolTextComponent {
+  return new ToolTextComponent(`${' '.repeat(indentSpaces)}${currentTheme.dim(text)}`, 0, 0, {
+    paddingLeft: indentSpaces,
+    userSelect,
+    build: () => (text.length === 0 ? [] : [styledToolSpan(text, { dim: true })]),
+  });
 }
 
 export function isSpilledToolOutput(output: string): boolean {

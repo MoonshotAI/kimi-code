@@ -3,21 +3,29 @@ import { createHash } from 'node:crypto';
 import { slashPathOf } from '@moonshot-ai/testkit/fixtures';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { mkdirSync, promises as fsp, realpathSync } from 'node:fs';
-import os from 'node:os';
-import { join } from 'node:path';
-import { normalize } from 'pathe';
-import { LifecycleScope } from '#/app/scopes';
 import {
-  ScopeActivation,
-  _clearScopedRegistryForTests,
-  registerScopedService,
+    ScopeActivation
 } from '#/_base/di/scope';
-import { createScopedTestHost, stubPair } from '#/_base/di/test';
+import { createScopedTestHost, stubPair, type ScopedTestServices } from '#/_base/di/test';
 import { ILogService } from '#/_base/log/log';
 import { encodeWorkDirKey, workspaceRootKey } from '#/_base/utils/workdir-slug';
-import { ErrorCodes, Error2 } from '#/errors';
+import { IBootstrapService } from '#/app/bootstrap/bootstrap';
+import type { ClientKind } from '#/app/clientKind/clientKind';
+import { IEventService } from '#/app/event/event';
+import type { Event2 } from '#/app/event/event2';
+import { FileProjectPersistence } from '#/app/project/fileProjectPersistence';
+import { IProjectService } from '#/app/project/project';
+import {
+    IProjectPersistence,
+    type PersistedProjectEntry,
+    type PersistedProjectsFile,
+} from '#/app/project/projectPersistence';
+import { ProjectService } from '#/app/project/projectService';
+import { IProjectLocalConfigService } from '#/app/projectLocalConfig/projectLocalConfig';
+import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemetry';
+import { ErrorCodes } from '#/errors';
 import { HostFileSystem } from '#/os/backends/node-local/hostFsService';
+import { IHostEnvironment } from '#/os/interface/hostEnvironment';
 import { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { AppendLogStore } from '#/persistence/backends/node-fs/appendLogStore';
 import { JsonAtomicDocumentStore } from '#/persistence/backends/node-fs/atomicDocumentStore';
@@ -26,32 +34,27 @@ import { FileProjectLocalConfigService } from '#/persistence/backends/node-fs/pr
 import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
 import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
-import { IEventService } from '#/app/event/event';
-import type { Event2 } from '#/app/event/event2';
-import { IBootstrapService } from '#/app/bootstrap/bootstrap';
-import { IProjectLocalConfigService } from '#/app/projectLocalConfig/projectLocalConfig';
-import { IProjectService } from '#/app/project/project';
-import { ProjectService } from '#/app/project/projectService';
-import { FileProjectPersistence } from '#/app/project/fileProjectPersistence';
-import {
-  IProjectPersistence,
-  type PersistedProjectsFile,
-  type PersistedProjectEntry,
-} from '#/app/project/projectPersistence';
-import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemetry';
-import { IHostEnvironment } from '#/os/interface/hostEnvironment';
 import { IProjectTrustStore, ProjectTrustStore } from '#/project/projectTrust/projectTrustStore';
-import type { ClientKind } from '#/app/clientKind/clientKind';
+import { promises as fsp, mkdirSync, realpathSync } from 'node:fs';
+import os from 'node:os';
+import { join } from 'node:path';
+import { normalize } from 'pathe';
+import { stubHostEnvironment } from '../../stubs';
 import { stubBootstrap } from '../bootstrap/stubs';
 import { stubConfigService } from '../config/stubs';
-import { stubHostEnvironment } from '../../stubs';
 import {
-  createLayoutLab,
-  forgedPointer,
-  linkedWorktree,
-  mainCheckout,
-  type LayoutLab,
+    createLayoutLab,
+    forgedPointer,
+    linkedWorktree,
+    mainCheckout,
+    type LayoutLab,
 } from '../git/checkoutLayouts';
+const scopedTestServices: ScopedTestServices = {
+  app: (add) => {
+    add(IProjectPersistence, FileProjectPersistence, ScopeActivation.OnDemand, 'workspace');
+    add(IProjectService, ProjectService, ScopeActivation.OnDemand, 'workspace');
+  },
+};
 
 interface SessionIndexLine {
   readonly sessionId: string;
@@ -86,21 +89,6 @@ describe('WorkspaceService (file-backed)', () => {
   let appendLogs: AppendLogStore;
 
   beforeEach(async () => {
-    _clearScopedRegistryForTests();
-    registerScopedService(
-      LifecycleScope.App,
-      IProjectPersistence,
-      FileProjectPersistence,
-      ScopeActivation.OnDemand,
-      'workspace',
-    );
-    registerScopedService(
-      LifecycleScope.App,
-      IProjectService,
-      ProjectService,
-      ScopeActivation.OnDemand,
-      'workspace',
-    );
     homeDir = await fsp.mkdtemp(join(os.tmpdir(), 'ws-registry-'));
     osHome = await fsp.mkdtemp(join(os.tmpdir(), 'ws-registry-os-home-'));
     published = [];
@@ -162,7 +150,7 @@ describe('WorkspaceService (file-backed)', () => {
       stubPair(IHostEnvironment, stubHostEnvironment(hostHome)),
       stubPair(ITelemetryService, recordingTelemetry),
       stubPair(IProjectTrustStore, trustStoreFor(fileStorage)),
-    ]);
+    ], scopedTestServices);
     currentHost = host;
     return host.app.accessor.get(IProjectService);
   }
@@ -1012,9 +1000,6 @@ describe('WorkspaceService (file-backed)', () => {
     expect((await registry.list()).map((w) => w.id)).toEqual([implicit.id]);
   });
 
-
-
-
   it('delete tombstones every folded alias so a legacy split cannot resurface', async () => {
     const typedRoot = 'C:\\Users\\Foo\\Proj';
     const typedId = encodeWorkDirKey(typedRoot);
@@ -1268,7 +1253,7 @@ describe('implicit project resolution', () => {
       stubPair(IHostEnvironment, stubHostEnvironment(osHome)),
       stubPair(ITelemetryService, recordingTelemetry),
       stubPair(IProjectTrustStore, trustStoreFor(fileStorage)),
-    ]);
+    ], scopedTestServices);
     isolated.push(host);
     return host.app.accessor.get(IProjectService);
   }

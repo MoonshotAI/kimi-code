@@ -2,7 +2,7 @@ import {
   BusinessMembershipRevokedError,
   formatBusinessWorkspaceName,
   OAuthWorkspaceSwitchError,
-} from '@moonshot-ai/kimi-code-oauth';
+} from '@moonshot-ai/kimi-code-account';
 import type { ManagedWorkspace } from '@moonshot-ai/kimi-code-sdk';
 
 import { WorkspaceSelectorComponent } from '../components/dialogs/workspace-selector';

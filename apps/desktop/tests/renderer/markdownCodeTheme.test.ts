@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { codeToTokens } from 'shiki';
-import { MARKDOWN_CODE_THEME_DEFINITION } from '../../../../packages/app-markdown/src/lib/codeTheme';
+import { MARKDOWN_CODE_THEME_DEFINITION } from '../../src/renderer/markdown/lib/codeTheme';
 
 describe('Markdown source highlighting', () => {
   it('colors Markdown syntax and embedded code while preserving source text', async () => {

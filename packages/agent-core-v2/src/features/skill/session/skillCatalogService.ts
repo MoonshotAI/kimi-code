@@ -1,7 +1,5 @@
 import { Service } from '#/_base/di/service';
 import { Emitter, type Event } from '#/_base/event';
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { defineState } from '#/state/state';
 import { IConfigService } from '#/app/config/config';
 import {
@@ -114,11 +112,3 @@ export class SessionSkillCatalogService
     this.merged = m;
   }
 }
-
-registerScopedService(
-  LifecycleScope.Session,
-  ISessionSkillCatalog,
-  SessionSkillCatalogService,
-  ScopeActivation.OnScopeCreated,
-  'sessionSkillCatalog',
-);

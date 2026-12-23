@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 import { createDecorator } from '#/_base/di/instantiation';
-import type { AgentTool } from '#/tool/toolContract';
+import type { NativeAgentTool } from '#/agent/toolExecutor/toolExecutor';
 
 export const CronDeleteInputSchema = z.object({
   id: z
@@ -10,5 +10,5 @@ export const CronDeleteInputSchema = z.object({
 });
 export type CronDeleteInput = z.infer<typeof CronDeleteInputSchema>;
 
-export interface ICronDeleteTool extends AgentTool<CronDeleteInput> { readonly _serviceBrand: undefined }
+export interface ICronDeleteTool extends NativeAgentTool<CronDeleteInput> { readonly _serviceBrand: undefined }
 export const ICronDeleteTool = createDecorator<ICronDeleteTool>('cronDeleteTool');

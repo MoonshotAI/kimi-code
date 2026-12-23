@@ -2,7 +2,8 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
+import { createKimiServices, type KimiServicesOptions } from '@moonshot-ai/testkit/services';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi, type Mock } from 'vitest';
 import {
   BUSINESS_MEMBERSHIP_REVOKED_MESSAGE,
   BUSINESS_WORKSPACE_DISABLED_ERROR_CODE,
@@ -12,7 +13,7 @@ import {
   clearManagedKimiCodeConfig,
   resolveKimiCodeOAuthKey,
   resolveKimiCodeRuntimeAuth,
-} from '@moonshot-ai/kimi-code-oauth';
+} from '@moonshot-ai/kimi-code-account';
 
 import { DisposableStore } from '#/_base/di/lifecycle';
 import { createServices, type TestInstantiationService } from '#/_base/di/test';
@@ -94,9 +95,28 @@ interface FakeToolkit {
   readonly logout: ReturnType<typeof vi.fn>;
   readonly switchWorkspace: ReturnType<typeof vi.fn>;
   readonly getCachedAccessToken: ReturnType<typeof vi.fn>;
+  readonly getCachedIdentity: ReturnType<typeof vi.fn>;
+  readonly ensureIdentity: ReturnType<typeof vi.fn>;
   readonly tokenProvider: ReturnType<typeof vi.fn>;
   readonly getManagedUsage: ReturnType<typeof vi.fn>;
   readonly getManagedUserInfo: ReturnType<typeof vi.fn>;
+  readonly listQuotaResetCards: ReturnType<typeof vi.fn>;
+  readonly getQuotaResetCardEligibility: ReturnType<typeof vi.fn>;
+  readonly useQuotaResetCard: ReturnType<typeof vi.fn>;
+}
+
+function serveAccount(options: KimiServicesOptions) {
+  const account = createKimiServices(options);
+  const fetchMock = vi.fn(account.fetch);
+  vi.stubGlobal('fetch', fetchMock);
+  onTestFinished(async () => {
+    try {
+      account.verify();
+    } finally {
+      await account.close();
+    }
+  });
+  return { fetchMock, account };
 }
 
 describe('OAuthService', () => {
@@ -176,9 +196,14 @@ describe('OAuthService', () => {
         target: { kind: 'personal' },
       }),
       getCachedAccessToken: vi.fn().mockResolvedValue(undefined),
+      getCachedIdentity: vi.fn().mockResolvedValue(null),
+      ensureIdentity: vi.fn().mockResolvedValue(null),
       tokenProvider: vi.fn().mockReturnValue({ getAccessToken: async () => 'access-token' }),
       getManagedUsage: vi.fn().mockResolvedValue({ kind: 'error', message: 'not configured' }),
       getManagedUserInfo: vi.fn().mockResolvedValue({ kind: 'error', message: 'not configured' }),
+      listQuotaResetCards: vi.fn().mockResolvedValue({ kind: 'error', message: 'not configured' }),
+      getQuotaResetCardEligibility: vi.fn().mockResolvedValue({ kind: 'error', message: 'not configured' }),
+      useQuotaResetCard: vi.fn().mockResolvedValue({ kind: 'error', message: 'not configured' }),
     };
     ix = createServices(disposables, {
       base: [registerBootstrapServices, registerTelemetryServices],
@@ -217,6 +242,7 @@ describe('OAuthService', () => {
         reg.defineInstance(IOAuthToolkit, toolkit as unknown as IOAuthToolkit);
         reg.definePartialInstance(ITelemetryService, {
           track2: vi.fn(),
+          setIdentity: vi.fn(),
           flush: vi.fn().mockResolvedValue(undefined),
         });
         reg.define(IRegionService, RegionService);
@@ -236,22 +262,15 @@ describe('OAuthService', () => {
     return { providers, models, services, defaultModel, thinking };
   }
 
-  function stubManagedModelsFetch(): ReturnType<typeof vi.fn> {
-    const fetchMock = vi.fn().mockResolvedValue({
-      ok: true,
-      json: async () => ({
-        data: [
-          {
-            id: 'kimi-k2',
-            limit: { context: 131072 },
-            reasoning: { type: 'both' },
-            display_name: 'Kimi K2',
-          },
-        ],
-      }),
-    });
-    vi.stubGlobal('fetch', fetchMock);
-    return fetchMock;
+  const k2 = { id: 'kimi-k2', limit: { context: 131072 }, reasoning: { type: 'both' }, display_name: 'Kimi K2' };
+  const managedModels = [
+    k2,
+    { id: 'kimi-k2.5', limit: { context: 262144 }, reasoning: { type: 'both' }, display_name: 'Kimi K2.5' },
+    { id: 'kimi-k3', limit: { context: 1048576 }, reasoning: { type: 'both' }, display_name: 'Kimi K3' },
+  ];
+
+  function stubManagedModelsFetch() {
+    return serveAccount({ managedModels: [k2] }).fetchMock;
   }
 
   const managedK2Alias: ModelRecord = {
@@ -270,44 +289,9 @@ describe('OAuthService', () => {
     displayName: 'Kimi K2.5',
   };
 
-  function stubGatedManagedModelsFetch(): {
-    fetchMock: ReturnType<typeof vi.fn>;
-    releaseFetch: () => void;
-  } {
-    let releaseFetch!: () => void;
-    const gate = new Promise<void>((resolve) => {
-      releaseFetch = resolve;
-    });
-    const fetchMock = vi.fn().mockImplementation(async () => {
-      await gate;
-      return {
-        ok: true,
-        json: async () => ({
-          data: [
-            {
-              id: 'kimi-k2',
-              limit: { context: 131072 },
-              reasoning: { type: 'both' },
-              display_name: 'Kimi K2',
-            },
-            {
-              id: 'kimi-k2.5',
-              limit: { context: 262144 },
-              reasoning: { type: 'both' },
-              display_name: 'Kimi K2.5',
-            },
-            {
-              id: 'kimi-k3',
-              limit: { context: 1048576 },
-              reasoning: { type: 'both' },
-              display_name: 'Kimi K3',
-            },
-          ],
-        }),
-      };
-    });
-    vi.stubGlobal('fetch', fetchMock);
-    return { fetchMock, releaseFetch };
+  function stubGatedManagedModelsFetch(models = managedModels) {
+    const { account, fetchMock } = serveAccount({ managedModels: models });
+    return { fetchMock, gate: account.holdNext('models') };
   }
 
   it('startLogin resolves a device-code flow and flips to authenticated on success', async () => {
@@ -1051,20 +1035,7 @@ describe('OAuthService', () => {
   });
 
   it('refreshOAuthProviderModels fetches models and writes back the changed sections', async () => {
-    const fetchMock = vi.fn().mockResolvedValue({
-      ok: true,
-      json: async () => ({
-        data: [
-          {
-            id: 'kimi-k2',
-            limit: { context: 131072 },
-            reasoning: { type: 'both' },
-            display_name: 'Kimi K2',
-          },
-        ],
-      }),
-    });
-    vi.stubGlobal('fetch', fetchMock);
+    stubManagedModelsFetch();
     const svc = createService();
 
     const result = await svc.refreshOAuthProviderModels();
@@ -1101,59 +1072,40 @@ describe('OAuthService', () => {
   it('serializes concurrent refreshOAuthProviderModels runs so they never overlap', async () => {
     let inFlight = 0;
     let maxInFlight = 0;
-    const fetchMock = vi.fn().mockImplementation(async () => {
+    const { fetchMock, account } = serveAccount({ managedModels: [k2] });
+    const first = account.holdNext('models');
+    fetchMock.mockImplementation(async (input, init) => {
       inFlight++;
       maxInFlight = Math.max(maxInFlight, inFlight);
-      await new Promise((resolve) => setTimeout(resolve, 20));
-      inFlight--;
-      return {
-        ok: true,
-        json: async () => ({
-          data: [
-            {
-              id: 'kimi-k2',
-              limit: { context: 131072 },
-              reasoning: { type: 'both' },
-              display_name: 'Kimi K2',
-            },
-          ],
-        }),
-      };
+      try {
+        return await account.fetch(input, init);
+      } finally {
+        inFlight--;
+      }
     });
-    vi.stubGlobal('fetch', fetchMock);
     const svc = createService();
 
-    await Promise.all([svc.refreshOAuthProviderModels(), svc.refreshOAuthProviderModels()]);
+    const refreshes = Promise.all([svc.refreshOAuthProviderModels(), svc.refreshOAuthProviderModels()]);
+    await first.reached();
+    first.release();
+    await refreshes;
 
     expect(maxInFlight).toBe(1);
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it('aborts the refresh write when the managed provider was edited mid-fetch', async () => {
-    let resolveFetch!: (value: unknown) => void;
-    const fetchMock = vi.fn(() => new Promise((resolve) => { resolveFetch = resolve; }));
-    vi.stubGlobal('fetch', fetchMock);
+    const { fetchMock, gate } = stubGatedManagedModelsFetch([k2]);
     const svc = createService();
 
     const pending = svc.refreshOAuthProviderModels();
-    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    await gate.reached();
+    expect(fetchMock).toHaveBeenCalled();
     providers = {
       ...providers,
       [OAUTH_PROVIDER]: { ...providers[OAUTH_PROVIDER]!, baseUrl: 'https://api.changed.example.com' },
     };
-    resolveFetch({
-      ok: true,
-      json: async () => ({
-        data: [
-          {
-            id: 'kimi-k2',
-            limit: { context: 131072 },
-            reasoning: { type: 'both' },
-            display_name: 'Kimi K2',
-          },
-        ],
-      }),
-    });
+    gate.release();
 
     await expect(pending).resolves.toEqual({ changed: [], unchanged: [], failed: [] });
     expect(configReplace).not.toHaveBeenCalled();
@@ -1212,7 +1164,7 @@ describe('OAuthService', () => {
   });
 
   it('keeps the default model the user selects while a refresh is in flight', async () => {
-    const { fetchMock, releaseFetch } = stubGatedManagedModelsFetch();
+    const { fetchMock, gate } = stubGatedManagedModelsFetch();
     models = {
       'kimi-code/kimi-k2': managedK2Alias,
       'kimi-code/kimi-k2.5': managedK25Alias,
@@ -1221,9 +1173,10 @@ describe('OAuthService', () => {
     const svc = createService();
 
     const refresh = svc.refreshOAuthProviderModels();
-    await vi.waitFor(() => { expect(fetchMock).toHaveBeenCalled(); });
+    await gate.reached();
+    expect(fetchMock).toHaveBeenCalled();
     await configReplace('defaultModel', 'kimi-code/kimi-k2.5');
-    releaseFetch();
+    gate.release();
     const result = await refresh;
 
     expect(result.failed).toEqual([]);
@@ -1240,7 +1193,7 @@ describe('OAuthService', () => {
   });
 
   it('writes back the refreshed catalog and default when the user does not intervene mid-flight', async () => {
-    const { fetchMock, releaseFetch } = stubGatedManagedModelsFetch();
+    const { fetchMock, gate } = stubGatedManagedModelsFetch();
     models = {
       'kimi-code/kimi-k2': managedK2Alias,
       'kimi-code/kimi-k2.5': managedK25Alias,
@@ -1249,8 +1202,9 @@ describe('OAuthService', () => {
     const svc = createService();
 
     const refresh = svc.refreshOAuthProviderModels();
-    await vi.waitFor(() => { expect(fetchMock).toHaveBeenCalled(); });
-    releaseFetch();
+    await gate.reached();
+    expect(fetchMock).toHaveBeenCalled();
+    gate.release();
     const result = await refresh;
 
     expect(result.failed).toEqual([]);
@@ -1273,7 +1227,7 @@ describe('OAuthService', () => {
   });
 
   it('keeps the thinking selection the user makes while a refresh is in flight', async () => {
-    const { fetchMock, releaseFetch } = stubGatedManagedModelsFetch();
+    const { fetchMock, gate } = stubGatedManagedModelsFetch();
     models = {
       'kimi-code/kimi-k2': managedK2Alias,
       'kimi-code/kimi-k2.5': managedK25Alias,
@@ -1283,9 +1237,10 @@ describe('OAuthService', () => {
     const svc = createService();
 
     const refresh = svc.refreshOAuthProviderModels();
-    await vi.waitFor(() => { expect(fetchMock).toHaveBeenCalled(); });
+    await gate.reached();
+    expect(fetchMock).toHaveBeenCalled();
     await configReplace('thinking', { enabled: false });
-    releaseFetch();
+    gate.release();
     const result = await refresh;
 
     expect(result.failed).toEqual([]);
@@ -1301,10 +1256,7 @@ describe('OAuthService', () => {
       ok: true,
       target: { kind: 'business', businessId: 'biz_1' },
     });
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async () => new Response('upstream unavailable', { status: 503 })),
-    );
+    serveAccount({}).account.accountReply('models', { status: 503, body: { message: 'upstream unavailable' } });
     const svc = createService();
 
     const response = await svc.switchManagedWorkspace(
@@ -1433,6 +1385,37 @@ describe('OAuthService', () => {
     });
   });
 
+  it('keeps a login cancelled when it is cancelled while telemetry identity is resolving', async () => {
+    stubManagedModelsFetch();
+    const telemetry = ix.get(ITelemetryService);
+    const track2 = telemetry.track2 as unknown as Mock;
+    const setIdentity = telemetry.setIdentity as unknown as Mock;
+    toolkit.getCachedIdentity.mockResolvedValue({ userId: 'u_1', businessId: undefined });
+    let releaseIdentity!: (identity: { userId?: string; businessId?: string } | null) => void;
+    const identityLookup = new Promise<{ userId?: string; businessId?: string } | null>((resolve) => {
+      releaseIdentity = resolve;
+    });
+    toolkit.ensureIdentity.mockReturnValue(identityLookup);
+    toolkit.login.mockImplementation((_provider, options) => {
+      options.onDeviceCode(deviceAuth);
+      return Promise.resolve({ providerName: OAUTH_PROVIDER, ok: true });
+    });
+    const svc = createService();
+
+    await svc.startLogin(OAUTH_PROVIDER);
+    await vi.waitFor(() => expect(toolkit.ensureIdentity).toHaveBeenCalledOnce());
+    await svc.cancelLogin(OAUTH_PROVIDER);
+    releaseIdentity({ userId: 'u_1', businessId: 'biz_1' });
+    for (let index = 0; index < 10; index += 1) await Promise.resolve();
+
+    expect(svc.getFlow(OAUTH_PROVIDER)?.status).toBe('cancelled');
+    const finished = track2.mock.calls.filter(([event]) => event === 'oauth_login_finished');
+    expect(finished.map(([, payload]) => (payload as { status: string }).status)).toEqual([
+      'cancelled',
+    ]);
+    expect(setIdentity).not.toHaveBeenCalled();
+  });
+
   it('reports oauth_login_finished error_type for membership revocation and omits it on cancel', async () => {
     const track2 = ix.get(ITelemetryService).track2 as unknown as Mock;
     const svc = createService();
@@ -1484,6 +1467,37 @@ describe('OAuthService', () => {
     });
     expect(telemetryFlush).toHaveBeenCalledOnce();
     expect(toolkit.logout).toHaveBeenCalledOnce();
+  });
+
+  it('keeps business identity on logout until credentials are removed', async () => {
+    const telemetry = ix.get(ITelemetryService);
+    const setIdentity = telemetry.setIdentity as unknown as Mock<(identity: { businessId?: string } | null) => void>;
+    const telemetryFlush = telemetry.flush as unknown as Mock;
+    toolkit.getCachedAccessToken.mockResolvedValue('cached-token');
+    toolkit.getCachedIdentity.mockResolvedValue({ userId: 'u_1', businessId: 'biz_1' });
+    const svc = createService();
+    await svc.getTelemetryIdentity?.(OAUTH_PROVIDER);
+    setIdentity.mockClear();
+
+    const steps: string[] = [];
+    setIdentity.mockImplementation((identity) => {
+      steps.push(`identity:${identity?.businessId ?? 'null'}`);
+    });
+    telemetryFlush.mockImplementation(() => {
+      steps.push('flush');
+      expect(setIdentity).not.toHaveBeenCalled();
+      return Promise.resolve();
+    });
+
+    await svc.logout(OAUTH_PROVIDER);
+
+    expect(steps).toEqual(['flush', 'identity:null']);
+    expect(telemetryFlush.mock.invocationCallOrder[0]).toBeLessThan(
+      toolkit.logout.mock.invocationCallOrder[0]!,
+    );
+    expect(toolkit.logout.mock.invocationCallOrder[0]).toBeLessThan(
+      setIdentity.mock.invocationCallOrder[0]!,
+    );
   });
 
   it('marks revocation-triggered logout and skips logout telemetry when no token is cached', async () => {
@@ -1586,6 +1600,7 @@ describe('WebSearchProviderService', () => {
           getDefaultProviderId: (() => defaultProvider) as IProviderCatalogService['getDefaultProviderId'],
           getModelRecord: ((id: string) => models[id]) as IProviderCatalogService['getModelRecord'],
           getDefaultModelId: (() => defaultModel) as IProviderCatalogService['getDefaultModelId'],
+          getProviderRegistry: (() => undefined) as IProviderCatalogService['getProviderRegistry'],
         });
         reg.definePartialInstance(IOAuthService, {
           resolveTokenProvider:
@@ -1666,13 +1681,7 @@ describe('WebSearchProviderService', () => {
         customHeaders: { 'X-Custom': 'yes' },
       },
     };
-    const fetchMock = vi.fn().mockResolvedValue({
-      status: 200,
-      json: async () => ({
-        search_results: [{ title: 'Title', url: 'https://example.com', snippet: 'Snippet' }],
-      }),
-    });
-    vi.stubGlobal('fetch', fetchMock);
+    const { fetchMock } = serveAccount({ searchResults: [{ title: 'Title', url: 'https://example.com', snippet: 'Snippet' }] });
 
     const provider = createService().getWebSearchProvider();
     expect(provider).not.toBeUndefined();
@@ -1703,13 +1712,7 @@ describe('WebSearchProviderService', () => {
         customHeaders: { 'X-Custom': 'yes' },
       },
     };
-    const fetchMock = vi.fn().mockResolvedValue({
-      status: 200,
-      json: async () => ({
-        search_results: [{ title: 'Title', url: 'https://example.com', snippet: 'Snippet' }],
-      }),
-    });
-    vi.stubGlobal('fetch', fetchMock);
+    const { fetchMock } = serveAccount({ searchResults: [{ title: 'Title', url: 'https://example.com', snippet: 'Snippet' }] });
 
     const provider = createService().getWebSearchProvider();
     expect(provider).not.toBeUndefined();
@@ -1739,11 +1742,7 @@ describe('WebSearchProviderService', () => {
         oauth: { storage: 'file', key: 'oauth/kimi-code' },
       },
     };
-    const fetchMock = vi.fn().mockResolvedValue({
-      status: 200,
-      json: async () => ({ search_results: [] }),
-    });
-    vi.stubGlobal('fetch', fetchMock);
+    const { fetchMock } = serveAccount({ searchResults: [] });
 
     const provider = createService().getWebSearchProvider();
     expect(provider).not.toBeUndefined();
@@ -1763,11 +1762,7 @@ describe('WebSearchProviderService', () => {
         oauth: { storage: 'file', key: 'oauth/kimi-code' },
       },
     };
-    const fetchMock = vi.fn().mockResolvedValue({
-      status: 200,
-      json: async () => ({ search_results: [] }),
-    });
-    vi.stubGlobal('fetch', fetchMock);
+    const { fetchMock } = serveAccount({ searchResults: [] });
 
     const provider = createService().getWebSearchProvider();
     expect(provider).not.toBeUndefined();
@@ -1803,6 +1798,7 @@ describe('WebSearchProviderService', () => {
         getProviderConfig: ((name: string) => providers[name]) as IProviderCatalogService['getProviderConfig'],
         getModelRecord: ((id: string) => models[id]) as IProviderCatalogService['getModelRecord'],
         getDefaultModelId: (() => defaultModel) as IProviderCatalogService['getDefaultModelId'],
+        getProviderRegistry: (() => undefined) as IProviderCatalogService['getProviderRegistry'],
       } as unknown as IProviderCatalogService,
       {
         resolveTokenProvider:
@@ -1865,11 +1861,7 @@ describe('WebSearchProviderService', () => {
       },
     };
 
-    const fetchMock = vi.fn().mockResolvedValue({
-      status: 200,
-      json: async () => ({ search_results: [] }),
-    });
-    vi.stubGlobal('fetch', fetchMock);
+    const { fetchMock } = serveAccount({ searchResults: [] });
 
     const svc = createService();
     expect(svc.hasWebSearchProvider('registry-kimi/k3')).toBe(true);
@@ -1926,11 +1918,7 @@ describe('WebSearchProviderService', () => {
       },
     };
 
-    const fetchMock = vi.fn().mockResolvedValue({
-      status: 200,
-      json: async () => ({ search_results: [] }),
-    });
-    vi.stubGlobal('fetch', fetchMock);
+    const { fetchMock } = serveAccount({ searchResults: [] });
 
     const svc = createService();
     expect(svc.hasWebSearchProvider()).toBe(true);
@@ -2090,6 +2078,7 @@ describe('AuthSummaryService', () => {
           getModelRecord: ((id: string) => models[id]) as IProviderCatalogService['getModelRecord'],
           listModelRecords: (() => models) as IProviderCatalogService['listModelRecords'],
           getDefaultModelId: (() => defaultModel) as IProviderCatalogService['getDefaultModelId'],
+          getProviderRegistry: (() => undefined) as IProviderCatalogService['getProviderRegistry'],
         });
         reg.definePartialInstance(IConfigService, {
           get: ((domain: string) => {

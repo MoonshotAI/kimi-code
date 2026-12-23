@@ -13,7 +13,12 @@ import { resetCapabilitiesCache, setCapabilities, type Component } from '@moonsh
 
 import { __pluginsCommandInternals } from '#/tui/commands/plugins';
 import { NoticeMessageComponent } from '#/tui/components/messages/status-message';
-import { PluginStopProcessesConfirmComponent } from '#/tui/components/dialogs/plugins-selector';
+import { formatPluginSourceLabel } from '#/tui/utils/plugin-source-label';
+import {
+  PluginInstallTrustConfirmComponent,
+  PluginStopProcessesConfirmComponent,
+} from '#/tui/components/dialogs/plugins-selector';
+import * as pluginMembership from '#/utils/plugin-membership';
 import {
   capabilityIdForMarketplaceEntry,
   installedPluginForMarketplaceEntry,
@@ -226,6 +231,81 @@ describe('plugins command capability surface', () => {
     expect(installedPluginForMarketplaceEntry('demo', [legacy], undefined, true)).toBe(legacy);
   });
 
+  function paidEntry(id = 'kimi-datasource', billing: unknown = 'membership') {
+    return {
+      id,
+      displayName: id === 'vercel' ? 'Vercel' : 'Kimi Datasource',
+      version: '1.0.0',
+      sha256sum: 'a'.repeat(64),
+      source: 'https://code.kimi.com/kimi-code/plugins/official/demo.zip',
+      distribution: { category: 'official' as const },
+      billing,
+    };
+  }
+
+  function stripOsc8(text: string): string {
+    return text.replaceAll(/\u001B]8;;[^\u0007]*\u0007/g, '');
+  }
+
+  it('asks Trust and install with a credits note before a Code member installs a paid plugin', async () => {
+    vi.spyOn(pluginMembership, 'probePluginInstallMembership').mockResolvedValue({
+      kind: 'signed-in',
+      codeMember: true,
+    });
+    const { host, statuses, installPlugin, mountEditorReplacement } = fakeHost({});
+    const { panel } = fakePanel();
+    const pending = installMarketplaceEntryFromPanel(host, panel, paidEntry(), true);
+    await vi.waitFor(() => {
+      expect(mountEditorReplacement).toHaveBeenCalledOnce();
+    });
+    const picker = mountEditorReplacement.mock.calls[0]?.[0] as PluginInstallTrustConfirmComponent;
+    const text = picker.render(100).join('\n').replaceAll(/\u001B\[[0-9;]*m/g, '');
+    expect(text).toContain('Install plugin Kimi Datasource?');
+    expect(text).toContain('This plugin consumes membership credits based on usage.');
+    expect(text).toContain('Trust and install');
+
+    picker.handleInput('\u001B[B');
+    picker.handleInput('\r');
+    await pending;
+
+    expect(installPlugin).toHaveBeenCalledOnce();
+    expect(statuses).toContain('Note: This plugin consumes membership credits based on usage.');
+  });
+
+  it('blocks paid plugin install with a /login hint when signed out', async () => {
+    vi.spyOn(pluginMembership, 'probePluginInstallMembership').mockResolvedValue({ kind: 'signed-out' });
+    const { host, statuses, installPlugin } = fakeHost({});
+    await installMarketplaceEntryFromPanel(host, fakePanel().panel, paidEntry(), true);
+
+    expect(installPlugin).not.toHaveBeenCalled();
+    expect(statuses).toContain('Kimi Code membership required. Run /login to log in.');
+  });
+
+  it('blocks paid plugin install with the regional pricing link for Free and Go plans', async () => {
+    vi.spyOn(pluginMembership, 'probePluginInstallMembership').mockResolvedValue({
+      kind: 'signed-in',
+      codeMember: false,
+    });
+    vi.spyOn(pluginMembership, 'pluginMembershipUpgradeUrl').mockReturnValue('https://www.kimi.com/code/#pricing');
+    const { host, statuses, installPlugin } = fakeHost({});
+    await installMarketplaceEntryFromPanel(host, fakePanel().panel, paidEntry(), true);
+
+    expect(installPlugin).not.toHaveBeenCalled();
+    expect(statuses.map(stripOsc8)).toContain(
+      'Kimi Code membership required. Upgrade: https://www.kimi.com/code/#pricing',
+    );
+  });
+
+  it('installs free plugins directly without probing membership', async () => {
+    const probe = vi.spyOn(pluginMembership, 'probePluginInstallMembership');
+    const { host, installPlugin, mountEditorReplacement } = fakeHost({});
+    await installMarketplaceEntryFromPanel(host, fakePanel().panel, paidEntry('vercel', 'free'), true);
+
+    expect(probe).not.toHaveBeenCalled();
+    expect(mountEditorReplacement).not.toHaveBeenCalled();
+    expect(installPlugin).toHaveBeenCalledOnce();
+  });
+
   it('refreshes plugin slash commands after marketplace availability reloads', async () => {
     const home = await mkdtemp(join(tmpdir(), 'plugins-command-marketplace-'));
     const services = await startKimiServices();
@@ -348,6 +428,38 @@ describe('plugins command capability surface', () => {
 
     expect(installPlugin).toHaveBeenCalledWith({ source: resolve('/workspace', 'demo') });
     expect(installCapability).not.toHaveBeenCalled();
+  });
+
+  it('preserves Git, SSH, and GitLab tree sources without workspace path mangling and formats source labels', async () => {
+    const { host, installPlugin } = fakeHost({});
+    await installPluginFromSource(host, 'git@git.example.com:acme/plugins.git#main:packages/board');
+    await installPluginFromSource(host, 'ssh://git@git.example.com/acme/plugins.git#v1.2.0');
+    await installPluginFromSource(host, 'https://git.example.com/acme/plugins/-/tree/main/packages/board');
+
+    expect(installPlugin).toHaveBeenNthCalledWith(1, {
+      source: 'git@git.example.com:acme/plugins.git#main:packages/board',
+    });
+    expect(installPlugin).toHaveBeenNthCalledWith(2, {
+      source: 'ssh://git@git.example.com/acme/plugins.git#v1.2.0',
+    });
+    expect(installPlugin).toHaveBeenNthCalledWith(3, {
+      source: 'https://git.example.com/acme/plugins/-/tree/main/packages/board',
+    });
+
+    expect(
+      formatPluginSourceLabel({
+        source: 'git',
+        originalSource: 'https://git.example.com/acme/plugins/-/tree/main/packages/board',
+        github: undefined,
+      }),
+    ).toBe('git git.example.com/acme/plugins');
+    expect(
+      formatPluginSourceLabel({
+        source: 'git',
+        originalSource: 'git@git.example.com:acme/plugins.git#main:packages/board',
+        github: undefined,
+      }),
+    ).toBe('git git.example.com/acme/plugins');
   });
 
   it.each([

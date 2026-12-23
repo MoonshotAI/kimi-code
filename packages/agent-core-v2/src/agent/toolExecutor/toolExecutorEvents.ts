@@ -3,7 +3,7 @@ import type { ToolCallDeltaPayload } from '#/agent/loop/turnEvents';
 import type {
   McpServerStatusEventPayload,
   ToolListUpdatedPayload,
-} from '#/agent/mcp/mcpEvents';
+} from '#/features/mcp/agent/mcpEvents';
 import type {
   ShellCompletedPayload,
   ShellOutputPayload,
@@ -11,7 +11,7 @@ import type {
 } from '#/agent/shellCommand/shellCommandService';
 import { AgentEvent2 } from '#/app/event/event2';
 import type { ToolExecutionOrigin } from '#/tool/toolContract';
-import type { ToolExecutionStatus } from '#/tool/executor';
+import type { ToolExecutionStatus } from '@moonshot-ai/core/tool/types';
 import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
 
 export interface ToolCallStartedPayload {

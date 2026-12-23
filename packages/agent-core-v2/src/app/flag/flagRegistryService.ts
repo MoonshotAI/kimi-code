@@ -1,6 +1,4 @@
 import { Disposable, type IDisposable } from '#/_base/di/lifecycle';
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { BugIndicatingError } from '#/errors';
 
 import {
@@ -45,11 +43,3 @@ export class FlagRegistryService extends Disposable implements IFlagRegistry {
     this.byId.set(definition.id, definition);
   }
 }
-
-registerScopedService(
-  LifecycleScope.App,
-  IFlagRegistry,
-  FlagRegistryService,
-  ScopeActivation.OnScopeCreated,
-  'flag',
-);

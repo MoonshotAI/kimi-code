@@ -2,42 +2,47 @@ import { STEERED, type LoopEmitted, type TurnOutcome } from '@moonshot-ai/core/l
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { DisposableStore, type IDisposable } from '#/_base/di/lifecycle';
-import { LifecycleScope } from '#/app/scopes';
 import {
-  _clearScopedRegistryForTests,
-  ScopeActivation,
-  registerScopedService,
-  type IAgentScopeHandle,
-  type Scope,
+    ScopeActivation,
+    type IAgentScopeHandle,
+    type Scope,
 } from '#/_base/di/scope';
-import { createScopedTestHost, stubPair, type ScopedTestHost } from '#/_base/di/test';
+import { createScopedTestHost, stubPair, type ScopedTestHost, type ScopedTestServices } from '#/_base/di/test';
 import { Emitter } from '#/_base/event';
 import { abortError, userCancellationReason } from '#/_base/utils/abort';
-import { IEventBus } from '#/app/event/eventBus';
-import { IEventDispatcher } from '#/state/eventDispatcher';
-import type { Event2, Event2Class } from '#/app/event/event2';
 import type { AgentContext } from '#/agent/agentContext/agentContext';
+import { IAgentFullCompactionService } from '#/features/compaction/fullCompaction';
 import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { turnKey } from '#/agent/loop/turnOps';
-import { IAgentTaskService } from '#/agent/task/task';
-import { TaskStarted, TaskTerminatedNotice } from '#/agent/task/taskOps';
-import { IAgentFullCompactionService } from '#/agent/fullCompaction/fullCompaction';
-import { IAgentLifecycleService, MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { AgentStateService } from '#/agent/state/agentStateService';
+import { IAgentTaskService } from '#/features/task/agent/task';
+import { TaskStarted, TaskTerminatedNotice } from '#/features/task/agent/taskOps';
+import type { Event2, Event2Class } from '#/app/event/event2';
+import { IEventBus } from '#/app/event/eventBus';
+import { LifecycleScope } from '#/app/scopes';
 import { interactions } from '#/human/interaction/facade';
-import { ISessionContext } from '#/session/sessionContext/sessionContext';
-import {
-  ISessionActivityView,
-  type SessionActivityChangedEvent,
-} from '#/session/sessionActivity/sessionActivity';
-import { SessionActivityView } from '#/session/sessionActivity/sessionActivityService';
-import { ISessionStateService } from '#/session/state/sessionState';
-import { SessionStateService } from '#/session/state/sessionStateService';
 import { IProjectStateService } from '#/project/state/projectState';
 import { ProjectStateService } from '#/project/state/projectStateService';
+import { IAgentLifecycleService, MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
+import {
+    ISessionActivityView,
+    type SessionActivityChangedEvent,
+} from '#/session/sessionActivity/sessionActivity';
+import { SessionActivityView } from '#/session/sessionActivity/sessionActivityService';
+import { ISessionContext } from '#/session/sessionContext/sessionContext';
+import { ISessionStateService } from '#/session/state/sessionState';
+import { SessionStateService } from '#/session/state/sessionStateService';
+import { IEventDispatcher } from '#/state/eventDispatcher';
 import { stubAgentContext } from '../../agent/agentContext/stubs';
+const scopedTestServices: ScopedTestServices = {
+  session: (add) => {
+    add(ISessionStateService, SessionStateService, ScopeActivation.OnScopeCreated, 'state');
+    add(IAgentLifecycleService, FakeAgentLifecycle, ScopeActivation.OnDemand, 'agentLifecycle');
+    add(ISessionActivityView, SessionActivityView, ScopeActivation.OnScopeCreated, 'sessionActivity');
+  },
+};
 
 const SESSION_ID = 'session-a';
 
@@ -69,6 +74,7 @@ class FakeAgentHandle {
   readonly state = new AgentStateService();
   readonly afterRestoreTasks: Array<() => void | Promise<void>> = [];
   loopState: 'idle' | 'running' = 'idle';
+  loopTurn: { id: number; ending?: boolean } | undefined;
   activeTasks: string[] = [];
   compactingValue: unknown = null;
   readonly context: AgentContext;
@@ -88,7 +94,19 @@ class FakeAgentHandle {
           };
         }
         if (token === IAgentLoopService) {
-          return { snapshot: () => ({ state: this.loopState }) };
+          return {
+            snapshot: () => ({
+              state: this.loopState,
+              turn: this.loopTurn === undefined ? undefined : { turnId: this.loopTurn.id, ending: this.loopTurn.ending === true },
+            }),
+            loop: {
+              state: {
+                status: this.loopState,
+                turn: this.loopTurn,
+                inbox: { normal: [], notify: [], remind: [] },
+              },
+            },
+          };
         }
         if (token === IAgentTaskService) {
           return { list: () => this.activeTasks.map((taskId) => ({ taskId })) };
@@ -113,7 +131,8 @@ class FakeAgentHandle {
 
   endTurn(turnId: number, outcome: TurnOutcome): void {
     this.loopState = 'idle';
-    this.emit({ type: 'turn.ended', turnId, outcome });
+    this.loopTurn = undefined;
+    this.emit({ type: 'turn.ended', promptIds: [], turnId, outcome });
   }
 
   startTask(taskId: string): void {
@@ -228,13 +247,8 @@ describe('ISessionActivityView (Session scope aggregate of agent activity + inte
   let lifecycle: FakeAgentLifecycle;
 
   beforeEach(() => {
-    _clearScopedRegistryForTests();
-    registerScopedService(LifecycleScope.Session, ISessionStateService, SessionStateService, ScopeActivation.OnScopeCreated, 'state');
-    registerScopedService(LifecycleScope.Session, IAgentLifecycleService, FakeAgentLifecycle, ScopeActivation.OnDemand, 'agentLifecycle');
-    registerScopedService(LifecycleScope.Session, ISessionActivityView, SessionActivityView, ScopeActivation.OnScopeCreated, 'sessionActivity');
-
     disposables = new DisposableStore();
-    host = createScopedTestHost();
+    host = createScopedTestHost([], scopedTestServices);
     session = host.child(LifecycleScope.Session, SESSION_ID, [
       stubPair(IProjectStateService, new ProjectStateService()),
       stubPair(ISessionContext, { sessionId: SESSION_ID } as ISessionContext),
@@ -344,11 +358,13 @@ describe('ISessionActivityView (Session scope aggregate of agent activity + inte
     main.endTurn(1, { type: 'done' });
     const settledChanges = changes.length;
 
-    main.emit({ type: 'turn.started', turnId: 2, trigger: 'normal' });
-    main.emit({
-      type: 'turn.ended',
-      turnId: 2,
-      outcome: { type: 'blocked', at: 'turn.starting', cause: { by: 'prompt', reason: 'blocked' } },
+    main.loopState = 'running';
+    main.loopTurn = { id: 2, ending: true };
+    main.emit({ type: 'turn.started', promptIds: [], turnId: 2, trigger: 'normal' });
+    main.endTurn(2, {
+      type: 'blocked',
+      at: 'turn.starting',
+      cause: { by: 'prompt', reason: 'blocked' },
     });
 
     expect(changes).toHaveLength(settledChanges);
@@ -364,15 +380,15 @@ describe('ISessionActivityView (Session scope aggregate of agent activity + inte
     const main = lifecycle.addAgent(MAIN_AGENT_ID);
     const { view, changes } = viewWithChanges();
 
-    main.emit({ type: 'turn.started', turnId: 1, trigger: 'notify', promptOnly: true });
+    main.emit({ type: 'turn.started', promptIds: [], turnId: 1, trigger: 'notify', promptOnly: true });
     expect(view.state()).toMatchObject({ busy: true, mainTurnActive: true, lastTurnReason: undefined });
-    main.emit({ type: 'turn.ended', turnId: 1, outcome: { type: 'done', cause: { by: 'loop', reason: 'prompt_only' } } });
+    main.emit({ type: 'turn.ended', promptIds: [], turnId: 1, outcome: { type: 'done', cause: { by: 'loop', reason: 'prompt_only' } } });
     expect(view.state()).toMatchObject({ busy: false, mainTurnActive: false, lastTurnReason: 'completed' });
 
-    main.emit({ type: 'turn.resumed', turnId: 2, step: 2 });
+    main.emit({ type: 'turn.resumed', trigger: 'continue', promptIds: [], turnId: 2, step: 2 });
     main.emit({ type: 'step.started', turnId: 2, step: 2, stepId: 'step-2-2' });
     expect(view.state()).toMatchObject({ busy: true, mainTurnActive: true, lastTurnReason: undefined });
-    main.emit({ type: 'turn.ended', turnId: 2, outcome: { type: 'done' } });
+    main.emit({ type: 'turn.ended', promptIds: [], turnId: 2, outcome: { type: 'done' } });
     expect(view.state()).toMatchObject({ busy: false, mainTurnActive: false, lastTurnReason: 'completed' });
 
     expect(changes.map((change) => change.cause)).toEqual([

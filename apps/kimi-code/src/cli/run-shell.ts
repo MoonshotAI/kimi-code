@@ -13,6 +13,7 @@ import {
   flushTelemetry,
   setCrashPhase,
   setTelemetryContext,
+  setTelemetryIdentity,
   shutdownTelemetry,
   track,
   withTelemetryContext,
@@ -25,6 +26,7 @@ import { loadTuiConfig, resolveAnimationFrameRate, resolveTuiMode, TuiConfigPars
 import { CHROME_GUTTER } from '#/tui/constant/rendering';
 import { formatWorktreeExit } from '#/tui/controllers/worktree-exit';
 import { KimiTUI } from '#/tui/index';
+import { experimentalFeatureMap } from '#/utils/experimental-features';
 import { startupTrace } from '#/utils/startup-trace';
 import { currentTheme, getColorPalette } from '#/tui/theme';
 import { combineStartupNotice } from '#/tui/utils/startup';
@@ -34,6 +36,7 @@ import { resolveCommandPath } from '#/utils/process/resolve-command';
 
 import type { CLIOptions } from './options';
 import { resolveAgentProfileSelection } from './agent-selection';
+import { finalizeHeadlessRun } from './headless-exit';
 import { resolveAdditionalDirs, resolveLaunchPaths } from './launch-paths';
 import { createCliTelemetryBootstrap, initializeCliTelemetry } from './telemetry';
 import { detectNativeInstall } from './update/source';
@@ -70,6 +73,7 @@ export async function runShell(
     track,
     withContext: withTelemetryContext,
     setContext: setTelemetryContext,
+    setIdentity: setTelemetryIdentity,
     flush: () => flushTelemetry(),
   };
   let tui!: KimiTUI;
@@ -138,6 +142,7 @@ export async function runShell(
   const agentProfile = await resolveAgentProfileSelection(opts, workDir);
   const tuiModeResolution = resolveTuiMode(tuiConfig.tuiMode);
   const animationFrameRateResolution = resolveAnimationFrameRate();
+  const tuiDom = experimentalFeatureMap(await harness.getExperimentalFeatures())['tui_dom'] === true;
   tui = new KimiTUI(harness, {
     cliOptions:
       opts.worktree !== undefined ? { ...opts, agentFiles: launchPaths.agentFiles } : opts,
@@ -151,6 +156,7 @@ export async function runShell(
     tuiConfig,
     resolvedTuiMode: tuiModeResolution.mode,
     animationFrameRate: animationFrameRateResolution.fps,
+    tuiDom,
     version,
     workDir: workLocation.cwd,
     projectRoot: workLocation.projectRoot,
@@ -269,6 +275,13 @@ export async function runShell(
     restoreStty();
     if (tui.exitForegroundTask !== undefined) {
       await tui.exitForegroundTask(exitCode);
+      return;
+    }
+    if (process.platform === 'win32' && exitCode === 0) {
+      process.exitCode = exitCode;
+      await finalizeHeadlessRun(process, [process.stdout, process.stderr], () => exitCode, {
+        drainTimeoutMs: CLI_SHUTDOWN_TIMEOUT_MS,
+      });
       return;
     }
     process.exit(exitCode);

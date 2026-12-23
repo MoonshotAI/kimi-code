@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import '#/index';
 import type { Scope } from '#/_base/di/scope';
 import { logSeed, resolveLoggingConfig } from '#/_base/log/logConfig';
-import { bootstrap } from '#/app/bootstrap/bootstrap';
+import { bootstrap } from '#/app/composition/bootstrap';
 import { IProjectService } from '#/app/project/project';
 import { LifecycleScope } from '#/app/scopes';
 import {

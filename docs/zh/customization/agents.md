@@ -159,7 +159,7 @@ kimi -p --agent reviewer "审查这个分支上的改动"
 
 绑定的 Agent 即会话的身份，在会话首次绑定后即固定，之后不可切换。在 TUI 中，这些 flag 只绑定启动时的会话；之后在同一进程内新建的会话（例如通过 `/new`）使用默认 Agent。
 
-定制 main agent 时，在正文中引用 `${base_prompt}` 可保留有效默认提示词中已有的环境、工作区指令、Skill 和 plugin 注入。要替换默认提示词、但只保留 plugin 提供的指令，改用 `${plugin_sections}`。正文同时不引用这两个变量时，Agent 拥有完全独立的提示词，plugin 指令不会注入，适合自包含的场景。
+定制 main agent 时，在正文中引用 `${base_prompt}` 可保留有效默认提示词中已有的环境、工作区指令、Skill 和 plugin 注入，以及已登录 Kimi Code 模型的云端指令。要替换默认提示词、但只保留 plugin 提供的指令，改用 `${plugin_sections}`。正文同时不引用这两个变量时，Agent 拥有完全独立的提示词，plugin 指令不会注入，适合自包含的场景。
 
 ### 用 SYSTEM.md 覆盖 main agent 的系统提示词
 
@@ -185,7 +185,7 @@ SYSTEM.md 是纯 Markdown 正文，不需要也不读取 Frontmatter。文件缺
 | `${shell}` | Shell 名称与路径，例如 `bash (\`/bin/bash\`)` |
 | `${now}` | 当前时间（ISO 格式） |
 | `${additional_dirs_info}` | 加入工作区的额外目录信息；没有时为空 |
-| `${base_prompt}` | 默认系统提示词。在 `SYSTEM.md` 中指内置默认提示词；在 Agent 文件中指有效默认提示词（内置默认，或存在时的 `SYSTEM.md` 覆盖） |
+| `${base_prompt}` | 默认系统提示词。在 `SYSTEM.md` 中指内置默认提示词；在 Agent 文件中指有效默认提示词（内置默认，或存在时的 `SYSTEM.md` 覆盖）。main agent 使用已登录的 Kimi Code 模型时，如果云端为该模型下发了指令，内置默认提示词以这段指令开头（见 [配置文件](../configuration/config-files.md#顶层字段) 中的 `cloud_instructions`） |
 | `${plugin_sections}` | 已启用 plugin 提供的完整 Plugin Instructions 块；没有已启用 plugin 提供指令时为空 |
 
 未知变量原样保留，单独的 `$` 没有特殊含义；上下文中缺失的变量渲染为空字符串。另有四个预组合块 `${windows_notes}`、`${additional_dirs_section}`、`${skills_section}`、`${plugin_sections}`，渲染对应的内置提示词段落，不适用时为空字符串。

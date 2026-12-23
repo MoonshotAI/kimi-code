@@ -1,24 +1,37 @@
+import { toDisposable, type IDisposable } from '#/_base/di/lifecycle';
 import { Service } from '#/_base/di/service';
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
+import type { ToolCallRejection } from '@moonshot-ai/core/tool/types';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
-import { IAgentPermissionPolicyService } from '#/agent/permissionPolicy/permissionPolicy';
-import type { PermissionData } from '#/agent/permissionPolicy/types';
+import { toPermissionPolicyContext } from '#/agent/permissionPolicy/context';
+import {
+  IAgentPermissionPolicyService,
+  type PermissionPolicyEvaluation,
+} from '#/agent/permissionPolicy/permissionPolicy';
+import type {
+  PermissionData,
+  PermissionPolicyContext,
+  ToolAuthorizationDecision,
+} from '#/agent/permissionPolicy/types';
 import { IAgentPermissionRulesService } from '#/agent/permissionRules/permissionRules';
 import { IAgentToolApprovalService } from '#/agent/toolApproval/toolApproval';
-import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
-import { runLegacyStarting } from '#/agent/toolExecutor/legacyHooks';
-import type {
-  BeforeExecuteDecision,
-  BeforeToolExecuteEvent,
-  ResolvedToolExecutionHookContext,
-} from '#/agent/toolExecutor/toolHooks';
+import {
+  IAgentToolExecutorService,
+  type AgentToolDecisionContext,
+} from '#/agent/toolExecutor/toolExecutor';
+import { rejectToolCall } from '#/agent/toolExecutor/toolResult';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 
-import { IAgentPermissionGate } from './permissionGate';
+import {
+  IAgentPermissionGate,
+  type PermissionGateReviewer,
+  type ToolAuthorizationRule,
+} from './permissionGate';
 
 export class AgentPermissionGate extends Service implements IAgentPermissionGate {
   declare readonly _serviceBrand: undefined;
+  private readonly authorizationRules = new Set<ToolAuthorizationRule>();
+  private reviewer: PermissionGateReviewer | undefined;
+
   constructor(
     @IAgentPermissionModeService private readonly modeService: IAgentPermissionModeService,
     @IAgentPermissionRulesService private readonly rulesService: IAgentPermissionRulesService,
@@ -28,12 +41,7 @@ export class AgentPermissionGate extends Service implements IAgentPermissionGate
     @IAgentToolExecutorService toolExecutor: IAgentToolExecutorService,
   ) {
     super();
-    this._register(toolExecutor.registerHook({
-      permitting: async (context) => {
-        const decision = await runLegacyStarting(context, (event) => this.adjudicate(event));
-        return decision !== undefined && 'skipPermitting' in decision ? undefined : decision;
-      },
-    }));
+    this._register(toolExecutor.registerPermitting((context) => this.permit(context)));
   }
 
   data(): PermissionData {
@@ -43,38 +51,69 @@ export class AgentPermissionGate extends Service implements IAgentPermissionGate
     };
   }
 
-  private async adjudicate(event: BeforeToolExecuteEvent): Promise<void> {
-    const evaluation = await this.policyService.evaluate(event);
-    if (evaluation === undefined) return;
-    this.telemetry.track2('permission_policy_decision', {
-      turn_id: event.turnId,
-      tool_call_id: event.toolCall.id,
-      policy_name: evaluation.policyName,
-      tool_name: event.toolCall.name,
-      permission_mode: this.modeService.mode,
-      decision: evaluation.result.kind,
-      ...evaluation.result.reason,
+  registerAuthorization(rule: ToolAuthorizationRule): IDisposable {
+    this.authorizationRules.add(rule);
+    return toDisposable(() => {
+      this.authorizationRules.delete(rule);
     });
-    const { result, policyName } = evaluation;
-    if (result.kind === 'ask') {
-      event.waitUntil(() => this.toolApproval.requestToolApproval(event, result, policyName));
-      return;
-    }
-    if (result.kind === 'approve') {
-      event.pass(result.executionMetadata);
-      return;
-    }
-    const resolved = await this.toolApproval.resolvePermissionResolution(result, event, policyName);
-    if (resolved?.veto !== undefined) {
-      event.veto(resolved.veto);
-    }
   }
 
-  async authorize(
-    context: ResolvedToolExecutionHookContext,
-  ): Promise<BeforeExecuteDecision | undefined> {
+  registerReviewer(reviewer: PermissionGateReviewer): IDisposable {
+    this.reviewer = reviewer;
+    return toDisposable(() => {
+      if (this.reviewer === reviewer) this.reviewer = undefined;
+    });
+  }
+
+  private async permit(decisionContext: AgentToolDecisionContext): Promise<ToolCallRejection | void> {
+    for (const rule of this.authorizationRules) {
+      const decision = await rule(decisionContext);
+      if (decision === undefined) continue;
+      const rejection = this.applyDecision(decisionContext, decision);
+      if (rejection !== undefined || (decision.kind === 'approve' && decision.final === true)) {
+        return rejection;
+      }
+    }
+    const context = toPermissionPolicyContext(decisionContext);
     const evaluation = await this.policyService.evaluate(context);
     if (evaluation === undefined) return undefined;
+    const reviewed = this.reviewer === undefined
+      ? undefined
+      : await this.reviewer(context, evaluation);
+    if (reviewed !== undefined) {
+      this.trackPolicyDecision(context, reviewed);
+      const resolved = await this.toolApproval.resolvePermissionResolution(
+        reviewed.result,
+        context,
+        reviewed.policyName,
+      );
+      return this.applyDecision(decisionContext, resolved);
+    }
+    this.trackPolicyDecision(context, evaluation);
+    const { result, policyName } = evaluation;
+    if (result.kind === 'approve') return this.applyDecision(decisionContext, result);
+    const decision = result.kind === 'ask'
+      ? await this.toolApproval.requestToolApproval(context, result, policyName)
+      : await this.toolApproval.resolvePermissionResolution(result, context, policyName);
+    return this.applyDecision(decisionContext, decision);
+  }
+
+  private applyDecision(
+    decisionContext: AgentToolDecisionContext,
+    decision: ToolAuthorizationDecision | undefined,
+  ): ToolCallRejection | void {
+    if (decision === undefined) return undefined;
+    if (decision.kind === 'deny') return rejectToolCall(decisionContext, decision.result);
+    if (decision.executionMetadata !== undefined) {
+      (decisionContext.context as { metadata?: unknown }).metadata = decision.executionMetadata;
+    }
+    return undefined;
+  }
+
+  private trackPolicyDecision(
+    context: PermissionPolicyContext,
+    evaluation: PermissionPolicyEvaluation,
+  ): void {
     this.telemetry.track2('permission_policy_decision', {
       turn_id: context.turnId,
       tool_call_id: context.toolCall.id,
@@ -84,18 +123,5 @@ export class AgentPermissionGate extends Service implements IAgentPermissionGate
       decision: evaluation.result.kind,
       ...evaluation.result.reason,
     });
-    return this.toolApproval.resolvePermissionResolution(
-      evaluation.result,
-      context,
-      evaluation.policyName,
-    );
   }
 }
-
-registerScopedService(
-  LifecycleScope.Agent,
-  IAgentPermissionGate,
-  AgentPermissionGate,
-  ScopeActivation.OnScopeCreated,
-  'permissionGate',
-);

@@ -1,11 +1,19 @@
 import { Container, Text } from '@moonshot-ai/pi-tui';
+import {
+  Box,
+  DOM_ELEMENT,
+  TextBlock,
+  themeColor,
+  type DomComponent,
+  type Element,
+} from '@moonshot-ai/pi-tui/dom';
 
 import { SHELL_OUTPUT_PREVIEW_LINES } from '#/tui/constant/rendering';
 import { currentTheme } from '#/tui/theme';
-
 import { formatBashOutputForDisplay, sanitizeShellOutput } from '#/tui/utils/shell-output';
 
 import { TruncatedOutputComponent } from './tool-renderers/truncated';
+import { bindPointerLook, POINTER_BACKGROUNDS } from './truncated-header-line';
 
 const RUNNING_TAIL_LINES = 5;
 const TIMER_INTERVAL_MS = 1000;
@@ -14,8 +22,20 @@ const KEEP_COMBINED_CHARS = 64 * 1024;
 
 const TRUNCATED_RUNNING_NOTICE = '… (output truncated)';
 
-export class ShellRunComponent extends Container {
+function indentedDimLine(text: string, selectable: boolean): Box {
+  const box = new Box();
+  box.style.paddingLeft = 2;
+  if (!selectable) box.style.userSelect = 'none';
+  const block = new TextBlock(text);
+  block.style.color = themeColor('textDim');
+  box.append(block);
+  return box;
+}
+
+export class ShellRunComponent extends Container implements DomComponent {
   private readonly textComponent: Text;
+  private finishedOutput: TruncatedOutputComponent | undefined;
+  private domElement: Box | undefined;
   private finalOutput = '';
   private combined = '';
   private combinedTruncated = false;
@@ -24,6 +44,7 @@ export class ShellRunComponent extends Container {
   private disposed = false;
   private expanded = false;
   private runningHidesRows = false;
+  private layoutWidth = 76;
   private readonly startedAt = Date.now();
   private timer: ReturnType<typeof setInterval> | undefined;
 
@@ -60,12 +81,12 @@ export class ShellRunComponent extends Container {
   hasHiddenContent(): boolean {
     if (this.disposed || this.backgrounded) return false;
     if (this.running) return this.runningHidesRows;
-    return (
-      this.finalOutput.split('\n').length > SHELL_OUTPUT_PREVIEW_LINES + 1 ||
-      this.children.some(
-        (child) => child instanceof TruncatedOutputComponent && child.wasTruncated(),
-      )
-    );
+    if (this.finalOutput.split('\n').length > SHELL_OUTPUT_PREVIEW_LINES + 1) return true;
+    if (this.domElement?.isConnected === true && this.finishedOutput !== undefined) {
+      const width = this.domElement.getBoundingClientRect().width || this.layoutWidth;
+      if (width > 0) return this.finishedOutput.wasTruncatedAt(width);
+    }
+    return this.finishedOutput?.wasTruncated() ?? false;
   }
 
   finishBackgrounded(): void {
@@ -79,6 +100,26 @@ export class ShellRunComponent extends Container {
   dispose(): void {
     this.disposed = true;
     this.clearTimer();
+  }
+
+  override invalidate(): void {
+    super.invalidate();
+    this.syncDomElement();
+  }
+
+  [DOM_ELEMENT](): Box {
+    if (this.domElement === undefined) {
+      this.domElement = new Box();
+      this.syncDomElement();
+    }
+    return this.domElement;
+  }
+
+  setLayoutWidth(width: number): void {
+    const next = Math.max(1, width);
+    if (next === this.layoutWidth) return;
+    this.layoutWidth = next;
+    this.finishedOutput?.setLayoutWidth(next);
   }
 
   setExpanded(expanded: boolean): void {
@@ -100,6 +141,8 @@ export class ShellRunComponent extends Container {
         maxLines: SHELL_OUTPUT_PREVIEW_LINES,
         expandHint: true,
       });
+      next.setLayoutWidth(this.layoutWidth);
+      this.finishedOutput = next;
       this.clear();
       this.addChild(next);
     } catch {}
@@ -116,8 +159,50 @@ export class ShellRunComponent extends Container {
       if (this.running || this.backgrounded) {
         this.textComponent.setText(this.renderText());
       }
+      this.syncDomElement();
       this.requestRender();
     } catch {}
+  }
+
+  private syncDomElement(): void {
+    const box = this.domElement;
+    if (box === undefined) return;
+    if (this.backgrounded) {
+      box.replaceChildren(indentedDimLine('Moved to background.', false));
+      return;
+    }
+    if (!this.running) {
+      box.replaceChildren(
+        ...(this.finishedOutput === undefined ? [] : [this.finishedOutput[DOM_ELEMENT]()]),
+      );
+      return;
+    }
+
+    const elapsed = Math.floor((Date.now() - this.startedAt) / 1000);
+    const trimmed = sanitizeShellOutput(this.combined).trimEnd();
+    const lineCount = trimmed.length === 0 ? 0 : trimmed.split('\n').length;
+    this.runningHidesRows = this.combinedTruncated || lineCount > RUNNING_TAIL_LINES;
+
+    const children: Element[] = [];
+    let extra = 0;
+    if (trimmed.length === 0) {
+      children.push(indentedDimLine('Running…', false));
+    } else if (this.expanded) {
+      if (this.combinedTruncated) {
+        children.push(indentedDimLine(TRUNCATED_RUNNING_NOTICE, false));
+      }
+      children.push(indentedDimLine(trimmed, true));
+    } else {
+      const lines = trimmed.split('\n');
+      const tail = lines.slice(-RUNNING_TAIL_LINES);
+      extra = Math.max(0, lines.length - RUNNING_TAIL_LINES);
+      children.push(indentedDimLine(tail.join('\n'), true));
+    }
+
+    const timingText = `${extra > 0 ? `+${String(extra)} lines ` : ''}(${String(elapsed)}s)`;
+    children.push(buildTimingRow(timingText, this.runningHidesRows));
+    children.push(indentedDimLine('(ctrl+b to run in background)', false));
+    box.replaceChildren(...children);
   }
 
   private clearTimer(): void {
@@ -162,4 +247,26 @@ export class ShellRunComponent extends Container {
       return '  (output unavailable)';
     }
   }
+}
+
+function buildTimingRow(text: string, interactive: boolean): Box {
+  if (!interactive) return indentedDimLine(text, false);
+  const row = new Box();
+  Object.assign(row.style, { flexDirection: 'row', userSelect: 'none' });
+  const indent = new TextBlock('  ');
+  Object.assign(indent.style, { width: 2, flexShrink: 0, textWrap: 'nowrap' });
+  const label = new TextBlock(text);
+  Object.assign(label.style, {
+    flexGrow: 1,
+    flexBasis: 0,
+    textWrap: 'nowrap',
+    color: themeColor('textDim'),
+  });
+  row.append(indent, label);
+  bindPointerLook(row, (look) => {
+    const background = look === undefined ? undefined : POINTER_BACKGROUNDS[look];
+    indent.style.backgroundColor = background;
+    label.style.backgroundColor = background;
+  });
+  return row;
 }

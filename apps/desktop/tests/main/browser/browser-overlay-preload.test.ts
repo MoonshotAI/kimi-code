@@ -33,7 +33,7 @@ describe('browser overlay preload', () => {
     const [name, bridge] = mocks.expose.mock.calls[0]!;
     expect(name).toBe('kimiBrowserOverlay');
     expect(Object.keys(bridge).sort()).toEqual(
-      ['activate', 'dismiss', 'hidden', 'onConfig', 'onHide', 'onShown', 'ready', 'rendered', 'submitForm'].sort(),
+      ['activate', 'dismiss', 'focus', 'hidden', 'onConfig', 'onDismissRequest', 'onHide', 'onHostConfirmResult', 'onShown', 'ready', 'rendered', 'requestHostConfirm', 'submitForm'].sort(),
     );
 
     bridge.ready();
@@ -49,12 +49,17 @@ describe('browser overlay preload', () => {
     bridge.dismiss({ requestId: 1, reason: 'bogus' });
     bridge.dismiss({ requestId: 0, reason: 'escape' });
     bridge.dismiss('escape');
+    bridge.focus();
+    bridge.requestHostConfirm({ requestId: 1 });
+    bridge.requestHostConfirm({ requestId: 0 });
     expect(mocks.send.mock.calls).toEqual([
       ['kimi:browser-overlay-ready'],
       ['kimi:browser-overlay-rendered', { requestId: 1, width: 220, height: 160 }],
       ['kimi:browser-overlay-hidden', { requestId: 1 }],
       ['kimi:browser-overlay-activate', { requestId: 1, itemId: 'browser' }],
       ['kimi:browser-overlay-dismiss', { requestId: 1, reason: 'escape' }],
+      ['kimi:browser-overlay-focus'],
+      ['kimi:browser-overlay-host-confirm-request', { requestId: 1 }],
     ]);
   });
 
@@ -190,21 +195,36 @@ describe('browser overlay preload', () => {
     const bridge = mocks.expose.mock.calls[0]![1];
     const shown = vi.fn();
     const hide = vi.fn();
+    const dismissRequested = vi.fn();
+    const hostConfirmResult = vi.fn();
     const offShown = bridge.onShown(shown);
     const offHide = bridge.onHide(hide);
+    const offDismissRequest = bridge.onDismissRequest(dismissRequested);
+    const offHostConfirmResult = bridge.onHostConfirmResult(hostConfirmResult);
     const shownListener = mocks.listeners.get('kimi:browser-overlay-shown')!;
     const hideListener = mocks.listeners.get('kimi:browser-overlay-hide')!;
+    const dismissRequestListener = mocks.listeners.get('kimi:browser-overlay-dismiss-request')!;
+    const hostConfirmResultListener = mocks.listeners.get('kimi:browser-overlay-host-confirm-result')!;
 
     shownListener({}, { requestId: 1, placement: 'bottom-end' });
     shownListener({}, { requestId: 2 });
     shownListener({}, { requestId: 1, placement: 'sideways' });
     hideListener({}, { requestId: 1 });
     hideListener({}, { requestId: 0 });
+    dismissRequestListener({}, { requestId: 1, reason: 'dismiss' });
+    dismissRequestListener({}, { requestId: 0, reason: 'dismiss' });
+    dismissRequestListener({}, { requestId: 1, reason: 'bogus' });
+    hostConfirmResultListener({}, { requestId: 1, confirmed: false });
+    hostConfirmResultListener({}, { requestId: 1, confirmed: 'no' });
 
     expect(shown).toHaveBeenCalledTimes(2);
     expect(hide).toHaveBeenCalledOnce();
+    expect(dismissRequested).toHaveBeenCalledExactlyOnceWith({ requestId: 1, reason: 'dismiss' });
+    expect(hostConfirmResult).toHaveBeenCalledExactlyOnceWith({ requestId: 1, confirmed: false });
     offShown();
     offHide();
+    offDismissRequest();
+    offHostConfirmResult();
     expect(mocks.removeListener).toHaveBeenCalledWith(
       'kimi:browser-overlay-shown',
       shownListener,
@@ -212,6 +232,10 @@ describe('browser overlay preload', () => {
     expect(mocks.removeListener).toHaveBeenCalledWith(
       'kimi:browser-overlay-hide',
       hideListener,
+    );
+    expect(mocks.removeListener).toHaveBeenCalledWith(
+      'kimi:browser-overlay-dismiss-request',
+      dismissRequestListener,
     );
   });
 });

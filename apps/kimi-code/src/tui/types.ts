@@ -12,6 +12,7 @@ import type {
   ToolInputDisplay,
   WorkLocation,
 } from '@moonshot-ai/kimi-code-sdk';
+import type { ClientBanner } from '@moonshot-ai/kimi-code-product/resource-configs/node';
 
 export type { WorkLocation };
 
@@ -20,16 +21,7 @@ import type { PendingApproval, PendingQuestion } from './reverse-rpc/types';
 import type { ColorToken, ThemeName } from './theme';
 import type { MediaAttachment, VideoAttachment } from './utils/image-attachment-store';
 
-export type BannerDisplay = 'always' | 'once' | 'cooldown';
-
-export interface BannerState {
-  key: string;
-  tag: string | null;
-  mainText: string | null;
-  subText: string | null;
-  display: BannerDisplay;
-  ttlHours?: number;
-}
+export type BannerState = ClientBanner;
 
 export interface EnvironmentSlotState {
   readonly environmentId: string;
@@ -61,7 +53,6 @@ export interface AppState {
   inputMode: 'prompt' | 'bash';
   swarmMode: boolean;
   towerMode: boolean;
-  loopLifecycleEvents?: boolean;
   thinkingEffort: ThinkingEffort;
   configDefaultPlanMode?: boolean;
   lazySessionThinking?: ThinkingEffort;
@@ -298,14 +289,6 @@ export interface QueuedBashCommand extends QueuedEntryBase {
   readonly agentId?: string;
 }
 
-export interface QueuedCompactCommand extends QueuedEntryBase {
-  readonly mode: 'compact';
-  readonly agentId?: string;
-  readonly compactInstruction?: string;
-  readonly compactRetries?: number;
-  readonly queuedAfterAutoSerial?: number;
-}
-
 export interface QueuedModelSwitch extends QueuedEntryBase {
   readonly mode: 'model-switch';
   readonly alias: string;
@@ -317,15 +300,19 @@ export interface QueuedModelSwitch extends QueuedEntryBase {
 export type QueuedMessage =
   | QueuedPromptMessage
   | QueuedBashCommand
-  | QueuedCompactCommand
   | QueuedModelSwitch;
+
+export interface ScheduledCompaction {
+  readonly promptId: string;
+  readonly instruction?: string;
+}
 
 export function isPromptQueuedMessage(message: QueuedMessage): message is QueuedPromptMessage {
   return message.mode === undefined || message.mode === 'prompt';
 }
 
 export function isQueuedCompactionBarrier(message: QueuedMessage): boolean {
-  return message.mode === 'compact' || message.mode === 'model-switch';
+  return message.mode === 'model-switch';
 }
 
 export type SteerOutcome = 'steered' | 'failed' | 'restored';
@@ -368,6 +355,7 @@ export interface KimiTUIOptions {
   startup: TUIStartupOptions;
   resolvedTuiMode?: TuiMode;
   animationFrameRate?: number;
+  tuiDom?: boolean;
 }
 
 export interface PendingExit {
