@@ -9,7 +9,12 @@ import {
 import type { PluginSourceView } from './usePluginDetails';
 import { extensionListErrorKind, type ExtensionListErrorKind } from './useExtensionList';
 import { DaemonNetworkError, isDaemonApiError, isDaemonNetworkError } from '../../../core/api';
-import { isCodeMembershipPlan, isMacosDesktop, isPluginVersionAhead } from '../../../core/lib';
+import {
+  isAllowedRemotePluginInstallSource,
+  isCodeMembershipPlan,
+  isMacosDesktop,
+  isPluginVersionAhead,
+} from '../../../core/lib';
 import type {
   AppCapabilityInstallProgress,
   AppCapabilityStatus,
@@ -73,6 +78,7 @@ export interface PluginViewModel {
   shortDescription?: string;
   longDescription?: string;
   iconUrl?: string;
+  shareLink?: string;
   updateAvailable: boolean;
   customMarketplaceId?: string;
   customMarketplaceTitle?: string;
@@ -915,15 +921,24 @@ function isOfficial(entry: AppPluginMarketplaceEntry): boolean {
   return entry.tier === 'official';
 }
 
+const HTTP_SHARE_URL = /^https?:\/\//i;
+
+function resolvePluginShareUrl(shareUrl?: string): string | undefined {
+  return HTTP_SHARE_URL.test(shareUrl ?? '') && isAllowedRemotePluginInstallSource(shareUrl)
+    ? shareUrl
+    : undefined;
+}
+
 function makeRow(
   parts: {
     catalogEntry?: AppPluginMarketplaceEntry;
     installedPlugin?: AppPluginSummary;
     capability?: AppCapabilityStatus;
+    customEntry?: AppCustomPluginMarketplaceEntry;
   },
   locale: string,
 ): PluginViewModel {
-  const { catalogEntry, installedPlugin, capability } = parts;
+  const { catalogEntry, installedPlugin, capability, customEntry } = parts;
   const capabilityRequired = catalogEntry?.capabilityId !== undefined || capability !== undefined;
   const id = catalogEntry?.id ?? capability?.id ?? installedPlugin?.id;
   if (id === undefined) throw new Error('Plugin row requires an entry, installation, or capability');
@@ -931,6 +946,7 @@ function makeRow(
     installedPlugin?.version !== undefined &&
     catalogEntry?.version !== undefined &&
     installedPlugin.version === catalogEntry.version;
+  const shareLink = resolvePluginShareUrl(customEntry?.shareUrl);
   return {
     id,
     installId: catalogEntry?.capabilityId ?? capability?.id ?? catalogEntry?.id ?? installedPlugin?.id ?? id,
@@ -963,6 +979,7 @@ function makeRow(
       catalogEntry?.iconUrl ??
       nonEmptyString(installedPlugin?.icon) ??
       nonEmptyString(installedPlugin?.ui?.icon),
+    ...(shareLink !== undefined ? { shareLink } : {}),
     updateAvailable:
       installedPlugin !== undefined && catalogEntry?.updateAvailable === true && !sameVersion,
   };
@@ -974,6 +991,7 @@ function makeCustomRow(
   key: string,
   installedPlugin: AppPluginSummary | undefined,
 ): PluginViewModel {
+  const shareLink = resolvePluginShareUrl(entry.shareUrl);
   return {
     id: entry.id,
     installId: `${key}:${entry.id}`,
@@ -996,6 +1014,7 @@ function makeCustomRow(
       entry.iconUrl ??
       nonEmptyString(installedPlugin?.icon) ??
       nonEmptyString(installedPlugin?.ui?.icon),
+    ...(shareLink !== undefined ? { shareLink } : {}),
     updateAvailable:
       installedPlugin !== undefined && isPluginVersionAhead(entry.version, installedPlugin.version),
     customMarketplaceId: marketplace.id,
@@ -1367,9 +1386,17 @@ export function usePlugins(options: { locale?: MaybeRefOrGetter<string> } = {}) 
       result.push(makeRow({ installedPlugin, capability }, currentLocale));
     }
 
+    const customEntriesById = new Map(
+      (state.customMarketplaces ?? []).flatMap((marketplace) =>
+        marketplace.entries.map((entry) => [entry.id, entry] as const),
+      ),
+    );
     for (const installedPlugin of state.installed) {
       if (claimedInstalled.has(installedPlugin.id)) continue;
-      result.push(makeRow({ installedPlugin }, currentLocale));
+      const customEntry = installedPlugin.origin === 'custom'
+        ? customEntriesById.get(installedPlugin.id)
+        : undefined;
+      result.push(makeRow({ installedPlugin, customEntry }, currentLocale));
     }
     return result;
   });
