@@ -79,7 +79,7 @@ import type { OpenMediaRequest, ToolMedia, TurnAttachment, WorkspaceView } from 
 import { usePageTitle } from '@moonshot-ai/app-client/composables';
 import { useSidebarLayout } from '@moonshot-ai/app-client/composables';
 import { useFilePreview } from '@moonshot-ai/app-client/composables';
-import { usePanelTabs, useProject } from '@moonshot-ai/app-client/composables';
+import { usePanelTabs, useProject, useProjectsHubNavigation } from '@moonshot-ai/app-client/composables';
 import type { AppProjectDetail, AppProjectFile, AppProjectOutput, AppProjectSummary } from '@moonshot-ai/app-core/api';
 import { panelApiKey, type PanelApi, type BrowserTabPayload, type BtwTabPayload, type CompactionTabPayload, type FileTabPayload, type PanelLauncherType, type PluginTabPayload, type TermTabPayload, type TurnDiffTabPayload, DRAFT_CONTEXT_KEY_PREFIX } from '@moonshot-ai/app-client/panel';
 import { isRightPanelAction, panelLauncherItems } from './lib/panelLauncher';
@@ -1298,7 +1298,7 @@ const canOpenTermTab = computed(() => terminalStore.available && !isMobile.value
 const canOpenBrowserTab = computed(() => canUseNativeBrowser() && !isMobile.value && panel.panelAllowed.value);
 const activeSession = computed(() => sessionsStore().sessions.find((s) => s.id === activeSessionId.value));
 const { projectId: activeProjectId } = useProject(activeSession);
-const projectsHubOpen = ref(false);
+const { projectsHubOpen, openProjectsHub } = useProjectsHubNavigation();
 const seededProjectSessions = new Set<string>();
 const previewProjectObjectUrls: string[] = [];
 onUnmounted(() => {
@@ -1322,18 +1322,6 @@ watch(
   { immediate: true, flush: 'post' },
 );
 
-watch(
-  () => client.mainView.value,
-  (view) => {
-    if (view !== 'chat') projectsHubOpen.value = false;
-  },
-);
-
-function openProjectsHub(): void {
-  if (panel.panelExpanded.value) panel.leaveChatView();
-  projectsHubOpen.value = true;
-}
-
 async function pickProjectWorkspaceFolder(): Promise<string | null> {
   const dirs = await pickMoreWorkspaceDirs();
   return dirs[0] ?? null;
@@ -1346,7 +1334,6 @@ async function ensureProjectCoordinatorSession(projectId: string): Promise<void>
       locale: String(locale.value),
     });
     sessionsStore().upsertSessionSorted(result.session);
-    projectsHubOpen.value = false;
     handleSelectSession({ sessionId: result.session.id, source: 'sidebar' });
   } catch (err) {
     client.notify({
@@ -1361,14 +1348,12 @@ async function openProjectFromHub(project: AppProjectSummary): Promise<void> {
   if (project.coordinatorSessionId) {
     const existing = sessionsStore().sessions.find((s) => s.id === project.coordinatorSessionId);
     if (existing) {
-      projectsHubOpen.value = false;
       handleSelectSession({ sessionId: existing.id, source: 'sidebar' });
       return;
     }
     const fetched = await projectsStore().fetchProjectSession(project.coordinatorSessionId);
     if (fetched) {
       sessionsStore().upsertSessionSorted(fetched);
-      projectsHubOpen.value = false;
       handleSelectSession({ sessionId: fetched.id, source: 'sidebar' });
       return;
     }
@@ -3032,20 +3017,17 @@ function setFontScaleFromSettings(
 }
 
 function handleCreateSession(): void {
-  projectsHubOpen.value = false;
   closePluginPage({ syncUrl: false });
   if (openNewSessionDraft()) focusComposerAfterDraft();
 }
 
 function handleCreateSessionInWorkspace(workspaceId: string): void {
-  projectsHubOpen.value = false;
   closePluginPage({ syncUrl: false });
   setSessionIntent('sidebar');
   if (client.openWorkspaceDraft(workspaceId, { entry: 'workspace' })) focusComposerAfterDraft();
 }
 
 function handleDraftWorkspaceSelect(workspaceId: string): void {
-  projectsHubOpen.value = false;
   closePluginPage({ syncUrl: false });
   if (client.openWorkspaceDraft(workspaceId)) focusComposerAfterDraft();
 }
@@ -3054,7 +3036,6 @@ function handleSelectSession(selection: {
   sessionId: string;
   source: SessionCreatedSource;
 }): void {
-  projectsHubOpen.value = false;
   closePluginPage({ syncUrl: false });
   void client.selectSession(selection.sessionId, { source: selection.source }).then(async () => {
     await nextTick();
@@ -3211,7 +3192,7 @@ function openPr(url: string): void {
 
     <ConversationPane
       ref="conversationPaneRef"
-      v-show="!projectsHubOpen && mainView === 'chat' && activePluginPageKey === null && (!isMobile || mobileChatVisible)"
+      v-show="mainView === 'chat' && activePluginPageKey === null && (!isMobile || mobileChatVisible)"
       :mobile="isMobile"
       :right-panel-open="panel.panelVisible.value"
       :conversation-width="panel.conversationWidth.value"
@@ -3253,13 +3234,13 @@ function openPr(url: string): void {
     <!-- Session admin page (/admin/sessions): a full-pane main view switched
          with ConversationPane via v-show so the chat keeps its state. -->
     <SessionAdminView
-      v-show="!projectsHubOpen && mainView === 'sessionAdmin' && activePluginPageKey === null"
+      v-show="mainView === 'sessionAdmin' && activePluginPageKey === null"
       :batch-running="sessionAdminBatchRunning"
       @archive-sessions="(ids) => void runSessionAdminBatch('archive', ids)"
       @restore-sessions="(ids) => void runSessionAdminBatch('restore', ids)"
     />
 
-    <div v-if="projectsHubOpen" class="projects-hub-pane">
+    <div v-if="mainView === 'projects'" class="projects-hub-pane">
       <ProjectsHub
         :on-pick-workspace-folder="pickProjectWorkspaceFolder"
         @open-project="void openProjectFromHub($event)"

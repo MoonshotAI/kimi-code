@@ -295,11 +295,10 @@ export function createSessionRoute(deps: SessionRouteDeps) {
 
   function openMainView(view: StandaloneMainView): void {
     if (view === 'sessionAdmin' && !canOpenSessionAdmin()) return;
-    const path = mainViewPath(view);
-    if (path === undefined) return;
     activePluginPageKey.value = null;
     sessionShellStore().mainView = view;
-    writeUrl(path, 'push');
+    const path = mainViewPath(view);
+    if (path !== undefined) writeUrl(path, 'push');
   }
 
   bindPluginPageRouteController({
