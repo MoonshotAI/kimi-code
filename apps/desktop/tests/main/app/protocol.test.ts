@@ -2,10 +2,10 @@ import { describe, it, expect, vi } from 'vitest';
 import { mkdtemp, writeFile, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { mimeFor, rendererUrl, rendererDevBase, handleRendererRequest, registerAppSchemes, createAssetFailureReporter } from '../../../src/main/app/protocol';
+import { mimeFor, rendererUrl, rendererDevBase, handleRendererRequest, registerAppSchemes, registerRendererProtocol, createAssetFailureReporter } from '../../../src/main/app/protocol';
 
-const electronMocks = vi.hoisted(() => ({ registerSchemesAsPrivileged: vi.fn() }));
-vi.mock('electron', () => ({ protocol: { registerSchemesAsPrivileged: electronMocks.registerSchemesAsPrivileged } }));
+const electronMocks = vi.hoisted(() => ({ registerSchemesAsPrivileged: vi.fn(), handle: vi.fn() }));
+vi.mock('electron', () => ({ protocol: electronMocks }));
 
 describe('registerAppSchemes', () => {
   it('enables the V8 code cache for the renderer and screenshot schemes', () => {
@@ -188,6 +188,22 @@ describe('handleRendererRequest', () => {
       () => root,
     );
     expect(encoded.status).not.toBe(200);
+  });
+
+  it('answers the window with the app files only, also when the slash of a `..` step is encoded', async () => {
+    const root = await makeRoot();
+    await writeFile(join(root, 'index.html'), 'the app');
+    await writeFile(join(root, '..', 'kimi-renderer-secret.txt'), 'leaked');
+    registerRendererProtocol(() => root);
+    const [scheme, answer] = electronMocks.handle.mock.lastCall as [string, (request: Request) => Promise<Response>];
+    const open = async (path: string) => {
+      const response = await answer(new Request(`app://renderer/${path}`));
+      return [response.status, await response.text()];
+    };
+    expect(scheme).toBe('app');
+    expect(await open('sessions/s1')).toEqual([200, 'the app']);
+    expect(await open('assets%2f..%2f..%2fkimi-renderer-secret.txt')).toEqual([403, 'forbidden']);
+    expect(await open('assets/gone.js')).toEqual([404, 'not found']);
   });
 
   describe('preview session serving', () => {
